@@ -1,0 +1,185 @@
+/* 指令台 · Orders deck (after hud-gauge-atlas.css). Uses the tokens of hud-system.css.
+ * Every deck layout — town centre sheet, villager build grid, tactical deck, group roster, unit
+ * dossier — shares one tile geometry: seal · name · meta, the hotkey on the seal's shoulder. */
+
+/* ---------- Material: deck and atlas are PANELs; one gilt hairline crowns each ---------- */
+#hud :is(#orders-dock:has(> #selection-panel:not([hidden])), #minimap-panel) {
+  --ui-ink-2: rgb(237 231 219 / .94);
+  border: 1px solid var(--ui-rim); border-radius: var(--ui-r-panel); background: var(--ui-battle-glass);
+  box-shadow: var(--ui-shadow); backdrop-filter: var(--ui-battle-blur); -webkit-backdrop-filter: var(--ui-battle-blur);
+  text-shadow: 0 1px 2px rgb(4 8 9 / .85);
+}
+#hud :is(#orders-dock:has(> #selection-panel:not([hidden])), #minimap-panel)::after {
+  inset: -1px 22% auto; height: 1px;
+  background: linear-gradient(90deg, transparent, rgb(var(--ember-rgb) / .6), transparent);
+}
+#hud #minimap-panel { --ui-battle-glass: var(--ui-atlas-glass); }
+
+@media (min-width: 821px) {
+  #hud #orders-dock.production-orders:has(> #selection-panel:not([hidden])):has(> #command-panel:not([hidden])) {
+    --dossier-width: 192px;
+    --orders-width: calc(var(--dossier-width) + (var(--order-card-width) + var(--order-card-gap)) * var(--order-columns) - var(--order-card-gap) + 24px);
+    min-height: 0; gap: 4px; border: 0; background: none; box-shadow: none;
+    backdrop-filter: none; -webkit-backdrop-filter: none;
+    &::after { content: none; }
+    & > :is(#selection-panel, #command-panel) {
+      align-self: start; max-height: 100%; border: 1px solid var(--ui-rim); border-radius: var(--ui-r-panel);
+      background: var(--ui-battle-glass); box-shadow: var(--ui-shadow);
+      backdrop-filter: var(--ui-battle-blur); -webkit-backdrop-filter: var(--ui-battle-blur);
+    }
+  }
+}
+
+/* ---------- Dossier ---------- */
+#hud #orders-dock .selection-heading h2 { color: var(--ui-ink); font: 600 17px/1.25 var(--font-sans); letter-spacing: .04em; }
+#btn-sel-remove {
+  order: 2; display: inline-flex; flex: none; align-items: center; justify-content: center; width: 24px; height: 24px; padding: 0;
+  border: 0; border-radius: 4px; background: none; color: var(--ui-ink-3); cursor: pointer;
+}
+#btn-sel-remove .hud-svg { flex: none; width: 15px; height: 15px; }
+#btn-sel-remove .sel-remove-confirm { display: none; font: 600 11px/1 var(--font-sans); white-space: nowrap; }
+#btn-sel-remove[data-armed] { width: auto; gap: 3px; padding-inline: 5px; }
+#btn-sel-remove[data-armed] .sel-remove-confirm { display: inline; }
+#btn-sel-remove:is(:hover, :focus-visible, [data-armed]) { color: var(--ui-danger-text); background: rgb(var(--ui-danger-rgb) / .12); }
+#btn-sel-remove:focus-visible { outline: 1px solid var(--ui-lack); }
+#hud #orders-dock .sel-portrait-frame > :is(.selection-art, .hud-svg) {
+  display: block; width: 82%; height: 82%; object-fit: contain; color: var(--ui-ink);
+}
+#hud #orders-dock .selection-art { opacity: .88; }
+#hud #orders-dock .sel-stat-grid .stat-chip {
+  display: inline-flex; align-items: center; gap: 4px; height: 22px; color: var(--ui-ink);
+  font: 600 13px/1 var(--figures); font-variant-numeric: tabular-nums;
+}
+#hud #orders-dock .sel-stat-grid .stat-chip > .hud-svg { width: 14px; height: 14px; color: var(--ui-ink-3); }
+#hud #orders-dock .sel-stat-grid .stat-label { margin: 0 2px 0 0; color: var(--ui-ink-2); font: 500 11.5px/1 var(--font-sans); letter-spacing: .06em; }
+#hud #orders-dock .sel-stat-grid .stat-chip.is-full { color: var(--ui-on-ink); }
+#hud #orders-dock .atk-bonus { color: rgb(var(--ember-rgb)); }
+#hud #orders-dock .building-health {
+  display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: baseline; gap: 4px;
+  padding-inline-end: 6px; margin-bottom: 3px; color: var(--ui-ink-2);
+  & > strong { justify-self: end; white-space: nowrap; color: var(--ui-ink); }
+  &.warn > strong { color: var(--ui-on-ink); }
+  &.crit > strong { color: var(--ui-danger-text); }
+}
+#hud #orders-dock .building-health-track {
+  grid-column: 1 / -1; height: 2px; background: rgb(243 237 226 / .12); color: rgb(243 237 226 / .58);
+  & > i { display: block; height: 100%; background: currentColor; }
+}
+#hud #orders-dock .building-health.warn .building-health-track { color: var(--ui-on-ink); }
+#hud #orders-dock .building-health.crit .building-health-track { color: var(--ui-lack); }
+
+/* ---------- Orders: the seal carries state and the name stays on one line ---------- */
+#hud #command-grid .cmd-btn-title { color: var(--ui-ink); font: 500 13px/1.3 var(--font-sans); letter-spacing: 0; }
+#hud #command-grid .cmd-btn[aria-keyshortcuts]::after {
+  top: 5px; right: 6px; bottom: auto; left: auto; min-width: 14px; height: 14px; padding: 0 3px;
+  border: 0; border-radius: 3px; background: rgb(255 255 255 / .07);
+  color: var(--ui-ink-3); font: 600 9.5px/14px var(--figures);
+}
+#hud #command-grid .cmd-btn[aria-disabled="true"] .cmd-icon-frame { opacity: .5; }
+#hud #command-grid .cmd-btn[aria-disabled="true"] .cmd-btn-title { color: var(--ui-ink-2); }
+#hud #command-grid .cant-afford:not(.is-locked, [aria-disabled="true"]) .cmd-icon-frame {
+  outline: 1px dashed rgb(var(--ui-danger-rgb) / .72); outline-offset: -2px;
+}
+#hud #command-grid .cant-afford:not(.is-locked, [aria-disabled="true"]) .cmd-icon-frame > .hud-svg { color: var(--ui-lack); }
+#hud #command-grid [data-command-state] .cmd-icon-frame::after {
+  content: ''; position: absolute; z-index: 1; inset: 4px auto auto calc(50% + 9px);
+  width: 8px; height: 8px; border-radius: 50%; background: var(--ui-badge-bg);
+  border: 1px solid var(--ui-on-ink); box-shadow: 0 0 0 2px var(--ui-badge-bg); pointer-events: none;
+}
+#hud #command-grid [data-command-state="set"] .cmd-icon-frame::after { background: var(--ui-on-ink); }
+#hud #command-grid [data-command-state="pending"] .cmd-icon-frame::after { border-right-style: dashed; }
+#hud #command-grid [data-command-state="done"] .cmd-icon-frame::after {
+  width: 7px; height: 4px; border-width: 0 0 1.5px 1.5px; border-radius: 0; transform: rotate(-45deg);
+}
+
+/* Resource glyphs use the same ink and shapes as the treasury. */
+#cmd-tooltip .cost-item {
+  display: inline-flex; align-items: center; gap: 3px; margin-right: 7px; color: var(--ui-ink);
+}
+#cmd-tooltip .cost-item .cost-glyph { width: 12px; height: 12px; color: inherit; }
+#cmd-tooltip .cost-item.lack { color: var(--ui-danger-text); }
+
+/* The same ink colour follows a command into the queue and the production strip. */
+#hud :is(#command-grid .cmd-icon-frame, #sel-queue, #production-strip) .field-command-icon { color: var(--ui-ink); }
+#hud #command-grid .cmd-btn.active .cmd-icon-frame > .hud-svg { color: var(--ui-on-ink); }
+
+@media (min-width: 641px) {
+  #hud #orders-dock:has(#tactical-tabs:not([hidden])) { --orders-height: min(218px, 41dvh); }
+}
+
+/* ---------- Seal-grid decks (villager build, producers): the key rides the seal's shoulder ---------- */
+#hud #orders-dock #command-grid .cmd-btn[aria-keyshortcuts]::after {
+  top: 36px; right: auto; bottom: auto; left: calc(50% + 12px);
+  background: var(--ui-badge-bg); box-shadow: inset 0 0 0 1px var(--ui-rim-strong);
+}
+@media (min-width: 821px) {
+  #hud #orders-dock.production-orders #command-grid .cmd-btn[aria-keyshortcuts]::after { top: 25px; left: calc(50% + 7px); }
+}
+@media (max-width: 580px) {
+  #hud #orders-dock.production-orders:has(#vil-build-tabs:not(.hidden)) { --orders-height: min(254px, 45dvh); }
+}
+
+/* ---------- Segmented switches (build categories, tactical groups): the speed track's shape ---------- */
+#hud :is(.cmd-seg-tabs, #tactical-tabs:not([hidden])) {
+  display: inline-flex; gap: 0; height: 26px; padding: 2px; box-sizing: border-box; border-radius: 13px;
+  background: var(--ui-track); box-shadow: var(--ui-track-shadow);
+}
+#hud .cmd-seg-tabs.hidden { display: none; }
+#hud :is(.cmd-seg-btn, #tactical-tabs button) {
+  display: inline-flex; align-items: center; gap: 4px; height: 22px; padding: 0 10px; border: 0; border-radius: 11px;
+  background: none; box-shadow: none; color: var(--ui-ink-2); font: 500 11.5px/1 var(--font-sans); letter-spacing: .06em;
+}
+#hud :is(.cmd-seg-btn, #tactical-tabs button) .hud-svg { width: 13px; height: 13px; }
+#hud :is(.cmd-seg-btn, #tactical-tabs button):hover { color: var(--ui-ink); background: rgb(255 255 255 / .06); }
+#hud :is(.cmd-seg-btn.active, #tactical-tabs button[aria-pressed="true"]) {
+  background: rgb(255 255 255 / .16); box-shadow: inset 0 0 0 1px rgb(var(--ember-rgb) / .55); color: var(--ui-ink);
+}
+#hud .cmd-head-action {
+  height: 26px; padding: 0 10px; gap: 5px; border-radius: 13px; background: none; box-shadow: inset 0 0 0 1px var(--ui-rim);
+  color: var(--ui-ink-2); font: 500 11.5px/1 var(--font-sans); letter-spacing: .06em;
+}
+#hud .cmd-head-action .hud-svg { color: var(--ui-lack); opacity: 1; }
+#hud .cmd-head-action:hover { color: var(--ui-ink); background: rgb(var(--ui-danger-rgb) / .1); box-shadow: inset 0 0 0 1px var(--ui-danger-rim); }
+#hud #command-panel .command-heading h3 { color: var(--ui-ink-2); font: 600 11.5px/1 var(--font-sans); letter-spacing: .14em; }
+#hud #cmd-future { color: var(--ui-ink-3); font: 500 11.5px/1.2 var(--font-sans); letter-spacing: .08em; border-top: 1px solid var(--ui-hair) !important; }
+#hud #cmd-future:hover { color: var(--ui-ink); background: none; }
+#hud #command-grid .cmd-group-heading { color: var(--ui-ink-3); font: 600 11px/1 var(--font-sans); letter-spacing: .14em; }
+
+/* ---------- Dossier variants ---------- */
+#hud #orders-dock .faction-badge:not(.enemy, .ace) { padding: 0; border: 0; background: none; color: var(--ui-ink-3); font: 500 11.5px/1.2 var(--font-sans); letter-spacing: .08em; }
+#hud #orders-dock .faction-badge.enemy { border-radius: 9px; }
+/* unit sheet: label left, figure right, one hairline per row */
+#hud #orders-dock.production-orders .sel-stat-grid:has(.stat-label) .stat-chip {
+  justify-content: space-between; height: 19px; border-bottom: 1px solid var(--ui-hair);
+}
+#hud #orders-dock #sel-inspector[data-kind="building"] .stat-chip:has(.stat-label) {
+  display: grid; grid-template-columns: 14px minmax(0, 1fr) max-content; gap: 6px;
+  padding-inline-end: 6px; border-bottom-color: rgb(243 237 226 / .07);
+  & .stat-label { margin: 0; text-align: start; }
+  & > span:last-child { position: relative; text-align: end; white-space: nowrap; }
+  & .atk-bonus { position: absolute; inset: -1px auto auto 100%; }
+}
+#hud #orders-dock .sel-stat-grid .stat-chip:last-child { border-bottom: 0; }
+#hud #orders-dock :is(.sel-desc, .sel-role, .sel-detail-col > p) { color: var(--ui-ink-2); font: 500 11.5px/1.45 var(--font-sans); }
+/* the work queue: round icons, a thin ember track */
+#hud #sel-queue { border-top-color: var(--ui-hair); }
+#hud #sel-queue .queue-icon { border-radius: 50%; overflow: hidden; background: var(--seal); box-shadow: var(--seal-ring); }
+#hud #sel-queue .queue-chip { border-radius: 50%; overflow: hidden; background: var(--seal); box-shadow: inset 0 0 0 1px var(--ui-rim-strong); }
+#hud #sel-queue .queue-row b { color: var(--ui-ink); font: 600 12.5px/1.2 var(--font-sans); }
+#hud #sel-queue .queue-row span { color: var(--ui-ink-2); font: 600 11px/1 var(--figures); }
+#hud #sel-queue .queue-track { height: 3px; border-radius: 2px; background: rgb(255 255 255 / .1); box-shadow: none; }
+#hud #sel-queue .queue-track i { border-radius: 2px; background: rgb(var(--ember-rgb)); }
+#hud #sel-queue .queue-rest small { color: var(--ui-ink-3); font: 500 11px/1 var(--font-sans); letter-spacing: .08em; }
+
+/* ---------- Group roster: rounded portrait tiles, a 2px health line ---------- */
+#hud #sel-grid .unit-tile {
+  border: 0; border-radius: var(--ui-r-chip); overflow: hidden; background: var(--seal);
+  box-shadow: inset 0 0 0 1px var(--ui-rim-strong); transform: none;
+}
+#hud #sel-grid .unit-tile:hover { transform: none; box-shadow: inset 0 0 0 1px rgb(var(--ember-rgb) / .7); }
+#hud #sel-grid .unit-tile > :is(.selection-art, .hud-svg) {
+  display: block; width: 78%; height: 78%; max-width: 30px; max-height: 30px; margin: auto;
+  object-fit: contain; color: var(--ui-ink);
+}
+#hud #sel-grid .unit-tile-hp { inset: auto 4px 3px; height: 2px; background: rgb(0 0 0 / .6); }
+#hud #sel-grid .unit-tile-hp > div { background: var(--ui-success); }

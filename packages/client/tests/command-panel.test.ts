@@ -142,20 +142,28 @@ function byTitle(title: string) {
 }
 
 describe('command deck', () => {
-  it('shows the full villager build catalog immediately, with future buildings locked', () => {
+  it('keeps future villager buildings in an expandable catalog without assigning hotkeys to locked options', () => {
     panel.renderCommandButtons([unit], player, vi.fn());
     const disclosure = element('cmd-future');
     const future = buttons().filter(btn => btn.classList.contains('is-locked'));
     expect(future).toHaveLength(5);
-    expect(disclosure.hidden).toBe(true);
+    expect(disclosure.hidden).toBe(false);
+    expect(disclosure.getAttribute('aria-expanded')).toBe('false');
+    disclosure.dispatchEvent(new Event('click'));
     panel.renderCommandButtons([unit], { ...player, resources: { ...player.resources, wood: 1 } }, vi.fn());
+    expect(disclosure.getAttribute('aria-expanded')).toBe('true');
     expect(byTitle('房屋').dataset.productId).toBe('house');
-    expect(future.every(btn => btn.disabled && btn.getAttribute('aria-keyshortcuts') === null)).toBe(true);
+    expect(future.every(btn => btn.getAttribute('aria-disabled') === 'true' && btn.getAttribute('aria-keyshortcuts') === null)).toBe(true);
+    future[0]!.dispatchEvent(new Event('focus'));
+    expect(element('cmd-tooltip').innerHTML).toContain('解锁');
+    future[0]!.dispatchEvent(new Event('click'));
+    expect(game.pendingBuildDefId).toBeNull();
     game.villagerBuildTab = 'mil';
     panel.renderCommandButtons([{ ...unit, id: 8 }], player, vi.fn());
-    expect(disclosure.hidden).toBe(true);
+    expect(disclosure.hidden).toBe(false);
+    expect(disclosure.getAttribute('aria-expanded')).toBe('false');
     expect(buttons()[0]?.dataset.productId).toBe('barracks');
-    expect(buttons().filter(btn => btn.disabled)).toHaveLength(6);
+    expect(buttons().filter(btn => btn.getAttribute('aria-disabled') === 'true')).toHaveLength(6);
   });
 
   it('reserves QWER for unlocked economic buildings, then promotes the unlocked unique', () => {
@@ -169,13 +177,13 @@ describe('command deck', () => {
       expect(game.pendingBuildDefId).toBe(id);
     }
     const locked = byTitle(registry.getEntity('obsidian_forge').displayName);
-    expect(locked.disabled).toBe(true);
+    expect(locked.getAttribute('aria-disabled')).toBe('true');
     expect(locked.getAttribute('aria-keyshortcuts')).toBeNull();
     panel.activeCommandHotkeys.get('KeyS')?.();
     expect(sendCommand).toHaveBeenLastCalledWith({type: 'stop', playerId: 0, entityIds: [unit.id]});
     panel.renderCommandButtons([unit], {...player, age:'castle'}, vi.fn());
     expect(buttons()[0]?.classList.contains('cmd-unique')).toBe(true);
-    expect(byTitle(registry.getEntity('obsidian_forge').displayName).disabled).toBe(false);
+    expect(byTitle(registry.getEntity('obsidian_forge').displayName).getAttribute('aria-disabled')).toBeNull();
   });
 
   it('shows training keys on demand and leaves research and age advancement unbound', () => {
@@ -191,26 +199,35 @@ describe('command deck', () => {
     expect(panel.activeCommandHotkeys.has('KeyW')).toBe(false);
   });
 
-  it('names the four opening town-center actions directly and keeps the same order strip while training', () => {
+  it('shows the opening town-center actions in the production grid and keeps the cards mounted while training', () => {
     const town: EntityRenderState = { ...unit, defId: 'town_center', kind: 'building' };
     panel.renderCommandButtons([town], player, vi.fn());
-    expect(element('command-panel').dataset.layout).toBe('town-center');
+    expect(element('orders-dock').classList.contains('production-orders')).toBe(true);
     expect(element('command-title').textContent).toBe('');
-    const labels = buttons().map(btn => btn.querySelector('.cmd-btn-title')!.textContent);
-    expect(labels).toEqual(expect.arrayContaining(['训练村民', '研发织布机', '晋升封建时代', '警钟避难']));
-    panel.renderCommandButtons([{ ...town, productionQueue: [{ kind: 'unit', id: 'villager', progressTicks: 4, totalTicks: 500 }] }], player, vi.fn());
-    expect(element('command-panel').dataset.layout).toBe('town-center');
+    const cards = buttons();
+    const labels = cards.map(btn => btn.querySelector('.cmd-btn-title')!.textContent);
+    expect(labels).toEqual(expect.arrayContaining(['训练村民', '织布机', '晋升封建时代', '警钟避难']));
+    const rally = byTitle('设置集结点');
+    expect(rally.dataset.commandState).toBeUndefined();
+    panel.renderCommandButtons([{ ...town, rallyX: 1000, rallyY: 1000,
+      productionQueue: [{ kind: 'unit', id: 'villager', progressTicks: 4, totalTicks: 500 }] }], player, vi.fn());
+    expect(element('orders-dock').classList.contains('production-orders')).toBe(true);
+    expect(buttons()[0]).toBe(cards[0]);
+    expect(rally.querySelector('.cmd-btn-status')).toBeNull();
+    expect(rally.dataset.commandState).toBe('set');
+    rally.dispatchEvent(new Event('focus'));
+    expect(element('cmd-tooltip').innerHTML).toContain('已设集结');
   });
 
-  it('shows damaged building durability and gives single units a numeric health value', () => {
+  it('shows the building health ratio at full health and while damaged', () => {
     const building: EntityRenderState = { ...unit, kind: 'building', defId: 'town_center', hp: 2400, maxHp: 2400 };
     const inspector = element('sel-inspector');
     select([building]);
-    expect(inspector.innerHTML).not.toContain('hp-track');
-    expect(inspector.innerHTML).not.toContain('2400 / 2400');
+    expect(inspector.innerHTML).toContain('<span>生命</span><strong>2400/2400</strong>');
+    expect(inspector.innerHTML).toContain('width:100%');
     select([{ ...building, hp: 500 }]);
-    expect(inspector.innerHTML).toContain('sel-durability crit');
-    expect(inspector.innerHTML).toContain('500 / 2400');
+    expect(inspector.innerHTML).toContain('building-health crit');
+    expect(inspector.innerHTML).toContain('500/2400');
     select([unit]);
     expect(inspector.innerHTML).not.toContain('hp-track');
     expect(inspector.innerHTML).toContain('<span>生命</span><strong>30</strong>');
@@ -224,16 +241,18 @@ describe('command deck', () => {
     panel.renderCommandButtons([unit], {...player, resources:{...player.resources, wood:0}}, before);
     const house = byTitle('房屋');
     expect(house.classList.contains('cant-afford')).toBe(true);
-    const cost = house.querySelector('.cmd-btn-cost')!;
-    expect(cost.innerHTML).toContain('data-short="' + registry.getEntity('house').cost!.wood + '"');
+    expect(house.querySelector('.cmd-btn-status')).toBeNull();
+    expect(house.innerHTML).not.toContain('cost-item');
+    expect(house.getAttribute('aria-label')).toContain('资源不足');
     house.dispatchEvent(new Event('mouseenter'));
-    expect(element('cmd-tooltip').innerHTML).toContain('data-short=');
+    expect(element('cmd-tooltip').innerHTML).toContain('class="cost-item lack" data-resource="wood"');
+    expect(element('cmd-tooltip').innerHTML).not.toContain('data-short');
     house.dispatchEvent(new Event('pointerdown'));
     panel.renderCommandButtons([unit],player,after);
     expect(byTitle('房屋')).toBe(house);
     expect(house.classList.contains('cant-afford')).toBe(false);
-    expect(cost.innerHTML).not.toContain('data-short=');
-    expect(element('cmd-tooltip').innerHTML).not.toContain('data-short=');
+    expect(house.getAttribute('aria-label')).not.toContain('资源不足');
+    expect(element('cmd-tooltip').innerHTML).not.toContain('cost-item lack');
     house.dispatchEvent(new Event('click'));
     expect(game.pendingBuildDefId).toBe('house');
     expect(after).toHaveBeenCalledOnce();
@@ -263,7 +282,7 @@ describe('command deck', () => {
     for (const [i,name] of ['攻击移动','停止待命','轰击地面','方阵队形','散阵躲避','分翼包抄'].entries())
       expect(names[i]).toContain(name);
     const flank = byTitle('分翼包抄');
-    expect(flank.querySelector('.cmd-btn-cost')!.hidden).toBe(true);
+    expect(flank.querySelector('.cmd-btn-status')).toBeNull();
     flank.dispatchEvent(new Event('focus'));
     expect(element('cmd-tooltip').innerHTML).toContain('从两翼夹击敌阵');
     const keys = ['attackMove','stop','attackGround','formationBox','formationStaggered','formationFlank'] as const;
@@ -280,8 +299,8 @@ describe('command deck', () => {
     expect(new Set(glyphs).size).toBe(keys.length);
     glyphs.forEach((glyph, i) => {
       expect(glyph).toBe(hudIcon(keys[i]!));
-      const faces = [...glyph.matchAll(/fill="(#[a-f\d]{6})"/gi)].map(match => match[1]);
-      expect(new Set(faces).size).toBeGreaterThan(1);
+      expect(glyph).toContain('/assets/ui/generated/controls/' + keys[i] + '.png');
+      expect(glyph).not.toContain('<svg');
       expect(buttons()[i]?.innerHTML).toContain(glyph);
     });
   });
@@ -319,18 +338,17 @@ describe('command deck', () => {
     expect(sendCommand).toHaveBeenCalledTimes(2);
   });
 
-  it('shows a quiet idle queue only for a completed owned production building and labels its combat stats', () => {
+  it('shows the selection queue only while a building has a project and labels its combat stats', () => {
     const town: EntityRenderState = { ...unit, kind: 'building', defId: 'town_center' };
     const queue = element('sel-queue');
     select([town]);
-    expect(queue.innerHTML).toBe('<span class="queue-idle">队列空闲</span>');
+    expect(queue.innerHTML).toBe('');
     const stats = element('sel-inspector').innerHTML;
     for (const label of ['攻击', '射程', '护甲']) expect(stats).toContain(`class="stat-label">${label}</small>`);
     select([{ ...town, productionQueue: [{ kind: 'tech', id: 'loom', progressTicks: 2, totalTicks: 10 }] }]);
-    expect(queue.innerHTML).not.toContain('队列空闲');
     expect(queue.querySelector('.queue-row > span')!.textContent).toBe('20%');
     select([town]);
-    expect(queue.innerHTML).toContain('队列空闲');
+    expect(queue.innerHTML).toBe('');
     for (const selected of [[{ ...town, ownerId: 1 }], [{ ...town, defId: 'farm' }],
       [{ ...town, constructionProgress: 0.75 }], [town, { ...town, id: 8 }], [unit]]) {
       select(selected);

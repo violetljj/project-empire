@@ -2,10 +2,9 @@ import { AGE_ORDER, MILLI_TILE, SIM_TPS, type CivilizationDef, type CombatStance
 import { ageAdvanceIssue, openAgeBranchModal } from '../ui/age-branch-modal.js';
 import { summarizeBuildingAura } from '../ui/campaign-heraldry.js';
 import { hudIcon, type HudIconKey } from '../ui/svg-icons.js';
-import { bindProductionIconFallback } from '../ui/production-icon.js';
 import { clearCommandTiles, syncCommandStates, canAfford, formatCostHtml, COST_GLYPHS, type CommandButton } from './command-card.js';
 import { addCivicCommands, addTurretCommands } from '../ui/building-commands.js';
-import { disarmRemoval, removalArmed, removalCard, removalKey, sendVillagersToShelter } from '../ui/selection-orders.js';
+import { disarmRemoval, removalAction, removalArmed, removalKey, sendVillagersToShelter } from '../ui/selection-orders.js';
 import { cancelLastProduction } from '../ui/queue-cancel.js';
 import { exclusiveChoices, exclusiveLock } from '../ui/exclusive-research.js';
 import { appendTradeCargo } from './trade-cargo.js';
@@ -17,6 +16,7 @@ import { BUILD_TABS, type BuildTab, canAttackGround, canBuildWith, game, registr
 
 const vilBuildTabsEl = document.getElementById('vil-build-tabs')!;
 const cmdStopBtn = document.getElementById('btn-cmd-stop') as HTMLButtonElement | null;
+const removeButton = document.getElementById('btn-sel-remove') as HTMLButtonElement | null;
 const cmdGridEl = document.getElementById('command-grid')!;
 const tacticalTabsEl = document.getElementById('tactical-tabs')!;
 const commandPanelEl = document.getElementById('command-panel')!;
@@ -27,7 +27,6 @@ let activeStopHandler: (() => void) | null = null;
 let disclosureContext = '';
 let patrolUnits: number[] | null = null;
 
-bindProductionIconFallback(cmdGridEl);
 function showTacticalPage(): void {
   if (tacticalTabsEl.dataset.paged !== 'true') return;
   for (const tile of cmdGridEl.querySelectorAll<HTMLElement>('.cmd-btn')) tile.hidden = tile.classList.contains('other-tactical-group');
@@ -41,6 +40,10 @@ futureButton.addEventListener('click', () => {
 type AddButton = (button: CommandButton) => void;
 
 export const activeCommandHotkeys = new Map<string, (shiftKey?: boolean) => void>();
+removeButton?.addEventListener('click', () => activeCommandHotkeys.get('Delete')?.());
+removeButton?.addEventListener('keydown', event => {
+  if (event.repeat && (event.key === 'Enter' || event.code === 'Space')) event.preventDefault();
+});
 const uniqueTechIds = new Set([...registry.civilizations.values()].flatMap(civ => civ.uniqueTechIds));
 const uniqueUnitIds = new Set([...registry.civilizations.values()].flatMap(uniqueUnitsOf));
 const uniqueBuildingIds = new Set([...registry.civilizations.values()].flatMap(uniqueBuildingsOf));
@@ -71,6 +74,7 @@ export function clearCommandSelection(): void {
   commandPanelEl.hidden = true;
   vilBuildTabsEl.classList.add('hidden');
   cmdStopBtn?.classList.add('hidden');
+  if (removeButton) removeButton.hidden = true;
   activeStopHandler = null;
   cmdGridEl.innerHTML = '';
   activeCommandHotkeys.clear();
@@ -81,6 +85,7 @@ export function clearCommandSelection(): void {
 }
 
 export function mountBuildTabs(): void {
+  if (removeButton) removeButton.innerHTML = `${hudIcon('discard')}<span class="sel-remove-confirm" aria-hidden="true">确认</span>`;
   const badgeStyle = document.createElement('style');
   badgeStyle.textContent = `
     #command-grid .cmd-btn[data-counter] { border-color:#af9358; box-shadow:inset 0 0 0 1px #bd9e5b55; }
@@ -223,8 +228,10 @@ function addResearchCommands(producers: EntityRenderState[], p0: PlayerHudState,
       costHtml: formatCostHtml(cost, p0.resources),
       affordable: canAfford(p0.resources, cost),
       subject: { kind: 'tech', id: techId },
-      specialization: !!tDef.exclusiveGroup, disabled: !!(requiredAge || status), requiredAge, status, reason: lock || prereqDesc || undefined,
-      tooltipHtml: `<strong>${tDef.displayName}</strong><div class="tip-desc">${lock || `${prereqDesc}${tDef.description}`}</div>`,
+      specialization: !!tDef.exclusiveGroup, disabled: !!(requiredAge || status), requiredAge, status,
+      stateMark: researchState === '已研发' ? 'done' : researchState === '已排入研发' ? 'pending' : undefined,
+      reason: lock || prereqDesc || undefined,
+      tooltipHtml: `<strong>${tDef.displayName}</strong><div class="tip-desc">${tDef.description}</div>`,
       onClick: () => {
         if (!canAfford(p0.resources, cost)) { sound.playError(); showToast('研究资源不足', 'warn'); return; }
         sound.playSelectBuilding(host.defId, registry.getEntity(host.defId).tags);
@@ -253,7 +260,7 @@ function addResearchCommands(producers: EntityRenderState[], p0: PlayerHudState,
           reason: ageIssue,
           disabled: !!ageIssue,
           subject: { kind: 'age', id: nextAge },
-          tooltipHtml: `<strong>晋升 ${ageDef.displayName}</strong><div class="tip-desc">${ageIssue && ageIssue !== '晋升资源不足' ? `${ageIssue}。` : ''}解锁全新建筑、精锐兵种、高阶科技与双路线战略抉择。</div>`,
+          tooltipHtml: `<strong>晋升 ${ageDef.displayName}</strong>`,
           onClick: () => {
             sound.playSelectBuilding(first.defId, bDef?.tags);
             openAgeBranchModal(first.id, nextAge);
@@ -500,6 +507,7 @@ export function renderCommandButtons(
       !first.garrisonCount || !registry.getEntity(first.defId).tags.includes('transport'))) setAttackOrder(null);
   if (!first || first.ownerId !== game.localPlayerId) {
     disarmRemoval();
+    if (removeButton) removeButton.hidden = true;
     commandPanelEl.hidden = true;
     ordersDockEl.classList.remove('production-orders');
     disclosureContext = '';
@@ -542,7 +550,7 @@ export function renderCommandButtons(
   const prices = game.latestSnapshot?.marketPrices;
   const choices = buildings ? exclusiveChoices(registry, p0, game.latestSnapshot?.entities ?? []) : undefined;
   const rallyStatus = !rallyBuildings.length ? undefined : game.attackOrder === 'set_rally' ? '选择目标'
-    : rallyBuildings.every(e => e.rallyX !== undefined && e.rallyY !== undefined) ? '已设集结' : '右键直设';
+    : rallyBuildings.every(e => e.rallyX !== undefined && e.rallyY !== undefined) ? '已设集结' : '右键可设';
   const threat = rallyBuildings.length && game.latestSnapshot ? visibleEnemyForce(game.latestSnapshot, registry.entities) : undefined;
   const civicKey = [rallyStatus, threat?.type, threat?.armorClass, sel.map(e => [!!e.townBellActive, !!e.gateLocked, e.turretUpgrade, e.pendingTurretUpgrade].join(',')).join('|'),
     p0.autoReseedFarms, prices?.food, prices?.wood, prices?.stone,
@@ -579,7 +587,7 @@ export function renderCommandButtons(
     if (choices) addResearchCommands(sel, p0, civ, addBtn, choices, ageIssue);
   } else if (hasVillager) {
     addVillagerCommands(sel, p0, civ, addBtn, updateHud);
-    addBtn({ title: '就近避难', explicitKey: 'G', fallbackIconKey: 'shield', costHtml: '村民分别进入最近且有空位的己方建筑。',
+    addBtn({ title: '就近避难', explicitKey: 'G', fallbackIconKey: 'shelter', costHtml: '村民分别进入最近且有空位的己方建筑。',
       onClick: () => sendVillagersToShelter(sel) });
   } else if (sel.some(e => e.kind === 'unit')) {
     addTacticalCommands(sel, addBtn, updateHud);
@@ -588,8 +596,9 @@ export function renderCommandButtons(
   }
   if (rallyStatus) {
     // Keep the rally action beside the first order even on a dock with a long roster.
-    cards.splice(1, 0, { id: 'set-rally', title: '设置集结点', explicitKey: 'G', fallbackIconKey: 'signalPin',
+    cards.splice(1, 0, { id: 'set-rally', title: '设置集结点', explicitKey: 'G', fallbackIconKey: 'rally',
       active: game.attackOrder === 'set_rally', status: rallyStatus,
+      stateMark: rallyStatus === '已设集结' ? 'set' : undefined,
       costHtml: '左键指定集结点（或直接右键地图/资源/目标快速设置）',
       onClick: () => {
         setAttackOrder(game.attackOrder === 'set_rally' ? null : 'set_rally');
@@ -604,7 +613,7 @@ export function renderCommandButtons(
       status: first.garrisonCount ? `${first.garrisonCount} 人在载` : '空载',
       costHtml: transport ? '选择登陆海岸，运输船靠岸后全员卸载' : '让全部乘员在车旁下车',
       active: transport ? game.attackOrder === 'land_transport' : undefined,
-      disabled: !first.garrisonCount, fallbackIconKey: 'carry', onClick: () => {
+      disabled: !first.garrisonCount, fallbackIconKey: 'unload', onClick: () => {
         if (transport) {
           setAttackOrder(game.attackOrder === 'land_transport' ? null : 'land_transport');
           if (game.attackOrder) showToast('左键选择登陆海岸，右键或 Esc 取消');
@@ -630,33 +639,40 @@ export function renderCommandButtons(
     }
     cards.sort((a,b) => groups.indexOf(a.group!) - groups.indexOf(b.group!));
   }
-  if (demolishIdKey) {
-    addBtn(removalCard(sel, demolishIdKey, () => { invalidateCommands(); updateHud(); }));
-  }
+  const removal = demolishIdKey
+    ? removalAction(sel, demolishIdKey, () => { invalidateCommands(); updateHud(); })
+    : undefined;
   const townCenter = isSingleBuilding && registry.getEntity(first.defId).tags.includes('town_center');
-  const paired = isSingleBuilding && cards.length >= 2 && cards.length <= 4;
-  commandPanelEl.dataset.layout = townCenter ? 'town-center' : paired ? 'paired' : 'grid';
   const combatDeck = tactical && cards.some(card => card.id === 'patrol');
   // Five four-character labels fit the command rail when adjacent cells share their gutter.
   cmdGridEl.style.columnGap = combatDeck ? '0' : '';
-  // The opening town has five actions. Keep them on one rail when there's room.
-  cmdGridEl.style.gridTemplateColumns = townCenter && cards.length === 5
-    ? 'repeat(auto-fit, minmax(min(100%, max(20%, 88px)), 1fr))'
-    : combatDeck ? 'repeat(auto-fit, minmax(min(100%, max(20%, 62px)), 1fr))' : '';
+  cmdGridEl.style.gridTemplateColumns = combatDeck ? 'repeat(auto-fit, minmax(min(100%, max(20%, 62px)), 1fr))' : '';
   if (isSingleBuilding && cards.length > 0) {
     if (cards.every(card => card.subject?.kind === 'unit')) commandTitleEl.textContent = '训练';
     else if (cards.every(card => card.subject?.kind === 'tech')) commandTitleEl.textContent = '研究';
     if (townCenter || cards.length <= 4) {
       for (const card of cards) {
         if (card.subject?.kind === 'unit') card.shortTitle = card.title.replace(/^训练\s+/, '训练');
-        if (card.subject?.kind === 'tech') card.shortTitle = '研发' + (card.shortTitle ?? card.title.replace(/^研发\s+/, ''));
+        if (card.subject?.kind === 'tech') card.shortTitle ??= card.title.replace(/^研发\s+/, '');
         if (card.subject?.kind === 'age') card.shortTitle = card.title.replace(/^升至/, '晋升');
       }
     }
   }
   const context = JSON.stringify([sel.map(e => [e.id,e.defId]),p0.civId,p0.archStyle,p0.age,p0.researchedTechIds,
     game.villagerBuildTab,choices && [...choices.values()].map(t => t.id)]);
-  const rebuilt = syncCommandStates(cmdGridEl,cards,p0,context,activeCommandHotkeys);
+  const rebuilt = syncCommandStates(cmdGridEl,cards,context,activeCommandHotkeys);
+  if (removal) activeCommandHotkeys.set('Delete', removal.run);
+  else activeCommandHotkeys.delete('Delete');
+  if (removeButton) {
+    removeButton.hidden = !removal;
+    if (removal && removeButton.getAttribute('aria-label') !== removal.label) {
+      if (removal.armed) removeButton.setAttribute('data-armed', '');
+      else removeButton.removeAttribute('data-armed');
+      removeButton.setAttribute('aria-label', removal.label);
+      removeButton.dataset.tipTitle = removal.label;
+      removeButton.dataset.tip = removal.description;
+    }
+  }
   if (buildings) for (const tile of cmdGridEl.querySelectorAll<HTMLButtonElement>('.cmd-btn')) {
     if (tile.dataset.productKind !== 'unit') continue;
     const badge = counterBadges.get(tile.dataset.productId!);
@@ -683,9 +699,16 @@ export function renderCommandButtons(
   commandPanelEl.hidden = cards.length === 0;
   const production = (hasVillager || buildings) && cards.length > 0;
   ordersDockEl.classList.toggle('production-orders', production);
-  const futureCount = buildings ? cards.filter(card => card.requiredAge).length : 0;
+  const futureCount = buildings || hasVillager ? cards.filter(card => card.requiredAge).length : 0;
   const currentCount = cards.length - futureCount;
   futureButton.hidden = !futureCount || !currentCount;
+  if (production) {
+    // Leave room for the villager tabs, stop button or a building's future-orders disclosure.
+    const minimumColumns = hasVillager ? 4 : futureButton.hidden && isSingleBuilding ? 1 : 2;
+    const columns = (count: number) => String(Math.max(minimumColumns, Math.min(5, count)));
+    ordersDockEl.style.setProperty('--orders-visible-cols', columns(futureButton.hidden ? cards.length : currentCount));
+    ordersDockEl.style.setProperty('--orders-all-cols', columns(cards.length));
+  }
   const disclosureKey = sel.map(entity => entity.id).join(',') + '/' + game.villagerBuildTab;
   if (disclosureKey !== disclosureContext || futureButton.hidden) {
     futureButton.setAttribute('aria-expanded', 'false');

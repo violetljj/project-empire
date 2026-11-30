@@ -71,7 +71,7 @@ export function shelterVacancy(entity: EntityRenderState, def: EntityDef, capaci
   if (entity.kind !== 'building' || entity.hp <= 0 || entity.action === 'dead' || (entity.constructionProgress ?? 1) < 1 ||
       !def.garrison?.allowedTags.includes('villager') || capacity <= 0) return;
   const available = Math.max(0, capacity - (entity.garrisonCount ?? 0));
-  return { available, capacity, full: available === 0, label: `避难余量 ${available} / ${capacity}` };
+  return { available, capacity, full: available === 0, label: `庇护空位 ${available} / ${capacity}` };
 }
 
 interface PlayerDefinitions {

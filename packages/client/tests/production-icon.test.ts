@@ -1,6 +1,6 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import { assets, registry } from '../src/app/game-state.js';
-import { productionIconMarkup, resolveProductionIcon, type ProductionSubject } from '../src/ui/production-icon.js';
+import { fieldProductionIconMarkup, productionIconMarkup, resolveProductionIcon, type ProductionSubject } from '../src/ui/production-icon.js';
 import { techIconKey } from '../src/ui/svg-icons.js';
 
 vi.mock('../src/app/game-state.js', async () => {
@@ -39,10 +39,27 @@ it('shows the actual town-center tools and keeps the two transportation upgrades
     const card = productionIconMarkup(fallback, 'cmd-icon', 'tool-test');
     const queue = productionIconMarkup(fallback, '', 'tool-test');
     expect(card).toEqual(queue);
-    expect(card).toContain('viewBox="0 0 32 32"');
+    expect(card).toContain('/assets/ui/generated/technology/' + id + '.png');
   }
   expect(productionIconMarkup(icon('tech', 'wheelbarrow'), '', 'cart-test'))
     .not.toEqual(productionIconMarkup(icon('tech', 'hand_cart'), '', 'cart-test'));
+});
+
+it('uses generated ink masks for field portraits, orders and research', () => {
+  const subjects = [
+    ['building', 'house'], ['building', 'farm'], ['building', 'mill'], ['building', 'lumber_camp'],
+    ['unit', 'villager'], ['unit', 'archer'], ['unit', 'spearman'], ['unit', 'knight'],
+    ['tech', 'loom'], ['tech', 'wheelbarrow'], ['tech', 'town_watch'], ['age', 'castle'],
+  ] as const;
+  const icons = subjects.map(([kind, id]) => fieldProductionIconMarkup({ kind, id }));
+  expect(new Set(icons).size).toBe(subjects.length);
+  for (const icon of icons) {
+    expect(icon).toContain('ui-ink-image');
+    expect(icon).not.toMatch(/<img|<svg/i);
+  }
+  expect(icons[0]).toContain('/assets/ui/generated/buildings/house.png');
+  expect(icons.at(-1)).toContain('/assets/ui/generated/technology/age-castle.png');
+  expect(assets.getIconUrl).not.toHaveBeenCalled();
 });
 
 it('honors content-pack artwork and keeps a meaningful fallback when an icon is absent', () => {
@@ -81,11 +98,12 @@ it('assigns a distinct visible artwork to every base technology and each age', (
   }
 });
 
-it('keeps a keyboard-focused queue tile stable while giving simultaneous SVG gradients distinct IDs', () => {
+it('reuses the same stable research mask across simultaneous queue tiles', () => {
   const research = icon('tech', 'iron_casting');
   expect(research).toEqual({ glyph: 'techWeapons', artKey: 'iron_casting', url: undefined });
   const first = productionIconMarkup(research, '', 'selection-queue-0');
   expect(first).toEqual(productionIconMarkup(research, '', 'selection-queue-0'));
-  expect(first).toContain('id="product-selection-queue-0-');
-  expect(productionIconMarkup(research, '', 'selection-queue-1')).toContain('id="product-selection-queue-1-');
+  expect(first).toContain('/assets/ui/generated/technology/iron_casting.png');
+  expect(first).not.toContain('<svg');
+  expect(productionIconMarkup(research, '', 'selection-queue-1')).toEqual(first);
 });

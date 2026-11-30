@@ -1,5 +1,6 @@
 import { FogState, MILLI_TILE, type HeroicDossier, type MatchAnalytics, type RenderSnapshot } from '@empire/contracts';
 import { formatMatchTime } from './postmatch-charts.js';
+import { hudIcon } from './svg-icons.js';
 
 const filters = { all: '全部', battle: '战役', diplomacy: '外交', age: '时代' } as const;
 type Filter = keyof typeof filters;
@@ -71,8 +72,10 @@ export class ChronicleDrawer {
     style.textContent = css;
     this.toggle.id = 'btn-chronicle-drawer';
     this.toggle.type = 'button';
-    this.toggle.textContent = '史册';
-    this.toggle.title = '帝国史册';
+    this.toggle.innerHTML = hudIcon('codex');
+    this.toggle.setAttribute('aria-label', '帝国史册');
+    this.toggle.dataset.tipTitle = '帝国史册';
+    this.toggle.dataset.tip = '回顾本局战役、外交与时代大事';
     this.panel.id = 'chronicle-drawer';
     this.panel.setAttribute('aria-label', '帝国史册');
     this.toggle.setAttribute('aria-controls', this.panel.id);

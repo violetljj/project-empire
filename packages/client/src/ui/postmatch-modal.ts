@@ -3,13 +3,14 @@ import type { ContentRegistry } from '@empire/data';
 import type { SoundEngine } from '../audio/sound-engine.js';
 import { game } from '../app/game-state.js';
 import { campaignDialog } from './campaign-heraldry.js';
+import { generatedUiArt } from './generated-ui-art.js';
 import { renderHeroicRoster } from './chronicle-drawer.js';
 import { bindTimelineCursor, buildTimelineSvg, CHART_METRICS, factionColor, formatMatchTime, type ChartMetric } from './postmatch-charts.js';
-import { getCivCrestSvg } from './svg-icons.js';
+import { getCivCrestSvg, hudIcon } from './svg-icons.js';
 import './postmatch-analytics.css';
 
 const REASONS: Record<string, string> = {
-  conquest: '征服胜利', regicide: '弑君胜利', wonder: '奇观胜利', relics: '圣物胜利', sacred_sites: '圣地胜利',
+  conquest: '征服', regicide: '弑君', wonder: '奇观', relics: '圣物', sacred_sites: '圣地',
 };
 const TABS = { overview: '总览排名', timeline: '时间轴曲线', economy: '经济统计', losses: '战损明细', chronicle: '帝国编年史' } as const;
 type Tab = keyof typeof TABS;
@@ -17,6 +18,7 @@ const CHRONICLE_LABELS: Record<ChronicleEntry['kind'], string> = {
   age: '时代晋升', diplomacy: '外交', tribute: '进贡', battle: '战役', raid: '商道劫掠',
   landmark: '城防陷落', wonder: '胜利倒计时', defeat: '势力灭亡', season: '季节', edict: '敕令',
 };
+const ECONOMY_COLUMNS = [['food', '食物'], ['wood', '木材'], ['gold', '黄金'], ['stone', '石料']] as const;
 
 function factionLabel(name: string, colorIndex: number): HTMLSpanElement {
   const label = document.createElement('span');
@@ -47,12 +49,12 @@ export class PostmatchModal {
     this.root.innerHTML = `
       <section class="campaign-book postmatch-book">
         <header class="postmatch-banner">
-          <span class="postmatch-seal"></span><h2 id="postmatch-title"></h2>
-          <p class="postmatch-outcome"></p>
+          <span class="postmatch-seal"></span>
+          <div class="postmatch-result"><h2 id="postmatch-title"></h2><p class="postmatch-outcome"></p></div>
         </header>
         <div class="postmatch-tabs" role="tablist" aria-label="对局复盘">
           ${Object.entries(TABS).map(([id, label]) => `<button type="button" role="tab" id="postmatch-tab-${id}" data-postmatch-tab="${id}"
-            aria-controls="postmatch-${id}">${label}</button>`).join('')}
+            aria-controls="postmatch-${id}">${id === 'chronicle' ? generatedUiArt('policy', 'manual') : ''}${label}</button>`).join('')}
         </div>
         <div id="postmatch-overview" class="postmatch-scores" tabindex="0" role="tabpanel" aria-labelledby="postmatch-tab-overview">
           <table aria-label="各势力最终积分排名">
@@ -70,8 +72,9 @@ export class PostmatchModal {
         <div id="postmatch-economy" class="postmatch-scores" tabindex="0" role="tabpanel" aria-labelledby="postmatch-tab-economy" hidden>
           <p class="postmatch-empty" hidden>本局暂无经济统计。</p>
           <table aria-label="各势力累计采集资源与村民峰值">
-            <thead><tr><th scope="col">势力</th><th scope="col">累计食物</th><th scope="col">累计木材</th>
-              <th scope="col">累计黄金</th><th scope="col">累计石料</th><th scope="col">村民峰值（采样）</th></tr></thead><tbody></tbody>
+            <thead><tr><th scope="col">势力</th>${ECONOMY_COLUMNS.map(([resource, label]) =>
+              `<th scope="col"><span class="postmatch-column-icon">${hudIcon(resource)}累计${label}</span></th>`).join('')}
+              <th scope="col">村民峰值（采样）</th></tr></thead><tbody></tbody>
           </table>
         </div>
         <div id="postmatch-losses" class="postmatch-scores" tabindex="0" role="tabpanel" aria-labelledby="postmatch-tab-losses" hidden>
@@ -93,17 +96,20 @@ export class PostmatchModal {
             </div>
             <ol id="postmatch-chronicle-entries" aria-label="战局纪事"></ol>
             <p id="postmatch-chronicle-empty" class="postmatch-empty" hidden></p>
-            <section aria-labelledby="postmatch-heroes-title">
-              <h3 id="postmatch-heroes-title" class="chronicle-toolbar">功勋与英灵</h3>
-              <ul id="postmatch-heroes" aria-label="功勋与英灵" style="list-style:none;padding:0;line-height:1.65;overflow-wrap:anywhere"></ul>
-            </section>
+            <details class="postmatch-hero-roster">
+              <summary>功勋与英灵</summary>
+              <ul id="postmatch-heroes" aria-label="功勋与英灵"></ul>
+            </details>
           </div>
         </div>
-        <p class="postmatch-save-status" role="status"></p>
         <footer class="postmatch-actions">
-          <button type="button" data-home>返回主页</button><button type="button" data-watch>留场观战</button>
-          <button type="button" data-continue-sandbox hidden>继续经营帝国</button>
-          ${onSaveReplay ? '<button type="button" data-save-replay>保存录像</button><button type="button" data-download-replay>保存并下载</button>' : ''}
+          <p class="postmatch-save-status" role="status"></p>
+          <div class="postmatch-leave">
+            <button type="button" data-home>返回主页</button><button type="button" data-watch>留场观战</button>
+            <button type="button" data-continue-sandbox hidden>继续经营帝国</button>
+          </div>
+          ${onSaveReplay ? `<div class="postmatch-replay"><button type="button" data-save-replay>保存录像</button>
+            <button type="button" data-download-replay data-tip-title="下载录像" data-tip="保存到档案，同时下载录像文件">下载录像</button></div>` : ''}
           <button type="button" data-rematch>再来一局</button>
         </footer>
       </section>`;
@@ -162,11 +168,12 @@ export class PostmatchModal {
     this.root.querySelector('.postmatch-seal')!.innerHTML = getCivCrestSvg(viewer.civId);
     this.root.querySelector('#postmatch-title')!.textContent = won ? '胜利' : '战败';
     this.root.querySelector('.postmatch-outcome')!.textContent =
-      `${REASONS[event.reason] ?? event.reason} · 对局时长 ${formatMatchTime(event.tick)}`;
+      `${REASONS[event.reason] ?? event.reason} · 用时 ${formatMatchTime(event.tick)}`;
     this.snapshot = snapshot;
     this.analytics = analytics;
     this.metric = 'score';
     this.root.querySelector<HTMLSelectElement>('#postmatch-chronicle-filter')!.value = '';
+    this.root.querySelector<HTMLDetailsElement>('.postmatch-hero-roster')!.open = false;
     this.setSaveStatus('');
     this.selectTab('overview');
     for (const btn of this.root.querySelectorAll<HTMLButtonElement>('[data-save-replay], [data-download-replay], [data-watch]')) {
@@ -224,6 +231,7 @@ export class PostmatchModal {
       const faction = row.insertCell();
       const seat = document.createElement('small');
       const home = snapshot.viewerPlayerId < 0 ? game.localPlayerId : snapshot.viewerPlayerId;
+      if (player.playerId === home) row.dataset.viewer = 'true';
       seat.textContent = `${player.playerId + 1} 号 · 第 ${player.team + 1} 队${player.playerId === home ? ' · 我方' : ''}`;
       faction.append(factionLabel(this.civName(player.civId), player.colorIndex), seat);
       row.insertCell().textContent = this.registry.ages.get(player.age)?.displayName ?? player.age;
@@ -254,8 +262,9 @@ export class PostmatchModal {
   }
 
   private renderChronicle(): void {
-    renderHeroicRoster(this.root.querySelector<HTMLElement>('#postmatch-heroes')!,
-      this.analytics?.heroicDossiers ?? this.snapshot?.heroicDossiers ?? []);
+    const heroes = this.analytics?.heroicDossiers ?? this.snapshot?.heroicDossiers ?? [];
+    this.root.querySelector<HTMLElement>('.postmatch-hero-roster')!.hidden = !heroes.length;
+    renderHeroicRoster(this.root.querySelector<HTMLElement>('#postmatch-heroes')!, heroes);
     const filter = this.root.querySelector<HTMLSelectElement>('#postmatch-chronicle-filter')!;
     const list = this.root.querySelector<HTMLOListElement>('#postmatch-chronicle-entries')!;
     const empty = this.root.querySelector<HTMLElement>('#postmatch-chronicle-empty')!;
@@ -264,6 +273,7 @@ export class PostmatchModal {
       .sort((a, b) => a.tick - b.tick);
     const players = new Map(this.snapshot?.players.map(player => [player.playerId, player]));
     const summaries = new Map(this.analytics?.players.map(player => [player.playerId, player]));
+    this.root.querySelector<HTMLElement>('.chronicle-toolbar')!.hidden = !entries.length;
     filter.disabled = !entries.length;
     this.root.querySelector('#postmatch-chronicle-count')!.textContent =
       entries.length ? `${visible.length} / ${entries.length} 条` : '';

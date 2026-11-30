@@ -151,7 +151,7 @@ it.each(['spearman','archer','knight','mangonel'])('recommends a partner for six
 class Node extends EventTarget {
   readonly children: Node[] = [];
   readonly dataset: Record<string,string> = {};
-  readonly style = {};
+  readonly style = { setProperty: vi.fn() };
   readonly attrs = new Map<string,string>();
   readonly classList = { add: vi.fn(), remove: vi.fn(), toggle: vi.fn() };
   className = ''; innerHTML = ''; textContent = '';

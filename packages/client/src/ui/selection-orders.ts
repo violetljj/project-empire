@@ -2,7 +2,6 @@ import type { EntityRenderState } from '@empire/contracts';
 import { game, registry, sendCommand, showToast, sound } from '../app/game-state.js';
 import { seatCapacity } from './garrison-capacity.js';
 import { canBoardCarrier } from './battlefield-cursors.js';
-import type { CommandButton } from '../app/command-card.js';
 
 export function sendVillagersToShelter(selection: EntityRenderState[]): void {
   const snapshot = game.latestSnapshot;
@@ -52,18 +51,16 @@ export function removalArmed(key: string): boolean {
   return !!key && key === armedKey;
 }
 
-export function removalCard(selection: EntityRenderState[], key: string, refresh: () => void): CommandButton {
+export function removalAction(selection: EntityRenderState[], key: string, refresh: () => void) {
   const building = selection[0]!.kind === 'building';
   const action = building ? '拆毁' : '遣散';
   const incomplete = building && selection.some(e => (e.constructionProgress ?? 1) < 1);
   const armed = removalArmed(key);
   return {
-    id: building ? 'demolish-building' : 'dismiss-units',
-    title: armed ? '确认' + action : building ? (incomplete ? '取消 / 拆毁' : '拆毁建筑') : '遣散单位',
-    explicitKey: 'Del', active: armed, status: armed ? '再次确认' : incomplete ? '退未建资源' : '需确认',
-    costHtml: building ? '再次确认后拆除所选建筑，未完工建筑返还未建部分资源。' : '再次确认后遣散所选单位，释放其占用的人口。',
-    fallbackIconKey: 'stop',
-    onClick: () => {
+    label: armed ? '确认' + action : building ? (incomplete ? '取消 / 拆毁' : '拆毁建筑') : '遣散单位',
+    armed,
+    description: building ? '再次确认后拆除所选建筑，未完工部分返还资源。' : '再次确认后遣散所选单位，释放其占用的人口。',
+    run: () => {
       if (armedKey === key) {
         disarmRemoval();
         sendCommand({ type: 'delete_entity', playerId: game.localPlayerId, entityIds: selection.map(e => e.id) });
@@ -73,7 +70,7 @@ export function removalCard(selection: EntityRenderState[], key: string, refresh
         disarmRemoval();
         armedKey = key;
         expiry = setTimeout(() => { disarmRemoval(); refresh(); }, 3500);
-        showToast('3.5 秒内再次点击「确认' + action + '」或按 Del', 'warn');
+        showToast('3.5 秒内点击「确认」或按 Del ' + action + (building ? '建筑' : '单位'), 'warn');
       }
       refresh();
     },

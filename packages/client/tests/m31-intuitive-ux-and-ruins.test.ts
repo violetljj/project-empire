@@ -163,12 +163,12 @@ it('re-evaluates an enemy spearman’s warning when the selected majority change
 it('reports available shelter seats and highlights a full refuge, including hover without a selection', () => {
   const center=entity(50,'town_center',{garrisonCount:2}), def=registry.getEntity(center.defId);
   const max=def.garrison!.capacity;
-  expect(shelterVacancy(center,def,max)).toMatchObject({label:`避难余量 ${max-2} / ${max}`,full:false});
+  expect(shelterVacancy(center,def,max)).toMatchObject({label:`庇护空位 ${max-2} / ${max}`,full:false});
   frame(510,[center]); aimAt([],center);
-  const room=hover(); expect(room?.subtitle).toContain(`避难余量 ${max-2} / ${max}`);
+  const room=hover(); expect(room?.subtitle).toContain(`庇护空位 ${max-2} / ${max}`);
   const priorColor=room?.accentColor;
   const full={...center,garrisonCount:max}; frame(511,[full]); aimAt([],full);
-  expect(hover()?.subtitle).toContain(`避难余量 0 / ${max}`); expect(hover()?.accentColor).not.toBe(priorColor);
+  expect(hover()?.subtitle).toContain(`庇护空位 0 / ${max}`); expect(hover()?.accentColor).not.toBe(priorColor);
 });
 
 it('right-clicks a full wall with every eligible archer and an allied caravan with only selected combatants', () => {

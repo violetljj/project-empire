@@ -1,10 +1,10 @@
 import { AGE_ORDER, type AgeId, type ArchStyleId, type ArmorClass, type CivilizationDef, type EntityDef, type EntityRenderState, type PlayerHudState, type RenderSnapshot, type TechDef } from '@empire/contracts';
 import type { ContentRegistry } from '@empire/data';
 import { uniqueBuildingsOf, uniqueUnitsOf } from '../civ-roster.js';
-import type { AssetManager } from '../assets/asset-manager.js';
-import { campaignDialog, campaignPortrait, specialty, summarizeBuildingAura } from './campaign-heraldry.js';
-import { getCivCrestSvg, hudIcon, techIconKey } from './svg-icons.js';
-import { bindProductionIconFallback, productionIconMarkup, resolveProductionIcon } from './production-icon.js';
+import { campaignDialog, specialty, summarizeBuildingAura } from './campaign-heraldry.js';
+import { getCivCrestSvg, hudIcon } from './svg-icons.js';
+import { fieldProductionIconMarkup } from './production-icon.js';
+import { generatedUiArt } from './generated-ui-art.js';
 import { renderCivRules } from './skirmish-lobby.js';
 import { exclusiveChoices, exclusiveLock } from './exclusive-research.js';
 import './tech-tree.css';
@@ -46,7 +46,7 @@ const resourceLabels = [['food', '食'], ['wood', '木'], ['gold', '金'], ['sto
 
 function costMarkup(cost: EntityDef['cost']): string {
   const parts = resourceLabels.flatMap(([key, label]) => cost && cost[key] > 0
-    ? [`<span class="tt-price" data-resource="${key}">${cost[key]} ${label}</span>`] : []);
+    ? [`<span class="tt-price" title="${cost[key]} ${label}">${hudIcon(key)} ${cost[key]}</span>`] : []);
   return parts.join(' ') || '免费';
 }
 
@@ -76,14 +76,11 @@ export class TechTreeModal {
   private researchKey = '';
   private filter: Filter = 'all';
   private query = '';
+  private compactAge = 0;
   private refreshInspector?: () => void;
 
-  constructor(
-    private readonly registry: ContentRegistry,
-    private readonly assets: AssetManager,
-  ) {
+  constructor(private readonly registry: ContentRegistry) {
     this.root = campaignDialog('tech-tree-modal', 'tt-title', () => this.hide());
-    bindProductionIconFallback(this.root);
     this.root.addEventListener('keydown', (event) => {
       if (event.code === 'KeyT' && !(event.target instanceof HTMLInputElement) && !event.isComposing) {
         event.preventDefault();
@@ -151,6 +148,7 @@ export class TechTreeModal {
     this.viewingCivId = civId;
     this.filter = 'all';
     this.query = '';
+    this.compactAge = this.activeCivId === civId ? AGE_ORDER.indexOf(this.activeAge) : 0;
     this.render();
     if (!this.root.open) this.root.showModal();
     this.root.querySelector('.tt-civ-tab[aria-pressed="true"]')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
@@ -265,9 +263,10 @@ export class TechTreeModal {
       cell.classList.toggle('tt-future', future);
       const mark = cell.querySelector<HTMLElement>('.tt-age-mark');
       if (mark) {
-        mark.hidden = !own;
-        mark.textContent = future ? '' : '✦';
-        mark.setAttribute('aria-label', future ? '尚待升代' : '时代已解锁');
+        const current = own && index === age;
+        cell.classList.toggle('tt-current-age', current);
+        mark.hidden = !own || (!future && !current);
+        mark.textContent = current ? '当前' : '未达';
       }
       for (const card of cell.querySelectorAll<HTMLButtonElement>('.tt-card')) {
         const tech = card.dataset.kind === 'tech' ? this.registry.getTech(card.dataset.id!) : undefined;
@@ -280,7 +279,7 @@ export class TechTreeModal {
         const missingPrerequisite = own && !future && tech?.requiresTechIds.some(id => !this.researchedIds.includes(id));
         const status = banned ? '本文明禁用' : lock ? '已互斥锁定' : done ? '已研发' : queued ?? (missingPrerequisite ? '需前置' : '');
         const badge = card.querySelector<HTMLElement>('.tt-card-state')!;
-        const mark = status || (tech?.exclusiveGroup ? '专精' : '');
+        const mark = banned ? '禁用' : status || (tech?.exclusiveGroup ? '专精' : '');
         badge.textContent = mark;
         badge.hidden = !mark;
         badge.classList.toggle('tt-locked', !banned && !!lock);
@@ -298,8 +297,9 @@ export class TechTreeModal {
 
     const civTabsHtml = Array.from(this.registry.civilizations.values())
       .map((c) => {
-        return `<button class="tt-civ-tab" aria-pressed="${c.id === this.viewingCivId}" data-civ="${c.id}">
-          ${getCivCrestSvg(c.id)}<span>${c.displayName}</span>${c.id === this.activeCivId ? '<small>我方</small>' : ''}
+        const own = c.id === this.activeCivId;
+        return `<button type="button" class="tt-civ-tab" aria-label="${escapeAttr(c.displayName + (own ? '，我方' : ''))}" aria-pressed="${c.id === this.viewingCivId}" data-civ="${c.id}">
+          ${getCivCrestSvg(c.id)}<span class="tt-civ-name">${escapeAttr(c.displayName)}</span>${own ? '<small aria-hidden="true">我方</small>' : ''}
         </button>`;
       })
       .join('');
@@ -334,7 +334,7 @@ export class TechTreeModal {
                 const age = disabled ? def.age : ref.age ?? sites.get(def.id)?.[0]?.age ?? def.age;
                 if (age !== ageId) return '';
                 const isUnique = uniqueEntities.has(def.id);
-                const icon = this.assets.getIconUrl(def.id, civ.archStyle, ageId);
+                const icon = fieldProductionIconMarkup({ kind: def.kind === 'building' ? 'building' : 'unit', id: def.id }, this.registry);
                 const cls = disabled
                   ? 'node-banned'
                   : isUnique
@@ -343,8 +343,8 @@ export class TechTreeModal {
                       ? 'node-bld'
                       : 'node-unit';
                 return `
-                  <button type="button" class="tt-card ${cls}" data-kind="entity" data-category="${def.kind}" data-search="${escapeAttr(def.displayName + ' ' + this.entitySummary(def))}" data-tip-title="${escapeAttr(def.displayName)}" data-id="${def.id}" data-disabled="${disabled ? '1' : '0'}">
-                    ${icon ? `<img class="tt-mini-icon" src="${icon}" alt="" />` : hudIcon(def.kind === 'building' ? 'home' : 'sword')}
+                  <button type="button" class="tt-card ${cls}" aria-pressed="false" data-kind="entity" data-category="${def.kind}" data-search="${escapeAttr(def.displayName + ' ' + this.entitySummary(def))}" data-tip-title="${escapeAttr(def.displayName)}" data-id="${def.id}">
+                    ${icon}
                     <div class="tt-card-body">
                       <span class="tt-card-name">${def.displayName}</span>
                       <span class="tt-card-marks">
@@ -361,13 +361,11 @@ export class TechTreeModal {
                   (targets.length > 0 && targets.every(id => civ.disabledEntityIds.includes(id)));
                 const isUnique = civ.uniqueTechIds.includes(tech.id);
                 const cardName = tech.exclusiveGroup ? tech.displayName.replace(/^专精\s*·\s*/, '') : tech.displayName;
-                const domain = techIconKey(tech, this.registry.entities, isUnique);
-                const icon = resolveProductionIcon({ kind: 'tech', id: tech.id }, civ.archStyle, ageId,
-                  { registry: this.registry, assets: this.assets });
+                const icon = fieldProductionIconMarkup({ kind: 'tech', id: tech.id }, this.registry);
                 const cls = disabled ? 'node-banned' : isUnique ? 'node-unique' : 'node-tech';
                 return `
-                  <button type="button" class="tt-card ${cls}" data-kind="tech" data-category="tech" data-search="${escapeAttr(tech.displayName + ' ' + tech.description)}" data-tip-title="${escapeAttr(tech.displayName)}" data-domain="${domain}" data-id="${tech.id}" data-disabled="${disabled ? '1' : '0'}">
-                    ${productionIconMarkup(icon, 'tt-mini-icon')}
+                  <button type="button" class="tt-card ${cls}" aria-pressed="false" data-kind="tech" data-category="tech" data-search="${escapeAttr(tech.displayName + ' ' + tech.description)}" data-tip-title="${escapeAttr(tech.displayName)}" data-id="${tech.id}">
+                    ${icon}
                     <div class="tt-card-body">
                       <span class="tt-card-name">${escapeAttr(cardName)}</span>
                       <span class="tt-card-marks">
@@ -392,6 +390,11 @@ export class TechTreeModal {
         `;
       })
       .join('');
+
+    const ageHeader = (id: AgeId) => `
+      ${generatedUiArt('era', id, 'tt-era-sprite')}
+      <i aria-hidden="true">${AGE_ROMAN[id]}</i>
+      <span>${this.registry.getAge(id).displayName}</span>`;
 
     const entityBadgeTip = (id: string) => {
       const def = this.registry.getEntity(id);
@@ -424,69 +427,69 @@ export class TechTreeModal {
 
     this.root.innerHTML = `
       <section class="campaign-book tt-dialog">
-        <header class="campaign-header">
-          <div class="campaign-heading"><span class="campaign-header-mark">${hudIcon('codex')}</span><h2 id="tt-title">文明科技树</h2></div>
-          <button id="tt-close-btn" class="campaign-close" aria-label="关闭科技树" data-tip-title="关闭科技树" data-tip-key="T / Esc">${hudIcon('close')}</button>
-        </header>
-        <div class="tt-folio">
-          <nav class="tt-civ-strip" aria-label="切换文明">${civTabsHtml}</nav>
-          <div class="tt-codex">
-            <div class="tt-banner">
-              <div class="tt-portrait">${campaignPortrait(civ.id)}</div>
-              <div class="tt-biography">
-                <div class="tt-name"><h3>${civ.displayName}</h3><i lang="en">${civ.englishName}</i></div>
-                <p>${civ.tagline}</p>
-                <div class="tt-distinction">
-                  <strong class="tt-term-chip" tabindex="0" data-tip-title="${escapeAttr(specialty(civ.id))}" data-tip-meta="${escapeAttr(civ.displayName + ' · 核心定位')}" data-tip="${escapeAttr(civ.tagline)}">${specialty(civ.id)}</strong>
-                </div>
+        <div class="tt-chrome">
+          <header class="campaign-header">
+            <div class="campaign-heading"><span class="campaign-header-mark">${hudIcon('codex')}</span><h2 id="tt-title">文明科技树</h2></div>
+            <button id="tt-close-btn" type="button" class="campaign-close" aria-label="关闭科技树" data-tip-title="关闭科技树" data-tip-key="T / Esc">${hudIcon('close')}</button>
+          </header>
+          <div class="tt-banner">
+            <div class="tt-civ-seal" aria-hidden="true">${getCivCrestSvg(civ.id)}</div>
+            <div class="tt-biography">
+              <div class="tt-name">
+                <h3 title="${escapeAttr(civ.englishName)}">${civ.displayName}</h3>
+                <small>${specialty(civ.id)}</small>
               </div>
-              <div class="tt-tradition" tabindex="0" data-tip-title="${escapeAttr(ARCHITECTURE[civ.archStyle])}" data-tip-meta="${escapeAttr(civ.displayName + ' · 建筑传统')}" data-tip="决定该文明各时代建筑群与地标奇观的造型风格">${hudIcon('home')}<small>建筑传统</small><b>${ARCHITECTURE[civ.archStyle]}</b></div>
+              <p>${civ.tagline}</p>
             </div>
-            <details class="tt-rules-fold">
-              <summary>
-                <span class="tt-rules-title">文明加成与禁用路线</span>
-                <span class="tt-rules-meta"></span>
-              </summary>
-              <div class="tt-rules-panel">
-                <div class="tt-distinction">${[...uniqueEntities].map(entityBadgeTip).join('')}${uniqueTechs.map(techBadgeTip).join('')}</div>
-                <ul class="civ-rule-list" aria-label="文明规则"></ul>
-                <p class="tt-disabled-note"><strong>禁用路线</strong><span>${disabledLabels.length > 0 ? disabledLabels.join('、') : '无'}</span></p>
-              </div>
-            </details>
-            <div class="tt-tools">
-              <div class="tt-filters" role="group" aria-label="条目类别">${Object.entries(filters).map(([key, label]) =>
-                `<button type="button" data-filter="${key}" aria-pressed="${this.filter === key}">${label}</button>`).join('')}</div>
-              <div class="tt-search"><input type="search" aria-label="搜索建筑、兵种或科技" placeholder="搜索建筑、兵种或科技…" value="${escapeAttr(this.query)}">
-                <button type="button" class="tt-clear" aria-label="清空搜索" hidden>×</button></div>
-            </div>
-            <div class="tt-matrix-scroll" role="region" aria-label="四时代发展矩阵" tabindex="0">
-              <div class="tt-matrix-head">
-                <div class="tt-row-label">发展分支</div>
-                ${AGE_ORDER.map((id, i) => `<div class="tt-age-head" data-age-index="${i}"><i>${AGE_ROMAN[id]}</i> ${this.registry.getAge(id).displayName}<span class="tt-age-mark" role="img" hidden></span></div>`).join('')}
-              </div>
-              <div class="tt-matrix-body">${matrixHtml}</div>
-              <p class="tt-empty" role="status" hidden>没有匹配的条目。请更换关键词或类别。</p>
-            </div>
+            <div class="tt-tradition" tabindex="0" data-tip-title="${escapeAttr(ARCHITECTURE[civ.archStyle])}" data-tip-meta="${escapeAttr(civ.displayName + ' · 建筑传统')}" data-tip="决定该文明各时代建筑群与地标奇观的造型风格">${hudIcon('home')}<small>建筑传统</small><b>${ARCHITECTURE[civ.archStyle]}</b></div>
           </div>
+          <nav class="tt-civ-strip" aria-label="切换文明">${civTabsHtml}</nav>
+          <div class="tt-tools">
+            <div class="tt-filters" role="group" aria-label="条目类别">${Object.entries(filters).map(([key, label]) =>
+              `<button type="button" data-filter="${key}" aria-pressed="${this.filter === key}">${label}</button>`).join('')}</div>
+            <button type="button" class="tt-rules-toggle" aria-controls="tt-rules-panel" aria-expanded="false">文明规则</button>
+            <div class="tt-search"><input type="search" aria-label="搜索建筑、兵种或科技" placeholder="搜索条目…" value="${escapeAttr(this.query)}">
+              <button type="button" class="tt-clear" aria-label="清空搜索" hidden>${hudIcon('close')}</button></div>
+          </div>
+          <section id="tt-rules-panel" class="tt-rules-panel" aria-label="文明规则" hidden>
+            <div class="tt-distinction">${[...uniqueEntities].map(entityBadgeTip).join('')}${uniqueTechs.map(techBadgeTip).join('')}</div>
+            <ul class="civ-rule-list"></ul>
+            ${disabledLabels.length ? `<p class="tt-disabled-note"><strong>禁用</strong><span>${escapeAttr(disabledLabels.join('、'))}</span></p>` : ''}
+          </section>
+          <nav class="tt-age-nav" aria-label="浏览时代">
+            ${AGE_ORDER.map((id, i) => `<button type="button" data-view-age="${i}" aria-pressed="${i === this.compactAge}">${ageHeader(id)}</button>`).join('')}
+          </nav>
         </div>
-        <details class="tt-inspector">
-          <summary>${hudIcon('techTab')}<span id="tt-preview"></span><span class="tt-detail-toggle">详情</span></summary>
-          <div id="tt-inspector"></div>
-        </details>
+        <div class="tt-workspace">
+          <div class="tt-matrix-scroll" role="region" aria-label="发展矩阵" tabindex="0">
+            <div class="tt-matrix-head">
+              <div class="tt-row-label">发展分支</div>
+              ${AGE_ORDER.map((id, i) => `<div class="tt-age-head" data-age-index="${i}">${ageHeader(id)}<small class="tt-age-mark" hidden></small></div>`).join('')}
+            </div>
+            <div class="tt-matrix-body">${matrixHtml}</div>
+            <p class="tt-empty" role="status" hidden>没有匹配的条目。</p>
+            <p class="tt-compact-empty" role="status" hidden>这个时代没有匹配的条目。</p>
+          </div>
+          <aside class="tt-inspector" aria-label="条目详情" data-empty>
+            <div class="tt-inspector-head">
+              <div id="tt-preview"></div>
+              <button type="button" class="tt-detail-toggle" aria-expanded="false" aria-controls="tt-inspector" hidden>详情</button>
+            </div>
+            <div id="tt-inspector"></div>
+          </aside>
+        </div>
       </section>
     `;
 
     this.paintLiveState();
     const ruleList = this.root.querySelector<HTMLElement>('.civ-rule-list')!;
     renderCivRules(ruleList, civ, this.registry);
-    const sigCount = ruleList.querySelectorAll('.civ-signature-rule').length;
-    const passiveCount = ruleList.querySelectorAll('.civ-passive').length;
-    const metaParts = [
-      sigCount ? `${sigCount} 项专属特性` : '',
-      passiveCount ? `${passiveCount} 项常规加成` : '',
-      disabledLabels.length ? `${disabledLabels.length} 项禁用路线` : '全路线开放',
-    ].filter(Boolean);
-    this.root.querySelector('.tt-rules-meta')!.textContent = metaParts.join(' · ');
+    const rulesToggle = this.root.querySelector<HTMLButtonElement>('.tt-rules-toggle')!;
+    const rulesPanel = this.root.querySelector<HTMLElement>('#tt-rules-panel')!;
+    rulesToggle.addEventListener('click', () => {
+      rulesPanel.hidden = !rulesPanel.hidden;
+      rulesToggle.setAttribute('aria-expanded', String(!rulesPanel.hidden));
+    });
     this.root.querySelector('#tt-close-btn')?.addEventListener('click', () => this.hide());
     this.root.querySelectorAll<HTMLButtonElement>('.tt-civ-tab').forEach((btn) => {
       btn.addEventListener('click', () => {
@@ -504,9 +507,14 @@ export class TechTreeModal {
 
     const inspector = this.root.querySelector('#tt-inspector')!;
     const previewLine = this.root.querySelector('#tt-preview')!;
-    const inspectorFold = this.root.querySelector<HTMLDetailsElement>('.tt-inspector')!;
-    const foldControl = inspectorFold.querySelector('summary')!;
-    foldControl.addEventListener('click', e => { if (inspectorFold.hasAttribute('data-empty')) e.preventDefault(); });
+    const inspectorPanel = this.root.querySelector<HTMLElement>('.tt-inspector')!;
+    const foldControl = inspectorPanel.querySelector<HTMLButtonElement>('.tt-detail-toggle')!;
+    const setExpanded = (expanded: boolean) => {
+      inspectorPanel.toggleAttribute('data-expanded', expanded);
+      foldControl.setAttribute('aria-expanded', String(expanded));
+      foldControl.textContent = expanded ? '收起' : '详情';
+    };
+    foldControl.addEventListener('click', () => setExpanded(!inspectorPanel.hasAttribute('data-expanded')));
     const cards = Array.from(this.root.querySelectorAll<HTMLElement>('.tt-card'));
     const matrix = this.root.querySelector<HTMLElement>('.tt-matrix-scroll');
     // Hovering a technology traces its lineage: prerequisites glow green, what it unlocks glows gold.
@@ -529,10 +537,10 @@ export class TechTreeModal {
     const show = (card?: HTMLElement) => {
       if (!card) {
         paintedCard = undefined;
-        inspectorFold.open = false;
-        inspectorFold.setAttribute('data-empty', '');
-        foldControl.tabIndex = -1;
-        previewLine.textContent = '选取条目查看造价与详情';
+        inspectorPanel.setAttribute('data-empty', '');
+        foldControl.hidden = true;
+        setExpanded(false);
+        previewLine.innerHTML = '<div><p>选取条目查看造价与使用条件。</p></div>';
         inspector.textContent = '';
         return;
       }
@@ -541,8 +549,8 @@ export class TechTreeModal {
       if (paintedCard === card && paintedStatus === status) return;
       paintedCard = card;
       paintedStatus = status;
-      inspectorFold.removeAttribute('data-empty');
-      foldControl.tabIndex = 0;
+      inspectorPanel.removeAttribute('data-empty');
+      foldControl.hidden = false;
       const id = card.dataset.id!;
       const tech = card.dataset.kind === 'tech' ? this.registry.getTech(id) : undefined;
       const entity = tech ? undefined : this.registry.getEntity(id);
@@ -563,16 +571,20 @@ export class TechTreeModal {
       } else if (sites.has(id)) {
         conditions.push('训练于 ' + sites.get(id)!.map(site => site.name + '（' + this.registry.getAge(site.age).displayName + '）').join('、'));
       }
-      if (status) conditions.unshift(status);
+      if (status && status !== '需前置') conditions.unshift(status);
       const summary = tech?.description ?? this.entitySummary(entity!);
-      const requirements = conditions.join(' · ');
       card.dataset.tipMeta = [era, plainCost(def.cost), status].filter(Boolean).join(' · ');
       card.dataset.tip = [summary, ...conditions.filter(line => line !== status)].filter(Boolean).join('\n');
-      previewLine.innerHTML = `<strong>${escapeAttr(def.displayName)}</strong>
-        <span class="tt-detail-cost" aria-label="花费">${costMarkup(def.cost)}</span>
-        <span class="tt-detail-excerpt">${escapeAttr(summary)}</span>`;
-      inspector.innerHTML = `<div class="tt-detail-meta">${era}${unique ? ' · 文明专属' : ''}${tech?.exclusiveGroup ? ' · 二选一专精' : ''}</div>
-        <p>${escapeAttr(summary)}</p>${requirements ? `<p class="tt-detail-conditions">${escapeAttr(requirements)}</p>` : ''}`;
+      const kind = tech ? 'tech' : entity?.kind === 'building' ? 'building' : 'unit';
+      const category = kind === 'tech' ? '科技' : kind === 'building' ? '建筑' : '兵种';
+      const icon = fieldProductionIconMarkup({ kind, id }, this.registry);
+      const meta = [era, category, unique ? '文明专属' : ''].filter(Boolean);
+      previewLine.innerHTML = `<span class="tt-preview-art">${icon}</span>
+        <div><strong>${escapeAttr(def.displayName)}</strong><p>${meta.join(' · ')}</p></div>`;
+      inspector.innerHTML = `
+        <div class="tt-detail-cost" role="group" aria-label="造价 ${plainCost(def.cost)}">${costMarkup(def.cost)}</div>
+        ${summary ? `<p class="tt-detail-description">${escapeAttr(summary)}</p>` : ''}
+        ${conditions.length ? '<ul class="tt-detail-conditions">' + conditions.map(line => '<li>' + escapeAttr(line) + '</li>').join('') + '</ul>' : ''}`;
     };
     this.refreshInspector = () => show(preview ?? selected);
     for (const card of cards) {
@@ -580,14 +592,16 @@ export class TechTreeModal {
       card.addEventListener('mouseenter', inspect);
       const select = () => {
         selected?.classList.remove('tt-selected');
+        selected?.setAttribute('aria-pressed', 'false');
         selected = card;
         selected.classList.add('tt-selected');
+        selected.setAttribute('aria-pressed', 'true');
         inspect();
       };
       card.addEventListener('focus', select);
       card.addEventListener('click', select);
     }
-    const restore = () => { preview = undefined; trace(); show(selected); };
+    const restore = () => { preview = undefined; trace(selected); show(selected); };
     matrix?.addEventListener('mouseleave', restore);
     matrix?.addEventListener('focusout', ev => {
       if (!matrix.contains(ev.relatedTarget as Node | null)) restore();
@@ -595,11 +609,34 @@ export class TechTreeModal {
     const search = this.root.querySelector<HTMLInputElement>('.tt-search input')!;
     const clear = this.root.querySelector<HTMLButtonElement>('.tt-clear')!;
     const buttons = this.root.querySelectorAll<HTMLButtonElement>('button[data-filter]');
+    const ageButtons = this.root.querySelectorAll<HTMLButtonElement>('button[data-view-age]');
+    const rowsInMatrix = this.root.querySelectorAll<HTMLElement>('.tt-matrix-row');
+    const paintCompactAge = () => {
+      for (const button of ageButtons) {
+        button.setAttribute('aria-pressed', String(Number(button.dataset.viewAge) === this.compactAge));
+      }
+      for (const cell of this.root.querySelectorAll<HTMLElement>('[data-age-index]')) {
+        cell.classList.toggle('tt-compact-age', Number(cell.dataset.ageIndex) === this.compactAge);
+      }
+      let anyInAge = false;
+      for (const row of rowsInMatrix) {
+        const hasCard = !!row.querySelector('.tt-compact-age .tt-card:not([hidden])');
+        row.classList.toggle('tt-compact-row', hasCard);
+        anyInAge ||= hasCard;
+      }
+      this.root.querySelector<HTMLElement>('.tt-compact-empty')!.hidden = anyInAge;
+      if (matrix) matrix.scrollTop = 0;
+    };
+    ageButtons.forEach(button => button.addEventListener('click', () => {
+      this.compactAge = Number(button.dataset.viewAge);
+      paintCompactAge();
+    }));
     const apply = () => {
       const query = this.query.trim().toLocaleLowerCase();
       for (const btn of buttons) btn.setAttribute('aria-pressed', String(btn.dataset.filter === this.filter));
-      let first: HTMLElement | undefined;
-      for (const row of this.root.querySelectorAll<HTMLElement>('.tt-matrix-row')) {
+      let firstAge: number | undefined;
+      let hasMatchInAge = false;
+      for (const row of rowsInMatrix) {
         let visible = 0;
         for (const cell of row.querySelectorAll<HTMLElement>('.tt-cell')) {
           let count = 0;
@@ -607,21 +644,28 @@ export class TechTreeModal {
             const match = this.filter === 'all' || this.filter === card.dataset.category ||
               (this.filter === 'unique' && row.dataset.uniqueRow === 'true');
             card.hidden = !match || !card.dataset.search!.toLocaleLowerCase().includes(query);
-            if (!card.hidden) { count++; first ??= card; }
+            if (!card.hidden) count++;
           }
           cell.querySelector<HTMLElement>('.tt-dash')!.hidden = count > 0;
+          if (count) {
+            const age = Number(cell.dataset.ageIndex);
+            firstAge ??= age;
+            hasMatchInAge ||= age === this.compactAge;
+          }
           visible += count;
         }
         row.hidden = visible === 0;
       }
       clear.hidden = !this.query;
-      this.root.querySelector<HTMLElement>('.tt-empty')!.hidden = !!first;
+      this.root.querySelector<HTMLElement>('.tt-empty')!.hidden = firstAge !== undefined;
       if (selected?.hidden) {
         selected.classList.remove('tt-selected');
+        selected.setAttribute('aria-pressed', 'false');
         selected = undefined;
       }
+      if (!hasMatchInAge && firstAge !== undefined) this.compactAge = firstAge;
       restore();
-      if (matrix) matrix.scrollTop = 0;
+      paintCompactAge();
     };
     buttons.forEach(btn => btn.addEventListener('click', () => {
       this.filter = btn.dataset.filter as Filter;

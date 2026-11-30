@@ -6,7 +6,6 @@ import { hudIcon } from './svg-icons.js';
 import { THEMES, applyTheme, currentTheme, isReducedMotion, setReducedMotion, type ThemeId } from './theme.js';
 import './settings-menu.css';
 
-const CHECK_SVG = `<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 8.5 6.6 11.6 12.6 4.8"/></svg>`;
 
 function audioControlsMarkup(prefix: string): string {
   return `
@@ -45,8 +44,8 @@ function audioControlsMarkup(prefix: string): string {
 const choices = {
   graphicsQuality: [['low', '低（核显流畅）'], ['medium', '中（均衡省电）'], ['high', '高（推荐画质）'], ['ultra', '极致（高分渲染）']],
   healthBars: [['smart', '智能受伤显示'], ['always', '始终显示'], ['selected', '仅选中显示']],
-  rightDragMode: [['pan', '右键拖动视角（Shift+右键展阵）'], ['formation', '右键拉线展阵（空选拖视角）']],
-  panKeys: [['arrows', '方向键（经典 RTS）'], ['wasd', '方向键与 WASD（选区指令优先）']],
+  rightDragMode: [['pan', '拖动视角，Shift 展阵'], ['formation', '优先展阵，空选拖视角']],
+  panKeys: [['arrows', '方向键'], ['wasd', '方向键与 WASD']],
   autosaveMinutes: [[0, '关闭'], [3, '每 3 分钟'], [5, '每 5 分钟'], [10, '每 10 分钟']],
   uiScale: [[90, '紧凑 90%'], [100, '标准 100%'], [110, '舒适 110%']],
 } as const;
@@ -121,7 +120,11 @@ function bindGamePreferences(host: HTMLElement): void {
 /** Arrow keys move between tabs, while Tab goes straight to the selected page. */
 function bindTabs(host: HTMLElement): void {
   const buttons = [...host.querySelectorAll<HTMLButtonElement>('[role="tab"]')];
+  const pages = host.querySelector<HTMLElement>('.sp-pages')!;
+  let selected = -1;
   function select(index: number) {
+    if (index !== selected) pages.scrollTop = 0;
+    selected = index;
     for (const [i, btn] of buttons.entries()) {
       btn.setAttribute('aria-selected', String(i === index));
       btn.tabIndex = i === index ? 0 : -1;
@@ -202,18 +205,21 @@ export function mountSettingsMenu(hooks: MenuHooks): { show(): void; hide(): voi
   popover.id = 'settings-popover';
   popover.className = 'campaign-book';
   popover.innerHTML = `
-    <div class="sp-head campaign-header">
-      <span class="campaign-header-mark" aria-hidden="true">${hudIcon('gearBar')}</span>
-      <strong id="settings-title">游戏设置</strong>
-      <span class="sp-paused" aria-live="polite">已暂停</span>
-      <button type="button" class="campaign-close" aria-label="关闭菜单" data-tip-title="关闭菜单" data-tip-key="Esc / F10">${hudIcon('close')}</button></div>
+    <header class="sp-head campaign-header">
+      <div class="campaign-heading"><span class="campaign-header-mark" aria-hidden="true">${hudIcon('gearBar')}</span>
+        <h2 id="settings-title">游戏设置</h2>
+        <span class="sp-paused" aria-live="polite">${hudIcon('pause')}已暂停</span>
+      </div>
+      <button type="button" class="campaign-close" aria-label="关闭菜单" data-tip-title="关闭菜单" data-tip-key="Esc / F10">${hudIcon('close')}</button></header>
     <nav class="sp-game-actions" aria-label="对局操作">
-      <button type="button" data-resume class="sp-primary"><span>返回战场</span><kbd>Esc</kbd></button>
-      <button type="button" data-save-match><span>保存进度</span><kbd>Ctrl S</kbd></button>
-      <button type="button" data-load-match title="Ctrl L 打开档案，F8 快速读档"><span>读取进度 / 档案</span><kbd>Ctrl L / F8</kbd></button>
-      <button type="button" data-new-match><span>新对局</span></button>
-      <button type="button" data-hotkeys><span>快捷键</span><kbd>F1</kbd></button>
-      <button type="button" data-home class="sp-leave"><span>退出到主页</span></button>
+      <button type="button" data-resume class="sp-primary">${hudIcon('speed')}<span>返回战场</span><kbd>Esc</kbd></button>
+      <div class="sp-match-tools">
+        <button type="button" data-save-match>${hudIcon('policy')}<span>保存进度</span><kbd>Ctrl S</kbd></button>
+        <button type="button" data-load-match title="Ctrl L 打开档案，F8 快速读档">${hudIcon('archives')}<span>读取进度</span><kbd>Ctrl L</kbd></button>
+        <button type="button" data-new-match>${hudIcon('lobbyBar')}<span>新对局</span></button>
+        <button type="button" data-hotkeys>${hudIcon('helpBar')}<span>快捷键</span><kbd>F1</kbd></button>
+      </div>
+      <button type="button" data-home class="sp-leave">${hudIcon('home')}<span>退出到主页</span></button>
     </nav>
     <div class="sp-tabs" role="tablist" aria-label="设置分类">
       ${tabs.map(([id, name]) => `<button type="button" role="tab" id="sp-tab-${id}" aria-controls="sp-page-${id}">${name}</button>`).join('')}
@@ -226,10 +232,10 @@ export function mountSettingsMenu(hooks: MenuHooks): { show(): void; hide(): voi
             ${THEMES.map(t => `<button type="button" class="sp-theme" data-theme-id="${t.id}">
               <span class="sp-swatch" style="--sw-a:${t.swatch[0]};--sw-b:${t.swatch[1]};--sw-c:${t.swatch[2]}"><i></i><i></i></span>
               <b>${t.id === 'obsidian' ? '玄黑鎏金' : '青黛鎏金'}</b>
-              <span class="sp-check" aria-hidden="true">${CHECK_SVG}</span></button>`).join('')}
+              <span class="sp-check" aria-hidden="true">${hudIcon('check')}</span></button>`).join('')}
           </div></div>
         ${selectRow('healthBars', '血条显示')}
-        ${switchRow('motion', '减弱动效')}${switchRow('showFps', '显示性能诊断（FPS、GPU）')}
+        ${switchRow('motion', '减弱动效')}${switchRow('showFps', '显示性能诊断')}
       </section>
       <section role="tabpanel" id="sp-page-controls" aria-labelledby="sp-tab-controls" hidden>
         ${selectRow('rightDragMode', '右键拖动')}

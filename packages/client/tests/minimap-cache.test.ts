@@ -15,6 +15,9 @@ class ChartCanvas extends EventTarget {
   readonly ink: Ink[] = [];
   readonly copies: number[][] = [];
   readonly uploads: number[][] = [];
+  readonly strokes: number[][] = [];
+  pixels?: Uint8ClampedArray;
+  private path: number[] = [];
   constructor(readonly draws: Ink[]) { super(); }
   readonly ctx = {
     canvas: this, fillStyle: '', globalAlpha: 1,
@@ -26,9 +29,16 @@ class ChartCanvas extends EventTarget {
       } else this.ink.splice(0, this.ink.length, ...source.ink);
     },
     createImageData: (w: number, h: number) => ({ data: new Uint8ClampedArray(w * h * 4) }),
-    putImageData: (_image: ImageData, ...rect: number[]) => { this.uploads.push(rect); },
-    setTransform() {}, translate() {}, beginPath() {}, moveTo() {}, lineTo() {},
-    closePath() {}, stroke() {}, rect() {}, clip() {}, restore() {}, save() {},
+    putImageData: (image: ImageData, ...rect: number[]) => {
+      this.uploads.push(rect);
+      this.pixels = image.data.slice();
+    },
+    setTransform() {}, translate() {},
+    beginPath: () => { this.path = []; },
+    moveTo: (x: number, y: number) => { this.path.push(x, y); },
+    lineTo: (x: number, y: number) => { this.path.push(x, y); },
+    stroke: () => { if (this.path.length > 0) this.strokes.push(this.path); },
+    closePath() {}, rect() {}, clip() {}, restore() {}, save() {},
   };
   getContext() { return this.ctx; }
   private paint() {
@@ -133,4 +143,48 @@ it('paints no full chart on 57 moving snapshots and only patches changed fog til
     expect(terrain!.uploads.every(rect => rect.join() === '0,0,5,5,1,1')).toBe(true);
     expect(front.copies.every(rect => rect.length === 8 && rect[2]! * rect[3]! < size * size)).toBe(true);
   } finally { atlas.dispose(); }
+});
+
+it('draws an interpolated shore only after all four source tiles have been explored', () => {
+  const size = 4;
+  const fogGrid = Uint8Array.from({ length: size * size }, (_, i) => i % size < 2 ? FogState.VISIBLE : FogState.UNEXPLORED);
+  const camera = { getVisibleWorldBounds: () => null } as unknown as IsometricCameraRig;
+  vi.stubGlobal('window', { devicePixelRatio: 1 });
+  vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} });
+  const chart = (river: boolean) => {
+    const layers: ChartCanvas[] = [];
+    vi.stubGlobal('document', { createElement: () => {
+      const canvas = new ChartCanvas([]);
+      layers.push(canvas);
+      return canvas;
+    } });
+    const terrain = Array.from({ length: size * size }, (_, i) => river && i % size >= 2 ? 'deep_water' : 'grass');
+    const map = { width: size, height: size, terrain, elevation: terrain.map(() => 1) } as MapDocument;
+    const atlas = new MinimapRenderer(new ChartCanvas([]) as unknown as HTMLCanvasElement, map, () => {});
+    return {
+      atlas, paper: layers[0]!, terrain: layers[3]!,
+      paint: (tick: number) => atlas.render({ tick, viewerPlayerId: 0, entities: [], players: [],
+        fogGrid: fogGrid.slice() } as RenderSnapshot, camera, {} as DOMRect),
+    };
+  };
+  const river = chart(true), plain = chart(false);
+  try {
+    river.paint(0);
+    plain.paint(0);
+    // The filtered raster receives identical colours when the changed terrain is still hidden.
+    expect(river.terrain.pixels).toEqual(plain.terrain.pixels);
+    expect(river.paper.strokes).toEqual([]);
+
+    fogGrid[2] = FogState.EXPLORED;
+    river.paint(1);
+    expect(river.paper.strokes).toEqual([]);
+
+    fogGrid[size + 2] = FogState.VISIBLE;
+    river.paint(2);
+    expect(river.paper.strokes).toEqual([[32, 8, 32, 24]]);
+    expect(river.terrain.uploads.at(-1)).toEqual([0, 0, 2, 1, 1, 1]);
+  } finally {
+    river.atlas.dispose();
+    plain.atlas.dispose();
+  }
 });

@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { FogState, type EntityRenderState, type PlayerHudState } from '@empire/contracts';
 import { BASE_CONTENT_PACK, ContentRegistry } from '@empire/data';
 import { Vector3 } from 'three';
@@ -164,13 +165,22 @@ function preview(selected: EntityRenderState[], hit: EntityRenderState | null,
 }
 
 describe('battlefield cursors', () => {
-  it('supplies distinct 32px SVGs with an explicit hotspot and a native fallback', () => {
-    const styles = Object.values(cursor.BATTLEFIELD_CURSORS);
-    expect(styles.length).toBeGreaterThanOrEqual(17);
-    expect(new Set(styles).size).toBe(styles.length);
-    for (const style of styles) {
-      expect(decodeURIComponent(style)).toMatch(/<svg[^>]+viewBox=["']0 0 32 32["']/);
-      expect(style).toMatch(/\) \d+ \d+,\s*[a-z-]+$/);
+  it('supplies distinct transparent 32px PNGs with the original hotspots and native fallbacks', () => {
+    const entries = Object.entries(cursor.BATTLEFIELD_CURSORS);
+    const centered = new Set(['pan', 'attack', 'counterAttack', 'invalid', 'flare']);
+    const fallbacks: Partial<Record<BattlefieldCursorKey, string>> = {
+      default: 'default', pan: 'grabbing', attack: 'crosshair', counterAttack: 'crosshair',
+      rally: 'crosshair', invalid: 'not-allowed', flare: 'crosshair',
+    };
+    expect(entries.length).toBe(21);
+    expect(new Set(entries.map(([, style]) => style)).size).toBe(entries.length);
+    for (const [key, style] of entries) {
+      const url = `/assets/ui/generated/cursors/${key}.png`;
+      const hotspot = centered.has(key) ? '16 16' : '2 2';
+      expect(style).toBe(`url("${url}") ${hotspot}, ${fallbacks[key as BattlefieldCursorKey] ?? 'pointer'}`);
+      const png = readFileSync(new URL(`../public${url}`, import.meta.url));
+      expect(png.subarray(0, 8).toString('hex')).toBe('89504e470d0a1a0a');
+      expect([png.readUInt32BE(16), png.readUInt32BE(20), png[25]]).toEqual([32, 32, 6]);
     }
   });
 

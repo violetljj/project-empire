@@ -3,7 +3,7 @@ import { getCivCrestSvg, hudIcon } from '../ui/svg-icons.js';
 import { EventTicker, victoryObjective } from '../ui/event-ticker.js';
 import { ImperialPolicyPanel } from '../ui/imperial-policy-panel.js';
 import { CampaignDirectiveBar } from '../ui/campaign-directive-bar.js';
-import { cityTiers, type AdvisorAction } from '../ui/advisor-guide.js';
+import type { AdvisorAction } from '../ui/advisor-guide.js';
 import { ChronicleDrawer } from '../ui/chronicle-drawer.js';
 import { setCampaignMapOverlay } from '../render/battle-overlay.js';
 import { addMinimapFlare } from '../render/minimap.js';
@@ -54,10 +54,6 @@ const modeNames: Record<AutopilotMode, string> = {
 const autopilotButton = document.createElement('button');
 const shelterButton = document.createElement('button');
 const rebuildButton = document.createElement('button');
-const policyButton = document.querySelector<HTMLButtonElement>('#btn-imperial-policy');
-const policyTier = typeof policyButton?.querySelector === 'function'
-  ? policyButton.querySelector<HTMLElement>('.policy-stars')
-  : null;
 const autopilotStatus = document.createElement('section');
 const autopilotIntent = document.createElement('span');
 const autopilotLevel = document.createElement('select');
@@ -121,7 +117,7 @@ function mountAutopilot(): void {
   const controls = document.querySelector<HTMLElement>('.field-controls')!;
   controls.setAttribute('aria-label', '战场指挥');
   autopilotButton.id = 'btn-autopilot';
-  autopilotButton.textContent = '托管';
+  autopilotButton.innerHTML = railFace('regent', '托管');
   autopilotButton.dataset.tipTitle = 'AI 智能托管';
   autopilotButton.dataset.tipKey = 'F6';
   autopilotButton.dataset.tip = '开启或关闭副官托管，支持全权、内政或军团分工';
@@ -132,7 +128,7 @@ function mountAutopilot(): void {
   autopilotButton.addEventListener('click', toggleAutopilot);
   shelterButton.id = 'btn-auto-shelter';
   shelterButton.type = 'button';
-  shelterButton.textContent = '避难';
+  shelterButton.innerHTML = railFace('shelter', '避难');
   shelterButton.dataset.tipTitle = '自动避难';
   shelterButton.dataset.tip = '遇袭时村民就近躲入驻防建筑，再点一次关闭';
   shelterButton.setAttribute('aria-label', '自动避难');
@@ -143,6 +139,7 @@ function mountAutopilot(): void {
   rebuildButton.id = 'btn-rebuild-ruins';
   rebuildButton.type = 'button';
   rebuildButton.hidden = true;
+  rebuildButton.innerHTML = `${railFace('rebuild', '重建')}<b class="rail-count"></b>`;
   rebuildButton.dataset.tipTitle = '一键重建';
   rebuildButton.dataset.tip = '优先派选中的村民，其次派空闲村民，在原来的位置重建。';
   rebuildButton.addEventListener('click', () => rebuildAllRuins(getSelectedEntities()));
@@ -323,7 +320,12 @@ export function renderControlGroupBar(): void {
   setMarkup(cgBarEl, items.join(''));
 }
 
-function putText(el: HTMLElement, text: string): void {
+/** Field-rail face: a monoline glyph above a two-character label. */
+function railFace(icon: Parameters<typeof hudIcon>[0], label: string): string {
+  return `<span class="rail-glyph" aria-hidden="true">${hudIcon(icon)}</span><span class="rail-label">${label}</span>`;
+}
+
+function putText(el: Element, text: string): void {
   if (el.textContent !== text) el.textContent = text;
 }
 
@@ -364,12 +366,6 @@ function renderTopBar(latestSnapshot: RenderSnapshot, p0: PlayerHudState): void 
   const readOnly = game.readOnly || game.matchEnded || latestSnapshot.viewerPlayerId !== game.localPlayerId;
   updateGathererCounts(readOnly ? undefined : p0);
   imperialPolicy.update(p0);
-  const tier = cityTiers[p0.prosperityTier ?? 0]!;
-  if (policyButton && policyTier && policyTier.textContent !== tier) {
-    policyTier.textContent = tier;
-    if (policyButton.dataset.tipMeta) policyButton.dataset.tipMeta = policyButton.dataset.tipMeta.replace(/繁荣 \d+ 档/, tier);
-    policyButton.setAttribute('aria-label', policyButton.getAttribute('aria-label')!.replace(/繁荣 \d+ 档/, tier));
-  }
   const disabled = readOnly || p0.defeated;
   if (shelterButton.disabled !== disabled) shelterButton.disabled = disabled;
   const shelter = String(!readOnly && !!p0.autoShelterVillagers);
@@ -457,7 +453,11 @@ export function updateHud(): void {
     latestSnapshot.entities.some(e => e.ownerId === game.localPlayerId && e.kind === 'unit' && e.hp > 0 &&
       e.action !== 'dead' && registry.entities.get(e.defId)?.tags.includes('villager'));
   rebuildButton.hidden = !canRebuild;
-  if (canRebuild) putText(rebuildButton, `一键重建 (${ruinCount})`);
+  if (canRebuild) {
+    putText(rebuildButton.querySelector('.rail-count')!, String(ruinCount));
+    const label = `一键重建 ${ruinCount} 处废墟`;
+    if (rebuildButton.getAttribute('aria-label') !== label) rebuildButton.setAttribute('aria-label', label);
+  }
   setCampaignMapOverlay(latestSnapshot, game.localPlayerId, game.world?.terrain.getHeightAtWorld);
   chronicleDrawer.update(latestSnapshot);
   const local = latestSnapshot.players.find(p => p.playerId === game.localPlayerId);
@@ -539,6 +539,8 @@ export function mountHudChrome(): void {
   mountSvg('ico-idle', 'idle');
   mountSvg('ico-idle-mil', 'sword');
   mountSvg('ico-tech-tree', 'techTree');
+  mountSvg('ico-diplomacy', 'diplomacy');
+  mountSvg('ico-flare', 'signalPin');
   mountSvg('ico-map-compass', 'compass');
   mountSvg('ico-lobby', 'lobbyBar');
   muteBtnEl.innerHTML = hudIcon('soundOn');

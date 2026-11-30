@@ -1,4 +1,5 @@
 import { MILLI_TILE, type CampaignDirective, type CampaignDirectiveKind, type PlayerHudState, type SimCommand, type Vec2i } from '@empire/contracts';
+import { hudIcon } from './svg-icons.js';
 
 export const campaignDirectiveLabels: Record<CampaignDirectiveKind, string> = {
   seize_hold: '夺取驻守', raid_economy: '袭扰经济', feint_pressure: '牵制佯攻', defend_zone: '固守防区',
@@ -56,8 +57,10 @@ export class CampaignDirectiveBar {
     css.textContent = style;
     this.toggle.id = 'btn-campaign-directive';
     this.toggle.type = 'button';
-    this.toggle.textContent = '军令';
-    this.toggle.title = '战役军令';
+    this.toggle.innerHTML = hudIcon('statRange');
+    this.toggle.setAttribute('aria-label', '战役军令');
+    this.toggle.dataset.tipTitle = '战役军令';
+    this.toggle.dataset.tip = '向副官下达驻守、进攻或撤退等战役级军令';
     this.toggle.setAttribute('aria-controls', 'campaign-directive-bar');
     this.toggle.addEventListener('click', () => {
       if (!this.panel.hidden) this.cancel();

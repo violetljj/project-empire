@@ -1,15 +1,15 @@
 import { AGE_ORDER, SIM_TPS, type CivilizationDef, type EffectHook, type MapTemplateDef, type VictoryMode } from '@empire/contracts';
 import type { ContentRegistry } from '@empire/data';
-import { assets } from '../app/game-state.js';
 import { uniqueBuildingsOf, uniqueUnitsOf } from '../civ-roster.js';
 import type { MatchFormat } from '../worker/roster-builder.js';
 import { campaignDialog, campaignPortrait, specialty, summarizeBuildingAura } from './campaign-heraldry.js';
 import { bindClassicMatchRules, renderClassicMatchRules } from './classic-match-rules.js';
 import {
-  applyLobbyMode, applyLobbyPreset, LobbyRoster, LOBBY_MODES, LOBBY_PRESETS, MAP_SIZES, MATCH_FORMAT_LABELS, MIDGAME_TICKS,
+  applyLobbyMode, applyLobbyPreset, lobbyIllustration, LobbyRoster, LOBBY_MODES, LOBBY_PRESETS, MAP_SIZES, MATCH_FORMAT_LABELS, MIDGAME_TICKS,
   renderDeployment, renderPlacementRules, SKIRMISH_STORAGE_KEY, type LobbyMode, type LobbyPresetId, type SkirmishLaunchConfig,
 } from './lobby-roster.js';
 import { getCivCrestSvg, hudIcon } from './svg-icons.js';
+import { fieldProductionIconMarkup } from './production-icon.js';
 import type { MapPreview } from './map-preview.js';
 import './skirmish-lobby.css';
 
@@ -172,7 +172,6 @@ export class SkirmishLobbyModal {
   }
 
   hide(): void {
-    this.scrollObserver?.disconnect();
     this.previewGen++;
     this.preview?.dispose();
     this.preview = undefined;
@@ -181,10 +180,12 @@ export class SkirmishLobbyModal {
 
   private preview?: MapPreview;
   private previewGen = 0;
-  private scrollObserver?: IntersectionObserver;
 
   private refreshPreview(): void {
     const template = this.registry.mapTemplates.get(this.config.templateId);
+    this.root.querySelector('#lobby-launch-map')!.textContent = template?.displayName ?? '';
+    const { mapSize, seats } = this.config;
+    this.root.querySelector('#lobby-launch-size')!.textContent = `${seats.length} 席 · ${mapSize}×${mapSize}`;
     if (!template || !this.preview) return;
     this.preview.request({ templateId: template.id, biome: template.biome, seed: this.config.seed,
       size: this.config.mapSize, playerCount: this.config.seats.length });
@@ -200,10 +201,7 @@ export class SkirmishLobbyModal {
     const currentGroup = map ? mapGroup(map) : groups[0];
     const cards = civs.map((c) => `
       <button type="button" class="lobby-civ-card" data-civ="${c.id}" aria-pressed="${this.config.playerCivId === c.id}">
-        <span class="lobby-plate">${campaignPortrait(c.id)}</span>
-        <span class="lobby-caption">
-          <strong>${c.displayName}</strong><small>${specialty(c.id)}</small>
-        </span>
+        ${getCivCrestSvg(c.id)}<span>${c.displayName}</span>
       </button>`).join('');
     this.root.innerHTML = `
       <section class="campaign-book lobby-dialog">
@@ -214,19 +212,18 @@ export class SkirmishLobbyModal {
         <div class="lobby-modes" role="group" aria-label="对局模式">
           ${Object.entries(LOBBY_MODES).map(([id, entry]) =>
             `<button type="button" data-lobby-mode="${id}" aria-pressed="${id === mode}">
-              ${hudIcon(id === 'classic' ? 'shield' : 'diplomacy')}<strong>${entry.label}</strong><small>${entry.cue}</small>
+              ${lobbyIllustration(id === 'classic' ? 'match' : 'diplomacy')}<strong>${entry.label}</strong><small>${entry.cue}</small>
             </button>`).join('')}
         </div>
         <div class="lobby-body">
           <section class="lobby-atlas" aria-labelledby="lobby-civ-heading" tabindex="0">
-            <div class="campaign-section"><h3 id="lobby-civ-heading">选择你的文明</h3><label class="lobby-random-civs"><input type="checkbox" id="lobby-random-civs"> 全员随机文明</label></div>
+            <div class="lobby-section-heading"><h3 id="lobby-civ-heading">选择文明</h3><label class="lobby-random-civs"><input type="checkbox" id="lobby-random-civs"> 全员随机</label></div>
             <div class="lobby-civ-grid" aria-label="我方文明">${cards}</div>
             <div class="lobby-dossier" id="lobby-dossier"></div>
           </section>
           <section class="lobby-orders" aria-labelledby="lobby-orders-heading">
-            <div class="lobby-scroll-shell">
             <div class="lobby-scroll lobby-order-fields" tabindex="0" role="region" aria-labelledby="lobby-orders-heading">
-              <h3 id="lobby-orders-heading" class="lobby-visually-hidden">对局设置</h3>
+              <h3 id="lobby-orders-heading">对局设置</h3>
               <fieldset class="lobby-field"><legend>${sandbox ? '沙盘剧本' : '竞技预设'}</legend>
                 <div class="lobby-presets${sandbox ? ' lobby-sandbox-presets' : ''}">${LOBBY_MODES[mode].presets.map(id =>
                   `<button type="button" class="lobby-opt-btn" data-lobby-preset="${id}">
@@ -245,11 +242,10 @@ export class SkirmishLobbyModal {
                 </label>
               </div>
               ${sandbox ? renderPlacementRules() : ''}
-              <h4 class="lobby-step">战场地图</h4>
+              <h4 class="lobby-step">${lobbyIllustration('map')}战场地图</h4>
               <fieldset class="lobby-field lobby-map-field" aria-describedby="lobby-map-note"><legend class="lobby-visually-hidden">战场地图</legend>
                 <div class="lobby-map-card" data-biome="${map?.biome ?? 'temperate'}">
                   <div class="lobby-map-text">
-                    <small id="lobby-map-tag">${map ? mapTags[map.biome] : ''}</small>
                     <strong id="lobby-map-name">${map?.displayName ?? ''}</strong>
                     <p id="lobby-map-note">${map?.description ?? ''}</p>
                   </div>
@@ -273,7 +269,7 @@ export class SkirmishLobbyModal {
                 </div></div>
               </div>
               <p class="lobby-help" id="lobby-size-note" role="status" hidden></p>
-              <h4 class="lobby-step">参战各方</h4>
+              <h4 class="lobby-step">${hudIcon('pop')}参战席位</h4>
               ${renderDeployment()}
               <details class="lobby-advanced">
                 <summary><span>进阶规则</span><small>起始时代 · 资源 · 迷雾 · 停战 · 四季</small></summary>
@@ -284,34 +280,28 @@ export class SkirmishLobbyModal {
                   <label class="lobby-toggle"><input type="checkbox" id="lobby-auto-shelter"> 村民自动避难</label>
                 </fieldset>` : renderPlacementRules()}
               </details>
-              <div class="lobby-scroll-end" aria-hidden="true"></div>
             </div>
-            <div class="lobby-scroll-hint" aria-hidden="true">向下展开进阶规则与席位 <span>↓</span></div>
-            </div>
-            <footer class="lobby-launch">
-              <p class="lobby-help" id="lobby-roster-error" role="status" hidden>请至少安排两支不同的队伍。</p>
-              <button type="button" id="lobby-launch-btn" class="lobby-launch-btn">${hudIcon('lobbyBar')}<span data-launch-label>开始对局</span></button>
-            </footer>
           </section>
         </div>
+        <footer class="lobby-launch">
+          <div class="lobby-launch-context">
+            ${lobbyIllustration('map')}<strong id="lobby-launch-map">${map?.displayName ?? ''}</strong>
+            <span id="lobby-launch-size">${this.config.seats.length} 席 · ${this.config.mapSize}×${this.config.mapSize}</span>
+            <p class="lobby-help" id="lobby-roster-error" role="status" hidden>请至少安排两支不同的队伍。</p>
+          </div>
+          <button type="button" id="lobby-launch-btn" class="lobby-launch-btn">${lobbyIllustration('match')}<span data-launch-label>开始对局</span></button>
+        </footer>
       </section>`;
 
     // Keep match-wide difficulty above the variable-height roster, including 8-seat games.
     const seatsField = this.root.querySelector('#lobby-seats')!.closest('fieldset')!;
     seatsField.before(this.root.querySelector('[data-diff]')!.closest('fieldset')!);
-    const scroll = this.root.querySelector<HTMLElement>('.lobby-scroll')!;
-    const shell = scroll.parentElement!;
-    this.scrollObserver?.disconnect();
-    this.scrollObserver = new IntersectionObserver(([end]) => {
-      if (end) shell.dataset.canScroll = String(!end.isIntersecting);
-    }, { root: scroll });
-    this.scrollObserver.observe(scroll.querySelector('.lobby-scroll-end')!);
 
     const updateDossier = () => {
       if (this.config.playerCivId === 'random') {
         this.root.querySelector<HTMLElement>('#lobby-dossier')!.innerHTML = `
-          <div class="lobby-dossier-text lobby-random-dossier"><h3>随机文明</h3>
-          <p>开局时按地图种子抽取我方文明。点选上方肖像即可指定文明。</p></div>`;
+          <div class="lobby-dossier-hero lobby-random-dossier"><div class="lobby-dossier-text">${hudIcon('dice')}<h3>随机文明</h3>
+          <p>开局时按地图种子抽取文明。也可以在上方指定我方文明。</p></div></div>`;
         return;
       }
       const civ = this.registry.getCivilization(this.config.playerCivId);
@@ -340,19 +330,23 @@ export class SkirmishLobbyModal {
         }
         const tipBody = lines.join('\n') || role;
         return `<div class="lobby-signature" tabindex="0" data-entity="${id}" data-tip-title="${def.displayName}" data-tip-meta="${meta}" data-tip="${tipBody}">
-          <span class="lobby-sig-icon" aria-hidden="true">${hudIcon(def.kind === 'building' ? 'techFortification' : 'shield')}</span>
+          <span class="lobby-sig-icon" aria-hidden="true">${fieldProductionIconMarkup({ kind: def.kind === 'building' ? 'building' : 'unit', id }, this.registry)}</span>
           <b class="lobby-sig-copy">${def.displayName}</b></div>`;
       }).join('');
       const buildings = uniqueBuildingsOf(civ);
       const bans = [...civ.disabledEntityIds.map((id) => this.registry.entities.get(id)?.displayName ?? id),
         ...civ.disabledTechIds.map((id) => this.registry.techs.get(id)?.displayName ?? id)];
       this.root.querySelector<HTMLElement>('#lobby-dossier')!.innerHTML = `
-        <div class="lobby-seal">${getCivCrestSvg(civ.id)}</div>
-        <div class="lobby-dossier-text">
-          <div class="lobby-dossier-title"><h3>${civ.displayName}</h3><i lang="en">${civ.englishName}</i></div>
-          <p>${civ.tagline}</p>
+        <div class="lobby-dossier-hero">
+          <div class="lobby-dossier-portrait">${campaignPortrait(civ.id)}</div>
+          <div class="lobby-dossier-text">
+            <div class="lobby-seal">${getCivCrestSvg(civ.id)}</div>
+            <span class="lobby-dossier-specialty">${specialty(civ.id)}</span>
+            <h3>${civ.displayName}</h3>
+            <p>${civ.tagline}</p>
+            <button class="campaign-leaf" id="lobby-inspect-tt" data-tip-title="查看科技树" data-tip="${bans.length ? '禁用路线：' + bans.join('、') : '浏览该文明完整科技与兵种路线'}">${hudIcon('techTree')}<span>科技树</span></button>
+          </div>
         </div>
-        <button class="campaign-leaf" id="lobby-inspect-tt" data-tip-title="查看科技树" data-tip="${bans.length ? '禁用路线：' + bans.join('、') : '浏览该文明完整科技与兵种路线'}">${hudIcon('techTree')}<span>科技树</span></button>
         <section class="lobby-traits" aria-label="文明特性">
           <ul class="civ-rule-list lobby-core-rules" aria-label="专属特性"></ul>
           <details class="lobby-passives-fold">
@@ -365,18 +359,6 @@ export class SkirmishLobbyModal {
           </details>
         </section>`;
       const coreRules = this.root.querySelector<HTMLUListElement>('.lobby-core-rules')!;
-      for (const chip of this.root.querySelectorAll<HTMLElement>('.lobby-signature[data-entity]')) {
-        const def = this.registry.getEntity(chip.dataset.entity!);
-        const url = assets.getIconUrl(def.id, civ.archStyle, def.age);
-        if (!url) continue;
-        const fallback = chip.querySelector<HTMLElement>('.lobby-sig-icon')!;
-        const icon = new Image();
-        icon.className = fallback.className;
-        icon.alt = '';
-        icon.addEventListener('error', () => icon.replaceWith(fallback), { once: true });
-        fallback.replaceWith(icon);
-        icon.src = url;
-      }
       const passiveRules = this.root.querySelector<HTMLUListElement>('.lobby-passives')!;
       renderCivRules(coreRules, civ, this.registry, passiveRules);
       passiveRules.prepend(...Array.from(coreRules.children).slice(1));
@@ -427,7 +409,6 @@ export class SkirmishLobbyModal {
         this.markSelection('[data-map]', button);
         this.root.querySelector('#lobby-map-note')!.textContent = template.description;
         this.root.querySelector('#lobby-map-name')!.textContent = template.displayName;
-        this.root.querySelector('#lobby-map-tag')!.textContent = mapTags[template.biome];
         this.root.querySelector<HTMLElement>('.lobby-map-card')!.dataset.biome = template.biome;
         this.refreshPreview();
       });

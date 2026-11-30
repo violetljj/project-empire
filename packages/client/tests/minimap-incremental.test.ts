@@ -122,7 +122,8 @@ it('skips unpainted 4x snapshots before reading their entity arrays and paints t
     c.at(101);
     c.paint([{ ...unit, x: 30_000 }], 16);
     expect(c.picture.fills).toHaveLength(2);
-    expect(c.picture.fills.at(-1)?.[0]).toBeCloseTo(58.6);
+    const [left, , width] = c.picture.fills.at(-1)!;
+    expect(left! + width! / 2).toBeCloseTo(60);
   } finally { c.minimap.dispose(); }
 });
 

@@ -123,7 +123,7 @@ export class SessionController {
   }, registry);
   private readonly audio = new SnapshotAudio(sound);
   private worldAssets?: ReturnType<typeof sessionAssets>;
-  readonly techTreeModal = new TechTreeModal(registry, assets);
+  readonly techTreeModal = new TechTreeModal(registry);
   readonly diplomacyModal = new DiplomacyModal(registry, sendCommand, sound);
   readonly postmatchModal = new PostmatchModal(registry, sound, () => {
     if (game.multiplayer) { this.openHome(); this.online.lobby.show(); return; }
@@ -378,7 +378,7 @@ export class SessionController {
     const meta = SANDBOX_SCENARIOS.find((s) => s.id === scenarioId);
     this.devDrawer.setScenario(scenarioId);
     this.launchWorkerSession({ type: 'init_scenario', scenarioId, seed: this.currentMatchConfig.seed },
-      `沙盒场景：${meta?.name ?? scenarioId}（按 F9 开关调试台）`);
+      meta?.name ?? scenarioId);
   }
 
   private openArchiveEntry(entry: ArchiveEntry): void {

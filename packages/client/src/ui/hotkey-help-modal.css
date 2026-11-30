@@ -1,20 +1,49 @@
-.hotkey-book { width: min(980px, 100%); }
+.campaign-book.hotkey-book {
+  --hotkey-gutter: clamp(13px, 3vw, 24px);
+  width: min(718px, 100%); height: min(648px, 100%); background: var(--ui-page);
+}
+.hotkey-tabs {
+  flex: none; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 2px;
+  padding: 4px var(--hotkey-gutter) 0; border-bottom: 1px solid var(--ui-hair); background: var(--ui-pane);
+}
+#hotkey-help-modal .hotkey-tabs > button {
+  min-height: 37px; padding: 6px 3px; border-bottom: 2px solid transparent;
+  color: var(--ui-ink-2); font: 550 13px/1.4 var(--font-sans); text-align: center;
+}
+#hotkey-help-modal .hotkey-tabs > button:is(:hover, :focus-visible) { color: var(--ui-ink); }
+#hotkey-help-modal .hotkey-tabs > button:focus-visible { outline: 1px solid var(--ui-ink-2); outline-offset: -3px; }
+#hotkey-help-modal .hotkey-tabs > button[aria-selected="true"] { color: var(--ui-ink); border-color: var(--ui-on-ink); }
 .hotkey-sections {
-  display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 22px;
-  min-height: 0; overflow-y: auto; padding: 16px 24px 20px;
+  flex: 1; min-height: 0; min-width: 0; overflow-y: auto; overscroll-behavior: contain; scrollbar-gutter: stable;
+  padding: 5px var(--hotkey-gutter) 9px; scrollbar-color: var(--ui-rim-strong) transparent;
 }
-.hotkey-sections h3 {
-  display: flex; align-items: center; gap: 7px;
-  margin: 0 0 10px; color: var(--gold-hi); font: 600 13px/1.3 var(--font-sans); letter-spacing: .12em;
-}
-.hotkey-sections h3::before {
-  content: ""; width: 5px; height: 5px; transform: rotate(45deg); background: var(--gold); flex: none;
-}
+.hotkey-sections section:focus-visible { outline-offset: -2px; }
 .hotkey-sections dl, .hotkey-sections dd { margin: 0; }
-.hotkey-sections dl > div { padding: 7px 0; border-top: 1px solid var(--line); }
-.hotkey-sections kbd {
-  display: inline-block; padding: 1px 7px; border: 1px solid var(--line-strong); border-bottom-width: 2px; border-radius: var(--radius-s);
-  background: var(--folio-tile); box-shadow: var(--folio-bevel); color: var(--gold-hi); font: 600 11.5px/1.45 var(--figures);
+.hotkey-sections dl > div {
+  display: grid; grid-template-columns: minmax(0, 195px) minmax(0, 1fr); align-items: baseline; gap: 12px;
+  padding: 4.5px 0; border-bottom: 1px solid var(--ui-hair);
 }
-.hotkey-sections dd { margin-top: 3px; color: var(--ivory-dim); font: 12.5px/1.48 var(--font-sans); }
-@media (max-width: 760px) { .hotkey-sections { grid-template-columns: 1fr; gap: 14px; padding: 14px 16px; } }
+.hotkey-sections dl > div:last-child { border-bottom: 0; }
+.hotkey-sections kbd {
+  display: inline-block; max-width: 100%; padding: 2px 6px; border: 1px solid var(--ui-rim); border-radius: 3px;
+  background: var(--ui-input); color: var(--ui-ink); overflow-wrap: anywhere; font: 550 11.5px/1.4 var(--figures);
+}
+.hotkey-sections dd { color: var(--ui-ink-2); font: 12.5px/1.55 var(--font-sans); min-width: 0; }
+#hotkey-help-modal .hotkey-action {
+  display: inline-flex; align-items: center; gap: 7px; min-height: 24px; padding: 2px 6px;
+  background: var(--ui-pane); border: 1px solid var(--ui-rim); border-radius: 4px;
+  color: var(--ui-ink); text-align: start;
+}
+#hotkey-help-modal .hotkey-action:enabled:hover { background: var(--ui-hover); border-color: var(--ui-on-ink); }
+#hotkey-help-modal .hotkey-action:disabled { background: none; border-color: transparent; color: var(--ui-ink-2); padding: 0; cursor: default; }
+.hotkey-action .hud-svg { width: 11px; height: 11px; flex: none; color: var(--ui-ink-2); }
+.hotkey-action:disabled .hud-svg { display: none; }
+#hotkey-help-modal .hotkey-book:has(.advisor-help) .hotkey-sections { border-bottom: 1px solid var(--ui-hair); }
+#hotkey-help-modal .advisor-help {
+  margin: 7px var(--hotkey-gutter); padding: 5px 8px; border: 1px solid var(--ui-rim); border-radius: 4px;
+  color: var(--ui-ink-2); background: var(--ui-pane); font: 500 12px/1.4 var(--font-sans);
+}
+#hotkey-help-modal .advisor-help:hover { color: var(--ui-ink); background: var(--ui-hover); }
+@media (max-width: 490px) {
+  .hotkey-sections dl > div { grid-template-columns: minmax(0, 1fr); gap: 3px; }
+}

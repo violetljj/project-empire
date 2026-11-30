@@ -2,7 +2,7 @@ import { TEAM_COLORS, type ClientNetMessage, type MapTemplateDef, type NetRoomCo
 import { SeededRng } from '@empire/math';
 import type { ContentRegistry } from '@empire/data';
 import { campaignDialog } from './campaign-heraldry.js';
-import { MAP_SIZES } from './lobby-roster.js';
+import { lobbyIllustration, MAP_SIZES } from './lobby-roster.js';
 import { hudIcon } from './svg-icons.js';
 import './multiplayer-lobby.css';
 
@@ -114,8 +114,8 @@ export function terrainPreview(map: MapTemplateDef, config: NetRoomConfig, seats
     [[18,14],[42,22],[175,16],[192,18],[48,83],[175,76],[195,65],[26,68],[151,61],[139,70]])
     .slice(0, Math.max(3, Math.ceil(map.forestDensityPercent / 4))).map(([x,y]) => grove(x!,y!)).join('');
   const flags = sites.map(p => `<g data-seat="${p.seat}" transform="translate(${p.x} ${p.y})">
-    <circle r="6.8" fill="${TEAM_COLORS[p.seat]}" stroke="#f4e7bf" stroke-width="1.3"/>
-    <text y="3.1" text-anchor="middle" fill="white" font-size="9" font-weight="bold">${p.seat + 1}</text></g>`).join('');
+    <path d="M0-8 8 0 0 8-8 0Z" fill="${TEAM_COLORS[p.seat]}" stroke="#f3ede2" stroke-opacity=".8" stroke-width="1.1"/>
+    <text y="2.8" text-anchor="middle" fill="#f3ede2" font-size="8" font-weight="bold">${p.seat + 1}</text></g>`).join('');
   return `<svg viewBox="0 0 224 98" preserveAspectRatio="xMidYMid slice" aria-hidden="true"><rect width="224" height="98" fill="${islands ? water : land}"/>
     <g stroke="${contour}" fill="none" opacity=".46" stroke-width="1">${contours}</g>${terrain}${ridges}${woods}${flags}</svg>`;
 }
@@ -145,36 +145,37 @@ export class MultiplayerLobby {
             <input id="mp-copy-text" aria-label="待复制内容" readonly hidden></div>
           <form id="mp-entry">
             <section id="mp-recovery" hidden><div class="mp-recovery-copy"><strong>恢复中断联机对局</strong><small></small></div>
-              <div class="mp-recovery-actions"><button type="button" id="mp-reconnect">立即重连</button><button type="button" id="mp-ignore">忽略</button></div></section>
+              <div class="mp-recovery-actions"><button class="mp-gold" type="button" id="mp-reconnect">立即重连</button><button type="button" id="mp-ignore">忽略</button></div></section>
             <div class="mp-identity">
               <label>玩家昵称<input id="mp-name" required maxlength="24" autocomplete="nickname"></label>
               <label>房间服务器<input id="mp-address" required spellcheck="false" autocomplete="url" inputmode="url"></label>
             </div>
             <div class="mp-paths">
-              <section><h3>${hudIcon('lobby')} 创建房间</h3><label>参战席位<select id="mp-seat-count"></select></label>
+              <section><h3>${lobbyIllustration('host')} 创建房间</h3><label>参战席位<select id="mp-seat-count"></select></label>
                 <button class="mp-gold" type="submit" id="mp-create">创建联机房间</button></section>
-              <section><h3>${hudIcon('compass')} 加入房间</h3><label>房间码<input id="mp-code-input" maxlength="6" spellcheck="false" autocomplete="off" placeholder="6 位房间码"></label>
+              <section><h3>${lobbyIllustration('join')} 加入房间</h3><label>房间码<input id="mp-code-input" maxlength="6" spellcheck="false" autocomplete="off" placeholder="6 位房间码"></label>
                 <button type="submit" id="mp-join">凭码加入</button></section>
             </div>
           </form>
           <div id="mp-room" hidden>
             <div class="mp-room-head"><div class="mp-room-code-group"><span>房间码</span><button id="mp-room-code" type="button" data-tip-title="复制房间码" data-tip="点击复制房间码发送给战友"></button>
-              <button id="mp-invite" type="button">复制邀请链接</button></div><small id="mp-occupancy"></small><span class="mp-role-badge" id="mp-role"></span></div>
-            <div class="mp-room-columns">
-              <section class="mp-roster"><div class="mp-roster-head"><h3>参战席位</h3><label>房间容量<select id="mp-resize"></select></label></div>
+              <button id="mp-invite" type="button" aria-label="复制邀请链接">${lobbyIllustration('copy')}<span>复制邀请</span></button></div><small id="mp-occupancy"></small><span class="mp-role-badge" id="mp-role"></span></div>
+            <div class="mp-room-main">
+              <section class="mp-roster" aria-labelledby="mp-roster-title"><div class="mp-roster-head"><h3 id="mp-roster-title">${hudIcon('pop')}参战席位</h3><label id="mp-capacity">房间容量<select id="mp-resize"></select></label></div>
                 <p id="mp-seat-permission" class="mp-permission" hidden></p><div id="mp-seats"></div></section>
-              <section class="mp-chat"><h3>房间聊天</h3><div role="log" aria-label="聊天记录" id="mp-chat-log"></div>
+              <details id="mp-rules" open><summary>${lobbyIllustration('rules')}开局规则 <span id="mp-map-summary"></span><span id="mp-rule-role" class="mp-role-badge"></span></summary><fieldset class="mp-rules-grid"></fieldset></details>
+            </div>
+            <aside class="mp-room-side" aria-label="战场预览与房间聊天">
+              <figure class="mp-map-card"><div class="mp-chart"></div><figcaption><h3></h3><p></p><small></small></figcaption></figure>
+              <section class="mp-chat" aria-labelledby="mp-chat-title"><h3 id="mp-chat-title">${lobbyIllustration('chat')}房间聊天</h3><div role="log" aria-label="聊天记录" id="mp-chat-log"></div>
                 <form id="mp-chat-form"><input id="mp-chat-input" aria-label="聊天消息" placeholder="输入消息…" maxlength="160" autocomplete="off">
                   <button type="submit" id="mp-chat-send">发送</button></form>
               </section>
-            </div>
-            <figure class="mp-map-card"><div class="mp-chart"></div><figcaption>
-              <h3></h3><p></p><small></small></figcaption></figure>
-            <details id="mp-rules" open><summary>开局规则 <span id="mp-map-summary"></span><span id="mp-rule-role" class="mp-role-badge"></span></summary><fieldset class="mp-rules-grid"></fieldset></details>
+            </aside>
           </div>
         </div>
-        <footer id="mp-footer" hidden><button id="mp-leave" type="button">离开房间</button><span id="mp-readiness"></span>
-          <button id="mp-ready" type="button"></button><button id="mp-start" class="mp-gold" type="button">开始联机对局</button></footer>
+        <footer id="mp-footer" hidden><button id="mp-leave" type="button">离开房间</button><span id="mp-readiness" role="status"></span>
+          <button id="mp-ready" class="mp-gold" type="button">${lobbyIllustration('ready')}<span data-ready-label></span></button><button id="mp-start" class="mp-gold" type="button">${lobbyIllustration('match')}开始联机对局</button></footer>
       </section>`;
     this.get('.campaign-close').onclick = () => this.close();
     const seatCount = this.get<HTMLSelectElement>('#mp-seat-count');
@@ -282,8 +283,7 @@ export class MultiplayerLobby {
     this.get('.mp-chart').innerHTML = terrainPreview(map, config, seats);
     this.get('.mp-map-card h3').textContent = map.displayName;
     this.get('.mp-map-card p').textContent = map.description;
-    const layout = { together: '同队同侧', interleaved: '敌我交错', random: '随机分布' }[config.spawnLayout];
-    this.get('.mp-map-card small').textContent = `推荐 ${map.defaultSizeTiles}×${map.defaultSizeTiles} 格 · 出生示意：${layout}`;
+    this.get('.mp-map-card small').textContent = '出生位置示意';
   }
 
   private enter(join: boolean, name: HTMLInputElement, address: HTMLInputElement, code: HTMLInputElement, seatCount: number) {
@@ -482,12 +482,16 @@ export class MultiplayerLobby {
     this.get('#mp-room').hidden = this.get('#mp-footer').hidden = false;
     const local = room.seats.find(s => s.seatIndex === yourSeatIndex);
     const host = this.isHost, locked = room.config.lockTeams !== false;
+    if (entering) this.get<HTMLDetailsElement>('#mp-rules').open = host;
     this.get('#mp-room').dataset.role = host ? 'host' : 'member';
-    this.get('#mp-role').textContent = host ? '♛ 房主主控' : locked ? '成员视图 · 规则与队伍由房主控制' : '成员视图 · 队伍自选';
-    this.get('#mp-rule-role').textContent = host ? '♛ 房主主控' : '成员只读 · 仅房主可改';
+    this.get('#mp-role').textContent = host ? '房主' : '成员';
+    const ruleRole = this.get('#mp-rule-role');
+    ruleRole.hidden = host;
+    ruleRole.textContent = '仅房主可改';
     const permission = this.get('#mp-seat-permission');
     permission.hidden = host;
-    permission.textContent = `容量与 AI 席位仅房主可改 · ${locked ? '由房主统一分配队伍' : '可自行选择队伍'}`;
+    permission.textContent = locked ? '房主安排席位与队伍' : '席位由房主管理，可自行选队';
+    this.get('#mp-capacity').hidden = !host;
     const resize = this.get<HTMLSelectElement>('#mp-resize');
     resize.value = String(room.seats.length); resize.disabled = !host;
     resize.title = host ? '缩容时须保留已入座的真人' : '房间容量仅房主可改';
@@ -515,17 +519,21 @@ export class MultiplayerLobby {
         control.value = value;
       }
     }
-    const mapName = this.registry.mapTemplates.get(room.config.templateId)?.displayName
-      ?? this.get<HTMLSelectElement>('select[data-rule="templateId"]').selectedOptions[0]?.text
-      ?? room.config.templateId;
-    this.get('#mp-map-summary').textContent = `${mapName} · ${room.config.mapSize}×${room.config.mapSize}`;
+    this.get('#mp-map-summary').textContent = `${room.config.mapSize}×${room.config.mapSize}`;
     const ready = this.get<HTMLButtonElement>('#mp-ready'), start = this.get<HTMLButtonElement>('#mp-start');
     ready.hidden = host || !local;
-    ready.textContent = local?.ready ? '取消准备' : '准备就绪';
+    this.get('[data-ready-label]').textContent = local?.ready ? '取消准备' : '准备就绪';
     ready.setAttribute('aria-pressed', String(!!local?.ready));
     start.hidden = !host;
     const waiting = room.seats.filter(s => s.occupant === 'human' && s.clientId !== room.hostClientId && !s.ready).length;
     start.disabled = waiting > 0;
-    this.get('#mp-readiness').textContent = waiting ? `等待 ${waiting} 位玩家准备` : '空位将在开局时由 AI 补齐';
+    const readiness = this.get('#mp-readiness');
+    let message = '';
+    if (host && waiting) message = `等待 ${waiting} 位玩家准备`;
+    else if (host && room.seats.some(s => s.occupant === 'open')) message = '空位将在开局时由 AI 补齐';
+    else if (!host && local?.ready) message = '等待房主开局';
+    readiness.dataset.waiting = String(host && waiting > 0);
+    readiness.hidden = !message;
+    if (readiness.textContent !== message) readiness.textContent = message;
   }
 }

@@ -3,6 +3,7 @@ import type { ContentRegistry } from '@empire/data';
 import { SANDBOX_SCENARIOS } from '@empire/sim';
 import type { ClientToWorkerMsg } from '../worker/sim.worker.js';
 import { MATCH_FORMAT_LABELS } from './lobby-roster.js';
+import { hudIcon } from './svg-icons.js';
 import './loading-curtain.css';
 
 export type SessionInit = Extract<ClientToWorkerMsg, { type: 'init' | 'init_scenario' | 'init_replay' | 'init_lockstep' }>;
@@ -75,7 +76,8 @@ export class LoadingCurtain {
     this.root.setAttribute('aria-labelledby', 'lc-title');
     this.root.innerHTML = `<div class="loading-art" aria-hidden="true"></div>
       <header class="loading-caption lc-brief">
-        <span class="lc-mode"></span><h2 id="lc-title" class="loading-title"></h2><p class="lc-meta"></p>
+        <div class="lc-brief-line">${hudIcon('compass')}<span class="lc-mode"></span></div>
+        <h2 id="lc-title" class="loading-title"></h2><p class="lc-meta"></p>
       </header>
       <footer class="loading-footer">
         <p class="lc-tip loading-tip"><span></span></p>

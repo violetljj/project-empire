@@ -2,6 +2,8 @@ import { AGE_ORDER, type AgeBranchDef, type AgeId, type EntityDef, type PlayerHu
 import { AGE_ROMAN, RESOURCE_ZH } from '../app/entity-presentation.js';
 import { game, registry, sendCommand, setAttackOrder, setFlareMode, showToast } from '../app/game-state.js';
 import { campaignDialog, summarizeBuildingAura } from './campaign-heraldry.js';
+import { generatedUiArt } from './generated-ui-art.js';
+import { fieldProductionIconMarkup } from './production-icon.js';
 import { hudIcon } from './svg-icons.js';
 import './age-branch.css';
 
@@ -40,7 +42,7 @@ function branchCard(branch: AgeBranchDef, player: PlayerHudState, buildingId: nu
   card.className = 'age-branch-card';
   card.dataset.branchId = branch.id;
   card.innerHTML = `<div class="branch-head">
-      <span class="branch-emblem">${hudIcon(branch.focus === 'economy' ? 'ecoTab' : 'milTab')}</span>
+      <span class="branch-emblem">${generatedUiArt('policy', branch.focus === 'economy' ? 'granary' : 'armament')}</span>
       <div class="branch-titles"><strong class="branch-name"></strong><span class="branch-subtitle"></span></div>
     </div>
     <ul class="branch-benefits"></ul>`;
@@ -71,6 +73,7 @@ function branchCard(branch: AgeBranchDef, player: PlayerHudState, buildingId: nu
     box.className = 'branch-landmark-box';
     const head = document.createElement('div');
     head.className = 'branch-landmark-head';
+    head.innerHTML = fieldProductionIconMarkup({ kind: 'building', id: landmark.id });
     const title = document.createElement('strong');
     title.textContent = landmark.displayName;
     const tag = document.createElement('span');
@@ -79,7 +82,7 @@ function branchCard(branch: AgeBranchDef, player: PlayerHudState, buildingId: nu
     head.append(title, tag);
     box.append(head);
     if (landmark.buildingAura) {
-      const aura = document.createElement('span');
+      const aura = document.createElement('p');
       aura.className = 'branch-aura';
       aura.textContent = summarizeBuildingAura(landmark.buildingAura, registry);
       box.append(aura);
@@ -88,11 +91,18 @@ function branchCard(branch: AgeBranchDef, player: PlayerHudState, buildingId: nu
     const place = document.createElement('button');
     place.type = 'button';
     place.dataset.action = 'landmark';
-    place.textContent = '选址兴建地标升代';
+    place.textContent = '选址兴建';
     const issue = ageAdvanceIssue(buildingId, targetAge, landmark);
     place.disabled = !!issue;
-    if (issue) place.title = issue;
-    else {
+    if (issue) {
+      const note = document.createElement('p');
+      note.className = 'branch-issue';
+      note.id = `branch-issue-${branch.id}`;
+      note.textContent = issue;
+      place.setAttribute('aria-describedby', note.id);
+      place.title = issue;
+      box.append(note);
+    } else {
       place.dataset.tipTitle = `兴建「${landmark.displayName}」`;
       place.dataset.tip = '在地图选址，村民建成地标后晋升时代并永久保留地标光环';
     }
@@ -102,7 +112,7 @@ function branchCard(branch: AgeBranchDef, player: PlayerHudState, buildingId: nu
   const quick = document.createElement('button');
   quick.type = 'button';
   quick.dataset.action = 'quick';
-  quick.textContent = '快速在城镇中心升代';
+  quick.textContent = '城镇中心直升';
   quick.dataset.tipTitle = '城镇中心直升';
   quick.dataset.tip = '无需额外建造地标，直接在城镇中心研发完成晋升';
   quick.addEventListener('click', () => choose(branch.id));
@@ -137,15 +147,16 @@ export function openAgeBranchModal(buildingId: number, targetAge: AgeId): void {
   dialog ??= campaignDialog('age-branch-modal', 'age-branch-title', closeAgeBranchModal);
   dialog.innerHTML = `<section class="campaign-book age-branch-book">
     <header class="campaign-header">
-      <div class="campaign-heading"><span class="campaign-header-mark">${hudIcon('ageUp')}</span>
-        <h2 id="age-branch-title">时代晋升抉择</h2></div>
+      <div class="campaign-heading"><span class="campaign-header-mark">${targetAge === 'castle'
+        ? generatedUiArt('policy', 'bastion') : fieldProductionIconMarkup({ kind: 'age', id: targetAge })}</span>
+        <h2 id="age-branch-title"></h2></div>
       <button type="button" class="campaign-close" aria-label="取消晋升" data-tip-title="取消晋升" data-tip-key="Esc">${hudIcon('close')}</button>
     </header>
-    <div class="branch-terms"><strong class="branch-age"></strong><span class="branch-price"></span></div>
+    <div class="branch-terms"><div class="branch-cost"><span>晋升费用</span><span class="branch-price"></span></div></div>
     <div class="age-branch-choices"></div></section>`;
-  dialog.querySelector('.branch-age')!.textContent = `${AGE_ROMAN[targetAge]} · ${age.displayName}`;
+  dialog.querySelector('#age-branch-title')!.textContent = `${AGE_ROMAN[targetAge]} · 晋升至${age.displayName}`;
   dialog.querySelector('.branch-price')!.innerHTML = resources.filter(r => age.advanceCost[r] > 0)
-    .map(r => `<span class="cost-item" data-resource="${r}">${age.advanceCost[r]}<i>${RESOURCE_ZH[r]}</i></span>`).join('');
+    .map(r => `<span class="cost-item" data-resource="${r}">${hudIcon(r)}<b>${age.advanceCost[r]}</b><i>${RESOURCE_ZH[r]}</i></span>`).join('');
   dialog.querySelector('.campaign-close')!.addEventListener('click', closeAgeBranchModal);
   const choices = dialog.querySelector('.age-branch-choices')!;
   for (const branch of age.branches) choices.append(branchCard(branch, player, buildingId, targetAge, choose));
