@@ -163,3 +163,19 @@ Windows Core Ultra 7 251HX、Node 24.16。固定 4 个 P 核与 AboveNormal 优�
 * `HostRuntime::sample_view()` 提供前后两个不可变视图以及宿主时钟给出的插值系数。实体配对使用 ID，出生和死亡按 tick 边界交接。
 * 固定 20 TPS，支持 0.5×、1×、2×、4×、8×、暂停与单步。一次最多补四个 tick，超额积压重置墙钟，逻辑 tick 连续推进。假模拟默认 2,000 单位，`EMPIRE_FAKE_UNITS` 可设 10–10,000。
 * 录像每 100 tick 记一个校验和，`finalTick` 是右开边界。`FileSaves` 读写录像 JSON 与不透明存档，存档内容由 TASK-229 定义。
+
+### 3.8 桌面战场地图资源 `BattlefieldMap`
+
+桌面宿主在 `Startup` 使用 Rust `generate_blackwood_pass` 生成 96 × 96 格的黑林隘道。场景种子为 `1000`，开局是圣盾王国和苍穹汗国各一席。阵营、起始单位、资源量和地图尺寸使用 `@empire/data` 编译出的注册表。用 `node tools/sim-parity/content.mjs crates/empire-client/src/host/registry.generated.json` 更新注册表，运行前先构建 `packages/data`。`EMPIRE_CONTENT_REGISTRY` 与 `EMPIRE_MATCH_CONFIG` 可共同指定文件会话。显式设置 `EMPIRE_FAKE_UNITS` 启用无地图的压力测试宿主。
+
+`crate::host::BattlefieldMap` 在真实会话开局发布一次。`document` 与每帧的 `WorldView.native_map` 共享同一份 `MapDocument`。`width`、`height` 是瓦片数，`terrain` 和 `elevation` 都按 `y × width + x` 索引。高程为整数层，每层 750 毫瓦片。模拟的 `x, y, z` 换算到 Bevy 世界坐标为 `(x, z, y) ÷ 1000`。
+
+| 字段 | 内容 |
+| --- | --- |
+| `document` | 地形类型、高度场、出生槽和桥面定位。浅水、深水仍取原始地表格。 |
+| `water_areas` | 按四邻相连归组的水面格索引，记录北、东、南、西外边界接触。河道由同一水面格表达，桥梁过水位置取 `document.bridges`。没有独立的水流方向或中心线。 |
+| `cliffs`、`rock_cells` | 高差大于一层的相邻格按低、高顺序成对列出。岩面的格索引由 `rock` 地表给出。 |
+| `seats`、`initial_entities` | 开局席的文明、建筑风格和颜色，以及引擎开局实际生成的实体 ID、定义 ID、资源键、归属、位置、朝向和占地。 |
+| `forest_entities`、`resource_points` | 按内容的 `tree` 标签和采集结点归类，索引指向 `initial_entities`。资源点同时给出资源类型和开局储量。 |
+
+渲染静态地表可直接使用此资源。运行后的位置、存亡、可见性和归属由本席过滤后的 `WorldView` 驱动。
