@@ -31,3 +31,9 @@ Thumbs.db
 .env.local
 .desktop-dist/
 tools/perf-bench/out/
+
+# Rust build output
+/target/
+
+# Desktop client assets are generated from the browser GLBs (tools/desktop-assets)
+/crates/empire-client/assets/

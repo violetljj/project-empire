@@ -1,0 +1,17 @@
+# Desktop-native mainline (docs/ARCHITECTURE.md §3). empire-native/ keeps its own workspace.
+[workspace]
+resolver = "3"
+members = ["crates/*"]
+
+[workspace.package]
+edition = "2024"
+publish = false
+
+[workspace.dependencies]
+bevy = "0.20"
+
+[profile.dev]
+opt-level = 1
+
+[profile.dev.package."*"]
+opt-level = 3

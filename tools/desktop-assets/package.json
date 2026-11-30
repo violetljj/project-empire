@@ -1,0 +1,16 @@
+{
+  "name": "@empire/desktop-assets",
+  "private": true,
+  "type": "module",
+  "description": "Convert the browser GLBs (Draco, quantized, WebP) into desktop-ready copies for the Bevy client",
+  "scripts": {
+    "convert": "tsx src/convert.ts"
+  },
+  "dependencies": {
+    "@gltf-transform/core": "^4.5.1",
+    "@gltf-transform/extensions": "^4.5.1",
+    "@gltf-transform/functions": "^4.5.1",
+    "draco3dgltf": "^1.5.9",
+    "sharp": "^0.35.6"
+  }
+}
