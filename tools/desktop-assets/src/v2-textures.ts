@@ -1,0 +1,149 @@
+import { readFile, readdir } from 'node:fs/promises';
+import { basename, join } from 'node:path';
+import { NodeIO, type JSONDocument } from '@gltf-transform/core';
+import sharp from 'sharp';
+import { type ColorSpace } from './bc7.js';
+import { optionalRead, publish, sha } from './files.js';
+import { type TextureSource, syncTexturePairs } from './texture-pairs.js';
+
+interface Use {
+  materialIndex: number;
+  slot: string;
+}
+
+interface TextureUsage {
+  colorSpace: ColorSpace;
+  alphaCutoff?: number;
+  uses: Use[];
+}
+
+interface ModelImage {
+  imageIndex: number;
+  name?: string;
+  uses: Use[];
+  png: string;
+}
+
+interface ModelTextures {
+  images: ModelImage[];
+  auxiliary: string[];
+}
+
+const v2Dir = 'models/v2';
+const srgbSlots = new Set([
+  'baseColorTexture', 'diffuseTexture', 'emissiveTexture', 'sheenColorTexture',
+  'specularColorTexture', 'diffuseTransmissionColorTexture', 'specularGlossinessTexture',
+]);
+const pngIdentifier = Buffer.from('89504e470d0a1a0a', 'hex');
+
+export function isV2Model(file: string) {
+  return /^models\/v2\/v2_[\w-]+\.glb$/u.test(file);
+}
+
+function asJsonObject(value: unknown): Record<string, unknown> | undefined {
+  return value !== null && typeof value === 'object' ? value as Record<string, unknown> : undefined;
+}
+
+function visitTextureSlots(
+  object: Record<string, unknown>, callback: (index: number, slot: string, colorSpace: ColorSpace) => void,
+  path = '',
+) {
+  for (const [key, value] of Object.entries(object)) {
+    const nested = asJsonObject(value);
+    if (!nested) continue;
+    const slot = path ? path + '.' + key : key;
+    if (key.endsWith('Texture') && typeof nested.index === 'number') {
+      callback(nested.index, slot, srgbSlots.has(key) ? 'srgb' : 'linear');
+    } else visitTextureSlots(nested, callback, slot);
+  }
+}
+
+function glbTextureUses(gltf: JSONDocument['json']) {
+  const uses = new Map<number, Map<string, TextureUsage>>();
+  for (const [materialIndex, material] of (gltf.materials ?? []).entries()) {
+    visitTextureSlots(asJsonObject(material)!, (textureIndex, slot, colorSpace) => {
+      const imageIndex = gltf.textures?.[textureIndex]?.source;
+      if (imageIndex === undefined || !gltf.images?.[imageIndex]) throw new Error(`Missing image for glTF slot ${slot}`);
+      const mappings = uses.get(imageIndex) ?? new Map<string, TextureUsage>();
+      let alphaCutoff: number | undefined;
+      if (material.alphaMode === 'MASK' && slot === 'pbrMetallicRoughness.baseColorTexture') {
+        const factor = material.pbrMetallicRoughness?.baseColorFactor?.[3] ?? 1;
+        const cutoff = (material.alphaCutoff ?? 0.5) / factor;
+        if (cutoff > 0 && cutoff < 1) alphaCutoff = cutoff;
+      }
+      const key = `${colorSpace}:${alphaCutoff ?? ''}`;
+      const variant = mappings.get(key) ?? { colorSpace, alphaCutoff, uses: [] };
+      variant.uses.push({ materialIndex, slot });
+      mappings.set(key, variant);
+      uses.set(imageIndex, mappings);
+    });
+  }
+  return uses;
+}
+
+async function embeddedPng(doc: JSONDocument, imageIndex: number): Promise<Buffer> {
+  const view = doc.json.bufferViews?.[doc.json.images?.[imageIndex]?.bufferView ?? -1];
+  const bin = doc.resources['@glb.bin'];
+  if (!bin || !view || view.buffer !== 0) throw new Error(`GLB image ${imageIndex} is not embedded`);
+  const offset = view.byteOffset ?? 0;
+  const encoded = Buffer.from(bin.subarray(offset, offset + view.byteLength));
+  return encoded.subarray(0, 8).equals(pngIdentifier) ? encoded : sharp(encoded).png().toBuffer();
+}
+
+async function readModelTextures(io: NodeIO, file: string, sources: Map<string, TextureSource>): Promise<ModelImage[]> {
+  const doc = await io.binaryToJSON(await readFile(file));
+  const uses = glbTextureUses(doc.json);
+  const textures = [];
+  for (const [imageIndex, image] of (doc.json.images ?? []).entries()) {
+    const png = await embeddedPng(doc, imageIndex);
+    const digest = sha(png);
+    const variants: Iterable<TextureUsage> = uses.get(imageIndex)?.values() ?? [{ colorSpace: 'linear', uses: [] }];
+    for (const { colorSpace, alphaCutoff, uses } of variants) {
+      const coverage = alphaCutoff === undefined ? '' : `-mask-${String(alphaCutoff).replace('.', '_')}`;
+      const name = `textures/v2/${digest}-${colorSpace}${coverage}.png`;
+      if (!sources.has(name)) sources.set(name, { input: png, png: name, colorSpace, alphaCutoff });
+      textures.push({ imageIndex, name: image.name, uses, png: name });
+    }
+  }
+  return textures;
+}
+
+export async function syncV2Textures(
+  source: string, target: string, files: string[], complete: boolean, force?: boolean,
+) {
+  const selected = files.filter(isV2Model);
+  if (!selected.length) return;
+  const sources = new Map<string, TextureSource>();
+  const models = new Map<string, ModelTextures>();
+  const sidecars = (await readdir(join(source, v2Dir), { withFileTypes: true }))
+    .filter(entry => entry.isFile() && /^v2_[\w-]*\.png$/u.test(entry.name))
+    .map(entry => entry.name).sort();
+  const io = new NodeIO();
+  for (const file of selected) {
+    const modelId = basename(file, '.glb');
+    const auxiliary = sidecars.filter(name => name.startsWith(modelId + '_')).map(name => {
+      const png = v2Dir + '/' + name;
+      sources.set(png, { input: join(source, png), png, colorSpace: 'linear' });
+      return png;
+    });
+    models.set(file, { images: await readModelTextures(io, join(target, file), sources), auxiliary });
+  }
+  const report = await syncTexturePairs(target, [...sources.values()], force);
+  const next = Object.fromEntries([...models].map(([file, model]) => [file, {
+    images: model.images.map(({ png, ...texture }) => ({ ...texture, ...report.pairs.get(png)! })),
+    auxiliary: model.auxiliary.map(png => report.pairs.get(png)!),
+  }]));
+
+  // The source renderer manifest still resolves ordinary GLBs with embedded PNGs.
+  const manifestPath = join(target, 'texture-formats.json');
+  const saved = complete ? undefined : await optionalRead(manifestPath);
+  const existing = saved ? (JSON.parse(saved.toString('utf8')) as { models: typeof next }).models : {};
+  const entries = Object.entries({ ...existing, ...next }).sort(([a], [b]) => a.localeCompare(b));
+  const formats = { schemaVersion: 1, models: Object.fromEntries(entries) };
+  await publish(manifestPath, JSON.stringify(formats, null, 2) + '\n');
+  const manifest = await optionalRead(join(source, v2Dir, 'manifest.json'));
+  if (manifest) await publish(join(target, v2Dir, 'manifest.json'), manifest);
+  console.table([{
+    v2Models: selected.length, uniqueV2Textures: sources.size, encoded: report.converted, cached: report.cached,
+  }]);
+}
