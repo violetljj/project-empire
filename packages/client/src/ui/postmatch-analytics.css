@@ -13,6 +13,7 @@
   font: 650 clamp(24px, 3vw, 32px)/1.22 var(--font-display);
 }
 #postmatch-modal[data-result="victory"] .postmatch-banner h2 { color: var(--ui-on-ink); }
+#postmatch-modal[data-result="fealty"] .postmatch-banner h2 { color: var(--ui-ink-2); }
 #postmatch-modal .postmatch-outcome { color: var(--ui-ink-2); }
 .postmatch-tabs {
   display: flex; flex: none; gap: 3px; border-bottom: 1px solid var(--ui-hair); padding-inline: 24px;
