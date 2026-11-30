@@ -1,0 +1,135 @@
+use empire_contracts::generated::SimCommand;
+
+use crate::engine::{Phase, TickSystem, World};
+
+use super::{
+    AuraEffect, AuraFrame, InfluenceFrame,
+    city::{assign_gather_command, build},
+    production_world::{cancel, queue_age, research, step_production, train},
+    season_world::step_seasons,
+    shelter,
+    trade::{
+        assign_repair, assign_trade, market_trade, set_trade_cargo, step_trade_and_gates,
+        toggle_gate,
+    },
+    workers::Workers,
+};
+
+#[derive(Default)]
+pub struct EconomySystem {
+    auras: AuraFrame,
+    influence: InfluenceFrame,
+    workers: Workers,
+}
+
+impl TickSystem for EconomySystem {
+    fn run(&mut self, phase: Phase, world: &mut World) {
+        match phase {
+            Phase::Seasons => step_seasons(world),
+            Phase::BuildingAuras => self.auras.step(world),
+            Phase::Influence => {
+                self.influence.refresh(world, &self.auras);
+                world.influence_bonuses.clone_from(&self.influence.bonuses);
+            }
+            Phase::Economy => self
+                .workers
+                .step(world, &self.auras, &self.influence.bonuses),
+            Phase::TradeAndGates => step_trade_and_gates(world, &self.influence.bonuses),
+            Phase::Production => step_production(world, &self.influence.bonuses),
+            Phase::BeforeCombat => {
+                world.unit_attack_bonuses.clear();
+                if self.auras.has_attack_bonus() {
+                    world
+                        .unit_attack_bonuses
+                        .extend(world.entities.iter().filter_map(|entity| {
+                            let bonus = self.auras.bonus(entity, AuraEffect::Attack);
+                            (bonus != 0).then_some((entity.id, bonus))
+                        }));
+                }
+            }
+            Phase::AutoShelter => shelter::step(world, &mut self.workers),
+            _ => {}
+        }
+    }
+
+    fn command(&mut self, command: &SimCommand, world: &mut World) -> bool {
+        let owner = command.player_id();
+        if !world.players.contains_key(&owner) {
+            return false;
+        }
+        match command {
+            SimCommand::Gather {
+                entity_ids,
+                resource_entity_id,
+                ..
+            } => {
+                return assign_gather_command(
+                    world,
+                    &mut self.workers,
+                    owner,
+                    entity_ids,
+                    *resource_entity_id,
+                );
+            }
+            SimCommand::Build { .. } => build(world, &mut self.workers, command),
+            SimCommand::Train {
+                building_id,
+                unit_def_id,
+                count,
+                ..
+            } => train(world, owner, *building_id, unit_def_id, *count),
+            SimCommand::CancelTrain {
+                building_id,
+                queue_index,
+                ..
+            } => cancel(world, owner, *building_id, *queue_index),
+            SimCommand::Research {
+                building_id,
+                tech_id,
+                ..
+            } => research(world, owner, *building_id, tech_id),
+            SimCommand::AdvanceAge { .. } => queue_age(world, command),
+            SimCommand::Repair {
+                entity_ids,
+                target_entity_id,
+                ..
+            } => assign_repair(world, owner, entity_ids, *target_entity_id),
+            SimCommand::MarketTrade {
+                resource,
+                action,
+                amount,
+                ..
+            } => market_trade(world, owner, *resource, *action, *amount),
+            SimCommand::Trade {
+                entity_ids,
+                target_market_id,
+                ..
+            } => {
+                if let Ok(target) = u32::try_from(*target_market_id) {
+                    assign_trade(world, owner, entity_ids, target);
+                }
+            }
+            SimCommand::TownBell {
+                building_id, ring, ..
+            } => shelter::town_bell(world, &mut self.workers, owner, *building_id, *ring),
+            SimCommand::ToggleAutoShelter { enabled, .. } => {
+                shelter::toggle(world, &mut self.workers, owner, *enabled)
+            }
+            SimCommand::ToggleAutoReseed { enabled, .. } => {
+                world
+                    .players
+                    .get_mut(&owner)
+                    .expect("owner exists")
+                    .auto_reseed_farms = *enabled;
+            }
+            SimCommand::ToggleGateLock {
+                building_id,
+                locked,
+                ..
+            } => toggle_gate(world, owner, *building_id, *locked),
+            SimCommand::SetTradeCargo { .. } => return set_trade_cargo(world, command),
+            _ => return false,
+        }
+        true
+    }
+}
