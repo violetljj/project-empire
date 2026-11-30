@@ -13,6 +13,8 @@ import { canvas, centerOnTownCenter, game, getSelectedEntities, isIdleMilitary, 
 import { AGE_ROMAN } from './entity-presentation.js';
 import { bindBuildTabs, clearCommandSelection, invalidateCommands, mountBuildTabs, renderCommandButtons, resetCommandPanel } from './command-panel.js';
 import { renderSelectionDetails } from './selection-panel.js';
+import { SystemUnlocks } from './system-unlocks.js';
+import { getGamePreferences } from './game-preferences.js';
 import { mountGathererCounts, updateGathererCounts } from './gatherer-counts.js';
 import { clearBuildingRuins, getActiveBuildingRuins, rebuildAllRuins, recordBuildingRuins, syncReinforcementControlGroups } from './building-ruins.js';
 
@@ -492,6 +494,8 @@ export function updateHud(): void {
     const local = latestSnapshot.players.find(p => p.playerId === game.localPlayerId);
     campaignBar.update(local, latestSnapshot.mapWidth, latestSnapshot.mapHeight, !readOnly, game.autopilotAllowed);
     if (local) renderAutopilot(local);
+    systemUnlocks.sync(local && !readOnly ? { player: local, snapshot: latestSnapshot, diplomacyLocked: game.diplomacyLocked } : undefined,
+      getGamePreferences().revealAllSystems || game.multiplayer);
     setDisabled(shelterButton, readOnly || !local || local.defeated);
     const shelter = String(!readOnly && !!local?.autoShelterVillagers);
     if (shelterButton.getAttribute('aria-pressed') !== shelter) shelterButton.setAttribute('aria-pressed', shelter);
@@ -548,6 +552,7 @@ export class HudStatsCadence {
 }
 
 let lastHudSnapshot: RenderSnapshot | undefined;
+const systemUnlocks = new SystemUnlocks({ announce: text => showToast(text, 'success') });
 let lastLocalPlayer = -1, lastReadOnly = true, lastDeputyPermission = false, commandsCleared = false;
 const statsCadence = new HudStatsCadence(() => {
   const latestSnapshot = game.latestSnapshot;
@@ -569,6 +574,7 @@ const statsCadence = new HudStatsCadence(() => {
 
 export function resetHudForSession(): void {
   statsCadence.reset();
+  systemUnlocks.reset();
   lastHudSnapshot = undefined;
   commandsCleared = true;
   liveGroupIds.clear();

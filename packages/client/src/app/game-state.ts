@@ -97,6 +97,8 @@ class GameState {
   flareIntent: FlareIntent = 'ping';
   matchEnded = false;
   sandboxContinued = false;
+  /** Match rules forbid stance changes (classic conquest); hides diplomacy and terms. */
+  diplomacyLocked = false;
   readOnly = false;
   currentHoverBadge: HoverBadgeInfo | null = null;
   lastCursorWorld: Vector3 | null = null;

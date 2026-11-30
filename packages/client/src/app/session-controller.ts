@@ -486,7 +486,7 @@ export class SessionController {
       (initMsg.type === 'init' && initMsg.observerStart === true);
     game.matchEnded = isPlayback;
     document.querySelector<HTMLButtonElement>('#btn-flare')!.disabled = game.readOnly;
-    this.diplomacyLocked = (initMsg.type === 'init' ? initMsg.diplomacyLocked
+    game.diplomacyLocked = this.diplomacyLocked = (initMsg.type === 'init' ? initMsg.diplomacyLocked
       : initMsg.type === 'init_lockstep' ? initMsg.room.config.diplomacyLocked
       : initMsg.type === 'init_replay' ? initMsg.replay.diplomacyLocked : false) ?? false;
 
