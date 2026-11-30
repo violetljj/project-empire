@@ -196,7 +196,7 @@ export function createMeadowGrass(
   }
 
   const totalCandidates = openTiles.length + vergeTiles.length;
-  const maxCount = totalCandidates ? THREE.MathUtils.clamp(Math.round(totalCandidates * 0.98), 1500, 6400) : 0;
+  const maxCount = totalCandidates ? THREE.MathUtils.clamp(Math.round(totalCandidates * 1.25), 1500, 8800) : 0;
   const random = fieldRandom(map.seed ^ 0x174cff);
   const matrices: number[] = [];
   const tints: number[] = [];

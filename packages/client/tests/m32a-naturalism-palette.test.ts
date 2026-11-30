@@ -33,14 +33,16 @@ it.each([true, false])('balances sunlight and ambient fill with baked sky availa
     expect(Boolean(scene.environment)).toBe(baked);
     expect(scene.children.filter(o => o instanceof THREE.Light)).toHaveLength(3);
     expect(scene.children.filter(o => o instanceof THREE.Light && o.castShadow)).toEqual([sun]);
-    expect(scene.environmentIntensity).toBeGreaterThanOrEqual(.62);
-    expect(scene.environmentIntensity).toBeLessThanOrEqual(.65);
-    expect(sky.intensity).toBeGreaterThanOrEqual(baked ? .62 : .9);
-    expect(sky.intensity).toBeLessThanOrEqual(baked ? .65 : 1.2);
+    // Low image-based specular (anti-plastic sheen), diffuse sky fill and a cool modelling fill.
+    expect(scene.environmentIntensity).toBeGreaterThanOrEqual(.38);
+    expect(scene.environmentIntensity).toBeLessThanOrEqual(.46);
+    expect(sky.intensity).toBeGreaterThanOrEqual(baked ? .66 : .9);
+    expect(sky.intensity).toBeLessThanOrEqual(baked ? .74 : 1.2);
     expect(sky.color.b).toBeGreaterThan(sky.color.r);
     expect(sky.groundColor.r).toBeGreaterThan(sky.groundColor.b);
-    expect(rim.intensity).toBeGreaterThan(0);
-    expect(rim.intensity).toBeLessThan(.16);
+    expect(rim.intensity).toBeGreaterThan(.28);
+    expect(rim.intensity).toBeLessThan(.42);
+    expect(rim.color.b).toBeGreaterThan(rim.color.r);
     expect(sun.shadow.intensity).toBeGreaterThanOrEqual(.73);
     expect(sun.shadow.intensity).toBeLessThanOrEqual(.79);
     expect(sun.intensity).toBeGreaterThanOrEqual(3.05);

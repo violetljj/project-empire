@@ -7,6 +7,7 @@ import { BATTLE_SUN_OFFSET } from './battle-lighting.js';
 import { createTerrainFog } from './terrain-fog.js';
 import { FOG_GLSL, NOISE_GLSL } from './fog-shader.js';
 import { createRiverMaterial } from './river-water.js';
+import { createCloudSea, disposeCloudSea } from './cloud-sea.js';
 import { fogPaletteUniforms } from './scene-palette.js';
 import { bridgeTileBounds, type MapDocument, type MapTemplateDef, type TerrainType } from '@empire/contracts';
 import type { AssetManager } from '../assets/asset-manager.js';
@@ -463,7 +464,7 @@ export function buildTerrainRig(map: MapDocument, assets?: AssetManager, environ
                 float nap = liveTurf*(.18 + .82*smoothstep(.05,.68,grazing))*(.65 + .35*relief.z);
                 vec3 highlights = vec3(.17,.20,.075)*nap + vec3(.22,.12,.024)*vLandform.y;
                 directLight.color *= 1. + highlights*facingSun*inSight*(1.-cloudCover);
-                directLight.color *= mix(vec3(1.), vec3(.72,.79,.91), cloudCover);
+                directLight.color *= mix(vec3(1.), vec3(.83,.88,.95), cloudCover);
               #endif`)}`)
           .replace('#include <opaque_fragment>', `
             // Cloud cover removes direct sun; open sky still fills overcast grass and sheltered valleys.
@@ -514,7 +515,18 @@ export function buildTerrainRig(map: MapDocument, assets?: AssetManager, environ
   const skirt = new THREE.Mesh(buildMapSection(map, groundAt, waterAt, colors), skirtMat);
   skirt.name = 'Map geological section';
   skirt.receiveShadow = true;
-  group.add(terrainMesh, skirt);
+  // Settle the cloud sea just above the highest ground in the outer band it feathers over,
+  // so the cut section and the last tiles of the board sink into mist instead of occluding it.
+  let rim = -Infinity;
+  for (let z = 0; z <= h; z++) for (let x = 0; x <= w; x++) {
+    if (Math.min(x, z, w - x, h - z) > 3) continue;
+    rim = Math.max(rim, groundAt(x, z), waterAt(x, z));
+  }
+  const cloudSea = createCloudSea(w, h, rim + .26);
+  // The opaque cloud sea buries the geological cut on every side; keep the section's
+  // geometry for disposal symmetry but leave it out of the frame.
+  skirt.visible = false;
+  group.add(terrainMesh, skirt, cloudSea);
 
   // A fan per wet tile retains a soft transparent margin even for one-tile-wide fords.
   const waterVerts: number[] = [],
@@ -689,6 +701,7 @@ export function buildTerrainRig(map: MapDocument, assets?: AssetManager, environ
       groundMat.dispose();
       skirt.geometry.dispose();
       skirtMat.dispose();
+      disposeCloudSea(cloudSea);
       waterGeo.dispose();
       waterMat.dispose();
       fogTexture.dispose();

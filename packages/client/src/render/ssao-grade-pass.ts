@@ -136,7 +136,7 @@ const gradeShader = /* glsl */ `${surface}
     #ifdef CONTACT
       // A dark slate shingle already has little reflected light. Keep its relief
       // without applying the full contact penalty a second time in its shadow.
-      float contactStrength = mix(.08, .24, smoothstep(.06, .38, tone));
+      float contactStrength = mix(.11, .31, smoothstep(.06, .38, tone));
       lit *= 1. - contactStrength * contactAt(p.z);
     #endif
 
@@ -145,11 +145,25 @@ const gradeShader = /* glsl */ `${surface}
     vec3 graded = lit * (1.12 + .10 * smoothstep(.12, .54, tone)
                               - .21 * smoothstep(.56, .92, tone));
 
+    // Dawn split tone: cool, slightly lifted shade and warm amber light give forms volume
+    // and tie the battlefield to the painted menu key art.
+    float lightKey = smoothstep(.10, .70, tone);
+    graded *= mix(vec3(.94, 1.0, 1.07), vec3(1.07, 1.0, .90), lightKey);
+    graded += vec3(.004, .007, .011) * (1. - lightKey);
+    // Pigment, not plastic: pull chroma back a little (most in the brightest, most saturated
+    // faces) so dyes, roofs and turf read as earth and cloth instead of injection-moulded colour.
+    float grey = dot(graded, lumaWeight);
+    float chroma = max(graded.r, max(graded.g, graded.b)) - min(graded.r, min(graded.g, graded.b));
+    graded = mix(graded, vec3(grey), .07 + .10 * smoothstep(.05, .30, chroma) * lightKey);
+
     // Orthographic view rays are parallel. Measure tiles beyond the current focus plane, not screen height.
     float focusDepth = dot(viewToWorld[3].xyz - focus, viewToWorld[2].xyz);
-    float haze = .075 * smoothstep(1., 24., -p.z - focusDepth);
-    vec3 scatter = mix(vec3(.22,.42,.68), vec3(1.06,.95,.76), smoothstep(.26,.80,tone));
-    graded = mix(graded, scatter * (.25 + .72*luma), haze);
+    float haze = .15 * smoothstep(2., 26., -p.z - focusDepth);
+    // Morning mist settles in valleys, fords and river beds below the open plain.
+    float worldY = (viewToWorld * vec4(p, 1.)).y;
+    haze = max(haze, .13 * (1. - smoothstep(.05, .70, worldY)));
+    vec3 scatter = mix(vec3(.30,.40,.55), vec3(1.02,.88,.68), smoothstep(.22,.78,tone));
+    graded = mix(graded, scatter * (.30 + .70*luma), haze);
     #ifdef CONTACT
       if (hasHalo) graded += texture2D(halo, vUv).rgb;
     #endif
@@ -158,6 +172,15 @@ const gradeShader = /* glsl */ `${surface}
   }
   void main() {
     gl_FragColor = gradeScene();
+    // Soft lens vignette keeps the eye on the board centre, sky and cloud sea included.
+    vec2 lens = (vUv - .5) * vec2(1.18, 1.);
+    gl_FragColor.rgb *= 1. - .24 * smoothstep(.36, .92, length(lens));
+    // Fixed paper tooth, strongest in the mid-tones: breaks the clean CG gradients without shimmer.
+    vec2 fiber = gl_FragCoord.xy;
+    float tooth = fract(sin(dot(floor(fiber), vec2(12.9898, 78.233))) * 43758.5453)
+                + fract(sin(dot(floor(fiber * .5), vec2(39.346, 11.135))) * 24634.6345) - 1.;
+    float mid = dot(gl_FragColor.rgb, vec3(.2126, .7152, .0722));
+    gl_FragColor.rgb *= 1. + .035 * tooth * smoothstep(.01, .12, mid) * (1. - smoothstep(.6, 1.4, mid));
     #include <tonemapping_fragment>
     #include <colorspace_fragment>
   }

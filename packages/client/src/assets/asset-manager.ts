@@ -507,9 +507,10 @@ export class AssetManager {
     if (!mat) {
       const pigment = new THREE.Color(TEAM_COLORS[idx] ?? '#cfae74');
       if (idx >= 0) {
-        // Keep team dyes natural and woven into daylight rather than neon-plastic.
+        // Woven dye, not neon plastic, but saturated enough that capes, shields and surcoats
+        // carry the faction at strategic zoom instead of leaving it to the ground ring.
         const { h, s, l } = pigment.getHSL({ h: 0, s: 0, l: 0 }, THREE.SRGBColorSpace);
-        pigment.setHSL(h, Math.min(0.88, s * 0.94), Math.min(0.62, l + .01), THREE.SRGBColorSpace);
+        pigment.setHSL(h, Math.min(0.92, s * 1.02), Math.min(0.64, l + .03), THREE.SRGBColorSpace);
       }
       mat = new THREE.MeshStandardMaterial({
         name: TEAM_COLOR_MATERIAL_NAME,
@@ -517,7 +518,7 @@ export class AssetManager {
         color: pigment,
         emissive: idx >= 0 ? pigment : 0,
         emissiveIntensity: idx >= 0 ? .045 : 0,
-        roughness: 0.72,
+        roughness: 0.78,
         metalness: 0.04,
         vertexColors,
         ...(hasUv ? { normalMap: this.getTeamClothNormal(), normalScale: new THREE.Vector2(0.45, 0.45) } : {}),

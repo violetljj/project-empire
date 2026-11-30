@@ -17,6 +17,48 @@ export const NOISE_GLSL = /* glsl */ `
                mix(fieldHash(i + vec2(0., 1.)), fieldHash(i + 1.), f.x), f.y);
   }`;
 
+/**
+ * Display-space "sea of clouds" shared by the unexplored shroud and the off-map cloud sea,
+ * so unknown land and the world beyond the board read as one continuous dawn mist.
+ * Billows are a domain-warped fBM height field lit from the battle sun's ground direction.
+ * Requires NOISE_GLSL, uFogInkA/B (valley / cloud body) and uFogTime.
+ */
+export const CLOUD_SEA_GLSL = /* glsl */ `
+  float seaFbm(vec2 p, int octaves) {
+    float sum = 0., amp = .5, norm = 0.;
+    for (int i = 0; i < 4; i++) {
+      if (i >= octaves) break;
+      sum += amp * fieldNoise(p);
+      norm += amp;
+      p = mat2(.80, .60, -.60, .80) * p * 2.07 + 17.3;
+      amp *= .5;
+    }
+    return sum / norm;
+  }
+  // Battle sun ground heading (BATTLE_SUN_OFFSET.xz, normalised).
+  const vec2 SEA_SUN = vec2(-.842, .540);
+  // Ink-wash dawn mist: broad, soft banks with little swirl, pale crests left almost
+  // unpainted (liu bai), cool washes pooling between them and a faint paper tooth.
+  vec3 cloudSeaInk(vec2 p) {
+    vec2 drift = uFogTime * vec2(.040, .022);
+    vec2 q = (p + drift) * .072;
+    vec2 warp = vec2(seaFbm(q * .45 + 3.1, 2), seaFbm(q * .45 + 8.7, 2)) - .5;
+    vec2 b = q + .55 * warp;
+    float bank = seaFbm(b, 4);
+    // Toward the sun the height drops on the sun-facing flank of each bank.
+    float lee = seaFbm(b + SEA_SUN * .11, 3);
+    float lit = clamp((bank - lee) * 5.5, -1., 1.);
+    float body = smoothstep(.26, .80, bank);
+    vec3 ink = mix(uFogInkA, uFogInkB, body);
+    ink += vec3(.120, .080, .045) * max(lit, 0.) * body;
+    ink *= 1. - .10 * max(-lit, 0.);
+    // Paper tooth and dry-brush streaks along the drift keep the wash from reading as CG fog.
+    float tooth = fieldNoise(p * 7.3) - .5;
+    float streak = fieldNoise(vec2(dot(p, vec2(.94, .34)) * .9, dot(p, vec2(-.34, .94)) * 5.5)) - .5;
+    ink *= 1. + .045 * tooth + .05 * streak * body;
+    return ink;
+  }`;
+
 export const FOG_GLSL = /* glsl */ `
   uniform sampler2D uFogTex;
   uniform vec2 uTileSize;
@@ -29,8 +71,9 @@ export const FOG_GLSL = /* glsl */ `
     vec2 drift = vec2(uFogTime * .032, uFogTime * .018);
     return .65 * fieldNoise(p * .14 + drift) + .35 * fieldNoise(p * .34 - drift * 1.3 + 3.7);
   }
+  ${CLOUD_SEA_GLSL}
   vec3 fieldInk(vec2 p, float cloud) {
-    vec3 ink = mix(uFogInkA, uFogInkB, smoothstep(.20, .80, cloud));
+    vec3 ink = cloudSeaInk(p);
     #ifndef TONE_MAPPING
       ink *= .17 + .37 * ink;
     #endif

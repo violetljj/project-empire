@@ -39,7 +39,8 @@ export function shouldShowCombatHealthBar(entity: EntityRenderState, mode: GameP
   if (mode === 'selected') return selected;
   if (entity.hp < entity.maxHp) return true;
   if (entity.kind === 'building') return (entity.constructionProgress ?? 1) < 1;
-  return selected || entity.action === 'attacking';
+  // A full-health soldier stays clean even while fighting; the bar appears with the first wound.
+  return selected;
 }
 
 // Each strip has a lit edge, a body and a shadow. Keep these in CSS pixels so the bezel

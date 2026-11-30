@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 
 // Battlefield daylight is shared by both HUD themes and is the summer baseline for seasons.
-export const daylightPalette = { sun: 0xffe6c4, sky: 0xced6dc, earth: 0xa18d75, rim: 0xc3cbd0 } as const;
+export const daylightPalette = { sun: 0xffe2bc, sky: 0xced6dc, earth: 0xa18d75, rim: 0xa9bcd8 } as const;
 
 /**
  * Runtime colour grade for the parts of the battlefield that frame the HUD:
@@ -12,7 +12,7 @@ export const daylightPalette = { sun: 0xffe6c4, sky: 0xced6dc, earth: 0xa18d75, 
 export interface ScenePalette {
   /** Radial backdrop wash: centre, mid, rim. */
   backdrop: readonly [string, string, string];
-  /** Unknown-tile ink, cloud-low → cloud-high (output-space RGB 0..1). */
+  /** Cloud-sea ink shared by unknown tiles and the off-map sea: valley → billow body (output-space RGB 0..1). */
   fogInk: readonly [Vec3, Vec3];
   /** Remembered-but-unseen tint, dark → bright terrain. */
   fogDusk: readonly [Vec3, Vec3];
@@ -31,14 +31,14 @@ export type ScenePaletteId = 'indigo' | 'obsidian';
 
 export const SCENE_PALETTES: Record<ScenePaletteId, ScenePalette> = {
   indigo: {
-    backdrop: ['#313e49', '#1d2834', '#0c111a'],
-    fogInk: [[0.054, 0.071, 0.091], [0.114, 0.143, 0.169]],
+    backdrop: ['#868d93', '#6c7379', '#4b5157'],
+    fogInk: [[0.265, 0.298, 0.335], [0.495, 0.500, 0.498]],
     fogDusk: [[0.139, 0.163, 0.182], [0.446, 0.478, 0.503]],
     minimap: { paper: '#0b111e', unknown: [22, 29, 48], memoryLift: [22, 28, 46], outline: '#0b111e', frustumShadow: 'rgba(6,10,19,0.85)' },
   },
   obsidian: {
-    backdrop: ['#3b3429', '#211d17', '#0d0b08'],
-    fogInk: [[0.064, 0.058, 0.047], [0.132, 0.119, 0.097]],
+    backdrop: ['#8c8780', '#726d66', '#4f4b46'],
+    fogInk: [[0.290, 0.280, 0.262], [0.515, 0.500, 0.468]],
     fogDusk: [[0.168, 0.153, 0.130], [0.494, 0.461, 0.408]],
     minimap: { paper: '#0f0c0a', unknown: [33, 27, 22], memoryLift: [32, 26, 20], outline: '#0f0c0a', frustumShadow: 'rgba(10,7,5,0.85)' },
   },

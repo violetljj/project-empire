@@ -9,7 +9,8 @@ export const turfPigments = {
 // The turf and its standing blades use the same linear pigments and exposure curve.
 export const turfPaintGLSL = /* glsl */ `
   vec3 turfPaint(vec3 base, float warmth, float shelter) {
-    float sun = smoothstep(.12, .86, warmth - .22*shelter);
+    // Compressed range: broad warm/cool swaths stay legible without reading as felt patches.
+    float sun = mix(.20, .80, smoothstep(.12, .86, warmth - .22*shelter));
     vec3 soil = mix(vec3(${turfPigments.moss.join(',')}), vec3(${turfPigments.straw.join(',')}), sun);
     float value = dot(base, vec3(.2126,.7152,.0722));
     vec3 paint = mix(base, soil*(.50 + 3.15*value), .74);
@@ -210,9 +211,20 @@ export const biomePigment = /* glsl */ `
     // existing 3–8 tile field and its filtered grit, even on an all-grass map.
     float stubble = smoothstep(.42,.76,broad) * (.48+.52*vBiome.x);
     float soilPocket = .76*vFieldAir.y + .24*broad + .028*(chips-.5);
-    float earthBreak = smoothstep(.55,.79,soilPocket);
+    float earthBreak = smoothstep(.51,.77,soilPocket);
     fieldInk = mix(fieldInk, vec3(.258,.219,.111)*(.60+2.65*turfValue), .67*stubble);
     fieldInk = mix(fieldInk, vec3(.227,.172,.115)*(.54+3.1*turfValue), .80*earthBreak);
+    // Tussocks and trampled, sun-bleached patches 0.5-2 tiles across survive at strategic
+    // zoom where blade-scale strokes filter away, so open plains never read as a flat felt.
+    vec2 tq = mat2(.86,-.51,.51,.86)*p;
+    float swath = fieldNoise(tq*.58 + 9.1);
+    float clump = .62*fieldNoise(tq*1.35 + broad*1.7) + .38*swath;
+    float tuft = fieldNoise(tq*3.3 - 4.3);
+    float lush = smoothstep(.52,.84,.74*clump + .26*tuft);
+    float worn = smoothstep(.60,.86,.55*(1.-clump) + .45*(1.-swath));
+    fieldInk *= (1. - .24*lush) * (.92 + .16*tuft);
+    // Trampled patches go dun and earthy, not just brighter green.
+    fieldInk = mix(fieldInk, mix(fieldInk*vec3(1.16,1.06,.80), vec3(.245,.205,.130)*(.55+2.6*turfValue), .35), .70*worn);
     diffuseColor.rgb = mix(diffuseColor.rgb,fieldInk,turfCover);
     float tread = smoothstep(.36,.85,soils.y)*(1.-snowCover);
     diffuseColor.rgb *= mix(vec3(1.), vec3(.77,.76,.73), tread*(.74+.26*broad));
