@@ -40,3 +40,23 @@
 - TASK-237 材质库通过，修 3 项：`metal_copper` 去掉塑料感；`tile_slate` 和 `tile_blue_gray` 改为中性灰；单张照片近似出的 PBR 标为待替换。
 - TASK-237 装饰带：西欧部分不通过，草原部分通过。9 条要改为"先建模、再烘焙"的标准做法重做，保留 6 条。
 - TASK-239 可以开工，装饰带重做与它并行。
+
+## 桌面同步与 KTX2 实测
+
+`tools/desktop-assets` 将共享材质、八套装饰带和新版 GLB 的 PBR 贴图同步到桌面资产目录。底色与自发光使用 sRGB，法线、ORM、遮罩和高度使用线性格式。每张 PNG 有完整 mip 链的 BC7 + Zstd KTX2 对应项。桌面 `materials/catalogue.json` 和 `texture-formats.json` 同时记录两种路径。VAT 保留 16 位无损编码，供着色器逐点读取。
+
+材质单独同步用 `pnpm --filter @empire/desktop-assets convert --materials-only`。Windows 首次编码会下载校验和固定的 DirectXTex 和 Khronos SDK 到本地缓存。`--validate` 只读验证已生成的模型。BC7 KTX2 以桌面贴图形式登记，GLB 中仍带普通 PNG，便于现有加载路径继续读取。
+
+Bevy 0.20.1 和 RTX 5060 Laptop 上加载同一组 12 张 2048² 地表图。先预热，再每组启动三次，以「发起加载至 GPU 完成」的中位数为准。KTX2 实测上传 12 层 mip，PNG 使用默认加载器的单层回退路径。
+
+| 后端 | KTX2 / PNG 加载中位数 | KTX2 / PNG wgpu 活跃分配 |
+| --- | ---: | ---: |
+| DX12 | 213.28 / 358.12 ms | 64.50 / 192.00 MiB |
+| Vulkan | 218.31 / 512.51 ms | 64.03 / 192.00 MiB |
+
+同组文件在磁盘上为 KTX2 55.17 MiB、PNG 102.85 MiB。WDDM 进程新增专用显存预留在 KTX2 两组均为 0，说明纹理装进了已有堆。PNG 在 DX12 和 Vulkan 分别新预留 256.00 与 322.26 MiB。 [原始采样](../../tools/desktop-assets/bench/ktx2-bevy-0.20.1.json)
+
+```powershell
+cargo build -p empire-client --features desktop-dev --example ktx2-probe --jobs 6
+node tools/desktop-assets/src/measure-bevy.mjs target/debug/examples/ktx2-probe.exe crates/empire-client/assets 3
+```

@@ -1,19 +1,19 @@
-import { createHash, randomUUID } from 'node:crypto';
-import { mkdir, readFile, readdir, rename, unlink, writeFile } from 'node:fs/promises';
+import { readFile, readdir } from 'node:fs/promises';
 import { availableParallelism } from 'node:os';
-import { dirname, join, relative, resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { join, relative } from 'node:path';
 import { Worker } from 'node:worker_threads';
 import { NodeIO, type Document } from '@gltf-transform/core';
 import { ALL_EXTENSIONS } from '@gltf-transform/extensions';
 import { dequantize } from '@gltf-transform/functions';
 import draco3d from 'draco3dgltf';
 import sharp from 'sharp';
+import { optionalRead, publish, sha } from './files.js';
 import { boundsOf, fingerprint, matchBounds } from './fingerprint.js';
+import { syncDesktopMaterials } from './materials.js';
+import { browserAssets, desktopAssets } from './paths.js';
+import { syncV2Textures } from './v2-textures.js';
 
-export const repo = fileURLToPath(new URL('../../../', import.meta.url));
-export const browserAssets = resolve(repo, 'packages/client/public/assets');
-export const desktopAssets = resolve(repo, 'crates/empire-client/assets');
+export { repo, browserAssets, desktopAssets } from './paths.js';
 
 const WEB_ONLY = ['KHR_draco_mesh_compression', 'KHR_mesh_quantization', 'EXT_texture_webp'];
 const FINGERPRINT_VERSION = 2;
@@ -25,6 +25,7 @@ interface Options {
   force?: boolean;
   source?: string;
   target?: string;
+  materials?: boolean;
 }
 
 interface Receipt {
@@ -62,36 +63,12 @@ async function glbs(dir: string): Promise<string[]> {
   return files.sort();
 }
 
-async function optionalRead(path: string) {
-  try {
-    return await readFile(path);
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined;
-    throw error;
-  }
-}
-
 function findReceipt(bytes: Buffer | undefined): Receipt | undefined {
   if (!bytes) return undefined;
   try {
     return JSON.parse(bytes.toString('utf8')) as Receipt;
   } catch {
     return undefined;
-  }
-}
-
-async function publish(path: string, data: Uint8Array | string) {
-  await mkdir(dirname(path), { recursive: true });
-  const stage = path + '.' + randomUUID() + '.tmp';
-  try {
-    await writeFile(stage, data, { flag: 'wx' });
-    await rename(stage, path);
-  } finally {
-    try {
-      await unlink(stage);
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
-    }
   }
 }
 
@@ -105,10 +82,6 @@ async function desktopReady(doc: Document) {
   for (const extension of doc.getRoot().listExtensionsUsed()) {
     if (WEB_ONLY.includes(extension.extensionName)) extension.dispose();
   }
-}
-
-function sha(bytes: Uint8Array) {
-  return createHash('sha256').update(bytes).digest('hex');
 }
 
 async function verify(io: NodeIO, input: Buffer, existing: Buffer | undefined) {
@@ -220,7 +193,15 @@ export async function syncDesktopAssets(options: Options = {}) {
   const sum = (metric: Exclude<keyof ConversionReport, 'failures'>) => reports.reduce((total, report) => total + report[metric], 0);
   const failures = reports.flatMap(report => report.failures);
   if (!failures.length && !options.validate) {
-    await publish(join(target, 'manifest.json'), await readFile(join(source, 'manifest.json')));
+    try {
+      if (options.materials ?? (source === browserAssets)) {
+        await syncDesktopMaterials({ target, force: options.force });
+      }
+      await syncV2Textures(source, target, selected, !options.files && !options.only, options.force);
+      await publish(join(target, 'manifest.json'), await readFile(join(source, 'manifest.json')));
+    } catch (error) {
+      failures.push(error instanceof Error ? error.message : String(error));
+    }
   }
   const converted = sum('converted'), checked = sum('checked'), cached = sum('cached');
   const bytes = sum('bytes'), pixels = sum('pixels');

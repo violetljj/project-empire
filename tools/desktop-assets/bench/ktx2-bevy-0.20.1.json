@@ -1,0 +1,1554 @@
+{
+  "bevy": "0.20.1",
+  "repeatedWarmSamples": 3,
+  "results": [
+    {
+      "backend": "dx12",
+      "format": "png",
+      "adapter": "NVIDIA GeForce RTX 5060 Laptop GPU",
+      "maps": 12,
+      "diskBytes": 107845900,
+      "texturePayloadBytes": 201326592,
+      "medianDecodedMs": 355.288,
+      "medianGpuReadyMs": 358.116,
+      "medianWgpuAllocatedBytes": 201326592,
+      "medianWddmDedicatedBytes": 268439552,
+      "medianWddmSharedBytes": 49152,
+      "samples": [
+        {
+          "adapter": "NVIDIA GeForce RTX 5060 Laptop GPU",
+          "backend": "Dx12",
+          "decodedMs": 348.82370000000003,
+          "diskBytes": 107845900,
+          "driverInfo": "",
+          "format": "png",
+          "gpuReadyMs": 354.2404,
+          "texturePayloadBytes": 201326592,
+          "textures": [
+            {
+              "format": "Rgba8UnormSrgb",
+              "mipLevels": 1,
+              "size": [
+                2048,
+                2048
+              ]
+            },
+            {
+              "format": "Rgba8Unorm",
+              "mipLevels": 1,
+              "size": [
+                2048,
+                2048
+              ]
+            },
+            {
+              "format": "Rgba8Unorm",
+              "mipLevels": 1,
+              "size": [
+                2048,
+                2048
+              ]
+            },
+            {
+              "format": "Rgba8UnormSrgb",
+              "mipLevels": 1,
+              "size": [
+                2048,
+                2048
+              ]
+            },
+            {
+              "format": "Rgba8Unorm",
+              "mipLevels": 1,
+              "size": [
+                2048,
+                2048
+              ]
+            },
+            {
+              "format": "Rgba8Unorm",
+              "mipLevels": 1,
+              "size": [
+                2048,
+                2048
+              ]
+            },
+            {
+              "format": "Rgba8UnormSrgb",
+              "mipLevels": 1,
+              "size": [
+                2048,
+                2048
+              ]
+            },
+            {
+              "format": "Rgba8Unorm",
+              "mipLevels": 1,
+              "size": [
+                2048,
+                2048
+              ]
+            },
+            {
+              "format": "Rgba8Unorm",
+              "mipLevels": 1,
+              "size": [
+                2048,
+                2048
+              ]
+            },
+            {
+              "format": "Rgba8UnormSrgb",
+              "mipLevels": 1,
+              "size": [
+                2048,
+                2048
+              ]
+            },
+            {
+              "format": "Rgba8Unorm",
+              "mipLevels": 1,
+              "size": [
+                2048,
+                2048
+              ]
+            },
+            {
+              "format": "Rgba8Unorm",
+              "mipLevels": 1,
+              "size": [
+                2048,
+                2048
+              ]
+            }
+          ],
+          "wgpuAllocatorDelta": {
+            "allocatedBytes": 201326592,
+            "reservedBytes": 268435456
+          },
+          "wddmBaseline": {
+            "dedicatedBytes": 187240448,
+            "sharedBytes": 94666752
+          },
+          "wddmAfter": {
+            "dedicatedBytes": 455680000,
+            "sharedBytes": 94715904
+          },
+          "wddmDelta": {
+            "dedicatedBytes": 268439552,
+            "sharedBytes": 49152
+          }
+        },
+        {
+          "adapter": "NVIDIA GeForce RTX 5060 Laptop GPU",
+          "backend": "Dx12",
+          "decodedMs": 355.2882,
+          "diskBytes": 107845900,
+          "driverInfo": "",
+          "format": "png",
+          "gpuReadyMs": 358.116,
+          "texturePayloadBytes": 201326592,
+          "textures": [
+            {
+              "format": "Rgba8UnormSrgb",
+              "mipLevels": 1,
+              "size": [
+                2048,
+                2048
+              ]
+            },
+            {
+              "format": "Rgba8Unorm",
+              "mipLevels": 1,
+              "size": [
+                2048,
+                2048
+              ]
+            },
+            {
+              "format": "Rgba8Unorm",
+              "mipLevels": 1,
+              "size": [
+                2048,
+                2048
+              ]
+            },
+            {
+              "format": "Rgba8UnormSrgb",
+              "mipLevels": 1,
+              "size": [
+                2048,
+                2048
+              ]
+            },
+            {
+              "format": "Rgba8Unorm",
+              "mipLevels": 1,
+              "size": [
+                2048,
+                2048
+              ]
+            },
+            {
+              "format": "Rgba8Unorm",
+              "mipLevels": 1,
+              "size": [
+                2048,
+                2048
+              ]
+            },
+            {
+              "format": "Rgba8UnormSrgb",
+              "mipLevels": 1,
+              "size": [
+                2048,
+                2048
+              ]
+            },
+            {
+              "format": "Rgba8Unorm",
+              "mipLevels": 1,
+              "size": [
+                2048,
+                2048
+              ]
+            },
+            {
+              "format": "Rgba8Unorm",
+              "mipLevels": 1,
+              "size": [
+                2048,
+                2048
+              ]
+            },
+            {
+              "format": "Rgba8UnormSrgb",
+              "mipLevels": 1,
+              "size": [
+                2048,
+                2048
+              ]
+            },
+            {
+              "format": "Rgba8Unorm",
+              "mipLevels": 1,
+              "size": [
+                2048,
+                2048
+              ]
+            },
+            {
+              "format": "Rgba8Unorm",
+              "mipLevels": 1,
+              "size": [
+                2048,
+                2048
+              ]
+            }
+          ],
+          "wgpuAllocatorDelta": {
+            "allocatedBytes": 201326592,
+            "reservedBytes": 268435456
+          },
+          "wddmBaseline": {
+            "dedicatedBytes": 187240448,
+            "sharedBytes": 94666752
+          },
+          "wddmAfter": {
+            "dedicatedBytes": 455680000,
+            "sharedBytes": 94715904
+          },
+          "wddmDelta": {
+            "dedicatedBytes": 268439552,
+            "sharedBytes": 49152
+          }
+        },
+        {
+          "adapter": "NVIDIA GeForce RTX 5060 Laptop GPU",
+          "backend": "Dx12",
+          "decodedMs": 376.5067,
+          "diskBytes": 107845900,
+          "driverInfo": "",
+          "format": "png",
+          "gpuReadyMs": 377.42170000000004,
+          "texturePayloadBytes": 201326592,
+          "textures": [
+            {
+              "format": "Rgba8UnormSrgb",
+              "mipLevels": 1,
+              "size": [
+                2048,
+                2048
+              ]
+            },
+            {
+              "format": "Rgba8Unorm",
+              "mipLevels": 1,
+              "size": [
+                2048,
+                2048
+              ]
+            },
+            {
+              "format": "Rgba8Unorm",
+              "mipLevels": 1,
+              "size": [
+                2048,
+                2048
+              ]
+            },
+            {
+              "format": "Rgba8UnormSrgb",
+              "mipLevels": 1,
+              "size": [
+                2048,
+                2048
+              ]
+            },
+            {
+              "format": "Rgba8Unorm",
+              "mipLevels": 1,
+              "size": [
+                2048,
+                2048
+              ]
+            },
+            {
+              "format": "Rgba8Unorm",
+              "mipLevels": 1,
+              "size": [
+                2048,
+                2048
+              ]
+            },
+            {
+              "format": "Rgba8UnormSrgb",
+              "mipLevels": 1,
+              "size": [
+                2048,
+                2048
+              ]
+            },
+            {
+              "format": "Rgba8Unorm",
+              "mipLevels": 1,
+              "size": [
+                2048,
+                2048
+              ]
+            },
+            {
+              "format": "Rgba8Unorm",
+              "mipLevels": 1,
+              "size": [
+                2048,
+                2048
+              ]
+            },
+            {
+              "format": "Rgba8UnormSrgb",
+              "mipLevels": 1,
+              "size": [
+                2048,
+                2048
+              ]
+            },
+            {
+              "format": "Rgba8Unorm",
+              "mipLevels": 1,
+              "size": [
+                2048,
+                2048
+              ]
+            },
+            {
+              "format": "Rgba8Unorm",
+              "mipLevels": 1,
+              "size": [
+                2048,
+                2048
+              ]
+            }
+          ],
+          "wgpuAllocatorDelta": {
+            "allocatedBytes": 201326592,
+            "reservedBytes": 268435456
+          },
+          "wddmBaseline": {
+            "dedicatedBytes": 187240448,
+            "sharedBytes": 94666752
+          },
+          "wddmAfter": {
+            "dedicatedBytes": 455680000,
+            "sharedBytes": 94715904
+          },
+          "wddmDelta": {
+            "dedicatedBytes": 268439552,
+            "sharedBytes": 49152
+          }
+        }
+      ]
+    },
+    {
+      "backend": "dx12",
+      "format": "ktx2",
+      "adapter": "NVIDIA GeForce RTX 5060 Laptop GPU",
+      "maps": 12,
+      "diskBytes": 57850234,
+      "texturePayloadBytes": 67109184,
+      "medianDecodedMs": 212.522,
+      "medianGpuReadyMs": 213.277,
+      "medianWgpuAllocatedBytes": 67633152,
+      "medianWddmDedicatedBytes": 0,
+      "medianWddmSharedBytes": 49152,
+      "samples": [
+        {
+          "adapter": "NVIDIA GeForce RTX 5060 Laptop GPU",
+          "backend": "Dx12",
+          "decodedMs": 212.52190000000002,
+          "diskBytes": 57850234,
+          "driverInfo": "",
+          "format": "ktx2",
+          "gpuReadyMs": 213.2774,
+          "texturePayloadBytes": 67109184,
+          "textures": [
+            {
+              "format": "Bc7RgbaUnormSrgb",
+              "mipLevels": 12,
+              "size": [
+                2048,
+                2048
+              ]
+            },
+            {
+              "format": "Bc7RgbaUnorm",
+              "mipLevels": 12,
+              "size": [
+                2048,
+                2048
+              ]
+            },
+            {
+              "format": "Bc7RgbaUnorm",
+              "mipLevels": 12,
+              "size": [
+                2048,
+                2048
+              ]
+            },
+            {
+              "format": "Bc7RgbaUnormSrgb",
+              "mipLevels": 12,
+              "size": [
+                2048,
+                2048
+              ]
+            },
+            {
+              "format": "Bc7RgbaUnorm",
+              "mipLevels": 12,
+              "size": [
+                2048,
+                2048
+              ]
+            },
+            {
+              "format": "Bc7RgbaUnorm",
+              "mipLevels": 12,
+              "size": [
+                2048,
+                2048
+              ]
+            },
+            {
+              "format": "Bc7RgbaUnormSrgb",
+              "mipLevels": 12,
+              "size": [
+                2048,
+                2048
+              ]
+            },
+            {
+              "format": "Bc7RgbaUnorm",
+              "mipLevels": 12,
+              "size": [
+                2048,
+                2048
+              ]
+            },
+            {
+              "format": "Bc7RgbaUnorm",
+              "mipLevels": 12,
+              "size": [
+                2048,
+                2048
+              ]
+            },
+            {
+              "format": "Bc7RgbaUnormSrgb",
+              "mipLevels": 12,
+              "size": [
+                2048,
+                2048
+              ]
+            },
+            {
+              "format": "Bc7RgbaUnorm",
+              "mipLevels": 12,
+              "size": [
+                2048,
+                2048
+              ]
+            },
+            {
+              "format": "Bc7RgbaUnorm",
+              "mipLevels": 12,
+              "size": [
+                2048,
+                2048
+              ]
+            }
+          ],
+          "wgpuAllocatorDelta": {
+            "allocatedBytes": 67633152,
+            "reservedBytes": 0
+          },
+          "wddmBaseline": {
+            "dedicatedBytes": 187240448,
+            "sharedBytes": 94666752
+          },
+          "wddmAfter": {
+            "dedicatedBytes": 187240448,
+            "sharedBytes": 94715904
+          },
+          "wddmDelta": {
+            "dedicatedBytes": 0,
+            "sharedBytes": 49152
+          }
+        },
+        {
+          "adapter": "NVIDIA GeForce RTX 5060 Laptop GPU",
+          "backend": "Dx12",
+          "decodedMs": 249.523,
+          "diskBytes": 57850234,
+          "driverInfo": "",
+          "format": "ktx2",
+          "gpuReadyMs": 250.34440000000004,
+          "texturePayloadBytes": 67109184,
+          "textures": [
+            {
+              "format": "Bc7RgbaUnormSrgb",
+              "mipLevels": 12,
+              "size": [
+                2048,
+                2048
+              ]
+            },
+            {
+              "format": "Bc7RgbaUnorm",
+              "mipLevels": 12,
+              "size": [
+                2048,
+                2048
+              ]
+            },
+            {
+              "format": "Bc7RgbaUnorm",
+              "mipLevels": 12,
+              "size": [
+                2048,
+                2048
+              ]
+            },
+            {
+              "format": "Bc7RgbaUnormSrgb",
+              "mipLevels": 12,
+              "size": [
+                2048,
+                2048
+              ]
+            },
+            {
+              "format": "Bc7RgbaUnorm",
+              "mipLevels": 12,
+              "size": [
+                2048,
+                2048
+              ]
+            },
+            {
+              "format": "Bc7RgbaUnorm",
+              "mipLevels": 12,
+              "size": [
+                2048,
+                2048
+              ]
+            },
+            {
+              "format": "Bc7RgbaUnormSrgb",
+              "mipLevels": 12,
+              "size": [
+                2048,
+                2048
+              ]
+            },
+            {
+              "format": "Bc7RgbaUnorm",
+              "mipLevels": 12,
+              "size": [
+                2048,
+                2048
+              ]
+            },
+            {
+              "format": "Bc7RgbaUnorm",
+              "mipLevels": 12,
+              "size": [
+                2048,
+                2048
+              ]
+            },
+            {
+              "format": "Bc7RgbaUnormSrgb",
+              "mipLevels": 12,
+              "size": [
+                2048,
+                2048
+              ]
+            },
+            {
+              "format": "Bc7RgbaUnorm",
+              "mipLevels": 12,
+              "size": [
+                2048,
+                2048
+              ]
+            },
+            {
+              "format": "Bc7RgbaUnorm",
+              "mipLevels": 12,
+              "size": [
+                2048,
+                2048
+              ]
+            }
+          ],
+          "wgpuAllocatorDelta": {
+            "allocatedBytes": 67633152,
+            "reservedBytes": 0
+          },
+          "wddmBaseline": {
+            "dedicatedBytes": 187240448,
+            "sharedBytes": 94666752
+          },
+          "wddmAfter": {
+            "dedicatedBytes": 187240448,
+            "sharedBytes": 94715904
+          },
+          "wddmDelta": {
+            "dedicatedBytes": 0,
+            "sharedBytes": 49152
+          }
+        },
+        {
+          "adapter": "NVIDIA GeForce RTX 5060 Laptop GPU",
+          "backend": "Dx12",
+          "decodedMs": 209.4114,
+          "diskBytes": 57850234,
+          "driverInfo": "",
+          "format": "ktx2",
+          "gpuReadyMs": 209.6876,
+          "texturePayloadBytes": 67109184,
+          "textures": [
+            {
+              "format": "Bc7RgbaUnormSrgb",
+              "mipLevels": 12,
+              "size": [
+                2048,
+                2048
+              ]
+            },
+            {
+              "format": "Bc7RgbaUnorm",
+              "mipLevels": 12,
+              "size": [
+                2048,
+                2048
+              ]
+            },
+            {
+              "format": "Bc7RgbaUnorm",
+              "mipLevels": 12,
+              "size": [
+                2048,
+                2048
+              ]
+            },
+            {
+              "format": "Bc7RgbaUnormSrgb",
+              "mipLevels": 12,
+              "size": [
+                2048,
+                2048
+              ]
+            },
+            {
+              "format": "Bc7RgbaUnorm",
+              "mipLevels": 12,
+              "size": [
+                2048,
+                2048
+              ]
+            },
+            {
+              "format": "Bc7RgbaUnorm",
+              "mipLevels": 12,
+              "size": [
+                2048,
+                2048
+              ]
+            },
+            {
+              "format": "Bc7RgbaUnormSrgb",
+              "mipLevels": 12,
+              "size": [
+                2048,
+                2048
+              ]
+            },
+            {
+              "format": "Bc7RgbaUnorm",
+              "mipLevels": 12,
+              "size": [
+                2048,
+                2048
+              ]
+            },
+            {
+              "format": "Bc7RgbaUnorm",
+              "mipLevels": 12,
+              "size": [
+                2048,
+                2048
+              ]
+            },
+            {
+              "format": "Bc7RgbaUnormSrgb",
+              "mipLevels": 12,
+              "size": [
+                2048,
+                2048
+              ]
+            },
+            {
+              "format": "Bc7RgbaUnorm",
+              "mipLevels": 12,
+              "size": [
+                2048,
+                2048
+              ]
+            },
+            {
+              "format": "Bc7RgbaUnorm",
+              "mipLevels": 12,
+              "size": [
+                2048,
+                2048
+              ]
+            }
+          ],
+          "wgpuAllocatorDelta": {
+            "allocatedBytes": 67633152,
+            "reservedBytes": 0
+          },
+          "wddmBaseline": {
+            "dedicatedBytes": 187240448,
+            "sharedBytes": 94666752
+          },
+          "wddmAfter": {
+            "dedicatedBytes": 187240448,
+            "sharedBytes": 94715904
+          },
+          "wddmDelta": {
+            "dedicatedBytes": 0,
+            "sharedBytes": 49152
+          }
+        }
+      ]
+    },
+    {
+      "backend": "vulkan",
+      "format": "png",
+      "adapter": "NVIDIA GeForce RTX 5060 Laptop GPU",
+      "maps": 12,
+      "diskBytes": 107845900,
+      "texturePayloadBytes": 201326592,
+      "medianDecodedMs": 446.774,
+      "medianGpuReadyMs": 512.515,
+      "medianWgpuAllocatedBytes": 201326768,
+      "medianWddmDedicatedBytes": 337911808,
+      "medianWddmSharedBytes": 0,
+      "samples": [
+        {
+          "adapter": "NVIDIA GeForce RTX 5060 Laptop GPU",
+          "backend": "Vulkan",
+          "decodedMs": 446.7739,
+          "diskBytes": 107845900,
+          "driverInfo": "617.42",
+          "format": "png",
+          "gpuReadyMs": 447.1519,
+          "texturePayloadBytes": 201326592,
+          "textures": [
+            {
+              "format": "Rgba8UnormSrgb",
+              "mipLevels": 1,
+              "size": [
+                2048,
+                2048
+              ]
+            },
+            {
+              "format": "Rgba8Unorm",
+              "mipLevels": 1,
+              "size": [
+                2048,
+                2048
+              ]
+            },
+            {
+              "format": "Rgba8Unorm",
+              "mipLevels": 1,
+              "size": [
+                2048,
+                2048
+              ]
+            },
+            {
+              "format": "Rgba8UnormSrgb",
+              "mipLevels": 1,
+              "size": [
+                2048,
+                2048
+              ]
+            },
+            {
+              "format": "Rgba8Unorm",
+              "mipLevels": 1,
+              "size": [
+                2048,
+                2048
+              ]
+            },
+            {
+              "format": "Rgba8Unorm",
+              "mipLevels": 1,
+              "size": [
+                2048,
+                2048
+              ]
+            },
+            {
+              "format": "Rgba8UnormSrgb",
+              "mipLevels": 1,
+              "size": [
+                2048,
+                2048
+              ]
+            },
+            {
+              "format": "Rgba8Unorm",
+              "mipLevels": 1,
+              "size": [
+                2048,
+                2048
+              ]
+            },
+            {
+              "format": "Rgba8Unorm",
+              "mipLevels": 1,
+              "size": [
+                2048,
+                2048
+              ]
+            },
+            {
+              "format": "Rgba8UnormSrgb",
+              "mipLevels": 1,
+              "size": [
+                2048,
+                2048
+              ]
+            },
+            {
+              "format": "Rgba8Unorm",
+              "mipLevels": 1,
+              "size": [
+                2048,
+                2048
+              ]
+            },
+            {
+              "format": "Rgba8Unorm",
+              "mipLevels": 1,
+              "size": [
+                2048,
+                2048
+              ]
+            }
+          ],
+          "wgpuAllocatorDelta": {
+            "allocatedBytes": 201326768,
+            "reservedBytes": 335544320
+          },
+          "wddmBaseline": {
+            "dedicatedBytes": 226222080,
+            "sharedBytes": 31502336
+          },
+          "wddmAfter": {
+            "dedicatedBytes": 564133888,
+            "sharedBytes": 31502336
+          },
+          "wddmDelta": {
+            "dedicatedBytes": 337911808,
+            "sharedBytes": 0
+          }
+        },
+        {
+          "adapter": "NVIDIA GeForce RTX 5060 Laptop GPU",
+          "backend": "Vulkan",
+          "decodedMs": 412.147,
+          "diskBytes": 107845900,
+          "driverInfo": "617.42",
+          "format": "png",
+          "gpuReadyMs": 512.5154,
+          "texturePayloadBytes": 201326592,
+          "textures": [
+            {
+              "format": "Rgba8UnormSrgb",
+              "mipLevels": 1,
+              "size": [
+                2048,
+                2048
+              ]
+            },
+            {
+              "format": "Rgba8Unorm",
+              "mipLevels": 1,
+              "size": [
+                2048,
+                2048
+              ]
+            },
+            {
+              "format": "Rgba8Unorm",
+              "mipLevels": 1,
+              "size": [
+                2048,
+                2048
+              ]
+            },
+            {
+              "format": "Rgba8UnormSrgb",
+              "mipLevels": 1,
+              "size": [
+                2048,
+                2048
+              ]
+            },
+            {
+              "format": "Rgba8Unorm",
+              "mipLevels": 1,
+              "size": [
+                2048,
+                2048
+              ]
+            },
+            {
+              "format": "Rgba8Unorm",
+              "mipLevels": 1,
+              "size": [
+                2048,
+                2048
+              ]
+            },
+            {
+              "format": "Rgba8UnormSrgb",
+              "mipLevels": 1,
+              "size": [
+                2048,
+                2048
+              ]
+            },
+            {
+              "format": "Rgba8Unorm",
+              "mipLevels": 1,
+              "size": [
+                2048,
+                2048
+              ]
+            },
+            {
+              "format": "Rgba8Unorm",
+              "mipLevels": 1,
+              "size": [
+                2048,
+                2048
+              ]
+            },
+            {
+              "format": "Rgba8UnormSrgb",
+              "mipLevels": 1,
+              "size": [
+                2048,
+                2048
+              ]
+            },
+            {
+              "format": "Rgba8Unorm",
+              "mipLevels": 1,
+              "size": [
+                2048,
+                2048
+              ]
+            },
+            {
+              "format": "Rgba8Unorm",
+              "mipLevels": 1,
+              "size": [
+                2048,
+                2048
+              ]
+            }
+          ],
+          "wgpuAllocatorDelta": {
+            "allocatedBytes": 201326768,
+            "reservedBytes": 335544320
+          },
+          "wddmBaseline": {
+            "dedicatedBytes": 226222080,
+            "sharedBytes": 31502336
+          },
+          "wddmAfter": {
+            "dedicatedBytes": 562036736,
+            "sharedBytes": 31502336
+          },
+          "wddmDelta": {
+            "dedicatedBytes": 335814656,
+            "sharedBytes": 0
+          }
+        },
+        {
+          "adapter": "NVIDIA GeForce RTX 5060 Laptop GPU",
+          "backend": "Vulkan",
+          "decodedMs": 518.8716,
+          "diskBytes": 107845900,
+          "driverInfo": "617.42",
+          "format": "png",
+          "gpuReadyMs": 519.6248,
+          "texturePayloadBytes": 201326592,
+          "textures": [
+            {
+              "format": "Rgba8UnormSrgb",
+              "mipLevels": 1,
+              "size": [
+                2048,
+                2048
+              ]
+            },
+            {
+              "format": "Rgba8Unorm",
+              "mipLevels": 1,
+              "size": [
+                2048,
+                2048
+              ]
+            },
+            {
+              "format": "Rgba8Unorm",
+              "mipLevels": 1,
+              "size": [
+                2048,
+                2048
+              ]
+            },
+            {
+              "format": "Rgba8UnormSrgb",
+              "mipLevels": 1,
+              "size": [
+                2048,
+                2048
+              ]
+            },
+            {
+              "format": "Rgba8Unorm",
+              "mipLevels": 1,
+              "size": [
+                2048,
+                2048
+              ]
+            },
+            {
+              "format": "Rgba8Unorm",
+              "mipLevels": 1,
+              "size": [
+                2048,
+                2048
+              ]
+            },
+            {
+              "format": "Rgba8UnormSrgb",
+              "mipLevels": 1,
+              "size": [
+                2048,
+                2048
+              ]
+            },
+            {
+              "format": "Rgba8Unorm",
+              "mipLevels": 1,
+              "size": [
+                2048,
+                2048
+              ]
+            },
+            {
+              "format": "Rgba8Unorm",
+              "mipLevels": 1,
+              "size": [
+                2048,
+                2048
+              ]
+            },
+            {
+              "format": "Rgba8UnormSrgb",
+              "mipLevels": 1,
+              "size": [
+                2048,
+                2048
+              ]
+            },
+            {
+              "format": "Rgba8Unorm",
+              "mipLevels": 1,
+              "size": [
+                2048,
+                2048
+              ]
+            },
+            {
+              "format": "Rgba8Unorm",
+              "mipLevels": 1,
+              "size": [
+                2048,
+                2048
+              ]
+            }
+          ],
+          "wgpuAllocatorDelta": {
+            "allocatedBytes": 201326736,
+            "reservedBytes": 335544320
+          },
+          "wddmBaseline": {
+            "dedicatedBytes": 226222080,
+            "sharedBytes": 31502336
+          },
+          "wddmAfter": {
+            "dedicatedBytes": 564142080,
+            "sharedBytes": 32550912
+          },
+          "wddmDelta": {
+            "dedicatedBytes": 337920000,
+            "sharedBytes": 1048576
+          }
+        }
+      ]
+    },
+    {
+      "backend": "vulkan",
+      "format": "ktx2",
+      "adapter": "NVIDIA GeForce RTX 5060 Laptop GPU",
+      "maps": 12,
+      "diskBytes": 57850234,
+      "texturePayloadBytes": 67109184,
+      "medianDecodedMs": 218.1,
+      "medianGpuReadyMs": 218.305,
+      "medianWgpuAllocatedBytes": 67141296,
+      "medianWddmDedicatedBytes": 0,
+      "medianWddmSharedBytes": 0,
+      "samples": [
+        {
+          "adapter": "NVIDIA GeForce RTX 5060 Laptop GPU",
+          "backend": "Vulkan",
+          "decodedMs": 214.06040000000002,
+          "diskBytes": 57850234,
+          "driverInfo": "617.42",
+          "format": "ktx2",
+          "gpuReadyMs": 214.1613,
+          "texturePayloadBytes": 67109184,
+          "textures": [
+            {
+              "format": "Bc7RgbaUnormSrgb",
+              "mipLevels": 12,
+              "size": [
+                2048,
+                2048
+              ]
+            },
+            {
+              "format": "Bc7RgbaUnorm",
+              "mipLevels": 12,
+              "size": [
+                2048,
+                2048
+              ]
+            },
+            {
+              "format": "Bc7RgbaUnorm",
+              "mipLevels": 12,
+              "size": [
+                2048,
+                2048
+              ]
+            },
+            {
+              "format": "Bc7RgbaUnormSrgb",
+              "mipLevels": 12,
+              "size": [
+                2048,
+                2048
+              ]
+            },
+            {
+              "format": "Bc7RgbaUnorm",
+              "mipLevels": 12,
+              "size": [
+                2048,
+                2048
+              ]
+            },
+            {
+              "format": "Bc7RgbaUnorm",
+              "mipLevels": 12,
+              "size": [
+                2048,
+                2048
+              ]
+            },
+            {
+              "format": "Bc7RgbaUnormSrgb",
+              "mipLevels": 12,
+              "size": [
+                2048,
+                2048
+              ]
+            },
+            {
+              "format": "Bc7RgbaUnorm",
+              "mipLevels": 12,
+              "size": [
+                2048,
+                2048
+              ]
+            },
+            {
+              "format": "Bc7RgbaUnorm",
+              "mipLevels": 12,
+              "size": [
+                2048,
+                2048
+              ]
+            },
+            {
+              "format": "Bc7RgbaUnormSrgb",
+              "mipLevels": 12,
+              "size": [
+                2048,
+                2048
+              ]
+            },
+            {
+              "format": "Bc7RgbaUnorm",
+              "mipLevels": 12,
+              "size": [
+                2048,
+                2048
+              ]
+            },
+            {
+              "format": "Bc7RgbaUnorm",
+              "mipLevels": 12,
+              "size": [
+                2048,
+                2048
+              ]
+            }
+          ],
+          "wgpuAllocatorDelta": {
+            "allocatedBytes": 67141296,
+            "reservedBytes": 0
+          },
+          "wddmBaseline": {
+            "dedicatedBytes": 226222080,
+            "sharedBytes": 31502336
+          },
+          "wddmAfter": {
+            "dedicatedBytes": 226222080,
+            "sharedBytes": 31502336
+          },
+          "wddmDelta": {
+            "dedicatedBytes": 0,
+            "sharedBytes": 0
+          }
+        },
+        {
+          "adapter": "NVIDIA GeForce RTX 5060 Laptop GPU",
+          "backend": "Vulkan",
+          "decodedMs": 218.0995,
+          "diskBytes": 57850234,
+          "driverInfo": "617.42",
+          "format": "ktx2",
+          "gpuReadyMs": 218.3047,
+          "texturePayloadBytes": 67109184,
+          "textures": [
+            {
+              "format": "Bc7RgbaUnormSrgb",
+              "mipLevels": 12,
+              "size": [
+                2048,
+                2048
+              ]
+            },
+            {
+              "format": "Bc7RgbaUnorm",
+              "mipLevels": 12,
+              "size": [
+                2048,
+                2048
+              ]
+            },
+            {
+              "format": "Bc7RgbaUnorm",
+              "mipLevels": 12,
+              "size": [
+                2048,
+                2048
+              ]
+            },
+            {
+              "format": "Bc7RgbaUnormSrgb",
+              "mipLevels": 12,
+              "size": [
+                2048,
+                2048
+              ]
+            },
+            {
+              "format": "Bc7RgbaUnorm",
+              "mipLevels": 12,
+              "size": [
+                2048,
+                2048
+              ]
+            },
+            {
+              "format": "Bc7RgbaUnorm",
+              "mipLevels": 12,
+              "size": [
+                2048,
+                2048
+              ]
+            },
+            {
+              "format": "Bc7RgbaUnormSrgb",
+              "mipLevels": 12,
+              "size": [
+                2048,
+                2048
+              ]
+            },
+            {
+              "format": "Bc7RgbaUnorm",
+              "mipLevels": 12,
+              "size": [
+                2048,
+                2048
+              ]
+            },
+            {
+              "format": "Bc7RgbaUnorm",
+              "mipLevels": 12,
+              "size": [
+                2048,
+                2048
+              ]
+            },
+            {
+              "format": "Bc7RgbaUnormSrgb",
+              "mipLevels": 12,
+              "size": [
+                2048,
+                2048
+              ]
+            },
+            {
+              "format": "Bc7RgbaUnorm",
+              "mipLevels": 12,
+              "size": [
+                2048,
+                2048
+              ]
+            },
+            {
+              "format": "Bc7RgbaUnorm",
+              "mipLevels": 12,
+              "size": [
+                2048,
+                2048
+              ]
+            }
+          ],
+          "wgpuAllocatorDelta": {
+            "allocatedBytes": 67141312,
+            "reservedBytes": 0
+          },
+          "wddmBaseline": {
+            "dedicatedBytes": 226222080,
+            "sharedBytes": 31502336
+          },
+          "wddmAfter": {
+            "dedicatedBytes": 226222080,
+            "sharedBytes": 31502336
+          },
+          "wddmDelta": {
+            "dedicatedBytes": 0,
+            "sharedBytes": 0
+          }
+        },
+        {
+          "adapter": "NVIDIA GeForce RTX 5060 Laptop GPU",
+          "backend": "Vulkan",
+          "decodedMs": 232.6356,
+          "diskBytes": 57850234,
+          "driverInfo": "617.42",
+          "format": "ktx2",
+          "gpuReadyMs": 232.8227,
+          "texturePayloadBytes": 67109184,
+          "textures": [
+            {
+              "format": "Bc7RgbaUnormSrgb",
+              "mipLevels": 12,
+              "size": [
+                2048,
+                2048
+              ]
+            },
+            {
+              "format": "Bc7RgbaUnorm",
+              "mipLevels": 12,
+              "size": [
+                2048,
+                2048
+              ]
+            },
+            {
+              "format": "Bc7RgbaUnorm",
+              "mipLevels": 12,
+              "size": [
+                2048,
+                2048
+              ]
+            },
+            {
+              "format": "Bc7RgbaUnormSrgb",
+              "mipLevels": 12,
+              "size": [
+                2048,
+                2048
+              ]
+            },
+            {
+              "format": "Bc7RgbaUnorm",
+              "mipLevels": 12,
+              "size": [
+                2048,
+                2048
+              ]
+            },
+            {
+              "format": "Bc7RgbaUnorm",
+              "mipLevels": 12,
+              "size": [
+                2048,
+                2048
+              ]
+            },
+            {
+              "format": "Bc7RgbaUnormSrgb",
+              "mipLevels": 12,
+              "size": [
+                2048,
+                2048
+              ]
+            },
+            {
+              "format": "Bc7RgbaUnorm",
+              "mipLevels": 12,
+              "size": [
+                2048,
+                2048
+              ]
+            },
+            {
+              "format": "Bc7RgbaUnorm",
+              "mipLevels": 12,
+              "size": [
+                2048,
+                2048
+              ]
+            },
+            {
+              "format": "Bc7RgbaUnormSrgb",
+              "mipLevels": 12,
+              "size": [
+                2048,
+                2048
+              ]
+            },
+            {
+              "format": "Bc7RgbaUnorm",
+              "mipLevels": 12,
+              "size": [
+                2048,
+                2048
+              ]
+            },
+            {
+              "format": "Bc7RgbaUnorm",
+              "mipLevels": 12,
+              "size": [
+                2048,
+                2048
+              ]
+            }
+          ],
+          "wgpuAllocatorDelta": {
+            "allocatedBytes": 67141296,
+            "reservedBytes": 0
+          },
+          "wddmBaseline": {
+            "dedicatedBytes": 226222080,
+            "sharedBytes": 31502336
+          },
+          "wddmAfter": {
+            "dedicatedBytes": 226222080,
+            "sharedBytes": 31502336
+          },
+          "wddmDelta": {
+            "dedicatedBytes": 0,
+            "sharedBytes": 0
+          }
+        }
+      ]
+    }
+  ]
+}
