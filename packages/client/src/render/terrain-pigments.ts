@@ -112,7 +112,10 @@ export const groundTexture = /* glsl */ `
       if (contributing.z > 0.) stone = textureGrad(uStone, uv*.82, ux*.82, uy*.82).rgb;
     #endif
     #ifdef EMPIRE_SAND
-      if (contributing.w > 0.) sand = textureGrad(uSand, crossed*1.14, cx*1.14, cy*1.14).rgb;
+      // Seen through a river, the authored ripple marks print as regular white lines;
+      // a much coarser mip keeps only the bed's tone under water.
+      float bedBlur = 1. + 13.*smoothstep(.15,.85,vCover.w);
+      if (contributing.w > 0.) sand = textureGrad(uSand, crossed*1.14, cx*1.14*bedBlur, cy*1.14*bedBlur).rgb;
     #endif
     const vec3 lightness = vec3(.2126,.7152,.0722);
     #ifdef EMPIRE_CLIFF

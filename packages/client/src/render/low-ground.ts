@@ -28,7 +28,9 @@ const paintedGround = /* glsl */ `
     if (soils.z > 0.) pigment += soils.z*textureGrad(uStone,.82*uv,.82*gx,.82*gy).rgb;
   #endif
   #ifdef EMPIRE_SAND
-    if (soils.w > 0.) pigment += soils.w*textureGrad(uSand,.8*path,.8*px,.8*py).rgb;
+    // Submerged beds keep only their tone; the ripple marks would print through the river.
+    float bedBlur = .8 + 10.*smoothstep(.15,.85,vCover.w);
+    if (soils.w > 0.) pigment += soils.w*textureGrad(uSand,.8*path,bedBlur*px,bedBlur*py).rgb;
   #endif
   #ifdef EMPIRE_SNOW
     if (snowCover > 0.) pigment = mix(pigment,textureGrad(uSnow,.91*uv,.91*gx,.91*gy).rgb,snowCover);
