@@ -57,6 +57,13 @@ function monasteryConfig() {
   ]);
 }
 
+function ordersConfig() {
+  return arrange(battleConfig(8), [
+    ['scout_cavalry', 0, 8, 6], ['mangonel', 0, 12, 12],
+    ['villager', 1, 14, 6], ['spearman', 1, 17, 12],
+  ]);
+}
+
 function digest(engine) {
   const hash = new StateHasher();
   for (const entity of engine.entities.values()) {
@@ -98,7 +105,7 @@ function statistics(samples) {
 const sandbox = mode === 'siege' ? createSandboxScenario('siege_battle', registry, seed) : undefined;
 const config = sandbox ? { seed, players: sandbox.players, map: sandbox.map, retainHistory: false }
   : mode === 'wildlife' ? wildlifeConfig() : mode === 'monks' ? monasteryConfig()
-    : battleConfig(mode === 'battle' ? 1000 : 8);
+    : mode === 'orders' ? ordersConfig() : battleConfig(mode === 'battle' ? 1000 : 8);
 const engine = new SimEngine(registry, config);
 const ticks = mode === 'wildlife' ? 200 : mode === 'duel' ? 100 : 120;
 const commands = [];
@@ -106,7 +113,7 @@ const samples = [];
 const hashes = [digest(engine)];
 const preview = [];
 
-if (!sandbox) {
+if (!sandbox && mode !== 'orders') {
   const pipeline = engine.pipeline;
   engine.pipeline.step = () => {
     pipeline.combat.tick = engine.tick;
@@ -134,6 +141,10 @@ while (engine.tick < ticks) {
   ]);
   else if (mode === 'monks' && engine.tick === 82) engine.step([
     { type: 'debug_kill_entities', playerId: 0, entityIds: [3] },
+  ]);
+  else if (mode === 'orders' && engine.tick === 0) engine.step([
+    { type: 'attack_target', playerId: 0, entityIds: [1], targetEntityId: 3 },
+    { type: 'attack_ground', playerId: 0, entityIds: [1, 2], target: { x: 17500, y: 12500 } },
   ]);
   else engine.step();
 }
