@@ -1,5 +1,6 @@
 #![forbid(unsafe_code)]
 
+pub mod ai;
 pub mod content;
 pub mod engine;
 pub mod mapgen;
