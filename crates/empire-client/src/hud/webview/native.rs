@@ -1,0 +1,283 @@
+use std::{
+    path::PathBuf,
+    sync::mpsc::{self, Receiver, Sender, TryRecvError},
+};
+
+use webview2_com::{
+    CoTaskMemPWSTR, CreateCoreWebView2CompositionControllerCompletedHandler,
+    CreateCoreWebView2EnvironmentCompletedHandler, Microsoft::Web::WebView2::Win32::*,
+    NavigationCompletedEventHandler, NavigationStartingEventHandler,
+    NewWindowRequestedEventHandler, WebMessageReceivedEventHandler,
+};
+use windows::{
+    Win32::{
+        Foundation::{E_FAIL, E_POINTER, HWND, RECT},
+        Graphics::DirectComposition::{
+            DCompositionCreateDevice2, IDCompositionDevice, IDCompositionTarget,
+        },
+        System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx, CoUninitialize},
+        UI::WindowsAndMessaging::GetClientRect,
+    },
+    core::{Error, HSTRING, IUnknown, Interface, PCWSTR, PWSTR, Result},
+};
+
+use super::{bridge::HudMessage, pointer::PointerHook};
+
+const PAGE: &str = include_str!("hud.html");
+
+struct Apartment;
+
+impl Apartment {
+    fn initialize() -> Result<Self> {
+        // Constructed and dropped by the main-thread Bevy system, where Win32 pumps the STA.
+        unsafe {
+            CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok()?;
+        }
+        Ok(Self)
+    }
+}
+
+impl Drop for Apartment {
+    fn drop(&mut self) {
+        unsafe {
+            CoUninitialize();
+        }
+    }
+}
+
+pub(super) struct Pending {
+    done: Receiver<Result<ICoreWebView2CompositionController>>,
+    signals: Receiver<HudMessage>,
+    message_outbox: Sender<HudMessage>,
+    apartment: Apartment,
+}
+
+impl Pending {
+    pub(super) fn start(hwnd: HWND) -> Result<Self> {
+        let apartment = Apartment::initialize()?;
+        let (outbox, done) = mpsc::channel();
+        let (message_outbox, signals) = mpsc::channel();
+        let profile = std::env::var_os("EMPIRE_WEBVIEW2_DATA_DIR")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| {
+                let local = std::env::var_os("LOCALAPPDATA")
+                    .map(PathBuf::from)
+                    .unwrap_or_else(std::env::temp_dir);
+                local.join("ProjectEmpire").join("webview2")
+            });
+        let profile = HSTRING::from(profile.as_os_str());
+        let callback =
+            CreateCoreWebView2EnvironmentCompletedHandler::create(Box::new(move |code, env| {
+                let controller_sender = outbox.clone();
+                let result = (|| {
+                    code?;
+                    let env = env.ok_or_else(|| Error::from(E_POINTER))?;
+                    let browser = env.cast::<ICoreWebView2Environment3>()?;
+                    let mut version = PWSTR::null();
+                    unsafe {
+                        env.BrowserVersionString(&mut version)?;
+                    }
+                    bevy::log::info!("WebView2 HUD runtime {}", CoTaskMemPWSTR::from(version));
+                    let callback = CreateCoreWebView2CompositionControllerCompletedHandler::create(
+                        Box::new(move |code, composition| {
+                            let _ =
+                                controller_sender.send(code.and_then(|()| {
+                                    composition.ok_or_else(|| Error::from(E_POINTER))
+                                }));
+                            Ok(())
+                        }),
+                    );
+                    // Returning to the Winit event loop lets the COM callbacks finish asynchronously.
+                    unsafe { browser.CreateCoreWebView2CompositionController(hwnd, &callback) }
+                })();
+                if let Err(error) = result {
+                    let _ = outbox.send(Err(error));
+                }
+                Ok(())
+            }));
+        unsafe {
+            CreateCoreWebView2EnvironmentWithOptions(PCWSTR::null(), &profile, None, &callback)?;
+        }
+        Ok(Self {
+            done,
+            signals,
+            message_outbox,
+            apartment,
+        })
+    }
+
+    pub(super) fn ready(&self) -> Option<Result<ICoreWebView2CompositionController>> {
+        match self.done.try_recv() {
+            Ok(result) => Some(result),
+            Err(TryRecvError::Empty) => None,
+            Err(TryRecvError::Disconnected) => Some(Err(Error::new(
+                E_FAIL,
+                "WebView2 controller creation did not complete",
+            ))),
+        }
+    }
+
+    pub(super) fn connect(
+        self,
+        hwnd: HWND,
+        composition: ICoreWebView2CompositionController,
+    ) -> Result<Active> {
+        // `windows::core::Interface` validates that the same composition controller also supports
+        // the resize, focus and background interfaces. Every COM call remains in this STA.
+        let controller = Controller(composition.cast()?);
+        let (device, target, webview, bounds) = unsafe {
+            let device: IDCompositionDevice = DCompositionCreateDevice2(None::<&IUnknown>)?;
+            let target = device.CreateTargetForHwnd(hwnd, true)?;
+            let visual = device.CreateVisual()?;
+            target.SetRoot(&visual)?;
+            composition.SetRootVisualTarget(&visual.cast::<IUnknown>()?)?;
+            device.Commit()?;
+
+            controller
+                .0
+                .cast::<ICoreWebView2Controller2>()?
+                .SetDefaultBackgroundColor(COREWEBVIEW2_COLOR {
+                    A: 0,
+                    R: 0,
+                    G: 0,
+                    B: 0,
+                })?;
+            let mut bounds = RECT::default();
+            GetClientRect(hwnd, &mut bounds)?;
+            controller.0.SetBounds(bounds)?;
+            controller.0.SetIsVisible(true)?;
+            let webview = controller.0.CoreWebView2()?;
+            let settings = webview.Settings()?;
+            settings.SetAreDefaultContextMenusEnabled(false)?;
+            settings.SetAreDevToolsEnabled(false)?;
+            settings.SetIsZoomControlEnabled(false)?;
+            settings.SetIsWebMessageEnabled(true)?;
+
+            let mut token = 0;
+            webview.add_WebMessageReceived(
+                &WebMessageReceivedEventHandler::create(Box::new(move |_, args| {
+                    if let Some(args) = args {
+                        let mut message = PWSTR::null();
+                        args.WebMessageAsJson(&mut message)?;
+                        if let Some(message) =
+                            HudMessage::decode(&CoTaskMemPWSTR::from(message).to_string())
+                        {
+                            let _ = self.message_outbox.send(message);
+                        }
+                    }
+                    Ok(())
+                })),
+                &mut token,
+            )?;
+            webview.add_NavigationStarting(
+                &NavigationStartingEventHandler::create(Box::new(|_, args| {
+                    if let Some(args) = args {
+                        let mut uri = PWSTR::null();
+                        args.Uri(&mut uri)?;
+                        let uri = CoTaskMemPWSTR::from(uri).to_string();
+                        let local = uri == "about:blank" || uri.starts_with("data:text/html");
+                        bevy::log::debug!(
+                            "WebView2 HUD navigation scheme {:?}, allowed {local}",
+                            uri.split(':').next()
+                        );
+                        args.SetCancel(!local)?;
+                    }
+                    Ok(())
+                })),
+                &mut token,
+            )?;
+            webview.add_NavigationCompleted(
+                &NavigationCompletedEventHandler::create(Box::new(|_, args| {
+                    if let Some(args) = args {
+                        let mut success = windows::core::BOOL::default();
+                        args.IsSuccess(&mut success)?;
+                        if !success.as_bool() {
+                            let mut status = COREWEBVIEW2_WEB_ERROR_STATUS::default();
+                            args.WebErrorStatus(&mut status)?;
+                            bevy::log::warn!("WebView2 HUD local page load failed: {status:?}");
+                        }
+                    }
+                    Ok(())
+                })),
+                &mut token,
+            )?;
+            webview.add_NewWindowRequested(
+                &NewWindowRequestedEventHandler::create(Box::new(|_, args| {
+                    if let Some(args) = args {
+                        args.SetHandled(true)?;
+                    }
+                    Ok(())
+                })),
+                &mut token,
+            )?;
+            webview.NavigateToString(&HSTRING::from(PAGE))?;
+            (device, target, webview, bounds)
+        };
+        let pointer = PointerHook::attach(hwnd, composition)?;
+        Ok(Active {
+            pointer,
+            controller,
+            webview,
+            _target: target,
+            _device: device,
+            signals: self.signals,
+            bounds,
+            _apartment: self.apartment,
+        })
+    }
+}
+
+struct Controller(ICoreWebView2Controller);
+
+impl Drop for Controller {
+    fn drop(&mut self) {
+        unsafe {
+            let _ = self.0.Close();
+        }
+    }
+}
+
+pub(super) struct Active {
+    pub pointer: PointerHook,
+    controller: Controller,
+    webview: ICoreWebView2,
+    _target: IDCompositionTarget,
+    _device: IDCompositionDevice,
+    signals: Receiver<HudMessage>,
+    bounds: RECT,
+    _apartment: Apartment,
+}
+
+impl Active {
+    pub(super) fn resize(&mut self, width: i32, height: i32) -> Result<()> {
+        if width > 0 && height > 0 && (self.bounds.right != width || self.bounds.bottom != height) {
+            let bounds = RECT {
+                right: width,
+                bottom: height,
+                ..RECT::default()
+            };
+            unsafe {
+                self.controller.0.SetBounds(bounds)?;
+            }
+            self.bounds = bounds;
+        }
+        Ok(())
+    }
+
+    pub(super) fn receive(&self) -> Option<HudMessage> {
+        self.signals.try_recv().ok()
+    }
+
+    pub(super) fn push(&self, json: &str) -> Result<()> {
+        unsafe { self.webview.PostWebMessageAsJson(&HSTRING::from(json)) }
+    }
+
+    pub(super) fn focus_editor(&self) -> Result<()> {
+        self.pointer.set_editing(true);
+        unsafe {
+            self.controller
+                .0
+                .MoveFocus(COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC)
+        }
+    }
+}

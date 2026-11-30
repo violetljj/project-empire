@@ -1,0 +1,88 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
+<title>城镇中心</title>
+<style>
+  :root { font: 14px 'Microsoft YaHei UI', sans-serif; color: #e9e2d0; color-scheme: dark; }
+  body { margin: 0; overflow: hidden; background: transparent; }
+  aside { position: fixed; left: 18px; top: 18px; width: min(288px, calc(100vw - 36px));
+    box-sizing: border-box; background: rgba(24, 27, 30, .95); border: 1px solid #79684e; padding: 14px; }
+  h1 { font: 19px 'Songti SC', SimSun, serif; margin: 0 0 10px; color: #f1d59c; }
+  dl { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin: 0 0 10px; }
+  dt { font-size: 11px; color: #bfbaaa; }
+  dd { margin: 0; font-variant-numeric: tabular-nums; }
+  .row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+  button, input { font: inherit; color: inherit; border: 1px solid #79684e; padding: 5px 8px; background: #24262a; }
+  button:enabled { cursor: pointer; }
+  button:disabled { opacity: .6; }
+  input { display: block; box-sizing: border-box; width: 100%; margin-top: 10px; }
+  output { font-size: 12px; color: #bfbaaa; }
+</style>
+<aside id="panel" aria-labelledby="title">
+  <h1 id="title">城镇中心</h1>
+  <dl aria-label="资源">
+    <div><dt>食物</dt><dd id="food">—</dd></div>
+    <div><dt>木材</dt><dd id="wood">—</dd></div>
+    <div><dt>黄金</dt><dd id="gold">—</dd></div>
+    <div><dt>石料</dt><dd id="stone">—</dd></div>
+  </dl>
+  <div class="row"><button id="rally" disabled>集结城南</button><output id="population" aria-label="人口">—</output></div>
+  <input id="note" type="text" placeholder="战术便笺" aria-label="战术便笺" maxlength="80">
+</aside>
+<script>
+  const send = (type, data = {}) => chrome.webview.postMessage({type, ...data});
+  const get = id => document.getElementById(id);
+  const panel = get('panel');
+  const rally = get('rally');
+  const note = get('note');
+  let state = null;
+  const show = (element, value) => {
+    const text = String(value);
+    if (element.textContent !== text) element.textContent = text;
+  };
+  const bounds = el => {
+    const rect = el.getBoundingClientRect();
+    return [rect.left, rect.top, rect.right, rect.bottom].map(value => Math.round(value * devicePixelRatio));
+  };
+  const publishHitRegion = () => send('region', {rect: bounds(panel), rally: bounds(rally), note: bounds(note)});
+  new ResizeObserver(publishHitRegion).observe(panel);
+  window.addEventListener('resize', publishHitRegion);
+  note.addEventListener('focus', () => send('editing', {active: true}));
+  note.addEventListener('blur', () => send('editing', {active: false}));
+  note.addEventListener('input', () => send('edited', {length: note.value.length}));
+  note.addEventListener('keydown', event => {
+    if (event.key === 'Escape') {
+      event.preventDefault();
+      note.blur();
+    }
+  });
+  panel.addEventListener('pointerup', event => {
+    if (event.target !== note) {
+      note.blur();
+      send('editing', {active: false});
+    }
+  });
+  rally.addEventListener('mousedown', event => event.preventDefault());
+  rally.addEventListener('click', () => {
+    if (state?.townCenter != null && state.rallyTarget) send('command', {command: {
+      type: 'set_rally', playerId: state.playerId, buildingIds: [state.townCenter], target: state.rallyTarget,
+    }});
+  });
+  chrome.webview.addEventListener('message', event => {
+    if (event.data.type === 'blur') {
+      note.blur();
+      return;
+    }
+    if (event.data.type !== 'state') return;
+    state = event.data;
+    for (const id of ['food', 'wood', 'gold', 'stone']) show(get(id), state.resources[id]);
+    show(get('population'), `${state.population} / ${state.populationCap}`);
+    rally.disabled = state.townCenter == null;
+    const applied = state.rallyPoint?.x === state.rallyTarget?.x && state.rallyPoint?.y === state.rallyTarget?.y;
+    show(rally, applied && state.rallyTarget ? '已设集结点' : '集结城南');
+  });
+  publishHitRegion();
+</script>
+</html>
