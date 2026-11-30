@@ -1,0 +1,179 @@
+{
+  "size": [
+    2048,
+    2048
+  ],
+  "gutter_px": 16,
+  "repeat_axis": "U",
+  "height_map": "height.png",
+  "bands": [
+    {
+      "id": "door_horseshoe_voussoir",
+      "source_material": "stone_limestone",
+      "rect_px_top_left": [
+        0,
+        16,
+        2048,
+        240
+      ],
+      "uv_v_range_blender_bottom_up": [
+        0.8828125,
+        0.9921875
+      ],
+      "repeat_u_tiles": 2.0,
+      "height_tiles": 0.3,
+      "geometry": "selected_to_active",
+      "height_range_tiles": [
+        0.0,
+        0.05
+      ]
+    },
+    {
+      "id": "door_cedar_strap",
+      "source_material": "wood_old_planks",
+      "rect_px_top_left": [
+        0,
+        272,
+        2048,
+        496
+      ],
+      "uv_v_range_blender_bottom_up": [
+        0.7578125,
+        0.8671875
+      ],
+      "repeat_u_tiles": 2.0,
+      "height_tiles": 0.24,
+      "geometry": "selected_to_active",
+      "height_range_tiles": [
+        0.0,
+        0.039
+      ]
+    },
+    {
+      "id": "window_star_screen",
+      "source_material": "wood_planed",
+      "rect_px_top_left": [
+        0,
+        528,
+        2048,
+        752
+      ],
+      "uv_v_range_blender_bottom_up": [
+        0.6328125,
+        0.7421875
+      ],
+      "repeat_u_tiles": 1.89,
+      "height_tiles": 0.28,
+      "geometry": "selected_to_active",
+      "height_range_tiles": [
+        0.0,
+        0.041
+      ]
+    },
+    {
+      "id": "window_oasis_reveal",
+      "source_material": "earth_rammed",
+      "rect_px_top_left": [
+        0,
+        784,
+        2048,
+        1008
+      ],
+      "uv_v_range_blender_bottom_up": [
+        0.5078125,
+        0.6171875
+      ],
+      "repeat_u_tiles": 1.62,
+      "height_tiles": 0.29,
+      "geometry": "selected_to_active",
+      "height_range_tiles": [
+        0.0,
+        0.056
+      ]
+    },
+    {
+      "id": "eave_tapered_plaster",
+      "source_material": "plaster_lime",
+      "rect_px_top_left": [
+        0,
+        1040,
+        2048,
+        1264
+      ],
+      "uv_v_range_blender_bottom_up": [
+        0.3828125,
+        0.4921875
+      ],
+      "repeat_u_tiles": 2.0,
+      "height_tiles": 0.32,
+      "geometry": "selected_to_active",
+      "height_range_tiles": [
+        0.0,
+        0.057
+      ]
+    },
+    {
+      "id": "eave_vaulted_drip",
+      "source_material": "stone_limestone",
+      "rect_px_top_left": [
+        0,
+        1296,
+        2048,
+        1520
+      ],
+      "uv_v_range_blender_bottom_up": [
+        0.2578125,
+        0.3671875
+      ],
+      "repeat_u_tiles": 2.0,
+      "height_tiles": 0.27,
+      "geometry": "selected_to_active",
+      "height_range_tiles": [
+        0.0,
+        0.052
+      ]
+    },
+    {
+      "id": "carving_oasis_rosette",
+      "source_material": "plaster_lime",
+      "rect_px_top_left": [
+        0,
+        1552,
+        2048,
+        1776
+      ],
+      "uv_v_range_blender_bottom_up": [
+        0.1328125,
+        0.2421875
+      ],
+      "repeat_u_tiles": 2.0,
+      "height_tiles": 0.26,
+      "geometry": "selected_to_active",
+      "height_range_tiles": [
+        0.0,
+        0.034
+      ]
+    },
+    {
+      "id": "beam_cedar_fret",
+      "source_material": "wood_planed",
+      "rect_px_top_left": [
+        0,
+        1808,
+        2048,
+        2032
+      ],
+      "uv_v_range_blender_bottom_up": [
+        0.0078125,
+        0.1171875
+      ],
+      "repeat_u_tiles": 1.89,
+      "height_tiles": 0.19,
+      "geometry": "selected_to_active",
+      "height_range_tiles": [
+        0.0,
+        0.035
+      ]
+    }
+  ]
+}

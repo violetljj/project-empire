@@ -1,0 +1,179 @@
+{
+  "size": [
+    2048,
+    2048
+  ],
+  "gutter_px": 16,
+  "repeat_axis": "U",
+  "height_map": "height.png",
+  "bands": [
+    {
+      "id": "door_banded_voussoir",
+      "source_material": "stone_limestone",
+      "rect_px_top_left": [
+        0,
+        16,
+        2048,
+        240
+      ],
+      "uv_v_range_blender_bottom_up": [
+        0.8828125,
+        0.9921875
+      ],
+      "repeat_u_tiles": 2.0,
+      "height_tiles": 0.3,
+      "geometry": "selected_to_active",
+      "height_range_tiles": [
+        0.0,
+        0.052
+      ]
+    },
+    {
+      "id": "door_bronze_studs",
+      "source_material": "wood_old_planks",
+      "rect_px_top_left": [
+        0,
+        272,
+        2048,
+        496
+      ],
+      "uv_v_range_blender_bottom_up": [
+        0.7578125,
+        0.8671875
+      ],
+      "repeat_u_tiles": 2.0,
+      "height_tiles": 0.27,
+      "geometry": "selected_to_active",
+      "height_range_tiles": [
+        0.0,
+        0.044
+      ]
+    },
+    {
+      "id": "window_marble_bead",
+      "source_material": "stone_limestone",
+      "rect_px_top_left": [
+        0,
+        528,
+        2048,
+        752
+      ],
+      "uv_v_range_blender_bottom_up": [
+        0.6328125,
+        0.7421875
+      ],
+      "repeat_u_tiles": 2.0,
+      "height_tiles": 0.23,
+      "geometry": "selected_to_active",
+      "height_range_tiles": [
+        0.0,
+        0.043
+      ]
+    },
+    {
+      "id": "window_paired_reveal",
+      "source_material": "stone_ashlar",
+      "rect_px_top_left": [
+        0,
+        784,
+        2048,
+        1008
+      ],
+      "uv_v_range_blender_bottom_up": [
+        0.5078125,
+        0.6171875
+      ],
+      "repeat_u_tiles": 2.0,
+      "height_tiles": 0.29,
+      "geometry": "selected_to_active",
+      "height_range_tiles": [
+        0.0,
+        0.052
+      ]
+    },
+    {
+      "id": "eave_brick_dentil",
+      "source_material": "stone_ashlar",
+      "rect_px_top_left": [
+        0,
+        1040,
+        2048,
+        1264
+      ],
+      "uv_v_range_blender_bottom_up": [
+        0.3828125,
+        0.4921875
+      ],
+      "repeat_u_tiles": 2.0,
+      "height_tiles": 0.27,
+      "geometry": "selected_to_active",
+      "height_range_tiles": [
+        0.0,
+        0.05
+      ]
+    },
+    {
+      "id": "roof_seamed_dome_tile",
+      "source_material": "tile_slate",
+      "rect_px_top_left": [
+        0,
+        1296,
+        2048,
+        1520
+      ],
+      "uv_v_range_blender_bottom_up": [
+        0.2578125,
+        0.3671875
+      ],
+      "repeat_u_tiles": 2.0,
+      "height_tiles": 0.25,
+      "geometry": "selected_to_active",
+      "height_range_tiles": [
+        0.0,
+        0.043
+      ]
+    },
+    {
+      "id": "carving_linked_discs",
+      "source_material": "stone_limestone",
+      "rect_px_top_left": [
+        0,
+        1552,
+        2048,
+        1776
+      ],
+      "uv_v_range_blender_bottom_up": [
+        0.1328125,
+        0.2421875
+      ],
+      "repeat_u_tiles": 2.0,
+      "height_tiles": 0.26,
+      "geometry": "selected_to_active",
+      "height_range_tiles": [
+        0.0,
+        0.039
+      ]
+    },
+    {
+      "id": "mosaic_plum_border",
+      "source_material": "plaster_lime",
+      "rect_px_top_left": [
+        0,
+        1808,
+        2048,
+        2032
+      ],
+      "uv_v_range_blender_bottom_up": [
+        0.0078125,
+        0.1171875
+      ],
+      "repeat_u_tiles": 2.0,
+      "height_tiles": 0.21,
+      "geometry": "selected_to_active",
+      "height_range_tiles": [
+        0.0,
+        0.028
+      ]
+    }
+  ]
+}

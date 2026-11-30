@@ -1,0 +1,10 @@
+[
+  {"id": "door_corbelled_portal", "source": "stone_rough", "height": 0.32, "width": 2.0, "depth": 0.057, "sculpt": "stepped_lintel", "tint": "#736C62"},
+  {"id": "door_basalt_frame", "source": "stone_rough", "height": 0.26, "width": 2.0, "depth": 0.052, "sculpt": "heavy_rebate", "tint": "#625D52"},
+  {"id": "window_reed_screen", "source": "thatch_reed", "height": 0.23, "width": 1.94, "depth": 0.041, "sculpt": "reed_bundle", "tint": "#77674C", "motifs": 16},
+  {"id": "window_stone_niche", "source": "plaster_lime", "height": 0.28, "width": 2.0, "depth": 0.053, "sculpt": "recessed_reveal", "tint": "#BDAA8E", "motifs": 5},
+  {"id": "eave_terrace_coping", "source": "stone_limestone", "height": 0.31, "width": 2.0, "depth": 0.057, "sculpt": "masonry_teeth", "tint": "#9C8D78", "motifs": 6},
+  {"id": "eave_bound_reeds", "source": "thatch_reed", "height": 0.25, "width": 1.94, "depth": 0.043, "sculpt": "reed_bundle", "tint": "#796B55", "accent": "#A7925C", "motifs": 21},
+  {"id": "carving_four_ray_sun", "source": "stone_rough", "height": 0.31, "width": 2.0, "depth": 0.041, "sculpt": "sun_disk", "tint": "#776D60", "accent": "#986B42", "motifs": 6},
+  {"id": "carving_terrace_fret", "source": "stone_limestone", "height": 0.23, "width": 2.0, "depth": 0.04, "sculpt": "stepped_chevron", "tint": "#B9AD91", "accent": "#986B42", "motifs": 7}
+]

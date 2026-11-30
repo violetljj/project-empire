@@ -1,0 +1,10 @@
+[
+  {"id": "eave_cap_and_pan", "source": "tile_blue_gray", "height": 0.3, "width": 2.1, "depth": 0.059, "sculpt": "cap_and_pan", "tint": "#696560", "motifs": 13},
+  {"id": "eave_dougong_corbel", "source": "wood_old_planks", "height": 0.34, "width": 2.0, "depth": 0.058, "sculpt": "tiered_corbel", "tint": "#544235", "motifs": 7},
+  {"id": "door_hammered_boss", "source": "wood_old_planks", "height": 0.28, "width": 2.0, "depth": 0.043, "sculpt": "forged_strap", "tint": "#594638", "motifs": 9},
+  {"id": "door_stepped_sill", "source": "stone_ashlar", "height": 0.25, "width": 2.0, "depth": 0.054, "sculpt": "stepped_lintel"},
+  {"id": "window_square_lattice", "source": "wood_planed", "height": 0.24, "width": 1.89, "depth": 0.042, "sculpt": "square_lattice", "tint": "#52443A", "motifs": 13},
+  {"id": "window_carved_diagonal", "source": "wood_planed", "height": 0.23, "width": 1.89, "depth": 0.043, "sculpt": "diamond_lattice", "tint": "#70523B", "motifs": 10},
+  {"id": "beam_key_fret", "source": "wood_old_planks", "height": 0.26, "width": 2.0, "depth": 0.038, "sculpt": "key_fret", "tint": "#564236", "accent": "#96634E", "motifs": 7},
+  {"id": "carving_cloud_hook", "source": "plaster_lime", "height": 0.25, "width": 2.0, "depth": 0.039, "sculpt": "cloud_hook", "tint": "#BFB398", "accent": "#C3AA75", "motifs": 6}
+]
