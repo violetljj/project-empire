@@ -72,6 +72,11 @@ impl Engine {
                     continue;
                 }
                 if crate::combat::order_monk(&mut self.world, id, target, kind) {
+                    self.world
+                        .entities
+                        .get_mut(id)
+                        .expect("monk command recipient exists")
+                        .cancel_march();
                     continue;
                 }
                 let mut single = cmd.clone();
