@@ -145,6 +145,7 @@ pnpm verify
 * **项目总控看板（里程碑/工单/技术债/平衡）**：[docs/PROJECT_BOARD.md](./docs/PROJECT_BOARD.md)
 * 玩法与数值总设：[docs/GDD.md](./docs/GDD.md)
 * **美术方向与风格圣经**：[docs/ART_DIRECTION.md](./docs/ART_DIRECTION.md)（电影感微缩写实；新画风的一切资产、着色、光照与界面以它为准）
+* **文明设计圣经（八文明的玩法与视觉身份，桌面版）**：[docs/CIVS.md](./docs/CIVS.md)
 * 玩法创新与 M4–M7 蓝图：[docs/INNOVATION_GAMEPLAY_BLUEPRINT.md](./docs/INNOVATION_GAMEPLAY_BLUEPRINT.md)
 * **极速开发、测试与调试工具手册**：[docs/DEV_TOOLKIT.md](./docs/DEV_TOOLKIT.md)
 * 技术架构与拓展规范：[docs/ARCHITECTURE.md](./docs/ARCHITECTURE.md)
