@@ -1,0 +1,405 @@
+mod command;
+mod deployment;
+mod finish;
+mod jobs;
+mod linked_routes;
+mod prepare;
+mod recovery;
+mod resting;
+mod state;
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use empire_contracts::generated::{EntityActionState as Action, SimCommand, Vec2i};
+
+use self::deployment::DeploymentPlanner;
+use self::finish::{apply, finish};
+use self::jobs::{Crews, work_target};
+use self::linked_routes::{RouteFollowers, refresh_targets};
+use self::prepare::{AgentSetup, prepare_body};
+use self::recovery::Recovery;
+use self::resting::ContactActivity;
+use self::state::Motion;
+use crate::engine::{Phase, TickSystem, World};
+use crate::math::dist_milli;
+use crate::nav::{
+    AgentFrame, ChokeEntry, ContactSolver, MarchPlanner, ParallelOrca, ParkedPath, SpatialHashGrid,
+    VelocityAnswer, VelocityRequest, YieldBody, resting_push, terrain_velocity, toward,
+    yield_to_traffic,
+};
+
+const ZERO: Vec2i = Vec2i { x: 0, y: 0 };
+
+#[derive(Default)]
+pub struct MovementSystem {
+    march: MarchPlanner,
+    memory: BTreeMap<u32, Motion>,
+    deployment: DeploymentPlanner,
+    parked: ParkedPath,
+    spatial: SpatialHashGrid,
+    frame: AgentFrame,
+    docking_frame: AgentFrame,
+    movers: Vec<AgentSetup>,
+    ids: Vec<u32>,
+    crews: Crews,
+    velocities: BTreeMap<i32, Vec2i>,
+    solver: ParallelOrca,
+    docking_solver: ParallelOrca,
+    contact: ContactSolver,
+    contact_activity: ContactActivity,
+    unfiltered: Vec<VelocityRequest>,
+    docking: Vec<VelocityRequest>,
+    answers: Vec<VelocityAnswer>,
+    docking_answers: Vec<VelocityAnswer>,
+    scratch: Vec<i32>,
+    stalled: BTreeSet<i32>,
+}
+
+impl TickSystem for MovementSystem {
+    fn run(&mut self, phase: Phase, world: &mut World) {
+        if phase == Phase::Movement {
+            self.step(world);
+        }
+    }
+
+    fn command(&mut self, command: &SimCommand, world: &mut World) -> bool {
+        self.handle_command(world, command)
+    }
+}
+
+impl MovementSystem {
+    fn collect(&mut self, world: &mut World) {
+        refresh_targets(world, &mut self.memory);
+        self.march.keep_orders(|id| {
+            world
+                .entities
+                .get(id)
+                .is_some_and(|e| e.action != Action::Dead && e.motion_hash.is_some())
+        });
+        self.deployment.update(world, &mut self.march);
+        self.ids.clear();
+        self.crews.clear();
+        self.movers.clear();
+        self.spatial.clear();
+        for e in world.entities.iter() {
+            if e.action == Action::Dead
+                || e.garrisoned_in_id.is_some()
+                || world.get_def_for_entity(e).locomotion.is_none()
+            {
+                continue;
+            }
+            self.ids.push(e.id);
+            self.spatial.insert_or_update(e.id as i32, e.x, e.y);
+            if let Some(target) = work_target(e).or(e.target_entity_id) {
+                self.crews.entry(target).or_default().push(e.id);
+            }
+        }
+        let mut forgotten = Vec::new();
+        self.memory.retain(|id, _| {
+            let active = self.ids.binary_search(id).is_ok();
+            if !active {
+                forgotten.push(*id);
+            }
+            active
+        });
+        for &id in &self.ids {
+            let motion = self
+                .memory
+                .entry(id)
+                .or_insert_with(|| Motion::new(world.tick));
+            if let Some(body) = prepare_body(
+                world,
+                &mut self.march,
+                motion,
+                &self.spatial,
+                &self.crews,
+                id,
+            ) {
+                self.movers.push(body);
+            } else {
+                self.memory.remove(&id);
+                forgotten.push(id);
+            }
+        }
+        for id in forgotten {
+            if let Some(e) = world.entities.get_mut(id) {
+                e.previous_velocity = None;
+                self.refresh_hash(world, id);
+            }
+        }
+    }
+
+    fn step(&mut self, world: &mut World) {
+        self.collect(world);
+        self.stalled.clear();
+        self.velocities.clear();
+        self.unfiltered.clear();
+        self.docking.clear();
+        let positions: Vec<_> = self.movers.iter().map(|b| b.a.position()).collect();
+        let approaches: Vec<_> = self
+            .movers
+            .iter()
+            .zip(&positions)
+            .filter_map(|(b, pos)| {
+                let id = b.a.id as u32;
+                let e = world.entities.get(id)?;
+                let state = self.memory.get(&id)?;
+                let o = self.march.orders.get(&id)?;
+                (b.a.moving
+                    && e.action == Action::Moving
+                    && !e.waypoints.is_empty()
+                    && !state.engaged
+                    && state.exit.is_none())
+                .then_some(ChokeEntry {
+                    id,
+                    order: o.serial,
+                    group: o.group.id,
+                    shared: o.shared,
+                    route_epoch: e.waypoints_revision,
+                    position: pos,
+                    route: &e.waypoints,
+                    goal: &o.goal,
+                    profile: o.profile,
+                })
+            })
+            .collect();
+        let schedule = self.march.traffic.schedule(&world.nav, &approaches);
+        for (id, trim) in schedule.trim {
+            if let Some(e) = world.entities.get_mut(id) {
+                e.waypoints.drain(0..trim);
+                if let Some(m) = self.memory.get_mut(&id) {
+                    m.observe_head(e, true);
+                }
+            }
+        }
+        for body in &mut self.movers {
+            let id = body.a.id as u32;
+            let Some(m) = self.memory.get_mut(&id) else {
+                continue;
+            };
+            if schedule.held.contains(&id) {
+                body.a.moving = false;
+                m.since = world.tick;
+            }
+            if body.a.moving && world.tick - m.last_travel >= 12 {
+                self.stalled.insert(body.a.id);
+            }
+        }
+        self.contact_activity
+            .prepare(&world.nav, &self.frame, &self.movers);
+        self.frame.rebuild(self.movers.iter().map(|m| m.a));
+        self.parked.keep(&self.frame);
+        let mut recovery = Recovery {
+            frame: &self.frame,
+            stalled: &self.stalled,
+            crews: &self.crews,
+            parked: &mut self.parked,
+            march: &self.march,
+        };
+        let mut has_moving = false;
+        for body in &self.movers {
+            let a = &body.a;
+            let p = body.profile;
+            let id = a.id as u32;
+            let Some(m) = self.memory.get_mut(&id) else {
+                continue;
+            };
+            m.velocity = ZERO;
+            if !a.moving {
+                if a.speed <= 0 {
+                    m.no_resting_push = false;
+                    continue;
+                }
+                if m.no_resting_push && self.contact_activity.unchanged_at(&world.nav, a) {
+                    continue;
+                }
+                let push = resting_push(a, &self.frame, self.frame.max_radius, &mut self.scratch);
+                m.no_resting_push = push.is_none();
+                if let Some(push) = push {
+                    let mut v = terrain_velocity(&world.nav, a, push.clone(), p, &push);
+                    if v == ZERO {
+                        let tangent = Vec2i {
+                            x: -push.y,
+                            y: push.x,
+                        };
+                        v = terrain_velocity(&world.nav, a, tangent.clone(), p, &tangent);
+                    }
+                    self.velocities.insert(a.id, v);
+                }
+                continue;
+            }
+            m.no_resting_push = false;
+            has_moving = true;
+            let pos = a.position();
+            if let Some(exit) = &m.exit {
+                self.velocities.insert(a.id, toward(&pos, exit, a.speed));
+                continue;
+            }
+            if let Some(guide) = schedule
+                .guides
+                .get(&id)
+                .filter(|_| m.escape.is_none() && world.tick - m.last_travel < 12)
+            {
+                m.since = world.tick;
+                m.escape = None;
+                self.unfiltered.push(VelocityRequest {
+                    id: a.id,
+                    preferred: toward(&pos, guide, a.speed),
+                });
+                continue;
+            }
+            let Some(e) = world.entities.get(id) else {
+                continue;
+            };
+            let Some(aim) = m.escape.as_ref().or_else(|| e.waypoints.first()) else {
+                continue;
+            };
+            let distance = dist_milli(a.x, a.y, aim.x, aim.y);
+            if m.made_progress(distance, a.speed) {
+                m.mark_progress(distance, world.tick);
+            } else if world.tick - m.since >= 12 * (1 + m.parked_failures.saturating_sub(2).min(3))
+            {
+                recovery.recover(world, a, m, p);
+            }
+            if let Some(e) = world.entities.get(id)
+                && let Some(head) = e.waypoints.first()
+            {
+                let aim = m.escape.as_ref().unwrap_or(head);
+                let request = VelocityRequest {
+                    id: a.id,
+                    preferred: toward(&pos, aim, a.speed),
+                };
+                if m.docking && m.escape.is_none() {
+                    self.docking.push(request);
+                } else {
+                    self.unfiltered.push(request);
+                }
+            }
+        }
+        self.solver
+            .solve(&self.frame, &self.unfiltered, &mut self.answers);
+        if !self.docking.is_empty() {
+            self.docking_frame
+                .rebuild(self.frame.agents().iter().copied().filter(|a| a.moving));
+            // TS keeps the full-frame query bounds while restricting the docking candidates.
+            self.docking_frame.max_radius = self.frame.max_radius;
+            self.docking_frame.max_speed = self.frame.max_speed;
+            self.docking_solver.solve(
+                &self.docking_frame,
+                &self.docking,
+                &mut self.docking_answers,
+            );
+        } else {
+            self.docking_answers.clear();
+        }
+        let profile = |a: i32| {
+            self.movers
+                .binary_search_by_key(&a, |m| m.a.id)
+                .ok()
+                .map(|i| self.movers[i].profile)
+        };
+        for (req, answer) in self
+            .unfiltered
+            .iter()
+            .zip(&self.answers)
+            .chain(self.docking.iter().zip(&self.docking_answers))
+        {
+            if let Some(a) = self.frame.get(req.id)
+                && let Some(p) = profile(a.id)
+            {
+                let v = terrain_velocity(&world.nav, a, answer.velocity.clone(), p, &req.preferred);
+                self.velocities.insert(a.id, v);
+            }
+        }
+        if has_moving {
+            yield_to_traffic(
+                &world.nav,
+                &self.frame,
+                |id| {
+                    let e = world.entities.get(id as u32)?;
+                    Some(YieldBody {
+                        profile: profile(id)?,
+                        owner: e.owner_id,
+                        idle: e.action == Action::Idle,
+                        target_id: e.target_entity_id.map(|id| id as i32),
+                        goal: e.waypoints.first(),
+                        group: self.march.orders.get(&e.id).map(|o| o.group.id),
+                    })
+                },
+                &mut self.velocities,
+                &mut self.scratch,
+            );
+        }
+        if !self.velocities.is_empty() {
+            self.contact
+                .resolve(&self.frame, &mut self.velocities, |id| {
+                    self.unfiltered
+                        .binary_search_by_key(&id, |r| r.id)
+                        .ok()
+                        .map(|i| &self.answers[i].contacts)
+                });
+        }
+        let followers = RouteFollowers::new(world, &self.memory);
+        for body in &self.movers {
+            let id = body.a.id as u32;
+            let velocity = self.velocities.get(&body.a.id).filter(|&v| *v != ZERO);
+            if let Some(v) = velocity {
+                let riders = apply(world, &body.a, v);
+                followers.refresh_one(world, &mut self.memory, id);
+                for rider in riders {
+                    followers.refresh_one(world, &mut self.memory, rider);
+                }
+            }
+            let Some(m) = self.memory.get_mut(&id) else {
+                continue;
+            };
+            if body.a.moving
+                && let Some(v) = velocity
+            {
+                m.velocity = v.clone();
+                if v.x.abs() + v.y.abs() >= 15 {
+                    m.last_travel = world.tick;
+                    m.parked_failures = 0;
+                }
+            }
+            if body.a.moving {
+                finish(world, &mut self.march, m, body, &self.spatial);
+            }
+            if let Some(e) = world.entities.get_mut(id) {
+                e.previous_velocity = Some(m.velocity.clone());
+                let order = self.march.orders.get(&id);
+                e.march_goal = order.map(|o| o.goal.clone());
+                let future = order.and_then(|o| o.after_passage.as_ref().map(|(_, o)| o.as_ref()));
+                m.write_hash(
+                    e,
+                    order,
+                    self.deployment.hash_words(order),
+                    self.deployment.hash_words(future),
+                );
+            }
+        }
+    }
+
+    fn refresh_hash(&self, world: &mut World, id: u32) {
+        let Some(e) = world.entities.get_mut(id) else {
+            return;
+        };
+        let order = self.march.orders.get(&id);
+        e.march_goal = order.map(|o| o.goal.clone());
+        let remembered = self.memory.get(&id);
+        if order.is_none() && remembered.is_none() {
+            e.motion_hash = None;
+            return;
+        }
+        let mut unseen = Motion::new(0);
+        unseen.last_travel = u32::MAX;
+        let state = remembered.unwrap_or(&unseen);
+        let future = order.and_then(|o| o.after_passage.as_ref().map(|(_, o)| o.as_ref()));
+        state.write_hash(
+            e,
+            order,
+            self.deployment.hash_words(order),
+            self.deployment.hash_words(future),
+        );
+    }
+}
