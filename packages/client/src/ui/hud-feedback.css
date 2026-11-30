@@ -235,3 +235,13 @@ button.battle-report:hover { color: var(--ui-ink); }
   #hud #observer-bar.observer-release-only #observer-release:hover { background: var(--ui-battle-glass); color: var(--ui-on-ink); }
   #hud .power-heading > span { color: var(--ui-ink-2); letter-spacing: .08em; }
 }
+
+/* ---------- Progressive disclosure (GDD §7.5): a locked system is absent, an arriving one glows three times ---------- */
+#hud [data-locked] { display: none !important; }
+#hud .system-unveil { animation: system-unveil 1.1s var(--ease-out) 3; }
+@keyframes system-unveil {
+  0% { box-shadow: 0 0 0 0 rgb(var(--ember-rgb) / .0); color: var(--ui-ink); }
+  35% { box-shadow: 0 0 0 4px rgb(var(--ember-rgb) / .38), 0 0 18px rgb(var(--ember-rgb) / .45); color: var(--gold-hi); }
+  100% { box-shadow: 0 0 0 10px rgb(var(--ember-rgb) / 0); color: var(--ui-ink); }
+}
+@media (prefers-reduced-motion: reduce) { #hud .system-unveil { animation-duration: .01s; } }

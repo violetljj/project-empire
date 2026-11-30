@@ -50,7 +50,7 @@ const choices = {
   uiScale: [[90, '紧凑 90%'], [100, '标准 100%'], [110, '舒适 110%']],
 } as const;
 const rangeKeys = ['panSpeed', 'zoomSensitivity'] as const;
-const switchKeys = ['showFps', 'edgeScroll', 'preferMilitary', 'tacticalCallouts'] as const;
+const switchKeys = ['showFps', 'edgeScroll', 'preferMilitary', 'tacticalCallouts', 'revealAllSystems'] as const;
 const tabs = [['graphics', '画质'], ['controls', '操控'], ['gameplay', '玩法'], ['audio', '音频']] as const;
 
 function selectRow(key: keyof typeof choices, label: string): string {
@@ -244,7 +244,7 @@ export function mountSettingsMenu(hooks: MenuHooks): { show(): void; hide(): voi
         ${switchRow('edgeScroll', '屏幕边缘滚屏')}${switchRow('preferMilitary', '拖框优先选中军团')}
       </section>
       <section role="tabpanel" id="sp-page-gameplay" aria-labelledby="sp-tab-gameplay" hidden>
-        ${switchRow('tacticalCallouts', '显示战术浮字')}${selectRow('autosaveMinutes', '自动存档频率')}
+        ${switchRow('tacticalCallouts', '显示战术浮字')}${switchRow('revealAllSystems', '开局即显示全部系统')}${selectRow('autosaveMinutes', '自动存档频率')}
         ${selectRow('uiScale', '界面缩放')}
       </section>
       <section role="tabpanel" id="sp-page-audio" aria-labelledby="sp-tab-audio" hidden>${audioControlsMarkup('sp')}</section>

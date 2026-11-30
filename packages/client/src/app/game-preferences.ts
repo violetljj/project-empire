@@ -13,6 +13,8 @@ export interface GamePreferences {
   edgeScroll: boolean;
   preferMilitary: boolean;
   tacticalCallouts: boolean;
+  /** Show policies, edicts and the scoreboard from the first second instead of as the empire grows. */
+  revealAllSystems: boolean;
   autosaveMinutes: 0 | 3 | 5 | 10;
   uiScale: 90 | 100 | 110;
 }
@@ -21,7 +23,7 @@ const storageKey = 'empire.game.preferences';
 const defaults: Readonly<GamePreferences> = Object.freeze({
   graphicsQuality: 'high', healthBars: 'smart', showFps: false,
   panSpeed: 100, zoomSensitivity: 100, edgeScroll: true, preferMilitary: true,
-  tacticalCallouts: true, autosaveMinutes: 5, uiScale: 100,
+  tacticalCallouts: true, revealAllSystems: false, autosaveMinutes: 5, uiScale: 100,
 });
 const keys = [...Object.keys(defaults), 'rightDragMode', 'panKeys'] as (keyof GamePreferences)[];
 const listeners = new Set<(prefs: Readonly<GamePreferences>) => void>();
@@ -37,7 +39,7 @@ function percent(value: unknown): number {
 function validate(input: unknown): Readonly<GamePreferences> {
   if (!input || typeof input !== 'object') return defaults;
   const p = input as Record<string, unknown>;
-  const flag = (key: 'showFps' | 'edgeScroll' | 'preferMilitary' | 'tacticalCallouts') =>
+  const flag = (key: 'showFps' | 'edgeScroll' | 'preferMilitary' | 'tacticalCallouts' | 'revealAllSystems') =>
     typeof p[key] === 'boolean' ? p[key] : defaults[key];
   return Object.freeze({
     graphicsQuality: choice(p.graphicsQuality, ['low', 'medium', 'high', 'ultra'], defaults.graphicsQuality),
@@ -46,6 +48,7 @@ function validate(input: unknown): Readonly<GamePreferences> {
     ...(p.panKeys === 'wasd' && { panKeys: 'wasd' as const }),
     showFps: flag('showFps'), panSpeed: percent(p.panSpeed), zoomSensitivity: percent(p.zoomSensitivity),
     edgeScroll: flag('edgeScroll'), preferMilitary: flag('preferMilitary'), tacticalCallouts: flag('tacticalCallouts'),
+    revealAllSystems: flag('revealAllSystems'),
     autosaveMinutes: choice(p.autosaveMinutes, [0, 3, 5, 10], defaults.autosaveMinutes),
     uiScale: choice(p.uiScale, [90, 100, 110], defaults.uiScale),
   });
