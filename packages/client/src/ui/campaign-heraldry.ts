@@ -3,20 +3,19 @@ import type { ContentRegistry } from '@empire/data';
 import { getCivCrestSvg } from './svg-icons.js';
 import './campaign-dialogs.css';
 
-// Columns and rows follow the project's painted unique-unit plate.
-const HERALDRY: Record<string, readonly [number, number, string]> = {
-  aegis_kingdom: [0, 0, '铁壁重骑'],
-  steppe_khanate: [1, 0, '游牧弓骑'],
-  xuanyao_dynasty: [2, 0, '连弩科技'],
-  crescent_sultanate: [3, 0, '绿洲商贸'],
-  frostwolf_jarldom: [0, 1, '狂战步兵'],
-  aurelian_empire: [1, 1, '帝都城防'],
-  solaris_dominion: [2, 1, '丛林步战'],
-  ironforge_guild: [3, 1, '火药攻城'],
+const HERALDRY: Readonly<Record<string, { specialty: string; image: string }>> = {
+  aegis_kingdom: { specialty: '铁壁重骑', image: new URL('./campaign-art/aegis_kingdom.webp', import.meta.url).href },
+  steppe_khanate: { specialty: '游牧弓骑', image: new URL('./campaign-art/steppe_khanate.webp', import.meta.url).href },
+  xuanyao_dynasty: { specialty: '连弩科技', image: new URL('./campaign-art/xuanyao_dynasty.webp', import.meta.url).href },
+  crescent_sultanate: { specialty: '绿洲商贸', image: new URL('./campaign-art/crescent_sultanate.webp', import.meta.url).href },
+  frostwolf_jarldom: { specialty: '狂战步兵', image: new URL('./campaign-art/frostwolf_jarldom.webp', import.meta.url).href },
+  aurelian_empire: { specialty: '帝都城防', image: new URL('./campaign-art/aurelian_empire.webp', import.meta.url).href },
+  solaris_dominion: { specialty: '丛林步战', image: new URL('./campaign-art/solaris_dominion.webp', import.meta.url).href },
+  ironforge_guild: { specialty: '火药攻城', image: new URL('./campaign-art/ironforge_guild.webp', import.meta.url).href },
 };
 
 export function specialty(civId: string): string {
-  return HERALDRY[civId]?.[2] ?? '';
+  return HERALDRY[civId]?.specialty ?? '';
 }
 
 export function summarizeBuildingAura(aura: BuildingAuraDef, registry?: ContentRegistry): string {
@@ -43,9 +42,8 @@ export function summarizeBuildingAura(aura: BuildingAuraDef, registry?: ContentR
 }
 
 export function campaignPortrait(civId: string): string {
-  const plate = HERALDRY[civId];
-  if (!plate) return getCivCrestSvg(civId);
-  return `<span aria-hidden="true" class="campaign-portrait" style="--plate-x:${(plate[0] * 100) / 3}%;--plate-y:${plate[1] * 100}%"></span>`;
+  const art = HERALDRY[civId]?.image;
+  return art ? `<img class="campaign-portrait" src="${art}" alt="" decoding="async">` : getCivCrestSvg(civId);
 }
 
 export function campaignDialog(id: string, titleId: string, close: () => void): HTMLDialogElement {

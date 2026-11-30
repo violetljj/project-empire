@@ -5,9 +5,10 @@ import { RESOURCE_ZH } from '../app/entity-presentation.js';
 import { game, getMarketFeePercent, showToast } from '../app/game-state.js';
 import type { SoundEngine } from '../audio/sound-engine.js';
 import { campaignDialog } from './campaign-heraldry.js';
-import { hudIcon } from './svg-icons.js';
+import { getCivCrestSvg, hudIcon, type HudIconKey } from './svg-icons.js';
 
 const STANCES: Record<DiplomaticStance, string> = { ally: '同盟', neutral: '中立', enemy: '敌对' };
+const STANCE_ICONS: Record<DiplomaticStance, HudIconKey> = { ally: 'shield', neutral: 'policy', enemy: 'sword' };
 const RESOURCES: readonly ResourceType[] = ['food', 'wood', 'gold', 'stone'];
 const PERSONALITIES: Record<DiplomaticPersonality, readonly [string, string]> = {
   ambitious: ['雄心扩张', '国力占优时，倾向向弱邻扩张。'],
@@ -170,6 +171,7 @@ export class DiplomacyModal {
     row.dataset.playerId = String(player.playerId);
     row.style.setProperty('--seat-color', TEAM_COLORS[player.colorIndex] ?? 'var(--gold)');
     row.innerHTML = `<div class="dip-identity">
+      ${getCivCrestSvg(player.civId, 'dip-civ')}
       <h3><i class="seat-dot" aria-hidden="true"></i><span></span>${self ? `<span class="dip-self-pill">${observing ? '观察中' : '我方'}</span>` : ''}</h3>
       <p class="dip-seat"></p><p class="dip-score"></p><span class="dip-personality"></span>
     </div>`;
@@ -201,7 +203,7 @@ export class DiplomacyModal {
         <fieldset class="dip-actions"${this.diplomacyLocked ? ' disabled' : ''}>
           <legend class="dip-legend-row"><span>${observing ? '外交立场' : this.diplomacyLocked ? '我方立场 · 已锁定' : '我方立场'}</span><span class="dip-incoming"></span></legend>
           <div class="dip-choices">
-            ${Object.entries(STANCES).map(([id, label]) => `<button type="button" data-stance="${id}">${label}</button>`).join('')}
+            ${(Object.keys(STANCES) as DiplomaticStance[]).map(stance => `<button type="button" data-stance="${stance}">${hudIcon(STANCE_ICONS[stance])}<span>${STANCES[stance]}</span></button>`).join('')}
           </div>
         </fieldset>
         <fieldset class="dip-actions">
@@ -268,7 +270,7 @@ export class DiplomacyModal {
     for (const player of snapshot.players) {
       const row = this.root.querySelector<HTMLElement>(`[data-player-id="${player.playerId}"]`)!;
       const age = this.registry.ages.get(player.age)?.displayName ?? player.age;
-      row.querySelector('.dip-score')!.textContent = `${age} · ${player.score} 分 · ${player.defeated ? '已淘汰' : '存活'}`;
+      row.querySelector('.dip-score')!.textContent = `${age} · ${player.score} 分${player.defeated ? ' · 已淘汰' : ''}`;
       if (showGraph) this.updateRelations(row.querySelector('.dip-relations')!, player, snapshot.players);
       if (player.playerId === viewer?.playerId) continue;
       const outgoing = viewer && stanceToward(viewer, player), incoming = viewer && stanceToward(player, viewer);

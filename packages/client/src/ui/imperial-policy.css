@@ -1,76 +1,86 @@
 #top-bar #btn-imperial-policy {
-  position: relative; max-width: 140px; gap: 4px; padding-inline: 8px;
-  color: var(--gold-hi); white-space: nowrap; font-variant-numeric: tabular-nums;
-  background: rgb(var(--gold-rgb) / .1);
+  position: relative; max-width: 140px; gap: 5px; padding-inline: 8px;
+  color: var(--ui-ink); white-space: nowrap; font-variant-numeric: tabular-nums;
 }
-.policy-seal { display: inline-flex; align-items: center; }
-.policy-seal .hud-svg, .policy-seal svg { width: 13px; height: 13px; }
-.policy-stars { font: 600 11px/1 var(--figures); letter-spacing: .04em; }
+:is(.policy-seal, .policy-stars) { display: inline-flex; align-items: center; gap: 2px; }
+:is(.policy-seal, .policy-stars) .hud-svg { width: 13px; height: 13px; }
+.policy-stars { color: var(--ui-ink-2); font: 600 11px/1 var(--figures); }
 #btn-imperial-policy.doctrine-ready::after {
-  content: ''; position: absolute; top: -2px; right: 1px; width: 6px; height: 6px;
-  border-radius: 50%; border: 1px solid #f4d58a; background: #bb4035; box-shadow: 0 0 4px #f0c16d;
-}
-@media (prefers-reduced-motion: no-preference) {
-  :root:not([data-motion="reduced"]) #btn-imperial-policy.doctrine-ready::after {
-    animation: imperial-signal 2s ease-in-out infinite;
-  }
-}
-@keyframes imperial-signal {
-  50% { box-shadow: 0 0 0 3px rgb(236 189 103 / .32), 0 0 8px #f2cc7c; }
+  content: ''; position: absolute; top: 3px; right: 3px; width: 4px; height: 4px; transform: rotate(45deg);
+  background: var(--ui-on-ink);
 }
 @container empire-bar (max-width: 1180px) {
   #top-bar #btn-imperial-policy { gap: 3px; padding-inline: 6px; }
   #btn-imperial-policy .policy-seal { display: none; }
 }
 
-.campaign-book.imperial-book { width: min(856px, 100%); }
-.imperial-pages { min-height: 0; overflow-y: auto; padding: 16px 24px 22px; scrollbar-color: var(--gold-lo) transparent; }
+#imperial-policy-modal .imperial-book { width: min(856px, 100%); }
+.imperial-pages { min-height: 0; overflow: auto; overscroll-behavior: contain; padding: 16px 24px 22px; }
 .imperial-prosperity {
-  position: relative; padding: 14px 18px; border-radius: var(--radius-l); border: 0; color: var(--ivory);
-  background: linear-gradient(105deg, rgb(var(--deep-rgb) / .82), rgb(var(--deep-rgb) / .69)), var(--folio-metal);
-  box-shadow: var(--folio-bevel);
+  padding: 14px 16px; border: 1px solid var(--ui-hair); border-radius: var(--ui-r-chip); background: var(--ui-pane);
 }
-.prosperity-summary, .imperial-section-head { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
-.imperial-book h3 { margin: 0; font: 600 14.5px/1.35 var(--font-sans); letter-spacing: .06em; color: var(--gold-hi); }
-.prosperity-summary strong { color: var(--gold-hi); font: 600 12px/1.3 var(--figures); }
+.prosperity-summary, .imperial-section-head { display: flex; align-items: baseline; gap: 6px 12px; flex-wrap: wrap; }
+.imperial-book h3 { margin: 0; color: var(--ui-ink); font: 650 15px/1.4 var(--font-sans); }
+.prosperity-summary strong {
+  margin-inline-start: auto; color: var(--ui-on-ink); font: 600 14px/1.3 var(--figures); font-variant-numeric: tabular-nums;
+}
 #prosperity-progress {
-  display: block; width: 100%; height: 5px; margin: 9px 0 10px; border: 0; border-radius: 999px;
-  appearance: none; background: rgb(var(--deep-rgb) / .7); box-shadow: inset 0 1px 2px rgb(0 0 0 / .7);
+  display: block; width: 100%; height: 4px; margin: 8px 0 5px; border: 0;
+  appearance: none; background: var(--ui-input); color: var(--ui-on-ink); accent-color: currentColor;
 }
-#prosperity-progress::-webkit-progress-bar { background: rgb(var(--deep-rgb) / .7); border-radius: 999px; }
-#prosperity-progress::-webkit-progress-value { background: linear-gradient(90deg, var(--gold-mid), var(--gold-hi)); border-radius: 999px; box-shadow: 0 0 8px rgb(var(--gold-rgb) / .45); }
-#prosperity-progress::-moz-progress-bar { background: linear-gradient(90deg, var(--gold-mid), var(--gold-hi)); border-radius: 999px; }
-.imperial-prosperity p { margin: 3px 0 0; font: 500 12.5px/1.55 var(--font-sans); color: var(--ivory); }
-.imperial-prosperity .prosperity-help { color: var(--slate); font-weight: 400; font-size: 12px; }
-.imperial-section-head { margin: 18px 0 9px; }
-.imperial-section-head h3 { display: flex; align-items: center; gap: 7px; color: var(--gold-hi); }
-.imperial-section-head h3::before { content: ""; width: 5px; height: 5px; transform: rotate(45deg); background: var(--gold); flex: none; }
-.imperial-section-head span { color: var(--slate); font: 500 12px/1.3 var(--figures); }
-.imperial-choices { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
-.imperial-book .imperial-choice {
-  display: flex; flex-flow: column; align-items: flex-start; gap: 6px; min-width: 0;
-  padding: 13px 14px 11px; text-align: start; overflow-wrap: anywhere; border-radius: var(--radius-m);
-  border: 0; box-shadow: var(--folio-bevel);
-  background: var(--folio-tile);
-  transition: background .15s, box-shadow .15s;
+#prosperity-progress::-webkit-progress-bar { background: var(--ui-input); }
+#prosperity-progress::-webkit-progress-value { background: var(--ui-on-ink); }
+#prosperity-progress::-moz-progress-bar { background: var(--ui-on-ink); }
+.imperial-prosperity p { margin: 0; color: var(--ui-ink-2); font: 12px/1.5 var(--font-sans); }
+#prosperity-empty { margin-top: 9px; }
+#prosperity-benefits {
+  display: grid; grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px 14px; margin: 10px 0 0; padding-top: 9px; border-top: 1px solid var(--ui-hair);
 }
-.imperial-choice strong { font: 600 14.5px/1.35 var(--font-sans); color: var(--ivory); letter-spacing: .03em; }
-.imperial-description { font: 12px/1.55 var(--font-sans); color: var(--ivory-dim); }
+#prosperity-benefits[hidden] { display: none; }
+#prosperity-benefits > div { min-width: 0; }
+#prosperity-benefits dt { display: flex; align-items: center; gap: 5px; color: var(--ui-ink-2); font-size: 12px; }
+#prosperity-benefits dd { margin: 4px 0 0; color: var(--ui-ink); font: 600 14px/1.3 var(--figures); font-variant-numeric: tabular-nums; }
+:is(#prosperity-benefits, .imperial-prestige) .hud-svg { flex: none; width: 14px; height: 14px; }
+.imperial-prosperity .prosperity-help { margin-top: 10px; color: var(--ui-ink-2); font-size: 12px; }
+.prosperity-help p { padding-top: 4px; }
+
+.imperial-section-head { margin: 18px 0 8px; }
+.imperial-section-head h3 { position: relative; padding-inline-start: 26px; }
+.imperial-section-head h3 .hud-svg {
+  position: absolute; inset-inline-start: 0; inset-block-start: 50%; transform: translateY(-50%);
+  width: 20px; height: 20px;
+}
+.imperial-section-head span { color: var(--ui-ink-2); font: 500 12px/1.4 var(--font-sans); }
+.imperial-section-head :is(#policy-cooldown, .imperial-prestige) { margin-inline-start: auto; }
+.imperial-section-head .imperial-prestige {
+  display: inline-flex; align-items: center; gap: 4px; color: var(--ui-on-ink); font-variant-numeric: tabular-nums;
+}
+.imperial-choices {
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(min(156px, 100%), 1fr)); gap: 8px;
+}
+#imperial-policy-modal .imperial-choice {
+  display: flex; flex-direction: column; align-items: start; gap: 5px; min-width: 0;
+  padding: 11px 12px; text-align: start; overflow-wrap: anywhere; border-radius: var(--ui-r-chip);
+  border: 1px solid var(--ui-rim); background: var(--ui-pane);
+}
+.imperial-choice strong { color: var(--ui-ink); font: 650 14px/1.35 var(--font-sans); }
+.imperial-description { color: var(--ui-ink-2); font: 12px/1.55 var(--font-sans); }
 .imperial-choice small {
-  margin-top: auto; padding-top: 7px; border-top: 1px solid var(--line); width: 100%;
-  font: 600 11.5px/1.35 var(--font-sans); color: var(--gold);
+  width: 100%; margin-top: auto; padding-top: 7px; border-top: 1px solid var(--ui-hair);
+  color: var(--ui-ink); font: 600 11.5px/1.4 var(--font-sans);
 }
-.imperial-book .imperial-choice:enabled:hover { box-shadow: inset 0 0 0 1px var(--gold), var(--folio-bevel); }
-.imperial-book .imperial-choice:disabled { cursor: default; opacity: 1; }
-.imperial-choice:disabled:not([aria-pressed="true"]) { background: rgb(var(--deep-rgb) / .24); box-shadow: var(--folio-inset); }
-.imperial-choice:disabled:not([aria-pressed="true"]) small { color: var(--slate); }
-.imperial-book .imperial-choice[aria-pressed="true"] {
-  box-shadow: inset 0 0 0 1px var(--gold), inset 0 2px 0 var(--gold), var(--folio-bevel);
-  background: var(--folio-tile);
-}
-.imperial-choice[aria-pressed="true"] strong,
-.imperial-choice[aria-pressed="true"] small { color: var(--gold-hi); }
+#imperial-policy-modal .imperial-choice:enabled:hover { background: var(--ui-hover); border-color: var(--ui-rim-strong); }
+#imperial-policy-modal .imperial-choice:disabled { cursor: default; opacity: 1; }
+#imperial-policy-modal .imperial-choice:disabled:not([aria-pressed="true"]) { background: var(--ui-input); }
+.imperial-choice:disabled:not([aria-pressed="true"]) small { color: var(--ui-ink-2); }
+#imperial-policy-modal .imperial-choice[aria-pressed="true"] { border-color: var(--ui-on-ink); }
+.imperial-choice[aria-pressed="true"] small { color: var(--ui-on-ink); }
+#imperial-policy-modal .imperial-choice.lacks-prestige small { color: var(--ui-lack); }
 @media (max-width: 640px) {
-  .imperial-pages { padding: 12px 16px 18px; }
-  .imperial-choices { grid-template-columns: 1fr; }
+  .imperial-pages { padding: 12px 14px 16px; }
+}
+@media (max-width: 430px) {
+  .imperial-choices { grid-template-columns: minmax(0, 1fr); }
+  #prosperity-benefits { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }

@@ -1,6 +1,6 @@
-import type { PlayerHudState, ResourceBundle } from '@empire/contracts';
+import type { ResourceBundle } from '@empire/contracts';
 import { hudIcon, type HudIconKey } from '../ui/svg-icons.js';
-import { productionIconMarkup, resolveProductionIcon, type ProductionSubject } from '../ui/production-icon.js';
+import { fieldProductionIconMarkup, type ProductionSubject } from '../ui/production-icon.js';
 
 export interface CommandButton {
   id?: string;
@@ -20,6 +20,7 @@ export interface CommandButton {
   specialization?: boolean;
   reason?: string;
   status?: string;
+  stateMark?: 'set' | 'pending' | 'done';
   requiredAge?: string;
   explicitKey?: string;
   subject?: ProductionSubject;
@@ -44,11 +45,8 @@ export function formatCostHtml(cost: ResourceBundle | undefined, res: ResourceBu
   const resources = COST_GLYPHS.filter(([kind]) => cost[kind] > 0);
   const parts = resources.map(([kind, glyph]) => {
     const value = cost[kind];
-    const amount = resources.length >= 3 && value % 1000 === 0
-      ? `<span class="cost-full">${value}</span><span class="cost-short">${value / 1000}k</span>`
-      : String(value);
-    const short = value - res[kind];
-    return `<span class="cost-item${short > 0 ? ' lack' : ''}" data-resource="${kind}"${short > 0 ? ` data-short="${short}"` : ''}>${amount}<i class="r-${kind}">${glyph}</i></span>`;
+    const lack = value > res[kind];
+    return `<span class="cost-item${lack ? ' lack' : ''}" data-resource="${kind}" aria-label="${value}${glyph}">${hudIcon(kind, 'hud-svg cost-glyph')}${value}</span>`;
   });
   return parts.length ? `<span class="cmd-cost">${parts.join('')}</span>` : '';
 }
@@ -57,11 +55,9 @@ type HotkeyMap = Map<string, (shift?: boolean) => void>;
 interface Tile {
   button: HTMLButtonElement;
   title: HTMLElement;
-  footer: HTMLElement;
   badge: HTMLElement;
   data: CommandButton;
   shortcut?: string;
-  footerHtml?: string;
   tip?: string;
   run: (shift?: boolean) => void;
 }
@@ -78,21 +74,26 @@ function setTip(tile: Tile): void {
     ? '<div class="tip-cost"><span>' + (data.costLabel ?? '花费') + '</span>' + data.costHtml + '</div>'
     : '<div class="tip-desc">' + data.costHtml + '</div>';
   const state = data.reason ?? (data.requiredAge ? data.requiredAge + '解锁' : data.status);
-  const keyHint = tile.shortcut && !tile.button.disabled ? '<kbd class="cmd-tip-key">' + tile.shortcut + '</kbd>' : '';
+  const keyHint = tile.shortcut && !data.disabled ? '<kbd class="cmd-tip-key">' + tile.shortcut + '</kbd>' : '';
   const html = keyHint + (data.tooltipHtml ?? '<strong>' + data.title + '</strong>') +
     (data.onCancel ? '<div class="tip-desc">右键取消队尾同类订单</div>' : '') +
-    (state ? '<div class="tip-desc">' + state + '</div>' : '') + (data.costHtml ? cost : '');
+    (data.specialization ? '<div class="tip-desc">二选一专精</div>' : '') +
+    (state ? '<div class="tip-desc">' + state + '</div>' : '') +
+    (data.trainingNote ? '<div class="tip-desc">' + data.trainingNote + '</div>' : '') + (data.costHtml ? cost : '');
   if (hovered === tile && tile.tip === html) return;
+  hovered?.button.removeAttribute('aria-describedby');
   hovered = tile;
   tile.tip = html;
   tooltip.innerHTML = html;
   tooltip.classList.remove('hidden');
+  tile.button.setAttribute('aria-describedby', tooltip.id);
   const bounds = tooltip.getBoundingClientRect();
   tooltip.style.left = Math.max(8, Math.min(window.innerWidth - bounds.width - 8, tile.button.getBoundingClientRect().left)) + 'px';
   tooltip.style.top = Math.max(8, document.getElementById('orders-dock')!.getBoundingClientRect().top - bounds.height - 7) + 'px';
 }
 
 function hideTip(): void {
+  hovered?.button.removeAttribute('aria-describedby');
   hovered = undefined;
   tooltip.classList.add('hidden');
 }
@@ -103,56 +104,59 @@ export function clearCommandTiles(): void {
   hideTip();
 }
 
-function makeTile(data: CommandButton, player: PlayerHudState): Tile {
+function makeTile(data: CommandButton): Tile {
   const button = document.createElement('button');
   button.type = 'button';
   button.className = 'cmd-btn';
   button.classList.toggle('cmd-unique', !!data.unique);
   button.classList.toggle('is-locked', !!data.requiredAge);
+  button.classList.toggle('cmd-action', !data.subject);
   const icon = data.subject
-    ? productionIconMarkup(resolveProductionIcon(data.subject, player.archStyle, player.age), 'cmd-icon')
+    ? fieldProductionIconMarkup(data.subject)
     : hudIcon(data.fallbackIconKey ?? 'research');
   if (data.subject) {
     button.dataset.productKind = data.subject.kind;
     button.dataset.productId = data.subject.id;
   }
-  button.innerHTML = (data.specialization ? '<span class="cmd-specialization">专精</span>' : '') +
+  button.innerHTML = (data.specialization ? '<span class="cmd-specialization" aria-hidden="true"></span>' : '') +
     (data.requiredAge ? '<span class="cmd-lock-seal" aria-hidden="true"></span>' : '') +
     '<span class="cmd-btn-badge" hidden></span><span class="cmd-icon-frame">' + icon + '</span>' +
-    '<span class="cmd-btn-title"></span><span class="cmd-btn-cost"></span>';
+    '<span class="cmd-btn-title"></span>';
   const tile: Tile = {
     button, data,
     title: button.querySelector('.cmd-btn-title')!,
-    footer: button.querySelector('.cmd-btn-cost')!,
     badge: button.querySelector('.cmd-btn-badge')!,
     run: shift => {
-      if (button.disabled) return;
+      if (tile.data.disabled) return;
       button.classList.remove('flash');
       void button.offsetWidth;
       button.classList.add('flash');
       tile.data.onClick(shift);
     },
   };
-  button.addEventListener('click', ev => { if (!button.disabled) tile.data.onClick(ev.shiftKey); });
+  button.addEventListener('click', ev => { if (!tile.data.disabled) tile.data.onClick(ev.shiftKey); });
   button.addEventListener('contextmenu', ev => {
     if (!tile.data.onCancel) return;
     ev.preventDefault();
     tile.data.onCancel();
   });
   for (const name of ['mouseenter', 'focus']) button.addEventListener(name, () => setTip(tile));
-  for (const name of ['mouseleave', 'blur']) button.addEventListener(name, () => { if (hovered === tile) hideTip(); });
+  button.addEventListener('mouseleave', () => { if (hovered === tile && document.activeElement !== button) hideTip(); });
+  button.addEventListener('blur', () => { if (hovered === tile) hideTip(); });
+  button.addEventListener('keydown', event => { if (event.key === 'Escape' && hovered === tile) hideTip(); });
   return tile;
 }
 
 function patchCommandTile(tile: Tile, data: CommandButton, key?: string): void {
   tile.data = data;
   const btn = tile.button;
-  btn.disabled = !!data.disabled;
+  if (data.disabled) btn.setAttribute('aria-disabled', 'true');
+  else btn.removeAttribute('aria-disabled');
   btn.classList.toggle('cant-afford', data.affordable === false);
   btn.classList.toggle('active', !!data.active);
   if (data.active !== undefined) btn.setAttribute('aria-pressed', String(data.active));
   else btn.removeAttribute('aria-pressed');
-  if (key && !btn.disabled) btn.setAttribute('aria-keyshortcuts', key);
+  if (key && !data.disabled) btn.setAttribute('aria-keyshortcuts', key);
   else btn.removeAttribute('aria-keyshortcuts');
   tile.shortcut = key;
   tile.badge.hidden = !data.badge;
@@ -160,15 +164,10 @@ function patchCommandTile(tile: Tile, data: CommandButton, key?: string): void {
   const label = data.shortTitle ?? data.title.replace(/^(训练 |研发 |升至)/, '');
   if (tile.title.textContent !== label) tile.title.textContent = label;
   btn.setAttribute('aria-label', [data.title, data.unique && '文明专属',
-  data.specialization && '二选一专精', data.reason ?? data.status ?? (data.requiredAge && data.requiredAge + '解锁')].filter(Boolean).join(' · '));
-  const footer = data.requiredAge ? '<span class="cmd-age-label">' + data.requiredAge + '</span>' :
-    data.status ? '<span class="cmd-status-label">' + data.status + '</span>' : data.affordable !== undefined ? data.costHtml : '';
-  const footerHtml = footer + (data.trainingNote ? '<small class="cmd-training-note">' + data.trainingNote + '</small>' : '');
-  if (tile.footerHtml !== footerHtml) {
-    tile.footer.innerHTML = footerHtml;
-    tile.footer.hidden = !footer;
-    tile.footerHtml = footerHtml;
-  }
+  data.specialization && '二选一专精', data.reason ?? data.status ?? (data.requiredAge && data.requiredAge + '解锁'),
+  !data.requiredAge && data.affordable === false && !data.reason?.includes('资源不足') && '资源不足'].filter(Boolean).join(' · '));
+  if (data.stateMark) btn.dataset.commandState = data.stateMark;
+  else delete btn.dataset.commandState;
   if (hovered === tile) setTip(tile);
 }
 
@@ -197,7 +196,7 @@ function syncTacticalTabs(grid: HTMLElement, groups: string[]): void {
   activate(groups.find(group => group === tabs.dataset.group) ?? groups[0]!);
 }
 
-export function syncCommandStates(grid: HTMLElement, cards: CommandButton[], player: PlayerHudState,
+export function syncCommandStates(grid: HTMLElement, cards: CommandButton[],
   context: string, hotkeys: HotkeyMap): boolean {
   const next = JSON.stringify([context, cards.map(d => [d.id ?? d.subject?.id ?? d.shortTitle ?? d.title,
   d.group, d.requiredAge, d.unique, d.specialization, d.subject?.kind, d.fallbackIconKey])]);
@@ -217,7 +216,7 @@ export function syncCommandStates(grid: HTMLElement, cards: CommandButton[], pla
         grid.appendChild(heading);
       }
       group = data.group;
-      const tile = makeTile(data, player);
+      const tile = makeTile(data);
       tiles.push(tile);
       grid.appendChild(tile.button);
     }

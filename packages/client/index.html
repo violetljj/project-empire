@@ -40,8 +40,6 @@
           <div class="resource" data-res-cell="gold" aria-label="黄金" data-tip-title="黄金" data-tip="用于训练精锐部队、研发科技与贸易"><span id="ico-gold" class="resource-art"></span><strong id="res-gold">—</strong></div>
           <div class="resource" data-res-cell="stone" aria-label="石材" data-tip-title="石材" data-tip="用于修筑石墙、箭塔、城堡与城镇中心"><span id="ico-stone" class="resource-art"></span><strong id="res-stone">—</strong></div>
           <div class="resource population" data-res-cell="pop" aria-label="人口" data-tip-title="人口上限" data-tip="建造房屋或城镇中心可提升人口上限"><span id="ico-pop" class="resource-art"></span><strong id="res-pop">—</strong></div>
-          <button id="btn-idle-vil" class="resource idle-units" aria-label="闲置村民" data-tip-title="闲置村民" data-tip-key="." data-tip="点击轮选空闲村民，派往采集或建造"><span id="ico-idle" class="resource-art"></span><strong id="idle-vil-count">—</strong></button>
-          <button id="btn-idle-mil" class="resource idle-units" aria-label="闲置军队" data-tip-title="闲置军队" data-tip-key="," data-tip="点击轮选尚未接令的己方军事单位"><span id="ico-idle-mil" class="resource-art"></span><strong id="idle-mil-count">—</strong></button>
         </div>
         <div class="time-group" aria-label="时间与倍速">
           <time id="match-clock">00:00</time>
@@ -53,13 +51,6 @@
             <button data-speed="8" class="speed-btn" data-tip-title="八倍速" data-tip="8× 极速观战">8×</button>
           </div>
         </div>
-        <nav class="field-controls glass" aria-label="战场指挥">
-          <button type="button" id="btn-imperial-policy" aria-label="国政与繁荣" aria-haspopup="dialog" aria-controls="imperial-policy-modal" disabled>
-            <span class="policy-seal" aria-hidden="true"></span><span class="policy-abbr">国策</span><span class="policy-stars">✦0</span>
-          </button>
-          <button id="btn-diplomacy" aria-haspopup="dialog" data-tip-title="外交与进贡" data-tip-key="F3" data-tip="调整同盟/敌对立场或向各国进贡资源">外交</button>
-          <button id="btn-flare" aria-pressed="false" data-tip-title="战场信号" data-tip-key="Alt+F" data-tip="在战场或小地图上标记集结与警示信号">信号</button>
-        </nav>
         <nav class="session-controls" aria-label="对局菜单">
           <button id="btn-mute" class="bar-button icon-btn" aria-label="声音与语音调节" aria-haspopup="true" aria-expanded="false" data-tip-title="声音与语音" data-tip="左键展开调音台 · 右键一键静音"></button>
           <button id="btn-tech-tree" class="bar-button icon-btn" aria-label="科技树" data-tip-title="科技树与文明百科" data-tip-key="T"><span id="ico-tech-tree"></span></button>
@@ -74,11 +65,16 @@
       </div>
 
       <footer id="bottom-dock">
+        <nav id="idle-rail" aria-label="闲置单位">
+        <button id="btn-idle-vil" class="idle-units" aria-label="闲置村民" data-tip-title="闲置村民" data-tip-key="." data-tip="点击轮选空闲村民，派往采集或建造"><span id="ico-idle" class="resource-art"></span><strong id="idle-vil-count">—</strong></button>
+        <button id="btn-idle-mil" class="idle-units" aria-label="闲置军队" data-tip-title="闲置军队" data-tip-key="," data-tip="点击轮选尚未接令的己方军事单位"><span id="ico-idle-mil" class="resource-art"></span><strong id="idle-mil-count">—</strong></button>
+        </nav>
         <div id="orders-dock">
           <section id="selection-panel" class="dock-card" aria-label="选中目标" hidden>
             <div class="selection-heading">
               <h2 id="sel-title"></h2>
               <span id="sel-sub" class="faction-badge"></span>
+              <button type="button" id="btn-sel-remove" aria-keyshortcuts="Delete" data-tip-key="Del" hidden></button>
             </div>
             <div id="sel-inspector"></div>
             <div id="sel-queue"></div>
@@ -107,10 +103,15 @@
               <span id="ico-map-compass" class="map-compass" aria-hidden="true"></span>
             </button>
           </div>
-          <div class="minimap-bezel"><canvas id="minimap-canvas" width="200" height="200" aria-label="战场舆图，点击或拖动定位"></canvas></div>
-          <div class="map-footer">
-            <span id="map-scale"></span>
-            <button id="btn-center-tc" aria-label="回到城镇中心" data-tip-title="回到城镇中心" data-tip-key="H" data-tip="立即将镜头居中至我方城镇中心"></button>
+          <div class="minimap-bezel"><canvas id="minimap-canvas" width="200" height="200" aria-label="战场舆图，点击或拖动定位"></canvas><div class="map-footer"><span id="map-scale"></span><button id="btn-center-tc" aria-label="回到城镇中心" data-tip-title="回到城镇中心" data-tip-key="H" data-tip="立即将镜头居中至我方城镇中心"></button></div></div>
+          <div id="field-rail" aria-label="战场指挥栏">
+            <nav class="field-controls" aria-label="战场指挥">
+              <button type="button" id="btn-imperial-policy" aria-label="国政与繁荣" aria-haspopup="dialog" aria-controls="imperial-policy-modal" disabled>
+                <span class="policy-seal rail-glyph" aria-hidden="true"></span><span class="policy-abbr rail-label">国策</span><span class="policy-stars">✦0</span>
+              </button>
+              <button id="btn-diplomacy" aria-haspopup="dialog" data-tip-title="外交与进贡" data-tip-key="F3" data-tip="调整同盟/敌对立场或向各国进贡资源"><span id="ico-diplomacy" class="rail-glyph" aria-hidden="true"></span><span class="rail-label">外交</span></button>
+              <button id="btn-flare" aria-pressed="false" data-tip-title="战场信号" data-tip-key="Alt+F" data-tip="在战场或小地图上标记集结与警示信号"><span id="ico-flare" class="rail-glyph" aria-hidden="true"></span><span class="rail-label">信号</span></button>
+            </nav>
           </div>
           <span id="map-diagnostics" tabindex="0" aria-label="对局同步信息"><span id="hash-readout"></span><span id="fps-badge"></span></span>
         </aside>

@@ -8,7 +8,8 @@ import { getScenePalette, onScenePaletteChange, type ScenePalette } from './scen
 import { culturalPalette } from './cultural-palette.js';
 
 import { MinimapDamage } from './minimap-damage.js';
-import { MinimapInk, chartNeutralInk, chartRadius, isChartLandmark, sameChartMark } from './minimap-ink.js';
+import { AtlasContours, paintAtlasViewport } from './minimap-cartography.js';
+import { MinimapInk, chartNeutralMarkSize, chartNeutralInk, chartRadius, isChartLandmark, sameChartMark } from './minimap-ink.js';
 
 const PIGMENTS: Record<TerrainType, [number, number, number]> = {
   grass: [142, 151, 99], meadow: [168, 173, 112], dirt: [171, 137, 96],
@@ -16,9 +17,24 @@ const PIGMENTS: Record<TerrainType, [number, number, number]> = {
   shallow_water: [111, 161, 153], deep_water: [68, 115, 123],
 };
 
+const ATLAS_INK: typeof PIGMENTS = {
+  grass: [107, 122, 105], meadow: [129, 144, 119], dirt: [145, 130, 111],
+  sand: [176, 158, 124], rock: [126, 129, 117], snow: [202, 209, 202],
+  shallow_water: [83, 124, 136], deep_water: [62, 102, 121],
+};
+
 /** Chart pigments shared by the in-game atlas and the lobby's map preview. */
 export function chartPigments(biome?: MapTemplateDef['biome']): Record<TerrainType, readonly [number, number, number]> {
-  return culturalPalette(biome)?.chart ?? PIGMENTS;
+  const biomeChart = culturalPalette(biome)?.chart;
+  if (!biomeChart) return ATLAS_INK;
+  const pigments = {} as typeof ATLAS_INK;
+  for (const terrain of Object.keys(ATLAS_INK) as TerrainType[]) {
+    const [r, g, b] = ATLAS_INK[terrain];
+    const [br, bg, bb] = biomeChart[terrain];
+    const [dr, dg, db] = PIGMENTS[terrain];
+    pigments[terrain] = [r + .42 * (br - dr), g + .42 * (bg - dg), b + .42 * (bb - db)];
+  }
+  return pigments;
 }
 
 const pulseDuration = { flare: 4000, order: 950, attack: 4500 } as const;
@@ -91,6 +107,7 @@ export class MinimapRenderer {
   private readonly orderedSites: ChartSite[] = [];
   private readonly roster = new Set<EntityId>();
   private readonly ink = new MinimapInk();
+  private readonly contours: AtlasContours;
   private readonly staticDamage = new MinimapDamage(CHART_CELL_SIZE);
   private readonly chartDamage = new MinimapDamage(CHART_CELL_SIZE);
   private readonly overlayDamage = new MinimapDamage(CHART_CELL_SIZE);
@@ -124,6 +141,7 @@ export class MinimapRenderer {
     const ctx = canvas.getContext('2d', { alpha: false });
     if (!ctx) throw new Error('Failed to get minimap 2D context');
     this.ctx = ctx;
+    this.contours = new AtlasContours(map);
     this.terrain = canvasLayer(map.width, map.height);
     this.tileImage = this.terrain.createImageData(map.width, map.height);
     this.tilePixels = new Uint32Array(this.tileImage.data.buffer);
@@ -193,7 +211,7 @@ export class MinimapRenderer {
    */
   private bakeInks(palette: ScenePalette): Uint32Array[] {
     const { map } = this;
-    const pigments = culturalPalette(this.biome)?.chart ?? PIGMENTS;
+    const pigments = chartPigments(this.biome);
     const [ur, ug, ub] = palette.minimap.unknown;
     const [mr, mg, mb] = palette.minimap.memoryLift;
     return [FogState.UNEXPLORED, FogState.EXPLORED, FogState.VISIBLE].map((state) => {
@@ -201,7 +219,7 @@ export class MinimapRenderer {
       for (let i = 0; i < this.lastFog.length; i++) {
         const x = i % map.width;
         const y = Math.floor(i / map.width);
-        const grain = ((x * 13 + y * 7 + x * y * 3) % 9) * 0.55 - 2;
+        const grain = ((x * 13 + y * 7 + x * y * 3) % 9) * .28 - 1;
         const p = i * 4;
         if (state === FogState.UNEXPLORED) {
           const ink = grain + 2 * Math.cos(x * 0.13 + Math.sin(y * 0.15));
@@ -210,7 +228,7 @@ export class MinimapRenderer {
           sheet.data[p + 2] = ub + ink;
         } else {
           const [r, g, b] = pigments[map.terrain[i] ?? 'grass'];
-          const relief = grain + ((map.elevation[i] ?? 0) - 1) * 4;
+          const relief = grain + Math.min(21, ((map.elevation[i] ?? 0) - 1) * 3.2);
           const remembered = state === FogState.EXPLORED;
           sheet.data[p] = remembered ? (r + relief) * 0.42 + mr : r + relief;
           sheet.data[p + 1] = remembered ? (g + relief) * 0.42 + mg : g + relief;
@@ -242,7 +260,8 @@ export class MinimapRenderer {
       right = Math.max(right, x);
       top = Math.min(top, y);
       bottom = Math.max(bottom, y);
-      if (!full) this.staticDamage.around(this.offsetX + (x + .5) * scale, this.offsetY + (y + .5) * scale, scale / 2 + 1);
+      // A newly discovered tile can expose both its adjacent contours and the filtered ink.
+      if (!full) this.staticDamage.around(this.offsetX + (x + .5) * scale, this.offsetY + (y + .5) * scale, scale * 1.5 + 2);
     }
     if (right < left) return false;
     this.terrain.putImageData(this.tileImage, 0, 0, left, top, right - left + 1, bottom - top + 1);
@@ -257,27 +276,16 @@ export class MinimapRenderer {
     ctx.fillStyle = getScenePalette().minimap.paper;
     ctx.fillRect(0, 0, this.width, this.height);
     ctx.translate(this.offsetX, this.offsetY);
-    ctx.imageSmoothingEnabled = false;
-    ctx.drawImage(this.terrain.canvas, 0, 0, w, h);
-
-    // Survey grid and short registration marks give the dark ink a sense of scale.
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = 'high';
+    ctx.save();
     ctx.beginPath();
-    for (let n = 1; n < 4; n++) {
-      ctx.moveTo(w * n / 4, 0);
-      ctx.lineTo(w * n / 4, h);
-      ctx.moveTo(0, h * n / 4);
-      ctx.lineTo(w, h * n / 4);
-    }
-    ctx.lineWidth = 0.6;
-    ctx.strokeStyle = 'rgba(217,201,154,0.18)';
-    ctx.stroke();
-    ctx.fillStyle = 'rgba(228,213,166,0.46)';
-    for (let x = 1; x < 4; x++) {
-      for (let y = 1; y < 4; y++) {
-        ctx.fillRect(w * x / 4 - 1.8, h * y / 4 - 0.4, 3.6, 0.8);
-        ctx.fillRect(w * x / 4 - 0.4, h * y / 4 - 1.8, 0.8, 3.6);
-      }
-    }
+    ctx.rect(0, 0, w, h);
+    ctx.clip();
+    if (this.tileScale > 1.3) ctx.filter = 'blur(.7px)';
+    ctx.drawImage(this.terrain.canvas, 0, 0, w, h);
+    ctx.restore();
+    this.contours.paint(ctx, this.lastFog, this.tileScale);
   }
 
   private placeMark(mark: ChartMark): void {
@@ -444,7 +452,8 @@ export class MinimapRenderer {
         }
       }
       if (brush) {
-        ctx.rect(site.x - 1.2, site.y - 1.2, 2.4, 2.4);
+        const size = chartNeutralMarkSize(site.entity);
+        ctx.rect(site.x - size / 2, site.y - size / 2, size, size);
         continue;
       }
       ctx.globalAlpha = site.remembered ? .48 : 1;
@@ -635,17 +644,7 @@ export class MinimapRenderer {
         this.overlayDamage.line(this.offsetX + a.x * this.tileScale, this.offsetY + a.z * this.tileScale,
           this.offsetX + b.x * this.tileScale, this.offsetY + b.z * this.tileScale);
       }
-      ctx.beginPath();
-      ctx.moveTo(corners[0].x * this.tileScale, corners[0].z * this.tileScale);
-      for (let i = 1; i < 4; i++) ctx.lineTo(corners[i]!.x * this.tileScale, corners[i]!.z * this.tileScale);
-      ctx.closePath();
-      ctx.lineJoin = 'round';
-      ctx.lineWidth = 2.5;
-      ctx.strokeStyle = getScenePalette().minimap.frustumShadow;
-      ctx.stroke();
-      ctx.lineWidth = 1.15;
-      ctx.strokeStyle = '#f4dfaa';
-      ctx.stroke();
+      paintAtlasViewport(ctx, corners, this.tileScale, getScenePalette().minimap.frustumShadow);
     }
     if (this.flares.length) this.drawFlares(now);
     if (this.edicts.length) this.drawEdicts(now, snapshot.fogGrid);

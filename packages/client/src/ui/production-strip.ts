@@ -1,6 +1,6 @@
 import type { EntityRenderState, ProductionQueueItemView, RenderSnapshot } from '@empire/contracts';
 import { registry } from '../app/game-state.js';
-import { bindProductionIconFallback, productionIconMarkup, productionName, resolveProductionIcon } from './production-icon.js';
+import { fieldProductionIconMarkup, productionName } from './production-icon.js';
 import { cancelLastProduction } from './queue-cancel.js';
 import './production-strip.css';
 
@@ -64,7 +64,7 @@ type StripButton = {
   button: HTMLButtonElement;
   emblem: HTMLElement;
   count: HTMLElement;
-  portraitKey?: string;
+  iconKey?: string;
 };
 
 export class ProductionStrip {
@@ -78,7 +78,6 @@ export class ProductionStrip {
     slot.className = 'production-strip-slot';
     this.root.id = 'production-strip';
     this.root.setAttribute('aria-label', '全局生产与研发队列');
-    bindProductionIconFallback(this.root);
     this.root.hidden = true;
     slot.append(this.root);
     document.getElementById('hud')!.append(slot);
@@ -139,11 +138,10 @@ export class ProductionStrip {
   private updateButton(row: StripButton, item: Work): void {
     const { button, emblem, count } = row;
     const { kind, building, progress } = item;
-    const icon = resolveProductionIcon(item, building.archStyle, building.age);
-    const portraitKey = `${icon.glyph}/${icon.url ?? ''}`;
-    if (row.portraitKey !== portraitKey) {
-      row.portraitKey = portraitKey;
-      emblem.innerHTML = productionIconMarkup(icon);
+    const iconKey = `${item.kind}/${item.id}`;
+    if (row.iconKey !== iconKey) {
+      row.iconKey = iconKey;
+      emblem.innerHTML = fieldProductionIconMarkup(item);
     }
     const pct = Math.min(100, Math.round(progress * 100));
     const state = progress < 0 ? '排队中' : `${pct}%`;

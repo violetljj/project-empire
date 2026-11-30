@@ -3,6 +3,7 @@ import type { ContentRegistry } from '@empire/data';
 import { diplomacyRelations } from './diplomacy-modal.js';
 import { factionColor, formatMatchTime } from './postmatch-charts.js';
 import { rankPowers } from './power-scoreboard.js';
+import { hudIcon } from './svg-icons.js';
 import './observer-bar.css';
 
 export interface ObserverControls {
@@ -24,7 +25,7 @@ export interface ObserverBarState {
 }
 
 const AGES: Record<AgeId, string> = { dark: '黑暗', feudal: '封建', castle: '城堡', imperial: '帝王' };
-const RESOURCES = { food: '食', wood: '木', gold: '金', stone: '石' } satisfies Record<ResourceType, string>;
+const RESOURCES = { food: '食物', wood: '木材', gold: '黄金', stone: '石料' } satisfies Record<ResourceType, string>;
 const RESOURCE_KEYS = Object.keys(RESOURCES) as ResourceType[];
 const SPEEDS = [0.5, 1, 2, 4, 8, 16];
 const POINTS = new Intl.NumberFormat('zh-CN');
@@ -108,7 +109,7 @@ export class ObserverBar {
         <select id="observer-view" aria-label="观战视角" hidden></select>
       </div>
       <button id="observer-takeover" type="button" hidden disabled>御驾亲征 · 接管此国</button>
-      <button id="observer-release" type="button" hidden>退居观战 · 交还 AI</button>
+      <button id="observer-release" type="button" hidden data-tip-title="退居观战" data-tip="把本国交还 AI 继续作战，你转为观战视角">交还 AI</button>
       <div id="observer-roster" aria-label="各势力强度与经济总览"></div>
       <div class="observer-teams" hidden></div>
       <div id="replay-controls" aria-label="录像回放控制" hidden>
@@ -307,7 +308,7 @@ export class ObserverBar {
       row.innerHTML = `
         <strong class="observer-name"></strong><small data-team></small><span data-age></span><span data-score></span><span data-pop></span>
         <span class="observer-resources">
-          ${RESOURCE_KEYS.map(key => `<span class="observer-res observer-${key}"><b>${RESOURCES[key]}</b> <span data-amount></span></span>`).join('')}
+          ${RESOURCE_KEYS.map(key => `<span class="observer-res" aria-label="${RESOURCES[key]}" data-tip-title="${RESOURCES[key]}">${hudIcon(key)}<span data-amount></span></span>`).join('')}
           <small data-relations hidden></small>
         </span>`;
       row.querySelector('.observer-name')!.textContent = `${player.playerId + 1} · ${name}`;

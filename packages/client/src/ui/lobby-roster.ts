@@ -5,6 +5,7 @@ import {
   type LobbySeatConfig, type MatchFormat, type PopulationCap, type SpawnLayout,
 } from '../worker/roster-builder.js';
 import { restoreClassicMatchRules, type ClassicMatchRules } from './classic-match-rules.js';
+import { generatedIcon } from './generated-ui-art.js';
 
 export interface SkirmishLaunchConfig extends ClassicMatchRules {
   lobbyMode: LobbyMode;
@@ -185,6 +186,10 @@ export function describeSkirmish(registry: ContentRegistry, config: SkirmishLaun
     config.observerStart ? '纯观战' : player.autopilot ? playerRoles[player.autopilotMode ?? 'full'] : '',
     config.fastForwardTicks ? '快进 4 分钟' : '', config.diplomacyLocked ? '外交锁定' : '']
     .filter(Boolean).join(' · ');
+}
+
+export function lobbyIllustration(id: 'map' | 'match' | 'diplomacy' | 'host' | 'join' | 'ready' | 'lock' | 'copy' | 'rules' | 'chat'): string {
+  return generatedIcon('identity', id);
 }
 
 export function renderDeployment(): string {

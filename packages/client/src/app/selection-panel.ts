@@ -2,11 +2,12 @@ import { GAIA_PLAYER_ID, MILLI_TILE, SIM_TPS, type EntityDef, type EntityRenderS
 import { hudIcon } from '../ui/svg-icons.js';
 import { seatCapacity } from '../ui/garrison-capacity.js';
 import { buildingProjects } from '../ui/production-strip.js';
-import { bindProductionIconFallback, productionIconMarkup, productionName, resolveProductionIcon, type ProductionSubject } from '../ui/production-icon.js';
+import { bindProductionIconFallback, fieldProductionIconMarkup, productionName, type ProductionSubject } from '../ui/production-icon.js';
+import { selectionArtMarkup } from '../ui/selection-art.js';
 import type { ClientBattleSnapshot } from '../worker/sim.worker.js';
 import { summarizeBuildingAura } from '../ui/campaign-heraldry.js';
 import { formatMatchTime } from '../ui/postmatch-charts.js';
-import { assets, game, getSelectedEntities, registry, sendCommand, sound } from './game-state.js';
+import { game, getSelectedEntities, registry, sendCommand, sound } from './game-state.js';
 import { invalidateCommands } from './command-panel.js';
 import { updateHud } from './hud-controller.js';
 import { ACTION_ZH, RESOURCE_ZH, roleName, stationOwner, strategicStatus } from './entity-presentation.js';
@@ -18,8 +19,8 @@ const selSubEl = document.getElementById('sel-sub')!;
 const selInspectorEl = document.getElementById('sel-inspector')!;
 const selQueueEl = document.getElementById('sel-queue')!;
 const selGridEl = document.getElementById('sel-grid')!;
-bindProductionIconFallback(selQueueEl);
 bindProductionIconFallback(selInspectorEl);
+bindProductionIconFallback(selGridEl);
 
 const researchSites = new Set([...registry.techs.values()].flatMap(tech => tech.researchedAtIds));
 
@@ -51,9 +52,9 @@ function healthDetail(entity: EntityRenderState): string {
   const pct = Math.max(0, Math.min(100, Math.round(hp * 100 / Math.max(1, maxHp))));
   const tone = pct > 55 ? '' : pct > 28 ? 'warn' : 'crit';
   if (entity.kind === 'building') {
-    if (hp >= maxHp) return '';
-    return `<div class="sel-durability ${tone}" data-tip-title="建筑耐久" data-tip-meta="剩余 ${pct}%">
-      <span>耐久</span><strong>${hp} / ${maxHp}</strong></div>`;
+    return `<div class="sel-durability building-health ${tone}" data-tip-title="建筑生命值" data-tip-meta="剩余 ${pct}%">
+      <span>生命</span><strong>${hp}/${maxHp}</strong>
+      <span class="building-health-track" aria-hidden="true"><i style="width:${pct}%"></i></span></div>`;
   }
   return `<div class="sel-durability ${tone}" data-tip-title="生命值" data-tip-meta="${hp} / ${maxHp}（${pct}%）">
     <span>生命</span><strong>${hp < maxHp ? hp + ' / ' + maxHp : hp}</strong></div>`;
@@ -112,7 +113,6 @@ export function renderSelectionDetails(sel: EntityRenderState[], p0: PlayerHudSt
     const isUnit = first.kind === 'unit';
     const owner = snapshot.players.find(p => p.playerId === first.ownerId);
     const resolvedDef = resolvedTacticalDef(first, snapshot, registry);
-    const iconUrl = assets.getIconUrl(first.defId, first.archStyle, first.age);
     const ownerId = resolvedDef?.isTradeWaystation ? first.waystationOwnerId ?? GAIA_PLAYER_ID : first.ownerId;
     const other = ownerId !== p0.playerId && ownerId !== GAIA_PLAYER_ID;
     const stance = other ? p0.diplomacy?.[ownerId] : undefined;
@@ -134,7 +134,7 @@ export function renderSelectionDetails(sel: EntityRenderState[], p0: PlayerHudSt
     const shelter = first.ownerId === game.localPlayerId && snapshot.viewerPlayerId === first.ownerId && resolvedDef?.garrison
       ? shelterVacancy(first, resolvedDef, seatCapacity(first)) : undefined;
     if (shelter) {
-      chips.push(`<span class="stat-chip" data-stat="shelter" data-tip-title="${shelter.label}"${shelter.full ? ' style="color:#e9a156" data-tip="已满员，可前往其他驻防建筑"' : ''}>${hudIcon('home')}${shelter.label}</span>`);
+      chips.push(`<span class="stat-chip${shelter.full ? ' is-full' : ''}" data-stat="shelter" data-tip-title="${shelter.label}"${shelter.full ? ' data-tip="已满员，可前往其他驻防建筑"' : ''}>${hudIcon('home')}${statLabel('空位')}<span>${shelter.available}/${shelter.capacity}</span></span>`);
     }
     const primaryWeapon = resolvedDef?.combat?.weapons[0];
     if (primaryWeapon) {
@@ -216,8 +216,8 @@ export function renderSelectionDetails(sel: EntityRenderState[], p0: PlayerHudSt
     const turretId = first.turretUpgrade ?? first.pendingTurretUpgrade;
     const tactics = resolvedDef ? tacticalChips(first, resolvedDef, snapshot, game.currentMap,
       turretId && registry.turretUpgrades.get(turretId)) : [];
-    const portraitHtml = productionIconMarkup({ url: iconUrl, glyph: first.kind === 'building' ? 'home' : 'sword' }, 'sel-portrait-img', 'selection-portrait');
-    const fieldRole = isUnit && owner && resolvedDef ? describeUnitRole(resolvedDef) : undefined;
+    const portraitHtml = selectionArtMarkup(first, resolvedDef);
+    const fieldRole = isUnit && owner && resolvedDef && !resolvedDef.tags.includes('villager') ? describeUnitRole(resolvedDef) : undefined;
     const dossier = snapshot.heroicDossiers?.find(record => record.entityId === first.id && record.ownerId === first.ownerId);
     const scroll = dossier ? heroicScroll(dossier) : '';
 
@@ -239,8 +239,7 @@ export function renderSelectionDetails(sel: EntityRenderState[], p0: PlayerHudSt
     `);
 
     const queue = first.productionQueue ?? [];
-    const queueIcon = (job: ProductionSubject, slot: string) =>
-      productionIconMarkup(resolveProductionIcon(job, first.archStyle, first.age), '', 'selection-queue-' + slot);
+    const queueIcon = (job: ProductionSubject) => fieldProductionIconMarkup(job);
     const head = queue[0];
     const cancel = canCancelQueue(first, snapshot.viewerPlayerId);
     const headTag = cancel ? 'button' : 'div';
@@ -248,22 +247,19 @@ export function renderSelectionDetails(sel: EntityRenderState[], p0: PlayerHudSt
     const queueAttributes = (item: (typeof queue)[number], index: number) => cancel
       ? `type="button" data-cancel-queue-index="${index}" data-building-id="${first.id}" data-queue-item="${item.id}" data-queue-kind="${item.kind}" aria-label="取消${productionName(item)}" data-tip-title="${productionName(item)}" data-tip="点击取消"`
       : `data-tip-title="${productionName(item)}"`;
-    const row = (job: ProductionSubject, slot: string, tag: string, attrs: string) => `
+    const row = (job: ProductionSubject, tag: string, attrs: string) => `
       <${tag} class="queue-head" ${attrs}>
-        <span class="queue-icon">${queueIcon(job, slot)}</span>
+        <span class="queue-icon">${queueIcon(job)}</span>
         <span class="queue-body">
           <span class="queue-row"><b>${productionName(job)}</b><span></span></span>
           <span class="queue-track"><i></i></span>
         </span>
       </${tag}>`;
     const projects = buildingProjects(first);
-    const current = head ? row(head, '0', headTag, queueAttributes(head, 0)) : '';
+    const current = head ? row(head, headTag, queueAttributes(head, 0)) : '';
     const waiting = queue.length > 1 ? `<div class="queue-rest"><small>等候</small>${queue.slice(1).map((job, i) =>
-      `<${chipTag} class="queue-chip" ${queueAttributes(job, i + 1)}>${queueIcon(job, String(i + 1))}</${chipTag}>`).join('')}</div>` : '';
-    const idle = !head && !projects.length && cancel && first.action !== 'dead' && (first.constructionProgress ?? 1) >= 1 &&
-      hasProduction(resolvedDef);
-    setMarkup(selQueueEl, idle ? '<span class="queue-idle">队列空闲</span>' :
-      current + waiting + projects.map(job => row(job, job.kind, 'div', '')).join(''));
+      `<${chipTag} class="queue-chip" ${queueAttributes(job, i + 1)}>${queueIcon(job)}</${chipTag}>`).join('')}</div>` : '';
+    setMarkup(selQueueEl, current + waiting + projects.map(job => row(job, 'div', '')).join(''));
     const updateProgress = (container: HTMLElement, fraction: number) => {
       const progress = Math.round(fraction * 100) + '%';
       const value = container.querySelector('.queue-row > span')!;
@@ -301,13 +297,12 @@ export function renderSelectionDetails(sel: EntityRenderState[], p0: PlayerHudSt
       .map((u, i) => {
         const d = registry.entities.get(u.defId);
         const name = d?.displayName ?? u.defId;
-        const uIcon = assets.getIconUrl(u.defId, u.archStyle, u.age);
         const label = buildings && counts.get(u.defId)! > 1 ? `${name} ${i + 1}` : name;
         const showLoad = buildings && canCancelQueue(u, snapshot.viewerPlayerId) && (u.constructionProgress ?? 1) >= 1 &&
           u.action !== 'dead' && hasProduction(d);
         return `
           <button type="button" class="unit-tile" data-eid="${u.id}" data-tip-title="${label}" aria-label="${label}">
-            ${uIcon ? `<img src="${uIcon}" alt="" />` : hudIcon('sword')}
+            ${selectionArtMarkup(u, d)}
             ${buildings ? `<span class="sel-building-name">${label}</span>` : ''}
             ${showLoad ? '<small class="sel-building-load"></small>' : ''}
             ${u.kind === 'building' ? '' : '<div class="unit-tile-hp"><div></div></div>'}

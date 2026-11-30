@@ -1,13 +1,14 @@
 /**
- * Global rich lacquer tooltip (HTML Popover top-layer so it renders above open <dialog> modals too).
+ * Global tooltip (HTML Popover top layer so it renders above open dialogs).
  * Declarative attributes on any element:
  *   data-tip-title  — heading (optional if data-tip is short)
  *   data-tip-key    — optional hotkey badge (e.g. "F3", "Alt+F", ".")
  *   data-tip-meta   — optional tabular metric line (e.g. "储备 200 · 采集 3 人")
  *   data-tip        — body text (supports \n line breaks)
  */
+import './rich-tooltip.css';
 
-const TIP_SELECTOR = '[data-tip], [data-tip-title]';
+const TIP_SELECTOR = '[data-tip], [data-tip-title], [data-tip-meta]';
 const HOVER_DELAY_MS = 110;
 const WARM_WINDOW_MS = 220;
 const EDGE_MARGIN = 8;
@@ -53,10 +54,27 @@ export function mountRichTooltip(): void {
   tip.append(head, metaEl, bodyEl);
 
   let activeTarget: HTMLElement | null = null;
+  let describedTarget: HTMLElement | null = null;
   let pendingTarget: HTMLElement | null = null;
   let showTimer = 0;
   let lastHideTime = -Infinity;
-  let lastKeyNavTime = -Infinity;
+
+  const describe = (target: HTMLElement | null) => {
+    if (target === describedTarget) return;
+    if (describedTarget) {
+      const ids = (describedTarget.getAttribute('aria-describedby') ?? '').split(/\s+/).filter(id => id && id !== tip.id);
+      if (ids.length) describedTarget.setAttribute('aria-describedby', ids.join(' '));
+      else describedTarget.removeAttribute('aria-describedby');
+    }
+    describedTarget = null;
+    if (target) {
+      const ids = (target.getAttribute('aria-describedby') ?? '').split(/\s+/).filter(Boolean);
+      if (!ids.includes(tip.id)) {
+        target.setAttribute('aria-describedby', [...ids, tip.id].join(' '));
+        describedTarget = target;
+      }
+    }
+  };
 
   const hide = () => {
     window.clearTimeout(showTimer);
@@ -64,6 +82,7 @@ export function mountRichTooltip(): void {
     pendingTarget = null;
     if (!activeTarget && tip.hidden) return;
     activeTarget = null;
+    describe(null);
     lastHideTime = performance.now();
     if (supportsPopover) {
       try { if (tip.matches(':popover-open')) tip.hidePopover(); } catch { /* detached */ }
@@ -92,17 +111,21 @@ export function mountRichTooltip(): void {
     bodyEl.textContent = body;
     bodyEl.hidden = !body;
 
-    tip.hidden = false;
-    if (supportsPopover) {
-      try { if (!tip.matches(':popover-open')) tip.showPopover(); } catch { /* fallback to fixed z-index */ }
-    }
-
-    const tipRect = tip.getBoundingClientRect();
     const viewport = window.visualViewport;
     const x0 = viewport?.offsetLeft ?? 0;
     const y0 = viewport?.offsetTop ?? 0;
     const width = viewport?.width ?? window.innerWidth;
     const height = viewport?.height ?? window.innerHeight;
+    tip.hidden = false;
+    if (supportsPopover) {
+      try { if (!tip.matches(':popover-open')) tip.showPopover(); } catch { /* fallback to fixed z-index */ }
+    }
+
+    // Fixed CSS offsets use the popover's own units even when the HUD is scaled.
+    const zoom = tip.currentCSSZoom || (parseFloat(getComputedStyle(tip).zoom) || 1)
+      * (parseFloat(getComputedStyle(document.documentElement).zoom) || 1);
+    tip.style.setProperty('--rt-viewport-width', `${Math.max(1, width - 2 * EDGE_MARGIN) / zoom}px`);
+    const tipRect = tip.getBoundingClientRect();
     const right = x0 + width - EDGE_MARGIN;
     const bottom = y0 + height - EDGE_MARGIN;
 
@@ -111,39 +134,42 @@ export function mountRichTooltip(): void {
 
     const preferBelow = rect.top + rect.height / 2 < y0 + height * 0.48;
     const dockCard = !preferBelow ? target.closest<HTMLElement>('#orders-dock') : null;
-    const anchorTop = dockCard ? Math.min(rect.top, dockCard.getBoundingClientRect().top) : rect.top;
-    let top = preferBelow ? rect.bottom + ANCHOR_GAP : anchorTop - tipRect.height - ANCHOR_GAP;
-    if (preferBelow && top + tipRect.height > bottom) {
-      top = anchorTop - tipRect.height - ANCHOR_GAP;
-    } else if (!preferBelow && top < y0 + EDGE_MARGIN) {
-      top = rect.bottom + ANCHOR_GAP;
-    }
+    const dockTop = dockCard?.getBoundingClientRect().top ?? rect.top;
+    const aboveDock = Math.min(dockTop, rect.top) - tipRect.height - ANCHOR_GAP;
+    const aboveTarget = rect.top - tipRect.height - ANCHOR_GAP;
+    const above = aboveDock >= y0 + EDGE_MARGIN ? aboveDock : aboveTarget;
+    const below = rect.bottom + ANCHOR_GAP;
+    const fitsAbove = above >= y0 + EDGE_MARGIN;
+    const fitsBelow = below + tipRect.height <= bottom;
+    let top = fitsBelow && (preferBelow || !fitsAbove) ? below : above;
     top = Math.max(y0 + EDGE_MARGIN, Math.min(bottom - tipRect.height, top));
 
-    // Client rects already include zoom. Fixed CSS offsets use the popover's own units.
-    const zoom = tip.currentCSSZoom || (parseFloat(getComputedStyle(tip).zoom) || 1)
-      * (parseFloat(getComputedStyle(document.documentElement).zoom) || 1);
     tip.style.left = `${left / zoom}px`;
     tip.style.top = `${top / zoom}px`;
+    const focused = document.activeElement;
+    describe(focused instanceof HTMLElement && target.contains(focused) && focused.matches(':focus-visible') ? focused : target);
   };
 
   const scheduleShow = (target: HTMLElement, immediate = false) => {
+    window.clearTimeout(showTimer);
+    showTimer = 0;
+    pendingTarget = null;
     if (activeTarget === target && !tip.hidden) {
       renderAndPlace(target);
       return;
     }
-    window.clearTimeout(showTimer);
-    pendingTarget = target;
-    const warm = performance.now() - lastHideTime < WARM_WINDOW_MS;
+    const warm = activeTarget !== null || performance.now() - lastHideTime < WARM_WINDOW_MS;
     const delay = immediate || warm ? 0 : HOVER_DELAY_MS;
     if (delay === 0) {
       activeTarget = target;
       renderAndPlace(target);
       return;
     }
+    pendingTarget = target;
     showTimer = window.setTimeout(() => {
       showTimer = 0;
       if (pendingTarget !== target) return;
+      pendingTarget = null;
       activeTarget = target;
       renderAndPlace(target);
     }, delay);
@@ -158,6 +184,7 @@ export function mountRichTooltip(): void {
   });
   window.addEventListener('resize', refresh);
   window.visualViewport?.addEventListener('resize', refresh);
+  window.visualViewport?.addEventListener('scroll', refresh);
   document.documentElement.addEventListener('transitionend', event => {
     if (event.propertyName === '--game-ui-scale') refresh();
   });
@@ -186,17 +213,15 @@ export function mountRichTooltip(): void {
   });
 
   document.addEventListener('focusin', (event) => {
-    if (performance.now() - lastKeyNavTime > 300) return;
     const target = findTipTarget(event.target);
-    if (target && target.matches(':focus-visible')) scheduleShow(target, true);
+    if (target && event.target instanceof Element && event.target.matches(':focus-visible')) scheduleShow(target, true);
   });
 
   document.addEventListener('focusout', () => hide());
   document.addEventListener('pointerdown', () => hide(), true);
   document.addEventListener('scroll', () => hide(), true);
   document.addEventListener('keydown', (event) => {
-    if (event.key === 'Escape') { hide(); return; }
-    if (event.key === 'Tab' || event.key.startsWith('Arrow')) lastKeyNavTime = performance.now();
+    if (event.key === 'Escape') hide();
   }, true);
   window.addEventListener('blur', () => hide());
 }

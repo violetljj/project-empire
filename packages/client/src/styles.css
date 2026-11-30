@@ -3,9 +3,13 @@
  * Region styles: ui/hud-topbar.css (imperial bar) · ui/hud-dock.css (command deck) · ui/hud-feedback.css. */
 @import './ui/hud-topbar.css';
 @import './ui/hud-dock.css';
-@import './ui/town-center-orders.css';
 @import './ui/hud-feedback.css';
 @import './ui/hud-materials.css';
+@import './ui/hud-islands.css';
+@import './ui/hud-system.css';
+@import './ui/hud-rails.css';
+@import './ui/hud-gauge-atlas.css';
+@import './ui/hud-deck.css';
 @import './ui/unit-dossier.css';
 
 /* ---------- Theme palettes (switchable at runtime via html[data-theme]) ---------- */
@@ -75,10 +79,6 @@
   --crimson: #e8695c;
   --emerald: #79d39b;
   --amber: #f0bb5a;
-  --status-work: var(--emerald);
-  --status-march: var(--gold);
-  --status-combat: var(--crimson);
-  --status-idle: var(--amber);
   --r-food: #f39f80;
   --r-wood: #dba774;
   --r-gold: #f6d473;
@@ -170,6 +170,10 @@ button:focus-visible, [tabindex]:focus-visible { outline: 2px solid var(--gold-h
 * { scrollbar-color: var(--gold-lo) transparent; scrollbar-width: thin; }
 .hud-svg, .civ-crest-svg { display: inline-flex; flex: none; width: 1.15em; height: 1.15em; vertical-align: middle; }
 .hud-svg svg, .civ-crest-svg svg { display: block; width: 100%; height: 100%; }
+.ui-ink-image {
+  display: inline-block; flex: none; width: 1em; height: 1em; background: currentColor;
+  mask: var(--ui-art-image) center / contain no-repeat;
+}
 .civ-crest-svg { width: 32px; height: 32px; }
 kbd {
   display: inline-block; min-width: 1.6em; padding: 0 4px; border-radius: 3px; text-align: center;

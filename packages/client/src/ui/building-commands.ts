@@ -11,7 +11,8 @@ export function addCivicCommands(buildings: EntityRenderState[], p0: PlayerHudSt
     const count = hosts.reduce((n, b) => n + (b.garrisonCount ?? 0), 0);
     const wall = hosts.every(b => registry.getEntity(b.defId).tags.includes('wall'));
     add({ id: 'ungarrison', title: wall ? '撤离城墙' : '全员出城', explicitKey: 'U',
-      disabled: count === 0, status: count ? `驻军 ${count} 人` : '空置', fallbackIconKey: 'shield',
+      disabled: count === 0, status: count ? `驻军 ${count} 人` : '无驻军',
+      stateMark: count ? 'set' : undefined, fallbackIconKey: 'garrison',
       costHtml: '让所选建筑内的全部驻军撤出。',
       onClick: () => {
         for (const b of hosts) if (b.garrisonCount) sendCommand({ type: 'ungarrison', playerId, buildingId: b.id });
@@ -21,7 +22,7 @@ export function addCivicCommands(buildings: EntityRenderState[], p0: PlayerHudSt
   if (towns.length) {
     const active = towns.every(b => b.townBellActive);
     add({ id: 'town-bell', title: active ? '解除复工' : '警钟避难', active, explicitKey: 'V',
-      status: active ? '避难中' : '召回村民', costHtml: '召集附近村民在城镇中心避难，解除后恢复原工作', fallbackIconKey: 'idle',
+      status: active ? '避难中' : '召回村民', costHtml: '召集附近村民在城镇中心避难，解除后恢复原工作', fallbackIconKey: 'bell',
       onClick: () => {
         for (const b of towns) if (!!b.townBellActive === active) sendCommand({ type: 'town_bell', playerId, buildingId: b.id, ring: !active });
         sound.playTownBell();
@@ -53,7 +54,7 @@ export function addCivicCommands(buildings: EntityRenderState[], p0: PlayerHudSt
       const gold = buying ? prices[resource] : Math.floor(prices[resource] * (100 - fee) / 100);
       const affordable = buying ? p0.resources.gold >= gold : p0.resources[resource] >= 100;
       const label = `${buying ? '买' : '卖'}100${glyph}`;
-      add({ title: `${label}（${gold}金）`, shortTitle: label, affordable, fallbackIconKey: resource,
+      add({ title: label, affordable, fallbackIconKey: resource,
         costHtml: `<span class="cost-item" data-resource="gold">${gold}<i class="r-gold">金</i></span>`,
         costLabel: buying ? '支付' : `实收 · 费率 ${fee}%`,
         onClick: () => {
@@ -84,9 +85,10 @@ export function addTurretCommands(buildings: EntityRenderState[], player: Player
       costHtml: formatCostHtml(cost, player.resources), affordable: chosen ? undefined : affordable,
       active: chosen || undefined, disabled: chosen || !unlocked,
       status: chosen ? (pending ? '安装中' : '已安装') : available.length > 1 ? `${available.length} 座` : undefined,
+      stateMark: chosen ? pending ? 'pending' : 'done' : undefined,
       requiredAge: !chosen && !unlocked ? ageName : undefined, reason: !chosen && unlocked && !affordable ? '安装资源不足' : undefined,
       tooltipHtml: `<strong>${turret.displayName}</strong><div class="tip-desc">${turret.description}</div>
-        <div class="tip-desc">${ageName}解锁 · 每座建筑限装一项 · ${Math.ceil(turret.researchTicks / SIM_TPS)} 秒</div>`,
+        <div class="tip-desc">每座建筑限装一项 · ${Math.ceil(turret.researchTicks / SIM_TPS)} 秒</div>`,
       onClick: () => {
         if (!affordable) { sound.playError(); showToast('炮塔安装资源不足', 'warn'); return; }
         for (const b of available) sendCommand({ type: 'upgrade_turret', playerId: player.playerId, buildingId: b.id, turretId: turret.id });

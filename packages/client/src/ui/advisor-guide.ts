@@ -267,8 +267,8 @@ export class AdvisorGuide {
     this.root.hidden = true;
     this.root.setAttribute('aria-label', '王室顾问');
     this.root.innerHTML = `<div class="advisor-bar"><button class="advisor-toggle" type="button" aria-controls="advisor-detail" aria-expanded="false">
-        ${hudIcon('archives')}<span>王室顾问</span><small></small><i aria-hidden="true"></i></button>
-        <button class="advisor-dismiss" type="button" aria-label="关闭王室顾问" title="关闭顾问，可从 ? 帮助重新开启">×</button></div>
+        ${hudIcon('advisor')}<span>王室顾问</span><small></small><i aria-hidden="true"></i></button>
+        <button class="advisor-dismiss" type="button" aria-label="关闭王室顾问" title="关闭顾问，可从 ? 帮助重新开启">${hudIcon('close')}</button></div>
       <section id="advisor-detail" hidden><ul aria-label="当下建议" aria-live="polite"></ul>
         <div class="advisor-actions">
           <button type="button" data-action="shelter" title="遇袭时村民就近避难">自动避难</button>

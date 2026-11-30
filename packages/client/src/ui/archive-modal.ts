@@ -1,5 +1,6 @@
 import { SIM_TPS } from '@empire/contracts';
 import type { ContentRegistry } from '@empire/data';
+import { SANDBOX_SCENARIOS } from '@empire/sim';
 import {
   AUTOSAVE_ID, QUICKSAVE_ID, exportArchiveFile, matchArchive,
   type ArchiveEntry, type ArchiveKind, type ArchiveSummary,
@@ -51,12 +52,18 @@ async function download(entry: ArchiveEntry): Promise<void> {
 }
 
 export class ArchiveModal {
-  private readonly root = campaignDialog('archive-modal', 'archive-title', () => this.hide());
+  private readonly root = campaignDialog('archive-modal', 'archive-title', () => {
+    const cancelEdit = this.root.querySelector<HTMLButtonElement>('[data-archive-cancel-edit]');
+    if (cancelEdit) cancelEdit.click();
+    else this.hide();
+  });
   private readonly list: HTMLUListElement;
   private readonly status: HTMLParagraphElement;
+  private readonly tools: HTMLDivElement;
   private readonly search: HTMLInputElement;
   private readonly saveBar: HTMLFormElement;
   private readonly saveName: HTMLInputElement;
+  private readonly importButton: HTMLButtonElement;
   private readonly filters: HTMLButtonElement[] = [];
   private context?: ArchiveSaveContext;
   private records: ArchiveSummary[] = [];
@@ -93,9 +100,11 @@ export class ArchiveModal {
       </section>`;
     this.list = this.root.querySelector('.archive-list')!;
     this.status = this.root.querySelector('.archive-status')!;
+    this.tools = this.root.querySelector('.archive-tools')!;
     this.search = this.root.querySelector('.archive-search')!;
     this.saveBar = this.root.querySelector('.archive-save')!;
     this.saveName = this.root.querySelector('#archive-save-name')!;
+    this.importButton = this.root.querySelector('[data-import-replay]')!;
     this.saveName.pattern = '.*\\S.*';
     this.root.querySelector('.campaign-close')!.addEventListener('click', () => this.hide());
     const group = this.root.querySelector('.archive-filters')!;
@@ -120,7 +129,7 @@ export class ArchiveModal {
       });
     });
     const fileInput = this.root.querySelector<HTMLInputElement>('input[type=file]')!;
-    this.root.querySelector('[data-import-replay]')!.addEventListener('click', () => fileInput.click());
+    this.importButton.addEventListener('click', () => fileInput.click());
     fileInput.addEventListener('change', () => {
       const file = fileInput.files?.[0];
       fileInput.value = '';
@@ -144,9 +153,11 @@ export class ArchiveModal {
     this.render();
     this.status.textContent = '正在读取对局档案…';
     this.root.showModal();
-    (context ? this.saveName : this.search).focus();
+    (context ? this.saveName : this.importButton).focus();
     if (context) this.saveName.select();
-    void this.refresh().catch(() => {
+    void this.refresh().then(() => {
+      if (this.visit === visit && !this.tools.hidden && document.activeElement === this.importButton) this.search.focus();
+    }).catch(() => {
       if (this.visit === visit) this.status.textContent = '读取档案失败。';
     });
   }
@@ -171,8 +182,8 @@ export class ArchiveModal {
     const rows = this.records.filter(record => {
       if (this.filter !== 'all' && this.filter !== record.kind) return false;
       if (!query) return true;
-      const { mapTemplates, civilizations, ages } = this.actions.registry;
-      const terms = [record.name, mapTemplates.get(record.mapTemplateId)?.displayName,
+      const { civilizations, ages } = this.actions.registry;
+      const terms = [record.name, this.mapLabel(record.mapTemplateId),
         civilizations.get(record.playerCivId)?.displayName, badgeLabels[slotType(record)],
         record.mapTemplateId, record.playerCivId, record.age && ages.get(record.age)?.displayName];
       return terms.some(term => term?.toLocaleLowerCase().includes(query));
@@ -180,17 +191,23 @@ export class ArchiveModal {
     for (const button of this.filters) {
       button.setAttribute('aria-pressed', String(button.dataset.filter === this.filter));
     }
+    this.tools.hidden = this.records.length === 0;
     this.list.replaceChildren(...rows.map(record => this.row(record)));
-    this.status.textContent = !this.records.length ? '暂无档案，可导入 JSON 或在战局中保存进度。'
+    this.status.textContent = !this.records.length ? '暂无档案。'
       : !rows.length ? '没有匹配的档案。' : '';
-    this.root.querySelector('.archive-count')!.textContent = (this.filter === 'all' && !query)
-      ? `共 ${rows.length} 条档案` : `显示 ${rows.length} / ${this.records.length} 条`;
+    this.root.querySelector('.archive-count')!.textContent = !this.records.length ? ''
+      : (this.filter === 'all' && !query) ? `共 ${rows.length} 条档案` : `显示 ${rows.length} / ${this.records.length} 条`;
+  }
+
+  private mapLabel(id: string): string {
+    return this.actions.registry.mapTemplates.get(id)?.displayName ?? SANDBOX_SCENARIOS.find(scenario => scenario.id === id)?.name ?? id;
   }
 
   private row(record: ArchiveSummary): HTMLLIElement {
     const row = document.createElement('li');
     row.dataset.archiveId = record.id;
     const detail = document.createElement('div');
+    detail.className = 'archive-record';
     const title = document.createElement('div');
     title.className = 'archive-title-row';
     const badge = document.createElement('span');
@@ -201,17 +218,22 @@ export class ArchiveModal {
     name.textContent = record.name;
     title.append(badge, name);
     const meta = document.createElement('p');
-    const { mapTemplates, civilizations, ages } = this.actions.registry;
-    const labels = [mapTemplates.get(record.mapTemplateId)?.displayName ?? record.mapTemplateId,
+    const { civilizations, ages } = this.actions.registry;
+    const labels = [this.mapLabel(record.mapTemplateId),
       civilizations.get(record.playerCivId)?.displayName ?? record.playerCivId];
     if (record.age) labels.push(ages.get(record.age)?.displayName ?? record.age);
     if (record.population !== undefined) labels.push(`人口 ${record.population}${record.populationCap !== undefined ? '/' + record.populationCap : ''}`);
     if (record.playerCount !== undefined) labels.push(`${record.playerCount} 人局`);
+    meta.textContent = labels.join('  ·  ');
+    const timing = document.createElement('p');
+    timing.className = 'archive-timing';
     const dur = document.createElement('span');
-    dur.className = 'archive-dur';
     dur.textContent = duration(record.finalTick);
-    meta.append(labels.join(' · '), ' · ', dur, ` · ${timeLabel.format(record.savedAt)}${record.volatile ? ' · 仅当前页面' : ''}`);
-    detail.append(title, meta);
+    const date = document.createElement('time');
+    date.textContent = timeLabel.format(record.savedAt);
+    timing.append(dur, date);
+    if (record.volatile) timing.append('仅当前页面');
+    detail.append(title, meta, timing);
 
     const commands = document.createElement('div');
     commands.className = 'archive-row-actions';
@@ -226,18 +248,28 @@ export class ArchiveModal {
     };
     const play = makeButton('继续存档', () => open('save'));
     const watch = makeButton('观看录像', () => open('replay'));
-    (record.kind === 'save' ? play : watch).className = 'archive-primary';
-    commands.append(...(record.kind === 'save' ? [play, watch] : [watch, play]));
+    const [primary, alternate] = record.kind === 'save' ? [play, watch] : [watch, play];
+    primary.className = 'archive-primary';
+    const manage = document.createElement('details');
+    manage.className = 'archive-manage';
+    const summary = document.createElement('summary');
+    summary.setAttribute('aria-label', `管理档案 ${record.name}`);
+    summary.innerHTML = `${hudIcon('gearBar')}<span>管理</span>`;
+    const management = document.createElement('div');
+    management.className = 'archive-management';
+    management.append(alternate);
+    manage.append(summary, management);
+    commands.append(primary, manage);
     const addEditor = (action: EditAction, label: string) => {
       const trigger = makeButton(label, () => this.edit(row, commands, trigger, record, action));
       if (action === 'delete') trigger.className = 'archive-danger';
-      commands.append(trigger);
+      management.append(trigger);
     };
     if (slot === 'manual') {
       if (this.context) addEditor('overwrite', '覆盖保存');
       addEditor('rename', '重命名');
     }
-    commands.append(makeButton('导出 JSON', () => void this.run(async () => download(await this.openEntry(record.id)))));
+    management.append(makeButton('导出 JSON', () => void this.run(async () => download(await this.openEntry(record.id)))));
     addEditor('delete', '删除');
     row.append(detail, commands);
     return row;
@@ -265,6 +297,7 @@ export class ArchiveModal {
       commands.hidden = false;
       trigger.focus();
     });
+    cancel.dataset.archiveCancelEdit = '';
     form.append(message, confirm, cancel);
     commands.hidden = true;
     row.append(form);
@@ -313,7 +346,7 @@ export class ArchiveModal {
       if (this.visit !== visit) return;
       this.status.textContent = result.message;
       const row = Array.from(this.list.children).find(element => (element as HTMLElement).dataset.archiveId === result.id);
-      (row?.querySelector<HTMLElement>('button') ?? this.search).focus();
+      (row?.querySelector<HTMLElement>('button') ?? (this.tools.hidden ? this.importButton : this.search)).focus();
     });
   }
 

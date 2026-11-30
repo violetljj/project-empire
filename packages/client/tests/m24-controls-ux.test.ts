@@ -205,8 +205,8 @@ it.each(['town_center','watch_tower','keep_tower','castle','stone_bastion','theo
     expect(sendCommand).toHaveBeenLastCalledWith({ type: 'ungarrison', buildingId: host.id, playerId: player.playerId });
     deck([{ ...host, garrisonCount: 0 }]);
     const empty = card(/全员出城|撤离城墙/);
-    expect(empty.disabled).toBe(true);
-    expect(empty.getAttribute('aria-label')).toContain('空置');
+    expect(empty.getAttribute('aria-disabled')).toBe('true');
+    expect(empty.getAttribute('aria-label')).toContain('无驻军');
   });
 
 it('uses researched town-center seats for both right-click and G shelter', () => {
@@ -299,15 +299,24 @@ it('expires paused dismiss confirmations and protects mixed royal selections', (
   try {
     const soldier = entity('militia');
     deck([soldier]);
+    const remove = el('btn-sel-remove');
+    expect(remove.hidden).toBe(false);
+    expect(buttons().some(btn => btn.getAttribute('aria-label')?.includes('遣散'))).toBe(false);
     panel.activeCommandHotkeys.get('Delete')!();
     expect(sendCommand).not.toHaveBeenCalled();
-    expect(card(/确认遣散/).disabled).toBe(false);
+    expect(remove.getAttribute('aria-label')).toBe('确认遣散');
     vi.advanceTimersByTime(3501);
-    expect(card(/^遣散/).disabled).toBe(false);
-    card(/^遣散/).fire('click');
-    card(/确认遣散/).fire('click');
+    expect(remove.getAttribute('aria-label')).toBe('遣散单位');
+    remove.fire('click');
+    expect(remove.getAttribute('aria-label')).toBe('确认遣散');
+    const heldEnter = Object.assign(new Event('keydown', { cancelable: true }), { key: 'Enter', repeat: true });
+    remove.dispatchEvent(heldEnter);
+    expect(heldEnter.defaultPrevented).toBe(true);
+    expect(sendCommand).not.toHaveBeenCalled();
+    remove.fire('click');
     expect(sendCommand).toHaveBeenCalledWith({ type: 'delete_entity', playerId: player.playerId, entityIds: [soldier.id] });
     deck([soldier, entity('king')]);
+    expect(remove.hidden).toBe(true);
     expect(panel.activeCommandHotkeys.has('Delete')).toBe(false);
   } finally { vi.useRealTimers(); }
 });

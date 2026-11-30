@@ -26,44 +26,40 @@ function declarations(file: string) {
 }
 
 const materials = declarations('ui/hud-materials.css');
+const system = declarations('ui/hud-system.css');
+const deck = declarations('ui/hud-deck.css');
 const dock = declarations('ui/hud-dock.css');
-const town = declarations('ui/town-center-orders.css');
 const dossier = declarations('ui/unit-dossier.css');
 
 describe('battlefield HUD materials and order layouts', () => {
-  it('uses matte charcoal, a one-pixel warm rim and light glass on the field panels', () => {
-    const tokens = Object.fromEntries(materials.filter(d => d.selector === '#hud').map(d => [d.prop, d.value]));
-    expect(tokens['--field-surface']?.replaceAll(/\s/g, '')).toMatch(/^rgba\(19,21,24,0?\.85\)$/);
-    expect(tokens['--field-rim']?.replaceAll(/\s/g, '')).toMatch(/^rgba\(196,174,134,0?\.22\)$/);
-    expect(tokens['--field-blur']).toBe('blur(8px)');
-    expect(tokens['--folio-hide']).toBe('var(--field-surface)');
-    expect(tokens['--folio-tile']).toBe('var(--field-well)');
-    for (const panel of ['#top-bar', '#orders-dock', '#minimap-panel']) {
-      const rules = materials.filter(d => d.selector.includes(panel));
-      expect(rules.some(d => d.prop === 'background' && d.value === 'var(--field-surface)'), panel).toBe(true);
-      expect(rules.some(d => d.prop === 'border' && /1px solid var\(--field-rim\)/.test(d.value)), panel).toBe(true);
-      expect(rules.some(d => d.prop === 'backdrop-filter' && d.value === 'var(--field-blur)'), panel).toBe(true);
+  it('uses the shared translucent surface on the command desk and atlas and honours reduced transparency', () => {
+    const tokens = Object.fromEntries(system.filter(d => d.selector === ':root').map(d => [d.prop, d.value]));
+    expect(tokens['--ui-battle-glass']).toMatch(/^linear-gradient\(.*rgb\(.*\/.*\)/);
+    expect(tokens['--ui-battle-blur']).toMatch(/^blur\(/);
+    for (const panel of ['#orders-dock', '#minimap-panel']) {
+      const rules = deck.filter(d => d.selector.includes(panel));
+      expect(rules.some(d => d.prop === 'background' && d.value === 'var(--ui-battle-glass)'), panel).toBe(true);
+      expect(rules.some(d => d.prop === 'border' && d.value === '1px solid var(--ui-rim)'), panel).toBe(true);
+      expect(rules.some(d => d.prop === 'backdrop-filter' && d.value === 'var(--ui-battle-blur)'), panel).toBe(true);
     }
+    expect(system.some(d => d.selector.includes('prefers-reduced-transparency') && d.prop === '--ui-battle-blur' && d.value === 'none')).toBe(true);
   });
 
   it('keeps hide textures and nine-slice bronze frames off the battlefield', () => {
     const globalHud = declarations('styles.css').filter(d => d.selector.includes('#hud'));
-    const field = [...materials, ...globalHud, ...dock, ...town, ...dossier,
+    const field = [...materials, ...system, ...deck, ...globalHud, ...dock, ...dossier,
       ...['hud-topbar', 'hud-feedback', 'advisor-guide', 'power-scoreboard', 'production-strip', 'tactical-chips', 'tactical-signals']
         .flatMap(name => declarations('ui/' + name + '.css'))];
     expect(field.filter(d => /field-(?:leather\.webp|bronze-frame\.png)/i.test(d.value))).toEqual([]);
   });
 
-  it('gives the town-center order rail and the villager economy page dedicated fitting grids', () => {
-    const deskGrid = (d: (typeof town)[number]) =>
-      d.selector.includes('#command-grid') && !d.selector.includes('@media (max-width: 580px)') &&
-      d.prop === 'grid-template-columns';
-    expect(town.filter(d => deskGrid(d) && d.selector.includes('town-center'))
-      .some(d => /repeat\(\s*(auto-fit|auto-fill|[4-9])\s*,/.test(d.value))).toBe(true);
-    expect(town.some(d => d.selector.includes('.cmd-btn') && !d.selector.includes('@media (max-width: 580px)') &&
-      d.prop === 'grid-template' && /"art title"/.test(d.value))).toBe(true);
-    expect(dock.filter(d => deskGrid(d) && d.selector.includes('#vil-build-tabs'))
-      .some(d => /repeat\(\s*5\s*,\s*minmax\(0,\s*1fr\)/.test(d.value))).toBe(true);
+  it('uses the same fixed card spacing for civilian and building orders on desktop', () => {
+    const orders = dock.filter(d => d.selector.includes('min-width: 821px') && d.selector.includes('.production-orders'));
+    expect(orders.some(d => d.prop === '--order-card-width')).toBe(true);
+    expect(orders.some(d => d.selector.includes('#command-grid') && d.prop === 'grid-template-columns' &&
+      /repeat\(auto-fill,.*var\(--order-card-width\)/.test(d.value))).toBe(true);
+    expect(orders.some(d => d.selector.includes('#command-grid') && d.prop === 'gap' && d.value === 'var(--order-card-gap)')).toBe(true);
+    expect(orders.some(d => d.selector.includes('#selection-panel > #sel-queue') && d.prop === 'max-height')).toBe(true);
   });
 
   it('keeps a carrying villager’s amount and resource name on the same line', () => {

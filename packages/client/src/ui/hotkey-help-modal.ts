@@ -49,6 +49,39 @@ const sections: ReadonlyArray<readonly [string, readonly HelpRow[]]> = [
   ]],
 ] as const;
 
+function bindHelpTabs(dialog: HTMLDialogElement): void {
+  const tabs = [...dialog.querySelectorAll<HTMLButtonElement>('.hotkey-tabs > button')];
+  const body = dialog.querySelector<HTMLElement>('.hotkey-sections')!;
+  const panes = [...body.querySelectorAll<HTMLElement>(':scope > section')];
+  let selected = -1;
+  const select = (index: number) => {
+    if (index !== selected) body.scrollTop = 0;
+    selected = index;
+    for (const [i, tab] of tabs.entries()) {
+      tab.setAttribute('aria-selected', String(i === index));
+      tab.tabIndex = i === index ? 0 : -1;
+      panes[i]!.hidden = i !== index;
+    }
+  };
+  for (const [index, tab] of tabs.entries()) {
+    tab.addEventListener('click', () => select(index));
+    tab.addEventListener('keydown', event => {
+      let next: number;
+      switch (event.key) {
+        case 'ArrowLeft': next = (index + tabs.length - 1) % tabs.length; break;
+        case 'ArrowRight': next = (index + 1) % tabs.length; break;
+        case 'Home': next = 0; break;
+        case 'End': next = tabs.length - 1; break;
+        default: return;
+      }
+      event.preventDefault();
+      select(next);
+      tabs[next]?.focus();
+    });
+  }
+  select(0);
+}
+
 export function mountHotkeyHelp(onSelect: (shortcut: SelectionShortcut) => void, canSelect: () => boolean): () => void {
   const button = document.createElement('button');
   button.type = 'button';
@@ -69,16 +102,18 @@ export function mountHotkeyHelp(onSelect: (shortcut: SelectionShortcut) => void,
     <header class="campaign-header">
       <div class="campaign-heading">
         <span class="campaign-header-mark" aria-hidden="true">${hudIcon('helpBar')}</span>
-        <h2 id="hotkey-help-title">快捷键与进阶战术</h2>
-        <span class="campaign-subtitle">编队、阵型与战场调度速查</span>
+        <h2 id="hotkey-help-title">快捷键</h2>
       </div>
       <button class="campaign-close" aria-label="关闭速查卡" data-tip-title="关闭" data-tip-key="Esc / F1">${hudIcon('close')}</button>
     </header>
-    <div class="hotkey-sections">${sections.map(([heading, rows]) => `
-      <section><h3>${heading}</h3><dl>${rows.map(([keys, action, shortcut]) =>
+    <div class="hotkey-tabs" role="tablist" aria-label="快捷键分类">${sections.map(([heading], i) =>
+      `<button type="button" role="tab" id="hotkey-tab-${i}" aria-controls="hotkey-pane-${i}">${heading}</button>`).join('')}</div>
+    <div class="hotkey-sections">${sections.map(([, rows], i) => `
+      <section role="tabpanel" id="hotkey-pane-${i}" aria-labelledby="hotkey-tab-${i}" tabindex="0" ${i === 0 ? '' : 'hidden'}><dl>${rows.map(([keys, action, shortcut]) =>
         `<div><dt><kbd>${keys}</kbd></dt><dd>${shortcut
-          ? `<button type="button" class="bar-button" data-select="${shortcut}">${action}</button>` : action}</dd></div>`).join('')}</dl></section>`).join('')}
+          ? `<button type="button" class="hotkey-action" data-select="${shortcut}">${action}${hudIcon('attackMove')}</button>` : action}</dd></div>`).join('')}</dl></section>`).join('')}
     </div></section>`;
+  bindHelpTabs(dialog);
   dialog.querySelector('.campaign-close')!.addEventListener('click', () => dialog.close());
   const actions = dialog.querySelectorAll<HTMLButtonElement>('button[data-select]');
   for (const action of actions) action.addEventListener('click', () => {
@@ -97,6 +132,7 @@ export function mountHotkeyHelp(onSelect: (shortcut: SelectionShortcut) => void,
     for (const action of actions) action.disabled = !canSelect();
     dialog.showModal();
     button.setAttribute('aria-expanded', 'true');
+    dialog.querySelector<HTMLElement>('.hotkey-tabs [aria-selected="true"]')?.focus({ preventScroll: true });
   };
   button.addEventListener('click', open);
   return open;

@@ -3,7 +3,8 @@ import type { ContentRegistry } from '@empire/data';
 import type { AssetManager } from '../assets/asset-manager.js';
 import { assets, registry } from '../app/game-state.js';
 import { hudIcon, techIconKey, type HudIconKey } from './svg-icons.js';
-import { eraArtKey, technologyArtKey, technologyArtMarkup } from './technology-icon-art.js';
+import { eraArtKey, technologyArtKey, technologyLineArtMarkup } from './technology-icon-art.js';
+import { commandSubjectIcon } from './command-icon-art.js';
 
 export type ProductionSubject = { kind: ProductionQueueItemView['kind'] | 'turret' | 'building'; id: string };
 export type ProductionIcon = { url?: string; glyph: HudIconKey; artKey?: string };
@@ -64,7 +65,8 @@ export function resolveProductionIcon({ kind, id }: ProductionSubject, style: Ar
   const art = researchSubject(tech, source.registry);
   const key = technologyArtKey(id);
   const url = iconUrl(tech.iconKey) ?? iconUrl('tech_' + id) ?? iconUrl(id);
-  return key ? { url, glyph: art.glyph, artKey: key } : { url: url ?? iconUrl(art.subjectId), glyph: art.glyph };
+  const resolved = { url: url ?? iconUrl(art.subjectId), glyph: art.glyph };
+  return key ? { ...resolved, artKey: key } : resolved;
 }
 
 export function productionName({ kind, id }: ProductionSubject): string {
@@ -79,15 +81,27 @@ export function productionName({ kind, id }: ProductionSubject): string {
 
 // A stable instance name keeps a focused queue button mounted across progress-only ticks.
 export function productionIconMarkup(icon: ProductionIcon, imageClass = '', instance?: string): string {
-  if (!icon.url) return icon.artKey ? technologyArtMarkup(icon.artKey, instance) : hudIcon(icon.glyph, 'hud-svg', instance);
+  if (icon.artKey) return technologyLineArtMarkup(icon.artKey);
+  if (!icon.url) return hudIcon(icon.glyph, 'hud-svg', instance);
   const src = icon.url.replaceAll('&', '&amp;').replaceAll('"', '&quot;').replaceAll('<', '&lt;');
-  return `<img${imageClass ? ` class="${imageClass}"` : ''} src="${src}" alt="" data-production-fallback="${icon.glyph}"${icon.artKey ? ` data-product-art="${icon.artKey}"` : ''}>`;
+  return `<img${imageClass ? ` class="${imageClass}"` : ''} src="${src}" alt="" data-production-fallback="${icon.glyph}">`;
+}
+
+export function fieldProductionIconMarkup({ kind, id }: ProductionSubject, definitions: ContentRegistry = registry): string {
+  const className = 'hud-svg field-command-icon';
+  if (kind === 'age') return technologyLineArtMarkup('age-' + id) || hudIcon('ageUp', className);
+  const drawing = commandSubjectIcon(kind, id, definitions.entities.get(id)?.tags ?? []);
+  if (drawing) return drawing;
+  const technology = technologyLineArtMarkup(id);
+  if (technology) return technology;
+  const tech = definitions.techs.get(id);
+  return hudIcon(tech ? researchSubject(tech, definitions).glyph : 'research', className);
 }
 
 function replaceFailedPortrait(event: Event): void {
   const image = event.target;
   if (!(image instanceof HTMLImageElement) || !image.dataset.productionFallback) return;
-  image.outerHTML = image.dataset.productArt ? technologyArtMarkup(image.dataset.productArt) : hudIcon(image.dataset.productionFallback as HudIconKey);
+  image.outerHTML = hudIcon(image.dataset.productionFallback as HudIconKey);
 }
 
 export function bindProductionIconFallback(container: HTMLElement): void {

@@ -2,7 +2,7 @@ import { FogState, MILLI_TILE, SIM_TPS, type FlareIntent, type RenderSnapshot, t
 import { game, registry, sound } from '../app/game-state.js';
 import { RESOURCE_ZH } from '../app/entity-presentation.js';
 import { signalLabels } from './flare-wheel.js';
-import { hudIcon } from './svg-icons.js';
+import { hudIcon, type HudIconKey } from './svg-icons.js';
 
 export const victoryObjective: Record<VictoryCountdown['kind'], string> = {
   wonder: '帝国奇观', relics: '全圣物', sacred_sites: '圣地控制',
@@ -18,6 +18,9 @@ type Report = {
 };
 const flareTones: Record<FlareIntent, Report['tone']> = {
   attack: 'combat', defend: 'combat', resources: 'economy', ping: 'diplomacy',
+};
+const reportIcons: Record<Report['tone'], HudIconKey> = {
+  combat: 'techWeapons', milestone: 'ageUp', diplomacy: 'diplomacy', economy: 'techEconomy',
 };
 type Tribute = Extract<SimEvent, { type: 'tribute_sent' }>;
 
@@ -107,6 +110,7 @@ export class EventTicker {
   private cameraFrame = 0;
   private readonly list = document.createElement('div');
   private readonly toggle = document.createElement('button');
+  private readonly count = document.createElement('span');
 
   constructor(private readonly container: HTMLElement) {
     this.list.id = 'battle-report-list';
@@ -117,6 +121,10 @@ export class EventTicker {
     this.toggle.type = 'button';
     this.toggle.className = 'battle-report-toggle';
     this.toggle.setAttribute('aria-controls', this.list.id);
+    this.toggle.innerHTML = `${hudIcon('policy')}<span>战报</span>`;
+    this.count.className = 'battle-report-count';
+    this.count.setAttribute('aria-hidden', 'true');
+    this.toggle.append(this.count);
     this.toggle.addEventListener('click', () => {
       container.classList.toggle('history-open');
       this.list.scrollTop = 0;
@@ -130,7 +138,8 @@ export class EventTicker {
     const open = this.container.classList.contains('history-open');
     this.toggle.hidden = this.rows.length === 0;
     this.toggle.setAttribute('aria-expanded', String(open));
-    this.toggle.textContent = open ? '收起战报' : `战报 · ${this.rows.length}`;
+    this.toggle.setAttribute('aria-label', `${open ? '收起' : '展开'}战报历史，共 ${this.rows.length} 条`);
+    this.count.textContent = String(this.rows.length);
   }
 
   update(snapshot: RenderSnapshot): void {
@@ -190,22 +199,22 @@ export class EventTicker {
     const element = document.createElement(place ? 'button' : 'div');
     element.className = 'battle-report live';
     element.dataset.tone = tone;
+    element.innerHTML = hudIcon(flare ? signalLabels[flare.intent][0] : reportIcons[tone], 'hud-svg report-kind');
     const copy = document.createElement('span');
     copy.className = 'report-copy';
     copy.textContent = text;
-    element.append(copy);
     if (flare) {
       element.dataset.intent = flare.intent;
       const badge = document.createElement('b');
       badge.className = 'flare-badge';
       badge.textContent = flare.sender;
-      element.prepend(badge);
-      badge.insertAdjacentHTML('afterend', hudIcon(signalLabels[flare.intent][0]));
+      element.append(badge);
     }
+    element.append(copy);
     if (place) {
       const { x, y } = place;
       element.title = locationLabel ?? '移至事发地点';
-      if (!flare) element.insertAdjacentHTML('beforeend', hudIcon('signalPin'));
+      if (!flare) element.insertAdjacentHTML('beforeend', hudIcon('signalPin', 'hud-svg report-locate'));
       element.addEventListener('click', () => this.focus(x / MILLI_TILE, y / MILLI_TILE));
     }
     this.list.prepend(element);
