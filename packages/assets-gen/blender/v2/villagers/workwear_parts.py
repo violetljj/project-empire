@@ -36,39 +36,55 @@ def rings(sections, columns, *, wrinkle=0, center_x=0):
     return result
 
 
+def cut_torso_section(surface, z, side_ease, front_ease, back_ease):
+    # Tape-measure the horizontal section of the donor and add pattern ease.
+    center = Vector((.001,.024,z))
+    directions = ((-1,0,0),(1,0,0),(0,-1,0),(0,1,0))
+    radii = [surface.ray_cast(center,Vector(direction),.35)[3] for direction in directions]
+    if any(radius is None for radius in radii):
+        raise ValueError(f"Torso measurement at z={z} did not meet the donor")
+    left,right,front,back = radii
+    return z,max(left,right)+side_ease,front+front_ease,back+back_ease,center.y
+
+
 def hood(body):
-    # Two sides join at the crown. The pinned opening runs over the brow and to the front throat.
-    profile = interpolated(((1.788,.036,.037,.034,.10), (1.775,.071,.073,.067,.27),
-                            (1.738,.104,.107,.091,.54), (1.686,.115,.126,.100,.85),
-                            (1.630,.112,.120,.103,.83), (1.580,.103,.106,.105,.72),
-                            (1.536,.126,.110,.120,.59), (1.512,.142,.116,.136,.48)))
+    # Each arch runs continuously from cheek to cheek. The first one is the
+    # turned face opening, and the last one falls across the back of the neck.
+    profile = interpolated(((-.087,-.044,1.751,1.524,.111),
+                            (-.067,-.028,1.774,1.501,.116),
+                            (-.029,-.008,1.790,1.486,.120),
+                            (.018,.019,1.796,1.479,.120),
+                            (.061,.051,1.786,1.473,.120),
+                            (.105,.085,1.756,1.471,.115),
+                            (.137,.113,1.695,1.467,.106),
+                            (.120,.126,1.536,1.473,.086)))
     rows, anchors = [], {}
-    cols = 33
-    for row, (z,width,front,back,opening) in enumerate(profile):
+    cols = 27
+    for row, (upper_y,lower_y,crest,hem,width) in enumerate(profile):
         line = []
+        depth = row/(len(profile)-1)
         for j in range(cols):
-            a = opening + (tau-2*opening)*j/(cols-1)
-            below = row/(len(profile)-1)
-            gather = (.005*sin(5*a+.69*row) + .004*sin(9*a-.31*row))*below
-            droop = .030*(1-cos(a))*.5*below**3
-            line.append(((width+gather)*sin(a), .029 + .016*below - ((front if cos(a)>0 else back)+gather)*cos(a),
-                         z-droop+.010*sin(a)*below))
-            if row in (0,1) or j in (0,cols-1):
-                anchors[row*cols+j] = 1 if row in (0,1) or row in (4,5,6,11) else .82
-            elif j in (1,cols-2) and 4 <= row <= 11:
-                anchors[row*cols+j] = .45
+            angle = pi*(.5-j/(cols-1))
+            side, crown = sin(angle), cos(angle)
+            gather = .006*sin(6*angle+4*depth)*side**2*depth
+            # Widen at the temples and let the two sides curl back in under the jaw.
+            span = width*(.72+.28*sin(2*angle)**2)
+            line.append(((span+gather)*side, upper_y+(lower_y-upper_y)*side**2,
+                         hem+(crest-hem)*crown+gather))
+            if row == 0 or (crest > 1.725 and abs(angle) < .36):
+                anchors[row*cols+j] = 1
+            elif j in (0,cols-1) and row <= 3:
+                anchors[row*cols+j] = .55
         rows.append(line)
-    # A sewn closing dart, above and just behind the brow.
-    rows[0] = [(.08*x, .046+.10*(y-.046), z+.004) for x,y,z in rows[0]]
     return [drape("Hood · linen crown and neck fall",rows,anchors,"hood",mass=.24,bending=.31,
-                  layered=(body,),facing=.005)]
+                  layered=(body,),facing=.005,retain=(5,11))]
 
 
 def mantle(body, shirt, sleeves):
     cols, height = 48, 9
     rows = []
     for row in range(height):
-        t = row/(height-1)
+        t = .69*row/(height-2) if row < height-1 else 1
         line = []
         for i in range(cols):
             a = pi+tau*i/cols
@@ -89,7 +105,7 @@ def mantle(body, shirt, sleeves):
                   closed=True,layered=(body,shirt,*sleeves),facing=.007,hem_team=True,retain=(7,))]
 
 
-def sleeve(body, side):
+def sleeve(body, side, bodice):
     arm = body.parent.data.bones
     shoulder = arm[f"Arm.{side}"].head_local
     elbow = arm[f"Fore.{side}"].head_local
@@ -101,6 +117,7 @@ def sleeve(body, side):
     direction = (wrist-shoulder).normalized()
     front = (Vector((0,-1,0)) - direction*direction.dot(Vector((0,-1,0)))).normalized()
     across = front.cross(direction).normalized()
+    shoulder_seam = surface_tree(bodice.game)
     cols = 27
     rows = []
     for k,(t,width,depth) in enumerate(interpolated(stations)):
@@ -116,7 +133,11 @@ def sleeve(body, side):
             pinch = .048*sin(a+.38)
             bunched = .023*exp(-((t-.90-pinch)/.059)**2) + .020*exp(-((t-1.13+pinch)/.073)**2)
             wrinkle += bunched*(.57+.43*max(0,cos(a-.65)))
-            ring.append(center + (width+wrinkle)*sin(a)*across + (depth+wrinkle)*cos(a)*front)
+            point = center + (width+wrinkle)*sin(a)*across + (depth+wrinkle)*cos(a)*front
+            if k < 4:
+                stitched,normal,_,_ = shoulder_seam.find_nearest(point)
+                point = (stitched-.011*normal).lerp(point,ease(0,4,k))
+            ring.append(point)
         rows.append(ring)
     pins = {i: 1 for i in range(cols)} | {cols+i:.60 for i in range(cols)}
     pins.update({12*cols+i:.32 for i in range(cols)})
@@ -138,9 +159,11 @@ def hose(body, direction):
 
 def tunic(body):
     # Flared skirt sewn to a shoulder and waist block rather than copied from the torso.
-    sections = interpolated(((1.536,.103,.084,.094,.033),(1.487,.153,.116,.111,.029),
-                             (1.411,.207,.166,.132,.028),(1.311,.185,.171,.145,.019),
-                             (1.173,.171,.158,.128,.023),(1.054,.185,.166,.143,.027),
+    tape = surface_tree(body)
+    sections = interpolated((cut_torso_section(tape,1.536,.028,.027,.025),(1.487,.153,.116,.111,.029),
+                             (1.411,.207,.166,.132,.028),cut_torso_section(tape,1.311,.020,.019,.026),
+                             cut_torso_section(tape,1.173,.020,.019,.031),
+                             cut_torso_section(tape,1.054,.026,.017,.039),
                              (.978,.202,.164,.148,.024),(.883,.227,.178,.168,.021),
                              (.773,.254,.195,.191,.018),(.676,.276,.197,.203,.017),
                              (.624,.283,.210,.202,.021),(.592,.282,.208,.202,.025)))
@@ -164,7 +187,7 @@ def tunic(body):
     pins.update({waist*cols+i:.95 for i in range(cols)})
     shirt = drape("Tunic · rust wool body and gathered skirt",rows,pins,"rust",mass=.33,bending=.38,
                   closed=True,layered=(body,),facing=.0068)
-    return [shirt,sleeve(body,"L"),sleeve(body,"R"),hose(body,-1),hose(body,1)]
+    return [shirt,sleeve(body,"L",shirt),sleeve(body,"R",shirt),hose(body,-1),hose(body,1)]
 
 
 def apron(body, shirt):
@@ -202,9 +225,11 @@ def surface_tree(obj):
                                 [face.vertices for face in obj.data.polygons])
 
 
-def belt_and_pouch(body, shirt, apron_panel):
+def belt_and_pouch(body, shirt, apron_panel=None):
     cols = 40
-    fabric = [surface_tree(piece.game) for piece in (shirt,apron_panel)]
+    layers = (shirt,apron_panel) if apron_panel else (shirt,)
+    fabric = [surface_tree(piece.game) for piece in layers]
+    colliders = tuple(piece.high for piece in layers)
 
     def cloth_radius(center,out):
         start = center+.55*out
@@ -224,24 +249,25 @@ def belt_and_pouch(body, shirt, apron_panel):
         belt_rows.append(ring)
     belt_pins = {row*cols+i:1 if row in (0,4) else .92 for row in range(5) for i in range(cols)}
     belt = drape("Belt · split leather strap",belt_rows,belt_pins,"belt",mass=.38,bending=.73,
-                 closed=True,layered=(body,shirt.high,apron_panel.high),facing=.0047,along=4,retain=(2,))
+                 closed=True,layered=(body,*colliders),facing=.0047,along=4,retain=(2,))
     # Retopology must leave room for the leather facing against the reduced tunic.
     samples = cols//2
     for vertex in belt.game.data.vertices:
         z = waist_rows[2*(vertex.index//samples)]
         center = Vector((0,.024,z))
         direction = Vector((vertex.co.x,vertex.co.y-.024,0)).normalized()
-        vertex.co = center+(cloth_radius(center,direction)+.020)*direction
+        allowance = .020 if apron_panel else .014
+        vertex.co = center+(cloth_radius(center,direction)+allowance)*direction
     belt.game.data.update()
     strap_center = belt.game.data.vertices[samples+samples//2].co
-    pouch_loop = belt.game.data.vertices[samples+samples//2+3].co
+    pouch_loop = belt.game.data.vertices[samples+samples//2+(3 if apron_panel else 4)].co
     center_x = pouch_loop.x+.019
     # Set the hanging leather outside the gathered linen before starting collision.
     pocket_profile = []
     for z,width,depth,back in ((1.014,.046,.023,.028),(.976,.065,.035,.031),(.918,.070,.041,.030),
                                (.863,.056,.032,.024),(.849,.041,.025,.019)):
         front = min(
-            (vertex.co.y for panel in (shirt.high,apron_panel.high) for vertex in panel.data.vertices
+            (vertex.co.y for panel in colliders for vertex in panel.data.vertices
              if abs(vertex.co.x-center_x)<width+.009 and abs(vertex.co.z-z)<.023),
             default=pouch_loop.y,
         )
@@ -249,7 +275,7 @@ def belt_and_pouch(body, shirt, apron_panel):
         pocket_profile.append((z,width,depth,back,y))
     pocket_rows = rings(interpolated(pocket_profile),20,center_x=center_x,wrinkle=.004)
     pocket = drape("Belt · sewn leather pouch",pocket_rows,{i:1 for i in range(20)},"pouch",mass=.34,
-                   bending=.55,closed=True,layered=(body,apron_panel.high),facing=.0042,along=3,across=3)
+                   bending=.55,closed=True,layered=(body,colliders[-1]),facing=.0042,along=3,across=3)
     flap_rows = []
     mouth_front = pocket_profile[0][4]-pocket_profile[0][2]
     pouch_front = pocket_profile[2][4]-pocket_profile[2][2]

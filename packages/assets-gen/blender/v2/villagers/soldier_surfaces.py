@@ -8,53 +8,109 @@ import numpy as np
 
 from heraldry import TEAM_MATERIAL
 from mesh import UV_SURFACE, activate
-from units_surface import atlas_surface, colored_texels
+from pbr_craft import smooth_field
+from units_surface import atlas_surface, colored_texels, shared_maps
 from villagers.body import GAME_SCALE
-from villagers.workwear_maps import CELL, MARGIN, SIZE, assign_faces, cell, project, remap
+from villagers.workwear_maps import CELL, MARGIN, SIZE, assign_faces, cell, linear_dye, project, remap
 
 
 SURFACES = {
-    "quilt": ("quilt","b8a07a","linseed"),
+    "quilt": ("linen","b8a07a","linseed"),
     "mail": ("armour","858983","forge"),
-    "surcoat": ("cloth","cec0a6","trim"),
-    "trousers": ("cloth","766451","linseed"),
-    "deel": ("quilt","a8997b","felt_edge"),
-    "deel_binding": ("cloth","cec0a6","felt_edge"),
+    "surcoat": ("wool","cec0a6","trim"),
+    "trousers": ("wool","766451","linseed"),
+    "deel": ("wool","a8997b","felt_edge"),
+    "deel_binding": ("linen","cec0a6","felt_edge"),
     "belt": ("leather","654634","belt"),
-    "linseed": ("cloth","9b805d",None),
+    "linseed": ("linen","9b805d",None),
     "forge": ("armour","575954",None),
-    "trim": ("cloth","b09a71",None),
-    "felt_edge": ("quilt","bba583",None),
+    "trim": ("wool","b09a71",None),
+    "felt_edge": ("felt","bba583",None),
 }
 
 
-def sheets(kind, relief, shape):
+def cloth_texels(profile, dye):
+    albedo, weave, shared_orm = shared_maps("cloth_"+profile,CELL)
+    value = albedo @ np.array((.2126,.7152,.0722),np.float32)
+    field = smooth_field(smooth_field(value,2),6)
+    fibres = value-field
+    fibres /= max(.009,float(np.percentile(abs(fibres),85)))
+    fibres = np.clip(fibres,-1.7,1.7)
+    dye_variation = np.clip((field-np.median(field))*.72,-.05,.05)
+    pigment = linear_dye(dye)*(1+.084*fibres+dye_variation)[...,None]
+    orm = shared_orm.copy()
+    orm[...,1] = np.clip(orm[...,1]+.054*fibres,.76,.98)
+    orm[...,2] = 0
+    return pigment, weave, orm, fibres
+
+def cloth_seams(kind, u, v, sleeve):
+    hem = .068+.009*np.sin(tau*(3*u+.10))+.004*np.sin(tau*7*u)
+    hem_seam = np.exp(-((v-hem)/.011)**2)
+    collar = np.exp(-((v-.945)/.010)**2)
+    cut = np.minimum(u,1-u)
+    if kind in ("surcoat","deel","quilt") and not sleeve:
+        cut = np.minimum(abs(u-.251-.010*v),abs(u-.749+.010*v))
+    side = np.exp(-((cut-.026)/.010)**2)
+    stitch = hem_seam*np.maximum(0,np.cos(tau*48*u))
+    seam = .12*hem_seam+.078*collar+.069*side
+    bright_edge = .039*np.exp(-((v-hem+.018)/.011)**2)+.070*stitch
+    return np.exp(-(v/.047)**2), bright_edge-seam
+
+
+def folded_shading(kind, u, v, sleeve, drape, contact, curvature):
+    # The base colour carries the large folds on VAT meshes without texture normals.
+    slope = smooth_field(smooth_field(.49*drape[...,0]-.34*drape[...,1],1),3)
+    cavity = .57*np.minimum(curvature,0)+.57*(contact-1)
+    variation = np.clip(slope+cavity,-.36,.24)
+    if sleeve:
+        # Compression creases follow the modelled bends on the donor's elbow.
+        bend = np.sin(tau*u)
+        upper = v-.481-.030*bend
+        lower = v-.362+.041*bend
+        variation -= .097*np.exp(-(upper/.034)**2)+.072*np.exp(-(lower/.034)**2)
+        variation += .059*np.exp(-((upper+.040)/.029)**2)+.038*np.exp(-((lower+.047)/.032)**2)
+    elif kind in ("surcoat","deel"):
+        # Six skirt pleats open up from the belt. Keep their valleys readable at RTS zoom.
+        skirt = np.clip((.451-v)/.451,0,1)
+        gather = np.clip(skirt/.22,0,1)*(1-.51*skirt)
+        phase = tau*6*u+.55-skirt*np.sin(tau*u)
+        trough = (.5-.5*np.cos(phase))**4
+        variation += gather*(.16*np.sin(phase)-.094*trough)
+    return variation
+
+
+def sheets(kind, relief, shape, *, sleeve=False):
     profile, dye, _ = SURFACES[kind]
-    pigment, weave, orm = colored_texels(profile,dye,CELL)
+    cloth = profile in ("linen","wool","felt")
+    if cloth:
+        pigment, weave, orm, fibres = cloth_texels(profile,dye)
+    else:
+        pigment, weave, orm = colored_texels(profile,dye,CELL)
     coords = np.clip((np.arange(CELL,dtype=np.float32)-MARGIN+.5)/(CELL-2*MARGIN),0,1)
     u,v = np.meshgrid(coords,coords)
     seen = shape[...,2]>.1
     contact = np.where(seen,np.clip(shape[...,1],.42,1),1)
     curvature = np.where(seen,np.clip((shape[...,0]-.50)*5,-.32,.31),0)
-    fray = np.exp(-(v/.065)**2)
-    lower = (1-v)**3
-    fibre = np.sin(tau*(6.3*u+1.8*v))*np.sin(tau*(3.7*v-.55*u))
-    line = np.exp(-((v-.070)/.009)**2)
-    stitch = line*(np.cos(tau*56*u)>.43)
-    variation = .067*fibre + .061*fray - .14*lower - .09*line + .11*stitch
-    variation += .29*curvature + .27*(contact-1)
-    if kind=="mail":
-        variation *= .56
-    if kind in ("trim","linseed","felt_edge"):
-        variation += .055*np.cos(tau*(51*u+.29*np.sin(tau*2.6*v)))*np.sin(tau*13*v)
-    if kind=="deel_binding":
-        woven = np.sin(tau*(3*u+12*v))
-        variation += .056*woven + .038*fray
-
-    normal = np.where(seen[...,None],relief[...,:3]*2-1,(0,0,1)).astype(np.float32)
-    normal[...,:2] *= 1.18 if kind=="mail" else 1.50
-    normal[...,:2] += (weave[...,:2]*2-1) * (.20 if kind=="mail" else .59)
-    if kind=="mail":
+    drape = np.where(seen[...,None],relief[...,:3]*2-1,(0,0,1)).astype(np.float32)
+    normal = drape.copy()
+    normal[...,:2] *= 1.46 if cloth else 1.18
+    normal[...,:2] += (weave[...,:2]*2-1) * (.51 if cloth else .20)
+    dust = (1-v)**3
+    variation = .16*curvature+.18*(contact-1)
+    if cloth:
+        edge, seam = cloth_seams(kind,u,v,sleeve)
+        mottling = np.sin(tau*(1.9*u+.65*v))*np.sin(tau*(1.35*v-.53*u))
+        grime = .23*dust*(.89+.11*np.cos(tau*(3*u-.51*v)))
+        folds = folded_shading(kind,u,v,sleeve,drape,contact,curvature)
+        variation = np.where(seen,folds,0)
+        variation += .075*mottling+seam-grime+edge*(.10+.051*fibres)
+        if kind in ("linseed","trim","felt_edge","deel_binding"):
+            braid = np.sin(tau*(4*u+11*v))
+            variation += .039*braid
+    elif kind=="belt":
+        edge = np.minimum(v,1-v)
+        variation += .14*np.exp(-(edge/.074)**2)-.095*np.exp(-((edge-.135)/.025)**2)
+    elif kind=="mail":
         # Staggered rings alternate their lean. The iron scan supplies the smaller wear marks.
         column,row = 21*u,13*v
         first = ring_relief(column,row,.36)
@@ -66,18 +122,21 @@ def sheets(kind, relief, shape):
         variation += .52*wire-.37
         orm[...,1] = .66-.16*wire
         orm[...,2] = .54+.30*wire
-    elif kind=="quilt":
-        # Padded tubes between compressed stitch channels. Their coarse shape is in the drape bake.
-        phase = tau*(14*u+.18*np.sin(tau*.65*v))
-        valley = (.5+.5*np.cos(phase))**10
-        seam_thread = valley*(np.cos(tau*72*v)>.35)
-        variation += .10*np.sin(phase)-.21*valley+.14*seam_thread
-        normal[...,0] += .31*np.sin(phase)
-        normal[...,1] += .064*np.sin(tau*72*v)*valley
+
+    if kind=="quilt":
+        # Longitudinal quilting follows the measured relief on the gambeson body.
+        phase = tau*(9 if sleeve else 14)*u+.17*np.sin(tau*(1-v))
+        loft = np.cos(phase)
+        valley = (.5-.5*loft)**9
+        seam_thread = valley*np.maximum(0,np.cos(tau*63*v))
+        variation += .14*loft-.15*valley+.10*seam_thread
+        normal[...,0] += .29*np.sin(phase)
+        normal[...,1] += .054*np.sin(tau*63*v)*valley
+
     normal /= np.maximum(.001,np.linalg.norm(normal,axis=-1,keepdims=True))
-    pigment = np.clip(pigment*(1+variation[...,None]),0,1)
-    orm[...,0] *= (.76+.24*contact)
-    orm[...,1] = np.clip(orm[...,1]+.076*lower-.042*curvature,.38,.97)
+    pigment = np.clip(pigment*np.clip(1+variation[...,None],.47,1.35),0,1)
+    orm[...,0] *= .69+.31*contact
+    orm[...,1] = np.clip(orm[...,1]+.066*dust-.042*curvature,.38,.98)
     return pigment, .5+.5*normal, orm
 
 
@@ -126,7 +185,8 @@ def pack_soldier_cloth(groups):
     for i,name in enumerate(names):
         x,y = cell(i)
         region = np.s_[y:y+CELL,x:x+CELL]
-        for texture,value in zip(atlas,sheets(name,normal[region],shape[region]),strict=True):
+        sleeve = i<len(panels) and "sleeve" in panels[i].game.name
+        for texture,value in zip(atlas,sheets(name,normal[region],shape[region],sleeve=sleeve),strict=True):
             texture[region][...,:3] = value
     base = atlas_surface("Soldier fitted cloth and iron",atlas,metal=True)
     team = base.copy()

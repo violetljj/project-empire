@@ -10,10 +10,12 @@ from villagers.garments import tools_and_belt
 from villagers.textiles import assign_atlas, make_atlas
 from villagers.workwear_maps import pack_workwear
 from villagers.workwear_parts import apron, belt_and_pouch, boots, hood, mantle, tunic
+from villagers import steppe_workwear
 
 
 IDENTITY = "v2_villager_west_europe"
 LIBRARY = "aegis-villager-workwear.blend"
+LIBRARIES = {IDENTITY: LIBRARY, "v2_villager_steppe_nomad": "steppe-villager-workwear.blend"}
 
 
 def work_axe():
@@ -64,7 +66,7 @@ def weight_hem(obj):
                 group.add([vertex.index],pull*mix,"REPLACE")
 
 
-def exposed_skin(body):
+def exposed_skin(body, *, steppe=False):
     bones = body.parent.data.bones
     forearms = {
         side: (bones[f"Fore.{side}"].head_local,bones[f"Hand.{side}"].head_local)
@@ -77,7 +79,11 @@ def exposed_skin(body):
         fore = wrist-elbow
         # The skin ends inside the turned cuff, so a bent wrist cannot pull free of it.
         hand = abs(x)>.25 and z>.72 and (face.center-elbow).dot(fore)>.44*fore.length_squared
-        face_opening = z>1.542 and abs(x)<.127 and y<.067-.09*ease(1.65,1.77,z)
+        if steppe:
+            brim = 1.708-.045*ease(-.065,.088,y)-.035*ease(.035,.084,abs(x))
+            face_opening = 1.528<z<brim and abs(x)<.127
+        else:
+            face_opening = z>1.542 and abs(x)<.127 and y<.067-.09*ease(1.65,1.77,z)
         tags.append(None if hand or face_opening else "covered")
     skin = body_subset(body,tags,skin=True)
     soften_skin(skin)
@@ -97,7 +103,7 @@ def group_components(groups):
                     original.objects.unlink(piece.game)
 
 
-def dress(body, rig, library):
+def dress(body, rig, library, *, steppe=False):
     scene = bpy.context.scene
     fps = scene.render.fps
     scene.render.fps = 24
@@ -105,22 +111,30 @@ def dress(body, rig, library):
     for vertex in body.data.vertices:
         vertex.co = head_proportions(vertex.co)
     body.data.update()
-    shirt = tunic(body)
-    cowl = hood(body)
-    shoulders = mantle(body,shirt[0].high,(shirt[1].high,shirt[2].high))
-    front = apron(body,shirt[0])
-    leather = belt_and_pouch(body,shirt[0],front[0])
+    if steppe:
+        shirt = steppe_workwear.coat(body)
+        cowl = steppe_workwear.cap(body)
+        shoulders = steppe_workwear.shoulders(body,shirt)
+        front = steppe_workwear.overlap(shirt[0])
+        leather = belt_and_pouch(body,shirt[0])
+    else:
+        shirt = tunic(body)
+        cowl = hood(body)
+        shoulders = mantle(body,shirt[0].high,(shirt[1].high,shirt[2].high))
+        front = apron(body,shirt[0])
+        leather = belt_and_pouch(body,shirt[0],front[0])
     footwear = boots(body)
-    groups = [("01 Hood",cowl),("02 Mantle",shoulders),("03 Tunic",shirt),
-              ("04 Apron",front),("05 Belt and pouch",leather),("06 Boots",footwear)]
+    groups = [("01 Cap" if steppe else "01 Hood",cowl),("02 Mantle",shoulders),("03 Tunic",shirt),
+              ("04 Overlap" if steppe else "04 Apron",front),("05 Belt and pouch",leather),("06 Boots",footwear)]
     cut_skirt_vents(shirt[0].game)
     panels = [piece for _,group in groups for piece in group]
     pack_workwear(panels)
-    skin = exposed_skin(body)
+    skin = exposed_skin(body,steppe=steppe)
     for piece in panels:
-        transfer_weights(body,piece.game,lower=piece in front)
+        transfer_weights(body,piece.game,lower=not steppe and piece in front)
     weight_hem(shirt[0].game)
-    weight_hem(front[0].game)
+    if not steppe:
+        weight_hem(front[0].game)
     bpy.data.objects.remove(body,do_unlink=True)
     objects = [skin,*(piece.game for piece in panels)]
     counts = []

@@ -21,50 +21,19 @@ sys.path[:0] = [str(V2), str(V2.parent)]
 from finish import pack_png_textures, verify_glb
 from heraldry import TEAM_MATERIAL
 from units_build import bake_vat
-from villagers.body import (
-    GAME_SCALE, SCALE, adapt_boots, body_subset, body_tags, cloth_turnbacks, fit, head_proportions,
-    merge, select, shell, soften_skin,
-)
-from villagers.cowl import hood, shoulder_cloth
-from villagers.garments import AXE_LENGTH, GRIP, apron, fitted_kit, tunic_panels
+from villagers.body import GAME_SCALE, fit, select
+from villagers.garments import AXE_LENGTH, GRIP
 from villagers.motion import CLIPS, MOTION_FPS, _read_clips, retarget_villager
 from villagers import spearman, workwear
-from villagers.textiles import assign_atlas, bake_joined, make_atlas
 
 
-UNITS = {f"v2_villager_{style}": style for style in ("west_europe", "steppe_nomad")}
-UNITS[spearman.ID] = spearman.WEST
+UNITS = {f"v2_{role}_{style}": style
+         for style in ("west_europe", "steppe_nomad")
+         for role in ("villager", "spearman", "shield_swordsman", "archer")}
+MOUNTED = {"v2_knight_west_europe": "west_europe", "v2_steppe_mangudai_steppe_nomad": "steppe_nomad"}
+UNITS.update(MOUNTED)
 MOTION_SOURCES = ROOT / "packages/client/public/assets/models/v2"
 AUTHORING = V2 / "authoring"
-
-
-def clothing(parts, identity, scratch, *, mesh_occlusion=True):
-    material, cells = make_atlas(identity, {tag for _, tags, _, _ in parts for tag in tags})
-    for obj, tags, kind, charts in parts:
-        assign_atlas(obj, tags, charts, kind, cells, [vertex.co / SCALE for vertex in obj.data.vertices])
-    result = merge([obj for obj, _, _, _ in parts])
-    if mesh_occlusion:
-        bake_joined(result, material, scratch / "outfit-occlusion.png")
-    else:
-        # The VAT vertex layout binds only Surface UVs. The material has its own AO on that layout.
-        result.data.materials.append(material)
-    return result
-
-
-def shoulders(body, identity, steppe):
-    xyz, faces, tags, charts = shoulder_cloth(steppe)
-    neutral, dyed = [], []
-    for face, tag, uv in zip(faces, tags, charts, strict=True):
-        (dyed if tag == "team" else neutral).append((face, tag, uv))
-    vertices = [fit(point) for point in xyz]
-    fixed_faces, fixed_tags, fixed_uv = zip(*neutral, strict=True)
-    team_faces, team_tags, team_uv = zip(*dyed, strict=True)
-    shawl = shell("Turned team edge on the shoulder cloth", vertices, team_faces, body=body)
-    swatch, cells = make_atlas(identity, team_tags, team=True)
-    shawl.data.materials.append(swatch)
-    assign_atlas(shawl, team_tags, team_uv, "", cells)
-    collar = shell("Folded shoulder cloth and collar", vertices, fixed_faces, body=body)
-    return (collar, fixed_tags, "cowl", fixed_uv), shawl
 
 
 def fit_rig(body, rig):
@@ -82,6 +51,9 @@ def fit_rig(body, rig):
     transform = Matrix.Scale(GAME_SCALE, 4) @ Matrix.Translation((across, forward, -ground))
     for obj in (body, rig):
         obj.data.transform(transform)
+    for contact in ("bow_grip_point","bow_draw_point","right_grip_point","left_grip_point"):
+        if contact in rig:
+            rig[contact] = tuple(transform @ Vector(rig[contact]))
 
 
 def annotate_regions(path, team_region):
@@ -124,41 +96,30 @@ def verify(path, identity, clips, team_region):
     return report
 
 
-def existing_costume(body, identity, scratch, soldier):
-    steppe = UNITS[identity] == "steppe_nomad"
-    tunic = "steppe_tunic" if steppe else "tunic"
-    adapt_boots(body)
-    for vertex in body.data.vertices:
-        vertex.co = head_proportions(vertex.co)
-    body.data.update()
-    tags = list(body_tags(body, tunic))
-    if soldier:
-        tags = spearman.uniform_tags(tags)
-    skin = body_subset(body, tags, skin=True)
-    soften_skin(skin)
-    outfit = body_subset(body, tags, skin=False)
-    base_outfit = (outfit,[tag for tag in tags if tag is not None],"sleeve",None)
-    if soldier:
-        trims, tabard, badge = spearman.coat_panels(body,identity,scratch)
-        textiles = [base_outfit,trims,spearman.kettle_hat(),spearman.waist_kit(body),spearman.spear(),
-                    *cloth_turnbacks(body,"mail")]
-        painted = [skin,tabard,badge]
-    else:
-        xyz, surfaces, hood_tags, chart = hood(steppe)
-        hat = shell("Open draped work hood", [head_proportions(fit(point)) for point in xyz], surfaces, bone="Head")
-        collar, shawl = shoulders(body, identity, steppe)
-        textiles = [*tunic_panels(body, steppe, tunic), apron(body, steppe), fitted_kit(steppe),
-                    (hat, hood_tags, "hood", chart), collar, base_outfit, *cloth_turnbacks(body, tunic)]
-        painted = [skin,shawl]
-    bpy.data.objects.remove(body, do_unlink=True)
-    fitted = clothing(textiles, identity, scratch, mesh_occlusion=not soldier)
-    return merge([*painted,fitted])
+def mark_aegis_grips(rig, identity):
+    from villagers.aegis_infantry_gear import palm
+
+    rig["right_grip_point"] = tuple(palm("R"))
+    if identity.startswith("v2_shield_"):
+        rig["left_grip_point"] = tuple(palm("L"))
 
 
 def build(identity, destination, motion_sources, scratch):
-    soldier = identity == spearman.ID
+    if identity in MOUNTED:
+        from villagers import mounted_workwear
+        mounted_workwear.build(identity, destination, motion_sources, scratch)
+        return
+    soldier = not identity.startswith("v2_villager_")
     names = spearman.CLIPS if soldier else CLIPS
-    team_region = "Surcoat" if soldier else "ShoulderCloth"
+    steppe = UNITS[identity] == "steppe_nomad"
+    if not soldier:
+        team_region = "ShoulderCloth"
+    elif steppe:
+        team_region = "CoatBinding"
+    elif identity.startswith("v2_shield_"):
+        team_region = "ShieldFace"
+    else:
+        team_region = "Surcoat"
     bpy.ops.wm.open_mainfile(filepath=str(AUTHORING / "human-base-male.blend"))
     scene = bpy.context.scene
     scene.render.threads_mode = "FIXED"
@@ -172,10 +133,16 @@ def build(identity, destination, motion_sources, scratch):
     motions = motion_sources / f"{identity}.glb"
     clips = _read_clips(motions, scene, names=names, feet_only=soldier)
     scene.frame_set(1)
-    if identity == workwear.IDENTITY:
-        joined = workwear.dress(body, rig, scratch / workwear.LIBRARY)
+    if soldier and not steppe and not identity.startswith("v2_archer_"):
+        mark_aegis_grips(rig,identity)
+    if soldier and steppe:
+        from villagers import steppe_infantry
+        joined = steppe_infantry.dress(body, rig, identity, scratch)
+    elif soldier:
+        from villagers import aegis_infantry
+        joined = aegis_infantry.dress(body, rig, identity, scratch)
     else:
-        joined = existing_costume(body, identity, scratch, soldier)
+        joined = workwear.dress(body, rig, scratch / workwear.LIBRARIES[identity], steppe=steppe)
     joined.name = identity
     mesh = bmesh.new()
     mesh.from_mesh(joined.data)
@@ -219,8 +186,8 @@ def main():
             build(identity, path, args.motion_sources.resolve(), stage)
             bake_vat(path, args.archive.resolve(), desktop_vat)
             path.replace(output / path.name)
-            if identity == workwear.IDENTITY:
-                (stage / workwear.LIBRARY).replace(output / workwear.LIBRARY)
+            if library := workwear.LIBRARIES.get(identity):
+                (stage / library).replace(output / library)
 
 
 if __name__ == "__main__":
