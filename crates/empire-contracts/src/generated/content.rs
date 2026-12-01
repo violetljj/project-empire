@@ -3,7 +3,9 @@
 use serde::{Deserialize, Serialize};
 use super::AgeId;
 use super::ArchStyleId;
+use super::CivMechanics;
 use super::EntityKind;
+use super::LivestockCost;
 use super::ResourceBundle;
 use super::ResourceType;
 use super::TurretUpgradeId;
@@ -245,6 +247,8 @@ pub struct CivilizationDef {
     pub modifiers: Vec<StatModifier>,
     #[serde(default)]
     pub hooks: Vec<EffectHook>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub mechanics: Option<CivMechanics>,
     #[serde(rename = "uniqueUnitId")]
     pub unique_unit_id: String,
     #[serde(rename = "extraUniqueUnitIds", skip_serializing_if = "Option::is_none")]
@@ -503,6 +507,8 @@ pub struct EntityDef {
     pub tags: Vec<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub cost: Option<ResourceBundle>,
+    #[serde(rename = "livestockCost", skip_serializing_if = "Option::is_none")]
+    pub livestock_cost: Option<LivestockCost>,
     #[serde(rename = "trainTicks", default)]
     pub train_ticks: i32,
     #[serde(rename = "buildTicks", default)]

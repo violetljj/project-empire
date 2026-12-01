@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { DebugFlagsSchema } from './commands.js';
+import { DesktopHudMechanicsSchema } from './mechanics.js';
 import {
   AgeIdSchema,
   ArchStyleIdSchema,
@@ -91,6 +92,7 @@ export const DesktopHudStateSchema = z.object({
   actions: z.array(DesktopHudActionSchema),
   matchEnded: z.boolean(),
   defeated: z.boolean(),
+  mechanics: DesktopHudMechanicsSchema.optional(),
 });
 export type DesktopHudState = z.infer<typeof DesktopHudStateSchema>;
 
