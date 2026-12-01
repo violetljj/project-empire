@@ -13,7 +13,7 @@ fn skip(group: &str) -> bool {
 }
 
 pub fn active() -> bool {
-    std::env::var("EMPIRE_SCENE").is_ok_and(|v| v == "slice")
+    super::scene() == super::Scene::Slice
 }
 
 pub struct SlicePlugin;
@@ -267,7 +267,7 @@ fn spawn_squads(
                 pending.0.swap_remove(index);
             }
             Err(bake) => {
-                entry.bake = Some(bake);
+                entry.bake = Some(*bake);
                 index += 1;
             }
         }

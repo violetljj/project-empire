@@ -22,9 +22,29 @@ pub struct TiltShift {
 }
 
 impl Default for TiltShift {
-    /// Gentle: the middle 44% of the screen stays sharp, the outer edges soften to a 7 px blur.
+    /// Restrained (judged on the live battlefield): the middle 60% of the screen stays sharp and the
+    /// edges soften to at most 4 px, so units near the top and bottom of the frame stay readable
+    /// (ART_DIRECTION §8) while the frame still reads as a miniature.
     fn default() -> Self {
-        Self { center: 0.52, band: 0.22, falloff: 0.30, max_radius: 7.0 }
+        Self { center: 0.50, band: 0.30, falloff: 0.28, max_radius: 4.0 }
+    }
+}
+
+impl TiltShift {
+    /// `EMPIRE_TILTSHIFT=off` removes the effect; `center,band,falloff,max_radius` overrides it for look
+    /// review without a rebuild. Unset: the default.
+    pub fn from_env() -> Option<Self> {
+        match std::env::var("EMPIRE_TILTSHIFT").as_deref() {
+            Ok("off") => None,
+            Ok(values) => {
+                let v: Vec<f32> = values.split(',').filter_map(|x| x.trim().parse().ok()).collect();
+                match v[..] {
+                    [center, band, falloff, max_radius] => Some(Self { center, band, falloff, max_radius }),
+                    _ => Some(Self::default()),
+                }
+            }
+            Err(_) => Some(Self::default()),
+        }
     }
 }
 

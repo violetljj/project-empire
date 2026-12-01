@@ -1,0 +1,319 @@
+//! Live actors (TASK-242): every entity the host's world view publishes, drawn with the v2 assets.
+//!
+//! Each frame the previous and current views are interpolated by the host's alpha. Units are VAT
+//! instances that switch between idle and walk by whether they moved between the two views (the view
+//! gains an activity field in TASK-242); buildings, trees and resource points are glTF scenes placed
+//! once. Entities that leave the view (died, felled, or hidden by fog) are removed.
+use std::collections::BTreeMap;
+
+use bevy::gltf::{Gltf, GltfMaterial, GltfMesh};
+use bevy::mesh::MeshTag;
+use bevy::prelude::*;
+use bevy::world_serialization::WorldAssetRoot;
+
+use super::battlefield::ground_height;
+use super::lab::{asset_root, Team, TEAM_COLOURS};
+use super::vat::{self, VatBake, VatMaterial, VatUnitKind};
+use crate::host::runner::EntityView;
+use crate::host::{BattlefieldMap, HostRuntime};
+
+pub struct ActorsPlugin;
+
+impl Plugin for ActorsPlugin {
+    fn build(&self, app: &mut App) {
+        if super::scene() == super::Scene::Battlefield {
+            app.init_resource::<Actors>()
+                .init_resource::<UnitLibrary>()
+                .add_systems(Update, (load_unit_kinds, sync_actors).chain());
+        }
+    }
+}
+
+/// Which v2 model an entity uses, worked out once per (definition, owner).
+#[derive(Clone)]
+enum Look {
+    /// A VAT unit: the bake and model name, e.g. `v2_spearman_west_europe`.
+    Unit(String),
+    /// A static glTF scene (the model itself varies per entity id, see `scene_model`).
+    Scene,
+    /// No v2 model yet (logged once).
+    Missing,
+}
+
+#[derive(Resource, Default)]
+struct Actors {
+    by_id: BTreeMap<u32, Entity>,
+    looks: BTreeMap<(u32, i32), Look>,
+    missing: std::collections::BTreeSet<String>,
+}
+
+/// What the selection and hover marks need to know about an actor (`marks.rs`).
+#[derive(Component)]
+pub(super) struct ActorMark {
+    pub id: u32,
+    /// Footprint radius in tiles.
+    pub radius: f32,
+    pub building: bool,
+    pub unit: bool,
+}
+
+/// A spawned actor; `walking` mirrors the clip its VAT parts currently play.
+#[derive(Component)]
+struct Actor {
+    unit: bool,
+    walking: bool,
+}
+
+enum KindState {
+    Loading { gltf: Handle<Gltf>, textures: (Handle<Image>, Handle<Image>), bake: VatBake },
+    Ready(VatUnitKind),
+    Failed,
+}
+
+#[derive(Resource, Default)]
+struct UnitLibrary(BTreeMap<String, KindState>);
+
+/// Stable 0..1 hash of an entity id, for variants, scale, rotation and animation phase.
+fn hash01(id: u32, salt: u32) -> f32 {
+    let mut x = id.wrapping_mul(0x9e37_79b9) ^ salt.wrapping_mul(0x85eb_ca6b);
+    x ^= x >> 15;
+    x = x.wrapping_mul(0x2c1b_3c6d);
+    x ^= x >> 12;
+    (x % 10_000) as f32 / 10_000.0
+}
+
+fn v2_exists(path: &str) -> bool {
+    asset_root().join(path).exists()
+}
+
+/// The unit model for a definition: its own v2 model if there is one, otherwise the closest role in
+/// the owner's set (cavalry, archer, spear, infantry), so every civ's roster shows something sensible.
+fn unit_model(key: &str, style: &str) -> Option<String> {
+    let own = format!("v2_{key}_{style}");
+    if v2_exists(&format!("vat/{own}/vat.json")) {
+        return Some(own);
+    }
+    let cavalry = if style == "steppe_nomad" { "steppe_mangudai" } else { "knight" };
+    let role = if key.contains("villager") {
+        "villager"
+    } else if ["cavalry", "knight", "horse", "paladin", "mangudai", "hussar", "camel", "cataphract", "dragoon"].iter().any(|k| key.contains(k)) {
+        cavalry
+    } else if ["archer", "bow", "crossbow", "skirmisher", "javelin"].iter().any(|k| key.contains(k)) {
+        "archer"
+    } else if ["spear", "pike", "halberd"].iter().any(|k| key.contains(k)) {
+        "spearman"
+    } else {
+        "shield_swordsman"
+    };
+    [style, "west_europe"]
+        .iter()
+        .map(|s| format!("v2_{role}_{s}"))
+        .chain(std::iter::once(format!("v2_{cavalry}_{}", if cavalry == "knight" { "west_europe" } else { "steppe_nomad" })))
+        .find(|name| v2_exists(&format!("vat/{name}/vat.json")))
+}
+
+/// Nature maps onto the Blackwood set; buildings use their owner's architecture.
+fn scene_model(key: &str, id: u32, style: Option<&str>) -> Option<(String, f32)> {
+    let variant = |base: &str| match id % 3 {
+        0 => base.to_owned(),
+        k => format!("{base}_v{}", k + 1),
+    };
+    let tree = 0.85 + hash01(id, 2) * 0.35;
+    let (name, scale) = match key {
+        "pine_tree" => (variant("pine_tree"), tree),
+        "oak_tree" | "palm_tree" | "sakura_tree" | "bamboo_grove" if id.is_multiple_of(4) => (variant("birch_tree"), tree),
+        "oak_tree" | "palm_tree" | "sakura_tree" | "bamboo_grove" => (variant("oak_tree"), tree),
+        "gold_mine" | "stone_mine" | "berry_bush" => (key.to_owned(), 1.0),
+        "rich_gold_mine" => ("gold_mine".to_owned(), 1.45),
+        "rich_stone_mine" => ("stone_mine".to_owned(), 1.45),
+        _ => {
+            let style = style?;
+            let base = if key == "town_center" { format!("town_center_{style}_dark") } else { format!("{key}_{style}") };
+            (base, 1.0)
+        }
+    };
+    let path = format!("models/v2/v2_{name}.glb");
+    v2_exists(&path).then_some((path, scale))
+}
+
+/// Seat look-up: architecture style and team colour index for an owner.
+fn seat(field: &BattlefieldMap, owner: i32) -> Option<(Option<&str>, usize)> {
+    field.seats.iter().find(|s| s.player_id == owner).map(|s| {
+        (s.architecture_style.as_deref(), s.color_index.max(0) as usize % TEAM_COLOURS.len())
+    })
+}
+
+/// The visual key of a definition: the content's key when the opening used it, else the id itself.
+fn visual_key<'a>(field: &'a BattlefieldMap, def_id: &'a str) -> &'a str {
+    field.initial_entities.iter().find(|e| e.def_id == def_id).map_or(def_id, |e| e.visual_asset_key.as_str())
+}
+
+fn decide_look(field: &BattlefieldMap, def_id: &str, owner: i32, id: u32, library: &mut UnitLibrary, assets: &AssetServer) -> Look {
+    let key = visual_key(field, def_id);
+    let owner_seat = seat(field, owner);
+    let style = owner_seat.and_then(|(style, _)| style);
+    // Order matters: a unit's own animation bake first (a v2 unit also ships a static glTF, which would
+    // freeze it as scenery), then a static model, then a borrowed unit of the closest role.
+    let own_bake = style.map(|s| format!("v2_{key}_{s}")).filter(|n| v2_exists(&format!("vat/{n}/vat.json")));
+    let name = match own_bake {
+        Some(name) => name,
+        None if scene_model(key, id, style).is_some() => return Look::Scene,
+        None => {
+            let Some(style) = style else { return Look::Missing };
+            let Some(name) = unit_model(key, style) else { return Look::Missing };
+            name
+        }
+    };
+    library.0.entry(name.clone()).or_insert_with(|| {
+        let bake = std::fs::read_to_string(asset_root().join(format!("vat/{name}/vat.json")))
+            .map_err(|e| e.to_string())
+            .and_then(|json| VatBake::read(&json));
+        match bake {
+            Ok(bake) => KindState::Loading {
+                gltf: assets.load(format!("models/v2/{name}.glb")),
+                textures: vat::load_bake_textures(assets, &name),
+                bake,
+            },
+            Err(error) => {
+                error!("actors: {name} VAT bake unavailable: {error}");
+                KindState::Failed
+            }
+        }
+    });
+    Look::Unit(name)
+}
+
+/// Finish any unit kind whose glTF and bake textures have arrived.
+#[allow(clippy::too_many_arguments)] // each argument is a distinct asset store the VAT kind needs
+fn load_unit_kinds(
+    mut library: ResMut<UnitLibrary>,
+    gltfs: Res<Assets<Gltf>>,
+    gltf_meshes: Res<Assets<GltfMesh>>,
+    gltf_materials: Res<Assets<GltfMaterial>>,
+    images: Res<Assets<Image>>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut materials: ResMut<Assets<VatMaterial>>,
+) {
+    for state in library.0.values_mut() {
+        let KindState::Loading { gltf: handle, textures, .. } = state else { continue };
+        let Some(gltf) = gltfs.get(&*handle) else { continue };
+        if images.get(&textures.0).is_none() || images.get(&textures.1).is_none() {
+            continue;
+        }
+        let (handle, textures) = (handle.clone(), textures.clone());
+        let KindState::Loading { bake, .. } = std::mem::replace(state, KindState::Failed) else { continue };
+        *state = match vat::build_unit_kind(bake, gltf, &gltf_meshes, &gltf_materials, &mut meshes, &mut materials, textures.clone(), &TEAM_COLOURS) {
+            Ok(kind) => KindState::Ready(kind),
+            // Meshes or materials inside the glTF still loading: try again next frame.
+            Err(bake) => KindState::Loading { gltf: handle, textures, bake: *bake },
+        };
+    }
+}
+
+fn world_position(field: &BattlefieldMap, e: &EntityView) -> Vec3 {
+    let (x, z) = (e.x as f32 / 1000.0, e.y as f32 / 1000.0);
+    Vec3::new(x, ground_height(&field.document, x, z), z)
+}
+
+/// Simulation facing (0° along +x, turning towards +y) as a yaw for models that face +Z.
+fn facing(e: &EntityView) -> Quat {
+    Quat::from_rotation_y(std::f32::consts::FRAC_PI_2 - (e.facing_milli_deg as f32 / 1000.0).to_radians())
+}
+
+#[allow(clippy::too_many_arguments)] // the per-frame sync touches each of these once
+fn sync_actors(
+    mut commands: Commands,
+    runtime: Option<Res<HostRuntime>>,
+    field: Option<Res<BattlefieldMap>>,
+    assets: Res<AssetServer>,
+    mut actors: ResMut<Actors>,
+    mut library: ResMut<UnitLibrary>,
+    mut spawned: Query<(&mut Actor, &mut Transform, Option<&Children>)>,
+    mut tags: Query<&mut MeshTag>,
+) {
+    let (Some(runtime), Some(field)) = (runtime, field) else { return };
+    let sample = runtime.sample_view();
+    let (previous, current) = (&sample.previous, &sample.current);
+    let models = &current.model_ids;
+
+    // Remove actors the view no longer carries (both lists are sorted by id).
+    let gone: Vec<u32> = actors.by_id.keys().copied().filter(|id| current.entities.binary_search_by_key(id, |e| e.id).is_err()).collect();
+    for id in gone {
+        if let Some(entity) = actors.by_id.remove(&id) {
+            commands.entity(entity).despawn();
+        }
+    }
+
+    for e in &current.entities {
+        let before = previous.entities.binary_search_by_key(&e.id, |p| p.id).ok().map(|i| &previous.entities[i]);
+        let now = world_position(&field, e);
+        let at = before.map_or(now, |p| world_position(&field, p).lerp(now, sample.alpha));
+        if let Some(&entity) = actors.by_id.get(&e.id) {
+            let Ok((mut actor, mut transform, children)) = spawned.get_mut(entity) else { continue };
+            if !actor.unit {
+                continue;
+            }
+            transform.translation = at;
+            transform.rotation = facing(e);
+            let walking = before.is_some_and(|p| p.x != e.x || p.y != e.y);
+            if walking != actor.walking {
+                actor.walking = walking;
+                // The view adds the real activity in TASK-242; until then, moving means walking.
+                let clip_name = if walking { "walk" } else { "idle" };
+                let Some(KindState::Ready(kind)) = actors_kind(&actors, &library, e) else { continue };
+                let tag = vat::vat_tag(kind.bake.clip(clip_name), hash01(e.id, 5) * 2.0);
+                for child in children.into_iter().flatten() {
+                    if let Ok(mut mesh_tag) = tags.get_mut(*child) {
+                        *mesh_tag = tag.clone();
+                    }
+                }
+            }
+            continue;
+        }
+        let Some(def_id) = models.get(e.model_index as usize) else { continue };
+        let look = actors.looks.get(&(e.model_index, e.owner_id)).cloned().unwrap_or_else(|| {
+            let look = decide_look(&field, def_id, e.owner_id, e.id, &mut library, &assets);
+            actors.looks.insert((e.model_index, e.owner_id), look.clone());
+            look
+        });
+        let team = seat(&field, e.owner_id).map(|(_, colour)| colour);
+        let entity = match look {
+            Look::Scene => {
+                // Per-id variety for nature; buildings follow their simulation facing.
+                let Some((path, scale)) = scene_model(visual_key(&field, def_id), e.id, seat(&field, e.owner_id).and_then(|s| s.0)) else { continue };
+                let yaw = if team.is_none() { Quat::from_rotation_y(hash01(e.id, 3) * std::f32::consts::TAU) } else { facing(e) };
+                let mut cmd = commands.spawn((
+                    WorldAssetRoot(assets.load(GltfAssetLabel::Scene(0).from_asset(path))),
+                    Transform::from_translation(now).with_rotation(yaw).with_scale(Vec3::splat(scale)),
+                    Actor { unit: false, walking: false },
+                    ActorMark { id: e.id, radius: e.radius_milli as f32 / 1000.0, building: team.is_some(), unit: false },
+                ));
+                if let Some(team) = team {
+                    cmd.insert(Team(team));
+                }
+                cmd.id()
+            }
+            Look::Unit(name) => {
+                let Some(KindState::Ready(kind)) = library.0.get(&name) else { continue }; // spawns once loaded
+                let unit = vat::spawn_unit(&mut commands, kind, Transform::from_translation(at).with_rotation(facing(e)), team.unwrap_or(0), "idle", hash01(e.id, 5) * 2.0);
+                commands.entity(unit).insert((Actor { unit: true, walking: false }, ActorMark { id: e.id, radius: e.radius_milli as f32 / 1000.0, building: false, unit: true }));
+                unit
+            }
+            Look::Missing => {
+                if actors.missing.insert(def_id.clone()) {
+                    info!("actors: no v2 model yet for {def_id}");
+                }
+                continue;
+            }
+        };
+        actors.by_id.insert(e.id, entity);
+    }
+}
+
+/// The VAT kind behind an entity, if it is a loaded unit.
+fn actors_kind<'a>(actors: &Actors, library: &'a UnitLibrary, e: &EntityView) -> Option<&'a KindState> {
+    match actors.looks.get(&(e.model_index, e.owner_id))? {
+        Look::Unit(name) => library.0.get(name),
+        _ => None,
+    }
+}

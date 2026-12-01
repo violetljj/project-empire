@@ -110,8 +110,8 @@ fn spawn_lab(
         ..default()
     }));
     commands.insert_resource(LabAssets { graph: graphs.add(graph), nodes, team_materials });
-    if super::slice::active() {
-        return; // the Blackwood review scene places its own content; the lab only lends team colour
+    if super::scene() != super::Scene::Lab {
+        return; // other scenes place their own content; the lab only lends team colour
     }
 
     for (team, side) in [(0usize, -1.0f32), (1, 1.0)] {
@@ -202,7 +202,7 @@ fn spawn_vat_field(
         &mut materials, pending.textures.clone(), &TEAM_COLOURS) {
         Ok(kind) => kind,
         Err(bake) => {
-            pending.bake = Some(bake);
+            pending.bake = Some(*bake);
             return;
         }
     };

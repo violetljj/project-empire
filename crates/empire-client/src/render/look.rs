@@ -15,7 +15,10 @@ use super::tilt_shift::TiltShift;
 use bevy::render::view::{ColorGrading, ColorGradingGlobal, ColorGradingSection, Msaa};
 
 /// Camera sits on the 45° diagonal, as in the browser client.
-const CAMERA_OFFSET: Vec3 = Vec3::new(40.0, 40.0, 40.0);
+/// Beyond the map edge: the dark walnut of the table the miniature stands on.
+const TABLE: Color = Color::srgb(0.085, 0.072, 0.060);
+
+pub(crate) const CAMERA_OFFSET: Vec3 = Vec3::new(40.0, 40.0, 40.0);
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Preset {
@@ -39,7 +42,6 @@ struct Look {
     sun_lux: f32,
     ambient: Color,
     ambient_brightness: f32,
-    sky: Color,
     ground: Color,
     ground_roughness: f32,
     ev100: f32,
@@ -64,7 +66,6 @@ fn look(preset: Preset) -> Look {
             sun_lux: 14_000.0,
             ambient: Color::srgb(0.52, 0.64, 0.88),
             ambient_brightness: 3600.0,
-            sky: Color::srgb(0.78, 0.66, 0.52),
             ground: Color::srgb(0.30, 0.36, 0.18),
             ground_roughness: 0.95,
             ev100: 10.4,
@@ -87,7 +88,6 @@ fn look(preset: Preset) -> Look {
             sun_lux: 900.0,
             ambient: Color::srgb(0.45, 0.55, 0.85),
             ambient_brightness: 180.0,
-            sky: Color::srgb(0.10, 0.13, 0.22),
             ground: Color::srgb(0.82, 0.86, 0.93),
             ground_roughness: 0.82,
             ev100: 6.4,
@@ -113,7 +113,7 @@ impl Plugin for LookPlugin {
         let preset = Preset::from_env();
         let l = look(preset);
         app.insert_resource(GlobalAmbientLight { color: l.ambient, brightness: l.ambient_brightness, ..default() })
-            .insert_resource(ClearColor(l.sky))
+            .insert_resource(ClearColor(TABLE))
             .insert_resource(CurrentPreset(preset))
             .add_systems(Startup, stage);
     }
@@ -142,7 +142,7 @@ fn stage(
     mut materials: ResMut<Assets<StandardMaterial>>,
 ) {
     let l = look(preset.0);
-    commands.spawn((
+    let camera = commands.spawn((
         (
             Camera3d::default(),
             Hdr,
@@ -161,13 +161,15 @@ fn stage(
         l.grading.clone(),
         Bloom { intensity: l.bloom, ..Bloom::NATURAL },
         Vignette { intensity: l.vignette, ..default() },
-        // Depth of field does nothing under an orthographic camera; the miniature look is screen-space.
-        TiltShift::default(),
         // No distance fog: under an orthographic RTS camera every point is about the same distance away,
         // so distance fog becomes a flat veil over the whole frame. Depth comes from the low mist volume,
         // light and the depth of field instead.
         VolumetricFog { ambient_intensity: 0.0, ..default() },
-    ));
+    )).id();
+    // Depth of field does nothing under an orthographic camera; the miniature look is screen-space.
+    if let Some(tilt) = TiltShift::from_env() {
+        commands.entity(camera).insert(tilt);
+    }
     commands.spawn((
         DirectionalLight {
             color: l.sun_colour,

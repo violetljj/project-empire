@@ -116,7 +116,6 @@ impl VatBake {
                 fps: num(&v["fps"])? as f32,
                 clip_count: clip_names.len() as u32,
                 clips,
-                ..default()
             },
             clip_names,
             primitives,
@@ -223,24 +222,24 @@ pub fn build_unit_kind(
     materials: &mut Assets<VatMaterial>,
     textures: (Handle<Image>, Handle<Image>),
     team_colours: &[Color],
-) -> Result<VatUnitKind, VatBake> {
-    let Some(mesh) = gltf.meshes.first().and_then(|h| gltf_meshes.get(h)) else { return Err(bake) };
+) -> Result<VatUnitKind, Box<VatBake>> {
+    let Some(mesh) = gltf.meshes.first().and_then(|h| gltf_meshes.get(h)) else { return Err(Box::new(bake)) };
     let team_slot = gltf.named_materials.get("MAT_TEAM_COLOR").map(|h| h.id());
     let extension = VatExtension { params: bake.params, positions: textures.0, normals: textures.1 };
     // Every part keeps its own material (body, heraldry decal, equipment); parts sharing one share it.
     let mut own: Vec<(AssetId<GltfMaterial>, Handle<VatMaterial>)> = Vec::new();
     let mut parts = Vec::new();
     for &(index, offset) in &bake.primitives {
-        let Some(primitive) = mesh.primitives.get(index) else { return Err(bake) };
-        let Some(source) = meshes.get(&primitive.mesh) else { return Err(bake) };
-        let Some(vat) = vat_mesh(source, offset) else { return Err(bake) };
+        let Some(primitive) = mesh.primitives.get(index) else { return Err(Box::new(bake)) };
+        let Some(source) = meshes.get(&primitive.mesh) else { return Err(Box::new(bake)) };
+        let Some(vat) = vat_mesh(source, offset) else { return Err(Box::new(bake)) };
         let id = primitive.material.as_ref().map(|h| h.id());
         let material = match id {
             Some(id) if Some(id) == team_slot => None,
             Some(id) => match own.iter().find(|(seen, _)| *seen == id) {
                 Some((_, handle)) => Some(handle.clone()),
                 None => {
-                    let Some(source) = gltf_materials.get(id) else { return Err(bake) };
+                    let Some(source) = gltf_materials.get(id) else { return Err(Box::new(bake)) };
                     let handle = materials.add(VatMaterial { base: standard_from_gltf(source), extension: extension.clone() });
                     own.push((id, handle.clone()));
                     Some(handle)
