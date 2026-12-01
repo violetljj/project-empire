@@ -1,164 +1,234 @@
-# Cargo's unit cache uses <profile>/build/<package>/<16 hex digits>/{fingerprint,out}.
-# The promoted exe, DLL and PDB in the profile root may be hard links to those outputs.
-function Get-CacheProfiles([string]$Target) {
-    Get-TargetProfiles $Target
-    foreach ($platform in [IO.DirectoryInfo]::new($Target).EnumerateDirectories()) {
-        # Additional --target triples, e.g. wasm32-unknown-unknown. A lane or
-        # review output placed beside the shared target is a different build root.
-        if ($platform.Name -notmatch '^[a-z0-9_]+-(?:[a-z0-9_.]+-)+[a-z0-9_.]+$' -or
-            $platform.Attributes.HasFlag([IO.FileAttributes]::ReparsePoint)) { continue }
-        foreach ($profile in Get-TargetProfiles $platform.FullName) {
-            if (Get-PlainItem $Target (Join-Path $profile '.cargo-lock')) { $profile }
-        }
-    }
-}
+. (Join-Path $PSScriptRoot 'cache-trace.ps1')
 
-function Get-CacheTreeInfo([IO.DirectoryInfo]$Directory) {
+function Get-CacheTreeInfo([IO.DirectoryInfo]$Directory, [switch]$CollectFiles) {
     $bytes = 0L
-    $files = 0
+    $count = 0
     $latest = $Directory.LastWriteTimeUtc
+    $paths = [Collections.Generic.List[string]]::new()
+    $directories = [Collections.Generic.List[string]]::new()
     $pending = [Collections.Generic.Stack[IO.DirectoryInfo]]::new()
     $pending.Push($Directory)
-    $unsafeAttributes = [IO.FileAttributes]::ReparsePoint -bor [IO.FileAttributes]::Hidden -bor
+    $unsafe = [IO.FileAttributes]::ReparsePoint -bor [IO.FileAttributes]::Hidden -bor
         [IO.FileAttributes]::System -bor [IO.FileAttributes]::ReadOnly
     while ($pending.Count) {
         $dir = $pending.Pop()
-        if ($dir.Attributes -band $unsafeAttributes) { return $null }
+        if ($dir.Attributes -band $unsafe) { return $null }
+        if ($CollectFiles) { $directories.Add($dir.FullName) }
         foreach ($item in $dir.EnumerateFileSystemInfos()) {
-            if ($item.Attributes -band $unsafeAttributes) { return $null }
+            if ($item.Attributes -band $unsafe) { return $null }
             if ($item.LastWriteTimeUtc -gt $latest) { $latest = $item.LastWriteTimeUtc }
             if ($item -is [IO.DirectoryInfo]) { $pending.Push($item); continue }
-            # Inspect file metadata without opening file contents. Enumerating a directory
-            # can touch its own atime, so only count file atime as evidence of consumption.
-            if ($item.LastAccessTimeUtc -gt $latest) { $latest = $item.LastAccessTimeUtc }
             $bytes += $item.Length
-            $files++
+            $count++
+            if ($CollectFiles) { $paths.Add($item.FullName) }
         }
     }
-    return @{ path = $Directory.FullName; used = $latest; bytes = $bytes; files = $files }
+    return @{ path = $Directory.FullName; name = $Directory.Name; modified = $latest; bytes = $bytes; files = $count; paths = $paths; directories = $directories }
 }
 
-function Test-CacheAccessTimes([string]$Target) {
-    if ([IO.DriveInfo]::new([IO.Path]::GetPathRoot($Target)).DriveFormat -ne 'NTFS') { return $false }
-    # fsutil's numeric output also covers Windows-managed mode: 0/2 enabled, 1/3 disabled.
-    $setting = (& fsutil.exe behavior query disablelastaccess 2>$null) -join ''
-    return $LASTEXITCODE -eq 0 -and $setting -match '=\s*[02]\b'
+function Test-CacheLockError([Exception]$Error) {
+    $cause = $Error.GetBaseException()
+    return $cause -is [IO.IOException] -and ($cause.HResult -band 0xffff) -in 32,33
+}
+
+function Get-CompletedUnitStamp([IO.DirectoryInfo]$Variant) {
+    $fp = [IO.DirectoryInfo]::new([IO.Path]::Combine($Variant.FullName,'fingerprint'))
+    if (-not $fp.Exists) { return [datetime]::MinValue }
+    foreach ($json in $fp.EnumerateFiles('*.json')) {
+        $marker = [IO.FileInfo]::new([IO.Path]::ChangeExtension($json.FullName,$null))
+        if (-not $marker.Exists -or $marker.Length -ne 16) { continue }
+        try { $null = ConvertFrom-Json -AsHashtable -InputObject ([IO.File]::ReadAllText($json.FullName)) }
+        catch { continue }
+        if ($json.Name.StartsWith('run-')) {
+            if ([IO.File]::Exists([IO.Path]::Combine($Variant.FullName,'run','stdout'))) { return $marker.LastWriteTimeUtc }
+        } else {
+            $out = [IO.DirectoryInfo]::new([IO.Path]::Combine($Variant.FullName,'out'))
+            if ($out.Exists) {
+                foreach ($file in $out.EnumerateFiles()) {
+                    if ($file.Extension -ne '.d') { return $marker.LastWriteTimeUtc }
+                }
+            }
+        }
+    }
+    return [datetime]::MinValue
+}
+
+function Open-CacheDeleteLease([string]$Path) {
+    if (-not ('EmpireCache.Lease' -as [type])) {
+        Add-Type -TypeDefinition @'
+using System;
+using System.ComponentModel;
+using System.Runtime.InteropServices;
+using Microsoft.Win32.SafeHandles;
+namespace EmpireCache {
+    public static class Lease {
+        [DllImport("kernel32", CharSet=CharSet.Unicode, SetLastError=true)]
+        static extern SafeFileHandle CreateFileW(string path, uint access, uint share,
+            IntPtr security, uint disposition, uint flags, IntPtr template);
+        public static SafeFileHandle Open(string path) {
+            // DELETE access, share DELETE alone. Two names of one hard-linked file
+            // can hold our leases together; any outside reader/writer excludes it.
+            var handle = CreateFileW(@"\\?\" + path, 0x10000, 4, IntPtr.Zero, 3, 0x00200000, IntPtr.Zero);
+            if (!handle.IsInvalid) return handle;
+            int error = Marshal.GetLastWin32Error();
+            handle.Dispose();
+            throw new Win32Exception(error);
+        }
+    }
+}
+'@
+    }
+    return [EmpireCache.Lease]::Open($Path)
+}
+
+function Remove-CacheUnit([string]$Target, [hashtable]$Info, [switch]$Preview) {
+    # Hold every prospective file before unlinking the first one. A pending Cargo
+    # process is already excluded by the profile locks; a launched exe or outside
+    # reader can still have a handle to an artifact through another hard link.
+    $dir = Get-PlainItem $Target $Info.path
+    if (-not $dir.PSIsContainer) { return 'changed' }
+    $state = Get-CacheTreeInfo $dir -CollectFiles
+    if (-not $state -or $state.bytes -ne $Info.bytes -or $state.files -ne $Info.files -or $state.modified -ne $Info.modified) {
+        return 'changed'
+    }
+    $leases = [Collections.Generic.List[IDisposable]]::new()
+    $sessionLock = $null
+    try {
+        if ($Info.sessionLock) {
+            try { $sessionLock = Open-ArtifactLock $Target $Info.sessionLock }
+            catch { if (Test-CacheLockError $_.Exception) { return 'locked' }; throw }
+        }
+        foreach ($path in $state.paths) {
+            try { $leases.Add((Open-CacheDeleteLease $path)) }
+            catch {
+                $cause = $_.Exception.GetBaseException()
+                if ($cause -is [ComponentModel.Win32Exception] -and $cause.NativeErrorCode -in 5,32,33) { return 'locked' }
+                throw
+            }
+        }
+        if (-not $Preview) {
+            foreach ($path in $state.paths) { Remove-Item -LiteralPath $path -ErrorAction Stop }
+        }
+    } finally {
+        foreach ($lease in $leases) { $lease.Dispose() }
+        if ($sessionLock) { $sessionLock.Dispose() }
+    }
+    if (-not $Preview) {
+        for ($i = $state.directories.Count - 1; $i -ge 0; $i--) {
+            $path = $state.directories[$i]
+            if ([IO.Directory]::EnumerateFileSystemEntries($path).GetEnumerator().MoveNext()) { throw "Cargo directory changed: $path" }
+            Remove-Item -LiteralPath $path -ErrorAction Stop
+        }
+        if (Test-Path -LiteralPath $state.path) { throw "Cargo directory still exists: $($state.path)" }
+        if ($Info.sessionLock) {
+            $bucket = [IO.Path]::GetDirectoryName($Info.sessionLock)
+            $prefix = [IO.Path]::GetFileNameWithoutExtension($Info.sessionLock)
+            if (-not [IO.Directory]::EnumerateDirectories($bucket, "$prefix-*").GetEnumerator().MoveNext()) {
+                Remove-Item -LiteralPath $Info.sessionLock -ErrorAction Stop
+            }
+            if (-not [IO.Directory]::EnumerateFileSystemEntries($bucket).GetEnumerator().MoveNext()) {
+                Remove-Item -LiteralPath $bucket -ErrorAction Stop
+            }
+        }
+    }
+    return 'ok'
 }
 
 function Invoke-CachePolicy {
-    param([Parameter(Mandatory)][string]$Workspace, [switch]$Preview)
+    param([Parameter(Mandatory)][string]$Workspace, [switch]$Preview, [string]$BuildTrace)
     $target = Get-AbsolutePath (Join-Path $Workspace 'target')
-    $stats = @{ groups = 0; files = 0; bytes = 0L; skipped = 0; busyProfiles = 0 }
-    if (-not (Get-PlainItem $Workspace $target).PSIsContainer) { return $stats }
-    $members = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
-    $records = @(& git -c core.quotepath=false -C $Workspace worktree list --porcelain)
-    if ($LASTEXITCODE -ne 0) { throw 'Could not list worktrees sharing the Cargo cache.' }
-    foreach ($record in $records) {
-        if (-not $record.StartsWith('worktree ')) { continue }
-        $checkout = Get-AbsolutePath $record.Substring(9)
-        $manifest = Join-Path $checkout 'Cargo.toml'
-        if (-not (Get-PlainItem $checkout $manifest)) { continue }
-        $metadata = & cargo metadata --offline --no-deps --format-version 1 --manifest-path $manifest
-        if ($LASTEXITCODE -ne 0) {
-            if ($checkout -eq $Workspace) { throw "Could not list Cargo workspace packages in $Workspace" }
-            Write-Warning "Could not classify additional packages from $checkout."
-            continue
-        }
-        foreach ($pkg in (ConvertFrom-Json -InputObject ($metadata -join "`n")).packages) {
-            [void]$members.Add($pkg.name)
-        }
-    }
-    $profiles = @(Get-CacheProfiles $target | Sort-Object -Unique)
-    $idle = [Collections.Generic.List[string]]::new()
+    $profile = Join-Path $target 'debug'
+    $stats = @{ groups = 0; files = 0; bytes = 0L; skipped = 0; busyProfiles = 0; lockedUnits = 0 }
+    if (-not (Get-PlainItem $target $profile).PSIsContainer) { return $stats }
+    if (-not [IO.Directory]::Exists([IO.Path]::Combine($profile,'build')) -and
+        -not [IO.Directory]::Exists([IO.Path]::Combine($profile,'incremental'))) { return $stats }
     $locks = [Collections.Generic.List[IO.FileStream]]::new()
-    $project = @{}
-    $expired = [Collections.Generic.List[hashtable]]::new()
-    $now = [DateTime]::UtcNow
-    $thirdPartyCutoff = $now.AddDays(-14)
-    $incrementalCutoff = $now.AddDays(-7)
-    $trackReads = Test-CacheAccessTimes $target
-    if (-not $trackReads) { Write-Host 'Third-party units retained: NTFS last-access updates are unavailable.' }
-
     try {
-        # Cargo serializes writes/links in these profiles. A consuming executable may
-        # outlive Cargo, so also inspect processes referencing this specific target.
-        $processes = @(Get-RunningProcesses)
-        foreach ($profile in $profiles) {
-            $reason = if (Test-ProcessReferences $processes $profile) { 'active process' }
-            if (-not $reason) {
-                $partial = [Collections.Generic.List[IO.FileStream]]::new()
-                try {
-                    foreach ($lock in Get-ProfileLockPaths $target $profile) {
-                        $partial.Add((Open-ArtifactLock $target $lock))
-                    }
-                    $locks.AddRange($partial)
-                    $partial.Clear()
-                    $idle.Add($profile)
-                } catch {
-                    $cause = $_.Exception.GetBaseException()
-                    # Windows ERROR_SHARING_VIOLATION and ERROR_LOCK_VIOLATION.
-                    if ($cause -isnot [IO.IOException] -or ($cause.HResult -band 0xffff) -notin 32,33) { throw }
-                    $reason = 'held Cargo lock'
-                } finally { foreach ($handle in $partial) { $handle.Dispose() } }
-            }
-            if ($reason) {
-                Write-Host "  skipped busy profile ($reason): $profile"
-                $stats.skipped++
-                $stats.busyProfiles++
-            }
+        try {
+            foreach ($path in Get-ProfileLockPaths $target $profile) { $locks.Add((Open-ArtifactLock $target $path)) }
+        } catch {
+            if (-not (Test-CacheLockError $_.Exception)) { throw }
+            Write-Host "Deferred cache cleanup: Cargo holds the debug profile."
+            $stats.skipped++
+            $stats.busyProfiles++
+            return $stats
         }
-        foreach ($profile in $idle) {
-            $build = Get-PlainItem $target (Join-Path $profile 'build')
-            if ($build) {
-                foreach ($pkg in [IO.DirectoryInfo]::new($build.FullName).EnumerateDirectories()) {
-                    if ($pkg.Attributes.HasFlag([IO.FileAttributes]::ReparsePoint)) { $stats.skipped++; continue }
-                    $owned = $members.Contains($pkg.Name)
-                    if (-not $owned -and -not $trackReads) { continue }
-                    foreach ($variant in $pkg.EnumerateDirectories()) {
-                        if ($variant.Name -notmatch '^[a-f0-9]{16}$') { continue }
-                        if ($variant.Attributes.HasFlag([IO.FileAttributes]::ReparsePoint)) { $stats.skipped++; continue }
-                        if (-not $owned -and $variant.LastWriteTimeUtc -ge $thirdPartyCutoff) { continue }
-                        if (-not [IO.Directory]::Exists((Join-Path $variant.FullName 'fingerprint'))) { continue }
-                        $info = Get-CacheTreeInfo $variant
-                        if (-not $info) { $stats.skipped++; continue }
-                        if ($owned) {
-                            if (-not $project.ContainsKey($pkg.Name)) { $project[$pkg.Name] = [Collections.Generic.List[hashtable]]::new() }
-                            $project[$pkg.Name].Add($info)
-                        } elseif ($info.used -lt $thirdPartyCutoff) { $expired.Add($info) }
-                    }
+        $build = Get-PlainItem $profile (Join-Path $profile 'build')
+        $expired = [Collections.Generic.List[hashtable]]::new()
+        if ($build) {
+            $protected = $null
+            $checkout = @{clientId=$null; units=@()}
+            if ($BuildTrace) {
+                $protected = Get-DesktopBuildFamilies $profile $BuildTrace $checkout
+            } else {
+                $canonical = Join-Path $target '.desktop-cache/client-debug.jsonl'
+                if ([IO.File]::Exists($canonical)) {
+                    try { $protected = Get-DesktopBuildFamilies $profile $canonical $checkout }
+                    catch { Write-Warning $_.Exception.Message; $checkout = @{clientId=$null; units=@()} }
+                }
+                if ($null -eq $protected) { $protected = Get-PresentBuildFamilies $profile }
+            }
+            Merge-CheckoutFamilies $Workspace $profile $protected $checkout -Preview:$Preview
+            Write-Host "Desktop build references $($protected.Count) Cargo units."
+            foreach ($pkg in $build.EnumerateDirectories()) {
+                if ($pkg.Attributes.HasFlag([IO.FileAttributes]::ReparsePoint)) { $stats.skipped++; continue }
+                $usedByBuild = $false
+                $unused = [Collections.Generic.List[hashtable]]::new()
+                foreach ($variant in $pkg.EnumerateDirectories()) {
+                    if ($variant.Name -notmatch '^[0-9a-f]{16}$') { continue }
+                    if ($protected.Contains($variant.FullName)) { $usedByBuild = $true; continue }
+                    $info = Get-CacheTreeInfo $variant
+                    if ($info) { $unused.Add($info) } else { $stats.skipped++ }
+                }
+                # The successful client command may need multiple versions, host build
+                # scripts or feature sets of this package. They are its latest used units.
+                # A package outside that build still retains its single newest variant.
+                $keep = if ($usedByBuild) { 0 } else { 1 }
+                if ($keep -eq 1 -and $unused.Count -gt 1) {
+                    foreach ($unit in $unused) { $unit.success = Get-CompletedUnitStamp ([IO.DirectoryInfo]::new($unit.path)) }
+                }
+                foreach ($old in ($unused | Sort-Object @{Expression='success';Descending=$true},@{Expression='modified';Descending=$true},name | Select-Object -Skip $keep)) {
+                    $expired.Add($old)
                 }
             }
-            $incremental = Get-PlainItem $target (Join-Path $profile 'incremental')
-            if (-not $incremental) { continue }
-            foreach ($dir in [IO.DirectoryInfo]::new($incremental.FullName).EnumerateDirectories()) {
-                if ($dir.Name -notmatch '^[a-z0-9_]+-[a-z0-9]+$' -or $dir.LastWriteTimeUtc -ge $incrementalCutoff) { continue }
-                $info = Get-CacheTreeInfo $dir
-                if (-not $info) { $stats.skipped++; continue }
-                if ($info.used -lt $incrementalCutoff) { $expired.Add($info) }
+        }
+        $incremental = Get-PlainItem $profile (Join-Path $profile 'incremental')
+        if ($incremental) {
+            $crates = @{}
+            foreach ($dir in $incremental.EnumerateDirectories()) {
+                if ($dir.Name -notmatch '^([a-z0-9_]+)-[a-z0-9]+$') { continue }
+                $crate = $Matches[1]
+                if ($dir.Attributes.HasFlag([IO.FileAttributes]::ReparsePoint)) { $stats.skipped++; continue }
+                if (-not $crates.ContainsKey($crate)) { $crates[$crate] = [Collections.Generic.List[hashtable]]::new() }
+                foreach ($session in $dir.EnumerateDirectories()) {
+                    if ($session.Name -notmatch '^(s-[a-z0-9]+-[a-z0-9]+)-([a-z0-9]+)$') { continue }
+                    $marker = [IO.FileInfo]::new([IO.Path]::Combine($dir.FullName,$Matches[1] + '.lock'))
+                    $working = $Matches[2] -eq 'working'
+                    if (-not $marker.Exists -or $marker.Attributes.HasFlag([IO.FileAttributes]::ReparsePoint)) { $stats.skipped++; continue }
+                    $info = Get-CacheTreeInfo $session
+                    if (-not $info) { $stats.skipped++; continue }
+                    $info.sessionLock = $marker.FullName
+                    $info.finalized = $session.LastWriteTimeUtc
+                    if ($working) { $expired.Add($info) } else { $crates[$crate].Add($info) }
+                }
+            }
+            foreach ($units in $crates.Values) {
+                foreach ($old in ($units | Sort-Object @{Expression='finalized';Descending=$true},name | Select-Object -Skip 2)) {
+                    $expired.Add($old)
+                }
             }
         }
-        foreach ($units in $project.Values) {
-            foreach ($info in ($units | Sort-Object @{Expression={ $_.used };Descending=$true}, { $_.path } | Select-Object -Skip 8)) {
-                $expired.Add($info)
-            }
-        }
-        foreach ($info in $expired) {
-            # Recheck ancestors, containment and every descendant while holding Cargo locks.
-            # Deleting a Cargo hard link drops only this candidate pathname.
-            $current = Get-PlainItem $target $info.path
-            if (-not $current.PSIsContainer) { $stats.skipped++; continue }
-            $state = Get-CacheTreeInfo $current
-            if (-not $state -or $state.bytes -ne $info.bytes -or $state.files -ne $info.files -or $state.used -ne $info.used) {
-                $stats.skipped++; continue
-            }
-            Write-Host ("  cache {0}  ({1:N0} logical bytes)" -f $state.path, $state.bytes)
-            if (-not $Preview) {
-                Remove-Item -LiteralPath $state.path -Recurse -ErrorAction Stop
-                if (Test-Path -LiteralPath $state.path) { throw "Cargo directory still exists: $($state.path)" }
+        foreach ($unit in $expired) {
+            $outcome = Remove-CacheUnit $target $unit -Preview:$Preview
+            if ($outcome -ne 'ok') {
+                $stats.skipped++
+                if ($outcome -eq 'locked') { $stats.lockedUnits++ }
+                continue
             }
             $stats.groups++
-            $stats.bytes += $state.bytes
-            $stats.files += $state.files
+            $stats.files += $unit.files
+            $stats.bytes += $unit.bytes
+            if ($Preview) { Write-Host ("  cache {0}  ({1:N0} logical bytes)" -f $unit.path, $unit.bytes) }
         }
         return $stats
     } finally { foreach ($lock in $locks) { $lock.Dispose() } }
