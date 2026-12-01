@@ -153,7 +153,11 @@ fn primary(
                 &input.patrol,
             );
             let successful = !commands.is_empty();
-            input.submit(host, commands);
+            if input.target_order == TargetOrder::Patrol {
+                input.submit_orders(host, commands, super::OrderEchoMode::Patrol);
+            } else {
+                input.submit(host, commands);
+            }
             let keep = shift
                 && matches!(
                     input.target_order,
