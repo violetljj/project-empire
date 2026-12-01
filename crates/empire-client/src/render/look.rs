@@ -3,7 +3,7 @@
 //! The north star is the golden-hour bridge frame (TASK-236 ②); the night benchmark is the winter camp (③).
 //! `EMPIRE_LOOK` picks the preset (`golden` default, `winter`); `EMPIRE_LAB_ZOOM` sets the ortho height
 //! (34 ≈ default play zoom, 16 ≈ the close framing of the reference frames).
-use bevy::anti_alias::taa::TemporalAntiAliasing;
+use bevy::anti_alias::smaa::Smaa;
 use bevy::camera::{Exposure, Hdr, ScalingMode};
 use bevy::core_pipeline::tonemapping::Tonemapping;
 use bevy::light::{CascadeShadowConfigBuilder, FogVolume, GlobalAmbientLight, VolumetricFog, VolumetricLight};
@@ -147,7 +147,8 @@ fn stage(
             Camera3d::default(),
             Hdr,
             Msaa::Off,
-            TemporalAntiAliasing::default(),
+            // Keep the orthographic projection steady between frames.
+            Smaa::default(),
             ScreenSpaceAmbientOcclusion::default(),
             ContactShadows::default(),
             Projection::from(OrthographicProjection {

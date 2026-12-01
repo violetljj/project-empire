@@ -2,6 +2,9 @@
 //! clarity" setting (§8) removes it.
 use bevy::asset::embedded_asset;
 use bevy::core_pipeline::fullscreen_material::{FullscreenMaterial, FullscreenMaterialPlugin};
+use bevy::core_pipeline::schedule::Core3dSystems;
+use bevy::ecs::{schedule::ScheduleConfigs, system::BoxedSystem};
+use bevy::post_process::bloom::bloom;
 use bevy::prelude::*;
 use bevy::render::extract_component::ExtractComponent;
 use bevy::render::render_resource::ShaderType;
@@ -51,6 +54,14 @@ impl TiltShift {
 impl FullscreenMaterial for TiltShift {
     fn fragment_shader() -> ShaderRef {
         "embedded://empire_client/render/tilt_shift.wesl".into()
+    }
+
+    fn schedule_configs(system: ScheduleConfigs<BoxedSystem>) -> ScheduleConfigs<BoxedSystem> {
+        // The HDR passes share the view's ping-pong textures through read-only ECS access.
+        system
+            .in_set(Core3dSystems::PostProcess)
+            .after_ignore_deferred(Core3dSystems::EarlyPostProcess)
+            .before_ignore_deferred(bloom)
     }
 }
 
