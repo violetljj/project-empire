@@ -26,6 +26,18 @@ $before = $drive.AvailableFreeSpace
 Write-Host ("{0} ({1}) | volume free before {2:N0} bytes" -f $Mode, $primary, $before)
 try {
     if ($Mode -eq 'cache') {
+        # A live sweep also settles older deferred requests. Requests registered
+        # after this snapshot belong to a later build and stay pending.
+        $requests = @()
+        if (-not $Preview) {
+            $pending = Get-PlainItem $primary (Join-Path $primary 'target/.desktop-cache/pending')
+            if ($pending) {
+                $requests = @($pending.EnumerateFiles('*.json') | Where-Object {
+                    $_.Name -match '^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\.json$' -and
+                        -not $_.Attributes.HasFlag([IO.FileAttributes]::ReparsePoint)
+                })
+            }
+        }
         . (Join-Path $PSScriptRoot 'cache-policy.ps1')
         $result = Invoke-CachePolicy -Workspace $primary -Preview:$Preview -BuildTrace $BuildTrace
     } else {
@@ -38,6 +50,10 @@ try {
     if ($Mode -eq 'cache' -and ($result.busyProfiles -or $result.lockedUnits)) {
         Write-Host "Deferred: $($result.busyProfiles) busy Cargo profiles, $($result.lockedUnits) in-use units."
         exit 75
+    }
+    foreach ($request in $requests) {
+        try { Remove-Item -LiteralPath $request.FullName -ErrorAction Stop }
+        catch [System.Management.Automation.ItemNotFoundException] { } # Already settled by another sweep.
     }
 } finally {
     $after = $drive.AvailableFreeSpace

@@ -118,33 +118,46 @@ async function atomicFile(path, contents) {
 
 async function afterBuild(checkout, target, trace, nativeDebug, env, action, code) {
   const directory = join(target, '.desktop-cache');
+  const pending = join(directory, 'pending');
+  const request = join(pending, randomUUID() + '.json');
   const canonical = join(directory, 'client-debug.jsonl');
   const receipt = join(directory, 'last-clean.json');
-  const started = Date.now();
   const result = { checkout, action, cargoExit: code, buildSucceeded: code === 0, trace: canonical,
-    traceReplaced: nativeDebug, startedAt: new Date(started).toISOString() };
+    traceReplaced: nativeDebug, startedAt: new Date().toISOString(), request };
   try {
-    await mkdir(directory, { recursive: true });
+    await mkdir(pending, { recursive: true });
     if (nativeDebug) await atomicFile(canonical, trace.join('\n') + '\n');
+    await writeFile(request, JSON.stringify({ ...result, status: 'pending' }) + '\n', { flag: 'wx' });
     const args = ['-NoProfile', '-NonInteractive', '-File', maintenance, '-Mode', 'cache', '-AfterBuild'];
     if (nativeDebug) args.push('-BuildTrace', canonical);
-    do {
-      // Cargo exited and released its native locks. The cleaner takes them again while
-      // validating/deleting; an outer pnpm build may still own a regular job-lock lease.
-      result.cleanExit = await completed(spawn('pwsh', args, {
-        cwd: checkout, env, windowsHide: true, stdio: ['ignore', process.stderr, process.stderr],
-      }));
-      if (result.cleanExit !== 75 || Date.now() - started >= 60_000) break;
-      await sleep(1000);
-    } while (true);
-    result.status = result.cleanExit === 0 ? 'completed' : result.cleanExit === 75 ? 'busy' : 'failed';
+    const cleaner = spawn('pwsh', args, { cwd: checkout, env, windowsHide: true, stdio: ['ignore', 'pipe', process.stderr] });
+    const exit = completed(cleaner);
+    for await (const line of createInterface({ input: cleaner.stdout, crlfDelay: Infinity })) {
+      console.error(line);
+      const deferred = /Deferred: (\d+) busy Cargo profiles, (\d+) in-use units/.exec(line);
+      if (deferred) { result.busyProfiles = Number(deferred[1]); result.lockedUnits = Number(deferred[2]); }
+    }
+    result.cleanExit = await exit;
+    result.status = result.cleanExit === 0 ? 'completed' : result.cleanExit === 75 ? 'deferred' : 'failed';
+    if (result.status === 'deferred') result.retry = 'next managed build or clean:cache';
   } catch (error) {
     result.status = 'failed';
     result.error = error.message;
   }
   result.finishedAt = new Date().toISOString();
+  if (result.status !== 'completed') {
+    // A concurrent successful sweep may already have consumed this exact request.
+    try { await writeFile(request, JSON.stringify(result) + '\n', { flag: 'r+' }); }
+    catch (error) {
+      if (error.code !== 'ENOENT') throw error;
+      if (result.status === 'deferred') {
+        console.error(`[desktop-cache] deferred request already consumed by another cache sweep: ${request}`);
+        return;
+      }
+    }
+  }
   await atomicFile(receipt, JSON.stringify(result, null, 2) + '\n');
-  console.error(`[desktop-cache] cleanup ${result.status}; receipt ${receipt}${result.error ? ' (' + result.error + ')' : ''}`);
+  console.error(`[desktop-cache] cleanup ${result.status}; ${result.retry ? 'retry on ' + result.retry + '; ' : ''}receipt ${receipt}${result.error ? ' (' + result.error + ')' : ''}`);
 }
 
 async function run() {
