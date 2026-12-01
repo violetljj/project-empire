@@ -1,0 +1,160 @@
+"""python tools/desktop-probe launch | --run ID shot NAME | stable | close"""
+import argparse
+import json
+import math
+import os
+import re
+import sys
+import time
+
+# Keep transient bytecode out of the tools tree even on standalone invocations.
+sys.dont_write_bytecode = True
+from runtime import RUNS, close_game, launch, process_path, release_binaries
+
+
+class Parser(argparse.ArgumentParser):
+    def error(self, message):
+        raise ValueError(message)
+
+
+def size(value):
+    match = re.fullmatch(r"([1-9]\d*)[xX]([1-9]\d*)", value)
+    if not match:
+        raise argparse.ArgumentTypeError("size must be WxH in physical pixels")
+    return tuple(map(int, match.groups()))
+
+
+def crop(value):
+    try:
+        rect = tuple(map(int, value.split(",")))
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError("crop must be x,y,w,h") from exc
+    if len(rect) != 4 or min(rect[:2]) < 0 or min(rect[2:]) <= 0:
+        raise argparse.ArgumentTypeError("crop must be x,y,w,h")
+    return rect
+
+
+def positive(value):
+    parsed = int(value)
+    if parsed <= 0:
+        raise argparse.ArgumentTypeError("expected a positive integer")
+    return parsed
+
+
+def arguments():
+    parser = Parser(description=__doc__)
+    parser.add_argument("--run", default=os.environ.get("EMPIRE_PROBE_RUN"),
+                        help="run ID from launch; optional when exactly one run is alive")
+    cmds = parser.add_subparsers(dest="command", required=True)
+    cmd = cmds.add_parser("launch")
+    cmd.add_argument("--size", type=size)
+    cmd.add_argument("--scale", type=float)
+    cmd.add_argument("--env", action="append", nargs="+", default=[])
+    cmd.add_argument("--timeout", type=positive, default=60)
+    cmd = cmds.add_parser("shot")
+    cmd.add_argument("name")
+    cmd.add_argument("--crop", type=crop)
+    cmd.add_argument("--zoom", type=positive, default=1)
+    for name, coords in (("click", ("x", "y")), ("drag", ("x1", "y1", "x2", "y2"))):
+        cmd = cmds.add_parser(name)
+        for coord in coords:
+            cmd.add_argument(coord, type=int)
+    cmds.add_parser("key").add_argument("name")
+    cmds.add_parser("resize").add_argument("size", type=size)
+    for name in ("burst", "stable"):
+        cmd = cmds.add_parser(name)
+        if name == "burst":
+            cmd.add_argument("count", type=positive)
+        else:
+            cmd.add_argument("--frames", type=positive, default=8, dest="count")
+        cmd.add_argument("--every", type=positive, default=60, metavar="MS")
+    cmds.add_parser("close")
+    return parser.parse_args()
+
+
+def live_run(identifier, win32):
+    if identifier and not re.fullmatch(r"[0-9a-f]{32}", identifier):
+        raise ValueError("invalid run ID")
+    files = [(RUNS / identifier / "run.json")] if identifier else RUNS.glob("*/run.json")
+    active = []
+    for file in files:
+        if not file.is_file():
+            continue
+        data = json.loads(file.read_text(encoding="utf8"))
+        if (process_path(data["pid"]) == file.parent / "empire-client.exe"
+                and win32.pid_of(data["hwnd"]) == data["pid"]):
+            active.append((file.parent, data))
+    if len(active) != 1:
+        raise ValueError(f"{len(active)} matching live runs; specify --run ID from launch")
+    return active[0]
+
+
+def capture_series(args, run, hwnd, win32):
+    from frames import difference
+    if args.command == "stable" and args.count < 2:
+        raise ValueError("stable needs at least two frames")
+    # Encode files after acquisition so PNG encoding does not perturb the cadence.
+    frames = []
+    times = []
+    start = time.monotonic()
+    for i in range(args.count):
+        time.sleep(max(0., start + i * args.every / 1000 - time.monotonic()))
+        times.append(round((time.monotonic() - start) * 1000, 1))
+        frames.append(win32.capture(hwnd))
+    if args.command == "burst":
+        paths = []
+        for i, frame in enumerate(frames):
+            path = run / f"burst-{i:04}.png"
+            frame.save(path)
+            paths.append(str(path))
+        return {"paths": paths, "capture_ms": times}
+    diffs = [difference(a, b) for a, b in zip(frames, frames[1:])]
+    return {"diff": diffs, "max": max(max(row.values()) for row in diffs), "capture_ms": times}
+
+
+def execute(args):
+    if os.name != "nt":
+        raise RuntimeError("desktop-probe requires Windows")
+    import win32
+    if args.command == "launch":
+        if args.scale is not None and not (math.isfinite(args.scale) and args.scale > 0):
+            raise ValueError("scale must be finite and positive")
+        args.env = [item for group in args.env for item in group]
+        return launch(args, win32)
+    run, data = live_run(args.run, win32)
+    hwnd = data["hwnd"]
+    out = {"run": run.name}
+    if args.command == "close":
+        close_game(data, win32)
+        release_binaries(run)
+        out["closed"] = True
+    elif args.command == "shot":
+        if not re.fullmatch(r"[\w-]+(?:\.png)?", args.name):
+            raise ValueError("use a shot name without directory components")
+        path = (run / args.name).with_suffix(".png")
+        frame = win32.capture(hwnd)
+        frame.save(path, crop=args.crop, zoom=args.zoom)
+        w, h = args.crop[2:] if args.crop else (frame.width, frame.height)
+        out.update(path=str(path), size=[w * args.zoom, h * args.zoom])
+    elif args.command in ("stable", "burst"):
+        out.update(capture_series(args, run, hwnd, win32))
+    elif args.command == "resize":
+        win32.resize(hwnd, *args.size)
+        out.update(size=list(win32.client_size(hwnd)))
+    elif args.command == "click":
+        win32.click(hwnd, args.x, args.y)
+    elif args.command == "drag":
+        win32.drag(hwnd, args.x1, args.y1, args.x2, args.y2)
+    elif args.command == "key":
+        win32.key(hwnd, args.name)
+    return out
+
+
+if __name__ == "__main__":
+    try:
+        args = arguments()
+        result = {"ok": True, "command": args.command, **execute(args)}
+    except Exception as error:
+        result = {"ok": False, "error": str(error)}
+    print(json.dumps(result, ensure_ascii=True, separators=(",", ":")), flush=True)
+    sys.exit(0 if result["ok"] else 1)

@@ -13,6 +13,7 @@ dist-types/
 .vite/
 .cache/
 tmp/
+tools/desktop-probe/__pycache__/
 .task*-benchmark/
 **/cli-check-*/
 **/emit-smoke-*/
