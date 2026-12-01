@@ -15,6 +15,7 @@ import {
   M10A_TECHS,
 } from './m10a-progression.js';
 import { BASE_MAP_TEMPLATES } from './maps.js';
+import { BASE_MAP_SKELETONS } from './map-skeletons.js';
 import { M21_TECHS } from './m21-techs.js';
 import { M21_TRAINING, M21_UNITS } from './m21-units.js';
 import { M23_BUILDING_TECHS } from './m23-building-techs.js';
@@ -53,6 +54,7 @@ export const BASE_CONTENT_PACK: ContentPack = ContentPackSchema.parse({
     aiProfile: civ.aiProfile ?? CIV_AI_PROFILES[civ.id],
   })),
   mapTemplates: BASE_MAP_TEMPLATES,
+  mapSkeletons: BASE_MAP_SKELETONS,
   triggers: [],
   abilities: BASE_ABILITIES,
   edicts: BASE_EDICTS,

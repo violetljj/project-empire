@@ -1,6 +1,6 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
-  "$comment": "Source SHA-256 a085c58846180e2b75c1c68b6f7fc436ff81cf26bf86024c92003c0954990b55",
+  "$comment": "Source SHA-256 07e30841336fdf975f17a525547a1c7e99062c2c184230b0623d3c44af4e489f",
   "definitions": {
     "AgeId": {
       "type": "string",
@@ -1122,6 +1122,13 @@
           "type": "array",
           "items": {
             "$ref": "#/definitions/MapTemplateDef"
+          },
+          "default": []
+        },
+        "mapSkeletons": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/MapSkeletonDef"
           },
           "default": []
         },
@@ -7570,6 +7577,428 @@
         "deep_water",
         "snow"
       ]
+    },
+    "MapSkeletonDef": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1
+        },
+        "question": {
+          "type": "string",
+          "minLength": 1
+        },
+        "biome": {
+          "type": "string",
+          "enum": [
+            "forest",
+            "temperate",
+            "riverlands",
+            "golden_highland",
+            "steppe",
+            "coastal"
+          ]
+        },
+        "lightPreset": {
+          "type": "string",
+          "enum": [
+            "golden",
+            "dawn",
+            "noon",
+            "dusk",
+            "winter"
+          ]
+        },
+        "sizes": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "seats": {
+                "type": "integer",
+                "minimum": 2,
+                "maximum": 8
+              },
+              "sizeTiles": {
+                "type": "integer",
+                "minimum": 48,
+                "maximum": 256
+              }
+            },
+            "required": [
+              "seats",
+              "sizeTiles"
+            ],
+            "additionalProperties": false
+          },
+          "minItems": 1
+        },
+        "symmetry": {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "enum": [
+                "rotate",
+                "mirror_x",
+                "mirror_y",
+                "mirror_diagonal",
+                "free"
+              ]
+            },
+            "order": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 8,
+              "default": 2
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "additionalProperties": false
+        },
+        "minSpawnPathTiles": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 512
+        },
+        "forestCover": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 100
+        },
+        "regions": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/SkeletonRegion"
+          },
+          "default": []
+        },
+        "lines": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/SkeletonLine"
+          },
+          "default": []
+        },
+        "sites": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/SkeletonSite"
+          },
+          "default": []
+        }
+      },
+      "required": [
+        "id",
+        "displayName",
+        "question",
+        "biome",
+        "lightPreset",
+        "sizes",
+        "symmetry",
+        "minSpawnPathTiles",
+        "forestCover"
+      ],
+      "additionalProperties": false
+    },
+    "SkeletonCount": {
+      "type": "object",
+      "properties": {
+        "min": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "max": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "min",
+        "max"
+      ],
+      "additionalProperties": false
+    },
+    "SkeletonGap": {
+      "type": "object",
+      "properties": {
+        "at": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "kind": {
+          "type": "string",
+          "enum": [
+            "ford",
+            "bridge",
+            "pass",
+            "opening"
+          ]
+        },
+        "widthTiles": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 64
+        },
+        "slideTiles": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 64,
+          "default": 0
+        }
+      },
+      "required": [
+        "at",
+        "kind",
+        "widthTiles"
+      ],
+      "additionalProperties": false
+    },
+    "SkeletonLine": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "kind": {
+          "type": "string",
+          "enum": [
+            "river",
+            "ridge",
+            "forest_wall",
+            "road",
+            "trail",
+            "coast"
+          ]
+        },
+        "points": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/SkeletonPoint"
+          },
+          "minItems": 2
+        },
+        "widthTiles": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 64
+        },
+        "swayTiles": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 64,
+          "default": 0
+        },
+        "gaps": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/SkeletonGap"
+          },
+          "default": []
+        }
+      },
+      "required": [
+        "id",
+        "kind",
+        "points",
+        "widthTiles"
+      ],
+      "additionalProperties": false
+    },
+    "SkeletonPoint": {
+      "type": "object",
+      "properties": {
+        "x": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "y": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        }
+      },
+      "required": [
+        "x",
+        "y"
+      ],
+      "additionalProperties": false
+    },
+    "SkeletonRegion": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "kind": {
+          "type": "string",
+          "enum": [
+            "home",
+            "midfield",
+            "hinterland",
+            "clearing",
+            "plateau",
+            "basin",
+            "sea",
+            "lake"
+          ]
+        },
+        "outline": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/SkeletonPoint"
+          },
+          "minItems": 3,
+          "x-zod-optional": true
+        },
+        "centre": {
+          "$ref": "#/definitions/SkeletonPoint",
+          "x-zod-optional": true
+        },
+        "radiusTiles": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 64,
+          "x-zod-optional": true
+        },
+        "elevation": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 5,
+          "x-zod-optional": true
+        },
+        "seatSlot": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 3,
+          "x-zod-optional": true
+        },
+        "exits": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 6,
+          "x-zod-optional": true
+        },
+        "jitterTiles": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 64,
+          "default": 0
+        },
+        "seatCounts": {
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "minimum": 2,
+            "maximum": 8
+          },
+          "x-zod-optional": true
+        }
+      },
+      "required": [
+        "id",
+        "kind"
+      ],
+      "additionalProperties": false
+    },
+    "SkeletonSite": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "kind": {
+          "type": "string",
+          "enum": [
+            "start",
+            "pass",
+            "ford",
+            "high_ground",
+            "gold_basin",
+            "extra_gold",
+            "stone",
+            "relic",
+            "sacred_site",
+            "market",
+            "hunt",
+            "pasture",
+            "oasis",
+            "harbour",
+            "grove"
+          ]
+        },
+        "candidates": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/SkeletonPoint"
+          },
+          "minItems": 1
+        },
+        "pick": {
+          "$ref": "#/definitions/SkeletonCount",
+          "x-zod-optional": true
+        },
+        "radiusTiles": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 64,
+          "default": 3
+        },
+        "contents": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "defId": {
+                "type": "string",
+                "minLength": 1
+              },
+              "count": {
+                "$ref": "#/definitions/SkeletonCount"
+              }
+            },
+            "required": [
+              "defId",
+              "count"
+            ],
+            "additionalProperties": false
+          },
+          "default": []
+        },
+        "seatSlot": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 3,
+          "x-zod-optional": true
+        },
+        "seatCounts": {
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "minimum": 2,
+            "maximum": 8
+          },
+          "x-zod-optional": true
+        }
+      },
+      "required": [
+        "id",
+        "kind",
+        "candidates"
+      ],
+      "additionalProperties": false
     },
     "AIDifficulty": {
       "type": "string",
