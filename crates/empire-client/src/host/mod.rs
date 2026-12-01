@@ -5,9 +5,9 @@ mod tests;
 
 use bevy::prelude::*;
 use empire_client_core::{BattlefieldMap, HostRuntime, HostSettings};
-use empire_host::{blackwood, fake, match_files};
 #[cfg(test)]
 use empire_host::SimSpeed;
+use empire_host::{blackwood, fake, match_files, scenarios};
 
 const REGISTRY: &[u8] = include_bytes!("registry.generated.json");
 
@@ -34,7 +34,11 @@ fn start_session(
     if runtime.is_some() {
         return;
     }
-    let session = match_files::spawn_from_env(settings.speed, settings.paused)
+    let scenario = std::env::var("EMPIRE_SCENARIO").ok();
+    let session = scenario
+        .as_deref()
+        .map(|name| scenarios::spawn(name, REGISTRY, settings.speed, settings.paused))
+        .or_else(|| match_files::spawn_from_env(settings.speed, settings.paused))
         .map(|session| session.map(|(runtime, map)| (runtime, Some(map))))
         .unwrap_or_else(|| {
             if std::env::var_os("EMPIRE_FAKE_UNITS").is_some() {
@@ -46,6 +50,12 @@ fn start_session(
         });
     match session {
         Ok((runtime, map)) => {
+            if let Some(name) = scenario {
+                info!(
+                    "EMPIRE_SCENARIO name={name} tick={}",
+                    runtime.sample_view().current.tick
+                );
+            }
             commands.insert_resource(HostRuntime::from(runtime));
             if let Some(map) = map {
                 commands.insert_resource(BattlefieldMap::from(map));
