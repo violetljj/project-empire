@@ -259,28 +259,65 @@ def _grip_pose(rig, clip):
     return curls
 
 
-def _aim_bow(rig, frame, phase, draw_local, bow_rotation):
-    lift = ease(.025,.27,phase)*(1-ease(.62,.97,phase))
-    if lift <= 0:
+def _aim_bow(rig, frame, phase, draw_local, bow_rotation, draw_recovery):
+    rise = ease(.025,.24,phase)
+    bow_lift = rise*(1-ease(.62,.97,phase))
+    if bow_lift <= 0:
         return
     left = tuple(rig.pose.bones[f"{joint}.L"] for joint in ("Arm","Fore","Hand"))
     right = tuple(rig.pose.bones[f"{joint}.R"] for joint in ("Arm","Fore","Hand"))
     shoulder,forearm,hand = left
     reach = (forearm.head-shoulder.head).length+(hand.head-forearm.head).length
-    # Extend the bow to shoulder height. Let the rear elbow open beside the cheek.
-    aim = shoulder.head + Vector((.005,-.89*reach,.038))
-    _place_end(left,hand.head.lerp(aim,lift),pole=Vector((.55,-.10,-.72)),
-               end_rotation=hand.matrix.to_quaternion().slerp(bow_rotation,lift))
+    # Project the wrist down the shot line, with just enough slack to keep the elbow unlocked.
+    forward = Vector((.035, -1, .085)).normalized()
+    aim = shoulder.head + .996*reach*forward
+    _place_end(left,hand.head.lerp(aim,bow_lift),pole=Vector((.50,-.06,-.78)),
+               end_rotation=hand.matrix.to_quaternion().slerp(bow_rotation,bow_lift))
     hand = right[-1]
-    cheek = rig.pose.bones["Head"].head + Vector((-.038,-.024,.041))
-    wrist = cheek-hand.matrix.to_3x3() @ draw_local
-    _place_end(right,hand.head.lerp(wrist,lift),pole=Vector((-1,.25,.18)))
+    head = rig.pose.bones["Head"]
+    head_turn = head.matrix.to_quaternion() @ head.bone.matrix_local.to_quaternion().inverted()
+    # The measured jaw anchor follows head rotation and sits just outside the skin.
+    jaw = head.head + head_turn @ Vector((-.028,-.028,.027))
+    wrist = jaw-hand.matrix.to_3x3() @ draw_local
+    # The free hand starts to settle before the supported bow comes down.
+    draw_lift = rise*(1-ease(.62,draw_recovery,phase))
+    if draw_lift > 0:
+        _place_end(right,hand.head.lerp(wrist,draw_lift),pole=Vector((-.90,.42,.05)))
     for bone in (*left,*right):
         bone.keyframe_insert("rotation_quaternion",frame=frame,group=bone.name)
     bpy.context.view_layer.update()
 
 
-def _draw_bowstring(rig, scene, samples):
+def _string_geometry(body, bone):
+    group = body.vertex_groups[bone.name].index
+    points = [v.co for v in body.data.vertices if any(g.group == group and g.weight == 1 for g in v.groups)]
+    distances = [(point-bone.bone.tail_local).length for point in points]
+    half = max(distances)*.5
+    tip = [p for p,d in zip(points,distances,strict=True) if d > half]
+    center = [p for p,d in zip(points,distances,strict=True) if d <= half]
+    return sum(tip,Vector())/len(tip), sum(center,Vector())/len(center)
+
+
+def _pose_offset_string(bone, anchor, segment, target, tension):
+    if tension > 0:
+        aim = target-anchor
+        axis = max(range(3),key=lambda i: abs(segment[i]))
+        scale = Vector((1,1,1))
+        # Stretch along the bone axis closest to the actual string, keeping the other two axes intact.
+        scale[axis] = sqrt(aim.length_squared-segment.length_squared+segment[axis]**2)/abs(segment[axis])
+        stretched,origin = segment.copy(),anchor.copy()
+        stretched[axis] *= scale[axis]
+        origin[axis] *= scale[axis]
+        turn = stretched.rotation_difference(aim)
+        turn.make_compatible(bone.rotation_quaternion)
+        bone.location = anchor - turn @ origin
+        bone.rotation_quaternion = turn
+        bone.scale = scale
+    else:
+        bone.matrix_basis = Matrix.Identity(4)
+
+
+def _draw_bowstring(rig, body, scene, samples, *, draw_recovery):
     bow = rig.pose.bones["Hand.L"]
     draw_hand = rig.pose.bones["Hand.R"]
     draw_local = draw_hand.bone.matrix_local.inverted() @ Vector(rig["bow_draw_point"])
@@ -290,20 +327,32 @@ def _draw_bowstring(rig, scene, samples):
     relaxed_direction.z = 0
     bow_rotation = relaxed_direction.normalized().rotation_difference(Vector((0,1,0))) @ bow.bone.matrix_local.to_quaternion()
     rest_to_string = {bone.name: bone.bone.matrix_local.inverted() @ bow.bone.matrix_local for bone in strings}
+    lower = strings[1]
+    tip, center = _string_geometry(body,lower)
+    offset_string = (tip-lower.bone.head_local).length > .002
+    if offset_string:
+        to_lower = lower.bone.matrix_local.inverted()
+        anchor = to_lower @ tip
+        segment = (to_lower @ center) - anchor
     first,last = samples[0][0],samples[-1][0]
     for frame,_,_ in samples:
         scene.frame_set(frame)
         phase = (frame-first)/max(1,last-first)
-        _aim_bow(rig,frame,phase,draw_local,bow_rotation)
+        _aim_bow(rig,frame,phase,draw_local,bow_rotation,draw_recovery)
         tension = ease(.02,.25,phase)*(1-ease(.50,.58,phase))
         nock = (bow.matrix @ relaxed_local).lerp(draw_hand.matrix @ draw_local,tension)
         target = bow.matrix.inverted() @ nock
         for bone in strings:
             local = rest_to_string[bone.name] @ target
-            turn = Vector((0,1,0)).rotation_difference(local.normalized())
-            turn.make_compatible(bone.rotation_quaternion)
-            bone.rotation_quaternion = turn
-            bone.scale.y = local.length/bone.bone.length
+            if offset_string and bone == lower:
+                # Preserve the shipped bind rig. The older lower rod's vertices start at a different pivot.
+                _pose_offset_string(bone,anchor,segment,local,tension)
+                bone.keyframe_insert("location",frame=frame,group=bone.name)
+            else:
+                turn = Vector((0,1,0)).rotation_difference(local.normalized())
+                turn.make_compatible(bone.rotation_quaternion)
+                bone.rotation_quaternion = turn
+                bone.scale.y = local.length/bone.bone.length
             bone.keyframe_insert("rotation_quaternion",frame=frame,group=bone.name)
             bone.keyframe_insert("scale",frame=frame,group=bone.name)
 
@@ -336,7 +385,8 @@ def retarget_villager(rig, body, source_path, *, clips=None, names=CLIPS, feet_o
             _bake_pose(rig, rest, pose, frame, ratio, previous, contact, name, hand_pose)
         _floor_keys(rig, body, scene, samples[name], name, soles, ratio)
         if name == "attack" and "bow_grip_point" in rig:
-            _draw_bowstring(rig,scene,samples[name])
+            recovery = .94 if source_path.stem == "v2_archer_west_europe" else .97
+            _draw_bowstring(rig,body,scene,samples[name],draw_recovery=recovery)
         _curve_interpolation(animation)
         slot = animation.action_slot
         animation.action = None
