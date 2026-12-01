@@ -133,23 +133,42 @@ fn crossing(
         return;
     };
     let axis = if horizontal { 'x' } else { 'y' };
-    b.bridges.push(MapBridge {
-        id: format!("bridge_{axis}_{a}_{v}"),
-        style,
-        start_tile_x: if horizontal { a } else { v },
-        start_tile_y: if horizontal { v } else { a },
-        end_tile_x: if horizontal { z } else { v },
-        end_tile_y: if horizontal { v } else { z },
-        width_tiles: s.lanes,
-        deck_height_offset: match style {
-            Stone => 0.4,
-            EastAsia => 0.32,
-            Wood => 0.2,
+    stamp_deck(
+        b,
+        MapBridge {
+            id: format!("bridge_{axis}_{a}_{v}"),
+            style,
+            start_tile_x: if horizontal { a } else { v },
+            start_tile_y: if horizontal { v } else { a },
+            end_tile_x: if horizontal { z } else { v },
+            end_tile_y: if horizontal { v } else { z },
+            width_tiles: s.lanes,
+            deck_height_offset: match style {
+                Stone => 0.4,
+                EastAsia => 0.32,
+                Wood => 0.2,
+            },
         },
-    });
-    for lane in v + first..=v + 1 {
+    );
+}
+
+/// Deck and approaches share the MapDocument footprint, including the positive extra even lane.
+pub(super) fn stamp_deck(b: &mut Board, bridge: MapBridge) {
+    let horizontal = bridge.start_tile_y == bridge.end_tile_y;
+    let (a, z, v) = if horizontal {
+        (bridge.start_tile_x, bridge.end_tile_x, bridge.start_tile_y)
+    } else {
+        (bridge.start_tile_y, bridge.end_tile_y, bridge.start_tile_x)
+    };
+    let (a, z) = (a.min(z), a.max(z));
+    let first = v - (bridge.width_tiles - 1) / 2;
+    for lane in first..first + bridge.width_tiles {
         for p in a - 1..=z + 1 {
-            let i = index(p, lane);
+            let i = if horizontal {
+                lane * b.w + p
+            } else {
+                p * b.w + lane
+            };
             b.reserved[i] = true;
             b.woodland[i] = 0;
             if (a..=z).contains(&p) {
@@ -158,12 +177,13 @@ fn crossing(
             if p <= a || p >= z {
                 b.terrain[i] = Dirt;
                 b.elevation[i] = 1;
-            } else if !wet(b, p, lane) {
+            } else if !matches!(b.terrain[i], ShallowWater | DeepWater) {
                 b.terrain[i] = ShallowWater;
                 b.elevation[i] = 0;
             }
         }
     }
+    b.bridges.push(bridge);
 }
 pub(super) fn place_bridges(b: &mut Board) -> Result<(), MapError> {
     let id = b.template.id.as_str();

@@ -30,6 +30,7 @@
     "test:slow": "vitest run --config vitest.slow.config.ts",
     "test:watch": "vitest",
     "sim:arena": "tsx tools/sim-arena/src/cli.ts",
+    "map:preview": "tsx tools/map-preview/cli.mjs",
     "sim:quick": "tsx --tsconfig tools/balance-lab/tsconfig.quick.json tools/balance-lab/src/quick/cli.ts",
     "sim:batch": "tsx --tsconfig tools/balance-lab/tsconfig.quick.json tools/balance-lab/src/batch/cli.ts",
     "assets:build": "tsx tools/desktop-assets/src/build.ts",

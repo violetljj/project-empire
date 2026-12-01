@@ -4,12 +4,12 @@ use super::*;
 use std::collections::BTreeSet;
 
 #[derive(Clone, Copy)]
-struct Patch {
-    id: &'static str,
+pub(super) struct Patch {
+    pub(super) id: &'static str,
     kind: i32,
-    count: i32,
-    inner: i32,
-    outer: i32,
+    pub(super) count: i32,
+    pub(super) inner: i32,
+    pub(super) outer: i32,
 }
 const fn patch(id: &'static str, kind: i32, count: i32, inner: i32, outer: i32) -> Patch {
     Patch {
@@ -20,7 +20,7 @@ const fn patch(id: &'static str, kind: i32, count: i32, inner: i32, outer: i32) 
         outer,
     }
 }
-const STANDARD: [Patch; 8] = [
+pub(super) const STANDARD: [Patch; 8] = [
     patch("sheep", 1, 4, 4, 6),
     patch("berry_bush", 2, 5, 6, 10),
     patch("wood", 4, 8, 7, 13),
