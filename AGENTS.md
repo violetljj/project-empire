@@ -11,7 +11,7 @@
 | 角色 | 主导模块 | 核心职责 |
 | :--- | :--- | :--- |
 | **Antigravity** | **美术方向与视觉表现**：`docs/ART_DIRECTION.md`（风格圣经）、`crates/empire-client` 的渲染外观（`src/render/**`、`src/look/**`）与 HUD 层（`src/hud/**`）、`packages/client/src/ui/**`；**架构与集成**：`crates/empire-contracts` 手写部分、`packages/contracts`、`packages/data`、`docs/`、全局集成 | 画风、配色、材质、光影、后处理、地形与植被外观、界面与 HUD 设计、全部美术资产的审片定稿；Bevy 客户端骨架与渲染管线；契约维护；编写任务工单；统一集成与验收 |
-| **Codex** | **模拟与工程**：`crates/empire-sim`、`crates/empire-net`、`crates/empire-client` 中的 `src/host/**`、`src/input/**`、`src/platform/**`，`tools/sim-parity`、`tools/sim-profile`、`tools/contract-gen`、`tools/desktop-package`，`packages/sim`（冻结，只修 bug）；**美术生产**：`packages/assets-gen`、`tools/desktop-assets` | Rust 模拟核移植与逐位对照、HPA*/流场/ORCA 避障与阵型、RMS 地图生成、四层智能 AI；模拟宿主、输入与指令、联机、打包；契约自动生成；**按风格圣经生产资产：概念设计稿（内置文生图）→ Blender 5.3.0 建模、贴图、蒙皮与动作全闭环**、顶点动画贴图烘焙、风格化贴图与 2D 美术 |
+| **Codex** | **模拟与工程**：`crates/empire-sim`、`crates/empire-net`、`crates/empire-host`、`crates/empire-client` 中的 `src/host/**`、`src/input/**`、`src/platform/**`，`tools/sim-parity`、`tools/sim-profile`、`tools/contract-gen`、`tools/desktop-package`，`packages/sim`（冻结，只修 bug）；**美术生产**：`packages/assets-gen`、`tools/desktop-assets` | Rust 模拟核移植与逐位对照、HPA*/流场/ORCA 避障与阵型、RMS 地图生成、四层智能 AI；模拟宿主、输入与指令、联机、打包；契约自动生成；**按风格圣经生产资产：概念设计稿（内置文生图）→ Blender 5.3.0 建模、贴图、蒙皮与动作全闭环**、顶点动画贴图烘焙、风格化贴图与 2D 美术 |
 
 ### 模块依赖红线（严格 DAG，禁止反向或循环依赖）
 
@@ -21,7 +21,9 @@ empire-contracts   (零内部依赖：serde 类型；用 ts-rs 生成 HUD 需要
         ▲
 empire-sim         (依赖 contracts；100% 无头确定性模拟核，禁止依赖 Bevy、wgpu、窗口和系统时间)
         ▲
-empire-client      (依赖 contracts, sim；Bevy 渲染、输入、音频、WebView2 HUD 宿主)
+empire-host        (依赖 contracts, sim；宿主线程、视图交换、选择与指令规则、HUD 数据组装；禁止依赖 Bevy，单测秒级)
+        ▲
+empire-client      (依赖 contracts, sim, host；Bevy 渲染、输入与窗口接线、音频、WebView2 HUD 宿主)
 ```
 内容仍以 `@empire/data` 的 `ContentPack` 为唯一真相源，编译成 JSON 后供 Rust 加载。
 
@@ -60,7 +62,7 @@ empire-client      (依赖 contracts, sim；Bevy 渲染、输入、音频、WebV
    * `packages/client` 通过 `assets/manifest.json` 解析 3D `.glb` 与 2D 贴图，缺失资产时必须自动降级到通用时代模型或程序几何占位，严禁抛未捕获异常阻塞游戏运行。
 6. **严守 TypeScript 严格模式与 Rust 严格检查**：
    * 全仓库启用 `strict: true` 与 `noUncheckedIndexedAccess: true`，禁止新增 `@ts-ignore` 或无理由 `any`。
-   * Rust 代码必须通过 `cargo clippy --workspace -- -D warnings`；除 `unwrap` 能证明不会失败的位置外，用 `Result` 传递错误；没有注明理由，不得写 `#[allow(...)]`。
+   * Rust 代码必须通过所改 crate 的 `cargo clippy -p <crate> -- -D warnings`（范围见 §4.1.1，里程碑合并时再跑全工作区）；除 `unwrap` 能证明不会失败的位置外，用 `Result` 传递错误；没有注明理由，不得写 `#[allow(...)]`。
 
 ---
 
@@ -96,17 +98,32 @@ empire-client      (依赖 contracts, sim；Bevy 渲染、输入、音频、WebV
 | **实机秒测高低坡 / 8 文明 / 攻城 / 采集** | 浏览器按 **`F9`**（或直达 `?scenario=civ_parade&dev=1`、`?scenario=slope_march&dev=1`、`?scenario=siege_battle&dev=1`） | 1s |
 | **多线并行检查工作区状态与边界** | `pnpm squad:status`（或 `pnpm squad:status --fast`） | ~0.2s |
 | **里程碑提交 / 合并前最终门禁** | `pnpm verify` | ~25s |
-| **改完 Rust 代码日常快检** | `cargo check --workspace` + `cargo test -p <crate>` | 视增量而定 |
+| **改完 Rust 代码日常快检** | `cargo test -p <所改 crate>`（模拟核只编自己，不碰 Bevy） | 秒级 |
 | **Rust 模拟核移植验收** | `tools/sim-parity`（TASK-217 建立，用法见其 README） | — |
-| **Rust 提交前门禁** | `cargo clippy --workspace -- -D warnings` + `cargo test --workspace`，再加 `pnpm verify` | — |
+| **Rust 提交前门禁** | 按改动范围执行，见 §4.1.1 | — |
+
+### 4.1.1 Rust 门禁按改动范围执行（2026-12 起）
+
+Bevy 编译又重又贵，而且 `check`、`clippy`、`build`、`test`、`release` 各存一份 Bevy 编译结果。**只有真正改了客户端代码才编 Bevy。**
+
+| 本次改动 | 必跑门禁 | 编 Bevy |
+| :--- | :--- | :---: |
+| 只改 `empire-sim`、`empire-contracts`、`empire-net`、`tools/*` 的 Rust | `cargo test -p <crate>` + `cargo clippy -p <crate> -- -D warnings`；改了模拟逻辑再加 `tools/sim-parity` 固定指令回归 | 否 |
+| 只改资产、Blender 脚本、文档 | 各自的资产或文档命令，不跑 cargo | 否 |
+| 改了 `empire-client`（宿主、输入、渲染、HUD） | `cargo clippy -p empire-client -- -D warnings` + `cargo test -p empire-client` | 增量 |
+| 里程碑合并 | `cargo clippy --workspace -- -D warnings` + `cargo test --workspace` + `pnpm verify` | 是 |
+
+- 所有 cargo 命令只用一份共享缓存 `E:\rtx\target`，不另设 `CARGO_TARGET_DIR`，不在命令行另加 `--features`（开发特性固定在 Cargo.toml 的默认值里，见 TASK-243）。
+- 在引擎里审资产，直接运行共享缓存里已编好的客户端；资产在运行时加载，换模型不需要重编。
+- 未编译验证的代码不放进 `E:\rtx` 工作区；主代理在 `E:\rtx-art` 工作树开发，验证后再合入。
 
 ### 4.2 常用命令一览
 
 ```bash
 # === Rust 主线（crates/） ===
-cargo check --workspace                                      # 增量类型检查
-cargo test --workspace                                       # 全部 Rust 单测
-cargo clippy --workspace -- -D warnings                      # 严格检查（提交前必跑）
+cargo test -p empire-sim                                     # 模拟核单测（不编 Bevy）
+cargo clippy -p empire-sim -- -D warnings                    # 模拟核严格检查（不编 Bevy）
+cargo test --workspace && cargo clippy --workspace -- -D warnings   # 只在里程碑合并时跑
 cargo run -p empire-client --release                         # 启动桌面客户端
 
 # === 日常极速反馈 ===
