@@ -28,7 +28,7 @@ from villagers.body import (
 from villagers.cowl import hood, shoulder_cloth
 from villagers.garments import AXE_LENGTH, GRIP, apron, fitted_kit, tunic_panels
 from villagers.motion import CLIPS, MOTION_FPS, _read_clips, retarget_villager
-from villagers import spearman
+from villagers import spearman, workwear
 from villagers.textiles import assign_atlas, bake_joined, make_atlas
 
 
@@ -124,25 +124,9 @@ def verify(path, identity, clips, team_region):
     return report
 
 
-def build(identity, destination, motion_sources, scratch):
-    soldier = identity == spearman.ID
+def existing_costume(body, identity, scratch, soldier):
     steppe = UNITS[identity] == "steppe_nomad"
     tunic = "steppe_tunic" if steppe else "tunic"
-    names = spearman.CLIPS if soldier else CLIPS
-    team_region = "Surcoat" if soldier else "ShoulderCloth"
-    bpy.ops.wm.open_mainfile(filepath=str(AUTHORING / "human-base-male.blend"))
-    scene = bpy.context.scene
-    scene.render.threads_mode = "FIXED"
-    scene.render.threads = 2
-    scene.render.fps = MOTION_FPS
-    body = bpy.data.objects["Human base surface"]
-    rig = bpy.data.objects["Human base rig"]
-    rig.animation_data_clear()
-    for action in list(bpy.data.actions):
-        bpy.data.actions.remove(action)
-    motions = motion_sources / f"{identity}.glb"
-    clips = _read_clips(motions, scene, names=names, feet_only=soldier)
-    scene.frame_set(1)
     adapt_boots(body)
     for vertex in body.data.vertices:
         vertex.co = head_proportions(vertex.co)
@@ -168,7 +152,30 @@ def build(identity, destination, motion_sources, scratch):
         painted = [skin,shawl]
     bpy.data.objects.remove(body, do_unlink=True)
     fitted = clothing(textiles, identity, scratch, mesh_occlusion=not soldier)
-    joined = merge([*painted,fitted])
+    return merge([*painted,fitted])
+
+
+def build(identity, destination, motion_sources, scratch):
+    soldier = identity == spearman.ID
+    names = spearman.CLIPS if soldier else CLIPS
+    team_region = "Surcoat" if soldier else "ShoulderCloth"
+    bpy.ops.wm.open_mainfile(filepath=str(AUTHORING / "human-base-male.blend"))
+    scene = bpy.context.scene
+    scene.render.threads_mode = "FIXED"
+    scene.render.threads = 2
+    scene.render.fps = MOTION_FPS
+    body = bpy.data.objects["Human base surface"]
+    rig = bpy.data.objects["Human base rig"]
+    rig.animation_data_clear()
+    for action in list(bpy.data.actions):
+        bpy.data.actions.remove(action)
+    motions = motion_sources / f"{identity}.glb"
+    clips = _read_clips(motions, scene, names=names, feet_only=soldier)
+    scene.frame_set(1)
+    if identity == workwear.IDENTITY:
+        joined = workwear.dress(body, rig, scratch / workwear.LIBRARY)
+    else:
+        joined = existing_costume(body, identity, scratch, soldier)
     joined.name = identity
     mesh = bmesh.new()
     mesh.from_mesh(joined.data)
@@ -212,6 +219,8 @@ def main():
             build(identity, path, args.motion_sources.resolve(), stage)
             bake_vat(path, args.archive.resolve(), desktop_vat)
             path.replace(output / path.name)
+            if identity == workwear.IDENTITY:
+                (stage / workwear.LIBRARY).replace(output / workwear.LIBRARY)
 
 
 if __name__ == "__main__":
