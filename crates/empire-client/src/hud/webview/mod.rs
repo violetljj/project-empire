@@ -2,6 +2,7 @@
 
 mod bench;
 mod bridge;
+mod keeper;
 mod native;
 mod pointer;
 mod stress;
@@ -109,6 +110,7 @@ fn pump(
     let Overlay::Active(active) = &mut *overlay else {
         return;
     };
+    active.keeper.beat();
     if let Err(error) = active.resize(
         window.physical_width() as i32,
         window.physical_height() as i32,
