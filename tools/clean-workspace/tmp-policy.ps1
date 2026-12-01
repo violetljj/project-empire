@@ -1,3 +1,12 @@
+# Copied source trees may contain uncommitted work. Identify them even when a
+# copy excluded .git; their owner can recover changes into an approved worktree.
+function Test-TmpRepositoryCopy([string]$Path) {
+    [IO.File]::Exists((Join-Path $Path 'Cargo.toml')) -and
+        [IO.File]::Exists((Join-Path $Path 'package.json')) -and
+        [IO.File]::Exists((Join-Path $Path 'crates/empire-sim/Cargo.toml')) -and
+        [IO.File]::Exists((Join-Path $Path 'packages/contracts/package.json'))
+}
+
 # Treat one task directory (or one desktop run) as a unit. A nested intake,
 # recent edit, Git checkout, junction or open file keeps the whole unit intact.
 function Read-OldTmpSnapshot([string]$Root, [string]$Path, [datetime]$Cutoff, [string[]]$Protected) {
@@ -6,7 +15,12 @@ function Read-OldTmpSnapshot([string]$Root, [string]$Path, [datetime]$Cutoff, [s
     $pending.Push($Path)
     while ($pending.Count) {
         $entry = Get-PlainItem $Root ($pending.Pop())
-        if (-not $entry -or $entry.LastWriteTimeUtc -ge $Cutoff) { return }
+        if (-not $entry) { return }
+        if ($entry.PSIsContainer -and (Test-TmpRepositoryCopy $entry.FullName)) {
+            Write-Warning "Repository copy in tmp: $($entry.FullName). Use the primary or its -art worktree."
+            return
+        }
+        if ($entry.LastWriteTimeUtc -ge $Cutoff) { return }
         if ($entry.Name -eq '.git') { return }
         if ($entry.PSIsContainer) {
             foreach ($mask in $Protected) { if ($entry.Name -like $mask) { return } }
@@ -67,6 +81,11 @@ function Invoke-TmpPolicy([string]$Workspace, [switch]$Preview) {
     $records = @(& git -c core.quotepath=false -C $workspace worktree list --porcelain)
     if ($LASTEXITCODE -ne 0) { throw "Could not enumerate worktrees in $workspace" }
     $trees = @($records | Where-Object { $_.StartsWith('worktree ') } | ForEach-Object { Get-AbsolutePath $_.Substring(9) })
+    foreach ($tree in $trees) {
+        if (Test-Within $root $tree) {
+            Write-Warning "Registered worktree in tmp: $tree. Recover its changes into $workspace or $workspace-art."
+        }
+    }
     $processes = $null
     $cutoff = [datetime]::UtcNow.AddHours(-48)
     $pending = [Collections.Generic.Queue[string]]::new()
