@@ -1,0 +1,10 @@
+{
+  "protectedDirectories": [
+    ".git", "*-intake", "reference-*",
+    "people-aegis", "people-bow", "people-fabric", "people-mounted", "people-steppe", "people-villagers",
+    "blackwood-animal-camel", "blackwood-animal-deer", "blackwood-animal-ox",
+    "blackwood-animal-cards", "blackwood-animal-review", "blackwood-round6", "blackwood-shadow-audit",
+    "desktop-texture-tools"
+  ],
+  "runContainers": ["desktop-runs"]
+}

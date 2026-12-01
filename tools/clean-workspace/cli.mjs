@@ -2,8 +2,12 @@ import { spawn } from 'node:child_process';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
+import { queueJob } from '../job-lock/run.mjs';
 
-const usage = `node tools/clean-workspace/cli.mjs target|stale|stamp
+const usage = `node tools/clean-workspace/cli.mjs cache|tmp [--preview]
+  cache keeps the 8 latest project builds, third-party builds used within 14 days and incremental builds used within 7 days.
+  tmp cleans task directories older than 48 hours, respecting tmp-protect.json and live worktrees.
+node tools/clean-workspace/cli.mjs target|stale|stamp
   --evidence <Cargo reference JSON>  (optional for target)
   --plan <file>                     (create a new preview plan)
   --apply --plan <file>              (revalidate a plan under exclusive job-lock)
@@ -29,13 +33,26 @@ records version 1, kind "empire-disposable-scratch", id, ownerPid and files as a
 exact map of relative file paths to SHA-256 hashes. Each entry must be idle for 24h.`;
 const { positionals, values } = parseArgs({ allowPositionals: true, options: {
   evidence: { type: 'string' }, plan: { type: 'string' }, apply: { type: 'boolean' }, help: { type: 'boolean' },
+  preview: { type: 'boolean' },
 } });
 if (values.help) {
   console.log(usage);
+} else if (positionals.length === 1 && ['cache', 'tmp'].includes(positionals[0])) {
+  try {
+    if (process.platform !== 'win32' || values.apply || values.evidence || values.plan) throw new Error(usage);
+    const [mode] = positionals;
+    const script = fileURLToPath(new URL('./maintenance.ps1', import.meta.url));
+    const command = ['pwsh', '-NoProfile', '-NonInteractive', '-File', script, '-Mode', mode];
+    if (values.preview) command.push('-Preview');
+    process.exitCode = await queueJob(`clean:${mode}`, command, { exclusive: true });
+  } catch (error) {
+    console.error(error.message);
+    process.exitCode = 1;
+  }
 } else {
   try {
     const [mode] = positionals;
-    if (positionals.length !== 1 || !['target', 'stale', 'stamp'].includes(mode)
+    if (values.preview || positionals.length !== 1 || !['target', 'stale', 'stamp'].includes(mode)
       || (mode !== 'target' && values.evidence) || (values.apply && !values.plan)
       || (mode === 'stamp' && values.plan)) throw new Error(usage);
     if (process.platform !== 'win32') throw new Error('This workspace cleaner requires the Windows file-lock provider');
