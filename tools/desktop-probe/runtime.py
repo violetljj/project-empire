@@ -1,0 +1,195 @@
+"""Stage the Windows debug client and its non-system PE imports in a private run."""
+import ctypes
+from ctypes import wintypes
+import json
+import mmap
+import os
+from pathlib import Path
+import re
+import shutil
+import struct
+import subprocess
+import time
+from uuid import uuid4
+
+ROOT = Path(__file__).resolve().parents[2]
+RUNS = ROOT / "tmp" / "desktop-runs"
+
+
+def primary_checkout():
+    result = subprocess.run(
+        ["git", "rev-parse", "--path-format=absolute", "--git-common-dir"],
+        cwd=ROOT, capture_output=True, text=True, creationflags=subprocess.CREATE_NO_WINDOW,
+    )
+    return Path(result.stdout.strip()).parent if result.returncode == 0 else ROOT
+
+
+def imports(path):
+    # IMAGE_IMPORT_DESCRIPTOR.Name is an RVA, converted via the section table.
+    with path.open("rb") as file, mmap.mmap(file.fileno(), 0, access=mmap.ACCESS_READ) as pe:
+        nt = struct.unpack_from("<I", pe, 60)[0]
+        if pe[nt:nt + 4] != b"PE\0\0":
+            raise ValueError(f"Invalid Windows executable: {path}")
+        count, optional_size = (struct.unpack_from("<H", pe, nt + n)[0] for n in (6, 20))
+        optional = nt + 24
+        directories = optional + (112 if struct.unpack_from("<H", pe, optional)[0] == 0x20b else 96)
+        table, size = struct.unpack_from("<II", pe, directories + 8)
+        if not table:
+            return []
+        sections = [struct.unpack_from("<IIII", pe, optional + optional_size + i * 40 + 8)
+                    for i in range(count)]
+
+        def offset(rva):
+            for virtual_size, start, raw_size, raw in sections:
+                if start <= rva < start + max(raw_size, virtual_size):
+                    return raw + rva - start
+            raise ValueError(f"Invalid import address in {path}")
+
+        names = []
+        start = offset(table)
+        for pos in range(start, start + size, 20):
+            name = struct.unpack_from("<I", pe, pos + 12)[0]
+            if not name:
+                break
+            at = offset(name)
+            names.append(pe[at:pe.find(b"\0", at)].decode("ascii"))
+        return names
+
+
+def stage(exe, run):
+    system = Path(os.environ["SystemRoot"]) / "System32"
+    paths = [exe.parent, exe.parent / "deps"]
+    rustc = shutil.which("rustc")
+    if rustc:
+        result = subprocess.run([rustc, "--print", "target-libdir"], capture_output=True,
+                                text=True, creationflags=subprocess.CREATE_NO_WINDOW)
+        if result.returncode == 0:
+            paths.append(Path(result.stdout.strip()))
+    paths.extend(Path(p) for p in os.get_exec_path() if p)
+    pending = [(exe, run / "empire-client.exe")]
+    while pending:
+        source, dest = pending.pop()
+        if dest.exists():
+            continue
+        shutil.copy2(source, dest)
+        for name in imports(dest):
+            if name.lower().startswith(("api-ms-", "ext-ms-")) or (system / name).is_file():
+                continue
+            dependency = next((d / name for d in paths if (d / name).is_file()), None)
+            if dependency is None:
+                raise FileNotFoundError(f"{source.name} requires {name}; check the Rust toolchain/PATH")
+            pending.append((dependency, run / name))
+    with (run / "empire-client.exe").open("rb") as f, mmap.mmap(f.fileno(), 0, access=mmap.ACCESS_READ) as pe:
+        if pe.find(b"EMPIRE_READY") < 0 or pe.find(b"EMPIRE_WINDOW_BACKGROUND") < 0:
+            raise RuntimeError("Rebuild the debug empire-client with desktop-probe support")
+
+
+def process_path(pid):
+    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel.OpenProcess.argtypes = (wintypes.DWORD, wintypes.BOOL, wintypes.DWORD)
+    kernel.OpenProcess.restype = wintypes.HANDLE
+    handle = kernel.OpenProcess(0x1000, False, pid)
+    if not handle:
+        return None
+    try:
+        kernel.QueryFullProcessImageNameW.argtypes = (
+            wintypes.HANDLE, wintypes.DWORD, wintypes.LPWSTR, ctypes.POINTER(wintypes.DWORD))
+        buf = ctypes.create_unicode_buffer(32768)
+        length = wintypes.DWORD(len(buf))
+        if kernel.QueryFullProcessImageNameW(handle, 0, buf, ctypes.byref(length)):
+            return Path(buf.value)
+    finally:
+        kernel.CloseHandle.argtypes = (wintypes.HANDLE,)
+        kernel.CloseHandle(handle)
+    return None
+
+
+def release_binaries(run):
+    for file in [run / "empire-client.exe", *run.glob("*.dll")]:
+        deadline = time.monotonic() + 3
+        while True:
+            try:
+                file.unlink(missing_ok=True)
+                break
+            except PermissionError:
+                if time.monotonic() >= deadline:
+                    raise
+                time.sleep(.05)
+
+
+def close_game(data, win32):
+    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel.OpenProcess.argtypes = (wintypes.DWORD, wintypes.BOOL, wintypes.DWORD)
+    kernel.OpenProcess.restype = wintypes.HANDLE
+    kernel.WaitForSingleObject.argtypes = (wintypes.HANDLE, wintypes.DWORD)
+    kernel.CloseHandle.argtypes = (wintypes.HANDLE,)
+    handle = kernel.OpenProcess(0x100000, False, data["pid"])  # SYNCHRONIZE
+    if not handle:
+        raise ctypes.WinError(ctypes.get_last_error())
+    try:
+        win32.close(data["hwnd"])
+        if kernel.WaitForSingleObject(handle, 10000) != 0:
+            raise TimeoutError("Client did not exit after WM_CLOSE")
+    finally:
+        kernel.CloseHandle(handle)
+
+
+def launch(args, win32):
+    primary = primary_checkout()
+    exe = Path(os.environ.get("EMPIRE_PROBE_EXE", primary / "target/debug/empire-client.exe")).resolve()
+    if not exe.is_file():
+        raise FileNotFoundError(f"Build empire-client first: {exe}")
+    env = dict(os.environ)
+    env.update(EMPIRE_WEBVIEW2_HUD="1", RUST_LOG="info,wgpu=warn,naga=warn,empire_client::hud=debug",
+               NO_COLOR="1")
+    for item in args.env:
+        key, sep, value = item.partition("=")
+        if not sep or not re.fullmatch(r"[a-zA-Z_][a-zA-Z_0-9]*", key):
+            raise ValueError(f"Expected --env K=V, got {item!r}")
+        env[key] = value
+    if args.size:
+        env["EMPIRE_PROBE_SIZE"] = "%dx%d" % args.size
+    if args.scale:
+        env["EMPIRE_PROBE_SCALE"] = env["EMPIRE_WEBVIEW2_SCALE"] = str(args.scale)
+    local_assets = ROOT / "crates/empire-client"
+    asset_root = local_assets if (local_assets / "assets/manifest.json").is_file() else primary / "crates/empire-client"
+    env.setdefault("BEVY_ASSET_ROOT", str(asset_root))
+    run = RUNS / uuid4().hex
+    run.mkdir(parents=True)
+    log = run / "game.log"
+    env.update(EMPIRE_WINDOW_BACKGROUND="1", EMPIRE_WEBVIEW2_DATA_DIR=str(run / "webview"),
+               EMPIRE_PROBE_LOG=str(log))
+    game = None
+    try:
+        stage(exe, run)
+        with log.open("wb") as out:
+            game = subprocess.Popen([run / "empire-client.exe"], cwd=run, env=env,
+                                    stdout=out, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
+                                    creationflags=subprocess.CREATE_NO_WINDOW)
+        end = time.monotonic() + args.timeout
+        with log.open("rb") as stream:
+            buffer = b""
+            ready = False
+            while time.monotonic() < end:
+                if game.poll() is not None:
+                    raise RuntimeError(f"Client exited {game.returncode} before readiness; see {log}")
+                if not ready:
+                    lines = (buffer + stream.read()).split(b"\n")
+                    buffer = lines.pop()
+                    ready = any(line.rstrip(b"\r") == b"EMPIRE_READY" for line in lines)
+                if ready and (hwnd := win32.find_window(game.pid)):
+                    if args.size and win32.client_size(hwnd) != args.size:
+                        win32.resize(hwnd, *args.size)
+                    data = {"run": run.name, "pid": game.pid, "hwnd": hwnd, "log": str(log)}
+                    temp = run / "run.tmp"
+                    temp.write_text(json.dumps(data), encoding="utf8")
+                    temp.replace(run / "run.json")
+                    return data
+                time.sleep(.05)
+        raise TimeoutError(f"Timed out waiting for EMPIRE_READY; see {log}")
+    except BaseException:
+        if game is not None and game.poll() is None:
+            game.terminate()
+            game.wait(10)
+        release_binaries(run)
+        raise

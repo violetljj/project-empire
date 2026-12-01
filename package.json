@@ -16,6 +16,7 @@
     "desktop:run": "tsx tools/desktop-launcher/src/launcher.ts",
     "desktop:build": "node tools/job-lock/cli.mjs run --name desktop-build -- node tools/build-cache/cargo.mjs build -p empire-client",
     "desktop:review": "node tools/desktop-review/cli.mjs",
+    "desktop:probe": "python -B tools/desktop-probe",
     "clean:target": "node tools/clean-workspace/cli.mjs target",
     "clean:stale": "node tools/clean-workspace/cli.mjs stale",
     "clean:cache": "node tools/clean-workspace/cli.mjs cache",
