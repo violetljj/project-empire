@@ -21,9 +21,26 @@ use windows::{
     core::{Error, HSTRING, IUnknown, Interface, PCWSTR, PWSTR, Result},
 };
 
-use super::{bridge::HudMessage, pointer::PointerHook};
+use super::{
+    bridge::HudMessage,
+    pointer::{PointerHook, Regions},
+};
 
 const PAGE: &str = include_str!("hud.html");
+const STRESS_PAGE: &str = include_str!("stress.html");
+
+/// `EMPIRE_WEBVIEW2_PAGE=stress` loads the hit-routing stress page (`stress.rs`).
+fn page() -> &'static str {
+    match std::env::var("EMPIRE_WEBVIEW2_PAGE").as_deref() {
+        Ok("stress") => STRESS_PAGE,
+        _ => PAGE,
+    }
+}
+
+/// `EMPIRE_WEBVIEW2_SCALE=1.5` renders the page as on a 150% display, whatever this monitor's scale.
+fn scale_override() -> Option<f64> {
+    std::env::var("EMPIRE_WEBVIEW2_SCALE").ok()?.parse().ok().filter(|scale: &f64| *scale > 0.0)
+}
 
 struct Apartment;
 
@@ -125,6 +142,7 @@ impl Pending {
         // `windows::core::Interface` validates that the same composition controller also supports
         // the resize, focus and background interfaces. Every COM call remains in this STA.
         let controller = Controller(composition.cast()?);
+        let regions = Regions::default();
         let (device, target, webview, bounds) = unsafe {
             let device: IDCompositionDevice = DCompositionCreateDevice2(None::<&IUnknown>)?;
             let target = device.CreateTargetForHwnd(hwnd, true)?;
@@ -142,6 +160,11 @@ impl Pending {
                     G: 0,
                     B: 0,
                 })?;
+            if let Some(scale) = scale_override() {
+                let scaled = controller.0.cast::<ICoreWebView2Controller3>()?;
+                scaled.SetShouldDetectMonitorScaleChanges(false)?;
+                scaled.SetRasterizationScale(scale)?;
+            }
             let mut bounds = RECT::default();
             GetClientRect(hwnd, &mut bounds)?;
             controller.0.SetBounds(bounds)?;
@@ -154,6 +177,7 @@ impl Pending {
             settings.SetIsWebMessageEnabled(true)?;
 
             let mut token = 0;
+            let routed = regions.clone();
             webview.add_WebMessageReceived(
                 &WebMessageReceivedEventHandler::create(Box::new(move |_, args| {
                     if let Some(args) = args {
@@ -162,6 +186,11 @@ impl Pending {
                         if let Some(message) =
                             HudMessage::decode(&CoTaskMemPWSTR::from(message).to_string())
                         {
+                            // Same UI thread as the mouse hook: the next mouse message already
+                            // sees the new layout.
+                            if let (Some(rects), Ok(mut current)) = (message.regions(), routed.lock()) {
+                                *current = rects;
+                            }
                             let _ = self.message_outbox.send(message);
                         }
                     }
@@ -210,10 +239,10 @@ impl Pending {
                 })),
                 &mut token,
             )?;
-            webview.NavigateToString(&HSTRING::from(PAGE))?;
+            webview.NavigateToString(&HSTRING::from(page()))?;
             (device, target, webview, bounds)
         };
-        let pointer = PointerHook::attach(hwnd, composition)?;
+        let pointer = PointerHook::attach(hwnd, composition, regions)?;
         Ok(Active {
             pointer,
             controller,

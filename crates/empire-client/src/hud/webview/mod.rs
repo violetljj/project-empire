@@ -4,6 +4,7 @@ mod bench;
 mod bridge;
 mod native;
 mod pointer;
+mod stress;
 
 use std::{
     path::PathBuf,
@@ -34,13 +35,17 @@ pub(super) fn install(app: &mut App) {
         app.insert_non_send(Overlay::Waiting)
             .add_systems(PreUpdate, pump);
     }
-    if let Some(report) = std::env::var_os("EMPIRE_WEBVIEW2_REPORT") {
+    if let Some(report) = std::env::var_os("EMPIRE_WEBVIEW2_STRESS") {
+        stress::install(app, PathBuf::from(report));
+    } else if let Some(report) = std::env::var_os("EMPIRE_WEBVIEW2_REPORT") {
         bench::install(app, PathBuf::from(report), enabled);
     }
 }
 
 #[derive(Resource, Default)]
 struct HudTelemetry {
+    /// The page's current hit regions; state pushes start once it has published them.
+    regions: Vec<Rect>,
     hit_region: Option<[Rect; 3]>,
     hud_pushes: u32,
     command_count: u32,
@@ -63,6 +68,7 @@ fn pump(
     window: Query<(&Window, &RawHandleWrapper), With<PrimaryWindow>>,
     host: Option<Res<HostRuntime>>,
     mut telemetry: ResMut<HudTelemetry>,
+    mut probes: Option<ResMut<stress::Probes>>,
     mut last_push: Local<Option<(u32, Instant)>>,
 ) {
     let Ok((window, handle)) = window.single() else {
@@ -117,8 +123,20 @@ fn pump(
     telemetry.hud_left_presses = active.pointer.left_presses();
     while let Some(message) = active.receive() {
         match message {
+            // The web-message handler has already applied the regions to the mouse hook.
+            HudMessage::Regions(rects) => {
+                if telemetry.regions != rects {
+                    debug!("WebView2 HUD physical hit regions: {rects:?}");
+                }
+                telemetry.regions = rects;
+            }
+            HudMessage::Probe(probe) => {
+                if let Some(probes) = probes.as_deref_mut() {
+                    probes.0.push(probe);
+                }
+            }
             HudMessage::Region { panel, rally, note } => {
-                active.pointer.set_panel(panel);
+                telemetry.regions = vec![panel];
                 if telemetry.hit_region != Some([panel, rally, note]) {
                     info!(
                         "WebView2 HUD physical hit regions: panel {panel:?}, rally {rally:?}, note {note:?}"
@@ -145,7 +163,7 @@ fn pump(
         }
     }
     let now = Instant::now();
-    if telemetry.hit_region.is_some()
+    if !telemetry.regions.is_empty()
         && last_push.is_none_or(|(_, sent)| now.duration_since(sent) >= PUSH_INTERVAL)
         && let Some(state) = host.as_deref().and_then(HudState::current)
         && last_push.is_none_or(|(tick, _)| state.tick != tick)

@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
+<title>命中区压测</title>
+<!--
+  Hit-routing stress page (stress.rs drives it; EMPIRE_WEBVIEW2_PAGE=stress).
+  The shapes a full HUD will have: several separate regions, a menu that opens on click, a tooltip that
+  must not block the battlefield, a map that takes drags and the wheel, a text field, and a panel the game
+  shows and hides. Every .hit element that is open is a hit region; the page republishes the regions in
+  the same handler that changes them. Out: regions, probe. In: probe-churn.
+-->
+<style>
+  :root { font: 13px 'Microsoft YaHei UI', sans-serif; color: #eee; }
+  body { margin: 0; overflow: hidden; background: transparent; }
+  .hit, #tooltip { position: fixed; box-sizing: border-box; background: rgba(20, 22, 26, .9); border: 1px solid #888; }
+  .closed { visibility: hidden; }
+  #bar { left: 16px; top: 16px; width: 420px; height: 44px; }
+  #map { left: 16px; bottom: 16px; width: 200px; height: 200px; touch-action: none; }
+  #plate { right: 16px; bottom: 16px; width: 320px; height: 160px; padding: 10px; }
+  #popup { right: 16px; bottom: 186px; width: 200px; height: 90px; }
+  #tooltip { right: 136px; bottom: 186px; width: 200px; height: 40px; pointer-events: none; }
+  #churn { left: calc(50% - 100px); top: 90px; width: 200px; height: 60px; }
+  button, input { font: inherit; margin: 4px; }
+</style>
+<header id="bar" class="hit">资源栏</header>
+<div id="map" class="hit">小地图</div>
+<nav id="plate" class="hit">
+  <button id="menu">建造</button><button id="tip">提示</button>
+  <input id="note" maxlength="40" placeholder="输入">
+</nav>
+<div id="popup" class="hit closed"><button id="item">房屋</button></div>
+<div id="tooltip" class="closed">只看不点的提示</div>
+<div id="churn" class="hit closed">游戏控制的面板</div>
+<script>
+  const send = (type, data = {}) => chrome.webview.postMessage({type, ...data});
+  const probe = (ev, data = {}) => send('probe', {ev, ...data});
+  const $ = id => document.getElementById(id);
+  const rect = el => {
+    const r = el.getBoundingClientRect();
+    return [r.left, r.top, r.right, r.bottom].map(v => Math.round(v * devicePixelRatio));
+  };
+  // Every open interactive region; called in the same handler that opens or closes one.
+  const publish = () => {
+    send('regions', {rects: [...document.querySelectorAll('.hit:not(.closed)')].map(rect)});
+    const layout = {};
+    for (const id of ['bar', 'map', 'plate', 'menu', 'tip', 'note', 'popup', 'item', 'tooltip', 'churn']) layout[id] = rect($(id));
+    probe('layout', {layout, dpr: devicePixelRatio});
+  };
+  const open = (el, yes) => { el.classList.toggle('closed', !yes); publish(); };
+
+  // What reaches the page: clicks on regions, clicks that land on nothing (misrouted), the map's drag
+  // and wheel, the text field.
+  document.addEventListener('click', e => {
+    const hit = e.target.closest('.hit, button, input');
+    probe(hit ? 'click' : 'stray', {id: hit?.id ?? null});
+  });
+  let dragging = false;
+  $('map').addEventListener('pointerdown', e => { dragging = true; $('map').setPointerCapture(e.pointerId); });
+  $('map').addEventListener('pointermove', e => {
+    if (!dragging) return;
+    const r = $('map').getBoundingClientRect();
+    if (e.clientX >= r.right || e.clientY < r.top) probe('drag-out');
+  });
+  $('map').addEventListener('pointerup', () => { dragging = false; probe('map-up'); });
+  $('map').addEventListener('wheel', () => probe('wheel', {id: 'map'}));
+  for (const id of ['bar', 'plate', 'map']) $(id).addEventListener('pointerdown', () => probe('down', {id}));
+  $('menu').addEventListener('click', () => open($('popup'), true));
+  $('item').addEventListener('click', () => open($('popup'), false));
+  $('tip').addEventListener('mouseenter', () => $('tooltip').classList.remove('closed'));
+  $('tip').addEventListener('mouseleave', () => $('tooltip').classList.add('closed'));
+  const note = $('note');
+  note.addEventListener('focus', () => send('editing', {active: true}));
+  note.addEventListener('blur', () => send('editing', {active: false}));
+  note.addEventListener('input', () => probe('note', {value: note.value}));
+  note.addEventListener('keydown', e => { if (e.key === 'Escape') { e.preventDefault(); note.blur(); } });
+  chrome.webview.addEventListener('message', e => {
+    if (e.data.type === 'blur') note.blur();
+    if (e.data.type === 'probe-churn') open($('churn'), e.data.visible);
+  });
+  new ResizeObserver(publish).observe(document.body);
+  publish();
+</script>
+</html>

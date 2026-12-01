@@ -12,14 +12,19 @@ use super::pointer::Rect;
 pub(super) use empire_host::hud::CancelGate;
 
 pub(super) enum HudMessage {
+    /// The prototype page (`hud.html`): one panel plus its rally button and note field.
     Region {
         panel: Rect,
         rally: Rect,
         note: Rect,
     },
+    /// Every interactive region of the page, in physical client pixels.
+    Regions(Vec<Rect>),
     Editing(bool),
     Edited(u32),
     Command(SimCommand),
+    /// The stress page's report of what reached it (`stress.rs`).
+    Probe(Value),
 }
 
 impl HudMessage {
@@ -31,11 +36,22 @@ impl HudMessage {
                 rally: serde_json::from_value(data["rally"].take()).ok()?,
                 note: serde_json::from_value(data["note"].take()).ok()?,
             }),
+            "regions" => Some(Self::Regions(serde_json::from_value(data["rects"].take()).ok()?)),
+            "probe" => Some(Self::Probe(data)),
             "editing" => Some(Self::Editing(data["active"].as_bool()?)),
             "edited" => Some(Self::Edited(u32::try_from(data["length"].as_u64()?).ok()?)),
             "command" => Some(Self::Command(
                 serde_json::from_value(data["command"].take()).ok()?,
             )),
+            _ => None,
+        }
+    }
+
+    /// The hit regions this message sets, if it sets any.
+    pub(super) fn regions(&self) -> Option<Vec<Rect>> {
+        match self {
+            Self::Region { panel, .. } => Some(vec![*panel]),
+            Self::Regions(rects) => Some(rects.clone()),
             _ => None,
         }
     }
