@@ -10,7 +10,7 @@ from units_surface import atlas_surface, shared_maps, srgb_channel
 
 
 SWATCH = {
-    "tunic": ("b57555", "wool"), "steppe_tunic": ("a07b54", "wool"),
+    "tunic": ("c88a64", "wool"), "steppe_tunic": ("b59165", "wool"),
     "linen": ("c5b393", "linen"), "linen_edge": ("d1bf9f", "edge"),
     "hood": ("e2d3b7", "linen"), "hood_lining": ("8e7b60", "linen"),
     "felt": ("d7c9ae", "wool"), "apron": ("bba887", "linen"),
@@ -18,7 +18,7 @@ SWATCH = {
     "smoke": ("625647", "wool"), "boot": ("4e3b31", "leather"),
     "boot_edge": ("635043", "leather"), "sole": ("382b23", "leather"),
     "hide": ("775239", "leather"), "belt": ("503b30", "leather"), "fitting": ("b28a52", "brass"),
-    "steel": ("858a8a", "iron"), "edge": ("eae8df", "iron"), "ash": ("a07a4d", "wood"),
+    "steel": ("9ca3a5", "iron"), "edge": ("f5f3e9", "iron"), "ash": ("a07a4d", "wood"),
     "team": ("e2e2e2", "wool"),
 }
 
@@ -71,9 +71,9 @@ def maps(tag, size):
         substance = .7 - .28*polish
         metallic.fill(.82 if profile == "iron" else .65)
         if tag == "edge":
-            pigment = .93 + .07*grain
-            substance = .34 + .04*variation
-            metallic.fill(.68)
+            pigment = .98 + .036*grain
+            substance = .40 + .037*variation
+            metallic.fill(.48)
     if tag == "team":
         pigment = .65 + .38*pigment
     rgba = np.ones((size, size, 4), dtype=np.float32)
