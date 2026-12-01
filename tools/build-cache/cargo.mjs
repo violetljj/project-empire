@@ -1,10 +1,9 @@
 import { spawn } from 'node:child_process';
-import { fileURLToPath } from 'node:url';
 
 import { cargoEnvironment } from './env.mjs';
 
-const checkout = fileURLToPath(new URL('../../', import.meta.url));
-const env = cargoEnvironment(checkout);
+const cwd = process.cwd();
+const env = cargoEnvironment(cwd);
 const args = process.argv.slice(2);
 if (!args.length) throw new Error('Pass a Cargo command, for example: node tools/build-cache/cargo.mjs build -p empire-client');
 if (process.platform === 'win32' && args.some(arg => /["%!^&|<>\r\n\0]/.test(arg))) {
@@ -12,7 +11,7 @@ if (process.platform === 'win32' && args.some(arg => /["%!^&|<>\r\n\0]/.test(arg
 }
 const windows = process.platform === 'win32';
 const child = spawn(windows ? env.ComSpec ?? 'cmd.exe' : 'cargo', windows ? ['/d', '/c', 'cargo', ...args] : args,
-  { cwd: checkout, env, stdio: 'inherit', windowsHide: true });
+  { cwd, env, stdio: 'inherit', windowsHide: true });
 child.once('error', error => {
   console.error(error.message);
   process.exitCode = 1;

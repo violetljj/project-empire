@@ -6,10 +6,13 @@ import { performance } from 'node:perf_hooks';
 import { createInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
+import { cargoEnvironment } from '../build-cache/env.mjs';
+import { queueJob } from '../job-lock/run.mjs';
 import { fixtureDirectory, readManifest, readPayload, sha256, traceSummary } from './fixed-rules-fixtures.mjs';
 
 const repository = fileURLToPath(new URL('../../', import.meta.url));
-const target = resolve(repository, process.env.CARGO_TARGET_DIR || 'target');
+const cargoEnv = cargoEnvironment(repository);
+const target = cargoEnv.CARGO_TARGET_DIR;
 const usage = `node tools/sim-parity/fixed-rules.mjs
   --engine <prebuilt economy-profile>  (defaults to building from the workspace)
   --suite all|short|long|maps|sandbox|endgame|blackwood  (defaults to all)
@@ -38,6 +41,10 @@ async function main(options) {
   const selected = manifest.cases.filter(entry => [entry.suite, isShort(entry) ? 'short' : 'long', 'all'].includes(options.suite)
     && (!options.case || entry.id === options.case));
   if (!selected.length) throw new Error('No frozen rule fixtures match the requested selection');
+  if (selected.some(entry => !isShort(entry)) && !process.env.EMPIRE_JOB_LOCK_LEASE) {
+    process.exitCode = await queueJob('固定规则回放', [process.execPath, ...process.argv.slice(1)], { cwd: repository });
+    return;
+  }
   const nativeName = process.platform === 'win32' ? 'economy-profile.exe' : 'economy-profile';
   const engineSource = options.engine === undefined ? join(target, 'release', 'examples', nativeName) : resolve(options.engine);
   const output = fileURLToPath(new URL('./out/fixed-rules/', import.meta.url));
@@ -103,14 +110,13 @@ async function main(options) {
 }
 
 function buildEngine() {
-  const args = ['build', '-p', 'empire-sim', '--example', 'economy-profile', '--profile', 'release',
-    '--target-dir', target, '--jobs', '6'];
+  const args = ['build', '-p', 'empire-sim', '--example', 'economy-profile', '--profile', 'release', '--jobs', '6'];
   console.log(`[fixed-rules] cargo ${args.join(' ')}`);
   return new Promise((resolveBuild, rejectBuild) => {
     const windows = process.platform === 'win32';
     const command = windows ? (process.env.ComSpec ?? 'cmd.exe') : 'cargo';
     const commandArgs = windows ? ['/d', '/c', 'cargo', ...args] : args;
-    const child = spawn(command, commandArgs, { cwd: repository, stdio: 'inherit', windowsHide: true });
+    const child = spawn(command, commandArgs, { cwd: repository, env: cargoEnv, stdio: 'inherit', windowsHide: true });
     active.add(child);
     child.once('error', rejectBuild);
     child.once('close', (code, signal) => {
