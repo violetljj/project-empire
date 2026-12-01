@@ -36,6 +36,29 @@ def join_architecture(name):
     return obj
 
 
+def bake_surface_repeats(obj):
+    """Keep PBR repeats in Surface UVs so Bevy can sample the Bake UV independently."""
+    mesh = obj.data
+    repeats = {}
+    for index, surface in enumerate(mesh.materials):
+        if (repeat := surface.get("repeat_tiles")) is None:
+            continue
+        tree = surface.node_tree
+        mapping = next(node for node in tree.nodes if node.type == "MAPPING")
+        coordinates = mapping.inputs["Vector"].links[0].from_socket
+        for link in list(mapping.outputs["Vector"].links):
+            tree.links.new(coordinates, link.to_socket)
+        tree.nodes.remove(mapping)
+        repeats[index] = repeat
+    uv = mesh.uv_layers[UV_SURFACE]
+    for face in mesh.polygons:
+        if (repeat := repeats.get(face.material_index)) is None:
+            continue
+        for loop in face.loop_indices:
+            u, v = uv.data[loop].uv
+            uv.data[loop].uv = (u / repeat[0], v / repeat[1])
+
+
 def pack_bake_uv(obj):
     mesh = obj.data
     bake = mesh.uv_layers.new(name=UV_BAKE)
@@ -50,7 +73,7 @@ def pack_bake_uv(obj):
     mesh.uv_layers.active = mesh.uv_layers[UV_SURFACE]
 
 
-def bake_scene_geometry(obj, output, *, resolution=1024):
+def bake_scene_geometry(obj, output, *, resolution=1024, ao_strength=1.0):
     pack_bake_uv(obj)
     scene = bpy.context.scene
     image = bpy.data.images.new(output.stem, width=resolution, height=resolution, alpha=False)
@@ -68,7 +91,17 @@ def bake_scene_geometry(obj, output, *, resolution=1024):
     occlusion.samples = 24
     curvature = tree.nodes.new("ShaderNodeNewGeometry").outputs["Pointiness"]
     rgb = tree.nodes.new("ShaderNodeCombineColor")
-    tree.links.new(occlusion.outputs["AO"],rgb.inputs["Red"])
+    ao = occlusion.outputs["AO"]
+    if ao_strength < 1.0:
+        # Leave ambient light in deep joints and padding texels at RTS mip levels.
+        image.generated_color = (1.0, .5, 0.0, 1.0)
+        contrast = tree.nodes.new("ShaderNodeMath")
+        contrast.operation = "MULTIPLY_ADD"
+        contrast.inputs[1].default_value = ao_strength
+        contrast.inputs[2].default_value = 1.0 - ao_strength
+        tree.links.new(ao, contrast.inputs[0])
+        ao = contrast.outputs[0]
+    tree.links.new(ao,rgb.inputs["Red"])
     tree.links.new(curvature,rgb.inputs["Green"])
     rgb.inputs["Blue"].default_value = 0.0
     emit = tree.nodes.new("ShaderNodeEmission")
@@ -80,6 +113,8 @@ def bake_scene_geometry(obj, output, *, resolution=1024):
     bpy.context.collection.objects.link(carrier)
     carrier.data.materials.clear()
     carrier.data.materials.append(local_material)
+    carrier.data.uv_layers.active = carrier.data.uv_layers[UV_BAKE]
+    carrier.data.uv_layers[UV_BAKE].active_render = True
     for poly in carrier.data.polygons:
         poly.material_index = 0
     obj.hide_render = True
@@ -88,7 +123,7 @@ def bake_scene_geometry(obj, output, *, resolution=1024):
         scene.render.engine = "CYCLES"
         scene.cycles.device = "CPU"
         scene.cycles.samples = 1
-        result = bpy.ops.object.bake(type="EMIT", uv_layer=UV_BAKE, margin=6)
+        result = bpy.ops.object.bake(type="EMIT", uv_layer=UV_BAKE, margin=6, use_clear=ao_strength == 1.0)
         if result != {"FINISHED"}:
             raise RuntimeError(f"{obj.name}: AO and curvature bake failed")
         image.filepath_raw = str(output)

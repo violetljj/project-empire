@@ -11,7 +11,7 @@ import bpy
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from finish import attach_geometry_ao, bake_scene_geometry, export_glb, join_architecture, verify_glb
+from finish import attach_geometry_ao, bake_scene_geometry, bake_surface_repeats, export_glb, join_architecture, verify_glb
 from heraldry import TEAM_MATERIAL, build_samples, check_samples
 import slice_building_craft
 import nature
@@ -49,6 +49,8 @@ def building_mesh(spec, review, threads):
         slice_building_craft.farm(style, footprint, review)
     elif logical in ("palisade_wall", "palisade_gate"):
         slice_building_craft.palisade(style, footprint, review, gate=logical.endswith("gate"))
+    elif logical == "house" and style == "west_europe":
+        west_buildings.build(logical, footprint, review, variant=spec.get("variant", ""))
     else:
         VILLAGES[style].build(logical, footprint, review)
     model = join_architecture(identity)
@@ -69,15 +71,21 @@ def game_model(spec, output, threads):
     logical = spec["logicalKey"]
     model, dimensions = building_mesh(spec, output/"review", threads)
     ao = output / f"{identity}_ao_curve.png"
-    bake_scene_geometry(model,ao, resolution=1024 if logical=="town_center" else 512)
+    cottage_cover = style == "west_europe" and logical in {"house", "lumber_camp"}
+    if cottage_cover:
+        bake_surface_repeats(model)
+    resolution = 1024 if logical == "town_center" else 768 if cottage_cover else 512
+    bake_scene_geometry(model,ao, resolution=resolution, ao_strength=.53 if cottage_cover else 1.0)
     attach_geometry_ao(model,ao)
     filename = output / f"{identity}.glb"
     export_glb(filename)
     glb, report = verify_glb(filename,spec["triangleLimit"],has_baked_geometry=True)
+    if cottage_cover and "KHR_texture_transform" in glb.get("extensionsUsed", ()):
+        raise ValueError(f"{identity}: bake surface tiling in its UV to keep the AO atlas independent")
     teams = team_primitives(glb)
     if teams < 1:
         raise ValueError(f"{identity}: missing player-color geometry")
-    manifest = {key:value for key,value in spec.items() if key != "triangleLimit"} | {
+    manifest = {key:value for key,value in spec.items() if key not in {"triangleLimit", "variant"}} | {
         "url":f"/assets/models/v2/{identity}.glb", "expectsTeamColor":True, "expectedAnimations":[], "scale":1,
     }
     report.update(logicalKey=logical,archStyle=style,geometryMap=ao.name,teamPrimitives=teams,

@@ -19,13 +19,19 @@ export function v2BuildingSpecs() {
       throw new Error(`Missing grid footprint for ${logicalKey} in the content pack`);
     }
     const ages = logicalKey === 'town_center' ? ['dark', 'feudal', 'castle'] : [building.age];
-    return styles.flatMap(archStyle => ages.map(age => ({
-      id: `v2_${logicalKey}_${archStyle}${logicalKey === 'town_center' ? `_${age}` : ''}`,
-      logicalKey, archStyle, age,
-      footprintTiles: [footprint.tilesX, footprint.tilesY],
-      category: logicalKey === 'town_center' ? 'building_landmark' : 'building_standard',
-      triangleLimit: logicalKey === 'town_center' ? 25_000 : logicalKey === 'house' ? 8_000 : 14_000,
-    })));
+    return styles.flatMap(archStyle => {
+      const variants = logicalKey === 'house' && archStyle === 'west_europe' ? ['', 'v2', 'v3'] : [''];
+      return ages.flatMap(age => variants.map(variant => {
+        const base = `v2_${logicalKey}_${archStyle}${logicalKey === 'town_center' ? `_${age}` : ''}`;
+        return {
+          id: variant ? `${base}_${variant}` : base,
+          logicalKey, archStyle, age, variant,
+          footprintTiles: [footprint.tilesX, footprint.tilesY],
+          category: logicalKey === 'town_center' ? 'building_landmark' : 'building_standard',
+          triangleLimit: logicalKey === 'town_center' ? 25_000 : logicalKey === 'house' ? 8_000 : 14_000,
+        };
+      }));
+    });
   });
 }
 

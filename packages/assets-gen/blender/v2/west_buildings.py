@@ -2,14 +2,18 @@
 
 from math import cos, pi, sin
 
+import bpy
+from mathutils import Matrix
+
 from building_fittings import banner, foundation
 from mesh import beam, box, plain, profile_z
-from west_europe import SLATE, STONE, WALL, WOOD, gable, post, roof, voussoir_arch, window
+from west_europe import SLATE, STONE, WALL, WOOD, gable, post, roof, voussoir_arch
+from west_roofs import shingle_slope, thatched_gable
 
 STYLE = "west_europe"
 
 
-def hall(w, d, h, *, center=(0,0), rise=.68, lower=0, masonry=False):
+def hall(w, d, h, *, center=(0,0), rise=.68, lower=0, masonry=False, roof_cover=SLATE):
     x,y = center
     plinth = lower+.18
     box("Rubble lower wall", (x,y,lower+.12),(w+.06,d+.04,.24),"stone_rough",bevel=.024)
@@ -24,7 +28,10 @@ def hall(w, d, h, *, center=(0,0), rise=.68, lower=0, masonry=False):
             post(x+w*off,end,plinth,eaves,max(.085,w*.066))
         if not masonry:
             beam("Oak strut", (x-w*.44,end-.04,eaves-.09),(x-w*.18,end-.04,plinth+.21),.077,.072,WOOD)
-    roof(x,y,eaves,w+.19,d+.25,rise,rafters=4)
+    if roof_cover == SLATE:
+        roof(x,y,eaves,w+.19,d+.25,rise,rafters=4)
+    else:
+        cottage_roof(x,y,eaves,w+.23,d+.25,rise,roof_cover)
     return y-d/2,eaves
 
 
@@ -39,13 +46,52 @@ def threshold(x, y, bottom, height, width, *, arch=False):
         box("Oak headpiece",(x,y-.031,bottom+height),(width+.21,.133,.102),WOOD)
 
 
-def house(w, d, decals):
-    y,z = hall(.72*w,.72*d,.77,rise=.78,center=(0,.04),lower=.08)
-    threshold(-.33,y-.036,.15,.63,.40)
-    window(.34,y-.04,.61,width=.22)
-    box("Weathered stone chimney",(.47,.37,1.40),(.23,.24,1.04),STONE,bevel=.021)
-    box("Chimney cap",(.47,.37,1.93),(.29,.30,.08),STONE,bevel=.012)
-    banner(STYLE,decals,(-.31,y-.215,z+.10),.47,.61)
+def cottage_roof(x, y, eaves, width, depth, rise, cover):
+    if cover == "wood_shingles":
+        for side in (-1, 1):
+            shingle_slope((x + side * width / 2, y, eaves + .055), (x, y, eaves + rise + .055),
+                          depth, courses=7)
+        beam("Mortised shingle ridge", (x,y-depth*.51,eaves+rise+.083),
+             (x,y+depth*.51,eaves+rise+.083), .124,.081,WOOD,bevel=.016)
+    else:
+        thatched_gable(x, y, eaves, width, depth, rise)
+    for side in (-1, 1):
+        beam("Oak plate under the weatherboard", (x+side*width*.425,y-depth*.46,eaves-.011),
+             (x+side*width*.425,y+depth*.46,eaves-.011), .087,.126,WOOD)
+
+
+def shuttered_window(x, y, z):
+    shutter = plain("Oiled oak of the cottage shutters", (.202,.105,.044), .83)
+    for i in range(3):
+        box("Riven shutter board", (x+(i-1)*.076,y,z), (.074,.044,.270), shutter, bevel=.007)
+    for sign in (-1,1):
+        box("Oak window jamb", (x+sign*.143,y-.014,z), (.067,.080,.32), WOOD)
+    box("Oak shutter cross rail", (x,y-.027,z-.051), (.223,.023,.035), WOOD, bevel=.003)
+    box("Oak window head", (x,y-.014,z+.157), (.348,.081,.075), WOOD)
+    box("Light stone drip sill", (x,y-.030,z-.151), (.363,.126,.073), STONE)
+
+
+def house(w, d, decals, *, variant=""):
+    before = set(bpy.context.scene.objects)
+    sx,sy,height,rise,chimney,cover,yaw = {
+        "": (.72,.72,.79,.76,(.43,.32),"thatch_straw",0),
+        "v2": (.61,.75,.83,.66,(-.38,-.25),"wood_shingles",pi/2),
+        "v3": (.77,.61,.91,.64,(.49,.24),"thatch_straw",0),
+    }[variant]
+    y,z = hall(sx*w,sy*d,height,rise=rise,center=(0,.038),lower=.08,roof_cover=cover)
+    threshold(-.28 if variant != "v3" else .14,y-.036,.15,.63,.40)
+    shuttered_window(.34 if variant != "v3" else -.42,y-.04,.65)
+    cx,cy=chimney
+    top=z+rise-(.26 if variant=="v3" else .04)
+    box("Weathered stone chimney",(cx,cy,(.86+top)/2),(.24,.24,top-.86),STONE,bevel=.021)
+    box("Chimney cap",(cx,cy,top+.03),(.30,.30,.08),STONE,bevel=.012)
+    if variant=="v3":
+        timber_canopy(-.46,.72,.69,.44,.91,rise=-.16,courses=4)
+    banner(STYLE,decals,(-.25,y-.185,z+.09),.46,.62)
+    if yaw:
+        rotate=Matrix.Rotation(yaw,4,"Z")
+        for obj in set(bpy.context.scene.objects)-before:
+            obj.matrix_world=rotate@obj.matrix_world
 
 
 def open_shed(x, y, width, depth, top, *, surface=SLATE):
@@ -75,9 +121,27 @@ def barracks(w, d, decals):
     banner(STYLE,decals,(0,y-.69,1.32),.59,.63)
 
 
+def timber_canopy(x, y, width, depth, top, *, rise, courses):
+    front, rear = y-depth/2, y+depth/2
+    for t in (.09,.91):
+        support_y = front+t*depth
+        rail_z = top+t*rise
+        for sign in (-1,1):
+            support_x = x+sign*width*.423
+            post(support_x,support_y,.09,rail_z+.013,.105)
+            beam("Pegged knee brace", (support_x,support_y,rail_z-.22),
+                 (support_x-sign*width*.16,support_y,rail_z), .053,.065,WOOD)
+        beam("Through-tenoned eaves rail", (x-width*.462,support_y,rail_z),
+             (x+width*.462,support_y,rail_z), .112,.102,WOOD)
+    for i in range(6):
+        px = x+width*((i+.5)/6-.5)
+        beam("Rafter under continuous roof deck", (px,front,top+.061),
+             (px,rear,top+rise+.061), .048,.078,WOOD)
+    shingle_slope((x,front,top+.152), (x,rear,top+rise+.152), width,courses=courses)
+
+
 def lumber_camp(w, d, decals):
-    y = .36
-    open_shed(.06,y,w*.87,d*.57,1.12,surface="wood_shingles")
+    timber_canopy(.035,.31,w*.87,d*.57,1.09,rise=.31,courses=6)
     for row in range(2):
         for i in range(4-row):
             x=-.60+i*.22+row*.09
@@ -176,6 +240,6 @@ def stone_gate(w, d, decals):
     banner(STYLE,decals,(0,-.407,1.67),.40,.53)
 
 
-def build(logical, footprint, decals):
+def build(logical, footprint, decals, **options):
     foundation("Grounded lot rubble",footprint,.09,"stone_rough")
-    globals()[logical](*footprint,decals)
+    globals()[logical](*footprint,decals,**options)

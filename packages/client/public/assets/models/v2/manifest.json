@@ -98,13 +98,13 @@
       "logicalKey": "house",
       "archStyle": "west_europe",
       "age": "dark",
+      "expectsTeamColor": true,
       "footprintTiles": [
         2,
         2
       ],
       "category": "building_standard",
       "url": "/assets/models/v2/v2_house_west_europe.glb",
-      "expectsTeamColor": true,
       "expectedAnimations": [],
       "scale": 1
     },
@@ -188,13 +188,13 @@
       "logicalKey": "lumber_camp",
       "archStyle": "west_europe",
       "age": "dark",
+      "expectsTeamColor": true,
       "footprintTiles": [
         2,
         2
       ],
       "category": "building_standard",
       "url": "/assets/models/v2/v2_lumber_camp_west_europe.glb",
-      "expectsTeamColor": true,
       "expectedAnimations": [],
       "scale": 1
     },
@@ -1268,6 +1268,36 @@
         "death"
       ],
       "expectsTeamColor": false,
+      "scale": 1
+    },
+    {
+      "id": "v2_house_west_europe_v2",
+      "logicalKey": "house",
+      "archStyle": "west_europe",
+      "age": "dark",
+      "expectsTeamColor": true,
+      "footprintTiles": [
+        2,
+        2
+      ],
+      "category": "building_standard",
+      "url": "/assets/models/v2/v2_house_west_europe_v2.glb",
+      "expectedAnimations": [],
+      "scale": 1
+    },
+    {
+      "id": "v2_house_west_europe_v3",
+      "logicalKey": "house",
+      "archStyle": "west_europe",
+      "age": "dark",
+      "expectsTeamColor": true,
+      "footprintTiles": [
+        2,
+        2
+      ],
+      "category": "building_standard",
+      "url": "/assets/models/v2/v2_house_west_europe_v3.glb",
+      "expectedAnimations": [],
       "scale": 1
     }
   ],

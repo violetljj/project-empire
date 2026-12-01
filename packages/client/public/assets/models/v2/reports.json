@@ -114,7 +114,7 @@
     },
     {
       "id": "v2_house_west_europe",
-      "triangles": 6192,
+      "triangles": 5348,
       "triangleLimit": 8000,
       "uvSets": 2,
       "logicalKey": "house",
@@ -122,8 +122,8 @@
       "geometryMap": "v2_house_west_europe_ao_curve.png",
       "teamPrimitives": 1,
       "measuredFootprint": [
-        2,
-        2
+        2.0,
+        2.0
       ]
     },
     {
@@ -198,7 +198,7 @@
     },
     {
       "id": "v2_lumber_camp_west_europe",
-      "triangles": 3440,
+      "triangles": 3540,
       "triangleLimit": 14000,
       "uvSets": 2,
       "logicalKey": "lumber_camp",
@@ -206,8 +206,8 @@
       "geometryMap": "v2_lumber_camp_west_europe_ao_curve.png",
       "teamPrimitives": 1,
       "measuredFootprint": [
-        2,
-        2
+        2.0,
+        2.0
       ]
     },
     {
@@ -1249,6 +1249,34 @@
         "walk",
         "gather",
         "death"
+      ]
+    },
+    {
+      "id": "v2_house_west_europe_v2",
+      "triangles": 4912,
+      "triangleLimit": 8000,
+      "uvSets": 2,
+      "logicalKey": "house",
+      "archStyle": "west_europe",
+      "geometryMap": "v2_house_west_europe_v2_ao_curve.png",
+      "teamPrimitives": 1,
+      "measuredFootprint": [
+        2.0,
+        2.0
+      ]
+    },
+    {
+      "id": "v2_house_west_europe_v3",
+      "triangles": 7576,
+      "triangleLimit": 8000,
+      "uvSets": 2,
+      "logicalKey": "house",
+      "archStyle": "west_europe",
+      "geometryMap": "v2_house_west_europe_v3_ao_curve.png",
+      "teamPrimitives": 1,
+      "measuredFootprint": [
+        2.0,
+        2.0
       ]
     }
   ]
