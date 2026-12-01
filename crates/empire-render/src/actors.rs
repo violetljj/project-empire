@@ -13,6 +13,7 @@ use bevy::prelude::*;
 use bevy::world_serialization::WorldAssetRoot;
 
 use super::battlefield::ground_height;
+use super::canopy::{self, Canopy, CanopyInterior};
 use super::feedback::{self, BuildingModel, Construction, Corpse, FeedbackKit};
 use super::lab::{asset_root, Team, TEAM_COLOURS};
 use super::vat::{self, VatBake, VatMaterial, VatUnitKind};
@@ -30,7 +31,7 @@ impl Plugin for ActorsPlugin {
                 .add_systems(Startup, feedback::make_kit)
                 .add_systems(
                     Update,
-                    (reset_map_actors.run_if(resource_exists_and_changed::<BattlefieldMap>), load_unit_kinds, sync_actors, feedback::measure_buildings, feedback::raise_buildings, feedback::sink_corpses).chain(),
+                    (reset_map_actors.run_if(resource_exists_and_changed::<BattlefieldMap>), canopy::rebuild.run_if(resource_exists_and_changed::<BattlefieldMap>), load_unit_kinds, sync_actors, canopy::shade_interior, feedback::measure_buildings, feedback::raise_buildings, feedback::sink_corpses).chain(),
                 );
         }
     }
@@ -326,6 +327,8 @@ fn sync_actors(
     mut spawned: Query<Spawned>,
     mut tags: Query<&mut MeshTag>,
     time: Res<Time>,
+    mut canopy: Option<ResMut<Canopy>>,
+    descendants: Query<&Children>,
 ) {
     let clock = time.elapsed_secs_wrapped();
     let now_s = time.elapsed_secs();
@@ -345,6 +348,11 @@ fn sync_actors(
     };
     let gone: Vec<u32> = actors.by_id.keys().copied().filter(|id| !carried(id)).collect();
     for id in gone {
+        for tree in canopy.as_mut().map_or_else(Vec::new, |c| c.fell(id)) {
+            if let Some(&root) = actors.by_id.get(&tree) {
+                canopy::open_edge(&mut commands, root, &descendants);
+            }
+        }
         let Some(entity) = actors.by_id.remove(&id) else { continue };
         match spawned.get_mut(entity) {
             Ok((mut actor, ..)) if actor.dying => {
@@ -436,6 +444,9 @@ fn sync_actors(
                     ActorMark::new(e, building, false, feedback::estimated_height(half)),
                 ));
                 root.add_child(model);
+                if canopy.as_ref().is_some_and(|c| c.is_interior(e.id)) {
+                    root.insert(CanopyInterior);
+                }
                 if building {
                     root.insert(BuildingModel { model, half, height: None });
                     if let Some(progress) = e.build_permille.filter(|&p| p < 1000) {

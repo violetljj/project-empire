@@ -1,6 +1,8 @@
 //! Measurement for the TASK-218 risk checks: frame-time distribution, the GPU and backend in use, and
 //! whether Bevy's GPU preprocessing and culling are active on it (the DX12 question).
+use bevy::diagnostic::DiagnosticsStore;
 use bevy::prelude::*;
+use bevy::render::diagnostic::RenderDiagnosticsPlugin;
 use bevy::render::batching::gpu_preprocessing::{GpuPreprocessingMode, GpuPreprocessingSupport};
 use bevy::render::renderer::{RenderAdapterInfo, RenderDevice};
 use bevy::render::view::window::screenshot::{save_to_disk, Screenshot};
@@ -14,6 +16,10 @@ pub struct DiagnosticsPlugin;
 impl Plugin for DiagnosticsPlugin {
     fn build(&self, app: &mut App) {
         app.add_systems(Update, (frame_report, unattended_run, shot_on_request));
+        // `EMPIRE_GPU_PASSES=1` times every render pass on the GPU (timestamp queries; DX12 and Vulkan).
+        if std::env::var_os("EMPIRE_GPU_PASSES").is_some() {
+            app.add_plugins(RenderDiagnosticsPlugin).add_systems(Update, gpu_pass_report);
+        }
         if let Some(render_app) = app.get_sub_app_mut(RenderApp) {
             render_app.add_systems(Render, gpu_report);
         }
@@ -97,6 +103,29 @@ fn shot_on_request(
     }
     // Give the moved camera (and TAA) a frame before capturing.
     *pending = Some(path.to_owned());
+}
+
+/// Every two seconds, the GPU milliseconds of each render pass that costs at least 0.05 ms, dearest first.
+fn gpu_pass_report(store: Res<DiagnosticsStore>, time: Res<Time>, mut next: Local<f32>) {
+    let now = time.elapsed_secs();
+    if now < *next {
+        return;
+    }
+    *next = now + 2.0;
+    let mut passes: Vec<(String, f64)> = store
+        .iter()
+        .filter_map(|d| {
+            let name = d.path().as_str().strip_suffix("/elapsed_gpu")?;
+            Some((name.trim_start_matches("render/").to_owned(), d.average()?))
+        })
+        .filter(|(_, ms)| *ms >= 0.05)
+        .collect();
+    if passes.is_empty() {
+        return;
+    }
+    passes.sort_by(|a, b| b.1.total_cmp(&a.1));
+    let list: Vec<String> = passes.iter().map(|(name, ms)| format!("{name}={ms:.2}")).collect();
+    info!(target: "empire_client::render::diagnostics", "EMPIRE_GPU_PASSES {}", list.join(" "));
 }
 
 fn gpu_report(
