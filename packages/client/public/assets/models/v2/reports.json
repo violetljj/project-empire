@@ -1235,6 +1235,21 @@
       ],
       "teamPrimitives": 1,
       "geometryMap": "v2_town_center_ironforge_guild_castle_ao_curve.png"
+    },
+    {
+      "id": "v2_sheep",
+      "triangles": 4301,
+      "triangleLimit": 4500,
+      "uvSets": 2,
+      "logicalKey": "sheep",
+      "archStyle": "generic",
+      "teamRegions": [],
+      "animations": [
+        "idle",
+        "walk",
+        "gather",
+        "death"
+      ]
     }
   ]
 }
