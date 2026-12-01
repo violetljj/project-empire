@@ -1,12 +1,14 @@
 import { readFile, readdir } from 'node:fs/promises';
 import { availableParallelism } from 'node:os';
-import { join, relative } from 'node:path';
+import { basename, join, relative } from 'node:path';
 import { Worker } from 'node:worker_threads';
 import { NodeIO, type Document } from '@gltf-transform/core';
 import { ALL_EXTENSIONS } from '@gltf-transform/extensions';
 import { dequantize } from '@gltf-transform/functions';
 import draco3d from 'draco3dgltf';
 import sharp from 'sharp';
+import { authoredDesktopModel } from '../../../packages/assets-gen/src/desktop-models.js';
+import { syncAuthoredVat } from './authored-vat.js';
 import { optionalRead, publish, sha } from './files.js';
 import { boundsOf, fingerprint, matchBounds } from './fingerprint.js';
 import { syncDesktopMaterials } from './materials.js';
@@ -120,11 +122,14 @@ export async function convertModels({ source, target, files, validate, force }: 
       return;
     }
     const out = join(target, file);
-    const receiptPath = join(target, '.desktop-cache', file + '.json');
+    const authored = source === browserAssets ? authoredDesktopModel(file) : undefined;
+    const receiptPath = authored
+      ? join(target, 'models', 'v2', '.desktop-cache', basename(file) + '.json')
+      : join(target, '.desktop-cache', file + '.json');
     try {
       const skipReadback = force && !validate;
       const [input, existing, receiptBytes] = await Promise.all([
-        readFile(join(source, file)), skipReadback ? undefined : optionalRead(out),
+        readFile(authored?.source ?? join(source, file)), skipReadback ? undefined : optionalRead(out),
         force ? undefined : optionalRead(receiptPath),
       ]);
       const inputHash = sha(input);
@@ -192,12 +197,20 @@ export async function syncDesktopAssets(options: Options = {}) {
     });
   const sum = (metric: Exclude<keyof ConversionReport, 'failures'>) => reports.reduce((total, report) => total + report[metric], 0);
   const failures = reports.flatMap(report => report.failures);
-  if (!failures.length && !options.validate) {
+  if (!failures.length && source === browserAssets) {
+    try {
+      await syncAuthoredVat(selected, target, options.validate ?? false);
+    } catch (error) {
+      failures.push(error instanceof Error ? error.message : String(error));
+    }
+  }
+  const sharedModels = source === browserAssets ? selected.filter(file => !authoredDesktopModel(file)) : selected;
+  if (!failures.length && !options.validate && sharedModels.length) {
     try {
       if (options.materials ?? (source === browserAssets)) {
         await syncDesktopMaterials({ target, force: options.force });
       }
-      await syncV2Textures(source, target, selected, !options.files && !options.only, options.force);
+      await syncV2Textures(source, target, sharedModels, !options.files && !options.only, options.force);
       await publish(join(target, 'manifest.json'), await readFile(join(source, 'manifest.json')));
     } catch (error) {
       failures.push(error instanceof Error ? error.message : String(error));

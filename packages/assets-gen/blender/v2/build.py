@@ -150,6 +150,7 @@ def main():
     parser.add_argument("--building-specs",type=json.loads,required=True,
                         help="Building recipes with footprints resolved from @empire/data")
     parser.add_argument("--layout-only",action="store_true")
+    parser.add_argument("--exclude", action="append", default=[])
     parser.add_argument("ids",nargs="*")
     args = parser.parse_args(sys.argv[sys.argv.index("--")+1:] if "--" in sys.argv else [])
     buildings = {row["id"]:row for row in args.building_specs}
@@ -162,6 +163,7 @@ def main():
     selected = args.ids or names
     if unknown := set(selected)-set(names):
         parser.error(f"Unknown assets: {', '.join(sorted(unknown))}")
+    selected = tuple(identity for identity in selected if identity not in args.exclude)
     target = args.output.resolve()
     target.mkdir(parents=True,exist_ok=True)
     manifest_path = target/"manifest.json"
