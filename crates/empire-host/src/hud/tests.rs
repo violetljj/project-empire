@@ -9,6 +9,7 @@ use empire_contracts::generated::{
 };
 
 use super::*;
+use crate::input::{BattlefieldContext, Selection, frame::Frame};
 
 #[test]
 fn only_the_action_id_is_accepted_from_the_command_card() {
@@ -20,6 +21,79 @@ fn only_the_action_id_is_accepted_from_the_command_card() {
         r#"{"type":"action","actionId":4}"#,
     ] {
         assert!(decode_action(malformed).is_none());
+    }
+}
+
+#[test]
+fn publishes_the_local_seats_civilization() {
+    let (host, _) = crate::blackwood::spawn(
+        crate::blackwood::TEST_REGISTRY,
+        crate::SimSpeed::Normal,
+        true,
+    )
+    .expect("built-in Blackwood host");
+    let state = HudState::for_frame(&host.sample_view().current, &[], None).expect("local seat");
+    let wire: Value = serde_json::from_str(&state.wire()).expect("HUD wire");
+    assert_eq!(wire["civId"], "aegis_kingdom");
+}
+
+#[test]
+fn idle_hud_actions_count_and_cycle_selectable_units() {
+    let (host, _) = crate::blackwood::spawn(
+        crate::blackwood::TEST_REGISTRY,
+        crate::SimSpeed::Normal,
+        true,
+    )
+    .expect("built-in Blackwood host");
+    let opening = host.sample_view().current;
+    let mut frame = WorldView {
+        tick: opening.tick,
+        entities: opening.entities.clone(),
+        model_ids: opening.model_ids.clone(),
+        player_view: opening.player_view.clone(),
+        ..WorldView::default()
+    };
+    let view = Arc::make_mut(frame.player_view.as_mut().expect("local seat"));
+    let mut villagers = Vec::new();
+    for entity in &mut view.own_entities {
+        entity.queued_waypoints = true;
+        if entity.def_id == "villager" && villagers.len() < 2 {
+            entity.action = EntityActionState::Idle;
+            entity.queued_waypoints = false;
+            villagers.push(entity.id);
+        }
+    }
+    let [first, second] = villagers[..] else {
+        panic!("two starting villagers")
+    };
+    let state = HudState::for_frame(&frame, &[], None).expect("local seat");
+    let wire: Value = serde_json::from_str(&state.wire()).expect("HUD wire");
+    assert_eq!(
+        wire["idle"],
+        serde_json::json!({"villagers": 2, "military": 0})
+    );
+    let mut gate = CancelGate::default();
+    let villager = DesktopHudActionRequest {
+        action_id: "select/idle_villager".into(),
+    };
+    let military = DesktopHudActionRequest {
+        action_id: "select/idle_military".into(),
+    };
+    let Some(HudAction::Target(HudTarget::SelectIdle(role @ IdleSelection::Villager))) =
+        state.resolve(&villager, &mut gate)
+    else {
+        panic!("the worker action targets idle villagers");
+    };
+    assert!(state.payload().actions.iter().any(|button| {
+        button.id == military.action_id && button.kind == Kind::Target && !button.enabled
+    }));
+    assert!(state.resolve(&military, &mut gate).is_none());
+    let context = BattlefieldContext::default();
+    let input = Frame::new(&frame, &context);
+    let mut selection = Selection::default();
+    for id in [first, second, first] {
+        assert!(selection.select_next_idle(&input, |actor| actor.tags(role.tag())));
+        assert_eq!(selection.ids.first().copied(), Some(id));
     }
 }
 
@@ -78,15 +152,17 @@ fn blackwood_hud_executes_a_local_queue_command_and_rejects_a_stale_cancel() {
         (
             wire["names"]["town_center"].as_str(),
             train["cost"]["food"].as_i64(),
-            train.get("hotkey"),
+            train["hotkey"].as_str(),
             rally.get("cost"),
             rally["hotkey"].as_str(),
         ),
-        (Some("城镇中心"), Some(50), None, None, Some("G"))
+        (Some("城镇中心"), Some(50), Some("Q"), None, Some("G"))
     );
     assert!(
-        HudState::for_frame(&frame, &[center], Some(readonly))
-            .is_some_and(|frozen| frozen.effect(&request).is_none() && !frozen.permits(&command))
+        HudState::for_frame(&frame, &[center], Some(readonly)).is_some_and(|frozen| frozen
+            .resolve(&request, &mut CancelGate::default())
+            .is_none()
+            && !frozen.permits(&command))
     );
     let worker = frame
         .player_view
@@ -185,8 +261,16 @@ fn blackwood_hud_executes_a_local_queue_command_and_rejects_a_stale_cancel() {
         .production_queue
         .remove(0);
     let updated = HudState::for_frame(&fixture, &[center], None).expect("updated queue");
-    assert!(queued.effect(&previous).is_some());
-    assert!(updated.effect(&previous).is_none());
+    assert!(
+        queued
+            .resolve(&previous, &mut CancelGate::default())
+            .is_some()
+    );
+    assert!(
+        updated
+            .resolve(&previous, &mut CancelGate::default())
+            .is_none()
+    );
 
     let xuanyao = frame
         .civilization_defs

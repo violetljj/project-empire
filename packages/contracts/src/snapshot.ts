@@ -81,6 +81,33 @@ export const DesktopHudActionSchema = z.object({
 });
 export type DesktopHudAction = z.infer<typeof DesktopHudActionSchema>;
 
+export const DesktopHudCarrySchema = z.object({
+  resource: ResourceTypeSchema,
+  amount: z.number().int().min(0),
+  capacity: z.number().int().min(0),
+});
+export type DesktopHudCarry = z.infer<typeof DesktopHudCarrySchema>;
+
+export const DesktopHudTaskSchema = z.enum(['idle', 'gather', 'build', 'repair', 'attack', 'move', 'garrison']);
+export type DesktopHudTask = z.infer<typeof DesktopHudTaskSchema>;
+
+export const DesktopHudInspectSchema = z.object({
+  attack: z.number().int().optional(),
+  meleeArmor: z.number().int(),
+  pierceArmor: z.number().int(),
+  range: z.number().int().optional(),
+  speedMilli: z.number().int().optional(),
+  carry: DesktopHudCarrySchema.optional(),
+  task: DesktopHudTaskSchema.optional(),
+});
+export type DesktopHudInspect = z.infer<typeof DesktopHudInspectSchema>;
+
+export const DesktopHudIdleSchema = z.object({
+  villagers: z.number().int().min(0),
+  military: z.number().int().min(0),
+});
+export type DesktopHudIdle = z.infer<typeof DesktopHudIdleSchema>;
+
 /** The WebView receives this local-seat payload with the IPC discriminator `type: 'state'`. */
 export const DesktopHudStateSchema = z.object({
   tick: z.number().int().min(0).max(0xffff_ffff),
@@ -95,6 +122,9 @@ export const DesktopHudStateSchema = z.object({
   matchEnded: z.boolean(),
   defeated: z.boolean(),
   mechanics: DesktopHudMechanicsSchema.optional(),
+  inspect: DesktopHudInspectSchema.optional(),
+  civId: z.string().optional(),
+  idle: DesktopHudIdleSchema.optional(),
 });
 export type DesktopHudState = z.infer<typeof DesktopHudStateSchema>;
 

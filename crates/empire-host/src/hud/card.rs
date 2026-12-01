@@ -4,16 +4,18 @@ use std::{
 };
 
 use empire_contracts::generated::{
-    AgeId, DesktopHudAction, DesktopHudActionKind as Kind, DesktopHudQueueItem, EntityActionState,
-    EntityKind, ProductionQueueItemViewKind as QueueKind, ResourceBundle, SimCommand,
+    AgeId, DesktopHudAction, DesktopHudActionKind as Kind, DesktopHudIdle, DesktopHudQueueItem,
+    EntityActionState, EntityKind, ProductionQueueItemViewKind as QueueKind, ResourceBundle,
+    SimCommand,
 };
 use empire_sim::engine::{PlayerView, VisibleEntityView};
 
 use crate::{input::TargetOrder, runner::WorldView};
 
-use super::HudAction;
+use super::{HudAction, HudTarget, IdleSelection};
 
 mod rules;
+mod shortcuts;
 use rules::{
     adjusted_research_cost, affordable, allowed, capable, listed, research_factor, tagged,
 };
@@ -28,6 +30,7 @@ pub(super) fn command_card(
     frame: &WorldView,
     view: &PlayerView,
     selected: &[&VisibleEntityView],
+    idle: &DesktopHudIdle,
     enabled: bool,
 ) -> Card {
     let mut card = CommandCard {
@@ -38,7 +41,8 @@ pub(super) fn command_card(
     let queue = card.production(selected);
     card.units(selected);
     card.terms();
-    let (actions, effects) = card
+    card.idle_selection(idle);
+    let (mut actions, effects): (Vec<_>, Vec<_>) = card
         .buttons
         .into_iter()
         .map(|(mut button, effect)| {
@@ -46,6 +50,12 @@ pub(super) fn command_card(
             (button, effect)
         })
         .unzip();
+    shortcuts::assign_hotkeys(
+        &mut actions,
+        selected
+            .iter()
+            .filter_map(|entity| view.resolved_defs.get(&entity.def_id)),
+    );
     Card {
         queue,
         actions,
@@ -71,8 +81,8 @@ impl CommandCard<'_> {
     ) {
         // Unmodified desktop bindings for the target modes advertised by this card.
         let hotkey = match &effect {
-            HudAction::Target(TargetOrder::AttackMove) => Some("A".to_owned()),
-            HudAction::Target(TargetOrder::Rally) => Some("G".to_owned()),
+            HudAction::Target(HudTarget::Order(TargetOrder::AttackMove)) => Some("A".to_owned()),
+            HudAction::Target(HudTarget::Order(TargetOrder::Rally)) => Some("G".to_owned()),
             _ => None,
         };
         self.buttons.push((
@@ -86,6 +96,32 @@ impl CommandCard<'_> {
             },
             effect,
         ));
+    }
+
+    fn idle_selection(&mut self, idle: &DesktopHudIdle) {
+        for (id, label, count, selection) in [
+            (
+                "select/idle_villager",
+                "选择空闲村民",
+                idle.villagers,
+                IdleSelection::Villager,
+            ),
+            (
+                "select/idle_military",
+                "选择空闲军事单位",
+                idle.military,
+                IdleSelection::Military,
+            ),
+        ] {
+            self.offer(
+                id.into(),
+                Kind::Target,
+                label,
+                count > 0,
+                None,
+                HudAction::Target(HudTarget::SelectIdle(selection)),
+            );
+        }
     }
 
     fn production(&mut self, selected: &[&VisibleEntityView]) -> Vec<DesktopHudQueueItem> {
@@ -250,7 +286,7 @@ impl CommandCard<'_> {
                     "设置集结点",
                     true,
                     None,
-                    HudAction::Target(TargetOrder::Rally),
+                    HudAction::Target(TargetOrder::Rally.into()),
                 );
             }
         }
@@ -377,7 +413,7 @@ impl CommandCard<'_> {
                 "攻击移动",
                 true,
                 None,
-                HudAction::Target(TargetOrder::AttackMove),
+                HudAction::Target(TargetOrder::AttackMove.into()),
             );
         }
         if units.is_empty() {

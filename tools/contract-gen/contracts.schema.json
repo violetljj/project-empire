@@ -1,6 +1,6 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
-  "$comment": "Source SHA-256 f16e5521dfbb4e03055b1bbece49759123dbb32d430b757dbb8768ba36404e48",
+  "$comment": "Source SHA-256 a085c58846180e2b75c1c68b6f7fc436ff81cf26bf86024c92003c0954990b55",
   "definitions": {
     "AgeId": {
       "type": "string",
@@ -5251,6 +5251,82 @@
       ],
       "additionalProperties": false
     },
+    "DesktopHudCarry": {
+      "type": "object",
+      "properties": {
+        "resource": {
+          "$ref": "#/definitions/ResourceType"
+        },
+        "amount": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "capacity": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "resource",
+        "amount",
+        "capacity"
+      ],
+      "additionalProperties": false
+    },
+    "DesktopHudIdle": {
+      "type": "object",
+      "properties": {
+        "villagers": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "military": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "villagers",
+        "military"
+      ],
+      "additionalProperties": false
+    },
+    "DesktopHudInspect": {
+      "type": "object",
+      "properties": {
+        "attack": {
+          "type": "integer",
+          "x-zod-optional": true
+        },
+        "meleeArmor": {
+          "type": "integer"
+        },
+        "pierceArmor": {
+          "type": "integer"
+        },
+        "range": {
+          "type": "integer",
+          "x-zod-optional": true
+        },
+        "speedMilli": {
+          "type": "integer",
+          "x-zod-optional": true
+        },
+        "carry": {
+          "$ref": "#/definitions/DesktopHudCarry",
+          "x-zod-optional": true
+        },
+        "task": {
+          "$ref": "#/definitions/DesktopHudTask",
+          "x-zod-optional": true
+        }
+      },
+      "required": [
+        "meleeArmor",
+        "pierceArmor"
+      ],
+      "additionalProperties": false
+    },
     "DesktopHudQueueItem": {
       "type": "object",
       "properties": {
@@ -5365,6 +5441,18 @@
         "mechanics": {
           "$ref": "#/definitions/DesktopHudMechanics",
           "x-zod-optional": true
+        },
+        "inspect": {
+          "$ref": "#/definitions/DesktopHudInspect",
+          "x-zod-optional": true
+        },
+        "civId": {
+          "type": "string",
+          "x-zod-optional": true
+        },
+        "idle": {
+          "$ref": "#/definitions/DesktopHudIdle",
+          "x-zod-optional": true
         }
       },
       "required": [
@@ -5381,6 +5469,18 @@
         "defeated"
       ],
       "additionalProperties": false
+    },
+    "DesktopHudTask": {
+      "type": "string",
+      "enum": [
+        "idle",
+        "gather",
+        "build",
+        "repair",
+        "attack",
+        "move",
+        "garrison"
+      ]
     },
     "DiplomaticOffer": {
       "type": "object",

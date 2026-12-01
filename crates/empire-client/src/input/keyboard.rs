@@ -1,4 +1,5 @@
 use bevy::prelude::*;
+use empire_host::hud::{HudAction, HudContext, HudState};
 use empire_host::input::selection_orders::{
     RemovalIntent, SelectionIntent, SelectionOrder, selected_order,
 };
@@ -8,7 +9,7 @@ use crate::host::{HostRuntime, HostSettings};
 use super::{
     BattlefieldInput, DeviceInput, InputView, Selection, TargetOrder,
     frame::Frame,
-    hotkeys::{BattlefieldUiShortcut as Ui, GROUP_KEYS, Shortcut as S},
+    hotkeys::{BattlefieldUiShortcut as Ui, COMMAND_CARD_KEYS, GROUP_KEYS, Shortcut as S},
     picking::positions,
 };
 
@@ -30,8 +31,9 @@ pub(super) fn handle(
             }
         }
     }
+    let claimed_keys = command_card_keys(input, selection, view, device, host);
     for binding in &device.bindings.0 {
-        if !binding.matches(&device.keys, modifiers) {
+        if !binding.matches(&device.keys, modifiers) || claimed_keys.contains(&binding.code) {
             continue;
         }
         match binding.action {
@@ -87,6 +89,58 @@ pub(super) fn handle(
     pan_keys(input, view, device);
 }
 
+fn command_card_keys(
+    input: &mut BattlefieldInput,
+    selection: &Selection,
+    view: &InputView<'_>,
+    device: &DeviceInput<'_>,
+    host: &HostRuntime,
+) -> Vec<KeyCode> {
+    let frame = &view.frame;
+    let modifiers = view.modifiers;
+    if modifiers.ctrl || modifiers.shift || modifiers.alt || modifiers.meta || !frame.can_submit() {
+        return Vec::new();
+    }
+    let mut pressed = COMMAND_CARD_KEYS
+        .into_iter()
+        .filter(|(code, _)| device.keys.just_pressed(*code))
+        .peekable();
+    if pressed.peek().is_none() {
+        return Vec::new();
+    }
+    let selected_ids: Vec<_> = selection.ids.iter().copied().collect();
+    let context = HudContext {
+        local_player_id: frame.context.local_player_id,
+        read_only: frame.context.read_only,
+    };
+    let Some(card) = HudState::for_frame(frame.view, &selected_ids, Some(context)) else {
+        return Vec::new();
+    };
+    let mut claimed_keys = Vec::new();
+    for (code, key) in pressed {
+        let Some(action) = card.resolve_hotkey(key) else {
+            continue;
+        };
+        // A gate being placed owns its rotate shortcut.
+        let rotates_gate = device.bindings.0.iter().any(|binding| {
+            binding.code == code
+                && binding.action == S::Rotate
+                && binding.matches(&device.keys, modifiers)
+        }) && input.placement.rotate(frame);
+        if !rotates_gate {
+            match action {
+                HudAction::Command(command) => {
+                    let _ = host.submit(command.clone());
+                }
+                HudAction::Build(id) => input.start_building(id.clone()),
+                _ => continue,
+            }
+        }
+        claimed_keys.push(code);
+    }
+    claimed_keys
+}
+
 fn command_key(
     input: &mut BattlefieldInput,
     selection: &mut Selection,
@@ -109,11 +163,7 @@ fn command_key(
                 S::NextIdleMonk => "monk",
                 _ => "scout",
             };
-            if selection.select_next_idle(frame, |actor| {
-                actor.tags(tag) || (tag == "scout" && actor.def_id == "eagle_scout")
-            }) {
-                input.camera_motion.focus = selection.center(view.sample);
-            }
+            input.focus_next_idle(selection, view, tag);
         }
         S::AllIdleVillagers => {
             selection.select_all(frame, |actor| actor.idle() && actor.tags("villager"))

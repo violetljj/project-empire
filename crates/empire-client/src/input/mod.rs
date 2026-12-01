@@ -9,7 +9,7 @@ mod presentation;
 mod tests;
 
 use std::{
-    collections::BTreeSet,
+    collections::{BTreeSet, VecDeque},
     ops::{Deref, DerefMut},
     sync::{Arc, Weak},
 };
@@ -21,6 +21,7 @@ use bevy::{
     window::{CursorIcon, PrimaryWindow, SystemCursorIcon, WindowRef},
 };
 use empire_contracts::generated::SimCommand;
+use empire_host::hud::{HudTarget, IdleSelection};
 use empire_host::input::{
     BattlefieldContext as HostContext, BuildRequest, Modifiers, Placement,
     Selection as HostSelection, WallCrews, frame, orders, picking,
@@ -121,6 +122,7 @@ pub struct BattlefieldInput {
     patrol: BTreeSet<u32>,
     wall_crews: WallCrews,
     camera_motion: CameraMotion,
+    pending_idle_selection: VecDeque<IdleSelection>,
     pending_removal: PendingRemoval,
     paused: Option<bool>,
     external_cursor: bool,
@@ -142,9 +144,22 @@ impl BattlefieldInput {
             .start(BuildRequest::Landmark { def_id, advance });
     }
 
-    pub fn start_targeting(&mut self, mode: TargetOrder) {
-        self.cancel_order();
-        self.target_order = mode;
+    pub fn start_targeting(&mut self, target: impl Into<HudTarget>) {
+        match target.into() {
+            HudTarget::Order(mode) => {
+                self.cancel_order();
+                self.target_order = mode;
+            }
+            HudTarget::SelectIdle(kind) => self.pending_idle_selection.push_back(kind),
+        }
+    }
+
+    fn focus_next_idle(&mut self, selection: &mut Selection, view: &InputView<'_>, tag: &str) {
+        if selection.select_next_idle(&view.frame, |actor| {
+            actor.tags(tag) || (tag == "scout" && actor.def_id == "eagle_scout")
+        }) {
+            self.camera_motion.focus = selection.center(view.sample);
+        }
     }
 
     pub fn pending_build(&self) -> Option<&str> {
@@ -244,6 +259,7 @@ fn read_battlefield(
     mut commands: Commands,
 ) {
     let Some(host) = state.host.as_deref() else {
+        state.input.pending_idle_selection.clear();
         state.input.capture_pointer();
         return;
     };
@@ -296,6 +312,7 @@ fn read_battlefield(
                 *state.selection = Selection::default();
                 input.wall_crews.clear();
                 input.cancel_order();
+                input.pending_idle_selection.clear();
                 input.pending_removal.clear();
                 input.paused = None;
             }
@@ -321,6 +338,13 @@ fn read_battlefield(
         modifiers: hotkeys::pressed_modifiers(&device.keys),
         now: device.time.elapsed_secs_f64(),
     };
+    if view.frame.can_submit() {
+        while let Some(kind) = input.pending_idle_selection.pop_front() {
+            input.focus_next_idle(&mut state.selection, &view, kind.tag());
+        }
+    } else {
+        input.pending_idle_selection.clear();
+    }
     if window.focused && !device.focus.keyboard {
         keyboard::handle(
             input,
