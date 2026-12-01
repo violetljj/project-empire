@@ -5,6 +5,8 @@ from math import radians, sqrt
 import bpy
 from mathutils import Matrix, Quaternion, Vector
 
+from villagers.body import ease
+
 
 CLIPS = ("idle", "walk", "run", "attack", "gather", "build", "death")
 MOTION_FPS = 30
@@ -19,6 +21,7 @@ GRIP = {
     "Thumb.R": Quaternion((0, 1, 0), radians(14)),
     "Fingers.L": Quaternion((1, 0, 0), radians(-9)),
 }
+STRING_BONES = ("UpperString","LowerString")
 TOUCH_MARGIN = .004
 
 
@@ -56,10 +59,12 @@ def _lowest(pose, indices):
 def _read_clips(path, scene, *, names=CLIPS, feet_only=False):
     existing_objects = set(bpy.data.objects)
     existing_actions = set(bpy.data.actions)
+    existing_materials = set(bpy.data.materials)
     bpy.ops.import_scene.gltf(filepath=str(path), disable_bone_shape=True)
     imported = set(bpy.data.objects) - existing_objects
     source = next(obj for obj in imported if obj.type == "ARMATURE")
-    body = next(obj for obj in imported if obj.type == "MESH" and obj.parent == source)
+    meshes = (obj for obj in imported if obj.type == "MESH" and obj.parent == source)
+    body = max(meshes, key=lambda obj: (len(obj.data.vertices), obj.name))
     soles = _soles(body, feet_only=feet_only)
     hips = source.data.bones["Thigh.L"].head_local.z
     animation = source.animation_data
@@ -92,10 +97,12 @@ def _read_clips(path, scene, *, names=CLIPS, feet_only=False):
             bpy.data.objects.remove(obj, do_unlink=True)
         for action in set(bpy.data.actions) - existing_actions:
             bpy.data.actions.remove(action)
+        for material in set(bpy.data.materials) - existing_materials:
+            bpy.data.materials.remove(material)
     return clips, hips
 
 
-def _rotation(name, samples, parent_delta, contact, clip):
+def _rotation(name, samples, parent_delta, contact, clip, hand_pose):
     if name == "Spine":
         root = samples["Root"][0]
         lean = root.inverted() @ samples["Chest"][0]
@@ -103,6 +110,10 @@ def _rotation(name, samples, parent_delta, contact, clip):
     if name == "Hand.R" and "WorkTool" in samples:
         twist = samples["Fore.R"][0].inverted() @ samples["WorkTool"][0]
         return parent_delta @ twist
+    if name == "Hand.L" and "BowGrip" in samples:
+        return samples["BowGrip"][0]
+    if name in hand_pose:
+        return parent_delta @ hand_pose[name]
     if name == "WorkTool":
         return parent_delta
     if name.startswith("Foot.") and clip != "death":
@@ -121,12 +132,12 @@ def _rotation(name, samples, parent_delta, contact, clip):
     return parent_delta @ GRIP.get(name, Quaternion())
 
 
-def _bake_pose(rig, rest, samples, frame, unit_ratio, previous, contact, clip):
+def _bake_pose(rig, rest, samples, frame, unit_ratio, previous, contact, clip, hand_pose):
     world_deltas = {}
     for bone in rig.pose.bones:
         name = bone.name
         parent_delta = world_deltas[bone.parent.name] if bone.parent else Quaternion()
-        delta = _rotation(name, samples, parent_delta, contact, clip)
+        delta = _rotation(name, samples, parent_delta, contact, clip, hand_pose)
         world_deltas[name] = delta
         axis = rest[name]
         local = axis.inverted() @ parent_delta.inverted() @ delta @ axis
@@ -151,26 +162,31 @@ def _target_rotation(bone, parent_rotation, rotation):
     bone.rotation_quaternion = local
 
 
-def _place_foot(leg, correction):
-    thigh, shin, foot = leg
-    upper = shin.head - thigh.head
-    lower = foot.head - shin.head
+def _place_end(limb, target, *, pole=None, end_rotation=None):
+    start,middle,end = limb
+    upper = middle.head-start.head
+    lower = end.head-middle.head
     a, b = upper.length, lower.length
-    target = foot.head + UP * correction
-    direction = (target - thigh.head).normalized()
-    distance = max(abs(a - b) + .0001, min(a + b - .0001, (target - thigh.head).length))
+    toward = target-start.head
+    direction = toward.normalized()
+    distance = max(abs(a - b) + .0001, min(a + b - .0001, toward.length))
     along = (a * a + distance * distance - b * b) / (2 * distance)
-    bend = upper - direction * upper.dot(direction)
+    pole = upper if pole is None else pole
+    bend = pole-direction*pole.dot(direction)
     if bend.length_squared < 1e-8:
         bend = Vector((direction.x * direction.y, direction.y ** 2 - 1, direction.y * direction.z))
     new_upper = direction * along + bend.normalized() * sqrt(max(0.0, a * a - along * along))
     new_lower = direction * distance - new_upper
-    thigh_rotation = upper.rotation_difference(new_upper) @ thigh.matrix.to_quaternion()
-    shin_rotation = lower.rotation_difference(new_lower) @ shin.matrix.to_quaternion()
-    foot_rotation = foot.matrix.to_quaternion()
-    _target_rotation(thigh, thigh.parent.matrix.to_quaternion(), thigh_rotation)
-    _target_rotation(shin, thigh_rotation, shin_rotation)
-    _target_rotation(foot, shin_rotation, foot_rotation)
+    upper_rotation = upper.rotation_difference(new_upper) @ start.matrix.to_quaternion()
+    lower_rotation = lower.rotation_difference(new_lower) @ middle.matrix.to_quaternion()
+    end_rotation = end.matrix.to_quaternion() if end_rotation is None else end_rotation
+    _target_rotation(start,start.parent.matrix.to_quaternion(),upper_rotation)
+    _target_rotation(middle,upper_rotation,lower_rotation)
+    _target_rotation(end,lower_rotation,end_rotation)
+
+
+def _place_foot(leg, correction):
+    _place_end(leg,leg[-1].head+UP*correction)
 
 
 def _stance_root(legs, placement):
@@ -225,6 +241,73 @@ def _curve_interpolation(animation):
             key.interpolation = "LINEAR"
 
 
+def _grip_pose(rig, clip):
+    curls = {}
+    left = rig.get("bow_grip_point",rig.get("left_grip_point"))
+    right = rig.get("bow_draw_point") if clip=="attack" else None
+    if right is None:
+        right = rig.get("right_grip_point")
+    for side,point in (("L",left),("R",right)):
+        if point is None:
+            continue
+        for joint,limit in (("Fingers",84),("Thumb",38)):
+            bone = rig.data.bones[f"{joint}.{side}"]
+            axis = (bone.tail_local-bone.head_local).normalized()
+            toward = (Vector(point)-bone.head_local).normalized()
+            turn = axis.rotation_difference(toward)
+            curls[bone.name] = Quaternion().slerp(turn,min(.91,radians(limit)/max(turn.angle,1e-5)))
+    return curls
+
+
+def _aim_bow(rig, frame, phase, draw_local, bow_rotation):
+    lift = ease(.025,.27,phase)*(1-ease(.62,.97,phase))
+    if lift <= 0:
+        return
+    left = tuple(rig.pose.bones[f"{joint}.L"] for joint in ("Arm","Fore","Hand"))
+    right = tuple(rig.pose.bones[f"{joint}.R"] for joint in ("Arm","Fore","Hand"))
+    shoulder,forearm,hand = left
+    reach = (forearm.head-shoulder.head).length+(hand.head-forearm.head).length
+    # Extend the bow to shoulder height. Let the rear elbow open beside the cheek.
+    aim = shoulder.head + Vector((.005,-.89*reach,.038))
+    _place_end(left,hand.head.lerp(aim,lift),pole=Vector((.55,-.10,-.72)),
+               end_rotation=hand.matrix.to_quaternion().slerp(bow_rotation,lift))
+    hand = right[-1]
+    cheek = rig.pose.bones["Head"].head + Vector((-.038,-.024,.041))
+    wrist = cheek-hand.matrix.to_3x3() @ draw_local
+    _place_end(right,hand.head.lerp(wrist,lift),pole=Vector((-1,.25,.18)))
+    for bone in (*left,*right):
+        bone.keyframe_insert("rotation_quaternion",frame=frame,group=bone.name)
+    bpy.context.view_layer.update()
+
+
+def _draw_bowstring(rig, scene, samples):
+    bow = rig.pose.bones["Hand.L"]
+    draw_hand = rig.pose.bones["Hand.R"]
+    draw_local = draw_hand.bone.matrix_local.inverted() @ Vector(rig["bow_draw_point"])
+    strings = [rig.pose.bones[name] for name in STRING_BONES]
+    relaxed_local = bow.bone.matrix_local.inverted() @ strings[0].bone.tail_local
+    relaxed_direction = strings[0].bone.tail_local-Vector(rig["bow_grip_point"])
+    relaxed_direction.z = 0
+    bow_rotation = relaxed_direction.normalized().rotation_difference(Vector((0,1,0))) @ bow.bone.matrix_local.to_quaternion()
+    rest_to_string = {bone.name: bone.bone.matrix_local.inverted() @ bow.bone.matrix_local for bone in strings}
+    first,last = samples[0][0],samples[-1][0]
+    for frame,_,_ in samples:
+        scene.frame_set(frame)
+        phase = (frame-first)/max(1,last-first)
+        _aim_bow(rig,frame,phase,draw_local,bow_rotation)
+        tension = ease(.02,.25,phase)*(1-ease(.50,.58,phase))
+        nock = (bow.matrix @ relaxed_local).lerp(draw_hand.matrix @ draw_local,tension)
+        target = bow.matrix.inverted() @ nock
+        for bone in strings:
+            local = rest_to_string[bone.name] @ target
+            turn = Vector((0,1,0)).rotation_difference(local.normalized())
+            turn.make_compatible(bone.rotation_quaternion)
+            bone.rotation_quaternion = turn
+            bone.scale.y = local.length/bone.bone.length
+            bone.keyframe_insert("rotation_quaternion",frame=frame,group=bone.name)
+            bone.keyframe_insert("scale",frame=frame,group=bone.name)
+
+
 def retarget_villager(rig, body, source_path, *, clips=None, names=CLIPS, feet_only=False):
     """Generate body-bound actions on a +Z-up, -Y-forward unit with applied transforms."""
     scene = bpy.context.scene
@@ -248,9 +331,12 @@ def retarget_villager(rig, body, source_path, *, clips=None, names=CLIPS, feet_o
         action = bpy.data.actions.new(name)
         animation.action = action
         previous = {}
+        hand_pose = _grip_pose(rig,name)
         for frame, pose, contact in samples[name]:
-            _bake_pose(rig, rest, pose, frame, ratio, previous, contact, name)
+            _bake_pose(rig, rest, pose, frame, ratio, previous, contact, name, hand_pose)
         _floor_keys(rig, body, scene, samples[name], name, soles, ratio)
+        if name == "attack" and "bow_grip_point" in rig:
+            _draw_bowstring(rig,scene,samples[name])
         _curve_interpolation(animation)
         slot = animation.action_slot
         animation.action = None

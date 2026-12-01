@@ -30,6 +30,12 @@ SWATCHES = {
     "wool_binding": ("wool", "955b44", .17),
     "apron_binding": ("linen", "a89272", .16),
     "mantle_binding": ("wool", "9f896b", .11),
+    "steppe_cap": ("wool", "c9b697", .13),
+    "steppe_fur": ("wool", "9c8971", .16),
+    "steppe_coat": ("wool", "947454", .23),
+    "steppe_sleeve": ("wool", "a98f6d", .22),
+    "steppe_wrap": ("wool", "c8b89d", .14),
+    "steppe_binding": ("linen", "9f8260", .15),
     "brass": ("bronze", "b58c57", .02),
 }
 FACING_SWATCHES = {"rust": "wool_binding", "apron": "apron_binding", "mantle": "mantle_binding"}
@@ -147,13 +153,15 @@ def dress_cell(name, folded, shape):
     fine = np.clip(grain/max(.012,float(np.percentile(abs(grain),85))),-1.6,1.6)
     variation = .057*np.sin(tau*(2.2*u+.73*v))*np.sin(tau*(1.6*v-.37*u)) + .023*np.sin(tau*(4.6*v+.87*u))
     seam = np.exp(-((np.minimum(u,1-u)-.037)/.008)**2) + np.exp(-((v-.066)/.013)**2)
-    if name == "rust":
+    if name in ("rust","steppe_coat"):
         # The side seams and the sewn waist are independent of the draped fold bake.
         side = np.minimum(abs(u-.255-.018*v),abs(u-.752+.017*v))
         seam += .74*np.exp(-(side/.009)**2) + .91*np.exp(-((v-.542)/.009)**2)
     elif name == "boot":
         seam += .90*np.exp(-((v-.174)/.011)**2) + .62*np.exp(-((v-.933)/.012)**2)
-    elif name in ("sleeve","mantle","hood"):
+    elif name == "hood":
+        seam += .72*np.exp(-((v-.960)/.012)**2)
+    elif name in ("sleeve","mantle"):
         running = .43+.57*np.maximum(0,np.cos(tau*31*u))
         seam += .64*running*np.exp(-((v-.088)/.009)**2)
         if name == "sleeve":
@@ -163,20 +171,27 @@ def dress_cell(name, folded, shape):
     curvature = np.where(coverage,np.clip((shape[...,0]-.50)*4,-.31,.36),0)
     contact = np.where(coverage,np.clip(shape[...,1],.44,1),1)
     fold_focus = np.zeros_like(v)
-    if name == "rust":
+    if name in ("rust","steppe_coat"):
         fold_focus = np.clip((.55-v)*18,0,1)*np.exp(-((v-.39)/.32)**2)
     elif name == "apron":
         fold_focus = np.exp(-((v-.76)/.37)**2)
     elif name == "sleeve":
         fold_focus = np.exp(-((v-.38)/.15)**2)
+    elif name in ("hood","steppe_cap","mantle","steppe_wrap"):
+        fold_focus = .40+.52*(1-v)**2
+    elif name == "steppe_sleeve":
+        fold_focus = np.exp(-((v-.43)/.24)**2)
     edge = np.exp(-(np.minimum(np.minimum(u,1-u),v)/.080)**2)
     exposed = np.clip(curvature,0,.35) * (.31+.29*edge)
     faded = dye*.86+dye.mean(axis=-1,keepdims=True)*.14
-    pigment = (dye + exposed[...,None]*(faded-dye))*(1+variation+.095*fine-.14*seam-dirty+exposed)[...,None]
+    grain_strength = .117 if family in ("linen","wool") else .095
+    pigment = (dye + exposed[...,None]*(faded-dye))*(1+variation+grain_strength*fine-.14*seam-dirty+exposed)[...,None]
     pigment *= (.91+.09*contact+.09*np.minimum(curvature,0))[...,None]
     # The VAT material keeps the baked cavity as well as the broad geometric folds.
-    cavity = .27*np.minimum(curvature,0)+.22*(contact-1)
-    pigment *= (1+fold_focus*cavity)[...,None]
+    cavity = .29*np.minimum(curvature,0)+.31*(contact-1)
+    slope = np.where(coverage,.33*(2*folded[...,0]-1)-.21*(2*folded[...,1]-1),0)
+    fold_light = np.clip(1+fold_focus*(cavity+slope),.72,1.14)
+    pigment *= fold_light[...,None]
     if name == "boot":
         pigment *= np.where(v[...,None]<.16,.64,1)
     if name in FACING_SWATCHES.values():
