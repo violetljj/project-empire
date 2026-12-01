@@ -5,6 +5,7 @@ import { parseArgs } from 'node:util';
 import { TEAM_COLORS, TEAM_COLOR_MATERIAL_NAME } from '@empire/contracts';
 import { assetsDir, blenderBinary, packageDir, previewsDir } from './blender-runtime.js';
 import { modelBudget } from './check-output.js';
+import { authoredDesktopModel } from './desktop-models.js';
 import { readModelEntriesForInspection } from './model-manifests.js';
 
 function modelPath(url: string): string {
@@ -12,6 +13,8 @@ function modelPath(url: string): string {
   if (!url.startsWith(prefix) || path.extname(url).toLowerCase() !== '.glb') {
     throw new Error(`Expected a local model URL under ${prefix}, received ${url}`);
   }
+  const desktop = process.env.EMPIRE_ASSET_ROOT ? undefined : authoredDesktopModel(url.slice('/assets/'.length));
+  if (desktop) return desktop.source;
   const root = fs.realpathSync(path.join(assetsDir, 'models'));
   const filename = fs.realpathSync(path.resolve(root, decodeURIComponent(url.slice(prefix.length))));
   const relative = path.relative(root, filename);

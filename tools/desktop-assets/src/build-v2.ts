@@ -2,6 +2,7 @@ import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { BASE_CONTENT_PACK } from '../../../packages/data/src/index.js';
 import { assetsDir, detectBlenderBinary, runBlenderScript } from '../../../packages/assets-gen/src/blender-runtime.js';
+import { authoredDesktopModel, desktopAuthoring, desktopVillagerIds } from '../../../packages/assets-gen/src/desktop-models.js';
 import { fetchBlackwoodScans } from './blackwood-scans.js';
 
 const buildingTypes = [
@@ -31,8 +32,19 @@ export function v2BuildingSpecs() {
 export async function buildVerticalSlice(ids: readonly string[]) {
   const output = resolve(assetsDir, 'models/v2');
   const scans = fileURLToPath(new URL('../../../tmp/task239-scans', import.meta.url));
-  await fetchBlackwoodScans(scans, ids);
-  runBlenderScript(detectBlenderBinary(), 'v2/build.py', [
-    '--output', output, '--scan-root', scans, '--building-specs', JSON.stringify(v2BuildingSpecs()), ...ids,
-  ]);
+  const blender = detectBlenderBinary();
+  const remaining = ids.filter(id => !authoredDesktopModel(`models/v2/${id}.glb`));
+  if (!ids.length || remaining.length) {
+    await fetchBlackwoodScans(scans, remaining);
+    runBlenderScript(blender, 'v2/build.py', [
+      '--output', output, '--scan-root', scans, '--building-specs', JSON.stringify(v2BuildingSpecs()),
+      ...(!ids.length ? desktopVillagerIds.flatMap(id => ['--exclude', id]) : remaining),
+    ]);
+  }
+  const villagers = ids.length ? desktopVillagerIds.filter(id => ids.includes(id)) : desktopVillagerIds;
+  if (villagers.length) {
+    runBlenderScript(blender, 'v2/villagers/build.py', [
+      '--output', desktopAuthoring, '--motion-sources', output, ...villagers,
+    ]);
+  }
 }
