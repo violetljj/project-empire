@@ -225,7 +225,7 @@ impl CommandCard<'_> {
                             .requires_tech_ids
                             .iter()
                             .all(|id| self.view.researched_tech_ids.contains(id))
-                        && affordable(&self.view.resources, Some(&tech.cost)),
+                        && affordable(&self.view.resources, Some(&cost)),
                     Some(&cost),
                     HudAction::Command(SimCommand::Research {
                         player_id,
