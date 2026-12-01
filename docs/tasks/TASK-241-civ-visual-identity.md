@@ -1,6 +1,6 @@
 # TASK-241 · 八文明视觉身份与城镇形态
 
-状态：待派发，可与 TASK-239 收尾并行。负责人为 Codex（资产管线），主代理审片。依据 [CIVS.md](../CIVS.md) §4 各节"视觉"一栏与 [ART_DIRECTION](../ART_DIRECTION.md)。
+状态：进行中。八国城镇中心与圣盾庄园已过第四轮审片（城镇中心三处要改），机制状态资产脚本已产出、待审。负责人为 Codex（资产管线），主代理审片。依据 [CIVS.md](../CIVS.md) §4 各节"视觉"一栏与 [ART_DIRECTION](../ART_DIRECTION.md)。
 
 ## 目标
 

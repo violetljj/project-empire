@@ -1,6 +1,6 @@
 # TASK-233 · 模拟核移植：外交、终局、胜利与文明机制
 
-状态：第二批，TASK-229 的公共接口可用后开工。负责人：Codex。通用规则见 [ARCHITECTURE §3.3](../ARCHITECTURE.md)。
+状态：进行中。五条外交终局轨迹、迷雾夹具和六国种子 `216001` 整局已与 TS 一致；另两个正式种子与 Rust AI 整局验收待做。负责人：Codex。通用规则见 [ARCHITECTURE §3.3](../ARCHITECTURE.md)。
 
 ## 范围（TS 源：`packages/sim/src/systems/`，约 1.7k 行）
 

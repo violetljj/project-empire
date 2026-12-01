@@ -1,6 +1,6 @@
 # TASK-230 · 模拟核移植：寻路与移动
 
-状态：第二批，TASK-217 接口设计合入后开工。负责人：Codex。通用规则见 [ARCHITECTURE §3.3](../ARCHITECTURE.md)。
+状态：已验收，2026-12-02 归档。坡地行军与攻城战 601 个边界轨迹一致，两千单位移动耗时已报告。负责人：Codex。通用规则见 [ARCHITECTURE §3.3](../../ARCHITECTURE.md)。
 
 ## 范围（TS 源：`packages/sim/src/nav/`，22 个文件约 4.7k 行，加上 `systems/movement.ts`）
 
