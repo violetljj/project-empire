@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="indigo">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self' 'unsafe-inline'; script-src 'self'; img-src 'self' https://ui.empire https://assets.empire data:; font-src 'self' https://ui.empire; connect-src 'self'">
+<title>代号：帝国</title>
+<!--
+  Desktop battlefield HUD (TASK-242, main agent): the browser client's battlefield HUD, ported.
+  Markup, ids and classes follow packages/client/index.html so hud.css (its styles, ported once) applies
+  unchanged; hud.js binds them to DesktopHudState instead of the browser snapshot. Desktop-only rules
+  live in desktop.css. Parts the desktop state does not carry yet (minimap, idle units, speed, civ crest,
+  unit stats) are left out until it does.
+  In: {type:'state', ...DesktopHudState, names?} and {type:'blur'}. Out: {type:'action', actionId},
+  {type:'regions', rects}. Opened in a plain browser it runs on demo data (#demo-one, #demo-many).
+-->
+<link rel="stylesheet" href="hud.css">
+<link rel="stylesheet" href="desktop.css">
+</head>
+<body>
+<main id="viewport-root" aria-label="帝国战场">
+  <div id="hud">
+    <div id="toast-banner" class="hidden" role="status"></div>
+    <div id="cmd-tooltip" class="hidden" role="tooltip"></div>
+
+    <header id="top-bar" class="hit" aria-label="帝国状态">
+      <div class="resources-group" aria-label="资源储备">
+        <div class="resource" data-res-cell="food" aria-label="食物"><span id="ico-food" class="resource-art"></span><strong id="res-food">—</strong></div>
+        <div class="resource" data-res-cell="wood" aria-label="木材"><span id="ico-wood" class="resource-art"></span><strong id="res-wood">—</strong></div>
+        <div class="resource" data-res-cell="gold" aria-label="黄金"><span id="ico-gold" class="resource-art"></span><strong id="res-gold">—</strong></div>
+        <div class="resource" data-res-cell="stone" aria-label="石材"><span id="ico-stone" class="resource-art"></span><strong id="res-stone">—</strong></div>
+        <div class="resource population" data-res-cell="pop" aria-label="人口"><span id="ico-pop" class="resource-art"></span><strong id="res-pop">—</strong></div>
+      </div>
+      <div class="time-group" aria-label="时间与时代">
+        <div class="crown">
+          <time id="match-clock">00:00</time>
+          <span class="age-line"><span id="age-pips" class="age-pips" aria-hidden="true"><i></i><i></i><i></i><i></i></span><small id="age-badge">Ⅰ 黑暗时代</small></span>
+        </div>
+      </div>
+    </header>
+
+    <div id="hud-alert-stack" aria-label="战况与警报">
+      <aside id="event-ticker" aria-label="战况播报" role="log" aria-live="polite"></aside>
+    </div>
+
+    <footer id="bottom-dock">
+      <div id="orders-dock" class="hit">
+        <section id="selection-panel" class="dock-card" aria-label="选中目标" hidden>
+          <div class="selection-heading">
+            <h2 id="sel-title"></h2>
+            <span id="sel-sub" class="faction-badge"></span>
+          </div>
+          <div id="sel-inspector"></div>
+          <div id="sel-queue"></div>
+          <div id="sel-grid"></div>
+        </section>
+        <section id="command-panel" class="dock-card" aria-label="指令盘" hidden>
+          <div class="command-heading"><h3 id="command-title">指令</h3></div>
+          <div id="command-grid"></div>
+        </section>
+      </div>
+    </footer>
+  </div>
+</main>
+<script type="module" src="hud.js"></script>
+</body>
+</html>

@@ -1,0 +1,9 @@
+/* Desktop overlay adjustments to the ported browser HUD (hud.css). The page is a transparent layer over
+ * the Bevy battlefield: no canvas, no page background; the browser version's cinematic grade
+ * (#viewport-root::after) stays, since it is what keeps the HUD legible over the picture. */
+html, body { background: transparent !important; }
+/* A dark color-scheme makes a browser paint an opaque canvas behind an embedded page; the overlay must
+ * stay see-through. */
+:root, :root[data-theme] { color-scheme: normal; }
+/* The cinematic grade (#viewport-root::after, z-index 1) shades the picture, not the HUD on top of it. */
+#hud { display: grid; position: absolute; inset: 0; z-index: 2; }
