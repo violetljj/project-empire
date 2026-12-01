@@ -212,6 +212,7 @@ impl SimRunner for FakeSim {
         out.model_ids = Arc::clone(&self.model_ids);
         out.entities.clear();
         out.entities.extend(self.units.iter().map(|unit| unit.view));
+        out.remembered.clear();
     }
 
     fn take_events(&mut self, out: &mut Vec<SimEvent>) {

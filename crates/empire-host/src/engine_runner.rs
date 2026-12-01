@@ -1,5 +1,6 @@
 use super::{
     actor_view,
+    last_seen::{self, LastSeen},
     runner::{EntityView, SimRunner, WorldView},
 };
 use empire_contracts::{
@@ -9,6 +10,9 @@ use empire_contracts::{
 use empire_sim::{content::ContentRegistry, engine::Engine};
 use serde::de::DeserializeOwned;
 use std::{collections::BTreeMap, sync::Arc};
+
+#[cfg(test)]
+mod tests;
 
 /// Owns one real headless engine on the host thread. A negative viewer selects the observer.
 pub(super) struct EngineRunner {
@@ -22,6 +26,7 @@ pub(super) struct EngineRunner {
     tech_defs: Arc<[TechDef]>,
     civilization_defs: Arc<[CivilizationDef]>,
     corpses: BTreeMap<u32, EntityView>,
+    last_seen: LastSeen,
 }
 impl EngineRunner {
     pub(super) fn new(engine: Engine, viewer_player_id: i32) -> Self {
@@ -51,7 +56,7 @@ impl EngineRunner {
             .and_then(|seat| world.table_row("civilizations", &seat.civ_id))
             .and_then(|row| serde_json::from_value(row.clone()).ok())
             .map(Arc::new);
-        Self {
+        let mut runner = Self {
             engine,
             viewer: viewer_player_id,
             models,
@@ -62,7 +67,15 @@ impl EngineRunner {
             tech_defs,
             civilization_defs,
             corpses: BTreeMap::new(),
-        }
+            last_seen: LastSeen::default(),
+        };
+        runner.observe_world();
+        runner
+    }
+
+    fn observe_world(&mut self) {
+        self.last_seen
+            .observe(self.engine.world(), self.viewer, &self.model_index);
     }
 }
 
@@ -90,6 +103,7 @@ impl SimRunner for EngineRunner {
             self.viewer,
             &self.model_index,
         );
+        self.observe_world();
     }
     fn write_view(&self, out: &mut WorldView) {
         let w = self.engine.world();
@@ -102,11 +116,15 @@ impl SimRunner for EngineRunner {
         out.tech_defs.clone_from(&self.tech_defs);
         out.civilization_defs.clone_from(&self.civilization_defs);
         out.entities.clear();
-        out.player_view = self.engine.player_view(self.viewer).map(Arc::new);
+        out.player_view = self.engine.player_view(self.viewer).map(|mut player| {
+            last_seen::hide_live_details(w, &mut player);
+            Arc::new(player)
+        });
+        self.last_seen.publish(&mut out.remembered);
         for e in w
             .entities
             .iter()
-            .filter(|e| w.render_visible(self.viewer, e))
+            .filter(|e| last_seen::live_actor(w, self.viewer, e))
         {
             out.entities.push(actor_view::project(
                 e,
@@ -133,6 +151,16 @@ impl SimRunner for EngineRunner {
                 }
                 SimEvent::ResourceDepleted { tile_x, tile_y, .. } => {
                     w.is_visible(self.viewer, *tile_x, *tile_y)
+                }
+                SimEvent::BuildingCompleted {
+                    entity_id,
+                    owner_id,
+                    ..
+                } => {
+                    *owner_id == self.viewer
+                        || w.entities
+                            .get(*entity_id)
+                            .is_some_and(|actor| last_seen::live_actor(w, self.viewer, actor))
                 }
                 SimEvent::TacticalCallout { x, y, .. } => {
                     w.is_visible(self.viewer, x / 1000, y / 1000)
