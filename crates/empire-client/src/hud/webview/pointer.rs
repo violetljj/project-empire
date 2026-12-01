@@ -2,6 +2,7 @@ use std::{
     cell::{Cell, RefCell},
     ffi::c_void,
     mem::size_of,
+    sync::{Arc, Mutex},
 };
 
 use webview2_com::Microsoft::Web::WebView2::Win32::{
@@ -28,15 +29,23 @@ use windows::{
 };
 
 pub(super) type Rect = [i32; 4];
+/// The HUD's hit regions in physical client pixels. The page publishes them whenever its layout
+/// changes; the web-message handler writes them on this same UI thread, so the very next mouse
+/// message is routed by the new layout without waiting for a game frame.
+pub(super) type Regions = Arc<Mutex<Vec<Rect>>>;
 const SUBCLASS_ID: usize = 4854;
 const WM_MOUSELEAVE: u32 = 0x02a3;
 
 #[derive(Default)]
 struct PointerRoute {
-    panel: Option<Rect>,
+    regions: Regions,
     // This gesture's receiver stays fixed until all pressed buttons are released.
     gesture: Option<bool>,
     hovered: bool,
+}
+
+fn contains([left, top, right, bottom]: Rect, point: POINT) -> bool {
+    left <= point.x && point.x < right && top <= point.y && point.y < bottom
 }
 
 struct Route {
@@ -49,9 +58,10 @@ struct Route {
 
 impl PointerRoute {
     fn route(&mut self, point: POINT, message: u32, key_bits: usize) -> Route {
-        let inside = self.panel.is_some_and(|[left, top, right, bottom]| {
-            left <= point.x && point.x < right && top <= point.y && point.y < bottom
-        });
+        let inside = self
+            .regions
+            .lock()
+            .is_ok_and(|regions| regions.iter().any(|&rect| contains(rect, point)));
         let had_gesture = self.gesture.is_some();
         if mouse_down(message) && !had_gesture {
             self.gesture = Some(inside);
@@ -90,10 +100,14 @@ impl PointerHook {
     pub(super) fn attach(
         hwnd: HWND,
         composition: ICoreWebView2CompositionController,
+        regions: Regions,
     ) -> Result<Self> {
         let state = Box::new(HookState {
             composition,
-            route: RefCell::default(),
+            route: RefCell::new(PointerRoute {
+                regions,
+                ..PointerRoute::default()
+            }),
             editing: Cell::new(false),
             blur_requested: Cell::new(false),
             left_presses: Cell::new(0),
@@ -113,8 +127,8 @@ impl PointerHook {
         Ok(Self { hwnd, state })
     }
 
-    pub(super) fn set_panel(&self, rect: Rect) {
-        self.state.route.borrow_mut().panel = Some(rect);
+    pub(super) fn hwnd(&self) -> HWND {
+        self.hwnd
     }
 
     pub(super) fn set_editing(&self, editing: bool) {
@@ -304,7 +318,7 @@ mod tests {
     #[test]
     fn mouse_keeps_its_receiver_during_drags_across_the_panel_edge() {
         let mut router = PointerRoute {
-            panel: Some([10, 10, 100, 100]),
+            regions: Arc::new(Mutex::new(vec![[10, 10, 100, 100]])),
             ..PointerRoute::default()
         };
         let inside = POINT { x: 99, y: 20 };
