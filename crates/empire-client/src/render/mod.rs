@@ -3,6 +3,11 @@
 //! M1 starts with the risk lab (`lab.rs`): real GLBs, skinned animation, team colour and a unit count that
 //! scales to thousands, measured by `diagnostics.rs`. The lab is replaced by the real battlefield later.
 use bevy::prelude::*;
+use bevy::render::{
+    Render, RenderApp, RenderSystems,
+    camera::ExtractedCamera,
+    view::{ViewTarget, window::create_surfaces},
+};
 
 mod actors;
 mod battlefield;
@@ -23,6 +28,25 @@ pub struct RenderPlugin;
 impl Plugin for RenderPlugin {
     fn build(&self, app: &mut App) {
         app.add_plugins((vat::VatPlugin, tilt_shift::TiltShiftPlugin, look::LookPlugin, terrain::TerrainPlugin, lab::LabPlugin, slice::SlicePlugin, battlefield::BattlefieldPlugin, actors::ActorsPlugin, fog::FogPlugin, fog_material::FogMaterialPlugin, marks::MarksPlugin, diagnostics::DiagnosticsPlugin));
+        if let Some(render_app) = app.get_sub_app_mut(RenderApp) {
+            render_app.add_systems(
+                Render,
+                release_inactive_view_targets
+                    .in_set(RenderSystems::PrepareViews)
+                    .before(create_surfaces),
+            );
+        }
+    }
+}
+
+fn release_inactive_view_targets(
+    mut commands: Commands,
+    targets: Query<Entity, (With<ViewTarget>, Without<ExtractedCamera>)>,
+) {
+    // At zero size, Bevy removes the extracted camera before its resize cleanup can
+    // find this view target. DXGI needs the old swap chain reference released first.
+    for entity in &targets {
+        commands.entity(entity).remove::<ViewTarget>();
     }
 }
 
