@@ -1,0 +1,243 @@
+//! The real battlefield (TASK-218 M1): ground, water and camera built from the host's `BattlefieldMap`.
+//!
+//! The height grid becomes a mesh at half-tile resolution, so plateaus stay flat and cliffs are short
+//! steep banks; the shader turns steep faces into rock. Surface types become a splat texture (one texel
+//! per tile, linearly filtered and noise-jittered in the shader, so tile edges never show). Water is a
+//! flat sheet per water tile at the surface level the browser client used. Everything standing on the
+//! ground (buildings, woods, resources, units) comes from the live view in `actors.rs`.
+use bevy::asset::RenderAssetUsages;
+use bevy::image::{ImageAddressMode, ImageFilterMode, ImageSampler, ImageSamplerDescriptor};
+use bevy::mesh::{Indices, PrimitiveTopology};
+use bevy::prelude::*;
+use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
+use empire_contracts::map::{MapDocument, TerrainType};
+
+use super::look::CAMERA_OFFSET;
+use super::terrain::{TerrainKit, TerrainMaterial};
+use crate::host::BattlefieldMap;
+
+/// Height of one elevation level, in tiles (same as the browser client).
+pub const ELEVATION_STEP: f32 = 0.75;
+/// Water surface above its tile's elevation level.
+const WATER_SURFACE: f32 = 0.29;
+
+pub struct BattlefieldPlugin;
+
+impl Plugin for BattlefieldPlugin {
+    fn build(&self, app: &mut App) {
+        if super::scene() == super::Scene::Battlefield {
+            app.add_systems(Update, build_battlefield.run_if(resource_added::<BattlefieldMap>));
+        }
+    }
+}
+
+fn is_water(t: TerrainType) -> bool {
+    matches!(t, TerrainType::ShallowWater | TerrainType::DeepWater)
+}
+
+/// Ground height of one tile: its level, with river beds sunk below the water sheet.
+fn tile_height(map: &MapDocument, tile: usize) -> f32 {
+    let level = map.elevation.get(tile).copied().unwrap_or(0) as f32 * ELEVATION_STEP;
+    level - match map.terrain.get(tile) {
+        Some(TerrainType::ShallowWater) => 0.12,
+        Some(TerrainType::DeepWater) => 0.42,
+        _ => 0.0,
+    }
+}
+
+/// Ground height at any world point, bilinear over tile centres (for placing props and units).
+pub fn ground_height(map: &MapDocument, x: f32, z: f32) -> f32 {
+    let (w, h) = (map.width as usize, map.height as usize);
+    let fx = (x - 0.5).clamp(0.0, (w - 1) as f32);
+    let fz = (z - 0.5).clamp(0.0, (h - 1) as f32);
+    let (x0, z0) = (fx.floor() as usize, fz.floor() as usize);
+    let (x1, z1) = ((x0 + 1).min(w - 1), (z0 + 1).min(h - 1));
+    let (tx, tz) = (fx - x0 as f32, fz - z0 as f32);
+    let at = |x: usize, z: usize| tile_height(map, z * w + x);
+    let top = at(x0, z0) * (1.0 - tx) + at(x1, z0) * tx;
+    let bottom = at(x0, z1) * (1.0 - tx) + at(x1, z1) * tx;
+    top * (1.0 - tz) + bottom * tz
+}
+
+/// Half-tile grid: odd indices are tile centres (that tile's height), even ones are tile edges and
+/// corners (the mean of the tiles they touch).
+fn ground_mesh(map: &MapDocument) -> Mesh {
+    let (w, h) = (map.width as usize, map.height as usize);
+    let (cols, rows) = (2 * w + 1, 2 * h + 1);
+    let touching = |i: usize, n: usize| -> [Option<usize>; 2] {
+        if i % 2 == 1 { [Some(i / 2), None] } else { [(i / 2).checked_sub(1), (i / 2 < n).then_some(i / 2)] }
+    };
+    let mut heights = vec![0.0f32; cols * rows];
+    for j in 0..rows {
+        for i in 0..cols {
+            let (mut sum, mut count) = (0.0, 0.0);
+            for tz in touching(j, h).into_iter().flatten() {
+                for tx in touching(i, w).into_iter().flatten() {
+                    sum += tile_height(map, tz * w + tx);
+                    count += 1.0;
+                }
+            }
+            heights[j * cols + i] = sum / count;
+        }
+    }
+    let at = |i: isize, j: isize| heights[(j.clamp(0, rows as isize - 1) as usize) * cols + i.clamp(0, cols as isize - 1) as usize];
+    let mut positions = Vec::with_capacity(cols * rows);
+    let mut normals = Vec::with_capacity(cols * rows);
+    let mut uvs = Vec::with_capacity(cols * rows);
+    for j in 0..rows {
+        for i in 0..cols {
+            let (x, z) = (i as f32 * 0.5, j as f32 * 0.5);
+            positions.push([x, heights[j * cols + i], z]);
+            let (ii, jj) = (i as isize, j as isize);
+            // Central differences over one half-tile step each side.
+            let dx = at(ii + 1, jj) - at(ii - 1, jj);
+            let dz = at(ii, jj + 1) - at(ii, jj - 1);
+            normals.push(Vec3::new(-dx, 1.0, -dz).normalize().to_array());
+            uvs.push([x / w as f32, z / h as f32]);
+        }
+    }
+    let mut indices = Vec::with_capacity((cols - 1) * (rows - 1) * 6);
+    for j in 0..rows - 1 {
+        for i in 0..cols - 1 {
+            let a = (j * cols + i) as u32;
+            let (b, c, d) = (a + 1, a + cols as u32, a + cols as u32 + 1);
+            indices.extend_from_slice(&[a, c, b, b, c, d]);
+        }
+    }
+    Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::RENDER_WORLD)
+        .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, positions)
+        .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, normals)
+        .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, uvs)
+        .with_inserted_indices(Indices::U32(indices))
+}
+
+/// One texel per tile: R worn earth, G forest floor, B rock, A sand and river bed. Grass is the rest.
+fn splat_image(field: &BattlefieldMap) -> Image {
+    let map = &field.document;
+    let (w, h) = (map.width as usize, map.height as usize);
+    let mut data = vec![0u8; w * h * 4];
+    for (tile, &surface) in map.terrain.iter().enumerate() {
+        let texel = &mut data[tile * 4..tile * 4 + 4];
+        match surface {
+            TerrainType::Dirt => texel[0] = 255,
+            TerrainType::Rock => texel[2] = 255,
+            TerrainType::Sand | TerrainType::ShallowWater | TerrainType::DeepWater => texel[3] = 255,
+            TerrainType::Grass | TerrainType::Meadow | TerrainType::Snow => {}
+        }
+    }
+    // Leaf litter under and around every tree.
+    for &index in &field.forest_entities {
+        let [x, y, _] = field.initial_entities[index].position;
+        let (tx, ty) = ((x / 1000) as isize, (y / 1000) as isize);
+        for (dx, dy, add) in [(0, 0, 150u8), (1, 0, 50), (-1, 0, 50), (0, 1, 50), (0, -1, 50)] {
+            let (px, py) = (tx + dx, ty + dy);
+            if px >= 0 && py >= 0 && (px as usize) < w && (py as usize) < h {
+                let g = &mut data[(py as usize * w + px as usize) * 4 + 1];
+                *g = g.saturating_add(add);
+            }
+        }
+    }
+    let mut image = Image::new(
+        Extent3d { width: w as u32, height: h as u32, depth_or_array_layers: 1 },
+        TextureDimension::D2,
+        data,
+        TextureFormat::Rgba8Unorm,
+        RenderAssetUsages::RENDER_WORLD,
+    );
+    image.sampler = ImageSampler::Descriptor(ImageSamplerDescriptor {
+        address_mode_u: ImageAddressMode::ClampToEdge,
+        address_mode_v: ImageAddressMode::ClampToEdge,
+        mag_filter: ImageFilterMode::Linear,
+        min_filter: ImageFilterMode::Linear,
+        ..default()
+    });
+    image
+}
+
+/// One quad per water tile at its surface level; neighbouring quads share edges, banks rise through them.
+fn water_mesh(map: &MapDocument) -> Option<Mesh> {
+    let w = map.width as usize;
+    let mut positions = Vec::new();
+    let mut indices = Vec::new();
+    for (tile, &surface) in map.terrain.iter().enumerate() {
+        if !is_water(surface) {
+            continue;
+        }
+        let (x, z) = ((tile % w) as f32, (tile / w) as f32);
+        let y = map.elevation.get(tile).copied().unwrap_or(0) as f32 * ELEVATION_STEP + WATER_SURFACE;
+        let base = positions.len() as u32;
+        positions.extend_from_slice(&[[x, y, z], [x + 1.0, y, z], [x, y, z + 1.0], [x + 1.0, y, z + 1.0]]);
+        indices.extend_from_slice(&[base, base + 2, base + 1, base + 1, base + 2, base + 3]);
+    }
+    if positions.is_empty() {
+        return None;
+    }
+    let normals = vec![[0.0, 1.0, 0.0]; positions.len()];
+    Some(Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::RENDER_WORLD)
+        .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, positions)
+        .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, normals)
+        .with_inserted_indices(Indices::U32(indices)))
+}
+
+#[allow(clippy::too_many_arguments)] // one-off scene construction; each argument is a distinct store
+fn build_battlefield(
+    mut commands: Commands,
+    field: Res<BattlefieldMap>,
+    kit: Option<Res<TerrainKit>>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut images: ResMut<Assets<Image>>,
+    mut terrain: ResMut<Assets<TerrainMaterial>>,
+    mut standard: ResMut<Assets<StandardMaterial>>,
+    mut cameras: Query<&mut Transform, With<Camera3d>>,
+) {
+    let map = &field.document;
+    let Some(kit) = kit else {
+        warn!("battlefield: no terrain kit (winter preset has no ground set yet)");
+        return;
+    };
+    if let Some(mut material) = terrain.get_mut(&kit.material) {
+        material.extension.splat = images.add(splat_image(&field));
+        let fog = images.add(super::fog::fog_image(map.width as u32, map.height as u32));
+        material.extension.fog = fog.clone();
+        commands.insert_resource(super::fog::FogImage(fog));
+        material.extension.params.map = Vec4::new(map.width as f32, map.height as f32, 1.0, 1.0);
+    }
+    commands.spawn((Mesh3d(meshes.add(ground_mesh(map))), MeshMaterial3d(kit.material.clone())));
+    if let Some(water) = water_mesh(map) {
+        commands.spawn((
+            Mesh3d(meshes.add(water)),
+            MeshMaterial3d(standard.add(StandardMaterial {
+                base_color: Color::srgba(0.13, 0.20, 0.19, 0.86),
+                perceptual_roughness: 0.06,
+                reflectance: 0.6,
+                alpha_mode: AlphaMode::Blend,
+                ..default()
+            })),
+        ));
+    }
+    // Open on the first seat's town, unless a review shot asked for a spot.
+    if std::env::var_os("EMPIRE_LAB_FOCUS").is_none()
+        && let Some(start) = map.player_starts.first()
+    {
+        // Centre on the town, nudged 3 tiles toward the map so its approaches show; fog of war and the dark
+        // table hide whatever lies beyond the edge.
+        let start_xz = Vec2::new(start.tile_x as f32 + 0.5, start.tile_y as f32 + 0.5);
+        let centre = Vec2::new(map.width as f32, map.height as f32) * 0.5;
+        let towards = (centre - start_xz).clamp_length_max(3.0);
+        let (x, z) = (start_xz.x + towards.x, start_xz.y + towards.y);
+        let target = Vec3::new(x, ground_height(map, x, z), z);
+        for mut transform in &mut cameras {
+            *transform = Transform::from_translation(target + CAMERA_OFFSET).looking_at(target, Vec3::Y);
+        }
+    }
+    let mut surfaces = std::collections::BTreeMap::<String, usize>::new();
+    for surface in &map.terrain {
+        *surfaces.entry(format!("{surface:?}")).or_default() += 1;
+    }
+    info!("battlefield: surfaces {surfaces:?}");
+    info!(
+        "battlefield: {}×{} tiles, {} water areas, {} cliff edges, {} trees, {} resource points",
+        map.width, map.height, field.water_areas.len(), field.cliffs.len(), field.forest_entities.len(), field.resource_points.len()
+    );
+}
+

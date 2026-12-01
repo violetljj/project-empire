@@ -13,7 +13,7 @@ pub struct DiagnosticsPlugin;
 
 impl Plugin for DiagnosticsPlugin {
     fn build(&self, app: &mut App) {
-        app.add_systems(Update, (frame_report, unattended_run));
+        app.add_systems(Update, (frame_report, unattended_run, shot_on_request));
         if let Some(render_app) = app.get_sub_app_mut(RenderApp) {
             render_app.add_systems(Render, gpu_report);
         }
@@ -56,6 +56,47 @@ fn unattended_run(mut commands: Commands, time: Res<Time>, mut shot_taken: Local
     if now >= limit {
         exit.write(AppExit::Success);
     }
+}
+
+/// `EMPIRE_SHOT_REQUEST=<file>` keeps a dev session open for look-dev: whenever that file appears it is
+/// read as `<png path>[|<x>,<z>[|<zoom>]]`, the camera moves there if asked, a screenshot is taken next
+/// frame and the request file is deleted. With `embedded_watcher` shader edits reload live, so a shader
+/// tweak costs a file copy and a screenshot instead of a rebuild.
+fn shot_on_request(
+    mut commands: Commands,
+    time: Res<Time>,
+    mut next_check: Local<f32>,
+    mut pending: Local<Option<String>>,
+    mut cameras: Query<(&mut Transform, &mut Projection), With<Camera3d>>,
+) {
+    if let Some(path) = pending.take() {
+        commands.spawn(Screenshot::primary_window()).observe(save_to_disk(path));
+        return;
+    }
+    let Ok(request) = std::env::var("EMPIRE_SHOT_REQUEST") else { return };
+    if time.elapsed_secs() < *next_check {
+        return;
+    }
+    *next_check = time.elapsed_secs() + 0.25;
+    let Ok(text) = std::fs::read_to_string(&request) else { return };
+    let _ = std::fs::remove_file(&request);
+    let mut parts = text.trim().split('|');
+    let Some(path) = parts.next().filter(|p| !p.is_empty()) else { return };
+    let focus = parts.next().and_then(|f| {
+        let (x, z) = f.split_once(',')?;
+        Some(Vec3::new(x.trim().parse().ok()?, 0.0, z.trim().parse().ok()?))
+    });
+    let zoom = parts.next().and_then(|z| z.trim().parse::<f32>().ok());
+    for (mut transform, mut projection) in &mut cameras {
+        if let Some(target) = focus {
+            *transform = Transform::from_translation(target + super::look::CAMERA_OFFSET).looking_at(target, Vec3::Y);
+        }
+        if let (Some(zoom), Projection::Orthographic(ortho)) = (zoom, projection.as_mut()) {
+            ortho.scaling_mode = bevy::camera::ScalingMode::FixedVertical { viewport_height: zoom };
+        }
+    }
+    // Give the moved camera (and TAA) a frame before capturing.
+    *pending = Some(path.to_owned());
 }
 
 fn gpu_report(

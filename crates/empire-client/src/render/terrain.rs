@@ -1,6 +1,7 @@
-//! Terrain v0: the ground as a blend of scanned CC0 layers (TASK-237 library) in world space.
-//! The masks are procedural for now; the map's terrain types and heights replace them once the
-//! battlefield reads `MapDocument`. Winter keeps the plain snow plane from `look.rs` until a snow set exists.
+//! Terrain: the ground as a blend of scanned CC0 layers (TASK-237 library) in world space.
+//! On the battlefield the layer weights come from the map's surface types (`battlefield.rs` fills the
+//! splat texture); review scenes keep a flat plane with procedural masks. Winter keeps the plain snow
+//! plane from `look.rs` until a snow set exists.
 use bevy::asset::{embedded_asset, AssetEvent};
 use bevy::image::{ImageAddressMode, ImageFilterMode, ImageLoaderSettings, ImageSampler, ImageSamplerDescriptor};
 use bevy::pbr::{ExtendedMaterial, MaterialExtension};
@@ -25,6 +26,8 @@ pub struct TerrainParams {
     pub repeat: Vec4,
     /// x environment saturation, y macro variation, z road half-width (tiles), w unused.
     pub look: Vec4,
+    /// x, y map size in tiles; z 1 when the splat comes from a map, 0 for procedural masks; w 1 when fog applies.
+    pub map: Vec4,
 }
 
 #[derive(Asset, AsBindGroup, Reflect, Debug, Clone)]
@@ -56,6 +59,20 @@ pub struct TerrainExtension {
     pub gravel_n: Handle<Image>,
     #[texture(113)]
     pub gravel_orm: Handle<Image>,
+    /// One texel per tile: R worn earth, G forest floor, B rock, A sand and river bed.
+    #[texture(114)]
+    #[sampler(115)]
+    pub splat: Handle<Image>,
+    /// One texel per tile: 0 unexplored, ~0.5 explored, 1 in view, eased over time (`fog.rs`).
+    #[texture(116)]
+    #[sampler(117)]
+    pub fog: Handle<Image>,
+}
+
+/// The shared ground material; `battlefield.rs` points its splat at the map.
+#[derive(Resource)]
+pub struct TerrainKit {
+    pub material: Handle<TerrainMaterial>,
 }
 
 impl MaterialExtension for TerrainExtension {
@@ -98,6 +115,7 @@ fn spawn_ground(
     assets: Res<AssetServer>,
     mut tracked: ResMut<TerrainImages>,
     mut meshes: ResMut<Assets<Mesh>>,
+    mut images: ResMut<Assets<Image>>,
     mut materials: ResMut<Assets<TerrainMaterial>>,
 ) {
     if preset.0 == Preset::WinterNight {
@@ -121,16 +139,20 @@ fn spawn_ground(
         params: TerrainParams {
             repeat: Vec4::new(LAYERS[0].1, LAYERS[1].1, LAYERS[2].1, LAYERS[3].1),
             look: Vec4::new(1.0, 0.30, 1.9, 0.0),
+            map: Vec4::ZERO,
         },
         grass_c: next(), grass_n: next(), grass_orm: next(),
         dirt_c: next(), dirt_n: next(), dirt_orm: next(),
         forest_c: next(), forest_n: next(), forest_orm: next(),
         gravel_c: next(), gravel_n: next(), gravel_orm: next(),
+        splat: images.add(Image::default()),
+        fog: images.add(Image::default()),
     };
-    commands.spawn((
-        Mesh3d(meshes.add(Plane3d::default().mesh().size(240.0, 240.0))),
-        MeshMaterial3d(materials.add(TerrainMaterial { base: StandardMaterial::default(), extension })),
-    ));
+    let material = materials.add(TerrainMaterial { base: StandardMaterial::default(), extension });
+    if super::scene() != super::Scene::Battlefield {
+        commands.spawn((Mesh3d(meshes.add(Plane3d::default().mesh().size(240.0, 240.0))), MeshMaterial3d(material.clone())));
+    }
+    commands.insert_resource(TerrainKit { material });
 }
 
 /// PNGs arrive without mips; distant ground would shimmer. Build a box-filtered chain once per image.
