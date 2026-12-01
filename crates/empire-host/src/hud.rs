@@ -142,6 +142,7 @@ impl HudState {
                 selection,
                 production_queue: card.queue,
                 actions: card.actions,
+                mechanics: None,
             },
             effects: card.effects,
         })
