@@ -12,7 +12,12 @@ use empire_host::{blackwood, fake, match_files};
 const REGISTRY: &[u8] = include_bytes!("registry.generated.json");
 
 pub use battlefield::BattlefieldMap;
-pub use empire_host::{SimSpeed, replay, runner, view};
+#[allow(
+    unused_imports,
+    reason = "The desktop platform work uses this path for its file saves"
+)]
+pub use empire_host::replay;
+pub use empire_host::{SimSpeed, runner, view};
 pub use runtime::HostRuntime;
 
 #[derive(Resource)]
