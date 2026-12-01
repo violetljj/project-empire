@@ -60,6 +60,29 @@ impl HostRuntime {
         speed: SimSpeed,
         paused: bool,
     ) -> io::Result<Self> {
+        let freeze_at = std::env::var_os("EMPIRE_FREEZE_AT")
+            .map(|value| {
+                value
+                    .to_str()
+                    .and_then(|text| text.parse::<u32>().ok())
+                    .ok_or_else(|| {
+                        io::Error::new(
+                            io::ErrorKind::InvalidInput,
+                            "EMPIRE_FREEZE_AT must be a non-negative 32-bit integer",
+                        )
+                    })
+            })
+            .transpose()?;
+        Self::spawn_until(runner, replay_header, speed, paused, freeze_at)
+    }
+
+    fn spawn_until(
+        runner: impl SimRunner,
+        replay_header: ReplayDocument,
+        speed: SimSpeed,
+        paused: bool,
+        freeze_at: Option<u32>,
+    ) -> io::Result<Self> {
         let mut initial = WorldView {
             state_hash: runner.state_hash(),
             ..WorldView::default()
@@ -73,14 +96,22 @@ impl HostRuntime {
             .spawn(move || {
                 let mut worker = Session {
                     runner,
-                    clock: TickClock::new(Instant::now(), speed, paused),
+                    clock: TickClock::new(Instant::now(), speed, paused || freeze_at == Some(0)),
                     views: writer,
                     replay: ReplayRecorder::new(replay_header),
                     emit,
                     view_subscriber: None,
                     pending: Vec::new(),
                     tick: 0,
+                    freeze_at,
                 };
+                if freeze_at == Some(0) {
+                    // ViewWriter::new has already published the opening boundary.
+                    println!(
+                        "EMPIRE_FROZEN tick=0 checkpoint_hash={}",
+                        worker.views.current().state_hash
+                    );
+                }
                 worker.run(&inbox);
             })?;
         Ok(Self {
@@ -160,6 +191,7 @@ struct Session<R> {
     view_subscriber: Option<SyncSender<Arc<WorldView>>>,
     pending: Vec<SimCommand>,
     tick: u32,
+    freeze_at: Option<u32>,
 }
 
 impl<R: SimRunner> Session<R> {
@@ -233,6 +265,11 @@ impl<R: SimRunner> Session<R> {
         self.replay.record(processed_tick, commands, hash);
         self.tick += 1;
 
+        let freeze = self.freeze_at == Some(self.tick);
+        if freeze {
+            // Even in a catch-up burst, publish the exact boundary with interpolation held.
+            self.clock.set_paused(Instant::now(), true);
+        }
         let view = self.views.publish(
             &self.runner,
             self.tick,
@@ -244,6 +281,9 @@ impl<R: SimRunner> Session<R> {
         {
             self.view_subscriber = None;
         }
+        if freeze {
+            println!("EMPIRE_FROZEN tick={} checkpoint_hash={hash}", self.tick);
+        }
         let mut events = Vec::new();
         self.runner.take_events(&mut events);
         if !events.is_empty() {
@@ -251,6 +291,63 @@ impl<R: SimRunner> Session<R> {
                 tick: processed_tick,
                 events,
             });
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    use super::*;
+    use crate::fake::FakeSim;
+
+    // Make the first tick take five clock periods so that tick 2 falls inside a catch-up burst.
+    struct SlowOpening(bool);
+    impl SimRunner for SlowOpening {
+        fn tick(&mut self, _: &[SimCommand]) {
+            if !self.0 {
+                self.0 = true;
+                thread::sleep(SimSpeed::Octuple.period() * 5);
+            }
+        }
+        fn write_view(&self, _: &mut WorldView) {}
+        fn take_events(&mut self, _: &mut Vec<SimEvent>) {}
+        fn state_hash(&self) -> u32 {
+            0
+        }
+    }
+
+    #[test]
+    fn freeze_publishes_zero_or_the_exact_catch_up_boundary_and_allows_manual_step() {
+        for boundary in [0, 2] {
+            let replay = FakeSim::new(10).replay_header();
+            let host = HostRuntime::spawn_until(
+                SlowOpening(false),
+                replay,
+                SimSpeed::Octuple,
+                false,
+                Some(boundary),
+            )
+            .expect("start review session");
+            let views = host.subscribe_views().unwrap();
+            loop {
+                let tick = views.recv_timeout(Duration::from_secs(2)).unwrap().tick;
+                assert!(tick <= boundary);
+                if tick == boundary {
+                    break;
+                }
+            }
+            assert!(matches!(
+                views.recv_timeout(SimSpeed::Octuple.period() * 4),
+                Err(RecvTimeoutError::Timeout)
+            ));
+            assert_eq!(host.sample_view().alpha, 1.0);
+            host.step().unwrap();
+            assert_eq!(
+                views.recv_timeout(Duration::from_secs(2)).unwrap().tick,
+                boundary + 1
+            );
         }
     }
 }
