@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { MapSkeletonDefSchema } from '../../packages/contracts/src/skeleton.ts';
 import { BASE_MAP_SKELETONS } from '../../packages/data/src/packs/base/map-skeletons.ts';
+import { previewDriver } from './driver.mjs';
 
 const root = fileURLToPath(new URL('../../', import.meta.url));
 const source = 'packages/data/src/packs/base/map-skeletons.ts';
@@ -46,11 +47,7 @@ function parseOptions() {
 function main() {
   const options = parseOptions();
   const { skeleton, seats, competitive, from, to } = options;
-  const buildOutput = run(process.execPath, ['tools/build-cache/cargo.mjs', 'build', '--release',
-    '--locked', '--manifest-path', 'tools/map-preview/Cargo.toml', '--message-format=json-render-diagnostics']);
-  const executable = buildOutput.trim().split(/\r?\n/).map(line => JSON.parse(line))
-    .find(row => row.target?.name === 'empire-map-preview' && row.executable)?.executable;
-  if (!executable) throw new Error('Cargo did not return the preview executable');
+  const { bytes, cached } = previewDriver(root, run);
   const ready = performance.now();
   const folder = `${seats}p-${competitive ? 'competitive' : 'standard'}-${from}-${to}`;
   const out = join(root, 'tools/map-preview/out', encodeURIComponent(skeleton.id), folder);
@@ -58,6 +55,9 @@ function main() {
   // Keep intermediates on the same volume so completed outputs can be published by rename.
   const scratch = mkdtempSync(join(out, '.batch-'));
   try {
+    // Run the verified bytes even if a different checkout replaces the shared release executable.
+    const executable = join(scratch, process.platform === 'win32' ? 'driver.exe' : 'driver');
+    writeFileSync(executable, bytes, { mode: 0o755 });
     run(executable, [], { input: JSON.stringify({ ...options, registry: join(root, registry), scratch }) });
     const rows = JSON.parse(readFileSync(join(scratch, 'rows.json'), 'utf8'));
     const passed = rows.filter(row => row.passed).length;
@@ -79,7 +79,7 @@ function main() {
       skeleton: skeleton.id, source, registry, seats, sizeTiles: size, competitive, from, to, sheets,
       summary: {
         total: rows.length, passed, failed: rows.length - passed, firstAttempt,
-        passRate: passed / rows.length, batchMs, buildMs: Math.round(ready - started),
+        passRate: passed / rows.length, batchMs, buildMs: Math.round(ready - started), reusedDriver: cached,
       },
       seeds: rows,
     };
