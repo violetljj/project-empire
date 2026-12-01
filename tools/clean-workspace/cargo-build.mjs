@@ -1,13 +1,12 @@
 // Entry for the desktop machine's cargo.cmd. Compiler wrappers stay inside Cargo.
 import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { existsSync } from 'node:fs';
+import { existsSync, realpathSync } from 'node:fs';
 import { mkdir, rename, rm, writeFile } from 'node:fs/promises';
-import { dirname, join, resolve } from 'node:path';
+import { basename, dirname, join, resolve } from 'node:path';
 import { createInterface } from 'node:readline';
 import { setTimeout as sleep } from 'node:timers/promises';
-import { fileURLToPath } from 'node:url';
-import { cargoEnvironment } from '../build-cache/env.mjs';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { checkBuildCheckout } from './checkout-policy.mjs';
 
 const maintenance = fileURLToPath(new URL('./maintenance.ps1', import.meta.url));
@@ -15,6 +14,30 @@ const buildAliases = new Set(['build', 'b', 'desktop-dev-build']);
 const compileCommands = new Set([...buildAliases, 'test', 't', 'check', 'c', 'clippy']);
 const cargoRecords = new Set(['compiler-artifact', 'build-script-executed', 'build-finished']);
 const samePath = (a, b) => resolve(a).toLowerCase() === resolve(b).toLowerCase();
+
+async function buildEnvironment(primary, checkout) {
+  // pnpm can arrive with a checkout-local forwarder already installed. Its source
+  // hash varies with Git line endings, so both launchers use the primary helper.
+  const { cargoEnvironment } = await import(pathToFileURL(join(primary, 'tools/build-cache/env.mjs')).href);
+  const env = { ...process.env };
+  const { RUSTC_WRAPPER: forward, RUSTC_WORKSPACE_WRAPPER: workspace, EMPIRE_WORKTREE_RUSTC_IDENTITY: identity } = env;
+  const wrapperDir = join(primary, 'target/.build-tools/worktree-rustc');
+  if (identity && workspace && forward && samePath(identity, workspace)
+      && /^forward-[a-f0-9]{16}\.exe$/i.test(basename(forward))
+      && /^-[a-f0-9]{16}\.exe$/i.test(basename(workspace).slice(basename(forward).length))
+      && basename(workspace).toLowerCase().startsWith(basename(forward).toLowerCase())
+      && existsSync(forward) && existsSync(workspace) && existsSync(wrapperDir)) {
+    const owned = realpathSync.native(wrapperDir);
+    if (samePath(dirname(realpathSync.native(forward)), owned) && samePath(dirname(realpathSync.native(workspace)), owned)) {
+      if (env.EMPIRE_WORKTREE_RUSTC_CACHE) env.RUSTC_WRAPPER = env.EMPIRE_WORKTREE_RUSTC_CACHE;
+      else delete env.RUSTC_WRAPPER;
+      delete env.RUSTC_WORKSPACE_WRAPPER;
+      delete env.EMPIRE_WORKTREE_RUSTC_CACHE;
+      delete env.EMPIRE_WORKTREE_RUSTC_IDENTITY;
+    }
+  }
+  return cargoEnvironment(checkout, env);
+}
 
 function projectManifest(project, directory) {
   for (let path = resolve(directory); ; path = dirname(path)) {
@@ -145,7 +168,7 @@ async function run() {
   if (targetArg && !samePath(target, targetArg)) {
     return completed(spawn(cargo, args, { stdio: 'inherit', windowsHide: true }));
   }
-  const env = cargoEnvironment(checkout);
+  const env = await buildEnvironment(primary, checkout);
   const output = messages(cargoArgs);
   const child = spawn(cargo, [...output.args, ...forwarded], { env, windowsHide: true, stdio: ['inherit', 'pipe', 'inherit'] });
   const exit = completed(child);
