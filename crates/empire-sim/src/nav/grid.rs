@@ -108,6 +108,7 @@ impl NavGrid {
         for bridge in map.bridges.iter().flatten() {
             grid.add_map_bridge(bridge);
         }
+        crate::mapgen::skeleton::stamp_cliffs(map, &mut grid);
         grid
     }
 

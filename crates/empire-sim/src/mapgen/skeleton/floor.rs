@@ -1,13 +1,19 @@
+#[cfg(test)]
+mod regressions;
+mod resources;
+#[cfg(test)]
+pub(super) use regressions::assert_floor_regressions;
+
 use super::economy::Allocation;
 use super::layout::{Layout, Region};
 use crate::content::ContentRegistry;
-use crate::nav::{LAND, NavGrid, SHALLOW};
+use crate::nav::{LAND, NavGrid, SHALLOW, is_bridge_prop};
 use empire_contracts::generated::{
     MapDocument, MapEntityPlacement, MapSkeletonDef, SkeletonRegionKind, SkeletonSiteKind,
 };
 use serde::Serialize;
 use std::cmp::Reverse;
-use std::collections::{BTreeMap, BTreeSet, BinaryHeap, VecDeque};
+use std::collections::{BTreeMap, BinaryHeap, VecDeque};
 
 type Point = (i32, i32);
 const CARDINAL: [Point; 4] = [(0, -1), (-1, 0), (1, 0), (0, 1)];
@@ -67,16 +73,20 @@ impl WalkMap {
     fn new(map: &MapDocument, registry: &ContentRegistry) -> Self {
         let mut nav = NavGrid::new(map);
         for p in &map.placements {
+            if is_bridge_prop(&p.def_id) && registry.find_entity(&p.def_id).is_none() {
+                nav.stamp_bridge(p.tile_x, p.tile_y, 1, 1, 1);
+                continue;
+            }
             let f = &registry.placed_entity(&p.def_id).footprint;
+            let (width, height) = (
+                p.footprint_tiles_x.unwrap_or(f.tiles_x),
+                p.footprint_tiles_y.unwrap_or(f.tiles_y),
+            );
             if f.blocks_movement && f.fields.get("shape").and_then(|s| s.as_str()) == Some("grid") {
-                nav.stamp_obstacle(
-                    p.tile_x,
-                    p.tile_y,
-                    p.footprint_tiles_x.unwrap_or(f.tiles_x),
-                    p.footprint_tiles_y.unwrap_or(f.tiles_y),
-                    1,
-                    None,
-                );
+                nav.stamp_obstacle(p.tile_x, p.tile_y, width, height, 1, None);
+            }
+            if is_bridge_prop(&p.def_id) {
+                nav.stamp_bridge(p.tile_x, p.tile_y, width, height, 1);
             }
         }
         let tc = registry.find_entity("town_center").map(|d| &d.footprint);
@@ -163,106 +173,48 @@ impl WalkMap {
         let outside = self.flood(destinations, |p| !home.contains(p));
         // Adjacent boundary tiles are a single mouth. A spur going into a
         // closed pocket cannot reach a destination without re-entering home.
-        let mut mouths = BTreeSet::new();
+        let mut mouths = BTreeMap::new();
         for (i, _) in inside.iter().enumerate().filter(|(_, seen)| **seen) {
             let p = self.point(i);
-            if CARDINAL
-                .iter()
-                .filter_map(|&d| self.step(p, d))
-                .any(|q| outside[self.index(q)])
-            {
-                mouths.insert(p);
+            for (direction, d) in CARDINAL.into_iter().enumerate() {
+                if let Some(q) = self.step(p, d)
+                    && outside[self.index(q)]
+                {
+                    let sides = mouths.entry(p).or_insert(0_u8);
+                    let (dx, dy) = (p.0 - home.centre.0, p.1 - home.centre.1);
+                    let outward = dx * d.0 + dy * d.1;
+                    let sideways = (dx * d.1 - dy * d.0).abs();
+                    if outward > 0 && outward >= sideways {
+                        *sides |= 1 << direction;
+                    }
+                }
             }
         }
         let mut exits = 0;
-        while let Some(p) = mouths.pop_first() {
+        while let Some((p, mut faces)) = mouths.pop_first() {
             let mut pending = vec![p];
-            let (mut min, mut max) = (p, p);
             while let Some((x, y)) = pending.pop() {
-                min = (min.0.min(x), min.1.min(y));
-                max = (max.0.max(x), max.1.max(y));
                 for (dx, dy) in NEIGHBORS {
                     let q = (x + dx, y + dy);
-                    if mouths.remove(&q) {
+                    if let Some(sides) = mouths.remove(&q) {
+                        faces |= sides;
                         pending.push(q);
                     }
                 }
             }
-            // In open country, exits on opposite sides of the same clearing
-            // join along its perimeter. Treat a whole open face as a way out.
-            let span = (max.0 - min.0).max(max.1 - min.1);
-            exits += 1 + span / home.radius.max(5);
+            // One wide opening on a single side is still just one way out.
+            // In open country the rim can stay connected around opposite sides.
+            // CARDINAL is north, west, east, south. A long northern face has
+            // only northward crossings even if it spans the whole home width.
+            let opposite = faces & 0b1001 == 0b1001 || faces & 0b0110 == 0b0110;
+            exits += if opposite {
+                faces.count_ones() as i32
+            } else {
+                1
+            };
         }
         exits
     }
-}
-
-fn access(w: &WalkMap, dist: &[i32], p: &MapEntityPlacement, registry: &ContentRegistry) -> bool {
-    let f = &registry.placed_entity(&p.def_id).footprint;
-    let (width, height) = (
-        p.footprint_tiles_x.unwrap_or(f.tiles_x),
-        p.footprint_tiles_y.unwrap_or(f.tiles_y),
-    );
-    let reached = |q: Point| w.open_at(q) && dist[w.index(q)] != i32::MAX;
-    if !f.blocks_movement {
-        return reached((p.tile_x, p.tile_y));
-    }
-    (0..width).any(|dx| {
-        reached((p.tile_x + dx, p.tile_y - 1)) || reached((p.tile_x + dx, p.tile_y + height))
-    }) || (0..height).any(|dy| {
-        reached((p.tile_x - 1, p.tile_y + dy)) || reached((p.tile_x + width, p.tile_y + dy))
-    })
-}
-
-fn resource_kind<'a>(p: &'a MapEntityPlacement, registry: &ContentRegistry) -> &'a str {
-    if registry
-        .placed_entity(&p.def_id)
-        .resource_node
-        .as_ref()
-        .is_some_and(|r| r.resource_type == "wood")
-    {
-        "wood"
-    } else {
-        &p.def_id
-    }
-}
-
-/// Interior tiles of a contiguous gold/wood patch can be gathered after its
-/// exposed face is depleted. Separate patches must each have a reachable face.
-fn groups_accessible(
-    w: &WalkMap,
-    dist: &[i32],
-    nodes: &[MapEntityPlacement],
-    registry: &ContentRegistry,
-) -> bool {
-    let mut rest: BTreeMap<_, _> = nodes.iter().map(|p| ((p.tile_x, p.tile_y), p)).collect();
-    while let Some((point, first)) = rest.pop_first() {
-        let kind = resource_kind(first, registry);
-        let mut reachable = access(w, dist, first, registry);
-        if registry
-            .placed_entity(&first.def_id)
-            .footprint
-            .blocks_movement
-        {
-            let mut pending = vec![point];
-            while let Some((x, y)) = pending.pop() {
-                for (dx, dy) in CARDINAL {
-                    let q = (x + dx, y + dy);
-                    if let Some(&p) = rest.get(&q)
-                        && resource_kind(p, registry) == kind
-                    {
-                        reachable |= access(w, dist, p, registry);
-                        rest.remove(&q);
-                        pending.push(q);
-                    }
-                }
-            }
-        }
-        if !reachable {
-            return false;
-        }
-    }
-    true
 }
 
 pub(super) fn certify(
@@ -297,10 +249,9 @@ pub(super) fn certify(
     };
     let mut actual = vec![None; w.open.len()];
     for p in &map.placements {
-        actual[w.index((p.tile_x, p.tile_y))] = Some(p.def_id.as_str());
+        actual[w.index((p.tile_x, p.tile_y))] = Some(p);
     }
-    let present =
-        |p: &MapEntityPlacement| actual[w.index((p.tile_x, p.tile_y))] == Some(p.def_id.as_str());
+    let present = |p: &MapEntityPlacement| actual[w.index((p.tile_x, p.tile_y))] == Some(p);
     let per_cell = spawns.len() / layout.cells as usize;
     for (seat, &root) in spawns.iter().enumerate() {
         let dist = w.distances(root);
@@ -331,18 +282,18 @@ pub(super) fn certify(
                 .sites
                 .iter()
                 .zip(&a.sites)
-                .filter(|(s, _)| s.kind != SkeletonSiteKind::Start)
+                .filter(|(s, _)| s.kind != SkeletonSiteKind::Start || !s.contents.is_empty())
             {
-                let reached = if nodes.is_empty() {
+                let reachable = |p: Point| w.open_at(p) && dist[w.index(p)] != i32::MAX;
+                let mut reached = nodes.iter().all(&present)
+                    && resources::site(&site.contents, nodes, registry, reachable);
+                if nodes.is_empty() {
                     let (x, y) = site.point;
                     // The target itself, or an adjacent interaction tile.
-                    std::iter::once((0, 0)).chain(CARDINAL).any(|(dx, dy)| {
-                        let q = (x + dx, y + dy);
-                        w.open_at(q) && dist[w.index(q)] != i32::MAX
-                    })
-                } else {
-                    nodes.iter().all(&present) && groups_accessible(&w, &dist, nodes, registry)
-                };
+                    reached &= std::iter::once((0, 0))
+                        .chain(CARDINAL)
+                        .any(|(dx, dy)| reachable((x + dx, y + dy)));
+                }
                 if !reached {
                     report.unreachable.push(format!(
                         "{} cell {} candidate {}",
@@ -353,16 +304,8 @@ pub(super) fn certify(
             report.connected = report.unreachable.is_empty();
         }
         let nodes = &a.homes[seat];
-        let mut counts = BTreeMap::new();
-        for p in nodes.iter().filter(|p| present(p)) {
-            *counts.entry(resource_kind(p, registry)).or_insert(0) += 1;
-        }
-        let mut required = BTreeMap::new();
-        for p in super::super::resources::STANDARD {
-            *required.entry(p.id).or_insert(0) += p.count;
-        }
-        report.starting_resources &=
-            counts == required && groups_accessible(&w, &dist, nodes, registry);
+        report.starting_resources &= nodes.iter().all(&present)
+            && resources::standard(&w, &map.player_starts[seat], nodes, registry);
         let home = layout
             .regions
             .iter()

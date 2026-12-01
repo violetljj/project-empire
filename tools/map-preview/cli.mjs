@@ -4,13 +4,12 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { MapSkeletonDefSchema } from '../../packages/contracts/src/skeleton.ts';
-import { BASE_MAP_SKELETONS } from '../../packages/data/src/packs/base/map-skeletons.ts';
+import { BASE_MAP_SKELETONS } from './skeletons.mjs';
 import { previewDriver } from './driver.mjs';
 
 const root = fileURLToPath(new URL('../../', import.meta.url));
 const source = 'packages/data/src/packs/base/map-skeletons.ts';
 const registry = 'crates/empire-client/src/host/registry.generated.json';
-const started = performance.now();
 
 function run(command, args, options = {}) {
   const result = spawnSync(command, args, {
@@ -47,8 +46,10 @@ function parseOptions() {
 function main() {
   const options = parseOptions();
   const { skeleton, seats, competitive, from, to } = options;
-  const { bytes, cached } = previewDriver(root, run);
+  const driverStart = performance.now();
+  const { bytes, cached, buildMs } = previewDriver(root, run);
   const ready = performance.now();
+  const driverPreparationMs = Math.round(ready - driverStart);
   const folder = `${seats}p-${competitive ? 'competitive' : 'standard'}-${from}-${to}`;
   const out = join(root, 'tools/map-preview/out', encodeURIComponent(skeleton.id), folder);
   mkdirSync(out, { recursive: true });
@@ -66,31 +67,35 @@ function main() {
       rows.length <= 200 ? 'sheet.png' : `sheet-${String(index + 1).padStart(3, '0')}.png`);
     const name = skeleton.displayName;
     const size = skeleton.sizes.find(size => size.seats === seats).sizeTiles;
-    const luckSites = skeleton.sites.filter(site => site.candidates.length > 1 ||
-      (site.pick && site.pick.min !== site.pick.max) || site.contents.some(item => item.count.min !== item.count.max))
-      .map(site => site.id);
+    const luckSites = Object.fromEntries(skeleton.sites.filter(site =>
+      (!site.seatCounts || site.seatCounts.includes(seats)) && (site.candidates.length > 1 ||
+        (site.pick && site.pick.min !== site.pick.max) || site.contents.some(item => item.count.min !== item.count.max)))
+      .map(site => [site.id, site.kind]));
     writeFileSync(join(scratch, 'sheet-meta.json'), JSON.stringify({
-      skeleton: skeleton.id, name, size, seats, competitive, from, to, passed, sheets, luckSites,
+      skeleton: skeleton.id, name, size, seats, competitive, sheets, luckSites,
     }));
     run('python', ['-B', 'tools/map-preview/sheet.py', scratch]);
     for (const sheet of sheets) renameSync(join(scratch, sheet), join(out, sheet));
     const batchMs = Math.round(performance.now() - ready);
     const report = {
-      skeleton: skeleton.id, source, registry, seats, sizeTiles: size, competitive, from, to, sheets,
+      skeleton: skeleton.id, source, registry, seats, sizeTiles: size,
+      minSpawnPathTiles: skeleton.minSpawnPathTiles, competitive, from, to, sheets,
       summary: {
         total: rows.length, passed, failed: rows.length - passed, firstAttempt,
-        passRate: passed / rows.length, batchMs, buildMs: Math.round(ready - started), reusedDriver: cached,
+        passRate: passed / rows.length, batchMs, driverPreparationMs, buildMs,
+        elapsedToReportMs: Math.round(performance.now()), reusedDriver: cached,
       },
       seeds: rows,
     };
     writeFileSync(join(scratch, 'report.json'), JSON.stringify(report, null, 2) + '\n');
     renameSync(join(scratch, 'report.json'), join(out, 'report.json'));
-    const wallMs = Math.round(performance.now() - started);
-    console.log(`${passed}/${rows.length} passed (${firstAttempt} on the first attempt); batch ${batchMs} ms, including build ${wallMs} ms\n${out}`);
+    console.log(`${passed}/${rows.length} passed (${firstAttempt} on the first attempt); generation + sheets ${batchMs} ms; ` +
+      `driver setup ${driverPreparationMs} ms (${cached ? 'reused' : 'Cargo'})\n${out}`);
     if (passed !== rows.length) process.exitCode = 2;
   } finally {
     rmSync(scratch, { recursive: true });
   }
+  console.log(`Preview process elapsed ${Math.round(performance.now())} ms`);
 }
 
 try {

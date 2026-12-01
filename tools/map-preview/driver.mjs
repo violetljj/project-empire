@@ -4,7 +4,7 @@ import { homedir } from 'node:os';
 import { dirname, isAbsolute, join, parse, relative, resolve, sep } from 'node:path';
 
 const digest = bytes => createHash('sha256').update(bytes).digest('hex');
-const overrides = /^(EMPIRE_MAP_PREVIEW_REBUILD|RUSTFLAGS|RUSTC(_.*)?|RUSTUP_TOOLCHAIN|CARGO_(ENCODED_RUSTFLAGS|HOME|BUILD_.*|PROFILE_.*|TARGET_.*))$/;
+const overrides = /^(EMPIRE_MAP_PREVIEW_REBUILD|RUSTFLAGS|RUSTC(_.*)?|RUSTUP_TOOLCHAIN|CARGO_(ENCODED_RUSTFLAGS|BUILD_.*|PROFILE_.*|TARGET_.*))$/;
 
 function signature(root, sources, compiler) {
   const files = new Set(), dirs = new Set();
@@ -26,8 +26,9 @@ function signature(root, sources, compiler) {
     files.add(join(dir, '.cargo/config'));
     if (dir === dirname(dir)) break;
   }
-  files.add(join(homedir(), '.cargo/config.toml'));
-  files.add(join(homedir(), '.cargo/config'));
+  const cargoHome = resolve(root, process.env.CARGO_HOME ?? join(homedir(), '.cargo'));
+  files.add(join(cargoHome, 'config.toml'));
+  files.add(join(cargoHome, 'config'));
   for (const path of ['rust-toolchain', 'rust-toolchain.toml', 'tools/map-preview/Cargo.lock',
     'tools/build-cache/cargo.mjs', 'tools/build-cache/env.mjs', 'tools/build-cache/worktree.mjs',
     'tools/build-cache/worktree-rustc.rs']) files.add(join(root, path));
@@ -47,13 +48,15 @@ export function previewDriver(root, run) {
       const prior = JSON.parse(readFileSync(receipt, 'utf8'));
       if (prior.root === root && signature(root, prior.sources, compiler) === prior.signature) {
         const bytes = readFileSync(prior.executable);
-        if (digest(bytes) === prior.binary) return { bytes, cached: true };
+        if (digest(bytes) === prior.binary) return { bytes, cached: true, buildMs: 0 };
       }
     } catch { /* On a cache miss Cargo verifies and rebuilds as usual. */ }
   }
   const beforeBuild = Date.now();
+  const cargoStart = performance.now();
   const output = run(process.execPath, ['tools/build-cache/cargo.mjs', 'build', '--release',
     '--locked', '--manifest-path', 'tools/map-preview/Cargo.toml', '--message-format=json-render-diagnostics']);
+  const buildMs = Math.round(performance.now() - cargoStart);
   const executable = output.trim().split(/\r?\n/).map(line => JSON.parse(line))
     .find(row => row.target?.name === 'empire-map-preview' && row.executable)?.executable;
   if (!executable) throw new Error('Cargo did not return the preview executable');
@@ -77,5 +80,5 @@ export function previewDriver(root, run) {
       }
     } catch { /* The build succeeded even when an optional cache could not be recorded. */ }
   }
-  return { bytes, cached: false };
+  return { bytes, cached: false, buildMs };
 }
