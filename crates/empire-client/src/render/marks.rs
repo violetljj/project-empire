@@ -3,8 +3,8 @@
 //! The marks speak the HUD's viewfinder language: a thin warm-white ring under a selected unit, the four
 //! corner marks of a viewfinder around a selected building, the same shapes at half strength for hover,
 //! and the footprint grid of a building being placed (warm white when legal, red when not).
-//! Render owns only `Marks`; the input module fills it (adapter lands with the input merge). Until then
-//! `EMPIRE_MARKS_DEMO=1` marks the local town and its people for look review.
+//! Render owns only `Marks`; `from_input` fills it from the input module's `InputPresentation`.
+//! `EMPIRE_MARKS_DEMO=1` instead marks the local town and its people, for look review without a mouse.
 use std::f32::consts::FRAC_PI_2;
 
 use bevy::prelude::*;
@@ -42,6 +42,8 @@ impl Plugin for MarksPlugin {
             .add_systems(Update, draw_marks);
         if std::env::var("EMPIRE_MARKS_DEMO").is_ok_and(|v| v == "1") {
             app.add_systems(Update, demo_marks.before(draw_marks));
+        } else {
+            app.add_systems(Update, from_input.after(crate::input::InputPresentationReady).before(draw_marks));
         }
     }
 }
@@ -131,6 +133,22 @@ fn edge(gizmos: &mut Gizmos<PlacementGizmos>, map: &BattlefieldMap, a: (f32, f32
         on_ground(map, a.0 + (b.0 - a.0) * t, a.1 + (b.1 - a.1) * t)
     });
     gizmos.linestrip(points, colour);
+}
+
+/// Selection, hover and placement from the input module, copied only when it changed.
+fn from_input(presentation: Option<Res<crate::input::InputPresentation>>, mut marks: ResMut<Marks>) {
+    let Some(input) = presentation else { return };
+    if !input.is_changed() {
+        return;
+    }
+    marks.selected.clear();
+    marks.selected.extend_from_slice(input.selected_ids());
+    marks.hovered = input.hovered_id();
+    marks.placement.clear();
+    marks.placement.extend(input.placement_sites().iter().map(|preview| {
+        let (tile, size) = (preview.site.tile, preview.site.size);
+        (IVec2::new(tile.x, tile.y), IVec2::new(size.x, size.y), preview.issue.is_none())
+    }));
 }
 
 /// Look review: select the first seat's units, hover its town centre, preview a legal and a blocked house.
