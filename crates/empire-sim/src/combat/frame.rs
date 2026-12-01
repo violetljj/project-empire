@@ -113,7 +113,7 @@ impl CombatFrame {
         self.max_extent = 0;
         self.geometry_revision = 0;
         for entity in world.entities.iter() {
-            let base = &world.base_defs[&entity.def_id];
+            let base = world.base_def_for_entity(entity);
             let def = world.get_def_for_entity(entity);
             if base.health.is_some() {
                 if !inside_garrison(entity) {
@@ -170,7 +170,7 @@ impl CombatFrame {
         }
         for &id in &self.actors {
             let entity = world.entities.get(id).expect("actor roster retains IDs");
-            let base = &world.base_defs[&entity.def_id];
+            let base = world.base_def_for_entity(entity);
             if entity.owner_id != -1
                 && base.kind == EntityKind::Unit
                 && base.combat.is_some()

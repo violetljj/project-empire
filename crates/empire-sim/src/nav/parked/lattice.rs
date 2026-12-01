@@ -204,7 +204,7 @@ impl Enclosure {
                 crate::math::milli_to_tile(p.x),
                 crate::math::milli_to_tile(p.y),
             );
-            let blocked = area.buckets.get(&key).is_some_and(|bucket| {
+            let blocked = area.bucket(key).is_some_and(|bucket| {
                 bucket.iter().any(|&i| {
                     let d = area.discs[i];
                     super::sq(p.x - d.x, p.y - d.y) < d.reachable_sq

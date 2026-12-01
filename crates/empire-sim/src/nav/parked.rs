@@ -1,7 +1,7 @@
 mod edges;
 mod lattice;
 
-use std::collections::BTreeMap;
+use std::{cell::Cell, collections::BTreeMap};
 
 use empire_contracts::generated::Vec2i;
 
@@ -77,7 +77,9 @@ impl ParkedQuery {
 #[derive(Default)]
 pub struct ParkedPath {
     discs: Vec<Disc>,
-    buckets: BTreeMap<usize, Vec<usize>>,
+    buckets: Vec<Vec<usize>>,
+    occupied_buckets: Vec<usize>,
+    lattice_tile_masks: Vec<Cell<Option<u16>>>,
     neighbors: Vec<i32>,
     misses: BTreeMap<i32, Miss>,
     lattice: lattice::Lattice,
@@ -199,6 +201,7 @@ impl ParkedPath {
             profile,
             discs: &self.discs,
             buckets: &self.buckets,
+            lattice_tile_masks: &self.lattice_tile_masks,
         };
         if let Some(path) = area.portal_path(&position, goal) {
             return (path, false);
@@ -226,7 +229,14 @@ impl ParkedPath {
     }
 
     fn index_discs(&mut self, nav: &NavGrid) {
-        self.buckets.clear();
+        for index in self.occupied_buckets.drain(..) {
+            self.buckets[index].clear();
+        }
+        let tiles = (nav.width * nav.height) as usize;
+        self.buckets.resize_with(tiles, Vec::new);
+        self.lattice_tile_masks.resize_with(tiles, Cell::default);
+        // Each area has its own travel profile, including tile exclusions.
+        self.lattice_tile_masks.fill(Cell::new(None));
         for (i, a) in self.discs.iter().enumerate() {
             let x0 = milli_to_tile(a.x - a.radius).max(0);
             let x1 = milli_to_tile(a.x + a.radius).min(nav.width - 1);
@@ -234,7 +244,12 @@ impl ParkedPath {
             let y1 = milli_to_tile(a.y + a.radius).min(nav.height - 1);
             for y in y0..=y1 {
                 for x in x0..=x1 {
-                    self.buckets.entry(nav.index(x, y)).or_default().push(i);
+                    let index = nav.index(x, y);
+                    let bucket = &mut self.buckets[index];
+                    if bucket.is_empty() {
+                        self.occupied_buckets.push(index);
+                    }
+                    bucket.push(i);
                 }
             }
         }
@@ -254,10 +269,18 @@ struct ParkedArea<'a> {
     nav: &'a NavGrid,
     profile: TravelProfile<'a>,
     discs: &'a [Disc],
-    buckets: &'a BTreeMap<usize, Vec<usize>>,
+    buckets: &'a [Vec<usize>],
+    lattice_tile_masks: &'a [Cell<Option<u16>>],
 }
 
 impl ParkedArea<'_> {
+    fn bucket(&self, index: usize) -> Option<&[usize]> {
+        self.buckets
+            .get(index)
+            .map(Vec::as_slice)
+            .filter(|b| !b.is_empty())
+    }
+
     fn clear(&self, a: &Vec2i, b: &Vec2i) -> bool {
         self.clears_people(a, b) && clear_sweep(self.nav, a, b, self.profile)
     }
@@ -272,8 +295,7 @@ impl ParkedArea<'_> {
             for y in ty.min(ny)..=ty.max(ny) {
                 for x in tx.min(nx)..=tx.max(nx) {
                     if self
-                        .buckets
-                        .get(&self.nav.index(x, y))
+                        .bucket(self.nav.index(x, y))
                         .is_some_and(|bucket| bucket.iter().any(|&id| !self.discs[id].clears(a, b)))
                     {
                         return false;
@@ -292,7 +314,7 @@ impl ParkedArea<'_> {
             let mut candidates = Vec::new();
             for y in milli_to_tile(a.y - reach)..=milli_to_tile(a.y + reach) {
                 for x in milli_to_tile(a.x - reach)..=milli_to_tile(a.x + reach) {
-                    if let Some(bucket) = self.buckets.get(&self.nav.index(x, y)) {
+                    if let Some(bucket) = self.bucket(self.nav.index(x, y)) {
                         candidates.extend(bucket.iter().copied());
                     }
                 }
@@ -404,7 +426,7 @@ impl ParkedArea<'_> {
                 return false;
             }
             let p = self.profile;
-            let discs = self.buckets.get(&self.nav.index(x, y));
+            let discs = self.bucket(self.nav.index(x, y));
             for (nx, ny) in [(x + 1, y), (x - 1, y), (x, y + 1), (x, y - 1)] {
                 if !(left..=right).contains(&nx)
                     || !(top..=bottom).contains(&ny)

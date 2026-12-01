@@ -47,7 +47,7 @@ pub fn stamp_tactics_tree(world: &mut World, entity_id: u32, delta: i8) {
     let Some(tree) = world.entities.get(entity_id) else {
         return;
     };
-    if !tagged(&world.base_defs[&tree.def_id], "tree") {
+    if !tagged(world.base_def_for_entity(tree), "tree") {
         return;
     }
     let (tx, ty) = (milli_to_tile(tree.x), milli_to_tile(tree.y));
