@@ -7,7 +7,7 @@ import { ALL_EXTENSIONS } from '@gltf-transform/extensions';
 import { dequantize } from '@gltf-transform/functions';
 import draco3d from 'draco3dgltf';
 import sharp from 'sharp';
-import { authoredDesktopModel } from '../../../packages/assets-gen/src/desktop-models.js';
+import { authoredDesktopModel, desktopAnimalModels } from '../../../packages/assets-gen/src/desktop-models.js';
 import { syncAuthoredVat } from './authored-vat.js';
 import { optionalRead, publish, sha } from './files.js';
 import { boundsOf, fingerprint, matchBounds } from './fingerprint.js';
@@ -177,7 +177,10 @@ function convertInWorker(batch: ModelBatch): Promise<ConversionReport> {
 export async function syncDesktopAssets(options: Options = {}) {
   const source = options.source ?? browserAssets;
   const target = options.target ?? desktopAssets;
-  const files = options.files ?? (await glbs(join(source, 'models'))).map(path => relative(source, path).replaceAll('\\', '/'));
+  const files = options.files ?? [
+    ...(await glbs(join(source, 'models'))).map(path => relative(source, path).replaceAll('\\', '/')),
+    ...(source === browserAssets ? desktopAnimalModels.map(entry => entry.url.slice('/assets/'.length)) : []),
+  ];
   const fileId = (file: string) => file.split('/').at(-1)!.slice(0, -4);
   const selected = [...new Set(files)].filter(file => !options.only || options.only.has(fileId(file)));
   if (options.only) {

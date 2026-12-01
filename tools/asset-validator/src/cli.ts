@@ -14,6 +14,7 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const REPO_ROOT = path.resolve(__dirname, '../../..');
 const PUBLIC_DIR = path.resolve(REPO_ROOT, 'packages/client/public');
+const DESKTOP_AUTHORING = path.resolve(REPO_ROOT, 'packages/assets-gen/blender/v2/authoring/desktop');
 const MAX_JSON_BYTES = 64 * 1024 * 1024;
 const CONCURRENCY = 16;
 
@@ -173,14 +174,18 @@ function passLine(id: string, { triangles, bounds, materials }: ModelInspection)
     `minY=${bounds.minY.toFixed(3)} | teamColor=${materials.includes(TEAM_COLOR_MATERIAL_NAME) ? 'yes' : 'no'}`;
 }
 
-async function validateModels(models: ModelAssetEntry[], publicDir: string, quiet: boolean): Promise<number> {
+async function validateModels(
+  models: ModelAssetEntry[],
+  fileFor: (entry: ModelAssetEntry) => string,
+  quiet: boolean,
+): Promise<number> {
   const results: Array<{ errors: string[]; pass?: string }> = [];
   let next = 0;
   async function worker() {
     while (next < models.length) {
       const index = next++;
       const entry = models[index]!;
-      const file = path.join(publicDir, entry.url.replace(/^\//, ''));
+      const file = fileFor(entry);
       try {
         const info = await inspectGlbHeader(file);
         const errors = contractErrors(entry, info);
@@ -226,15 +231,20 @@ export async function runValidator(argv: string[], publicDir = PUBLIC_DIR): Prom
       only: { type: 'string', multiple: true }, quiet: { type: 'boolean', short: 'q', default: false },
     } });
     const v2Path = path.join(publicDir, 'assets', 'models', 'v2', 'manifest.json');
-    const [legacy, v2] = await Promise.all([
+    const defaultAssets = path.resolve(publicDir) === PUBLIC_DIR;
+    const [legacy, v2, animals] = await Promise.all([
       fs.readFile(manifestPath, 'utf8'),
       fs.readFile(v2Path, 'utf8').catch(error => {
         if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined;
         throw error;
       }),
+      defaultAssets ? fs.readFile(path.join(DESKTOP_AUTHORING, 'animals.json'), 'utf8') : '[]',
     ]);
     let models = AssetManifestSchema.parse(JSON.parse(legacy)).models;
     if (v2 !== undefined) models = [...models, ...AssetManifestSchema.parse(JSON.parse(v2)).models];
+    const desktopModels = AssetManifestSchema.shape.models.parse(JSON.parse(animals));
+    const desktopIds = new Set(desktopModels.map(model => model.id));
+    models.push(...desktopModels);
     if (values.only) {
       const ids = new Set(values.only.flatMap(list => list.split(',').map(id => id.trim())));
       if (ids.has('')) throw new Error('--only expects a nonempty comma-separated list of asset IDs.');
@@ -243,12 +253,14 @@ export async function runValidator(argv: string[], publicDir = PUBLIC_DIR): Prom
       if (ids.size) throw new Error(`Unknown asset IDs: ${[...ids].join(', ')}`);
     }
     if (!values.quiet) console.log(`[asset-validator] Validating ${models.length} GLB models against ASSET_PIPELINE contract...`);
-    const failures = await validateModels(models, publicDir, values.quiet);
+    const failures = await validateModels(models, entry => desktopIds.has(entry.id)
+      ? path.join(DESKTOP_AUTHORING, path.basename(entry.url))
+      : path.join(publicDir, entry.url.replace(/^\//, '')), values.quiet);
     if (failures) {
       console.error(`[asset-validator] FAILED: ${failures}/${models.length} asset(s) violated contract (${elapsed()} ms).`);
       return 1;
     }
-    if (path.resolve(publicDir) === PUBLIC_DIR) await validateDesktopModels(models);
+    if (defaultAssets) await validateDesktopModels(models);
     console.log(`[asset-validator] ALL ASSETS PASSED CONTRACT CHECKS. ${models.length}/${models.length} (${elapsed()} ms).`);
     return 0;
   } catch (error) {

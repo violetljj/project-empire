@@ -3,7 +3,7 @@ import { parseArgs } from 'node:util';
 import { queueJob } from '../../job-lock/run.mjs';
 import { selectAssets } from '../../../packages/assets-gen/src/asset-catalogue.js';
 import { assetsDir } from '../../../packages/assets-gen/src/blender-runtime.js';
-import { readVerticalSliceModels } from '../../../packages/assets-gen/src/model-manifests.js';
+import { readDesktopVerticalModels } from '../../../packages/assets-gen/src/model-manifests.js';
 import { buildVerticalSlice, v2BuildingSpecs } from './build-v2.js';
 import { repo, syncDesktopAssets } from './pipeline.js';
 
@@ -37,13 +37,13 @@ async function build() {
 
   if (values.list) {
     if (buildAll || vertical.length) {
-      const known = new Set([...v2BuildingSpecs(), ...readVerticalSliceModels(assetsDir)].map(entry => entry.id));
+      const known = new Set([...v2BuildingSpecs(), ...readDesktopVerticalModels(assetsDir)].map(entry => entry.id));
       for (const id of [...known].sort()) if (buildAll || vertical.includes(id)) console.log(`${id} · Blackwood v2`);
     }
     return;
   }
   if (buildAll || vertical.length) await buildVerticalSlice(vertical);
-  const verticalModels = readVerticalSliceModels(assetsDir)
+  const verticalModels = readDesktopVerticalModels(assetsDir)
     .filter(entry => buildAll || vertical.includes(entry.id));
   const files = [
     ...(buildAll || legacy.length ? selectAssets(legacy).recipes.map(recipe => recipe.model.url) : []),
