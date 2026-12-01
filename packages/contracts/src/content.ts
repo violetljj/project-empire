@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { CivMechanicsSchema, LivestockCostSchema } from './mechanics.js';
 import {
   AgeIdSchema,
   ArchStyleIdSchema,
@@ -106,6 +107,7 @@ export const EntityDefSchema = z.object({
   age: AgeIdSchema.default('dark'),
   tags: z.array(z.string()).default([]),
   cost: ResourceBundleSchema.optional(),
+  livestockCost: LivestockCostSchema.optional(),
   trainTicks: z.number().int().min(0).default(0),
   buildTicks: z.number().int().min(0).default(0),
   populationCost: z.number().int().min(0).default(0),
@@ -351,6 +353,7 @@ export const CivilizationDefSchema = z.object({
   ),
   modifiers: z.array(StatModifierSchema).default([]),
   hooks: z.array(EffectHookSchema).default([]),
+  mechanics: CivMechanicsSchema.optional(),
   uniqueUnitId: z.string(),
   extraUniqueUnitIds: z.array(z.string()).optional(),
   uniqueBuildingId: z.string().optional(),

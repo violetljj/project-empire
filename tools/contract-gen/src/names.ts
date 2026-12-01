@@ -63,5 +63,8 @@ export function integerType(path: readonly string[]): string {
   if (/^(entityId|entityIds|builderIds|targetEntityId|resourceEntityId|buildingId)$/.test(field)) {
     return 'u32';
   }
+  if (root === 'DesktopHudPasture' && field === 'pastureId') {
+    return 'u32';
+  }
   return 'i32';
 }
