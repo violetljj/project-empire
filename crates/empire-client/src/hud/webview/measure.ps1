@@ -168,6 +168,7 @@ function Invoke-HudRun([string] $Gpu, [bool] $Overlay, [int] $Round) {
     $envs['PATH'] = "$RustLib;$($envs['PATH'])"
     $envs['WGPU_BACKEND'] = $Gpu
     $envs['EMPIRE_WEBVIEW2_HUD'] = [string][int]$Overlay
+    $envs['EMPIRE_WEBVIEW2_PAGE'] = 'prototype'
     $envs['EMPIRE_WEBVIEW2_REPORT'] = $report
     $envs['EMPIRE_WEBVIEW2_DATA_DIR'] = $Profile
     $envs['EMPIRE_LAB_UNITS'] = '48'
