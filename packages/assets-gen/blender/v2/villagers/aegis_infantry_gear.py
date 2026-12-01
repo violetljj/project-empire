@@ -201,7 +201,11 @@ def fitted_arms(decal_material):
             incoming.objects = list(names)
         for part in incoming.objects:
             bpy.context.scene.collection.objects.link(part)
-            if part.name.startswith("Aegis shield cross"):
+            if style == "aegis-sword":
+                # Seat the fingers lower on the leather sleeve, clear of the guard.
+                axis = Vector(part["grip_axis"])
+                part["grip_point"] = tuple(Vector(part["grip_point"]) - .022 * axis)
+            elif part.name.startswith("Aegis shield cross"):
                 part.data.materials[0] = decal_material
         parts.extend(incoming.objects)
     return parts

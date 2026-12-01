@@ -2,7 +2,7 @@
   "formatVersion": 1,
   "assetId": "v2_shield_swordsman_west_europe",
   "blenderVersion": "5.3.0",
-  "sourceSha256": "4252a10d7febe0acd81f4eab5ccf12d9d705cba68cd19744bbd2d38c0c8ad7b9",
+  "sourceSha256": "3ebd923bd11f8519bfe0b541adcfaa32ea2e5472424fdd0fb9f964d5e31b3df3",
   "fps": 30,
   "vertices": 6473,
   "frames": 261,
@@ -146,8 +146,8 @@
     "layout": "x=vertexIndex%width, y=(vertexIndex/width)*frames+frameIndex"
   },
   "textureBytes": {
-    "positions.png": 4055835,
-    "normals.png": 4616330
+    "positions.png": 4056871,
+    "normals.png": 4616431
   },
   "gpuBytesRgba16PlusRg16": 25657344,
   "clips": [
@@ -182,7 +182,7 @@
       "durationSeconds": 1.5333333333333334,
       "loopByDefault": true,
       "maxBakedPositionErrorMm": 0.009853526018559933,
-      "maxBakedNormalErrorDegrees": 0.0036269529489867487,
+      "maxBakedNormalErrorDegrees": 0.003677994248331865,
       "maxMidpointPositionErrorMm": 16.27895736694336,
       "maxMidpointNormalErrorDegrees": 173.50027889556142,
       "midpointNormalSamples": {
@@ -385,7 +385,7 @@
     }
   },
   "maxBakedPositionErrorMm": 0.009853526018559933,
-  "maxBakedNormalErrorDegrees": 0.0036701487034371,
+  "maxBakedNormalErrorDegrees": 0.003677994248331865,
   "maxMidpointPositionErrorMm": 21.60901641845703,
   "maxMidpointNormalErrorDegrees": 176.20825585240084
 }
