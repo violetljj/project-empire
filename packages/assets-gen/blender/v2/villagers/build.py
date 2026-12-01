@@ -28,20 +28,26 @@ from villagers.body import (
 from villagers.cowl import hood, shoulder_cloth
 from villagers.garments import AXE_LENGTH, GRIP, apron, fitted_kit, tunic_panels
 from villagers.motion import CLIPS, MOTION_FPS, _read_clips, retarget_villager
+from villagers import spearman
 from villagers.textiles import assign_atlas, bake_joined, make_atlas
 
 
 UNITS = {f"v2_villager_{style}": style for style in ("west_europe", "steppe_nomad")}
+UNITS[spearman.ID] = spearman.WEST
 MOTION_SOURCES = ROOT / "packages/client/public/assets/models/v2"
 AUTHORING = V2 / "authoring"
 
 
-def clothing(parts, identity, scratch):
+def clothing(parts, identity, scratch, *, mesh_occlusion=True):
     material, cells = make_atlas(identity, {tag for _, tags, _, _ in parts for tag in tags})
     for obj, tags, kind, charts in parts:
         assign_atlas(obj, tags, charts, kind, cells, [vertex.co / SCALE for vertex in obj.data.vertices])
     result = merge([obj for obj, _, _, _ in parts])
-    bake_joined(result, material, scratch / "outfit-occlusion.png")
+    if mesh_occlusion:
+        bake_joined(result, material, scratch / "outfit-occlusion.png")
+    else:
+        # The VAT vertex layout binds only Surface UVs. The material has its own AO on that layout.
+        result.data.materials.append(material)
     return result
 
 
@@ -78,14 +84,19 @@ def fit_rig(body, rig):
         obj.data.transform(transform)
 
 
-def annotate_regions(path):
+def annotate_regions(path, team_region):
     raw = path.read_bytes()
     size = struct.unpack_from("<I", raw, 12)[0]
     document = json.loads(raw[20:20 + size])
     for mesh in document["meshes"]:
         for primitive in mesh["primitives"]:
             material = document["materials"][primitive["material"]]["name"]
-            region = "ShoulderCloth" if material == TEAM_MATERIAL else "Clothing" if material.endswith("_equipment") else "Skin"
+            if material == TEAM_MATERIAL:
+                region = team_region
+            elif material.startswith("MAT_HERALDRY_"):
+                region = "HeraldryDecals"
+            else:
+                region = "Clothing" if material.endswith("_equipment") else "Skin"
             primitive.setdefault("extras", {})["empireRegion"] = region
     packed = json.dumps(document, separators=(",", ":")).encode("utf-8")
     packed += b" " * (-len(packed) % 4)
@@ -94,11 +105,11 @@ def annotate_regions(path):
     path.write_bytes(header + packed + binary)
 
 
-def verify(path, identity):
-    annotate_regions(path)
+def verify(path, identity, clips, team_region):
+    annotate_regions(path, team_region)
     glb, report = verify_glb(path, 6000)
-    if {clip["name"] for clip in glb.get("animations", [])} != set(CLIPS):
-        raise ValueError(f"{identity}: expected all seven villager motion clips")
+    if {clip["name"] for clip in glb.get("animations", [])} != set(clips):
+        raise ValueError(f"{identity}: expected the established clips {clips}")
     if len(glb["meshes"]) != 1:
         raise ValueError(f"{identity}: the VAT body and shoulder must share one render mesh")
     team = []
@@ -108,14 +119,17 @@ def verify(path, identity):
             raise ValueError(f"{identity}: convert pigment to textures and keep skin weights")
         if glb["materials"][primitive["material"]]["name"] == TEAM_MATERIAL:
             team.append(primitive["extras"]["empireRegion"])
-    if team != ["ShoulderCloth"]:
-        raise ValueError(f"{identity}: a single shoulder edge is the only team primitive")
+    if team != [team_region]:
+        raise ValueError(f"{identity}: expected one independent {team_region} team primitive")
     return report
 
 
 def build(identity, destination, motion_sources, scratch):
+    soldier = identity == spearman.ID
     steppe = UNITS[identity] == "steppe_nomad"
     tunic = "steppe_tunic" if steppe else "tunic"
+    names = spearman.CLIPS if soldier else CLIPS
+    team_region = "Surcoat" if soldier else "ShoulderCloth"
     bpy.ops.wm.open_mainfile(filepath=str(AUTHORING / "human-base-male.blend"))
     scene = bpy.context.scene
     scene.render.threads_mode = "FIXED"
@@ -127,25 +141,34 @@ def build(identity, destination, motion_sources, scratch):
     for action in list(bpy.data.actions):
         bpy.data.actions.remove(action)
     motions = motion_sources / f"{identity}.glb"
-    clips = _read_clips(motions, scene)
+    clips = _read_clips(motions, scene, names=names, feet_only=soldier)
     scene.frame_set(1)
     adapt_boots(body)
     for vertex in body.data.vertices:
         vertex.co = head_proportions(vertex.co)
     body.data.update()
     tags = list(body_tags(body, tunic))
+    if soldier:
+        tags = spearman.uniform_tags(tags)
     skin = body_subset(body, tags, skin=True)
     soften_skin(skin)
     outfit = body_subset(body, tags, skin=False)
-    xyz, surfaces, hood_tags, chart = hood(steppe)
-    hat = shell("Open draped work hood", [head_proportions(fit(point)) for point in xyz], surfaces, bone="Head")
-    collar, shawl = shoulders(body, identity, steppe)
-    textiles = [*tunic_panels(body, steppe, tunic), apron(body, steppe), fitted_kit(steppe),
-                (hat, hood_tags, "hood", chart), collar,
-                (outfit, [tag for tag in tags if tag is not None], "sleeve", None), *cloth_turnbacks(body, tunic)]
+    base_outfit = (outfit,[tag for tag in tags if tag is not None],"sleeve",None)
+    if soldier:
+        trims, tabard, badge = spearman.coat_panels(body,identity,scratch)
+        textiles = [base_outfit,trims,spearman.kettle_hat(),spearman.waist_kit(body),spearman.spear(),
+                    *cloth_turnbacks(body,"mail")]
+        painted = [skin,tabard,badge]
+    else:
+        xyz, surfaces, hood_tags, chart = hood(steppe)
+        hat = shell("Open draped work hood", [head_proportions(fit(point)) for point in xyz], surfaces, bone="Head")
+        collar, shawl = shoulders(body, identity, steppe)
+        textiles = [*tunic_panels(body, steppe, tunic), apron(body, steppe), fitted_kit(steppe),
+                    (hat, hood_tags, "hood", chart), collar, base_outfit, *cloth_turnbacks(body, tunic)]
+        painted = [skin,shawl]
     bpy.data.objects.remove(body, do_unlink=True)
-    fitted = clothing(textiles, identity, scratch)
-    joined = merge([skin, shawl, fitted])
+    fitted = clothing(textiles, identity, scratch, mesh_occlusion=not soldier)
+    joined = merge([*painted,fitted])
     joined.name = identity
     mesh = bmesh.new()
     mesh.from_mesh(joined.data)
@@ -157,7 +180,7 @@ def build(identity, destination, motion_sources, scratch):
     if not any(modifier.type == "ARMATURE" for modifier in joined.modifiers):
         joined.modifiers.new("Villager skin", "ARMATURE").object = rig
     fit_rig(joined, rig)
-    retarget_villager(rig, joined, motions, clips=clips)
+    retarget_villager(rig, joined, motions, clips=clips, names=names, feet_only=soldier)
     scene.frame_set(1)
     scene.render.engine = "BLENDER_WORKBENCH"
     select(joined, rig)
@@ -165,8 +188,10 @@ def build(identity, destination, motion_sources, scratch):
     bpy.ops.export_scene.gltf(filepath=str(destination), export_format="GLB", use_selection=True,
                               export_vertex_color="NONE", export_tangents=True, export_yup=True,
                               export_skins=True, export_force_sampling=True, export_animation_mode="ACTIONS")
-    report = verify(destination, identity)
-    print("[blender-gen] " + json.dumps({**report, "axeHandleMeters": AXE_LENGTH}), flush=True)
+    report = verify(destination, identity, names, team_region)
+    if not soldier:
+        report["axeHandleMeters"] = AXE_LENGTH
+    print("[blender-gen] " + json.dumps(report), flush=True)
 
 
 def main():
