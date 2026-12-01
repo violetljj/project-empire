@@ -2,11 +2,11 @@
 
 mod card;
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use empire_contracts::generated::{
-    DesktopHudActionRequest, DesktopHudSelectionItem, DesktopHudState, EntityActionState,
-    EntityKind, SimCommand, Vec2i,
+    AgeId, DesktopHudActionRequest, DesktopHudSelectionItem, DesktopHudState, EntityActionState,
+    EntityKind, ProductionQueueItemViewKind as QueueKind, SimCommand, Vec2i,
 };
 use serde::Serialize;
 use serde_json::Value;
@@ -39,6 +39,7 @@ pub struct HudState {
     rally_target: Option<Vec2i>,
     rally_point: Option<Vec2i>,
     state: DesktopHudState,
+    names: BTreeMap<String, String>,
     effects: Vec<HudAction>,
 }
 
@@ -89,10 +90,15 @@ impl HudState {
                 .filter(|e| ids.contains(&e.id))
                 .collect()
         };
+        let mut names = BTreeMap::new();
         let selection = selected
             .iter()
             .filter_map(|e| {
-                let kind = view.resolved_defs.get(&e.def_id)?.kind;
+                let def = view.resolved_defs.get(&e.def_id)?;
+                names
+                    .entry(e.def_id.clone())
+                    .or_insert_with(|| def.display_name.clone());
+                let kind = def.kind;
                 Some(DesktopHudSelectionItem {
                     entity_id: e.id,
                     owner_id: e.owner_id,
@@ -111,6 +117,31 @@ impl HudState {
             })
             .collect::<Vec<_>>();
         let card = command_card(frame, view, &selected, enabled);
+        for queued in &card.queue {
+            let item = &queued.item;
+            if names.contains_key(&item.id) {
+                continue;
+            }
+            let name = match item.kind {
+                QueueKind::Unit => view
+                    .resolved_defs
+                    .get(&item.id)
+                    .map(|def| &def.display_name),
+                QueueKind::Tech => frame
+                    .tech_defs
+                    .iter()
+                    .find(|tech| tech.id == item.id)
+                    .map(|tech| &tech.display_name),
+                QueueKind::Age => frame
+                    .age_defs
+                    .iter()
+                    .find(|age| age_key(age.id) == item.id)
+                    .map(|age| &age.display_name),
+            };
+            if let Some(name) = name {
+                names.insert(item.id.clone(), name.clone());
+            }
+        }
 
         let center = view
             .own_entities
@@ -144,6 +175,7 @@ impl HudState {
                 actions: card.actions,
                 mechanics: None,
             },
+            names,
             effects: card.effects,
         })
     }
@@ -156,6 +188,7 @@ impl HudState {
             kind: &'static str,
             #[serde(flatten)]
             state: &'a DesktopHudState,
+            names: &'a BTreeMap<String, String>,
             town_center: Option<i32>,
             rally_target: &'a Option<Vec2i>,
             rally_point: &'a Option<Vec2i>,
@@ -163,6 +196,7 @@ impl HudState {
         serde_json::to_string(&Wire {
             kind: "state",
             state: &self.state,
+            names: &self.names,
             town_center: self.town_center,
             rally_target: &self.rally_target,
             rally_point: &self.rally_point,
@@ -208,6 +242,15 @@ impl HudState {
 
 fn permille(value: i32, limit: i32) -> i32 {
     (i64::from(value) * 1_000 / i64::from(limit.max(1))).clamp(0, 1_000) as i32
+}
+
+fn age_key(age: AgeId) -> &'static str {
+    match age {
+        AgeId::Dark => "dark",
+        AgeId::Feudal => "feudal",
+        AgeId::Castle => "castle",
+        AgeId::Imperial => "imperial",
+    }
 }
 
 #[cfg(test)]
