@@ -30,7 +30,7 @@
 
 ### Windows 桌面版
 
-从仓库根目录运行。先用 `node tools/build-cache/cargo.mjs build -p empire-client` 更新共享开发构建。探针只需 Python 3 标准库。
+从仓库根目录运行。探针只需 Python 3 标准库，直接复用共享的 `target/debug/empire-client.exe`。改过客户端源码时运行一次 `pnpm desktop:build`。
 
 ```powershell
 $r = (python tools/desktop-probe launch --size 1280x720 --env EMPIRE_SCENARIO=economy EMPIRE_AI=off EMPIRE_FREEZE_AT=20 | ConvertFrom-Json).run
@@ -45,6 +45,10 @@ python tools/desktop-probe --run $r close
 - `EMPIRE_SCENARIO` 支持 `opening` 开局、`economy` 采集施工、`battle` 双方交战、`town` 城堡时代城镇、`fog` 已探索地形与记忆建筑。场景使用固定种子和开局镜头。
 - `EMPIRE_AI=off` 停用 AI 决策。`EMPIRE_FREEZE_AT=N` 发布第 N tick 后暂停模拟，渲染继续更新，可在日志中查 `EMPIRE_FROZEN tick=N`。
 - `EMPIRE_LAB_FOCUS=x,z` 将镜头对准地图坐标。`EMPIRE_HUD_REVIEW_SELECT=town_center`（或 `villager`）让 HUD 展示本地玩家该类型实体的指令卡。
+- `pnpm qa:desktop` 每局冻结后依次检查 1280×720 和 1920×1080，共十组。每组要求日志无 ERROR、三栏帧差均 < 0.3、HUD 已发布该尺寸的点击区域、帧率 ≥ 60 FPS。
+- `EMPIRE_PROBE_FPS=1` 每秒记录主窗口交换链呈现帧数。QA 在冻结和 HUD 就绪后统一预热 3 秒，再用两个连续区间的总帧数除以总时长。`pnpm qa:desktop --min-fps 90` 可指定其他门槛。
+- 十景拼图和逐场报告分别位于 `tools/qa-desktop/out/overview.png` 和 `tools/qa-desktop/out/report.json`。
+- 独立工作树首次运行 `pnpm install --offline --frozen-lockfile --config.package-import-method=hardlink`，再运行 `pnpm verify:fast`。新机首次安装去掉 `--offline`。同一卷上的工作树共用 pnpm 存储中的包文件，各自保留 `node_modules` 和指向本树源码的链接。
 
 ### A. 日常快测与视觉巡检
 ```powershell

@@ -1,0 +1,166 @@
+import { createHash } from 'node:crypto';
+import { mkdir, mkdtemp, readFile, readdir, rm } from 'node:fs/promises';
+import { createRequire } from 'node:module';
+import { join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { parseArgs } from 'node:util';
+import { AnimationMixer, Box3, LoopOnce } from '../../client/node_modules/three/build/three.module.js';
+import { GLTFLoader } from '../../client/node_modules/three/examples/jsm/loaders/GLTFLoader.js';
+
+const root = fileURLToPath(new URL('../../../', import.meta.url));
+const authoring = join(root, 'packages/assets-gen/blender/v2/authoring/desktop');
+const legacy = join(root, 'packages/assets-gen/vat/results');
+const sharp = createRequire(new URL('../../../tools/desktop-assets/package.json', import.meta.url))('sharp');
+
+const sha256 = bytes => createHash('sha256').update(bytes).digest('hex');
+
+async function referenceBytes(path, expected, legacyId) {
+  let cached;
+  try { cached = await readFile(path); }
+  catch (error) { if (error.code !== 'ENOENT' || !legacyId) throw error; }
+  if (cached && sha256(cached) === expected) return cached;
+  if (!legacyId) throw new Error('VAT sourceSha256 differs from the reference GLB');
+  // These three archives were baked from the unpacked desktop conversion of the
+  // tracked browser GLBs. Regenerate only the requested bytes in task scratch.
+  const { browserAssets, convertModels } = await import('../../../tools/desktop-assets/src/pipeline.ts');
+  const file = `models/units/${legacyId}.glb`;
+  const tmp = join(root, 'tmp');
+  await mkdir(tmp, { recursive: true });
+  const target = await mkdtemp(join(tmp, 'vat-validation-'));
+  try {
+    const result = await convertModels({ source: browserAssets, target, files: [file], force: true });
+    if (result.failures.length) throw new Error(result.failures.join('\n'));
+    const source = await readFile(join(target, file));
+    if (sha256(source) !== expected) throw new Error(`desktop conversion of ${file} differs from VAT sourceSha256 ${expected}`);
+    return source;
+  } finally {
+    await rm(target, { recursive: true, force: false });
+  }
+}
+
+async function animatedGeometry(bytes) {
+  // Keep the original geometry, skins, transforms and samplers. Images and materials
+  // are irrelevant to skinning, and GLTFLoader can then evaluate this GLB in Node.
+  const end = 20 + bytes.readUInt32LE(12);
+  const json = JSON.parse(bytes.toString('utf8', 20, end));
+  for (const mesh of json.meshes) for (const primitive of mesh.primitives) delete primitive.material;
+  for (const key of ['materials', 'images', 'textures', 'samplers']) delete json[key];
+  bytes.fill(0x20, 20, end);
+  bytes.write(JSON.stringify(json), 20, end - 20);
+  return new GLTFLoader().parseAsync(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength), '');
+}
+
+function validateLayout(meta, info) {
+  const { frames, vertices, fps, atlas, bounds } = meta;
+  if (![frames, vertices, fps, atlas.width].every(n => Number.isSafeInteger(n) && n > 0) ||
+      atlas.vertexLanes !== Math.ceil(vertices / atlas.width) || atlas.height !== frames * atlas.vertexLanes ||
+      info.width !== atlas.width || info.height !== atlas.height || info.channels !== 3 ||
+      ![bounds.min, bounds.max].every(v => v.length === 3 && v.every(Number.isFinite)) ||
+      bounds.min.some((v, i) => v > bounds.max[i])) throw new Error('Invalid VAT dimensions or position bounds');
+  let cursor = 0;
+  for (const clip of meta.clips) {
+    if (clip.firstFrame !== cursor || !Number.isInteger(clip.frameCount) || clip.frameCount < 1 ||
+        !Number.isFinite(clip.durationSeconds) || clip.durationSeconds <= 0) throw new Error(`Invalid clip range for ${clip.name}`);
+    cursor += clip.frameCount;
+  }
+  if (cursor !== frames) throw new Error('VAT clips do not cover the atlas frames');
+}
+
+export async function checkVat(model, folder, legacyId) {
+  const meta = JSON.parse(await readFile(join(folder, 'vat.json'), 'utf8'));
+  const { scene, animations } = await animatedGeometry(await referenceBytes(model, meta.sourceSha256, legacyId));
+  let sourceVertices = 0;
+  scene.traverse(node => { if (node.isMesh) sourceVertices += node.geometry.getAttribute('position').count; });
+  if (sourceVertices !== meta.vertices) throw new Error(`VAT declares ${meta.vertices} vertices; the GLB has ${sourceVertices}`);
+  const input = sharp(join(folder, 'positions.png'));
+  const header = await input.metadata();
+  if (header.format !== 'png' || header.depth !== 'ushort' || header.channels !== 3) throw new Error('Expected a linear 16-bit RGB position PNG');
+  const { data, info } = await input.toColourspace('rgb16').raw({ depth: 'ushort' }).toBuffer({ resolveWithObject: true });
+  validateLayout(meta, info);
+  const positions = new Uint16Array(data.buffer, data.byteOffset, data.byteLength / 2);
+  const { vertices, frames, fps, bounds, atlas } = meta;
+  const scale = bounds.max.map((value, axis) => (value - bounds.min[axis]) / 65535);
+  if (!scale.every(Number.isFinite)) throw new Error('Nonfinite VAT decode scale');
+  const mixer = new AnimationMixer(scene);
+  const box = new Box3();
+  const failures = [];
+  for (const clip of meta.clips) {
+    const source = animations.find(animation => animation.name === clip.name);
+    if (!source || Math.abs(source.duration - clip.durationSeconds) > 1e-4) throw new Error(`Missing matching GLB animation ${clip.name}`);
+    if (clip.frameCount !== Math.max(1, Math.ceil(source.duration * fps - 1e-5)) + 1) throw new Error(`Frame count differs from source animation ${clip.name}`);
+    const action = mixer.clipAction(source);
+    action.setLoop(LoopOnce, 1);
+    action.clampWhenFinished = true;
+    action.play();
+    for (let frame = 0; frame < clip.frameCount; frame++) {
+      const atlasFrame = clip.firstFrame + frame;
+      const seconds = frame === clip.frameCount - 1 ? source.duration : frame / fps;
+      mixer.setTime(seconds);
+      scene.updateMatrixWorld(true);
+      // Three's precise box evaluates skinned/morphed vertices, including weapons,
+      // in asset-root coordinates. The 1 mm slack covers import and float rounding.
+      box.setFromObject(scene, true).expandByScalar(0.001);
+      const min = box.min.toArray(), max = box.max.toArray();
+      if (![...min, ...max].every(Number.isFinite)) throw new Error(`Empty source pose for ${clip.name} frame ${frame}`);
+      const outside = [];
+      const ranges = [];
+      const actualMin = [Infinity, Infinity, Infinity], actualMax = [-Infinity, -Infinity, -Infinity];
+      let outsideCount = 0;
+      for (let lane = 0; lane < atlas.vertexLanes; lane++) {
+        let texel = (lane * frames + atlasFrame) * atlas.width * 3;
+        const end = Math.min(vertices, (lane + 1) * atlas.width);
+        for (let vertex = lane * atlas.width; vertex < end; vertex++, texel += 3) {
+          const x = bounds.min[0] + positions[texel] * scale[0];
+          const y = bounds.min[1] + positions[texel + 1] * scale[1];
+          const z = bounds.min[2] + positions[texel + 2] * scale[2];
+          if (x < min[0] || x > max[0] || y < min[1] || y > max[1] || z < min[2] || z > max[2]) {
+            const position = [x, y, z];
+            if (outsideCount++ < 8) outside.push({ vertex, position });
+            const last = ranges.at(-1);
+            if (last && vertex === last[1] + 1) last[1] = vertex;
+            else ranges.push([vertex, vertex]);
+            for (let i = 0; i < 3; i++) {
+              actualMin[i] = Math.min(actualMin[i], position[i]);
+              actualMax[i] = Math.max(actualMax[i], position[i]);
+            }
+          }
+        }
+      }
+      if (outsideCount) failures.push({
+        clip: clip.name, frame, atlasFrame, permitted: { min, max }, outsideCount,
+        outsideVertexRanges: ranges.map(([a, b]) => a === b ? String(a) : `${a}-${b}`).join(','),
+        outsideBounds: { min: actualMin, max: actualMax }, outside,
+      });
+    }
+    action.stop();
+  }
+  return { asset: meta.assetId, frames, vertices, samples: frames * vertices, failures };
+}
+
+export async function validateVats(ids, quiet) {
+  const sets = [
+    { vat: join(authoring, 'vat'), models: authoring },
+    { vat: legacy, models: join(root, 'crates/empire-client/assets/models/units') },
+  ];
+  let failures = 0;
+  for (const { vat, models } of sets) {
+    for (const dir of await readdir(vat, { withFileTypes: true })) {
+      if (!dir.isDirectory() || (ids.size && !ids.has(dir.name))) continue;
+      try {
+        const result = await checkVat(join(models, dir.name + '.glb'), join(vat, dir.name), vat === legacy ? dir.name : undefined);
+        if (result.failures.length) { console.error(JSON.stringify(result)); failures++; }
+        else if (!quiet) console.log(`[VAT] ${result.asset}: ${result.frames} frames, ${result.samples} vertex samples passed`);
+      } catch (error) { console.error(`[VAT] ${dir.name}: ${error.message}`); failures++; }
+    }
+  }
+  return failures ? 1 : 0;
+}
+
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  try {
+    const { values } = parseArgs({ options: { model: { type: 'string' }, vat: { type: 'string' } } });
+    const result = await checkVat(values.model, values.vat);
+    console.log(JSON.stringify(result));
+    process.exitCode = Number(result.failures.length > 0);
+  } catch (error) { console.error(error.message); process.exitCode = 1; }
+}
