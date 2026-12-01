@@ -1,5 +1,6 @@
 import { spawnSync } from 'node:child_process';
 import { parseArgs } from 'node:util';
+import { queueJob } from '../../job-lock/run.mjs';
 import { selectAssets } from '../../../packages/assets-gen/src/asset-catalogue.js';
 import { assetsDir } from '../../../packages/assets-gen/src/blender-runtime.js';
 import { readVerticalSliceModels } from '../../../packages/assets-gen/src/model-manifests.js';
@@ -31,14 +32,16 @@ function runScript(path: string, args: string[]) {
   if (run.status !== 0) throw new Error(`${path} exited with ${run.status ?? run.signal ?? 'unknown status'}`);
 }
 
-if (buildAll || legacy.length) runScript('packages/assets-gen/src/build-assets.ts', legacyArgs);
+async function build() {
+  if (buildAll || legacy.length) runScript('packages/assets-gen/src/build-assets.ts', legacyArgs);
 
-if (values.list) {
-  if (buildAll || vertical.length) {
-    const known = new Set([...v2BuildingSpecs(), ...readVerticalSliceModels(assetsDir)].map(entry => entry.id));
-    for (const id of [...known].sort()) if (buildAll || vertical.includes(id)) console.log(`${id} · Blackwood v2`);
+  if (values.list) {
+    if (buildAll || vertical.length) {
+      const known = new Set([...v2BuildingSpecs(), ...readVerticalSliceModels(assetsDir)].map(entry => entry.id));
+      for (const id of [...known].sort()) if (buildAll || vertical.includes(id)) console.log(`${id} · Blackwood v2`);
+    }
+    return;
   }
-} else {
   if (buildAll || vertical.length) await buildVerticalSlice(vertical);
   const verticalModels = readVerticalSliceModels(assetsDir)
     .filter(entry => buildAll || vertical.includes(entry.id));
@@ -53,4 +56,10 @@ if (values.list) {
       '--threads', '2', '--id', verticalModels.map(entry => entry.id).join(','),
     ]);
   }
+}
+
+if (!values.list && (buildAll || terms.length > 3) && !process.env.EMPIRE_JOB_LOCK_LEASE) {
+  process.exitCode = await queueJob('批量资产烘焙', [process.execPath, '--import', 'tsx', ...process.argv.slice(1)], { cwd: repo });
+} else {
+  await build();
 }

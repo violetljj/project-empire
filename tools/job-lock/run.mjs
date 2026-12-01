@@ -1,0 +1,14 @@
+import { spawn } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+
+export function queueJob(name, command, options = {}) {
+  const entry = fileURLToPath(new URL('./cli.mjs', import.meta.url));
+  return new Promise((resolve, reject) => {
+    const child = spawn(process.execPath, [entry, 'run', '--name', name,
+      ...(options.exclusive ? ['--exclusive'] : []), '--', ...command], {
+      cwd: options.cwd, stdio: 'inherit', windowsHide: true,
+    });
+    child.once('error', reject);
+    child.once('close', (code, signal) => resolve(code ?? (signal === 'SIGINT' ? 130 : 1)));
+  });
+}
