@@ -8,6 +8,16 @@
 #command-grid .cmd-btn { flex: none; width: var(--tile-size); height: var(--tile-size); }
 #command-grid .cmd-sep { flex: none; width: 1px; height: 30px; margin: 0 calc(8px - var(--tile-gap) / 2); background: rgb(239 231 214 / .14); }
 
+/* ---------- A producer's desk keeps its height ---------- */
+/* The browser desk grew with its queue, lifting the command tiles 27 px the moment the first job was
+ * queued, so a second quick click on the same order landed below it. The desk is now sized for a queue
+ * from the start. */
+@media (min-width: 821px) {
+  #orders-dock.production-orders:has(> #selection-panel:not([hidden])):has(> #command-panel:not([hidden])) {
+    height: min(200px, 42dvh); min-height: 0;
+  }
+}
+
 /* ---------- Material: the shades are smoke, not flat black ---------- */
 /* Over the miniature battlefield a pure-black gradient reads as a screen overlay. A fine warm grain, fading
  * with the shade, and a faint amber lift at the foot (the light of the field caught in the smoke) give the
@@ -56,6 +66,27 @@
   /* ---------- Figures: the name leads, numbers are quiet and even ---------- */
   #orders-dock .sel-durability > strong { font-weight: 300; font-variant-numeric: tabular-nums; letter-spacing: .01em; }
   #top-bar .resource strong { font-variant-numeric: tabular-nums; }
+}
+
+/* ---------- Response: every order is answered where the eye already is ---------- */
+/* Spending drops the amount away beneath the counter that paid it; a job joining the queue settles into
+ * place; a new selection rises into the dossier; the queue's progress glides instead of stepping with
+ * each state push. One gesture each, nothing looping. */
+#top-bar [data-res-cell] { position: relative; }
+.tick-debit {
+  position: absolute; right: 0; top: calc(100% - 4px); pointer-events: none;
+  color: var(--ui-danger-text); font: 600 12px/1 var(--figures); font-variant-numeric: tabular-nums; text-shadow: var(--float-text);
+  animation: debit-fall .9s var(--ease-out) forwards;
+}
+@keyframes debit-fall { 0% { opacity: 0; transform: translateY(-6px); } 18% { opacity: 1; } 100% { opacity: 0; transform: translateY(8px); } }
+#sel-queue .queue-track > i { transition: width .12s linear; }
+#sel-queue .fresh { animation: queue-join .34s var(--ease-spring); }
+@keyframes queue-join { from { opacity: 0; transform: translateY(-10px) scale(.7); } to { opacity: 1; transform: none; } }
+#orders-dock.swap > section:not([hidden]) { animation: dossier-in .22s var(--ease-out); }
+@keyframes dossier-in { from { opacity: .35; transform: translateY(4px); } to { opacity: 1; transform: none; } }
+@media (prefers-reduced-motion: reduce) {
+  .tick-debit, #sel-queue .fresh, #orders-dock.swap > section { animation: none; }
+  .tick-debit { display: none; }
 }
 
 /* ---------- Age chooser ---------- */

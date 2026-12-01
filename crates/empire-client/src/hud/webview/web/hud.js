@@ -112,14 +112,35 @@ function tickValue(el, value, text = String(value)) {
     el.classList.remove('tick-up', 'tick-down');
     void el.offsetWidth;
     el.classList.add(value > Number(prev) ? 'tick-up' : 'tick-down');
+    const cell = el.closest('[data-res-cell]');
+    if (value < Number(prev) && cell && cell.dataset.resCell !== 'pop') debit(cell, Number(prev) - value);
   }
   el.dataset.value = String(value);
   put(el, text);
 }
 
+// Spending answers at the counter: the amount drops away beneath the figure that paid it.
+function debit(cell, amount) {
+  const ghost = document.createElement('span');
+  ghost.className = 'tick-debit';
+  ghost.textContent = `−${amount}`;
+  ghost.addEventListener('animationend', () => ghost.remove());
+  cell.append(ghost);
+}
+// Restarts a one-shot animation class on an element that is already showing it.
+function replay(el, cls) {
+  el.classList.remove(cls);
+  void el.offsetWidth;
+  el.classList.add(cls);
+}
+
+let selectionKey = '';
 function renderSelection() {
   const panel = $('selection-panel');
   const sel = state.selection ?? [];
+  const key = sel.map(e => e.entityId).join(',');
+  if (key && key !== selectionKey) replay($('orders-dock'), 'swap');
+  selectionKey = key;
   panel.hidden = sel.length === 0;
   if (!sel.length) return;
   const first = sel[0];
@@ -183,13 +204,27 @@ function renderQueue() {
   const tag = q => (cancelId(q) ? 'button' : 'div');
   const current = head ? `<${tag(head)} class="queue-head" ${attrs(head)}>
       <span class="queue-icon">${subjectIcon(kindOf(head.item), head.item.id)}</span>
-      <span class="queue-body"><span class="queue-row"><b>${esc(nameOf(head.item.id))}</b><span>${Math.round(100 * head.item.progressTicks / Math.max(1, head.item.totalTicks))}%</span></span>
-      <span class="queue-track"><i style="width:${(100 * head.item.progressTicks / Math.max(1, head.item.totalTicks)).toFixed(1)}%"></i></span></span>
+      <span class="queue-body"><span class="queue-row"><b>${esc(nameOf(head.item.id))}</b><span class="queue-pct"></span></span>
+      <span class="queue-track"><i></i></span></span>
     </${tag(head)}>` : '';
   const waiting = queue.length > 1 ? `<div class="queue-rest"><small>等候</small>${queue.slice(1).map(q =>
     `<${cancelId(q) ? 'button' : 'span'} class="queue-chip" ${attrs(q)}>${subjectIcon(kindOf(q.item), q.item.id)}</${cancelId(q) ? 'button' : 'span'}>`).join('')}</div>` : '';
-  putHtml($('sel-queue'), current + waiting);
+  // The structure re-renders only when the queue itself changes; progress is written in place, so a job
+  // that has just joined keeps its arrival animation while the head advances.
+  const box = $('sel-queue');
+  const owner = head?.buildingId ?? null;
+  const before = box.querySelectorAll('.queue-head, .queue-chip').length;
+  putHtml(box, current + waiting);
+  if (head) {
+    const done = 100 * head.item.progressTicks / Math.max(1, head.item.totalTicks);
+    box.querySelector('.queue-track > i').style.width = `${done.toFixed(1)}%`;
+    put(box.querySelector('.queue-pct'), `${Math.round(done)}%`);
+  }
+  const items = box.querySelectorAll('.queue-head, .queue-chip');
+  if (owner !== null && owner === queueOwner && items.length > before) items[items.length - 1].classList.add('fresh');
+  queueOwner = owner;
 }
+let queueOwner = null;
 
 // The command card (command-card.ts): icon tiles with the hotkey in the corner; title, state and cost
 // in the tooltip. Cancelling lives on the queue, diplomacy outside the card.
@@ -284,6 +319,7 @@ const onOrder = e => {
   const button = e.target.closest('[data-id]');
   if (!button || button.getAttribute('aria-disabled') === 'true') return;
   send({ type: 'action', actionId: button.dataset.id });
+  if (button.classList.contains('cmd-btn')) replay(button, 'flash');
   if (button.closest('#age-chooser')) closeAgeChooser();
 };
 $('orders-dock').addEventListener('click', onOrder);
