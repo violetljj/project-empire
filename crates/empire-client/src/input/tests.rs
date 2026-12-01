@@ -5,13 +5,14 @@ use bevy::{
     prelude::*,
     window::{PrimaryWindow, WindowResolution},
 };
+use empire_contracts::generated::{SimCommand, Vec2i};
 use serde_json::json;
 
 use crate::host::{HostRuntime, SimSpeed};
 
 use super::{
-    BattlefieldCursor, BattlefieldFocus, BattlefieldInput, InputPlugin, Selection, TargetOrder,
-    screen_projection, view_ray,
+    BattlefieldCursor, BattlefieldFocus, BattlefieldInput, InputPlugin, InputPresentation,
+    OrderEcho, OrderEchoKind, OrderEchoMode, Selection, TargetOrder, screen_projection, view_ray,
 };
 
 const RESOLUTION: UVec2 = UVec2::new(1_200, 800);
@@ -143,6 +144,15 @@ fn mouse_selection_and_shift_order_reach_the_next_fake_sim_tick() {
         app.world().resource::<BattlefieldInput>().cursor,
         BattlefieldCursor::Move
     );
+    assert_eq!(
+        app.world().resource::<InputPresentation>().order_echoes(),
+        &[OrderEcho {
+            seq: 1,
+            kind: OrderEchoKind::Move,
+            point: Vec2::new(destination.x, destination.z),
+            target: None,
+        }]
+    );
 
     let host = app.world().resource::<HostRuntime>();
     assert_eq!(host.sample_view().current.tick, 0);
@@ -166,6 +176,60 @@ fn mouse_selection_and_shift_order_reach_the_next_fake_sim_tick() {
     assert_eq!(current.tick, 1);
     assert_eq!(current.entities[0].x, first.x + 50);
     assert_eq!(current.entities[0].y, first.y + 50);
+}
+
+#[test]
+fn order_echoes_keep_eight_local_destinations_and_skip_automatic_return_legs() {
+    let mut app = fake_app(2);
+    let host = app.world().resource::<HostRuntime>();
+    let point = |x| Vec2i {
+        x: x * 1_000,
+        y: 6_250,
+    };
+    let rally = |player_id, x| SimCommand::SetRally {
+        player_id,
+        queued: None,
+        building_ids: vec![3],
+        target: point(x),
+        target_entity_id: None,
+    };
+    for x in 0..9 {
+        host.submit(rally(1, x)).unwrap();
+    }
+    host.submit(rally(2, 10)).unwrap();
+    let patrol = |x, queued| SimCommand::AttackMove {
+        player_id: 1,
+        queued: Some(queued),
+        entity_ids: vec![1],
+        target: point(x),
+        formation: None,
+        line_end: None,
+        facing_milli_deg: None,
+    };
+    host.submit_with_echo(patrol(12, false), OrderEchoMode::Patrol)
+        .unwrap();
+    host.submit_with_echo(patrol(1, true), OrderEchoMode::FollowUp)
+        .unwrap();
+    app.update();
+
+    let echoes = app.world().resource::<InputPresentation>().order_echoes();
+    assert_eq!(echoes.len(), 8);
+    assert_eq!(echoes[0].point, Vec2::new(2.0, 6.25));
+    assert_eq!(echoes[7].kind, OrderEchoKind::Patrol);
+    assert_eq!(echoes[7].point, Vec2::new(12.0, 6.25));
+    assert!(echoes.windows(2).all(|pair| pair[0].seq < pair[1].seq));
+    let last_seq = echoes[7].seq;
+
+    app.world()
+        .resource::<HostRuntime>()
+        .submit(rally(1, 14))
+        .unwrap();
+    app.update();
+    let echoes = app.world().resource::<InputPresentation>().order_echoes();
+    assert_eq!(echoes.len(), 8);
+    assert_eq!(echoes[7].seq, last_seq + 1);
+    assert_eq!(echoes[7].kind, OrderEchoKind::Rally);
+    assert_eq!(echoes[7].point, Vec2::new(14.0, 6.25));
 }
 
 #[test]

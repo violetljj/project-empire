@@ -1,6 +1,7 @@
 //! Native battlefield input reads the host's last published view and submits standard commands.
 mod hotkeys;
 mod keyboard;
+mod order_echo;
 mod pointer;
 mod presentation;
 
@@ -32,8 +33,9 @@ use crate::host::{HostRuntime, HostSettings, runner::WorldView, view::ViewSample
 
 pub use empire_host::input::{BattlefieldCursor, BuildPreview, TargetOrder};
 pub use hotkeys::{BattlefieldBindings, BattlefieldUiShortcut};
+pub(crate) use order_echo::{ORDER_ECHO_LIMIT, OrderEchoMode, PendingOrderEcho};
 use pointer::Pointer;
-pub use presentation::{InputPresentation, InputPresentationReady};
+pub use presentation::{InputPresentation, InputPresentationReady, OrderEcho, OrderEchoKind};
 
 /// Bevy resource for the current local seat's input context.
 #[derive(Default, Resource)]
@@ -173,9 +175,24 @@ impl BattlefieldInput {
     }
 
     fn submit(&mut self, host: &HostRuntime, commands: Vec<SimCommand>) {
-        for command in commands {
+        self.submit_orders(host, commands, OrderEchoMode::Command);
+    }
+
+    fn submit_orders(
+        &mut self,
+        host: &HostRuntime,
+        commands: Vec<SimCommand>,
+        mode: OrderEchoMode,
+    ) {
+        for (index, command) in commands.into_iter().enumerate() {
             self.wall_crews.cancel_for_command(&command);
-            let _ = host.submit(command);
+            // Patrol is a player-selected outbound destination and an automatically queued return.
+            let echo = if mode == OrderEchoMode::Patrol && index > 0 {
+                OrderEchoMode::FollowUp
+            } else {
+                mode
+            };
+            let _ = host.submit_with_echo(command, echo);
         }
     }
 }
@@ -290,7 +307,7 @@ fn read_battlefield(
             state.selection.retain_live(&frame);
             if frame.can_submit() {
                 for command in input.wall_crews.advance(&frame) {
-                    let _ = host.submit(command);
+                    let _ = host.submit_with_echo(command, OrderEchoMode::FollowUp);
                 }
             }
         }

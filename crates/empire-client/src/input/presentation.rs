@@ -1,10 +1,32 @@
 use bevy::prelude::*;
 
+use crate::host::HostRuntime;
+
 use super::{BattlefieldInput, BuildPreview, Selection};
 
 /// The latest battlefield input for render and HUD systems that run after this set in `Update`.
 #[derive(SystemSet, Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub struct InputPresentationReady;
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum OrderEchoKind {
+    Move,
+    Gather,
+    Attack,
+    Build,
+    Rally,
+    Patrol,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+#[allow(dead_code, reason = "The renderer consumes the order echo fields")]
+pub struct OrderEcho {
+    pub seq: u32,
+    pub kind: OrderEchoKind,
+    /// Horizontal world position (x, z) in map tiles.
+    pub point: Vec2,
+    pub target: Option<u32>,
+}
 
 /// A read-only projection of selection and pointer state. Input systems own the source state.
 #[derive(Default, Resource)]
@@ -13,6 +35,7 @@ pub struct InputPresentation {
     hovered_id: Option<u32>,
     placement_def_id: Option<String>,
     placement_sites: Vec<BuildPreview>,
+    order_echoes: Vec<OrderEcho>,
 }
 
 #[allow(
@@ -38,13 +61,24 @@ impl InputPresentation {
     pub fn placement_sites(&self) -> &[BuildPreview] {
         &self.placement_sites
     }
+
+    /// The latest local submissions, sorted by increasing sequence number.
+    pub fn order_echoes(&self) -> &[OrderEcho] {
+        &self.order_echoes
+    }
 }
 
 pub(super) fn publish(
     selection: Res<Selection>,
     input: Res<BattlefieldInput>,
+    host: Option<Res<HostRuntime>>,
     mut presentation: ResMut<InputPresentation>,
 ) {
+    if let Some(host) = host {
+        for echo in host.take_order_echoes() {
+            echo.publish(&mut presentation.order_echoes);
+        }
+    }
     if !presentation.selected_ids.iter().eq(&selection.ids) {
         presentation.selected_ids.clear();
         presentation
