@@ -54,8 +54,10 @@ fn read_frame(id: u32, frame: u32) -> Pose {
 fn sample_pose(id: u32, tag: u32, time: f32) -> Pose {
     let clip = vat.clips[min(tag & 7u, vat.clip_count - 1u)];
     let duration = max(clip.z, 0.0001);
-    let elapsed = max(time + f32(tag >> 3u) * 0.001, 0.0);
-    let seconds = select(min(elapsed, duration), elapsed - floor(elapsed / duration) * duration, clip.w > 0.5);
+    // The tag carries the clip's start time (ms of wrapped app time): loops wrap, one-shots play from
+    // their start and hold the last frame.
+    let elapsed = time - f32(tag >> 3u) * 0.001;
+    let seconds = select(clamp(elapsed, 0.0, duration), elapsed - floor(elapsed / duration) * duration, clip.w > 0.5);
     let frame_count = u32(clip.y);
     let left = min(u32(seconds * vat.fps), frame_count - 2u);
     let left_t = f32(left) / vat.fps;

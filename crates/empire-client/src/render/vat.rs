@@ -128,9 +128,19 @@ impl VatBake {
     }
 }
 
-/// Clip index in the low 3 bits, start phase in milliseconds above.
-pub fn vat_tag(clip: u32, phase_seconds: f32) -> MeshTag {
-    MeshTag::new((clip & 7) | (((phase_seconds * 1000.0) as u32) << 3))
+/// Clip index in the low 3 bits, the clip's start time (seconds of `Time::elapsed_secs_wrapped`, the clock the
+/// shader's `globals.time` runs on) in milliseconds above. One-shots started now play from their first frame;
+/// for loops a small start offset only staggers neighbours.
+pub fn vat_tag(clip: u32, start_seconds: f32) -> MeshTag {
+    MeshTag::new((clip & 7) | (((start_seconds.max(0.0) * 1000.0) as u32) << 3))
+}
+
+impl VatBake {
+    /// (duration in seconds, loops) of a clip index.
+    pub fn clip_timing(&self, clip: u32) -> (f32, bool) {
+        let c = self.params.clips[(clip as usize).min(self.params.clips.len() - 1)];
+        (c.z, c.w > 0.5)
+    }
 }
 
 pub struct VatPlugin;

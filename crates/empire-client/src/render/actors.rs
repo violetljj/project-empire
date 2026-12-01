@@ -16,6 +16,7 @@ use super::lab::{asset_root, Team, TEAM_COLOURS};
 use super::vat::{self, VatBake, VatMaterial, VatUnitKind};
 use crate::host::runner::EntityView;
 use crate::host::{BattlefieldMap, HostRuntime};
+use empire_contracts::generated::DesktopEntityActivity;
 
 pub struct ActorsPlugin;
 
@@ -57,11 +58,30 @@ pub(super) struct ActorMark {
     pub unit: bool,
 }
 
-/// A spawned actor; `walking` mirrors the clip its VAT parts currently play.
+/// A spawned actor; for units, the clip its VAT parts play and when it started (wrapped app seconds).
 #[derive(Component)]
 struct Actor {
     unit: bool,
-    walking: bool,
+    clip: u32,
+    start: f32,
+}
+
+/// The VAT clip for what the simulation says a unit is doing. Units without a gather or build clip fall
+/// back to idle (`VatBake::clip` returns the first clip for unknown names).
+fn clip_name(activity: DesktopEntityActivity) -> &'static str {
+    match activity {
+        DesktopEntityActivity::Idle => "idle",
+        DesktopEntityActivity::Move => "walk",
+        DesktopEntityActivity::Attack => "attack",
+        DesktopEntityActivity::Gather => "gather",
+        DesktopEntityActivity::Build => "build",
+        DesktopEntityActivity::Death => "death",
+    }
+}
+
+/// Start time for a clip entered now: one-shots from their first frame, loops staggered per unit.
+fn clip_start(looping: bool, id: u32, now: f32) -> f32 {
+    if looping { hash01(id, 5) * 2.0 } else { now }
 }
 
 enum KindState {
@@ -230,7 +250,9 @@ fn sync_actors(
     mut library: ResMut<UnitLibrary>,
     mut spawned: Query<(&mut Actor, &mut Transform, Option<&Children>)>,
     mut tags: Query<&mut MeshTag>,
+    time: Res<Time>,
 ) {
+    let clock = time.elapsed_secs_wrapped();
     let (Some(runtime), Some(field)) = (runtime, field) else { return };
     let sample = runtime.sample_view();
     let (previous, current) = (&sample.previous, &sample.current);
@@ -255,13 +277,15 @@ fn sync_actors(
             }
             transform.translation = at;
             transform.rotation = facing(e);
-            let walking = before.is_some_and(|p| p.x != e.x || p.y != e.y);
-            if walking != actor.walking {
-                actor.walking = walking;
-                // The view adds the real activity in TASK-242; until then, moving means walking.
-                let clip_name = if walking { "walk" } else { "idle" };
-                let Some(KindState::Ready(kind)) = actors_kind(&actors, &library, e) else { continue };
-                let tag = vat::vat_tag(kind.bake.clip(clip_name), hash01(e.id, 5) * 2.0);
+            let Some(KindState::Ready(kind)) = actors_kind(&actors, &library, e) else { continue };
+            let clip = kind.bake.clip(clip_name(e.activity));
+            let (duration, looping) = kind.bake.clip_timing(clip);
+            // Attack is a one-shot swing: swing again once the last one finished, while still attacking.
+            let swing_again = !looping && e.activity == DesktopEntityActivity::Attack && clock - actor.start > duration + 0.15;
+            if clip != actor.clip || swing_again {
+                actor.clip = clip;
+                actor.start = clip_start(looping, e.id, clock);
+                let tag = vat::vat_tag(clip, actor.start);
                 for child in children.into_iter().flatten() {
                     if let Ok(mut mesh_tag) = tags.get_mut(*child) {
                         *mesh_tag = tag.clone();
@@ -285,7 +309,7 @@ fn sync_actors(
                 let mut cmd = commands.spawn((
                     WorldAssetRoot(assets.load(GltfAssetLabel::Scene(0).from_asset(path))),
                     Transform::from_translation(now).with_rotation(yaw).with_scale(Vec3::splat(scale)),
-                    Actor { unit: false, walking: false },
+                    Actor { unit: false, clip: 0, start: 0.0 },
                     ActorMark { id: e.id, radius: e.radius_milli as f32 / 1000.0, building: team.is_some(), unit: false },
                 ));
                 if let Some(team) = team {
@@ -295,8 +319,10 @@ fn sync_actors(
             }
             Look::Unit(name) => {
                 let Some(KindState::Ready(kind)) = library.0.get(&name) else { continue }; // spawns once loaded
-                let unit = vat::spawn_unit(&mut commands, kind, Transform::from_translation(at).with_rotation(facing(e)), team.unwrap_or(0), "idle", hash01(e.id, 5) * 2.0);
-                commands.entity(unit).insert((Actor { unit: true, walking: false }, ActorMark { id: e.id, radius: e.radius_milli as f32 / 1000.0, building: false, unit: true }));
+                let clip = kind.bake.clip(clip_name(e.activity));
+                let start = clip_start(kind.bake.clip_timing(clip).1, e.id, clock);
+                let unit = vat::spawn_unit(&mut commands, kind, Transform::from_translation(at).with_rotation(facing(e)), team.unwrap_or(0), clip_name(e.activity), start);
+                commands.entity(unit).insert((Actor { unit: true, clip, start }, ActorMark { id: e.id, radius: e.radius_milli as f32 / 1000.0, building: false, unit: true }));
                 unit
             }
             Look::Missing => {
