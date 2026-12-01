@@ -78,6 +78,12 @@ function costHtml(cost, resources) {
     `<span class="cost-item${cost[k] > (resources?.[k] ?? 0) ? ' lack' : ''}" data-resource="${k}" aria-label="${cost[k]}${glyph}">${hudIcon(k, 'hud-svg cost-glyph')}${cost[k]}</span>`);
   return parts.length ? `<span class="cmd-cost">${parts.join('')}</span>` : '';
 }
+const RESOURCE_ZH = { food: '食物', wood: '木材', gold: '黄金', stone: '石材' };
+// What is still missing for a price, said once: "还差 75 食物".
+function shortfall(cost) {
+  const missing = COST_GLYPHS.map(([k]) => [k, (cost?.[k] ?? 0) - (state.resources?.[k] ?? 0)]).filter(([, n]) => n > 0);
+  return missing.length ? `<span class="age-short">还差 ${missing.map(([k, n]) => `${n} ${RESOURCE_ZH[k]}`).join('、')}</span>` : '';
+}
 const affordable = (cost, r) => !cost || COST_GLYPHS.every(([k]) => (cost[k] ?? 0) <= (r?.[k] ?? 0));
 
 // ── State ───────────────────────────────────────────────────────────────────────────────────────────
@@ -187,23 +193,78 @@ function renderQueue() {
 
 // The command card (command-card.ts): icon tiles with the hotkey in the corner; title, state and cost
 // in the tooltip. Cancelling lives on the queue, diplomacy outside the card.
+// Kinds of order in card order; a hairline separates one kind from the next. Every way to advance the
+// age (each branch, each landmark) folds into one age tile whose chooser opens above the card, as the
+// browser version's age-branch book did.
+const GROUP = { train: 0, build: 0, research: 1, advance_age: 2, target: 3 };
 function renderCommands() {
   const actions = (state.actions ?? []).filter(a => a.kind !== 'terms' && a.kind !== 'cancel_train');
-  $('command-panel').hidden = actions.length === 0;
-  putHtml($('command-grid'), actions.slice(0, 15).map(a => {
+  const ages = actions.filter(a => a.kind === 'advance_age');
+  const tiles = actions.filter(a => a.kind !== 'advance_age').slice(0, 14);
+  if (ages.length) tiles.push({ age: true, kind: 'advance_age', ...ageTile(ages) });
+  tiles.sort((a, b) => (GROUP[a.kind] ?? 3) - (GROUP[b.kind] ?? 3));
+  $('command-panel').hidden = tiles.length === 0;
+  let group;
+  putHtml($('command-grid'), tiles.map(a => {
+    const sep = group !== undefined && (GROUP[a.kind] ?? 3) !== group ? '<i class="cmd-sep" aria-hidden="true"></i>' : '';
+    group = GROUP[a.kind] ?? 3;
     const cant = !affordable(a.cost, state.resources);
-    const age = a.kind === 'advance_age';
-    return `<button type="button" class="cmd-btn${commandSubject(a) ? '' : ' cmd-action'}${cant ? ' cant-afford' : ''}${age ? ' cmd-unique' : ''}"
-      data-id="${esc(a.id)}"${a.enabled ? '' : ' aria-disabled="true"'}${a.hotkey && a.enabled ? ` aria-keyshortcuts="${esc(a.hotkey)}"` : ''} aria-label="${esc(a.label)}">
-      <span class="cmd-icon-frame">${commandIcon(a)}</span><span class="cmd-btn-title">${esc(a.label)}</span></button>`;
+    const key = a.age ? ' data-age-open' : ` data-id="${esc(a.id)}"`;
+    return `${sep}<button type="button" class="cmd-btn${commandSubject(a) || a.age ? '' : ' cmd-action'}${cant ? ' cant-afford' : ''}${a.age ? ' cmd-unique' : ''}${a.age && !$('age-chooser').hidden ? ' active' : ''}"
+      ${key}${a.enabled ? '' : ' aria-disabled="true"'}${a.hotkey && a.enabled ? ` aria-keyshortcuts="${esc(a.hotkey)}"` : ''} aria-label="${esc(a.label)}">
+      <span class="cmd-icon-frame">${a.age ? subjectIcon('age', a.target) : commandIcon(a)}</span><span class="cmd-btn-title">${esc(a.label)}</span></button>`;
   }).join(''));
+  if (!ages.length) closeAgeChooser();
+  else if (!$('age-chooser').hidden) renderAgeChooser();
+}
+
+// The age tile stands for all the ways to the next age: one price, enabled when any of them is.
+function ageTile(ages) {
+  const target = commandSubject(ages[0]).id;
+  return { id: 'age', target, cost: ages[0].cost, enabled: ages.some(a => a.enabled),
+    label: `晋升${AGE_ZH[target] ?? target}`, hotkey: ages.find(a => a.hotkey)?.hotkey };
+}
+
+// ── Age chooser: one card per branch, advancing in place or by raising its landmark ─────────────────
+function renderAgeChooser() {
+  const ages = (state.actions ?? []).filter(a => a.kind === 'advance_age');
+  if (!ages.length) return closeAgeChooser();
+  const target = commandSubject(ages[0]).id;
+  const action = (a, text) => `<button type="button" class="age-act${a.id.endsWith('/landmark') ? ' landmark' : ''}" data-id="${esc(a.id)}"${a.enabled ? '' : ' aria-disabled="true"'}>${esc(text)}</button>`;
+  const branches = ages.filter(a => !a.id.endsWith('/landmark')).map(a => {
+    const landmark = ages.find(l => l.id === a.id + '/landmark');
+    const name = a.label.split('・')[1] ?? a.label;
+    return `<section class="age-branch"><strong class="age-branch-name">${esc(name)}</strong>
+      <div class="age-acts">${action(a, '就地晋升')}${landmark ? action(landmark, landmark.label) : ''}</div></section>`;
+  }).join('');
+  putHtml($('age-chooser'), `<header class="age-head"><span class="age-mark">${subjectIcon('age', target)}</span>
+      <h3>${AGE_ROMAN[target] ?? ''} · 晋升至${esc(AGE_ZH[target] ?? target)}</h3>
+      <button type="button" class="age-close" aria-label="收起" data-age-close>${hudIcon('close')}</button></header>
+    <div class="age-price"><span>晋升费用</span>${costHtml(ages[0].cost, state.resources)}${shortfall(ages[0].cost)}</div>
+    <div class="age-branches">${branches}</div>`);
+}
+function openAgeChooser(tile) {
+  const chooser = $('age-chooser');
+  renderAgeChooser();
+  tooltip.classList.add('hidden');
+  chooser.hidden = false;
+  const box = chooser.getBoundingClientRect();
+  chooser.style.left = `${Math.max(8, Math.min(innerWidth - box.width - 8, tile.getBoundingClientRect().left - 12))}px`;
+  chooser.style.top = `${Math.max(8, $('orders-dock').getBoundingClientRect().top - box.height - 10)}px`;
+  tile.classList.add('active');
+}
+function closeAgeChooser() {
+  $('age-chooser').hidden = true;
+  document.querySelector('[data-age-open].active')?.classList.remove('active');
 }
 
 // ── Tooltip (command-card.ts setTip) ────────────────────────────────────────────────────────────────
 const tooltip = $('cmd-tooltip');
 function showTip(button) {
-  const action = (state?.actions ?? []).find(a => a.id === button.dataset.id);
-  if (!action) return;
+  const ages = (state?.actions ?? []).filter(a => a.kind === 'advance_age');
+  const action = button.hasAttribute('data-age-open') ? ages.length && ageTile(ages)
+    : (state?.actions ?? []).find(a => a.id === button.dataset.id);
+  if (!action || !$('age-chooser').hidden) return;
   const key = action.hotkey && action.enabled ? `<kbd class="cmd-tip-key">${esc(action.hotkey)}</kbd>` : '';
   const cost = action.cost ? `<div class="tip-cost"><span>花费</span>${costHtml(action.cost, state.resources)}</div>` : '';
   const why = action.enabled ? '' : `<div class="tip-desc">${affordable(action.cost, state.resources) ? '条件未满足' : '资源不足'}</div>`;
@@ -216,10 +277,17 @@ function showTip(button) {
 $('command-grid').addEventListener('mouseover', e => { const b = e.target.closest('.cmd-btn'); if (b) showTip(b); });
 $('command-grid').addEventListener('mouseleave', () => tooltip.classList.add('hidden'));
 
-$('orders-dock').addEventListener('click', e => {
+const onOrder = e => {
+  const age = e.target.closest('[data-age-open]');
+  if (age) return $('age-chooser').hidden ? openAgeChooser(age) : closeAgeChooser();
+  if (e.target.closest('[data-age-close]')) return closeAgeChooser();
   const button = e.target.closest('[data-id]');
-  if (button && button.getAttribute('aria-disabled') !== 'true') send({ type: 'action', actionId: button.dataset.id });
-});
+  if (!button || button.getAttribute('aria-disabled') === 'true') return;
+  send({ type: 'action', actionId: button.dataset.id });
+  if (button.closest('#age-chooser')) closeAgeChooser();
+};
+$('orders-dock').addEventListener('click', onOrder);
+$('age-chooser').addEventListener('click', onOrder);
 
 // ── Hit regions: the top bar and the order dock, whatever their current size ───────────────────────
 function publish() {
@@ -258,7 +326,9 @@ if (host) {
                         { buildingId: 1, index: 1, item: { kind: 'unit', id: 'villager', progressTicks: 0, totalTicks: 250 } }],
       actions: [act('train/1/villager', 'train', '村民', { food: 50 }), act('research/1/loom', 'research', '织布机', { gold: 50 }),
         act('target/bell', 'target', '城镇警备', null), act('advance/1/Feudal/pioneer', 'advance_age', '晋升封建时代・拓荒宪章', { food: 400 }, undefined, false),
+        act('advance/1/Feudal/pioneer/landmark', 'advance_age', '兴建拓荒会馆', { food: 400 }, undefined, false),
         act('advance/1/Feudal/council', 'advance_age', '晋升封建时代・战备议会', { food: 400 }, undefined, false),
+        act('advance/1/Feudal/council/landmark', 'advance_age', '兴建议政厅', { food: 400 }, undefined, false),
         act('target/rally', 'target', '设置集结点', null, 'G'),
         act('cancel/1/0/a', 'cancel_train', '取消队列第 1 项', null), act('cancel/1/1/b', 'cancel_train', '取消队列第 2 项', null)] },
     'demo-many': { ...base,
