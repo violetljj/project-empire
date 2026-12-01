@@ -6,6 +6,7 @@ use super::ArchStyleId;
 use super::CivMechanics;
 use super::EntityKind;
 use super::LivestockCost;
+use super::MapSkeletonDef;
 use super::ResourceBundle;
 use super::ResourceType;
 use super::TurretUpgradeId;
@@ -291,6 +292,8 @@ pub struct ContentPack {
     pub civilizations: Vec<CivilizationDef>,
     #[serde(rename = "mapTemplates", default)]
     pub map_templates: Vec<MapTemplateDef>,
+    #[serde(rename = "mapSkeletons", default)]
+    pub map_skeletons: Vec<MapSkeletonDef>,
     #[serde(default)]
     pub triggers: Vec<TriggerDef>,
     #[serde(default)]

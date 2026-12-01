@@ -8,11 +8,12 @@ import * as mechanics from '../../../packages/contracts/src/mechanics.js';
 import * as commands from '../../../packages/contracts/src/commands.js';
 import * as snapshot from '../../../packages/contracts/src/snapshot.js';
 import * as map from '../../../packages/contracts/src/map.js';
+import * as skeleton from '../../../packages/contracts/src/skeleton.js';
 import * as ai from '../../../packages/contracts/src/ai.js';
 import * as assets from '../../../packages/contracts/src/assets.js';
 import * as multiplayer from '../../../packages/contracts/src/multiplayer.js';
 
-const modules = { primitives, content, mechanics, commands, snapshot, map, ai, assets, multiplayer };
+const modules = { primitives, content, mechanics, commands, snapshot, map, skeleton, ai, assets, multiplayer };
 export const maximumFogState = primitives.FogState.VISIBLE;
 
 export type ModuleName = keyof typeof modules;

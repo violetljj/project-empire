@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { CivMechanicsSchema, LivestockCostSchema } from './mechanics.js';
+import { MapSkeletonDefSchema } from './skeleton.js';
 import {
   AgeIdSchema,
   ArchStyleIdSchema,
@@ -487,6 +488,8 @@ export const ContentPackSchema = z.object({
   techs: z.array(TechDefSchema).default([]),
   civilizations: z.array(CivilizationDefSchema).default([]),
   mapTemplates: z.array(MapTemplateDefSchema).default([]),
+  /** Desktop maps (docs/MAPS.md); the browser templates above stay for parity tests only. */
+  mapSkeletons: z.array(MapSkeletonDefSchema).default([]),
   triggers: z.array(TriggerDefSchema).default([]),
   abilities: z.array(AbilityDefSchema).default([]),
   edicts: z.array(RoyalEdictDefSchema).default([]),
