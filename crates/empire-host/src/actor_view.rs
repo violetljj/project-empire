@@ -53,17 +53,19 @@ pub(super) fn project(entity: &Entity, definition: &EntityDef, model_index: u32)
         facing_milli_deg: entity.facing_milli_deg,
         activity,
         hp_permille: permille(entity.hp, entity.max_hp),
-        build_permille: (definition.kind == EntityKind::Building && !entity.is_complete).then(
-            || {
-                permille(
-                    entity.construction_work_done,
-                    entity.construction_work_total,
-                )
-            },
-        ),
+        build_permille: construction_progress(entity, definition),
         carrying,
         death_tick: None,
     }
+}
+
+pub(super) fn construction_progress(entity: &Entity, definition: &EntityDef) -> Option<i32> {
+    (definition.kind == EntityKind::Building && !entity.is_complete).then(|| {
+        permille(
+            entity.construction_work_done,
+            entity.construction_work_total,
+        )
+    })
 }
 
 pub(super) fn permille(value: i32, maximum: i32) -> i32 {

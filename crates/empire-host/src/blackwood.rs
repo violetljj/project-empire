@@ -13,7 +13,7 @@ const SEED: i64 = 1000;
 pub(super) const TEST_REGISTRY: &[u8] =
     include_bytes!("../../empire-client/src/host/registry.generated.json");
 
-fn opening(registry: &[u8]) -> io::Result<(ContentRegistry, MatchConfig)> {
+pub(super) fn opening(registry: &[u8]) -> io::Result<(ContentRegistry, MatchConfig)> {
     let registry = ContentRegistry::from_json(registry).map_err(io::Error::other)?;
     let players = [
         ("aegis_kingdom", "圣盾王国"),

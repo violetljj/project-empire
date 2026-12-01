@@ -10,6 +10,7 @@ mod engine_runner;
 pub mod fake;
 pub mod hud;
 pub mod input;
+mod last_seen;
 pub mod match_files;
 pub mod replay;
 pub mod runner;

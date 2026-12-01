@@ -45,8 +45,23 @@ impl Default for EntityView {
     }
 }
 
+/// A building or resource at its last observed position. The horizontal
+/// coordinates are world x and z in tiles, and facing is in degrees.
+#[derive(Clone, Debug, PartialEq)]
+pub struct RememberedView {
+    pub id: u32,
+    pub def_id: Arc<str>,
+    /// Index into the same `WorldView::model_ids` table as live entities.
+    pub model_index: u32,
+    pub owner_id: i32,
+    pub x: f32,
+    pub z: f32,
+    pub facing_deg: f32,
+    pub build_permille: Option<i32>,
+}
+
 /// Session-local world projection. Entity IDs are sorted and coordinates are in milli-tiles.
-/// The x/y plane is the battlefield, and z is elevation.
+/// Live entities use the x/y plane for the battlefield and z for elevation.
 #[derive(Default)]
 pub struct WorldView {
     pub tick: u32,
@@ -62,6 +77,8 @@ pub struct WorldView {
     pub tech_defs: Arc<[TechDef]>,
     pub civilization_defs: Arc<[CivilizationDef]>,
     pub entities: Vec<EntityView>,
+    /// Last observations on explored tiles that are no longer visible, sorted by ID.
+    pub remembered: Vec<RememberedView>,
     pub player_view: Option<Arc<empire_sim::engine::PlayerView>>,
 }
 
