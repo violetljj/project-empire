@@ -28,6 +28,24 @@
 
 ## 2. 命令行极速工具大全
 
+### Windows 桌面版
+
+从仓库根目录运行。先用 `node tools/build-cache/cargo.mjs build -p empire-client` 更新共享开发构建。探针只需 Python 3 标准库。
+
+```powershell
+$r = (python tools/desktop-probe launch --size 1280x720 --env EMPIRE_SCENARIO=economy EMPIRE_AI=off EMPIRE_FREEZE_AT=20 | ConvertFrom-Json).run
+python tools/desktop-probe --run $r shot economy
+python tools/desktop-probe --run $r stable --frames 8 --every 60
+python tools/desktop-probe --run $r close
+```
+
+- 每局把 exe / DLL 复制到 `tmp/desktop-runs/<id>/`。探针用 `EMPIRE_WINDOW_BACKGROUND=1` 启动 debug 窗口，等 HUD 挂载和第一帧呈现后返回 `run`、`pid`、`hwnd`。两人同时操作时各传自己的 `--run`。
+- `shot 名称 [--crop x,y,w,h] [--zoom N]` 和 `burst N --every 毫秒` 都用 PrintWindow。`stable` 返回左、中、右的连续帧差，`max` 是所有栏和帧对的最大值。
+- `click x,y`、`drag x1,y1,x2,y2`、`key H`、`resize 1920x1080` 均作用于指定窗口。坐标从客户区左上角起算，单位是物理像素。`launch --scale 1.25` 设置界面缩放。
+- `EMPIRE_SCENARIO` 支持 `opening` 开局、`economy` 采集施工、`battle` 双方交战、`town` 城堡时代城镇、`fog` 已探索地形与记忆建筑。场景使用固定种子和开局镜头。
+- `EMPIRE_AI=off` 停用 AI 决策。`EMPIRE_FREEZE_AT=N` 发布第 N tick 后暂停模拟，渲染继续更新，可在日志中查 `EMPIRE_FROZEN tick=N`。
+- `EMPIRE_LAB_FOCUS=x,z` 将镜头对准地图坐标。`EMPIRE_HUD_REVIEW_SELECT=town_center`（或 `villager`）让 HUD 展示本地玩家该类型实体的指令卡。
+
 ### A. 日常快测与视觉巡检
 ```powershell
 # 1. 日常快测：全仓类型检查、核心回归，以及完整 M8B 文明与 M9 AI 测试

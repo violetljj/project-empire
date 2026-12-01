@@ -27,6 +27,7 @@ pub(super) struct EngineRunner {
     civilization_defs: Arc<[CivilizationDef]>,
     corpses: BTreeMap<u32, EntityView>,
     last_seen: LastSeen,
+    opening_commands: Vec<SimCommand>,
 }
 impl EngineRunner {
     pub(super) fn new(engine: Engine, viewer_player_id: i32) -> Self {
@@ -68,9 +69,31 @@ impl EngineRunner {
             civilization_defs,
             corpses: BTreeMap::new(),
             last_seen: LastSeen::default(),
+            opening_commands: Vec::new(),
         };
         runner.observe_world();
         runner
+    }
+
+    pub(super) fn engine(&self) -> &Engine {
+        &self.engine
+    }
+
+    /// Record the opening scout's actual sight at this stop, before the first simulated tick.
+    pub(super) fn observe_scout_position(&mut self, id: u32, x: i32, y: i32) {
+        let world = self.engine.world_mut();
+        let scout = world
+            .entities
+            .get_mut(id)
+            .expect("opening scout stays alive before the first tick");
+        scout.x = x;
+        scout.y = y;
+        world.update_fog();
+        self.observe_world();
+    }
+
+    pub(super) fn set_opening_commands(&mut self, commands: Vec<SimCommand>) {
+        self.opening_commands = commands;
     }
 
     fn observe_world(&mut self) {
@@ -96,7 +119,14 @@ fn definitions<T: DeserializeOwned>(registry: &ContentRegistry, table: &str) -> 
 
 impl SimRunner for EngineRunner {
     fn tick(&mut self, commands: &[SimCommand]) {
-        self.engine.step(commands);
+        if self.opening_commands.is_empty() {
+            self.engine.step(commands);
+        } else {
+            // Opening orders use the same command, event and replay path as later player orders.
+            let mut opening = std::mem::take(&mut self.opening_commands);
+            opening.extend_from_slice(commands);
+            self.engine.step(&opening);
+        }
         actor_view::update_deaths(
             &mut self.corpses,
             self.engine.world(),

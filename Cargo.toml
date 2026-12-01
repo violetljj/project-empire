@@ -2,6 +2,9 @@
 [workspace]
 resolver = "3"
 members = ["crates/*"]
+# Bare daily builds use the same feature graph as the desktop launcher.
+# Milestone checks select the whole workspace explicitly.
+default-members = ["crates/empire-client"]
 
 [workspace.package]
 edition = "2024"
