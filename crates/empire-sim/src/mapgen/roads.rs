@@ -1,6 +1,14 @@
 //! Route the imperial carriageway through passable two-tile approaches. The survey preserves TS A* priority and last-in ties, including its cross-track penalty.
 use super::*;
 use std::collections::BTreeMap;
+
+pub(super) fn paint_road_tile(b: &mut Board, i: i32) {
+    b.reserved[i] = true;
+    b.woodland[i] = 0;
+    if !matches!(b.terrain[i], DeepWater | ShallowWater) {
+        b.terrain[i] = Dirt;
+    }
+}
 pub(super) fn prepare_tiny_forest_roads(b: &mut Board) -> bool {
     if b.template.id != "black_forest_maze"
         || !starts::needs_forest_banks(b.w, b.h, b.starts.len() as i32)
@@ -154,11 +162,7 @@ impl Survey {
             return;
         }
         self.built[i] = true;
-        b.reserved[i] = true;
-        b.woodland[i] = 0;
-        if !matches!(b.terrain[i], DeepWater | ShallowWater) {
-            b.terrain[i] = Dirt;
-        }
+        paint_road_tile(b, i);
     }
     fn connect(&mut self, b: &mut Board, from: i32, to: i32, third: bool) -> Result<(), MapError> {
         let w = b.w;

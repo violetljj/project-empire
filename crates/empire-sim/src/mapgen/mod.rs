@@ -19,6 +19,7 @@ mod landscape;
 mod relics;
 mod resources;
 mod roads;
+pub mod skeleton;
 mod starts;
 mod strategic;
 use board::{Board, Grid, noise_field};

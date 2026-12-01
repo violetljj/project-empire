@@ -1,0 +1,220 @@
+//! Desktop maps. Authored geometry and lottery results are resolved before placing
+//! anything on a board. Only a certified, complete MapDocument leaves the generator.
+mod economy;
+mod floor;
+mod landscape;
+mod layout;
+mod symmetry;
+#[cfg(test)]
+mod tests;
+
+use super::{Board, ContentRegistry, MapDocument, MapError, MapGeneratorConfig, MapTemplate};
+use crate::math::SeededRng;
+use empire_contracts::generated::{MapSkeletonDef, MapSkeletonDefBiome};
+use serde::Serialize;
+use std::fmt;
+
+pub use floor::FloorReport;
+pub use layout::{CellDraw, ContentDraw, SitePick};
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AttemptReport {
+    pub sub_seed: u32,
+    pub draws: Vec<CellDraw>,
+    pub floor: Option<FloorReport>,
+    pub error: Option<String>,
+}
+
+#[derive(Default, Debug, Serialize)]
+pub struct GenerationReport {
+    pub passed: bool,
+    pub attempts: Vec<AttemptReport>,
+}
+
+#[derive(Debug)]
+pub struct GeneratedSkeleton {
+    pub map: MapDocument,
+    pub report: GenerationReport,
+}
+
+#[derive(Debug)]
+pub struct SkeletonError {
+    pub message: String,
+    pub report: GenerationReport,
+}
+
+impl fmt::Display for SkeletonError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.message)
+    }
+}
+impl std::error::Error for SkeletonError {}
+
+/// The team roster and the generator share the authored cell partition.
+pub fn cell_count(def: &MapSkeletonDef) -> i32 {
+    use empire_contracts::generated::MapSkeletonDefSymmetryKind::*;
+    match def.symmetry.kind {
+        Free => 1,
+        Rotate => def.symmetry.order,
+        MirrorX | MirrorY | MirrorDiagonal => 2,
+    }
+}
+
+/// Generate one map and keep each rejected draw with its measured floor.
+pub fn generate(
+    registry: &ContentRegistry,
+    def: &MapSkeletonDef,
+    seed: i64,
+    seats: i32,
+    competitive: bool,
+) -> Result<GeneratedSkeleton, SkeletonError> {
+    let mut report = GenerationReport::default();
+    let size = def
+        .sizes
+        .iter()
+        .find(|s| s.seats == seats)
+        .map(|s| s.size_tiles);
+    let Some(size @ 48..=256) = size else {
+        return Err(SkeletonError {
+            message: format!("{} has no valid map size for {seats} seats", def.id),
+            report,
+        });
+    };
+    let config = MapGeneratorConfig {
+        template_id: def.id.clone(),
+        seed,
+        width: size,
+        height: size,
+        player_count: seats,
+    };
+    // Board and its habitat helpers only need the biome. There is no lookup or
+    // fallback into the legacy 16 templates, even when their IDs coincide.
+    let board_style = MapTemplate {
+        id: def.id.clone(),
+        biome: match def.biome {
+            MapSkeletonDefBiome::Forest => "forest",
+            MapSkeletonDefBiome::Temperate => "temperate",
+            MapSkeletonDefBiome::Riverlands => "riverlands",
+            MapSkeletonDefBiome::GoldenHighland => "golden_highland",
+            MapSkeletonDefBiome::Steppe => "steppe",
+            MapSkeletonDefBiome::Coastal => "coastal",
+        }
+        .into(),
+        default_size_tiles: size,
+        water_coverage_percent: 0,
+        forest_density_percent: def.forest_cover,
+        elevation_bands: 6,
+        center_resource_cluster: false,
+        fields: Default::default(),
+    };
+    let root = seed as u32 ^ ((seed as u64 >> 32) as u32).rotate_left(13);
+    let mut retries = SeededRng::new(root);
+    for _ in 0..16 {
+        let sub_seed = retries.next_uint32();
+        let mut attempt = AttemptReport {
+            sub_seed,
+            draws: vec![],
+            floor: None,
+            error: None,
+        };
+        match build(
+            registry,
+            def,
+            &config,
+            &board_style,
+            competitive,
+            &mut attempt,
+        ) {
+            Ok(map) => {
+                report.passed = true;
+                report.attempts.push(attempt);
+                return Ok(GeneratedSkeleton { map, report });
+            }
+            Err(reason) => {
+                attempt.error = Some(reason.to_string());
+                report.attempts.push(attempt);
+                if matches!(reason, MapError::Invalid(_)) {
+                    return Err(SkeletonError {
+                        message: reason.to_string(),
+                        report,
+                    });
+                }
+            }
+        }
+    }
+    let last = report
+        .attempts
+        .last()
+        .and_then(|a| a.error.as_deref())
+        .unwrap_or("unknown");
+    Err(SkeletonError {
+        message: format!("{} seed {seed} failed all 16 attempts: {last}", def.id),
+        report,
+    })
+}
+
+fn build(
+    registry: &ContentRegistry,
+    def: &MapSkeletonDef,
+    config: &MapGeneratorConfig,
+    style: &MapTemplate,
+    competitive: bool,
+    attempt: &mut AttemptReport,
+) -> Result<MapDocument, MapError> {
+    let mut streams = SeededRng::new(attempt.sub_seed);
+    let mut layout = layout::resolve(
+        def,
+        config.player_count,
+        config.width,
+        competitive,
+        &mut streams.fork(1),
+    )?;
+    attempt.draws = std::mem::take(&mut layout.draws);
+    let mut board = Board::new(
+        registry,
+        style,
+        config,
+        layout.starts.clone(),
+        streams.fork(2),
+    );
+    let land = landscape::prepare(&mut board, def, &layout, competitive, &mut streams.fork(3))?;
+    let resources = economy::populate(&mut board, def, &layout, competitive, &mut streams.fork(4))?;
+    land.finish_routes(&mut board)?;
+    land.decorate(&mut board, &mut streams.fork(5));
+    if let Some(id) = board.missing_definition.take() {
+        return Err(MapError::Invalid(format!("missing entity definition {id}")));
+    }
+    let allocation = floor::PlacedResources::from_log(&board.placements, &resources);
+    let mut map = board.finish(config);
+    map.id = format!(
+        "skeleton_{}_{}_{}_{}",
+        def.id,
+        config.player_count,
+        config.seed,
+        if competitive { "competitive" } else { "open" }
+    );
+    map.name = format!("{} #{}", def.display_name, config.seed);
+    let floor = floor::certify(registry, def, &map, &layout, &allocation, competitive);
+    let result = if floor.connected
+        && floor.starting_resources
+        && floor.home_exits
+        && floor.spawn_distance
+        && floor.symmetry_error.is_none()
+    {
+        Ok(map)
+    } else {
+        Err(MapError::Layout(format!(
+            "floor: connected={}, resources={}, exits={:?}/{:?}, nearest enemy={:?}, unreachable={:?}, symmetry={:?}",
+            floor.connected,
+            floor.starting_resources,
+            floor.exit_counts,
+            floor.required_exits,
+            floor.nearest_enemy_path_tiles,
+            floor.unreachable,
+            floor.symmetry_error
+        )))
+    };
+    attempt.floor = Some(floor);
+    result
+}

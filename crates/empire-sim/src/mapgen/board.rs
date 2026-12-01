@@ -109,11 +109,14 @@ impl<'a> Board<'a> {
         }
         b
     }
-    pub fn place(&mut self, id: &str, x: i32, y: i32, protect: bool, allow_reserved: bool) -> bool {
-        let Some(def) = self.registry.find_entity(id) else {
-            self.missing_definition.get_or_insert_with(|| id.to_owned());
-            return false;
-        };
+    pub fn can_place(
+        &self,
+        def: &crate::content::EntityDef,
+        x: i32,
+        y: i32,
+        protect: bool,
+        allow_reserved: bool,
+    ) -> bool {
         let f = &def.footprint;
         let (w, h) = (f.tiles_x, f.tiles_y);
         let spawn = if f.passability_mask & 1 != 0 {
@@ -143,11 +146,25 @@ impl<'a> Board<'a> {
             }
         }
         let tile = y * self.w + x;
-        if has_habitat(id) {
-            if protect && !self.can_settle(id, tile) || !protect && self.habitat_score(id, tile) < 0
-            {
-                return false;
+        !has_habitat(&def.id)
+            || if protect {
+                self.can_settle(&def.id, tile)
+            } else {
+                self.habitat_score(&def.id, tile) >= 0
             }
+    }
+    pub fn place(&mut self, id: &str, x: i32, y: i32, protect: bool, allow_reserved: bool) -> bool {
+        let Some(def) = self.registry.find_entity(id) else {
+            self.missing_definition.get_or_insert_with(|| id.to_owned());
+            return false;
+        };
+        if !self.can_place(def, x, y, protect, allow_reserved) {
+            return false;
+        }
+        let f = &def.footprint;
+        let (w, h) = (f.tiles_x, f.tiles_y);
+        let tile = y * self.w + x;
+        if has_habitat(id) {
             self.bed_resource(id, tile);
         }
         self.placements.push(MapEntityPlacement {
