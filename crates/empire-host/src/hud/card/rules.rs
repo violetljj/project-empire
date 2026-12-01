@@ -2,9 +2,11 @@ use empire_contracts::generated::{
     CivilizationDef, DesktopHudActionKind as Kind, DiplomaticStance, EffectHookEvent, EntityDef,
     ResourceBundle, SimCommand, SimCommandProposeTermsKind, TermsKind,
 };
+use empire_sim::engine::PlayerView;
 use serde_json::Value;
 
 use super::{CommandCard, HudAction};
+use crate::{hud::age_key, runner::WorldView};
 
 impl CommandCard<'_> {
     pub(super) fn terms(&mut self) {
@@ -31,6 +33,7 @@ impl CommandCard<'_> {
                     Kind::Terms,
                     format!("{verb}{sender}的条款（{subject}{kind}）"),
                     true,
+                    None,
                     HudAction::Command(SimCommand::RespondTerms {
                         player_id,
                         offer_id: offer.id,
@@ -69,6 +72,7 @@ impl CommandCard<'_> {
                     Kind::Terms,
                     format!("{label}・{text}"),
                     enabled,
+                    None,
                     HudAction::Command(SimCommand::ProposeTerms {
                         player_id,
                         target_player_id: target,
@@ -94,6 +98,52 @@ impl CommandCard<'_> {
             })
             .map_or_else(|| format!("席位 {id}"), |civ| civ.display_name.clone())
     }
+}
+
+pub(super) fn research_factor(frame: &WorldView, view: &PlayerView) -> i64 {
+    let age = age_key(view.age);
+    frame
+        .local_civilization
+        .iter()
+        .flat_map(|civ| &civ.hooks)
+        .chain(
+            frame
+                .tech_defs
+                .iter()
+                .filter(|tech| view.researched_tech_ids.contains(&tech.id))
+                .flat_map(|tech| &tech.hooks),
+        )
+        .filter(|hook| hook.event == EffectHookEvent::OnAgeUp)
+        .filter_map(|hook| decimal_milli(hook.params.get(age)?))
+        .fold(1_000, |factor, modifier| factor * modifier / 1_000)
+}
+
+pub(super) fn adjusted_research_cost(base: &ResourceBundle, factor: i64) -> ResourceBundle {
+    let scale = |amount| (i64::from(amount) * factor).div_euclid(1_000) as i32;
+    ResourceBundle {
+        food: scale(base.food),
+        wood: scale(base.wood),
+        gold: scale(base.gold),
+        stone: scale(base.stone),
+    }
+}
+
+// Mirror the simulation's decimal rounding using only content and the local seat's view.
+fn decimal_milli(value: &Value) -> Option<i64> {
+    let decimal = value.as_number()?.to_string();
+    let (mantissa, exponent) = decimal.split_once(['e', 'E']).unwrap_or((&decimal, "0"));
+    let digits: i128 = mantissa.replace('.', "").parse().ok()?;
+    let places = mantissa
+        .split_once('.')
+        .map_or(0, |(_, fraction)| fraction.len() as i32);
+    let scale = exponent.parse::<i32>().ok()? - places + 3;
+    let rounded = if scale >= 0 {
+        digits.checked_mul(10_i128.checked_pow(scale as u32)?)?
+    } else {
+        let divisor = 10_i128.checked_pow(scale.unsigned_abs())?;
+        digits.div_euclid(divisor) + i128::from(digits.rem_euclid(divisor) >= divisor / 2)
+    };
+    i64::try_from(rounded).ok()
 }
 
 pub(super) fn affordable(stock: &ResourceBundle, cost: Option<&ResourceBundle>) -> bool {

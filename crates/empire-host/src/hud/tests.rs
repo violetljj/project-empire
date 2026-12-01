@@ -55,13 +55,35 @@ fn blackwood_hud_executes_a_local_queue_command_and_rejects_a_stale_cancel() {
     let state = HudState::for_frame(&frame, &[center, u32::MAX], None).expect("local frame");
     assert_eq!(state.state.selection.len(), 1);
     assert_eq!(state.state.selection[0].entity_id, center);
+    let wire = state.wire();
     assert_eq!(
-        serde_json::from_str::<DesktopHudState>(&state.wire()).expect("typed wire"),
+        serde_json::from_str::<DesktopHudState>(&wire).expect("typed wire"),
         state.state
     );
     let request = DesktopHudActionRequest {
         action_id: format!("train/{center}/villager"),
     };
+    let wire: Value = serde_json::from_str(&wire).expect("HUD wire");
+    let action = |id: &str| {
+        wire["actions"]
+            .as_array()
+            .expect("command card")
+            .iter()
+            .find(|action| action["id"] == id)
+            .expect("advertised button")
+    };
+    let train = action(&request.action_id);
+    let rally = action("target/rally");
+    assert_eq!(
+        (
+            wire["names"]["town_center"].as_str(),
+            train["cost"]["food"].as_i64(),
+            train.get("hotkey"),
+            rally.get("cost"),
+            rally["hotkey"].as_str(),
+        ),
+        (Some("城镇中心"), Some(50), None, None, Some("G"))
+    );
     assert!(
         HudState::for_frame(&frame, &[center], Some(readonly))
             .is_some_and(|frozen| frozen.effect(&request).is_none() && !frozen.permits(&command))

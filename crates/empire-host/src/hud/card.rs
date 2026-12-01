@@ -5,7 +5,7 @@ use std::{
 
 use empire_contracts::generated::{
     AgeId, DesktopHudAction, DesktopHudActionKind as Kind, DesktopHudQueueItem, EntityActionState,
-    EntityKind, ProductionQueueItemViewKind as QueueKind, SimCommand,
+    EntityKind, ProductionQueueItemViewKind as QueueKind, ResourceBundle, SimCommand,
 };
 use empire_sim::engine::{PlayerView, VisibleEntityView};
 
@@ -14,7 +14,9 @@ use crate::{input::TargetOrder, runner::WorldView};
 use super::HudAction;
 
 mod rules;
-use rules::{affordable, allowed, capable, listed, tagged};
+use rules::{
+    adjusted_research_cost, affordable, allowed, capable, listed, research_factor, tagged,
+};
 
 pub(super) struct Card {
     pub queue: Vec<DesktopHudQueueItem>,
@@ -64,14 +66,23 @@ impl CommandCard<'_> {
         kind: Kind,
         label: impl Into<String>,
         enabled: bool,
+        cost: Option<&ResourceBundle>,
         effect: HudAction,
     ) {
+        // Unmodified desktop bindings for the target modes advertised by this card.
+        let hotkey = match &effect {
+            HudAction::Target(TargetOrder::AttackMove) => Some("A".to_owned()),
+            HudAction::Target(TargetOrder::Rally) => Some("G".to_owned()),
+            _ => None,
+        };
         self.buttons.push((
             DesktopHudAction {
                 id,
                 kind,
                 label: label.into(),
                 enabled,
+                cost: cost.cloned(),
+                hotkey,
             },
             effect,
         ));
@@ -95,6 +106,7 @@ impl CommandCard<'_> {
         producers.sort_by_key(|(e, _)| (e.production_queue.len(), e.id));
         let mut trains = BTreeSet::new();
         let mut research = BTreeSet::new();
+        let mut research_price_factor = None;
         let mut advance = false;
         let mut rally = false;
         let pending_techs: BTreeSet<_> = self
@@ -123,6 +135,7 @@ impl CommandCard<'_> {
                     Kind::CancelTrain,
                     format!("取消队列第 {} 项", index + 1),
                     true,
+                    None,
                     HudAction::Command(SimCommand::CancelTrain {
                         player_id,
                         building_id,
@@ -165,6 +178,7 @@ impl CommandCard<'_> {
                     &unit.display_name,
                     building.production_queue.len() < 15
                         && affordable(&self.view.resources, unit.cost.as_ref()),
+                    unit.cost.as_ref(),
                     HudAction::Command(SimCommand::Train {
                         player_id,
                         building_id,
@@ -199,6 +213,9 @@ impl CommandCard<'_> {
                             && pending_techs.contains(other.id.as_str())
                     })
                 });
+                let factor = *research_price_factor
+                    .get_or_insert_with(|| research_factor(self.frame, self.view));
+                let cost = adjusted_research_cost(&tech.cost, factor);
                 self.offer(
                     format!("research/{building_id}/{}", tech.id),
                     Kind::Research,
@@ -209,6 +226,7 @@ impl CommandCard<'_> {
                             .iter()
                             .all(|id| self.view.researched_tech_ids.contains(id))
                         && affordable(&self.view.resources, Some(&tech.cost)),
+                    Some(&cost),
                     HudAction::Command(SimCommand::Research {
                         player_id,
                         building_id,
@@ -231,6 +249,7 @@ impl CommandCard<'_> {
                     Kind::Target,
                     "设置集结点",
                     true,
+                    None,
                     HudAction::Target(TargetOrder::Rally),
                 );
             }
@@ -300,6 +319,7 @@ impl CommandCard<'_> {
                 Kind::AdvanceAge,
                 label,
                 funded && (enough || (view.age == AgeId::Castle && castle)),
+                Some(&age.advance_cost),
                 HudAction::Command(advance.clone()),
             );
             if let Some(def) = branch
@@ -332,6 +352,7 @@ impl CommandCard<'_> {
                     Kind::AdvanceAge,
                     format!("兴建{}", def.display_name),
                     funded && enough && worker,
+                    Some(&age.advance_cost),
                     HudAction::Landmark(def.id.clone(), advance),
                 );
             }
@@ -355,6 +376,7 @@ impl CommandCard<'_> {
                 Kind::Target,
                 "攻击移动",
                 true,
+                None,
                 HudAction::Target(TargetOrder::AttackMove),
             );
         }
@@ -378,6 +400,7 @@ impl CommandCard<'_> {
                 Kind::Build,
                 format!("建造{}", def.display_name),
                 affordable(&view.resources, def.cost.as_ref()),
+                def.cost.as_ref(),
                 HudAction::Build(def.id.clone()),
             );
         }
