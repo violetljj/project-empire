@@ -23,6 +23,8 @@ pub(super) enum HudMessage {
     Editing(bool),
     Edited(u32),
     Command(SimCommand),
+    /// A command-plate button the player clicked.
+    Action(DesktopHudActionRequest),
     /// The stress page's report of what reached it (`stress.rs`).
     Probe(Value),
 }
@@ -38,6 +40,7 @@ impl HudMessage {
             }),
             "regions" => Some(Self::Regions(serde_json::from_value(data["rects"].take()).ok()?)),
             "probe" => Some(Self::Probe(data)),
+            "action" => hud::decode_action(message).map(Self::Action),
             "editing" => Some(Self::Editing(data["active"].as_bool()?)),
             "edited" => Some(Self::Edited(u32::try_from(data["length"].as_u64()?).ok()?)),
             "command" => Some(Self::Command(
@@ -54,14 +57,6 @@ impl HudMessage {
             Self::Regions(rects) => Some(rects.clone()),
             _ => None,
         }
-    }
-
-    #[allow(
-        dead_code,
-        reason = "The TASK-242 overlay receiver wires the typed request"
-    )]
-    pub(super) fn decode_action(message: &str) -> Option<DesktopHudActionRequest> {
-        hud::decode_action(message)
     }
 }
 
@@ -92,10 +87,6 @@ impl HudState {
         hud::HudState::for_frame(frame, selected_ids, context).map(Self)
     }
 
-    #[allow(
-        dead_code,
-        reason = "The TASK-242 overlay pump dispatches typed button clicks"
-    )]
     pub(super) fn apply(
         &self,
         request: &DesktopHudActionRequest,

@@ -27,14 +27,17 @@ use super::{
     pointer::{PointerHook, Regions},
 };
 
-const PAGE: &str = include_str!("hud.html");
+const BATTLEFIELD_PAGE: &str = include_str!("battlefield.html");
+const PROTOTYPE_PAGE: &str = include_str!("hud.html");
 const STRESS_PAGE: &str = include_str!("stress.html");
 
-/// `EMPIRE_WEBVIEW2_PAGE=stress` loads the hit-routing stress page (`stress.rs`).
+/// The battlefield HUD; `EMPIRE_WEBVIEW2_PAGE=stress` loads the hit-routing stress page (`stress.rs`) and
+/// `prototype` the TASK-218 prototype panel that `measure.ps1` drives.
 fn page() -> &'static str {
     match std::env::var("EMPIRE_WEBVIEW2_PAGE").as_deref() {
         Ok("stress") => STRESS_PAGE,
-        _ => PAGE,
+        Ok("prototype") => PROTOTYPE_PAGE,
+        _ => BATTLEFIELD_PAGE,
     }
 }
 

@@ -1,0 +1,381 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:">
+<title>墨与印</title>
+<!--
+  Desktop battlefield HUD (TASK-242, main agent), v5 "ink and seal".
+  The battlefield is a cinematic photograph of a miniature war; the interface borrows the restraint of
+  modern Chinese book design. Every group of information sits on an ink wash that bleeds into the picture
+  instead of a box; numbers and names are set in a serif, small functional text in a sans; resource names
+  are single characters set vertically beside their figures. One cinnabar seal carries the age and is the
+  only animated moment (it is stamped when the age changes). Cinnabar also marks a shortage; the player's
+  colour appears only as the short rule under a selected name.
+  In: {type:'state', ...DesktopHudState, names?: {defId: name}, teamColor?: '#rrggbb'} and {type:'blur'}.
+  Optional per action: cost {food,wood,gold,stone}, hotkey.
+  Out: {type:'action', actionId}, {type:'regions', rects:[[l,t,r,b]]} in device pixels (everything outside
+  them clicks through to the battlefield).
+  Opened in a plain browser it runs on demo data (#demo-one, #demo-many, #demo-site) for design review.
+-->
+<style>
+  :root {
+    --ink: 16, 13, 11;
+    --paper: #efe8da;
+    --paper-2: rgba(239, 232, 218, .64);
+    --paper-3: rgba(239, 232, 218, .38);
+    --hair: rgba(239, 232, 218, .16);
+    --cinnabar: #c2412d;
+    --team: #295cc7;
+    --serif: 'Noto Serif SC', 'Source Han Serif SC', 'Songti SC', 'STSong', serif;
+    --sans: 'Noto Sans SC', 'Source Han Sans SC', 'DengXian', 'Microsoft YaHei UI', sans-serif;
+    font: 400 1rem/1.4 var(--sans);
+    color: var(--paper);
+    /* 1 rem = 14 px at 1280×720, growing with the window up to 19 px at 2560 wide. */
+    font-size: clamp(13px, calc(0.39vw + 9px), 19px);
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; overflow: hidden; background: transparent; user-select: none; cursor: default; }
+  body { text-shadow: 0 1px 1px rgba(0, 0, 0, .45); }
+  .num { font-family: var(--serif); font-weight: 500; font-variant-numeric: tabular-nums lining-nums; letter-spacing: -.01em; }
+
+  /* ── Ink wash: a warm ink field whose edge bleeds irregularly into the picture ───────────────── */
+  .ink { position: fixed; pointer-events: auto; }
+  .ink::before {
+    content: ''; position: absolute; inset: -1.2rem -1.6rem; z-index: -1; pointer-events: none;
+    background:
+      radial-gradient(120% 140% at 30% 40%, rgba(var(--ink), .86), rgba(var(--ink), .74) 60%, rgba(var(--ink), .55)),
+      rgba(var(--ink), .2);
+    -webkit-mask: var(--bleed) center / 100% 100% no-repeat, var(--fade, linear-gradient(#000, #000));
+    -webkit-mask-composite: source-in;
+            mask: var(--bleed) center / 100% 100% no-repeat, var(--fade, linear-gradient(#000, #000));
+            mask-composite: intersect;
+  }
+  /* Washes are brushed from the screen edge they hang on and thin out toward the picture. */
+  .ink.l { --fade: linear-gradient(to right, #000 0 62%, rgba(0,0,0,.35) 86%, transparent); }
+  .ink.r { --fade: linear-gradient(to left, #000 0 70%, rgba(0,0,0,.4) 90%, transparent); }
+  /* A faint grain over the ink so it reads as a material, not a flat overlay. */
+  .ink::after {
+    content: ''; position: absolute; inset: -1.2rem -1.6rem; z-index: -1; pointer-events: none; opacity: .5;
+    background: var(--grain);
+    -webkit-mask: var(--bleed) center / 100% 100% no-repeat, var(--fade, linear-gradient(#000, #000));
+    -webkit-mask-composite: source-in;
+            mask: var(--bleed) center / 100% 100% no-repeat, var(--fade, linear-gradient(#000, #000));
+            mask-composite: intersect;
+    mix-blend-mode: soft-light;
+  }
+
+  /* ── Treasury, top left ──────────────────────────────────────────────────────────────────────── */
+  #treasury { left: 1.8rem; top: 1.4rem; display: flex; align-items: center; gap: 1.5rem; }
+  .res { display: flex; align-items: center; gap: .32rem; }
+  .res .ch {
+    writing-mode: vertical-rl; font: 500 .86rem/1 var(--serif); color: var(--paper-2);
+    letter-spacing: .14em;
+  }
+  .res .num { font-size: 1.86rem; line-height: 1; min-width: 2.6ch; transition: color .3s; }
+  .res.short .num { color: var(--cinnabar); }
+  #pop { padding-left: 1.5rem; border-left: 1px solid var(--hair); }
+  #pop .cap { font: 500 1.05rem/1 var(--serif); color: var(--paper-2); margin-left: -.15rem; align-self: flex-end; padding-bottom: .14rem; min-width: 0; }
+  #pop.full .num:first-of-type { color: var(--cinnabar); }
+
+  /* ── Seal and clock, top right ───────────────────────────────────────────────────────────────── */
+  #era { right: 1.8rem; top: 1.4rem; display: flex; align-items: center; gap: 1rem; }
+  #clock { font-size: 1.5rem; color: var(--paper); }
+  #clock .s { color: var(--paper-3); }
+  #seal { position: relative; width: 3.5rem; height: 3.5rem; }
+  #seal .face {
+    position: absolute; inset: 0; background: var(--cinnabar); border-radius: .2rem;
+    -webkit-mask: var(--rough) center / 100% 100% no-repeat, var(--speckle) center / 100% 100% no-repeat;
+    -webkit-mask-composite: source-in;
+            mask: var(--rough) center / 100% 100% no-repeat, var(--speckle) center / 100% 100% no-repeat;
+            mask-composite: intersect;
+    background: radial-gradient(90% 90% at 40% 35%, #cc4a33, #b23a27 70%, #9e3321);
+  }
+  #seal .chars {
+    position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
+    writing-mode: vertical-rl; font: 700 1.16rem/1.02 var(--serif); color: #f8efe0; letter-spacing: .06em;
+    text-shadow: none;
+  }
+  #seal .rise { position: absolute; left: 0; right: 0; bottom: -.55rem; height: 2px; background: var(--hair); }
+  #seal .rise i { display: block; height: 100%; width: 0; background: var(--cinnabar); }
+  #seal.stamp .face, #seal.stamp .chars { animation: stamp .7s cubic-bezier(.2, .9, .25, 1) both; }
+  @keyframes stamp {
+    0% { transform: scale(1.6) rotate(-6deg); opacity: 0; }
+    55% { transform: scale(.94) rotate(1deg); opacity: 1; }
+    100% { transform: scale(1) rotate(0); opacity: 1; }
+  }
+
+  /* ── Selection, bottom left ──────────────────────────────────────────────────────────────────── */
+  #selection { left: 1.8rem; bottom: 1.6rem; width: 19rem; min-height: 5.6rem; display: grid; align-content: end; gap: .5rem; }
+  #selection.empty { visibility: hidden; }
+  #selection .title { display: flex; align-items: baseline; gap: .6rem; }
+  #selection .name { font: 600 1.6rem/1.1 var(--serif); letter-spacing: .02em; }
+  #selection .count { font-size: 1.05rem; color: var(--paper-2); }
+  #selection .rule { width: 1.9rem; height: 2px; background: var(--team); }
+  #selection .line { display: flex; align-items: center; gap: .7rem; font-size: .82rem; color: var(--paper-2); }
+  #selection .bar { flex: 0 0 9rem; height: 2px; background: var(--hair); }
+  #selection .bar i { display: block; height: 100%; background: var(--paper); }
+  #selection .bar.low i { background: var(--cinnabar); }
+  #selection .others { font-size: .82rem; color: var(--paper-3); display: flex; flex-wrap: wrap; gap: .2rem 1rem; }
+
+  /* ── Production queue and command plate, bottom right ───────────────────────────────────────── */
+  #command { right: 1.8rem; bottom: 1.6rem; width: 23.5rem; display: grid; gap: .9rem; }
+  #command.empty { visibility: hidden; }
+  #queue { display: grid; gap: .45rem; }
+  #queue:empty { display: none; }
+  #queue .item {
+    display: grid; grid-template-columns: 1fr auto; gap: .25rem .8rem; font: inherit; font-size: .82rem; color: var(--paper-2);
+    background: none; border: 0; padding: .1rem 0; text-align: left; cursor: pointer; text-shadow: inherit;
+  }
+  #queue .item:disabled { cursor: default; }
+  #queue .item .undo { display: none; grid-column: 2; grid-row: 1; color: var(--cinnabar); }
+  #queue .item:hover:enabled .pct { visibility: hidden; }
+  #queue .item:hover:enabled .undo { display: inline; }
+  #queue .item .bar { grid-column: 1 / -1; height: 2px; background: var(--hair); }
+  #queue .item .bar i { display: block; height: 100%; background: var(--paper); }
+  #queue .item:first-child { color: var(--paper); }
+  #grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: .25rem; }
+  .cmd {
+    position: relative; height: 3.4rem; padding: .5rem .6rem .45rem; text-align: left; border: 0; border-radius: .15rem;
+    background: rgba(239, 232, 218, .035); color: var(--paper); font: 500 .95rem/1.15 var(--serif);
+    display: flex; flex-direction: column; justify-content: space-between; cursor: pointer; text-shadow: inherit;
+    transition: background-color .15s;
+  }
+  .cmd:hover:enabled { background: rgba(239, 232, 218, .08); }
+  .cmd:active:enabled { background: rgba(239, 232, 218, .14); }
+  .cmd:disabled { color: var(--paper-3); cursor: default; }
+  .cmd .label.long { font-size: .84rem; letter-spacing: -.01em; }
+  .cmd .label { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; padding-right: .9rem; }
+  .cmd .cost { font: 400 .68rem/1 var(--sans); color: var(--paper-3); white-space: nowrap; overflow: hidden; }
+  .cmd .cost .short { color: var(--cinnabar); }
+  .cmd .key { position: absolute; right: .45rem; top: .4rem; font: 400 .64rem/1 var(--sans); color: var(--paper-3); }
+  .cmd.age { color: #f3d2c6; }
+  .cmd.age::before { content: ''; position: absolute; left: 0; top: 0; bottom: 0; width: 2px; background: var(--cinnabar); }
+
+  /* ── Dispatch line, lower centre; never blocks the battlefield ───────────────────────────────── */
+  #dispatch {
+    position: fixed; left: 50%; bottom: 8.4rem; transform: translateX(-50%); pointer-events: none;
+    font: 500 1.05rem/1.3 var(--serif); letter-spacing: .06em; color: var(--paper); opacity: 0;
+    transition: opacity .4s; text-shadow: 0 1px 2px rgba(0,0,0,.7), 0 0 1.2rem rgba(0,0,0,.5);
+  }
+  #dispatch.on { opacity: 1; }
+
+  /* ── End of the match ────────────────────────────────────────────────────────────────────────── */
+  #verdict { position: fixed; inset: 0; display: none; place-items: center; background: rgba(var(--ink), .55); }
+  #verdict.on { display: grid; }
+  #verdict b { font: 700 4.4rem/1 var(--serif); letter-spacing: .5em; padding-left: .5em; }
+
+  @media (prefers-reduced-motion: reduce) { #seal.stamp .face, #seal.stamp .chars { animation: none; } }
+</style>
+
+<header id="treasury" class="ink l hit" aria-label="国库">
+  <div class="res" data-k="food"><span class="ch">粮</span><span class="num">0</span></div>
+  <div class="res" data-k="wood"><span class="ch">木</span><span class="num">0</span></div>
+  <div class="res" data-k="gold"><span class="ch">金</span><span class="num">0</span></div>
+  <div class="res" data-k="stone"><span class="ch">石</span><span class="num">0</span></div>
+  <div class="res" id="pop"><span class="ch">人口</span><span class="num">0</span><span class="cap num">/0</span></div>
+</header>
+
+<aside id="era" class="ink r hit" aria-label="时代">
+  <span id="clock" class="num">00:00</span>
+  <div id="seal" aria-label="当前时代"><div class="face"></div><div class="chars">黑暗</div><div class="rise"><i></i></div></div>
+</aside>
+
+<section id="selection" class="ink l hit empty" aria-label="选中"></section>
+
+<nav id="command" class="ink r hit empty" aria-label="指令">
+  <div id="queue"></div>
+  <div id="grid"></div>
+</nav>
+
+<div id="dispatch" role="status"></div>
+<div id="verdict"><b></b></div>
+
+<script>
+(() => {
+  // Edges for the ink wash and the seal: SVG masks with turbulence, generated once.
+  const svg = s => `url("data:image/svg+xml,${encodeURIComponent(s)}")`;
+  const root = document.documentElement.style;
+  root.setProperty('--bleed', svg(`<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 200 100' preserveAspectRatio='none'>
+    <filter id='f' x='-10%' y='-10%' width='120%' height='120%'>
+      <feTurbulence type='fractalNoise' baseFrequency='.045 .09' numOctaves='3' seed='11'/>
+      <feDisplacementMap in='SourceGraphic' scale='14' xChannelSelector='R' yChannelSelector='G'/>
+      <feGaussianBlur stdDeviation='3.4'/>
+    </filter>
+    <rect x='16' y='14' width='168' height='72' rx='10' fill='white' filter='url(#f)'/></svg>`));
+  root.setProperty('--rough', svg(`<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'>
+    <filter id='r'><feTurbulence type='fractalNoise' baseFrequency='.09' numOctaves='2' seed='3'/>
+      <feDisplacementMap in='SourceGraphic' scale='5'/></filter>
+    <rect x='4' y='4' width='92' height='92' rx='4' fill='white' filter='url(#r)'/></svg>`));
+  root.setProperty('--speckle', svg(`<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'>
+    <filter id='s'><feTurbulence type='fractalNoise' baseFrequency='.55' numOctaves='2' seed='5'/>
+      <feColorMatrix type='matrix' values='0 0 0 0 1  0 0 0 0 1  0 0 0 0 1  0 0 0 -2.6 2.35'/></filter>
+    <rect width='100' height='100' filter='url(#s)'/></svg>`));
+  root.setProperty('--grain', svg(`<svg xmlns='http://www.w3.org/2000/svg' width='160' height='160'>
+    <filter id='g'><feTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='2' stitchTiles='stitch'/>
+      <feColorMatrix values='0 0 0 0 .5  0 0 0 0 .45  0 0 0 0 .4  0 0 0 .5 0'/></filter>
+    <rect width='100%' height='100%' filter='url(#g)'/></svg>`));
+
+  const $ = id => document.getElementById(id);
+  const host = window.chrome?.webview;
+  const send = message => host?.postMessage(message);
+  const AGES = { dark: '黑暗', feudal: '封建', castle: '城堡', imperial: '帝王' };
+  const RES = { food: '粮', wood: '木', gold: '金', stone: '石' };
+  const fmt = n => Math.max(0, Math.floor(n)).toLocaleString('en-US');
+  const set = (el, text) => { if (el.textContent !== text) el.textContent = text; };
+  let state = null;
+  let lastAge = null;
+
+  // Hit regions: every open ink field, republished whenever layout or content changes.
+  const publish = () => {
+    const rects = [...document.querySelectorAll('.hit')].filter(el => getComputedStyle(el).visibility !== 'hidden').map(el => {
+      const r = el.getBoundingClientRect();
+      return [r.left, r.top, r.right, r.bottom].map(v => Math.round(v * devicePixelRatio));
+    });
+    send({ type: 'regions', rects });
+  };
+  const ro = new ResizeObserver(publish);
+  document.querySelectorAll('.hit').forEach(el => ro.observe(el));
+
+  let dispatchTimer = 0;
+  const dispatch = text => {
+    const el = $('dispatch');
+    set(el, text);
+    el.classList.add('on');
+    clearTimeout(dispatchTimer);
+    dispatchTimer = setTimeout(() => el.classList.remove('on'), 3200);
+  };
+
+  const nameOf = id => state?.names?.[id] ?? id.replace(/_/g, ' ');
+  const costText = (cost, have) => Object.entries(cost ?? {}).filter(([, v]) => v > 0)
+    .map(([k, v]) => `<span class="${(have?.[k] ?? 0) < v ? 'short' : ''}">${RES[k] ?? k}${v}</span>`).join(' ');
+
+  function renderTreasury() {
+    const r = state.resources ?? {};
+    for (const el of document.querySelectorAll('.res[data-k]')) set(el.querySelector('.num'), fmt(r[el.dataset.k] ?? 0));
+    const pop = $('pop');
+    set(pop.querySelector('.num'), String(state.population));
+    set(pop.querySelector('.cap'), `/${state.populationCap}`);
+    const full = state.population >= state.populationCap && state.populationCap > 0;
+    if (full && !pop.classList.contains('full')) dispatch('人口已满，需要更多房屋');
+    pop.classList.toggle('full', full);
+  }
+
+  function renderEra() {
+    const seconds = Math.floor((state.tick ?? 0) * 0.05);
+    const clock = `${String(Math.floor(seconds / 60)).padStart(2, '0')}<span class="s">:${String(seconds % 60).padStart(2, '0')}</span>`;
+    if ($('clock').innerHTML !== clock) $('clock').innerHTML = clock;
+    const seal = $('seal');
+    set(seal.querySelector('.chars'), AGES[state.age] ?? state.age);
+    if (lastAge && lastAge !== state.age) {
+      seal.classList.remove('stamp'); void seal.offsetWidth; seal.classList.add('stamp');
+      dispatch(`进入${AGES[state.age] ?? state.age}时代`);
+    }
+    lastAge = state.age;
+    const advancing = (state.productionQueue ?? []).find(q => q.item?.kind === 'age');
+    seal.querySelector('.rise i').style.width = advancing ? `${(100 * advancing.item.progressTicks / Math.max(1, advancing.item.totalTicks)).toFixed(1)}%` : '0';
+  }
+
+  function renderSelection() {
+    const box = $('selection');
+    const items = state.selection ?? [];
+    box.classList.toggle('empty', items.length === 0);
+    if (!items.length) { box.innerHTML = ''; return; }
+    const groups = new Map();
+    for (const it of items) groups.set(it.defId, [...(groups.get(it.defId) ?? []), it]);
+    const [[lead, members], ...rest] = [...groups].sort((a, b) => b[1].length - a[1].length);
+    const hp = Math.round(members.reduce((s, m) => s + m.hpPermille, 0) / members.length / 10);
+    const building = members[0].buildPermille != null;
+    const status = building
+      ? `<span>建造中</span><div class="bar"><i style="width:${members[0].buildPermille / 10}%"></i></div><span class="num">${Math.round(members[0].buildPermille / 10)}%</span>`
+      : `<span>生命</span><div class="bar ${hp < 30 ? 'low' : ''}"><i style="width:${hp}%"></i></div><span class="num">${hp}%</span>`;
+    box.innerHTML = `
+      <div class="title"><span class="name">${nameOf(lead)}</span>${members.length > 1 ? `<span class="count num">×${members.length}</span>` : ''}</div>
+      <div class="rule"></div>
+      <div class="line">${status}</div>
+      ${rest.length ? `<div class="others">${rest.map(([id, m]) => `<span>${nameOf(id)} <span class="num">×${m.length}</span></span>`).join('')}</div>` : ''}`;
+  }
+
+  function renderCommand() {
+    // Diplomatic terms belong to their own panel, not the command plate.
+    // Diplomatic terms belong to their own panel; cancelling is done on the queue row itself, so the
+    // plate never shifts under the cursor when something is queued.
+    const all = state.actions ?? [];
+    const actions = all.filter(a => a.kind !== 'terms' && a.kind !== 'cancel_train');
+    const cancelFor = q => all.find(a => a.kind === 'cancel_train' && a.id.startsWith(`cancel/${q.buildingId}/${q.index}/`));
+    const queue = (state.productionQueue ?? []).filter(q => q.item?.kind !== 'age');
+    $('command').classList.toggle('empty', actions.length === 0 && queue.length === 0);
+    const runs = [];
+    for (const q of queue) {
+      const last = runs[runs.length - 1];
+      if (last && last.id === q.item.id && last.building === q.buildingId) { last.count += 1; last.cancel = cancelFor(q) ?? last.cancel; }
+      else runs.push({ id: q.item.id, building: q.buildingId, count: 1, cancel: cancelFor(q), p: 100 * q.item.progressTicks / Math.max(1, q.item.totalTicks) });
+    }
+    $('queue').innerHTML = runs.slice(0, 3).map(r => `<button class="item" ${r.cancel?.enabled ? `data-id="${r.cancel.id}"` : 'disabled'}><span>${nameOf(r.id)}${r.count > 1 ? ` <span class="num">×${r.count}</span>` : ''}</span><span class="pct num">${Math.round(r.p)}%</span><span class="undo">取消</span><div class="bar"><i style="width:${r.p.toFixed(1)}%"></i></div></button>`).join('');
+    const parts = label => {
+      const dot = label.split(/[·・]/);
+      if (dot.length === 2) return [dot[1], dot[0].replace(/^晋升/, '')];
+      const verb = label.match(/^(兴建|建造|晋升)(.+)$/);
+      if (verb) return [verb[2], verb[1]];
+      return [label.replace(/^(进入|设置)/, ''), ''];
+    };
+    const cells = actions.slice(0, 12).map(a => {
+      const [main, verb] = parts(a.label);
+      const cost = costText(a.cost, state.resources);
+      return `
+      <button class="cmd ${a.kind === 'advance_age' ? 'age' : ''}" data-id="${a.id}" ${a.enabled ? '' : 'disabled'} title="${a.label}">
+        <span class="label ${main.length > 4 ? 'long' : ''}">${main}</span><span class="cost">${[verb, cost].filter(Boolean).join(' ')}</span>
+        ${a.hotkey ? `<span class="key">${a.hotkey}</span>` : ''}
+      </button>`;
+    });
+    $('grid').innerHTML = actions.length ? cells.join('') : '';
+  }
+
+  function renderVerdict() {
+    const v = $('verdict');
+    v.classList.toggle('on', !!(state.matchEnded || state.defeated));
+    set(v.querySelector('b'), state.defeated ? '败北' : '胜利');
+  }
+
+  function render(next) {
+    state = next;
+    if (state.teamColor) root.setProperty('--team', state.teamColor);
+    renderTreasury(); renderEra(); renderSelection(); renderCommand(); renderVerdict();
+    requestAnimationFrame(publish);
+  }
+
+  $('command').addEventListener('click', e => {
+    const button = e.target.closest('[data-id]');
+    if (button && !button.disabled) send({ type: 'action', actionId: button.dataset.id });
+  });
+
+  if (host) {
+    host.addEventListener('message', e => { if (e.data?.type === 'state') render(e.data); });
+  } else {
+    // Design review in a plain browser.
+    const base = { tick: 14520, playerId: 0, age: 'feudal', resources: { food: 1240, wood: 860, gold: 312, stone: 45 },
+      population: 47, populationCap: 60, productionQueue: [], actions: [], selection: [], matchEnded: false, defeated: false,
+      names: { villager: '村民', spearman: '长枪兵', archer: '弓手', town_center: '城镇中心', house: '房屋', barracks: '兵营' } };
+    const act = (id, label, cost, hotkey, enabled = true, kind = 'train') => ({ id, kind, label, enabled, cost, hotkey });
+    const demos = {
+      'demo-one': { ...base, selection: [{ entityId: 1, ownerId: 0, defId: 'town_center', kind: 'building', hpPermille: 1000 }],
+        productionQueue: [{ buildingId: 1, index: 0, item: { kind: 'unit', id: 'villager', progressTicks: 140, totalTicks: 250 } },
+                          { buildingId: 1, index: 1, item: { kind: 'unit', id: 'villager', progressTicks: 0, totalTicks: 250 } }],
+        actions: [act('t-v', '村民', { food: 50 }, 'Q'), act('r-l', '织布机', { gold: 50 }, 'W'),
+                  act('age-a', '晋升封建时代·拓荒宪章', { food: 500 }, 'E', false, 'advance_age'), act('age-b', '兴建皇家商会金库', { food: 400, gold: 200 }, 'R', false, 'advance_age'),
+                  act('age-c', '兴建铁砧演武要塞', { food: 400, stone: 200 }, 'T', false, 'advance_age'), act('rally', '设置集结点', null, 'Y', true, 'target'),
+                  act('cancel/1/0/a', '取消队列第 1 项', null, null, true, 'cancel_train'), act('cancel/1/1/b', '取消队列第 2 项', null, null, true, 'cancel_train')] },
+      'demo-many': { ...base, selection: [...Array(6)].map((_, i) => ({ entityId: 10 + i, ownerId: 0, defId: 'spearman', kind: 'unit', hpPermille: 620 + i * 40 }))
+          .concat([{ entityId: 30, ownerId: 0, defId: 'archer', kind: 'unit', hpPermille: 900 }, { entityId: 31, ownerId: 0, defId: 'archer', kind: 'unit', hpPermille: 240 }]),
+        actions: [act('atk', '攻击移动', null, 'A', true, 'target'), act('hold', '原地坚守', null, 'H', true, 'target'), act('patrol', '巡逻', null, 'P', true, 'target')] },
+      'demo-site': { ...base, population: 60, selection: [{ entityId: 5, ownerId: 0, defId: 'barracks', kind: 'building', hpPermille: 400, buildPermille: 620 }] },
+    };
+    const pick = () => render(demos[location.hash.slice(1)] ?? demos['demo-one']);
+    addEventListener('hashchange', pick);
+    pick();
+    setInterval(() => { state.tick += 20; renderEra(); }, 1000);
+  }
+  addEventListener('resize', publish);
+})();
+</script>
+</html>

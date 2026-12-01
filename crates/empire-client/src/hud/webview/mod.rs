@@ -13,6 +13,7 @@ use std::{
 };
 
 use bevy::{
+    ecs::system::SystemParam,
     prelude::*,
     window::{PrimaryWindow, RawHandleWrapper},
 };
@@ -20,9 +21,10 @@ use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use windows::Win32::Foundation::HWND;
 
 use crate::host::HostRuntime;
+use crate::input::{BattlefieldContext, BattlefieldInput, InputPresentation};
 
 use self::{
-    bridge::{HudMessage, HudState},
+    bridge::{CancelGate, HudMessage, HudState},
     native::{Active, Pending},
     pointer::Rect,
 };
@@ -64,13 +66,44 @@ enum Overlay {
     Disabled,
 }
 
+/// What the HUD reads from the host and the input module, and hands back to them.
+#[derive(SystemParam)]
+struct Battlefield<'w> {
+    host: Option<Res<'w, HostRuntime>>,
+    presentation: Option<Res<'w, InputPresentation>>,
+    context: Option<Res<'w, BattlefieldContext>>,
+    input: Option<ResMut<'w, BattlefieldInput>>,
+}
+
+impl Battlefield<'_> {
+    /// The local seat's HUD state for this frame, with the current selection and its command card.
+    fn state(&self) -> Option<HudState> {
+        let host = self.host.as_deref()?;
+        let view = host.sample_view();
+        // Look review without window focus: `EMPIRE_HUD_REVIEW_SELECT=villager` shows the local seat's
+        // entities of that definition as the selection (the input module's own selection is untouched).
+        if let Ok(def) = std::env::var("EMPIRE_HUD_REVIEW_SELECT") {
+            let local = self.context.as_deref().and_then(|context| context.local_player_id).unwrap_or(0);
+            let ids: Vec<u32> = view.current.entities.iter()
+                .filter(|e| e.owner_id == local && view.current.model_ids.get(e.model_index as usize).is_some_and(|id| *id == def))
+                .map(|e| e.id)
+                .collect();
+            return HudState::current_for_frame(&view.current, &ids, self.context.as_deref());
+        }
+        let selected = self.presentation.as_deref().map_or(&[][..], |p| p.selected_ids());
+        HudState::current_for_frame(&view.current, selected, self.context.as_deref())
+    }
+}
+
+#[allow(clippy::too_many_arguments)] // the overlay pump owns each of these once per frame
 fn pump(
     mut overlay: NonSendMut<Overlay>,
     window: Query<(&Window, &RawHandleWrapper), With<PrimaryWindow>>,
-    host: Option<Res<HostRuntime>>,
+    mut field: Battlefield,
     mut telemetry: ResMut<HudTelemetry>,
     mut probes: Option<ResMut<stress::Probes>>,
-    mut last_push: Local<Option<(u32, Instant)>>,
+    mut cancellations: Local<CancelGate>,
+    mut last_push: Local<Option<(String, Instant)>>,
 ) {
     let Ok((window, handle)) = window.single() else {
         *telemetry = HudTelemetry::default();
@@ -153,8 +186,16 @@ fn pump(
             }
             HudMessage::Editing(false) => active.pointer.focus_battlefield(),
             HudMessage::Edited(length) => telemetry.note_length = length,
+            HudMessage::Action(request) => {
+                if let Some(state) = field.state()
+                    && let Some(host) = field.host.as_deref()
+                    && !state.apply(&request, host, field.input.as_deref_mut(), &mut cancellations)
+                {
+                    debug!("WebView2 HUD action {} not available", request.action_id);
+                }
+            }
             HudMessage::Command(command) => {
-                if let Some(host) = host.as_deref()
+                if let Some(host) = field.host.as_deref()
                     && HudState::current(host).is_some_and(|state| state.permits(&command))
                     && host.submit(command).is_ok()
                 {
@@ -164,16 +205,18 @@ fn pump(
             }
         }
     }
+    // Push when the state changed, at most every PUSH_INTERVAL; a new selection shows within one push.
     let now = Instant::now();
     if !telemetry.regions.is_empty()
-        && last_push.is_none_or(|(_, sent)| now.duration_since(sent) >= PUSH_INTERVAL)
-        && let Some(state) = host.as_deref().and_then(HudState::current)
-        && last_push.is_none_or(|(tick, _)| state.tick != tick)
-        && active.push(&state.wire()).is_ok()
+        && last_push.as_ref().is_none_or(|(_, sent)| now.duration_since(*sent) >= PUSH_INTERVAL)
+        && let Some(state) = field.state()
     {
-        telemetry.hud_pushes += 1;
-        telemetry.rally_applied = telemetry.command_count > 0 && state.rally_applied;
-        *last_push = Some((state.tick, now));
+        let wire = state.wire();
+        if last_push.as_ref().is_none_or(|(last, _)| *last != wire) && active.push(&wire).is_ok() {
+            telemetry.hud_pushes += 1;
+            telemetry.rally_applied = telemetry.command_count > 0 && state.rally_applied;
+            *last_push = Some((wire, now));
+        }
     }
 }
 
