@@ -7,6 +7,7 @@ use super::AutopilotMode;
 use super::CampaignDirective;
 use super::CombatStance;
 use super::DebugFlags;
+use super::DesktopHudMechanics;
 use super::DiplomaticStance;
 use super::EntityActionState;
 use super::EntityKind;
@@ -165,6 +166,8 @@ pub struct DesktopHudState {
     #[serde(rename = "matchEnded")]
     pub match_ended: bool,
     pub defeated: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub mechanics: Option<DesktopHudMechanics>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
