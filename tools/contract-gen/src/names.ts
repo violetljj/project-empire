@@ -57,7 +57,7 @@ export function integerType(path: readonly string[]): string {
   if (root && ['MapDocument', 'MapGeneratorConfig', 'MapBridge', 'MapEntityPlacement', 'PlayerStartSlot'].includes(root)) {
     return 'i32';
   }
-  if (path.includes('hashes') || /^(stateHash|tick|turn|ticks|startTick|finalTick|currentTurn|turnTicks|pipelineDepth)$/.test(field)) {
+  if (path.includes('hashes') || /^(stateHash|tick|turn|ticks|startTick|deathTick|finalTick|currentTurn|turnTicks|pipelineDepth)$/.test(field)) {
     return 'u32';
   }
   if (/^(entityId|entityIds|builderIds|targetEntityId|resourceEntityId|buildingId)$/.test(field)) {

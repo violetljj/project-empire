@@ -32,6 +32,72 @@ export const ProductionQueueItemViewSchema = z.object({
 });
 export type ProductionQueueItemView = z.infer<typeof ProductionQueueItemViewSchema>;
 
+export const DesktopEntityActivitySchema = z.enum(['idle', 'move', 'attack', 'gather', 'build', 'death']);
+export type DesktopEntityActivity = z.infer<typeof DesktopEntityActivitySchema>;
+
+const permille = z.number().int().min(0).max(1_000);
+const entityId = z.number().int().positive().max(0xffff_ffff);
+
+/** Presentation fields added to the native host's entity view. */
+export const DesktopEntityStateSchema = z.object({
+  activity: DesktopEntityActivitySchema,
+  hpPermille: permille,
+  buildPermille: permille.optional(),
+  carrying: ResourceTypeSchema.optional(),
+  deathTick: z.number().int().min(0).max(0xffff_ffff).optional(),
+});
+export type DesktopEntityState = z.infer<typeof DesktopEntityStateSchema>;
+
+export const DesktopHudSelectionItemSchema = z.object({
+  entityId,
+  ownerId: z.number().int(),
+  defId: z.string(),
+  kind: EntityKindSchema,
+  hpPermille: permille,
+  buildPermille: permille.optional(),
+});
+export type DesktopHudSelectionItem = z.infer<typeof DesktopHudSelectionItemSchema>;
+
+export const DesktopHudQueueItemSchema = z.object({
+  buildingId: entityId,
+  index: z.number().int().min(0),
+  item: ProductionQueueItemViewSchema,
+});
+export type DesktopHudQueueItem = z.infer<typeof DesktopHudQueueItemSchema>;
+
+export const DesktopHudActionKindSchema = z.enum([
+  'train', 'research', 'advance_age', 'cancel_train', 'build', 'target', 'terms',
+]);
+export type DesktopHudActionKind = z.infer<typeof DesktopHudActionKindSchema>;
+
+export const DesktopHudActionSchema = z.object({
+  id: z.string().min(1),
+  kind: DesktopHudActionKindSchema,
+  label: z.string().min(1),
+  enabled: z.boolean(),
+});
+export type DesktopHudAction = z.infer<typeof DesktopHudActionSchema>;
+
+/** The WebView receives this local-seat payload with the IPC discriminator `type: 'state'`. */
+export const DesktopHudStateSchema = z.object({
+  tick: z.number().int().min(0).max(0xffff_ffff),
+  playerId: z.number().int().min(0),
+  resources: ResourceBundleSchema,
+  population: z.number().int().min(0),
+  populationCap: z.number().int().min(0),
+  age: AgeIdSchema,
+  selection: z.array(DesktopHudSelectionItemSchema),
+  productionQueue: z.array(DesktopHudQueueItemSchema),
+  actions: z.array(DesktopHudActionSchema),
+  matchEnded: z.boolean(),
+  defeated: z.boolean(),
+});
+export type DesktopHudState = z.infer<typeof DesktopHudStateSchema>;
+
+/** A WebView click uses the opaque action ID that the host advertised. */
+export const DesktopHudActionRequestSchema = z.object({ actionId: z.string().min(1) });
+export type DesktopHudActionRequest = z.infer<typeof DesktopHudActionRequestSchema>;
+
 export const EntityRenderStateSchema = z.object({
   id: z.number().int(),
   defId: z.string(),
