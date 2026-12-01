@@ -48,6 +48,7 @@
 - `cargo run -p empire-client` 使用统一的默认特性。主工作树和 `E:\rtx-art` 的 `target` 指向同一个目录。`pnpm desktop:build` 通过重活队列使用共享缓存，并在本机可用时启用 sccache。发布构建用 `release`、静态链接和 WebView2，沿用 `rust-lld`。
 - 在其他 Git 工作树的根目录运行 `node E:\rtx\tools\build-cache\cargo.mjs run -p empire-client`。Cargo 在同一 `target` 内复用 Bevy，并按工作树区分本仓库 crate 的产物。实测表明，两个工作树的同名 crate 共用同一产物名时，Cargo 可能运行上一工作树的测试二进制。
 - 统一开发特性后的客户端首次编译加单测耗时 **8 分 28 秒**，12 项通过。缓存就绪后生成客户端可执行文件耗时 **34.95 秒**，编译日志只有 `empire-client`。在隔离工作树仅修改一处渲染诊断常量，增量编译耗时 **12.39 秒**，启动器与队列的总墙钟 **14.30 秒**。主树客户端严格 Clippy 仍有 `render/vat.rs` 的两条既有告警。
+- Vulkan 地形着色器运行中修改后，**0.60 秒**观测到 Bevy 的资产变更事件，**1.80 秒**时引擎截图已显示改色，期间无需编译。倾斜移轴着色器在 **0.37 秒**触发资产变更事件，**5.05 秒**时的截图仍未显示测试色。两次在隔离工作树使用对应构建的客户端和 DLL，测后已还原探针源码和着色器。
 - `cargo test -p empire-host` 通过 20 项，2 项保留为手工验证。改动相机投影测试与 HUD 导入后，增量墙钟 **7.69 秒**，测试本身 **0.13 秒**。严格 Clippy 通过，过程无 Bevy 编译。
 - `node tools/job-lock/cli.mjs run --name <任务> -- <命令>` 提交重活。四进程实测按顺序全部完成，同时最多两个。`--exclusive` 用于清理和性能测量。
 - `pnpm clean:target` 和 `pnpm clean:stale` 默认预览。清理只接受已保存计划，并在同一独占队列中重新核对依赖证据、锁与路径。一次现场清理确认 74 个空闲 Codex 辅助进程已退出，退出前合计 **1,991 MiB** 私有内存，当前桌面工具调用复测通过。

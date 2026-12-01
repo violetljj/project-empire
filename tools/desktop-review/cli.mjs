@@ -25,6 +25,7 @@ node tools/desktop-review/cli.mjs path [--keyframes <镜头路径 JSON>]
   [--backend dx12|vulkan] [--exe <客户端程序>] [--asset-root <assets 目录>]
 node tools/desktop-review/cli.mjs compare --baseline <截图目录> --candidate <截图目录>
   [--out <目录>] [--channel-threshold 12] [--max-changed-percent <0–100>]
+动态链接的内部构建产物也可用 --exe <原始程序> --lib-dir <对应 Bevy DLL 所在目录>。
 `;
 
 const buildExe = process.platform === 'win32' ? 'empire-client.exe' : 'empire-client';
@@ -32,6 +33,7 @@ const common = { out: { type: 'string' }, help: { type: 'boolean', short: 'h' } 
 const launch = {
   ...common,
   exe: { type: 'string', default: join(repo, 'target', 'debug', buildExe) },
+  'lib-dir': { type: 'string' },
   'asset-root': { type: 'string', default: join(repo, 'crates', 'empire-client', 'assets') },
   backend: { type: 'string', default: 'dx12' },
   'timeout-seconds': { type: 'string', default: '90' },
@@ -81,9 +83,10 @@ async function storeJson(path, data) {
 async function launchConfig(values) {
   const executable = resolve(values.exe);
   const assets = resolve(values['asset-root']);
+  const libraryDir = values['lib-dir'] ? resolve(values['lib-dir']) : undefined;
   const backend = backendName(values.backend);
   const timeoutSeconds = numberOption(values, 'timeout-seconds', 1, 2_147_483);
-  return { executable, assets, backend, timeoutSeconds, client: await prepareClient({ executable, assets, backend, repo }) };
+  return { executable, assets, backend, timeoutSeconds, client: await prepareClient({ executable, assets, libraryDir, backend, repo }) };
 }
 
 async function capturedViewport(png, log) {

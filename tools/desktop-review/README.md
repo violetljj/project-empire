@@ -2,6 +2,8 @@
 
 使用已构建的 Bevy 客户端和桌面资产。默认读取 `target/debug/empire-client.exe` 与 `crates/empire-client/assets/`，换模型后运行资产同步即可。`--exe` 和 `--asset-root` 可指定其他构建。需要 Node 22+，像素对比还需要 `python` 和 Pillow。默认在 `tools/desktop-review/out/` 为每次运行新建结果目录。显式指定 `--out` 时也使用新目录，避免覆盖基准。
 
+多个工作树编译时，Cargo 会把最近的客户端和 DLL 链接到 `target/debug/`。要固定到某次开发构建，可将 `--exe` 指向 `target/debug/build/empire-client/` 下对应的原始程序，并用 `--lib-dir` 指定该构建对应的 Bevy DLL 目录。
+
 ## 固定机位
 
 ```powershell
