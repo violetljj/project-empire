@@ -226,6 +226,7 @@ fn build_battlefield(
         let towards = (centre - start_xz).clamp_length_max(3.0);
         let (x, z) = (start_xz.x + towards.x, start_xz.y + towards.y);
         let target = Vec3::new(x, ground_height(map, x, z), z);
+        info!("battlefield: first seat's town at tile {}, {}; camera on {x:.1}, {z:.1}", start.tile_x, start.tile_y);
         for mut transform in &mut cameras {
             *transform = Transform::from_translation(target + CAMERA_OFFSET).looking_at(target, Vec3::Y);
         }

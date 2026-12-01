@@ -1,9 +1,9 @@
 //! Live actors (TASK-242): every entity the host's world view publishes, drawn with the v2 assets.
 //!
 //! Each frame the previous and current views are interpolated by the host's alpha. Units are VAT
-//! instances that switch between idle and walk by whether they moved between the two views (the view
-//! gains an activity field in TASK-242); buildings, trees and resource points are glTF scenes placed
-//! once. Entities that leave the view (died, felled, or hidden by fog) are removed.
+//! instances playing the clip for their simulation activity; buildings, trees and resource points are
+//! glTF scenes placed once. Construction, carried loads and the fallen are shown by `feedback.rs`.
+//! Entities that leave the view (felled, or hidden by fog) are removed; units that died lie a while.
 use std::collections::BTreeMap;
 
 use bevy::gltf::{Gltf, GltfMaterial, GltfMesh};
@@ -12,11 +12,12 @@ use bevy::prelude::*;
 use bevy::world_serialization::WorldAssetRoot;
 
 use super::battlefield::ground_height;
+use super::feedback::{self, BuildingModel, Construction, Corpse, FeedbackKit};
 use super::lab::{asset_root, Team, TEAM_COLOURS};
 use super::vat::{self, VatBake, VatMaterial, VatUnitKind};
 use crate::host::runner::EntityView;
 use crate::host::{BattlefieldMap, HostRuntime};
-use empire_contracts::generated::DesktopEntityActivity;
+use empire_contracts::generated::{DesktopEntityActivity, ResourceType};
 
 pub struct ActorsPlugin;
 
@@ -25,7 +26,11 @@ impl Plugin for ActorsPlugin {
         if super::scene() == super::Scene::Battlefield {
             app.init_resource::<Actors>()
                 .init_resource::<UnitLibrary>()
-                .add_systems(Update, (load_unit_kinds, sync_actors).chain());
+                .add_systems(Startup, feedback::make_kit)
+                .add_systems(
+                    Update,
+                    (load_unit_kinds, sync_actors, feedback::measure_buildings, feedback::raise_buildings, feedback::sink_corpses).chain(),
+                );
         }
     }
 }
@@ -56,14 +61,35 @@ pub(super) struct ActorMark {
     pub radius: f32,
     pub building: bool,
     pub unit: bool,
+    /// Model height in tiles, for the health bar above it.
+    pub height: f32,
+    /// Health in permille, and when it last dropped (app seconds).
+    pub hp: i32,
+    pub hurt_at: f32,
 }
 
-/// A spawned actor; for units, the clip its VAT parts play and when it started (wrapped app seconds).
+impl ActorMark {
+    fn new(e: &EntityView, building: bool, unit: bool, height: f32) -> Self {
+        let radius = e.radius_milli as f32 / 1000.0;
+        Self { id: e.id, radius, building, unit, height, hp: e.hp_permille, hurt_at: f32::NEG_INFINITY }
+    }
+}
+
+/// A spawned actor; for units, the clip its VAT parts play and when it started (wrapped app seconds),
+/// whether it was last seen dying, and the load it carries.
 #[derive(Component)]
 struct Actor {
     unit: bool,
     clip: u32,
     start: f32,
+    dying: bool,
+    load: Option<(ResourceType, Entity)>,
+}
+
+impl Actor {
+    fn scenery() -> Self {
+        Self { unit: false, clip: 0, start: 0.0, dying: false, load: None }
+    }
 }
 
 /// The VAT clip for what the simulation says a unit is doing. Units without a gather or build clip fall
@@ -240,29 +266,47 @@ fn facing(e: &EntityView) -> Quat {
     Quat::from_rotation_y(std::f32::consts::FRAC_PI_2 - (e.facing_milli_deg as f32 / 1000.0).to_radians())
 }
 
+/// What the per-frame sync reads and writes on each spawned actor.
+type Spawned = (
+    &'static mut Actor,
+    &'static mut ActorMark,
+    &'static mut Transform,
+    Option<&'static Children>,
+    Option<&'static mut Construction>,
+);
+
 #[allow(clippy::too_many_arguments)] // the per-frame sync touches each of these once
 fn sync_actors(
     mut commands: Commands,
     runtime: Option<Res<HostRuntime>>,
     field: Option<Res<BattlefieldMap>>,
     assets: Res<AssetServer>,
+    kit: Option<Res<FeedbackKit>>,
     mut actors: ResMut<Actors>,
     mut library: ResMut<UnitLibrary>,
-    mut spawned: Query<(&mut Actor, &mut Transform, Option<&Children>)>,
+    mut spawned: Query<Spawned>,
     mut tags: Query<&mut MeshTag>,
     time: Res<Time>,
 ) {
     let clock = time.elapsed_secs_wrapped();
-    let (Some(runtime), Some(field)) = (runtime, field) else { return };
+    let now_s = time.elapsed_secs();
+    let (Some(runtime), Some(field), Some(kit)) = (runtime, field, kit) else { return };
     let sample = runtime.sample_view();
     let (previous, current) = (&sample.previous, &sample.current);
     let models = &current.model_ids;
 
-    // Remove actors the view no longer carries (both lists are sorted by id).
+    // Remove actors the view no longer carries (both lists are sorted by id). The fallen stay a while.
     let gone: Vec<u32> = actors.by_id.keys().copied().filter(|id| current.entities.binary_search_by_key(id, |e| e.id).is_err()).collect();
     for id in gone {
-        if let Some(entity) = actors.by_id.remove(&id) {
-            commands.entity(entity).despawn();
+        let Some(entity) = actors.by_id.remove(&id) else { continue };
+        match spawned.get_mut(entity) {
+            Ok((mut actor, ..)) if actor.dying => {
+                if let Some((_, load)) = actor.load.take() {
+                    commands.entity(load).despawn();
+                }
+                commands.entity(entity).remove::<ActorMark>().insert(Corpse { since: now_s });
+            }
+            _ => commands.entity(entity).despawn(),
         }
     }
 
@@ -271,12 +315,30 @@ fn sync_actors(
         let now = world_position(&field, e);
         let at = before.map_or(now, |p| world_position(&field, p).lerp(now, sample.alpha));
         if let Some(&entity) = actors.by_id.get(&e.id) {
-            let Ok((mut actor, mut transform, children)) = spawned.get_mut(entity) else { continue };
+            let Ok((mut actor, mut mark, mut transform, children, construction)) = spawned.get_mut(entity) else { continue };
+            if e.hp_permille < mark.hp {
+                mark.hurt_at = now_s;
+            }
+            mark.hp = e.hp_permille;
             if !actor.unit {
+                match (construction, e.build_permille) {
+                    (Some(mut site), progress) => site.permille = progress.unwrap_or(1000),
+                    (None, Some(progress)) if progress < 1000 => {
+                        commands.entity(entity).insert(Construction::new(progress));
+                    }
+                    _ => {}
+                }
                 continue;
             }
             transform.translation = at;
             transform.rotation = facing(e);
+            actor.dying = e.activity == DesktopEntityActivity::Death;
+            if actor.load.map(|(kind, _)| kind) != e.carrying {
+                if let Some((_, load)) = actor.load.take() {
+                    commands.entity(load).despawn();
+                }
+                actor.load = e.carrying.map(|kind| (kind, feedback::spawn_load(&mut commands, &kit, entity, kind)));
+            }
             let Some(KindState::Ready(kind)) = actors_kind(&actors, &library, e) else { continue };
             let clip = kind.bake.clip(clip_name(e.activity));
             let (duration, looping) = kind.bake.clip_timing(clip);
@@ -306,23 +368,38 @@ fn sync_actors(
                 // Per-id variety for nature; buildings follow their simulation facing.
                 let Some((path, scale)) = scene_model(visual_key(&field, def_id), e.id, seat(&field, e.owner_id).and_then(|s| s.0)) else { continue };
                 let yaw = if team.is_none() { Quat::from_rotation_y(hash01(e.id, 3) * std::f32::consts::TAU) } else { facing(e) };
-                let mut cmd = commands.spawn((
-                    WorldAssetRoot(assets.load(GltfAssetLabel::Scene(0).from_asset(path))),
-                    Transform::from_translation(now).with_rotation(yaw).with_scale(Vec3::splat(scale)),
-                    Actor { unit: false, clip: 0, start: 0.0 },
-                    ActorMark { id: e.id, radius: e.radius_milli as f32 / 1000.0, building: team.is_some(), unit: false },
-                ));
+                let building = team.is_some();
+                let half = e.radius_milli as f32 / 1000.0;
+                // The model is a child, so a building can rise out of the ground under fixed marks.
+                let model = commands
+                    .spawn((WorldAssetRoot(assets.load(GltfAssetLabel::Scene(0).from_asset(path))), Transform::from_scale(Vec3::splat(scale))))
+                    .id();
                 if let Some(team) = team {
-                    cmd.insert(Team(team));
+                    commands.entity(model).insert(Team(team));
                 }
-                cmd.id()
+                let mut root = commands.spawn((
+                    Transform::from_translation(now).with_rotation(yaw),
+                    Visibility::default(),
+                    Actor::scenery(),
+                    ActorMark::new(e, building, false, feedback::estimated_height(half)),
+                ));
+                root.add_child(model);
+                if building {
+                    root.insert(BuildingModel { model, half, height: None });
+                    if let Some(progress) = e.build_permille.filter(|&p| p < 1000) {
+                        root.insert(Construction::new(progress));
+                    }
+                }
+                root.id()
             }
             Look::Unit(name) => {
                 let Some(KindState::Ready(kind)) = library.0.get(&name) else { continue }; // spawns once loaded
                 let clip = kind.bake.clip(clip_name(e.activity));
                 let start = clip_start(kind.bake.clip_timing(clip).1, e.id, clock);
                 let unit = vat::spawn_unit(&mut commands, kind, Transform::from_translation(at).with_rotation(facing(e)), team.unwrap_or(0), clip_name(e.activity), start);
-                commands.entity(unit).insert((Actor { unit: true, clip, start }, ActorMark { id: e.id, radius: e.radius_milli as f32 / 1000.0, building: false, unit: true }));
+                let load = e.carrying.map(|load| (load, feedback::spawn_load(&mut commands, &kit, unit, load)));
+                let actor = Actor { unit: true, clip, start, dying: e.activity == DesktopEntityActivity::Death, load };
+                commands.entity(unit).insert((actor, ActorMark::new(e, false, true, kind.bake.bounds.1.y)));
                 unit
             }
             Look::Missing => {

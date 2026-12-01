@@ -20,6 +20,9 @@ pub type FoggedMaterial = ExtendedMaterial<StandardMaterial, FogExtension>;
 pub struct FogParams {
     /// x, y map size in tiles.
     pub map: Vec4,
+    /// A building under construction (`feedback.rs`): x the world height it has reached, y 1 to cut
+    /// everything above it, z its base height. Zero for all other scenery.
+    pub cut: Vec4,
 }
 
 #[derive(Asset, AsBindGroup, Reflect, Debug, Clone)]
@@ -70,7 +73,7 @@ fn fog_scenery(
                 let Some(base) = standard.get(id) else { continue };
                 let handle = fogged.add(FoggedMaterial {
                     base: base.clone(),
-                    extension: FogExtension { params: FogParams { map }, fog: fog.0.clone() },
+                    extension: FogExtension { params: FogParams { map, cut: Vec4::ZERO }, fog: fog.0.clone() },
                 });
                 cache.insert(id, handle.clone());
                 handle

@@ -10,6 +10,8 @@ import bevy_pbr::render::{
 struct FogParams {
     // x, y map size in tiles
     map: vec4<f32>,
+    // a building under construction: x the height reached (world y), y 1 to cut above it, z its base
+    cut: vec4<f32>,
 }
 
 @group(constants::MATERIAL_BIND_GROUP) @binding(120) var<uniform> fog: FogParams;
@@ -40,6 +42,11 @@ fn jitter(p: vec2<f32>) -> vec2<f32> {
 
 @fragment
 fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> FragmentOutput {
+    // A building under construction stands only as high as it has been built.
+    let building = fog.cut.y > 0.5;
+    if building && in.world_position.y > fog.cut.x {
+        discard;
+    }
     var pbr_input = pbr_input_from_standard_material(in, is_front);
     pbr_input.material.base_color = alpha_discard(
         pbr_input.material.flags,
@@ -48,6 +55,19 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     );
     var out: FragmentOutput;
     out.color = apply_pbr_lighting(pbr_input);
+    if building {
+        // Looking into the open shell: the inside of the walls in shade, the newest course a little
+        // paler, like fresh timber and stone.
+        if !is_front {
+            // Daylight falls in from the open top onto bare timber framing, dim at the floor and
+            // brighter toward the cut. One tone for every inside face: models hide a black blocker
+            // behind their windows, and the open site must not show it as a hole.
+            let up = smoothstep(fog.cut.z, fog.cut.x, in.world_position.y);
+            out.color = vec4<f32>(vec3<f32>(0.30, 0.21, 0.13) * mix(0.18, 0.75, up), out.color.a);
+        }
+        let fresh = 1.0 - smoothstep(0.0, 0.07, fog.cut.x - in.world_position.y);
+        out.color = vec4<f32>(mix(out.color.rgb, out.color.rgb * 1.3 + vec3<f32>(0.012, 0.009, 0.006), fresh * 0.7), out.color.a);
+    }
 
     let p = vec2<f32>(in.world_position.x, -in.world_position.z);
     let xz = vec2<f32>(in.world_position.x, in.world_position.z) + jitter(p);
