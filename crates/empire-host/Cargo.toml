@@ -1,0 +1,14 @@
+[package]
+name = "empire-host"
+version = "0.1.0"
+edition.workspace = true
+publish.workspace = true
+description = "Desktop simulation hosting, native views, and battlefield input rules"
+
+[dependencies]
+empire-contracts = { path = "../empire-contracts" }
+empire-sim = { path = "../empire-sim" }
+glam = "0.33"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tracing = "0.1"

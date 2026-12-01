@@ -25,10 +25,19 @@ describe('smart working tree coverage', () => {
     expect(step(result, 'test:smart').args).toEqual(['run', '--config', 'vitest.fast.config.ts', 'packages/client/tests']);
   });
 
-  it('checks the workspace on Rust-only edits and in fast mode', () => {
-    const check = { id: 'cargo:check', command: 'cargo', args: ['check', '--workspace', '--jobs', '6'] };
-    expect(plan('smart', ['crates/empire-client/src/host/mod.rs', 'Cargo.lock'])).toEqual([check]);
-    expect(plan('fast', [])).toContainEqual(check);
+  it('runs only the owning Rust crate and runs no Cargo for assets or documents', () => {
+    const sim = plan('smart', ['crates/empire-sim/src/engine/mod.rs']);
+    expect(ids(sim)).toEqual(['cargo:clippy:empire-sim', 'cargo:test:empire-sim', 'sim:fixed-rules']);
+    expect(step(sim, 'sim:fixed-rules').after).toEqual(['cargo:test:empire-sim']);
+    const host = plan('fast', ['crates/empire-host/src/input.rs']);
+    expect(step(host, 'cargo:test:empire-host').args).toEqual(['test', '-p', 'empire-host', '--jobs', '6']);
+    const client = plan('smart', ['crates/empire-client/src/host/mod.rs', 'Cargo.lock']);
+    expect(ids(client)).toEqual(['cargo:clippy:empire-client', 'cargo:test:empire-client']);
+    const art = ['crates/empire-client/assets/models/farm.glb', 'docs/DEV_TOOLKIT.md'];
+    for (const mode of ['fast', 'smart', 'accept'] as const) {
+      expect(plan(mode, art).some(item => item.command === 'cargo')).toBe(false);
+    }
+    expect(plan('fast', []).some(item => item.command === 'cargo')).toBe(false);
   });
 
   it('checks sim replay and adds math tests for foundational math changes', () => {

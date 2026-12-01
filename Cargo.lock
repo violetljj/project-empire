@@ -2615,6 +2615,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "empire-host"
+version = "0.1.0"
+dependencies = [
+ "empire-contracts",
+ "empire-sim",
+ "glam",
+ "serde",
+ "serde_json",
+ "tracing",
+]
+
+[[package]]
 name = "empire-net"
 version = "0.1.0"
 dependencies = [

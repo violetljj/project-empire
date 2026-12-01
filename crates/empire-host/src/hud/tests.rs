@@ -1,0 +1,168 @@
+use std::{
+    sync::Arc,
+    thread,
+    time::{Duration, Instant},
+};
+
+use empire_contracts::generated::{
+    DesktopHudActionKind as Kind, ProductionQueueItemView, ProductionQueueItemViewKind as QueueKind,
+};
+
+use super::*;
+
+#[test]
+fn only_the_action_id_is_accepted_from_the_command_card() {
+    let request = decode_action(r#"{"type":"action","actionId":"build/house"}"#);
+    assert!(request.is_some_and(|request| request.action_id == "build/house"));
+    for malformed in [
+        r#"{"type":"action","actionId":"build/house","playerId":1}"#,
+        r#"{"type":"action","actionId":""}"#,
+        r#"{"type":"action","actionId":4}"#,
+    ] {
+        assert!(decode_action(malformed).is_none());
+    }
+}
+
+#[test]
+fn blackwood_hud_executes_a_local_queue_command_and_rejects_a_stale_cancel() {
+    let (host, _) = crate::blackwood::spawn(
+        include_bytes!("../../../empire-client/src/host/registry.generated.json"),
+        crate::SimSpeed::Normal,
+        true,
+    )
+    .expect("built-in Blackwood host");
+    let frame = host.sample_view().current;
+    let state = HudState::for_frame(&frame, &[], None).expect("published seat");
+    let center = state.town_center.expect("a completed town center") as u32;
+    let rally = state.rally_target.clone().expect("prototype rally point");
+    let command = SimCommand::SetRally {
+        player_id: state.state.player_id,
+        queued: None,
+        building_ids: vec![center as i32],
+        target: rally,
+        target_entity_id: None,
+    };
+    assert!(state.permits(&command));
+    let mut wrong_seat = command.clone();
+    if let SimCommand::SetRally { player_id, .. } = &mut wrong_seat {
+        *player_id += 1;
+    }
+    assert!(!state.permits(&wrong_seat));
+    let readonly = HudContext {
+        read_only: true,
+        ..HudContext::default()
+    };
+    let state = HudState::for_frame(&frame, &[center, u32::MAX], None).expect("local frame");
+    assert_eq!(state.state.selection.len(), 1);
+    assert_eq!(state.state.selection[0].entity_id, center);
+    assert_eq!(
+        serde_json::from_str::<DesktopHudState>(&state.wire()).expect("typed wire"),
+        state.state
+    );
+    let request = DesktopHudActionRequest {
+        action_id: format!("train/{center}/villager"),
+    };
+    assert!(
+        HudState::for_frame(&frame, &[center], Some(readonly))
+            .is_some_and(|frozen| frozen.effect(&request).is_none() && !frozen.permits(&command))
+    );
+    let worker = frame
+        .player_view
+        .as_ref()
+        .expect("local seat")
+        .own_entities
+        .iter()
+        .find(|entity| entity.def_id == "villager")
+        .expect("opening villager");
+    let build = DesktopHudActionRequest {
+        action_id: "build/house".into(),
+    };
+    let mut cancellations = CancelGate::default();
+    assert!(state.resolve(&build, &mut cancellations).is_none());
+    let worker_state =
+        HudState::for_frame(&frame, &[worker.id], None).expect("worker command card");
+    assert!(
+        matches!(worker_state.resolve(&build, &mut cancellations), Some(HudAction::Build(id)) if id == "house")
+    );
+    let Some(HudAction::Command(train)) = state.resolve(&request, &mut cancellations) else {
+        panic!("local town center exposes training");
+    };
+    host.submit(train.clone())
+        .expect("submit the advertised train order");
+    host.step().expect("simulate the submitted order");
+    let deadline = Instant::now() + Duration::from_secs(1);
+    let advanced = loop {
+        let frame = host.sample_view().current;
+        if frame.tick > state.tick {
+            break frame;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "host must execute the queued order"
+        );
+        thread::sleep(Duration::from_millis(1));
+    };
+    let mut view = advanced
+        .player_view
+        .as_ref()
+        .expect("view after training")
+        .as_ref()
+        .clone();
+    let queue = &mut view
+        .own_entities
+        .iter_mut()
+        .find(|entity| entity.id == center)
+        .expect("training center")
+        .production_queue;
+    assert!(
+        matches!(queue.as_slice(), [item] if item.kind == QueueKind::Unit && item.id == "villager")
+    );
+    let trained = HudState::for_frame(&advanced, &[center], None).expect("trained frame");
+    let action = trained
+        .state
+        .actions
+        .iter()
+        .find(|action| action.kind == Kind::CancelTrain)
+        .expect("cancel action");
+    let cancel = DesktopHudActionRequest {
+        action_id: action.id.clone(),
+    };
+    assert!(matches!(
+        trained.resolve(&cancel, &mut cancellations),
+        Some(HudAction::Command(SimCommand::CancelTrain { .. }))
+    ));
+    assert!(trained.resolve(&cancel, &mut cancellations).is_none());
+    let duplicate = queue.first().expect("one training entry").clone();
+    queue.push(ProductionQueueItemView {
+        progress_ticks: 0,
+        ..duplicate
+    });
+    let mut fixture = WorldView {
+        tick: advanced.tick,
+        player_view: Some(Arc::new(view)),
+        ..WorldView::default()
+    };
+    let queued = HudState::for_frame(&fixture, &[center], None).expect("current queue");
+    assert_eq!(queued.state.production_queue.len(), 2);
+    let previous = DesktopHudActionRequest {
+        action_id: queued
+            .state
+            .actions
+            .iter()
+            .find(|action| action.id.starts_with(&format!("cancel/{center}/0/")))
+            .expect("first cancel action")
+            .id
+            .clone(),
+    };
+    let view =
+        Arc::get_mut(fixture.player_view.as_mut().expect("fixture view")).expect("unique fixture");
+    view.own_entities
+        .iter_mut()
+        .find(|entity| entity.id == center)
+        .expect("center")
+        .production_queue
+        .remove(0);
+    let updated = HudState::for_frame(&fixture, &[center], None).expect("updated queue");
+    assert!(queued.effect(&previous).is_some());
+    assert!(updated.effect(&previous).is_none());
+}

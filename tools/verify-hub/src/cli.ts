@@ -5,6 +5,7 @@ import { dirname, join, resolve } from 'node:path';
 import { createInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
 import { parseArgs, promisify } from 'node:util';
+import { cargoEnvironment } from '../../build-cache/env.mjs';
 import { plan, type Mode, type Step } from './planner.js';
 
 const root = fileURLToPath(new URL('../../../', import.meta.url));
@@ -83,7 +84,7 @@ function invocation(step: Step) {
   const cwd = resolve(root, step.cwd ?? '.');
   const req = createRequire(join(cwd, 'package.json'));
   let args = step.args;
-  const env = { ...process.env };
+  const env = step.command === 'cargo' ? cargoEnvironment(root) : { ...process.env };
   if (step.command === 'cargo') {
     // Fixed planner arguments. CMD also accepts the Cargo .cmd shims used on Windows dev hosts.
     return process.platform === 'win32'
@@ -125,10 +126,11 @@ function run(step: Step): Promise<Result> {
       pipe.on('data', (chunk: string) => { tail = (tail + chunk).slice(-tailLimit); });
     }
     if (step.id === 'sim:fixed-rules') {
-      const lines = createInterface({ input: child.stdout });
-      lines.on('line', line => {
-        if (/^\[fixed-rules\] (?:START|PROGRESS) /.test(line)) console.log(line);
-      });
+      for (const stream of [child.stdout, child.stderr]) {
+        createInterface({ input: stream }).on('line', line => {
+          if (/^\[fixed-rules\] (?:START|PROGRESS) |^\[job-lock\]/.test(line)) console.log(line);
+        });
+      }
     }
     child.once('error', error => { tail += '\n' + error.message; });
     child.once('close', (code, signal) => {
@@ -174,7 +176,7 @@ async function main() {
   if ((values.visual || extraScenarios) && mode !== 'smart' && mode !== 'accept') {
     throw new Error('--visual 与 --extra-scenarios 适用于 smart 和 accept 模式');
   }
-  const scan = mode === 'smart' || mode === 'accept';
+  const scan = mode === 'fast' || mode === 'smart' || mode === 'accept';
   const paths = scan ? await changedPaths() : [];
   const steps = plan(mode as Mode, paths, { visual: values.visual, extraScenarios });
   console.log(`[verify] ${mode}` + (scan ? ` · ${paths.length} 个变更路径` : ''));
