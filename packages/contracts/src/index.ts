@@ -1,5 +1,6 @@
 export * from './primitives.js';
 export * from './content.js';
+export * from './mechanics.js';
 export * from './commands.js';
 export * from './snapshot.js';
 export * from './map.js';
