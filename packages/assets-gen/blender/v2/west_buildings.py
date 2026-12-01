@@ -31,7 +31,7 @@ def hall(w, d, h, *, center=(0,0), rise=.68, lower=0, masonry=False, roof_cover=
     if roof_cover == SLATE:
         roof(x,y,eaves,w+.19,d+.25,rise,rafters=4)
     else:
-        cottage_roof(x,y,eaves,w+.23,d+.25,rise,roof_cover)
+        cottage_roof(x,y,eaves,w,d+.25,rise,roof_cover)
     return y-d/2,eaves
 
 
@@ -46,13 +46,17 @@ def threshold(x, y, bottom, height, width, *, arch=False):
         box("Oak headpiece",(x,y-.031,bottom+height),(width+.21,.133,.102),WOOD)
 
 
-def cottage_roof(x, y, eaves, width, depth, rise, cover):
+def cottage_roof(x, y, eaves, wall_width, depth, rise, cover):
+    width = wall_width + .23
     if cover == "wood_shingles":
+        # Continue the gable pitch through the overhang so the decking sits on the wall.
+        roof_rise = rise * width / wall_width
+        roof_eaves = eaves + rise - roof_rise - .018
         for side in (-1, 1):
-            shingle_slope((x + side * width / 2, y, eaves + .055), (x, y, eaves + rise + .055),
+            shingle_slope((x + side * width / 2, y, roof_eaves + .055), (x, y, roof_eaves + roof_rise + .055),
                           depth, courses=7)
-        beam("Mortised shingle ridge", (x,y-depth*.51,eaves+rise+.083),
-             (x,y+depth*.51,eaves+rise+.083), .124,.081,WOOD,bevel=.016)
+        beam("Mortised shingle ridge", (x,y-depth*.51,roof_eaves+roof_rise+.083),
+             (x,y+depth*.51,roof_eaves+roof_rise+.083), .124,.081,WOOD,bevel=.016)
     else:
         thatched_gable(x, y, eaves, width, depth, rise)
     for side in (-1, 1):
@@ -82,7 +86,7 @@ def house(w, d, decals, *, variant=""):
     threshold(-.28 if variant != "v3" else .14,y-.036,.15,.63,.40)
     shuttered_window(.34 if variant != "v3" else -.42,y-.04,.65)
     cx,cy=chimney
-    top=z+rise-(.26 if variant=="v3" else .04)
+    top=z+rise-(.096 if variant=="v3" else .04)
     box("Weathered stone chimney",(cx,cy,(.86+top)/2),(.24,.24,top-.86),STONE,bevel=.021)
     box("Chimney cap",(cx,cy,top+.03),(.30,.30,.08),STONE,bevel=.012)
     if variant=="v3":
