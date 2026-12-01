@@ -8,6 +8,56 @@
 #command-grid .cmd-btn { flex: none; width: var(--tile-size); height: var(--tile-size); }
 #command-grid .cmd-sep { flex: none; width: 1px; height: 30px; margin: 0 calc(8px - var(--tile-gap) / 2); background: rgb(239 231 214 / .14); }
 
+/* ---------- Material: the shades are smoke, not flat black ---------- */
+/* Over the miniature battlefield a pure-black gradient reads as a screen overlay. A fine warm grain, fading
+ * with the shade, and a faint amber lift at the foot (the light of the field caught in the smoke) give the
+ * bands a surface without adding a panel. */
+@media (min-width: 821px) {
+  :root {
+    --hud-grain: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='180' height='180'><filter id='g'><feTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='2' stitchTiles='stitch'/><feColorMatrix values='0 0 0 0 .62  0 0 0 0 .55  0 0 0 0 .44  0 0 0 .5 0'/></filter><rect width='100%25' height='100%25' filter='url(%23g)'/></svg>");
+  }
+  #bottom-dock::after, #top-bar::after {
+    content: ""; position: absolute; z-index: -1; pointer-events: none; mix-blend-mode: soft-light;
+    background: var(--hud-grain);
+  }
+  #bottom-dock::after {
+    left: -24px; right: -24px; bottom: -18px; height: 330px; opacity: .5;
+    -webkit-mask-image: linear-gradient(0deg, #000 30%, transparent); mask-image: linear-gradient(0deg, #000 30%, transparent);
+  }
+  #top-bar::after {
+    inset: 0 0 auto; height: 96px; opacity: .4;
+    -webkit-mask-image: linear-gradient(180deg, #000 30%, transparent); mask-image: linear-gradient(180deg, #000 30%, transparent);
+  }
+  #bottom-dock::before {
+    background:
+      radial-gradient(60% 70% at 26% 100%, rgb(214 160 96 / .07), transparent 70%),
+      linear-gradient(0deg, rgb(10 9 7 / .94), rgb(10 9 7 / .84) 36%, rgb(10 9 7 / .52) 66%, rgb(10 9 7 / 0));
+  }
+  #top-bar::before { background: linear-gradient(180deg, rgb(10 9 7 / .82), rgb(10 9 7 / .46) 48%, rgb(10 9 7 / 0)); }
+
+  /* ---------- Tiles: a bevel, not a tint ---------- */
+  /* The browser tile is a 4.5 % white wash; on the desktop it vanished into the shade. A top-lit face and a
+   * one-pixel catch light make each order an object to press. */
+  #command-grid .cmd-btn {
+    background: linear-gradient(180deg, rgb(255 246 228 / .075), rgb(255 246 228 / .025));
+    box-shadow: inset 0 1px 0 rgb(255 246 228 / .08), inset 0 -1px 0 rgb(0 0 0 / .35);
+  }
+  #command-grid .cmd-btn:is(:not([aria-disabled="true"]):hover, :focus-visible) {
+    background: linear-gradient(180deg, rgb(255 236 200 / .13), rgb(255 236 200 / .045));
+    box-shadow: inset 0 1px 0 rgb(255 236 200 / .16), inset 0 -1px 0 rgb(0 0 0 / .35), 0 0 0 1px rgb(220 184 115 / .28);
+  }
+  #command-grid .cmd-btn.active { box-shadow: inset 0 1px 0 rgb(255 236 200 / .16), 0 0 0 1px rgb(220 184 115 / .55); }
+  #command-grid .cmd-btn[aria-disabled="true"] { background: rgb(255 246 228 / .02); box-shadow: inset 0 0 0 1px rgb(255 246 228 / .07); }
+
+  /* ---------- Ink: icons at full strength, set into the tile ---------- */
+  #command-grid .cmd-icon-frame > .hud-svg { width: 28px; height: 28px; color: var(--ui-ink); filter: drop-shadow(0 1px 0 rgb(0 0 0 / .7)); }
+  #command-grid .cmd-btn:not([aria-disabled="true"]):hover .cmd-icon-frame > .hud-svg { color: #f6e6c4; }
+
+  /* ---------- Figures: the name leads, numbers are quiet and even ---------- */
+  #orders-dock .sel-durability > strong { font-weight: 300; font-variant-numeric: tabular-nums; letter-spacing: .01em; }
+  #top-bar .resource strong { font-variant-numeric: tabular-nums; }
+}
+
 /* ---------- Age chooser ---------- */
 /* The browser version's age-branch book, condensed to what the desktop state carries: the price once,
  * then one card per branch with its two ways in. Same warm glass as the command tooltip. */
