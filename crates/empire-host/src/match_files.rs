@@ -1,8 +1,9 @@
 use std::{env, fs, io, path::Path, sync::Arc};
 
+use empire_contracts::generated::SimCommand;
 use empire_sim::{
     content::ContentRegistry,
-    engine::{Engine, MatchConfig},
+    engine::{Engine, MatchConfig, PlayerView, SeatController},
 };
 
 use super::{
@@ -45,18 +46,62 @@ pub fn spawn(
 
 pub(super) fn spawn_engine(
     registry: ContentRegistry,
-    mut config: MatchConfig,
+    config: MatchConfig,
     speed: SimSpeed,
     paused: bool,
 ) -> io::Result<(HostRuntime, BattlefieldMap)> {
+    let (engine, viewer) = create_engine(registry, config)?;
+    spawn_runner(EngineRunner::new(engine, viewer), speed, paused)
+}
+
+pub(super) fn create_engine(
+    registry: ContentRegistry,
+    mut config: MatchConfig,
+) -> io::Result<(Engine, i32)> {
     // The live host publishes replay checkpoints and records incoming orders.
     config.retain_history = Some(true);
     let viewer = config.players.first().map_or(-1, |player| player.player_id);
-    let engine = Engine::new_live(Arc::new(registry), config).map_err(io::Error::other)?;
-    let map = BattlefieldMap::from_opening(engine.world());
-    let replay = engine.export_replay().map_err(io::Error::other)?;
-    HostRuntime::spawn(EngineRunner::new(engine, viewer), replay, speed, paused)
-        .map(|runtime| (runtime, map))
+    let disabled_seats = match env::var("EMPIRE_AI").as_deref() {
+        Err(env::VarError::NotPresent) | Ok("on") => Vec::new(),
+        Ok("off") => config
+            .players
+            .iter()
+            .filter(|p| p.is_ai)
+            .map(|p| p.player_id)
+            .collect(),
+        _ => {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "EMPIRE_AI must be on or off",
+            ));
+        }
+    };
+    let mut engine = Engine::new_live(Arc::new(registry), config).map_err(io::Error::other)?;
+    for seat in disabled_seats {
+        // Keep the seat's settings, fog, economy and replay identity. Only its controller stops.
+        engine.set_controller(seat, InactiveSeat);
+    }
+    Ok((engine, viewer))
+}
+
+struct InactiveSeat;
+impl SeatController for InactiveSeat {
+    fn should_decide(&self, _: u32, _: i32) -> bool {
+        false
+    }
+    fn decide(&mut self, _: &PlayerView) -> Vec<SimCommand> {
+        Vec::new()
+    }
+}
+
+pub(super) fn spawn_runner(
+    runner: EngineRunner,
+    speed: SimSpeed,
+    paused: bool,
+) -> io::Result<(HostRuntime, BattlefieldMap)> {
+    let map = BattlefieldMap::from_opening(runner.engine().world());
+    let replay = runner.engine().export_replay().map_err(io::Error::other)?;
+    HostRuntime::spawn(runner, replay, speed, paused).map(|runtime| (runtime, map))
 }
 
 fn read_json<T>(path: &Path, parse: impl FnOnce(&[u8]) -> serde_json::Result<T>) -> io::Result<T> {

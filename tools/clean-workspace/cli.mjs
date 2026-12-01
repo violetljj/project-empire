@@ -4,8 +4,9 @@ import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { queueJob } from '../job-lock/run.mjs';
 
-const usage = `node tools/clean-workspace/cli.mjs cache|tmp [--preview]
-  cache keeps the 8 latest project builds, third-party builds used within 14 days and incremental builds used within 7 days.
+const usage = `node tools/clean-workspace/cli.mjs cache [--preview] [--build-trace <Cargo JSONL>]
+  cache protects the promoted native desktop debug build and its dependency closure from the successful Cargo trace.
+node tools/clean-workspace/cli.mjs tmp [--preview]
   tmp cleans task directories older than 48 hours, respecting tmp-protect.json and live worktrees.
 node tools/clean-workspace/cli.mjs target|stale|stamp
   --evidence <Cargo reference JSON>  (optional for target)
@@ -34,6 +35,7 @@ exact map of relative file paths to SHA-256 hashes. Each entry must be idle for 
 const { positionals, values } = parseArgs({ allowPositionals: true, options: {
   evidence: { type: 'string' }, plan: { type: 'string' }, apply: { type: 'boolean' }, help: { type: 'boolean' },
   preview: { type: 'boolean' },
+  'build-trace': { type: 'string' },
 } });
 if (values.help) {
   console.log(usage);
@@ -41,9 +43,11 @@ if (values.help) {
   try {
     if (process.platform !== 'win32' || values.apply || values.evidence || values.plan) throw new Error(usage);
     const [mode] = positionals;
+    if (mode !== 'cache' && values['build-trace']) throw new Error(usage);
     const script = fileURLToPath(new URL('./maintenance.ps1', import.meta.url));
     const command = ['pwsh', '-NoProfile', '-NonInteractive', '-File', script, '-Mode', mode];
     if (values.preview) command.push('-Preview');
+    if (values['build-trace']) command.push('-BuildTrace', resolve(values['build-trace']));
     process.exitCode = await queueJob(`clean:${mode}`, command, { exclusive: true });
   } catch (error) {
     console.error(error.message);
@@ -52,7 +56,7 @@ if (values.help) {
 } else {
   try {
     const [mode] = positionals;
-    if (values.preview || positionals.length !== 1 || !['target', 'stale', 'stamp'].includes(mode)
+    if (values.preview || values['build-trace'] || positionals.length !== 1 || !['target', 'stale', 'stamp'].includes(mode)
       || (mode !== 'target' && values.evidence) || (values.apply && !values.plan)
       || (mode === 'stamp' && values.plan)) throw new Error(usage);
     if (process.platform !== 'win32') throw new Error('This workspace cleaner requires the Windows file-lock provider');

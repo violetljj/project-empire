@@ -79,8 +79,13 @@ fn start_session(
     if runtime.is_some() {
         return;
     }
+    let scenario = std::env::var("EMPIRE_SCENARIO").ok();
     let session =
-        if let Some(session) = match_files::spawn_from_env(settings.speed, settings.paused) {
+        if let Some(name) = scenario.as_deref() {
+            empire_host::scenarios::spawn(name, REGISTRY, settings.speed, settings.paused).inspect(|(runtime, _)| {
+                info!("EMPIRE_SCENARIO name={name} tick={}", runtime.sample_view().current.tick);
+            })
+        } else if let Some(session) = match_files::spawn_from_env(settings.speed, settings.paused) {
             session
         } else if std::env::var_os("EMPIRE_FAKE_UNITS").is_some() {
             match spawn_fake(&settings) {
