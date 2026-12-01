@@ -3,17 +3,16 @@ mod research;
 
 use crate::ai::opening_plan::{OpeningCatalog, OpeningPlan, center};
 use crate::ai::{
-    AdvanceMode, AdvanceRequest, AgeAdvancement, BasePlanner, KnownHarvestJobs, OrderBudget,
-    TacticalFrame, has_tag, naval_building, resource_priorities::ceil_quotient, trained_units,
+    AdvanceRequest, AgeAdvancement, BasePlanner, KnownHarvestJobs, OrderBudget, TacticalFrame,
+    breaks_buildings, has_tag, naval_building, resource_priorities::ceil_quotient, trained_units,
 };
-use empire_contracts::generated::{EntityDef, SimCommand};
+use empire_contracts::generated::{AgeId, EntityDef, ProductionQueueItemViewKind, SimCommand};
 use research::OpeningResearch;
 use std::collections::BTreeMap;
 
 #[derive(Default)]
 pub(super) struct OpeningProduction {
     advance: AgeAdvancement,
-    age_center: Option<u32>,
     jobs: BTreeMap<u32, Recruit>,
     research: OpeningResearch,
 }
@@ -30,9 +29,6 @@ impl OpeningProduction {
         self.advance.observe(frame.view);
         self.research.observe(frame);
         let own = frame.own.items();
-        self.age_center = self
-            .age_center
-            .filter(|id| own.iter().any(|e| e.id == *id && e.is_complete));
         self.jobs.retain(|&id, job| {
             own.iter().any(|e| e.id == id && e.is_complete)
                 && (frame.view.tick < job.until
@@ -48,7 +44,13 @@ impl OpeningProduction {
         frame: &TacticalFrame<'_>,
         next: Option<&empire_contracts::generated::AgeDef>,
     ) -> bool {
-        self.age_center.is_some() || self.advance.pending(frame.view, next)
+        self.advance.pending(frame.view, next)
+            || frame.own.items().iter().any(|building| {
+                building
+                    .production_queue
+                    .iter()
+                    .any(|item| item.kind == ProductionQueueItemViewKind::Age)
+            })
     }
 
     pub(super) fn military_jobs(&self, frame: &TacticalFrame<'_>) -> usize {
@@ -86,7 +88,7 @@ impl OpeningProduction {
                         .is_some_and(|d| d.production.is_some() && !naval_building(d))
                     && !self.jobs.contains_key(&e.id)
                     && !self.research.uses(e.id)
-                    && self.age_center != Some(e.id)
+                    && e.production_queue.is_empty()
             })
             .collect();
         if let Some(age) = plan.age.filter(|_| {
@@ -105,7 +107,8 @@ impl OpeningProduction {
                     .copied()
                     .find(|e| e.is_complete && center(frame.definition(e)))
             })
-            && self.advance.start(
+        {
+            self.advance.start(
                 frame,
                 budget,
                 AdvanceRequest {
@@ -116,9 +119,7 @@ impl OpeningProduction {
                     disabled: &config.disabled,
                 },
                 |def, budget| base.place_landmark(frame, budget, def, &config.disabled),
-            ) == Some(AdvanceMode::Queue)
-        {
-            self.age_center = Some(tc.id);
+            );
         }
         let mut workers = frame.workers.len()
             + self
@@ -136,6 +137,18 @@ impl OpeningProduction {
                 .jobs
                 .values()
                 .filter(|j| plan.military_scores.contains_key(j.def_id.as_str()))
+                .count();
+        let mut siege = frame
+            .army
+            .iter()
+            .filter(|unit| breaks_buildings(frame.definition(unit)))
+            .count()
+            + self
+                .jobs
+                .values()
+                .filter(|job| {
+                    breaks_buildings(config.definitions.get(job.def_id.as_str()).copied())
+                })
                 .count();
         let mut queued_population: i32 = self.jobs.values().map(|j| j.population).sum();
         let previous_id = frame.own.items().last().map_or(0, |e| e.id);
@@ -170,6 +183,7 @@ impl OpeningProduction {
             });
             for unit in roster {
                 let villager = unit.gatherer.is_some();
+                let breaker = breaks_buildings(Some(unit));
                 if villager && workers >= plan.worker_goal
                     || !villager
                         && (army >= plan.army_goal
@@ -183,6 +197,14 @@ impl OpeningProduction {
                     continue;
                 }
                 if !villager
+                    && !breaker
+                    && siege < plan.siege_goal
+                    && view.population + queued_population + unit.population_cost + 3
+                        > view.population_cap + ready_housing(frame, unit)
+                {
+                    continue;
+                }
+                if !villager
                     && plan.threat.is_none()
                     && workers
                         < plan
@@ -192,6 +214,18 @@ impl OpeningProduction {
                     && unit.cost.as_ref().is_some_and(|cost| {
                         cost.food > 0 && budget.funds().food < cost.food + worker_food
                     })
+                {
+                    continue;
+                }
+                if !villager
+                    && view.age != AgeId::Dark
+                    && plan.threat.is_none()
+                    && army >= super::super::assault_size(view.age, frame.profile) as usize
+                    && frame.workers.len() >= plan.age_workers
+                    && let (Some(age), Some(cost)) = (plan.age, unit.cost.as_ref())
+                    && !self.advancing(frame, plan.age)
+                    && (cost.gold > 0 && budget.funds().gold < age.advance_cost.gold + cost.gold
+                        || cost.food > 0 && budget.funds().food < age.advance_cost.food + cost.food)
                 {
                     continue;
                 }
@@ -217,6 +251,7 @@ impl OpeningProduction {
                     queued_population += unit.population_cost;
                     workers += usize::from(villager);
                     army += usize::from(!villager);
+                    siege += usize::from(breaker);
                     break;
                 }
             }

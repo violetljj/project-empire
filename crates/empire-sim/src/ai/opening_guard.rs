@@ -5,7 +5,7 @@ use crate::ai::{
     scout_memory::position,
 };
 use crate::engine::VisibleEntityView as Unit;
-use empire_contracts::generated::{EntityActionState as Action, EntityKind};
+use empire_contracts::generated::{AbilityDef, EntityActionState as Action, EntityKind};
 use std::cmp::Reverse;
 
 #[derive(Default)]
@@ -20,8 +20,21 @@ impl OpeningGuard {
         budget: &mut OrderBudget<'_>,
         micro: &mut UnitMicro,
         scout: Option<u32>,
+        abilities: &[AbilityDef],
     ) {
         micro.break_lost_focus(frame, budget);
+        let field: Vec<_> = frame
+            .army
+            .iter()
+            .copied()
+            .filter(|unit| {
+                scout != Some(unit.id)
+                    && frame.definition(unit).is_some_and(|d| !has_tag(d, "siege"))
+            })
+            .collect();
+        self.combined.regroup(frame, budget, micro, &field);
+        micro.skirmish(frame, budget, &field);
+        micro.activate_abilities(frame, budget, abilities);
         let Some(home) = frame.home.filter(|_| !frame.army.is_empty()) else {
             return;
         };

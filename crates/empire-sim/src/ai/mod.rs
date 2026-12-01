@@ -21,7 +21,6 @@ mod economy_manager;
 mod edicts;
 mod field_roles;
 mod fortifications;
-#[cfg(test)]
 mod harbor_survey;
 mod harvest_assignments;
 mod harvest_routes;
@@ -30,12 +29,9 @@ mod harvest_scores;
 mod harvest_sources;
 mod march_discipline;
 mod military;
-#[cfg(test)]
 mod opening_controller;
 mod opening_economy;
-#[cfg(test)]
 mod opening_infrastructure;
-#[cfg(test)]
 mod opening_plan;
 mod resource_memory;
 mod resource_priorities;
@@ -49,11 +45,9 @@ mod spatial_buckets;
 mod strategic_intent;
 mod strategic_posture;
 mod targeting;
-#[cfg(test)]
 mod trade_governance;
 mod treaty;
 mod unit_micro;
-#[cfg(test)]
 mod wildlife_orders;
 mod wildlife_routes;
 mod worker_shelter;
@@ -77,8 +71,8 @@ pub use countdown::{
 };
 pub use decision_cadence::SeatCadence;
 pub use difficulty::{
-    DifficultyRules, accelerated_opening, advance_interval, cadence_phase,
-    combat_interval, difficulty_rules,
+    DifficultyRules, accelerated_opening, advance_interval, cadence_phase, combat_interval,
+    difficulty_rules,
 };
 pub use diplomacy::DiplomacyAgent;
 pub use doctrine::{DoctrineCatalog, resolve_civ_doctrine};
@@ -97,6 +91,7 @@ pub use military::{
     MilitaryRankInput, MilitaryRanking, Posture, RankedProducer, booming_worker_goal,
     rank_military, trained_units,
 };
+pub(crate) use opening_controller::OpeningController;
 pub use resource_memory::{ResourceMemory, ResourceObservations};
 pub use resource_priorities::{GatherDemand, OreShortfall, SpendingGoal, resource_priorities};
 pub use scout_memory::{Definitions, ScoutMemory, Sighting, observe_sight};
@@ -115,7 +110,6 @@ pub use targeting::{
 };
 pub use treaty::{TreatyMuster, next_treaty_decision, treaty_active};
 pub use unit_micro::{MarchOrder, UnitMicro};
-#[cfg(test)]
 use wildlife_orders::WildlifeOrders;
 pub use wildlife_routes::{WildlifeRoutes, can_harvest_on_land, carcass};
 pub use worker_shelter::{KnownHarvestJobs, WorkerShelter};

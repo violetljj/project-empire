@@ -2,6 +2,7 @@ import { execFile, spawn, type ChildProcess } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { dirname, join, resolve } from 'node:path';
+import { createInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
 import { parseArgs, promisify } from 'node:util';
 import { plan, type Mode, type Step } from './planner.js';
@@ -122,6 +123,12 @@ function run(step: Step): Promise<Result> {
     for (const pipe of [child.stdout, child.stderr]) {
       pipe.setEncoding('utf8');
       pipe.on('data', (chunk: string) => { tail = (tail + chunk).slice(-tailLimit); });
+    }
+    if (step.id === 'sim:fixed-rules') {
+      const lines = createInterface({ input: child.stdout });
+      lines.on('line', line => {
+        if (/^\[fixed-rules\] (?:START|PROGRESS) /.test(line)) console.log(line);
+      });
     }
     child.once('error', error => { tail += '\n' + error.message; });
     child.once('close', (code, signal) => {

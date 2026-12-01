@@ -89,9 +89,12 @@ describe('release and visual modes', () => {
   it('runs Rust checks in one lane alongside the TS gate checks', () => {
     const result = plan('gate', ['docs/tasks/example.md']);
     expect(result.filter(row => !row.after?.length).map(row => row.id).sort()).toEqual([
-      'assets:validate', 'cargo:clippy', 'contracts:check', 'data:lint', 'sim:arena', 'squad:status', 'test:fast', 'typecheck',
+      'assets:validate', 'cargo:clippy', 'contracts:check', 'data:lint', 'sim:arena', 'sim:fixed-rules', 'squad:status', 'test:fast', 'typecheck',
     ]);
     expect(step(result, 'cargo:clippy')).toMatchObject({ command: 'cargo', args: ['clippy', '--workspace', '--jobs', '6', '--', '-D', 'warnings'] });
+    expect(step(result, 'sim:fixed-rules')).toEqual({
+      id: 'sim:fixed-rules', command: 'node', args: ['tools/sim-parity/fixed-rules.mjs'],
+    });
     expect(step(result, 'cargo:test')).toEqual({
       id: 'cargo:test', command: 'cargo', args: ['test', '--workspace', '--jobs', '6'], after: ['cargo:clippy'],
     });

@@ -43,7 +43,7 @@ pub(super) fn spawn_engine(
     // The live host publishes replay checkpoints and records incoming orders.
     config.retain_history = Some(true);
     let viewer = config.players.first().map_or(-1, |player| player.player_id);
-    let engine = Engine::new(Arc::new(registry), config).map_err(io::Error::other)?;
+    let engine = Engine::new_live(Arc::new(registry), config).map_err(io::Error::other)?;
     let map = BattlefieldMap::from_opening(engine.world());
     let replay = engine.export_replay().map_err(io::Error::other)?;
     HostRuntime::spawn(

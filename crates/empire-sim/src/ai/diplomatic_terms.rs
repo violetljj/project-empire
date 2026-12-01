@@ -1,7 +1,8 @@
 use super::{
     Diplomacy, DiplomacyAgent, OrderBudget, Personality, PublicSeat, STANCE_COOLDOWN, Stance,
-    TacticalFrame, has_tag,
+    TacticalFrame,
 };
+use crate::ai::opening_plan::center;
 use empire_contracts::generated::{SimCommand, SimCommandProposeTermsKind, TermsKind};
 
 impl DiplomacyAgent {
@@ -38,39 +39,36 @@ impl DiplomacyAgent {
         };
         let hostile =
             |r: &PublicSeat| r.our_stance == Stance::Enemy || r.their_stance == Stance::Enemy;
-        let mut no_centers = None;
-        let mut no_production = None;
-        let mut willing = |kind, rival: &PublicSeat, bonus| {
+        let home_intact = frame
+            .own
+            .items()
+            .iter()
+            .any(|unit| unit.is_complete && center(frame.definition(unit)));
+        let can_recruit = frame.own.items().iter().any(|site| {
+            site.is_complete
+                && frame
+                    .definition(site)
+                    .and_then(|d| d.production.as_ref())
+                    .is_some_and(|p| !p.trainable_ids.is_empty())
+        });
+        let willing = |kind, rival: &PublicSeat, bonus: i32| {
             let war_weariness = view.war_weariness;
+            let power = i64::from(rival.power);
             if kind == TermsKind::Surrender {
-                return war_weariness >= 90 - bonus
-                    && *no_production.get_or_insert_with(|| {
-                        !view.own_entities.iter().any(|e| {
-                            e.is_complete
-                                && frame
-                                    .definition(e)
-                                    .and_then(|d| d.production.as_ref())
-                                    .is_some_and(|p| !p.trainable_ids.is_empty())
-                        })
-                    });
+                return !home_intact
+                    && frame.army.len() <= 3
+                    && 100 * dip.own_power < 35 * power
+                    && war_weariness >= if can_recruit { 55 - bonus } else { 34 - bonus };
             }
             if view.diplomacy_locked || view.overlord_id.is_some() || rival.overlord_id.is_some() {
                 return false;
             }
-            let power = i64::from(rival.power);
             if kind == TermsKind::Vassalage {
-                return dip.own_power < power
-                    && (dip.own_power * 100 < power * i64::from(30 + bonus)
-                        && war_weariness >= 75 - bonus
-                        || *no_centers.get_or_insert_with(|| {
-                            !view.own_entities.iter().any(|e| {
-                                frame
-                                    .definition(e)
-                                    .is_some_and(|d| has_tag(d, "town_center"))
-                            })
-                        }));
+                return 100 * dip.own_power < power * i64::from(30 + bonus)
+                    && war_weariness >= 65 - bonus;
             }
-            dip.own_power * 100 < power * i64::from(45 + bonus) && war_weariness >= 60 - bonus
+            (100 * dip.own_power < power * i64::from(65 + bonus) && war_weariness >= 38 - bonus)
+                || (war_weariness >= 72 - bonus && dip.attacked_by(rival))
         };
         let offer = view.incoming_offers.iter().find(|offer| {
             offer.to_player_id == view.player_id

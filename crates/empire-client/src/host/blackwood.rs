@@ -1,6 +1,6 @@
 use std::io;
 
-use empire_contracts::generated::ReplayPlayer;
+use empire_contracts::generated::{ReplayPlayer, ReplayPlayerAiDifficulty};
 use empire_sim::{content::ContentRegistry, engine::MatchConfig, mapgen::generate_blackwood_pass};
 
 use super::{BattlefieldMap, HostRuntime, HostSettings, match_files::spawn_engine};
@@ -22,8 +22,8 @@ fn opening() -> io::Result<(ContentRegistry, MatchConfig)> {
         civ_id: civ_id.into(),
         team: seat as i32 + 1,
         color_index: seat as i32,
-        is_ai: false,
-        ai_difficulty: None,
+        is_ai: seat != 0,
+        ai_difficulty: (seat != 0).then_some(ReplayPlayerAiDifficulty::Standard),
     })
     .collect::<Vec<_>>();
     let map =

@@ -139,6 +139,32 @@ impl Engine {
             checkpoint,
         })
     }
+
+    /// Start a playable native match with gameplay systems and configured AI seats.
+    pub fn new_live(
+        registry: Arc<ContentRegistry>,
+        config: MatchConfig,
+    ) -> Result<Self, EngineError> {
+        let catalog = Arc::new(crate::ai::AiCatalog::from_registry(&registry)?);
+        let mut engine = Self::new(registry, config)?;
+        engine.install_gameplay_systems();
+        engine.set_controller_factory(move |difficulty| {
+            Box::new(crate::ai::OpeningController::new(
+                Arc::clone(&catalog),
+                difficulty,
+            ))
+        });
+        engine.install_configured_ai();
+        Ok(engine)
+    }
+
+    pub(crate) fn install_gameplay_systems(&mut self) {
+        self.add_system(crate::economy::EconomySystem::default());
+        self.add_system(crate::rules::RulesSystem);
+        self.add_system(crate::nav::MovementSystem::default());
+        self.add_system(crate::combat::CombatSystem::default());
+    }
+
     pub fn world(&self) -> &World {
         &self.world
     }

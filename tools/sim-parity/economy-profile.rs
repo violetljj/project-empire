@@ -2,6 +2,8 @@ use std::{
     collections::BTreeMap,
     error::Error,
     fs,
+    io::{self, Write},
+    num::NonZeroUsize,
     sync::{
         Arc,
         atomic::{AtomicU64, Ordering},
@@ -261,7 +263,9 @@ fn run(
     registry: &Arc<ContentRegistry>,
     path: &str,
     fail_fast: bool,
+    progress_every: Option<NonZeroUsize>,
 ) -> Result<bool, Box<dyn Error>> {
+    let replay_started = Instant::now();
     let Trace {
         config,
         hashes,
@@ -278,6 +282,7 @@ fn run(
     if hashes.len() < sample_start as usize + 2 {
         return Err("the trace needs an initial hash and a nonempty sample window".into());
     }
+    let total_ticks = hashes.len() - 1;
     let mut engine = Engine::new(Arc::clone(registry), config)?;
     let elapsed_ns = Arc::new(AtomicU64::new(0));
     engine.add_system(TimedEconomy {
@@ -397,6 +402,18 @@ fn run(
                 first_mismatch = Some((boundary, expected, actual));
             }
         }
+        if let Some(interval) = progress_every
+            && boundary != 0
+            && (boundary.is_multiple_of(interval.get()) || boundary == total_ticks)
+        {
+            let mut output = io::stdout().lock();
+            writeln!(
+                output,
+                "FIXED_RULES_PROGRESS {boundary} {total_ticks} {}",
+                replay_started.elapsed().as_millis()
+            )?;
+            output.flush()?;
+        }
     }
 
     let count = samples.len();
@@ -426,11 +443,15 @@ fn main() -> Result<(), Box<dyn Error>> {
         .next()
         .ok_or("usage: economy-profile [--fail-fast] <registry.json> <trace.json>...")?;
     let registry = Arc::new(ContentRegistry::from_json(&fs::read(registry_path)?)?);
+    let progress_every = std::env::var("EMPIRE_FIXED_RULES_PROGRESS_EVERY")
+        .ok()
+        .map(|value| value.parse::<NonZeroUsize>())
+        .transpose()?;
     let mut count = 0;
     let mut passed = true;
     for path in args {
         count += 1;
-        passed &= run(&registry, &path, fail_fast)?;
+        passed &= run(&registry, &path, fail_fast, progress_every)?;
     }
     if count == 0 {
         return Err("provide at least one economy trace".into());
