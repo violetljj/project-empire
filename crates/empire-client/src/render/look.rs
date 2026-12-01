@@ -7,7 +7,7 @@ use bevy::anti_alias::smaa::Smaa;
 use bevy::camera::{Exposure, Hdr, ScalingMode};
 use bevy::core_pipeline::tonemapping::Tonemapping;
 use bevy::light::{CascadeShadowConfigBuilder, FogVolume, GlobalAmbientLight, VolumetricFog, VolumetricLight};
-use bevy::pbr::{ContactShadows, ScreenSpaceAmbientOcclusion};
+use bevy::pbr::ScreenSpaceAmbientOcclusion;
 use bevy::post_process::bloom::Bloom;
 use bevy::post_process::effect_stack::Vignette;
 use bevy::prelude::*;
@@ -149,8 +149,9 @@ fn stage(
             Msaa::Off,
             // Keep the orthographic projection steady between frames.
             Smaa::default(),
+            // Bevy's contact-shadow ray march assumes perspective depth.
+            // This orthographic view uses the cascaded shadow maps and SSAO.
             ScreenSpaceAmbientOcclusion::default(),
-            ContactShadows::default(),
             Projection::from(OrthographicProjection {
                 scaling_mode: ScalingMode::FixedVertical { viewport_height: zoom() },
                 ..OrthographicProjection::default_3d()
