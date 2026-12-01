@@ -64,6 +64,109 @@ pub struct ChronicleEntry {
     pub y: Option<i32>,
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub enum DesktopEntityActivity {
+    #[serde(rename = "idle")]
+    Idle,
+    #[serde(rename = "move")]
+    Move,
+    #[serde(rename = "attack")]
+    Attack,
+    #[serde(rename = "gather")]
+    Gather,
+    #[serde(rename = "build")]
+    Build,
+    #[serde(rename = "death")]
+    Death,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct DesktopEntityState {
+    pub activity: DesktopEntityActivity,
+    #[serde(rename = "hpPermille")]
+    pub hp_permille: i32,
+    #[serde(rename = "buildPermille", skip_serializing_if = "Option::is_none")]
+    pub build_permille: Option<i32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub carrying: Option<ResourceType>,
+    #[serde(rename = "deathTick", skip_serializing_if = "Option::is_none")]
+    pub death_tick: Option<u32>,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub enum DesktopHudActionKind {
+    #[serde(rename = "train")]
+    Train,
+    #[serde(rename = "research")]
+    Research,
+    #[serde(rename = "advance_age")]
+    AdvanceAge,
+    #[serde(rename = "cancel_train")]
+    CancelTrain,
+    #[serde(rename = "build")]
+    Build,
+    #[serde(rename = "target")]
+    Target,
+    #[serde(rename = "terms")]
+    Terms,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct DesktopHudActionRequest {
+    #[serde(rename = "actionId")]
+    pub action_id: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct DesktopHudAction {
+    pub id: String,
+    pub kind: DesktopHudActionKind,
+    pub label: String,
+    pub enabled: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct DesktopHudQueueItem {
+    #[serde(rename = "buildingId")]
+    pub building_id: u32,
+    pub index: i32,
+    pub item: ProductionQueueItemView,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct DesktopHudSelectionItem {
+    #[serde(rename = "entityId")]
+    pub entity_id: u32,
+    #[serde(rename = "ownerId")]
+    pub owner_id: i32,
+    #[serde(rename = "defId")]
+    pub def_id: String,
+    pub kind: EntityKind,
+    #[serde(rename = "hpPermille")]
+    pub hp_permille: i32,
+    #[serde(rename = "buildPermille", skip_serializing_if = "Option::is_none")]
+    pub build_permille: Option<i32>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct DesktopHudState {
+    pub tick: u32,
+    #[serde(rename = "playerId")]
+    pub player_id: i32,
+    pub resources: ResourceBundle,
+    pub population: i32,
+    #[serde(rename = "populationCap")]
+    pub population_cap: i32,
+    pub age: AgeId,
+    pub selection: Vec<DesktopHudSelectionItem>,
+    #[serde(rename = "productionQueue")]
+    pub production_queue: Vec<DesktopHudQueueItem>,
+    pub actions: Vec<DesktopHudAction>,
+    #[serde(rename = "matchEnded")]
+    pub match_ended: bool,
+    pub defeated: bool,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct DiplomaticOfferTribute {
     #[serde(skip_serializing_if = "Option::is_none")]

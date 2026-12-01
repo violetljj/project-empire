@@ -1,6 +1,6 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
-  "$comment": "Source SHA-256 d4adbb68909e80f00b6a0584efd3f12b56c3e3287d9b4d44ae3073ffbc9b25c8",
+  "$comment": "Source SHA-256 7710ff85f8c5e2682031a0bb73b05cbc282ac290092c4f40b480c8755d75fb7f",
   "definitions": {
     "AgeId": {
       "type": "string",
@@ -4187,6 +4187,229 @@
         "playerIds",
         "title",
         "detail"
+      ],
+      "additionalProperties": false
+    },
+    "DesktopEntityActivity": {
+      "type": "string",
+      "enum": [
+        "idle",
+        "move",
+        "attack",
+        "gather",
+        "build",
+        "death"
+      ]
+    },
+    "DesktopEntityState": {
+      "type": "object",
+      "properties": {
+        "activity": {
+          "$ref": "#/definitions/DesktopEntityActivity"
+        },
+        "hpPermille": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 1000
+        },
+        "buildPermille": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 1000,
+          "x-zod-optional": true
+        },
+        "carrying": {
+          "$ref": "#/definitions/ResourceType",
+          "x-zod-optional": true
+        },
+        "deathTick": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 4294967295,
+          "x-zod-optional": true
+        }
+      },
+      "required": [
+        "activity",
+        "hpPermille"
+      ],
+      "additionalProperties": false
+    },
+    "DesktopHudActionKind": {
+      "type": "string",
+      "enum": [
+        "train",
+        "research",
+        "advance_age",
+        "cancel_train",
+        "build",
+        "target",
+        "terms"
+      ]
+    },
+    "DesktopHudActionRequest": {
+      "type": "object",
+      "properties": {
+        "actionId": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "actionId"
+      ],
+      "additionalProperties": false
+    },
+    "DesktopHudAction": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "kind": {
+          "$ref": "#/definitions/DesktopHudActionKind"
+        },
+        "label": {
+          "type": "string",
+          "minLength": 1
+        },
+        "enabled": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "id",
+        "kind",
+        "label",
+        "enabled"
+      ],
+      "additionalProperties": false
+    },
+    "DesktopHudQueueItem": {
+      "type": "object",
+      "properties": {
+        "buildingId": {
+          "type": "integer",
+          "exclusiveMinimum": 0,
+          "maximum": 4294967295
+        },
+        "index": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "item": {
+          "$ref": "#/definitions/ProductionQueueItemView"
+        }
+      },
+      "required": [
+        "buildingId",
+        "index",
+        "item"
+      ],
+      "additionalProperties": false
+    },
+    "DesktopHudSelectionItem": {
+      "type": "object",
+      "properties": {
+        "entityId": {
+          "type": "integer",
+          "exclusiveMinimum": 0,
+          "maximum": 4294967295
+        },
+        "ownerId": {
+          "type": "integer"
+        },
+        "defId": {
+          "type": "string"
+        },
+        "kind": {
+          "$ref": "#/definitions/EntityKind"
+        },
+        "hpPermille": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 1000
+        },
+        "buildPermille": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 1000,
+          "x-zod-optional": true
+        }
+      },
+      "required": [
+        "entityId",
+        "ownerId",
+        "defId",
+        "kind",
+        "hpPermille"
+      ],
+      "additionalProperties": false
+    },
+    "DesktopHudState": {
+      "type": "object",
+      "properties": {
+        "tick": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 4294967295
+        },
+        "playerId": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "resources": {
+          "$ref": "#/definitions/ResourceBundle"
+        },
+        "population": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "populationCap": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "age": {
+          "$ref": "#/definitions/AgeId"
+        },
+        "selection": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/DesktopHudSelectionItem"
+          }
+        },
+        "productionQueue": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/DesktopHudQueueItem"
+          }
+        },
+        "actions": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/DesktopHudAction"
+          }
+        },
+        "matchEnded": {
+          "type": "boolean"
+        },
+        "defeated": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "tick",
+        "playerId",
+        "resources",
+        "population",
+        "populationCap",
+        "age",
+        "selection",
+        "productionQueue",
+        "actions",
+        "matchEnded",
+        "defeated"
       ],
       "additionalProperties": false
     },
