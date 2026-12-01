@@ -7,6 +7,7 @@ use serde::Deserialize;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::OnceLock;
 
+mod autonomous;
 mod geometry;
 mod opening;
 mod tactics;

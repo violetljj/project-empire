@@ -1,12 +1,13 @@
 use super::{
     NationRules, Opening, OrderBudget, Posture, PostureDirector, ScoutMemory, SpendingGoal,
-    TacticalFrame, accelerated_opening, choose_branch, home_incursion, resource_priorities,
+    StrategicOperation, TacticalFrame, accelerated_opening, assault_size, choose_branch, has_tag,
+    home_incursion, resource_priorities,
 };
 use crate::ai::military::{MilitaryRankInput, rank_military, trained_units};
 use crate::engine::VisibleEntityView as Unit;
 use empire_contracts::generated::{
-    AgeDef, CivilizationDefAiPreferredStrategy as Strategy, EntityDef, EntityKind, ResourceBundle,
-    TechDef,
+    AgeDef, AgeId, CampaignDirectiveKind, CivilizationDefAiPreferredStrategy as Strategy,
+    EntityDef, EntityKind, ResourceBundle, SIM_TPS, StrategicIntentGoal, TechDef,
 };
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -18,6 +19,12 @@ pub(super) struct OpeningCatalog<'a> {
     pub techs: Vec<&'a TechDef>,
 }
 
+pub(super) struct OpeningForecast<'a, 'operation> {
+    pub age: Option<&'a AgeDef>,
+    pub advancing: bool,
+    pub operation: &'operation StrategicOperation,
+}
+
 pub(super) struct OpeningPlan<'a> {
     pub posture: Posture,
     pub age: Option<&'a AgeDef>,
@@ -27,8 +34,10 @@ pub(super) struct OpeningPlan<'a> {
     pub threat: Option<&'a Unit>,
     pub worker_goal: usize,
     pub army_goal: usize,
+    pub siege_goal: usize,
     pub yard: Option<&'a EntityDef>,
     pub first_producer: Option<&'a EntityDef>,
+    pub age_site: Option<&'a EntityDef>,
     pub civic: Option<&'a EntityDef>,
     pub military_scores: BTreeMap<String, i64>,
     pub demand: super::GatherDemand,
@@ -41,9 +50,13 @@ impl<'a> OpeningPlan<'a> {
         budget: &OrderBudget<'_>,
         director: &mut PostureDirector,
         options: &OpeningCatalog<'a>,
-        age: Option<&'a AgeDef>,
-        advancing: bool,
+        forecast: OpeningForecast<'a, '_>,
     ) -> Self {
+        let OpeningForecast {
+            age,
+            advancing,
+            operation,
+        } = forecast;
         let OpeningCatalog {
             nation,
             buildings,
@@ -60,11 +73,24 @@ impl<'a> OpeningPlan<'a> {
         let fallback_tags: Vec<_> = favorite.iter().map(|&tag| tag.to_owned()).collect();
         let treaty = super::treaty::treaty_active(view);
         let threat = if treaty { None } else { home_incursion(frame) };
-        let posture = if treaty {
+        let baseline = if treaty {
             Posture::Boom
         } else {
             let opening = preferred.map_or(Opening::Balanced, Opening::Preferred);
             director.evaluate(frame, memory, opening, threat.is_some())
+        };
+        let recent_recall = operation.recall
+            && (threat.is_some()
+                || i64::from(view.tick) - i64::from(operation.intent.since_tick)
+                    < i64::from(30 * SIM_TPS));
+        let posture = if recent_recall {
+            Posture::Defend
+        } else if threat.is_none()
+            && operation.field_kind == Some(CampaignDirectiveKind::RaidEconomy)
+        {
+            Posture::Raid
+        } else {
+            baseline
         };
         let sites: Vec<_> = frame
             .own
@@ -82,18 +108,19 @@ impl<'a> OpeningPlan<'a> {
             .filter(|e| e.is_complete && frame.definition(e).is_some_and(|d| d.age == view.age))
             .count();
         let age_ready = age.is_none_or(|a| completed >= a.required_previous_age_buildings as usize);
+        let dark = view.age == AgeId::Dark;
         let has_two_centers = sites
             .iter()
             .filter(|e| e.is_complete && center(frame.definition(e)))
             .take(2)
             .count()
             == 2;
-        let mut worker_goal = (if age.is_some() {
+        let mut worker_goal = (if dark && age.is_some() {
             rules
                 .target_workers
                 .min(6.max(charter_workers + (rules.target_workers - 24) / 2))
         } else {
-            rules.target_workers
+            rules.target_workers + if view.age == AgeId::Feudal { 0 } else { 8 }
         }) + if has_two_centers { 6 } else { 0 };
         if treaty {
             worker_goal += if rules.micro_depth > 0 { 10 } else { 4 }
@@ -123,13 +150,30 @@ impl<'a> OpeningPlan<'a> {
                     .map(|u| u.count)
                     .sum()
             });
-        let age_workers = worker_goal.min(6.max(charter_workers - grant)) as usize;
+        let age_workers = worker_goal.min(match view.age {
+            AgeId::Dark => 6.max(charter_workers - grant),
+            AgeId::Feudal => (rules.target_workers * 2 / 3).max(12),
+            AgeId::Castle | AgeId::Imperial => rules.target_workers,
+        }) as usize;
         let army = frame.army.len();
         let workers = frame.workers.len();
-        let mut army_goal = (if age.is_some() {
-            2.max(rules.attack_size) + 1 + if threat.is_some() { 4 } else { 0 }
-        } else {
+        let mut army_goal = (if view.age == AgeId::Dark {
+            2.max(rules.attack_size)
+                + 1
+                + match posture {
+                    Posture::Defend => 4,
+                    Posture::Raid => 3,
+                    _ => 0,
+                }
+        } else if view.age == AgeId::Imperial {
             rules.target_workers * 2
+        } else {
+            assault_size(view.age, frame.profile)
+                + match posture {
+                    Posture::Defend => 8,
+                    Posture::Raid => 5,
+                    _ => 3,
+                }
         }) as usize;
         let rapid = accelerated_opening(
             view.tick as i32,
@@ -159,13 +203,13 @@ impl<'a> OpeningPlan<'a> {
                 >= 3.max(army + 2)
         });
         let transition = rules.micro_depth > 0 && age.is_some() && age_ready && !advancing;
-        if transition && workers >= age_workers {
+        if dark && transition && workers >= age_workers {
             let landmark = rules.micro_depth >= 2
                 && age.is_some_and(|a| a.branches.iter().any(|b| b.landmark_building_id.is_some()));
             worker_goal = (age_workers + usize::from(landmark)) as i32;
         }
-        let banking = transition && !assault && !rapid;
-        if banking {
+        let banking = transition && !assault && !rapid && (dark || workers >= age_workers);
+        if dark && banking {
             let rush = matches!(
                 preferred,
                 Some(Strategy::FeudalScoutRush | Strategy::ArcherPush)
@@ -186,6 +230,36 @@ impl<'a> OpeningPlan<'a> {
         }
         let mut own_ids = BTreeSet::new();
         own_ids.extend(sites.iter().map(|e| e.def_id.as_str()));
+        let planned = sites
+            .iter()
+            .filter(|e| frame.definition(e).is_some_and(|d| d.age == view.age))
+            .count();
+        let age_site = age
+            .filter(|age| !dark && planned < age.required_previous_age_buildings as usize)
+            .and_then(|_| {
+                buildings
+                    .iter()
+                    .copied()
+                    .filter(|d| {
+                        d.age == view.age
+                            && !own_ids.contains(d.id.as_str())
+                            && (d.production.is_some()
+                                || has_tag(d, "tech")
+                                || has_tag(d, "market"))
+                    })
+                    .min_by_key(|d| {
+                        let cost = d
+                            .cost
+                            .as_ref()
+                            .map_or([0; 4], super::resource_priorities::resource_parts);
+                        (
+                            !has_tag(d, "siege_production"),
+                            cost[2] + cost[3],
+                            cost[0] + cost[1],
+                            d.id.as_str(),
+                        )
+                    })
+            });
         let army_defs: Vec<_> = frame
             .army
             .iter()
@@ -210,6 +284,20 @@ impl<'a> OpeningPlan<'a> {
             .iter()
             .map(|(id, def)| (id.as_str(), def))
             .collect();
+        let fortified = !dark
+            && memory.contacts().any(|mark| {
+                !mark.vacated
+                    && frame.enemy_definition(&mark.entity).is_some_and(|d| {
+                        d.kind == EntityKind::Building && super::primary_weapon(d).is_some()
+                    })
+            });
+        let siege_goal = if view.age == AgeId::Imperial {
+            4
+        } else if view.age == AgeId::Castle {
+            2
+        } else {
+            0
+        };
         let ranking = rank_military(&MilitaryRankInput {
             rules,
             age: view.age,
@@ -218,8 +306,8 @@ impl<'a> OpeningPlan<'a> {
             profile: frame.profile,
             fallback_tags: &fallback_tags,
             posture,
-            siege_goal: 0,
-            fortified: false,
+            siege_goal,
+            fortified,
             enemy_siege: false,
             crisis: false,
             worker_count: workers,
@@ -244,7 +332,8 @@ impl<'a> OpeningPlan<'a> {
             .producers
             .iter()
             .find(|p| !own_ids.contains(p.definition.id.as_str()));
-        let defer_yard = banking
+        let defer_yard = dark
+            && banking
             && army >= army_goal
             && age.is_some_and(|a| !budget.can_afford(&a.advance_cost));
         let first_producer = if best.is_none() && !defer_yard {
@@ -252,14 +341,25 @@ impl<'a> OpeningPlan<'a> {
         } else {
             None
         };
-        let yard = missing
-            .filter(|p| {
-                !defer_yard
-                    && workers >= barracks_workers
-                    && (best.is_none_or(|b| p.value > b.value + 5)
-                        || !age_ready && p.definition.age == view.age)
+        let siege_yard = (siege_goal > 0 && fortified && workers >= barracks_workers)
+            .then(|| {
+                buildings
+                    .iter()
+                    .copied()
+                    .find(|d| has_tag(d, "siege_production"))
             })
-            .and_then(|p| definitions.get(p.definition.id.as_str()).copied());
+            .flatten()
+            .filter(|d| !own_ids.contains(d.id.as_str()));
+        let yard = siege_yard.or_else(|| {
+            missing
+                .filter(|p| {
+                    !defer_yard
+                        && workers >= barracks_workers
+                        && (best.is_none_or(|b| p.value > b.value + 5)
+                            || !age_ready && p.definition.age == view.age)
+                })
+                .and_then(|p| definitions.get(p.definition.id.as_str()).copied())
+        });
         let desired = ranking.producers.first().and_then(|producer| {
             trained_units(
                 producer.definition,
@@ -295,7 +395,7 @@ impl<'a> OpeningPlan<'a> {
             })
             .flatten();
         let cost = |definition: Option<&'a EntityDef>| definition.and_then(|d| d.cost.as_ref());
-        let demand = resource_priorities(
+        let mut demand = resource_priorities(
             view.age,
             workers,
             budget.funds(),
@@ -331,8 +431,16 @@ impl<'a> OpeningPlan<'a> {
                     82,
                 ),
                 goal(cost(civic), 1, 40),
+                goal(cost(age_site), 1, 90),
             ],
         );
+        if operation.intent.goal == StrategicIntentGoal::SecureGold
+            && operation.site.is_some()
+            && view.resources.gold < 120
+        {
+            let shortfall = 120 - view.resources.gold;
+            demand.weights.gold += (shortfall + 3) / 4;
+        }
         let branch = opening_branch
             .or_else(|| choose_branch(frame, posture, age, &demand.weights, disabled));
         Self {
@@ -344,8 +452,10 @@ impl<'a> OpeningPlan<'a> {
             threat,
             worker_goal: worker_goal as usize,
             army_goal,
+            siege_goal: siege_goal as usize,
             yard,
             first_producer,
+            age_site,
             civic,
             military_scores: ranking
                 .unit_scores

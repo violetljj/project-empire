@@ -38,6 +38,9 @@ const lint = () => tool('data:lint', 'data-lint', '--strict');
 const assets = () => tool('assets:validate', 'asset-validator');
 const status = () => tool('squad:status', 'squad-status');
 const arena = () => tool('sim:arena', 'sim-arena', '--matches', '2', '--ticks', '600', '--workers', '1');
+const fixedRules = (): Step => ({
+  id: 'sim:fixed-rules', command: 'node', args: ['tools/sim-parity/fixed-rules.mjs'],
+});
 const contracts = () => tool('contracts:check', 'contract-gen', '--check');
 const smoke = () => vitest('test:smoke', smokeConfig);
 const cargo = (action: 'check' | 'clippy' | 'test', ...args: string[]): Step => ({
@@ -151,7 +154,7 @@ export function plan(mode: Mode, changed: readonly string[], options: PlanOption
   if (mode === 'gate' || mode === 'full') {
     return [
       typecheck([rootProject]), mode === 'full' ? vitest('test') : vitest('test:fast', fastConfig),
-      arena(), assets(), lint(), status(), contracts(), cargo('clippy', '--', '-D', 'warnings'),
+      arena(), fixedRules(), assets(), lint(), status(), contracts(), cargo('clippy', '--', '-D', 'warnings'),
       { ...cargo('test'), after: ['cargo:clippy'] },
       { id: 'build:vite', command: 'vite', args: ['build'], cwd: 'packages/client', after: ['typecheck'] },
     ];
