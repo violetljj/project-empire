@@ -60,6 +60,9 @@ fn hosts() -> [(&'static str, PathBuf); 3] {
 }
 
 /// `EMPIRE_WEBVIEW2_SCALE=1.5` renders the page as on a 150% display, whatever this monitor's scale.
+/// CSS height the battlefield HUD lays out on (the browser HUD was drawn for 1280×800).
+const HUD_CANVAS_HEIGHT: f64 = 900.0;
+
 fn scale_override() -> Option<f64> {
     std::env::var("EMPIRE_WEBVIEW2_SCALE").ok()?.parse().ok().filter(|scale: &f64| *scale > 0.0)
 }
@@ -182,11 +185,8 @@ impl Pending {
                     G: 0,
                     B: 0,
                 })?;
-            if let Some(scale) = scale_override() {
-                let scaled = controller.0.cast::<ICoreWebView2Controller3>()?;
-                scaled.SetShouldDetectMonitorScaleChanges(false)?;
-                scaled.SetRasterizationScale(scale)?;
-            }
+            // The page's scale is set on every resize (Active::resize), not by the monitor alone.
+            controller.0.cast::<ICoreWebView2Controller3>()?.SetShouldDetectMonitorScaleChanges(false)?;
             let mut bounds = RECT::default();
             GetClientRect(hwnd, &mut bounds)?;
             controller.0.SetBounds(bounds)?;
@@ -285,6 +285,7 @@ impl Pending {
             _device: device,
             signals: self.signals,
             bounds,
+            scale: 0.0,
             _apartment: self.apartment,
         })
     }
@@ -309,12 +310,27 @@ pub(super) struct Active {
     _device: IDCompositionDevice,
     signals: Receiver<HudMessage>,
     bounds: RECT,
+    /// The page's current rasterization scale (CSS pixel to physical pixel).
+    scale: f64,
     _apartment: Apartment,
 }
 
 impl Active {
-    pub(super) fn resize(&mut self, width: i32, height: i32) -> Result<()> {
-        if width > 0 && height > 0 && (self.bounds.right != width || self.bounds.bottom != height) {
+    /// Fits the page to the client area. The page lays out on a canvas about `HUD_CANVAS_HEIGHT` CSS pixels
+    /// tall whatever the screen, so the HUD keeps the browser design's proportions from 720p to 4K; a
+    /// monitor scaled further than that keeps its own scale.
+    pub(super) fn resize(&mut self, width: i32, height: i32, monitor_scale: f64) -> Result<()> {
+        if width <= 0 || height <= 0 {
+            return Ok(());
+        }
+        let scale = scale_override().unwrap_or_else(|| monitor_scale.max(f64::from(height) / HUD_CANVAS_HEIGHT));
+        if (scale - self.scale).abs() > 0.01 {
+            unsafe {
+                self.controller.0.cast::<ICoreWebView2Controller3>()?.SetRasterizationScale(scale)?;
+            }
+            self.scale = scale;
+        }
+        if self.bounds.right != width || self.bounds.bottom != height {
             let bounds = RECT {
                 right: width,
                 bottom: height,

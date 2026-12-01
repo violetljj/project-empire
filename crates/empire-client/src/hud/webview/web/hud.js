@@ -418,8 +418,14 @@ if (host) {
   // Design review in a plain browser.
   const act = (id, kind, label, cost, hotkey, enabled = true) => ({ id, kind, label, cost, hotkey, enabled });
   const base = { tick: 340, playerId: 0, age: 'dark', resources: { food: 325, wood: 300, gold: 150, stone: 200 }, population: 5, populationCap: 10,
-    matchEnded: false, defeated: false, names: { town_center: '城镇中心', villager: '村民', spearman: '长枪兵', archer: '弓手' } };
+    matchEnded: false, defeated: false, names: { town_center: '城镇中心', villager: '村民', spearman: '长枪兵', archer: '弓手' },
+    civId: 'aegis_kingdom', idle: { villagers: 3, military: 1 } };
   const demos = {
+    'demo-unit': { ...base,
+      selection: [{ entityId: 10, ownerId: 0, defId: 'villager', kind: 'unit', hpPermille: 1000 }],
+      inspect: { attack: 3, meleeArmor: 0, pierceArmor: 0, speedMilli: 85, carry: { resource: 'wood', amount: 7, capacity: 10 }, task: 'gather' },
+      productionQueue: [], actions: ['house', 'lumber_camp', 'mill', 'mining_camp', 'farm', 'barracks', 'palisade_wall', 'outpost', 'dock', 'blacksmith']
+        .map((b, i) => act(`build/${b}`, 'build', b, { wood: 50 }, 'QWERADFGZX'[i])).concat([act('target/attack_move', 'target', '攻击移动', null, 'A')]) },
     'demo-one': { ...base,
       selection: [{ entityId: 1, ownerId: 0, defId: 'town_center', kind: 'building', hpPermille: 1000 }],
       productionQueue: [{ buildingId: 1, index: 0, item: { kind: 'unit', id: 'villager', progressTicks: 60, totalTicks: 250 } },
@@ -439,5 +445,18 @@ if (host) {
   const pick = () => render(demos[location.hash.slice(1)] ?? demos['demo-one']);
   addEventListener('hashchange', pick);
   pick();
+  // A 96-tile demo chart: meadow and forest bands, a river, the home corner explored.
+  const n = 96, terrain = [], elevation = [], fog = [];
+  for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) {
+    const river = Math.abs(x - y - 8 + 6 * Math.sin(y / 9)) < 2.2;
+    terrain.push(river ? 6 : (x * 3 + y * 5) % 23 < 6 ? 1 : (x + y) % 17 < 2 ? 2 : 0);
+    elevation.push(Math.max(0, Math.min(35, Math.round(3 + 2 * Math.sin(x / 11) + 2 * Math.cos(y / 13)))).toString(36));
+    const d = Math.hypot(x - 18, y - 20);
+    fog.push(d < 13 ? 2 : d < 26 ? 1 : 0);
+  }
+  minimap.receive({ type: 'map', name: '', w: n, h: n, terrain: terrain.join(''), elevation: elevation.join(''), models: ['town_center', 'villager', 'gold_mine'] });
+  minimap.receive({ type: 'chart', fog: fog.join(''), marks: [180, 200, 0, 20, 0, 160, 220, 0, 3, 1, 210, 180, 0, 3, 1], neutral: [240, 150, 0, 10, 2],
+    memory: [], view: [100, 90, 300, 90, 330, 300, 70, 300] });
+  minimap.setPlayer(0);
 }
 addEventListener('resize', publish);
