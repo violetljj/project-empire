@@ -27,18 +27,36 @@ use super::{
     pointer::{PointerHook, Regions},
 };
 
-const BATTLEFIELD_PAGE: &str = include_str!("battlefield.html");
 const PROTOTYPE_PAGE: &str = include_str!("hud.html");
 const STRESS_PAGE: &str = include_str!("stress.html");
+/// The battlefield HUD, a page in `web/` served from the `hud.empire` host.
+const BATTLEFIELD_URL: &str = "https://hud.empire/index.html";
+
+enum Page {
+    Url(&'static str),
+    Html(&'static str),
+}
 
 /// The battlefield HUD; `EMPIRE_WEBVIEW2_PAGE=stress` loads the hit-routing stress page (`stress.rs`) and
 /// `prototype` the TASK-218 prototype panel that `measure.ps1` drives.
-fn page() -> &'static str {
+fn page() -> Page {
     match std::env::var("EMPIRE_WEBVIEW2_PAGE").as_deref() {
-        Ok("stress") => STRESS_PAGE,
-        Ok("prototype") => PROTOTYPE_PAGE,
-        _ => BATTLEFIELD_PAGE,
+        Ok("stress") => Page::Html(STRESS_PAGE),
+        Ok("prototype") => Page::Html(PROTOTYPE_PAGE),
+        _ => Page::Url(BATTLEFIELD_URL),
     }
+}
+
+/// Virtual hosts the HUD reads from: its own page, styles and script; the browser client's UI art,
+/// textures and fonts (reused as they are); and the client's assets, for rendered portraits.
+fn hosts() -> [(&'static str, PathBuf); 3] {
+    let crate_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    let assets = std::env::var_os("BEVY_ASSET_ROOT").map_or_else(|| crate_dir.clone(), PathBuf::from).join("assets");
+    [
+        ("hud.empire", crate_dir.join("src/hud/webview/web")),
+        ("ui.empire", crate_dir.join("../../packages/client/public")),
+        ("assets.empire", assets),
+    ]
 }
 
 /// `EMPIRE_WEBVIEW2_SCALE=1.5` renders the page as on a 150% display, whatever this monitor's scale.
@@ -174,6 +192,14 @@ impl Pending {
             controller.0.SetBounds(bounds)?;
             controller.0.SetIsVisible(true)?;
             let webview = controller.0.CoreWebView2()?;
+            let mapped = webview.cast::<ICoreWebView2_3>()?;
+            for (host, folder) in hosts() {
+                mapped.SetVirtualHostNameToFolderMapping(
+                    &HSTRING::from(host),
+                    &HSTRING::from(folder.as_os_str()),
+                    COREWEBVIEW2_HOST_RESOURCE_ACCESS_KIND_ALLOW,
+                )?;
+            }
             let settings = webview.Settings()?;
             settings.SetAreDefaultContextMenusEnabled(false)?;
             settings.SetAreDevToolsEnabled(false)?;
@@ -208,7 +234,7 @@ impl Pending {
                         let mut uri = PWSTR::null();
                         args.Uri(&mut uri)?;
                         let uri = CoTaskMemPWSTR::from(uri).to_string();
-                        let local = uri == "about:blank" || uri.starts_with("data:text/html");
+                        let local = uri == "about:blank" || uri.starts_with("data:text/html") || uri.starts_with("https://hud.empire/");
                         bevy::log::debug!(
                             "WebView2 HUD navigation scheme {:?}, allowed {local}",
                             uri.split(':').next()
@@ -243,7 +269,10 @@ impl Pending {
                 })),
                 &mut token,
             )?;
-            webview.NavigateToString(&HSTRING::from(page()))?;
+            match page() {
+                Page::Url(url) => webview.Navigate(&HSTRING::from(url))?,
+                Page::Html(html) => webview.NavigateToString(&HSTRING::from(html))?,
+            }
             (device, target, webview, bounds)
         };
         let pointer = PointerHook::attach(hwnd, composition, regions)?;
