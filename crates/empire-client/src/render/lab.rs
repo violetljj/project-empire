@@ -16,7 +16,7 @@ const OLD_TOWN_CENTER: &str = "models/buildings/town_center_west_europe_dark.glb
 const HOUSE: &str = "models/buildings/house_west_europe_feudal.glb";
 /// Clip order inside villager.glb: attack, build, death, gather, idle, walk.
 const CLIP_COUNT: usize = 6;
-const TEAM_COLOURS: [Color; 2] = [Color::srgb(0.16, 0.36, 0.78), Color::srgb(0.78, 0.18, 0.14)];
+pub(super) const TEAM_COLOURS: [Color; 2] = [Color::srgb(0.16, 0.36, 0.78), Color::srgb(0.78, 0.18, 0.14)];
 
 pub struct LabPlugin;
 
@@ -30,7 +30,7 @@ impl Plugin for LabPlugin {
 }
 
 #[derive(Component)]
-struct Team(usize);
+pub(super) struct Team(pub(super) usize);
 
 #[derive(Component)]
 struct Clip {
@@ -73,7 +73,7 @@ fn skinned() -> bool {
     std::env::var("EMPIRE_LAB_SKINNED").is_ok_and(|v| v == "1")
 }
 
-fn asset_root() -> std::path::PathBuf {
+pub(super) fn asset_root() -> std::path::PathBuf {
     std::env::var("BEVY_ASSET_ROOT").map(std::path::PathBuf::from)
         .unwrap_or_else(|_| std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")))
         .join("assets")
@@ -110,6 +110,9 @@ fn spawn_lab(
         ..default()
     }));
     commands.insert_resource(LabAssets { graph: graphs.add(graph), nodes, team_materials });
+    if super::slice::active() {
+        return; // the Blackwood review scene places its own content; the lab only lends team colour
+    }
 
     for (team, side) in [(0usize, -1.0f32), (1, 1.0)] {
         commands.spawn((

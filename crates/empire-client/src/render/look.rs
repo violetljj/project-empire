@@ -54,10 +54,12 @@ struct Look {
 
 fn look(preset: Preset) -> Look {
     match preset {
-        // Low warm sun from behind the scene (towards the camera) for long shadows and rim light;
-        // cool sky fill so shadows keep a blue cast; thin lit dust; restrained bloom.
+        // Low warm sun from screen right, a touch behind: the camera sees one sunlit face and one shaded
+        // face on every building (the reference frame's form reading) and shadows fall to the left. A sun
+        // behind the scene left every camera-facing wall in sky fill and turned the towns grey-blue.
+        // Cool sky fill keeps a blue cast in the shade; thin lit dust; restrained bloom.
         Preset::GoldenHour => Look {
-            sun_dir_from: Vec3::new(-55.0, 24.0, -20.0),
+            sun_dir_from: Vec3::new(50.0, 36.0, -44.0),
             sun_colour: Color::srgb(1.0, 0.74, 0.47),
             sun_lux: 14_000.0,
             ambient: Color::srgb(0.52, 0.64, 0.88),
