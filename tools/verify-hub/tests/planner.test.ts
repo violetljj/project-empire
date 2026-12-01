@@ -33,6 +33,11 @@ describe('smart working tree coverage', () => {
     expect(step(host, 'cargo:test:empire-host').args).toEqual(['test', '-p', 'empire-host', '--jobs', '6']);
     const client = plan('smart', ['crates/empire-client/src/host/mod.rs', 'Cargo.lock']);
     expect(ids(client)).toEqual(['cargo:clippy:empire-client', 'cargo:test:empire-client']);
+    for (const name of ['empire-client-core', 'empire-render', 'empire-input', 'empire-hud']) {
+      const changed = [`crates/${name}/src/lib.rs`];
+      expect(plan('fast', changed).filter(s => s.command === 'cargo').map(s => s.id)).toEqual([`cargo:test:${name}`]);
+      expect(ids(plan('smart', changed))).toEqual([`cargo:clippy:${name}`, `cargo:test:${name}`]);
+    }
     const art = ['crates/empire-client/assets/models/farm.glb', 'docs/DEV_TOOLKIT.md'];
     for (const mode of ['fast', 'smart', 'accept'] as const) {
       expect(plan(mode, art).some(item => item.command === 'cargo')).toBe(false);

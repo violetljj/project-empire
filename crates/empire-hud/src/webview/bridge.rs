@@ -1,0 +1,119 @@
+use empire_contracts::generated::{DesktopHudActionRequest, SimCommand};
+use empire_host::hud::{self, HudAction, HudContext};
+use serde_json::Value;
+use std::ops::Deref;
+
+use empire_client_core::HostRuntime;
+use empire_host::runner::WorldView;
+use empire_input::{BattlefieldContext, BattlefieldInput};
+
+use super::pointer::Rect;
+pub(super) use empire_host::hud::CancelGate;
+
+pub(super) enum HudMessage {
+    /// The prototype page (`hud.html`): one panel plus its rally button and note field.
+    Region {
+        panel: Rect,
+        rally: Rect,
+        note: Rect,
+    },
+    /// Every interactive region of the page, in physical client pixels.
+    Regions(Vec<Rect>),
+    Editing(bool),
+    Edited(u32),
+    Command(SimCommand),
+    /// A command-plate button the player clicked.
+    Action(DesktopHudActionRequest),
+    /// The stress page's report of what reached it (`stress.rs`).
+    Probe(Value),
+    /// A minimap click or drag: centre the battlefield on this tile position.
+    Jump(f32, f32),
+    /// A freshly loaded page is listening: the map and state go to it from scratch.
+    Ready,
+}
+
+impl HudMessage {
+    pub(super) fn decode(message: &str) -> Option<Self> {
+        let mut data: Value = serde_json::from_str(message).ok()?;
+        match data.get("type")?.as_str()? {
+            "region" => Some(Self::Region {
+                panel: serde_json::from_value(data["rect"].take()).ok()?,
+                rally: serde_json::from_value(data["rally"].take()).ok()?,
+                note: serde_json::from_value(data["note"].take()).ok()?,
+            }),
+            "regions" => Some(Self::Regions(serde_json::from_value(data["rects"].take()).ok()?)),
+            "probe" => Some(Self::Probe(data)),
+            "ready" => Some(Self::Ready),
+            "jump" =>Some(Self::Jump(data["x"].as_f64()? as f32, data["y"].as_f64()? as f32)),
+            "action" => hud::decode_action(message).map(Self::Action),
+            "editing" => Some(Self::Editing(data["active"].as_bool()?)),
+            "edited" => Some(Self::Edited(u32::try_from(data["length"].as_u64()?).ok()?)),
+            "command" => Some(Self::Command(
+                serde_json::from_value(data["command"].take()).ok()?,
+            )),
+            _ => None,
+        }
+    }
+
+    /// The hit regions this message sets, if it sets any.
+    pub(super) fn regions(&self) -> Option<Vec<Rect>> {
+        match self {
+            Self::Region { panel, .. } => Some(vec![*panel]),
+            Self::Regions(rects) => Some(rects.clone()),
+            _ => None,
+        }
+    }
+}
+
+pub(super) struct HudState(hud::HudState);
+
+impl Deref for HudState {
+    type Target = hud::HudState;
+
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+impl HudState {
+    pub(super) fn current(host: &HostRuntime) -> Option<Self> {
+        Self::current_for_frame(&host.sample_view().current, &[], None)
+    }
+
+    pub(super) fn current_for_frame(
+        frame: &WorldView,
+        selected_ids: &[u32],
+        context: Option<&BattlefieldContext>,
+    ) -> Option<Self> {
+        let context = context.map(|context| HudContext {
+            local_player_id: context.local_player_id,
+            read_only: context.read_only,
+        });
+        hud::HudState::for_frame(frame, selected_ids, context).map(Self)
+    }
+
+    pub(super) fn apply(
+        &self,
+        request: &DesktopHudActionRequest,
+        host: &HostRuntime,
+        input: Option<&mut BattlefieldInput>,
+        cancellations: &mut CancelGate,
+    ) -> bool {
+        match self.resolve(request, cancellations) {
+            Some(HudAction::Command(command)) => host.submit(command.clone()).is_ok(),
+            Some(HudAction::Build(id)) => input.is_some_and(|input| {
+                input.start_building(id.clone());
+                true
+            }),
+            Some(HudAction::Landmark(id, order)) => input.is_some_and(|input| {
+                input.start_landmark(id.clone(), order.clone());
+                true
+            }),
+            Some(HudAction::Target(mode)) => input.is_some_and(|input| {
+                input.start_targeting(*mode);
+                true
+            }),
+            None => false,
+        }
+    }
+}

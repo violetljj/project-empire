@@ -6,21 +6,22 @@ publish.workspace = true
 description = "Project Empire desktop client: Bevy rendering, input and the WebView2 HUD host"
 
 [features]
-default = ["desktop-dev", "webview2-hud"]
-desktop-dev = ["bevy/dynamic_linking", "bevy/embedded_watcher"]
-webview2-hud = ["dep:raw-window-handle", "dep:webview2-com", "dep:windows"]
+default = ["desktop-dev", "webview2-hud", "empire-hud/default"]
+desktop-dev = [
+    "bevy/dynamic_linking", "bevy/embedded_watcher", "empire-client-core/default",
+    "empire-render/default", "empire-input/default", "empire-hud/desktop-dev",
+]
+webview2-hud = ["empire-hud/webview2-hud", "dep:raw-window-handle", "dep:windows"]
 
 [dependencies]
 bevy = { workspace = true }
-empire-contracts = { path = "../empire-contracts" }
+empire-client-core = { path = "../empire-client-core", default-features = false }
 empire-host = { path = "../empire-host" }
-empire-sim = { path = "../empire-sim" }
+empire-hud = { path = "../empire-hud", default-features = false }
+empire-input = { path = "../empire-input", default-features = false }
+empire-render = { path = "../empire-render", default-features = false }
 serde_json = "1"
 
 [target.'cfg(windows)'.dependencies]
 raw-window-handle = { version = "0.6", optional = true }
-webview2-com = { version = "0.39.1", optional = true }
-windows = { version = "0.62", optional = true, features = [
-    "Win32_Graphics_DirectComposition", "Win32_Graphics_Gdi", "Win32_System_Com",
-    "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging",
-] }
+windows = { version = "0.62", optional = true, features = ["Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }

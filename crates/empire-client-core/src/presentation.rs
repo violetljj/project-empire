@@ -1,0 +1,105 @@
+use std::collections::BTreeSet;
+
+use crate::HostRuntime;
+use bevy::prelude::*;
+pub use empire_host::input::BuildPreview;
+
+/// The latest battlefield input for render and HUD systems that run after this set in `Update`.
+#[derive(SystemSet, Clone, Copy, Debug, Eq, Hash, PartialEq)]
+pub struct InputPresentationReady;
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum OrderEchoKind {
+    Move,
+    Gather,
+    Attack,
+    Build,
+    Rally,
+    Patrol,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct OrderEcho {
+    pub seq: u32,
+    pub kind: OrderEchoKind,
+    /// Horizontal world position (x, z) in map tiles.
+    pub point: Vec2,
+    pub target: Option<u32>,
+}
+
+/// A read-only projection of selection and pointer state. Input systems own the source state.
+#[derive(Default, Resource)]
+pub struct InputPresentation {
+    selected_ids: Vec<u32>,
+    hovered_id: Option<u32>,
+    placement_def_id: Option<String>,
+    placement_sites: Vec<BuildPreview>,
+    order_echoes: Vec<OrderEcho>,
+}
+
+impl InputPresentation {
+    /// Entity IDs in ascending order.
+    pub fn selected_ids(&self) -> &[u32] {
+        &self.selected_ids
+    }
+
+    pub fn hovered_id(&self) -> Option<u32> {
+        self.hovered_id
+    }
+
+    /// The armed building or landmark, even when the pointer is outside the battlefield.
+    pub fn placement_def_id(&self) -> Option<&str> {
+        self.placement_def_id.as_deref()
+    }
+
+    /// Preview footprints in placement order. A site is legal when its `issue` is `None`.
+    pub fn placement_sites(&self) -> &[BuildPreview] {
+        &self.placement_sites
+    }
+
+    /// The latest local submissions, sorted by increasing sequence number.
+    pub fn order_echoes(&self) -> &[OrderEcho] {
+        &self.order_echoes
+    }
+
+    /// Publishes only changed fields so consumers can rely on Bevy change detection.
+    pub fn update(
+        mut presentation: Mut<'_, Self>,
+        selected_ids: &BTreeSet<u32>,
+        hovered_id: Option<u32>,
+        def_id: Option<&str>,
+        sites: &[BuildPreview],
+        host: Option<&HostRuntime>,
+    ) {
+        if let Some(host) = host {
+            for echo in host.take_order_echoes() {
+                echo.publish(&mut presentation.order_echoes);
+            }
+        }
+        if !presentation.selected_ids.iter().eq(selected_ids) {
+            presentation.selected_ids.clear();
+            presentation
+                .selected_ids
+                .extend(selected_ids.iter().copied());
+        }
+        if presentation.hovered_id != hovered_id {
+            presentation.hovered_id = hovered_id;
+        }
+
+        if presentation.placement_def_id.as_deref() != def_id {
+            presentation.placement_def_id = def_id.map(str::to_owned);
+        }
+        if presentation.placement_sites.len() != sites.len()
+            || presentation
+                .placement_sites
+                .iter()
+                .zip(sites)
+                .any(|(published, current)| {
+                    published.site != current.site || published.issue != current.issue
+                })
+        {
+            presentation.placement_sites.clear();
+            presentation.placement_sites.extend_from_slice(sites);
+        }
+    }
+}
