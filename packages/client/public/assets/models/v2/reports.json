@@ -94,8 +94,8 @@
       "geometryMap": "v2_town_center_steppe_nomad_feudal_ao_curve.png",
       "teamPrimitives": 1,
       "measuredFootprint": [
-        4.0,
-        4.0
+        4,
+        4
       ]
     },
     {
@@ -108,8 +108,8 @@
       "geometryMap": "v2_town_center_steppe_nomad_castle_ao_curve.png",
       "teamPrimitives": 1,
       "measuredFootprint": [
-        4.0,
-        4.0
+        4,
+        4
       ]
     },
     {
@@ -615,7 +615,7 @@
     },
     {
       "id": "v2_pine_tree",
-      "triangles": 3262,
+      "triangles": 3698,
       "triangleLimit": 4500,
       "uvSets": 1,
       "logicalKey": "pine_tree",
@@ -624,7 +624,7 @@
     },
     {
       "id": "v2_pine_tree_v2",
-      "triangles": 3262,
+      "triangles": 3698,
       "triangleLimit": 4500,
       "uvSets": 1,
       "logicalKey": "pine_tree",
@@ -633,7 +633,7 @@
     },
     {
       "id": "v2_pine_tree_v3",
-      "triangles": 3262,
+      "triangles": 3698,
       "triangleLimit": 4500,
       "uvSets": 1,
       "logicalKey": "pine_tree",
@@ -875,6 +875,366 @@
         "attack",
         "death"
       ]
+    },
+    {
+      "id": "v2_town_center_east_asia_dark",
+      "triangles": 9788,
+      "triangleLimit": 25000,
+      "uvSets": 2,
+      "logicalKey": "town_center",
+      "archStyle": "east_asia",
+      "age": "dark",
+      "measuredFootprint": [
+        4,
+        4
+      ],
+      "dimensions": [
+        4,
+        1.881081,
+        4
+      ],
+      "teamPrimitives": 1,
+      "geometryMap": "v2_town_center_east_asia_dark_ao_curve.png"
+    },
+    {
+      "id": "v2_town_center_east_asia_feudal",
+      "triangles": 10608,
+      "triangleLimit": 25000,
+      "uvSets": 2,
+      "logicalKey": "town_center",
+      "archStyle": "east_asia",
+      "age": "feudal",
+      "measuredFootprint": [
+        4,
+        4
+      ],
+      "dimensions": [
+        4,
+        2.888,
+        4
+      ],
+      "teamPrimitives": 1,
+      "geometryMap": "v2_town_center_east_asia_feudal_ao_curve.png"
+    },
+    {
+      "id": "v2_town_center_east_asia_castle",
+      "triangles": 13296,
+      "triangleLimit": 25000,
+      "uvSets": 2,
+      "logicalKey": "town_center",
+      "archStyle": "east_asia",
+      "age": "castle",
+      "measuredFootprint": [
+        4,
+        4
+      ],
+      "dimensions": [
+        4,
+        4.135,
+        4
+      ],
+      "teamPrimitives": 1,
+      "geometryMap": "v2_town_center_east_asia_castle_ao_curve.png"
+    },
+    {
+      "id": "v2_town_center_nordic_viking_dark",
+      "triangles": 5790,
+      "triangleLimit": 25000,
+      "uvSets": 2,
+      "logicalKey": "town_center",
+      "archStyle": "nordic_viking",
+      "age": "dark",
+      "measuredFootprint": [
+        4,
+        4
+      ],
+      "dimensions": [
+        4,
+        2.041078,
+        4
+      ],
+      "teamPrimitives": 1,
+      "geometryMap": "v2_town_center_nordic_viking_dark_ao_curve.png"
+    },
+    {
+      "id": "v2_town_center_nordic_viking_feudal",
+      "triangles": 7132,
+      "triangleLimit": 25000,
+      "uvSets": 2,
+      "logicalKey": "town_center",
+      "archStyle": "nordic_viking",
+      "age": "feudal",
+      "measuredFootprint": [
+        4,
+        4
+      ],
+      "dimensions": [
+        4,
+        3.009457,
+        4
+      ],
+      "teamPrimitives": 1,
+      "geometryMap": "v2_town_center_nordic_viking_feudal_ao_curve.png"
+    },
+    {
+      "id": "v2_town_center_nordic_viking_castle",
+      "triangles": 11222,
+      "triangleLimit": 25000,
+      "uvSets": 2,
+      "logicalKey": "town_center",
+      "archStyle": "nordic_viking",
+      "age": "castle",
+      "measuredFootprint": [
+        4,
+        4
+      ],
+      "dimensions": [
+        4,
+        3.356238,
+        4
+      ],
+      "teamPrimitives": 1,
+      "geometryMap": "v2_town_center_nordic_viking_castle_ao_curve.png"
+    },
+    {
+      "id": "v2_town_center_meso_sun_dark",
+      "triangles": 4886,
+      "triangleLimit": 25000,
+      "uvSets": 2,
+      "logicalKey": "town_center",
+      "archStyle": "meso_sun",
+      "age": "dark",
+      "measuredFootprint": [
+        4,
+        4
+      ],
+      "dimensions": [
+        4,
+        1.608181,
+        4
+      ],
+      "teamPrimitives": 1,
+      "geometryMap": "v2_town_center_meso_sun_dark_ao_curve.png"
+    },
+    {
+      "id": "v2_town_center_meso_sun_feudal",
+      "triangles": 6044,
+      "triangleLimit": 25000,
+      "uvSets": 2,
+      "logicalKey": "town_center",
+      "archStyle": "meso_sun",
+      "age": "feudal",
+      "measuredFootprint": [
+        4,
+        4
+      ],
+      "dimensions": [
+        4,
+        2.361,
+        4
+      ],
+      "teamPrimitives": 1,
+      "geometryMap": "v2_town_center_meso_sun_feudal_ao_curve.png"
+    },
+    {
+      "id": "v2_town_center_meso_sun_castle",
+      "triangles": 7700,
+      "triangleLimit": 25000,
+      "uvSets": 2,
+      "logicalKey": "town_center",
+      "archStyle": "meso_sun",
+      "age": "castle",
+      "measuredFootprint": [
+        4,
+        4
+      ],
+      "dimensions": [
+        4,
+        3.4235,
+        4
+      ],
+      "teamPrimitives": 1,
+      "geometryMap": "v2_town_center_meso_sun_castle_ao_curve.png"
+    },
+    {
+      "id": "v2_town_center_desert_oasis_dark",
+      "triangles": 8324,
+      "triangleLimit": 25000,
+      "uvSets": 2,
+      "logicalKey": "town_center",
+      "archStyle": "desert_oasis",
+      "age": "dark",
+      "measuredFootprint": [
+        4,
+        4
+      ],
+      "dimensions": [
+        4,
+        1.839,
+        4
+      ],
+      "teamPrimitives": 1,
+      "geometryMap": "v2_town_center_desert_oasis_dark_ao_curve.png"
+    },
+    {
+      "id": "v2_town_center_desert_oasis_feudal",
+      "triangles": 10064,
+      "triangleLimit": 25000,
+      "uvSets": 2,
+      "logicalKey": "town_center",
+      "archStyle": "desert_oasis",
+      "age": "feudal",
+      "measuredFootprint": [
+        4,
+        4
+      ],
+      "dimensions": [
+        4,
+        2.506,
+        4
+      ],
+      "teamPrimitives": 1,
+      "geometryMap": "v2_town_center_desert_oasis_feudal_ao_curve.png"
+    },
+    {
+      "id": "v2_town_center_desert_oasis_castle",
+      "triangles": 12980,
+      "triangleLimit": 25000,
+      "uvSets": 2,
+      "logicalKey": "town_center",
+      "archStyle": "desert_oasis",
+      "age": "castle",
+      "measuredFootprint": [
+        4,
+        4
+      ],
+      "dimensions": [
+        4,
+        2.834,
+        4
+      ],
+      "teamPrimitives": 1,
+      "geometryMap": "v2_town_center_desert_oasis_castle_ao_curve.png"
+    },
+    {
+      "id": "v2_town_center_byzantine_med_dark",
+      "triangles": 10816,
+      "triangleLimit": 25000,
+      "uvSets": 2,
+      "logicalKey": "town_center",
+      "archStyle": "byzantine_med",
+      "age": "dark",
+      "measuredFootprint": [
+        4,
+        4
+      ],
+      "dimensions": [
+        4,
+        2.699,
+        4
+      ],
+      "teamPrimitives": 1,
+      "geometryMap": "v2_town_center_byzantine_med_dark_ao_curve.png"
+    },
+    {
+      "id": "v2_town_center_byzantine_med_feudal",
+      "triangles": 11140,
+      "triangleLimit": 25000,
+      "uvSets": 2,
+      "logicalKey": "town_center",
+      "archStyle": "byzantine_med",
+      "age": "feudal",
+      "measuredFootprint": [
+        4,
+        4
+      ],
+      "dimensions": [
+        4,
+        3.087,
+        4
+      ],
+      "teamPrimitives": 1,
+      "geometryMap": "v2_town_center_byzantine_med_feudal_ao_curve.png"
+    },
+    {
+      "id": "v2_town_center_byzantine_med_castle",
+      "triangles": 11680,
+      "triangleLimit": 25000,
+      "uvSets": 2,
+      "logicalKey": "town_center",
+      "archStyle": "byzantine_med",
+      "age": "castle",
+      "measuredFootprint": [
+        4,
+        4
+      ],
+      "dimensions": [
+        4,
+        3.475,
+        4
+      ],
+      "teamPrimitives": 1,
+      "geometryMap": "v2_town_center_byzantine_med_castle_ao_curve.png"
+    },
+    {
+      "id": "v2_town_center_ironforge_guild_dark",
+      "triangles": 5580,
+      "triangleLimit": 25000,
+      "uvSets": 2,
+      "logicalKey": "town_center",
+      "archStyle": "ironforge_guild",
+      "age": "dark",
+      "measuredFootprint": [
+        4,
+        4
+      ],
+      "dimensions": [
+        4,
+        2.74,
+        4
+      ],
+      "teamPrimitives": 1,
+      "geometryMap": "v2_town_center_ironforge_guild_dark_ao_curve.png"
+    },
+    {
+      "id": "v2_town_center_ironforge_guild_feudal",
+      "triangles": 6920,
+      "triangleLimit": 25000,
+      "uvSets": 2,
+      "logicalKey": "town_center",
+      "archStyle": "ironforge_guild",
+      "age": "feudal",
+      "measuredFootprint": [
+        4,
+        4
+      ],
+      "dimensions": [
+        4,
+        3.01,
+        4
+      ],
+      "teamPrimitives": 1,
+      "geometryMap": "v2_town_center_ironforge_guild_feudal_ao_curve.png"
+    },
+    {
+      "id": "v2_town_center_ironforge_guild_castle",
+      "triangles": 7456,
+      "triangleLimit": 25000,
+      "uvSets": 2,
+      "logicalKey": "town_center",
+      "archStyle": "ironforge_guild",
+      "age": "castle",
+      "measuredFootprint": [
+        4,
+        4
+      ],
+      "dimensions": [
+        4,
+        3.28,
+        4
+      ],
+      "teamPrimitives": 1,
+      "geometryMap": "v2_town_center_ironforge_guild_castle_ao_curve.png"
     }
   ]
 }

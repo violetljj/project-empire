@@ -700,8 +700,8 @@
       "category": "resource",
       "url": "/assets/models/v2/v2_pine_tree.glb",
       "footprintTiles": [
-        4.3658,
-        3.7532
+        3.9161,
+        3.7488
       ],
       "expectsTeamColor": false,
       "expectedAnimations": [],
@@ -714,8 +714,8 @@
       "category": "resource",
       "url": "/assets/models/v2/v2_pine_tree_v2.glb",
       "footprintTiles": [
-        3.5574,
-        3.6086
+        3.6074,
+        3.2576
       ],
       "expectsTeamColor": false,
       "expectedAnimations": [],
@@ -728,8 +728,8 @@
       "category": "resource",
       "url": "/assets/models/v2/v2_pine_tree_v3.glb",
       "footprintTiles": [
-        3.6141,
-        3.3756
+        3.9449,
+        3.3754
       ],
       "expectsTeamColor": false,
       "expectedAnimations": [],
@@ -980,6 +980,276 @@
         "death"
       ],
       "scale": 1
+    },
+    {
+      "id": "v2_town_center_east_asia_dark",
+      "logicalKey": "town_center",
+      "archStyle": "east_asia",
+      "age": "dark",
+      "category": "building_landmark",
+      "footprintTiles": [
+        4,
+        4
+      ],
+      "scale": 1,
+      "expectsTeamColor": true,
+      "expectedAnimations": [],
+      "url": "/assets/models/v2/v2_town_center_east_asia_dark.glb"
+    },
+    {
+      "id": "v2_town_center_east_asia_feudal",
+      "logicalKey": "town_center",
+      "archStyle": "east_asia",
+      "age": "feudal",
+      "category": "building_landmark",
+      "footprintTiles": [
+        4,
+        4
+      ],
+      "scale": 1,
+      "expectsTeamColor": true,
+      "expectedAnimations": [],
+      "url": "/assets/models/v2/v2_town_center_east_asia_feudal.glb"
+    },
+    {
+      "id": "v2_town_center_east_asia_castle",
+      "logicalKey": "town_center",
+      "archStyle": "east_asia",
+      "age": "castle",
+      "category": "building_landmark",
+      "footprintTiles": [
+        4,
+        4
+      ],
+      "scale": 1,
+      "expectsTeamColor": true,
+      "expectedAnimations": [],
+      "url": "/assets/models/v2/v2_town_center_east_asia_castle.glb"
+    },
+    {
+      "id": "v2_town_center_nordic_viking_dark",
+      "logicalKey": "town_center",
+      "archStyle": "nordic_viking",
+      "age": "dark",
+      "category": "building_landmark",
+      "footprintTiles": [
+        4,
+        4
+      ],
+      "scale": 1,
+      "expectsTeamColor": true,
+      "expectedAnimations": [],
+      "url": "/assets/models/v2/v2_town_center_nordic_viking_dark.glb"
+    },
+    {
+      "id": "v2_town_center_nordic_viking_feudal",
+      "logicalKey": "town_center",
+      "archStyle": "nordic_viking",
+      "age": "feudal",
+      "category": "building_landmark",
+      "footprintTiles": [
+        4,
+        4
+      ],
+      "scale": 1,
+      "expectsTeamColor": true,
+      "expectedAnimations": [],
+      "url": "/assets/models/v2/v2_town_center_nordic_viking_feudal.glb"
+    },
+    {
+      "id": "v2_town_center_nordic_viking_castle",
+      "logicalKey": "town_center",
+      "archStyle": "nordic_viking",
+      "age": "castle",
+      "category": "building_landmark",
+      "footprintTiles": [
+        4,
+        4
+      ],
+      "scale": 1,
+      "expectsTeamColor": true,
+      "expectedAnimations": [],
+      "url": "/assets/models/v2/v2_town_center_nordic_viking_castle.glb"
+    },
+    {
+      "id": "v2_town_center_meso_sun_dark",
+      "logicalKey": "town_center",
+      "archStyle": "meso_sun",
+      "age": "dark",
+      "category": "building_landmark",
+      "footprintTiles": [
+        4,
+        4
+      ],
+      "scale": 1,
+      "expectsTeamColor": true,
+      "expectedAnimations": [],
+      "url": "/assets/models/v2/v2_town_center_meso_sun_dark.glb"
+    },
+    {
+      "id": "v2_town_center_meso_sun_feudal",
+      "logicalKey": "town_center",
+      "archStyle": "meso_sun",
+      "age": "feudal",
+      "category": "building_landmark",
+      "footprintTiles": [
+        4,
+        4
+      ],
+      "scale": 1,
+      "expectsTeamColor": true,
+      "expectedAnimations": [],
+      "url": "/assets/models/v2/v2_town_center_meso_sun_feudal.glb"
+    },
+    {
+      "id": "v2_town_center_meso_sun_castle",
+      "logicalKey": "town_center",
+      "archStyle": "meso_sun",
+      "age": "castle",
+      "category": "building_landmark",
+      "footprintTiles": [
+        4,
+        4
+      ],
+      "scale": 1,
+      "expectsTeamColor": true,
+      "expectedAnimations": [],
+      "url": "/assets/models/v2/v2_town_center_meso_sun_castle.glb"
+    },
+    {
+      "id": "v2_town_center_desert_oasis_dark",
+      "logicalKey": "town_center",
+      "archStyle": "desert_oasis",
+      "age": "dark",
+      "category": "building_landmark",
+      "footprintTiles": [
+        4,
+        4
+      ],
+      "scale": 1,
+      "expectsTeamColor": true,
+      "expectedAnimations": [],
+      "url": "/assets/models/v2/v2_town_center_desert_oasis_dark.glb"
+    },
+    {
+      "id": "v2_town_center_desert_oasis_feudal",
+      "logicalKey": "town_center",
+      "archStyle": "desert_oasis",
+      "age": "feudal",
+      "category": "building_landmark",
+      "footprintTiles": [
+        4,
+        4
+      ],
+      "scale": 1,
+      "expectsTeamColor": true,
+      "expectedAnimations": [],
+      "url": "/assets/models/v2/v2_town_center_desert_oasis_feudal.glb"
+    },
+    {
+      "id": "v2_town_center_desert_oasis_castle",
+      "logicalKey": "town_center",
+      "archStyle": "desert_oasis",
+      "age": "castle",
+      "category": "building_landmark",
+      "footprintTiles": [
+        4,
+        4
+      ],
+      "scale": 1,
+      "expectsTeamColor": true,
+      "expectedAnimations": [],
+      "url": "/assets/models/v2/v2_town_center_desert_oasis_castle.glb"
+    },
+    {
+      "id": "v2_town_center_byzantine_med_dark",
+      "logicalKey": "town_center",
+      "archStyle": "byzantine_med",
+      "age": "dark",
+      "category": "building_landmark",
+      "footprintTiles": [
+        4,
+        4
+      ],
+      "scale": 1,
+      "expectsTeamColor": true,
+      "expectedAnimations": [],
+      "url": "/assets/models/v2/v2_town_center_byzantine_med_dark.glb"
+    },
+    {
+      "id": "v2_town_center_byzantine_med_feudal",
+      "logicalKey": "town_center",
+      "archStyle": "byzantine_med",
+      "age": "feudal",
+      "category": "building_landmark",
+      "footprintTiles": [
+        4,
+        4
+      ],
+      "scale": 1,
+      "expectsTeamColor": true,
+      "expectedAnimations": [],
+      "url": "/assets/models/v2/v2_town_center_byzantine_med_feudal.glb"
+    },
+    {
+      "id": "v2_town_center_byzantine_med_castle",
+      "logicalKey": "town_center",
+      "archStyle": "byzantine_med",
+      "age": "castle",
+      "category": "building_landmark",
+      "footprintTiles": [
+        4,
+        4
+      ],
+      "scale": 1,
+      "expectsTeamColor": true,
+      "expectedAnimations": [],
+      "url": "/assets/models/v2/v2_town_center_byzantine_med_castle.glb"
+    },
+    {
+      "id": "v2_town_center_ironforge_guild_dark",
+      "logicalKey": "town_center",
+      "archStyle": "ironforge_guild",
+      "age": "dark",
+      "category": "building_landmark",
+      "footprintTiles": [
+        4,
+        4
+      ],
+      "scale": 1,
+      "expectsTeamColor": true,
+      "expectedAnimations": [],
+      "url": "/assets/models/v2/v2_town_center_ironforge_guild_dark.glb"
+    },
+    {
+      "id": "v2_town_center_ironforge_guild_feudal",
+      "logicalKey": "town_center",
+      "archStyle": "ironforge_guild",
+      "age": "feudal",
+      "category": "building_landmark",
+      "footprintTiles": [
+        4,
+        4
+      ],
+      "scale": 1,
+      "expectsTeamColor": true,
+      "expectedAnimations": [],
+      "url": "/assets/models/v2/v2_town_center_ironforge_guild_feudal.glb"
+    },
+    {
+      "id": "v2_town_center_ironforge_guild_castle",
+      "logicalKey": "town_center",
+      "archStyle": "ironforge_guild",
+      "age": "castle",
+      "category": "building_landmark",
+      "footprintTiles": [
+        4,
+        4
+      ],
+      "scale": 1,
+      "expectsTeamColor": true,
+      "expectedAnimations": [],
+      "url": "/assets/models/v2/v2_town_center_ironforge_guild_castle.glb"
     }
   ],
   "textures": {},

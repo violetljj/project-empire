@@ -8,6 +8,7 @@ import bpy
 from mathutils import Matrix, Vector
 
 from foliage import Crown, birch_bark
+from nature_tree import pine
 from mesh import activate, beam, material, mesh, plain, profile_z, tube
 
 SCAN_IDS = {"rock":"boulder_01", "cliff_block":"rock_face_02"}
@@ -77,35 +78,6 @@ def broadleaf(species, variant):
     crown.cluster((drift,-.075,height*.99),.98 if birch else 1.28,rng,24)
     crown.finish(species)
 
-
-def pine(variant):
-    height=(3.38,3.94,3.64)[variant]
-    rng=Random(1917+variant*661)
-    bark="wood_bark"
-    sway=(-.19,.065,.238)[variant]
-    limb("Scots pine orange-grey stem",[(0,0,0),(.01,-.016,.42),(.027,.038,height*.51),
-          (sway*.61,.04,height*.79),(sway,.03,height)], [.173,.113,.081,.048,.012],bark,sides=11)
-    crown=Crown()
-    for floor in range(8):
-        f=floor/8
-        base=height*(.33+.62*f)+(variant==2)*.21
-        for j in range(5+(floor<3)):
-            a=tau*j/(5+(floor<3))+floor*.38+rng.uniform(-.19,.19)
-            length=(1.28 if variant==0 else 1.10)*(1-f)*rng.uniform(.76,1.23)+.12
-            x,y=cos(a),sin(a)
-            root=(sway*f,.021,base)
-            elbow=(x*length*.48,y*length*.47,base-.085)
-            tip=(x*length+sway*f,y*length,base+.035+.16*f)
-            limb("Pine whorl branch",[root,elbow,tip],[.047*(1-f)+.009,.029*(1-f)+.006,.007],bark,sides=6)
-            for k in range(5):
-                s=.32+k*.13
-                spot=Vector(root).lerp(Vector(tip),s)
-                for side in (-1,1):
-                    spread=a+side*(1.12-.46*s)
-                    path=Vector((cos(spread),sin(spread),rng.uniform(-.11,.29)))*(length*.40+.16)
-                    crown.blade(spot,path,length*.34+.105,rng.uniform(-.56,.78))
-    crown.cluster((sway,.03,height-.095),.66,rng,15)
-    crown.finish("pine")
 
 
 def shrub(berries):
