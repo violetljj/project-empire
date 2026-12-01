@@ -30,10 +30,19 @@ impl Plugin for ActorsPlugin {
                 .add_systems(Startup, feedback::make_kit)
                 .add_systems(
                     Update,
-                    (load_unit_kinds, sync_actors, feedback::measure_buildings, feedback::raise_buildings, feedback::sink_corpses).chain(),
+                    (reset_map_actors.run_if(resource_exists_and_changed::<BattlefieldMap>), load_unit_kinds, sync_actors, feedback::measure_buildings, feedback::raise_buildings, feedback::sink_corpses).chain(),
                 );
         }
     }
+}
+
+// Simulation IDs start again at one when the host replaces a match. Scene hierarchies include
+// buildings, their scaffolds, and corpses that already left the live actor index.
+fn reset_map_actors(mut commands: Commands, mut actors: ResMut<Actors>, roots: Query<Entity, With<Actor>>) {
+    for entity in &roots {
+        commands.entity(entity).despawn();
+    }
+    *actors = Actors::default();
 }
 
 /// Which v2 model an entity uses, worked out once per (definition, owner).

@@ -21,12 +21,15 @@ pub const ELEVATION_STEP: f32 = 0.75;
 /// Water surface above its tile's elevation level.
 const WATER_SURFACE: f32 = 0.29;
 
+#[derive(Component)]
+struct BattlefieldSurface;
+
 pub struct BattlefieldPlugin;
 
 impl Plugin for BattlefieldPlugin {
     fn build(&self, app: &mut App) {
         if super::scene() == super::Scene::Battlefield {
-            app.add_systems(Update, build_battlefield.run_if(resource_added::<BattlefieldMap>));
+            app.add_systems(Update, build_battlefield.run_if(resource_exists_and_changed::<BattlefieldMap>));
         }
     }
 }
@@ -189,12 +192,16 @@ fn build_battlefield(
     mut terrain: ResMut<Assets<TerrainMaterial>>,
     mut standard: ResMut<Assets<StandardMaterial>>,
     mut cameras: Query<&mut Transform, With<Camera3d>>,
+    previous_surfaces: Query<Entity, With<BattlefieldSurface>>,
 ) {
     let map = &field.document;
     let Some(kit) = kit else {
         warn!(target: "empire_client::render::battlefield", "battlefield: no terrain kit (winter preset has no ground set yet)");
         return;
     };
+    for entity in &previous_surfaces {
+        commands.entity(entity).despawn();
+    }
     if let Some(mut material) = terrain.get_mut(&kit.material) {
         material.extension.splat = images.add(splat_image(&field));
         let fog = images.add(super::fog::fog_image(map.width as u32, map.height as u32));
@@ -202,9 +209,10 @@ fn build_battlefield(
         commands.insert_resource(super::fog::FogImage(fog));
         material.extension.params.map = Vec4::new(map.width as f32, map.height as f32, 1.0, 1.0);
     }
-    commands.spawn((Mesh3d(meshes.add(ground_mesh(map))), MeshMaterial3d(kit.material.clone())));
+    commands.spawn((BattlefieldSurface, Mesh3d(meshes.add(ground_mesh(map))), MeshMaterial3d(kit.material.clone())));
     if let Some(water) = water_mesh(map) {
         commands.spawn((
+            BattlefieldSurface,
             Mesh3d(meshes.add(water)),
             MeshMaterial3d(standard.add(StandardMaterial {
                 base_color: Color::srgba(0.13, 0.20, 0.19, 0.86),
