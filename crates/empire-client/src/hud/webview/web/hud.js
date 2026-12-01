@@ -414,6 +414,8 @@ if (host) {
     } else if (e.data?.type === 'state') { minimap.setPlayer(e.data.playerId); render(e.data); }
     else if (e.data?.type === 'blur') document.activeElement?.blur();
   });
+  // Tell the host this page is listening (a hot reload replaces the page mid-session).
+  send({ type: 'ready' });
 } else {
   // Design review in a plain browser.
   const act = (id, kind, label, cost, hotkey, enabled = true) => ({ id, kind, label, cost, hotkey, enabled });

@@ -6,6 +6,7 @@ mod chart;
 mod keeper;
 mod native;
 mod pointer;
+mod reload;
 mod stress;
 
 use std::{
@@ -106,6 +107,7 @@ fn pump(
     mut cancellations: Local<CancelGate>,
     mut last_push: Local<Option<(String, Instant)>>,
     mut chart: Local<chart::Chart>,
+    mut page: Local<reload::PageWatch>,
     camera: Query<(&Camera, &GlobalTransform)>,
 ) {
     let Ok((window, handle)) = window.single() else {
@@ -156,6 +158,13 @@ fn pump(
         disable(&mut overlay, &error);
         return;
     }
+    // A page edit reloads it; the fresh page publishes its regions again before state flows to it.
+    if page.changed(Instant::now()) && active.reload().is_ok() {
+        info!("WebView2 HUD page reloaded after an edit");
+        telemetry.regions.clear();
+        *last_push = None;
+        chart.reset();
+    }
     if active.pointer.take_blur_request() {
         telemetry.focus_battlefield += 1;
         let _ = active.push(r#"{"type":"blur"}"#);
@@ -198,6 +207,11 @@ fn pump(
                 {
                     debug!("WebView2 HUD action {} not available", request.action_id);
                 }
+            }
+            // After a reload the old page may have taken the map before it unloaded.
+            HudMessage::Ready => {
+                *last_push = None;
+                chart.reset();
             }
             HudMessage::Jump(x, y) => {
                 if let Some(input) = field.input.as_deref_mut() {

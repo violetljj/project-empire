@@ -59,10 +59,15 @@ fn hosts() -> [(&'static str, PathBuf); 3] {
     ]
 }
 
-/// `EMPIRE_WEBVIEW2_SCALE=1.5` renders the page as on a 150% display, whatever this monitor's scale.
+/// The folder the battlefield page is served from; edits to it reload the page in development builds.
+pub(super) fn page_folder() -> PathBuf {
+    hosts()[0].1.clone()
+}
+
 /// CSS height the battlefield HUD lays out on (the browser HUD was drawn for 1280×800).
 const HUD_CANVAS_HEIGHT: f64 = 900.0;
 
+/// `EMPIRE_WEBVIEW2_SCALE=1.5` renders the page as on a 150% display, whatever this monitor's scale.
 fn scale_override() -> Option<f64> {
     std::env::var("EMPIRE_WEBVIEW2_SCALE").ok()?.parse().ok().filter(|scale: &f64| *scale > 0.0)
 }
@@ -346,6 +351,11 @@ impl Active {
 
     pub(super) fn receive(&self) -> Option<HudMessage> {
         self.signals.try_recv().ok()
+    }
+
+    /// Reloads the page from its folder (development hot reload).
+    pub(super) fn reload(&self) -> Result<()> {
+        unsafe { self.webview.Reload() }
     }
 
     pub(super) fn push(&self, json: &str) -> Result<()> {
