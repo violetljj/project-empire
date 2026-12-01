@@ -1,5 +1,7 @@
 //! Publishes the headless match and opening terrain as Bevy resources.
 
+#[cfg(windows)]
+mod lobby;
 #[cfg(debug_assertions)]
 mod reload;
 #[cfg(test)]
@@ -30,12 +32,32 @@ pub struct HostPlugin;
 
 impl Plugin for HostPlugin {
     fn build(&self, app: &mut App) {
+        #[cfg(windows)]
+        if lobby::interactive(app) {
+            match lobby::choose() {
+                Ok(Some(parameters)) => {
+                    app.insert_resource(OpeningChoice(parameters));
+                }
+                Ok(None) => {
+                    app.set_runner(|_| AppExit::Success);
+                    return;
+                }
+                Err(error) => {
+                    error!("无法打开地图大厅：{error}");
+                    app.set_runner(|_| AppExit::error());
+                    return;
+                }
+            }
+        }
         app.init_resource::<HostSettings>()
             .add_systems(Startup, start_session);
         #[cfg(debug_assertions)]
         app.add_systems(PreUpdate, reload::update);
     }
 }
+
+#[derive(Resource)]
+struct OpeningChoice(SkeletonMatch);
 
 fn publish(commands: &mut Commands, (runtime, map): Session) {
     info!(
@@ -52,6 +74,7 @@ fn start_session(
     mut commands: Commands,
     settings: Res<HostSettings>,
     runtime: Option<Res<HostRuntime>>,
+    choice: Option<Res<OpeningChoice>>,
 ) {
     if runtime.is_some() {
         return;
@@ -66,7 +89,8 @@ fn start_session(
             }
             return;
         } else {
-            SkeletonMatch::from_env().and_then(|parameters| {
+            let parameters = choice.map_or_else(SkeletonMatch::from_env, |c| Ok(c.0.clone()));
+            parameters.and_then(|parameters| {
                 #[cfg(debug_assertions)]
                 if let Some(source) = reload::SkeletonWatch::locate(parameters.clone()) {
                     let result = source.generate(&settings);

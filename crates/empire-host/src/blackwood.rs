@@ -11,7 +11,6 @@ use crate::{
 pub(super) const TEST_REGISTRY: &[u8] =
     include_bytes!("../../empire-client/src/host/registry.generated.json");
 
-#[cfg(test)]
 pub(super) fn opening(
     registry: &[u8],
 ) -> io::Result<(
@@ -27,13 +26,8 @@ pub fn spawn(
     speed: SimSpeed,
     paused: bool,
 ) -> io::Result<(HostRuntime, BattlefieldMap)> {
-    skeleton_match::spawn(
-        registry,
-        PACKAGED_CATALOG,
-        &SkeletonMatch::default(),
-        speed,
-        paused,
-    )
+    let (registry, config) = opening(registry)?;
+    crate::match_files::spawn_engine(registry, config, speed, paused)
 }
 
 #[cfg(test)]

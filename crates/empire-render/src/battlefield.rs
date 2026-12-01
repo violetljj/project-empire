@@ -16,6 +16,8 @@ use super::look::CAMERA_OFFSET;
 use super::terrain::{TerrainKit, TerrainMaterial};
 use empire_client_core::BattlefieldMap;
 
+mod dressing;
+
 /// Height of one elevation level, in tiles (same as the browser client).
 pub const ELEVATION_STEP: f32 = 0.75;
 /// Water surface above its tile's elevation level.
@@ -191,6 +193,7 @@ fn build_battlefield(
     mut images: ResMut<Assets<Image>>,
     mut terrain: ResMut<Assets<TerrainMaterial>>,
     mut standard: ResMut<Assets<StandardMaterial>>,
+    assets: Res<AssetServer>,
     mut cameras: Query<&mut Transform, With<Camera3d>>,
     previous_surfaces: Query<Entity, With<BattlefieldSurface>>,
 ) {
@@ -202,6 +205,7 @@ fn build_battlefield(
     for entity in &previous_surfaces {
         commands.entity(entity).despawn();
     }
+    dressing::spawn(&mut commands, &field, &assets, &mut meshes, &mut standard);
     if let Some(mut material) = terrain.get_mut(&kit.material) {
         material.extension.splat = images.add(splat_image(&field));
         let fog = images.add(super::fog::fog_image(map.width as u32, map.height as u32));

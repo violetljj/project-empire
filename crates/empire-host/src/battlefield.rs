@@ -7,6 +7,8 @@ use empire_contracts::{
     map::{MapDocument, TerrainType},
 };
 use empire_sim::engine::World;
+use empire_sim::mapgen::skeleton::decorations;
+pub use empire_sim::mapgen::skeleton::{Decoration, DecorationKind};
 
 pub struct BattlefieldMap {
     /// Authoritative row-major height and surface grids, starts and bridge decks.
@@ -14,6 +16,7 @@ pub struct BattlefieldMap {
     pub water_areas: Vec<WaterArea>,
     pub cliffs: Vec<CliffEdge>,
     pub rock_cells: Vec<usize>,
+    pub decorations: Vec<Decoration>,
     pub seats: Vec<OpeningSeat>,
     pub initial_entities: Vec<OpeningEntity>,
     /// Indices into `initial_entities` for entities with the content's `tree` tag.
@@ -113,6 +116,7 @@ impl BattlefieldMap {
         let width = document.width as usize;
         let height = document.height as usize;
         Self {
+            decorations: decorations(&document),
             water_areas: water_areas(&document.terrain, width, height),
             cliffs: cliffs(&document.elevation, width, height),
             rock_cells: document
