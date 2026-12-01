@@ -9,8 +9,8 @@
   Desktop battlefield HUD (TASK-242, main agent): the browser client's battlefield HUD, ported.
   Markup, ids and classes follow packages/client/index.html so hud.css (its styles, ported once) applies
   unchanged; hud.js binds them to DesktopHudState instead of the browser snapshot. Desktop-only rules
-  live in desktop.css. Parts the desktop state does not carry yet (minimap, idle units, speed, civ crest,
-  unit stats) are left out until it does.
+  live in desktop.css. Parts the desktop state does not carry yet (minimap, civ name,
+  speed control) are left out until it does.
   In: {type:'state', ...DesktopHudState, names?} and {type:'blur'}. Out: {type:'action', actionId},
   {type:'regions', rects}. Opened in a plain browser it runs on demo data (#demo-one, #demo-many).
 -->
@@ -26,6 +26,10 @@
     <div id="age-chooser" class="hit" role="dialog" aria-label="选择晋升方向" hidden></div>
 
     <header id="top-bar" class="hit" aria-label="帝国状态">
+      <div id="civ-crest-btn" role="img" aria-label="本方文明">
+        <span id="civ-crest-slot"></span>
+        <span class="realm-name"><strong id="civ-badge"></strong></span>
+      </div>
       <div class="resources-group" aria-label="资源储备">
         <div class="resource" data-res-cell="food" aria-label="食物"><span id="ico-food" class="resource-art"></span><strong id="res-food">—</strong></div>
         <div class="resource" data-res-cell="wood" aria-label="木材"><span id="ico-wood" class="resource-art"></span><strong id="res-wood">—</strong></div>
@@ -46,6 +50,10 @@
     </div>
 
     <footer id="bottom-dock">
+      <nav id="idle-rail" class="hit" aria-label="闲置单位" hidden>
+        <button type="button" id="btn-idle-vil" class="idle-units" data-id="select/idle_villager" aria-label="闲置村民"><span id="ico-idle" class="resource-art"></span><strong id="idle-vil-count">0</strong></button>
+        <button type="button" id="btn-idle-mil" class="idle-units" data-id="select/idle_military" aria-label="闲置军队"><span id="ico-idle-mil" class="resource-art"></span><strong id="idle-mil-count">0</strong></button>
+      </nav>
       <div id="orders-dock" class="hit">
         <section id="selection-panel" class="dock-card" aria-label="选中目标" hidden>
           <div class="selection-heading">
