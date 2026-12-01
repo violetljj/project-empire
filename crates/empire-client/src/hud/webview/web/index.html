@@ -9,7 +9,7 @@
   Desktop battlefield HUD (TASK-242, main agent): the browser client's battlefield HUD, ported.
   Markup, ids and classes follow packages/client/index.html so hud.css (its styles, ported once) applies
   unchanged; hud.js binds them to DesktopHudState instead of the browser snapshot. Desktop-only rules
-  live in desktop.css. Parts the desktop state does not carry yet (minimap, civ name,
+  live in desktop.css; the minimap draws in minimap.js. Parts the desktop state does not carry yet (civ name,
   speed control) are left out until it does.
   In: {type:'state', ...DesktopHudState, names?} and {type:'blur'}. Out: {type:'action', actionId},
   {type:'regions', rects}. Opened in a plain browser it runs on demo data (#demo-one, #demo-many).
@@ -69,6 +69,11 @@
           <div id="command-grid"></div>
         </section>
       </div>
+      <aside id="minimap-panel" class="dock-card hit" aria-label="战场小地图">
+        <div class="map-caption"><h3 id="map-name">战场舆图</h3></div>
+        <div class="minimap-bezel"><canvas id="minimap-canvas" width="200" height="200" aria-label="战场舆图，点击或拖动定位"></canvas>
+          <div class="map-footer"><button type="button" id="btn-center-tc" aria-label="回到城镇中心" title="回到城镇中心"></button></div></div>
+      </aside>
     </footer>
   </div>
 </main>
