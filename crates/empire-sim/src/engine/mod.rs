@@ -221,6 +221,7 @@ impl Engine {
         }
     }
     pub fn step(&mut self, external: &[SimCommand]) {
+        self.world.mechanic_events.clear();
         for c in external
             .iter()
             .filter(|c| matches!(c, SimCommand::SetPlayerAutopilot { .. }))

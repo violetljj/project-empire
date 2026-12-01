@@ -276,6 +276,7 @@ impl World {
         let Some(e) = self.entities.mark_dead(id) else {
             return;
         };
+        self.estate.forget_manor(id);
         if self
             .base_defs
             .get(&e.def_id)

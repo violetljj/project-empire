@@ -101,6 +101,7 @@ pub fn state_hash(w: &World) -> u32 {
     );
     h.write_int(w.config.diplomacy_locked.unwrap_or(false) as i32);
     endgame(&mut h, w);
+    w.estate.hash(&mut h);
     ints(
         &mut h,
         &[

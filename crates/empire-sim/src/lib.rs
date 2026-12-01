@@ -7,6 +7,7 @@ pub mod economy;
 pub mod engine;
 pub mod mapgen;
 pub mod math;
+mod mechanics;
 pub mod nav;
 pub mod rules;
 
