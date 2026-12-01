@@ -187,4 +187,29 @@ fn blackwood_hud_executes_a_local_queue_command_and_rejects_a_stale_cancel() {
     let updated = HudState::for_frame(&fixture, &[center], None).expect("updated queue");
     assert!(queued.effect(&previous).is_some());
     assert!(updated.effect(&previous).is_none());
+
+    let xuanyao = frame
+        .civilization_defs
+        .iter()
+        .find(|civ| civ.id == "xuanyao_dynasty")
+        .cloned()
+        .expect("Xuanyao technology discount");
+    let view =
+        Arc::get_mut(fixture.player_view.as_mut().expect("fixture view")).expect("unique fixture");
+    view.civ_id.clone_from(&xuanyao.id);
+    view.age = AgeId::Feudal;
+    view.resources.gold = 46;
+    fixture.local_civilization = Some(Arc::new(xuanyao));
+    fixture.tech_defs = Arc::clone(&frame.tech_defs);
+    let discounted = HudState::for_frame(&fixture, &[center], None).expect("discounted research");
+    let loom = discounted
+        .payload()
+        .actions
+        .iter()
+        .find(|action| action.kind == Kind::Research && action.id.ends_with("/loom"))
+        .expect("loom button");
+    assert_eq!(
+        (loom.cost.as_ref().map(|cost| cost.gold), loom.enabled),
+        (Some(45), true)
+    );
 }
