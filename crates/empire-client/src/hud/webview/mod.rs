@@ -2,6 +2,7 @@
 
 mod bench;
 mod bridge;
+mod chart;
 mod keeper;
 mod native;
 mod pointer;
@@ -104,6 +105,8 @@ fn pump(
     mut probes: Option<ResMut<stress::Probes>>,
     mut cancellations: Local<CancelGate>,
     mut last_push: Local<Option<(String, Instant)>>,
+    mut chart: Local<chart::Chart>,
+    camera: Query<(&Camera, &GlobalTransform)>,
 ) {
     let Ok((window, handle)) = window.single() else {
         *telemetry = HudTelemetry::default();
@@ -135,6 +138,7 @@ fn pump(
             Ok(active) => {
                 *overlay = Overlay::Active(active);
                 *last_push = None;
+                chart.reset();
                 info!("WebView2 HUD attached by DirectComposition");
             }
             Err(error) => disable(&mut overlay, &error),
@@ -194,6 +198,11 @@ fn pump(
                     debug!("WebView2 HUD action {} not available", request.action_id);
                 }
             }
+            HudMessage::Jump(x, y) => {
+                if let Some(input) = field.input.as_deref_mut() {
+                    input.focus_on(Vec3::new(x, 0.0, y));
+                }
+            }
             HudMessage::Command(command) => {
                 if let Some(host) = field.host.as_deref()
                     && HudState::current(host).is_some_and(|state| state.permits(&command))
@@ -216,6 +225,17 @@ fn pump(
             telemetry.hud_pushes += 1;
             telemetry.rally_applied = telemetry.command_count > 0 && state.rally_applied;
             *last_push = Some((wire, now));
+        }
+    }
+    // The minimap keeps its own cadence (chart.rs).
+    if !telemetry.regions.is_empty()
+        && let Some(host) = field.host.as_deref()
+    {
+        let view = field.input.as_deref().and_then(BattlefieldInput::camera)
+            .and_then(|entity| camera.get(entity).ok())
+            .and_then(|(camera, pose)| chart::footprint(camera, pose));
+        for message in chart.messages(&host.sample_view().current, view, now) {
+            let _ = active.push(&message);
         }
     }
 }

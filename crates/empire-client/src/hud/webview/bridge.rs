@@ -27,6 +27,8 @@ pub(super) enum HudMessage {
     Action(DesktopHudActionRequest),
     /// The stress page's report of what reached it (`stress.rs`).
     Probe(Value),
+    /// A minimap click or drag: centre the battlefield on this tile position.
+    Jump(f32, f32),
 }
 
 impl HudMessage {
@@ -40,6 +42,7 @@ impl HudMessage {
             }),
             "regions" => Some(Self::Regions(serde_json::from_value(data["rects"].take()).ok()?)),
             "probe" => Some(Self::Probe(data)),
+            "jump" => Some(Self::Jump(data["x"].as_f64()? as f32, data["y"].as_f64()? as f32)),
             "action" => hud::decode_action(message).map(Self::Action),
             "editing" => Some(Self::Editing(data["active"].as_bool()?)),
             "edited" => Some(Self::Edited(u32::try_from(data["length"].as_u64()?).ok()?)),

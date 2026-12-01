@@ -2,6 +2,7 @@
 // HUD, ported; this script fills them from DesktopHudState, following packages/client/src/app
 // (hud-controller.ts, selection-panel.ts, command-card.ts) for structure, classes and wording.
 import { ICONS, SELECTION_ART } from './icon-data.js';
+import { createMinimap } from './minimap.js';
 
 const host = window.chrome?.webview;
 // In the game the browser client's art is served as https://ui.empire/; reviewed in a plain browser
@@ -396,9 +397,21 @@ for (const k of ['food', 'wood', 'gold', 'stone', 'pop']) $(`ico-${k}`).innerHTM
 $('ico-idle').innerHTML = hudIcon('idle');
 $('ico-idle-mil').innerHTML = hudIcon('sword');
 
+// ── Minimap (minimap.js) and its back-home button ─────────────────────────────────────────────────────
+const minimap = createMinimap($('minimap-canvas'), send);
+$('btn-center-tc').innerHTML = hudIcon('home');
+$('btn-center-tc').addEventListener('click', () => {
+  const home = minimap.home();
+  if (home) send({ type: 'jump', x: home[0], y: home[1] });
+});
+
 if (host) {
   host.addEventListener('message', e => {
-    if (e.data?.type === 'state') render(e.data);
+    if (e.data?.type === 'map' || e.data?.type === 'chart') {
+      minimap.receive(e.data);
+      // A generated map's name is an id and seed; the atlas then keeps its own title.
+      if (e.data.type === 'map') put($('map-name'), /[一-鿿]/.test(e.data.name ?? '') ? e.data.name : '战场舆图');
+    } else if (e.data?.type === 'state') { minimap.setPlayer(e.data.playerId); render(e.data); }
     else if (e.data?.type === 'blur') document.activeElement?.blur();
   });
 } else {

@@ -162,6 +162,16 @@ impl BattlefieldInput {
         }
     }
 
+    /// The camera the battlefield is read through this frame (the HUD minimap draws its footprint).
+    pub fn camera(&self) -> Option<Entity> {
+        self.camera_motion.camera
+    }
+
+    /// Centres the battlefield camera on a ground point (the HUD minimap's jump).
+    pub fn focus_on(&mut self, point: Vec3) {
+        self.camera_motion.focus = Some(point);
+    }
+
     pub fn pending_build(&self) -> Option<&str> {
         self.placement.request.as_ref().map(BuildRequest::def_id)
     }
