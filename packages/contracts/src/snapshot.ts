@@ -76,6 +76,8 @@ export const DesktopHudActionSchema = z.object({
   kind: DesktopHudActionKindSchema,
   label: z.string().min(1),
   enabled: z.boolean(),
+  cost: ResourceBundleSchema.optional(),
+  hotkey: z.string().min(1).optional(),
 });
 export type DesktopHudAction = z.infer<typeof DesktopHudActionSchema>;
 
