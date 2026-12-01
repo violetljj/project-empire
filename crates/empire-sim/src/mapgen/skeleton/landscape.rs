@@ -1,12 +1,20 @@
 //! Draw the skeleton before planting. The reserved corridors belong to the
 //! terrain, so resource placement cannot close a narrow pass afterwards.
+mod cliffs;
+mod dressing;
 mod raster;
 mod routes;
 mod terrain;
+#[cfg(test)]
+mod tests;
+#[cfg(test)]
+pub(super) use tests::assert_cliff_and_dressing;
 
 use super::super::{Board, Grid, MapError, noise_field, roads::paint_road_tile};
 use super::layout::{Layout, transform_tile};
 use crate::math::SeededRng;
+pub(crate) use cliffs::stamp_cliffs;
+pub use dressing::{Decoration, DecorationKind, decorations};
 use empire_contracts::generated::{MapSkeletonDef, TerrainType::*};
 use std::cmp::Reverse;
 
@@ -45,6 +53,18 @@ pub(super) fn prepare(
     }
     terrain.paint_regions(b, layout);
     terrain.paint_lines(b, layout)?;
+    terrain.ridge = cliffs::cliff_tiles(b.w, b.h, &b.terrain.0, &b.elevation.0);
+    for i in 0..n {
+        if terrain.ridge[i] {
+            if b.blocked[i] {
+                return Err(MapError::Layout(
+                    "cliff intersects a town centre footprint".into(),
+                ));
+            }
+            b.blocked[i] = true;
+            b.protected[i] = true;
+        }
+    }
     terrain.reserve_routes(b, layout)?;
     terrain.plant(b, def.forest_cover, competitive, rng)?;
     Ok(terrain)
@@ -76,21 +96,7 @@ impl Landscape {
         }
         for i in 0..n {
             if self.wall[i] && !self.ridge[i] && !self.roads[i] && !b.bridge_deck[i] {
-                // Keep the terrace rim green while preserving the height of the adjacent rock.
-                // Board::place's habitat check runs on the local planting bed before grading.
-                let levels: Vec<_> = b.neighbors(i).map(|j| (j, b.elevation[j])).collect();
-                for &(j, _) in &levels {
-                    b.elevation[j] = b.elevation[i];
-                }
-                let ground = b.terrain[i];
-                if !matches!(ground, Grass | Meadow | Snow) {
-                    b.terrain[i] = Grass;
-                }
                 let placed = b.place("pine_tree", i % b.w, i / b.w, true, false);
-                b.terrain[i] = ground;
-                for (j, level) in levels {
-                    b.elevation[j] = level;
-                }
                 if !placed {
                     return Err(MapError::Layout(format!(
                         "forest wall intersects a reserved footprint at {:?}",

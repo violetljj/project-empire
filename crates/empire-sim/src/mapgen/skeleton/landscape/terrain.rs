@@ -62,11 +62,15 @@ impl Landscape {
                         b.elevation[i] = 0;
                         b.terrain[i] = Meadow;
                     }
-                    SiteKind::Ford => {
-                        b.elevation[i] = 0;
-                        b.terrain[i] = ShallowWater;
+                    SiteKind::Grove => {
+                        // A grove grows on the rim. Leave its core and breaks in the
+                        // canopy free for the site's contents and their access path.
+                        let tile = (i % b.w, i / b.w);
+                        let k = self.orbit[i];
+                        let rim = tile != site.point
+                            && 2 * squared(tile, site.point) >= site.radius.pow(2);
+                        self.wall[i] |= rim && (k % b.w + k / b.w) % 3 == 0;
                     }
-                    SiteKind::Grove => self.wall[i] = true,
                     _ => {}
                 }
             });
@@ -76,18 +80,9 @@ impl Landscape {
     pub(super) fn paint_lines(&mut self, b: &mut Board, layout: &Layout) -> Result<(), MapError> {
         for line in &layout.lines {
             for edge in line.points.windows(2) {
-                if line.kind == LineKind::Ridge {
-                    // Rock and elevation alone are passable in NavGrid. Pines at the foot
-                    // form real one-tile obstacles around the grey crest, except at the pass.
-                    ribbon(b.w, edge[0], edge[1], line.width + 4, |i| {
-                        self.wall[i] = true;
-                        self.claimed[i] = true;
-                    });
-                }
                 ribbon(b.w, edge[0], edge[1], line.width, |i| {
                     match line.kind {
                         LineKind::Ridge => {
-                            self.ridge[i] = true;
                             b.terrain[i] = Rock;
                             b.elevation[i] = 4;
                         }
@@ -117,24 +112,64 @@ impl Landscape {
                     GapKind::Ford | GapKind::Pass | GapKind::Opening
                         if !matches!(line.kind, LineKind::Road | LineKind::Trail) =>
                     {
-                        ribbon(b.w, a, z, gap.width, |i| {
-                            self.claimed[i] = true;
-                            self.wall[i] = false;
-                            self.ridge[i] = false;
-                            if gap.kind == GapKind::Ford && b.terrain[i] == DeepWater {
-                                b.terrain[i] = ShallowWater;
-                                b.elevation[i] = 0;
-                            } else if b.terrain[i] != DeepWater {
-                                b.terrain[i] = Grass;
-                                b.elevation[i] = 1;
-                            }
-                        });
+                        self.open_crossing(b, a, z, gap.width, gap.kind);
                     }
                     _ => {}
                 }
             }
         }
+        // A site can mark a crossing on its own. Resolve it after painting the
+        // river/ridge so the line cannot drown its ford or seal its pass.
+        for site in &layout.sites {
+            let (line_kind, gap_kind) = match site.kind {
+                SiteKind::Ford => (LineKind::River, GapKind::Ford),
+                SiteKind::Pass => (LineKind::Ridge, GapKind::Pass),
+                _ => continue,
+            };
+            let nearest = layout
+                .lines
+                .iter()
+                .filter(|line| line.kind == line_kind)
+                .filter_map(|line| {
+                    let d = line
+                        .points
+                        .windows(2)
+                        .map(|edge| squared(site.point, near_segment(site.point, edge[0], edge[1])))
+                        .min()?;
+                    (4 * d <= (line.width + 2 * site.radius).pow(2)).then_some((d, line))
+                })
+                .min_by_key(|(distance, _)| *distance);
+            let (a, z) = if let Some((_, line)) = nearest {
+                // A site labelling an existing opening must not widen it.
+                if line.gaps.iter().any(|g| {
+                    g.kind == gap_kind
+                        && 4 * squared(site.point, g.centre) <= (g.width + 2 * site.radius).pow(2)
+                }) {
+                    continue;
+                }
+                across(line, site.point)
+            } else {
+                (site.point, site.point)
+            };
+            self.open_crossing(b, a, z, 2 * site.radius, gap_kind);
+        }
         Ok(())
+    }
+
+    fn open_crossing(&mut self, b: &mut Board, a: Point, z: Point, width: i32, kind: GapKind) {
+        ribbon(b.w, a, z, width, |i| {
+            self.claimed[i] = true;
+            self.wall[i] = false;
+            if kind == GapKind::Ford {
+                if matches!(b.terrain[i], DeepWater | ShallowWater) {
+                    b.terrain[i] = ShallowWater;
+                    b.elevation[i] = 0;
+                }
+            } else if !matches!(b.terrain[i], DeepWater | ShallowWater) {
+                b.terrain[i] = Grass;
+                b.elevation[i] = 1;
+            }
+        });
     }
 }
 

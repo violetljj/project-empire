@@ -110,7 +110,9 @@ fn populate_sites(
                 .sites
                 .iter()
                 .enumerate()
-                .filter(|(_, other)| other.id == site.id && other.candidate == site.candidate)
+                .filter(|(_, other)| {
+                    other.source == site.source && other.candidate == site.candidate
+                })
                 .collect()
         } else {
             vec![(index, site)]

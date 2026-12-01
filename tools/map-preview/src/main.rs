@@ -34,6 +34,7 @@ struct Row {
     seed: i64,
     generation_ms: f64,
     starts: Vec<PlayerStartSlot>,
+    objectives: Vec<[i32; 2]>,
     #[serde(flatten)]
     report: GenerationReport,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -44,17 +45,23 @@ fn generate_row(job: &Job, registry: &ContentRegistry, seed: i64) -> io::Result<
     let clock = Instant::now();
     let generated = generate(registry, &job.skeleton, seed, job.seats, job.competitive);
     let generation_ms = clock.elapsed().as_secs_f64() * 1000.0;
-    let (report, starts, error) = match generated {
+    let (report, starts, objectives, error) = match generated {
         Ok(generated) => {
-            thumbnail::write(&job.scratch, seed, &generated.map, registry)?;
-            (generated.report, generated.map.player_starts, None)
+            let objectives = thumbnail::write(&job.scratch, seed, &generated.map, registry)?;
+            (
+                generated.report,
+                generated.map.player_starts,
+                objectives,
+                None,
+            )
         }
-        Err(failure) => (failure.report, vec![], Some(failure.message)),
+        Err(failure) => (failure.report, vec![], vec![], Some(failure.message)),
     };
     Ok(Row {
         seed,
         generation_ms,
         starts,
+        objectives,
         report,
         error,
     })

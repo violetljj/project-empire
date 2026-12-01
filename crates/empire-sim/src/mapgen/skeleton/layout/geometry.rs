@@ -24,6 +24,10 @@ pub(super) fn tiles(width: f64) -> i32 {
     nearest(i64::from(fixed(width)), i64::from(ONE))
 }
 
+pub(super) fn max_shift(tiles: f64) -> i32 {
+    fixed(tiles) / ONE
+}
+
 pub(super) fn nearest(value: i64, scale: i64) -> i32 {
     ((value + scale / 2).div_euclid(scale)) as i32
 }
@@ -94,6 +98,28 @@ pub(super) fn transform(kind: Kind, cells: i32, cell: i32, last: i32, (x, y): Po
 
 pub(super) fn length((dx, dy): Point) -> i32 {
     (dx * dx + dy * dy).isqrt()
+}
+
+// Round along the requested direction. If nearest-grid rounding would exceed the
+// authored displacement budget, round both components toward the starting point.
+pub(super) fn shift((dx, dy): Point, distance: i32) -> Point {
+    if distance == 0 || (dx, dy) == (0, 0) {
+        return (0, 0);
+    }
+    let len_sq = i64::from(dx * dx + dy * dy) * 1_000_000;
+    let floor = len_sq.isqrt();
+    let norm = floor + i64::from(floor * floor != len_sq);
+    let scale = |v: i32| i64::from(v.abs()) * i64::from(distance.abs()) * 1000;
+    let (ax, ay) = (scale(dx), scale(dy));
+    let (mut x, mut y) = (nearest(ax, norm), nearest(ay, norm));
+    if x * x + y * y > distance * distance {
+        x = (ax / norm) as i32;
+        y = (ay / norm) as i32;
+    }
+    (
+        x * dx.signum() * distance.signum(),
+        y * dy.signum() * distance.signum(),
+    )
 }
 
 // Gaps are measured along the polyline, not along its chord or by vertex count.

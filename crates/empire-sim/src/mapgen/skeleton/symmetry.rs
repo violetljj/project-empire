@@ -4,7 +4,6 @@ use super::layout::{Layout, transform_tile};
 use crate::content::ContentRegistry;
 use empire_contracts::generated::{
     MapDocument, MapEntityPlacement, MapSkeletonDef, MapSkeletonDefSymmetryKind as Kind,
-    SkeletonPoint,
 };
 use std::collections::BTreeMap;
 
@@ -134,9 +133,8 @@ impl Survey<'_> {
             if self.allocated[i]
                 || !self
                     .registry
-                    .placed_entity(&p.def_id)
-                    .resource_node
-                    .as_ref()
+                    .find_entity(&p.def_id)
+                    .and_then(|entity| entity.resource_node.as_ref())
                     .is_some_and(|r| r.resource_type == "wood")
             {
                 continue;
@@ -162,19 +160,6 @@ impl Survey<'_> {
             }
         }
         None
-    }
-}
-
-// An authored point on the mathematical axis still exists once on an even board.
-// Check its fixed point before asking where a reflected integer tile would fall.
-fn shared(kind: Kind, p: &SkeletonPoint) -> bool {
-    let half = 0.5_f64.to_bits();
-    match kind {
-        Kind::Rotate => p.x.to_bits() == half && p.y.to_bits() == half,
-        Kind::MirrorX => p.x.to_bits() == half,
-        Kind::MirrorY => p.y.to_bits() == half,
-        Kind::MirrorDiagonal => p.x.to_bits() == p.y.to_bits(),
-        Kind::Free => true,
     }
 }
 
@@ -268,23 +253,12 @@ pub(super) fn mismatch(
         if site.cell != 0 {
             continue;
         }
-        let authored = def
-            .sites
-            .iter()
-            .find(|s| s.id == site.id)
-            .and_then(|s| s.candidates.get(site.candidate))
-            .expect("layout retains its source candidate");
         for cell in 1..layout.cells {
-            let invariant = shared(def.symmetry.kind, authored);
-            let point = if invariant {
-                site.point
-            } else {
-                survey.tile(cell, site.point)
-            };
+            let (point, invariant) = site.image(def, layout.cells, cell, map.width);
             let counterpart = layout
                 .sites
                 .iter()
-                .position(|s| s.id == site.id && s.point == point);
+                .position(|s| s.source == site.source && s.point == point);
             let Some(other) = counterpart else {
                 return Some(format!(
                     "site {} candidate {} cell {cell} missing at {point:?}",

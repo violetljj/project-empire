@@ -69,6 +69,7 @@ fn deal(site: &SkeletonSite, rng: &mut SeededRng) -> Result<Deal, MapError> {
 
 pub(super) fn resolve_site(
     site: &SkeletonSite,
+    source: usize,
     symmetry: Symmetry,
     per_cell: i32,
     competitive: bool,
@@ -107,6 +108,7 @@ pub(super) fn resolve_site(
             }
             if !shared {
                 layout.sites.push(Site {
+                    source,
                     id: site.id.clone(),
                     kind: site.kind,
                     cell,
@@ -118,16 +120,18 @@ pub(super) fn resolve_site(
                         .collect(),
                     candidate: *candidate,
                 });
-                if site.kind == SkeletonSiteKind::Start {
-                    let slot = seat.ok_or_else(|| {
-                        MapError::Invalid(format!("start {} needs a seat slot", site.id))
-                    })?;
-                    layout.starts.push(PlayerStartSlot {
-                        player_index: cell * per_cell + slot,
-                        tile_x: x,
-                        tile_y: y,
-                    });
-                }
+            }
+            // Even if this draw maps to an already selected centre, the two seat slots
+            // still exist. The builder records the draw, then retries coincident spawns.
+            if site.kind == SkeletonSiteKind::Start {
+                let slot = seat.ok_or_else(|| {
+                    MapError::Invalid(format!("start {} needs a seat slot", site.id))
+                })?;
+                layout.starts.push(PlayerStartSlot {
+                    player_index: cell * per_cell + slot,
+                    tile_x: x,
+                    tile_y: y,
+                });
             }
             report.picks.push(SitePick {
                 candidate: *candidate,

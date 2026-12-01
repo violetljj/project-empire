@@ -1,4 +1,4 @@
-import type { MapSkeletonDef } from '@empire/contracts';
+import { MapSkeletonDefSchema, type MapSkeletonDef } from '@empire/contracts';
 
 /**
  * Desktop map skeletons (docs/MAPS.md). Each is authored for one symmetry cell; the generator repeats
@@ -10,7 +10,7 @@ import type { MapSkeletonDef } from '@empire/contracts';
  * pass is the fast, narrow way to the central clearing, two forest trails are the slow ways round, and
  * every forest wall is wood that can be cut into a new route. Cell 0 is the north-west half.
  */
-const BLACKWOOD_PASS: MapSkeletonDef = {
+const BLACKWOOD_PASS = MapSkeletonDefSchema.parse({
   id: 'blackwood_pass',
   displayName: '黑林隘道',
   question: '林墙把世界切成几条路，你要决定守哪条、开哪条。',
@@ -96,6 +96,6 @@ const BLACKWOOD_PASS: MapSkeletonDef = {
     },
     { id: 'meadow_sheep', kind: 'pasture', candidates: [{ x: 0.07, y: 0.55 }], radiusTiles: 3, contents: [{ defId: 'sheep', count: { min: 2, max: 4 } }] },
   ],
-};
+});
 
 export const BASE_MAP_SKELETONS: MapSkeletonDef[] = [BLACKWOOD_PASS];

@@ -15,6 +15,8 @@ use serde::Serialize;
 use std::fmt;
 
 pub use floor::FloorReport;
+pub(crate) use landscape::stamp_cliffs;
+pub use landscape::{Decoration, DecorationKind, decorations};
 pub use layout::{CellDraw, ContentDraw, SitePick};
 
 #[derive(Debug, Serialize)]
@@ -111,7 +113,10 @@ pub fn generate(
     let root = seed as u32 ^ ((seed as u64 >> 32) as u32).rotate_left(13);
     let mut retries = SeededRng::new(root);
     for _ in 0..16 {
-        let sub_seed = retries.next_uint32();
+        let mut sub_seed = retries.next_uint32();
+        while report.attempts.iter().any(|a| a.sub_seed == sub_seed) {
+            sub_seed = retries.next_uint32();
+        }
         let mut attempt = AttemptReport {
             sub_seed,
             draws: vec![],
@@ -171,6 +176,17 @@ fn build(
         &mut streams.fork(1),
     )?;
     attempt.draws = std::mem::take(&mut layout.draws);
+    for (i, start) in layout.starts.iter().enumerate() {
+        if let Some(other) = layout.starts[..i]
+            .iter()
+            .find(|s| (s.tile_x, s.tile_y) == (start.tile_x, start.tile_y))
+        {
+            return Err(MapError::Layout(format!(
+                "seats {} and {} drew the same start at ({},{})",
+                other.player_index, start.player_index, start.tile_x, start.tile_y
+            )));
+        }
+    }
     let mut board = Board::new(
         registry,
         style,
@@ -187,6 +203,14 @@ fn build(
     }
     let allocation = floor::PlacedResources::from_log(&board.placements, &resources);
     let mut map = board.finish(config);
+    // Make multi-cell footprints explicit for scenery placement from the document alone.
+    for placement in &mut map.placements {
+        let f = &registry.placed_entity(&placement.def_id).footprint;
+        if f.tiles_x != 1 || f.tiles_y != 1 {
+            placement.footprint_tiles_x.get_or_insert(f.tiles_x);
+            placement.footprint_tiles_y.get_or_insert(f.tiles_y);
+        }
+    }
     map.id = format!(
         "skeleton_{}_{}_{}_{}",
         def.id,

@@ -6,7 +6,9 @@ mod tests;
 use super::super::MapError;
 use crate::math::SeededRng;
 use empire_contracts::generated::*;
-use geometry::{Point, Symmetry, along, authored, canonical_vertices, length, nearest, tiles};
+use geometry::{
+    Point, Symmetry, along, authored, canonical_vertices, length, max_shift, nearest, shift, tiles,
+};
 use std::collections::BTreeSet;
 
 pub use draws::{CellDraw, ContentDraw, SitePick};
@@ -27,6 +29,7 @@ pub(super) struct Region {
     pub seat: Option<i32>,
     pub exits: i32,
     pub centre: Point,
+    pub(super) circle_centre2: Point,
     pub radius: i32,
     pub outline: Vec<Point>,
     pub elevation: Option<i32>,
@@ -35,7 +38,8 @@ pub(super) struct Region {
 impl Region {
     pub(super) fn contains(&self, (x, y): Point) -> bool {
         if self.outline.is_empty() {
-            return (x - self.centre.0).pow(2) + (y - self.centre.1).pow(2) <= self.radius.pow(2);
+            return (2 * x - self.circle_centre2.0).pow(2) + (2 * y - self.circle_centre2.1).pow(2)
+                <= (2 * self.radius).pow(2);
         }
         let mut a = self.outline[self.outline.len() - 1];
         let mut inside = false;
@@ -72,6 +76,7 @@ pub(super) struct Gap {
 }
 
 pub(super) struct Site {
+    pub source: usize,
     pub id: String,
     pub kind: SkeletonSiteKind,
     pub cell: i32,
@@ -79,6 +84,28 @@ pub(super) struct Site {
     pub radius: i32,
     pub contents: Vec<(String, i32)>,
     pub candidate: usize,
+}
+
+impl Site {
+    /// The same projection used to deal the site, including the even-board axis tie.
+    pub(super) fn image(
+        &self,
+        def: &MapSkeletonDef,
+        cells: i32,
+        cell: i32,
+        size: i32,
+    ) -> (Point, bool) {
+        let symmetry = Symmetry {
+            kind: def.symmetry.kind,
+            cells,
+            size,
+        };
+        let point = authored(&def.sites[self.source].candidates[self.candidate]);
+        (
+            symmetry.feature_tile(cell, point, symmetry.snap(point)),
+            symmetry.key(cell, point) == point,
+        )
+    }
 }
 
 pub(super) fn transform_tile(
@@ -130,7 +157,7 @@ fn regions(
         .map(|cell| key(&shape, symmetry, cell, polygon))
         .collect();
     let shared = keys.iter().skip(1).any(|k| *k == keys[0]);
-    let jitter = tiles(region.jitter_tiles);
+    let jitter = max_shift(region.jitter_tiles);
     // A shared centre stays on the symmetry axis. A circular region can swell there.
     let dx = if shared {
         0
@@ -143,7 +170,7 @@ fn regions(
     } else {
         rng.next_int(-dy_limit, dy_limit)
     };
-    let moved: Vec<_> = shape
+    let mut moved: Vec<_> = shape
         .iter()
         .map(|&p| {
             let (x, y) = symmetry.snap(p);
@@ -151,8 +178,23 @@ fn regions(
         })
         .collect();
     let circle_radius = region.radius_tiles.map(tiles).unwrap_or(0);
-    let swell = jitter - length((dx, dy));
-    let circle_radius = (circle_radius + rng.next_int(-swell, swell)).max(0);
+    let translation = length((dx, dy));
+    let remaining = jitter - translation - i32::from(translation.pow(2) < dx * dx + dy * dy);
+    let swell = rng.next_int(-remaining, remaining);
+    let circle_radius = (circle_radius + swell).max(0);
+    if polygon && swell != 0 {
+        // Double the coordinates so a symmetric rectangle on an even board can
+        // swell about its half-tile centre without drifting toward one corner.
+        let count = moved.len() as i64;
+        let cx = nearest(moved.iter().map(|p| 2 * i64::from(p.0)).sum(), count);
+        let cy = nearest(moved.iter().map(|p| 2 * i64::from(p.1)).sum(), count);
+        for p in &mut moved {
+            let radial = (2 * p.0 - cx, 2 * p.1 - cy);
+            let max_inward = (length(radial) - 1).max(0) / 2;
+            let (sx, sy) = shift(radial, swell.max(-max_inward));
+            *p = symmetry.bounds((p.0 + sx, p.1 + sy));
+        }
+    }
     let mut seen = BTreeSet::new();
     let mut regions = Vec::new();
     for (cell, signature) in (0..symmetry.cells).zip(keys) {
@@ -183,6 +225,17 @@ fn regions(
         } else {
             circle_radius
         };
+        // A shared circle on an even board is centred *between* tiles. Keep an
+        // integer display anchor, but rasterize the disk about the true axis.
+        let circle_centre2 = if !polygon && shared {
+            let half_tiles = Symmetry {
+                size: 2 * symmetry.size - 1,
+                ..symmetry
+            };
+            half_tiles.tile(cell, half_tiles.snap(shape[0]))
+        } else {
+            (2 * centre.0, 2 * centre.1)
+        };
         regions.push(Region {
             id: region.id.clone(),
             kind: region.kind,
@@ -193,6 +246,7 @@ fn regions(
                 .map(|s| cell * per_cell + s),
             exits: region.exits.unwrap_or(2),
             centre,
+            circle_centre2,
             radius,
             outline: if polygon { vertices } else { vec![] },
             elevation: region.elevation,
@@ -225,20 +279,16 @@ fn lines(
         }
         let a = base[i.saturating_sub(1)];
         let b = base[(i + 1).min(base.len() - 1)];
-        let tangent = (b.0 - a.0, b.1 - a.1);
-        let len = length(tangent).max(1);
-        let sway = tiles(line.sway_tiles);
-        let delta = i64::from(rng.next_int(-sway, sway));
-        *p = symmetry.bounds((
-            p.0 + nearest(-i64::from(tangent.1) * delta, i64::from(len)),
-            p.1 + nearest(i64::from(tangent.0) * delta, i64::from(len)),
-        ));
+        let normal = (a.1 - b.1, b.0 - a.0);
+        let sway = max_shift(line.sway_tiles);
+        let (dx, dy) = shift(normal, rng.next_int(-sway, sway));
+        *p = symmetry.bounds((p.0 + dx, p.1 + dy));
     }
     let gap_positions: Vec<_> = line
         .gaps
         .iter()
         .map(|gap| {
-            let slide = tiles(gap.slide_tiles);
+            let slide = max_shift(gap.slide_tiles);
             (
                 along(&shape, gap.at, 0),
                 along(&course, gap.at, rng.next_int(-slide, slide)),
@@ -332,9 +382,17 @@ pub(super) fn resolve(
     for line in &def.lines {
         layout.lines.extend(lines(line, symmetry, rng)?);
     }
-    for site in &def.sites {
+    for (source, site) in def.sites.iter().enumerate() {
         if enabled(&site.seat_counts, site.seat_slot, seats, per_cell) {
-            draws::resolve_site(site, symmetry, per_cell, competitive, rng, &mut layout)?;
+            draws::resolve_site(
+                site,
+                source,
+                symmetry,
+                per_cell,
+                competitive,
+                rng,
+                &mut layout,
+            )?;
         }
     }
     layout.starts.sort_by_key(|s| s.player_index);

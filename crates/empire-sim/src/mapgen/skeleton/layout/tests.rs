@@ -15,6 +15,8 @@ fn cells_share_fixed_geometry_and_copy_only_competitive_draws() {
         "sites":[
             {"id":"spawn_a","kind":"start","seatSlot":0,"candidates":[{"x":0.12,"y":0.25}]},
             {"id":"spawn_b","kind":"start","seatSlot":1,"seatCounts":[4],"candidates":[{"x":0.25,"y":0.12}]},
+            {"id":"unused_slot","kind":"start","seatSlot":3,"candidates":[{"x":0.18,"y":0.28}]},
+            {"id":"centre","kind":"sacred_site","seatCounts":[8],"candidates":[{"x":0.25,"y":0.25}]},
             {"id":"centre","kind":"sacred_site","candidates":[{"x":0.5,"y":0.5}]},
             {"id":"vein","kind":"extra_gold","pick":{"min":1,"max":2},
               "candidates":[{"x":0.22,"y":0.25},{"x":0.1,"y":0.3},{"x":0.32,"y":0.13}],
@@ -24,11 +26,25 @@ fn cells_share_fixed_geometry_and_copy_only_competitive_draws() {
     let duel = resolve(&def, 2, 88, true, &mut SeededRng::new(7)).expect("duel layout");
     assert_eq!(duel.regions.len(), 1);
     assert_eq!(duel.regions[0].centre, (44, 44));
+    for y in 31..=56 {
+        for x in 31..=56 {
+            assert_eq!(
+                duel.regions[0].contains((x, y)),
+                duel.regions[0].contains((87 - x, 87 - y))
+            );
+        }
+    }
     assert_eq!(duel.lines.len(), 1);
     assert_eq!(duel.lines[0].gaps.len(), 1);
     assert_eq!(duel.sites.iter().filter(|s| s.id == "centre").count(), 1);
     assert_eq!(duel.starts.len(), 2);
     assert!(duel.sites.iter().all(|s| s.id != "spawn_b"));
+    assert!(duel.sites.iter().all(|s| s.id != "unused_slot"));
+    let (dx, dy) = geometry::shift((1, 1), 1);
+    assert!(
+        dx * dx + dy * dy <= 1,
+        "diagonal sway exceeded its one-tile budget"
+    );
     let centre = duel
         .draws
         .iter()
@@ -70,6 +86,42 @@ fn cells_share_fixed_geometry_and_copy_only_competitive_draws() {
             .collect::<Vec<_>>()
     };
     assert_ne!(choices(pair[0]), choices(pair[1]));
+    check_cell_counts(&def);
+}
+
+fn check_cell_counts(def: &MapSkeletonDef) {
+    use MapSkeletonDefSymmetryKind::*;
+    for (kind, cells, seats) in [
+        (Free, 1, 2),
+        (MirrorX, 2, 2),
+        (MirrorY, 2, 2),
+        (MirrorDiagonal, 2, 2),
+        (Rotate, 3, 3),
+        (Rotate, 4, 4),
+        (Rotate, 6, 6),
+    ] {
+        let mut map = def.clone();
+        map.symmetry.kind = kind;
+        map.symmetry.order = cells;
+        map.sizes = vec![MapSkeletonDefSizes {
+            seats,
+            size_tiles: 88,
+        }];
+        map.sites[1].seat_counts = None;
+        let layout =
+            resolve(&map, seats, 88, true, &mut SeededRng::new(7)).expect("valid cell layout");
+        assert_eq!(layout.cells, cells);
+        assert_eq!(layout.starts.len(), seats as usize);
+        assert_eq!(layout.sites.iter().filter(|s| s.id == "centre").count(), 1);
+        let origin = &layout.starts[0];
+        for cell in 1..cells {
+            let p = &layout.starts[cell as usize];
+            assert_eq!(
+                (p.tile_x, p.tile_y),
+                transform_tile(kind, cells, cell, 88, (origin.tile_x, origin.tile_y))
+            );
+        }
+    }
 }
 
 fn check_realized_symmetry(def: &MapSkeletonDef, layout: &Layout) {

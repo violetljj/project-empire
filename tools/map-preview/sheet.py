@@ -16,13 +16,19 @@ MUTED = "#a8bdbb"
 LUCK = "#85f2ed"
 ALERT = "#ef8477"
 LEGEND = [
-    ("block", "#88a069", "Land"), ("block", "#2b513c", "Forest"),
-    ("block", "#ba9263", "Road"), ("block", "#767e84", "Ridge"),
-    ("block", "#32658b", "Water"), ("block", "#fcc430", "Gold"),
+    ("block", "#889d67", "Land"), ("block", "#2b513c", "Forest"),
+    ("block", "#ba9263", "Dirt / road"), ("block", "#767e84", "Rock"),
+    ("block", "#32658b", "Water"), ("block", "#e3ae7c", "Bridge"), ("block", "#fcc430", "Gold"),
     ("block", "#dfe1e4", "Stone"), ("block", "#d16343", "Food"),
-    ("cross", "#d1a4ff", "Sacred / relic"), ("start", WHITE, "Spawn"),
-    ("ring", LUCK, "Drawn site"),
+    ("cross", "#eaceff", "Sacred / relic"), ("start", WHITE, "Spawn"),
 ]
+
+GOLD_DRAW = ("#ffe45b", "Gold draw")
+DRAW_TYPES = {
+    "gold_basin": GOLD_DRAW, "extra_gold": GOLD_DRAW, "stone": ("#dfe1e4", "Stone draw"),
+    "hunt": ("#ff9670", "Hunt draw"), "pasture": ("#a3ed94", "Pasture draw"),
+    "relic": ("#dab1ff", "Relic draw"), "sacred_site": ("#c2a6fa", "Sacred draw"),
+}
 
 
 def font(size, bold=False, chinese=False):
@@ -57,6 +63,26 @@ def marker(draw, style, color, x, y, radius):
         draw.point((x, y), fill=PAPER)
 
 
+def failure_reason(attempt, fallback):
+    floor = attempt.get("floor")
+    if floor is None:
+        return attempt.get("error") or fallback
+    reasons = []
+    if not floor["connected"]:
+        reasons.append("Unreachable: " + ", ".join(floor["unreachable"] or ["spawn"]))
+    if not floor["startingResources"]:
+        reasons.append("Start resources")
+    if not floor["homeExits"]:
+        reasons.append("Home exits: " + ", ".join(
+            f"P{i + 1} {actual}/{need}" for i, (actual, need) in enumerate(
+                zip(floor["exitCounts"], floor["requiredExits"])) if actual < need))
+    if not floor["spawnDistance"]:
+        reasons.append("Enemy too close / unreachable")
+    if floor.get("symmetryError"):
+        reasons.append(floor["symmetryError"])
+    return ". ".join(reasons) or fallback
+
+
 def paint_tile(sheet, draw, scratch, row, meta, left, top, pixels, small):
     attempt = row["attempts"][-1] if row["attempts"] else {}
     if row["passed"]:
@@ -64,26 +90,25 @@ def paint_tile(sheet, draw, scratch, row, meta, left, top, pixels, small):
             sheet.paste(thumb.resize((pixels, pixels), Image.Resampling.NEAREST), (left, top))
         scale = pixels / meta["size"]
 
-        def point(entry):
-            return (left + int((entry["tileX"] + 0.5) * scale),
-                    top + int((entry["tileY"] + 0.5) * scale))
+        def point(x, y):
+            return left + int((x + 0.5) * scale), top + int((y + 0.5) * scale)
 
         for deal in attempt["draws"]:
             for pick in deal["picks"]:
                 if pick["shared"]:
                     continue
-                x, y = point(pick)
                 if deal["siteId"] in meta["luckSites"]:
-                    marker(draw, "ring", LUCK, x, y, max(4, round(2.7 * scale)))
-                if deal["kind"] in ("relic", "sacred_site"):
-                    marker(draw, "cross", "#eaceff", x, y, max(2, round(1.3 * scale)))
+                    color = DRAW_TYPES.get(deal["kind"], (LUCK, "Other draw"))[0]
+                    marker(draw, "ring", color, *point(pick["tileX"], pick["tileY"]), max(4, round(2.7 * scale)))
+        for x, y in row["objectives"]:
+            marker(draw, "cross", "#eaceff", *point(x, y), max(2, round(1.3 * scale)))
         for start in row["starts"]:
-            marker(draw, "start", WHITE, *point(start), max(4, round(2.3 * scale)))
+            marker(draw, "start", WHITE, *point(start["tileX"], start["tileY"]), max(4, round(2.3 * scale)))
     else:
         draw.rectangle((left, top, left + pixels - 1, top + pixels - 1),
                        fill="#422c30", outline=ALERT, width=2)
         draw.text((left + 8, top + 8), "GENERATION FAILED", font=small, fill=ALERT)
-        reason = row.get("error") or attempt.get("error") or "Floor failed"
+        reason = failure_reason(attempt, row.get("error") or "Floor failed")
         lines = textwrap.wrap(reason, width=max(10, pixels // 8 - 2))
         draw.multiline_text((left + 8, top + 32), "\n".join(lines[:max(1, (pixels - 40) // 17)]),
                             font=small, fill=WHITE, spacing=3)
@@ -109,7 +134,8 @@ def page(scratch, meta, rows, name):
         title_font = font(25, True)
     sub_font, small = font(15), font(13, True)
     legend_row, pos, legend = 0, margin, []
-    for style, color, label in LEGEND:
+    draw_keys = dict.fromkeys(DRAW_TYPES.get(kind, (LUCK, "Other draw")) for kind in meta["luckSites"].values())
+    for style, color, label in LEGEND + [("ring", color, label) for color, label in draw_keys]:
         span = 32 + int(sub_font.getlength(label))
         if pos + span > width - margin:
             legend_row += 1
@@ -126,9 +152,10 @@ def page(scratch, meta, rows, name):
     summary = (f"{meta['seats']} seats   /   {meta['size']} x {meta['size']} tiles   /   {mode}"
                f"   /   seeds {rows[0]['seed']} to {rows[-1]['seed']}")
     draw.text((margin, 53), summary, fill=MUTED, font=sub_font)
-    verdict = f"{meta['passed']} / {meta['to'] - meta['from'] + 1} passed"
+    passed = sum(row["passed"] for row in rows)
+    verdict = f"{passed} / {len(rows)} passed"
     draw.text((width - margin - draw.textlength(verdict, font=sub_font), 23), verdict,
-              fill=LUCK if meta["passed"] == meta["to"] - meta["from"] + 1 else ALERT, font=sub_font)
+              fill=LUCK if passed == len(rows) else ALERT, font=sub_font)
     for style, color, label, x, y in legend:
         marker(draw, style, color, x + 5, y + 2, 4)
         draw.text((x + 15, y - 9), label, fill=MUTED, font=sub_font)
