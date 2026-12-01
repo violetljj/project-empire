@@ -6,7 +6,7 @@ import numpy as np
 from finish import attach_geometry_ao, bake_scene_geometry
 from heraldry import TEAM_MATERIAL
 from mesh import UV_SURFACE
-from units_surface import atlas_surface, shared_maps, srgb_channel
+from units_surface import atlas_surface, colored_texels, shared_maps, srgb_channel
 
 
 SWATCH = {
@@ -19,12 +19,19 @@ SWATCH = {
     "boot_edge": ("635043", "leather"), "sole": ("382b23", "leather"),
     "hide": ("775239", "leather"), "belt": ("503b30", "leather"), "fitting": ("b28a52", "brass"),
     "steel": ("9ca3a5", "iron"), "edge": ("f5f3e9", "iron"), "ash": ("a07a4d", "wood"),
+    "helmet": ("b6b9b4", "iron"), "mail": ("96938b", "mail"),
+    "gambeson": ("9b8062", "wool"), "hose": ("716052", "wool"),
     "team": ("e2e2e2", "wool"),
 }
 
 
 def maps(tag, size):
     color, profile = SWATCH[tag]
+    if profile == "mail":
+        alpha = np.ones((size,size,1), dtype=np.float32)
+        albedo, normal, orm = colored_texels(profile,color,size)
+        orm[...,2] *= .56
+        return tuple(np.concatenate((sheet,alpha),axis=-1) for sheet in (albedo,normal,orm))
     rgb = np.array([srgb_channel(int(color[i:i + 2], 16) / 255) for i in (0, 2, 4)], dtype=np.float32)
     uv = (np.arange(size, dtype=np.float32) + .5) / size
     u, v = np.meshgrid(uv, uv)
@@ -74,6 +81,9 @@ def maps(tag, size):
             pigment = .98 + .036*grain
             substance = .40 + .037*variation
             metallic.fill(.48)
+        elif tag == "helmet":
+            substance = .45 + .040*variation
+            metallic.fill(.51)
     if tag == "team":
         pigment = .65 + .38*pigment
     rgba = np.ones((size, size, 4), dtype=np.float32)
