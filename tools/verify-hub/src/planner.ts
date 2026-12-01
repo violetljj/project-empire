@@ -46,12 +46,45 @@ const smoke = () => vitest('test:smoke', smokeConfig);
 const cargo = (action: 'check' | 'clippy' | 'test', ...args: string[]): Step => ({
   id: 'cargo:' + action, command: 'cargo', args: [action, '--workspace', '--jobs', '6', ...args],
 });
-const fastPlan = () => [typecheck([rootProject]), smoke(), cargo('check')];
+const rustPackages = ['empire-contracts', 'empire-sim', 'empire-net', 'empire-host', 'empire-client'];
+
+function rustPlan(paths: string[], strict: boolean): Step[] {
+  const crates = new Set<string>();
+  for (const path of paths) {
+    const [area, name, folder] = path.split('/');
+    if (area === 'crates' && name && rustPackages.includes(name)
+      && (path.endsWith('.rs') || folder === 'Cargo.toml' || folder === 'src')) {
+      crates.add(name);
+    } else if (area === 'tools' && path.endsWith('.rs')) {
+      if (name === 'sim-parity' || name === 'sim-profile') crates.add('empire-sim');
+      if (name === 'contract-gen') crates.add('empire-contracts');
+    }
+  }
+
+  const steps: Step[] = [];
+  function add(crate: string, action: 'clippy' | 'test', ...args: string[]) {
+    const previous = steps.at(-1);
+    steps.push({ id: `cargo:${action}:${crate}`, command: 'cargo',
+      args: [action, '-p', crate, '--jobs', '6', ...args], ...(previous ? { after: [previous.id] } : {}) });
+  }
+  for (const crate of rustPackages.filter(crate => crates.has(crate))) {
+    if (strict) add(crate, 'clippy', '--', '-D', 'warnings');
+    add(crate, 'test');
+  }
+
+  if (strict && paths.some(path => path.startsWith('crates/empire-sim/src/'))) {
+    const previous = steps.at(-1);
+    steps.push({ ...fixedRules(), ...(previous ? { after: [previous.id] } : {}) });
+  }
+  return steps;
+}
+
+const fastPlan = (paths: string[]) => [typecheck([rootProject]), smoke(), ...rustPlan(paths, false)];
 
 // A single solution build owns the shared project references (no concurrent
 // tsbuildinfo writers). One filtered Vitest invocation also shares one worker pool.
 function smartPlan(paths: string[]): Step[] {
-  if (!paths.length) return fastPlan();
+  if (!paths.length) return fastPlan([]);
   const steps = new Map<string, Step>();
   const add = (step: Step) => steps.set(step.id, step);
   const projects = new Set<string>();
@@ -64,10 +97,10 @@ function smartPlan(paths: string[]): Step[] {
     const [area, name] = path.split('/');
     if (area === 'docs' || !path.includes('/') && /\.md$/i.test(path)) {
       add(status());
-    } else if ((area === 'public' && name === 'assets') || path.startsWith('packages/client/public/assets/')) {
+    } else if ((area === 'public' && name === 'assets') || path.startsWith('packages/client/public/assets/')
+      || path.startsWith('crates/empire-client/assets/')) {
       add(assets()); add(lint());
     } else if (area === 'crates' || area === '.cargo' || path === 'Cargo.toml' || path === 'Cargo.lock') {
-      add(cargo('check'));
       if (path.startsWith('crates/empire-contracts/src/generated/')) add(contracts());
     } else if (area === 'packages') {
       switch (name) {
@@ -145,12 +178,12 @@ function smartPlan(paths: string[]): Step[] {
   if (projects.size) checks.push(typecheck([...projects].sort()));
   if (rootChecks) checks.push(vitest('test:fast', fastConfig));
   else if (tests.size) checks.push(vitest('test:smart', fastConfig, [...tests].sort()));
-  return [...checks, ...[...steps.values()].sort((a, b) => a.id.localeCompare(b.id))];
+  return [...checks, ...[...steps.values()].sort((a, b) => a.id.localeCompare(b.id)), ...rustPlan(paths, true)];
 }
 
 export function plan(mode: Mode, changed: readonly string[], options: PlanOptions = {}): Step[] {
   const paths = [...new Set(changed.map(path => path.replaceAll('\\', '/').replace(/^\.\//, '')).filter(Boolean))].sort();
-  if (mode === 'fast') return fastPlan();
+  if (mode === 'fast') return fastPlan(paths);
   if (mode === 'gate' || mode === 'full') {
     return [
       typecheck([rootProject]), mode === 'full' ? vitest('test') : vitest('test:fast', fastConfig),

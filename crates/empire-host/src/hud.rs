@@ -1,0 +1,213 @@
+//! Builds the local-seat HUD payload and validates its advertised command buttons.
+
+mod card;
+
+use std::collections::BTreeSet;
+
+use empire_contracts::generated::{
+    DesktopHudActionRequest, DesktopHudSelectionItem, DesktopHudState, EntityActionState,
+    EntityKind, SimCommand, Vec2i,
+};
+use serde::Serialize;
+use serde_json::Value;
+
+use crate::{input::TargetOrder, runner::WorldView};
+
+use card::command_card;
+
+#[derive(Clone, Copy, Debug, Default)]
+pub struct HudContext {
+    pub local_player_id: Option<i32>,
+    pub read_only: bool,
+}
+
+pub fn decode_action(message: &str) -> Option<DesktopHudActionRequest> {
+    let mut data: Value = serde_json::from_str(message).ok()?;
+    let envelope = data.as_object_mut()?;
+    if envelope.len() != 2 || envelope.remove("type")?.as_str() != Some("action") {
+        return None;
+    }
+    let request: DesktopHudActionRequest = serde_json::from_value(data).ok()?;
+    (!request.action_id.is_empty()).then_some(request)
+}
+
+pub struct HudState {
+    pub tick: u32,
+    pub rally_applied: bool,
+    enabled: bool,
+    town_center: Option<i32>,
+    rally_target: Option<Vec2i>,
+    rally_point: Option<Vec2i>,
+    state: DesktopHudState,
+    effects: Vec<HudAction>,
+}
+
+#[derive(Clone, Debug)]
+pub enum HudAction {
+    Command(SimCommand),
+    Build(String),
+    Landmark(String, SimCommand),
+    Target(TargetOrder),
+}
+
+#[derive(Default)]
+pub struct CancelGate {
+    tick: Option<u32>,
+    buildings: BTreeSet<u32>,
+}
+
+impl CancelGate {
+    fn claim(&mut self, tick: u32, building_id: u32) -> bool {
+        if self.tick != Some(tick) {
+            self.tick = Some(tick);
+            self.buildings.clear();
+        }
+        self.buildings.insert(building_id)
+    }
+}
+
+impl HudState {
+    pub fn for_frame(
+        frame: &WorldView,
+        selected_ids: &[u32],
+        context: Option<HudContext>,
+    ) -> Option<Self> {
+        let view = frame
+            .player_view
+            .as_deref()
+            .filter(|view| view.tick == frame.tick)?;
+        let enabled = !view.defeated
+            && !view.match_ended
+            && context.is_none_or(|cx| {
+                !cx.read_only && cx.local_player_id.is_none_or(|id| id == view.player_id)
+            });
+        let ids: BTreeSet<_> = selected_ids.iter().copied().collect();
+        let selected: Vec<_> = if ids.is_empty() {
+            Vec::new()
+        } else {
+            view.visible_entities()
+                .filter(|e| ids.contains(&e.id))
+                .collect()
+        };
+        let selection = selected
+            .iter()
+            .filter_map(|e| {
+                let kind = view.resolved_defs.get(&e.def_id)?.kind;
+                Some(DesktopHudSelectionItem {
+                    entity_id: e.id,
+                    owner_id: e.owner_id,
+                    def_id: e.def_id.clone(),
+                    kind,
+                    hp_permille: permille(e.hp, e.max_hp),
+                    build_permille: (kind == EntityKind::Building && !e.is_complete)
+                        .then(|| permille(e.construction_work_done, e.construction_work_total)),
+                })
+            })
+            .collect();
+        let selected = selected
+            .into_iter()
+            .filter(|e| {
+                e.owner_id == view.player_id && e.hp > 0 && e.action != EntityActionState::Dead
+            })
+            .collect::<Vec<_>>();
+        let card = command_card(frame, view, &selected, enabled);
+
+        let center = view
+            .own_entities
+            .iter()
+            .find(|e| e.def_id == "town_center" && e.is_complete);
+        let town_center = center.and_then(|e| i32::try_from(e.id).ok());
+        let rally_target = center.map(|e| Vec2i {
+            x: e.x,
+            y: (e.y + 3_000).min(view.map_height * 1_000 - 500),
+        });
+        let rally_point = center.and_then(|e| e.rally_point.as_ref());
+        let rally_applied = rally_point.is_some_and(|point| rally_target.as_ref() == Some(point));
+        Some(Self {
+            tick: view.tick,
+            town_center,
+            rally_applied,
+            enabled,
+            rally_target,
+            rally_point: rally_point.cloned(),
+            state: DesktopHudState {
+                tick: view.tick,
+                player_id: view.player_id,
+                age: view.age,
+                resources: view.resources.clone(),
+                population: view.population,
+                population_cap: view.population_cap,
+                match_ended: view.match_ended,
+                defeated: view.defeated,
+                selection,
+                production_queue: card.queue,
+                actions: card.actions,
+            },
+            effects: card.effects,
+        })
+    }
+
+    pub fn wire(&self) -> String {
+        #[derive(Serialize)]
+        #[serde(rename_all = "camelCase")]
+        struct Wire<'a> {
+            #[serde(rename = "type")]
+            kind: &'static str,
+            #[serde(flatten)]
+            state: &'a DesktopHudState,
+            town_center: Option<i32>,
+            rally_target: &'a Option<Vec2i>,
+            rally_point: &'a Option<Vec2i>,
+        }
+        serde_json::to_string(&Wire {
+            kind: "state",
+            state: &self.state,
+            town_center: self.town_center,
+            rally_target: &self.rally_target,
+            rally_point: &self.rally_point,
+        })
+        .expect("HUD state consists of serializable contract fields")
+    }
+
+    pub fn permits(&self, command: &SimCommand) -> bool {
+        self.enabled
+            && matches!(command, SimCommand::SetRally { player_id, building_ids, target, target_entity_id: None, .. }
+            if *player_id == self.state.player_id && building_ids.len() == 1 && self.town_center == building_ids.first().copied()
+                && self.rally_target.as_ref() == Some(target))
+    }
+
+    fn effect(&self, request: &DesktopHudActionRequest) -> Option<&HudAction> {
+        self.state
+            .actions
+            .iter()
+            .zip(&self.effects)
+            .find(|(button, _)| button.id == request.action_id && button.enabled)
+            .map(|(_, effect)| effect)
+    }
+
+    pub fn payload(&self) -> &DesktopHudState {
+        &self.state
+    }
+
+    /// Resolve a click using this local seat, selection, and queue at the current tick.
+    pub fn resolve(
+        &self,
+        request: &DesktopHudActionRequest,
+        cancellations: &mut CancelGate,
+    ) -> Option<&HudAction> {
+        let action = self.effect(request)?;
+        if let HudAction::Command(SimCommand::CancelTrain { building_id, .. }) = action
+            && !cancellations.claim(self.tick, *building_id)
+        {
+            return None;
+        }
+        Some(action)
+    }
+}
+
+fn permille(value: i32, limit: i32) -> i32 {
+    (i64::from(value) * 1_000 / i64::from(limit.max(1))).clamp(0, 1_000) as i32
+}
+
+#[cfg(test)]
+mod tests;

@@ -1,0 +1,139 @@
+use std::{
+    mem,
+    sync::{Arc, PoisonError, RwLock},
+    time::{Duration, Instant},
+};
+
+use super::runner::{SimRunner, WorldView};
+
+pub struct ViewSample {
+    pub previous: Arc<WorldView>,
+    pub current: Arc<WorldView>,
+    pub alpha: f32,
+}
+
+struct Interpolation {
+    published_at: Instant,
+    period: Duration,
+}
+
+struct PublishedViews {
+    previous: Arc<WorldView>,
+    current: Arc<WorldView>,
+    interpolation: Option<Interpolation>,
+}
+
+pub(super) struct ViewExchange(RwLock<PublishedViews>);
+
+impl ViewExchange {
+    pub(super) fn sample(&self, now: Instant) -> ViewSample {
+        let (previous, current, timing) = {
+            let views = self.0.read().unwrap_or_else(PoisonError::into_inner);
+            (
+                Arc::clone(&views.previous),
+                Arc::clone(&views.current),
+                views
+                    .interpolation
+                    .as_ref()
+                    .map(|timing| (timing.published_at, timing.period)),
+            )
+        };
+        let alpha = timing.map_or(1.0, |(published_at, period)| {
+            (now.saturating_duration_since(published_at).as_secs_f32() / period.as_secs_f32())
+                .min(1.0)
+        });
+        ViewSample {
+            previous,
+            current,
+            alpha,
+        }
+    }
+}
+
+pub(super) struct ViewWriter {
+    exchange: Arc<ViewExchange>,
+    staging: WorldView,
+    deferred: Option<Arc<WorldView>>,
+}
+
+impl ViewWriter {
+    pub(super) fn new(initial: WorldView) -> (Self, Arc<ViewExchange>) {
+        let staging = WorldView {
+            entities: Vec::with_capacity(initial.entities.capacity()),
+            ..WorldView::default()
+        };
+        let initial = Arc::new(initial);
+        let exchange = Arc::new(ViewExchange(RwLock::new(PublishedViews {
+            previous: Arc::clone(&initial),
+            current: initial,
+            interpolation: None,
+        })));
+        (
+            Self {
+                exchange: Arc::clone(&exchange),
+                staging,
+                deferred: None,
+            },
+            exchange,
+        )
+    }
+
+    pub(super) fn publish(
+        &mut self,
+        runner: &impl SimRunner,
+        boundary: u32,
+        hash: u32,
+        period: Option<Duration>,
+    ) -> Arc<WorldView> {
+        // Only the publishing thread owns staging. Rendering can keep reading both finished views
+        // while the next view is assembled.
+        runner.write_view(&mut self.staging);
+        self.staging.tick = boundary;
+        self.staging.state_hash = hash;
+        let next = Arc::new(mem::take(&mut self.staging));
+        let retired = {
+            let mut views = self
+                .exchange
+                .0
+                .write()
+                .unwrap_or_else(PoisonError::into_inner);
+            let previous = mem::replace(&mut views.current, Arc::clone(&next));
+            views.interpolation = period.map(|period| Interpolation {
+                published_at: Instant::now(),
+                period,
+            });
+            mem::replace(&mut views.previous, previous)
+        };
+        self.staging = match Arc::try_unwrap(retired) {
+            Ok(recycled) => recycled,
+            Err(held) => {
+                // Keep one retired allocation available for reuse after the reader releases it.
+                // Readers can retain a view across ticks, so keep this pool bounded.
+                self.deferred
+                    .replace(held)
+                    .and_then(|earlier| Arc::try_unwrap(earlier).ok())
+                    .unwrap_or_default()
+            }
+        };
+        next
+    }
+
+    pub(super) fn current(&self) -> Arc<WorldView> {
+        Arc::clone(
+            &self
+                .exchange
+                .0
+                .read()
+                .unwrap_or_else(PoisonError::into_inner)
+                .current,
+        )
+    }
+
+    pub(super) fn hold(&mut self) {
+        self.exchange
+            .0
+            .write()
+            .unwrap_or_else(PoisonError::into_inner)
+            .interpolation = None;
+    }
+}

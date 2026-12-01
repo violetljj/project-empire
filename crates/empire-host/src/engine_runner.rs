@@ -1,0 +1,156 @@
+use super::{
+    actor_view,
+    runner::{EntityView, SimRunner, WorldView},
+};
+use empire_contracts::{
+    generated::{AgeDef, CivilizationDef, SimCommand, SimEvent, TechDef},
+    map::MapDocument,
+};
+use empire_sim::{content::ContentRegistry, engine::Engine};
+use serde::de::DeserializeOwned;
+use std::{collections::BTreeMap, sync::Arc};
+
+/// Owns one real headless engine on the host thread. A negative viewer selects the observer.
+pub(super) struct EngineRunner {
+    engine: Engine,
+    viewer: i32,
+    models: Arc<[String]>,
+    model_index: BTreeMap<String, u32>,
+    map: Arc<MapDocument>,
+    local_civilization: Option<Arc<CivilizationDef>>,
+    age_defs: Arc<[AgeDef]>,
+    tech_defs: Arc<[TechDef]>,
+    civilization_defs: Arc<[CivilizationDef]>,
+    corpses: BTreeMap<u32, EntityView>,
+}
+impl EngineRunner {
+    pub(super) fn new(engine: Engine, viewer_player_id: i32) -> Self {
+        let models: Arc<[String]> = engine
+            .world()
+            .registry
+            .entities()
+            .iter()
+            .map(|d| engine.world().base_defs[&d.id].visual_asset_key.clone())
+            .collect();
+        let model_index = engine
+            .world()
+            .registry
+            .entities()
+            .iter()
+            .enumerate()
+            .map(|(i, d)| (d.id.clone(), i as u32))
+            .collect();
+        let world = engine.world();
+        let map = Arc::clone(&world.map);
+        let age_defs = definitions(&world.registry, "ages");
+        let tech_defs = definitions(&world.registry, "techs");
+        let civilization_defs = definitions(&world.registry, "civilizations");
+        let local_civilization = world
+            .players
+            .get(&viewer_player_id)
+            .and_then(|seat| world.table_row("civilizations", &seat.civ_id))
+            .and_then(|row| serde_json::from_value(row.clone()).ok())
+            .map(Arc::new);
+        Self {
+            engine,
+            viewer: viewer_player_id,
+            models,
+            model_index,
+            map,
+            local_civilization,
+            age_defs,
+            tech_defs,
+            civilization_defs,
+            corpses: BTreeMap::new(),
+        }
+    }
+}
+
+fn definitions<T: DeserializeOwned>(registry: &ContentRegistry, table: &str) -> Arc<[T]> {
+    registry
+        .table(table)
+        .unwrap_or_default()
+        .iter()
+        .filter_map(|row| match serde_json::from_value(row.clone()) {
+            Ok(definition) => Some(definition),
+            Err(error) => {
+                tracing::warn!("HUD cannot read a {table} definition: {error}");
+                None
+            }
+        })
+        .collect()
+}
+
+impl SimRunner for EngineRunner {
+    fn tick(&mut self, commands: &[SimCommand]) {
+        self.engine.step(commands);
+        actor_view::update_deaths(
+            &mut self.corpses,
+            self.engine.world(),
+            self.viewer,
+            &self.model_index,
+        );
+    }
+    fn write_view(&self, out: &mut WorldView) {
+        let w = self.engine.world();
+        out.map_width_tiles = w.map.width as u32;
+        out.map_height_tiles = w.map.height as u32;
+        out.model_ids = Arc::clone(&self.models);
+        out.native_map = Some(Arc::clone(&self.map));
+        out.local_civilization.clone_from(&self.local_civilization);
+        out.age_defs.clone_from(&self.age_defs);
+        out.tech_defs.clone_from(&self.tech_defs);
+        out.civilization_defs.clone_from(&self.civilization_defs);
+        out.entities.clear();
+        out.player_view = self.engine.player_view(self.viewer).map(Arc::new);
+        for e in w
+            .entities
+            .iter()
+            .filter(|e| w.render_visible(self.viewer, e))
+        {
+            out.entities.push(actor_view::project(
+                e,
+                w.get_def_for_entity(e),
+                self.model_index[&e.def_id],
+            ));
+        }
+        if !self.corpses.is_empty() {
+            out.entities.extend(self.corpses.values().copied());
+            out.entities.sort_unstable_by_key(|actor| actor.id);
+        }
+    }
+    fn take_events(&mut self, out: &mut Vec<SimEvent>) {
+        let events = std::mem::take(&mut self.engine.world_mut().events);
+        let w = self.engine.world();
+        out.extend(events.into_iter().filter(|event| {
+            if self.viewer < 0 {
+                return true;
+            }
+            match event {
+                SimEvent::EntitySpawned { owner_id, x, y, .. }
+                | SimEvent::EntityDied { owner_id, x, y, .. } => {
+                    *owner_id == self.viewer || w.is_visible(self.viewer, x / 1000, y / 1000)
+                }
+                SimEvent::ResourceDepleted { tile_x, tile_y, .. } => {
+                    w.is_visible(self.viewer, *tile_x, *tile_y)
+                }
+                SimEvent::TacticalCallout { x, y, .. } => {
+                    w.is_visible(self.viewer, x / 1000, y / 1000)
+                }
+                SimEvent::UnderAttack { player_id, .. }
+                | SimEvent::CommandRejected { player_id, .. } => *player_id == self.viewer,
+                SimEvent::MapFlare { player_id, .. } => w.mutually_allied(self.viewer, *player_id),
+                SimEvent::TermsOffered { offer, .. } => {
+                    offer.to_player_id == self.viewer || offer.from_player_id == self.viewer
+                }
+                _ => true,
+            }
+        }));
+    }
+    fn state_hash(&self) -> u32 {
+        self.engine.checkpoint_hash()
+    }
+    fn take_replay_commands(&mut self, _external: Vec<SimCommand>) -> Vec<SimCommand> {
+        self.engine.take_replay_commands()
+    }
+}
