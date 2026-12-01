@@ -1,23 +1,18 @@
-//! Owns the session thread and the native view exchange.
+//! Publishes the headless match and opening terrain as Bevy resources.
 
 pub mod battlefield;
-mod blackwood;
-mod clock;
-mod engine_runner;
-mod fake;
-mod match_files;
-pub mod replay;
-pub mod runner;
 pub mod runtime;
-pub mod view;
 
 #[cfg(test)]
 mod tests;
 
 use bevy::prelude::*;
+use empire_host::{blackwood, fake, match_files};
+
+const REGISTRY: &[u8] = include_bytes!("registry.generated.json");
 
 pub use battlefield::BattlefieldMap;
-pub use clock::SimSpeed;
+pub use empire_host::{SimSpeed, replay, runner, view};
 pub use runtime::HostRuntime;
 
 #[derive(Resource)]
@@ -54,27 +49,28 @@ fn start_session(
     if runtime.is_some() {
         return;
     }
-    let session = match_files::spawn(&settings)
+    let session = match_files::spawn_from_env(settings.speed, settings.paused)
         .map(|session| session.map(|(runtime, map)| (runtime, Some(map))))
         .unwrap_or_else(|| {
             if std::env::var_os("EMPIRE_FAKE_UNITS").is_some() {
                 spawn_fake(&settings).map(|runtime| (runtime, None))
             } else {
-                blackwood::spawn(&settings).map(|(runtime, map)| (runtime, Some(map)))
+                blackwood::spawn(REGISTRY, settings.speed, settings.paused)
+                    .map(|(runtime, map)| (runtime, Some(map)))
             }
         });
     match session {
         Ok((runtime, map)) => {
-            commands.insert_resource(runtime);
+            commands.insert_resource(HostRuntime::from(runtime));
             if let Some(map) = map {
-                commands.insert_resource(map);
+                commands.insert_resource(BattlefieldMap(map));
             }
         }
         Err(error) => error!("Unable to start the simulation thread: {error}"),
     }
 }
 
-fn spawn_fake(settings: &HostSettings) -> std::io::Result<HostRuntime> {
+fn spawn_fake(settings: &HostSettings) -> std::io::Result<empire_host::runtime::HostRuntime> {
     let fake_units = match std::env::var("EMPIRE_FAKE_UNITS") {
         Ok(value) => match value.parse::<usize>() {
             Ok(count) => count,
@@ -85,7 +81,5 @@ fn spawn_fake(settings: &HostSettings) -> std::io::Result<HostRuntime> {
         },
         Err(_) => settings.fake_units,
     };
-    let fake = fake::FakeSim::new(fake_units);
-    let replay = fake.replay_header();
-    HostRuntime::spawn(fake, replay, settings.speed, settings.paused)
+    fake::spawn(fake_units, settings.speed, settings.paused)
 }

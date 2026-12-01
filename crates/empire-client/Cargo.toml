@@ -13,6 +13,7 @@ webview2-hud = ["dep:raw-window-handle", "dep:webview2-com", "dep:windows"]
 [dependencies]
 bevy = { workspace = true }
 empire-contracts = { path = "../empire-contracts" }
+empire-host = { path = "../empire-host" }
 empire-sim = { path = "../empire-sim" }
 serde_json = "1"
 

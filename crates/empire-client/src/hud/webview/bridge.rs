@@ -1,9 +1,15 @@
-use empire_contracts::generated::{SimCommand, Vec2i};
-use serde_json::{Value, json};
+use empire_contracts::generated::{DesktopHudActionRequest, SimCommand};
+use empire_host::hud::{self, HudAction, HudContext};
+use serde_json::Value;
+use std::ops::Deref;
 
-use crate::host::HostRuntime;
+use crate::{
+    host::{HostRuntime, runner::WorldView},
+    input::{BattlefieldContext, BattlefieldInput},
+};
 
 use super::pointer::Rect;
+pub(super) use empire_host::hud::CancelGate;
 
 pub(super) enum HudMessage {
     Region {
@@ -33,78 +39,69 @@ impl HudMessage {
             _ => None,
         }
     }
+
+    #[allow(
+        dead_code,
+        reason = "The TASK-242 overlay receiver wires the typed request"
+    )]
+    pub(super) fn decode_action(message: &str) -> Option<DesktopHudActionRequest> {
+        hud::decode_action(message)
+    }
 }
 
-pub(super) struct HudState {
-    pub tick: u32,
-    pub player_id: i32,
-    pub town_center: Option<i32>,
-    pub rally_applied: bool,
-    rally_target: Option<Vec2i>,
-    wire: Value,
+pub(super) struct HudState(hud::HudState);
+
+impl Deref for HudState {
+    type Target = hud::HudState;
+
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
 }
 
 impl HudState {
     pub(super) fn current(host: &HostRuntime) -> Option<Self> {
-        let sample = host.sample_view();
-        let view = sample.current.player_view.as_ref()?;
-        let center = view
-            .own_entities
-            .iter()
-            .find(|e| e.def_id == "town_center" && e.is_complete);
-        let town_center = center.and_then(|e| i32::try_from(e.id).ok());
-        let rally_target = center.map(|e| Vec2i {
-            x: e.x,
-            y: (e.y + 3_000).min(view.map_height * 1_000 - 500),
+        Self::current_for_frame(&host.sample_view().current, &[], None)
+    }
+
+    pub(super) fn current_for_frame(
+        frame: &WorldView,
+        selected_ids: &[u32],
+        context: Option<&BattlefieldContext>,
+    ) -> Option<Self> {
+        let context = context.map(|context| HudContext {
+            local_player_id: context.local_player_id,
+            read_only: context.read_only,
         });
-        let rally_point = center.and_then(|e| e.rally_point.as_ref());
-        let rally_applied = rally_point.is_some_and(|point| rally_target.as_ref() == Some(point));
-        Some(Self {
-            tick: view.tick,
-            player_id: view.player_id,
-            town_center,
-            rally_applied,
-            wire: json!({
-                "type": "state", "tick": view.tick, "playerId": view.player_id,
-                "resources": view.resources, "population": view.population,
-                "populationCap": view.population_cap, "townCenter": town_center,
-                "rallyTarget": rally_target, "rallyPoint": rally_point,
+        hud::HudState::for_frame(frame, selected_ids, context).map(Self)
+    }
+
+    #[allow(
+        dead_code,
+        reason = "The TASK-242 overlay pump dispatches typed button clicks"
+    )]
+    pub(super) fn apply(
+        &self,
+        request: &DesktopHudActionRequest,
+        host: &HostRuntime,
+        input: Option<&mut BattlefieldInput>,
+        cancellations: &mut CancelGate,
+    ) -> bool {
+        match self.resolve(request, cancellations) {
+            Some(HudAction::Command(command)) => host.submit(command.clone()).is_ok(),
+            Some(HudAction::Build(id)) => input.is_some_and(|input| {
+                input.start_building(id.clone());
+                true
             }),
-            rally_target,
-        })
-    }
-
-    pub(super) fn wire(&self) -> String {
-        self.wire.to_string()
-    }
-
-    pub(super) fn permits(&self, command: &SimCommand) -> bool {
-        matches!(command, SimCommand::SetRally { player_id, building_ids, target, target_entity_id: None, .. }
-            if *player_id == self.player_id && building_ids.len() == 1 && self.town_center == building_ids.first().copied()
-                && self.rally_target.as_ref() == Some(target))
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn hud_bridge_reads_the_generated_wire_command_and_checks_its_local_seat() {
-        let wire = r#"{"type":"command","command":{"type":"set_rally","playerId":2,"buildingIds":[4],"target":{"x":8500,"y":11500}}}"#;
-        let Some(HudMessage::Command(command)) = HudMessage::decode(wire) else {
-            panic!("decode the generated command")
-        };
-        let mut state = HudState {
-            tick: 100,
-            player_id: 2,
-            town_center: Some(4),
-            rally_applied: false,
-            rally_target: Some(Vec2i { x: 8500, y: 11500 }),
-            wire: Value::Null,
-        };
-        assert!(state.permits(&command));
-        state.player_id = 1;
-        assert!(!state.permits(&command));
+            Some(HudAction::Landmark(id, order)) => input.is_some_and(|input| {
+                input.start_landmark(id.clone(), order.clone());
+                true
+            }),
+            Some(HudAction::Target(mode)) => input.is_some_and(|input| {
+                input.start_targeting(*mode);
+                true
+            }),
+            None => false,
+        }
     }
 }
