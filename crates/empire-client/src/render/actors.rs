@@ -3,7 +3,8 @@
 //! Each frame the previous and current views are interpolated by the host's alpha. Units are VAT
 //! instances playing the clip for their simulation activity; buildings, trees and resource points are
 //! glTF scenes placed once. Construction, carried loads and the fallen are shown by `feedback.rs`.
-//! Entities that leave the view (felled, or hidden by fog) are removed; units that died lie a while.
+//! Buildings and resources out of sight stay as last seen (the host's `remembered` list) and the fog
+//! dims them; anything in neither list is removed, except units that died, which lie a while.
 use std::collections::BTreeMap;
 
 use bevy::gltf::{Gltf, GltfMaterial, GltfMesh};
@@ -15,7 +16,7 @@ use super::battlefield::ground_height;
 use super::feedback::{self, BuildingModel, Construction, Corpse, FeedbackKit};
 use super::lab::{asset_root, Team, TEAM_COLOURS};
 use super::vat::{self, VatBake, VatMaterial, VatUnitKind};
-use crate::host::runner::EntityView;
+use crate::host::runner::{EntityView, RememberedView};
 use crate::host::{BattlefieldMap, HostRuntime};
 use empire_contracts::generated::{DesktopEntityActivity, ResourceType};
 
@@ -38,8 +39,9 @@ impl Plugin for ActorsPlugin {
 /// Which v2 model an entity uses, worked out once per (definition, owner).
 #[derive(Clone)]
 enum Look {
-    /// A VAT unit: the bake and model name, e.g. `v2_spearman_west_europe`.
-    Unit(String),
+    /// A VAT unit: the bake and model name, e.g. `v2_spearman_west_europe`, and whether it is a grazing
+    /// animal (a neutral bake such as `v2_sheep`, whose gather clip is grazing).
+    Unit(String, bool),
     /// A static glTF scene (the model itself varies per entity id, see `scene_model`).
     Scene,
     /// No v2 model yet (logged once).
@@ -51,6 +53,24 @@ struct Actors {
     by_id: BTreeMap<u32, Entity>,
     looks: BTreeMap<(u32, i32), Look>,
     missing: std::collections::BTreeSet<String>,
+    first_seen: std::collections::BTreeSet<String>,
+    /// Footprint radius per model, learned from live entities, for remembered ones (which carry none).
+    radius: BTreeMap<u32, i32>,
+}
+
+/// A building or resource remembered in fog, as a still entity at its last observed state.
+fn remembered_entity(r: &RememberedView, radius: &BTreeMap<u32, i32>) -> EntityView {
+    EntityView {
+        id: r.id,
+        owner_id: r.owner_id,
+        model_index: r.model_index,
+        x: (r.x * 1000.0).round() as i32,
+        y: (r.z * 1000.0).round() as i32,
+        radius_milli: radius.get(&r.model_index).copied().unwrap_or(1000),
+        facing_milli_deg: (r.facing_deg * 1000.0).round() as i32,
+        build_permille: r.build_permille,
+        ..EntityView::default()
+    }
 }
 
 /// What the selection and hover marks need to know about an actor (`marks.rs`).
@@ -200,8 +220,12 @@ fn decide_look(field: &BattlefieldMap, def_id: &str, owner: i32, id: u32, librar
     let style = owner_seat.and_then(|(style, _)| style);
     // Order matters: a unit's own animation bake first (a v2 unit also ships a static glTF, which would
     // freeze it as scenery), then a static model, then a borrowed unit of the closest role.
-    let own_bake = style.map(|s| format!("v2_{key}_{s}")).filter(|n| v2_exists(&format!("vat/{n}/vat.json")));
-    let name = match own_bake {
+    let baked = |name: &String| v2_exists(&format!("vat/{name}/vat.json"));
+    let own_bake = style.map(|s| format!("v2_{key}_{s}")).filter(baked);
+    // Animals belong to no civilisation: their bake has no style suffix.
+    let neutral = Some(format!("v2_{key}")).filter(baked);
+    let grazer = own_bake.is_none() && neutral.is_some();
+    let name = match own_bake.or(neutral) {
         Some(name) => name,
         None if scene_model(key, id, style).is_some() => return Look::Scene,
         None => {
@@ -226,7 +250,13 @@ fn decide_look(field: &BattlefieldMap, def_id: &str, owner: i32, id: u32, librar
             }
         }
     });
-    Look::Unit(name)
+    Look::Unit(name, grazer)
+}
+
+/// The clip for an actor: what the simulation says it is doing, except that half of any idle herd
+/// grazes, so a pasture is never a field of statues.
+fn unit_clip(activity: DesktopEntityActivity, grazer: bool, id: u32) -> &'static str {
+    if grazer && activity == DesktopEntityActivity::Idle && hash01(id, 7) < 0.5 { "gather" } else { clip_name(activity) }
 }
 
 /// Finish any unit kind whose glTF and bake textures have arrived.
@@ -295,8 +325,16 @@ fn sync_actors(
     let (previous, current) = (&sample.previous, &sample.current);
     let models = &current.model_ids;
 
-    // Remove actors the view no longer carries (both lists are sorted by id). The fallen stay a while.
-    let gone: Vec<u32> = actors.by_id.keys().copied().filter(|id| current.entities.binary_search_by_key(id, |e| e.id).is_err()).collect();
+    // Buildings and resources out of sight stand as last seen (`remembered`), frozen. Actors in neither
+    // list are removed (both lists are sorted by id); the fallen stay a while.
+    for e in &current.entities {
+        actors.radius.insert(e.model_index, e.radius_milli);
+    }
+    let remembered: Vec<EntityView> = current.remembered.iter().map(|r| remembered_entity(r, &actors.radius)).collect();
+    let carried = |id: &u32| {
+        current.entities.binary_search_by_key(id, |e| e.id).is_ok() || remembered.binary_search_by_key(id, |e| e.id).is_ok()
+    };
+    let gone: Vec<u32> = actors.by_id.keys().copied().filter(|id| !carried(id)).collect();
     for id in gone {
         let Some(entity) = actors.by_id.remove(&id) else { continue };
         match spawned.get_mut(entity) {
@@ -310,12 +348,17 @@ fn sync_actors(
         }
     }
 
-    for e in &current.entities {
+    let live = current.entities.iter().map(|e| (e, false));
+    for (e, memory) in live.chain(remembered.iter().map(|e| (e, true))) {
         let before = previous.entities.binary_search_by_key(&e.id, |p| p.id).ok().map(|i| &previous.entities[i]);
         let now = world_position(&field, e);
-        let at = before.map_or(now, |p| world_position(&field, p).lerp(now, sample.alpha));
+        let at = before.filter(|_| !memory).map_or(now, |p| world_position(&field, p).lerp(now, sample.alpha));
         if let Some(&entity) = actors.by_id.get(&e.id) {
             let Ok((mut actor, mut mark, mut transform, children, construction)) = spawned.get_mut(entity) else { continue };
+            if memory {
+                // As last seen: no health news from out of sight.
+                continue;
+            }
             if e.hp_permille < mark.hp {
                 mark.hurt_at = now_s;
             }
@@ -339,8 +382,8 @@ fn sync_actors(
                 }
                 actor.load = e.carrying.map(|kind| (kind, feedback::spawn_load(&mut commands, &kit, entity, kind)));
             }
-            let Some(KindState::Ready(kind)) = actors_kind(&actors, &library, e) else { continue };
-            let clip = kind.bake.clip(clip_name(e.activity));
+            let Some((KindState::Ready(kind), grazer)) = actors_kind(&actors, &library, e) else { continue };
+            let clip = kind.bake.clip(unit_clip(e.activity, grazer, e.id));
             let (duration, looping) = kind.bake.clip_timing(clip);
             // Attack is a one-shot swing: swing again once the last one finished, while still attacking.
             let swing_again = !looping && e.activity == DesktopEntityActivity::Attack && clock - actor.start > duration + 0.15;
@@ -392,11 +435,16 @@ fn sync_actors(
                 }
                 root.id()
             }
-            Look::Unit(name) => {
+            Look::Unit(name, grazer) => {
                 let Some(KindState::Ready(kind)) = library.0.get(&name) else { continue }; // spawns once loaded
-                let clip = kind.bake.clip(clip_name(e.activity));
+                let clip_name = unit_clip(e.activity, grazer, e.id);
+                let clip = kind.bake.clip(clip_name);
                 let start = clip_start(kind.bake.clip_timing(clip).1, e.id, clock);
-                let unit = vat::spawn_unit(&mut commands, kind, Transform::from_translation(at).with_rotation(facing(e)), team.unwrap_or(0), clip_name(e.activity), start);
+                let unit = vat::spawn_unit(&mut commands, kind, Transform::from_translation(at).with_rotation(facing(e)), team.unwrap_or(0), clip_name, start);
+                if actors.first_seen.insert(name.clone()) {
+                    // For review shots: where to point the camera to find each kind.
+                    info!("actors: first {name} at {:.1}, {:.1}", at.x, at.z);
+                }
                 let load = e.carrying.map(|load| (load, feedback::spawn_load(&mut commands, &kit, unit, load)));
                 let actor = Actor { unit: true, clip, start, dying: e.activity == DesktopEntityActivity::Death, load };
                 commands.entity(unit).insert((actor, ActorMark::new(e, false, true, kind.bake.bounds.1.y)));
@@ -413,10 +461,10 @@ fn sync_actors(
     }
 }
 
-/// The VAT kind behind an entity, if it is a loaded unit.
-fn actors_kind<'a>(actors: &Actors, library: &'a UnitLibrary, e: &EntityView) -> Option<&'a KindState> {
+/// The VAT kind behind an entity, if it is a loaded unit, and whether it grazes.
+fn actors_kind<'a>(actors: &Actors, library: &'a UnitLibrary, e: &EntityView) -> Option<(&'a KindState, bool)> {
     match actors.looks.get(&(e.model_index, e.owner_id))? {
-        Look::Unit(name) => library.0.get(name),
+        Look::Unit(name, grazer) => library.0.get(name).map(|kind| (kind, *grazer)),
         _ => None,
     }
 }
