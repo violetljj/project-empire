@@ -180,6 +180,7 @@ pnpm verify
    * 新增源码文件原则上控制在 **`≤ 450` 行**，数据表按领域目录拆分（如 `entities/buildings.ts`, `entities/units.ts`），**严禁继续向已超过 `800` 行的单文件无脑堆砌新子系统**；新功能必须优先抽取独立、职责单一的模块再做薄壳接入。
 2. **临时文件零污染**：
    * 任何测试、基准压测、审片脚本生成的临时目录必须在测试 `finally` 中自动清理，且禁止落盘到源码目录中；所有工具输出目录必须纳入 `.gitignore`（如 `tools/qa-visual/out/`、`.task*-benchmark/`）。
+   * 排查材料存入已忽略的 `tmp/<任务名>/`。仓库只留结论文字和最终审片图，每批最多 5 张。单个提交新增的非资产文件合计不得超过 1 MB。
 3. **工单生命周期闭环**：
    * `docs/tasks/` **只保留当前进行中或待派发的工单**；工单验收通过并合并提交后，立即移入 `docs/tasks/archive/` 并同步更新 [docs/PROJECT_BOARD.md](./docs/PROJECT_BOARD.md)。
 4. **文档单一真相源（Single Source of Truth）**：
