@@ -1,6 +1,6 @@
 # TASK-232 · 模拟核移植：战斗、攻城与野生动物
 
-状态：第二批，TASK-229 的公共接口可用后开工，需要 TASK-230 的空间查询。负责人：Codex。通用规则见 [ARCHITECTURE §3.3](../ARCHITECTURE.md)。
+状态：已验收，2026-12-02 归档。攻城战与 30 场 `balance:lab` 对撞一致，千对千战斗耗时已报告。负责人：Codex。通用规则见 [ARCHITECTURE §3.3](../../ARCHITECTURE.md)。
 
 ## 范围（TS 源：`packages/sim/src/systems/`，约 2.8k 行）
 

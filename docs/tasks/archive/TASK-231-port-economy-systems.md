@@ -1,6 +1,6 @@
 # TASK-231 · 模拟核移植：经济与城建
 
-状态：第二批，TASK-229 的公共接口可用后开工。负责人：Codex。通用规则见 [ARCHITECTURE §3.3](../ARCHITECTURE.md)。
+状态：已验收，2026-12-02 归档。八国各 12,000 tick 经济录像共 96,008 个边界哈希一致。负责人：Codex。通用规则见 [ARCHITECTURE §3.3](../../ARCHITECTURE.md)。
 
 ## 范围（TS 源：`packages/sim/src/systems/`，约 2.4k 行）
 
