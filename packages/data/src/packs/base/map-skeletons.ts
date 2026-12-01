@@ -19,7 +19,7 @@ const BLACKWOOD_PASS = MapSkeletonDefSchema.parse({
   sizes: [{ seats: 2, sizeTiles: 88 }, { seats: 4, sizeTiles: 112 }],
   symmetry: { kind: 'rotate', order: 2 },
   minSpawnPathTiles: 70,
-  forestCover: 78,
+  forestCover: 92,
   regions: [
     // 1v1: one home in the north-west corner clearing, three ways out (road and two trails).
     { id: 'home', kind: 'home', centre: { x: 0.17, y: 0.17 }, radiusTiles: 11, seatSlot: 0, exits: 3, jitterTiles: 2, seatCounts: [2] },
