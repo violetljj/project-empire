@@ -7,6 +7,7 @@ use bevy::prelude::*;
 mod actors;
 mod battlefield;
 mod diagnostics;
+mod feedback;
 pub mod fog;
 mod fog_material;
 mod lab;
