@@ -1,0 +1,29 @@
+[
+  {
+    "id": "v2_ox",
+    "url": "/assets/models/v2/v2_ox.glb",
+    "logicalKey": "ox",
+    "category": "resource",
+    "footprintTiles": [0.65, 1.5],
+    "expectsTeamColor": false,
+    "expectedAnimations": ["idle", "walk", "gather"]
+  },
+  {
+    "id": "v2_deer",
+    "url": "/assets/models/v2/v2_deer.glb",
+    "logicalKey": "deer",
+    "category": "resource",
+    "footprintTiles": [0.5, 0.95],
+    "expectsTeamColor": false,
+    "expectedAnimations": ["idle", "walk", "gather"]
+  },
+  {
+    "id": "v2_camel",
+    "url": "/assets/models/v2/v2_camel.glb",
+    "logicalKey": "camel",
+    "category": "resource",
+    "footprintTiles": [0.6, 1.65],
+    "expectsTeamColor": false,
+    "expectedAnimations": ["idle", "walk", "gather"]
+  }
+]

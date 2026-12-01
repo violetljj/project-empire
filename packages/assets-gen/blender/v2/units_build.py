@@ -164,8 +164,8 @@ def build_unit(identity, output, threads):
     return row, report
 
 
-def export_rigged(destination, parts):
-    pack_png_textures(1024)
+def export_rigged(destination, parts, *, texture_size=1024):
+    pack_png_textures(texture_size)
     bpy.ops.export_scene.gltf(filepath=str(destination), export_format="GLB", export_yup=True,
                               export_draco_mesh_compression_enable=False, export_texcoords=True,
                               export_normals=True, export_tangents=True, export_vertex_color="NONE",

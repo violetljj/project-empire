@@ -2,7 +2,7 @@ import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { BASE_CONTENT_PACK } from '../../../packages/data/src/index.js';
 import { assetsDir, detectBlenderBinary, runBlenderScript } from '../../../packages/assets-gen/src/blender-runtime.js';
-import { authoredDesktopModel, desktopAuthoring, desktopHumanIds } from '../../../packages/assets-gen/src/desktop-models.js';
+import { authoredDesktopModel, desktopAnimalIds, desktopAuthoring, desktopHumanIds } from '../../../packages/assets-gen/src/desktop-models.js';
 import { fetchBlackwoodScans } from './blackwood-scans.js';
 
 const buildingTypes = [
@@ -52,5 +52,9 @@ export async function buildVerticalSlice(ids: readonly string[]) {
     runBlenderScript(blender, 'v2/villagers/build.py', [
       '--output', desktopAuthoring, '--motion-sources', output, ...humans,
     ]);
+  }
+  const animals = ids.length ? desktopAnimalIds.filter(id => ids.includes(id)) : desktopAnimalIds;
+  if (animals.length) {
+    runBlenderScript(blender, 'v2/author_land_animals.py', ['--output', desktopAuthoring, ...animals]);
   }
 }
