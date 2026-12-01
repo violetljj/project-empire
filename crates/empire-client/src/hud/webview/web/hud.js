@@ -101,6 +101,12 @@ function renderTopBar() {
   put($('age-badge'), `${AGE_ROMAN[state.age] ?? 'Ⅰ'} ${AGE_ZH[state.age] ?? state.age}`);
   const ageIndex = AGE_ORDER.indexOf(state.age);
   document.querySelectorAll('#age-pips > i').forEach((pip, i) => pip.classList.toggle('on', i <= ageIndex));
+  // The seat's crest (hud-controller.ts getCivCrestSvg); the realm's name shows on wide screens only.
+  if (state.civId && $('civ-crest-slot').dataset.civ !== state.civId) {
+    $('civ-crest-slot').dataset.civ = state.civId;
+    $('civ-crest-slot').innerHTML = has('identity', state.civId) ? generated('identity', state.civId, 'civ-crest-svg') : hudIcon('shield', 'civ-crest-svg');
+  }
+  put($('civ-badge'), state.names?.[state.civId] ?? '');
   const s = Math.floor((state.tick ?? 0) / 20);
   put($('match-clock'), `${String(Math.floor(s / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`);
 }
@@ -134,6 +140,31 @@ function replay(el, cls) {
   el.classList.add(cls);
 }
 
+// A single own unit's figures (selection-panel.ts stat chips): attack, range for missile troops, armour
+// melee/pierce, speed in tiles per second; then its current task and load.
+const SIM_TPS = 20;
+const tiles = milli => (milli / 1000).toFixed(1).replace(/\.0$/, '');
+const chip = (icon, label, value, tip) => `<span class="stat-chip" title="${esc(tip)}">${hudIcon(icon)}<small class="stat-label">${label}</small><span>${value}</span></span>`;
+function statChips(inspect) {
+  if (!inspect) return '';
+  const chips = [];
+  if (inspect.attack != null) chips.push(chip('statAtk', '攻击', inspect.attack, '攻击力'));
+  if (inspect.range > 1500) chips.push(chip('statRange', '射程', tiles(inspect.range), `攻击射程 ${tiles(inspect.range)} 格`));
+  chips.push(chip('shield', '护甲', `${inspect.meleeArmor}/${inspect.pierceArmor}`, `近战护甲 ${inspect.meleeArmor} · 远程护甲 ${inspect.pierceArmor}`));
+  if (inspect.speedMilli) {
+    const speed = tiles(inspect.speedMilli * SIM_TPS);
+    chips.push(chip('speed', '移速', speed, `${speed} 格 / 秒`));
+  }
+  return chips.join('');
+}
+const TASK_ZH = { idle: '待命', gather: '采集中', build: '建造中', repair: '修理中', attack: '交战中', move: '行军中', garrison: '驻守中' };
+function unitOrder(inspect) {
+  const carry = inspect.carry
+    ? `<span class="stat-chip" data-stat="carry" title="单趟最多携带 ${inspect.carry.capacity}"><meter aria-label="负重" min="0" max="${inspect.carry.capacity}" value="${inspect.carry.amount}" style="width:1.6em"></meter><span>${inspect.carry.amount}/${inspect.carry.capacity} ${RESOURCE_ZH[inspect.carry.resource] ?? ''}</span></span>` : '';
+  const task = inspect.task ? `<div class="sel-status-line"><strong>${TASK_ZH[inspect.task] ?? inspect.task}</strong></div>` : '';
+  return task || carry ? `<div class="sel-unit-order"><span class="sel-order-label">当前任务</span>${task}${carry}</div>` : '';
+}
+
 let selectionKey = '';
 function renderSelection() {
   const panel = $('selection-panel');
@@ -145,9 +176,9 @@ function renderSelection() {
   if (!sel.length) return;
   const first = sel[0];
   const pct = p => Math.max(0, Math.min(100, Math.round(p / 10)));
-  // A building that trains or researches lays the dossier and the orders out as a production desk.
-  const producing = sel.length === 1 && first.kind === 'building' &&
-    (state.actions ?? []).some(a => a.kind === 'train' || a.kind === 'research');
+  // Producers and builders (a building that trains or researches, villagers with their build list) lay
+  // the dossier and the orders out as a production desk whose tile grid sets the width.
+  const producing = (state.actions ?? []).some(a => a.kind === 'train' || a.kind === 'research' || a.kind === 'build');
   $('orders-dock').classList.toggle('production-orders', producing);
   if (sel.length === 1) {
     $('sel-inspector').dataset.kind = first.kind;
@@ -165,7 +196,8 @@ function renderSelection() {
       ? `<div class="sel-status-line" data-tone="march">建造进度：<strong>${pct(first.buildPermille)}%</strong></div>` : '';
     putHtml($('sel-inspector'), `
       <div class="sel-portrait-frame">${portrait(first.defId, first.kind)}</div>
-      <div class="sel-detail-col">${health}<div class="sel-stat-grid"></div>${building}</div>`);
+      <div class="sel-detail-col">${health}<div class="sel-stat-grid">${statChips(state.inspect)}</div>${building}</div>
+      ${state.inspect ? unitOrder(state.inspect) : ''}`);
     renderQueue();
     putHtml($('sel-grid'), '');
   } else {
@@ -233,7 +265,7 @@ let queueOwner = null;
 // browser version's age-branch book did.
 const GROUP = { train: 0, build: 0, research: 1, advance_age: 2, target: 3 };
 function renderCommands() {
-  const actions = (state.actions ?? []).filter(a => a.kind !== 'terms' && a.kind !== 'cancel_train');
+  const actions = (state.actions ?? []).filter(a => a.kind !== 'terms' && a.kind !== 'cancel_train' && !a.id.startsWith('select/'));
   const ages = actions.filter(a => a.kind === 'advance_age');
   const tiles = actions.filter(a => a.kind !== 'advance_age').slice(0, 14);
   if (ages.length) tiles.push({ age: true, kind: 'advance_age', ...ageTile(ages) });
@@ -324,6 +356,22 @@ const onOrder = e => {
 };
 $('orders-dock').addEventListener('click', onOrder);
 $('age-chooser').addEventListener('click', onOrder);
+$('idle-rail').addEventListener('click', onOrder);
+
+// ── Idle rail (hud-controller.ts updateIdleCount): the count on each button, lit while anyone waits ──
+function renderIdle() {
+  const rail = $('idle-rail');
+  rail.hidden = !state.idle;
+  if (!state.idle) return;
+  for (const [id, count] of [['vil', state.idle.villagers], ['mil', state.idle.military]]) {
+    const button = $(`btn-idle-${id}`);
+    const action = (state.actions ?? []).find(a => a.id === button.dataset.id);
+    put($(`idle-${id}-count`), String(count));
+    button.classList.toggle('has-idle', count > 0);
+    button.toggleAttribute('disabled', !action?.enabled);
+    button.title = `${button.getAttribute('aria-label')} · 当前空闲 ${count}${action?.hotkey ? ` (${action.hotkey})` : ''}`;
+  }
+}
 
 // ── Hit regions: the top bar and the order dock, whatever their current size ───────────────────────
 function publish() {
@@ -340,10 +388,13 @@ function render(next) {
   renderTopBar();
   renderSelection();
   renderCommands();
+  renderIdle();
   requestAnimationFrame(publish);
 }
 
 for (const k of ['food', 'wood', 'gold', 'stone', 'pop']) $(`ico-${k}`).innerHTML = hudIcon(k);
+$('ico-idle').innerHTML = hudIcon('idle');
+$('ico-idle-mil').innerHTML = hudIcon('sword');
 
 if (host) {
   host.addEventListener('message', e => {
