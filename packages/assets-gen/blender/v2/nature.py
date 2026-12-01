@@ -7,6 +7,7 @@ import bmesh
 import bpy
 from mathutils import Matrix, Vector
 
+from berry_bush import build_berry_bush
 from foliage import Crown, birch_bark
 from nature_tree import pine
 from mesh import activate, beam, material, mesh, plain, profile_z, tube
@@ -80,8 +81,8 @@ def broadleaf(species, variant):
 
 
 
-def shrub(berries):
-    rng=Random(87 if berries else 47)
+def shrub():
+    rng=Random(47)
     crown=Crown()
     for i in range(14):
         a=i*2.399963
@@ -90,16 +91,8 @@ def shrub(berries):
         tip=(cos(a)*r,sin(a)*r,h)
         limb("Splayed shrub stems",[(0,0,.001),(tip[0]*.44,tip[1]*.44,h*.46),tip],
              [.027,.015,.005],"wood_bark",sides=5)
-        crown.cluster(tip,.51 if berries else .60,rng,10,drop=.62)
-    crown.finish("berry" if berries else "shrub")
-    if berries:
-        berry=plain("Burgundy ripe berries",(.43,.035,.023),.42)
-        for i in range(17):
-            a=tau*i/17
-            r=rng.uniform(.42,.62)
-            z=rng.uniform(.25,.68)
-            profile_z("Berries at the exposed twigs",[(.012,z),(.050,z+.038),(.038,z+.068),(.010,z+.081)],
-                      berry,center=(cos(a)*r,sin(a)*r),sides=6,cap=True)
+        crown.cluster(tip,.60,rng,10,drop=.62)
+    crown.finish("shrub")
 
 
 def back_cliff(obj):
@@ -207,7 +200,9 @@ def build(key, variant, source):
         pine(variant)
     elif key in SCAN_IDS:
         scanned_rock(key,source)
-    elif key in ("shrub","berry_bush"):
-        shrub(key=="berry_bush")
+    elif key=="shrub":
+        shrub()
+    elif key=="berry_bush":
+        build_berry_bush()
     elif key in ("gold_mine","stone_mine"):
         ore(key=="gold_mine")

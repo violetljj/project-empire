@@ -142,3 +142,4 @@ class Crown:
         uv=obj.data.uv_layers.new(name=UV_SURFACE)
         for loop in obj.data.loops:
             uv.data[loop.index].uv=self.uv[loop.vertex_index]
+        return obj
