@@ -4,16 +4,21 @@ use std::sync::{
     Arc,
     atomic::{AtomicBool, Ordering},
 };
+use std::time::{Duration, Instant};
 
 use bevy::{
+    camera::NormalizedRenderTarget,
     log::tracing::{
         self, Dispatch, Event, Metadata, Subscriber, field, span, subscriber::Interest,
     },
     prelude::*,
     render::{
         Render, RenderApp, RenderSystems,
+        camera::ExtractedCamera,
+        sync_world::MainEntity,
         view::{ViewTarget, window::ExtractedWindow},
     },
+    window::PrimaryWindow,
 };
 
 pub(super) fn install(app: &mut App) {
@@ -34,6 +39,17 @@ pub(super) fn install(app: &mut App) {
         .add_systems(PostUpdate, finish_listening);
     }
     if let Some(render) = app.get_sub_app_mut(RenderApp) {
+        if std::env::var("EMPIRE_PROBE_FPS").as_deref() == Ok("1") {
+            render.init_resource::<PresentSample>().add_systems(
+                Render,
+                (
+                    record_acquisition
+                        .after(RenderSystems::PrepareViews)
+                        .before(RenderSystems::Render),
+                    measure_presents.after(RenderSystems::Render),
+                ),
+            );
+        }
         render.add_systems(
             Render,
             (move |windows: Query<&ExtractedWindow>,
@@ -56,6 +72,76 @@ pub(super) fn install(app: &mut App) {
             })
             .after(RenderSystems::Render),
         );
+    }
+}
+
+#[derive(Resource, Default)]
+struct PresentSample {
+    target: Option<(Entity, UVec2)>,
+    acquired: bool,
+    started: Option<Instant>,
+    frames: u64,
+}
+
+fn record_acquisition(
+    primary: Query<(Entity, &ExtractedWindow), With<PrimaryWindow>>,
+    mut sample: ResMut<PresentSample>,
+) {
+    // Resize drops the previous texture in PrepareViews. Only accept a surface
+    // actually acquired for this render pass after that reconfiguration.
+    let window = primary.single().ok();
+    let target =
+        window.map(|(entity, w)| (entity, UVec2::new(w.physical_width, w.physical_height)));
+    if sample.target != target {
+        sample.target = target;
+        sample.started = None;
+        sample.frames = 0;
+    }
+    sample.acquired = window.is_some_and(|(_, w)| w.swap_chain_texture.is_some());
+}
+
+fn measure_presents(
+    primary: Query<(Entity, MainEntity, &ExtractedWindow), With<PrimaryWindow>>,
+    views: Query<(&ViewTarget, &ExtractedCamera)>,
+    mut sample: ResMut<PresentSample>,
+) {
+    let Ok((entity, main, window)) = primary.single() else {
+        return;
+    };
+    let size = UVec2::new(window.physical_width, window.physical_height);
+    if !sample.acquired
+        || sample.target != Some((entity, size))
+        || window.swap_chain_texture.is_some()
+    {
+        return;
+    }
+    // Mirror Bevy's camera-to-window predicate. render_system's present() takes
+    // the acquired texture; this excludes empty initial commits and offscreen views.
+    if !views.iter().any(|(view, camera)| {
+        matches!(camera.target, Some(NormalizedRenderTarget::Window(w)) if w.entity() == main)
+            && view.needs_present()
+    }) {
+        return;
+    }
+    let now = Instant::now();
+    let Some(started) = sample.started else {
+        sample.started = Some(now);
+        return;
+    };
+    sample.frames += 1;
+    let elapsed = now.duration_since(started);
+    if elapsed >= Duration::from_secs(1) {
+        let seconds = elapsed.as_secs_f64();
+        println!(
+            "EMPIRE_FRAME_SAMPLE source=primary_swapchain_present width={} height={} frames={} elapsed_ms={:.3} fps={:.3}",
+            size.x,
+            size.y,
+            sample.frames,
+            seconds * 1000.0,
+            sample.frames as f64 / seconds
+        );
+        sample.started = Some(now);
+        sample.frames = 0;
     }
 }
 

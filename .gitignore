@@ -19,6 +19,7 @@ tools/desktop-probe/__pycache__/
 **/emit-smoke-*/
 tools/qa-visual/out/
 tools/map-preview/out/
+tools/qa-desktop/out/
 
 # Blender backups & preview renders
 *.blend1
