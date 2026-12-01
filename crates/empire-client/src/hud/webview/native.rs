@@ -23,6 +23,7 @@ use windows::{
 
 use super::{
     bridge::HudMessage,
+    keeper::PaintKeeper,
     pointer::{PointerHook, Regions},
 };
 
@@ -245,6 +246,7 @@ impl Pending {
         let pointer = PointerHook::attach(hwnd, composition, regions)?;
         Ok(Active {
             pointer,
+            keeper: PaintKeeper::start(hwnd),
             controller,
             webview,
             _target: target,
@@ -268,6 +270,7 @@ impl Drop for Controller {
 
 pub(super) struct Active {
     pub pointer: PointerHook,
+    pub keeper: PaintKeeper,
     controller: Controller,
     webview: ICoreWebView2,
     _target: IDCompositionTarget,

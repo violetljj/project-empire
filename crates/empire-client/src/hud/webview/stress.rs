@@ -5,10 +5,8 @@
 //! optionally `EMPIRE_WEBVIEW2_SCALE=1.5` to render the page as on a 150% display. Posted messages do not
 //! move the real cursor. The app writes the report and exits.
 //!
-//! Known (2026-12-01): after the page has had keyboard focus and the game takes it back (Escape or a
-//! battlefield click), the next window resize stops the main loop about 18 frames later, at any scale and
-//! often but not always. The old prototype's focus handover does the same; not yet fixed. The last two
-//! steps reproduce it; the heartbeat line shows where a run stopped.
+//! The last two steps (focus handover, then a resize) reproduce a lost redraw request that froze the frame
+//! loop; `keeper.rs` wakes it. The heartbeat line shows where a run stopped if anything stalls again.
 
 use std::{collections::BTreeMap, path::PathBuf};
 
