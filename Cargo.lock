@@ -2598,12 +2598,23 @@ name = "empire-client"
 version = "0.1.0"
 dependencies = [
  "bevy",
- "empire-contracts",
+ "empire-client-core",
  "empire-host",
- "empire-sim",
+ "empire-hud",
+ "empire-input",
+ "empire-render",
  "raw-window-handle",
  "serde_json",
- "webview2-com",
+ "windows",
+]
+
+[[package]]
+name = "empire-client-core"
+version = "0.1.0"
+dependencies = [
+ "bevy",
+ "empire-contracts",
+ "empire-host",
  "windows",
 ]
 
@@ -2628,6 +2639,32 @@ dependencies = [
 ]
 
 [[package]]
+name = "empire-hud"
+version = "0.1.0"
+dependencies = [
+ "bevy",
+ "empire-client-core",
+ "empire-contracts",
+ "empire-host",
+ "empire-input",
+ "raw-window-handle",
+ "serde_json",
+ "webview2-com",
+ "windows",
+]
+
+[[package]]
+name = "empire-input"
+version = "0.1.0"
+dependencies = [
+ "bevy",
+ "empire-client-core",
+ "empire-contracts",
+ "empire-host",
+ "serde_json",
+]
+
+[[package]]
 name = "empire-net"
 version = "0.1.0"
 dependencies = [
@@ -2637,6 +2674,17 @@ dependencies = [
  "thiserror 2.0.21",
  "tokio",
  "tokio-tungstenite",
+]
+
+[[package]]
+name = "empire-render"
+version = "0.1.0"
+dependencies = [
+ "bevy",
+ "empire-client-core",
+ "empire-contracts",
+ "empire-host",
+ "serde_json",
 ]
 
 [[package]]

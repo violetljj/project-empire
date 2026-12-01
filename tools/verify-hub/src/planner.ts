@@ -46,7 +46,10 @@ const smoke = () => vitest('test:smoke', smokeConfig);
 const cargo = (action: 'check' | 'clippy' | 'test', ...args: string[]): Step => ({
   id: 'cargo:' + action, command: 'cargo', args: [action, '--workspace', '--jobs', '6', ...args],
 });
-const rustPackages = ['empire-contracts', 'empire-sim', 'empire-net', 'empire-host', 'empire-client'];
+const rustPackages = [
+  'empire-contracts', 'empire-sim', 'empire-net', 'empire-host',
+  'empire-client-core', 'empire-render', 'empire-input', 'empire-hud', 'empire-client',
+];
 
 function rustPlan(paths: string[], strict: boolean): Step[] {
   const crates = new Set<string>();

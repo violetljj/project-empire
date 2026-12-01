@@ -1,41 +1,21 @@
 //! Publishes the headless match and opening terrain as Bevy resources.
 
-pub mod battlefield;
-pub mod runtime;
-
 #[cfg(test)]
 mod tests;
 
 use bevy::prelude::*;
+use empire_client_core::{BattlefieldMap, HostRuntime, HostSettings};
 use empire_host::{blackwood, fake, match_files};
+#[cfg(test)]
+use empire_host::SimSpeed;
 
 const REGISTRY: &[u8] = include_bytes!("registry.generated.json");
 
-pub use battlefield::BattlefieldMap;
 #[allow(
     unused_imports,
     reason = "The desktop platform work uses this path for its file saves"
 )]
 pub use empire_host::replay;
-pub use empire_host::{SimSpeed, runner, view};
-pub use runtime::HostRuntime;
-
-#[derive(Resource)]
-pub struct HostSettings {
-    pub fake_units: usize,
-    pub speed: SimSpeed,
-    pub paused: bool,
-}
-
-impl Default for HostSettings {
-    fn default() -> Self {
-        Self {
-            fake_units: 2_000,
-            speed: SimSpeed::Normal,
-            paused: false,
-        }
-    }
-}
 
 pub struct HostPlugin;
 
@@ -68,7 +48,7 @@ fn start_session(
         Ok((runtime, map)) => {
             commands.insert_resource(HostRuntime::from(runtime));
             if let Some(map) = map {
-                commands.insert_resource(BattlefieldMap(map));
+                commands.insert_resource(BattlefieldMap::from(map));
             }
         }
         Err(error) => error!("Unable to start the simulation thread: {error}"),

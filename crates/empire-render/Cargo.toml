@@ -1,0 +1,17 @@
+[package]
+name = "empire-render"
+version = "0.1.0"
+edition.workspace = true
+publish.workspace = true
+description = "Project Empire desktop battlefield and Bevy rendering"
+
+[features]
+default = ["desktop-dev"]
+desktop-dev = ["bevy/dynamic_linking", "bevy/embedded_watcher", "empire-client-core/default"]
+
+[dependencies]
+bevy.workspace = true
+empire-client-core = { path = "../empire-client-core", default-features = false }
+empire-contracts = { path = "../empire-contracts" }
+empire-host = { path = "../empire-host" }
+serde_json = "1"

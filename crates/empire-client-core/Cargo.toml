@@ -1,0 +1,19 @@
+[package]
+name = "empire-client-core"
+version = "0.1.0"
+edition.workspace = true
+publish.workspace = true
+description = "Bevy resources shared by the Project Empire desktop plugins"
+
+[features]
+default = ["desktop-dev"]
+desktop-dev = ["bevy/dynamic_linking", "bevy/embedded_watcher", "dep:windows"]
+
+[dependencies]
+bevy = { workspace = true }
+empire-contracts = { path = "../empire-contracts" }
+empire-host = { path = "../empire-host" }
+
+# Match the WebView2 development build so a standalone plugin test reuses its Bevy artifacts.
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.62", optional = true, features = ["Win32_System_WinRT"] }

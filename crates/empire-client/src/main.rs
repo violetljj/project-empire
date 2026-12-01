@@ -1,13 +1,10 @@
 //! Project Empire desktop client (docs/ARCHITECTURE.md §3).
 //!
-//! Each module is one owner's plugin; see the header of each `mod.rs`. Register new plugins here only.
+//! Assembles the platform, simulation host, render, input and HUD plugins.
 use bevy::prelude::*;
 
 mod host;
-mod hud;
-mod input;
 mod platform;
-mod render;
 
 fn main() {
     App::new()
@@ -18,9 +15,9 @@ fn main() {
         .add_plugins((
             platform::PlatformPlugin,
             host::HostPlugin,
-            render::RenderPlugin,
-            input::InputPlugin,
-            hud::HudPlugin,
+            empire_render::RenderPlugin,
+            empire_input::InputPlugin,
+            empire_hud::HudPlugin,
         ))
         .run();
 }
