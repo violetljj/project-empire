@@ -64,16 +64,22 @@ class TreeCrown(Crown):
         rgb = pixels[..., :3]
         leaf = pixels[...,3] > .52
         linear = np.where(rgb <= .04045, rgb / 12.92, ((rgb + .055) / 1.055)**2.4)
-        warm = linear * np.array([1.15,1,.84],dtype=np.float32)
-        lift = 1.5
-        if species == "pine":
-            # Young needle tips on each spray are lighter than the tuft's packed interior.
-            progress = np.linspace(0,1,height,dtype=np.float32)[:,None,None]
-            warm *= (.85 + .47*progress**1.20) * np.array([1.12,1,.92],dtype=np.float32)
-            lift = 2.08
         luminance = np.array([.2126,.7152,.0722],dtype=np.float32)
-        gain = lift * ((linear[leaf] @ luminance).mean() / (warm[leaf] @ luminance).mean())
-        lit = np.clip(warm*gain,0,1)
+        if species == "pine":
+            # Treat the source as a needle pattern. Its old pigment was too dark to
+            # serve as base colour under directional light and the ground shadow.
+            progress = np.linspace(0,1,height,dtype=np.float32)[:,None,None]
+            interiors = np.array([.058,.101,.031],dtype=np.float32)
+            tips = np.array([.125,.197,.060],dtype=np.float32)
+            tone = linear @ luminance
+            variation = np.clip((tone/np.median(tone[leaf]))**.47,.72,1.24)
+            lit = (interiors+(tips-interiors)*progress**1.17)*variation[...,None]
+            twig = leaf & (rgb[...,0] > rgb[...,1])
+            lit[twig] = linear[twig]*2.45
+        else:
+            warm = linear*np.array([1.15,1,.84],dtype=np.float32)
+            gain = 1.5*((linear[leaf] @ luminance).mean()/(warm[leaf] @ luminance).mean())
+            lit = np.clip(warm*gain,0,1)
         rgb[:] = np.where(lit <= .0031308,12.92*lit,1.055*lit**(1/2.4)-.055)
         # Texture filtering at an alpha-cut edge needs leaf colour on both sides.
         rgb[~leaf] = np.median(rgb[leaf], axis=0) * .92
