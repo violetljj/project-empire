@@ -108,7 +108,7 @@ def dress(body, rig, library):
     shirt = tunic(body)
     cowl = hood(body)
     shoulders = mantle(body,shirt[0].high,(shirt[1].high,shirt[2].high))
-    front = apron(body,shirt[0].high)
+    front = apron(body,shirt[0])
     leather = belt_and_pouch(body,shirt[0],front[0])
     footwear = boots(body)
     groups = [("01 Hood",cowl),("02 Mantle",shoulders),("03 Tunic",shirt),

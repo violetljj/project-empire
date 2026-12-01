@@ -27,8 +27,12 @@ SWATCHES = {
     "pouch": ("leather", "79543b", .22),
     "boot": ("leather", "5c4436", .25),
     "lining": ("linen", "89755e", .13),
+    "wool_binding": ("wool", "955b44", .17),
+    "apron_binding": ("linen", "a89272", .16),
+    "mantle_binding": ("wool", "9f896b", .11),
     "brass": ("bronze", "b58c57", .02),
 }
+FACING_SWATCHES = {"rust": "wool_binding", "apron": "apron_binding", "mantle": "mantle_binding"}
 
 
 def cell(index):
@@ -158,15 +162,31 @@ def dress_cell(name, folded, shape):
     coverage = shape[...,2] > .1
     curvature = np.where(coverage,np.clip((shape[...,0]-.50)*4,-.31,.36),0)
     contact = np.where(coverage,np.clip(shape[...,1],.44,1),1)
+    fold_focus = np.zeros_like(v)
+    if name == "rust":
+        fold_focus = np.clip((.55-v)*18,0,1)*np.exp(-((v-.39)/.32)**2)
+    elif name == "apron":
+        fold_focus = np.exp(-((v-.76)/.37)**2)
+    elif name == "sleeve":
+        fold_focus = np.exp(-((v-.38)/.15)**2)
     edge = np.exp(-(np.minimum(np.minimum(u,1-u),v)/.080)**2)
     exposed = np.clip(curvature,0,.35) * (.31+.29*edge)
     faded = dye*.86+dye.mean(axis=-1,keepdims=True)*.14
     pigment = (dye + exposed[...,None]*(faded-dye))*(1+variation+.095*fine-.14*seam-dirty+exposed)[...,None]
     pigment *= (.91+.09*contact+.09*np.minimum(curvature,0))[...,None]
+    # The VAT material keeps the baked cavity as well as the broad geometric folds.
+    cavity = .27*np.minimum(curvature,0)+.22*(contact-1)
+    pigment *= (1+fold_focus*cavity)[...,None]
     if name == "boot":
         pigment *= np.where(v[...,None]<.16,.64,1)
+    if name in FACING_SWATCHES.values():
+        fibers = np.sin(tau*(57*u+.20*np.sin(tau*7*v)))
+        lint = (.5+.5*fibers)*(.5+.5*np.sin(tau*(11*u+3*v)))
+        pigment *= (.93+.14*lint+.065*fine)[...,None]
+        strength *= 1.28
 
     normal = np.where(coverage[...,None],folded[...,:3]*2-1,(0,0,1)).astype(np.float32)
+    normal[...,:2] *= (1+1.25*fold_focus)[...,None]
     woven = weave*2-1
     detail = np.stack((woven[...,0]*strength,woven[...,1]*strength,np.ones_like(u)),axis=-1)
     detail /= np.linalg.norm(detail,axis=-1,keepdims=True)
@@ -177,7 +197,7 @@ def dress_cell(name, folded, shape):
     combined /= np.maximum(.001,np.linalg.norm(combined,axis=-1,keepdims=True))
 
     roughness = np.ones((CELL,CELL,3),np.float32)
-    roughness[...,0] = .76+.24*contact
+    roughness[...,0] = np.clip(.76+.24*contact + fold_focus*.24*(contact-1),0,1)
     roughness[...,1] = np.clip(.21+.74*orm[...,1]+.064*dirty+.032*seam-exposed*.16,.37,.96)
     roughness[...,2] = .55 if family=="bronze" else 0
     return pigment.clip(0,1), (combined+1)/2, roughness
@@ -188,7 +208,9 @@ def pack_workwear(panels):
         remap(piece.game,index,local=piece.high is None and piece.surface=="brass")
     folded, shape = project(panels)
     maps = [np.ones((SIZE,SIZE,4),np.float32) for _ in range(3)]
-    names = [piece.surface for piece in panels]+["lining"]
+    facings = ("lining", *FACING_SWATCHES.values())
+    facing_regions = {name: len(panels)+i for i,name in enumerate(facings)}
+    names = [piece.surface for piece in panels]+list(facings)
     for index,name in enumerate(names):
         x,y = cell(index)
         region = np.s_[y:y+CELL,x:x+CELL]
@@ -203,7 +225,8 @@ def pack_workwear(panels):
         obj.data.materials.append(material)
         obj.data.materials.append(material)
         turn_back(obj,piece.facing)
-        assign_faces(obj,index,len(panels),team if piece.hem_team else None)
+        facing = FACING_SWATCHES.get(piece.surface,"lining")
+        assign_faces(obj,index,facing_regions[facing],team if piece.hem_team else None)
         if piece.high is not None:
             bpy.data.objects.remove(piece.high,do_unlink=True)
     return material
