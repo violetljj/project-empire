@@ -11,6 +11,7 @@ use bevy::render::{
 
 mod actors;
 mod battlefield;
+mod canopy;
 mod diagnostics;
 mod feedback;
 pub mod fog;
