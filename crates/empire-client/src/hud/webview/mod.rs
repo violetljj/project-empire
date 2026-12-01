@@ -151,6 +151,7 @@ fn pump(
     if let Err(error) = active.resize(
         window.physical_width() as i32,
         window.physical_height() as i32,
+        f64::from(window.scale_factor()),
     ) {
         disable(&mut overlay, &error);
         return;
