@@ -26,14 +26,25 @@ def _axes(rig):
     return {bone.name: bone.matrix_local.to_quaternion() for bone in rig.data.bones}
 
 
-def _soles(body):
+def _soles(body, *, feet_only=False):
     floor = min(vertex.co.z for vertex in body.data.vertices)
     height = max(vertex.co.z for vertex in body.data.vertices) - floor
     sole_max = floor + .08 * height
     soles = {side: [] for side in SIDES}
+    foot_groups = {group.index: group.name[-1] for group in body.vertex_groups
+                   if group.name in {f"{joint}.{side}" for joint in ("Foot","Shin") for side in SIDES}}
     for vertex in body.data.vertices:
-        if vertex.co.z <= sole_max:
-            soles["L" if vertex.co.x > 0 else "R"].append(vertex.index)
+        if vertex.co.z > sole_max:
+            continue
+        if feet_only:
+            # A spear ferrule can sit as low as a boot in the bind pose.
+            dominant = max(vertex.groups, key=lambda item: item.weight, default=None)
+            if dominant is None or dominant.group not in foot_groups:
+                continue
+            side = foot_groups[dominant.group]
+        else:
+            side = "L" if vertex.co.x > 0 else "R"
+        soles[side].append(vertex.index)
     return soles
 
 
@@ -42,14 +53,14 @@ def _lowest(pose, indices):
     return min((world @ pose.data.vertices[index].co).z for index in indices)
 
 
-def _read_clips(path, scene):
+def _read_clips(path, scene, *, names=CLIPS, feet_only=False):
     existing_objects = set(bpy.data.objects)
     existing_actions = set(bpy.data.actions)
     bpy.ops.import_scene.gltf(filepath=str(path), disable_bone_shape=True)
     imported = set(bpy.data.objects) - existing_objects
     source = next(obj for obj in imported if obj.type == "ARMATURE")
     body = next(obj for obj in imported if obj.type == "MESH" and obj.parent == source)
-    soles = _soles(body)
+    soles = _soles(body, feet_only=feet_only)
     hips = source.data.bones["Thigh.L"].head_local.z
     animation = source.animation_data
     tracks = {track.name: track.strips[0] for track in animation.nla_tracks if len(track.strips) == 1}
@@ -58,7 +69,7 @@ def _read_clips(path, scene):
     clips = {}
     rest = _axes(source)
     try:
-        for name in CLIPS:
+        for name in names:
             strip = tracks[name]
             animation.action = strip.action
             animation.action_slot = strip.action_slot
@@ -214,11 +225,12 @@ def _curve_interpolation(animation):
             key.interpolation = "LINEAR"
 
 
-def retarget_villager(rig, body, source_path, *, clips=None):
+def retarget_villager(rig, body, source_path, *, clips=None, names=CLIPS, feet_only=False):
     """Generate body-bound actions on a +Z-up, -Y-forward unit with applied transforms."""
     scene = bpy.context.scene
     scene.render.fps = MOTION_FPS
-    samples, original_hips = clips if clips is not None else _read_clips(source_path, scene)
+    samples, original_hips = (clips if clips is not None
+                              else _read_clips(source_path, scene, names=names, feet_only=feet_only))
     rest = _axes(rig)
     ratio = rig.data.bones["Thigh.L"].head_local.z / original_hips
     animation = rig.animation_data_create()
@@ -228,8 +240,8 @@ def retarget_villager(rig, body, source_path, *, clips=None):
         animation.nla_tracks.remove(track)
     if old_action is not None and old_action.name == "Joint range check":
         bpy.data.actions.remove(old_action)
-    soles = _soles(body)
-    for name in CLIPS:
+    soles = _soles(body, feet_only=feet_only)
+    for name in names:
         for bone in rig.pose.bones:
             bone.rotation_mode = "QUATERNION"
             bone.matrix_basis = Matrix.Identity(4)
@@ -251,4 +263,4 @@ def retarget_villager(rig, body, source_path, *, clips=None):
     for bone in rig.pose.bones:
         bone.matrix_basis = Matrix.Identity(4)
     bpy.context.view_layer.update()
-    return CLIPS
+    return names
