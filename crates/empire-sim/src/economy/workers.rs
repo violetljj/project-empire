@@ -9,6 +9,7 @@ use empire_contracts::generated::{EntityActionState as Action, ResourceType, Vec
 use crate::{
     engine::{Entity, World},
     math::MILLI_TILE,
+    mechanics::estate::EstateSites,
 };
 
 use super::{
@@ -29,6 +30,7 @@ struct Crew {
 #[derive(Default)]
 pub(super) struct Workers {
     assignments: GatherAssignments,
+    estates: EstateSites,
     candidates: Vec<u32>,
     crews: BTreeMap<u32, Crew>,
     crew_order: Vec<u32>,
@@ -203,6 +205,7 @@ impl Workers {
         bonuses: &BTreeMap<u32, i32>,
     ) {
         self.refresh(world);
+        self.estates.refresh(world);
         self.crews.clear();
         self.crew_order.clear();
         self.builders_by_site.clear();

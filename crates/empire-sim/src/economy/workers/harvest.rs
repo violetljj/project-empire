@@ -16,6 +16,7 @@ use super::{
         world_helpers::{edict_effect, facing, point, reach},
     },
     Workers,
+    delivery::credit_deposit,
 };
 
 impl Workers {
@@ -110,6 +111,7 @@ impl Workers {
         let worker_def = world.get_def_for_entity(worker);
         let gatherer = worker_def.gatherer.as_ref().expect("worker gathers");
         let bearing = facing(worker, node);
+        let owner_id = worker.owner_id;
         let resource = node_def
             .resource_node
             .as_ref()
@@ -126,12 +128,14 @@ impl Workers {
             .get(resource_name(kind))
             .copied()
             .unwrap_or(20);
+        let estate = self.estates.benefit(world, worker, node);
         let modifiers = GatherModifiers {
             edict_pct: edict_effect(world, owner, "gatherRatePct"),
             farm_pct: bonuses.get(&node.id).copied().unwrap_or_default()
                 + world.season.as_ref().map_or(0, SeasonClock::farm_bonus_pct),
             mining_pct: auras.bonus(worker, AuraEffect::Mining),
             weary: owner.war_weariness > 60,
+            estate_bonus_bps: estate.map_or(0, |benefit| benefit.gather_bonus_bps),
         };
         let work = gather_work(base, node_def, kind, modifiers, world.tick);
         let fishing = has_tag(worker_def, "fishing_boat");
@@ -155,7 +159,7 @@ impl Workers {
             worker.target_entity_id = Some(target_id);
             return;
         }
-        worker.gather_accum_milli += work;
+        worker.gather_accum_milli = worker.gather_accum_milli.saturating_add(work);
         let mut taken = 0;
         if worker.gather_accum_milli >= MILLI_TILE {
             let whole = worker.gather_accum_milli / MILLI_TILE;
@@ -177,7 +181,16 @@ impl Workers {
             }
             worker.carry_amount += taken;
         }
-        let full = worker.carry_type == Some(kind) && worker.carry_amount >= capacity;
+        let mut full = worker.carry_type == Some(kind) && worker.carry_amount >= capacity;
+        if taken > 0
+            && let Some(benefit) = estate
+            && let Some(payment) = self.estates.tithe(world, benefit, kind, taken)
+        {
+            let worker = world.entities.get_mut(id).expect("worker exists");
+            worker.carry_amount -= payment.amount;
+            full = worker.carry_amount >= capacity;
+            credit_deposit(world, owner_id, payment.resource, payment.amount);
+        }
         if resource_felled || taken > 0 {
             let node = world.entities.get_mut(target_id).expect("resource exists");
             node.resource_felled |= resource_felled;

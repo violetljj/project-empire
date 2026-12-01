@@ -159,6 +159,15 @@ pub(super) fn deposit(world: &mut World, auras: &AuraFrame, id: u32, kind: Resou
             auras.bonus(farm, AuraEffect::FarmGold),
         );
     }
+    credit_deposit(world, owner, kind, amount);
+    world
+        .entities
+        .get_mut(id)
+        .expect("worker exists")
+        .carry_amount = 0;
+}
+
+pub(super) fn credit_deposit(world: &mut World, owner: i32, kind: ResourceType, amount: i32) {
     credit_harvest(world, owner, kind, amount);
     if let Some(player) = world.players.get_mut(&owner) {
         player.score += amount;
@@ -166,9 +175,4 @@ pub(super) fn deposit(world: &mut World, auras: &AuraFrame, id: u32, kind: Resou
     if let Some(analytics) = &mut world.analytics {
         analytics.record_deposit(owner, kind, amount);
     }
-    world
-        .entities
-        .get_mut(id)
-        .expect("worker exists")
-        .carry_amount = 0;
 }

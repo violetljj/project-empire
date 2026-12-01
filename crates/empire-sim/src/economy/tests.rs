@@ -92,6 +92,7 @@ fn function_parity_gather_reach_and_rates() {
             farm_pct: modifier,
             mining_pct: modifier,
             weary: case["weary"].as_bool().expect("weariness flag"),
+            estate_bonus_bps: 0,
         };
         assert_eq!(
             gather_work(

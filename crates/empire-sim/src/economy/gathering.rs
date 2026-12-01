@@ -138,6 +138,7 @@ pub(super) struct GatherModifiers {
     pub farm_pct: i32,
     pub mining_pct: i32,
     pub weary: bool,
+    pub estate_bonus_bps: i32,
 }
 
 pub(super) fn gather_work(
@@ -162,19 +163,24 @@ pub(super) fn gather_work(
         ResourceType::Wood => 10_000,
     };
     let rate = i64::from(base) * source * local * edict;
-    if modifiers.weary {
-        work_this_tick(rate * 90, 10_000_000_000, tick)
+    let (numerator, denominator) = if modifiers.weary {
+        (i128::from(rate) * 90, 10_000_000_000)
     } else {
-        work_this_tick(rate, 100_000_000, tick)
+        (i128::from(rate), 100_000_000)
+    };
+    if modifiers.estate_bonus_bps == 0 {
+        return work_this_tick(numerator, denominator, tick);
     }
+    let rate_bps = 10_000 + i128::from(modifiers.estate_bonus_bps);
+    work_this_tick(numerator * rate_bps, denominator * 10_000, tick)
 }
 
 /// Difference between cumulative integer quotients gives exact fractional-rate rollover.
-pub(super) fn work_this_tick(numerator: i64, denominator: i64, tick: u32) -> i32 {
-    let n = i128::from(numerator);
-    let d = i128::from(denominator);
+fn work_this_tick(numerator: i128, denominator: i128, tick: u32) -> i32 {
     let tick = i128::from(tick);
-    (((tick + 1) * n).div_euclid(d) - (tick * n).div_euclid(d)) as i32
+    let work = ((tick + 1) * numerator).div_euclid(denominator)
+        - (tick * numerator).div_euclid(denominator);
+    work.clamp(i128::from(i32::MIN), i128::from(i32::MAX)) as i32
 }
 
 pub(super) fn construction_work(credit: i32, total: i32, lead: i32, bonus: i32) -> (i32, i32) {

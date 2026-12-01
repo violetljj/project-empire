@@ -2,6 +2,7 @@ use super::{EngineError, EntityStore, MatchConfig, Player, World};
 use crate::{
     content::ContentRegistry,
     math::SeededRng,
+    mechanics::estate::EstateState,
     nav::{LAND, NavGrid, is_bridge_prop},
 };
 use empire_contracts::{generated::*, map::MapEntityPlacement};
@@ -111,6 +112,8 @@ pub(super) fn assemble(
             stone: 130,
         },
         carried_farm_ids: BTreeMap::new(),
+        estate: EstateState::default(),
+        mechanic_events: Vec::new(),
         tactical_callouts: BTreeMap::new(),
         last_attack_alert_tick: BTreeMap::new(),
         victory_countdown: None,
@@ -141,6 +144,9 @@ pub(super) fn assemble(
             serde_json::from_value(civ["startingResources"].clone())?,
             w.config.starting_resources_mode,
         );
+        if let Some(estate) = EstateState::read_config(&w, civ)? {
+            w.estate.configs.insert(s.player_id, estate);
+        }
         let policy = w
             .table_row("economicPolicies", "agrarian")
             .map(|_| "agrarian".into());

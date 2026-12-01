@@ -194,6 +194,8 @@ pub struct World {
     pub next_projectile_seq: u32,
     pub tactical_callouts: BTreeMap<(String, i32, i32), u32>,
     pub last_attack_alert_tick: BTreeMap<String, u32>,
+    pub(crate) estate: crate::mechanics::estate::EstateState,
+    pub(crate) mechanic_events: Vec<DesktopMechanicEvent>,
     pub victory_countdown: Option<VictoryCountdown>,
     pub game_over: Option<SimEvent>,
     pub waystation_vision_changed: bool,
@@ -205,6 +207,11 @@ pub struct World {
     pub(super) winter_charts: std::sync::Mutex<BTreeMap<i32, super::winter::Chart>>,
 }
 impl World {
+    /// Civilization mechanic events from the most recent simulation step.
+    pub fn mechanic_events(&self) -> &[DesktopMechanicEvent] {
+        &self.mechanic_events
+    }
+
     pub fn get_def_for_entity(&self, e: &Entity) -> &EntityDef {
         if let (Some(x), Some(y)) = (e.footprint_tiles_x, e.footprint_tiles_y)
             && let Some(def) = self
