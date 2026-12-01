@@ -4,6 +4,7 @@ fn main() -> io::Result<()> {
     let source = "../../packages/data/src/packs/base/map-skeletons.ts";
     let loader = "../../tools/map-preview/skeletons.mjs";
     println!("cargo:rerun-if-changed={source}");
+    println!("cargo:rerun-if-changed=../../packages/contracts/src/skeleton.ts");
     println!("cargo:rerun-if-changed={loader}");
     let output = Command::new("node")
         .args(["--experimental-strip-types", loader])

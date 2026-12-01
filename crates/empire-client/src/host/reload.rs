@@ -1,5 +1,6 @@
 //! Reload the source content pack without tying the window thread to Node or map generation.
 use std::{
+    borrow::Cow,
     env, fs, io,
     path::{Path, PathBuf},
     process::Command,
@@ -55,21 +56,20 @@ impl SkeletonWatch {
         })
     }
 
-    pub(super) fn generate(&self, settings: &HostSettings) -> io::Result<Session> {
-        // Direct launches of a newly built client can use its compiled catalogue immediately.
+    pub(super) fn catalog(&self) -> io::Result<Cow<'static, [u8]>> {
         if self.source.as_slice()
             == include_bytes!("../../../../packages/data/src/packs/base/map-skeletons.ts")
         {
-            return skeleton_match::spawn(
-                REGISTRY,
-                skeleton_match::PACKAGED_CATALOG,
-                &self.parameters,
-                settings.speed,
-                settings.paused,
-            );
+            Ok(Cow::Borrowed(skeleton_match::PACKAGED_CATALOG))
+        } else {
+            read_catalog(&self.root).map(Cow::Owned)
         }
-        load(
-            &self.root,
+    }
+
+    pub(super) fn generate(&self, settings: &HostSettings) -> io::Result<Session> {
+        skeleton_match::spawn(
+            REGISTRY,
+            &self.catalog()?,
             &self.parameters,
             settings.speed,
             settings.paused,
@@ -102,6 +102,10 @@ fn load(
     speed: SimSpeed,
     paused: bool,
 ) -> io::Result<Session> {
+    skeleton_match::spawn(REGISTRY, &read_catalog(root)?, parameters, speed, paused)
+}
+
+fn read_catalog(root: &Path) -> io::Result<Vec<u8>> {
     let mut node = Command::new("node");
     #[cfg(windows)]
     {
@@ -119,7 +123,7 @@ fn load(
             String::from_utf8_lossy(&output.stderr).into_owned(),
         ));
     }
-    skeleton_match::spawn(REGISTRY, &output.stdout, parameters, speed, paused)
+    Ok(output.stdout)
 }
 
 pub(super) fn update(
@@ -177,8 +181,7 @@ mod tests {
     use empire_client_core::{BattlefieldMap, HostRuntime};
     use std::sync::Arc;
 
-    // The fixture holds the same exporter and authored TS structure as a checkout. Its edits cannot
-    // change the content pack another test or the running developer client is reading.
+    // The fixture runs the real exporter against editable TypeScript data in an isolated checkout.
     struct Checkout(PathBuf);
 
     impl Drop for Checkout {
@@ -208,8 +211,11 @@ mod tests {
         let loader = checkout.0.join(LOADER);
         fs::create_dir_all(source.parent().expect("source subtree"))?;
         fs::create_dir_all(loader.parent().expect("exporter subtree"))?;
-        let original = include_str!("../../../../packages/data/src/packs/base/map-skeletons.ts");
-        fs::write(&source, original)?;
+        let original = format!(
+            "export const BASE_MAP_SKELETONS: object[] = {};",
+            std::str::from_utf8(skeleton_match::PACKAGED_CATALOG).expect("embedded JSON")
+        );
+        fs::write(&source, &original)?;
         fs::write(
             loader,
             include_bytes!("../../../../tools/map-preview/skeletons.mjs"),

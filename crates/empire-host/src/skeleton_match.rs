@@ -9,7 +9,7 @@ use crate::{
 
 pub const PACKAGED_CATALOG: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/map-skeletons.json"));
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Deserialize)]
 pub struct SkeletonMatch {
     pub skeleton: String,
     pub seed: i64,

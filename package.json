@@ -13,7 +13,7 @@
     "dev": "pnpm --filter @empire/client dev",
     "mp:server": "tsx tools/mp-server/src/cli.ts",
     "mp:host": "tsx tools/mp-server/src/cli.ts --static packages/client/dist",
-    "desktop:run": "tsx tools/desktop-launcher/src/launcher.ts",
+    "desktop:run": "node crates/empire-client/src/host/launch.mjs",
     "desktop:build": "node tools/job-lock/cli.mjs run --name desktop-build -- node tools/build-cache/cargo.mjs build -p empire-client",
     "desktop:review": "node tools/desktop-review/cli.mjs",
     "desktop:probe": "python -B tools/desktop-probe",
