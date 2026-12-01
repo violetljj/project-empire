@@ -133,7 +133,7 @@ def face_coordinates(obj, projections):
             uv.data[loop].uv = pair
 
 
-def apply_body_atlas(obj, tags, scratch, identity, style):
+def apply_body_atlas(obj, tags, scratch, identity, style, *, pigments=PIGMENTS):
     """One body draw primitive, with a separate mesh-space AO and curvature bake."""
     labels = sorted(set(tags))
     columns = ceil(sqrt(len(labels)))
@@ -142,9 +142,9 @@ def apply_body_atlas(obj, tags, scratch, identity, style):
     inner = cell - 2 * GUTTER
     sheets = [np.ones((size, size, 4), dtype=np.float32) for _ in range(3)]
     coords = {}
-    dyes = WEST_DYES if style == "west_europe" else STEPPE_DYES
+    dyes = {"west_europe": WEST_DYES, "steppe_nomad": STEPPE_DYES}.get(style, {})
     for i, tag in enumerate(labels):
-        code, profile = PIGMENTS[tag]
+        code, profile = pigments[tag]
         code = dyes.get(tag, code)
         x, y = i % columns * cell, i // columns * cell
         coords[tag] = profile, (np.array((x, y)) + GUTTER + .5) / size, (inner - 1) / size

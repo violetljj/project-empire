@@ -1,4 +1,4 @@
-"""Build and verify the ten v2 character GLBs and generate their desktop VAT bakes."""
+"""Build v2 character and wildlife GLBs and generate their desktop VAT bakes."""
 
 import argparse
 from dataclasses import dataclass
@@ -18,6 +18,8 @@ sys.path[:0] = [str(HERE), str(HERE.parent)]
 from finish import pack_png_textures, verify_glb
 from heraldry import TEAM_MATERIAL, make_decal
 from mesh import UV_SURFACE, activate
+from sheep_geometry import SHEEP_ID, SHEEP_PIGMENTS, sheep_mesh
+from sheep_motion import animate_sheep
 from unit_mesh import UnitMesh
 from units_gear import equipment
 from units_geometry import DECAL, REGIONS, human, keep_human_proportions
@@ -55,7 +57,7 @@ ROSTER = tuple(Unit(style, key, (width, depth))
     Unit("steppe_nomad", "steppe_mangudai", (.71, 1.04), True),
 )
 UNITS = {unit.id: unit for unit in ROSTER}
-UNIT_IDS = tuple(UNITS)
+UNIT_IDS = (*UNITS, SHEEP_ID)
 
 
 def bind_parts(source):
@@ -114,13 +116,15 @@ def bind_parts(source):
 
 
 def build_unit(identity, output, threads):
-    unit = UNITS[identity]
     output.mkdir(parents=True, exist_ok=True)
     bpy.ops.wm.read_factory_settings(use_empty=True)
     scene = bpy.context.scene
     scene.render.threads_mode = "FIXED"
     scene.render.threads = threads
     scene.render.fps = 24
+    if identity == SHEEP_ID:
+        return build_sheep(output)
+    unit = UNITS[identity]
     source = UnitMesh(identity)
     source.decal_uv = {}
     source.blended = {}
@@ -147,12 +151,7 @@ def build_unit(identity, output, threads):
         apply_body_atlas(obj, tags, scratch, identity, unit.style)
         clips = animate(rig, unit.key, seat, grips, shift)
         destination = output / f"{identity}.glb"
-        pack_png_textures(1024)
-        bpy.ops.export_scene.gltf(filepath=str(destination), export_format="GLB", export_yup=True,
-                                  export_draco_mesh_compression_enable=False, export_texcoords=True,
-                                  export_normals=True, export_tangents=True, export_vertex_color="NONE",
-                                  export_animation_mode="ACTIONS", export_force_sampling=True, export_skins=True)
-        flatten_parts(destination, parts.keys())
+        export_rigged(destination, parts)
     glb, report = verify_glb(destination, LIMIT)
     validate_unit(glb, identity, clips, parts.keys())
     row = {"id": identity, "logicalKey": unit.key, "archStyle": unit.style,
@@ -165,7 +164,35 @@ def build_unit(identity, output, threads):
     return row, report
 
 
-def validate_unit(document, identity, clips, regions):
+def export_rigged(destination, parts):
+    pack_png_textures(1024)
+    bpy.ops.export_scene.gltf(filepath=str(destination), export_format="GLB", export_yup=True,
+                              export_draco_mesh_compression_enable=False, export_texcoords=True,
+                              export_normals=True, export_tangents=True, export_vertex_color="NONE",
+                              export_animation_mode="ACTIONS", export_force_sampling=True, export_skins=True)
+    flatten_parts(destination, parts)
+
+
+def build_sheep(output):
+    rig, parts, _ = bind_parts(sheep_mesh(SHEEP_ID))
+    model, _, tags = parts["Body"]
+    destination = output / f"{SHEEP_ID}.glb"
+    with tempfile.TemporaryDirectory(prefix="empire-sheep-") as temporary:
+        apply_body_atlas(model, tags, Path(temporary), SHEEP_ID, "generic", pigments=SHEEP_PIGMENTS)
+        clips = animate_sheep(rig, model)
+        export_rigged(destination, parts)
+    glb, report = verify_glb(destination, 4500)
+    if report["uvSets"] != 2 or glb["materials"][0].get("occlusionTexture", {}).get("texCoord") != 1:
+        raise ValueError(f"{SHEEP_ID}: baked occlusion must use the second UV set")
+    validate_unit(glb, SHEEP_ID, clips, parts, heraldry=False)
+    entry = {"id": SHEEP_ID, "logicalKey": "sheep", "archStyle": "generic", "category": "resource",
+             "url": f"/assets/models/v2/{SHEEP_ID}.glb", "footprintTiles": [.72, .72],
+             "expectedAnimations": list(clips), "expectsTeamColor": False, "scale": 1}
+    report.update(logicalKey="sheep", archStyle="generic", teamRegions=[], animations=list(clips))
+    return entry, report
+
+
+def validate_unit(document, identity, clips, regions, *, heraldry=True):
     clip_names = {action.get("name") for action in document.get("animations", [])}
     if clip_names != set(clips) or len(document["animations"]) != len(clips):
         raise ValueError(f"{identity}: exported actions {sorted(clip_names)} differ from {clips}")
@@ -189,7 +216,8 @@ def validate_unit(document, identity, clips, regions):
     if sorted(team) != sorted(set(regions).intersection(REGIONS)):
         raise ValueError(f"{identity}: player-color regions did not survive as independent primitives: {team}")
     decals = [mat for mat in document["materials"] if mat["name"].startswith("MAT_HERALDRY_")]
-    if len(decals) != 1 or decals[0].get("alphaMode") != "MASK" or "baseColorTexture" not in decals[0]["pbrMetallicRoughness"]:
+    if heraldry and (len(decals) != 1 or decals[0].get("alphaMode") != "MASK"
+                     or "baseColorTexture" not in decals[0]["pbrMetallicRoughness"]):
         raise ValueError(f"{identity}: expected an independent masked heraldry texture")
 
 
