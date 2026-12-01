@@ -1,0 +1,90 @@
+use empire_contracts::generated::{
+    DesktopHudAction, DesktopHudActionKind as Kind, EntityDef, EntityKind,
+};
+
+use super::rules::tagged;
+
+const SHORTCUT_POOL: [&str; 12] = ["Q", "W", "E", "R", "A", "D", "F", "G", "Z", "X", "C", "V"];
+
+pub(super) fn assign_hotkeys<'a>(
+    actions: &mut [DesktopHudAction],
+    selected: impl Iterator<Item = &'a EntityDef>,
+) {
+    // Some native shortcuts are active for this selection even when the card has no button for them.
+    let mut formation = false;
+    let mut shelter = false;
+    let mut town_bell = false;
+    for def in selected {
+        match def.kind {
+            EntityKind::Unit => {
+                formation |= def.combat.as_ref().is_some_and(|c| !c.weapons.is_empty());
+                shelter |= tagged(def, "villager");
+            }
+            EntityKind::Building => town_bell |= tagged(def, "town_center"),
+            _ => {}
+        }
+    }
+    let slots = SHORTCUT_POOL.map(|key| {
+        let native = match key {
+            "F" => true,
+            "Q" | "W" | "E" => formation,
+            "G" => shelter,
+            "V" => town_bell,
+            _ => false,
+        };
+        let taken = native
+            || actions
+                .iter()
+                .any(|action| action.hotkey.as_deref() == Some(key));
+        (!taken).then_some(key)
+    });
+    let mut remaining = slots.into_iter().flatten();
+    for action in actions.iter_mut().filter(|action| {
+        action.enabled
+            && action.hotkey.is_none()
+            && matches!(action.kind, Kind::Train | Kind::Build | Kind::Research)
+    }) {
+        action.hotkey = remaining.next().map(str::to_owned);
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn shortcuts_follow_card_order_and_skip_reserved_keys_and_disabled_actions() {
+    let action = |kind, enabled, hotkey: Option<&str>| DesktopHudAction {
+        id: String::new(),
+        kind,
+        label: String::new(),
+        enabled,
+        cost: None,
+        hotkey: hotkey.map(str::to_owned),
+    };
+    let mut actions = [
+        action(Kind::Train, true, None),
+        action(Kind::Build, false, None),
+        action(Kind::Research, true, None),
+        action(Kind::Build, true, None),
+        action(Kind::Train, true, None),
+        action(Kind::Build, true, None),
+        action(Kind::Build, true, None),
+        action(Kind::Build, true, None),
+        action(Kind::Target, true, Some("A")),
+        action(Kind::Target, true, Some("G")),
+    ];
+    assign_hotkeys(&mut actions, std::iter::empty());
+    assert_eq!(
+        actions.each_ref().map(|action| action.hotkey.as_deref()),
+        [
+            Some("Q"),
+            None,
+            Some("W"),
+            Some("E"),
+            Some("R"),
+            Some("D"),
+            Some("Z"),
+            Some("X"),
+            Some("A"),
+            Some("G")
+        ],
+    );
+}

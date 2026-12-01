@@ -131,6 +131,37 @@ pub struct DesktopHudAction {
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct DesktopHudCarry {
+    pub resource: ResourceType,
+    pub amount: i32,
+    pub capacity: i32,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct DesktopHudIdle {
+    pub villagers: i32,
+    pub military: i32,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct DesktopHudInspect {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub attack: Option<i32>,
+    #[serde(rename = "meleeArmor")]
+    pub melee_armor: i32,
+    #[serde(rename = "pierceArmor")]
+    pub pierce_armor: i32,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub range: Option<i32>,
+    #[serde(rename = "speedMilli", skip_serializing_if = "Option::is_none")]
+    pub speed_milli: Option<i32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub carry: Option<DesktopHudCarry>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub task: Option<DesktopHudTask>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct DesktopHudQueueItem {
     #[serde(rename = "buildingId")]
     pub building_id: u32,
@@ -172,6 +203,30 @@ pub struct DesktopHudState {
     pub defeated: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub mechanics: Option<DesktopHudMechanics>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub inspect: Option<DesktopHudInspect>,
+    #[serde(rename = "civId", skip_serializing_if = "Option::is_none")]
+    pub civ_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub idle: Option<DesktopHudIdle>,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub enum DesktopHudTask {
+    #[serde(rename = "idle")]
+    Idle,
+    #[serde(rename = "gather")]
+    Gather,
+    #[serde(rename = "build")]
+    Build,
+    #[serde(rename = "repair")]
+    Repair,
+    #[serde(rename = "attack")]
+    Attack,
+    #[serde(rename = "move")]
+    Move,
+    #[serde(rename = "garrison")]
+    Garrison,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

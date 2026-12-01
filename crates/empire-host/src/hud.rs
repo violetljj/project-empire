@@ -1,12 +1,14 @@
 //! Builds the local-seat HUD payload and validates its advertised command buttons.
 
 mod card;
+mod details;
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use empire_contracts::generated::{
-    AgeId, DesktopHudActionRequest, DesktopHudSelectionItem, DesktopHudState, EntityActionState,
-    EntityKind, ProductionQueueItemViewKind as QueueKind, SimCommand, Vec2i,
+    AgeId, DesktopHudAction, DesktopHudActionKind, DesktopHudActionRequest,
+    DesktopHudSelectionItem, DesktopHudState, EntityActionState, EntityKind,
+    ProductionQueueItemViewKind as QueueKind, SimCommand, Vec2i,
 };
 use serde::Serialize;
 use serde_json::Value;
@@ -48,7 +50,34 @@ pub enum HudAction {
     Command(SimCommand),
     Build(String),
     Landmark(String, SimCommand),
-    Target(TargetOrder),
+    Target(HudTarget),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum IdleSelection {
+    Villager,
+    Military,
+}
+
+impl IdleSelection {
+    pub fn tag(self) -> &'static str {
+        match self {
+            Self::Villager => "villager",
+            Self::Military => "military",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HudTarget {
+    Order(TargetOrder),
+    SelectIdle(IdleSelection),
+}
+
+impl From<TargetOrder> for HudTarget {
+    fn from(order: TargetOrder) -> Self {
+        Self::Order(order)
+    }
 }
 
 #[derive(Default)]
@@ -110,13 +139,15 @@ impl HudState {
                 })
             })
             .collect();
+        let inspect = details::inspect(view, &selected);
+        let idle = details::idle_counts(frame, view);
         let selected = selected
             .into_iter()
             .filter(|e| {
                 e.owner_id == view.player_id && e.hp > 0 && e.action != EntityActionState::Dead
             })
             .collect::<Vec<_>>();
-        let card = command_card(frame, view, &selected, enabled);
+        let card = command_card(frame, view, &selected, &idle, enabled);
         for queued in &card.queue {
             let item = &queued.item;
             if names.contains_key(&item.id) {
@@ -174,6 +205,9 @@ impl HudState {
                 production_queue: card.queue,
                 actions: card.actions,
                 mechanics: None,
+                inspect,
+                civ_id: Some(view.civ_id.clone()),
+                idle: Some(idle),
             },
             names,
             effects: card.effects,
@@ -211,17 +245,28 @@ impl HudState {
                 && self.rally_target.as_ref() == Some(target))
     }
 
-    fn effect(&self, request: &DesktopHudActionRequest) -> Option<&HudAction> {
+    fn effect(&self, accepts: impl Fn(&DesktopHudAction) -> bool) -> Option<&HudAction> {
         self.state
             .actions
             .iter()
             .zip(&self.effects)
-            .find(|(button, _)| button.id == request.action_id && button.enabled)
+            .find(|(button, _)| button.enabled && accepts(button))
             .map(|(_, effect)| effect)
     }
 
     pub fn payload(&self) -> &DesktopHudState {
         &self.state
+    }
+
+    pub fn resolve_hotkey(&self, hotkey: &str) -> Option<&HudAction> {
+        self.effect(|button| {
+            matches!(
+                button.kind,
+                DesktopHudActionKind::Train
+                    | DesktopHudActionKind::Build
+                    | DesktopHudActionKind::Research
+            ) && button.hotkey.as_deref() == Some(hotkey)
+        })
     }
 
     /// Resolve a click using this local seat, selection, and queue at the current tick.
@@ -230,7 +275,7 @@ impl HudState {
         request: &DesktopHudActionRequest,
         cancellations: &mut CancelGate,
     ) -> Option<&HudAction> {
-        let action = self.effect(request)?;
+        let action = self.effect(|button| button.id == request.action_id)?;
         if let HudAction::Command(SimCommand::CancelTrain { building_id, .. }) = action
             && !cancellations.claim(self.tick, *building_id)
         {
