@@ -192,6 +192,9 @@ pub fn standard_from_gltf(m: &GltfMaterial) -> StandardMaterial {
         reflectance: m.reflectance,
         emissive: m.emissive,
         emissive_texture: m.emissive_texture.clone(),
+        alpha_mode: m.alpha_mode,
+        double_sided: m.double_sided,
+        cull_mode: m.cull_mode,
         ..default()
     }
 }
@@ -204,9 +207,8 @@ pub fn bake_aabb(bake: &VatBake) -> Aabb {
 /// Everything needed to spawn one kind of VAT unit, built once its assets are loaded.
 pub struct VatUnitKind {
     pub bake: VatBake,
-    /// (mesh, is team colour slot)
-    pub parts: Vec<(Handle<Mesh>, bool)>,
-    pub body: Handle<VatMaterial>,
+    /// (mesh, its own material; `None` for a `MAT_TEAM_COLOR` part, which takes the team's material)
+    pub parts: Vec<(Handle<Mesh>, Option<Handle<VatMaterial>>)>,
     pub team: Vec<Handle<VatMaterial>>,
 }
 
@@ -225,25 +227,34 @@ pub fn build_unit_kind(
     let Some(mesh) = gltf.meshes.first().and_then(|h| gltf_meshes.get(h)) else { return Err(bake) };
     let team_slot = gltf.named_materials.get("MAT_TEAM_COLOR").map(|h| h.id());
     let extension = VatExtension { params: bake.params, positions: textures.0, normals: textures.1 };
-    let mut body = None;
+    // Every part keeps its own material (body, heraldry decal, equipment); parts sharing one share it.
+    let mut own: Vec<(AssetId<GltfMaterial>, Handle<VatMaterial>)> = Vec::new();
     let mut parts = Vec::new();
     for &(index, offset) in &bake.primitives {
         let Some(primitive) = mesh.primitives.get(index) else { return Err(bake) };
         let Some(source) = meshes.get(&primitive.mesh) else { return Err(bake) };
         let Some(vat) = vat_mesh(source, offset) else { return Err(bake) };
-        let is_team = primitive.material.as_ref().map(|h| h.id()) == team_slot && team_slot.is_some();
-        if !is_team && body.is_none() {
-            let Some(material) = primitive.material.as_ref().and_then(|h| gltf_materials.get(h)) else { return Err(bake) };
-            body = Some(standard_from_gltf(material));
-        }
-        parts.push((meshes.add(vat), is_team));
+        let id = primitive.material.as_ref().map(|h| h.id());
+        let material = match id {
+            Some(id) if Some(id) == team_slot => None,
+            Some(id) => match own.iter().find(|(seen, _)| *seen == id) {
+                Some((_, handle)) => Some(handle.clone()),
+                None => {
+                    let Some(source) = gltf_materials.get(id) else { return Err(bake) };
+                    let handle = materials.add(VatMaterial { base: standard_from_gltf(source), extension: extension.clone() });
+                    own.push((id, handle.clone()));
+                    Some(handle)
+                }
+            },
+            None => Some(materials.add(VatMaterial { base: StandardMaterial::default(), extension: extension.clone() })),
+        };
+        parts.push((meshes.add(vat), material));
     }
-    let body = materials.add(VatMaterial { base: body.unwrap_or_default(), extension: extension.clone() });
     let team = team_colours.iter().map(|&colour| materials.add(VatMaterial {
         base: StandardMaterial { base_color: colour, perceptual_roughness: 0.75, ..default() },
         extension: extension.clone(),
     })).collect();
-    Ok(VatUnitKind { bake, parts, body, team })
+    Ok(VatUnitKind { bake, parts, team })
 }
 
 /// Spawn one unit: a root with the transform, and one child per mesh part sharing the root's tag.
@@ -253,11 +264,11 @@ pub fn spawn_unit(commands: &mut Commands, kind: &VatUnitKind, transform: Transf
     commands.spawn((transform, Visibility::default())).with_children(|unit| {
         // `EMPIRE_LAB_VAT_PARTS=team` draws only the small team-colour part: a stand-in for a low-poly unit.
         let team_only = std::env::var("EMPIRE_LAB_VAT_PARTS").is_ok_and(|v| v == "team");
-        for (mesh, is_team) in &kind.parts {
-            if team_only && !*is_team {
+        for (mesh, own) in &kind.parts {
+            if team_only && own.is_some() {
                 continue;
             }
-            let material = if *is_team { kind.team[team % kind.team.len()].clone() } else { kind.body.clone() };
+            let material = own.clone().unwrap_or_else(|| kind.team[team % kind.team.len()].clone());
             unit.spawn((Mesh3d(mesh.clone()), MeshMaterial3d(material), tag.clone(), aabb));
         }
     }).id()
