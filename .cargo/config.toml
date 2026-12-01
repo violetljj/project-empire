@@ -2,8 +2,8 @@
 jobs = 6
 
 [alias]
-desktop-dev = "run -p empire-client --features desktop-dev"
-desktop-dev-build = "build -p empire-client --features desktop-dev"
+desktop-dev = "run -p empire-client"
+desktop-dev-build = "build -p empire-client"
 
 [target.x86_64-pc-windows-msvc]
 linker = "rust-lld"

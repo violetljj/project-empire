@@ -6,7 +6,8 @@ publish.workspace = true
 description = "Project Empire desktop client: Bevy rendering, input and the WebView2 HUD host"
 
 [features]
-desktop-dev = ["bevy/dynamic_linking"]
+default = ["desktop-dev", "webview2-hud"]
+desktop-dev = ["bevy/dynamic_linking", "bevy/embedded_watcher"]
 webview2-hud = ["dep:raw-window-handle", "dep:webview2-com", "dep:windows"]
 
 [dependencies]
