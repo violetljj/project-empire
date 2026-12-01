@@ -18,54 +18,65 @@ impl ParkedArea<'_> {
         let margin = radius + step;
         let pad = (margin + MILLI_TILE - 1) / MILLI_TILE;
         let (x, y) = (milli_to_tile(parent.x), milli_to_tile(parent.y));
+        if pad != 1 {
+            let sweep = (-pad..=pad).any(|j| (-pad..=pad).any(|i| !self.walkable(x + i, y + j)));
+            return self.sweep_edge(next, parent, sweep);
+        }
+        let mut blocked_tiles = self.lattice_mask(x, y);
+        if radius == 0 {
+            return self.sweep_edge(next, parent, blocked_tiles != 0);
+        }
         let local_x = parent.x - x * MILLI_TILE;
         let local_y = parent.y - y * MILLI_TILE;
+        let reach = i64::from(radius).pow(2);
         let mut sweep = false;
-        let mut blocked_node = false;
-        for j in -pad..=pad {
-            for i in -pad..=pad {
-                if self.nav.is_walkable(
-                    x + i,
-                    y + j,
-                    self.profile.mask,
-                    self.profile.team,
-                    self.profile.excluded_tiles,
-                ) {
-                    continue;
-                }
-                if pad != 1 || radius == 0 {
-                    sweep = true;
-                    break;
-                }
-                if !in_margin(local_x, i, margin) || !in_margin(local_y, j, margin) {
-                    continue;
-                }
-                let left = (x + i) * MILLI_TILE;
-                let top = (y + j) * MILLI_TILE;
-                let reach = i64::from(radius).pow(2);
-                if sq(
-                    separation(next.x, next.x, left),
-                    separation(next.y, next.y, top),
-                ) < reach
-                {
-                    blocked_node = true;
-                    break;
-                }
-                if sq(
-                    separation(next.x.min(parent.x), next.x.max(parent.x), left),
-                    separation(next.y.min(parent.y), next.y.max(parent.y), top),
-                ) < reach
-                {
-                    sweep = true;
-                }
+        while blocked_tiles != 0 {
+            let bit = blocked_tiles.trailing_zeros() as i32;
+            blocked_tiles &= blocked_tiles - 1;
+            let (i, j) = (bit % 3 - 1, bit / 3 - 1);
+            if !in_margin(local_x, i, margin) || !in_margin(local_y, j, margin) {
+                continue;
             }
-            if blocked_node || sweep && (pad != 1 || radius == 0) {
-                break;
+            let left = (x + i) * MILLI_TILE;
+            let top = (y + j) * MILLI_TILE;
+            if sq(
+                separation(next.x, next.x, left),
+                separation(next.y, next.y, top),
+            ) < reach
+            {
+                return TerrainEdge::BlockedNode;
             }
+            sweep |= sq(
+                separation(next.x.min(parent.x), next.x.max(parent.x), left),
+                separation(next.y.min(parent.y), next.y.max(parent.y), top),
+            ) < reach;
         }
-        if blocked_node {
-            TerrainEdge::BlockedNode
-        } else if sweep && !clear_sweep(self.nav, next, parent, self.profile) {
+        self.sweep_edge(next, parent, sweep)
+    }
+
+    fn walkable(&self, x: i32, y: i32) -> bool {
+        let p = self.profile;
+        self.nav.is_walkable(x, y, p.mask, p.team, p.excluded_tiles)
+    }
+
+    fn lattice_mask(&self, x: i32, y: i32) -> u16 {
+        let cached = &self.lattice_tile_masks[self.nav.index(x, y)];
+        cached.get().unwrap_or_else(|| {
+            let mut mask = 0;
+            for j in -1..=1 {
+                for i in -1..=1 {
+                    if !self.walkable(x + i, y + j) {
+                        mask |= 1 << ((j + 1) * 3 + i + 1);
+                    }
+                }
+            }
+            cached.set(Some(mask));
+            mask
+        })
+    }
+
+    fn sweep_edge(&self, next: &Vec2i, parent: &Vec2i, sweep: bool) -> TerrainEdge {
+        if sweep && !clear_sweep(self.nav, next, parent, self.profile) {
             TerrainEdge::Blocked
         } else {
             // The TS lattice proves these small edges against the tile mask. Bridge rails
@@ -89,7 +100,7 @@ fn separation(first: i32, last: i32, tile: i32) -> i32 {
 
 #[cfg(test)]
 mod tests {
-    use std::collections::BTreeMap;
+    use std::cell::Cell;
 
     use empire_contracts::{
         generated::MapBridgeStyle,
@@ -133,12 +144,13 @@ mod tests {
         };
         let parent = Vec2i { x: 60140, y: 42420 };
         let next = Vec2i { x: 59980, y: 42420 };
-        let buckets = BTreeMap::new();
+        let masks = vec![Cell::new(None); (nav.width * nav.height) as usize];
         let area = ParkedArea {
             nav: &nav,
             profile,
             discs: &[],
-            buckets: &buckets,
+            buckets: &[],
+            lattice_tile_masks: &masks,
             bounds: (57000, 38000, 66000, 46000),
         };
         assert!(!area.clear(&next, &parent));

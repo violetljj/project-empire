@@ -31,6 +31,8 @@ pub struct Entity {
     pub motion_hash: Option<super::MotionHash>,
     pub id: u32,
     pub def_id: String,
+    pub(super) base_definition_index: u32,
+    pub(super) definition_index: u32,
     pub owner_id: i32,
     pub x: i32,
     pub y: i32,
@@ -139,13 +141,15 @@ impl Entity {
         self.waypoints = points;
         self.waypoints_revision += 1;
     }
-    pub(super) fn new(id: u32, def_id: String, owner_id: i32) -> Self {
+    pub(super) fn new(id: u32, def_id: String, owner_id: i32, base_definition_index: u32) -> Self {
         Self {
             momentum: None,
             march_goal: None,
             motion_hash: None,
             id,
             def_id,
+            base_definition_index,
+            definition_index: base_definition_index,
             owner_id,
             x: 0,
             y: 0,

@@ -299,8 +299,7 @@ impl Wildlife {
             && owner != animal.owner_id
             && !felled
         {
-            let animal = world.entities.get_mut(id).expect("animal exists");
-            animal.owner_id = owner;
+            let animal = world.change_entity_owner(id, owner);
             animal.waypoints.clear();
             animal.action = Action::Idle;
         }

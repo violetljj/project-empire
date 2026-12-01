@@ -183,6 +183,9 @@ pub struct World {
     pub events: Vec<SimEvent>,
     pub nav: NavGrid,
     pub base_defs: BTreeMap<String, EntityDef>,
+    pub(super) definition_ids: BTreeMap<String, u32>,
+    pub(super) indexed_definitions: Vec<EntityDef>,
+    pub(super) player_definition_offsets: BTreeMap<i32, u32>,
     pub(super) span_defs: BTreeMap<i32, super::span::SpanDefs>,
     pub config: MatchConfig,
     pub flags: DebugFlags,
@@ -205,18 +208,32 @@ pub struct World {
     pub(super) winter_charts: std::sync::Mutex<BTreeMap<i32, super::winter::Chart>>,
 }
 impl World {
+    #[inline]
     pub fn get_def_for_entity(&self, e: &Entity) -> &EntityDef {
-        if let (Some(x), Some(y)) = (e.footprint_tiles_x, e.footprint_tiles_y)
-            && let Some(def) = self
-                .span_defs
-                .get(&e.owner_id)
-                .and_then(|defs| defs.get(&e.def_id))
-                .and_then(|sizes| sizes.get(&(x, y)))
-        {
-            return def;
-        }
-        self.definition(e.owner_id, &e.def_id)
-            .expect("spawn validates entity definition")
+        &self.indexed_definitions[e.definition_index as usize]
+    }
+    #[inline]
+    pub(crate) fn base_def_for_entity(&self, e: &Entity) -> &EntityDef {
+        &self.indexed_definitions[e.base_definition_index as usize]
+    }
+    pub(super) fn seat_definition_index(&self, owner: i32, base: u32) -> u32 {
+        self.player_definition_offsets
+            .get(&owner)
+            .copied()
+            .unwrap_or(0)
+            + base
+    }
+    pub(crate) fn change_entity_owner(&mut self, id: u32, owner: i32) -> &mut Entity {
+        let e = self.entities.get(id).expect("entity exists");
+        let base = e.base_definition_index;
+        let span = e.footprint_tiles_x.zip(e.footprint_tiles_y);
+        let index = span
+            .and_then(|size| self.span_defs.get(&owner)?.get(&base)?.get(&size).copied())
+            .unwrap_or_else(|| self.seat_definition_index(owner, base));
+        let e = self.entities.get_mut(id).expect("entity exists");
+        e.owner_id = owner;
+        e.definition_index = index;
+        e
     }
     pub fn builder_power_milli(&self, owner: i32, d: &EntityDef) -> Option<i32> {
         let g = d.gatherer.as_ref()?;

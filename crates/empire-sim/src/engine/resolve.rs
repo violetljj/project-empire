@@ -4,8 +4,8 @@ use serde_json::Value;
 use std::collections::BTreeSet;
 
 mod number;
-pub(crate) use number::round_content_value;
 use number::numeric_scaled;
+pub(crate) use number::round_content_value;
 
 fn strings(value: &Value) -> impl Iterator<Item = &str> {
     value
@@ -185,11 +185,11 @@ impl World {
             }
         }
         if let Some(variants) = self.span_defs.get_mut(&pid) {
-            for (id, sizes) in variants {
-                let base = &defs[id];
-                for (&(x, y), d) in sizes {
+            for (&base_index, sizes) in variants {
+                let base = &defs[&self.indexed_definitions[base_index as usize].id];
+                for (&(x, y), &mut index) in sizes {
                     if let Some(v) = super::span::variant(base, x, y) {
-                        *d = v;
+                        self.indexed_definitions[index as usize] = v;
                     }
                 }
             }
@@ -205,18 +205,31 @@ impl World {
                 let size = e.footprint_tiles_x.zip(e.footprint_tiles_y);
                 let hp = size
                     .and_then(|s| {
-                        self.span_defs
+                        let &index = self
+                            .span_defs
                             .get(&pid)?
-                            .get(&e.def_id)?
-                            .get(&s)?
-                            .health
-                            .as_ref()
+                            .get(&e.base_definition_index)?
+                            .get(&s)?;
+                        self.indexed_definitions[index as usize].health.as_ref()
                     })
                     .map_or(new.max_hp, |h| h.max_hp);
                 let cap = crate::combat::veteran_hit_points(hp, e.veteran_rank);
                 e.hp = (e.hp + cap - e.max_hp).clamp(1, cap);
                 e.max_hp = cap;
             }
+        }
+        if let Some(&index) = self.player_definition_offsets.get(&pid) {
+            let start = index as usize;
+            for (slot, def) in self.indexed_definitions[start..start + defs.len()]
+                .iter_mut()
+                .zip(defs.values())
+            {
+                slot.clone_from(def);
+            }
+        } else {
+            self.player_definition_offsets
+                .insert(pid, self.indexed_definitions.len() as u32);
+            self.indexed_definitions.extend(defs.values().cloned());
         }
         self.players.get_mut(&pid).expect("seat").build_power_milli =
             std::sync::Arc::new(build_power);

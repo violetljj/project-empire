@@ -69,11 +69,17 @@ pub(super) fn assemble(
     {
         return Err(EngineError("map grids must match map dimensions".into()));
     }
-    let base_defs = registry
+    let base_defs: BTreeMap<_, _> = registry
         .gameplay_entities()?
         .into_iter()
         .map(|d| (d.id.clone(), d))
         .collect();
+    let definition_ids = base_defs
+        .keys()
+        .enumerate()
+        .map(|(index, id)| (id.clone(), index as u32))
+        .collect();
+    let indexed_definitions = base_defs.values().cloned().collect();
     let fog = crate::rules::FogOfWar::new(
         map.width,
         map.height,
@@ -99,6 +105,9 @@ pub(super) fn assemble(
         entities: EntityStore::default(),
         players: BTreeMap::new(),
         base_defs,
+        definition_ids,
+        indexed_definitions,
+        player_definition_offsets: BTreeMap::new(),
         span_defs: BTreeMap::new(),
         winter_charts: Default::default(),
         queued_facing: None,

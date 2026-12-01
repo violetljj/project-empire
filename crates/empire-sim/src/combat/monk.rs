@@ -98,9 +98,7 @@ pub fn order_monk(world: &mut World, monk_id: u32, target_id: u32, kind: OrderKi
     if !active(monk) || !active(target) || !matches!(kind, OrderKind::Gather | OrderKind::Attack) {
         return false;
     }
-    if kind == OrderKind::Attack
-        && !super::orders::target_allowed(world, monk.owner_id, target)
-    {
+    if kind == OrderKind::Attack && !super::orders::target_allowed(world, monk.owner_id, target) {
         return false;
     }
     let def = world.get_def_for_entity(monk);
@@ -278,8 +276,7 @@ pub(super) fn step_conversion(world: &mut World, id: u32, converted: &mut BTreeS
         .and_then(|def| def.health.as_ref())
         .map_or(100, |health| health.max_hp);
     let new_max = veteran_hit_points(base_hp, target.veteran_rank);
-    let target = world.entities.get_mut(target_id).expect("target exists");
-    target.owner_id = owner;
+    let target = world.change_entity_owner(target_id, owner);
     finish(target);
     target.command_queue.clear();
     target.attack_ground_target = None;
@@ -292,14 +289,15 @@ pub(super) fn step_conversion(world: &mut World, id: u32, converted: &mut BTreeS
     target.motion_hash = None;
     target.hp = (target.hp + new_max - target.max_hp).clamp(1, new_max);
     target.max_hp = new_max;
+    let (def_id, x, y) = (target.def_id.clone(), target.x, target.y);
     world.events.push(SimEvent::UnitConverted {
         tick: world.tick,
         entity_id: target_id,
-        def_id: target.def_id.clone(),
+        def_id,
         old_owner_id: old_owner,
         new_owner_id: owner,
-        x: target.x,
-        y: target.y,
+        x,
+        y,
     });
     converted.insert(target_id);
     world.recompute_populations();

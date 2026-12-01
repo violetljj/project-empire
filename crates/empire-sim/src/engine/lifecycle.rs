@@ -23,9 +23,13 @@ impl World {
         p: &MapEntityPlacement,
         complete: bool,
     ) -> Result<u32, EngineError> {
-        let def = self
-            .definition(p.owner_id, &p.def_id)
+        let base_index = self
+            .definition_ids
+            .get(&p.def_id)
+            .copied()
             .ok_or_else(|| EngineError(format!("unknown entity {}", p.def_id)))?;
+        let definition_index = self.seat_definition_index(p.owner_id, base_index);
+        let def = &self.indexed_definitions[definition_index as usize];
         let fp = &def.footprint;
         let base = (fp.tiles_x.unwrap_or(1), fp.tiles_y.unwrap_or(1));
         let (w, h) = (
@@ -44,7 +48,8 @@ impl World {
             return Err(EngineError(format!("invalid footprint for {}", p.def_id)));
         }
         let id = self.entities.next_id();
-        let mut e = Entity::new(id, p.def_id.clone(), p.owner_id);
+        let mut e = Entity::new(id, p.def_id.clone(), p.owner_id, base_index);
+        e.definition_index = definition_index;
         let grid = fp.shape == EntityDefFootprintShape::Grid;
         let span = explicit && fp.variable_span.is_some();
         let extra = if span && (w, h) != base {
@@ -103,12 +108,7 @@ impl World {
             && (def.prosperity_points.unwrap_or(0) > 0
                 || def.tags.iter().any(|t| t == "town_center"));
         if let Some(variant) = super::span::variant(def, w, h) {
-            self.span_defs
-                .entry(p.owner_id)
-                .or_default()
-                .entry(p.def_id.clone())
-                .or_default()
-                .insert((w, h), variant);
+            self.register_span(&mut e, (w, h), variant);
         }
         if grid && blocks {
             self.nav.stamp_obstacle(p.tile_x, p.tile_y, w, h, 1, gate)
