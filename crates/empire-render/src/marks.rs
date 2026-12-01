@@ -225,12 +225,17 @@ fn edge(gizmos: &mut Gizmos<PlacementGizmos>, map: &BattlefieldMap, a: (f32, f32
 
 /// Selection, hover, placement and new orders from the input module, copied only when it changed.
 fn from_input(
+    field: Option<Res<BattlefieldMap>>,
     presentation: Option<Res<empire_client_core::InputPresentation>>,
     time: Res<Time>,
     mut marks: ResMut<Marks>,
     mut last_order: Local<Option<u32>>,
 ) {
     let now = time.elapsed_secs();
+    if field.is_some_and(|map| map.is_changed()) {
+        *last_order = None;
+        marks.pings.clear();
+    }
     marks.pings.retain(|ping| now - ping.3 < PING);
     let Some(input) = presentation else { return };
     if !input.is_changed() {

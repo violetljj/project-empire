@@ -60,7 +60,7 @@ fn ease_fog(
     let sample = runtime.sample_view();
     let Some(view) = sample.current.player_view.as_ref() else { return };
     let mut changed = false;
-    if level.len() != view.fog.len() {
+    if fog.is_changed() || level.len() != view.fog.len() {
         // First frame: start from the truth, no fade-in from black over the whole map.
         *level = view.fog.iter().map(|&s| LEVELS[usize::from(s.min(2))]).collect();
         changed = true;

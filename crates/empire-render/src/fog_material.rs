@@ -64,6 +64,9 @@ fn fog_scenery(
     mut cache: Local<HashMap<AssetId<StandardMaterial>, Handle<FoggedMaterial>>>,
 ) {
     let (Some(fog), Some(field)) = (fog, field) else { return };
+    if fog.is_changed() {
+        cache.clear();
+    }
     let map = Vec4::new(field.document.width as f32, field.document.height as f32, 0.0, 0.0);
     for (entity, material) in &unswapped {
         let id = material.id();

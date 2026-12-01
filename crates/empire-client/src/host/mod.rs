@@ -1,15 +1,24 @@
 //! Publishes the headless match and opening terrain as Bevy resources.
 
+#[cfg(debug_assertions)]
+mod reload;
 #[cfg(test)]
 mod tests;
 
 use bevy::prelude::*;
 use empire_client_core::{BattlefieldMap, HostRuntime, HostSettings};
-use empire_host::{blackwood, fake, match_files};
 #[cfg(test)]
 use empire_host::SimSpeed;
+use empire_host::{
+    fake, match_files,
+    skeleton_match::{self, SkeletonMatch},
+};
 
 const REGISTRY: &[u8] = include_bytes!("registry.generated.json");
+type Session = (
+    empire_host::runtime::HostRuntime,
+    empire_host::battlefield::BattlefieldMap,
+);
 
 #[allow(
     unused_imports,
@@ -23,7 +32,20 @@ impl Plugin for HostPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<HostSettings>()
             .add_systems(Startup, start_session);
+        #[cfg(debug_assertions)]
+        app.add_systems(PreUpdate, reload::update);
     }
+}
+
+fn publish(commands: &mut Commands, (runtime, map): Session) {
+    info!(
+        "Opening {} on seed {} ({} seats)",
+        map.document.name,
+        map.document.seed,
+        map.seats.len()
+    );
+    commands.insert_resource(HostRuntime::from(runtime));
+    commands.insert_resource(BattlefieldMap::from(map));
 }
 
 fn start_session(
@@ -34,23 +56,34 @@ fn start_session(
     if runtime.is_some() {
         return;
     }
-    let session = match_files::spawn_from_env(settings.speed, settings.paused)
-        .map(|session| session.map(|(runtime, map)| (runtime, Some(map))))
-        .unwrap_or_else(|| {
-            if std::env::var_os("EMPIRE_FAKE_UNITS").is_some() {
-                spawn_fake(&settings).map(|runtime| (runtime, None))
-            } else {
-                blackwood::spawn(REGISTRY, settings.speed, settings.paused)
-                    .map(|(runtime, map)| (runtime, Some(map)))
+    let session =
+        if let Some(session) = match_files::spawn_from_env(settings.speed, settings.paused) {
+            session
+        } else if std::env::var_os("EMPIRE_FAKE_UNITS").is_some() {
+            match spawn_fake(&settings) {
+                Ok(runtime) => commands.insert_resource(HostRuntime::from(runtime)),
+                Err(error) => error!("Unable to start the test simulation: {error}"),
             }
-        });
+            return;
+        } else {
+            SkeletonMatch::from_env().and_then(|parameters| {
+                #[cfg(debug_assertions)]
+                if let Some(source) = reload::SkeletonWatch::locate(parameters.clone()) {
+                    let result = source.generate(&settings);
+                    commands.insert_resource(source);
+                    return result;
+                }
+                skeleton_match::spawn(
+                    REGISTRY,
+                    skeleton_match::PACKAGED_CATALOG,
+                    &parameters,
+                    settings.speed,
+                    settings.paused,
+                )
+            })
+        };
     match session {
-        Ok((runtime, map)) => {
-            commands.insert_resource(HostRuntime::from(runtime));
-            if let Some(map) = map {
-                commands.insert_resource(BattlefieldMap::from(map));
-            }
-        }
+        Ok(session) => publish(&mut commands, session),
         Err(error) => error!("Unable to start the simulation thread: {error}"),
     }
 }

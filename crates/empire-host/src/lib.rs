@@ -15,6 +15,7 @@ pub mod match_files;
 pub mod replay;
 pub mod runner;
 pub mod runtime;
+pub mod skeleton_match;
 pub mod view;
 
 pub use clock::SimSpeed;

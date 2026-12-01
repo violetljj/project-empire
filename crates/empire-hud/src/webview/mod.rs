@@ -110,6 +110,11 @@ fn pump(
     mut page: Local<reload::PageWatch>,
     camera: Query<(&Camera, &GlobalTransform)>,
 ) {
+    if field.host.as_ref().is_some_and(|host| host.is_changed()) {
+        chart.reset();
+        *last_push = None;
+        *cancellations = CancelGate::default();
+    }
     let Ok((window, handle)) = window.single() else {
         *telemetry = HudTelemetry::default();
         *overlay = Overlay::Waiting;
