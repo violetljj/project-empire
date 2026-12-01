@@ -116,6 +116,9 @@ Bevy 编译又重又贵，而且 `check`、`clippy`、`build`、`test`、`releas
 - 所有 cargo 命令只用一份共享缓存 `E:\rtx\target`，不另设 `CARGO_TARGET_DIR`，不在命令行另加 `--features`（开发特性固定在 Cargo.toml 的默认值里，见 TASK-243）。
 - 在引擎里审资产，直接运行共享缓存里已编好的客户端；资产在运行时加载，换模型不需要重编。
 - 未编译验证的代码不放进 `E:\rtx` 工作区；主代理在 `E:\rtx-art` 工作树开发，验证后再合入。
+- 常驻工作树只保留 `E:\rtx` 和 `E:\rtx-art`。临时工作树合并当天由创建者移除，并清理该树独有的 target 产物。
+- 临时产物统一放在 `tmp/<任务名>/`，由产生方在交付后清理。大于 2 GB 的中间产物用完立即删除。
+- 日常运行 `pnpm clean:cache` 和 `pnpm clean:tmp`，也可用 `--preview` 查看将清理的目录。
 
 ### 4.2 常用命令一览
 
