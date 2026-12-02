@@ -3,6 +3,7 @@
 // (hud-controller.ts, selection-panel.ts, command-card.ts) for structure, classes and wording.
 import { ICONS, SELECTION_ART } from './icon-data.js';
 import { createMinimap } from './minimap.js';
+import { createCity } from './city.js';
 
 const host = window.chrome?.webview;
 // In the game the browser client's art is served as https://ui.empire/; reviewed in a plain browser
@@ -216,7 +217,7 @@ function renderSelection() {
       ? `<div class="sel-status-line" data-tone="march">建造进度：<strong>${pct(first.buildPermille)}%</strong></div>` : '';
     putHtml($('sel-inspector'), `
       <div class="sel-portrait-frame">${portrait(first.defId, first.kind)}</div>
-      <div class="sel-detail-col">${health}<div class="sel-stat-grid">${statChips(state.inspect)}</div>${building}</div>
+      <div class="sel-detail-col">${health}<div class="sel-stat-grid">${statChips(state.inspect)}</div>${building}${city.dossier(first, state)}</div>
       ${state.inspect ? unitOrder(state.inspect) : ''}`);
     renderQueue();
     putHtml($('sel-grid'), '');
@@ -285,7 +286,8 @@ let queueOwner = null;
 // browser version's age-branch book did.
 const GROUP = { train: 0, build: 0, research: 1, advance_age: 2, target: 3 };
 function renderCommands() {
-  const actions = (state.actions ?? []).filter(a => a.kind !== 'terms' && a.kind !== 'cancel_train' && !a.id.startsWith('select/'));
+  // Workplace orders live on the dossier (city.js), not the card.
+  const actions = (state.actions ?? []).filter(a => a.kind !== 'terms' && a.kind !== 'cancel_train' && a.kind !== 'workplace' && !a.id.startsWith('select/'));
   const ages = actions.filter(a => a.kind === 'advance_age');
   const tiles = actions.filter(a => a.kind !== 'advance_age').slice(0, 14);
   if (ages.length) tiles.push({ age: true, kind: 'advance_age', ...ageTile(ages) });
@@ -447,10 +449,12 @@ function render(next) {
   renderCommands();
   renderIdle();
   renderOutcome();
+  city.render(state);
   requestAnimationFrame(publish);
 }
 
 for (const k of ['food', 'wood', 'gold', 'stone', 'pop']) $(`ico-${k}`).innerHTML = hudIcon(k);
+const city = createCity({ hudIcon, esc, put, putHtml });
 $('ico-idle').innerHTML = hudIcon('idle');
 $('ico-idle-mil').innerHTML = hudIcon('sword');
 
@@ -505,6 +509,19 @@ if (host) {
   demos['demo-victory'] = { ...demos['demo-one'], tick: 28_460, speed: 1, paused: false, outcome: { result: 'victory', reason: 'surrender', tick: 28_460 }, summary };
   demos['demo-defeat'] = { ...demos['demo-many'], tick: 19_220, speed: 1, paused: false, outcome: { result: 'defeat', reason: 'conquest', tick: 19_220 },
     summary: { ...summary, durationMs: 961_000, unitsTrained: 41, unitsLost: 41, buildingsBuilt: 18, buildingsLost: 18 } };
+  // The resident city (desktop_v1): a farm short of hands, a house waiting on a market.
+  const cityDemo = { prosperity: 640, needGaps: [{ need: 'market', houses: 3 }, { need: 'food', houses: 1 }],
+    residentCounts: { idle: 1, working: 14, hauling: 4, drafted: 0, sheltered: 0 } };
+  demos['demo-farm'] = { ...base, ...cityDemo, names: { ...base.names, farm: '农田' },
+    selection: [{ entityId: 40, ownerId: 0, defId: 'farm', kind: 'building', hpPermille: 1000,
+      workers: { assigned: 2, slots: 4, priority: 'high' }, output: 'slowed', stopReason: 'no_workers' }],
+    productionQueue: [], actions: ['slots/3', 'slots/5', 'priority/low', 'priority/normal', 'priority/high']
+      .map(t => act(`workers/40/${t}`, 'workplace', t, null)) };
+  demos['demo-house'] = { ...base, ...cityDemo, names: { ...base.names, house: '民居' },
+    selection: [{ entityId: 41, ownerId: 0, defId: 'house', kind: 'building', hpPermille: 1000,
+      houseTier: 2, residents: 5, capacity: 6, unmetNeeds: ['market'] }], productionQueue: [], actions: [] };
+  demos['demo-raid'] = { ...demos['demo-farm'], residentCounts: { ...cityDemo.residentCounts, working: 6, sheltered: 9 },
+    selection: [{ ...demos['demo-farm'].selection[0], output: 'stopped', stopReason: 'sheltered', workers: { assigned: 0, slots: 4, priority: 'high' } }] };
   demos['demo-fast'] = { ...demos['demo-one'], speed: 4, paused: false };
   demos['demo-paused'] = { ...demos['demo-one'], speed: 2, paused: true };
   const pick = () => render(demos[location.hash.slice(1)] ?? demos['demo-one']);

@@ -20,6 +20,7 @@
 <link rel="stylesheet" href="hud.css">
 <link rel="stylesheet" href="desktop.css">
 <link rel="stylesheet" href="refine.css">
+<link rel="stylesheet" href="city.css">
 </head>
 <body>
 <main id="viewport-root" aria-label="帝国战场">
@@ -50,6 +51,7 @@
         <div class="resource" data-res-cell="gold" aria-label="黄金"><span id="ico-gold" class="resource-art"></span><strong id="res-gold">—</strong></div>
         <div class="resource" data-res-cell="stone" aria-label="石材"><span id="ico-stone" class="resource-art"></span><strong id="res-stone">—</strong></div>
         <div class="resource population" data-res-cell="pop" aria-label="人口"><span id="ico-pop" class="resource-art"></span><strong id="res-pop">—</strong></div>
+        <div class="resource prosperity" data-res-cell="prosperity" aria-label="繁荣度" hidden><span id="ico-prosperity" class="resource-art"></span><strong id="res-prosperity">—</strong></div>
       </div>
       <div class="time-group" aria-label="时间与时代">
         <div id="speed-group" class="speed-group" aria-label="对局流速" hidden>
@@ -67,6 +69,11 @@
         </div>
       </div>
     </header>
+
+    <aside id="advisor-guide" class="hit" aria-label="城市顾问" hidden>
+      <div class="advisor-bar"><button class="advisor-toggle" type="button" aria-controls="advisor-detail" aria-expanded="true"></button></div>
+      <section id="advisor-detail"><ul aria-label="当下建议" aria-live="polite"></ul></section>
+    </aside>
 
     <div id="hud-alert-stack" aria-label="战况与警报">
       <aside id="event-ticker" aria-label="战况播报" role="log" aria-live="polite"></aside>
