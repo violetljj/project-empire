@@ -4,6 +4,7 @@
 import { ICONS, SELECTION_ART } from './icon-data.js';
 import { createMinimap } from './minimap.js';
 import { createCity } from './city.js';
+import { createSession } from './session.js';
 
 const host = window.chrome?.webview;
 // In the game the browser client's art is served as https://ui.empire/; reviewed in a plain browser
@@ -67,10 +68,14 @@ function commandSubject(action) {
   return undefined;
 }
 const TARGET_ICONS = { rally: 'rally', attack_move: 'attackMove', patrol: 'patrol', bell: 'bell', garrison: 'garrison' };
+// Drafting residents (draft/militia, draft/repair, disband/<group>).
+const DRAFT_ICONS = { militia: 'sword', repair: 'rebuild' };
 function commandIcon(action) {
   const subject = commandSubject(action);
   if (subject) return subjectIcon(subject.kind, subject.id);
-  const order = action.id.split('/')[1];
+  const [verb, order] = action.id.split('/');
+  if (verb === 'draft') return hudIcon(DRAFT_ICONS[order] ?? 'regent', CARD);
+  if (verb === 'disband') return hudIcon('retreat', CARD);
   return hudIcon(TARGET_ICONS[order] ?? (action.label.includes('警') ? 'bell' : 'move'), CARD);
 }
 
@@ -284,7 +289,7 @@ let queueOwner = null;
 // Kinds of order in card order; a hairline separates one kind from the next. Every way to advance the
 // age (each branch, each landmark) folds into one age tile whose chooser opens above the card, as the
 // browser version's age-branch book did.
-const GROUP = { train: 0, build: 0, research: 1, advance_age: 2, target: 3 };
+const GROUP = { train: 0, build: 0, draft: 0, research: 1, advance_age: 2, target: 3 };
 function renderCommands() {
   // Workplace orders live on the dossier (city.js), not the card.
   const actions = (state.actions ?? []).filter(a => a.kind !== 'terms' && a.kind !== 'cancel_train' && a.kind !== 'workplace' && !a.id.startsWith('select/'));
@@ -450,11 +455,13 @@ function render(next) {
   renderIdle();
   renderOutcome();
   city.render(state);
+  session.render(state);
   requestAnimationFrame(publish);
 }
 
 for (const k of ['food', 'wood', 'gold', 'stone', 'pop']) $(`ico-${k}`).innerHTML = hudIcon(k);
 const city = createCity({ hudIcon, esc, put, putHtml });
+const session = createSession({ hudIcon, esc, send, live: !!host, onLayout: () => requestAnimationFrame(publish) });
 $('ico-idle').innerHTML = hudIcon('idle');
 $('ico-idle-mil').innerHTML = hudIcon('sword');
 
@@ -473,6 +480,7 @@ if (host) {
       // A generated map's name is an id and seed; the atlas then keeps its own title.
       if (e.data.type === 'map') put($('map-name'), /[一-鿿]/.test(e.data.name ?? '') ? e.data.name : '战场舆图');
     } else if (e.data?.type === 'state') { minimap.setPlayer(e.data.playerId); render(e.data); }
+    else if (e.data?.type === 'ui') session.receive(e.data);
     else if (e.data?.type === 'blur') document.activeElement?.blur();
   });
   // Tell the host this page is listening (a hot reload replaces the page mid-session).
@@ -524,7 +532,19 @@ if (host) {
     selection: [{ ...demos['demo-farm'].selection[0], output: 'stopped', stopReason: 'sheltered', workers: { assigned: 0, slots: 4, priority: 'high' } }] };
   demos['demo-fast'] = { ...demos['demo-one'], speed: 4, paused: false };
   demos['demo-paused'] = { ...demos['demo-one'], speed: 2, paused: true };
-  const pick = () => render(demos[location.hash.slice(1)] ?? demos['demo-one']);
+  // The match around the field: news arriving, a raid on two fronts, a refusal; the menu and the sheet.
+  const news = [{ id: 1, kind: 'built', text: '民居已建成', at: { x: 24000, y: 30000 } }, { id: 2, kind: 'research_done', text: '织布机研究完成' },
+    { id: 3, kind: 'under_attack', text: '我方正在遭受攻击', at: { x: 40000, y: 22000 } }, { id: 4, kind: 'under_attack', text: '我方正在遭受攻击', at: { x: 12000, y: 50000 } },
+    { id: 5, kind: 'rejected', text: '资源不足' }];
+  demos['demo-news'] = { ...demos['demo-many'], speed: 1, paused: false, notices: news };
+  demos['demo-menu'] = { ...demos['demo-one'], tick: 15_380, speed: 1, paused: true };
+  demos['demo-help'] = demos['demo-one'];
+  const pick = () => {
+    const name = location.hash.slice(1);
+    render(demos[name] ?? demos['demo-one']);
+    if (name === 'demo-menu') session.open.menu();
+    if (name === 'demo-help') session.open.help();
+  };
   addEventListener('hashchange', pick);
   pick();
   // A 96-tile demo chart: meadow and forest bands, a river, the home corner explored.
