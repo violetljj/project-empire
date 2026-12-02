@@ -1,0 +1,173 @@
+use super::*;
+use empire_contracts::generated::{DesktopHudNotice, DiplomaticOffer, WorkPriority, WorkersView};
+use empire_host::runner::MatchOutcome;
+use std::sync::Arc;
+
+#[test]
+fn only_new_deaths_completions_and_local_notices_sound() {
+    let building = EntityView {
+        id: 1,
+        build_permille: Some(982),
+        ..Default::default()
+    };
+    let soldier = EntityView {
+        id: 2,
+        ..Default::default()
+    };
+    let absent = EntityView {
+        id: 3,
+        ..Default::default()
+    };
+    let previous = WorldView {
+        tick: 9,
+        entities: vec![building, soldier, absent],
+        ..Default::default()
+    };
+    let current = WorldView {
+        tick: 10,
+        entities: vec![
+            EntityView {
+                build_permille: None,
+                ..building
+            },
+            EntityView {
+                death_tick: Some(9),
+                ..soldier
+            },
+        ],
+        notices: vec![DesktopHudNotice {
+            id: 4,
+            kind: Notice::UnderAttack,
+            text: String::new(),
+            at: None,
+        }],
+        outcome: Some(MatchOutcome {
+            result: MatchResult::Victory,
+            reason: OutcomeReason::Conquest,
+            tick: 9,
+        }),
+        ..Default::default()
+    };
+    let mut frame = EventFrame::default();
+    derive(&previous, &current, &mut frame);
+    assert_eq!(
+        frame.shots.iter().map(|s| s.id).collect::<Vec<_>>(),
+        [
+            "match.victory",
+            "alert.under_attack",
+            "building.complete",
+            "unit.death"
+        ]
+    );
+    let next = WorldView {
+        tick: 11,
+        ..current.clone()
+    };
+    derive(&current, &next, &mut frame);
+    assert!(frame.shots.is_empty());
+    derive(&current, &current, &mut frame);
+    assert!(frame.shots.is_empty());
+}
+
+#[test]
+fn a_blocked_charge_a_stopped_farm_and_a_rejected_offer_have_distinct_edges() {
+    // Borrow a real, locally filtered seat. Only the two published boundaries are edited;
+    // the paused fixture never needs to advance the simulation clock.
+    let (host, _) = empire_host::scenarios::spawn(
+        "regiment_clash",
+        include_bytes!("../../../empire-client/src/host/registry.generated.json"),
+        empire_host::SimSpeed::Normal,
+        true,
+    )
+    .unwrap();
+    let mut opening = host.sample_view().current.as_ref().clone();
+    drop(host);
+    opening.paused = false;
+    let seat = Arc::make_mut(opening.player_view.as_mut().unwrap());
+    let keep = seat
+        .own_entities
+        .iter_mut()
+        .find(|e| e.def_id == "castle")
+        .unwrap();
+    // Reuse the stationary building as a staffed farm in the sampled city projection.
+    keep.def_id = "farm".into();
+    let farm = keep.id;
+    let workplace = opening.city_entities.entry(farm).or_default();
+    workplace.workers = Some(WorkersView {
+        assigned: 1,
+        slots: 2,
+        priority: WorkPriority::Normal,
+    });
+    workplace.output = Some(WorkplaceOutput::Slowed);
+    let group = seat
+        .regiments
+        .iter()
+        .position(|r| r.archetype == empire_contracts::generated::RegimentArchetype::HeavyCavalry)
+        .unwrap();
+    seat.regiments[group].state = RegimentState::Moving;
+    let rival = seat.other_players[0].player_id;
+    seat.other_players[0].our_stance = DiplomaticStance::Enemy;
+    seat.other_players[0].their_stance = DiplomaticStance::Enemy;
+
+    let mut charging = WorldView {
+        tick: opening.tick + 1,
+        ..opening.clone()
+    };
+    let seat = Arc::make_mut(charging.player_view.as_mut().unwrap());
+    seat.regiments[group].state = RegimentState::Charging;
+    seat.incoming_offers.push(DiplomaticOffer {
+        id: 42,
+        from_player_id: rival,
+        to_player_id: seat.player_id,
+        subject_id: seat.player_id,
+        kind: TermsKind::Peace,
+        tribute: None,
+        tribute_rate_pct: None,
+        regional_terms: None,
+        expires_tick: charging.tick as i32 + 300,
+    });
+    let mut frame = EventFrame::default();
+    derive(&opening, &charging, &mut frame);
+    assert_eq!(
+        frame.shots.iter().map(|s| s.id).collect::<Vec<_>>(),
+        ["formation.charge", "treaty.proposed"]
+    );
+    assert!(
+        frame
+            .loops
+            .iter()
+            .any(|s| s.id == "work.farm" && s.source == farm)
+    );
+
+    let mut rejected = WorldView {
+        tick: charging.tick + 1,
+        ..charging.clone()
+    };
+    let seat = Arc::make_mut(rejected.player_view.as_mut().unwrap());
+    seat.regiments[group].state = RegimentState::ChargeBlocked;
+    seat.incoming_offers.clear();
+    rejected.city_entities.get_mut(&farm).unwrap().output = Some(WorkplaceOutput::Stopped);
+    derive(&charging, &rejected, &mut frame);
+    assert_eq!(
+        frame.shots.iter().map(|s| s.id).collect::<Vec<_>>(),
+        ["formation.charge_blocked"]
+    );
+    assert!(frame.loops.iter().all(|s| s.source != farm));
+    let held = WorldView {
+        tick: rejected.tick + 1,
+        ..rejected.clone()
+    };
+    derive(&rejected, &held, &mut frame);
+    assert!(frame.shots.is_empty());
+
+    let mut peace = rejected;
+    let seat = Arc::make_mut(peace.player_view.as_mut().unwrap());
+    seat.other_players[0].our_stance = DiplomaticStance::Neutral;
+    seat.other_players[0].their_stance = DiplomaticStance::Neutral;
+    derive(&charging, &peace, &mut frame);
+    assert!(
+        frame
+            .shots
+            .contains(&Signal::global("treaty.completed", 42))
+    );
+}
