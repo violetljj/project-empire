@@ -329,6 +329,7 @@ fn sync_actors(
     time: Res<Time>,
     mut canopy: Option<ResMut<Canopy>>,
     descendants: Query<&Children>,
+    crowns: Query<&canopy::CutOutCrown>,
 ) {
     let clock = time.elapsed_secs_wrapped();
     let now_s = time.elapsed_secs();
@@ -350,7 +351,7 @@ fn sync_actors(
     for id in gone {
         for tree in canopy.as_mut().map_or_else(Vec::new, |c| c.fell(id)) {
             if let Some(&root) = actors.by_id.get(&tree) {
-                canopy::open_edge(&mut commands, root, &descendants);
+                canopy::open_edge(&mut commands, root, &descendants, &crowns);
             }
         }
         let Some(entity) = actors.by_id.remove(&id) else { continue };
