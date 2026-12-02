@@ -45,14 +45,20 @@ fn neighbours((x, y): (i32, i32)) -> impl Iterator<Item = (i32, i32)> {
 
 impl Canopy {
     fn from_map(field: &BattlefieldMap) -> Self {
-        let mut canopy = Self::default();
         if std::env::var("EMPIRE_TREE_SHADOWS").is_ok_and(|v| v == "all") {
-            return canopy;
+            return Self::default();
         }
-        for &i in &field.forest_entities {
+        Self::from_trees(field.forest_entities.iter().map(|&i| {
             let e = &field.initial_entities[i];
-            canopy.tiles.insert(tile(&e.position), e.id);
-            canopy.standing.insert(e.id, tile(&e.position));
+            (tile(&e.position), e.id)
+        }))
+    }
+
+    fn from_trees(trees: impl Iterator<Item = ((i32, i32), u32)>) -> Self {
+        let mut canopy = Self::default();
+        for (at, id) in trees {
+            canopy.tiles.insert(at, id);
+            canopy.standing.insert(id, at);
         }
         canopy.interior = canopy
             .tiles
@@ -106,4 +112,58 @@ pub(crate) fn open_edge(commands: &mut Commands, assets: &AssetServer, root: Ent
     let full = assets.load(GltfAssetLabel::Scene(0).from_asset(interior.full.clone()));
     let model = commands.spawn((WorldAssetRoot(full), Transform::from_scale(Vec3::splat(interior.scale)))).id();
     commands.entity(root).remove::<CanopyInterior>().add_child(model);
+    debug!(target: "empire_client::render::canopy", "canopy: an edge opened, {} stands in full", interior.full);
+}
+
+#[cfg(test)]
+mod tests {
+    use bevy::ecs::system::RunSystemOnce;
+    use bevy::world_serialization::WorldSerializationPlugin;
+
+    use super::*;
+
+    /// A five-by-five stand, ids row by row.
+    fn stand() -> Canopy {
+        Canopy::from_trees((0..5).flat_map(|y| (0..5).map(move |x| ((x, y), (y * 5 + x) as u32))))
+    }
+
+    #[test]
+    fn only_trees_ringed_by_trees_are_interior() {
+        let canopy = stand();
+        let interior: Vec<u32> = canopy.interior.iter().copied().collect();
+        assert_eq!(interior, [6, 7, 8, 11, 12, 13, 16, 17, 18]);
+    }
+
+    #[test]
+    fn felling_an_edge_tree_opens_the_interior_behind_it() {
+        let mut canopy = stand();
+        // (0, 1) touches the interior trees at (1, 1) and (1, 2).
+        assert_eq!(canopy.fell(5), [6, 11]);
+        assert!(!canopy.is_interior(6) && !canopy.is_interior(11) && canopy.is_interior(12));
+        assert!(canopy.fell(5).is_empty(), "a tree falls once");
+    }
+
+    #[test]
+    fn an_opened_edge_stands_as_the_full_tree() {
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, AssetPlugin::default(), WorldSerializationPlugin));
+        let world = app.world_mut();
+        let lod = world.spawn(Transform::default()).id();
+        let root = world.spawn(Transform::default()).add_child(lod).id();
+        world.entity_mut(root).insert(CanopyInterior { model: lod, full: "models/v2/v2_pine_tree.glb".into(), scale: 1.1 });
+        world
+            .run_system_once(|mut commands: Commands, assets: Res<AssetServer>, trees: Query<(Entity, &CanopyInterior)>| {
+                for (root, interior) in &trees {
+                    open_edge(&mut commands, &assets, root, interior);
+                }
+            })
+            .expect("open the edge");
+        let world = app.world();
+        assert!(world.get::<CanopyInterior>(root).is_none());
+        assert!(world.get_entity(lod).is_err(), "the reduced model is gone");
+        let children = world.get::<Children>(root).expect("a model child");
+        let [model] = children[..] else { panic!("one model under the tree, found {}", children.len()) };
+        assert!(world.get::<WorldAssetRoot>(model).is_some());
+        assert_eq!(world.get::<Transform>(model).map(|t| t.scale), Some(Vec3::splat(1.1)));
+    }
 }

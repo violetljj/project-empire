@@ -110,6 +110,25 @@ function renderTopBar() {
   put($('civ-badge'), state.names?.[state.civId] ?? '');
   const s = Math.floor((state.tick ?? 0) / 20);
   put($('match-clock'), `${String(Math.floor(s / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`);
+  renderSpeed();
+}
+
+// ── Match speed (old HUD index.html speed-group): pause left of the crown, the live speed right of it ──
+$('speed-group').querySelector('[data-speed="0"]').innerHTML = hudIcon('pause');
+$('speed-group').addEventListener('click', e => onOrder(e));   // onOrder is declared further down
+function renderSpeed() {
+  const group = $('speed-group');
+  // A host that publishes no speed cannot change it: no control rather than a dead one.
+  group.hidden = typeof state.speed !== 'number';
+  if (group.hidden) return;
+  for (const button of group.children) {
+    const value = Number(button.dataset.speed);
+    const on = value === 0 ? !!state.paused : Math.abs(value - state.speed) < 1e-3;
+    if (button.classList.contains('active') !== on) {
+      button.classList.toggle('active', on);
+      button.setAttribute('aria-pressed', String(on));
+    }
+  }
 }
 
 // Counters flash up or down when they change (hud-controller.ts setTickingValue).
@@ -387,8 +406,10 @@ document.querySelectorAll('.hit').forEach(el => new ResizeObserver(publish).obse
 // ── Match end: the field recedes under smoke and one band states the result ─────────────────────────────
 const OUTCOME_TITLE = { victory: '胜利', defeat: '败北' };
 const OUTCOME_REASON = {
-  victory: { conquest: '敌军尽数覆灭，战场归于我方。', surrender: '对手递交降表，战事至此终结。', wonder: '奇观落成，帝国之名传遍四方。', relic: '圣物据守期满，天命归于我方。' },
-  defeat: { conquest: '我方最后的据点已经陷落。', surrender: '我方递交降表，战事至此终结。', wonder: '敌方奇观落成，大势已去。', relic: '敌方据守圣物期满，天命已失。' },
+  victory: { conquest: '敌军尽数覆灭，战场归于我方。', surrender: '对手递交降表，战事至此终结。', wonder: '奇观落成，帝国之名传遍四方。', relic: '圣物据守期满，天命归于我方。',
+    sacred_sites: '圣地尽在我手，期满而天下归心。', regicide: '敌方君主已殁，其国群龙无首。' },
+  defeat: { conquest: '我方最后的据点已经陷落。', surrender: '我方递交降表，战事至此终结。', wonder: '敌方奇观落成，大势已去。', relic: '敌方据守圣物期满，天命已失。',
+    sacred_sites: '敌方据守圣地期满，天命已失。', regicide: '我方君主殒命，国本已倾。' },
 };
 let outcomeSeen = null;   // the outcome tick the player dismissed with "continue watching"
 const clockText = ticks => {
@@ -405,8 +426,8 @@ function renderOutcome() {
   chip.dataset.result = result;
   put($('match-end-title'), OUTCOME_TITLE[result]);
   put($('match-end-reason'), `${OUTCOME_REASON[result][outcome.reason] ?? ''}历时 ${clockText(outcome.tick ?? state.tick ?? 0)}。`);
-  const sum = outcome.summary;
-  const gathered = sum ? COST_GLYPHS.reduce((n, [k]) => n + (sum.gathered?.[k] ?? 0), 0) : null;
+  const sum = state.summary;
+  const gathered = sum ? COST_GLYPHS.reduce((n, [k]) => n + (sum.resourcesCollected?.[k] ?? 0), 0) : null;
   const cell = (label, value) => value == null ? '' : `<div><dt>${label}</dt><dd>${Number(value).toLocaleString('zh-CN')}</dd></div>`;
   putHtml($('match-end-ledger'), sum ? cell('采集', gathered) + cell('训练', sum.unitsTrained) + cell('阵亡', sum.unitsLost)
     + cell('建成', sum.buildingsBuilt) + cell('失守', sum.buildingsLost) : '');
@@ -480,10 +501,12 @@ if (host) {
       productionQueue: [], actions: [act('build/house', 'build', '建造房屋', { wood: 25 }, 'Q'), act('build/lumber_camp', 'build', '建造伐木场', { wood: 100 }, 'W'),
         act('build/mill', 'build', '建造磨坊', { wood: 100 }, 'E'), act('build/mining_camp', 'build', '建造采矿营地', { wood: 100 }, 'R'), act('target/attack_move', 'target', '攻击移动', null, 'A')] },
   };
-  const summary = { gathered: { food: 9840, wood: 7210, gold: 3120, stone: 1460 }, unitsTrained: 64, unitsLost: 27, buildingsBuilt: 31, buildingsLost: 4 };
-  demos['demo-victory'] = { ...demos['demo-one'], tick: 28_460, outcome: { result: 'victory', reason: 'surrender', tick: 28_460, summary } };
-  demos['demo-defeat'] = { ...demos['demo-many'], tick: 19_220, outcome: { result: 'defeat', reason: 'conquest', tick: 19_220,
-    summary: { ...summary, unitsTrained: 41, unitsLost: 41, buildingsBuilt: 18, buildingsLost: 18 } } };
+  const summary = { durationMs: 1_423_000, resourcesCollected: { food: 9840, wood: 7210, gold: 3120, stone: 1460 }, unitsTrained: 64, unitsLost: 27, buildingsBuilt: 31, buildingsLost: 4 };
+  demos['demo-victory'] = { ...demos['demo-one'], tick: 28_460, speed: 1, paused: false, outcome: { result: 'victory', reason: 'surrender', tick: 28_460 }, summary };
+  demos['demo-defeat'] = { ...demos['demo-many'], tick: 19_220, speed: 1, paused: false, outcome: { result: 'defeat', reason: 'conquest', tick: 19_220 },
+    summary: { ...summary, durationMs: 961_000, unitsTrained: 41, unitsLost: 41, buildingsBuilt: 18, buildingsLost: 18 } };
+  demos['demo-fast'] = { ...demos['demo-one'], speed: 4, paused: false };
+  demos['demo-paused'] = { ...demos['demo-one'], speed: 2, paused: true };
   const pick = () => render(demos[location.hash.slice(1)] ?? demos['demo-one']);
   addEventListener('hashchange', pick);
   pick();

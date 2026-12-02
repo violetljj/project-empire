@@ -241,10 +241,16 @@ fn pump(
         && let Some(state) = field.state()
     {
         let wire = state.wire();
-        if last_push.as_ref().is_none_or(|(last, _)| *last != wire) && active.push(&wire).is_ok() {
-            telemetry.hud_pushes += 1;
-            telemetry.rally_applied = telemetry.command_count > 0 && state.rally_applied;
-            *last_push = Some((wire, now));
+        match last_push.as_mut() {
+            // Unchanged: the state is assembled again only after another interval, not every frame.
+            Some((last, sent)) if *last == wire => *sent = now,
+            _ => {
+                if active.push(&wire).is_ok() {
+                    telemetry.hud_pushes += 1;
+                    telemetry.rally_applied = telemetry.command_count > 0 && state.rally_applied;
+                    *last_push = Some((wire, now));
+                }
+            }
         }
     }
     // The minimap keeps its own cadence (chart.rs).
