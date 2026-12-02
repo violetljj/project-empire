@@ -24,3 +24,28 @@
 - 场景 `EMPIRE_SCENARIO=city_life`：一份固定指令带建出圣盾的小城镇（住宅、农田、伐木场、矿场、市集），之后无人操作 10 分钟，居民数稳定增长、工位按优先级填满，至少一座住宅升到三级。
 - 同一场景在第 5 分钟让一队敌兵袭击：居民避难、生产暂停；敌兵撤走后居民回岗，人口在数据给定的时间内恢复到袭击前水平。
 - 重放两次哈希一致；旧内容包的固定指令对照不回退。
+
+## 契约审定（主代理，2026-12-03）
+
+**入口**：主代理就是本仓库的 Claude 会话，由用户转达。审定结论只记在本节，不另开渠道。
+
+**预审定的形状**：契约提交符合下面这份清单，即视为审定通过，可以直接接处理器。之后主代理在本节补一行提交号确认，Codex 不必等这一行。偏离清单的字段或指令（改名除外），先停下，经用户转达给主代理。
+
+指令（`commands.ts`，snake_case，和现有指令同一风格）：
+- `set_worker_slots { buildingId, slots }`：slots 不超过数据给定的上限。
+- `set_work_priority { buildingId, priority: 'low' | 'normal' | 'high' }`
+- `draft { center, radius, role: 'militia' | 'repair' }`：返回的征召组 id 写进视图。
+- `disband { draftGroupId }`
+- 复用已有的 `toggle_auto_shelter`，不新增避难指令。
+
+视图（`snapshot.ts` 的实体视图与玩家视图，全部可空或可选，旧规则集下不出现）：
+- 建筑：`workers { assigned, slots, priority }`、`output: 'normal' | 'slowed' | 'stopped'` 加停产原因 `'blocked' | 'sheltered' | 'no_workers'`。
+- 住宅：`residents`、`capacity`、`houseTier: 1 | 2 | 3`、`unmetNeeds: ('food' | 'market' | 'protection')[]`。
+- 居民：`residentState: 'idle' | 'working' | 'hauling' | 'drafted' | 'sheltered'`。
+- 玩家：`prosperity`（千分比整数）、`needGaps: { need, houses }[]`、`residentCounts`（按上面五种状态计数）。
+- 内容包与 `MatchConfig`：`ruleset: 'legacy' | 'desktop_v1'`，缺省为 `legacy`。
+
+**约束**：所有数值是整数；居民和住宅的参数只放在 `packages/data/src/packs/desktop/**`；Rust 类型由生成器出，不手写。
+
+**审定记录**
+- （待 Codex 提交后补提交号）
