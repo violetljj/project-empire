@@ -1,0 +1,305 @@
+//! Household membership and reserved workplaces in desktop matches.
+mod assignment;
+mod config;
+mod draft;
+mod hash;
+mod logistics;
+mod population;
+#[cfg(test)]
+mod tests;
+mod views;
+
+use std::collections::BTreeMap;
+
+use empire_contracts::generated::{
+    CityNeed, EntityActionState as Action, EntityDef, ResidentState, SimCommand,
+    SimCommandDraftRole, WorkPriority, WorkplaceOutput, WorkplaceStopReason,
+};
+
+use crate::{
+    content::ContentRegistry,
+    engine::{EngineError, Entity, World},
+};
+
+use super::{city::reject, gathering::has_tag};
+use config::ResidentRules;
+use logistics::Delivery;
+pub use views::{CityEntityView, CityPlayerView};
+
+struct Resident {
+    owner: i32,
+    home: Option<u32>,
+    job: Option<u32>,
+    state: ResidentState,
+    draft: Option<(i32, SimCommandDraftRole)>,
+    blocked: bool,
+    working_elsewhere: bool,
+    delivery: Delivery,
+}
+
+impl Resident {
+    fn new(owner: i32, home: Option<u32>) -> Self {
+        Self {
+            owner,
+            home,
+            job: None,
+            state: ResidentState::Idle,
+            draft: None,
+            blocked: false,
+            working_elsewhere: false,
+            delivery: Delivery::default(),
+        }
+    }
+}
+
+struct House {
+    owner: i32,
+    tier: usize,
+    needs: Vec<CityNeed>,
+    birth_ticks: u32,
+    upgrade_ticks: u32,
+    tax_ticks: u32,
+    last_update: u32,
+}
+
+struct Workplace {
+    owner: i32,
+    def_id: String,
+    slots: i32,
+    priority: WorkPriority,
+    assigned: i32,
+    output: WorkplaceOutput,
+    stop_reason: Option<WorkplaceStopReason>,
+}
+
+pub struct Residents {
+    rules: ResidentRules,
+    people: BTreeMap<u32, Resident>,
+    homes: BTreeMap<u32, House>,
+    jobs: BTreeMap<u32, Workplace>,
+    next_draft: i32,
+    topology: Option<u64>,
+}
+
+impl Residents {
+    pub fn new(registry: &ContentRegistry) -> Result<Self, EngineError> {
+        Ok(Self {
+            rules: ResidentRules::from_registry(registry)?,
+            people: BTreeMap::new(),
+            homes: BTreeMap::new(),
+            jobs: BTreeMap::new(),
+            next_draft: 1,
+            topology: None,
+        })
+    }
+
+    pub fn is_town_center(&self, building: &EntityDef) -> bool {
+        has_tag(building, &self.rules.town_center_tag)
+    }
+
+    pub fn resident_def_id(&self) -> &str {
+        &self.rules.resident_def_id
+    }
+
+    pub(super) fn manages(&self, actor: &Entity) -> bool {
+        actor.def_id == self.rules.resident_def_id || self.people.contains_key(&actor.id)
+    }
+
+    pub fn blocks_training(&self, building: &EntityDef, unit: &str) -> bool {
+        self.is_town_center(building) && unit == self.resident_def_id()
+    }
+
+    pub(super) fn shelter_settings(&self) -> super::shelter::ShelterSettings {
+        super::shelter::ShelterSettings {
+            scan: self.rules.shelter_scan_ticks,
+            calm: self.rules.shelter_calm_ticks,
+            danger: self.rules.threat_radius_milli,
+            release: self.rules.shelter_search_radius_milli,
+            search: self.rules.shelter_search_radius_milli,
+        }
+    }
+
+    pub(super) fn seeks_shelter(&self, id: u32) -> bool {
+        self.people
+            .get(&id)
+            .is_some_and(|person| person.draft.is_none())
+    }
+
+    pub(super) fn is_threat(&self, def: &EntityDef) -> bool {
+        has_tag(def, &self.rules.threat_tag)
+    }
+
+    pub fn house_capacity(&self, id: u32) -> Option<i32> {
+        self.homes
+            .get(&id)
+            .map(|home| self.rules.tiers[home.tier].capacity)
+    }
+
+    fn advance(&mut self, world: &mut World) -> bool {
+        self.people.retain(|&id, person| {
+            world
+                .entities
+                .get(id)
+                .is_some_and(|e| alive(e) && e.owner_id == person.owner)
+        });
+        let scan = world.tick.is_multiple_of(self.rules.settlement_scan_ticks);
+        let topology_changed = self.topology != Some(world.building_topology_version);
+        let mut population_changed = topology_changed;
+        if scan || topology_changed {
+            self.topology = Some(world.building_topology_version);
+            self.discover(world);
+            population_changed |= self.grow_homes(world);
+            self.assign(world);
+            self.send_repair_crews(world);
+        }
+        for (&id, person) in &mut self.people {
+            let actor = world.entities.get(id).expect("living resident");
+            person.blocked = false;
+            person.working_elsewhere = false;
+            if person.draft.is_some() {
+                person.state = ResidentState::Drafted;
+            } else if sheltering(actor) {
+                person.state = ResidentState::Sheltered;
+            } else if matches!(actor.action, Action::Building | Action::Repairing) {
+                // A player-issued construction order takes precedence until its builder is released.
+                person.state = ResidentState::Working;
+                person.working_elsewhere = true;
+                person.delivery.interrupt(world, id);
+            } else if let Some((site_id, job)) = person
+                .job
+                .and_then(|site| self.jobs.get(&site).map(|job| (site, job)))
+            {
+                let recipe = &self.rules.workplaces[&job.def_id];
+                (person.state, person.blocked) =
+                    person
+                        .delivery
+                        .step(world, id, site_id, recipe, &self.rules);
+            } else {
+                person.state = ResidentState::Idle;
+            }
+        }
+        self.refresh_outputs();
+        population_changed
+    }
+}
+
+fn alive(entity: &Entity) -> bool {
+    entity.action != Action::Dead && entity.hp > 0
+}
+
+fn sheltering(entity: &Entity) -> bool {
+    entity.garrison_order.is_some() || entity.garrisoned_in_id.is_some()
+}
+
+pub(super) fn step(world: &mut World) {
+    let Some(mut city) = world.residents.take() else {
+        return;
+    };
+    let changed = city.advance(world);
+    world.residents = Some(city);
+    if changed {
+        world.recompute_populations();
+    }
+}
+
+pub(super) fn after_shelter(world: &mut World) {
+    let Some(city) = &mut world.residents else {
+        return;
+    };
+    city.people.retain(|&id, person| {
+        let Some(actor) = world
+            .entities
+            .get(id)
+            .filter(|actor| alive(actor) && actor.owner_id == person.owner)
+        else {
+            return false;
+        };
+        if person.draft.is_none() && sheltering(actor) {
+            person.state = ResidentState::Sheltered;
+            person.blocked = false;
+            person.working_elsewhere = false;
+        } else if person.state == ResidentState::Sheltered {
+            person.state = ResidentState::Idle;
+        }
+        true
+    });
+    city.refresh_outputs();
+}
+
+pub(super) fn command(world: &mut World, command: &SimCommand) -> bool {
+    let owner = command.player_id();
+    if let SimCommand::Train {
+        building_id,
+        unit_def_id,
+        ..
+    } = command
+        && let Some(city) = &world.residents
+        && world.entities.get(*building_id).is_some_and(|e| {
+            e.owner_id == owner && city.blocks_training(world.get_def_for_entity(e), unit_def_id)
+        })
+    {
+        reject(world, owner, "Residents are born in houses");
+        return true;
+    }
+    if !matches!(
+        command,
+        SimCommand::SetWorkerSlots { .. }
+            | SimCommand::SetWorkPriority { .. }
+            | SimCommand::Draft { .. }
+            | SimCommand::Disband { .. }
+    ) {
+        return false;
+    }
+    let Some(mut city) = world.residents.take() else {
+        reject(world, owner, "This match does not use resident workplaces");
+        return true;
+    };
+    city.discover(world);
+    let accepted = match command {
+        SimCommand::SetWorkerSlots {
+            building_id, slots, ..
+        } => city
+            .jobs
+            .get_mut(building_id)
+            .filter(|job| {
+                job.owner == owner
+                    && (0..=city.rules.workplaces[&job.def_id].max_slots).contains(slots)
+            })
+            .is_some_and(|job| {
+                job.slots = *slots;
+                true
+            }),
+        SimCommand::SetWorkPriority {
+            building_id,
+            priority,
+            ..
+        } => city
+            .jobs
+            .get_mut(building_id)
+            .filter(|job| job.owner == owner)
+            .is_some_and(|job| {
+                job.priority = *priority;
+                true
+            }),
+        SimCommand::Draft {
+            center,
+            radius,
+            role,
+            ..
+        } => city.draft(world, owner, center, *radius, *role),
+        SimCommand::Disband { draft_group_id, .. } => city.disband(world, owner, *draft_group_id),
+        _ => unreachable!("checked resident commands"),
+    };
+    if accepted {
+        city.assign(world);
+        city.refresh_outputs();
+    } else {
+        reject(
+            world,
+            owner,
+            "Invalid resident order, workplace or draft group",
+        );
+    }
+    world.residents = Some(city);
+    true
+}
