@@ -14,6 +14,7 @@ use bevy::world_serialization::WorldAssetRoot;
 
 use super::battlefield::ground_height;
 use super::canopy::{self, Canopy, CanopyInterior};
+use super::houses::{self, HouseLook};
 use super::placeholder::{self, PlaceholderKit};
 use super::feedback::{self, BuildingModel, Construction, Corpse, FeedbackKit};
 use super::lab::{asset_root, Team, TEAM_COLOURS};
@@ -32,7 +33,7 @@ impl Plugin for ActorsPlugin {
                 .add_systems(Startup, (feedback::make_kit, placeholder::make_kit))
                 .add_systems(
                     Update,
-                    (reset_map_actors.run_if(resource_exists_and_changed::<BattlefieldMap>), canopy::rebuild.run_if(resource_exists_and_changed::<BattlefieldMap>), load_unit_kinds, sync_actors, canopy::shade_interior, feedback::measure_buildings, feedback::raise_buildings, feedback::sink_corpses).chain(),
+                    (reset_map_actors.run_if(resource_exists_and_changed::<BattlefieldMap>), canopy::rebuild.run_if(resource_exists_and_changed::<BattlefieldMap>), load_unit_kinds, sync_actors, canopy::shade_interior, houses::retier, feedback::measure_buildings, feedback::raise_buildings, feedback::sink_corpses).chain(),
                 );
         }
     }
@@ -161,7 +162,7 @@ fn hash01(id: u32, salt: u32) -> f32 {
     (x % 10_000) as f32 / 10_000.0
 }
 
-fn v2_exists(path: &str) -> bool {
+pub(super) fn v2_exists(path: &str) -> bool {
     use std::collections::BTreeSet;
     use std::sync::OnceLock;
     static FILES: OnceLock<BTreeSet<String>> = OnceLock::new();
@@ -465,7 +466,12 @@ fn sync_actors(
         let entity = match look {
             Look::Scene => {
                 // Per-id variety for nature; buildings follow their simulation facing.
-                let Some((path, scale)) = scene_model(visual_key(&field, def_id), e.id, seat(&field, e.owner_id).and_then(|s| s.0)) else { continue };
+                let key = visual_key(&field, def_id);
+                let style = seat(&field, e.owner_id).and_then(|s| s.0);
+                let Some((path, scale)) = scene_model(key, e.id, style) else { continue };
+                // A house shows its city tier (`houses.rs`).
+                let house = style.filter(|_| key == "house").map(|style| (style, current.city_entities.get(&e.id).and_then(|c| c.house_tier)));
+                let path = house.and_then(|(style, tier)| houses::model(style, tier, e.id)).unwrap_or(path);
                 let yaw = if team.is_none() { Quat::from_rotation_y(hash01(e.id, 3) * std::f32::consts::TAU) } else { facing(e) };
                 let building = team.is_some();
                 let half = e.radius_milli as f32 / 1000.0;
@@ -474,6 +480,7 @@ fn sync_actors(
                 let lod = interior.then(|| canopy::interior_model(&path)).filter(|lod| v2_exists(lod));
                 // The model is a child, so a building can rise out of the ground under fixed marks.
                 let shown = lod.unwrap_or_else(|| path.clone());
+                let house = house.map(|(style, tier)| HouseLook { style: style.to_owned(), tier, path: shown.clone() });
                 let model = commands
                     .spawn((WorldAssetRoot(assets.load(GltfAssetLabel::Scene(0).from_asset(shown))), Transform::from_scale(Vec3::splat(scale))))
                     .id();
@@ -489,6 +496,9 @@ fn sync_actors(
                 root.add_child(model);
                 if interior {
                     root.insert(CanopyInterior { model, full: path, scale });
+                }
+                if let Some(house) = house {
+                    root.insert(house);
                 }
                 if building {
                     root.insert(BuildingModel { model, half, height: None });

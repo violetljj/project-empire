@@ -14,6 +14,7 @@ mod battlefield;
 mod canopy;
 mod diagnostics;
 mod feedback;
+mod houses;
 pub mod fog;
 mod fog_material;
 mod lab;
