@@ -99,6 +99,7 @@ pub struct MapRegionBlockers {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct MapRegion {
     pub id: String,
+    pub name: String,
     #[serde(rename = "captureTile")]
     pub capture_tile: Vec2i,
     pub values: Vec<RegionValue>,

@@ -222,6 +222,7 @@ export type DesktopHudNotice = z.infer<typeof DesktopHudNoticeSchema>;
 
 export const RegionViewSchema = z.object({
   id: z.string().min(1),
+  name: z.string().min(1),
   captureTile: Vec2iSchema,
   values: z.array(RegionValueSchema).min(1),
   /** Current control, which may change before diplomatic title does. */
