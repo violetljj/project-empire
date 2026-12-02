@@ -1,6 +1,6 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
-  "$comment": "Source SHA-256 9beb23c4755323bfbedba235f4a5208b183f3360fd476be0b63f90456d6654e2",
+  "$comment": "Source SHA-256 c91c617bdd19abd48ea52d00ba0861437d9f23301c503f4bf26a01a972913ae9",
   "definitions": {
     "AgeId": {
       "type": "string",
@@ -5489,7 +5489,8 @@
         "cancel_train",
         "build",
         "target",
-        "terms"
+        "terms",
+        "workplace"
       ]
     },
     "DesktopHudActionRequest": {
