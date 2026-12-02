@@ -2,7 +2,7 @@
   "formatVersion": 1,
   "assetId": "v2_villager_steppe_nomad",
   "blenderVersion": "5.3.0",
-  "sourceSha256": "abd2bbadd3de88eeefe1e05ac153457d720eb01f1df8062737a89cba8f1c948a",
+  "sourceSha256": "382eca90e241b69cad81be0c4fff9d88fe97dbe0907ea77b5727d6b504638c40",
   "fps": 30,
   "vertices": 5400,
   "frames": 344,
@@ -13,39 +13,9 @@
       "primitive": 0,
       "positionAccessor": 0,
       "vertexOffset": 0,
-      "vertexCount": 86,
+      "vertexCount": 5400,
       "isTeamColor": false,
-      "region": "Clothing"
-    },
-    {
-      "node": 27,
-      "mesh": 0,
-      "primitive": 1,
-      "positionAccessor": 7,
-      "vertexOffset": 86,
-      "vertexCount": 3978,
-      "isTeamColor": false,
-      "region": "Clothing"
-    },
-    {
-      "node": 27,
-      "mesh": 0,
-      "primitive": 2,
-      "positionAccessor": 14,
-      "vertexOffset": 4064,
-      "vertexCount": 42,
-      "isTeamColor": true,
-      "region": "ShoulderCloth"
-    },
-    {
-      "node": 27,
-      "mesh": 0,
-      "primitive": 3,
-      "positionAccessor": 21,
-      "vertexOffset": 4106,
-      "vertexCount": 1294,
-      "isTeamColor": false,
-      "region": "Skin"
+      "teamColorAttribute": "COLOR_0.r"
     }
   ],
   "positionSpace": "glTF asset-root meters (+Y up, +Z forward)",

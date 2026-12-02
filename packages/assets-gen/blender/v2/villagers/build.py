@@ -16,10 +16,11 @@ HERE = Path(__file__).resolve().parent
 V2 = HERE.parent
 ROOT = HERE.parents[4]
 sys.dont_write_bytecode = True
-sys.path[:0] = [str(V2), str(V2.parent)]
+sys.path[:0] = [str(V2), str(V2.parent), str(V2.parent.parent / "vat")]
 
 from finish import pack_png_textures, verify_glb
 from heraldry import TEAM_MATERIAL
+from single_mesh import PILOT_IDS, combine
 from units_build import bake_vat
 from villagers.body import GAME_SCALE, fit, select
 from villagers.garments import AXE_LENGTH, GRIP
@@ -184,6 +185,8 @@ def main():
         for identity in args.ids:
             path = stage / f"{identity}.glb"
             build(identity, path, args.motion_sources.resolve(), stage)
+            if identity in PILOT_IDS:
+                print("[vat-atlas] " + json.dumps({"id": identity, **combine(path, path)}), flush=True)
             bake_vat(path, args.archive.resolve(), desktop_vat)
             path.replace(output / path.name)
             if library := workwear.LIBRARIES.get(identity):
