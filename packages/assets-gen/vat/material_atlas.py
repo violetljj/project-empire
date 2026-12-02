@@ -1,15 +1,58 @@
-"""Pack the source material UV rectangles at their original texel scale."""
+"""Pack the sampled parts of the source maps without increasing texel density."""
 
+from collections import defaultdict
 from dataclasses import dataclass
+from hashlib import sha256
 import struct
 
 import imbuf
 import numpy as np
 
 
-GUTTER = 32
+GUTTER = 16
+ATLAS_MATERIAL = "MAT_VAT_ATLAS"
+ATLAS_CUTOFF = 0.5
 CLAMP = 33071
 REPEAT = 10497
+SRGB_SLOTS = {"baseColorTexture", "emissiveTexture", "specularColorTexture",
+              "sheenColorTexture", "diffuseTexture", "diffuseTransmissionColorTexture",
+              "specularGlossinessTexture"}
+
+
+def bc7_bytes(width, height):
+    width, height = ((size + 3) // 4 * 4 for size in (width, height))
+    return sum(((max(1, width >> level) + 3) // 4) * ((max(1, height >> level) + 3) // 4) * 16
+               for level in range(max(width, height).bit_length()))
+
+
+def texture_costs(glb):
+    """Match desktop image deduplication by PNG content, colour space and alpha coverage."""
+    doc = glb.document
+    usages = defaultdict(set)
+
+    def visit_slots(fields, coverage):
+        for key, info in fields.items():
+            if not isinstance(info, dict):
+                continue
+            if key.endswith("Texture") and "index" in info:
+                texture = doc["textures"][info["index"]]
+                usages[texture["source"]].add((key in SRGB_SLOTS, coverage if key == "baseColorTexture" else None))
+            else:
+                visit_slots(info, coverage)
+
+    for mat in doc.get("materials", []):
+        coverage = mat.get("alphaCutoff", 0.5) if mat.get("alphaMode") == "MASK" else None
+        visit_slots(mat, coverage)
+    result = {}
+    for index, image in enumerate(doc.get("images", [])):
+        raw = glb.view(image["bufferView"])
+        if image["mimeType"] != "image/png":
+            raise ValueError("Expected the desktop PNG fallback when counting BC7 texture bytes")
+        width, height = struct.unpack_from(">II", raw, 16)
+        digest = sha256(raw).hexdigest()
+        for srgb, coverage in usages.get(index, {(False, None)}):
+            result[(digest, srgb, coverage)] = bc7_bytes(width, height)
+    return result
 
 
 @dataclass
@@ -36,9 +79,9 @@ def pack(tiles):
     """Fit height-ordered shelves to the smallest block-aligned page."""
     order = sorted(range(len(tiles)), key=lambda i: tiles[i].size[::-1], reverse=True)
     first_width = max(tile.size[0] for tile in tiles)
-    align = lambda size: (size + 31) // 32 * 32
+    align = lambda size: (size + 15) // 16 * 16
     best = None
-    for width in range(align(first_width), 4097, 32):
+    for width in range(align(first_width), 4097, 16):
         x = y = shelf = 0
         origins = {}
         for i in order:
@@ -75,7 +118,55 @@ def read_image(glb, scratch, index):
         buf.free()
 
 
-def make_tile(glb, scratch, material_index, uv, images):
+def source_map(glb, scratch, info, images):
+    doc = glb.document
+    texture = doc["textures"][info["index"]]
+    image = texture["source"]
+    if image not in images:
+        images[image] = read_image(glb, scratch, image)
+    sampler = doc["samplers"][texture["sampler"]] if "sampler" in texture else {}
+    wrap = tuple(sampler.get(axis, REPEAT) for axis in ("wrapS", "wrapT"))
+    if set(wrap) - {CLAMP, REPEAT} or sampler.get("magFilter", 9729) != 9729 or sampler.get("minFilter", 9987) != 9987:
+        raise ValueError("Unsupported source atlas texture sampler")
+    return images[image], wrap
+
+
+def resize(pixels, size):
+    h, w = pixels.shape[:2]
+    if (w, h) == size:
+        return pixels
+    # Low-pass at each mip-sized step before the final fractional resize.
+    buf = imbuf.new((w, h), planes=32)
+    try:
+        with buf.with_buffer(write=True) as view:
+            np.asarray(view)[:] = pixels[::-1]
+        while min(w // 2 / size[0], h // 2 / size[1]) >= 1:
+            w, h = w // 2, h // 2
+            buf.resize((w, h), method="BILINEAR")
+        if (w, h) != size:
+            buf.resize(size, method="BILINEAR")
+        with buf.with_buffer() as view:
+            return np.asarray(view)[::-1].copy()
+    finally:
+        buf.free()
+
+
+def tile_for(mat, maps, uv, density, max_size=None):
+    dimensions = {pixels.shape[:2] for pixels, _ in maps.values()}
+    if len(dimensions) > 1 or np.any((uv < -1e-6) | (uv > 1 + 1e-6)) or not np.isfinite(uv).all():
+        raise ValueError(f"{mat.get('name', 'AO')} needs co-sized maps and UVs in [0, 1]")
+    h, w = next(iter(dimensions), (1, 1))
+    if max_size:
+        density = min(density, max_size / max(w, h))
+    width, height = (max(1, int(v * density)) for v in (w, h))
+    resized = {key: (resize(pixels, (width, height)), wrap) for key, (pixels, wrap) in maps.items()}
+    scale = np.array((width, height))
+    low = np.floor(uv.min(axis=0) * scale).astype(int)
+    high = np.maximum(low + 1, np.ceil(uv.max(axis=0) * scale).astype(int))
+    return Tile(mat, resized, width, height, (*low.tolist(), *high.tolist()))
+
+
+def make_tile(glb, scratch, material_index, uv, images, density, separate_ao):
     doc = glb.document
     mat = doc["materials"][material_index]
     pbr = mat.get("pbrMetallicRoughness", {})
@@ -92,27 +183,21 @@ def make_tile(glb, scratch, material_index, uv, images):
         ("base", pbr.get("baseColorTexture")), ("normal", mat.get("normalTexture")),
         ("orm", pbr.get("metallicRoughnessTexture")), ("ao", mat.get("occlusionTexture")),
     ):
-        if info is None:
+        if info is None or (key == "ao" and separate_ao):
             continue
         if info.get("texCoord", 0) != 0 or "extensions" in info:
             raise ValueError(f"Expected {key} to use untransformed TEXCOORD_0 on {mat['name']}")
-        texture = doc["textures"][info["index"]]
-        image = texture["source"]
-        if image not in images:
-            images[image] = read_image(glb, scratch, image)
-        sampler = doc["samplers"][texture["sampler"]] if "sampler" in texture else {}
-        wrap = tuple(sampler.get(axis, REPEAT) for axis in ("wrapS", "wrapT"))
-        if set(wrap) - {CLAMP, REPEAT} or sampler.get("magFilter", 9729) != 9729 or sampler.get("minFilter", 9987) != 9987:
-            raise ValueError(f"Unsupported texture sampler on {mat['name']}")
-        maps[key] = images[image], wrap
-    dimensions = {pixels.shape[:2] for pixels, _ in maps.values()}
-    if len(dimensions) > 1 or np.any((uv < 0) | (uv > 1)) or not np.isfinite(uv).all():
-        raise ValueError(f"{mat['name']} needs co-sized maps and UVs in [0, 1]")
-    height, width = next(iter(dimensions), (1, 1))
-    scale = np.array((width, height))
-    low = np.floor(uv.min(axis=0) * scale).astype(int)
-    high = np.maximum(low + 1, np.ceil(uv.max(axis=0) * scale).astype(int))
-    return Tile(mat, maps, width, height, (*low.tolist(), *high.tolist()))
+        maps[key] = source_map(glb, scratch, info, images)
+    return tile_for(mat, maps, uv, density)
+
+
+def make_ao_tile(glb, scratch, info, uv, images, density):
+    if not info:
+        return tile_for({}, {}, uv, 1)
+    if info.get("texCoord", 0) not in {0, 1} or "extensions" in info:
+        raise ValueError("Expected an untransformed TEXCOORD_0 or TEXCOORD_1 occlusion map")
+    maps = {"ao": source_map(glb, scratch, info, images)}
+    return tile_for({"occlusionTexture": info}, maps, uv, density, max_size=256)
 
 
 def sample(tile, key, default):
@@ -139,6 +224,12 @@ def tile_pixels(tile, key):
         pixels = sample(tile, "base", (255, 255, 255, 255))
         if mat.get("alphaMode") != "MASK":
             pixels[:, :, 3] = 255
+        else:
+            cut = mat.get("alphaCutoff", ATLAS_CUTOFF)
+            if cut != ATLAS_CUTOFF:
+                source = pixels[:, :, 3] / 255
+                alpha = np.interp(source, [0, cut, 1], [0, ATLAS_CUTOFF, 1])
+                pixels[:, :, 3] = np.rint(alpha * 255).astype(np.uint8)
         return pixels
     if key == "normal":
         pixels = sample(tile, "normal", (128, 128, 255, 255))
@@ -150,6 +241,8 @@ def tile_pixels(tile, key):
     ao = sample(tile, "ao", (255, 255, 255, 255))[:, :, 0]
     strength = mat.get("occlusionTexture", {}).get("strength", 1)
     pixels[:, :, 0] = scaled(ao, strength, 255 * (1 - strength))
+    if key == "ao":
+        return pixels
     pixels[:, :, 1] = scaled(pixels[:, :, 1], pbr.get("roughnessFactor", 1))
     pixels[:, :, 2] = scaled(pixels[:, :, 2], pbr.get("metallicFactor", 1))
     specular = mat.get("extensions", {}).get("KHR_materials_specular", {}).get("specularFactor", 1)
@@ -157,22 +250,23 @@ def tile_pixels(tile, key):
     return pixels
 
 
-def write_atlas(glb, scratch, tiles, size):
-    width, height = size
+def write_atlas(glb, scratch, tiles, size, ao_tiles=(), ao_size=None):
     glb.document["images"], glb.document["textures"] = [], []
     glb.document["samplers"] = [{"magFilter": 9729, "minFilter": 9987, "wrapS": CLAMP, "wrapT": CLAMP}]
-    cutoffs = {tile.material.get("alphaCutoff", 0.5) for tile in tiles if tile.material.get("alphaMode") == "MASK"}
-    if len(cutoffs) > 1:
-        raise ValueError("A shared material needs a single alpha cutoff")
+    masked = any(tile.material.get("alphaMode") == "MASK" for tile in tiles)
     defaults = {
-        "base": (0, 0, 0, 0 if cutoffs else 255),
+        "base": (0, 0, 0, 0 if masked else 255),
         "normal": (128, 128, 255, 255),
         "orm": (255, 255, 0, 255),
     }
-    for index, (key, blank) in enumerate(defaults.items()):
+    pages = [(key, blank, tiles, size) for key, blank in defaults.items()]
+    if ao_tiles:
+        pages.append(("ao", (255, 255, 255, 255), ao_tiles, ao_size))
+    for index, (key, blank, page_tiles, size) in enumerate(pages):
+        width, height = size
         pixels = np.empty((height, width, 4), dtype=np.uint8)
         pixels[:] = blank
-        for tile in tiles:
+        for tile in page_tiles:
             x, y = tile.origin
             w, h = tile.size
             pixels[y:y + h, x:x + w] = tile_pixels(tile, key)
@@ -191,13 +285,15 @@ def write_atlas(glb, scratch, tiles, size):
         glb.document["textures"].append({"source": index, "sampler": 0})
 
     material = {
-        "name": "MAT_VAT_ATLAS",
-        "doubleSided": any(tile.material.get("doubleSided", False) for tile in tiles),
+        "name": ATLAS_MATERIAL,
+        "doubleSided": False,
         "pbrMetallicRoughness": {"baseColorTexture": {"index": 0}, "metallicRoughnessTexture": {"index": 2}},
         "normalTexture": {"index": 1}, "occlusionTexture": {"index": 2},
     }
-    if cutoffs:
-        material.update(alphaMode="MASK", alphaCutoff=cutoffs.pop())
+    if masked:
+        material.update(alphaMode="MASK", alphaCutoff=ATLAS_CUTOFF)
+    if ao_tiles:
+        material["occlusionTexture"] = {"index": 3, "texCoord": 1}
     if "KHR_materials_specular" in glb.document.get("extensionsUsed", []):
         # glTF reads specular strength from alpha. ORM consumes RGB from the same PNG.
         material["extensions"] = {"KHR_materials_specular": {"specularTexture": {"index": 2}}}

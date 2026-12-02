@@ -7,6 +7,7 @@ import sys
 from tempfile import TemporaryDirectory
 
 import bpy
+import bmesh
 import imbuf
 import numpy as np
 from mathutils import Matrix, Vector
@@ -19,7 +20,7 @@ sys.path[:0] = [str(HERE), str(HERE.parent / "blender")]
 from gen_portraits import draw_text, load_fonts, to_imbuf
 from glb_source import BlenderSource, TEAM_COLOR, annotate_glb, gltf_to_blender
 from inspect_asset import pbr_studio, team_paint
-from single_mesh import Glb, PILOT_IDS
+from single_mesh import Glb
 
 
 CELL = 450
@@ -27,7 +28,8 @@ MARGIN = 22
 INK = (35, 49, 49)
 CREAM = (246, 240, 224)
 STYLES = {"west_europe": "西欧", "steppe_nomad": "草原"}
-ROLES = {"villager": "村民", "spearman": "长枪兵", "shield_swordsman": "盾剑兵"}
+ROLES = {"villager": "村民", "spearman": "长枪兵", "shield_swordsman": "盾剑兵",
+         "archer": "弓兵", "knight": "骑士", "trebuchet": "配重投石机"}
 CLIPS = {"idle": "待机", "attack": "攻击", "gather": "采集"}
 
 
@@ -66,6 +68,27 @@ def setup_team(source, packed):
             tree.links.new(mix.outputs[0], shader.inputs["Base Color"])
 
 
+def cull_preview_backfaces(mesh, sight):
+    # Blender's Cycles studio must see the same sides as the desktop rasterizer.
+    # Removing coplanar hidden sides avoids a ray selecting an arbitrary normal.
+    culled = [poly.index for poly in mesh.polygons
+              if mesh.materials[poly.material_index].use_backface_culling and poly.normal.dot(sight) <= 0]
+    if not culled:
+        return
+    normals = np.empty((len(mesh.vertices), 3), dtype=np.float32)
+    for corner in mesh.loops:
+        normals[corner.vertex_index] = mesh.corner_normals[corner.index].vector
+    poly = bmesh.new()
+    try:
+        poly.from_mesh(mesh)
+        poly.faces.ensure_lookup_table()
+        bmesh.ops.delete(poly, geom=[poly.faces[i] for i in culled], context="FACES_ONLY")
+        poly.to_mesh(mesh)
+    finally:
+        poly.free()
+    mesh.normals_split_custom_set_from_vertices(normals)
+
+
 def render_grid(before, after, scratch, selections):
     bpy.ops.wm.read_factory_settings(use_empty=True)
     studio = bpy.context.scene
@@ -91,6 +114,8 @@ def render_grid(before, after, scratch, selections):
             for part in source.parts:
                 obj = part.object.evaluated_get(graph)
                 mesh = bpy.data.meshes.new_from_object(obj, preserve_all_data_layers=True, depsgraph=graph)
+                sight = obj.matrix_world.to_3x3().inverted() @ Vector(direction)
+                cull_preview_backfaces(mesh, sight)
                 meshes.append((mesh, obj.matrix_world.copy()))
             items.append(meshes)
         all_points = np.concatenate(projected)
@@ -160,7 +185,7 @@ def card(before, after, output, scratch, role, style):
     buf = to_imbuf(canvas)
     try:
         draw_text(buf, font, 32, MARGIN, 52, CREAM, f"{STYLES[style]} · {ROLES[role]}")
-        draw_text(buf, mono, 15, 374, 51, CREAM, f"{tris:,} tris  /  {size[0]} × {size[1]}  /  1:1 texels")
+        draw_text(buf, mono, 15, 464, 51, CREAM, f"{tris:,} tris  /  {size[0]} × {size[1]}")
         draw_text(buf, font, 21, MARGIN + 24, 104, INK, f"烘焙前 · {parts} 个 primitive")
         draw_text(buf, font, 21, MARGIN + CELL + 24, 104, INK, "烘焙后 · 1 个 primitive")
         for index, (clip, seconds) in enumerate(rows):
@@ -177,12 +202,14 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     for folder in ("before", "after", "output"):
         parser.add_argument(f"--{folder}", required=True, type=Path)
-    parser.add_argument("ids", choices=sorted(PILOT_IDS), nargs="+")
+    parser.add_argument("ids", nargs="+")
     args = parser.parse_args(sys.argv[sys.argv.index("--") + 1:])
     args.output.mkdir(parents=True, exist_ok=True)
     for identity in args.ids:
         style = next(name for name in STYLES if identity.endswith(name))
         role = identity[3:-len(style)-1]
+        if role not in ROLES:
+            parser.error(f"No card title for {identity}")
         name = f"{identity}.glb"
         with TemporaryDirectory(prefix=".vat-review-", dir=args.output) as temporary:
             card(args.before / name, args.after / name, args.output / f"{identity}.png", Path(temporary), role, style)
