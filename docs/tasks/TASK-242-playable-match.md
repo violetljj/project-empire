@@ -1,6 +1,6 @@
 # TASK-242 · M1 桌面版可玩一局（黑林隘道 1v1）
 
-状态：待派发，接在 G 收口之后。主代理负责渲染与 HUD 外观，Codex 负责宿主数据与 HUD 桥。依据 [ARCHITECTURE §3](../ARCHITECTURE.md)。
+状态：2026-12-03，桌面 1v1 的宿主、HUD 对局操作与双 AI 观战已通过实机验收。主代理负责渲染与 HUD 外观，Codex 负责宿主数据与 HUD 桥。依据 [ARCHITECTURE §3](../ARCHITECTURE.md)。
 
 ## 目标
 
@@ -42,3 +42,19 @@
 7. 2v2 后期帧时间未测；现有巡检只覆盖开局附近的冻结场景。
 
 **分工。** 1–3 的数据与工具、7 的场景、4 的模型生产归 Codex；4 的占位降级、1–2 的界面、5、6 归主代理。
+
+## 2026-12-03 桌面实机验收
+
+- 黑林隘道种子 `1`，圣盾王国对苍穹汗国，双方均为 Standard AI。495 条宿主状态采样均为两席观战，覆盖开局、对局和终局冻结。队伍 1（圣盾王国）在 tick `31723` 圣地获胜，宿主在第 `31724` 个 tick 自动暂停。日志中 ERROR 和 panic 均为 0，启动时有 Vulkan 图层清单的注册表警告。
+- WebView2 实际显示“胜利”和用时 `26:26`。本席采集 3,693、训练 39、阵亡 20、建成 20、失守 3。点击“返回大厅”后，旧对局退出，Windows 原生“代号：帝国 · 遭遇战”选图窗口出现。
+- 另开一局验顶部时钟。展开速度控件后实点暂停，宿主停在 tick `2858`；依次点击 `0.5`、`1`、`2`、`4`、`8` 倍，HUD 逐档确认。点击继续后，宿主按 8 倍推进到 tick `3020`。
+- 程序入口为 `pnpm desktop:run`。复现上述观战时，在 PowerShell 里设置以下变量后启动；正常玩家对局直接从大厅选图。
+
+```powershell
+$env:EMPIRE_OBSERVE = '1'
+$env:EMPIRE_MAP_SKELETON = 'blackwood_pass'
+$env:EMPIRE_MAP_SEED = '1'
+$env:EMPIRE_MAP_SEATS = '2'
+$env:EMPIRE_SPEED = '8'
+pnpm desktop:run
+```
