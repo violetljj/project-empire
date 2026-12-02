@@ -1,6 +1,6 @@
 # TASK-242 · M1 桌面版可玩一局（黑林隘道 1v1）
 
-状态：2026-12-03 验收归档。桌面 1v1 的宿主、HUD 对局操作、结束画面、速度与暂停、双 AI 观战均已实机通过。2v2 后期帧时间并入 [TASK-249](../TASK-249-slice-presentation.md) 的约定，缺模型建筑由体块占位降级（`00717fa5`），v2 资产由 [TASK-250](../TASK-250-slice-assets.md) 补齐。主代理负责渲染与 HUD 外观，Codex 负责宿主数据与 HUD 桥。依据 [ARCHITECTURE §3](../../ARCHITECTURE.md)。
+状态：2026-12-03 验收归档。桌面 1v1 的宿主、HUD 对局操作、结束画面、速度与暂停、双 AI 观战均已实机通过。2v2 后期帧时间并入 [TASK-249](../TASK-249-slice-presentation.md) 的约定，缺模型建筑由体块占位降级（`00717fa5`），v2 资产由 [TASK-250](TASK-250-slice-assets.md) 补齐。主代理负责渲染与 HUD 外观，Codex 负责宿主数据与 HUD 桥。依据 [ARCHITECTURE §3](../../ARCHITECTURE.md)。
 
 ## 目标
 
