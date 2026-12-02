@@ -56,6 +56,10 @@ impl MatchTracker {
             self.players.get_mut(&id)
         }
     }
+    /// Final HUD counters without copying the match timeline, chronicle or dossiers.
+    pub fn seat_totals(&self, owner: i32) -> Option<&PlayerMatchSummary> {
+        self.players.get(&owner)
+    }
     pub fn record_loss(&mut self, id: i32, kind: EntityKind) {
         if let Some(s) = self.seat(id) {
             match kind {
