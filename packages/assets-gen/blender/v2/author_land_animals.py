@@ -17,6 +17,7 @@ ROOT = HERE.parents[3]
 sys.path[:0] = [str(HERE), str(HERE.parent)]
 
 from animal_predators import PROFILES as PREDATORS
+from animal_scale import scale_authored_animal
 from author_sheep import SHEEP_ID
 from finish import verify_glb
 from land_animal_motion import graze_motion, rest_motion, walk_motion
@@ -184,6 +185,7 @@ def build(identity, sources, output, archive, model_only):
     clips = animate(rig, body, legs, support, heights, identity, profile, predator)
     destination = output / f"{identity}.glb"
     export_rigged(destination, ("Body",), texture_size=2048)
+    scale_authored_animal(destination, body, rig)
     glb, report = verify_glb(destination, profile.TRIANGLE_LIMIT)
     validate_unit(glb, identity, clips, ("Body",), heraldry=False)
     print(f"[blender-gen] {identity}: {report['triangles']} tris, {report['uvSets']} UV, {', '.join(clips)}", flush=True)

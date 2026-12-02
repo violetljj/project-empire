@@ -12,6 +12,7 @@ HERE = Path(__file__).resolve().parent
 sys.dont_write_bytecode = True
 sys.path[:0] = [str(HERE), str(HERE.parent)]
 
+from animal_scale import scale_authored_animal
 from finish import verify_glb
 from mesh import activate
 from sheep_motion import animate_sheep, eased
@@ -127,9 +128,10 @@ def build(source, destination):
 
     clips = animate_sheep(rig, model, legs=legs, scale=.62, neck_pitch=1.58)
     export_rigged(destination, ("Body",))
+    scale_authored_animal(destination, model, rig)
     glb, report = verify_glb(destination, TRIANGLE_LIMIT)
     validate_unit(glb, SHEEP_ID, clips, ("Body",), heraldry=False)
-    print(f"{SHEEP_ID}: {report['triangles']} triangles, {SHOULDER_HEIGHT:.3f} shoulder height, {', '.join(clips)}",
+    print(f"{SHEEP_ID}: {report['triangles']} triangles, {', '.join(clips)}",
           flush=True)
 
 
