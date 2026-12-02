@@ -27,6 +27,7 @@ _get_window = _api(USER, "GetWindow", W.HWND, W.HWND, W.UINT)
 _visible = _api(USER, "IsWindowVisible", W.BOOL, W.HWND)
 _iconic = _api(USER, "IsIconic", W.BOOL, W.HWND)
 _client_rect = _api(USER, "GetClientRect", W.BOOL, W.HWND, C.POINTER(W.RECT))
+_client_to_screen = _api(USER, "ClientToScreen", W.BOOL, W.HWND, C.POINTER(W.POINT))
 _window_rect = _api(USER, "GetWindowRect", W.BOOL, W.HWND, C.POINTER(W.RECT))
 _position = _api(USER, "SetWindowPos", W.BOOL, W.HWND, W.HWND,
                  C.c_int, C.c_int, C.c_int, C.c_int, W.UINT)
@@ -151,6 +152,8 @@ def _point(hwnd, x, y):
 
 
 WM_MOUSEMOVE, WM_LBUTTONDOWN, WM_LBUTTONUP = 0x0200, 0x0201, 0x0202
+WM_MOUSEWHEEL = 0x020A
+WHEEL_DELTA = 120
 MK_LBUTTON = 1
 
 
@@ -177,6 +180,23 @@ def drag(hwnd, x1, y1, x2, y2):
         _message(hwnd, WM_LBUTTONUP, 0, end)
 
 
+def wheel(hwnd, x, y, steps):
+    client_point = _point(hwnd, x, y)
+    delta = steps * WHEEL_DELTA
+    if not -32768 <= delta <= 32767:
+        raise ValueError("wheel steps must be in -273..273")
+    if not delta:
+        return
+    screen = W.POINT(x, y)
+    _check(_client_to_screen(hwnd, C.byref(screen)), "ClientToScreen")
+    if not all(-32768 <= value <= 32767 for value in (screen.x, screen.y)):
+        raise ValueError("wheel position exceeds the signed Win32 screen-coordinate range")
+    screen_point = ((screen.y & 0xFFFF) << 16) | (screen.x & 0xFFFF)
+    # Move the game's logical cursor so it can anchor zoom at the probe point.
+    _message(hwnd, WM_MOUSEMOVE, 0, client_point)
+    _message(hwnd, WM_MOUSEWHEEL, (delta & 0xFFFF) << 16, screen_point)
+
+
 _KEYS = {
     "BACKSPACE": 0x08, "TAB": 0x09, "ENTER": 0x0D, "RETURN": 0x0D,
     "SHIFT": 0x10, "CTRL": 0x11, "CONTROL": 0x11, "ALT": 0x12, "PAUSE": 0x13,
@@ -188,13 +208,19 @@ _KEYS.update({f"F{n}": 0x6F + n for n in range(1, 25)})
 _KEYS.update({c: ord(c) for c in "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"})
 
 
-def key(hwnd, name):
-    vk = _KEYS.get(name.strip().upper())
+def key(hwnd, name, hold_ms=75):
+    key_name = name.strip().upper()
+    vk = _KEYS.get(key_name)
     if vk is None:
         raise ValueError(f"unknown key {name!r}")
-    # MAPVK_VK_TO_VSC_EX, with the extended-key prefix translated to LPARAM bit 24.
-    scan = _scan_code(vk, 4)
-    flags = 1 | ((scan & 0xFF) << 16) | (int((scan >> 8) == 0xE0) << 24)
+    scan = _scan_code(vk, 4)  # MAPVK_VK_TO_VSC_EX
+    # These navigation keys share scan codes with the keypad. Some layouts omit E0 in the API result.
+    extended = (scan >> 8) == 0xE0 or key_name in {
+        "PAGEUP", "PAGEDOWN", "LEFT", "UP", "RIGHT", "DOWN",
+    }
+    flags = 1 | ((scan & 0xFF) << 16) | (int(extended) << 24)
     _message(hwnd, 0x0100, vk, flags)  # WM_KEYDOWN
-    time.sleep(0.075)
-    _message(hwnd, 0x0101, vk, flags | 0xC0000000)  # WM_KEYUP
+    try:
+        time.sleep(hold_ms / 1000)
+    finally:
+        _message(hwnd, 0x0101, vk, flags | 0xC0000000)  # WM_KEYUP

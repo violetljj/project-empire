@@ -82,6 +82,9 @@ impl Plugin for InputPlugin {
         app.init_resource::<BattlefieldContext>()
             .init_resource::<BattlefieldBindings>()
             .init_resource::<BattlefieldFocus>()
+            .insert_resource(ProbeWindowFocus(
+                std::env::var("EMPIRE_PROBE_INPUT").as_deref() == Ok("1"),
+            ))
             .init_resource::<BattlefieldInput>()
             .init_resource::<Selection>()
             .init_resource::<InputPresentation>()
@@ -107,6 +110,10 @@ pub struct BattlefieldFocus {
     /// Physical client coordinates from a platform that intercepts pointer messages.
     pub cursor_pixels: Option<Vec2>,
 }
+
+/// Desktop-probe posts input to a background window without activating it.
+#[derive(Resource)]
+struct ProbeWindowFocus(bool);
 
 /// Add to the battlefield camera when more than one active 3D camera targets the window.
 #[derive(Component)]
@@ -240,6 +247,7 @@ struct DeviceInput<'w> {
     buttons: Res<'w, ButtonInput<MouseButton>>,
     time: Res<'w, Time<Real>>,
     focus: Res<'w, BattlefieldFocus>,
+    probe_focus: Res<'w, ProbeWindowFocus>,
     bindings: Res<'w, BattlefieldBindings>,
 }
 
@@ -383,7 +391,8 @@ fn read_battlefield(
     } else {
         input.pending_idle_selection.clear();
     }
-    if window.focused && !device.focus.keyboard {
+    let window_focused = window.focused || device.probe_focus.0;
+    if window_focused && !device.focus.keyboard {
         keyboard::handle(
             input,
             &mut state.selection,
@@ -393,7 +402,7 @@ fn read_battlefield(
             &mut state.ui,
         );
     }
-    if window.focused {
+    if window_focused {
         let keys = if device.focus.keyboard {
             Vec2::ZERO
         } else {
@@ -415,7 +424,7 @@ fn read_battlefield(
         };
         pan_camera(input, view.pose, keys + edges, device.time.delta_secs());
     }
-    if window.focused && !device.focus.pointer {
+    if window_focused && !device.focus.pointer {
         let zoom_cursor = device
             .focus
             .cursor_pixels
