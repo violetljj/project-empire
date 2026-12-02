@@ -7,6 +7,7 @@ use crate::economy::{
 };
 use crate::{
     engine::{Entity, Player, World},
+    mechanics::{self, herd, plunder},
     rules::research_cost,
 };
 use empire_contracts::generated::{
@@ -16,7 +17,10 @@ use empire_contracts::generated::{
 
 fn own_building(world: &World, owner: i32, id: u32) -> Option<&Entity> {
     world.entities.get(id).filter(|entity| {
-        entity.owner_id == owner && entity.is_complete && entity.action != Action::Dead
+        entity.owner_id == owner
+            && entity.is_complete
+            && entity.action != Action::Dead
+            && !mechanics::packable::packing(world, id)
     })
 }
 
@@ -28,6 +32,7 @@ fn unique_unit(civilization: &serde_json::Value, id: &str) -> bool {
 pub(super) fn unit_available(world: &World, owner: &Player, id: &str) -> bool {
     let own = civ(world, owner);
     !row_contains(own, "disabledEntityIds", id)
+        && mechanics::influence::available(world, owner.player_id, id)
         && (unique_unit(own, id)
             || !world
                 .registry
@@ -75,10 +80,11 @@ pub(in crate::economy) fn train(
         .resolved_defs
         .get(unit_id)
         .filter(|def| def.kind == EntityKind::Unit)
+        .cloned()
     else {
         return;
     };
-    let Some(cost) = crate::regiments::training_cost(world, def).or_else(|| def.cost.clone())
+    let Some(cost) = crate::regiments::training_cost(world, &def).or_else(|| def.cost.clone())
     else {
         return;
     };
@@ -104,8 +110,13 @@ pub(in crate::economy) fn train(
     let previous_len = building.production_queue.len();
     let count = count.min((15usize.saturating_sub(previous_len)) as i32);
     let mut queued = 0;
+    let mut missing_livestock = false;
     for _ in 0..count {
         if !contains(&world.players[&owner].resources, &cost) {
+            break;
+        }
+        if !herd::reserve(world, owner, building_id, previous_len + queued, &def) {
+            missing_livestock = true;
             break;
         }
         enqueue(
@@ -126,6 +137,8 @@ pub(in crate::economy) fn train(
     if queued == 0 {
         let reason = if previous_len >= 15 {
             "queue_full"
+        } else if missing_livestock {
+            "insufficient_livestock"
         } else {
             "insufficient_resources"
         };
@@ -151,7 +164,9 @@ pub(in crate::economy) fn cancel(world: &mut World, owner: i32, id: u32, index: 
     }
     let building = world.entities.get_mut(id).expect("producer exists");
     building.production_payments.remove(index);
-    building.production_queue.remove(index);
+    let item = building.production_queue.remove(index);
+    herd::remove_order(world, id, index, false);
+    mechanics::refund_age(world, owner, &item);
 }
 
 fn tech_conflict(world: &World, owner: &Player, tech: &serde_json::Value) -> bool {
@@ -188,6 +203,7 @@ pub(in crate::economy) fn research(world: &mut World, owner: i32, building_id: u
     let player = &world.players[&owner];
     let own = civ(world, player);
     if row_contains(own, "disabledTechIds", tech_id)
+        || !mechanics::unlocked(world, owner, tech_id, true)
         || player.researched_tech_ids.contains(tech_id)
         || tech["requiresTechIds"]
             .as_array()
@@ -292,6 +308,39 @@ pub(in crate::economy) fn queue_age(world: &mut World, order: &SimCommand) {
     let Some(age_def) = world.table_row("ages", age) else {
         return;
     };
+    if let Some(quote) = mechanics::advancement(world, owner, *target_age, branch_id.as_deref()) {
+        let (cost, raids) = match quote {
+            Ok(quote) => quote,
+            Err(reason) => {
+                reject(world, owner, reason);
+                return;
+            }
+        };
+        if !contains(&player.resources, &cost) || plunder::balance(world, owner) < raids {
+            reject(world, owner, "insufficient_resources");
+            return;
+        }
+        if landmark_tile.is_some() {
+            reject(world, owner, "age_requires_confirmation");
+            return;
+        }
+        let total_ticks = age_def["advanceTicks"].as_i64().unwrap_or(1).max(1) as i32;
+        plunder::spend(world, owner, raids);
+        enqueue(
+            world,
+            *building_id,
+            owner,
+            ProductionQueueItemView {
+                kind: Kind::Age,
+                id: age.into(),
+                branch_id: branch_id.clone(),
+                progress_ticks: 0,
+                total_ticks,
+            },
+            cost,
+        );
+        return;
+    }
     let Ok(cost) = serde_json::from_value::<ResourceBundle>(age_def["advanceCost"].clone()) else {
         return;
     };

@@ -360,7 +360,10 @@ pub(super) fn build(world: &mut World, workers: &mut Workers, command: &SimComma
     else {
         return;
     };
-    if !building_available(world, owner, building_def_id) || def.cost.is_none() {
+    if !building_available(world, owner, building_def_id)
+        || !crate::mechanics::influence::available(world, owner, building_def_id)
+        || def.cost.is_none()
+    {
         return;
     }
     let Some(((width, height), price)) =
@@ -378,6 +381,10 @@ pub(super) fn build(world: &mut World, workers: &mut Workers, command: &SimComma
         width,
         height,
     };
+    if !crate::mechanics::influence::can_build(world, owner, building_def_id, rect) {
+        reject(world, owner, "outside_influence");
+        return;
+    }
     let planned = world.residents.is_some() && builder_ids.is_empty();
     let builders = builders(world, owner, builder_ids, &def);
     if (!planned && builders.is_empty()) || reject_treaty(world, owner, rect, &def) {

@@ -4,6 +4,16 @@
   "displayName": "桌面城市与编队",
   "dependencies": ["base"],
   "ruleset": "desktop_v1",
+  "entities": [
+    {"id":"estate_manor","name":"Estate Manor","displayName":"庄园宅邸","kind":"building","age":"dark","tags":["building","economic"],"cost":{"food":0,"wood":100,"gold":0,"stone":25},"trainTicks":0,"buildTicks":1000,"populationCost":0,"populationProvided":0,"formationRank":10,"footprint":{"shape":"grid","tilesX":2,"tilesY":2,"passabilityMask":3,"blocksMovement":true,"isGate":false},"health":{"maxHp":550,"armorByClass":{"melee":0,"pierce":7,"building":0,"fire":0},"regenPerMinute":0},"prosperityPoints":4,"visionRadiusTiles":3,"visualAssetKey":"house"},
+    {"id":"steppe_pasture","name":"Pasture","displayName":"牧场","kind":"building","age":"dark","tags":["building","economic","pasture"],"cost":{"food":0,"wood":60,"gold":0,"stone":0},"trainTicks":0,"buildTicks":800,"populationCost":0,"populationProvided":0,"formationRank":10,"footprint":{"shape":"grid","tilesX":2,"tilesY":2,"passabilityMask":3,"blocksMovement":true,"isGate":false},"health":{"maxHp":550,"armorByClass":{"melee":0,"pierce":7,"building":0,"fire":0},"regenPerMinute":0},"prosperityPoints":0,"visionRadiusTiles":3,"visualAssetKey":"farm"},
+    {"id":"steppe_slaughter_site","name":"Slaughter Site","displayName":"宰杀点","kind":"building","age":"dark","tags":["building","economic","drop_off"],"cost":{"food":0,"wood":50,"gold":0,"stone":0},"trainTicks":0,"buildTicks":700,"populationCost":0,"populationProvided":0,"formationRank":10,"footprint":{"shape":"grid","tilesX":2,"tilesY":2,"passabilityMask":3,"blocksMovement":true,"isGate":false},"health":{"maxHp":600,"armorByClass":{"melee":0,"pierce":7,"building":0,"fire":0},"regenPerMinute":0},"dropOffResources":["food"],"prosperityPoints":0,"visionRadiusTiles":6,"visualAssetKey":"mill"},
+    {"id":"aegis_hospital","name":"Order Hospital","displayName":"修道会医院","kind":"building","age":"castle","tags":["building","religious"],"cost":{"food":0,"wood":175,"gold":0,"stone":0},"trainTicks":0,"buildTicks":6800,"populationCost":0,"populationProvided":0,"formationRank":10,"footprint":{"shape":"grid","tilesX":3,"tilesY":3,"passabilityMask":3,"blocksMovement":true,"isGate":false},"health":{"maxHp":2100,"armorByClass":{"melee":2,"pierce":9,"building":0,"fire":0},"regenPerMinute":0},"production":{"trainableIds":["monk","hospitaller_standard","royal_longbowman"],"researchableIds":["m21_hospital_stations","herbal_medicine","illumination","theocracy_tithe"],"canAdvanceAge":false},"prosperityPoints":4,"visionRadiusTiles":6,"visualAssetKey":"monastery"},
+    {"id":"jousting_arena","name":"Royal Jousting Arena","displayName":"皇家比武场","kind":"building","age":"castle","tags":["building","unique_building","military","stable"],"cost":{"food":0,"wood":175,"gold":0,"stone":100},"trainTicks":0,"buildTicks":8400,"populationCost":0,"populationProvided":0,"formationRank":10,"footprint":{"shape":"grid","tilesX":3,"tilesY":3,"passabilityMask":3,"blocksMovement":true,"isGate":false},"health":{"maxHp":2200,"armorByClass":{"melee":3,"pierce":9,"building":0,"fire":0},"regenPerMinute":0},"production":{"trainableIds":["knight","hussar_raider","templar_paladin"],"researchableIds":["chivalric_tournaments"],"canAdvanceAge":false},"buildingAura":{"radiusTiles":7,"militaryTrainPct":25,"unitAttackPct":15,"prestigePer60Ticks":2},"visionRadiusTiles":8,"visualAssetKey":"jousting_arena"},
+    {"id":"steppe_herd_sheep","name":"Pasture Sheep","displayName":"牧羊","kind":"unit","age":"dark","tags":["unit","livestock"],"trainTicks":0,"buildTicks":0,"populationCost":0,"populationProvided":0,"formationRank":10,"footprint":{"shape":"circle","radiusMilli":260,"passabilityMask":1,"blocksMovement":false,"isGate":false},"health":{"maxHp":12,"armorByClass":{},"regenPerMinute":0},"locomotion":{"speedMilliPerTick":40,"turnRateDegPerTick":15},"visionRadiusTiles":2,"visualAssetKey":"sheep"},
+    {"id":"steppe_herd_horse","name":"Pasture Horse","displayName":"牧马","kind":"unit","age":"dark","tags":["unit","livestock"],"trainTicks":0,"buildTicks":0,"populationCost":0,"populationProvided":0,"formationRank":10,"footprint":{"shape":"circle","radiusMilli":260,"passabilityMask":1,"blocksMovement":false,"isGate":false},"health":{"maxHp":25,"armorByClass":{},"regenPerMinute":0},"locomotion":{"speedMilliPerTick":70,"turnRateDegPerTick":15},"visionRadiusTiles":2,"visualAssetKey":"horse"},
+    {"id":"steppe_camp_wagon","name":"Camp Wagon","displayName":"迁营车队","kind":"unit","age":"dark","tags":["unit","wagon"],"trainTicks":0,"buildTicks":0,"populationCost":0,"populationProvided":0,"formationRank":10,"footprint":{"shape":"circle","radiusMilli":260,"passabilityMask":1,"blocksMovement":false,"isGate":false},"health":{"maxHp":220,"armorByClass":{},"regenPerMinute":0},"locomotion":{"speedMilliPerTick":65,"turnRateDegPerTick":15},"visionRadiusTiles":2,"visualAssetKey":"trade_cart"}
+  ],
   "triggers": [{
     "id": "desktop_resident_economy",
     "name": "居民与工位",
@@ -50,7 +60,9 @@
         "workplaces": {
           "farm": {"slots": 2, "maxSlots": 3, "priority": "high", "resource": "food", "batchTicks": 120, "batchAmount": 8},
           "lumber_camp": {"slots": 2, "maxSlots": 3, "priority": "normal", "resource": "wood", "batchTicks": 160, "batchAmount": 8},
-          "mining_camp": {"slots": 2, "maxSlots": 3, "priority": "low", "resource": "gold", "batchTicks": 200, "batchAmount": 8}
+          "mining_camp": {"slots": 2, "maxSlots": 3, "priority": "low", "resource": "gold", "batchTicks": 200, "batchAmount": 8},
+          "steppe_pasture": {"slots": 1, "maxSlots": 1, "priority": "high", "resource": "food", "batchTicks": 220, "batchAmount": 1},
+          "steppe_slaughter_site": {"slots": 1, "maxSlots": 1, "priority": "high", "resource": "food", "batchTicks": 100, "batchAmount": 1}
         }
       }
     }]
@@ -128,6 +140,40 @@
               "meadow_sheep": "core_resource"
             },
             "siteBlockers": {"trail_boar": "wild_beasts"}
+          }
+        }
+      }
+    }]
+  }, {
+    "id": "desktop_civilization_mechanics",
+    "name": "时代进度与文明机制",
+    "event": "onTick",
+    "enabled": true,
+    "looping": true,
+    "conditions": [],
+    "actions": [{
+      "type": "civilization_mechanics",
+      "params": {
+        "civilizations": {
+          "aegis_kingdom": {
+            "exclusiveEntities": ["estate_manor","aegis_hospital"],
+            "mechanics": {
+              "ageProgress": {"transitions":[{"targetAge":"feudal","threshold":300,"sources":[{"kind":"prosperity","maxPoints":1000}]},{"targetAge":"castle","threshold":520,"sources":[{"kind":"prosperity","maxPoints":1000}]},{"targetAge":"imperial","threshold":800,"sources":[{"kind":"prosperity","maxPoints":1000}]}]},
+              "estate": {"manorDefId":"estate_manor","beneficiaryDefIds":["farm"],"radiusTiles":6,"gatherBonusBps":2500,"tithe":{"collectorDefId":"chapter_house","sourceResource":"food","targetResource":"gold","shareBps":800}},
+              "influence": {"anchors":[{"buildingDefId":"town_center","radiusTiles":13},{"buildingDefId":"estate_manor","radiusTiles":9},{"buildingDefId":"castle","radiusTiles":13}],"exemptBuildingDefIds":[]},
+              "ageBranch": {"transitions":[{"targetAge":"castle","choices":[{"id":"knightly_order","displayName":"骑士团","unlockEntityDefIds":["templar_paladin","jousting_arena"],"unlockTechIds":["chain_barding","ut_heavy_barding","ut_estate_lances"]},{"id":"monastic_order","displayName":"修道会","unlockEntityDefIds":["royal_longbowman","aegis_hospital"],"unlockTechIds":["sanctity","monastic_chronicles","sanctuary_alms"]}]}]}
+            }
+          },
+          "steppe_khanate": {
+            "exclusiveEntities": ["steppe_pasture","steppe_slaughter_site","steppe_camp_wagon","steppe_herd_sheep","steppe_herd_horse"],
+            "disabledEntities": ["farm","mill","stone_wall","stone_gate","keep_tower"],
+            "livestockCosts": {"scout_cavalry":{"livestockDefId":"steppe_herd_horse","count":1},"knight":{"livestockDefId":"steppe_herd_horse","count":1},"cavalry_archer":{"livestockDefId":"steppe_herd_horse","count":1},"templar_paladin":{"livestockDefId":"steppe_herd_horse","count":1},"steppe_mangudai":{"livestockDefId":"steppe_herd_horse","count":1},"cataphract":{"livestockDefId":"steppe_herd_horse","count":1},"nomad_horse_archer":{"livestockDefId":"steppe_herd_horse","count":1},"hussar_raider":{"livestockDefId":"steppe_herd_horse","count":1},"carbine_dragoon":{"livestockDefId":"steppe_herd_horse","count":1}},
+            "mechanics": {
+              "ageProgress": {"transitions":[{"targetAge":"feudal","threshold":120,"sources":[{"kind":"plunder","maxPoints":30},{"kind":"food","maxPoints":90}]},{"targetAge":"castle","threshold":210,"sources":[{"kind":"plunder","maxPoints":50},{"kind":"food","maxPoints":160}]},{"targetAge":"imperial","threshold":540,"sources":[{"kind":"plunder","maxPoints":140},{"kind":"food","maxPoints":400}]}]},
+              "herd": {"pastures":[{"pastureDefId":"steppe_pasture","livestockDefId":"steppe_herd_sheep","capacity":5,"birthIntervalTicks":220,"slaughterSiteDefIds":["steppe_slaughter_site"],"slaughterTicks":100,"foodPerAnimal":60,"captureRadiusMilli":6000},{"pastureDefId":"steppe_pasture","livestockDefId":"steppe_herd_horse","capacity":8,"birthIntervalTicks":300,"slaughterSiteDefIds":["steppe_slaughter_site"],"slaughterTicks":100,"foodPerAnimal":45,"captureRadiusMilli":6000}]},
+              "plunder": {"rewards":[{"trigger":"raid_resource","targetDefIds":["farm","lumber_camp","mining_camp","mill","steppe_pasture"],"amount":15,"perTargetCooldownTicks":160},{"trigger":"kill_unit","targetDefIds":["villager","militia","spearman","archer","scout_cavalry","knight"],"amount":12,"perTargetCooldownTicks":0},{"trigger":"destroy_building","targetDefIds":["house","farm","market","estate_manor","lumber_camp","mining_camp","barracks","town_center"],"amount":35,"perTargetCooldownTicks":0}],"ageCosts":[{"targetAge":"feudal","plunder":30,"resources":{"food":90,"wood":0,"gold":0,"stone":0}},{"targetAge":"castle","plunder":50,"resources":{"food":160,"wood":0,"gold":0,"stone":0}},{"targetAge":"imperial","plunder":140,"resources":{"food":400,"wood":0,"gold":0,"stone":0}}]},
+              "packable": {"recipes":[{"buildingDefId":"town_center","wagonDefId":"steppe_camp_wagon","packTicks":100,"unpackTicks":100},{"buildingDefId":"house","wagonDefId":"steppe_camp_wagon","packTicks":100,"unpackTicks":100},{"buildingDefId":"steppe_pasture","wagonDefId":"steppe_camp_wagon","packTicks":100,"unpackTicks":100},{"buildingDefId":"steppe_slaughter_site","wagonDefId":"steppe_camp_wagon","packTicks":100,"unpackTicks":100},{"buildingDefId":"stable","wagonDefId":"steppe_camp_wagon","packTicks":100,"unpackTicks":100},{"buildingDefId":"archery_range","wagonDefId":"steppe_camp_wagon","packTicks":100,"unpackTicks":100},{"buildingDefId":"barracks","wagonDefId":"steppe_camp_wagon","packTicks":100,"unpackTicks":100},{"buildingDefId":"lumber_camp","wagonDefId":"steppe_camp_wagon","packTicks":100,"unpackTicks":100},{"buildingDefId":"mining_camp","wagonDefId":"steppe_camp_wagon","packTicks":100,"unpackTicks":100},{"buildingDefId":"market","wagonDefId":"steppe_camp_wagon","packTicks":100,"unpackTicks":100},{"buildingDefId":"blacksmith","wagonDefId":"steppe_camp_wagon","packTicks":100,"unpackTicks":100},{"buildingDefId":"siege_workshop","wagonDefId":"steppe_camp_wagon","packTicks":100,"unpackTicks":100},{"buildingDefId":"monastery","wagonDefId":"steppe_camp_wagon","packTicks":100,"unpackTicks":100},{"buildingDefId":"university","wagonDefId":"steppe_camp_wagon","packTicks":100,"unpackTicks":100},{"buildingDefId":"dock","wagonDefId":"steppe_camp_wagon","packTicks":100,"unpackTicks":100},{"buildingDefId":"watch_tower","wagonDefId":"steppe_camp_wagon","packTicks":100,"unpackTicks":100},{"buildingDefId":"outpost","wagonDefId":"steppe_camp_wagon","packTicks":100,"unpackTicks":100},{"buildingDefId":"khan_ger_fort","wagonDefId":"steppe_camp_wagon","packTicks":100,"unpackTicks":100},{"buildingDefId":"ovoo_pasture","wagonDefId":"steppe_camp_wagon","packTicks":100,"unpackTicks":100}]}
+            }
           }
         }
       }

@@ -47,7 +47,7 @@ pub struct EntityDef {
     pub fields: BTreeMap<String, Value>,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct MapTemplate {
     pub id: String,
@@ -61,7 +61,7 @@ pub struct MapTemplate {
     pub fields: BTreeMap<String, Value>,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct RegistryWire {
     pack_ids: Vec<String>,
@@ -80,6 +80,23 @@ pub struct ContentRegistry {
 impl ContentRegistry {
     pub fn from_json(json: &[u8]) -> Result<Self, serde_json::Error> {
         let data: RegistryWire = serde_json::from_slice(json)?;
+        Self::from_wire(data)
+    }
+
+    pub(crate) fn with_entity_overlays(&self, rows: &[Value]) -> Result<Self, serde_json::Error> {
+        let mut data = self.data.clone();
+        for row in rows {
+            let id = row["id"].as_str();
+            if let Some(index) = id.and_then(|id| self.entity_indices.get(id)) {
+                data.entities[*index] = row.clone();
+            } else {
+                data.entities.push(row.clone());
+            }
+        }
+        Self::from_wire(data)
+    }
+
+    fn from_wire(data: RegistryWire) -> Result<Self, serde_json::Error> {
         let entities: Vec<_> = data
             .entities
             .iter()

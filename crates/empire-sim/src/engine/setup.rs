@@ -69,6 +69,11 @@ pub(super) fn assemble(
     {
         return Err(EngineError("map grids must match map dimensions".into()));
     }
+    let (registry, mechanics) = if config.ruleset == Some(RulesetId::DesktopV1) {
+        crate::mechanics::load(registry, &config.players)?
+    } else {
+        (registry, None)
+    };
     let regiments = (config.ruleset == Some(RulesetId::DesktopV1))
         .then(|| crate::regiments::Regiments::new(&registry))
         .transpose()?;
@@ -97,6 +102,7 @@ pub(super) fn assemble(
         config.reveal_mode.unwrap_or(RevealMode::Normal),
     );
     let mut w = World {
+        mechanics,
         territory,
         regiments,
         residents: if config.ruleset == Some(RulesetId::DesktopV1) {
