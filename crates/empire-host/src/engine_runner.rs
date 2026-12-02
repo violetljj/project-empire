@@ -11,11 +11,13 @@ use empire_sim::{content::ContentRegistry, engine::Engine};
 use serde::de::DeserializeOwned;
 use std::{collections::BTreeMap, sync::Arc};
 
+mod endgame;
 #[cfg(test)]
 mod tests;
+mod training;
 
 /// Owns one real headless engine on the host thread. A negative viewer selects the observer.
-pub(super) struct EngineRunner {
+pub struct EngineRunner {
     engine: Engine,
     viewer: i32,
     models: Arc<[String]>,
@@ -28,9 +30,12 @@ pub(super) struct EngineRunner {
     corpses: BTreeMap<u32, EntityView>,
     last_seen: LastSeen,
     opening_commands: Vec<SimCommand>,
+    endgame: endgame::SeatEndgame,
+    trained: Arc<std::sync::atomic::AtomicU32>,
 }
 impl EngineRunner {
-    pub(super) fn new(engine: Engine, viewer_player_id: i32) -> Self {
+    pub fn new(mut engine: Engine, viewer_player_id: i32) -> Self {
+        let trained = training::attach(&mut engine, viewer_player_id);
         let models: Arc<[String]> = engine
             .world()
             .registry
@@ -70,12 +75,14 @@ impl EngineRunner {
             corpses: BTreeMap::new(),
             last_seen: LastSeen::default(),
             opening_commands: Vec::new(),
+            endgame: endgame::SeatEndgame::default(),
+            trained,
         };
         runner.observe_world();
         runner
     }
 
-    pub(super) fn engine(&self) -> &Engine {
+    pub fn engine(&self) -> &Engine {
         &self.engine
     }
 
@@ -117,8 +124,15 @@ fn definitions<T: DeserializeOwned>(registry: &ContentRegistry, table: &str) -> 
         .collect()
 }
 
-impl SimRunner for EngineRunner {
-    fn tick(&mut self, commands: &[SimCommand]) {
+impl EngineRunner {
+    /// Sample the boundary after the authoritative step and before the host updates its projections.
+    pub fn tick_with_sim_boundary<T>(
+        &mut self,
+        commands: &[SimCommand],
+        boundary: impl FnOnce() -> T,
+    ) -> T {
+        // The initial world also carries setup events. Observe only this step's new events.
+        let first_event = self.engine.world().events.len();
         if self.opening_commands.is_empty() {
             self.engine.step(commands);
         } else {
@@ -127,6 +141,14 @@ impl SimRunner for EngineRunner {
             opening.extend_from_slice(commands);
             self.engine.step(&opening);
         }
+        let sample = boundary();
+        let world = self.engine.world();
+        self.endgame.observe(
+            world,
+            self.viewer,
+            &world.events[first_event..],
+            &self.trained,
+        );
         actor_view::update_deaths(
             &mut self.corpses,
             self.engine.world(),
@@ -134,9 +156,19 @@ impl SimRunner for EngineRunner {
             &self.model_index,
         );
         self.observe_world();
+        sample
+    }
+}
+
+impl SimRunner for EngineRunner {
+    fn tick(&mut self, commands: &[SimCommand]) {
+        self.tick_with_sim_boundary(commands, || ());
     }
     fn write_view(&self, out: &mut WorldView) {
         let w = self.engine.world();
+        out.total_entities = w.entities.len();
+        out.outcome.clone_from(&self.endgame.outcome);
+        out.summary.clone_from(&self.endgame.summary);
         out.map_width_tiles = w.map.width as u32;
         out.map_height_tiles = w.map.height as u32;
         out.model_ids = Arc::clone(&self.models);
@@ -147,6 +179,7 @@ impl SimRunner for EngineRunner {
         out.civilization_defs.clone_from(&self.civilization_defs);
         out.entities.clear();
         out.player_view = self.engine.player_view(self.viewer).map(|mut player| {
+            player.match_ended = self.match_ended();
             last_seen::hide_live_details(w, &mut player);
             Arc::new(player)
         });
@@ -207,6 +240,10 @@ impl SimRunner for EngineRunner {
     }
     fn state_hash(&self) -> u32 {
         self.engine.checkpoint_hash()
+    }
+    fn match_ended(&self) -> bool {
+        let world = self.engine.world();
+        world.game_over.is_some() || world.all_players_defeated
     }
     fn take_replay_commands(&mut self, _external: Vec<SimCommand>) -> Vec<SimCommand> {
         self.engine.take_replay_commands()

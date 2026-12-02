@@ -25,12 +25,12 @@ pub(super) fn fog_runner(
     let scout = world
         .entities
         .iter()
-        .find(|e| e.owner_id == viewer && e.def_id == "villager")
-        .ok_or_else(|| io::Error::other("fog scene has no local villager to scout"))?;
+        .find(|e| e.owner_id == viewer && e.def_id == "scout_cavalry")
+        .ok_or_else(|| io::Error::other("fog scene has no opening cavalry scout"))?;
     let (id, home_x, home_y) = (scout.id, scout.x, scout.y);
     let team = Some(world.players[&viewer].team);
 
-    // Sample the western two thirds with the villager's real line of sight. Each stop
+    // Sample the western two thirds with the opening scout's real line of sight. Each stop
     // uses regular observations, so terrain and previously visible actors are remembered
     // just as during a match. The eastern frontier stays unexplored.
     let mut stops = Vec::new();
@@ -71,8 +71,18 @@ mod tests {
         runner.write_view(&mut frame);
         let seat = frame.player_view.as_ref().unwrap();
         assert_eq!(seat.tick, 0);
-        assert!(seat.fog.iter().filter(|&&v| v == EXPLORED).count() > seat.fog.len() / 2);
-        assert!(seat.fog.iter().filter(|&&v| v == UNEXPLORED).count() > seat.fog.len() / 5);
+        let explored = seat.fog.iter().filter(|&&v| v == EXPLORED).count();
+        let unexplored = seat.fog.iter().filter(|&&v| v == UNEXPLORED).count();
+        assert!(
+            explored > seat.fog.len() / 2,
+            "{explored} of {} tiles remembered",
+            seat.fog.len()
+        );
+        assert!(
+            unexplored > seat.fog.len() / 5,
+            "{unexplored} of {} tiles unexplored",
+            seat.fog.len()
+        );
         let house = frame
             .remembered
             .iter()

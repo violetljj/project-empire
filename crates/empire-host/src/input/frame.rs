@@ -84,7 +84,7 @@ impl<'a> Frame<'a> {
     }
 
     pub fn can_submit(&self) -> bool {
-        if self.context.read_only {
+        if self.context.read_only || self.view.observing {
             return false;
         }
         if let Some(player) = self.native {

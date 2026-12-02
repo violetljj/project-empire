@@ -218,6 +218,28 @@ fn snapshot_replay(host: &HostRuntime) -> Result<ReplayDocument, Box<dyn Error>>
 }
 
 #[test]
+fn clock_controls_publish_while_paused_without_advancing_or_mutating_held_views() -> TestResult {
+    let fake = FakeSim::new(1);
+    let replay = fake.replay_header();
+    let host = HostRuntime::spawn(fake, replay, SimSpeed::Normal, true)?;
+    let feed = host.subscribe_views()?;
+    let opening = feed.recv_timeout(Duration::from_secs(1))?;
+    for expected in [SimSpeed::Double, SimSpeed::Quadruple, SimSpeed::Octuple] {
+        host.adjust_speed(true)?;
+        let state = feed.recv_timeout(Duration::from_secs(1))?;
+        assert_eq!((state.tick, state.paused, state.speed), (0, true, expected));
+    }
+    host.adjust_speed(true)?;
+    host.adjust_speed(false)?;
+    let slower = feed.recv_timeout(Duration::from_secs(1))?;
+    assert_eq!(slower.speed, SimSpeed::Quadruple);
+    host.toggle_pause()?;
+    assert!(!feed.recv_timeout(Duration::from_secs(1))?.paused);
+    assert_eq!((opening.tick, opening.paused, opening.speed), (0, true, SimSpeed::Normal));
+    Ok(())
+}
+
+#[test]
 fn paused_step_applies_commands_to_the_next_tick_and_records_wire_order() -> TestResult {
     let fake = FakeSim::new(10);
     let replay = fake.replay_header();

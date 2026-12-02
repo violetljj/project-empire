@@ -4,6 +4,203 @@ use crate::{blackwood, runner::RememberedView};
 
 use super::*;
 
+#[test]
+fn real_capitulation_freezes_the_seat_outcome_and_counts_only_completed_production() {
+    use crate::{
+        hud::HudState,
+        runner::{MatchResult, OutcomeReason},
+    };
+    use empire_contracts::{
+        generated::{ResourceType, SimCommandProposeTermsKind},
+        map::MapEntityPlacement,
+    };
+
+    let (registry, mut config) = blackwood::opening(blackwood::TEST_REGISTRY).unwrap();
+    for seat in &mut config.players {
+        seat.is_ai = false;
+    }
+    let mut engine = Engine::new_live(Arc::new(registry), config).unwrap();
+    let world = engine.world_mut();
+    let center = world
+        .entities
+        .iter()
+        .find(|e| e.owner_id == 0 && e.def_id == "town_center")
+        .unwrap()
+        .id;
+    world.flags.instant_build = true;
+    let placement = MapEntityPlacement {
+        def_id: "house".into(),
+        owner_id: 0,
+        tile_x: 10,
+        tile_y: 10,
+        facing_milli_deg: 0,
+        footprint_tiles_x: None,
+        footprint_tiles_y: None,
+    };
+    let house = world.spawn_entity_at_tile(&placement, false).unwrap();
+    world
+        .entities
+        .get_mut(house)
+        .unwrap()
+        .construction_work_total = 1;
+    let worker = world
+        .entities
+        .iter_mut()
+        .find(|e| e.owner_id == 0 && e.def_id == "villager")
+        .unwrap();
+    worker.x = placement.tile_x * 1000 - 100;
+    worker.y = placement.tile_y * 1000 + 500;
+    worker.action = empire_contracts::generated::EntityActionState::Building;
+    worker.target_entity_id = Some(house);
+    worker.waypoints.clear();
+    // A free reinforcement, like an age grant, must not count as a trained unit.
+    let free = world
+        .spawn_entity_at_tile(
+            &MapEntityPlacement {
+                def_id: "villager".into(),
+                ..placement
+            },
+            true,
+        )
+        .unwrap();
+    world.kill_entity(free);
+    world
+        .analytics
+        .as_mut()
+        .unwrap()
+        .record_deposit(0, ResourceType::Wood, 7);
+    let mut runner = EngineRunner::new(engine, 0);
+    runner.tick(&[
+        SimCommand::Train {
+            player_id: 0,
+            queued: None,
+            building_id: center,
+            unit_def_id: "villager".into(),
+            count: 1,
+        },
+        SimCommand::ProposeTerms {
+            player_id: 1,
+            queued: None,
+            target_player_id: 0,
+            subject_id: 1,
+            kind: SimCommandProposeTermsKind::Surrender,
+        },
+    ]);
+    assert!(runner.endgame.outcome.is_none());
+    assert!(
+        runner
+            .engine
+            .world()
+            .entities
+            .get(house)
+            .unwrap()
+            .is_complete
+    );
+    runner.engine.world_mut().kill_entity(house);
+    let offer = *runner.engine.world().terms_offers.keys().next().unwrap();
+    runner.take_events(&mut Vec::new());
+    runner.tick(&[SimCommand::RespondTerms {
+        player_id: 0,
+        queued: None,
+        offer_id: offer as i32,
+        accept: true,
+    }]);
+    let mut frame = WorldView {
+        tick: runner.engine.world().tick,
+        ..WorldView::default()
+    };
+    runner.write_view(&mut frame);
+    let outcome = frame.outcome.as_ref().unwrap();
+    assert_eq!(
+        (outcome.result, outcome.reason, outcome.tick),
+        (MatchResult::Victory, OutcomeReason::Surrender, 1)
+    );
+    let wire: serde_json::Value =
+        serde_json::from_str(&HudState::for_frame(&frame, &[], None).unwrap().wire()).unwrap();
+    assert_eq!(
+        wire["outcome"],
+        serde_json::json!({"result":"victory","reason":"surrender","tick":1})
+    );
+    assert_eq!(
+        wire["summary"],
+        serde_json::json!({
+            "durationMs":100, "unitsTrained":1, "unitsLost":1, "buildingsBuilt":1, "buildingsLost":1,
+            "resourcesCollected":{"food":0,"wood":7,"gold":0,"stone":0}
+        })
+    );
+    runner.take_events(&mut Vec::new());
+    runner.tick(&[]);
+    assert_eq!(runner.endgame.summary, frame.summary);
+}
+
+#[test]
+fn local_elimination_freezes_before_match_end_and_authoritative_causes_stay_distinct() {
+    use crate::runner::{MatchResult, OutcomeReason};
+    use empire_contracts::generated::SimEventPlayerDefeatedReason as Defeat;
+    use std::sync::atomic::AtomicU32;
+
+    let (registry, config) = blackwood::opening(blackwood::TEST_REGISTRY).unwrap();
+    let mut engine = Engine::new(Arc::new(registry), config).unwrap();
+    let world = engine.world_mut();
+    world.tick = 70;
+    world.players.get_mut(&0).unwrap().defeated = true;
+    let defeat = |cause| SimEvent::PlayerDefeated {
+        tick: 69,
+        player_id: 0,
+        reason: cause,
+        by_player_id: Some(1),
+    };
+    let trained = AtomicU32::new(0);
+    let mut early = endgame::SeatEndgame::default();
+    early.observe(world, 0, &[defeat(Defeat::Surrender)], &trained);
+    let frozen = early.outcome.clone().unwrap();
+    assert_eq!(
+        (frozen.result, frozen.reason, frozen.tick),
+        (MatchResult::Defeat, OutcomeReason::Surrender, 69)
+    );
+    for (raw, cause, reason) in [
+        ("wonder", Defeat::Countdown, OutcomeReason::Wonder),
+        ("relics", Defeat::Countdown, OutcomeReason::Relic),
+        (
+            "sacred_sites",
+            Defeat::Countdown,
+            OutcomeReason::SacredSites,
+        ),
+        ("regicide", Defeat::Regicide, OutcomeReason::Regicide),
+    ] {
+        world.game_over = Some(SimEvent::GameOver {
+            tick: 69,
+            winner_team: 2,
+            reason: raw.into(),
+        });
+        let mut victory = endgame::SeatEndgame::default();
+        victory.observe(world, 1, &[defeat(cause)], &trained);
+        assert_eq!(
+            victory.outcome.map(|o| (o.result, o.reason)),
+            Some((MatchResult::Victory, reason))
+        );
+        let mut loss = endgame::SeatEndgame::default();
+        loss.observe(world, 0, &[defeat(cause)], &trained);
+        assert_eq!(
+            loss.outcome.map(|o| (o.result, o.reason)),
+            Some((MatchResult::Defeat, reason))
+        );
+        early.observe(world, 0, &[], &trained);
+        assert_eq!(early.outcome.as_ref(), Some(&frozen));
+    }
+    world.game_over = None;
+    world.all_players_defeated = true;
+    world
+        .players
+        .values_mut()
+        .for_each(|seat| seat.defeated = true);
+    let runner = EngineRunner::new(engine, 0);
+    assert!(runner.match_ended());
+    let mut frame = WorldView::default();
+    runner.write_view(&mut frame);
+    assert!(frame.player_view.unwrap().match_ended);
+}
+
 fn observe(runner: &mut EngineRunner, tiles: &[[i32; 2]]) -> WorldView {
     let seats = [
         SightSeat {

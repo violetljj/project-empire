@@ -33,6 +33,22 @@ pub fn decode_action(message: &str) -> Option<DesktopHudActionRequest> {
     (!request.action_id.is_empty()).then_some(request)
 }
 
+/// Clock and end-screen buttons also work for spectators without a command card.
+pub fn apply_match_action(
+    request: &DesktopHudActionRequest,
+    host: &crate::runtime::HostRuntime,
+) -> Option<bool> {
+    let action = request.action_id.strip_prefix("match/")?;
+    Some(match action {
+        "pause" => host.toggle_pause().is_ok(),
+        "exit" => host.request_lobby(),
+        _ => action
+            .strip_prefix("speed/")
+            .and_then(crate::SimSpeed::parse_multiplier)
+            .is_some_and(|speed| host.set_speed(speed).is_ok()),
+    })
+}
+
 pub struct HudState {
     pub tick: u32,
     pub rally_applied: bool,
@@ -106,7 +122,8 @@ impl HudState {
             .player_view
             .as_deref()
             .filter(|view| view.tick == frame.tick)?;
-        let enabled = !view.defeated
+        let enabled = !frame.observing
+            && !view.defeated
             && !view.match_ended
             && context.is_none_or(|cx| {
                 !cx.read_only && cx.local_player_id.is_none_or(|id| id == view.player_id)
@@ -194,6 +211,10 @@ impl HudState {
             rally_point: rally_point.cloned(),
             state: DesktopHudState {
                 tick: view.tick,
+                speed: f64::from(frame.speed.multiplier()),
+                paused: frame.paused,
+                outcome: frame.outcome.clone(),
+                summary: frame.summary.clone(),
                 player_id: view.player_id,
                 age: view.age,
                 resources: view.resources.clone(),

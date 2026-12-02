@@ -16,6 +16,42 @@ pub enum SimSpeed {
 }
 
 impl SimSpeed {
+    const LEVELS: [Self; 5] = [
+        Self::Half,
+        Self::Normal,
+        Self::Double,
+        Self::Quadruple,
+        Self::Octuple,
+    ];
+
+    pub fn multiplier(self) -> f32 {
+        BASE_TICK.as_secs_f32() / self.period().as_secs_f32()
+    }
+
+    pub fn faster(self) -> Self {
+        Self::LEVELS
+            .iter()
+            .copied()
+            .find(|s| s.period() < self.period())
+            .unwrap_or(self)
+    }
+
+    pub fn slower(self) -> Self {
+        Self::LEVELS
+            .iter()
+            .rev()
+            .copied()
+            .find(|s| s.period() > self.period())
+            .unwrap_or(self)
+    }
+
+    pub fn parse_multiplier(text: &str) -> Option<Self> {
+        let value = text.parse::<f32>().ok()?;
+        Self::LEVELS
+            .into_iter()
+            .find(|level| level.multiplier() == value)
+    }
+
     pub(super) fn period(self) -> Duration {
         match self {
             Self::Half => BASE_TICK * 2,
@@ -62,6 +98,10 @@ impl TickClock {
 
     pub(super) fn is_paused(&self) -> bool {
         self.paused
+    }
+
+    pub(super) fn speed(&self) -> SimSpeed {
+        self.speed
     }
 
     pub(super) fn claim_tick(&mut self, now: Instant, ticks_in_burst: u8) -> bool {

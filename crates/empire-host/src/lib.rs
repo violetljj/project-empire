@@ -8,6 +8,7 @@ pub mod blackwood;
 mod clock;
 mod engine_runner;
 pub mod fake;
+pub mod headless;
 pub mod hud;
 pub mod input;
 mod last_seen;
@@ -20,6 +21,7 @@ pub mod skeleton_match;
 pub mod view;
 
 pub use clock::SimSpeed;
+pub use engine_runner::EngineRunner;
 
 #[cfg(test)]
 mod session_tests;

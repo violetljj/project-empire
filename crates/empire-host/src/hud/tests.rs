@@ -25,6 +25,72 @@ fn only_the_action_id_is_accepted_from_the_command_card() {
 }
 
 #[test]
+fn session_buttons_control_the_clock_and_only_exit_a_finished_match() {
+    use crate::SimSpeed;
+    use empire_contracts::generated::SimCommandProposeTermsKind;
+
+    let (host, _) =
+        crate::blackwood::spawn(crate::blackwood::TEST_REGISTRY, SimSpeed::Normal, true).unwrap();
+    let click = |id: &str| {
+        let message = serde_json::json!({ "type": "action", "actionId": id }).to_string();
+        apply_match_action(&decode_action(&message).unwrap(), &host)
+    };
+    let views = host.subscribe_views().unwrap();
+    let next = || views.recv_timeout(Duration::from_secs(2)).unwrap();
+    assert!(next().paused);
+    assert_eq!(click("match/exit"), Some(false));
+    assert_eq!(click("match/speed/3"), Some(false));
+    assert_eq!(click("build/house"), None);
+    for (id, expected) in [
+        ("0.5", SimSpeed::Half),
+        ("1", SimSpeed::Normal),
+        ("2", SimSpeed::Double),
+        ("4", SimSpeed::Quadruple),
+        ("8", SimSpeed::Octuple),
+        ("0.5", SimSpeed::Half),
+    ] {
+        assert_eq!(click(&format!("match/speed/{id}")), Some(true));
+        let view = next();
+        assert!(view.paused);
+        assert_eq!(view.speed, expected);
+    }
+    assert_eq!(click("match/pause"), Some(true));
+    assert!(!next().paused);
+    assert_eq!(click("match/pause"), Some(true));
+    while !next().paused {}
+
+    host.submit(SimCommand::ProposeTerms {
+        player_id: 1,
+        queued: None,
+        target_player_id: 0,
+        subject_id: 1,
+        kind: SimCommandProposeTermsKind::Surrender,
+    })
+    .unwrap();
+    host.step().unwrap();
+    let frame = next();
+    let offer = frame
+        .player_view
+        .as_ref()
+        .unwrap()
+        .incoming_offers
+        .first()
+        .unwrap();
+    host.submit(SimCommand::RespondTerms {
+        player_id: 0,
+        queued: None,
+        offer_id: offer.id,
+        accept: true,
+    })
+    .unwrap();
+    host.step().unwrap();
+    assert!(next().outcome.is_some());
+    assert_eq!(click("match/exit"), Some(true));
+    assert!(host.take_lobby_request());
+    assert!(!host.take_lobby_request());
+}
+
+#[test]
 fn publishes_the_local_seats_civilization() {
     let (host, _) = crate::blackwood::spawn(
         crate::blackwood::TEST_REGISTRY,
@@ -35,6 +101,10 @@ fn publishes_the_local_seats_civilization() {
     let state = HudState::for_frame(&host.sample_view().current, &[], None).expect("local seat");
     let wire: Value = serde_json::from_str(&state.wire()).expect("HUD wire");
     assert_eq!(wire["civId"], "aegis_kingdom");
+    assert_eq!(state.payload().speed, 1.0);
+    assert!(state.payload().paused);
+    assert_eq!(wire.get("outcome"), Some(&Value::Null));
+    assert_eq!(wire.get("summary"), Some(&Value::Null));
 }
 
 #[test]

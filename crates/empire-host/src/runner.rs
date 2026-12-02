@@ -6,6 +6,10 @@ use empire_contracts::{
     },
     map::MapDocument,
 };
+pub use empire_contracts::generated::{
+    DesktopHudOutcome as MatchOutcome, DesktopHudOutcomeReason as OutcomeReason,
+    DesktopHudOutcomeResult as MatchResult, DesktopHudSummary as PostMatchSummary,
+};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct EntityView {
@@ -62,9 +66,13 @@ pub struct RememberedView {
 
 /// Session-local world projection. Entity IDs are sorted and coordinates are in milli-tiles.
 /// Live entities use the x/y plane for the battlefield and z for elevation.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct WorldView {
     pub tick: u32,
+    pub speed: crate::SimSpeed,
+    pub paused: bool,
+    /// Spectators use the first seat's camera, fog and HUD, with local orders disabled.
+    pub observing: bool,
     /// Checksum captured at the last completed replay checkpoint.
     pub state_hash: u32,
     pub map_width_tiles: u32,
@@ -80,10 +88,19 @@ pub struct WorldView {
     /// Last observations on explored tiles that are no longer visible, sorted by ID.
     pub remembered: Vec<RememberedView>,
     pub player_view: Option<Arc<empire_sim::engine::PlayerView>>,
+    /// Number of live entities in the authoritative world, including neutral and hidden entities.
+    pub total_entities: usize,
+    /// The local seat's result and statistics are frozen at its first terminal event.
+    pub outcome: Option<MatchOutcome>,
+    pub summary: Option<PostMatchSummary>,
 }
 
 /// The simulation owned by the host thread, including its viewer-filtered projection.
 pub trait SimRunner: Send + 'static {
+    fn match_ended(&self) -> bool {
+        false
+    }
+
     /// Advance the currently open tick, accepting its complete command batch in delivery order.
     fn tick(&mut self, commands: &[SimCommand]);
 

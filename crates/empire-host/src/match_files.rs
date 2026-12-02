@@ -1,6 +1,6 @@
 use std::{env, fs, io, path::Path, sync::Arc};
 
-use empire_contracts::generated::SimCommand;
+use empire_contracts::generated::{ReplayPlayerAiDifficulty, SimCommand};
 use empire_sim::{
     content::ContentRegistry,
     engine::{Engine, MatchConfig, PlayerView, SeatController},
@@ -61,8 +61,18 @@ pub(super) fn create_engine(
     // The live host publishes replay checkpoints and records incoming orders.
     config.retain_history = Some(true);
     let viewer = config.players.first().map_or(-1, |player| player.player_id);
+    let observing = observe_from_env()?;
+    if observing {
+        for player in &mut config.players {
+            player.is_ai = true;
+            player
+                .ai_difficulty
+                .get_or_insert(ReplayPlayerAiDifficulty::Standard);
+        }
+    }
     let disabled_seats = match env::var("EMPIRE_AI").as_deref() {
         Err(env::VarError::NotPresent) | Ok("on") => Vec::new(),
+        Ok("off") if observing => Vec::new(),
         Ok("off") => config
             .players
             .iter()
@@ -84,6 +94,17 @@ pub(super) fn create_engine(
     Ok((engine, viewer))
 }
 
+fn observe_from_env() -> io::Result<bool> {
+    match env::var("EMPIRE_OBSERVE").as_deref() {
+        Ok("1") => Ok(true),
+        Ok("0") | Err(env::VarError::NotPresent) => Ok(false),
+        _ => Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "EMPIRE_OBSERVE must be 0 or 1",
+        )),
+    }
+}
+
 struct InactiveSeat;
 impl SeatController for InactiveSeat {
     fn should_decide(&self, _: u32, _: i32) -> bool {
@@ -101,7 +122,8 @@ pub(super) fn spawn_runner(
 ) -> io::Result<(HostRuntime, BattlefieldMap)> {
     let map = BattlefieldMap::from_opening(runner.engine().world());
     let replay = runner.engine().export_replay().map_err(io::Error::other)?;
-    HostRuntime::spawn(runner, replay, speed, paused).map(|runtime| (runtime, map))
+    HostRuntime::spawn_engine(runner, replay, speed, paused, observe_from_env()?)
+        .map(|runtime| (runtime, map))
 }
 
 fn read_json<T>(path: &Path, parse: impl FnOnce(&[u8]) -> serde_json::Result<T>) -> io::Result<T> {
