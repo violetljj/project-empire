@@ -1,20 +1,25 @@
+#[path = "research_evidence.rs"]
+mod evidence;
+#[path = "research_rankings.rs"]
+mod rankings;
+use rankings::{Choice, ResearchValues, Scope};
+#[path = "research_hooks.rs"]
+mod hooks;
+#[path = "research_modifiers.rs"]
+mod modifiers;
+
 use crate::ai::{
-    KnownHarvestJobs, OrderBudget, TacticalFrame, age_rank,
-    battlefield::{distance_sq, square},
-    harvest_scores::{resource_index, resource_key},
-    has_tag,
-    opening_plan::{OpeningCatalog, center},
-    resource_priorities::{ceil_quotient, resource_parts},
+    KnownHarvestJobs, OrderBudget, TacticalFrame, naval_building,
+    opening_plan::{OpeningCatalog, OpeningPlan, center},
+    resource_priorities::resource_parts,
 };
-use crate::engine::{VisibleEntityView as Unit, round_content_value};
-use empire_contracts::generated::{
-    AgeDef, EntityActionState as Action, EntityDef, ResourceType, SIM_TPS, SimCommand,
-    StatModifier, StatModifierOp, TechDef, WeaponDef,
-};
-use std::{cmp::Reverse, collections::BTreeMap};
+use crate::engine::VisibleEntityView as Unit;
+use empire_contracts::generated::{AgeDef, AgeId, EntityDef, ResourceBundle, SimCommand};
+pub(in crate::ai) use modifiers::gain as modifier_benefit;
+use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Default)]
-pub(super) struct OpeningResearch {
+pub(in crate::ai) struct OpeningResearch {
     active: BTreeMap<u32, ResearchOrder>,
 }
 
@@ -22,6 +27,28 @@ struct ResearchOrder {
     id: String,
     exclusive_group: Option<String>,
     end: u32,
+}
+
+#[derive(Clone, Copy)]
+pub(in crate::ai) struct ResearchContext<'a, 'world, 'rules> {
+    pub frame: &'a TacticalFrame<'world>,
+    pub config: &'a OpeningCatalog<'rules>,
+    pub harvest: &'a dyn KnownHarvestJobs,
+}
+
+pub(super) struct ResearchWindow<'a> {
+    pub workers: usize,
+    pub army: usize,
+    pub advancing: bool,
+    pub under_arms: bool,
+    pub recruit: Option<&'a EntityDef>,
+}
+
+#[derive(Default)]
+pub(in crate::ai) struct ResearchForecast<'a> {
+    pub tech_cost: Option<ResourceBundle>,
+    pub smith: Option<&'a EntityDef>,
+    pub signature_lab: Option<u32>,
 }
 
 impl OpeningResearch {
@@ -36,329 +63,316 @@ impl OpeningResearch {
                     .any(|e| e.id == host && e.is_complete)
         });
     }
-
     pub fn uses(&self, host: u32) -> bool {
         self.active.contains_key(&host)
     }
 
-    pub fn start(
+    fn has_slot(&self, frame: &TacticalFrame<'_>, budget: &OrderBudget<'_>, army: usize) -> bool {
+        self.active.len() < (army / 8).max(1)
+            || budget.funds().wood >= 350 && budget.funds().food >= 4 * worker_food(frame)
+    }
+
+    fn commission(
         &mut self,
         frame: &TacticalFrame<'_>,
         budget: &mut OrderBudget<'_>,
-        hosts: &[&Unit],
-        catalog: &OpeningCatalog<'_>,
-        advance: Option<&AgeDef>,
-        harvest: &dyn KnownHarvestJobs,
-    ) {
-        if frame.rules.micro_depth == 0 || !budget.can_issue_order() || catalog.techs.is_empty() {
-            return;
-        }
-        let worker_food = frame
-            .workers
-            .first()
-            .and_then(|e| frame.definition(e)?.cost.as_ref())
-            .map_or(0, |c| c.food);
-        let labs = || {
-            hosts.iter().copied().filter_map(|unit| {
-                let def = frame.definition(unit)?;
-                (center(Some(def)) && !catalog.disabled.contains(def.id.as_str()))
-                    .then_some((unit, def))
-            })
-        };
-        if labs().next().is_none() {
-            return;
-        }
-        let evidence = Evidence::observe(frame, harvest);
-        let max_starts = (frame.rules.burst / 3).clamp(1, 3);
-        for _ in 0..max_starts {
-            let pending_allowance = (frame.army.len() / 8).max(1);
-            let surplus = budget.funds().wood >= 350 && budget.funds().food >= 4 * worker_food;
-            if self.active.len() >= pending_allowance && !surplus {
-                break;
-            }
-            let choice = labs()
-                .filter(|(host, _)| budget.available(host.id))
-                .flat_map(|(host, def)| {
-                    catalog
-                        .techs
-                        .iter()
-                        .copied()
-                        .filter(move |tech| {
-                            tech.researched_at_ids.contains(&def.id)
-                                || def
-                                    .production
-                                    .as_ref()
-                                    .is_some_and(|p| p.researchable_ids.contains(&tech.id))
-                        })
-                        .map(move |tech| (host, tech))
-                })
-                .filter(|(_, tech)| {
-                    self.eligible(frame, catalog, tech) && budget.can_afford(&tech.cost)
-                })
-                .filter(|(_, tech)| {
-                    advance.is_none_or(|age| evidence.keeps_age_timing(budget, age, tech))
-                })
-                .filter_map(|(host, tech)| {
-                    let value = evidence.worker_protection(frame, tech);
-                    if value <= 0 {
-                        return None;
-                    }
-                    let horizon = i64::from(SIM_TPS)
-                        * if evidence.opponents.is_empty() {
-                            180
-                        } else {
-                            60
-                        };
-                    let price = resource_parts(&tech.cost).into_iter().sum::<i64>();
-                    let score = round_ratio(
-                        value * 100 * horizon,
-                        (100 + price) * (horizon + i64::from(tech.research_ticks)),
-                    );
-                    Some((host, tech, score))
-                })
-                .max_by_key(|(host, tech, score)| {
-                    (
-                        *score,
-                        Reverse(tech.research_ticks),
-                        Reverse(tech.id.as_str()),
-                        Reverse(host.id),
-                    )
-                });
-            let Some((host, tech, _)) = choice else {
-                break;
-            };
-            if !budget.issue(
-                SimCommand::Research {
-                    player_id: frame.view.player_id,
-                    queued: None,
-                    building_id: host.id,
-                    tech_id: tech.id.clone(),
-                },
-                Some(&tech.cost),
-            ) {
-                break;
-            }
-            self.active.insert(
-                host.id,
-                ResearchOrder {
-                    id: tech.id.clone(),
-                    exclusive_group: tech.exclusive_group.clone(),
-                    end: frame.view.tick + tech.research_ticks as u32,
-                },
-            );
-        }
-    }
-
-    fn eligible(
-        &self,
-        frame: &TacticalFrame<'_>,
-        catalog: &OpeningCatalog<'_>,
-        tech: &TechDef,
+        choice: Option<(u32, Choice<'_>)>,
     ) -> bool {
-        let completed = &frame.view.researched_tech_ids;
-        !completed.contains(&tech.id)
-            && tech
-                .requires_tech_ids
-                .iter()
-                .all(|id| completed.contains(id))
-            && !self.active.values().any(|o| {
-                o.id == tech.id
-                    || tech.exclusive_group.is_some() && o.exclusive_group == tech.exclusive_group
-            })
-            && tech.exclusive_group.as_ref().is_none_or(|group| {
-                !catalog
-                    .techs
-                    .iter()
-                    .any(|t| t.exclusive_group.as_ref() == Some(group) && completed.contains(&t.id))
-            })
+        let Some((host, choice)) = choice else {
+            return false;
+        };
+        if !budget.issue(
+            SimCommand::Research {
+                player_id: frame.view.player_id,
+                queued: None,
+                building_id: host,
+                tech_id: choice.tech.id.clone(),
+            },
+            Some(&choice.cost),
+        ) {
+            return false;
+        }
+        self.active.insert(
+            host,
+            ResearchOrder {
+                id: choice.tech.id.clone(),
+                exclusive_group: choice.tech.exclusive_group.clone(),
+                end: frame.view.tick + choice.tech.research_ticks as u32,
+            },
+        );
+        true
     }
-}
 
-#[derive(Default)]
-struct Evidence<'a> {
-    workers: BTreeMap<&'a str, (&'a EntityDef, i64)>,
-    opponents: Vec<&'a WeaponDef>,
-    town_under_fire: bool,
-    income_milli: [i64; 4],
-}
-
-impl<'a> Evidence<'a> {
-    fn observe(frame: &'a TacticalFrame<'_>, harvest: &dyn KnownHarvestJobs) -> Self {
-        let mut evidence = Self::default();
-        for enemy in frame.enemies.items() {
-            let weapon = frame
-                .enemy_definition(enemy)
-                .filter(|d| d.gatherer.is_none())
-                .and_then(|d| d.combat.as_ref()?.weapons.first());
-            if let Some(weapon) = weapon {
-                evidence.opponents.push(weapon);
-                evidence.town_under_fire |= frame.home.is_some_and(|home| {
-                    distance_sq(home, enemy) <= square(weapon.max_range_milli + 9000)
-                });
+    pub fn forecast<'a>(
+        &self,
+        context: ResearchContext<'_, '_, 'a>,
+        budget: &OrderBudget<'_>,
+        scores: &BTreeMap<&str, i64>,
+        busy: impl Fn(u32) -> bool,
+        signature_window: bool,
+    ) -> ResearchForecast<'a> {
+        let ResearchContext {
+            frame,
+            config,
+            harvest,
+        } = context;
+        if frame.view.age == AgeId::Dark && !signature_window {
+            return ResearchForecast::default();
+        }
+        let mut values = ResearchValues::new(frame, config, harvest, scores);
+        let hosts: Vec<_> = frame
+            .own
+            .items()
+            .iter()
+            .copied()
+            .filter(|e| {
+                !busy(e.id)
+                    && frame.definition(e).is_some_and(|d| {
+                        d.kind == empire_contracts::generated::EntityKind::Building
+                    })
+            })
+            .collect();
+        let ready: Vec<_> = hosts.iter().copied().filter(|e| e.is_complete).collect();
+        let mut tech_cost = values
+            .best(self, &ready, budget, None, false, |_| true)
+            .map(|(_, c)| c.cost);
+        let mut signature_lab = None;
+        if signature_window {
+            let land: Vec<_> = hosts
+                .into_iter()
+                .filter(|e| frame.definition(e).is_some_and(|d| !naval_building(d)))
+                .collect();
+            if let Some((_, c)) = values.best(self, &land, budget, None, true, |_| true) {
+                tech_cost = Some(c.cost);
+            }
+            if budget.can_issue_order() {
+                let paid: Vec<_> = land.into_iter().filter(|e| e.is_complete).collect();
+                signature_lab = values
+                    .best(self, &paid, budget, None, true, |c| budget.can_afford(c))
+                    .map(|(host, _)| host);
             }
         }
-        for unit in frame.own.items() {
-            let Some(def) = frame.definition(unit) else {
-                continue;
-            };
-            let Some(gather) = &def.gatherer else {
-                continue;
-            };
-            if unit.is_complete {
-                evidence.workers.entry(&def.id).or_insert((def, 0)).1 += 100;
-            }
-            if !matches!(unit.action, Action::Gathering | Action::Returning) {
-                continue;
-            }
-            let job = harvest
-                .job(unit.id)
-                .or_else(|| has_tag(def, "ship").then_some(ResourceType::Food))
-                .or_else(|| {
-                    if unit.action != Action::Gathering {
-                        return None;
+        let owned: BTreeSet<_> = frame
+            .own
+            .items()
+            .iter()
+            .map(|u| u.def_id.as_str())
+            .collect();
+        let mut smith = None;
+        let mut best_score = 0;
+        if frame.view.age != AgeId::Dark {
+            let all = Self::default();
+            for &d in &config.buildings {
+                if owned.contains(d.id.as_str()) {
+                    continue;
+                }
+                let options = values.choices(&all, d, budget, None, Scope::Military, &|_| true);
+                if let Some(first) = options.first() {
+                    let score = 2 * first.score + options.get(1).map_or(0, |c| c.score);
+                    if score > best_score {
+                        best_score = score;
+                        smith = Some(d)
                     }
-                    frame
-                        .resources
-                        .reports()
-                        .chain(frame.own.items().iter().copied())
-                        .filter_map(|node| {
-                            let dist = distance_sq(unit, node);
-                            let res = frame.definition(node)?.resource_node.as_ref()?;
-                            (dist <= square(1800) && node.resource_remaining.unwrap_or(0) > 0)
-                                .then_some((dist, node.id, res.resource_type))
-                        })
-                        .min_by_key(|&(dist, id, _)| (dist, id))
-                        .map(|(_, _, kind)| kind)
-                });
-            if let Some(job) = job {
-                evidence.income_milli[resource_index(job)] += i64::from(
-                    gather
-                        .gather_per_tick_milli
-                        .get(resource_key(job))
-                        .copied()
-                        .unwrap_or(0),
-                );
+                }
             }
         }
-        evidence.income_milli = evidence.income_milli.map(|income| income * 3 / 4);
-        evidence
+        ResearchForecast {
+            tech_cost,
+            smith,
+            signature_lab,
+        }
     }
 
-    fn keeps_age_timing(&self, budget: &OrderBudget<'_>, age: &AgeDef, tech: &TechDef) -> bool {
-        let (mut current, mut after) = (0, i64::from(tech.research_ticks));
-        for (((charge, stock), price), income) in resource_parts(&age.advance_cost)
-            .into_iter()
-            .zip(resource_parts(budget.funds()))
-            .zip(resource_parts(&tech.cost))
-            .zip(self.income_milli)
+    pub(super) fn signature(
+        &mut self,
+        context: ResearchContext<'_, '_, '_>,
+        budget: &mut OrderBudget<'_>,
+        plan: &OpeningPlan<'_>,
+        hosts: &[&Unit],
+    ) -> bool {
+        let ResearchContext {
+            frame,
+            config,
+            harvest,
+        } = context;
+        if !budget.can_issue_order() || !self.has_slot(frame, budget, frame.army.len()) {
+            return false;
+        }
+        let scores = borrow_scores(plan);
+        let choice = ResearchValues::new(frame, config, harvest, &scores).best(
+            self,
+            hosts,
+            budget,
+            None,
+            true,
+            |c| budget.can_afford(c),
+        );
+        self.commission(frame, budget, choice)
+    }
+
+    pub(super) fn port(
+        &mut self,
+        context: ResearchContext<'_, '_, '_>,
+        budget: &mut OrderBudget<'_>,
+        plan: &OpeningPlan<'_>,
+        dock: &Unit,
+        may_start: bool,
+        advancing: bool,
+    ) -> bool {
+        let ResearchContext {
+            frame,
+            config,
+            harvest,
+        } = context;
+        if self.uses(dock.id) {
+            return true;
+        }
+        if !may_start
+            || frame.rules.micro_depth == 0
+            || !budget.can_issue_order()
+            || !self.has_slot(frame, budget, frame.army.len())
         {
-            if charge == 0 {
-                continue;
-            }
-            let short = (charge - stock).max(0) * 1000;
-            let paid_short = (charge + price - stock).max(0) * 1000;
-            if income == 0 {
-                if paid_short > short {
+            return false;
+        }
+        let age = plan
+            .age
+            .filter(|a| !advancing && (frame.view.age == AgeId::Feudal || close_age(frame, a)));
+        let scores = borrow_scores(plan);
+        let choice = ResearchValues::new(frame, config, harvest, &scores).best(
+            self,
+            &[dock],
+            budget,
+            age,
+            false,
+            |c| budget.can_afford(c),
+        );
+        self.commission(frame, budget, choice)
+    }
+
+    pub(super) fn start(
+        &mut self,
+        context: ResearchContext<'_, '_, '_>,
+        budget: &mut OrderBudget<'_>,
+        hosts: &[&Unit],
+        plan: &OpeningPlan<'_>,
+        w: ResearchWindow<'_>,
+    ) {
+        let ResearchContext {
+            frame,
+            config,
+            harvest,
+        } = context;
+        if frame.rules.micro_depth == 0 || !budget.can_issue_order() || config.techs.is_empty() {
+            return;
+        }
+        let dark = frame.view.age == AgeId::Dark;
+        let saving = !w.advancing
+            && w.workers >= plan.age_workers
+            && plan.age.is_some_and(|a| close_age(frame, a));
+        let reserve = plan
+            .age
+            .filter(|_| !w.advancing && (saving || dark || frame.view.age == AgeId::Feudal));
+        let food = worker_food(frame);
+        let mut labs: Vec<_> = hosts
+            .iter()
+            .copied()
+            .filter(|e| {
+                let Some(d) = frame.definition(e) else {
+                    return false;
+                };
+                let tc = center(Some(d));
+                if dark && (!tc || w.workers < plan.worker_goal || w.advancing)
+                    || tc
+                        && (saving && !dark
+                            || w.workers < 16.min(plan.worker_goal) && budget.funds().food >= food)
+                {
                     return false;
                 }
-                continue;
-            }
-            current = current.max(ceil_quotient(short, income));
-            after = after.max(ceil_quotient(paid_short, income));
+                let first_screen =
+                    !frame.enemies.items().is_empty() && w.army < frame.rules.attack_size as usize;
+                let roster = crate::ai::trained_units(
+                    d,
+                    frame.view.age,
+                    config
+                        .nation
+                        .map(|n| n.civilization.unique_unit_id.as_str()),
+                    &config.disabled,
+                    &config.definitions,
+                );
+                !((w.under_arms || first_screen || w.advancing && w.army < plan.army_goal)
+                    && roster
+                        .iter()
+                        .any(|u| plan.military_scores.contains_key(&u.id)))
+            })
+            .collect();
+        if labs.is_empty() {
+            return;
         }
-        after <= current
-    }
-
-    // In the Dark Age the town center values protection against observed enemies,
-    // discounting health that a peaceful harvesting crew is unlikely to use.
-    fn worker_protection(&self, frame: &TacticalFrame<'_>, tech: &TechDef) -> i64 {
-        let age = age_rank(frame.view.age);
-        let divisor = if self.town_under_fire {
-            1
-        } else if self.opponents.is_empty() {
-            16
-        } else {
-            6
-        };
-        tech.modifiers
+        let scores = borrow_scores(plan);
+        let mut values = ResearchValues::new(frame, config, harvest, &scores);
+        let mut tc_researching = frame
+            .own
+            .items()
             .iter()
-            .filter(|m| {
-                m.condition.as_ref().is_none_or(|c| {
-                    c.min_age.is_none_or(|min| age_rank(min) <= age)
-                        && c.max_age.is_none_or(|max| age <= age_rank(max))
-                        && c.requires_tech.as_ref().is_none_or(|id| {
-                            id == &tech.id || frame.view.researched_tech_ids.contains(id)
-                        })
-                })
-            })
-            .map(|m| {
-                self.workers
-                    .values()
-                    .filter(|(def, _)| matches_modifier(def, m))
-                    .map(|(def, weight)| self.health_gain(def, m) * (weight / divisor))
-                    .sum::<i64>()
-            })
-            .sum()
-    }
-
-    fn health_gain(&self, def: &EntityDef, modifier: &StatModifier) -> i64 {
-        let Some(health) = &def.health else {
-            return 0;
-        };
-        let class = modifier.stat.strip_prefix("health.armorByClass.");
-        let (before, floor) = if let Some(class) = class {
-            (
-                i64::from(health.armor_by_class.get(class).copied().unwrap_or(0)),
-                6,
-            )
-        } else if modifier.stat == "health.maxHp" {
-            (i64::from(health.max_hp), 1)
-        } else {
-            return 0;
-        };
-        let scale = 10_000;
-        let Some(amount) = round_content_value(modifier.value.to_bits(), scale).map(i64::from)
-        else {
-            return 0;
-        };
-        let fixed = match modifier.op {
-            StatModifierOp::Add => before * i64::from(scale) + amount,
-            StatModifierOp::Mul => before * amount,
-            StatModifierOp::Set => amount,
-        };
-        let gain = round_ratio(fixed, i64::from(scale)) - before;
-        let baseline = round_ratio(100 * gain, before.max(floor));
-        let Some(class) = class.filter(|_| gain > 0 && !self.opponents.is_empty()) else {
-            return baseline;
-        };
-        let useful: i64 = self
-            .opponents
-            .iter()
-            .map(|weapon| {
-                let damage = i64::from(weapon.damage_by_class.get(class).copied().unwrap_or(0));
-                gain.min((damage - before).max(0))
-            })
-            .sum();
-        baseline * (25 + 125 * useful / (self.opponents.len() as i64 * gain)) / 100
+            .any(|e| self.uses(e.id) && center(frame.definition(e)));
+        for _ in 0..(frame.rules.burst / 3).clamp(1, 3) {
+            if !self.has_slot(frame, budget, w.army)
+                || w.under_arms
+                    && (!self.active.is_empty()
+                        || plan
+                            .first_producer
+                            .and_then(|yard| yard.cost.as_ref())
+                            .is_some_and(|cost| budget.funds().wood < cost.wood))
+                || !budget.can_issue_order()
+            {
+                break;
+            }
+            if w.workers < plan.worker_goal && tc_researching {
+                labs.retain(|e| !center(frame.definition(e)))
+            }
+            let choice = values.best(self, &labs, budget, reserve, false, |cost| {
+                budget.can_afford(cost)
+                    && (w.workers >= plan.worker_goal
+                        || cost.food == 0
+                        || budget.funds().food - cost.food >= food)
+                    && w.recruit.and_then(|u| u.cost.as_ref()).is_none_or(|r| {
+                        resource_parts(budget.funds())
+                            .into_iter()
+                            .zip(resource_parts(cost))
+                            .zip(resource_parts(r))
+                            .all(|((stock, charge), reserve)| stock - charge >= reserve)
+                    })
+            });
+            if let Some((host, _)) = &choice {
+                tc_researching |= labs
+                    .iter()
+                    .any(|e| e.id == *host && center(frame.definition(e)));
+            }
+            if !self.commission(frame, budget, choice) {
+                break;
+            }
+        }
     }
 }
-
-fn matches_modifier(def: &EntityDef, modifier: &StatModifier) -> bool {
-    let target = &modifier.target;
-    target
-        .def_ids
-        .as_ref()
-        .is_none_or(|ids| ids.is_empty() || ids.contains(&def.id))
-        && target
-            .tags
-            .as_ref()
-            .is_none_or(|tags| tags.iter().all(|tag| has_tag(def, tag)))
-        && target
-            .not_tags
-            .as_ref()
-            .is_none_or(|tags| tags.iter().all(|tag| !has_tag(def, tag)))
+fn worker_food(frame: &TacticalFrame<'_>) -> i32 {
+    frame
+        .workers
+        .first()
+        .and_then(|e| frame.definition(e)?.cost.as_ref())
+        .map_or(0, |c| c.food)
 }
-
+fn close_age(frame: &TacticalFrame<'_>, a: &AgeDef) -> bool {
+    resource_parts(&frame.view.resources)
+        .into_iter()
+        .zip(resource_parts(&a.advance_cost))
+        .all(|(s, p)| s * 4 >= p * 3)
+}
+fn borrow_scores<'a>(plan: &'a OpeningPlan<'_>) -> BTreeMap<&'a str, i64> {
+    plan.military_scores
+        .iter()
+        .map(|(k, v)| (k.as_str(), *v))
+        .collect()
+}
 fn round_ratio(numerator: i64, denominator: i64) -> i64 {
     (numerator + denominator / 2).div_euclid(denominator)
 }

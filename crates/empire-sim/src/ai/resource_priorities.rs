@@ -99,3 +99,142 @@ pub fn resource_priorities(
         ore_shortfall,
     }
 }
+use super::{TacticalFrame, WildlifeRoutes, can_harvest_on_land, scout_memory::position};
+use empire_contracts::generated::{EntityActionState as Action, ResourceType};
+
+pub(super) fn has_income(frame: &TacticalFrame<'_>, kind: ResourceType) -> bool {
+    if kind == ResourceType::Gold
+        && (frame.view.prosperity_tier > 0
+            || frame
+                .view
+                .visible_objectives
+                .iter()
+                .any(|site| site.sacred_owner_id == Some(frame.view.player_id)))
+    {
+        return true;
+    }
+    if frame.own.items().iter().any(|e| {
+        (e.action == Action::Trading
+            && e.trade_cargo_resource.unwrap_or(ResourceType::Gold) == kind)
+            || (e.action == Action::Returning && e.carry_type == Some(kind) && e.carry_amount > 0)
+    }) {
+        return true;
+    }
+    let Some(home) = frame.home else {
+        return false;
+    };
+    let from = position(home);
+    let routes = WildlifeRoutes::observe(frame);
+    let workable = |e: &crate::engine::VisibleEntityView| {
+        e.resource_remaining.unwrap_or(0) > 0
+            && frame.definition(e).is_some_and(|d| {
+                d.resource_node
+                    .as_ref()
+                    .is_some_and(|node| node.resource_type == kind)
+                    && can_harvest_on_land(d, e, frame.view.player_id)
+            })
+            && frame.safe_leg(&from, &position(e))
+            && routes.lane_open(&from, &position(e), 600)
+    };
+    frame.resources.reports().any(workable)
+        || kind == ResourceType::Food && frame.own.items().iter().copied().any(workable)
+}
+
+/// Reservations apply only to paid orders. Placement and price forecasts still see all funds.
+#[derive(Default)]
+pub(super) struct Investment {
+    building: Option<(String, ResourceBundle)>,
+    age: Option<(AgeId, ResourceBundle)>,
+    livelihood: std::collections::BTreeSet<String>,
+}
+
+impl Investment {
+    pub(super) fn new<'a>(
+        building: Option<&empire_contracts::generated::EntityDef>,
+        age: Option<&empire_contracts::generated::AgeDef>,
+        definitions: impl Iterator<Item = &'a empire_contracts::generated::EntityDef>,
+    ) -> Self {
+        let building = building.and_then(|d| Some((d.id.clone(), d.cost.clone()?)));
+        if building.is_none() && age.is_none() {
+            return Self::default();
+        }
+        Self {
+            building,
+            age: age.map(|a| (a.id, a.advance_cost.clone())),
+            livelihood: definitions
+                .filter(|d| {
+                    super::has_tag(d, "house")
+                        || super::has_tag(d, "drop_off")
+                        || d.resource_node.as_ref().is_some_and(|r| r.is_farm)
+                })
+                .map(|d| d.id.clone())
+                .collect(),
+        }
+    }
+
+    pub(super) fn blocks(
+        &self,
+        command: &empire_contracts::generated::SimCommand,
+        cost: &ResourceBundle,
+        funds: &ResourceBundle,
+    ) -> bool {
+        use empire_contracts::generated::SimCommand;
+        if self.building.is_none() && self.age.is_none() {
+            return false;
+        }
+        match command {
+            SimCommand::Build {
+                building_def_id, ..
+            } if self
+                .building
+                .as_ref()
+                .is_some_and(|(id, _)| id == building_def_id)
+                || cost.stone == 0
+                    && cost.gold == 0
+                    && self.livelihood.contains(building_def_id) =>
+            {
+                return false;
+            }
+            SimCommand::AdvanceAge { target_age, .. }
+                if self.age.as_ref().is_some_and(|(age, _)| age == target_age) =>
+            {
+                return false;
+            }
+            _ => {}
+        }
+        self.building
+            .iter()
+            .map(|(_, bill)| bill)
+            .chain(self.age.iter().map(|(_, bill)| bill))
+            .any(|bill| {
+                resource_parts(bill)
+                    .into_iter()
+                    .zip(resource_parts(cost))
+                    .zip(resource_parts(funds))
+                    .any(|((reserve, price), stock)| {
+                        reserve > 0 && price > 0 && stock - price < reserve
+                    })
+            })
+    }
+
+    pub(super) fn purchased(&mut self, command: &empire_contracts::generated::SimCommand) {
+        use empire_contracts::generated::SimCommand;
+        match command {
+            SimCommand::Build {
+                building_def_id, ..
+            } if self
+                .building
+                .as_ref()
+                .is_some_and(|(id, _)| id == building_def_id) =>
+            {
+                self.building = None
+            }
+            SimCommand::AdvanceAge { target_age, .. }
+                if self.age.as_ref().is_some_and(|(age, _)| age == target_age) =>
+            {
+                self.age = None
+            }
+            _ => {}
+        }
+    }
+}

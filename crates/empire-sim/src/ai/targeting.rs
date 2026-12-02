@@ -63,6 +63,13 @@ pub fn victory_building(kind: VictoryCountdownKind, definition: Option<&EntityDe
 }
 
 pub fn sacred_interception(view: &PlayerView) -> Option<&VisibleEntityView> {
+    sacred_interception_from(view, view.visible_objectives.iter())
+}
+
+pub(super) fn sacred_interception_from<'a>(
+    view: &PlayerView,
+    sites: impl Iterator<Item = &'a VisibleEntityView>,
+) -> Option<&'a VisibleEntityView> {
     if hostile_countdown(view)?.kind != VictoryCountdownKind::SacredSites {
         return None;
     }
@@ -81,8 +88,7 @@ pub fn sacred_interception(view: &PlayerView) -> Option<&VisibleEntityView> {
     if origins.is_empty() {
         origins.extend(view.own_entities.first());
     }
-    view.visible_objectives
-        .iter()
+    sites
         .filter(|site| {
             site.sacred_owner_id
                 .is_some_and(|owner| owner != view.player_id)

@@ -19,16 +19,16 @@ impl OpeningGuard {
         frame: &TacticalFrame<'_>,
         budget: &mut OrderBudget<'_>,
         micro: &mut UnitMicro,
-        scout: Option<u32>,
         abilities: &[AbilityDef],
     ) {
-        micro.break_lost_focus(frame, budget);
+        let scout = micro.scout_id;
         let field: Vec<_> = frame
             .army
             .iter()
             .copied()
             .filter(|unit| {
                 scout != Some(unit.id)
+                    && !micro.crews.boarding(unit.id)
                     && frame.definition(unit).is_some_and(|d| !has_tag(d, "siege"))
             })
             .collect();
@@ -154,49 +154,50 @@ fn worksite_threat<'a>(frame: &TacticalFrame<'a>, home: &Unit) -> Option<&'a Uni
 
 pub(super) fn choose_scout<'a>(
     frame: &TacticalFrame<'a>,
-    previous: Option<u32>,
     memory: &ScoutMemory,
-) -> Option<&'a Unit> {
-    let mobile = || {
-        frame
-            .army
-            .iter()
-            .copied()
-            .filter(|e| frame.definition(e).is_some_and(|d| !has_tag(d, "siege")))
-    };
-    if mobile().count() < frame.army.len()
-        && mobile().take(3).count() <= 2
-        && memory.contacts().any(|e| !e.vacated)
-    {
-        return None;
-    }
-    let fresh_cavalry = mobile().any(|u| {
-        u.hp * 2 >= u.max_hp
-            && frame
-                .definition(u)
-                .is_some_and(|d| has_tag(d, "light_cavalry"))
-    });
-    mobile()
-        .find(|u| previous == Some(u.id) && (u.hp * 4 >= u.max_hp || !fresh_cavalry))
-        .or_else(|| {
-            if memory.campaign_contacts().any(|e| !e.vacated)
-                && !mobile().any(|u| {
-                    frame
-                        .definition(u)
-                        .is_some_and(|d| has_tag(d, "light_cavalry"))
-                })
-            {
-                return None;
-            }
-            mobile()
-                .filter_map(|u| {
-                    let def = frame.definition(u)?;
-                    let rating = def.vision_radius_tiles
-                        * movement_speed(def)
-                        * if u.hp * 4 < u.max_hp { 1 } else { 4 };
-                    Some((u, rating))
-                })
-                .max_by_key(|(u, rating)| (*rating, Reverse(u.id)))
-                .map(|(u, _)| u)
+    micro: &mut UnitMicro,
+) -> (Option<&'a Unit>, bool) {
+    let mobile: Vec<_> = frame
+        .army
+        .iter()
+        .copied()
+        .filter(|e| {
+            !micro.crews.boarding(e.id) && frame.definition(e).is_some_and(|d| !has_tag(d, "siege"))
         })
+        .collect();
+    if mobile.len() < frame.army.len() && mobile.len() <= 2 && memory.contacts().any(|e| !e.vacated)
+    {
+        micro.scout_id = None;
+        return (None, false);
+    }
+    let light_horse = |u: &Unit| {
+        frame
+            .definition(u)
+            .is_some_and(|d| has_tag(d, "light_cavalry"))
+    };
+    let reinforcement = mobile
+        .iter()
+        .any(|u| u.hp * 2 >= u.max_hp && light_horse(u));
+    if let Some(previous) = mobile
+        .iter()
+        .copied()
+        .find(|u| Some(u.id) == micro.scout_id && (u.hp * 4 >= u.max_hp || !reinforcement))
+    {
+        return (Some(previous), false);
+    }
+    if memory.campaign_contacts().any(|e| !e.vacated) && !mobile.iter().any(|u| light_horse(u)) {
+        return (None, false);
+    }
+    let chosen = mobile
+        .into_iter()
+        .filter_map(|u| {
+            let d = frame.definition(u)?;
+            let rating =
+                d.vision_radius_tiles * movement_speed(d) * if u.hp * 4 < u.max_hp { 1 } else { 4 };
+            Some((u, rating))
+        })
+        .max_by_key(|(u, rating)| (*rating, Reverse(u.id)))
+        .map(|(u, _)| u);
+    micro.set_scout(chosen.map(|u| u.id));
+    (chosen, true)
 }

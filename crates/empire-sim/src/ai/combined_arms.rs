@@ -237,7 +237,7 @@ fn distance_from(point: &Vec2i, b: &Unit) -> i64 {
     dist_milli(point.x, point.y, b.x, b.y)
 }
 
-fn center(units: &[&Unit]) -> Vec2i {
+pub(super) fn center(units: &[&Unit]) -> Vec2i {
     let x: i64 = units.iter().map(|u| i64::from(u.x)).sum();
     let y: i64 = units.iter().map(|u| i64::from(u.y)).sum();
     let len = units.len() as i64;

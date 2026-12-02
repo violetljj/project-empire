@@ -89,6 +89,7 @@ impl UnitMicro {
             return None;
         }
         self.scout_goal = Some((frontier.point.clone(), tick));
+        memory.record_destination(frontier.sector, tick);
         Some(frontier)
     }
 

@@ -1,11 +1,15 @@
 #[path = "opening_campaign.rs"]
 mod campaign;
+#[path = "cavalry_raid.rs"]
+mod cavalry_raid;
+#[path = "civic_monks.rs"]
+mod civic_monks;
 #[path = "opening_guard.rs"]
 mod defense;
 #[path = "opening_muster.rs"]
 mod muster;
 #[path = "opening_production.rs"]
-mod production;
+pub(in crate::ai) mod production;
 #[path = "opening_settlement.rs"]
 mod settlement;
 
@@ -16,13 +20,14 @@ use production::OpeningProduction;
 
 use super::allied_reports::OpeningBrief;
 use super::harbor_survey::{HarborOptions, HarborSurvey};
+use super::market_exchange::{MarketExchange, investment};
 use super::opening_plan::{OpeningCatalog, OpeningForecast, OpeningPlan};
 use super::trade_governance::TradeGovernance;
 use super::{
     AiCatalog, BasePlanner, BudgetObservation, CivicHerding, DiplomacyAgent, EconomyManager,
     EdictSituation, OrderBudget, OrderHistory, PostureDirector, ResourceMemory, ScoutMemory,
     SeatCadence, SightGrid, TacticalFrame, TreatyMuster, UnitMicro, WildlifeOrders, WorkerShelter,
-    cadence_phase, choose_economic_policy, choose_edict, difficulty_rules, observe_sight,
+    cadence_phase, choose_edict, difficulty_rules, observe_sight,
 };
 use crate::engine::{PlayerView, SeatController};
 use empire_contracts::generated::{
@@ -98,10 +103,12 @@ struct OpeningSeat {
     economy: EconomyManager,
     base: BasePlanner,
     herd: CivicHerding,
+    monks: civic_monks::CivicMonks,
+    market: MarketExchange,
     trade: TradeGovernance,
     harbor: HarborSurvey,
+    field_defenses: super::fieldworks::FieldDefenses,
     wildlife: WildlifeOrders,
-    scout: Option<u32>,
     micro: UnitMicro,
     defense: OpeningGuard,
     muster: OpeningMuster,
@@ -129,10 +136,12 @@ impl OpeningSeat {
             economy: EconomyManager::default(),
             base: BasePlanner::default(),
             herd: CivicHerding::default(),
+            monks: civic_monks::CivicMonks::default(),
+            market: MarketExchange::default(),
             trade: TradeGovernance::default(),
             harbor: HarborSurvey::default(),
+            field_defenses: super::fieldworks::FieldDefenses::default(),
             wildlife: WildlifeOrders::default(),
-            scout: None,
             micro: UnitMicro::default(),
             defense: OpeningGuard::default(),
             muster: OpeningMuster::default(),
@@ -184,6 +193,7 @@ impl OpeningSeat {
                 .flat_map(|n| n.disabled_entities.iter().map(String::as_str))
                 .collect(),
             techs: catalog.researchable(view).collect(),
+            research_tree: &catalog.technologies,
         };
         let age = catalog
             .ages
@@ -206,16 +216,18 @@ impl OpeningSeat {
             self.campaign
                 .prepare(&frame, &mut budget, &self.sight, &self.memory, treaty);
         self.published_intent = Some(briefing.operation.intent.clone());
-        let plan = OpeningPlan::from_observations(
+        let mut plan = OpeningPlan::from_observations(
             &frame,
             &self.memory,
-            &budget,
+            &mut budget,
             &mut self.strategy,
             &config,
             OpeningForecast {
                 age,
                 advancing,
                 operation: &briefing.operation,
+                production: &self.production,
+                harvest: self.economy.jobs(),
             },
         );
         self.cadence.observe(view);
@@ -231,9 +243,36 @@ impl OpeningSeat {
             age.filter(|_| !advancing).map(|a| &a.advance_cost),
         );
         let sources = self.economy.observe_sources(&frame);
+        if let Some(lab) = plan
+            .signature_lab
+            .and_then(|id| frame.own.items().iter().copied().find(|e| e.id == id))
+            && !frame.enemies.items().iter().any(|e| {
+                frame.enemy_definition(e).is_some_and(|d| {
+                    d.kind == empire_contracts::generated::EntityKind::Unit
+                        && d.combat.is_some()
+                        && d.gatherer.is_none()
+                })
+            })
+            && frame.view.victory_countdown.is_none()
+        {
+            self.production.start_signature(
+                &frame,
+                &mut budget,
+                &config,
+                &plan,
+                self.economy.jobs(),
+                lab,
+            );
+        }
         let idle =
             frame.workers.len() <= 4 && frame.workers.iter().all(|e| e.action == Action::Idle);
-        if (first || idle)
+        let crisis_mode = super::countdown_mode(view).filter(|mode| {
+            !treaty && (!briefing.operation.recall || *mode == super::CountdownMode::Hold)
+        });
+        let crisis = crisis_mode.is_some();
+        if !crisis
+            && view.age == empire_contracts::generated::AgeId::Dark
+            && (first || idle)
             && frame.workers.len() < plan.age_workers
             && plan.threat.is_none()
             && view.population < view.population_cap
@@ -241,24 +280,17 @@ impl OpeningSeat {
             self.economy
                 .start_crew(&frame, &mut budget, &config.buildings, &sources);
         }
-        if let Some(policy) = choose_economic_policy(
-            &frame,
-            &budget,
-            catalog,
-            self.economy.jobs(),
-            plan.posture,
-            false,
-        ) {
-            budget.issue(
-                SimCommand::SetEconomicPolicy {
-                    player_id: view.player_id,
-                    queued: None,
-                    policy_id: policy.id.clone(),
-                },
-                None,
+        let reserving_prestige = !crisis
+            && super::imperial_governance::govern(
+                &frame,
+                &mut budget,
+                catalog,
+                &config,
+                self.economy.jobs(),
+                plan.posture,
             );
-        }
-        if !treaty
+        if !reserving_prestige
+            && !treaty
             && let Some(edict) = choose_edict(
                 &frame,
                 &budget,
@@ -267,7 +299,7 @@ impl OpeningSeat {
                     posture: plan.posture,
                     advance: age,
                     busy_yards: self.production.military_jobs(&frame),
-                    crisis: None,
+                    crisis: crisis_mode,
                     disabled: &config.disabled,
                 },
             )
@@ -281,6 +313,10 @@ impl OpeningSeat {
                 None,
             );
         }
+        if !crisis {
+            self.market
+                .run(&frame, &mut budget, &config, &plan, advancing);
+        }
         self.wildlife
             .run(&frame, &mut budget, &catalog.technologies, false);
         if !treaty {
@@ -291,11 +327,32 @@ impl OpeningSeat {
         let harbor = HarborOptions {
             buildings: &coastal_sites,
             jobs: self.economy.jobs(),
-            crisis: false,
+            unique_units: nation.map(|n| &n.unique_units),
+            screen_timber: plan.age_site.and_then(|d| d.cost.as_ref()).map(|c| c.wood),
+            crisis,
             disabled: &config.disabled,
         };
-        self.harbor
-            .launch_pioneer(&frame, &mut budget, &mut self.base, &self.memory, &harbor);
+        self.harbor.launch_pioneer(
+            &frame,
+            &mut budget,
+            &mut self.base,
+            &self.memory,
+            &harbor,
+            |budget, dock, may_start| {
+                self.production.port_research(
+                    production::research::ResearchContext {
+                        frame: &frame,
+                        config: &config,
+                        harvest: self.economy.jobs(),
+                    },
+                    budget,
+                    &plan,
+                    dock,
+                    may_start,
+                    advancing,
+                )
+            },
+        );
         self.harbor.inspect_stalled_scout(
             &frame,
             &mut budget,
@@ -308,41 +365,58 @@ impl OpeningSeat {
         } else {
             0
         });
-        let guarded_sector = if treaty || briefing.explicit {
-            None
-        } else {
-            self.scout
-                .and_then(|id| frame.army.iter().find(|u| u.id == id))
-                .and_then(|scout| {
-                    self.micro.protect_scout(
-                        &frame,
-                        &self.memory,
-                        &mut budget,
-                        scout,
-                        &catalog.abilities,
-                    )
-                })
-        };
         if !treaty && !briefing.explicit {
-            self.defense.run(
-                &frame,
-                &mut budget,
-                &mut self.micro,
-                self.scout,
-                &catalog.abilities,
-            );
+            self.micro.siege_discipline(&frame, &mut budget);
+        }
+        if !treaty && !briefing.explicit {
+            if let Some(scout) = self
+                .micro
+                .scout_id
+                .and_then(|id| frame.army.iter().copied().find(|u| u.id == id))
+            {
+                self.micro.protect_scout(
+                    &frame,
+                    &self.memory,
+                    &mut budget,
+                    scout,
+                    &catalog.abilities,
+                );
+            }
+            self.micro.break_lost_focus(&frame, &mut budget);
+            if let Some(home) = frame.home {
+                self.muster
+                    .withdraw_from_forts(&frame, &mut budget, &mut self.micro, home);
+                self.micro
+                    .crews
+                    .update(&frame, &self.memory, &mut budget, self.micro.scout_id);
+            }
+            self.defense
+                .run(&frame, &mut budget, &mut self.micro, &catalog.abilities);
         }
         self.herd.manage(&frame, &mut budget);
+        self.monks.manage(&frame, &mut budget);
         self.trade.manage(&frame, &mut budget, &plan.demand.weights);
         self.economy.repair(&frame, &mut budget, None);
         budget.use_economic_lane();
         self.base.resume(&frame, &mut budget);
+        let market = (!crisis)
+            .then(|| investment(&frame, &budget, &config, &plan))
+            .flatten();
+        if let Some(cost) = market.and_then(|def| def.cost.as_ref())
+            && budget.funds().wood < cost.wood
+        {
+            plan.demand.weights.wood += ((cost.wood - budget.funds().wood + 1) / 2).min(60);
+        }
         settlement::develop(
             &frame,
             &mut budget,
             &mut self.base,
-            &self.economy,
-            &sources,
+            &mut self.economy,
+            settlement::Sites {
+                sources: &sources,
+                market,
+                tiers: &catalog.prosperity_tiers,
+            },
             &config,
             &plan,
         );
@@ -354,10 +428,16 @@ impl OpeningSeat {
             &mut self.base,
             self.economy.jobs(),
         );
+        self.field_defenses.run(
+            &frame,
+            &mut budget,
+            &config,
+            &mut self.base,
+            plan.age.filter(|_| !advancing).map(|a| &a.advance_cost),
+        );
         self.economy
             .gather(&frame, &mut budget, &plan.demand, &sources, handoff, false);
         budget.use_tactical_lane(0);
-        let mut scouted_sector = None;
         if treaty {
             self.campaign
                 .issue(&frame, &mut budget, &self.sight, &briefing, treaty);
@@ -367,34 +447,38 @@ impl OpeningSeat {
             .issue(&frame, &mut budget, &self.sight, &briefing, treaty)
             && let Some(home) = frame.home
         {
-            let scout = choose_scout(&frame, self.scout, &self.memory);
-            let destination = scout
-                .filter(|unit| self.scout != Some(unit.id))
-                .and_then(|unit| {
-                    self.scout = Some(unit.id);
-                    self.micro.set_scout(self.scout);
-                    self.micro.protect_scout(
-                        &frame,
-                        &self.memory,
-                        &mut budget,
-                        unit,
-                        &catalog.abilities,
-                    )
-                });
+            cavalry_raid::order(
+                &frame,
+                &self.memory,
+                &mut budget,
+                &mut self.micro,
+                plan.posture,
+            );
+            let (scout, assigned) = choose_scout(&frame, &self.memory, &mut self.micro);
+            if let Some(scout) = scout.filter(|_| assigned) {
+                self.micro.protect_scout(
+                    &frame,
+                    &self.memory,
+                    &mut budget,
+                    scout,
+                    &catalog.abilities,
+                );
+            }
             self.muster.gather(
                 &frame,
                 &self.memory,
                 &mut budget,
                 &mut self.micro,
                 scout.map(|unit| unit.id),
+                plan.posture,
             );
-            scouted_sector = destination.or_else(|| {
+            if let Some(scout) = scout {
                 self.micro
-                    .scout(&frame, &self.memory, &mut budget, scout?, home)
-            });
-        }
-        for sector in [guarded_sector, scouted_sector].into_iter().flatten() {
-            self.memory.record_destination(sector.sector, view.tick);
+                    .scout(&frame, &self.memory, &mut budget, scout, home);
+            }
+            if !frame.army.is_empty() {
+                self.micro.finish_tactical(&frame);
+            }
         }
         self.base.finish_decision(budget.commands());
         budget.into_commands()

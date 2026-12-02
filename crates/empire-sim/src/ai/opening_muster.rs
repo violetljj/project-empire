@@ -1,7 +1,7 @@
 use crate::ai::{
     CombinedArms, MarchOrder, OrderBudget, ScoutMemory, TacticalFrame, UnitMicro, assault_size,
     battlefield::{distance_sq, square},
-    breaks_buildings, can_storm, clear_siege_shot, escorted, has_tag, primary_weapon,
+    breaks_buildings, escorted, has_tag,
     scout_memory::position,
     structure_priority,
 };
@@ -9,15 +9,67 @@ use crate::engine::VisibleEntityView as Unit;
 use crate::math::{dist_milli, normalize_milli};
 use empire_contracts::generated::{EntityActionState as Action, EntityKind, FormationType, Vec2i};
 use std::{cmp::Reverse, collections::BTreeSet};
+#[path = "endgame_sweep.rs"]
+mod endgame_sweep;
+#[path = "field_advance.rs"]
+mod field;
+#[path = "siege_column.rs"]
+mod siege_column;
+use crate::ai::Posture;
 
 #[derive(Default)]
 pub(super) struct OpeningMuster {
     deployed: BTreeSet<u32>,
+    sweep: endgame_sweep::EndgameSweep,
     assembling_since: Option<u32>,
     combined: CombinedArms,
 }
 
 impl OpeningMuster {
+    pub fn withdraw_from_forts(
+        &mut self,
+        frame: &TacticalFrame<'_>,
+        budget: &mut OrderBudget<'_>,
+        micro: &mut UnitMicro,
+        home: &Unit,
+    ) {
+        let home = position(home);
+        for fort in frame.forts.forts() {
+            let exposed = crate::ai::exposed_at_fort(frame, budget, fort);
+            if exposed.is_empty() {
+                continue;
+            }
+            let from = crate::ai::combined_arms::center(&exposed);
+            let target = if frame.safe_leg(&from, &home) {
+                home.clone()
+            } else {
+                crate::ai::unit_micro::away_from_point(
+                    frame,
+                    &from,
+                    &fort.position,
+                    fort.radius + 1600,
+                )
+            };
+            micro.move_units(
+                frame,
+                budget,
+                &exposed,
+                MarchOrder {
+                    key: &format!("withdraw-fort-{}", fort.id),
+                    target: &target,
+                    assault: false,
+                    formation: FormationType::Box,
+                    interval: 80,
+                },
+            );
+            for unit in exposed {
+                self.deployed.remove(&unit.id);
+                budget.hold(&[unit.id]);
+            }
+        }
+        micro.hold_withdrawing(frame, budget);
+    }
+
     pub fn gather(
         &mut self,
         frame: &TacticalFrame<'_>,
@@ -25,6 +77,7 @@ impl OpeningMuster {
         budget: &mut OrderBudget<'_>,
         orders: &mut UnitMicro,
         scout: Option<u32>,
+        posture: Posture,
     ) {
         let Some(home) = frame.home else {
             return;
@@ -33,7 +86,7 @@ impl OpeningMuster {
             .army
             .iter()
             .copied()
-            .filter(|u| Some(u.id) != scout)
+            .filter(|u| Some(u.id) != scout && !orders.crews.boarding(u.id))
             .collect();
         if frame.rules.micro_depth == 0 && force.len() >= (frame.rules.attack_size + 2) as usize {
             let mut guards: Vec<_> = force
@@ -63,8 +116,10 @@ impl OpeningMuster {
             })
         });
         let Some(mark) = objective else {
+            self.sweep.run(frame, memory, budget, orders, &force, home);
             return;
         };
+        self.sweep.release(&mut self.deployed);
         let objective = &mark.entity;
         self.deployed.retain(|id| force.iter().any(|u| u.id == *id));
         let old: Vec<_> = force
@@ -116,7 +171,18 @@ impl OpeningMuster {
                         && distance_sq(u, objective) < distance_sq(home, objective)
             })
             .collect();
-        let target_size = assault_size(frame.view.age, frame.profile) as usize;
+        let opening = assault_size(frame.view.age, frame.profile) as usize;
+        let massing = matches!(
+            frame.view.age,
+            empire_contracts::generated::AgeId::Castle
+                | empire_contracts::generated::AgeId::Imperial
+        ) && frame.workers.len() >= 28
+            && force.len() >= 40;
+        let target_size = if massing {
+            (force.len() * 2 / 3).clamp(40, 100)
+        } else {
+            opening
+        };
         let now = frame.view.tick;
         if assembly.len() >= 4 {
             self.assembling_since.get_or_insert(now);
@@ -154,16 +220,19 @@ impl OpeningMuster {
             && frame.safe_leg(&rally, &position(objective));
         let required = if last_stand {
             frame.rules.attack_size as usize
-        } else if raid && old.is_empty() {
+        } else if massing
+            && (self
+                .assembling_since
+                .is_some_and(|since| now - since >= 900)
+                || frame.view.population_cap - frame.view.population < 3)
+        {
+            opening.min(target_size)
+        } else if !massing && raid && old.is_empty() {
             target_size.min(5)
         } else {
             target_size
         };
-        let radius = if frame.view.age == empire_contracts::generated::AgeId::Imperial {
-            6500
-        } else {
-            4800
-        };
+        let radius = if target_size >= 20 { 6500 } else { 4800 };
         for lead in &assembly {
             let column: Vec<_> = assembly
                 .iter()
@@ -171,6 +240,11 @@ impl OpeningMuster {
                 .filter(|u| distance_sq(u, lead) <= square(radius))
                 .collect();
             let engines = column.iter().filter(|u| siege(frame, u)).count();
+            let strength = column.len()
+                + column
+                    .iter()
+                    .map(|u| orders.crews.size(u.id))
+                    .sum::<usize>();
             let troops = column.len() - engines;
             let siege_opening = engines > 0
                 && troops >= 4
@@ -179,7 +253,7 @@ impl OpeningMuster {
                     .assembling_since
                     .is_some_and(|since| now - since >= 900);
             if (!siege_opening
-                && column.len() < required
+                && strength < required
                 && !(engines > 0 && troops >= 2 && frame.workers.is_empty()))
                 || (engines > 0 && troops < 2)
             {
@@ -194,7 +268,6 @@ impl OpeningMuster {
             .copied()
             .filter(|u| self.deployed.contains(&u.id))
             .collect();
-        self.advance(frame, budget, orders, &column, objective);
         let mustering: Vec<_> = recruits
             .into_iter()
             .filter(|unit| {
@@ -216,122 +289,59 @@ impl OpeningMuster {
                 interval: 160,
             },
         );
-    }
-
-    fn advance(
-        &self,
-        frame: &TacticalFrame<'_>,
-        budget: &mut OrderBudget<'_>,
-        orders: &mut UnitMicro,
-        column: &[&Unit],
-        objective: &Unit,
-    ) {
-        let Some(lead) = column
-            .iter()
-            .min_by_key(|u| (distance_sq(u, objective), u.id))
-        else {
-            return;
-        };
-        let origin = position(lead);
-        let troops: Vec<_> = column
+        let column = siege_column::detach(frame, memory, budget, orders, column);
+        let depth = frame.rules.micro_depth;
+        let mounted: Vec<_> = column
             .iter()
             .copied()
-            .filter(|u| !siege(frame, u))
+            .filter(|u| frame.definition(u).is_some_and(|d| has_tag(d, "cavalry")))
+            .take(5.min(column.len() / 3))
             .collect();
-        let siege_ready = column
-            .iter()
-            .any(|u| siege(frame, u) && escorted(u, &troops));
-        for &gun in column
-            .iter()
-            .filter(|u| siege(frame, u) && escorted(u, &troops))
+        let raid_target = if posture != Posture::Defend
+            && (depth >= 2 || depth > 0 && posture == Posture::Raid)
+            && column.len() >= (frame.rules.attack_size + 2) as usize
+            && mounted.len() >= 4
         {
-            let Some(weapon) = frame.definition(gun).and_then(primary_weapon) else {
-                continue;
-            };
-            let reach = weapon.max_range_milli + 2500;
-            let fort = frame
-                .enemies
-                .near(&position(gun), reach)
-                .into_iter()
-                .copied()
-                .filter(|e| {
-                    let distance = distance_sq(gun, e);
-                    distance <= square(reach)
-                        && distance >= square(weapon.min_range_milli)
-                        && frame
-                            .enemy_definition(e)
-                            .is_some_and(|d| d.kind == EntityKind::Building)
-                        && clear_siege_shot(frame, gun, e)
+            known
+                .iter()
+                .filter(|s| {
+                    frame
+                        .enemy_definition(&s.entity)
+                        .is_some_and(|d| d.gatherer.is_some())
                 })
-                .max_by_key(|e| {
-                    let def = frame.enemy_definition(e);
-                    (
-                        e.id == objective.id,
-                        def.and_then(primary_weapon).is_some(),
-                        structure_priority(def),
-                        Reverse(distance_sq(gun, e)),
-                        Reverse(e.id),
-                    )
-                });
-            if let Some(fort) = fort {
-                orders.focus(frame, budget, &[gun], fort);
-                budget.hold(&[gun.id]);
+                .min_by_key(|s| (distance_sq(mounted[0], &s.entity), s.entity.id))
+                .map(|s| &s.entity)
+        } else {
+            None
+        };
+        if raid_target.is_some() {
+            field::Advance {
+                memory,
+                objective,
+                raid: raid_target,
             }
+            .run(frame, budget, orders, &self.combined, &mounted);
         }
-        let contacts: Vec<_> = frame
-            .enemies
-            .near(&origin, 7300)
+        let available: Vec<_> = column
             .into_iter()
-            .copied()
-            .filter(|e| {
-                e.owner_id >= 0
-                    && distance_sq(lead, e) <= square(7300)
-                    && (siege_ready || can_storm(frame, column, e))
-                    && frame.forts.safe_leg(&origin, &position(e), Some(e.id))
+            .filter(|u| {
+                budget.available(u.id)
+                    && (raid_target.is_none() || !mounted.iter().any(|r| r.id == u.id))
             })
             .collect();
-        if !contacts.is_empty() {
-            if frame.rules.micro_depth == 0 {
-                if let Some(target) = contacts.iter().min_by_key(|e| (distance_sq(lead, e), e.id)) {
-                    orders.focus(frame, budget, column, target);
-                }
-            } else {
-                self.combined
-                    .engage(frame, budget, orders, column, &contacts, false);
-            }
-        }
-        let target = position(objective);
-        let approaching: Vec<_> = column
-            .iter()
-            .copied()
-            .filter(|u| budget.available(u.id) && (!siege(frame, u) || escorted(u, &troops)))
-            .collect();
-        let breach = (siege_ready || can_storm(frame, column, objective)).then_some(objective.id);
-        let target = if frame.forts.safe_leg(&origin, &target, breach) {
-            target
+        let columns = if depth >= 2 {
+            crate::ai::march_columns(&available, Some(&position(objective)))
         } else {
-            let Some(post) = frame.forts.observation_post(
-                frame.view.map_width,
-                frame.view.map_height,
-                &origin,
-                &target,
-            ) else {
-                return;
-            };
-            post
+            vec![available]
         };
-        orders.move_units(
-            frame,
-            budget,
-            &approaching,
-            MarchOrder {
-                key: "field-assault",
-                target: &target,
-                assault: true,
-                formation: FormationType::Line,
-                interval: 160,
-            },
-        );
+        for units in columns {
+            field::Advance {
+                memory,
+                objective,
+                raid: None,
+            }
+            .run(frame, budget, orders, &self.combined, &units);
+        }
     }
 }
 
