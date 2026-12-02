@@ -4,9 +4,12 @@
 //! corner marks of a viewfinder around a selected building, the same shapes at half strength for hover,
 //! and the footprint grid of a building being placed (warm white when legal, red when not). An order
 //! just given is acknowledged by a ring closing on its point, or a flash of its target's mark, and
-//! anything hurt and in focus wears a thin health bar.
-//! Render owns only `Marks`; `from_input` fills it from the input module's `InputPresentation`.
-//! `EMPIRE_MARKS_DEMO=1` instead marks the local town and its people, for look review without a mouse.
+//! anything hurt and in focus wears a thin health bar. A selected building of the player's that has a
+//! rally point shows it: a dashed trail over the ground to a small flag, drawn over trees and roofs.
+//! Render owns only `Marks`; `from_input` fills it from the input module's `InputPresentation`, and
+//! `rallies_from_view` the rally points from the player's view.
+//! `EMPIRE_MARKS_DEMO=1` instead marks the local town and its people, for look review without a mouse;
+//! `EMPIRE_MARKS_DEMO=rally` selects its buildings too, to show their rally points.
 use std::f32::consts::FRAC_PI_2;
 
 use bevy::prelude::*;
@@ -23,6 +26,8 @@ pub struct Marks {
     pub placement: Vec<(IVec2, IVec2, bool)>,
     /// Orders just given, acknowledged on the ground: (point, target, hostile, app seconds given).
     pub pings: Vec<(Vec2, Option<u32>, bool, f32)>,
+    /// Rally points of selected buildings: (building centre, its radius, the point), in tiles.
+    pub rallies: Vec<(Vec2, f32, Vec2)>,
     /// Look review only: show every focused actor hurt by a different amount.
     pub demo_hurt: bool,
 }
@@ -53,8 +58,9 @@ impl Plugin for MarksPlugin {
             .init_gizmo_group::<PlacementGizmos>()
             .init_gizmo_group::<BarGizmos>()
             .add_systems(Startup, configure)
-            .add_systems(Update, (draw_marks, draw_bars));
-        if std::env::var("EMPIRE_MARKS_DEMO").is_ok_and(|v| v == "1") {
+            .add_systems(Update, (draw_marks, draw_bars))
+            .add_systems(Update, rallies_from_view.before(draw_marks));
+        if std::env::var("EMPIRE_MARKS_DEMO").is_ok_and(|v| v == "1" || v == "rally") {
             app.add_systems(Update, demo_marks.before(draw_marks));
         } else {
             app.add_systems(Update, from_input.after(empire_client_core::InputPresentationReady).before(draw_marks));
@@ -147,6 +153,7 @@ fn draw_marks(
     field: Option<Res<BattlefieldMap>>,
     time: Res<Time>,
     actors: Query<(&ActorMark, &GlobalTransform)>,
+    camera: Query<&GlobalTransform, With<Camera3d>>,
     mut gizmos: Gizmos<MarkGizmos>,
     mut placement: Gizmos<PlacementGizmos>,
 ) {
@@ -155,6 +162,11 @@ fn draw_marks(
         return;
     }
     let now = time.elapsed_secs();
+    if let Ok(view) = camera.single() {
+        for &(from, radius, point) in &marks.rallies {
+            rally(&mut placement, &field, from, radius, point, view.right().as_vec3(), now);
+        }
+    }
     // An order focuses like a lens: a ring closes on the point and fades (red for an attack).
     for &(point, target, hostile, given) in &marks.pings {
         let t = ((now - given) / PING).clamp(0.0, 1.0);
@@ -213,6 +225,36 @@ fn draw_marks(
     }
 }
 
+/// A rally point: a dashed trail over the ground from the building's edge, a small ring where the units
+/// gather, and a pennant on a pole, turned to the camera so it always reads as a flag, stirring a little.
+fn rally(gizmos: &mut Gizmos<PlacementGizmos>, map: &BattlefieldMap, from: Vec2, radius: f32, point: Vec2, right: Vec3, now: f32) {
+    let trail = point - from;
+    let length = trail.length();
+    let start = radius + 0.5;
+    if length > start + 0.4 {
+        let dir = trail / length;
+        let (dash, gap) = (0.32, 0.22);
+        let mut at = start;
+        while at < length - 0.3 {
+            let end = (at + dash).min(length - 0.3);
+            let (a, b) = (from + dir * at, from + dir * end);
+            gizmos.line(on_ground(map, a.x, a.y), on_ground(map, b.x, b.y), WARM.with_alpha(0.5));
+            at = end + gap;
+        }
+    }
+    let base = on_ground(map, point.x, point.y);
+    gizmos.circle(Isometry3d::new(base, Quat::from_rotation_x(FRAC_PI_2)), 0.22, WARM.with_alpha(0.8)).resolution(24);
+    let top = base + Vec3::Y * 1.3;
+    gizmos.line(base, top, WARM);
+    // The pennant: from the pole's top down a third of a tile, out to a tip that rises and falls slowly.
+    let drop = Vec3::Y * 0.38;
+    let tip = top - drop * 0.5 + right * (0.6 + 0.03 * (now * 1.7).sin()) + Vec3::Y * 0.05 * (now * 2.3).sin();
+    for i in 0..=6 {
+        let t = i as f32 / 6.0;
+        gizmos.line(top - drop * t, tip, WARM.with_alpha(if i == 0 || i == 6 { 1.0 } else { 0.7 }));
+    }
+}
+
 /// A straight edge laid over the ground in short steps, so it follows slopes instead of cutting through them.
 fn edge(gizmos: &mut Gizmos<PlacementGizmos>, map: &BattlefieldMap, a: (f32, f32), b: (f32, f32), colour: Color) {
     let steps = ((b.0 - a.0).abs() + (b.1 - a.1).abs()).ceil().max(1.0) as usize * 2;
@@ -259,14 +301,43 @@ fn from_input(
     }));
 }
 
+/// Rally points of the selected buildings, from the local player's view (positions in milli-tiles).
+fn rallies_from_view(runtime: Option<Res<empire_client_core::HostRuntime>>, mut marks: ResMut<Marks>) {
+    let Some(runtime) = runtime else { return };
+    let rallies = if marks.selected.is_empty() {
+        Vec::new()
+    } else {
+        let sample = runtime.sample_view();
+        let Some(view) = sample.current.player_view.as_ref() else { return };
+        let tiles = |x: i32, y: i32| Vec2::new(x as f32, y as f32) / 1000.0;
+        view.own_entities
+            .iter()
+            .filter(|e| marks.selected.binary_search(&e.id).is_ok())
+            .filter_map(|e| {
+                let point = e.rally_point.as_ref()?;
+                let radius = e.footprint_tiles_x.unwrap_or(1).max(e.footprint_tiles_y.unwrap_or(1)) as f32 / 2.0;
+                Some((tiles(e.x, e.y), radius, tiles(point.x, point.y)))
+            })
+            .collect()
+    };
+    if marks.rallies != rallies {
+        marks.rallies = rallies;
+    }
+}
+
 /// Look review: select the first seat's units, hover its town centre, preview a legal and a blocked house.
 fn demo_marks(field: Option<Res<BattlefieldMap>>, time: Res<Time>, actors: Query<&ActorMark>, mut marks: ResMut<Marks>) {
     let Some(field) = field else { return };
     let Some(start) = field.document.player_starts.first() else { return };
     let mut selected: Vec<u32> = actors.iter().filter(|m| m.unit).map(|m| m.id).collect();
+    marks.hovered = actors.iter().filter(|m| m.building).map(|m| m.id).min();
+    // With `EMPIRE_MARKS_DEMO=rally` the buildings are selected too, to show their rally points.
+    if std::env::var("EMPIRE_MARKS_DEMO").is_ok_and(|v| v == "rally") {
+        selected.extend(actors.iter().filter(|m| m.building).map(|m| m.id));
+        marks.hovered = None;
+    }
     selected.sort_unstable();
     marks.selected = selected;
-    marks.hovered = actors.iter().filter(|m| m.building).map(|m| m.id).min();
     marks.demo_hurt = true;
     let base = IVec2::new(start.tile_x, start.tile_y);
     marks.placement = vec![(base + IVec2::new(4, 3), IVec2::new(2, 2), true), (base + IVec2::new(-6, 3), IVec2::new(2, 2), false)];
