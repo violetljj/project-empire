@@ -1,14 +1,18 @@
-use std::sync::Arc;
+use std::{collections::BTreeMap, sync::Arc};
 
+pub use empire_contracts::generated::{
+    DesktopHudOutcome as MatchOutcome, DesktopHudOutcomeReason as OutcomeReason,
+    DesktopHudOutcomeResult as MatchResult, DesktopHudSummary as PostMatchSummary,
+};
 use empire_contracts::{
     generated::{
         AgeDef, CivilizationDef, DesktopEntityActivity, ResourceType, SimCommand, SimEvent, TechDef,
     },
     map::MapDocument,
 };
-pub use empire_contracts::generated::{
-    DesktopHudOutcome as MatchOutcome, DesktopHudOutcomeReason as OutcomeReason,
-    DesktopHudOutcomeResult as MatchResult, DesktopHudSummary as PostMatchSummary,
+use empire_sim::{
+    economy::residents::{CityEntityView, CityPlayerView},
+    engine::World,
 };
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -88,11 +92,36 @@ pub struct WorldView {
     /// Last observations on explored tiles that are no longer visible, sorted by ID.
     pub remembered: Vec<RememberedView>,
     pub player_view: Option<Arc<empire_sim::engine::PlayerView>>,
+    /// City details for this seat's homes, workplaces and residents, including its sheltered residents.
+    pub city_entities: BTreeMap<u32, CityEntityView>,
+    pub city_player: Option<CityPlayerView>,
     /// Number of live entities in the authoritative world, including neutral and hidden entities.
     pub total_entities: usize,
     /// The local seat's result and statistics are frozen at its first terminal event.
     pub outcome: Option<MatchOutcome>,
     pub summary: Option<PostMatchSummary>,
+}
+
+impl WorldView {
+    pub(crate) fn project_city(&mut self, world: &World) {
+        self.city_entities.clear();
+        let Some((city, seat)) = world.residents.as_ref().zip(self.player_view.as_deref()) else {
+            self.city_player = None;
+            return;
+        };
+        self.city_player = Some(city.player_view(seat.player_id));
+        for id in seat
+            .own_entities
+            .iter()
+            .map(|entity| entity.id)
+            .chain(seat.own_passengers.iter().copied())
+        {
+            let detail = city.entity_view(id);
+            if detail != CityEntityView::default() {
+                self.city_entities.insert(id, detail);
+            }
+        }
+    }
 }
 
 /// The simulation owned by the host thread, including its viewer-filtered projection.

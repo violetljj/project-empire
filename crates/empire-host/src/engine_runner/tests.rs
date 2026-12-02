@@ -5,6 +5,70 @@ use crate::{blackwood, runner::RememberedView};
 use super::*;
 
 #[test]
+fn city_hud_only_publishes_the_viewing_seats_economy() {
+    use crate::hud::HudState;
+    use empire_contracts::{
+        generated::{RevealMode, RulesetId, SIM_TPS},
+        map::MapEntityPlacement,
+    };
+
+    let (registry, mut config) = blackwood::opening(blackwood::TEST_REGISTRY).unwrap();
+    config.ruleset = Some(RulesetId::DesktopV1);
+    config.reveal_mode = Some(RevealMode::Visible);
+    for player in &mut config.players {
+        player.is_ai = false;
+    }
+    let mut engine = Engine::new_live(Arc::new(registry), config).unwrap();
+    let houses = [0, 1].map(|owner| {
+        engine
+            .world_mut()
+            .spawn_entity_at_tile(
+                &MapEntityPlacement {
+                    def_id: "house".into(),
+                    owner_id: owner,
+                    tile_x: 10 + 6 * owner,
+                    tile_y: 10,
+                    facing_milli_deg: 0,
+                    footprint_tiles_x: None,
+                    footprint_tiles_y: None,
+                },
+                true,
+            )
+            .unwrap()
+    });
+    let mut runner = EngineRunner::new(engine, 0);
+    for _ in 0..SIM_TPS {
+        runner.tick(&[]);
+    }
+    let mut frame = WorldView {
+        tick: runner.engine.world().tick,
+        ..WorldView::default()
+    };
+    runner.write_view(&mut frame);
+    assert!(frame.city_entities.contains_key(&houses[0]));
+    assert!(!frame.city_entities.contains_key(&houses[1]));
+    let hud = HudState::for_frame(&frame, &houses, None).unwrap();
+    let seat = frame.city_player.as_ref().unwrap();
+    assert_eq!(hud.payload().prosperity, Some(seat.prosperity));
+    assert_eq!(
+        hud.payload().resident_counts.as_ref(),
+        Some(&seat.resident_counts)
+    );
+    assert_eq!(hud.payload().need_gaps.as_ref(), Some(&seat.need_gaps));
+    let selected = &hud.payload().selection;
+    let own = selected
+        .iter()
+        .find(|item| item.entity_id == houses[0])
+        .unwrap();
+    let enemy = selected
+        .iter()
+        .find(|item| item.entity_id == houses[1])
+        .unwrap();
+    assert!(own.house_tier.is_some() && own.unmet_needs.is_some());
+    assert!(enemy.residents.is_none() && enemy.unmet_needs.is_none());
+}
+
+#[test]
 fn real_capitulation_freezes_the_seat_outcome_and_counts_only_completed_production() {
     use crate::{
         hud::HudState,

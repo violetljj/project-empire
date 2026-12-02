@@ -145,7 +145,17 @@ impl HudState {
                     .entry(e.def_id.clone())
                     .or_insert_with(|| def.display_name.clone());
                 let kind = def.kind;
+                let city = frame.city_entities.get(&e.id).cloned().unwrap_or_default();
                 Some(DesktopHudSelectionItem {
+                    workers: city.workers,
+                    output: city.output,
+                    stop_reason: city.stop_reason,
+                    residents: city.residents,
+                    capacity: city.capacity,
+                    house_tier: city.house_tier,
+                    unmet_needs: city.unmet_needs,
+                    resident_state: city.resident_state,
+                    draft_group_id: city.draft_group_id,
                     entity_id: e.id,
                     owner_id: e.owner_id,
                     def_id: e.def_id.clone(),
@@ -210,6 +220,15 @@ impl HudState {
             rally_target,
             rally_point: rally_point.cloned(),
             state: DesktopHudState {
+                prosperity: frame.city_player.as_ref().map(|city| city.prosperity),
+                need_gaps: frame
+                    .city_player
+                    .as_ref()
+                    .map(|city| city.need_gaps.clone()),
+                resident_counts: frame
+                    .city_player
+                    .as_ref()
+                    .map(|city| city.resident_counts.clone()),
                 tick: view.tick,
                 speed: f64::from(frame.speed.multiplier()),
                 paused: frame.paused,

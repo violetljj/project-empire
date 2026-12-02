@@ -1,5 +1,6 @@
 //! Repeatable desktop review matches on the built-in Blackwood Pass seed.
 mod battle;
+mod city_life;
 mod economy;
 mod fog;
 mod town;
@@ -45,6 +46,7 @@ fn create_runner(
     };
     match name {
         "opening" => (),
+        "city_life" => city_life::prepare(&mut config, home),
         "economy" => economy::prepare(&mut config.map, home),
         "battle" => battle::prepare(&mut config.map, home),
         "town" => town::prepare(&mut config, home),
@@ -52,19 +54,29 @@ fn create_runner(
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
                 format!(
-                    "unknown desktop scenario {name:?}; expected opening, economy, battle, town or fog"
+                    "unknown desktop scenario {name:?}; expected opening, economy, battle, town, city_life or fog"
                 ),
             ));
         }
     }
-    let (engine, viewer) = match_files::create_engine(registry, config)?;
+    let (engine, viewer) = if name == "city_life" {
+        // Observers watch the same command tape as players, with both autonomous AIs disabled.
+        let engine = empire_sim::engine::Engine::new_live(std::sync::Arc::new(registry), config)
+            .map_err(io::Error::other)?;
+        (engine, 0)
+    } else {
+        match_files::create_engine(registry, config)?
+    };
     let orders = match name {
         "economy" => economy::orders(engine.world(), home)?,
         "battle" => battle::orders(engine.world())?,
         _ => Vec::new(),
     };
     let mut runner = EngineRunner::new(engine, viewer);
-    runner.set_opening_commands(orders);
+    runner.schedule_commands(0, orders);
+    if name == "city_life" {
+        city_life::install(&mut runner, home)?;
+    }
     Ok(runner)
 }
 

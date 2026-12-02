@@ -108,6 +108,7 @@ impl FakeSim {
 
     pub(super) fn replay_header(&self) -> ReplayDocument {
         ReplayDocument {
+            ruleset: None,
             format_version: 1,
             simulation_version: Some("desktop-fake-1".into()),
             seed: 0,
@@ -213,6 +214,8 @@ impl SimRunner for FakeSim {
         out.entities.clear();
         out.entities.extend(self.units.iter().map(|unit| unit.view));
         out.remembered.clear();
+        out.city_entities.clear();
+        out.city_player = None;
     }
 
     fn take_events(&mut self, out: &mut Vec<SimEvent>) {

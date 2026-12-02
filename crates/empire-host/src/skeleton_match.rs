@@ -147,6 +147,7 @@ pub(crate) fn opening(
         })
         .collect();
     let config = MatchConfig {
+        ruleset: None,
         seed: settings.seed,
         map,
         players,
