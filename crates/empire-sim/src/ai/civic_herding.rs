@@ -164,7 +164,7 @@ fn intact(frame: &TacticalFrame<'_>, sheep: &Unit) -> bool {
         })
 }
 
-fn threatened(frame: &TacticalFrame<'_>, at: &Vec2i) -> bool {
+pub(super) fn threatened(frame: &TacticalFrame<'_>, at: &Vec2i) -> bool {
     frame
         .enemies
         .any(at, 5000.max(frame.ranges.reach + 1500), |enemy| {
@@ -226,7 +226,7 @@ fn pasture(
         .min_by_key(|p| distance_to_point(sheep, p))
 }
 
-fn move_to(
+pub(super) fn move_to(
     frame: &TacticalFrame<'_>,
     budget: &mut OrderBudget<'_>,
     unit: &Unit,

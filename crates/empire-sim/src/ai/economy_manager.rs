@@ -1,3 +1,5 @@
+#[path = "military_orders.rs"]
+mod military_orders;
 #[path = "repair_orders.rs"]
 mod repairs;
 
@@ -18,6 +20,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Default)]
 pub struct EconomyManager {
+    military_orders: military_orders::MilitaryOrders,
     assignments: HarvestAssignments,
     safety: HarvestSafety,
     routes: HarvestRoutes,
@@ -30,6 +33,14 @@ pub struct EconomyManager {
 }
 
 impl EconomyManager {
+    pub(super) fn extra_yard<'a>(
+        &self,
+        frame: &'a TacticalFrame<'_>,
+        budget: &OrderBudget<'_>,
+        config: &super::opening_plan::OpeningCatalog<'_>,
+    ) -> Option<&'a EntityDef> {
+        self.military_orders.expansion(frame, budget, config)
+    }
     pub fn jobs(&self) -> &HarvestAssignments {
         &self.assignments
     }
@@ -84,6 +95,7 @@ impl EconomyManager {
         takeover: bool,
         campaign_screen: bool,
     ) {
+        self.military_orders.observe(frame, budget.commands());
         let new_depots = self.openings.keys().copied().collect();
         self.assignments.assign(
             frame,

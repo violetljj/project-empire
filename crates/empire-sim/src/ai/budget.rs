@@ -1,4 +1,4 @@
-use super::DifficultyRules;
+use super::{DifficultyRules, resource_priorities::Investment};
 use empire_contracts::generated::{ResourceBundle, SIM_TPS, SimCommand};
 use std::collections::{BTreeSet, VecDeque};
 
@@ -27,6 +27,7 @@ pub struct OrderBudget<'a> {
     busy: BTreeSet<i64>,
     limit: usize,
     emergency_reserve: usize,
+    investment: Investment,
     mobilizing: bool,
     tactical: bool,
     reserved: usize,
@@ -65,6 +66,7 @@ impl<'a> OrderBudget<'a> {
             busy: BTreeSet::new(),
             limit,
             emergency_reserve,
+            investment: Investment::default(),
             mobilizing: false,
             tactical: false,
             reserved: 0,
@@ -80,6 +82,10 @@ impl<'a> OrderBudget<'a> {
 
     pub fn into_commands(self) -> Vec<SimCommand> {
         self.commands
+    }
+
+    pub(super) fn protect(&mut self, investment: Investment) {
+        self.investment = investment;
     }
 
     pub fn funds(&self) -> &ResourceBundle {
@@ -128,7 +134,9 @@ impl<'a> OrderBudget<'a> {
     }
 
     pub fn issue(&mut self, command: SimCommand, cost: Option<&ResourceBundle>) -> bool {
-        if cost.is_some_and(|price| !self.can_afford(price)) {
+        if cost.is_some_and(|price| {
+            !self.can_afford(price) || self.investment.blocks(&command, price, self.funds())
+        }) {
             return false;
         }
         if actor_ids(&command).any(|id| self.busy.contains(&id)) {
@@ -167,6 +175,7 @@ impl<'a> OrderBudget<'a> {
         }
         self.busy.extend(actor_ids(&command));
         if let Some(price) = cost {
+            self.investment.purchased(&command);
             self.funds.food -= price.food;
             self.funds.wood -= price.wood;
             self.funds.gold -= price.gold;

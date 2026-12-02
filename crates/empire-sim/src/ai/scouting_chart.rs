@@ -2,12 +2,14 @@ use super::SightGrid;
 use crate::math::{milli_to_tile, tile_to_milli_center};
 use empire_contracts::generated::Vec2i;
 
+use std::cell::Cell;
+
 const SECTOR: i32 = 7;
 
 struct Sector {
     center: Vec2i,
     seen: Option<u32>,
-    ordered: Option<u32>,
+    ordered: Cell<Option<u32>>,
 }
 
 #[derive(Debug, PartialEq, serde::Deserialize)]
@@ -36,7 +38,7 @@ impl ScoutingChart {
                         y: tile_to_milli_center((height - 1).min(row * SECTOR + SECTOR / 2)) as i32,
                     },
                     seen: None,
-                    ordered: None,
+                    ordered: Cell::new(None),
                 })
             })
             .collect();
@@ -81,6 +83,7 @@ impl ScoutingChart {
                 .map_or(200_000, |last| (current - i64::from(last)).min(6000));
             let retry = sector
                 .ordered
+                .get()
                 .map_or(0, |last| (2400 - (current - i64::from(last))).max(0) * 160);
             let bearing = (dx * heading_x + dy * heading_y) / scale;
             let score = fresh - retry - distance + 14 * bearing;
@@ -96,9 +99,9 @@ impl ScoutingChart {
         })
     }
 
-    pub fn record_destination(&mut self, sector: usize, tick: u32) {
-        if let Some(destination) = self.sectors.get_mut(sector) {
-            destination.ordered = Some(tick);
+    pub fn record_destination(&self, sector: usize, tick: u32) {
+        if let Some(destination) = self.sectors.get(sector) {
+            destination.ordered.set(Some(tick));
         }
     }
 }

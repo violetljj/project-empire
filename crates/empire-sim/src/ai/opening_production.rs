@@ -1,20 +1,28 @@
+#[path = "opening_recruitment.rs"]
+mod recruitment;
 #[path = "opening_research.rs"]
-mod research;
+pub(in crate::ai) mod research;
 
 use crate::ai::opening_plan::{OpeningCatalog, OpeningPlan, center};
 use crate::ai::{
     AdvanceRequest, AgeAdvancement, BasePlanner, KnownHarvestJobs, OrderBudget, TacticalFrame,
-    breaks_buildings, has_tag, naval_building, resource_priorities::ceil_quotient, trained_units,
+    has_tag, naval_building, resource_priorities::ceil_quotient,
 };
-use empire_contracts::generated::{AgeId, EntityDef, ProductionQueueItemViewKind, SimCommand};
-use research::OpeningResearch;
+
+use empire_contracts::generated::{AgeId, EntityDef, SimCommand};
+use empire_contracts::generated::{ResourceType, SimCommandMarketTradeAction};
+use research::{OpeningResearch, ResearchContext};
 use std::collections::BTreeMap;
 
 #[derive(Default)]
-pub(super) struct OpeningProduction {
+pub(in crate::ai) struct OpeningProduction {
     advance: AgeAdvancement,
     jobs: BTreeMap<u32, Recruit>,
     research: OpeningResearch,
+    age_observed: Option<(AgeId, u32)>,
+    age_job: Option<(u32, AgeId, u32)>,
+    recruited: usize,
+    age_purchase_until: u32,
 }
 
 struct Recruit {
@@ -28,7 +36,22 @@ impl OpeningProduction {
     pub(super) fn observe(&mut self, frame: &TacticalFrame<'_>) {
         self.advance.observe(frame.view);
         self.research.observe(frame);
+        if self
+            .age_observed
+            .is_none_or(|(age, _)| age != frame.view.age)
+        {
+            self.recruited = 0;
+            self.age_purchase_until = 0;
+            self.age_observed = Some((frame.view.age, frame.view.tick));
+        }
         let own = frame.own.items();
+        if self.age_job.is_some_and(|(host, age, until)| {
+            !own.iter().any(|e| e.id == host && e.is_complete)
+                || frame.view.tick >= until
+                    && crate::ai::age_rank(frame.view.age) >= crate::ai::age_rank(age)
+        }) {
+            self.age_job = None;
+        }
         self.jobs.retain(|&id, job| {
             own.iter().any(|e| e.id == id && e.is_complete)
                 && (frame.view.tick < job.until
@@ -44,13 +67,7 @@ impl OpeningProduction {
         frame: &TacticalFrame<'_>,
         next: Option<&empire_contracts::generated::AgeDef>,
     ) -> bool {
-        self.advance.pending(frame.view, next)
-            || frame.own.items().iter().any(|building| {
-                building
-                    .production_queue
-                    .iter()
-                    .any(|item| item.kind == ProductionQueueItemViewKind::Age)
-            })
+        self.advance.pending(frame.view, next) || self.age_job.is_some()
     }
 
     pub(super) fn military_jobs(&self, frame: &TacticalFrame<'_>) -> usize {
@@ -64,6 +81,77 @@ impl OpeningProduction {
                     .is_some_and(|d| has_tag(d, "military"))
             })
             .count()
+    }
+
+    pub(in crate::ai) fn age_duration(&self, tick: u32) -> u32 {
+        self.age_observed.map_or(0, |(_, start)| tick - start)
+    }
+
+    pub(in crate::ai) fn has_breacher(&self, frame: &TacticalFrame<'_>) -> bool {
+        self.jobs
+            .values()
+            .any(|job| crate::ai::breaks_buildings(frame.view.resolved_defs.get(&job.def_id)))
+    }
+
+    pub(in crate::ai) fn research_forecast<'a>(
+        &self,
+        frame: &TacticalFrame<'a>,
+        budget: &OrderBudget<'_>,
+        config: &OpeningCatalog<'a>,
+        scores: &BTreeMap<&str, i64>,
+        harvest: &dyn KnownHarvestJobs,
+        peaceful: bool,
+    ) -> research::ResearchForecast<'a> {
+        let window = peaceful
+            && frame.rules.micro_depth >= 2
+            && self.age_observed.is_some_and(|(_, start)| {
+                frame.view.tick - start < 120 * empire_contracts::generated::SIM_TPS
+            });
+        self.research.forecast(
+            ResearchContext {
+                frame,
+                config,
+                harvest,
+            },
+            budget,
+            scores,
+            |id| self.jobs.contains_key(&id) || self.age_job.is_some_and(|job| job.0 == id),
+            window,
+        )
+    }
+    pub(super) fn start_signature(
+        &mut self,
+        frame: &TacticalFrame<'_>,
+        budget: &mut OrderBudget<'_>,
+        config: &OpeningCatalog<'_>,
+        plan: &OpeningPlan<'_>,
+        harvest: &dyn KnownHarvestJobs,
+        lab: &crate::engine::VisibleEntityView,
+    ) {
+        self.research.signature(
+            ResearchContext {
+                frame,
+                config,
+                harvest,
+            },
+            budget,
+            plan,
+            &[lab],
+        );
+    }
+    pub(super) fn port_research(
+        &mut self,
+        context: ResearchContext<'_, '_, '_>,
+        budget: &mut OrderBudget<'_>,
+        plan: &OpeningPlan<'_>,
+        dock: &crate::engine::VisibleEntityView,
+        may_start: bool,
+        advancing: bool,
+    ) -> bool {
+        self.jobs.contains_key(&dock.id)
+            || self
+                .research
+                .port(context, budget, plan, dock, may_start, advancing)
     }
 
     pub(super) fn produce(
@@ -83,14 +171,38 @@ impl OpeningProduction {
             .copied()
             .filter(|e| {
                 e.is_complete
-                    && frame
-                        .definition(e)
-                        .is_some_and(|d| d.production.is_some() && !naval_building(d))
+                    && frame.definition(e).is_some_and(|d| {
+                        d.kind == empire_contracts::generated::EntityKind::Building
+                            && !naval_building(d)
+                    })
                     && !self.jobs.contains_key(&e.id)
                     && !self.research.uses(e.id)
-                    && e.production_queue.is_empty()
+                    && self.age_job.is_none_or(|job| job.0 != e.id)
             })
             .collect();
+        let financing = plan.age.filter(|_| {
+            !self.advancing(frame, plan.age) && plan.age_ready && plan.threat.is_none()
+        });
+        if let Some(age) = financing
+            && frame.workers.len() >= plan.age_workers
+            && view.resources.food < age.advance_cost.food
+            && view.resources.gold >= age.advance_cost.gold + 500
+            && budget.commands().iter().any(|c| {
+                matches!(
+                    c,
+                    SimCommand::MarketTrade {
+                        action: SimCommandMarketTradeAction::Buy,
+                        resource: ResourceType::Food,
+                        ..
+                    }
+                )
+            })
+        {
+            self.age_purchase_until = view.tick + 120;
+        }
+        let paying = financing.is_some_and(|a| {
+            view.tick < self.age_purchase_until && view.resources.gold >= a.advance_cost.gold
+        });
         if let Some(age) = plan.age.filter(|_| {
             plan.age_ready
                 && frame.workers.len() >= plan.age_workers
@@ -107,8 +219,7 @@ impl OpeningProduction {
                     .copied()
                     .find(|e| e.is_complete && center(frame.definition(e)))
             })
-        {
-            self.advance.start(
+            && self.advance.start(
                 frame,
                 budget,
                 AdvanceRequest {
@@ -119,143 +230,15 @@ impl OpeningProduction {
                     disabled: &config.disabled,
                 },
                 |def, budget| base.place_landmark(frame, budget, def, &config.disabled),
-            );
+            ) == Some(crate::ai::AdvanceMode::Queue)
+        {
+            self.age_job = Some((tc.id, age.id, view.tick + age.advance_ticks as u32));
         }
-        let mut workers = frame.workers.len()
-            + self
-                .jobs
-                .values()
-                .filter(|j| {
-                    config
-                        .definitions
-                        .get(j.def_id.as_str())
-                        .is_some_and(|d| d.gatherer.is_some())
-                })
-                .count();
-        let mut army = frame.army.len()
-            + self
-                .jobs
-                .values()
-                .filter(|j| plan.military_scores.contains_key(j.def_id.as_str()))
-                .count();
-        let mut siege = frame
-            .army
-            .iter()
-            .filter(|unit| breaks_buildings(frame.definition(unit)))
-            .count()
-            + self
-                .jobs
-                .values()
-                .filter(|job| {
-                    breaks_buildings(config.definitions.get(job.def_id.as_str()).copied())
-                })
-                .count();
-        let mut queued_population: i32 = self.jobs.values().map(|j| j.population).sum();
-        let previous_id = frame.own.items().last().map_or(0, |e| e.id);
-        let worker_food = frame
-            .workers
-            .first()
-            .and_then(|w| frame.definition(w)?.cost.as_ref())
-            .map_or(0, |c| c.food);
-        if workers >= plan.worker_goal && !self.advancing(frame, plan.age) {
-            self.research
-                .start(frame, budget, &hosts, config, plan.age, harvest);
+        let advancing = self.advancing(frame, plan.age);
+        if paying && !advancing {
+            return;
         }
-        for host in hosts {
-            if !budget.available(host.id) {
-                continue;
-            }
-            let Some(def) = frame.definition(host) else {
-                continue;
-            };
-            let unique = config
-                .nation
-                .map(|n| n.civilization.unique_unit_id.as_str());
-            let mut roster =
-                trained_units(def, view.age, unique, &config.disabled, &config.definitions);
-            roster.sort_by_key(|d| {
-                std::cmp::Reverse(
-                    plan.military_scores
-                        .get(d.id.as_str())
-                        .copied()
-                        .unwrap_or(0),
-                )
-            });
-            for unit in roster {
-                let villager = unit.gatherer.is_some();
-                let breaker = breaks_buildings(Some(unit));
-                if villager && workers >= plan.worker_goal
-                    || !villager
-                        && (army >= plan.army_goal
-                            || !plan.military_scores.contains_key(unit.id.as_str()))
-                {
-                    continue;
-                }
-                if view.population + queued_population + unit.population_cost
-                    > view.population_cap + ready_housing(frame, unit)
-                {
-                    continue;
-                }
-                if !villager
-                    && !breaker
-                    && siege < plan.siege_goal
-                    && view.population + queued_population + unit.population_cost + 3
-                        > view.population_cap + ready_housing(frame, unit)
-                {
-                    continue;
-                }
-                if !villager
-                    && plan.threat.is_none()
-                    && workers
-                        < plan
-                            .worker_goal
-                            .saturating_sub(1)
-                            .min((frame.rules.target_workers / 4) as usize)
-                    && unit.cost.as_ref().is_some_and(|cost| {
-                        cost.food > 0 && budget.funds().food < cost.food + worker_food
-                    })
-                {
-                    continue;
-                }
-                if !villager
-                    && view.age != AgeId::Dark
-                    && plan.threat.is_none()
-                    && army >= super::super::assault_size(view.age, frame.profile) as usize
-                    && frame.workers.len() >= plan.age_workers
-                    && let (Some(age), Some(cost)) = (plan.age, unit.cost.as_ref())
-                    && !self.advancing(frame, plan.age)
-                    && (cost.gold > 0 && budget.funds().gold < age.advance_cost.gold + cost.gold
-                        || cost.food > 0 && budget.funds().food < age.advance_cost.food + cost.food)
-                {
-                    continue;
-                }
-                if budget.issue(
-                    SimCommand::Train {
-                        player_id: view.player_id,
-                        queued: None,
-                        building_id: host.id,
-                        unit_def_id: unit.id.clone(),
-                        count: 1,
-                    },
-                    unit.cost.as_ref(),
-                ) {
-                    self.jobs.insert(
-                        host.id,
-                        Recruit {
-                            def_id: unit.id.clone(),
-                            until: view.tick + unit.train_ticks as u32,
-                            population: unit.population_cost,
-                            previous_id,
-                        },
-                    );
-                    queued_population += unit.population_cost;
-                    workers += usize::from(villager);
-                    army += usize::from(!villager);
-                    siege += usize::from(breaker);
-                    break;
-                }
-            }
-        }
+        self.recruit(frame, budget, config, plan, harvest, hosts);
     }
 }
 

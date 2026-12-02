@@ -1,5 +1,5 @@
 use super::super::{
-    OrderBudget, TacticalFrame, age_rank,
+    OrderBudget, TacticalFrame,
     battlefield::{distance_sq, square},
     has_tag,
     scout_memory::position,
@@ -12,18 +12,9 @@ use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Default)]
 pub(super) struct FishingFleet {
-    previous_hulls: BTreeSet<u32>,
-    queues: Vec<(u32, DockOrder)>,
     orders: BTreeMap<u32, FishingOrder>,
     avoided: BTreeMap<u32, BTreeMap<u32, u32>>,
     fled: BTreeMap<u32, u32>,
-}
-
-struct DockOrder {
-    unit: String,
-    population: i32,
-    due: u32,
-    previous_id: u32,
 }
 
 struct FishingOrder {
@@ -40,6 +31,11 @@ pub(super) struct FishingWaters<'a> {
     pub ships: &'a [&'a Unit],
     pub schools: &'a [&'a Unit],
     pub enemies: &'a [&'a Unit],
+    pub navy: &'a [&'a Unit],
+    pub enemy_port: bool,
+    pub maritime: bool,
+    pub need_ferry: bool,
+    pub unique_units: Option<&'a BTreeSet<String>>,
     pub reserve: i32,
     pub home_fishery: bool,
     pub disabled: &'a BTreeSet<&'a str>,
@@ -50,48 +46,15 @@ impl FishingFleet {
         &mut self,
         frame: &TacticalFrame<'_>,
         budget: &mut OrderBudget<'_>,
-        waters: FishingWaters<'_>,
+        waters: &FishingWaters<'_>,
     ) {
-        if waters.docks.is_empty() && waters.ships.is_empty() && self.queues.is_empty() {
-            return;
-        }
-        self.settle_queues(frame, &waters);
         let boats: Vec<_> = waters
             .ships
             .iter()
             .copied()
             .filter(|boat| frame.definition(boat).is_some_and(fishing_boat))
             .collect();
-        self.assign_schools(frame, budget, &waters, &boats);
-        self.produce(frame, budget, &waters, boats.len());
-    }
-
-    // Match each newly observed hull to at most one order, even with several active docks.
-    fn settle_queues(&mut self, frame: &TacticalFrame<'_>, waters: &FishingWaters<'_>) {
-        let mut arrivals: BTreeMap<_, _> = waters
-            .ships
-            .iter()
-            .copied()
-            .filter(|boat| !self.previous_hulls.contains(&boat.id))
-            .map(|boat| (boat.id, boat))
-            .collect();
-        self.previous_hulls = waters.ships.iter().map(|unit| unit.id).collect();
-        self.queues.retain(|(id, order)| {
-            let Some(dock) = waters.docks.iter().find(|dock| dock.id == *id) else {
-                return false;
-            };
-            let arrived = arrivals
-                .values()
-                .filter(|boat| boat.id > order.previous_id && boat.def_id == order.unit)
-                .min_by_key(|boat| (distance_sq(dock, boat), boat.id))
-                .map(|boat| boat.id);
-            if let Some(arrived) = arrived {
-                arrivals.remove(&arrived);
-                return false;
-            }
-            frame.view.tick <= order.due
-                || frame.view.population + order.population > frame.view.population_cap
-        });
+        self.assign_schools(frame, budget, waters, &boats);
     }
 
     fn assign_schools(
@@ -264,91 +227,15 @@ impl FishingFleet {
         }
         budget.hold(&boats.iter().map(|boat| boat.id).collect::<Vec<_>>());
     }
-
-    fn produce(
-        &mut self,
-        frame: &TacticalFrame<'_>,
-        budget: &mut OrderBudget<'_>,
-        waters: &FishingWaters<'_>,
-        boats: usize,
-    ) {
-        let goal = 6
-            .min(3.max(2 * waters.schools.len()))
-            .min(
-                waters
-                    .schools
-                    .iter()
-                    .map(|node| capacity(frame, node).max(0) as usize)
-                    .sum(),
-            )
-            .min(if waters.reserve == 0 { 6 } else { 2 });
-        for &dock in waters.docks {
-            let boats_due = boats + self.queues.len();
-            if boats_due >= goal
-                || self.queues.iter().any(|(host, _)| *host == dock.id)
-                || !budget.available(dock.id)
-            {
-                continue;
-            }
-            let room = frame.view.population_cap
-                - frame.view.population
-                - self
-                    .queues
-                    .iter()
-                    .map(|(_, order)| order.population)
-                    .sum::<i32>();
-            let Some(yard) = frame.definition(dock).and_then(|d| d.production.as_ref()) else {
-                continue;
-            };
-            let wanted = yard
-                .trainable_ids
-                .iter()
-                .filter(|id| !waters.disabled.contains(id.as_str()))
-                .filter_map(|id| frame.view.resolved_defs.get(id))
-                .find(|unit| {
-                    fishing_boat(unit)
-                        && age_rank(unit.age) <= age_rank(frame.view.age)
-                        && unit.population_cost <= room
-                        && unit.cost.as_ref().is_some_and(|price| {
-                            budget.can_afford(price)
-                                && (waters.home_fishery && boats_due == 0
-                                    || budget.funds().wood >= price.wood + waters.reserve)
-                        })
-                });
-            let Some(unit) = wanted else { continue };
-            if budget.issue(
-                SimCommand::Train {
-                    player_id: frame.view.player_id,
-                    queued: None,
-                    building_id: dock.id,
-                    unit_def_id: unit.id.clone(),
-                    count: 1,
-                },
-                unit.cost.as_ref(),
-            ) {
-                let previous_id = waters
-                    .ships
-                    .iter()
-                    .filter(|boat| boat.def_id == unit.id)
-                    .map(|boat| boat.id)
-                    .max()
-                    .unwrap_or(0);
-                self.queues.push((
-                    dock.id,
-                    DockOrder {
-                        unit: unit.id.clone(),
-                        population: unit.population_cost,
-                        previous_id,
-                        due: frame.view.tick + (unit.train_ticks + unit.train_ticks.max(80)) as u32,
-                    },
-                ));
-            }
-        }
-    }
 }
 
-fn fishing_boat(def: &EntityDef) -> bool {
+pub(super) fn fishing_boat(def: &EntityDef) -> bool {
     def.kind == EntityKind::Unit && has_tag(def, "ship") && def.gatherer.is_some()
+}
+
+pub(super) fn transport(def: &EntityDef) -> bool {
+    has_tag(def, "transport")
+        || has_tag(def, "ship") && def.garrison.as_ref().is_some_and(|bays| bays.capacity != 0)
 }
 
 pub(super) fn fighting_ship(def: &EntityDef) -> bool {
@@ -359,7 +246,7 @@ pub(super) fn fighting_ship(def: &EntityDef) -> bool {
         && def.combat.as_ref().is_some_and(|c| !c.weapons.is_empty())
 }
 
-fn capacity(frame: &TacticalFrame<'_>, school: &Unit) -> i32 {
+pub(super) fn capacity(frame: &TacticalFrame<'_>, school: &Unit) -> i32 {
     frame
         .definition(school)
         .and_then(|d| d.resource_node.as_ref())

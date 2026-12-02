@@ -139,7 +139,7 @@ impl ScoutMemory {
         })
     }
 
-    pub fn record_destination(&mut self, sector: usize, tick: u32) {
+    pub fn record_destination(&self, sector: usize, tick: u32) {
         self.chart.record_destination(sector, tick);
     }
 }

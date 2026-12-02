@@ -9,6 +9,12 @@ use empire_contracts::generated::{
 };
 use std::collections::{BTreeMap, BTreeSet};
 
+#[path = "ram_crews.rs"]
+mod ram_crews;
+#[path = "siege_orders.rs"]
+mod siege_orders;
+pub(super) use siege_orders::has_escort;
+
 #[path = "scout_orders.rs"]
 mod scout_orders;
 #[path = "skirmish.rs"]
@@ -16,6 +22,8 @@ mod skirmish;
 
 #[derive(Default)]
 pub struct UnitMicro {
+    pub(super) crews: ram_crews::RamCrews,
+    pub(super) manual_siege: BTreeSet<u32>,
     pub(super) previous_opponents: BTreeSet<u32>,
     pub(super) next_ability: BTreeMap<u32, u32>,
     pub(super) scout_id: Option<u32>,
@@ -56,6 +64,16 @@ impl UnitMicro {
         self.scout_id
             .zip(self.scout_goal.as_ref())
             .map(|(id, (point, _))| (id, point))
+    }
+
+    pub(super) fn hold_withdrawing(&self, frame: &TacticalFrame<'_>, budget: &mut OrderBudget<'_>) {
+        for unit in &frame.army {
+            if self.orders.get(&unit.id).is_some_and(|order| {
+                order.key.starts_with("withdraw-fort-") && frame.view.tick - order.tick < 160
+            }) {
+                budget.hold(&[unit.id]);
+            }
+        }
     }
 
     pub fn move_units(
@@ -349,6 +367,15 @@ pub(super) fn away(
     frame: &TacticalFrame<'_>,
     from: &VisibleEntityView,
     threat: &VisibleEntityView,
+    distance: i32,
+) -> Vec2i {
+    away_from_point(frame, &position(from), &position(threat), distance)
+}
+
+pub(super) fn away_from_point(
+    frame: &TacticalFrame<'_>,
+    from: &Vec2i,
+    threat: &Vec2i,
     distance: i32,
 ) -> Vec2i {
     let (dx, dy) = (from.x - threat.x, from.y - threat.y);

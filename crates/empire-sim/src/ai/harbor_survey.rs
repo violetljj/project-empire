@@ -1,4 +1,6 @@
-use super::battlefield::{distance_sq, distance_to_point, square};
+#[path = "naval_coast.rs"]
+mod coast;
+use super::battlefield::{distance_sq, square};
 use super::resource_priorities::ceil_quotient;
 use super::scout_memory::position;
 use super::{
@@ -7,23 +9,39 @@ use super::{
 use crate::engine::VisibleEntityView as Unit;
 use crate::nav::WATER;
 use empire_contracts::generated::{
-    EntityActionState, EntityDef, EntityDefFootprintPlacementRule, EntityKind, ResourceType, Vec2i,
+    EntityDef, EntityDefFootprintPlacementRule, EntityKind, ResourceType, Vec2i,
 };
 use std::collections::BTreeSet;
 
 #[path = "fishing_fleet.rs"]
 mod fishing;
 use fishing::{FishingFleet, FishingWaters};
+#[path = "naval_landing.rs"]
+mod landing;
+#[path = "naval_patrol.rs"]
+mod patrol;
+#[path = "naval_production.rs"]
+mod production;
+
+pub(super) type PortResearch<'a> = dyn FnMut(&mut OrderBudget<'_>, &Unit, bool) -> bool + 'a;
 
 #[derive(Default)]
 pub(super) struct HarborSurvey {
     fishing: FishingFleet,
+    shipyards: production::Shipyards,
+    patrol: patrol::Patrol,
+    landings: landing::Landings,
     evidence: BTreeSet<u32>,
     ports_found: usize,
     probes: usize,
     probe_after: u32,
     coast: Option<ScoutPosition>,
     coast_after: u32,
+}
+
+struct DockSite<'a> {
+    port: &'a EntityDef,
+    ports: usize,
 }
 
 struct ScoutPosition {
@@ -40,6 +58,7 @@ impl HarborSurvey {
         base: &mut BasePlanner,
         memory: &'a ScoutMemory,
         yard: &HarborOptions<'_>,
+        mut research: impl FnMut(&mut OrderBudget<'_>, &Unit, bool) -> bool,
     ) {
         let docks: Vec<_> = frame
             .own
@@ -119,48 +138,127 @@ impl HarborSurvey {
         let reserve = if enemy_port || !enemies.is_empty() {
             0
         } else {
-            defense_timber(frame, yard)
+            defense_timber(frame, yard, yard.screen_timber)
         };
         let operating_docks: Vec<_> = docks.iter().copied().filter(|u| u.is_complete).collect();
-        self.fishing.run(
-            frame,
-            budget,
-            FishingWaters {
-                docks: &operating_docks,
-                ships: &fleet,
-                schools: &fish,
-                enemies: &enemies,
-                reserve,
-                home_fishery,
-                disabled: yard.disabled,
-            },
-        );
+        if docks.is_empty() && fleet.is_empty() && fish.is_empty() && hostile.is_empty() {
+            return;
+        }
+        let maritime = !fleet.is_empty() || !hostile.is_empty();
+        if maritime {
+            for &host in frame.own.items() {
+                if host.is_complete
+                    && frame
+                        .definition(host)
+                        .is_some_and(|d| super::naval_building(d) && !is_port(d))
+                {
+                    research(budget, host, true);
+                }
+            }
+        }
+        let navy: Vec<_> = fleet
+            .iter()
+            .copied()
+            .filter(|u| frame.definition(u).is_some_and(fishing::fighting_ship))
+            .collect();
+        let mut waters = FishingWaters {
+            docks: &operating_docks,
+            ships: &fleet,
+            schools: &fish,
+            enemies: &enemies,
+            navy: &navy,
+            enemy_port,
+            maritime,
+            need_ferry: false,
+            unique_units: yard.unique_units,
+            reserve,
+            home_fishery,
+            disabled: yard.disabled,
+        };
+        if !super::treaty_active(frame.view) && !yard.crisis {
+            waters.need_ferry = self.landings.run(frame, budget, memory, &waters);
+            if waters.need_ferry {
+                waters.reserve = 0;
+            }
+        }
+        let reserve = waters.reserve;
+        self.shipyards.settle(frame, &waters);
+        self.fishing.run(frame, budget, &waters);
+        if !docks.is_empty() {
+            self.shipyards
+                .produce(frame, budget, &waters, fishermen, &mut research);
+            let fort = yard.buildings.iter().copied().find(|d| {
+                d.footprint.placement_rule == Some(EntityDefFootprintPlacementRule::ShoreLand)
+                    && d.combat.as_ref().is_some_and(|c| !c.weapons.is_empty())
+            });
+            if let (Some(&leading), Some(fort)) = (operating_docks.first(), fort)
+                && !frame.own.items().iter().any(|u| u.def_id == fort.id)
+                && (enemies.len() >= 2 || fishermen >= 3 && navy.len() >= 2 && !hostile.is_empty())
+            {
+                base.build(
+                    frame,
+                    budget,
+                    BuildRequest {
+                        definition: fort,
+                        buildable: yard.buildings,
+                        anchor: Some(leading),
+                        inner_city: false,
+                        field_builders: None,
+                        jobs: Some(yard.jobs),
+                        scouted_shore: None,
+                    },
+                );
+            }
+        }
+        let port = yard.buildings.iter().copied().find(|d| is_port(d));
+        if let Some(port) = port {
+            let price = port.cost.as_ref().map_or(0, |c| c.wood);
+            let first =
+                docks.is_empty() && (home_fishery || budget.funds().wood >= reserve + price);
+            let second = !yard.crisis
+                && docks.len() == 1
+                && fishermen >= 3
+                && (fish.len() >= 2 || enemies.len() >= 3)
+                && budget.funds().wood >= price + 100 + reserve;
+            if first || second {
+                self.try_dock(
+                    frame,
+                    budget,
+                    base,
+                    yard,
+                    DockSite {
+                        port,
+                        ports: docks.len(),
+                    },
+                    fish.iter().chain(&fleet).chain(&hostile).copied(),
+                );
+            }
+        }
+        if !super::treaty_active(frame.view) {
+            self.patrol.run(frame, budget, memory, &waters);
+        }
+    }
+
+    fn try_dock<'a>(
+        &mut self,
+        frame: &TacticalFrame<'a>,
+        budget: &mut OrderBudget<'_>,
+        base: &mut BasePlanner,
+        yard: &HarborOptions<'_>,
+        site: DockSite<'_>,
+        observations: impl Iterator<Item = &'a Unit>,
+    ) {
+        let DockSite { port, ports } = site;
         let Some(home) = frame.home.filter(|_| !frame.workers.is_empty()) else {
             return;
         };
-        let Some(port) = yard.buildings.iter().find(|d| is_port(d)) else {
-            return;
-        };
-        let ports = docks.len();
         let price = port.cost.as_ref().map_or(0, |cost| cost.wood);
-        let first = ports == 0 && (home_fishery || budget.funds().wood >= reserve + price);
-        let second = !yard.crisis
-            && ports == 1
-            && fishermen >= 3
-            && (fish.len() >= 2 || enemies.len() >= 3)
-            && budget.funds().wood >= price + 100 + reserve;
-        if !first && !second {
-            return;
-        }
         let deep = |unit: &Unit| {
             frame
                 .definition(unit)
                 .is_some_and(|def| has_tag(def, "ship") || is_port(def) || open_water(def))
         };
-        let mut viable: Vec<_> = fish
-            .into_iter()
-            .chain(fleet)
-            .chain(hostile)
+        let mut viable: Vec<_> = observations
             .filter(|u| {
                 let reach = if deep(u) { 15_000 } else { 6500 };
                 frame.workers.iter().any(|worker| {
@@ -213,117 +311,14 @@ impl HarborSurvey {
             self.probe_after = frame.view.tick + delay;
         }
     }
-
-    pub fn inspect_stalled_scout(
-        &mut self,
-        frame: &TacticalFrame<'_>,
-        budget: &mut OrderBudget<'_>,
-        base: &mut BasePlanner,
-        march: Option<(u32, &Vec2i)>,
-        yard: &HarborOptions<'_>,
-    ) {
-        let port = yard.buildings.iter().copied().find(|d| is_port(d));
-        let Some(((scout, target), (port, cost))) =
-            march.zip(port.and_then(|d| Some((d, d.cost.as_ref()?))))
-        else {
-            self.coast = None;
-            return;
-        };
-        let tick = frame.view.tick;
-        if frame.home.is_none()
-            || yard.crisis
-            || frame.workers.is_empty()
-            || budget.funds().wood < cost.wood + 100
-            || tick < self.coast_after
-            || frame.own.items().iter().any(|e| {
-                e.def_id == port.id || frame.definition(e).is_some_and(|d| has_tag(d, "ship"))
-            })
-            || frame
-                .resources
-                .fish()
-                .any(|u| frame.definition(u).is_some_and(|d| has_tag(d, "fish")))
-        {
-            self.coast = None;
-            return;
-        }
-        let Some(&scout) = frame.army.iter().find(|u| {
-            u.id == scout
-                && u.hp == u.max_hp
-                && u.action != EntityActionState::Attacking
-                && frame.enemies.items().is_empty()
-                && distance_to_point(u, target) >= square(3500)
-                && frame
-                    .workers
-                    .iter()
-                    .any(|w| distance_sq(w, u) <= square(18_000))
-        }) else {
-            self.coast = None;
-            return;
-        };
-        let Some(last) = self
-            .coast
-            .as_ref()
-            .filter(|l| l.id == scout.id && distance_to_point(scout, &l.here) <= square(800))
-        else {
-            self.coast = Some(ScoutPosition {
-                id: scout.id,
-                here: position(scout),
-                since: tick,
-            });
-            return;
-        };
-        if tick - last.since < 80 {
-            return;
-        }
-        let (dx, dy) = (target.x - scout.x, target.y - scout.y);
-        let span = dx.abs().max(dy.abs());
-        let aim = Vec2i {
-            x: scout.x + 1300 * dx / span,
-            y: scout.y + 1300 * dy / span,
-        };
-        if !(2500..=frame.view.map_width * 1000 - 2500).contains(&aim.x)
-            || !(2500..=frame.view.map_height * 1000 - 2500).contains(&aim.y)
-            || frame
-                .own
-                .items()
-                .iter()
-                .copied()
-                .chain(frame.resources.reports())
-                .any(|u| {
-                    frame.definition(u).is_some_and(|d| {
-                        d.footprint.blocks_movement
-                            && distance_to_point(u, &aim)
-                                < square(1300 + d.footprint.tiles_x.unwrap_or(1) * 500)
-                    })
-                })
-        {
-            return;
-        }
-        if budget.funds().wood >= cost.wood + defense_timber(frame, yard)
-            && base.build(
-                frame,
-                budget,
-                BuildRequest {
-                    definition: port,
-                    buildable: &[port],
-                    anchor: None,
-                    inner_city: false,
-                    field_builders: None,
-                    jobs: Some(yard.jobs),
-                    scouted_shore: Some(&aim),
-                },
-            )
-        {
-            self.coast_after = tick + 1200;
-            self.coast = None;
-        }
-    }
 }
 
 pub(super) struct HarborOptions<'a> {
     pub buildings: &'a [&'a EntityDef],
     pub jobs: &'a dyn KnownHarvestJobs,
     pub crisis: bool,
+    pub screen_timber: Option<i32>,
+    pub unique_units: Option<&'a BTreeSet<String>>,
     pub disabled: &'a BTreeSet<&'a str>,
 }
 
@@ -338,7 +333,11 @@ fn open_water(def: &EntityDef) -> bool {
     has_tag(def, "fish") && def.footprint.passability_mask & WATER != 0
 }
 
-fn defense_timber(frame: &TacticalFrame<'_>, options: &HarborOptions<'_>) -> i32 {
+fn defense_timber(
+    frame: &TacticalFrame<'_>,
+    options: &HarborOptions<'_>,
+    screen: Option<i32>,
+) -> i32 {
     let Some(home) = frame
         .home
         .filter(|_| frame.rules.micro_depth >= 2 && !super::treaty::treaty_active(frame.view))
@@ -398,5 +397,5 @@ fn defense_timber(frame: &TacticalFrame<'_>, options: &HarborOptions<'_>) -> i32
         .find(|d| has_tag(d, "house"))
         .and_then(|d| d.cost.as_ref())
         .map_or(0, |c| c.wood);
-    (goal - established).max(0) * wood + 2 * house
+    (goal - established).max(0) * screen.unwrap_or(wood) + 2 * house
 }

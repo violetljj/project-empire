@@ -20,6 +20,7 @@ mod economic_policy;
 mod economy_manager;
 mod edicts;
 mod field_roles;
+mod fieldworks;
 mod fortifications;
 mod harbor_survey;
 mod harvest_assignments;
@@ -27,7 +28,9 @@ mod harvest_routes;
 mod harvest_safety;
 mod harvest_scores;
 mod harvest_sources;
+mod imperial_governance;
 mod march_discipline;
+mod market_exchange;
 mod military;
 mod opening_controller;
 mod opening_economy;
@@ -91,7 +94,7 @@ pub use military::{
     MilitaryRankInput, MilitaryRanking, Posture, RankedProducer, booming_worker_goal,
     rank_military, trained_units,
 };
-pub(crate) use opening_controller::OpeningController;
+pub use opening_controller::OpeningController;
 pub use resource_memory::{ResourceMemory, ResourceObservations};
 pub use resource_priorities::{GatherDemand, OreShortfall, SpendingGoal, resource_priorities};
 pub use scout_memory::{Definitions, ScoutMemory, Sighting, observe_sight};

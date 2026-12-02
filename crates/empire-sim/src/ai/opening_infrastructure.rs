@@ -10,7 +10,7 @@ use std::collections::BTreeMap;
 
 pub(super) struct Proposal<'a> {
     pub definition: &'a EntityDef,
-    pub anchor: &'a Unit,
+    pub anchor: Option<&'a Unit>,
 }
 
 pub(super) fn infrastructure<'a>(
@@ -20,6 +20,7 @@ pub(super) fn infrastructure<'a>(
     jobs: &dyn KnownHarvestJobs,
     buildings: &[&'a EntityDef],
     demand: &ResourceBundle,
+    extra_yard: Option<&'a EntityDef>,
 ) -> Option<Proposal<'a>> {
     let home = frame.home?;
     let food: Vec<_> = sources
@@ -82,7 +83,7 @@ pub(super) fn infrastructure<'a>(
                 };
                 Proposal {
                     definition: farm,
-                    anchor: depot.unwrap_or(home),
+                    anchor: Some(depot.unwrap_or(home)),
                 }
             })
     } else {
@@ -90,6 +91,14 @@ pub(super) fn infrastructure<'a>(
     };
     if field.is_some() && viable < 3 {
         return field;
+    }
+    if let Some(definition) = extra_yard
+        && (field.is_none() || budget.funds().food >= 400)
+    {
+        return Some(Proposal {
+            definition,
+            anchor: None,
+        });
     }
     if frame.workers.len() < 4 {
         return field;
@@ -285,7 +294,7 @@ fn choose_camp<'a>(search: &CampSearch<'a, '_, '_>) -> Option<Proposal<'a>> {
             best_score = score;
             best = Some(Proposal {
                 definition: camp,
-                anchor: source.node,
+                anchor: Some(source.node),
             });
         }
     }
