@@ -1,0 +1,274 @@
+use super::{Regiment, Regiments, living};
+use crate::{
+    engine::{Entity, World},
+    math::{MILLI_TILE, dist_sq_big_int},
+    nav::{TravelProfile, clear_sweep},
+    rules::on_civ_unit_spawn,
+};
+use empire_contracts::{
+    generated::{EntityDef, EntityKind, ResourceBundle, Vec2i},
+    map::MapEntityPlacement,
+};
+
+fn scale(cost: &ResourceBundle, count: i32) -> ResourceBundle {
+    ResourceBundle {
+        food: cost.food.saturating_mul(count),
+        wood: cost.wood.saturating_mul(count),
+        gold: cost.gold.saturating_mul(count),
+        stone: cost.stone.saturating_mul(count),
+    }
+}
+
+pub fn training_cost(world: &World, def: &EntityDef) -> Option<ResourceBundle> {
+    world.regiments.as_ref()?;
+    regiment_cost(def)
+}
+
+pub fn regiment_cost(def: &EntityDef) -> Option<ResourceBundle> {
+    Some(scale(def.cost.as_ref()?, def.regiment.as_ref()?.size))
+}
+
+pub fn training_population(world: &World, def: &EntityDef) -> i32 {
+    let size = world
+        .regiments
+        .as_ref()
+        .and(def.regiment.as_ref())
+        .map_or(1, |r| r.size);
+    def.population_cost.saturating_mul(size)
+}
+
+pub fn spawn_trained(w: &mut World, building: u32, owner: i32, def_id: &str) -> Option<bool> {
+    let def = w.definition(owner, def_id)?;
+    let size = usize::try_from(def.regiment.as_ref()?.size).ok()?;
+    def.archetype?;
+    let r = w.regiments.as_ref()?;
+    let tiles = spawn_tiles(
+        w,
+        building,
+        owner,
+        def,
+        size,
+        r.rules.spawn_search_radius_tiles,
+    );
+    if tiles.len() != size || size == 0 {
+        return Some(false);
+    }
+    let mut regiments = w.regiments.take().expect("desktop regiment session");
+    let members = spawn(w, owner, def_id, &tiles);
+    regiments.register(w, owner, def_id, members);
+    w.regiments = Some(regiments);
+    w.recompute_populations();
+    Some(true)
+}
+
+fn spawn(w: &mut World, owner: i32, def_id: &str, tiles: &[Vec2i]) -> Vec<u32> {
+    tiles
+        .iter()
+        .map(|at| {
+            let placement = MapEntityPlacement {
+                def_id: def_id.into(),
+                owner_id: owner,
+                tile_x: at.x,
+                tile_y: at.y,
+                footprint_tiles_x: None,
+                footprint_tiles_y: None,
+                facing_milli_deg: 0,
+            };
+            // Definition and walkable unit footprint for every tile were validated before mutation.
+            let id = w
+                .spawn_entity_at_tile(&placement, true)
+                .expect("validated regiment recruit");
+            on_civ_unit_spawn(w, owner, id);
+            id
+        })
+        .collect()
+}
+
+/// Plan a whole batch before spending or spawning. Prefer the building's front,
+/// search outward, reserve room for both existing units and other recruits.
+fn spawn_tiles(
+    w: &World,
+    building: u32,
+    owner: i32,
+    def: &EntityDef,
+    count: usize,
+    search: i32,
+) -> Vec<Vec2i> {
+    let Some(b) = w.entities.get(building) else {
+        return Vec::new();
+    };
+    let fp = &w.get_def_for_entity(b).footprint;
+    let x0 = b.tile_x.unwrap_or(b.x.div_euclid(MILLI_TILE));
+    let y0 = b.tile_y.unwrap_or(b.y.div_euclid(MILLI_TILE));
+    let width = b.footprint_tiles_x.or(fp.tiles_x).unwrap_or(1);
+    let height = b.footprint_tiles_y.or(fp.tiles_y).unwrap_or(1);
+    let anchor = Vec2i {
+        x: (x0 + width / 2) * MILLI_TILE + MILLI_TILE / 2,
+        y: (y0 + height) * MILLI_TILE + MILLI_TILE / 2,
+    };
+    let radius = def.footprint.radius_milli.unwrap_or(300);
+    let team = w.players.get(&owner).map(|p| p.team);
+    let profile = TravelProfile {
+        mask: def.footprint.passability_mask,
+        radius,
+        team,
+        excluded_tiles: None,
+    };
+    let mut options = Vec::new();
+    let mut exits = Vec::new();
+    for y in (y0 - search).max(0)..=(y0 + height - 1 + search).min(w.map.height - 1) {
+        for x in (x0 - search).max(0)..=(x0 + width - 1 + search).min(w.map.width - 1) {
+            if (x0..x0 + width).contains(&x) && (y0..y0 + height).contains(&y) {
+                continue;
+            }
+            let pos = Vec2i {
+                x: x * MILLI_TILE + MILLI_TILE / 2,
+                y: y * MILLI_TILE + MILLI_TILE / 2,
+            };
+            if !clear_sweep(&w.nav, &pos, &pos, profile) {
+                continue;
+            }
+            if ((x0..x0 + width).contains(&x) && (y == y0 - 1 || y == y0 + height))
+                || ((y0..y0 + height).contains(&y) && (x == x0 - 1 || x == x0 + width))
+            {
+                exits.push(pos.clone());
+            }
+            options.push((dist_sq_big_int(pos.x, pos.y, anchor.x, anchor.y), y, x, pos));
+        }
+    }
+    options.sort_unstable_by_key(|(dist, y, x, _)| (*dist, *y, *x));
+    let occupied: Vec<_> = w
+        .entities
+        .iter()
+        .filter(|e| living(e) && e.garrisoned_in_id.is_none())
+        .filter_map(|e| {
+            let d = w.get_def_for_entity(e);
+            (d.kind == EntityKind::Unit)
+                .then(|| (e.x, e.y, d.footprint.radius_milli.unwrap_or(300)))
+        })
+        .collect();
+    let mut taken = Vec::<Vec2i>::new();
+    let mut tiles = Vec::new();
+    for (_, y, x, pos) in options {
+        if tiles.len() == count {
+            break;
+        }
+        if occupied.iter().any(|&(ox, oy, r)| {
+            dist_sq_big_int(ox, oy, pos.x, pos.y) < i128::from(r + radius).pow(2)
+        }) || taken.iter().any(|other| {
+            dist_sq_big_int(other.x, other.y, pos.x, pos.y) < i128::from(2 * radius).pow(2)
+        }) {
+            continue;
+        }
+        if !exits
+            .iter()
+            .any(|exit| clear_sweep(&w.nav, exit, &pos, profile))
+        {
+            continue;
+        }
+        taken.push(pos);
+        tiles.push(Vec2i { x, y });
+    }
+    tiles
+}
+
+struct Recruits {
+    tiles: Vec<Vec2i>,
+    cost: ResourceBundle,
+}
+impl Regiments {
+    fn recruit_plan(&self, w: &World, owner: i32, id: u32) -> Option<Recruits> {
+        let group = self.groups.get(&id).filter(|g| g.owner == owner)?;
+        let at = group.center(w)?;
+        let missing = group.size - group.living(w).count() as i32;
+        let seat = w.players.get(&owner).filter(|p| !p.defeated)?;
+        let def = w.definition(owner, &group.def_id)?;
+        let room = (seat.population_cap - seat.population).max(0);
+        let cost = &self.rules.profile(group.archetype).reinforce_cost;
+        let mut count = if def.population_cost > 0 {
+            missing.min(room / def.population_cost)
+        } else {
+            missing
+        };
+        for (stock, unit_cost) in [
+            (seat.resources.food, cost.food),
+            (seat.resources.wood, cost.wood),
+            (seat.resources.gold, cost.gold),
+            (seat.resources.stone, cost.stone),
+        ] {
+            if unit_cost > 0 {
+                count = count.min(stock / unit_cost);
+            }
+        }
+        if count <= 0 {
+            return None;
+        }
+        let radius = i128::from(self.rules.reinforce_radius_milli).pow(2);
+        let mut camps: Vec<_> = w
+            .entities
+            .iter()
+            .filter(|e| e.owner_id == owner && living(e) && e.is_complete)
+            .filter(|e| {
+                let d = w.get_def_for_entity(e);
+                d.kind == EntityKind::Building
+                    && d.tags.iter().any(|t| self.rules.reinforce_tags.contains(t))
+            })
+            .map(|e| (dist_sq_big_int(at.x, at.y, e.x, e.y), e.id))
+            .filter(|(distance, _)| *distance <= radius)
+            .collect();
+        camps.sort_unstable();
+        for (_, camp) in camps {
+            // A scattered regiment cannot replenish by leaving a single member at a distant camp.
+            let host = w.entities.get(camp).expect("reinforcement camp");
+            if !at_camp(group, w, host, radius) {
+                continue;
+            }
+            let tiles = spawn_tiles(
+                w,
+                camp,
+                owner,
+                def,
+                count as usize,
+                self.rules.spawn_search_radius_tiles,
+            );
+            if !tiles.is_empty() {
+                let cost = scale(cost, tiles.len() as i32);
+                return crate::economy::contains(&seat.resources, &cost)
+                    .then_some(Recruits { cost, tiles });
+            }
+        }
+        None
+    }
+    pub fn reinforce_cost(&self, w: &World, owner: i32, id: u32) -> Option<ResourceBundle> {
+        self.recruit_plan(w, owner, id).map(|plan| plan.cost)
+    }
+    pub(super) fn reinforce(&mut self, w: &mut World, owner: i32, id: u32) -> bool {
+        let Some(plan) = self.recruit_plan(w, owner, id) else {
+            return false;
+        };
+        let group = self.groups.get_mut(&id).expect("reinforcement group");
+        crate::economy::spend(
+            &mut w
+                .players
+                .get_mut(&owner)
+                .expect("reinforcement owner")
+                .resources,
+            &plan.cost,
+        );
+        for recruit in spawn(w, owner, &group.def_id, &plan.tiles) {
+            let e = w.entities.get_mut(recruit).expect("recruit exists");
+            e.stance = group.stance;
+            e.formation = group.formation;
+            e.tactical_formation = Some(group.formation);
+            self.membership.insert(recruit, id);
+            group.members.push(recruit);
+        }
+        w.recompute_populations();
+        true
+    }
+}
+fn at_camp(group: &Regiment, w: &World, camp: &Entity, radius: i128) -> bool {
+    group.living(w).all(|e| {
+        e.garrisoned_in_id.is_none() && dist_sq_big_int(e.x, e.y, camp.x, camp.y) <= radius
+    })
+}
