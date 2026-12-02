@@ -41,6 +41,7 @@ pub(super) fn command_card(
     };
     let queue = card.production(selected);
     card.workplace(selected);
+    card.reinforce(selected);
     card.units(selected);
     card.terms();
     card.idle_selection(idle);
@@ -72,6 +73,37 @@ struct CommandCard<'a> {
 }
 
 impl CommandCard<'_> {
+    fn reinforce(&mut self, selected: &[&VisibleEntityView]) {
+        let groups: BTreeSet<_> = selected
+            .iter()
+            .filter_map(|entity| entity.regiment_id)
+            .collect();
+        for regiment_id in groups {
+            let cost = self.frame.reinforcement_costs.get(&regiment_id);
+            if cost.is_none()
+                && !self
+                    .view
+                    .regiments
+                    .iter()
+                    .any(|r| r.id == regiment_id && r.members.len() < r.size as usize)
+            {
+                continue;
+            }
+            self.offer(
+                format!("reinforce/{regiment_id}"),
+                Kind::Train,
+                "编队补员",
+                cost.is_some(),
+                cost,
+                HudAction::Command(SimCommand::Reinforce {
+                    player_id: self.view.player_id,
+                    regiment_id,
+                    queued: None,
+                }),
+            );
+        }
+    }
+
     fn offer(
         &mut self,
         id: String,
@@ -210,13 +242,18 @@ impl CommandCard<'_> {
                 {
                     continue;
                 }
+                let regiment_cost = self
+                    .frame
+                    .regiment_rules
+                    .as_ref()
+                    .and_then(|_| empire_sim::regiments::regiment_cost(unit));
+                let cost = regiment_cost.as_ref().or(unit.cost.as_ref());
                 self.offer(
                     format!("train/{building_id}/{id}"),
                     Kind::Train,
                     &unit.display_name,
-                    building.production_queue.len() < 15
-                        && affordable(&self.view.resources, unit.cost.as_ref()),
-                    unit.cost.as_ref(),
+                    building.production_queue.len() < 15 && affordable(&self.view.resources, cost),
+                    cost,
                     HudAction::Command(SimCommand::Train {
                         player_id,
                         building_id,

@@ -6,7 +6,8 @@ pub use empire_contracts::generated::{
 };
 use empire_contracts::{
     generated::{
-        AgeDef, CivilizationDef, DesktopEntityActivity, ResourceType, SimCommand, SimEvent, TechDef,
+        AgeDef, CivilizationDef, DesktopEntityActivity, ResourceBundle, ResourceType, SimCommand,
+        SimEvent, TechDef,
     },
     map::MapDocument,
 };
@@ -18,6 +19,7 @@ use empire_sim::{
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct EntityView {
     pub id: u32,
+    pub regiment_id: Option<i32>,
     pub owner_id: i32,
     pub model_index: u32,
     pub x: i32,
@@ -37,6 +39,7 @@ impl Default for EntityView {
     fn default() -> Self {
         Self {
             id: 0,
+            regiment_id: None,
             owner_id: -1,
             model_index: 0,
             x: 0,
@@ -95,6 +98,9 @@ pub struct WorldView {
     /// City details for this seat's homes, workplaces and residents, including its sheltered residents.
     pub city_entities: BTreeMap<u32, CityEntityView>,
     pub city_player: Option<CityPlayerView>,
+    /// Current quotes for this seat's eligible regiments, calculated by the simulation.
+    pub reinforcement_costs: BTreeMap<i32, ResourceBundle>,
+    pub regiment_rules: Option<Arc<empire_sim::regiments::config::RegimentRules>>,
     /// Number of live entities in the authoritative world, including neutral and hidden entities.
     pub total_entities: usize,
     /// The local seat's result and statistics are frozen at its first terminal event.

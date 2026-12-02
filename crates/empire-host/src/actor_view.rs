@@ -32,6 +32,7 @@ pub(super) fn project(entity: &Entity, definition: &EntityDef, model_index: u32)
     };
     EntityView {
         id: entity.id,
+        regiment_id: None,
         owner_id: entity.owner_id,
         model_index,
         x: entity.x,

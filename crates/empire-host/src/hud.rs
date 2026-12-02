@@ -118,6 +118,15 @@ impl HudState {
         selected_ids: &[u32],
         context: Option<HudContext>,
     ) -> Option<Self> {
+        Self::for_frame_with_hover(frame, selected_ids, None, context)
+    }
+
+    pub fn for_frame_with_hover(
+        frame: &WorldView,
+        selected_ids: &[u32],
+        hovered_id: Option<u32>,
+        context: Option<HudContext>,
+    ) -> Option<Self> {
         let view = frame
             .player_view
             .as_deref()
@@ -147,6 +156,7 @@ impl HudState {
                 let kind = def.kind;
                 let city = frame.city_entities.get(&e.id).cloned().unwrap_or_default();
                 Some(DesktopHudSelectionItem {
+                    regiment_id: e.regiment_id,
                     workers: city.workers,
                     output: city.output,
                     stop_reason: city.stop_reason,
@@ -167,6 +177,7 @@ impl HudState {
             })
             .collect();
         let inspect = details::inspect(view, &selected);
+        let engagement_forecast = details::engagement_forecast(frame, view, &selected, hovered_id);
         let idle = details::idle_counts(frame, view);
         let selected = selected
             .into_iter()
@@ -220,6 +231,8 @@ impl HudState {
             rally_target,
             rally_point: rally_point.cloned(),
             state: DesktopHudState {
+                regiments: view.regiments.clone(),
+                engagement_forecast,
                 prosperity: frame.city_player.as_ref().map(|city| city.prosperity),
                 need_gaps: frame
                     .city_player

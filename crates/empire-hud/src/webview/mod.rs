@@ -82,6 +82,7 @@ impl Battlefield<'_> {
     fn state(&self) -> Option<HudState> {
         let host = self.host.as_deref()?;
         let view = host.sample_view();
+        let hovered = self.presentation.as_deref().and_then(InputPresentation::hovered_id);
         // Look review without window focus: `EMPIRE_HUD_REVIEW_SELECT=villager` shows the local seat's
         // entities of that definition as the selection (the input module's own selection is untouched).
         if let Ok(def) = std::env::var("EMPIRE_HUD_REVIEW_SELECT") {
@@ -90,10 +91,10 @@ impl Battlefield<'_> {
                 .filter(|e| e.owner_id == local && view.current.model_ids.get(e.model_index as usize).is_some_and(|id| *id == def))
                 .map(|e| e.id)
                 .collect();
-            return HudState::current_for_frame(&view.current, &ids, self.context.as_deref());
+            return HudState::current_for_frame(&view.current, &ids, hovered, self.context.as_deref());
         }
         let selected = self.presentation.as_deref().map_or(&[][..], |p| p.selected_ids());
-        HudState::current_for_frame(&view.current, selected, self.context.as_deref())
+        HudState::current_for_frame(&view.current, selected, hovered, self.context.as_deref())
     }
 }
 
