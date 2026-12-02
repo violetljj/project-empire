@@ -6,7 +6,7 @@ use bevy::render::diagnostic::RenderDiagnosticsPlugin;
 use bevy::render::batching::gpu_preprocessing::{GpuPreprocessingMode, GpuPreprocessingSupport};
 use bevy::render::renderer::{RenderAdapterInfo, RenderDevice};
 use bevy::render::view::window::screenshot::{save_to_disk, Screenshot};
-use bevy::render::{Render, RenderApp};
+use bevy::render::{Render, RenderApp, RenderSystems};
 
 /// Seconds of frames per report.
 const WINDOW: f32 = 5.0;
@@ -19,6 +19,17 @@ impl Plugin for DiagnosticsPlugin {
         // `EMPIRE_GPU_PASSES=1` times every render pass on the GPU (timestamp queries; DX12 and Vulkan).
         if std::env::var_os("EMPIRE_GPU_PASSES").is_some() {
             app.add_plugins(RenderDiagnosticsPlugin).add_systems(Update, gpu_pass_report);
+            // Where a frame's time goes on the CPU: the main world (simulation hand-off, input, ECS
+            // systems) and the render world (extracted data, batching, command encoding and submit).
+            app.init_resource::<Stopwatch>()
+                .add_systems(First, start_watch)
+                .add_systems(Last, stop_watch("main"));
+            if let Some(render_app) = app.get_sub_app_mut(RenderApp) {
+                render_app.init_resource::<Stopwatch>().add_systems(
+                    Render,
+                    (start_watch.in_set(RenderSystems::ExtractCommands), stop_watch("render").in_set(RenderSystems::PostCleanup)),
+                );
+            }
         }
         if let Some(render_app) = app.get_sub_app_mut(RenderApp) {
             render_app.add_systems(Render, gpu_report);
@@ -103,6 +114,38 @@ fn shot_on_request(
     }
     // Give the moved camera (and TAA) a frame before capturing.
     *pending = Some(path.to_owned());
+}
+
+/// CPU milliseconds spent between two points of one world's schedule, reported every two seconds.
+#[derive(Resource, Default)]
+struct Stopwatch {
+    started: Option<std::time::Instant>,
+    spans: Vec<f32>,
+    since: Option<std::time::Instant>,
+}
+
+fn start_watch(mut watch: ResMut<Stopwatch>) {
+    watch.started = Some(std::time::Instant::now());
+}
+
+fn stop_watch(world: &'static str) -> impl FnMut(ResMut<Stopwatch>) {
+    move |mut watch| lap(world, &mut watch)
+}
+
+fn lap(world: &str, watch: &mut Stopwatch) {
+    let now = std::time::Instant::now();
+    let Some(started) = watch.started.take() else { return };
+    watch.spans.push((now - started).as_secs_f32() * 1000.0);
+    let since = *watch.since.get_or_insert(now);
+    if (now - since).as_secs_f32() < 2.0 {
+        return;
+    }
+    let mut spans = std::mem::take(&mut watch.spans);
+    watch.since = Some(now);
+    spans.sort_by(f32::total_cmp);
+    let mean = spans.iter().sum::<f32>() / spans.len() as f32;
+    let p95 = spans[(spans.len() - 1) * 95 / 100];
+    info!(target: "empire_client::render::diagnostics", "EMPIRE_CPU_SPLIT world={world} frames={} mean_ms={mean:.2} p95_ms={p95:.2}", spans.len());
 }
 
 /// Every two seconds, the GPU milliseconds of each render pass that costs at least 0.05 ms, dearest first.
