@@ -65,6 +65,7 @@ impl ParallelOrca {
         let blocks = (last - first + 1) as usize;
         // Round worker ranges to whole ID blocks so every output has a fixed slot.
         let per_worker = blocks.div_ceil(WORKERS) as i64;
+        let serial = crate::batch::is_single_threaded();
         std::thread::scope(|scope| {
             let (mut requests, mut answers) = (requests, answers);
             for (worker, solver) in self.solvers.iter_mut().enumerate() {
@@ -76,11 +77,11 @@ impl ParallelOrca {
                 if job.is_empty() {
                     continue;
                 }
-                if requests.is_empty() {
+                if serial || requests.is_empty() {
                     solve_range(solver, frame, job, out);
-                    break;
+                } else {
+                    scope.spawn(move || solve_range(solver, frame, job, out));
                 }
-                scope.spawn(move || solve_range(solver, frame, job, out));
             }
         });
     }

@@ -235,7 +235,7 @@ impl FogOfWar {
             }
         };
         #[cfg(not(target_arch = "wasm32"))]
-        if self.players.len() >= 4 && stamps.len() >= 256 {
+        if self.players.len() >= 4 && stamps.len() >= 256 && !crate::batch::is_single_threaded() {
             let mut seats: Vec<_> = self.players.values_mut().collect();
             let group_size = seats.len().div_ceil(4);
             std::thread::scope(|scope| {

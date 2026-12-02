@@ -1,0 +1,340 @@
+use crate::{checkpoint::Checkpoint, game, report};
+use empire_contracts::map::MapDocument;
+use empire_sim::content::ContentRegistry;
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::sync::{
+    Arc,
+    atomic::{AtomicBool, AtomicUsize, Ordering},
+    mpsc,
+};
+use std::{thread, time::Instant};
+
+mod schedule;
+mod workers;
+
+const HELP: &str = "Usage: pnpm sim:arena:rs [--matches N] [--workers N] [--seed N] [--out DIR]
+  --matches N          Number of duels (default 2); with --round-robin, full circuits (default 1)
+  --workers N          Independent single-threaded games; defaults to physical core count
+  --civA ID --civB ID  Pin either or both civilizations; return legs swap seats on the same seed
+  --round-robin        Play each civilization against every other in both seats
+  --map ID|FILE        Registry template ID or existing MapDocument JSON (default open_plains)
+  --template ID        Alias for --map
+  --size N             Square RMS map width/height, 48..256 tiles (default 64)
+  --difficulty LEVEL   Both AI seats: casual, standard, hard or grandmaster (default standard)
+  --max-ticks N        Stop a game at this tick if victory has not occurred (default 600)
+  --seed N             First 32-bit map seed (default 1000); successive seeds increase by 97
+  --out DIR            Write games.json, summary.json, timing.json and checkpoint.jsonl
+                       (default tmp/sim-arena-rs)
+  --resume             Continue checkpoint.jsonl in --out; omitted settings are restored
+  --compare DIR|FILE   Compare against a previous report directory or summary.json
+  --help, -h           Print this help
+Game 0 and every 1000th index are replay-verified before committing their result.";
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct Settings {
+    matches: usize,
+    round_robin: bool,
+    seed: i32,
+    civ_a: Option<String>,
+    civ_b: Option<String>,
+    map: String,
+    difficulty: String,
+    max_ticks: u32,
+    size: i32,
+}
+
+#[derive(Debug)]
+pub struct Job {
+    pub index: usize,
+    pub seed: i32,
+    pub civ_a: String,
+    pub civ_b: String,
+    pub map: String,
+    pub difficulty: String,
+    pub max_ticks: u32,
+    pub size: i32,
+}
+
+type Flags = BTreeMap<String, String>;
+
+fn parse(args: impl Iterator<Item = String>) -> Result<Flags, String> {
+    let mut flags = Flags::new();
+    let mut args = args.peekable();
+    while let Some(word) = args.next() {
+        let (name, inline) = word
+            .split_once('=')
+            .map_or((word.as_str(), None), |(k, v)| (k, Some(v)));
+        let name = match name {
+            "-h" => "--help",
+            "--template" => "--map",
+            other => other,
+        };
+        let value = match name {
+            "--help" | "--round-robin" | "--resume" => {
+                if inline.is_some() {
+                    return Err(format!("{name} does not take a value"));
+                }
+                String::new()
+            }
+            "--matches" | "--workers" | "--seed" | "--civA" | "--civB" | "--size"
+            | "--difficulty" | "--map" | "--max-ticks" | "--out" | "--compare" => {
+                let value = inline.map(str::to_owned).or_else(|| args.next());
+                value
+                    .filter(|s| !s.is_empty() && !s.starts_with("--"))
+                    .ok_or_else(|| format!("{name} requires a value (see --help)"))?
+            }
+            _ => return Err(format!("unknown argument {word:?}; see --help")),
+        };
+        if flags.insert(name.to_owned(), value).is_some() {
+            return Err(format!("duplicate {name}; use one value per option"));
+        }
+    }
+    Ok(flags)
+}
+
+fn number<T: std::str::FromStr + Copy>(flags: &Flags, key: &str, default: T) -> Result<T, String> {
+    match flags.get(key) {
+        Some(s) => s
+            .parse::<T>()
+            .map_err(|_| format!("invalid {key} {s:?}; expected an integer in range")),
+        None => Ok(default),
+    }
+}
+
+fn settings(flags: &Flags, previous: Option<&Settings>) -> Result<Settings, String> {
+    let round_robin =
+        flags.contains_key("--round-robin") || previous.is_some_and(|s| s.round_robin);
+    let mut s = previous.cloned().unwrap_or_else(|| Settings {
+        matches: if round_robin { 1 } else { 2 },
+        round_robin,
+        seed: 1000,
+        civ_a: None,
+        civ_b: None,
+        size: 64,
+        difficulty: "standard".into(),
+        map: "open_plains".into(),
+        max_ticks: 600,
+    });
+    s.round_robin = round_robin;
+    s.matches = number(flags, "--matches", s.matches)?;
+    s.seed = number(flags, "--seed", s.seed)?;
+    s.size = number(flags, "--size", s.size)?;
+    s.max_ticks = number(flags, "--max-ticks", s.max_ticks)?;
+    s.civ_a = flags.get("--civA").cloned().or(s.civ_a);
+    s.civ_b = flags.get("--civB").cloned().or(s.civ_b);
+    if let Some(map) = flags.get("--map") {
+        s.map.clone_from(map);
+    }
+    if Path::new(&s.map).is_file() {
+        s.map = fs::canonicalize(&s.map)
+            .map_err(|e| e.to_string())?
+            .to_string_lossy()
+            .into_owned();
+    }
+    if let Some(difficulty) = flags.get("--difficulty") {
+        s.difficulty.clone_from(difficulty);
+    }
+    if !matches!(
+        s.difficulty.as_str(),
+        "casual" | "standard" | "hard" | "grandmaster"
+    ) {
+        return Err("--difficulty expects casual, standard, hard or grandmaster".into());
+    }
+    if s.matches == 0 || s.max_ticks == 0 || !(48..=256).contains(&s.size) {
+        return Err("--matches and --max-ticks must be positive; --size must be in 48..256".into());
+    }
+    Ok(s)
+}
+
+fn play_batch(
+    jobs: &[Job],
+    registry: &Arc<ContentRegistry>,
+    fixed_map: Option<&MapDocument>,
+    workers: usize,
+    checkpoint: &mut Checkpoint,
+    results: &mut [Option<report::GameResult>],
+) -> Result<u64, String> {
+    let pending: Vec<usize> = results
+        .iter()
+        .enumerate()
+        .filter_map(|(i, r)| r.is_none().then_some(i))
+        .collect();
+    let next = AtomicUsize::new(0);
+    let stop = AtomicBool::new(false);
+    let workers = workers.min(pending.len());
+    let mut ticks = 0;
+    thread::scope(|scope| {
+        let (tx, rx) = mpsc::sync_channel(workers.max(1));
+        let mut handles = Vec::new();
+        for _ in 0..workers {
+            let sender = tx.clone();
+            let (next, pending, stop) = (&next, &pending, &stop);
+            handles.push(scope.spawn(move || {
+                while !stop.load(Ordering::Relaxed) {
+                    let Some(&index) = pending.get(next.fetch_add(1, Ordering::Relaxed)) else {
+                        break;
+                    };
+                    let row = game::run(
+                        &jobs[index],
+                        Arc::clone(registry),
+                        index.is_multiple_of(1000),
+                        fixed_map,
+                    );
+                    if sender.send((index, row)).is_err() {
+                        break;
+                    }
+                }
+            }));
+        }
+        drop(tx);
+        let mut first_error = None;
+        let mut completed = jobs.len() - pending.len();
+        for (index, outcome) in rx {
+            let write = outcome.and_then(|row| {
+                checkpoint.append(&row)?;
+                ticks += u64::from(row.ticks);
+                results[index] = Some(row);
+                completed += 1;
+                if completed.is_multiple_of(1000) {
+                    checkpoint.sync()?;
+                    eprintln!("completed {completed}/{}", jobs.len());
+                }
+                Ok(())
+            });
+            if let Err(err) = write {
+                first_error.get_or_insert_with(|| format!("fixture {index}: {err}"));
+                stop.store(true, Ordering::Relaxed);
+                // On a partial write no later record may follow the torn tail.
+                break;
+            }
+        }
+        // Dropping the receiver releases any workers blocked on its bounded queue.
+        for handle in handles {
+            if handle.join().is_err() {
+                first_error.get_or_insert_with(|| {
+                    "simulation worker panicked; completed fixtures remain in the checkpoint".into()
+                });
+            }
+        }
+        checkpoint.sync()?;
+        first_error.map_or(Ok(ticks), Err)
+    })
+}
+
+pub fn run(args: impl Iterator<Item = String>) -> Result<(), String> {
+    let flags = parse(args)?;
+    if flags.contains_key("--help") {
+        println!("{HELP}");
+        return Ok(());
+    }
+    let out = flags
+        .get("--out")
+        .map_or_else(|| PathBuf::from("tmp/sim-arena-rs"), PathBuf::from);
+    let workers: usize = match flags.get("--workers") {
+        Some(_) => number(&flags, "--workers", 1)?,
+        None => workers::physical_cores(),
+    };
+    if workers == 0 {
+        return Err("--workers must be at least 1".into());
+    }
+    fs::create_dir_all(&out).map_err(|e| format!("{}: {e}", out.display()))?;
+    let baseline = flags.get("--compare").map(PathBuf::from);
+    if let Some(reference) = &baseline {
+        let summary = if reference.is_dir() {
+            reference.join("summary.json")
+        } else {
+            reference.clone()
+        };
+        let input = fs::canonicalize(&summary)
+            .map_err(|e| format!("baseline {}: {e}", summary.display()))?;
+        if fs::canonicalize(out.join("summary.json")).ok().as_ref() == Some(&input) {
+            return Err(
+                "--compare baseline would be overwritten by --out; choose another output directory"
+                    .into(),
+            );
+        }
+    }
+    let mut checkpoint = Checkpoint::open(
+        &out.join("checkpoint.jsonl"),
+        flags.contains_key("--resume"),
+    )?;
+    let s = settings(&flags, checkpoint.saved_settings())?;
+    let registry = game::registry()?;
+    // Both arenas schedule opponents in content-pack order, including tournaments.
+    let civs: Vec<String> = registry
+        .table("civilizations")
+        .ok_or("no civilization table")?
+        .iter()
+        .filter_map(|v| v["id"].as_str().map(str::to_owned))
+        .collect();
+    let path = Path::new(&s.map);
+    let (fixed_map, map_file_hash) = if path.is_file() {
+        // Every game and the checkpoint refer to the same validated input,
+        // even if the user edits the original file during a long batch.
+        let bytes = fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
+        let map = game::parse_fixed_map(&bytes, path, &registry)?;
+        (
+            Some(map),
+            Some(crate::checkpoint::input_digest(bytes.as_slice())?),
+        )
+    } else if registry
+        .map_templates()
+        .iter()
+        .any(|template| template.id == s.map)
+    {
+        (None, None)
+    } else {
+        return Err(format!(
+            "unknown map template or missing MapDocument JSON: {:?}",
+            s.map
+        ));
+    };
+    let jobs = schedule::fixtures(&s, &civs)?;
+    let mut results = checkpoint.prepare(&s, &civs, &jobs, map_file_hash)?;
+    let resumed = results.iter().filter(|r| r.is_some()).count();
+    let fresh = jobs.len() - resumed;
+    let active_workers = workers.min(fresh);
+    eprintln!(
+        "{} fixtures, {resumed} resumed, {active_workers} workers",
+        jobs.len()
+    );
+    let start = Instant::now();
+    let ticks = play_batch(
+        &jobs,
+        &registry,
+        fixed_map.as_ref(),
+        active_workers,
+        &mut checkpoint,
+        &mut results,
+    )?;
+    let seconds = start.elapsed().as_secs_f64();
+    let results = results
+        .into_iter()
+        .collect::<Option<Vec<_>>>()
+        .ok_or("incomplete batch; rerun with --resume")?;
+    report::write(&out, &results)?;
+    if let Some(path) = &baseline {
+        report::compare(path, &out)?;
+    }
+    let timing = serde_json::json!({"workers":active_workers,"requestedWorkers":workers,"resumedGames":resumed,
+        "completedThisRun":fresh,"ticksThisRun":ticks,"elapsedSeconds":seconds,
+        "gamesPerSecond":if seconds>0.0 {fresh as f64/seconds} else {0.0},
+        "ticksPerSecond":if seconds>0.0 {ticks as f64/seconds} else {0.0}});
+    let timing_file = out.join("timing.tmp");
+    fs::write(
+        &timing_file,
+        serde_json::to_vec_pretty(&timing).map_err(|e| e.to_string())?,
+    )
+    .map_err(|e| e.to_string())?;
+    fs::rename(timing_file, out.join("timing.json")).map_err(|e| e.to_string())?;
+    println!(
+        "{} fixtures; {fresh} completed in {seconds:.3}s; {}",
+        results.len(),
+        out.display()
+    );
+    Ok(())
+}

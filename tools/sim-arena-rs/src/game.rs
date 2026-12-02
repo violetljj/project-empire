@@ -1,0 +1,274 @@
+//! Each job owns a native engine. Workers share the registry and the batch's optional fixed map.
+mod losses;
+mod map_document;
+
+use crate::cli::Job;
+use crate::report::{GameResult, Outcome, ReplayCheck, Sample, SeatResult};
+use empire_contracts::{
+    generated::{
+        AgeId, ReplayDocument, ReplayPlayer, ReplayPlayerAiDifficulty, SimCommand, SimEvent,
+    },
+    map::{MapDocument, MapGeneratorConfig},
+};
+use empire_sim::{
+    content::ContentRegistry,
+    engine::{Engine, MatchConfig, PlayerView, SeatController, World, play_replay},
+    mapgen::generate_fair_map,
+};
+use std::{path::Path, sync::Arc};
+
+pub fn registry() -> Result<Arc<ContentRegistry>, String> {
+    let bytes = include_bytes!("../../../crates/empire-client/src/host/registry.generated.json");
+    ContentRegistry::from_json(bytes)
+        .map(Arc::new)
+        .map_err(|e| e.to_string())
+}
+
+/// Validate exactly the bytes used for the checkpoint's map digest.
+pub fn parse_fixed_map(
+    bytes: &[u8],
+    path: &Path,
+    registry: &ContentRegistry,
+) -> Result<MapDocument, String> {
+    let map = serde_json::from_slice(bytes).map_err(|e| format!("{}: {e}", path.display()))?;
+    map_document::validate(&map, registry).map_err(|e| format!("{}: {e}", path.display()))?;
+    Ok(map)
+}
+
+fn match_map(
+    job: &Job,
+    registry: &ContentRegistry,
+    fixed_map: Option<&MapDocument>,
+) -> Result<MapDocument, String> {
+    if let Some(map) = fixed_map {
+        return Ok(map.clone());
+    }
+    // RMS otherwise falls back to open_plains for an unknown template.
+    if !registry.map_templates().iter().any(|t| t.id == job.map) {
+        return Err(format!(
+            "unknown map template or missing map document: {}",
+            job.map
+        ));
+    }
+    generate_fair_map(
+        registry,
+        &MapGeneratorConfig {
+            template_id: job.map.clone(),
+            seed: i64::from(job.seed),
+            width: job.size,
+            height: job.size,
+            player_count: 2,
+        },
+    )
+    .map_err(|e| e.to_string())
+}
+
+fn match_config(
+    job: &Job,
+    registry: &ContentRegistry,
+    verify: bool,
+    fixed_map: Option<&MapDocument>,
+) -> Result<MatchConfig, String> {
+    let difficulty = match job.difficulty.as_str() {
+        "casual" => ReplayPlayerAiDifficulty::Casual,
+        "standard" => ReplayPlayerAiDifficulty::Standard,
+        "hard" => ReplayPlayerAiDifficulty::Hard,
+        "grandmaster" => ReplayPlayerAiDifficulty::Grandmaster,
+        level => return Err(format!("unknown AI difficulty: {level}")),
+    };
+    let mut players = Vec::with_capacity(2);
+    for (player_id, civ) in [(0, &job.civ_a), (1, &job.civ_b)] {
+        if !registry
+            .table("civilizations")
+            .unwrap_or_default()
+            .iter()
+            .any(|row| row["id"].as_str() == Some(civ.as_str()))
+        {
+            return Err(format!("unknown civilization: {civ}"));
+        }
+        players.push(ReplayPlayer {
+            player_id,
+            team: player_id,
+            color_index: player_id,
+            civ_id: civ.clone(),
+            name: format!("AI_{civ}"),
+            is_ai: true,
+            ai_difficulty: Some(difficulty),
+        });
+    }
+    Ok(MatchConfig {
+        seed: i64::from(job.seed),
+        map: match_map(job, registry, fixed_map)?,
+        players,
+        max_population_cap: None,
+        victory_mode: None,
+        diplomacy_locked: None,
+        starting_age: None,
+        starting_resources_mode: None,
+        reveal_mode: None,
+        treaty_minutes: None,
+        seasons_enabled: None,
+        retain_history: Some(verify),
+    })
+}
+
+fn observe(world: &World, seats: &mut [SeatResult; 2], sample: bool) {
+    for (id, result) in seats.iter_mut().enumerate() {
+        let seat = &world.players[&(id as i32)];
+        let age = match seat.age {
+            AgeId::Dark => "dark",
+            AgeId::Feudal => "feudal",
+            AgeId::Castle => "castle",
+            AgeId::Imperial => "imperial",
+        };
+        if !result.age_ticks.contains_key(age) {
+            result.age_ticks.insert(age.to_owned(), world.tick);
+        }
+        if sample {
+            result.samples.push(Sample {
+                tick: world.tick,
+                population: seat.population,
+                resources: seat.resources.clone(),
+            });
+        }
+    }
+}
+
+fn outcome(world: &World) -> Result<Outcome, String> {
+    if let Some(SimEvent::GameOver {
+        winner_team,
+        reason,
+        ..
+    }) = &world.game_over
+    {
+        let seat = world
+            .players
+            .values()
+            .find(|p| p.team == *winner_team)
+            .ok_or_else(|| format!("game_over declared an unknown team {winner_team}"))?;
+        return Ok(Outcome::Win {
+            seat: seat.player_id as u8,
+            reason: reason.clone(),
+        });
+    }
+    if world.all_players_defeated {
+        return Ok(Outcome::Draw {
+            reason: "mutual_elimination".to_owned(),
+        });
+    }
+    Ok(Outcome::Timeout)
+}
+
+/// Replay the commands against a fresh engine with the same AI seat flags and gameplay systems.
+/// Suppress decisions only: is_ai controls authoritative setup such as automatic farm reseeding.
+struct RecordedSeat;
+impl SeatController for RecordedSeat {
+    fn should_decide(&self, _: u32, _: i32) -> bool {
+        false
+    }
+    fn decide(&mut self, _: &PlayerView) -> Vec<SimCommand> {
+        Vec::new()
+    }
+}
+
+fn verify_replay(
+    registry: Arc<ContentRegistry>,
+    config: MatchConfig,
+    recording: &ReplayDocument,
+    end_tick: u32,
+    state_hash: u32,
+) -> Result<ReplayCheck, String> {
+    let mut replay = Engine::new_live(registry, config).map_err(|e| e.to_string())?;
+    replay.set_controller(0, RecordedSeat);
+    replay.set_controller(1, RecordedSeat);
+    play_replay(&mut replay, recording, end_tick).map_err(|e| e.to_string())?;
+    let actual = replay.state_hash();
+    if actual != state_hash {
+        return Err(format!(
+            "replay final hash mismatch at tick {end_tick}: expected {state_hash}, got {actual}"
+        ));
+    }
+    Ok(ReplayCheck {
+        live_final_state_hash: state_hash,
+        replay_final_state_hash: actual,
+        command_count: recording
+            .command_log
+            .iter()
+            .map(|bundle| bundle.commands.len())
+            .sum(),
+        checkpoint_count: recording.checksums.len(),
+    })
+}
+
+pub fn run(
+    job: &Job,
+    registry: Arc<ContentRegistry>,
+    verify: bool,
+    fixed_map: Option<&MapDocument>,
+) -> Result<GameResult, String> {
+    empire_sim::batch::single_threaded(|| play(job, registry, verify, fixed_map))
+}
+
+fn play(
+    job: &Job,
+    registry: Arc<ContentRegistry>,
+    verify: bool,
+    fixed_map: Option<&MapDocument>,
+) -> Result<GameResult, String> {
+    let config = match_config(job, &registry, verify, fixed_map)?;
+    let playback = verify.then(|| config.clone());
+    let mut engine = Engine::new_live(Arc::clone(&registry), config).map_err(|e| e.to_string())?;
+    let (observer, losses) = losses::Observer::new();
+    engine.add_system(observer);
+    let mut seats = [&job.civ_a, &job.civ_b].map(|civ| SeatResult {
+        civ: civ.clone(),
+        age_ticks: Default::default(),
+        samples: Vec::new(),
+        deaths: Default::default(),
+        losses_by_def: Default::default(),
+    });
+    observe(engine.world(), &mut seats, true);
+    while engine.world().tick < job.max_ticks
+        && engine.world().game_over.is_none()
+        && !engine.world().all_players_defeated
+    {
+        engine.step(&[]);
+        let world = engine.world();
+        observe(world, &mut seats, world.tick.is_multiple_of(600));
+    }
+    let ticks = engine.world().tick;
+    if !ticks.is_multiple_of(600) {
+        observe(engine.world(), &mut seats, true);
+    }
+    let state_hash = engine.state_hash();
+    let outcome = outcome(engine.world())?;
+    let final_scores = Some([
+        engine.world().players[&0].score,
+        engine.world().players[&1].score,
+    ]);
+    let replay_check = if let Some(config) = playback {
+        let recording = engine.export_replay().map_err(|e| e.to_string())?;
+        Some(verify_replay(
+            registry, config, &recording, ticks, state_hash,
+        )?)
+    } else {
+        None
+    };
+    drop(engine);
+    for loss in losses {
+        let seat = &mut seats[loss.seat];
+        *seat.deaths.entry(loss.cause.to_owned()).or_default() += 1;
+        *seat.losses_by_def.entry(loss.definition).or_default() += 1;
+    }
+    Ok(GameResult {
+        index: job.index,
+        seed: i64::from(job.seed),
+        map: job.map.clone(),
+        ticks,
+        state_hash,
+        replay_check,
+        final_scores,
+        seats,
+        outcome,
+    })
+}
