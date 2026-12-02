@@ -14,6 +14,7 @@ import {
   FormationTypeSchema,
   HeroicDossierSchema,
   HistoricalLandmarkSchema,
+  RegimentArchetypeSchema,
   ResourceBundleSchema,
   ResourceTypeSchema,
   SeasonIdSchema,
@@ -39,6 +40,35 @@ export type DesktopEntityActivity = z.infer<typeof DesktopEntityActivitySchema>;
 
 const permille = z.number().int().min(0).max(1_000);
 const entityId = z.number().int().positive().max(0xffff_ffff);
+
+const regimentId = z.number().int().positive().max(0x7fff_ffff);
+export const RegimentStateSchema = z.enum(['idle', 'moving', 'engaged', 'charging', 'braced', 'charge_blocked']);
+export type RegimentState = z.infer<typeof RegimentStateSchema>;
+export const RegimentViewSchema = z.object({
+  id: regimentId,
+  defId: z.string(),
+  archetype: RegimentArchetypeSchema,
+  members: z.array(z.number().int().positive().max(0x7fff_ffff)),
+  size: z.number().int().positive().max(0x7fff_ffff),
+  formation: FormationTypeSchema,
+  stance: CombatStanceSchema,
+  state: RegimentStateSchema,
+  /** Visible members' center in milli-tiles and heading in milli-degrees. */
+  center: Vec2iSchema,
+  facing: z.number().int(),
+});
+export type RegimentView = z.infer<typeof RegimentViewSchema>;
+export const EngagementVerdictSchema = z.enum(['advantage', 'even', 'disadvantage']);
+export type EngagementVerdict = z.infer<typeof EngagementVerdictSchema>;
+export const EngagementReasonSchema = z.enum(['counter', 'numbers', 'condition', 'even']);
+export type EngagementReason = z.infer<typeof EngagementReasonSchema>;
+export const EngagementForecastSchema = z.object({
+  verdict: EngagementVerdictSchema,
+  reason: EngagementReasonSchema,
+  ourArchetype: RegimentArchetypeSchema.optional(),
+  theirArchetype: RegimentArchetypeSchema.optional(),
+});
+export type EngagementForecast = z.infer<typeof EngagementForecastSchema>;
 
 const cityCount = z.number().int().nonnegative().max(0x7fff_ffff);
 export const CityNeedSchema = z.enum(['food', 'market', 'protection']);
@@ -83,6 +113,7 @@ const cityPlayerFields = {
 /** Presentation fields added to the native host's entity view. */
 export const DesktopEntityStateSchema = z.object({
   ...cityEntityFields,
+  regimentId: regimentId.optional(),
   activity: DesktopEntityActivitySchema,
   hpPermille: permille,
   buildPermille: permille.optional(),
@@ -93,6 +124,7 @@ export type DesktopEntityState = z.infer<typeof DesktopEntityStateSchema>;
 
 export const DesktopHudSelectionItemSchema = z.object({
   ...cityEntityFields,
+  regimentId: regimentId.optional(),
   entityId,
   ownerId: z.number().int(),
   defId: z.string(),
@@ -176,6 +208,8 @@ export type DesktopHudSummary = z.infer<typeof DesktopHudSummarySchema>;
 /** The WebView receives this local-seat payload with the IPC discriminator `type: 'state'`. */
 export const DesktopHudStateSchema = z.object({
   ...cityPlayerFields,
+  regiments: z.array(RegimentViewSchema).default([]),
+  engagementForecast: EngagementForecastSchema.nullable(),
   tick: z.number().int().min(0).max(0xffff_ffff),
   speed: DesktopHudSpeedSchema,
   paused: z.boolean(),
@@ -205,6 +239,7 @@ export type DesktopHudActionRequest = z.infer<typeof DesktopHudActionRequestSche
 
 export const EntityRenderStateSchema = z.object({
   ...cityEntityFields,
+  regimentId: regimentId.optional(),
   id: z.number().int(),
   defId: z.string(),
   kind: EntityKindSchema,
@@ -311,6 +346,7 @@ export type DiplomaticOffer = z.infer<typeof DiplomaticOfferSchema>;
 
 export const PlayerHudStateSchema = z.object({
   ...cityPlayerFields,
+  regiments: z.array(RegimentViewSchema).optional(),
   playerId: z.number().int(),
   name: z.string(),
   civId: z.string(),
@@ -380,6 +416,13 @@ export const ProjectileRenderStateSchema = z.object({
 export type ProjectileRenderState = z.infer<typeof ProjectileRenderStateSchema>;
 
 export const SimEventSchema = z.discriminatedUnion('type', [
+  z.object({
+    type: z.literal('charge_blocked'),
+    tick: z.number().int().nonnegative(),
+    regimentId,
+    byRegimentId: regimentId,
+    at: Vec2iSchema,
+  }),
   z.object({
     type: z.literal('entity_spawned'),
     tick: z.number().int(),

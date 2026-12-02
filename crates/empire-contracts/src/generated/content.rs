@@ -5,8 +5,10 @@ use super::AgeId;
 use super::ArchStyleId;
 use super::CivMechanics;
 use super::EntityKind;
+use super::FormationType;
 use super::LivestockCost;
 use super::MapSkeletonDef;
+use super::RegimentArchetype;
 use super::ResourceBundle;
 use super::ResourceType;
 use super::RulesetId;
@@ -507,6 +509,10 @@ pub struct EntityDef {
     #[serde(rename = "displayName")]
     pub display_name: String,
     pub kind: EntityKind,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub regiment: Option<RegimentDef>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub archetype: Option<RegimentArchetype>,
     #[serde(default = "default_entity_def_age")]
     pub age: AgeId,
     #[serde(default)]
@@ -652,6 +658,12 @@ pub struct ProsperityTierDef {
     pub villager_train_pct: i32,
     #[serde(rename = "tcAttackBonusPct")]
     pub tc_attack_bonus_pct: i32,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct RegimentDef {
+    pub size: i32,
+    pub formation: FormationType,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

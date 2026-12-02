@@ -14,6 +14,7 @@ use super::EntityKind;
 use super::FormationType;
 use super::HeroicDossier;
 use super::HistoricalLandmark;
+use super::RegimentArchetype;
 use super::ResourceBundle;
 use super::ResourceType;
 use super::SeasonId;
@@ -112,6 +113,8 @@ pub struct DesktopEntityState {
     pub resident_state: Option<ResidentState>,
     #[serde(rename = "draftGroupId", skip_serializing_if = "Option::is_none")]
     pub draft_group_id: Option<i32>,
+    #[serde(rename = "regimentId", skip_serializing_if = "Option::is_none")]
+    pub regiment_id: Option<i32>,
     pub activity: DesktopEntityActivity,
     #[serde(rename = "hpPermille")]
     pub hp_permille: i32,
@@ -249,6 +252,8 @@ pub struct DesktopHudSelectionItem {
     pub resident_state: Option<ResidentState>,
     #[serde(rename = "draftGroupId", skip_serializing_if = "Option::is_none")]
     pub draft_group_id: Option<i32>,
+    #[serde(rename = "regimentId", skip_serializing_if = "Option::is_none")]
+    pub regiment_id: Option<i32>,
     #[serde(rename = "entityId")]
     pub entity_id: u32,
     #[serde(rename = "ownerId")]
@@ -272,6 +277,10 @@ pub struct DesktopHudState {
     pub need_gaps: Option<Vec<NeedGap>>,
     #[serde(rename = "residentCounts", skip_serializing_if = "Option::is_none")]
     pub resident_counts: Option<ResidentCounts>,
+    #[serde(default)]
+    pub regiments: Vec<RegimentView>,
+    #[serde(rename = "engagementForecast", deserialize_with = "deserialize_nullable")]
+    pub engagement_forecast: Option<EngagementForecast>,
     pub tick: u32,
     pub speed: DesktopHudSpeed,
     pub paused: bool,
@@ -368,6 +377,38 @@ pub struct DiplomaticOffer {
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct EngagementForecast {
+    pub verdict: EngagementVerdict,
+    pub reason: EngagementReason,
+    #[serde(rename = "ourArchetype", skip_serializing_if = "Option::is_none")]
+    pub our_archetype: Option<RegimentArchetype>,
+    #[serde(rename = "theirArchetype", skip_serializing_if = "Option::is_none")]
+    pub their_archetype: Option<RegimentArchetype>,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub enum EngagementReason {
+    #[serde(rename = "counter")]
+    Counter,
+    #[serde(rename = "numbers")]
+    Numbers,
+    #[serde(rename = "condition")]
+    Condition,
+    #[serde(rename = "even")]
+    Even,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub enum EngagementVerdict {
+    #[serde(rename = "advantage")]
+    Advantage,
+    #[serde(rename = "even")]
+    Even,
+    #[serde(rename = "disadvantage")]
+    Disadvantage,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct EntityRenderStateActiveAbility {
     pub id: String,
     pub label: String,
@@ -395,6 +436,8 @@ pub struct EntityRenderState {
     pub resident_state: Option<ResidentState>,
     #[serde(rename = "draftGroupId", skip_serializing_if = "Option::is_none")]
     pub draft_group_id: Option<i32>,
+    #[serde(rename = "regimentId", skip_serializing_if = "Option::is_none")]
+    pub regiment_id: Option<i32>,
     pub id: i32,
     #[serde(rename = "defId")]
     pub def_id: String,
@@ -593,6 +636,8 @@ pub struct PlayerHudState {
     pub need_gaps: Option<Vec<NeedGap>>,
     #[serde(rename = "residentCounts", skip_serializing_if = "Option::is_none")]
     pub resident_counts: Option<ResidentCounts>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub regiments: Option<Vec<RegimentView>>,
     #[serde(rename = "playerId")]
     pub player_id: i32,
     pub name: String,
@@ -754,6 +799,37 @@ pub struct ProjectileRenderState {
     pub vz: i32,
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub enum RegimentState {
+    #[serde(rename = "idle")]
+    Idle,
+    #[serde(rename = "moving")]
+    Moving,
+    #[serde(rename = "engaged")]
+    Engaged,
+    #[serde(rename = "charging")]
+    Charging,
+    #[serde(rename = "braced")]
+    Braced,
+    #[serde(rename = "charge_blocked")]
+    ChargeBlocked,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct RegimentView {
+    pub id: i32,
+    #[serde(rename = "defId")]
+    pub def_id: String,
+    pub archetype: RegimentArchetype,
+    pub members: Vec<i32>,
+    pub size: i32,
+    pub formation: FormationType,
+    pub stance: CombatStance,
+    pub state: RegimentState,
+    pub center: Vec2i,
+    pub facing: i32,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct RenderSnapshot {
     pub tick: u32,
@@ -869,6 +945,15 @@ pub enum SimEventTacticalCalloutKind {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type")]
 pub enum SimEvent {
+    #[serde(rename = "charge_blocked")]
+    ChargeBlocked {
+        tick: u32,
+        #[serde(rename = "regimentId")]
+        regiment_id: i32,
+        #[serde(rename = "byRegimentId")]
+        by_regiment_id: i32,
+        at: Vec2i,
+    },
     #[serde(rename = "entity_spawned")]
     EntitySpawned {
         tick: u32,

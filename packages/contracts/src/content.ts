@@ -6,6 +6,8 @@ import {
   ArchStyleIdSchema,
   ArmorClassSchema,
   EntityKindSchema,
+  FormationTypeSchema,
+  RegimentArchetypeSchema,
   ResourceBundleSchema,
   ResourceTypeSchema,
   RulesetIdSchema,
@@ -101,11 +103,19 @@ export const WildlifeBehaviorDefSchema = z.object({
 });
 export type WildlifeBehaviorDef = z.infer<typeof WildlifeBehaviorDefSchema>;
 
+export const RegimentDefSchema = z.object({
+  size: z.number().int().positive().max(0x7fff_ffff),
+  formation: FormationTypeSchema,
+});
+export type RegimentDef = z.infer<typeof RegimentDefSchema>;
+
 export const EntityDefSchema = z.object({
   id: z.string(),
   name: z.string(),
   displayName: z.string(),
   kind: EntityKindSchema,
+  regiment: RegimentDefSchema.optional(),
+  archetype: RegimentArchetypeSchema.optional(),
   age: AgeIdSchema.default('dark'),
   tags: z.array(z.string()).default([]),
   cost: ResourceBundleSchema.optional(),
