@@ -31,6 +31,7 @@ pub fn open_replay(
     Engine::new(
         registry,
         MatchConfig {
+            ruleset: doc.ruleset,
             seed: doc.seed,
             map,
             players: doc.players.clone(),

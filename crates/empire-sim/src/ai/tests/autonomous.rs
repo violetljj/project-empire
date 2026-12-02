@@ -89,6 +89,7 @@ fn run_match(locked: bool) -> MatchReport {
     let mut engine = Engine::new_live(
         Arc::clone(&registry),
         MatchConfig {
+            ruleset: None,
             seed,
             map: map.clone(),
             players,

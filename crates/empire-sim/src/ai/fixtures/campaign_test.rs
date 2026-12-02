@@ -119,6 +119,7 @@ fn ts_campaign_orders_on_filtered_views() {
     let engine = Engine::new(
         Arc::new(registry),
         MatchConfig {
+            ruleset: None,
             seed,
             map,
             players: config.players,

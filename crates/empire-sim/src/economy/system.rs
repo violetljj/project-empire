@@ -32,9 +32,11 @@ impl TickSystem for EconomySystem {
                 self.influence.refresh(world, &self.auras);
                 world.influence_bonuses.clone_from(&self.influence.bonuses);
             }
-            Phase::Economy => self
-                .workers
-                .step(world, &self.auras, &self.influence.bonuses),
+            Phase::Economy => {
+                self.workers
+                    .step(world, &self.auras, &self.influence.bonuses);
+                super::residents::step(world);
+            }
             Phase::TradeAndGates => step_trade_and_gates(world, &self.influence.bonuses),
             Phase::Production => {
                 let topology = world.building_topology_version;
@@ -52,7 +54,10 @@ impl TickSystem for EconomySystem {
                         }));
                 }
             }
-            Phase::AutoShelter => shelter::step(world, &mut self.workers),
+            Phase::AutoShelter => {
+                shelter::step(world, &mut self.workers);
+                super::residents::after_shelter(world);
+            }
             _ => {}
         }
     }
@@ -62,12 +67,54 @@ impl TickSystem for EconomySystem {
         if !world.players.contains_key(&owner) {
             return false;
         }
+        if super::residents::command(world, command) {
+            return true;
+        }
         match command {
             SimCommand::Gather {
                 entity_ids,
                 resource_entity_id,
                 ..
             } => {
+                if let Some(city) = &world.residents
+                    && world
+                        .entities
+                        .get(*resource_entity_id)
+                        .is_some_and(|target| target.is_complete)
+                    && entity_ids.iter().any(|&id| {
+                        world
+                            .entities
+                            .get(id)
+                            .is_some_and(|actor| city.manages(actor))
+                    })
+                {
+                    // A mixed selection may still contain fishers or religious units.
+                    let other: Vec<_> = entity_ids
+                        .iter()
+                        .copied()
+                        .filter(|&id| {
+                            world
+                                .entities
+                                .get(id)
+                                .is_some_and(|actor| !city.manages(actor))
+                        })
+                        .collect();
+                    if other.is_empty() {
+                        super::city::reject(
+                            world,
+                            owner,
+                            "Residents work and deliver through their workplaces",
+                        );
+                        return true;
+                    }
+                    return assign_gather_command(
+                        world,
+                        &mut self.workers,
+                        owner,
+                        &other,
+                        *resource_entity_id,
+                    );
+                }
                 return assign_gather_command(
                     world,
                     &mut self.workers,

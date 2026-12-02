@@ -86,6 +86,11 @@ pub(super) fn assemble(
         config.reveal_mode.unwrap_or(RevealMode::Normal),
     );
     let mut w = World {
+        residents: if config.ruleset == Some(RulesetId::DesktopV1) {
+            Some(crate::economy::residents::Residents::new(&registry)?)
+        } else {
+            None
+        },
         tick: 0,
         building_topology_version: 0,
         nav: NavGrid::new(&map),
@@ -159,6 +164,7 @@ pub(super) fn assemble(
             resources,
             policy,
         );
+        p.auto_shelter_villagers = w.residents.is_some();
         for other in &seats {
             p.diplomacy.insert(
                 other.player_id,

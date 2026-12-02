@@ -27,7 +27,8 @@ impl Workers {
         }) else {
             let next = site
                 .filter(|site| {
-                    def.gatherer.is_some()
+                    world.residents.is_none()
+                        && def.gatherer.is_some()
                         && entity.command_queue.is_empty()
                         && site.owner_id == entity.owner_id
                 })
@@ -121,11 +122,16 @@ impl Workers {
             let site_def = world.get_def_for_entity(site);
             let actor_def = world.get_def_for_entity(builder);
             let cargo = builder.carry_type.filter(|&kind| {
-                builder.carry_amount > 0 && accepts(world, builder, site_def, kind)
+                world
+                    .residents
+                    .as_ref()
+                    .is_none_or(|city| !city.manages(builder))
+                    && builder.carry_amount > 0
+                    && accepts(world, builder, site_def, kind)
             });
             let at_site = reach(world, builder, site);
             let queued = !builder.command_queue.is_empty();
-            let auto_assign = actor_def.gatherer.is_some() && !queued;
+            let auto_assign = world.residents.is_none() && actor_def.gatherer.is_some() && !queued;
             let next = if !auto_assign {
                 None
             } else if is_farm(site_def) {

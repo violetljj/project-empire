@@ -97,6 +97,7 @@ fn match_config(
         });
     }
     Ok(MatchConfig {
+        ruleset: None,
         seed: i64::from(job.seed),
         map: match_map(job, registry, fixed_map)?,
         players,

@@ -10,6 +10,8 @@ use std::{
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct MatchConfig {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ruleset: Option<RulesetId>,
     pub seed: i64,
     pub map: MapDocument,
     pub players: Vec<ReplayPlayer>,
@@ -162,6 +164,7 @@ pub struct AlliedFlareView {
     pub note: Option<String>,
 }
 pub struct World {
+    pub residents: Option<crate::economy::residents::Residents>,
     pub active_terrain_stakes: Vec<u32>,
     pub forest_cover: Option<Vec<u8>>,
     pub shelter_watches: BTreeMap<i32, crate::economy::ShelterWatch>,
@@ -208,6 +211,33 @@ pub struct World {
     pub(super) winter_charts: std::sync::Mutex<BTreeMap<i32, super::winter::Chart>>,
 }
 impl World {
+    /// Switch a living resident's role without replacing the entity referenced by its home or job.
+    pub(crate) fn change_resident_definition(&mut self, id: u32, def_id: &str) -> bool {
+        let Some(entity) = self.entities.get(id).filter(|e| e.hp > 0) else {
+            return false;
+        };
+        let Some(&base) = self.definition_ids.get(def_id) else {
+            return false;
+        };
+        let index = self.seat_definition_index(entity.owner_id, base);
+        let target = &self.indexed_definitions[index as usize];
+        let Some(health) = target
+            .health
+            .as_ref()
+            .filter(|_| target.kind == EntityKind::Unit)
+        else {
+            return false;
+        };
+        let max_hp = crate::combat::veteran_hit_points(health.max_hp, entity.veteran_rank).max(1);
+        let hp = i64::from(entity.hp) * i64::from(max_hp) / i64::from(entity.max_hp.max(1));
+        let entity = self.entities.get_mut(id).expect("living resident exists");
+        entity.hp = hp.clamp(1, i64::from(max_hp)) as i32;
+        entity.max_hp = max_hp;
+        entity.def_id.clone_from(&target.id);
+        entity.base_definition_index = base;
+        entity.definition_index = index;
+        true
+    }
     #[inline]
     pub fn get_def_for_entity(&self, e: &Entity) -> &EntityDef {
         &self.indexed_definitions[e.definition_index as usize]

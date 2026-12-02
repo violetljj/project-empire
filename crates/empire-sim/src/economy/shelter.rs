@@ -22,6 +22,15 @@ use super::{
 const SHELTER_SCAN: u32 = 10;
 const SHELTER_CALM: u32 = 120;
 
+#[derive(Clone, Copy)]
+pub(super) struct ShelterSettings {
+    pub scan: u32,
+    pub calm: u32,
+    pub danger: i32,
+    pub release: i32,
+    pub search: i32,
+}
+
 #[derive(Default)]
 struct Refuge {
     members: Vec<u32>,
@@ -268,6 +277,10 @@ fn danger(world: &World, owner: i32, at: &Vec2i, radius: i32) -> bool {
         && world.entities.iter().any(|enemy| {
             let def = world.get_def_for_entity(enemy);
             def.kind == EntityKind::Unit
+                && world
+                    .residents
+                    .as_ref()
+                    .is_none_or(|city| city.is_threat(def))
                 && def.gatherer.is_none()
                 && def
                     .combat
@@ -283,7 +296,13 @@ fn danger(world: &World, owner: i32, at: &Vec2i, radius: i32) -> bool {
         })
 }
 
-fn update_refuges(world: &mut World, workers: &mut Workers, player: i32, watch: &mut ShelterWatch) {
+fn update_refuges(
+    world: &mut World,
+    workers: &mut Workers,
+    player: i32,
+    watch: &mut ShelterWatch,
+    settings: ShelterSettings,
+) {
     watch.refuges.retain_mut(|(id, refuge)| {
         let Some(host) = world
             .entities
@@ -313,11 +332,11 @@ fn update_refuges(world: &mut World, workers: &mut Workers, player: i32, watch: 
             }
             false
         });
-        if ring || danger(world, player, &position, 12_000) {
+        if ring || danger(world, player, &position, settings.release) {
             refuge.safe_since = None;
         } else {
             let safe = *refuge.safe_since.get_or_insert(world.tick);
-            if world.tick - safe >= SHELTER_CALM {
+            if world.tick - safe >= settings.calm {
                 dismiss(world, workers, player, *id, refuge);
             }
         }
@@ -325,10 +344,15 @@ fn update_refuges(world: &mut World, workers: &mut Workers, player: i32, watch: 
     });
 }
 
-fn find_refuges(world: &mut World, owner: i32, watch: &mut ShelterWatch) {
+fn find_refuges(
+    world: &mut World,
+    owner: i32,
+    watch: &mut ShelterWatch,
+    settings: ShelterSettings,
+) {
     watch
         .hits
-        .retain(|_, tick| world.tick.saturating_sub(*tick) <= SHELTER_SCAN);
+        .retain(|_, tick| world.tick.saturating_sub(*tick) <= settings.scan);
     let mut spaces: BTreeMap<_, _> = world
         .entities
         .iter()
@@ -339,10 +363,11 @@ fn find_refuges(world: &mut World, owner: i32, watch: &mut ShelterWatch) {
             let def = world.get_def_for_entity(host);
             let capacity = def.garrison.as_ref()?.capacity;
             (def.kind == EntityKind::Building
-                && def
-                    .tags
-                    .iter()
-                    .any(|tag| matches!(tag.as_str(), "town_center" | "tower" | "outpost")))
+                && (world.residents.is_some()
+                    || def
+                        .tags
+                        .iter()
+                        .any(|tag| matches!(tag.as_str(), "town_center" | "tower" | "outpost"))))
             .then(|| (host.id, has_space(world, host, capacity)))
         })
         .collect();
@@ -362,9 +387,12 @@ fn find_refuges(world: &mut World, owner: i32, watch: &mut ShelterWatch) {
             }
             let def = world.get_def_for_entity(worker);
             def.gatherer.is_some()
-                && has_tag(def, "villager")
+                && world.residents.as_ref().map_or_else(
+                    || has_tag(def, "villager"),
+                    |city| city.seeks_shelter(worker.id),
+                )
                 && (watch.hits.contains_key(&worker.id)
-                    || danger(world, owner, &point(worker), 5000))
+                    || danger(world, owner, &point(worker), settings.danger))
         })
         .map(|worker| worker.id)
         .collect();
@@ -384,7 +412,8 @@ fn find_refuges(world: &mut World, owner: i32, watch: &mut ShelterWatch) {
                         .iter()
                         .any(|tag| def.tags.contains(tag))
                 });
-                (distance <= 196_000_000 && allowed).then_some((distance, id))
+                (distance <= u128::from(settings.search.unsigned_abs()).pow(2) && allowed)
+                    .then_some((distance, id))
             })
             .collect();
         candidates.sort_unstable();
@@ -424,13 +453,23 @@ pub(super) fn step(world: &mut World, workers: &mut Workers) {
         .filter(|owner| owner.auto_shelter_villagers && !owner.defeated)
         .map(|owner| owner.player_id)
         .collect();
-    let scan = world.tick.is_multiple_of(SHELTER_SCAN);
+    let settings = world.residents.as_ref().map_or(
+        ShelterSettings {
+            scan: SHELTER_SCAN,
+            calm: SHELTER_CALM,
+            danger: 5_000,
+            release: 12_000,
+            search: 14_000,
+        },
+        |city| city.shelter_settings(),
+    );
+    let scan = world.tick.is_multiple_of(settings.scan);
     for player in owners {
         let mut watch = world.shelter_watches.remove(&player).unwrap_or_default();
         if scan || !watch.refuges.is_empty() {
-            update_refuges(world, workers, player, &mut watch);
+            update_refuges(world, workers, player, &mut watch, settings);
             if scan {
-                find_refuges(world, player, &mut watch);
+                find_refuges(world, player, &mut watch, settings);
             }
         }
         world.shelter_watches.insert(player, watch);

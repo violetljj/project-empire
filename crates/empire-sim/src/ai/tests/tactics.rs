@@ -61,6 +61,7 @@ fn ts_tactics_and_scout_memory_on_filtered_views() {
     let engine = Engine::new(
         Arc::new(registry),
         MatchConfig {
+            ruleset: None,
             seed: config.seed,
             map,
             players: config.players,
