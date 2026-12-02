@@ -1,6 +1,6 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
-  "$comment": "Source SHA-256 544066ae88b790069e5c8ab45ac6b9c7019eceae32de6e8df7787b7eba6857f0",
+  "$comment": "Source SHA-256 6ecfb7da52f6db80f9527de40f486b2a32996e6b4f7483e11056fde9c6968d48",
   "definitions": {
     "AgeId": {
       "type": "string",
@@ -2545,6 +2545,16 @@
       ],
       "additionalProperties": false
     },
+    "AgeProgressSource": {
+      "type": "string",
+      "enum": [
+        "prosperity",
+        "plunder",
+        "renown",
+        "trade_scale",
+        "food"
+      ]
+    },
     "CivMechanics": {
       "type": "object",
       "properties": {
@@ -2575,6 +2585,58 @@
       },
       "additionalProperties": false
     },
+    "DesktopHudAgeProgress": {
+      "type": "object",
+      "properties": {
+        "targetAge": {
+          "type": "string",
+          "enum": [
+            "feudal",
+            "castle",
+            "imperial"
+          ]
+        },
+        "current": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 2147483647
+        },
+        "threshold": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 2147483647
+        },
+        "sources": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "$ref": "#/definitions/AgeProgressSource"
+              },
+              "points": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 2147483647
+              }
+            },
+            "required": [
+              "kind",
+              "points"
+            ],
+            "additionalProperties": false
+          },
+          "minItems": 1
+        }
+      },
+      "required": [
+        "targetAge",
+        "current",
+        "threshold",
+        "sources"
+      ],
+      "additionalProperties": false
+    },
     "DesktopHudMechanics": {
       "type": "object",
       "properties": {
@@ -2587,6 +2649,10 @@
           "items": {
             "$ref": "#/definitions/DesktopHudPasture"
           }
+        },
+        "ageProgress": {
+          "$ref": "#/definitions/DesktopHudAgeProgress",
+          "x-zod-optional": true
         },
         "pendingAgeBranch": {
           "type": "object",
