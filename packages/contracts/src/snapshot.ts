@@ -142,7 +142,7 @@ export const DesktopHudQueueItemSchema = z.object({
 export type DesktopHudQueueItem = z.infer<typeof DesktopHudQueueItemSchema>;
 
 export const DesktopHudActionKindSchema = z.enum([
-  'train', 'research', 'advance_age', 'cancel_train', 'build', 'target', 'terms',
+  'train', 'research', 'advance_age', 'cancel_train', 'build', 'target', 'terms', 'workplace',
 ]);
 export type DesktopHudActionKind = z.infer<typeof DesktopHudActionKindSchema>;
 

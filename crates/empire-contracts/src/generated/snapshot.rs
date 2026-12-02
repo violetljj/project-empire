@@ -142,6 +142,8 @@ pub enum DesktopHudActionKind {
     Target,
     #[serde(rename = "terms")]
     Terms,
+    #[serde(rename = "workplace")]
+    Workplace,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
