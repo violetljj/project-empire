@@ -1,6 +1,118 @@
 import { runValidator } from '../../../tools/asset-validator/src/cli.ts';
+import { readFile, readdir } from 'node:fs/promises';
 import { parseArgs } from 'node:util';
 import { validateVats } from './vat-bounds.mjs';
+
+const buildings = new URL('../blender/v2/authoring/building-atlases/', import.meta.url);
+
+function inspectBuilding(bytes) {
+  const jsonSize = bytes.readUInt32LE(12);
+  if (bytes.toString('ascii', 0, 4) !== 'glTF' || bytes.readUInt32LE(4) !== 2 ||
+      bytes.readUInt32LE(8) !== bytes.length || bytes.toString('ascii', 16, 20) !== 'JSON' ||
+      bytes.readUInt32LE(24 + jsonSize) !== 0x004e4942) throw new Error('Invalid building GLB');
+  const doc = JSON.parse(bytes.toString('utf8', 20, 20 + jsonSize));
+  const base = 28 + jsonSize;
+  const mat = doc.materials[0];
+  const audit = doc.asset?.extras?.empireBuildingAtlas;
+  const meshNodes = doc.nodes.filter(node => node.mesh !== undefined);
+  if (!audit || !/^[0-9a-f]{64}$/u.test(audit.sourceSha256) || doc.materials.length !== 1 ||
+      mat.name !== 'MAT_BUILDING_ATLAS' || mat.doubleSided !== false || doc.images.length !== 3 ||
+      doc.textures.length !== 3 || doc.meshes.length !== meshNodes.length) {
+    throw new Error('Expected a shared three-map single-sided building atlas with source provenance');
+  }
+  const pbr = mat.pbrMetallicRoughness;
+  if (pbr.baseColorTexture.index !== 0 || mat.normalTexture.index !== 1 ||
+      pbr.metallicRoughnessTexture.index !== 2 || mat.occlusionTexture?.index !== 2 ||
+      mat.occlusionTexture?.texCoord !== 1 || (mat.emissiveTexture &&
+        (mat.emissiveTexture.index !== 0 || mat.emissiveTexture.texCoord !== 2)) ||
+      (mat.alphaMode !== undefined && (mat.alphaMode !== 'MASK' || mat.alphaCutoff !== 0.5))) {
+    throw new Error('Invalid PBR layout or alpha mask on the shared atlas');
+  }
+  const dims = doc.images.map((image, i) => {
+    const view = doc.bufferViews[image.bufferView];
+    const start = base + (view.byteOffset ?? 0);
+    if (doc.textures[i].source !== i || image.mimeType !== 'image/png' ||
+        bytes.toString('hex', start, start + 8) !== '89504e470d0a1a0a') throw new Error('Expected three embedded PNG atlases');
+    return [bytes.readUInt32BE(start + 16), bytes.readUInt32BE(start + 20)];
+  });
+  if (dims.some(([width, height]) => width !== dims[0][0] || height !== dims[0][1] || !width || !height)) {
+    throw new Error('Building maps must share the same atlas dimensions');
+  }
+  if (meshNodes.length !== audit.independentNodes.length + 1 ||
+      audit.independentNodes.some(name => !meshNodes.some(node => node.name === name && node.translation?.length === 3))) {
+    throw new Error('Missing an independently driven building node or its pivot');
+  }
+
+  const resolveAccessor = index => {
+    const acc = doc.accessors[index];
+    const view = doc.bufferViews[acc.bufferView];
+    if (view.byteStride || view.buffer !== 0 || acc.sparse) throw new Error('Expected packed building streams');
+    return { ...acc, offset: base + (view.byteOffset ?? 0) + (acc.byteOffset ?? 0) };
+  };
+  let totalFronts = 0;
+  for (const mesh of doc.meshes) {
+    const [part] = mesh.primitives;
+    const { attributes, extras } = part;
+    if (mesh.primitives.length !== 1 || part.material !== 0 || (part.mode ?? 4) !== 4 ||
+        extras.empireTeamColorAttribute !== 'COLOR_0.r') throw new Error('Expected one primitive per building node');
+    const position = resolveAccessor(attributes.POSITION);
+    const color = resolveAccessor(attributes.COLOR_0);
+    const wear = resolveAccessor(attributes.COLOR_1);
+    const indices = resolveAccessor(part.indices);
+    const frontVertices = extras.empireFrontVertices;
+    const frontTri = extras.empireFrontTriangles;
+    if (color.componentType !== 5121 || color.type !== 'VEC4' || color.normalized !== true ||
+        position.count !== color.count || wear.count !== color.count || wear.type !== 'VEC4' ||
+        !Number.isInteger(frontTri) || frontTri <= 0 || frontTri * 3 > indices.count ||
+        !Number.isInteger(frontVertices) || frontVertices < 1 || frontVertices > position.count ||
+        indices.count % 3 || ![5123, 5125].includes(indices.componentType)) {
+      throw new Error('Invalid building mask, surface wear or index layout');
+    }
+    for (const channel of ['TEXCOORD_0', 'TEXCOORD_1', ...(mat.emissiveTexture ? ['TEXCOORD_2'] : [])]) {
+      const uv = resolveAccessor(attributes[channel]);
+      if (uv.count !== position.count || uv.type !== 'VEC2') throw new Error(`Invalid ${channel}`);
+      for (let i = 0; i < position.count * 2; i++) {
+        const value = bytes.readFloatLE(uv.offset + i * 4);
+        if (!Number.isFinite(value) || value < 0 || value > 1) throw new Error(`Atlas UV outside [0, 1] for ${channel}`);
+      }
+    }
+    const at = i => indices.componentType === 5123 ? bytes.readUInt16LE(indices.offset + i * 2) :
+      bytes.readUInt32LE(indices.offset + i * 4);
+    for (let i = 0; i < indices.count; i += 3) {
+      const back = i >= frontTri * 3;
+      const masks = [];
+      for (const v of [at(i), at(i + 1), at(i + 2)]) {
+        if (v >= position.count || (v >= frontVertices) !== back) throw new Error('Front/back index split differs');
+        masks.push(bytes.readUInt32LE(color.offset + v * 4));
+      }
+      if (![0xffffff00, 0xffffffff].includes(masks[0]) || masks.some(value => value !== masks[0])) {
+        throw new Error('A building triangle mixes the two team mask values');
+      }
+    }
+    totalFronts += frontTri;
+  }
+  if (totalFronts !== audit.frontTriangles) throw new Error('Source triangle count differs');
+  return { primitives: doc.meshes.length, triangles: totalFronts };
+}
+
+async function validateBuildingAtlases(ids, quiet) {
+  const files = await readdir(buildings);
+  let count = 0, failures = 0;
+  for (const file of files.sort()) {
+    const id = file.slice(0, -4);
+    if (!file.endsWith('.glb') || (ids.size && !ids.has(id))) continue;
+    count++;
+    try {
+      const info = inspectBuilding(await readFile(new URL(file, buildings)));
+      if (!quiet) console.log(`[building-atlas] ${id}: ${info.primitives} primitive(s), ${info.triangles} original triangles`);
+    } catch (error) {
+      console.error(`[building-atlas] ${id}: ${error.message}`);
+      failures++;
+    }
+  }
+  console.log(`[building-atlas] ${count - failures}/${count} passed`);
+  return Number(failures > 0);
+}
 
 const args = process.argv.slice(2);
 const models = await runValidator(args);
@@ -8,4 +120,4 @@ const { values } = parseArgs({ args, strict: false, allowPositionals: true, opti
   only: { type: 'string', multiple: true }, quiet: { type: 'boolean', short: 'q' },
 } });
 const ids = new Set(values.only?.flatMap(value => value.split(',').map(id => id.trim())));
-process.exitCode = Math.max(models, await validateVats(ids, values.quiet));
+process.exitCode = Math.max(models, await validateVats(ids, values.quiet), await validateBuildingAtlases(ids, values.quiet));
