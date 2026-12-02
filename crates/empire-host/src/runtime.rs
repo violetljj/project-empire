@@ -2,6 +2,7 @@ use std::{
     fmt, io, mem,
     sync::{
         Arc, Mutex, PoisonError,
+        atomic::{AtomicBool, Ordering},
         mpsc::{self, Receiver, RecvTimeoutError, Sender, SyncSender},
     },
     thread::{self, JoinHandle},
@@ -39,6 +40,8 @@ enum Request {
     Command(SimCommand),
     Speed(SimSpeed),
     Pause(bool),
+    TogglePause,
+    AdjustSpeed(bool),
     Step,
     Replay(Sender<ReplayDocument>),
     SubscribeViews(SyncSender<Arc<WorldView>>),
@@ -47,6 +50,7 @@ enum Request {
 
 /// Session service shared by the rendering, input, and HUD systems.
 pub struct HostRuntime {
+    lobby_requested: AtomicBool,
     requests: Sender<Request>,
     events: Mutex<Receiver<TickEvents>>,
     views: Arc<ViewExchange>,
@@ -59,6 +63,16 @@ impl HostRuntime {
         replay_header: ReplayDocument,
         speed: SimSpeed,
         paused: bool,
+    ) -> io::Result<Self> {
+        Self::spawn_engine(runner, replay_header, speed, paused, false)
+    }
+
+    pub(super) fn spawn_engine(
+        runner: impl SimRunner,
+        replay_header: ReplayDocument,
+        speed: SimSpeed,
+        paused: bool,
+        observing: bool,
     ) -> io::Result<Self> {
         let freeze_at = std::env::var_os("EMPIRE_FREEZE_AT")
             .map(|value| {
@@ -73,7 +87,7 @@ impl HostRuntime {
                     })
             })
             .transpose()?;
-        Self::spawn_until(runner, replay_header, speed, paused, freeze_at)
+        Self::spawn_until(runner, replay_header, speed, paused, freeze_at, observing)
     }
 
     fn spawn_until(
@@ -82,9 +96,13 @@ impl HostRuntime {
         speed: SimSpeed,
         paused: bool,
         freeze_at: Option<u32>,
+        observing: bool,
     ) -> io::Result<Self> {
         let mut initial = WorldView {
             state_hash: runner.state_hash(),
+            speed,
+            paused: paused || freeze_at == Some(0),
+            observing,
             ..WorldView::default()
         };
         runner.write_view(&mut initial);
@@ -104,6 +122,8 @@ impl HostRuntime {
                     pending: Vec::new(),
                     tick: 0,
                     freeze_at,
+                    observing,
+                    ended: false,
                 };
                 if freeze_at == Some(0) {
                     // ViewWriter::new has already published the opening boundary.
@@ -115,6 +135,7 @@ impl HostRuntime {
                 worker.run(&inbox);
             })?;
         Ok(Self {
+            lobby_requested: AtomicBool::new(false),
             requests,
             events: Mutex::new(events),
             views,
@@ -132,6 +153,26 @@ impl HostRuntime {
 
     pub fn set_paused(&self, paused: bool) -> Result<(), HostStopped> {
         self.send(Request::Pause(paused))
+    }
+
+    pub fn toggle_pause(&self) -> Result<(), HostStopped> {
+        self.send(Request::TogglePause)
+    }
+
+    pub(crate) fn request_lobby(&self) -> bool {
+        if self.sample_view().current.outcome.is_none() {
+            return false;
+        }
+        self.lobby_requested.store(true, Ordering::Relaxed);
+        true
+    }
+
+    pub fn take_lobby_request(&self) -> bool {
+        self.lobby_requested.swap(false, Ordering::Relaxed)
+    }
+
+    pub fn adjust_speed(&self, faster: bool) -> Result<(), HostStopped> {
+        self.send(Request::AdjustSpeed(faster))
     }
 
     /// Step a paused simulation. A running simulation already advances on its clock.
@@ -192,6 +233,8 @@ struct Session<R> {
     pending: Vec<SimCommand>,
     tick: u32,
     freeze_at: Option<u32>,
+    observing: bool,
+    ended: bool,
 }
 
 impl<R: SimRunner> Session<R> {
@@ -232,18 +275,30 @@ impl<R: SimRunner> Session<R> {
 
     fn handle(&mut self, request: Request) -> bool {
         match request {
-            Request::Command(command) => self.pending.push(command),
+            Request::Command(command) if !self.observing && !self.ended => {
+                self.pending.push(command)
+            }
+            Request::Command(_) => {}
+            Request::TogglePause => return self.handle(Request::Pause(!self.clock.is_paused())),
+            Request::AdjustSpeed(faster) => {
+                let current = self.clock.speed();
+                return self.handle(Request::Speed(if faster {
+                    current.faster()
+                } else {
+                    current.slower()
+                }));
+            }
             Request::Speed(speed) => {
                 if self.clock.set_speed(Instant::now(), speed) {
-                    self.views.hold();
+                    self.publish_clock_change();
                 }
             }
             Request::Pause(paused) => {
-                if self.clock.set_paused(Instant::now(), paused) {
-                    self.views.hold();
+                if !self.ended && self.clock.set_paused(Instant::now(), paused) {
+                    self.publish_clock_change();
                 }
             }
-            Request::Step if self.clock.is_paused() => self.advance(),
+            Request::Step if self.clock.is_paused() && !self.ended => self.advance(),
             Request::Step => {}
             Request::Replay(reply) => {
                 let _ = reply.send(self.replay.snapshot());
@@ -256,6 +311,21 @@ impl<R: SimRunner> Session<R> {
         true
     }
 
+    fn publish_clock_change(&mut self) {
+        self.views
+            .set_clock(self.clock.speed(), self.clock.is_paused());
+        let view = self.views.publish_clock_change();
+        self.notify_view(view);
+    }
+
+    fn notify_view(&mut self, view: Arc<WorldView>) {
+        if let Some(subscriber) = &self.view_subscriber
+            && subscriber.try_send(view).is_err()
+        {
+            self.view_subscriber = None;
+        }
+    }
+
     fn advance(&mut self) {
         let commands = mem::take(&mut self.pending);
         self.runner.tick(&commands);
@@ -266,9 +336,11 @@ impl<R: SimRunner> Session<R> {
         self.tick += 1;
 
         let freeze = self.freeze_at == Some(self.tick);
-        if freeze {
+        self.ended = self.runner.match_ended();
+        if freeze || self.ended {
             // Even in a catch-up burst, publish the exact boundary with interpolation held.
             self.clock.set_paused(Instant::now(), true);
+            self.views.set_clock(self.clock.speed(), true);
         }
         let view = self.views.publish(
             &self.runner,
@@ -276,11 +348,7 @@ impl<R: SimRunner> Session<R> {
             hash,
             self.clock.interpolation_period(),
         );
-        if let Some(subscriber) = &self.view_subscriber
-            && subscriber.try_send(view).is_err()
-        {
-            self.view_subscriber = None;
-        }
+        self.notify_view(view);
         if freeze {
             println!("EMPIRE_FROZEN tick={} checkpoint_hash={hash}", self.tick);
         }
@@ -328,6 +396,7 @@ mod tests {
                 SimSpeed::Octuple,
                 false,
                 Some(boundary),
+                false,
             )
             .expect("start review session");
             let views = host.subscribe_views().unwrap();

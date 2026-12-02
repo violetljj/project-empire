@@ -51,6 +51,9 @@ impl ViewExchange {
 }
 
 pub(super) struct ViewWriter {
+    speed: crate::SimSpeed,
+    paused: bool,
+    observing: bool,
     exchange: Arc<ViewExchange>,
     staging: WorldView,
     deferred: Option<Arc<WorldView>>,
@@ -62,6 +65,7 @@ impl ViewWriter {
             entities: Vec::with_capacity(initial.entities.capacity()),
             ..WorldView::default()
         };
+        let (speed, paused, observing) = (initial.speed, initial.paused, initial.observing);
         let initial = Arc::new(initial);
         let exchange = Arc::new(ViewExchange(RwLock::new(PublishedViews {
             previous: Arc::clone(&initial),
@@ -70,6 +74,9 @@ impl ViewWriter {
         })));
         (
             Self {
+                speed,
+                paused,
+                observing,
                 exchange: Arc::clone(&exchange),
                 staging,
                 deferred: None,
@@ -89,6 +96,9 @@ impl ViewWriter {
         // while the next view is assembled.
         runner.write_view(&mut self.staging);
         self.staging.tick = boundary;
+        self.staging.speed = self.speed;
+        self.staging.paused = self.paused;
+        self.staging.observing = self.observing;
         self.staging.state_hash = hash;
         let next = Arc::new(mem::take(&mut self.staging));
         let retired = {
@@ -129,11 +139,21 @@ impl ViewWriter {
         )
     }
 
-    pub(super) fn hold(&mut self) {
-        self.exchange
+    pub(super) fn set_clock(&mut self, speed: crate::SimSpeed, paused: bool) {
+        self.speed = speed;
+        self.paused = paused;
+    }
+
+    pub(super) fn publish_clock_change(&mut self) -> Arc<WorldView> {
+        let mut views = self
+            .exchange
             .0
             .write()
-            .unwrap_or_else(PoisonError::into_inner)
-            .interpolation = None;
+            .unwrap_or_else(PoisonError::into_inner);
+        views.interpolation = None;
+        let frame = Arc::make_mut(&mut views.current);
+        frame.speed = self.speed;
+        frame.paused = self.paused;
+        Arc::clone(&views.current)
     }
 }

@@ -40,6 +40,8 @@ pub struct CliffEdge {
 
 pub struct OpeningSeat {
     pub player_id: i32,
+    pub is_ai: bool,
+    pub team: i32,
     pub civilization: String,
     pub architecture_style: Option<String>,
     pub color_index: i32,
@@ -105,6 +107,8 @@ impl BattlefieldMap {
             .iter()
             .map(|seat| OpeningSeat {
                 player_id: seat.player_id,
+                is_ai: seat.is_ai,
+                team: seat.team,
                 civilization: seat.civ_id.clone(),
                 architecture_style: world
                     .table_row("civilizations", &seat.civ_id)
