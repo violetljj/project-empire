@@ -1252,25 +1252,6 @@
       "url": "/assets/models/v2/v2_town_center_ironforge_guild_castle.glb"
     },
     {
-      "id": "v2_sheep",
-      "logicalKey": "sheep",
-      "archStyle": "generic",
-      "category": "resource",
-      "url": "/assets/models/v2/v2_sheep.glb",
-      "footprintTiles": [
-        0.72,
-        0.72
-      ],
-      "expectedAnimations": [
-        "idle",
-        "walk",
-        "gather",
-        "death"
-      ],
-      "expectsTeamColor": false,
-      "scale": 1
-    },
-    {
       "id": "v2_house_west_europe_v2",
       "logicalKey": "house",
       "archStyle": "west_europe",

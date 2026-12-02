@@ -1,9 +1,10 @@
-"""Fit and bake the reviewed ox, deer and camel source meshes for the desktop."""
+"""Publish the reviewed sheep and fit and bake the other desktop animal meshes."""
 
 import argparse
 from importlib import import_module
 from math import tau
 from pathlib import Path
+import shutil
 import sys
 
 import bpy
@@ -15,14 +16,16 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[3]
 sys.path[:0] = [str(HERE), str(HERE.parent)]
 
+from animal_predators import PROFILES as PREDATORS
+from author_sheep import SHEEP_ID
 from finish import verify_glb
 from land_animal_motion import graze_motion, rest_motion, walk_motion
 from mesh import UV_SURFACE, activate
 from sheep_motion import clear_pose
-from units_build import bake_vat, export_rigged, validate_unit
+from units_build import TEXTURE_FILES, bake_vat, export_rigged, validate_unit
 
 
-ANIMALS = ("v2_ox", "v2_deer", "v2_camel")
+ANIMALS = ("v2_ox", "v2_deer", "v2_camel", SHEEP_ID, *(f"v2_{key}" for key in PREDATORS))
 AUTHORING = HERE / "authoring"
 
 
@@ -48,7 +51,7 @@ def import_body(source, profile):
     return body
 
 
-def bind(body, profile):
+def bind(body, identity, profile):
     x, y, z = tuple(zip(*(vertex.co for vertex in body.data.vertices), strict=True))
     ground = min(z)
     shift = Vector((-(min(x) + max(x)) / 2, -(min(y) + max(y)) / 2, -ground))
@@ -84,25 +87,27 @@ def bind(body, profile):
         weights = {name: value for name, value in profile.weights(*vertex.co).items() if value > 1e-6}
         total = sum(weights.values())
         if len(weights) > 4 or abs(total - 1) > 1e-3:
-            raise ValueError(f"{profile.__name__}: vertex {vertex.index} has invalid skin weights {weights}")
+            raise ValueError(f"{identity}: vertex {vertex.index} has invalid skin weights {weights}")
         for name, value in weights.items():
             groups[name].add([vertex.index], value / total, "REPLACE")
             if name in soles and value > .5:
                 soles[name].append(vertex.index)
     body.data.transform(transform)
     if any(not indices for indices in soles.values()):
-        raise ValueError(f"{profile.__name__}: every hoof needs bound sole vertices")
+        raise ValueError(f"{identity}: every foot needs bound sole vertices")
     # Sample only the low side of each actual hoof so a dipped muzzle cannot lift the body.
     support = []
-    for indices in soles.values():
+    heights = {}
+    for foot, indices in soles.items():
         low = min(body.data.vertices[index].co.z for index in indices)
+        heights[foot.removesuffix("Hoof")] = low
         support.extend(index for index in indices if body.data.vertices[index].co.z < low + .009)
     body.parent = rig
     body.modifiers.new("Animal skin", "ARMATURE").object = rig
-    return rig, legs, support
+    return rig, legs, support, heights
 
 
-def animate(rig, body, legs, support, profile):
+def animate(rig, body, legs, support, heights, identity, profile, predator):
     scene = bpy.context.scene
     pose = rig.pose.bones
     for bone in pose:
@@ -111,7 +116,7 @@ def animate(rig, body, legs, support, profile):
     idle = getattr(profile, "idle", None)
     walk = getattr(profile, "walk", walk_motion)
     graze = getattr(profile, "graze", None)
-    clips = {"idle": 60, "walk": profile.WALK_FRAMES, "gather": 88}
+    clips = profile.clips if predator else {"idle": 60, "walk": profile.WALK_FRAMES, "gather": 88}
     for name, length in clips.items():
         action = bpy.data.actions.new(name)
         action.use_fake_user = True
@@ -120,7 +125,9 @@ def animate(rig, body, legs, support, profile):
         for sample in range(length + 1):
             t = sample / length
             clear_pose(pose)
-            if name == "idle":
+            if predator:
+                profile.animate(pose, name, t, legs, heights)
+            elif name == "idle":
                 if idle:
                     idle(pose, t, legs, profile.WALK_SCALE)
                 else:
@@ -133,7 +140,8 @@ def animate(rig, body, legs, support, profile):
                 graze_motion(pose, t, profile.NECK_PITCH)
             bpy.context.view_layer.update()
             mesh = body.evaluated_get(bpy.context.evaluated_depsgraph_get()).data
-            low = min(mesh.vertices[index].co.z for index in support)
+            low = (min(vertex.co.z for vertex in mesh.vertices) if name == "death"
+                   else min(mesh.vertices[index].co.z for index in support))
             pose["Torso"].location.z -= low
             correction = max(correction, abs(low))
             frame = sample + 1
@@ -141,24 +149,44 @@ def animate(rig, body, legs, support, profile):
                 bone.keyframe_insert("rotation_euler", frame=frame, group=bone.name)
                 bone.keyframe_insert("location", frame=frame, group=bone.name)
             pose["Torso"].keyframe_insert("scale", frame=frame, group="Torso")
-        print(f"{profile.__name__} {name}: largest sole adjustment {correction * 1000:.1f} mm", flush=True)
+        print(f"{identity} {name}: largest floor adjustment {correction * 1000:.1f} mm", flush=True)
     rig.animation_data.action = None
     clear_pose(pose)
     scene.frame_set(1)
     return tuple(clips)
 
 
+def publish_reviewed_sheep(output, model_only):
+    reviewed = AUTHORING / "desktop"
+    files = [Path(f"{SHEEP_ID}.glb")]
+    if not model_only:
+        files.extend(Path("vat") / SHEEP_ID / name for name in TEXTURE_FILES)
+    for file in files:
+        source = reviewed / file
+        if not source.is_file():
+            raise FileNotFoundError(f"Missing reviewed sheep asset: {source}")
+        if reviewed.resolve() != output.resolve():
+            target = output / file
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(source, target)
+    print(f"[blender-gen] {SHEEP_ID}: using the reviewed GLB and its matching VAT", flush=True)
+
+
 def build(identity, sources, output, archive, model_only):
+    if identity == SHEEP_ID:
+        publish_reviewed_sheep(output, model_only)
+        return
     animal = identity.removeprefix("v2_")
-    profile = import_module(f"animal_{animal}")
+    predator = animal in PREDATORS
+    profile = PREDATORS[animal] if predator else import_module(f"animal_{animal}")
     body = import_body(sources / animal / "raw.glb", profile)
-    rig, legs, support = bind(body, profile)
-    clips = animate(rig, body, legs, support, profile)
+    rig, legs, support, heights = bind(body, identity, profile)
+    clips = animate(rig, body, legs, support, heights, identity, profile, predator)
     destination = output / f"{identity}.glb"
     export_rigged(destination, ("Body",), texture_size=2048)
     glb, report = verify_glb(destination, profile.TRIANGLE_LIMIT)
     validate_unit(glb, identity, clips, ("Body",), heraldry=False)
-    print(f"{identity}: {report['triangles']} tris, {report['uvSets']} UV, {', '.join(clips)}", flush=True)
+    print(f"[blender-gen] {identity}: {report['triangles']} tris, {report['uvSets']} UV, {', '.join(clips)}", flush=True)
     if not model_only:
         bake_vat(destination, archive=archive, desktop=output / "vat")
 

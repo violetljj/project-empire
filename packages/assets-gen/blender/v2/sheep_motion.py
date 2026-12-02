@@ -5,10 +5,7 @@ from math import acos, atan2, cos, hypot, pi, sin, tau
 import bpy
 from mathutils import Matrix
 
-from sheep_geometry import LEGS
-
-
-CLIPS = {"idle": 60, "walk": 22, "gather": 88, "death": 32}
+CLIPS = {"idle": 60, "walk": 22, "run": 16, "gather": 88, "death": 32}
 PHASE = {"HindL": 0, "ForeL": .23, "HindR": .50, "ForeR": .73}
 
 
@@ -49,20 +46,21 @@ def rest_motion(pose, phase):
     pose["Tail"].rotation_euler.y = .075*sin(2*phase)
 
 
-def walk_motion(pose, t):
+def walk_motion(pose, t, legs, scale):
     phase = tau*t
-    rise = -.014+.008*(1-cos(phase*4))/2
+    rise = scale*(-.014+.008*(1-cos(phase*4))/2)
     pose["Torso"].location.z = rise
     pose["Neck"].rotation_euler.x = .063*sin(phase*2+.46)
     pose["Head"].rotation_euler.x = -.036*sin(phase*2+.46)
     pose["Tail"].rotation_euler.y = .12*sin(phase+.5)
-    pose["Bell"].rotation_euler.x = .20*sin(phase*2-.77)
+    if bell := pose.get("Bell"):
+        bell.rotation_euler.x = .20*sin(phase*2-.77)
     pose["EarL"].rotation_euler.y = .090*sin(phase*2)
     pose["EarR"].rotation_euler.y = -.090*sin(phase*2-1.2)
-    for name,stance in LEGS.items():
+    for name,stance in legs.items():
         offset = (t+PHASE[name])%1
         stance_end = .61
-        step = .078 if name.startswith("Fore") else .091
+        step = scale*(.078 if name.startswith("Fore") else .091)
         ankle, ankle_z = stance[-2:]
         if offset < stance_end:
             y = ankle+step*(2*offset/stance_end-1)
@@ -70,39 +68,64 @@ def walk_motion(pose, t):
         else:
             swing = (offset-stance_end)/(1-stance_end)
             y = ankle+step*(1-2*eased(swing))
-            z = ankle_z-rise+.066*sin(pi*swing)**1.35
+            z = ankle_z-rise+scale*.066*sin(pi*swing)**1.35
             tip = -.19*sin(tau*swing)
         folded_leg(pose,name,stance,y,z,tip)
 
 
-def graze_motion(pose, t):
+def run_motion(pose, t, legs, scale):
+    phase = tau*t
+    rise = scale*(-.028+.066*(1-cos(phase*2))/2)
+    pose["Torso"].location.z = rise
+    pose["Neck"].rotation_euler.x = .13*sin(phase+.25)
+    pose["Head"].rotation_euler.x = -.09*sin(phase+.25)
+    pose["Tail"].rotation_euler.x = .14*sin(phase+.8)
+    shifts = {"ForeL": 0, "ForeR": .09, "HindL": .50, "HindR": .59}
+    for name, stance in legs.items():
+        offset = (t + shifts[name]) % 1
+        ankle, ankle_z = stance[-2:]
+        stride = scale*(.126 if name.startswith("Fore") else .138)
+        if offset < .35:
+            y = ankle + stride*(2*offset/.35 - 1)
+            z, tip = ankle_z - rise, 0
+        else:
+            swing = (offset - .35)/.65
+            y = ankle + stride*(1 - 2*eased(swing))
+            z = ankle_z - rise + scale*.125*sin(pi*swing)**1.25
+            tip = -.30*sin(tau*swing)
+        folded_leg(pose, name, stance, y, z, tip)
+
+
+def graze_motion(pose, t, neck_pitch):
     down = eased(t/.24)*eased((1-t)/.24)
     searching = sin(tau*2*t)
-    pose["Neck"].rotation_euler = (1.421*down+.024*searching*down,0,.10*searching*down)
+    pose["Neck"].rotation_euler = (neck_pitch*down+.024*searching*down,0,.10*searching*down)
     pose["Head"].rotation_euler.x = .15*down+.027*down*sin(tau*5*t)
     pose["Jaw"].rotation_euler.x = -.074*down*(.5+.5*sin(tau*10*t))
-    pose["Bell"].rotation_euler.x = -1.22*down+.13*searching*down
+    if bell := pose.get("Bell"):
+        bell.rotation_euler.x = -1.22*down+.13*searching*down
     pose["EarL"].rotation_euler.z = .115*down*searching
     pose["EarR"].rotation_euler.z = -.12*down*sin(tau*2*t+.9)
 
 
-def fall_motion(pose, t):
+def fall_motion(pose, t, legs, scale):
     buckle = eased((t-.03)/.40)
     roll = eased((t-.24)/.55)
     pose["Torso"].rotation_euler = (.075*buckle,-1.55*roll,-.13*roll)
-    pose["Torso"].location.x = .21*roll
+    pose["Torso"].location.x = scale*.21*roll
     pose["Neck"].rotation_euler = (.47*buckle-.33*roll, .19*roll, -.11*roll)
     pose["Head"].rotation_euler.x = -.14*buckle+.39*roll
     pose["EarL"].rotation_euler.y = .28*roll
     pose["EarR"].rotation_euler.y = -.29*roll
-    pose["Bell"].rotation_euler.x = -.23*roll
-    for name,stance in LEGS.items():
+    if bell := pose.get("Bell"):
+        bell.rotation_euler.x = -.23*roll
+    for name,stance in legs.items():
         fore = name.startswith("Fore")
         _,_,hip_z,_,_,ankle,ankle_z = stance
-        shift = .085 if fore else -.074
+        shift = scale*(.085 if fore else -.074)
         inside = 1.0 if name.endswith("L") else .88
         folded_leg(pose,name,stance,ankle+shift*buckle,
-                   ankle_z+(hip_z-.085-ankle_z)*buckle*inside, -.22*buckle)
+                   ankle_z+(hip_z-scale*.085-ankle_z)*buckle*inside, -.22*buckle)
 
 
 def clear_pose(pose):
@@ -110,7 +133,7 @@ def clear_pose(pose):
         bone.matrix_basis = Matrix.Identity(4)
 
 
-def animate_sheep(rig, model):
+def animate_sheep(rig, model, *, legs, scale, neck_pitch):
     scene = bpy.context.scene
     pose = rig.pose.bones
     for bone in pose:
@@ -126,11 +149,13 @@ def animate_sheep(rig, model):
             if name == "idle":
                 rest_motion(pose,tau*t)
             elif name == "walk":
-                walk_motion(pose,t)
+                walk_motion(pose,t,legs,scale)
+            elif name == "run":
+                run_motion(pose,t,legs,scale)
             elif name == "gather":
-                graze_motion(pose,t)
+                graze_motion(pose,t,neck_pitch)
             else:
-                fall_motion(pose,t)
+                fall_motion(pose,t,legs,scale)
                 bpy.context.view_layer.update()
                 posed = model.evaluated_get(bpy.context.evaluated_depsgraph_get()).data
                 pose["Torso"].location.z -= min(vertex.co.z for vertex in posed.vertices)
