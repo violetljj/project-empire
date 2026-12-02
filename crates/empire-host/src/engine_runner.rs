@@ -188,17 +188,34 @@ impl SimRunner for EngineRunner {
             Arc::new(player)
         });
         out.project_city(w);
+        out.reinforcement_costs.clear();
+        out.regiment_rules = w
+            .regiments
+            .as_ref()
+            .map(|regiments| Arc::clone(&regiments.rules));
+        if let Some((regiments, player)) = w.regiments.as_ref().zip(out.player_view.as_deref()) {
+            for regiment in &player.regiments {
+                if regiment.members.len() < regiment.size as usize
+                    && let Ok(id) = u32::try_from(regiment.id)
+                    && let Some(cost) = regiments.reinforce_cost(w, player.player_id, id)
+                {
+                    out.reinforcement_costs.insert(regiment.id, cost);
+                }
+            }
+        }
         self.last_seen.publish(&mut out.remembered);
         for e in w
             .entities
             .iter()
             .filter(|e| last_seen::live_actor(w, self.viewer, e))
         {
-            out.entities.push(actor_view::project(
-                e,
-                w.get_def_for_entity(e),
-                self.model_index[&e.def_id],
-            ));
+            let mut actor =
+                actor_view::project(e, w.get_def_for_entity(e), self.model_index[&e.def_id]);
+            actor.regiment_id = w
+                .regiments
+                .as_ref()
+                .and_then(|regiments| regiments.regiment_id(e.id));
+            out.entities.push(actor);
         }
         if !self.corpses.is_empty() {
             out.entities.extend(self.corpses.values().copied());
@@ -232,6 +249,22 @@ impl SimRunner for EngineRunner {
                 }
                 SimEvent::TacticalCallout { x, y, .. } => {
                     w.is_visible(self.viewer, x / 1000, y / 1000)
+                }
+                SimEvent::ChargeBlocked {
+                    at,
+                    regiment_id,
+                    by_regiment_id,
+                    ..
+                } => {
+                    w.is_visible(self.viewer, at.x.div_euclid(1000), at.y.div_euclid(1000))
+                        && w.regiments.as_ref().is_some_and(|army| {
+                            [regiment_id, by_regiment_id].into_iter().all(|id| {
+                                w.entities.iter().any(|actor| {
+                                    army.regiment_id(actor.id) == Some(*id)
+                                        && w.render_visible(self.viewer, actor)
+                                })
+                            })
+                        })
                 }
                 SimEvent::UnderAttack { player_id, .. }
                 | SimEvent::CommandRejected { player_id, .. } => *player_id == self.viewer,

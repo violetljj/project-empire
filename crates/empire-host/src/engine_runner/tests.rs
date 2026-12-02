@@ -4,6 +4,8 @@ use crate::{blackwood, runner::RememberedView};
 
 use super::*;
 
+mod regiments;
+
 #[test]
 fn city_hud_only_publishes_the_viewing_seats_economy() {
     use crate::hud::HudState;

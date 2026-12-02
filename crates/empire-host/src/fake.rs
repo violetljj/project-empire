@@ -216,6 +216,8 @@ impl SimRunner for FakeSim {
         out.remembered.clear();
         out.city_entities.clear();
         out.city_player = None;
+        out.reinforcement_costs.clear();
+        out.regiment_rules = None;
     }
 
     fn take_events(&mut self, out: &mut Vec<SimEvent>) {

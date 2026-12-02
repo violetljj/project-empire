@@ -40,6 +40,7 @@ impl Selection {
     pub fn retain_live(&mut self, frame: &Frame<'_>) {
         self.ids
             .retain(|id| frame.by_id(*id).is_some_and(Actor::live));
+        self.expand_regiments(frame);
         if self.subgroup_model.is_some_and(|model| {
             !self
                 .ids
@@ -48,6 +49,31 @@ impl Selection {
                 .any(|e| e.view.model_index == model)
         }) {
             self.subgroup_model = None;
+        }
+    }
+
+    /// Selecting any one soldier selects every living, visible member of its regiment.
+    fn expand_regiments(&mut self, frame: &Frame<'_>) {
+        if self.ids.is_empty() {
+            return;
+        }
+        let Some(seat) = frame
+            .view
+            .player_view
+            .as_deref()
+            .filter(|p| p.tick == frame.view.tick)
+        else {
+            return;
+        };
+        for group in &seat.regiments {
+            let members = group
+                .members
+                .iter()
+                .filter_map(|&id| u32::try_from(id).ok());
+            if members.clone().any(|id| self.ids.contains(&id)) {
+                self.ids
+                    .extend(members.filter(|&id| frame.by_id(id).is_some_and(Actor::live)));
+            }
         }
     }
 
@@ -94,9 +120,18 @@ impl Selection {
                         }))
                     .then_some(entity.id)
                 }));
-        } else if !modifiers.shift || !self.ids.remove(&id) {
+        } else if modifiers.shift && self.ids.remove(&id) {
+            if let Some(group) = actor.view.regiment_id {
+                self.ids.retain(|&id| {
+                    frame
+                        .by_id(id)
+                        .is_some_and(|actor| actor.view.regiment_id != Some(group))
+                });
+            }
+        } else {
             self.ids.insert(id);
         }
+        self.expand_regiments(frame);
     }
 
     pub fn marquee(
@@ -153,6 +188,7 @@ impl Selection {
         }
         self.ids
             .extend(boxed.into_iter().map(|actor| actor.view.id));
+        self.expand_regiments(frame);
     }
 
     pub fn group(
@@ -173,6 +209,7 @@ impl Selection {
             group.retain(|id| frame.by_id(*id).is_some_and(Actor::live));
             if !group.is_empty() {
                 self.ids.clone_from(group);
+                self.expand_regiments(frame);
                 self.subgroup_model = None;
                 let center = self
                     .last_recall
@@ -207,6 +244,7 @@ impl Selection {
             .collect::<BTreeSet<_>>();
         if !ids.is_empty() {
             self.ids = ids;
+            self.expand_regiments(frame);
             self.subgroup_model = None;
         }
     }
@@ -216,15 +254,29 @@ impl Selection {
         frame: &Frame<'_>,
         matches: impl Fn(Actor<'_>) -> bool,
     ) -> bool {
+        let mut seen_groups = BTreeSet::new();
         let mut candidates = frame
             .actors()
-            .filter(|actor| own_unit(*actor, frame.local_id()) && actor.idle() && matches(*actor));
+            .filter(|actor| own_unit(*actor, frame.local_id()) && actor.idle() && matches(*actor))
+            .filter(|actor| {
+                actor
+                    .view
+                    .regiment_id
+                    .is_none_or(|id| seen_groups.insert(id))
+            });
         let Some(first) = candidates.next() else {
             return false;
         };
-        let current = (self.ids.len() == 1)
-            .then(|| self.ids.first().copied())
-            .flatten()
+        let current = self
+            .ids
+            .first()
+            .copied()
+            .filter(|&id| {
+                self.ids.len() == 1
+                    || frame
+                        .by_id(id)
+                        .is_some_and(|a| a.view.regiment_id.is_some())
+            })
             .unwrap_or(0);
         let chosen = if first.view.id > current {
             first
@@ -235,6 +287,7 @@ impl Selection {
         };
         self.clear();
         self.ids.insert(chosen.view.id);
+        self.expand_regiments(frame);
         true
     }
 

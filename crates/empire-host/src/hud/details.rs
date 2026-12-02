@@ -1,6 +1,6 @@
 use empire_contracts::generated::{
-    DesktopHudCarry, DesktopHudIdle, DesktopHudInspect, DesktopHudTask, EntityActionState,
-    EntityKind,
+    DesktopHudCarry, DesktopHudIdle, DesktopHudInspect, DesktopHudTask, EngagementForecast,
+    EntityActionState, EntityKind,
 };
 use empire_sim::engine::{PlayerView, VisibleEntityView};
 
@@ -8,6 +8,34 @@ use crate::{
     input::{BattlefieldContext, frame::Frame},
     runner::WorldView,
 };
+
+/// Only a single selected friendly regiment and a currently visible enemy give an unambiguous forecast.
+pub(super) fn engagement_forecast(
+    frame: &WorldView,
+    player: &PlayerView,
+    selected: &[&VisibleEntityView],
+    hovered_id: Option<u32>,
+) -> Option<EngagementForecast> {
+    let target = hovered_id?;
+    let enemy = player
+        .visible_enemies
+        .iter()
+        .find(|e| e.id == target)?
+        .regiment_id?;
+    let own = selected
+        .first()
+        .filter(|e| e.owner_id == player.player_id)?
+        .regiment_id?;
+    if !selected.iter().all(|e| e.regiment_id == Some(own)) {
+        return None;
+    }
+    let by_id = |id| player.regiments.iter().find(|regiment| regiment.id == id);
+    Some(empire_sim::regiments::forecast::forecast(
+        frame.regiment_rules.as_deref()?,
+        by_id(own)?,
+        by_id(enemy)?,
+    ))
+}
 
 pub(super) fn inspect(
     view: &PlayerView,

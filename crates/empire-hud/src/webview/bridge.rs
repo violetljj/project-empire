@@ -77,19 +77,20 @@ impl Deref for HudState {
 
 impl HudState {
     pub(super) fn current(host: &HostRuntime) -> Option<Self> {
-        Self::current_for_frame(&host.sample_view().current, &[], None)
+        Self::current_for_frame(&host.sample_view().current, &[], None, None)
     }
 
     pub(super) fn current_for_frame(
         frame: &WorldView,
         selected_ids: &[u32],
+        hovered_id: Option<u32>,
         context: Option<&BattlefieldContext>,
     ) -> Option<Self> {
         let context = context.map(|context| HudContext {
             local_player_id: context.local_player_id,
             read_only: context.read_only,
         });
-        hud::HudState::for_frame(frame, selected_ids, context).map(Self)
+        hud::HudState::for_frame_with_hover(frame, selected_ids, hovered_id, context).map(Self)
     }
 
     pub(super) fn apply(
