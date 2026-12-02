@@ -28,3 +28,16 @@
 - **已批准配置**：`desktop/content.json` 的 `resident_economy.params.maxBuildersPerFoundation`，正整数，默认 `3`。旧桌面内容缺省时由 `ResidentRules` 补 `3`。复用既有 `SimCommand::Build.builderIds` 与 `TriggerAction.params`，无需增加跨包字段。
 - **补单文件边界**：HUD 卡片、宿主放置、居民模拟和上述配置。另已批准小改 `crates/empire-sim/src/economy/city.rs`，让现有 `Build` 在桌面规则下接受空 `builderIds` 并沿用落点、扣费和地基生成。无规则集时继续要求有效建造者。
 - 验收：`city_life` 空选 `build/house` 并放置，居民在若干 tick 内建成。运行 sim 与 host 单测和严格 clippy，以及固定指令旧规则哈希回归。
+- **完成**：随 `c92a69a7` 合入（同提交含交互补单 2 与 TASK-224 滚轮缩放），HUD 侧见 `7d656b84`、`8ce176fe`。
+
+## 第 1 段补单 3：出生速度与工位软挂钩（2026-12-03 审定，Codex）
+
+试玩中 27 名居民有 21 人闲着。出生仍由住宅驱动，只在城里富余人手多时放慢，新开岗位或战后恢复时立即回到原速。
+
+- 富余人数 = 可上工的待命居民 − 已开放但没人上岗的工位。
+- 富余 ≤ `reserve`，或城里有空岗，或在战后恢复（人口低于最近 2 分钟的最高值）：按各级住宅原有出生间隔。
+- 和平且富余达到某档，并持续 `calmTicks`：出生间隔乘以该档倍率。住宅已经积累的出生进度保留。
+- **已批准配置**：`resident_economy.params.birthPacing = { reserve: 3, calmTicks: 400, slowdowns: [{ surplus: 4, factorPermille: 2000 }, { surplus: 7, factorPermille: 3000 }] }`。缺省时不放慢，旧桌面内容行为不变。不新增跨包字段。
+- 文件边界：`crates/empire-sim/src/economy/residents/**`、`packages/data/src/packs/desktop/content.json`、`crates/empire-host/src/scenarios/city_life/**`（只改测试）。
+- 验收：同一盘 `city_life` 对比改前改后三项，即第 4 分钟待命人数（目标 ≤ 6）、新开工位填满耗时（≤ 30 秒）、遇袭后人口恢复耗时（不比改前慢）；sim 单测与严格 clippy；旧规则固定回放不回退；`city_life` 两次回放哈希一致。
+
