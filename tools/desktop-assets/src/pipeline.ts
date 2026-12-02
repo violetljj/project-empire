@@ -12,6 +12,7 @@ import { syncAuthoredVat } from './authored-vat.js';
 import { optionalRead, publish, sha } from './files.js';
 import { boundsOf, fingerprint, matchBounds } from './fingerprint.js';
 import { syncDesktopMaterials } from './materials.js';
+import { isMineModel, prepareMineSurfaces } from './mine-surfaces.js';
 import { browserAssets, desktopAssets } from './paths.js';
 import { syncV2Textures } from './v2-textures.js';
 
@@ -32,6 +33,7 @@ interface Options {
 
 interface Receipt {
   version: number;
+  mineSurface?: number;
   source: string;
   desktop: string;
   pixels: number;
@@ -86,11 +88,12 @@ async function desktopReady(doc: Document) {
   }
 }
 
-async function verify(io: NodeIO, input: Buffer, existing: Buffer | undefined) {
+async function verify(io: NodeIO, file: string, input: Buffer, existing: Buffer | undefined) {
   const source = await io.readBinary(input);
   const beforeBounds = boundsOf(source);
   await source.transform(dequantize());
   await desktopReady(source);
+  if (isMineModel(file)) prepareMineSurfaces(source);
   const before = fingerprint(source);
   const bytes = existing ?? await io.writeBinary(source);
   const written = await io.readBinary(bytes);
@@ -134,20 +137,22 @@ export async function convertModels({ source, target, files, validate, force }: 
       ]);
       const inputHash = sha(input);
       const receipt = findReceipt(receiptBytes);
+      const mineSurface = isMineModel(file) ? 1 : undefined;
       if (!force && existing && receipt?.version === FINGERPRINT_VERSION
+          && receipt.mineSurface === mineSurface
           && receipt.source === inputHash && receipt.desktop === sha(existing)) {
         cached++;
         bytes += existing.byteLength;
         pixels += receipt.pixels;
         return;
       }
-      const validated = await verify(await readIO(), input, validate ? existing : undefined);
+      const validated = await verify(await readIO(), file, input, validate ? existing : undefined);
       if (!validate || !existing) {
         await publish(out, validated.bytes);
         converted++;
       } else checked++;
       const next: Receipt = {
-        version: FINGERPRINT_VERSION, source: inputHash, desktop: sha(validated.bytes), pixels: validated.pixels,
+        version: FINGERPRINT_VERSION, mineSurface, source: inputHash, desktop: sha(validated.bytes), pixels: validated.pixels,
       };
       await publish(receiptPath, JSON.stringify(next) + '\n');
       bytes += validated.bytes.byteLength;
