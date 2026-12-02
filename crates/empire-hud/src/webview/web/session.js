@@ -202,8 +202,8 @@ export function createSession({ hudIcon, esc, send, live, onLayout }) {
     quit: ['离开后本局结束，不会保存。', '离开对局'],
   };
   function menuBody(html) {
+    // No focus moves here: the keyboard stays with the game, which hands Esc and F1 to the page.
     menu.querySelector('.menu-body').innerHTML = html;
-    menu.querySelector('.menu-body button')?.focus({ preventScroll: true });
   }
   function openMenu() {
     if (!menu.hidden) return;
@@ -219,6 +219,7 @@ export function createSession({ hudIcon, esc, send, live, onLayout }) {
   function closeMenu() {
     if (menu.hidden) return;
     menu.hidden = true;
+    document.activeElement?.blur();
     if (resumeOnClose) send({ type: 'menu', action: 'resume' });
     onLayout();
   }
@@ -250,12 +251,12 @@ export function createSession({ hudIcon, esc, send, live, onLayout }) {
     if (!help.hidden) return;
     help.hidden = false;
     $('btn-hotkey-help').setAttribute('aria-expanded', 'true');
-    help.querySelector('.help-close').focus({ preventScroll: true });
     onLayout();
   }
   function closeHelp() {
     if (help.hidden) return;
     help.hidden = true;
+    document.activeElement?.blur();
     $('btn-hotkey-help').setAttribute('aria-expanded', 'false');
     onLayout();
   }
