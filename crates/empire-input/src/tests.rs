@@ -2,7 +2,12 @@ use std::time::Duration;
 
 use bevy::{
     camera::{CameraProjection, ComputedCameraValues, RenderTargetInfo, ScalingMode},
+    input::{
+        mouse::{MouseScrollUnit, MouseWheel},
+        touch::TouchPhase,
+    },
     prelude::*,
+    time::TimeUpdateStrategy,
     window::{PrimaryWindow, WindowResolution},
 };
 use empire_contracts::generated::{SimCommand, Vec2i};
@@ -90,6 +95,91 @@ fn set_cursor(app: &mut App, point: Vec2) {
         .single_mut(app.world_mut())
         .expect("test window")
         .set_cursor_position(Some(point));
+}
+
+#[test]
+fn wheel_over_the_hud_is_discarded_and_page_keys_zoom_with_keyboard_focus() {
+    let mut app = fake_app(2);
+    app.insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_millis(
+        16,
+    )));
+    let world = app.world_mut();
+    let window = world
+        .query_filtered::<Entity, With<PrimaryWindow>>()
+        .single(world)
+        .unwrap();
+    let camera = world
+        .query_filtered::<Entity, With<Camera3d>>()
+        .single(world)
+        .unwrap();
+    world
+        .entity_mut(camera)
+        .insert(Projection::Orthographic(OrthographicProjection {
+            scaling_mode: ScalingMode::FixedVertical {
+                viewport_height: 34.0,
+            },
+            ..OrthographicProjection::default_3d()
+        }));
+    set_cursor(&mut app, Vec2::new(700.0, 300.0));
+    let height = |app: &App| {
+        let Projection::Orthographic(orthographic) = app.world().get::<Projection>(camera).unwrap()
+        else {
+            panic!("expected orthographic camera");
+        };
+        let ScalingMode::FixedVertical { viewport_height } = orthographic.scaling_mode else {
+            panic!("expected fixed height");
+        };
+        viewport_height
+    };
+    let scroll = |app: &mut App| {
+        app.world_mut().write_message(MouseWheel {
+            unit: MouseScrollUnit::Pixel,
+            x: 0.0,
+            y: 25.0,
+            window,
+            phase: TouchPhase::Moved,
+        });
+        app.update();
+    };
+
+    app.world_mut().resource_mut::<BattlefieldFocus>().pointer = true;
+    scroll(&mut app);
+    app.world_mut().resource_mut::<BattlefieldFocus>().pointer = false;
+    app.update();
+    assert_eq!(height(&app), 34.0);
+    app.world_mut()
+        .get_mut::<Window>(window)
+        .unwrap()
+        .set_cursor_position(None);
+    app.world_mut()
+        .resource_mut::<BattlefieldFocus>()
+        .cursor_pixels = Some(Vec2::new(700.0, 300.0));
+    scroll(&mut app);
+    let after_wheel = height(&app);
+    assert!((34.0 * 0.88_f32.powf(0.25)..34.0).contains(&after_wheel));
+
+    app.world_mut()
+        .resource_mut::<ButtonInput<KeyCode>>()
+        .press(KeyCode::PageDown);
+    app.update();
+    assert!(height(&app) > after_wheel);
+}
+
+#[test]
+fn edge_pan_uses_physical_pixels_and_requires_the_pointer_inside_the_window() {
+    let size = RESOLUTION.as_vec2();
+    assert_eq!(
+        super::edge_pan_axes(Vec2::new(10.0, 790.0), size),
+        Vec2::new(-1.0, 1.0)
+    );
+    assert_eq!(
+        super::edge_pan_axes(Vec2::new(11.0, 789.0), size),
+        Vec2::ZERO
+    );
+    assert_eq!(
+        super::edge_pan_axes(Vec2::new(1200.0, 5.0), size),
+        Vec2::ZERO
+    );
 }
 
 fn mouse_button(app: &mut App, button: MouseButton, down: bool) {

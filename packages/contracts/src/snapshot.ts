@@ -142,7 +142,7 @@ export const DesktopHudQueueItemSchema = z.object({
 export type DesktopHudQueueItem = z.infer<typeof DesktopHudQueueItemSchema>;
 
 export const DesktopHudActionKindSchema = z.enum([
-  'train', 'research', 'advance_age', 'cancel_train', 'build', 'target', 'terms', 'workplace',
+  'train', 'research', 'advance_age', 'cancel_train', 'build', 'target', 'terms', 'workplace', 'draft',
 ]);
 export type DesktopHudActionKind = z.infer<typeof DesktopHudActionKindSchema>;
 
@@ -205,6 +205,20 @@ export const DesktopHudSummarySchema = z.object({
 });
 export type DesktopHudSummary = z.infer<typeof DesktopHudSummarySchema>;
 
+export const DesktopHudNoticeKindSchema = z.enum([
+  'under_attack', 'rejected', 'age_up', 'research_done', 'built',
+]);
+export type DesktopHudNoticeKind = z.infer<typeof DesktopHudNoticeKindSchema>;
+
+export const DesktopHudNoticeSchema = z.object({
+  id: z.number().int().min(1).max(0x7fff_ffff),
+  kind: DesktopHudNoticeKindSchema,
+  text: z.string().min(1),
+  /** A map location in milli-tiles, in the same axes as SimEvent.UnderAttack. */
+  at: Vec2iSchema.optional(),
+});
+export type DesktopHudNotice = z.infer<typeof DesktopHudNoticeSchema>;
+
 /** The WebView receives this local-seat payload with the IPC discriminator `type: 'state'`. */
 export const DesktopHudStateSchema = z.object({
   ...cityPlayerFields,
@@ -224,6 +238,7 @@ export const DesktopHudStateSchema = z.object({
   selection: z.array(DesktopHudSelectionItemSchema),
   productionQueue: z.array(DesktopHudQueueItemSchema),
   actions: z.array(DesktopHudActionSchema),
+  notices: z.array(DesktopHudNoticeSchema).max(5).default([]),
   matchEnded: z.boolean(),
   defeated: z.boolean(),
   mechanics: DesktopHudMechanicsSchema.optional(),

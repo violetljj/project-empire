@@ -18,6 +18,112 @@ fn scene() -> EngineRunner {
     create_runner("city_life", registry, config).unwrap()
 }
 
+#[test]
+fn unselected_house_plan_is_built_by_residents_in_city_life() {
+    use empire_contracts::generated::{DesktopHudActionKind, DesktopHudActionRequest};
+    use glam::Vec3;
+
+    use crate::{
+        hud::{CancelGate, HudAction, HudState},
+        input::{
+            BuildRequest, Placement,
+            frame::{BattlefieldContext, Frame},
+        },
+    };
+
+    let mut runner = scene();
+    runner.tick(&[]);
+    let world = runner.engine().world();
+    let start = &world.map.player_starts[0];
+    let home = (start.tile_x, start.tile_y);
+    let mut view = WorldView {
+        tick: world.tick,
+        ..WorldView::default()
+    };
+    runner.write_view(&mut view);
+    let seat = view.player_view.as_ref().unwrap();
+    let find = |def: &str| {
+        seat.own_entities
+            .iter()
+            .find(|e| e.def_id == def)
+            .unwrap()
+            .id
+    };
+    let card = |ids: &[u32]| HudState::for_frame(&view, ids, None).unwrap();
+    let catalogue = |hud: &HudState| {
+        hud.payload()
+            .actions
+            .iter()
+            .filter(|a| a.kind == DesktopHudActionKind::Build)
+            .map(|a| (a.id.clone(), a.enabled, a.cost.clone()))
+            .collect::<Vec<_>>()
+    };
+    let empty = card(&[]);
+    assert_eq!(catalogue(&empty), catalogue(&card(&[find("villager")])));
+    assert_eq!(catalogue(&empty), catalogue(&card(&[find("town_center")])));
+
+    let request = DesktopHudActionRequest {
+        action_id: "build/house".into(),
+    };
+    let mut poor_view = view.clone();
+    Arc::make_mut(poor_view.player_view.as_mut().unwrap()).resources.wood = 0;
+    let poor = HudState::for_frame(&poor_view, &[], None).unwrap();
+    assert!(poor.payload().actions.iter().any(|a| a.id == "build/house" && !a.enabled));
+    let Some(HudAction::Build(def)) = empty.resolve(&request, &mut CancelGate::default()) else {
+        panic!("unselected house action must be affordable");
+    };
+    let mut placement = Placement::default();
+    placement.start(BuildRequest::Construct(def.clone()));
+    let ctx = BattlefieldContext::default();
+    let frame = Frame::new(&view, &ctx);
+    placement.update(
+        &frame,
+        Some(Vec3::new((home.0 + 8) as f32, 0.0, (home.1 + 3) as f32)),
+        false,
+    );
+    let commands = placement.commit(&frame, &[], false);
+    assert!(
+        matches!(&commands[..], [SimCommand::Build { builder_ids, building_def_id, .. }]
+        if builder_ids.is_empty() && building_def_id == "house")
+    );
+
+    let before = runner
+        .engine()
+        .world()
+        .entities
+        .iter()
+        .map(|e| e.id)
+        .max()
+        .unwrap();
+    runner.tick(&commands);
+    let house = runner
+        .engine()
+        .world()
+        .entities
+        .iter()
+        .find(|e| e.id > before && e.owner_id == 0 && e.def_id == "house")
+        .expect("the plan must create a foundation");
+    assert!(!house.is_complete);
+    let id = house.id;
+    // The city opens with six named construction orders. Their crews have to free up first.
+    for _ in 0..700 {
+        runner.tick(&[]);
+        if runner
+            .engine()
+            .world()
+            .entities
+            .get(id)
+            .unwrap()
+            .is_complete
+        {
+            return;
+        }
+    }
+    let site = runner.engine().world().entities.get(id).unwrap();
+    panic!("the foundation must complete without a manual assignment; work {}/{}",
+        site.construction_work_done, site.construction_work_total);
+}
+
 fn population(counts: &ResidentCounts) -> i32 {
     counts.idle + counts.working + counts.hauling + counts.drafted + counts.sheltered
 }

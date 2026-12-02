@@ -53,6 +53,8 @@ for (const [role, action] of [['traders', 'NextIdleTrader'], ['monks', 'NextIdle
 }
 add('FocusSelection', keyboard, /else if \(ev\.code === '(Space)'\)/);
 add('FocusTownCenter', keyboard, code('KeyH'));
+bind('ZoomIn', 'PageUp', '');
+bind('ZoomOut', 'PageDown', '');
 add('Subgroup', keyboard, code('Tab'));
 add('Rotate', pointer, code('KeyR'), ['S']);
 modified('Flare', pointer, code('KeyF'), 'A');

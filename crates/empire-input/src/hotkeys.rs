@@ -30,6 +30,27 @@ pub enum BattlefieldUiShortcut {
     ConfirmRemoval,
 }
 
+impl BattlefieldUiShortcut {
+    pub fn action(self) -> &'static str {
+        match self {
+            Self::Help => "help",
+            Self::Menu => "menu",
+            Self::Debug => "debug",
+            Self::PowerScoreboard => "power_scoreboard",
+            Self::ToggleAutopilot => "toggle_autopilot",
+            Self::TechTree => "tech_tree",
+            Self::SaveMenu => "save_menu",
+            Self::Archive => "archive",
+            Self::QuickSave => "quick_save",
+            Self::QuickLoad => "quick_load",
+            Self::BuildCategory => "build_category",
+            Self::Chat => "chat",
+            Self::JumpToAttack => "jump_to_attack",
+            Self::ConfirmRemoval => "confirm_removal",
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Shortcut {
     Cancel,
@@ -48,6 +69,8 @@ pub enum Shortcut {
     NextIdleScout,
     FocusSelection,
     FocusTownCenter,
+    ZoomIn,
+    ZoomOut,
     Subgroup,
     Rotate,
     Flare,

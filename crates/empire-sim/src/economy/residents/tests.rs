@@ -247,11 +247,11 @@ fn builders_keep_their_jobs_but_their_workplace_reports_the_missing_production()
     let a = place(&mut engine, "villager", 7, 6);
     let b = place(&mut engine, "villager", 7, 7);
     let field = place(&mut engine, "farm", 8, 6);
+    engine.step(&[]);
     let house = engine
         .world_mut()
         .spawn_entity_at_tile(&placement("house".into(), 0, 14, 14), false)
         .unwrap();
-    engine.step(&[]);
     let help = |id| SimCommand::Gather {
         player_id: 0,
         queued: None,
@@ -259,9 +259,7 @@ fn builders_keep_their_jobs_but_their_workplace_reports_the_missing_production()
         resource_entity_id: house,
     };
     let site = |e: &Engine| e.world().residents.as_ref().unwrap().entity_view(field);
-    engine.step(&[help(a)]);
-    assert_eq!(site(&engine).output, Some(WorkplaceOutput::Slowed));
-    engine.step(&[help(b)]);
+    engine.step(&[help(a), help(b)]);
     assert_eq!(
         site(&engine).stop_reason,
         Some(WorkplaceStopReason::NoWorkers)
@@ -273,4 +271,54 @@ fn builders_keep_their_jobs_but_their_workplace_reports_the_missing_production()
         entity_ids: vec![a, b],
     }]);
     assert_eq!(site(&engine).output, Some(WorkplaceOutput::Normal));
+}
+
+#[test]
+fn foundations_fill_from_standby_then_low_priority_and_yield_to_manual_orders() {
+    let mut engine = town();
+    let mine = place(&mut engine, "mining_camp", 6, 6);
+    let farm = place(&mut engine, "farm", 8, 8);
+    let miner = place(&mut engine, "villager", 5, 6);
+    let farmer = place(&mut engine, "villager", 7, 8);
+    let idle = place(&mut engine, "villager", 12, 11);
+    let city = engine.world_mut().residents.as_mut().unwrap();
+    city.rules.max_builders_per_foundation = 2;
+    for job in city.rules.workplaces.values_mut() {
+        job.slots = 1;
+    }
+    engine.step(&[]);
+    let house = engine
+        .world_mut()
+        .spawn_entity_at_tile(&placement("house".into(), 0, 12, 12), false)
+        .unwrap();
+    engine.step(&[]);
+    let city = engine.world().residents.as_ref().unwrap();
+    assert_eq!(city.people[&idle].auto_foundation, Some(house));
+    assert_eq!(city.people[&miner].auto_foundation, Some(house));
+    assert_eq!(city.people[&miner].job, Some(mine));
+    assert_eq!(city.people[&farmer].auto_foundation, None);
+
+    engine.step(&[SimCommand::Gather {
+        player_id: 0,
+        queued: None,
+        entity_ids: vec![farmer],
+        resource_entity_id: house,
+    }]);
+    let world = engine.world();
+    let city = world.residents.as_ref().unwrap();
+    assert_eq!(city.people[&farmer].job, Some(farm));
+    assert_eq!(city.people[&farmer].auto_foundation, None);
+    assert_eq!(city.people[&idle].auto_foundation, None);
+    assert!(super::foundations::building(
+        world.entities.get(farmer).unwrap(),
+        house
+    ));
+    assert_eq!(
+        world
+            .entities
+            .iter()
+            .filter(|actor| super::foundations::building(actor, house))
+            .count(),
+        2
+    );
 }

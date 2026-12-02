@@ -42,7 +42,7 @@ pub(super) fn assign_hotkeys<'a>(
     for action in actions.iter_mut().filter(|action| {
         action.enabled
             && action.hotkey.is_none()
-            && matches!(action.kind, Kind::Train | Kind::Build | Kind::Research)
+            && matches!(action.kind, Kind::Train | Kind::Build | Kind::Research | Kind::Draft)
     }) {
         action.hotkey = remaining.next().map(str::to_owned);
     }

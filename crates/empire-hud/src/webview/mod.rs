@@ -20,10 +20,13 @@ use bevy::{
     window::{PrimaryWindow, RawHandleWrapper},
 };
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
-use windows::Win32::Foundation::HWND;
+use windows::Win32::{
+    Foundation::{HWND, POINT}, Graphics::Gdi::ScreenToClient,
+    UI::WindowsAndMessaging::GetCursorPos,
+};
 
 use empire_client_core::{HostRuntime, InputPresentation};
-use empire_input::{BattlefieldContext, BattlefieldInput};
+use empire_input::{BattlefieldContext, BattlefieldFocus, BattlefieldInput, BattlefieldUiShortcut};
 
 use self::{
     bridge::{CancelGate, HudMessage, HudState},
@@ -75,6 +78,7 @@ struct Battlefield<'w> {
     presentation: Option<Res<'w, InputPresentation>>,
     context: Option<Res<'w, BattlefieldContext>>,
     input: Option<ResMut<'w, BattlefieldInput>>,
+    focus: Option<ResMut<'w, BattlefieldFocus>>,
 }
 
 impl Battlefield<'_> {
@@ -110,7 +114,12 @@ fn pump(
     mut chart: Local<chart::Chart>,
     mut page: Local<reload::PageWatch>,
     camera: Query<(&Camera, &GlobalTransform)>,
+    mut shortcuts: MessageReader<BattlefieldUiShortcut>,
 ) {
+    if let Some(focus) = field.focus.as_deref_mut() {
+        focus.pointer = false;
+        focus.cursor_pixels = None;
+    }
     if field.host.as_ref().is_some_and(|host| host.is_changed()) {
         chart.reset();
         *last_push = None;
@@ -224,6 +233,16 @@ fn pump(
                     input.focus_on(Vec3::new(x, 0.0, y));
                 }
             }
+            HudMessage::Order(x, y, queued) => {
+                if let Some(input) = field.input.as_deref_mut() {
+                    input.move_from_minimap(Vec2::new(x, y), queued);
+                }
+            }
+            HudMessage::Menu(action) => {
+                if let Some(host) = field.host.as_deref() {
+                    empire_host::hud::apply_menu_action(action, host);
+                }
+            }
             HudMessage::Command(command) => {
                 if let Some(host) = field.host.as_deref()
                     && HudState::current(host).is_some_and(|state| state.permits(&command))
@@ -233,6 +252,22 @@ fn pump(
                     info!(target: "empire_client::hud::webview", "WebView2 HUD submitted the town-center rally point to the local seat");
                 }
             }
+        }
+    }
+    if let Some(focus) = field.focus.as_deref_mut()
+        && let Some(point) = cursor_in_client(active.pointer.hwnd())
+    {
+        focus.cursor_pixels = Some(Vec2::new(point.x as f32, point.y as f32));
+        focus.pointer = telemetry.regions.iter().any(|&[left, top, right, bottom]| {
+            left <= point.x && point.x < right && top <= point.y && point.y < bottom
+        });
+    }
+    for &shortcut in shortcuts.read() {
+        let wire = serde_json::json!({"type": "ui", "action": shortcut.action()});
+        if active.push(&wire.to_string()).is_ok() && shortcut == BattlefieldUiShortcut::Menu
+            && let Some(host) = field.host.as_deref()
+        {
+            let _ = host.set_paused(true);
         }
     }
     // Push when the state changed, at most every PUSH_INTERVAL; a new selection shows within one push.
@@ -265,6 +300,15 @@ fn pump(
             let _ = active.push(&message);
         }
     }
+}
+
+fn cursor_in_client(hwnd: HWND) -> Option<POINT> {
+    let mut point = POINT::default();
+    // SAFETY: the overlay and its HWND belong to this pump's window thread.
+    if unsafe { GetCursorPos(&mut point).is_err() || !ScreenToClient(hwnd, &mut point).as_bool() } {
+        return None;
+    }
+    Some(point)
 }
 
 fn disable(overlay: &mut Overlay, error: &windows::core::Error) {

@@ -163,8 +163,12 @@ impl HostRuntime {
         if self.sample_view().current.outcome.is_none() {
             return false;
         }
-        self.lobby_requested.store(true, Ordering::Relaxed);
+        self.leave_for_lobby();
         true
+    }
+
+    pub(crate) fn leave_for_lobby(&self) {
+        self.lobby_requested.store(true, Ordering::Relaxed);
     }
 
     pub fn take_lobby_request(&self) -> bool {

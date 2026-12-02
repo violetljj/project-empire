@@ -55,6 +55,8 @@ pub(super) fn handle(
                     })
                     .map(|(_, point)| point);
             }
+            S::ZoomIn => input.camera_motion.zoom.request(1.0, None),
+            S::ZoomOut => input.camera_motion.zoom.request(-1.0, None),
             S::Rotate => {
                 input.placement.rotate(frame);
             }
@@ -67,10 +69,11 @@ pub(super) fn handle(
                     if models.len() >= 2 {
                         selection.cycle_subgroup(frame);
                     } else {
-                        ui.write(Ui::JumpToAttack);
+                        jump_to_attack(input, view, ui);
                     }
                 }
             }
+            S::Ui(Ui::JumpToAttack) => jump_to_attack(input, view, ui),
             S::Ui(action) => {
                 ui.write(action);
             }
@@ -84,7 +87,13 @@ pub(super) fn handle(
             _ => {}
         }
     }
-    pan_keys(input, view, device);
+}
+
+fn jump_to_attack(input: &mut BattlefieldInput, view: &InputView<'_>, ui: &mut MessageWriter<Ui>) {
+    if let Some(at) = &view.frame.view.last_under_attack {
+        input.focus_on(Vec3::new(at.x as f32 / 1000.0, 0.0, at.y as f32 / 1000.0));
+    }
+    ui.write(Ui::JumpToAttack);
 }
 
 fn command_card_keys(
@@ -236,19 +245,13 @@ fn toggle_mode(input: &mut BattlefieldInput, mode: TargetOrder) {
     }
 }
 
-fn pan_keys(input: &mut BattlefieldInput, view: &InputView<'_>, device: &DeviceInput<'_>) {
+pub(super) fn pan_axes(view: &InputView<'_>, device: &DeviceInput<'_>) -> Vec2 {
     if view.modifiers.alt || view.modifiers.ctrl || view.modifiers.meta {
-        return;
+        return Vec2::ZERO;
     }
     let key = |code| f32::from(u8::from(device.keys.pressed(code)));
-    let x = key(KeyCode::ArrowRight) - key(KeyCode::ArrowLeft);
-    let y = key(KeyCode::ArrowDown) - key(KeyCode::ArrowUp);
-    if x == 0.0 && y == 0.0 {
-        return;
-    }
-    let forward = *view.pose.forward();
-    let right = *view.pose.right();
-    let pan = Vec3::new(right.x, 0.0, right.z).normalize_or_zero() * x
-        - Vec3::new(forward.x, 0.0, forward.z).normalize_or_zero() * y;
-    input.camera_motion.translate += pan.normalize_or_zero() * 24.0 * device.time.delta_secs();
+    Vec2::new(
+        key(KeyCode::ArrowRight) - key(KeyCode::ArrowLeft),
+        key(KeyCode::ArrowDown) - key(KeyCode::ArrowUp),
+    )
 }

@@ -29,6 +29,8 @@ pub(super) struct ResidentRules {
     pub shelter_scan_ticks: u32,
     pub shelter_calm_ticks: u32,
     pub settlement_scan_ticks: u32,
+    #[serde(default = "default_max_builders_per_foundation")]
+    pub max_builders_per_foundation: usize,
     pub idle_walk: Option<IdleWalkRule>,
     pub tax_interval_ticks: u32,
     pub tiers: [ResidenceTier; 3],
@@ -157,6 +159,11 @@ impl ResidentRules {
                     .into(),
             ));
         }
+        if self.max_builders_per_foundation == 0 {
+            return Err(EngineError(
+                "resident foundations require at least one builder slot".into(),
+            ));
+        }
         for (id, rule) in &self.workplaces {
             if !(0..=rule.max_slots).contains(&rule.slots)
                 || rule.batch_ticks == 0
@@ -169,6 +176,10 @@ impl ResidentRules {
         }
         Ok(())
     }
+}
+
+fn default_max_builders_per_foundation() -> usize {
+    3
 }
 
 fn resident_params(triggers: &[Value]) -> Option<&Value> {

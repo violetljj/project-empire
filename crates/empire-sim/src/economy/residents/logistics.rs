@@ -33,6 +33,17 @@ enum Approach {
 }
 
 impl Delivery {
+    pub(super) fn available_for_construction(&self, actor: &Entity) -> bool {
+        (actor.action == Action::Idle && actor.waypoints.is_empty()
+            || actor.action == Action::Moving && self.destination.is_some())
+            && actor.attack_move_target.is_none()
+            && actor.target_entity_id.is_none()
+            && actor.guard_target_id.is_none()
+            && actor.gather_target_id.is_none()
+            && actor.march_goal.is_none()
+            && actor.transport_landing.is_none()
+    }
+
     pub(super) fn write_hash(&self, hasher: &mut StateHasher) {
         hasher.write_int(self.work_ticks as i32);
         hasher.write_int(self.destination.unwrap_or_default() as i32);

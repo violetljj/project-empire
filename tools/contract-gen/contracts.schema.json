@@ -1,6 +1,6 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
-  "$comment": "Source SHA-256 c91c617bdd19abd48ea52d00ba0861437d9f23301c503f4bf26a01a972913ae9",
+  "$comment": "Source SHA-256 7274aea773587ead08972153f0c4643238fe5b3d0301776734f9afe03feecc6b",
   "definitions": {
     "AgeId": {
       "type": "string",
@@ -3928,8 +3928,7 @@
               "items": {
                 "type": "integer",
                 "minimum": 1
-              },
-              "minItems": 1
+              }
             },
             "buildingDefId": {
               "type": "string"
@@ -5490,7 +5489,8 @@
         "build",
         "target",
         "terms",
-        "workplace"
+        "workplace",
+        "draft"
       ]
     },
     "DesktopHudActionRequest": {
@@ -5614,6 +5614,43 @@
       "required": [
         "meleeArmor",
         "pierceArmor"
+      ],
+      "additionalProperties": false
+    },
+    "DesktopHudNoticeKind": {
+      "type": "string",
+      "enum": [
+        "under_attack",
+        "rejected",
+        "age_up",
+        "research_done",
+        "built"
+      ]
+    },
+    "DesktopHudNotice": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 2147483647
+        },
+        "kind": {
+          "$ref": "#/definitions/DesktopHudNoticeKind"
+        },
+        "text": {
+          "type": "string",
+          "minLength": 1
+        },
+        "at": {
+          "$ref": "#/definitions/Vec2i",
+          "x-zod-optional": true
+        }
+      },
+      "required": [
+        "id",
+        "kind",
+        "text"
       ],
       "additionalProperties": false
     },
@@ -5879,6 +5916,14 @@
           "items": {
             "$ref": "#/definitions/DesktopHudAction"
           }
+        },
+        "notices": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/DesktopHudNotice"
+          },
+          "maxItems": 5,
+          "default": []
         },
         "matchEnded": {
           "type": "boolean"

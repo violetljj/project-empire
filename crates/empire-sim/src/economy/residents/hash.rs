@@ -25,6 +25,10 @@ impl Residents {
             h.write_int(i32::from(p.working_elsewhere));
             p.delivery.write_hash(h);
             p.stroll.write_hash(h);
+            if let Some(site) = p.auto_foundation {
+                h.write_string("auto_foundation");
+                h.write_int(site as i32);
+            }
         }
         h.write_int(self.homes.len() as i32);
         for (&id, home) in &self.homes {

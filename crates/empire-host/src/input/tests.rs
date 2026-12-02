@@ -237,6 +237,16 @@ fn context_orders_preserve_target_precedence_and_command_wire_shape() {
     assert!(
         matches!(play(&[2], 3, false), (BattlefieldCursor::Rally, orders) if matches!(&orders[..], [SimCommand::SetRally { target_entity_id: Some(3), .. }]))
     );
+    let mut selection = Selection::default();
+    selection.ids.extend([1, 2, 4, 5]);
+    assert!(
+        matches!(super::targeting::minimap_move(&frame, &selection, Vec2::new(1.25, 2.5), true),
+        Some(SimCommand::Move { entity_ids, target: Vec2i { x: 1250, y: 2500 }, queued: Some(true), .. })
+            if entity_ids == [1, 4])
+    );
+    assert!(
+        super::targeting::minimap_move(&frame, &selection, Vec2::new(4.0, 2.5), false).is_none()
+    );
 }
 
 #[test]
