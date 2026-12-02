@@ -16,6 +16,7 @@ fn main() {
             platform::PlatformPlugin,
             host::HostPlugin,
             empire_render::RenderPlugin,
+            empire_audio::BattlefieldAudioPlugin,
             empire_input::InputPlugin,
             empire_hud::HudPlugin,
         ))

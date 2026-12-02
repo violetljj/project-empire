@@ -1,0 +1,398 @@
+//! TASK-254 score and soundscape. All gains below are before the user's bus mix.
+use std::{
+    collections::BTreeSet,
+    fs::{self, File},
+    io::{self, Read, Seek, SeekFrom},
+    path::Path,
+};
+
+use bevy::log::warn;
+use empire_contracts::generated::ArchStyleId;
+use empire_host::runner::WorldView;
+use serde::Deserialize;
+
+use crate::voices::Voices;
+
+const FADE: f32 = 4.0;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Mood {
+    Menu,
+    Peace,
+    Tension,
+    Battle,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Accent {
+    AgeUp,
+    Victory,
+    Defeat,
+}
+
+pub(crate) fn cue_civ(view: &WorldView) -> &'static str {
+    match view.local_civilization.as_ref().map(|c| c.arch_style) {
+        Some(ArchStyleId::WestEurope) => "west_europe",
+        Some(ArchStyleId::SteppeNomad) => "steppe_nomad",
+        _ => "shared",
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Cue {
+    id: String,
+    file: String,
+    state: String,
+    civ: String,
+    #[serde(rename = "loop")]
+    looping: bool,
+    loop_start_sample: Option<u64>,
+    loop_end_sample: Option<u64>,
+    #[serde(skip)]
+    duration: f32,
+    #[serde(skip)]
+    last_play: u64,
+}
+
+#[derive(Deserialize)]
+struct Sheet {
+    cues: Vec<Cue>,
+}
+
+// The last complete Vorbis EOS page gives the per-channel PCM frame count.
+// One bounded read per track at startup, with no PCM decoding on the game thread.
+fn duration(path: &Path) -> io::Result<f32> {
+    let mut file = File::open(path)?;
+    let tail_len = file.metadata()?.len().min(65_307);
+    file.seek(SeekFrom::End(-(tail_len as i64)))?;
+    let mut tail = Vec::with_capacity(tail_len as usize);
+    file.read_to_end(&mut tail)?;
+    for i in (0..tail.len().saturating_sub(26)).rev() {
+        let page = &tail[i..];
+        if !page.starts_with(b"OggS\0") || page[5] & 4 == 0 {
+            continue;
+        }
+        let segments = usize::from(page[26]);
+        let Some(table) = page.get(27..27 + segments) else {
+            continue;
+        };
+        let size = 27 + segments + table.iter().map(|&n| usize::from(n)).sum::<usize>();
+        if size == page.len() {
+            let frames = u64::from_le_bytes(page[6..14].try_into().expect("complete page header"));
+            return Ok(frames as f32 / 48_000.0);
+        }
+    }
+    Err(io::Error::new(
+        io::ErrorKind::InvalidData,
+        "missing Vorbis end page",
+    ))
+}
+
+#[derive(Clone, Copy)]
+struct Play {
+    clip: usize,
+    handle: u64,
+    age: f32,
+    looping: bool,
+}
+
+#[derive(Default)]
+pub(crate) struct CueDeck {
+    clips: Vec<Cue>,
+    clock: u64,
+    song: Option<Play>,
+    // Handle, volume at release, seconds remaining.
+    release: Option<(u64, f32, f32)>,
+    stinger: Option<Play>,
+    pending: Option<Accent>,
+    ending: bool,
+    battle_hold: f32,
+    tension_hold: f32,
+    music_duck: f32,
+    ambience: [Option<Play>; 4],
+    weights: [f32; 4],
+    has_ambience: bool,
+}
+
+impl CueDeck {
+    pub(crate) fn load(audio_root: &Path) -> Self {
+        let path = audio_root.join("music/cues.json");
+        let mut deck = Self {
+            music_duck: 1.0,
+            ..Self::default()
+        };
+        let sheet = fs::read(&path)
+            .and_then(|bytes| serde_json::from_slice::<Sheet>(&bytes).map_err(io::Error::other));
+        let sheet = match sheet {
+            Ok(sheet) => sheet,
+            Err(error) => {
+                warn!("audio: {} unavailable ({error})", path.display());
+                return deck;
+            }
+        };
+        let mut warned = BTreeSet::new();
+        for mut cue in sheet.cues {
+            match duration(&audio_root.join(&cue.file)) {
+                Ok(seconds) if seconds > 0.0 => cue.duration = seconds,
+                result => {
+                    if warned.insert(cue.file.clone()) {
+                        warn!("audio: skipping {} ({result:?})", cue.file);
+                    }
+                    continue;
+                }
+            }
+            deck.has_ambience |= cue.state == "ambience";
+            deck.clips.push(cue);
+        }
+        deck
+    }
+
+    pub(crate) fn has_ambience(&self) -> bool {
+        self.has_ambience
+    }
+
+    /// A new host session owns a fresh mix. The caller clears its live voices too.
+    pub(crate) fn reset(&mut self) {
+        let mut clips = std::mem::take(&mut self.clips);
+        for cue in &mut clips {
+            cue.last_play = 0;
+        }
+        *self = Self {
+            clips,
+            has_ambience: self.has_ambience,
+            music_duck: 1.0,
+            ..Self::default()
+        };
+    }
+
+    // Prefer tracks for the current architecture; the shared group is the fallback.
+    // Oldest-played selection visits every variant before cycling.
+    fn pick(&self, civ: &str, state: &str, biome: Option<usize>) -> Option<(usize, usize)> {
+        let matches =
+            |c: &Cue| c.state == state && biome.is_none_or(|b| biome_of(&c.id) == Some(b));
+        let selected_civ = if self.clips.iter().any(|c| c.civ == civ && matches(c)) {
+            civ
+        } else {
+            "shared"
+        };
+        let choices = self
+            .clips
+            .iter()
+            .enumerate()
+            .filter(|(_, c)| c.civ == selected_civ && matches(c));
+        let count = choices.clone().count();
+        choices
+            .min_by_key(|(_, c)| c.last_play)
+            .map(|(index, _)| (index, count))
+    }
+
+    fn start(
+        &mut self,
+        voices: &mut Voices,
+        index: usize,
+        looping: bool,
+        gain: f32,
+    ) -> Option<Play> {
+        let cue = &mut self.clips[index];
+        let handle = voices.start_cue(
+            &cue.file,
+            cue.state == "ambience",
+            looping,
+            cue.loop_start_sample,
+            cue.loop_end_sample,
+            gain,
+        )?;
+        self.clock += 1;
+        cue.last_play = self.clock;
+        Some(Play {
+            clip: index,
+            handle,
+            age: 0.0,
+            looping,
+        })
+    }
+
+    fn release_song(&mut self, voices: &mut Voices) {
+        if let Some(song) = self.song.take() {
+            if let Some((old, _, _)) = self.release.take() {
+                voices.stop_cue(old);
+            }
+            self.release = Some((song.handle, (song.age / FADE).min(1.0), FADE));
+        }
+    }
+
+    fn score(&mut self, voices: &mut Voices, dt: f32, civ: &str, state: &str) {
+        if let Some((handle, start_gain, remaining)) = &mut self.release {
+            *remaining -= dt;
+            if *remaining <= 0.0 || !voices.cue_alive(*handle) {
+                voices.stop_cue(*handle);
+                self.release = None;
+            } else {
+                voices.cue_gain(*handle, *start_gain * (*remaining / FADE) * self.music_duck);
+            }
+        }
+        if let Some(song) = &mut self.song {
+            song.age += dt;
+            if voices.cue_alive(song.handle) {
+                voices.cue_gain(song.handle, (song.age / FADE).min(1.0) * self.music_duck);
+            } else {
+                self.song = None;
+            }
+        }
+        if self.ending {
+            self.release_song(voices);
+            return;
+        }
+        let Some((index, count)) = self.pick(civ, state, None) else {
+            self.release_song(voices);
+            return;
+        };
+        if let Some(song) = self.song {
+            let clip = &self.clips[song.clip];
+            let end = clip
+                .loop_end_sample
+                .map_or(clip.duration, |v| v as f32 / 48_000.0);
+            if clip.state == state && clip.civ == self.clips[index].civ {
+                if song.looping || count == 1 {
+                    return;
+                }
+                let transition_at = end - FADE.min(end * 0.5);
+                // Decode ahead so the outgoing track has four full seconds left when the next starts.
+                if song.age >= transition_at - 5.0 {
+                    voices.prepare_cue(&self.clips[index].file);
+                }
+                if song.age < transition_at {
+                    return;
+                }
+            }
+        }
+        let looping = count == 1 && self.clips[index].looping;
+        if let Some(next) = self.start(voices, index, looping, 0.0) {
+            self.release_song(voices);
+            self.song = Some(next);
+        }
+    }
+
+    fn accent(&mut self, voices: &mut Voices, dt: f32, civ: &str, accent: Option<Accent>) {
+        if let Some(kind) = accent.filter(|_| !self.ending) {
+            if let Some(previous) = self.stinger.take() {
+                voices.stop_cue(previous.handle);
+            }
+            self.ending = kind != Accent::AgeUp;
+            self.pending = Some(kind);
+        }
+        if let Some(kind) = self.pending {
+            let state = match kind {
+                Accent::AgeUp => "age_up",
+                Accent::Victory => "victory",
+                Accent::Defeat => "defeat",
+            };
+            if let Some((index, _)) = self.pick(civ, state, None) {
+                if let Some(play) =
+                    self.start(voices, index, false, if self.ending { 0.0 } else { 1.0 })
+                {
+                    self.stinger = Some(play);
+                    self.pending = None;
+                }
+            } else {
+                self.pending = None;
+            }
+        }
+        if let Some(play) = &mut self.stinger {
+            play.age += dt;
+            if !voices.cue_alive(play.handle) {
+                self.stinger = None;
+            } else if self.ending {
+                voices.cue_gain(play.handle, (play.age / FADE).min(1.0));
+            }
+        }
+        let target = if self.stinger.is_some() && !self.ending {
+            0.25
+        } else {
+            1.0
+        };
+        let response = if target < self.music_duck { 8.0 } else { 2.0 };
+        self.music_duck += (target - self.music_duck) * (1.0 - (-dt * response).exp());
+    }
+
+    fn ambience(&mut self, voices: &mut Voices, dt: f32, civ: &str, terrain: [f32; 4]) {
+        for (b, target) in terrain.into_iter().enumerate() {
+            self.weights[b] += (target - self.weights[b]) * (1.0 - (-dt / 1.2).exp());
+            let gain = self.weights[b];
+            if let Some(play) = self.ambience[b] {
+                if gain < 0.002 || !voices.cue_alive(play.handle) {
+                    voices.stop_cue(play.handle);
+                    self.ambience[b] = None;
+                } else {
+                    voices.cue_gain(play.handle, gain);
+                }
+            }
+            if gain >= 0.004
+                && self.ambience[b].is_none()
+                && let Some((index, count)) = self.pick(civ, "ambience", Some(b))
+            {
+                self.ambience[b] =
+                    self.start(voices, index, count == 1 && self.clips[index].looping, gain);
+            }
+        }
+    }
+
+    pub(crate) fn update(
+        &mut self,
+        voices: &mut Voices,
+        dt: f32,
+        civ: &str,
+        mood: Mood,
+        accent: Option<Accent>,
+        terrain: [f32; 4],
+    ) {
+        if self.clips.is_empty() {
+            return;
+        }
+        if mood == Mood::Menu {
+            self.ending = false;
+            self.pending = None;
+            if let Some(stinger) = self.stinger.take() {
+                voices.stop_cue(stinger.handle);
+            }
+            self.battle_hold = 0.0;
+            self.tension_hold = 0.0;
+        }
+        // Hold the score between volleys and let battle cool through tension.
+        self.battle_hold = if mood == Mood::Battle {
+            8.0
+        } else {
+            (self.battle_hold - dt).max(0.0)
+        };
+        self.tension_hold = if matches!(mood, Mood::Battle | Mood::Tension) {
+            16.0
+        } else {
+            (self.tension_hold - dt).max(0.0)
+        };
+        let state = if mood == Mood::Menu {
+            "menu"
+        } else if self.battle_hold > 0.0 {
+            "battle"
+        } else if self.tension_hold > 0.0 {
+            "tension"
+        } else {
+            "peace"
+        };
+        self.accent(voices, dt, civ, accent);
+        self.score(voices, dt, civ, state);
+        if self.has_ambience {
+            self.ambience(voices, dt, civ, terrain);
+        }
+    }
+}
+
+fn biome_of(id: &str) -> Option<usize> {
+    match id.strip_prefix("ambience.")?.split('.').next()? {
+        "forest" => Some(0),
+        "water" | "river" => Some(1),
+        "grassland" | "grass" | "steppe" => Some(2),
+        "town" => Some(3),
+        _ => None,
+    }
+}
