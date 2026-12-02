@@ -101,7 +101,7 @@ class Glb:
         for skin in self.document.get("skins", []):
             if "inverseBindMatrices" in skin:
                 skin["inverseBindMatrices"] = keep(skin["inverseBindMatrices"])
-        for clip in self.document["animations"]:
+        for clip in self.document.get("animations", []):
             for sampler in clip["samplers"]:
                 for key in ("input", "output"):
                     sampler[key] = keep(sampler[key])
