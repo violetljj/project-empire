@@ -114,6 +114,11 @@ impl Delivery {
                 (ResidentState::Working, false)
             }
             Approach::Arrived => {
+                if world.entities.get(workplace).is_some_and(|site| {
+                    crate::mechanics::herd::workplace_only(world, site.owner_id, &site.def_id)
+                }) {
+                    return (state, false);
+                }
                 self.work_ticks += 1;
                 if self.work_ticks < recipe.batch_ticks {
                     return (state, false);
@@ -257,6 +262,7 @@ fn unload(world: &mut World, id: u32, workplace: u32, storage: u32, bonus: i32) 
         0
     };
     let amount = (i64::from(batch) + premium).min(i64::from(i32::MAX)) as i32;
+    let amount = crate::mechanics::estate::delivery(world, owner, workplace, resource, amount);
     credit_harvest(world, owner, resource, amount);
     world.players.get_mut(&owner).expect("delivery owner").score += amount;
     if let Some(analytics) = &mut world.analytics {

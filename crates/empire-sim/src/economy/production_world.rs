@@ -116,6 +116,7 @@ pub(super) fn step_production(
             site.is_complete
                 && site.action != Action::Dead
                 && world.players.contains_key(&site.owner_id)
+                && !crate::mechanics::packable::packing(world, site.id)
         })
         .filter_map(|site| {
             (!site.production_queue.is_empty()
@@ -147,6 +148,7 @@ pub(super) fn step_production(
         let owner = host.owner_id;
         if item.kind == Kind::Unit && !unit_available(world, &world.players[&owner], &item.id) {
             pop_order(world.entities.get_mut(id).expect("production host exists"));
+            crate::mechanics::herd::remove_order(world, id, 0, false);
             continue;
         }
         let extra = if !world.flags.instant_build && item.kind == Kind::Unit {
@@ -167,6 +169,15 @@ pub(super) fn step_production(
         producing.push(id);
     }
     for id in producing {
+        let host = world.entities.get(id).expect("production host exists");
+        let owner = host.owner_id;
+        let head = &host.production_queue[0];
+        if head.kind == Kind::Unit {
+            let unit_id = head.id.clone();
+            if !crate::mechanics::herd::ready(world, owner, id, &unit_id) {
+                continue;
+            }
+        }
         let host = world.entities.get(id).expect("production host exists");
         let owner = host.owner_id;
         let player = &world.players[&owner];
@@ -190,9 +201,12 @@ pub(super) fn step_production(
                     let building = world.entities.get_mut(id).expect("production host exists");
                     building.production_queue.insert(0, item);
                     building.production_payments.insert(0, payment);
+                } else {
+                    crate::mechanics::herd::remove_order(world, id, 0, true);
                 }
             }
             Kind::Tech => {
+                crate::mechanics::herd::remove_order(world, id, 0, false);
                 let player = world.players.get_mut(&owner).expect("owning player exists");
                 player.researched_tech_ids.insert(item.id.clone());
                 player.score += 150;
@@ -200,7 +214,10 @@ pub(super) fn step_production(
                 world.recompute_populations();
             }
             Kind::Age => {
-                if let Some(age) = age_id(&item.id) {
+                crate::mechanics::herd::remove_order(world, id, 0, false);
+                if let Some(age) = age_id(&item.id)
+                    && !crate::mechanics::complete_age(world, owner, age, item.branch_id.as_deref())
+                {
                     apply_age_branch(world, owner, age, item.branch_id.as_deref(), None);
                 }
             }

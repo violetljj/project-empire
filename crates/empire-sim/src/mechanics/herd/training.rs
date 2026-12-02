@@ -1,0 +1,115 @@
+use empire_contracts::generated::EntityDef;
+
+use crate::{engine::World, math::StateHasher};
+
+use super::super::{Mechanics, rules};
+
+pub(crate) fn reserve(
+    world: &mut World,
+    owner: i32,
+    building: u32,
+    index: usize,
+    def: &EntityDef,
+) -> bool {
+    let Some(cost) = rules(world, owner)
+        .and_then(|rules| rules.livestock_costs.get(&def.id))
+        .or(def.livestock_cost.as_ref())
+        .filter(|_| world.mechanics.is_some())
+    else {
+        return true;
+    };
+    let size = world
+        .regiments
+        .as_ref()
+        .and(def.regiment.as_ref())
+        .map_or(1, |regiment| regiment.size);
+    let required = cost.count.saturating_mul(size) as usize;
+    let state = world.mechanics.as_ref().expect("mechanics enabled");
+    let animals: Vec<_> = state
+        .pastures
+        .values()
+        .flat_map(|pasture| &pasture.animals)
+        .copied()
+        .filter(|&id| {
+            world.entities.get(id).is_some_and(|e| {
+                e.owner_id == owner && e.hp > 0 && e.def_id == cost.livestock_def_id
+            }) && !state
+                .livestock_orders
+                .iter()
+                .any(|(key, animals)| *key != (building, index) && animals.contains(&id))
+                && !state
+                    .slaughter
+                    .values()
+                    .any(|job| job.animals.contains_key(&id))
+        })
+        .take(required)
+        .collect();
+    if animals.len() != required {
+        return false;
+    }
+    world
+        .mechanics
+        .as_mut()
+        .expect("mechanics enabled")
+        .livestock_orders
+        .insert((building, index), animals);
+    true
+}
+
+pub(crate) fn ready(world: &mut World, owner: i32, building: u32, def_id: &str) -> bool {
+    let Some(state) = &world.mechanics else {
+        return true;
+    };
+    let Some(reserved) = state.livestock_orders.get(&(building, 0)) else {
+        return true;
+    };
+    if reserved.iter().all(|&id| {
+        world
+            .entities
+            .get(id)
+            .is_some_and(|e| e.owner_id == owner && e.hp > 0)
+    }) {
+        return true;
+    }
+    let Some(def) = world.definition(owner, def_id).cloned() else {
+        return false;
+    };
+    reserve(world, owner, building, 0, &def)
+}
+
+pub(crate) fn remove_order(world: &mut World, building: u32, index: usize, consume: bool) {
+    let Some(state) = &mut world.mechanics else {
+        return;
+    };
+    let sold = state.livestock_orders.remove(&(building, index));
+    for next in index + 1..15 {
+        if let Some(held) = state.livestock_orders.remove(&(building, next)) {
+            state.livestock_orders.insert((building, next - 1), held);
+        }
+    }
+    if consume {
+        for id in sold.into_iter().flatten() {
+            world.deplete_resource(id);
+        }
+    }
+}
+
+pub(crate) fn clear_orders(world: &mut World, building: u32) {
+    if let Some(state) = &mut world.mechanics {
+        state
+            .livestock_orders
+            .retain(|(site, _), _| *site != building);
+    }
+}
+
+pub(super) fn write_hash(state: &Mechanics, hash: &mut StateHasher) {
+    hash.write_int(state.livestock_orders.len() as i32);
+    for (&(site, index), animals) in &state.livestock_orders {
+        for value in [site as i32, index as i32, animals.len() as i32] {
+            hash.write_int(value);
+        }
+        for &animal in animals {
+            hash.write_int(animal as i32);
+        }
+    }
+}
