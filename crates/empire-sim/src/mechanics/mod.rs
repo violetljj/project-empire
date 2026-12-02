@@ -1,0 +1,156 @@
+mod age;
+mod config;
+pub(crate) mod estate;
+pub(crate) mod herd;
+pub(crate) mod influence;
+pub(crate) mod packable;
+pub(crate) mod plunder;
+
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    sync::Arc,
+};
+
+use empire_contracts::generated::{DesktopHudMechanics, SimCommand};
+
+use crate::{engine::World, math::StateHasher};
+
+pub(crate) use age::{advancement, complete_age, refund as refund_age, select_branch, unlocked};
+pub(crate) use config::load;
+
+pub(crate) struct Mechanics {
+    seats: BTreeMap<i32, Arc<config::SeatRules>>,
+    exclusive: BTreeMap<String, String>,
+    plunder: BTreeMap<i32, i32>,
+    raids: BTreeMap<(i32, u32, usize), u32>,
+    tithes: BTreeMap<u32, i32>,
+    pastures: BTreeMap<(u32, usize), herd::Pasture>,
+    slaughter: BTreeMap<u32, herd::Slaughter>,
+    livestock_orders: BTreeMap<(u32, usize), Vec<u32>>,
+    packed: BTreeMap<u32, packable::Camp>,
+}
+
+pub(crate) fn rules(world: &World, owner: i32) -> Option<&config::SeatRules> {
+    world.mechanics.as_ref()?.seats.get(&owner).map(Arc::as_ref)
+}
+
+pub(crate) fn step(world: &mut World) {
+    if world.mechanics.is_some() {
+        herd::step(world);
+        packable::step(world);
+    }
+}
+
+pub(crate) fn command(world: &mut World, command: &SimCommand) -> bool {
+    match command {
+        SimCommand::SlaughterHerd {
+            player_id,
+            building_id,
+            livestock_ids,
+            ..
+        } => {
+            herd::order(world, *player_id, *building_id, livestock_ids);
+        }
+        SimCommand::PackBuilding {
+            player_id,
+            entity_id,
+            ..
+        } => {
+            packable::pack(world, *player_id, *entity_id);
+        }
+        SimCommand::UnpackBuilding {
+            player_id,
+            entity_id,
+            tile_x,
+            tile_y,
+            ..
+        } => {
+            packable::unpack(world, *player_id, *entity_id, *tile_x, *tile_y);
+        }
+        _ => return false,
+    }
+    true
+}
+
+/// The source breakdown and mechanics state for this seat's HUD.
+pub fn hud(world: &World, owner: i32) -> Option<DesktopHudMechanics> {
+    let state = world.mechanics.as_ref()?;
+    rules(world, owner)?;
+    let age_progress = age::progress(world, owner);
+    let pending_age_branch = age_progress.as_ref().and_then(|progress| {
+        (progress.current >= progress.threshold)
+            .then(|| age::pending_branch(world, owner, progress.target_age))
+            .flatten()
+    });
+    Some(DesktopHudMechanics {
+        plunder_balance: plunder::balance(world, owner),
+        pastures: herd::hud(world, owner, state),
+        age_progress,
+        pending_age_branch,
+        packed_building_count: packable::count(world, owner, state),
+    })
+}
+
+/// Content entries that the local seat's command card should suppress.
+pub fn unavailable_content(world: &World, owner: i32) -> (BTreeSet<String>, BTreeSet<String>) {
+    let (Some(state), Some(player)) = (&world.mechanics, world.players.get(&owner)) else {
+        return Default::default();
+    };
+    let mut entities: BTreeSet<_> = state
+        .exclusive
+        .iter()
+        .filter(|(_, civilization)| civilization.as_str() != player.civ_id)
+        .map(|(id, _)| id.clone())
+        .collect();
+    let mut technologies = BTreeSet::new();
+    if let Some(rules) = rules(world, owner) {
+        entities.extend(rules.disabled_entities.iter().cloned());
+        if let Some(branches) = &rules.mechanics.age_branch {
+            for choice in branches
+                .transitions
+                .iter()
+                .flat_map(|branch| &branch.choices)
+            {
+                entities.extend(
+                    choice
+                        .unlock_entity_def_ids
+                        .iter()
+                        .filter(|id| !unlocked(world, owner, id, false))
+                        .cloned(),
+                );
+                technologies.extend(
+                    choice
+                        .unlock_tech_ids
+                        .iter()
+                        .filter(|id| !unlocked(world, owner, id, true))
+                        .cloned(),
+                );
+            }
+        }
+    }
+    (entities, technologies)
+}
+
+impl Mechanics {
+    pub(crate) fn write_hash(&self, hash: &mut StateHasher) {
+        hash.write_string("civilization-mechanics-v1");
+        hash.write_int(self.plunder.len() as i32);
+        for (&owner, &value) in &self.plunder {
+            hash.write_int(owner);
+            hash.write_int(value);
+        }
+        hash.write_int(self.raids.len() as i32);
+        for (&(owner, id, rule), &tick) in &self.raids {
+            for value in [owner, id as i32, rule as i32, tick as i32] {
+                hash.write_int(value);
+            }
+        }
+        hash.write_int(self.tithes.len() as i32);
+        for (&manor, &remainder) in &self.tithes {
+            hash.write_int(manor as i32);
+            hash.write_int(remainder);
+        }
+        herd::write_hash(self, hash);
+        packable::write_hash(self, hash);
+    }
+}

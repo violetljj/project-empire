@@ -1,0 +1,111 @@
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    sync::Arc,
+};
+
+use empire_contracts::generated::{CivMechanics, LivestockCost, ReplayPlayer};
+use serde::Deserialize;
+use serde_json::Value;
+
+use crate::{content::ContentRegistry, engine::EngineError};
+
+use super::Mechanics;
+
+const PACK: &[u8] = include_bytes!("../../../../packages/data/src/packs/desktop/content.json");
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct SeatRules {
+    pub mechanics: CivMechanics,
+    #[serde(default)]
+    pub disabled_entities: BTreeSet<String>,
+    #[serde(default)]
+    pub exclusive_entities: BTreeSet<String>,
+    #[serde(default)]
+    pub livestock_costs: BTreeMap<String, LivestockCost>,
+}
+
+pub(crate) fn load(
+    registry: Arc<ContentRegistry>,
+    players: &[ReplayPlayer],
+) -> Result<(Arc<ContentRegistry>, Option<Mechanics>), EngineError> {
+    let pack: Value = serde_json::from_slice(PACK)?;
+    let locate = |triggers: &[Value]| {
+        triggers
+            .iter()
+            .flat_map(|trigger| trigger["actions"].as_array().into_iter().flatten())
+            .find(|action| action["type"] == "civilization_mechanics")
+            .map(|action| action["params"].clone())
+    };
+    let Some(params) = locate(registry.table("triggers").unwrap_or_default())
+        .or_else(|| locate(pack["triggers"].as_array().map_or(&[], Vec::as_slice)))
+    else {
+        return Ok((registry, None));
+    };
+    let civilizations: BTreeMap<_, _> =
+        BTreeMap::<String, SeatRules>::deserialize(&params["civilizations"])?
+            .into_iter()
+            .map(|(id, rules)| (id, Arc::new(rules)))
+            .collect();
+    let seats: BTreeMap<_, _> = players
+        .iter()
+        .filter_map(|player| {
+            civilizations
+                .get(&player.civ_id)
+                .map(|rules| (player.player_id, Arc::clone(rules)))
+        })
+        .collect();
+    for (id, rules) in &civilizations {
+        let mut ages = BTreeSet::new();
+        if let Some(progress) = &rules.mechanics.age_progress {
+            for stage in &progress.transitions {
+                let mut sources = BTreeSet::new();
+                let maximum = stage
+                    .sources
+                    .iter()
+                    .map(|source| i64::from(source.max_points))
+                    .sum::<i64>();
+                if !ages.insert(stage.target_age as u8)
+                    || stage.threshold <= 0
+                    || maximum < i64::from(stage.threshold)
+                    || maximum > i64::from(i32::MAX)
+                    || stage
+                        .sources
+                        .iter()
+                        .any(|source| source.max_points <= 0 || !sources.insert(source.kind as u8))
+                {
+                    return Err(EngineError(format!("{id} has invalid age progress")));
+                }
+            }
+        }
+    }
+    let entities = pack["entities"].as_array().map_or(&[][..], Vec::as_slice);
+    let registry = if entities.is_empty() {
+        registry
+    } else {
+        Arc::new(registry.with_entity_overlays(entities)?)
+    };
+    let exclusive = civilizations
+        .iter()
+        .flat_map(|(civ, rules)| {
+            rules
+                .exclusive_entities
+                .iter()
+                .map(|id| (id.clone(), civ.clone()))
+        })
+        .collect();
+    Ok((
+        registry,
+        Some(Mechanics {
+            seats,
+            exclusive,
+            plunder: BTreeMap::new(),
+            raids: BTreeMap::new(),
+            tithes: BTreeMap::new(),
+            pastures: BTreeMap::new(),
+            slaughter: BTreeMap::new(),
+            livestock_orders: BTreeMap::new(),
+            packed: BTreeMap::new(),
+        }),
+    ))
+}

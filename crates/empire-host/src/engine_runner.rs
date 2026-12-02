@@ -204,6 +204,9 @@ impl SimRunner for EngineRunner {
         out.region_blockers
             .extend(w.visible_region_blockers(self.viewer));
         out.project_city(w);
+        out.mechanics = empire_sim::mechanics::hud(w, self.viewer);
+        (out.mechanic_blocked_entities, out.mechanic_blocked_technologies) =
+            empire_sim::mechanics::unavailable_content(w, self.viewer);
         out.reinforcement_costs.clear();
         out.regiment_rules = w
             .regiments
@@ -246,6 +249,19 @@ impl SimRunner for EngineRunner {
                 return true;
             }
             match event {
+                SimEvent::EstateBonusApplied { player_id, .. }
+                | SimEvent::EstateTithePaid { player_id, .. }
+                | SimEvent::HerdBorn { player_id, .. }
+                | SimEvent::HerdSlaughtered { player_id, .. }
+                | SimEvent::PlunderAwarded { player_id, .. }
+                | SimEvent::BuildingPacked { player_id, .. }
+                | SimEvent::BuildingUnpacked { player_id, .. }
+                | SimEvent::AgeBranchSelected { player_id, .. } => *player_id == self.viewer,
+                SimEvent::HerdDrivenOff {
+                    player_id,
+                    former_owner_id,
+                    ..
+                } => *player_id == self.viewer || *former_owner_id == self.viewer,
                 SimEvent::EntitySpawned { owner_id, x, y, .. }
                 | SimEvent::EntityDied { owner_id, x, y, .. } => {
                     *owner_id == self.viewer || w.is_visible(self.viewer, x / 1000, y / 1000)

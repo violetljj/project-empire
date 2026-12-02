@@ -18,6 +18,72 @@ fn changes_building_topology(def: &EntityDef) -> bool {
 }
 
 impl World {
+    /// Replace the static site or mobile camp in place, retaining its identity and health fraction.
+    pub(crate) fn transform_camp(&mut self, id: u32, def_id: &str, tile: (i32, i32)) -> bool {
+        let Some(old) = self.entities.get(id).filter(|entity| entity.hp > 0) else {
+            return false;
+        };
+        let Some(&base) = self.definition_ids.get(def_id) else {
+            return false;
+        };
+        let owner = old.owner_id;
+        let index = self.seat_definition_index(owner, base);
+        let target = &self.indexed_definitions[index as usize];
+        let source = self.get_def_for_entity(old);
+        let footprint = &target.footprint;
+        let grid = footprint.shape == EntityDefFootprintShape::Grid;
+        let (width, height) = (
+            footprint.tiles_x.unwrap_or(1),
+            footprint.tiles_y.unwrap_or(1),
+        );
+        let mut replacement = Entity::new(id, def_id.to_owned(), owner, base);
+        replacement.definition_index = index;
+        replacement.max_hp = target.health.as_ref().map_or(100, |health| health.max_hp);
+        let fraction = 1000 * i64::from(old.hp) / i64::from(old.max_hp.max(1));
+        replacement.hp = (fraction * i64::from(replacement.max_hp) / 1000)
+            .clamp(1, i64::from(replacement.max_hp)) as i32;
+        replacement.is_complete = true;
+        replacement.construction_work_total = target.build_ticks.max(1);
+        replacement.construction_work_done = replacement.construction_work_total;
+        replacement.x = tile.0 * 1000 + width * 500;
+        replacement.y = tile.1 * 1000 + height * 500;
+        let column = replacement.x.div_euclid(1000).clamp(0, self.map.width - 1);
+        let row = replacement.y.div_euclid(1000).clamp(0, self.map.height - 1);
+        replacement.z = self.map.elevation[(row * self.map.width + column) as usize] * 750;
+        replacement.facing_milli_deg = old.facing_milli_deg;
+        replacement.stance = CombatStance::NoAttack;
+        replacement.tile_x = grid.then_some(tile.0);
+        replacement.tile_y = grid.then_some(tile.1);
+        let source_stamp = old
+            .tile_x
+            .zip(old.tile_y)
+            .filter(|_| source.footprint.blocks_movement)
+            .map(|(x, y)| {
+                (
+                    x,
+                    y,
+                    old.footprint_tiles_x
+                        .or(source.footprint.tiles_x)
+                        .unwrap_or(1),
+                    old.footprint_tiles_y
+                        .or(source.footprint.tiles_y)
+                        .unwrap_or(1),
+                )
+            });
+        if let Some((x, y, width, height)) = source_stamp {
+            self.nav.stamp_obstacle(x, y, width, height, -1, None);
+        }
+        if grid && footprint.blocks_movement {
+            self.nav
+                .stamp_obstacle(tile.0, tile.1, width, height, 1, None);
+        }
+        *self.entities.get_mut(id).expect("camp was alive") = replacement;
+        self.building_topology_version += 1;
+        self.recompute_populations();
+        self.recompute_prosperity(owner);
+        true
+    }
+
     pub fn spawn_entity_at_tile(
         &mut self,
         p: &MapEntityPlacement,

@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { DesktopMechanicCommandSchema } from './mechanics.js';
 import {
   AgeIdSchema,
   AutopilotModeSchema,
@@ -34,6 +35,7 @@ const workplaceOrder = BaseCommandSchema.extend({ buildingId: z.number().int().p
 const draftGroupId = z.number().int().positive().max(0x7fff_ffff);
 
 export const SimCommandSchema = z.discriminatedUnion('type', [
+  ...DesktopMechanicCommandSchema.options,
   workplaceOrder.extend({ type: z.literal('set_worker_slots'), slots: z.number().int().nonnegative().max(0x7fff_ffff) }),
   workplaceOrder.extend({ type: z.literal('set_work_priority'), priority: WorkPrioritySchema }),
   BaseCommandSchema.extend({

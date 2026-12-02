@@ -241,6 +241,15 @@ fn event_tick(event: &SimEvent) -> u32 {
         | SimEvent::TreatyEnded { tick, .. }
         | SimEvent::TurretUpgraded { tick, .. }
         | SimEvent::TacticalCallout { tick, .. }
+        | SimEvent::EstateBonusApplied { tick, .. }
+        | SimEvent::EstateTithePaid { tick, .. }
+        | SimEvent::HerdBorn { tick, .. }
+        | SimEvent::HerdSlaughtered { tick, .. }
+        | SimEvent::HerdDrivenOff { tick, .. }
+        | SimEvent::PlunderAwarded { tick, .. }
+        | SimEvent::BuildingPacked { tick, .. }
+        | SimEvent::BuildingUnpacked { tick, .. }
+        | SimEvent::AgeBranchSelected { tick, .. }
         | SimEvent::ChargeBlocked { tick, .. } => *tick,
     }
 }
@@ -253,6 +262,9 @@ impl World {
         hostile: bool,
         projectile_source: Option<u32>,
     ) {
+        if hostile {
+            crate::mechanics::plunder::record_kill(self, attacker, victim);
+        }
         let Some(mut tracker) = self.analytics.take() else {
             return;
         };

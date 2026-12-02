@@ -5,7 +5,7 @@ use super::ResourceBundle;
 use super::ResourceType;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
-pub enum AgeBranchMechanicTransitionsTargetAge {
+pub enum AdvancingAge {
     #[serde(rename = "feudal")]
     Feudal,
     #[serde(rename = "castle")]
@@ -28,7 +28,7 @@ pub struct AgeBranchMechanicTransitionsChoices {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct AgeBranchMechanicTransitions {
     #[serde(rename = "targetAge")]
-    pub target_age: AgeBranchMechanicTransitionsTargetAge,
+    pub target_age: AdvancingAge,
     pub choices: Vec<AgeBranchMechanicTransitionsChoices>,
 }
 
@@ -38,7 +38,43 @@ pub struct AgeBranchMechanic {
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct AgeProgressMechanicTransitionsSources {
+    pub kind: AgeProgressSource,
+    #[serde(rename = "maxPoints")]
+    pub max_points: i32,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct AgeProgressMechanicTransitions {
+    #[serde(rename = "targetAge")]
+    pub target_age: AdvancingAge,
+    pub threshold: i32,
+    pub sources: Vec<AgeProgressMechanicTransitionsSources>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct AgeProgressMechanic {
+    pub transitions: Vec<AgeProgressMechanicTransitions>,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub enum AgeProgressSource {
+    #[serde(rename = "prosperity")]
+    Prosperity,
+    #[serde(rename = "plunder")]
+    Plunder,
+    #[serde(rename = "renown")]
+    Renown,
+    #[serde(rename = "trade_scale")]
+    TradeScale,
+    #[serde(rename = "food")]
+    Food,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct CivMechanics {
+    #[serde(rename = "ageProgress", skip_serializing_if = "Option::is_none")]
+    pub age_progress: Option<AgeProgressMechanic>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub estate: Option<EstateMechanic>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -53,14 +89,19 @@ pub struct CivMechanics {
     pub packable: Option<PackableMechanic>,
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
-pub enum DesktopHudMechanicsPendingAgeBranchTargetAge {
-    #[serde(rename = "feudal")]
-    Feudal,
-    #[serde(rename = "castle")]
-    Castle,
-    #[serde(rename = "imperial")]
-    Imperial,
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct DesktopHudAgeProgressSources {
+    pub kind: AgeProgressSource,
+    pub points: i32,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct DesktopHudAgeProgress {
+    #[serde(rename = "targetAge")]
+    pub target_age: AdvancingAge,
+    pub current: i32,
+    pub threshold: i32,
+    pub sources: Vec<DesktopHudAgeProgressSources>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -73,7 +114,7 @@ pub struct DesktopHudMechanicsPendingAgeBranchChoices {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct DesktopHudMechanicsPendingAgeBranch {
     #[serde(rename = "targetAge")]
-    pub target_age: DesktopHudMechanicsPendingAgeBranchTargetAge,
+    pub target_age: AdvancingAge,
     pub choices: Vec<DesktopHudMechanicsPendingAgeBranchChoices>,
 }
 
@@ -82,6 +123,8 @@ pub struct DesktopHudMechanics {
     #[serde(rename = "plunderBalance")]
     pub plunder_balance: i32,
     pub pastures: Vec<DesktopHudPasture>,
+    #[serde(rename = "ageProgress", skip_serializing_if = "Option::is_none")]
+    pub age_progress: Option<DesktopHudAgeProgress>,
     #[serde(rename = "pendingAgeBranch", skip_serializing_if = "Option::is_none")]
     pub pending_age_branch: Option<DesktopHudMechanicsPendingAgeBranch>,
     #[serde(rename = "packedBuildingCount")]
@@ -95,16 +138,6 @@ pub struct DesktopHudPasture {
     #[serde(rename = "livestockCount")]
     pub livestock_count: i32,
     pub capacity: i32,
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
-pub enum DesktopMechanicCommandSelectAgeBranchTargetAge {
-    #[serde(rename = "feudal")]
-    Feudal,
-    #[serde(rename = "castle")]
-    Castle,
-    #[serde(rename = "imperial")]
-    Imperial,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -150,25 +183,26 @@ pub enum DesktopMechanicCommand {
         #[serde(skip_serializing_if = "Option::is_none")]
         queued: Option<bool>,
         #[serde(rename = "targetAge")]
-        target_age: DesktopMechanicCommandSelectAgeBranchTargetAge,
+        target_age: AdvancingAge,
         #[serde(rename = "branchId")]
         branch_id: String,
     },
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
-pub enum DesktopMechanicEventAgeBranchSelectedTargetAge {
-    #[serde(rename = "feudal")]
-    Feudal,
-    #[serde(rename = "castle")]
-    Castle,
-    #[serde(rename = "imperial")]
-    Imperial,
-}
-
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type")]
 pub enum DesktopMechanicEvent {
+    #[serde(rename = "estate_bonus_applied")]
+    EstateBonusApplied {
+        tick: u32,
+        #[serde(rename = "playerId")]
+        player_id: i32,
+        #[serde(rename = "manorId")]
+        manor_id: i32,
+        #[serde(rename = "workplaceId")]
+        workplace_id: i32,
+        bonus: i32,
+    },
     #[serde(rename = "estate_tithe_paid")]
     EstateTithePaid {
         tick: u32,
@@ -256,7 +290,7 @@ pub enum DesktopMechanicEvent {
         #[serde(rename = "playerId")]
         player_id: i32,
         #[serde(rename = "targetAge")]
-        target_age: DesktopMechanicEventAgeBranchSelectedTargetAge,
+        target_age: AdvancingAge,
         #[serde(rename = "branchId")]
         branch_id: String,
     },
@@ -371,20 +405,10 @@ pub struct PlunderMechanicRewards {
     pub per_target_cooldown_ticks: i32,
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
-pub enum PlunderMechanicAgeCostsTargetAge {
-    #[serde(rename = "feudal")]
-    Feudal,
-    #[serde(rename = "castle")]
-    Castle,
-    #[serde(rename = "imperial")]
-    Imperial,
-}
-
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct PlunderMechanicAgeCosts {
     #[serde(rename = "targetAge")]
-    pub target_age: PlunderMechanicAgeCostsTargetAge,
+    pub target_age: AdvancingAge,
     pub plunder: i32,
     pub resources: ResourceBundle,
 }

@@ -395,6 +395,7 @@ fn apply_impact(
         .expect("impact target exists");
     target.last_combat_tick = Some(world.tick as i32);
     target.hp -= hit.damage;
+    crate::mechanics::plunder::record_hit(world, hit.owner_id, hit.target_id);
     note_war_contact(world, hit.owner_id, owner);
     if let Some(callout) = hit.callout {
         feedback.emit(world, callout, x, y);

@@ -242,6 +242,7 @@ impl CommandCard<'_> {
                     || (tagged(def, "unique_building")
                         && self.view.age as u8 >= AgeId::Castle as u8);
                 if !eligible
+                    || self.frame.mechanic_blocked_entities.contains(id)
                     || !allowed(civ, &self.frame.civilization_defs, id, |c, id| {
                         c.unique_unit_id == id || listed(c.extra_unique_unit_ids.as_deref(), id)
                     })
@@ -276,6 +277,7 @@ impl CommandCard<'_> {
                     || production.is_some_and(|p| p.researchable_ids.contains(&tech.id))
                     || (own_unique && tagged(def, "castle"));
                 if tech.age as u8 > self.view.age as u8
+                    || self.frame.mechanic_blocked_technologies.contains(&tech.id)
                     || pending_techs.contains(tech.id.as_str())
                     || civ.is_some_and(|c| c.disabled_tech_ids.contains(&tech.id))
                     || (!own_unique
@@ -350,6 +352,47 @@ impl CommandCard<'_> {
         else {
             return;
         };
+        if let Some(mechanics) = &self.frame.mechanics
+            && let Some(progress) = &mechanics.age_progress
+        {
+            let choices = mechanics
+                .pending_age_branch
+                .as_ref()
+                .map(|branch| branch.choices.as_slice())
+                .unwrap_or_default();
+            for choice in choices
+                .iter()
+                .map(Some)
+                .chain(choices.is_empty().then_some(None))
+            {
+                let branch_id = choice.map(|choice| choice.id.clone());
+                let label = choice.map_or_else(
+                    || format!("晋升{}", age.display_name),
+                    |choice| format!("晋升{}・{}", age.display_name, choice.display_name),
+                );
+                self.offer(
+                    format!(
+                        "advance/{building_id}/{:?}/{}",
+                        age.id,
+                        branch_id.as_deref().unwrap_or("")
+                    ),
+                    Kind::AdvanceAge,
+                    label,
+                    progress.current >= progress.threshold,
+                    None,
+                    HudAction::Command(SimCommand::AdvanceAge {
+                        player_id: view.player_id,
+                        building_id,
+                        target_age: age.id,
+                        branch_id,
+                        landmark_tile: None,
+                        builder_ids: None,
+                        queued: None,
+                    }),
+                );
+            }
+            return;
+        }
         let mut prior = 0;
         let mut castle = false;
         for e in &view.own_entities {
@@ -481,6 +524,7 @@ impl CommandCard<'_> {
         }
         for def in view.resolved_defs.values().filter(|def| {
             def.kind == EntityKind::Building
+                && !self.frame.mechanic_blocked_entities.contains(&def.id)
                 && def.cost.is_some()
                 && def.age as u8 <= view.age as u8
                 && def.is_trade_waystation != Some(true)
