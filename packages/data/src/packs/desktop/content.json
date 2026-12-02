@@ -33,6 +33,11 @@
         "settlementScanTicks": 10,
         "maxBuildersPerFoundation": 3,
         "idleWalk": {"radiusTiles": 4, "restMinTicks": 50, "restMaxTicks": 150},
+        "birthPacing": {
+          "reserve": 3,
+          "calmTicks": 400,
+          "slowdowns": [{"surplus": 4, "factorPermille": 10250}, {"surplus": 7, "factorPermille": 12000}]
+        },
         "taxIntervalTicks": 400,
         "tiers": [
           {"capacity": 3, "birthIntervalTicks": 480, "upgradeTicks": 1200, "requiredNeeds": 2, "taxGold": 1},

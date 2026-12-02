@@ -1,5 +1,6 @@
 //! Household membership and reserved workplaces in desktop matches.
 mod assignment;
+mod birth_pacing;
 mod config;
 mod draft;
 mod foundations;
@@ -85,6 +86,7 @@ pub struct Residents {
     jobs: BTreeMap<u32, Workplace>,
     next_draft: i32,
     topology: Option<u64>,
+    birth_pacing: BTreeMap<i32, birth_pacing::BirthPacing>,
 }
 
 impl Residents {
@@ -96,6 +98,7 @@ impl Residents {
             jobs: BTreeMap::new(),
             next_draft: 1,
             topology: None,
+            birth_pacing: BTreeMap::new(),
         })
     }
 
@@ -220,6 +223,15 @@ pub(super) fn after_shelter(world: &mut World) {
     let Some(city) = &mut world.residents else {
         return;
     };
+    for (&owner, pacing) in &mut city.birth_pacing {
+        if world.players[&owner]
+            .last_war_contact
+            .values()
+            .any(|&at| at == world.tick as i32)
+        {
+            pacing.reset_calm();
+        }
+    }
     city.people.retain(|&id, person| {
         let Some(actor) = world
             .entities
@@ -272,17 +284,20 @@ pub(super) fn command(world: &mut World, command: &SimCommand) -> bool {
     let accepted = match command {
         SimCommand::SetWorkerSlots {
             building_id, slots, ..
-        } => city
-            .jobs
-            .get_mut(building_id)
-            .filter(|job| {
-                job.owner == owner
-                    && (0..=city.rules.workplaces[&job.def_id].max_slots).contains(slots)
-            })
-            .is_some_and(|job| {
-                job.slots = *slots;
-                true
-            }),
+        } => {
+            let opened = city
+                .jobs
+                .get_mut(building_id)
+                .filter(|job| {
+                    job.owner == owner
+                        && (0..=city.rules.workplaces[&job.def_id].max_slots).contains(slots)
+                })
+                .map(|job| *slots > std::mem::replace(&mut job.slots, *slots));
+            if opened == Some(true) {
+                city.reset_birth_calm(owner);
+            }
+            opened.is_some()
+        }
         SimCommand::SetWorkPriority {
             building_id,
             priority,

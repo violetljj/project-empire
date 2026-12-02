@@ -54,8 +54,10 @@ impl Residents {
                         last_update: world.tick,
                     });
                 }
-                if let Some(rule) = self.rules.workplace(def) {
-                    self.jobs.entry(e.id).or_insert_with(|| Workplace {
+                if let Some(rule) = self.rules.workplace(def)
+                    && let std::collections::btree_map::Entry::Vacant(entry) = self.jobs.entry(e.id)
+                {
+                    entry.insert(Workplace {
                         owner: e.owner_id,
                         def_id: e.def_id.clone(),
                         slots: rule.slots,
@@ -64,6 +66,9 @@ impl Residents {
                         output: WorkplaceOutput::Stopped,
                         stop_reason: Some(WorkplaceStopReason::NoWorkers),
                     });
+                    if rule.slots > 0 {
+                        self.reset_birth_calm(e.owner_id);
+                    }
                 }
             }
         }
@@ -107,6 +112,7 @@ impl Residents {
     }
 
     pub(super) fn grow_homes(&mut self, world: &mut World) -> bool {
+        let factors = self.birth_factors(world);
         let mut occupied = self.house_occupancy(world);
         let mut markets = BTreeMap::<i32, Vec<Vec2i>>::new();
         let mut defenses = BTreeMap::<i32, Vec<Vec2i>>::new();
@@ -190,11 +196,17 @@ impl Residents {
                 home.birth_ticks = 0;
                 continue;
             }
-            home.birth_ticks = home
-                .birth_ticks
-                .saturating_add(elapsed)
-                .min(tier.birth_interval_ticks);
-            if home.birth_ticks >= tier.birth_interval_ticks
+            let interval = super::birth_pacing::interval(
+                tier.birth_interval_ticks,
+                factors.get(&home.owner).copied().unwrap_or(1000),
+            );
+            let progress_limit = if self.rules.birth_pacing.is_some() {
+                interval.max(home.birth_ticks)
+            } else {
+                interval
+            };
+            home.birth_ticks = home.birth_ticks.saturating_add(elapsed).min(progress_limit);
+            if home.birth_ticks >= interval
                 && world.players[&home.owner].population
                     + births.get(&home.owner).copied().unwrap_or(0)
                     < world.config.max_population_cap.unwrap_or(i32::MAX)
@@ -207,6 +219,11 @@ impl Residents {
                 *births.entry(home.owner).or_default() += 1;
                 *occupied.entry(id).or_default() += 1;
                 changed = true;
+            }
+        }
+        for (owner, count) in births {
+            if let Some(pacing) = self.birth_pacing.get_mut(&owner) {
+                pacing.record_births(world.tick, count);
             }
         }
         changed

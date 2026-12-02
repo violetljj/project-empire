@@ -54,5 +54,13 @@ impl Residents {
             h.write_int(job.output as i32);
             h.write_int(job.stop_reason.map_or(-1, |reason| reason as i32));
         }
+        if !self.birth_pacing.is_empty() {
+            h.write_string("birth_pacing");
+            h.write_int(self.birth_pacing.len() as i32);
+            for (&owner, pacing) in &self.birth_pacing {
+                h.write_int(owner);
+                pacing.write_hash(h);
+            }
+        }
     }
 }

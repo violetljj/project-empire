@@ -13,6 +13,8 @@ use crate::{
     scenarios::create_runner,
 };
 
+mod birth_pacing;
+
 fn scene() -> EngineRunner {
     let (registry, config) = blackwood::opening(blackwood::TEST_REGISTRY).unwrap();
     create_runner("city_life", registry, config).unwrap()
@@ -429,7 +431,7 @@ fn city_life_ten_minutes() {
     );
     assert_eq!(paused, resumed);
     assert!(wood_pause_ticks > 0);
-    assert!(minimum_population < before, "a raid casualty must exercise actual household replacement");
+    // The raid can end without casualties. The paired birth-pacing test covers actual replacement.
     assert!(
         recovered_at.is_some(),
         "resident population and production must recover"

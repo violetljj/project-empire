@@ -52,6 +52,33 @@ fn place(engine: &mut Engine, def: &str, x: i32, y: i32) -> u32 {
 }
 
 #[test]
+fn opening_a_workplace_releases_birth_progress_accumulated_at_the_slower_rate() {
+    let mut engine = town();
+    let house = place(&mut engine, "house", 8, 8);
+    for x in 4..11 {
+        place(&mut engine, "villager", x, 6);
+    }
+    let rules = &mut engine.world_mut().residents.as_mut().unwrap().rules;
+    rules.settlement_scan_ticks = 1;
+    rules.tiers[0].capacity = 12;
+    rules.tiers[0].birth_interval_ticks = 10;
+    rules.birth_pacing.as_mut().unwrap().calm_ticks = 1;
+    for _ in 0..13 {
+        engine.step(&[]);
+    }
+    let city = engine.world().residents.as_ref().unwrap();
+    assert_eq!(city.people.len(), 7);
+    assert_eq!(city.homes[&house].birth_ticks, 12);
+
+    let post = place(&mut engine, "farm", 12, 8);
+    engine.step(&[]);
+    let city = engine.world().residents.as_ref().unwrap();
+    assert_eq!(city.people.len(), 8);
+    assert_eq!(city.homes[&house].birth_ticks, 0);
+    assert_eq!(city.jobs[&post].assigned, city.jobs[&post].slots);
+}
+
+#[test]
 fn idle_neighbours_take_distinct_walks_and_give_way_to_orders_and_work() {
     use crate::nav::MovementSystem;
     use std::collections::BTreeSet;
