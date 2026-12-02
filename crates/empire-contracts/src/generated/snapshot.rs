@@ -161,6 +161,37 @@ pub struct DesktopHudInspect {
     pub task: Option<DesktopHudTask>,
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub enum DesktopHudOutcomeResult {
+    #[serde(rename = "victory")]
+    Victory,
+    #[serde(rename = "defeat")]
+    Defeat,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub enum DesktopHudOutcomeReason {
+    #[serde(rename = "conquest")]
+    Conquest,
+    #[serde(rename = "surrender")]
+    Surrender,
+    #[serde(rename = "wonder")]
+    Wonder,
+    #[serde(rename = "relic")]
+    Relic,
+    #[serde(rename = "sacred_sites")]
+    SacredSites,
+    #[serde(rename = "regicide")]
+    Regicide,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct DesktopHudOutcome {
+    pub result: DesktopHudOutcomeResult,
+    pub reason: DesktopHudOutcomeReason,
+    pub tick: u32,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct DesktopHudQueueItem {
     #[serde(rename = "buildingId")]
@@ -184,9 +215,17 @@ pub struct DesktopHudSelectionItem {
     pub build_permille: Option<i32>,
 }
 
+pub type DesktopHudSpeed = f64;
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct DesktopHudState {
     pub tick: u32,
+    pub speed: DesktopHudSpeed,
+    pub paused: bool,
+    #[serde(deserialize_with = "deserialize_nullable")]
+    pub outcome: Option<DesktopHudOutcome>,
+    #[serde(deserialize_with = "deserialize_nullable")]
+    pub summary: Option<DesktopHudSummary>,
     #[serde(rename = "playerId")]
     pub player_id: i32,
     pub resources: ResourceBundle,
@@ -209,6 +248,22 @@ pub struct DesktopHudState {
     pub civ_id: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub idle: Option<DesktopHudIdle>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct DesktopHudSummary {
+    #[serde(rename = "durationMs")]
+    pub duration_ms: u64,
+    #[serde(rename = "unitsTrained")]
+    pub units_trained: u32,
+    #[serde(rename = "unitsLost")]
+    pub units_lost: i32,
+    #[serde(rename = "buildingsBuilt")]
+    pub buildings_built: u32,
+    #[serde(rename = "buildingsLost")]
+    pub buildings_lost: i32,
+    #[serde(rename = "resourcesCollected")]
+    pub resources_collected: ResourceBundle,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -962,6 +1017,14 @@ pub enum TermsKind {
     Vassalage,
     #[serde(rename = "surrender")]
     Surrender,
+}
+
+fn deserialize_nullable<'de, D, T>(deserializer: D) -> Result<Option<T>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: Deserialize<'de>,
+{
+    Option::deserialize(deserializer)
 }
 
 // Uint8Array is an indexed JSON object when serialized by JavaScript.

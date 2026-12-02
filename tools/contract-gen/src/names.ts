@@ -66,5 +66,9 @@ export function integerType(path: readonly string[]): string {
   if (root === 'DesktopHudPasture' && field === 'pastureId') {
     return 'u32';
   }
+  if (root === 'DesktopHudSummary') {
+    if (field === 'durationMs') return 'u64';
+    if (field === 'unitsTrained' || field === 'buildingsBuilt') return 'u32';
+  }
   return 'i32';
 }

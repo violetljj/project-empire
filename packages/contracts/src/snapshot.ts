@@ -108,9 +108,36 @@ export const DesktopHudIdleSchema = z.object({
 });
 export type DesktopHudIdle = z.infer<typeof DesktopHudIdleSchema>;
 
+export const DesktopHudSpeedSchema = z.union([
+  z.literal(0.5), z.literal(1), z.literal(2), z.literal(4), z.literal(8),
+]);
+export type DesktopHudSpeed = z.infer<typeof DesktopHudSpeedSchema>;
+
+export const DesktopHudOutcomeSchema = z.object({
+  result: z.enum(['victory', 'defeat']),
+  reason: z.enum(['conquest', 'surrender', 'wonder', 'relic', 'sacred_sites', 'regicide']),
+  tick: z.number().int().min(0).max(0xffff_ffff),
+});
+export type DesktopHudOutcome = z.infer<typeof DesktopHudOutcomeSchema>;
+
+export const DesktopHudSummarySchema = z.object({
+  durationMs: z.number().int().nonnegative(),
+  unitsTrained: z.number().int().nonnegative(),
+  unitsLost: z.number().int().nonnegative(),
+  buildingsBuilt: z.number().int().nonnegative(),
+  buildingsLost: z.number().int().nonnegative(),
+  resourcesCollected: ResourceBundleSchema,
+});
+export type DesktopHudSummary = z.infer<typeof DesktopHudSummarySchema>;
+
 /** The WebView receives this local-seat payload with the IPC discriminator `type: 'state'`. */
 export const DesktopHudStateSchema = z.object({
   tick: z.number().int().min(0).max(0xffff_ffff),
+  speed: DesktopHudSpeedSchema,
+  paused: z.boolean(),
+  /** Frozen when the local seat is eliminated or the whole match ends. */
+  outcome: DesktopHudOutcomeSchema.nullable(),
+  summary: DesktopHudSummarySchema.nullable(),
   playerId: z.number().int().min(0),
   resources: ResourceBundleSchema,
   population: z.number().int().min(0),
