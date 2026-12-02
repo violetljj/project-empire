@@ -66,6 +66,7 @@ export function bridgeContainsTile(b: MapBridge, x: number, y: number): boolean 
 
 export const MapRegionSchema = z.object({
   id: z.string().min(1),
+  name: z.string().min(1),
   /** The objective tile for capturing this region. */
   captureTile: Vec2iSchema,
   values: z.array(RegionValueSchema).min(1),

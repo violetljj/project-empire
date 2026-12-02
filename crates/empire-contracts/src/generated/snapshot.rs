@@ -918,6 +918,7 @@ pub struct RegionViewCapture {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct RegionView {
     pub id: String,
+    pub name: String,
     #[serde(rename = "captureTile")]
     pub capture_tile: Vec2i,
     pub values: Vec<RegionValue>,

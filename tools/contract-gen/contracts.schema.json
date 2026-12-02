@@ -1,6 +1,6 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
-  "$comment": "Source SHA-256 6fc406936f7ed1c0619050e5af00d17dd1dd9276a0c72f1e87238fdd931b581a",
+  "$comment": "Source SHA-256 544066ae88b790069e5c8ab45ac6b9c7019eceae32de6e8df7787b7eba6857f0",
   "definitions": {
     "AgeId": {
       "type": "string",
@@ -7281,6 +7281,10 @@
           "type": "string",
           "minLength": 1
         },
+        "name": {
+          "type": "string",
+          "minLength": 1
+        },
         "captureTile": {
           "$ref": "#/definitions/Vec2i"
         },
@@ -7328,6 +7332,7 @@
       },
       "required": [
         "id",
+        "name",
         "captureTile",
         "values"
       ],
@@ -8622,6 +8627,10 @@
           "type": "string",
           "minLength": 1
         },
+        "name": {
+          "type": "string",
+          "minLength": 1
+        },
         "captureTile": {
           "$ref": "#/definitions/Vec2i"
         },
@@ -8660,6 +8669,7 @@
       },
       "required": [
         "id",
+        "name",
         "captureTile",
         "values"
       ],
