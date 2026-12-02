@@ -99,6 +99,9 @@ impl HudState {
         input: Option<&mut BattlefieldInput>,
         cancellations: &mut CancelGate,
     ) -> bool {
+        if let Some(applied) = hud::apply_match_action(request, host) {
+            return applied;
+        }
         match self.resolve(request, cancellations) {
             Some(HudAction::Command(command)) => host.submit(command.clone()).is_ok(),
             Some(HudAction::Build(id)) => input.is_some_and(|input| {
