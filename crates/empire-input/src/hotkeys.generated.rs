@@ -183,6 +183,20 @@
         alt: false,
     },
     Binding {
+        action: S::Faster,
+        code: KeyCode::BracketRight,
+        ctrl: false,
+        shift: false,
+        alt: false,
+    },
+    Binding {
+        action: S::Slower,
+        code: KeyCode::BracketLeft,
+        ctrl: false,
+        shift: false,
+        alt: false,
+    },
+    Binding {
         action: S::RallyOrShelter,
         code: KeyCode::KeyG,
         ctrl: false,

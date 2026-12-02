@@ -7,6 +7,7 @@ const pointer = read('app/input-controller.ts');
 const commands = read('app/command-panel.ts');
 const buildings = read('ui/building-commands.ts');
 const help = read('ui/hotkey-help-modal.ts');
+const observer = read('ui/observer-bar.ts');
 
 function extract(source, pattern, name) {
   const code = source.match(pattern)?.[1];
@@ -57,6 +58,8 @@ add('Rotate', pointer, code('KeyR'), ['S']);
 modified('Flare', pointer, code('KeyF'), 'A');
 add('Pause', keyboard, /case '(KeyP)':/);
 add('Pause', keyboard, /case '(Pause)':/);
+add('Faster', observer, /case '(BracketRight)':/);
+add('Slower', observer, /case '(BracketLeft)':/);
 add('RallyOrShelter', commands, card('就近避难'));
 add('TownBell', buildings, /id: 'town-bell'[^\n]+explicitKey: '([A-Z])'/);
 add('Unload', commands, /title: transport \? '抢滩登陆 \/ 卸载'[^\n]+explicitKey: '([A-Z])'/);
