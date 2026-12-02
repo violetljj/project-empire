@@ -1,7 +1,7 @@
 {
   "id": "desktop",
   "version": "1.0.0",
-  "displayName": "桌面城市经济",
+  "displayName": "桌面城市与编队",
   "dependencies": ["base"],
   "ruleset": "desktop_v1",
   "triggers": [{
@@ -45,6 +45,49 @@
           "lumber_camp": {"slots": 2, "maxSlots": 3, "priority": "normal", "resource": "wood", "batchTicks": 160, "batchAmount": 8},
           "mining_camp": {"slots": 2, "maxSlots": 3, "priority": "low", "resource": "gold", "batchTicks": 200, "batchAmount": 8}
         }
+      }
+    }]
+  }, {
+    "id": "desktop_regiment_doctrine",
+    "name": "编队与兵种克制",
+    "event": "onTick",
+    "enabled": true,
+    "looping": true,
+    "conditions": [],
+    "actions": [{
+      "type": "regiment_doctrine",
+      "params": {
+        "reinforceRadiusMilli": 6500,
+        "reinforceTags": ["barracks"],
+        "spawnSearchRadiusTiles": 6,
+        "chargeBlockTicks": 50,
+        "braceAngleMilliDeg": 60000,
+        "braceReachMilli": 2400,
+        "blockedStrengthPermille": 600,
+        "forecastEvenPermille": 100,
+        "profiles": [
+          {
+            "defId": "spearman", "archetype": "spear",
+            "regiment": {"size": 8, "formation": "line"}, "spacingMilli": 850,
+            "memberCost": {"food": 35, "wood": 25}, "reinforceCost": {"food": 35, "wood": 25},
+            "counters": {"spear": 1000, "archer": 600, "light_cavalry": 3000, "heavy_cavalry": 3400}
+          }, {
+            "defId": "archer", "archetype": "archer",
+            "regiment": {"size": 8, "formation": "staggered"}, "spacingMilli": 1050,
+            "memberCost": {"wood": 25, "gold": 35}, "reinforceCost": {"wood": 25, "gold": 35},
+            "counters": {"spear": 3200, "archer": 1000, "light_cavalry": 550, "heavy_cavalry": 600}
+          }, {
+            "defId": "scout_cavalry", "archetype": "light_cavalry",
+            "regiment": {"size": 6, "formation": "flank"}, "spacingMilli": 1200,
+            "memberCost": {"food": 80}, "reinforceCost": {"food": 80},
+            "counters": {"spear": 600, "archer": 3800, "light_cavalry": 1000, "heavy_cavalry": 650}
+          }, {
+            "defId": "knight", "archetype": "heavy_cavalry",
+            "regiment": {"size": 4, "formation": "box"}, "spacingMilli": 1200,
+            "memberCost": {"food": 60, "gold": 60}, "reinforceCost": {"food": 60, "gold": 60},
+            "counters": {"spear": 650, "archer": 3000, "light_cavalry": 3000, "heavy_cavalry": 1000}
+          }
+        ]
       }
     }]
   }]
