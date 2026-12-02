@@ -2,9 +2,9 @@
   "formatVersion": 1,
   "assetId": "v2_knight_west_europe",
   "blenderVersion": "5.3.0",
-  "sourceSha256": "07938229bd79eb31d857fd36b349bfdd571049f81b32fdecf2af720a9caf5fde",
+  "sourceSha256": "f827bec9000657df804fbab8920443fe1e27e49c8f513b82cb7033f49730e3d2",
   "fps": 30,
-  "vertices": 6192,
+  "vertices": 12384,
   "frames": 266,
   "primitives": [
     {
@@ -13,109 +13,9 @@
       "primitive": 0,
       "positionAccessor": 0,
       "vertexOffset": 0,
-      "vertexCount": 1732,
+      "vertexCount": 12384,
       "isTeamColor": false,
-      "region": "Body"
-    },
-    {
-      "node": 40,
-      "mesh": 0,
-      "primitive": 1,
-      "positionAccessor": 7,
-      "vertexOffset": 1732,
-      "vertexCount": 1864,
-      "isTeamColor": false,
-      "region": "Body"
-    },
-    {
-      "node": 40,
-      "mesh": 0,
-      "primitive": 2,
-      "positionAccessor": 14,
-      "vertexOffset": 3596,
-      "vertexCount": 309,
-      "isTeamColor": false,
-      "region": "Body"
-    },
-    {
-      "node": 40,
-      "mesh": 0,
-      "primitive": 3,
-      "positionAccessor": 21,
-      "vertexOffset": 3905,
-      "vertexCount": 289,
-      "isTeamColor": false,
-      "region": "Body"
-    },
-    {
-      "node": 40,
-      "mesh": 0,
-      "primitive": 4,
-      "positionAccessor": 28,
-      "vertexOffset": 4194,
-      "vertexCount": 328,
-      "isTeamColor": false,
-      "region": "Body"
-    },
-    {
-      "node": 40,
-      "mesh": 0,
-      "primitive": 5,
-      "positionAccessor": 35,
-      "vertexOffset": 4522,
-      "vertexCount": 56,
-      "isTeamColor": true,
-      "region": "Caparison"
-    },
-    {
-      "node": 40,
-      "mesh": 0,
-      "primitive": 6,
-      "positionAccessor": 42,
-      "vertexOffset": 4578,
-      "vertexCount": 24,
-      "isTeamColor": false,
-      "region": "Body"
-    },
-    {
-      "node": 40,
-      "mesh": 0,
-      "primitive": 7,
-      "positionAccessor": 49,
-      "vertexOffset": 4602,
-      "vertexCount": 504,
-      "isTeamColor": false,
-      "region": "Body"
-    },
-    {
-      "node": 40,
-      "mesh": 0,
-      "primitive": 8,
-      "positionAccessor": 56,
-      "vertexOffset": 5106,
-      "vertexCount": 1051,
-      "isTeamColor": false,
-      "region": "Body"
-    },
-    {
-      "node": 40,
-      "mesh": 0,
-      "primitive": 9,
-      "positionAccessor": 63,
-      "vertexOffset": 6157,
-      "vertexCount": 27,
-      "isTeamColor": true,
-      "region": "Shield"
-    },
-    {
-      "node": 40,
-      "mesh": 0,
-      "primitive": 10,
-      "positionAccessor": 70,
-      "vertexOffset": 6184,
-      "vertexCount": 8,
-      "isTeamColor": false,
-      "region": "HeraldryDecals"
+      "teamColorAttribute": "COLOR_0.r"
     }
   ],
   "positionSpace": "glTF asset-root meters (+Y up, +Z forward)",
@@ -141,15 +41,15 @@
   },
   "atlas": {
     "width": 4096,
-    "height": 532,
-    "vertexLanes": 2,
+    "height": 1064,
+    "vertexLanes": 4,
     "layout": "x=vertexIndex%width, y=(vertexIndex/width)*frames+frameIndex"
   },
   "textureBytes": {
-    "positions.png": 3470829,
-    "normals.png": 3924745
+    "positions.png": 6929799,
+    "normals.png": 7876670
   },
-  "gpuBytesRgba16PlusRg16": 26148864,
+  "gpuBytesRgba16PlusRg16": 52297728,
   "clips": [
     {
       "name": "idle",
@@ -387,5 +287,6 @@
   "maxBakedPositionErrorMm": 0.01706729456782341,
   "maxBakedNormalErrorDegrees": 0.0036870996551971835,
   "maxMidpointPositionErrorMm": 27.582551956176758,
-  "maxMidpointNormalErrorDegrees": 95.58592270552309
+  "maxMidpointNormalErrorDegrees": 95.58592270552309,
+  "measurementVertexCount": 6192
 }

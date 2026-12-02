@@ -39,13 +39,17 @@ async function referenceBytes(path, expected, legacyId) {
 }
 
 function checkSingleMesh(bytes, gltf, meta) {
-  const pilot = /^v2_(villager|spearman|shield_swordsman)_(west_europe|steppe_nomad)$/u.test(meta.assetId);
   const prim = gltf.meshes[0]?.primitives[0];
-  if (!pilot && prim?.extras?.empireTeamColorAttribute !== 'COLOR_0.r') return;
+  const desktop = meta.assetId.startsWith('v2_');
+  if (!desktop) return; // The three historical VAT research archives are independent of the desktop roster.
+  if (meta.primitives.length === 1 && prim?.extras?.empireTeamColorAttribute !== 'COLOR_0.r' &&
+      !gltf.materials?.some(mat => mat.name === 'MAT_TEAM_COLOR' || mat.name === 'MAT_VAT_ATLAS')) return;
   const bind = meta.primitives[0];
   const node = gltf.nodes[bind?.node];
   const meshNodes = gltf.nodes.filter(entry => entry.mesh !== undefined);
-  if (gltf.meshes.length !== 1 || gltf.meshes[0].primitives.length !== 1 || gltf.materials?.length !== 1 ||
+  const material = gltf.materials?.[0];
+  if (gltf.meshes.length !== 1 || gltf.meshes[0].primitives.length !== 1 || gltf.materials.length !== 1 ||
+      material?.name !== 'MAT_VAT_ATLAS' || material.doubleSided !== false ||
       meshNodes.length !== 1 || node !== meshNodes[0] || node?.mesh !== 0 || prim.material !== 0 ||
       meta.primitives.length !== 1 || bind.mesh !== 0 || bind.primitive !== 0 || bind.vertexOffset !== 0 ||
       bind.vertexCount !== meta.vertices || bind.positionAccessor !== prim.attributes.POSITION ||
@@ -78,9 +82,44 @@ function checkSingleMesh(bytes, gltf, meta) {
     throw new Error('Expected indexed triangles on the atlas mesh');
   }
   const at = i => indexType === 5123 ? bytes.readUInt16LE(indices.offset + 2 * i) : bytes.readUInt32LE(indices.offset + 4 * i);
+  const { empireFrontVertices: frontVertices, empireFrontTriangles: frontTriangles } = prim.extras;
+  if (!Number.isInteger(frontVertices) || frontVertices <= 0 || frontVertices > meta.vertices ||
+      !Number.isInteger(frontTriangles) || frontTriangles <= 0 || frontTriangles * 3 > indices.acc.count) {
+    throw new Error('Invalid original vertex or triangle count for the single-sided atlas');
+  }
+  const format = { SCALAR: 1, VEC2: 2, VEC3: 3, VEC4: 4 };
+  const stable = ['POSITION', 'JOINTS_0', 'WEIGHTS_0', 'TEXCOORD_0', 'TEXCOORD_1', 'COLOR_0']
+    .filter(name => prim.attributes[name] !== undefined)
+    .map(name => {
+      const index = prim.attributes[name];
+      const type = gltf.accessors[index].type;
+      const { acc, offset } = accessor(index, type);
+      return { offset, stride: format[type] * ({ 5121: 1, 5123: 2, 5126: 4 }[acc.componentType]) };
+    });
+  const n = accessor(prim.attributes.NORMAL, 'VEC3').offset;
+  const t = accessor(prim.attributes.TANGENT, 'VEC4').offset;
+  const vertexKey = (i, back) => {
+    const attributes = stable.map(({ offset, stride }) => bytes.toString('hex', offset + i * stride, offset + (i + 1) * stride));
+    const sign = back ? -1 : 1;
+    for (let axis = 0; axis < 3; axis++) {
+      attributes.push(sign * bytes.readFloatLE(n + 12 * i + 4 * axis), bytes.readFloatLE(t + 16 * i + 4 * axis));
+    }
+    attributes.push(sign * bytes.readFloatLE(t + 16 * i + 12));
+    return attributes.join('/');
+  };
+  const vertexKeys = Array.from({ length: meta.vertices }, (_, i) => vertexKey(i, i >= frontVertices));
+  const fronts = new Map();
   for (let i = 0; i < indices.acc.count; i += 3) {
-    const a = mask[at(i)], b = mask[at(i + 1)], c = mask[at(i + 2)];
+    const vertices = [at(i), at(i + 1), at(i + 2)];
+    const [a, b, c] = vertices.map(index => mask[index]);
     if (a === undefined || a !== b || a !== c) throw new Error('A triangle mixes team and ordinary vertices');
+    const back = i >= frontTriangles * 3;
+    if (vertices.some(index => (index >= frontVertices) !== back)) throw new Error('Front and back vertices must be disjoint');
+    if (back) [vertices[1], vertices[2]] = [vertices[2], vertices[1]];
+    const key = vertices.map(index => vertexKeys[index]).join('|');
+    const count = fronts.get(key) ?? 0;
+    if (back && count === 0) throw new Error('Back triangle has no matching reversed, normal-flipped front');
+    fronts.set(key, count + (back ? -1 : 1));
   }
 }
 
