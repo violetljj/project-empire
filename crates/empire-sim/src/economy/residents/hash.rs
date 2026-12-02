@@ -1,0 +1,53 @@
+use super::Residents;
+use crate::math::StateHasher;
+
+impl Residents {
+    pub fn write_hash(&self, h: &mut StateHasher) {
+        h.write_string("desktop_v1/residents");
+        h.write_int(self.next_draft);
+        if let Some(revision) = self.topology {
+            h.write_int(1);
+            h.write_int(revision as i32);
+            h.write_int((revision >> 32) as i32);
+        } else {
+            h.write_int(0);
+        }
+        h.write_int(self.people.len() as i32);
+        for (&id, p) in &self.people {
+            h.write_int(id as i32);
+            h.write_int(p.owner);
+            h.write_int(p.home.unwrap_or(0) as i32);
+            h.write_int(p.job.unwrap_or(0) as i32);
+            h.write_int(p.state as i32);
+            h.write_int(p.draft.map_or(0, |(group, _)| group));
+            h.write_int(p.draft.map_or(-1, |(_, role)| role as i32));
+            h.write_int(i32::from(p.blocked));
+            h.write_int(i32::from(p.working_elsewhere));
+            p.delivery.write_hash(h);
+        }
+        h.write_int(self.homes.len() as i32);
+        for (&id, home) in &self.homes {
+            h.write_int(id as i32);
+            h.write_int(home.owner);
+            h.write_int(home.tier as i32);
+            h.write_int(home.birth_ticks as i32);
+            h.write_int(home.upgrade_ticks as i32);
+            h.write_int(home.tax_ticks as i32);
+            h.write_int(home.last_update as i32);
+            h.write_int(home.needs.len() as i32);
+            for &need in &home.needs {
+                h.write_int(need as i32);
+            }
+        }
+        h.write_int(self.jobs.len() as i32);
+        for (&id, job) in &self.jobs {
+            h.write_int(id as i32);
+            h.write_int(job.owner);
+            h.write_int(job.slots);
+            h.write_int(job.priority as i32);
+            h.write_int(job.assigned);
+            h.write_int(job.output as i32);
+            h.write_int(job.stop_reason.map_or(-1, |reason| reason as i32));
+        }
+    }
+}

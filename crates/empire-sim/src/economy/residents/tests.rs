@@ -1,0 +1,212 @@
+use std::sync::Arc;
+
+use empire_contracts::generated::{
+    ResidentState, RulesetId, SimCommand, SimCommandDraftRole, Vec2i,
+};
+use serde_json::Value;
+
+use crate::{
+    content::ContentRegistry,
+    economy::{EconomySystem, world_helpers::placement},
+    engine::{Engine, MatchConfig},
+};
+
+fn town() -> Engine {
+    let mut fixture: Value =
+        serde_json::from_str(include_str!("../fixtures/settlement.json")).unwrap();
+    let catalogue: Value =
+        serde_json::from_str(include_str!("../../ai/fixtures/pure.json")).unwrap();
+    fixture["registry"]["entities"]
+        .as_array_mut()
+        .unwrap()
+        .extend(
+            catalogue["definitions"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter(|d| {
+                    matches!(
+                        d["id"].as_str(),
+                        Some("mining_camp" | "lumber_camp" | "militia" | "palisade_wall")
+                    )
+                })
+                .cloned(),
+        );
+    let registry = Arc::new(
+        ContentRegistry::from_json(&serde_json::to_vec(&fixture["registry"]).unwrap()).unwrap(),
+    );
+    let mut config: MatchConfig = serde_json::from_value(fixture["config"].take()).unwrap();
+    config.ruleset = Some(RulesetId::DesktopV1);
+    config.map.placements.clear();
+    config.map.player_starts.clear();
+    let mut engine = Engine::new(registry, config).unwrap();
+    engine.add_system(EconomySystem::default());
+    engine
+}
+
+fn place(engine: &mut Engine, def: &str, x: i32, y: i32) -> u32 {
+    engine
+        .world_mut()
+        .spawn_entity_at_tile(&placement(def.into(), 0, x, y), true)
+        .unwrap()
+}
+
+#[test]
+fn a_house_waits_for_food_and_a_full_birth_interval() {
+    let mut engine = town();
+    let house = place(&mut engine, "house", 6, 6);
+    let city = engine.world_mut().residents.as_mut().unwrap();
+    city.rules.settlement_scan_ticks = 1;
+    city.rules.tiers[0].birth_interval_ticks = 3;
+    engine
+        .world_mut()
+        .players
+        .get_mut(&0)
+        .unwrap()
+        .resources
+        .food = 0;
+    for _ in 0..4 {
+        engine.step(&[]);
+    }
+    let occupants = |e: &Engine| {
+        e.world()
+            .residents
+            .as_ref()
+            .unwrap()
+            .entity_view(house)
+            .residents
+    };
+    assert_eq!(occupants(&engine), Some(0));
+    engine
+        .world_mut()
+        .players
+        .get_mut(&0)
+        .unwrap()
+        .resources
+        .food = 1;
+    for _ in 0..2 {
+        engine.step(&[]);
+    }
+    assert_eq!(occupants(&engine), Some(0));
+    engine.step(&[]);
+    assert_eq!(occupants(&engine), Some(1));
+}
+
+#[test]
+fn a_draft_group_keeps_identity_and_returns_to_its_reserved_workplace() {
+    let mut engine = town();
+    let farmer = place(&mut engine, "villager", 7, 8);
+    let field = place(&mut engine, "farm", 8, 8);
+    engine.step(&[]);
+    let city = engine.world().residents.as_ref().unwrap();
+    assert_eq!(city.people[&farmer].job, Some(field));
+    let center = Vec2i {
+        x: engine.world().entities.get(farmer).unwrap().x,
+        y: engine.world().entities.get(farmer).unwrap().y,
+    };
+    engine.step(&[SimCommand::Draft {
+        player_id: 0,
+        queued: None,
+        center,
+        radius: 1000,
+        role: SimCommandDraftRole::Militia,
+    }]);
+    let city = engine.world().residents.as_ref().unwrap();
+    let drafted = city.entity_view(farmer);
+    assert_eq!(drafted.resident_state, Some(ResidentState::Drafted));
+    assert_eq!(
+        engine.world().entities.get(farmer).unwrap().def_id,
+        city.rules.militia_def_id
+    );
+    assert_eq!(city.people[&farmer].job, Some(field));
+    engine.step(&[SimCommand::Disband {
+        player_id: 0,
+        queued: None,
+        draft_group_id: drafted.draft_group_id.unwrap(),
+    }]);
+    let city = engine.world().residents.as_ref().unwrap();
+    assert_eq!(
+        engine.world().entities.get(farmer).unwrap().def_id,
+        city.resident_def_id()
+    );
+    assert_eq!(city.people[&farmer].job, Some(field));
+    assert_eq!(city.entity_view(farmer).draft_group_id, None);
+}
+
+#[test]
+fn drafted_repairers_restore_a_damaged_wall_without_a_manual_repair_order() {
+    let mut engine = town();
+    let resident = place(&mut engine, "villager", 7, 8);
+    let wall = place(&mut engine, "palisade_wall", 8, 8);
+    let damaged = {
+        let wall = engine.world_mut().entities.get_mut(wall).unwrap();
+        wall.hp -= 26;
+        wall.hp
+    };
+    engine
+        .world_mut()
+        .players
+        .get_mut(&0)
+        .unwrap()
+        .resources
+        .wood = 8;
+    let actor = engine.world().entities.get(resident).unwrap();
+    let center = Vec2i {
+        x: actor.x,
+        y: actor.y,
+    };
+    engine.step(&[SimCommand::Draft {
+        player_id: 0,
+        queued: None,
+        center,
+        radius: 1000,
+        role: SimCommandDraftRole::Repair,
+    }]);
+    let world = engine.world();
+    assert_eq!(
+        world
+            .residents
+            .as_ref()
+            .unwrap()
+            .entity_view(resident)
+            .resident_state,
+        Some(ResidentState::Drafted)
+    );
+    assert!(world.entities.get(wall).unwrap().hp > damaged);
+    assert!(world.players[&0].resources.wood < 8);
+}
+
+#[test]
+fn builders_keep_their_jobs_but_their_workplace_reports_the_missing_production() {
+    use empire_contracts::generated::{WorkplaceOutput, WorkplaceStopReason};
+    let mut engine = town();
+    let a = place(&mut engine, "villager", 7, 6);
+    let b = place(&mut engine, "villager", 7, 7);
+    let field = place(&mut engine, "farm", 8, 6);
+    let house = engine
+        .world_mut()
+        .spawn_entity_at_tile(&placement("house".into(), 0, 14, 14), false)
+        .unwrap();
+    engine.step(&[]);
+    let help = |id| SimCommand::Gather {
+        player_id: 0,
+        queued: None,
+        entity_ids: vec![id],
+        resource_entity_id: house,
+    };
+    let site = |e: &Engine| e.world().residents.as_ref().unwrap().entity_view(field);
+    engine.step(&[help(a)]);
+    assert_eq!(site(&engine).output, Some(WorkplaceOutput::Slowed));
+    engine.step(&[help(b)]);
+    assert_eq!(
+        site(&engine).stop_reason,
+        Some(WorkplaceStopReason::NoWorkers)
+    );
+    assert_eq!(site(&engine).workers.unwrap().assigned, 2);
+    engine.step(&[SimCommand::Stop {
+        player_id: 0,
+        queued: None,
+        entity_ids: vec![a, b],
+    }]);
+    assert_eq!(site(&engine).output, Some(WorkplaceOutput::Normal));
+}
