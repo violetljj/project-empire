@@ -1,6 +1,7 @@
 //! Desktop seat decisions from the same fog-filtered observations as the local player.
 
 pub mod economy;
+pub mod military;
 
 use crate::engine::{PlayerView, World};
 
