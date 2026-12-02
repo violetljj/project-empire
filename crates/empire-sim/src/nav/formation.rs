@@ -27,6 +27,16 @@ pub fn plan_formation(
     formation: FormationType,
     facing: Option<&Vec2i>,
 ) -> Vec<(i32, Vec2i)> {
+    plan_formation_spaced(members, target, formation, facing, None)
+}
+
+pub fn plan_formation_spaced(
+    members: &[FormationMember],
+    target: &Vec2i,
+    formation: FormationType,
+    facing: Option<&Vec2i>,
+    spacing: Option<i32>,
+) -> Vec<(i32, Vec2i)> {
     use FormationType::{Flank, Line, Staggered};
     if members.is_empty() {
         return Vec::new();
@@ -72,8 +82,15 @@ pub fn plan_formation(
         .max()
         .unwrap_or(0)
         .max(0);
-    let compact = (2 * radius + 300).max(900);
-    let lane = compact.max(4 * radius + 120);
+    let compact = spacing.map_or_else(
+        || (2 * radius + 300).max(900),
+        |pitch| i64::from(pitch).max(2 * radius),
+    );
+    let lane = if spacing.is_some() {
+        compact
+    } else {
+        compact.max(4 * radius + 120)
+    };
     let side_pitch = if formation == Staggered {
         lane * 7 / 4
     } else {
@@ -155,6 +172,16 @@ pub fn plan_drawn_line(
     end: &Vec2i,
     facing_milli_deg: i32,
 ) -> Vec<(i32, Vec2i)> {
+    plan_drawn_line_spaced(members, start, end, facing_milli_deg, None)
+}
+
+pub fn plan_drawn_line_spaced(
+    members: &[FormationMember],
+    start: &Vec2i,
+    end: &Vec2i,
+    facing_milli_deg: i32,
+    spacing: Option<i32>,
+) -> Vec<(i32, Vec2i)> {
     let (dx, dy) = (end.x - start.x, end.y - start.y);
     let (nx, ny) = normalize_milli(-dy, dx);
     let facing = facing_milli_deg / 1000;
@@ -164,7 +191,10 @@ pub fn plan_drawn_line(
         -1
     };
     let radius = members.iter().map(|m| m.radius).max().unwrap_or(0).max(0);
-    let pitch = MILLI_TILE.max(2 * radius + 300);
+    let pitch = spacing.map_or_else(
+        || MILLI_TILE.max(2 * radius + 300),
+        |pitch| pitch.max(2 * radius),
+    );
     let columns = 1 + (dist_milli(start.x, start.y, end.x, end.y) / i64::from(pitch)) as usize;
     let mut ordered: Vec<_> = members.iter().collect();
     ordered.sort_by_key(|m| {

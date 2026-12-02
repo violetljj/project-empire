@@ -1,5 +1,5 @@
 use super::{Entity, QueuedOrder, World};
-use crate::nav::{FormationMember, line_facing, plan_drawn_line, plan_formation};
+use crate::nav::{FormationMember, line_facing, plan_drawn_line_spaced, plan_formation_spaced};
 use empire_contracts::generated::{EntityActionState, FormationType, SimCommand, Vec2i};
 use std::collections::{BTreeMap, BTreeSet};
 pub(super) fn deferred_facing(c: &SimCommand) -> Option<i32> {
@@ -90,10 +90,11 @@ pub(super) fn reserve_formation(
             })
         })
         .collect();
+    let spacing = w.regiments.as_ref().and_then(|r| r.spacing_for(ids));
     let slots: BTreeMap<_, _> = if let (Some(deg), Some(end)) = (facing, end.as_ref()) {
-        plan_drawn_line(&members, &target, end, deg)
+        plan_drawn_line_spaced(&members, &target, end, deg, spacing)
     } else {
-        plan_formation(&members, &target, formation, None)
+        plan_formation_spaced(&members, &target, formation, None, spacing)
     }
     .into_iter()
     .map(|(id, p)| (id as u32, clamp(&p)))

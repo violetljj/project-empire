@@ -165,6 +165,7 @@ pub struct AlliedFlareView {
 }
 pub struct World {
     pub residents: Option<crate::economy::residents::Residents>,
+    pub regiments: Option<crate::regiments::Regiments>,
     pub active_terrain_stakes: Vec<u32>,
     pub forest_cover: Option<Vec<u8>>,
     pub shelter_watches: BTreeMap<i32, crate::economy::ShelterWatch>,

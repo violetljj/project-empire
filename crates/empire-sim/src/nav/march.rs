@@ -6,7 +6,7 @@ use empire_contracts::generated::{FormationType, Vec2i};
 use super::clearance::tile_center;
 use super::{
     ChokePassage, ChokeTraffic, FlowField, FlowFieldCache, FormationMember, NavGrid, TravelProfile,
-    plan_drawn_line, plan_formation, plan_route, standing_point,
+    plan_drawn_line_spaced, plan_formation_spaced, plan_route, standing_point,
 };
 use crate::math::{cos_deg_milli, dist_sq_big_int, milli_to_tile, sin_deg_milli};
 
@@ -148,6 +148,16 @@ impl MarchPlanner {
         units: &[MarchUnit],
         request: MarchRequest,
     ) -> Vec<MarchIssue> {
+        self.issue_spaced(nav, units, request, None)
+    }
+
+    pub(super) fn issue_spaced(
+        &mut self,
+        nav: &NavGrid,
+        units: &[MarchUnit],
+        request: MarchRequest,
+        spacing: Option<i32>,
+    ) -> Vec<MarchIssue> {
         if units.is_empty() {
             return Vec::new();
         }
@@ -214,12 +224,15 @@ impl MarchPlanner {
             });
         }
         let slots = match request.deployment {
-            Some((angle, Some(end))) => plan_drawn_line(&members, &request.target, &end, angle),
-            _ => plan_formation(
+            Some((angle, Some(end))) => {
+                plan_drawn_line_spaced(&members, &request.target, &end, angle, spacing)
+            }
+            _ => plan_formation_spaced(
                 &members,
                 &request.target,
                 request.formation,
                 Some(&group.facing),
+                spacing,
             ),
         };
         let slots: BTreeMap<_, _> = slots.into_iter().collect();

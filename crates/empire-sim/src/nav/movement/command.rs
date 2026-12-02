@@ -157,7 +157,11 @@ impl MovementSystem {
     fn issue(&mut self, world: &mut World, units: &[MarchUnit], request: MarchRequest) {
         let attack = request.attack_move;
         let formation = request.formation;
-        for update in self.march.issue(&world.nav, units, request) {
+        let spacing = world
+            .regiments
+            .as_ref()
+            .and_then(|r| r.spacing_for(&units.iter().map(|u| u.id).collect::<Vec<_>>()));
+        for update in self.march.issue_spaced(&world.nav, units, request, spacing) {
             let Some(e) = world.entities.get_mut(update.id) else {
                 continue;
             };

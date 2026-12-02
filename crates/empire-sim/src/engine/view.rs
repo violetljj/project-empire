@@ -17,6 +17,7 @@ pub struct PublicSeat {
 }
 #[derive(Clone, Debug)]
 pub struct PlayerView {
+    pub regiments: Vec<RegimentView>,
     pub tick: u32,
     pub player_id: i32,
     pub team: i32,
@@ -144,6 +145,7 @@ impl World {
             .collect();
         let ratings = super::power::ratings(self);
         let mut view = PlayerView {
+            regiments: Vec::new(),
             tick: self.tick,
             player_id: id,
             team: p.team,
@@ -356,6 +358,7 @@ impl World {
                 &mut view.neutral_entities
             };
             let mut item = VisibleEntityView::observe(e, own);
+            item.regiment_id = self.regiments.as_ref().and_then(|r| r.regiment_id(e.id));
             if d.tags.iter().any(|t| t == "trade") && (own || e.owner_id != -1) {
                 item.trade_cargo_resource = e.trade_cargo_resource.or(Some(ResourceType::Gold));
             }
@@ -381,6 +384,14 @@ impl World {
                 item.garrison_count = 0;
             }
             dest.push(item);
+        }
+        if let Some(regiments) = &self.regiments {
+            let members = view
+                .visible_entities()
+                .filter(|e| e.regiment_id.is_some())
+                .map(|e| e.id)
+                .collect();
+            view.regiments = regiments.views_for(self, &members);
         }
         Some(view)
     }

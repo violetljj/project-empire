@@ -9,6 +9,7 @@ pub mod engine;
 pub mod mapgen;
 pub mod math;
 pub mod nav;
+pub mod regiments;
 pub mod rules;
 
 #[cfg(all(target_arch = "wasm32", feature = "wasm"))]

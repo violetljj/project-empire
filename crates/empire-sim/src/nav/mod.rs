@@ -34,7 +34,10 @@ pub use crowd::{
     VelocityAnswer, VelocityRequest, resting_push,
 };
 pub use flow::{FlowField, FlowFieldCache};
-pub use formation::{FormationMember, line_facing, plan_drawn_line, plan_formation};
+pub use formation::{
+    FormationMember, line_facing, plan_drawn_line, plan_drawn_line_spaced, plan_formation,
+    plan_formation_spaced,
+};
 pub use grid::{CHUNK_SIZE, NavGrid};
 pub use march::{MarchGroup, MarchIssue, MarchOrder, MarchPlanner, MarchRequest, MarchUnit};
 pub use movement::MovementSystem;
