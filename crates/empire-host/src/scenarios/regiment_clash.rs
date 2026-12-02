@@ -2,7 +2,7 @@
 use std::{io, sync::Arc};
 
 use empire_contracts::generated::{
-    CombatStance, MapDocument, MapEntityPlacement, PlayerStartSlot, RegimentArchetype as Kind,
+    CombatStance, MapDocument, MapEntityPlacement, RegimentArchetype as Kind,
     ReplayPlayer, RevealMode, RulesetId, SIM_TPS, SimCommand, TerrainType, Vec2i,
 };
 use empire_sim::{
@@ -128,28 +128,31 @@ pub fn showcase(registry: Arc<ContentRegistry>) -> io::Result<EngineRunner> {
     let mut config = field(&registry, 245, 40)?;
     let rules = RegimentRules::from_registry(&registry).map_err(io::Error::other)?;
     // Keep the two skirmishes independent even after their first enemy company falls.
-    for y in 17..=18 {
+    for y in 9..=10 {
         let start = (y * config.map.width) as usize;
         config.map.terrain[start..start + config.map.width as usize].fill(TerrainType::DeepWater);
     }
-    // Anchor the normal client camera just behind the defenders' lines.
-    config.map.player_starts = [(6, 12), (34, 12)]
-        .into_iter()
-        .enumerate()
-        .map(|(id, (x, y))| PlayerStartSlot {
-            player_index: id as i32,
-            tile_x: x,
-            tile_y: y,
-        })
-        .collect();
+    // Stay in the opening camera's view without start slots, which would spawn a town economy.
     let mut groups = Vec::new();
     for (defender, attacker, y) in [
-        (Kind::Spear, Kind::HeavyCavalry, 13),
-        (Kind::Archer, Kind::LightCavalry, 23),
+        (Kind::Spear, Kind::HeavyCavalry, 5),
+        (Kind::Archer, Kind::LightCavalry, 15),
     ] {
-        let left = Company::deploy(&mut config.map, &rules, defender, 0, 14, y, 1);
-        let right = Company::deploy(&mut config.map, &rules, attacker, 1, 23, y, 1);
+        let left = Company::deploy(&mut config.map, &rules, defender, 0, 6, y, 1);
+        let right = Company::deploy(&mut config.map, &rules, attacker, 1, 15, y, 1);
         groups.push((left, right));
+    }
+    // Rear keeps each supply 25 population and sit outside the two engagements.
+    for (owner_id, tile_x) in [(0, 2), (1, 33)] {
+        config.map.placements.push(MapEntityPlacement {
+            def_id: "castle".into(),
+            owner_id,
+            tile_x,
+            tile_y: 29,
+            facing_milli_deg: 0,
+            footprint_tiles_x: None,
+            footprint_tiles_y: None,
+        });
     }
     let engine = Engine::new_live(registry, config).map_err(io::Error::other)?;
     let hold = [0, 1].map(|owner| SimCommand::SetStance {
