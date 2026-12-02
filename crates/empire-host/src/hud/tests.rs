@@ -105,6 +105,11 @@ fn publishes_the_local_seats_civilization() {
     assert!(state.payload().paused);
     assert_eq!(wire.get("outcome"), Some(&Value::Null));
     assert_eq!(wire.get("summary"), Some(&Value::Null));
+    assert!(
+        ["prosperity", "needGaps", "residentCounts"]
+            .iter()
+            .all(|key| wire.get(key).is_none())
+    );
 }
 
 #[test]

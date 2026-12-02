@@ -29,7 +29,7 @@ pub struct EngineRunner {
     civilization_defs: Arc<[CivilizationDef]>,
     corpses: BTreeMap<u32, EntityView>,
     last_seen: LastSeen,
-    opening_commands: Vec<SimCommand>,
+    scheduled_commands: BTreeMap<u32, Vec<SimCommand>>,
     endgame: endgame::SeatEndgame,
     trained: Arc<std::sync::atomic::AtomicU32>,
 }
@@ -74,7 +74,7 @@ impl EngineRunner {
             civilization_defs,
             corpses: BTreeMap::new(),
             last_seen: LastSeen::default(),
-            opening_commands: Vec::new(),
+            scheduled_commands: BTreeMap::new(),
             endgame: endgame::SeatEndgame::default(),
             trained,
         };
@@ -99,8 +99,13 @@ impl EngineRunner {
         self.observe_world();
     }
 
-    pub(super) fn set_opening_commands(&mut self, commands: Vec<SimCommand>) {
-        self.opening_commands = commands;
+    pub(super) fn schedule_commands(&mut self, tick: u32, commands: Vec<SimCommand>) {
+        if !commands.is_empty() {
+            self.scheduled_commands
+                .entry(tick)
+                .or_default()
+                .extend(commands);
+        }
     }
 
     fn observe_world(&mut self) {
@@ -133,13 +138,12 @@ impl EngineRunner {
     ) -> T {
         // The initial world also carries setup events. Observe only this step's new events.
         let first_event = self.engine.world().events.len();
-        if self.opening_commands.is_empty() {
-            self.engine.step(commands);
+        if let Some(mut scheduled) = self.scheduled_commands.remove(&self.engine.world().tick) {
+            // Scenario orders enter the same authoritative tape as player orders at this boundary.
+            scheduled.extend_from_slice(commands);
+            self.engine.step(&scheduled);
         } else {
-            // Opening orders use the same command, event and replay path as later player orders.
-            let mut opening = std::mem::take(&mut self.opening_commands);
-            opening.extend_from_slice(commands);
-            self.engine.step(&opening);
+            self.engine.step(commands);
         }
         let sample = boundary();
         let world = self.engine.world();
@@ -183,6 +187,7 @@ impl SimRunner for EngineRunner {
             last_seen::hide_live_details(w, &mut player);
             Arc::new(player)
         });
+        out.project_city(w);
         self.last_seen.publish(&mut out.remembered);
         for e in w
             .entities
