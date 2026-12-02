@@ -1,6 +1,6 @@
 # TASK-249 · 竖切片的画面与 HUD
 
-状态：随 TASK-244 至 TASK-248 分段进行。负责人：主代理（渲染与 HUD）。依据 [GDD §0](../GDD.md#0-桌面版核心玩法-v12026-12-03-定) 与 [ART_DIRECTION](../ART_DIRECTION.md)。
+状态：随 TASK-244 至 TASK-248 分段进行。第 1 段 2026-12-03 开工：城市 HUD 已提交（`a83a5e47`），住宅分级换模型待编译与实机审片。负责人：主代理（渲染与 HUD）。依据 [GDD §0](../GDD.md#0-桌面版核心玩法-v12026-12-03-定) 与 [ART_DIRECTION](../ART_DIRECTION.md)。
 
 ## 分段
 
