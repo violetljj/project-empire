@@ -11,26 +11,60 @@ use std::{
 use bevy::prelude::*;
 use empire_host::skeleton_match::{self, SkeletonMatch};
 
+const DIRECT_LAUNCH: &[&str] = &[
+    "EMPIRE_MAP_SKELETON",
+    "EMPIRE_MAP_SEED",
+    "EMPIRE_MAP_SEATS",
+    "EMPIRE_CONTENT_REGISTRY",
+    "EMPIRE_MATCH_CONFIG",
+    "EMPIRE_FAKE_UNITS",
+    "EMPIRE_SCENE",
+    "EMPIRE_SCENARIO",
+    "EMPIRE_LAB_SECONDS",
+    "EMPIRE_SHOT_REQUEST",
+    "EMPIRE_WEBVIEW2_REPORT",
+    "EMPIRE_WEBVIEW2_STRESS",
+];
+
 pub(super) fn interactive(app: &App) -> bool {
     app.is_plugin_added::<WindowPlugin>()
         && !app.world().contains_resource::<super::HostRuntime>()
         && env::var("EMPIRE_WINDOW_BACKGROUND").as_deref() != Ok("1")
-        && ![
-            "EMPIRE_MAP_SKELETON",
-            "EMPIRE_MAP_SEED",
-            "EMPIRE_MAP_SEATS",
-            "EMPIRE_CONTENT_REGISTRY",
-            "EMPIRE_MATCH_CONFIG",
-            "EMPIRE_FAKE_UNITS",
-            "EMPIRE_SCENE",
-            "EMPIRE_SCENARIO",
-            "EMPIRE_LAB_SECONDS",
-            "EMPIRE_SHOT_REQUEST",
-            "EMPIRE_WEBVIEW2_REPORT",
-            "EMPIRE_WEBVIEW2_STRESS",
-        ]
-        .iter()
-        .any(|variable| env::var_os(variable).is_some())
+        && env::var("EMPIRE_OBSERVE").as_deref() != Ok("1")
+        && !DIRECT_LAUNCH
+            .iter()
+            .any(|variable| env::var_os(variable).is_some())
+}
+
+pub(super) fn return_to_lobby(
+    host: Option<Res<super::HostRuntime>>,
+    mut exit: MessageWriter<AppExit>,
+) {
+    if !host.is_some_and(|host| host.take_lobby_request()) {
+        return;
+    }
+    // A new client starts at the native picker with fresh renderer, HUD and input state.
+    // Keep the end screen available if Windows cannot start it.
+    let launch = env::current_exe().and_then(|exe| {
+        let mut command = Command::new(exe);
+        for key in DIRECT_LAUNCH.iter().copied().chain([
+            "EMPIRE_WINDOW_BACKGROUND",
+            "EMPIRE_OBSERVE",
+            "EMPIRE_MATCH_PROBE",
+            "EMPIRE_FREEZE_AT",
+            "EMPIRE_SPEED",
+            "EMPIRE_AI",
+        ]) {
+            command.env_remove(key);
+        }
+        command.creation_flags(0x0800_0000).spawn()
+    });
+    match launch {
+        Ok(_) => {
+            exit.write(AppExit::Success);
+        }
+        Err(error) => error!("无法返回地图大厅：{error}"),
+    }
 }
 
 fn catalog() -> io::Result<Cow<'static, [u8]>> {

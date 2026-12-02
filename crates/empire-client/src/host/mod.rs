@@ -6,11 +6,11 @@ mod lobby;
 mod reload;
 #[cfg(test)]
 mod tests;
+mod match_probe;
 mod texture_mapping;
 
 use bevy::prelude::*;
 use empire_client_core::{BattlefieldMap, HostRuntime, HostSettings};
-#[cfg(test)]
 use empire_host::SimSpeed;
 use empire_host::{
     fake, match_files,
@@ -33,6 +33,7 @@ pub struct HostPlugin;
 
 impl Plugin for HostPlugin {
     fn build(&self, app: &mut App) {
+        match_probe::install(app);
         if app.is_plugin_added::<bevy::gltf::GltfPlugin>() {
             app.add_plugins(texture_mapping::TextureMappingPlugin);
         }
@@ -53,8 +54,18 @@ impl Plugin for HostPlugin {
                 }
             }
         }
-        app.init_resource::<HostSettings>()
-            .add_systems(Startup, start_session);
+        app.init_resource::<HostSettings>();
+        if let Ok(value) = std::env::var("EMPIRE_SPEED") {
+            let Some(speed) = SimSpeed::parse_multiplier(&value) else {
+                error!("Invalid EMPIRE_SPEED {value:?}, expected 0.5, 1, 2, 4 or 8");
+                app.set_runner(|_| AppExit::error());
+                return;
+            };
+            app.world_mut().resource_mut::<HostSettings>().speed = speed;
+        }
+        app.add_systems(Startup, start_session);
+        #[cfg(windows)]
+        app.add_systems(Update, lobby::return_to_lobby);
         #[cfg(debug_assertions)]
         app.add_systems(PreUpdate, reload::update);
     }
