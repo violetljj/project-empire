@@ -49,7 +49,8 @@ def arguments():
     cmd = cmds.add_parser("launch")
     cmd.add_argument("--size", type=size)
     cmd.add_argument("--scale", type=float)
-    cmd.add_argument("--env", action="append", nargs="+", default=[])
+    cmd.add_argument("--env", action="append", nargs="+", default=[],
+                     help="pass K=V to the game; EMPIRE_PROBE_INPUT=1 allows background input")
     cmd.add_argument("--timeout", type=positive, default=60)
     cmd = cmds.add_parser("shot")
     cmd.add_argument("name")
@@ -59,7 +60,14 @@ def arguments():
         cmd = cmds.add_parser(name)
         for coord in coords:
             cmd.add_argument(coord, type=int)
-    cmds.add_parser("key").add_argument("name")
+    cmd = cmds.add_parser("wheel", help="scroll at a point in physical client pixels")
+    cmd.add_argument("x", type=int)
+    cmd.add_argument("y", type=int)
+    cmd.add_argument("steps", type=int, help="signed wheel notches (positive scrolls up)")
+    cmd = cmds.add_parser("key")
+    cmd.add_argument("name")
+    cmd.add_argument("--hold-ms", type=positive, default=75, metavar="MS",
+                     help="hold the key for MS milliseconds (default: 75)")
     cmds.add_parser("resize").add_argument("size", type=size)
     for name in ("burst", "stable"):
         cmd = cmds.add_parser(name)
@@ -145,8 +153,10 @@ def execute(args):
         win32.click(hwnd, args.x, args.y)
     elif args.command == "drag":
         win32.drag(hwnd, args.x1, args.y1, args.x2, args.y2)
+    elif args.command == "wheel":
+        win32.wheel(hwnd, args.x, args.y, args.steps)
     elif args.command == "key":
-        win32.key(hwnd, args.name)
+        win32.key(hwnd, args.name, args.hold_ms)
     return out
 
 
