@@ -6,6 +6,7 @@ mod lobby;
 mod reload;
 #[cfg(test)]
 mod tests;
+mod texture_mapping;
 
 use bevy::prelude::*;
 use empire_client_core::{BattlefieldMap, HostRuntime, HostSettings};
@@ -32,6 +33,9 @@ pub struct HostPlugin;
 
 impl Plugin for HostPlugin {
     fn build(&self, app: &mut App) {
+        if app.is_plugin_added::<bevy::gltf::GltfPlugin>() {
+            app.add_plugins(texture_mapping::TextureMappingPlugin);
+        }
         #[cfg(windows)]
         if lobby::interactive(app) {
             match lobby::choose() {

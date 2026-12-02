@@ -82,7 +82,7 @@ interface KtxTexture {
 export interface LibKtx {
   textureCreateInfo: new () => CreateInfo;
   texture: new (info: CreateInfo, storage: object) => KtxTexture;
-  VkFormat: { BC7_UNORM_BLOCK: object; BC7_SRGB_BLOCK: object };
+  VkFormat: { BC7_UNORM_BLOCK: object; BC7_SRGB_BLOCK: object; R8G8B8A8_SRGB: object };
   TextureCreateStorageEnum: { ALLOC_STORAGE: object };
   error_code: { SUCCESS: KtxError };
 }

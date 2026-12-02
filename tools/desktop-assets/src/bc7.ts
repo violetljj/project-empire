@@ -83,9 +83,9 @@ export function assertKtx(bytes: Buffer, shape: TextureShape, colorSpace: ColorS
   }
 }
 
-function writeKtx(ktx: LibKtx, shape: TextureShape, colorSpace: ColorSpace, blocks: Buffer[]) {
+export function writeKtx(ktx: LibKtx, shape: TextureShape, vkFormat: object, blocks: Buffer[]) {
   const info = new ktx.textureCreateInfo();
-  info.vkFormat = colorSpace === 'srgb' ? ktx.VkFormat.BC7_SRGB_BLOCK : ktx.VkFormat.BC7_UNORM_BLOCK;
+  info.vkFormat = vkFormat;
   info.baseWidth = shape.width;
   info.baseHeight = shape.height;
   info.baseDepth = 1;
@@ -138,7 +138,8 @@ export async function encodeBc7Batch(inputs: EncodeInput[], scratch: string): Pr
   const results = new Map<string, Buffer>();
   for (const { name, shape, colorSpace } of inputs) {
     const blocks = mipBlocks(await readFile(join(output, name + '.dds')), shape, colorSpace);
-    const bytes = writeKtx(ktx, shape, colorSpace, blocks);
+    const vkFormat = colorSpace === 'srgb' ? ktx.VkFormat.BC7_SRGB_BLOCK : ktx.VkFormat.BC7_UNORM_BLOCK;
+    const bytes = writeKtx(ktx, shape, vkFormat, blocks);
     assertKtx(bytes, shape, colorSpace);
     results.set(name, bytes);
   }

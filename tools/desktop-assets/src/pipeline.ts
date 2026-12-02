@@ -207,13 +207,12 @@ export async function syncDesktopAssets(options: Options = {}) {
       failures.push(error instanceof Error ? error.message : String(error));
     }
   }
-  const sharedModels = source === browserAssets ? selected.filter(file => !authoredDesktopModel(file)) : selected;
-  if (!failures.length && !options.validate && sharedModels.length) {
+  if (!failures.length && !options.validate && selected.length) {
     try {
       if (options.materials ?? (source === browserAssets)) {
         await syncDesktopMaterials({ target, force: options.force });
       }
-      await syncV2Textures(source, target, sharedModels, !options.files && !options.only, options.force);
+      await syncV2Textures(source, target, selected, !options.files && !options.only, options.force);
       await publish(join(target, 'manifest.json'), await readFile(join(source, 'manifest.json')));
     } catch (error) {
       failures.push(error instanceof Error ? error.message : String(error));
