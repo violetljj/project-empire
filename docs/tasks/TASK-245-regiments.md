@@ -1,6 +1,6 @@
 # TASK-245 · 编队与看得见的克制
 
-状态：待派发，接在 TASK-244 之后。负责人：Codex（模拟与宿主）。依据 [GDD §0.5](../GDD.md#05-军队编队制)，通用规则见 [ARCHITECTURE §3.9](../ARCHITECTURE.md#39-竖切片工单通用规则task-244-至-task-250)。
+状态：2026-12-03 派发（TASK-244 已归档）。负责人：Codex（模拟与宿主）。依据 [GDD §0.5](../GDD.md#05-军队编队制)，通用规则见 [ARCHITECTURE §3.9](../ARCHITECTURE.md#39-竖切片工单通用规则task-244-至-task-250)。
 
 ## 目标
 
@@ -23,3 +23,27 @@
 - 交战预判和实际对撞结果一致的比例 ≥ 80%。
 - 场景 `EMPIRE_SCENARIO=regiment_clash`：枪阵迎骑兵冲锋、弓手被轻骑突袭，各一组，能在客户端里看到。
 - 重放两次哈希一致；旧内容包的固定指令对照不回退。
+
+## 契约审定（主代理，2026-12-03）
+
+做法同 TASK-244：契约提交符合下面这份清单就视为审定通过，可以直接接处理器，之后主代理补提交号确认。偏离清单（改名除外）先停下，经用户转达。
+
+内容（`content.ts`）：
+- 单位定义加可选 `regiment { size, formation }` 和 `archetype: 'spear' | 'archer' | 'light_cavalry' | 'heavy_cavalry'`。克制只认 `archetype`，不认兵种 id。
+
+指令：
+- 训练沿用 `train`。`desktop_v1` 下，带 `regiment` 的单位一次出一整队。
+- `move`、`attack_move`、`attack_target`、`set_formation`、`set_stance` 沿用。`entityIds` 里只要含某编队的成员，就作用于整队。
+- 新增 `reinforce { regimentId }`（补员），不再加别的指令。
+
+视图：
+- 实体：可选 `regimentId`。
+- 玩家视图和 HUD 状态：`regiments: { id, defId, archetype, members, size, formation, stance, state, center, facing }[]`，其中 `state: 'idle' | 'moving' | 'engaged' | 'charging' | 'braced' | 'charge_blocked'`。
+- HUD 状态：可空的 `engagementForecast { verdict: 'advantage' | 'even' | 'disadvantage', reason: 'counter' | 'numbers' | 'condition' | 'even', ourArchetype?, theirArchetype? }`。由宿主按"当前选中的己方编队 × 悬停的敌方编队"计算，HUD 不另发请求。
+
+事件：`SimEvent` 加 `charge_blocked { regimentId, byRegimentId, at }`。
+
+**约束**：整数和定点数；克制倍率、队形间距、补员价格都放在 `packages/data/src/packs/desktop/**`；Rust 类型由生成器出。
+
+**审定记录**
+- （待 Codex 提交后补提交号）
