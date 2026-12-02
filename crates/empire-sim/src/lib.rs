@@ -1,6 +1,7 @@
 #![forbid(unsafe_code)]
 
 pub mod ai;
+pub mod batch;
 pub mod combat;
 pub mod content;
 pub mod economy;

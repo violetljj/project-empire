@@ -89,6 +89,10 @@ impl CombatSystem {
         };
         // Each worker reads the same pre-settlement frame and writes disjoint ID ranges.
         // The ordered actor pass revalidates candidates against current HP and visibility.
+        if crate::batch::is_single_threaded() {
+            fill(&pipeline, &mut prepared);
+            return prepared;
+        }
         let shard_ids = self
             .frame
             .actors
