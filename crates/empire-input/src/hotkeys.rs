@@ -52,6 +52,8 @@ pub enum Shortcut {
     Rotate,
     Flare,
     Pause,
+    Faster,
+    Slower,
     RallyOrShelter,
     TownBell,
     Unload,

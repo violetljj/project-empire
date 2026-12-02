@@ -4,7 +4,7 @@ use empire_host::input::selection_orders::{
     RemovalIntent, SelectionIntent, SelectionOrder, selected_order,
 };
 
-use empire_client_core::{HostRuntime, HostSettings};
+use empire_client_core::HostRuntime;
 
 use super::{
     BattlefieldInput, DeviceInput, InputView, Selection, TargetOrder,
@@ -19,7 +19,6 @@ pub(super) fn handle(
     view: &InputView<'_>,
     device: &DeviceInput<'_>,
     host: &HostRuntime,
-    settings: Option<&HostSettings>,
     ui: &mut MessageWriter<Ui>,
 ) {
     let modifiers = view.modifiers;
@@ -76,11 +75,10 @@ pub(super) fn handle(
                 ui.write(action);
             }
             S::Pause => {
-                let paused = input
-                    .paused
-                    .get_or_insert_with(|| settings.is_some_and(|settings| settings.paused));
-                *paused = !*paused;
-                let _ = host.set_paused(*paused);
+                let _ = host.toggle_pause();
+            }
+            S::Faster | S::Slower => {
+                let _ = host.adjust_speed(binding.action == S::Faster);
             }
             action if frame.can_submit() => command_key(input, selection, view, host, ui, action),
             _ => {}

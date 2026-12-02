@@ -29,7 +29,7 @@ use empire_host::input::{
     targeting,
 };
 
-use empire_client_core::{HostRuntime, HostSettings, OrderEchoMode};
+use empire_client_core::{HostRuntime, OrderEchoMode};
 use empire_host::{runner::WorldView, view::ViewSample};
 
 pub use empire_client_core::{InputPresentation, InputPresentationReady, OrderEcho, OrderEchoKind};
@@ -123,7 +123,6 @@ pub struct BattlefieldInput {
     camera_motion: CameraMotion,
     pending_idle_selection: VecDeque<IdleSelection>,
     pending_removal: PendingRemoval,
-    paused: Option<bool>,
     external_cursor: bool,
 }
 
@@ -236,7 +235,6 @@ struct DeviceInput<'w> {
 #[derive(SystemParam)]
 struct BattlefieldState<'w> {
     host: Option<Res<'w, HostRuntime>>,
-    host_settings: Option<Res<'w, HostSettings>>,
     context: Res<'w, BattlefieldContext>,
     input: ResMut<'w, BattlefieldInput>,
     selection: ResMut<'w, Selection>,
@@ -319,7 +317,6 @@ fn read_battlefield(
                 input.cancel_order();
                 input.pending_idle_selection.clear();
                 input.pending_removal.clear();
-                input.paused = None;
             }
             input.sample_identity = Some((
                 Arc::downgrade(&sample.previous),
@@ -357,7 +354,6 @@ fn read_battlefield(
             &view,
             &device,
             host,
-            state.host_settings.as_deref(),
             &mut state.ui,
         );
     }
