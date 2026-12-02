@@ -1,8 +1,10 @@
 // Vertex animation textures (TASK-218 / TASK-228 bake): main-pass vertex stage. The fragment stage stays
 // Bevy's StandardMaterial PBR, so lighting, shadows and fog are unchanged.
 // Time comes from Bevy's globals (not the material: a modified material re-queues every mesh using it).
-// Per instance, `MeshTag` packs the clip index (low 3 bits) and the clip's start time in ms of wrapped app
-// time (the rest); a looping clip started at a small offset simply runs out of phase with its neighbours.
+// Per instance, `MeshTag` packs the clip index (bits 0-2), the team (bits 3-5) and the clip's start time in ms
+// of wrapped app time (the rest); a looping clip started at a small offset simply runs out of phase with its
+// neighbours. Single-mesh kinds carry `COLOR_0`, whose R marks team triangles: they get the team colour
+// (rim.wesl puts it in place of the atlas colour), the rest white so the standard colour multiply is a no-op.
 import bevy_pbr::render::{
     mesh_functions,
     forward_io::VertexOutput,
@@ -19,6 +21,7 @@ struct VatParams {
     clip_count: u32,
     // x first frame, y frame count, z duration (s), w 1 = loop
     clips: array<vec4<f32>, 8>,
+    teams: array<vec4<f32>, 8>,
 }
 
 @group(constants::MATERIAL_BIND_GROUP) @binding(100) var<uniform> vat: VatParams;
@@ -31,6 +34,8 @@ struct Vertex {
     @location(1) normal: vec3<f32>,
     @location(2) uv: vec2<f32>,
     @location(8) vat_id: u32,
+@if(VERTEX_COLORS)
+    @location(5) color: vec4<f32>,
 }
 
 struct Pose {
@@ -58,7 +63,7 @@ fn sample_pose(id: u32, tag: u32, time: f32) -> Pose {
     let duration = max(clip.z, 0.0001);
     // The tag carries the clip's start time (ms of wrapped app time): loops wrap, one-shots play from
     // their start and hold the last frame.
-    let elapsed = time - f32(tag >> 3u) * 0.001;
+    let elapsed = time - f32(tag >> 6u) * 0.001;
     let seconds = select(clamp(elapsed, 0.0, duration), elapsed - floor(elapsed / duration) * duration, clip.w > 0.5);
     let frame_count = u32(clip.y);
     let left = min(u32(seconds * vat.fps), frame_count - 2u);
@@ -83,6 +88,8 @@ fn vertex(vertex: Vertex) -> VertexOutput {
     out.world_normal = mesh_functions::mesh_normal_local_to_world(pose.normal, vertex.instance_index);
 @if(VERTEX_UVS_A)
     out.uv = vertex.uv;
+@if(VERTEX_COLORS)
+    out.color = select(vec4<f32>(1.0), vec4<f32>(vat.teams[(tag >> 3u) & 7u].rgb, 1.0), vertex.color.r > 0.5);
 @if(VERTEX_OUTPUT_INSTANCE_INDEX)
     out.instance_index = vertex.instance_index;
 @if(VISIBILITY_RANGE_DITHER)
