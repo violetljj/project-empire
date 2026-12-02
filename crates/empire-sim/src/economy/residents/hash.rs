@@ -24,6 +24,7 @@ impl Residents {
             h.write_int(i32::from(p.blocked));
             h.write_int(i32::from(p.working_elsewhere));
             p.delivery.write_hash(h);
+            p.stroll.write_hash(h);
         }
         h.write_int(self.homes.len() as i32);
         for (&id, home) in &self.homes {

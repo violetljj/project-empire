@@ -53,6 +53,7 @@ impl Residents {
                         if sheltering(actor)
                             || matches!(actor.action, Action::Building | Action::Repairing)
                             || !actor.command_queue.is_empty()
+                            || (person.job.is_none() && !person.stroll.available(actor))
                         {
                             continue;
                         }
@@ -64,6 +65,7 @@ impl Residents {
                 }
                 let Some((_, site, id)) = best else { break };
                 let person = self.people.get_mut(&id).expect("assigned resident");
+                person.stroll.interrupt(world, id);
                 if let Some(previous) = person.job.replace(site) {
                     *filled.get_mut(&previous).expect("previous post counted") -= 1;
                     person.delivery.reassign(world, id);

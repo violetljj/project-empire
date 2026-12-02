@@ -3,6 +3,7 @@ mod assignment;
 mod config;
 mod draft;
 mod hash;
+mod idle_walk;
 mod logistics;
 mod population;
 #[cfg(test)]
@@ -35,6 +36,7 @@ struct Resident {
     blocked: bool,
     working_elsewhere: bool,
     delivery: Delivery,
+    stroll: idle_walk::Stroll,
 }
 
 impl Resident {
@@ -48,6 +50,7 @@ impl Resident {
             blocked: false,
             working_elsewhere: false,
             delivery: Delivery::default(),
+            stroll: idle_walk::Stroll::default(),
         }
     }
 }
@@ -151,6 +154,7 @@ impl Residents {
             population_changed |= self.grow_homes(world);
             self.assign(world);
             self.send_repair_crews(world);
+            self.walk_idle_residents(world);
         }
         for (&id, person) in &mut self.people {
             let actor = world.entities.get(id).expect("living resident");
