@@ -71,3 +71,14 @@ fn vat_read(vertex_id: u32, frame: u32) -> VatPose {
 blender -b -t 3 --python-exit-code 1 --python packages/assets-gen/vat/single_mesh.py -- --source "<原目录>" --output "<产物目录>" v2_villager_west_europe
 blender -b -t 5 --python-exit-code 1 --python packages/assets-gen/vat/review_single_mesh.py -- --before "<原目录>" --after "<产物目录>" --output "<审片目录>" v2_villager_west_europe
 ```
+
+## 编队动作
+
+`regiment_clips.py` 在单网格单位的原骨架上追加动作。`--models` 指向还未加入编队动作且含匹配 VAT 的单网格目录。`--references` 指向合图前的装备 GLB，脚本用它定位枪杆，并从苍穹轻骑旗手取旗面与纹章来制作苍穹长枪、重骑的旗手。
+
+```powershell
+blender -b -t 3 --python-exit-code 1 --python packages/assets-gen/blender/v2/regiment_clips.py -- --models "<单网格输入>" --references "<原装备 GLB>" --output "<产物目录>" v2_spearman_west_europe v2_knight_west_europe
+blender -b -t 4 --python-exit-code 1 --python packages/assets-gen/blender/v2/regiment_review.py -- --models "<产物目录>" --output "<审片目录>" brace charge recoil
+```
+
+已有 VAT 的单位只重采样新增动作，并按新的全动作包络重新编码旧位置帧。新旗手会烘焙全部动作。审片卡直接从产出的 VAT 贴图解码。

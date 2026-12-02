@@ -14,7 +14,14 @@ export const desktopAnimalModels = AssetManifestSchema.shape.models.parse(
   JSON.parse(readFileSync(resolve(desktopAuthoring, 'animals.json'), 'utf8')),
 );
 export const desktopAnimalIds = desktopAnimalModels.map(entry => entry.id);
-const authoredIds = [...desktopHumanIds, ...desktopAnimalIds];
+const regimentRoles = ['spearman', 'knight', 'standard_bearer_spearman', 'standard_bearer_heavy_cavalry'];
+export const desktopRegimentIds = ['west_europe', 'steppe_nomad'].flatMap(style =>
+  regimentRoles.map(role => `v2_${role}_${style}`),
+);
+const humanModelIds = new Set<string>(desktopHumanIds);
+export const desktopRegimentModels = desktopRegimentIds.filter(id => !humanModelIds.has(id))
+  .map(id => ({ id, file: `models/v2/${id}.glb` }));
+const authoredIds = [...desktopHumanIds, ...desktopAnimalIds, ...desktopRegimentModels.map(entry => entry.id)];
 
 export function authoredDesktopModel(file: string) {
   const id = authoredIds.find(candidate => file === `models/v2/${candidate}.glb`);
