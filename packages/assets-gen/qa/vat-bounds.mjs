@@ -152,6 +152,48 @@ function validateLayout(meta, info) {
   if (cursor !== frames) throw new Error('VAT clips do not cover the atlas frames');
 }
 
+function validateRegimentClips(meta, animations, positions, scale) {
+  const mounted = /^v2_(?:knight|standard_bearer_heavy_cavalry)_(?:west_europe|steppe_nomad)$/u.test(meta.assetId);
+  const spearman = /^v2_(?:standard_bearer_)?spearman_(?:west_europe|steppe_nomad)$/u.test(meta.assetId);
+  if (!mounted && !spearman) return;
+  const { atlas, frames, vertices, primitives } = meta;
+  const clips = new Map(meta.clips.map(clip => [clip.name, clip]));
+  if (clips.size > 8 || clips.size !== meta.clips.length || clips.size !== animations.length ||
+      primitives.length !== 1 || primitives[0].teamColorAttribute !== 'COLOR_0.r') {
+    throw new Error('Expected at most eight distinct GLB/VAT clips on the regiment atlas mesh');
+  }
+  function requireClip(name, loop, minDuration, maxDuration) {
+    const clip = clips.get(name);
+    if (!clip || clip.loopByDefault !== loop || clip.durationSeconds < minDuration - 1e-6 ||
+        clip.durationSeconds > maxDuration + 1e-6) throw new Error(`Invalid duration or loop mode for ${name}`);
+    return clip;
+  }
+  function seam(from, to, limitMm) {
+    const a = from.firstFrame + from.frameCount - 1;
+    const b = to.firstFrame;
+    for (let vertex = 0; vertex < vertices; vertex++) {
+      const lane = Math.floor(vertex / atlas.width) * frames;
+      const x = vertex % atlas.width;
+      const first = ((lane + a) * atlas.width + x) * 3;
+      const last = ((lane + b) * atlas.width + x) * 3;
+      const delta = scale.map((s, axis) => (positions[first + axis] - positions[last + axis]) * s);
+      if (Math.hypot(...delta) * 1000 > limitMm) throw new Error(`VAT seam exceeds ${limitMm} mm from ${from.name} to ${to.name}`);
+    }
+  }
+  if (spearman) {
+    const brace = requireClip('brace', true, 1.5, 2);
+    seam(brace, brace, 0);
+  } else {
+    const run = clips.get('run');
+    const idle = clips.get('idle');
+    if (!run || !idle) throw new Error('Cavalry requires the original idle and run');
+    const charge = requireClip('charge', true, run.durationSeconds, run.durationSeconds);
+    if (charge.frameCount !== run.frameCount) throw new Error('Charge frame count differs from run');
+    seam(charge, charge, 0);
+    seam(requireClip('recoil', false, .8, 1.2), idle, .08);
+  }
+}
+
 export async function checkVat(model, folder, legacyId) {
   const meta = JSON.parse(await readFile(join(folder, 'vat.json'), 'utf8'));
   const { scene, animations } = await animatedGeometry(await referenceBytes(model, meta.sourceSha256, legacyId), meta);
@@ -167,6 +209,7 @@ export async function checkVat(model, folder, legacyId) {
   const { vertices, frames, fps, bounds, atlas } = meta;
   const scale = bounds.max.map((value, axis) => (value - bounds.min[axis]) / 65535);
   if (!scale.every(Number.isFinite)) throw new Error('Nonfinite VAT decode scale');
+  validateRegimentClips(meta, animations, positions, scale);
   const mixer = new AnimationMixer(scene);
   const box = new Box3();
   const failures = [];

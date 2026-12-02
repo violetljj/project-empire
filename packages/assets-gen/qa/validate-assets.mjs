@@ -1,6 +1,7 @@
 import { runValidator } from '../../../tools/asset-validator/src/cli.ts';
 import { readFile, readdir } from 'node:fs/promises';
 import { parseArgs } from 'node:util';
+import { desktopRegimentModels } from '../src/desktop-models.ts';
 import { validateVats } from './vat-bounds.mjs';
 
 const buildings = new URL('../blender/v2/authoring/building-atlases/', import.meta.url);
@@ -115,7 +116,7 @@ async function validateBuildingAtlases(ids, quiet) {
 }
 
 const args = process.argv.slice(2);
-const models = await runValidator(args);
+const models = await runValidator(args, undefined, desktopRegimentModels);
 const { values } = parseArgs({ args, strict: false, allowPositionals: true, options: {
   only: { type: 'string', multiple: true }, quiet: { type: 'boolean', short: 'q' },
 } });

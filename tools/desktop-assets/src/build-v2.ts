@@ -2,7 +2,7 @@ import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { BASE_CONTENT_PACK } from '../../../packages/data/src/index.js';
 import { assetsDir, detectBlenderBinary, runBlenderScript } from '../../../packages/assets-gen/src/blender-runtime.js';
-import { authoredDesktopModel, desktopAnimalIds, desktopAuthoring, desktopHumanIds } from '../../../packages/assets-gen/src/desktop-models.js';
+import { authoredDesktopModel, desktopAnimalIds, desktopAuthoring, desktopHumanIds, desktopRegimentIds } from '../../../packages/assets-gen/src/desktop-models.js';
 import { fetchBlackwoodScans } from './blackwood-scans.js';
 
 const buildingTypes = [
@@ -47,7 +47,8 @@ export async function buildVerticalSlice(ids: readonly string[]) {
       ...(!ids.length ? desktopHumanIds.flatMap(id => ['--exclude', id]) : remaining),
     ]);
   }
-  const humans = ids.length ? desktopHumanIds.filter(id => ids.includes(id)) : desktopHumanIds;
+  // Regiment sources already contain the authored channels and their matching VAT.
+  const humans = desktopHumanIds.filter(id => !desktopRegimentIds.includes(id) && (!ids.length || ids.includes(id)));
   if (humans.length) {
     runBlenderScript(blender, 'v2/villagers/build.py', [
       '--output', desktopAuthoring, '--motion-sources', output, ...humans,
