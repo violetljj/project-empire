@@ -1,0 +1,228 @@
+use empire_contracts::generated::{AgeId, CityNeed, EntityDef, ResourceType, SimCommand};
+
+use crate::engine::VisibleEntityView;
+
+use super::{
+    placement::{Sites, tile},
+    view::tagged,
+};
+
+fn count(sites: &Sites, id: &str) -> i32 {
+    sites
+        .view
+        .own_entities
+        .iter()
+        .filter(|e| e.hp > 0 && e.def_id == id)
+        .count() as i32
+}
+
+fn tagged_building<'a>(sites: &'a Sites, tag: &str) -> Option<&'a EntityDef> {
+    sites
+        .city
+        .available
+        .iter()
+        .filter_map(|id| sites.view.resolved_defs.get(id))
+        .filter(|def| tagged(def, tag) && def.age as u8 <= sites.view.age as u8)
+        .min_by_key(|def| {
+            (
+                def.cost
+                    .as_ref()
+                    .map_or(i32::MAX, |cost| cost.wood + cost.stone),
+                &def.id,
+            )
+        })
+}
+
+fn workplace<'a>(sites: &'a Sites, resource: ResourceType) -> Option<(&'a str, &'a EntityDef)> {
+    sites
+        .city
+        .workplaces
+        .iter()
+        .filter(|(id, kind)| **kind == resource && sites.city.available.contains(*id))
+        .find_map(|(id, _)| Some((id.as_str(), sites.view.resolved_defs.get(id)?)))
+}
+
+fn shortage(sites: &Sites, need: CityNeed) -> bool {
+    sites
+        .city
+        .city
+        .need_gaps
+        .iter()
+        .any(|gap| gap.need == need && gap.houses > 0)
+}
+
+fn has_foundation(sites: &Sites) -> bool {
+    let own = &sites.view.own_entities;
+    own.iter().any(|site| {
+        site.hp > 0
+            && !site.is_complete
+            && own
+                .iter()
+                .any(|worker| worker.target_entity_id == Some(site.id))
+    })
+}
+
+pub(super) fn build(sites: &Sites, center: &VisibleEntityView) -> Option<SimCommand> {
+    if has_foundation(sites) {
+        return None;
+    }
+    let origin = tile(center);
+    let home = tagged_building(sites, "house")?;
+    let count_homes = count(sites, &home.id);
+    let residents = &sites.city.city.resident_counts;
+    let population = residents.idle
+        + residents.working
+        + residents.hauling
+        + residents.sheltered
+        + residents.drafted;
+    if count_homes == 0 {
+        return sites.build(home, origin, 3, 7);
+    }
+    if let Some((wood_id, wood)) = workplace(sites, ResourceType::Wood)
+        && count(sites, wood_id) == 0
+        && let Some(order) = sites.build(wood, origin, 3, 7)
+    {
+        return Some(order);
+    }
+
+    let estate = sites
+        .city
+        .rules
+        .as_ref()
+        .and_then(|rules| rules.estate.as_ref());
+    let herd = sites
+        .city
+        .rules
+        .as_ref()
+        .and_then(|rules| rules.herd.as_ref());
+    if let Some(herd) = herd {
+        let first = herd.pastures.first()?;
+        let pasture = sites.view.resolved_defs.get(&first.pasture_def_id)?;
+        if count(sites, &pasture.id) == 0 {
+            return sites.build(pasture, origin, 3, 6);
+        }
+        let slaughter = first
+            .slaughter_site_def_ids
+            .iter()
+            .find_map(|id| sites.view.resolved_defs.get(id))?;
+        if count(sites, &slaughter.id) == 0 {
+            let near = sites
+                .view
+                .own_entities
+                .iter()
+                .find(|e| e.hp > 0 && e.def_id == pasture.id)
+                .map_or(origin, tile);
+            return sites.build(slaughter, near, 2, 4);
+        }
+    } else if let Some((farm_id, farm)) = workplace(sites, ResourceType::Food) {
+        if count(sites, farm_id) == 0 {
+            return sites.build(farm, origin, 3, 6);
+        }
+        if let Some(estate) = estate {
+            let manor = sites.view.resolved_defs.get(&estate.manor_def_id)?;
+            let farm_site = sites
+                .view
+                .own_entities
+                .iter()
+                .find(|e| e.hp > 0 && e.def_id == farm_id)?;
+            if count(sites, &manor.id) == 0 {
+                return sites.build(manor, tile(farm_site), 2, 4);
+            }
+            if let Some(tithe) = &estate.tithe
+                && let Some(collector) = sites.view.resolved_defs.get(&tithe.collector_def_id)
+                && count(sites, &collector.id) == 0
+                && collector.age as u8 <= sites.view.age as u8
+                && let Some(manor_site) = sites
+                    .view
+                    .own_entities
+                    .iter()
+                    .find(|e| e.hp > 0 && e.def_id == manor.id)
+            {
+                return sites.build_within(collector, manor_site, estate.radius_tiles);
+            }
+        }
+    }
+
+    if sites.view.age != AgeId::Dark
+        && shortage(sites, CityNeed::Market)
+        && let Some(market) = tagged_building(sites, "market")
+        && count(sites, &market.id) < 2
+        && let Some(order) = sites.build(market, origin, 3, 8)
+    {
+        return Some(order);
+    }
+    if herd.is_some()
+        && sites.view.age != AgeId::Dark
+        && let Some(stable) = tagged_building(sites, "stable")
+        && count(sites, &stable.id) == 0
+        && let Some(order) = sites.build(stable, origin, 3, 12)
+    {
+        return Some(order);
+    }
+    let beds: i32 = sites
+        .city
+        .places
+        .values()
+        .filter_map(|place| place.capacity)
+        .sum();
+    if count_homes < 3
+        && (count_homes < 2 || residents.idle <= 2 && population + 2 >= beds)
+        && let Some(order) = sites.build(home, origin, 3, 8)
+    {
+        return Some(order);
+    }
+    if residents.idle < 3 {
+        return None;
+    }
+    if sites.view.resources.food < 1_000 || shortage(sites, CityNeed::Food) {
+        let typed = herd
+            .and_then(|herd| herd.pastures.first())
+            .map(|pasture| pasture.pasture_def_id.as_str())
+            .or_else(|| workplace(sites, ResourceType::Food).map(|(id, _)| id));
+        if let Some(id) = typed
+            && count(sites, id) < 7
+            && let Some(def) = sites.view.resolved_defs.get(id)
+        {
+            let anchor = estate
+                .and_then(|estate| {
+                    sites
+                        .view
+                        .own_entities
+                        .iter()
+                        .find(|e| e.hp > 0 && e.def_id == estate.manor_def_id)
+                })
+                .map_or(origin, tile);
+            if let Some(order) = sites.build(def, anchor, 3, 8) {
+                return Some(order);
+            }
+        }
+    }
+    for resource in [ResourceType::Wood, ResourceType::Gold] {
+        if let Some((id, def)) = workplace(sites, resource)
+            && count(sites, id) < 6
+            && let Some(order) = sites.build(def, origin, 4, 9)
+        {
+            return Some(order);
+        }
+    }
+    None
+}
+
+pub(super) fn work_slots(sites: &Sites) -> Option<SimCommand> {
+    if sites.city.city.resident_counts.idle < 2 {
+        return None;
+    }
+    let (&building_id, place) = sites.city.places.iter().find(|(_, place)| {
+        place
+            .workers
+            .as_ref()
+            .zip(place.max_worker_slots)
+            .is_some_and(|(workers, max)| workers.slots < max && workers.assigned == workers.slots)
+    })?;
+    Some(SimCommand::SetWorkerSlots {
+        player_id: sites.view.player_id,
+        queued: None,
+        building_id,
+        slots: place.max_worker_slots?,
+    })
+}
