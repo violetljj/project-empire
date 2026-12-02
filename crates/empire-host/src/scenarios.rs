@@ -3,6 +3,7 @@ mod battle;
 mod city_life;
 mod economy;
 mod fog;
+pub mod regiment_clash;
 mod town;
 
 use std::io;
@@ -22,6 +23,11 @@ pub fn spawn(
     speed: SimSpeed,
     paused: bool,
 ) -> io::Result<(HostRuntime, BattlefieldMap)> {
+    if name == "regiment_clash" {
+        let registry = ContentRegistry::from_json(registry).map_err(io::Error::other)?;
+        let runner = regiment_clash::showcase(std::sync::Arc::new(registry))?;
+        return match_files::spawn_runner(runner, speed, paused);
+    }
     let (registry, config) = blackwood::opening(registry)?;
     let runner = match name {
         "fog" => fog::fog_runner(registry, config)?,
@@ -54,7 +60,7 @@ fn create_runner(
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
                 format!(
-                    "unknown desktop scenario {name:?}; expected opening, economy, battle, town, city_life or fog"
+                    "unknown desktop scenario {name:?}; expected opening, economy, battle, town, city_life, regiment_clash or fog"
                 ),
             ));
         }
