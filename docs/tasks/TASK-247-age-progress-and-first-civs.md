@@ -1,6 +1,6 @@
 # TASK-247 · 时代进度与圣盾 × 苍穹机制
 
-状态：待派发，接在 TASK-246 之后。取代已归档的 [TASK-240](archive/TASK-240-civ-mechanics.md)，其契约审定的六个模块参数沿用。负责人：Codex（模拟与宿主）。依据 [GDD §0.4](../GDD.md#04-时代进度) 与 [CIVS.md §4.1–§4.2](../CIVS.md#41-圣盾王国west_europe-以土地养骑士)，通用规则见 [ARCHITECTURE §3.9](../ARCHITECTURE.md#39-竖切片工单通用规则task-244-至-task-250)。
+状态：进行中，2026-12-03 并入 [TASK-251](./TASK-251-vertical-slice-closeout.md) 的 P0 连续执行（契约 `109f53fe` 已审定，约定见 TASK-251）。原：接在 TASK-246 之后。取代已归档的 [TASK-240](archive/TASK-240-civ-mechanics.md)，其契约审定的六个模块参数沿用。负责人：Codex（模拟与宿主）。依据 [GDD §0.4](../GDD.md#04-时代进度) 与 [CIVS.md §4.1–§4.2](../CIVS.md#41-圣盾王国west_europe-以土地养骑士)，通用规则见 [ARCHITECTURE §3.9](../ARCHITECTURE.md#39-竖切片工单通用规则task-244-至-task-250)。
 
 ## 目标
 
