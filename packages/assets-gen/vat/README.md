@@ -56,3 +56,16 @@ fn vat_read(vertex_id: u32, frame: u32) -> VatPose {
 ```
 
 已用 Chrome WebGPU 编译参考着色器并运行一次整数纹理采样。两帧位置在 0 和 1 之间插值后 GPU 读回 X 为 0.5，解码归一化法线后 Z 为 1。Bevy 的 2,000 单位材质、绘制和动画吞吐还需由 TASK-218 实测。
+
+## 桌面单网格试点
+
+西欧和草原的村民、长枪兵、盾剑兵在桌面角色导出后合并 primitive。合并按原 primitive 和顶点顺序拼接索引，保留切线、蒙皮和动作。原 UV 用各材质的纹素坐标平移到图集内。底色、法线、ORM 共用图集布局，每块周围留 32 纹素采样边。底色 Alpha 保留纹章裁切，ORM 的 Alpha 在村民模型中存放 glTF 高光强度。
+
+`MAT_VAT_ATLAS` 的 `COLOR_0.r` 是阵营色遮罩，`1` 对应原 `MAT_TEAM_COLOR` 的三角形，`0` 对应其余部分。VAT 绑定的 `teamColorAttribute` 为 `COLOR_0.r`，`vertexOffset` 为 `0`。运行时需要关闭常规 glTF 顶点色乘法，把 R 用于阵营着色。士兵的单一材质使用 Alpha Mask 保留纹章。整个网格共用双面设置，西欧盾剑兵原来的单面盾面随整网格使用双面材质。
+
+已有多 primitive 桌面 GLB 可以单独转烘。源目录还需包含 `vat/<id>/vat.json`，供脚本读取原采样率。审片使用相同动作时刻、镜头、光照与蓝色阵营着色。
+
+```powershell
+blender -b -t 3 --python-exit-code 1 --python packages/assets-gen/vat/single_mesh.py -- --source "<原目录>" --output "<产物目录>" v2_villager_west_europe
+blender -b -t 5 --python-exit-code 1 --python packages/assets-gen/vat/review_single_mesh.py -- --before "<原目录>" --after "<产物目录>" --output "<审片目录>" v2_villager_west_europe
+```
