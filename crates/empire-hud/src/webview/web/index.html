@@ -12,7 +12,10 @@
   live in desktop.css; the minimap draws in minimap.js. Parts the desktop state does not carry yet (civ name,
   speed control) are left out until it does.
   In: {type:'state', ...DesktopHudState, names?} and {type:'blur'}. Out: {type:'action', actionId},
-  {type:'regions', rects}. Opened in a plain browser it runs on demo data (#demo-one, #demo-many).
+  {type:'regions', rects}. Opened in a plain browser it runs on demo data (#demo-one, #demo-many,
+  #demo-victory, #demo-defeat). The match end reads state.outcome = { result: victory|defeat,
+  reason: conquest|surrender|wonder|relic, tick, summary: { gathered: {food,wood,gold,stone},
+  unitsTrained, unitsLost, buildingsBuilt, buildingsLost } }; "返回大厅" sends action match/exit.
 -->
 <link rel="stylesheet" href="hud.css">
 <link rel="stylesheet" href="desktop.css">
@@ -24,6 +27,17 @@
     <div id="toast-banner" class="hidden" role="status"></div>
     <div id="cmd-tooltip" class="hidden" role="tooltip"></div>
     <div id="age-chooser" class="hit" role="dialog" aria-label="选择晋升方向" hidden></div>
+    <section id="match-end" class="hit" role="dialog" aria-modal="true" aria-labelledby="match-end-title" hidden>
+      <div class="match-end-band">
+        <h1 id="match-end-title"></h1>
+        <p id="match-end-reason"></p>
+        <dl id="match-end-ledger"></dl>
+        <div class="match-end-actions">
+          <button type="button" id="match-end-watch">继续观看</button>
+          <button type="button" id="match-end-exit" data-id="match/exit">返回大厅</button>
+        </div>
+      </div>
+    </section>
 
     <header id="top-bar" class="hit" aria-label="帝国状态">
       <div id="civ-crest-btn" role="img" aria-label="本方文明">
@@ -41,6 +55,7 @@
         <div class="crown">
           <time id="match-clock">00:00</time>
           <span class="age-line"><span id="age-pips" class="age-pips" aria-hidden="true"><i></i><i></i><i></i><i></i></span><small id="age-badge">Ⅰ 黑暗时代</small></span>
+          <button type="button" id="match-end-chip" hidden></button>
         </div>
       </div>
     </header>
