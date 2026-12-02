@@ -52,6 +52,70 @@ fn place(engine: &mut Engine, def: &str, x: i32, y: i32) -> u32 {
 }
 
 #[test]
+fn idle_neighbours_take_distinct_walks_and_give_way_to_orders_and_work() {
+    use crate::nav::MovementSystem;
+    use std::collections::BTreeSet;
+    let mut engine = town();
+    engine.add_system(MovementSystem::default());
+    place(&mut engine, "house", 8, 8);
+    let a = place(&mut engine, "villager", 7, 8);
+    let b = place(&mut engine, "villager", 7, 8);
+    engine
+        .world_mut()
+        .residents
+        .as_mut()
+        .unwrap()
+        .rules
+        .settlement_scan_ticks = 1;
+    let stock = engine.world().players[&0].resources.clone();
+    engine.step(&[]);
+    let city = engine.world().residents.as_ref().unwrap();
+    let goals: BTreeSet<_> = [a, b]
+        .iter()
+        .map(|id| {
+            let p = &city.people[id];
+            let at = engine
+                .world()
+                .entities
+                .get(*id)
+                .unwrap()
+                .waypoints
+                .last()
+                .unwrap();
+            assert_eq!(p.state, ResidentState::Idle);
+            (at.x, at.y)
+        })
+        .collect();
+    assert_eq!(goals.len(), 2);
+    let before = {
+        let actor = engine.world().entities.get(b).unwrap();
+        (actor.x, actor.y)
+    };
+    engine.step(&[]);
+    let actor = engine.world().entities.get(b).unwrap();
+    assert_ne!((actor.x, actor.y), before);
+    assert_eq!(engine.world().players[&0].resources, stock);
+
+    let field = place(&mut engine, "farm", 12, 8);
+    engine.step(&[SimCommand::Move {
+        player_id: 0,
+        queued: None,
+        entity_ids: vec![a],
+        target: Vec2i { x: 4500, y: 4500 },
+        formation: None,
+        line_end: None,
+        facing_milli_deg: None,
+    }]);
+    let city = engine.world().residents.as_ref().unwrap();
+    assert_eq!(city.people[&a].job, None);
+    assert_eq!(city.people[&b].job, Some(field));
+    assert_eq!(
+        engine.world().entities.get(a).unwrap().march_goal,
+        Some(Vec2i { x: 4500, y: 4500 })
+    );
+}
+
+#[test]
 fn a_house_waits_for_food_and_a_full_birth_interval() {
     let mut engine = town();
     let house = place(&mut engine, "house", 6, 6);

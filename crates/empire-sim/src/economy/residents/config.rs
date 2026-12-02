@@ -29,12 +29,21 @@ pub(super) struct ResidentRules {
     pub shelter_scan_ticks: u32,
     pub shelter_calm_ticks: u32,
     pub settlement_scan_ticks: u32,
+    pub idle_walk: Option<IdleWalkRule>,
     pub tax_interval_ticks: u32,
     pub tiers: [ResidenceTier; 3],
     pub prosperity: ProsperityRule,
     pub adjacent_bonus_permille: i32,
     pub retry_route_ticks: u32,
     pub workplaces: BTreeMap<String, WorkplaceRule>,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct IdleWalkRule {
+    pub radius_tiles: i32,
+    pub rest_min_ticks: u32,
+    pub rest_max_ticks: u32,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize)]
@@ -127,6 +136,11 @@ impl ResidentRules {
             ));
         }
         if self.settlement_scan_ticks == 0
+            || self.idle_walk.is_some_and(|rule| {
+                rule.radius_tiles <= 0
+                    || rule.rest_min_ticks == 0
+                    || rule.rest_max_ticks < rule.rest_min_ticks
+            })
             || self.shelter_scan_ticks == 0
             || self.tax_interval_ticks == 0
             || self.retry_route_ticks == 0
