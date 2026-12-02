@@ -49,7 +49,8 @@ empire-client      (依赖 contracts, sim, host；Bevy 渲染、输入与窗口�
    * 在 `crates/empire-sim` 中，**禁止浮点数参与权威状态，禁止读取系统时间，禁止用 `HashMap`/`HashSet` 的遍历顺序驱动逻辑**（需要时用 `BTreeMap` 或固定哈希器）。多线程只允许"固定分块，按顺序归约"，并开启 `#![forbid(unsafe_code)]`。
    * 所有位置、速度、距离计算在权威状态中统一使用 **32 位整型定点数（1 逻辑瓦片 = `1000` 毫瓦片 `MILLI_TILE`）** 与 `@empire/math` 提供的 `SeededRng` / 查表三角函数（LUT）。Rust 版的这些函数必须与 TS 版逐位一致。
    * 每新增或修改模拟逻辑，必须保证 `pnpm sim:arena --matches 2 --ticks 600` 的重放一致性（相同种子 + 相同指令，最终 `stateHash` 100% 相同）。
-   * **移植逐位对照**：Rust 模拟核的每个子系统都以 TS 版为对照，用 `tools/sim-parity` 验收（地图逐字段一致，对局逐 tick `stateHash` 一致）。发现 TS 版的 bug 先记录，不要在移植时顺手改掉行为。
+   * **移植逐位对照只管规则引擎**：地图生成、数学库和规则子系统（经济、战斗、寻路、外交终局、迷雾）以 TS 版为对照，用 `tools/sim-parity` 验收：地图逐字段一致，同一份**固定指令带**喂给两边后逐 tick `stateHash` 一致。发现 TS 版的 bug 先记录，不要在移植时顺手改掉行为。
+   * **AI 不做逐位对照（2026-12-02 决议）**：Rust AI 在桌面主线上自主演进，不再要求与 TS AI 逐个决策或整局哈希一致，`seat-parity` 之类的 AI 决策对照不作验收门槛。AI 按行为验收：`sim-arena` 多局能打完整局、升到帝王时代、运用终局条款、不卡死，各文明胜率合理。AI 自身仍须确定性：相同种子 + 相同输入，重放哈希一致。
 2. **零硬编码内容规则（Zero Hardcoded Civ/Unit Branching）**：
    * 禁止在 `packages/sim` 中写 `if (civId === 'xuanyao')` 或 `if (defId === 'knight')` 类特判。
    * 文明被动、时代解锁、科技加成、单位替换必须通过 `@empire/data` 的 `ContentPack`、`StatModifier`、`EffectHook` 与 `ArmorClasses` 标签系统表达。
