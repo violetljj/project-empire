@@ -32,12 +32,28 @@ pub(super) struct ResidentRules {
     #[serde(default = "default_max_builders_per_foundation")]
     pub max_builders_per_foundation: usize,
     pub idle_walk: Option<IdleWalkRule>,
+    pub birth_pacing: Option<BirthPacingRule>,
     pub tax_interval_ticks: u32,
     pub tiers: [ResidenceTier; 3],
     pub prosperity: ProsperityRule,
     pub adjacent_bonus_permille: i32,
     pub retry_route_ticks: u32,
     pub workplaces: BTreeMap<String, WorkplaceRule>,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct BirthPacingRule {
+    pub reserve: i32,
+    pub calm_ticks: u32,
+    pub slowdowns: Vec<BirthSlowdown>,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct BirthSlowdown {
+    pub surplus: i32,
+    pub factor_permille: u32,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize)]
@@ -162,6 +178,22 @@ impl ResidentRules {
         if self.max_builders_per_foundation == 0 {
             return Err(EngineError(
                 "resident foundations require at least one builder slot".into(),
+            ));
+        }
+        if let Some(pacing) = &self.birth_pacing
+            && (pacing.reserve < 0
+                || pacing.calm_ticks == 0
+                || pacing
+                    .slowdowns
+                    .iter()
+                    .any(|tier| tier.surplus <= pacing.reserve || tier.factor_permille <= 1000)
+                || pacing.slowdowns.windows(2).any(|pair| {
+                    pair[0].surplus >= pair[1].surplus
+                        || pair[0].factor_permille > pair[1].factor_permille
+                }))
+        {
+            return Err(EngineError(
+                "resident birth pacing has invalid or unordered thresholds".into(),
             ));
         }
         for (id, rule) in &self.workplaces {
