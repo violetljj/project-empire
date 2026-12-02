@@ -4,7 +4,7 @@
     "url": "/assets/models/v2/v2_ox.glb",
     "logicalKey": "ox",
     "category": "resource",
-    "footprintTiles": [0.65, 1.5],
+    "footprintTiles": [0.458, 1.402],
     "expectsTeamColor": false,
     "expectedAnimations": ["idle", "walk", "gather"]
   },
@@ -22,7 +22,7 @@
     "url": "/assets/models/v2/v2_camel.glb",
     "logicalKey": "camel",
     "category": "resource",
-    "footprintTiles": [0.6, 1.65],
+    "footprintTiles": [0.469, 1.621],
     "expectsTeamColor": false,
     "expectedAnimations": ["idle", "walk", "gather"]
   },
@@ -31,7 +31,7 @@
     "url": "/assets/models/v2/v2_sheep.glb",
     "logicalKey": "sheep",
     "category": "resource",
-    "footprintTiles": [0.3, 0.7],
+    "footprintTiles": [0.22, 0.727],
     "expectsTeamColor": false,
     "expectedAnimations": ["idle", "walk", "run", "gather", "death"]
   },
@@ -40,7 +40,7 @@
     "url": "/assets/models/v2/v2_gray_wolf.glb",
     "logicalKey": "gray_wolf",
     "category": "resource",
-    "footprintTiles": [0.35, 1.0],
+    "footprintTiles": [0.195, 0.747],
     "expectsTeamColor": false,
     "expectedAnimations": ["idle", "walk", "attack", "death"]
   },
@@ -49,7 +49,7 @@
     "url": "/assets/models/v2/v2_brown_bear.glb",
     "logicalKey": "brown_bear",
     "category": "resource",
-    "footprintTiles": [0.7, 1.6],
+    "footprintTiles": [0.427, 1.089],
     "expectsTeamColor": false,
     "expectedAnimations": ["idle", "walk", "attack", "death"]
   },
@@ -58,7 +58,7 @@
     "url": "/assets/models/v2/v2_wild_boar.glb",
     "logicalKey": "wild_boar",
     "category": "resource",
-    "footprintTiles": [0.42, 1.3],
+    "footprintTiles": [0.231, 0.765],
     "expectsTeamColor": false,
     "expectedAnimations": ["idle", "walk", "attack", "death"]
   }
