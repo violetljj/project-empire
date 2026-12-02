@@ -15,6 +15,7 @@ use super::FormationType;
 use super::HeroicDossier;
 use super::HistoricalLandmark;
 use super::RegimentArchetype;
+use super::RegionValue;
 use super::ResourceBundle;
 use super::ResourceType;
 use super::SeasonId;
@@ -306,6 +307,10 @@ pub struct DesktopHudState {
     pub resident_counts: Option<ResidentCounts>,
     #[serde(default)]
     pub regiments: Vec<RegimentView>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub regions: Option<Vec<RegionView>>,
+    #[serde(rename = "hegemonyProgress", skip_serializing_if = "Option::is_none")]
+    pub hegemony_progress: Option<HegemonyProgress>,
     #[serde(rename = "engagementForecast", deserialize_with = "deserialize_nullable")]
     pub engagement_forecast: Option<EngagementForecast>,
     pub tick: u32,
@@ -401,8 +406,27 @@ pub struct DiplomaticOffer {
     pub tribute: Option<DiplomaticOfferTribute>,
     #[serde(rename = "tributeRatePct", skip_serializing_if = "Option::is_none")]
     pub tribute_rate_pct: Option<i32>,
+    #[serde(rename = "regionalTerms", skip_serializing_if = "Option::is_none")]
+    pub regional_terms: Option<DiplomaticRegionalTerms>,
     #[serde(rename = "expiresTick")]
     pub expires_tick: i32,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct DiplomaticRegionalTermsTributeByRegion {
+    #[serde(rename = "regionId")]
+    pub region_id: String,
+    pub gold: i32,
+    #[serde(rename = "intervalTicks")]
+    pub interval_ticks: i32,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct DiplomaticRegionalTerms {
+    #[serde(rename = "cedeRegionIds", skip_serializing_if = "Option::is_none")]
+    pub cede_region_ids: Option<Vec<String>>,
+    #[serde(rename = "tributeByRegion", skip_serializing_if = "Option::is_none")]
+    pub tribute_by_region: Option<Vec<DiplomaticRegionalTermsTributeByRegion>>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -589,6 +613,29 @@ pub struct EntityRenderState {
     pub mounted_on_wall_id: Option<i32>,
     #[serde(rename = "attackCooldownTicks", skip_serializing_if = "Option::is_none")]
     pub attack_cooldown_ticks: Option<i32>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct HegemonyProgressEconomy {
+    #[serde(rename = "guardedTradeRoutes")]
+    pub guarded_trade_routes: i32,
+    pub wealth: i32,
+    #[serde(rename = "heldTicks")]
+    pub held_ticks: i32,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct HegemonyProgressDiplomacy {
+    #[serde(rename = "controlledRegions")]
+    pub controlled_regions: i32,
+    #[serde(rename = "totalRegions")]
+    pub total_regions: i32,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct HegemonyProgress {
+    pub economy: HegemonyProgressEconomy,
+    pub diplomacy: HegemonyProgressDiplomacy,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -860,6 +907,29 @@ pub struct RegimentView {
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct RegionViewCapture {
+    #[serde(rename = "playerId", skip_serializing_if = "Option::is_none")]
+    pub player_id: Option<i32>,
+    #[serde(rename = "progressPermille")]
+    pub progress_permille: i32,
+    pub contested: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct RegionView {
+    pub id: String,
+    #[serde(rename = "captureTile")]
+    pub capture_tile: Vec2i,
+    pub values: Vec<RegionValue>,
+    #[serde(rename = "controllerPlayerId", skip_serializing_if = "Option::is_none")]
+    pub controller_player_id: Option<i32>,
+    #[serde(rename = "ownerPlayerId", skip_serializing_if = "Option::is_none")]
+    pub owner_player_id: Option<i32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub capture: Option<RegionViewCapture>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct RenderSnapshot {
     pub tick: u32,
     #[serde(rename = "stateHash")]
@@ -871,6 +941,10 @@ pub struct RenderSnapshot {
     #[serde(rename = "viewerPlayerId")]
     pub viewer_player_id: i32,
     pub players: Vec<PlayerHudState>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub regions: Option<Vec<RegionView>>,
+    #[serde(rename = "hegemonyProgress", skip_serializing_if = "Option::is_none")]
+    pub hegemony_progress: Option<HegemonyProgress>,
     pub entities: Vec<EntityRenderState>,
     pub projectiles: Vec<ProjectileRenderState>,
     #[serde(rename = "fogGrid", with = "fog_grid")]

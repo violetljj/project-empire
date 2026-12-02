@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { RegionBlockerKindSchema, RegionValueKindSchema } from './primitives.js';
 
 /**
  * Desktop map skeletons (docs/MAPS.md §2): a designed layout of regions, lines and sites that the
@@ -76,6 +77,9 @@ export const SkeletonSiteSchema = z.object({
   radiusTiles: Tiles.default(3),
   /** What it holds: entity definitions and how many of each per site. */
   contents: z.array(z.object({ defId: z.string().min(1), count: SkeletonCountSchema })).default([]),
+  /** Territory metadata for resolved site placements on maps using limited-war rules. */
+  regionValue: RegionValueKindSchema.optional(),
+  regionBlocker: RegionBlockerKindSchema.optional(),
   /** Start sites: the seat slot within this cell. */
   seatSlot: z.number().int().min(0).max(3).optional(),
   seatCounts: z.array(z.number().int().min(2).max(8)).optional(),

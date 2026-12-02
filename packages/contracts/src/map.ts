@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { TriggerDefSchema } from './content.js';
+import { GAIA_PLAYER_ID, RegionBlockerKindSchema, RegionValueSchema, Vec2iSchema } from './primitives.js';
 
 export const TerrainTypeSchema = z.enum([
   'grass',
@@ -63,6 +64,26 @@ export function bridgeContainsTile(b: MapBridge, x: number, y: number): boolean 
   return x >= minX && x <= maxX && y >= minY && y <= maxY;
 }
 
+export const MapRegionSchema = z.object({
+  id: z.string().min(1),
+  /** The objective tile for capturing this region. */
+  captureTile: Vec2iSchema,
+  values: z.array(RegionValueSchema).min(1),
+  blockers: z.array(z.object({
+    kind: RegionBlockerKindSchema,
+    /** Neutral entries of MapDocument.placements that must be cleared. */
+    placementIndices: z.array(z.number().int().nonnegative()).min(1),
+  })).optional(),
+});
+export type MapRegion = z.infer<typeof MapRegionSchema>;
+
+export const MapTerritorySchema = z.object({
+  regions: z.array(MapRegionSchema).min(1),
+  /** One zero-based region index per tile in row-major order. Start tiles assign initial control. */
+  tileRegionIndices: z.array(z.number().int().nonnegative()),
+});
+export type MapTerritory = z.infer<typeof MapTerritorySchema>;
+
 export const MapDocumentSchema = z.object({
   formatVersion: z.literal(1),
   id: z.string(),
@@ -78,6 +99,7 @@ export const MapDocumentSchema = z.object({
   playerStarts: z.array(PlayerStartSlotSchema),
   placements: z.array(MapEntityPlacementSchema),
   bridges: z.array(MapBridgeSchema).optional(),
+  territory: MapTerritorySchema.optional(),
   triggers: z.array(TriggerDefSchema).default([]),
 }).superRefine((map, ctx) => {
   map.bridges?.forEach((bridge, i) => {
@@ -85,6 +107,51 @@ export const MapDocumentSchema = z.object({
     if (minX < 0 || minY < 0 || maxX >= map.width || maxY >= map.height) {
       ctx.addIssue({ code: 'custom', path: ['bridges', i], message: 'Bridge footprint lies outside the map' });
     }
+  });
+
+  if (!map.territory) return;
+  const { regions, tileRegionIndices } = map.territory;
+  if (tileRegionIndices.length !== map.width * map.height || tileRegionIndices.some(index => index >= regions.length)) {
+    ctx.addIssue({
+      code: 'custom', path: ['territory', 'tileRegionIndices'], message: 'Expected one valid region index per map tile',
+    });
+    return;
+  }
+  const regionAt = (x: number, y: number) =>
+    x < 0 || x >= map.width || y < 0 || y >= map.height ? undefined : tileRegionIndices[y * map.width + x];
+  const homeRegions = map.playerStarts.map(start => regionAt(start.tileX, start.tileY));
+  if (homeRegions.includes(undefined) || new Set(homeRegions).size !== homeRegions.length) {
+    ctx.addIssue({ code: 'custom', path: ['playerStarts'], message: 'Each start must have a distinct home region' });
+  }
+  const ids = new Set<string>();
+  regions.forEach((region, index) => {
+    const path = ['territory', 'regions', index];
+    if (ids.has(region.id)) {
+      ctx.addIssue({ code: 'custom', path: [...path, 'id'], message: 'Region IDs must be unique' });
+    }
+    ids.add(region.id);
+    const { x, y } = region.captureTile;
+    if (regionAt(x, y) !== index) {
+      ctx.addIssue({ code: 'custom', path: [...path, 'captureTile'], message: 'Capture tile must be in its region' });
+    }
+    region.values.forEach(({ tile }, i) => {
+      if (regionAt(tile.x, tile.y) !== index) {
+        ctx.addIssue({
+          code: 'custom', path: [...path, 'values', i, 'tile'], message: 'Value tile must be in its region',
+        });
+      }
+    });
+    region.blockers?.forEach(({ placementIndices }, i) => {
+      if (placementIndices.some(placementIndex => {
+        const entity = map.placements[placementIndex];
+        return !entity || entity.ownerId !== GAIA_PLAYER_ID || regionAt(entity.tileX, entity.tileY) !== index;
+      })) {
+        ctx.addIssue({
+          code: 'custom', path: [...path, 'blockers', i, 'placementIndices'],
+          message: 'Blockers must reference neutral placements within the region',
+        });
+      }
+    });
   });
 });
 export type MapDocument = z.infer<typeof MapDocumentSchema>;

@@ -14,6 +14,7 @@ import {
   FormationTypeSchema,
   HeroicDossierSchema,
   HistoricalLandmarkSchema,
+  RegionValueSchema,
   RegimentArchetypeSchema,
   ResourceBundleSchema,
   ResourceTypeSchema,
@@ -219,10 +220,41 @@ export const DesktopHudNoticeSchema = z.object({
 });
 export type DesktopHudNotice = z.infer<typeof DesktopHudNoticeSchema>;
 
+export const RegionViewSchema = z.object({
+  id: z.string().min(1),
+  captureTile: Vec2iSchema,
+  values: z.array(RegionValueSchema).min(1),
+  /** Current control, which may change before diplomatic title does. */
+  controllerPlayerId: z.number().int().nonnegative().optional(),
+  ownerPlayerId: z.number().int().nonnegative().optional(),
+  /** Omit when the viewer cannot observe the forces involved. */
+  capture: z.object({
+    playerId: z.number().int().nonnegative().optional(),
+    progressPermille: z.number().int().min(0).max(1000),
+    contested: z.boolean(),
+  }).optional(),
+});
+export type RegionView = z.infer<typeof RegionViewSchema>;
+
+export const HegemonyProgressSchema = z.object({
+  economy: z.object({
+    guardedTradeRoutes: z.number().int().nonnegative(),
+    wealth: z.number().int().nonnegative(),
+    heldTicks: z.number().int().nonnegative(),
+  }),
+  diplomacy: z.object({
+    controlledRegions: z.number().int().nonnegative(),
+    totalRegions: z.number().int().positive(),
+  }),
+});
+export type HegemonyProgress = z.infer<typeof HegemonyProgressSchema>;
+
 /** The WebView receives this local-seat payload with the IPC discriminator `type: 'state'`. */
 export const DesktopHudStateSchema = z.object({
   ...cityPlayerFields,
   regiments: z.array(RegimentViewSchema).default([]),
+  regions: z.array(RegionViewSchema).optional(),
+  hegemonyProgress: HegemonyProgressSchema.optional(),
   engagementForecast: EngagementForecastSchema.nullable(),
   tick: z.number().int().min(0).max(0xffff_ffff),
   speed: DesktopHudSpeedSchema,
@@ -347,6 +379,21 @@ export type PlayerPowerBreakdown = z.infer<typeof PlayerPowerBreakdownSchema>;
 export const TermsKindSchema = z.enum(['peace', 'vassalage', 'surrender']);
 export type TermsKind = z.infer<typeof TermsKindSchema>;
 
+export const DiplomaticRegionalTermsSchema = z.object({
+  /** The subject cedes title to these regions to the other party. */
+  cedeRegionIds: z.array(z.string().min(1)).min(1).optional(),
+  /** Each listed region owes the other party a fixed amount of gold each interval. */
+  tributeByRegion: z.array(z.object({
+    regionId: z.string().min(1),
+    gold: z.number().int().positive(),
+    intervalTicks: z.number().int().positive(),
+  })).min(1).optional(),
+}).refine(terms => {
+  const ids = [...(terms.cedeRegionIds ?? []), ...(terms.tributeByRegion ?? []).map(tribute => tribute.regionId)];
+  return ids.length > 0 && new Set(ids).size === ids.length;
+}, 'List at least one region and use each region only once');
+export type DiplomaticRegionalTerms = z.infer<typeof DiplomaticRegionalTermsSchema>;
+
 export const DiplomaticOfferSchema = z.object({
   id: z.number().int().min(1),
   fromPlayerId: z.number().int(),
@@ -355,6 +402,7 @@ export const DiplomaticOfferSchema = z.object({
   subjectId: z.number().int(),
   tribute: ResourceBundleSchema.partial().optional(),
   tributeRatePct: z.number().int().min(0).max(50).optional(),
+  regionalTerms: DiplomaticRegionalTermsSchema.optional(),
   expiresTick: z.number().int().min(0),
 });
 export type DiplomaticOffer = z.infer<typeof DiplomaticOfferSchema>;
@@ -693,6 +741,9 @@ export const RenderSnapshotSchema = z.object({
   mapHeight: z.number().int().positive(),
   viewerPlayerId: z.number().int(),
   players: z.array(PlayerHudStateSchema),
+  regions: z.array(RegionViewSchema).optional(),
+  /** Progress of the viewing player. */
+  hegemonyProgress: HegemonyProgressSchema.optional(),
   entities: z.array(EntityRenderStateSchema),
   projectiles: z.array(ProjectileRenderStateSchema),
   fogGrid: z.custom<Uint8Array>(value => value instanceof Uint8Array)

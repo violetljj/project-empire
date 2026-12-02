@@ -130,6 +130,21 @@ export type EntityActionState = z.infer<typeof EntityActionStateSchema>;
 export const DiplomaticStanceSchema = z.enum(['ally', 'neutral', 'enemy']);
 export type DiplomaticStance = z.infer<typeof DiplomaticStanceSchema>;
 
+export const RegionValueKindSchema = z.enum([
+  'core_resource', 'strategic_pass', 'rich_mine', 'trade_chokepoint', 'neutral_city', 'sacred_site',
+]);
+export type RegionValueKind = z.infer<typeof RegionValueKindSchema>;
+
+export const RegionValueSchema = z.object({
+  kind: RegionValueKindSchema,
+  /** Logical tile coordinates. */
+  tile: Vec2iSchema,
+});
+export type RegionValue = z.infer<typeof RegionValueSchema>;
+
+export const RegionBlockerKindSchema = z.enum(['wild_beasts', 'bandit_camp']);
+export type RegionBlockerKind = z.infer<typeof RegionBlockerKindSchema>;
+
 export const VictoryModeSchema = z.enum(['standard', 'conquest', 'regicide']);
 export type VictoryMode = z.infer<typeof VictoryModeSchema>;
 

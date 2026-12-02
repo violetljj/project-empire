@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import type { SimCommand } from './commands.js';
-import type { RegimentView } from './snapshot.js';
+import type { RegionView, RegimentView } from './snapshot.js';
 import type {
   AgeId,
   CampaignDirective,
@@ -91,6 +91,7 @@ export interface PlayerView {
   ownEntities: readonly VisibleEntityView[];
   visibleEnemies: readonly VisibleEntityView[];
   regiments?: readonly RegimentView[];
+  regions?: readonly RegionView[];
   visibleResources: readonly VisibleEntityView[];
   visibleObjectives?: readonly VisibleEntityView[];
   victoryCountdown?: VictoryCountdown;

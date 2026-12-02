@@ -1,6 +1,6 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
-  "$comment": "Source SHA-256 7274aea773587ead08972153f0c4643238fe5b3d0301776734f9afe03feecc6b",
+  "$comment": "Source SHA-256 6fc406936f7ed1c0619050e5af00d17dd1dd9276a0c72f1e87238fdd931b581a",
   "definitions": {
     "AgeId": {
       "type": "string",
@@ -301,6 +301,40 @@
         "light_cavalry",
         "heavy_cavalry"
       ]
+    },
+    "RegionBlockerKind": {
+      "type": "string",
+      "enum": [
+        "wild_beasts",
+        "bandit_camp"
+      ]
+    },
+    "RegionValueKind": {
+      "type": "string",
+      "enum": [
+        "core_resource",
+        "strategic_pass",
+        "rich_mine",
+        "trade_chokepoint",
+        "neutral_city",
+        "sacred_site"
+      ]
+    },
+    "RegionValue": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "$ref": "#/definitions/RegionValueKind"
+        },
+        "tile": {
+          "$ref": "#/definitions/Vec2i"
+        }
+      },
+      "required": [
+        "kind",
+        "tile"
+      ],
+      "additionalProperties": false
     },
     "ResourceBundle": {
       "type": "object",
@@ -5840,6 +5874,17 @@
           },
           "default": []
         },
+        "regions": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/RegionView"
+          },
+          "x-zod-optional": true
+        },
+        "hegemonyProgress": {
+          "$ref": "#/definitions/HegemonyProgress",
+          "x-zod-optional": true
+        },
         "engagementForecast": {
           "anyOf": [
             {
@@ -6073,6 +6118,10 @@
           "maximum": 50,
           "x-zod-optional": true
         },
+        "regionalTerms": {
+          "$ref": "#/definitions/DiplomaticRegionalTerms",
+          "x-zod-optional": true
+        },
         "expiresTick": {
           "type": "integer",
           "minimum": 0
@@ -6086,6 +6135,49 @@
         "subjectId",
         "expiresTick"
       ],
+      "additionalProperties": false
+    },
+    "DiplomaticRegionalTerms": {
+      "type": "object",
+      "properties": {
+        "cedeRegionIds": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "minItems": 1,
+          "x-zod-optional": true
+        },
+        "tributeByRegion": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "regionId": {
+                "type": "string",
+                "minLength": 1
+              },
+              "gold": {
+                "type": "integer",
+                "exclusiveMinimum": 0
+              },
+              "intervalTicks": {
+                "type": "integer",
+                "exclusiveMinimum": 0
+              }
+            },
+            "required": [
+              "regionId",
+              "gold",
+              "intervalTicks"
+            ],
+            "additionalProperties": false
+          },
+          "minItems": 1,
+          "x-zod-optional": true
+        }
+      },
       "additionalProperties": false
     },
     "EngagementForecast": {
@@ -6492,6 +6584,57 @@
         "hp",
         "maxHp",
         "action"
+      ],
+      "additionalProperties": false
+    },
+    "HegemonyProgress": {
+      "type": "object",
+      "properties": {
+        "economy": {
+          "type": "object",
+          "properties": {
+            "guardedTradeRoutes": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "wealth": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "heldTicks": {
+              "type": "integer",
+              "minimum": 0
+            }
+          },
+          "required": [
+            "guardedTradeRoutes",
+            "wealth",
+            "heldTicks"
+          ],
+          "additionalProperties": false
+        },
+        "diplomacy": {
+          "type": "object",
+          "properties": {
+            "controlledRegions": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "totalRegions": {
+              "type": "integer",
+              "exclusiveMinimum": 0
+            }
+          },
+          "required": [
+            "controlledRegions",
+            "totalRegions"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "economy",
+        "diplomacy"
       ],
       "additionalProperties": false
     },
@@ -7131,6 +7274,65 @@
       ],
       "additionalProperties": false
     },
+    "RegionView": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "captureTile": {
+          "$ref": "#/definitions/Vec2i"
+        },
+        "values": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/RegionValue"
+          },
+          "minItems": 1
+        },
+        "controllerPlayerId": {
+          "type": "integer",
+          "minimum": 0,
+          "x-zod-optional": true
+        },
+        "ownerPlayerId": {
+          "type": "integer",
+          "minimum": 0,
+          "x-zod-optional": true
+        },
+        "capture": {
+          "type": "object",
+          "properties": {
+            "playerId": {
+              "type": "integer",
+              "minimum": 0,
+              "x-zod-optional": true
+            },
+            "progressPermille": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 1000
+            },
+            "contested": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "progressPermille",
+            "contested"
+          ],
+          "additionalProperties": false,
+          "x-zod-optional": true
+        }
+      },
+      "required": [
+        "id",
+        "captureTile",
+        "values"
+      ],
+      "additionalProperties": false
+    },
     "RenderSnapshot": {
       "type": "object",
       "properties": {
@@ -7157,6 +7359,17 @@
           "items": {
             "$ref": "#/definitions/PlayerHudState"
           }
+        },
+        "regions": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/RegionView"
+          },
+          "x-zod-optional": true
+        },
+        "hegemonyProgress": {
+          "$ref": "#/definitions/HegemonyProgress",
+          "x-zod-optional": true
         },
         "entities": {
           "type": "array",
@@ -8299,6 +8512,10 @@
           },
           "x-zod-optional": true
         },
+        "territory": {
+          "$ref": "#/definitions/MapTerritory",
+          "x-zod-optional": true
+        },
         "triggers": {
           "type": "array",
           "items": {
@@ -8395,6 +8612,80 @@
       "required": [
         "templateId",
         "seed"
+      ],
+      "additionalProperties": false
+    },
+    "MapRegion": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "captureTile": {
+          "$ref": "#/definitions/Vec2i"
+        },
+        "values": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/RegionValue"
+          },
+          "minItems": 1
+        },
+        "blockers": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "$ref": "#/definitions/RegionBlockerKind"
+              },
+              "placementIndices": {
+                "type": "array",
+                "items": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "minItems": 1
+              }
+            },
+            "required": [
+              "kind",
+              "placementIndices"
+            ],
+            "additionalProperties": false
+          },
+          "x-zod-optional": true
+        }
+      },
+      "required": [
+        "id",
+        "captureTile",
+        "values"
+      ],
+      "additionalProperties": false
+    },
+    "MapTerritory": {
+      "type": "object",
+      "properties": {
+        "regions": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/MapRegion"
+          },
+          "minItems": 1
+        },
+        "tileRegionIndices": {
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "minimum": 0
+          }
+        }
+      },
+      "required": [
+        "regions",
+        "tileRegionIndices"
       ],
       "additionalProperties": false
     },
@@ -8832,6 +9123,14 @@
             "additionalProperties": false
           },
           "default": []
+        },
+        "regionValue": {
+          "$ref": "#/definitions/RegionValueKind",
+          "x-zod-optional": true
+        },
+        "regionBlocker": {
+          "$ref": "#/definitions/RegionBlockerKind",
+          "x-zod-optional": true
         },
         "seatSlot": {
           "type": "integer",
