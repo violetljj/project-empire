@@ -22,7 +22,9 @@ const SITES: [(&str, i32, i32); 6] = [
 ];
 const RAID_START: u32 = 5 * 60 * SIM_TPS;
 const WITHDRAW: u32 = RAID_START + 20 * SIM_TPS;
-const RAID_CAMP: (i32, i32) = (20, 6);
+const RAID_CAMP: (i32, i32) = (20, 2);
+const FRONTIER_CAMP: (i32, i32) = (22, 7);
+const RIDERS_PER_CAMP: i32 = 4;
 
 pub(super) fn prepare(config: &mut MatchConfig, home: Home) {
     config.ruleset = Some(RulesetId::DesktopV1);
@@ -50,16 +52,19 @@ pub(super) fn prepare(config: &mut MatchConfig, home: Home) {
     map.placements
         .retain(|p| p.tile_x < map.width - 2 && p.tile_y < map.height - 2);
     map.bridges = None;
-    let opponent = Home { x: 41, y: 39 };
+    // Keep everyday traffic from the opposing town out of the southern frontier household.
+    let opponent = Home { x: 41, y: 6 };
     map.player_starts[1].tile_x = opponent.x;
     map.player_starts[1].tile_y = opponent.y;
     opponent.clear(map, -4, -4, 4, 6);
-    home.clear(map, -9, -5, RAID_CAMP.0 + 2, 19);
+    home.clear(map, -9, -5, FRONTIER_CAMP.0, 19);
     for (_, x, y) in SITES {
         home.place(map, "villager", 0, x - 1, y);
     }
-    for y in -2..=2 {
-        home.place(map, "knight", 1, RAID_CAMP.0, RAID_CAMP.1 + y);
+    for (x, y) in [RAID_CAMP, FRONTIER_CAMP] {
+        for file in 0..RIDERS_PER_CAMP {
+            home.place(map, "knight", 1, x, y + file);
+        }
     }
     for (id, x, y) in [
         ("oak_tree", 8, 7),
@@ -107,59 +112,79 @@ pub(super) fn install(runner: &mut EngineRunner, home: Home) -> io::Result<()> {
             footprint_tiles_y: None,
         });
     }
-    let raiders: Vec<_> = world
-        .entities
-        .iter()
-        .filter(|e| e.owner_id == 1 && e.def_id == "knight")
-        .map(|e| e.id)
-        .collect();
-    let stance = |stance| SimCommand::SetStance {
-        player_id: 1,
-        queued: None,
-        entity_ids: raiders.clone(),
-        stance,
+    let regiments = world
+        .regiments
+        .as_ref()
+        .ok_or_else(|| io::Error::other("city raid requires regiments"))?;
+    let company = |(x, y): (i32, i32)| -> io::Result<Vec<u32>> {
+        let id = world
+            .entities
+            .iter()
+            .find(|e| {
+                e.owner_id == 1
+                    && e.def_id == "knight"
+                    && e.x / MILLI_TILE == home.x + x
+                    && e.y / MILLI_TILE == home.y + y
+            })
+            .and_then(|e| regiments.id_for(e.id))
+            .ok_or_else(|| io::Error::other("city raid camp has no registered company"))?;
+        let riders: Vec<_> = world
+            .entities
+            .iter()
+            .filter(|e| regiments.id_for(e.id) == Some(id))
+            .map(|e| e.id)
+            .collect();
+        if riders.len() != RIDERS_PER_CAMP as usize {
+            return Err(io::Error::other(
+                "city raid camp requires one full mounted company",
+            ));
+        }
+        Ok(riders)
     };
-    opening.push(stance(CombatStance::NoAttack));
+    let town = company(RAID_CAMP)?;
+    let frontier = company(FRONTIER_CAMP)?;
+    if town == frontier {
+        return Err(io::Error::other(
+            "town and frontier raids need independent companies",
+        ));
+    }
+    let mut attacks = Vec::new();
+    let mut returns = Vec::new();
+    for (riders, camp, target) in [
+        (town, RAID_CAMP, (4, 5)),
+        (frontier, FRONTIER_CAMP, (13, 15)),
+    ] {
+        let stance = |stance| SimCommand::SetStance {
+            player_id: 1,
+            queued: None,
+            entity_ids: riders.clone(),
+            stance,
+        };
+        opening.push(stance(CombatStance::NoAttack));
+        attacks.push(stance(CombatStance::Aggressive));
+        returns.push(stance(CombatStance::NoAttack));
+        attacks.push(SimCommand::AttackMove {
+            player_id: 1,
+            queued: None,
+            entity_ids: riders.clone(),
+            target: ground(home, target.0, target.1),
+            formation: None,
+            line_end: None,
+            facing_milli_deg: None,
+        });
+        returns.push(SimCommand::Move {
+            player_id: 1,
+            queued: None,
+            entity_ids: riders,
+            target: ground(home, camp.0, camp.1),
+            formation: None,
+            line_end: None,
+            facing_milli_deg: None,
+        });
+    }
     runner.schedule_commands(0, opening);
-    runner.schedule_commands(
-        RAID_START,
-        vec![
-            stance(CombatStance::Aggressive),
-            SimCommand::AttackMove {
-                player_id: 1,
-                queued: None,
-                entity_ids: raiders[..2].to_vec(),
-                target: ground(home, 4, 5),
-                formation: None,
-                line_end: None,
-                facing_milli_deg: None,
-            },
-            SimCommand::AttackMove {
-                player_id: 1,
-                queued: None,
-                entity_ids: raiders[2..].to_vec(),
-                target: ground(home, 13, 15),
-                formation: None,
-                line_end: None,
-                facing_milli_deg: None,
-            },
-        ],
-    );
-    runner.schedule_commands(
-        WITHDRAW,
-        vec![
-            stance(CombatStance::NoAttack),
-            SimCommand::Move {
-                player_id: 1,
-                queued: None,
-                entity_ids: raiders,
-                target: ground(home, RAID_CAMP.0, RAID_CAMP.1),
-                formation: None,
-                line_end: None,
-                facing_milli_deg: None,
-            },
-        ],
-    );
+    runner.schedule_commands(RAID_START, attacks);
+    runner.schedule_commands(WITHDRAW, returns);
     Ok(())
 }
 
