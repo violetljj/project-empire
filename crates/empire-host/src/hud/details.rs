@@ -9,6 +9,17 @@ use crate::{
     runner::WorldView,
 };
 
+pub(super) fn has_town_center(view: &PlayerView) -> bool {
+    view.own_entities.iter().any(|entity| {
+        entity.is_complete
+            && entity.hp > 0
+            && entity.action != EntityActionState::Dead
+            && view.resolved_defs.get(&entity.def_id).is_some_and(|def| {
+                def.kind == EntityKind::Building && def.tags.iter().any(|tag| tag == "town_center")
+            })
+    })
+}
+
 /// Only a single selected friendly regiment and a currently visible enemy give an unambiguous forecast.
 pub(super) fn engagement_forecast(
     frame: &WorldView,

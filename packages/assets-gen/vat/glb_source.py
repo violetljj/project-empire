@@ -13,6 +13,7 @@ VERTEX_ID = "_EMPIRE_VAT_ID"
 JSON_CHUNK = 0x4E4F534A
 BIN_CHUNK = 0x004E4942
 TEAM_COLOR = "MAT_TEAM_COLOR"
+TEAM_COLOR_MASK = "COLOR_0.r"
 
 
 def scene_mesh_nodes(document):
@@ -79,6 +80,8 @@ def annotate_glb(source, destination):
             region = primitive.get("extras", {}).get("empireRegion")
             if isinstance(region, str):
                 bindings[-1]["region"] = region
+            if primitive.get("extras", {}).get("empireTeamColorAttribute") == TEAM_COLOR_MASK:
+                bindings[-1]["teamColorAttribute"] = TEAM_COLOR_MASK
             primitives.append({**primitive, "attributes": attributes})
             first = end
         node["mesh"] = len(document["meshes"])
@@ -116,8 +119,11 @@ class Part:
 
 
 class BlenderSource:
-    def __init__(self, marked, count, fps):
-        bpy.ops.wm.read_factory_settings(use_empty=True)
+    def __init__(self, marked, count, fps, *, scene=None):
+        if scene is None:
+            bpy.ops.wm.read_factory_settings(use_empty=True)
+        else:
+            bpy.context.window.scene = scene
         self.scene = bpy.context.scene
         self.scene.render.fps = fps
         self.scene.render.fps_base = 1.0

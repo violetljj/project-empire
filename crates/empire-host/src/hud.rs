@@ -272,6 +272,10 @@ impl HudState {
         });
         let rally_point = center.and_then(|e| e.rally_point.as_ref());
         let rally_applied = rally_point.is_some_and(|point| rally_target.as_ref() == Some(point));
+        let city = frame
+            .city_player
+            .as_ref()
+            .filter(|_| details::has_town_center(view));
         Some(Self {
             tick: view.tick,
             town_center,
@@ -284,15 +288,9 @@ impl HudState {
                 regions: frame.regions.clone(),
                 hegemony_progress: frame.hegemony_progress.clone(),
                 engagement_forecast,
-                prosperity: frame.city_player.as_ref().map(|city| city.prosperity),
-                need_gaps: frame
-                    .city_player
-                    .as_ref()
-                    .map(|city| city.need_gaps.clone()),
-                resident_counts: frame
-                    .city_player
-                    .as_ref()
-                    .map(|city| city.resident_counts.clone()),
+                prosperity: city.map(|city| city.prosperity),
+                need_gaps: city.map(|city| city.need_gaps.clone()),
+                resident_counts: city.map(|city| city.resident_counts.clone()),
                 tick: view.tick,
                 speed: f64::from(frame.speed.multiplier()),
                 paused: frame.paused,

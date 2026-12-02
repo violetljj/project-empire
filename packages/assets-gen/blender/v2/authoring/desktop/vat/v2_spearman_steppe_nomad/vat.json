@@ -2,7 +2,7 @@
   "formatVersion": 1,
   "assetId": "v2_spearman_steppe_nomad",
   "blenderVersion": "5.3.0",
-  "sourceSha256": "941df1c75882e7b6f282ed84e21d5ef46c7d77bcabffea33535c9db8b0427721",
+  "sourceSha256": "aab48313358dfebab2b996fae117d0a571a01fed584452160a180b466140c9ac",
   "fps": 30,
   "vertices": 5054,
   "frames": 251,
@@ -13,59 +13,9 @@
       "primitive": 0,
       "positionAccessor": 0,
       "vertexOffset": 0,
-      "vertexCount": 1327,
+      "vertexCount": 5054,
       "isTeamColor": false,
-      "region": "Skin"
-    },
-    {
-      "node": 27,
-      "mesh": 0,
-      "primitive": 1,
-      "positionAccessor": 7,
-      "vertexOffset": 1327,
-      "vertexCount": 2646,
-      "isTeamColor": false,
-      "region": "Clothing"
-    },
-    {
-      "node": 27,
-      "mesh": 0,
-      "primitive": 2,
-      "positionAccessor": 14,
-      "vertexOffset": 3973,
-      "vertexCount": 84,
-      "isTeamColor": true,
-      "region": "CoatBinding"
-    },
-    {
-      "node": 27,
-      "mesh": 0,
-      "primitive": 3,
-      "positionAccessor": 21,
-      "vertexOffset": 4057,
-      "vertexCount": 480,
-      "isTeamColor": false,
-      "region": "Clothing"
-    },
-    {
-      "node": 27,
-      "mesh": 0,
-      "primitive": 4,
-      "positionAccessor": 28,
-      "vertexOffset": 4537,
-      "vertexCount": 429,
-      "isTeamColor": false,
-      "region": "Clothing"
-    },
-    {
-      "node": 27,
-      "mesh": 0,
-      "primitive": 5,
-      "positionAccessor": 35,
-      "vertexOffset": 4966,
-      "vertexCount": 88,
-      "isTeamColor": false,
-      "region": "HeraldryDecals"
+      "teamColorAttribute": "COLOR_0.r"
     }
   ],
   "positionSpace": "glTF asset-root meters (+Y up, +Z forward)",

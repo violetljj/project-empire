@@ -1,7 +1,10 @@
 //! Vertex animation textures for units (TASK-218 decision: skinned animation costs ~25 µs of CPU per unit,
 //! far too much for RTS armies). A unit is a static mesh per glTF primitive plus `VatMaterial`, which
 //! samples the baked pose in the vertex shader. Meshes and materials are shared, so Bevy draws a whole
-//! army instanced; per unit only the transform and `MeshTag` (clip + phase) differ.
+//! army instanced; per unit only the transform and `MeshTag` (clip, team, phase) differ.
+//!
+//! Single-mesh kinds (one `MAT_VAT_ATLAS` primitive) draw a whole unit as one mesh: `COLOR_0.r` marks the
+//! former `MAT_TEAM_COLOR` triangles, which take the team colour from the material's table.
 //!
 //! Bakes come from TASK-228 (`packages/assets-gen/vat/results/<unit>/`), copied to `assets/vat/<unit>/`.
 use bevy::asset::{embedded_asset, RenderAssetUsages};
@@ -23,6 +26,8 @@ const VAT_SHADER: &str = "embedded://empire_render/vat.wesl";
 const VAT_PREPASS_SHADER: &str = "embedded://empire_render/vat_prepass.wesl";
 const RIM_SHADER: &str = "embedded://empire_render/rim.wesl";
 const MAX_CLIPS: usize = 8;
+const MAX_TEAMS: usize = 8;
+const ATLAS_MATERIAL: &str = "MAT_VAT_ATLAS";
 
 #[derive(Clone, Copy, Debug, Default, ShaderType, Reflect)]
 pub struct VatParams {
@@ -34,6 +39,8 @@ pub struct VatParams {
     pub clip_count: u32,
     /// x first frame, y frame count, z duration in seconds, w 1 when looping.
     pub clips: [Vec4; MAX_CLIPS],
+    /// Linear team colours, picked by the tag's team bits where `COLOR_0.r` marks a team triangle.
+    pub teams: [Vec4; MAX_TEAMS],
 }
 
 #[derive(Asset, AsBindGroup, Reflect, Debug, Clone)]
@@ -62,12 +69,17 @@ impl MaterialExtension for VatExtension {
         layout: &MeshVertexBufferLayoutRef,
         _key: MaterialExtensionKey<Self>,
     ) -> Result<(), SpecializedMeshPipelineError> {
-        let vertex_layout = layout.0.get_layout(&[
+        let mut attributes = vec![
             Mesh::ATTRIBUTE_POSITION.at_shader_location(0),
             Mesh::ATTRIBUTE_NORMAL.at_shader_location(1),
             Mesh::ATTRIBUTE_UV_0.at_shader_location(2),
             ATTRIBUTE_VAT_ID.at_shader_location(8),
-        ])?;
+        ];
+        // Only single-mesh kinds keep `COLOR_0` (the team mask); Bevy then defines `VERTEX_COLORS`.
+        if layout.0.contains(Mesh::ATTRIBUTE_COLOR) {
+            attributes.push(Mesh::ATTRIBUTE_COLOR.at_shader_location(5));
+        }
+        let vertex_layout = layout.0.get_layout(&attributes)?;
         descriptor.vertex.buffers = vec![vertex_layout];
         Ok(())
     }
@@ -116,6 +128,7 @@ impl VatBake {
                 fps: num(&v["fps"])? as f32,
                 clip_count: clip_names.len() as u32,
                 clips,
+                teams: [Vec4::ZERO; MAX_TEAMS],
             },
             clip_names,
             primitives,
@@ -128,11 +141,17 @@ impl VatBake {
     }
 }
 
-/// Clip index in the low 3 bits, the clip's start time (seconds of `Time::elapsed_secs_wrapped`, the clock the
-/// shader's `globals.time` runs on) in milliseconds above. One-shots started now play from their first frame;
-/// for loops a small start offset only staggers neighbours.
-pub fn vat_tag(clip: u32, start_seconds: f32) -> MeshTag {
-    MeshTag::new((clip & 7) | (((start_seconds.max(0.0) * 1000.0) as u32) << 3))
+/// Clip index in bits 0-2, team in bits 3-5, the clip's start time (seconds of `Time::elapsed_secs_wrapped`, the
+/// clock the shader's `globals.time` runs on) in milliseconds above: an hour's wrap fits the 26 bits left.
+/// One-shots started now play from their first frame; for loops a small start offset only staggers neighbours.
+pub fn vat_tag(clip: u32, team: usize, start_seconds: f32) -> MeshTag {
+    let team = (team % MAX_TEAMS) as u32;
+    MeshTag::new((clip & 7) | (team << 3) | (((start_seconds.max(0.0) * 1000.0) as u32) << 6))
+}
+
+/// The same unit's tag with a new clip and start, keeping its team.
+pub fn retag(tag: &MeshTag, clip: u32, start_seconds: f32) -> MeshTag {
+    vat_tag(clip, ((tag.value >> 3) & 7) as usize, start_seconds)
 }
 
 impl VatBake {
@@ -170,13 +189,17 @@ pub fn load_bake_textures(assets: &AssetServer, unit: &str) -> (Handle<Image>, H
     )
 }
 
-/// A glTF primitive turned into a VAT mesh: bake ids added; skin, tangent, extra UV and vertex colour data
-/// dropped. New-style assets bake wear and colour variation into textures (ART_DIRECTION §11).
-pub fn vat_mesh(source: &Mesh, vertex_offset: u32) -> Option<Mesh> {
+/// A glTF primitive turned into a VAT mesh: bake ids added; skin, tangent and extra UV data dropped. Vertex
+/// colour is dropped too (new-style assets bake wear and colour variation into textures, ART_DIRECTION §11)
+/// unless it is a single-mesh kind's team mask.
+pub fn vat_mesh(source: &Mesh, vertex_offset: u32, team_mask: bool) -> Option<Mesh> {
     let count = source.count_vertices() as u32;
     let mut mesh = source.clone();
-    for attribute in [Mesh::ATTRIBUTE_TANGENT, Mesh::ATTRIBUTE_JOINT_INDEX, Mesh::ATTRIBUTE_JOINT_WEIGHT, Mesh::ATTRIBUTE_UV_1, Mesh::ATTRIBUTE_COLOR] {
+    for attribute in [Mesh::ATTRIBUTE_TANGENT, Mesh::ATTRIBUTE_JOINT_INDEX, Mesh::ATTRIBUTE_JOINT_WEIGHT, Mesh::ATTRIBUTE_UV_1] {
         mesh.remove_attribute(attribute);
+    }
+    if !team_mask {
+        mesh.remove_attribute(Mesh::ATTRIBUTE_COLOR);
     }
     mesh.attribute(Mesh::ATTRIBUTE_UV_0)?;
     mesh.insert_attribute(ATTRIBUTE_VAT_ID, VertexAttributeValues::Uint32((0..count).map(|i| vertex_offset + i).collect()));
@@ -235,15 +258,21 @@ pub fn build_unit_kind(
 ) -> Result<VatUnitKind, Box<VatBake>> {
     let Some(mesh) = gltf.meshes.first().and_then(|h| gltf_meshes.get(h)) else { return Err(Box::new(bake)) };
     let team_slot = gltf.named_materials.get("MAT_TEAM_COLOR").map(|h| h.id());
-    let extension = VatExtension { params: bake.params, positions: textures.0, normals: textures.1 };
+    let atlas = gltf.named_materials.get(ATLAS_MATERIAL).map(|h| h.id());
+    let mut params = bake.params;
+    for (slot, colour) in params.teams.iter_mut().zip(team_colours) {
+        *slot = colour.to_linear().to_vec4();
+    }
+    let extension = VatExtension { params, positions: textures.0, normals: textures.1 };
     // Every part keeps its own material (body, heraldry decal, equipment); parts sharing one share it.
     let mut own: Vec<(AssetId<GltfMaterial>, Handle<VatMaterial>)> = Vec::new();
     let mut parts = Vec::new();
     for &(index, offset) in &bake.primitives {
         let Some(primitive) = mesh.primitives.get(index) else { return Err(Box::new(bake)) };
         let Some(source) = meshes.get(&primitive.mesh) else { return Err(Box::new(bake)) };
-        let Some(vat) = vat_mesh(source, offset) else { return Err(Box::new(bake)) };
         let id = primitive.material.as_ref().map(|h| h.id());
+        let team_mask = atlas.is_some() && id == atlas && source.attribute(Mesh::ATTRIBUTE_COLOR).is_some();
+        let Some(vat) = vat_mesh(source, offset, team_mask) else { return Err(Box::new(bake)) };
         let material = match id {
             Some(id) if Some(id) == team_slot => None,
             Some(id) => match own.iter().find(|(seen, _)| *seen == id) {
@@ -268,7 +297,7 @@ pub fn build_unit_kind(
 
 /// Spawn one unit: a root with the transform, and one child per mesh part sharing the root's tag.
 pub fn spawn_unit(commands: &mut Commands, kind: &VatUnitKind, transform: Transform, team: usize, clip: &str, phase: f32) -> Entity {
-    let tag = vat_tag(kind.bake.clip(clip), phase);
+    let tag = vat_tag(kind.bake.clip(clip), team, phase);
     let aabb = bake_aabb(&kind.bake);
     commands.spawn((transform, Visibility::default())).with_children(|unit| {
         // `EMPIRE_LAB_VAT_PARTS=team` draws only the small team-colour part: a stand-in for a low-poly unit.

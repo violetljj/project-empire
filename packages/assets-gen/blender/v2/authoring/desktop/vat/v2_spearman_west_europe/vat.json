@@ -2,7 +2,7 @@
   "formatVersion": 1,
   "assetId": "v2_spearman_west_europe",
   "blenderVersion": "5.3.0",
-  "sourceSha256": "595a2737a2e197700f8392e1d36ca6d5a74566840c62617a912d03a96a949eda",
+  "sourceSha256": "f0a3d2ef3c6135d35d84484f4939ae3bd4ac31a9cab20d7bb6322c7d46ffb342",
   "fps": 30,
   "vertices": 5503,
   "frames": 251,
@@ -13,79 +13,9 @@
       "primitive": 0,
       "positionAccessor": 0,
       "vertexOffset": 0,
-      "vertexCount": 1323,
+      "vertexCount": 5503,
       "isTeamColor": false,
-      "region": "Skin"
-    },
-    {
-      "node": 27,
-      "mesh": 0,
-      "primitive": 1,
-      "positionAccessor": 7,
-      "vertexOffset": 1323,
-      "vertexCount": 849,
-      "isTeamColor": false,
-      "region": "Skin"
-    },
-    {
-      "node": 27,
-      "mesh": 0,
-      "primitive": 2,
-      "positionAccessor": 14,
-      "vertexOffset": 2172,
-      "vertexCount": 2045,
-      "isTeamColor": false,
-      "region": "Skin"
-    },
-    {
-      "node": 27,
-      "mesh": 0,
-      "primitive": 3,
-      "positionAccessor": 21,
-      "vertexOffset": 4217,
-      "vertexCount": 114,
-      "isTeamColor": true,
-      "region": "Surcoat"
-    },
-    {
-      "node": 27,
-      "mesh": 0,
-      "primitive": 4,
-      "positionAccessor": 28,
-      "vertexOffset": 4331,
-      "vertexCount": 189,
-      "isTeamColor": false,
-      "region": "Skin"
-    },
-    {
-      "node": 27,
-      "mesh": 0,
-      "primitive": 5,
-      "positionAccessor": 35,
-      "vertexOffset": 4520,
-      "vertexCount": 49,
-      "isTeamColor": false,
-      "region": "HeraldryDecals"
-    },
-    {
-      "node": 27,
-      "mesh": 0,
-      "primitive": 6,
-      "positionAccessor": 42,
-      "vertexOffset": 4569,
-      "vertexCount": 480,
-      "isTeamColor": false,
-      "region": "Clothing"
-    },
-    {
-      "node": 27,
-      "mesh": 0,
-      "primitive": 7,
-      "positionAccessor": 49,
-      "vertexOffset": 5049,
-      "vertexCount": 454,
-      "isTeamColor": false,
-      "region": "Clothing"
+      "teamColorAttribute": "COLOR_0.r"
     }
   ],
   "positionSpace": "glTF asset-root meters (+Y up, +Z forward)",
