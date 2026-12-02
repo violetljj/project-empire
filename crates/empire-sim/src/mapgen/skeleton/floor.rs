@@ -65,12 +65,12 @@ impl PlacedResources {
 /// Walk the final wire document with the same obstacle footprints and bridge
 /// railing rules as the live simulation. Count diagonal travel as 1.414 tiles
 /// and never allow a diagonal shortcut through the corner of two obstacles.
-struct WalkMap {
+pub(super) struct WalkMap {
     nav: NavGrid,
     open: Vec<bool>,
 }
 impl WalkMap {
-    fn new(map: &MapDocument, registry: &ContentRegistry) -> Self {
+    pub(super) fn new(map: &MapDocument, registry: &ContentRegistry) -> Self {
         let mut nav = NavGrid::new(map);
         for p in &map.placements {
             if is_bridge_prop(&p.def_id) && registry.find_entity(&p.def_id).is_none() {
@@ -147,7 +147,7 @@ impl WalkMap {
         }
         dist
     }
-    fn flood(&self, roots: &[Point], admit: impl Fn(Point) -> bool) -> Vec<bool> {
+    pub(super) fn flood(&self, roots: &[Point], admit: impl Fn(Point) -> bool) -> Vec<bool> {
         let mut seen = vec![false; self.open.len()];
         let mut pending = VecDeque::new();
         for &p in roots {

@@ -27,6 +27,7 @@ fn corridor() -> NavGrid {
         placements: Vec::new(),
         player_starts: Vec::new(),
         bridges: None,
+        territory: None,
         triggers: Vec::new(),
     });
     for (y, height) in [(0, 40), (48, 16), (72, 44)] {

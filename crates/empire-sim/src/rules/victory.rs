@@ -55,6 +55,9 @@ pub(super) fn defeat_player(
         subject.overlord_id = lord;
         subject.vassal_tax_remainders = None;
     }
+    if let Some(territory) = &mut world.territory {
+        territory.release_control(player_id);
+    }
     world.events.push(SimEvent::PlayerDefeated {
         tick: world.tick,
         player_id,
@@ -88,6 +91,10 @@ pub(super) fn remove_defeated_assets(world: &mut World) {
 
 pub(super) fn step(world: &mut World) {
     if world.game_over.is_some() {
+        return;
+    }
+    if world.territory.is_some() {
+        regional_conquest(world);
         return;
     }
     let mode = world.config.victory_mode.unwrap_or(VictoryMode::Standard);
@@ -185,6 +192,23 @@ pub(super) fn step(world: &mut World) {
     }
     if mode == VictoryMode::Standard {
         countdown(world, &survivors, &sites);
+    }
+}
+
+fn regional_conquest(world: &mut World) {
+    let mut live = world.players.values().filter(|player| !player.defeated);
+    let Some(first) = live.next() else {
+        world.all_players_defeated = !world.players.is_empty();
+        return;
+    };
+    let winning_team = world.players[&sovereign(world, first.player_id)].team;
+    if live.all(|player| world.players[&sovereign(world, player.player_id)].team == winning_team)
+        && world
+            .players
+            .values()
+            .any(|player| player.team != winning_team)
+    {
+        finish(world, winning_team, "conquest");
     }
 }
 

@@ -268,6 +268,22 @@ impl<'a> Board<'a> {
             }
         }
     }
+    /// Map the placement log slots used by skeleton sites to their final document indices.
+    pub(super) fn retained_placement_indices(&self) -> Vec<Option<i32>> {
+        let mut next = 0;
+        self.placements
+            .iter()
+            .enumerate()
+            .map(|(index, p)| {
+                (self.placement_at[p.tile_y * self.w + p.tile_x] == index + 1).then(|| {
+                    let index = next;
+                    next += 1;
+                    index
+                })
+            })
+            .collect()
+    }
+
     pub fn finish(mut self, c: &MapGeneratorConfig) -> MapDocument {
         let mut slot = 0;
         self.placements.retain(|p| {
@@ -288,6 +304,7 @@ impl<'a> Board<'a> {
             placements: self.placements,
             player_starts: self.starts,
             bridges: Some(self.bridges),
+            territory: None,
             triggers: vec![],
         }
     }

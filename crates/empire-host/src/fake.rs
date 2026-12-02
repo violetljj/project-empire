@@ -216,6 +216,9 @@ impl SimRunner for FakeSim {
         out.remembered.clear();
         out.city_entities.clear();
         out.city_player = None;
+        out.regions = None;
+        out.hegemony_progress = None;
+        out.region_blockers.clear();
         out.reinforcement_costs.clear();
         out.regiment_rules = None;
     }

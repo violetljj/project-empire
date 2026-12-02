@@ -156,7 +156,8 @@ impl EngineRunner {
             &world.events[first_event..],
             &self.trained,
         );
-        self.notices.observe(world, self.viewer, &world.events[first_event..]);
+        self.notices
+            .observe(world, self.viewer, &world.events[first_event..]);
         actor_view::update_deaths(
             &mut self.corpses,
             self.engine.world(),
@@ -178,7 +179,8 @@ impl SimRunner for EngineRunner {
         out.outcome.clone_from(&self.endgame.outcome);
         out.summary.clone_from(&self.endgame.summary);
         out.notices.clone_from(&self.notices.recent);
-        out.last_under_attack.clone_from(&self.notices.last_under_attack);
+        out.last_under_attack
+            .clone_from(&self.notices.last_under_attack);
         out.map_width_tiles = w.map.width as u32;
         out.map_height_tiles = w.map.height as u32;
         out.model_ids = Arc::clone(&self.models);
@@ -193,6 +195,14 @@ impl SimRunner for EngineRunner {
             last_seen::hide_live_details(w, &mut player);
             Arc::new(player)
         });
+        out.regions = match out.player_view.as_deref() {
+            Some(player) => player.regions.clone(),
+            None => w.region_views(self.viewer),
+        };
+        out.hegemony_progress = w.hegemony_progress(self.viewer);
+        out.region_blockers.clear();
+        out.region_blockers
+            .extend(w.visible_region_blockers(self.viewer));
         out.project_city(w);
         out.reinforcement_costs.clear();
         out.regiment_rules = w

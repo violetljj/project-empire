@@ -1,5 +1,6 @@
 //! Repeatable desktop review matches on the built-in Blackwood Pass seed.
 mod battle;
+mod border_war;
 mod city_life;
 mod economy;
 mod fog;
@@ -41,6 +42,14 @@ fn create_runner(
     registry: ContentRegistry,
     mut config: MatchConfig,
 ) -> io::Result<EngineRunner> {
+    if name == "border_war" {
+        return border_war::showcase(registry, config);
+    }
+    if name != "opening" {
+        // These review fixtures rearrange placements. The generated region layer indexes the
+        // opening map and belongs to that map alone.
+        config.map.territory = None;
+    }
     let start = config
         .map
         .player_starts
@@ -60,7 +69,7 @@ fn create_runner(
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
                 format!(
-                    "unknown desktop scenario {name:?}; expected opening, economy, battle, town, city_life, regiment_clash or fog"
+                    "unknown desktop scenario {name:?}; expected opening, economy, battle, town, city_life, regiment_clash, border_war or fog"
                 ),
             ));
         }

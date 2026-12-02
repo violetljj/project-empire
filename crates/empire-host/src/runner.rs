@@ -9,8 +9,8 @@ pub use empire_contracts::generated::{
 };
 use empire_contracts::{
     generated::{
-        AgeDef, CivilizationDef, DesktopEntityActivity, DesktopHudNotice, ResourceBundle,
-        ResourceType, SimCommand, SimEvent, TechDef, Vec2i,
+        AgeDef, CivilizationDef, DesktopEntityActivity, DesktopHudNotice, HegemonyProgress,
+        RegionView, ResourceBundle, ResourceType, SimCommand, SimEvent, TechDef, Vec2i,
     },
     map::MapDocument,
 };
@@ -98,6 +98,9 @@ pub struct WorldView {
     /// Last observations on explored tiles that are no longer visible, sorted by ID.
     pub remembered: Vec<RememberedView>,
     pub player_view: Option<Arc<empire_sim::engine::PlayerView>>,
+    pub regions: Option<Vec<RegionView>>,
+    pub hegemony_progress: Option<HegemonyProgress>,
+    pub region_blockers: BTreeSet<u32>,
     /// City details for this seat's homes, workplaces and residents, including its sheltered residents.
     pub city_entities: BTreeMap<u32, CityEntityView>,
     pub city_player: Option<CityPlayerView>,

@@ -114,6 +114,7 @@ fn ts_campaign_orders_on_filtered_views() {
         player_starts: Vec::new(),
         placements: config.placements,
         bridges: None,
+        territory: None,
         triggers: Vec::new(),
     };
     let engine = Engine::new(

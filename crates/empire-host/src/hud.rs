@@ -281,6 +281,8 @@ impl HudState {
             rally_point: rally_point.cloned(),
             state: DesktopHudState {
                 regiments: view.regiments.clone(),
+                regions: frame.regions.clone(),
+                hegemony_progress: frame.hegemony_progress.clone(),
                 engagement_forecast,
                 prosperity: frame.city_player.as_ref().map(|city| city.prosperity),
                 need_gaps: frame

@@ -6,6 +6,7 @@ use empire_contracts::generated::{
 use crate::engine::World;
 
 use super::diplomacy::{hostile, release_vassal, set_realm_stance, stock_mut, swear_fealty};
+use super::regional_terms;
 use super::victory::{defeat_player, remove_defeated_assets};
 use super::weariness::VASSAL_TAX_PCT;
 
@@ -27,13 +28,17 @@ fn eligible(world: &World, a: i32, b: i32, kind: TermsKind) -> bool {
                 && b_player.overlord_id.is_none()))
 }
 
-fn resolve(world: &mut World, offer: DiplomaticOffer, accepted: bool) {
-    let subject = offer.subject_id;
-    let other = if subject == offer.from_player_id {
+fn other_party(offer: &DiplomaticOffer) -> i32 {
+    if offer.subject_id == offer.from_player_id {
         offer.to_player_id
     } else {
         offer.from_player_id
-    };
+    }
+}
+
+fn resolve(world: &mut World, offer: DiplomaticOffer, accepted: bool) {
+    let subject = offer.subject_id;
+    let other = other_party(&offer);
     world.terms_offers.remove(&(offer.id as u32));
     world.human_terms_offer_ids.remove(&(offer.id as u32));
     world.events.push(SimEvent::TermsResolved {
@@ -47,24 +52,23 @@ fn resolve(world: &mut World, offer: DiplomaticOffer, accepted: bool) {
     if !accepted {
         return;
     }
+    regional_terms::accept(world, &offer, other);
     match offer.kind {
         TermsKind::Peace => {
-            let gold = offer
-                .tribute
-                .and_then(|gift| gift.gold)
-                .expect("peace offers include gold");
-            world
-                .players
-                .get_mut(&subject)
-                .expect("subject owns a seat")
-                .resources
-                .gold -= gold;
-            world
-                .players
-                .get_mut(&other)
-                .expect("recipient owns a seat")
-                .resources
-                .gold += gold;
+            if let Some(gold) = offer.tribute.and_then(|gift| gift.gold) {
+                world
+                    .players
+                    .get_mut(&subject)
+                    .expect("subject owns a seat")
+                    .resources
+                    .gold -= gold;
+                world
+                    .players
+                    .get_mut(&other)
+                    .expect("recipient owns a seat")
+                    .resources
+                    .gold += gold;
+            }
             set_realm_stance(
                 world,
                 subject,
@@ -151,7 +155,8 @@ pub(super) fn command(world: &mut World, command: &SimCommand) -> bool {
             let accepted = *accept
                 && funded
                 && offer.expires_tick > world.tick as i32
-                && eligible(world, from, offer.from_player_id, offer.kind);
+                && eligible(world, from, offer.from_player_id, offer.kind)
+                && regional_terms::valid(world, &offer, other_party(&offer));
             resolve(world, offer, accepted);
         }
         SimCommand::ProposeTerms {
@@ -175,7 +180,9 @@ pub(super) fn command(world: &mut World, command: &SimCommand) -> bool {
             if duplicate {
                 return true;
             }
-            let tribute = (kind == TermsKind::Peace).then(|| DiplomaticOfferTribute {
+            let legacy = world.territory.is_none();
+            let other = if *subject == from { *to } else { from };
+            let tribute = (legacy && kind == TermsKind::Peace).then(|| DiplomaticOfferTribute {
                 food: None,
                 wood: None,
                 stone: None,
@@ -192,7 +199,9 @@ pub(super) fn command(world: &mut World, command: &SimCommand) -> bool {
                 kind,
                 subject_id: *subject,
                 tribute,
-                tribute_rate_pct: (kind == TermsKind::Vassalage).then_some(VASSAL_TAX_PCT),
+                tribute_rate_pct: (legacy && kind == TermsKind::Vassalage)
+                    .then_some(VASSAL_TAX_PCT),
+                regional_terms: regional_terms::propose(world, *subject, other, kind),
                 expires_tick: world.tick as i32 + OFFER_DURATION_TICKS,
             };
             world.next_terms_offer_id += 1;
@@ -213,12 +222,14 @@ pub(super) fn command(world: &mut World, command: &SimCommand) -> bool {
 }
 
 pub(super) fn step(world: &mut World) {
+    regional_terms::step(world);
     let expired: Vec<_> = world
         .terms_offers
         .values()
         .filter(|offer| {
             world.tick as i32 >= offer.expires_tick
                 || !eligible(world, offer.from_player_id, offer.to_player_id, offer.kind)
+                || !regional_terms::valid(world, offer, other_party(offer))
         })
         .cloned()
         .collect();

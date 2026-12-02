@@ -37,6 +37,7 @@ pub(super) struct Target<'a> {
     local: i32,
     pub(super) outward: DiplomaticStance,
     mutual: bool,
+    region_blocker: bool,
 }
 
 impl<'a> Target<'a> {
@@ -48,6 +49,7 @@ impl<'a> Target<'a> {
             actor,
             local,
             outward,
+            region_blocker: frame.view.region_blockers.contains(&actor.view.id),
             mutual: outward == DiplomaticStance::Ally
                 && frame.stance(owner, local) == DiplomaticStance::Ally,
         }
@@ -102,7 +104,8 @@ impl<'a> Target<'a> {
     }
 
     pub(super) fn threatening(&self) -> bool {
-        self.actor.view.owner_id == GAIA && (self.actor.tags("predator") || self.actor.enraged())
+        self.actor.view.owner_id == GAIA
+            && (self.region_blocker || self.actor.tags("predator") || self.actor.enraged())
     }
 
     fn attackable(&self) -> bool {

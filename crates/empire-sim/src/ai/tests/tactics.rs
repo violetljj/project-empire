@@ -45,6 +45,7 @@ fn ts_tactics_and_scout_memory_on_filtered_views() {
         player_starts: Vec::new(),
         placements: config.placements,
         bridges: None,
+        territory: None,
         triggers: Vec::new(),
     };
     let registry =

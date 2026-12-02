@@ -173,6 +173,7 @@ fn check_realized_symmetry(def: &MapSkeletonDef, layout: &Layout) {
         player_starts: layout.starts.clone(),
         placements: homes.iter().chain(&sites).flatten().cloned().collect(),
         bridges: None,
+        territory: None,
         triggers: vec![],
     };
     map.placements

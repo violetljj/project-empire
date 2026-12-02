@@ -1,6 +1,6 @@
 use empire_contracts::generated::{
-    CivilizationDef, DesktopHudActionKind as Kind, DiplomaticStance, EffectHookEvent, EntityDef,
-    ResourceBundle, SimCommand, SimCommandProposeTermsKind, TermsKind,
+    CivilizationDef, DesktopHudActionKind as Kind, DiplomaticOffer, DiplomaticStance,
+    EffectHookEvent, EntityDef, ResourceBundle, SimCommand, SimCommandProposeTermsKind, TermsKind,
 };
 use empire_sim::engine::PlayerView;
 use serde_json::Value;
@@ -12,7 +12,7 @@ impl CommandCard<'_> {
     pub(super) fn terms(&mut self) {
         let view = self.view;
         let player_id = view.player_id;
-        let active = |offer: &&empire_contracts::generated::DiplomaticOffer| {
+        let active = |offer: &&DiplomaticOffer| {
             offer.to_player_id == player_id && i64::from(offer.expires_tick) > i64::from(view.tick)
         };
         for offer in view.incoming_offers.iter().filter(active) {
@@ -27,11 +27,12 @@ impl CommandCard<'_> {
             } else {
                 "对方"
             };
+            let terms = regional_terms(self.frame, offer);
             for (accept, verb) in [(true, "接受"), (false, "拒绝")] {
                 self.offer(
                     format!("terms/{}/{accept}", offer.id),
                     Kind::Terms,
-                    format!("{verb}{sender}的条款（{subject}{kind}）"),
+                    format!("{verb}{sender}的条款（{subject}{kind}{terms}）"),
                     true,
                     None,
                     HudAction::Command(SimCommand::RespondTerms {
@@ -98,6 +99,42 @@ impl CommandCard<'_> {
             })
             .map_or_else(|| format!("席位 {id}"), |civ| civ.display_name.clone())
     }
+}
+
+fn regional_terms(frame: &WorldView, offer: &DiplomaticOffer) -> String {
+    let Some(regional) = &offer.regional_terms else {
+        return String::new();
+    };
+    let regions = frame
+        .native_map
+        .as_ref()
+        .and_then(|map| map.territory.as_ref());
+    let name = |id: &str| {
+        regions
+            .and_then(|territory| territory.regions.iter().find(|region| region.id == id))
+            .map_or("地区", |region| region.name.as_str())
+    };
+    let mut label = String::new();
+    if let Some(ids) = &regional.cede_region_ids {
+        let names = ids.iter().map(|id| name(id)).collect::<Vec<_>>();
+        label.push_str(&format!("，割让{}", names.join("、")));
+    }
+    if let Some(payments) = &regional.tribute_by_region {
+        let summaries = payments
+            .iter()
+            .map(|payment| {
+                format!(
+                    "{}每{}秒{}金",
+                    name(&payment.region_id),
+                    f64::from(payment.interval_ticks)
+                        / f64::from(empire_contracts::generated::SIM_TPS),
+                    payment.gold
+                )
+            })
+            .collect::<Vec<_>>();
+        label.push_str(&format!("，纳贡{}", summaries.join("、")));
+    }
+    label
 }
 
 pub(super) fn research_factor(frame: &WorldView, view: &PlayerView) -> i64 {
