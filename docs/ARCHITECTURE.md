@@ -190,3 +190,15 @@ Windows Core Ultra 7 251HX、Node 24.16。固定 4 个 P 核与 AboveNormal 优�
 | `forest_entities`、`resource_points` | 按内容的 `tree` 标签和采集结点归类，索引指向 `initial_entities`。资源点同时给出资源类型和开局储量。 |
 
 渲染静态地表可直接使用此资源。运行后的位置、存亡、可见性和归属由本席过滤后的 `WorldView` 驱动。
+
+### 3.9 竖切片工单通用规则（TASK-244 至 TASK-250）
+
+依据 [GDD §0](./GDD.md#0-桌面版核心玩法-v12026-12-03-定)，在 Rust 模拟核上搭桌面版的新底盘。
+
+1. **新旧规则并存**：新底盘由对局级规则集开关启用（`ruleset: desktop_v1`，写进内容包和 `MatchConfig`）。旧内容包的固定指令对照（`tools/sim-parity`）不得回退，它是规则引擎的回归门禁。
+2. **契约先行**：模拟工单先由 Codex 在 `packages/contracts` 起草 Zod schema 并生成 Rust 类型，单独提交，主代理审定后再接处理器。审定记录写在工单里。
+3. **零特判**：模拟核里不出现文明 id 或兵种 id，参数全部来自 `packages/data/src/packs/desktop/**`。
+4. **确定性**：定点数、`BTreeMap`、固定分块归约；AI 只读 `PlayerView`。相同种子与指令，重放哈希一致。
+5. **看得见再交付**：每张模拟工单附一个宿主场景（`EMPIRE_SCENARIO=<名字>`），主代理能在桌面客户端里直接看到新规则在运转。单测只测核心不变量，日常测试 < 2 秒。
+6. **分工**：新状态由 Codex 经宿主视图暴露（`empire-host`），画面与 HUD 由主代理在 TASK-249 里做。
+7. **小步提交**：每一步编过、门禁全绿就提交；门禁按 AGENTS.md §4.1.1。需要改引擎公共文件（`engine/entity.rs`、`engine/commands.rs` 等）时单独提交，并在汇报里写明。
