@@ -162,7 +162,24 @@ fn hash01(id: u32, salt: u32) -> f32 {
 }
 
 fn v2_exists(path: &str) -> bool {
-    asset_root().join(path).exists()
+    use std::collections::BTreeSet;
+    use std::sync::OnceLock;
+    static FILES: OnceLock<BTreeSet<String>> = OnceLock::new();
+    FILES.get_or_init(|| {
+        let root = asset_root();
+        let mut files = BTreeSet::new();
+        for entry in std::fs::read_dir(root.join("models/v2")).into_iter().flatten().flatten() {
+            if entry.path().extension().is_some_and(|ext| ext == "glb") {
+                files.insert(format!("models/v2/{}", entry.file_name().to_string_lossy()));
+            }
+        }
+        for entry in std::fs::read_dir(root.join("vat")).into_iter().flatten().flatten() {
+            if entry.path().join("vat.json").is_file() {
+                files.insert(format!("vat/{}/vat.json", entry.file_name().to_string_lossy()));
+            }
+        }
+        files
+    }).contains(path)
 }
 
 /// The unit model for a definition: its own v2 model if there is one, otherwise the closest role in
@@ -224,7 +241,20 @@ fn seat(field: &BattlefieldMap, owner: i32) -> Option<(Option<&str>, usize)> {
 
 /// The visual key of a definition: the content's key when the opening used it, else the id itself.
 fn visual_key<'a>(field: &'a BattlefieldMap, def_id: &'a str) -> &'a str {
-    field.initial_entities.iter().find(|e| e.def_id == def_id).map_or(def_id, |e| e.visual_asset_key.as_str())
+    use std::sync::{Arc, Mutex, Weak};
+    use empire_contracts::map::MapDocument;
+    struct Index { map: Weak<MapDocument>, definitions: BTreeMap<String, usize> }
+    static INDEX: Mutex<Index> = Mutex::new(Index { map: Weak::new(), definitions: BTreeMap::new() });
+    let mut index = INDEX.lock().expect("actor visual index");
+    let map = Arc::downgrade(&field.document);
+    if !index.map.ptr_eq(&map) {
+        index.map = map;
+        index.definitions.clear();
+        for (i, entity) in field.initial_entities.iter().enumerate() {
+            index.definitions.entry(entity.def_id.clone()).or_insert(i);
+        }
+    }
+    index.definitions.get(def_id).map_or(def_id, |&i| field.initial_entities[i].visual_asset_key.as_str())
 }
 
 fn decide_look(field: &BattlefieldMap, def_id: &str, owner: i32, id: u32, library: &mut UnitLibrary, assets: &AssetServer) -> Look {
@@ -332,8 +362,7 @@ fn sync_actors(
     mut tags: Query<&mut MeshTag>,
     time: Res<Time>,
     mut canopy: Option<ResMut<Canopy>>,
-    descendants: Query<&Children>,
-    crowns: Query<&canopy::CutOutCrown>,
+    interiors: Query<&CanopyInterior>,
     placeholders: Option<Res<PlaceholderKit>>,
 ) {
     let clock = time.elapsed_secs_wrapped();
@@ -355,8 +384,10 @@ fn sync_actors(
     let gone: Vec<u32> = actors.by_id.keys().copied().filter(|id| !carried(id)).collect();
     for id in gone {
         for tree in canopy.as_mut().map_or_else(Vec::new, |c| c.fell(id)) {
-            if let Some(&root) = actors.by_id.get(&tree) {
-                canopy::open_edge(&mut commands, root, &descendants, &crowns);
+            if let Some(&root) = actors.by_id.get(&tree)
+                && let Ok(interior) = interiors.get(root)
+            {
+                canopy::open_edge(&mut commands, &assets, root, interior);
             }
         }
         let Some(entity) = actors.by_id.remove(&id) else { continue };
@@ -436,9 +467,13 @@ fn sync_actors(
                 let yaw = if team.is_none() { Quat::from_rotation_y(hash01(e.id, 3) * std::f32::consts::TAU) } else { facing(e) };
                 let building = team.is_some();
                 let half = e.radius_milli as f32 / 1000.0;
+                // Inside a closed stand a tree stands as its card-reduced model, when it has one.
+                let interior = canopy.as_ref().is_some_and(|c| c.is_interior(e.id));
+                let lod = interior.then(|| canopy::interior_model(&path)).filter(|lod| v2_exists(lod));
                 // The model is a child, so a building can rise out of the ground under fixed marks.
+                let shown = lod.unwrap_or_else(|| path.clone());
                 let model = commands
-                    .spawn((WorldAssetRoot(assets.load(GltfAssetLabel::Scene(0).from_asset(path))), Transform::from_scale(Vec3::splat(scale))))
+                    .spawn((WorldAssetRoot(assets.load(GltfAssetLabel::Scene(0).from_asset(shown))), Transform::from_scale(Vec3::splat(scale))))
                     .id();
                 if let Some(team) = team {
                     commands.entity(model).insert(Team(team));
@@ -450,8 +485,8 @@ fn sync_actors(
                     ActorMark::new(e, building, false, feedback::estimated_height(half)),
                 ));
                 root.add_child(model);
-                if canopy.as_ref().is_some_and(|c| c.is_interior(e.id)) {
-                    root.insert(CanopyInterior);
+                if interior {
+                    root.insert(CanopyInterior { model, full: path, scale });
                 }
                 if building {
                     root.insert(BuildingModel { model, half, height: None });

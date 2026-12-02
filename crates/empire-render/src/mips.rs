@@ -108,7 +108,7 @@ fn textures(m: &StandardMaterial) -> impl Iterator<Item = AssetId<Image>> + '_ {
 }
 
 /// The base level followed by every reduced level, and the number of levels.
-pub(crate) fn mip_chain(base: Vec<u8>, mut w: usize, mut h: usize) -> (Vec<u8>, u32) {
+fn mip_chain(base: Vec<u8>, mut w: usize, mut h: usize) -> (Vec<u8>, u32) {
     let target = coverage(&base, 1.0);
     let cut_out = target > 0.0 && target < 1.0;
     let mut level = base.clone();
