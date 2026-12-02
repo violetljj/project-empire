@@ -37,6 +37,20 @@ pub struct AgeBranchMechanic {
     pub transitions: Vec<AgeBranchMechanicTransitions>,
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub enum AgeProgressSource {
+    #[serde(rename = "prosperity")]
+    Prosperity,
+    #[serde(rename = "plunder")]
+    Plunder,
+    #[serde(rename = "renown")]
+    Renown,
+    #[serde(rename = "trade_scale")]
+    TradeScale,
+    #[serde(rename = "food")]
+    Food,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct CivMechanics {
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -51,6 +65,31 @@ pub struct CivMechanics {
     pub plunder: Option<PlunderMechanic>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub packable: Option<PackableMechanic>,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub enum DesktopHudAgeProgressTargetAge {
+    #[serde(rename = "feudal")]
+    Feudal,
+    #[serde(rename = "castle")]
+    Castle,
+    #[serde(rename = "imperial")]
+    Imperial,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct DesktopHudAgeProgressSources {
+    pub kind: AgeProgressSource,
+    pub points: i32,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct DesktopHudAgeProgress {
+    #[serde(rename = "targetAge")]
+    pub target_age: DesktopHudAgeProgressTargetAge,
+    pub current: i32,
+    pub threshold: i32,
+    pub sources: Vec<DesktopHudAgeProgressSources>,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -82,6 +121,8 @@ pub struct DesktopHudMechanics {
     #[serde(rename = "plunderBalance")]
     pub plunder_balance: i32,
     pub pastures: Vec<DesktopHudPasture>,
+    #[serde(rename = "ageProgress", skip_serializing_if = "Option::is_none")]
+    pub age_progress: Option<DesktopHudAgeProgress>,
     #[serde(rename = "pendingAgeBranch", skip_serializing_if = "Option::is_none")]
     pub pending_age_branch: Option<DesktopHudMechanicsPendingAgeBranch>,
     #[serde(rename = "packedBuildingCount")]

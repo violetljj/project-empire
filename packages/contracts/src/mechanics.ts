@@ -21,9 +21,25 @@ export const DesktopHudPastureSchema = z.object({
 });
 export type DesktopHudPasture = z.infer<typeof DesktopHudPastureSchema>;
 
+export const AgeProgressSourceSchema = z.enum(['prosperity', 'plunder', 'renown', 'trade_scale', 'food']);
+export type AgeProgressSource = z.infer<typeof AgeProgressSourceSchema>;
+
+/** All values are progress points after the civilization's conversion rules. */
+export const DesktopHudAgeProgressSchema = z.object({
+  targetAge: advanceAge,
+  current: nonnegative.max(0x7fff_ffff),
+  threshold: positive.max(0x7fff_ffff),
+  sources: z.array(z.object({
+    kind: AgeProgressSourceSchema,
+    points: nonnegative.max(0x7fff_ffff),
+  })).min(1),
+});
+export type DesktopHudAgeProgress = z.infer<typeof DesktopHudAgeProgressSchema>;
+
 export const DesktopHudMechanicsSchema = z.object({
   plunderBalance: nonnegative,
   pastures: z.array(DesktopHudPastureSchema),
+  ageProgress: DesktopHudAgeProgressSchema.optional(),
   pendingAgeBranch: z.object({
     targetAge: advanceAge,
     choices: z.array(z.object({ id: definitionId, displayName: z.string().min(1) })).min(2).max(3),
