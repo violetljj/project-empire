@@ -46,4 +46,4 @@
 **约束**：整数和定点数；克制倍率、队形间距、补员价格都放在 `packages/data/src/packs/desktop/**`；Rust 类型由生成器出。
 
 **审定记录**
-- （待 Codex 提交后补提交号）
+- `16776482`（2026-12-03）：通过。内容、`reinforce`、编队视图、交战预判与 `charge_blocked` 事件都与清单一致；另在 AI 的 `PlayerView` 上加了可选 `regiments`，AI 只能经它读编队，符合不作弊原则，接受。
