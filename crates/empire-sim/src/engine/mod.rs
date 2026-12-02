@@ -158,7 +158,8 @@ impl Engine {
         Ok(engine)
     }
 
-    pub(crate) fn install_gameplay_systems(&mut self) {
+    /// Install the standard phase pipeline on a fresh engine, including one opened for replay.
+    pub fn install_gameplay_systems(&mut self) {
         self.add_system(crate::economy::EconomySystem::default());
         self.add_system(crate::rules::RulesSystem);
         self.add_system(crate::nav::MovementSystem::default());
@@ -374,6 +375,7 @@ impl Engine {
             return Err(EngineError("replay recording disabled".into()));
         }
         Ok(ReplayDocument {
+            ruleset: cfg.ruleset,
             format_version: 1,
             simulation_version: Some("m24".into()),
             seed: cfg.seed,

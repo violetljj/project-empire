@@ -229,6 +229,8 @@ fn actor_ids(command: &SimCommand) -> impl Iterator<Item = i64> + '_ {
             &[],
         ),
         Train { building_id, .. }
+        | SetWorkerSlots { building_id, .. }
+        | SetWorkPriority { building_id, .. }
         | CancelTrain { building_id, .. }
         | Research { building_id, .. }
         | Ungarrison { building_id, .. }
@@ -237,6 +239,8 @@ fn actor_ids(command: &SimCommand) -> impl Iterator<Item = i64> + '_ {
         | UpgradeTurret { building_id, .. } => (&[], Some(*building_id), &[]),
         SetRally { building_ids, .. } => (&[], None, building_ids),
         MarketTrade { .. }
+        | Draft { .. }
+        | Disband { .. }
         | SetDiplomacy { .. }
         | ProposeTerms { .. }
         | RespondTerms { .. }

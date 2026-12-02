@@ -171,6 +171,14 @@ impl World {
         let mut defs = self.base_defs.clone();
         let mut build_power = std::collections::BTreeMap::new();
         for d in defs.values_mut() {
+            if let Some(city) = &self.residents
+                && city.is_town_center(d)
+                && let Some(production) = &mut d.production
+            {
+                production
+                    .trainable_ids
+                    .retain(|id| id != city.resident_def_id());
+            }
             let mut power = d.gatherer.as_ref().map(|g| g.build_power_per_tick * 1000);
             for t in &techs {
                 if let Some(rename) = t["displayNameOverrides"][&d.id].as_str() {

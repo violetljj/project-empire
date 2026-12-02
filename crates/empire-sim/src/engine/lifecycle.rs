@@ -165,7 +165,11 @@ impl World {
                 let d = &p.resolved_defs[&e.def_id];
                 p.population += d.population_cost;
                 if e.is_complete {
-                    p.population_cap += d.population_provided
+                    p.population_cap += self
+                        .residents
+                        .as_ref()
+                        .and_then(|city| city.house_capacity(e.id))
+                        .unwrap_or(d.population_provided);
                 }
             }
         }

@@ -11,6 +11,7 @@ mod market;
 mod production;
 mod production_world;
 mod release_garrison;
+pub mod residents;
 mod resources;
 mod season_world;
 mod seasons;
