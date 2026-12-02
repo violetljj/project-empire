@@ -1,6 +1,6 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
-  "$comment": "Source SHA-256 75ec9c6bba49879e6796c2eba07fec258e8b207cf28039c0c9aa75cee96e3ca1",
+  "$comment": "Source SHA-256 da209ab3369c7fd60358ab6801d3a418f3672c1f717fc2e2e228b54297bdab80",
   "definitions": {
     "AgeId": {
       "type": "string",
@@ -328,6 +328,13 @@
         "stone"
       ]
     },
+    "RulesetId": {
+      "type": "string",
+      "enum": [
+        "legacy",
+        "desktop_v1"
+      ]
+    },
     "SeasonId": {
       "type": "string",
       "enum": [
@@ -500,6 +507,14 @@
         "hunter",
         "shepherd",
         "builder"
+      ]
+    },
+    "WorkPriority": {
+      "type": "string",
+      "enum": [
+        "low",
+        "normal",
+        "high"
       ]
     },
     "AbilityDef": {
@@ -1074,6 +1089,10 @@
     "ContentPack": {
       "type": "object",
       "properties": {
+        "ruleset": {
+          "$ref": "#/definitions/RulesetId",
+          "x-zod-optional": true
+        },
         "id": {
           "type": "string"
         },
@@ -3354,6 +3373,10 @@
     "ReplayDocument": {
       "type": "object",
       "properties": {
+        "ruleset": {
+          "$ref": "#/definitions/RulesetId",
+          "x-zod-optional": true
+        },
         "formatVersion": {
           "type": "number",
           "const": 1
@@ -3522,6 +3545,140 @@
     },
     "SimCommand": {
       "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "playerId": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "queued": {
+              "type": "boolean",
+              "x-zod-optional": true
+            },
+            "buildingId": {
+              "type": "integer",
+              "exclusiveMinimum": 0,
+              "maximum": 4294967295
+            },
+            "type": {
+              "type": "string",
+              "const": "set_worker_slots"
+            },
+            "slots": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 2147483647
+            }
+          },
+          "required": [
+            "playerId",
+            "buildingId",
+            "type",
+            "slots"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "playerId": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "queued": {
+              "type": "boolean",
+              "x-zod-optional": true
+            },
+            "buildingId": {
+              "type": "integer",
+              "exclusiveMinimum": 0,
+              "maximum": 4294967295
+            },
+            "type": {
+              "type": "string",
+              "const": "set_work_priority"
+            },
+            "priority": {
+              "$ref": "#/definitions/WorkPriority"
+            }
+          },
+          "required": [
+            "playerId",
+            "buildingId",
+            "type",
+            "priority"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "playerId": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "queued": {
+              "type": "boolean",
+              "x-zod-optional": true
+            },
+            "type": {
+              "type": "string",
+              "const": "draft"
+            },
+            "center": {
+              "$ref": "#/definitions/Vec2i"
+            },
+            "radius": {
+              "type": "integer",
+              "exclusiveMinimum": 0,
+              "maximum": 2147483647
+            },
+            "role": {
+              "type": "string",
+              "enum": [
+                "militia",
+                "repair"
+              ]
+            }
+          },
+          "required": [
+            "playerId",
+            "type",
+            "center",
+            "radius",
+            "role"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "playerId": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "queued": {
+              "type": "boolean",
+              "x-zod-optional": true
+            },
+            "type": {
+              "type": "string",
+              "const": "disband"
+            },
+            "draftGroupId": {
+              "type": "integer",
+              "exclusiveMinimum": 0,
+              "maximum": 2147483647
+            }
+          },
+          "required": [
+            "playerId",
+            "type",
+            "draftGroupId"
+          ],
+          "additionalProperties": false
+        },
         {
           "type": "object",
           "properties": {
@@ -5153,6 +5310,14 @@
       ],
       "additionalProperties": false
     },
+    "CityNeed": {
+      "type": "string",
+      "enum": [
+        "food",
+        "market",
+        "protection"
+      ]
+    },
     "DesktopEntityActivity": {
       "type": "string",
       "enum": [
@@ -5167,6 +5332,54 @@
     "DesktopEntityState": {
       "type": "object",
       "properties": {
+        "workers": {
+          "$ref": "#/definitions/WorkersView",
+          "x-zod-optional": true
+        },
+        "output": {
+          "$ref": "#/definitions/WorkplaceOutput",
+          "x-zod-optional": true
+        },
+        "stopReason": {
+          "$ref": "#/definitions/WorkplaceStopReason",
+          "x-zod-optional": true
+        },
+        "residents": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 2147483647,
+          "x-zod-optional": true
+        },
+        "capacity": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 2147483647,
+          "x-zod-optional": true
+        },
+        "houseTier": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 3,
+          "x-zod-optional": true
+        },
+        "unmetNeeds": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/CityNeed"
+          },
+          "x-zod-optional": true
+        },
+        "residentState": {
+          "$ref": "#/definitions/ResidentState",
+          "x-zod-optional": true
+        },
+        "draftGroupId": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 2147483647,
+          "exclusiveMinimum": 0,
+          "x-zod-optional": true
+        },
         "activity": {
           "$ref": "#/definitions/DesktopEntityActivity"
         },
@@ -5394,6 +5607,54 @@
     "DesktopHudSelectionItem": {
       "type": "object",
       "properties": {
+        "workers": {
+          "$ref": "#/definitions/WorkersView",
+          "x-zod-optional": true
+        },
+        "output": {
+          "$ref": "#/definitions/WorkplaceOutput",
+          "x-zod-optional": true
+        },
+        "stopReason": {
+          "$ref": "#/definitions/WorkplaceStopReason",
+          "x-zod-optional": true
+        },
+        "residents": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 2147483647,
+          "x-zod-optional": true
+        },
+        "capacity": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 2147483647,
+          "x-zod-optional": true
+        },
+        "houseTier": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 3,
+          "x-zod-optional": true
+        },
+        "unmetNeeds": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/CityNeed"
+          },
+          "x-zod-optional": true
+        },
+        "residentState": {
+          "$ref": "#/definitions/ResidentState",
+          "x-zod-optional": true
+        },
+        "draftGroupId": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 2147483647,
+          "exclusiveMinimum": 0,
+          "x-zod-optional": true
+        },
         "entityId": {
           "type": "integer",
           "exclusiveMinimum": 0,
@@ -5442,6 +5703,23 @@
     "DesktopHudState": {
       "type": "object",
       "properties": {
+        "prosperity": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 1000,
+          "x-zod-optional": true
+        },
+        "needGaps": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/NeedGap"
+          },
+          "x-zod-optional": true
+        },
+        "residentCounts": {
+          "$ref": "#/definitions/ResidentCounts",
+          "x-zod-optional": true
+        },
         "tick": {
           "type": "integer",
           "minimum": 0,
@@ -5674,6 +5952,54 @@
     "EntityRenderState": {
       "type": "object",
       "properties": {
+        "workers": {
+          "$ref": "#/definitions/WorkersView",
+          "x-zod-optional": true
+        },
+        "output": {
+          "$ref": "#/definitions/WorkplaceOutput",
+          "x-zod-optional": true
+        },
+        "stopReason": {
+          "$ref": "#/definitions/WorkplaceStopReason",
+          "x-zod-optional": true
+        },
+        "residents": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 2147483647,
+          "x-zod-optional": true
+        },
+        "capacity": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 2147483647,
+          "x-zod-optional": true
+        },
+        "houseTier": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 3,
+          "x-zod-optional": true
+        },
+        "unmetNeeds": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/CityNeed"
+          },
+          "x-zod-optional": true
+        },
+        "residentState": {
+          "$ref": "#/definitions/ResidentState",
+          "x-zod-optional": true
+        },
+        "draftGroupId": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 2147483647,
+          "exclusiveMinimum": 0,
+          "x-zod-optional": true
+        },
         "id": {
           "type": "integer"
         },
@@ -6052,6 +6378,25 @@
       ],
       "additionalProperties": false
     },
+    "NeedGap": {
+      "type": "object",
+      "properties": {
+        "need": {
+          "$ref": "#/definitions/CityNeed"
+        },
+        "houses": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 2147483647,
+          "exclusiveMinimum": 0
+        }
+      },
+      "required": [
+        "need",
+        "houses"
+      ],
+      "additionalProperties": false
+    },
     "PlayerAnalyticsSample": {
       "type": "object",
       "properties": {
@@ -6092,6 +6437,23 @@
     "PlayerHudState": {
       "type": "object",
       "properties": {
+        "prosperity": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 1000,
+          "x-zod-optional": true
+        },
+        "needGaps": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/NeedGap"
+          },
+          "x-zod-optional": true
+        },
+        "residentCounts": {
+          "$ref": "#/definitions/ResidentCounts",
+          "x-zod-optional": true
+        },
         "playerId": {
           "type": "integer"
         },
@@ -6624,6 +6986,54 @@
         "events"
       ],
       "additionalProperties": false
+    },
+    "ResidentCounts": {
+      "type": "object",
+      "properties": {
+        "idle": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 2147483647
+        },
+        "working": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 2147483647
+        },
+        "hauling": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 2147483647
+        },
+        "drafted": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 2147483647
+        },
+        "sheltered": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 2147483647
+        }
+      },
+      "required": [
+        "idle",
+        "working",
+        "hauling",
+        "drafted",
+        "sheltered"
+      ],
+      "additionalProperties": false
+    },
+    "ResidentState": {
+      "type": "string",
+      "enum": [
+        "idle",
+        "working",
+        "hauling",
+        "drafted",
+        "sheltered"
+      ]
     },
     "SimEvent": {
       "anyOf": [
@@ -7438,6 +7848,46 @@
         "peace",
         "vassalage",
         "surrender"
+      ]
+    },
+    "WorkersView": {
+      "type": "object",
+      "properties": {
+        "assigned": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 2147483647
+        },
+        "slots": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 2147483647
+        },
+        "priority": {
+          "$ref": "#/definitions/WorkPriority"
+        }
+      },
+      "required": [
+        "assigned",
+        "slots",
+        "priority"
+      ],
+      "additionalProperties": false
+    },
+    "WorkplaceOutput": {
+      "type": "string",
+      "enum": [
+        "normal",
+        "slowed",
+        "stopped"
+      ]
+    },
+    "WorkplaceStopReason": {
+      "type": "string",
+      "enum": [
+        "blocked",
+        "sheltered",
+        "no_workers"
       ]
     },
     "MapBridge": {

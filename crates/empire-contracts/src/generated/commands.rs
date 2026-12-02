@@ -9,10 +9,12 @@ use super::DiplomaticStance;
 use super::FormationType;
 use super::ResourceBundle;
 use super::ResourceType;
+use super::RulesetId;
 use super::StartingResourcesMode;
 use super::TurretUpgradeId;
 use super::Vec2i;
 use super::VictoryMode;
+use super::WorkPriority;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct DebugFlags {
@@ -69,6 +71,8 @@ pub enum ReplayDocumentSpawnLayout {
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct ReplayDocument {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ruleset: Option<RulesetId>,
     #[serde(rename = "formatVersion")]
     pub format_version: i32,
     #[serde(rename = "simulationVersion", skip_serializing_if = "Option::is_none")]
@@ -114,6 +118,14 @@ pub enum RevealMode {
     Explored,
     #[serde(rename = "visible")]
     Visible,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub enum SimCommandDraftRole {
+    #[serde(rename = "militia")]
+    Militia,
+    #[serde(rename = "repair")]
+    Repair,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -174,6 +186,45 @@ pub struct SimCommandSetCampaignDirectiveDirective {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type")]
 pub enum SimCommand {
+    #[serde(rename = "set_worker_slots")]
+    SetWorkerSlots {
+        #[serde(rename = "playerId")]
+        player_id: i32,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        queued: Option<bool>,
+        #[serde(rename = "buildingId")]
+        building_id: u32,
+        slots: i32,
+    },
+    #[serde(rename = "set_work_priority")]
+    SetWorkPriority {
+        #[serde(rename = "playerId")]
+        player_id: i32,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        queued: Option<bool>,
+        #[serde(rename = "buildingId")]
+        building_id: u32,
+        priority: WorkPriority,
+    },
+    #[serde(rename = "draft")]
+    Draft {
+        #[serde(rename = "playerId")]
+        player_id: i32,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        queued: Option<bool>,
+        center: Vec2i,
+        radius: i32,
+        role: SimCommandDraftRole,
+    },
+    #[serde(rename = "disband")]
+    Disband {
+        #[serde(rename = "playerId")]
+        player_id: i32,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        queued: Option<bool>,
+        #[serde(rename = "draftGroupId")]
+        draft_group_id: i32,
+    },
     #[serde(rename = "move")]
     Move {
         #[serde(rename = "playerId")]
@@ -660,6 +711,10 @@ pub enum SimCommand {
 impl SimCommand {
     pub fn player_id(&self) -> i32 {
         match self {
+            Self::SetWorkerSlots { player_id, .. } => *player_id,
+            Self::SetWorkPriority { player_id, .. } => *player_id,
+            Self::Draft { player_id, .. } => *player_id,
+            Self::Disband { player_id, .. } => *player_id,
             Self::Move { player_id, .. } => *player_id,
             Self::AttackMove { player_id, .. } => *player_id,
             Self::AttackTarget { player_id, .. } => *player_id,
@@ -709,6 +764,10 @@ impl SimCommand {
 
     pub fn wire_type(&self) -> &'static str {
         match self {
+            Self::SetWorkerSlots { .. } => "set_worker_slots",
+            Self::SetWorkPriority { .. } => "set_work_priority",
+            Self::Draft { .. } => "draft",
+            Self::Disband { .. } => "disband",
             Self::Move { .. } => "move",
             Self::AttackMove { .. } => "attack_move",
             Self::AttackTarget { .. } => "attack_target",

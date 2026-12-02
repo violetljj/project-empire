@@ -262,6 +262,14 @@ pub enum ResourceType {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub enum RulesetId {
+    #[serde(rename = "legacy")]
+    Legacy,
+    #[serde(rename = "desktop_v1")]
+    DesktopV1,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub enum SeasonId {
     #[serde(rename = "spring")]
     Spring,
@@ -393,6 +401,16 @@ pub enum VillagerRole {
     Shepherd,
     #[serde(rename = "builder")]
     Builder,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub enum WorkPriority {
+    #[serde(rename = "low")]
+    Low,
+    #[serde(rename = "normal")]
+    Normal,
+    #[serde(rename = "high")]
+    High,
 }
 
 fn default_campaign_directive_radius_tiles() -> i32 {
