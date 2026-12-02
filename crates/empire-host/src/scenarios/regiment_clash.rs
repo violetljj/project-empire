@@ -34,6 +34,7 @@ fn field(registry: &ContentRegistry, seed: u32, tiles: i32) -> io::Result<MatchC
         placements: Vec::new(),
         player_starts: Vec::new(),
         bridges: None,
+        territory: None,
         triggers: Vec::new(),
     };
     Ok(MatchConfig {

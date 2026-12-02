@@ -8,12 +8,24 @@ pub const VASSAL_TAX_PCT: i32 = 15;
 const WEARINESS_INTERVAL: u32 = 200;
 
 pub fn record_war_loss(owner: &mut Player, def: &EntityDef) {
-    let loss = match def.kind {
-        EntityKind::Unit => def.population_cost,
-        EntityKind::Building if def.tags.iter().any(|tag| tag == "town_center") => 20,
-        EntityKind::Building => 4,
-        _ => 0,
+    let loss = if owner.regional_war {
+        if def.kind == EntityKind::Unit && def.tags.iter().any(|tag| tag == "military") {
+            def.population_cost
+        } else {
+            0
+        }
+    } else {
+        match def.kind {
+            EntityKind::Unit => def.population_cost,
+            EntityKind::Building if def.tags.iter().any(|tag| tag == "town_center") => 20,
+            EntityKind::Building => 4,
+            _ => 0,
+        }
     };
+    add_loss(owner, loss);
+}
+
+pub(super) fn add_loss(owner: &mut Player, loss: i32) {
     owner.war_weariness = (owner.war_weariness + loss).min(100);
 }
 
@@ -21,7 +33,7 @@ pub fn note_war_contact(world: &mut World, attacker: i32, defender: i32) {
     let (Some(a), Some(b)) = (world.players.get(&attacker), world.players.get(&defender)) else {
         return;
     };
-    if a.defeated || b.defeated || !hostile(a, b) {
+    if a.regional_war || a.defeated || b.defeated || !hostile(a, b) {
         return;
     }
     world
@@ -91,9 +103,13 @@ pub fn credit_harvest(world: &mut World, owner: i32, resource: ResourceType, amo
     let Some(player) = world.players.get(&owner) else {
         return;
     };
-    let lord = player
-        .overlord_id
-        .filter(|id| world.players.get(id).is_some_and(|p| !p.defeated));
+    let lord = if player.regional_war {
+        None
+    } else {
+        player
+            .overlord_id
+            .filter(|id| world.players.get(id).is_some_and(|p| !p.defeated))
+    };
     let player = world.players.get_mut(&owner).expect("owner owns a seat");
     let mut tax = 0;
     if lord.is_some() {

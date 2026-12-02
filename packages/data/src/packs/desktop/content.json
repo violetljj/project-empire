@@ -97,5 +97,40 @@
         ]
       }
     }]
+  }, {
+    "id": "desktop_limited_war",
+    "name": "地区与有限战争",
+    "event": "onTick",
+    "enabled": true,
+    "looping": true,
+    "conditions": [],
+    "actions": [{
+      "type": "limited_war",
+      "params": {
+        "captureTicks": 120,
+        "captureRadiusTiles": 6,
+        "regionLossWeariness": 20,
+        "tributeGold": 30,
+        "tributeIntervalTicks": 400,
+        "maps": {
+          "blackwood_pass": {
+            "regions": {
+              "home": ["西北林地", "东南林地"],
+              "home_west": ["西杉林地", "东杉林地"],
+              "home_north": ["北桦林地", "南桦林地"],
+              "back_meadow": ["西麓牧场", "东麓牧场"],
+              "centre": ["黑林隘口"]
+            },
+            "siteValues": {
+              "stone_pass": "trade_chokepoint",
+              "centre_gold": "rich_mine",
+              "sacred_centre": "sacred_site",
+              "meadow_sheep": "core_resource"
+            },
+            "siteBlockers": {"trail_boar": "wild_beasts"}
+          }
+        }
+      }
+    }]
   }]
 }

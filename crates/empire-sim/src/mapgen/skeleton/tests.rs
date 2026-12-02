@@ -1,4 +1,5 @@
 use super::*;
+use empire_contracts::generated::{RegionBlockerKind, RegionValueKind};
 use serde_json::json;
 
 fn open_map() -> (ContentRegistry, MapSkeletonDef) {
@@ -62,4 +63,78 @@ fn impossible_walking_distance_exhausts_sixteen_distinct_subseeds() {
             .iter()
             .all(|a| a.floor.as_ref().is_some_and(|f| !f.spawn_distance))
     );
+}
+
+#[test]
+fn desktop_territory_keeps_named_anchors_and_final_neutral_placement_indices() {
+    let (registry, mut def) = open_map();
+    let centre = json!({"x": 0.5, "y": 0.5});
+    def.regions.push(
+        serde_json::from_value(json!({
+            "id": "centre", "kind": "midfield", "centre": centre, "radiusTiles": 8
+        }))
+        .unwrap(),
+    );
+    let authored: territory::Authored = serde_json::from_value(json!({
+        "regions": {"home": ["西甸", "东甸"], "centre": ["商丘"]},
+        "sites": [{
+            "id": "market", "kind": "market", "candidates": [centre], "radiusTiles": 4,
+            "regionValue": "neutral_city",
+            "contents": [{"defId": "neutral_market", "count": {"min": 1, "max": 1}}]
+        }, {
+            "id": "guard", "kind": "hunt", "candidates": [{"x": 0.47, "y": 0.52}], "radiusTiles": 3,
+            "regionBlocker": "wild_beasts",
+            "contents": [{"defId": "wild_boar", "count": {"min": 1, "max": 1}}]
+        }]
+    }))
+    .unwrap();
+    assert!(
+        generate(&registry, &def, 42, 2, false)
+            .unwrap()
+            .map
+            .territory
+            .is_none()
+    );
+    let augmented = authored.with_sites(&def).unwrap();
+    let map = generate_with(&registry, &augmented, 42, 2, false, Some(&authored))
+        .unwrap()
+        .map;
+    let layer = map.territory.unwrap();
+    let region_at = |x, y| layer.tile_region_indices[(y * map.width + x) as usize] as usize;
+    let starts: Vec<_> = map
+        .player_starts
+        .iter()
+        .map(|s| region_at(s.tile_x, s.tile_y))
+        .collect();
+    assert_ne!(starts[0], starts[1]);
+    assert_eq!(layer.regions.len(), 3);
+    for (index, region) in layer.regions.iter().enumerate() {
+        assert!(!region.name.is_ascii());
+        assert_eq!(
+            region_at(region.capture_tile.x, region.capture_tile.y),
+            index
+        );
+        assert!(!region.values.is_empty());
+    }
+    let centre = layer
+        .regions
+        .iter()
+        .position(|region| region.name == "商丘")
+        .unwrap();
+    let region = &layer.regions[centre];
+    assert!(
+        region
+            .values
+            .iter()
+            .any(|value| value.kind == RegionValueKind::NeutralCity)
+    );
+    let blockers = region.blockers.as_ref().unwrap();
+    assert_eq!(blockers[0].kind, RegionBlockerKind::WildBeasts);
+    assert_eq!(blockers[0].placement_indices.len(), 2);
+    for &index in &blockers[0].placement_indices {
+        let placement = &map.placements[index as usize];
+        assert_eq!(placement.def_id, "wild_boar");
+        assert_eq!(placement.owner_id, -1);
+        assert_eq!(region_at(placement.tile_x, placement.tile_y), centre);
+    }
 }

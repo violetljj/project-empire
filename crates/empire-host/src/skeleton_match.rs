@@ -1,6 +1,8 @@
 use std::{env, io};
 
-use empire_contracts::generated::{MapSkeletonDef, ReplayPlayer, ReplayPlayerAiDifficulty};
+use empire_contracts::generated::{
+    MapSkeletonDef, ReplayPlayer, ReplayPlayerAiDifficulty, RulesetId,
+};
 use empire_sim::{content::ContentRegistry, engine::MatchConfig, mapgen::skeleton};
 
 use crate::{
@@ -74,7 +76,23 @@ pub(crate) fn opening(
     catalog_bytes: &[u8],
     settings: &SkeletonMatch,
 ) -> io::Result<(ContentRegistry, MatchConfig)> {
+    opening_with_ruleset(registry, catalog_bytes, settings, None)
+}
+
+fn opening_with_ruleset(
+    registry: &[u8],
+    catalog_bytes: &[u8],
+    settings: &SkeletonMatch,
+    selected_ruleset: Option<RulesetId>,
+) -> io::Result<(ContentRegistry, MatchConfig)> {
     let registry = ContentRegistry::from_json(registry).map_err(io::Error::other)?;
+    let ruleset = selected_ruleset.or_else(|| {
+        registry
+            .pack_ids()
+            .iter()
+            .any(|id| id == "desktop")
+            .then_some(RulesetId::DesktopV1)
+    });
     let catalog = catalog(catalog_bytes)?;
     let skeleton = catalog
         .iter()
@@ -93,7 +111,12 @@ pub(crate) fn opening(
                 ),
             )
         })?;
-    let map = skeleton::generate(
+    let generate = if ruleset == Some(RulesetId::DesktopV1) {
+        skeleton::generate_desktop
+    } else {
+        skeleton::generate
+    };
+    let map = generate(
         &registry,
         skeleton,
         settings.seed,
@@ -147,7 +170,7 @@ pub(crate) fn opening(
         })
         .collect();
     let config = MatchConfig {
-        ruleset: None,
+        ruleset,
         seed: settings.seed,
         map,
         players,
@@ -172,6 +195,89 @@ pub fn spawn(
     speed: SimSpeed,
     paused: bool,
 ) -> io::Result<(HostRuntime, BattlefieldMap)> {
-    let (registry, config) = opening(registry, catalog, settings)?;
+    let ruleset = match env::var("EMPIRE_RULESET").as_deref() {
+        Err(env::VarError::NotPresent) => None,
+        Ok("legacy") => Some(RulesetId::Legacy),
+        Ok("desktop_v1") => Some(RulesetId::DesktopV1),
+        _ => {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "EMPIRE_RULESET must be legacy or desktop_v1",
+            ));
+        }
+    };
+    let (registry, config) = opening_with_ruleset(registry, catalog, settings, ruleset)?;
     spawn_engine(registry, config, speed, paused)
+}
+
+#[cfg(test)]
+#[test]
+fn blackwood_desktop_territory_covers_five_seeds_with_named_valued_regions() {
+    use std::collections::BTreeSet;
+
+    for seed in 1000..=1004 {
+        let (_, config) = opening_with_ruleset(
+            crate::blackwood::TEST_REGISTRY,
+            PACKAGED_CATALOG,
+            &SkeletonMatch {
+                seed,
+                ..SkeletonMatch::default()
+            },
+            Some(RulesetId::DesktopV1),
+        )
+        .unwrap();
+        let map = &config.map;
+        let territory = map
+            .territory
+            .as_ref()
+            .expect("the desktop Blackwood map has regions");
+        assert!((4..=5).contains(&territory.regions.len()), "seed {seed}");
+        assert_eq!(
+            territory.tile_region_indices.len(),
+            (map.width * map.height) as usize
+        );
+        let at = |x, y| territory.tile_region_indices[(y * map.width + x) as usize];
+        assert!(
+            territory
+                .tile_region_indices
+                .iter()
+                .all(|&index| (0..territory.regions.len() as i32).contains(&index))
+        );
+        let distinct_homes: BTreeSet<_> = map
+            .player_starts
+            .iter()
+            .map(|slot| at(slot.tile_x, slot.tile_y))
+            .collect();
+        assert_eq!(distinct_homes.len(), map.player_starts.len(), "seed {seed}");
+        for (index, region) in territory.regions.iter().enumerate() {
+            assert!(
+                region
+                    .name
+                    .chars()
+                    .any(|ch| ('\u{4e00}'..='\u{9fff}').contains(&ch))
+            );
+            assert!(!region.values.is_empty(), "{}", region.name);
+            assert_eq!(
+                at(region.capture_tile.x, region.capture_tile.y),
+                index as i32
+            );
+            assert!(
+                region
+                    .values
+                    .iter()
+                    .all(|value| at(value.tile.x, value.tile.y) == index as i32)
+            );
+        }
+        assert!(
+            territory
+                .regions
+                .iter()
+                .any(|region| region.name == "黑林隘口")
+        );
+        eprintln!(
+            "Blackwood seed {seed}: {} regions, {} distinct homes",
+            territory.regions.len(),
+            distinct_homes.len()
+        );
+    }
 }

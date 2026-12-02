@@ -161,7 +161,9 @@ fn context_orders_preserve_target_precedence_and_command_wire_shape() {
             entity(5, 2, 4, 1000, 1000),
             entity(6, 1, 5, 1000, 1000),
             entity(7, -1, 6, 1000, 1000),
+            entity(8, -1, 7, 1000, 1000),
         ],
+        region_blockers: [8].into(),
         ..WorldView::default()
     };
     let mut context = BattlefieldContext::default();
@@ -185,6 +187,7 @@ fn context_orders_preserve_target_precedence_and_command_wire_shape() {
             def("knight", "unit", &["military"], json!({})),
             def("priest", "unit", &["monk"], json!({})),
             def("station", "building", &["neutral_market"], json!({})),
+            def("camp", "building", &[], json!({})),
         ],
         [],
     );
@@ -202,6 +205,7 @@ fn context_orders_preserve_target_precedence_and_command_wire_shape() {
             entity_state(2,1,"town","building",60,json!({})), entity_state(3,-1,"oak","resource",10,json!({"resourceRemaining":10})),
             entity_state(4,1,"cart","unit",100,json!({})), entity_state(5,2,"knight","unit",100,json!({})),
             entity_state(6,1,"priest","unit",100,json!({})), entity_state(7,-1,"station","building",100,json!({})),
+            entity_state(8,-1,"camp","building",100,json!({})),
         ], "projectiles":[],"fogGrid": fog_grid,"events":[] })).expect("wire snapshot"));
     let frame = Frame::new(&view, &context);
     let at = || Some(Vec2i { x: 1000, y: 1000 });
@@ -227,6 +231,9 @@ fn context_orders_preserve_target_precedence_and_command_wire_shape() {
     );
     assert!(
         matches!(play(&[4], 7, false), (BattlefieldCursor::Trade, orders) if matches!(&orders[..], [SimCommand::Trade { target_market_id: 7, .. }]))
+    );
+    assert!(
+        matches!(play(&[1], 8, false), (BattlefieldCursor::Attack, orders) if matches!(&orders[..], [SimCommand::AttackTarget { target_entity_id: 8, .. }]))
     );
     assert!(
         matches!(play(&[6], 1, false), (BattlefieldCursor::Heal, orders) if matches!(&orders[..], [SimCommand::Gather { resource_entity_id: 1, .. }]))

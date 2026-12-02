@@ -124,6 +124,7 @@ mod tests {
             terrain: vec![TerrainType::Grass; 6400],
             player_starts: Vec::new(),
             placements: Vec::new(),
+            territory: None,
             bridges: Some(vec![MapBridge {
                 id: "bridge_y_38_58".into(),
                 style: MapBridgeStyle::Wood,

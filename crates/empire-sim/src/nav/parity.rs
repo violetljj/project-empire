@@ -147,6 +147,7 @@ fn typescript_navigation_fixtures() {
                 terrain,
                 elevation: vec![0; (width * height) as usize],
                 bridges,
+                territory: None,
                 placements: Vec::new(),
                 player_starts: Vec::new(),
                 triggers: Vec::new(),

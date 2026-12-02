@@ -4,8 +4,10 @@ mod abilities;
 mod civ;
 mod diplomacy;
 mod fog;
+mod regional_terms;
 mod sacred;
 mod terms;
+mod territory;
 mod victory;
 mod weariness;
 
@@ -25,6 +27,8 @@ pub use civ::{
 };
 pub use diplomacy::{allowed_gate_teams, has_truce, market_fee, received_tributes};
 pub use fog::{EXPLORED, FogOfWar, SightSeat, SightSource, UNEXPLORED, VISIBLE};
+pub use territory::HegemonyStatus;
+pub(crate) use territory::{Territory, limited_war_params};
 pub use weariness::{credit_harvest, note_war_contact, record_war_loss};
 
 pub struct RulesSystem;
@@ -39,10 +43,13 @@ impl TickSystem for RulesSystem {
             Phase::Treaty if world.treaty_remaining_ticks > 0 => {
                 world.treaty_remaining_ticks -= 1;
                 if world.treaty_remaining_ticks == 0 {
-                    world.events.push(SimEvent::TreatyEnded { tick: world.tick });
+                    world
+                        .events
+                        .push(SimEvent::TreatyEnded { tick: world.tick });
                 }
             }
             Phase::Terms => {
+                territory::step(world);
                 terms::step(world);
                 diplomacy::expire_flares(world);
             }

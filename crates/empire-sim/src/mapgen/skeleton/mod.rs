@@ -5,6 +5,7 @@ mod floor;
 mod landscape;
 mod layout;
 mod symmetry;
+mod territory;
 #[cfg(test)]
 mod tests;
 
@@ -71,6 +72,40 @@ pub fn generate(
     seats: i32,
     competitive: bool,
 ) -> Result<GeneratedSkeleton, SkeletonError> {
+    generate_with(registry, def, seed, seats, competitive, None)
+}
+
+/// Desktop rules can add named regions to the same authored terrain skeleton.
+pub fn generate_desktop(
+    registry: &ContentRegistry,
+    def: &MapSkeletonDef,
+    seed: i64,
+    seats: i32,
+    competitive: bool,
+) -> Result<GeneratedSkeleton, SkeletonError> {
+    let authored = territory::Authored::load(registry, def).map_err(|message| SkeletonError {
+        message,
+        report: GenerationReport::default(),
+    })?;
+    let augmented = authored.as_ref().and_then(|config| config.with_sites(def));
+    generate_with(
+        registry,
+        augmented.as_ref().unwrap_or(def),
+        seed,
+        seats,
+        competitive,
+        authored.as_ref(),
+    )
+}
+
+fn generate_with(
+    registry: &ContentRegistry,
+    def: &MapSkeletonDef,
+    seed: i64,
+    seats: i32,
+    competitive: bool,
+    territory: Option<&territory::Authored>,
+) -> Result<GeneratedSkeleton, SkeletonError> {
     let mut report = GenerationReport::default();
     let size = def
         .sizes
@@ -130,6 +165,7 @@ pub fn generate(
             &board_style,
             competitive,
             &mut attempt,
+            territory,
         ) {
             Ok(map) => {
                 report.passed = true;
@@ -166,6 +202,7 @@ fn build(
     style: &MapTemplate,
     competitive: bool,
     attempt: &mut AttemptReport,
+    territory: Option<&territory::Authored>,
 ) -> Result<MapDocument, MapError> {
     let mut streams = SeededRng::new(attempt.sub_seed);
     let mut layout = layout::resolve(
@@ -201,15 +238,27 @@ fn build(
     if let Some(id) = board.missing_definition.take() {
         return Err(MapError::Invalid(format!("missing entity definition {id}")));
     }
-    let allocation = floor::PlacedResources::from_log(&board.placements, &resources);
-    let mut map = board.finish(config);
     // Make multi-cell footprints explicit for scenery placement from the document alone.
-    for placement in &mut map.placements {
-        let f = &registry.placed_entity(&placement.def_id).footprint;
-        if f.tiles_x != 1 || f.tiles_y != 1 {
-            placement.footprint_tiles_x.get_or_insert(f.tiles_x);
-            placement.footprint_tiles_y.get_or_insert(f.tiles_y);
-        }
+    let make_footprint_explicit =
+        |placement: &mut empire_contracts::generated::MapEntityPlacement| {
+            let f = &registry.placed_entity(&placement.def_id).footprint;
+            if f.tiles_x != 1 || f.tiles_y != 1 {
+                placement.footprint_tiles_x.get_or_insert(f.tiles_x);
+                placement.footprint_tiles_y.get_or_insert(f.tiles_y);
+            }
+        };
+    if territory.is_some() {
+        // The checker compares retained sites against the log, including their footprints.
+        board
+            .placements
+            .iter_mut()
+            .for_each(make_footprint_explicit);
+    }
+    let allocation = floor::PlacedResources::from_log(&board.placements, &resources);
+    let placement_indices = territory.map(|_| board.retained_placement_indices());
+    let mut map = board.finish(config);
+    if territory.is_none() {
+        map.placements.iter_mut().for_each(make_footprint_explicit);
     }
     map.id = format!(
         "skeleton_{}_{}_{}_{}",
@@ -220,15 +269,13 @@ fn build(
     );
     map.name = format!("{} #{}", def.display_name, config.seed);
     let floor = floor::certify(registry, def, &map, &layout, &allocation, competitive);
-    let result = if floor.connected
+    let passed = floor.connected
         && floor.starting_resources
         && floor.home_exits
         && floor.spawn_distance
-        && floor.symmetry_error.is_none()
-    {
-        Ok(map)
-    } else {
-        Err(MapError::Layout(format!(
+        && floor.symmetry_error.is_none();
+    if !passed {
+        let message = format!(
             "floor: connected={}, resources={}, exits={:?}/{:?}, nearest enemy={:?}, unreachable={:?}, symmetry={:?}",
             floor.connected,
             floor.starting_resources,
@@ -237,8 +284,13 @@ fn build(
             floor.nearest_enemy_path_tiles,
             floor.unreachable,
             floor.symmetry_error
-        )))
-    };
+        );
+        attempt.floor = Some(floor);
+        return Err(MapError::Layout(message));
+    }
     attempt.floor = Some(floor);
-    result
+    if let Some((authored, indices)) = territory.zip(placement_indices) {
+        map.territory = Some(authored.layer(registry, def, &map, &layout, &resources, &indices)?);
+    }
+    Ok(map)
 }
