@@ -52,6 +52,14 @@
         <div class="resource population" data-res-cell="pop" aria-label="人口"><span id="ico-pop" class="resource-art"></span><strong id="res-pop">—</strong></div>
       </div>
       <div class="time-group" aria-label="时间与时代">
+        <div id="speed-group" class="speed-group" aria-label="对局流速" hidden>
+          <button type="button" class="speed-btn" data-speed="0" data-id="match/pause" aria-label="暂停 / 继续（P）" aria-pressed="false"></button>
+          <button type="button" class="speed-btn" data-speed="0.5" data-id="match/speed/0.5" aria-label="半速" aria-pressed="false">½×</button>
+          <button type="button" class="speed-btn" data-speed="1" data-id="match/speed/1" aria-label="常速" aria-pressed="false">1×</button>
+          <button type="button" class="speed-btn" data-speed="2" data-id="match/speed/2" aria-label="两倍速" aria-pressed="false">2×</button>
+          <button type="button" class="speed-btn" data-speed="4" data-id="match/speed/4" aria-label="四倍速" aria-pressed="false">4×</button>
+          <button type="button" class="speed-btn" data-speed="8" data-id="match/speed/8" aria-label="八倍速" aria-pressed="false">8×</button>
+        </div>
         <div class="crown">
           <time id="match-clock">00:00</time>
           <span class="age-line"><span id="age-pips" class="age-pips" aria-hidden="true"><i></i><i></i><i></i><i></i></span><small id="age-badge">Ⅰ 黑暗时代</small></span>

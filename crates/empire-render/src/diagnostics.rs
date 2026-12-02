@@ -25,10 +25,14 @@ impl Plugin for DiagnosticsPlugin {
                 .add_systems(First, start_watch)
                 .add_systems(Last, stop_watch("main"));
             if let Some(render_app) = app.get_sub_app_mut(RenderApp) {
-                render_app.init_resource::<Stopwatch>().add_systems(
+                render_app.init_resource::<Stopwatch>().init_resource::<Phases>().add_systems(
                     Render,
                     (start_watch.in_set(RenderSystems::ExtractCommands), stop_watch("render").in_set(RenderSystems::PostCleanup)),
                 );
+                // The render world by stage: each mark closes the stage before it.
+                for (i, set) in PHASES.iter().enumerate() {
+                    render_app.add_systems(Render, phase_mark(i).in_set(set.1.clone()));
+                }
             }
         }
         if let Some(render_app) = app.get_sub_app_mut(RenderApp) {
@@ -146,6 +150,53 @@ fn lap(world: &str, watch: &mut Stopwatch) {
     let mean = spans.iter().sum::<f32>() / spans.len() as f32;
     let p95 = spans[(spans.len() - 1) * 95 / 100];
     info!(target: "empire_client::render::diagnostics", "EMPIRE_CPU_SPLIT world={world} frames={} mean_ms={mean:.2} p95_ms={p95:.2}", spans.len());
+}
+
+/// Render stages in schedule order, by the set whose start closes the stage before. `prepare_assets`
+/// runs on through mesh preparation and specialisation; `prepare_views` includes acquiring the
+/// swap-chain image, so on a GPU-bound frame it is mostly waiting for the GPU, not CPU work.
+const PHASES: [(&str, RenderSystems); 9] = [
+    ("extract_commands", RenderSystems::ExtractCommands),
+    ("prepare_assets", RenderSystems::PrepareAssets),
+    ("prepare_views_acquire", RenderSystems::PrepareViews),
+    ("queue", RenderSystems::Queue),
+    ("phase_sort", RenderSystems::PhaseSort),
+    ("prepare", RenderSystems::Prepare),
+    ("render", RenderSystems::Render),
+    ("cleanup", RenderSystems::Cleanup),
+    ("post_cleanup", RenderSystems::PostCleanup),
+];
+
+#[derive(Resource, Default)]
+struct Phases {
+    last: Option<(usize, std::time::Instant)>,
+    sums: [f32; 9],
+    frames: u32,
+    since: Option<std::time::Instant>,
+}
+
+fn phase_mark(i: usize) -> impl FnMut(ResMut<Phases>) {
+    move |mut phases| {
+        let now = std::time::Instant::now();
+        if let Some((j, at)) = phases.last
+            && j < i
+        {
+            phases.sums[j] += (now - at).as_secs_f32() * 1000.0;
+        }
+        phases.last = Some((i, now));
+        if i + 1 < PHASES.len() {
+            return;
+        }
+        phases.frames += 1;
+        let since = *phases.since.get_or_insert(now);
+        if (now - since).as_secs_f32() < 2.0 {
+            return;
+        }
+        let frames = phases.frames.max(1) as f32;
+        let list: Vec<String> = PHASES[..PHASES.len() - 1].iter().zip(phases.sums).map(|((name, _), ms)| format!("{name}={:.2}", ms / frames)).collect();
+        info!(target: "empire_client::render::diagnostics", "EMPIRE_RENDER_PHASES {}", list.join(" "));
+        *phases = Phases { since: Some(now), ..default() };
+    }
 }
 
 /// Every two seconds, the GPU milliseconds of each render pass that costs at least 0.05 ms, dearest first.

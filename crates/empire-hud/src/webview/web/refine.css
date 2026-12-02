@@ -187,3 +187,7 @@
 @keyframes match-end-smoke { from { opacity: 0; } }
 @keyframes match-end-title { from { opacity: 0; letter-spacing: .7em; text-indent: .7em; } }
 @media (prefers-reduced-motion: reduce) { #match-end, #match-end-title { animation: none; } }
+/* Match speed: the pause sits clear of the crown's left hairline, the speed just past its right one. */
+#speed-group[hidden] { display: none; }
+#top-bar .speed-btn[data-speed="0"] { margin-right: 18px; }
+#top-bar .speed-btn[data-speed="0"].active { color: rgb(var(--ember-rgb)); }

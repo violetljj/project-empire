@@ -440,7 +440,9 @@ fn sync_actors(
             let clip = kind.bake.clip(unit_clip(e.activity, grazer, e.id));
             let (duration, looping) = kind.bake.clip_timing(clip);
             // Attack is a one-shot swing: swing again once the last one finished, while still attacking.
-            let swing_again = !looping && e.activity == DesktopEntityActivity::Attack && clock - actor.start > duration + 0.15;
+            // The clock wraps (an hour by default): time since the swing is taken around the wrap.
+            let since = (clock - actor.start).rem_euclid(time.wrap_period().as_secs_f32());
+            let swing_again = !looping && e.activity == DesktopEntityActivity::Attack && since > duration + 0.15;
             if clip != actor.clip || swing_again {
                 actor.clip = clip;
                 actor.start = clip_start(looping, e.id, clock);
