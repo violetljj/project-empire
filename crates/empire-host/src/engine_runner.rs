@@ -12,6 +12,7 @@ use serde::de::DeserializeOwned;
 use std::{collections::BTreeMap, sync::Arc};
 
 mod endgame;
+mod notices;
 #[cfg(test)]
 mod tests;
 mod training;
@@ -31,6 +32,7 @@ pub struct EngineRunner {
     last_seen: LastSeen,
     scheduled_commands: BTreeMap<u32, Vec<SimCommand>>,
     endgame: endgame::SeatEndgame,
+    notices: notices::Notices,
     trained: Arc<std::sync::atomic::AtomicU32>,
 }
 impl EngineRunner {
@@ -63,6 +65,7 @@ impl EngineRunner {
             .and_then(|row| serde_json::from_value(row.clone()).ok())
             .map(Arc::new);
         let mut runner = Self {
+            notices: notices::Notices::new(world, viewer_player_id),
             engine,
             viewer: viewer_player_id,
             models,
@@ -153,6 +156,7 @@ impl EngineRunner {
             &world.events[first_event..],
             &self.trained,
         );
+        self.notices.observe(world, self.viewer, &world.events[first_event..]);
         actor_view::update_deaths(
             &mut self.corpses,
             self.engine.world(),
@@ -173,6 +177,8 @@ impl SimRunner for EngineRunner {
         out.total_entities = w.entities.len();
         out.outcome.clone_from(&self.endgame.outcome);
         out.summary.clone_from(&self.endgame.summary);
+        out.notices.clone_from(&self.notices.recent);
+        out.last_under_attack.clone_from(&self.notices.last_under_attack);
         out.map_width_tiles = w.map.width as u32;
         out.map_height_tiles = w.map.height as u32;
         out.model_ids = Arc::clone(&self.models);

@@ -8,7 +8,7 @@ use crate::{
     engine::World,
 };
 
-fn rank(priority: WorkPriority) -> u8 {
+pub(super) fn rank(priority: WorkPriority) -> u8 {
     match priority {
         WorkPriority::Low => 1,
         WorkPriority::Normal => 2,
@@ -43,6 +43,7 @@ impl Residents {
                     for (&id, person) in &self.people {
                         if person.owner != job.owner
                             || person.draft.is_some()
+                            || person.auto_foundation.is_some()
                             || person.job.is_some_and(|current| {
                                 rank(self.jobs[&current].priority) >= rank(priority)
                             })

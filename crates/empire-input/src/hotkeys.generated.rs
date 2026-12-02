@@ -141,6 +141,20 @@
         alt: false,
     },
     Binding {
+        action: S::ZoomIn,
+        code: KeyCode::PageUp,
+        ctrl: false,
+        shift: false,
+        alt: false,
+    },
+    Binding {
+        action: S::ZoomOut,
+        code: KeyCode::PageDown,
+        ctrl: false,
+        shift: false,
+        alt: false,
+    },
+    Binding {
         action: S::Subgroup,
         code: KeyCode::Tab,
         ctrl: false,

@@ -211,11 +211,13 @@ fn allocator_sample(device: &RenderDevice) -> Option<(u64, u64)> {
     Some((report.total_allocated_bytes, report.total_reserved_bytes))
 }
 
+type GpuImageInfo = (u64, Vec<Value>);
+
 fn gpu_image_info(
     app: &App,
     handles: &[Handle<Image>],
     format: &str,
-) -> Result<Option<(u64, Vec<Value>)>, Box<dyn Error>> {
+) -> Result<Option<GpuImageInfo>, Box<dyn Error>> {
     let assets = app
         .sub_app(RenderApp)
         .world()

@@ -105,6 +105,28 @@ pub fn within_map(frame: &Frame<'_>, point: &Vec2i) -> bool {
         && (point.y / 1_000) < frame.view.map_height_tiles as i32
 }
 
+pub fn minimap_move(
+    frame: &Frame<'_>,
+    selection: &Selection,
+    tile: Vec2,
+    queued: bool,
+) -> Option<SimCommand> {
+    if !frame.can_submit() || !tile.is_finite() || tile.cmplt(Vec2::ZERO).any() {
+        return None;
+    }
+    let target = milli(Vec3::new(tile.x, 0.0, tile.y));
+    if !within_map(frame, &target) {
+        return None;
+    }
+    let units: Vec<_> = selection
+        .actors(frame)
+        .filter(|actor| actor.kind() == EntityKind::Unit && !actor.mounted())
+        .map(|actor| actor.view.id)
+        .collect();
+    (!units.is_empty())
+        .then(|| move_order(frame.local_id(), units, target, false, queued, None, None))
+}
+
 pub(super) fn rally(
     frame: &Frame<'_>,
     selected: &[Actor<'_>],

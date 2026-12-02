@@ -1,4 +1,7 @@
-use std::{collections::BTreeMap, sync::Arc};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    sync::Arc,
+};
 
 pub use empire_contracts::generated::{
     DesktopHudOutcome as MatchOutcome, DesktopHudOutcomeReason as OutcomeReason,
@@ -6,8 +9,8 @@ pub use empire_contracts::generated::{
 };
 use empire_contracts::{
     generated::{
-        AgeDef, CivilizationDef, DesktopEntityActivity, ResourceBundle, ResourceType, SimCommand,
-        SimEvent, TechDef,
+        AgeDef, CivilizationDef, DesktopEntityActivity, DesktopHudNotice, ResourceBundle,
+        ResourceType, SimCommand, SimEvent, TechDef, Vec2i,
     },
     map::MapDocument,
 };
@@ -98,6 +101,10 @@ pub struct WorldView {
     /// City details for this seat's homes, workplaces and residents, including its sheltered residents.
     pub city_entities: BTreeMap<u32, CityEntityView>,
     pub city_player: Option<CityPlayerView>,
+    pub resident_def_id: Option<Arc<str>>,
+    pub blocked_resident_training: BTreeSet<u32>,
+    pub notices: Vec<DesktopHudNotice>,
+    pub last_under_attack: Option<Vec2i>,
     /// Current quotes for this seat's eligible regiments, calculated by the simulation.
     pub reinforcement_costs: BTreeMap<i32, ResourceBundle>,
     pub regiment_rules: Option<Arc<empire_sim::regiments::config::RegimentRules>>,
@@ -111,11 +118,22 @@ pub struct WorldView {
 impl WorldView {
     pub(crate) fn project_city(&mut self, world: &World) {
         self.city_entities.clear();
+        self.blocked_resident_training.clear();
         let Some((city, seat)) = world.residents.as_ref().zip(self.player_view.as_deref()) else {
             self.city_player = None;
+            self.resident_def_id = None;
             return;
         };
         self.city_player = Some(city.player_view(seat.player_id));
+        let resident = city.resident_def_id();
+        if self.resident_def_id.as_deref() != Some(resident) {
+            self.resident_def_id = Some(Arc::from(resident));
+        }
+        self.blocked_resident_training
+            .extend(seat.own_entities.iter().filter_map(|e| {
+                let def = seat.resolved_defs.get(&e.def_id)?;
+                city.blocks_training(def, resident).then_some(e.id)
+            }));
         for id in seat
             .own_entities
             .iter()

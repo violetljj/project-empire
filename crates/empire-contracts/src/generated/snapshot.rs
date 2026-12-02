@@ -144,6 +144,8 @@ pub enum DesktopHudActionKind {
     Terms,
     #[serde(rename = "workplace")]
     Workplace,
+    #[serde(rename = "draft")]
+    Draft,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -193,6 +195,29 @@ pub struct DesktopHudInspect {
     pub carry: Option<DesktopHudCarry>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub task: Option<DesktopHudTask>,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub enum DesktopHudNoticeKind {
+    #[serde(rename = "under_attack")]
+    UnderAttack,
+    #[serde(rename = "rejected")]
+    Rejected,
+    #[serde(rename = "age_up")]
+    AgeUp,
+    #[serde(rename = "research_done")]
+    ResearchDone,
+    #[serde(rename = "built")]
+    Built,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct DesktopHudNotice {
+    pub id: i32,
+    pub kind: DesktopHudNoticeKind,
+    pub text: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub at: Option<Vec2i>,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -301,6 +326,8 @@ pub struct DesktopHudState {
     #[serde(rename = "productionQueue")]
     pub production_queue: Vec<DesktopHudQueueItem>,
     pub actions: Vec<DesktopHudAction>,
+    #[serde(default)]
+    pub notices: Vec<DesktopHudNotice>,
     #[serde(rename = "matchEnded")]
     pub match_ended: bool,
     pub defeated: bool,

@@ -76,7 +76,8 @@ export const SimCommandSchema = z.discriminatedUnion('type', [
   }),
   BaseCommandSchema.extend({
     type: z.literal('build'),
-    builderIds: z.array(z.number().int().min(1)).min(1),
+    // Desktop matches can plan a foundation before selecting its builders.
+    builderIds: z.array(z.number().int().min(1)),
     buildingDefId: z.string(),
     tileX: z.number().int().min(0),
     tileY: z.number().int().min(0),

@@ -3,6 +3,7 @@ mod hotkeys;
 mod keyboard;
 mod pointer;
 mod presentation;
+mod zoom;
 
 #[cfg(test)]
 mod tests;
@@ -16,6 +17,7 @@ use std::{
 use bevy::{
     camera::RenderTarget,
     ecs::system::SystemParam,
+    input::mouse::{MouseScrollUnit, MouseWheel},
     prelude::*,
     window::{CursorIcon, PrimaryWindow, SystemCursorIcon, WindowRef},
 };
@@ -83,6 +85,7 @@ impl Plugin for InputPlugin {
             .init_resource::<BattlefieldInput>()
             .init_resource::<Selection>()
             .init_resource::<InputPresentation>()
+            .add_message::<MouseWheel>()
             .add_message::<BattlefieldUiShortcut>()
             .add_systems(
                 Update,
@@ -101,6 +104,8 @@ impl Plugin for InputPlugin {
 pub struct BattlefieldFocus {
     pub keyboard: bool,
     pub pointer: bool,
+    /// Physical client coordinates from a platform that intercepts pointer messages.
+    pub cursor_pixels: Option<Vec2>,
 }
 
 /// Add to the battlefield camera when more than one active 3D camera targets the window.
@@ -122,6 +127,7 @@ pub struct BattlefieldInput {
     wall_crews: WallCrews,
     camera_motion: CameraMotion,
     pending_idle_selection: VecDeque<IdleSelection>,
+    pending_minimap_moves: VecDeque<(Vec2, Option<bool>)>,
     pending_removal: PendingRemoval,
     external_cursor: bool,
 }
@@ -164,6 +170,10 @@ impl BattlefieldInput {
     /// Centres the battlefield camera on a ground point (the HUD minimap's jump).
     pub fn focus_on(&mut self, point: Vec3) {
         self.camera_motion.focus = Some(point);
+    }
+
+    pub fn move_from_minimap(&mut self, tile: Vec2, queued: Option<bool>) {
+        self.pending_minimap_moves.push_back((tile, queued));
     }
 
     pub fn pending_build(&self) -> Option<&str> {
@@ -221,6 +231,7 @@ struct CameraMotion {
     camera: Option<Entity>,
     focus: Option<Vec3>,
     translate: Vec3,
+    zoom: zoom::Zoom,
 }
 
 #[derive(SystemParam)]
@@ -259,14 +270,26 @@ fn read_battlefield(
     mut state: BattlefieldState,
     windows: Query<(Entity, &Window), With<PrimaryWindow>>,
     cameras: Cameras,
+    mut wheel: MessageReader<MouseWheel>,
     mut commands: Commands,
 ) {
+    let primary = windows.single().ok();
+    let wheel_steps = wheel
+        .read()
+        .filter(|event| primary.is_some_and(|(window, _)| event.window == window))
+        .map(|event| match event.unit {
+            MouseScrollUnit::Line => event.y,
+            MouseScrollUnit::Pixel => event.y / 100.0,
+        })
+        .sum();
     let Some(host) = state.host.as_deref() else {
+        state.input.camera_motion = CameraMotion::default();
         state.input.pending_idle_selection.clear();
+        state.input.pending_minimap_moves.clear();
         state.input.capture_pointer();
         return;
     };
-    let Ok((window_entity, window)) = windows.single() else {
+    let Some((window_entity, window)) = primary else {
         state.input.capture_pointer();
         return;
     };
@@ -290,6 +313,9 @@ fn read_battlefield(
         return;
     };
     let input = &mut *state.input;
+    if input.camera_motion.camera != Some(entity) {
+        input.camera_motion.zoom = zoom::Zoom::default();
+    }
     input.camera_motion.camera = Some(entity);
     let old_cursor = input.cursor;
     let sample = host.sample_view();
@@ -340,6 +366,16 @@ fn read_battlefield(
         modifiers: hotkeys::pressed_modifiers(&device.keys),
         now: device.time.elapsed_secs_f64(),
     };
+    while let Some((tile, queued)) = input.pending_minimap_moves.pop_front() {
+        if let Some(command) = targeting::minimap_move(
+            &view.frame,
+            &state.selection,
+            tile,
+            queued.unwrap_or(view.modifiers.shift),
+        ) {
+            input.submit(host, vec![command]);
+        }
+    }
     if view.frame.can_submit() {
         while let Some(kind) = input.pending_idle_selection.pop_front() {
             input.focus_next_idle(&mut state.selection, &view, kind.tag());
@@ -357,7 +393,37 @@ fn read_battlefield(
             &mut state.ui,
         );
     }
+    if window.focused {
+        let keys = if device.focus.keyboard {
+            Vec2::ZERO
+        } else {
+            keyboard::pan_axes(&view, &device)
+        };
+        let edges = if device.focus.pointer {
+            Vec2::ZERO
+        } else {
+            device
+                .focus
+                .cursor_pixels
+                .or_else(|| window.physical_cursor_position())
+                .map_or(Vec2::ZERO, |cursor| {
+                    edge_pan_axes(
+                        cursor,
+                        UVec2::new(window.physical_width(), window.physical_height()).as_vec2(),
+                    )
+                })
+        };
+        pan_camera(input, view.pose, keys + edges, device.time.delta_secs());
+    }
     if window.focused && !device.focus.pointer {
+        let zoom_cursor = device
+            .focus
+            .cursor_pixels
+            .map(|p| p / window.scale_factor())
+            .or_else(|| window.cursor_position());
+        if let Some(point) = zoom_cursor.filter(|&point| projection.viewport.contains(point)) {
+            input.camera_motion.zoom.request(wheel_steps, Some(point));
+        }
         if let Some(point) = window.cursor_position() {
             if projection.viewport.contains(point) || input.pointer.active() {
                 pointer::handle(
@@ -384,6 +450,29 @@ fn read_battlefield(
         commands
             .entity(window_entity)
             .insert(CursorIcon::from(system_cursor(input.cursor)));
+    }
+}
+
+fn edge_pan_axes(cursor: Vec2, size: Vec2) -> Vec2 {
+    if cursor.cmplt(Vec2::ZERO).any() || cursor.cmpge(size).any() {
+        return Vec2::ZERO;
+    }
+    let edge = |position: f32, extent: f32| {
+        let near = position <= 10.0;
+        let far = extent - position <= 10.0;
+        f32::from(u8::from(far)) - f32::from(u8::from(near))
+    };
+    Vec2::new(edge(cursor.x, size.x), edge(cursor.y, size.y))
+}
+
+fn pan_camera(input: &mut BattlefieldInput, pose: &GlobalTransform, axes: Vec2, dt: f32) {
+    if axes != Vec2::ZERO {
+        let axes = axes.clamp(-Vec2::ONE, Vec2::ONE);
+        let forward = *pose.forward();
+        let right = *pose.right();
+        let pan = Vec3::new(right.x, 0.0, right.z).normalize_or_zero() * axes.x
+            - Vec3::new(forward.x, 0.0, forward.z).normalize_or_zero() * axes.y;
+        input.camera_motion.translate += pan.normalize_or_zero() * 24.0 * dt;
     }
 }
 
@@ -439,24 +528,34 @@ impl InputView<'_> {
     }
 }
 
+type MotionCameras<'w, 's> = Query<
+    'w,
+    's,
+    (
+        &'static Camera,
+        &'static GlobalTransform,
+        &'static mut Transform,
+        &'static mut Projection,
+        Option<&'static ChildOf>,
+    ),
+    With<Camera3d>,
+>;
+
 fn apply_camera_motion(
     mut input: ResMut<BattlefieldInput>,
-    mut cameras: Query<
-        (&Camera, &GlobalTransform, &mut Transform, Option<&ChildOf>),
-        With<Camera3d>,
-    >,
+    time: Res<Time<Real>>,
+    mut cameras: MotionCameras,
     parents: Query<&GlobalTransform>,
 ) {
-    if input.camera_motion.focus.is_none() && input.camera_motion.translate == Vec3::ZERO {
+    let motion = &mut input.camera_motion;
+    if motion.focus.is_none() && motion.translate == Vec3::ZERO && !motion.zoom.active() {
         return;
     }
-    let CameraMotion {
-        camera,
-        focus,
-        translate,
-    } = std::mem::take(&mut input.camera_motion);
-    let Some((camera, pose, mut transform, parent)) =
-        camera.and_then(|entity| cameras.get_mut(entity).ok())
+    let focus = motion.focus.take();
+    let translate = std::mem::take(&mut motion.translate);
+    let Some((camera, pose, mut transform, mut projection, parent)) = motion
+        .camera
+        .and_then(|entity| cameras.get_mut(entity).ok())
     else {
         return;
     };
@@ -469,7 +568,14 @@ fn apply_camera_motion(
     } else {
         Vec3::ZERO
     };
-    let delta = offset + translate;
+    let delta = offset
+        + translate
+        + motion
+            .zoom
+            .advance(camera, pose, &mut projection, time.delta_secs());
+    if delta == Vec3::ZERO {
+        return;
+    }
     transform.translation += parent
         .and_then(|parent| parents.get(parent.parent()).ok())
         .map_or(delta, |parent| {

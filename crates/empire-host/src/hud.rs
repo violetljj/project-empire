@@ -7,8 +7,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use empire_contracts::generated::{
     AgeId, DesktopHudAction, DesktopHudActionKind, DesktopHudActionRequest,
-    DesktopHudSelectionItem, DesktopHudState, EntityActionState, EntityKind,
-    ProductionQueueItemViewKind as QueueKind, SimCommand, Vec2i,
+    DesktopHudSelectionItem, DesktopHudState, DiplomaticStance, EntityActionState, EntityKind,
+    ProductionQueueItemViewKind as QueueKind, SimCommand, SimCommandProposeTermsKind, TermsKind, Vec2i,
 };
 use serde::Serialize;
 use serde_json::Value;
@@ -46,6 +46,55 @@ pub fn apply_match_action(
             .strip_prefix("speed/")
             .and_then(crate::SimSpeed::parse_multiplier)
             .is_some_and(|speed| host.set_speed(speed).is_ok()),
+    })
+}
+
+#[derive(Clone, Copy)]
+pub enum MenuAction {
+    Open,
+    Resume,
+    Quit,
+    Surrender,
+}
+
+pub fn apply_menu_action(action: MenuAction, host: &crate::runtime::HostRuntime) -> bool {
+    match action {
+        MenuAction::Open => host.set_paused(true).is_ok(),
+        MenuAction::Resume => host.set_paused(false).is_ok(),
+        MenuAction::Quit => {
+            host.leave_for_lobby();
+            true
+        }
+        MenuAction::Surrender => {
+            let frame = host.sample_view().current;
+            let Some(view) = frame.player_view.as_deref() else { return false };
+            if frame.observing || view.defeated || view.match_ended {
+                return false;
+            }
+            let Some(command) = surrender_order(view) else { return false };
+            host.submit(command).is_ok() && host.set_paused(false).is_ok()
+        }
+    }
+}
+
+fn surrender_order(view: &empire_sim::engine::PlayerView) -> Option<SimCommand> {
+    let player_id = view.player_id;
+    if let Some(offer) = view.incoming_offers.iter().find(|offer| {
+        offer.kind == TermsKind::Surrender && offer.subject_id == player_id
+    }) {
+        return Some(SimCommand::RespondTerms { player_id, offer_id: offer.id, accept: true, queued: None });
+    }
+    let rival = view.other_players.iter().find(|rival| {
+        rival.player_id != player_id && !rival.defeated
+            && (rival.our_stance == DiplomaticStance::Enemy || rival.their_stance == DiplomaticStance::Enemy)
+            && !view.incoming_offers.iter().any(|offer| offer.from_player_id == rival.player_id)
+    })?;
+    Some(SimCommand::ProposeTerms {
+        player_id,
+        target_player_id: rival.player_id,
+        subject_id: player_id,
+        kind: SimCommandProposeTermsKind::Surrender,
+        queued: None,
     })
 }
 
@@ -257,6 +306,7 @@ impl HudState {
                 selection,
                 production_queue: card.queue,
                 actions: card.actions,
+                notices: frame.notices.clone(),
                 mechanics: None,
                 inspect,
                 civ_id: Some(view.civ_id.clone()),
@@ -318,6 +368,7 @@ impl HudState {
                 DesktopHudActionKind::Train
                     | DesktopHudActionKind::Build
                     | DesktopHudActionKind::Research
+                    | DesktopHudActionKind::Draft
             ) && button.hotkey.as_deref() == Some(hotkey)
         })
     }

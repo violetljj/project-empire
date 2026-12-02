@@ -2,6 +2,7 @@
 mod assignment;
 mod config;
 mod draft;
+mod foundations;
 mod hash;
 mod idle_walk;
 mod logistics;
@@ -31,6 +32,7 @@ struct Resident {
     owner: i32,
     home: Option<u32>,
     job: Option<u32>,
+    auto_foundation: Option<u32>,
     state: ResidentState,
     draft: Option<(i32, SimCommandDraftRole)>,
     blocked: bool,
@@ -45,6 +47,7 @@ impl Resident {
             owner,
             home,
             job: None,
+            auto_foundation: None,
             state: ResidentState::Idle,
             draft: None,
             blocked: false,
@@ -152,12 +155,19 @@ impl Residents {
             self.topology = Some(world.building_topology_version);
             self.discover(world);
             population_changed |= self.grow_homes(world);
+            self.crew_foundations(world);
             self.assign(world);
             self.send_repair_crews(world);
             self.walk_idle_residents(world);
         }
         for (&id, person) in &mut self.people {
             let actor = world.entities.get(id).expect("living resident");
+            if person
+                .auto_foundation
+                .is_some_and(|site| !foundations::building(actor, site))
+            {
+                person.auto_foundation = None;
+            }
             person.blocked = false;
             person.working_elsewhere = false;
             if person.draft.is_some() {

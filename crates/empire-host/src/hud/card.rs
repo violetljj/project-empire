@@ -14,6 +14,7 @@ use crate::{input::TargetOrder, runner::WorldView};
 
 use super::{HudAction, HudTarget, IdleSelection};
 
+mod draft;
 mod rules;
 mod shortcuts;
 mod workplace;
@@ -41,6 +42,7 @@ pub(super) fn command_card(
     };
     let queue = card.production(selected);
     card.workplace(selected);
+    card.drafts(selected);
     card.reinforce(selected);
     card.units(selected);
     card.terms();
@@ -223,6 +225,11 @@ impl CommandCard<'_> {
                 .flat_map(|p| &p.trainable_ids)
                 .chain(unique)
             {
+                if self.frame.resident_def_id.as_deref() == Some(id.as_str())
+                    && self.frame.blocked_resident_training.contains(&building_id)
+                {
+                    continue;
+                }
                 let Some(unit) = self
                     .view
                     .resolved_defs
@@ -455,7 +462,21 @@ impl CommandCard<'_> {
                 HudAction::Target(TargetOrder::AttackMove.into()),
             );
         }
-        if units.is_empty() {
+        let planning = self.frame.city_player.is_some()
+            && selected.iter().all(|entity| {
+                entity.owner_id == view.player_id
+                    && view
+                        .resolved_defs
+                        .get(&entity.def_id)
+                        .is_some_and(|def| def.kind == EntityKind::Building)
+            });
+        let planner = self
+            .frame
+            .resident_def_id
+            .as_deref()
+            .filter(|_| planning)
+            .and_then(|id| view.resolved_defs.get(id));
+        if units.is_empty() && planner.is_none() {
             return;
         }
         for def in view.resolved_defs.values().filter(|def| {
@@ -468,7 +489,11 @@ impl CommandCard<'_> {
                     c.unique_building_id.as_deref() == Some(id)
                         || listed(c.extra_unique_building_ids.as_deref(), id)
                 })
-                && units.iter().any(|unit| capable(unit, def, civ))
+                && units
+                    .iter()
+                    .copied()
+                    .chain(planner)
+                    .any(|unit| capable(unit, def, civ))
         }) {
             self.offer(
                 format!("build/{}", def.id),

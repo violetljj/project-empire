@@ -236,9 +236,13 @@ impl Placement {
             .filter(|actor| can_build(frame, def, *actor))
             .map(|actor| actor.view.id)
             .collect();
+        let planning = frame.view.city_player.is_some()
+            && selected.iter().all(|actor| {
+                actor.view.owner_id == frame.local_id() && actor.kind() == EntityKind::Building
+            });
         let commands = if let BuildRequest::Landmark { advance, .. } = request {
             landmark_order(frame, def, advance, &self.preview, builders)
-        } else if builders.is_empty() {
+        } else if builders.is_empty() && !planning {
             Vec::new()
         } else {
             self.construction_orders(frame, def, resources, builders, shift)

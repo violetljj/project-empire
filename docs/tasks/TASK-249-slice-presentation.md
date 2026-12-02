@@ -20,3 +20,11 @@
 
 - Allowed：`crates/empire-render/**`、`crates/empire-hud/**` 的界面与样式、`docs/`。
 - Forbidden：`crates/empire-sim/**`、`crates/empire-host/**`（缺视图字段时向对应工单提出）。
+
+## 第 1 段补单：只规划建筑
+
+- `desktop_v1` 空选或只选己方建筑时，HUD 沿用村民建造清单与价格判断。走现有 `HudAction::Build`，确认放置时发送空的 `builderIds`。
+- 自派工优先用待命居民。待命无人时，从当前优先级最低的工位抽调，保留岗位，完工后回岗。手动建造优先占用地基名额。
+- **已批准配置**：`desktop/content.json` 的 `resident_economy.params.maxBuildersPerFoundation`，正整数，默认 `3`。旧桌面内容缺省时由 `ResidentRules` 补 `3`。复用既有 `SimCommand::Build.builderIds` 与 `TriggerAction.params`，无需增加跨包字段。
+- **补单文件边界**：HUD 卡片、宿主放置、居民模拟和上述配置。另已批准小改 `crates/empire-sim/src/economy/city.rs`，让现有 `Build` 在桌面规则下接受空 `builderIds` 并沿用落点、扣费和地基生成。无规则集时继续要求有效建造者。
+- 验收：`city_life` 空选 `build/house` 并放置，居民在若干 tick 内建成。运行 sim 与 host 单测和严格 clippy，以及固定指令旧规则哈希回归。

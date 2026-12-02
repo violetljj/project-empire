@@ -31,6 +31,7 @@
         "shelterScanTicks": 10,
         "shelterCalmTicks": 100,
         "settlementScanTicks": 10,
+        "maxBuildersPerFoundation": 3,
         "idleWalk": {"radiusTiles": 4, "restMinTicks": 50, "restMaxTicks": 150},
         "taxIntervalTicks": 400,
         "tiers": [

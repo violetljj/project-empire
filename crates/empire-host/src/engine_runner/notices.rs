@@ -1,0 +1,205 @@
+use std::collections::BTreeSet;
+
+use empire_contracts::generated::{
+    AgeId, DesktopHudNotice, DesktopHudNoticeKind as Kind, SimEvent, Vec2i,
+};
+use empire_sim::engine::World;
+
+const LIMIT: usize = 5;
+
+pub(super) struct Notices {
+    next_id: i32,
+    researched: BTreeSet<String>,
+    pub recent: Vec<DesktopHudNotice>,
+    pub last_under_attack: Option<Vec2i>,
+}
+
+impl Notices {
+    pub(super) fn new(world: &World, seat: i32) -> Self {
+        Self {
+            next_id: 1,
+            researched: world
+                .players
+                .get(&seat)
+                .map(|p| p.researched_tech_ids.clone())
+                .unwrap_or_default(),
+            recent: Vec::with_capacity(LIMIT),
+            last_under_attack: None,
+        }
+    }
+
+    pub(super) fn observe(&mut self, world: &World, seat: i32, events: &[SimEvent]) {
+        let Some(player) = world.players.get(&seat) else {
+            return;
+        };
+        for event in events {
+            match event {
+                SimEvent::UnderAttack {
+                    player_id, x, y, ..
+                } if *player_id == seat => {
+                    let at = Vec2i { x: *x, y: *y };
+                    self.last_under_attack = Some(at.clone());
+                    self.push(Kind::UnderAttack, "我方正在遭受攻击".into(), Some(at));
+                }
+                SimEvent::CommandRejected {
+                    player_id, reason, ..
+                } if *player_id == seat => {
+                    self.push(Kind::Rejected, rejection(reason).into(), None);
+                }
+                SimEvent::AgeAdvanced {
+                    player_id, new_age, ..
+                } if *player_id == seat => {
+                    let age = match new_age {
+                        AgeId::Dark => "黑暗时代",
+                        AgeId::Feudal => "封建时代",
+                        AgeId::Castle => "城堡时代",
+                        AgeId::Imperial => "帝王时代",
+                    };
+                    self.push(Kind::AgeUp, format!("已进入{age}"), None);
+                }
+                SimEvent::BuildingCompleted {
+                    owner_id,
+                    entity_id,
+                    def_id,
+                    ..
+                } if *owner_id == seat => {
+                    let name = world
+                        .definition(seat, def_id)
+                        .map_or("建筑", |def| def.display_name.as_str());
+                    let at = world
+                        .entities
+                        .get(*entity_id)
+                        .map(|e| Vec2i { x: e.x, y: e.y });
+                    self.push(Kind::Built, format!("{name}已建成"), at);
+                }
+                _ => {}
+            }
+        }
+        // Research completion is represented by the authoritative set of researched techs.
+        if self.researched.len() != player.researched_tech_ids.len() {
+            let completed: Vec<_> = player
+                .researched_tech_ids
+                .difference(&self.researched)
+                .cloned()
+                .collect();
+            for id in completed {
+                let name = world
+                    .table_row("techs", &id)
+                    .and_then(|tech| tech["displayName"].as_str())
+                    .unwrap_or("科技");
+                self.push(Kind::ResearchDone, format!("{name}研究完成"), None);
+            }
+            self.researched.clone_from(&player.researched_tech_ids);
+        }
+    }
+
+    fn push(&mut self, kind: Kind, text: String, at: Option<Vec2i>) {
+        let id = self.next_id;
+        let Some(next) = id.checked_add(1) else {
+            return;
+        };
+        self.next_id = next;
+        if self.recent.len() == LIMIT {
+            self.recent.remove(0);
+        }
+        self.recent.push(DesktopHudNotice { id, kind, text, at });
+    }
+}
+
+fn rejection(reason: &str) -> &'static str {
+    match reason {
+        "treaty_zone" => "条约区域内禁止建造",
+        "invalid_placement" => "此处无法放置建筑",
+        "insufficient_resources" => "资源不足",
+        "Reinforcement unavailable" => "编队暂时无法补员",
+        "Residents are born in houses" => "居民由住宅自然增长",
+        "This match does not use resident workplaces" => "本局未启用居民工位",
+        "Invalid resident order, workplace or draft group" => {
+            "居民指令不可用，请检查工位或征召队伍"
+        }
+        "Residents work and deliver through their workplaces" => "居民通过工位生产和运送物资",
+        _ => "当前无法执行这条指令",
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn notices_localize_local_events_and_keep_only_the_last_five() {
+    use std::sync::Arc;
+
+    use crate::blackwood;
+    use empire_sim::engine::Engine;
+
+    let (registry, config) = blackwood::opening(blackwood::TEST_REGISTRY).unwrap();
+    let mut engine = Engine::new(Arc::new(registry), config).unwrap();
+    let mut notices = Notices::new(engine.world(), 0);
+    let world = engine.world_mut();
+    let building = world
+        .entities
+        .iter()
+        .find(|e| e.owner_id == 0 && e.def_id == "town_center")
+        .unwrap()
+        .id;
+    notices.observe(
+        world,
+        0,
+        &[
+            SimEvent::UnderAttack {
+                tick: 1,
+                player_id: 0,
+                entity_id: building,
+                x: 900,
+                y: 1700,
+            },
+            SimEvent::CommandRejected {
+                tick: 1,
+                player_id: 1,
+                reason: "invalid_placement".into(),
+            },
+            SimEvent::CommandRejected {
+                tick: 1,
+                player_id: 0,
+                reason: "insufficient_resources".into(),
+            },
+            SimEvent::AgeAdvanced {
+                tick: 1,
+                player_id: 0,
+                new_age: AgeId::Feudal,
+            },
+            SimEvent::BuildingCompleted {
+                tick: 1,
+                owner_id: 0,
+                entity_id: building,
+                def_id: "town_center".into(),
+            },
+        ],
+    );
+    assert_eq!(
+        notices.recent.iter().map(|n| n.kind).collect::<Vec<_>>(),
+        [Kind::UnderAttack, Kind::Rejected, Kind::AgeUp, Kind::Built]
+    );
+    assert_eq!(notices.recent[1].text, "资源不足");
+    assert_eq!(notices.recent[2].text, "已进入封建时代");
+    world
+        .players
+        .get_mut(&0)
+        .unwrap()
+        .researched_tech_ids
+        .insert("wheelbarrow".into());
+    notices.observe(world, 0, &[]);
+    assert_eq!(notices.recent.last().unwrap().kind, Kind::ResearchDone);
+    notices.observe(
+        world,
+        0,
+        &[SimEvent::CommandRejected {
+            tick: 2,
+            player_id: 0,
+            reason: "unknown".into(),
+        }],
+    );
+    assert_eq!(
+        notices.recent.iter().map(|n| n.id).collect::<Vec<_>>(),
+        [2, 3, 4, 5, 6]
+    );
+    assert_eq!(notices.last_under_attack, Some(Vec2i { x: 900, y: 1700 }));
+}

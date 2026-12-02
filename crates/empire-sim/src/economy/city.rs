@@ -153,6 +153,17 @@ pub(super) fn builders(world: &World, owner: i32, ids: &[u32], site: &EntityDef)
 }
 
 pub(super) fn assign_builders(world: &mut World, ids: &[u32], site: u32) {
+    if ids.is_empty() {
+        return;
+    }
+    let admitted;
+    let ids = if let Some(mut city) = world.residents.take() {
+        admitted = city.admit_manual_builders(world, ids, site);
+        world.residents = Some(city);
+        admitted.as_slice()
+    } else {
+        ids
+    };
     for &id in ids {
         let builder = world.entities.get(id).expect("checked builder exists");
         let Some(target) = world.entities.get(site) else {
@@ -179,13 +190,17 @@ pub(super) fn assign_builders(world: &mut World, ids: &[u32], site: u32) {
         } else {
             basic_path(world, &point(builder), &point(target), p)
         };
-        let builder = world.entities.get_mut(id).expect("checked builder exists");
-        cancel_orders(builder);
-        builder.action = Action::Building;
-        builder.target_entity_id = Some(site);
-        builder.gather_target_id = None;
-        builder.replace_waypoints(route);
+        start_building(world, id, site, route);
     }
+}
+
+pub(super) fn start_building(world: &mut World, id: u32, site: u32, route: Vec<Vec2i>) {
+    let builder = world.entities.get_mut(id).expect("checked builder exists");
+    cancel_orders(builder);
+    builder.action = Action::Building;
+    builder.target_entity_id = Some(site);
+    builder.gather_target_id = None;
+    builder.replace_waypoints(route);
 }
 
 pub(super) fn assign_gather_command(
@@ -363,8 +378,9 @@ pub(super) fn build(world: &mut World, workers: &mut Workers, command: &SimComma
         width,
         height,
     };
+    let planned = world.residents.is_some() && builder_ids.is_empty();
     let builders = builders(world, owner, builder_ids, &def);
-    if builders.is_empty() || reject_treaty(world, owner, rect, &def) {
+    if (!planned && builders.is_empty()) || reject_treaty(world, owner, rect, &def) {
         return;
     }
     let occupants = index_buildings(world).within(rect);
