@@ -1,6 +1,6 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
-  "$comment": "Source SHA-256 6ecfb7da52f6db80f9527de40f486b2a32996e6b4f7483e11056fde9c6968d48",
+  "$comment": "Source SHA-256 8d5ea60baf28e416d31b83a131f9c9008d354f476fbea0a4312da13883eec8c2",
   "definitions": {
     "AgeId": {
       "type": "string",
@@ -2475,6 +2475,14 @@
       ],
       "additionalProperties": false
     },
+    "AdvancingAge": {
+      "type": "string",
+      "enum": [
+        "feudal",
+        "castle",
+        "imperial"
+      ]
+    },
     "AgeBranchMechanic": {
       "type": "object",
       "properties": {
@@ -2484,12 +2492,7 @@
             "type": "object",
             "properties": {
               "targetAge": {
-                "type": "string",
-                "enum": [
-                  "feudal",
-                  "castle",
-                  "imperial"
-                ]
+                "$ref": "#/definitions/AdvancingAge"
               },
               "choices": {
                 "type": "array",
@@ -2545,6 +2548,60 @@
       ],
       "additionalProperties": false
     },
+    "AgeProgressMechanic": {
+      "type": "object",
+      "properties": {
+        "transitions": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "targetAge": {
+                "$ref": "#/definitions/AdvancingAge"
+              },
+              "threshold": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 2147483647
+              },
+              "sources": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "kind": {
+                      "$ref": "#/definitions/AgeProgressSource"
+                    },
+                    "maxPoints": {
+                      "type": "integer",
+                      "minimum": 1,
+                      "maximum": 2147483647
+                    }
+                  },
+                  "required": [
+                    "kind",
+                    "maxPoints"
+                  ],
+                  "additionalProperties": false
+                },
+                "minItems": 1
+              }
+            },
+            "required": [
+              "targetAge",
+              "threshold",
+              "sources"
+            ],
+            "additionalProperties": false
+          },
+          "minItems": 1
+        }
+      },
+      "required": [
+        "transitions"
+      ],
+      "additionalProperties": false
+    },
     "AgeProgressSource": {
       "type": "string",
       "enum": [
@@ -2558,6 +2615,10 @@
     "CivMechanics": {
       "type": "object",
       "properties": {
+        "ageProgress": {
+          "$ref": "#/definitions/AgeProgressMechanic",
+          "x-zod-optional": true
+        },
         "estate": {
           "$ref": "#/definitions/EstateMechanic",
           "x-zod-optional": true
@@ -2589,12 +2650,7 @@
       "type": "object",
       "properties": {
         "targetAge": {
-          "type": "string",
-          "enum": [
-            "feudal",
-            "castle",
-            "imperial"
-          ]
+          "$ref": "#/definitions/AdvancingAge"
         },
         "current": {
           "type": "integer",
@@ -2658,12 +2714,7 @@
           "type": "object",
           "properties": {
             "targetAge": {
-              "type": "string",
-              "enum": [
-                "feudal",
-                "castle",
-                "imperial"
-              ]
+              "$ref": "#/definitions/AdvancingAge"
             },
             "choices": {
               "type": "array",
@@ -2850,12 +2901,7 @@
               "const": "select_age_branch"
             },
             "targetAge": {
-              "type": "string",
-              "enum": [
-                "feudal",
-                "castle",
-                "imperial"
-              ]
+              "$ref": "#/definitions/AdvancingAge"
             },
             "branchId": {
               "type": "string",
@@ -2874,6 +2920,44 @@
     },
     "DesktopMechanicEvent": {
       "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "tick": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "playerId": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "type": {
+              "type": "string",
+              "const": "estate_bonus_applied"
+            },
+            "manorId": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "workplaceId": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "bonus": {
+              "type": "integer",
+              "minimum": 1
+            }
+          },
+          "required": [
+            "tick",
+            "playerId",
+            "type",
+            "manorId",
+            "workplaceId",
+            "bonus"
+          ],
+          "additionalProperties": false
+        },
         {
           "type": "object",
           "properties": {
@@ -3164,12 +3248,7 @@
               "const": "age_branch_selected"
             },
             "targetAge": {
-              "type": "string",
-              "enum": [
-                "feudal",
-                "castle",
-                "imperial"
-              ]
+              "$ref": "#/definitions/AdvancingAge"
             },
             "branchId": {
               "type": "string",
@@ -3459,12 +3538,7 @@
             "type": "object",
             "properties": {
               "targetAge": {
-                "type": "string",
-                "enum": [
-                  "feudal",
-                  "castle",
-                  "imperial"
-                ]
+                "$ref": "#/definitions/AdvancingAge"
               },
               "plunder": {
                 "type": "integer",
@@ -3680,6 +3754,137 @@
     },
     "SimCommand": {
       "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "playerId": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "queued": {
+              "type": "boolean",
+              "x-zod-optional": true
+            },
+            "type": {
+              "type": "string",
+              "const": "pack_building"
+            },
+            "entityId": {
+              "type": "integer",
+              "minimum": 1
+            }
+          },
+          "required": [
+            "playerId",
+            "type",
+            "entityId"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "playerId": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "queued": {
+              "type": "boolean",
+              "x-zod-optional": true
+            },
+            "type": {
+              "type": "string",
+              "const": "unpack_building"
+            },
+            "entityId": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "tileX": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "tileY": {
+              "type": "integer",
+              "minimum": 0
+            }
+          },
+          "required": [
+            "playerId",
+            "type",
+            "entityId",
+            "tileX",
+            "tileY"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "playerId": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "queued": {
+              "type": "boolean",
+              "x-zod-optional": true
+            },
+            "type": {
+              "type": "string",
+              "const": "slaughter_herd"
+            },
+            "buildingId": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "livestockIds": {
+              "type": "array",
+              "items": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "minItems": 1
+            }
+          },
+          "required": [
+            "playerId",
+            "type",
+            "buildingId",
+            "livestockIds"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "playerId": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "queued": {
+              "type": "boolean",
+              "x-zod-optional": true
+            },
+            "type": {
+              "type": "string",
+              "const": "select_age_branch"
+            },
+            "targetAge": {
+              "$ref": "#/definitions/AdvancingAge"
+            },
+            "branchId": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "required": [
+            "playerId",
+            "type",
+            "targetAge",
+            "branchId"
+          ],
+          "additionalProperties": false
+        },
         {
           "type": "object",
           "properties": {
@@ -7582,6 +7787,350 @@
     },
     "SimEvent": {
       "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "tick": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "playerId": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "type": {
+              "type": "string",
+              "const": "estate_bonus_applied"
+            },
+            "manorId": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "workplaceId": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "bonus": {
+              "type": "integer",
+              "minimum": 1
+            }
+          },
+          "required": [
+            "tick",
+            "playerId",
+            "type",
+            "manorId",
+            "workplaceId",
+            "bonus"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "tick": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "playerId": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "type": {
+              "type": "string",
+              "const": "estate_tithe_paid"
+            },
+            "manorId": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "collectorId": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "resource": {
+              "$ref": "#/definitions/ResourceType"
+            },
+            "amount": {
+              "type": "integer",
+              "minimum": 1
+            }
+          },
+          "required": [
+            "tick",
+            "playerId",
+            "type",
+            "manorId",
+            "collectorId",
+            "resource",
+            "amount"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "tick": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "playerId": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "type": {
+              "type": "string",
+              "const": "herd_born"
+            },
+            "pastureId": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "livestockId": {
+              "type": "integer",
+              "minimum": 1
+            }
+          },
+          "required": [
+            "tick",
+            "playerId",
+            "type",
+            "pastureId",
+            "livestockId"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "tick": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "playerId": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "type": {
+              "type": "string",
+              "const": "herd_slaughtered"
+            },
+            "buildingId": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "livestockIds": {
+              "type": "array",
+              "items": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "minItems": 1
+            },
+            "food": {
+              "type": "integer",
+              "minimum": 1
+            }
+          },
+          "required": [
+            "tick",
+            "playerId",
+            "type",
+            "buildingId",
+            "livestockIds",
+            "food"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "tick": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "playerId": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "type": {
+              "type": "string",
+              "const": "herd_driven_off"
+            },
+            "pastureId": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "livestockId": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "formerOwnerId": {
+              "type": "integer",
+              "minimum": 0
+            }
+          },
+          "required": [
+            "tick",
+            "playerId",
+            "type",
+            "pastureId",
+            "livestockId",
+            "formerOwnerId"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "tick": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "playerId": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "type": {
+              "type": "string",
+              "const": "plunder_awarded"
+            },
+            "targetId": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "amount": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "balance": {
+              "type": "integer",
+              "minimum": 0
+            }
+          },
+          "required": [
+            "tick",
+            "playerId",
+            "type",
+            "targetId",
+            "amount",
+            "balance"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "tick": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "playerId": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "type": {
+              "type": "string",
+              "const": "building_packed"
+            },
+            "entityId": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "buildingDefId": {
+              "type": "string",
+              "minLength": 1
+            },
+            "wagonDefId": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "required": [
+            "tick",
+            "playerId",
+            "type",
+            "entityId",
+            "buildingDefId",
+            "wagonDefId"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "tick": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "playerId": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "type": {
+              "type": "string",
+              "const": "building_unpacked"
+            },
+            "entityId": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "buildingDefId": {
+              "type": "string",
+              "minLength": 1
+            },
+            "tileX": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "tileY": {
+              "type": "integer",
+              "minimum": 0
+            }
+          },
+          "required": [
+            "tick",
+            "playerId",
+            "type",
+            "entityId",
+            "buildingDefId",
+            "tileX",
+            "tileY"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "tick": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "playerId": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "type": {
+              "type": "string",
+              "const": "age_branch_selected"
+            },
+            "targetAge": {
+              "$ref": "#/definitions/AdvancingAge"
+            },
+            "branchId": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "required": [
+            "tick",
+            "playerId",
+            "type",
+            "targetAge",
+            "branchId"
+          ],
+          "additionalProperties": false
+        },
         {
           "type": "object",
           "properties": {
