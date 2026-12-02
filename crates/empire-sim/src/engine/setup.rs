@@ -72,6 +72,9 @@ pub(super) fn assemble(
     let regiments = (config.ruleset == Some(RulesetId::DesktopV1))
         .then(|| crate::regiments::Regiments::new(&registry))
         .transpose()?;
+    let territory = (config.ruleset == Some(RulesetId::DesktopV1) && map.territory.is_some())
+        .then(|| crate::rules::Territory::new(&map, &registry))
+        .transpose()?;
     let base_defs: BTreeMap<_, _> = registry
         .gameplay_entities()?
         .into_iter()
@@ -94,6 +97,7 @@ pub(super) fn assemble(
         config.reveal_mode.unwrap_or(RevealMode::Normal),
     );
     let mut w = World {
+        territory,
         regiments,
         residents: if config.ruleset == Some(RulesetId::DesktopV1) {
             Some(crate::economy::residents::Residents::new(&registry)?)
@@ -174,6 +178,7 @@ pub(super) fn assemble(
             policy,
         );
         p.auto_shelter_villagers = w.residents.is_some();
+        p.regional_war = w.territory.is_some();
         for other in &seats {
             p.diplomacy.insert(
                 other.player_id,
@@ -187,12 +192,20 @@ pub(super) fn assemble(
         w.players.insert(s.player_id, p);
         w.rebuild_resolved_defs(s.player_id)?;
     }
+    let mut territorial_placements = w
+        .territory
+        .as_ref()
+        .map(|_| Vec::with_capacity(w.map.placements.len()));
     for p in &Arc::clone(&w.map).placements {
-        if is_bridge_prop(&p.def_id) && !w.base_defs.contains_key(&p.def_id) {
+        let spawned = if is_bridge_prop(&p.def_id) && !w.base_defs.contains_key(&p.def_id) {
             w.nav.stamp_bridge(p.tile_x, p.tile_y, 1, 1, 1);
-            continue;
+            None
+        } else {
+            Some(w.spawn_entity_at_tile(p, true)?)
+        };
+        if let Some(ids) = &mut territorial_placements {
+            ids.push(spawned);
         }
-        w.spawn_entity_at_tile(p, true)?;
     }
     for s in &seats {
         let Some(slot) = usize::try_from(s.player_id)
@@ -277,6 +290,9 @@ pub(super) fn assemble(
     w.recompute_populations();
     crate::combat::initialize_forest_concealment(&mut w);
     w.update_fog();
+    if let Some(placements) = territorial_placements {
+        crate::rules::Territory::start(&mut w, placements)?;
+    }
     if w.config.retain_history != Some(false) {
         w.analytics = Some(super::MatchTracker::new(&w));
     }

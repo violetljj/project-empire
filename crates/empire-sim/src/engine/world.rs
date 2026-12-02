@@ -62,6 +62,7 @@ pub struct Player {
     pub auto_shelter_villagers: bool,
     pub market_fee_percent: Option<i32>,
     pub war_weariness: i32,
+    pub(crate) regional_war: bool,
     pub overlord_id: Option<i32>,
     pub vassal_tax_remainders: Option<ResourceBundle>,
     pub last_hostile_killer_id: Option<i32>,
@@ -128,6 +129,7 @@ impl Player {
             auto_shelter_villagers: false,
             market_fee_percent: None,
             war_weariness: 0,
+            regional_war: false,
             overlord_id: None,
             vassal_tax_remainders: None,
             last_hostile_killer_id: None,
@@ -164,6 +166,7 @@ pub struct AlliedFlareView {
     pub note: Option<String>,
 }
 pub struct World {
+    pub(crate) territory: Option<crate::rules::Territory>,
     pub residents: Option<crate::economy::residents::Residents>,
     pub regiments: Option<crate::regiments::Regiments>,
     pub active_terrain_stakes: Vec<u32>,

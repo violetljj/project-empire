@@ -18,6 +18,7 @@ pub struct PublicSeat {
 #[derive(Clone, Debug)]
 pub struct PlayerView {
     pub regiments: Vec<RegimentView>,
+    pub regions: Option<Vec<RegionView>>,
     pub tick: u32,
     pub player_id: i32,
     pub team: i32,
@@ -130,6 +131,36 @@ impl PlayerView {
 }
 
 impl World {
+    pub fn region_views(&self, viewer: i32) -> Option<Vec<RegionView>> {
+        Some(self.territory.as_ref()?.views(self, viewer))
+    }
+
+    pub fn visible_region_blockers(&self, viewer: i32) -> impl Iterator<Item = u32> + '_ {
+        self.territory
+            .iter()
+            .flat_map(|territory| territory.blocker_ids())
+            .filter(move |&id| {
+                self.entities.get(id).is_some_and(|entity| {
+                    entity.hp > 0
+                        && self.render_visible(viewer, entity)
+                        && (viewer == -1
+                            || self.is_visible(
+                                viewer,
+                                entity.x.div_euclid(1000),
+                                entity.y.div_euclid(1000),
+                            ))
+                })
+            })
+    }
+
+    pub fn hegemony_progress(&self, viewer: i32) -> Option<HegemonyProgress> {
+        self.territory.as_ref()?.progress(self, viewer)
+    }
+
+    pub fn hegemony_status(&self, viewer: i32) -> Option<crate::rules::HegemonyStatus> {
+        self.territory.as_ref()?.status(self, viewer)
+    }
+
     pub fn player_view(&self, id: i32) -> Option<PlayerView> {
         let p = self.players.get(&id)?;
         let fog = self.fog.grid(id).to_vec();
@@ -146,6 +177,7 @@ impl World {
         let ratings = super::power::ratings(self);
         let mut view = PlayerView {
             regiments: Vec::new(),
+            regions: self.region_views(id),
             tick: self.tick,
             player_id: id,
             team: p.team,
