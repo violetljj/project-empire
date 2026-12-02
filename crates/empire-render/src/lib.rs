@@ -19,6 +19,7 @@ mod fog_material;
 mod lab;
 mod marks;
 mod mips;
+mod placeholder;
 mod slice;
 pub mod look;
 pub mod terrain;

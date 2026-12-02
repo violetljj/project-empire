@@ -14,6 +14,7 @@ use bevy::world_serialization::WorldAssetRoot;
 
 use super::battlefield::ground_height;
 use super::canopy::{self, Canopy, CanopyInterior};
+use super::placeholder::{self, PlaceholderKit};
 use super::feedback::{self, BuildingModel, Construction, Corpse, FeedbackKit};
 use super::lab::{asset_root, Team, TEAM_COLOURS};
 use super::vat::{self, VatBake, VatMaterial, VatUnitKind};
@@ -28,7 +29,7 @@ impl Plugin for ActorsPlugin {
         if super::scene() == super::Scene::Battlefield {
             app.init_resource::<Actors>()
                 .init_resource::<UnitLibrary>()
-                .add_systems(Startup, feedback::make_kit)
+                .add_systems(Startup, (feedback::make_kit, placeholder::make_kit))
                 .add_systems(
                     Update,
                     (reset_map_actors.run_if(resource_exists_and_changed::<BattlefieldMap>), canopy::rebuild.run_if(resource_exists_and_changed::<BattlefieldMap>), load_unit_kinds, sync_actors, canopy::shade_interior, feedback::measure_buildings, feedback::raise_buildings, feedback::sink_corpses).chain(),
@@ -54,6 +55,8 @@ enum Look {
     Unit(String, bool),
     /// A static glTF scene (the model itself varies per entity id, see `scene_model`).
     Scene,
+    /// A building with no v2 model yet: a massing model in its owner's manner (`placeholder.rs`).
+    Placeholder,
     /// No v2 model yet (logged once).
     Missing,
 }
@@ -238,6 +241,7 @@ fn decide_look(field: &BattlefieldMap, def_id: &str, owner: i32, id: u32, librar
     let name = match own_bake.or(neutral) {
         Some(name) => name,
         None if scene_model(key, id, style).is_some() => return Look::Scene,
+        None if placeholder::definition(def_id).is_some_and(|d| d.building) => return Look::Placeholder,
         None => {
             let Some(style) = style else { return Look::Missing };
             let Some(name) = unit_model(key, style) else { return Look::Missing };
@@ -330,6 +334,7 @@ fn sync_actors(
     mut canopy: Option<ResMut<Canopy>>,
     descendants: Query<&Children>,
     crowns: Query<&canopy::CutOutCrown>,
+    placeholders: Option<Res<PlaceholderKit>>,
 ) {
     let clock = time.elapsed_secs_wrapped();
     let now_s = time.elapsed_secs();
@@ -470,6 +475,27 @@ fn sync_actors(
                 let actor = Actor { unit: true, clip, start, dying: e.activity == DesktopEntityActivity::Death, load };
                 commands.entity(unit).insert((actor, ActorMark::new(e, false, true, kind.bake.bounds.1.y)));
                 unit
+            }
+            Look::Placeholder => {
+                let (Some(kit), Some(def)) = (placeholders.as_deref(), placeholder::definition(def_id)) else { continue };
+                let style = seat(&field, e.owner_id).and_then(|s| s.0);
+                let model = placeholder::spawn(&mut commands, kit, def, style, team);
+                let half = def.tiles.0.max(def.tiles.1) / 2.0;
+                if actors.first_seen.insert(def_id.clone()) {
+                    info!(target: "empire_client::render::actors", "actors: placeholder for {def_id} ({style:?})");
+                }
+                let mut root = commands.spawn((
+                    Transform::from_translation(now).with_rotation(facing(e)),
+                    Visibility::default(),
+                    Actor::scenery(),
+                    ActorMark::new(e, true, false, feedback::estimated_height(half)),
+                    BuildingModel { model, half, height: None },
+                ));
+                root.add_child(model);
+                if let Some(progress) = e.build_permille.filter(|&p| p < 1000) {
+                    root.insert(Construction::new(progress));
+                }
+                root.id()
             }
             Look::Missing => {
                 if actors.missing.insert(def_id.clone()) {
