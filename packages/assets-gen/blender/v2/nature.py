@@ -9,8 +9,9 @@ from mathutils import Matrix, Vector
 
 from berry_bush import build_berry_bush
 from foliage import Crown, birch_bark
-from nature_tree import pine
-from mesh import activate, beam, material, mesh, plain, profile_z, tube
+from nature_ore import gold_deposit
+from nature_tree import oak, pine
+from mesh import activate, beam, material, mesh, profile_z, tube
 
 SCAN_IDS = {"rock":"boulder_01", "cliff_block":"rock_face_02"}
 TREE_SPECIES = ("oak", "pine", "birch")
@@ -163,19 +164,16 @@ def scanned_rock(key, scan_root):
         bpy.data.objects.remove(empty,do_unlink=True)
 
 
-def ore(gold):
-    rng=Random(9812 if gold else 531)
-    surface="stone_rough" if gold else "stone_limestone"
-    gold_surface=plain("Patchy tarnished metallic ore",(.46,.292,.095),.53,.52)
+def stone_deposit():
+    rng=Random(531)
     for i in range(9):
         a=i*2.399963
         r=0 if not i else rng.uniform(.17,.49)
-        label="Angled gold-bearing host rock" if gold else "Quarried pale bedrock"
         z=rng.uniform(.35,.73)*(1-r*.77)
         radius=rng.uniform(.18,.42)*(1-r*.58)
         center=(cos(a)*r,sin(a)*r)
-        shard=profile_z(label,[(radius*.82,0),(radius,.13),(radius*.72,z*.72),(radius*.36,z)],
-                        surface,center=center,sides=7,cap=True)
+        shard=profile_z("Quarried pale bedrock",[(radius*.82,0),(radius,.13),(radius*.72,z*.72),(radius*.36,z)],
+                        "stone_limestone",center=center,sides=7,cap=True)
         for index,vertex in enumerate(shard.data.vertices):
             step=index//7
             ox,oy=vertex.co.x-center[0],vertex.co.y-center[1]
@@ -185,17 +183,13 @@ def ore(gold):
             if step:
                 vertex.co.z*=rng.uniform(.88,1.12)
         shard.data.update()
-        if gold:
-            for _ in range(4):
-                u=rng.uniform(-radius*.44,radius*.44)
-                v=rng.uniform(-radius*.44,radius*.44)
-                profile_z("Small exposed gold boss",[(.049,z*.77),(.074,z*.87),(.047,z*.97)],
-                          gold_surface,center=(center[0]+u,center[1]+v),sides=5,cap=True)
 
 
 def build(key, variant, source):
-    if key in ("oak_tree","birch_tree"):
-        broadleaf(key.split("_")[0],variant)
+    if key=="oak_tree":
+        oak(variant)
+    elif key=="birch_tree":
+        broadleaf("birch",variant)
     elif key=="pine_tree":
         pine(variant)
     elif key in SCAN_IDS:
@@ -204,5 +198,7 @@ def build(key, variant, source):
         shrub()
     elif key=="berry_bush":
         build_berry_bush()
-    elif key in ("gold_mine","stone_mine"):
-        ore(key=="gold_mine")
+    elif key=="gold_mine":
+        gold_deposit()
+    elif key=="stone_mine":
+        stone_deposit()

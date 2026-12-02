@@ -5,7 +5,7 @@ from math import cos, pi, sin
 import bpy
 from mathutils import Matrix
 
-from building_fittings import banner, foundation
+from building_fittings import banner, foundation, team_cloth
 from mesh import beam, box, plain, profile_z
 from west_europe import SLATE, STONE, WALL, WOOD, gable, post, roof, voussoir_arch
 from west_roofs import shingle_slope, thatched_gable
@@ -222,12 +222,16 @@ def stable(w, d, decals):
     banner(STYLE,decals,(0,y-.15,z+.15),.53,.64)
 
 
-def stone_wall(w, d, decals):
+def stone_wall(w, d, decals, *, flagged=True):
     box("Battered masonry core",(0,0,.52),(w,d*.59,.99),STONE,bevel=.03)
     box("Rain-shedding wall coping",(0,0,1.045),(w,d*.66,.16),"stone_limestone",bevel=.024)
     for x in (-.34,.34):
         box("Square merlon",(x,-.16,1.215),(.28,.292,.26),STONE,bevel=.022)
-    banner(STYLE,decals,(0,-.332,1.09),.34,.48)
+    if flagged:
+        banner(STYLE,decals,(0,-.332,1.09),.34,.48)
+    else:
+        for sign in (-1,1):
+            box("Masonry owner tab",(0,sign*d*.295,.79),(.20,.029,.15),team_cloth(),bevel=.011)
 
 
 def stone_gate(w, d, decals):

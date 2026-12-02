@@ -48,7 +48,10 @@ def building_mesh(spec, review, threads):
     elif logical == "farm":
         slice_building_craft.farm(style, footprint, review)
     elif logical in ("palisade_wall", "palisade_gate"):
-        slice_building_craft.palisade(style, footprint, review, gate=logical.endswith("gate"))
+        gate = logical == "palisade_gate"
+        slice_building_craft.palisade(style, footprint, review, gate=gate, flagged=gate)
+    elif logical == "stone_wall" and style == "west_europe":
+        west_buildings.build(logical, footprint, review, flagged=False)
     elif logical == "house" and style == "west_europe":
         west_buildings.build(logical, footprint, review, variant=spec.get("variant", ""))
     else:

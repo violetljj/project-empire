@@ -3,11 +3,11 @@
 from math import cos, sin, tau
 from random import Random
 
-from building_fittings import banner, foundation
+from building_fittings import banner, foundation, team_cloth
 from mesh import beam, box, mesh, plain, profile_z, tube
 
 
-def palisade(style, footprint, decals, gate):
+def palisade(style, footprint, decals, gate, *, flagged=True):
     w,d = footprint
     oak = "wood_bark" if style == "west_europe" else "wood_old_planks"
     joist = "wood_old_planks" if style == "west_europe" else "wood_planed"
@@ -33,7 +33,12 @@ def palisade(style, footprint, decals, gate):
         for x in (-.29,.29):
             tube("Tied rawhide brace",[(x-.023,-.07,height-.14),(x-.07,-.17,height-.21),
                  (x+.044,-.17,height-.27),(x+.021,-.07,height-.36)],.023,"cloth_wool",sides=5)
-    banner(style,decals,(0,-.23,height+(.26 if gate else -.115)),.38,.44,support=joist)
+    if flagged:
+        banner(style,decals,(0,-.23,height+(.26 if gate else -.115)),.38,.44,support=joist)
+    else:
+        # The tie beam and the back of the centre log carry low-profile owner marks.
+        for y in (-.162,.039):
+            box("Palisade owner tab",(0,y,height-.25),(.132,.030,.155),team_cloth(),bevel=.009)
 
 
 def grain(w, d, z, steppe):

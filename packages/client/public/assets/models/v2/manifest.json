@@ -546,8 +546,8 @@
       "category": "resource",
       "url": "/assets/models/v2/v2_gold_mine.glb",
       "footprintTiles": [
-        1.2654,
-        1.2791
+        1.8938,
+        1.4954
       ],
       "expectsTeamColor": false,
       "expectedAnimations": [],
@@ -658,8 +658,8 @@
       "category": "resource",
       "url": "/assets/models/v2/v2_oak_tree.glb",
       "footprintTiles": [
-        3.7183,
-        3.754
+        4.5315,
+        4.172
       ],
       "expectsTeamColor": false,
       "expectedAnimations": [],
