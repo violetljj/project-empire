@@ -16,6 +16,7 @@ use super::{HudAction, HudTarget, IdleSelection};
 
 mod rules;
 mod shortcuts;
+mod workplace;
 use rules::{
     adjusted_research_cost, affordable, allowed, capable, listed, research_factor, tagged,
 };
@@ -39,6 +40,7 @@ pub(super) fn command_card(
         buttons: Vec::new(),
     };
     let queue = card.production(selected);
+    card.workplace(selected);
     card.units(selected);
     card.terms();
     card.idle_selection(idle);

@@ -8,6 +8,8 @@ use super::Residents;
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct CityEntityView {
     pub workers: Option<WorkersView>,
+    /// The host uses this content limit to offer legal changes to the current slot count.
+    pub max_worker_slots: Option<i32>,
     pub output: Option<WorkplaceOutput>,
     pub stop_reason: Option<WorkplaceStopReason>,
     pub residents: Option<i32>,
@@ -29,6 +31,7 @@ impl Residents {
     pub fn entity_view(&self, id: u32) -> CityEntityView {
         let mut view = CityEntityView::default();
         if let Some(job) = self.jobs.get(&id) {
+            view.max_worker_slots = Some(self.rules.workplaces[&job.def_id].max_slots);
             view.workers = Some(WorkersView {
                 assigned: job.assigned,
                 slots: job.slots,
