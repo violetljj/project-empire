@@ -3,6 +3,7 @@ import { basename, join } from 'node:path';
 import { NodeIO, type JSONDocument } from '@gltf-transform/core';
 import sharp from 'sharp';
 import { type ColorSpace } from './bc7.js';
+import { readableCanopyPair } from './canopy-textures.js';
 import { optionalRead, publish, sha } from './files.js';
 import { type TextureSource, syncTexturePairs } from './texture-pairs.js';
 
@@ -19,6 +20,7 @@ interface TextureUsage {
 
 interface ModelImage {
   imageIndex: number;
+  pngChunks: string;
   name?: string;
   uses: Use[];
   png: string;
@@ -35,6 +37,20 @@ const srgbSlots = new Set([
   'specularColorTexture', 'diffuseTransmissionColorTexture', 'specularGlossinessTexture',
 ]);
 const pngIdentifier = Buffer.from('89504e470d0a1a0a', 'hex');
+
+// Bevy selects this loader only for the desktop GLBs published with a texture mapping.
+const loaderMeta = '(meta_format_version: "1.0", asset: Load(loader: "empire::MappedGltfLoader", settings: ()))\n';
+
+// Compare the existing chunk CRCs at load time without hashing or decoding every PNG texel.
+function pngChunks(png: Buffer): string {
+  const chunks: string[] = [];
+  for (let offset = 8; offset + 12 <= png.length;) {
+    const length = png.readUInt32BE(offset);
+    chunks.push(png.readUInt32BE(offset + 8 + length).toString(16).padStart(8, '0'));
+    offset += 12 + length;
+  }
+  return chunks.join('');
+}
 
 export function isV2Model(file: string) {
   return /^models\/v2\/v2_[\w-]+\.glb$/u.test(file);
@@ -95,6 +111,9 @@ async function readModelTextures(io: NodeIO, file: string, sources: Map<string, 
   const uses = glbTextureUses(doc.json);
   const textures = [];
   for (const [imageIndex, image] of (doc.json.images ?? []).entries()) {
+    // A portable GLB may also embed a complete KHR_texture_basisu mip chain.
+    // The desktop binding consumes its PNG fallback; the KTX2 is already compressed.
+    if (image.mimeType === 'image/ktx2') continue;
     const png = await embeddedPng(doc, imageIndex);
     const digest = sha(png);
     const variants: Iterable<TextureUsage> = uses.get(imageIndex)?.values() ?? [{ colorSpace: 'linear', uses: [] }];
@@ -102,7 +121,7 @@ async function readModelTextures(io: NodeIO, file: string, sources: Map<string, 
       const coverage = alphaCutoff === undefined ? '' : `-mask-${String(alphaCutoff).replace('.', '_')}`;
       const name = `textures/v2/${digest}-${colorSpace}${coverage}.png`;
       if (!sources.has(name)) sources.set(name, { input: png, png: name, colorSpace, alphaCutoff });
-      textures.push({ imageIndex, name: image.name, uses, png: name });
+      textures.push({ imageIndex, name: image.name, uses, png: name, pngChunks: pngChunks(png) });
     }
   }
   return textures;
@@ -129,8 +148,21 @@ export async function syncV2Textures(
     models.set(file, { images: await readModelTextures(io, join(target, file), sources), auxiliary });
   }
   const report = await syncTexturePairs(target, [...sources.values()], force);
+  const tree = /^models\/v2\/v2_(pine|oak|birch)_tree(?:_v[23])?(?:_lod1)?\.glb$/;
+  const canopyPairs = new Map<string, Awaited<ReturnType<typeof readableCanopyPair>>>();
+  for (const [file, model] of models) {
+    if (!tree.test(file)) continue;
+    for (const { png } of model.images) {
+      const pair = report.pairs.get(png)!;
+      if (pair.alphaCutoff !== undefined && !canopyPairs.has(png)) {
+        canopyPairs.set(png, await readableCanopyPair(target, pair));
+      }
+    }
+  }
   const next = Object.fromEntries([...models].map(([file, model]) => [file, {
-    images: model.images.map(({ png, ...texture }) => ({ ...texture, ...report.pairs.get(png)! })),
+    images: model.images.map(({ png, ...texture }) => ({
+      ...texture, ...(tree.test(file) ? canopyPairs.get(png) ?? report.pairs.get(png)! : report.pairs.get(png)!),
+    })),
     auxiliary: model.auxiliary.map(png => report.pairs.get(png)!),
   }]));
 
@@ -141,6 +173,7 @@ export async function syncV2Textures(
   const entries = Object.entries({ ...existing, ...next }).sort(([a], [b]) => a.localeCompare(b));
   const formats = { schemaVersion: 1, models: Object.fromEntries(entries) };
   await publish(manifestPath, JSON.stringify(formats, null, 2) + '\n');
+  for (const file of selected) await publish(join(target, file + '.meta'), loaderMeta);
   const manifest = await optionalRead(join(source, v2Dir, 'manifest.json'));
   if (manifest) await publish(join(target, v2Dir, 'manifest.json'), manifest);
   console.table([{
