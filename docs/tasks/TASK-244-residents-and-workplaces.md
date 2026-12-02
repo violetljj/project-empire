@@ -1,6 +1,6 @@
 # TASK-244 · 居民与工位：经济底盘
 
-状态：待派发，接在 TASK-242 收口之后。负责人：Codex（模拟与宿主）。依据 [GDD §0.3](../GDD.md#03-城市与劳动)，通用规则见 [ARCHITECTURE §3.9](../ARCHITECTURE.md#39-竖切片工单通用规则task-244-至-task-250)。
+状态：2026-12-03 派发（TASK-242 已归档）。负责人：Codex（模拟与宿主）。依据 [GDD §0.3](../GDD.md#03-城市与劳动)，通用规则见 [ARCHITECTURE §3.9](../ARCHITECTURE.md#39-竖切片工单通用规则task-244-至-task-250)。
 
 ## 目标
 
