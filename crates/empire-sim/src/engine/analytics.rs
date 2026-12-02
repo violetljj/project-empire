@@ -240,7 +240,8 @@ fn event_tick(event: &SimEvent) -> u32 {
         | SimEvent::SeasonChanged { tick, .. }
         | SimEvent::TreatyEnded { tick, .. }
         | SimEvent::TurretUpgraded { tick, .. }
-        | SimEvent::TacticalCallout { tick, .. } => *tick,
+        | SimEvent::TacticalCallout { tick, .. }
+        | SimEvent::ChargeBlocked { tick, .. } => *tick,
     }
 }
 

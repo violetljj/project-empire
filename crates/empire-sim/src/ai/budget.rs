@@ -241,6 +241,7 @@ fn actor_ids(command: &SimCommand) -> impl Iterator<Item = i64> + '_ {
         MarketTrade { .. }
         | Draft { .. }
         | Disband { .. }
+        | Reinforce { .. }
         | SetDiplomacy { .. }
         | ProposeTerms { .. }
         | RespondTerms { .. }
