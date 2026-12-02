@@ -1,0 +1,19 @@
+[package]
+name = "empire-audio"
+version = "0.1.0"
+edition.workspace = true
+publish.workspace = true
+description = "Camera-relative battlefield audio for the Project Empire desktop client"
+
+[features]
+default = ["desktop-dev"]
+desktop-dev = ["bevy/dynamic_linking", "bevy/embedded_watcher", "empire-client-core/default"]
+
+[dependencies]
+bevy.workspace = true
+empire-client-core = { path = "../empire-client-core", default-features = false }
+empire-contracts = { path = "../empire-contracts" }
+empire-host = { path = "../empire-host" }
+rodio = { version = "0.22", default-features = false, features = ["playback", "lewton"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
