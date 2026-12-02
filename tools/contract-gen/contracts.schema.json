@@ -1,6 +1,6 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
-  "$comment": "Source SHA-256 da209ab3369c7fd60358ab6801d3a418f3672c1f717fc2e2e228b54297bdab80",
+  "$comment": "Source SHA-256 9beb23c4755323bfbedba235f4a5208b183f3360fd476be0b63f90456d6654e2",
   "definitions": {
     "AgeId": {
       "type": "string",
@@ -292,6 +292,15 @@
         "playerIds"
       ],
       "additionalProperties": false
+    },
+    "RegimentArchetype": {
+      "type": "string",
+      "enum": [
+        "spear",
+        "archer",
+        "light_cavalry",
+        "heavy_cavalry"
+      ]
     },
     "ResourceBundle": {
       "type": "object",
@@ -1313,6 +1322,14 @@
         "kind": {
           "$ref": "#/definitions/EntityKind"
         },
+        "regiment": {
+          "$ref": "#/definitions/RegimentDef",
+          "x-zod-optional": true
+        },
+        "archetype": {
+          "$ref": "#/definitions/RegimentArchetype",
+          "x-zod-optional": true
+        },
         "age": {
           "$ref": "#/definitions/AgeId",
           "default": "dark"
@@ -1891,6 +1908,24 @@
         "taxGoldPer60Ticks",
         "villagerTrainPct",
         "tcAttackBonusPct"
+      ],
+      "additionalProperties": false
+    },
+    "RegimentDef": {
+      "type": "object",
+      "properties": {
+        "size": {
+          "type": "integer",
+          "exclusiveMinimum": 0,
+          "maximum": 2147483647
+        },
+        "formation": {
+          "$ref": "#/definitions/FormationType"
+        }
+      },
+      "required": [
+        "size",
+        "formation"
       ],
       "additionalProperties": false
     },
@@ -3692,6 +3727,34 @@
             },
             "type": {
               "type": "string",
+              "const": "reinforce"
+            },
+            "regimentId": {
+              "type": "integer",
+              "exclusiveMinimum": 0,
+              "maximum": 2147483647
+            }
+          },
+          "required": [
+            "playerId",
+            "type",
+            "regimentId"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "playerId": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "queued": {
+              "type": "boolean",
+              "x-zod-optional": true
+            },
+            "type": {
+              "type": "string",
               "const": "move"
             },
             "entityIds": {
@@ -5380,6 +5443,12 @@
           "exclusiveMinimum": 0,
           "x-zod-optional": true
         },
+        "regimentId": {
+          "type": "integer",
+          "exclusiveMinimum": 0,
+          "maximum": 2147483647,
+          "x-zod-optional": true
+        },
         "activity": {
           "$ref": "#/definitions/DesktopEntityActivity"
         },
@@ -5655,6 +5724,12 @@
           "exclusiveMinimum": 0,
           "x-zod-optional": true
         },
+        "regimentId": {
+          "type": "integer",
+          "exclusiveMinimum": 0,
+          "maximum": 2147483647,
+          "x-zod-optional": true
+        },
         "entityId": {
           "type": "integer",
           "exclusiveMinimum": 0,
@@ -5719,6 +5794,23 @@
         "residentCounts": {
           "$ref": "#/definitions/ResidentCounts",
           "x-zod-optional": true
+        },
+        "regiments": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/RegimentView"
+          },
+          "default": []
+        },
+        "engagementForecast": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/EngagementForecast"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "tick": {
           "type": "integer",
@@ -5811,6 +5903,7 @@
         }
       },
       "required": [
+        "engagementForecast",
         "tick",
         "speed",
         "paused",
@@ -5949,6 +6042,47 @@
       ],
       "additionalProperties": false
     },
+    "EngagementForecast": {
+      "type": "object",
+      "properties": {
+        "verdict": {
+          "$ref": "#/definitions/EngagementVerdict"
+        },
+        "reason": {
+          "$ref": "#/definitions/EngagementReason"
+        },
+        "ourArchetype": {
+          "$ref": "#/definitions/RegimentArchetype",
+          "x-zod-optional": true
+        },
+        "theirArchetype": {
+          "$ref": "#/definitions/RegimentArchetype",
+          "x-zod-optional": true
+        }
+      },
+      "required": [
+        "verdict",
+        "reason"
+      ],
+      "additionalProperties": false
+    },
+    "EngagementReason": {
+      "type": "string",
+      "enum": [
+        "counter",
+        "numbers",
+        "condition",
+        "even"
+      ]
+    },
+    "EngagementVerdict": {
+      "type": "string",
+      "enum": [
+        "advantage",
+        "even",
+        "disadvantage"
+      ]
+    },
     "EntityRenderState": {
       "type": "object",
       "properties": {
@@ -5998,6 +6132,12 @@
           "minimum": 0,
           "maximum": 2147483647,
           "exclusiveMinimum": 0,
+          "x-zod-optional": true
+        },
+        "regimentId": {
+          "type": "integer",
+          "exclusiveMinimum": 0,
+          "maximum": 2147483647,
           "x-zod-optional": true
         },
         "id": {
@@ -6454,6 +6594,13 @@
           "$ref": "#/definitions/ResidentCounts",
           "x-zod-optional": true
         },
+        "regiments": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/RegimentView"
+          },
+          "x-zod-optional": true
+        },
         "playerId": {
           "type": "integer"
         },
@@ -6870,6 +7017,74 @@
       ],
       "additionalProperties": false
     },
+    "RegimentState": {
+      "type": "string",
+      "enum": [
+        "idle",
+        "moving",
+        "engaged",
+        "charging",
+        "braced",
+        "charge_blocked"
+      ]
+    },
+    "RegimentView": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "integer",
+          "exclusiveMinimum": 0,
+          "maximum": 2147483647
+        },
+        "defId": {
+          "type": "string"
+        },
+        "archetype": {
+          "$ref": "#/definitions/RegimentArchetype"
+        },
+        "members": {
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "exclusiveMinimum": 0,
+            "maximum": 2147483647
+          }
+        },
+        "size": {
+          "type": "integer",
+          "exclusiveMinimum": 0,
+          "maximum": 2147483647
+        },
+        "formation": {
+          "$ref": "#/definitions/FormationType"
+        },
+        "stance": {
+          "$ref": "#/definitions/CombatStance"
+        },
+        "state": {
+          "$ref": "#/definitions/RegimentState"
+        },
+        "center": {
+          "$ref": "#/definitions/Vec2i"
+        },
+        "facing": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "id",
+        "defId",
+        "archetype",
+        "members",
+        "size",
+        "formation",
+        "stance",
+        "state",
+        "center",
+        "facing"
+      ],
+      "additionalProperties": false
+    },
     "RenderSnapshot": {
       "type": "object",
       "properties": {
@@ -7037,6 +7252,40 @@
     },
     "SimEvent": {
       "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "charge_blocked"
+            },
+            "tick": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "regimentId": {
+              "type": "integer",
+              "exclusiveMinimum": 0,
+              "maximum": 2147483647
+            },
+            "byRegimentId": {
+              "type": "integer",
+              "exclusiveMinimum": 0,
+              "maximum": 2147483647
+            },
+            "at": {
+              "$ref": "#/definitions/Vec2i"
+            }
+          },
+          "required": [
+            "type",
+            "tick",
+            "regimentId",
+            "byRegimentId",
+            "at"
+          ],
+          "additionalProperties": false
+        },
         {
           "type": "object",
           "properties": {

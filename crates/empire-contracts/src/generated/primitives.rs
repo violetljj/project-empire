@@ -237,6 +237,18 @@ pub struct HistoricalLandmark {
     pub player_ids: Vec<i32>,
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub enum RegimentArchetype {
+    #[serde(rename = "spear")]
+    Spear,
+    #[serde(rename = "archer")]
+    Archer,
+    #[serde(rename = "light_cavalry")]
+    LightCavalry,
+    #[serde(rename = "heavy_cavalry")]
+    HeavyCavalry,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct ResourceBundle {
     #[serde(default)]

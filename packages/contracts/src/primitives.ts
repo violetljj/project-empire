@@ -99,6 +99,9 @@ export type CombatStance = z.infer<typeof CombatStanceSchema>;
 export const FormationTypeSchema = z.enum(['box', 'staggered', 'flank', 'line']);
 export type FormationType = z.infer<typeof FormationTypeSchema>;
 
+export const RegimentArchetypeSchema = z.enum(['spear', 'archer', 'light_cavalry', 'heavy_cavalry']);
+export type RegimentArchetype = z.infer<typeof RegimentArchetypeSchema>;
+
 export const FogState = {
   UNEXPLORED: 0,
   EXPLORED: 1,

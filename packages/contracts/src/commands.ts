@@ -45,6 +45,10 @@ export const SimCommandSchema = z.discriminatedUnion('type', [
   }),
   BaseCommandSchema.extend({ type: z.literal('disband'), draftGroupId }),
   BaseCommandSchema.extend({
+    type: z.literal('reinforce'),
+    regimentId: z.number().int().positive().max(0x7fff_ffff),
+  }),
+  BaseCommandSchema.extend({
     type: z.literal('move'),
     entityIds: z.array(z.number().int().min(1)).min(1),
     target: Vec2iSchema,

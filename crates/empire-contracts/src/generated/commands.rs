@@ -225,6 +225,15 @@ pub enum SimCommand {
         #[serde(rename = "draftGroupId")]
         draft_group_id: i32,
     },
+    #[serde(rename = "reinforce")]
+    Reinforce {
+        #[serde(rename = "playerId")]
+        player_id: i32,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        queued: Option<bool>,
+        #[serde(rename = "regimentId")]
+        regiment_id: i32,
+    },
     #[serde(rename = "move")]
     Move {
         #[serde(rename = "playerId")]
@@ -715,6 +724,7 @@ impl SimCommand {
             Self::SetWorkPriority { player_id, .. } => *player_id,
             Self::Draft { player_id, .. } => *player_id,
             Self::Disband { player_id, .. } => *player_id,
+            Self::Reinforce { player_id, .. } => *player_id,
             Self::Move { player_id, .. } => *player_id,
             Self::AttackMove { player_id, .. } => *player_id,
             Self::AttackTarget { player_id, .. } => *player_id,
@@ -768,6 +778,7 @@ impl SimCommand {
             Self::SetWorkPriority { .. } => "set_work_priority",
             Self::Draft { .. } => "draft",
             Self::Disband { .. } => "disband",
+            Self::Reinforce { .. } => "reinforce",
             Self::Move { .. } => "move",
             Self::AttackMove { .. } => "attack_move",
             Self::AttackTarget { .. } => "attack_target",

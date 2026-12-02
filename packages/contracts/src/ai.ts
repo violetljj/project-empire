@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import type { SimCommand } from './commands.js';
+import type { RegimentView } from './snapshot.js';
 import type {
   AgeId,
   CampaignDirective,
@@ -20,6 +21,7 @@ export type AIDifficulty = z.infer<typeof AIDifficultySchema>;
 
 export interface VisibleEntityView {
   id: EntityId;
+  regimentId?: number;
   defId: string;
   ownerId: PlayerId;
   x: number;
@@ -88,6 +90,7 @@ export interface PlayerView {
   mapHeight: number;
   ownEntities: readonly VisibleEntityView[];
   visibleEnemies: readonly VisibleEntityView[];
+  regiments?: readonly RegimentView[];
   visibleResources: readonly VisibleEntityView[];
   visibleObjectives?: readonly VisibleEntityView[];
   victoryCountdown?: VictoryCountdown;
