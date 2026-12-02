@@ -12,7 +12,8 @@
   live in desktop.css; the minimap draws in minimap.js. Parts the desktop state does not carry yet (civ name,
   speed control) are left out until it does.
   In: {type:'state', ...DesktopHudState, names?} and {type:'blur'}. Out: {type:'action', actionId},
-  {type:'regions', rects}. Opened in a plain browser it runs on demo data (#demo-one, #demo-many,
+  {type:'regions', rects}, {type:'jump', x, y}, {type:'order', x, y, queue} (minimap right click),
+  {type:'menu', action}. Also in: {type:'ui', action} hotkeys and state.notices, handled in session.js. Opened in a plain browser it runs on demo data (#demo-one, #demo-many,
   #demo-victory, #demo-defeat). The match end reads state.outcome = { result: victory|defeat,
   reason: conquest|surrender|wonder|relic, tick, summary: { gathered: {food,wood,gold,stone},
   unitsTrained, unitsLost, buildingsBuilt, buildingsLost } }; "返回大厅" sends action match/exit.
@@ -21,6 +22,7 @@
 <link rel="stylesheet" href="desktop.css">
 <link rel="stylesheet" href="refine.css">
 <link rel="stylesheet" href="city.css">
+<link rel="stylesheet" href="session.css">
 </head>
 <body>
 <main id="viewport-root" aria-label="帝国战场">
@@ -37,6 +39,21 @@
           <button type="button" id="match-end-watch">继续观看</button>
           <button type="button" id="match-end-exit" data-id="match/exit">返回大厅</button>
         </div>
+      </div>
+    </section>
+
+    <section id="game-menu" class="hit" role="dialog" aria-modal="true" aria-labelledby="game-menu-title" hidden>
+      <div class="menu-strip">
+        <h2 id="game-menu-title" class="menu-title">暂停</h2>
+        <time class="menu-clock"></time>
+        <div class="menu-body"></div>
+      </div>
+    </section>
+    <section id="hotkey-help" class="hit" role="dialog" aria-modal="true" aria-labelledby="hotkey-help-title" hidden>
+      <div class="help-sheet">
+        <header class="help-head"><h2 id="hotkey-help-title">快捷键</h2><kbd>F1</kbd>
+          <button type="button" class="help-close" aria-label="关闭速查表"></button></header>
+        <div class="help-columns"></div>
       </div>
     </section>
 
@@ -68,6 +85,10 @@
           <button type="button" id="match-end-chip" hidden></button>
         </div>
       </div>
+      <nav class="session-controls" aria-label="对局菜单">
+        <button type="button" id="btn-hotkey-help" class="bar-button icon-btn" aria-label="快捷键（F1）" title="快捷键（F1）" aria-controls="hotkey-help" aria-haspopup="dialog" aria-expanded="false"></button>
+        <button type="button" id="btn-game-menu" class="bar-button icon-btn" aria-label="菜单（Esc）" title="菜单（Esc）" aria-controls="game-menu" aria-haspopup="dialog"></button>
+      </nav>
     </header>
 
     <aside id="advisor-guide" class="hit" aria-label="城市顾问" hidden>

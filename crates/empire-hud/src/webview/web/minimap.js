@@ -3,7 +3,8 @@
 // A square chart, tile x to the right and tile y down; hud.css turns it into the field's diamond.
 //
 // In: {type:'map', w, h, terrain, elevation, models, name} once, then {type:'chart', marks, view, fog?,
-// neutral?, memory?}. Out: {type:'jump', x, y} in tiles.
+// neutral?, memory?}. Out: {type:'jump', x, y} in tiles; a right click sends {type:'order', x, y, queue}
+// (queue with Shift) to move the selection there, and rings the spot.
 
 // Atlas pigments (minimap.ts ATLAS_INK), in chart.rs TERRAIN order.
 const PIGMENTS = [[107, 122, 105], [129, 144, 119], [145, 130, 111], [176, 158, 124], [126, 129, 117],
@@ -22,6 +23,7 @@ export function createMinimap(canvas, send) {
   let map = null, inks = null, fog = '', image = null;
   let marks = [], neutral = [], memory = [], view = null, playerId = 0;
   let width = 1, height = 1, scale = 1, offsetX = 0, offsetY = 0;
+  const pings = [];   // right-click orders still ringing
 
   // One baked colour per tile and fog state (minimap.ts bakeInks): unknown paper by coordinates alone,
   // so it cannot outline an undiscovered river; remembered ground at 42 % over a cool lift.
@@ -84,6 +86,7 @@ export function createMinimap(canvas, send) {
     drawSeats();
     ctx.restore();
     if (view) drawView();
+    if (pings.length) drawPings();
   }
 
   // Resources and wildlife (minimap-ink.ts chartNeutralInk): small squares in their own inks.
@@ -164,6 +167,37 @@ export function createMinimap(canvas, send) {
     jump(e);
   });
   canvas.addEventListener('pointermove', e => { if (dragging === e.pointerId) jump(e); });
+  canvas.addEventListener('contextmenu', e => e.preventDefault());
+  canvas.addEventListener('pointerdown', e => {
+    if (e.button !== 2 || !map) return;
+    const x = Math.max(0, Math.min(map.w, (e.offsetX - offsetX) / scale));
+    const y = Math.max(0, Math.min(map.h, (e.offsetY - offsetY) / scale));
+    send({ type: 'order', x, y, queue: e.shiftKey });
+    pings.push({ x, y, at: performance.now() });
+    if (pings.length === 1) requestAnimationFrame(ring);
+  });
+  // The order's ring (minimap.ts order ping): two widening circles fading over .7 s.
+  const PING_MS = 700;
+  function ring(now) {
+    while (pings.length && now - pings[0].at > PING_MS) pings.shift();
+    draw();
+    if (pings.length) requestAnimationFrame(ring);
+  }
+  function drawPings() {
+    const now = performance.now();
+    for (const p of pings) {
+      const t = Math.min(1, (now - p.at) / PING_MS);
+      for (const lag of [0, .28]) {
+        const k = Math.max(0, t - lag) / (1 - lag);
+        if (k <= 0) continue;
+        ctx.beginPath();
+        ctx.arc(p.x * scale, p.y * scale, 2 + k * 9, 0, Math.PI * 2);
+        ctx.lineWidth = 1.4;
+        ctx.strokeStyle = `rgb(242 220 166 / ${(1 - k) * .95})`;
+        ctx.stroke();
+      }
+    }
+  }
   canvas.addEventListener('lostpointercapture', e => { if (dragging === e.pointerId) dragging = null; });
 
   return {
