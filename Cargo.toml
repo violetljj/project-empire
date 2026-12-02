@@ -18,3 +18,16 @@ opt-level = 1
 
 [profile.dev.package."*"]
 opt-level = 3
+
+# Load-time texture work (mip chains for glTF images) runs every time the client starts; at level 1
+# it stalls a town's first frames for seconds.
+[profile.dev.package.empire-render]
+opt-level = 3
+
+# Release code generation that keeps the client's development hooks (background window, scenarios,
+# frame sampling), so desktop-probe measures what players get: `--profile profiling`.
+[profile.profiling]
+inherits = "release"
+
+[profile.profiling.package.empire-client]
+debug-assertions = true
