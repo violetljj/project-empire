@@ -160,6 +160,9 @@ impl Engine {
 
     /// Install the standard phase pipeline on a fresh engine, including one opened for replay.
     pub fn install_gameplay_systems(&mut self) {
+        if self.world.regiments.is_some() {
+            self.add_system(crate::regiments::RegimentSystem);
+        }
         self.add_system(crate::economy::EconomySystem::default());
         self.add_system(crate::rules::RulesSystem);
         self.add_system(crate::nav::MovementSystem::default());

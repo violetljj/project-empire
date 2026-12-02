@@ -69,10 +69,18 @@ pub(super) fn assemble(
     {
         return Err(EngineError("map grids must match map dimensions".into()));
     }
+    let regiments = (config.ruleset == Some(RulesetId::DesktopV1))
+        .then(|| crate::regiments::Regiments::new(&registry))
+        .transpose()?;
     let base_defs: BTreeMap<_, _> = registry
         .gameplay_entities()?
         .into_iter()
-        .map(|d| (d.id.clone(), d))
+        .map(|mut d| {
+            if let Some(regiments) = &regiments {
+                regiments.rules.apply_defaults(&mut d);
+            }
+            (d.id.clone(), d)
+        })
         .collect();
     let definition_ids = base_defs
         .keys()
@@ -86,6 +94,7 @@ pub(super) fn assemble(
         config.reveal_mode.unwrap_or(RevealMode::Normal),
     );
     let mut w = World {
+        regiments,
         residents: if config.ruleset == Some(RulesetId::DesktopV1) {
             Some(crate::economy::residents::Residents::new(&registry)?)
         } else {
@@ -264,6 +273,7 @@ pub(super) fn assemble(
         }
     }
     super::kits::apply(&mut w)?;
+    crate::regiments::register_opening(&mut w);
     w.recompute_populations();
     crate::combat::initialize_forest_concealment(&mut w);
     w.update_fog();

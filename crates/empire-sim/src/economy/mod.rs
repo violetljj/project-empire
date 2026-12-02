@@ -34,6 +34,7 @@ pub use influence::InfluenceFrame;
 pub use market::{BASE_MARKET_PRICES, MarketFee, effective_market_prices, exchange_market};
 pub use production::{ProductionPayment, advance_production, hash_production_payment};
 pub use release_garrison::release_selected_garrison;
+pub(crate) use resources::{contains, spend};
 pub use season_world::seasonal_movement_pct;
 pub use seasons::{SeasonClock, SeasonTransition};
 pub use shelter::{ShelterWatch, hash_auto_shelter, note_shelter_hit};

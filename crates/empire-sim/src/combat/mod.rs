@@ -24,6 +24,7 @@ mod tests;
 
 pub use actor::CombatSystem;
 pub use damage::{compute_armor_class_damage, veteran_hit_points};
+pub(crate) use hit::{approach_angle, flanking_percent};
 pub use monk::order_monk;
 pub use relic::{drop_held_relics, step_relics};
 pub use siege::{hold_siege_position, ready_to_fire};

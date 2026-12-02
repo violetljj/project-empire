@@ -51,6 +51,9 @@ impl TickSystem for CombatSystem {
 impl CombatSystem {
     pub fn step(&mut self, world: &mut World) {
         self.frame.begin(world);
+        crate::regiments::battle::intercept_charges(world, |x, y, radius| {
+            self.frame.candidates(x, y, radius)
+        });
         self.step_stakes(world);
         projectile::step(world, &mut self.frame, &mut self.feedback);
         let intents = self.collect_intents(world);
@@ -59,6 +62,7 @@ impl CombatSystem {
             let intent = intents.get(index).and_then(|slot| slot.as_ref());
             self.step_actor(world, id, intent);
         }
+        super::hit::settle_regiment_impacts(world, &mut self.frame, &mut self.feedback);
     }
 
     fn collect_intents(&self, world: &World) -> Vec<Option<CandidateIntent>> {
@@ -128,6 +132,10 @@ impl CombatSystem {
             .get(id)
             .expect("combat actor remains addressable");
         if !may_act(entity) {
+            return;
+        }
+        if crate::regiments::battle::blocked(world, id) {
+            crate::regiments::battle::halt(world.entities.get_mut(id).expect("combat actor"));
             return;
         }
         if entity.turret_upgrade.is_some() && entity.stance != CombatStance::NoAttack {
@@ -211,7 +219,13 @@ impl CombatSystem {
                     || entity.attack_move_target.is_some()
             };
         let acquired = if acquire {
-            attack.nearest(world, &self.frame, ward, intent)
+            attack
+                .nearest(world, &self.frame, ward, intent)
+                .or_else(|| {
+                    crate::regiments::shared_target(world, entity, |target| {
+                        attack.can_target(world, &self.frame, target, false)
+                    })
+                })
         } else {
             None
         };

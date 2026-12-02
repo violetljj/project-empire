@@ -1,7 +1,7 @@
 use super::{
     damage::{percent, veteran_hit_points},
     frame::CombatFrame,
-    hit::Hit,
+    hit::ResolvedHit,
     tagged,
 };
 use crate::engine::World;
@@ -11,7 +11,7 @@ use empire_contracts::generated::{
     VictoryMode, WildlifeBehaviorDefTemperament,
 };
 
-pub(super) fn react_to_hit(world: &mut World, frame: &mut CombatFrame, hit: &Hit<'_>) {
+pub(super) fn react_to_hit(world: &mut World, frame: &mut CombatFrame, hit: &ResolvedHit) {
     let Some(source) = hit.source_id.and_then(|id| world.entities.get(id)) else {
         return;
     };
@@ -58,7 +58,7 @@ pub(super) fn react_to_hit(world: &mut World, frame: &mut CombatFrame, hit: &Hit
     }
 }
 
-pub(super) fn finish_casualty(world: &mut World, frame: &mut CombatFrame, hit: &Hit<'_>) {
+pub(super) fn finish_casualty(world: &mut World, frame: &mut CombatFrame, hit: &ResolvedHit) {
     let victim = world.entities.get(hit.target_id).expect("victim exists");
     let def = world.get_def_for_entity(victim);
     let (victim_owner, kind) = (victim.owner_id, def.kind);
@@ -172,12 +172,7 @@ pub(super) fn finish_casualty(world: &mut World, frame: &mut CombatFrame, hit: &
             }
         }
     }
-    world.observe_combat_kill(
-        hit.owner_id,
-        hit.target_id,
-        hostile,
-        hit.projectile.map(|projectile| projectile.source_entity_id),
-    );
+    world.observe_combat_kill(hit.owner_id, hit.target_id, hostile, hit.projectile_source);
     if hostile {
         if let Some(analytics) = &mut world.analytics {
             analytics.record_kill(hit.owner_id, victim_owner, kind);
@@ -198,7 +193,7 @@ pub(super) fn finish_casualty(world: &mut World, frame: &mut CombatFrame, hit: &
     }
 }
 
-fn promote_attacker(world: &mut World, frame: &mut CombatFrame, hit: &Hit<'_>) {
+fn promote_attacker(world: &mut World, frame: &mut CombatFrame, hit: &ResolvedHit) {
     let Some(source) = hit.source_id.and_then(|id| world.entities.get(id)) else {
         return;
     };

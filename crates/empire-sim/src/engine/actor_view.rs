@@ -3,6 +3,7 @@ use empire_contracts::generated::*;
 #[derive(Clone, Debug)]
 pub struct VisibleEntityView {
     pub id: u32,
+    pub regiment_id: Option<i32>,
     pub def_id: String,
     pub owner_id: i32,
     pub x: i32,
@@ -50,6 +51,7 @@ impl VisibleEntityView {
     pub(super) fn observe(e: &Entity, own: bool) -> Self {
         Self {
             id: e.id,
+            regiment_id: None,
             def_id: e.def_id.clone(),
             owner_id: e.owner_id,
             x: e.x,

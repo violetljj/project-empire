@@ -21,6 +21,7 @@ use std::collections::BTreeMap;
 pub(super) struct Feedback {
     last_callout: BTreeMap<(u8, i32, i32), u32>,
     last_counter: BTreeMap<u32, u32>,
+    regiment_impacts: Vec<ResolvedHit>,
 }
 
 impl Feedback {
@@ -46,7 +47,7 @@ impl Feedback {
         });
     }
 
-    fn counter(&mut self, world: &mut World, hit: &Hit<'_>, x: i32, y: i32) {
+    fn counter(&mut self, world: &mut World, hit: &ResolvedHit, x: i32, y: i32) {
         if world.config.retain_history == Some(false) {
             return;
         }
@@ -77,6 +78,18 @@ pub(super) struct Hit<'a> {
     pub bonus: i32,
     pub callout: Option<Callout>,
     pub projectile: Option<&'a Projectile>,
+}
+
+/// Armor, shield cover and flight have already been resolved when an impact enters this queue.
+pub(super) struct ResolvedHit {
+    pub target_id: u32,
+    pub source_id: Option<u32>,
+    pub owner_id: i32,
+    pub damage: i32,
+    pub bonus: i32,
+    pub callout: Option<Callout>,
+    pub projectile_source: Option<u32>,
+    pub shelter: bool,
 }
 
 pub(super) fn damage_at_target(
@@ -116,8 +129,23 @@ pub(super) fn damage_at_target(
 }
 
 pub(super) fn incoming_angle(target: &Entity, source: &Vec2i) -> i32 {
+    approach_angle(source, &super::point(target), target.facing_milli_deg)
+}
+
+pub(crate) fn approach_angle(source: &Vec2i, target: &Vec2i, facing: i32) -> i32 {
     let bearing = atan2_milli_deg(source.y - target.y, source.x - target.x);
-    (((bearing - target.facing_milli_deg + 540_000) % 360_000) - 180_000).abs()
+    ((bearing - facing + 180_000).rem_euclid(360_000) - 180_000).abs()
+}
+
+pub(crate) fn flanking_percent(angle: i32, flank: bool) -> i32 {
+    if angle < 60_000 {
+        return 100;
+    }
+    match (angle > 135_000, flank) {
+        (true, true) => 150,
+        (true, false) | (false, true) => 130,
+        (false, false) => 115,
+    }
 }
 
 pub(super) fn flanking_damage(
@@ -133,12 +161,7 @@ pub(super) fn flanking_damage(
         return base;
     }
     let rear = angle > 135_000;
-    let rate = match (rear, flank) {
-        (true, true) => 150,
-        (true, false) => 130,
-        (false, true) => 130,
-        (false, false) => 115,
-    };
+    let rate = flanking_percent(angle, flank);
     let engaged = (target.action == EntityActionState::Attacking
         && target.target_entity_id != source)
         && target
@@ -218,7 +241,7 @@ fn shield_cover(
         })
 }
 
-fn report_attack(world: &mut World, hit: &Hit<'_>, owner: i32, x: i32, y: i32) {
+fn report_attack(world: &mut World, hit: &ResolvedHit, owner: i32, x: i32, y: i32) {
     let area = format!("{owner}/{}/{}", x.div_euclid(12000), y.div_euclid(12000));
     if world
         .last_attack_alert_tick
@@ -240,7 +263,7 @@ fn report_attack(world: &mut World, hit: &Hit<'_>, owner: i32, x: i32, y: i32) {
 fn remember_visible_attack(
     world: &mut World,
     frame: &CombatFrame,
-    hit: &Hit<'_>,
+    hit: &ResolvedHit,
     target_owner: i32,
 ) {
     if world.players.len() < 3 || target_owner == hit.owner_id {
@@ -298,7 +321,8 @@ pub(super) fn deal_damage(
     {
         return;
     }
-    let (x, y) = (target.x, target.y);
+    hit.damage =
+        crate::regiments::battle::scale_damage(world, hit.source_id, hit.target_id, hit.damage);
     let def = world.get_def_for_entity(target);
     let kind = def.kind;
     let shelter = def.gatherer.is_some()
@@ -315,6 +339,56 @@ pub(super) fn deal_damage(
         hit.damage = percent(hit.damage, 75).max(1);
         feedback.emit(world, Callout::ShieldCover, sx, sy);
     }
+    let hit = ResolvedHit {
+        target_id: hit.target_id,
+        source_id: hit.source_id,
+        owner_id: hit.owner_id,
+        damage: hit.damage,
+        bonus: hit.bonus,
+        callout: hit.callout,
+        projectile_source: hit.projectile.map(|shot| shot.source_entity_id),
+        shelter,
+    };
+    // Every member alive at the start of the exchange may release its strike. Record impacts
+    // only for actual regiment opponents; legacy actors preserve their original ordered hit path.
+    if world.regiments.as_ref().is_some_and(|army| {
+        army.membership.contains_key(&hit.target_id)
+            && hit
+                .source_id
+                .is_some_and(|id| army.membership.contains_key(&id))
+    }) {
+        feedback.regiment_impacts.push(hit);
+    } else {
+        apply_impact(world, frame, feedback, hit);
+    }
+}
+
+pub(super) fn settle_regiment_impacts(
+    world: &mut World,
+    frame: &mut CombatFrame,
+    feedback: &mut Feedback,
+) {
+    if feedback.regiment_impacts.is_empty() {
+        return;
+    }
+    let mut impacts = std::mem::take(&mut feedback.regiment_impacts);
+    for hit in impacts.drain(..) {
+        apply_impact(world, frame, feedback, hit);
+    }
+    feedback.regiment_impacts = impacts;
+}
+
+fn apply_impact(
+    world: &mut World,
+    frame: &mut CombatFrame,
+    feedback: &mut Feedback,
+    hit: ResolvedHit,
+) {
+    let Some(entity) = world.entities.get(hit.target_id).filter(|e| e.hp > 0) else {
+        return;
+    };
+    let (owner, x, y) = (entity.owner_id, entity.x, entity.y);
+    let kind = world.get_def_for_entity(entity).kind;
     let target = world
         .entities
         .get_mut(hit.target_id)
@@ -329,7 +403,7 @@ pub(super) fn deal_damage(
         report_attack(world, &hit, owner, x, y);
         remember_visible_attack(world, frame, &hit, owner);
     }
-    if shelter {
+    if hit.shelter {
         crate::economy::note_shelter_hit(world, hit.target_id);
     }
     if hit.bonus >= 6

@@ -10,6 +10,7 @@ impl Engine {
         {
             return;
         }
+        crate::regiments::clear_order_contact(&mut self.world, cmd);
         if let SimCommand::SetPlayerAutopilot {
             player_id,
             enabled,
@@ -108,6 +109,16 @@ impl Engine {
         commands::execute(&mut self.world, cmd);
     }
     pub(super) fn dispatch(&mut self, cmd: &SimCommand) {
+        if let Some(orders) = crate::regiments::expand_orders(&self.world, cmd) {
+            for order in &orders {
+                self.dispatch_order(order);
+            }
+        } else {
+            self.dispatch_order(cmd);
+        }
+    }
+
+    fn dispatch_order(&mut self, cmd: &SimCommand) {
         if let Some(parts) = formation_queue::reserve_formation(&mut self.world, cmd) {
             for (part, facing) in parts {
                 self.world.queued_facing = facing;

@@ -174,7 +174,7 @@ pub(super) fn step_production(
         let unit_pop = if item.kind == Kind::Unit {
             world
                 .definition(owner, &item.id)
-                .map_or(0, |def| def.population_cost)
+                .map_or(0, |def| crate::regiments::training_population(world, def))
         } else {
             0
         };
@@ -209,6 +209,13 @@ pub(super) fn step_production(
 }
 
 fn spawn_unit(world: &mut World, building_id: u32, owner: i32, unit_id: &str) -> bool {
+    let lead = world.entities.next_id();
+    if let Some(ready) = crate::regiments::spawn_trained(world, building_id, owner, unit_id) {
+        if ready && let Some(order) = rally_command(world, building_id, lead) {
+            world.internal_commands.push(order);
+        }
+        return ready;
+    }
     let building = world
         .entities
         .get(building_id)

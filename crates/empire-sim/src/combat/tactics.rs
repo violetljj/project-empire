@@ -169,15 +169,18 @@ pub(super) fn track_momentum(world: &mut World, id: u32, over_gate: bool) {
         .expect("combat actors retain their IDs");
     let def = world.get_def_for_entity(entity);
     let Some(combat) = &def.combat else { return };
-    let cavalry = tagged(def, "cavalry");
-    let pike = tagged(def, "anti_cavalry")
-        || (tagged(def, "infantry")
-            && combat.weapons.iter().any(|weapon| {
-                weapon
-                    .damage_by_class
-                    .get("cavalry")
-                    .is_some_and(|&damage| damage > 0)
-            }));
+    let (cavalry, pike) =
+        crate::regiments::battle::charge_and_brace(world, id).unwrap_or_else(|| {
+            let pike = tagged(def, "anti_cavalry")
+                || (tagged(def, "infantry")
+                    && combat.weapons.iter().any(|weapon| {
+                        weapon
+                            .damage_by_class
+                            .get("cavalry")
+                            .is_some_and(|&damage| damage > 0)
+                    }));
+            (tagged(def, "cavalry"), pike)
+        });
     if !cavalry && !pike {
         return;
     }

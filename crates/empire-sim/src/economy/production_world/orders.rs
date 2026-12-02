@@ -78,7 +78,10 @@ pub(in crate::economy) fn train(
     else {
         return;
     };
-    let Some(cost) = def.cost.clone() else { return };
+    let Some(cost) = crate::regiments::training_cost(world, def).or_else(|| def.cost.clone())
+    else {
+        return;
+    };
     if !unit_available(world, player, unit_id) {
         return;
     }
