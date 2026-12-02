@@ -447,10 +447,9 @@ fn sync_actors(
             if clip != actor.clip || swing_again {
                 actor.clip = clip;
                 actor.start = clip_start(looping, e.id, clock);
-                let tag = vat::vat_tag(clip, actor.start);
                 for child in children.into_iter().flatten() {
                     if let Ok(mut mesh_tag) = tags.get_mut(*child) {
-                        *mesh_tag = tag.clone();
+                        *mesh_tag = vat::retag(&mesh_tag, clip, actor.start);
                     }
                 }
             }

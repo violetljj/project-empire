@@ -16,6 +16,13 @@ const RIM_FLOOR: f32 = 0.35;
 @fragment
 fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> FragmentOutput {
     var pbr_input = pbr_input_from_standard_material(in, is_front);
+    // Single-mesh VAT units: a non-white vertex colour is a team triangle, painted flat in the team colour
+    // (what the separate MAT_TEAM_COLOR part used to be), keeping the atlas alpha.
+@if(VERTEX_COLORS) {
+    if any(in.color.rgb < vec3<f32>(0.999)) {
+        pbr_input.material.base_color = vec4<f32>(in.color.rgb, pbr_input.material.base_color.a);
+    }
+}
     pbr_input.material.base_color = alpha_discard(
         pbr_input.material.flags,
         pbr_input.material.alpha_cutoff,
