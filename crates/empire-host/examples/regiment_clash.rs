@@ -14,6 +14,7 @@ use empire_host::{
 use empire_sim::{
     content::ContentRegistry,
     engine::{World, open_replay, play_replay},
+    math::{MILLI_TILE, dist_milli},
     regiments::RegimentRules,
 };
 use regiment_clash::Encounter;
@@ -26,12 +27,52 @@ const KINDS: [Kind; 4] = [
 ];
 const REGISTRY: &[u8] = include_bytes!("../../empire-client/src/host/registry.generated.json");
 const TIME_LIMIT: u32 = 120 * SIM_TPS;
+const HALT_WINDOW: usize = 15;
+type Position = Option<(i32, i32)>;
 
 fn living(world: &World, members: &[u32]) -> usize {
     members
         .iter()
         .filter(|&&id| world.entities.get(id).is_some_and(|e| e.hp > 0))
         .count()
+}
+
+fn max_displacement(start: &[Position], end: &[Position]) -> i64 {
+    start
+        .iter()
+        .zip(end)
+        .filter_map(|(from, to)| {
+            let (ax, ay) = (*from)?;
+            let (bx, by) = (*to)?;
+            Some(dist_milli(ax, ay, bx, by))
+        })
+        .max()
+        .unwrap_or_default()
+}
+
+fn measured_halt(trail: &[Vec<Position>], event_tick: Option<usize>) -> bool {
+    let Some(tick) = event_tick else { return false };
+    if tick < HALT_WINDOW || tick + HALT_WINDOW >= trail.len() {
+        return false;
+    }
+    let impact = &trail[tick];
+    let after = &trail[tick + HALT_WINDOW];
+    let before = max_displacement(&trail[tick - HALT_WINDOW], impact);
+    let net = max_displacement(impact, after);
+    // Check intermediate positions as well: moving away and returning is not a halt.
+    let excursion = trail[tick + 1..=tick + HALT_WINDOW]
+        .iter()
+        .map(|sample| max_displacement(impact, sample))
+        .max()
+        .unwrap_or_default();
+    let at_impact = impact.iter().flatten().count();
+    let survivors = after.iter().flatten().count();
+    println!(
+        "showcase halt_window={HALT_WINDOW} ticks={}..{tick}..{} alive={at_impact}->{survivors} before_net_milli={before} after_net_milli={net} after_max_excursion_milli={excursion}",
+        tick - HALT_WINDOW,
+        tick + HALT_WINDOW
+    );
+    survivors > 0 && before >= i64::from(MILLI_TILE) && excursion == 0
 }
 
 fn check_showcase(registry: Arc<ContentRegistry>) -> io::Result<bool> {
@@ -60,16 +101,11 @@ fn check_showcase(registry: Arc<ContentRegistry>) -> io::Result<bool> {
                         .is_some_and(|e| e.owner_id == owner)
             })
             .ok_or_else(|| io::Error::other(format!("no full showcase regiment for {kind:?}")))?;
-        rosters.push((
-            group.id,
-            group
-                .members
-                .iter()
-                .map(|&id| id as u32)
-                .collect::<Vec<_>>(),
-        ));
+        let members: Vec<_> = group.members.iter().map(|&id| id as u32).collect();
+        rosters.push((group.id, members));
     }
-    let mut blocked = false;
+    let mut blocked_at = None;
+    let mut trail = Vec::new();
     let mut archers_hit_at = None;
     let mut events = Vec::new();
     for _ in 0..30 * SIM_TPS {
@@ -89,7 +125,7 @@ fn check_showcase(registry: Arc<ContentRegistry>) -> io::Result<bool> {
                     "showcase charge_blocked tick={tick} point=({},{})",
                     at.x, at.y
                 );
-                blocked = true;
+                blocked_at.get_or_insert(*tick as usize);
             }
             if let SimEvent::CommandRejected { tick, reason, .. } = &event {
                 return Err(io::Error::other(format!(
@@ -98,6 +134,14 @@ fn check_showcase(registry: Arc<ContentRegistry>) -> io::Result<bool> {
             }
         }
         let world = runner.engine().world();
+        // Index by the completed simulation tick; the step has already advanced world.tick.
+        if blocked_at.is_none_or(|tick| trail.len() <= tick + HALT_WINDOW) {
+            let position = |id| {
+                let e = world.entities.get(id)?;
+                (e.hp > 0).then_some((e.x, e.y))
+            };
+            trail.push(rosters[1].1.iter().copied().map(position).collect());
+        }
         if archers_hit_at.is_none()
             && rosters[2]
                 .1
@@ -141,7 +185,12 @@ fn check_showcase(registry: Arc<ContentRegistry>) -> io::Result<bool> {
             return Err(io::Error::other("showcase final hash diverged"));
         }
     }
-    Ok(blocked && archers_hit_at.is_some() && alive[2] == 0 && alive[3] > 0)
+    Ok(measured_halt(&trail, blocked_at)
+        && archers_hit_at.is_some()
+        && alive[0] > 0
+        && alive[1] == 0
+        && alive[2] == 0
+        && alive[3] > 0)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
