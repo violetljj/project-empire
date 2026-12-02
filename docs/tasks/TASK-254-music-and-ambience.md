@@ -54,9 +54,9 @@
 - `civ` 取 `west_europe | steppe_nomad | shared`。
 - 环境声用 `state: "ambience"`，`id` 写成 `ambience.forest` 这样。
 
-## 版权
+## 来源记录
 
-在报告里写明：生成工具及其版本、生成日期、该工具对生成内容商业使用的条款原文链接。主代理把它记进 `docs/ASSET_PIPELINE.md`。条款不允许商用的，停下来报告，不要交付。
+报告里顺带写一句生成工具和日期，主代理记进 `docs/ASSET_PIPELINE.md`。项目暂不商用，不做授权审查。
 
 ## 文件边界
 
