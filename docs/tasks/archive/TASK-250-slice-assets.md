@@ -1,6 +1,6 @@
 # TASK-250 · 竖切片补充资产
 
-状态：2026-12-03 提前派发，与 TASK-242 并行。负责人：Codex（资产管线），主代理审片。依据 [GDD §0](../GDD.md#0-桌面版核心玩法-v12026-12-03-定)、[ART_DIRECTION](../ART_DIRECTION.md) 与 [TASK-239](TASK-239-vertical-slice-assets.md) 的规格。
+状态：2026-12-03 验收归档：22 件全部通过美术审片，定向校验 22/22，审片记录见 [REVIEW](../../art/civs/REVIEW.md)。负责人：Codex（资产管线），主代理审片。依据 [GDD §0](../../GDD.md#0-桌面版核心玩法-v12026-12-03-定)、[ART_DIRECTION](../../ART_DIRECTION.md) 与 [TASK-239](../TASK-239-vertical-slice-assets.md) 的规格。
 
 ## 清单（圣盾、苍穹各一套）
 
