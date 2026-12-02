@@ -3,22 +3,16 @@
 //! cascade. Only trees on a forest edge cast shadows; a felled tree opens the edge for its neighbours.
 //! `EMPIRE_TREE_SHADOWS=all` restores every caster for comparison.
 //!
-//! Inside a stand the crowns are also drawn solid. Cut-out leaves cost a texture fetch and a discard in
-//! the depth prepass and the main pass, and defeat early depth rejection for every layer of foliage;
-//! under a closed canopy no one sees through a crown. The gaps between leaves are filled with the
-//! leaves' own colour in deep shade, so a crown reads as foliage with depth rather than as cards.
+//! Inside a stand a tree also stands as its card-reduced `_lod1` model: a quarter of the triangles,
+//! cut from the full tree's own cards so its silhouette and leaf texture hold at play distance. The
+//! leaves stay cut out; filling them solid saved a few more frames but showed the larger cards as
+//! folded paper.
 use std::collections::{BTreeMap, BTreeSet};
 
-use bevy::asset::RenderAssetUsages;
 use bevy::light::NotShadowCaster;
 use bevy::prelude::*;
-use bevy::render::render_resource::{Extent3d, TextureDimension};
+use bevy::world_serialization::WorldAssetRoot;
 use empire_client_core::BattlefieldMap;
-
-use super::fog_material::FoggedMaterial;
-
-/// How dark the filled gaps between leaves are, against the leaves' mean colour.
-const GAP_SHADE: f32 = 0.7;
 
 #[derive(Resource, Default)]
 pub(crate) struct Canopy {
@@ -27,9 +21,19 @@ pub(crate) struct Canopy {
     interior: BTreeSet<u32>,
 }
 
-/// On an actor root: its tree stands inside a closed stand and casts no shadow.
+/// On an actor root: its tree stands inside a closed stand and casts no shadow. `model` is the child that
+/// holds the interior model; `full` and `scale` restore the full tree when the stand opens.
 #[derive(Component)]
-pub(crate) struct CanopyInterior;
+pub(crate) struct CanopyInterior {
+    pub model: Entity,
+    pub full: String,
+    pub scale: f32,
+}
+
+/// The interior model for a tree's full model path.
+pub(crate) fn interior_model(full: &str) -> String {
+    full.strip_suffix(".glb").map_or_else(|| full.to_owned(), |stem| format!("{stem}_lod1.glb"))
+}
 
 fn tile(position: &[i32; 3]) -> (i32, i32) {
     (position[0].div_euclid(1000), position[1].div_euclid(1000))
@@ -75,95 +79,31 @@ impl Canopy {
     }
 }
 
-/// Solid versions of cut-out foliage materials, by the cut-out material they replace.
-#[derive(Resource, Default)]
-pub(crate) struct SolidCrowns(BTreeMap<AssetId<FoggedMaterial>, Handle<FoggedMaterial>>);
-
-/// On a solid crown mesh: the cut-out material to restore when its tree stands on an edge again.
-#[derive(Component)]
-pub(crate) struct CutOutCrown(Handle<FoggedMaterial>);
-
 pub(crate) fn rebuild(mut commands: Commands, field: Res<BattlefieldMap>) {
-    commands.insert_resource(SolidCrowns::default());
     let canopy = Canopy::from_map(&field);
     info!(target: "empire_client::render::canopy", "canopy: {} of {} trees cast no shadow", canopy.interior.len(), canopy.tiles.len());
     commands.insert_resource(canopy);
 }
 
-/// glTF meshes arrive a few frames after their scene root, and get their fogged material in the frame
-/// they spawn, so interior meshes are marked, and their foliage made solid, the frame after.
+/// glTF meshes arrive a few frames after their scene root, so interior meshes are marked as they spawn.
 pub(crate) fn shade_interior(
     mut commands: Commands,
-    added: Query<(Entity, Option<&MeshMaterial3d<FoggedMaterial>>), Added<Mesh3d>>,
+    added: Query<Entity, Added<Mesh3d>>,
     parents: Query<&ChildOf>,
     interior: Query<(), With<CanopyInterior>>,
-    mut solid: Option<ResMut<SolidCrowns>>,
-    mut fogged: ResMut<Assets<FoggedMaterial>>,
-    mut images: ResMut<Assets<Image>>,
 ) {
-    for (mesh, material) in &added {
-        if !parents.iter_ancestors(mesh).any(|a| interior.contains(a)) {
-            continue;
-        }
-        commands.entity(mesh).insert(NotShadowCaster);
-        let (Some(material), Some(solid)) = (material, solid.as_deref_mut()) else { continue };
-        let solid_handle = match solid.0.get(&material.id()) {
-            Some(handle) => Some(handle.clone()),
-            None => solid_crown(material.id(), &mut fogged, &mut images).inspect(|handle| {
-                solid.0.insert(material.id(), handle.clone());
-            }),
-        };
-        if let Some(handle) = solid_handle {
-            commands.entity(mesh).insert((CutOutCrown(material.0.clone()), MeshMaterial3d(handle)));
+    for mesh in &added {
+        if parents.iter_ancestors(mesh).any(|a| interior.contains(a)) {
+            commands.entity(mesh).insert(NotShadowCaster);
         }
     }
 }
 
-/// The solid copy of a cut-out foliage material: opaque, its gaps filled with the leaves in shade.
-fn solid_crown(id: AssetId<FoggedMaterial>, fogged: &mut Assets<FoggedMaterial>, images: &mut Assets<Image>) -> Option<Handle<FoggedMaterial>> {
-    let cut_out = fogged.get(id)?;
-    if !matches!(cut_out.base.alpha_mode, AlphaMode::Mask(_)) {
-        return None;
-    }
-    let leaves = images.get(cut_out.base.base_color_texture.as_ref()?.id())?;
-    let (w, h) = (leaves.width() as usize, leaves.height() as usize);
-    let (base, _) = leaves.data.as_ref()?.get(..w * h * 4)?.as_chunks::<4>();
-    let (mut sum, mut count) = ([0u64; 3], 0u64);
-    for px in base.iter().filter(|px| px[3] >= 128) {
-        for c in 0..3 {
-            sum[c] += u64::from(px[c]);
-        }
-        count += 1;
-    }
-    let shade = sum.map(|s| (s as f32 / count.max(1) as f32 * GAP_SHADE) as u8);
-    let filled: Vec<u8> = base
-        .iter()
-        .flat_map(|px| if px[3] >= 128 { [px[0], px[1], px[2], 255] } else { [shade[0], shade[1], shade[2], 255] })
-        .collect();
-    let mut image = Image::new(
-        Extent3d { width: w as u32, height: h as u32, depth_or_array_layers: 1 },
-        TextureDimension::D2,
-        filled.clone(),
-        leaves.texture_descriptor.format,
-        RenderAssetUsages::RENDER_WORLD,
-    );
-    let (chain, levels) = super::mips::mip_chain(filled, w, h);
-    image.data = Some(chain);
-    image.texture_descriptor.mip_level_count = levels;
-    image.sampler = leaves.sampler.clone();
-    let mut material = cut_out.clone();
-    material.base.alpha_mode = AlphaMode::Opaque;
-    material.base.base_color_texture = Some(images.add(image));
-    Some(fogged.add(material))
-}
-
-/// An edge opened: the tree under `root` casts its shadow again and shows its cut-out leaves.
-pub(crate) fn open_edge(commands: &mut Commands, root: Entity, children: &Query<&Children>, crowns: &Query<&CutOutCrown>) {
-    commands.entity(root).remove::<CanopyInterior>();
-    for child in children.iter_descendants(root) {
-        commands.entity(child).remove::<NotShadowCaster>();
-        if let Ok(crown) = crowns.get(child) {
-            commands.entity(child).remove::<CutOutCrown>().insert(MeshMaterial3d(crown.0.clone()));
-        }
-    }
+/// An edge opened: the tree under `root` stands again as its full model, casting its shadow and showing
+/// its cut-out leaves.
+pub(crate) fn open_edge(commands: &mut Commands, assets: &AssetServer, root: Entity, interior: &CanopyInterior) {
+    commands.entity(interior.model).despawn();
+    let full = assets.load(GltfAssetLabel::Scene(0).from_asset(interior.full.clone()));
+    let model = commands.spawn((WorldAssetRoot(full), Transform::from_scale(Vec3::splat(interior.scale)))).id();
+    commands.entity(root).remove::<CanopyInterior>().add_child(model);
 }
