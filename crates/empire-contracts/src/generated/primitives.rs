@@ -249,6 +249,36 @@ pub enum RegimentArchetype {
     HeavyCavalry,
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub enum RegionBlockerKind {
+    #[serde(rename = "wild_beasts")]
+    WildBeasts,
+    #[serde(rename = "bandit_camp")]
+    BanditCamp,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub enum RegionValueKind {
+    #[serde(rename = "core_resource")]
+    CoreResource,
+    #[serde(rename = "strategic_pass")]
+    StrategicPass,
+    #[serde(rename = "rich_mine")]
+    RichMine,
+    #[serde(rename = "trade_chokepoint")]
+    TradeChokepoint,
+    #[serde(rename = "neutral_city")]
+    NeutralCity,
+    #[serde(rename = "sacred_site")]
+    SacredSite,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct RegionValue {
+    pub kind: RegionValueKind,
+    pub tile: Vec2i,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct ResourceBundle {
     #[serde(default)]
