@@ -1,0 +1,51 @@
+{
+  "id": "desktop",
+  "version": "1.0.0",
+  "displayName": "桌面城市经济",
+  "dependencies": ["base"],
+  "ruleset": "desktop_v1",
+  "triggers": [{
+    "id": "desktop_resident_economy",
+    "name": "居民与工位",
+    "event": "onTick",
+    "enabled": true,
+    "looping": true,
+    "conditions": [],
+    "actions": [{
+      "type": "resident_economy",
+      "params": {
+        "residentDefId": "villager",
+        "militiaDefId": "militia",
+        "houseTag": "house",
+        "townCenterTag": "town_center",
+        "marketTag": "market",
+        "protectionTags": ["town_center", "outpost", "tower", "wall"],
+        "storageTags": ["town_center", "market"],
+        "repairTag": "wall",
+        "threatTag": "military",
+        "foodThreshold": 25,
+        "marketRadiusMilli": 9000,
+        "protectionRadiusMilli": 11000,
+        "threatRadiusMilli": 9000,
+        "shelterSearchRadiusMilli": 18000,
+        "shelterScanTicks": 10,
+        "shelterCalmTicks": 100,
+        "settlementScanTicks": 10,
+        "taxIntervalTicks": 400,
+        "tiers": [
+          {"capacity": 3, "birthIntervalTicks": 480, "upgradeTicks": 1200, "requiredNeeds": 2, "taxGold": 1},
+          {"capacity": 5, "birthIntervalTicks": 420, "upgradeTicks": 2200, "requiredNeeds": 3, "taxGold": 2},
+          {"capacity": 8, "birthIntervalTicks": 360, "upgradeTicks": 0, "requiredNeeds": 3, "taxGold": 4}
+        ],
+        "prosperity": {"tierWeight": 300, "needsWeight": 450, "populationWeight": 250, "targetPopulation": 24},
+        "adjacentBonusPermille": 250,
+        "retryRouteTicks": 20,
+        "workplaces": {
+          "farm": {"slots": 2, "maxSlots": 3, "priority": "high", "resource": "food", "batchTicks": 120, "batchAmount": 8},
+          "lumber_camp": {"slots": 2, "maxSlots": 3, "priority": "normal", "resource": "wood", "batchTicks": 160, "batchAmount": 8},
+          "mining_camp": {"slots": 2, "maxSlots": 3, "priority": "low", "resource": "gold", "batchTicks": 200, "batchAmount": 8}
+        }
+      }
+    }]
+  }]
+}
