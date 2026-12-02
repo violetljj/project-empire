@@ -36,6 +36,7 @@ impl TickSystem for EconomySystem {
                 self.workers
                     .step(world, &self.auras, &self.influence.bonuses);
                 super::residents::step(world);
+                crate::mechanics::step(world);
             }
             Phase::TradeAndGates => step_trade_and_gates(world, &self.influence.bonuses),
             Phase::Production => {
@@ -68,6 +69,9 @@ impl TickSystem for EconomySystem {
             return false;
         }
         if super::residents::command(world, command) {
+            return true;
+        }
+        if crate::mechanics::command(world, command) {
             return true;
         }
         match command {
@@ -141,6 +145,11 @@ impl TickSystem for EconomySystem {
                 ..
             } => research(world, owner, *building_id, tech_id),
             SimCommand::AdvanceAge { .. } => queue_age(world, command),
+            SimCommand::SelectAgeBranch { .. } => {
+                if let Some(order) = crate::mechanics::select_branch(world, command) {
+                    queue_age(world, &order);
+                }
+            }
             SimCommand::Repair {
                 entity_ids,
                 target_entity_id,

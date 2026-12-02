@@ -58,6 +58,8 @@ pub(super) fn prepare(config: &mut MatchConfig, home: Home) {
     map.player_starts[1].tile_y = opponent.y;
     opponent.clear(map, -4, -4, 4, 6);
     home.clear(map, -9, -5, FRONTIER_CAMP.0, 19);
+    // The frontier house is outside the town centre's influence in desktop_v1.
+    home.place(map, "estate_manor", 0, 8, 11);
     for (_, x, y) in SITES {
         home.place(map, "villager", 0, x - 1, y);
     }

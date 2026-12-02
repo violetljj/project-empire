@@ -239,6 +239,10 @@ fn actor_ids(command: &SimCommand) -> impl Iterator<Item = i64> + '_ {
         | UpgradeTurret { building_id, .. } => (&[], Some(*building_id), &[]),
         SetRally { building_ids, .. } => (&[], None, building_ids),
         MarketTrade { .. }
+        | PackBuilding { .. }
+        | UnpackBuilding { .. }
+        | SlaughterHerd { .. }
+        | SelectAgeBranch { .. }
         | Draft { .. }
         | Disband { .. }
         | Reinforce { .. }

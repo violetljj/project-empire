@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { DebugFlagsSchema } from './commands.js';
-import { DesktopHudMechanicsSchema } from './mechanics.js';
+import { DesktopHudMechanicsSchema, DesktopMechanicEventSchema } from './mechanics.js';
 import {
   AgeIdSchema,
   ArchStyleIdSchema,
@@ -480,6 +480,7 @@ export const ProjectileRenderStateSchema = z.object({
 export type ProjectileRenderState = z.infer<typeof ProjectileRenderStateSchema>;
 
 export const SimEventSchema = z.discriminatedUnion('type', [
+  ...DesktopMechanicEventSchema.options,
   z.object({
     type: z.literal('charge_blocked'),
     tick: z.number().int().nonnegative(),

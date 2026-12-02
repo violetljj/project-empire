@@ -307,7 +307,7 @@ impl HudState {
                 production_queue: card.queue,
                 actions: card.actions,
                 notices: frame.notices.clone(),
-                mechanics: None,
+                mechanics: frame.mechanics.clone(),
                 inspect,
                 civ_id: Some(view.civ_id.clone()),
                 idle: Some(idle),
