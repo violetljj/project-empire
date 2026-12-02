@@ -22,6 +22,7 @@ use super::TurretUpgradeId;
 use super::Vec2i;
 use super::VictoryCountdown;
 use super::VillagerRole;
+use super::WorkPriority;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub enum ChronicleEntryKind {
@@ -66,6 +67,16 @@ pub struct ChronicleEntry {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub enum CityNeed {
+    #[serde(rename = "food")]
+    Food,
+    #[serde(rename = "market")]
+    Market,
+    #[serde(rename = "protection")]
+    Protection,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub enum DesktopEntityActivity {
     #[serde(rename = "idle")]
     Idle,
@@ -83,6 +94,24 @@ pub enum DesktopEntityActivity {
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct DesktopEntityState {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub workers: Option<WorkersView>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub output: Option<WorkplaceOutput>,
+    #[serde(rename = "stopReason", skip_serializing_if = "Option::is_none")]
+    pub stop_reason: Option<WorkplaceStopReason>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub residents: Option<i32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub capacity: Option<i32>,
+    #[serde(rename = "houseTier", skip_serializing_if = "Option::is_none")]
+    pub house_tier: Option<i32>,
+    #[serde(rename = "unmetNeeds", skip_serializing_if = "Option::is_none")]
+    pub unmet_needs: Option<Vec<CityNeed>>,
+    #[serde(rename = "residentState", skip_serializing_if = "Option::is_none")]
+    pub resident_state: Option<ResidentState>,
+    #[serde(rename = "draftGroupId", skip_serializing_if = "Option::is_none")]
+    pub draft_group_id: Option<i32>,
     pub activity: DesktopEntityActivity,
     #[serde(rename = "hpPermille")]
     pub hp_permille: i32,
@@ -202,6 +231,24 @@ pub struct DesktopHudQueueItem {
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct DesktopHudSelectionItem {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub workers: Option<WorkersView>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub output: Option<WorkplaceOutput>,
+    #[serde(rename = "stopReason", skip_serializing_if = "Option::is_none")]
+    pub stop_reason: Option<WorkplaceStopReason>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub residents: Option<i32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub capacity: Option<i32>,
+    #[serde(rename = "houseTier", skip_serializing_if = "Option::is_none")]
+    pub house_tier: Option<i32>,
+    #[serde(rename = "unmetNeeds", skip_serializing_if = "Option::is_none")]
+    pub unmet_needs: Option<Vec<CityNeed>>,
+    #[serde(rename = "residentState", skip_serializing_if = "Option::is_none")]
+    pub resident_state: Option<ResidentState>,
+    #[serde(rename = "draftGroupId", skip_serializing_if = "Option::is_none")]
+    pub draft_group_id: Option<i32>,
     #[serde(rename = "entityId")]
     pub entity_id: u32,
     #[serde(rename = "ownerId")]
@@ -219,6 +266,12 @@ pub type DesktopHudSpeed = f64;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct DesktopHudState {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub prosperity: Option<i32>,
+    #[serde(rename = "needGaps", skip_serializing_if = "Option::is_none")]
+    pub need_gaps: Option<Vec<NeedGap>>,
+    #[serde(rename = "residentCounts", skip_serializing_if = "Option::is_none")]
+    pub resident_counts: Option<ResidentCounts>,
     pub tick: u32,
     pub speed: DesktopHudSpeed,
     pub paused: bool,
@@ -324,6 +377,24 @@ pub struct EntityRenderStateActiveAbility {
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct EntityRenderState {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub workers: Option<WorkersView>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub output: Option<WorkplaceOutput>,
+    #[serde(rename = "stopReason", skip_serializing_if = "Option::is_none")]
+    pub stop_reason: Option<WorkplaceStopReason>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub residents: Option<i32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub capacity: Option<i32>,
+    #[serde(rename = "houseTier", skip_serializing_if = "Option::is_none")]
+    pub house_tier: Option<i32>,
+    #[serde(rename = "unmetNeeds", skip_serializing_if = "Option::is_none")]
+    pub unmet_needs: Option<Vec<CityNeed>>,
+    #[serde(rename = "residentState", skip_serializing_if = "Option::is_none")]
+    pub resident_state: Option<ResidentState>,
+    #[serde(rename = "draftGroupId", skip_serializing_if = "Option::is_none")]
+    pub draft_group_id: Option<i32>,
     pub id: i32,
     #[serde(rename = "defId")]
     pub def_id: String,
@@ -471,6 +542,12 @@ pub struct MatchAnalytics {
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct NeedGap {
+    pub need: CityNeed,
+    pub houses: i32,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct PlayerAnalyticsSample {
     pub tick: u32,
     pub score: i32,
@@ -510,6 +587,12 @@ pub struct PlayerHudStateActiveEdict {
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct PlayerHudState {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub prosperity: Option<i32>,
+    #[serde(rename = "needGaps", skip_serializing_if = "Option::is_none")]
+    pub need_gaps: Option<Vec<NeedGap>>,
+    #[serde(rename = "residentCounts", skip_serializing_if = "Option::is_none")]
+    pub resident_counts: Option<ResidentCounts>,
     #[serde(rename = "playerId")]
     pub player_id: i32,
     pub name: String,
@@ -706,6 +789,29 @@ pub struct RenderSnapshot {
     pub historical_landmarks: Option<Vec<HistoricalLandmark>>,
     #[serde(rename = "heroicDossiers", skip_serializing_if = "Option::is_none")]
     pub heroic_dossiers: Option<Vec<HeroicDossier>>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ResidentCounts {
+    pub idle: i32,
+    pub working: i32,
+    pub hauling: i32,
+    pub drafted: i32,
+    pub sheltered: i32,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub enum ResidentState {
+    #[serde(rename = "idle")]
+    Idle,
+    #[serde(rename = "working")]
+    Working,
+    #[serde(rename = "hauling")]
+    Hauling,
+    #[serde(rename = "drafted")]
+    Drafted,
+    #[serde(rename = "sheltered")]
+    Sheltered,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -1017,6 +1123,33 @@ pub enum TermsKind {
     Vassalage,
     #[serde(rename = "surrender")]
     Surrender,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct WorkersView {
+    pub assigned: i32,
+    pub slots: i32,
+    pub priority: WorkPriority,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub enum WorkplaceOutput {
+    #[serde(rename = "normal")]
+    Normal,
+    #[serde(rename = "slowed")]
+    Slowed,
+    #[serde(rename = "stopped")]
+    Stopped,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub enum WorkplaceStopReason {
+    #[serde(rename = "blocked")]
+    Blocked,
+    #[serde(rename = "sheltered")]
+    Sheltered,
+    #[serde(rename = "no_workers")]
+    NoWorkers,
 }
 
 fn deserialize_nullable<'de, D, T>(deserializer: D) -> Result<Option<T>, D::Error>

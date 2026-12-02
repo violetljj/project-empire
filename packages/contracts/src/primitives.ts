@@ -10,6 +10,13 @@ export type PlayerId = number;
 export type Tick = number;
 export type MilliTile = number;
 
+/** Omission selects the legacy rules for existing packs, matches and replays. */
+export const RulesetIdSchema = z.enum(['legacy', 'desktop_v1']);
+export type RulesetId = z.infer<typeof RulesetIdSchema>;
+
+export const WorkPrioritySchema = z.enum(['low', 'normal', 'high']);
+export type WorkPriority = z.infer<typeof WorkPrioritySchema>;
+
 export const Vec2iSchema = z.object({
   x: z.number().int(),
   y: z.number().int(),

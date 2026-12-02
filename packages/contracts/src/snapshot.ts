@@ -22,6 +22,7 @@ import {
   Vec2iSchema,
   VictoryCountdownSchema,
   VillagerRoleSchema,
+  WorkPrioritySchema,
 } from './primitives.js';
 
 export const ProductionQueueItemViewSchema = z.object({
@@ -39,8 +40,49 @@ export type DesktopEntityActivity = z.infer<typeof DesktopEntityActivitySchema>;
 const permille = z.number().int().min(0).max(1_000);
 const entityId = z.number().int().positive().max(0xffff_ffff);
 
+const cityCount = z.number().int().nonnegative().max(0x7fff_ffff);
+export const CityNeedSchema = z.enum(['food', 'market', 'protection']);
+export type CityNeed = z.infer<typeof CityNeedSchema>;
+export const ResidentStateSchema = z.enum(['idle', 'working', 'hauling', 'drafted', 'sheltered']);
+export type ResidentState = z.infer<typeof ResidentStateSchema>;
+export const WorkersViewSchema = z.object({
+  assigned: cityCount,
+  slots: cityCount,
+  priority: WorkPrioritySchema,
+});
+export type WorkersView = z.infer<typeof WorkersViewSchema>;
+export const WorkplaceOutputSchema = z.enum(['normal', 'slowed', 'stopped']);
+export type WorkplaceOutput = z.infer<typeof WorkplaceOutputSchema>;
+export const WorkplaceStopReasonSchema = z.enum(['blocked', 'sheltered', 'no_workers']);
+export type WorkplaceStopReason = z.infer<typeof WorkplaceStopReasonSchema>;
+export const NeedGapSchema = z.object({ need: CityNeedSchema, houses: cityCount.positive() });
+export type NeedGap = z.infer<typeof NeedGapSchema>;
+export const ResidentCountsSchema = z.object({
+  idle: cityCount, working: cityCount, hauling: cityCount, drafted: cityCount, sheltered: cityCount,
+});
+export type ResidentCounts = z.infer<typeof ResidentCountsSchema>;
+
+/** Only published for the relevant entity kind in desktop_v1. */
+const cityEntityFields = {
+  workers: WorkersViewSchema.optional(),
+  output: WorkplaceOutputSchema.optional(),
+  stopReason: WorkplaceStopReasonSchema.optional(),
+  residents: cityCount.optional(),
+  capacity: cityCount.optional(),
+  houseTier: z.number().int().min(1).max(3).optional(),
+  unmetNeeds: z.array(CityNeedSchema).optional(),
+  residentState: ResidentStateSchema.optional(),
+  draftGroupId: cityCount.positive().optional(),
+};
+const cityPlayerFields = {
+  prosperity: permille.optional(),
+  needGaps: z.array(NeedGapSchema).optional(),
+  residentCounts: ResidentCountsSchema.optional(),
+};
+
 /** Presentation fields added to the native host's entity view. */
 export const DesktopEntityStateSchema = z.object({
+  ...cityEntityFields,
   activity: DesktopEntityActivitySchema,
   hpPermille: permille,
   buildPermille: permille.optional(),
@@ -50,6 +92,7 @@ export const DesktopEntityStateSchema = z.object({
 export type DesktopEntityState = z.infer<typeof DesktopEntityStateSchema>;
 
 export const DesktopHudSelectionItemSchema = z.object({
+  ...cityEntityFields,
   entityId,
   ownerId: z.number().int(),
   defId: z.string(),
@@ -132,6 +175,7 @@ export type DesktopHudSummary = z.infer<typeof DesktopHudSummarySchema>;
 
 /** The WebView receives this local-seat payload with the IPC discriminator `type: 'state'`. */
 export const DesktopHudStateSchema = z.object({
+  ...cityPlayerFields,
   tick: z.number().int().min(0).max(0xffff_ffff),
   speed: DesktopHudSpeedSchema,
   paused: z.boolean(),
@@ -160,6 +204,7 @@ export const DesktopHudActionRequestSchema = z.object({ actionId: z.string().min
 export type DesktopHudActionRequest = z.infer<typeof DesktopHudActionRequestSchema>;
 
 export const EntityRenderStateSchema = z.object({
+  ...cityEntityFields,
   id: z.number().int(),
   defId: z.string(),
   kind: EntityKindSchema,
@@ -265,6 +310,7 @@ export const DiplomaticOfferSchema = z.object({
 export type DiplomaticOffer = z.infer<typeof DiplomaticOfferSchema>;
 
 export const PlayerHudStateSchema = z.object({
+  ...cityPlayerFields,
   playerId: z.number().int(),
   name: z.string(),
   civId: z.string(),

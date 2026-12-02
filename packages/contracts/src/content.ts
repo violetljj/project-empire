@@ -8,6 +8,7 @@ import {
   EntityKindSchema,
   ResourceBundleSchema,
   ResourceTypeSchema,
+  RulesetIdSchema,
   TurretUpgradeIdSchema,
 } from './primitives.js';
 
@@ -479,6 +480,7 @@ export const TurretUpgradeDefSchema = z.object({
 export type TurretUpgradeDef = z.infer<typeof TurretUpgradeDefSchema>;
 
 export const ContentPackSchema = z.object({
+  ruleset: RulesetIdSchema.optional(),
   id: z.string(),
   version: z.string(),
   displayName: z.string(),

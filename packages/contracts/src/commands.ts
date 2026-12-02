@@ -9,10 +9,12 @@ import {
   GAIA_PLAYER_ID,
   ResourceBundleSchema,
   ResourceTypeSchema,
+  RulesetIdSchema,
   StartingResourcesModeSchema,
   TurretUpgradeIdSchema,
   Vec2iSchema,
   VictoryModeSchema,
+  WorkPrioritySchema,
 } from './primitives.js';
 
 export const RevealModeSchema = z.enum(['normal', 'explored', 'visible']);
@@ -28,7 +30,20 @@ const BaseCommandSchema = z.object({
   queued: z.boolean().optional(),
 });
 
+const workplaceOrder = BaseCommandSchema.extend({ buildingId: z.number().int().positive().max(0xffff_ffff) });
+const draftGroupId = z.number().int().positive().max(0x7fff_ffff);
+
 export const SimCommandSchema = z.discriminatedUnion('type', [
+  workplaceOrder.extend({ type: z.literal('set_worker_slots'), slots: z.number().int().nonnegative().max(0x7fff_ffff) }),
+  workplaceOrder.extend({ type: z.literal('set_work_priority'), priority: WorkPrioritySchema }),
+  BaseCommandSchema.extend({
+    type: z.literal('draft'),
+    /** Center and inclusive radius are measured in milli-tiles. */
+    center: Vec2iSchema,
+    radius: z.number().int().positive().max(0x7fff_ffff),
+    role: z.enum(['militia', 'repair']),
+  }),
+  BaseCommandSchema.extend({ type: z.literal('disband'), draftGroupId }),
   BaseCommandSchema.extend({
     type: z.literal('move'),
     entityIds: z.array(z.number().int().min(1)).min(1),
@@ -283,6 +298,7 @@ export type TickCommandBundle = z.infer<typeof TickCommandBundleSchema>;
 export const REPLAY_SIMULATION_VERSION = 'm24';
 
 export const ReplayDocumentSchema = z.object({
+  ruleset: RulesetIdSchema.optional(),
   formatVersion: z.literal(1),
   simulationVersion: z.string().min(1).max(128).optional(),
   seed: z.number().int(),

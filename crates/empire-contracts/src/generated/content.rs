@@ -9,6 +9,7 @@ use super::LivestockCost;
 use super::MapSkeletonDef;
 use super::ResourceBundle;
 use super::ResourceType;
+use super::RulesetId;
 use super::TurretUpgradeId;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -276,6 +277,8 @@ pub struct CivilizationDef {
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct ContentPack {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ruleset: Option<RulesetId>,
     pub id: String,
     pub version: String,
     #[serde(rename = "displayName")]
