@@ -17,6 +17,7 @@ pub struct PublicSeat {
 }
 #[derive(Clone, Debug)]
 pub struct PlayerView {
+    pub(crate) desktop_city: Option<crate::desktop_ai::economy::CityView>,
     pub regiments: Vec<RegimentView>,
     pub regions: Option<Vec<RegionView>>,
     pub tick: u32,
@@ -176,6 +177,7 @@ impl World {
             .collect();
         let ratings = super::power::ratings(self);
         let mut view = PlayerView {
+            desktop_city: None,
             regiments: Vec::new(),
             regions: self.region_views(id),
             tick: self.tick,

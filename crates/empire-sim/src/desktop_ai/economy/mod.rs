@@ -1,0 +1,123 @@
+mod civilization;
+mod placement;
+mod settlement;
+mod view;
+
+use empire_contracts::generated::{AdvancingAge, AgeId, SimCommand};
+use serde::{Deserialize, Serialize};
+
+use crate::engine::{PlayerView, VisibleEntityView};
+
+pub(crate) use self::view::{CityView, observe};
+use self::{civilization::Relocation, placement::Sites, view::tagged};
+
+pub const DECISION_TICKS: u32 = 24;
+
+/// A seat's outstanding relocation is the only information it cannot infer from its current view.
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Controller {
+    relocation: Relocation,
+}
+
+impl Controller {
+    pub fn should_decide(&self, tick: u32, owner: i32) -> bool {
+        (tick + (owner.max(0) as u32 % DECISION_TICKS) * 4).is_multiple_of(DECISION_TICKS)
+    }
+
+    pub fn decide(&mut self, view: &PlayerView) -> Vec<SimCommand> {
+        let Some(city) = &view.desktop_city else {
+            return Vec::new();
+        };
+        let Some(center) = town(view) else {
+            return Vec::new();
+        };
+        if view.defeated || view.match_ended {
+            return Vec::new();
+        }
+        let sites = Sites::observe(view, city);
+        let mut orders = Vec::with_capacity(3);
+        if let Some(age) = advance(city, view, center) {
+            orders.push(age);
+        }
+        if let Some(order) = civilization::raiding(&sites, center) {
+            orders.push(order);
+        }
+        if orders
+            .iter()
+            .any(|order| matches!(order, SimCommand::AdvanceAge { .. }))
+        {
+            return orders;
+        }
+        if let Some(order) = civilization::slaughter(&sites) {
+            orders.push(order);
+        } else if let Some(order) = civilization::mounted_training(&sites) {
+            orders.push(order);
+        }
+        if city.city.resident_counts.idle >= 4
+            && let Some(order) = settlement::work_slots(&sites)
+        {
+            orders.push(order);
+        } else if let Some(order) = settlement::build(&sites, center) {
+            orders.push(order);
+        } else if let Some(order) = self.relocation.order(&sites, center) {
+            orders.push(order);
+        } else if let Some(order) = settlement::work_slots(&sites) {
+            orders.push(order);
+        }
+        orders
+    }
+}
+
+fn town(view: &PlayerView) -> Option<&VisibleEntityView> {
+    view.own_entities.iter().find(|e| {
+        e.hp > 0
+            && e.is_complete
+            && view
+                .resolved_defs
+                .get(&e.def_id)
+                .is_some_and(|def| tagged(def, "town_center"))
+    })
+}
+
+fn advance(city: &CityView, view: &PlayerView, town: &VisibleEntityView) -> Option<SimCommand> {
+    let mechanics = city.mechanics.as_ref()?;
+    let progress = mechanics.age_progress.as_ref()?;
+    if progress.current < progress.threshold {
+        return None;
+    }
+    if let Some(cost) = city
+        .rules
+        .as_ref()
+        .and_then(|rules| rules.plunder.as_ref())
+        .and_then(|plunder| {
+            plunder
+                .age_costs
+                .iter()
+                .find(|cost| cost.target_age == progress.target_age)
+        })
+        && (cost.plunder > mechanics.plunder_balance
+            || !crate::economy::contains(&view.resources, &cost.resources))
+    {
+        return None;
+    }
+    let target_age = match progress.target_age {
+        AdvancingAge::Feudal => AgeId::Feudal,
+        AdvancingAge::Castle => AgeId::Castle,
+        AdvancingAge::Imperial => AgeId::Imperial,
+    };
+    let branch_id = mechanics
+        .pending_age_branch
+        .as_ref()
+        .and_then(|branch| branch.choices.first())
+        .map(|choice| choice.id.clone());
+    Some(SimCommand::AdvanceAge {
+        player_id: view.player_id,
+        queued: None,
+        building_id: town.id,
+        target_age,
+        branch_id,
+        landmark_tile: None,
+        builder_ids: None,
+    })
+}
