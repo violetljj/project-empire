@@ -113,6 +113,36 @@ fn publishes_the_local_seats_civilization() {
 }
 
 #[test]
+fn regiment_showcase_has_population_room_without_a_city_advisor() {
+    use crate::runner::SimRunner;
+    use empire_sim::content::ContentRegistry;
+
+    let registry = ContentRegistry::from_json(crate::blackwood::TEST_REGISTRY).unwrap();
+    let mut runner = crate::scenarios::regiment_clash::showcase(Arc::new(registry)).unwrap();
+    for tick in 0..=1 {
+        if tick > 0 {
+            runner.tick(&[]);
+        }
+        for seat in [0, 1] {
+            let view = runner.engine().player_view(seat).unwrap();
+            assert!(view.population > 0 && view.population <= view.population_cap);
+        }
+
+        let mut frame = WorldView {
+            tick,
+            ..WorldView::default()
+        };
+        runner.write_view(&mut frame);
+        assert!(frame.city_player.is_some());
+        let state = HudState::for_frame(&frame, &[], None).unwrap();
+        let wire: Value = serde_json::from_str(&state.wire()).unwrap();
+        for key in ["prosperity", "needGaps", "residentCounts"] {
+            assert!(wire.get(key).is_none(), "unexpected advisor field {key}");
+        }
+    }
+}
+
+#[test]
 fn idle_hud_actions_count_and_cycle_selectable_units() {
     let (host, _) = crate::blackwood::spawn(
         crate::blackwood::TEST_REGISTRY,

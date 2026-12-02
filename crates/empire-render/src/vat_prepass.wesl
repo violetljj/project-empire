@@ -17,6 +17,7 @@ struct VatParams {
     fps: f32,
     clip_count: u32,
     clips: array<vec4<f32>, 8>,
+    teams: array<vec4<f32>, 8>,
 }
 
 @group(constants::MATERIAL_BIND_GROUP) @binding(100) var<uniform> vat: VatParams;
@@ -56,7 +57,7 @@ fn sample_pose(id: u32, tag: u32, time: f32) -> Pose {
     let duration = max(clip.z, 0.0001);
     // The tag carries the clip's start time (ms of wrapped app time): loops wrap, one-shots play from
     // their start and hold the last frame.
-    let elapsed = time - f32(tag >> 3u) * 0.001;
+    let elapsed = time - f32(tag >> 6u) * 0.001;
     let seconds = select(clamp(elapsed, 0.0, duration), elapsed - floor(elapsed / duration) * duration, clip.w > 0.5);
     let frame_count = u32(clip.y);
     let left = min(u32(seconds * vat.fps), frame_count - 2u);

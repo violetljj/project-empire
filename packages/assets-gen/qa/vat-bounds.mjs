@@ -38,11 +38,58 @@ async function referenceBytes(path, expected, legacyId) {
   }
 }
 
-async function animatedGeometry(bytes) {
+function checkSingleMesh(bytes, gltf, meta) {
+  const pilot = /^v2_(villager|spearman|shield_swordsman)_(west_europe|steppe_nomad)$/u.test(meta.assetId);
+  const prim = gltf.meshes[0]?.primitives[0];
+  if (!pilot && prim?.extras?.empireTeamColorAttribute !== 'COLOR_0.r') return;
+  const bind = meta.primitives[0];
+  const node = gltf.nodes[bind?.node];
+  const meshNodes = gltf.nodes.filter(entry => entry.mesh !== undefined);
+  if (gltf.meshes.length !== 1 || gltf.meshes[0].primitives.length !== 1 || gltf.materials?.length !== 1 ||
+      meshNodes.length !== 1 || node !== meshNodes[0] || node?.mesh !== 0 || prim.material !== 0 ||
+      meta.primitives.length !== 1 || bind.mesh !== 0 || bind.primitive !== 0 || bind.vertexOffset !== 0 ||
+      bind.vertexCount !== meta.vertices || bind.positionAccessor !== prim.attributes.POSITION ||
+      bind.isTeamColor !== false || bind.teamColorAttribute !== 'COLOR_0.r' ||
+      prim.extras?.empireTeamColorAttribute !== 'COLOR_0.r') {
+    throw new Error('Expected one mesh, one material and one VAT binding with a COLOR_0.r team mask');
+  }
+  function accessor(index, type) {
+    const acc = gltf.accessors[index];
+    const view = gltf.bufferViews[acc?.bufferView];
+    if (acc?.type !== type || !view || view.buffer !== 0 || acc.sparse || view.byteStride) {
+      throw new Error('Expected a packed atlas mesh accessor');
+    }
+    return { acc, offset: 28 + bytes.readUInt32LE(12) + (view.byteOffset ?? 0) + (acc.byteOffset ?? 0) };
+  }
+  const color = accessor(prim.attributes.COLOR_0, 'VEC4');
+  if (color.acc.count !== meta.vertices || color.acc.componentType !== 5121 || color.acc.normalized !== true) {
+    throw new Error('Expected one normalized RGBA8 mask value per vertex');
+  }
+  const mask = new Uint8Array(meta.vertices);
+  for (let i = 0; i < mask.length; i++) {
+    const value = bytes.readUInt32LE(color.offset + 4 * i);
+    if (value !== 0xffffff00 && value !== 0xffffffff) throw new Error('Expected COLOR_0.r to be 0 or 1');
+    mask[i] = value & 255;
+  }
+  if (!mask.includes(0) || !mask.includes(255)) throw new Error('Expected both team and ordinary vertices');
+  const indices = accessor(prim.indices, 'SCALAR');
+  const indexType = indices.acc.componentType;
+  if (![5123, 5125].includes(indexType) || (prim.mode ?? 4) !== 4 || indices.acc.count % 3 !== 0) {
+    throw new Error('Expected indexed triangles on the atlas mesh');
+  }
+  const at = i => indexType === 5123 ? bytes.readUInt16LE(indices.offset + 2 * i) : bytes.readUInt32LE(indices.offset + 4 * i);
+  for (let i = 0; i < indices.acc.count; i += 3) {
+    const a = mask[at(i)], b = mask[at(i + 1)], c = mask[at(i + 2)];
+    if (a === undefined || a !== b || a !== c) throw new Error('A triangle mixes team and ordinary vertices');
+  }
+}
+
+async function animatedGeometry(bytes, meta) {
   // Keep the original geometry, skins, transforms and samplers. Images and materials
   // are irrelevant to skinning, and GLTFLoader can then evaluate this GLB in Node.
   const end = 20 + bytes.readUInt32LE(12);
   const json = JSON.parse(bytes.toString('utf8', 20, end));
+  checkSingleMesh(bytes, json, meta);
   for (const mesh of json.meshes) for (const primitive of mesh.primitives) delete primitive.material;
   for (const key of ['materials', 'images', 'textures', 'samplers']) delete json[key];
   bytes.fill(0x20, 20, end);
@@ -68,7 +115,7 @@ function validateLayout(meta, info) {
 
 export async function checkVat(model, folder, legacyId) {
   const meta = JSON.parse(await readFile(join(folder, 'vat.json'), 'utf8'));
-  const { scene, animations } = await animatedGeometry(await referenceBytes(model, meta.sourceSha256, legacyId));
+  const { scene, animations } = await animatedGeometry(await referenceBytes(model, meta.sourceSha256, legacyId), meta);
   let sourceVertices = 0;
   scene.traverse(node => { if (node.isMesh) sourceVertices += node.geometry.getAttribute('position').count; });
   if (sourceVertices !== meta.vertices) throw new Error(`VAT declares ${meta.vertices} vertices; the GLB has ${sourceVertices}`);
