@@ -15,7 +15,7 @@
 | 开放外交 | 117 次阵亡后，苍穹提出以 200 金换和平，圣盾在 tick 25,950 接受 | 260 个检查点，边界 25,951 哈希 `2319214840` |
 | 锁定外交的征服局 | 投降清理前 210 次阵亡。苍穹在 tick 32,306 投降，圣盾在 tick 32,310 接受，触发征服胜利 | 324 个检查点，边界 32,311 哈希 `886220384` |
 
-两次独立运行各自生成了字节一致的录像。议和与征服用例分别有 19、22 次建造选址被拒，另各有一次资源不足被拒。文明平衡和 AI 的文明专属玩法留待 [TASK-240](../TASK-240-civ-mechanics.md)。
+两次独立运行各自生成了字节一致的录像。议和与征服用例分别有 19、22 次建造选址被拒，另各有一次资源不足被拒。文明平衡和 AI 的文明专属玩法留待 [TASK-240](TASK-240-civ-mechanics.md)。
 
 ```powershell
 cargo test --release -p empire-sim --lib --target-dir target/sim-lane --jobs 6 ai::tests::autonomous -- --ignored --nocapture
