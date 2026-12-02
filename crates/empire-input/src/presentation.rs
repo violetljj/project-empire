@@ -7,8 +7,9 @@ pub(super) fn publish(
     selection: Res<Selection>,
     input: Res<BattlefieldInput>,
     host: Option<Res<HostRuntime>>,
-    presentation: ResMut<InputPresentation>,
+    mut presentation: ResMut<InputPresentation>,
 ) {
+    InputPresentation::set_formation_line(presentation.reborrow(), input.formation_line);
     InputPresentation::update(
         presentation.into(),
         &selection.ids,
