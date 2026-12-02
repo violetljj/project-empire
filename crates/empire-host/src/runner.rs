@@ -9,8 +9,9 @@ pub use empire_contracts::generated::{
 };
 use empire_contracts::{
     generated::{
-        AgeDef, CivilizationDef, DesktopEntityActivity, DesktopHudNotice, HegemonyProgress,
-        RegionView, ResourceBundle, ResourceType, SimCommand, SimEvent, TechDef, Vec2i,
+        AgeDef, CivilizationDef, DesktopEntityActivity, DesktopHudMechanics, DesktopHudNotice,
+        HegemonyProgress, RegionView, ResourceBundle, ResourceType, SimCommand, SimEvent, TechDef,
+        Vec2i,
     },
     map::MapDocument,
 };
@@ -104,6 +105,9 @@ pub struct WorldView {
     /// City details for this seat's homes, workplaces and residents, including its sheltered residents.
     pub city_entities: BTreeMap<u32, CityEntityView>,
     pub city_player: Option<CityPlayerView>,
+    pub mechanics: Option<DesktopHudMechanics>,
+    pub mechanic_blocked_entities: BTreeSet<String>,
+    pub mechanic_blocked_technologies: BTreeSet<String>,
     pub resident_def_id: Option<Arc<str>>,
     pub blocked_resident_training: BTreeSet<u32>,
     pub notices: Vec<DesktopHudNotice>,
