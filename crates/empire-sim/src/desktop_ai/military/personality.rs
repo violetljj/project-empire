@@ -11,10 +11,8 @@ pub struct Personality {
 
 impl Default for Personality {
     fn default() -> Self {
-        Self {
-            aggression_permille: 650,
-            retreat_threshold_permille: 1000,
-            guard_fraction_permille: 250,
-        }
+        crate::desktop_ai::profiles::Profiles::bundled()
+            .default
+            .military
     }
 }

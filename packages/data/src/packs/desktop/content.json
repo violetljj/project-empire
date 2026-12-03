@@ -110,6 +110,28 @@
       }
     }]
   }, {
+    "id": "desktop_ai_personalities",
+    "name": "副官性格",
+    "event": "onTick",
+    "enabled": true,
+    "looping": true,
+    "conditions": [],
+    "actions": [{
+      "type": "desktop_ai_personalities",
+      "params": {
+        "default": {
+          "military": {"aggressionPermille":650,"retreatThresholdPermille":1000,"guardFractionPermille":250},
+          "diplomacy": {"aggressionPermille":550,"termsFloor":14}
+        },
+        "civilizations": {
+          "steppe_khanate": {
+            "military": {"aggressionPermille":750,"retreatThresholdPermille":1000,"guardFractionPermille":200},
+            "diplomacy": {"aggressionPermille":650,"termsFloor":12}
+          }
+        }
+      }
+    }]
+  }, {
     "id": "desktop_limited_war",
     "name": "地区与有限战争",
     "event": "onTick",
