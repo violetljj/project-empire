@@ -1,6 +1,9 @@
+use std::{cell::OnceCell, collections::BTreeSet};
+
 use empire_contracts::{
     generated::{
-        EntityActionState, EntityDef, EntityDefFootprintShape, EntityKind, ResourceType, SimCommand,
+        EntityActionState, EntityDef, EntityDefFootprintShape, EntityKind, ResourceType,
+        SimCommand, Vec2i,
     },
     map::TerrainType,
 };
@@ -39,6 +42,12 @@ impl Plot {
         )
     }
 
+    pub(super) fn within(self, anchor: &VisibleEntityView, radius: i32) -> bool {
+        let (x, y) = self.center_milli();
+        (x - i64::from(anchor.x)).pow(2) + (y - i64::from(anchor.y)).pow(2)
+            <= (i64::from(radius) * 1000).pow(2)
+    }
+
     fn center_is_blocked(self, parked: &[(i64, i64)]) -> bool {
         let (x, y) = self.center_milli();
         parked
@@ -66,6 +75,10 @@ fn board_index(view: &PlayerView, x: i32, y: i32) -> Option<usize> {
 pub(super) struct Sites<'a> {
     pub view: &'a PlayerView,
     pub city: &'a CityView,
+    geometry: OnceCell<Geometry>,
+}
+
+struct Geometry {
     occupied: Vec<bool>,
     parked: Vec<(i64, i64)>,
     mine_entrances: Vec<Plot>,
@@ -74,6 +87,71 @@ pub(super) struct Sites<'a> {
 
 impl<'a> Sites<'a> {
     pub(super) fn observe(view: &'a PlayerView, city: &'a CityView) -> Self {
+        Self {
+            view,
+            city,
+            geometry: OnceCell::new(),
+        }
+    }
+
+    fn geometry(&self) -> &Geometry {
+        self.geometry
+            .get_or_init(|| Geometry::observe(self.view, self.city))
+    }
+
+    pub(super) fn recovery_detour(
+        &self,
+        worker: &VisibleEntityView,
+        waypoint: &Vec2i,
+        reserved: &BTreeSet<(i32, i32)>,
+    ) -> Option<(i32, i32)> {
+        let (x, y) = tile(worker);
+        let occupied = &self.geometry().occupied;
+        let open = |tx, ty| {
+            board_index(self.view, tx, ty).is_some_and(|i| !occupied[i])
+                && self.view.is_visible(tx, ty)
+                && self.view.tile_terrain(tx, ty).is_some_and(|terrain| {
+                    !matches!(
+                        terrain,
+                        TerrainType::DeepWater | TerrainType::ShallowWater | TerrainType::Rock
+                    )
+                })
+        };
+        let towards = (
+            i64::from(waypoint.x - worker.x),
+            i64::from(waypoint.y - worker.y),
+        );
+        [(1, 0), (0, 1), (-1, 0), (0, -1)]
+            .into_iter()
+            .flat_map(|(dx, dy)| {
+                (1..=3)
+                    .take_while(move |&step| open(x + step * dx, y + step * dy))
+                    .map(move |step| (dx, dy, step))
+            })
+            .filter_map(|(dx, dy, step)| {
+                let (tx, ty) = (x + step * dx, y + step * dy);
+                if reserved.contains(&(tx, ty))
+                    || self.view.own_entities.iter().any(|other| {
+                        other.id != worker.id
+                            && other.hp > 0
+                            && other.garrisoned_in_id.is_none()
+                            && i64::from(other.x - 1000 * tx - 500).pow(2)
+                                + i64::from(other.y - 1000 * ty - 500).pow(2)
+                                < 900_i64.pow(2)
+                    })
+                {
+                    return None;
+                }
+                let alignment = (towards.0 * i64::from(dx) + towards.1 * i64::from(dy)).abs();
+                Some((alignment, -step, ty, tx))
+            })
+            .min()
+            .map(|(_, _, ty, tx)| (tx, ty))
+    }
+}
+
+impl Geometry {
+    fn observe(view: &PlayerView, city: &CityView) -> Self {
         let mut parked = Vec::new();
         let mut mine_entrances = Vec::new();
         let mut occupied = vec![false; (view.map_width * view.map_height) as usize];
@@ -144,18 +222,19 @@ impl<'a> Sites<'a> {
                     .collect()
             });
         Self {
-            view,
-            city,
             occupied,
             parked,
             mine_entrances,
             influence,
         }
     }
+}
 
+impl Sites<'_> {
     fn fits(&self, def: &EntityDef, plot: Plot) -> bool {
+        let geometry = self.geometry();
         // Residents approach the center of passable foundations, including farms.
-        if !def.footprint.blocks_movement && plot.center_is_blocked(&self.parked) {
+        if !def.footprint.blocks_movement && plot.center_is_blocked(&geometry.parked) {
             return false;
         }
         let (mut lowest, mut highest) = (i32::MAX, i32::MIN);
@@ -166,7 +245,7 @@ impl<'a> Sites<'a> {
             .and_then(|rules| rules.influence.as_ref())
             .is_some_and(|rules| !rules.exempt_building_def_ids.contains(&def.id));
         plot.footprint().all(|(x, y)| {
-            if board_index(self.view, x, y).is_none_or(|index| self.occupied[index]) {
+            if board_index(self.view, x, y).is_none_or(|index| geometry.occupied[index]) {
                 return false;
             }
             let Some(elevation) = self.view.tile_elevation(x, y) else {
@@ -175,7 +254,7 @@ impl<'a> Sites<'a> {
             lowest = lowest.min(elevation);
             highest = highest.max(elevation);
             let inside = !limited
-                || self.influence.iter().any(|&(cx, cy, radius)| {
+                || geometry.influence.iter().any(|&(cx, cy, radius)| {
                     let (px, py) = (i64::from(x) * 1000 + 500, i64::from(y) * 1000 + 500);
                     (px - cx).pow(2) + (py - cy).pow(2) <= radius
                 });
@@ -196,7 +275,12 @@ impl<'a> Sites<'a> {
         if !def.footprint.blocks_movement {
             return 0;
         }
-        u8::from(self.mine_entrances.iter().any(|site| plot.touches(*site)))
+        u8::from(
+            self.geometry()
+                .mine_entrances
+                .iter()
+                .any(|site| plot.touches(*site)),
+        )
     }
 
     pub(super) fn find(
@@ -256,6 +340,16 @@ impl<'a> Sites<'a> {
         anchor: &VisibleEntityView,
         radius: i32,
     ) -> Option<SimCommand> {
+        self.build_within_matching(def, anchor, radius, |_| true)
+    }
+
+    pub(super) fn build_within_matching(
+        &self,
+        def: &EntityDef,
+        anchor: &VisibleEntityView,
+        radius: i32,
+        matches: impl Fn(Plot) -> bool,
+    ) -> Option<SimCommand> {
         if !self.city.available.contains(&def.id)
             || (self.view.age as u8) < def.age as u8
             || !self.affords(def)
@@ -272,7 +366,10 @@ impl<'a> Sites<'a> {
                 let dist = (x - i64::from(anchor.x)).pow(2) + (y - i64::from(anchor.y)).pow(2);
                 if dist <= radius_sq && nearest.is_none_or(|(best, _)| (0, dist) < best) {
                     let rank = (self.access_penalty(def, plot), dist);
-                    if nearest.is_none_or(|(best, _)| rank < best) && self.fits(def, plot) {
+                    if nearest.is_none_or(|(best, _)| rank < best)
+                        && matches(plot)
+                        && self.fits(def, plot)
+                    {
                         nearest = Some((rank, plot));
                     }
                 }

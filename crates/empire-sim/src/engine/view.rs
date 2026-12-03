@@ -1,6 +1,10 @@
 use super::{VisibleEntityView, World};
 use empire_contracts::{generated::*, map::TerrainType};
-use std::collections::{BTreeMap, BTreeSet};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    fmt,
+    sync::Arc,
+};
 #[derive(Clone, Debug)]
 pub struct PublicSeat {
     pub player_id: i32,
@@ -15,12 +19,34 @@ pub struct PublicSeat {
     pub their_stance: DiplomaticStance,
     pub power: i32,
 }
+
+#[derive(Clone, Copy, Debug)]
+pub struct HegemonyCountdown {
+    pub player_id: i32,
+    pub economy: Option<i32>,
+    pub diplomacy: Option<i32>,
+}
+
+#[derive(Clone)]
+struct TerritoryGeometry(Arc<MapDocument>);
+
+impl fmt::Debug for TerritoryGeometry {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("TerritoryGeometry")
+            .finish_non_exhaustive()
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct PlayerView {
     pub(crate) desktop_city: Option<crate::desktop_ai::economy::CityView>,
     pub(crate) desktop_recruits: Vec<crate::desktop_ai::Recruit>,
     pub regiments: Vec<RegimentView>,
     pub regions: Option<Vec<RegionView>>,
+    pub hegemony_progress: Option<HegemonyProgress>,
+    pub hegemony_countdowns: Vec<HegemonyCountdown>,
+    territory_geometry: Option<TerritoryGeometry>,
     pub tick: u32,
     pub player_id: i32,
     pub team: i32,
@@ -98,6 +124,21 @@ impl PlayerView {
     pub fn tile_terrain(&self, x: i32, y: i32) -> Option<TerrainType> {
         self.terrain[self.index(x, y)?]
     }
+    /// A tile's region is public after the tile and its region have been discovered.
+    pub(crate) fn known_region_id_at(&self, x: i32, y: i32) -> Option<&str> {
+        let tile = self.index(x, y)?;
+        if self.fog[tile] == 0 {
+            return None;
+        }
+        let geometry = self.territory_geometry.as_ref()?.0.territory.as_ref()?;
+        let index = usize::try_from(*geometry.tile_region_indices.get(tile)?).ok()?;
+        let id = geometry.regions.get(index)?.id.as_str();
+        self.regions
+            .as_ref()?
+            .iter()
+            .any(|region| region.id == id)
+            .then_some(id)
+    }
     pub fn is_bridge_tile(&self, x: i32, y: i32) -> bool {
         self.index(x, y)
             .is_some_and(|i| self.bridge_tiles.contains(&i))
@@ -163,6 +204,17 @@ impl World {
         self.territory.as_ref()?.status(self, viewer)
     }
 
+    pub fn hegemony_countdowns(&self) -> impl Iterator<Item = HegemonyCountdown> + '_ {
+        self.territory
+            .iter()
+            .flat_map(|territory| territory.countdowns())
+            .map(|(player_id, economy, diplomacy)| HegemonyCountdown {
+                player_id,
+                economy,
+                diplomacy,
+            })
+    }
+
     pub fn player_view(&self, id: i32) -> Option<PlayerView> {
         let p = self.players.get(&id)?;
         let fog = self.fog.grid(id).to_vec();
@@ -182,6 +234,13 @@ impl World {
             desktop_recruits: Vec::new(),
             regiments: Vec::new(),
             regions: self.region_views(id),
+            hegemony_progress: self.hegemony_progress(id),
+            hegemony_countdowns: self.hegemony_countdowns().collect(),
+            territory_geometry: self
+                .map
+                .territory
+                .as_ref()
+                .map(|_| TerritoryGeometry(Arc::clone(&self.map))),
             tick: self.tick,
             player_id: id,
             team: p.team,

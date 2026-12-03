@@ -4,6 +4,40 @@ use crate::{engine::World, math::StateHasher};
 
 use super::super::{Mechanics, rules};
 
+fn reservable<'a>(
+    world: &'a World,
+    state: &'a Mechanics,
+    owner: i32,
+    livestock_def_id: &'a str,
+    keep: Option<(u32, usize)>,
+) -> impl Iterator<Item = u32> + 'a {
+    state
+        .pastures
+        .values()
+        .flat_map(|pasture| &pasture.animals)
+        .copied()
+        .filter(move |&id| {
+            world
+                .entities
+                .get(id)
+                .is_some_and(|e| e.owner_id == owner && e.hp > 0 && e.def_id == livestock_def_id)
+                && !state
+                    .livestock_orders
+                    .iter()
+                    .any(|(key, animals)| Some(*key) != keep && animals.contains(&id))
+                && !state
+                    .slaughter
+                    .values()
+                    .any(|job| job.animals.contains_key(&id))
+        })
+}
+
+pub(crate) fn reservable_count(world: &World, owner: i32, livestock_def_id: &str) -> usize {
+    world.mechanics.as_ref().map_or(0, |state| {
+        reservable(world, state, owner, livestock_def_id, None).count()
+    })
+}
+
 pub(crate) fn reserve(
     world: &mut World,
     owner: i32,
@@ -25,25 +59,15 @@ pub(crate) fn reserve(
         .map_or(1, |regiment| regiment.size);
     let required = cost.count.saturating_mul(size) as usize;
     let state = world.mechanics.as_ref().expect("mechanics enabled");
-    let animals: Vec<_> = state
-        .pastures
-        .values()
-        .flat_map(|pasture| &pasture.animals)
-        .copied()
-        .filter(|&id| {
-            world.entities.get(id).is_some_and(|e| {
-                e.owner_id == owner && e.hp > 0 && e.def_id == cost.livestock_def_id
-            }) && !state
-                .livestock_orders
-                .iter()
-                .any(|(key, animals)| *key != (building, index) && animals.contains(&id))
-                && !state
-                    .slaughter
-                    .values()
-                    .any(|job| job.animals.contains_key(&id))
-        })
-        .take(required)
-        .collect();
+    let animals: Vec<_> = reservable(
+        world,
+        state,
+        owner,
+        &cost.livestock_def_id,
+        Some((building, index)),
+    )
+    .take(required)
+    .collect();
     if animals.len() != required {
         return false;
     }

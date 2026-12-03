@@ -10,12 +10,17 @@ use crate::{
 
 use super::{diplomacy, economy, military, military::recruitment, profiles::Profiles};
 
+#[path = "hegemony/mod.rs"]
+mod hegemony;
+
 #[derive(Clone, Debug, Deserialize, Serialize)]
 struct Seat {
     economy: economy::Controller,
     military: military::Controller,
     diplomacy: diplomacy::Controller,
     military_orders: BTreeSet<u32>,
+    #[serde(default)]
+    hegemony: hegemony::Controller,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -26,6 +31,7 @@ pub(crate) struct Coordinator {
 impl Coordinator {
     pub(crate) fn new(world: &World) -> Result<Self, EngineError> {
         let override_profiles = Profiles::registry_override(&world.registry)?;
+        let hegemony_profiles = hegemony::Profiles::load(&world.registry)?;
         let profiles = match &override_profiles {
             Some(profiles) => profiles,
             None => Profiles::bundled(),
@@ -42,6 +48,11 @@ impl Coordinator {
                         military: military::Controller::new(profile.military),
                         diplomacy: diplomacy::Controller::new(profile.diplomacy),
                         military_orders: BTreeSet::new(),
+                        hegemony: hegemony::Controller::new(
+                            &hegemony_profiles,
+                            &player.civ_id,
+                            world.config.victory_mode,
+                        ),
                     },
                 )
             })
@@ -92,7 +103,8 @@ impl Coordinator {
                     if let Some(observe) = observe {
                         observe(owner, true);
                     }
-                    let commands = seat.decide(&view, &regiments.rules, ready, release_army);
+                    let commands =
+                        hegemony::decide(seat, &view, &regiments.rules, ready, release_army);
                     if let Some(observe) = observe {
                         observe(owner, false);
                     }
