@@ -1,6 +1,7 @@
 """Bake Blender-evaluated desktop GLB animations into lossless 16-bit VAT atlases."""
 
 import argparse
+from hashlib import sha256
 import json
 import math
 from pathlib import Path
@@ -17,14 +18,14 @@ here = Path(__file__).resolve().parent
 sys.path[:0] = [str(here.parent / "vat"), str(here)]
 from codec import (
     atlas_shape, decode_normals, decode_positions, encode_normals,
-    encode_positions, frame_from_atlas, save_atlas,
+    encode_positions, frame_from_atlas, read_png, save_atlas,
 )
 from glb_source import BlenderSource, annotate_glb, unit_vectors
 from preview import draw_card, photograph, snapshot
 
 
-ACTIONS = ("idle", "walk", "run", "gather", "build", "attack", "death")
-LOOP_BY_DEFAULT = {"idle", "walk", "run", "gather", "build"}
+ACTIONS = ("idle", "walk", "run", "gather", "build", "attack", "death", "brace", "charge", "recoil")
+LOOP_BY_DEFAULT = {"idle", "walk", "run", "gather", "build", "brace", "charge"}
 CARD_FRACTIONS = (0.20, 0.55, 0.86)
 
 
@@ -134,7 +135,26 @@ def transitions(positions, clips):
     }
 
 
-def run(source_path, destination, fps, make_preview):
+def previous_frames(reference, vertices, fps, bindings, clip_lengths):
+    path, folder = reference
+    meta = json.loads((folder / "vat.json").read_text(encoding="utf-8"))
+    if (meta["fps"] != fps or meta["vertices"] != vertices or meta["primitives"] != bindings
+            or sha256(path.read_bytes()).hexdigest() != meta["sourceSha256"]
+            or any(abs(clip_lengths.get(clip["name"], -1) - clip["durationSeconds"]) > 1e-6 for clip in meta["clips"])):
+        raise ValueError("The reference VAT no longer matches the unchanged mesh and clips")
+    frames = meta["frames"]
+    shape = meta["atlas"]
+
+    def unpack(name, channels):
+        return read_png(folder / name).reshape(shape["vertexLanes"], frames, shape["width"], channels).transpose(
+            1, 0, 2, 3).reshape(frames, -1, channels)[:, :vertices]
+
+    low = np.asarray(meta["bounds"]["min"], dtype=np.float32)
+    high = np.asarray(meta["bounds"]["max"], dtype=np.float32)
+    return meta, decode_positions(unpack("positions.png", 3), low, high - low), unpack("normals.png", 2)
+
+
+def run(source_path, destination, fps, make_preview, *, reference=None):
     model = source_path.stem
     with tempfile.TemporaryDirectory(prefix="empire-vat-") as tmp:
         tmp = Path(tmp)
@@ -143,13 +163,31 @@ def run(source_path, destination, fps, make_preview):
         order = [name for name in ACTIONS if name in clip_lengths]
         order.extend(sorted(name for name in clip_lengths if name not in ACTIONS))
         source = BlenderSource(marked, vertices, fps)
+        history = None
+        if reference is not None:
+            if make_preview:
+                raise ValueError("The standalone comparison card needs a fresh bake of every clip")
+            history, old_positions, old_normals = previous_frames(reference, vertices, fps, bindings, clip_lengths)
+            old_count = len(history["clips"])
+            if [clip["name"] for clip in history["clips"]] != order[:old_count] or old_count == len(order):
+                raise ValueError("Rebakable reference clips must precede the added clips")
+            order = order[old_count:]
         positions, normals, clips = bake_frames(source, {name: clip_lengths[name] for name in order})
+        if history:
+            added_first = history["frames"]
+            clips = {name: (first + added_first, times) for name, (first, times) in clips.items()}
+            positions = np.concatenate((old_positions, positions))
+            normals = np.concatenate((decode_normals(old_normals), normals))
         low = positions.min(axis=(0, 1))
         high = positions.max(axis=(0, 1))
         span = high - low
         position_file, normal_file = tmp / "positions.png", tmp / "normals.png"
-        position_atlas = save_atlas(position_file, encode_positions(positions, low, span))
-        normal_atlas = save_atlas(normal_file, encode_normals(normals))
+        encoded_positions = encode_positions(positions, low, span)
+        encoded_normals = encode_normals(normals)
+        if history:
+            encoded_normals[:added_first] = old_normals
+        position_atlas = save_atlas(position_file, encoded_positions)
+        normal_atlas = save_atlas(normal_file, encoded_normals)
 
         def decoded(frame):
             return (
@@ -158,6 +196,21 @@ def run(source_path, destination, fps, make_preview):
             )
 
         clip_info, previews = difference_metrics(source, positions, normals, clips, decoded, make_preview)
+        old_names = []
+        if history:
+            old_names = [clip["name"] for clip in history["clips"]]
+            prior = []
+            ranges = {}
+            for clip in history["clips"]:
+                first, stop = clip["firstFrame"], clip["firstFrame"] + clip["frameCount"]
+                reencoded = decode_positions(encoded_positions[first:stop], low, span)
+                extra_error = float(distance_mm(positions[first:stop], reencoded).max())
+                prior.append({**clip,
+                              "maxBakedPositionErrorMm": clip["maxBakedPositionErrorMm"] + extra_error,
+                              "maxMidpointPositionErrorMm": clip["maxMidpointPositionErrorMm"] + extra_error})
+                ranges[clip["name"]] = (first, sample_times(clip["durationSeconds"], fps))
+            clip_info = prior + clip_info
+            clips = {**ranges, **clips}
         width, lanes, height = atlas_shape(len(positions), vertices)
         texture_bytes = {p.name: p.stat().st_size for p in (position_file, normal_file)}
         report = {
@@ -174,6 +227,11 @@ def run(source_path, destination, fps, make_preview):
             "clips": clip_info,
             "transitionSnapFromEndToStart": transitions(positions, clips),
         }
+        if history:
+            report["reusedClips"] = {
+                "sourceSha256": history["sourceSha256"], "names": old_names,
+                "measurementVertexCount": history.get("measurementVertexCount", vertices),
+            }
         for key in ("maxBakedPositionErrorMm", "maxBakedNormalErrorDegrees", "maxMidpointPositionErrorMm", "maxMidpointNormalErrorDegrees"):
             report[key] = max(clip[key] for clip in clip_info)
         outputs = [position_file, normal_file]
