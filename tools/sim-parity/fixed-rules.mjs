@@ -18,11 +18,13 @@ const usage = `node tools/sim-parity/fixed-rules.mjs
   --suite all|short|long|maps|sandbox|endgame|blackwood  (defaults to all)
   --case <fixture id>  (optional, for a focused replay)
   --short-jobs <count> --long-jobs <count>  (default 4 each)
-  --progress-every <ticks>  (default 3000 for long cases)`;
+  --progress-every <ticks>  (default 3000 for long cases)
+  --every-tick  (compare every boundary instead of checkpoints)`;
 const { values } = parseArgs({ options: {
   engine: { type: 'string' }, suite: { type: 'string', default: 'all' }, case: { type: 'string' },
   'short-jobs': { type: 'string', default: '4' }, 'long-jobs': { type: 'string', default: '4' },
   'progress-every': { type: 'string' },
+  'every-tick': { type: 'boolean', default: false },
   help: { type: 'boolean' },
 } });
 let interrupted = false;
@@ -80,7 +82,8 @@ async function main(options) {
     console.log(`[fixed-rules] engine SHA-256 ${engineSha256}`);
     const run = async entry => {
       if (!isShort(entry)) console.log(`[fixed-rules] START ${entry.id} (${entry.ticks} ticks)`);
-      const checked = await replay(executable, registry, entry, progressEvery ?? (isShort(entry) ? undefined : 3000));
+      const checked = await replay(executable, registry, entry,
+        progressEvery ?? (isShort(entry) ? undefined : 3000), options['every-tick']);
       writeFileSync(join(logs, `${entry.id}.log`), checked.detail + '\n');
       const { detail, ...result } = checked;
       results.push(result);
@@ -95,11 +98,12 @@ async function main(options) {
     results.sort((a, b) => a.id.localeCompare(b.id));
     const matched = results.filter(result => result.matched);
     const ticks = matched.reduce((total, result) => total + result.ticks, 0);
+    const hashChecks = matched.reduce((total, result) => total + result.hashChecks, 0);
     const elapsedMs = performance.now() - started;
     const passed = !interrupted && matched.length === selected.length;
     writeFileSync(join(logs, 'result.json'), JSON.stringify({ passed, engineSource, engineSha256,
-      registrySha256: manifest.registry.sha256, elapsedMs, cases: results }, null, 2) + '\n');
-    console.log(`[fixed-rules] ${matched.length}/${selected.length} passed · ${ticks} ticks · ${ticks + matched.length} boundaries · ${(elapsedMs / 1000).toFixed(2)} s`);
+      registrySha256: manifest.registry.sha256, elapsedMs, hashChecks, cases: results }, null, 2) + '\n');
+    console.log(`[fixed-rules] ${matched.length}/${selected.length} passed · ${ticks} ticks · ${hashChecks} hash checks · ${(elapsedMs / 1000).toFixed(2)} s`);
     if (!passed) process.exitCode = interrupted ? 130 : 1;
   } finally {
     for (const file of readdirSync(scratch)) unlinkSync(join(scratch, file));
@@ -145,11 +149,13 @@ function workers(entries, jobs, run) {
   });
 }
 
-function replay(executable, registry, entry, progressEvery) {
+function replay(executable, registry, entry, progressEvery, everyTick) {
   const started = performance.now();
   return new Promise(resolveReplay => {
     const env = { ...process.env, EMPIRE_FIXED_RULES_PROGRESS_EVERY: progressEvery?.toString() };
-    const child = spawn(executable, ['--fail-fast', registry, entry.path], { env, windowsHide: true });
+    const args = ['--fail-fast', '--single-threaded'];
+    if (!everyTick) args.push('--checkpoints');
+    const child = spawn(executable, [...args, registry, entry.path], { env, windowsHide: true });
     active.add(child);
     const output = [];
     const stdout = createInterface({ input: child.stdout, crlfDelay: Infinity });
@@ -166,10 +172,13 @@ function replay(executable, registry, entry, progressEvery) {
     child.once('close', (code, signal) => {
       active.delete(child);
       const detail = output.join('').trim();
+      const hashChecks = Number(/^FIXED_RULES_HASH_CHECKS (\d+)$/m.exec(detail)?.[1] ?? 0);
+      const expectedChecks = everyTick ? entry.ticks + 1 : Math.ceil(entry.ticks / 100) + 1;
       const complete = detail.includes(`window=[0,${entry.ticks}) ticks=${entry.ticks} `)
-        && detail.includes('first_mismatch=None') && detail.includes('official result matches=true');
+        && detail.includes('first_mismatch=None') && detail.includes('official result matches=true')
+        && hashChecks === expectedChecks;
       const matched = code === 0 && complete;
-      resolveReplay({ id: entry.id, suite: entry.suite, ticks: entry.ticks, matched, code, signal,
+      resolveReplay({ id: entry.id, suite: entry.suite, ticks: entry.ticks, matched, code, signal, hashChecks,
         finalHash: entry.finalHash, elapsedMs: performance.now() - started,
         detail: detail || 'The native replay produced no output' });
     });
