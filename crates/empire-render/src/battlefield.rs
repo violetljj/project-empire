@@ -17,6 +17,7 @@ use super::terrain::{TerrainKit, TerrainMaterial};
 use empire_client_core::BattlefieldMap;
 
 mod dressing;
+mod terrain_props;
 
 /// Height of one elevation level, in tiles (same as the browser client).
 pub const ELEVATION_STEP: f32 = 0.75;
@@ -206,6 +207,7 @@ fn build_battlefield(
         commands.entity(entity).despawn();
     }
     dressing::spawn(&mut commands, &field, &assets, &mut meshes, &mut standard);
+    terrain_props::spawn(&mut commands, &field, &assets);
     if let Some(mut material) = terrain.get_mut(&kit.material) {
         material.extension.splat = images.add(splat_image(&field));
         let fog = images.add(super::fog::fog_image(map.width as u32, map.height as u32));
