@@ -61,5 +61,32 @@
     "footprintTiles": [0.231, 0.765],
     "expectsTeamColor": false,
     "expectedAnimations": ["idle", "walk", "attack", "death"]
+  },
+  {
+    "id": "v2_wild_horse",
+    "url": "/assets/models/v2/v2_wild_horse.glb",
+    "logicalKey": "wild_horse",
+    "category": "resource",
+    "footprintTiles": [0.42, 1.66],
+    "expectsTeamColor": false,
+    "expectedAnimations": ["idle", "walk", "run", "death"]
+  },
+  {
+    "id": "v2_wild_horse_chestnut",
+    "url": "/assets/models/v2/v2_wild_horse_chestnut.glb",
+    "logicalKey": "wild_horse",
+    "category": "resource",
+    "footprintTiles": [0.42, 1.66],
+    "expectsTeamColor": false,
+    "expectedAnimations": ["idle", "walk", "run", "death"]
+  },
+  {
+    "id": "v2_wild_horse_gray",
+    "url": "/assets/models/v2/v2_wild_horse_gray.glb",
+    "logicalKey": "wild_horse",
+    "category": "resource",
+    "footprintTiles": [0.42, 1.66],
+    "expectsTeamColor": false,
+    "expectedAnimations": ["idle", "walk", "run", "death"]
   }
 ]

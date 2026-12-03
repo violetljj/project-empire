@@ -123,12 +123,31 @@ function checkSingleMesh(bytes, gltf, meta) {
   }
 }
 
+function checkWildHorse(gltf, meta) {
+  if (!/^v2_wild_horse(?:_chestnut|_gray)?$/u.test(meta.assetId)) return;
+  const [mesh] = gltf.meshes;
+  const primitive = mesh?.primitives[0];
+  const binding = meta.primitives[0];
+  if (gltf.meshes.length !== 1 || mesh.primitives.length !== 1 || gltf.materials.length !== 1 ||
+      gltf.materials[0].doubleSided === true || Object.keys(primitive.attributes).some(key => key.startsWith('COLOR_')) ||
+      gltf.accessors[primitive.indices].count / 3 > 2800 ||
+      meta.primitives.length !== 1 || binding.mesh !== 0 || binding.primitive !== 0 ||
+      binding.vertexOffset !== 0 || binding.vertexCount !== meta.vertices || binding.isTeamColor ||
+      meta.fps !== 30 || meta.atlas.vertexLanes !== 1) throw new Error('Invalid neutral wild horse mesh or VAT layout');
+  const clips = ['idle', 'walk', 'run', 'death'];
+  if (meta.clips.length !== clips.length || gltf.animations.length !== clips.length ||
+      !meta.clips.every((clip, i) => clip.name === clips[i] && clip.loopByDefault === (clip.name !== 'death'))) {
+    throw new Error('Wild horse must have looping idle, walk and run, and a one-shot death');
+  }
+}
+
 async function animatedGeometry(bytes, meta) {
   // Keep the original geometry, skins, transforms and samplers. Images and materials
   // are irrelevant to skinning, and GLTFLoader can then evaluate this GLB in Node.
   const end = 20 + bytes.readUInt32LE(12);
   const json = JSON.parse(bytes.toString('utf8', 20, end));
   checkSingleMesh(bytes, json, meta);
+  checkWildHorse(json, meta);
   for (const mesh of json.meshes) for (const primitive of mesh.primitives) delete primitive.material;
   for (const key of ['materials', 'images', 'textures', 'samplers']) delete json[key];
   bytes.fill(0x20, 20, end);
