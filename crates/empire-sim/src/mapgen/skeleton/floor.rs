@@ -9,7 +9,8 @@ use super::layout::{Layout, Region};
 use crate::content::ContentRegistry;
 use crate::nav::{LAND, NavGrid, SHALLOW, is_bridge_prop};
 use empire_contracts::generated::{
-    MapDocument, MapEntityPlacement, MapSkeletonDef, SkeletonRegionKind, SkeletonSiteKind,
+    EntityDefFootprintPlacementRule, MapDocument, MapEntityPlacement, MapSkeletonDef,
+    SkeletonRegionKind, SkeletonSiteKind,
 };
 use serde::Serialize;
 use std::cmp::Reverse;
@@ -114,6 +115,45 @@ impl WalkMap {
     }
     fn open_at(&self, p: Point) -> bool {
         self.nav.in_bounds(p.0, p.1) && self.open[self.index(p)]
+    }
+    fn harbour(
+        &self,
+        (cx, cy): Point,
+        radius: i32,
+        registry: &ContentRegistry,
+        reached: impl Fn(Point) -> bool,
+    ) -> bool {
+        let Some(dock) = registry.find_entity("dock") else {
+            return false;
+        };
+        let fp = &dock.footprint;
+        for y in cy - radius..=cy + radius {
+            for x in cx - radius..=cx + radius {
+                if (x - cx).pow(2) + (y - cy).pow(2) > radius.pow(2) {
+                    continue;
+                }
+                let (left, top) = (x - fp.tiles_x / 2, y - fp.tiles_y / 2);
+                let (right, bottom) = (left + fp.tiles_x, top + fp.tiles_y);
+                let reachable_bank =
+                    |x, y| reached((x, y)) && self.nav.is_walkable(x, y, LAND, None, None);
+                let worker_access = (left..right)
+                    .any(|x| reachable_bank(x, top - 1) || reachable_bank(x, bottom))
+                    || (top..bottom)
+                        .any(|y| reachable_bank(left - 1, y) || reachable_bank(right, y));
+                if worker_access
+                    && self.nav.can_place_building(
+                        left,
+                        top,
+                        fp.tiles_x,
+                        fp.tiles_y,
+                        Some(EntityDefFootprintPlacementRule::Coastal),
+                    )
+                {
+                    return true;
+                }
+            }
+        }
+        false
     }
     fn step(&self, p: Point, d: Point) -> Option<Point> {
         let q = (p.0 + d.0, p.1 + d.1);
@@ -287,7 +327,9 @@ pub(super) fn certify(
                 let reachable = |p: Point| w.open_at(p) && dist[w.index(p)] != i32::MAX;
                 let mut reached = nodes.iter().all(&present)
                     && resources::site(&site.contents, nodes, registry, reachable);
-                if nodes.is_empty() {
+                if site.kind == SkeletonSiteKind::Harbour {
+                    reached &= w.harbour(site.point, site.radius, registry, reachable);
+                } else if nodes.is_empty() {
                     let (x, y) = site.point;
                     // The target itself, or an adjacent interaction tile.
                     reached &= std::iter::once((0, 0))
