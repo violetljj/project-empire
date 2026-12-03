@@ -1,5 +1,6 @@
 mod civilization;
 mod placement;
+mod recovery;
 mod settlement;
 mod view;
 
@@ -9,7 +10,7 @@ use serde::{Deserialize, Serialize};
 use crate::engine::{PlayerView, VisibleEntityView};
 
 pub(crate) use self::view::{CityView, observe};
-use self::{civilization::Relocation, placement::Sites, view::tagged};
+use self::{civilization::Relocation, placement::Sites, recovery::Recovery, view::tagged};
 
 pub const DECISION_TICKS: u32 = 24;
 
@@ -17,11 +18,12 @@ pub(super) fn decision_beat(tick: u32, owner: i32) -> bool {
     (tick + (owner.max(0) as u32 % DECISION_TICKS) * 4).is_multiple_of(DECISION_TICKS)
 }
 
-/// A seat's outstanding relocation is the only information it cannot infer from its current view.
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Controller {
     relocation: Relocation,
+    #[serde(default)]
+    recovery: Recovery,
 }
 
 impl Controller {
@@ -58,7 +60,10 @@ impl Controller {
         } else if let Some(order) = civilization::mounted_training(&sites) {
             orders.push(order);
         }
-        if let Some(order) = settlement::staff_gold(&sites) {
+        let recovery = self.recovery.orders(&sites, center);
+        if !recovery.is_empty() {
+            orders.extend(recovery);
+        } else if let Some(order) = settlement::staff_gold(&sites) {
             orders.push(order);
         } else if city.city.resident_counts.idle >= 4
             && let Some(order) = settlement::work_slots(&sites)
