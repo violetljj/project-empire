@@ -1,0 +1,44 @@
+[
+  {
+    "family": "reed_clump",
+    "label": "河岸芦苇",
+    "variants": ["reed_clump", "reed_clump_v2", "reed_clump_v3"],
+    "triangleLimit": 1200,
+    "wind": true
+  },
+  {
+    "family": "pebble_shore",
+    "label": "卵石滩",
+    "variants": ["pebble_shore", "pebble_shore_v2", "pebble_shore_v3"],
+    "triangleLimit": 600,
+    "wind": false
+  },
+  {
+    "family": "gold_vein_outcrop",
+    "label": "金矿脉岩块",
+    "variants": ["gold_vein_outcrop", "gold_vein_outcrop_v2", "gold_vein_outcrop_v3"],
+    "triangleLimit": 2000,
+    "wind": false
+  },
+  {
+    "family": "layered_cliff",
+    "label": "层状岩壁",
+    "variants": ["layered_cliff_straight", "layered_cliff_outer_corner", "layered_cliff_end"],
+    "triangleLimit": 3000,
+    "wind": false
+  },
+  {
+    "family": "tall_grass_clump",
+    "label": "齐腰长草",
+    "variants": ["tall_grass_clump", "tall_grass_clump_v2", "tall_grass_clump_v3"],
+    "triangleLimit": 900,
+    "wind": true
+  },
+  {
+    "family": "island_edge_shrub",
+    "label": "林岛边缘灌木",
+    "variants": ["island_edge_shrub", "island_edge_shrub_v2", "island_edge_shrub_v3"],
+    "triangleLimit": 1500,
+    "wind": true
+  }
+]
