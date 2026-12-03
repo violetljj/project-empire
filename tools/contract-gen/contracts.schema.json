@@ -1,6 +1,6 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
-  "$comment": "Source SHA-256 ab7cbf3aec23ca2f76e7d2dc5cfcb3b9eb23e0d1d3d541d0cf9a2db2aa305387",
+  "$comment": "Source SHA-256 a34eddeef8c73debc20cf840814eb78053308ec3f31cb40bcb75af9d57209978",
   "definitions": {
     "AgeId": {
       "type": "string",
@@ -10082,6 +10082,12 @@
               "maximum": 8,
               "default": 2
             },
+            "seatIndex": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 7,
+              "x-zod-optional": true
+            },
             "config": {
               "type": "object",
               "properties": {
@@ -10167,6 +10173,11 @@
                   "default": true,
                   "x-zod-optional": true
                 },
+                "allowCoRule": {
+                  "type": "boolean",
+                  "default": false,
+                  "x-zod-optional": true
+                },
                 "adaptiveSync": {
                   "type": "boolean",
                   "default": true,
@@ -10226,6 +10237,12 @@
               "type": "string",
               "minLength": 1,
               "maxLength": 24
+            },
+            "seatIndex": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 7,
+              "x-zod-optional": true
             },
             "protocolVersion": {
               "type": "string",
@@ -10487,6 +10504,11 @@
                   "default": true,
                   "x-zod-optional": true
                 },
+                "allowCoRule": {
+                  "type": "boolean",
+                  "default": false,
+                  "x-zod-optional": true
+                },
                 "adaptiveSync": {
                   "type": "boolean",
                   "default": true,
@@ -10681,6 +10703,69 @@
         }
       ]
     },
+    "CoRuleHud": {
+      "type": "object",
+      "properties": {
+        "members": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/CoRuleMember"
+          }
+        },
+        "you": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "members",
+        "you"
+      ],
+      "additionalProperties": false
+    },
+    "CoRuleLobbyMember": {
+      "type": "object",
+      "properties": {
+        "clientId": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "online": {
+          "type": "boolean"
+        },
+        "ready": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "clientId",
+        "name",
+        "online",
+        "ready"
+      ],
+      "additionalProperties": false
+    },
+    "CoRuleMember": {
+      "type": "object",
+      "properties": {
+        "clientId": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "online": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "clientId",
+        "name",
+        "online"
+      ],
+      "additionalProperties": false
+    },
     "FlareIntent": {
       "type": "string",
       "enum": [
@@ -10688,6 +10773,2115 @@
         "attack",
         "defend",
         "resources"
+      ]
+    },
+    "LockstepCommand": {
+      "x-rust-flatten": "#/definitions/SimCommand",
+      "properties": {
+        "clientId": {
+          "type": "string",
+          "x-zod-optional": true
+        }
+      },
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "playerId": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "queued": {
+              "type": "boolean",
+              "x-zod-optional": true
+            },
+            "type": {
+              "type": "string",
+              "const": "pack_building"
+            },
+            "entityId": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "clientId": {
+              "type": "string",
+              "x-zod-optional": true
+            }
+          },
+          "required": [
+            "playerId",
+            "type",
+            "entityId"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "playerId": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "queued": {
+              "type": "boolean",
+              "x-zod-optional": true
+            },
+            "type": {
+              "type": "string",
+              "const": "unpack_building"
+            },
+            "entityId": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "tileX": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "tileY": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "clientId": {
+              "type": "string",
+              "x-zod-optional": true
+            }
+          },
+          "required": [
+            "playerId",
+            "type",
+            "entityId",
+            "tileX",
+            "tileY"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "playerId": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "queued": {
+              "type": "boolean",
+              "x-zod-optional": true
+            },
+            "type": {
+              "type": "string",
+              "const": "slaughter_herd"
+            },
+            "buildingId": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "livestockIds": {
+              "type": "array",
+              "items": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "minItems": 1
+            },
+            "clientId": {
+              "type": "string",
+              "x-zod-optional": true
+            }
+          },
+          "required": [
+            "playerId",
+            "type",
+            "buildingId",
+            "livestockIds"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "playerId": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "queued": {
+              "type": "boolean",
+              "x-zod-optional": true
+            },
+            "type": {
+              "type": "string",
+              "const": "select_age_branch"
+            },
+            "targetAge": {
+              "$ref": "#/definitions/AdvancingAge"
+            },
+            "branchId": {
+              "type": "string",
+              "minLength": 1
+            },
+            "clientId": {
+              "type": "string",
+              "x-zod-optional": true
+            }
+          },
+          "required": [
+            "playerId",
+            "type",
+            "targetAge",
+            "branchId"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "playerId": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "queued": {
+              "type": "boolean",
+              "x-zod-optional": true
+            },
+            "buildingId": {
+              "type": "integer",
+              "exclusiveMinimum": 0,
+              "maximum": 4294967295
+            },
+            "type": {
+              "type": "string",
+              "const": "set_worker_slots"
+            },
+            "slots": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 2147483647
+            },
+            "clientId": {
+              "type": "string",
+              "x-zod-optional": true
+            }
+          },
+          "required": [
+            "playerId",
+            "buildingId",
+            "type",
+            "slots"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "playerId": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "queued": {
+              "type": "boolean",
+              "x-zod-optional": true
+            },
+            "buildingId": {
+              "type": "integer",
+              "exclusiveMinimum": 0,
+              "maximum": 4294967295
+            },
+            "type": {
+              "type": "string",
+              "const": "set_work_priority"
+            },
+            "priority": {
+              "$ref": "#/definitions/WorkPriority"
+            },
+            "clientId": {
+              "type": "string",
+              "x-zod-optional": true
+            }
+          },
+          "required": [
+            "playerId",
+            "buildingId",
+            "type",
+            "priority"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "playerId": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "queued": {
+              "type": "boolean",
+              "x-zod-optional": true
+            },
+            "type": {
+              "type": "string",
+              "const": "draft"
+            },
+            "center": {
+              "$ref": "#/definitions/Vec2i"
+            },
+            "radius": {
+              "type": "integer",
+              "exclusiveMinimum": 0,
+              "maximum": 2147483647
+            },
+            "role": {
+              "type": "string",
+              "enum": [
+                "militia",
+                "repair"
+              ]
+            },
+            "clientId": {
+              "type": "string",
+              "x-zod-optional": true
+            }
+          },
+          "required": [
+            "playerId",
+            "type",
+            "center",
+            "radius",
+            "role"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "playerId": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "queued": {
+              "type": "boolean",
+              "x-zod-optional": true
+            },
+            "type": {
+              "type": "string",
+              "const": "disband"
+            },
+            "draftGroupId": {
+              "type": "integer",
+              "exclusiveMinimum": 0,
+              "maximum": 2147483647
+            },
+            "clientId": {
+              "type": "string",
+              "x-zod-optional": true
+            }
+          },
+          "required": [
+            "playerId",
+            "type",
+            "draftGroupId"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "playerId": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "queued": {
+              "type": "boolean",
+              "x-zod-optional": true
+            },
+            "type": {
+              "type": "string",
+              "const": "reinforce"
+            },
+            "regimentId": {
+              "type": "integer",
+              "exclusiveMinimum": 0,
+              "maximum": 2147483647
+            },
+            "clientId": {
+              "type": "string",
+              "x-zod-optional": true
+            }
+          },
+          "required": [
+            "playerId",
+            "type",
+            "regimentId"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "playerId": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "queued": {
+              "type": "boolean",
+              "x-zod-optional": true
+            },
+            "type": {
+              "type": "string",
+              "const": "move"
+            },
+            "entityIds": {
+              "type": "array",
+              "items": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "minItems": 1
+            },
+            "target": {
+              "$ref": "#/definitions/Vec2i"
+            },
+            "formation": {
+              "$ref": "#/definitions/FormationType",
+              "x-zod-optional": true
+            },
+            "lineEnd": {
+              "$ref": "#/definitions/Vec2i",
+              "x-zod-optional": true
+            },
+            "facingMilliDeg": {
+              "type": "integer",
+              "x-zod-optional": true
+            },
+            "clientId": {
+              "type": "string",
+              "x-zod-optional": true
+            }
+          },
+          "required": [
+            "playerId",
+            "type",
+            "entityIds",
+            "target"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "playerId": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "queued": {
+              "type": "boolean",
+              "x-zod-optional": true
+            },
+            "type": {
+              "type": "string",
+              "const": "attack_move"
+            },
+            "entityIds": {
+              "type": "array",
+              "items": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "minItems": 1
+            },
+            "target": {
+              "$ref": "#/definitions/Vec2i"
+            },
+            "formation": {
+              "$ref": "#/definitions/FormationType",
+              "x-zod-optional": true
+            },
+            "lineEnd": {
+              "$ref": "#/definitions/Vec2i",
+              "x-zod-optional": true
+            },
+            "facingMilliDeg": {
+              "type": "integer",
+              "x-zod-optional": true
+            },
+            "clientId": {
+              "type": "string",
+              "x-zod-optional": true
+            }
+          },
+          "required": [
+            "playerId",
+            "type",
+            "entityIds",
+            "target"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "playerId": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "queued": {
+              "type": "boolean",
+              "x-zod-optional": true
+            },
+            "type": {
+              "type": "string",
+              "const": "attack_target"
+            },
+            "entityIds": {
+              "type": "array",
+              "items": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "minItems": 1
+            },
+            "targetEntityId": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "clientId": {
+              "type": "string",
+              "x-zod-optional": true
+            }
+          },
+          "required": [
+            "playerId",
+            "type",
+            "entityIds",
+            "targetEntityId"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "playerId": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "queued": {
+              "type": "boolean",
+              "x-zod-optional": true
+            },
+            "type": {
+              "type": "string",
+              "const": "gather"
+            },
+            "entityIds": {
+              "type": "array",
+              "items": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "minItems": 1
+            },
+            "resourceEntityId": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "clientId": {
+              "type": "string",
+              "x-zod-optional": true
+            }
+          },
+          "required": [
+            "playerId",
+            "type",
+            "entityIds",
+            "resourceEntityId"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "playerId": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "queued": {
+              "type": "boolean",
+              "x-zod-optional": true
+            },
+            "type": {
+              "type": "string",
+              "const": "build"
+            },
+            "builderIds": {
+              "type": "array",
+              "items": {
+                "type": "integer",
+                "minimum": 1
+              }
+            },
+            "buildingDefId": {
+              "type": "string"
+            },
+            "tileX": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "tileY": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "footprintTilesX": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 5,
+              "x-zod-optional": true
+            },
+            "footprintTilesY": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 5,
+              "x-zod-optional": true
+            },
+            "clientId": {
+              "type": "string",
+              "x-zod-optional": true
+            }
+          },
+          "required": [
+            "playerId",
+            "type",
+            "builderIds",
+            "buildingDefId",
+            "tileX",
+            "tileY"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "playerId": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "queued": {
+              "type": "boolean",
+              "x-zod-optional": true
+            },
+            "type": {
+              "type": "string",
+              "const": "train"
+            },
+            "buildingId": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "unitDefId": {
+              "type": "string"
+            },
+            "count": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 15,
+              "default": 1
+            },
+            "clientId": {
+              "type": "string",
+              "x-zod-optional": true
+            }
+          },
+          "required": [
+            "playerId",
+            "type",
+            "buildingId",
+            "unitDefId"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "playerId": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "queued": {
+              "type": "boolean",
+              "x-zod-optional": true
+            },
+            "type": {
+              "type": "string",
+              "const": "cancel_train"
+            },
+            "buildingId": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "queueIndex": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "clientId": {
+              "type": "string",
+              "x-zod-optional": true
+            }
+          },
+          "required": [
+            "playerId",
+            "type",
+            "buildingId",
+            "queueIndex"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "playerId": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "queued": {
+              "type": "boolean",
+              "x-zod-optional": true
+            },
+            "type": {
+              "type": "string",
+              "const": "research"
+            },
+            "buildingId": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "techId": {
+              "type": "string"
+            },
+            "clientId": {
+              "type": "string",
+              "x-zod-optional": true
+            }
+          },
+          "required": [
+            "playerId",
+            "type",
+            "buildingId",
+            "techId"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "playerId": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "queued": {
+              "type": "boolean",
+              "x-zod-optional": true
+            },
+            "type": {
+              "type": "string",
+              "const": "advance_age"
+            },
+            "buildingId": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "targetAge": {
+              "$ref": "#/definitions/AgeId"
+            },
+            "branchId": {
+              "type": "string",
+              "x-zod-optional": true
+            },
+            "landmarkTile": {
+              "$ref": "#/definitions/Vec2i",
+              "x-zod-optional": true
+            },
+            "builderIds": {
+              "type": "array",
+              "items": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "x-zod-optional": true
+            },
+            "clientId": {
+              "type": "string",
+              "x-zod-optional": true
+            }
+          },
+          "required": [
+            "playerId",
+            "type",
+            "buildingId",
+            "targetAge"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "playerId": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "queued": {
+              "type": "boolean",
+              "x-zod-optional": true
+            },
+            "type": {
+              "type": "string",
+              "const": "set_rally"
+            },
+            "buildingIds": {
+              "type": "array",
+              "items": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "minItems": 1
+            },
+            "target": {
+              "$ref": "#/definitions/Vec2i"
+            },
+            "targetEntityId": {
+              "type": "integer",
+              "minimum": 1,
+              "x-zod-optional": true
+            },
+            "clientId": {
+              "type": "string",
+              "x-zod-optional": true
+            }
+          },
+          "required": [
+            "playerId",
+            "type",
+            "buildingIds",
+            "target"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "playerId": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "queued": {
+              "type": "boolean",
+              "x-zod-optional": true
+            },
+            "type": {
+              "type": "string",
+              "const": "set_stance"
+            },
+            "entityIds": {
+              "type": "array",
+              "items": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "minItems": 1
+            },
+            "stance": {
+              "$ref": "#/definitions/CombatStance"
+            },
+            "clientId": {
+              "type": "string",
+              "x-zod-optional": true
+            }
+          },
+          "required": [
+            "playerId",
+            "type",
+            "entityIds",
+            "stance"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "playerId": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "queued": {
+              "type": "boolean",
+              "x-zod-optional": true
+            },
+            "type": {
+              "type": "string",
+              "const": "set_formation"
+            },
+            "entityIds": {
+              "type": "array",
+              "items": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "minItems": 1
+            },
+            "formation": {
+              "$ref": "#/definitions/FormationType"
+            },
+            "clientId": {
+              "type": "string",
+              "x-zod-optional": true
+            }
+          },
+          "required": [
+            "playerId",
+            "type",
+            "entityIds",
+            "formation"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "playerId": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "queued": {
+              "type": "boolean",
+              "x-zod-optional": true
+            },
+            "type": {
+              "type": "string",
+              "const": "garrison"
+            },
+            "entityIds": {
+              "type": "array",
+              "items": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "minItems": 1
+            },
+            "buildingId": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "clientId": {
+              "type": "string",
+              "x-zod-optional": true
+            }
+          },
+          "required": [
+            "playerId",
+            "type",
+            "entityIds",
+            "buildingId"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "playerId": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "queued": {
+              "type": "boolean",
+              "x-zod-optional": true
+            },
+            "type": {
+              "type": "string",
+              "const": "ungarrison"
+            },
+            "buildingId": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "target": {
+              "$ref": "#/definitions/Vec2i",
+              "x-zod-optional": true
+            },
+            "clientId": {
+              "type": "string",
+              "x-zod-optional": true
+            }
+          },
+          "required": [
+            "playerId",
+            "type",
+            "buildingId"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "playerId": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "queued": {
+              "type": "boolean",
+              "x-zod-optional": true
+            },
+            "type": {
+              "type": "string",
+              "const": "guard"
+            },
+            "entityIds": {
+              "type": "array",
+              "items": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "minItems": 1
+            },
+            "targetEntityId": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "clientId": {
+              "type": "string",
+              "x-zod-optional": true
+            }
+          },
+          "required": [
+            "playerId",
+            "type",
+            "entityIds",
+            "targetEntityId"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "playerId": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "queued": {
+              "type": "boolean",
+              "x-zod-optional": true
+            },
+            "type": {
+              "type": "string",
+              "const": "stop"
+            },
+            "entityIds": {
+              "type": "array",
+              "items": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "minItems": 1
+            },
+            "clientId": {
+              "type": "string",
+              "x-zod-optional": true
+            }
+          },
+          "required": [
+            "playerId",
+            "type",
+            "entityIds"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "playerId": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "queued": {
+              "type": "boolean",
+              "x-zod-optional": true
+            },
+            "type": {
+              "type": "string",
+              "const": "delete_entity"
+            },
+            "entityIds": {
+              "type": "array",
+              "items": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "minItems": 1
+            },
+            "clientId": {
+              "type": "string",
+              "x-zod-optional": true
+            }
+          },
+          "required": [
+            "playerId",
+            "type",
+            "entityIds"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "playerId": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "queued": {
+              "type": "boolean",
+              "x-zod-optional": true
+            },
+            "type": {
+              "type": "string",
+              "const": "market_trade"
+            },
+            "action": {
+              "type": "string",
+              "enum": [
+                "buy",
+                "sell"
+              ]
+            },
+            "resource": {
+              "$ref": "#/definitions/ResourceType"
+            },
+            "amount": {
+              "type": "integer",
+              "exclusiveMinimum": 0
+            },
+            "clientId": {
+              "type": "string",
+              "x-zod-optional": true
+            }
+          },
+          "required": [
+            "playerId",
+            "type",
+            "action",
+            "resource",
+            "amount"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "playerId": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "queued": {
+              "type": "boolean",
+              "x-zod-optional": true
+            },
+            "type": {
+              "type": "string",
+              "const": "set_diplomacy"
+            },
+            "targetPlayerId": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "stance": {
+              "$ref": "#/definitions/DiplomaticStance"
+            },
+            "clientId": {
+              "type": "string",
+              "x-zod-optional": true
+            }
+          },
+          "required": [
+            "playerId",
+            "type",
+            "targetPlayerId",
+            "stance"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "playerId": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "queued": {
+              "type": "boolean",
+              "x-zod-optional": true
+            },
+            "type": {
+              "type": "string",
+              "const": "propose_terms"
+            },
+            "targetPlayerId": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "kind": {
+              "type": "string",
+              "enum": [
+                "peace",
+                "vassalage",
+                "surrender"
+              ]
+            },
+            "subjectId": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "clientId": {
+              "type": "string",
+              "x-zod-optional": true
+            }
+          },
+          "required": [
+            "playerId",
+            "type",
+            "targetPlayerId",
+            "kind",
+            "subjectId"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "playerId": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "queued": {
+              "type": "boolean",
+              "x-zod-optional": true
+            },
+            "type": {
+              "type": "string",
+              "const": "respond_terms"
+            },
+            "offerId": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "accept": {
+              "type": "boolean"
+            },
+            "clientId": {
+              "type": "string",
+              "x-zod-optional": true
+            }
+          },
+          "required": [
+            "playerId",
+            "type",
+            "offerId",
+            "accept"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "playerId": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "queued": {
+              "type": "boolean",
+              "x-zod-optional": true
+            },
+            "type": {
+              "type": "string",
+              "const": "declare_independence"
+            },
+            "clientId": {
+              "type": "string",
+              "x-zod-optional": true
+            }
+          },
+          "required": [
+            "playerId",
+            "type"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "playerId": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "queued": {
+              "type": "boolean",
+              "x-zod-optional": true
+            },
+            "type": {
+              "type": "string",
+              "const": "tribute"
+            },
+            "targetPlayerId": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "resource": {
+              "$ref": "#/definitions/ResourceType"
+            },
+            "amount": {
+              "type": "integer",
+              "exclusiveMinimum": 0
+            },
+            "clientId": {
+              "type": "string",
+              "x-zod-optional": true
+            }
+          },
+          "required": [
+            "playerId",
+            "type",
+            "targetPlayerId",
+            "resource",
+            "amount"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "playerId": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "queued": {
+              "type": "boolean",
+              "x-zod-optional": true
+            },
+            "type": {
+              "type": "string",
+              "const": "repair"
+            },
+            "entityIds": {
+              "type": "array",
+              "items": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "minItems": 1
+            },
+            "targetEntityId": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "clientId": {
+              "type": "string",
+              "x-zod-optional": true
+            }
+          },
+          "required": [
+            "playerId",
+            "type",
+            "entityIds",
+            "targetEntityId"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "playerId": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "queued": {
+              "type": "boolean",
+              "x-zod-optional": true
+            },
+            "type": {
+              "type": "string",
+              "const": "town_bell"
+            },
+            "buildingId": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "ring": {
+              "type": "boolean"
+            },
+            "clientId": {
+              "type": "string",
+              "x-zod-optional": true
+            }
+          },
+          "required": [
+            "playerId",
+            "type",
+            "buildingId",
+            "ring"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "playerId": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "queued": {
+              "type": "boolean",
+              "x-zod-optional": true
+            },
+            "type": {
+              "type": "string",
+              "const": "toggle_gate_lock"
+            },
+            "buildingId": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "locked": {
+              "type": "boolean"
+            },
+            "clientId": {
+              "type": "string",
+              "x-zod-optional": true
+            }
+          },
+          "required": [
+            "playerId",
+            "type",
+            "buildingId",
+            "locked"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "playerId": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "queued": {
+              "type": "boolean",
+              "x-zod-optional": true
+            },
+            "type": {
+              "type": "string",
+              "const": "toggle_auto_reseed"
+            },
+            "enabled": {
+              "type": "boolean"
+            },
+            "clientId": {
+              "type": "string",
+              "x-zod-optional": true
+            }
+          },
+          "required": [
+            "playerId",
+            "type",
+            "enabled"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "playerId": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "queued": {
+              "type": "boolean",
+              "x-zod-optional": true
+            },
+            "type": {
+              "type": "string",
+              "const": "toggle_auto_shelter"
+            },
+            "enabled": {
+              "type": "boolean"
+            },
+            "clientId": {
+              "type": "string",
+              "x-zod-optional": true
+            }
+          },
+          "required": [
+            "playerId",
+            "type",
+            "enabled"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "playerId": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "queued": {
+              "type": "boolean",
+              "x-zod-optional": true
+            },
+            "type": {
+              "type": "string",
+              "const": "trade"
+            },
+            "entityIds": {
+              "type": "array",
+              "items": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "minItems": 1
+            },
+            "targetMarketId": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "clientId": {
+              "type": "string",
+              "x-zod-optional": true
+            }
+          },
+          "required": [
+            "playerId",
+            "type",
+            "entityIds",
+            "targetMarketId"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "playerId": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "queued": {
+              "type": "boolean",
+              "x-zod-optional": true
+            },
+            "type": {
+              "type": "string",
+              "const": "map_flare"
+            },
+            "target": {
+              "$ref": "#/definitions/Vec2i"
+            },
+            "intent": {
+              "type": "string",
+              "enum": [
+                "ping",
+                "attack",
+                "defend",
+                "resources"
+              ],
+              "x-zod-optional": true
+            },
+            "note": {
+              "type": "string",
+              "maxLength": 120,
+              "x-zod-optional": true
+            },
+            "clientId": {
+              "type": "string",
+              "x-zod-optional": true
+            }
+          },
+          "required": [
+            "playerId",
+            "type",
+            "target"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "playerId": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "queued": {
+              "type": "boolean",
+              "x-zod-optional": true
+            },
+            "type": {
+              "type": "string",
+              "const": "set_player_autopilot"
+            },
+            "enabled": {
+              "type": "boolean"
+            },
+            "difficulty": {
+              "type": "string",
+              "enum": [
+                "casual",
+                "standard",
+                "hard",
+                "grandmaster"
+              ],
+              "x-zod-optional": true
+            },
+            "mode": {
+              "$ref": "#/definitions/AutopilotMode",
+              "x-zod-optional": true
+            },
+            "clientId": {
+              "type": "string",
+              "x-zod-optional": true
+            }
+          },
+          "required": [
+            "playerId",
+            "type",
+            "enabled"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "playerId": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "queued": {
+              "type": "boolean",
+              "x-zod-optional": true
+            },
+            "type": {
+              "type": "string",
+              "const": "set_delegation"
+            },
+            "module": {
+              "type": "string",
+              "enum": [
+                "economy",
+                "military",
+                "diplomacy"
+              ]
+            },
+            "delegated": {
+              "type": "boolean"
+            },
+            "clientId": {
+              "type": "string",
+              "x-zod-optional": true
+            }
+          },
+          "required": [
+            "playerId",
+            "type",
+            "module",
+            "delegated"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "playerId": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "queued": {
+              "type": "boolean",
+              "x-zod-optional": true
+            },
+            "type": {
+              "type": "string",
+              "const": "set_campaign_directive"
+            },
+            "directive": {
+              "anyOf": [
+                {
+                  "type": "object",
+                  "properties": {
+                    "kind": {
+                      "$ref": "#/definitions/CampaignDirectiveKind"
+                    },
+                    "x": {
+                      "type": "integer"
+                    },
+                    "y": {
+                      "type": "integer"
+                    },
+                    "radiusTiles": {
+                      "type": "integer",
+                      "minimum": 3,
+                      "maximum": 24,
+                      "x-zod-optional": true
+                    },
+                    "retreatLossPct": {
+                      "type": "integer",
+                      "minimum": 10,
+                      "maximum": 80,
+                      "x-zod-optional": true
+                    },
+                    "avoidCastles": {
+                      "type": "boolean",
+                      "x-zod-optional": true
+                    }
+                  },
+                  "required": [
+                    "kind",
+                    "x",
+                    "y"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "clientId": {
+              "type": "string",
+              "x-zod-optional": true
+            }
+          },
+          "required": [
+            "playerId",
+            "type",
+            "directive"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "playerId": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "queued": {
+              "type": "boolean",
+              "x-zod-optional": true
+            },
+            "type": {
+              "type": "string",
+              "const": "attack_ground"
+            },
+            "entityIds": {
+              "type": "array",
+              "items": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "minItems": 1
+            },
+            "target": {
+              "$ref": "#/definitions/Vec2i"
+            },
+            "clientId": {
+              "type": "string",
+              "x-zod-optional": true
+            }
+          },
+          "required": [
+            "playerId",
+            "type",
+            "entityIds",
+            "target"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "playerId": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "queued": {
+              "type": "boolean",
+              "x-zod-optional": true
+            },
+            "type": {
+              "type": "string",
+              "const": "use_ability"
+            },
+            "entityIds": {
+              "type": "array",
+              "items": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "minItems": 1
+            },
+            "abilityId": {
+              "type": "string",
+              "minLength": 1
+            },
+            "clientId": {
+              "type": "string",
+              "x-zod-optional": true
+            }
+          },
+          "required": [
+            "playerId",
+            "type",
+            "entityIds",
+            "abilityId"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "playerId": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "queued": {
+              "type": "boolean",
+              "x-zod-optional": true
+            },
+            "type": {
+              "type": "string",
+              "const": "enact_edict"
+            },
+            "edictId": {
+              "type": "string",
+              "minLength": 1
+            },
+            "clientId": {
+              "type": "string",
+              "x-zod-optional": true
+            }
+          },
+          "required": [
+            "playerId",
+            "type",
+            "edictId"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "playerId": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "queued": {
+              "type": "boolean",
+              "x-zod-optional": true
+            },
+            "type": {
+              "type": "string",
+              "const": "set_economic_policy"
+            },
+            "policyId": {
+              "type": "string",
+              "minLength": 1
+            },
+            "clientId": {
+              "type": "string",
+              "x-zod-optional": true
+            }
+          },
+          "required": [
+            "playerId",
+            "type",
+            "policyId"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "playerId": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "queued": {
+              "type": "boolean",
+              "x-zod-optional": true
+            },
+            "type": {
+              "type": "string",
+              "const": "adopt_doctrine"
+            },
+            "doctrineId": {
+              "type": "string",
+              "minLength": 1
+            },
+            "clientId": {
+              "type": "string",
+              "x-zod-optional": true
+            }
+          },
+          "required": [
+            "playerId",
+            "type",
+            "doctrineId"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "playerId": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "queued": {
+              "type": "boolean",
+              "x-zod-optional": true
+            },
+            "type": {
+              "type": "string",
+              "const": "set_trade_cargo"
+            },
+            "entityIds": {
+              "type": "array",
+              "items": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "minItems": 1
+            },
+            "resource": {
+              "$ref": "#/definitions/ResourceType"
+            },
+            "clientId": {
+              "type": "string",
+              "x-zod-optional": true
+            }
+          },
+          "required": [
+            "playerId",
+            "type",
+            "entityIds",
+            "resource"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "playerId": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "queued": {
+              "type": "boolean",
+              "x-zod-optional": true
+            },
+            "type": {
+              "type": "string",
+              "const": "upgrade_turret"
+            },
+            "buildingId": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "turretId": {
+              "$ref": "#/definitions/TurretUpgradeId"
+            },
+            "clientId": {
+              "type": "string",
+              "x-zod-optional": true
+            }
+          },
+          "required": [
+            "playerId",
+            "type",
+            "buildingId",
+            "turretId"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "playerId": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "queued": {
+              "type": "boolean",
+              "x-zod-optional": true
+            },
+            "type": {
+              "type": "string",
+              "const": "debug_grant_resources"
+            },
+            "resources": {
+              "$ref": "#/definitions/ResourceBundle"
+            },
+            "clientId": {
+              "type": "string",
+              "x-zod-optional": true
+            }
+          },
+          "required": [
+            "playerId",
+            "type",
+            "resources"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "playerId": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "queued": {
+              "type": "boolean",
+              "x-zod-optional": true
+            },
+            "type": {
+              "type": "string",
+              "const": "debug_set_age"
+            },
+            "age": {
+              "$ref": "#/definitions/AgeId"
+            },
+            "clientId": {
+              "type": "string",
+              "x-zod-optional": true
+            }
+          },
+          "required": [
+            "playerId",
+            "type",
+            "age"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "playerId": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "queued": {
+              "type": "boolean",
+              "x-zod-optional": true
+            },
+            "type": {
+              "type": "string",
+              "const": "debug_spawn_entity"
+            },
+            "ownerId": {
+              "type": "integer",
+              "minimum": -1
+            },
+            "defId": {
+              "type": "string",
+              "minLength": 1
+            },
+            "tileX": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "tileY": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "complete": {
+              "type": "boolean",
+              "x-zod-optional": true
+            },
+            "clientId": {
+              "type": "string",
+              "x-zod-optional": true
+            }
+          },
+          "required": [
+            "playerId",
+            "type",
+            "ownerId",
+            "defId",
+            "tileX",
+            "tileY"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "playerId": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "queued": {
+              "type": "boolean",
+              "x-zod-optional": true
+            },
+            "type": {
+              "type": "string",
+              "const": "debug_set_flags"
+            },
+            "instantBuild": {
+              "type": "boolean",
+              "x-zod-optional": true
+            },
+            "revealMode": {
+              "$ref": "#/definitions/RevealMode",
+              "x-zod-optional": true
+            },
+            "clientId": {
+              "type": "string",
+              "x-zod-optional": true
+            }
+          },
+          "required": [
+            "playerId",
+            "type"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "playerId": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "queued": {
+              "type": "boolean",
+              "x-zod-optional": true
+            },
+            "type": {
+              "type": "string",
+              "const": "debug_kill_entities"
+            },
+            "entityIds": {
+              "type": "array",
+              "items": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "minItems": 1
+            },
+            "clientId": {
+              "type": "string",
+              "x-zod-optional": true
+            }
+          },
+          "required": [
+            "playerId",
+            "type",
+            "entityIds"
+          ],
+          "additionalProperties": false
+        }
       ]
     },
     "LockstepTurnBundle": {
@@ -10710,7 +12904,7 @@
         "commands": {
           "type": "array",
           "items": {
-            "$ref": "#/definitions/SimCommand"
+            "$ref": "#/definitions/LockstepCommand"
           }
         }
       },
@@ -10727,6 +12921,16 @@
         "host",
         "reconnect"
       ]
+    },
+    "NetHudFields": {
+      "type": "object",
+      "properties": {
+        "coRule": {
+          "$ref": "#/definitions/CoRuleHud",
+          "x-zod-optional": true
+        }
+      },
+      "additionalProperties": false
     },
     "NetRoomConfig": {
       "type": "object",
@@ -10798,6 +13002,10 @@
         "lockTeams": {
           "type": "boolean",
           "default": true
+        },
+        "allowCoRule": {
+          "type": "boolean",
+          "default": false
         },
         "adaptiveSync": {
           "type": "boolean",
@@ -10908,6 +13116,20 @@
           "type": "string",
           "x-zod-optional": true
         },
+        "coRulers": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "x-zod-optional": true
+        },
+        "coRulerMembers": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/CoRuleLobbyMember"
+          },
+          "x-zod-optional": true
+        },
         "name": {
           "type": "string"
         },
@@ -10992,6 +13214,10 @@
               "minimum": -1,
               "maximum": 7
             },
+            "yourClientId": {
+              "type": "string",
+              "x-zod-optional": true
+            },
             "reconnectToken": {
               "type": "string",
               "x-zod-optional": true
@@ -11018,6 +13244,10 @@
               "type": "integer",
               "minimum": 0,
               "maximum": 7
+            },
+            "yourClientId": {
+              "type": "string",
+              "x-zod-optional": true
             },
             "reconnectToken": {
               "type": "string",
@@ -11058,6 +13288,10 @@
               "type": "integer",
               "minimum": 0,
               "maximum": 7
+            },
+            "yourClientId": {
+              "type": "string",
+              "x-zod-optional": true
             },
             "reconnectToken": {
               "type": "string"

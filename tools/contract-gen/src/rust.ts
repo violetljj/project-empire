@@ -163,6 +163,15 @@ export class RustEmitter {
     if (notNull) {
       return 'Option<' + this.type(notNull, site) + '>';
     }
+    if (schema['x-rust-flatten']) {
+      const baseType = this.type({ $ref: schema['x-rust-flatten'] }, site);
+      const fields = [
+        '    #[serde(flatten)]\n    pub command: ' + baseType + ',',
+        ...this.fields(schema, site, true),
+      ];
+      this.save(site.name, site.group, derives + '\npub struct ' + site.name + ' {\n' + fields.join('\n') + '\n}');
+      return site.name;
+    }
 
     if (schema.enum?.every(value => typeof value === 'string')) {
       const members = (schema.enum as readonly string[]).map(value =>

@@ -33,6 +33,8 @@ export interface JsonSchema {
   readonly patternProperties?: Record<string, JsonSchema>;
   readonly anyOf?: readonly JsonSchema[];
   readonly oneOf?: readonly JsonSchema[];
+  readonly allOf?: readonly JsonSchema[];
+  readonly 'x-rust-flatten'?: string;
   readonly 'x-zod-optional'?: true;
   readonly 'x-uint8array-json'?: true;
 }
@@ -92,10 +94,26 @@ export function exportSchema() {
       return json;
     },
   });
+  const exportedDefinitions = exported.definitions as Record<string, JsonSchema>;
+  const [base, metadata] = exportedDefinitions.LockstepCommand?.allOf ?? [];
+  const commands = exportedDefinitions.SimCommand?.anyOf;
+  if (base?.$ref !== '#/definitions/SimCommand' || !metadata?.properties || !commands?.length) {
+    throw new Error('Expected the lockstep command to extend SimCommand with wire metadata');
+  }
+  // SimCommand variants close their object shape. Extend each before validating the flat wire object.
+  exportedDefinitions.LockstepCommand = {
+    'x-rust-flatten': base.$ref,
+    properties: metadata.properties,
+    required: metadata.required,
+    anyOf: commands.map(command => ({
+      ...command,
+      properties: { ...command.properties, ...metadata.properties },
+    })),
+  };
   const catalog: SchemaCatalog = {
     $schema: 'http://json-schema.org/draft-07/schema#',
     $comment: 'Source SHA-256 ' + sourceHash,
-    definitions: exported.definitions as Record<string, JsonSchema>,
+    definitions: exportedDefinitions,
   };
   return { catalog, groups, sourceHash };
 }

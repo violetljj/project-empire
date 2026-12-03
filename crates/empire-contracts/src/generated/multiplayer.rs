@@ -48,6 +48,8 @@ pub struct NetRoomConfigPatch {
     pub turn_ticks: Option<u32>,
     #[serde(rename = "lockTeams", skip_serializing_if = "Option::is_none")]
     pub lock_teams: Option<bool>,
+    #[serde(rename = "allowCoRule", skip_serializing_if = "Option::is_none")]
+    pub allow_co_rule: Option<bool>,
     #[serde(rename = "adaptiveSync", skip_serializing_if = "Option::is_none")]
     pub adaptive_sync: Option<bool>,
     #[serde(rename = "reconnectGraceSec", skip_serializing_if = "Option::is_none")]
@@ -75,6 +77,8 @@ pub enum ClientNetMessage {
         player_name: String,
         #[serde(rename = "seatCount", default = "default_client_net_message_create_room_seat_count")]
         seat_count: i32,
+        #[serde(rename = "seatIndex", skip_serializing_if = "Option::is_none")]
+        seat_index: Option<i32>,
         #[serde(skip_serializing_if = "Option::is_none")]
         config: Option<NetRoomConfigPatch>,
         #[serde(rename = "protocolVersion", skip_serializing_if = "Option::is_none")]
@@ -88,6 +92,8 @@ pub enum ClientNetMessage {
         room_code: String,
         #[serde(rename = "playerName")]
         player_name: String,
+        #[serde(rename = "seatIndex", skip_serializing_if = "Option::is_none")]
+        seat_index: Option<i32>,
         #[serde(rename = "protocolVersion", skip_serializing_if = "Option::is_none")]
         protocol_version: Option<String>,
         #[serde(rename = "simulationBuild", skip_serializing_if = "Option::is_none")]
@@ -179,6 +185,29 @@ pub enum ClientNetMessage {
     },
 }
 
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct CoRuleHud {
+    pub members: Vec<CoRuleMember>,
+    pub you: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct CoRuleLobbyMember {
+    #[serde(rename = "clientId")]
+    pub client_id: String,
+    pub name: String,
+    pub online: bool,
+    pub ready: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct CoRuleMember {
+    #[serde(rename = "clientId")]
+    pub client_id: String,
+    pub name: String,
+    pub online: bool,
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub enum FlareIntent {
     #[serde(rename = "ping")]
@@ -192,13 +221,21 @@ pub enum FlareIntent {
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct LockstepCommand {
+    #[serde(flatten)]
+    pub command: SimCommand,
+    #[serde(rename = "clientId", skip_serializing_if = "Option::is_none")]
+    pub client_id: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct LockstepTurnBundle {
     pub turn: u32,
     #[serde(rename = "startTick")]
     pub start_tick: u32,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub ticks: Option<u32>,
-    pub commands: Vec<SimCommand>,
+    pub commands: Vec<LockstepCommand>,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -207,6 +244,12 @@ pub enum MatchPauseReason {
     Host,
     #[serde(rename = "reconnect")]
     Reconnect,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct NetHudFields {
+    #[serde(rename = "coRule", skip_serializing_if = "Option::is_none")]
+    pub co_rule: Option<CoRuleHud>,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -248,6 +291,8 @@ pub struct NetRoomConfig {
     pub turn_ticks: u32,
     #[serde(rename = "lockTeams", default = "default_net_room_config_lock_teams")]
     pub lock_teams: bool,
+    #[serde(rename = "allowCoRule", default)]
+    pub allow_co_rule: bool,
     #[serde(rename = "adaptiveSync", default = "default_net_room_config_adaptive_sync")]
     pub adaptive_sync: bool,
     #[serde(rename = "reconnectGraceSec", default = "default_net_room_config_reconnect_grace_sec")]
@@ -306,6 +351,10 @@ pub struct NetSeatState {
     pub occupant: NetSeatOccupant,
     #[serde(rename = "clientId", skip_serializing_if = "Option::is_none")]
     pub client_id: Option<String>,
+    #[serde(rename = "coRulers", skip_serializing_if = "Option::is_none")]
+    pub co_rulers: Option<Vec<String>>,
+    #[serde(rename = "coRulerMembers", skip_serializing_if = "Option::is_none")]
+    pub co_ruler_members: Option<Vec<CoRuleLobbyMember>>,
     pub name: String,
     #[serde(rename = "civId")]
     pub civ_id: String,
@@ -339,6 +388,8 @@ pub enum ServerNetMessage {
         room: NetRoomState,
         #[serde(rename = "yourSeatIndex")]
         your_seat_index: i32,
+        #[serde(rename = "yourClientId", skip_serializing_if = "Option::is_none")]
+        your_client_id: Option<String>,
         #[serde(rename = "reconnectToken", skip_serializing_if = "Option::is_none")]
         reconnect_token: Option<String>,
     },
@@ -347,6 +398,8 @@ pub enum ServerNetMessage {
         room: NetRoomState,
         #[serde(rename = "yourSeatIndex")]
         your_seat_index: i32,
+        #[serde(rename = "yourClientId", skip_serializing_if = "Option::is_none")]
+        your_client_id: Option<String>,
         #[serde(rename = "reconnectToken", skip_serializing_if = "Option::is_none")]
         reconnect_token: Option<String>,
         #[serde(rename = "initialSeats", skip_serializing_if = "Option::is_none")]
@@ -359,6 +412,8 @@ pub enum ServerNetMessage {
         initial_seats: Vec<NetSeatState>,
         #[serde(rename = "yourSeatIndex")]
         your_seat_index: i32,
+        #[serde(rename = "yourClientId", skip_serializing_if = "Option::is_none")]
+        your_client_id: Option<String>,
         #[serde(rename = "reconnectToken")]
         reconnect_token: String,
         bundles: Vec<LockstepTurnBundle>,

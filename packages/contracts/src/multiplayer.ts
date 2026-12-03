@@ -17,10 +17,32 @@ export type FlareIntent = z.infer<typeof FlareIntentSchema>;
 export const MatchPauseReasonSchema = z.enum(['host', 'reconnect']);
 export type MatchPauseReason = z.infer<typeof MatchPauseReasonSchema>;
 
+export const CoRuleMemberSchema = z.object({
+  clientId: z.string(),
+  name: z.string(),
+  online: z.boolean(),
+});
+
+export const CoRuleHudSchema = z.object({
+  members: z.array(CoRuleMemberSchema),
+  you: z.string(),
+});
+export type CoRuleHud = z.infer<typeof CoRuleHudSchema>;
+
+/** Optional desktop HUD data supplied by the network host. */
+export const NetHudFieldsSchema = z.object({ coRule: CoRuleHudSchema.optional() });
+export type NetHudFields = z.infer<typeof NetHudFieldsSchema>;
+
+export const CoRuleLobbyMemberSchema = CoRuleMemberSchema.extend({ ready: z.boolean() });
+export type CoRuleLobbyMember = z.infer<typeof CoRuleLobbyMemberSchema>;
+
 export const NetSeatStateSchema = z.object({
   seatIndex: z.number().int().min(0).max(7),
   occupant: z.enum(['human', 'ai', 'open']),
   clientId: z.string().optional(),
+  /** In join order, including members who can still reconnect. Absent on older relays. */
+  coRulers: z.array(z.string()).optional(),
+  coRulerMembers: z.array(CoRuleLobbyMemberSchema).optional(),
   name: z.string(),
   civId: z.string(),
   team: z.number().int().min(0).max(7),
@@ -50,6 +72,7 @@ export const NetRoomConfigSchema = z.object({
   turnTicks: z.number().int().min(1).max(10).default(LOCKSTEP_TURN_TICKS),
   /** When true, only the room host can assign or change player teams in the lobby. */
   lockTeams: z.boolean().default(true),
+  allowCoRule: z.boolean().default(false),
   /** When true, the relay smoothly adapts per-bundle ticks (2..5) to match live RTT. */
   adaptiveSync: z.boolean().default(true),
   /** Soft-disconnect grace window (seconds) before handing a missing human seat to AI. */
@@ -75,12 +98,18 @@ export const NetRoomStateSchema = z.object({
 });
 export type NetRoomState = z.infer<typeof NetRoomStateSchema>;
 
+export const LockstepCommandSchema = z.intersection(SimCommandSchema, z.object({
+  /** Relay-assigned author. Relay-generated system orders have no client ID. */
+  clientId: z.string().optional(),
+}));
+export type LockstepCommand = z.infer<typeof LockstepCommandSchema>;
+
 export const LockstepTurnBundleSchema = z.object({
   turn: z.number().int().min(0),
   startTick: z.number().int().min(0),
   /** Effective tick count for this bundle (defaults to room.config.turnTicks when omitted). */
   ticks: z.number().int().min(1).max(10).optional(),
-  commands: z.array(SimCommandSchema),
+  commands: z.array(LockstepCommandSchema),
 });
 export type LockstepTurnBundle = z.infer<typeof LockstepTurnBundleSchema>;
 
@@ -89,6 +118,7 @@ export const ClientNetMessageSchema = z.discriminatedUnion('type', [
     type: z.literal('create_room'),
     playerName: z.string().min(1).max(24),
     seatCount: z.number().int().min(2).max(8).default(2),
+    seatIndex: z.number().int().min(0).max(7).optional(),
     config: NetRoomConfigSchema.partial().optional(),
     protocolVersion: z.string().optional(),
     simulationBuild: SimulationBuildSchema,
@@ -97,6 +127,7 @@ export const ClientNetMessageSchema = z.discriminatedUnion('type', [
     type: z.literal('join_room'),
     roomCode: z.string().min(4).max(12),
     playerName: z.string().min(1).max(24),
+    seatIndex: z.number().int().min(0).max(7).optional(),
     protocolVersion: z.string().optional(),
     simulationBuild: SimulationBuildSchema,
   }),
@@ -183,12 +214,14 @@ export const ServerNetMessageSchema = z.discriminatedUnion('type', [
     type: z.literal('room_state'),
     room: NetRoomStateSchema,
     yourSeatIndex: z.number().int().min(-1).max(7),
+    yourClientId: z.string().optional(),
     reconnectToken: z.string().optional(),
   }),
   z.object({
     type: z.literal('match_started'),
     room: NetRoomStateSchema,
     yourSeatIndex: z.number().int().min(0).max(7),
+    yourClientId: z.string().optional(),
     reconnectToken: z.string().optional(),
     initialSeats: z.array(NetSeatStateSchema).optional(),
   }),
@@ -197,6 +230,7 @@ export const ServerNetMessageSchema = z.discriminatedUnion('type', [
     room: NetRoomStateSchema,
     initialSeats: z.array(NetSeatStateSchema),
     yourSeatIndex: z.number().int().min(0).max(7),
+    yourClientId: z.string().optional(),
     reconnectToken: z.string(),
     bundles: z.array(LockstepTurnBundleSchema),
     currentTurn: z.number().int().min(0),
