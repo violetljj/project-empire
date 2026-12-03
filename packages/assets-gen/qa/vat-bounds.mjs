@@ -39,13 +39,17 @@ async function referenceBytes(path, expected, legacyId) {
 }
 
 function checkSingleMesh(bytes, gltf, meta) {
-  const pilot = /^v2_(villager|spearman|shield_swordsman)_(west_europe|steppe_nomad)$/u.test(meta.assetId);
   const prim = gltf.meshes[0]?.primitives[0];
-  if (!pilot && prim?.extras?.empireTeamColorAttribute !== 'COLOR_0.r') return;
+  const desktop = meta.assetId.startsWith('v2_');
+  if (!desktop) return; // The three historical VAT research archives are independent of the desktop roster.
+  if (meta.primitives.length === 1 && prim?.extras?.empireTeamColorAttribute !== 'COLOR_0.r' &&
+      !gltf.materials?.some(mat => mat.name === 'MAT_TEAM_COLOR' || mat.name === 'MAT_VAT_ATLAS')) return;
   const bind = meta.primitives[0];
   const node = gltf.nodes[bind?.node];
   const meshNodes = gltf.nodes.filter(entry => entry.mesh !== undefined);
-  if (gltf.meshes.length !== 1 || gltf.meshes[0].primitives.length !== 1 || gltf.materials?.length !== 1 ||
+  const material = gltf.materials?.[0];
+  if (gltf.meshes.length !== 1 || gltf.meshes[0].primitives.length !== 1 || gltf.materials.length !== 1 ||
+      material?.name !== 'MAT_VAT_ATLAS' || material.doubleSided !== false ||
       meshNodes.length !== 1 || node !== meshNodes[0] || node?.mesh !== 0 || prim.material !== 0 ||
       meta.primitives.length !== 1 || bind.mesh !== 0 || bind.primitive !== 0 || bind.vertexOffset !== 0 ||
       bind.vertexCount !== meta.vertices || bind.positionAccessor !== prim.attributes.POSITION ||
@@ -78,9 +82,44 @@ function checkSingleMesh(bytes, gltf, meta) {
     throw new Error('Expected indexed triangles on the atlas mesh');
   }
   const at = i => indexType === 5123 ? bytes.readUInt16LE(indices.offset + 2 * i) : bytes.readUInt32LE(indices.offset + 4 * i);
+  const { empireFrontVertices: frontVertices, empireFrontTriangles: frontTriangles } = prim.extras;
+  if (!Number.isInteger(frontVertices) || frontVertices <= 0 || frontVertices > meta.vertices ||
+      !Number.isInteger(frontTriangles) || frontTriangles <= 0 || frontTriangles * 3 > indices.acc.count) {
+    throw new Error('Invalid original vertex or triangle count for the single-sided atlas');
+  }
+  const format = { SCALAR: 1, VEC2: 2, VEC3: 3, VEC4: 4 };
+  const stable = ['POSITION', 'JOINTS_0', 'WEIGHTS_0', 'TEXCOORD_0', 'TEXCOORD_1', 'COLOR_0']
+    .filter(name => prim.attributes[name] !== undefined)
+    .map(name => {
+      const index = prim.attributes[name];
+      const type = gltf.accessors[index].type;
+      const { acc, offset } = accessor(index, type);
+      return { offset, stride: format[type] * ({ 5121: 1, 5123: 2, 5126: 4 }[acc.componentType]) };
+    });
+  const n = accessor(prim.attributes.NORMAL, 'VEC3').offset;
+  const t = accessor(prim.attributes.TANGENT, 'VEC4').offset;
+  const vertexKey = (i, back) => {
+    const attributes = stable.map(({ offset, stride }) => bytes.toString('hex', offset + i * stride, offset + (i + 1) * stride));
+    const sign = back ? -1 : 1;
+    for (let axis = 0; axis < 3; axis++) {
+      attributes.push(sign * bytes.readFloatLE(n + 12 * i + 4 * axis), bytes.readFloatLE(t + 16 * i + 4 * axis));
+    }
+    attributes.push(sign * bytes.readFloatLE(t + 16 * i + 12));
+    return attributes.join('/');
+  };
+  const vertexKeys = Array.from({ length: meta.vertices }, (_, i) => vertexKey(i, i >= frontVertices));
+  const fronts = new Map();
   for (let i = 0; i < indices.acc.count; i += 3) {
-    const a = mask[at(i)], b = mask[at(i + 1)], c = mask[at(i + 2)];
+    const vertices = [at(i), at(i + 1), at(i + 2)];
+    const [a, b, c] = vertices.map(index => mask[index]);
     if (a === undefined || a !== b || a !== c) throw new Error('A triangle mixes team and ordinary vertices');
+    const back = i >= frontTriangles * 3;
+    if (vertices.some(index => (index >= frontVertices) !== back)) throw new Error('Front and back vertices must be disjoint');
+    if (back) [vertices[1], vertices[2]] = [vertices[2], vertices[1]];
+    const key = vertices.map(index => vertexKeys[index]).join('|');
+    const count = fronts.get(key) ?? 0;
+    if (back && count === 0) throw new Error('Back triangle has no matching reversed, normal-flipped front');
+    fronts.set(key, count + (back ? -1 : 1));
   }
 }
 
@@ -113,6 +152,48 @@ function validateLayout(meta, info) {
   if (cursor !== frames) throw new Error('VAT clips do not cover the atlas frames');
 }
 
+function validateRegimentClips(meta, animations, positions, scale) {
+  const mounted = /^v2_(?:knight|standard_bearer_heavy_cavalry)_(?:west_europe|steppe_nomad)$/u.test(meta.assetId);
+  const spearman = /^v2_(?:standard_bearer_)?spearman_(?:west_europe|steppe_nomad)$/u.test(meta.assetId);
+  if (!mounted && !spearman) return;
+  const { atlas, frames, vertices, primitives } = meta;
+  const clips = new Map(meta.clips.map(clip => [clip.name, clip]));
+  if (clips.size > 8 || clips.size !== meta.clips.length || clips.size !== animations.length ||
+      primitives.length !== 1 || primitives[0].teamColorAttribute !== 'COLOR_0.r') {
+    throw new Error('Expected at most eight distinct GLB/VAT clips on the regiment atlas mesh');
+  }
+  function requireClip(name, loop, minDuration, maxDuration) {
+    const clip = clips.get(name);
+    if (!clip || clip.loopByDefault !== loop || clip.durationSeconds < minDuration - 1e-6 ||
+        clip.durationSeconds > maxDuration + 1e-6) throw new Error(`Invalid duration or loop mode for ${name}`);
+    return clip;
+  }
+  function seam(from, to, limitMm) {
+    const a = from.firstFrame + from.frameCount - 1;
+    const b = to.firstFrame;
+    for (let vertex = 0; vertex < vertices; vertex++) {
+      const lane = Math.floor(vertex / atlas.width) * frames;
+      const x = vertex % atlas.width;
+      const first = ((lane + a) * atlas.width + x) * 3;
+      const last = ((lane + b) * atlas.width + x) * 3;
+      const delta = scale.map((s, axis) => (positions[first + axis] - positions[last + axis]) * s);
+      if (Math.hypot(...delta) * 1000 > limitMm) throw new Error(`VAT seam exceeds ${limitMm} mm from ${from.name} to ${to.name}`);
+    }
+  }
+  if (spearman) {
+    const brace = requireClip('brace', true, 1.5, 2);
+    seam(brace, brace, 0);
+  } else {
+    const run = clips.get('run');
+    const idle = clips.get('idle');
+    if (!run || !idle) throw new Error('Cavalry requires the original idle and run');
+    const charge = requireClip('charge', true, run.durationSeconds, run.durationSeconds);
+    if (charge.frameCount !== run.frameCount) throw new Error('Charge frame count differs from run');
+    seam(charge, charge, 0);
+    seam(requireClip('recoil', false, .8, 1.2), idle, .08);
+  }
+}
+
 export async function checkVat(model, folder, legacyId) {
   const meta = JSON.parse(await readFile(join(folder, 'vat.json'), 'utf8'));
   const { scene, animations } = await animatedGeometry(await referenceBytes(model, meta.sourceSha256, legacyId), meta);
@@ -128,6 +209,7 @@ export async function checkVat(model, folder, legacyId) {
   const { vertices, frames, fps, bounds, atlas } = meta;
   const scale = bounds.max.map((value, axis) => (value - bounds.min[axis]) / 65535);
   if (!scale.every(Number.isFinite)) throw new Error('Nonfinite VAT decode scale');
+  validateRegimentClips(meta, animations, positions, scale);
   const mixer = new AnimationMixer(scene);
   const box = new Box3();
   const failures = [];

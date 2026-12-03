@@ -7,7 +7,7 @@ import { ALL_EXTENSIONS } from '@gltf-transform/extensions';
 import { dequantize } from '@gltf-transform/functions';
 import draco3d from 'draco3dgltf';
 import sharp from 'sharp';
-import { authoredDesktopModel, desktopAnimalModels } from '../../../packages/assets-gen/src/desktop-models.js';
+import { authoredDesktopModel, desktopAnimalModels, desktopRegimentModels } from '../../../packages/assets-gen/src/desktop-models.js';
 import { syncAuthoredVat } from './authored-vat.js';
 import { optionalRead, publish, sha } from './files.js';
 import { boundsOf, fingerprint, matchBounds } from './fingerprint.js';
@@ -184,7 +184,9 @@ export async function syncDesktopAssets(options: Options = {}) {
   const target = options.target ?? desktopAssets;
   const files = options.files ?? [
     ...(await glbs(join(source, 'models'))).map(path => relative(source, path).replaceAll('\\', '/')),
-    ...(source === browserAssets ? desktopAnimalModels.map(entry => entry.url.slice('/assets/'.length)) : []),
+    ...(source === browserAssets
+      ? [...desktopAnimalModels.map(entry => entry.url.slice('/assets/'.length)), ...desktopRegimentModels.map(entry => entry.file)]
+      : []),
   ];
   const fileId = (file: string) => file.split('/').at(-1)!.slice(0, -4);
   const selected = [...new Set(files)].filter(file => !options.only || options.only.has(fileId(file)));
