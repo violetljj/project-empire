@@ -5,7 +5,7 @@ mod client;
 mod relay;
 mod turns;
 
-use empire_contracts::generated::{NetRoomState, NetSeatState, SimCommand};
+use empire_contracts::generated::{LockstepTurnBundle, NetRoomState, NetSeatState, SimCommand};
 use thiserror::Error;
 
 pub use client::{ClientEvent, ClientTimeouts, LockstepClient, ReconnectCredential};
@@ -54,4 +54,7 @@ pub trait TurnSink {
     /// Apply commands at `tick` and return the state hash after that tick.
     /// Commands belong to the first tick of each turn, in relay order.
     fn step(&mut self, tick: u32, commands: &[SimCommand]) -> Result<u32, Self::Error>;
+
+    /// Invoked after every accepted bundle, including history during reconnect.
+    fn committed(&mut self, _bundle: &LockstepTurnBundle) {}
 }

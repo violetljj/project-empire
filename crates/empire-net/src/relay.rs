@@ -152,6 +152,24 @@ mod tests {
         assert!(decode(&wire.replace("Count\":1", "Count\":2")).is_err());
     }
 
+    #[test]
+    fn keeps_flat_author_metadata_in_the_wire_roundtrip() {
+        let fixture: Value = serde_json::from_str(include_str!(
+            "../../../tools/contract-gen/fixtures/task-257-co-rule.json"
+        ))
+        .expect("co-rule sample");
+        let packet = decode(&fixture["turn"].to_string()).expect("attributed commands");
+        let ServerNetMessage::TurnBundle { bundle } = &packet.message else {
+            panic!("expected a turn bundle")
+        };
+        assert_eq!(bundle.commands[0].client_id.as_deref(), Some("peer-b"));
+        assert_eq!(bundle.commands[1].command.player_id(), 0);
+        assert_eq!(
+            serde_json::to_value(packet.message).unwrap(),
+            fixture["turn"]
+        );
+    }
+
     #[tokio::test]
     async fn welcome_has_an_independent_timeout_after_websocket_handshake() {
         let server = tokio::net::TcpListener::bind("127.0.0.1:0")

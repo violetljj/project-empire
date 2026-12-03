@@ -158,7 +158,8 @@ impl TurnWindow {
             .turn
             .checked_add(self.depth)
             .ok_or(NetError::Protocol("turn horizon overflow"))?;
-        if bundle.commands.iter().enumerate().any(|(index, command)| {
+        if bundle.commands.iter().enumerate().any(|(index, entry)| {
+            let command = &entry.command;
             let tag = command.wire_type();
             tag.starts_with("debug_")
                 || (tag == "set_player_autopilot"
@@ -169,10 +170,15 @@ impl TurnWindow {
             return Err(NetError::Protocol("turn contains an unauthorized command"));
         }
 
+        let commands: Vec<_> = bundle
+            .commands
+            .iter()
+            .map(|entry| entry.command.clone())
+            .collect();
         let mut reports = Vec::new();
         for tick in self.next_tick..end_tick {
             let commands = if tick == self.next_tick {
-                &bundle.commands
+                &commands[..]
             } else {
                 &[][..]
             };
@@ -198,6 +204,7 @@ impl TurnWindow {
         }
         debug_assert_eq!(self.next_submission + self.slots.len() as u32, future_turn);
         self.slots.push_back(ticks);
+        sink.committed(bundle);
         Ok(Some(reports))
     }
 }
@@ -303,7 +310,12 @@ mod tests {
                 .is_none()
         );
         let mut current = bundle(7, 28, 5);
-        current.commands.push(marker(0));
+        current
+            .commands
+            .push(empire_contracts::generated::LockstepCommand {
+                command: marker(0),
+                client_id: Some("peer-a".into()),
+            });
         let reports = window
             .apply(&current, 0, &mut world, true)
             .expect("next turn")
