@@ -44,7 +44,11 @@ pub(super) fn write(
             Some("gold") => [252, 196, 48],
             Some("stone") => [223, 225, 228],
             Some("food") => [209, 99, 67],
-            _ if matches!(item.def_id.as_str(), "sacred_site" | "relic") => {
+            _ if matches!(
+                item.def_id.as_str(),
+                "sacred_site" | "relic" | "neutral_market"
+            ) =>
+            {
                 objectives.push([item.tile_x + width / 2, item.tile_y + height / 2]);
                 [131, 82, 155]
             }

@@ -15,7 +15,7 @@ mod views;
 use std::collections::BTreeMap;
 
 use empire_contracts::generated::{
-    CityNeed, EntityActionState as Action, EntityDef, ResidentState, SimCommand,
+    CityNeed, EntityActionState as Action, EntityDef, ResidentState, ResourceType, SimCommand,
     SimCommandDraftRole, WorkPriority, WorkplaceOutput, WorkplaceStopReason,
 };
 
@@ -108,6 +108,10 @@ impl Residents {
 
     pub fn resident_def_id(&self) -> &str {
         &self.rules.resident_def_id
+    }
+
+    pub(crate) fn workplace_kinds(&self) -> impl Iterator<Item = (&str, ResourceType)> {
+        self.rules.workplaces.iter().map(|(id, rule)| (id.as_str(), rule.resource))
     }
 
     pub(super) fn manages(&self, actor: &Entity) -> bool {

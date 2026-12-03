@@ -124,7 +124,28 @@
         "regionLossWeariness": 20,
         "tributeGold": 30,
         "tributeIntervalTicks": 400,
+        "hegemony": {
+          "_comment": "黑林四席：经济需守住三条不同的跨区商路，四种库存合计两万，并连续维持六分钟。外交需本国与藩属实控至少四分之三的地区，留给对手八分钟反攻。每秒 20 tick。",
+          "economy": { "minGuardedTradeRoutes": 3, "minWealth": 20000, "holdTicks": 7200 },
+          "minRegionPermille": 750,
+          "diplomaticHoldTicks": 9600
+        },
         "maps": {
+          "hegemony_review": {
+            "limitedWar": {
+              "_comment": "称霸演示和固定指令回放共用的小地图。四 tick 占点；守一条商路且库存达到三万二，或宗主实控五地中的三地，倒计时四秒。",
+              "captureTicks": 4,
+              "captureRadiusTiles": 2,
+              "regionLossWeariness": 20,
+              "tributeGold": 30,
+              "tributeIntervalTicks": 400,
+              "hegemony": {
+                "economy": { "minGuardedTradeRoutes": 1, "minWealth": 32000, "holdTicks": 80 },
+                "minRegionPermille": 600,
+                "diplomaticHoldTicks": 80
+              }
+            }
+          },
           "blackwood_pass": {
             "regions": {
               "home": ["西北林地", "东南林地"],

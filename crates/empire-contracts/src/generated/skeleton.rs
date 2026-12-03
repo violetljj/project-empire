@@ -172,6 +172,8 @@ pub enum SkeletonRegionKind {
 pub struct SkeletonRegion {
     pub id: String,
     pub kind: SkeletonRegionKind,
+    #[serde(rename = "territoryNames", skip_serializing_if = "Option::is_none")]
+    pub territory_names: Option<Vec<String>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub outline: Option<Vec<SkeletonPoint>>,
     #[serde(skip_serializing_if = "Option::is_none")]

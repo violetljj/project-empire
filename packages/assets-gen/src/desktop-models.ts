@@ -14,6 +14,14 @@ export const desktopAnimalModels = AssetManifestSchema.shape.models.parse(
   JSON.parse(readFileSync(resolve(desktopAuthoring, 'animals.json'), 'utf8')),
 );
 export const desktopAnimalIds = desktopAnimalModels.map(entry => entry.id);
+export const desktopBuildingAtlases = fileURLToPath(new URL('../blender/v2/authoring/building-atlases/', import.meta.url));
+export const desktopBuildingModels = AssetManifestSchema.shape.models.parse(
+  JSON.parse(readFileSync(resolve(desktopBuildingAtlases, 'manifest.json'), 'utf8')),
+);
+export const desktopBuildingFiles = desktopBuildingModels.map(entry => ({
+  id: entry.id,
+  file: entry.url.slice('/assets/'.length),
+}));
 const regimentRoles = ['spearman', 'knight', 'standard_bearer_spearman', 'standard_bearer_heavy_cavalry'];
 export const desktopRegimentIds = ['west_europe', 'steppe_nomad'].flatMap(style =>
   regimentRoles.map(role => `v2_${role}_${style}`),
@@ -38,7 +46,7 @@ export const desktopTerrainModels = desktopTerrainFamilies.flatMap(family => fam
   const id = `v2_${variant}`;
   return { id, file: `models/v2/${id}.glb`, source: resolve(desktopTerrainAuthoring, `${id}.glb`) };
 }));
-export const desktopAdditionalModels = [...desktopRegimentModels, ...desktopTerrainModels];
+export const desktopAdditionalModels = [...desktopRegimentModels, ...desktopBuildingFiles, ...desktopTerrainModels];
 
 export function authoredDesktopModel(file: string) {
   const id = authoredIds.find(candidate => file === `models/v2/${candidate}.glb`);

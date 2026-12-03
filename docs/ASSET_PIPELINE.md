@@ -71,6 +71,7 @@
 * **启动页 & 加载幕布主视觉**：16:9 黄金时刻帝国全景油画 `packages/client/public/assets/ui/boot-backdrop.jpg`。
 * **HUD 图标与文明纹章**：全量 `195` 张 Blender 统一打光透明 PNG 头像 + 多色鎏金珐琅矢量图标（`svg-icons.ts`）。
 * **音频资产库**：**27 首** Flow Music `Lyria 3.5` `-16 LUFS` 交响原声（`public/assets/music/manifest.json`，8 文明各 3 首 + 主页/交战/决战）与 **330 条**中/英/日男女分轨古装正剧语音（`public/assets/voices/manifest.json`）。
+* **桌面版音乐与环境声（TASK-254，2026-12-03）**：19 首音乐（圣盾、苍穹各 9 首，加共用主菜单 1 首）与 4 段环境声（森林、河流、草原风、城镇），由 Google Flow Music `Lyria 3.5` 纯器乐模式生成，FFmpeg 8.1.2 做双遍 EBU R128 响度校准、等功率交叉淡化无缝循环，编码为 48 kHz 双声道 Ogg Vorbis。音乐 `-18 LUFS`，环境声 `-24 LUFS`。曲表 `crates/empire-client/assets/audio/music/cues.json`，由 `empire-audio` 读取。项目暂不商用，未设授权门槛。WAV 母带不入库。
 
 ---
 

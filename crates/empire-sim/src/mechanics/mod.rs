@@ -34,6 +34,10 @@ pub(crate) fn rules(world: &World, owner: i32) -> Option<&config::SeatRules> {
     world.mechanics.as_ref()?.seats.get(&owner).map(Arc::as_ref)
 }
 
+pub(crate) fn civilization_rules(world: &World, owner: i32) -> Option<Arc<config::SeatRules>> {
+    world.mechanics.as_ref()?.seats.get(&owner).map(Arc::clone)
+}
+
 pub(crate) fn step(world: &mut World) {
     if world.mechanics.is_some() {
         herd::step(world);

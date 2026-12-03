@@ -4,6 +4,7 @@ pub mod ai;
 pub mod batch;
 pub mod combat;
 pub mod content;
+pub mod desktop_ai;
 pub mod economy;
 pub mod engine;
 pub mod mapgen;

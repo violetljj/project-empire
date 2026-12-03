@@ -1,0 +1,234 @@
+{
+  "cues": [
+    {
+      "id": "shared.menu.1",
+      "file": "music/shared/menu_1.ogg",
+      "state": "menu",
+      "civ": "shared",
+      "loop": true,
+      "loopStartSample": 0,
+      "loopEndSample": 7494036,
+      "lufs": -18
+    },
+    {
+      "id": "west_europe.peace.1",
+      "file": "music/west_europe/peace_1.ogg",
+      "state": "peace",
+      "civ": "west_europe",
+      "loop": true,
+      "loopStartSample": 0,
+      "loopEndSample": 7210728,
+      "lufs": -18
+    },
+    {
+      "id": "west_europe.peace.2",
+      "file": "music/west_europe/peace_2.ogg",
+      "state": "peace",
+      "civ": "west_europe",
+      "loop": true,
+      "loopStartSample": 0,
+      "loopEndSample": 8448000,
+      "lufs": -18
+    },
+    {
+      "id": "west_europe.peace.3",
+      "file": "music/west_europe/peace_3.ogg",
+      "state": "peace",
+      "civ": "west_europe",
+      "loop": true,
+      "loopStartSample": 0,
+      "loopEndSample": 7728326,
+      "lufs": -18
+    },
+    {
+      "id": "west_europe.tension.1",
+      "file": "music/west_europe/tension_1.ogg",
+      "state": "tension",
+      "civ": "west_europe",
+      "loop": true,
+      "loopStartSample": 0,
+      "loopEndSample": 3648000,
+      "lufs": -18
+    },
+    {
+      "id": "west_europe.battle.1",
+      "file": "music/west_europe/battle_1.ogg",
+      "state": "battle",
+      "civ": "west_europe",
+      "loop": true,
+      "loopStartSample": 0,
+      "loopEndSample": 3648000,
+      "lufs": -18
+    },
+    {
+      "id": "west_europe.battle.2",
+      "file": "music/west_europe/battle_2.ogg",
+      "state": "battle",
+      "civ": "west_europe",
+      "loop": true,
+      "loopStartSample": 0,
+      "loopEndSample": 3648000,
+      "lufs": -18.1
+    },
+    {
+      "id": "west_europe.age_up.1",
+      "file": "music/west_europe/age_up_1.ogg",
+      "state": "age_up",
+      "civ": "west_europe",
+      "loop": false,
+      "loopStartSample": 0,
+      "loopEndSample": 336000,
+      "lufs": -18
+    },
+    {
+      "id": "west_europe.victory.1",
+      "file": "music/west_europe/victory_1.ogg",
+      "state": "victory",
+      "civ": "west_europe",
+      "loop": false,
+      "loopStartSample": 0,
+      "loopEndSample": 1536000,
+      "lufs": -18
+    },
+    {
+      "id": "west_europe.defeat.1",
+      "file": "music/west_europe/defeat_1.ogg",
+      "state": "defeat",
+      "civ": "west_europe",
+      "loop": false,
+      "loopStartSample": 0,
+      "loopEndSample": 1884219,
+      "lufs": -18
+    },
+    {
+      "id": "steppe_nomad.peace.1",
+      "file": "music/steppe_nomad/peace_1.ogg",
+      "state": "peace",
+      "civ": "steppe_nomad",
+      "loop": true,
+      "loopStartSample": 0,
+      "loopEndSample": 8265533,
+      "lufs": -18
+    },
+    {
+      "id": "steppe_nomad.peace.2",
+      "file": "music/steppe_nomad/peace_2.ogg",
+      "state": "peace",
+      "civ": "steppe_nomad",
+      "loop": true,
+      "loopStartSample": 0,
+      "loopEndSample": 7865872,
+      "lufs": -17.9
+    },
+    {
+      "id": "steppe_nomad.peace.3",
+      "file": "music/steppe_nomad/peace_3.ogg",
+      "state": "peace",
+      "civ": "steppe_nomad",
+      "loop": true,
+      "loopStartSample": 0,
+      "loopEndSample": 7666817,
+      "lufs": -18
+    },
+    {
+      "id": "steppe_nomad.tension.1",
+      "file": "music/steppe_nomad/tension_1.ogg",
+      "state": "tension",
+      "civ": "steppe_nomad",
+      "loop": true,
+      "loopStartSample": 0,
+      "loopEndSample": 3648000,
+      "lufs": -18
+    },
+    {
+      "id": "steppe_nomad.battle.1",
+      "file": "music/steppe_nomad/battle_1.ogg",
+      "state": "battle",
+      "civ": "steppe_nomad",
+      "loop": true,
+      "loopStartSample": 0,
+      "loopEndSample": 3648000,
+      "lufs": -18
+    },
+    {
+      "id": "steppe_nomad.battle.2",
+      "file": "music/steppe_nomad/battle_2.ogg",
+      "state": "battle",
+      "civ": "steppe_nomad",
+      "loop": true,
+      "loopStartSample": 0,
+      "loopEndSample": 3648000,
+      "lufs": -18.1
+    },
+    {
+      "id": "steppe_nomad.age_up.1",
+      "file": "music/steppe_nomad/age_up_1.ogg",
+      "state": "age_up",
+      "civ": "steppe_nomad",
+      "loop": false,
+      "loopStartSample": 0,
+      "loopEndSample": 336000,
+      "lufs": -18
+    },
+    {
+      "id": "steppe_nomad.victory.1",
+      "file": "music/steppe_nomad/victory_1.ogg",
+      "state": "victory",
+      "civ": "steppe_nomad",
+      "loop": false,
+      "loopStartSample": 0,
+      "loopEndSample": 1536000,
+      "lufs": -18.1
+    },
+    {
+      "id": "steppe_nomad.defeat.1",
+      "file": "music/steppe_nomad/defeat_1.ogg",
+      "state": "defeat",
+      "civ": "steppe_nomad",
+      "loop": false,
+      "loopStartSample": 0,
+      "loopEndSample": 1536000,
+      "lufs": -18
+    },
+    {
+      "id": "ambience.forest",
+      "file": "ambience/forest.ogg",
+      "state": "ambience",
+      "civ": "shared",
+      "loop": true,
+      "loopStartSample": 0,
+      "loopEndSample": 4320000,
+      "lufs": -24
+    },
+    {
+      "id": "ambience.river",
+      "file": "ambience/river.ogg",
+      "state": "ambience",
+      "civ": "shared",
+      "loop": true,
+      "loopStartSample": 0,
+      "loopEndSample": 4320000,
+      "lufs": -24
+    },
+    {
+      "id": "ambience.steppe",
+      "file": "ambience/steppe.ogg",
+      "state": "ambience",
+      "civ": "shared",
+      "loop": true,
+      "loopStartSample": 0,
+      "loopEndSample": 4320000,
+      "lufs": -24
+    },
+    {
+      "id": "ambience.town",
+      "file": "ambience/town.ogg",
+      "state": "ambience",
+      "civ": "shared",
+      "loop": true,
+      "loopStartSample": 0,
+      "loopEndSample": 4320000,
+      "lufs": -24
+    }
+  ]
+}

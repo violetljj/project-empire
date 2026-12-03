@@ -15,6 +15,7 @@ webview2-hud = ["empire-hud/webview2-hud", "dep:raw-window-handle", "dep:windows
 
 [dependencies]
 bevy = { workspace = true }
+empire-audio = { path = "../empire-audio", default-features = false }
 empire-client-core = { path = "../empire-client-core", default-features = false }
 empire-host = { path = "../empire-host" }
 empire-hud = { path = "../empire-hud", default-features = false }

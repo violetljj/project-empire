@@ -1,0 +1,184 @@
+use std::collections::BTreeSet;
+use std::sync::Arc;
+use std::time::Instant;
+
+use bevy::math::Vec2;
+use empire_host::runner::WorldView;
+
+use crate::cues::{self, Accent, CueDeck, Mood};
+use crate::events::{self, EventFrame, Signal};
+use crate::probe::ControlWindow;
+use crate::spatial::Listener;
+use crate::voices::Voices;
+
+pub(crate) struct Frame {
+    pub previous: Arc<WorldView>,
+    pub current: Arc<WorldView>,
+    pub listener: Option<Listener>,
+    pub session: u64,
+    pub now: Instant,
+    pub measure: bool,
+}
+
+const BEDS: [(&str, f32, f32); 3] = [
+    ("battle.light", 0.0, 4.0),
+    ("battle.medium", 5.0, 14.0),
+    ("battle.heavy", 20.0, 28.0),
+];
+
+#[derive(Default)]
+pub(crate) struct Scene {
+    session: Option<u64>,
+    last: Option<Arc<WorldView>>,
+    events: EventFrame,
+    work: BTreeSet<(&'static str, u32)>,
+    intensity: f32,
+    beds: [bool; 3],
+    next_terrain: f64,
+    terrain: [f32; 4],
+}
+
+impl Scene {
+    pub fn mix(
+        &mut self,
+        frame: Frame,
+        voices: &mut Voices,
+        score: &mut CueDeck,
+        now: f64,
+        dt: f32,
+        mut stats: Option<&mut ControlWindow>,
+    ) {
+        if self.session != Some(frame.session) {
+            *self = Self {
+                session: Some(frame.session),
+                ..Default::default()
+            };
+            score.reset();
+            voices.reset();
+        }
+        let view = &frame.current;
+        let listener = frame.listener.map(|l| l.on_terrain(view));
+        // Compare successive *consumed* samples even if rendering skipped a sim publication.
+        let changed = self
+            .last
+            .as_ref()
+            .is_none_or(|last| (last.tick, last.paused) != (view.tick, view.paused));
+        let mut accent = None;
+        if changed {
+            let previous = self.last.as_deref().unwrap_or(&frame.previous);
+            events::derive(previous, view, &mut self.events);
+            self.last = Some(Arc::clone(view));
+            let distance = |s: &Signal| {
+                s.at.zip(listener)
+                    .map_or(-1.0, |(at, listener)| listener.distance(at))
+            };
+            self.events
+                .shots
+                .sort_unstable_by(|a, b| distance(a).total_cmp(&distance(b)));
+            for signal in &self.events.shots {
+                if let Some(stats) = &mut stats {
+                    stats.event(signal.id);
+                }
+                match signal.id {
+                    "match.victory" => accent = Some(Accent::Victory),
+                    "match.defeat" => accent = Some(Accent::Defeat),
+                    "age.up" if accent.is_none() => accent = Some(Accent::AgeUp),
+                    _ => {}
+                }
+                let mix = match signal.at {
+                    None => Some((1.0, 0.0)),
+                    Some(at) => listener.and_then(|l| l.point(at)),
+                };
+                if let Some((gain, pan)) = mix {
+                    voices.shot(signal.id, gain, pan);
+                }
+            }
+            if let Some(stats) = &mut stats {
+                let current: BTreeSet<_> =
+                    self.events.loops.iter().map(|s| (s.id, s.source)).collect();
+                for (id, _) in current.difference(&self.work) {
+                    stats.event(id);
+                }
+                self.work = current;
+            }
+        }
+
+        if let Some(listener) = listener {
+            self.battlefield(listener, voices, view.paused, dt, stats);
+            if score.has_ambience() && now >= self.next_terrain {
+                self.terrain = crate::terrain::terrain_mix(
+                    view,
+                    |at| listener.screen(at),
+                    |p| listener.ground(p),
+                );
+                self.next_terrain = now + 0.25;
+            }
+        } else {
+            self.intensity = 0.0;
+            self.beds.fill(false);
+            self.terrain = [0.0; 4];
+            self.next_terrain = 0.0;
+        }
+        let mood = if view.player_view.is_none() {
+            Mood::Menu
+        } else if self.events.seat_battle {
+            Mood::Battle
+        } else if self.events.seat_tension {
+            Mood::Tension
+        } else {
+            Mood::Peace
+        };
+        score.update(voices, dt, cues::cue_civ(view), mood, accent, self.terrain);
+    }
+
+    fn battlefield(
+        &mut self,
+        listener: Listener,
+        voices: &mut Voices,
+        paused: bool,
+        dt: f32,
+        mut stats: Option<&mut ControlWindow>,
+    ) {
+        if !paused {
+            self.events.loops.sort_unstable_by(|a, b| {
+                let distance = |s: &Signal| s.at.map_or(f32::MAX, |at| listener.distance(at));
+                distance(a).total_cmp(&distance(b))
+            });
+            for signal in &self.events.loops {
+                if let Some((gain, pan)) = signal.at.and_then(|at| listener.point(at)) {
+                    voices.effect_loop(signal.id, signal.source, gain, pan);
+                }
+            }
+        }
+        let mut fighters = 0.0;
+        let mut center = Vec2::ZERO;
+        if !paused {
+            for at in self
+                .events
+                .fighters
+                .iter()
+                .filter_map(|&at| listener.screen(at))
+            {
+                fighters += 1.0;
+                center += at;
+            }
+        }
+        // Faster attack than release keeps a regiment's brief animation gaps out of the mix.
+        let rate = if fighters > self.intensity { 4.5 } else { 1.4 };
+        self.intensity += (fighters - self.intensity) * (1.0 - (-dt * rate).exp());
+        let pan = 0.45 * center.x / fighters.max(1.0);
+        for (i, (id, threshold, width)) in BEDS.iter().copied().enumerate() {
+            let gain = ((self.intensity - threshold) / width).clamp(0.0, 1.0);
+            let active = gain > 0.035;
+            if active {
+                voices.effect_loop(id, 0, gain, pan);
+                if !self.beds[i]
+                    && let Some(stats) = &mut stats
+                {
+                    stats.event(id);
+                }
+            }
+            self.beds[i] = active;
+        }
+    }
+}

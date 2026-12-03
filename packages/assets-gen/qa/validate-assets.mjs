@@ -1,13 +1,15 @@
 import { runValidator } from '../../../tools/asset-validator/src/cli.ts';
 import { readFile, readdir } from 'node:fs/promises';
 import { parseArgs } from 'node:util';
-import { desktopAdditionalModels } from '../src/desktop-models.ts';
+import { modelBudget } from '../src/check-output.ts';
+import { desktopAdditionalModels, desktopBuildingModels } from '../src/desktop-models.ts';
 import { validateTerrainProps } from './terrain-props.mjs';
 import { validateVats } from './vat-bounds.mjs';
 
 const buildings = new URL('../blender/v2/authoring/building-atlases/', import.meta.url);
+const registeredBuildings = new Map(desktopBuildingModels.map(entry => [entry.id, entry]));
 
-function inspectBuilding(bytes) {
+function inspectBuilding(bytes, entry) {
   const jsonSize = bytes.readUInt32LE(12);
   if (bytes.toString('ascii', 0, 4) !== 'glTF' || bytes.readUInt32LE(4) !== 2 ||
       bytes.readUInt32LE(8) !== bytes.length || bytes.toString('ascii', 16, 20) !== 'JSON' ||
@@ -52,6 +54,7 @@ function inspectBuilding(bytes) {
     return { ...acc, offset: base + (view.byteOffset ?? 0) + (acc.byteOffset ?? 0) };
   };
   let totalFronts = 0;
+  let hasTeamColor = false;
   for (const mesh of doc.meshes) {
     const [part] = mesh.primitives;
     const { attributes, extras } = part;
@@ -90,10 +93,30 @@ function inspectBuilding(bytes) {
       if (![0xffffff00, 0xffffffff].includes(masks[0]) || masks.some(value => value !== masks[0])) {
         throw new Error('A building triangle mixes the two team mask values');
       }
+      hasTeamColor ||= masks[0] === 0xffffffff;
     }
     totalFronts += frontTri;
   }
   if (totalFronts !== audit.frontTriangles) throw new Error('Source triangle count differs');
+  if (entry) {
+    if (totalFronts > modelBudget(entry).hardLimit || (entry.expectsTeamColor && !hasTeamColor)) {
+      throw new Error('Registered building triangle budget or team mask differs');
+    }
+    const min = [Infinity, Infinity, Infinity], max = [-Infinity, -Infinity, -Infinity];
+    for (const node of meshNodes) {
+      const [part] = doc.meshes[node.mesh].primitives;
+      const position = doc.accessors[part.attributes.POSITION];
+      for (let axis = 0; axis < 3; axis++) {
+        const shift = node.translation?.[axis] ?? 0;
+        min[axis] = Math.min(min[axis], position.min[axis] + shift);
+        max[axis] = Math.max(max[axis], position.max[axis] + shift);
+      }
+    }
+    if (Math.abs(min[1]) > .001 || [0, 2].some((axis, i) =>
+      Math.abs(max[axis] - min[axis] - entry.footprintTiles[i]) > .001 || Math.abs(max[axis] + min[axis]) > .001)) {
+      throw new Error('Registered footprint differs from the grounded atlas geometry');
+    }
+  }
   return { primitives: doc.meshes.length, triangles: totalFronts };
 }
 
@@ -105,7 +128,7 @@ async function validateBuildingAtlases(ids, quiet) {
     if (!file.endsWith('.glb') || (ids.size && !ids.has(id))) continue;
     count++;
     try {
-      const info = inspectBuilding(await readFile(new URL(file, buildings)));
+      const info = inspectBuilding(await readFile(new URL(file, buildings)), registeredBuildings.get(id));
       if (!quiet) console.log(`[building-atlas] ${id}: ${info.primitives} primitive(s), ${info.triangles} original triangles`);
     } catch (error) {
       console.error(`[building-atlas] ${id}: ${error.message}`);

@@ -137,7 +137,12 @@ impl VatBake {
     }
 
     pub fn clip(&self, name: &str) -> u32 {
-        self.clip_names.iter().position(|n| n == name).unwrap_or(0) as u32
+        self.find(name).unwrap_or(0)
+    }
+
+    /// The clip's index, if this kind has it.
+    pub fn find(&self, name: &str) -> Option<u32> {
+        self.clip_names.iter().position(|n| n == name).map(|i| i as u32)
     }
 }
 

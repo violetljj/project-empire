@@ -1,0 +1,177 @@
+[
+  {
+    "id": "v2_archery_range_steppe_nomad",
+    "url": "/assets/models/v2/v2_archery_range_steppe_nomad.glb",
+    "logicalKey": "archery_range", "archStyle": "steppe_nomad", "age": "feudal",
+    "category": "building_standard", "footprintTiles": [3, 3],
+    "expectsTeamColor": true, "expectedAnimations": [], "scale": 1
+  },
+  {
+    "id": "v2_archery_range_west_europe",
+    "url": "/assets/models/v2/v2_archery_range_west_europe.glb",
+    "logicalKey": "archery_range", "archStyle": "west_europe", "age": "feudal",
+    "category": "building_standard", "footprintTiles": [3, 3],
+    "expectsTeamColor": true, "expectedAnimations": [], "scale": 1
+  },
+  {
+    "id": "v2_blacksmith_steppe_nomad",
+    "url": "/assets/models/v2/v2_blacksmith_steppe_nomad.glb",
+    "logicalKey": "blacksmith", "archStyle": "steppe_nomad", "age": "feudal",
+    "category": "building_standard", "footprintTiles": [3, 3],
+    "expectsTeamColor": true, "expectedAnimations": [], "scale": 1
+  },
+  {
+    "id": "v2_blacksmith_west_europe",
+    "url": "/assets/models/v2/v2_blacksmith_west_europe.glb",
+    "logicalKey": "blacksmith", "archStyle": "west_europe", "age": "feudal",
+    "category": "building_standard", "footprintTiles": [3, 3],
+    "expectsTeamColor": true, "expectedAnimations": [], "scale": 1
+  },
+  {
+    "id": "v2_granary_steppe_nomad",
+    "url": "/assets/models/v2/v2_granary_steppe_nomad.glb",
+    "logicalKey": "granary", "archStyle": "steppe_nomad", "age": "feudal",
+    "category": "building_standard", "footprintTiles": [2, 2],
+    "expectsTeamColor": true, "expectedAnimations": [], "scale": 1
+  },
+  {
+    "id": "v2_granary_west_europe",
+    "url": "/assets/models/v2/v2_granary_west_europe.glb",
+    "logicalKey": "granary", "archStyle": "west_europe", "age": "feudal",
+    "category": "building_standard", "footprintTiles": [2, 2],
+    "expectsTeamColor": true, "expectedAnimations": [], "scale": 1
+  },
+  {
+    "id": "v2_house_steppe_nomad_tier1",
+    "url": "/assets/models/v2/v2_house_steppe_nomad_tier1.glb",
+    "logicalKey": "house", "archStyle": "steppe_nomad", "age": "dark",
+    "category": "building_standard", "footprintTiles": [2, 2],
+    "expectsTeamColor": true, "expectedAnimations": [], "scale": 1
+  },
+  {
+    "id": "v2_house_steppe_nomad_tier3",
+    "url": "/assets/models/v2/v2_house_steppe_nomad_tier3.glb",
+    "logicalKey": "house", "archStyle": "steppe_nomad", "age": "dark",
+    "category": "building_standard", "footprintTiles": [2, 2],
+    "expectsTeamColor": true, "expectedAnimations": [], "scale": 1
+  },
+  {
+    "id": "v2_house_west_europe_tier1",
+    "url": "/assets/models/v2/v2_house_west_europe_tier1.glb",
+    "logicalKey": "house", "archStyle": "west_europe", "age": "dark",
+    "category": "building_standard", "footprintTiles": [2, 2],
+    "expectsTeamColor": true, "expectedAnimations": [], "scale": 1
+  },
+  {
+    "id": "v2_house_west_europe_tier3",
+    "url": "/assets/models/v2/v2_house_west_europe_tier3.glb",
+    "logicalKey": "house", "archStyle": "west_europe", "age": "dark",
+    "category": "building_standard", "footprintTiles": [2, 2],
+    "expectsTeamColor": true, "expectedAnimations": [], "scale": 1
+  },
+  {
+    "id": "v2_landmark_feudal_eco_steppe_nomad",
+    "url": "/assets/models/v2/v2_landmark_feudal_eco_steppe_nomad.glb",
+    "logicalKey": "landmark_feudal_eco", "archStyle": "steppe_nomad", "age": "feudal",
+    "category": "building_landmark", "footprintTiles": [3, 3],
+    "expectsTeamColor": true, "expectedAnimations": [], "scale": 1
+  },
+  {
+    "id": "v2_landmark_feudal_eco_west_europe",
+    "url": "/assets/models/v2/v2_landmark_feudal_eco_west_europe.glb",
+    "logicalKey": "landmark_feudal_eco", "archStyle": "west_europe", "age": "feudal",
+    "category": "building_landmark", "footprintTiles": [3, 3],
+    "expectsTeamColor": true, "expectedAnimations": [], "scale": 1
+  },
+  {
+    "id": "v2_landmark_feudal_mil_steppe_nomad",
+    "url": "/assets/models/v2/v2_landmark_feudal_mil_steppe_nomad.glb",
+    "logicalKey": "landmark_feudal_mil", "archStyle": "steppe_nomad", "age": "feudal",
+    "category": "building_landmark", "footprintTiles": [3, 3],
+    "expectsTeamColor": true, "expectedAnimations": [], "scale": 1
+  },
+  {
+    "id": "v2_landmark_feudal_mil_west_europe",
+    "url": "/assets/models/v2/v2_landmark_feudal_mil_west_europe.glb",
+    "logicalKey": "landmark_feudal_mil", "archStyle": "west_europe", "age": "feudal",
+    "category": "building_landmark", "footprintTiles": [3, 3],
+    "expectsTeamColor": true, "expectedAnimations": [], "scale": 1
+  },
+  {
+    "id": "v2_outpost_steppe_nomad",
+    "url": "/assets/models/v2/v2_outpost_steppe_nomad.glb",
+    "logicalKey": "outpost", "archStyle": "steppe_nomad", "age": "dark",
+    "category": "building_standard", "footprintTiles": [1, 1],
+    "expectsTeamColor": true, "expectedAnimations": [], "scale": 1
+  },
+  {
+    "id": "v2_outpost_west_europe",
+    "url": "/assets/models/v2/v2_outpost_west_europe.glb",
+    "logicalKey": "outpost", "archStyle": "west_europe", "age": "dark",
+    "category": "building_standard", "footprintTiles": [1, 1],
+    "expectsTeamColor": true, "expectedAnimations": [], "scale": 1
+  },
+  {
+    "id": "v2_ovoo_pasture_steppe_nomad",
+    "url": "/assets/models/v2/v2_ovoo_pasture_steppe_nomad.glb",
+    "logicalKey": "ovoo_pasture", "archStyle": "steppe_nomad", "age": "dark",
+    "category": "building_landmark", "footprintTiles": [2, 2],
+    "expectsTeamColor": true, "expectedAnimations": [], "scale": 1
+  },
+  {
+    "id": "v2_ox_cart_steppe_nomad",
+    "url": "/assets/models/v2/v2_ox_cart_steppe_nomad.glb",
+    "logicalKey": "ox_cart", "archStyle": "steppe_nomad",
+    "category": "resource", "footprintTiles": [1.432, 3.2882],
+    "expectsTeamColor": false, "expectedAnimations": [], "scale": 1
+  },
+  {
+    "id": "v2_palisade_wall_steppe_nomad_flagged",
+    "url": "/assets/models/v2/v2_palisade_wall_steppe_nomad_flagged.glb",
+    "logicalKey": "palisade_wall", "archStyle": "steppe_nomad", "age": "dark",
+    "category": "building_standard", "footprintTiles": [1, 1],
+    "expectsTeamColor": true, "expectedAnimations": [], "scale": 1
+  },
+  {
+    "id": "v2_palisade_wall_west_europe_flagged",
+    "url": "/assets/models/v2/v2_palisade_wall_west_europe_flagged.glb",
+    "logicalKey": "palisade_wall", "archStyle": "west_europe", "age": "dark",
+    "category": "building_standard", "footprintTiles": [1, 1],
+    "expectsTeamColor": true, "expectedAnimations": [], "scale": 1
+  },
+  {
+    "id": "v2_stone_wall_west_europe_flagged",
+    "url": "/assets/models/v2/v2_stone_wall_west_europe_flagged.glb",
+    "logicalKey": "stone_wall", "archStyle": "west_europe", "age": "feudal",
+    "category": "building_standard", "footprintTiles": [1, 1],
+    "expectsTeamColor": true, "expectedAnimations": [], "scale": 1
+  },
+  {
+    "id": "v2_war_camp_steppe_nomad",
+    "url": "/assets/models/v2/v2_war_camp_steppe_nomad.glb",
+    "logicalKey": "war_camp", "archStyle": "steppe_nomad", "age": "feudal",
+    "category": "building_standard", "footprintTiles": [2, 2],
+    "expectsTeamColor": true, "expectedAnimations": [], "scale": 1
+  },
+  {
+    "id": "v2_war_camp_west_europe",
+    "url": "/assets/models/v2/v2_war_camp_west_europe.glb",
+    "logicalKey": "war_camp", "archStyle": "west_europe", "age": "feudal",
+    "category": "building_standard", "footprintTiles": [2, 2],
+    "expectsTeamColor": true, "expectedAnimations": [], "scale": 1
+  },
+  {
+    "id": "v2_warehouse_steppe_nomad",
+    "url": "/assets/models/v2/v2_warehouse_steppe_nomad.glb",
+    "logicalKey": "warehouse", "archStyle": "steppe_nomad", "age": "feudal",
+    "category": "building_standard", "footprintTiles": [3, 3],
+    "expectsTeamColor": true, "expectedAnimations": [], "scale": 1
+  },
+  {
+    "id": "v2_warehouse_west_europe",
+    "url": "/assets/models/v2/v2_warehouse_west_europe.glb",
+    "logicalKey": "warehouse", "archStyle": "west_europe", "age": "feudal",
+    "category": "building_standard", "footprintTiles": [3, 3],
+    "expectsTeamColor": true, "expectedAnimations": [], "scale": 1
+  }
+]
