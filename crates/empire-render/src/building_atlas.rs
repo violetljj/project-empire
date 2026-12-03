@@ -1,0 +1,96 @@
+//! Single-mesh buildings: one `MAT_BUILDING_ATLAS` primitive per building, so a kind draws in one batch.
+//!
+//! The desktop converter leaves the former `MAT_TEAM_COLOR` triangles marked in `COLOR_0.r` and the old
+//! per-material vertex grime as grey in `COLOR_0.g`. The standard material multiplies its atlas by the vertex
+//! colour, so each kind gets one mesh per team with the final colour written in: the team colour on the
+//! marked triangles (their atlas tile is a flat light grey, divided back out), the grime everywhere else.
+//! Buildings with the older per-material models keep `lab::dress_instance`'s team-material swap.
+use std::collections::HashMap;
+
+use bevy::gltf::GltfMaterialName;
+use bevy::mesh::VertexAttributeValues;
+use bevy::prelude::*;
+use bevy::world_serialization::WorldInstanceReady;
+
+use super::lab::{Team, TEAM_COLOURS};
+
+const ATLAS_MATERIAL: &str = "MAT_BUILDING_ATLAS";
+/// The team tile in the atlas: sRGB 232 grey, in linear terms.
+const TEAM_TILE: f32 = 0.807;
+
+/// Dressed meshes by (source mesh, team), shared by every building of that kind and team.
+#[derive(Resource, Default)]
+struct Dressed(HashMap<(AssetId<Mesh>, Option<usize>), Handle<Mesh>>);
+
+pub struct BuildingAtlasPlugin;
+
+impl Plugin for BuildingAtlasPlugin {
+    fn build(&self, app: &mut App) {
+        app.init_resource::<Dressed>().add_observer(dress);
+    }
+}
+
+fn dress(
+    ready: On<WorldInstanceReady>,
+    teams: Query<&Team>,
+    children: Query<&Children>,
+    slots: Query<&GltfMaterialName>,
+    mut handles: Query<&mut Mesh3d>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut dressed: ResMut<Dressed>,
+) {
+    let root = ready.entity;
+    let team = teams.get(root).ok().map(|team| team.0 % TEAM_COLOURS.len());
+    for entity in children.iter_descendants(root) {
+        if !slots.get(entity).is_ok_and(|name| name.0 == ATLAS_MATERIAL) {
+            continue;
+        }
+        let Ok(mut mesh) = handles.get_mut(entity) else { continue };
+        let key = (mesh.0.id(), team);
+        if let Some(handle) = dressed.0.get(&key) {
+            mesh.0 = handle.clone();
+            continue;
+        }
+        let Some(colours) = meshes.get(&mesh.0).and_then(|source| vertex_colours(source, team.map(|t| TEAM_COLOURS[t]))) else {
+            warn!(target: "empire_client::render::building_atlas", "atlas building mesh without readable vertex colours");
+            continue;
+        };
+        let Some(mut fresh) = meshes.get(&mesh.0).cloned() else { continue };
+        fresh.insert_attribute(Mesh::ATTRIBUTE_COLOR, colours);
+        let handle = meshes.add(fresh);
+        dressed.0.insert(key, handle.clone());
+        mesh.0 = handle;
+    }
+}
+
+/// Final vertex colours: the team colour on marked vertices of an owned building, the grime elsewhere.
+fn vertex_colours(source: &Mesh, team: Option<Color>) -> Option<Vec<[f32; 4]>> {
+    let Some(VertexAttributeValues::Float32x4(marks)) = source.attribute(Mesh::ATTRIBUTE_COLOR) else { return None };
+    let team = team.map(|colour| {
+        let [r, g, b, _] = colour.to_linear().to_f32_array();
+        [r / TEAM_TILE, g / TEAM_TILE, b / TEAM_TILE, 1.0]
+    });
+    Some(marks.iter().map(|&[mask, grime, ..]| match team {
+        Some(colour) if mask > 0.5 => colour,
+        _ => [grime, grime, grime, 1.0],
+    }).collect())
+}
+
+#[cfg(test)]
+mod tests {
+    use bevy::asset::RenderAssetUsages;
+    use bevy::mesh::PrimitiveTopology;
+
+    use super::*;
+
+    #[test]
+    fn team_triangles_take_the_team_colour_and_the_rest_keep_their_grime() {
+        let mut mesh = Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default());
+        mesh.insert_attribute(Mesh::ATTRIBUTE_COLOR, vec![[1.0, 0.9, 1.0, 1.0], [0.0, 0.8, 1.0, 1.0]]);
+        let owned = vertex_colours(&mesh, Some(Color::linear_rgb(0.5, 0.25, 0.0))).unwrap();
+        assert!((owned[0][0] - 0.5 / TEAM_TILE).abs() < 1e-6 && owned[0][2] == 0.0);
+        assert_eq!(owned[1], [0.8, 0.8, 0.8, 1.0]);
+        let neutral = vertex_colours(&mesh, None).unwrap();
+        assert_eq!(neutral[0], [0.9, 0.9, 0.9, 1.0]);
+    }
+}

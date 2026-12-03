@@ -66,6 +66,33 @@ fn impossible_walking_distance_exhausts_sixteen_distinct_subseeds() {
 }
 
 #[test]
+fn point_objective_at_a_road_endpoint_remains_reachable() {
+    let (registry, mut def) = open_map();
+    let centre = json!({"x": 0.5, "y": 0.5});
+    def.lines.push(
+        serde_json::from_value(json!({
+            "id": "road", "kind": "road", "widthTiles": 2,
+            "points": [{"x": 0.3, "y": 0.3}, centre]
+        }))
+        .unwrap(),
+    );
+    def.sites.push(
+        serde_json::from_value(json!({
+            "id": "shrine", "kind": "sacred_site", "radiusTiles": 0,
+            "candidates": [centre],
+            "contents": [{"defId": "sacred_site", "count": {"min": 1, "max": 1}}]
+        }))
+        .unwrap(),
+    );
+    let map = generate(&registry, &def, 42, 2, false).unwrap().map;
+    assert!(
+        map.placements
+            .iter()
+            .any(|p| p.def_id == "sacred_site" && (p.tile_x, p.tile_y) == (48, 48))
+    );
+}
+
+#[test]
 fn desktop_territory_keeps_named_anchors_and_final_neutral_placement_indices() {
     let (registry, mut def) = open_map();
     let centre = json!({"x": 0.5, "y": 0.5});
@@ -96,6 +123,16 @@ fn desktop_territory_keeps_named_anchors_and_final_neutral_placement_indices() {
             .is_none()
     );
     let augmented = authored.with_sites(&def).unwrap();
+    let regular = generate(&registry, &augmented, 42, 2, false).unwrap().map;
+    let market = regular
+        .placements
+        .iter()
+        .find(|p| p.def_id == "neutral_market")
+        .unwrap();
+    assert_eq!(
+        (market.footprint_tiles_x, market.footprint_tiles_y),
+        (Some(2), Some(2))
+    );
     let map = generate_with(&registry, &augmented, 42, 2, false, Some(&authored))
         .unwrap()
         .map;

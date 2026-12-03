@@ -27,6 +27,8 @@ export type SkeletonCount = z.infer<typeof SkeletonCountSchema>;
 export const SkeletonRegionSchema = z.object({
   id: z.string().min(1),
   kind: z.enum(['home', 'midfield', 'hinterland', 'clearing', 'plateau', 'basin', 'sea', 'lake']),
+  /** Names of the capturable region by symmetry cell, e.g. ['西岸', '东岸']. A shared region uses only cell 0. */
+  territoryNames: z.array(z.string().min(1)).min(1).max(8).optional(),
   /** Outline, clockwise; a region is either a polygon or a circle. */
   outline: z.array(SkeletonPointSchema).min(3).optional(),
   centre: SkeletonPointSchema.optional(),

@@ -10,7 +10,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 type Point = (i32, i32);
 
-#[derive(Deserialize)]
+#[derive(Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct Authored {
     regions: BTreeMap<String, Vec<String>>,
@@ -32,12 +32,21 @@ impl Authored {
         registry: &ContentRegistry,
         def: &MapSkeletonDef,
     ) -> Result<Option<Self>, String> {
-        crate::rules::limited_war_params(registry)
+        let mut authored = crate::rules::limited_war_params(registry)
             .as_ref()
             .and_then(|params| params.get("maps")?.get(&def.id))
             .map(Self::deserialize)
             .transpose()
-            .map_err(|error| format!("invalid territory for {}: {error}", def.id))
+            .map_err(|error| format!("invalid territory for {}: {error}", def.id))?;
+        for region in &def.regions {
+            if let Some(names) = &region.territory_names {
+                authored
+                    .get_or_insert_default()
+                    .regions
+                    .insert(region.id.clone(), names.clone());
+            }
+        }
+        Ok(authored)
     }
 
     pub(super) fn with_sites(&self, def: &MapSkeletonDef) -> Option<MapSkeletonDef> {

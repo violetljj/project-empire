@@ -5,6 +5,7 @@ import { ICONS, SELECTION_ART } from './icon-data.js';
 import { createMinimap } from './minimap.js';
 import { createCity } from './city.js';
 import { createSession } from './session.js';
+import { createForecast } from './forecast.js';
 
 const host = window.chrome?.webview;
 // In the game the browser client's art is served as https://ui.empire/; reviewed in a plain browser
@@ -456,11 +457,13 @@ function render(next) {
   renderOutcome();
   city.render(state);
   session.render(state);
+  forecast.render(state);
   requestAnimationFrame(publish);
 }
 
 for (const k of ['food', 'wood', 'gold', 'stone', 'pop']) $(`ico-${k}`).innerHTML = hudIcon(k);
 const city = createCity({ hudIcon, esc, put, putHtml });
+const forecast = createForecast({ esc, putHtml });
 const session = createSession({ hudIcon, esc, send, live: !!host, onLayout: () => requestAnimationFrame(publish) });
 $('ico-idle').innerHTML = hudIcon('idle');
 $('ico-idle-mil').innerHTML = hudIcon('sword');
@@ -539,6 +542,10 @@ if (host) {
   demos['demo-news'] = { ...demos['demo-many'], speed: 1, paused: false, notices: news };
   demos['demo-menu'] = { ...demos['demo-one'], tick: 15_380, speed: 1, paused: true };
   demos['demo-help'] = demos['demo-one'];
+  const spears = { ...base, names: { ...base.names, spearman: '长枪兵' },
+    selection: [...Array(8)].map((_, i) => ({ entityId: 30 + i, ownerId: 0, defId: 'spearman', kind: 'unit', hpPermille: 1000 })), productionQueue: [], actions: [] };
+  demos['demo-forecast'] = { ...spears, engagementForecast: { verdict: 'advantage', reason: 'counter', ourArchetype: 'spear', theirArchetype: 'heavy_cavalry' } };
+  demos['demo-forecast-bad'] = { ...spears, engagementForecast: { verdict: 'disadvantage', reason: 'numbers', ourArchetype: 'spear', theirArchetype: 'archer' } };
   const pick = () => {
     const name = location.hash.slice(1);
     render(demos[name] ?? demos['demo-one']);

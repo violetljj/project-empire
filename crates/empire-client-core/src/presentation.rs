@@ -35,6 +35,7 @@ pub struct InputPresentation {
     placement_def_id: Option<String>,
     placement_sites: Vec<BuildPreview>,
     order_echoes: Vec<OrderEcho>,
+    formation_line: Option<(Vec2, Vec2)>,
 }
 
 impl InputPresentation {
@@ -57,9 +58,21 @@ impl InputPresentation {
         &self.placement_sites
     }
 
+    /// The formation line being dragged: (start, end) on the ground, (x, z) in map tiles.
+    pub fn formation_line(&self) -> Option<(Vec2, Vec2)> {
+        self.formation_line
+    }
+
     /// The latest local submissions, sorted by increasing sequence number.
     pub fn order_echoes(&self) -> &[OrderEcho] {
         &self.order_echoes
+    }
+
+    /// Publishes the dragged formation line, only when it changed.
+    pub fn set_formation_line(mut presentation: Mut<'_, Self>, line: Option<(Vec2, Vec2)>) {
+        if presentation.formation_line != line {
+            presentation.formation_line = line;
+        }
     }
 
     /// Publishes only changed fields so consumers can rely on Bevy change detection.
