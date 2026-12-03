@@ -20,7 +20,7 @@ LEGEND = [
     ("block", "#ba9263", "Dirt / road"), ("block", "#767e84", "Rock"),
     ("block", "#32658b", "Water"), ("block", "#e3ae7c", "Bridge"), ("block", "#fcc430", "Gold"),
     ("block", "#dfe1e4", "Stone"), ("block", "#d16343", "Food"),
-    ("cross", "#eaceff", "Sacred / relic"), ("start", WHITE, "Spawn"),
+    ("cross", "#eaceff", "Sacred / relic / market"), ("start", WHITE, "Spawn"),
 ]
 
 GOLD_DRAW = ("#ffe45b", "Gold draw")
