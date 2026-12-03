@@ -40,6 +40,7 @@ pub(in crate::rules) struct TerritoryConfig {
 pub(super) struct HegemonyThresholds {
     pub economy: Option<EconomicThreshold>,
     pub min_region_permille: Option<i32>,
+    pub diplomatic_hold_ticks: Option<i32>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -51,10 +52,13 @@ pub(super) struct EconomicThreshold {
 }
 
 impl TerritoryConfig {
-    pub fn load(registry: &ContentRegistry) -> Result<Self, EngineError> {
+    pub fn load(registry: &ContentRegistry, map_template: &str) -> Result<Self, EngineError> {
         let value = limited_war_params(registry)
             .ok_or_else(|| EngineError("desktop pack must define limited_war".into()))?;
-        let config: Self = serde_json::from_value(value)?;
+        let params = value["maps"][map_template]
+            .get("limitedWar")
+            .unwrap_or(&value);
+        let config = Self::deserialize(params)?;
         if config.capture_ticks == 0
             || !(1..=256).contains(&config.capture_radius_tiles)
             || !(1..=100).contains(&config.region_loss_weariness)
@@ -64,6 +68,9 @@ impl TerritoryConfig {
                 hegemony
                     .min_region_permille
                     .is_some_and(|n| !(1..=1000).contains(&n))
+                    || hegemony.diplomatic_hold_ticks.is_some_and(|n| n <= 0)
+                    || (hegemony.diplomatic_hold_ticks.is_some()
+                        && hegemony.min_region_permille.is_none())
                     || hegemony.economy.as_ref().is_some_and(|e| {
                         e.min_guarded_trade_routes <= 0 || e.min_wealth <= 0 || e.hold_ticks <= 0
                     })
@@ -84,6 +91,9 @@ impl TerritoryConfig {
             self.tribute_gold,
             self.tribute_interval_ticks as i32,
             thresholds.and_then(|h| h.min_region_permille).unwrap_or(0),
+            thresholds
+                .and_then(|h| h.diplomatic_hold_ticks)
+                .unwrap_or(0),
             economic.map_or(0, |e| e.min_guarded_trade_routes),
             economic.map_or(0, |e| e.min_wealth),
             economic.map_or(0, |e| e.hold_ticks),

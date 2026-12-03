@@ -2,11 +2,12 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use empire_contracts::generated::{
     EntityActionState, HegemonyProgress, HegemonyProgressDiplomacy, HegemonyProgressEconomy,
+    VictoryMode,
 };
 
 use crate::{engine::World, math::StateHasher};
 
-use super::{Region, config::HegemonyThresholds, living, region_at};
+use super::{Region, Territory, config::HegemonyThresholds, living, region_at};
 use crate::rules::diplomacy::sovereign;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -18,7 +19,7 @@ pub struct HegemonyStatus {
 #[derive(Default)]
 pub(super) struct Hegemony {
     routes: BTreeMap<u32, Route>,
-    economy: BTreeMap<i32, Economy>,
+    seats: BTreeMap<i32, SeatProgress>,
 }
 
 struct Route {
@@ -49,9 +50,36 @@ impl Route {
 }
 
 #[derive(Default)]
-struct Economy {
+struct SeatProgress {
     guarded_routes: i32,
-    held_ticks: i32,
+    economic_ticks: i32,
+    diplomatic_ticks: i32,
+}
+
+impl SeatProgress {
+    fn status(&self, thresholds: Option<&HegemonyThresholds>) -> HegemonyStatus {
+        let economic_hold = thresholds
+            .and_then(|t| t.economy.as_ref())
+            .map(|e| e.hold_ticks);
+        let diplomatic_hold = thresholds.and_then(|t| t.diplomatic_hold_ticks);
+        HegemonyStatus {
+            economic: Some(self.economic_ticks) == economic_hold,
+            diplomatic: Some(self.diplomatic_ticks) == diplomatic_hold,
+        }
+    }
+}
+
+fn region_threshold(controlled: i32, total: i32, threshold: Option<i32>) -> bool {
+    threshold
+        .is_some_and(|share| i64::from(controlled) * 1000 >= i64::from(total) * i64::from(share))
+}
+
+fn remaining(held: i32, duration: Option<i32>) -> Option<i32> {
+    duration.filter(|_| held > 0).map(|ticks| ticks - held)
+}
+
+fn advance(held: i32, duration: Option<i32>) -> i32 {
+    duration.map_or(0, |ticks| held.saturating_add(1).min(ticks))
 }
 
 fn wealth(world: &World, viewer: i32) -> i32 {
@@ -63,12 +91,7 @@ fn wealth(world: &World, viewer: i32) -> i32 {
 }
 
 impl Hegemony {
-    pub fn step(
-        &mut self,
-        world: &World,
-        regions: &[Region],
-        thresholds: Option<&HegemonyThresholds>,
-    ) {
+    fn guarded_routes(&mut self, world: &World, regions: &[Region]) -> BTreeSet<(i32, u32, u32)> {
         let guarded_regions: BTreeSet<_> = regions
             .iter()
             .enumerate()
@@ -136,69 +159,128 @@ impl Hegemony {
             }
             self.routes.insert(cart.id, route);
         }
+        guarded_routes
+    }
+
+    fn step(
+        &mut self,
+        world: &World,
+        regions: &[Region],
+        thresholds: Option<&HegemonyThresholds>,
+    ) -> Option<(i32, &'static str)> {
+        let guarded_routes = self.guarded_routes(world, regions);
+        let thresholds = thresholds.filter(|_| {
+            world.config.victory_mode.unwrap_or(VictoryMode::Standard) == VictoryMode::Standard
+        });
         let economic = thresholds.and_then(|t| t.economy.as_ref());
+        let region_target = thresholds.and_then(|t| t.min_region_permille);
+        let diplomatic_hold = thresholds.and_then(|t| t.diplomatic_hold_ticks);
+        let mut controlled = BTreeMap::<i32, i32>::new();
+        for seat in regions.iter().filter_map(|r| r.controller) {
+            *controlled.entry(sovereign(world, seat)).or_default() += 1;
+        }
+        // Simultaneous finishes resolve in seat order, then economy before diplomacy.
+        let mut winner = None;
         for (&seat, player) in &world.players {
             if player.defeated {
-                self.economy.remove(&seat);
+                self.seats.remove(&seat);
                 continue;
             }
-            let progress = self.economy.entry(seat).or_default();
+            let progress = self.seats.entry(seat).or_default();
             progress.guarded_routes = guarded_routes
                 .range((seat, 0, 0)..=(seat, u32::MAX, u32::MAX))
                 .count() as i32;
-            progress.held_ticks = economic
+            let economic_hold = economic
                 .filter(|target| {
                     progress.guarded_routes >= target.min_guarded_trade_routes
                         && wealth(world, seat) >= target.min_wealth
                 })
-                .map_or(0, |target| {
-                    progress.held_ticks.saturating_add(1).min(target.hold_ticks)
-                });
+                .map(|target| target.hold_ticks);
+            let holds_regions = region_threshold(
+                controlled.get(&seat).copied().unwrap_or(0),
+                regions.len() as i32,
+                region_target,
+            );
+            progress.economic_ticks = advance(progress.economic_ticks, economic_hold);
+            progress.diplomatic_ticks = advance(
+                progress.diplomatic_ticks,
+                diplomatic_hold.filter(|_| holds_regions),
+            );
+            let status = progress.status(thresholds);
+            if status.economic {
+                winner.get_or_insert((seat, "economic_hegemony"));
+            } else if status.diplomatic {
+                winner.get_or_insert((seat, "diplomatic_hegemony"));
+            }
+        }
+        winner
+    }
+}
+
+impl Territory {
+    pub(super) fn step_hegemony(&mut self, world: &mut World) {
+        if let Some((seat, reason)) =
+            self.hegemony
+                .step(world, &self.regions, self.config.hegemony.as_ref())
+        {
+            let team = world.players[&sovereign(world, seat)].team;
+            super::super::victory::finish(world, team, reason);
         }
     }
 
-    pub fn progress(
-        &self,
-        world: &World,
-        regions: &[Region],
-        viewer: i32,
-    ) -> Option<HegemonyProgress> {
+    pub(crate) fn progress(&self, world: &World, viewer: i32) -> Option<HegemonyProgress> {
         world.players.get(&viewer)?;
-        let economy = self.economy.get(&viewer);
-        let control = regions.iter().filter(|r| {
+        let seats = &self.hegemony.seats;
+        let own = seats.get(&viewer);
+        let thresholds = self.config.hegemony.as_ref();
+        let economic_hold = thresholds
+            .and_then(|t| t.economy.as_ref())
+            .map(|e| e.hold_ticks);
+        let diplomatic_hold = thresholds.and_then(|t| t.diplomatic_hold_ticks);
+        // Only the earliest deadline on each route is public. Stocks and route counts stay local.
+        let economy_clock = seats
+            .values()
+            .filter_map(|s| remaining(s.economic_ticks, economic_hold))
+            .min();
+        let diplomacy_clock = seats
+            .values()
+            .filter_map(|s| remaining(s.diplomatic_ticks, diplomatic_hold))
+            .min();
+        let control = self.regions.iter().filter(|r| {
             r.controller
                 .is_some_and(|seat| sovereign(world, seat) == viewer)
         });
         Some(HegemonyProgress {
             economy: HegemonyProgressEconomy {
-                guarded_trade_routes: economy.map_or(0, |e| e.guarded_routes),
-                held_ticks: economy.map_or(0, |e| e.held_ticks),
+                guarded_trade_routes: own.map_or(0, |s| s.guarded_routes),
+                held_ticks: own.map_or(0, |s| s.economic_ticks),
                 wealth: wealth(world, viewer),
+                threshold_met: economy_clock.is_some(),
+                countdown_ticks: economy_clock,
             },
             diplomacy: HegemonyProgressDiplomacy {
                 controlled_regions: control.count() as i32,
-                total_regions: regions.len() as i32,
+                total_regions: self.regions.len() as i32,
+                threshold_met: diplomacy_clock.is_some(),
+                countdown_ticks: diplomacy_clock,
             },
         })
     }
 
-    pub fn status(
-        progress: &HegemonyProgress,
-        thresholds: Option<&HegemonyThresholds>,
-    ) -> HegemonyStatus {
-        HegemonyStatus {
-            economic: thresholds
-                .and_then(|t| t.economy.as_ref())
-                .is_some_and(|target| progress.economy.held_ticks >= target.hold_ticks),
-            diplomatic: thresholds
-                .and_then(|t| t.min_region_permille)
-                .is_some_and(|target| {
-                    i64::from(progress.diplomacy.controlled_regions) * 1000
-                        >= i64::from(progress.diplomacy.total_regions) * i64::from(target)
-                }),
-        }
+    pub(crate) fn status(&self, world: &World, viewer: i32) -> Option<HegemonyStatus> {
+        world.players.get(&viewer)?;
+        let empty = SeatProgress::default();
+        Some(
+            self.hegemony
+                .seats
+                .get(&viewer)
+                .unwrap_or(&empty)
+                .status(self.config.hegemony.as_ref()),
+        )
     }
+}
 
+impl Hegemony {
     pub fn write_hash(&self, hash: &mut StateHasher) {
         hash.write_int(self.routes.len() as i32);
         for (&id, route) in &self.routes {
@@ -213,11 +295,12 @@ impl Hegemony {
                 }
             }
         }
-        hash.write_int(self.economy.len() as i32);
-        for (&seat, economy) in &self.economy {
+        hash.write_int(self.seats.len() as i32);
+        for (&seat, progress) in &self.seats {
             hash.write_int(seat);
-            hash.write_int(economy.guarded_routes);
-            hash.write_int(economy.held_ticks);
+            hash.write_int(progress.guarded_routes);
+            hash.write_int(progress.economic_ticks);
+            hash.write_int(progress.diplomatic_ticks);
         }
     }
 }
