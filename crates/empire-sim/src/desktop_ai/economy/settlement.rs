@@ -1,4 +1,6 @@
-use empire_contracts::generated::{AgeId, CityNeed, EntityDef, ResourceType, SimCommand};
+use empire_contracts::generated::{
+    AgeId, CityNeed, EntityDef, ResourceType, SimCommand, WorkPriority, WorkplaceStopReason,
+};
 
 use crate::engine::VisibleEntityView;
 
@@ -125,8 +127,10 @@ pub(super) fn build(sites: &Sites, center: &VisibleEntityView) -> Option<SimComm
                 .own_entities
                 .iter()
                 .find(|e| e.hp > 0 && e.def_id == farm_id)?;
-            if count(sites, &manor.id) == 0 {
-                return sites.build(manor, tile(farm_site), 2, 4);
+            if count(sites, &manor.id) == 0
+                && let Some(order) = sites.build(manor, tile(farm_site), 2, 5)
+            {
+                return Some(order);
             }
             if let Some(tithe) = &estate.tithe
                 && let Some(collector) = sites.view.resolved_defs.get(&tithe.collector_def_id)
@@ -137,10 +141,18 @@ pub(super) fn build(sites: &Sites, center: &VisibleEntityView) -> Option<SimComm
                     .own_entities
                     .iter()
                     .find(|e| e.hp > 0 && e.def_id == manor.id)
+                && let Some(order) = sites.build_within(collector, manor_site, estate.radius_tiles)
             {
-                return sites.build_within(collector, manor_site, estate.radius_tiles);
+                return Some(order);
             }
         }
+    }
+
+    if let Some((gold_id, gold)) = workplace(sites, ResourceType::Gold)
+        && needs_mine(sites, gold_id)
+        && let Some(order) = sites.build(gold, origin, 3, 8)
+    {
+        return Some(order);
     }
 
     if sites.view.age != AgeId::Dark
@@ -206,6 +218,58 @@ pub(super) fn build(sites: &Sites, center: &VisibleEntityView) -> Option<SimComm
         }
     }
     None
+}
+
+pub(super) fn staff_gold(sites: &Sites) -> Option<SimCommand> {
+    let residents = &sites.city.city.resident_counts;
+    if residents.working + residents.hauling < 6 {
+        return None;
+    }
+    let filled_food = sites.view.own_entities.iter().any(|site| {
+        sites.city.workplaces.get(&site.def_id) == Some(&ResourceType::Food)
+            && sites
+                .city
+                .places
+                .get(&site.id)
+                .and_then(|place| place.workers.as_ref())
+                .is_some_and(|workers| workers.assigned > 0)
+    });
+    if !filled_food {
+        return None;
+    }
+    let primary = sites.view.own_entities.iter().find(|site| {
+        site.hp > 0
+            && site.is_complete
+            && sites.city.workplaces.get(&site.def_id) == Some(&ResourceType::Gold)
+    })?;
+    let workers = sites.city.places.get(&primary.id)?.workers.as_ref()?;
+    (workers.assigned < workers.slots && workers.priority != WorkPriority::High).then_some(
+        SimCommand::SetWorkPriority {
+            player_id: sites.view.player_id,
+            queued: None,
+            building_id: primary.id,
+            priority: WorkPriority::High,
+        },
+    )
+}
+
+fn needs_mine(sites: &Sites, def_id: &str) -> bool {
+    let mut mines = sites
+        .view
+        .own_entities
+        .iter()
+        .filter(|site| site.hp > 0 && site.def_id == def_id);
+    let Some(mine) = mines.next() else {
+        return true;
+    };
+    mine.is_complete
+        && sites.city.city.resident_counts.idle >= 2
+        && mines.next().is_none()
+        && sites
+            .city
+            .places
+            .get(&mine.id)
+            .is_some_and(|place| place.stop_reason == Some(WorkplaceStopReason::Blocked))
 }
 
 pub(super) fn work_slots(sites: &Sites) -> Option<SimCommand> {
