@@ -1,16 +1,15 @@
 import { existsSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
 import type { Document } from '@gltf-transform/core';
+import { desktopBuildingAtlases } from '../../../packages/assets-gen/src/desktop-models.js';
 
 /** Single-mesh buildings (TASK-239 follow-up): one `MAT_BUILDING_ATLAS` primitive per building. */
 const ATLAS_MATERIAL = 'MAT_BUILDING_ATLAS';
-const atlases = fileURLToPath(new URL('../../../packages/assets-gen/blender/v2/authoring/building-atlases/', import.meta.url));
 
 /** The atlas-packed source for a desktop building model, when one has been authored. */
 export function buildingAtlasModel(file: string) {
   const id = /^models\/v2\/(v2_[a-z0-9_]+)\.glb$/.exec(file)?.[1];
-  const source = id === undefined ? undefined : resolve(atlases, `${id}.glb`);
+  const source = id === undefined ? undefined : resolve(desktopBuildingAtlases, `${id}.glb`);
   return source !== undefined && existsSync(source) ? { id: id!, source } : undefined;
 }
 

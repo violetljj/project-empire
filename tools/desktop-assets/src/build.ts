@@ -3,7 +3,7 @@ import { parseArgs } from 'node:util';
 import { queueJob } from '../../job-lock/run.mjs';
 import { selectAssets } from '../../../packages/assets-gen/src/asset-catalogue.js';
 import { assetsDir } from '../../../packages/assets-gen/src/blender-runtime.js';
-import { desktopRegimentModels } from '../../../packages/assets-gen/src/desktop-models.js';
+import { desktopBuildingFiles, desktopRegimentModels } from '../../../packages/assets-gen/src/desktop-models.js';
 import { readDesktopVerticalModels } from '../../../packages/assets-gen/src/model-manifests.js';
 import { buildVerticalSlice, v2BuildingSpecs } from './build-v2.js';
 import { repo, syncDesktopAssets } from './pipeline.js';
@@ -19,6 +19,7 @@ if (terms.includes('')) throw new Error('--only expects a nonempty comma-separat
 const vertical = terms.filter(term => term.startsWith('v2_'));
 const legacy = terms.filter(term => !term.startsWith('v2_'));
 const buildAll = terms.length === 0;
+const authoredModels = [...desktopRegimentModels, ...desktopBuildingFiles];
 const legacyArgs = [
   ...(values.list ? ['--list'] : []),
   ...(values['skip-previews'] ? ['--skip-previews'] : []),
@@ -40,7 +41,7 @@ async function build() {
     if (buildAll || vertical.length) {
       const known = new Set([
         ...[...v2BuildingSpecs(), ...readDesktopVerticalModels(assetsDir)].map(entry => entry.id),
-        ...desktopRegimentModels.map(entry => entry.id),
+        ...authoredModels.map(entry => entry.id),
       ]);
       for (const id of [...known].sort()) if (buildAll || vertical.includes(id)) console.log(`${id} · Blackwood v2`);
     }
@@ -53,8 +54,9 @@ async function build() {
     ...(buildAll || legacy.length ? selectAssets(legacy).recipes.map(recipe => recipe.model.url) : []),
     ...verticalModels.map(entry => entry.url),
   ].map(url => url.slice('/assets/'.length));
-  files.push(...desktopRegimentModels.filter(entry => buildAll || vertical.includes(entry.id)).map(entry => entry.file));
-  const result = await syncDesktopAssets({ files });
+  files.push(...authoredModels.filter(entry => buildAll || vertical.includes(entry.id)).map(entry => entry.file));
+  const buildingsOnly = !buildAll && terms.every(id => desktopBuildingFiles.some(entry => entry.id === id));
+  const result = await syncDesktopAssets({ files, materials: buildingsOnly ? false : undefined });
   if (result.failures.length) process.exitCode = 1;
   if (!values['skip-previews'] && verticalModels.length) {
     runScript('packages/assets-gen/src/inspect-asset.ts', [
