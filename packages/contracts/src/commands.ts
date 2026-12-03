@@ -224,6 +224,11 @@ export const SimCommandSchema = z.discriminatedUnion('type', [
     mode: AutopilotModeSchema.optional(),
   }),
   BaseCommandSchema.extend({
+    type: z.literal('set_delegation'),
+    module: z.enum(['economy', 'military', 'diplomacy']),
+    delegated: z.boolean(),
+  }),
+  BaseCommandSchema.extend({
     type: z.literal('set_campaign_directive'),
     directive: z
       .object({

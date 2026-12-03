@@ -79,6 +79,13 @@ pub enum CityNeed {
     Protection,
 }
 
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct DesktopDelegation {
+    pub economy: bool,
+    pub military: bool,
+    pub diplomacy: bool,
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub enum DesktopEntityActivity {
     #[serde(rename = "idle")]
@@ -343,6 +350,8 @@ pub struct DesktopHudState {
     pub defeated: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub mechanics: Option<DesktopHudMechanics>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub delegation: Option<DesktopDelegation>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub inspect: Option<DesktopHudInspect>,
     #[serde(rename = "civId", skip_serializing_if = "Option::is_none")]

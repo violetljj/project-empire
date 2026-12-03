@@ -171,6 +171,16 @@ pub enum SimCommandSetPlayerAutopilotDifficulty {
     Grandmaster,
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub enum SimCommandSetDelegationModule {
+    #[serde(rename = "economy")]
+    Economy,
+    #[serde(rename = "military")]
+    Military,
+    #[serde(rename = "diplomacy")]
+    Diplomacy,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct SimCommandSetCampaignDirectiveDirective {
     pub kind: CampaignDirectiveKind,
@@ -629,6 +639,15 @@ pub enum SimCommand {
         #[serde(skip_serializing_if = "Option::is_none")]
         mode: Option<AutopilotMode>,
     },
+    #[serde(rename = "set_delegation")]
+    SetDelegation {
+        #[serde(rename = "playerId")]
+        player_id: i32,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        queued: Option<bool>,
+        module: SimCommandSetDelegationModule,
+        delegated: bool,
+    },
     #[serde(rename = "set_campaign_directive")]
     SetCampaignDirective {
         #[serde(rename = "playerId")]
@@ -805,6 +824,7 @@ impl SimCommand {
             Self::Trade { player_id, .. } => *player_id,
             Self::MapFlare { player_id, .. } => *player_id,
             Self::SetPlayerAutopilot { player_id, .. } => *player_id,
+            Self::SetDelegation { player_id, .. } => *player_id,
             Self::SetCampaignDirective { player_id, .. } => *player_id,
             Self::AttackGround { player_id, .. } => *player_id,
             Self::UseAbility { player_id, .. } => *player_id,
@@ -863,6 +883,7 @@ impl SimCommand {
             Self::Trade { .. } => "trade",
             Self::MapFlare { .. } => "map_flare",
             Self::SetPlayerAutopilot { .. } => "set_player_autopilot",
+            Self::SetDelegation { .. } => "set_delegation",
             Self::SetCampaignDirective { .. } => "set_campaign_directive",
             Self::AttackGround { .. } => "attack_ground",
             Self::UseAbility { .. } => "use_ability",
