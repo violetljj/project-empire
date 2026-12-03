@@ -255,6 +255,7 @@ fn actor_ids(command: &SimCommand) -> impl Iterator<Item = i64> + '_ {
         | ToggleAutoShelter { .. }
         | MapFlare { .. }
         | SetPlayerAutopilot { .. }
+        | SetDelegation { .. }
         | SetCampaignDirective { .. }
         | EnactEdict { .. }
         | SetEconomicPolicy { .. }
