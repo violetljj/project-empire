@@ -27,6 +27,22 @@ fn toggle(player_id: i32, module: Module, delegated: bool) -> SimCommand {
     }
 }
 
+#[test]
+#[ignore = "three delegated modules in a full Blackwood match and 1200 continued ticks"]
+fn slice_match_save_restores_all_three_deputies() -> Result<(), Box<dyn Error>> {
+    let (registry, config) = opening(TEST_REGISTRY, 1000)?;
+    let runner = EngineRunner::new(Engine::new_live(Arc::new(registry), config)?, 0);
+    crate::saves::tests::verify_continuation(runner, 6010, |tick| match tick {
+        0 => [Module::Economy, Module::Military, Module::Diplomacy]
+            .into_iter()
+            .map(|module| toggle(0, module, true))
+            .collect(),
+        6012 => vec![toggle(0, Module::Diplomacy, false)],
+        6028 => vec![toggle(0, Module::Diplomacy, true)],
+        _ => Vec::new(),
+    })
+}
+
 fn hud(runner: &EngineRunner) -> HudState {
     let mut frame = WorldView {
         tick: runner.engine().world().tick,
