@@ -1,3 +1,5 @@
+mod acceptance;
+
 use std::{
     error::Error,
     sync::{Arc, Mutex},
@@ -269,7 +271,7 @@ fn verify_replays(
         Ok::<_, empire_sim::engine::EngineError>(replay.state_hash())
     };
     let (one, two) = std::thread::scope(|scope| {
-        let job = scope.spawn(&play);
+        let job = scope.spawn(play);
         let two = play();
         (job.join().expect("replay worker"), two)
     });
