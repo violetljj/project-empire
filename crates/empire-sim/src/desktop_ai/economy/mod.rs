@@ -13,6 +13,10 @@ use self::{civilization::Relocation, placement::Sites, view::tagged};
 
 pub const DECISION_TICKS: u32 = 24;
 
+pub(super) fn decision_beat(tick: u32, owner: i32) -> bool {
+    (tick + (owner.max(0) as u32 % DECISION_TICKS) * 4).is_multiple_of(DECISION_TICKS)
+}
+
 /// A seat's outstanding relocation is the only information it cannot infer from its current view.
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -22,7 +26,7 @@ pub struct Controller {
 
 impl Controller {
     pub fn should_decide(&self, tick: u32, owner: i32) -> bool {
-        (tick + (owner.max(0) as u32 % DECISION_TICKS) * 4).is_multiple_of(DECISION_TICKS)
+        decision_beat(tick, owner)
     }
 
     pub fn decide(&mut self, view: &PlayerView) -> Vec<SimCommand> {

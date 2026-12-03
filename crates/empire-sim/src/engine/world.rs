@@ -166,6 +166,7 @@ pub struct AlliedFlareView {
     pub note: Option<String>,
 }
 pub struct World {
+    pub(crate) delegation: crate::desktop_ai::delegation::Delegation,
     pub(crate) mechanics: Option<crate::mechanics::Mechanics>,
     pub(crate) territory: Option<crate::rules::Territory>,
     pub residents: Option<crate::economy::residents::Residents>,

@@ -147,6 +147,7 @@ pub fn state_hash(w: &World) -> u32 {
     if let Some(territory) = &w.territory {
         territory.write_hash(w, &mut h);
     }
+    w.delegation.write_hash(&mut h);
     if w.treaty_remaining_ticks > 0 {
         h.write_string("treaty");
         h.write_int(w.treaty_remaining_ticks)

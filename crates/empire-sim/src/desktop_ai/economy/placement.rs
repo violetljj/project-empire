@@ -1,5 +1,5 @@
 use empire_contracts::{
-    generated::{EntityDef, EntityDefFootprintShape, EntityKind, SimCommand},
+    generated::{EntityActionState, EntityDef, EntityDefFootprintShape, EntityKind, SimCommand},
     map::TerrainType,
 };
 
@@ -25,16 +25,23 @@ impl Plot {
         }
     }
 
-    fn overlaps(self, other: Self) -> bool {
-        self.x < other.x + other.width
-            && other.x < self.x + self.width
-            && self.y < other.y + other.height
-            && other.y < self.y + self.height
-    }
-
     fn footprint(self) -> impl Iterator<Item = (i32, i32)> {
         (self.y..self.y + self.height)
             .flat_map(move |y| (self.x..self.x + self.width).map(move |x| (x, y)))
+    }
+
+    fn center_milli(self) -> (i64, i64) {
+        (
+            i64::from(self.x) * 1000 + i64::from(self.width) * 500,
+            i64::from(self.y) * 1000 + i64::from(self.height) * 500,
+        )
+    }
+
+    fn center_is_blocked(self, parked: &[(i64, i64)]) -> bool {
+        let (x, y) = self.center_milli();
+        parked
+            .iter()
+            .any(|&(ux, uy)| (x - ux).pow(2) + (y - uy).pow(2) <= 1000_i64.pow(2))
     }
 }
 
@@ -42,38 +49,63 @@ pub(super) fn tile(entity: &VisibleEntityView) -> (i32, i32) {
     (entity.x.div_euclid(1000), entity.y.div_euclid(1000))
 }
 
+fn board_index(view: &PlayerView, x: i32, y: i32) -> Option<usize> {
+    (x >= 0 && x < view.map_width && y >= 0 && y < view.map_height)
+        .then_some((y * view.map_width + x) as usize)
+}
+
 pub(super) struct Sites<'a> {
     pub view: &'a PlayerView,
     pub city: &'a CityView,
-    occupied: Vec<Plot>,
+    occupied: Vec<bool>,
+    parked: Vec<(i64, i64)>,
     influence: Vec<(i64, i64, i64)>,
 }
 
 impl<'a> Sites<'a> {
     pub(super) fn observe(view: &'a PlayerView, city: &'a CityView) -> Self {
-        let occupied = view
+        let mut parked = Vec::new();
+        let mut occupied = vec![false; (view.map_width * view.map_height) as usize];
+        for e in view
             .visible_entities()
-            .filter_map(|e| {
-                if e.hp <= 0 || e.garrisoned_in_id.is_some() {
-                    return None;
+            .filter(|e| e.hp > 0 && e.garrisoned_in_id.is_none())
+        {
+            let Some(def) = view.resolved_defs.get(&e.def_id) else {
+                continue;
+            };
+            if def.kind == EntityKind::Unit {
+                if e.action == EntityActionState::Idle
+                    && def.gatherer.is_none()
+                    && def.locomotion.is_some()
+                    && def.combat.is_some()
+                {
+                    parked.push((i64::from(e.x), i64::from(e.y)));
                 }
-                let def = view.resolved_defs.get(&e.def_id)?;
-                if def.kind == EntityKind::Unit {
-                    return None;
-                }
-                let width = e.footprint_tiles_x.or(def.footprint.tiles_x).unwrap_or(1);
-                let height = e.footprint_tiles_y.or(def.footprint.tiles_y).unwrap_or(1);
-                let (x, y) = if def.footprint.shape == EntityDefFootprintShape::Grid {
-                    (
-                        (e.x - 500 * width).div_euclid(1000),
-                        (e.y - 500 * height).div_euclid(1000),
-                    )
-                } else {
-                    tile(e)
-                };
-                Some(Plot { x, y, width, height })
+                continue;
+            }
+            let width = e.footprint_tiles_x.or(def.footprint.tiles_x).unwrap_or(1);
+            let height = e.footprint_tiles_y.or(def.footprint.tiles_y).unwrap_or(1);
+            let (x, y) = if def.footprint.shape == EntityDefFootprintShape::Grid {
+                (
+                    (e.x - 500 * width).div_euclid(1000),
+                    (e.y - 500 * height).div_euclid(1000),
+                )
+            } else {
+                tile(e)
+            };
+            for (x, y) in (Plot {
+                x,
+                y,
+                width,
+                height,
             })
-            .collect();
+            .footprint()
+            {
+                if let Some(index) = board_index(view, x, y) {
+                    occupied[index] = true;
+                }
+            }
+        }
         let influence = city
             .rules
             .as_ref()
@@ -100,12 +132,14 @@ impl<'a> Sites<'a> {
             view,
             city,
             occupied,
+            parked,
             influence,
         }
     }
 
     fn fits(&self, def: &EntityDef, plot: Plot) -> bool {
-        if self.occupied.iter().any(|&other| plot.overlaps(other)) {
+        // Residents approach the center of passable foundations, including farms.
+        if !def.footprint.blocks_movement && plot.center_is_blocked(&self.parked) {
             return false;
         }
         let (mut lowest, mut highest) = (i32::MAX, i32::MIN);
@@ -116,6 +150,9 @@ impl<'a> Sites<'a> {
             .and_then(|rules| rules.influence.as_ref())
             .is_some_and(|rules| !rules.exempt_building_def_ids.contains(&def.id));
         plot.footprint().all(|(x, y)| {
+            if board_index(self.view, x, y).is_none_or(|index| self.occupied[index]) {
+                return false;
+            }
             let Some(elevation) = self.view.tile_elevation(x, y) else {
                 return false;
             };
@@ -196,8 +233,7 @@ impl<'a> Sites<'a> {
         for dy in -radius..=radius {
             for dx in -radius..=radius {
                 let plot = Plot::new(cx + dx, cy + dy, def);
-                let x = i64::from(plot.x) * 1000 + i64::from(plot.width) * 500;
-                let y = i64::from(plot.y) * 1000 + i64::from(plot.height) * 500;
+                let (x, y) = plot.center_milli();
                 let dist = (x - i64::from(anchor.x)).pow(2) + (y - i64::from(anchor.y)).pow(2);
                 if dist <= radius_sq
                     && nearest.is_none_or(|(best, _)| dist < best)
@@ -227,5 +263,23 @@ impl<'a> Sites<'a> {
         def.cost
             .as_ref()
             .is_some_and(|cost| crate::economy::contains(&self.view.resources, cost))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Plot;
+
+    #[test]
+    fn a_parked_scout_blocks_the_center_of_a_passable_foundation() {
+        let farm = Plot {
+            x: 12,
+            y: 40,
+            width: 3,
+            height: 3,
+        };
+        let scout = [(13_500, 41_500)];
+        assert!(farm.center_is_blocked(&scout));
+        assert!(!Plot { x: 14, ..farm }.center_is_blocked(&scout));
     }
 }

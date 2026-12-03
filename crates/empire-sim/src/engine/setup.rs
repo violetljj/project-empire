@@ -102,6 +102,7 @@ pub(super) fn assemble(
         config.reveal_mode.unwrap_or(RevealMode::Normal),
     );
     let mut w = World {
+        delegation: Default::default(),
         mechanics,
         territory,
         regiments,

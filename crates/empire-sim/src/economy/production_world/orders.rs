@@ -29,7 +29,7 @@ fn unique_unit(civilization: &serde_json::Value, id: &str) -> bool {
         || row_contains(civilization, "extraUniqueUnitIds", id)
 }
 
-pub(super) fn unit_available(world: &World, owner: &Player, id: &str) -> bool {
+pub(crate) fn unit_available(world: &World, owner: &Player, id: &str) -> bool {
     let own = civ(world, owner);
     !row_contains(own, "disabledEntityIds", id)
         && mechanics::influence::available(world, owner.player_id, id)

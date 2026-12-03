@@ -18,6 +18,7 @@ pub struct PublicSeat {
 #[derive(Clone, Debug)]
 pub struct PlayerView {
     pub(crate) desktop_city: Option<crate::desktop_ai::economy::CityView>,
+    pub(crate) desktop_recruits: Vec<crate::desktop_ai::Recruit>,
     pub regiments: Vec<RegimentView>,
     pub regions: Option<Vec<RegionView>>,
     pub tick: u32,
@@ -178,6 +179,7 @@ impl World {
         let ratings = super::power::ratings(self);
         let mut view = PlayerView {
             desktop_city: None,
+            desktop_recruits: Vec::new(),
             regiments: Vec::new(),
             regions: self.region_views(id),
             tick: self.tick,
@@ -281,8 +283,13 @@ impl World {
                     *m.entry(from).or_default() += amount;
                     m
                 }),
-            military_delegated: p.is_ai
-                || (p.autopilot_enabled && p.autopilot_mode != Some(AutopilotMode::Economy)),
+            military_delegated: self.desktop_delegation(id).map_or_else(
+                || {
+                    p.is_ai
+                        || (p.autopilot_enabled && p.autopilot_mode != Some(AutopilotMode::Economy))
+                },
+                |delegation| delegation.military,
+            ),
             allied_flares: self
                 .recent_flares
                 .iter()
