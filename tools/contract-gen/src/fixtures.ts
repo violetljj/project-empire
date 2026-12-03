@@ -1,7 +1,8 @@
 import { readFileSync } from 'node:fs';
 import type { ZodType } from 'zod';
 import {
-  AssetManifestSchema, ClientNetMessageSchema, ContentPackSchema, DesktopHudOutcomeSchema,
+  AssetManifestSchema, ClientNetMessageSchema, ContentPackSchema, DesktopHudActionRequestSchema,
+  DesktopHudOutcomeSchema, DesktopHudSaveSlotSchema,
   HegemonyProgressSchema, LockstepTurnBundleSchema,
   MapDocumentSchema, NetRoomConfigSchema, NetRoomStateSchema, NetSeatStateSchema, PlayerHudStateSchema,
   RenderSnapshotSchema, ReplayDocumentSchema, ServerNetMessageSchema, SimCommandSchema, SimEventSchema,
@@ -15,7 +16,9 @@ const schemas = {
   AssetManifest: AssetManifestSchema,
   ClientNetMessage: ClientNetMessageSchema,
   ContentPack: ContentPackSchema,
+  DesktopHudActionRequest: DesktopHudActionRequestSchema,
   DesktopHudOutcome: DesktopHudOutcomeSchema,
+  DesktopHudSaveSlot: DesktopHudSaveSlotSchema,
   HegemonyProgress: HegemonyProgressSchema,
   LockstepTurnBundle: LockstepTurnBundleSchema,
   MapDocument: MapDocumentSchema,
@@ -129,6 +132,14 @@ export function fixtures(): Fixture[] {
       }],
     }),
     fixture('ContentPack', 'live base content pack', BASE_CONTENT_PACK),
+    fixture('DesktopHudActionRequest', 'save the current match', { actionId: 'save_game', slot: 'quick', name: '黑林' }),
+    fixture('DesktopHudActionRequest', 'load a saved match', { actionId: 'load_game', slot: 'quick' }),
+    fixture('DesktopHudActionRequest', 'delete a saved match', { actionId: 'delete_save', slot: 'quick' }),
+    fixture('DesktopHudActionRequest', 'list saved matches', { actionId: 'list_saves' }),
+    fixture('DesktopHudSaveSlot', 'save metadata with a Unix millisecond timestamp', {
+      slot: 'quick', name: '黑林', savedAt: 1_796_285_000_000, tick: 12_000,
+      mapName: '黑林隘道', civs: ['aegis_kingdom', 'steppe_khanate'], autosave: false,
+    }),
     fixture('AssetManifest', 'current browser asset manifest', readJson('packages/client/public/assets/manifest.json')),
     fixture('RenderSnapshot', 'live two-seat render snapshot with Uint8Array fog', snapshot),
     fixture('PlayerHudState', 'live HUD seat', hud),

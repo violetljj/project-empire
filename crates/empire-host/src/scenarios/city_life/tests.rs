@@ -66,6 +66,8 @@ fn unselected_house_plan_is_built_by_residents_in_city_life() {
 
     let request = DesktopHudActionRequest {
         action_id: "build/house".into(),
+        slot: None,
+        name: None,
     };
     let mut poor_view = view.clone();
     Arc::make_mut(poor_view.player_view.as_mut().unwrap()).resources.wood = 0;

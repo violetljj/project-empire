@@ -96,6 +96,8 @@ mod tests {
     fn click(hud: &HudState, building: u32, suffix: &str) -> Option<SimCommand> {
         let request = DesktopHudActionRequest {
             action_id: format!("workers/{building}/{suffix}"),
+            slot: None,
+            name: None,
         };
         match hud.resolve(&request, &mut CancelGate::default())? {
             HudAction::Command(order) => Some(order.clone()),

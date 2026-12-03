@@ -180,9 +180,13 @@ fn idle_hud_actions_count_and_cycle_selectable_units() {
     let mut gate = CancelGate::default();
     let villager = DesktopHudActionRequest {
         action_id: "select/idle_villager".into(),
+        slot: None,
+        name: None,
     };
     let military = DesktopHudActionRequest {
         action_id: "select/idle_military".into(),
+        slot: None,
+        name: None,
     };
     let Some(HudAction::Target(HudTarget::SelectIdle(role @ IdleSelection::Villager))) =
         state.resolve(&villager, &mut gate)
@@ -241,6 +245,8 @@ fn blackwood_hud_executes_a_local_queue_command_and_rejects_a_stale_cancel() {
     );
     let request = DesktopHudActionRequest {
         action_id: format!("train/{center}/villager"),
+        slot: None,
+        name: None,
     };
     let wire: Value = serde_json::from_str(&wire).expect("HUD wire");
     let action = |id: &str| {
@@ -279,6 +285,8 @@ fn blackwood_hud_executes_a_local_queue_command_and_rejects_a_stale_cancel() {
         .expect("opening villager");
     let build = DesktopHudActionRequest {
         action_id: "build/house".into(),
+        slot: None,
+        name: None,
     };
     let mut cancellations = CancelGate::default();
     assert!(state.resolve(&build, &mut cancellations).is_none());
@@ -329,6 +337,8 @@ fn blackwood_hud_executes_a_local_queue_command_and_rejects_a_stale_cancel() {
         .expect("cancel action");
     let cancel = DesktopHudActionRequest {
         action_id: action.id.clone(),
+        slot: None,
+        name: None,
     };
     assert!(matches!(
         trained.resolve(&cancel, &mut cancellations),
@@ -356,6 +366,8 @@ fn blackwood_hud_executes_a_local_queue_command_and_rejects_a_stale_cancel() {
             .expect("first cancel action")
             .id
             .clone(),
+        slot: None,
+        name: None,
     };
     let view =
         Arc::get_mut(fixture.player_view.as_mut().expect("fixture view")).expect("unique fixture");
