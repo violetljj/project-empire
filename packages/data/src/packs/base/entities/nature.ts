@@ -47,6 +47,39 @@ function beast(spec: BeastSpec): EntityDef {
   };
 }
 
+const SHEEP: EntityDef = {
+  id: 'sheep',
+  name: 'Sheep',
+  displayName: '绵羊',
+  kind: 'resource',
+  age: 'dark',
+  tags: ['resource', 'herdable', 'food'],
+  wildlifeBehavior: {
+    temperament: 'docile', aggroRadiusMilli: 0, leashRadiusMilli: 3000, chaseSpeedMilliPerTick: 60, bountyGold: 0,
+  },
+  trainTicks: 0,
+  buildTicks: 0,
+  populationCost: 0,
+  populationProvided: 0,
+  formationRank: 10,
+  footprint: {
+    shape: 'circle',
+    radiusMilli: 360,
+    passabilityMask: LAND_PASSABILITY,
+    blocksMovement: false,
+    isGate: false,
+  },
+  resourceNode: {
+    resourceType: 'food',
+    initialAmount: 135,
+    maxGatherers: 4,
+    clearsObstacleOnDeplete: false,
+    isFarm: false,
+  },
+  visionRadiusTiles: 2,
+  visualAssetKey: 'sheep',
+};
+
 export const GAIA_ENTITIES: EntityDef[] = [
   {
     id: 'pine_tree',
@@ -288,37 +321,14 @@ export const GAIA_ENTITIES: EntityDef[] = [
     visionRadiusTiles: 0,
     visualAssetKey: 'sakura_tree',
   },
+  SHEEP,
   {
-    id: 'sheep',
-    name: 'Sheep',
-    displayName: '绵羊',
-    kind: 'resource',
-    age: 'dark',
-    tags: ['resource', 'herdable', 'food'],
-    wildlifeBehavior: {
-      temperament: 'docile', aggroRadiusMilli: 0, leashRadiusMilli: 3000, chaseSpeedMilliPerTick: 60, bountyGold: 0,
-    },
-    trainTicks: 0,
-    buildTicks: 0,
-    populationCost: 0,
-    populationProvided: 0,
-    formationRank: 10,
-    footprint: {
-      shape: 'circle',
-      radiusMilli: 360,
-      passabilityMask: LAND_PASSABILITY,
-      blocksMovement: false,
-      isGate: false,
-    },
-    resourceNode: {
-      resourceType: 'food',
-      initialAmount: 135,
-      maxGatherers: 4,
-      clearsObstacleOnDeplete: false,
-      isFarm: false,
-    },
-    visionRadiusTiles: 2,
-    visualAssetKey: 'sheep',
+    // Preserve the food yield and grazing behavior of the midfield herd.
+    ...SHEEP,
+    id: 'wild_horse',
+    name: 'Wild Horse',
+    displayName: '野马',
+    visualAssetKey: 'wild_horse',
   },
   {
     id: 'deer',
