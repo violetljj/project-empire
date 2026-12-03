@@ -259,11 +259,59 @@ fn print_timing(label: &str, samples: &mut [u64]) {
     );
 }
 
+const CHECKPOINT_INTERVAL: usize = 100;
+
+fn commands_at<'a>(remaining: &mut &'a [TickCommandBundle], tick: u32) -> &'a [SimCommand] {
+    if let Some((batch, rest)) = remaining.split_first()
+        && batch.tick == tick
+    {
+        *remaining = rest;
+        return &batch.commands;
+    }
+    &[]
+}
+
+fn diagnose_checkpoint(
+    registry: &Arc<ContentRegistry>,
+    config: MatchConfig,
+    command_log: &[TickCommandBundle],
+    hashes: &[u32],
+    previous: usize,
+    failed: usize,
+) -> Result<(usize, u32, u32), Box<dyn Error>> {
+    let mut engine = Engine::new(Arc::clone(registry), config)?;
+    engine.add_system(EconomySystem::default());
+    engine.add_system(RulesSystem);
+    engine.add_system(MovementSystem::default());
+    engine.add_system(CombatSystem::default());
+    let mut orders = command_log;
+    // Seek using the original orders so diagnosis retains navigation and system state.
+    for (boundary, &expected) in hashes.iter().take(failed + 1).enumerate() {
+        if boundary != 0 {
+            engine.step(commands_at(&mut orders, (boundary - 1) as u32));
+            engine.world_mut().events.clear();
+        }
+        if boundary == previous && engine.state_hash() != expected {
+            return Err(
+                format!("diagnostic replay did not reproduce checkpoint {previous}").into(),
+            );
+        }
+        if boundary > previous {
+            let actual = engine.state_hash();
+            if actual != expected {
+                return Ok((boundary, expected, actual));
+            }
+        }
+    }
+    Err(format!("diagnostic replay did not reproduce the mismatch at checkpoint {failed}").into())
+}
+
 fn run(
     registry: &Arc<ContentRegistry>,
     path: &str,
     fail_fast: bool,
     progress_every: Option<NonZeroUsize>,
+    checkpoints: bool,
 ) -> Result<bool, Box<dyn Error>> {
     let replay_started = Instant::now();
     let Trace {
@@ -283,7 +331,7 @@ fn run(
         return Err("the trace needs an initial hash and a nonempty sample window".into());
     }
     let total_ticks = hashes.len() - 1;
-    let mut engine = Engine::new(Arc::clone(registry), config)?;
+    let mut engine = Engine::new(Arc::clone(registry), config.clone())?;
     let elapsed_ns = Arc::new(AtomicU64::new(0));
     engine.add_system(TimedEconomy {
         system: EconomySystem::default(),
@@ -308,13 +356,15 @@ fn run(
     }
     engine.add_system(CombatSystem::default());
 
-    let mut orders = command_log.iter().peekable();
+    let mut orders = command_log.as_slice();
     let mut first_mismatch = None;
+    let mut previous_checkpoint = 0;
+    let mut checked_boundaries = 0;
     let mut samples = Vec::with_capacity(hashes.len() - 1 - sample_start as usize);
     let mut ticks = Vec::with_capacity(samples.capacity());
     let mut large_ticks = Vec::new();
     let mut population = (usize::MAX, 0);
-    for (boundary, expected) in hashes.into_iter().enumerate() {
+    for (boundary, &expected) in hashes.iter().enumerate() {
         if boundary != 0 {
             let at = (boundary - 1) as u32;
             let sampled_population = (at >= sample_start).then(|| {
@@ -327,15 +377,7 @@ fn run(
                 population = (population.0.min(units), population.1.max(units));
                 units
             });
-            let commands = if orders.peek().is_some_and(|bundle| bundle.tick == at) {
-                orders
-                    .next()
-                    .expect("bundle tick was checked")
-                    .commands
-                    .as_slice()
-            } else {
-                &[]
-            };
+            let commands = commands_at(&mut orders, at);
             let started = sampled_population.map(|_| Instant::now());
             engine.step(commands);
             if let (Some(started), Some(units)) = (started, sampled_population) {
@@ -390,16 +432,39 @@ fn run(
                 );
             }
         }
-        if first_mismatch.is_none() {
+        if first_mismatch.is_none()
+            && (!checkpoints
+                || boundary.is_multiple_of(CHECKPOINT_INTERVAL)
+                || boundary == total_ticks)
+        {
+            checked_boundaries += 1;
             let actual = engine.state_hash();
             if actual != expected {
+                let mismatch = if checkpoints && boundary != 0 {
+                    eprintln!(
+                        "{path} checkpoint {boundary} differed; diagnosing after checkpoint {previous_checkpoint}"
+                    );
+                    diagnose_checkpoint(
+                        registry,
+                        config.clone(),
+                        &command_log,
+                        &hashes,
+                        previous_checkpoint,
+                        boundary,
+                    )?
+                } else {
+                    (boundary, expected, actual)
+                };
                 if fail_fast {
+                    let (boundary, expected, actual) = mismatch;
                     eprintln!(
                         "{path} first mismatch at boundary {boundary}, TS={expected}, Rust={actual}"
                     );
                     return Ok(false);
                 }
-                first_mismatch = Some((boundary, expected, actual));
+                first_mismatch = Some(mismatch);
+            } else {
+                previous_checkpoint = boundary;
             }
         }
         if let Some(interval) = progress_every
@@ -417,6 +482,7 @@ fn run(
     }
 
     let count = samples.len();
+    println!("FIXED_RULES_HASH_CHECKS {checked_boundaries}");
     println!(
         "{path} window=[{sample_start},{}) ticks={count} units={}..{} first_mismatch={first_mismatch:?} target_tps=80",
         sample_start as usize + count,
@@ -438,10 +504,20 @@ fn run(
 
 fn main() -> Result<(), Box<dyn Error>> {
     let mut args = std::env::args().skip(1).peekable();
-    let fail_fast = args.next_if_eq("--fail-fast").is_some();
+    let mut fail_fast = false;
+    let mut checkpoints = false;
+    let mut single_threaded = false;
+    while let Some(flag) = args.next_if(|arg| arg.starts_with("--")) {
+        match flag.as_str() {
+            "--fail-fast" => fail_fast = true,
+            "--checkpoints" => checkpoints = true,
+            "--single-threaded" => single_threaded = true,
+            _ => return Err(format!("unknown replay option {flag}").into()),
+        }
+    }
     let registry_path = args
         .next()
-        .ok_or("usage: economy-profile [--fail-fast] <registry.json> <trace.json>...")?;
+        .ok_or("usage: economy-profile [--fail-fast] [--checkpoints] [--single-threaded] <registry.json> <trace.json>...")?;
     let registry = Arc::new(ContentRegistry::from_json(&fs::read(registry_path)?)?);
     let progress_every = std::env::var("EMPIRE_FIXED_RULES_PROGRESS_EVERY")
         .ok()
@@ -451,7 +527,12 @@ fn main() -> Result<(), Box<dyn Error>> {
     let mut passed = true;
     for path in args {
         count += 1;
-        passed &= run(&registry, &path, fail_fast, progress_every)?;
+        let replay = || run(&registry, &path, fail_fast, progress_every, checkpoints);
+        passed &= if single_threaded {
+            empire_sim::batch::single_threaded(replay)?
+        } else {
+            replay()?
+        };
     }
     if count == 0 {
         return Err("provide at least one economy trace".into());
