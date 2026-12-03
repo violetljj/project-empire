@@ -1,18 +1,22 @@
 import { readFileSync } from 'node:fs';
 import type { ZodType } from 'zod';
 import {
-  AssetManifestSchema, ClientNetMessageSchema, ContentPackSchema, LockstepTurnBundleSchema,
+  AssetManifestSchema, ClientNetMessageSchema, ContentPackSchema, DesktopHudOutcomeSchema,
+  HegemonyProgressSchema, LockstepTurnBundleSchema,
   MapDocumentSchema, NetRoomConfigSchema, NetRoomStateSchema, NetSeatStateSchema, PlayerHudStateSchema,
   RenderSnapshotSchema, ReplayDocumentSchema, ServerNetMessageSchema, SimCommandSchema, SimEventSchema,
   type NetRoomState, type SimCommand,
 } from '../../../packages/contracts/src/index.js';
 import { BASE_CONTENT_PACK, ContentRegistry } from '../../../packages/data/src/index.js';
 import { SimEngine, generateStarterMap } from '../../../packages/sim/src/index.js';
+import hegemonyExamples from '../fixtures/hegemony-victories.json' with { type: 'json' };
 
 const schemas = {
   AssetManifest: AssetManifestSchema,
   ClientNetMessage: ClientNetMessageSchema,
   ContentPack: ContentPackSchema,
+  DesktopHudOutcome: DesktopHudOutcomeSchema,
+  HegemonyProgress: HegemonyProgressSchema,
   LockstepTurnBundle: LockstepTurnBundleSchema,
   MapDocument: MapDocumentSchema,
   NetRoomConfig: NetRoomConfigSchema,
@@ -110,6 +114,11 @@ export function fixtures(): Fixture[] {
   }
   return [
     ...matches,
+    ...Object.entries(hegemonyExamples).flatMap(([route, example]) => [
+      fixture('HegemonyProgress', route, example.progress),
+      fixture('SimEvent', route, example.gameOver),
+      fixture('DesktopHudOutcome', route, example.outcome),
+    ]),
     fixture('MapDocument', 'live blackwood map', map),
     fixture('MapDocument', 'bridge survey test map with a typed trigger', {
       ...bridged,

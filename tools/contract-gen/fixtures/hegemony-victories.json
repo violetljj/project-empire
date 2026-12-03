@@ -1,0 +1,18 @@
+{
+  "economic_hegemony": {
+    "progress": {
+      "economy": { "guardedTradeRoutes": 3, "wealth": 45000, "heldTicks": 287, "thresholdMet": true, "countdownTicks": 13 },
+      "diplomacy": { "controlledRegions": 2, "totalRegions": 8, "thresholdMet": false }
+    },
+    "gameOver": { "type": "game_over", "tick": 40000, "winnerTeam": 0, "reason": "economic_hegemony" },
+    "outcome": { "result": "victory", "tick": 40000, "reason": "economic_hegemony" }
+  },
+  "diplomatic_hegemony": {
+    "progress": {
+      "economy": { "guardedTradeRoutes": 0, "wealth": 600, "heldTicks": 0, "thresholdMet": false },
+      "diplomacy": { "controlledRegions": 7, "totalRegions": 8, "thresholdMet": true, "countdownTicks": 0 }
+    },
+    "gameOver": { "type": "game_over", "tick": 45000, "winnerTeam": 1, "reason": "diplomatic_hegemony" },
+    "outcome": { "result": "defeat", "tick": 45000, "reason": "diplomatic_hegemony" }
+  }
+}
