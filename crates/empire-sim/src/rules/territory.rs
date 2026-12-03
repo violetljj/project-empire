@@ -4,7 +4,7 @@ mod hegemony;
 use std::collections::{BTreeMap, BTreeSet};
 
 use empire_contracts::generated::{
-    EntityActionState, EntityKind, HegemonyProgress, MapDocument, RegionView, RegionViewCapture,
+    EntityActionState, EntityKind, MapDocument, RegionView, RegionViewCapture,
 };
 
 use crate::{
@@ -158,7 +158,7 @@ impl Territory {
             hash.write_byte(byte);
         }
         Ok(Self {
-            config: TerritoryConfig::load(registry)?,
+            config: TerritoryConfig::load(registry, &map.template_id)?,
             treaties: RegionalTreaties::default(),
             regions,
             knowledge: BTreeMap::new(),
@@ -311,15 +311,6 @@ impl Territory {
             .collect()
     }
 
-    pub(crate) fn progress(&self, world: &World, viewer: i32) -> Option<HegemonyProgress> {
-        self.hegemony.progress(world, &self.regions, viewer)
-    }
-
-    pub(crate) fn status(&self, world: &World, viewer: i32) -> Option<HegemonyStatus> {
-        let progress = self.progress(world, viewer)?;
-        Some(Hegemony::status(&progress, self.config.hegemony.as_ref()))
-    }
-
     pub(crate) fn write_hash(&self, world: &World, hash: &mut StateHasher) {
         hash.write_string("limited_war");
         hash.write_int(self.map_digest as i32);
@@ -355,11 +346,7 @@ pub(super) fn step(world: &mut World) {
     };
     if world.game_over.is_none() {
         capture(world, &mut territory);
-        territory.hegemony.step(
-            world,
-            &territory.regions,
-            territory.config.hegemony.as_ref(),
-        );
+        territory.step_hegemony(world);
         territory.observe(world);
     }
     world.territory = Some(territory);

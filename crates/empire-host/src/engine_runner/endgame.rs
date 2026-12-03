@@ -59,6 +59,8 @@ impl SeatEndgame {
                         Reason::Surrender
                     }
                     "conquest" => Reason::Conquest,
+                    "economic_hegemony" => Reason::EconomicHegemony,
+                    "diplomatic_hegemony" => Reason::DiplomaticHegemony,
                     "regicide" => Reason::Regicide,
                     "wonder" => Reason::Wonder,
                     "relics" => Reason::Relic,
