@@ -214,15 +214,19 @@ function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
-async function validateDesktopModels(models: ModelAssetEntry[]): Promise<void> {
-  if (!models.length) return;
-  const files = models.map(model => model.url.slice('/assets/'.length)).join(',');
-  const args = ['--import', 'tsx', 'tools/desktop-assets/src/convert.ts', '--validate', '--files', files];
+async function validateDesktopModels(models: ModelAssetEntry[], extraFiles: readonly string[]): Promise<void> {
+  const files = [...models.map(model => model.url.slice('/assets/'.length)), ...extraFiles];
+  if (!files.length) return;
+  const args = ['--import', 'tsx', 'tools/desktop-assets/src/convert.ts', '--validate', '--files', files.join(',')];
   const { stdout } = await promisify(execFile)(process.execPath, args, { cwd: REPO_ROOT, windowsHide: true });
   process.stdout.write(stdout);
 }
 
-export async function runValidator(argv: string[], publicDir = PUBLIC_DIR): Promise<number> {
+export async function runValidator(
+  argv: string[],
+  publicDir = PUBLIC_DIR,
+  extraDesktopModels: readonly { id: string; file: string }[] = [],
+): Promise<number> {
   const start = performance.now();
   const elapsed = () => Math.round(performance.now() - start);
   const manifestPath = path.join(publicDir, 'assets', 'manifest.json');
@@ -245,11 +249,13 @@ export async function runValidator(argv: string[], publicDir = PUBLIC_DIR): Prom
     const desktopModels = AssetManifestSchema.shape.models.parse(JSON.parse(animals));
     const desktopIds = new Set(desktopModels.map(model => model.id));
     models.push(...desktopModels);
+    let additionalModels = defaultAssets ? extraDesktopModels : [];
     if (values.only) {
       const ids = new Set(values.only.flatMap(list => list.split(',').map(id => id.trim())));
       if (ids.has('')) throw new Error('--only expects a nonempty comma-separated list of asset IDs.');
       models = models.filter(model => ids.has(model.id));
       for (const model of models) ids.delete(model.id);
+      additionalModels = additionalModels.filter(entry => ids.delete(entry.id));
       if (ids.size) throw new Error(`Unknown asset IDs: ${[...ids].join(', ')}`);
     }
     if (!values.quiet) console.log(`[asset-validator] Validating ${models.length} GLB models against ASSET_PIPELINE contract...`);
@@ -260,7 +266,7 @@ export async function runValidator(argv: string[], publicDir = PUBLIC_DIR): Prom
       console.error(`[asset-validator] FAILED: ${failures}/${models.length} asset(s) violated contract (${elapsed()} ms).`);
       return 1;
     }
-    if (defaultAssets) await validateDesktopModels(models);
+    if (defaultAssets) await validateDesktopModels(models, additionalModels.map(entry => entry.file));
     console.log(`[asset-validator] ALL ASSETS PASSED CONTRACT CHECKS. ${models.length}/${models.length} (${elapsed()} ms).`);
     return 0;
   } catch (error) {

@@ -57,15 +57,28 @@ fn vat_read(vertex_id: u32, frame: u32) -> VatPose {
 
 已用 Chrome WebGPU 编译参考着色器并运行一次整数纹理采样。两帧位置在 0 和 1 之间插值后 GPU 读回 X 为 0.5，解码归一化法线后 Z 为 1。Bevy 的 2,000 单位材质、绘制和动画吞吐还需由 TASK-218 实测。
 
-## 桌面单网格试点
+## 桌面单网格 VAT
 
-西欧和草原的村民、长枪兵、盾剑兵在桌面角色导出后合并 primitive。合并按原 primitive 和顶点顺序拼接索引，保留切线、蒙皮和动作。原 UV 用各材质的纹素坐标平移到图集内。底色、法线、ORM 共用图集布局，每块周围留 32 纹素采样边。底色 Alpha 保留纹章裁切，ORM 的 Alpha 在村民模型中存放 glTF 高光强度。
+桌面 VAT 单位按原 primitive 和顶点顺序拼接索引，保留蒙皮和动作。单面材质下只为原标记为双面的三角形追加反绕序几何。背面的蒙皮权重和贴图坐标与正面一致，法线反向并翻转切线手性。
 
-`MAT_VAT_ATLAS` 的 `COLOR_0.r` 是阵营色遮罩，`1` 对应原 `MAT_TEAM_COLOR` 的三角形，`0` 对应其余部分。VAT 绑定的 `teamColorAttribute` 为 `COLOR_0.r`，`vertexOffset` 为 `0`。运行时需要关闭常规 glTF 顶点色乘法，把 R 用于阵营着色。士兵的单一材质使用 Alpha Mask 保留纹章。整个网格共用双面设置，西欧盾剑兵原来的单面盾面随整网格使用双面材质。
+底色、法线和 ORM 共用图集布局，默认最高保留原纹素密度的 75%，每块留 16 纹素采样边。使用第二套 UV 的烘焙 AO 另有紧凑图集。底色 Alpha 保留纹章和鬃毛的裁切，ORM 的 Alpha 承载 glTF 高光强度。
 
-已有多 primitive 桌面 GLB 可以单独转烘。源目录还需包含 `vat/<id>/vat.json`，供脚本读取原采样率。审片使用相同动作时刻、镜头、光照与蓝色阵营着色。
+`MAT_VAT_ATLAS` 的 `COLOR_0.r` 为阵营色遮罩。原 `MAT_TEAM_COLOR` 的三角形为 `1`，其余为 `0`。VAT 的唯一绑定将 `teamColorAttribute` 设为 `COLOR_0.r`，`vertexOffset` 设为 `0`。
+
+转烘时，源目录需包含 `vat/<id>/vat.json`。已有 VAT 贴图齐全且原 GLB 哈希相同的情况下，脚本可以直接展开背面采样并复用原正面采样。审片对比使用相同动作时刻、镜头、光照和阵营色。
 
 ```powershell
 blender -b -t 3 --python-exit-code 1 --python packages/assets-gen/vat/single_mesh.py -- --source "<原目录>" --output "<产物目录>" v2_villager_west_europe
 blender -b -t 5 --python-exit-code 1 --python packages/assets-gen/vat/review_single_mesh.py -- --before "<原目录>" --after "<产物目录>" --output "<审片目录>" v2_villager_west_europe
 ```
+
+## 编队动作
+
+`regiment_clips.py` 在单网格单位的原骨架上追加动作。`--models` 指向还未加入编队动作且含匹配 VAT 的单网格目录。`--references` 指向合图前的装备 GLB，脚本用它定位枪杆，并从苍穹轻骑旗手取旗面与纹章来制作苍穹长枪、重骑的旗手。
+
+```powershell
+blender -b -t 3 --python-exit-code 1 --python packages/assets-gen/blender/v2/regiment_clips.py -- --models "<单网格输入>" --references "<原装备 GLB>" --output "<产物目录>" v2_spearman_west_europe v2_knight_west_europe
+blender -b -t 4 --python-exit-code 1 --python packages/assets-gen/blender/v2/regiment_review.py -- --models "<产物目录>" --output "<审片目录>" brace charge recoil
+```
+
+已有 VAT 的单位只重采样新增动作，并按新的全动作包络重新编码旧位置帧。新旗手会烘焙全部动作。审片卡直接从产出的 VAT 贴图解码。
