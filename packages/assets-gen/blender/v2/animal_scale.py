@@ -4,6 +4,7 @@ import json
 import struct
 
 
+WILD_HORSE_BODY_LENGTH = 1.38
 TARGET_LENGTH_TILES = {
     "v2_sheep": .67,
     "v2_gray_wolf": .64,
@@ -11,6 +12,9 @@ TARGET_LENGTH_TILES = {
     "v2_brown_bear": 1.03,
     "v2_ox": 1.33,
     "v2_camel": 1.53,
+    "v2_wild_horse": WILD_HORSE_BODY_LENGTH,
+    "v2_wild_horse_chestnut": WILD_HORSE_BODY_LENGTH,
+    "v2_wild_horse_gray": WILD_HORSE_BODY_LENGTH,
 }
 
 

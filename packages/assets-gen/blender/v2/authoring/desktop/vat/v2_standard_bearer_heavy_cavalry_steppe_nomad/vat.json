@@ -2,7 +2,7 @@
   "formatVersion": 1,
   "assetId": "v2_standard_bearer_heavy_cavalry_steppe_nomad",
   "blenderVersion": "5.3.0",
-  "sourceSha256": "4b418d4956f1e2f6309c5821568aaf23ef098c7f9994989ab7713e424858dd64",
+  "sourceSha256": "74aa64e0715ebb2c2e45bec1ebc5e8c3c9ba9295725a1f072d73fe747eba0505",
   "fps": 30,
   "vertices": 11482,
   "frames": 332,
@@ -47,7 +47,7 @@
   },
   "textureBytes": {
     "positions.png": 4807639,
-    "normals.png": 7747945
+    "normals.png": 7735702
   },
   "gpuBytesRgba16PlusRg16": 48955392,
   "clips": [
@@ -82,7 +82,7 @@
       "durationSeconds": 1.5416666269302368,
       "loopByDefault": true,
       "maxBakedPositionErrorMm": 0.02326119691133499,
-      "maxBakedNormalErrorDegrees": 0.0036668461545239965,
+      "maxBakedNormalErrorDegrees": 0.003646160709491337,
       "maxMidpointPositionErrorMm": 3.359048843383789,
       "maxMidpointNormalErrorDegrees": 37.78415879269194,
       "midpointNormalSamples": {
