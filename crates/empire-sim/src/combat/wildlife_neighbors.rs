@@ -8,7 +8,9 @@ use crate::nav::{LAND, SpatialHashGrid, clear_sweep};
 
 use super::{
     point, sq_distance, tagged,
-    wildlife::{Animal, STEP, set_height_position, travel_profile, within_pasture},
+    wildlife::{
+        Animal, STEP, exclude_building_tiles, set_height_position, travel_profile, within_pasture,
+    },
 };
 
 pub(super) const WILDLIFE_GAP: i32 = 140;
@@ -23,16 +25,15 @@ pub(super) struct UnitArea {
 }
 
 impl UnitArea {
-    pub fn rebuild(&mut self, world: &World) {
+    pub fn rebuild(&mut self, world: &World) -> BTreeSet<usize> {
         self.grid.clear();
         self.claimed.clear();
         self.max_radius = 0;
+        let mut exclusions = BTreeSet::new();
         for unit in world.entities.iter() {
-            if unit.garrisoned_in_id.is_some() {
-                continue;
-            }
             let def = world.get_def_for_entity(unit);
-            if def.kind != EntityKind::Unit {
+            exclude_building_tiles(world, unit, def, &mut exclusions);
+            if def.kind != EntityKind::Unit || unit.garrisoned_in_id.is_some() {
                 continue;
             }
             if let Some(target) = unit.gather_target_id {
@@ -54,6 +55,7 @@ impl UnitArea {
                 .max(def.footprint.radius_milli.unwrap_or(300));
             self.grid.insert_or_update(unit.id as i32, unit.x, unit.y);
         }
+        exclusions
     }
 
     pub fn observe(&self, world: &World, animal: &mut Animal) {

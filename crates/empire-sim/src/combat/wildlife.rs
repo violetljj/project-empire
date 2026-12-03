@@ -8,7 +8,8 @@ use crate::engine::{Entity, World};
 use crate::math::{atan2_milli_deg, cos_deg_milli, milli_to_tile, sin_deg_milli};
 use crate::nav::{LAND, TravelProfile, clear_sweep, exit_point, plan_route};
 use empire_contracts::generated::{
-    EntityActionState as Action, EntityKind, Vec2i, WildlifeBehaviorDefTemperament as Temperament,
+    EntityActionState as Action, EntityDef, EntityKind, Vec2i,
+    WildlifeBehaviorDefTemperament as Temperament,
 };
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -54,21 +55,29 @@ impl Wildlife {
 fn grazing_exclusions(world: &World) -> BTreeSet<usize> {
     let mut indices = BTreeSet::new();
     for e in world.entities.iter() {
-        let (Some(x), Some(y)) = (e.tile_x, e.tile_y) else {
-            continue;
-        };
-        let def = world.get_def_for_entity(e);
-        if def.kind != EntityKind::Building || def.footprint.blocks_movement {
-            continue;
-        }
-        let (w, h) = footprint(e, def);
-        for y in y..y + h {
-            for x in x..x + w {
-                indices.insert(world.nav.index(x, y));
-            }
-        }
+        exclude_building_tiles(world, e, world.get_def_for_entity(e), &mut indices);
     }
     indices
+}
+
+pub(super) fn exclude_building_tiles(
+    world: &World,
+    e: &Entity,
+    def: &EntityDef,
+    indices: &mut BTreeSet<usize>,
+) {
+    if def.kind != EntityKind::Building || def.footprint.blocks_movement {
+        return;
+    }
+    let (Some(x), Some(y)) = (e.tile_x, e.tile_y) else {
+        return;
+    };
+    let (w, h) = footprint(e, def);
+    for y in y..y + h {
+        for x in x..x + w {
+            indices.insert(world.nav.index(x, y));
+        }
+    }
 }
 
 pub(super) fn travel_profile<'a>(
@@ -268,8 +277,7 @@ impl Wildlife {
         if animals.is_empty() {
             return;
         }
-        self.space.rebuild(world);
-        let excludes = grazing_exclusions(world);
+        let excludes = self.space.rebuild(world);
         for animal in &mut animals {
             self.space.observe(world, animal);
         }

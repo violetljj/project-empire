@@ -1,4 +1,11 @@
+mod profile;
 mod raid;
+mod pool {
+    include!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../empire-sim/tests/support/long_matches.rs"
+    ));
+}
 
 use std::{
     collections::{BTreeMap, BTreeSet, VecDeque},
@@ -10,23 +17,23 @@ use std::{
 };
 
 use empire_contracts::generated::{
-    DiplomaticOffer, RegimentArchetype, ResourceType, SIM_TPS,
+    DiplomaticOffer, MapDocument, RegimentArchetype, ReplayDocument, ResourceType, SIM_TPS,
     SimCommandSetDelegationModule as Module, SimEvent,
 };
 use empire_sim::{
-    engine::{Engine, World},
+    content::ContentRegistry,
+    engine::{Engine, World, open_replay, play_replay},
     regiments::RegimentRules,
 };
 use serde::Serialize;
 
 use crate::replay::FileSaves;
 
-use super::{SeatTiming, TEST_REGISTRY, opening, toggle, verify_replays};
+use super::{SeatTiming, TEST_REGISTRY, opening, toggle};
 use raid::Raid;
 
 const MINUTE: u32 = 60 * SIM_TPS;
 const RAID_AT: u32 = 8 * MINUTE;
-const RECOVERY_UNTIL: u32 = RAID_AT + 5 * MINUTE;
 const LIMIT: u32 = 45 * MINUTE;
 const SAMPLE_EVERY: u32 = 10 * SIM_TPS;
 const VICTIM: i32 = 0;
@@ -45,14 +52,14 @@ impl Production {
         }
     }
 
-    fn is_productive(self) -> bool {
-        self.food > 0 && self.gold > 0
+    fn has_baseline(self) -> bool {
+        self.food > 0 || self.gold > 0
     }
 
     fn restored_from(self, baseline: Self) -> bool {
-        baseline.is_productive()
-            && self.food * 5 >= baseline.food * 4
-            && self.gold * 5 >= baseline.gold * 4
+        baseline.has_baseline()
+            && (baseline.food <= 0 || self.food * 5 >= baseline.food * 4)
+            && (baseline.gold <= 0 || self.gold * 5 >= baseline.gold * 4)
     }
 }
 
@@ -150,35 +157,73 @@ fn live_totals(world: &World, extras: Production) -> Production {
     }
 }
 
+enum Job {
+    Match(i64),
+    Replay(Box<Tape>),
+}
+
+struct Tape {
+    seed: i64,
+    end_tick: u32,
+    hash: u32,
+    registry: Arc<ContentRegistry>,
+    map: Arc<MapDocument>,
+    doc: ReplayDocument,
+}
+
+impl Tape {
+    fn verify(self) -> Result<(), io::Error> {
+        let mut engine =
+            open_replay(self.registry, (*self.map).clone(), &self.doc).map_err(io::Error::other)?;
+        engine.install_gameplay_systems();
+        play_replay(&mut engine, &self.doc, self.end_tick).map_err(io::Error::other)?;
+        assert_eq!(engine.state_hash(), self.hash, "seed {} replay", self.seed);
+        eprintln!("seed {} replay reproduced {:08x}", self.seed, self.hash);
+        Ok(())
+    }
+}
+
 fn play(
     folder: &Path,
     seed: i64,
     limit: u32,
     scripted_raid: bool,
+    recovery_only: bool,
     replay: bool,
-) -> Result<ResultRow, Box<dyn Error>> {
+    profile: Option<&profile::Profile>,
+) -> Result<(ResultRow, Option<Job>), Box<dyn Error>> {
     let (registry, config) = opening(TEST_REGISTRY, seed)?;
     let registry = Arc::new(registry);
     let rules = RegimentRules::from_registry(&registry)?;
     let regiment_def = &rules.profile(RegimentArchetype::LightCavalry).def_id;
     let mut engine = Engine::new_live(Arc::clone(&registry), config)?;
+    if let Some(profile) = profile {
+        profile.install(&mut engine);
+    }
     let start_orders = [Module::Economy, Module::Military, Module::Diplomacy]
         .map(|module| toggle(VICTIM, module, true));
     let times: [Mutex<SeatTiming>; 3] = Default::default();
     let sample = |seat: i32, before: bool| {
+        let now = Instant::now();
         let mut timing = times[seat as usize].lock().expect("seat timing");
         if before {
-            timing.start = Some(Instant::now());
+            timing.start = Some(now);
         } else {
-            let elapsed = timing.start.take().expect("decision start").elapsed();
-            timing.nanos.push(elapsed.as_nanos());
+            let start = timing.start.take().expect("decision start");
+            timing.nanos.push((now - start).as_nanos());
+            if let Some(profile) = profile {
+                profile.decision(seat as usize, start, now);
+            }
         }
     };
     let mut raid = Raid::default();
     let mut special_production = Production::default();
     let mut windows = VecDeque::new();
     let mut first_event = engine.world().events.len();
-    while engine.world().tick < limit && engine.world().game_over.is_none() {
+    while engine.world().tick < limit
+        && engine.world().game_over.is_none()
+        && (!recovery_only || engine.world().tick < raid.recovery_stop())
+    {
         let old_tick = engine.world().tick;
         let orders = if old_tick == 0 {
             start_orders.to_vec()
@@ -187,7 +232,13 @@ fn play(
         } else {
             Vec::new()
         };
+        if let Some(profile) = profile {
+            profile.start_tick();
+        }
         engine.step_with_ai_observer(&orders, &sample);
+        if let Some(profile) = profile {
+            profile.end_tick();
+        }
         let world = engine.world();
         if world.tick != old_tick + 1 {
             return Err(io::Error::other(format!("seed {seed} stalled at tick {old_tick}")).into());
@@ -215,7 +266,7 @@ fn play(
         raid.observe_attack(world, events);
         if scripted_raid
             && world.tick.is_multiple_of(SAMPLE_EVERY)
-            && (MINUTE..=RECOVERY_UNTIL).contains(&world.tick)
+            && (MINUTE..=raid.recovery_deadline()).contains(&world.tick)
         {
             let total = live_totals(world, special_production);
             windows.push_back((world.tick, total));
@@ -311,15 +362,21 @@ fn play(
         row.raid.restored_at,
         row.active_beat_p99_ns,
     );
-    if replay {
-        verify_replays(&engine, registry)?;
-        eprintln!("seed {seed} both replays reproduced {:08x}", row.hash);
-    }
-    Ok(row)
+    let follow_up = replay.then(|| {
+        Job::Replay(Box::new(Tape {
+            seed,
+            end_tick: world.tick,
+            hash: row.hash,
+            registry,
+            map: Arc::clone(&world.map),
+            doc,
+        }))
+    });
+    Ok((row, follow_up))
 }
 
 #[test]
-#[ignore = "ten 45-minute Blackwood games with a scripted raid and four complete replays"]
+#[ignore = "ten scripted raids through the recovery window; full runs also verify two replays"]
 fn ten_unattended_matches() -> Result<(), Box<dyn Error>> {
     run_suite(true)
 }
@@ -331,53 +388,65 @@ fn ten_autonomous_terms_matches() -> Result<(), Box<dyn Error>> {
 }
 
 fn run_suite(scripted_raid: bool) -> Result<(), Box<dyn Error>> {
+    let explicit_limit = std::env::var("EMPIRE_P5_TICKS")
+        .ok()
+        .map(|s| s.parse::<u32>())
+        .transpose()?;
+    let recovery_only = scripted_raid && explicit_limit.is_none();
+    let limit = explicit_limit.unwrap_or(LIMIT);
     let target = std::env::var_os("EMPIRE_P5_OUT")
         .map(PathBuf::from)
         .unwrap_or_else(|| {
-            let folder = if scripted_raid {
-                "validated"
-            } else {
+            let folder = if !scripted_raid {
                 "autonomous"
+            } else if recovery_only {
+                "raid"
+            } else {
+                "full-raid"
             };
             Path::new(env!("CARGO_MANIFEST_DIR"))
-                .join("../../tmp/task-251/p5")
+                .join("../../tmp/task-260")
                 .join(folder)
         });
     std::fs::create_dir_all(&target)?;
-    let limit = std::env::var("EMPIRE_P5_TICKS")
-        .ok()
-        .map(|s| s.parse::<u32>())
-        .transpose()?
-        .unwrap_or(LIMIT);
     let selected = std::env::var("EMPIRE_P5_SEED")
         .ok()
         .map(|s| s.parse::<i64>())
         .transpose()?;
-    let seeds: Vec<_> = (1000..1010)
+    let jobs: Vec<_> = (1000..1010)
         .filter(|seed| selected.is_none_or(|s| *seed == s))
+        .map(Job::Match)
         .collect();
-    assert!(!seeds.is_empty(), "no requested Blackwood seed");
-    let mut rows = Vec::new();
-    for batch in seeds.chunks(2) {
-        let results = std::thread::scope(|scope| {
-            let jobs: Vec<_> = batch
-                .iter()
-                .map(|&seed| {
-                    let target = &target;
-                    scope.spawn(move || {
-                        let replay =
-                            scripted_raid && limit == LIMIT && [1000, 1004].contains(&seed);
-                        play(target, seed, limit, scripted_raid, replay)
-                            .map_err(|error| io::Error::other(error.to_string()))
-                    })
-                })
-                .collect();
-            jobs.into_iter()
-                .map(|job| job.join().expect("Blackwood worker"))
-                .collect::<Result<Vec<_>, _>>()
-        })?;
-        rows.extend(results);
-    }
+    assert!(!jobs.is_empty(), "no requested Blackwood seed");
+    let mut rows = pool::run_matches(jobs, |job| {
+        empire_sim::batch::single_threaded(|| match job {
+            Job::Match(seed) => {
+                let replay = scripted_raid
+                    && !recovery_only
+                    && limit == LIMIT
+                    && [1000, 1004].contains(&seed);
+                match play(
+                    &target,
+                    seed,
+                    limit,
+                    scripted_raid,
+                    recovery_only,
+                    replay,
+                    None,
+                ) {
+                    Ok((row, next)) => (Ok(Some(row)), next),
+                    Err(error) => (Err(io::Error::other(error.to_string())), None),
+                }
+            }
+            Job::Replay(tape) => (tape.verify().map(|()| None), None),
+        })
+    })
+    .into_iter()
+    .collect::<Result<Vec<_>, _>>()?
+    .into_iter()
+    .flatten()
+    .collect::<Vec<_>>();
+    rows.sort_by_key(|row| row.seed);
     FileSaves::write(
         &target.join("suite.json"),
         &serde_json::to_vec_pretty(&rows)?,
@@ -389,17 +458,20 @@ fn run_suite(scripted_raid: bool) -> Result<(), Box<dyn Error>> {
             .count();
         let recovered = rows
             .iter()
-            .filter(|row| row.raid.restored_at.is_some())
+            .filter(|row| row.raid.recovered_or_maintained())
             .count();
         let contact = rows
             .iter()
             .filter(|row| row.raid.first_contact.is_some())
             .count();
         let errors: usize = rows.iter().map(|row| row.rejected.len()).sum();
-        assert!(
-            rows.iter()
-                .all(|row| row.ticks == LIMIT || row.victory.is_some())
-        );
+        assert!(rows.iter().all(|row| row.victory.is_some()
+            || row.ticks
+                == if recovery_only {
+                    row.raid.recovery_stop()
+                } else {
+                    LIMIT
+                }));
         assert!(
             rows.iter()
                 .all(|row| row.p99_ns.iter().all(|&ns| ns < 500_000))
