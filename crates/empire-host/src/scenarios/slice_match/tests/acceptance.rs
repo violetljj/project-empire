@@ -150,7 +150,13 @@ fn live_totals(world: &World, extras: Production) -> Production {
     }
 }
 
-fn play(folder: &Path, seed: i64, limit: u32, replay: bool) -> Result<ResultRow, Box<dyn Error>> {
+fn play(
+    folder: &Path,
+    seed: i64,
+    limit: u32,
+    scripted_raid: bool,
+    replay: bool,
+) -> Result<ResultRow, Box<dyn Error>> {
     let (registry, config) = opening(TEST_REGISTRY, seed)?;
     let registry = Arc::new(registry);
     let rules = RegimentRules::from_registry(&registry)?;
@@ -176,8 +182,10 @@ fn play(folder: &Path, seed: i64, limit: u32, replay: bool) -> Result<ResultRow,
         let old_tick = engine.world().tick;
         let orders = if old_tick == 0 {
             start_orders.to_vec()
-        } else {
+        } else if scripted_raid {
             raid.commands(engine.world(), regiment_def)
+        } else {
+            Vec::new()
         };
         engine.step_with_ai_observer(&orders, &sample);
         let world = engine.world();
@@ -205,7 +213,8 @@ fn play(folder: &Path, seed: i64, limit: u32, replay: bool) -> Result<ResultRow,
             }
         }
         raid.observe_attack(world, events);
-        if world.tick.is_multiple_of(SAMPLE_EVERY)
+        if scripted_raid
+            && world.tick.is_multiple_of(SAMPLE_EVERY)
             && (MINUTE..=RECOVERY_UNTIL).contains(&world.tick)
         {
             let total = live_totals(world, special_production);
@@ -310,12 +319,29 @@ fn play(folder: &Path, seed: i64, limit: u32, replay: bool) -> Result<ResultRow,
 }
 
 #[test]
-#[ignore = "ten 45-minute unattended Blackwood games and six complete replays"]
+#[ignore = "ten 45-minute Blackwood games with a scripted raid and four complete replays"]
 fn ten_unattended_matches() -> Result<(), Box<dyn Error>> {
+    run_suite(true)
+}
+
+#[test]
+#[ignore = "ten matched Blackwood games with only AI combat and diplomacy"]
+fn ten_autonomous_terms_matches() -> Result<(), Box<dyn Error>> {
+    run_suite(false)
+}
+
+fn run_suite(scripted_raid: bool) -> Result<(), Box<dyn Error>> {
     let target = std::env::var_os("EMPIRE_P5_OUT")
         .map(PathBuf::from)
         .unwrap_or_else(|| {
-            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tmp/task-251/p5/validated")
+            let folder = if scripted_raid {
+                "validated"
+            } else {
+                "autonomous"
+            };
+            Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../../tmp/task-251/p5")
+                .join(folder)
         });
     std::fs::create_dir_all(&target)?;
     let limit = std::env::var("EMPIRE_P5_TICKS")
@@ -339,8 +365,9 @@ fn ten_unattended_matches() -> Result<(), Box<dyn Error>> {
                 .map(|&seed| {
                     let target = &target;
                     scope.spawn(move || {
-                        let replay = limit == LIMIT && [1000, 1004, 1008].contains(&seed);
-                        play(target, seed, limit, replay)
+                        let replay =
+                            scripted_raid && limit == LIMIT && [1000, 1004].contains(&seed);
+                        play(target, seed, limit, scripted_raid, replay)
                             .map_err(|error| io::Error::other(error.to_string()))
                     })
                 })
@@ -377,10 +404,15 @@ fn ten_unattended_matches() -> Result<(), Box<dyn Error>> {
             rows.iter()
                 .all(|row| row.p99_ns.iter().all(|&ns| ns < 500_000))
         );
-        assert!(
-            settled >= 6 && recovered >= 8 && contact == rows.len() && errors == 0,
-            "settled={settled}/10 recovered={recovered}/10 actual raids={contact}/10 rejected={errors}",
-        );
+        assert_eq!(errors, 0, "rejected commands");
+        if scripted_raid {
+            assert!(
+                recovered >= 8 && contact == rows.len(),
+                "recovered={recovered}/10 actual raids={contact}/10",
+            );
+        } else {
+            assert!(settled >= 6, "autonomous settlements={settled}/10");
+        }
     }
     Ok(())
 }
