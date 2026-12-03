@@ -7,7 +7,8 @@ import { ALL_EXTENSIONS } from '@gltf-transform/extensions';
 import { dequantize } from '@gltf-transform/functions';
 import draco3d from 'draco3dgltf';
 import sharp from 'sharp';
-import { authoredDesktopModel, desktopAnimalModels, desktopRegimentModels } from '../../../packages/assets-gen/src/desktop-models.js';
+import { authoredDesktopModel, desktopAnimalModels, desktopBuildingFiles, desktopBuildingModels,
+  desktopRegimentModels } from '../../../packages/assets-gen/src/desktop-models.js';
 import { syncAuthoredVat } from './authored-vat.js';
 import { buildingAtlasModel, foldBuildingGrime } from './building-atlas.js';
 import { optionalRead, publish, sha } from './files.js';
@@ -187,7 +188,8 @@ export async function syncDesktopAssets(options: Options = {}) {
   const files = options.files ?? [
     ...(await glbs(join(source, 'models'))).map(path => relative(source, path).replaceAll('\\', '/')),
     ...(source === browserAssets
-      ? [...desktopAnimalModels.map(entry => entry.url.slice('/assets/'.length)), ...desktopRegimentModels.map(entry => entry.file)]
+      ? [...desktopAnimalModels.map(entry => entry.url.slice('/assets/'.length)),
+        ...desktopRegimentModels.map(entry => entry.file), ...desktopBuildingFiles.map(entry => entry.file)]
       : []),
   ];
   const fileId = (file: string) => file.split('/').at(-1)!.slice(0, -4);
@@ -221,7 +223,8 @@ export async function syncDesktopAssets(options: Options = {}) {
       if (options.materials ?? (source === browserAssets)) {
         await syncDesktopMaterials({ target, force: options.force });
       }
-      await syncV2Textures(source, target, selected, !options.files && !options.only, options.force);
+      await syncV2Textures(source, target, selected, !options.files && !options.only, options.force,
+        source === browserAssets ? desktopBuildingModels : []);
       await publish(join(target, 'manifest.json'), await readFile(join(source, 'manifest.json')));
     } catch (error) {
       failures.push(error instanceof Error ? error.message : String(error));
