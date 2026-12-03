@@ -1,6 +1,8 @@
 # TASK-248 · 模块化 AI 与副官托管
 
-状态：2026-12-03 并入 [TASK-251](./TASK-251-vertical-slice-closeout.md) 的 P1–P4 连续执行；托管指令契约已在 TASK-251 预审。负责人：Codex（AI 与宿主）。依据 [GDD §0.8–§0.9](../GDD.md#09-ai-的结构)，通用规则见 [ARCHITECTURE §3.9](../ARCHITECTURE.md#39-竖切片工单通用规则task-244-至-task-250)。
+状态：2026-12-04 随 [TASK-251](./TASK-251-vertical-slice-closeout.md) 验收归档。
+
+状态：2026-12-03 并入 [TASK-251](./TASK-251-vertical-slice-closeout.md) 的 P1–P4 连续执行；托管指令契约已在 TASK-251 预审。负责人：Codex（AI 与宿主）。依据 [GDD §0.8–§0.9](../../GDD.md#09-ai-的结构)，通用规则见 [ARCHITECTURE §3.9](../../ARCHITECTURE.md#39-竖切片工单通用规则task-244-至-task-250)。
 
 ## 目标
 
