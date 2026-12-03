@@ -38,5 +38,6 @@ tools/perf-bench/out/
 # Rust build output
 /target/
 
-# Desktop client assets are generated from the browser GLBs (tools/desktop-assets)
-/crates/empire-client/assets/
+# Desktop client assets are generated from the browser GLBs (tools/desktop-assets); audio is authored and tracked
+/crates/empire-client/assets/*
+!/crates/empire-client/assets/audio/

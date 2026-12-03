@@ -1,6 +1,7 @@
 import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { MapSkeletonDefSchema } from '../../packages/contracts/src/skeleton.ts';
@@ -25,6 +26,9 @@ function parseOptions() {
     options: {
       skeleton: { type: 'string' }, seats: { type: 'string' }, seeds: { type: 'string' },
       competitive: { type: 'boolean', default: false },
+      desktop: { type: 'boolean', default: false },
+      'verify-determinism': { type: 'boolean', default: false },
+      out: { type: 'string' }, driver: { type: 'string' },
     },
   });
   const authored = BASE_MAP_SKELETONS.find(item => item.id === values.skeleton);
@@ -40,18 +44,24 @@ function parseOptions() {
   if (!Number.isSafeInteger(from) || !Number.isSafeInteger(to) || from > to) {
     throw new Error('Seed bounds must be ordered safe integers');
   }
-  return { skeleton, from, to, seats, competitive: values.competitive };
+  return { skeleton, from, to, seats, competitive: values.competitive,
+    desktop: values.desktop, verifyDeterminism: values['verify-determinism'], out: values.out,
+    driver: values.driver === undefined ? undefined : resolve(root, values.driver) };
 }
 
 function main() {
   const options = parseOptions();
-  const { skeleton, seats, competitive, from, to } = options;
+  const { skeleton, seats, competitive, desktop, verifyDeterminism, driver, from, to } = options;
   const driverStart = performance.now();
-  const { bytes, cached, buildMs } = previewDriver(root, run);
+  const { bytes, cached, buildMs } = driver === undefined
+    ? previewDriver(root, run)
+    : { bytes: readFileSync(driver), cached: true, buildMs: 0 };
   const ready = performance.now();
   const driverPreparationMs = Math.round(ready - driverStart);
-  const folder = `${seats}p-${competitive ? 'competitive' : 'standard'}-${from}-${to}`;
-  const out = join(root, 'tools/map-preview/out', encodeURIComponent(skeleton.id), folder);
+  const folder = `${desktop ? 'desktop-' : ''}${seats}p-${competitive ? 'competitive' : 'standard'}-${from}-${to}`;
+  const out = options.out === undefined
+    ? join(root, 'tools/map-preview/out', encodeURIComponent(skeleton.id), folder)
+    : resolve(root, options.out);
   mkdirSync(out, { recursive: true });
   // Keep intermediates on the same volume so completed outputs can be published by rename.
   const scratch = mkdtempSync(join(out, '.batch-'));
@@ -61,6 +71,11 @@ function main() {
     writeFileSync(executable, bytes, { mode: 0o755 });
     run(executable, [], { input: JSON.stringify({ ...options, registry: join(root, registry), scratch }) });
     const rows = JSON.parse(readFileSync(join(scratch, 'rows.json'), 'utf8'));
+    if (verifyDeterminism) {
+      for (const row of rows.filter(row => row.passed)) {
+        row.mapSha256 = createHash('sha256').update(readFileSync(join(scratch, `${row.seed}.json`))).digest('hex');
+      }
+    }
     const passed = rows.filter(row => row.passed).length;
     const firstAttempt = rows.filter(row => row.passed && row.attempts.length === 1).length;
     const sheets = Array.from({ length: Math.ceil(rows.length / 200) }, (_, index) =>
@@ -79,7 +94,8 @@ function main() {
     const batchMs = Math.round(performance.now() - ready);
     const report = {
       skeleton: skeleton.id, source, registry, seats, sizeTiles: size,
-      minSpawnPathTiles: skeleton.minSpawnPathTiles, competitive, from, to, sheets,
+      driver: driver === undefined ? undefined : { path: driver, sha256: createHash('sha256').update(bytes).digest('hex') },
+      minSpawnPathTiles: skeleton.minSpawnPathTiles, competitive, desktop, verifyDeterminism, from, to, sheets,
       summary: {
         total: rows.length, passed, failed: rows.length - passed, firstAttempt,
         passRate: passed / rows.length, batchMs, driverPreparationMs, buildMs,

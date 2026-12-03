@@ -5,7 +5,7 @@ mod thumbnail;
 
 use empire_contracts::generated::{MapSkeletonDef, PlayerStartSlot};
 use empire_sim::content::ContentRegistry;
-use empire_sim::mapgen::skeleton::{GenerationReport, generate};
+use empire_sim::mapgen::skeleton::{GenerationReport, generate, generate_desktop};
 use serde::{Deserialize, Serialize};
 use std::{
     error::Error,
@@ -26,6 +26,10 @@ struct Job {
     to: i64,
     seats: i32,
     competitive: bool,
+    #[serde(default)]
+    desktop: bool,
+    #[serde(default)]
+    verify_determinism: bool,
 }
 
 #[derive(Serialize)]
@@ -43,10 +47,26 @@ struct Row {
 
 fn generate_row(job: &Job, registry: &ContentRegistry, seed: i64) -> io::Result<Row> {
     let clock = Instant::now();
-    let generated = generate(registry, &job.skeleton, seed, job.seats, job.competitive);
+    let generate = if job.desktop {
+        generate_desktop
+    } else {
+        generate
+    };
+    let run = || generate(registry, &job.skeleton, seed, job.seats, job.competitive);
+    let generated = run();
     let generation_ms = clock.elapsed().as_secs_f64() * 1000.0;
     let (report, starts, objectives, error) = match generated {
         Ok(generated) => {
+            if job.verify_determinism {
+                let second = run().map_err(io::Error::other)?;
+                let bytes = serde_json::to_vec(&generated.map)?;
+                if serde_json::to_vec(&second.map)? != bytes {
+                    return Err(io::Error::other(format!(
+                        "seed {seed}: generated documents differ"
+                    )));
+                }
+                fs::write(job.scratch.join(format!("{seed}.json")), bytes)?;
+            }
             let objectives = thumbnail::write(&job.scratch, seed, &generated.map, registry)?;
             (
                 generated.report,

@@ -98,4 +98,199 @@ const BLACKWOOD_PASS = MapSkeletonDefSchema.parse({
   ],
 });
 
-export const BASE_MAP_SKELETONS: MapSkeletonDef[] = [BLACKWOOD_PASS];
+// 双河渡口 (MAPS.md §5.2). Cell 0 is the northern outer bank and its two bays.
+// Larger teams have space along the northern bank around (0.46, 0.12) and (0.88, 0.17).
+const TWIN_RIVER_CROSSINGS = MapSkeletonDefSchema.parse({
+  id: 'twin_river_crossings',
+  displayName: '双河渡口',
+  question: '两条河把地图分成三条带，渡口就是一切。',
+  biome: 'riverlands',
+  lightPreset: 'dawn',
+  sizes: [{ seats: 2, sizeTiles: 96 }, { seats: 4, sizeTiles: 128 }],
+  symmetry: { kind: 'rotate', order: 2 },
+  minSpawnPathTiles: 66,
+  forestCover: 18,
+  regions: [
+    { id: 'home', kind: 'home', territoryNames: ['北堤庄', '南堤庄'], centre: { x: 0.30, y: 0.12 }, radiusTiles: 10, seatSlot: 0, seatCounts: [2] },
+    { id: 'home_west', kind: 'home', territoryNames: ['上游北堤', '下游南堤'], centre: { x: 0.19, y: 0.12 }, radiusTiles: 11, seatSlot: 0, seatCounts: [4] },
+    { id: 'home_east', kind: 'home', territoryNames: ['下游北堤', '上游南堤'], centre: { x: 0.73, y: 0.16 }, radiusTiles: 11, seatSlot: 1, seatCounts: [4] },
+    {
+      id: 'alluvial_plain', kind: 'midfield', territoryNames: ['两水沃野'],
+      outline: [{ x: 0.10, y: 0.37 }, { x: 0.88, y: 0.50 }, { x: 0.90, y: 0.63 }, { x: 0.12, y: 0.50 }],
+    },
+    { id: 'upper_bay', kind: 'lake', territoryNames: ['荷叶湾', '白鹭湾'], centre: { x: 0.36, y: 0.288 }, radiusTiles: 7, jitterTiles: 1 },
+    { id: 'lower_bay', kind: 'lake', territoryNames: ['北柳湾', '南柳湾'], centre: { x: 0.66, y: 0.359 }, radiusTiles: 7, jitterTiles: 1 },
+  ],
+  lines: [
+    {
+      id: 'river', kind: 'river', widthTiles: 9, swayTiles: 1,
+      points: [{ x: 0, y: 0.23 }, { x: 0.19, y: 0.272 }, { x: 0.36, y: 0.321 }, { x: 0.50, y: 0.345 }, { x: 0.67, y: 0.389 }, { x: 0.83, y: 0.414 }, { x: 1, y: 0.46 }],
+      gaps: [
+        { at: 0.20, kind: 'ford', widthTiles: 7, slideTiles: 2 },
+        { at: 0.50, kind: 'bridge', widthTiles: 3 },
+        { at: 0.80, kind: 'ford', widthTiles: 7, slideTiles: 2 },
+      ],
+    },
+    { id: 'bridge_road', kind: 'road', widthTiles: 3, points: [{ x: 0.50, y: 0.17 }, { x: 0.50, y: 0.46 }] },
+    { id: 'upper_ford_road', kind: 'trail', widthTiles: 2, points: [{ x: 0.19, y: 0.19 }, { x: 0.20, y: 0.37 }] },
+    { id: 'lower_ford_road', kind: 'trail', widthTiles: 2, points: [{ x: 0.80, y: 0.28 }, { x: 0.80, y: 0.50 }] },
+  ],
+  sites: [
+    { id: 'start', kind: 'start', candidates: [{ x: 0.30, y: 0.12 }], seatSlot: 0, seatCounts: [2] },
+    { id: 'start_west', kind: 'start', candidates: [{ x: 0.19, y: 0.12 }], seatSlot: 0, seatCounts: [4] },
+    { id: 'start_east', kind: 'start', candidates: [{ x: 0.73, y: 0.16 }], seatSlot: 1, seatCounts: [4] },
+    {
+      id: 'upper_ford', kind: 'ford', candidates: [{ x: 0.20, y: 0.275 }], radiusTiles: 5,
+      contents: [{ defId: 'shore_fish', count: { min: 3, max: 5 } }],
+    },
+    {
+      id: 'lower_ford', kind: 'ford', candidates: [{ x: 0.80, y: 0.411 }], radiusTiles: 5,
+      contents: [{ defId: 'shore_fish', count: { min: 3, max: 5 } }],
+    },
+    { id: 'upper_harbour', kind: 'harbour', candidates: [{ x: 0.36, y: 0.208 }], radiusTiles: 6, regionValue: 'trade_chokepoint' },
+    { id: 'lower_harbour', kind: 'harbour', candidates: [{ x: 0.66, y: 0.282 }], radiusTiles: 6, regionValue: 'trade_chokepoint' },
+    {
+      id: 'plain_gold', kind: 'gold_basin', radiusTiles: 3, regionValue: 'rich_mine',
+      candidates: [{ x: 0.36, y: 0.45 }, { x: 0.41, y: 0.49 }],
+      contents: [{ defId: 'rich_gold_mine', count: { min: 1, max: 1 } }],
+    },
+    {
+      id: 'river_market', kind: 'market', candidates: [{ x: 0.50, y: 0.50 }], radiusTiles: 0,
+      regionValue: 'neutral_city', contents: [{ defId: 'neutral_market', count: { min: 1, max: 1 } }],
+    },
+    {
+      id: 'ford_shrine', kind: 'sacred_site', candidates: [{ x: 0.52, y: 0.50 }], radiusTiles: 0,
+      regionValue: 'sacred_site', contents: [{ defId: 'sacred_site', count: { min: 1, max: 1 } }],
+    },
+  ],
+});
+
+// 金盆高地 (MAPS.md §5.3). The northern semicircle and its two passes repeat on the south.
+// The high shoulder around (0.23, 0.23) can hold a third team seat on the 144-tile board.
+const GOLDEN_BASIN_HIGHLANDS = MapSkeletonDefSchema.parse({
+  id: 'golden_basin_highlands',
+  displayName: '金盆高地',
+  question: '所有人都想要盆地里的金子，但从高地下去就回不来。',
+  biome: 'golden_highland',
+  lightPreset: 'noon',
+  sizes: [{ seats: 2, sizeTiles: 112 }, { seats: 4, sizeTiles: 128 }],
+  symmetry: { kind: 'rotate', order: 2 },
+  minSpawnPathTiles: 53,
+  forestCover: 12,
+  regions: [
+    { id: 'home_west', kind: 'home', territoryNames: ['西风台', '东照台'], centre: { x: 0.142, y: 0.49 }, elevation: 3, radiusTiles: 11, seatSlot: 0 },
+    { id: 'home_north', kind: 'home', territoryNames: ['北望台', '南望台'], centre: { x: 0.51, y: 0.14 }, elevation: 3, radiusTiles: 11, seatSlot: 1, seatCounts: [4] },
+    {
+      id: 'basin', kind: 'basin', territoryNames: ['金盏盆地'],
+      outline: [{ x: 0.50, y: 0.29 }, { x: 0.65, y: 0.35 }, { x: 0.71, y: 0.50 }, { x: 0.65, y: 0.65 },
+        { x: 0.50, y: 0.71 }, { x: 0.35, y: 0.65 }, { x: 0.29, y: 0.50 }, { x: 0.35, y: 0.35 }],
+    },
+    { id: 'west_gate', kind: 'hinterland', territoryNames: ['西北羊角口', '东南羊角口'], centre: { x: 0.335, y: 0.335 }, radiusTiles: 3 },
+    { id: 'east_gate', kind: 'hinterland', territoryNames: ['东北鹰背口', '西南鹰背口'], centre: { x: 0.665, y: 0.335 }, radiusTiles: 3 },
+  ],
+  lines: [
+    {
+      id: 'ring_ridge', kind: 'ridge', widthTiles: 5,
+      points: [{ x: 0.265, y: 0.50 }, { x: 0.283, y: 0.410 }, { x: 0.335, y: 0.335 }, { x: 0.410, y: 0.283 }, { x: 0.50, y: 0.265 },
+        { x: 0.590, y: 0.283 }, { x: 0.665, y: 0.335 }, { x: 0.717, y: 0.410 }, { x: 0.735, y: 0.50 }],
+      gaps: [{ at: 0.25, kind: 'pass', widthTiles: 8 }, { at: 0.75, kind: 'pass', widthTiles: 8 }],
+    },
+    {
+      id: 'outer_ring', kind: 'road', widthTiles: 3,
+      points: [{ x: 0.14, y: 0.68 }, { x: 0.116, y: 0.50 }, { x: 0.15, y: 0.32 }, { x: 0.255, y: 0.22 },
+        { x: 0.37, y: 0.145 }, { x: 0.50, y: 0.114 }, { x: 0.68, y: 0.15 }, { x: 0.75, y: 0.22 }, { x: 0.86, y: 0.32 }],
+    },
+    { id: 'west_descent', kind: 'trail', widthTiles: 2, points: [{ x: 0.255, y: 0.22 }, { x: 0.335, y: 0.335 }, { x: 0.50, y: 0.50 }] },
+    { id: 'east_descent', kind: 'trail', widthTiles: 2, points: [{ x: 0.75, y: 0.22 }, { x: 0.665, y: 0.335 }, { x: 0.50, y: 0.50 }] },
+  ],
+  sites: [
+    { id: 'start_west', kind: 'start', candidates: [{ x: 0.142, y: 0.49 }], seatSlot: 0 },
+    { id: 'start_north', kind: 'start', candidates: [{ x: 0.51, y: 0.14 }], seatSlot: 1, seatCounts: [4] },
+    { id: 'west_pass', kind: 'pass', candidates: [{ x: 0.335, y: 0.335 }], radiusTiles: 2, regionValue: 'strategic_pass' },
+    { id: 'east_pass', kind: 'pass', candidates: [{ x: 0.665, y: 0.335 }], radiusTiles: 2, regionValue: 'strategic_pass' },
+    {
+      id: 'basin_gold', kind: 'gold_basin', radiusTiles: 3, regionValue: 'rich_mine',
+      candidates: [{ x: 0.42, y: 0.47 }, { x: 0.44, y: 0.52 }],
+      contents: [{ defId: 'rich_gold_mine', count: { min: 1, max: 1 } }],
+    },
+    {
+      id: 'basin_stone', kind: 'stone', candidates: [{ x: 0.39, y: 0.54 }], radiusTiles: 3,
+      contents: [{ defId: 'rich_stone_mine', count: { min: 1, max: 1 } }],
+    },
+    {
+      id: 'basin_relic', kind: 'relic', radiusTiles: 2,
+      candidates: [{ x: 0.49, y: 0.40 }, { x: 0.52, y: 0.44 }],
+      contents: [{ defId: 'relic', count: { min: 1, max: 1 } }],
+    },
+    {
+      id: 'basin_shrine', kind: 'sacred_site', candidates: [{ x: 0.50, y: 0.50 }], radiusTiles: 1,
+      regionValue: 'sacred_site', contents: [{ defId: 'sacred_site', count: { min: 1, max: 1 } }],
+    },
+  ],
+});
+
+// 草海 (MAPS.md §5.4). Later team sizes can use the outer grassland at (0.12, 0.51) and (0.53, 0.12).
+const GRASS_SEA = MapSkeletonDefSchema.parse({
+  id: 'grass_sea',
+  displayName: '草海',
+  question: '一望无际的草原，木头才是稀缺资源。',
+  biome: 'steppe',
+  lightPreset: 'dusk',
+  sizes: [{ seats: 2, sizeTiles: 96 }, { seats: 4, sizeTiles: 128 }],
+  symmetry: { kind: 'rotate', order: 2 },
+  minSpawnPathTiles: 66,
+  forestCover: 0,
+  regions: [
+    { id: 'home', kind: 'home', territoryNames: ['西风原', '东风原'], centre: { x: 0.18, y: 0.22 }, radiusTiles: 11, seatSlot: 0, seatCounts: [2] },
+    { id: 'home_west', kind: 'home', territoryNames: ['西草甸', '东草甸'], centre: { x: 0.16, y: 0.33 }, radiusTiles: 11, seatSlot: 0, seatCounts: [4] },
+    { id: 'home_north', kind: 'home', territoryNames: ['北马原', '南马原'], centre: { x: 0.36, y: 0.155 }, radiusTiles: 11, seatSlot: 1, seatCounts: [4] },
+    { id: 'steppe', kind: 'midfield', territoryNames: ['逐鹿原'], centre: { x: 0.50, y: 0.50 }, radiusTiles: 12 },
+    { id: 'west_spring', kind: 'lake', territoryNames: ['雁栖泉', '沙鸥泉'], centre: { x: 0.34, y: 0.44 }, radiusTiles: 4, jitterTiles: 1 },
+    { id: 'north_spring', kind: 'lake', territoryNames: ['月牙泉', '星落泉'], centre: { x: 0.58, y: 0.26 }, radiusTiles: 4, jitterTiles: 1 },
+    { id: 'west_wood', kind: 'hinterland', territoryNames: ['西榆岛', '东榆岛'], centre: { x: 0.21, y: 0.58 }, radiusTiles: 2 },
+    { id: 'north_wood', kind: 'hinterland', territoryNames: ['北桦岛', '南桦岛'], centre: { x: 0.42, y: 0.31 }, radiusTiles: 2 },
+  ],
+  sites: [
+    { id: 'start', kind: 'start', candidates: [{ x: 0.18, y: 0.22 }], seatSlot: 0, seatCounts: [2] },
+    { id: 'start_west', kind: 'start', candidates: [{ x: 0.16, y: 0.33 }], seatSlot: 0, seatCounts: [4] },
+    { id: 'start_north', kind: 'start', candidates: [{ x: 0.36, y: 0.155 }], seatSlot: 1, seatCounts: [4] },
+    { id: 'home_wood', kind: 'grove', candidates: [{ x: 0.275, y: 0.14 }], radiusTiles: 5, seatCounts: [2], contents: [{ defId: 'oak_tree', count: { min: 7, max: 9 } }] },
+    { id: 'home_wood_west', kind: 'grove', candidates: [{ x: 0.13, y: 0.20 }], radiusTiles: 6, seatCounts: [4], contents: [{ defId: 'oak_tree', count: { min: 8, max: 10 } }] },
+    { id: 'home_wood_north', kind: 'grove', candidates: [{ x: 0.43, y: 0.12 }], radiusTiles: 6, seatCounts: [4], contents: [{ defId: 'oak_tree', count: { min: 8, max: 10 } }] },
+    {
+      id: 'west_wood', kind: 'grove', candidates: [{ x: 0.21, y: 0.58 }], radiusTiles: 7,
+      regionValue: 'core_resource', contents: [{ defId: 'oak_tree', count: { min: 14, max: 18 } }],
+    },
+    {
+      id: 'north_wood', kind: 'grove', radiusTiles: 6, regionValue: 'core_resource',
+      candidates: [{ x: 0.42, y: 0.31 }, { x: 0.44, y: 0.30 }], contents: [{ defId: 'oak_tree', count: { min: 12, max: 17 } }],
+    },
+    {
+      id: 'west_oasis', kind: 'oasis', candidates: [{ x: 0.34, y: 0.385 }], radiusTiles: 3,
+      regionValue: 'core_resource', contents: [{ defId: 'berry_bush', count: { min: 4, max: 6 } }],
+    },
+    {
+      id: 'north_oasis', kind: 'oasis', candidates: [{ x: 0.54, y: 0.277 }], radiusTiles: 3,
+      regionValue: 'core_resource', contents: [{ defId: 'berry_bush', count: { min: 4, max: 6 } }],
+    },
+    {
+      id: 'steppe_shrine', kind: 'sacred_site', candidates: [{ x: 0.50, y: 0.50 }], radiusTiles: 0,
+      regionValue: 'sacred_site', contents: [{ defId: 'sacred_site', count: { min: 1, max: 1 } }],
+    },
+    {
+      id: 'midfield_deer', kind: 'hunt', radiusTiles: 3, regionValue: 'core_resource',
+      candidates: [{ x: 0.46, y: 0.45 }, { x: 0.49, y: 0.48 }, { x: 0.52, y: 0.43 }],
+      contents: [{ defId: 'deer', count: { min: 4, max: 6 } }],
+    },
+    // The shared catalogue has roaming sheep and deer; desktop pasture horses are trained livestock.
+    {
+      id: 'midfield_flock', kind: 'pasture', radiusTiles: 3,
+      candidates: [{ x: 0.37, y: 0.53 }, { x: 0.43, y: 0.59 }, { x: 0.46, y: 0.37 }],
+      contents: [{ defId: 'sheep', count: { min: 3, max: 5 } }],
+    },
+  ],
+});
+
+export const BASE_MAP_SKELETONS: MapSkeletonDef[] = [
+  BLACKWOOD_PASS, TWIN_RIVER_CROSSINGS, GOLDEN_BASIN_HIGHLANDS, GRASS_SEA,
+];
