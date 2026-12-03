@@ -1,10 +1,14 @@
 import {
   LOCKSTEP_PIPELINE_DEPTH,
-  type LockstepTurnBundle, type NetRoomState, type NetSeatState, type ServerNetMessage, type SimCommand,
+  type LockstepCommand, type LockstepTurnBundle, type NetRoomState, type NetSeatState, type ServerNetMessage, type SimCommand,
 } from '../../../packages/contracts/dist/index.js';
+import type { Player } from './room-members.js';
 
 type SubmissionError = { code: string; message: string };
 type GracePeriod = { expiresAt: number; timer: NodeJS.Timeout };
+type Submission = { seatIndex: number; commands: LockstepCommand[] };
+type DelegationModule = Extract<SimCommand, { type: 'set_delegation' }>['module'];
+const DELEGATION_MODULES = ['economy', 'military', 'diplomacy'] satisfies DelegationModule[];
 
 export class RoomLockstep {
   initialSeats: NetSeatState[] = [];
@@ -13,20 +17,23 @@ export class RoomLockstep {
   private nextStartTick = 0;
   private ticks = 0;
   private lastTickChange = -Infinity;
-  private readonly submissions = new Map<number, Map<number, SimCommand[]>>();
+  private readonly submissions = new Map<number, Map<string, Submission>>();
   private systemCommands: SimCommand[] = [];
+  private readonly delegated = new Map<number, Set<DelegationModule>>();
   private hostPaused = false;
   private deadline?: NodeJS.Timeout;
   private readonly grace = new Map<number, GracePeriod>();
   private readonly finished = new Set<number>();
-  private readonly restoring = new Map<number, NodeJS.Timeout>();
+  private readonly restoring = new Map<string, { player: Player; timer: NodeJS.Timeout }>();
 
   constructor(
     private readonly state: NetRoomState,
+    private readonly onlinePlayers: () => Player[],
     private readonly broadcast: (message: ServerNetMessage) => void,
-    private readonly onTimeout: (seatIndex: number) => void,
+    private readonly onTimeout: (player: Player) => void,
     private readonly publishSeats: () => void,
     private readonly turnTimeoutMs: number,
+    private readonly desktop: boolean,
   ) {}
 
   prepareStart(): void {
@@ -51,25 +58,29 @@ export class RoomLockstep {
     this.armDeadline();
   }
 
-  submit(seatIndex: number, turn: number, commands: SimCommand[]): SubmissionError | undefined {
+  submit(player: Player, turn: number, commands: SimCommand[]): SubmissionError | undefined {
+    const { id, seat } = player;
+    const { seatIndex } = seat;
     if (this.state.phase !== 'playing' || this.finished.has(seatIndex)) {
       return { code: 'wrong_phase', message: '此席位已结束对局。' };
     }
-    const seat = this.state.seats[seatIndex];
-    const canDelegate = this.state.config.allowAutopilot && seat?.connected && seat.occupant === 'human';
-    if (commands.some(command => command.type.startsWith('debug_') || (command.type === 'set_player_autopilot' && !canDelegate))) {
+    const canAutopilot = !this.desktop && this.state.config.allowAutopilot && seat.connected && seat.occupant === 'human';
+    if (commands.some(command => command.type.startsWith('debug_')
+      || (command.type === 'set_player_autopilot' && !canAutopilot)
+      || (command.type === 'set_delegation' && !this.desktop))) {
       return { code: 'forbidden', message: '联机席位不能提交系统指令。' };
     }
     if (turn < this.nextTurn || turn >= this.nextTurn + LOCKSTEP_PIPELINE_DEPTH) {
       return { code: 'wrong_turn', message: '指令回合过期或超前。' };
     }
-    const inputs = this.submissions.get(turn) ?? new Map<number, SimCommand[]>();
-    if (inputs.has(seatIndex)) return { code: 'duplicate_turn', message: '此回合已提交。' };
+    const inputs = this.submissions.get(turn) ?? new Map<string, Submission>();
+    if (inputs.has(id)) return { code: 'duplicate_turn', message: '此回合已提交。' };
     if (commands.some(command => command.playerId !== seatIndex)) {
       return { code: 'invalid_player_id', message: '指令玩家与发送席位不符。' };
     }
-    this.clearRestore(seatIndex);
-    inputs.set(seatIndex, commands);
+    this.clearRestore(id);
+    const attributed = this.state.config.allowCoRule || this.desktop;
+    inputs.set(id, { seatIndex, commands: attributed ? commands.map(command => ({ ...command, clientId: id })) : commands });
     this.submissions.set(turn, inputs);
     this.advanceIfReady();
   }
@@ -87,10 +98,16 @@ export class RoomLockstep {
     this.sendControl();
   }
 
-  disconnect(seat: NetSeatState, allowReconnectGrace = true): void {
-    this.clearRestore(seat.seatIndex);
+  disconnect(player: Player, allowReconnectGrace = true): void {
+    const { seat } = player;
+    this.clearRestore(player.id);
     if (this.state.phase !== 'playing' || this.finished.has(seat.seatIndex) || this.finishIfDone()) {
       this.publishSeats();
+      return;
+    }
+    if (seat.connected) {
+      this.publishSeats();
+      this.advanceIfReady();
       return;
     }
     this.discardInputs(seat.seatIndex);
@@ -127,15 +144,16 @@ export class RoomLockstep {
     this.advanceIfReady();
   }
 
-  reclaim(seat: NetSeatState, waitForOpening: boolean): void {
-    this.clearRestore(seat.seatIndex);
+  reclaim(player: Player, previousId: string, wasConnected: boolean, waitForOpening: boolean): void {
+    const { id, seat } = player;
+    this.clearRestore(previousId);
     if (waitForOpening) {
       // Replaying a long history and prewarming assets can take longer than the live turn clock.
-      this.clearDeadline();
-      this.restoring.set(seat.seatIndex, setTimeout(() => this.onTimeout(seat.seatIndex), 120_000).unref());
+      this.restoring.set(id, { player, timer: setTimeout(() => this.onTimeout(player), 120_000).unref() });
+      if (this.waitingForOpening()) this.clearDeadline();
     }
     this.clearGrace(seat.seatIndex);
-    this.discardInputs(seat.seatIndex);
+    if (!wasConnected || !this.state.config.allowCoRule) this.discardInputs(seat.seatIndex);
     if (seat.aiReplaced) this.queueAutopilot(seat, false);
     seat.aiReplaced = false;
     seat.occupant = 'human';
@@ -149,9 +167,9 @@ export class RoomLockstep {
     this.advanceIfReady();
   }
 
-  openingReady(seat: number): void {
-    if (!this.restoring.has(seat)) return;
-    this.clearRestore(seat);
+  openingReady(clientId: string): void {
+    if (!this.restoring.has(clientId)) return;
+    this.clearRestore(clientId);
     this.advanceIfReady();
   }
 
@@ -162,10 +180,11 @@ export class RoomLockstep {
     }
   }
 
-  acknowledgeEnd(seat: number): void {
+  acknowledgeEnd(player: Player): void {
+    const seat = player.seat.seatIndex;
     if (this.finished.has(seat) || this.state.phase !== 'playing') return;
     this.finished.add(seat);
-    this.clearRestore(seat);
+    for (const [id, restore] of this.restoring) if (restore.player.seat === player.seat) this.clearRestore(id);
     this.discardInputs(seat);
     if (this.finishIfDone()) this.publishSeats();
     else this.advanceIfReady();
@@ -181,7 +200,8 @@ export class RoomLockstep {
 
   private finishIfDone(): boolean {
     // Disconnected human seats still have the right to replay and confirm during their grace.
-    if (this.state.seats.some(s => s.occupant === 'human' && !this.finished.has(s.seatIndex))) return false;
+    if (this.state.seats.some(s => (s.occupant === 'human' || (this.state.config.allowCoRule && s.aiReplaced))
+      && !this.finished.has(s.seatIndex))) return false;
     this.state.phase = 'ended';
     this.close();
     this.state.paused = false;
@@ -190,16 +210,26 @@ export class RoomLockstep {
     return true;
   }
 
-  private clearRestore(seat: number): void {
-    clearTimeout(this.restoring.get(seat));
-    this.restoring.delete(seat);
+  private clearRestore(id: string): void {
+    clearTimeout(this.restoring.get(id)?.timer);
+    this.restoring.delete(id);
   }
 
   private discardInputs(seatIndex: number): void {
-    for (const turn of this.submissions.values()) turn.delete(seatIndex);
+    for (const turn of this.submissions.values()) {
+      for (const [id, submission] of turn) if (submission.seatIndex === seatIndex) turn.delete(id);
+    }
   }
 
   private queueAutopilot(seat: NetSeatState, enabled: boolean): void {
+    if (this.desktop) {
+      const previouslyDelegated = this.delegated.get(seat.seatIndex);
+      for (const module of DELEGATION_MODULES) {
+        this.systemCommands.push({ type: 'set_delegation', playerId: seat.seatIndex, module,
+          delegated: enabled || !!previouslyDelegated?.has(module) });
+      }
+      return;
+    }
     this.systemCommands.push({
       type: 'set_player_autopilot', playerId: seat.seatIndex, enabled, mode: 'full', difficulty: seat.aiDifficulty,
     });
@@ -228,11 +258,16 @@ export class RoomLockstep {
     this.broadcast({ type: 'match_control', paused: paused ?? false, pauseReason, pauseRemainingMs, speed: speed ?? 1 });
   }
 
-  private connectedHumans(): NetSeatState[] {
-    return this.state.seats.filter(seat => seat.connected && seat.occupant === 'human' && !this.finished.has(seat.seatIndex));
+  private connectedHumans(): Player[] {
+    return this.onlinePlayers().filter(({ id, seat }) => seat.occupant === 'human'
+      && !this.finished.has(seat.seatIndex) && !this.restoring.has(id));
   }
 
-  private adaptTicks(humans: NetSeatState[]): void {
+  private waitingForOpening(humans = this.connectedHumans()): boolean {
+    return [...this.restoring.values()].some(({ player }) => !humans.some(human => human.seat === player.seat));
+  }
+
+  private adaptTicks(humans: Player[]): void {
     if (!this.state.config.adaptiveSync || this.nextTurn - this.lastTickChange < 10) return;
     let maxRtt = -1;
     for (const seat of humans) maxRtt = Math.max(maxRtt, seat.rttMs ?? -1);
@@ -247,12 +282,14 @@ export class RoomLockstep {
   private advanceIfReady(): void {
     if (this.state.phase !== 'playing' || this.state.paused) return;
     const humans = this.connectedHumans();
-    if (!humans.length) return;
+    if (!humans.length || this.waitingForOpening(humans)) return;
     for (;;) {
       const inputs = this.submissions.get(this.nextTurn);
-      if (!inputs || !humans.every(seat => inputs.has(seat.seatIndex))) break;
+      if (!inputs || !humans.every(player => inputs.has(player.id))) break;
       this.adaptTicks(humans);
-      const commands = humans.flatMap(seat => inputs.get(seat.seatIndex)!);
+      const commands = this.state.config.allowCoRule
+        ? [...inputs.values()].flatMap(input => input.commands)
+        : humans.flatMap(player => inputs.get(player.id)!.commands);
       this.submissions.delete(this.nextTurn);
       this.clearDeadline();
       this.emitBundle(commands);
@@ -260,7 +297,14 @@ export class RoomLockstep {
     this.armDeadline();
   }
 
-  private emitBundle(playerCommands: SimCommand[]): void {
+  private emitBundle(playerCommands: LockstepCommand[]): void {
+    for (const command of playerCommands) {
+      if (command.type !== 'set_delegation') continue;
+      const modules = this.delegated.get(command.playerId) ?? new Set<DelegationModule>();
+      if (command.delegated) modules.add(command.module);
+      else modules.delete(command.module);
+      this.delegated.set(command.playerId, modules);
+    }
     const systemCommandCount = this.systemCommands.length;
     const commands = systemCommandCount ? this.systemCommands.concat(playerCommands) : playerCommands;
     this.systemCommands.length = 0;
@@ -271,12 +315,12 @@ export class RoomLockstep {
   }
 
   private armDeadline(): void {
-    if (this.deadline || this.restoring.size || this.state.phase !== 'playing') return;
+    if (this.deadline || this.waitingForOpening() || this.state.phase !== 'playing') return;
     this.deadline = setTimeout(() => {
       this.deadline = undefined;
       const inputs = this.submissions.get(this.nextTurn);
-      const missing = this.connectedHumans().filter(seat => !inputs?.has(seat.seatIndex));
-      for (const seat of missing) this.onTimeout(seat.seatIndex);
+      const missing = this.connectedHumans().filter(player => !inputs?.has(player.id));
+      for (const player of missing) this.onTimeout(player);
     }, this.turnTimeoutMs).unref();
   }
 
@@ -289,7 +333,7 @@ export class RoomLockstep {
     this.clearDeadline();
     for (const period of this.grace.values()) clearTimeout(period.timer);
     this.grace.clear();
-    for (const timer of this.restoring.values()) clearTimeout(timer);
+    for (const { timer } of this.restoring.values()) clearTimeout(timer);
     this.restoring.clear();
     this.submissions.clear();
     this.systemCommands.length = 0;

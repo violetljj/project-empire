@@ -241,16 +241,28 @@ impl LockstepClient {
                 room,
                 your_seat_index,
                 reconnect_token,
+                your_client_id,
             } => {
-                self.update_room(room, *your_seat_index, reconnect_token.as_deref())?;
+                self.update_room(
+                    room,
+                    *your_seat_index,
+                    reconnect_token.as_deref(),
+                    your_client_id.as_deref(),
+                )?;
             }
             ServerNetMessage::MatchStarted {
                 room,
                 initial_seats,
                 your_seat_index,
                 reconnect_token,
+                your_client_id,
             } => {
-                self.update_room(room, *your_seat_index, reconnect_token.as_deref())?;
+                self.update_room(
+                    room,
+                    *your_seat_index,
+                    reconnect_token.as_deref(),
+                    your_client_id.as_deref(),
+                )?;
                 self.window = Some(begin(
                     room,
                     initial_seats.as_deref().unwrap_or(&room.seats),
@@ -265,8 +277,14 @@ impl LockstepClient {
                 reconnect_token,
                 bundles,
                 current_turn,
+                your_client_id,
             } => {
-                self.update_room(room, *your_seat_index, Some(reconnect_token))?;
+                self.update_room(
+                    room,
+                    *your_seat_index,
+                    Some(reconnect_token),
+                    your_client_id.as_deref(),
+                )?;
                 let mut window = begin(room, initial_seats, *your_seat_index, sink)?;
                 if bundles.len() != *current_turn as usize {
                     return Err(NetError::Protocol(
@@ -347,6 +365,7 @@ impl LockstepClient {
         room: &NetRoomState,
         seat: i32,
         token: Option<&str>,
+        client_id: Option<&str>,
     ) -> Result<(), NetError> {
         if !matches!(room.phase, NetRoomPhase::Playing) {
             self.window = None;
@@ -359,6 +378,9 @@ impl LockstepClient {
             )?;
         }
         self.your_seat = (seat >= 0).then_some(seat);
+        if let Some(client_id) = client_id {
+            client_id.clone_into(&mut self.client_id);
+        }
         if let Some(token) =
             token.filter(|_| seat >= 0 && !matches!(room.phase, NetRoomPhase::Ended))
         {

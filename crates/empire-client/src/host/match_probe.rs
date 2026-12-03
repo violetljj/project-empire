@@ -8,6 +8,95 @@ use serde_json::json;
 pub(super) fn install(app: &mut App) {
     if std::env::var("EMPIRE_MATCH_PROBE").as_deref() == Ok("1") {
         app.add_systems(First, sample);
+        #[cfg(debug_assertions)]
+        if std::env::var_os("EMPIRE_LAN_PICKER_FIXTURE").is_some() {
+            app.add_systems(First, drive_lan_fixture);
+        }
+    }
+}
+
+#[cfg(debug_assertions)]
+struct LanFixture {
+    config: serde_json::Value,
+    accelerated: bool,
+    moved: bool,
+    held: bool,
+    replay: Option<std::sync::mpsc::Receiver<Option<empire_host::network::LanReplay>>>,
+}
+
+#[cfg(debug_assertions)]
+impl Default for LanFixture {
+    fn default() -> Self {
+        Self {
+            config: std::env::var("EMPIRE_LAN_PICKER_FIXTURE")
+                .ok()
+                .and_then(|value| serde_json::from_str(&value).ok())
+                .unwrap_or_default(),
+            accelerated: false,
+            moved: false,
+            held: false,
+            replay: None,
+        }
+    }
+}
+
+#[cfg(debug_assertions)]
+fn drive_lan_fixture(
+    runtime: Option<Res<HostRuntime>>,
+    map: Option<Res<BattlefieldMap>>,
+    mut fixture: Local<LanFixture>,
+) {
+    let (Some(runtime), Some(map)) = (runtime, map) else {
+        return;
+    };
+    let Some(status) = runtime.lan_status() else {
+        return;
+    };
+    let view = runtime.sample_view().current;
+    if !fixture.accelerated
+        && fixture.config["doubleSpeed"] == true
+        && view.tick > 0
+        && status.room.host_client_id == status.you
+    {
+        fixture.accelerated = runtime.set_speed(empire_host::SimSpeed::Double).is_ok();
+    }
+    if !fixture.moved
+        && let Some(dx) = fixture.config["moveBy"].as_i64()
+        && fixture.config["moveAt"]
+            .as_u64()
+            .is_some_and(|tick| u64::from(view.tick) >= tick)
+        && let Some(scout) = map
+            .initial_entities
+            .iter()
+            .find(|entity| entity.owner_id == status.your_seat && entity.def_id == "scout_cavalry")
+    {
+        let [x, y, _] = scout.position;
+        let order = json!({ "type": "move", "playerId": status.your_seat, "entityIds": [scout.id],
+            "target": { "x": i64::from(x) + dx, "y": y } });
+        if let Ok(command) = serde_json::from_value(order)
+            && runtime.submit(command).is_ok()
+        {
+            println!(
+                "EMPIRE_LAN_PROBE_ORDER tick={} entity={} dx={dx}",
+                view.tick, scout.id
+            );
+            fixture.moved = true;
+        }
+    }
+    if !fixture.held
+        && status.room.host_client_id == status.you
+        && fixture.config["pauseAt"]
+            .as_u64()
+            .is_some_and(|tick| u64::from(view.tick) >= tick)
+    {
+        fixture.held = runtime.set_paused(true).is_ok();
+        fixture.replay = runtime.request_lan_replay().ok();
+    }
+    if let Some(receiver) = &fixture.replay
+        && let Ok(Some(replay)) = receiver.try_recv()
+    {
+        println!("EMPIRE_LAN_PROBE_AUTHORS {:?}", replay.orders_by_client());
+        fixture.replay = None;
     }
 }
 
@@ -75,8 +164,10 @@ fn sample(
     }
     probe.last_state = Some((now, view.paused, has_outcome, ended));
     let teams: Vec<_> = map.seats.iter().map(|seat| seat.team).collect();
+    let co_rulers = runtime.network_hud().co_rule.map(|hud| hud.members.len());
     let state = json!({
         "tick": view.tick,
+        "stateHash": view.state_hash,
         "entities": view.total_entities,
         "speed": view.speed.multiplier(),
         "paused": view.paused,
@@ -87,6 +178,7 @@ fn sample(
         "aiSeats": map.seats.iter().filter(|seat| seat.is_ai).count(),
         "teams": teams,
         "viewPlayerId": player.player_id,
+        "coRulers": co_rulers,
         "matchEnded": ended,
         "outcome": view.outcome,
     });

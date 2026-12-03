@@ -40,8 +40,17 @@ impl Plugin for HostPlugin {
         #[cfg(windows)]
         if lobby::interactive(app) {
             match lobby::choose() {
-                Ok(Some(parameters)) => {
-                    app.insert_resource(OpeningChoice(parameters));
+                Ok(Some(lobby::Opening::Skirmish(settings))) => {
+                    app.insert_resource(OpeningChoice(settings));
+                }
+                Ok(Some(lobby::Opening::Lan(session))) => {
+                    let (runtime, map) = *session;
+                    info!(
+                        "Opening LAN match on {} (seed {})",
+                        map.document.name, map.document.seed
+                    );
+                    app.insert_resource(HostRuntime::from(runtime));
+                    app.insert_resource(BattlefieldMap::from(map));
                 }
                 Ok(None) => {
                     app.set_runner(|_| AppExit::Success);

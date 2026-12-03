@@ -8,10 +8,12 @@ description = "Desktop simulation hosting, native views, and battlefield input r
 [dependencies]
 blake3 = "1"
 empire-contracts = { path = "../empire-contracts" }
+empire-net = { path = "../empire-net" }
 empire-sim = { path = "../empire-sim" }
 flate2 = "1"
 glam = "0.33"
 rmp-serde = "1"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+tokio = { version = "1", features = ["rt", "net", "time"] }
 tracing = "0.1"

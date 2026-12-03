@@ -14,11 +14,12 @@ use save_requests::{SaveRequest, SaveWorker};
 
 const HUD_VIEW_BACKLOG: usize = 16;
 
-use empire_contracts::generated::{ReplayDocument, SimCommand, SimEvent};
+use empire_contracts::generated::{NetHudFields, ReplayDocument, SimCommand, SimEvent};
 
 use super::{
     battlefield::BattlefieldMap,
     clock::{SimSpeed, TickClock},
+    network::{LanReplay, LanStatus, SharedLanStatus},
     replay::ReplayRecorder,
     runner::{SimRunner, WorldView},
     view::{ViewExchange, ViewSample, ViewWriter},
@@ -40,7 +41,7 @@ impl fmt::Display for HostStopped {
 
 impl std::error::Error for HostStopped {}
 
-enum Request {
+pub(super) enum Request {
     Command(SimCommand),
     Speed(SimSpeed),
     Pause(bool),
@@ -48,9 +49,26 @@ enum Request {
     AdjustSpeed(bool),
     Step,
     Replay(Sender<ReplayDocument>),
+    LanReplay(Sender<Option<LanReplay>>),
     SubscribeViews(SyncSender<Arc<WorldView>>),
+    #[allow(
+        private_interfaces,
+        reason = "Only the local runtime owns save requests"
+    )]
     Save(SaveRequest),
     Shutdown,
+}
+
+pub(super) trait SessionDriver: Send + 'static {
+    fn run(self, inbox: Receiver<Request>);
+}
+
+pub(super) struct SessionChannels {
+    pub(super) views: ViewWriter,
+    pub(super) emit: Sender<(u64, TickEvents)>,
+    event_generation: Arc<AtomicU64>,
+    loaded_map: Arc<Mutex<Option<BattlefieldMap>>>,
+    requests: Sender<Request>,
 }
 
 /// Session service shared by the rendering, input, and HUD systems.
@@ -59,6 +77,7 @@ pub struct HostRuntime {
     requests: Sender<Request>,
     events: Mutex<Receiver<(u64, TickEvents)>>,
     views: Arc<ViewExchange>,
+    lan: Option<SharedLanStatus>,
     worker: Option<JoinHandle<()>>,
     event_generation: Arc<AtomicU64>,
     loaded_map: Arc<Mutex<Option<BattlefieldMap>>>,
@@ -113,48 +132,62 @@ impl HostRuntime {
             ..WorldView::default()
         };
         runner.write_view(&mut initial);
+        Self::spawn_session("empire-simulation", initial, None, move |channels| {
+            let worker = Session {
+                runner,
+                clock: TickClock::new(Instant::now(), speed, paused || freeze_at == Some(0)),
+                views: channels.views,
+                replay: ReplayRecorder::new(replay_header),
+                emit: channels.emit,
+                view_subscriber: None,
+                pending: Vec::new(),
+                tick: 0,
+                freeze_at,
+                observing,
+                ended: false,
+                event_generation: channels.event_generation,
+                loaded_map: channels.loaded_map,
+                requests: channels.requests,
+                saves: None,
+            };
+            if freeze_at == Some(0) {
+                // ViewWriter::new has already published the opening boundary.
+                println!(
+                    "EMPIRE_FROZEN tick=0 checkpoint_hash={}",
+                    worker.views.current().state_hash
+                );
+            }
+            worker
+        })
+    }
+
+    pub(super) fn spawn_session<D: SessionDriver>(
+        name: &str,
+        initial: WorldView,
+        lan: Option<SharedLanStatus>,
+        build: impl FnOnce(SessionChannels) -> D + Send + 'static,
+    ) -> io::Result<Self> {
         let (writer, views) = ViewWriter::new(initial);
         let (requests, inbox) = mpsc::channel();
         let (emit, events) = mpsc::channel();
         let event_generation = Arc::new(AtomicU64::new(0));
         let loaded_map = Arc::new(Mutex::new(None));
-        let worker_generation = Arc::clone(&event_generation);
-        let worker_loaded_map = Arc::clone(&loaded_map);
-        let worker_requests = requests.clone();
+        let channels = SessionChannels {
+            views: writer,
+            emit,
+            event_generation: Arc::clone(&event_generation),
+            loaded_map: Arc::clone(&loaded_map),
+            requests: requests.clone(),
+        };
         let worker = thread::Builder::new()
-            .name("empire-simulation".into())
-            .spawn(move || {
-                let mut worker = Session {
-                    runner,
-                    clock: TickClock::new(Instant::now(), speed, paused || freeze_at == Some(0)),
-                    views: writer,
-                    replay: ReplayRecorder::new(replay_header),
-                    emit,
-                    view_subscriber: None,
-                    pending: Vec::new(),
-                    tick: 0,
-                    freeze_at,
-                    observing,
-                    ended: false,
-                    event_generation: worker_generation,
-                    loaded_map: worker_loaded_map,
-                    requests: worker_requests,
-                    saves: None,
-                };
-                if freeze_at == Some(0) {
-                    // ViewWriter::new has already published the opening boundary.
-                    println!(
-                        "EMPIRE_FROZEN tick=0 checkpoint_hash={}",
-                        worker.views.current().state_hash
-                    );
-                }
-                worker.run(&inbox);
-            })?;
+            .name(name.into())
+            .spawn(move || build(channels).run(inbox))?;
         Ok(Self {
             lobby_requested: AtomicBool::new(false),
             requests,
             events: Mutex::new(events),
             views,
+            lan,
             worker: Some(worker),
             event_generation,
             loaded_map,
@@ -233,6 +266,23 @@ impl HostRuntime {
         Ok(replay)
     }
 
+    pub fn lan_status(&self) -> Option<LanStatus> {
+        self.lan.as_ref().map(SharedLanStatus::snapshot)
+    }
+
+    pub fn network_hud(&self) -> NetHudFields {
+        NetHudFields {
+            co_rule: self.lan_status().and_then(|status| status.co_rule()),
+        }
+    }
+
+    /// The desktop replay plus the relay's original bundles and their author IDs.
+    pub fn request_lan_replay(&self) -> Result<Receiver<Option<LanReplay>>, HostStopped> {
+        let (reply, replay) = mpsc::channel();
+        self.send(Request::LanReplay(reply))?;
+        Ok(replay)
+    }
+
     fn send(&self, request: Request) -> Result<(), HostStopped> {
         self.requests.send(request).map_err(|_| HostStopped)
     }
@@ -265,8 +315,8 @@ struct Session<R> {
     saves: Option<SaveWorker>,
 }
 
-impl<R: SimRunner> Session<R> {
-    fn run(&mut self, inbox: &Receiver<Request>) {
+impl<R: SimRunner> SessionDriver for Session<R> {
+    fn run(mut self, inbox: Receiver<Request>) {
         let mut ticks_in_burst = 0_u8;
         loop {
             // Drain between ticks too, so commands published while catching up go into the
@@ -300,7 +350,9 @@ impl<R: SimRunner> Session<R> {
             }
         }
     }
+}
 
+impl<R: SimRunner> Session<R> {
     fn handle(&mut self, request: Request) -> bool {
         match request {
             Request::Command(command) if !self.observing && !self.ended => {
@@ -330,6 +382,9 @@ impl<R: SimRunner> Session<R> {
             Request::Step => {}
             Request::Replay(reply) => {
                 let _ = reply.send(self.replay.snapshot());
+            }
+            Request::LanReplay(reply) => {
+                let _ = reply.send(None);
             }
             Request::SubscribeViews(sender) => {
                 self.view_subscriber = sender.try_send(self.views.current()).ok().map(|_| sender);
