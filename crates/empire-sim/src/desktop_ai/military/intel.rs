@@ -139,7 +139,8 @@ impl<'a> Battle<'a> {
 
     pub(super) fn friendly(&self, region: &RegionView) -> bool {
         region
-            .owner_player_id
+            .controller_player_id
+            .or(region.owner_player_id)
             .is_some_and(|id| self.view.mutually_allied(id))
     }
 

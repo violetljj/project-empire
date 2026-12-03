@@ -1,7 +1,10 @@
 use std::collections::BTreeSet;
 
 use empire_contracts::{
-    generated::{CombatStance, EngagementVerdict, RegimentState, RegimentView, SimCommand, Vec2i},
+    generated::{
+        CombatStance, DiplomaticStance, EngagementVerdict, RegimentState, RegimentView, SimCommand,
+        Vec2i,
+    },
     map::TerrainType,
 };
 use serde::{Deserialize, Serialize};
@@ -97,7 +100,16 @@ pub(super) fn choose(
     if let Some(district) = battle
         .districts
         .iter()
-        .filter(|d| !battle.friendly(d.region) && !claimed.contains(&d.region.id))
+        .filter(|d| {
+            let holder = d.region.controller_player_id.or(d.region.owner_player_id);
+            holder.is_none_or(|id| {
+                view.other_players.iter().any(|rival| {
+                    rival.player_id == id
+                        && (rival.our_stance == DiplomaticStance::Enemy
+                            || rival.their_stance == DiplomaticStance::Enemy)
+                })
+            }) && !claimed.contains(&d.region.id)
+        })
         .min_by_key(|d| {
             let pressure = i64::from((d.enemies - d.ours).max(0)) * (1200 - aggression) * 1000;
             let bonus = d.importance as i64 * 6_000_000;
