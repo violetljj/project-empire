@@ -9,9 +9,9 @@ pub use empire_contracts::generated::{
 };
 use empire_contracts::{
     generated::{
-        AgeDef, CivilizationDef, DesktopEntityActivity, DesktopHudMechanics, DesktopHudNotice,
-        HegemonyProgress, RegionView, ResourceBundle, ResourceType, SimCommand, SimEvent, TechDef,
-        Vec2i,
+        AgeDef, CivilizationDef, DesktopDelegation, DesktopEntityActivity, DesktopHudMechanics,
+        DesktopHudNotice, HegemonyProgress, RegionView, ResourceBundle, ResourceType, SimCommand,
+        SimEvent, TechDef, Vec2i,
     },
     map::MapDocument,
 };
@@ -106,6 +106,7 @@ pub struct WorldView {
     pub city_entities: BTreeMap<u32, CityEntityView>,
     pub city_player: Option<CityPlayerView>,
     pub mechanics: Option<DesktopHudMechanics>,
+    pub delegation: Option<DesktopDelegation>,
     pub mechanic_blocked_entities: BTreeSet<String>,
     pub mechanic_blocked_technologies: BTreeSet<String>,
     pub resident_def_id: Option<Arc<str>>,
