@@ -1,5 +1,6 @@
 import { readFile, readdir } from 'node:fs/promises';
 import { basename, join } from 'node:path';
+import type { AssetManifest, ModelAssetEntry } from '../../../packages/contracts/src/assets.js';
 import { NodeIO, type JSONDocument } from '@gltf-transform/core';
 import sharp from 'sharp';
 import { type ColorSpace } from './bc7.js';
@@ -129,6 +130,7 @@ async function readModelTextures(io: NodeIO, file: string, sources: Map<string, 
 
 export async function syncV2Textures(
   source: string, target: string, files: string[], complete: boolean, force?: boolean,
+  desktopModels: readonly ModelAssetEntry[] = [],
 ) {
   const selected = files.filter(isV2Model);
   if (!selected.length) return;
@@ -175,7 +177,14 @@ export async function syncV2Textures(
   await publish(manifestPath, JSON.stringify(formats, null, 2) + '\n');
   for (const file of selected) await publish(join(target, file + '.meta'), loaderMeta);
   const manifest = await optionalRead(join(source, v2Dir, 'manifest.json'));
-  if (manifest) await publish(join(target, v2Dir, 'manifest.json'), manifest);
+  if (manifest) {
+    const v2 = JSON.parse(manifest.toString('utf8')) as AssetManifest;
+    const existingIds = new Set(v2.models.map(model => model.id));
+    const authored = desktopModels.filter(model => !existingIds.has(model.id) &&
+      model.url.slice('/assets/'.length) in formats.models);
+    if (authored.length) v2.models.push(...authored);
+    await publish(join(target, v2Dir, 'manifest.json'), authored.length ? JSON.stringify(v2, null, 2) + '\n' : manifest);
+  }
   console.table([{
     v2Models: selected.length, uniqueV2Textures: sources.size, encoded: report.converted, cached: report.cached,
   }]);

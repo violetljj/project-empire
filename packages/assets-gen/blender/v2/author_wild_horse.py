@@ -21,9 +21,9 @@ from villagers.mounted_workwear import normalize_skin, reduce
 TRIANGLE_LIMIT = 2800  # The deer budget.
 CLIPS = ("idle", "walk", "run", "death")
 COATS = {
-    "v2_wild_horse": ((1.24, 1.14, .95), (.135, .114, .074), .12),
-    "v2_wild_horse_chestnut": ((1.28, .79, .60), (.056, .014, .006), .44),
-    "v2_wild_horse_gray": ((.93, 1.00, 1.05), (.026, .035, .043), .08),
+    "v2_wild_horse": ((1.15, .99, .79), (.089, .071, .042), .20, .81, 0),
+    "v2_wild_horse_chestnut": ((1.04, .76, .60), (.049, .034, .027), .32, .45, 0),
+    "v2_wild_horse_gray": ((1.05, 1.04, .99), (.123, .118, .106), .13, .57, .11),
 }
 HORSE_IDS = tuple(COATS)
 
@@ -165,7 +165,55 @@ def fall(pose):
     ground_fall(pose.rig, 39)
 
 
-def pigment(source, identity):
+def smooth(a, b, values):
+    amount = np.clip((values-a)/(b-a), 0, 1)
+    return amount * amount * (3 - 2*amount)
+
+
+def coat_guides(body, width, height):
+    """Project the existing UVs into the body regions used by the coat colours."""
+    mesh = body.data
+    mesh.calc_loop_triangles()
+    uv_layer = mesh.uv_layers[UV_SURFACE].data
+    groups = {body.vertex_groups[name].index for name in ("Tail","TailTip")}
+    xyz = np.asarray([tuple(vertex.co) for vertex in mesh.vertices], dtype=np.float32)
+    tail = np.asarray([sum(w.weight for w in vertex.groups if w.group in groups) for vertex in mesh.vertices])
+    x,y,z = xyz.T
+    line = np.interp(y, (-.74,-.60,-.48,-.28,-.13), (1.39,1.35,1.31,1.19,1.12))
+    mane = (1-smooth(.036,.117,abs(x+.02))) * smooth(-.105,-.025,z-line)
+    mane *= smooth(-.755,-.665,y)*(1-smooth(-.20,-.12,y))
+    spine = (1-smooth(.016,.066,abs(x))) * smooth(1.00,1.16,z)
+    spine *= smooth(-.27,-.07,y)*(1-smooth(.60,.73,y))
+    dark = np.maximum.reduce((tail*.95, mane, .75*(1-smooth(.125,.48,z))))
+    guides = np.zeros((height,width,3), dtype=np.float32)
+    for face in mesh.loop_triangles:
+        uv = np.asarray([tuple(uv_layer[i].uv) for i in face.loops], dtype=np.float32) * (width,height)
+        a,b,c = uv
+        dx,dy = b-a
+        ex,ey = c-a
+        det = dx*ey-dy*ex
+        if abs(det) < 1e-5:
+            continue
+        lo = np.maximum(0,np.floor(uv.min(axis=0)).astype(int)-1)
+        hi = np.minimum((width,height),np.ceil(uv.max(axis=0)).astype(int)+1)
+        gy,gx = np.ogrid[lo[1]:hi[1],lo[0]:hi[0]]
+        rx,ry = gx+.5-a[0],gy+.5-a[1]
+        s,t = (rx*ey-ry*ex)/det, (dx*ry-dy*rx)/det
+        touch = (s >= -.008) & (t >= -.008) & (s+t <= 1.008)
+        bary = np.column_stack((1-s[touch]-t[touch],s[touch],t[touch]))
+        ids = list(face.vertices)
+        region = guides[lo[1]:hi[1],lo[0]:hi[0]]
+        region[touch,0] = bary @ dark[ids]
+        region[touch,1] = bary @ spine[ids]
+        px,py,pz = (bary @ xyz[ids]).T
+        pattern = np.cos(38*py+12*px)+np.cos(41*pz-8*py)+.56*np.cos(26*px-22*py+13*pz)
+        dapple = smooth(.66,1.85,pattern)
+        dapple *= smooth(.54,.72,pz)*smooth(-.46,-.22,py)*(1-smooth(.57,.71,py))
+        region[touch,2] = dapple
+    return guides
+
+
+def pigment(source, identity, guides):
     w, h = source.size[:]
     pixels = np.empty((h, w, 4), dtype=np.float32)
     source.pixels.foreach_get(pixels.ravel())
@@ -173,8 +221,12 @@ def pigment(source, identity):
     luma = rgb @ np.asarray((.2126, .7152, .0722), dtype=np.float32)
     body = np.clip((luma - .11) / .27, 0., 1.)
     body = body * body * (3 - 2 * body)
-    gain, sand, tint = COATS[identity]
+    gain, sand, tint, points, speckle = COATS[identity]
     rgb[:] = np.clip(luma[..., None] * gain + body[..., None] * sand + tint * (rgb - luma[..., None]), 0., 1.)
+    darkening = np.clip(guides[..., 0]*points + guides[..., 1]*(.31 if identity == HORSE_IDS[0] else .11),0,.91)
+    hairs = luma[..., None]*np.asarray((.49,.43,.365)) + np.asarray((.067,.064,.059))
+    rgb[:] = rgb*(1-darkening[..., None]) + darkening[..., None]*hairs
+    rgb[:] = np.clip(rgb + speckle*guides[..., 2,None]*(1.-rgb), 0, 1)
     return atlas_texture(identity + " coat pigment", pixels, color=True)
 
 
@@ -215,9 +267,10 @@ def prepare(source):
 def build_wild_horses(source, output, archive, model_only, identities):
     body, rig, albedo = prepare(source)
     original = albedo.image
+    guide = coat_guides(body, *original.size)
     for identity in identities:
         destination = output / (identity + ".glb")
-        albedo.image = pigment(original, identity)
+        albedo.image = pigment(original, identity, guide)
         export_rigged(destination, ("Body",), texture_size=2048)
         scale_authored_animal(destination, body, rig)
         document, report = verify_glb(destination, TRIANGLE_LIMIT)
