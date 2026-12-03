@@ -4,7 +4,8 @@ use std::{
 };
 
 use empire_contracts::generated::{
-    DesktopHudMechanics, EntityDef, EntityKind, LivestockCost, ResourceType,
+    DesktopHudMechanics, EntityActionState, EntityDef, EntityKind, LivestockCost, ResidentState,
+    ResourceType,
 };
 
 use crate::{
@@ -22,6 +23,8 @@ pub(crate) struct CityView {
     pub mechanics: Option<DesktopHudMechanics>,
     pub rules: Option<Arc<empire_contracts::generated::CivMechanics>>,
     pub livestock_costs: BTreeMap<String, LivestockCost>,
+    pub(super) idle_workers: Vec<u32>,
+    pub(super) stopped_workers: Vec<u32>,
 }
 
 pub(crate) fn observe(world: &World, view: &PlayerView) -> Option<CityView> {
@@ -58,11 +61,32 @@ pub(crate) fn observe(world: &World, view: &PlayerView) -> Option<CityView> {
         })
         .map(|def| def.id.clone())
         .collect();
+    let mut idle_workers = Vec::new();
+    let mut stopped_workers = Vec::new();
     let places = view
         .own_entities
         .iter()
         .filter_map(|e| {
             let info = residents.entity_view(e.id);
+            if e.hp > 0 && e.garrisoned_in_id.is_none() && !e.queued_waypoints {
+                if info.resident_state == Some(ResidentState::Idle) {
+                    idle_workers.push(e.id);
+                } else if matches!(
+                    info.resident_state,
+                    Some(ResidentState::Working | ResidentState::Hauling)
+                ) && matches!(
+                    e.action,
+                    EntityActionState::Moving | EntityActionState::Building
+                ) && world.entities.get(e.id).is_some_and(|actor| {
+                    !actor.waypoints.is_empty()
+                        && actor
+                            .previous_velocity
+                            .as_ref()
+                            .is_some_and(|v| v.x == 0 && v.y == 0)
+                }) {
+                    stopped_workers.push(e.id);
+                }
+            }
             (info.workers.is_some() || info.house_tier.is_some()).then_some((e.id, info))
         })
         .collect();
@@ -80,6 +104,8 @@ pub(crate) fn observe(world: &World, view: &PlayerView) -> Option<CityView> {
             .as_ref()
             .map(|rules| Arc::new(rules.mechanics.clone())),
         livestock_costs: rules.map_or_else(BTreeMap::new, |rules| rules.livestock_costs.clone()),
+        idle_workers,
+        stopped_workers,
     })
 }
 
