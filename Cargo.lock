@@ -2646,12 +2646,14 @@ version = "0.1.0"
 dependencies = [
  "blake3",
  "empire-contracts",
+ "empire-net",
  "empire-sim",
  "flate2",
  "glam",
  "rmp-serde",
  "serde",
  "serde_json",
+ "tokio",
  "tracing",
 ]
 
