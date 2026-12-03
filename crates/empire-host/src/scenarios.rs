@@ -6,6 +6,7 @@ mod economy;
 mod fog;
 mod hegemony;
 pub mod regiment_clash;
+mod slice_match;
 mod town;
 mod two_civs;
 
@@ -34,6 +35,12 @@ pub fn spawn(
         let registry = ContentRegistry::from_json(registry).map_err(io::Error::other)?;
         let runner = regiment_clash::showcase(std::sync::Arc::new(registry))?;
         return match_files::spawn_runner(runner, speed, paused);
+    }
+    if name == "slice_match" {
+        let seed = crate::skeleton_match::SkeletonMatch::from_env()?.seed;
+        let (registry, config) = slice_match::opening(registry, seed)?;
+        let (engine, viewer) = match_files::create_engine(registry, config)?;
+        return match_files::spawn_runner(EngineRunner::new(engine, viewer), speed, paused);
     }
     let (registry, config) = blackwood::opening(registry)?;
     let runner = match name {
@@ -78,7 +85,7 @@ fn create_runner(
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
                 format!(
-                    "unknown desktop scenario {name:?}; expected opening, economy, battle, town, city_life, regiment_clash, border_war, two_civs, fog, hegemony_economy or hegemony_diplomacy (also available with _loss)"
+                    "unknown desktop scenario {name:?}; expected opening, economy, battle, town, city_life, regiment_clash, border_war, two_civs, slice_match, fog, hegemony_economy or hegemony_diplomacy (also available with _loss)"
                 ),
             ));
         }

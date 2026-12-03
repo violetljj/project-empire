@@ -308,6 +308,7 @@ impl HudState {
                 actions: card.actions,
                 notices: frame.notices.clone(),
                 mechanics: frame.mechanics.clone(),
+                delegation: frame.delegation.clone(),
                 inspect,
                 civ_id: Some(view.civ_id.clone()),
                 idle: Some(idle),
@@ -342,10 +343,25 @@ impl HudState {
     }
 
     pub fn permits(&self, command: &SimCommand) -> bool {
-        self.enabled
-            && matches!(command, SimCommand::SetRally { player_id, building_ids, target, target_entity_id: None, .. }
-            if *player_id == self.state.player_id && building_ids.len() == 1 && self.town_center == building_ids.first().copied()
-                && self.rally_target.as_ref() == Some(target))
+        if !self.enabled || command.player_id() != self.state.player_id {
+            return false;
+        }
+        match command {
+            SimCommand::SetDelegation { queued, .. } => {
+                self.state.delegation.is_some() && !queued.unwrap_or(false)
+            }
+            SimCommand::SetRally {
+                building_ids,
+                target,
+                target_entity_id: None,
+                ..
+            } => {
+                building_ids.len() == 1
+                    && self.town_center == building_ids.first().copied()
+                    && self.rally_target.as_ref() == Some(target)
+            }
+            _ => false,
+        }
     }
 
     fn effect(&self, accepts: impl Fn(&DesktopHudAction) -> bool) -> Option<&HudAction> {

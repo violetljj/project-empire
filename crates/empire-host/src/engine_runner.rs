@@ -205,6 +205,7 @@ impl SimRunner for EngineRunner {
             .extend(w.visible_region_blockers(self.viewer));
         out.project_city(w);
         out.mechanics = empire_sim::mechanics::hud(w, self.viewer);
+        out.delegation = w.desktop_delegation(self.viewer);
         (out.mechanic_blocked_entities, out.mechanic_blocked_technologies) =
             empire_sim::mechanics::unavailable_content(w, self.viewer);
         out.reinforcement_costs.clear();

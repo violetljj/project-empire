@@ -79,7 +79,7 @@ pub(crate) fn opening(
     opening_with_ruleset(registry, catalog_bytes, settings, None)
 }
 
-fn opening_with_ruleset(
+pub(super) fn opening_with_ruleset(
     registry: &[u8],
     catalog_bytes: &[u8],
     settings: &SkeletonMatch,
