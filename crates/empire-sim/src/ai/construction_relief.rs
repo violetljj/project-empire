@@ -5,12 +5,13 @@ use crate::engine::VisibleEntityView as Unit;
 use empire_contracts::generated::{EntityActionState as Action, EntityKind, SimCommand};
 use std::collections::{BTreeMap, BTreeSet};
 
-#[derive(Default)]
+#[derive(Default, Clone, serde::Deserialize, serde::Serialize)]
 pub struct ConstructionRelief {
     progress: BTreeMap<u32, Progress>,
     reinforced: BTreeMap<u32, u32>,
 }
 
+#[derive(Clone, serde::Deserialize, serde::Serialize)]
 struct Progress {
     done: i32,
     total: i32,

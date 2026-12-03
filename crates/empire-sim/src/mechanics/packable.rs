@@ -4,6 +4,7 @@ use crate::{economy::credit, engine::World, math::StateHasher};
 
 use super::{Mechanics, age, herd, influence, rules};
 
+#[derive(Clone, serde::Deserialize, serde::Serialize)]
 pub(super) struct Camp {
     building: String,
     wagon: String,
@@ -11,7 +12,7 @@ pub(super) struct Camp {
     phase: Phase,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, serde::Deserialize, serde::Serialize)]
 enum Phase {
     Packing { at: u32 },
     Packed,

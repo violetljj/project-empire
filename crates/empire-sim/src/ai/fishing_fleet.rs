@@ -10,13 +10,14 @@ use empire_contracts::generated::{
 };
 use std::collections::{BTreeMap, BTreeSet};
 
-#[derive(Default)]
+#[derive(Default, Clone, serde::Deserialize, serde::Serialize)]
 pub(super) struct FishingFleet {
     orders: BTreeMap<u32, FishingOrder>,
     avoided: BTreeMap<u32, BTreeMap<u32, u32>>,
     fled: BTreeMap<u32, u32>,
 }
 
+#[derive(Clone, serde::Deserialize, serde::Serialize)]
 struct FishingOrder {
     school: u32,
     ordered: u32,

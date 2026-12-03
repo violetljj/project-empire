@@ -8,14 +8,14 @@ use empire_contracts::generated::{
     CampaignDirective, CampaignDirectiveKind, EntityKind, FormationType, SimCommand, Vec2i,
 };
 
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, Copy, PartialEq, serde::Deserialize, serde::Serialize)]
 enum OrderKind {
     Move,
     AttackMove,
     AttackTarget(u32),
 }
 
-#[derive(Clone)]
+#[derive(Clone, serde::Deserialize, serde::Serialize)]
 pub(super) struct FieldOrder {
     kind: OrderKind,
     pub(super) goal: Vec2i,

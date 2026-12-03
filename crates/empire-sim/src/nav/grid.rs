@@ -62,6 +62,21 @@ pub struct NavGrid {
 }
 
 impl NavGrid {
+    pub(crate) fn save_generations(&self) -> Vec<u32> {
+        self.chunks.iter().map(|chunk| chunk.version).collect()
+    }
+
+    pub(crate) fn restore_generations(&mut self, revision: u32, versions: Vec<u32>) -> bool {
+        if self.chunks.len() != versions.len() {
+            return false;
+        }
+        self.revision = revision;
+        for (chunk, version) in self.chunks.iter_mut().zip(versions) {
+            chunk.version = version;
+        }
+        true
+    }
+
     pub fn new(map: &MapDocument) -> Self {
         let (width, height) = (map.width, map.height);
         let total = (width * height) as usize;

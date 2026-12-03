@@ -2,13 +2,14 @@ use super::World;
 use empire_contracts::generated::*;
 use std::collections::{BTreeMap, BTreeSet};
 
-#[derive(Default)]
+#[derive(Clone, Default, serde::Deserialize, serde::Serialize)]
 pub(super) struct Chronicle {
     records: Vec<Record>,
     serial: u32,
     stances: BTreeMap<(i32, i32), DiplomaticStance>,
     defeated: BTreeSet<i32>,
 }
+#[derive(Clone, serde::Deserialize, serde::Serialize)]
 struct Record {
     id: u32,
     entry: ChronicleEntry,

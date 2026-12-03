@@ -8,7 +8,7 @@ use std::{
     collections::{BTreeMap, BTreeSet},
 };
 
-#[derive(Default)]
+#[derive(Clone, Default, serde::Deserialize, serde::Serialize)]
 pub(super) struct Heroes {
     living: BTreeMap<u32, HeroicDossier>,
     fallen: Vec<HeroicDossier>,
@@ -17,6 +17,7 @@ pub(super) struct Heroes {
     engagements: BTreeMap<u32, Engagement>,
     guard_kills: BTreeMap<u32, i32>,
 }
+#[derive(Clone, serde::Deserialize, serde::Serialize)]
 struct Engagement {
     tick: u32,
     x: i32,

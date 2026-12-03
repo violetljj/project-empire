@@ -17,7 +17,7 @@ use empire_contracts::generated::{
 use std::cmp::Reverse;
 use std::collections::BTreeSet;
 
-#[derive(Default)]
+#[derive(Default, Clone, serde::Deserialize, serde::Serialize)]
 pub struct WildlifeOrders {
     hunt: Option<Hunt>,
     shelter: Option<Shelter>,
@@ -25,6 +25,7 @@ pub struct WildlifeOrders {
     flight: Option<(u32, u32)>,
 }
 
+#[derive(Clone, serde::Deserialize, serde::Serialize)]
 struct Hunt {
     target: u32,
     party: BTreeSet<u32>,
@@ -32,6 +33,7 @@ struct Hunt {
     ordered: u32,
 }
 
+#[derive(Clone, serde::Deserialize, serde::Serialize)]
 struct Shelter {
     target: u32,
     host: u32,

@@ -39,6 +39,7 @@ impl From<serde_json::Error> for EngineError {
     }
 }
 
+#[derive(Clone, Deserialize, Serialize)]
 pub struct Player {
     pub player_id: i32,
     pub name: String,
@@ -53,9 +54,11 @@ pub struct Player {
     pub score: i32,
     pub defeated: bool,
     pub researched_tech_ids: BTreeSet<String>,
+    #[serde(skip)]
     pub build_power_milli: Arc<BTreeMap<String, i32>>,
     pub strategic_intent: Option<StrategicIntent>,
     pub autopilot_status: Option<String>,
+    #[serde(skip)]
     pub resolved_defs: Arc<BTreeMap<String, EntityDef>>,
     pub diplomacy: BTreeMap<i32, DiplomaticStance>,
     pub auto_reseed_farms: bool,
@@ -156,7 +159,7 @@ impl Player {
         }
     }
 }
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct AlliedFlareView {
     pub tick: u32,
     pub player_id: i32,

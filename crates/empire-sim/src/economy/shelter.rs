@@ -31,13 +31,13 @@ pub(super) struct ShelterSettings {
     pub search: i32,
 }
 
-#[derive(Default)]
+#[derive(Clone, Default, serde::Deserialize, serde::Serialize)]
 struct Refuge {
     members: Vec<u32>,
     safe_since: Option<u32>,
 }
 
-#[derive(Default)]
+#[derive(Clone, Default, serde::Deserialize, serde::Serialize)]
 pub struct ShelterWatch {
     hits: BTreeMap<u32, u32>,
     refuges: Vec<(u32, Refuge)>,

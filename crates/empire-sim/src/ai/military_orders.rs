@@ -7,7 +7,7 @@ use crate::ai::{
     resource_priorities::resource_parts,
 };
 
-#[derive(Default)]
+#[derive(Default, Clone, serde::Deserialize, serde::Serialize)]
 pub(super) struct MilitaryOrders {
     /// Costs use the seat's resolved unit definition when it paid for the order.
     pending: BTreeMap<u32, (i64, Option<ResourceBundle>)>,

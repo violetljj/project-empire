@@ -14,13 +14,13 @@ use empire_contracts::generated::{
 use std::cmp::Reverse;
 use std::collections::BTreeMap;
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, serde::Deserialize, serde::Serialize)]
 struct Assignment {
     target: u32,
     until: u32,
 }
 
-#[derive(Default)]
+#[derive(Default, Clone, serde::Deserialize, serde::Serialize)]
 pub(super) struct CivicMonks {
     orders: BTreeMap<u32, Assignment>,
     captures: BTreeMap<u32, Assignment>,

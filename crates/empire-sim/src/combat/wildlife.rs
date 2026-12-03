@@ -29,15 +29,26 @@ pub(super) struct Animal {
     pub pasture: Option<Vec2i>,
 }
 
+#[derive(Clone, serde::Deserialize, serde::Serialize)]
 struct Grazing {
     home: Vec2i,
     next_walk: u32,
 }
 
-#[derive(Default)]
+#[derive(Default, serde::Deserialize, serde::Serialize)]
 pub(super) struct Wildlife {
     grazing: BTreeMap<u32, Grazing>,
+    #[serde(skip)]
     space: UnitArea,
+}
+
+impl Wildlife {
+    pub(super) fn save(&self) -> Self {
+        Self {
+            grazing: self.grazing.clone(),
+            space: UnitArea::default(),
+        }
+    }
 }
 
 fn grazing_exclusions(world: &World) -> BTreeSet<usize> {

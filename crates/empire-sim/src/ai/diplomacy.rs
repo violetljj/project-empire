@@ -62,7 +62,7 @@ fn seeded_personality(view: &PlayerView) -> Personality {
     SEATS[hash.digest() as usize % SEATS.len()]
 }
 
-#[derive(Default)]
+#[derive(Default, Clone, serde::Deserialize, serde::Serialize)]
 pub struct DiplomacyAgent {
     next_stance: u32,
     next_tribute: u32,
@@ -72,6 +72,7 @@ pub struct DiplomacyAgent {
     next_truce: BTreeMap<i32, u32>,
 }
 
+#[derive(Clone, serde::Deserialize, serde::Serialize)]
 struct Front {
     since: u32,
     margin: i64,

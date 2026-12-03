@@ -8,14 +8,14 @@ use crate::{engine::World, math::StateHasher};
 const POPULATION_WINDOW: u32 = 2 * 60 * SIM_TPS;
 const NORMAL_RATE: u32 = 1000;
 
-#[derive(Default)]
+#[derive(Clone, Default, serde::Deserialize, serde::Serialize)]
 pub(super) struct BirthPacing {
     // Decreasing population peaks. The newest sample is always at the back.
     peaks: VecDeque<(u32, i32)>,
     surplus_since: Vec<Option<u32>>,
 }
 
-#[derive(Default)]
+#[derive(Clone, Default, serde::Deserialize, serde::Serialize)]
 struct Census {
     population: i32,
     standby: i32,

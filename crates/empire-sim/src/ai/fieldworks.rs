@@ -67,7 +67,7 @@ fn spare_funds(
         })
 }
 
-#[derive(Default)]
+#[derive(Default, Clone, serde::Deserialize, serde::Serialize)]
 pub(super) struct FieldDefenses {
     next: u32,
 }

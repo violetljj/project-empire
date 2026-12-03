@@ -1,5 +1,5 @@
 /// Xoshiro128** with the same SplitMix32 seed expansion as @empire/math.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, serde::Deserialize, serde::Serialize)]
 pub struct SeededRng {
     words: [u32; 4],
     stepped: bool,

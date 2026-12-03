@@ -5,7 +5,7 @@ use empire_contracts::generated::{
     SimCommandMarketTradeAction as Action,
 };
 
-#[derive(Default)]
+#[derive(Default, Clone, serde::Deserialize, serde::Serialize)]
 pub(super) struct MarketExchange {
     next: u32,
 }

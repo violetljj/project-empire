@@ -1,0 +1,443 @@
+//! An owned tick-boundary image. Host threads can encode it after the engine resumes.
+
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    sync::Arc,
+};
+
+use empire_contracts::generated::{
+    DebugFlags, DiplomaticOffer, EntityActionState, MapDocument, MarketPrices, ReplayDocument,
+    SimCommand, SimEvent, VictoryCountdown,
+};
+use serde::{Deserialize, Serialize};
+
+use super::{
+    AlliedFlareView, Engine, EngineError, EntityStore, MatchConfig, MatchTracker, Player,
+    Projectile, World, span::SpanDefs,
+};
+use crate::{
+    combat::{CombatSystem, SavedCombat},
+    content::ContentRegistry,
+    desktop_ai::{coordinator::Coordinator, delegation::Delegation},
+    economy::{
+        EconomySystem, SeasonClock, ShelterWatch,
+        residents::{Residents, SavedResidents},
+    },
+    math::SeededRng,
+    mechanics::Mechanics,
+    nav::{MovementSystem, NavGrid, SavedMovement, is_bridge_prop},
+    regiments::{RegimentSystem, Regiments, SavedRegiments},
+    rules::{FogOfWar, RulesSystem, SavedTerritory, Territory, allowed_gate_teams},
+};
+
+mod controllers;
+pub use controllers::ControllerSave;
+use controllers::SavedControllers;
+
+pub(crate) mod arc;
+
+#[derive(Deserialize, Serialize)]
+pub struct EngineSave {
+    config: MatchConfig,
+    replay: ReplayDocument,
+    world: WorldSave,
+    state_hash: u32,
+    checkpoint: u32,
+    last_recorded: Vec<SimCommand>,
+    desktop_ai: Option<Coordinator>,
+    controllers: SavedControllers,
+    systems: Vec<SystemSave>,
+}
+
+impl EngineSave {
+    pub fn config(&self) -> &MatchConfig {
+        &self.config
+    }
+
+    pub fn replay(&self) -> &ReplayDocument {
+        &self.replay
+    }
+
+    pub fn into_replay(self) -> (ReplayDocument, MapDocument) {
+        (self.replay, self.config.map)
+    }
+
+    pub fn tick(&self) -> u32 {
+        self.world.tick
+    }
+
+    pub fn state_hash(&self) -> u32 {
+        self.state_hash
+    }
+}
+
+#[doc(hidden)]
+#[derive(Deserialize, Serialize)]
+pub struct SystemSave(SystemState);
+
+#[derive(Deserialize, Serialize)]
+enum SystemState {
+    Regiments,
+    Rules,
+    Presentation,
+    Economy(Option<u64>),
+    Movement(SavedMovement),
+    Combat(SavedCombat),
+}
+
+impl SystemSave {
+    /// View observers attach to a restored engine through the normal host setup.
+    pub fn presentation() -> Self {
+        Self(SystemState::Presentation)
+    }
+
+    pub(crate) fn regiments() -> Self {
+        Self(SystemState::Regiments)
+    }
+
+    pub(crate) fn rules() -> Self {
+        Self(SystemState::Rules)
+    }
+
+    pub(crate) fn economy(rally_topology: Option<u64>) -> Self {
+        Self(SystemState::Economy(rally_topology))
+    }
+
+    pub(crate) fn movement(state: SavedMovement) -> Self {
+        Self(SystemState::Movement(state))
+    }
+
+    pub(crate) fn combat(state: SavedCombat) -> Self {
+        Self(SystemState::Combat(state))
+    }
+
+    fn install(self, engine: &mut Engine) {
+        match self.0 {
+            SystemState::Regiments => engine.add_system(RegimentSystem),
+            SystemState::Rules => engine.add_system(RulesSystem),
+            SystemState::Presentation => {}
+            SystemState::Economy(rally) => engine.add_system(EconomySystem::restore(rally)),
+            SystemState::Movement(state) => engine.add_system(MovementSystem::restore(state)),
+            SystemState::Combat(state) => engine.add_system(CombatSystem::restore(state)),
+        }
+    }
+}
+
+impl Engine {
+    pub fn capture_save(&self) -> Result<EngineSave, EngineError> {
+        let controllers = self.capture_controllers()?;
+        let systems = self
+            .systems
+            .iter()
+            .map(|system| system.save_state())
+            .collect::<Option<_>>()
+            .ok_or_else(|| EngineError("当前模拟系统不支持存档".into()))?;
+        Ok(EngineSave {
+            config: self.world.config.clone(),
+            replay: self.export_replay()?,
+            world: WorldSave::capture(&self.world),
+            state_hash: self.state_hash(),
+            checkpoint: self.checkpoint,
+            last_recorded: self.last_recorded.clone(),
+            desktop_ai: self.desktop_ai.clone(),
+            controllers,
+            systems,
+        })
+    }
+
+    pub fn from_save(
+        registry: Arc<ContentRegistry>,
+        saved: EngineSave,
+    ) -> Result<Self, EngineError> {
+        if saved.replay.simulation_version.as_deref() != Some("m24") {
+            return Err(EngineError("这个存档的模拟版本与当前版本不兼容".into()));
+        }
+        if registry.pack_ids() != saved.replay.pack_ids {
+            return Err(EngineError("存档所需的内容包与当前内容包不一致".into()));
+        }
+        if saved.replay.final_tick != Some(saved.world.tick) {
+            return Err(EngineError("存档的对局与录像边界不一致".into()));
+        }
+        let mut engine = Self::new(registry, saved.config)?;
+        saved.world.restore(&mut engine.world)?;
+        engine.desktop_ai = saved.desktop_ai;
+        engine.restore_controllers(saved.controllers)?;
+        for system in saved.systems {
+            system.install(&mut engine);
+        }
+        engine.command_log = saved.replay.command_log;
+        engine.checksums = saved.replay.checksums;
+        engine.checkpoint = saved.checkpoint;
+        engine.last_recorded = saved.last_recorded;
+        if engine.state_hash() != saved.state_hash {
+            return Err(EngineError("存档状态校验失败".into()));
+        }
+        Ok(engine)
+    }
+}
+
+#[derive(Deserialize, Serialize)]
+struct WorldSave {
+    tick: u32,
+    topology: u64,
+    nav_revision: u32,
+    nav_generations: Vec<u32>,
+    water_frozen: bool,
+    forest_concealment: bool,
+    delegation: Delegation,
+    mechanics: Option<Mechanics>,
+    territory: Option<SavedTerritory>,
+    residents: Option<SavedResidents>,
+    regiments: Option<SavedRegiments>,
+    active_terrain_stakes: Vec<u32>,
+    shelter_watches: BTreeMap<i32, ShelterWatch>,
+    analytics: Option<MatchTracker>,
+    internal_commands: Vec<SimCommand>,
+    all_players_defeated: bool,
+    regicide_kills: BTreeMap<u32, i32>,
+    recent_tributes: Vec<(u32, i32, i32, i32)>,
+    entities: EntityStore,
+    players: BTreeMap<i32, Player>,
+    rng: SeededRng,
+    queued_facing: Option<i32>,
+    events: Vec<SimEvent>,
+    span_defs: BTreeMap<i32, SpanDefs>,
+    flags: DebugFlags,
+    treaty_remaining_ticks: i32,
+    market_prices: MarketPrices,
+    season: Option<SeasonClock>,
+    carried_farm_ids: BTreeMap<u32, u32>,
+    projectiles: Vec<Projectile>,
+    next_projectile_seq: u32,
+    tactical_callouts: BTreeMap<(String, i32, i32), u32>,
+    last_attack_alert_tick: BTreeMap<String, u32>,
+    victory_countdown: Option<VictoryCountdown>,
+    game_over: Option<SimEvent>,
+    waystation_vision_changed: bool,
+    next_terms_offer_id: i32,
+    terms_offers: BTreeMap<u32, DiplomaticOffer>,
+    human_terms_offer_ids: BTreeSet<u32>,
+    recent_flares: Vec<(AlliedFlareView, Vec<i32>)>,
+    fog: FogOfWar,
+}
+
+impl WorldSave {
+    fn capture(w: &World) -> Self {
+        Self {
+            tick: w.tick,
+            topology: w.building_topology_version,
+            nav_revision: w.nav.revision,
+            nav_generations: w.nav.save_generations(),
+            water_frozen: w.nav.water_frozen,
+            forest_concealment: w.forest_cover.is_some(),
+            delegation: w.delegation.clone(),
+            mechanics: w.mechanics.clone(),
+            territory: w.territory.as_ref().map(Territory::save),
+            residents: w.residents.as_ref().map(Residents::save),
+            regiments: w.regiments.as_ref().map(Regiments::save),
+            active_terrain_stakes: w.active_terrain_stakes.clone(),
+            shelter_watches: w.shelter_watches.clone(),
+            analytics: w.analytics.clone(),
+            internal_commands: w.internal_commands.clone(),
+            all_players_defeated: w.all_players_defeated,
+            regicide_kills: w.regicide_kills.clone(),
+            recent_tributes: w.recent_tributes.clone(),
+            entities: w.entities.clone(),
+            players: w.players.clone(),
+            rng: w.rng.clone(),
+            queued_facing: w.queued_facing,
+            events: w.events.clone(),
+            span_defs: w.span_defs.clone(),
+            flags: w.flags.clone(),
+            treaty_remaining_ticks: w.treaty_remaining_ticks,
+            market_prices: w.market_prices.clone(),
+            season: w.season,
+            carried_farm_ids: w.carried_farm_ids.clone(),
+            projectiles: w.projectiles.clone(),
+            next_projectile_seq: w.next_projectile_seq,
+            tactical_callouts: w.tactical_callouts.clone(),
+            last_attack_alert_tick: w.last_attack_alert_tick.clone(),
+            victory_countdown: w.victory_countdown.clone(),
+            game_over: w.game_over.clone(),
+            waystation_vision_changed: w.waystation_vision_changed,
+            next_terms_offer_id: w.next_terms_offer_id,
+            terms_offers: w.terms_offers.clone(),
+            human_terms_offer_ids: w.human_terms_offer_ids.clone(),
+            recent_flares: w.recent_flares.clone(),
+            fog: w.fog.clone(),
+        }
+    }
+
+    fn restore(self, w: &mut World) -> Result<(), EngineError> {
+        if self.mechanics.is_some() != w.mechanics.is_some()
+            || self.territory.is_some() != w.territory.is_some()
+            || self.residents.is_some() != w.residents.is_some()
+            || self.regiments.is_some() != w.regiments.is_some()
+            || !self.players.keys().eq(w.players.keys())
+        {
+            return Err(EngineError("存档状态与对局配置不一致".into()));
+        }
+        if let Some((mut saved, initial)) = self.mechanics.zip(w.mechanics.take()) {
+            saved.reattach_content(initial);
+            w.mechanics = Some(saved);
+        }
+        if let Some((initial, saved)) = w.territory.as_mut().zip(self.territory) {
+            initial.restore(saved);
+        }
+        if let Some((initial, saved)) = w.residents.as_mut().zip(self.residents) {
+            initial.restore(saved);
+        }
+        if let Some((initial, saved)) = w.regiments.as_mut().zip(self.regiments) {
+            initial.restore(saved);
+        }
+        w.players = self.players;
+        w.entities = EntityStore::default();
+        restore_definitions(w, self.span_defs)?;
+        if self.entities.history().any(|e| {
+            w.indexed_definitions
+                .get(e.definition_index as usize)
+                .is_none_or(|d| d.id != e.def_id)
+                || !w.base_defs.contains_key(&e.def_id)
+        }) {
+            return Err(EngineError("存档包含无效的实体定义".into()));
+        }
+        w.entities = self.entities;
+        w.tick = self.tick;
+        w.building_topology_version = self.topology;
+        w.delegation = self.delegation;
+        w.active_terrain_stakes = self.active_terrain_stakes;
+        w.shelter_watches = self.shelter_watches;
+        w.analytics = self.analytics;
+        w.internal_commands = self.internal_commands;
+        w.all_players_defeated = self.all_players_defeated;
+        w.regicide_kills = self.regicide_kills;
+        w.recent_tributes = self.recent_tributes;
+        w.rng = self.rng;
+        w.queued_facing = self.queued_facing;
+        w.events = self.events;
+        w.flags = self.flags;
+        w.treaty_remaining_ticks = self.treaty_remaining_ticks;
+        w.market_prices = self.market_prices;
+        w.season = self.season;
+        w.carried_farm_ids = self.carried_farm_ids;
+        w.projectiles = self.projectiles;
+        w.next_projectile_seq = self.next_projectile_seq;
+        w.tactical_callouts = self.tactical_callouts;
+        w.last_attack_alert_tick = self.last_attack_alert_tick;
+        w.victory_countdown = self.victory_countdown;
+        w.game_over = self.game_over;
+        w.waystation_vision_changed = self.waystation_vision_changed;
+        w.next_terms_offer_id = self.next_terms_offer_id;
+        w.terms_offers = self.terms_offers;
+        w.human_terms_offer_ids = self.human_terms_offer_ids;
+        w.recent_flares = self.recent_flares;
+        w.fog = self.fog;
+        rebuild_navigation(w, self.water_frozen);
+        if !w
+            .nav
+            .restore_generations(self.nav_revision, self.nav_generations)
+        {
+            return Err(EngineError("存档地形尺寸不一致".into()));
+        }
+        w.forest_cover = self
+            .forest_concealment
+            .then(|| vec![0; (w.map.width * w.map.height) as usize]);
+        if self.forest_concealment {
+            let ids = w.entities.iter().map(|e| e.id).collect::<Vec<_>>();
+            for id in ids {
+                crate::combat::stamp_tactics_tree(w, id, 1);
+            }
+        }
+        Ok(())
+    }
+}
+
+fn restore_definitions(w: &mut World, spans: BTreeMap<i32, SpanDefs>) -> Result<(), EngineError> {
+    w.span_defs.clear();
+    w.indexed_definitions
+        .truncate(w.base_defs.len() * (w.players.len() + 1));
+    for id in w.players.keys().copied().collect::<Vec<_>>() {
+        w.rebuild_resolved_defs(id)?;
+    }
+    let mut variants = Vec::new();
+    for (&owner, bases) in &spans {
+        for (&base, entries) in bases {
+            let id = w
+                .indexed_definitions
+                .get(base as usize)
+                .ok_or_else(|| EngineError("存档包含无效的建筑定义".into()))?;
+            let def = w
+                .definition(owner, &id.id)
+                .ok_or_else(|| EngineError("存档的建筑定义不在内容包中".into()))?;
+            for (&(width, height), &index) in entries {
+                let variant = super::span::variant(def, width, height)
+                    .ok_or_else(|| EngineError("存档包含无效的建筑尺寸".into()))?;
+                variants.push((index, variant));
+            }
+        }
+    }
+    variants.sort_unstable_by_key(|(index, _)| *index);
+    for (index, variant) in variants {
+        if index as usize != w.indexed_definitions.len() {
+            return Err(EngineError("存档的建筑定义索引不连续".into()));
+        }
+        w.indexed_definitions.push(variant);
+    }
+    w.span_defs = spans;
+    Ok(())
+}
+
+fn rebuild_navigation(w: &mut World, water_frozen: bool) {
+    let mut nav = NavGrid::new(&w.map);
+    for p in &w.map.placements {
+        if is_bridge_prop(&p.def_id) && !w.base_defs.contains_key(&p.def_id) {
+            nav.stamp_bridge(p.tile_x, p.tile_y, 1, 1, 1);
+        }
+    }
+    let depleted: BTreeSet<_> = w
+        .events
+        .iter()
+        .filter_map(|event| match event {
+            SimEvent::ResourceDepleted { entity_id, .. } => Some(*entity_id),
+            _ => None,
+        })
+        .collect();
+    for e in w.entities.history() {
+        let Some((x, y)) = e.tile_x.zip(e.tile_y) else {
+            continue;
+        };
+        let alive = e.action != EntityActionState::Dead;
+        let def = w.get_def_for_entity(e);
+        let fp = &def.footprint;
+        let width = e.footprint_tiles_x.or(fp.tiles_x).unwrap_or(1);
+        let height = e.footprint_tiles_y.or(fp.tiles_y).unwrap_or(1);
+        let retained = depleted.contains(&e.id)
+            && !def
+                .resource_node
+                .as_ref()
+                .is_some_and(|resource| resource.clears_obstacle_on_deplete);
+        if fp.blocks_movement && (alive || retained) {
+            let team = fp
+                .is_gate
+                .then(|| w.players.get(&e.owner_id).map(|p| p.team))
+                .flatten();
+            nav.stamp_obstacle(x, y, width, height, 1, team);
+            if alive && let Some(team) = team {
+                let allowed = allowed_gate_teams(w, e.owner_id);
+                nav.set_gate_access(
+                    nav.index(x, y),
+                    e.gate_locked,
+                    team,
+                    &allowed,
+                    (width, height),
+                    false,
+                );
+            }
+        }
+        if alive && is_bridge_prop(&e.def_id) {
+            nav.stamp_bridge(x, y, width, height, 1);
+        }
+    }
+    nav.set_winter_freeze(water_frozen);
+    w.nav = nav;
+}

@@ -29,6 +29,7 @@ use config::ResidentRules;
 use logistics::Delivery;
 pub use views::{CityEntityView, CityPlayerView};
 
+#[derive(Clone, serde::Deserialize, serde::Serialize)]
 struct Resident {
     owner: i32,
     home: Option<u32>,
@@ -59,6 +60,7 @@ impl Resident {
     }
 }
 
+#[derive(Clone, serde::Deserialize, serde::Serialize)]
 struct House {
     owner: i32,
     tier: usize,
@@ -69,6 +71,7 @@ struct House {
     last_update: u32,
 }
 
+#[derive(Clone, serde::Deserialize, serde::Serialize)]
 struct Workplace {
     owner: i32,
     def_id: String,
@@ -89,7 +92,37 @@ pub struct Residents {
     birth_pacing: BTreeMap<i32, birth_pacing::BirthPacing>,
 }
 
+#[derive(serde::Deserialize, serde::Serialize)]
+pub(crate) struct SavedResidents {
+    people: BTreeMap<u32, Resident>,
+    homes: BTreeMap<u32, House>,
+    jobs: BTreeMap<u32, Workplace>,
+    next_draft: i32,
+    topology: Option<u64>,
+    birth_pacing: BTreeMap<i32, birth_pacing::BirthPacing>,
+}
+
 impl Residents {
+    pub(crate) fn save(&self) -> SavedResidents {
+        SavedResidents {
+            people: self.people.clone(),
+            homes: self.homes.clone(),
+            jobs: self.jobs.clone(),
+            next_draft: self.next_draft,
+            topology: self.topology,
+            birth_pacing: self.birth_pacing.clone(),
+        }
+    }
+
+    pub(crate) fn restore(&mut self, saved: SavedResidents) {
+        self.people = saved.people;
+        self.homes = saved.homes;
+        self.jobs = saved.jobs;
+        self.next_draft = saved.next_draft;
+        self.topology = saved.topology;
+        self.birth_pacing = saved.birth_pacing;
+    }
+
     pub fn new(registry: &ContentRegistry) -> Result<Self, EngineError> {
         Ok(Self {
             rules: ResidentRules::from_registry(registry)?,

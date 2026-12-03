@@ -6,6 +6,7 @@ use std::cell::Cell;
 
 const SECTOR: i32 = 7;
 
+#[derive(Clone, serde::Deserialize, serde::Serialize)]
 struct Sector {
     center: Vec2i,
     seen: Option<u32>,
@@ -20,6 +21,7 @@ pub struct ScoutingDestination {
 
 /// A recon itinerary built from one's own sight. It stores the observation and
 /// order times of a single representative tile per sector.
+#[derive(Clone, serde::Deserialize, serde::Serialize)]
 pub struct ScoutingChart {
     width: i32,
     height: i32,

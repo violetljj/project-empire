@@ -4,7 +4,7 @@ use crate::engine::VisibleEntityView as Unit;
 use empire_contracts::generated::{EntityKind, Vec2i};
 use std::collections::BTreeMap;
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, serde::Deserialize, serde::Serialize)]
 struct RaidSighting {
     x: i32,
     y: i32,
@@ -12,23 +12,37 @@ struct RaidSighting {
     until: u32,
 }
 
+#[derive(serde::Deserialize, serde::Serialize)]
 pub struct HarvestSafety {
     raiders: BTreeMap<u32, RaidSighting>,
+    #[serde(skip, default = "empty_positions")]
     positions: SpatialBuckets<RaidSighting>,
+    #[serde(skip)]
     max_reach: i32,
+}
+
+fn empty_positions() -> SpatialBuckets<RaidSighting> {
+    SpatialBuckets::new(Vec::new(), |r: &RaidSighting| (r.x, r.y))
 }
 
 impl Default for HarvestSafety {
     fn default() -> Self {
         Self {
             raiders: BTreeMap::new(),
-            positions: SpatialBuckets::new(Vec::new(), |r: &RaidSighting| (r.x, r.y)),
+            positions: empty_positions(),
             max_reach: 0,
         }
     }
 }
 
 impl HarvestSafety {
+    pub(super) fn capture_save(&self) -> Self {
+        Self {
+            raiders: self.raiders.clone(),
+            ..Self::default()
+        }
+    }
+
     /// Keep a brief memory of a raider disappearing between rounds of sight.
     /// A covered workface is checked locally. An open workface also checks the
     /// loaded part of the trip toward its friendly drop-off.

@@ -20,7 +20,7 @@ mod scout_orders;
 #[path = "skirmish.rs"]
 mod skirmish;
 
-#[derive(Default)]
+#[derive(Default, Clone, serde::Deserialize, serde::Serialize)]
 pub struct UnitMicro {
     pub(super) crews: ram_crews::RamCrews,
     pub(super) manual_siege: BTreeSet<u32>,
@@ -32,6 +32,7 @@ pub struct UnitMicro {
     orders: BTreeMap<u32, IssuedOrder>,
 }
 
+#[derive(Clone, serde::Deserialize, serde::Serialize)]
 struct IssuedOrder {
     key: String,
     tick: u32,
@@ -39,6 +40,7 @@ struct IssuedOrder {
     march: Option<MarchProgress>,
 }
 
+#[derive(Clone, serde::Deserialize, serde::Serialize)]
 struct MarchProgress {
     point: Vec2i,
     tick: u32,

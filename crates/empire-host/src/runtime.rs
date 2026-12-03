@@ -2,18 +2,22 @@ use std::{
     fmt, io, mem,
     sync::{
         Arc, Mutex, PoisonError,
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicU64, Ordering},
         mpsc::{self, Receiver, RecvTimeoutError, Sender, SyncSender},
     },
     thread::{self, JoinHandle},
     time::Instant,
 };
 
+mod save_requests;
+use save_requests::{SaveRequest, SaveWorker};
+
 const HUD_VIEW_BACKLOG: usize = 16;
 
 use empire_contracts::generated::{ReplayDocument, SimCommand, SimEvent};
 
 use super::{
+    battlefield::BattlefieldMap,
     clock::{SimSpeed, TickClock},
     replay::ReplayRecorder,
     runner::{SimRunner, WorldView},
@@ -45,6 +49,7 @@ enum Request {
     Step,
     Replay(Sender<ReplayDocument>),
     SubscribeViews(SyncSender<Arc<WorldView>>),
+    Save(SaveRequest),
     Shutdown,
 }
 
@@ -52,9 +57,11 @@ enum Request {
 pub struct HostRuntime {
     lobby_requested: AtomicBool,
     requests: Sender<Request>,
-    events: Mutex<Receiver<TickEvents>>,
+    events: Mutex<Receiver<(u64, TickEvents)>>,
     views: Arc<ViewExchange>,
     worker: Option<JoinHandle<()>>,
+    event_generation: Arc<AtomicU64>,
+    loaded_map: Arc<Mutex<Option<BattlefieldMap>>>,
 }
 
 impl HostRuntime {
@@ -109,6 +116,11 @@ impl HostRuntime {
         let (writer, views) = ViewWriter::new(initial);
         let (requests, inbox) = mpsc::channel();
         let (emit, events) = mpsc::channel();
+        let event_generation = Arc::new(AtomicU64::new(0));
+        let loaded_map = Arc::new(Mutex::new(None));
+        let worker_generation = Arc::clone(&event_generation);
+        let worker_loaded_map = Arc::clone(&loaded_map);
+        let worker_requests = requests.clone();
         let worker = thread::Builder::new()
             .name("empire-simulation".into())
             .spawn(move || {
@@ -124,6 +136,10 @@ impl HostRuntime {
                     freeze_at,
                     observing,
                     ended: false,
+                    event_generation: worker_generation,
+                    loaded_map: worker_loaded_map,
+                    requests: worker_requests,
+                    saves: None,
                 };
                 if freeze_at == Some(0) {
                     // ViewWriter::new has already published the opening boundary.
@@ -140,6 +156,8 @@ impl HostRuntime {
             events: Mutex::new(events),
             views,
             worker: Some(worker),
+            event_generation,
+            loaded_map,
         })
     }
 
@@ -198,11 +216,13 @@ impl HostRuntime {
     }
 
     pub fn drain_events(&self, out: &mut Vec<TickEvents>) {
+        let generation = self.event_generation.load(Ordering::Acquire);
         out.extend(
             self.events
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner)
-                .try_iter(),
+                .try_iter()
+                .filter_map(|(epoch, tick)| (epoch == generation).then_some(tick)),
         );
     }
 
@@ -232,13 +252,17 @@ struct Session<R> {
     clock: TickClock,
     views: ViewWriter,
     replay: ReplayRecorder,
-    emit: Sender<TickEvents>,
+    emit: Sender<(u64, TickEvents)>,
     view_subscriber: Option<SyncSender<Arc<WorldView>>>,
     pending: Vec<SimCommand>,
     tick: u32,
     freeze_at: Option<u32>,
     observing: bool,
     ended: bool,
+    event_generation: Arc<AtomicU64>,
+    loaded_map: Arc<Mutex<Option<BattlefieldMap>>>,
+    requests: Sender<Request>,
+    saves: Option<SaveWorker>,
 }
 
 impl<R: SimRunner> Session<R> {
@@ -310,6 +334,7 @@ impl<R: SimRunner> Session<R> {
             Request::SubscribeViews(sender) => {
                 self.view_subscriber = sender.try_send(self.views.current()).ok().map(|_| sender);
             }
+            Request::Save(request) => self.save_request(request),
             Request::Shutdown => return false,
         }
         true
@@ -359,11 +384,16 @@ impl<R: SimRunner> Session<R> {
         let mut events = Vec::new();
         self.runner.take_events(&mut events);
         if !events.is_empty() {
-            let _ = self.emit.send(TickEvents {
-                tick: processed_tick,
-                events,
-            });
+            let generation = self.event_generation.load(Ordering::Relaxed);
+            let _ = self.emit.send((
+                generation,
+                TickEvents {
+                    tick: processed_tick,
+                    events,
+                },
+            ));
         }
+        self.autosave();
     }
 }
 

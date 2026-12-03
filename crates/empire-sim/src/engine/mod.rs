@@ -30,6 +30,8 @@ mod replay;
 pub use replay::{open_replay, play_replay};
 mod resolve;
 pub(crate) use resolve::round_content_value;
+pub(crate) mod save;
+pub use save::{ControllerSave, EngineSave, SystemSave};
 mod setup;
 mod span;
 mod view;
@@ -104,6 +106,10 @@ pub trait TickSystem: Send {
     fn command(&mut self, _cmd: &SimCommand, _world: &mut World) -> bool {
         false
     }
+    #[doc(hidden)]
+    fn save_state(&self) -> Option<SystemSave> {
+        None
+    }
 }
 pub trait SeatController: Send {
     fn should_decide(&self, _tick: u32, _player_id: i32) -> bool {
@@ -113,10 +119,15 @@ pub trait SeatController: Send {
     fn take_strategic_intent(&mut self) -> Option<StrategicIntent> {
         None
     }
+    #[doc(hidden)]
+    fn save_state(&self) -> Option<ControllerSave> {
+        None
+    }
 }
 type ControllerFactory = Box<dyn Fn(AIDifficulty) -> Box<dyn SeatController> + Send>;
 pub struct Engine {
     factory: Option<ControllerFactory>,
+    uses_opening_factory: bool,
     desktop_ai: Option<crate::desktop_ai::coordinator::Coordinator>,
     world: World,
     systems: Vec<Box<dyn TickSystem>>,
@@ -135,6 +146,7 @@ impl Engine {
             systems: Vec::new(),
             controllers: BTreeMap::new(),
             factory: None,
+            uses_opening_factory: false,
             desktop_ai: None,
             command_log: Vec::new(),
             checksums: Vec::new(),
@@ -154,13 +166,7 @@ impl Engine {
         let mut engine = Self::new(registry, config)?;
         engine.install_gameplay_systems();
         if let Some(catalog) = catalog {
-            let catalog = Arc::new(catalog);
-            engine.set_controller_factory(move |difficulty| {
-                Box::new(crate::ai::OpeningController::new(
-                    Arc::clone(&catalog),
-                    difficulty,
-                ))
-            });
+            engine.install_opening_factory(Arc::new(catalog));
             engine.install_configured_ai();
         } else {
             engine.desktop_ai = Some(crate::desktop_ai::coordinator::Coordinator::new(
@@ -204,6 +210,16 @@ impl Engine {
         factory: impl Fn(AIDifficulty) -> Box<dyn SeatController> + Send + 'static,
     ) {
         self.factory = Some(Box::new(factory));
+        self.uses_opening_factory = false;
+    }
+    fn install_opening_factory(&mut self, catalog: Arc<crate::ai::AiCatalog>) {
+        self.set_controller_factory(move |difficulty| {
+            Box::new(crate::ai::OpeningController::new(
+                Arc::clone(&catalog),
+                difficulty,
+            ))
+        });
+        self.uses_opening_factory = true;
     }
     pub fn install_configured_ai(&mut self) {
         let Some(make) = self.factory.as_ref() else {
