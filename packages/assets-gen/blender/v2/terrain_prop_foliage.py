@@ -1,12 +1,12 @@
 """River reeds, tall meadow grass and woody undergrowth, with authored wind weights."""
 
-from math import cos, sin, sqrt, tau
+from math import cos, pi, sin, sqrt, tau
 from random import Random
 
 from mathutils import Vector
 
-from terrain_prop_materials import fiber
-from terrain_prop_mesh import blade, stem
+from terrain_prop_materials import fiber, shrub_spray
+from terrain_prop_mesh import blade, part, stem
 
 
 def axis(angle):
@@ -78,37 +78,40 @@ def tall_grass_clump(variant):
                 stem("Heavy meadow seeds", (head,head.lerp(end,.51),end), (.004,.013,.003), (.90,.96,1), seed, sides=3)
 
 
+def leafy_shoot(start, tip, side, width, weight, surface):
+    points, uvs, winds = [], [], []
+    for t, span, flex in ((0,.34,weight),(.40,1.,weight*.55+.45),(.75,.82,.84),(1.,.46,1.)):
+        center = start.lerp(tip,t) + Vector((0,0,.042*sin(pi*t)))
+        points.extend((center-side*width*span,center+side*width*span))
+        uvs.extend(((0,t),(1,t)))
+        winds.extend((flex,flex))
+    return part("Bending broadleaf spray", points, ((0,1,3,2),(2,3,5,4),(4,5,7,6)), surface,
+                uv=uvs, wind=winds, smooth=True)
+
+
 def island_edge_shrub(variant):
     rng = Random(28417 + 271*variant)
-    leaf = fiber("Woodland edge leaves", (.16,.22,.095), (.36,.42,.205))
-    tender = fiber("New shrub growth", (.22,.27,.12), (.46,.50,.26))
-    bark = fiber("Dry shrub bark", (.20,.164,.10), (.37,.32,.21), two_sided=False)
-    for i in range(7 + variant):
+    leaf = shrub_spray("Mature thicket leaves", 701, ((.35,.43,.238),(.23,.30,.136)))
+    tender = shrub_spray("Sunlit new leaves", 743, ((.455,.493,.284),(.289,.343,.18)))
+    bark = fiber("Low shrub bark", (.235,.193,.127), (.38,.33,.22), two_sided=False)
+    count = (11,12,13)[variant]
+    for i in range(count):
         a = i*2.39996 + .54*variant
         away = axis(a)
-        lash = axis(a+1.25)
-        foot = .09*away + Vector((0,0,.009))
-        height = rng.uniform(.46,.77) * (1 -.09*variant)
-        spread = rng.uniform(.28,.44) * (1 + .12*variant)
-        knee = foot + .27*spread*away + Vector((0,0,.42*height))
+        away.y *= (.82,.68,.91)[variant]
+        foot = rng.uniform(.068,.158)*away + Vector((0,0,.008))
+        height = rng.uniform(.25,.50) * (1 -.12*variant)
+        spread = rng.uniform(.205,.37) * (1 + .12*variant)
+        knee = foot + .34*spread*away + Vector((0,0,.44*height))
         top = foot + spread*away + Vector((0,0,height))
-        tip = top + .09*away + Vector((0,0,-.052))
-        stem("Forked woody shrub stem", (foot,knee,top,tip), (.016,.012,.006,.0027), (0,.25,.74,1), bark)
-        for j in range(8):
-            rate = .37 + .084*j
-            start = knee.lerp(top, rate)
-            side = -1 if j % 2 else 1
-            reach = away*rng.uniform(.04,.09) + side*lash*rng.uniform(.08,.15)
-            rise = rng.uniform(-.035,.075) + .012*variant
-            stop = start + reach + Vector((0,0,rise))
-            middle = start.lerp(stop,.55) + Vector((0,0,.025))
-            width = rng.uniform(.026,.055)
-            blade("Pointed leaf on the shrub fringe", (start,middle,stop), (.22*width,width),
-                  (.33+.48*rate,.79,1), (away*.77 + lash*.63).normalized(),
-                  tender if (i+j+variant) % 5<2 else leaf, ridge=.24)
-        offset = (0.12 + .02*variant)*lash
-        outer = knee.lerp(top,.53) + offset + Vector((0,0,.10))
-        stem("Fine branching shrub tip", (knee, knee.lerp(outer,.54), outer), (.007,.004,.002), (.26,.61,1), bark, sides=3)
-        for sign in (-1,1):
-            back = outer + sign*.085*away + .037*lash + Vector((0,0,-.034))
-            blade("Tender leaf at a branch fork", (outer.lerp(knee,.20),outer,back), (.016,.035), (.60,.83,1), lash, tender)
+        stem("Short woody branch", (foot,knee,top), (.008,.0055,.0024), (0,.23,.76), bark)
+        # Interleave the low sprays across the root mass before spreading into the crown.
+        shoots = ((-.36,-1.17),(-.14,1.24),(.18,-1.91),(.36,1.54),(.58,-.59),(.82,.16))
+        for j,(rise,turn) in enumerate(shoots):
+            heading=axis(a+turn+rng.uniform(-.43,.32))
+            start=foot.lerp(knee,1+rise) if rise<0 else knee.lerp(top,rise)
+            reach=rng.uniform(.165,.29)*(1.08 if j<2 else .96)
+            end=start+reach*heading+Vector((0,0,rng.uniform(.028,.088) if j<2 else rng.uniform(-.028,.071)))
+            side=axis(a+turn+pi*.5)+Vector((0,0,rng.uniform(-.83,.83)))
+            leafy_shoot(start,end,side.normalized(), rng.uniform(.102,.158), .23+.53*rise,
+                        tender if (i+j*2+variant)%7<3 else leaf)

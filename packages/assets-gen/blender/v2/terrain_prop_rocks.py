@@ -4,7 +4,7 @@ from math import cos, hypot, pi, sin, sqrt, tau
 from random import Random
 
 from mesh import UV_SURFACE
-from terrain_prop_materials import mineral, shore, stone
+from terrain_prop_materials import exposed_ledge, mineral, shore, stone
 from terrain_prop_mesh import part
 
 
@@ -56,9 +56,11 @@ def lode_body(rng, center, dimensions, variant, surfaces):
         for j in range(sides):
             a = tau*j/sides
             fracture = .14*sin(a*3+.9*variant) + .082*cos(5*a-.83)
-            lode = .49 + .12*sin(a+variant*.9) + .067*sin(3*a-variant*.4)
-            width = .016 + .044*(.5+.5*cos(a*2 + .4*variant))**1.65
-            z = (0, .14, .28, lode-width, lode, lode+width*.80, .77, .88, .99)[level]
+            lode = .49 + .145*sin(a+variant*.9) + .066*sin(3*a-variant*.4)
+            width = .013 + .042*(.5+.5*cos(a*2 + .4*variant))**1.65
+            fork = min(.800, lode + width + .026 + .10*(.5+.5*cos(a*2+.33*variant))**2)
+            z = (0, .125, min(.24,lode-width-.032), lode-width, lode,
+                 lode+width*.70, fork, .86, .99)[level]
             if level in (1,2,6,7,8):
                 z += rng.uniform(-.058,.056)
             r = span*(1+fracture + rng.uniform(-.055,.055))
@@ -66,13 +68,15 @@ def lode_body(rng, center, dimensions, variant, surfaces):
             y = sy*(sin(a)*r - .12*z)
             points.append((u+x*cos(turn)-y*sin(turn), v+x*sin(turn)+y*cos(turn), h*z))
     faces, materials = [], []
+    seam = ((8,9,11,12,13), (0,1,9,10,12,13), (7,8,9,11,12,0))[variant]
     for row in range(levels-1):
         for i in range(sides):
             a, b = row*sides+i, row*sides+(i+1)%sides
             faces.extend(((a,b,b+sides),(a,b+sides,a+sides)))
-            shown = sin(tau*(i+.5)/sides + turn) < (.04,-.23,.20)[variant]
-            if row in (3,4) and shown:
-                materials.extend((2 if i%4 == 1 else 1, 1 if (i+row)%4 else 2))
+            if row in (3,4) and i in seam:
+                materials.extend((1,2) if (i+row)%3 else (2,1))
+            elif row == 5 and i in (seam[-2],seam[-1]):
+                materials.extend((0,2))
             else:
                 materials.extend((0,0))
     faces.extend((tuple(range(sides-1,-1,-1)),tuple(range((levels-1)*sides,levels*sides))))
@@ -88,8 +92,8 @@ def gold_vein_outcrop(variant):
     rng = Random(40429 + 721*variant)
     host = stone("Iron stained highland bedrock", "terrain_dry_rock", color=(1.01,.97,.89))
     quartz = stone("Weathered bright fracture", "stone_limestone", color=(.87,.83,.70), roughness=.81)
-    clean = mineral("Fine native gold in the fracture", (.81,.63,.27), .48, .57)
-    rind = mineral("Dull oxidized mineral edge", (.64,.53,.29), .59, .43)
+    clean = mineral("Fine native gold in the fracture", (.76,.52,.175), .45, .46)
+    rind = mineral("Dull oxidized mineral edge", (.62,.50,.27), .65, .29)
     dimensions = ((.69,.48,.67),(.52,.46,.93),(.61,.56,.78))[variant]
     center = ((-.07,0),(.02,-.032),(-.10,.09))[variant]
     lode_body(rng, center, dimensions, variant, (host,clean,rind))
@@ -126,7 +130,7 @@ def cliff_plan(kind, distance, depth):
 def layered_cliff(kind):
     rng = Random({"straight": 8957, "outer_corner": 9263, "end": 9857}[kind])
     shadow = stone("Fine streaks in layered slate", "terrain_dry_rock", color=(.96,.93,.85), bands=True)
-    shelf = stone("Weathered upper rock ledges", "terrain_mediterranean_rock", color=(.90,.87,.76), bands=True)
+    shelf = exposed_ledge()
     bed = stone("Low dusty foot of the cliff", "terrain_dry_rock", color=(.94,.88,.78), bands=True)
     length = [0.]
     for (a,b),(x,y) in zip(SECTION, SECTION[1:]):
@@ -165,6 +169,11 @@ def layered_cliff(kind):
     # volume when two modules are placed flush. Their UVs cover the section itself.
     surface = cliff.data.uv_layers[UV_SURFACE]
     for face in cliff.data.polygons:
+        if face.material_index == 1:
+            for loop in face.loop_indices:
+                x,y,_ = outline[cliff.data.loops[loop].vertex_index]
+                surface.data[loop].uv = (x+.5,y+.5)
+            continue
         if face.index < len(faces)-2 and face.index//2 % sides != sides-1:
             continue
         for loop in face.loop_indices:

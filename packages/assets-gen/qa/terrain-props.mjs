@@ -98,6 +98,8 @@ async function inspectProp(id, family) {
     let transition = 0;
     for (let i = 3; i < pixels.length; i += 4) if (pixels[i] > 0 && pixels[i] < 255) transition++;
     if (transition < 128) throw new Error('Riverbank atlas has no continuous fade');
+  } else if (family.family === 'island_edge_shrub') {
+    if (mat.alphaMode !== 'MASK' || mat.alphaCutoff !== .5) throw new Error('Shrub leaf atlas needs a fixed alpha cutout');
   } else if (mat.alphaMode && mat.alphaMode !== 'OPAQUE') throw new Error('Terrain solid unexpectedly uses alpha blending or masking');
   return { positions, indices, triangles };
 }
