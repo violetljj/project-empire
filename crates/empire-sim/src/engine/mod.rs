@@ -11,6 +11,7 @@ mod actor_view;
 mod bench;
 mod commands;
 mod deputy;
+mod desktop;
 mod dispatch;
 mod entity;
 mod formation_queue;
@@ -116,6 +117,7 @@ pub trait SeatController: Send {
 type ControllerFactory = Box<dyn Fn(AIDifficulty) -> Box<dyn SeatController> + Send>;
 pub struct Engine {
     factory: Option<ControllerFactory>,
+    desktop_ai: Option<crate::desktop_ai::coordinator::Coordinator>,
     world: World,
     systems: Vec<Box<dyn TickSystem>>,
     controllers: BTreeMap<i32, Box<dyn SeatController>>,
@@ -133,6 +135,7 @@ impl Engine {
             systems: Vec::new(),
             controllers: BTreeMap::new(),
             factory: None,
+            desktop_ai: None,
             command_log: Vec::new(),
             checksums: Vec::new(),
             last_recorded: Vec::new(),
@@ -145,16 +148,25 @@ impl Engine {
         registry: Arc<ContentRegistry>,
         config: MatchConfig,
     ) -> Result<Self, EngineError> {
-        let catalog = Arc::new(crate::ai::AiCatalog::from_registry(&registry)?);
+        let catalog = (config.ruleset != Some(RulesetId::DesktopV1))
+            .then(|| crate::ai::AiCatalog::from_registry(&registry))
+            .transpose()?;
         let mut engine = Self::new(registry, config)?;
         engine.install_gameplay_systems();
-        engine.set_controller_factory(move |difficulty| {
-            Box::new(crate::ai::OpeningController::new(
-                Arc::clone(&catalog),
-                difficulty,
-            ))
-        });
-        engine.install_configured_ai();
+        if let Some(catalog) = catalog {
+            let catalog = Arc::new(catalog);
+            engine.set_controller_factory(move |difficulty| {
+                Box::new(crate::ai::OpeningController::new(
+                    Arc::clone(&catalog),
+                    difficulty,
+                ))
+            });
+            engine.install_configured_ai();
+        } else {
+            engine.desktop_ai = Some(crate::desktop_ai::coordinator::Coordinator::new(
+                &engine.world,
+            ));
+        }
         Ok(engine)
     }
 
@@ -225,13 +237,35 @@ impl Engine {
         }
     }
     pub fn step(&mut self, external: &[SimCommand]) {
-        for c in external
-            .iter()
-            .filter(|c| matches!(c, SimCommand::SetPlayerAutopilot { .. }))
-        {
-            self.dispatch(c)
+        self.step_inner(external, None);
+    }
+
+    /// Observe each active desktop seat before and after its decision. The observer lives only
+    /// for this step and stays outside the simulation's saved state and decisions.
+    pub fn step_with_ai_observer(
+        &mut self,
+        external: &[SimCommand],
+        observe: &(dyn Fn(i32, bool) + Sync),
+    ) {
+        self.step_inner(external, Some(observe));
+    }
+
+    fn step_inner(
+        &mut self,
+        external: &[SimCommand],
+        observe: Option<&(dyn Fn(i32, bool) + Sync)>,
+    ) {
+        if self.world.config.ruleset != Some(RulesetId::DesktopV1) {
+            for c in external
+                .iter()
+                .filter(|c| matches!(c, SimCommand::SetPlayerAutopilot { .. }))
+            {
+                self.dispatch(c)
+            }
         }
-        let mut recorded = external.to_vec();
+        // Manual orders run last for desktop seats. The recorded order is the applied order.
+        let mut recorded = self.desktop_commands(external, observe);
+        recorded.extend_from_slice(external);
         let mut deputies = Vec::new();
         for (&pid, controller) in &mut self.controllers {
             let Some(seat) = self.world.players.get(&pid) else {
@@ -245,7 +279,10 @@ impl Engine {
             };
             let orders = controller.decide(&view).into_iter().filter(|o| {
                 o.player_id() == pid
-                    && !matches!(o, SimCommand::SetPlayerAutopilot { .. })
+                    && !matches!(
+                        o,
+                        SimCommand::SetPlayerAutopilot { .. } | SimCommand::SetDelegation { .. }
+                    )
                     && !o.wire_type().starts_with("debug_")
             });
             let delegated = seat.autopilot_enabled;
@@ -277,7 +314,12 @@ impl Engine {
         }
         for c in recorded
             .iter()
-            .filter(|c| !matches!(c, SimCommand::SetPlayerAutopilot { .. }))
+            .filter(|c| {
+                !matches!(
+                    c,
+                    SimCommand::SetPlayerAutopilot { .. } | SimCommand::SetDelegation { .. }
+                )
+            })
             .chain(&deputies)
         {
             self.dispatch(c)

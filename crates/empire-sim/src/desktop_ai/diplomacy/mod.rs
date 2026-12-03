@@ -7,10 +7,14 @@ use serde::{Deserialize, Serialize};
 
 use crate::engine::{PlayerView, PublicSeat};
 
-const BEAT: u32 = 64;
+pub(super) const DECISION_TICKS: u32 = 64;
 const RETRY: u32 = 40 * SIM_TPS;
 const CONTACT_MEMORY: u32 = 120 * SIM_TPS;
 const STALEMATE: u32 = 8 * 60 * SIM_TPS;
+
+pub(super) fn decision_beat(tick: u32, seat: i32) -> bool {
+    tick % DECISION_TICKS == ((seat as u32 % 8) * 8 + 3) % DECISION_TICKS
+}
 
 #[derive(Clone, Copy, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -50,7 +54,7 @@ impl Controller {
     }
 
     pub fn should_decide(&self, tick: u32, seat: i32) -> bool {
-        tick % BEAT == (seat as u32 * 8 + 3) % BEAT
+        decision_beat(tick, seat)
     }
 
     pub fn decide(&mut self, view: &PlayerView) -> Vec<SimCommand> {

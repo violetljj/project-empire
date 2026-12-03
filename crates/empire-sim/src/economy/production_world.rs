@@ -20,7 +20,7 @@ use empire_contracts::generated::{
 };
 use std::collections::BTreeMap;
 
-use orders::unit_available;
+pub(crate) use orders::unit_available;
 pub(super) use orders::{cancel, queue_age, research, train};
 use rally::{default_rally, rally_command};
 

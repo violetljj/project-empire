@@ -1,5 +1,6 @@
 mod intel;
 mod personality;
+pub(super) mod recruitment;
 mod strategy;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -14,6 +15,10 @@ pub use personality::Personality;
 use strategy::{Mission, choose, movement_target, reinforce, stationed};
 
 pub const DECISION_TICKS: u32 = 8;
+
+pub(super) fn decision_beat(tick: u32, owner: i32) -> bool {
+    (tick + (owner.max(0) as u32 % 2) * (DECISION_TICKS / 2)).is_multiple_of(DECISION_TICKS)
+}
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
 struct Assignment {
@@ -51,7 +56,11 @@ impl Controller {
     }
 
     pub fn should_decide(&self, tick: u32, owner: i32) -> bool {
-        (tick + (owner.max(0) as u32 % 2) * (DECISION_TICKS / 2)).is_multiple_of(DECISION_TICKS)
+        decision_beat(tick, owner)
+    }
+
+    pub(super) fn reset_orders(&mut self) {
+        self.assignments.clear();
     }
 
     pub fn decide(&mut self, view: &PlayerView, rules: &RegimentRules) -> Decision {

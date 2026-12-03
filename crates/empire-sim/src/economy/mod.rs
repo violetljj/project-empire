@@ -33,6 +33,7 @@ pub use gathering::{
 pub use influence::InfluenceFrame;
 pub use market::{BASE_MARKET_PRICES, MarketFee, effective_market_prices, exchange_market};
 pub use production::{ProductionPayment, advance_production, hash_production_payment};
+pub(crate) use production_world::unit_available;
 pub use release_garrison::release_selected_garrison;
 pub(crate) use resources::{contains, credit, spend};
 pub use season_world::seasonal_movement_pct;

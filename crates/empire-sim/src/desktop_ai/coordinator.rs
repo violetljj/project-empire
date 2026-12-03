@@ -1,0 +1,227 @@
+use std::collections::{BTreeMap, BTreeSet};
+
+use empire_contracts::generated::{DesktopDelegation, SimCommand};
+use serde::{Deserialize, Serialize};
+
+use crate::{
+    engine::{PlayerView, World},
+    regiments::{Regiments, config::RegimentRules},
+};
+
+use super::{diplomacy, economy, military, military::recruitment};
+
+#[derive(Debug, Deserialize, Serialize)]
+struct Seat {
+    economy: economy::Controller,
+    military: military::Controller,
+    diplomacy: diplomacy::Controller,
+    military_orders: BTreeSet<u32>,
+}
+
+#[derive(Debug, Deserialize, Serialize)]
+pub(crate) struct Coordinator {
+    seats: BTreeMap<i32, Seat>,
+}
+
+impl Coordinator {
+    pub(crate) fn new(world: &World) -> Self {
+        let seats = world
+            .players
+            .keys()
+            .map(|&owner| {
+                (
+                    owner,
+                    Seat {
+                        economy: economy::Controller::default(),
+                        military: military::Controller::default(),
+                        diplomacy: diplomacy::Controller::default(),
+                        military_orders: BTreeSet::new(),
+                    },
+                )
+            })
+            .collect();
+        Self { seats }
+    }
+
+    pub(crate) fn decide(
+        &mut self,
+        world: &World,
+        external: &[SimCommand],
+        returned: &[i32],
+        observe: Option<&(dyn Fn(i32, bool) + Sync)>,
+        overridden: impl Fn(i32) -> bool,
+    ) -> Vec<SimCommand> {
+        let Some(regiments) = world.regiments.as_ref() else {
+            return Vec::new();
+        };
+        self.forget_manual_orders(external, regiments);
+        let jobs: Vec<_> =
+            self.seats
+                .iter_mut()
+                .filter_map(|(&owner, seat)| {
+                    let player = world.players.get(&owner)?;
+                    if player.defeated || overridden(owner) {
+                        return None;
+                    }
+                    let ready = world.delegation.ready(world.tick, owner, player.is_ai);
+                    let release_army = returned.binary_search(&owner).is_ok();
+                    (ready.economy || ready.military || ready.diplomacy || release_army)
+                        .then_some((owner, seat, ready, release_army))
+                })
+                .collect();
+        let run =
+            |(owner, seat, ready, release_army): (i32, &mut Seat, DesktopDelegation, bool)| {
+                let view = if ready.economy {
+                    world.desktop_player_view(owner)
+                } else {
+                    world.player_view(owner)
+                };
+                view.map_or_else(Vec::new, |mut view| {
+                    if ready.military
+                        && !ready.economy
+                        && recruitment::should_recruit(view.tick, owner)
+                    {
+                        view.desktop_recruits = recruitment::observe(world, &view);
+                    }
+                    if let Some(observe) = observe {
+                        observe(owner, true);
+                    }
+                    let commands = seat.decide(&view, &regiments.rules, ready, release_army);
+                    if let Some(observe) = observe {
+                        observe(owner, false);
+                    }
+                    commands
+                })
+            };
+        let orders = if jobs.len() <= 1 {
+            jobs.into_iter().flat_map(run).collect()
+        } else {
+            // The jobs were collected in seat order. Keep that order when emitting commands.
+            std::thread::scope(|scope| {
+                let run = &run;
+                jobs.into_iter()
+                    .map(|job| scope.spawn(move || run(job)))
+                    .collect::<Vec<_>>()
+                    .into_iter()
+                    .flat_map(|job| job.join().expect("desktop seat worker"))
+                    .collect()
+            })
+        };
+        // Player orders execute after this decision and can replace an order from the same tick.
+        self.forget_manual_orders(external, regiments);
+        orders
+    }
+
+    fn forget_manual_orders(&mut self, external: &[SimCommand], regiments: &Regiments) {
+        for command in external {
+            let ids = order_recipients(command);
+            if ids.is_empty() {
+                continue;
+            }
+            let Some(seat) = self.seats.get_mut(&command.player_id()) else {
+                continue;
+            };
+            let groups: BTreeSet<_> = ids
+                .iter()
+                .filter_map(|&id| regiments.regiment_id(id))
+                .collect();
+            seat.military_orders.retain(|id| {
+                !ids.contains(id)
+                    && regiments
+                        .regiment_id(*id)
+                        .is_none_or(|group| !groups.contains(&group))
+            });
+        }
+    }
+}
+
+impl Seat {
+    fn decide(
+        &mut self,
+        view: &PlayerView,
+        rules: &RegimentRules,
+        ready: DesktopDelegation,
+        release_army: bool,
+    ) -> Vec<SimCommand> {
+        let mut commands = Vec::new();
+        if release_army {
+            self.military.reset_orders();
+            let owned = |id| {
+                view.own_entities
+                    .binary_search_by_key(&id, |actor| actor.id)
+                    .is_ok()
+            };
+            let entity_ids: Vec<_> = std::mem::take(&mut self.military_orders)
+                .into_iter()
+                .filter(|&id| owned(id))
+                .collect();
+            if !entity_ids.is_empty() {
+                commands.push(SimCommand::Stop {
+                    player_id: view.player_id,
+                    queued: None,
+                    entity_ids,
+                });
+            }
+        }
+        let mut raid = None;
+        if ready.economy {
+            for order in self.economy.decide(view) {
+                if matches!(order, SimCommand::AttackTarget { .. }) {
+                    // The economy identifies profitable raids. The military deputy owns combat
+                    // orders and hands their units back when the player reclaims the army.
+                    if view.military_delegated {
+                        raid = Some(order);
+                    }
+                } else if view.military_delegated || !matches!(order, SimCommand::Train { .. }) {
+                    commands.push(order);
+                }
+            }
+        }
+        if let Some(order) = raid {
+            self.military_orders
+                .extend(order_recipients(&order).iter().copied());
+            commands.push(order);
+        }
+        if ready.military {
+            let result = self.military.decide(view, rules);
+            if !view.desktop_recruits.is_empty()
+                && !result
+                    .commands
+                    .iter()
+                    .any(|order| matches!(order, SimCommand::Reinforce { .. }))
+                && let Some(train) = recruitment::train(view, rules)
+            {
+                commands.push(train);
+            }
+            self.military_orders.retain(|&id| {
+                view.own_entities
+                    .binary_search_by_key(&id, |actor| actor.id)
+                    .is_ok()
+            });
+            self.military_orders
+                .extend(result.commands.iter().flat_map(order_recipients).copied());
+            commands.extend(result.commands);
+        }
+        if ready.diplomacy {
+            commands.extend(self.diplomacy.decide(view));
+        }
+        commands
+    }
+}
+
+fn order_recipients(command: &SimCommand) -> &[u32] {
+    match command {
+        SimCommand::Move { entity_ids, .. }
+        | SimCommand::AttackMove { entity_ids, .. }
+        | SimCommand::AttackTarget { entity_ids, .. }
+        | SimCommand::AttackGround { entity_ids, .. }
+        | SimCommand::Guard { entity_ids, .. }
+        | SimCommand::Garrison { entity_ids, .. }
+        | SimCommand::Gather { entity_ids, .. }
+        | SimCommand::Repair { entity_ids, .. }
+        | SimCommand::Trade { entity_ids, .. }
+        | SimCommand::DeleteEntity { entity_ids, .. }
+        | SimCommand::Stop { entity_ids, .. } => entity_ids,
+        _ => &[],
+    }
+}
