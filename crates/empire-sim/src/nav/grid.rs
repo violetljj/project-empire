@@ -48,6 +48,7 @@ pub struct NavGrid {
     elevation: Vec<i32>,
     ice: Option<Vec<bool>>,
     bridges: Vec<u16>,
+    bridge_tiles: BTreeSet<usize>,
     edges: Vec<u8>,
     railings: Vec<BoxBounds>,
     obstacles: Vec<i32>,
@@ -100,6 +101,7 @@ impl NavGrid {
             elevation: map.elevation.clone(),
             ice: None,
             bridges: vec![0; total],
+            bridge_tiles: BTreeSet::new(),
             edges: Vec::new(),
             railings: Vec::new(),
             obstacles: vec![0; total],
@@ -137,6 +139,10 @@ impl NavGrid {
 
     pub fn is_bridge_tile(&self, tile: usize) -> bool {
         self.bridges.get(tile).is_some_and(|&count| count != 0)
+    }
+
+    pub(crate) fn bridge_tiles(&self) -> impl Iterator<Item = usize> + '_ {
+        self.bridge_tiles.iter().copied()
     }
 
     pub fn is_winter_ice(&self, tile: usize) -> bool {

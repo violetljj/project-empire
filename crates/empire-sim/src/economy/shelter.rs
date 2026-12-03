@@ -272,28 +272,42 @@ pub(super) fn toggle(world: &mut World, workers: &mut Workers, player: i32, enab
     }
 }
 
-fn danger(world: &World, owner: i32, at: &Vec2i, radius: i32) -> bool {
-    world.treaty_remaining_ticks == 0
-        && world.entities.iter().any(|enemy| {
-            let def = world.get_def_for_entity(enemy);
-            def.kind == EntityKind::Unit
-                && world
-                    .residents
-                    .as_ref()
-                    .is_none_or(|city| city.is_threat(def))
-                && def.gatherer.is_none()
-                && def
-                    .combat
-                    .as_ref()
-                    .is_some_and(|combat| !combat.weapons.is_empty())
-                && world.players.contains_key(&enemy.owner_id)
-                && world.players[&owner].stance(enemy.owner_id) == DiplomaticStance::Enemy
-                && complete(enemy)
-                && !is_inside_garrison(enemy.garrisoned_in_id, enemy.mounted_on_wall_id)
-                && distance_sq(at, &point(enemy)) <= u128::from(radius.unsigned_abs()).pow(2)
-                && world.is_visible(owner, milli_to_tile(enemy.x), milli_to_tile(enemy.y))
-                && is_entity_visible(world, owner, enemy)
-        })
+fn refresh_threats(world: &World, threats: &mut Vec<u32>) {
+    threats.clear();
+    if world.treaty_remaining_ticks != 0 {
+        return;
+    }
+    threats.extend(world.entities.iter().filter_map(|entity| {
+        let def = world.get_def_for_entity(entity);
+        (def.kind == EntityKind::Unit
+            && def.gatherer.is_none()
+            && def
+                .combat
+                .as_ref()
+                .is_some_and(|combat| !combat.weapons.is_empty())
+            && world
+                .residents
+                .as_ref()
+                .is_none_or(|city| city.is_threat(def)))
+        .then_some(entity.id)
+    }));
+}
+
+fn danger(world: &World, threats: &[u32], owner: i32, at: &Vec2i, radius: i32) -> bool {
+    let radius_sq = u128::from(radius.unsigned_abs()).pow(2);
+    threats.iter().any(|&id| {
+        let enemy = world
+            .entities
+            .get(id)
+            .expect("shelter threat retains its ID");
+        distance_sq(at, &point(enemy)) <= radius_sq
+            && world.players.contains_key(&enemy.owner_id)
+            && world.players[&owner].stance(enemy.owner_id) == DiplomaticStance::Enemy
+            && complete(enemy)
+            && !is_inside_garrison(enemy.garrisoned_in_id, enemy.mounted_on_wall_id)
+            && world.is_visible(owner, milli_to_tile(enemy.x), milli_to_tile(enemy.y))
+            && is_entity_visible(world, owner, enemy)
+    })
 }
 
 fn update_refuges(
@@ -302,6 +316,7 @@ fn update_refuges(
     player: i32,
     watch: &mut ShelterWatch,
     settings: ShelterSettings,
+    threats: &[u32],
 ) {
     watch.refuges.retain_mut(|(id, refuge)| {
         let Some(host) = world
@@ -332,7 +347,7 @@ fn update_refuges(
             }
             false
         });
-        if ring || danger(world, player, &position, settings.release) {
+        if ring || danger(world, threats, player, &position, settings.release) {
             refuge.safe_since = None;
         } else {
             let safe = *refuge.safe_since.get_or_insert(world.tick);
@@ -349,6 +364,7 @@ fn find_refuges(
     owner: i32,
     watch: &mut ShelterWatch,
     settings: ShelterSettings,
+    threats: &[u32],
 ) {
     watch
         .hits
@@ -392,7 +408,7 @@ fn find_refuges(
                     |city| city.seeks_shelter(worker.id),
                 )
                 && (watch.hits.contains_key(&worker.id)
-                    || danger(world, owner, &point(worker), settings.danger))
+                    || danger(world, threats, owner, &point(worker), settings.danger))
         })
         .map(|worker| worker.id)
         .collect();
@@ -446,7 +462,7 @@ fn find_refuges(
     }
 }
 
-pub(super) fn step(world: &mut World, workers: &mut Workers) {
+pub(super) fn step(world: &mut World, workers: &mut Workers, threats: &mut Vec<u32>) {
     let owners: Vec<_> = world
         .players
         .values()
@@ -464,12 +480,21 @@ pub(super) fn step(world: &mut World, workers: &mut Workers) {
         |city| city.shelter_settings(),
     );
     let scan = world.tick.is_multiple_of(settings.scan);
+    if owners.iter().any(|owner| {
+        scan || world
+            .shelter_watches
+            .get(owner)
+            .is_some_and(|watch| !watch.refuges.is_empty())
+    }) {
+        // Shelter changes garrison state, so danger checks it live for each query.
+        refresh_threats(world, threats);
+    }
     for player in owners {
         let mut watch = world.shelter_watches.remove(&player).unwrap_or_default();
         if scan || !watch.refuges.is_empty() {
-            update_refuges(world, workers, player, &mut watch, settings);
+            update_refuges(world, workers, player, &mut watch, settings, threats);
             if scan {
-                find_refuges(world, player, &mut watch, settings);
+                find_refuges(world, player, &mut watch, settings, threats);
             }
         }
         world.shelter_watches.insert(player, watch);

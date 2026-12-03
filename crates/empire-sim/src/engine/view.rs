@@ -1,4 +1,5 @@
 use super::{VisibleEntityView, World};
+use crate::rules::FogSnapshot;
 use empire_contracts::{generated::*, map::TerrainType};
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -28,12 +29,12 @@ pub struct HegemonyCountdown {
 }
 
 #[derive(Clone)]
-struct TerritoryGeometry(Arc<MapDocument>);
+struct ViewGeometry(Arc<MapDocument>);
 
-impl fmt::Debug for TerritoryGeometry {
+impl fmt::Debug for ViewGeometry {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter
-            .debug_struct("TerritoryGeometry")
+            .debug_struct("ViewGeometry")
             .finish_non_exhaustive()
     }
 }
@@ -46,7 +47,7 @@ pub struct PlayerView {
     pub regions: Option<Vec<RegionView>>,
     pub hegemony_progress: Option<HegemonyProgress>,
     pub hegemony_countdowns: Vec<HegemonyCountdown>,
-    territory_geometry: Option<TerritoryGeometry>,
+    geometry: ViewGeometry,
     pub tick: u32,
     pub player_id: i32,
     pub team: i32,
@@ -63,7 +64,7 @@ pub struct PlayerView {
     pub neutral_entities: Vec<VisibleEntityView>,
     pub map_width: i32,
     pub map_height: i32,
-    pub fog: Vec<u8>,
+    pub fog: FogSnapshot,
     pub researched_tech_ids: BTreeSet<String>,
     pub diplomacy: BTreeMap<i32, DiplomaticStance>,
     pub allied_player_ids: BTreeSet<i32>,
@@ -107,8 +108,6 @@ pub struct PlayerView {
     pub prosperity_tier: i32,
     pub campaign_directive: Option<CampaignDirective>,
     pub treaty_remaining_ticks: i32,
-    terrain: Vec<Option<TerrainType>>,
-    elevation: Vec<Option<i32>>,
 }
 impl PlayerView {
     fn index(&self, x: i32, y: i32) -> Option<usize> {
@@ -122,7 +121,8 @@ impl PlayerView {
         self.index(x, y).is_some_and(|i| self.fog[i] == 2)
     }
     pub fn tile_terrain(&self, x: i32, y: i32) -> Option<TerrainType> {
-        self.terrain[self.index(x, y)?]
+        let tile = self.index(x, y)?;
+        (self.fog[tile] != 0).then(|| self.geometry.0.terrain[tile])
     }
     /// A tile's region is public after the tile and its region have been discovered.
     pub(crate) fn known_region_id_at(&self, x: i32, y: i32) -> Option<&str> {
@@ -130,7 +130,7 @@ impl PlayerView {
         if self.fog[tile] == 0 {
             return None;
         }
-        let geometry = self.territory_geometry.as_ref()?.0.territory.as_ref()?;
+        let geometry = self.geometry.0.territory.as_ref()?;
         let index = usize::try_from(*geometry.tile_region_indices.get(tile)?).ok()?;
         let id = geometry.regions.get(index)?.id.as_str();
         self.regions
@@ -144,7 +144,8 @@ impl PlayerView {
             .is_some_and(|i| self.bridge_tiles.contains(&i))
     }
     pub fn tile_elevation(&self, x: i32, y: i32) -> Option<i32> {
-        self.elevation[self.index(x, y)?]
+        let tile = self.index(x, y)?;
+        (self.fog[tile] != 0).then(|| self.geometry.0.elevation[tile])
     }
     pub fn crosses_known_ice(&self, from: &Vec2i, to: &Vec2i) -> bool {
         self.winter
@@ -217,17 +218,7 @@ impl World {
 
     pub fn player_view(&self, id: i32) -> Option<PlayerView> {
         let p = self.players.get(&id)?;
-        let fog = self.fog.grid(id).to_vec();
-        let terrain = fog
-            .iter()
-            .zip(&self.map.terrain)
-            .map(|(&f, &t)| (f != 0).then_some(t))
-            .collect();
-        let elevation = fog
-            .iter()
-            .zip(&self.map.elevation)
-            .map(|(&f, &v)| (f != 0).then_some(v))
-            .collect();
+        let fog = self.fog.snapshot(id);
         let ratings = super::power::ratings(self);
         let mut view = PlayerView {
             desktop_city: None,
@@ -236,11 +227,7 @@ impl World {
             regions: self.region_views(id),
             hegemony_progress: self.hegemony_progress(id),
             hegemony_countdowns: self.hegemony_countdowns().collect(),
-            territory_geometry: self
-                .map
-                .territory
-                .as_ref()
-                .map(|_| TerritoryGeometry(Arc::clone(&self.map))),
+            geometry: ViewGeometry(Arc::clone(&self.map)),
             tick: self.tick,
             player_id: id,
             team: p.team,
@@ -275,8 +262,10 @@ impl World {
                 .collect(),
             defeated: p.defeated,
             match_ended: self.game_over.is_some(),
-            bridge_tiles: (0..self.map.terrain.len())
-                .filter(|&i| self.fog.grid(id)[i] != 0 && self.nav.is_bridge_tile(i))
+            bridge_tiles: self
+                .nav
+                .bridge_tiles()
+                .filter(|&i| self.fog.grid(id)[i] != 0)
                 .collect(),
             resolved_defs: std::sync::Arc::clone(&p.resolved_defs),
             build_power_milli: std::sync::Arc::clone(&p.build_power_milli),
@@ -365,8 +354,6 @@ impl World {
             prosperity_tier: p.prosperity_tier,
             campaign_directive: p.campaign_directive.clone(),
             treaty_remaining_ticks: self.treaty_remaining_ticks,
-            elevation,
-            terrain,
         };
         view.other_players = self
             .players

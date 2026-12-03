@@ -9,8 +9,10 @@ pub(super) fn ints(h: &mut StateHasher, v: &[i32]) {
     }
 }
 pub(super) fn tag(h: &mut StateHasher, t: impl Serialize) {
-    let v = serde_json::to_value(t).expect("wire enum");
-    h.write_string(v.as_str().unwrap_or(""));
+    let wire = t
+        .serialize(super::hash_tag::WireTag)
+        .expect("unit enum wire name");
+    h.write_string(wire);
 }
 pub(super) fn string(h: &mut StateHasher, s: &Option<String>) {
     h.write_string(s.as_deref().unwrap_or(""))

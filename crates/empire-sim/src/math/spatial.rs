@@ -1,11 +1,12 @@
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, btree_map::Entry};
 
 /// Sorted broad-phase results from every intersected cell. Cell coordinates
 /// wrap to 16 bits, including the negative side of the map in the TS grid.
 pub struct SpatialHashGrid {
     cell_size: i32,
     buckets: BTreeMap<(u16, u16), BTreeSet<i32>>,
-    cells: BTreeMap<i32, (u16, u16)>,
+    cells: BTreeMap<i32, ((u16, u16), u64)>,
+    generation: u64,
 }
 impl Default for SpatialHashGrid {
     fn default() -> Self {
@@ -19,31 +20,65 @@ impl SpatialHashGrid {
             cell_size,
             buckets: BTreeMap::new(),
             cells: BTreeMap::new(),
+            generation: 0,
         }
     }
     pub fn clear(&mut self) {
         self.cells.clear();
         self.buckets.clear();
     }
+
+    /// Refresh every member in the caller's order and reuse unchanged buckets.
+    pub(crate) fn begin_frame(&mut self) {
+        self.generation += 1;
+    }
+
+    pub(crate) fn end_frame(&mut self) {
+        self.cells.retain(|&id, &mut (key, seen)| {
+            if seen == self.generation {
+                return true;
+            }
+            Self::remove_from_bucket(&mut self.buckets, id, key);
+            false
+        });
+    }
+
     pub fn insert_or_update(&mut self, id: i32, x: i32, y: i32) {
         let key = (
             x.div_euclid(self.cell_size) as u16,
             y.div_euclid(self.cell_size) as u16,
         );
-        if self.cells.get(&id) == Some(&key) {
-            return;
+        match self.cells.entry(id) {
+            Entry::Occupied(mut entry) => {
+                let previous = entry.get_mut();
+                if previous.0 == key {
+                    previous.1 = self.generation;
+                    return;
+                }
+                Self::remove_from_bucket(&mut self.buckets, id, previous.0);
+                *previous = (key, self.generation);
+            }
+            Entry::Vacant(entry) => {
+                entry.insert((key, self.generation));
+            }
         }
-        self.remove(id);
-        self.cells.insert(id, key);
         self.buckets.entry(key).or_default().insert(id);
     }
     pub fn remove(&mut self, id: i32) {
-        if let Some(key) = self.cells.remove(&id)
-            && let Some(bucket) = self.buckets.get_mut(&key)
-        {
+        if let Some((key, _)) = self.cells.remove(&id) {
+            Self::remove_from_bucket(&mut self.buckets, id, key);
+        }
+    }
+
+    fn remove_from_bucket(
+        buckets: &mut BTreeMap<(u16, u16), BTreeSet<i32>>,
+        id: i32,
+        key: (u16, u16),
+    ) {
+        if let Some(bucket) = buckets.get_mut(&key) {
             bucket.remove(&id);
             if bucket.is_empty() {
-                self.buckets.remove(&key);
+                buckets.remove(&key);
             }
         }
     }

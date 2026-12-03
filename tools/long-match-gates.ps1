@@ -1,5 +1,5 @@
 param(
-    [ValidateSet('Raid', 'P1', 'FullRaid', 'Autonomous', 'Profile')]
+    [ValidateSet('Raid', 'P1', 'FullRaid', 'Autonomous', 'Profile', 'FixedRules')]
     [string[]]$Suites = @('Raid', 'P1'),
     [string]$OutputDirectory = 'tmp/task-260'
 )
@@ -13,9 +13,14 @@ $output = [IO.Path]::GetFullPath($OutputDirectory, (Get-Location).Path)
 New-Item -Path $output -ItemType Directory -Force | Out-Null
 $total = [Diagnostics.Stopwatch]::StartNew()
 $compile = [Diagnostics.Stopwatch]::StartNew()
-$env:CARGO_BUILD_JOBS = $null
-$jobs = [Environment]::ProcessorCount
-$messages = @(cargo test --release --jobs $jobs -p empire-host -p empire-sim --lib --test desktop_ai_economy --no-run --message-format=json |
+$jobs = 8
+# Cargo build produces the runnable example alongside the test harnesses for a combined run.
+$targets = if ($Suites -contains 'FixedRules') {
+    @('build', '--tests', '--example', 'economy-profile')
+} else {
+    @('test', '--lib', '--test', 'desktop_ai_economy', '--no-run')
+}
+$messages = @(cargo @targets --release --jobs $jobs -p empire-host -p empire-sim --message-format=json |
     Tee-Object -FilePath (Join-Path $output 'cargo.jsonl'))
 $code = $LASTEXITCODE
 $compile.Stop()
@@ -26,13 +31,14 @@ if ($code -ne 0) {
     }
     exit $code
 }
-Write-Output ('release compile ({0} logical cores) {1:F3} s' -f $jobs, $compile.Elapsed.TotalSeconds)
+Write-Output ('release compile (--jobs {0}) {1:F3} s' -f $jobs, $compile.Elapsed.TotalSeconds)
 
 $binaries = @{}
 foreach ($line in $messages) {
     if ($line.StartsWith('{')) {
         $message = $line | ConvertFrom-Json
-        if ($message.reason -eq 'compiler-artifact' -and $message.executable) {
+        if ($message.reason -eq 'compiler-artifact' -and $message.executable -and
+            ($message.profile.test -or $message.target.name -eq 'economy-profile')) {
             $binaries[$message.target.name] = $message.executable
         }
     }
@@ -53,6 +59,18 @@ $env:EMPIRE_P5_SEED = $null
 foreach ($suite in $Suites) {
     $gate = [Diagnostics.Stopwatch]::StartNew()
     $evidence = Join-Path $output $suite
+    if ($suite -eq 'FixedRules') {
+        $replayer = $binaries['economy-profile']
+        if (-not $replayer -or -not (Test-Path -LiteralPath $replayer -PathType Leaf)) {
+            throw 'Cargo did not report the economy-profile executable.'
+        }
+        node tools/sim-parity/fixed-rules.mjs --engine $replayer *>&1 |
+            Tee-Object -FilePath (Join-Path $output "$suite.log")
+        $code = $LASTEXITCODE
+        Write-Output ('{0} tests {1:F3} s (exit {2})' -f $suite, $gate.Elapsed.TotalSeconds, $code)
+        if ($code -ne 0) { exit $code }
+        continue
+    }
     $env:EMPIRE_P1_OUT = $evidence
     $env:EMPIRE_P5_OUT = $evidence
     $env:EMPIRE_P5_TICKS = if ($suite -eq 'FullRaid') { '54000' } else { $null }
