@@ -3,6 +3,8 @@
 mod economy;
 mod floor;
 mod landscape;
+#[cfg(test)]
+mod launch_balance;
 mod layout;
 mod symmetry;
 mod territory;
@@ -247,19 +249,14 @@ fn build(
                 placement.footprint_tiles_y.get_or_insert(f.tiles_y);
             }
         };
-    if territory.is_some() {
-        // The checker compares retained sites against the log, including their footprints.
-        board
-            .placements
-            .iter_mut()
-            .for_each(make_footprint_explicit);
-    }
+    // The floor compares retained sites against the log, including their footprints.
+    board
+        .placements
+        .iter_mut()
+        .for_each(make_footprint_explicit);
     let allocation = floor::PlacedResources::from_log(&board.placements, &resources);
     let placement_indices = territory.map(|_| board.retained_placement_indices());
     let mut map = board.finish(config);
-    if territory.is_none() {
-        map.placements.iter_mut().for_each(make_footprint_explicit);
-    }
     map.id = format!(
         "skeleton_{}_{}_{}_{}",
         def.id,
