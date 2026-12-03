@@ -4,11 +4,11 @@ use empire_contracts::generated::{DesktopDelegation, SimCommand};
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    engine::{PlayerView, World},
+    engine::{EngineError, PlayerView, World},
     regiments::{Regiments, config::RegimentRules},
 };
 
-use super::{diplomacy, economy, military, military::recruitment};
+use super::{diplomacy, economy, military, military::recruitment, profiles::Profiles};
 
 #[derive(Debug, Deserialize, Serialize)]
 struct Seat {
@@ -24,23 +24,29 @@ pub(crate) struct Coordinator {
 }
 
 impl Coordinator {
-    pub(crate) fn new(world: &World) -> Self {
+    pub(crate) fn new(world: &World) -> Result<Self, EngineError> {
+        let override_profiles = Profiles::registry_override(&world.registry)?;
+        let profiles = match &override_profiles {
+            Some(profiles) => profiles,
+            None => Profiles::bundled(),
+        };
         let seats = world
             .players
-            .keys()
-            .map(|&owner| {
+            .values()
+            .map(|player| {
+                let profile = profiles.for_civilization(&player.civ_id);
                 (
-                    owner,
+                    player.player_id,
                     Seat {
                         economy: economy::Controller::default(),
-                        military: military::Controller::default(),
-                        diplomacy: diplomacy::Controller::default(),
+                        military: military::Controller::new(profile.military),
+                        diplomacy: diplomacy::Controller::new(profile.diplomacy),
                         military_orders: BTreeSet::new(),
                     },
                 )
             })
             .collect();
-        Self { seats }
+        Ok(Self { seats })
     }
 
     pub(crate) fn decide(

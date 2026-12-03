@@ -25,10 +25,7 @@ pub struct Personality {
 
 impl Default for Personality {
     fn default() -> Self {
-        Self {
-            aggression_permille: 550,
-            terms_floor: 14,
-        }
+        super::profiles::Profiles::bundled().default.diplomacy
     }
 }
 

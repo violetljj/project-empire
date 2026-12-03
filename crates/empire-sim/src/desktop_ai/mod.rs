@@ -5,6 +5,7 @@ pub(crate) mod delegation;
 pub mod diplomacy;
 pub mod economy;
 pub mod military;
+mod profiles;
 
 pub(crate) use military::recruitment::Recruit;
 

@@ -165,7 +165,7 @@ impl Engine {
         } else {
             engine.desktop_ai = Some(crate::desktop_ai::coordinator::Coordinator::new(
                 &engine.world,
-            ));
+            )?);
         }
         Ok(engine)
     }
