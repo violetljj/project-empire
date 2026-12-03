@@ -134,6 +134,7 @@ export function fixtures(): Fixture[] {
     fixture('PlayerHudState', 'live HUD seat', hud),
     fixture('SimEvent', 'live map flare event', event),
     fixture('SimCommand', 'live map flare command', command),
+    fixture('SimCommand', 'assign the military deputy for one seat', { type: 'set_delegation', playerId: 0, module: 'military', delegated: true }),
     fixture('SimCommand', 'explicit null campaign directive', { type: 'set_campaign_directive', playerId: 0, directive: null }),
     ...relayFixtures(),
   ];

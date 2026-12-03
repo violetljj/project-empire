@@ -258,6 +258,13 @@ export const HegemonyProgressSchema = z.object({
 export type HegemonyProgress = z.infer<typeof HegemonyProgressSchema>;
 
 /** The WebView receives this local-seat payload with the IPC discriminator `type: 'state'`. */
+export const DesktopDelegationSchema = z.object({
+  economy: z.boolean(),
+  military: z.boolean(),
+  diplomacy: z.boolean(),
+});
+export type DesktopDelegation = z.infer<typeof DesktopDelegationSchema>;
+
 export const DesktopHudStateSchema = z.object({
   ...cityPlayerFields,
   regiments: z.array(RegimentViewSchema).default([]),
@@ -282,6 +289,7 @@ export const DesktopHudStateSchema = z.object({
   matchEnded: z.boolean(),
   defeated: z.boolean(),
   mechanics: DesktopHudMechanicsSchema.optional(),
+  delegation: DesktopDelegationSchema.optional(),
   inspect: DesktopHudInspectSchema.optional(),
   civId: z.string().optional(),
   idle: DesktopHudIdleSchema.optional(),

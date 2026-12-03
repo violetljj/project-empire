@@ -1,6 +1,6 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
-  "$comment": "Source SHA-256 84af91211a2e09bbb3d6a802230eac8cf744e99a6e3a998f2f0c8f6fd52866c9",
+  "$comment": "Source SHA-256 3f8773ca0dc69370b18216ab3a4dc9e2446760102122a78ab4cbd77bc143dee8",
   "definitions": {
     "AgeId": {
       "type": "string",
@@ -5171,6 +5171,41 @@
             },
             "type": {
               "type": "string",
+              "const": "set_delegation"
+            },
+            "module": {
+              "type": "string",
+              "enum": [
+                "economy",
+                "military",
+                "diplomacy"
+              ]
+            },
+            "delegated": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "playerId",
+            "type",
+            "module",
+            "delegated"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "playerId": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "queued": {
+              "type": "boolean",
+              "x-zod-optional": true
+            },
+            "type": {
+              "type": "string",
               "const": "set_campaign_directive"
             },
             "directive": {
@@ -5684,6 +5719,26 @@
         "market",
         "protection"
       ]
+    },
+    "DesktopDelegation": {
+      "type": "object",
+      "properties": {
+        "economy": {
+          "type": "boolean"
+        },
+        "military": {
+          "type": "boolean"
+        },
+        "diplomacy": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "economy",
+        "military",
+        "diplomacy"
+      ],
+      "additionalProperties": false
     },
     "DesktopEntityActivity": {
       "type": "string",
@@ -6251,6 +6306,10 @@
         },
         "mechanics": {
           "$ref": "#/definitions/DesktopHudMechanics",
+          "x-zod-optional": true
+        },
+        "delegation": {
+          "$ref": "#/definitions/DesktopDelegation",
           "x-zod-optional": true
         },
         "inspect": {
