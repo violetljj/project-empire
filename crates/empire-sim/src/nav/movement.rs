@@ -40,6 +40,7 @@ pub struct MovementSystem {
     frame: AgentFrame,
     docking_frame: AgentFrame,
     movers: Vec<AgentSetup>,
+    positions: Vec<Vec2i>,
     ids: Vec<u32>,
     crews: Crews,
     velocities: BTreeMap<i32, Vec2i>,
@@ -106,7 +107,7 @@ impl MovementSystem {
         self.ids.clear();
         self.crews.clear();
         self.movers.clear();
-        self.spatial.clear();
+        self.spatial.begin_frame();
         for e in world.entities.iter() {
             if e.action == Action::Dead
                 || e.garrisoned_in_id.is_some()
@@ -120,6 +121,7 @@ impl MovementSystem {
                 self.crews.entry(target).or_default().push(e.id);
             }
         }
+        self.spatial.end_frame();
         let mut forgotten = Vec::new();
         self.memory.retain(|id, _| {
             let active = self.ids.binary_search(id).is_ok();
@@ -161,22 +163,23 @@ impl MovementSystem {
         self.velocities.clear();
         self.unfiltered.clear();
         self.docking.clear();
-        let positions: Vec<_> = self.movers.iter().map(|b| b.a.position()).collect();
+        self.positions.clear();
+        self.positions
+            .extend(self.movers.iter().map(|b| b.a.position()));
         let approaches: Vec<_> = self
             .movers
             .iter()
-            .zip(&positions)
+            .zip(&self.positions)
+            .filter(|(b, _)| b.a.moving)
             .filter_map(|(b, pos)| {
                 let id = b.a.id as u32;
                 let e = world.entities.get(id)?;
+                if e.action != Action::Moving || e.waypoints.is_empty() {
+                    return None;
+                }
                 let state = self.memory.get(&id)?;
                 let o = self.march.orders.get(&id)?;
-                (b.a.moving
-                    && e.action == Action::Moving
-                    && !e.waypoints.is_empty()
-                    && !state.engaged
-                    && state.exit.is_none())
-                .then_some(ChokeEntry {
+                (!state.engaged && state.exit.is_none()).then_some(ChokeEntry {
                     id,
                     order: o.serial,
                     group: o.group.id,

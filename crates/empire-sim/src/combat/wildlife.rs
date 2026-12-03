@@ -250,17 +250,10 @@ impl Wildlife {
             .entities
             .iter()
             .filter_map(|e| {
-                if e.resource_remaining == Some(0) {
+                if !world.tracks_wildlife(e) || e.resource_remaining == Some(0) {
                     return None;
                 }
                 let def = world.get_def_for_entity(e);
-                let herdable = tagged(def, "herdable");
-                if !herdable
-                    && (e.owner_id != -1
-                        || (def.wildlife_behavior.is_none() && !tagged(def, "huntable")))
-                {
-                    return None;
-                }
                 Some(Animal {
                     id: e.id,
                     radius: def.footprint.radius_milli.unwrap_or(300),

@@ -133,6 +133,11 @@ impl NavGrid {
                 let next = (i32::from(old) + delta) as u16;
                 self.bridges[tile] = next;
                 if old == 0 || next == 0 {
+                    if next == 0 {
+                        self.bridge_tiles.remove(&tile);
+                    } else {
+                        self.bridge_tiles.insert(tile);
+                    }
                     tiles.push(tile);
                 }
             }

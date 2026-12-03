@@ -68,7 +68,14 @@ impl CombatSystem {
     }
 
     pub(super) fn step_stakes(&mut self, world: &mut World) {
-        for entity in world.entities.iter_mut() {
+        for &id in &self.frame.stake_timers {
+            let entity = world
+                .entities
+                .get_mut(id)
+                .expect("stake timer retains its ID");
+            if entity.action == Action::Dead {
+                continue;
+            }
             entity.stake_slow_ticks = entity.stake_slow_ticks.filter(|&t| t > 1).map(|t| t - 1);
             entity.stake_cooldown_ticks = entity
                 .stake_cooldown_ticks

@@ -44,10 +44,10 @@ impl Profile {
         *samples.totals.entry("end of step").or_default() += last.elapsed();
     }
 
-    fn print(&self) -> &'static str {
+    fn print(&self) {
         let samples = self.0.lock().unwrap();
         eprintln!("Slice match live pipeline, seed 1000. Denominator: time in Engine::step.");
-        let hottest = print_timings(&samples.totals);
+        print_timings(&samples.totals);
         let total = samples
             .totals
             .values()
@@ -61,7 +61,6 @@ impl Profile {
             samples.fog_samples,
             samples.fog_calls,
         );
-        hottest
     }
 }
 
@@ -132,7 +131,7 @@ fn phase_name(phase: Phase, previous: Phase) -> &'static str {
     }
 }
 
-fn print_timings(timings: &Timings) -> &'static str {
+fn print_timings(timings: &Timings) {
     let total = timings.values().map(Duration::as_secs_f64).sum::<f64>();
     let mut rows: Vec<_> = timings.iter().collect();
     rows.sort_by_key(|&(_, duration)| std::cmp::Reverse(*duration));
@@ -141,48 +140,71 @@ fn print_timings(timings: &Timings) -> &'static str {
         eprintln!("{secs:9.4} s {:7.3}% {name}", 100.0 * secs / total);
     }
     eprintln!("{total:9.4} s total");
-    rows.first().unwrap().0
 }
 
 #[test]
-#[ignore = "profiles a 45-minute slice match and splits the hottest phase on its replay"]
+#[ignore = "profiles a 45-minute slice match and measures gameplay systems on its replay"]
 fn profile_slice_match_seed_1000() -> Result<(), Box<dyn Error>> {
-    let folder = std::env::var_os("EMPIRE_P5_OUT").map_or_else(
-        || Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tmp/task-260/profile"),
-        PathBuf::from,
-    );
+    let folder = output_folder("profile");
     std::fs::create_dir_all(&folder)?;
     empire_sim::batch::single_threaded(|| {
         let profile = Profile::default();
-        let (result, tape) = play(&folder, 1000, LIMIT, true, false, true, Some(&profile))?;
+        let replay = std::env::var_os("EMPIRE_P5_PROFILE_LIVE_ONLY").is_none();
+        let (result, tape) = play(&folder, 1000, LIMIT, true, false, replay, Some(&profile))?;
         assert_eq!(result.ticks, LIMIT);
-        let hottest = profile.print();
-        let Some(Job::Replay(tape)) = tape else {
-            unreachable!("profiling requested a replay")
-        };
-        split_phase(*tape, hottest)
+        profile.print();
+        if let Some(Job::Replay(tape)) = tape {
+            split_phases(*tape)?;
+        }
+        Ok(())
     })
+}
+
+fn output_folder(name: &str) -> PathBuf {
+    std::env::var_os("EMPIRE_P5_OUT").map_or_else(
+        || {
+            Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../../tmp/task-261")
+                .join(name)
+        },
+        PathBuf::from,
+    )
+}
+
+#[test]
+#[ignore = "wall-clock time for one full scripted slice at seed 1000"]
+fn time_slice_match_seed_1000() -> Result<(), Box<dyn Error>> {
+    let folder = output_folder("slice-wall");
+    std::fs::create_dir_all(&folder)?;
+    let start = Instant::now();
+    let (row, _) = empire_sim::batch::single_threaded(|| {
+        play(&folder, 1000, LIMIT, true, false, false, None)
+    })?;
+    assert_eq!(row.ticks, LIMIT);
+    eprintln!(
+        "SLICE_WALL {:.3} s {:08x}",
+        start.elapsed().as_secs_f64(),
+        row.hash
+    );
+    Ok(())
 }
 
 struct MeasuredSystem<S> {
     inner: S,
-    name: &'static str,
-    hottest: &'static str,
+    phases: &'static [(Phase, &'static str)],
     totals: Arc<Mutex<Timings>>,
 }
 
 impl<S: TickSystem> TickSystem for MeasuredSystem<S> {
     fn run(&mut self, phase: Phase, world: &mut World) {
-        if self.hottest != phase_name(phase, Phase::Fog)
-            && self.hottest != phase_name(phase, Phase::Movement)
-        {
+        let Some(&(_, name)) = self.phases.iter().find(|&&(at, _)| at == phase) else {
             self.inner.run(phase, world);
             return;
-        }
+        };
         let start = Instant::now();
         self.inner.run(phase, world);
         let elapsed = start.elapsed();
-        *self.totals.lock().unwrap().entry(self.name).or_default() += elapsed;
+        *self.totals.lock().unwrap().entry(name).or_default() += elapsed;
     }
 
     fn command(
@@ -194,7 +216,7 @@ impl<S: TickSystem> TickSystem for MeasuredSystem<S> {
     }
 }
 
-fn split_phase(tape: Tape, hottest: &'static str) -> Result<(), Box<dyn Error>> {
+fn split_phases(tape: Tape) -> Result<(), Box<dyn Error>> {
     use empire_sim::{
         combat::CombatSystem, economy::EconomySystem, nav::MovementSystem,
         regiments::RegimentSystem, rules::RulesSystem,
@@ -204,14 +226,12 @@ fn split_phase(tape: Tape, hottest: &'static str) -> Result<(), Box<dyn Error>> 
     fn install<S: TickSystem + 'static>(
         engine: &mut Engine,
         totals: &Arc<Mutex<Timings>>,
-        hottest: &'static str,
         inner: S,
-        name: &'static str,
+        phases: &'static [(Phase, &'static str)],
     ) {
         engine.add_system(MeasuredSystem {
             inner,
-            name,
-            hottest,
+            phases,
             totals: Arc::clone(totals),
         });
     }
@@ -219,43 +239,41 @@ fn split_phase(tape: Tape, hottest: &'static str) -> Result<(), Box<dyn Error>> 
         install(
             &mut engine,
             &totals,
-            hottest,
             RegimentSystem,
-            "RegimentSystem::run",
+            &[(Phase::Regiments, "RegimentSystem::run")],
         );
     }
     install(
         &mut engine,
         &totals,
-        hottest,
         EconomySystem::default(),
-        "EconomySystem::run",
+        &[
+            (Phase::Seasons, "EconomySystem::run / Seasons"),
+            (Phase::Economy, "EconomySystem::run / Economy"),
+            (Phase::BeforeCombat, "EconomySystem::run / BeforeCombat"),
+            (Phase::AutoShelter, "EconomySystem::run / AutoShelter"),
+        ],
     );
+    engine.add_system(RulesSystem);
     install(
         &mut engine,
         &totals,
-        hottest,
-        RulesSystem,
-        "RulesSystem::run",
-    );
-    install(
-        &mut engine,
-        &totals,
-        hottest,
         MovementSystem::default(),
-        "MovementSystem::run",
+        &[(Phase::Movement, "MovementSystem::run")],
     );
     install(
         &mut engine,
         &totals,
-        hottest,
         CombatSystem::default(),
-        "CombatSystem::run",
+        &[
+            (Phase::Combat, "CombatSystem::run / Combat"),
+            (Phase::Wildlife, "CombatSystem::run / Wildlife"),
+        ],
     );
     play_replay(&mut engine, &tape.doc, tape.end_tick)?;
     assert_eq!(engine.state_hash(), tape.hash);
     eprintln!(
-        "Replay of {:08x}, function timings for {hottest}.",
+        "Replay of {:08x}, time in the selected gameplay system calls.",
         tape.hash
     );
     print_timings(&totals.lock().unwrap());
