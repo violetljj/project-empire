@@ -1,5 +1,7 @@
 # TASK-260 · 长局验收提速
 
+状态：2026-12-04 验收归档，`7f3e0601`。受袭十局 1,028 秒降到 123 秒，P1 五种子 127 秒降到 36 秒，跑满全程的局逐局哈希不变；入口脚本 `tools/long-match-gates.ps1`，并行池在 `crates/empire-sim/tests/support/long_matches.rs`。种子 1000 一局 131 秒，阶段占比最高为 Movement 15.7%、Combat 15.6%、Wildlife 14.2%，分布平，没有单一热点（明细 `tmp/task-260/phase-timing.md`）。整轮门禁仍约 23 分钟，大头是冻结规则里黑林 3v3 一条 54,000 tick 单独跑 760 秒，另有回放器单独编译（`fixed-rules.mjs` 写死 `--jobs 6`）。以下为派发时原文。
+
 状态：2026-12-04 派发，给 TASK-251 线程，合入 `105a0a7b` 后先做本单，再接 TASK-259（259 要跑的长局最多，先提速先受益）。负责人：Codex（模拟与工程）。
 
 ## 为什么

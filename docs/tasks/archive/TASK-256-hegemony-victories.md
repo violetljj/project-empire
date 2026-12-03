@@ -1,6 +1,6 @@
 # TASK-256 · 胜利路线：经济称霸与外交称霸
 
-状态：2026-12-03 验收归档（`e6537c2b`，契约 `2519770e`）：两种称霸的胜利与失守场景、回放哈希、`sim-parity` 31/31 通过；AI 尚不会争称霸，转 [TASK-259](../TASK-259-ai-hegemony.md)。2026-12-03 派发，可立即开工，与 TASK-251、TASK-255、TASK-257 并行。负责人：Codex（模拟与宿主）；结束画面与称霸进度条由主代理在 HUD 里做。依据 [GDD §0.7](../../GDD.md#07-胜利与终局)。TASK-246 已经给出判定接口和进度数据（`rules/territory/hegemony.rs`、`HegemonyProgress`），本单把它们接成真正的胜负。
+状态：2026-12-03 验收归档（`e6537c2b`，契约 `2519770e`）：两种称霸的胜利与失守场景、回放哈希、`sim-parity` 31/31 通过；AI 尚不会争称霸，转 [TASK-259](./TASK-259-ai-hegemony.md)。2026-12-03 派发，可立即开工，与 TASK-251、TASK-255、TASK-257 并行。负责人：Codex（模拟与宿主）；结束画面与称霸进度条由主代理在 HUD 里做。依据 [GDD §0.7](../../GDD.md#07-胜利与终局)。TASK-246 已经给出判定接口和进度数据（`rules/territory/hegemony.rs`、`HegemonyProgress`），本单把它们接成真正的胜负。
 
 ## 目标
 
