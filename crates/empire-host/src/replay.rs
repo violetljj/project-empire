@@ -5,14 +5,27 @@ use std::{
     sync::atomic::{AtomicU64, Ordering},
 };
 
-use empire_contracts::generated::{ReplayChecksum, ReplayDocument, SimCommand, TickCommandBundle};
+use empire_contracts::generated::{
+    MapDocument, ReplayChecksum, ReplayDocument, SimCommand, TickCommandBundle,
+};
 
 const REPLAY_CHECKSUM_INTERVAL: u32 = 100;
 static TEMP_FILE_ID: AtomicU64 = AtomicU64::new(0);
 
+/// A recorded match and the exact map required to replay it.
+#[derive(Debug)]
+pub struct SavedReplay {
+    pub document: ReplayDocument,
+    pub map: MapDocument,
+}
+
 pub(super) struct ReplayRecorder(ReplayDocument);
 
 impl ReplayRecorder {
+    pub(super) fn resume(document: ReplayDocument) -> Self {
+        Self(document)
+    }
+
     pub(super) fn new(mut header: ReplayDocument) -> Self {
         header.final_tick = Some(0);
         header.command_log.clear();

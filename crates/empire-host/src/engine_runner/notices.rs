@@ -93,7 +93,11 @@ impl Notices {
         }
     }
 
-    fn push(&mut self, kind: Kind, text: String, at: Option<Vec2i>) {
+    pub(super) fn continue_ids_from(&mut self, previous: &Self) {
+        self.next_id = previous.next_id;
+    }
+
+    pub(super) fn push(&mut self, kind: Kind, text: String, at: Option<Vec2i>) {
         let id = self.next_id;
         let Some(next) = id.checked_add(1) else {
             return;

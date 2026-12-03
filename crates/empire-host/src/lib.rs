@@ -16,6 +16,7 @@ pub mod match_files;
 pub mod replay;
 pub mod runner;
 pub mod runtime;
+mod saves;
 pub mod scenarios;
 pub mod skeleton_match;
 pub mod view;

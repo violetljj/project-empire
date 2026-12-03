@@ -1,6 +1,6 @@
 use std::{
     collections::{BTreeMap, BTreeSet},
-    sync::Arc,
+    sync::{Arc, Mutex},
 };
 
 pub use empire_contracts::generated::{
@@ -10,8 +10,8 @@ pub use empire_contracts::generated::{
 use empire_contracts::{
     generated::{
         AgeDef, CivilizationDef, DesktopDelegation, DesktopEntityActivity, DesktopHudMechanics,
-        DesktopHudNotice, HegemonyProgress, RegionView, ResourceBundle, ResourceType, SimCommand,
-        SimEvent, TechDef, Vec2i,
+        DesktopHudNotice, DesktopHudSaveSlot, HegemonyProgress, RegionView, ResourceBundle,
+        ResourceType, SimCommand, SimEvent, TechDef, Vec2i,
     },
     map::MapDocument,
 };
@@ -19,6 +19,8 @@ use empire_sim::{
     economy::residents::{CityEntityView, CityPlayerView},
     engine::World,
 };
+
+pub type PendingSaveList = Arc<Mutex<Option<Vec<DesktopHudSaveSlot>>>>;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct EntityView {
@@ -62,9 +64,10 @@ impl Default for EntityView {
 
 /// A building or resource at its last observed position. The horizontal
 /// coordinates are world x and z in tiles, and facing is in degrees.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, serde::Deserialize, serde::Serialize)]
 pub struct RememberedView {
     pub id: u32,
+    #[serde(with = "remembered_definition")]
     pub def_id: Arc<str>,
     /// Index into the same `WorldView::model_ids` table as live entities.
     pub model_index: u32,
@@ -73,6 +76,19 @@ pub struct RememberedView {
     pub z: f32,
     pub facing_deg: f32,
     pub build_permille: Option<i32>,
+}
+
+mod remembered_definition {
+    use serde::{Deserialize, Deserializer, Serialize, Serializer};
+    use std::sync::Arc;
+
+    pub(super) fn serialize<S: Serializer>(id: &Arc<str>, writer: S) -> Result<S::Ok, S::Error> {
+        id.as_ref().serialize(writer)
+    }
+
+    pub(super) fn deserialize<'de, D: Deserializer<'de>>(reader: D) -> Result<Arc<str>, D::Error> {
+        String::deserialize(reader).map(Arc::from)
+    }
 }
 
 /// Session-local world projection. Entity IDs are sorted and coordinates are in milli-tiles.
@@ -112,6 +128,8 @@ pub struct WorldView {
     pub resident_def_id: Option<Arc<str>>,
     pub blocked_resident_training: BTreeSet<u32>,
     pub notices: Vec<DesktopHudNotice>,
+    #[doc(hidden)]
+    pub pending_saves: Option<PendingSaveList>,
     pub last_under_attack: Option<Vec2i>,
     /// Current quotes for this seat's eligible regiments, calculated by the simulation.
     pub reinforcement_costs: BTreeMap<i32, ResourceBundle>,
@@ -158,6 +176,11 @@ impl WorldView {
 
 /// The simulation owned by the host thread, including its viewer-filtered projection.
 pub trait SimRunner: Send + 'static {
+    #[doc(hidden)]
+    fn save_engine(&mut self) -> Option<&mut crate::EngineRunner> {
+        None
+    }
+
     fn match_ended(&self) -> bool {
         false
     }

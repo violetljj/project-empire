@@ -4,7 +4,9 @@ use std::{
     time::{Duration, Instant},
 };
 
-use super::runner::{SimRunner, WorldView};
+use empire_contracts::generated::{DesktopHudNotice, DesktopHudSaveSlot};
+
+use super::runner::{PendingSaveList, SimRunner, WorldView};
 
 pub struct ViewSample {
     pub previous: Arc<WorldView>,
@@ -57,15 +59,18 @@ pub(super) struct ViewWriter {
     exchange: Arc<ViewExchange>,
     staging: WorldView,
     deferred: Option<Arc<WorldView>>,
+    save_list: PendingSaveList,
 }
 
 impl ViewWriter {
-    pub(super) fn new(initial: WorldView) -> (Self, Arc<ViewExchange>) {
+    pub(super) fn new(mut initial: WorldView) -> (Self, Arc<ViewExchange>) {
         let staging = WorldView {
             entities: Vec::with_capacity(initial.entities.capacity()),
             ..WorldView::default()
         };
         let (speed, paused, observing) = (initial.speed, initial.paused, initial.observing);
+        let save_list = PendingSaveList::default();
+        initial.pending_saves = Some(Arc::clone(&save_list));
         let initial = Arc::new(initial);
         let exchange = Arc::new(ViewExchange(RwLock::new(PublishedViews {
             previous: Arc::clone(&initial),
@@ -80,6 +85,7 @@ impl ViewWriter {
                 exchange: Arc::clone(&exchange),
                 staging,
                 deferred: None,
+                save_list,
             },
             exchange,
         )
@@ -100,6 +106,7 @@ impl ViewWriter {
         self.staging.paused = self.paused;
         self.staging.observing = self.observing;
         self.staging.state_hash = hash;
+        self.staging.pending_saves = Some(Arc::clone(&self.save_list));
         let next = Arc::new(mem::take(&mut self.staging));
         let retired = {
             let mut views = self
@@ -142,6 +149,53 @@ impl ViewWriter {
     pub(super) fn set_clock(&mut self, speed: crate::SimSpeed, paused: bool) {
         self.speed = speed;
         self.paused = paused;
+    }
+
+    pub(super) fn publish_saves(&mut self, entries: Vec<DesktopHudSaveSlot>) {
+        *self
+            .save_list
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = Some(entries);
+    }
+
+    pub(super) fn publish_notices(&mut self, notices: &[DesktopHudNotice]) -> Arc<WorldView> {
+        let mut views = self
+            .exchange
+            .0
+            .write()
+            .unwrap_or_else(PoisonError::into_inner);
+        let frame = Arc::make_mut(&mut views.current);
+        frame.notices.clear();
+        frame.notices.extend_from_slice(notices);
+        Arc::clone(&views.current)
+    }
+
+    pub(super) fn reset(&mut self, runner: &impl SimRunner, tick: u32, hash: u32) {
+        *self
+            .save_list
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = None;
+        let mut frame = WorldView {
+            tick,
+            state_hash: hash,
+            speed: self.speed,
+            paused: self.paused,
+            observing: self.observing,
+            pending_saves: Some(Arc::clone(&self.save_list)),
+            ..WorldView::default()
+        };
+        runner.write_view(&mut frame);
+        let frame = Arc::new(frame);
+        let mut views = self
+            .exchange
+            .0
+            .write()
+            .unwrap_or_else(PoisonError::into_inner);
+        views.previous = Arc::clone(&frame);
+        views.current = frame;
+        views.interpolation = None;
+        self.staging = WorldView::default();
+        self.deferred = None;
     }
 
     pub(super) fn publish_clock_change(&mut self) -> Arc<WorldView> {

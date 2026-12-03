@@ -101,6 +101,10 @@ impl TrainingObserver {
 }
 
 impl TickSystem for TrainingObserver {
+    fn save_state(&self) -> Option<empire_sim::engine::SystemSave> {
+        Some(empire_sim::engine::SystemSave::presentation())
+    }
+
     fn run(&mut self, phase: Phase, world: &mut World) {
         match phase {
             Phase::TradeAndGates => self.before_production(world),

@@ -1,9 +1,9 @@
 use std::{env, fs, io, path::Path, sync::Arc};
 
-use empire_contracts::generated::{ReplayPlayerAiDifficulty, SimCommand};
+use empire_contracts::generated::ReplayPlayerAiDifficulty;
 use empire_sim::{
     content::ContentRegistry,
-    engine::{Engine, MatchConfig, PlayerView, SeatController},
+    engine::{Engine, MatchConfig},
 };
 
 use super::{
@@ -89,7 +89,7 @@ pub(super) fn create_engine(
     let mut engine = Engine::new_live(Arc::new(registry), config).map_err(io::Error::other)?;
     for seat in disabled_seats {
         // Keep the seat's settings, fog, economy and replay identity. Only its controller stops.
-        engine.set_controller(seat, InactiveSeat);
+        engine.disable_controller(seat);
     }
     Ok((engine, viewer))
 }
@@ -102,16 +102,6 @@ fn observe_from_env() -> io::Result<bool> {
             io::ErrorKind::InvalidInput,
             "EMPIRE_OBSERVE must be 0 or 1",
         )),
-    }
-}
-
-struct InactiveSeat;
-impl SeatController for InactiveSeat {
-    fn should_decide(&self, _: u32, _: i32) -> bool {
-        false
-    }
-    fn decide(&mut self, _: &PlayerView) -> Vec<SimCommand> {
-        Vec::new()
     }
 }
 

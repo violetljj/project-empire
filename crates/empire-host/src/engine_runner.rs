@@ -4,10 +4,16 @@ use super::{
     runner::{EntityView, SimRunner, WorldView},
 };
 use empire_contracts::{
-    generated::{AgeDef, CivilizationDef, SimCommand, SimEvent, TechDef},
+    generated::{
+        AgeDef, CivilizationDef, DesktopHudNotice, DesktopHudNoticeKind, SimCommand, SimEvent,
+        TechDef,
+    },
     map::MapDocument,
 };
-use empire_sim::{content::ContentRegistry, engine::Engine};
+use empire_sim::{
+    content::ContentRegistry,
+    engine::{Engine, EngineError, EngineSave},
+};
 use serde::de::DeserializeOwned;
 use std::{collections::BTreeMap, sync::Arc};
 
@@ -35,6 +41,16 @@ pub struct EngineRunner {
     notices: notices::Notices,
     trained: Arc<std::sync::atomic::AtomicU32>,
 }
+
+#[derive(serde::Deserialize, serde::Serialize)]
+pub(crate) struct SavedMatch {
+    pub(crate) engine: EngineSave,
+    viewer: i32,
+    last_seen: LastSeen,
+    scheduled_commands: BTreeMap<u32, Vec<SimCommand>>,
+    trained: u32,
+}
+
 impl EngineRunner {
     pub fn new(mut engine: Engine, viewer_player_id: i32) -> Self {
         let trained = training::attach(&mut engine, viewer_player_id);
@@ -87,6 +103,42 @@ impl EngineRunner {
 
     pub fn engine(&self) -> &Engine {
         &self.engine
+    }
+
+    pub(crate) fn continue_notice_ids_from(&mut self, previous: &Self) {
+        self.notices.continue_ids_from(&previous.notices);
+    }
+
+    pub(crate) fn push_notice(&mut self, kind: DesktopHudNoticeKind, text: String) -> &[DesktopHudNotice] {
+        self.notices.push(kind, text, None);
+        &self.notices.recent
+    }
+
+    pub(crate) fn capture_save(&self) -> Result<SavedMatch, EngineError> {
+        Ok(SavedMatch {
+            engine: self.engine.capture_save()?,
+            viewer: self.viewer,
+            last_seen: self.last_seen.clone(),
+            scheduled_commands: self.scheduled_commands.clone(),
+            trained: self.trained.load(std::sync::atomic::Ordering::Relaxed),
+        })
+    }
+
+    pub(crate) fn from_save(
+        registry: Arc<ContentRegistry>,
+        saved: SavedMatch,
+    ) -> Result<Self, EngineError> {
+        let engine = Engine::from_save(registry, saved.engine)?;
+        let mut runner = Self::new(engine, saved.viewer);
+        runner.last_seen = saved.last_seen;
+        runner.scheduled_commands = saved.scheduled_commands;
+        runner
+            .trained
+            .store(saved.trained, std::sync::atomic::Ordering::Relaxed);
+        runner
+            .endgame
+            .observe(runner.engine.world(), runner.viewer, &[], &runner.trained);
+        Ok(runner)
     }
 
     /// Record the opening scout's actual sight at this stop, before the first simulated tick.
@@ -170,6 +222,10 @@ impl EngineRunner {
 }
 
 impl SimRunner for EngineRunner {
+    fn save_engine(&mut self) -> Option<&mut Self> {
+        Some(self)
+    }
+
     fn tick(&mut self, commands: &[SimCommand]) {
         self.tick_with_sim_boundary(commands, || ());
     }
