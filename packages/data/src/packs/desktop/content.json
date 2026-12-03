@@ -130,6 +130,15 @@
           }
         }
       }
+    }, {
+      "type": "desktop_ai_hegemony",
+      "params": {
+        "default": {"route":"diplomacy","leadPermille":120,"warLeadPermille":160,"stalemateTicks":9600,"mobilizeTicks":10800,"caravans":5,"campaignUnits":16},
+        "civilizations": {
+          "steppe_khanate": {"route":"diplomacy","leadPermille":90,"warLeadPermille":65,"stalemateTicks":8400,"mobilizeTicks":10800,"caravans":4,"campaignUnits":20},
+          "crescent_sultanate": {"route":"economy","leadPermille":120,"warLeadPermille":135,"stalemateTicks":7200,"mobilizeTicks":7200,"caravans":5,"campaignUnits":14}
+        }
+      }
     }]
   }, {
     "id": "desktop_limited_war",

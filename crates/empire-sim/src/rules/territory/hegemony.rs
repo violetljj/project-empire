@@ -268,6 +268,22 @@ impl Territory {
         })
     }
 
+    pub(crate) fn countdowns(&self) -> impl Iterator<Item = (i32, Option<i32>, Option<i32>)> + '_ {
+        let thresholds = self.config.hegemony.as_ref();
+        let economy = thresholds
+            .and_then(|t| t.economy.as_ref())
+            .map(|t| t.hold_ticks);
+        let diplomacy = thresholds.and_then(|t| t.diplomatic_hold_ticks);
+        self.hegemony
+            .seats
+            .iter()
+            .filter_map(move |(&seat, progress)| {
+                let economy = remaining(progress.economic_ticks, economy);
+                let diplomacy = remaining(progress.diplomatic_ticks, diplomacy);
+                (economy.is_some() || diplomacy.is_some()).then_some((seat, economy, diplomacy))
+            })
+    }
+
     pub(crate) fn status(&self, world: &World, viewer: i32) -> Option<HegemonyStatus> {
         world.players.get(&viewer)?;
         let empty = SeatProgress::default();

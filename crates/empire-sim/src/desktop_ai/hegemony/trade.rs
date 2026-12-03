@@ -1,0 +1,429 @@
+mod dispatch;
+mod market;
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use empire_contracts::generated::{
+    AgeId, EntityActionState, EntityDef, ProductionQueueItemViewKind, ResourceBundle, SIM_TPS,
+    SimCommand, Vec2i,
+};
+use serde::{Deserialize, Serialize};
+
+use crate::{
+    economy::contains,
+    engine::{PlayerView, VisibleEntityView},
+};
+
+use super::{
+    Personality,
+    objectives::{distance, point},
+    road::{self, Lane},
+    soldier, tagged,
+    trade_watch::Watch,
+};
+
+const TRADE_RANGE: i64 = 8_000;
+
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
+#[serde(default)]
+pub(super) struct Routes {
+    carts: BTreeMap<u32, (u32, u32)>,
+    lane: Option<Lane>,
+    next_survey: u32,
+    next_lane_review: u32,
+    survey_at: Option<Vec2i>,
+    failed_lookouts: Vec<(Vec2i, u32)>,
+    watch: Watch,
+    staging: Option<dispatch::Stage>,
+    construction: market::Construction,
+}
+
+pub(super) fn protect_stock(view: &PlayerView, reserve: u8, commands: &mut Vec<SimCommand>) {
+    if !commands
+        .iter()
+        .any(|order| matches!(order, SimCommand::Train { .. } | SimCommand::Build { .. }))
+    {
+        return;
+    }
+    let reserve = usize::from(reserve);
+    let has_guard = view
+        .own_entities
+        .iter()
+        .filter(|actor| soldier(view, actor))
+        .take(reserve)
+        .count()
+        >= reserve;
+    if !has_guard {
+        return;
+    }
+    commands.retain(|order| match order {
+        SimCommand::Train { unit_def_id, .. } => !tagged(view, unit_def_id, "military"),
+        SimCommand::Build {
+            building_def_id, ..
+        } => !tagged(view, building_def_id, "military"),
+        _ => true,
+    });
+}
+
+impl Routes {
+    pub fn guard_regions(&self) -> Option<&[String; 2]> {
+        self.lane.as_ref().map(|lane| &lane.regions)
+    }
+
+    pub fn survey_at(&self) -> Option<&Vec2i> {
+        self.survey_at.as_ref()
+    }
+
+    pub fn observe_crossings(&mut self, view: &PlayerView) {
+        if let Some(lane) = &self.lane {
+            self.watch.note_crossings(view, lane, &self.carts);
+        }
+    }
+
+    pub fn plan(
+        &mut self,
+        view: &PlayerView,
+        personality: Personality,
+        market_age_cost: Option<&ResourceBundle>,
+        commands: &mut Vec<SimCommand>,
+    ) {
+        let holding = view
+            .hegemony_progress
+            .as_ref()
+            .is_some_and(|progress| progress.economy.held_ticks > 0);
+        let home: Vec<_> = view
+            .own_entities
+            .iter()
+            .filter(|actor| live(actor) && tagged(view, &actor.def_id, "market"))
+            .collect();
+        let Some(&first) = home.first() else {
+            if let Some(order) = unlock_market(view, market_age_cost, commands) {
+                commands.push(order);
+            }
+            return;
+        };
+        let regions = view.regions.as_deref().unwrap_or_default();
+        if self
+            .lane
+            .as_ref()
+            .is_some_and(|lane| !lane.active(view, regions))
+        {
+            self.lane = None;
+            self.next_survey = view.tick;
+            self.watch = Watch::default();
+            self.staging = None;
+            self.failed_lookouts.clear();
+        }
+        if self.lane.is_none() && view.tick >= self.next_survey {
+            self.failed_lookouts
+                .retain(|(_, retry_at)| view.tick < *retry_at);
+            if let Some(at) = self.survey_at.take()
+                && !view.is_visible(at.x.div_euclid(1000), at.y.div_euclid(1000))
+            {
+                self.failed_lookouts
+                    .push((at, view.tick.saturating_add(4 * 60 * SIM_TPS)));
+            }
+            self.lane = road::find(view, regions, None);
+            self.next_survey = view.tick.saturating_add(600);
+            self.next_lane_review = view.tick.saturating_add(3 * 60 * SIM_TPS);
+            self.survey_at = if self.lane.is_none() {
+                road::lookout(view, regions, &self.failed_lookouts)
+            } else {
+                None
+            };
+        }
+        if view.tick >= self.next_lane_review
+            && self.watch.needs_alternative_market()
+            && view.hegemony_progress.as_ref().is_some_and(|progress| {
+                progress.diplomacy.controlled_regions >= 3
+                    && progress.economy.guarded_trade_routes == 0
+            })
+            && let Some(previous) = &self.lane
+        {
+            self.next_lane_review = view.tick.saturating_add(3 * 60 * SIM_TPS);
+            if let Some(alternative) = road::find(view, regions, Some(&previous.regions)) {
+                self.lane = Some(alternative);
+                self.carts.clear();
+                self.watch = Watch::default();
+                self.staging = None;
+            }
+        }
+        let Some(lane) = self.lane.as_ref() else {
+            return;
+        };
+        self.survey_at = None;
+        if self.carts.len() < usize::from(personality.caravans)
+            && let Some(at) = lane.markets.iter().find(|tile| {
+                !view.is_explored(tile.x, tile.y)
+                    && !home.iter().any(|market| {
+                        i64::from(market.x - tile.x * 1000 - 500).pow(2)
+                            + i64::from(market.y - tile.y * 1000 - 500).pow(2)
+                            <= 7_000_i64.pow(2)
+                    })
+            })
+        {
+            self.survey_at = Some(Vec2i {
+                x: at.x * 1000 + 500,
+                y: at.y * 1000 + 500,
+            });
+        }
+        let quality = |from: &VisibleEntityView, to: &VisibleEntityView| {
+            let (from, to) = (point(from), point(to));
+            let length = distance(&from, &to);
+            if length >= TRADE_RANGE.pow(2)
+                && matches!(
+                    (lane.side(view, &from), lane.side(view, &to)),
+                    (Some(a), Some(b)) if a != b
+                )
+            {
+                lane.route_cost(view, &from, &to).map(|cost| {
+                    let local = lane.near_border(view, &from).is_some()
+                        && lane.near_border(view, &to).is_some();
+                    std::cmp::Reverse((!local, cost))
+                })
+            } else {
+                None
+            }
+        };
+        let remotes: Vec<_> = view
+            .own_entities
+            .iter()
+            .chain(&view.allied_entities)
+            .chain(&view.visible_objectives)
+            .filter(|actor| {
+                if !live(actor) {
+                    return false;
+                }
+                let Some(def) = view.resolved_defs.get(&actor.def_id) else {
+                    return false;
+                };
+                if actor.owner_id == view.player_id {
+                    domestic(def)
+                } else if actor.owner_id < 0 {
+                    def.is_trade_waystation == Some(true) || tagged(view, &def.id, "neutral_market")
+                } else {
+                    view.mutually_allied(actor.owner_id) && tagged(view, &def.id, "market")
+                }
+            })
+            .collect();
+        let cart = |actor: &VisibleEntityView| live(actor) && tagged(view, &actor.def_id, "trade");
+        self.carts.retain(|&id, entry| {
+            let (a, b) = *entry;
+            view.own_entities
+                .binary_search_by_key(&id, |actor| actor.id)
+                .ok()
+                .is_some_and(|i| {
+                    cart(&view.own_entities[i])
+                        && view.own_entities[i].action == EntityActionState::Trading
+                })
+                && home.iter().any(|actor| actor.id == a)
+                && remotes.iter().any(|actor| actor.id == b)
+        });
+        let stopped = self.watch.review(view, lane, &mut self.carts, commands);
+        let available = |a, b| !self.watch.tracks_failed_route(a, b);
+        let mut used: BTreeSet<_> = self.carts.values().map(|&(a, b)| pair(a, b)).collect();
+        self.staging = self.staging.take().filter(|stage| {
+            view.tick < stage.until
+                && view
+                    .own_entities
+                    .binary_search_by_key(&stage.cart, |actor| actor.id)
+                    .ok()
+                    .is_some_and(|index| {
+                        view.own_entities[index].action == EntityActionState::Moving
+                    })
+        });
+        if let Some(stage) = &self.staging {
+            used.insert(stage.pair);
+        }
+        for actor in view.own_entities.iter().filter(|actor| {
+            cart(actor) && actor.action != EntityActionState::Moving && !stopped.contains(&actor.id)
+        }) {
+            // Keep working routes when another market becomes available. Watch releases
+            // the assignment if the cart stalls or leaves the guarded corridor.
+            if self.carts.contains_key(&actor.id) {
+                continue;
+            }
+            let choice = remotes
+                .iter()
+                .filter_map(|market| {
+                    let start = dispatch::closest_home(&home, &point(actor), &point(market))?;
+                    let key = pair(start.id, market.id);
+                    let score = quality(start, market)?;
+                    (!used.contains(&key) && available(start.id, market.id))
+                        .then_some((start.id, market.id, score))
+                })
+                .max_by_key(|&(a, b, score)| (score, std::cmp::Reverse((a, b))));
+            if let Some((source, remote, _)) = choice
+                && let Ok(target_market_id) = i32::try_from(remote)
+            {
+                used.insert(pair(source, remote));
+                self.carts.insert(actor.id, (source, remote));
+                commands.push(SimCommand::Trade {
+                    player_id: view.player_id,
+                    queued: None,
+                    entity_ids: vec![actor.id],
+                    target_market_id,
+                });
+            } else if self.staging.is_none()
+                && self.watch.needs_alternative_market()
+                && let Some((stage, order)) =
+                    dispatch::stage(view, actor, &home, &remotes, quality, |a, b| {
+                        !used.contains(&pair(a, b)) && available(a, b)
+                    })
+            {
+                used.insert(stage.pair);
+                self.staging = Some(stage);
+                commands.push(order);
+            }
+        }
+        if holding {
+            // Keep spare carts working through the countdown without spending its stockpile.
+            return;
+        }
+        let repairs = self.construction.upkeep(view);
+        if !repairs.is_empty() {
+            commands.extend(repairs);
+            return;
+        }
+        let active_roads: Vec<_> = self
+            .carts
+            .values()
+            .filter_map(|&(source, remote)| {
+                let from = home.iter().find(|market| market.id == source)?;
+                let to = remotes.iter().find(|market| market.id == remote)?;
+                Some((point(from), point(to)))
+            })
+            .collect();
+        if view.hegemony_progress.as_ref().is_none_or(|progress| {
+            progress.economy.guarded_trade_routes < i32::from(personality.caravans)
+        }) && !commands
+            .iter()
+            .any(|order| matches!(order, SimCommand::Build { .. }))
+            && let Some(build) = market::expand(
+                view,
+                lane,
+                first,
+                personality.caravans,
+                self.watch.needs_alternative_market(),
+                &mut self.construction,
+                &active_roads,
+            )
+        {
+            self.construction.started(view, &build);
+            commands.push(build);
+            return;
+        }
+        if self.carts.len() >= usize::from(personality.caravans) {
+            return;
+        }
+        if commands.iter().any(|order| {
+            matches!(
+                order,
+                SimCommand::AdvanceAge { .. } | SimCommand::Train { .. }
+            )
+        }) {
+            return;
+        }
+        let choice = home
+            .iter()
+            .filter_map(|market| {
+                if !market.production_queue.is_empty() {
+                    return None;
+                }
+                let producer = view
+                    .resolved_defs
+                    .get(&market.def_id)?
+                    .production
+                    .as_ref()?;
+                let caravan = producer.trainable_ids.iter().find_map(|id| {
+                    let def = view.resolved_defs.get(id)?;
+                    (tagged(view, id, "trade")
+                        && def.age as u8 <= view.age as u8
+                        && view.population + def.population_cost <= view.population_cap
+                        && def
+                            .cost
+                            .as_ref()
+                            .is_some_and(|cost| contains(&view.resources, cost)))
+                    .then_some(def)
+                })?;
+                let score = remotes
+                    .iter()
+                    .filter(|remote| {
+                        distance(&point(remote), &point(market)) >= TRADE_RANGE.pow(2)
+                            && !used.contains(&pair(market.id, remote.id))
+                            && available(market.id, remote.id)
+                    })
+                    .filter_map(|remote| quality(market, remote))
+                    .max()?;
+                Some((score, market.id, caravan))
+            })
+            .max_by_key(|&(score, id, _)| (score, std::cmp::Reverse(id)));
+        if let Some((_, building_id, caravan)) = choice
+            && view.own_entities.iter().filter(|actor| cart(actor)).count()
+                < usize::from(personality.caravans) + 3
+        {
+            commands.push(SimCommand::Train {
+                player_id: view.player_id,
+                queued: None,
+                building_id,
+                unit_def_id: caravan.id.clone(),
+                count: 1,
+            });
+        }
+    }
+}
+
+fn unlock_market(
+    view: &PlayerView,
+    cost: Option<&ResourceBundle>,
+    commands: &[SimCommand],
+) -> Option<SimCommand> {
+    if view.age != AgeId::Dark
+        || view
+            .desktop_city
+            .as_ref()?
+            .rules
+            .as_ref()
+            .is_some_and(|rules| rules.age_progress.is_some())
+        || !contains(&view.resources, cost?)
+        || commands
+            .iter()
+            .any(|order| matches!(order, SimCommand::AdvanceAge { .. }))
+    {
+        return None;
+    }
+    let town = view
+        .own_entities
+        .iter()
+        .find(|actor| live(actor) && tagged(view, &actor.def_id, "town_center"))?;
+    if town
+        .production_queue
+        .iter()
+        .any(|item| item.kind == ProductionQueueItemViewKind::Age)
+    {
+        return None;
+    }
+    Some(SimCommand::AdvanceAge {
+        player_id: view.player_id,
+        queued: None,
+        building_id: town.id,
+        target_age: AgeId::Feudal,
+        branch_id: None,
+        landmark_tile: None,
+        builder_ids: None,
+    })
+}
+
+fn live(actor: &VisibleEntityView) -> bool {
+    actor.hp > 0 && actor.is_complete && actor.garrisoned_in_id.is_none()
+}
+
+fn domestic(def: &EntityDef) -> bool {
+    def.building_aura
+        .as_ref()
+        .is_some_and(|aura| aura.is_domestic_trade_hub == Some(true))
+}
+
+fn pair(a: u32, b: u32) -> (u32, u32) {
+    (a.min(b), a.max(b))
+}

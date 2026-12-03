@@ -1,6 +1,6 @@
 mod training;
 
-pub(crate) use training::{clear_orders, ready, remove_order, reserve};
+pub(crate) use training::{clear_orders, ready, remove_order, reservable_count, reserve};
 
 use std::collections::{BTreeMap, BTreeSet};
 
