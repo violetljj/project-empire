@@ -21,7 +21,7 @@ use super::lab::{asset_root, Team, TEAM_COLOURS};
 use super::vat::{self, VatBake, VatMaterial, VatUnitKind};
 use empire_host::runner::{EntityView, RememberedView};
 use empire_client_core::{BattlefieldMap, HostRuntime};
-use empire_contracts::generated::{DesktopEntityActivity, ResourceType};
+use empire_contracts::generated::{DesktopEntityActivity, RegimentState, ResourceType};
 
 pub struct ActorsPlugin;
 
@@ -118,11 +118,14 @@ struct Actor {
     start: f32,
     dying: bool,
     load: Option<(ResourceType, Entity)>,
+    /// Its regiment's charge was stopped last frame, and until when (app seconds) the recoil plays.
+    blocked: bool,
+    recoil_until: f32,
 }
 
 impl Actor {
     fn scenery() -> Self {
-        Self { unit: false, clip: 0, start: 0.0, dying: false, load: None }
+        Self { unit: false, clip: 0, start: 0.0, dying: false, load: None, blocked: false, recoil_until: 0.0 }
     }
 }
 
@@ -304,6 +307,16 @@ fn unit_clip(activity: DesktopEntityActivity, grazer: bool, id: u32) -> &'static
     if grazer && activity == DesktopEntityActivity::Idle && hash01(id, 7) < 0.5 { "gather" } else { clip_name(activity) }
 }
 
+/// A regiment's stance shows in its members' bodies: a braced line crouches behind its pikes, a charge
+/// leans into the couched lance. Fighting and dying keep their own clips.
+fn regiment_clip(state: Option<RegimentState>, activity: DesktopEntityActivity) -> Option<&'static str> {
+    match (state?, activity) {
+        (RegimentState::Braced, DesktopEntityActivity::Idle) => Some("brace"),
+        (RegimentState::Charging, DesktopEntityActivity::Move) => Some("charge"),
+        _ => None,
+    }
+}
+
 /// Finish any unit kind whose glTF and bake textures have arrived.
 #[allow(clippy::too_many_arguments)] // each argument is a distinct asset store the VAT kind needs
 fn load_unit_kinds(
@@ -372,6 +385,9 @@ fn sync_actors(
     let sample = runtime.sample_view();
     let (previous, current) = (&sample.previous, &sample.current);
     let models = &current.model_ids;
+    let regiments: BTreeMap<i32, RegimentState> = current.player_view.as_deref()
+        .map(|view| view.regiments.iter().map(|r| (r.id, r.state)).collect())
+        .unwrap_or_default();
 
     // Buildings and resources out of sight stand as last seen (`remembered`), frozen. Actors in neither
     // list are removed (both lists are sorted by id); the fallen stay a while.
@@ -438,7 +454,17 @@ fn sync_actors(
                 actor.load = e.carrying.map(|kind| (kind, feedback::spawn_load(&mut commands, &kit, entity, kind)));
             }
             let Some((KindState::Ready(kind), grazer)) = actors_kind(&actors, &library, e) else { continue };
-            let clip = kind.bake.clip(unit_clip(e.activity, grazer, e.id));
+            // A stopped charge rears the horse once; kinds without the clips keep their ordinary one.
+            let state = e.regiment_id.and_then(|id| regiments.get(&id).copied());
+            let blocked = state == Some(RegimentState::ChargeBlocked);
+            let recoil = kind.bake.find("recoil");
+            if let (true, false, Some(recoil)) = (blocked, actor.blocked, recoil) {
+                actor.recoil_until = now_s + kind.bake.clip_timing(recoil).0;
+            }
+            actor.blocked = blocked;
+            let clip = recoil.filter(|_| !actor.dying && now_s < actor.recoil_until)
+                .or_else(|| regiment_clip(state, e.activity).and_then(|name| kind.bake.find(name)))
+                .unwrap_or_else(|| kind.bake.clip(unit_clip(e.activity, grazer, e.id)));
             let (duration, looping) = kind.bake.clip_timing(clip);
             // Attack is a one-shot swing: swing again once the last one finished, while still attacking.
             // The clock wraps (an hour by default): time since the swing is taken around the wrap.
@@ -518,7 +544,7 @@ fn sync_actors(
                     info!(target: "empire_client::render::actors", "actors: first {name} at {:.1}, {:.1}", at.x, at.z);
                 }
                 let load = e.carrying.map(|load| (load, feedback::spawn_load(&mut commands, &kit, unit, load)));
-                let actor = Actor { unit: true, clip, start, dying: e.activity == DesktopEntityActivity::Death, load };
+                let actor = Actor { unit: true, clip, start, dying: e.activity == DesktopEntityActivity::Death, load, blocked: false, recoil_until: 0.0 };
                 commands.entity(unit).insert((actor, ActorMark::new(e, false, true, kind.bake.bounds.1.y)));
                 unit
             }
