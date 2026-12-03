@@ -72,6 +72,7 @@ pub(super) struct CombatFrame {
     owner_order: Vec<i32>,
     occupants: BTreeMap<u32, Vec<u32>>,
     gate_tiles: BTreeSet<(i32, i32)>,
+    concealment: Vec<(u32, u8)>,
 }
 
 impl Default for CombatFrame {
@@ -88,6 +89,7 @@ impl Default for CombatFrame {
             owner_order: Vec::new(),
             occupants: BTreeMap::new(),
             gate_tiles: BTreeSet::new(),
+            concealment: Vec::new(),
         }
     }
 }
@@ -112,9 +114,14 @@ impl CombatFrame {
         self.gate_tiles.clear();
         self.max_extent = 0;
         self.geometry_revision = 0;
+        let check_concealment = world.forest_cover.is_some();
         for entity in world.entities.iter() {
             let base = world.base_def_for_entity(entity);
             let def = world.get_def_for_entity(entity);
+            if check_concealment && tactics::can_hide(def) {
+                self.concealment
+                    .push((entity.id, tactics::canopy(world, entity.x, entity.y)));
+            }
             if base.health.is_some() {
                 if !inside_garrison(entity) {
                     self.expose(world, entity, false);
@@ -180,7 +187,7 @@ impl CombatFrame {
                 tactics::track_momentum(world, id, self.gate_tiles.contains(&tile));
             }
         }
-        tactics::initialize_forest_concealment(world);
+        tactics::apply_forest_concealment(world, self.concealment.drain(..));
     }
 
     fn expose(&mut self, world: &World, e: &Entity, reposition: bool) {

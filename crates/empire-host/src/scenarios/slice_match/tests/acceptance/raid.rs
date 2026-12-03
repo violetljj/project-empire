@@ -30,6 +30,26 @@ pub(super) struct Raid {
 }
 
 impl Raid {
+    pub(super) fn recovery_deadline(&self) -> u32 {
+        self.first_contact.unwrap_or(RAID_AT) + 5 * MINUTE
+    }
+
+    pub(super) fn recovery_stop(&self) -> u32 {
+        self.first_contact
+            .map_or(RAID_AT + MINUTE, |contact| contact + 6 * MINUTE)
+    }
+
+    pub(super) fn recovered_or_maintained(&self) -> bool {
+        self.restored_at.is_some()
+            || self.before.has_baseline()
+                && self.first_shortfall.is_none()
+                && self.first_contact.is_some_and(|contact| {
+                    self.samples
+                        .last()
+                        .is_some_and(|(tick, _)| *tick >= contact)
+                })
+    }
+
     pub(super) fn commands(&mut self, world: &World, regiment_def: &str) -> Vec<SimCommand> {
         let victim = &world.players[&VICTIM];
         if world.tick == RAID_AT {
@@ -238,7 +258,7 @@ impl Raid {
 
     pub(super) fn observe_output(&mut self, tick: u32, rate: Production) {
         self.samples.push((tick, rate));
-        if self.first_contact.is_none() || !self.before.is_productive() {
+        if self.first_contact.is_none_or(|contact| tick < contact) || !self.before.has_baseline() {
             return;
         }
         if self.first_shortfall.is_some() && rate.restored_from(self.before) {

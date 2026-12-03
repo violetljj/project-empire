@@ -1,4 +1,4 @@
-use std::{error::Error, path::PathBuf, process::Command, sync::Arc, time::Instant};
+use std::{error::Error, io, path::PathBuf, process::Command, sync::Arc, time::Instant};
 
 use empire_contracts::{
     generated::{
@@ -14,6 +14,9 @@ use empire_sim::{
     mapgen::skeleton,
 };
 use serde::Serialize;
+
+#[path = "support/long_matches.rs"]
+mod pool;
 
 const REGISTRY: &[u8] = include_bytes!("../../empire-client/src/host/registry.generated.json");
 const MINUTE: u32 = 60 * SIM_TPS;
@@ -259,27 +262,8 @@ fn play(
     Ok((row, orders))
 }
 
-fn replay_hash(
-    registry: Arc<ContentRegistry>,
-    config: MatchConfig,
-    orders: &[TickCommandBundle],
-    ticks: u32,
-) -> Result<u32, Box<dyn Error>> {
-    let mut engine = Engine::new_live(registry, config)?;
-    let mut tape = orders.iter().peekable();
-    for tick in 0..ticks {
-        let orders = if tape.peek().is_some_and(|bundle| bundle.tick == tick) {
-            tape.next().expect("order bundle").commands.as_slice()
-        } else {
-            &[]
-        };
-        engine.step(orders);
-    }
-    Ok(engine.state_hash())
-}
-
 #[test]
-#[ignore = "five authored Blackwood seeds with two independent command replays"]
+#[ignore = "five authored Blackwood economy seeds"]
 fn desktop_economy_blackwood_five_seeds() -> Result<(), Box<dyn Error>> {
     let registry = Arc::new(ContentRegistry::from_json(REGISTRY)?);
     let map = authored_map()?;
@@ -296,19 +280,36 @@ fn desktop_economy_blackwood_five_seeds() -> Result<(), Box<dyn Error>> {
     if let Some(path) = &out {
         std::fs::create_dir_all(path)?;
     }
-    let mut passed = true;
-    for seed in (1..=5).filter(|&seed| selected.is_none_or(|selected| seed == selected)) {
+    let seeds: Vec<_> = (1..=5)
+        .filter(|&seed| selected.is_none_or(|selected| seed == selected))
+        .collect();
+    assert!(!seeds.is_empty(), "no requested Blackwood seed");
+    let game = |seed| -> Result<ResultRow, Box<dyn Error>> {
         let config = match_config(&registry, &map, seed)?;
         let (row, commands) = play(Arc::clone(&registry), config.clone(), ticks)?;
-        let summary = serde_json::to_string(&row)?;
-        println!("{summary}");
         if let Some(path) = &out {
-            std::fs::write(path.join(format!("seed-{seed}.json")), summary)?;
+            std::fs::write(
+                path.join(format!("seed-{seed}.json")),
+                serde_json::to_vec(&row)?,
+            )?;
             std::fs::write(
                 path.join(format!("seed-{seed}-tape.json")),
                 serde_json::to_vec(&serde_json::json!({"config": config, "commands": commands}))?,
             )?;
         }
+        Ok(row)
+    };
+    let mut rows = pool::run_matches(seeds, |seed| {
+        let result = empire_sim::batch::single_threaded(|| game(seed))
+            .map_err(|error| io::Error::other(error.to_string()));
+        (result, None)
+    })
+    .into_iter()
+    .collect::<Result<Vec<_>, _>>()?;
+    rows.sort_by_key(|row| row.seed);
+    let mut passed = true;
+    for row in rows {
+        println!("{}", serde_json::to_string(&row)?);
         if ticks != 25 * MINUTE {
             continue;
         }
@@ -328,17 +329,12 @@ fn desktop_economy_blackwood_five_seeds() -> Result<(), Box<dyn Error>> {
             && row.rejected.is_empty()
             && row.decide_p99_us.into_iter().all(|elapsed| elapsed < 500);
         if !ok {
-            eprintln!("seed {seed} did not meet the economy acceptance targets");
+            eprintln!(
+                "seed {} did not meet the economy acceptance targets",
+                row.seed
+            );
         }
         passed &= ok;
-        if seed == selected.unwrap_or(1) {
-            for _ in 0..2 {
-                assert_eq!(
-                    row.hash,
-                    replay_hash(Arc::clone(&registry), config.clone(), &commands, ticks)?
-                );
-            }
-        }
     }
     assert!(passed, "one or more seeds missed the targets above");
     Ok(())

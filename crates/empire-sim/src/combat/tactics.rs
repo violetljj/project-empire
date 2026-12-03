@@ -33,7 +33,7 @@ pub(super) fn can_hide(def: &EntityDef) -> bool {
             .any(|tag| tagged(def, tag))
 }
 
-fn canopy(world: &World, x: i32, y: i32) -> u8 {
+pub(super) fn canopy(world: &World, x: i32, y: i32) -> u8 {
     let index = world.nav.index(milli_to_tile(x), milli_to_tile(y));
     world
         .forest_cover
@@ -86,6 +86,13 @@ pub fn initialize_forest_concealment(world: &mut World) {
         .filter(|entity| can_hide(world.get_def_for_entity(entity)))
         .map(|entity| (entity.id, canopy(world, entity.x, entity.y)))
         .collect();
+    apply_forest_concealment(world, hidden);
+}
+
+pub(super) fn apply_forest_concealment(
+    world: &mut World,
+    hidden: impl IntoIterator<Item = (u32, u8)>,
+) {
     let tick = world.tick;
     for (id, count) in hidden {
         set_concealment(
