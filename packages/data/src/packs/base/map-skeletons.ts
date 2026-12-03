@@ -286,7 +286,7 @@ const GRASS_SEA = MapSkeletonDefSchema.parse({
     {
       id: 'midfield_flock', kind: 'pasture', radiusTiles: 3,
       candidates: [{ x: 0.37, y: 0.53 }, { x: 0.43, y: 0.59 }, { x: 0.46, y: 0.37 }],
-      contents: [{ defId: 'sheep', count: { min: 3, max: 5 } }],
+      contents: [{ defId: 'wild_horse', count: { min: 3, max: 5 } }],
     },
   ],
 });
