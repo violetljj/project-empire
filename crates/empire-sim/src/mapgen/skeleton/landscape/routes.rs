@@ -237,6 +237,7 @@ impl Landscape {
 }
 
 fn disk_edge(centre: Point, towards: Point, radius: i32) -> Point {
+    let radius = radius.max(0);
     let distance = squared(centre, towards).isqrt();
     if distance <= radius {
         return towards;
