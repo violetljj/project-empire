@@ -12,6 +12,7 @@ use bevy::render::render_resource::{AsBindGroup, ShaderType};
 use bevy::shader::ShaderRef;
 
 use super::fog::FogImage;
+use super::wind::Sway;
 use empire_client_core::BattlefieldMap;
 
 pub type FoggedMaterial = ExtendedMaterial<StandardMaterial, FogExtension>;
@@ -58,7 +59,8 @@ fn fog_scenery(
     fog: Option<Res<FogImage>>,
     field: Option<Res<BattlefieldMap>>,
     // Every standard material not yet swapped; swapped entities leave the query, so this stays small.
-    unswapped: Query<(Entity, &MeshMaterial3d<StandardMaterial>)>,
+    // Swaying props take their own swap (wind.rs).
+    unswapped: Query<(Entity, &MeshMaterial3d<StandardMaterial>), Without<Sway>>,
     standard: Res<Assets<StandardMaterial>>,
     mut fogged: ResMut<Assets<FoggedMaterial>>,
     mut cache: Local<HashMap<AssetId<StandardMaterial>, Handle<FoggedMaterial>>>,

@@ -55,19 +55,23 @@ fn ease_fog(
     time: Res<Time>,
     mut images: ResMut<Assets<Image>>,
     mut level: Local<Vec<f32>>,
+    mut clear: Local<Option<bool>>,
 ) {
     let (Some(runtime), Some(fog)) = (runtime, fog) else { return };
     let sample = runtime.sample_view();
     let Some(view) = sample.current.player_view.as_ref() else { return };
+    // `EMPIRE_LOOKDEV_FOG=clear` shades every tile as in view (look-dev of scenery; units stay filtered).
+    let clear = *clear.get_or_insert_with(|| std::env::var("EMPIRE_LOOKDEV_FOG").is_ok_and(|v| v == "clear"));
+    let state = |s: u8| if clear { 2 } else { usize::from(s.min(2)) };
     let mut changed = false;
     if fog.is_changed() || level.len() != view.fog.len() {
         // First frame: start from the truth, no fade-in from black over the whole map.
-        *level = view.fog.iter().map(|&s| LEVELS[usize::from(s.min(2))]).collect();
+        *level = view.fog.iter().map(|&s| LEVELS[state(s)]).collect();
         changed = true;
     }
     let k = 1.0 - (-RATE * time.delta_secs()).exp();
-    for (value, &state) in level.iter_mut().zip(&view.fog) {
-        let target = LEVELS[usize::from(state.min(2))];
+    for (value, &fog_state) in level.iter_mut().zip(&view.fog) {
+        let target = LEVELS[state(fog_state)];
         if (*value - target).abs() > 0.002 {
             *value += (target - *value) * k;
             changed = true;
