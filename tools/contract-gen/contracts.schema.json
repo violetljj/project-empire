@@ -1,6 +1,6 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
-  "$comment": "Source SHA-256 8d5ea60baf28e416d31b83a131f9c9008d354f476fbea0a4312da13883eec8c2",
+  "$comment": "Source SHA-256 34410c67cf0f3d8db28e9001a732d88b3f50a72ea1a766156d6407c8b8aefa9f",
   "definitions": {
     "AgeId": {
       "type": "string",
@@ -9625,6 +9625,16 @@
             "sea",
             "lake"
           ]
+        },
+        "territoryNames": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "minItems": 1,
+          "maxItems": 8,
+          "x-zod-optional": true
         },
         "outline": {
           "type": "array",
