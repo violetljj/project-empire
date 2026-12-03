@@ -13,6 +13,7 @@ pub mod hud;
 pub mod input;
 mod last_seen;
 pub mod match_files;
+pub mod network;
 pub mod replay;
 pub mod runner;
 pub mod runtime;

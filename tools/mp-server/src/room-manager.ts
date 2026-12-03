@@ -1,43 +1,33 @@
 import { randomInt, randomUUID } from 'node:crypto';
 import {
   ClientNetMessageSchema, LOCKSTEP_PROTOCOL_VERSION, NetRoomConfigSchema,
-  type ClientNetMessage, type NetRoomState, type NetSeatState, type ServerNetMessage,
+  type ClientNetMessage, type NetSeatState,
 } from '../../../packages/contracts/dist/index.js';
 import { BASE_CONTENT_PACK } from '../../../packages/data/dist/index.js';
 import { RoomLockstep } from './room-lockstep.js';
-
-type Send = (message: ServerNetMessage) => void;
-type Session = { id: string; send: Send; chatTimes: number[]; membership?: { room: Room; seat: NetSeatState } };
-type Room = {
-  state: NetRoomState;
-  simulationBuild: string;
-  members: Map<number, Session>;
-  tokens: Map<number, string>;
-  match?: RoomLockstep;
-  hashes: Map<number, { values: Map<number, number>; warned: boolean }>;
-  emptyDeadline?: NodeJS.Timeout;
-};
+import {
+  assignSeat, attach, broadcast, onlinePlayers, publishSeats, refreshSeat, resetGuestReadiness,
+  type Player, type Room, type Send, type Session,
+} from './room-members.js';
 
 const CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 const CHAT_WINDOW_MS = 2_000;
 const CHAT_LIMIT = 5;
+const EMPTY_CO_RULE_RETENTION_MS = 120_000;
 const civIds = BASE_CONTENT_PACK.civilizations.map((civ) => civ.id);
 const maps = new Set(BASE_CONTENT_PACK.mapTemplates.map((template) => template.id));
+const skeletons = BASE_CONTENT_PACK.mapSkeletons ?? [];
+
+function validMap(build: string, id: string, seats: number): boolean {
+  return maps.has(id) || (build.startsWith('desktop-') && playableSkeleton(id, seats));
+}
+
+function playableSkeleton(id: string, seats: number): boolean {
+  return skeletons.some(map => map.id === id && map.sizes.some(size => size.seats === seats));
+}
 
 function error(session: Session, code: string, message: string): void {
   session.send({ type: 'error', code, message });
-}
-
-function broadcast(room: Room, message: ServerNetMessage): void {
-  for (const member of room.members.values()) member.send(message);
-}
-
-function publishSeats(room: Room, type: 'room_state' | 'match_started' = 'room_state'): void {
-  const state = structuredClone(room.state);
-  for (const [yourSeatIndex, member] of room.members) {
-    member.send({ type, room: state, yourSeatIndex, reconnectToken: room.tokens.get(yourSeatIndex),
-      ...(type === 'match_started' && { initialSeats: room.match!.initialSeats }) });
-  }
 }
 
 function openSeat(seatIndex: number): NetSeatState {
@@ -45,25 +35,13 @@ function openSeat(seatIndex: number): NetSeatState {
     team: seatIndex, aiDifficulty: 'standard', ready: false, connected: false };
 }
 
-function assignSeat(room: Room, seat: NetSeatState, member: Session, name: string): void {
-  Object.assign(seat, { occupant: 'human', clientId: member.id, name, ready: false, connected: true });
-  member.membership = { room, seat };
-  room.members.set(seat.seatIndex, member);
-  room.tokens.set(seat.seatIndex, randomUUID());
-}
-
-function resetGuestReadiness(room: Room): void {
-  for (const seat of room.state.seats) {
-    if (seat.occupant === 'human' && seat.clientId !== room.state.hostClientId) seat.ready = false;
-  }
-}
-
 function changeSeat(
-  room: Room, member: Session, mine: NetSeatState, message: Extract<ClientNetMessage, { type: 'update_seat' }>,
+  room: Room, member: Session, player: Player, message: Extract<ClientNetMessage, { type: 'update_seat' }>,
 ): void {
+  const mine = player.seat;
   const target = room.state.seats[message.seatIndex];
   if (!target) return error(member, 'invalid_seat', '席位不存在。');
-  const host = member.id === room.state.hostClientId;
+  const host = player.id === room.state.hostClientId;
   if (!host && message.team !== undefined && room.state.config.lockTeams) {
     return error(member, 'forbidden', '当前由房主统一分配队伍。');
   }
@@ -88,11 +66,12 @@ function changeSeat(
     target.occupant = message.occupant;
     target.name = message.occupant === 'ai' ? '电脑' : '空位';
   }
-  if (target.occupant === 'human' && message.ready !== undefined) target.ready = message.ready;
+  if (target.occupant === 'human' && message.ready !== undefined) player.ready = message.ready;
   publishSeats(room);
 }
 
-function reportHash(room: Room, seat: number, tick: number, hash: number): void {
+function reportHash(room: Room, player: Player, tick: number, hash: number): void {
+  const author = room.state.config.allowCoRule ? player.id : String(player.seat.seatIndex);
   let report = room.hashes.get(tick);
   if (!report) {
     // Keep recent reports even after agreement so a later third seat can signal divergence.
@@ -103,8 +82,8 @@ function reportHash(room: Room, seat: number, tick: number, hash: number): void 
     report = { values: new Map(), warned: false };
     room.hashes.set(tick, report);
   }
-  if (report.values.has(seat)) return;
-  report.values.set(seat, hash);
+  if (report.values.has(author)) return;
+  report.values.set(author, hash);
   if (!report.warned && [...report.values.values()].some((value) => value !== hash)) {
     report.warned = true;
     broadcast(room, { type: 'desync_detected', tick, hashes: Object.fromEntries(report.values) });
@@ -131,8 +110,8 @@ export class RoomManager {
             (json.type === 'match_finished' || json.type === 'match_opening_ready')) {
           const membership = session.membership;
           if (!membership?.room.match) return error(session, 'wrong_phase', '当前没有正在进行的对局。');
-          if (json.type === 'match_finished') membership.room.match.acknowledgeEnd(membership.seat.seatIndex);
-          else membership.room.match.openingReady(membership.seat.seatIndex);
+          if (json.type === 'match_finished') membership.room.match.acknowledgeEnd(membership.player);
+          else membership.room.match.openingReady(membership.player.id);
           return;
         }
         const parsed = ClientNetMessageSchema.safeParse(json);
@@ -151,8 +130,8 @@ export class RoomManager {
     for (const room of this.rooms.values()) {
       room.match?.close();
       clearTimeout(room.emptyDeadline);
-      for (const member of room.members.values()) member.membership = undefined;
-      room.members.clear();
+      for (const player of onlinePlayers(room)) if (player.session) player.session.membership = undefined;
+      room.players.clear();
     }
     this.rooms.clear();
   }
@@ -160,7 +139,9 @@ export class RoomManager {
   private create(member: Session, message: Extract<ClientNetMessage, { type: 'create_room' }>, simulationBuild: string): void {
     if (member.membership) return error(member, 'already_in_room', '请先离开当前房间。');
     const config = NetRoomConfigSchema.parse({ seed: randomInt(0x80000000), ...message.config });
-    if (!maps.has(config.templateId)) return error(member, 'invalid_map', '地图模板不存在。');
+    if (!validMap(simulationBuild, config.templateId, message.seatCount)) return error(member, 'invalid_map', '地图不支持所选席位数。');
+    const seatIndex = message.seatIndex ?? 0;
+    if (seatIndex >= message.seatCount) return error(member, 'invalid_seat', '席位不存在。');
     let roomCode: string;
     do {
       roomCode = Array.from({ length: 6 }, () => CODE_ALPHABET[randomInt(CODE_ALPHABET.length)]).join('');
@@ -169,10 +150,10 @@ export class RoomManager {
     const room: Room = {
       state: { roomCode, hostClientId: member.id, phase: 'lobby', seats, config },
       simulationBuild,
-      members: new Map(), tokens: new Map(), hashes: new Map(),
+      players: new Map(), hashes: new Map(),
     };
     this.rooms.set(roomCode, room);
-    assignSeat(room, seats[0]!, member, message.playerName);
+    assignSeat(room, seats[seatIndex]!, member, message.playerName);
     publishSeats(room);
   }
 
@@ -182,8 +163,13 @@ export class RoomManager {
     if (!room) return error(member, 'room_not_found', '房间不存在。');
     if (message.simulationBuild !== room.simulationBuild) return error(member, 'version_mismatch', '你的模拟版本与房间不一致，请同步游戏版本。');
     if (room.state.phase !== 'lobby') return error(member, 'wrong_phase', '对局已开始。');
-    const seat = room.state.seats.find((candidate) => candidate.occupant === 'open');
+    const seat = message.seatIndex === undefined ? room.state.seats.find(candidate => candidate.occupant === 'open')
+      : room.state.seats[message.seatIndex];
+    if (message.seatIndex !== undefined && !seat) return error(member, 'invalid_seat', '席位不存在。');
     if (!seat) return error(member, 'room_full', '房间已满。');
+    if (seat.occupant !== 'open' && !(room.state.config.allowCoRule && seat.occupant === 'human')) {
+      return error(member, 'seat_occupied', '该席位不可加入。');
+    }
     assignSeat(room, seat, member, message.playerName);
     publishSeats(room);
   }
@@ -193,32 +179,36 @@ export class RoomManager {
     const room = this.rooms.get(message.roomCode.toUpperCase());
     if (!room) return error(member, 'room_not_found', '房间不存在。');
     if (message.simulationBuild !== room.simulationBuild) return error(member, 'version_mismatch', '你的模拟版本与房间不一致，请同步游戏版本。');
-    const seat = room.state.seats.find(s => room.tokens.get(s.seatIndex) === message.reconnectToken);
-    if (!seat) return error(member, 'invalid_token', '重连凭证无效或席位已释放。');
+    const player = room.players.get(message.reconnectToken);
+    if (!player) return error(member, 'invalid_token', '重连凭证无效或席位已释放。');
+    const { seat } = player;
     if (room.state.phase === 'ended' || room.match?.hasFinished(seat.seatIndex)) {
       return error(member, 'match_ended', '这场对局已经结束。');
     }
 
-    const previous = room.members.get(seat.seatIndex);
+    const previous = player.session;
+    const wasConnected = seat.connected;
     if (previous) {
       previous.membership = undefined;
       previous.send({ type: 'kicked', reason: '此席位已在新连接恢复。' });
     }
-    if (!room.members.size || previous?.id === room.state.hostClientId) room.state.hostClientId = member.id;
+    const takeHost = !onlinePlayers(room).length || player.id === room.state.hostClientId;
+    const previousId = player.id;
+    if (!room.state.config.allowCoRule) player.id = member.id;
+    if (takeHost) room.state.hostClientId = player.id;
     clearTimeout(room.emptyDeadline);
-    room.members.set(seat.seatIndex, member);
-    member.membership = { room, seat };
-    seat.clientId = member.id;
-    delete seat.rttMs;
+    delete player.rttMs;
+    attach(room, member, player);
     const match = room.match;
     if (match) {
-      match.reclaim(seat, waitForOpening);
+      match.reclaim(player, previousId, wasConnected, waitForOpening);
       member.send({ type: 'reconnect_snapshot', room: structuredClone(room.state),
-        initialSeats: match.initialSeats, yourSeatIndex: seat.seatIndex, reconnectToken: message.reconnectToken,
+        initialSeats: match.initialSeats, yourSeatIndex: seat.seatIndex, reconnectToken: player.token,
+        yourClientId: room.state.config.allowCoRule ? player.id : undefined,
         bundles: [...match.bundles], currentTurn: match.nextTurn });
       match.sendOutstandingGrace(member.send);
     }
-    broadcast(room, { type: 'player_reconnected', seatIndex: seat.seatIndex, name: seat.name });
+    broadcast(room, { type: 'player_reconnected', seatIndex: seat.seatIndex, name: player.name });
     publishSeats(room);
     match?.syncAfterReconnect();
   }
@@ -231,34 +221,36 @@ export class RoomManager {
 
   private leave(member: Session, explicit = false): void {
     if (!member.membership) return;
-    const { room, seat } = member.membership;
+    const { room, player } = member.membership;
+    const { seat } = player;
     member.membership = undefined;
-    room.members.delete(seat.seatIndex);
-    delete seat.clientId;
-    delete seat.rttMs;
-    seat.connected = false;
-    seat.ready = false;
-    if (!room.members.size) {
+    delete player.session;
+    delete player.rttMs;
+    if (!room.match) room.players.delete(player.token);
+    const connected = onlinePlayers(room);
+    if (room.state.hostClientId === player.id && connected[0]) room.state.hostClientId = connected[0].id;
+    refreshSeat(room, seat);
+    if (!connected.length) {
       const graceMs = Math.max(room.match?.remainingGraceMs ?? 0,
         explicit || room.match?.hasFinished(seat.seatIndex) ? 0 : room.state.config.reconnectGraceSec * 1000);
-      if (!room.match || room.state.phase === 'ended' || !graceMs) return this.removeRoom(room);
+      const retention = room.state.config.allowCoRule && !explicit ? Math.max(graceMs, EMPTY_CO_RULE_RETENTION_MS) : graceMs;
+      if (!room.match || room.state.phase === 'ended' || !retention) return this.removeRoom(room);
       // Keep a briefly empty match reclaimable without running an AI-only simulation forever.
-      room.emptyDeadline = setTimeout(() => this.removeRoom(room), graceMs).unref();
-    } else if (room.state.hostClientId === member.id) {
-      room.state.hostClientId = room.members.get(Math.min(...room.members.keys()))!.id;
+      room.emptyDeadline = setTimeout(() => this.removeRoom(room), retention).unref();
     }
     if (room.match) {
-      room.match.disconnect(seat, !explicit);
+      room.match.disconnect(player, !explicit);
     } else {
-      room.tokens.delete(seat.seatIndex);
-      seat.occupant = 'open';
-      seat.name = '空位';
+      if (!seat.connected) {
+        seat.occupant = 'open';
+        seat.name = '空位';
+      }
       publishSeats(room);
     }
   }
 
   private start(room: Room, member: Session): void {
-    if (room.state.seats.some(s => s.occupant === 'human' && s.clientId !== member.id && !s.ready)) {
+    if (onlinePlayers(room).some(player => player.id !== room.state.hostClientId && !player.ready)) {
       return error(member, 'not_ready', '请等待所有队员重新确认准备。');
     }
     for (const seat of room.state.seats) {
@@ -267,13 +259,14 @@ export class RoomManager {
         seat.name = '电脑';
       }
     }
-    const match = new RoomLockstep(room.state, msg => broadcast(room, msg), index => {
-      const silent = room.members.get(index);
+    const match = new RoomLockstep(room.state, () => onlinePlayers(room), msg => broadcast(room, msg), player => {
+      const silent = player.session;
       if (silent) {
         error(silent, 'turn_timeout', '回合超时，请重新连接房间。');
         this.leave(silent);
       }
-    }, () => publishSeats(room), this.turnTimeoutMs);
+    }, () => publishSeats(room), this.turnTimeoutMs,
+    room.simulationBuild.startsWith('desktop-v1-') && playableSkeleton(room.state.config.templateId, room.state.seats.length));
     room.match = match;
     match.prepareStart();
     publishSeats(room, 'match_started');
@@ -284,12 +277,12 @@ export class RoomManager {
     if (message.type === 'ping') {
       member.send({ type: 'pong', sentAt: message.sentAt });
       if (member.membership && message.rttMs !== undefined) {
-        const { room, seat } = member.membership;
-        const previous = seat.rttMs;
+        const { room, player } = member.membership;
+        const previous = player.rttMs;
         const rtt = message.rttMs;
         const band = (ms: number) => ms > 220 ? 2 : ms > 120 ? 1 : 0;
         const changed = previous === undefined || band(previous) !== band(rtt) || Math.abs(previous - rtt) >= 20;
-        if (room.state.phase !== 'lobby' || changed) seat.rttMs = rtt;
+        if (room.state.phase !== 'lobby' || changed) player.rttMs = rtt;
         if (room.state.phase === 'lobby' && changed) publishSeats(room);
       }
       return;
@@ -306,7 +299,8 @@ export class RoomManager {
     }
     if (message.type === 'leave_room') return this.leave(member, true);
     if (!member.membership) return error(member, 'not_in_room', '请先加入房间。');
-    const { room, seat } = member.membership;
+    const { room, player } = member.membership;
+    const { seat } = player;
     if (message.type === 'chat') {
       const text = message.text.trim();
       if (!text) return error(member, 'invalid_message', '聊天内容不能为空。');
@@ -315,16 +309,16 @@ export class RoomManager {
       while (times.length && now - times[0]! >= CHAT_WINDOW_MS) times.shift();
       if (times.length >= CHAT_LIMIT) return error(member, 'CHAT_RATE_LIMIT', '消息发送过快，请稍后再发。');
       times.push(now);
-      return broadcast(room, { type: 'chat', seatIndex: seat.seatIndex, senderName: seat.name, text });
+      return broadcast(room, { type: 'chat', seatIndex: seat.seatIndex, senderName: player.name, text });
     }
     if (message.type === 'turn_commands' || message.type === 'hash_report') {
       if (!room.match || room.state.phase !== 'playing') return error(member, 'wrong_phase', '当前没有正在进行的对局。');
-      if (message.type === 'hash_report') return reportHash(room, seat.seatIndex, message.tick, message.stateHash);
-      const issue = room.match.submit(seat.seatIndex, message.turn, message.commands);
+      if (message.type === 'hash_report') return reportHash(room, player, message.tick, message.stateHash);
+      const issue = room.match.submit(player, message.turn, message.commands);
       if (issue) error(member, issue.code, issue.message);
       return;
     }
-    if (message.type !== 'update_seat' && room.state.hostClientId !== member.id) {
+    if (message.type !== 'update_seat' && room.state.hostClientId !== player.id) {
       return error(member, 'forbidden', '仅房主可操作。');
     }
     if (message.type === 'set_match_pause' || message.type === 'set_match_speed' || message.type === 'force_ai_takeover') {
@@ -336,14 +330,14 @@ export class RoomManager {
       return;
     }
     if (room.state.phase !== 'lobby') return error(member, 'wrong_phase', '对局开始后不可更改大厅。');
-    if (message.type === 'update_seat') return changeSeat(room, member, seat, message);
+    if (message.type === 'update_seat') return changeSeat(room, member, player, message);
     if (message.type === 'start_match') return this.start(room, member);
     if (message.type === 'kick_seat' || message.type === 'transfer_host') {
-      const target = room.members.get(message.seatIndex);
-      if (!target || target === member) return error(member, 'invalid_seat', '请选择另一位已连接的真人队员。');
+      const target = onlinePlayers(room).find(candidate => candidate.seat.seatIndex === message.seatIndex && candidate !== player);
+      if (!target?.session) return error(member, 'invalid_seat', '请选择另一位已连接的真人队员。');
       if (message.type === 'kick_seat') {
-        target.send({ type: 'kicked', reason: '你已被房主请出房间。' });
-        return this.leave(target, true);
+        target.session.send({ type: 'kicked', reason: '你已被房主请出房间。' });
+        return this.leave(target.session, true);
       }
       room.state.hostClientId = target.id;
     } else if (message.type === 'resize_room') {
@@ -351,11 +345,17 @@ export class RoomManager {
       if (seats.slice(message.seatCount).some(s => s.occupant === 'human')) {
         return error(member, 'seat_occupied', '缩减席位将移除真人队员，请先移出该队员。');
       }
+      if (!validMap(room.simulationBuild, room.state.config.templateId, message.seatCount)) {
+        return error(member, 'invalid_map', '地图不支持所选席位数。');
+      }
       seats.splice(message.seatCount);
       while (seats.length < message.seatCount) seats.push(openSeat(seats.length));
     } else {
-      if (message.config.templateId !== undefined && !maps.has(message.config.templateId)) {
+      if (message.config.templateId !== undefined && !validMap(room.simulationBuild, message.config.templateId, room.state.seats.length)) {
         return error(member, 'invalid_map', '地图模板不存在。');
+      }
+      if (message.config.allowCoRule === false && onlinePlayers(room).length > room.state.seats.filter(s => s.occupant === 'human').length) {
+        return error(member, 'seat_occupied', '同一席位仍有多位玩家。');
       }
       Object.assign(room.state.config, message.config);
       resetGuestReadiness(room);

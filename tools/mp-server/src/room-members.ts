@@ -1,0 +1,76 @@
+import { randomUUID } from 'node:crypto';
+import type { NetRoomState, NetSeatState, ServerNetMessage } from '../../../packages/contracts/dist/index.js';
+import type { RoomLockstep } from './room-lockstep.js';
+
+export type Send = (message: ServerNetMessage) => void;
+export type Session = { id: string; send: Send; chatTimes: number[]; membership?: { room: Room; player: Player } };
+export type Player = { id: string; seat: NetSeatState; name: string; ready: boolean; token: string; session?: Session; rttMs?: number };
+export type Room = {
+  state: NetRoomState;
+  simulationBuild: string;
+  players: Map<string, Player>;
+  match?: RoomLockstep;
+  hashes: Map<number, { values: Map<string, number>; warned: boolean }>;
+  emptyDeadline?: NodeJS.Timeout;
+};
+
+export function onlinePlayers(room: Room): Player[] {
+  return [...room.players.values()].filter(player => player.session).sort((a, b) => a.seat.seatIndex - b.seat.seatIndex);
+}
+
+export function refreshSeat(room: Room, seat: NetSeatState): void {
+  const players = [...room.players.values()].filter(player => player.seat === seat);
+  const online = players.filter(player => player.session);
+  const primary = room.state.config.allowCoRule ? players[0] : online[0];
+  if (primary) {
+    seat.clientId = primary.id;
+    seat.name = primary.name;
+  } else delete seat.clientId;
+  seat.connected = online.length > 0;
+  seat.ready = room.state.config.allowCoRule
+    ? seat.connected && online.every(player => player.ready || player.id === room.state.hostClientId)
+    : !!primary?.ready;
+  const rtt = Math.max(-1, ...online.map(player => player.rttMs ?? -1));
+  if (rtt < 0) delete seat.rttMs;
+  else seat.rttMs = rtt;
+  if (room.state.config.allowCoRule) {
+    seat.coRulers = players.map(player => player.id);
+    seat.coRulerMembers = players.map(player => ({ clientId: player.id, name: player.name, online: !!player.session, ready: player.ready }));
+  } else {
+    delete seat.coRulers;
+    delete seat.coRulerMembers;
+  }
+}
+
+export function attach(room: Room, session: Session, player: Player): void {
+  player.session = session;
+  session.membership = { room, player };
+  refreshSeat(room, player.seat);
+}
+
+export function assignSeat(room: Room, seat: NetSeatState, session: Session, name: string): void {
+  const player: Player = { id: session.id, seat, name, ready: false, token: randomUUID() };
+  room.players.set(player.token, player);
+  seat.occupant = 'human';
+  attach(room, session, player);
+}
+
+export function broadcast(room: Room, message: ServerNetMessage): void {
+  for (const player of onlinePlayers(room)) player.session?.send(message);
+}
+
+export function publishSeats(room: Room, type: 'room_state' | 'match_started' = 'room_state'): void {
+  for (const seat of room.state.seats) refreshSeat(room, seat);
+  const state = structuredClone(room.state);
+  for (const player of onlinePlayers(room)) {
+    const yourClientId = room.state.config.allowCoRule ? player.id : undefined;
+    player.session?.send({ type, room: state, yourSeatIndex: player.seat.seatIndex, yourClientId, reconnectToken: player.token,
+      ...(type === 'match_started' && { initialSeats: room.match!.initialSeats }) });
+  }
+}
+
+export function resetGuestReadiness(room: Room): void {
+  for (const player of room.players.values()) {
+    if (player.id !== room.state.hostClientId) player.ready = false;
+  }
+}

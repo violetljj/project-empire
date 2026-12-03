@@ -2,14 +2,21 @@
 use std::{
     borrow::Cow,
     env,
-    io::{self, Write},
+    io::{self, BufRead, BufReader, Write},
     os::windows::process::CommandExt,
     path::PathBuf,
     process::{Command, Stdio},
+    sync::mpsc::{self, Receiver, RecvTimeoutError},
+    thread,
+    time::Duration,
 };
 
 use bevy::prelude::*;
-use empire_host::skeleton_match::{self, SkeletonMatch};
+use empire_host::{
+    network::{LanLobby, LobbyUpdate, NetRoomConfigPatch},
+    skeleton_match::{self, SkeletonMatch},
+};
+use serde_json::{Value, json};
 
 const DIRECT_LAUNCH: &[&str] = &[
     "EMPIRE_MAP_SKELETON",
@@ -27,13 +34,14 @@ const DIRECT_LAUNCH: &[&str] = &[
 ];
 
 pub(super) fn interactive(app: &App) -> bool {
+    let fixture = cfg!(debug_assertions) && env::var_os("EMPIRE_LAN_PICKER_FIXTURE").is_some();
     app.is_plugin_added::<WindowPlugin>()
         && !app.world().contains_resource::<super::HostRuntime>()
         && env::var("EMPIRE_WINDOW_BACKGROUND").as_deref() != Ok("1")
         && env::var("EMPIRE_OBSERVE").as_deref() != Ok("1")
-        && !DIRECT_LAUNCH
-            .iter()
-            .any(|variable| env::var_os(variable).is_some())
+        && !DIRECT_LAUNCH.iter().any(|&variable| {
+            env::var_os(variable).is_some() && !(fixture && variable == "EMPIRE_SHOT_REQUEST")
+        })
 }
 
 pub(super) fn return_to_lobby(
@@ -51,6 +59,7 @@ pub(super) fn return_to_lobby(
             "EMPIRE_WINDOW_BACKGROUND",
             "EMPIRE_OBSERVE",
             "EMPIRE_MATCH_PROBE",
+            "EMPIRE_LAN_PICKER_FIXTURE",
             "EMPIRE_FREEZE_AT",
             "EMPIRE_SPEED",
             "EMPIRE_AI",
@@ -75,7 +84,12 @@ fn catalog() -> io::Result<Cow<'static, [u8]>> {
     Ok(Cow::Borrowed(skeleton_match::PACKAGED_CATALOG))
 }
 
-pub(super) fn choose() -> io::Result<Option<SkeletonMatch>> {
+pub(super) enum Opening {
+    Skirmish(SkeletonMatch),
+    Lan(Box<super::Session>),
+}
+
+pub(super) fn choose() -> io::Result<Option<Opening>> {
     let catalog = catalog()?;
     let shell = PathBuf::from(
         env::var_os("SystemRoot")
@@ -83,7 +97,7 @@ pub(super) fn choose() -> io::Result<Option<SkeletonMatch>> {
     )
     .join("System32/WindowsPowerShell/v1.0/powershell.exe");
     // WinForms uses the OS's native controls, fonts, scaling and keyboard focus. The embedded
-    // script is constant; all authored data is passed separately as UTF-8 JSON over stdin.
+    // script is constant; the map catalog and live lobby updates use JSON lines on the pipes.
     let mut child = Command::new(shell)
         .args([
             "-NoLogo",
@@ -98,17 +112,153 @@ pub(super) fn choose() -> io::Result<Option<SkeletonMatch>> {
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()?;
-    let written = child
-        .stdin
-        .take()
-        .expect("configured stdin pipe")
-        .write_all(&catalog);
+    let mut input = child.stdin.take().expect("configured stdin pipe");
+    let output = child.stdout.take().expect("configured stdout pipe");
+    let (send, requests) = mpsc::channel();
+    let reader = thread::spawn(move || {
+        for line in BufReader::new(output).lines() {
+            if send.send(line).is_err() {
+                break;
+            }
+        }
+    });
+    let result = (|| {
+        let maps = serde_json::from_slice::<Value>(&catalog).map_err(io::Error::other)?;
+        let fixture = picker_fixture()?;
+        send_json(&mut input, json!({ "maps": maps, "fixture": fixture }))?;
+        picker(&requests, &mut input, fixture.is_some())
+    })()
+    .or_else(|error| {
+        if error.kind() == io::ErrorKind::BrokenPipe {
+            Ok(None)
+        } else {
+            Err(error)
+        }
+    });
+    drop(input);
+    if result.is_err() {
+        let _ = child.kill();
+    }
     let output = child.wait_with_output()?;
-    if !output.status.success() {
+    let _ = reader.join();
+    if result.is_ok() && !output.status.success() {
         return Err(io::Error::other(
             String::from_utf8_lossy(&output.stderr).into_owned(),
         ));
     }
-    written?;
-    serde_json::from_slice(&output.stdout).map_err(io::Error::other)
+    result
+}
+
+fn picker_fixture() -> io::Result<Option<Value>> {
+    #[cfg(debug_assertions)]
+    if let Ok(fixture) = env::var("EMPIRE_LAN_PICKER_FIXTURE") {
+        return serde_json::from_str(&fixture)
+            .map(Some)
+            .map_err(io::Error::other);
+    }
+    Ok(None)
+}
+
+fn send_json(input: &mut impl Write, value: Value) -> io::Result<()> {
+    serde_json::to_writer(&mut *input, &value).map_err(io::Error::other)?;
+    input.write_all(b"\n")?;
+    input.flush()
+}
+
+fn picker(
+    requests: &Receiver<io::Result<String>>,
+    input: &mut impl Write,
+    probe: bool,
+) -> io::Result<Option<Opening>> {
+    let mut lobby: Option<LanLobby> = None;
+    loop {
+        let wait = if lobby.is_some() {
+            Duration::from_millis(5)
+        } else {
+            Duration::from_millis(100)
+        };
+        match requests.recv_timeout(wait) {
+            Ok(line) => {
+                let request: Value = serde_json::from_str(&line?).map_err(io::Error::other)?;
+                if request["action"] == "skirmish" {
+                    let settings = serde_json::from_value(request["settings"].clone())
+                        .map_err(io::Error::other)?;
+                    return Ok(Some(Opening::Skirmish(settings)));
+                }
+                let result = match request["action"].as_str() {
+                    Some("create" | "join") => connect(&request).map(|connected| {
+                        lobby = Some(connected);
+                    }),
+                    Some("ready") => lobby
+                        .as_mut()
+                        .map_or(Ok(()), |room| room.set_ready(request["ready"] == true)),
+                    Some("start") => lobby.as_mut().map_or(Ok(()), LanLobby::start),
+                    _ => return Err(io::Error::other("unknown native picker request")),
+                };
+                if let Err(error) = result {
+                    send_json(
+                        input,
+                        json!({ "type": "error", "message": error.to_string() }),
+                    )?;
+                }
+            }
+            Err(RecvTimeoutError::Timeout) => {}
+            Err(RecvTimeoutError::Disconnected) => return Ok(None),
+        }
+        let Some(room) = lobby.as_mut() else {
+            continue;
+        };
+        match room.poll(Duration::from_millis(10)) {
+            Ok(LobbyUpdate::Idle) => {}
+            Ok(LobbyUpdate::Changed) => {
+                let status = room.status();
+                if probe && let Some(status) = &status {
+                    println!(
+                        "EMPIRE_LAN_LOBBY code={} seat={}",
+                        status.room.room_code, status.your_seat
+                    );
+                }
+                send_json(input, json!({ "type": "room", "status": status }))?
+            }
+            Ok(LobbyUpdate::Started) => {
+                let session = lobby.take().expect("started lobby is present").launch()?;
+                send_json(input, json!({ "type": "started" }))?;
+                return Ok(Some(Opening::Lan(Box::new(session))));
+            }
+            Ok(LobbyUpdate::Rejected(message)) => {
+                send_json(input, json!({ "type": "error", "message": message }))?
+            }
+            Err(error) => {
+                send_json(
+                    input,
+                    json!({ "type": "error", "message": error.to_string(), "disconnected": true }),
+                )?;
+                lobby = None;
+            }
+        }
+    }
+}
+
+fn connect(request: &Value) -> io::Result<LanLobby> {
+    let field = |key: &str, label: &str| {
+        request[key]
+            .as_str()
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .map(str::to_owned)
+            .ok_or_else(|| io::Error::other(format!("请填写{label}")))
+    };
+    let endpoint = field("relay", "中继地址")?;
+    let player = field("name", "玩家名")?;
+    let seat = serde_json::from_value(request["seat"].clone()).map_err(io::Error::other)?;
+    let mut lobby = LanLobby::connect(endpoint, super::REGISTRY)?;
+    if request["action"] == "create" {
+        let seats = serde_json::from_value(request["seats"].clone()).map_err(io::Error::other)?;
+        let config: NetRoomConfigPatch =
+            serde_json::from_value(request["config"].clone()).map_err(io::Error::other)?;
+        lobby.create(player, seats, seat, config)?;
+    } else {
+        lobby.join(field("code", "房间号")?, player, seat)?;
+    }
+    Ok(lobby)
 }

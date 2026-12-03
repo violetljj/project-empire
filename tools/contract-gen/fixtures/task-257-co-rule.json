@@ -1,0 +1,38 @@
+{
+  "create": {
+    "type": "create_room", "playerName": "牧岚", "seatCount": 2, "seatIndex": 0,
+    "config": { "templateId": "blackwood_pass", "seed": 1000, "allowCoRule": true },
+    "protocolVersion": "3", "simulationBuild": "desktop-v1-example"
+  },
+  "join": {
+    "type": "join_room", "roomCode": "H7R4M2", "playerName": "映河", "seatIndex": 0,
+    "protocolVersion": "3", "simulationBuild": "desktop-v1-example"
+  },
+  "seat": {
+    "seatIndex": 0, "occupant": "human", "clientId": "peer-a", "name": "牧岚",
+    "civId": "aegis_kingdom", "team": 0, "connected": true, "ready": true,
+    "coRulers": ["peer-a", "peer-b"],
+    "coRulerMembers": [
+      { "clientId": "peer-a", "name": "牧岚", "online": true, "ready": true },
+      { "clientId": "peer-b", "name": "映河", "online": false, "ready": true }
+    ]
+  },
+  "turn": {
+    "type": "turn_bundle",
+    "bundle": {
+      "turn": 2, "startTick": 6, "ticks": 3, "commands": [
+        { "type": "move", "playerId": 0, "entityIds": [41], "target": { "x": 32000, "y": 28000 }, "clientId": "peer-b" },
+        { "type": "move", "playerId": 0, "entityIds": [41], "target": { "x": 28000, "y": 28000 }, "clientId": "peer-a" }
+      ]
+    }
+  },
+  "hud": {
+    "coRule": {
+      "members": [
+        { "clientId": "peer-a", "name": "牧岚", "online": true },
+        { "clientId": "peer-b", "name": "映河", "online": false }
+      ],
+      "you": "peer-a"
+    }
+  }
+}

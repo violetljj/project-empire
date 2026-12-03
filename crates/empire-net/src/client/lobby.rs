@@ -23,15 +23,31 @@ impl LockstepClient {
         self.last_rtt_ms
     }
 
+    pub fn connected(&self) -> bool {
+        self.relay.is_some() && self.restore_deadline.is_none()
+    }
+
     pub async fn create_room(
         &mut self,
         player_name: String,
         seat_count: i32,
         config: Option<NetRoomConfigPatch>,
     ) -> Result<(), NetError> {
+        self.create_room_at(player_name, seat_count, None, config)
+            .await
+    }
+
+    pub async fn create_room_at(
+        &mut self,
+        player_name: String,
+        seat_count: i32,
+        seat_index: Option<i32>,
+        config: Option<NetRoomConfigPatch>,
+    ) -> Result<(), NetError> {
         self.send(&ClientNetMessage::CreateRoom {
             player_name,
             seat_count,
+            seat_index,
             config,
             protocol_version: Some(LOCKSTEP_PROTOCOL_VERSION.into()),
             simulation_build: Some(self.simulation_build.clone()),
@@ -44,9 +60,19 @@ impl LockstepClient {
         room_code: String,
         player_name: String,
     ) -> Result<(), NetError> {
+        self.join_room_at(room_code, player_name, None).await
+    }
+
+    pub async fn join_room_at(
+        &mut self,
+        room_code: String,
+        player_name: String,
+        seat_index: Option<i32>,
+    ) -> Result<(), NetError> {
         self.send(&ClientNetMessage::JoinRoom {
             room_code,
             player_name,
+            seat_index,
             protocol_version: Some(LOCKSTEP_PROTOCOL_VERSION.into()),
             simulation_build: Some(self.simulation_build.clone()),
         })
