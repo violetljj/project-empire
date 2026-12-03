@@ -1,6 +1,6 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
-  "$comment": "Source SHA-256 34410c67cf0f3d8db28e9001a732d88b3f50a72ea1a766156d6407c8b8aefa9f",
+  "$comment": "Source SHA-256 84af91211a2e09bbb3d6a802230eac8cf744e99a6e3a998f2f0c8f6fd52866c9",
   "definitions": {
     "AgeId": {
       "type": "string",
@@ -5977,7 +5977,9 @@
             "wonder",
             "relic",
             "sacred_sites",
-            "regicide"
+            "regicide",
+            "economic_hegemony",
+            "diplomatic_hegemony"
           ]
         },
         "tick": {
@@ -6875,12 +6877,21 @@
             "heldTicks": {
               "type": "integer",
               "minimum": 0
+            },
+            "thresholdMet": {
+              "type": "boolean"
+            },
+            "countdownTicks": {
+              "type": "integer",
+              "minimum": 0,
+              "x-zod-optional": true
             }
           },
           "required": [
             "guardedTradeRoutes",
             "wealth",
-            "heldTicks"
+            "heldTicks",
+            "thresholdMet"
           ],
           "additionalProperties": false
         },
@@ -6894,11 +6905,20 @@
             "totalRegions": {
               "type": "integer",
               "exclusiveMinimum": 0
+            },
+            "thresholdMet": {
+              "type": "boolean"
+            },
+            "countdownTicks": {
+              "type": "integer",
+              "minimum": 0,
+              "x-zod-optional": true
             }
           },
           "required": [
             "controlledRegions",
-            "totalRegions"
+            "totalRegions",
+            "thresholdMet"
           ],
           "additionalProperties": false
         }
@@ -8361,7 +8381,8 @@
               "type": "integer"
             },
             "reason": {
-              "type": "string"
+              "type": "string",
+              "description": "DesktopV1 hegemony victories use economic_hegemony or diplomatic_hegemony."
             }
           },
           "required": [
