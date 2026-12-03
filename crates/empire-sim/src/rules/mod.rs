@@ -28,12 +28,16 @@ pub use civ::{
 pub use diplomacy::{allowed_gate_teams, has_truce, market_fee, received_tributes};
 pub use fog::{EXPLORED, FogOfWar, SightSeat, SightSource, UNEXPLORED, VISIBLE};
 pub use territory::HegemonyStatus;
-pub(crate) use territory::{Territory, limited_war_params};
+pub(crate) use territory::{SavedTerritory, Territory, limited_war_params};
 pub use weariness::{credit_harvest, note_war_contact, record_war_loss};
 
 pub struct RulesSystem;
 
 impl TickSystem for RulesSystem {
+    fn save_state(&self) -> Option<crate::engine::SystemSave> {
+        Some(crate::engine::SystemSave::rules())
+    }
+
     fn run(&mut self, phase: Phase, world: &mut World) {
         match phase {
             Phase::CivHooks => civ::step(world),

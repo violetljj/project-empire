@@ -14,7 +14,7 @@ use empire_contracts::generated::{
 };
 use objectives::ordinary;
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, serde::Deserialize, serde::Serialize)]
 pub struct StrategicOperation {
     pub intent: StrategicIntent,
     pub site: Option<Unit>,
@@ -24,7 +24,7 @@ pub struct StrategicOperation {
     pub winter: Option<FieldDirective>,
 }
 
-#[derive(Default)]
+#[derive(Default, Clone, serde::Deserialize, serde::Serialize)]
 pub struct StrategicIntentPlanner {
     current: Option<StrategicOperation>,
     mandate: Option<(i32, Directive, i32, i32, i32)>,

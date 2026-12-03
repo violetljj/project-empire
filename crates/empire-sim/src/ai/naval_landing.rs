@@ -11,7 +11,7 @@ use crate::math::dist_milli;
 use empire_contracts::generated::{EntityActionState as Action, EntityKind, SimCommand, Vec2i};
 use std::collections::{BTreeMap, BTreeSet};
 
-#[derive(Default)]
+#[derive(Default, Clone, serde::Deserialize, serde::Serialize)]
 pub(super) struct Landings {
     walkers: BTreeMap<u32, Vec2i>,
     walked_at: BTreeMap<i32, u32>,
@@ -23,6 +23,7 @@ pub(super) struct Landings {
     beachhead: Option<Beachhead>,
 }
 
+#[derive(Clone, serde::Deserialize, serde::Serialize)]
 struct Beachhead {
     ids: Vec<u32>,
     goal: Vec2i,
@@ -32,13 +33,14 @@ struct Beachhead {
     aim: Option<u32>,
     target_hp: i32,
 }
-#[derive(PartialEq, Eq)]
+#[derive(PartialEq, Eq, Clone, serde::Deserialize, serde::Serialize)]
 enum Phase {
     Board,
     Cross,
     Land,
     Abort,
 }
+#[derive(Clone, serde::Deserialize, serde::Serialize)]
 struct Expedition {
     ship: u32,
     launch: Vec2i,

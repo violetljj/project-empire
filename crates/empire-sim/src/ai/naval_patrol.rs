@@ -48,18 +48,20 @@ fn coastal(def: &EntityDef) -> bool {
     is_port(def) || def.footprint.placement_rule == Some(EntityDefFootprintPlacementRule::ShoreLand)
 }
 
-#[derive(PartialEq)]
+#[derive(PartialEq, Clone, serde::Deserialize, serde::Serialize)]
 enum Goal {
     Target(u32),
     Coast(u32),
     Cover(u32),
     Scout(Vec2i),
 }
+#[derive(Clone, serde::Deserialize, serde::Serialize)]
 struct Order {
     goal: Goal,
     tick: u32,
     from: Vec2i,
 }
+#[derive(Clone, serde::Deserialize, serde::Serialize)]
 struct Voyage {
     goal: Vec2i,
     bearing: i32,
@@ -67,7 +69,7 @@ struct Voyage {
     start: Vec2i,
 }
 
-#[derive(Default)]
+#[derive(Default, Clone, serde::Deserialize, serde::Serialize)]
 pub(super) struct Patrol {
     orders: BTreeMap<u32, Order>,
     voyages: BTreeMap<u32, Voyage>,

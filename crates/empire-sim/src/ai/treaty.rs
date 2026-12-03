@@ -22,7 +22,7 @@ pub fn next_treaty_decision(view: &PlayerView) -> Option<u32> {
     })
 }
 
-#[derive(Default)]
+#[derive(Default, Clone, serde::Deserialize, serde::Serialize)]
 pub struct TreatyMuster {
     next_order: u32,
     rally: Option<Vec2i>,

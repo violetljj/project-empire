@@ -7,11 +7,12 @@ use crate::engine::World;
 use crate::nav::work::sq;
 use crate::nav::{ChokePassage, MarchOrder, MarchPlanner, clear_shortcut, clear_sweep, plan_route};
 
-#[derive(Default)]
+#[derive(Clone, Default, serde::Deserialize, serde::Serialize)]
 pub(super) struct DeploymentPlanner {
     groups: BTreeMap<u64, Option<Deployment>>,
 }
 
+#[derive(Clone, serde::Deserialize, serde::Serialize)]
 struct Deployment {
     entry: Vec2i,
     claimed: BTreeSet<u64>,

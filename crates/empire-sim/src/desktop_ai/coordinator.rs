@@ -10,7 +10,7 @@ use crate::{
 
 use super::{diplomacy, economy, military, military::recruitment, profiles::Profiles};
 
-#[derive(Debug, Deserialize, Serialize)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
 struct Seat {
     economy: economy::Controller,
     military: military::Controller,
@@ -18,7 +18,7 @@ struct Seat {
     military_orders: BTreeSet<u32>,
 }
 
-#[derive(Debug, Deserialize, Serialize)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
 pub(crate) struct Coordinator {
     seats: BTreeMap<i32, Seat>,
 }

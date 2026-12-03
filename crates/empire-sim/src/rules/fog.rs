@@ -16,7 +16,7 @@ pub struct SightSeat {
     pub mutual_allies: Vec<i32>,
 }
 
-#[derive(Clone, Copy, Eq, PartialEq)]
+#[derive(Clone, Copy, Eq, PartialEq, serde::Deserialize, serde::Serialize)]
 pub struct SightSource {
     pub id: u32,
     pub owner_id: i32,
@@ -25,6 +25,7 @@ pub struct SightSource {
     pub radius: i32,
 }
 
+#[derive(Clone, serde::Deserialize, serde::Serialize)]
 struct SeatGrid {
     receives_from: BTreeSet<i32>,
     cells: Vec<u8>,
@@ -78,7 +79,7 @@ struct Stamp {
     add: bool,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, serde::Deserialize, serde::Serialize)]
 struct Bounds {
     width: i32,
     height: i32,
@@ -115,6 +116,7 @@ fn disc_widths(radius: i32) -> Vec<i32> {
 
 /// Tracks live sight and exploration independently for each seat. Allied exploration only uses
 /// each ally's direct observations, so chaining alliances cannot relay someone else's discoveries.
+#[derive(Clone, serde::Deserialize, serde::Serialize)]
 pub struct FogOfWar {
     bounds: Bounds,
     mode: RevealMode,
@@ -123,8 +125,10 @@ pub struct FogOfWar {
     teams: BTreeMap<i32, i32>,
     personal: BTreeMap<i32, Vec<bool>>,
     sources: BTreeMap<u32, (SightSource, u32)>,
+    #[serde(skip)]
     widths: BTreeMap<i32, Vec<i32>>,
     revision: u32,
+    #[serde(skip)]
     stamps: Vec<Stamp>,
 }
 

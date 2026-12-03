@@ -16,7 +16,7 @@ use orders::{FieldOrder, center, detour, field_order, objective};
 #[path = "fixtures/campaign_test.rs"]
 mod tests;
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, serde::Deserialize, serde::Serialize)]
 pub struct FieldDirective {
     pub order: CampaignDirective,
     pub winter_raid: Option<WinterRaid>,
@@ -35,7 +35,7 @@ impl From<CampaignDirective> for FieldDirective {
     }
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, serde::Deserialize, serde::Serialize)]
 pub struct WinterRaid {
     pub members: BTreeSet<u32>,
     pub target_id: u32,
@@ -59,7 +59,7 @@ impl Default for CampaignCommandInput<'_> {
 }
 
 /// Keeps the original roster and order discipline until the mission changes.
-#[derive(Default)]
+#[derive(Default, Clone, serde::Deserialize, serde::Serialize)]
 pub struct CampaignCommander {
     mission: Option<(CampaignDirective, bool)>,
     withdrawing: bool,

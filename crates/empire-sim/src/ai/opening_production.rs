@@ -14,7 +14,7 @@ use empire_contracts::generated::{ResourceType, SimCommandMarketTradeAction};
 use research::{OpeningResearch, ResearchContext};
 use std::collections::BTreeMap;
 
-#[derive(Default)]
+#[derive(Default, Clone, serde::Deserialize, serde::Serialize)]
 pub(in crate::ai) struct OpeningProduction {
     advance: AgeAdvancement,
     jobs: BTreeMap<u32, Recruit>,
@@ -25,6 +25,7 @@ pub(in crate::ai) struct OpeningProduction {
     age_purchase_until: u32,
 }
 
+#[derive(Clone, serde::Deserialize, serde::Serialize)]
 struct Recruit {
     def_id: String,
     until: u32,

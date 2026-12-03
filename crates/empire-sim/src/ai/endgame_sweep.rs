@@ -8,11 +8,12 @@ use empire_contracts::generated::{FormationType, Vec2i};
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet};
 
-#[derive(Default)]
+#[derive(Default, Clone, serde::Deserialize, serde::Serialize)]
 pub(super) struct EndgameSweep {
     patrols: Vec<Patrol>,
 }
 
+#[derive(Clone, serde::Deserialize, serde::Serialize)]
 struct Patrol {
     ids: Vec<u32>,
     destination: Option<(Vec2i, u32)>,

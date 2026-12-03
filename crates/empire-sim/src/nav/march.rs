@@ -10,7 +10,7 @@ use super::{
 };
 use crate::math::{cos_deg_milli, dist_sq_big_int, milli_to_tile, sin_deg_milli};
 
-#[derive(Clone)]
+#[derive(Clone, serde::Deserialize, serde::Serialize)]
 pub struct MarchGroup {
     pub id: u64,
     pub size: usize,
@@ -20,14 +20,41 @@ pub struct MarchGroup {
     pub attack_move: bool,
 }
 
+#[derive(Clone, serde::Deserialize, serde::Serialize)]
 pub struct MarchOrder {
     pub serial: u64,
+    #[serde(with = "crate::engine::save::arc")]
     pub group: Arc<MarchGroup>,
+    #[serde(with = "saved_profile")]
     pub profile: TravelProfile<'static>,
     pub goal: Vec2i,
     pub shared: bool,
     pub revision: u32,
     pub after_passage: Option<(ChokePassage, Box<MarchOrder>)>,
+}
+
+mod saved_profile {
+    use super::TravelProfile;
+    use serde::{Deserialize, Deserializer, Serialize, Serializer};
+
+    pub fn serialize<S: Serializer>(
+        profile: &TravelProfile<'_>,
+        serializer: S,
+    ) -> Result<S::Ok, S::Error> {
+        (profile.mask, profile.radius, profile.team).serialize(serializer)
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(
+        deserializer: D,
+    ) -> Result<TravelProfile<'static>, D::Error> {
+        let (mask, radius, team) = Deserialize::deserialize(deserializer)?;
+        Ok(TravelProfile {
+            mask,
+            radius,
+            team,
+            excluded_tiles: None,
+        })
+    }
 }
 
 #[cfg_attr(test, derive(serde::Deserialize))]
@@ -57,12 +84,24 @@ pub struct MarchIssue {
     pub route: Option<Vec<Vec2i>>,
 }
 
-#[derive(Default)]
+#[derive(Default, serde::Deserialize, serde::Serialize)]
 pub struct MarchPlanner {
     pub orders: BTreeMap<u32, MarchOrder>,
+    #[serde(skip)]
     pub fields: FlowFieldCache,
     pub traffic: ChokeTraffic,
     next_key: u64,
+}
+
+impl MarchPlanner {
+    pub(super) fn save(&self) -> Self {
+        Self {
+            orders: self.orders.clone(),
+            traffic: self.traffic.clone(),
+            next_key: self.next_key,
+            fields: FlowFieldCache::default(),
+        }
+    }
 }
 
 struct Reservation {

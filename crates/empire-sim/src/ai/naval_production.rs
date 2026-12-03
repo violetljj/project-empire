@@ -8,12 +8,13 @@ use std::{
     collections::{BTreeMap, BTreeSet},
 };
 
-#[derive(Default)]
+#[derive(Default, Clone, serde::Deserialize, serde::Serialize)]
 pub(super) struct Shipyards {
     previous_hulls: BTreeSet<u32>,
     queues: Vec<(u32, DockOrder)>,
 }
 
+#[derive(Clone, serde::Deserialize, serde::Serialize)]
 struct DockOrder {
     unit: String,
     population: i32,

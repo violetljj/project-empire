@@ -29,14 +29,14 @@ impl Default for Personality {
     }
 }
 
-#[derive(Debug, Default, Deserialize, Serialize)]
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
 pub struct Controller {
     personality: Personality,
     contacts: BTreeMap<i32, Contact>,
     retry_at: BTreeMap<i32, u32>,
 }
 
-#[derive(Debug, Deserialize, Serialize)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
 struct Contact {
     last_seen: u32,
     fought_since: Option<u32>,

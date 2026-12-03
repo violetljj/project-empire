@@ -126,7 +126,7 @@ pub fn field_report(
     format!("驻地军报：骑{cavalry} 射{bows} 步{infantry} 械{siege}；短缺：{shortage}")
 }
 
-#[derive(Default)]
+#[derive(Default, Clone, serde::Deserialize, serde::Serialize)]
 pub(super) struct OpeningBrief {
     next_poll: u32,
     next_brief: u32,

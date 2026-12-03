@@ -28,12 +28,13 @@ pub enum AdvanceMode {
     Queue,
 }
 
-#[derive(Default)]
+#[derive(Default, Clone, serde::Deserialize, serde::Serialize)]
 pub struct AgeAdvancement {
     placement: Option<OrderedLandmark>,
     use_queue_for: Option<AgeId>,
 }
 
+#[derive(Clone, serde::Deserialize, serde::Serialize)]
 struct OrderedLandmark {
     age: AgeId,
     definition: String,

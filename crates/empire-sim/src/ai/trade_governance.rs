@@ -23,13 +23,14 @@ const NEAR_STATION: [(i32, i32); 8] = [
     (2800, -2800),
 ];
 
-#[derive(Default)]
+#[derive(Default, Clone, serde::Deserialize, serde::Serialize)]
 pub(super) struct TradeGovernance {
     patrol: Option<Patrol>,
     domestic: BTreeMap<u32, bool>,
     retry_at: BTreeMap<u32, u32>,
 }
 
+#[derive(Clone, serde::Deserialize, serde::Serialize)]
 struct Patrol {
     unit: u32,
     station: u32,

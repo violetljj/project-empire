@@ -17,7 +17,7 @@ mod field;
 mod siege_column;
 use crate::ai::Posture;
 
-#[derive(Default)]
+#[derive(Default, Clone, serde::Deserialize, serde::Serialize)]
 pub(super) struct OpeningMuster {
     deployed: BTreeSet<u32>,
     sweep: endgame_sweep::EndgameSweep,

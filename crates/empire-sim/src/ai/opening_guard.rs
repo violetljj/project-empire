@@ -8,7 +8,7 @@ use crate::engine::VisibleEntityView as Unit;
 use empire_contracts::generated::{AbilityDef, EntityActionState as Action, EntityKind};
 use std::cmp::Reverse;
 
-#[derive(Default)]
+#[derive(Default, Clone, serde::Deserialize, serde::Serialize)]
 pub(super) struct OpeningGuard {
     combined: CombinedArms,
 }

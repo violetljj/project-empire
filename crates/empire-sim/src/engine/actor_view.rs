@@ -1,6 +1,6 @@
 use super::Entity;
 use empire_contracts::generated::*;
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, serde::Deserialize, serde::Serialize)]
 pub struct VisibleEntityView {
     pub id: u32,
     pub regiment_id: Option<i32>,

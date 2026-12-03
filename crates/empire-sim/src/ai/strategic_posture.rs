@@ -44,7 +44,7 @@ pub fn home_incursion<'a>(frame: &TacticalFrame<'a>) -> Option<&'a Unit> {
     }
 }
 
-#[derive(Default)]
+#[derive(Default, Clone, serde::Deserialize, serde::Serialize)]
 pub struct PostureDirector {
     current: Option<Posture>,
     previous_force: usize,
