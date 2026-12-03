@@ -23,7 +23,28 @@ export const desktopRegimentModels = desktopRegimentIds.filter(id => !humanModel
   .map(id => ({ id, file: `models/v2/${id}.glb` }));
 const authoredIds = [...desktopHumanIds, ...desktopAnimalIds, ...desktopRegimentModels.map(entry => entry.id)];
 
+interface TerrainFamily {
+  family: string;
+  variants: string[];
+  triangleLimit: number;
+  wind: boolean;
+}
+
+export const desktopTerrainAuthoring = fileURLToPath(new URL('../blender/v2/authoring/terrain-props/', import.meta.url));
+export const desktopTerrainFamilies = JSON.parse(
+  readFileSync(resolve(desktopTerrainAuthoring, 'manifest.json'), 'utf8'),
+) as TerrainFamily[];
+export const desktopTerrainModels = desktopTerrainFamilies.flatMap(family => family.variants.map(variant => {
+  const id = `v2_${variant}`;
+  return { id, file: `models/v2/${id}.glb`, source: resolve(desktopTerrainAuthoring, `${id}.glb`) };
+}));
+export const desktopAdditionalModels = [...desktopRegimentModels, ...desktopTerrainModels];
+
 export function authoredDesktopModel(file: string) {
   const id = authoredIds.find(candidate => file === `models/v2/${candidate}.glb`);
   return id === undefined ? undefined : { id, source: resolve(desktopAuthoring, `${id}.glb`) };
+}
+
+export function authoredDesktopSource(file: string) {
+  return authoredDesktopModel(file) ?? desktopTerrainModels.find(entry => entry.file === file);
 }

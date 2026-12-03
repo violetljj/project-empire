@@ -3,7 +3,7 @@ import { parseArgs } from 'node:util';
 import { queueJob } from '../../job-lock/run.mjs';
 import { selectAssets } from '../../../packages/assets-gen/src/asset-catalogue.js';
 import { assetsDir } from '../../../packages/assets-gen/src/blender-runtime.js';
-import { desktopRegimentModels } from '../../../packages/assets-gen/src/desktop-models.js';
+import { desktopAdditionalModels, desktopTerrainModels } from '../../../packages/assets-gen/src/desktop-models.js';
 import { readDesktopVerticalModels } from '../../../packages/assets-gen/src/model-manifests.js';
 import { buildVerticalSlice, v2BuildingSpecs } from './build-v2.js';
 import { repo, syncDesktopAssets } from './pipeline.js';
@@ -40,7 +40,7 @@ async function build() {
     if (buildAll || vertical.length) {
       const known = new Set([
         ...[...v2BuildingSpecs(), ...readDesktopVerticalModels(assetsDir)].map(entry => entry.id),
-        ...desktopRegimentModels.map(entry => entry.id),
+        ...desktopAdditionalModels.map(entry => entry.id),
       ]);
       for (const id of [...known].sort()) if (buildAll || vertical.includes(id)) console.log(`${id} · Blackwood v2`);
     }
@@ -53,8 +53,10 @@ async function build() {
     ...(buildAll || legacy.length ? selectAssets(legacy).recipes.map(recipe => recipe.model.url) : []),
     ...verticalModels.map(entry => entry.url),
   ].map(url => url.slice('/assets/'.length));
-  files.push(...desktopRegimentModels.filter(entry => buildAll || vertical.includes(entry.id)).map(entry => entry.file));
-  const result = await syncDesktopAssets({ files });
+  files.push(...desktopAdditionalModels.filter(entry => buildAll || vertical.includes(entry.id)).map(entry => entry.file));
+  // These registered static props ship their full atlas inside each model.
+  const terrainOnly = !buildAll && terms.every(id => desktopTerrainModels.some(entry => entry.id === id));
+  const result = await syncDesktopAssets({ files, materials: terrainOnly ? false : undefined });
   if (result.failures.length) process.exitCode = 1;
   if (!values['skip-previews'] && verticalModels.length) {
     runScript('packages/assets-gen/src/inspect-asset.ts', [
