@@ -14,6 +14,14 @@ export const desktopAnimalModels = AssetManifestSchema.shape.models.parse(
   JSON.parse(readFileSync(resolve(desktopAuthoring, 'animals.json'), 'utf8')),
 );
 export const desktopAnimalIds = desktopAnimalModels.map(entry => entry.id);
+export const desktopBuildingAtlases = fileURLToPath(new URL('../blender/v2/authoring/building-atlases/', import.meta.url));
+export const desktopBuildingModels = AssetManifestSchema.shape.models.parse(
+  JSON.parse(readFileSync(resolve(desktopBuildingAtlases, 'manifest.json'), 'utf8')),
+);
+export const desktopBuildingFiles = desktopBuildingModels.map(entry => ({
+  id: entry.id,
+  file: entry.url.slice('/assets/'.length),
+}));
 const regimentRoles = ['spearman', 'knight', 'standard_bearer_spearman', 'standard_bearer_heavy_cavalry'];
 export const desktopRegimentIds = ['west_europe', 'steppe_nomad'].flatMap(style =>
   regimentRoles.map(role => `v2_${role}_${style}`),
@@ -23,7 +31,28 @@ export const desktopRegimentModels = desktopRegimentIds.filter(id => !humanModel
   .map(id => ({ id, file: `models/v2/${id}.glb` }));
 const authoredIds = [...desktopHumanIds, ...desktopAnimalIds, ...desktopRegimentModels.map(entry => entry.id)];
 
+interface TerrainFamily {
+  family: string;
+  variants: string[];
+  triangleLimit: number;
+  wind: boolean;
+}
+
+export const desktopTerrainAuthoring = fileURLToPath(new URL('../blender/v2/authoring/terrain-props/', import.meta.url));
+export const desktopTerrainFamilies = JSON.parse(
+  readFileSync(resolve(desktopTerrainAuthoring, 'manifest.json'), 'utf8'),
+) as TerrainFamily[];
+export const desktopTerrainModels = desktopTerrainFamilies.flatMap(family => family.variants.map(variant => {
+  const id = `v2_${variant}`;
+  return { id, file: `models/v2/${id}.glb`, source: resolve(desktopTerrainAuthoring, `${id}.glb`) };
+}));
+export const desktopAdditionalModels = [...desktopRegimentModels, ...desktopBuildingFiles, ...desktopTerrainModels];
+
 export function authoredDesktopModel(file: string) {
   const id = authoredIds.find(candidate => file === `models/v2/${candidate}.glb`);
   return id === undefined ? undefined : { id, source: resolve(desktopAuthoring, `${id}.glb`) };
+}
+
+export function authoredDesktopSource(file: string) {
+  return authoredDesktopModel(file) ?? desktopTerrainModels.find(entry => entry.file === file);
 }
