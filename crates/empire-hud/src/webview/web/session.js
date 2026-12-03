@@ -7,6 +7,9 @@
 //      state.notices: { id, kind: under_attack|rejected|age_up|research_done|built, text, at? }[],
 //      at in milli-tiles; ids rise through a match.
 // Out: {type:'menu', action: open|resume|quit|surrender}, {type:'jump', x, y} in tiles.
+// The archive (archive.js) opens from the menu or Ctrl S / Ctrl L and pauses like the menu does.
+
+import { createArchive } from './archive.js';
 
 const FRONT_RADIUS = 4;          // tiles: hits closer than this are one front
 const FRONT_LIFETIME = 12_000;   // ms a front stays on the alert after its last hit
@@ -48,8 +51,7 @@ const HELP = [
 ];
 
 const PENDING = {
-  tech_tree: '科技树', save_menu: '存档', archive: '读档', quick_save: '快速存档', quick_load: '快速读档',
-  power_scoreboard: '国力榜', toggle_autopilot: 'AI 托管', chat: '局内聊天',
+  tech_tree: '科技树', power_scoreboard: '国力榜', toggle_autopilot: 'AI 托管', chat: '局内聊天',
 };
 const REPORT_ICON = { age_up: 'ageUp', research_done: 'research', built: 'rebuild' };
 const REPORT_TONE = { age_up: 'milestone', research_done: 'milestone', built: 'economy' };
@@ -193,6 +195,8 @@ export function createSession({ hudIcon, esc, send, live, onLayout }) {
 
   const MENU_ROWS = `
     <button type="button" class="menu-row" data-menu="resume"><span>继续游戏</span><kbd>Esc</kbd></button>
+    <button type="button" class="menu-row" data-menu="save"><span>存档</span><kbd>Ctrl S</kbd></button>
+    <button type="button" class="menu-row" data-menu="load"><span>读档</span><kbd>Ctrl L</kbd></button>
     <button type="button" class="menu-row" data-menu="help"><span>快捷键</span><kbd>F1</kbd></button>
     <i class="menu-rule" aria-hidden="true"></i>
     <button type="button" class="menu-row quiet" data-menu="ask-surrender"><span>投降</span></button>
@@ -208,6 +212,7 @@ export function createSession({ hudIcon, esc, send, live, onLayout }) {
   function openMenu() {
     if (!menu.hidden) return;
     closeHelp();
+    archive.close({ keepPaused: true });
     // The host pauses on its own for Esc; a click on the bar's button asks it to.
     resumeOnClose = !state?.paused;
     send({ type: 'menu', action: 'open' });
@@ -228,6 +233,7 @@ export function createSession({ hudIcon, esc, send, live, onLayout }) {
     if (!row) { if (e.target === menu) closeMenu(); return; }
     const act = row.dataset.menu;
     if (act === 'resume') closeMenu();
+    else if (act === 'save' || act === 'load') openArchive(act);
     else if (act === 'help') { closeMenu(); openHelp(); }
     else if (act === 'back') menuBody(MENU_ROWS);
     else if (act.startsWith('ask-')) {
@@ -242,6 +248,21 @@ export function createSession({ hudIcon, esc, send, live, onLayout }) {
       onLayout();
     }
   });
+
+  // ── Archive: from the menu it takes over the menu's pause; from a hotkey it pauses on its own ───────
+  const archive = createArchive({ esc, send, onLayout, onClose: ({ keepPaused }) => {
+    if (resumeOnClose && !keepPaused) send({ type: 'menu', action: 'resume' });
+    if (!keepPaused) resumeOnClose = false;
+  } });
+  function openArchive(mode) {
+    closeHelp();
+    if (!menu.hidden) { menu.hidden = true; document.activeElement?.blur(); }
+    else if (!archive.isOpen()) {
+      resumeOnClose = !state?.paused;
+      send({ type: 'menu', action: 'open' });
+    }
+    archive.open(mode);
+  }
 
   help.querySelector('.help-columns').innerHTML = HELP.map(([title, items]) => `<section>
       <h3>${title}</h3><dl>${items.map(([keys, what]) => `<div><dt>${keys.split(' / ').map(k =>
@@ -271,7 +292,7 @@ export function createSession({ hudIcon, esc, send, live, onLayout }) {
   document.addEventListener('keydown', e => {
     if (e.key === 'Escape') {
       e.preventDefault();
-      if (!help.hidden) closeHelp(); else if (!menu.hidden) closeMenu(); else openMenu();
+      if (!help.hidden) closeHelp(); else if (archive.isOpen()) archive.close(); else if (!menu.hidden) closeMenu(); else openMenu();
     } else if (e.key === 'F1') {
       e.preventDefault();
       help.hidden ? openHelp() : closeHelp();
@@ -284,10 +305,13 @@ export function createSession({ hudIcon, esc, send, live, onLayout }) {
       // Esc over an open sheet closes it; the host has just paused, so undo that unless the menu was up.
       if (!help.hidden) {
         closeHelp();
-        if (menu.hidden && !state?.paused) send({ type: 'menu', action: 'resume' });
-      } else if (!menu.hidden) closeMenu();
+        if (menu.hidden && !archive.isOpen() && !state?.paused) send({ type: 'menu', action: 'resume' });
+      } else if (archive.isOpen()) archive.close();
+      else if (!menu.hidden) closeMenu();
       else { openMenu(); }
     } else if (action === 'help') help.hidden ? openHelp() : closeHelp();
+    else if (action === 'save_menu') openArchive('save');
+    else if (action === 'archive') openArchive('load');
     else if (action === 'confirm_removal') toast('再按一次 Delete 确认', 'warn');
     // The host has already framed the latest hit; with several fronts live, Tab walks through them.
     else if (action === 'jump_to_attack' && fronts.length > 1) {
@@ -307,10 +331,11 @@ export function createSession({ hudIcon, esc, send, live, onLayout }) {
     render(next) {
       state = next;
       notices(next.notices);
+      archive.render(next);
       if (!menu.hidden) menu.querySelector('.menu-clock').textContent = clock();
     },
     receive(message) { if (message.type === 'ui') shortcut(message.action); },
     shortcut,
-    open: { menu: openMenu, help: openHelp },
+    open: { menu: openMenu, help: openHelp, archive: openArchive },
   };
 }

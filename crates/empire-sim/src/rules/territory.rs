@@ -21,7 +21,7 @@ use super::{
 use config::TerritoryConfig;
 pub(crate) use config::limited_war_params;
 use hegemony::Hegemony;
-pub use hegemony::HegemonyStatus;
+pub use hegemony::{HegemonyStatus, HegemonyTargets};
 
 #[derive(Clone, Copy, serde::Deserialize, serde::Serialize)]
 struct Holders {

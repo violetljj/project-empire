@@ -2,6 +2,7 @@
 
 mod card;
 mod details;
+mod hegemony;
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -134,6 +135,9 @@ pub struct HudState {
     state: DesktopHudState,
     pending_saves: Option<PendingSaveList>,
     names: BTreeMap<String, String>,
+    hegemony: Option<hegemony::Ledger>,
+    /// Civilization names for the save list, sent alongside it.
+    civilizations: std::sync::Arc<[empire_contracts::generated::CivilizationDef]>,
     effects: Vec<HudAction>,
 }
 
@@ -343,6 +347,8 @@ impl HudState {
             },
             pending_saves: frame.pending_saves.clone(),
             names,
+            hegemony: hegemony::ledger(frame.hegemony_targets, view, &frame.civilization_defs),
+            civilizations: std::sync::Arc::clone(&frame.civilization_defs),
             effects: card.effects,
         })
     }
@@ -357,21 +363,34 @@ impl HudState {
             state: &'a DesktopHudState,
             #[serde(skip_serializing_if = "Option::is_none")]
             saves: Option<Vec<DesktopHudSaveSlot>>,
+            #[serde(skip_serializing_if = "Option::is_none")]
+            civ_names: Option<BTreeMap<&'a str, &'a str>>,
             names: &'a BTreeMap<String, String>,
+            #[serde(skip_serializing_if = "Option::is_none")]
+            hegemony: Option<&'a hegemony::Ledger>,
             town_center: Option<i32>,
             rally_target: &'a Option<Vec2i>,
             rally_point: &'a Option<Vec2i>,
         }
+        let saves = self.pending_saves.as_ref().and_then(|pending| {
+            pending
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .take()
+        });
+        let civ_names = saves.as_ref().map(|_| {
+            self.civilizations
+                .iter()
+                .map(|civ| (civ.id.as_str(), civ.display_name.as_str()))
+                .collect()
+        });
         serde_json::to_string(&Wire {
             kind: "state",
             state: &self.state,
-            saves: self.pending_saves.as_ref().and_then(|pending| {
-                pending
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner)
-                    .take()
-            }),
+            saves,
+            civ_names,
             names: &self.names,
+            hegemony: self.hegemony.as_ref(),
             town_center: self.town_center,
             rally_target: &self.rally_target,
             rally_point: &self.rally_point,

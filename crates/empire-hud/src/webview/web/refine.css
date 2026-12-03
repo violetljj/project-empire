@@ -176,9 +176,11 @@
 #match-end-exit { color: var(--accent); border-color: rgb(var(--accent-rgb) / .6); background: rgb(var(--accent-rgb) / .1); }
 #match-end-exit:hover { background: rgb(var(--accent-rgb) / .2); }
 .match-end-actions button:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
-/* After "continue watching": a quiet tag under the clock reopens the result. */
+/* After "continue watching": a quiet tag hung under the clock reopens the result. It hangs out of the
+ * crown's flow, so the clock stays where it was instead of being pushed up by a taller column. */
 #match-end-chip {
-  margin-top: 4px; padding: 2px 10px; border-radius: 10px; cursor: pointer;
+  position: absolute; top: calc(100% + 6px); left: 50%; transform: translateX(-50%); white-space: nowrap;
+  padding: 2px 10px; border-radius: 10px; cursor: pointer;
   font: 500 12px/1.5 var(--font-sans); letter-spacing: .08em;
   color: var(--gold-hi); background: rgb(var(--gold-rgb) / .12); border: 1px solid rgb(var(--gold-rgb) / .35);
 }

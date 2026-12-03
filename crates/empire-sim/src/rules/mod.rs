@@ -30,6 +30,7 @@ pub use fog::{EXPLORED, FogOfWar, SightSeat, SightSource, UNEXPLORED, VISIBLE};
 pub use territory::HegemonyStatus;
 pub(crate) use territory::{SavedTerritory, Territory, limited_war_params};
 pub use weariness::{credit_harvest, note_war_contact, record_war_loss};
+pub use territory::HegemonyTargets;
 
 pub struct RulesSystem;
 

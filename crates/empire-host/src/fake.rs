@@ -218,6 +218,7 @@ impl SimRunner for FakeSim {
         out.city_player = None;
         out.regions = None;
         out.hegemony_progress = None;
+        out.hegemony_targets = None;
         out.region_blockers.clear();
         out.reinforcement_costs.clear();
         out.regiment_rules = None;

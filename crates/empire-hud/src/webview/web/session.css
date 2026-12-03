@@ -1,7 +1,7 @@
 /* The match around the field (session.js): the pause menu, the hotkey sheet, refusals and the raid alert.
  * The menu belongs with the match-end title card in refine.css: the field recedes and one strip speaks.
  * Where the end card is a band across the field, the pause is a hanging scroll: a narrow vertical strip
- * whose title is set top to bottom. */
+ * with its title across the head. */
 
 /* ---------- Bar: help and menu at the far right; the crown sits centred on its own ---------- */
 #top-bar .session-controls { margin-inline-start: auto; }
@@ -20,7 +20,7 @@
 #game-menu[hidden] { display: none; }
 .menu-strip {
   position: relative; display: grid; justify-items: center; align-content: start;
-  width: 276px; min-height: min(440px, 84dvh); padding: 52px 0 44px;
+  width: 276px; padding: 48px 0 40px;
   background: linear-gradient(180deg, transparent, rgb(var(--glass-bot-rgb) / .8) 12%, rgb(var(--glass-bot-rgb) / .84) 50%, rgb(var(--glass-bot-rgb) / .8) 88%, transparent);
   animation: menu-hang .32s var(--ease-out) both;
 }
@@ -32,12 +32,13 @@
 .menu-strip::before { left: 0; }
 .menu-strip::after { right: 0; }
 .menu-title {
-  margin: 0; writing-mode: vertical-rl; text-orientation: upright;
-  color: var(--gold-hi); font: 500 40px/1 var(--font-display); letter-spacing: .42em;
+  /* Tracking trails the last character too; the same indent on the left keeps the word centred. */
+  margin: 0; padding-inline-start: .4em;
+  color: var(--gold-hi); font: 500 30px/1.1 var(--font-display); letter-spacing: .4em;
   text-shadow: 0 2px 16px rgb(var(--deep-rgb) / .8);
 }
 .menu-clock {
-  margin-top: 6px; color: var(--ivory-dim); font: 500 13px/1 var(--figures);
+  margin-top: 10px; color: var(--ivory-dim); font: 500 13px/1 var(--figures);
   font-variant-numeric: tabular-nums; letter-spacing: .14em;
 }
 .menu-body { display: grid; width: 100%; margin-top: 30px; }
