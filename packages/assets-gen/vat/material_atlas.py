@@ -227,7 +227,7 @@ def linear_color_factor(pixels, rgb):
     return lut[pixels, np.arange(3)]
 
 
-def tile_pixels(tile, key):
+def tile_pixels(tile, key, *, preserve_blend=False):
     mat = tile.material
     pbr = mat.get("pbrMetallicRoughness", {})
     if key == "base":
@@ -245,7 +245,7 @@ def tile_pixels(tile, key):
                 source = pixels[:, :, 3] / 255
                 alpha = np.interp(source, [0, cut, 1], [0, ATLAS_CUTOFF, 1])
                 pixels[:, :, 3] = np.rint(alpha * 255).astype(np.uint8)
-            if mat.get("alphaMode") == "BLEND":
+            if mat.get("alphaMode") == "BLEND" and not preserve_blend:
                 # Encode ground-edge coverage with a stable ordered pattern in the mask.
                 pattern = np.array(((0, 8, 2, 10), (12, 4, 14, 6), (3, 11, 1, 9), (15, 7, 13, 5)))
                 rows, cols = np.indices(pixels.shape[:2])
@@ -272,7 +272,7 @@ def tile_pixels(tile, key):
 
 
 def write_atlas(glb, scratch, tiles, size, ao_tiles=(), ao_size=None, *,
-                material_name=ATLAS_MATERIAL, overlays=None):
+                material_name=ATLAS_MATERIAL, overlays=None, preserve_blend=False):
     glb.document["images"], glb.document["textures"] = [], []
     glb.document["samplers"] = [{"magFilter": 9729, "minFilter": 9987, "wrapS": CLAMP, "wrapT": CLAMP}]
     masked = any(tile.material.get("alphaMode", "OPAQUE") != "OPAQUE" for tile in tiles)
@@ -291,7 +291,7 @@ def write_atlas(glb, scratch, tiles, size, ao_tiles=(), ao_size=None, *,
         for tile in page_tiles:
             x, y = tile.origin
             w, h = tile.size
-            pixels[y:y + h, x:x + w] = tile_pixels(tile, key)
+            pixels[y:y + h, x:x + w] = tile_pixels(tile, key, preserve_blend=preserve_blend)
         for tile, channel in (overlays or {}).get(key, ()):
             x, y = tile.origin
             w, h = tile.size
@@ -316,7 +316,9 @@ def write_atlas(glb, scratch, tiles, size, ao_tiles=(), ao_size=None, *,
         "pbrMetallicRoughness": {"baseColorTexture": {"index": 0}, "metallicRoughnessTexture": {"index": 2}},
         "normalTexture": {"index": 1}, "occlusionTexture": {"index": 2},
     }
-    if masked:
+    if preserve_blend and any(tile.material.get("alphaMode") == "BLEND" for tile in tiles):
+        material["alphaMode"] = "BLEND"
+    elif masked:
         material.update(alphaMode="MASK", alphaCutoff=ATLAS_CUTOFF)
     if ao_tiles:
         material["occlusionTexture"] = {"index": 3, "texCoord": 1}

@@ -1,7 +1,8 @@
 import { runValidator } from '../../../tools/asset-validator/src/cli.ts';
 import { readFile, readdir } from 'node:fs/promises';
 import { parseArgs } from 'node:util';
-import { desktopRegimentModels } from '../src/desktop-models.ts';
+import { desktopAdditionalModels } from '../src/desktop-models.ts';
+import { validateTerrainProps } from './terrain-props.mjs';
 import { validateVats } from './vat-bounds.mjs';
 
 const buildings = new URL('../blender/v2/authoring/building-atlases/', import.meta.url);
@@ -116,9 +117,10 @@ async function validateBuildingAtlases(ids, quiet) {
 }
 
 const args = process.argv.slice(2);
-const models = await runValidator(args, undefined, desktopRegimentModels);
+const models = await runValidator(args, undefined, desktopAdditionalModels);
 const { values } = parseArgs({ args, strict: false, allowPositionals: true, options: {
   only: { type: 'string', multiple: true }, quiet: { type: 'boolean', short: 'q' },
 } });
 const ids = new Set(values.only?.flatMap(value => value.split(',').map(id => id.trim())));
-process.exitCode = Math.max(models, await validateVats(ids, values.quiet), await validateBuildingAtlases(ids, values.quiet));
+process.exitCode = Math.max(models, await validateVats(ids, values.quiet), await validateBuildingAtlases(ids, values.quiet),
+  await validateTerrainProps(ids, values.quiet));

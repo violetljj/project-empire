@@ -2,7 +2,10 @@ import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { BASE_CONTENT_PACK } from '../../../packages/data/src/index.js';
 import { assetsDir, detectBlenderBinary, runBlenderScript } from '../../../packages/assets-gen/src/blender-runtime.js';
-import { authoredDesktopModel, desktopAnimalIds, desktopAuthoring, desktopHumanIds, desktopRegimentIds } from '../../../packages/assets-gen/src/desktop-models.js';
+import {
+  authoredDesktopSource, desktopAnimalIds, desktopAuthoring, desktopHumanIds, desktopRegimentIds,
+  desktopTerrainAuthoring, desktopTerrainModels,
+} from '../../../packages/assets-gen/src/desktop-models.js';
 import { fetchBlackwoodScans } from './blackwood-scans.js';
 
 const buildingTypes = [
@@ -39,7 +42,7 @@ export async function buildVerticalSlice(ids: readonly string[]) {
   const output = resolve(assetsDir, 'models/v2');
   const scans = fileURLToPath(new URL('../../../tmp/task239-scans', import.meta.url));
   const blender = detectBlenderBinary();
-  const remaining = ids.filter(id => !authoredDesktopModel(`models/v2/${id}.glb`));
+  const remaining = ids.filter(id => !authoredDesktopSource(`models/v2/${id}.glb`));
   if (!ids.length || remaining.length) {
     await fetchBlackwoodScans(scans, remaining);
     runBlenderScript(blender, 'v2/build.py', [
@@ -57,5 +60,9 @@ export async function buildVerticalSlice(ids: readonly string[]) {
   const animals = ids.length ? desktopAnimalIds.filter(id => ids.includes(id)) : desktopAnimalIds;
   if (animals.length) {
     runBlenderScript(blender, 'v2/author_land_animals.py', ['--output', desktopAuthoring, ...animals]);
+  }
+  const terrain = desktopTerrainModels.filter(entry => !ids.length || ids.includes(entry.id));
+  if (terrain.length) {
+    runBlenderScript(blender, 'v2/build_terrain_props.py', ['--output', desktopTerrainAuthoring, ...terrain.map(entry => entry.id)]);
   }
 }
