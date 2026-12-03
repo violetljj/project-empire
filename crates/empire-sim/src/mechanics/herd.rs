@@ -17,12 +17,13 @@ use crate::{
 
 use super::{Mechanics, estate::distance, rules};
 
-#[derive(Default)]
+#[derive(Clone, Default, serde::Deserialize, serde::Serialize)]
 pub(super) struct Pasture {
     work_ticks: i32,
     animals: BTreeSet<u32>,
 }
 
+#[derive(Clone, serde::Deserialize, serde::Serialize)]
 pub(super) struct Slaughter {
     owner: i32,
     work_ticks: i32,

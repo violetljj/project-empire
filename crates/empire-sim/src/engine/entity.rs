@@ -1,7 +1,7 @@
 use empire_contracts::generated::*;
 use std::collections::BTreeMap;
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, serde::Deserialize, serde::Serialize)]
 pub enum QueuedOrder {
     Move {
         attack: bool,
@@ -16,7 +16,7 @@ pub enum QueuedOrder {
     },
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Deserialize, serde::Serialize)]
 pub enum OrderKind {
     Gather,
     Build,
@@ -24,7 +24,7 @@ pub enum OrderKind {
     Repair,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, serde::Deserialize, serde::Serialize)]
 pub struct Entity {
     pub momentum: Option<(i32, i32, i32)>,
     pub march_goal: Option<Vec2i>,
@@ -249,7 +249,7 @@ impl Entity {
 }
 
 /// IDs are monotonic. Removed slots stay vacant so no surviving identifier shifts.
-#[derive(Default)]
+#[derive(Clone, Default, serde::Deserialize, serde::Serialize)]
 pub struct EntityStore {
     slots: Vec<Option<Entity>>,
     len: usize,
@@ -309,7 +309,7 @@ impl EntityStore {
     }
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, serde::Deserialize, serde::Serialize)]
 pub struct Projectile {
     pub id: u32,
     pub owner_id: i32,

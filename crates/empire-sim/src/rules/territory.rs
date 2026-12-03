@@ -23,12 +23,13 @@ pub(crate) use config::limited_war_params;
 use hegemony::Hegemony;
 pub use hegemony::HegemonyStatus;
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, serde::Deserialize, serde::Serialize)]
 struct Holders {
     owner: Option<i32>,
     controller: Option<i32>,
 }
 
+#[derive(Clone, serde::Deserialize, serde::Serialize)]
 pub(super) struct Region {
     pub id: String,
     pub owner: Option<i32>,
@@ -62,6 +63,32 @@ pub(crate) struct Territory {
     knowledge: BTreeMap<i32, Vec<Option<Holders>>>,
     hegemony: Hegemony,
     map_digest: u32,
+}
+
+#[derive(serde::Deserialize, serde::Serialize)]
+pub(crate) struct SavedTerritory {
+    treaties: RegionalTreaties,
+    regions: Vec<Region>,
+    knowledge: BTreeMap<i32, Vec<Option<Holders>>>,
+    hegemony: Hegemony,
+}
+
+impl Territory {
+    pub(crate) fn save(&self) -> SavedTerritory {
+        SavedTerritory {
+            treaties: self.treaties.clone(),
+            regions: self.regions.clone(),
+            knowledge: self.knowledge.clone(),
+            hegemony: self.hegemony.clone(),
+        }
+    }
+
+    pub(crate) fn restore(&mut self, state: SavedTerritory) {
+        self.treaties = state.treaties;
+        self.regions = state.regions;
+        self.knowledge = state.knowledge;
+        self.hegemony = state.hegemony;
+    }
 }
 
 fn tile_index(map: &MapDocument, x: i32, y: i32) -> Option<usize> {

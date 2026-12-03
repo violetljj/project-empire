@@ -12,7 +12,10 @@ mod muster;
 pub(in crate::ai) mod production;
 #[path = "opening_settlement.rs"]
 mod settlement;
+#[path = "opening_save.rs"]
+mod save;
 
+pub use save::OpeningSave;
 use campaign::OpeningCampaign;
 use defense::{OpeningGuard, choose_scout};
 use muster::OpeningMuster;
@@ -29,7 +32,7 @@ use super::{
     SeatCadence, SightGrid, TacticalFrame, TreatyMuster, UnitMicro, WildlifeOrders, WorkerShelter,
     cadence_phase, choose_edict, difficulty_rules, observe_sight,
 };
-use crate::engine::{PlayerView, SeatController};
+use crate::engine::{ControllerSave, PlayerView, SeatController};
 use empire_contracts::generated::{
     AIDifficulty, EntityActionState as Action, SimCommand, StrategicIntent,
 };
@@ -53,6 +56,10 @@ impl OpeningController {
 }
 
 impl SeatController for OpeningController {
+    fn save_state(&self) -> Option<ControllerSave> {
+        Some(ControllerSave::Opening(Box::new(OpeningSave::capture(self))))
+    }
+
     fn should_decide(&self, tick: u32, player_id: i32) -> bool {
         self.seat.as_ref().map_or_else(
             || {
@@ -87,11 +94,13 @@ impl SeatController for OpeningController {
     }
 }
 
+#[derive(serde::Deserialize, serde::Serialize)]
 struct OpeningSeat {
     player_id: i32,
     civ_id: String,
     last_tick: Option<u32>,
     cadence: SeatCadence,
+    #[serde(skip)]
     sight: SightGrid,
     memory: ScoutMemory,
     resources: ResourceMemory,

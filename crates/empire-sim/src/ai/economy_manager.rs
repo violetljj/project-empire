@@ -18,11 +18,12 @@ use empire_contracts::generated::{
 };
 use std::collections::{BTreeMap, BTreeSet};
 
-#[derive(Default)]
+#[derive(Default, serde::Deserialize, serde::Serialize)]
 pub struct EconomyManager {
     military_orders: military_orders::MilitaryOrders,
     assignments: HarvestAssignments,
     safety: HarvestSafety,
+    #[serde(skip)]
     routes: HarvestRoutes,
     depots: BTreeSet<u32>,
     openings: BTreeMap<u32, u32>,
@@ -33,6 +34,21 @@ pub struct EconomyManager {
 }
 
 impl EconomyManager {
+    pub(super) fn capture_save(&self) -> Self {
+        Self {
+            military_orders: self.military_orders.clone(),
+            assignments: self.assignments.clone(),
+            safety: self.safety.capture_save(),
+            routes: HarvestRoutes::default(),
+            depots: self.depots.clone(),
+            openings: self.openings.clone(),
+            repair_targets: self.repair_targets.clone(),
+            observed_tick: self.observed_tick,
+            short_of_food_since: self.short_of_food_since,
+            minimum_food_crew: self.minimum_food_crew,
+        }
+    }
+
     pub(super) fn extra_yard<'a>(
         &self,
         frame: &'a TacticalFrame<'_>,

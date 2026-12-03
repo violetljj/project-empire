@@ -6,6 +6,7 @@ use empire_contracts::generated::AIDifficulty;
 
 /// Offset seats independently while keeping one-tick worker-release alarms
 /// immediate. Only the shared public deadlines receive the seat stagger.
+#[derive(Clone, serde::Deserialize, serde::Serialize)]
 pub struct SeatCadence {
     difficulty: AIDifficulty,
     countdown_wake: Option<u32>,

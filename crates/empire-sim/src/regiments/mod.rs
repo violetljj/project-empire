@@ -33,6 +33,7 @@ pub struct Regiments {
     pub(crate) membership: BTreeMap<u32, u32>,
 }
 
+#[derive(Clone, serde::Deserialize, serde::Serialize)]
 pub(crate) struct Regiment {
     pub id: u32,
     pub owner: i32,
@@ -45,6 +46,26 @@ pub(crate) struct Regiment {
     pub state: RegimentState,
     pub blocked_until: u32,
     contact: Option<u32>,
+}
+
+#[derive(serde::Deserialize, serde::Serialize)]
+pub(crate) struct SavedRegiments {
+    groups: BTreeMap<u32, Regiment>,
+    membership: BTreeMap<u32, u32>,
+}
+
+impl Regiments {
+    pub(crate) fn save(&self) -> SavedRegiments {
+        SavedRegiments {
+            groups: self.groups.clone(),
+            membership: self.membership.clone(),
+        }
+    }
+
+    pub(crate) fn restore(&mut self, state: SavedRegiments) {
+        self.groups = state.groups;
+        self.membership = state.membership;
+    }
 }
 
 fn living(e: &Entity) -> bool {
@@ -225,6 +246,10 @@ pub fn register_opening(w: &mut World) {
 
 pub struct RegimentSystem;
 impl TickSystem for RegimentSystem {
+    fn save_state(&self) -> Option<crate::engine::SystemSave> {
+        Some(crate::engine::SystemSave::regiments())
+    }
+
     fn run(&mut self, phase: Phase, w: &mut World) {
         if phase == Phase::Regiments
             && let Some(mut r) = w.regiments.take()

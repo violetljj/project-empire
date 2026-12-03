@@ -18,8 +18,11 @@ use crate::{engine::World, math::StateHasher};
 pub(crate) use age::{advancement, complete_age, refund as refund_age, select_branch, unlocked};
 pub(crate) use config::load;
 
+#[derive(Clone, serde::Deserialize, serde::Serialize)]
 pub(crate) struct Mechanics {
+    #[serde(skip)]
     seats: BTreeMap<i32, Arc<config::SeatRules>>,
+    #[serde(skip)]
     exclusive: BTreeMap<String, String>,
     plunder: BTreeMap<i32, i32>,
     raids: BTreeMap<(i32, u32, usize), u32>,
@@ -28,6 +31,13 @@ pub(crate) struct Mechanics {
     slaughter: BTreeMap<u32, herd::Slaughter>,
     livestock_orders: BTreeMap<(u32, usize), Vec<u32>>,
     packed: BTreeMap<u32, packable::Camp>,
+}
+
+impl Mechanics {
+    pub(crate) fn reattach_content(&mut self, original: Self) {
+        self.seats = original.seats;
+        self.exclusive = original.exclusive;
+    }
 }
 
 pub(crate) fn rules(world: &World, owner: i32) -> Option<&config::SeatRules> {

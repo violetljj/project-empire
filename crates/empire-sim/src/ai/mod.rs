@@ -94,7 +94,7 @@ pub use military::{
     MilitaryRankInput, MilitaryRanking, Posture, RankedProducer, booming_worker_goal,
     rank_military, trained_units,
 };
-pub use opening_controller::OpeningController;
+pub use opening_controller::{OpeningController, OpeningSave};
 pub use resource_memory::{ResourceMemory, ResourceObservations};
 pub use resource_priorities::{GatherDemand, OreShortfall, SpendingGoal, resource_priorities};
 pub use scout_memory::{Definitions, ScoutMemory, Sighting, observe_sight};

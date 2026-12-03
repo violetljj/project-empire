@@ -25,7 +25,7 @@ mod production;
 
 pub(super) type PortResearch<'a> = dyn FnMut(&mut OrderBudget<'_>, &Unit, bool) -> bool + 'a;
 
-#[derive(Default)]
+#[derive(Default, Clone, serde::Deserialize, serde::Serialize)]
 pub(super) struct HarborSurvey {
     fishing: FishingFleet,
     shipyards: production::Shipyards,
@@ -44,6 +44,7 @@ struct DockSite<'a> {
     ports: usize,
 }
 
+#[derive(Clone, serde::Deserialize, serde::Serialize)]
 struct ScoutPosition {
     id: u32,
     here: Vec2i,

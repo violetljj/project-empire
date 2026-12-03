@@ -1,11 +1,11 @@
 use super::Entity;
 use crate::math::StateHasher;
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, serde::Deserialize, serde::Serialize)]
 pub enum HashWord {
     Int(i32),
     Text(String),
 }
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, serde::Deserialize, serde::Serialize)]
 pub struct MotionHash {
     pub deployment: Vec<HashWord>,
     pub march_and_recovery: Vec<HashWord>,

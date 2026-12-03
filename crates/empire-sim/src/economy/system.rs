@@ -23,7 +23,20 @@ pub struct EconomySystem {
     rally_topology: Option<u64>,
 }
 
+impl EconomySystem {
+    pub(crate) fn restore(rally_topology: Option<u64>) -> Self {
+        Self {
+            rally_topology,
+            ..Self::default()
+        }
+    }
+}
+
 impl TickSystem for EconomySystem {
+    fn save_state(&self) -> Option<crate::engine::SystemSave> {
+        Some(crate::engine::SystemSave::economy(self.rally_topology))
+    }
+
     fn run(&mut self, phase: Phase, world: &mut World) {
         match phase {
             Phase::Seasons => step_seasons(world),

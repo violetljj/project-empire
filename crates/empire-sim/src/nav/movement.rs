@@ -55,7 +55,33 @@ pub struct MovementSystem {
     stalled: BTreeSet<i32>,
 }
 
+#[derive(serde::Deserialize, serde::Serialize)]
+pub(crate) struct SavedMovement {
+    march: MarchPlanner,
+    memory: BTreeMap<u32, Motion>,
+    deployment: DeploymentPlanner,
+}
+
+impl MovementSystem {
+    pub(crate) fn restore(saved: SavedMovement) -> Self {
+        Self {
+            march: saved.march,
+            memory: saved.memory,
+            deployment: saved.deployment,
+            ..Self::default()
+        }
+    }
+}
+
 impl TickSystem for MovementSystem {
+    fn save_state(&self) -> Option<crate::engine::SystemSave> {
+        Some(crate::engine::SystemSave::movement(SavedMovement {
+            march: self.march.save(),
+            memory: self.memory.clone(),
+            deployment: self.deployment.clone(),
+        }))
+    }
+
     fn run(&mut self, phase: Phase, world: &mut World) {
         if phase == Phase::Movement {
             self.step(world);

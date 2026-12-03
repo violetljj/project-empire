@@ -12,7 +12,7 @@ const SEASON_ORDER: [SeasonId; 4] = [
     SeasonId::Winter,
 ];
 
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, serde::Deserialize, serde::Serialize)]
 pub struct SeasonClock {
     index: usize,
     elapsed: u32,
