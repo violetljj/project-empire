@@ -1,5 +1,6 @@
 //! Desktop seat decisions from the same fog-filtered observations as the local player.
 
+pub mod diplomacy;
 pub mod economy;
 pub mod military;
 
