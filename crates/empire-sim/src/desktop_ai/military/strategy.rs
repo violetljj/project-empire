@@ -1,0 +1,229 @@
+use std::collections::BTreeSet;
+
+use empire_contracts::{
+    generated::{CombatStance, EngagementVerdict, RegimentState, RegimentView, SimCommand, Vec2i},
+    map::TerrainType,
+};
+use serde::{Deserialize, Serialize};
+
+use crate::regiments::{config::RegimentRules, forecast::forecast};
+
+use super::{
+    Personality,
+    intel::{Battle, distance, point},
+};
+
+#[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
+pub(super) enum Mission {
+    Retreat(Vec2i),
+    Engage(Vec2i),
+    Capture(String, Vec2i),
+    Hold(String, Vec2i),
+    Clear(u32),
+    Guard(u32),
+    Scout(Vec2i),
+}
+
+pub(super) fn choose(
+    battle: &Battle,
+    group: &RegimentView,
+    rules: &RegimentRules,
+    personality: Personality,
+    previous: Option<&Mission>,
+    home_guard: bool,
+    claimed: &BTreeSet<String>,
+) -> Option<Mission> {
+    let view = battle.view;
+    if let Some(Mission::Retreat(target)) = previous
+        && distance(&group.center, target) > 1800_i64.pow(2)
+    {
+        return Some(Mission::Retreat(target.clone()));
+    }
+    let aggression = i64::from(personality.aggression_permille.min(1000));
+    let enemy = battle
+        .enemies
+        .iter()
+        .copied()
+        .filter(|enemy| distance(&group.center, &enemy.center) <= (7000 + 5 * aggression).pow(2))
+        .min_by_key(|enemy| (distance(&group.center, &enemy.center), enemy.id));
+    if let Some(enemy) = enemy {
+        let mut ready = group.clone();
+        if ready.stance == CombatStance::NoAttack {
+            ready.stance = CombatStance::Aggressive;
+        }
+        let assessment = forecast(rules, &ready, enemy);
+        let intact = group.members.len() as u32 * 1000 / group.size.max(1) as u32;
+        if assessment.verdict == EngagementVerdict::Disadvantage
+            && intact <= u32::from(personality.retreat_threshold_permille)
+        {
+            if let Some(position) = battle.safe_position(&group.center)
+                && distance(&group.center, &position) > 1800_i64.pow(2)
+            {
+                return Some(Mission::Retreat(position));
+            }
+            if let Some(town) = battle.town {
+                return Some(Mission::Guard(town.id));
+            }
+        }
+        if !home_guard
+            || battle
+                .town
+                .is_some_and(|town| distance(&point(town), &enemy.center) <= 10_000_i64.pow(2))
+        {
+            return Some(Mission::Engage(enemy.center.clone()));
+        }
+    }
+    if home_guard && let Some(town) = battle.town {
+        return Some(Mission::Guard(town.id));
+    }
+    if let Some(Mission::Capture(id, target) | Mission::Hold(id, target)) = previous
+        && battle
+            .districts
+            .iter()
+            .any(|district| district.region.id == *id && battle.friendly(district.region))
+        && distance(&group.center, target) <= 5500_i64.pow(2)
+    {
+        return Some(Mission::Hold(id.clone(), target.clone()));
+    }
+    if let Some(camp) = battle
+        .camps
+        .iter()
+        .copied()
+        .filter(|camp| distance(&group.center, &point(camp)) <= 16_000_i64.pow(2))
+        .min_by_key(|camp| (distance(&group.center, &point(camp)), camp.id))
+    {
+        return Some(Mission::Clear(camp.id));
+    }
+    if let Some(district) = battle
+        .districts
+        .iter()
+        .filter(|d| !battle.friendly(d.region) && !claimed.contains(&d.region.id))
+        .min_by_key(|d| {
+            let pressure = i64::from((d.enemies - d.ours).max(0)) * (1200 - aggression) * 1000;
+            let bonus = d.importance as i64 * 6_000_000;
+            (
+                distance(&group.center, &d.center) + pressure - bonus,
+                d.region.id.as_str(),
+            )
+        })
+    {
+        return Some(Mission::Capture(
+            district.region.id.clone(),
+            district.center.clone(),
+        ));
+    }
+    let from = (group.center.x / 1000, group.center.y / 1000);
+    for ring in [8, 12, 16, 20] {
+        let offsets = [
+            (ring, 0),
+            (0, ring),
+            (-ring, 0),
+            (0, -ring),
+            (ring, ring),
+            (-ring, ring),
+            (ring, -ring),
+            (-ring, -ring),
+        ];
+        for offset in offsets
+            .into_iter()
+            .cycle()
+            .skip(group.id.unsigned_abs() as usize % 8)
+            .take(8)
+        {
+            let (x, y) = (from.0 + offset.0, from.1 + offset.1);
+            if x >= 1
+                && y >= 1
+                && x < view.map_width - 1
+                && y < view.map_height - 1
+                && !view.is_explored(x, y)
+            {
+                return Some(Mission::Scout(Vec2i {
+                    x: x * 1000 + 500,
+                    y: y * 1000 + 500,
+                }));
+            }
+        }
+    }
+    battle.town.map(|town| Mission::Guard(town.id))
+}
+
+pub(super) fn reinforce(battle: &Battle, rules: &RegimentRules) -> Option<SimCommand> {
+    let view = battle.view;
+    let host = |center: &Vec2i| {
+        view.own_entities.iter().any(|actor| {
+            actor.is_complete
+                && actor.hp > 0
+                && distance(center, &point(actor)) <= i64::from(rules.reinforce_radius_milli).pow(2)
+                && view.resolved_defs.get(&actor.def_id).is_some_and(|def| {
+                    def.tags
+                        .iter()
+                        .any(|tag| rules.reinforce_tags.contains(tag))
+                })
+        })
+    };
+    let target = battle.enemies.first().map(|enemy| enemy.archetype);
+    let regiment = battle
+        .own_regiments
+        .iter()
+        .filter(|group| {
+            let missing = group.size - group.members.len() as i32;
+            let Some(def) = view.resolved_defs.get(&group.def_id) else {
+                return false;
+            };
+            if group.id < 0
+                || missing <= 0
+                || def.livestock_cost.is_some()
+                || group.state != RegimentState::Idle
+                || !host(&group.center)
+            {
+                return false;
+            }
+            let price = &rules.profile(group.archetype).reinforce_cost;
+            view.population + missing * def.population_cost <= view.population_cap
+                && view.resources.food >= price.food * missing
+                && view.resources.wood >= price.wood * missing
+                && view.resources.gold >= price.gold * missing
+                && view.resources.stone >= price.stone * missing
+        })
+        .max_by_key(|group| {
+            (
+                target.map_or(1000, |arch| rules.counter_permille(group.archetype, arch)),
+                std::cmp::Reverse(group.id),
+            )
+        })?;
+    Some(SimCommand::Reinforce {
+        player_id: view.player_id,
+        queued: None,
+        regiment_id: regiment.id,
+    })
+}
+
+pub(super) fn movement_target(battle: &Battle, mission: &Mission, group: &RegimentView) -> bool {
+    let target = match mission {
+        Mission::Capture(_, target)
+        | Mission::Hold(_, target)
+        | Mission::Retreat(target)
+        | Mission::Engage(target)
+        | Mission::Scout(target) => target,
+        Mission::Guard(_) | Mission::Clear(_) => return false,
+    };
+    let (x, y) = (target.x / 1000, target.y / 1000);
+    distance(&group.center, target) <= 2200_i64.pow(2)
+        && battle
+            .view
+            .tile_terrain(x, y)
+            .is_none_or(|tile| !matches!(tile, TerrainType::DeepWater | TerrainType::Rock))
+}
+
+pub(super) fn stationed(battle: &Battle, mission: &Mission, group: &RegimentView) -> bool {
+    match mission {
+        Mission::Guard(target) => battle
+            .town
+            .filter(|town| town.id == *target)
+            .is_some_and(|town| distance(&group.center, &point(town)) <= 5500_i64.pow(2)),
+        Mission::Hold(_, target) | Mission::Capture(_, target) => {
+            distance(&group.center, target) <= 4000_i64.pow(2)
+        }
+        _ => false,
+    }
+}
