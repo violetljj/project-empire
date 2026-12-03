@@ -309,6 +309,7 @@ impl HudState {
                 notices: frame.notices.clone(),
                 mechanics: frame.mechanics.clone(),
                 delegation: frame.delegation.clone(),
+                saves: None,
                 inspect,
                 civ_id: Some(view.civ_id.clone()),
                 idle: Some(idle),

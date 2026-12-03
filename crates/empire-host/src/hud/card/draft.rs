@@ -166,6 +166,8 @@ fn town_centre_omits_resident_training_and_draft_actions_resolve() {
     let resolve = |card: &HudState, id: &str| match card.resolve(
         &DesktopHudActionRequest {
             action_id: id.into(),
+            slot: None,
+            name: None,
         },
         &mut CancelGate::default(),
     ) {

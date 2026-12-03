@@ -161,6 +161,10 @@ pub enum DesktopHudActionKind {
 pub struct DesktopHudActionRequest {
     #[serde(rename = "actionId")]
     pub action_id: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub slot: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -218,6 +222,8 @@ pub enum DesktopHudNoticeKind {
     ResearchDone,
     #[serde(rename = "built")]
     Built,
+    #[serde(rename = "save_done")]
+    SaveDone,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -270,6 +276,19 @@ pub struct DesktopHudQueueItem {
     pub building_id: u32,
     pub index: i32,
     pub item: ProductionQueueItemView,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct DesktopHudSaveSlot {
+    pub slot: String,
+    pub name: String,
+    #[serde(rename = "savedAt")]
+    pub saved_at: u64,
+    pub tick: u32,
+    #[serde(rename = "mapName")]
+    pub map_name: String,
+    pub civs: Vec<String>,
+    pub autosave: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -352,6 +371,8 @@ pub struct DesktopHudState {
     pub mechanics: Option<DesktopHudMechanics>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub delegation: Option<DesktopDelegation>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub saves: Option<Vec<DesktopHudSaveSlot>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub inspect: Option<DesktopHudInspect>,
     #[serde(rename = "civId", skip_serializing_if = "Option::is_none")]
