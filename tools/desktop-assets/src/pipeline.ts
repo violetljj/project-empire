@@ -9,6 +9,7 @@ import draco3d from 'draco3dgltf';
 import sharp from 'sharp';
 import { authoredDesktopModel, desktopAnimalModels, desktopRegimentModels } from '../../../packages/assets-gen/src/desktop-models.js';
 import { syncAuthoredVat } from './authored-vat.js';
+import { buildingAtlasModel, foldBuildingGrime } from './building-atlas.js';
 import { optionalRead, publish, sha } from './files.js';
 import { boundsOf, fingerprint, matchBounds } from './fingerprint.js';
 import { syncDesktopMaterials } from './materials.js';
@@ -93,6 +94,7 @@ async function verify(io: NodeIO, file: string, input: Buffer, existing: Buffer 
   const beforeBounds = boundsOf(source);
   await source.transform(dequantize());
   await desktopReady(source);
+  foldBuildingGrime(source);
   if (isMineModel(file)) prepareMineSurfaces(source);
   const before = fingerprint(source);
   const bytes = existing ?? await io.writeBinary(source);
@@ -125,7 +127,7 @@ export async function convertModels({ source, target, files, validate, force }: 
       return;
     }
     const out = join(target, file);
-    const authored = source === browserAssets ? authoredDesktopModel(file) : undefined;
+    const authored = source === browserAssets ? authoredDesktopModel(file) ?? buildingAtlasModel(file) : undefined;
     const receiptPath = authored
       ? join(target, 'models', 'v2', '.desktop-cache', basename(file) + '.json')
       : join(target, '.desktop-cache', file + '.json');
