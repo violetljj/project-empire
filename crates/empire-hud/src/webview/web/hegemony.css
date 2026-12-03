@@ -1,0 +1,88 @@
+/* Hegemony (hegemony.js): a chip by the menu buttons, the countdown banner under the bar, and the ledger.
+ * Gold is this seat and its friends, crimson a rival on the clock; the hairline meters carry the progress. */
+
+/* ---------- Bar chip: the word, and the two routes as hairlines filling left to right ---------- */
+#top-bar #hegemony-chip {
+  display: inline-grid; grid-template-columns: auto 34px; grid-template-rows: 1fr 1fr; align-items: center;
+  column-gap: 8px; row-gap: 3px; height: 30px; padding: 0 12px 0 11px; margin-inline-end: 4px;
+  border: 0; border-radius: 15px; background: none; cursor: pointer;
+  color: var(--ui-on-ink); font: 500 14px/1 var(--font-display); letter-spacing: .18em;
+}
+#top-bar #hegemony-chip[hidden] { display: none; }
+#hegemony-chip > span { grid-row: 1 / 3; }
+#hegemony-chip .heg-bar {
+  align-self: end; height: 2px; border-radius: 1px; background: rgb(255 255 255 / .12);
+  background-image: linear-gradient(90deg, var(--gold) 0 100%);
+  background-size: calc(var(--economy, 0) * 100%) 100%; background-repeat: no-repeat;
+}
+#hegemony-chip .heg-bar[data-route="diplomacy"] { align-self: start; background-size: calc(var(--diplomacy, 0) * 100%) 100%; }
+#hegemony-chip:is(:hover, :focus-visible, [aria-expanded="true"]) { outline: 0; background: var(--ui-hover); }
+#hegemony-chip[data-tone="own"] { box-shadow: inset 0 0 0 1px rgb(var(--gold-rgb) / .55); }
+#hegemony-chip[data-tone="enemy"] { box-shadow: inset 0 0 0 1px rgb(var(--ui-danger-rgb) / .6); color: var(--ui-danger-text); }
+@media (prefers-reduced-motion: no-preference) {
+  :root:not([data-motion="reduced"]) #hegemony-chip[data-tone="enemy"] { animation: heg-alarm 2.4s ease-in-out infinite; }
+}
+@keyframes heg-alarm { 50% { box-shadow: inset 0 0 0 1px rgb(var(--ui-danger-rgb) / .2), 0 0 14px rgb(var(--ui-danger-rgb) / .28); } }
+
+/* ---------- Banner: the nearest deadline, clickable through to the ledger ---------- */
+#hud #victory-countdown {
+  border: 0; cursor: pointer; pointer-events: auto; color: var(--ui-ink);
+  box-shadow: var(--ui-shadow), inset 0 0 0 1px var(--ui-hair), inset 3px 0 0 rgb(var(--gold-rgb) / .8);
+}
+#hud #victory-countdown small { color: var(--ui-ink-2); font: 500 var(--ui-fs-meta)/1 var(--font-sans); letter-spacing: 0; }
+#hud #victory-countdown[data-tone="enemy"] { box-shadow: var(--ui-shadow), inset 0 0 0 1px rgb(var(--ui-danger-rgb) / .35), inset 3px 0 0 var(--ui-lack); }
+#hud #victory-countdown[data-tone="enemy"] #victory-clock { color: var(--ui-danger-text); }
+#hud #victory-countdown:is(:hover, :focus-visible) { outline: 0; filter: brightness(1.12); }
+
+/* ---------- Ledger: a sheet hanging under the bar's right end ---------- */
+#hegemony-ledger {
+  position: absolute; z-index: 30; top: calc(var(--bar-h) + 8px); right: 12px;
+  box-sizing: border-box; width: min(340px, calc(100% - 24px)); max-height: calc(100dvh - var(--bar-h) - 24px); overflow: auto;
+  padding: 16px 18px 14px; border-radius: var(--ui-r-panel);
+  color: var(--ui-ink); background: rgb(var(--glass-bot-rgb) / .95); box-shadow: var(--ui-shadow), inset 0 0 0 1px var(--ui-hair);
+  scrollbar-width: thin; animation: heg-drop .18s var(--ease-out) both;
+}
+#hegemony-ledger[hidden] { display: none; }
+@keyframes heg-drop { from { opacity: 0; transform: translateY(-6px); } }
+/* Type: serif for the title and the two route heads only; sans 14 for figures and names, 12 for the rest,
+ * untracked; figures tabular. */
+#hegemony-ledger { font: 400 14px/1.45 var(--font-sans); letter-spacing: 0; }
+#hegemony-ledger > header { padding-bottom: 12px; border-bottom: 1px solid var(--ui-hair); }
+#hegemony-ledger h2 { margin: 0; color: var(--gold-hi); font: 500 20px/1.1 var(--font-display); letter-spacing: .3em; }
+#hegemony-ledger > header p { margin: 6px 0 0; color: var(--ui-ink-2); font-size: var(--ui-fs-meta); }
+#hegemony-ledger section { padding: 12px 0 8px; border-bottom: 1px solid var(--ui-hair); }
+#hegemony-ledger section:last-child { border-bottom: 0; padding-bottom: 2px; }
+#hegemony-ledger h3 { margin: 0; color: var(--ui-ink); font: 500 15px/1.3 var(--font-display); letter-spacing: .08em; }
+.heg-route-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; margin-bottom: 4px; }
+.heg-route-head span { color: var(--ui-ink-2); font-size: var(--ui-fs-meta); font-variant-numeric: tabular-nums; }
+
+.heg-line { display: grid; grid-template-columns: 1fr auto; align-items: baseline; gap: 5px 12px; padding: 5px 0 6px; }
+.heg-line > span:first-child { color: var(--ui-ink-2); font-size: var(--ui-fs-label); }
+.heg-line > span:first-child i { color: var(--ui-ink-3); font-style: normal; }
+.heg-line b { color: var(--ui-ink); font-weight: 600; font-variant-numeric: tabular-nums; }
+.heg-line b i { color: var(--ui-ink-2); font-weight: 400; font-style: normal; }
+.heg-meter {
+  grid-column: 1 / -1; height: 3px; border-radius: 2px; background: rgb(255 255 255 / .09);
+  background-image: linear-gradient(90deg, var(--gold-mid), var(--gold-hi));
+  background-size: calc(var(--fill) * 100%) 100%; background-repeat: no-repeat;
+}
+.heg-cells { grid-column: 1 / -1; display: flex; gap: 4px; }
+.heg-cells i { flex: 1; max-width: 34px; height: 6px; border-radius: 2px; background: rgb(255 255 255 / .09); }
+.heg-cells i.on { background: var(--gold); }
+.heg-cells i.goal { box-shadow: 0 0 0 1px rgb(var(--gold-rgb) / .9), 0 -4px 0 -2px var(--gold-hi); }
+.heg-quiet { margin: 12px 0 2px; color: var(--ui-ink-2); font-size: var(--ui-fs-meta); }
+
+#hegemony-ledger .heg-clocks h3 { margin-bottom: 8px; }
+.heg-clocks ul { display: grid; gap: 6px; margin: 0; padding: 0; list-style: none; }
+.heg-clocks li {
+  display: grid; grid-template-columns: 1fr auto; align-items: baseline; gap: 2px 12px; padding: 7px 10px 8px 12px;
+  border-radius: 4px 8px 8px 4px; background: rgb(255 255 255 / .035); box-shadow: inset 2px 0 0 rgb(var(--gold-rgb) / .8);
+}
+.heg-clocks li[data-tone="enemy"] { background: rgb(var(--ui-danger-rgb) / .07); box-shadow: inset 2px 0 0 var(--ui-lack); }
+.heg-clocks li > span { color: var(--ui-ink); font-weight: 500; }
+.heg-clocks li small { margin-inline-start: 8px; color: var(--ui-ink-2); font-size: var(--ui-fs-meta); font-weight: 400; }
+.heg-clocks time { color: var(--ui-ink); font-weight: 600; font-variant-numeric: tabular-nums; }
+.heg-clocks li[data-tone="enemy"] time { color: var(--ui-danger-text); }
+.heg-clocks p { grid-column: 1 / -1; margin: 0; color: var(--ui-ink-2); font-size: var(--ui-fs-meta); }
+
+@media (prefers-reduced-motion: reduce) { #hegemony-ledger { animation: none; } }

@@ -256,6 +256,7 @@ impl SimRunner for EngineRunner {
             None => w.region_views(self.viewer),
         };
         out.hegemony_progress = w.hegemony_progress(self.viewer);
+        out.hegemony_targets = w.hegemony_targets();
         out.region_blockers.clear();
         out.region_blockers
             .extend(w.visible_region_blockers(self.viewer));

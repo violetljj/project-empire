@@ -31,6 +31,33 @@ fn clock(progress: &HegemonyProgress, route: Route) -> (bool, Option<i32>) {
     }
 }
 
+// The HUD ledger names the running clock as this seat's and carries the map's targets.
+fn ledger_shows_own_clock(runner: &EngineRunner, route: Route) {
+    let mut frame = WorldView {
+        tick: runner.engine().world().tick,
+        ..WorldView::default()
+    };
+    runner.write_view(&mut frame);
+    let wire = crate::hud::HudState::for_frame(&frame, &[], None)
+        .unwrap()
+        .wire();
+    let state: serde_json::Value = serde_json::from_str(&wire).unwrap();
+    let ledger = &state["hegemony"];
+    let key = match route {
+        Route::Economy => "economy",
+        Route::Diplomacy => "diplomacy",
+    };
+    assert_eq!(ledger["clocks"][0]["playerId"], 0);
+    assert_eq!(ledger["clocks"][0]["relation"], "own");
+    assert_eq!(ledger["clocks"][0][key], HOLD_TICKS - 1);
+    assert!(ledger["clocks"][0]["civ"].as_str().is_some_and(|civ| !civ.is_empty()));
+    let hold = match route {
+        Route::Economy => "economyHold",
+        Route::Diplomacy => "diplomacyHold",
+    };
+    assert_eq!(ledger["targets"][hold], HOLD_TICKS);
+}
+
 fn exercise(name: &str) {
     let scene = Scene::named(name).unwrap();
     let mut runner = scene.runner(registry(), VictoryMode::Standard).unwrap();
@@ -50,6 +77,9 @@ fn exercise(name: &str) {
         assert_eq!(met, remaining.is_some());
         if let Some(remaining) = remaining {
             let start = *first.get_or_insert(world.tick);
+            if world.tick == start {
+                ledger_shows_own_clock(&runner, scene.route);
+            }
             assert_eq!(remaining, HOLD_TICKS - 1 - (world.tick - start) as i32);
             match scene.route {
                 Route::Economy => {

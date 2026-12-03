@@ -16,6 +16,16 @@ pub struct HegemonyStatus {
     pub diplomatic: bool,
 }
 
+/// The map's hegemony thresholds, for the HUD ledger. Public rules, the same for every seat.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct HegemonyTargets {
+    pub guarded_trade_routes: Option<i32>,
+    pub wealth: Option<i32>,
+    pub economy_hold_ticks: Option<i32>,
+    pub region_permille: Option<i32>,
+    pub diplomacy_hold_ticks: Option<i32>,
+}
+
 #[derive(Clone, Default, serde::Deserialize, serde::Serialize)]
 pub(super) struct Hegemony {
     routes: BTreeMap<u32, Route>,
@@ -294,6 +304,20 @@ impl Territory {
                 .unwrap_or(&empty)
                 .status(self.config.hegemony.as_ref()),
         )
+    }
+}
+
+impl World {
+    /// `None` when the map plays without hegemony.
+    pub fn hegemony_targets(&self) -> Option<HegemonyTargets> {
+        let t = self.territory.as_ref()?.config.hegemony.as_ref()?;
+        Some(HegemonyTargets {
+            guarded_trade_routes: t.economy.as_ref().map(|e| e.min_guarded_trade_routes),
+            wealth: t.economy.as_ref().map(|e| e.min_wealth),
+            economy_hold_ticks: t.economy.as_ref().map(|e| e.hold_ticks),
+            region_permille: t.min_region_permille,
+            diplomacy_hold_ticks: t.diplomatic_hold_ticks,
+        })
     }
 }
 

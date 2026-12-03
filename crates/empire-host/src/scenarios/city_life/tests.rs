@@ -83,8 +83,12 @@ fn saved_city_replaces_both_published_frames_and_lists_once() -> Result<(), Box<
     });
 
     action(r#"{"type":"action","actionId":"list_saves"}"#);
-    let list = wait(|| payload().and_then(|data| data["saves"].as_array().cloned()));
+    let data = wait(|| payload().filter(|data| data["saves"].is_array()));
+    let list = data["saves"].as_array().expect("save list");
     assert_eq!(list[0]["slot"], "quick");
+    // The list carries the civilizations' names for its rows.
+    let civ = list[0]["civs"][0].as_str().expect("civ id");
+    assert!(data["civNames"][civ].as_str().is_some_and(|name| !name.is_empty()));
     assert_eq!(list[0]["tick"], 1);
     assert!(payload().is_some_and(|data| data.get("saves").is_none()));
 

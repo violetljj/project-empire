@@ -117,6 +117,7 @@ pub struct WorldView {
     pub player_view: Option<Arc<empire_sim::engine::PlayerView>>,
     pub regions: Option<Vec<RegionView>>,
     pub hegemony_progress: Option<HegemonyProgress>,
+    pub hegemony_targets: Option<empire_sim::rules::HegemonyTargets>,
     pub region_blockers: BTreeSet<u32>,
     /// City details for this seat's homes, workplaces and residents, including its sheltered residents.
     pub city_entities: BTreeMap<u32, CityEntityView>,

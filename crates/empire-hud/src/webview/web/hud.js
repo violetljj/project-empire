@@ -6,6 +6,7 @@ import { createMinimap } from './minimap.js';
 import { createCity } from './city.js';
 import { createSession } from './session.js';
 import { createForecast } from './forecast.js';
+import { createHegemony } from './hegemony.js';
 
 const host = window.chrome?.webview;
 // In the game the browser client's art is served as https://ui.empire/; reviewed in a plain browser
@@ -415,9 +416,11 @@ document.querySelectorAll('.hit').forEach(el => new ResizeObserver(publish).obse
 const OUTCOME_TITLE = { victory: '胜利', defeat: '败北' };
 const OUTCOME_REASON = {
   victory: { conquest: '敌军尽数覆灭，战场归于我方。', surrender: '对手递交降表，战事至此终结。', wonder: '奇观落成，帝国之名传遍四方。', relic: '圣物据守期满，天命归于我方。',
-    sacred_sites: '圣地尽在我手，期满而天下归心。', regicide: '敌方君主已殁，其国群龙无首。' },
+    sacred_sites: '圣地尽在我手，期满而天下归心。', regicide: '敌方君主已殁，其国群龙无首。',
+    economic_hegemony: '商路与府库守满期限，列国俯首于我方的财力。', diplomatic_hegemony: '诸地尽归我方号令，期满而列国奉为盟主。' },
   defeat: { conquest: '我方最后的据点已经陷落。', surrender: '我方递交降表，战事至此终结。', wonder: '敌方奇观落成，大势已去。', relic: '敌方据守圣物期满，天命已失。',
-    sacred_sites: '敌方据守圣地期满，天命已失。', regicide: '我方君主殒命，国本已倾。' },
+    sacred_sites: '敌方据守圣地期满，天命已失。', regicide: '我方君主殒命，国本已倾。',
+    economic_hegemony: '敌方商路与府库守满期限，以财力称霸天下。', diplomatic_hegemony: '敌方号令诸地期满，已被列国奉为盟主。' },
 };
 let outcomeSeen = null;   // the outcome tick the player dismissed with "continue watching"
 const clockText = ticks => {
@@ -458,12 +461,14 @@ function render(next) {
   city.render(state);
   session.render(state);
   forecast.render(state);
+  hegemony.render(state);
   requestAnimationFrame(publish);
 }
 
 for (const k of ['food', 'wood', 'gold', 'stone', 'pop']) $(`ico-${k}`).innerHTML = hudIcon(k);
 const city = createCity({ hudIcon, esc, put, putHtml });
 const forecast = createForecast({ esc, putHtml });
+const hegemony = createHegemony({ esc, onLayout: () => requestAnimationFrame(publish) });
 const session = createSession({ hudIcon, esc, send, live: !!host, onLayout: () => requestAnimationFrame(publish) });
 $('ico-idle').innerHTML = hudIcon('idle');
 $('ico-idle-mil').innerHTML = hudIcon('sword');
@@ -546,11 +551,38 @@ if (host) {
     selection: [...Array(8)].map((_, i) => ({ entityId: 30 + i, ownerId: 0, defId: 'spearman', kind: 'unit', hpPermille: 1000 })), productionQueue: [], actions: [] };
   demos['demo-forecast'] = { ...spears, engagementForecast: { verdict: 'advantage', reason: 'counter', ourArchetype: 'spear', theirArchetype: 'heavy_cavalry' } };
   demos['demo-forecast-bad'] = { ...spears, engagementForecast: { verdict: 'disadvantage', reason: 'numbers', ourArchetype: 'spear', theirArchetype: 'archer' } };
+  // Hegemony (blackwood thresholds): our trade halfway there, a rival's diplomatic clock running, an ally's economy.
+  const heg = { targets: { routes: 3, wealth: 20000, economyHold: 7200, regionPermille: 750, diplomacyHold: 9600 },
+    clocks: [{ playerId: 2, civ: '苍原汗国', relation: 'enemy', diplomacy: 3_840 }, { playerId: 1, civ: '金穹王朝', relation: 'ally', economy: 6_120 }] };
+  const hegProgress = { economy: { guardedTradeRoutes: 2, wealth: 13_480, heldTicks: 0 }, diplomacy: { controlledRegions: 3, totalRegions: 8 } };
+  demos['demo-hegemony'] = { ...demos['demo-one'], speed: 1, paused: false, tick: 21_400, hegemony: heg, hegemonyProgress: hegProgress };
+  demos['demo-hegemony-own'] = { ...demos['demo-hegemony'], hegemony: { ...heg, clocks: [{ playerId: 0, civ: '神盾王国', relation: 'own', economy: 5_020 }] },
+    hegemonyProgress: { economy: { guardedTradeRoutes: 3, wealth: 21_960, heldTicks: 2_180 }, diplomacy: { controlledRegions: 4, totalRegions: 8 } } };
+  demos['demo-hegemony-quiet'] = { ...demos['demo-hegemony'], hegemony: { ...heg, clocks: [] } };
+  demos['demo-hegemony-win'] = { ...demos['demo-hegemony-own'], outcome: { result: 'victory', reason: 'economic_hegemony', tick: 28_460 }, summary };
+  // The archive: a quick save, two autosaves and two named saves; the list arrives after opening.
+  const day = Date.parse('2026-12-04T09:00:00+08:00');
+  const saves = [
+    { slot: 'quick', name: '快速存档', savedAt: day + 5_400_000, tick: 21_400, mapName: '黑林', civs: ['aegis_kingdom', 'steppe_khanate'], autosave: false },
+    { slot: 'auto-1', name: '自动存档', savedAt: day + 5_100_000, tick: 19_800, mapName: '黑林', civs: ['aegis_kingdom', 'steppe_khanate'], autosave: true },
+    { slot: 'auto-2', name: '自动存档', savedAt: day + 4_500_000, tick: 13_800, mapName: '黑林', civs: ['aegis_kingdom', 'steppe_khanate'], autosave: true },
+    { slot: 'manual-a1', name: '封建时代前的布局', savedAt: day + 2_700_000, tick: 9_200, mapName: '黑林', civs: ['aegis_kingdom', 'steppe_khanate'], autosave: false },
+    { slot: 'manual-a0', name: '河口试打', savedAt: day - 86_400_000, tick: 74_600, mapName: '双河口', civs: ['aegis_kingdom', 'jade_dynasty', 'steppe_khanate'], autosave: false },
+  ];
+  const civNames = { aegis_kingdom: '神盾王国', steppe_khanate: '苍原汗国', jade_dynasty: '金穹王朝' };
+  demos['demo-archive'] = { ...demos['demo-one'], tick: 21_400, speed: 1, paused: false };
+  demos['demo-archive-load'] = demos['demo-archive'];
+  demos['demo-archive-empty'] = demos['demo-archive'];
   const pick = () => {
     const name = location.hash.slice(1);
     render(demos[name] ?? demos['demo-one']);
     if (name === 'demo-menu') session.open.menu();
     if (name === 'demo-help') session.open.help();
+    if (name.startsWith('demo-archive')) {
+      session.open.archive(name === 'demo-archive-load' ? 'load' : 'save');
+      render({ ...demos[name], paused: true, saves: name === 'demo-archive-empty' ? [] : saves, civNames });
+    }
+    if (name.startsWith('demo-hegemony') && name !== 'demo-hegemony-win') document.getElementById('hegemony-chip').click();
   };
   addEventListener('hashchange', pick);
   pick();

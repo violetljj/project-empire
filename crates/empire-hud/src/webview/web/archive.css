@@ -1,0 +1,105 @@
+/* Saves (archive.js). The pause menu is a hanging scroll; the archive is the same scroll unrolled sideways,
+ * so its title lies across the top like the sheet, and the saves run as ruled lines below it.
+ * Type: the serif speaks only in the title and the two group heads; everything the player reads row by
+ * row is the sans at 14 (names, times) and 12 (map, civilizations, dates), untracked; figures are tabular. */
+
+#archive {
+  position: fixed; inset: 0; z-index: 60; display: grid; place-items: center;
+  background:
+    radial-gradient(ellipse 70% 90% at 50% 50%, rgb(var(--deep-rgb) / .24), rgb(var(--deep-rgb) / .66) 100%),
+    rgb(var(--deep-rgb) / .3);
+  backdrop-filter: saturate(.5); -webkit-backdrop-filter: saturate(.5);
+  animation: menu-dim .22s ease-out both;
+}
+#archive[hidden] { display: none; }
+
+.archive-scroll {
+  position: relative; display: grid;
+  width: min(680px, calc(100vw - 48px)); height: min(520px, calc(100dvh - 64px));
+  background: linear-gradient(90deg, transparent, rgb(var(--glass-bot-rgb) / .88) 6%, rgb(var(--glass-bot-rgb) / .92) 50%, rgb(var(--glass-bot-rgb) / .88) 94%, transparent);
+  animation: archive-unroll .34s var(--ease-out) both;
+}
+/* The mounting: gold hairlines along the top and bottom edges, brightest in the middle. */
+.archive-scroll::before, .archive-scroll::after {
+  content: ""; position: absolute; left: 6%; right: 6%; height: 1px;
+  background: linear-gradient(90deg, transparent, rgb(var(--gold-rgb) / .55), transparent);
+}
+.archive-scroll::before { top: 0; }
+.archive-scroll::after { bottom: 0; }
+@keyframes archive-unroll { from { opacity: 0; clip-path: inset(0 0 0 70%); } to { clip-path: inset(0 0 0 0); } }
+
+.archive-sheet {
+  display: grid; grid-template-rows: auto auto auto 1fr auto; min-height: 0;
+  padding: 30px 40px 18px 52px; font: 400 14px/1.45 var(--font-sans); letter-spacing: 0;
+}
+
+/* ---------- New save: a name on a ruled line, and one action ---------- */
+/* The title speaks in the menu's voice, set across like the sheet; one size, no rule under it. */
+.archive-title {
+  margin: 0 0 18px; color: var(--gold-hi); font: 500 24px/1.1 var(--font-display); letter-spacing: .3em;
+  text-shadow: 0 2px 16px rgb(var(--deep-rgb) / .8);
+}
+.archive-save { display: flex; align-items: end; gap: 12px; padding-bottom: 14px; }
+.archive-save[hidden] { display: none; }
+.archive-name {
+  flex: 1; min-width: 0; padding: 6px 0; border: 0; border-bottom: 1px solid rgb(var(--gold-rgb) / .35);
+  color: var(--ui-ink); background: none; font: 500 15px/1.4 var(--font-sans);
+}
+.archive-name:focus { outline: 0; border-bottom-color: var(--gold-hi); }
+.archive-scroll button {
+  appearance: none; flex: none; padding: 5px 10px; border: 0; border-radius: 6px; cursor: pointer;
+  color: var(--ui-ink-2); background: none; font: 500 var(--ui-fs-label)/1.3 var(--font-sans);
+  transition: color .15s, background .15s;
+}
+.archive-scroll button:is(:hover, :focus-visible) { outline: 0; color: var(--ui-ink); background: rgb(255 255 255 / .07); }
+.archive-scroll button:is(.archive-primary, .archive-go) { color: var(--gold-hi); }
+.archive-scroll button.archive-primary { padding: 7px 18px; box-shadow: inset 0 0 0 1px rgb(var(--gold-rgb) / .5); font-size: 14px; }
+.archive-scroll button:is(.archive-primary, .archive-go):is(:hover, :focus-visible) { background: rgb(var(--gold-rgb) / .14); }
+.archive-scroll button.grave { color: var(--ui-danger-text); }
+.archive-scroll button.grave:is(:hover, :focus-visible) { background: rgb(var(--ui-danger-rgb) / .16); }
+
+.archive-status { margin: 6px 0 0; color: var(--ui-ink-2); }
+.archive-status:empty { display: none; }
+
+/* ---------- The list: two groups of ruled lines ---------- */
+.archive-list {
+  min-height: 0; margin: 0; padding: 0 12px 0 0; overflow: auto; list-style: none;
+  scrollbar-width: thin; scrollbar-color: rgb(var(--gold-rgb) / .3) transparent;
+}
+.archive-list .archive-group { padding: 18px 0 6px; border-bottom: 1px solid rgb(var(--gold-rgb) / .3); }
+.archive-list .archive-group:first-child { padding-top: 8px; }
+.archive-group h3 { margin: 0; color: var(--gold-hi); font: 500 15px/1.2 var(--font-display); letter-spacing: .12em; }
+.archive-list li:not(.archive-group) {
+  display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: center; gap: 0 18px;
+  padding: 9px 2px; border-bottom: 1px solid rgb(255 255 255 / .06);
+}
+.archive-list li:not(.archive-group):is(:hover, [data-asking]) { background: linear-gradient(90deg, rgb(var(--gold-rgb) / .06), transparent 80%); }
+.archive-what { display: grid; gap: 1px; min-width: 0; }
+.archive-what :is(b, span) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.archive-what b { color: var(--ui-ink); font-weight: 500; }
+.archive-what span { color: var(--ui-ink-2); font-size: var(--ui-fs-meta); }
+.archive-what i { margin-inline-start: 1em; font-style: normal; }
+.archive-when { display: grid; justify-items: end; gap: 1px; font-variant-numeric: tabular-nums; }
+.archive-when time { color: var(--ui-ink); font-weight: 500; }
+.archive-when span { color: var(--ui-ink-2); font-size: var(--ui-fs-meta); }
+.archive-actions { display: flex; justify-content: flex-end; align-items: center; gap: 2px; min-width: 124px; }
+.archive-ask { margin-inline-end: 6px; color: var(--ui-ink-2); font-size: var(--ui-fs-meta); white-space: nowrap; }
+/* Row actions wait half-lit until the row is pointed at, so the list reads as names and times. */
+@media (hover: hover) {
+  .archive-list li:not(:hover, :focus-within, [data-asking]) .archive-actions { opacity: .4; }
+}
+
+.archive-foot {
+  display: flex; align-items: center; justify-content: space-between; padding: 12px 12px 0 0;
+  color: var(--ui-ink-2); font-size: var(--ui-fs-meta);
+}
+.archive-scroll .archive-close { display: inline-flex; align-items: center; gap: 8px; }
+.archive-close kbd {
+  padding: 1px 6px; border: 1px solid rgb(239 231 214 / .16); border-radius: 4px;
+  color: var(--ui-ink-2); background: rgb(0 0 0 / .32); font: 600 var(--ui-fs-badge)/1.3 var(--font-sans);
+}
+
+@media (max-width: 640px) {
+  .archive-sheet { padding-inline: 22px; }
+}
+@media (prefers-reduced-motion: reduce) { #archive, .archive-scroll { animation: none; } }
