@@ -26,7 +26,7 @@ pub struct HarvestAssignmentInput<'a> {
     pub campaign_screen: bool,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, serde::Deserialize, serde::Serialize)]
 struct Job {
     kind: ResourceType,
     node: u32,
@@ -38,12 +38,13 @@ struct Job {
     delivered: Option<u32>,
 }
 
+#[derive(Clone, serde::Deserialize, serde::Serialize)]
 struct BlockedJob {
     point: Vec2i,
     until: u32,
 }
 
-#[derive(Default)]
+#[derive(Default, Clone, serde::Deserialize, serde::Serialize)]
 pub struct HarvestAssignments {
     jobs: BTreeMap<u32, Job>,
     blocked: BTreeMap<u32, BlockedJob>,

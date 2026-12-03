@@ -8,13 +8,14 @@ use empire_contracts::generated::{
 };
 use std::collections::{BTreeMap, BTreeSet, btree_map::Entry};
 
-#[derive(Default)]
+#[derive(Default, Clone, serde::Deserialize, serde::Serialize)]
 pub(in crate::ai) struct RamCrews {
     missions: BTreeMap<u32, Crew>,
     resting: BTreeMap<u32, u32>,
     approaching: BTreeSet<u32>,
 }
 
+#[derive(Clone, serde::Deserialize, serde::Serialize)]
 struct Crew {
     boarding: Vec<u32>,
     aboard: BTreeSet<u32>,

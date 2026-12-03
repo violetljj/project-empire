@@ -19,7 +19,30 @@ pub struct CombatSystem {
     wildlife: super::wildlife::Wildlife,
 }
 
+#[derive(serde::Deserialize, serde::Serialize)]
+pub(crate) struct SavedCombat {
+    turret_research: Vec<u32>,
+    wildlife: super::wildlife::Wildlife,
+}
+
+impl CombatSystem {
+    pub(crate) fn restore(saved: SavedCombat) -> Self {
+        Self {
+            turret_research: saved.turret_research,
+            wildlife: saved.wildlife,
+            ..Self::default()
+        }
+    }
+}
+
 impl TickSystem for CombatSystem {
+    fn save_state(&self) -> Option<crate::engine::SystemSave> {
+        Some(crate::engine::SystemSave::combat(SavedCombat {
+            turret_research: self.turret_research.clone(),
+            wildlife: self.wildlife.save(),
+        }))
+    }
+
     fn run(&mut self, phase: Phase, world: &mut World) {
         match phase {
             Phase::Combat => self.step(world),

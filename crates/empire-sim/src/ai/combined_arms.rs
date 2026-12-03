@@ -12,11 +12,12 @@ use std::collections::{BTreeMap, BTreeSet};
 #[path = "combined_engagement.rs"]
 mod engagement;
 
-#[derive(Default)]
+#[derive(Default, Clone, serde::Deserialize, serde::Serialize)]
 pub struct CombinedArms {
     regrouping: BTreeMap<u32, RegroupOrder>,
 }
 
+#[derive(Clone, serde::Deserialize, serde::Serialize)]
 struct RegroupOrder {
     until: u32,
     point: Vec2i,

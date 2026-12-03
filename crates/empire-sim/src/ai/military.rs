@@ -11,7 +11,7 @@ use empire_contracts::generated::{AgeId, CivAIProfile, EntityDef, EntityKind, Re
 use scoring::{counter_battery, efficiency_bonus, hard_counter, matchups};
 use std::collections::{BTreeMap, BTreeSet};
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Posture {
     Pressure,

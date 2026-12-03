@@ -6,7 +6,7 @@ use std::collections::{BTreeSet, VecDeque};
 #[path = "tests/budget.rs"]
 mod tests;
 
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone, serde::Deserialize, serde::Serialize)]
 pub struct OrderHistory {
     minute: VecDeque<i32>,
     tactical: VecDeque<i32>,

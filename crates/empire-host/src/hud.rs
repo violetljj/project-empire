@@ -6,14 +6,18 @@ mod details;
 use std::collections::{BTreeMap, BTreeSet};
 
 use empire_contracts::generated::{
-    AgeId, DesktopHudAction, DesktopHudActionKind, DesktopHudActionRequest,
+    AgeId, DesktopHudAction, DesktopHudActionKind, DesktopHudActionRequest, DesktopHudSaveSlot,
     DesktopHudSelectionItem, DesktopHudState, DiplomaticStance, EntityActionState, EntityKind,
-    ProductionQueueItemViewKind as QueueKind, SimCommand, SimCommandProposeTermsKind, TermsKind, Vec2i,
+    ProductionQueueItemViewKind as QueueKind, SimCommand, SimCommandProposeTermsKind, TermsKind,
+    Vec2i,
 };
 use serde::Serialize;
 use serde_json::Value;
 
-use crate::{input::TargetOrder, runner::WorldView};
+use crate::{
+    input::TargetOrder,
+    runner::{PendingSaveList, WorldView},
+};
 
 use card::command_card;
 
@@ -26,11 +30,18 @@ pub struct HudContext {
 pub fn decode_action(message: &str) -> Option<DesktopHudActionRequest> {
     let mut data: Value = serde_json::from_str(message).ok()?;
     let envelope = data.as_object_mut()?;
-    if envelope.len() != 2 || envelope.remove("type")?.as_str() != Some("action") {
+    if envelope.remove("type")?.as_str() != Some("action")
+        || envelope.iter().any(|(key, value)| {
+            !matches!(key.as_str(), "actionId" | "slot" | "name")
+                || value.as_str().is_none_or(str::is_empty)
+        })
+    {
         return None;
     }
     let request: DesktopHudActionRequest = serde_json::from_value(data).ok()?;
-    (!request.action_id.is_empty()).then_some(request)
+    let needs_slot = matches!(request.action_id.as_str(), "save_game" | "load_game" | "delete_save");
+    (needs_slot == request.slot.is_some()
+        && (request.name.is_none() || request.action_id == "save_game")).then_some(request)
 }
 
 /// Clock and end-screen buttons also work for spectators without a command card.
@@ -38,6 +49,21 @@ pub fn apply_match_action(
     request: &DesktopHudActionRequest,
     host: &crate::runtime::HostRuntime,
 ) -> Option<bool> {
+    match request.action_id.as_str() {
+        "save_game" => {
+            return Some(request.slot.clone().is_some_and(|slot| {
+                host.save_game(slot, request.name.clone()).is_ok()
+            }));
+        }
+        "load_game" => {
+            return Some(request.slot.clone().is_some_and(|slot| host.load_game(slot).is_ok()));
+        }
+        "delete_save" => {
+            return Some(request.slot.clone().is_some_and(|slot| host.delete_save(slot).is_ok()));
+        }
+        "list_saves" => return Some(host.list_saves().is_ok()),
+        _ => {}
+    }
     let action = request.action_id.strip_prefix("match/")?;
     Some(match action {
         "pause" => host.toggle_pause().is_ok(),
@@ -106,6 +132,7 @@ pub struct HudState {
     rally_target: Option<Vec2i>,
     rally_point: Option<Vec2i>,
     state: DesktopHudState,
+    pending_saves: Option<PendingSaveList>,
     names: BTreeMap<String, String>,
     effects: Vec<HudAction>,
 }
@@ -309,10 +336,12 @@ impl HudState {
                 notices: frame.notices.clone(),
                 mechanics: frame.mechanics.clone(),
                 delegation: frame.delegation.clone(),
+                saves: None,
                 inspect,
                 civ_id: Some(view.civ_id.clone()),
                 idle: Some(idle),
             },
+            pending_saves: frame.pending_saves.clone(),
             names,
             effects: card.effects,
         })
@@ -326,6 +355,8 @@ impl HudState {
             kind: &'static str,
             #[serde(flatten)]
             state: &'a DesktopHudState,
+            #[serde(skip_serializing_if = "Option::is_none")]
+            saves: Option<Vec<DesktopHudSaveSlot>>,
             names: &'a BTreeMap<String, String>,
             town_center: Option<i32>,
             rally_target: &'a Option<Vec2i>,
@@ -334,6 +365,12 @@ impl HudState {
         serde_json::to_string(&Wire {
             kind: "state",
             state: &self.state,
+            saves: self.pending_saves.as_ref().and_then(|pending| {
+                pending
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .take()
+            }),
             names: &self.names,
             town_center: self.town_center,
             rally_target: &self.rally_target,

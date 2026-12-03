@@ -8,6 +8,7 @@ use empire_sim::{
 
 use super::{actor_view::construction_progress, runner::RememberedView};
 
+#[derive(Clone, serde::Deserialize, serde::Serialize)]
 struct Observation {
     tile: usize,
     visible: bool,
@@ -16,7 +17,7 @@ struct Observation {
 
 /// One local seat's observations. A hidden actor cannot refresh or invalidate
 /// its record. The visible state at the previously observed tile decides that.
-#[derive(Default)]
+#[derive(Clone, Default, serde::Deserialize, serde::Serialize)]
 pub(super) struct LastSeen(BTreeMap<u32, Observation>);
 
 impl LastSeen {

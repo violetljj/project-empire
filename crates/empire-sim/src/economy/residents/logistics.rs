@@ -18,7 +18,7 @@ use crate::{
 use super::config::{ResidentRules, WorkplaceRule};
 
 /// The load itself is on the entity so movement, presentation and death use the same cargo.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, serde::Deserialize, serde::Serialize)]
 pub(super) struct Delivery {
     work_ticks: u32,
     destination: Option<u32>,

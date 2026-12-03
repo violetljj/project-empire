@@ -210,7 +210,7 @@ export const DesktopHudSummarySchema = z.object({
 export type DesktopHudSummary = z.infer<typeof DesktopHudSummarySchema>;
 
 export const DesktopHudNoticeKindSchema = z.enum([
-  'under_attack', 'rejected', 'age_up', 'research_done', 'built',
+  'under_attack', 'rejected', 'age_up', 'research_done', 'built', 'save_done',
 ]);
 export type DesktopHudNoticeKind = z.infer<typeof DesktopHudNoticeKindSchema>;
 
@@ -265,6 +265,17 @@ export const DesktopDelegationSchema = z.object({
 });
 export type DesktopDelegation = z.infer<typeof DesktopDelegationSchema>;
 
+export const DesktopHudSaveSlotSchema = z.object({
+  slot: z.string().min(1),
+  name: z.string().min(1),
+  savedAt: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER),
+  tick: z.number().int().min(0).max(0xffff_ffff),
+  mapName: z.string().min(1),
+  civs: z.array(z.string().min(1)),
+  autosave: z.boolean(),
+});
+export type DesktopHudSaveSlot = z.infer<typeof DesktopHudSaveSlotSchema>;
+
 export const DesktopHudStateSchema = z.object({
   ...cityPlayerFields,
   regiments: z.array(RegimentViewSchema).default([]),
@@ -290,14 +301,27 @@ export const DesktopHudStateSchema = z.object({
   defeated: z.boolean(),
   mechanics: DesktopHudMechanicsSchema.optional(),
   delegation: DesktopDelegationSchema.optional(),
+  saves: z.array(DesktopHudSaveSlotSchema).optional(),
   inspect: DesktopHudInspectSchema.optional(),
   civId: z.string().optional(),
   idle: DesktopHudIdleSchema.optional(),
 });
 export type DesktopHudState = z.infer<typeof DesktopHudStateSchema>;
 
-/** A WebView click uses the opaque action ID that the host advertised. */
-export const DesktopHudActionRequestSchema = z.object({ actionId: z.string().min(1) });
+/** A WebView click uses a host action ID. Save actions carry their slot separately. */
+export const DesktopHudActionRequestSchema = z.object({
+  actionId: z.string().min(1),
+  slot: z.string().min(1).optional(),
+  name: z.string().min(1).optional(),
+}).superRefine((action, ctx) => {
+  const needsSlot = ['save_game', 'load_game', 'delete_save'].includes(action.actionId);
+  if (needsSlot !== (action.slot !== undefined)) {
+    ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['slot'], message: 'Slot is required for save, load and delete actions only' });
+  }
+  if (action.name !== undefined && action.actionId !== 'save_game') {
+    ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['name'], message: 'Only save actions accept a name' });
+  }
+});
 export type DesktopHudActionRequest = z.infer<typeof DesktopHudActionRequestSchema>;
 
 export const EntityRenderStateSchema = z.object({

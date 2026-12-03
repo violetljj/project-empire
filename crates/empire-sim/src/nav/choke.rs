@@ -8,7 +8,7 @@ use crate::math::{MILLI_TILE, milli_to_tile};
 const MAX_WIDTH: i32 = 3;
 const PRESSURE: usize = 20;
 
-#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd, serde::Deserialize, serde::Serialize)]
 pub enum Axis {
     X,
     Y,
@@ -43,7 +43,7 @@ impl Axis {
     }
 }
 
-#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd, serde::Deserialize, serde::Serialize)]
 pub struct ChokePassage {
     pub axis: Axis,
     pub sign: i32,
@@ -94,6 +94,7 @@ pub struct ChokeEntry<'a> {
     pub profile: TravelProfile<'a>,
 }
 
+#[derive(Clone, serde::Deserialize, serde::Serialize)]
 struct RouteScan {
     revision: u32,
     route_epoch: u64,
@@ -140,7 +141,7 @@ pub struct ChokeSchedule {
     pub trim: BTreeMap<u32, usize>,
 }
 
-#[derive(Default)]
+#[derive(Clone, Default, serde::Deserialize, serde::Serialize)]
 pub struct ChokeTraffic {
     routes: BTreeMap<u64, RouteScan>,
     peaks: BTreeMap<(u64, ChokePassage), usize>,

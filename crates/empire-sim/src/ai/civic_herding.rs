@@ -6,12 +6,13 @@ use crate::math::milli_to_tile;
 use empire_contracts::generated::{EntityActionState as Action, EntityKind, SimCommand, Vec2i};
 use std::collections::{BTreeMap, BTreeSet};
 
-#[derive(Default)]
+#[derive(Default, Clone, serde::Deserialize, serde::Serialize)]
 pub struct CivicHerding {
     shepherd: Option<Shepherd>,
     pastures: BTreeMap<u32, (Vec2i, u32)>,
 }
 
+#[derive(Clone, serde::Deserialize, serde::Serialize)]
 struct Shepherd {
     scout: u32,
     sheep: u32,

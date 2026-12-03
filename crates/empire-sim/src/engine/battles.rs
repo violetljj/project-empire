@@ -5,19 +5,21 @@ use super::{
 };
 use empire_contracts::generated::*;
 use std::collections::{BTreeMap, BTreeSet};
-#[derive(Default)]
+#[derive(Clone, Default, serde::Deserialize, serde::Serialize)]
 pub(super) struct Battles {
     battles: Vec<Battle>,
     raids: Vec<Raid>,
     cargo: BTreeMap<u32, (ResourceType, i32)>,
     pub sites: Vec<HistoricalLandmark>,
 }
+#[derive(Clone, serde::Deserialize, serde::Serialize)]
 struct Raid {
     tick: u32,
     x: i32,
     y: i32,
     sides: [i32; 2],
 }
+#[derive(Clone, serde::Deserialize, serde::Serialize)]
 struct Battle {
     start: u32,
     last: u32,

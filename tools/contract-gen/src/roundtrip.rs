@@ -1,5 +1,6 @@
 use empire_contracts::generated::{
-    AssetManifest, ClientNetMessage, ContentPack, DesktopHudOutcome, HegemonyProgress,
+    AssetManifest, ClientNetMessage, ContentPack, DesktopHudActionRequest, DesktopHudOutcome,
+    DesktopHudSaveSlot, HegemonyProgress,
     LockstepTurnBundle, MapDocument, NetRoomConfig,
     NetRoomState, NetSeatState, PlayerHudState, RenderSnapshot, ReplayDocument, ServerNetMessage,
     SimCommand, SimEvent,
@@ -26,7 +27,9 @@ fn process(fixture: Fixture) -> Result<Value, Box<dyn Error>> {
         "AssetManifest" => roundtrip::<AssetManifest>(value),
         "ClientNetMessage" => roundtrip::<ClientNetMessage>(value),
         "ContentPack" => roundtrip::<ContentPack>(value),
+        "DesktopHudActionRequest" => roundtrip::<DesktopHudActionRequest>(value),
         "DesktopHudOutcome" => roundtrip::<DesktopHudOutcome>(value),
+        "DesktopHudSaveSlot" => roundtrip::<DesktopHudSaveSlot>(value),
         "HegemonyProgress" => roundtrip::<HegemonyProgress>(value),
         "LockstepTurnBundle" => roundtrip::<LockstepTurnBundle>(value),
         "MapDocument" => roundtrip::<MapDocument>(value),

@@ -17,7 +17,7 @@ struct Change {
 }
 
 /// A replay applies the same toggles even when it uses recorded AI orders.
-#[derive(Debug, Default, Deserialize, Serialize)]
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
 pub(crate) struct Delegation {
     active: BTreeMap<i32, u8>,
     pending: BTreeMap<i32, [Option<Change>; 3]>,

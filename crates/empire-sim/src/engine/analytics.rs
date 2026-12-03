@@ -3,7 +3,7 @@ use empire_contracts::generated::*;
 use std::collections::BTreeMap;
 
 /// Recording-only scoreboard. Gameplay and replay checksums never read these samples.
-#[derive(Default)]
+#[derive(Clone, Default, serde::Deserialize, serde::Serialize)]
 pub struct MatchTracker {
     players: BTreeMap<i32, PlayerMatchSummary>,
     finished_at: Option<u32>,

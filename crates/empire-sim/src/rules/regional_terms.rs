@@ -10,7 +10,7 @@ use super::diplomacy::has_truce;
 #[cfg(test)]
 mod tests;
 
-#[derive(Debug)]
+#[derive(Clone, Debug, serde::Deserialize, serde::Serialize)]
 struct Installment {
     payment: DiplomaticRegionalTermsTributeByRegion,
     subject: i32,
@@ -19,7 +19,7 @@ struct Installment {
     peace: bool,
 }
 
-#[derive(Debug, Default)]
+#[derive(Clone, Debug, Default, serde::Deserialize, serde::Serialize)]
 pub(crate) struct RegionalTreaties {
     installments: Vec<Installment>,
 }

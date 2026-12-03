@@ -5,7 +5,7 @@ use empire_contracts::generated::EntityDef;
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, serde::Deserialize, serde::Serialize)]
 struct Interests(u8);
 
 impl Interests {
@@ -24,7 +24,9 @@ impl Interests {
     }
 }
 
+#[derive(Clone, serde::Deserialize, serde::Serialize)]
 struct Deposit {
+    #[serde(with = "crate::engine::save::arc")]
     report: Arc<VisibleEntityView>,
     interests: Interests,
 }
@@ -79,15 +81,25 @@ impl ResourceObservations {
 /// Keep only the last resource stock this seat could observe. Mobile animals
 /// need live sight. Stationary deposits from a human's explored map can seed a
 /// new seat on the first decision of an autopilot handoff.
-#[derive(Default)]
+#[derive(Default, serde::Deserialize, serde::Serialize)]
 pub struct ResourceMemory {
     deposits: Vec<Deposit>,
+    #[serde(skip)]
     next: Vec<Deposit>,
+    #[serde(skip)]
     visible: ResourceObservations,
     initialized: bool,
 }
 
 impl ResourceMemory {
+    pub(super) fn capture_save(&self) -> Self {
+        Self {
+            deposits: self.deposits.clone(),
+            initialized: self.initialized,
+            ..Self::default()
+        }
+    }
+
     pub fn observe(
         &mut self,
         view: &PlayerView,

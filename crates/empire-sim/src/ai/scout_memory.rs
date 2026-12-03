@@ -10,7 +10,7 @@ use std::collections::BTreeMap;
 
 pub type Definitions = BTreeMap<String, EntityDef>;
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, serde::Deserialize, serde::Serialize)]
 pub struct Sighting {
     pub entity: VisibleEntityView,
     pub last_seen_tick: u32,
@@ -19,15 +19,35 @@ pub struct Sighting {
 
 /// Remembers sightings and their age. Lost contacts are disproved only by the
 /// seat's own inner sight, which tolerates the cadence of world fog updates.
+#[derive(serde::Deserialize, serde::Serialize)]
 pub struct ScoutMemory {
     by_id: BTreeMap<u32, Sighting>,
     chart: ScoutingChart,
+    #[serde(skip, default = "empty_fortifications")]
     forts: Fortifications,
     pub focus_enemy: Option<i32>,
     pub objective: Option<Sighting>,
 }
 
+fn empty_fortifications() -> Fortifications {
+    Fortifications::new(0, 0)
+}
+
 impl ScoutMemory {
+    pub(super) fn capture_save(&self) -> Self {
+        Self {
+            by_id: self.by_id.clone(),
+            chart: self.chart.clone(),
+            forts: empty_fortifications(),
+            focus_enemy: self.focus_enemy,
+            objective: self.objective.clone(),
+        }
+    }
+
+    pub(super) fn restore_map_dimensions(&mut self, width: i32, height: i32) {
+        self.forts = Fortifications::new(width, height);
+    }
+
     pub fn new(width: i32, height: i32) -> Self {
         Self {
             by_id: BTreeMap::new(),

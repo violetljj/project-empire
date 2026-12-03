@@ -13,7 +13,7 @@ use crate::{
     nav::{clear_sweep, plan_route},
 };
 
-#[derive(Default)]
+#[derive(Clone, Default, serde::Deserialize, serde::Serialize)]
 pub(super) struct Stroll {
     goal: Option<Vec2i>,
     next_tick: u32,

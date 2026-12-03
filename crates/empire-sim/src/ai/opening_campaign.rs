@@ -13,7 +13,7 @@ use empire_contracts::generated::{
 };
 use std::collections::BTreeMap;
 
-#[derive(Default)]
+#[derive(Default, Clone, serde::Deserialize, serde::Serialize)]
 pub(super) struct OpeningCampaign {
     intent: StrategicIntentPlanner,
     commander: CampaignCommander,
@@ -23,6 +23,7 @@ pub(super) struct OpeningCampaign {
     rested: BTreeMap<u32, u32>,
 }
 
+#[derive(Clone, serde::Deserialize, serde::Serialize)]
 struct Expedition {
     site: Unit,
     field: FieldDirective,

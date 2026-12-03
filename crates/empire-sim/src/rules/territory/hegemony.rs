@@ -16,12 +16,13 @@ pub struct HegemonyStatus {
     pub diplomatic: bool,
 }
 
-#[derive(Default)]
+#[derive(Clone, Default, serde::Deserialize, serde::Serialize)]
 pub(super) struct Hegemony {
     routes: BTreeMap<u32, Route>,
     seats: BTreeMap<i32, SeatProgress>,
 }
 
+#[derive(Clone, serde::Deserialize, serde::Serialize)]
 struct Route {
     markets: (u32, u32),
     outbound: bool,
@@ -49,7 +50,7 @@ impl Route {
     }
 }
 
-#[derive(Default)]
+#[derive(Clone, Default, serde::Deserialize, serde::Serialize)]
 struct SeatProgress {
     guarded_routes: i32,
     economic_ticks: i32,

@@ -23,6 +23,7 @@ mod wildlife_neighbors;
 mod tests;
 
 pub use actor::CombatSystem;
+pub(crate) use actor::SavedCombat;
 pub use damage::{compute_armor_class_damage, veteran_hit_points};
 pub(crate) use hit::{approach_angle, flanking_percent};
 pub use monk::order_monk;

@@ -21,6 +21,100 @@ fn scene() -> EngineRunner {
 }
 
 #[test]
+#[ignore = "city life through the scripted raid, 1200 continued ticks and native replay"]
+fn city_life_save_restores_during_a_raid() -> Result<(), Box<dyn std::error::Error>> {
+    crate::saves::tests::verify_continuation(scene(), RAID_START + 10, |_| Vec::new())
+}
+
+#[test]
+fn saved_city_replaces_both_published_frames_and_lists_once() -> Result<(), Box<dyn std::error::Error>>
+{
+    use crate::{
+        SimSpeed,
+        hud::{HudState, apply_match_action, decode_action},
+    };
+    use empire_contracts::generated::DesktopHudNoticeKind;
+    use std::{
+        thread,
+        time::{Duration, Instant},
+    };
+
+    fn wait<T>(mut probe: impl FnMut() -> Option<T>) -> T {
+        let deadline = Instant::now() + Duration::from_millis(1400);
+        loop {
+            if let Some(value) = probe() {
+                return value;
+            }
+            assert!(Instant::now() < deadline, "save service did not publish its result");
+            thread::sleep(Duration::from_millis(2));
+        }
+    }
+
+    let directory = crate::saves::tests::TempDirectory::new()?;
+    let (host, _) = crate::match_files::spawn_runner(scene(), SimSpeed::Normal, true)?;
+    host.set_save_directory(directory.path().to_owned())?;
+    host.step()?;
+    let initial = wait(|| {
+        let frame = host.sample_view().current;
+        (frame.tick == 1).then_some(frame)
+    });
+    let action = |message: &str| {
+        let request = decode_action(message).expect("save action envelope");
+        assert_eq!(apply_match_action(&request, &host), Some(true));
+    };
+    let payload = || {
+        HudState::for_frame(&host.sample_view().current, &[], None)
+            .and_then(|view| serde_json::from_str::<serde_json::Value>(&view.wire()).ok())
+    };
+    action(r#"{"type":"action","actionId":"save_game","slot":"quick","name":"快速存档"}"#);
+    let replay = host
+        .request_saved_replay("quick".into())?
+        .recv_timeout(Duration::from_millis(1400))??;
+    assert_eq!(replay.document.final_tick, Some(1));
+    assert_eq!(replay.document.checksums[0].state_hash, initial.state_hash);
+    assert_eq!(Some(&replay.map), initial.native_map.as_deref());
+    let saved_notice = wait(|| {
+        host.sample_view()
+            .current
+            .notices
+            .last()
+            .filter(|notice| notice.kind == DesktopHudNoticeKind::SaveDone)
+            .map(|notice| notice.id)
+    });
+
+    action(r#"{"type":"action","actionId":"list_saves"}"#);
+    let list = wait(|| payload().and_then(|data| data["saves"].as_array().cloned()));
+    assert_eq!(list[0]["slot"], "quick");
+    assert_eq!(list[0]["tick"], 1);
+    assert!(payload().is_some_and(|data| data.get("saves").is_none()));
+
+    host.step()?;
+    wait(|| (host.sample_view().current.tick == 2).then_some(()));
+    action(r#"{"type":"action","actionId":"load_game","slot":"quick"}"#);
+    let map = wait(|| host.take_loaded_map());
+    let sample = host.sample_view();
+    assert_eq!(sample.previous.tick, 1);
+    assert_eq!(sample.current.tick, 1);
+    assert_eq!(sample.current.state_hash, initial.state_hash);
+    assert_eq!(sample.alpha, 1.0);
+    let notice = sample.current.notices.last().expect("load notice");
+    assert_eq!(notice.kind, DesktopHudNoticeKind::SaveDone);
+    assert!(notice.id > saved_notice);
+    assert!(Arc::ptr_eq(
+        &map.document,
+        sample.current.native_map.as_ref().expect("loaded map")
+    ));
+
+    action(r#"{"type":"action","actionId":"delete_save","slot":"quick"}"#);
+    let error = host
+        .request_saved_replay("quick".into())?
+        .recv_timeout(Duration::from_millis(1400))?
+        .expect_err("deleted slot");
+    assert_eq!(error.kind(), std::io::ErrorKind::NotFound);
+    Ok(())
+}
+
+#[test]
 fn unselected_house_plan_is_built_by_residents_in_city_life() {
     use empire_contracts::generated::{DesktopHudActionKind, DesktopHudActionRequest};
     use glam::Vec3;
@@ -66,6 +160,8 @@ fn unselected_house_plan_is_built_by_residents_in_city_life() {
 
     let request = DesktopHudActionRequest {
         action_id: "build/house".into(),
+        slot: None,
+        name: None,
     };
     let mut poor_view = view.clone();
     Arc::make_mut(poor_view.player_view.as_mut().unwrap()).resources.wood = 0;

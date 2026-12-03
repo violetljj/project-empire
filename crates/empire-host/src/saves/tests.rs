@@ -1,0 +1,132 @@
+use std::{
+    error::Error,
+    io,
+    path::{Path, PathBuf},
+    sync::{
+        Arc,
+        atomic::{AtomicU64, Ordering},
+    },
+    time::Instant,
+};
+
+use empire_contracts::generated::{RulesetId, SimCommand};
+use empire_sim::engine::{Engine, open_replay, play_replay};
+
+use crate::{EngineRunner, runner::SimRunner};
+
+use super::{MAGIC, SaveStore, read_header};
+
+mod benchmark;
+
+pub(crate) struct TempDirectory(PathBuf);
+
+impl TempDirectory {
+    pub(crate) fn new() -> io::Result<Self> {
+        static NEXT: AtomicU64 = AtomicU64::new(0);
+        let directory = std::env::temp_dir().join(format!(
+            "empire-save-tests-{}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::Relaxed)
+        ));
+        std::fs::create_dir(&directory)?;
+        Ok(Self(directory))
+    }
+
+    pub(crate) fn path(&self) -> &Path {
+        &self.0
+    }
+}
+
+impl Drop for TempDirectory {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+#[test]
+fn incompatible_save_version_has_a_localized_error() {
+    let mut bytes = MAGIC.to_vec();
+    bytes.extend_from_slice(&0_u16.to_le_bytes());
+    let error = read_header(bytes.as_slice()).err().expect("old format");
+    assert_eq!(error.to_string(), "存档格式版本不兼容");
+}
+
+#[test]
+#[ignore = "regular desktop map with the built-in standard opponent and 1200 continued ticks"]
+fn legacy_save_restores_standard_opponent() -> Result<(), Box<dyn Error>> {
+    use crate::{
+        blackwood::TEST_REGISTRY,
+        skeleton_match::{self, PACKAGED_CATALOG, SkeletonMatch},
+    };
+
+    let (registry, config) = skeleton_match::opening_with_ruleset(
+        TEST_REGISTRY,
+        PACKAGED_CATALOG,
+        &SkeletonMatch::default(),
+        Some(RulesetId::Legacy),
+    )?;
+    let live = EngineRunner::new(Engine::new_live(Arc::new(registry), config)?, 0);
+    verify_continuation(live, 1200, |_| Vec::new())
+}
+
+pub(crate) fn verify_continuation(
+    mut live: EngineRunner,
+    boundary: u32,
+    external: impl Fn(u32) -> Vec<SimCommand>,
+) -> Result<(), Box<dyn Error>> {
+    let directory = TempDirectory::new()?;
+    let storage = SaveStore::new(directory.path().to_owned());
+    while live.engine().world().tick < boundary {
+        live.tick(&external(live.engine().world().tick));
+    }
+    let registry = Arc::clone(&live.engine().world().registry);
+    let map = Arc::clone(&live.engine().world().map);
+    let expected = live.engine().state_hash();
+    let capture = Instant::now();
+    let image = live.capture_save()?;
+    let capture = capture.elapsed();
+    assert_eq!(image.engine.tick(), boundary);
+    assert_eq!(image.engine.state_hash(), expected);
+
+    let slot = "验收/quick";
+    let write = Instant::now();
+    let receipt = storage.write(slot.into(), Some("恢复测试".into()), false, &image)?;
+    let write = write.elapsed();
+    assert_eq!(storage.list()?, vec![receipt.clone()]);
+    let size = storage.size(slot)?;
+    let load = Instant::now();
+    let (_, snapshot) = storage.read(slot)?;
+    let replay = snapshot.engine.replay().clone();
+    let mut restored = EngineRunner::from_save(Arc::clone(&registry), snapshot)?;
+    let load = load.elapsed();
+    assert_eq!(restored.engine().world().tick, boundary);
+    assert_eq!(restored.engine().state_hash(), expected);
+
+    let mut playback = open_replay(registry, (*map).clone(), &replay)?;
+    playback.install_gameplay_systems();
+    play_replay(&mut playback, &replay, boundary)?;
+    assert_eq!(playback.state_hash(), expected, "exported replay at save");
+    eprintln!(
+        "snapshot {boundary} {expected:08x} {size} bytes capture={capture:?} write={write:?} load={load:?}"
+    );
+
+    for tick in boundary..boundary + 1200 {
+        let commands = external(tick);
+        live.tick(&commands);
+        restored.tick(&commands);
+        assert_eq!(
+            live.engine().state_hash(),
+            restored.engine().state_hash(),
+            "continued state diverged at {}",
+            tick + 1
+        );
+    }
+    assert_eq!(restored.engine().world().tick, boundary + 1200);
+    assert_eq!(
+        restored.engine().export_replay()?.command_log,
+        live.engine().export_replay()?.command_log
+    );
+    storage.delete(slot)?;
+    assert!(storage.list()?.is_empty());
+    Ok(())
+}

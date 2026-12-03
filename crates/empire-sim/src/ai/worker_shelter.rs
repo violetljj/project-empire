@@ -16,7 +16,7 @@ pub trait KnownHarvestJobs {
     fn node(&self, worker: u32) -> Option<u32>;
 }
 
-#[derive(Default)]
+#[derive(Default, Clone, serde::Deserialize, serde::Serialize)]
 pub struct WorkerShelter {
     hp: BTreeMap<u32, i32>,
     next_hp: BTreeMap<u32, i32>,
@@ -25,6 +25,7 @@ pub struct WorkerShelter {
     wake_tick: Option<u32>,
 }
 
+#[derive(Clone, serde::Deserialize, serde::Serialize)]
 struct ShelterParty {
     jobs: Vec<(u32, Option<ResourceType>)>,
     until: u32,

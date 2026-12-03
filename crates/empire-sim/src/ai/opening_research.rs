@@ -18,11 +18,12 @@ use empire_contracts::generated::{AgeDef, AgeId, EntityDef, ResourceBundle, SimC
 pub(in crate::ai) use modifiers::gain as modifier_benefit;
 use std::collections::{BTreeMap, BTreeSet};
 
-#[derive(Default)]
+#[derive(Default, Clone, serde::Deserialize, serde::Serialize)]
 pub(in crate::ai) struct OpeningResearch {
     active: BTreeMap<u32, ResearchOrder>,
 }
 
+#[derive(Clone, serde::Deserialize, serde::Serialize)]
 struct ResearchOrder {
     id: String,
     exclusive_group: Option<String>,

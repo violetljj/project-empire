@@ -41,6 +41,7 @@ pub use formation::{
 pub use grid::{CHUNK_SIZE, NavGrid};
 pub use march::{MarchGroup, MarchIssue, MarchOrder, MarchPlanner, MarchRequest, MarchUnit};
 pub use movement::MovementSystem;
+pub(crate) use movement::SavedMovement;
 pub use parked::{ParkedPath, ParkedQuery};
 pub use steering::{YieldBody, terrain_velocity, toward, yield_to_traffic};
 pub use winter::{

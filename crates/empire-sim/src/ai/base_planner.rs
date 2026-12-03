@@ -26,15 +26,17 @@ pub struct BuildRequest<'a, 'view> {
     pub scouted_shore: Option<&'a Vec2i>,
 }
 
-#[derive(Default)]
+#[derive(Default, serde::Deserialize, serde::Serialize)]
 pub struct BasePlanner {
     attempted: BTreeMap<i64, u32>,
     submitted: BTreeMap<String, Submission>,
     proposed_landmark: Option<Proposal>,
     relief: ConstructionRelief,
+    #[serde(skip)]
     cache: Option<SiteCache>,
 }
 
+#[derive(Clone, serde::Deserialize, serde::Serialize)]
 struct Submission {
     center: Vec2i,
     tick: u32,
@@ -42,6 +44,7 @@ struct Submission {
     probe: usize,
 }
 
+#[derive(Clone, serde::Deserialize, serde::Serialize)]
 struct Proposal {
     tile: Vec2i,
     lot: i64,
@@ -56,6 +59,16 @@ struct SiteCache {
 }
 
 impl BasePlanner {
+    pub(super) fn capture_save(&self) -> Self {
+        Self {
+            attempted: self.attempted.clone(),
+            submitted: self.submitted.clone(),
+            proposed_landmark: self.proposed_landmark.clone(),
+            relief: self.relief.clone(),
+            cache: None,
+        }
+    }
+
     pub fn resume(&mut self, frame: &TacticalFrame<'_>, budget: &mut OrderBudget<'_>) {
         if !frame.own.items().iter().any(|unit| {
             !unit.is_complete

@@ -6,12 +6,13 @@ use crate::nav::MarchOrder;
 
 const ZERO: Vec2i = Vec2i { x: 0, y: 0 };
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
 enum PointId {
     Head(u64),
     Escape,
 }
 
+#[derive(Clone, serde::Deserialize, serde::Serialize)]
 pub(super) struct Motion {
     pub velocity: Vec2i,
     pub no_resting_push: bool,
