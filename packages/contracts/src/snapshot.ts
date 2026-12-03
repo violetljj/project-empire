@@ -191,7 +191,10 @@ export type DesktopHudSpeed = z.infer<typeof DesktopHudSpeedSchema>;
 
 export const DesktopHudOutcomeSchema = z.object({
   result: z.enum(['victory', 'defeat']),
-  reason: z.enum(['conquest', 'surrender', 'wonder', 'relic', 'sacred_sites', 'regicide']),
+  reason: z.enum([
+    'conquest', 'surrender', 'wonder', 'relic', 'sacred_sites', 'regicide',
+    'economic_hegemony', 'diplomatic_hegemony',
+  ]),
   tick: z.number().int().min(0).max(0xffff_ffff),
 });
 export type DesktopHudOutcome = z.infer<typeof DesktopHudOutcomeSchema>;
@@ -242,10 +245,14 @@ export const HegemonyProgressSchema = z.object({
     guardedTradeRoutes: z.number().int().nonnegative(),
     wealth: z.number().int().nonnegative(),
     heldTicks: z.number().int().nonnegative(),
+    thresholdMet: z.boolean(),
+    countdownTicks: z.number().int().nonnegative().optional(),
   }),
   diplomacy: z.object({
     controlledRegions: z.number().int().nonnegative(),
     totalRegions: z.number().int().positive(),
+    thresholdMet: z.boolean(),
+    countdownTicks: z.number().int().nonnegative().optional(),
   }),
 });
 export type HegemonyProgress = z.infer<typeof HegemonyProgressSchema>;
@@ -536,7 +543,7 @@ export const SimEventSchema = z.discriminatedUnion('type', [
     type: z.literal('game_over'),
     tick: z.number().int(),
     winnerTeam: z.number().int(),
-    reason: z.string(),
+    reason: z.string().describe('DesktopV1 hegemony victories use economic_hegemony or diplomatic_hegemony.'),
   }),
   z.object({
     type: z.literal('diplomacy_changed'),

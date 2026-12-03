@@ -244,6 +244,10 @@ pub enum DesktopHudOutcomeReason {
     SacredSites,
     #[serde(rename = "regicide")]
     Regicide,
+    #[serde(rename = "economic_hegemony")]
+    EconomicHegemony,
+    #[serde(rename = "diplomatic_hegemony")]
+    DiplomaticHegemony,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -623,6 +627,10 @@ pub struct HegemonyProgressEconomy {
     pub wealth: i32,
     #[serde(rename = "heldTicks")]
     pub held_ticks: i32,
+    #[serde(rename = "thresholdMet")]
+    pub threshold_met: bool,
+    #[serde(rename = "countdownTicks", skip_serializing_if = "Option::is_none")]
+    pub countdown_ticks: Option<i32>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -631,6 +639,10 @@ pub struct HegemonyProgressDiplomacy {
     pub controlled_regions: i32,
     #[serde(rename = "totalRegions")]
     pub total_regions: i32,
+    #[serde(rename = "thresholdMet")]
+    pub threshold_met: bool,
+    #[serde(rename = "countdownTicks", skip_serializing_if = "Option::is_none")]
+    pub countdown_ticks: Option<i32>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

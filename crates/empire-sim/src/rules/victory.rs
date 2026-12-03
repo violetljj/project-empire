@@ -21,7 +21,7 @@ fn allied(world: &World, players: &[i32]) -> bool {
     })
 }
 
-fn finish(world: &mut World, winner_team: i32, reason: &str) {
+pub(super) fn finish(world: &mut World, winner_team: i32, reason: &str) {
     let result = SimEvent::GameOver {
         tick: world.tick,
         winner_team,
