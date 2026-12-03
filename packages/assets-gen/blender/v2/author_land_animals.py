@@ -19,6 +19,7 @@ sys.path[:0] = [str(HERE), str(HERE.parent)]
 from animal_predators import PROFILES as PREDATORS
 from animal_scale import scale_authored_animal
 from author_sheep import SHEEP_ID
+from author_wild_horse import HORSE_IDS, build_wild_horses
 from finish import verify_glb
 from land_animal_motion import graze_motion, rest_motion, walk_motion
 from mesh import UV_SURFACE, activate
@@ -26,7 +27,7 @@ from sheep_motion import clear_pose
 from units_build import TEXTURE_FILES, bake_vat, export_rigged, validate_unit
 
 
-ANIMALS = ("v2_ox", "v2_deer", "v2_camel", SHEEP_ID, *(f"v2_{key}" for key in PREDATORS))
+ANIMALS = ("v2_ox", "v2_deer", "v2_camel", SHEEP_ID, *(f"v2_{key}" for key in PREDATORS), *HORSE_IDS)
 AUTHORING = HERE / "authoring"
 
 
@@ -203,7 +204,11 @@ def main():
     args = parser.parse_args(sys.argv[sys.argv.index("--") + 1:])
     args.output.mkdir(parents=True, exist_ok=True)
     for identity in args.ids:
-        build(identity, args.sources, args.output, args.archive, args.model_only)
+        if identity not in HORSE_IDS:
+            build(identity, args.sources, args.output, args.archive, args.model_only)
+    horses = [identity for identity in args.ids if identity in HORSE_IDS]
+    if horses:
+        build_wild_horses(AUTHORING / "horse-base.blend", args.output, args.archive, args.model_only, horses)
 
 
 if __name__ == "__main__":

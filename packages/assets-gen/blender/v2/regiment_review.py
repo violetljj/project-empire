@@ -67,15 +67,18 @@ def collect(source, seconds, positions=None, normals=None):
     return seconds, result[0] if positions is None else positions, meshes
 
 
-def render(model, clip, fractions, scratch, baked):
+def sample_poses(model, clip, fractions, scratch, baked):
     marked = scratch / "pose-input.glb"
     vertices, durations, _, _ = annotate_glb(model, marked)
-    source = BlenderSource(marked, vertices, 30)
+    source = BlenderSource(marked, vertices, 30, scene=bpy.data.scenes.new(model.stem + " " + clip))
     source.select_clip(clip)
     setup_team(source, True)
     inputs = (sample_bake(baked, clip, fractions) if baked else
               ((durations[clip] * fraction, None, None) for fraction in fractions))
-    samples = [collect(source, *values) for values in inputs]
+    return [collect(source, *values) for values in inputs], durations[clip]
+
+
+def render_poses(samples, scratch):
     view_axes = [(-direction).to_track_quat("-Z", "Y").to_matrix().transposed() for _, direction in ANGLES]
     projected = [np.concatenate([gltf_to_blender(points) @ np.asarray(axes).T for _, points, _ in samples])
                  for axes in view_axes]
@@ -120,15 +123,11 @@ def render(model, clip, fractions, scratch, baked):
     finally:
         buf.free()
     if not data[:, :, 3].any():
-        raise ValueError("Empty regiment review")
-    return data, durations[clip], [seconds for seconds, _, _ in samples]
+        raise ValueError("Empty VAT review")
+    return data
 
 
-def card(models, out, clip, *, skeletal):
-    identity, title, fractions, captions = CARDS[clip]
-    with TemporaryDirectory(prefix=".regiment-review-", dir=out) as folder:
-        evidence = None if skeletal else models / "vat" / identity
-        pixels, duration, samples = render(models / (identity + ".glb"), clip, fractions, Path(folder), evidence)
+def write_grid(destination, pixels, title, subtitle, captions, note):
     height, width = pixels.shape[:2]
     margin, label_width, header = 24, 62, 118
     x0 = margin + label_width
@@ -138,7 +137,7 @@ def card(models, out, clip, *, skeletal):
     body = canvas[header:header+height, x0:x0+width, :3]
     body[:] = (234, 228, 210)
     body[PANEL_H:PANEL_H+1] = (177, 169, 151)
-    for col in range(1, 3):
+    for col in range(1, len(captions)):
         body[:,col*PANEL_W:col*PANEL_W+1] = (177, 169, 151)
     alpha = pixels[:, :, 3:4]/255.
     body[:] = np.rint(body*(1-alpha) + pixels[:, :, :3]*alpha)
@@ -146,17 +145,28 @@ def card(models, out, clip, *, skeletal):
     buf = to_imbuf(canvas)
     try:
         draw_text(buf, font, 32, margin, 52, CREAM, title)
-        timing = "ONCE" if clip == "recoil" else "LOOP"
-        draw_text(buf, mono, 18, x0+width-306, 49, CREAM, f"{clip}   {duration:.3f} s   {timing}")
-        for i, (label, seconds) in enumerate(zip(captions, samples, strict=True)):
-            draw_text(buf, font, 19, x0+i*PANEL_W+18, 104, INK, f"{label}  {seconds:.3f} s")
+        draw_text(buf, mono, 18, x0+width-306, 49, CREAM, subtitle)
+        for i, label in enumerate(captions):
+            draw_text(buf, font, 19, x0+i*PANEL_W+18, 104, INK, label)
         for i, (name, _) in enumerate(ANGLES):
             draw_text(buf, font, 18, margin, header+PANEL_H*i+90, INK, name)
-        mode = "Blender 骨骼预览" if skeletal else "由磁盘 VAT 贴图解码，两个视角使用相同动作采样和比例。"
-        draw_text(buf, font, 15, margin, header+height+28, INK, mode)
-        imbuf.write(buf, filepath=str(out / (clip + ".png")))
+        draw_text(buf, font, 15, margin, header+height+28, INK, note)
+        imbuf.write(buf, filepath=str(destination))
     finally:
         buf.free()
+
+
+def card(models, out, clip, *, skeletal):
+    identity, title, fractions, labels = CARDS[clip]
+    with TemporaryDirectory(prefix=".regiment-review-", dir=out) as folder:
+        scratch = Path(folder)
+        evidence = None if skeletal else models / "vat" / identity
+        poses, duration = sample_poses(models / (identity + ".glb"), clip, fractions, scratch, evidence)
+        pixels = render_poses(poses, scratch)
+    timing = "ONCE" if clip == "recoil" else "LOOP"
+    captions = [f"{label}  {pose[0]:.3f} s" for label, pose in zip(labels, poses, strict=True)]
+    note = "Blender 骨骼预览" if skeletal else "由磁盘 VAT 贴图解码，两个视角使用相同动作采样和比例。"
+    write_grid(out / (clip + ".png"), pixels, title, f"{clip}   {duration:.3f} s   {timing}", captions, note)
 
 
 def main():
