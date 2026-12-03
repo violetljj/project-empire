@@ -251,7 +251,7 @@ impl Relocation {
                             .is_some_and(|def| def.tags.iter().any(|tag| tag == "house"))
                 })?;
                 let def = view.resolved_defs.get(&site.def_id)?;
-                let plot = sites.find(def, tile(center), 7, 10)?;
+                let plot = sites.find(def, tile(center), 7, 10, false)?;
                 *self = Self::Moving {
                     id: site.id,
                     building: site.def_id.clone(),
@@ -284,15 +284,35 @@ impl Relocation {
                     return None;
                 }
                 let def = view.resolved_defs.get(building)?;
-                let target = Vec2i {
-                    x: tile[0] * 1000 + def.footprint.tiles_x.unwrap_or(1) * 500,
-                    y: tile[1] * 1000 + def.footprint.tiles_y.unwrap_or(1) * 500,
+                let center_at = |[x, y]: [i32; 2]| Vec2i {
+                    x: x * 1000 + def.footprint.tiles_x.unwrap_or(1) * 500,
+                    y: y * 1000 + def.footprint.tiles_y.unwrap_or(1) * 500,
                 };
-                let dx = i64::from(entity.x) - i64::from(target.x);
-                let dy = i64::from(entity.y) - i64::from(target.y);
+                let near = |target: &Vec2i| {
+                    (i64::from(entity.x) - i64::from(target.x)).pow(2)
+                        + (i64::from(entity.y) - i64::from(target.y)).pow(2)
+                        <= 1800_i64.pow(2)
+                };
+                let sent = *packed;
                 *packed = true;
-                if dx.pow(2) + dy.pow(2) <= 1800_i64.pow(2) {
-                    if view.tick - *order_tick < 120 {
+                let since = view.tick - *order_tick;
+                let mut target = center_at(*tile);
+                if sent && !near(&target) {
+                    let wait = if entity.action == EntityActionState::Moving {
+                        900
+                    } else {
+                        120
+                    };
+                    if since < wait {
+                        return None;
+                    }
+                    let from = (entity.x.div_euclid(1000), entity.y.div_euclid(1000));
+                    let fallback = sites.find(def, from, 2, 4, false)?;
+                    *tile = [fallback.x, fallback.y];
+                    target = center_at(*tile);
+                }
+                if near(&target) {
+                    if since < 120 {
                         return None;
                     }
                     *order_tick = view.tick;
@@ -303,9 +323,6 @@ impl Relocation {
                         tile_x: tile[0],
                         tile_y: tile[1],
                     });
-                }
-                if entity.action == EntityActionState::Moving {
-                    return None;
                 }
                 *order_tick = view.tick;
                 Some(SimCommand::Move {

@@ -1,5 +1,7 @@
 use empire_contracts::{
-    generated::{EntityActionState, EntityDef, EntityDefFootprintShape, EntityKind, SimCommand},
+    generated::{
+        EntityActionState, EntityDef, EntityDefFootprintShape, EntityKind, ResourceType, SimCommand,
+    },
     map::TerrainType,
 };
 
@@ -43,6 +45,13 @@ impl Plot {
             .iter()
             .any(|&(ux, uy)| (x - ux).pow(2) + (y - uy).pow(2) <= 1000_i64.pow(2))
     }
+
+    fn touches(self, other: Self) -> bool {
+        self.x <= other.x + other.width
+            && other.x <= self.x + self.width
+            && self.y <= other.y + other.height
+            && other.y <= self.y + self.height
+    }
 }
 
 pub(super) fn tile(entity: &VisibleEntityView) -> (i32, i32) {
@@ -59,12 +68,14 @@ pub(super) struct Sites<'a> {
     pub city: &'a CityView,
     occupied: Vec<bool>,
     parked: Vec<(i64, i64)>,
+    mine_entrances: Vec<Plot>,
     influence: Vec<(i64, i64, i64)>,
 }
 
 impl<'a> Sites<'a> {
     pub(super) fn observe(view: &'a PlayerView, city: &'a CityView) -> Self {
         let mut parked = Vec::new();
+        let mut mine_entrances = Vec::new();
         let mut occupied = vec![false; (view.map_width * view.map_height) as usize];
         for e in view
             .visible_entities()
@@ -93,14 +104,18 @@ impl<'a> Sites<'a> {
             } else {
                 tile(e)
             };
-            for (x, y) in (Plot {
+            let plot = Plot {
                 x,
                 y,
                 width,
                 height,
-            })
-            .footprint()
+            };
+            if e.owner_id == view.player_id
+                && city.workplaces.get(&def.id) == Some(&ResourceType::Gold)
             {
+                mine_entrances.push(plot);
+            }
+            for (x, y) in plot.footprint() {
                 if let Some(index) = board_index(view, x, y) {
                     occupied[index] = true;
                 }
@@ -133,6 +148,7 @@ impl<'a> Sites<'a> {
             city,
             occupied,
             parked,
+            mine_entrances,
             influence,
         }
     }
@@ -176,13 +192,27 @@ impl<'a> Sites<'a> {
         })
     }
 
+    fn access_penalty(&self, def: &EntityDef, plot: Plot) -> u8 {
+        if !def.footprint.blocks_movement {
+            return 0;
+        }
+        let mine = self.mine_entrances.iter().any(|site| plot.touches(*site));
+        let road = (plot.y - 1..=plot.y + plot.height).any(|y| {
+            (plot.x - 1..=plot.x + plot.width)
+                .any(|x| self.view.tile_terrain(x, y) == Some(TerrainType::Dirt))
+        });
+        2 * u8::from(mine) + u8::from(road)
+    }
+
     pub(super) fn find(
         &self,
         def: &EntityDef,
         origin: (i32, i32),
         min: i32,
         max: i32,
+        protect_access: bool,
     ) -> Option<Plot> {
+        let mut fallback = None;
         for ring in min..=max {
             for dy in -ring..=ring {
                 for dx in -ring..=ring {
@@ -191,12 +221,22 @@ impl<'a> Sites<'a> {
                     }
                     let plot = Plot::new(origin.0 + dx, origin.1 + dy, def);
                     if self.fits(def, plot) {
-                        return Some(plot);
+                        let penalty = if protect_access {
+                            self.access_penalty(def, plot)
+                        } else {
+                            0
+                        };
+                        if penalty == 0 {
+                            return Some(plot);
+                        }
+                        if fallback.is_none_or(|(best, _)| penalty < best) {
+                            fallback = Some((penalty, plot));
+                        }
                     }
                 }
             }
         }
-        None
+        fallback.map(|(_, plot)| plot)
     }
 
     pub(super) fn build(
@@ -212,7 +252,7 @@ impl<'a> Sites<'a> {
         {
             return None;
         }
-        Some(self.order(def, self.find(def, origin, min, max)?))
+        Some(self.order(def, self.find(def, origin, min, max, true)?))
     }
 
     pub(super) fn build_within(
@@ -235,11 +275,11 @@ impl<'a> Sites<'a> {
                 let plot = Plot::new(cx + dx, cy + dy, def);
                 let (x, y) = plot.center_milli();
                 let dist = (x - i64::from(anchor.x)).pow(2) + (y - i64::from(anchor.y)).pow(2);
-                if dist <= radius_sq
-                    && nearest.is_none_or(|(best, _)| dist < best)
-                    && self.fits(def, plot)
-                {
-                    nearest = Some((dist, plot));
+                if dist <= radius_sq && nearest.is_none_or(|(best, _)| (0, dist) < best) {
+                    let rank = (self.access_penalty(def, plot), dist);
+                    if nearest.is_none_or(|(best, _)| rank < best) && self.fits(def, plot) {
+                        nearest = Some((rank, plot));
+                    }
                 }
             }
         }

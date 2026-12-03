@@ -58,7 +58,9 @@ impl Controller {
         } else if let Some(order) = civilization::mounted_training(&sites) {
             orders.push(order);
         }
-        if city.city.resident_counts.idle >= 4
+        if let Some(order) = settlement::staff_gold(&sites) {
+            orders.push(order);
+        } else if city.city.resident_counts.idle >= 4
             && let Some(order) = settlement::work_slots(&sites)
         {
             orders.push(order);

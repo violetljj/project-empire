@@ -2,8 +2,8 @@ use std::collections::BTreeSet;
 
 use empire_contracts::{
     generated::{
-        CombatStance, DiplomaticStance, EngagementVerdict, RegimentState, RegimentView, SimCommand,
-        Vec2i,
+        CombatStance, DiplomaticStance, EngagementVerdict, EntityKind, RegimentState, RegimentView,
+        SimCommand, Vec2i,
     },
     map::TerrainType,
 };
@@ -161,15 +161,28 @@ pub(super) fn choose(
 
 pub(super) fn reinforce(battle: &Battle, rules: &RegimentRules) -> Option<SimCommand> {
     let view = battle.view;
-    let host = |center: &Vec2i| {
+    let radius_sq = i64::from(rules.reinforce_radius_milli).pow(2);
+    let host = |group: &RegimentView| {
         view.own_entities.iter().any(|actor| {
             actor.is_complete
                 && actor.hp > 0
-                && distance(center, &point(actor)) <= i64::from(rules.reinforce_radius_milli).pow(2)
+                && distance(&group.center, &point(actor)) <= radius_sq
                 && view.resolved_defs.get(&actor.def_id).is_some_and(|def| {
-                    def.tags
-                        .iter()
-                        .any(|tag| rules.reinforce_tags.contains(tag))
+                    def.kind == EntityKind::Building
+                        && def
+                            .tags
+                            .iter()
+                            .any(|tag| rules.reinforce_tags.contains(tag))
+                })
+                && group.members.iter().all(|&id| {
+                    view.own_entities
+                        .binary_search_by_key(&(id as u32), |member| member.id)
+                        .ok()
+                        .map(|index| &view.own_entities[index])
+                        .is_some_and(|member| {
+                            member.garrisoned_in_id.is_none()
+                                && distance(&point(member), &point(actor)) <= radius_sq
+                        })
                 })
         })
     };
@@ -186,7 +199,7 @@ pub(super) fn reinforce(battle: &Battle, rules: &RegimentRules) -> Option<SimCom
                 || missing <= 0
                 || def.livestock_cost.is_some()
                 || group.state != RegimentState::Idle
-                || !host(&group.center)
+                || !host(group)
             {
                 return false;
             }
