@@ -196,12 +196,7 @@ impl<'a> Sites<'a> {
         if !def.footprint.blocks_movement {
             return 0;
         }
-        let mine = self.mine_entrances.iter().any(|site| plot.touches(*site));
-        let road = (plot.y - 1..=plot.y + plot.height).any(|y| {
-            (plot.x - 1..=plot.x + plot.width)
-                .any(|x| self.view.tile_terrain(x, y) == Some(TerrainType::Dirt))
-        });
-        2 * u8::from(mine) + u8::from(road)
+        u8::from(self.mine_entrances.iter().any(|site| plot.touches(*site)))
     }
 
     pub(super) fn find(
