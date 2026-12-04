@@ -2,8 +2,8 @@
 // minimap-cartography.ts), condensed to what the desktop feed carries (hud/webview/chart.rs).
 // A square chart, tile x to the right and tile y down; hud.css turns it into the field's diamond.
 //
-// In: {type:'map', w, h, terrain, elevation, models, name} once, then {type:'chart', marks, view, fog?,
-// neutral?, memory?}. Out: {type:'jump', x, y} in tiles; a right click sends {type:'order', x, y, queue}
+// In: {type:'map', w, h, terrain, elevation, models, name, regions?, regionIds?} once, then {type:'chart',
+// marks, view, fog?, neutral?, memory?}; setRegions(state.regions) with owners and capture progress. Out: {type:'jump', x, y} in tiles; a right click sends {type:'order', x, y, queue}
 // (queue with Shift) to move the selection there, and rings the spot.
 
 // Atlas pigments (minimap.ts ATLAS_INK), in chart.rs TERRAIN order.
@@ -23,6 +23,9 @@ export function createMinimap(canvas, send) {
   let map = null, inks = null, fog = '', image = null;
   let marks = [], neutral = [], memory = [], view = null, playerId = 0;
   let width = 1, height = 1, scale = 1, offsetX = 0, offsetY = 0;
+  // Regions (TASK-249 segment 3): borders traced once per map, an owner tint per tile, capture rings.
+  const tint = document.createElement('canvas').getContext('2d');
+  let borders = [], borderPath = null, regions = [], ownerKey = '';
   const pings = [];   // right-click orders still ringing
 
   // One baked colour per tile and fog state (minimap.ts bakeInks): unknown paper by coordinates alone,
@@ -81,12 +84,87 @@ export function createMinimap(canvas, send) {
     if (scale > 1.3) ctx.filter = 'blur(.7px)';
     ctx.drawImage(terrain.canvas, 0, 0, map.w * scale, map.h * scale);
     ctx.filter = 'none';
+    drawRegions();
     drawNeutral();
     drawMemory();
     drawSeats();
+    drawCaptures();
     ctx.restore();
     if (view) drawView();
     if (pings.length) drawPings();
+  }
+
+  // Region borders: every tile edge between two different regions, traced once in tiles.
+  function traceBorders() {
+    borders = [];
+    borderPath = null;
+    const r = map.regions;
+    if (!r) return;
+    const at = (x, y) => r[y * map.w + x];
+    for (let y = 0; y < map.h; y++) for (let x = 0; x < map.w; x++) {
+      const here = at(x, y);
+      if (x + 1 < map.w && at(x + 1, y) !== here) borders.push(x + 1, y, x + 1, y + 1);
+      if (y + 1 < map.h && at(x, y + 1) !== here) borders.push(x, y + 1, x + 1, y + 1);
+    }
+  }
+  // Owner tint: each held region washed in its owner's ink, repainted only when an owner changes.
+  function paintTint() {
+    const key = regions.map(g => g.ownerPlayerId ?? g.controllerPlayerId ?? '').join(',');
+    if (key === ownerKey || !map.regions) return;
+    ownerKey = key;
+    tint.canvas.width = map.w;
+    tint.canvas.height = map.h;
+    const owner = new Map(regions.map(g => [g.id, g.ownerPlayerId ?? g.controllerPlayerId]));
+    const inks = (map.regionIds ?? []).map(id => owner.get(id));
+    const image = tint.createImageData(map.w, map.h);
+    for (let i = 0; i < map.w * map.h; i++) {
+      const seat = inks[parseInt(map.regions[i], 36)];
+      if (seat == null || Number.isNaN(seat)) continue;
+      const hex = TEAM[seat % 8];
+      image.data.set([parseInt(hex.slice(1, 3), 16), parseInt(hex.slice(3, 5), 16), parseInt(hex.slice(5, 7), 16), 38], i * 4);
+    }
+    tint.putImageData(image, 0, 0);
+  }
+  function drawRegions() {
+    if (!borders.length) return;
+    if (ownerKey) ctx.drawImage(tint.canvas, 0, 0, map.w * scale, map.h * scale);
+    if (borderPath?.scale !== scale) {
+      const path = new Path2D();
+      for (let i = 0; i < borders.length; i += 4) {
+        path.moveTo(borders[i] * scale, borders[i + 1] * scale);
+        path.lineTo(borders[i + 2] * scale, borders[i + 3] * scale);
+      }
+      borderPath = { scale, path };
+    }
+    ctx.lineWidth = .8;
+    ctx.strokeStyle = 'rgb(243 233 212 / .3)';
+    ctx.stroke(borderPath.path);
+  }
+  // Each region's capture point as a small ring in its owner's ink; a point being taken gets an arc of
+  // progress in the taker's ink.
+  function drawCaptures() {
+    for (const g of regions) {
+      const x = (g.captureTile.x + .5) * scale, y = (g.captureTile.y + .5) * scale;
+      const owner = g.ownerPlayerId ?? g.controllerPlayerId;
+      ctx.beginPath();
+      ctx.arc(x, y, 3.2, 0, Math.PI * 2);
+      ctx.lineWidth = 2.6;
+      ctx.strokeStyle = OUTLINE;
+      ctx.stroke();
+      ctx.lineWidth = 1.2;
+      ctx.strokeStyle = owner == null ? 'rgb(243 233 212 / .7)' : TEAM[owner % 8];
+      ctx.stroke();
+      const p = g.capture?.progressPermille ?? 0;
+      if (p <= 0) continue;
+      ctx.beginPath();
+      ctx.arc(x, y, 6, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * p / 1000);
+      ctx.lineWidth = 3.4;
+      ctx.strokeStyle = OUTLINE;
+      ctx.stroke();
+      ctx.lineWidth = 2;
+      ctx.strokeStyle = g.capture.contested || g.capture.playerId == null ? '#f3e9d4' : TEAM[g.capture.playerId % 8];
+      ctx.stroke();
+    }
   }
 
   // Resources and wildlife (minimap-ink.ts chartNeutralInk): small squares in their own inks.
@@ -205,7 +283,10 @@ export function createMinimap(canvas, send) {
       if (message.type === 'map') {
         map = message;
         fog = '';
+        ownerKey = '';
         bake();
+        traceBorders();
+        paintTint();
         paintGround();
         resize();
         return;
@@ -219,6 +300,10 @@ export function createMinimap(canvas, send) {
       draw();
     },
     setPlayer(id) { playerId = id; },
+    setRegions(next) {
+      regions = (next ?? []).filter(g => g.captureTile);
+      if (map) paintTint();
+    },
     // The local town centre's tile position, for the back-home button.
     home() {
       const tc = map?.models.indexOf('town_center') ?? -1;

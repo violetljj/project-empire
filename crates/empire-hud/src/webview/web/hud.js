@@ -7,6 +7,7 @@ import { createCity } from './city.js';
 import { createSession } from './session.js';
 import { createForecast } from './forecast.js';
 import { createHegemony } from './hegemony.js';
+import { createDiplomacy } from './diplomacy.js';
 
 const host = window.chrome?.webview;
 // In the game the browser client's art is served as https://ui.empire/; reviewed in a plain browser
@@ -462,6 +463,8 @@ function render(next) {
   session.render(state);
   forecast.render(state);
   hegemony.render(state);
+  diplomacy.render(state);
+  minimap.setRegions(state.regions);
   requestAnimationFrame(publish);
 }
 
@@ -469,6 +472,8 @@ for (const k of ['food', 'wood', 'gold', 'stone', 'pop']) $(`ico-${k}`).innerHTM
 const city = createCity({ hudIcon, esc, put, putHtml });
 const forecast = createForecast({ esc, putHtml });
 const hegemony = createHegemony({ esc, onLayout: () => requestAnimationFrame(publish) });
+const diplomacy = createDiplomacy({ esc, send, onLayout: () => requestAnimationFrame(publish),
+  crest: civ => (has('identity', civ) ? generated('identity', civ, 'civ-crest-svg') : hudIcon('shield', 'civ-crest-svg')) });
 const session = createSession({ hudIcon, esc, send, live: !!host, onLayout: () => requestAnimationFrame(publish) });
 $('ico-idle').innerHTML = hudIcon('idle');
 $('ico-idle-mil').innerHTML = hudIcon('sword');
@@ -499,6 +504,16 @@ if (host) {
   const base = { tick: 340, playerId: 0, age: 'dark', resources: { food: 325, wood: 300, gold: 150, stone: 200 }, population: 5, populationCap: 10,
     matchEnded: false, defeated: false, names: { town_center: '城镇中心', villager: '村民', spearman: '长枪兵', archer: '弓手' },
     civId: 'aegis_kingdom', idle: { villagers: 3, military: 1 } };
+  const demoRegions = [
+    { id: 'capital', name: '王都平原', captureTile: { x: 18, y: 20 }, values: [{ kind: 'core_resource' }], ownerPlayerId: 0 },
+    { id: 'north_gold', name: '北岭金矿', captureTile: { x: 52, y: 14 }, values: [{ kind: 'rich_mine' }], ownerPlayerId: 0,
+      capture: { playerId: 2, progressPermille: 620, contested: false } },
+    { id: 'ford', name: '渡口', captureTile: { x: 46, y: 46 }, values: [{ kind: 'trade_chokepoint' }, { kind: 'strategic_pass' }],
+      capture: { playerId: 0, progressPermille: 380, contested: false } },
+    { id: 'shrine', name: '白塔圣所', captureTile: { x: 80, y: 28 }, values: [{ kind: 'sacred_site' }], capture: { progressPermille: 500, contested: true } },
+    { id: 'jade_pass', name: '金穹关', captureTile: { x: 18, y: 76 }, values: [{ kind: 'strategic_pass' }], ownerPlayerId: 1 },
+    { id: 'steppe_pasture', name: '苍原牧场', captureTile: { x: 78, y: 78 }, values: [{ kind: 'core_resource' }], ownerPlayerId: 2 },
+  ];
   const demos = {
     'demo-unit': { ...base,
       selection: [{ entityId: 10, ownerId: 0, defId: 'villager', kind: 'unit', hpPermille: 1000 }],
@@ -560,6 +575,20 @@ if (host) {
     hegemonyProgress: { economy: { guardedTradeRoutes: 3, wealth: 21_960, heldTicks: 2_180 }, diplomacy: { controlledRegions: 4, totalRegions: 8 } } };
   demos['demo-hegemony-quiet'] = { ...demos['demo-hegemony'], hegemony: { ...heg, clocks: [] } };
   demos['demo-hegemony-win'] = { ...demos['demo-hegemony-own'], outcome: { result: 'victory', reason: 'economic_hegemony', tick: 28_460 }, summary };
+  // Realms and regions: at war with the khanate, allied with the dynasty; one of our regions under siege.
+  const term = (who, key, enabled = true) => ({ id: `terms/${who}/${key}`, kind: 'terms', label: key, enabled });
+  const realms = { ...demos['demo-hegemony'], regions: demoRegions, actions: [term(2, 'peace'), term(2, 'vassal'), term(2, 'demand', false), term(2, 'yield')],
+    diplomacy: { weariness: 34, power: 4_820, locked: false,
+      seats: [{ playerId: 0, civ: '神盾王国' }, { playerId: 1, civ: '金穹王朝' }, { playerId: 2, civ: '苍原汗国' }],
+      rivals: [{ playerId: 1, civId: 'jade_dynasty', civ: '金穹王朝', relation: 'ally', weariness: 12, power: 3_900, defeated: false },
+        { playerId: 2, civId: 'steppe_khanate', civ: '苍原汗国', relation: 'war', weariness: 71, power: 5_310, defeated: false }],
+      offers: [] } };
+  demos['demo-realms'] = realms;
+  demos['demo-terms'] = { ...realms, diplomacy: { ...realms.diplomacy, offers: [
+    { id: 41, from: 2, civId: 'steppe_khanate', kind: 'vassalage', theyYield: false, cede: ['north_gold'], tribute: [{ regionId: 'ford', gold: 120, seconds: 60 }], ratePct: 15, expiresTick: 21_400 + 22 * 20 },
+    { id: 40, from: 2, civId: 'steppe_khanate', kind: 'peace', theyYield: false, cede: ['ford'], expiresTick: 21_400 + 9 * 20 }] } };
+  demos['demo-terms-favour'] = { ...realms, diplomacy: { ...realms.diplomacy, offers: [
+    { id: 52, from: 2, civId: 'steppe_khanate', kind: 'peace', theyYield: true, cede: ['steppe_pasture'], tribute: [{ regionId: 'steppe_pasture', gold: 80, seconds: 60 }], expiresTick: 21_400 + 27 * 20 }] } };
   // The archive: a quick save, two autosaves and two named saves; the list arrives after opening.
   const day = Date.parse('2026-12-04T09:00:00+08:00');
   const saves = [
@@ -583,6 +612,7 @@ if (host) {
       render({ ...demos[name], paused: true, saves: name === 'demo-archive-empty' ? [] : saves, civNames });
     }
     if (name.startsWith('demo-hegemony') && name !== 'demo-hegemony-win') document.getElementById('hegemony-chip').click();
+    if (name === 'demo-realms') document.getElementById('realms-chip').click();
   };
   addEventListener('hashchange', pick);
   pick();
@@ -595,7 +625,15 @@ if (host) {
     const d = Math.hypot(x - 18, y - 20);
     fog.push(d < 13 ? 2 : d < 26 ? 1 : 0);
   }
-  minimap.receive({ type: 'map', name: '', w: n, h: n, terrain: terrain.join(''), elevation: elevation.join(''), models: ['town_center', 'villager', 'gold_mine'] });
+  // Regions: each tile to its nearest capture point.
+  const tiles = [];
+  for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) {
+    let best = 0;
+    demoRegions.forEach((g, i) => { if (Math.hypot(x - g.captureTile.x, y - g.captureTile.y) < Math.hypot(x - demoRegions[best].captureTile.x, y - demoRegions[best].captureTile.y)) best = i; });
+    tiles.push(best.toString(36));
+  }
+  minimap.receive({ type: 'map', name: '', w: n, h: n, terrain: terrain.join(''), elevation: elevation.join(''), models: ['town_center', 'villager', 'gold_mine'],
+    regions: tiles.join(''), regionIds: demoRegions.map(g => g.id) });
   minimap.receive({ type: 'chart', fog: fog.join(''), marks: [180, 200, 0, 20, 0, 160, 220, 0, 3, 1, 210, 180, 0, 3, 1], neutral: [240, 150, 0, 10, 2],
     memory: [], view: [100, 90, 300, 90, 330, 300, 70, 300] });
   minimap.setPlayer(0);
