@@ -48,6 +48,7 @@ python tools/desktop-probe --run $r close
 - `pnpm qa:desktop` 每局冻结后依次检查 1280×720 和 1920×1080，共十组。每组要求日志无 ERROR、三栏帧差均 < 0.3、HUD 已发布该尺寸的点击区域、帧率 ≥ 60 FPS。
 - `EMPIRE_PROBE_FPS=1` 每秒记录主窗口交换链呈现帧数。QA 在冻结和 HUD 就绪后统一预热 3 秒，再用两个连续区间的总帧数除以总时长。`pnpm qa:desktop --min-fps 90` 可指定其他门槛。
 - 十景拼图和逐场报告分别位于 `tools/qa-desktop/out/overview.png` 和 `tools/qa-desktop/out/report.json`。
+- dev 配置只给本仓 crate 留行号表（panic 和回溯照样带文件与行号），依赖不带调试信息。客户端 PDB 从 527 MB 降到 129 MB，Bevy 动态库的 PDB 从 1.6 GB 降到 78 MB；改一个渲染文件后的增量编译从约 21 秒降到 10–15 秒。要用调试器逐变量查看时，临时在命令前加 `CARGO_PROFILE_DEV_DEBUG=full`，查完再去掉。这样做会让整个工作区重编一遍，要先和另一线程错开。
 - 独立工作树首次运行 `pnpm install --offline --frozen-lockfile --config.package-import-method=hardlink`，再运行 `pnpm verify:fast`。新机首次安装去掉 `--offline`。同一卷上的工作树共用 pnpm 存储中的包文件，各自保留 `node_modules` 和指向本树源码的链接。
 
 ### A. 日常快测与视觉巡检

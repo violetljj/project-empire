@@ -15,9 +15,13 @@ bevy = "0.20"
 
 [profile.dev]
 opt-level = 1
+# Line tables keep file:line in panics and backtraces. Full debuginfo made every client link write a
+# 0.5 GB PDB (1.6 GB for the Bevy dylib), which dominated incremental builds.
+debug = "line-tables-only"
 
 [profile.dev.package."*"]
 opt-level = 3
+debug = false
 
 # Load-time texture work (mip chains for glTF images) runs every time the client starts; at level 1
 # it stalls a town's first frames for seconds.
