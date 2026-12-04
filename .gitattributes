@@ -1,0 +1,2 @@
+# Bevy asset metadata is written with LF by the asset tools; keep it LF so autocrlf does not mark it changed.
+*.meta text eol=lf
