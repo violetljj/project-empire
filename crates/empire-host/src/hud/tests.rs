@@ -11,6 +11,8 @@ use empire_contracts::generated::{
 use super::*;
 use crate::input::{BattlefieldContext, Selection, frame::Frame};
 
+mod camp_controls;
+
 #[test]
 fn only_the_action_id_is_accepted_from_the_command_card() {
     let request = decode_action(r#"{"type":"action","actionId":"build/house"}"#);

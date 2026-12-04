@@ -34,6 +34,7 @@ pub struct EngineRunner {
     age_defs: Arc<[AgeDef]>,
     tech_defs: Arc<[TechDef]>,
     civilization_defs: Arc<[CivilizationDef]>,
+    packable_building_ids: Arc<[String]>,
     corpses: BTreeMap<u32, EntityView>,
     last_seen: LastSeen,
     scheduled_commands: BTreeMap<u32, Vec<SimCommand>>,
@@ -74,6 +75,10 @@ impl EngineRunner {
         let age_defs = definitions(&world.registry, "ages");
         let tech_defs = definitions(&world.registry, "techs");
         let civilization_defs = definitions(&world.registry, "civilizations");
+        let packable_building_ids = world
+            .packable_building_ids(viewer_player_id)
+            .map(str::to_owned)
+            .collect();
         let local_civilization = world
             .players
             .get(&viewer_player_id)
@@ -97,6 +102,7 @@ impl EngineRunner {
             age_defs,
             tech_defs,
             civilization_defs,
+            packable_building_ids,
             corpses: BTreeMap::new(),
             last_seen: LastSeen::default(),
             scheduled_commands: BTreeMap::new(),
@@ -251,6 +257,8 @@ impl SimRunner for EngineRunner {
         out.age_defs.clone_from(&self.age_defs);
         out.tech_defs.clone_from(&self.tech_defs);
         out.civilization_defs.clone_from(&self.civilization_defs);
+        out.packable_building_ids
+            .clone_from(&self.packable_building_ids);
         out.entities.clear();
         out.player_view = self.engine.player_view(self.viewer).map(|mut player| {
             player.match_ended = self.match_ended();
@@ -300,6 +308,19 @@ impl SimRunner for EngineRunner {
                 .and_then(|regiments| regiments.regiment_id(e.id));
             out.entities.push(actor);
         }
+        out.camps.clear();
+        out.unpack_sites.clear();
+        for (id, camp, tiles) in w.camp_views(self.viewer, |id| {
+            out.entities
+                .binary_search_by_key(&id, |actor| actor.id)
+                .is_ok()
+        }) {
+            out.camps.insert(id, camp);
+            if !tiles.is_empty() {
+                out.unpack_sites.insert(id, tiles);
+            }
+        }
+        out.slaughter_choices = w.slaughter_choices(self.viewer);
         if !self.corpses.is_empty() {
             out.entities.extend(self.corpses.values().copied());
             out.entities.sort_unstable_by_key(|actor| actor.id);

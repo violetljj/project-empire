@@ -1,4 +1,6 @@
-use empire_contracts::generated::{EntityKind, SimEvent};
+use empire_contracts::generated::{
+    DesktopCampState, DesktopCampStatePhase, EntityKind, SimEvent, Vec2i,
+};
 
 use crate::{economy::credit, engine::World, math::StateHasher};
 
@@ -153,6 +155,81 @@ fn fits(world: &World, id: u32, camp: &Camp, x: i32, y: i32) -> bool {
             let bottom = top + e.footprint_tiles_y.or(def.footprint.tiles_y).unwrap_or(1);
             x < right && y < bottom && left < x + width && top < y + height
         })
+}
+
+pub(crate) fn views(
+    world: &World,
+    viewer: i32,
+    visible: impl Fn(u32) -> bool,
+) -> Vec<(u32, DesktopCampState, Vec<Vec2i>)> {
+    let Some(state) = &world.mechanics else {
+        return Vec::new();
+    };
+    state
+        .packed
+        .iter()
+        .filter_map(|(&id, camp)| {
+            let entity = world
+                .entities
+                .get(id)
+                .filter(|e| e.hp > 0 && e.owner_id == camp.owner)?;
+            if !visible(id) {
+                return None;
+            }
+            let recipe = rules(world, camp.owner)?
+                .mechanics
+                .packable
+                .as_ref()?
+                .recipes
+                .iter()
+                .find(|recipe| recipe.building_def_id == camp.building)?;
+            let progress = |at: u32, ticks: i32| {
+                let duration = ticks.max(1) as u32;
+                let elapsed = duration.saturating_sub(at.saturating_sub(world.tick));
+                (u64::from(elapsed) * 1_000 / u64::from(duration)) as i32
+            };
+            let (phase, permille) = match camp.phase {
+                Phase::Packing { at } => (
+                    DesktopCampStatePhase::Packing,
+                    progress(at, recipe.pack_ticks),
+                ),
+                Phase::Packed => (DesktopCampStatePhase::Packed, 1_000),
+                Phase::Unpacking { at, .. } => (
+                    DesktopCampStatePhase::Unpacking,
+                    progress(at, recipe.unpack_ticks),
+                ),
+            };
+            let mut tiles = Vec::new();
+            if phase == DesktopCampStatePhase::Packed
+                && viewer == camp.owner
+                && let Some(building) = world.definition(viewer, &camp.building)
+            {
+                let left = (i64::from(entity.x)
+                    - i64::from(building.footprint.tiles_x.unwrap_or(1)) * 500)
+                    .div_euclid(1_000) as i32;
+                let top = (i64::from(entity.y)
+                    - i64::from(building.footprint.tiles_y.unwrap_or(1)) * 500)
+                    .div_euclid(1_000) as i32;
+                // This square covers the three-tile range. The authoritative check filters it.
+                for y in top - 3..=top + 3 {
+                    for x in left - 3..=left + 3 {
+                        if fits(world, id, camp, x, y) {
+                            tiles.push(Vec2i { x, y });
+                        }
+                    }
+                }
+            }
+            Some((
+                id,
+                DesktopCampState {
+                    phase,
+                    permille,
+                    building_def_id: camp.building.clone(),
+                },
+                tiles,
+            ))
+        })
+        .collect()
 }
 
 fn refund_queue(world: &mut World, id: u32, owner: i32) {

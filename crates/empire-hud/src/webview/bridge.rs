@@ -129,12 +129,23 @@ impl HudState {
         }
         match self.resolve(request, cancellations) {
             Some(HudAction::Command(command)) => host.submit(command.clone()).is_ok(),
+            Some(HudAction::Commands(commands)) => commands
+                .iter()
+                .try_for_each(|command| host.submit(command.clone()))
+                .is_ok(),
             Some(HudAction::Build(id)) => input.is_some_and(|input| {
                 input.start_building(id.clone());
                 true
             }),
             Some(HudAction::Landmark(id, order)) => input.is_some_and(|input| {
                 input.start_landmark(id.clone(), order.clone());
+                true
+            }),
+            Some(HudAction::UnpackCamp {
+                entity_id,
+                building_def_id,
+            }) => input.is_some_and(|input| {
+                input.start_unpacking(*entity_id, building_def_id.clone());
                 true
             }),
             Some(HudAction::Target(mode)) => input.is_some_and(|input| {

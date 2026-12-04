@@ -9,9 +9,9 @@ pub use empire_contracts::generated::{
 };
 use empire_contracts::{
     generated::{
-        AgeDef, CivilizationDef, DesktopDelegation, DesktopEntityActivity, DesktopHudMechanics,
-        DesktopHudNotice, DesktopHudSaveSlot, HegemonyProgress, RegionView, ResourceBundle,
-        ResourceType, SimCommand, SimEvent, TechDef, Vec2i,
+        AgeDef, CivilizationDef, DesktopCampState, DesktopDelegation, DesktopEntityActivity,
+        DesktopHudMechanics, DesktopHudNotice, DesktopHudSaveSlot, HegemonyProgress, RegionView,
+        ResourceBundle, ResourceType, SimCommand, SimEvent, TechDef, Vec2i,
     },
     map::MapDocument,
 };
@@ -122,6 +122,11 @@ pub struct WorldView {
     /// City details for this seat's homes, workplaces and residents, including its sheltered residents.
     pub city_entities: BTreeMap<u32, CityEntityView>,
     pub city_player: Option<CityPlayerView>,
+    /// Visible camp state. Only the local seat receives usable unpack coordinates.
+    pub camps: BTreeMap<u32, DesktopCampState>,
+    pub unpack_sites: BTreeMap<u32, Vec<Vec2i>>,
+    pub packable_building_ids: Arc<[String]>,
+    pub slaughter_choices: BTreeMap<u32, Vec<i32>>,
     pub mechanics: Option<DesktopHudMechanics>,
     pub delegation: Option<DesktopDelegation>,
     pub mechanic_blocked_entities: BTreeSet<String>,

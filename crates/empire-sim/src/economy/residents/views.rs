@@ -1,9 +1,37 @@
+use std::collections::BTreeMap;
+
 use empire_contracts::generated::{
-    CityNeed, NeedGap, ResidentCounts, ResidentState, WorkersView, WorkplaceOutput,
-    WorkplaceStopReason,
+    CityNeed, DesktopCampState, NeedGap, ResidentCounts, ResidentState, Vec2i, WorkersView,
+    WorkplaceOutput, WorkplaceStopReason,
 };
 
 use super::Residents;
+use crate::{engine::World, mechanics};
+
+impl World {
+    pub fn packable_building_ids(&self, owner: i32) -> impl Iterator<Item = &str> {
+        mechanics::rules(self, owner)
+            .and_then(|rules| rules.mechanics.packable.as_ref())
+            .into_iter()
+            .flat_map(|rule| {
+                rule.recipes
+                    .iter()
+                    .map(|recipe| recipe.building_def_id.as_str())
+            })
+    }
+
+    pub fn camp_views(
+        &self,
+        viewer: i32,
+        visible: impl Fn(u32) -> bool,
+    ) -> Vec<(u32, DesktopCampState, Vec<Vec2i>)> {
+        mechanics::packable::views(self, viewer, visible)
+    }
+
+    pub fn slaughter_choices(&self, owner: i32) -> BTreeMap<u32, Vec<i32>> {
+        mechanics::herd::slaughter_choices(self, owner)
+    }
+}
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct CityEntityView {
