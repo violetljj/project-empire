@@ -21,6 +21,29 @@ pub(super) fn decision_beat(tick: u32, seat: i32) -> bool {
 pub struct Personality {
     pub aggression_permille: u16,
     pub terms_floor: u16,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    endgame: Option<Endgame>,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Endgame {
+    opens_at_ticks: u32,
+    peace_deficit_permille: u16,
+    vassal_deficit_permille: u16,
+    weariness_discount_permille: u16,
+}
+
+impl Endgame {
+    fn weak(self, disadvantage: i32, weariness: i32, vassal: bool) -> bool {
+        let threshold = if vassal {
+            self.vassal_deficit_permille
+        } else {
+            self.peace_deficit_permille
+        };
+        let discount = i32::from(self.weariness_discount_permille) * weariness / 100;
+        disadvantage >= (i32::from(threshold) - discount).max(1)
+    }
 }
 
 impl Default for Personality {
@@ -43,7 +66,10 @@ struct Contact {
 }
 
 impl Controller {
-    pub fn new(personality: Personality) -> Self {
+    pub fn new(mut personality: Personality) -> Self {
+        if personality.endgame.is_none() {
+            personality.endgame = Personality::default().endgame;
+        }
         Self {
             personality,
             ..Self::default()
@@ -59,6 +85,9 @@ impl Controller {
         {
             return Vec::new();
         }
+        let endgame = self.personality.endgame.filter(|endgame| {
+            view.hegemony_progress.is_some() && view.tick >= endgame.opens_at_ticks
+        });
         let mut commands = Vec::new();
         for rival in &view.other_players {
             let id = rival.player_id;
@@ -91,6 +120,8 @@ impl Controller {
                     .is_some_and(|tick| view.tick - tick >= STALEMATE);
             let floor = i32::from(self.personality.terms_floor)
                 + i32::from(self.personality.aggression_permille / 100);
+            let need_peace = endgame
+                .is_some_and(|endgame| endgame.weak(-front.advantage, view.war_weariness, false));
             if let Some(offer) = view
                 .incoming_offers
                 .iter()
@@ -101,7 +132,10 @@ impl Controller {
                         player_id: view.player_id,
                         queued: None,
                         offer_id: offer.id,
-                        accept: front.accepts(view.player_id, view.resources.gold, offer, floor),
+                        accept: front.accepts(view.player_id, view.resources.gold, offer, floor)
+                            || endgame.is_some_and(|endgame| {
+                                front.accepts_endgame(view, rival, offer, endgame)
+                            }),
                     });
                     self.retry_at.insert(id, view.tick + RETRY);
                 }
@@ -112,7 +146,7 @@ impl Controller {
             {
                 continue;
             }
-            let subject = if front.lost > 0 || front.ours >= floor || exhausted {
+            let subject = if front.lost > 0 || front.ours >= floor || exhausted || need_peace {
                 view.player_id
             } else if front.occupied > 0 || front.theirs >= floor + 8 {
                 id
@@ -120,9 +154,17 @@ impl Controller {
                 continue;
             };
             let vassal = if subject == view.player_id {
-                front.lost >= 2 && front.ours >= 65 && front.advantage < -300
+                (front.lost >= 2 && front.ours >= 65 && front.advantage < -300)
+                    || (front.lost > 0
+                        && endgame.is_some_and(|endgame| {
+                            endgame.weak(-front.advantage, view.war_weariness, true)
+                        }))
             } else {
-                front.occupied >= 2 && front.theirs >= 65 && front.advantage > 300
+                (front.occupied >= 2 && front.theirs >= 65 && front.advantage > 300)
+                    || (front.occupied > 0
+                        && endgame.is_some_and(|endgame| {
+                            endgame.weak(front.advantage, rival.war_weariness, true)
+                        }))
             };
             commands.push(SimCommand::ProposeTerms {
                 player_id: view.player_id,
@@ -198,6 +240,30 @@ impl Front {
         }
     }
 
+    fn accepts_endgame(
+        &self,
+        view: &PlayerView,
+        rival: &PublicSeat,
+        offer: &DiplomaticOffer,
+        endgame: Endgame,
+    ) -> bool {
+        if offer.subject_id != view.player_id {
+            return offer.kind == TermsKind::Vassalage
+                && endgame.weak(self.advantage, rival.war_weariness, true);
+        }
+        let (_, gold) = regional_price(offer);
+        if view.resources.gold < gold {
+            return false;
+        }
+        match offer.kind {
+            TermsKind::Peace => endgame.weak(-self.advantage, view.war_weariness, false),
+            TermsKind::Vassalage => {
+                self.lost > 0 && endgame.weak(-self.advantage, view.war_weariness, true)
+            }
+            TermsKind::Surrender => false,
+        }
+    }
+
     fn accepts(
         &self,
         player_id: i32,
@@ -205,17 +271,7 @@ impl Front {
         offer: &DiplomaticOffer,
         floor: i32,
     ) -> bool {
-        let (land, gold) = offer.regional_terms.as_ref().map_or((0, 0), |terms| {
-            (
-                terms.cede_region_ids.as_ref().map_or(0, Vec::len) as i32,
-                terms
-                    .tribute_by_region
-                    .iter()
-                    .flatten()
-                    .map(|p| p.gold)
-                    .sum(),
-            )
-        });
+        let (land, gold) = regional_price(offer);
         if offer.subject_id != player_id {
             return land > 0 || gold > 0 || self.ours >= floor || self.theirs >= floor;
         }
@@ -229,6 +285,20 @@ impl Front {
             self.ours >= floor + price
         }
     }
+}
+
+fn regional_price(offer: &DiplomaticOffer) -> (i32, i32) {
+    offer.regional_terms.as_ref().map_or((0, 0), |terms| {
+        (
+            terms.cede_region_ids.as_ref().map_or(0, Vec::len) as i32,
+            terms
+                .tribute_by_region
+                .iter()
+                .flatten()
+                .map(|p| p.gold)
+                .sum(),
+        )
+    })
 }
 
 #[cfg(test)]
