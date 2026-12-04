@@ -85,12 +85,17 @@ def raft_deck():
             box("Seat foot on the larch deck",(side*.236,y,.309),(.048,.053,.078),TIMBER,bevel=0)
 
 
-def roof_skin():
+def roof_skin(team):
     # A low barrel of felt over two hoops, with a shadowed space underneath.
     # The shell is turned under at the edges and travels as a single soft group.
     rows = (.43,.54,.65,.76,.87,.98,1.07)
-    xs = (-1,-.77,-.44,0,.44,.77,1)
-    heights = (0,.145,.208,.234,.208,.145,0)
+    # Split each straight lower segment at a quarter of the hood's height.
+    # Matching points on both skins keep the dyed hem inside the old profile.
+    hem_height = .234/4
+    hem_x = 1 - .23*hem_height/.145
+    xs = (-1,-hem_x,-.77,-.44,0,.44,.77,hem_x,1)
+    heights = (0,hem_height,.145,.208,.234,.208,.145,hem_height,0)
+    cols = len(xs)
     roof = []
     for i,y in enumerate(rows):
         sag = .014*(i%2)
@@ -98,14 +103,21 @@ def roof_skin():
             roof.append((.34*u,y,.53+h-sag))
     n = len(roof)
     skin = roof+[(x*.975,y,z-.014) for x,y,z in roof]
-    top = [(7*i+j,7*i+7+j,7*i+8+j,7*i+j+1) for i in range(len(rows)-1) for j in range(6)]
-    border = [*range(7),*(7*i+6 for i in range(1,len(rows))),
-              *range(n-2,n-8,-1),*(7*i for i in range(len(rows)-2,0,-1))]
+    top = [(i*cols+j,(i+1)*cols+j,(i+1)*cols+j+1,i*cols+j+1)
+           for i in range(len(rows)-1) for j in range(cols-1)]
+    border = [*range(cols),*(cols*(i+1)-1 for i in range(1,len(rows))),
+              *range(n-2,n-cols-1,-1),*(cols*i for i in range(len(rows)-2,0,-1))]
     faces = top+[tuple(n+j for j in reversed(f)) for f in top]
     faces.extend((a,b,n+b,n+a) for a,b in zip(border,border[1:]+border[:1]))
-    objects = [mesh("Gathered felt hood over the afterdeck",skin,faces,FELT,smooth=True)]
+    hood = mesh("Gathered felt hood over the afterdeck",skin,faces,FELT,smooth=True)
+    hood.data.materials.append(team)
+    for face in hood.data.polygons:
+        if all(abs(xs[index % cols]) >= hem_x for index in face.vertices):
+            face.material_index = 1
+    objects = [hood]
     for i in (0,4,6):
-        objects.append(tube("Rolled seam over a hoop",[(x,y,z+.007) for x,y,z in roof[7*i:7*i+7]],
+        seam = [roof[cols*i+j] for j in (0,2,3,4,5,6,8)]
+        objects.append(tube("Rolled seam over a hoop",[(x,y,z+.007) for x,y,z in seam],
                             .010,PALE_WOOD,sides=5))
     for side in (-1,1):
         for y in (.44,1.035):
@@ -136,7 +148,7 @@ def square_standard(team):
         u=i/8
         px=x+.012+u*.235
         py=y-.015+.020*sin(tau*u)
-        verts.extend(((px,py,.938+.062*(1-abs(2*u-1))),(px,py-.008,1.335)))
+        verts.extend(((px,py,.857+.062*(1-abs(2*u-1))),(px,py-.008,1.335)))
     n=len(verts)
     front=[(2*i,2*i+2,2*i+3,2*i+1) for i in range(8)]
     perimeter=[*range(0,n,2),*range(n-1,0,-2)]
@@ -147,7 +159,7 @@ def square_standard(team):
     return ("Flag",(x,y,1.35),objects)
 
 
-def shield_panel(start, end, top, team_tab):
+def shield_panel(start, end, top, team):
     dx,dy=end[0]-start[0],end[1]-start[1]
     length=(dx*dx+dy*dy)**.5
     nx,ny=dy/length,-dx/length
@@ -159,20 +171,17 @@ def shield_panel(start, end, top, team_tab):
     verts=[point(u,out,z) for out in (-.024,.026) for u,z in shape]
     faces=[tuple(reversed(range(n))),tuple(range(n,2*n))]
     faces.extend((i,(i+1)%n,n+(i+1)%n,n+i) for i in range(n))
-    mesh("Overlapping boiled-felt pavise on the foredeck",verts,faces,FELT)
-    # A raised edge, alternately dark and pale panels, and a rounded boss
-    # remain legible all the way around the platform at game camera distance.
+    shield=mesh("Dyed felt shield with a raw felt edge",verts,faces,FELT)
+    shield.data.materials.append(team)
+    for face in shield.data.polygons:
+        if len(face.vertices) == n:
+            face.material_index = 1
     tube("Leather-bound shield crown",[point(u,.03,z) for u,z in shape[5:]],
          .015,TIMBER,sides=4)
     center=point(.50,.032,.724)
     rim=[point(.50+.042*cos(tau*k/8)/length,.033,.724+.042*sin(tau*k/8)) for k in range(8)]
     mesh("Weathered bronze shield boss",rim+[(center[0]+.024*nx,center[1]+.024*ny,center[2])],
          [(k,(k+1)%8,8) for k in range(8)]+[tuple(range(8))],"metal_copper")
-    if team_tab:
-        corners=[(.21,.812),(.79,.812),(.79,.853),(.21,.853)]
-        trim=[point(u,offset,z) for offset in (.031,.037) for u,z in corners]
-        mesh("Dyed felt stripe across the shield",trim,[(0,1,2,3),(7,6,5,4),
-             (0,4,5,1),(1,5,6,2),(2,6,7,3),(3,7,4,0)],team_tab)
 
 
 def foredeck(team):
@@ -191,7 +200,7 @@ def foredeck(team):
     mesh("Raised larch fighting deck",deck,faces,PALE_WOOD)
     for i,start in enumerate(rail):
         end=rail[(i+1)%n]
-        shield_panel(start,end,.90 if 1<=i<=4 else .86,team if i in (1,3,5) else None)
+        shield_panel(start,end,.90 if 1<=i<=4 else .86,team)
 
     # A carved, non-functional bow silhouette for the game unit. One closed
     # cutout carries both outstretched arms and the centre spine.
@@ -244,7 +253,7 @@ def build():
         float_bag(s,hide)
     raft_deck()
     team=team_cloth()
-    groups=[roof_skin(),square_standard(team),foredeck(team)]
+    groups=[roof_skin(team),square_standard(team),foredeck(team)]
     for idx,y in enumerate((-.70,-.36,-.02,.32),1):
         for side,mark in ((-1,"L"),(1,"R")):
             pivot=(side*.397,y,.307)

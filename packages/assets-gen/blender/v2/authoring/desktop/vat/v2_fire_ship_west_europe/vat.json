@@ -2,7 +2,7 @@
   "formatVersion": 1,
   "assetId": "v2_fire_ship_west_europe",
   "blenderVersion": "5.3.0",
-  "sourceSha256": "a63362da304d31edbca9a475d86d1e5061aa4da1ada96fc09bc01a8767a83436",
+  "sourceSha256": "4f141a5821922d1951d40fc3b5d1e9921c6e607a78e22f95f97b68f34a9fabfb",
   "fps": 30,
   "vertices": 3678,
   "frames": 374,
@@ -46,8 +46,8 @@
     "layout": "x=vertexIndex%width, y=(vertexIndex/width)*frames+frameIndex"
   },
   "textureBytes": {
-    "positions.png": 1576018,
-    "normals.png": 1740337
+    "positions.png": 1598305,
+    "normals.png": 1726266
   },
   "gpuBytesRgba16PlusRg16": 16506864,
   "clips": [
@@ -68,7 +68,7 @@
         "above90Degrees": 0
       },
       "worstMidpointNormalSample": {
-        "vertexId": 2906,
+        "vertexId": 3516,
         "timeSeconds": 0.15,
         "triangleAreaMm2": 17.060781478881836
       },
@@ -92,7 +92,7 @@
         "above90Degrees": 0
       },
       "worstMidpointNormalSample": {
-        "vertexId": 3052,
+        "vertexId": 2408,
         "timeSeconds": 1.6166666666666667,
         "triangleAreaMm2": 160.53314208984375
       },
@@ -116,7 +116,7 @@
         "above90Degrees": 0
       },
       "worstMidpointNormalSample": {
-        "vertexId": 3053,
+        "vertexId": 2409,
         "timeSeconds": 1.0833333333333335,
         "triangleAreaMm2": 161.07493591308594
       },
@@ -140,7 +140,7 @@
         "above90Degrees": 0
       },
       "worstMidpointNormalSample": {
-        "vertexId": 3023,
+        "vertexId": 2379,
         "timeSeconds": 1.8833333333333333,
         "triangleAreaMm2": 160.5326690673828
       },
@@ -164,7 +164,7 @@
         "above90Degrees": 0
       },
       "worstMidpointNormalSample": {
-        "vertexId": 3021,
+        "vertexId": 2377,
         "timeSeconds": 1.2166666666666668,
         "triangleAreaMm2": 161.07562255859375
       },
@@ -188,7 +188,7 @@
         "above90Degrees": 0
       },
       "worstMidpointNormalSample": {
-        "vertexId": 3021,
+        "vertexId": 2377,
         "timeSeconds": 0.6833333333333333,
         "triangleAreaMm2": 161.07415771484375
       },

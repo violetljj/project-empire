@@ -1,0 +1,275 @@
+{
+  "baseline_commit": "cd172c36",
+  "method": {
+    "source": "Left idle hero of the accepted fleet/review card, and the matching candidate render; geometrical framing is fixed by the baseline VAT.",
+    "roi_xywh": [
+      16,
+      133,
+      696,
+      272
+    ],
+    "red_roi_xywh": [
+      728,
+      133,
+      696,
+      272
+    ],
+    "foreground": "max(abs(R-232),abs(G-232),abs(B-221)) > 15",
+    "saturated_blue": "foreground and B >= 90 and B - R >= 50 and B - G > 10",
+    "visible_red": "foreground and R >= 90 and R - B >= 50 and R - G > 10",
+    "percent": "100 * saturated blue pixels / foreground pixels, compared before rounding",
+    "calibration": "Reconstructed from the six published one-decimal reference values; the original reviewer threshold script was unavailable.",
+    "thresholds": "Six published thresholds; this follow-up also checks both demolition rafts against the 3% non-fishing target."
+  },
+  "ships": {
+    "v2_cannon_galleon_steppe_nomad": {
+      "baseline_glb_sha256": "7427511866632084891d83c9c39ea39f2c39be4a93875960f73773d0efd14a84",
+      "candidate_glb_sha256": "caa1704b8530f886cd0f3f8cdb0357dcc3f56617bbe00441e83970711e1a063b",
+      "reference_percent": 0.8,
+      "threshold_percent": 3.0,
+      "baseline": {
+        "blue": {
+          "pixels": 375,
+          "foreground": 44964,
+          "percent": 0.834001
+        },
+        "red": {
+          "pixels": 3548,
+          "foreground": 44970,
+          "percent": 7.889704
+        }
+      },
+      "candidate": {
+        "blue": {
+          "pixels": 1742,
+          "foreground": 44961,
+          "percent": 3.874469
+        },
+        "red": {
+          "pixels": 4965,
+          "foreground": 44977,
+          "percent": 11.038975
+        }
+      },
+      "pass": true
+    },
+    "v2_fire_ship_steppe_nomad": {
+      "baseline_glb_sha256": "00a1f6382e37395ecdfb946854668a2cf822adc054279e5a474a72051c8fbd54",
+      "candidate_glb_sha256": "8048ee564d3a2854731b54841a89ec9bea31743a2ea3eb71f642d41122d9ccd1",
+      "reference_percent": 0.3,
+      "threshold_percent": 3.0,
+      "baseline": {
+        "blue": {
+          "pixels": 165,
+          "foreground": 60595,
+          "percent": 0.2723
+        },
+        "red": {
+          "pixels": 6594,
+          "foreground": 60573,
+          "percent": 10.886038
+        }
+      },
+      "candidate": {
+        "blue": {
+          "pixels": 1943,
+          "foreground": 60580,
+          "percent": 3.207329
+        },
+        "red": {
+          "pixels": 8363,
+          "foreground": 60584,
+          "percent": 13.803975
+        }
+      },
+      "pass": true
+    },
+    "v2_war_galley_steppe_nomad": {
+      "baseline_glb_sha256": "66c21c046e86fd8c5dde2d0ad1151e8b203b25c5bd9489ed2a9568cd6231c417",
+      "candidate_glb_sha256": "64e45553a9ba6e0c8f57db4f79a84f5bf302a0d860b677460db8345e72f88820",
+      "reference_percent": 1.9,
+      "threshold_percent": 3.0,
+      "baseline": {
+        "blue": {
+          "pixels": 875,
+          "foreground": 45585,
+          "percent": 1.919491
+        },
+        "red": {
+          "pixels": 4712,
+          "foreground": 45598,
+          "percent": 10.333787
+        }
+      },
+      "candidate": {
+        "blue": {
+          "pixels": 5745,
+          "foreground": 45600,
+          "percent": 12.598684
+        },
+        "red": {
+          "pixels": 10197,
+          "foreground": 45608,
+          "percent": 22.35792
+        }
+      },
+      "pass": true
+    },
+    "v2_transport_ship_steppe_nomad": {
+      "baseline_glb_sha256": "d628ccca4f6f7faa7bcac1c7f5bfde333b6c3c5789ee22c7f5a2585682de2281",
+      "candidate_glb_sha256": "1d919f759db99f3f74565d9da6911f91dd8caa965b680ec139e077184c24817a",
+      "reference_percent": 2.2,
+      "threshold_percent": 3.0,
+      "baseline": {
+        "blue": {
+          "pixels": 1636,
+          "foreground": 74996,
+          "percent": 2.18145
+        },
+        "red": {
+          "pixels": 8698,
+          "foreground": 75010,
+          "percent": 11.595787
+        }
+      },
+      "candidate": {
+        "blue": {
+          "pixels": 3412,
+          "foreground": 75009,
+          "percent": 4.548787
+        },
+        "red": {
+          "pixels": 10660,
+          "foreground": 75030,
+          "percent": 14.20765
+        }
+      },
+      "pass": true
+    },
+    "v2_fishing_boat_steppe_nomad": {
+      "baseline_glb_sha256": "22c1fc5fc2bdca36db2f8d6bce237a68d373ddb06a23161f9a18eedfdb30baf1",
+      "candidate_glb_sha256": "639f66e5f11cb6cd2eee06a8738bed2b612e2255d7707bd715e84a0dbf4d6d10",
+      "reference_percent": 0.5,
+      "threshold_percent": 2.0,
+      "baseline": {
+        "blue": {
+          "pixels": 208,
+          "foreground": 39981,
+          "percent": 0.520247
+        },
+        "red": {
+          "pixels": 6444,
+          "foreground": 39979,
+          "percent": 16.118462
+        }
+      },
+      "candidate": {
+        "blue": {
+          "pixels": 2763,
+          "foreground": 39977,
+          "percent": 6.911474
+        },
+        "red": {
+          "pixels": 8291,
+          "foreground": 39998,
+          "percent": 20.728536
+        }
+      },
+      "pass": true
+    },
+    "v2_fire_ship_west_europe": {
+      "baseline_glb_sha256": "a63362da304d31edbca9a475d86d1e5061aa4da1ada96fc09bc01a8767a83436",
+      "candidate_glb_sha256": "4f141a5821922d1951d40fc3b5d1e9921c6e607a78e22f95f97b68f34a9fabfb",
+      "reference_percent": 2.5,
+      "threshold_percent": 3.0,
+      "baseline": {
+        "blue": {
+          "pixels": 1826,
+          "foreground": 71729,
+          "percent": 2.545693
+        },
+        "red": {
+          "pixels": 12376,
+          "foreground": 71683,
+          "percent": 17.264902
+        }
+      },
+      "candidate": {
+        "blue": {
+          "pixels": 7534,
+          "foreground": 71683,
+          "percent": 10.510163
+        },
+        "red": {
+          "pixels": 16968,
+          "foreground": 71668,
+          "percent": 23.675839
+        }
+      },
+      "pass": true
+    },
+    "v2_demolition_raft_west_europe": {
+      "baseline_glb_sha256": "be587559b0f4fe180f98dcd30adf911958ef9e785c240ce07e6cc1766d18bf35",
+      "candidate_glb_sha256": "fea0f512acba52ad15f30571fd565b6f096fe96e7bedb1a00f4f06ee1fac36a9",
+      "reference_percent": null,
+      "threshold_percent": 3.0,
+      "baseline": {
+        "blue": {
+          "pixels": 6770,
+          "foreground": 55292,
+          "percent": 12.244086
+        },
+        "red": {
+          "pixels": 26312,
+          "foreground": 55249,
+          "percent": 47.624391
+        }
+      },
+      "candidate": {
+        "blue": {
+          "pixels": 6772,
+          "foreground": 55262,
+          "percent": 12.254352
+        },
+        "red": {
+          "pixels": 25764,
+          "foreground": 55278,
+          "percent": 46.608054
+        }
+      },
+      "pass": true
+    },
+    "v2_demolition_raft_steppe_nomad": {
+      "baseline_glb_sha256": "97312b8d03ceda4d86c1c371b800823d6629f1f6bfd25d54c25357d86231abe1",
+      "candidate_glb_sha256": "c664335b5847a344cbfa7759cc8f73218f8391937077dc66fa30cc6c600e5d98",
+      "reference_percent": null,
+      "threshold_percent": 3.0,
+      "baseline": {
+        "blue": {
+          "pixels": 1583,
+          "foreground": 39120,
+          "percent": 4.046524
+        },
+        "red": {
+          "pixels": 17302,
+          "foreground": 39126,
+          "percent": 44.221234
+        }
+      },
+      "candidate": {
+        "blue": {
+          "pixels": 1487,
+          "foreground": 39151,
+          "percent": 3.798115
+        },
+        "red": {
+          "pixels": 17618,
+          "foreground": 39155,
+          "percent": 44.995531
+        }
+      },
+      "pass": true
+    }
+  },
+  "pass": true
+}

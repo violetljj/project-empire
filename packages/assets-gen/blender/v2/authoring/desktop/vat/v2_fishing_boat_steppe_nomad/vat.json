@@ -2,7 +2,7 @@
   "formatVersion": 1,
   "assetId": "v2_fishing_boat_steppe_nomad",
   "blenderVersion": "5.3.0",
-  "sourceSha256": "22c1fc5fc2bdca36db2f8d6bce237a68d373ddb06a23161f9a18eedfdb30baf1",
+  "sourceSha256": "639f66e5f11cb6cd2eee06a8738bed2b612e2255d7707bd715e84a0dbf4d6d10",
   "fps": 30,
   "vertices": 6830,
   "frames": 374,
@@ -46,8 +46,8 @@
     "layout": "x=vertexIndex%width, y=(vertexIndex/width)*frames+frameIndex"
   },
   "textureBytes": {
-    "positions.png": 2978154,
-    "normals.png": 4083176
+    "positions.png": 2991358,
+    "normals.png": 4089369
   },
   "gpuBytesRgba16PlusRg16": 36765696,
   "clips": [
@@ -68,7 +68,7 @@
         "above90Degrees": 0
       },
       "worstMidpointNormalSample": {
-        "vertexId": 1769,
+        "vertexId": 1757,
         "timeSeconds": 1.2833333333333332,
         "triangleAreaMm2": 1250.4534912109375
       },
