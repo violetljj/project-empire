@@ -28,10 +28,38 @@
     "expectsTeamColor": true, "expectedAnimations": [], "scale": 1
   },
   {
+    "id": "v2_castle_steppe_nomad",
+    "url": "/assets/models/v2/v2_castle_steppe_nomad.glb",
+    "logicalKey": "castle", "archStyle": "steppe_nomad", "age": "castle",
+    "category": "building_landmark", "footprintTiles": [5, 5],
+    "expectsTeamColor": true, "expectedAnimations": [], "scale": 1
+  },
+  {
     "id": "v2_castle_west_europe",
     "url": "/assets/models/v2/v2_castle_west_europe.glb",
     "logicalKey": "castle", "archStyle": "west_europe", "age": "castle",
     "category": "building_landmark", "footprintTiles": [5, 5],
+    "expectsTeamColor": true, "expectedAnimations": [], "scale": 1
+  },
+  {
+    "id": "v2_chapter_house_west_europe",
+    "url": "/assets/models/v2/v2_chapter_house_west_europe.glb",
+    "logicalKey": "chapter_house", "archStyle": "west_europe", "age": "feudal",
+    "category": "building_standard", "footprintTiles": [3, 3],
+    "expectsTeamColor": true, "expectedAnimations": [], "scale": 1
+  },
+  {
+    "id": "v2_field_stakes_steppe_nomad",
+    "url": "/assets/models/v2/v2_field_stakes_steppe_nomad.glb",
+    "logicalKey": "field_stakes", "archStyle": "steppe_nomad", "age": "feudal",
+    "category": "building_standard", "footprintTiles": [1, 1],
+    "expectsTeamColor": true, "expectedAnimations": [], "scale": 1
+  },
+  {
+    "id": "v2_field_stakes_west_europe",
+    "url": "/assets/models/v2/v2_field_stakes_west_europe.glb",
+    "logicalKey": "field_stakes", "archStyle": "west_europe", "age": "feudal",
+    "category": "building_standard", "footprintTiles": [1, 1],
     "expectsTeamColor": true, "expectedAnimations": [], "scale": 1
   },
   {
@@ -46,6 +74,20 @@
     "url": "/assets/models/v2/v2_granary_west_europe.glb",
     "logicalKey": "granary", "archStyle": "west_europe", "age": "feudal",
     "category": "building_standard", "footprintTiles": [2, 2],
+    "expectsTeamColor": true, "expectedAnimations": [], "scale": 1
+  },
+  {
+    "id": "v2_guild_hall_steppe_nomad",
+    "url": "/assets/models/v2/v2_guild_hall_steppe_nomad.glb",
+    "logicalKey": "guild_hall", "archStyle": "steppe_nomad", "age": "castle",
+    "category": "building_standard", "footprintTiles": [3, 3],
+    "expectsTeamColor": true, "expectedAnimations": [], "scale": 1
+  },
+  {
+    "id": "v2_guild_hall_west_europe",
+    "url": "/assets/models/v2/v2_guild_hall_west_europe.glb",
+    "logicalKey": "guild_hall", "archStyle": "west_europe", "age": "castle",
+    "category": "building_standard", "footprintTiles": [3, 3],
     "expectsTeamColor": true, "expectedAnimations": [], "scale": 1
   },
   {
@@ -77,9 +119,51 @@
     "expectsTeamColor": true, "expectedAnimations": [], "scale": 1
   },
   {
+    "id": "v2_jousting_arena_west_europe",
+    "url": "/assets/models/v2/v2_jousting_arena_west_europe.glb",
+    "logicalKey": "jousting_arena", "archStyle": "west_europe", "age": "castle",
+    "category": "building_standard", "footprintTiles": [3, 3],
+    "expectsTeamColor": true, "expectedAnimations": [], "scale": 1
+  },
+  {
+    "id": "v2_keep_tower_west_europe",
+    "url": "/assets/models/v2/v2_keep_tower_west_europe.glb",
+    "logicalKey": "keep_tower", "archStyle": "west_europe", "age": "castle",
+    "category": "building_standard", "footprintTiles": [2, 2],
+    "expectsTeamColor": true, "expectedAnimations": [], "scale": 1
+  },
+  {
+    "id": "v2_khan_ger_fort_steppe_nomad",
+    "url": "/assets/models/v2/v2_khan_ger_fort_steppe_nomad.glb",
+    "logicalKey": "khan_ger_fort", "archStyle": "steppe_nomad", "age": "castle",
+    "category": "building_standard", "footprintTiles": [3, 3],
+    "expectsTeamColor": true, "expectedAnimations": [], "scale": 1
+  },
+  {
+    "id": "v2_landmark_castle_eco_steppe_nomad",
+    "url": "/assets/models/v2/v2_landmark_castle_eco_steppe_nomad.glb",
+    "logicalKey": "landmark_castle_eco", "archStyle": "steppe_nomad", "age": "castle",
+    "category": "building_landmark", "footprintTiles": [3, 3],
+    "expectsTeamColor": true, "expectedAnimations": [], "scale": 1
+  },
+  {
     "id": "v2_landmark_castle_eco_west_europe",
     "url": "/assets/models/v2/v2_landmark_castle_eco_west_europe.glb",
     "logicalKey": "landmark_castle_eco", "archStyle": "west_europe", "age": "castle",
+    "category": "building_landmark", "footprintTiles": [3, 3],
+    "expectsTeamColor": true, "expectedAnimations": [], "scale": 1
+  },
+  {
+    "id": "v2_landmark_castle_mil_steppe_nomad",
+    "url": "/assets/models/v2/v2_landmark_castle_mil_steppe_nomad.glb",
+    "logicalKey": "landmark_castle_mil", "archStyle": "steppe_nomad", "age": "castle",
+    "category": "building_landmark", "footprintTiles": [3, 3],
+    "expectsTeamColor": true, "expectedAnimations": [], "scale": 1
+  },
+  {
+    "id": "v2_landmark_castle_mil_west_europe",
+    "url": "/assets/models/v2/v2_landmark_castle_mil_west_europe.glb",
+    "logicalKey": "landmark_castle_mil", "archStyle": "west_europe", "age": "castle",
     "category": "building_landmark", "footprintTiles": [3, 3],
     "expectsTeamColor": true, "expectedAnimations": [], "scale": 1
   },
@@ -112,6 +196,20 @@
     "expectsTeamColor": true, "expectedAnimations": [], "scale": 1
   },
   {
+    "id": "v2_monastery_steppe_nomad",
+    "url": "/assets/models/v2/v2_monastery_steppe_nomad.glb",
+    "logicalKey": "monastery", "archStyle": "steppe_nomad", "age": "castle",
+    "category": "building_standard", "footprintTiles": [3, 3],
+    "expectsTeamColor": true, "expectedAnimations": [], "scale": 1
+  },
+  {
+    "id": "v2_monastery_west_europe",
+    "url": "/assets/models/v2/v2_monastery_west_europe.glb",
+    "logicalKey": "monastery", "archStyle": "west_europe", "age": "castle",
+    "category": "building_standard", "footprintTiles": [3, 3],
+    "expectsTeamColor": true, "expectedAnimations": [], "scale": 1
+  },
+  {
     "id": "v2_outpost_steppe_nomad",
     "url": "/assets/models/v2/v2_outpost_steppe_nomad.glb",
     "logicalKey": "outpost", "archStyle": "steppe_nomad", "age": "dark",
@@ -123,13 +221,6 @@
     "url": "/assets/models/v2/v2_outpost_west_europe.glb",
     "logicalKey": "outpost", "archStyle": "west_europe", "age": "dark",
     "category": "building_standard", "footprintTiles": [1, 1],
-    "expectsTeamColor": true, "expectedAnimations": [], "scale": 1
-  },
-  {
-    "id": "v2_monastery_steppe_nomad",
-    "url": "/assets/models/v2/v2_monastery_steppe_nomad.glb",
-    "logicalKey": "monastery", "archStyle": "steppe_nomad", "age": "castle",
-    "category": "building_standard", "footprintTiles": [3, 3],
     "expectsTeamColor": true, "expectedAnimations": [], "scale": 1
   },
   {
@@ -161,10 +252,66 @@
     "expectsTeamColor": true, "expectedAnimations": [], "scale": 1
   },
   {
+    "id": "v2_siege_workshop_steppe_nomad",
+    "url": "/assets/models/v2/v2_siege_workshop_steppe_nomad.glb",
+    "logicalKey": "siege_workshop", "archStyle": "steppe_nomad", "age": "castle",
+    "category": "building_standard", "footprintTiles": [3, 3],
+    "expectsTeamColor": true, "expectedAnimations": [], "scale": 1
+  },
+  {
+    "id": "v2_siege_workshop_west_europe",
+    "url": "/assets/models/v2/v2_siege_workshop_west_europe.glb",
+    "logicalKey": "siege_workshop", "archStyle": "west_europe", "age": "castle",
+    "category": "building_standard", "footprintTiles": [3, 3],
+    "expectsTeamColor": true, "expectedAnimations": [], "scale": 1
+  },
+  {
     "id": "v2_stone_wall_west_europe_flagged",
     "url": "/assets/models/v2/v2_stone_wall_west_europe_flagged.glb",
     "logicalKey": "stone_wall", "archStyle": "west_europe", "age": "feudal",
     "category": "building_standard", "footprintTiles": [1, 1],
+    "expectsTeamColor": true, "expectedAnimations": [], "scale": 1
+  },
+  {
+    "id": "v2_trade_waystation_steppe_nomad",
+    "url": "/assets/models/v2/v2_trade_waystation_steppe_nomad.glb",
+    "logicalKey": "trade_waystation", "archStyle": "steppe_nomad", "age": "dark",
+    "category": "building_standard", "footprintTiles": [2, 2],
+    "expectsTeamColor": true, "expectedAnimations": [], "scale": 1
+  },
+  {
+    "id": "v2_trade_waystation_west_europe",
+    "url": "/assets/models/v2/v2_trade_waystation_west_europe.glb",
+    "logicalKey": "trade_waystation", "archStyle": "west_europe", "age": "dark",
+    "category": "building_standard", "footprintTiles": [2, 2],
+    "expectsTeamColor": true, "expectedAnimations": [], "scale": 1
+  },
+  {
+    "id": "v2_treasury_vault_steppe_nomad",
+    "url": "/assets/models/v2/v2_treasury_vault_steppe_nomad.glb",
+    "logicalKey": "treasury_vault", "archStyle": "steppe_nomad", "age": "castle",
+    "category": "building_standard", "footprintTiles": [3, 3],
+    "expectsTeamColor": true, "expectedAnimations": [], "scale": 1
+  },
+  {
+    "id": "v2_treasury_vault_west_europe",
+    "url": "/assets/models/v2/v2_treasury_vault_west_europe.glb",
+    "logicalKey": "treasury_vault", "archStyle": "west_europe", "age": "castle",
+    "category": "building_standard", "footprintTiles": [3, 3],
+    "expectsTeamColor": true, "expectedAnimations": [], "scale": 1
+  },
+  {
+    "id": "v2_university_steppe_nomad",
+    "url": "/assets/models/v2/v2_university_steppe_nomad.glb",
+    "logicalKey": "university", "archStyle": "steppe_nomad", "age": "castle",
+    "category": "building_standard", "footprintTiles": [3, 3],
+    "expectsTeamColor": true, "expectedAnimations": [], "scale": 1
+  },
+  {
+    "id": "v2_university_west_europe",
+    "url": "/assets/models/v2/v2_university_west_europe.glb",
+    "logicalKey": "university", "archStyle": "west_europe", "age": "castle",
+    "category": "building_standard", "footprintTiles": [3, 3],
     "expectsTeamColor": true, "expectedAnimations": [], "scale": 1
   },
   {

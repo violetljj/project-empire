@@ -139,11 +139,53 @@ def calling_drum():
              .021, TIMBER, sides=6)
 
 
+def prayer_gallery():
+    # A square trestle rises from the rear of the ger. Splayed feet bear on
+    # the ground and the timberwork above the felt roof is open to the wind.
+    x, y = -.42, .72
+    for dx in (-1, 1):
+        for dy in (-1, 1):
+            beam("Larch leg of the rear chapter gallery",
+                 (x+dx*.39, y+dy*.34, .08), (x+dx*.31, y+dy*.28, 3.36),
+                 .091, .091, TIMBER, bevel=0)
+    for dy in (-.28, .28):
+        beam("Laced diagonal of the open gallery", (x-.33, y+dy, 1.56),
+             (x+.32, y+dy, 2.56), .061, .066, PALE_WOOD, bevel=0)
+    for dx in (-.32, .32):
+        beam("Knee of the gallery frame", (x+dx, y-.28, 2.13),
+             (x+dx, y+.27, 2.60), .061, .065, PALE_WOOD, bevel=0)
+    box("Lower gallery beam ends and floor", (x, y, 2.61),
+        (.89, .80, .14), TIMBER, bevel=.009)
+    box("Upper chamber wrapped in dark wool", (x, y, 2.96),
+        (.627, .565, .55), "cloth_wool", bevel=0)
+    for side in (-1, 1):
+        box("Narrow raised windows of the felt gallery", (x, y+side*.286, 3.10),
+            (.47, .019, .12), TIMBER, bevel=0)
+        box("Window cut into the upper side", (x+side*.318, y, 3.10),
+            (.018, .39, .12), TIMBER, bevel=0)
+
+    outline = [(-1,-.78),(-.82,-1),(.82,-1),(1,-.78),
+               (1,.78),(.82,1),(-.82,1),(-1,.78)]
+    courses = [(.53, .476, 3.30), (.54, .484, 3.35), (.30, .248, 3.56),
+               (.13, .11, 3.84), (.045, .041, 3.97)]
+    vertices = [(x+dx*width, y+dy*depth, z) for width,depth,z in courses for dx,dy in outline]
+    faces = []
+    for row in range(len(courses)-1):
+        for i in range(8):
+            j = (i+1) % 8
+            faces.append((row*8+i,row*8+j,(row+1)*8+j,(row+1)*8+i))
+    faces.append(tuple(range(32,40)))
+    mesh("Rectangular felt hood pinched over the narrow ridge", vertices, faces, FELT)
+    beam("Pale larch ridge keeper", (x-.085, y, 3.97), (x+.085, y, 3.97),
+         .055, .056, PALE_WOOD, bevel=.006)
+
+
 def build(footprint, review):
     foundation("Trampled court of the chapter hall", footprint, .078, "earth_rammed")
     hall_body()
     felt_roof()
     calling_drum()
+    prayer_gallery()
     # The split in the entry remains visible alongside the player's door-hanging.
     banner(STYLE, review, (CENTER[0]-.185, CENTER[1]-.956, 1.174), .27, .64)
     banner(STYLE, review, (-.97, -.82, 1.39), .46, .66, floor=.08)

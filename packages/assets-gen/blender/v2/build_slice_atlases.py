@@ -25,10 +25,21 @@ from finish import (attach_geometry_ao, bake_scene_geometry, bake_surface_repeat
 
 ATLAS = HERE / "authoring/building-atlases"
 WORKSHOPS = {
-    "v2_castle_west_europe": "task263_castle",
-    "v2_landmark_castle_eco_west_europe": "task263_eco",
-    "v2_monastery_steppe_nomad": "task263_monastery",
+    "v2_castle_west_europe": ("task263_castle", "build"),
+    "v2_landmark_castle_eco_west_europe": ("task263_eco", "build"),
+    "v2_monastery_steppe_nomad": ("task263_monastery", "build"),
 }
+for style, module, keys in (
+    ("west_europe", "task263_west_military",
+     ("siege_workshop", "keep_tower", "chapter_house", "jousting_arena", "landmark_castle_mil")),
+    ("west_europe", "task263_west_civic",
+     ("monastery", "university", "guild_hall", "treasury_vault", "trade_waystation", "field_stakes")),
+    ("steppe_nomad", "task263_steppe_military",
+     ("castle", "siege_workshop", "khan_ger_fort", "landmark_castle_mil", "field_stakes")),
+    ("steppe_nomad", "task263_steppe_civic",
+     ("university", "guild_hall", "treasury_vault", "trade_waystation", "landmark_castle_eco")),
+):
+    WORKSHOPS.update({f"v2_{key}_{style}": (module, key) for key in keys})
 
 
 def build(entry, root, work):
@@ -36,7 +47,8 @@ def build(entry, root, work):
     footprint = entry["footprintTiles"]
     limit = 25_000 if entry["category"] == "building_landmark" else 8_000
     bpy.ops.wm.read_factory_settings(use_empty=True)
-    importlib.import_module(WORKSHOPS[identity]).build(footprint, work)
+    module, function = WORKSHOPS[identity]
+    getattr(importlib.import_module(module), function)(footprint, work)
     model = join_architecture(identity)
     # Outward-facing masonry, planks and timbers are solids. Keep the exposed
     # backs of felt sheets, drumheads, pennants and their applied heraldry.

@@ -83,7 +83,7 @@ def keep_gallery(x, y, span, axis):
     radius = .155
     half = span/2
     offset = span*.235
-    base, spring, crown = 2.04, 2.61, 2.90
+    base, spring, crown = 3.39, 3.96, 4.25
     size = lambda w: (w, .22, crown-base) if ux else (.22, w, crown-base)
     for a, b in ((-half, -offset-radius), (-offset+radius, offset-radius),
                  (offset+radius, half)):
@@ -105,33 +105,41 @@ def keep(review):
                   [(2.17, 2.06, .12, .14), (2.17, 2.06, .38, .14),
                    (1.88, 1.78, .81, .07)], RUBBLE)
     stone_courses("Thick ashlar lower chamber", x, y,
-                  [(width, depth, .73, .065), (width, depth, 2.04, .055)], STONE)
+                  [(width, depth, .73, .065), (width, depth, 3.39, .055)], STONE)
+    recess = plain("Unlit lambent window in the donjon", (.043, .035, .029), .90)
+    for offset in (-.46, .46):
+        box("Narrow window in the extra chamber", (x+offset, front-.012, 2.58),
+            (.104, .04, .41), recess, bevel=.01)
+        box("Splayed limestone sill", (x+offset, front-.031, 2.35),
+            (.25, .11, .074), LIMESTONE)
+        box("Window in the side chamber", (flank+.012, y+offset, 2.58),
+            (.04, .104, .41), recess, bevel=.01)
     keep_gallery(x, front+.10, width, (1, 0))
     keep_gallery(flank-.10, y, depth-.21, (0, 1))
-    box("Rear masonry wall of donjon", (x, y+depth/2-.11, 2.47), (width, .22, .86), STONE)
-    box("West masonry wall of donjon", (x-width/2+.11, y, 2.47), (.22, depth, .86), STONE)
-    for z in (1.27, 1.95):
+    box("Rear masonry wall of donjon", (x, y+depth/2-.11, 3.82), (width, .22, .86), STONE)
+    box("West masonry wall of donjon", (x-width/2+.11, y, 3.82), (.22, depth, .86), STONE)
+    for z in (1.27, 1.95, 3.30):
         stone_courses("Weathered string course", x, y,
                       [(width, depth, z, .06), (width+.07, depth+.07, z+.04, .065),
                        (width+.07, depth+.07, z+.092, .065)], LIMESTONE)
     stone_courses("Overhanging corbelled wall walk", x, y,
-                  [(width, depth, 2.87, .055), (2.08, 1.99, 2.99, .065),
-                   (2.08, 1.99, 3.10, .065)], LIMESTONE)
-    box("Weathertight roof of the fighting deck", (x, y, 3.101),
+                  [(width, depth, 4.22, .055), (2.08, 1.99, 4.34, .065),
+                   (2.08, 1.99, 4.45, .065)], LIMESTONE)
+    box("Weathertight roof of the fighting deck", (x, y, 4.451),
         (1.86, 1.76, .039), WOOD, bevel=.008)
-    square_walk(x, y, 1.90, 1.81, 3.08, .37, 4)
+    square_walk(x, y, 1.90, 1.81, 4.43, .37, 4)
     for t in (-.70, -.23, .23, .70):
-        box("Machicolation support at the front", (x+t, front-.068, 2.82),
+        box("Machicolation support at the front", (x+t, front-.068, 4.17),
             (.13, .20, .20), STONE, bevel=.020)
-        box("Machicolation support at the flank", (flank+.065, y+t, 2.82),
+        box("Machicolation support at the flank", (flank+.065, y+t, 4.17),
             (.20, .13, .20), STONE, bevel=.020)
     # The cap-house shelters the stair without obscuring the square merlons in front.
     cx, cy = x-.55, y+.47
-    box("Stair cap-house", (cx, cy, 3.36), (.73, .77, .54), WALL, bevel=.026)
-    gable(cx, cy-.385, 3.60, .71, .45)
-    gable(cx, cy+.385, 3.60, .71, .45)
-    roof(cx, cy, 3.60, .90, .99, .47, rafters=3)
-    banner("west_europe", review, (x, front-.09, 2.69), .45, .85)
+    box("Stair cap-house", (cx, cy, 4.71), (.73, .77, .54), WALL, bevel=.026)
+    gable(cx, cy-.385, 4.95, .71, .45)
+    gable(cx, cy+.385, 4.95, .71, .45)
+    roof(cx, cy, 4.95, .90, .99, .47, rafters=3)
+    banner("west_europe", review, (x, front-.09, 4.04), .45, .85)
 
 
 def gate_tower(x, y):

@@ -36,38 +36,53 @@ def arched_panel(name, origin, along, bottom, spring, radius, surface):
     return prism(name, [(-radius, bottom), (radius, bottom), *curve], origin, along, .035, surface)
 
 
-def bell_lantern(x, y):
-    # The shaft emerges through the nave's ridge rather than balancing on its tiles.
-    profile_z("Octagonal crossing shaft", [(.415, 1.45), (.415, 2.10), (.45, 2.145),
-              (.45, 2.20), (.395, 2.225)], STONE, center=(x, y), sides=8, cap=True)
-    for i in range(8):
-        a, b = tau*i/8, tau*(i+1)/8
-        start = (x+.384*cos(a), y+.384*sin(a))
-        end = (x+.384*cos(b), y+.384*sin(b))
-        cx, cy = start
-        profile_z("Bell chamber limestone shaft", [(.062, 2.20), (.063, 2.24), (.044, 2.265),
-                  (.040, 2.50), (.068, 2.53), (.068, 2.56)], LIMESTONE,
-                  center=start, sides=8, cap=True)
-        mid = (a+b)/2
-        face = ((cx+end[0])/2, (cy+end[1])/2)
-        archivolt(face, (-sin(mid), cos(mid)), 2.55, .103, .047, .087, LIMESTONE, stones=7)
-    profile_z("Overhanging lantern cornice", [(.396, 2.67), (.433, 2.68), (.458, 2.72),
-              (.458, 2.755)], STONE, center=(x, y), sides=8, cap=True)
-    beam("Oak headstock", (x-.35, y, 2.615), (x+.35, y, 2.615), .075, .08, WOOD)
-    profile_z("Hollow flared bell", [(.019, 2.60), (.078, 2.58), (.096, 2.51),
-              (.114, 2.435), (.160, 2.405), (.159, 2.383), (.139, 2.384), (.083, 2.442)],
-              COPPER, center=(x, y), sides=20)
-    profile_z("Clapper", [(.018, 2.44), (.018, 2.385), (.033, 2.374), (.023, 2.352)],
-              "metal_iron", center=(x, y), sides=8, cap=True)
-    profile_z("Swept slate lantern cap", [(.494, 2.748), (.495, 2.787), (.386, 2.851),
-              (.142, 3.084), (.046, 3.22)], SLATE, center=(x, y), sides=8, cap=True)
-    for i in range(8):
-        angle = tau*i/8
-        beam("Standing seam of the octagonal cap", (x+.386*cos(angle), y+.386*sin(angle), 2.851),
-             (x+.047*cos(angle), y+.047*sin(angle), 3.226), .018, .019, "metal_iron", bevel=0)
-    profile_z("Turned copper finial", [(.045, 3.215), (.026, 3.25), (.055, 3.28),
-              (.038, 3.32), (.012, 3.36), (.005, 3.425)], COPPER,
-              center=(x, y), sides=12, cap=True)
+def bell_tower(x, y):
+    # The west-front mass carries down behind the existing portal and rose window.
+    box("Square west tower shaft", (x, y, 1.68), (1.015, 1.015, 3.05), STONE, bevel=.022)
+    box("Dressed belt above the old gable", (x, y, 2.29), (1.058, 1.058, .105), LIMESTONE)
+    for side in (-1, 1):
+        for off in (-.455, .455):
+            box("Squared tower arris", (x+off, y+side*.455, 2.64), (.135, .143, .94), LIMESTONE)
+        for axis in ((1, 0), (0, 1)):
+            dx, dy = axis
+            face = (x-side*dy*.513, y+side*dx*.513)
+            for off in (-.153, .153):
+                light = (face[0]+dx*off, face[1]+dy*off)
+                arched_panel("Recess in the tower ringing room", light, axis, 2.44, 2.76, .065, WOOD)
+                archivolt(light, axis, 2.76, .070, .038, .064, LIMESTONE, stones=5)
+    box("Abacus below the open bell chamber", (x, y, 3.115), (1.118, 1.118, .144), LIMESTONE)
+    for dx in (-.433, .433):
+        for dy in (-.433, .433):
+            box("Masonry corner of the square belfry", (x+dx, y+dy, 3.487),
+                (.213, .213, .614), STONE, bevel=.013)
+            box("Bell arcade capital", (x+dx, y+dy, 3.64), (.263, .263, .097), LIMESTONE)
+    for side in (-1, 1):
+        for dx, dy in ((1, 0), (0, 1)):
+            face = (x-side*dy*.431, y+side*dx*.431)
+            archivolt(face, (dx, dy), 3.645, .309, .115, .185, LIMESTONE, stones=11)
+    beam("Oak bell headstock", (x-.47, y, 3.813), (x+.47, y, 3.813), .095, .105, WOOD)
+    profile_z("Hollow cast bronze bell", [(.048, 3.773), (.143, 3.70), (.168, 3.59),
+              (.219, 3.465), (.278, 3.429), (.275, 3.387), (.243, 3.39), (.142, 3.505)],
+              COPPER, center=(x, y), sides=24)
+    profile_z("Bronze clapper visible beneath the bell", [(.022, 3.50), (.024, 3.384),
+              (.048, 3.356), (.031, 3.32)], COPPER, center=(x, y), sides=10, cap=True)
+    box("Belfry eave cornice", (x, y, 4.084), (1.149, 1.149, .117), STONE)
+    # Square-plan slate spire, with a change of pitch just above the overhanging skirt.
+    rings = ((.613, 4.126), (.613, 4.17), (.478, 4.246), (.159, 4.788), (.052, 4.92))
+    verts = [(x+dx*r, y+dy*r, z) for r, z in rings for dx, dy in
+             ((-1, -1), (1, -1), (1, 1), (-1, 1))]
+    faces = [(3, 2, 1, 0), tuple(range(len(verts)-4, len(verts)))]
+    for i in range(len(rings)-1):
+        for j in range(4):
+            a, b = 4*i+j, 4*i+(j+1)%4
+            faces.append((a, b, b+4, a+4))
+    mesh("Four-sided slate spire", verts, faces, SLATE)
+    for dx in (-1, 1):
+        for dy in (-1, 1):
+            beam("Lead roll along spire hip", (x+dx*.478, y+dy*.478, 4.248),
+                 (x+dx*.053, y+dy*.053, 4.925), .024, .025, "metal_iron", bevel=0)
+    profile_z("Turned finial at the crown", [(.065, 4.913), (.034, 4.95), (.048, 4.969),
+              (.014, 5.005), (.004, 5.051)], COPPER, center=(x, y), sides=12, cap=True)
 
 
 def rose_window(x, y, z):
@@ -183,7 +198,7 @@ def cloister():
 def build(footprint, review):
     foundation("Refaced paving around the abbey precinct", footprint, .091, "stone_rough")
     nave()
-    bell_lantern(-.50, .45)
+    bell_tower(-.50, -.594)
     cloister()
     # Keep the projecting front pennants of the merchant vault on the new entrance.
     for x in (-1.035, .030):
