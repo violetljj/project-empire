@@ -44,14 +44,21 @@ pub(super) fn prepare_body(
     if base == 0 {
         return None;
     }
+    let owner = world.players.get(&e.owner_id);
     let p = TravelProfile {
         mask: def.footprint.passability_mask,
-        team: world.players.get(&e.owner_id).map(|p| p.team),
+        team: owner.map(|p| p.team),
         radius: def.footprint.radius_milli.unwrap_or(300),
         excluded_tiles: None,
     };
     let radius = hull_separation_radius(Some(p.radius), p.mask);
-    let mut speed = effective_speed(world, e, def, base);
+    let mut speed = effective_speed(
+        world,
+        e,
+        def,
+        base,
+        owner.is_some_and(|p| p.active_edict_ticks != 0),
+    );
     let pos = position(e);
     let revision = world.nav.revision as i32;
     m.observe_head(e, false);
@@ -104,11 +111,7 @@ pub(super) fn prepare_body(
     Some(AgentSetup { a, profile: p })
 }
 
-fn effective_speed(world: &World, e: &Entity, def: &EntityDef, base: i32) -> i32 {
-    let edict = world
-        .players
-        .get(&e.owner_id)
-        .is_some_and(|p| p.active_edict_ticks != 0);
+fn effective_speed(world: &World, e: &Entity, def: &EntityDef, base: i32, edict: bool) -> i32 {
     let mut speed = base;
     if e.active_ability_ticks != 0 || edict || !e.garrisoned_ids.is_empty() {
         let skill_pct = ability_effects(world, e).map_or(0, |a| a.speed_pct);
@@ -127,11 +130,13 @@ fn effective_speed(world: &World, e: &Entity, def: &EntityDef, base: i32) -> i32
             * i64::from((100 + skill_pct + edict_pct).max(0))
             / 10_000) as i32;
     }
-    let mut pct = seasonal_movement_pct(
-        world,
-        e,
-        world.influence_bonuses.get(&e.id).copied().unwrap_or(0),
-    );
+    let mut pct = world.season.map_or(0, |_| {
+        seasonal_movement_pct(
+            world,
+            e,
+            world.influence_bonuses.get(&e.id).copied().unwrap_or(0),
+        )
+    });
     match e.tactical_formation {
         Some(FormationType::Box) => pct -= 8,
         Some(FormationType::Flank) => pct += 8,
