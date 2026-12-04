@@ -7,6 +7,26 @@ use super::*;
 mod regiments;
 
 #[test]
+fn two_civs_publishes_aegis_estate_mechanics() {
+    let (host, _) = crate::scenarios::spawn(
+        "two_civs",
+        blackwood::TEST_REGISTRY,
+        crate::SimSpeed::Normal,
+        true,
+    )
+    .expect("open two_civs as Aegis");
+    let view = host.sample_view();
+    let estate = view
+        .current
+        .local_civilization
+        .as_deref()
+        .and_then(|civilization| civilization.mechanics.as_ref())
+        .and_then(|mechanics| mechanics.estate.as_ref())
+        .expect("Aegis estate mechanics in the local view");
+    assert_eq!(estate.manor_def_id, "estate_manor");
+}
+
+#[test]
 fn city_hud_only_publishes_the_viewing_seats_economy() {
     use crate::hud::HudState;
     use empire_contracts::{
