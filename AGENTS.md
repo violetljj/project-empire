@@ -115,6 +115,11 @@ Bevy 编译又重又贵，而且 `check`、`clippy`、`build`、`test`、`releas
 | 里程碑合并 | `cargo clippy --workspace -- -D warnings` + `cargo test --workspace` + `pnpm verify` | 是 |
 
 - 所有 cargo 命令只用一份共享缓存 `E:\rtx\target`，不另设 `CARGO_TARGET_DIR`，不在命令行另加 `--features`（开发特性固定在 Cargo.toml 的默认值里，见 TASK-243）。
+- **编译排队与限核**：凡是编译、测试、clippy 或长局，一律经 `node tools/job-lock/cli.mjs run --name <标签> -- cargo ...` 排队，两条线程不能同时编译。cargo 统一加 `--jobs 8`，长局线程池不超过 8，避免把本机（18 核）吃满。
+- **编译配置一改就全量重编**：`Cargo.toml` 的 `[profile.*]`、`.cargo/config.toml`、依赖版本和默认特性，只要改了任何一项，Bevy 就要整体重编（约 15 分钟）。这类改动由主代理趁另一条线程空闲时做，推送后在转发里通知对方。收到通知后，另一条线程必须先把分支 rebase 到 `origin/main` 再编译；用旧配置编一次，双方都得再全量重编一遍。
+- **dev 只留行号表**（2026-12-05 起）：本仓 crate 的 `debug = "line-tables-only"`，依赖不带调试信息。panic 和回溯照常带文件与行号。需要调试器逐变量查看时，临时设 `CARGO_PROFILE_DEV_DEBUG=full`；这同样会触发全量重编，先和另一条线程错开，用完即撤。
+- **`.meta` 固定为 LF**：`.gitattributes` 已为 `*.meta` 指定 `eol=lf`。如果 `git status` 又列出大批 `.meta`，而 `git diff` 为空，那只是索引里记的文件状态过期了：运行 `git add -- <这些文件>` 刷新即可，暂存区不会产生改动。不要提交只改了换行符的 `.meta`。
+- **cargo 收尾清扫**：本机的 `cargo.cmd` 会把 build、test、check、clippy 转交给 `tools/clean-workspace/cargo-build.mjs`，结束后清扫共享缓存，删除已不再引用的编译单元。清扫阈值为：共享 target 超过 35 GB，或 E 盘剩余不足 20 GB 时，立即清扫。
 - 在引擎里审资产，直接运行共享缓存里已编好的客户端；资产在运行时加载，换模型不需要重编。
 - 未编译验证的代码不放进 `E:\rtx` 工作区；主代理在 `E:\rtx-art` 工作树开发，验证后再合入。
 - 常驻工作树只保留 `E:\rtx` 和 `E:\rtx-art`。临时工作树合并当天由创建者移除，并清理该树独有的 target 产物。
