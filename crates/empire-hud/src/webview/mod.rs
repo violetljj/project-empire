@@ -184,6 +184,9 @@ fn pump(
         telemetry.focus_battlefield += 1;
         let _ = active.push(r#"{"type":"blur"}"#);
     }
+    if active.pointer.take_field_press() {
+        let _ = active.push(r#"{"type":"field"}"#);
+    }
     telemetry.hud_left_presses = active.pointer.left_presses();
     while let Some(message) = active.receive() {
         match message {

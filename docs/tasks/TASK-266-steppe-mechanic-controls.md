@@ -24,6 +24,11 @@
    - `permille` 是当前阶段的进度。
    - 主代理会用这个字段画收拢和展开的过程，并在选中车队时显示它原本是什么建筑。
 
+5. **补充（2026-12-05）：本方文明机制字段。** 文明机制写在 `desktop_civilization_mechanics` 钩子的参数里，不在文明表的行上，所以 `WorldView.local_civilization.mechanics` 一直是空的，主代理画庄园半径环时拿不到数据。
+   - 在 `mechanics/mod.rs` 加一个公开只读函数，返回某座位的 `CivMechanics`（克隆 `civilization_rules` 里的 `mechanics`）。
+   - 在 `EngineRunner::new` 组装 `local_civilization` 时，若 `mechanics` 为空，就用这个函数补上。
+   - 加一条单测：`two_civs` 圣盾座位的 `local_civilization.mechanics.estate.manor_def_id == "estate_manor"`。
+
 ## 核心约定
 
 - 按钮文字和图标的风格由主代理定；你只需给出 action id 和中文 label。图标先借 `carry` 和 `food`。
@@ -35,7 +40,7 @@
 - Allowed：
   - `crates/empire-host/src/hud/**`
   - `crates/empire-client/src/input/**`
-  - `crates/empire-host/src/engine_runner/**`，以及 `crates/empire-sim` 里组装视图的代码（`economy/residents/views.rs`；在 `mechanics/packable.rs` 里只许加一个只读查询函数），都只为 `camp` 字段
+  - `crates/empire-host/src/engine_runner/**`，以及 `crates/empire-sim` 里组装视图的代码（`economy/residents/views.rs`；在 `mechanics/packable.rs` 与 `mechanics/mod.rs` 里各只许加一个只读查询函数），只为 `camp` 字段和第 5 条
   - `packages/contracts/**`，以及由 `tools/contract-gen` 生成的 `crates/empire-contracts/src/generated/**`
   - `tmp/task-266/**`
 - Forbidden：`crates/empire-render/**`、`crates/empire-hud/**`、`packages/sim`、`mechanics/**` 的规则行为、`docs/`。

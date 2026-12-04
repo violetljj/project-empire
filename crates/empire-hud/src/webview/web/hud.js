@@ -8,6 +8,7 @@ import { createSession } from './session.js';
 import { createForecast } from './forecast.js';
 import { createHegemony } from './hegemony.js';
 import { createDiplomacy } from './diplomacy.js';
+import { createMechanics } from './mechanics.js';
 
 const host = window.chrome?.webview;
 // In the game the browser client's art is served as https://ui.empire/; reviewed in a plain browser
@@ -130,7 +131,7 @@ function renderSpeed() {
   // A host that publishes no speed cannot change it: no control rather than a dead one.
   group.hidden = typeof state.speed !== 'number';
   if (group.hidden) return;
-  for (const button of group.children) {
+  for (const button of group.querySelectorAll('.speed-btn')) {
     const value = Number(button.dataset.speed);
     const on = value === 0 ? !!state.paused : Math.abs(value - state.speed) < 1e-3;
     if (button.classList.contains('active') !== on) {
@@ -464,6 +465,7 @@ function render(next) {
   forecast.render(state);
   hegemony.render(state);
   diplomacy.render(state);
+  mechanics.render(state);
   minimap.setRegions(state.regions);
   requestAnimationFrame(publish);
 }
@@ -472,6 +474,7 @@ for (const k of ['food', 'wood', 'gold', 'stone', 'pop']) $(`ico-${k}`).innerHTM
 const city = createCity({ hudIcon, esc, put, putHtml });
 const forecast = createForecast({ esc, putHtml });
 const hegemony = createHegemony({ esc, onLayout: () => requestAnimationFrame(publish) });
+const mechanics = createMechanics({ esc, send, onLayout: () => requestAnimationFrame(publish), icon: (set, name) => generated(set, name, 'hud-svg') });
 const diplomacy = createDiplomacy({ esc, send, onLayout: () => requestAnimationFrame(publish),
   crest: civ => (has('identity', civ) ? generated('identity', civ, 'civ-crest-svg') : hudIcon('shield', 'civ-crest-svg')) });
 const session = createSession({ hudIcon, esc, send, live: !!host, onLayout: () => requestAnimationFrame(publish) });
@@ -495,6 +498,9 @@ if (host) {
     } else if (e.data?.type === 'state') { minimap.setPlayer(e.data.playerId); render(e.data); }
     else if (e.data?.type === 'ui') session.receive(e.data);
     else if (e.data?.type === 'blur') document.activeElement?.blur();
+    // A press on the battlefield never reaches the page: it stands in as an outside press for every sheet
+    // that closes on one (realms, hegemony, ages, deputies).
+    else if (e.data?.type === 'field') document.body.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }));
   });
   // Tell the host this page is listening (a hot reload replaces the page mid-session).
   send({ type: 'ready' });
@@ -584,6 +590,16 @@ if (host) {
         { playerId: 2, civId: 'steppe_khanate', civ: '苍原汗国', relation: 'war', weariness: 71, power: 5_310, defeated: false }],
       offers: [] } };
   demos['demo-realms'] = realms;
+  // Ages and mechanics: the khanate two thirds of the way to feudal on plunder and food, herds and a camp
+  // on the move, the economy handed to the deputy; Aegis ready to advance on prosperity with a branch.
+  demos['demo-steppe'] = { ...demos['demo-hegemony'], civId: 'steppe_khanate', delegation: { economy: true, military: false, diplomacy: false },
+    mechanics: { plunderBalance: 820, pastures: [{ pastureId: 1, livestockCount: 9, capacity: 12 }, { pastureId: 2, livestockCount: 12, capacity: 12 }],
+      ageProgress: { targetAge: 'feudal', current: 1_220, threshold: 1_800, sources: [{ kind: 'plunder', points: 820 }, { kind: 'food', points: 400 }] },
+      packedBuildingCount: 2 } };
+  demos['demo-aegis-ready'] = { ...demos['demo-hegemony'], delegation: { economy: false, military: false, diplomacy: false }, age: 'feudal',
+    mechanics: { plunderBalance: 0, pastures: [], packedBuildingCount: 0,
+      ageProgress: { targetAge: 'castle', current: 2_400, threshold: 2_400, sources: [{ kind: 'prosperity', points: 2_400 }] },
+      pendingAgeBranch: { targetAge: 'castle', choices: [{ id: 'knights', displayName: '骑士团' }, { id: 'monastic', displayName: '修道会' }] } } };
   demos['demo-terms'] = { ...realms, diplomacy: { ...realms.diplomacy, offers: [
     { id: 41, from: 2, civId: 'steppe_khanate', kind: 'vassalage', theyYield: false, cede: ['north_gold'], tribute: [{ regionId: 'ford', gold: 120, seconds: 60 }], ratePct: 15, expiresTick: 21_400 + 22 * 20 },
     { id: 40, from: 2, civId: 'steppe_khanate', kind: 'peace', theyYield: false, cede: ['ford'], expiresTick: 21_400 + 9 * 20 }] } };
@@ -613,6 +629,8 @@ if (host) {
     }
     if (name.startsWith('demo-hegemony') && name !== 'demo-hegemony-win') document.getElementById('hegemony-chip').click();
     if (name === 'demo-realms') document.getElementById('realms-chip').click();
+    if (name === 'demo-steppe') mechanics.open.deputy();
+    if (name === 'demo-aegis-ready') mechanics.open.ledger();
   };
   addEventListener('hashchange', pick);
   pick();

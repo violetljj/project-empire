@@ -1,0 +1,156 @@
+// Ages, civilisation mechanics and the deputies (TASK-249 segment 4, main agent):
+// - the crown's age line carries the road to the next age as a hairline; clicking it opens a ledger of
+//   where the progress comes from (prosperity, plunder, food, ...) and what is left;
+// - the steppe's own measures sit after population in the bar: plunder, the herds, camps on the move;
+// - a 副官 chip opens three switches that hand economy, war or diplomacy to the AI deputy and back.
+//
+// In: state.mechanics = { plunderBalance, pastures: [{ pastureId, livestockCount, capacity }],
+//       ageProgress?: { targetAge, current, threshold, sources: [{ kind, points }] },
+//       pendingAgeBranch?: { targetAge, choices: [{ id, displayName }] }, packedBuildingCount },
+//     state.delegation = { economy, military, diplomacy }, state.playerId.
+// Out: {type:'command', command: {type:'set_delegation', playerId, module, delegated}}.
+
+const AGE_ZH = { feudal: '封建时代', castle: '城堡时代', imperial: '帝王时代' };
+const SOURCE = {
+  prosperity: ['繁荣度', 'var(--gold)'],
+  plunder: ['劫掠', '#b83c34'],
+  food: ['食物', 'var(--res-food)'],
+  renown: ['名望', 'var(--gold-hi)'],
+  trade_scale: ['商贸规模', '#6fae9f'],
+};
+const MODULES = [
+  ['economy', '经营', '建造、上工、采集和生产'],
+  ['military', '军事', '训练、编队、出击和防守'],
+  ['diplomacy', '外交', '议和、结盟、条款与称臣'],
+];
+
+const fmt = n => Number(n ?? 0).toLocaleString('zh-CN');
+
+export function createMechanics({ esc, send, icon, onLayout }) {
+  const $ = id => document.getElementById(id);
+  const ageLine = $('age-line'), ledger = $('age-ledger');
+  const chip = $('deputy-chip'), deputy = $('deputy-sheet');
+  const plunder = $('res-plunder'), herd = $('res-herd'), camps = $('res-camps');
+  $('ico-plunder').innerHTML = icon('controls', 'sword');
+  $('ico-herd').innerHTML = icon('buildings', 'ovoo_pasture');
+  $('ico-camps').innerHTML = icon('units', 'trade_cart');
+  let state = null, lastPlunder = null;
+
+  // ── Age progress ──────────────────────────────────────────────────────────────────────────────────
+  const progress = () => state?.mechanics?.ageProgress;
+  function renderAge() {
+    const p = progress();
+    ageLine.classList.toggle('has-progress', !!p);
+    ageLine.disabled = !p;
+    if (!p) { if (!ledger.hidden) toggleLedger(false); return; }
+    const share = Math.min(1, p.current / Math.max(1, p.threshold));
+    ageLine.style.setProperty('--age-progress', share.toFixed(3));
+    ageLine.classList.toggle('ready', share >= 1);
+    ageLine.title = `迈向${AGE_ZH[p.targetAge] ?? ''}：${fmt(p.current)} / ${fmt(p.threshold)}`;
+    if (!ledger.hidden) renderLedger();
+  }
+  function renderLedger() {
+    const p = progress();
+    if (!p) return;
+    const ready = p.current >= p.threshold;
+    const total = Math.max(p.threshold, p.current, 1);
+    const sources = p.sources.filter(s => s.points > 0);
+    const bar = sources.map(s => `<i style="--w:${(s.points / total * 100).toFixed(2)}%;--ink:${SOURCE[s.kind]?.[1] ?? 'var(--ui-ink-2)'}"></i>`).join('');
+    const rows = p.sources.map(s => `<li style="--ink:${SOURCE[s.kind]?.[1] ?? 'var(--ui-ink-2)'}">
+      <span>${SOURCE[s.kind]?.[0] ?? esc(s.kind)}</span><b>${fmt(s.points)}</b></li>`).join('');
+    const branch = state.mechanics.pendingAgeBranch;
+    const choice = branch?.choices?.length ? `<p class="age-ledger-branch">这次晋升要在${branch.choices.map(c => `「${esc(c.displayName)}」`).join('和')}之间择一。</p>` : '';
+    const html = `<header><h2>迈向${AGE_ZH[p.targetAge] ?? ''}</h2>
+        <p class="age-ledger-figure"><b>${fmt(p.current)}</b><span> / ${fmt(p.threshold)}</span></p></header>
+      <div class="age-ledger-bar" style="--goal:${(p.threshold / total * 100).toFixed(2)}%">${bar}</div>
+      <ul class="age-ledger-sources">${rows}</ul>${choice}
+      <p class="age-ledger-foot${ready ? ' ready' : ''}">${ready ? '进度已满：选中城镇中心即可晋升。' : `还差 ${fmt(p.threshold - p.current)}，进度满后到城镇中心晋升。`}</p>`;
+    if (ledger.dataset.html !== html) { ledger.dataset.html = html; ledger.innerHTML = html; }
+  }
+  function toggleLedger(open = ledger.hidden) {
+    ledger.hidden = !open;
+    ageLine.setAttribute('aria-expanded', String(open));
+    if (open) renderLedger();
+    onLayout();
+  }
+  ageLine.addEventListener('click', () => { if (progress()) toggleLedger(); });
+
+  // ── The steppe's measures in the bar ──────────────────────────────────────────────────────────────
+  function renderMeasures() {
+    const m = state?.mechanics;
+    const plunders = !!m && (m.plunderBalance > 0 || !!progress()?.sources.some(s => s.kind === 'plunder'));
+    cell(plunder).hidden = !plunders;
+    if (plunders) {
+      if (lastPlunder != null && m.plunderBalance > lastPlunder) gain(cell(plunder), m.plunderBalance - lastPlunder);
+      plunder.textContent = fmt(m.plunderBalance);
+    }
+    lastPlunder = plunders ? m.plunderBalance : null;
+    const pastures = m?.pastures ?? [];
+    cell(herd).hidden = !pastures.length;
+    if (pastures.length) {
+      const count = pastures.reduce((n, p) => n + p.livestockCount, 0), room = pastures.reduce((n, p) => n + p.capacity, 0);
+      herd.innerHTML = `${count}<small> / ${room}</small>`;
+      cell(herd).title = `畜群：${pastures.length} 处牧场，${count} 头，容量 ${room}`;
+      cell(herd).classList.toggle('full', count >= room);
+    }
+    const packed = m?.packedBuildingCount ?? 0;
+    cell(camps).hidden = packed <= 0;
+    if (packed > 0) camps.textContent = String(packed);
+    $('mechanic-measures').hidden = cell(plunder).hidden && cell(herd).hidden && cell(camps).hidden;
+  }
+  const cell = el => el.closest('.resource');
+  function gain(at, amount) {
+    const float = document.createElement('span');
+    float.className = 'plunder-gain';
+    float.textContent = `+${fmt(amount)}`;
+    at.append(float);
+    float.addEventListener('animationend', () => float.remove());
+  }
+
+  // ── Deputies ──────────────────────────────────────────────────────────────────────────────────────
+  function renderDeputy() {
+    const d = state?.delegation;
+    chip.hidden = !d;
+    if (!d) { if (!deputy.hidden) toggleDeputy(false); return; }
+    for (const [key] of MODULES) chip.querySelector(`[data-module="${key}"]`).classList.toggle('on', !!d[key]);
+    const any = MODULES.filter(([key]) => d[key]);
+    chip.title = any.length ? `副官代管：${any.map(([, label]) => label).join('、')}` : '副官：可把经营、军事或外交交给 AI 代管';
+    if (!deputy.hidden) renderSheet();
+  }
+  function renderSheet() {
+    const d = state.delegation;
+    const html = `<header><h2>副官</h2><p>把一块交给 AI 副官代管，随时收回。</p></header>
+      <ul>${MODULES.map(([key, label, scope]) => `<li><button type="button" role="switch" aria-checked="${!!d[key]}" data-module="${key}">
+        <span class="deputy-name">${label}</span><span class="deputy-scope">${d[key] ? `副官代管中：${scope}` : scope}</span>
+        <i class="deputy-switch" aria-hidden="true"></i></button></li>`).join('')}</ul>`;
+    if (deputy.dataset.html !== html) { deputy.dataset.html = html; deputy.innerHTML = html; }
+  }
+  function toggleDeputy(open = deputy.hidden) {
+    deputy.hidden = !open;
+    chip.setAttribute('aria-expanded', String(open));
+    if (open) renderSheet();
+    onLayout();
+  }
+  chip.addEventListener('click', () => toggleDeputy());
+  deputy.addEventListener('click', e => {
+    const button = e.target.closest('button[data-module]');
+    if (!button || !state?.delegation) return;
+    const module = button.dataset.module;
+    send({ type: 'command', command: { type: 'set_delegation', playerId: state.playerId, module, delegated: !state.delegation[module] } });
+  });
+
+  document.addEventListener('pointerdown', e => {
+    if (!ledger.hidden && !e.target.closest('#age-ledger, #age-line')) toggleLedger(false);
+    if (!deputy.hidden && !e.target.closest('#deputy-sheet, #deputy-chip')) toggleDeputy(false);
+  });
+
+  return {
+    render(next) {
+      state = next;
+      renderAge();
+      renderMeasures();
+      renderDeputy();
+    },
+    open: { ledger: () => toggleLedger(true), deputy: () => toggleDeputy(true) },
+  };
+}

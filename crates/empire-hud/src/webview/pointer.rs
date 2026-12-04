@@ -92,6 +92,8 @@ struct HookState {
     route: RefCell<PointerRoute>,
     editing: Cell<bool>,
     blur_requested: Cell<bool>,
+    /// A press reached the battlefield since the page last heard: the page closes its open sheets.
+    field_pressed: Cell<bool>,
     left_presses: Cell<u32>,
     attached: Cell<bool>,
 }
@@ -110,6 +112,7 @@ impl PointerHook {
             }),
             editing: Cell::new(false),
             blur_requested: Cell::new(false),
+            field_pressed: Cell::new(false),
             left_presses: Cell::new(0),
             attached: Cell::new(false),
         });
@@ -137,6 +140,10 @@ impl PointerHook {
 
     pub(super) fn take_blur_request(&self) -> bool {
         self.state.blur_requested.take()
+    }
+
+    pub(super) fn take_field_press(&self) -> bool {
+        self.state.field_pressed.take()
     }
 
     pub(super) fn left_presses(&self) -> u32 {
@@ -246,6 +253,9 @@ unsafe extern "system" fn mouse_proc(
             }
             if route.leave {
                 send_leave(state);
+            }
+            if mouse_down(message) {
+                state.field_pressed.set(true);
             }
             if mouse_down(message) && state.editing.replace(false) {
                 // Restore native focus before Winit sees the battlefield down event.
