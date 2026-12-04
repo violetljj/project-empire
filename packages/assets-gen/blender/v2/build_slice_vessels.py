@@ -3,6 +3,7 @@
 import argparse
 import importlib
 import json
+from math import atan2, degrees
 from pathlib import Path
 import sys
 from tempfile import TemporaryDirectory
@@ -21,11 +22,22 @@ from units_build import TEXTURE_FILES, bake_vat
 from vessel_motion import CLIPS, animate, make_rig
 
 
-VESSELS = {"v2_fishing_boat_west_europe": ("task264_fishing", "fishing_boat"),
-           "v2_war_galley_steppe_nomad": ("task264_steppe_galley", "war_galley"),
-           "v2_cannon_galleon_west_europe": ("task264_galleon", "cannon_galleon")}
 AUTHORING = HERE / "authoring/desktop"
 LENGTHS = json.loads((HERE.parents[1] / "src/v2/vessel-lengths.json").read_text(encoding="utf8"))
+PILOTS = {"v2_fishing_boat_west_europe": "task264_fishing",
+          "v2_war_galley_steppe_nomad": "task264_steppe_galley",
+          "v2_cannon_galleon_west_europe": "task264_galleon"}
+VESSELS = {}
+for key in LENGTHS:
+    for culture in ("west_europe", "steppe_nomad"):
+        identity = f"v2_{key}_{culture}"
+        if culture == "west_europe":
+            family = "task264_west_fleet"
+        elif key in ("fishing_boat", "transport_ship"):
+            family = "task264_steppe_workboats"
+        else:
+            family = "task264_steppe_warfleet"
+        VESSELS[identity] = (PILOTS.get(identity, family), key)
 
 
 def surface_coordinates(obj):
@@ -79,10 +91,20 @@ def build(identity, scratch, threads):
     scene.render.threads = threads
     module_name, key = VESSELS[identity]
     module = importlib.import_module(module_name)
-    if set(module.MOVES) != set(CLIPS):
+    pilot = identity in PILOTS
+    moves = module.MOVES if pilot else module.MOVES[key]
+    if set(moves) != set(CLIPS):
         raise ValueError(f"{identity}: each exported clip needs a review caption")
-    fittings = module.build()
+    fittings = module.build() if pilot else module.build(key)
     model = assemble(identity, fittings)
+    ramp_drop = 0.
+    for name, pivot, _ in fittings:
+        if name == "Ramp":
+            group = model.vertex_groups[name].index
+            ramp = [v.co for v in model.data.vertices if any(g.group == group for g in v.groups)]
+            # The transverse hinge stays aboard as the forward edge lowers to deck height.
+            lip = min(ramp, key=lambda point: point.y)
+            ramp_drop = degrees(atan2(lip.z - pivot[2], pivot[1] - lip.y))
     # The modelling plane and rig origin both mark the waterline. Scale about this plane.
     longitudinal = [vertex.co.y for vertex in model.data.vertices]
     scale = LENGTHS[key] / (max(longitudinal) - min(longitudinal))
@@ -93,7 +115,10 @@ def build(identity, scratch, threads):
     bake_scene_geometry(model, mask, resolution=512, ao_strength=.68)
     attach_geometry_ao(model, mask)
     rig = make_rig(model, pivots)
-    animate(rig, key, scale)
+    # Specify the new ships' recoil as a fraction of their full length, in rig units.
+    kick_fraction = .06 if key in ("fishing_boat", "transport_ship") else .075
+    kick = None if pilot else (max(longitudinal) - min(longitudinal)) * kick_fraction
+    animate(rig, key, scale, kick, ramp_drop)
     pack_png_textures(512)
     unpacked = scratch / "materials" / (identity+".glb")
     unpacked.parent.mkdir()

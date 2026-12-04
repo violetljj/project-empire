@@ -37,12 +37,15 @@ def recoil(t):
     return fraction * fraction * (3 - 2 * fraction)
 
 
-def hull_pose(clip, t, key):
+def hull_pose(clip, t, key, stern_kick):
     angle = tau*t
     if clip == "death":
         # A terminal pose, held by the runtime after the last sample.
         fall = t*t*(3-2*t)
         return (8*fall, 48*fall, -4*fall), (0, .04*fall, -1.7*fall)
+    if clip == "attack" and stern_kick is not None:
+        kick = recoil(t)
+        return (-3.8*kick, 0, 0), (0, stern_kick*kick, 0)
     if clip == "attack" and key == "war_galley":
         kick = recoil(t)
         return (-3.8*kick, 0, 0), (0, .20*kick, 0)
@@ -57,7 +60,7 @@ def hull_pose(clip, t, key):
     return (pitch*sin(angle), roll*sin(angle+.5), turn), (0, -.075*strike, heave*sin(angle))
 
 
-def fitting_pose(name, clip, t, key):
+def fitting_pose(name, clip, t, key, ramp_drop):
     phase = tau*t
     strength = {"idle": .19, "walk": 1., "gather": .68, "build": .48, "attack": 1.24,
                 "death": .25*(1-t)}[clip]
@@ -68,6 +71,12 @@ def fitting_pose(name, clip, t, key):
         return (0, side*17*strength*sin(phase), side*26*strength*cos(phase))
     if name == "BowRig":
         return (-4*recoil(t) if clip == "attack" else 0, 0, 0)
+    if name == "Nozzle":
+        return (-7*recoil(t) if clip == "attack" else 1.5*strength*sin(phase), 0, 0)
+    if name == "Cargo":
+        return (-6*recoil(t), 0, 0) if clip == "attack" else (0, 2*strength*sin(phase), 0)
+    if name == "Ramp":
+        return ((ramp_drop*(.5-.5*cos(phase)) if clip in ("gather", "build") else 0), 0, 0)
     if name in ("BroadsideR", "BroadsideL"):
         return (0, 0, 0)
     if name.startswith("Sail"):
@@ -86,7 +95,7 @@ def fitting_pose(name, clip, t, key):
     raise ValueError(f"Unmapped moving fitting {name}")
 
 
-def animate(rig, key, scale):
+def animate(rig, key, scale, stern_kick=None, ramp_drop=0.):
     rig.animation_data_create()
     bones = rig.pose.bones
     for bone in bones:
@@ -97,18 +106,18 @@ def animate(rig, key, scale):
         rig.animation_data.action = action
         for i in range(intervals+1):
             t = i/intervals
-            rotation, offset = hull_pose(clip, t, key)
+            rotation, offset = hull_pose(clip, t, key, stern_kick)
             hull = bones["Hull"]
             hull.location = Vector(offset) * scale
             hull.keyframe_insert(data_path="location", frame=i+1, group="Hull")
             for bone in bones:
-                if bone.name in ("BowRig", "BroadsideR"):
+                if bone.name in ("BowRig", "Nozzle", "BroadsideR"):
                     kick = recoil(t) if clip == "attack" else 0.
                     # Starboard fires out to +X. Its fittings and hull both kick to port.
-                    offset = (0, .14*kick, 0) if bone.name == "BowRig" else (-.14*kick, 0, 0)
+                    offset = (-.14*kick, 0, 0) if bone.name == "BroadsideR" else (0, .14*kick, 0)
                     bone.location = Vector(offset) * scale
                     bone.keyframe_insert(data_path="location", frame=i+1, group=bone.name)
-                angles = rotation if bone == hull else fitting_pose(bone.name, clip, t, key)
+                angles = rotation if bone == hull else fitting_pose(bone.name, clip, t, key, ramp_drop)
                 bone.rotation_euler = tuple(radians(a) for a in angles)
                 bone.keyframe_insert(data_path="rotation_euler", frame=i+1, group=bone.name)
     rig.animation_data.action = None
