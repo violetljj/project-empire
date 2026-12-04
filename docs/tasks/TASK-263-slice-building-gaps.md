@@ -1,6 +1,6 @@
 # TASK-263 · 竖切片缺失建筑补模
 
-状态：2026-12-04 起草，待派发，排在 [TASK-262](./TASK-262-orca-speed.md) 之后。负责人：Codex（资产管线），主代理审片。依据 [ART_DIRECTION](../ART_DIRECTION.md)、[CIVS](../CIVS.md) 圣盾与苍穹两节、[TASK-239](./TASK-239-vertical-slice-assets.md) 规格与 [ASSET_PIPELINE「桌面建筑单网格」](../ASSET_PIPELINE.md)。
+状态：2026-12-04 派发，与 [TASK-262](./TASK-262-orca-speed.md) 并行，交给做资产的 Codex 线程。负责人：Codex（资产管线），主代理审片。依据 [ART_DIRECTION](../ART_DIRECTION.md)、[CIVS](../CIVS.md) 圣盾与苍穹两节、[TASK-239](./TASK-239-vertical-slice-assets.md) 规格与 [ASSET_PIPELINE「桌面建筑单网格」](../ASSET_PIPELINE.md)。
 
 ## 为什么
 
@@ -31,9 +31,15 @@
 - Allowed：`packages/assets-gen/blender/v2/**`、`packages/assets-gen/src/v2/**`、`tools/desktop-assets/**`、`tmp/task-263/**`。
 - Forbidden：`crates/**`、`packages/data/**`（数据包不动，缺什么建筑以数据为准）、`docs/`（审片结论由主代理写）。
 
+## 与 TASK-262 并行
+
+- 在 `E:tx` 的 `main` 上做，不切分支、不进 `E:tx-art`（那里是 262 的分支）。只暂存本单文件，小步提交后推送。
+- 每次 Blender 构建和桌面转换都套 `node tools/job-lock/cli.mjs run --name task-263 -- ...`，包括只跑一两个 id 的时候。262 的 A/B 持独占锁时，这些任务会自动排队等待。
+- 不跑 cargo，也不开游戏窗口；实机审片由主代理来做。
+
 ## 验收
 
 - 定向 `pnpm assets:validate` 通过，每件附 `pnpm assets:inspect` 审片卡；两国各一张 24 px 轮廓对照图。
 - 桌面转换只跑本单的 id（`--models-only --only <ids>`），不重烘全库。
 - 主代理在桌面客户端实机审片：两国城堡时代城镇没有方盒占位。
-- 本机资源：Blender 并行不超过一半核心，不在 TASK-262 的 A/B 计时期间开工。
+- 本机资源：Blender 并行不超过一半核心。
