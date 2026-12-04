@@ -20,6 +20,7 @@
 | **建筑占位贴合** | 占 `W×H` 瓦片的建筑实体墙脚紧贴占格边界（内收 `0.08 ~ 0.18 m`），兼顾相邻摆放防穿模与近战贴墙攻城视觉真实感 | `asset-validator` + 实机检查 |
 | **阵营色材质槽** | 所有可随玩家阵营染色部件统一使用精确材质名 **`MAT_TEAM_COLOR`**（禁止 `flatShading`） | `asset-validator` 材质名扫描 |
 | **动画剪辑名** | 常规单位：`idle`, `walk`, `attack`, `death`；村民加 `gather`, `build`；投石车/巨型投石机加 `pack`, `unpack`, `fire`；风车磨坊：`idle` | `asset-validator` 动画轨检查 |
+| **桌面建筑单网格** | 桌面版建筑一律出单网格图集版：一个 primitive、一个 `MAT_BUILDING_ATLAS` 材质，阵营色区域写在 `COLOR_0.r`，放 `blender/v2/authoring/building-atlases/`。2026-12-04 在 `town` 场景实测，34 种主体建筑从拆材质版换成图集版，帧率从约 57 fps 升到约 87 fps，每帧省约 6 ms | `assets:validate` 图集检查 + 实机帧时 |
 
 ### 分级多边形预算金字塔（M15 现行标准，与 `@empire/contracts` `ASSET_TRI_BUDGETS` 严格同步）
 
