@@ -1,7 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use empire_contracts::generated::{
-    EntityActionState, EntityKind, SimEvent, SimEventPlayerDefeatedReason,
+    EntityActionState, EntityKind, RulesetId, SimEvent, SimEventPlayerDefeatedReason,
     SimEventVictoryCountdownStartedKind, VictoryCountdown, VictoryCountdownKind, VictoryMode,
 };
 
@@ -97,7 +97,11 @@ pub(super) fn step(world: &mut World) {
         regional_conquest(world);
         return;
     }
-    let mode = world.config.victory_mode.unwrap_or(VictoryMode::Standard);
+    let mode = if world.config.ruleset == Some(RulesetId::DesktopV1) {
+        VictoryMode::Conquest
+    } else {
+        world.config.victory_mode.unwrap_or(VictoryMode::Standard)
+    };
     let mut missing: BTreeSet<_> = world
         .players
         .values()
