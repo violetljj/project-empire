@@ -32,6 +32,9 @@ struct Endgame {
     peace_deficit_permille: u16,
     vassal_deficit_permille: u16,
     weariness_discount_permille: u16,
+    vassal_without_loss_after_ticks: u32,
+    vassal_without_loss_deficit_permille: u16,
+    ally_support_permille: u16,
 }
 
 impl Endgame {
@@ -43,6 +46,23 @@ impl Endgame {
         };
         let discount = i32::from(self.weariness_discount_permille) * weariness / 100;
         disadvantage >= (i32::from(threshold) - discount).max(1)
+    }
+
+    fn would_yield(self, view: &PlayerView, rival: &PublicSeat, front: &Front) -> bool {
+        let disadvantage = -front.advantage;
+        if front.lost > 0 {
+            return self.weak(disadvantage, view.war_weariness, true);
+        }
+        // In a long, one-sided war, a peer ally can still make independence viable.
+        view.tick >= self.vassal_without_loss_after_ticks
+            && disadvantage >= i32::from(self.vassal_without_loss_deficit_permille)
+            && !view.other_players.iter().any(|ally| {
+                !ally.defeated
+                    && ally.overlord_id.is_none()
+                    && view.mutually_allied(ally.player_id)
+                    && i64::from(ally.power) * 1000
+                        >= i64::from(rival.power) * i64::from(self.ally_support_permille)
+            })
     }
 }
 
@@ -141,12 +161,18 @@ impl Controller {
                 }
                 continue;
             }
-            if (!recent && !exhausted)
+            let wants_vassalage = endgame.is_some_and(|rule| rule.would_yield(view, rival, &front));
+            if (!recent && !exhausted && !wants_vassalage)
                 || self.retry_at.get(&id).is_some_and(|&tick| view.tick < tick)
             {
                 continue;
             }
-            let subject = if front.lost > 0 || front.ours >= floor || exhausted || need_peace {
+            let subject = if front.lost > 0
+                || front.ours >= floor
+                || exhausted
+                || need_peace
+                || wants_vassalage
+            {
                 view.player_id
             } else if front.occupied > 0 || front.theirs >= floor + 8 {
                 id
@@ -154,11 +180,7 @@ impl Controller {
                 continue;
             };
             let vassal = if subject == view.player_id {
-                (front.lost >= 2 && front.ours >= 65 && front.advantage < -300)
-                    || (front.lost > 0
-                        && endgame.is_some_and(|endgame| {
-                            endgame.weak(-front.advantage, view.war_weariness, true)
-                        }))
+                wants_vassalage || (front.lost >= 2 && front.ours >= 65 && front.advantage < -300)
             } else {
                 (front.occupied >= 2 && front.theirs >= 65 && front.advantage > 300)
                     || (front.occupied > 0
@@ -257,9 +279,7 @@ impl Front {
         }
         match offer.kind {
             TermsKind::Peace => endgame.weak(-self.advantage, view.war_weariness, false),
-            TermsKind::Vassalage => {
-                self.lost > 0 && endgame.weak(-self.advantage, view.war_weariness, true)
-            }
+            TermsKind::Vassalage => endgame.would_yield(view, rival, self),
             TermsKind::Surrender => false,
         }
     }

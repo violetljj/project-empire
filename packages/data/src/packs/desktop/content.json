@@ -127,8 +127,11 @@
             "endgame": {
               "opensAtTicks": 21600,
               "peaceDeficitPermille": 250,
-              "vassalDeficitPermille": 400,
-              "wearinessDiscountPermille": 120
+              "vassalDeficitPermille": 350,
+              "wearinessDiscountPermille": 120,
+              "vassalWithoutLossAfterTicks": 32400,
+              "vassalWithoutLossDeficitPermille": 480,
+              "allySupportPermille": 800
             }
           }
         },
@@ -165,10 +168,10 @@
         "tributeGold": 30,
         "tributeIntervalTicks": 400,
         "hegemony": {
-          "_comment": "经济需守住一条跨区商路，四种库存合计一万六，并连续维持四分钟。外交需本国与藩属实控至少 42.5% 的地区（黑林为七地中的三地），连续维持五分钟。每秒 20 tick。",
-          "economy": { "minGuardedTradeRoutes": 1, "minWealth": 16000, "holdTicks": 4800 },
-          "minRegionPermille": 425,
-          "diplomaticHoldTicks": 6000
+          "_comment": "经济需守住一条跨区商路，四种库存合计一万四，并连续维持两分钟。外交需本国与藩属实控至少 28.5% 的地区（黑林为七地中的两地），连续维持 22 分钟。每秒 20 tick。",
+          "economy": { "minGuardedTradeRoutes": 1, "minWealth": 14000, "holdTicks": 2400 },
+          "minRegionPermille": 285,
+          "diplomaticHoldTicks": 26400
         },
         "maps": {
           "hegemony_review": {
