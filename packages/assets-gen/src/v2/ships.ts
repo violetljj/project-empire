@@ -18,8 +18,17 @@ function vessel(logicalKey: string, archStyle: ModelAssetEntry['archStyle'], age
 
 export const desktopShipModels = [
   vessel('fishing_boat', 'west_europe', 'dark', 'cavalry_siege', 0.5446),
+  vessel('fishing_boat', 'steppe_nomad', 'dark', 'cavalry_siege', 0.9893),
+  vessel('transport_ship', 'west_europe', 'feudal', 'cavalry_siege', 0.8498),
+  vessel('transport_ship', 'steppe_nomad', 'feudal', 'cavalry_siege', 1.1518),
+  vessel('war_galley', 'west_europe', 'feudal', 'cavalry_siege', 1.4149),
   vessel('war_galley', 'steppe_nomad', 'feudal', 'cavalry_siege', 1.3435),
+  vessel('fire_ship', 'west_europe', 'castle', 'cavalry_siege', 1.2115),
+  vessel('fire_ship', 'steppe_nomad', 'castle', 'cavalry_siege', 1.1902),
+  vessel('demolition_raft', 'west_europe', 'castle', 'cavalry_siege', 0.7266),
+  vessel('demolition_raft', 'steppe_nomad', 'castle', 'cavalry_siege', 0.9910),
   vessel('cannon_galleon', 'west_europe', 'imperial', 'hero_elite', 1.1788),
+  vessel('cannon_galleon', 'steppe_nomad', 'imperial', 'hero_elite', 1.6907),
 ];
 
 export type DesktopShipModel = (typeof desktopShipModels)[number];

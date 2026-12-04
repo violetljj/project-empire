@@ -27,41 +27,17 @@ from review_single_mesh import cull_preview_backfaces
 from single_mesh import Glb
 
 
-SHIPS = {
-    "v2_fishing_boat_west_europe": ("圣盾王国", "渔船", "task264_fishing"),
-    "v2_war_galley_steppe_nomad": ("苍穹汗国", "战舰", "task264_steppe_galley"),
-    "v2_cannon_galleon_west_europe": ("圣盾王国", "重炮盖伦", "task264_galleon"),
-}
-CLIPS = {"idle": "待机", "walk": "航行", "gather": "采集", "build": "建造", "attack": "攻击", "death": "沉没"}
-MAPPING_ZH = {
-    "task264_fishing": {
-        "idle": "船身轻摇，帆和桅旗随之摆动。", "walk": "船身起伏，艉桨摆动。",
-        "gather": "舷侧抄网上下摆动。", "build": "网架转动，抄网向上提起。",
-        "attack": "船身侧倾转向，舷侧网具随动。", "death": "船身大幅侧倾，向水线下沉。",
-    },
-    "task264_steppe_galley": {
-        "idle": "皮筏轻摇，马鬃旗下的垂带摆动。", "walk": "双浮筒随船起伏，两舷长桨划动。",
-        "gather": "长桨收住，信号鼓轻晃。", "build": "船身缓摆，长桨收住。",
-        "attack": "船首木弩回弹，双浮筒随船体向后退。", "death": "长桨收住，双浮筒侧倾下沉。",
-    },
-    "task264_galleon": {
-        "idle": "船身轻摇，帆面和主桅旗摆动。", "walk": "船身倾侧，帆桁与舵摆动。",
-        "gather": "船位保持，甲板绞盘转动。", "build": "船身缓摆，甲板绞盘转动。",
-        "attack": "右舷四炮齐射，炮口内收，船体向左舷后坐。", "death": "船身逐渐倾侧，向水线下沉。",
-    },
-}
+from task264_review_data import ATTACK, CIVS, CLIPS, MAPPING_ZH, SHIPS
+
 W, H, UNIT = 1200, 1100, 200
 PAPER, INK, SUB, RULE = (246,243,234), (31,47,47), (75,88,83), (205,206,193)
 VIEW = Vector((1.10,-.59,.57)).normalized()
-CIVS = {"west_europe": "圣盾王国", "steppe_nomad": "苍穹汗国"}
-ATTACK = {
-    "task264_steppe_galley": ("BowRig", "木弩回弹", "船首木弩", (1,-.55,.69)),
-    "task264_galleon": ("BroadsideR", "右舷齐射", "右舷前炮门", (.64,-1.02,.40)),
-}
 
 
 def attack_vertices(glb, meta, fitting):
-    groups = {"Hull": [], fitting: []}
+    groups = {"Hull": []}
+    if fitting:
+        groups[fitting] = []
     doc = glb.document
     for p in meta["primitives"]:
         attrs = doc["meshes"][p["mesh"]]["primitives"][p["primitive"]]["attributes"]
@@ -72,13 +48,14 @@ def attack_vertices(glb, meta, fitting):
         joint = np.take_along_axis(glb.array(attrs["JOINTS_0"]),weights.argmax(axis=1)[:,None],axis=1)[:,0]
         for name,group in groups.items():
             group.append(np.flatnonzero((joint == names.index(name)) & (weights.max(axis=1) > .999)) + p["vertexOffset"])
-    hull,part = (np.concatenate(ids) for ids in groups.values())
-    if not len(hull) or not len(part):
+    hull = np.concatenate(groups["Hull"])
+    part = np.concatenate(groups[fitting]) if fitting else None
+    if not len(hull) or (part is not None and not len(part)):
         raise ValueError(f"No rigid VAT vertices for Hull/{fitting}")
     return hull[::max(1,len(hull)//180)],part
 
 
-def sample_vat(folder, meta, tracked):
+def sample_vat(folder, meta, tracked, *, hull_peak=False):
     n, total = meta["vertices"], meta["frames"]
     w, lanes = meta["atlas"]["width"], meta["atlas"]["vertexLanes"]
     positions = read_png(folder/"positions.png").reshape(lanes,total,w,3)
@@ -117,11 +94,14 @@ def sample_vat(folder, meta, tracked):
                 u,_,v = np.linalg.svd(ref.T @ (now[hull]-center))
                 u[:,-1] *= np.linalg.det(u @ v)
                 rot = u @ v
-                displacement = now[part]-((base[part]-origin) @ rot + center)
-                return np.linalg.norm(displacement,axis=1).mean(),center-origin @ rot
+                distance = 0.
+                if part is not None:
+                    displacement = now[part]-((base[part]-origin) @ rot + center)
+                    distance = np.linalg.norm(displacement,axis=1).mean()
+                return distance,center-origin @ rot
             last = c["frameCount"]-1
             motion = [travel(i) for i in range(last+1)]
-            peak = max(range(1,last),key=lambda i:motion[i][0])
+            peak = max(range(1,last),key=lambda i:np.linalg.norm(motion[i][1][[0,2]]) if hull_peak else motion[i][0])
             frames = (0,peak,last)
             attack = ([pose(i) for i in frames],[motion[i] for i in frames],part)
             poses[name] = attack[0][:2]
@@ -280,31 +260,37 @@ def attack_sheet(identity,parts,paint,attack,scratch,out):
     print(f"{identity} attack closeup: {[(p[0],round(float(m[0]),4),m[1].round(4).tolist()) for p,m in zip(poses,motion)]}",flush=True)
 
 
-def card(identity, folder, out):
-    bpy.ops.wm.read_factory_settings(use_empty=True)
+def ship_meshes(identity, folder, scratch):
     scene = bpy.context.scene
-    civ,title,module = SHIPS[identity]
-    moves = importlib.import_module(module).MOVES
     model = folder/(identity+".glb")
     vat = folder/"vat"/identity
     meta = json.loads((vat/"vat.json").read_text(encoding="utf-8"))
     glb = Glb(model)
     faces = np.concatenate([glb.array(glb.document["meshes"][p["mesh"]]["primitives"][p["primitive"]]["indices"])
                             .reshape(-1,3).astype(np.int32)+p["vertexOffset"] for p in meta["primitives"]])
+    marked = scratch/"indexed.glb"
+    count,_,bindings,digest = annotate_glb(model,marked)
+    if digest != meta["sourceSha256"] or count != meta["vertices"] or bindings != meta["primitives"]:
+        raise ValueError(f"{identity}: GLB does not match the published VAT bindings")
+    source = BlenderSource(marked,count,meta["fps"],scene=bpy.data.scenes.new("Indexed ship"))
+    graph = bpy.context.evaluated_depsgraph_get()
+    parts = [(bpy.data.meshes.new_from_object(p.object.evaluated_get(graph),preserve_all_data_layers=True,
+              depsgraph=graph),p.ids) for p in source.parts]
+    bpy.context.window.scene = scene
+    return vat,meta,glb,faces,parts
+
+
+def card(identity, folder, out):
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    scene = bpy.context.scene
+    civ,title,module = SHIPS[identity]
+    moves = importlib.import_module(module).MOVES
     with TemporaryDirectory(prefix="ship-review-",dir=out) as tmp:
         scratch = Path(tmp)
-        marked = scratch/"indexed.glb"
-        count,_,bindings,digest = annotate_glb(model,marked)
-        if digest != meta["sourceSha256"] or count != meta["vertices"] or bindings != meta["primitives"]:
-            raise ValueError(f"{identity}: GLB does not match the published VAT bindings")
+        vat,meta,glb,faces,parts = ship_meshes(identity,folder,scratch)
         if set(moves) != set(CLIPS) or set(MAPPING_ZH[module]) != set(moves):
             raise ValueError(f"{identity}: missing authored action mappings")
-        source = BlenderSource(marked,count,meta["fps"],scene=bpy.data.scenes.new("Indexed ship"))
-        graph = bpy.context.evaluated_depsgraph_get()
-        parts = [(bpy.data.meshes.new_from_object(p.object.evaluated_get(graph),preserve_all_data_layers=True,
-                  depsgraph=graph),p.ids) for p in source.parts]
         paints = seat_palettes(parts)
-        bpy.context.window.scene = scene
         tracked = attack_vertices(glb,meta,ATTACK[module][0]) if module in ATTACK else None
         poses,attack = sample_vat(vat,meta,tracked)
         axes = (-VIEW).to_track_quat("-Z","Y").to_matrix().transposed()
@@ -357,7 +343,7 @@ def card(identity, folder, out):
     return idle[1][faces], {k:MAPPING_ZH[module][k] for k in moves}
 
 
-def sheets(geometry,out):
+def add_docks(geometry):
     for style in CIVS:
         key = f"v2_dock_{style}"
         dock = Glb(HERE/"authoring/building-atlases"/(key+".glb"))
@@ -369,6 +355,10 @@ def sheets(geometry,out):
             points = gltf_to_blender(dock.array(primitive["attributes"]["POSITION"]))
             faces.append(points[dock.array(primitive["indices"]).reshape(-1,3)])
         geometry[key] = np.concatenate(faces)
+
+
+def sheets(geometry,out):
+    add_docks(geometry)
     ids = list(geometry)
     shapes = [geometry[k] for k in ids]
     axes = [Vector((1,-1,1)),Vector((1,0,.01))]
