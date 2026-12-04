@@ -8,7 +8,7 @@ use crate::engine::World;
 /// Reproduce its position changes while preserving the waypoint's identity.
 pub(super) fn refresh_targets(world: &mut World, motion: &mut BTreeMap<u32, Motion>) {
     for (&id, state) in motion {
-        let target = world.entities.get(id).and_then(|e| state.target(e));
+        let target = state.lookup_target(|| world.entities.get(id));
         let Some(point) = target.and_then(|id| world.entities.get(id)).map(position) else {
             continue;
         };
@@ -24,7 +24,7 @@ impl RouteFollowers {
     pub fn new(world: &World, motion: &BTreeMap<u32, Motion>) -> Self {
         let mut followers = BTreeMap::<u32, Vec<u32>>::new();
         for (&id, state) in motion {
-            if let Some(target) = world.entities.get(id).and_then(|e| state.target(e)) {
+            if let Some(target) = state.lookup_target(|| world.entities.get(id)) {
                 followers.entry(target).or_default().push(id);
             }
         }

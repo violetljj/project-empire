@@ -81,6 +81,33 @@ impl AgentFrame {
         self.spatial.end_frame();
     }
 
+    pub(super) fn rebuild_ordered(
+        &mut self,
+        agents: impl ExactSizeIterator<Item = OrcaAgent> + Clone,
+    ) {
+        if self.agents.len() != agents.len()
+            || !self
+                .agents
+                .iter()
+                .zip(agents.clone())
+                .all(|(old, new)| old.id == new.id)
+        {
+            self.rebuild(agents);
+            return;
+        }
+        // Indices and membership are unchanged. Update only centers that moved.
+        self.max_radius = 0;
+        self.max_speed = 0;
+        for (old, new) in self.agents.iter_mut().zip(agents) {
+            if old.x != new.x || old.y != new.y {
+                self.spatial.insert_or_update(new.id, new.x, new.y);
+            }
+            *old = new;
+            self.max_radius = self.max_radius.max(new.radius);
+            self.max_speed = self.max_speed.max(new.speed);
+        }
+    }
+
     pub fn get(&self, id: i32) -> Option<&OrcaAgent> {
         self.index(id).map(|i| &self.agents[i])
     }

@@ -6,6 +6,7 @@ mod linked_routes;
 mod prepare;
 mod recovery;
 mod resting;
+mod spatial;
 mod state;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -19,13 +20,13 @@ use self::linked_routes::{RouteFollowers, refresh_targets};
 use self::prepare::{AgentSetup, prepare_body};
 use self::recovery::Recovery;
 use self::resting::ContactActivity;
+use self::spatial::MovementSpace;
 use self::state::Motion;
 use crate::engine::{Phase, TickSystem, World};
 use crate::math::dist_milli;
 use crate::nav::{
-    AgentFrame, ChokeEntry, ContactSolver, MarchPlanner, ParallelOrca, ParkedPath, SpatialHashGrid,
-    VelocityAnswer, VelocityRequest, YieldBody, resting_push, terrain_velocity, toward,
-    yield_to_traffic,
+    AgentFrame, ChokeEntry, ContactSolver, MarchPlanner, ParallelOrca, ParkedPath, VelocityAnswer,
+    VelocityRequest, YieldBody, resting_push, terrain_velocity, toward, yield_to_traffic,
 };
 
 const ZERO: Vec2i = Vec2i { x: 0, y: 0 };
@@ -36,7 +37,7 @@ pub struct MovementSystem {
     memory: BTreeMap<u32, Motion>,
     deployment: DeploymentPlanner,
     parked: ParkedPath,
-    spatial: SpatialHashGrid,
+    spatial: MovementSpace,
     frame: AgentFrame,
     docking_frame: AgentFrame,
     movers: Vec<AgentSetup>,
@@ -107,7 +108,7 @@ impl MovementSystem {
         self.ids.clear();
         self.crews.clear();
         self.movers.clear();
-        self.spatial.begin_frame();
+        self.spatial.begin();
         for e in world.entities.iter() {
             if e.action == Action::Dead
                 || e.garrisoned_in_id.is_some()
@@ -116,15 +117,18 @@ impl MovementSystem {
                 continue;
             }
             self.ids.push(e.id);
-            self.spatial.insert_or_update(e.id as i32, e.x, e.y);
+            self.spatial.record(e.id as i32, e.x, e.y);
             if let Some(target) = work_target(e).or(e.target_entity_id) {
                 self.crews.entry(target).or_default().push(e.id);
             }
         }
-        self.spatial.end_frame();
+        self.spatial.finish();
         let mut forgotten = Vec::new();
+        let mut active_ids = self.ids.iter().copied().peekable();
         self.memory.retain(|id, _| {
-            let active = self.ids.binary_search(id).is_ok();
+            // The entity store and motion map both visit IDs in ascending order.
+            while active_ids.next_if(|active| active < id).is_some() {}
+            let active = active_ids.peek() == Some(id);
             if !active {
                 forgotten.push(*id);
             }
@@ -139,7 +143,7 @@ impl MovementSystem {
                 world,
                 &mut self.march,
                 motion,
-                &self.spatial,
+                &self.spatial.grid,
                 &self.crews,
                 id,
             ) {
@@ -216,7 +220,7 @@ impl MovementSystem {
         }
         self.contact_activity
             .prepare(&world.nav, &self.frame, &self.movers);
-        self.frame.rebuild(self.movers.iter().map(|m| m.a));
+        self.frame.rebuild_ordered(self.movers.iter().map(|m| m.a));
         self.parked.keep(&self.frame);
         let mut recovery = Recovery {
             frame: &self.frame,
@@ -321,23 +325,22 @@ impl MovementSystem {
         } else {
             self.docking_answers.clear();
         }
-        let profile = |a: i32| {
-            self.movers
-                .binary_search_by_key(&a, |m| m.a.id)
-                .ok()
-                .map(|i| self.movers[i].profile)
-        };
+        let mover = |id: i32| self.frame.index(id).map(|index| &self.movers[index]);
         for (req, answer) in self
             .unfiltered
             .iter()
             .zip(&self.answers)
             .chain(self.docking.iter().zip(&self.docking_answers))
         {
-            if let Some(a) = self.frame.get(req.id)
-                && let Some(p) = profile(a.id)
-            {
-                let v = terrain_velocity(&world.nav, a, answer.velocity.clone(), p, &req.preferred);
-                self.velocities.insert(a.id, v);
+            if let Some(body) = mover(req.id) {
+                let v = terrain_velocity(
+                    &world.nav,
+                    &body.a,
+                    answer.velocity.clone(),
+                    body.profile,
+                    &req.preferred,
+                );
+                self.velocities.insert(body.a.id, v);
             }
         }
         if has_moving {
@@ -347,7 +350,7 @@ impl MovementSystem {
                 |id| {
                     let e = world.entities.get(id as u32)?;
                     Some(YieldBody {
-                        profile: profile(id)?,
+                        profile: mover(id)?.profile,
                         owner: e.owner_id,
                         idle: e.action == Action::Idle,
                         target_id: e.target_entity_id.map(|id| id as i32),
@@ -392,7 +395,7 @@ impl MovementSystem {
                 }
             }
             if body.a.moving {
-                finish(world, &mut self.march, m, body, &self.spatial);
+                finish(world, &mut self.march, m, body, &self.spatial.grid);
             }
             if let Some(e) = world.entities.get_mut(id) {
                 e.previous_velocity = Some(m.velocity.clone());
