@@ -65,6 +65,9 @@ enum Look {
 #[derive(Resource, Default)]
 struct Actors {
     by_id: BTreeMap<u32, Entity>,
+    /// The definition each actor was built for. A steppe camp packs into a wagon and back under the same
+    /// id, so a changed definition rebuilds the actor.
+    model_of: BTreeMap<u32, u32>,
     looks: BTreeMap<(u32, i32), Look>,
     missing: std::collections::BTreeSet<String>,
     first_seen: std::collections::BTreeSet<String>,
@@ -212,6 +215,11 @@ fn unit_model(key: &str, style: &str) -> Option<String> {
         .find(|name| v2_exists(&format!("vat/{name}/vat.json")))
 }
 
+/// Units shown by a static model that rides along with them instead of a bake.
+/// Carts roll as static models carried along by their unit: the trade cart's visual key also dresses the
+/// steppe's packed camp (the content gives `steppe_camp_wagon` the `trade_cart` key).
+const ROLLING: [&str; 2] = ["trade_cart", "steppe_camp_wagon"];
+
 /// Nature maps onto the Blackwood set; buildings use their owner's architecture.
 fn scene_model(key: &str, id: u32, style: Option<&str>) -> Option<(String, f32)> {
     let variant = |base: &str| match id % 3 {
@@ -226,6 +234,12 @@ fn scene_model(key: &str, id: u32, style: Option<&str>) -> Option<(String, f32)>
         "gold_mine" | "stone_mine" | "berry_bush" => (key.to_owned(), 1.0),
         "rich_gold_mine" => ("gold_mine".to_owned(), 1.45),
         "rich_stone_mine" => ("stone_mine".to_owned(), 1.45),
+        // A packed steppe camp rolls as its civilisation's ox cart (CIVS §4.2: the packed state must read at
+        // a glance); a set without one borrows the plain cart.
+        key if ROLLING.contains(&key) => {
+            let own = style.map(|style| format!("ox_cart_{style}")).filter(|name| v2_exists(&format!("models/v2/v2_{name}.glb")));
+            (own.unwrap_or_else(|| "cart".to_owned()), 1.0)
+        }
         _ => {
             let style = style?;
             let base = if key == "town_center" { format!("town_center_{style}_dark") } else { format!("{key}_{style}") };
@@ -407,6 +421,7 @@ fn sync_actors(
                 canopy::open_edge(&mut commands, &assets, root, interior);
             }
         }
+        actors.model_of.remove(&id);
         let Some(entity) = actors.by_id.remove(&id) else { continue };
         match spawned.get_mut(entity) {
             Ok((mut actor, ..)) if actor.dying => {
@@ -424,6 +439,12 @@ fn sync_actors(
         let before = previous.entities.binary_search_by_key(&e.id, |p| p.id).ok().map(|i| &previous.entities[i]);
         let now = world_position(&field, e);
         let at = before.filter(|_| !memory).map_or(now, |p| world_position(&field, p).lerp(now, sample.alpha));
+        if !memory && actors.model_of.get(&e.id).is_some_and(|&model| model != e.model_index) {
+            actors.model_of.remove(&e.id);
+            if let Some(entity) = actors.by_id.remove(&e.id) {
+                commands.entity(entity).despawn();
+            }
+        }
         if let Some(&entity) = actors.by_id.get(&e.id) {
             let Ok((mut actor, mut mark, mut transform, children, construction)) = spawned.get_mut(entity) else { continue };
             if memory {
@@ -498,7 +519,8 @@ fn sync_actors(
                 let house = style.filter(|_| key == "house").map(|style| (style, current.city_entities.get(&e.id).and_then(|c| c.house_tier)));
                 let path = house.and_then(|(style, tier)| houses::model(style, tier, e.id)).unwrap_or(path);
                 let yaw = if team.is_none() { Quat::from_rotation_y(hash01(e.id, 3) * std::f32::consts::TAU) } else { facing(e) };
-                let building = team.is_some();
+                let rolling = ROLLING.contains(&key);
+                let building = team.is_some() && !rolling;
                 let half = e.radius_milli as f32 / 1000.0;
                 // Inside a closed stand a tree stands as its card-reduced model, when it has one.
                 let interior = canopy.as_ref().is_some_and(|c| c.is_interior(e.id));
@@ -515,8 +537,8 @@ fn sync_actors(
                 let mut root = commands.spawn((
                     Transform::from_translation(now).with_rotation(yaw),
                     Visibility::default(),
-                    Actor::scenery(),
-                    ActorMark::new(e, building, false, feedback::estimated_height(half)),
+                    Actor { unit: rolling, ..Actor::scenery() },
+                    ActorMark::new(e, building, rolling, feedback::estimated_height(half)),
                 ));
                 root.add_child(model);
                 if interior {
@@ -577,6 +599,7 @@ fn sync_actors(
             }
         };
         actors.by_id.insert(e.id, entity);
+        actors.model_of.insert(e.id, e.model_index);
     }
 }
 

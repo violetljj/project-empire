@@ -61,6 +61,10 @@ fn create_runner(
     if name == "two_civs" {
         return two_civs::showcase(registry, config, 0);
     }
+    // The same match seen from the steppe seat, for its camps, herds and plunder.
+    if name == "two_civs_steppe" {
+        return two_civs::showcase(registry, config, 1);
+    }
     if name != "opening" {
         // These review fixtures rearrange placements. The generated region layer indexes the
         // opening map and belongs to that map alone.
@@ -85,7 +89,7 @@ fn create_runner(
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
                 format!(
-                    "unknown desktop scenario {name:?}; expected opening, economy, battle, town, city_life, regiment_clash, border_war, two_civs, slice_match, fog, hegemony_economy or hegemony_diplomacy (also available with _loss)"
+                    "unknown desktop scenario {name:?}; expected opening, economy, battle, town, city_life, regiment_clash, border_war, two_civs, two_civs_steppe, slice_match, fog, hegemony_economy or hegemony_diplomacy (also available with _loss)"
                 ),
             ));
         }
