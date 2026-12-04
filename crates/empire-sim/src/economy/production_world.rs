@@ -113,16 +113,18 @@ pub(super) fn step_production(
         .entities
         .iter()
         .filter(|site| {
-            (!site.production_queue.is_empty()
-                || refresh_defaults
-                    && site.rally_point.is_none()
-                    && world.get_def_for_entity(site).kind == EntityKind::Building)
-                && site.is_complete
+            site.is_complete
                 && site.action != Action::Dead
                 && world.players.contains_key(&site.owner_id)
                 && !crate::mechanics::packable::packing(world, site.id)
         })
-        .map(|site| site.id)
+        .filter_map(|site| {
+            (!site.production_queue.is_empty()
+                || refresh_defaults
+                    && site.rally_point.is_none()
+                    && world.get_def_for_entity(site).kind == EntityKind::Building)
+                .then_some(site.id)
+        })
         .collect();
     let mut producing = Vec::new();
     for id in hosts {
