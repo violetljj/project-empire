@@ -1,6 +1,6 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
-  "$comment": "Source SHA-256 a34eddeef8c73debc20cf840814eb78053308ec3f31cb40bcb75af9d57209978",
+  "$comment": "Source SHA-256 97b15a8379e75ec52a36bc4cd7fa8f47483aa5e347c26b9a3d48bc81189fa0a6",
   "definitions": {
     "AgeId": {
       "type": "string",
@@ -5720,6 +5720,33 @@
         "protection"
       ]
     },
+    "DesktopCampState": {
+      "type": "object",
+      "properties": {
+        "phase": {
+          "type": "string",
+          "enum": [
+            "packing",
+            "packed",
+            "unpacking"
+          ]
+        },
+        "permille": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 1000
+        },
+        "buildingDefId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "phase",
+        "permille",
+        "buildingDefId"
+      ],
+      "additionalProperties": false
+    },
     "DesktopDelegation": {
       "type": "object",
       "properties": {
@@ -5830,6 +5857,10 @@
           "type": "integer",
           "minimum": 0,
           "maximum": 4294967295,
+          "x-zod-optional": true
+        },
+        "camp": {
+          "$ref": "#/definitions/DesktopCampState",
           "x-zod-optional": true
         }
       },
@@ -6211,6 +6242,10 @@
           "type": "integer",
           "minimum": 0,
           "maximum": 1000,
+          "x-zod-optional": true
+        },
+        "camp": {
+          "$ref": "#/definitions/DesktopCampState",
           "x-zod-optional": true
         }
       },
