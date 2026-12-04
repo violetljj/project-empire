@@ -1,6 +1,6 @@
 # TASK-264 · 竖切片缺失单位补模
 
-状态：2026-12-04 派发，给做完 TASK-263 的资产线程。首审（同日）：渔船通过，战舰与重炮盖伦返修，全部船只按长度阶梯缩小，见 [REVIEW](../art/civs/REVIEW.md#task-264-首审第一批三艘船艺术总设计师2026-12-04)。复审（2026-12-05）：三艘全部通过，其余 9 艘照样展开，见 [REVIEW](../art/civs/REVIEW.md#task-264-复审三艘样船通过艺术总设计师2026-12-05)。负责人：Codex（资产管线），主代理审片。依据 [ART_DIRECTION](../ART_DIRECTION.md)、[CIVS](../CIVS.md) 圣盾与苍穹两节、[TASK-239](./TASK-239-vertical-slice-assets.md) 的单位规格。
+状态：2026-12-04 派发，给做完 TASK-263 的资产线程。首审（同日）：渔船通过，战舰与重炮盖伦返修，全部船只按长度阶梯缩小，见 [REVIEW](../art/civs/REVIEW.md#task-264-首审第一批三艘船艺术总设计师2026-12-04)。复审（2026-12-05）：三艘全部通过，其余 9 艘照样展开，见 [REVIEW](../art/civs/REVIEW.md#task-264-复审三艘样船通过艺术总设计师2026-12-05)。整批审片（同日）：十二艘可进游戏，`bd6b1cb0` 准予推送；阵营色、爆破引信、圣盾喷口铜材三处小修，见 [REVIEW](../art/civs/REVIEW.md#task-264-整批审片十二艘船艺术总设计师2026-12-05)。负责人：Codex（资产管线），主代理审片。依据 [ART_DIRECTION](../ART_DIRECTION.md)、[CIVS](../CIVS.md) 圣盾与苍穹两节、[TASK-239](./TASK-239-vertical-slice-assets.md) 的单位规格。
 
 ## 为什么
 
