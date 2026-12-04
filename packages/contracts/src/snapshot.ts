@@ -111,6 +111,13 @@ const cityPlayerFields = {
   residentCounts: ResidentCountsSchema.optional(),
 };
 
+export const DesktopCampStateSchema = z.object({
+  phase: z.enum(['packing', 'packed', 'unpacking']),
+  permille,
+  buildingDefId: z.string(),
+});
+export type DesktopCampState = z.infer<typeof DesktopCampStateSchema>;
+
 /** Presentation fields added to the native host's entity view. */
 export const DesktopEntityStateSchema = z.object({
   ...cityEntityFields,
@@ -120,6 +127,7 @@ export const DesktopEntityStateSchema = z.object({
   buildPermille: permille.optional(),
   carrying: ResourceTypeSchema.optional(),
   deathTick: z.number().int().min(0).max(0xffff_ffff).optional(),
+  camp: DesktopCampStateSchema.optional(),
 });
 export type DesktopEntityState = z.infer<typeof DesktopEntityStateSchema>;
 
@@ -132,6 +140,7 @@ export const DesktopHudSelectionItemSchema = z.object({
   kind: EntityKindSchema,
   hpPermille: permille,
   buildPermille: permille.optional(),
+  camp: DesktopCampStateSchema.optional(),
 });
 export type DesktopHudSelectionItem = z.infer<typeof DesktopHudSelectionItemSchema>;
 

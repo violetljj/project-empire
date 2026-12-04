@@ -79,6 +79,24 @@ pub enum CityNeed {
     Protection,
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub enum DesktopCampStatePhase {
+    #[serde(rename = "packing")]
+    Packing,
+    #[serde(rename = "packed")]
+    Packed,
+    #[serde(rename = "unpacking")]
+    Unpacking,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct DesktopCampState {
+    pub phase: DesktopCampStatePhase,
+    pub permille: i32,
+    #[serde(rename = "buildingDefId")]
+    pub building_def_id: String,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct DesktopDelegation {
     pub economy: bool,
@@ -133,6 +151,8 @@ pub struct DesktopEntityState {
     pub carrying: Option<ResourceType>,
     #[serde(rename = "deathTick", skip_serializing_if = "Option::is_none")]
     pub death_tick: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub camp: Option<DesktopCampState>,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -324,6 +344,8 @@ pub struct DesktopHudSelectionItem {
     pub hp_permille: i32,
     #[serde(rename = "buildPermille", skip_serializing_if = "Option::is_none")]
     pub build_permille: Option<i32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub camp: Option<DesktopCampState>,
 }
 
 pub type DesktopHudSpeed = f64;
