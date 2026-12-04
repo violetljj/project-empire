@@ -197,6 +197,7 @@ pub struct World {
     pub base_defs: BTreeMap<String, EntityDef>,
     pub(super) definition_ids: BTreeMap<String, u32>,
     pub(super) indexed_definitions: Vec<EntityDef>,
+    pub(super) wildlife_definitions: Vec<(bool, bool)>,
     pub(super) player_definition_offsets: BTreeMap<i32, u32>,
     pub(super) span_defs: BTreeMap<i32, super::span::SpanDefs>,
     pub config: MatchConfig,
@@ -254,6 +255,12 @@ impl World {
     #[inline]
     pub(crate) fn base_def_for_entity(&self, e: &Entity) -> &EntityDef {
         &self.indexed_definitions[e.base_definition_index as usize]
+    }
+
+    pub(crate) fn tracks_wildlife(&self, e: &Entity) -> bool {
+        // Neither seat modifiers nor footprint spans change these base-definition traits.
+        let (herdable, wild) = self.wildlife_definitions[e.base_definition_index as usize];
+        herdable || (e.owner_id == -1 && wild)
     }
     pub(super) fn seat_definition_index(&self, owner: i32, base: u32) -> u32 {
         self.player_definition_offsets

@@ -330,7 +330,23 @@ fn slaughter(world: &mut World, state: &mut Mechanics) {
     });
 }
 
-fn driven_off(world: &mut World, state: &mut Mechanics) {
+fn driven_off(world: &mut World, state: &mut Mechanics, military: &mut Vec<u32>) {
+    if state
+        .pastures
+        .values()
+        .all(|pasture| pasture.animals.is_empty())
+    {
+        return;
+    }
+    military.clear();
+    military.extend(world.entities.iter().filter_map(|entity| {
+        world
+            .get_def_for_entity(entity)
+            .tags
+            .iter()
+            .any(|tag| tag == "military")
+            .then_some(entity.id)
+    }));
     for (&(site_id, index), pasture) in &mut state.pastures {
         let Some(site) = world
             .entities
@@ -357,24 +373,19 @@ fn driven_off(world: &mut World, state: &mut Mechanics) {
             else {
                 continue;
             };
-            let next = world
-                .entities
+            let next = military
                 .iter()
-                .filter(|e| {
-                    e.hp > 0
-                        && e.garrisoned_in_id.is_none()
-                        && e.owner_id >= 0
-                        && distance(e, animal) <= radius_sq
+                .filter_map(|&id| {
+                    let e = world.entities.get(id).expect("herd threat retains its ID");
+                    if e.hp > 0 && e.garrisoned_in_id.is_none() && e.owner_id >= 0 {
+                        let range = distance(e, animal);
+                        (range <= radius_sq).then_some((range, e.id, e.owner_id))
+                    } else {
+                        None
+                    }
                 })
-                .filter(|e| {
-                    world
-                        .get_def_for_entity(e)
-                        .tags
-                        .iter()
-                        .any(|tag| tag == "military")
-                })
-                .min_by_key(|e| (distance(e, animal), e.id))
-                .map(|e| e.owner_id);
+                .min_by_key(|&(range, id, _)| (range, id))
+                .map(|(_, _, owner)| owner);
             if let Some(owner) =
                 next.filter(|&owner| owner != former && !world.mutually_allied(owner, former))
             {
@@ -391,7 +402,7 @@ fn driven_off(world: &mut World, state: &mut Mechanics) {
     }
 }
 
-pub(super) fn step(world: &mut World) {
+pub(super) fn step(world: &mut World, military: &mut Vec<u32>) {
     let state = world.mechanics.as_ref().expect("mechanics enabled");
     if !state
         .seats
@@ -405,7 +416,7 @@ pub(super) fn step(world: &mut World) {
         .livestock_orders
         .retain(|&(building, _), _| world.entities.get(building).is_some_and(|site| site.hp > 0));
     if world.tick.is_multiple_of(10) {
-        driven_off(world, &mut state);
+        driven_off(world, &mut state, military);
     }
     slaughter(world, &mut state);
     pastures(world, &mut state);

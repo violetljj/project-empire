@@ -111,7 +111,7 @@ impl Coordinator {
                     commands
                 })
             };
-        let orders = if jobs.len() <= 1 {
+        let orders = if jobs.len() <= 1 || crate::batch::is_single_threaded() {
             jobs.into_iter().flat_map(run).collect()
         } else {
             // The jobs were collected in seat order. Keep that order when emitting commands.

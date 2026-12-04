@@ -96,6 +96,15 @@ pub(super) fn assemble(
         .map(|(index, id)| (id.clone(), index as u32))
         .collect();
     let indexed_definitions = base_defs.values().cloned().collect();
+    let wildlife_definitions = base_defs
+        .values()
+        .map(|def| {
+            let herdable = def.tags.iter().any(|tag| tag == "herdable");
+            let wild =
+                def.wildlife_behavior.is_some() || def.tags.iter().any(|tag| tag == "huntable");
+            (herdable, wild)
+        })
+        .collect();
     let fog = crate::rules::FogOfWar::new(
         map.width,
         map.height,
@@ -132,6 +141,7 @@ pub(super) fn assemble(
         base_defs,
         definition_ids,
         indexed_definitions,
+        wildlife_definitions,
         player_definition_offsets: BTreeMap::new(),
         span_defs: BTreeMap::new(),
         winter_charts: Default::default(),

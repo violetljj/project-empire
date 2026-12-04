@@ -159,7 +159,11 @@ impl MatchTracker {
         match phase {
             Phase::BeforeCombat => self.battles.before_combat(w),
             Phase::Regiments => {
-                for e in w.entities.iter() {
+                for e in w.entities.iter().filter(|e| {
+                    e.last_combat_tick == Some(w.tick as i32)
+                        || e.kill_count >= 4
+                        || e.veteran_rank >= 2
+                }) {
                     self.heroes.regiment(w, e, &self.battles.sites);
                 }
             }

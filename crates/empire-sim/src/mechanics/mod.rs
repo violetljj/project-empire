@@ -48,9 +48,9 @@ pub(crate) fn civilization_rules(world: &World, owner: i32) -> Option<Arc<config
     world.mechanics.as_ref()?.seats.get(&owner).map(Arc::clone)
 }
 
-pub(crate) fn step(world: &mut World) {
+pub(crate) fn step(world: &mut World, herd_threats: &mut Vec<u32>) {
     if world.mechanics.is_some() {
-        herd::step(world);
+        herd::step(world, herd_threats);
         packable::step(world);
     }
 }

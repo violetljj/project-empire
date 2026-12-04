@@ -84,6 +84,18 @@ impl World {
     pub fn power_ratings(&self) -> BTreeMap<i32, PlayerPowerBreakdown> {
         super::power::ratings(self)
     }
+
+    pub(crate) fn sight_radius(&self, owner: i32, e: &super::Entity) -> i32 {
+        if owner == e.owner_id {
+            // The indexed definition follows the seat's resolved rules. Footprint spans
+            // only override footprint, build cost, health and garrison capacity.
+            self.get_def_for_entity(e).vision_radius_tiles
+        } else {
+            self.definition(owner, &e.def_id)
+                .map_or(0, |def| def.vision_radius_tiles)
+        }
+    }
+
     pub fn update_fog(&mut self) {
         let seats: Vec<_> = self
             .players
@@ -112,8 +124,8 @@ impl World {
                 if p.defeated {
                     return None;
                 }
-                let def = self.definition(owner, &e.def_id)?;
-                if def.vision_radius_tiles <= 0 {
+                let radius = self.sight_radius(owner, e);
+                if radius <= 0 {
                     return None;
                 }
                 let x = e.x.div_euclid(1000);
@@ -130,7 +142,7 @@ impl World {
                     owner_id: owner,
                     tile_x: x,
                     tile_y: y,
-                    radius: def.vision_radius_tiles + i32::from(z >= 2) + i32::from(z >= 3),
+                    radius: radius + i32::from(z >= 2) + i32::from(z >= 3),
                 })
             })
             .collect::<Vec<_>>();
