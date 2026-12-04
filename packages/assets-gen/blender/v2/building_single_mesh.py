@@ -52,9 +52,24 @@ def texture_repeat_axes(doc, slot):
     return [sampler.get(axis, REPEAT) == REPEAT for axis in ("wrapS", "wrapT")]
 
 
+def building_attribute(glb, name, index):
+    accessor = glb.source_accessors[index]
+    if name != "COLOR_0" or not accessor.get("normalized"):
+        return glb.array(index)
+    # Blender 5.3 exports linear surface wear as normalized unsigned RGBA.
+    dtype = np.dtype({5121: "u1", 5123: "<u2"}[accessor["componentType"]])
+    if accessor["type"] != "VEC4" or "sparse" in accessor:
+        raise ValueError("Expected dense normalized RGBA surface wear")
+    view = glb.source_views[accessor["bufferView"]]
+    values = np.ndarray((accessor["count"], 4), dtype=dtype, buffer=glb.view(accessor["bufferView"]),
+                        offset=accessor.get("byteOffset", 0),
+                        strides=(view.get("byteStride", 4 * dtype.itemsize), dtype.itemsize))
+    return values.astype("<f4") / np.float32(np.iinfo(dtype).max)
+
+
 def compact_part(glb, primitive, faces):
     attrs, mat_id = primitive["attributes"], primitive["material"]
-    source = {name: glb.array(index) for name, index in attrs.items()}
+    source = {name: building_attribute(glb, name, index) for name, index in attrs.items()}
     surface = source["TEXCOORD_0"]
     material = glb.document["materials"][mat_id]
     axes = repeat_axes(glb.document, material)

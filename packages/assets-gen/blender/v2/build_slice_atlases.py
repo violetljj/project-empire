@@ -1,0 +1,91 @@
+"""Author the later-age vertical-slice buildings and pack their desktop atlases.
+
+Pass explicit model IDs after Blender's -- separator. --source-root retains the
+unpacked models for assets:inspect. Atlas output uses the registered desktop IDs.
+"""
+
+import argparse
+from datetime import datetime, timezone
+import importlib
+import json
+from pathlib import Path
+import sys
+from tempfile import NamedTemporaryFile, TemporaryDirectory
+
+import bpy
+
+sys.dont_write_bytecode = True
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+
+from building_single_mesh import atlas_building
+from finish import (attach_geometry_ao, bake_scene_geometry, bake_surface_repeats,
+                    export_glb, glb_document, join_architecture, verify_glb)
+
+
+ATLAS = HERE / "authoring/building-atlases"
+WORKSHOPS = {
+    "v2_castle_west_europe": "task263_castle",
+    "v2_landmark_castle_eco_west_europe": "task263_eco",
+    "v2_monastery_steppe_nomad": "task263_monastery",
+}
+
+
+def build(entry, root, work):
+    identity = entry["id"]
+    footprint = entry["footprintTiles"]
+    limit = 25_000 if entry["category"] == "building_landmark" else 8_000
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    importlib.import_module(WORKSHOPS[identity]).build(footprint, work)
+    model = join_architecture(identity)
+    # Outward-facing masonry, planks and timbers are solids. Keep the exposed
+    # backs of felt sheets, drumheads, pennants and their applied heraldry.
+    for surface in model.data.materials:
+        two_sided = (surface.name.startswith(("MAT_TEAM_COLOR", "MAT_HERALDRY_")) or
+                     surface.name in ("Empire PBR/cloth_felt", "Oiled rawhide on the chapter drum"))
+        surface.use_backface_culling = not two_sided
+    for axis, required in enumerate(footprint):
+        coordinates = [v.co[axis] for v in model.data.vertices]
+        if abs(max(coordinates) - min(coordinates) - required) > .001:
+            raise ValueError(f"{identity}: geometry exceeds or falls short of {footprint}")
+    bake_surface_repeats(model)
+    geometry_map = work / (identity + "_ao.png")
+    bake_scene_geometry(model, geometry_map, resolution=768, ao_strength=.70)
+    attach_geometry_ao(model, geometry_map)
+    source = root / (identity + ".glb")
+    export_glb(source)
+    verify_glb(source, limit, has_baked_geometry=True)
+    packed = work / source.name
+    atlas_building(source, packed, density=.20)
+    doc = glb_document(packed)
+    parts = [p for mesh in doc["meshes"] for p in mesh["primitives"]]
+    triangles = sum(doc["accessors"][p["indices"]]["count"] // 3 for p in parts)
+    if len(parts) != 1 or triangles > limit:
+        raise ValueError(f"{identity}: packed {len(parts)} primitives and {triangles}/{limit} triangles")
+    packed.replace(ATLAS / packed.name)
+    print(f"[blender-gen] {identity}: {triangles}/{limit} packed triangles", flush=True)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--source-root", type=Path, required=True)
+    parser.add_argument("ids", nargs="+", choices=sorted(WORKSHOPS))
+    args = parser.parse_args(sys.argv[sys.argv.index("--") + 1:])
+    entries = {entry["id"]: entry for entry in json.loads((ATLAS / "manifest.json").read_text("utf8"))}
+    root = args.source_root.resolve()
+    models = root / "models/v2"
+    models.mkdir(parents=True, exist_ok=True)
+    for identity in args.ids:
+        with TemporaryDirectory(dir=root) as work:
+            build(entries[identity], models, Path(work))
+    # The inspection CLI accepts a standalone AssetManifest via EMPIRE_ASSET_ROOT.
+    manifest = {"formatVersion": 1, "generatedAt": datetime.now(timezone.utc).isoformat(),
+                "blenderVersion": bpy.app.version_string, "textures": {}, "icons": {},
+                "models": [entries[id_] for id_ in WORKSHOPS]}
+    with NamedTemporaryFile(mode="w", dir=root, suffix=".json", encoding="utf8", delete=False) as staged:
+        json.dump(manifest, staged, indent=2)
+    Path(staged.name).replace(root / "manifest.json")
+
+
+if __name__ == "__main__":
+    main()
