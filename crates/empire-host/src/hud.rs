@@ -2,6 +2,7 @@
 
 mod card;
 mod details;
+mod diplomacy;
 mod hegemony;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -136,6 +137,7 @@ pub struct HudState {
     pending_saves: Option<PendingSaveList>,
     names: BTreeMap<String, String>,
     hegemony: Option<hegemony::Ledger>,
+    diplomacy: diplomacy::Roster,
     /// Civilization names for the save list, sent alongside it.
     civilizations: std::sync::Arc<[empire_contracts::generated::CivilizationDef]>,
     effects: Vec<HudAction>,
@@ -348,6 +350,7 @@ impl HudState {
             pending_saves: frame.pending_saves.clone(),
             names,
             hegemony: hegemony::ledger(frame.hegemony_targets, view, &frame.civilization_defs),
+            diplomacy: diplomacy::roster(view, &frame.civilization_defs),
             civilizations: std::sync::Arc::clone(&frame.civilization_defs),
             effects: card.effects,
         })
@@ -368,6 +371,7 @@ impl HudState {
             names: &'a BTreeMap<String, String>,
             #[serde(skip_serializing_if = "Option::is_none")]
             hegemony: Option<&'a hegemony::Ledger>,
+            diplomacy: &'a diplomacy::Roster,
             town_center: Option<i32>,
             rally_target: &'a Option<Vec2i>,
             rally_point: &'a Option<Vec2i>,
@@ -391,6 +395,7 @@ impl HudState {
             civ_names,
             names: &self.names,
             hegemony: self.hegemony.as_ref(),
+            diplomacy: &self.diplomacy,
             town_center: self.town_center,
             rally_target: &self.rally_target,
             rally_point: &self.rally_point,

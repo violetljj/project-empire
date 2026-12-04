@@ -25,6 +25,7 @@
 <link rel="stylesheet" href="session.css">
 <link rel="stylesheet" href="forecast.css">
 <link rel="stylesheet" href="hegemony.css">
+<link rel="stylesheet" href="diplomacy.css">
 <link rel="stylesheet" href="archive.css">
 </head>
 <body>
@@ -33,6 +34,8 @@
     <div id="toast-banner" class="hidden" role="status"></div>
     <button type="button" id="victory-countdown" class="glass hit" role="timer" aria-label="称霸倒计时" aria-controls="hegemony-ledger" hidden></button>
     <section id="hegemony-ledger" class="hit" role="dialog" aria-label="霸业" hidden></section>
+    <section id="realms-sheet" class="hit" role="dialog" aria-label="列国" hidden></section>
+    <section id="terms-card" class="hit" role="alertdialog" aria-labelledby="terms-card-title" hidden></section>
     <section id="archive" class="hit" role="dialog" aria-modal="true" aria-labelledby="archive-title" hidden></section>
     <div id="cmd-tooltip" class="hidden" role="tooltip"></div>
     <div id="age-chooser" class="hit" role="dialog" aria-label="选择晋升方向" hidden></div>
@@ -92,6 +95,7 @@
         </div>
       </div>
       <nav class="session-controls" aria-label="对局菜单">
+        <button type="button" id="realms-chip" class="bar-button" aria-controls="realms-sheet" aria-expanded="false" hidden><span>列国</span></button>
         <button type="button" id="hegemony-chip" class="bar-button" aria-controls="hegemony-ledger" aria-expanded="false" hidden><span>霸业</span><i class="heg-bar" data-route="economy"></i><i class="heg-bar" data-route="diplomacy"></i></button>
         <button type="button" id="btn-hotkey-help" class="bar-button icon-btn" aria-label="快捷键（F1）" title="快捷键（F1）" aria-controls="hotkey-help" aria-haspopup="dialog" aria-expanded="false"></button>
         <button type="button" id="btn-game-menu" class="bar-button icon-btn" aria-label="菜单（Esc）" title="菜单（Esc）" aria-controls="game-menu" aria-haspopup="dialog"></button>
@@ -105,6 +109,7 @@
 
     <div id="hud-alert-stack" aria-label="战况与警报">
       <aside id="event-ticker" aria-label="战况播报" role="log" aria-live="polite"></aside>
+      <div id="capture-strips" class="hit" aria-label="地区争夺"></div>
     </div>
 
     <div id="forecast-slip" role="status" aria-label="交战预判" hidden></div>

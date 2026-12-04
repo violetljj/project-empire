@@ -81,9 +81,16 @@ fn ground(map: &MapDocument, frame: &WorldView) -> Value {
     let elevation: String = map.elevation.iter()
         .map(|&e| char::from_digit(e.clamp(0, 35) as u32, 36).unwrap_or('0'))
         .collect();
+    // Each tile's region (TASK-249 segment 3) in base 36, '.' outside every region; ids in region order.
+    let territory = map.territory.as_ref();
+    let regions: Option<String> = territory.map(|t| t.tile_region_indices.iter()
+        .map(|&i| u32::try_from(i).ok().and_then(|i| char::from_digit(i, 36)).unwrap_or('.'))
+        .collect());
+    let region_ids: Option<Vec<&str>> = territory.map(|t| t.regions.iter().map(|r| r.id.as_str()).collect());
     json!({
         "type": "map", "name": map.name, "w": map.width, "h": map.height,
         "terrain": terrain, "elevation": elevation, "models": &*frame.model_ids,
+        "regions": regions, "regionIds": region_ids,
     })
 }
 
