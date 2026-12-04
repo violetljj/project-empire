@@ -151,9 +151,7 @@ pub(super) fn is_reveal_source(world: &World, entity: &Entity) -> bool {
     let owner = entity.waystation_owner_id.unwrap_or(entity.owner_id);
     world.players.contains_key(&owner)
         && !super::inside_garrison(entity)
-        && world
-            .definition(owner, &entity.def_id)
-            .is_some_and(|def| def.vision_radius_tiles > 0)
+        && world.sight_radius(owner, entity) > 0
 }
 
 pub fn is_entity_visible(world: &World, viewer: i32, target: &Entity) -> bool {

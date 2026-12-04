@@ -20,6 +20,8 @@ pub struct EconomySystem {
     auras: AuraFrame,
     influence: InfluenceFrame,
     workers: Workers,
+    shelter_threats: Vec<u32>,
+    herd_threats: Vec<u32>,
     rally_topology: Option<u64>,
 }
 
@@ -49,7 +51,7 @@ impl TickSystem for EconomySystem {
                 self.workers
                     .step(world, &self.auras, &self.influence.bonuses);
                 super::residents::step(world);
-                crate::mechanics::step(world);
+                crate::mechanics::step(world, &mut self.herd_threats);
             }
             Phase::TradeAndGates => step_trade_and_gates(world, &self.influence.bonuses),
             Phase::Production => {
@@ -69,7 +71,7 @@ impl TickSystem for EconomySystem {
                 }
             }
             Phase::AutoShelter => {
-                shelter::step(world, &mut self.workers);
+                shelter::step(world, &mut self.workers, &mut self.shelter_threats);
                 super::residents::after_shelter(world);
             }
             _ => {}

@@ -18,6 +18,7 @@ mod formation_queue;
 mod garrison;
 mod hash;
 mod hash_entity;
+mod hash_tag;
 mod interaction;
 mod kits;
 mod lifecycle;
@@ -386,7 +387,9 @@ impl Engine {
                 }
             }
         }
-        if let Some(mut a) = self.world.analytics.take() {
+        if (self.world.game_over.is_some() || (self.world.tick + 1).is_multiple_of(600))
+            && let Some(mut a) = self.world.analytics.take()
+        {
             a.step(&self.world);
             self.world.analytics = Some(a);
         }

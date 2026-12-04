@@ -59,7 +59,7 @@ impl AgentFrame {
         self.agents.clear();
         self.indices.fill(None);
         self.sparse.clear();
-        self.spatial.clear();
+        self.spatial.begin_frame();
         self.max_radius = 0;
         self.max_speed = 0;
         for a in agents {
@@ -78,6 +78,7 @@ impl AgentFrame {
             self.max_speed = self.max_speed.max(a.speed);
             self.agents.push(a);
         }
+        self.spatial.end_frame();
     }
 
     pub fn get(&self, id: i32) -> Option<&OrcaAgent> {

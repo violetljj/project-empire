@@ -26,7 +26,7 @@ pub use civ::{
     on_civ_unit_spawn, player_has_ballistics, research_cost,
 };
 pub use diplomacy::{allowed_gate_teams, has_truce, market_fee, received_tributes};
-pub use fog::{EXPLORED, FogOfWar, SightSeat, SightSource, UNEXPLORED, VISIBLE};
+pub use fog::{EXPLORED, FogOfWar, FogSnapshot, SightSeat, SightSource, UNEXPLORED, VISIBLE};
 pub use territory::HegemonyStatus;
 pub(crate) use territory::{SavedTerritory, Territory, limited_war_params};
 pub use weariness::{credit_harvest, note_war_contact, record_war_loss};

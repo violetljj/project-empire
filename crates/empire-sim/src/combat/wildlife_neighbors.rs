@@ -20,13 +20,14 @@ const UNIT_GAP: i32 = 60;
 #[derive(Default)]
 pub(super) struct UnitArea {
     grid: SpatialHashGrid,
+    candidates: Vec<i32>,
     max_radius: i32,
     pub claimed: BTreeSet<u32>,
 }
 
 impl UnitArea {
     pub fn rebuild(&mut self, world: &World) -> BTreeSet<usize> {
-        self.grid.clear();
+        self.grid.begin_frame();
         self.claimed.clear();
         self.max_radius = 0;
         let mut exclusions = BTreeSet::new();
@@ -55,10 +56,11 @@ impl UnitArea {
                 .max(def.footprint.radius_milli.unwrap_or(300));
             self.grid.insert_or_update(unit.id as i32, unit.x, unit.y);
         }
+        self.grid.end_frame();
         exclusions
     }
 
-    pub fn observe(&self, world: &World, animal: &mut Animal) {
+    pub fn observe(&mut self, world: &World, animal: &mut Animal) {
         let entity = world.entities.get(animal.id).expect("animal exists");
         let def = world.get_def_for_entity(entity);
         let behavior = def.wildlife_behavior.as_ref();
@@ -68,10 +70,14 @@ impl UnitArea {
             + STEP.max(behavior.map_or(0, |behavior| behavior.chase_speed_milli_per_tick));
         let mut nearest_sq =
             behavior.map_or(-1, |behavior| i64::from(behavior.aggro_radius_milli).pow(2));
-        for id in self
-            .grid
-            .query_radius(entity.x, entity.y, base.max(contact + self.max_radius))
-        {
+        self.grid.query_radius_into(
+            entity.x,
+            entity.y,
+            base.max(contact + self.max_radius),
+            &mut self.candidates,
+        );
+        let herdable = tagged(def, "herdable");
+        for &id in &self.candidates {
             let unit = world.entities.get(id as u32).expect("indexed unit exists");
             let radius = world
                 .get_def_for_entity(unit)
@@ -87,7 +93,7 @@ impl UnitArea {
             if distance <= i64::from(contact + radius).pow(2) {
                 animal.contacts.push((unit.id, radius));
             }
-            if tagged(def, "herdable") && distance <= 3000_i64.pow(2) {
+            if herdable && distance <= 3000_i64.pow(2) {
                 animal.nearby_owner = match animal.nearby_owner {
                     None => Some(unit.owner_id),
                     Some(owner) if owner != unit.owner_id => Some(-1),

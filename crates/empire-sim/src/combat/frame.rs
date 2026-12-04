@@ -31,7 +31,15 @@ impl TargetGroup {
     }
 
     fn record(&mut self, e: &Entity, reposition: bool) {
-        if !reposition || self.ids.is_empty() {
+        if self.ids.is_empty() {
+            self.min_x = e.x;
+            self.min_y = e.y;
+            self.max_x = e.x;
+            self.max_y = e.y;
+            self.ids.push(e.id);
+            return;
+        }
+        if !reposition {
             self.ids.push(e.id);
         }
         self.min_x = self.min_x.min(e.x);
@@ -64,6 +72,7 @@ pub(super) struct CombatFrame {
     pub actors: Vec<u32>,
     pub commanders: Vec<u32>,
     pub wildlife_threats: Vec<u32>,
+    pub stake_timers: Vec<u32>,
     pub max_extent: i32,
     pub geometry_revision: u32,
     spatial: SpatialHashGrid,
@@ -81,6 +90,7 @@ impl Default for CombatFrame {
             actors: Vec::new(),
             commanders: Vec::new(),
             wildlife_threats: Vec::new(),
+            stake_timers: Vec::new(),
             max_extent: 0,
             geometry_revision: 0,
             spatial: SpatialHashGrid::new(4000),
@@ -106,9 +116,12 @@ impl CombatFrame {
         self.actors.clear();
         self.commanders.clear();
         self.wildlife_threats.clear();
-        self.spatial.clear();
-        self.eyes.clear();
-        self.owner_groups.clear();
+        self.stake_timers.clear();
+        self.spatial.begin_frame();
+        self.eyes.begin_frame();
+        for group in self.owner_groups.values_mut() {
+            group.ids.clear();
+        }
         self.owner_order.clear();
         self.occupants.clear();
         self.gate_tiles.clear();
@@ -116,6 +129,9 @@ impl CombatFrame {
         self.geometry_revision = 0;
         let check_concealment = world.forest_cover.is_some();
         for entity in world.entities.iter() {
+            if entity.stake_slow_ticks.is_some() || entity.stake_cooldown_ticks.is_some() {
+                self.stake_timers.push(entity.id);
+            }
             let base = world.base_def_for_entity(entity);
             let def = world.get_def_for_entity(entity);
             if check_concealment && tactics::can_hide(def) {
@@ -175,6 +191,8 @@ impl CombatFrame {
             };
             self.max_extent = self.max_extent.max(extent);
         }
+        self.spatial.end_frame();
+        self.eyes.end_frame();
         for &id in &self.actors {
             let entity = world.entities.get(id).expect("actor roster retains IDs");
             let base = world.base_def_for_entity(entity);
@@ -195,10 +213,13 @@ impl CombatFrame {
         if !world.players.contains_key(&e.owner_id) {
             return;
         }
-        let group = self.owner_groups.entry(e.owner_id).or_insert_with(|| {
+        let group = self
+            .owner_groups
+            .entry(e.owner_id)
+            .or_insert_with(|| TargetGroup::new(e));
+        if group.ids.is_empty() {
             self.owner_order.push(e.owner_id);
-            TargetGroup::new(e)
-        });
+        }
         group.record(e, reposition);
     }
 

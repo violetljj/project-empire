@@ -2,8 +2,11 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use empire_contracts::generated::RevealMode;
 
+mod snapshot;
 #[cfg(test)]
 mod tests;
+
+pub use snapshot::FogSnapshot;
 
 pub const UNEXPLORED: u8 = 0;
 pub const EXPLORED: u8 = 1;
@@ -28,7 +31,7 @@ pub struct SightSource {
 #[derive(Clone, serde::Deserialize, serde::Serialize)]
 struct SeatGrid {
     receives_from: BTreeSet<i32>,
-    cells: Vec<u8>,
+    cells: FogSnapshot,
     coverage: Vec<u32>,
     explored: Vec<usize>,
 }
@@ -42,7 +45,7 @@ impl SeatGrid {
         };
         Self {
             receives_from: BTreeSet::new(),
-            cells: vec![initial; area],
+            cells: vec![initial; area].into(),
             coverage: vec![0; area],
             explored: if initial == UNEXPLORED {
                 Vec::new()
@@ -53,20 +56,25 @@ impl SeatGrid {
     }
 
     fn cover(&mut self, start: usize, end: usize, add: bool) {
-        for i in start..=end {
+        let cells = self.cells.cells_mut();
+        for (offset, (cell, count)) in cells[start..=end]
+            .iter_mut()
+            .zip(&mut self.coverage[start..=end])
+            .enumerate()
+        {
             if add {
-                let previously_visible = self.coverage[i] != 0;
-                self.coverage[i] += 1;
+                let previously_visible = *count != 0;
+                *count += 1;
                 if !previously_visible {
-                    if self.cells[i] == UNEXPLORED {
-                        self.explored.push(i);
+                    if *cell == UNEXPLORED {
+                        self.explored.push(start + offset);
                     }
-                    self.cells[i] = VISIBLE;
+                    *cell = VISIBLE;
                 }
             } else {
-                self.coverage[i] -= 1;
-                if self.coverage[i] == 0 {
-                    self.cells[i] = EXPLORED;
+                *count -= 1;
+                if *count == 0 {
+                    *cell = EXPLORED;
                 }
             }
         }
@@ -120,7 +128,7 @@ fn disc_widths(radius: i32) -> Vec<i32> {
 pub struct FogOfWar {
     bounds: Bounds,
     mode: RevealMode,
-    empty: Vec<u8>,
+    empty: FogSnapshot,
     players: BTreeMap<i32, SeatGrid>,
     teams: BTreeMap<i32, i32>,
     personal: BTreeMap<i32, Vec<bool>>,
@@ -137,7 +145,7 @@ impl FogOfWar {
         Self {
             bounds: Bounds { width, height },
             mode,
-            empty: vec![UNEXPLORED; width as usize * height as usize],
+            empty: vec![UNEXPLORED; width as usize * height as usize].into(),
             players: BTreeMap::new(),
             teams: BTreeMap::new(),
             personal: BTreeMap::new(),
@@ -149,6 +157,14 @@ impl FogOfWar {
     }
 
     pub fn grid(&self, player_id: i32) -> &[u8] {
+        self.seat_grid(player_id).as_slice()
+    }
+
+    pub(crate) fn snapshot(&self, player_id: i32) -> FogSnapshot {
+        self.seat_grid(player_id).clone()
+    }
+
+    fn seat_grid(&self, player_id: i32) -> &FogSnapshot {
         self.players
             .get(&player_id)
             .map_or(&self.empty, |seat| &seat.cells)
@@ -157,7 +173,7 @@ impl FogOfWar {
     pub fn team_grid(&self, team: i32) -> &[u8] {
         self.teams
             .get(&team)
-            .map_or(&self.empty, |&id| self.grid(id))
+            .map_or(self.empty.as_slice(), |&id| self.grid(id))
     }
 
     pub fn explored_tiles(&self, player_id: i32) -> &[usize] {
@@ -297,7 +313,7 @@ impl FogOfWar {
             {
                 for (i, &seen) in self.personal[owner].iter().enumerate() {
                     if seen && state.cells[i] == UNEXPLORED {
-                        state.cells[i] = EXPLORED;
+                        state.cells.cells_mut()[i] = EXPLORED;
                         state.explored.push(i);
                     }
                 }
@@ -308,7 +324,7 @@ impl FogOfWar {
             self.sources.clear();
             for state in self.players.values_mut() {
                 state.coverage.fill(0);
-                for cell in &mut state.cells {
+                for cell in state.cells.cells_mut() {
                     if *cell == VISIBLE {
                         *cell = EXPLORED;
                     }
