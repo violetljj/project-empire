@@ -9,6 +9,7 @@ import draco3d from 'draco3dgltf';
 import sharp from 'sharp';
 import { authoredDesktopSource, desktopAdditionalModels, desktopAnimalModels,
   desktopBuildingModels } from '../../../packages/assets-gen/src/desktop-models.js';
+import { desktopShipModels } from '../../../packages/assets-gen/src/v2/ships.js';
 import { syncAuthoredVat } from './authored-vat.js';
 import { buildingAtlasModel, foldBuildingGrime } from './building-atlas.js';
 import { optionalRead, publish, sha } from './files.js';
@@ -17,11 +18,13 @@ import { syncDesktopMaterials } from './materials.js';
 import { isMineModel, prepareMineSurfaces } from './mine-surfaces.js';
 import { browserAssets, desktopAssets } from './paths.js';
 import { syncV2Textures } from './v2-textures.js';
+import { checkShipContract } from './ship-contract.js';
 
 export { repo, browserAssets, desktopAssets } from './paths.js';
 
 const WEB_ONLY = ['KHR_draco_mesh_compression', 'KHR_mesh_quantization', 'EXT_texture_webp'];
 const FINGERPRINT_VERSION = 2;
+const shipsById = new Map(desktopShipModels.map(model => [model.id, model]));
 
 interface Options {
   files?: string[];
@@ -139,6 +142,8 @@ export async function convertModels({ source, target, files, validate, force }: 
         force ? undefined : optionalRead(receiptPath),
       ]);
       const inputHash = sha(input);
+      const vessel = authored && shipsById.get(authored.id);
+      if (vessel) await checkShipContract(await readIO(), vessel, input, inputHash);
       const receipt = findReceipt(receiptBytes);
       const mineSurface = isMineModel(file) ? 1 : undefined;
       if (!force && existing && receipt?.version === FINGERPRINT_VERSION
@@ -223,7 +228,7 @@ export async function syncDesktopAssets(options: Options = {}) {
         await syncDesktopMaterials({ target, force: options.force });
       }
       await syncV2Textures(source, target, selected, !options.files && !options.only, options.force,
-        source === browserAssets ? desktopBuildingModels : []);
+        source === browserAssets ? [...desktopBuildingModels, ...desktopShipModels] : []);
       await publish(join(target, 'manifest.json'), await readFile(join(source, 'manifest.json')));
     } catch (error) {
       failures.push(error instanceof Error ? error.message : String(error));
