@@ -95,11 +95,12 @@ fn solve_range(
 ) {
     solver.begin_frame(frame);
     for (request, answer) in requests.iter().zip(answers) {
-        answer.contacts.radius = -1;
-        answer.contacts.ids.clear();
-        answer.velocity = if let Some(a) = frame.get(request.id) {
+        answer.velocity = if let Some(a) = frame.get(request.id).filter(|a| a.moving && a.speed > 0)
+        {
             solver.solve(a, &request.preferred, frame, Some(&mut answer.contacts))
         } else {
+            answer.contacts.radius = -1;
+            answer.contacts.ids.clear();
             ZERO
         };
     }

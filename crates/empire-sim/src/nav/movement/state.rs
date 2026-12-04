@@ -5,6 +5,22 @@ use crate::math::dist_milli;
 use crate::nav::MarchOrder;
 
 const ZERO: Vec2i = Vec2i { x: 0, y: 0 };
+const NO_MARCH_ORDER: [i32; 10] = [-1, -1, 0, -1, -1, 0, 0, 0, 0, -1];
+
+fn set_integer_words<const N: usize>(words: &mut Vec<HashWord>, values: [i32; N]) {
+    if words.len() == N {
+        for (word, value) in words.iter_mut().zip(values) {
+            if let HashWord::Int(old) = word {
+                *old = value;
+            } else {
+                *word = HashWord::Int(value);
+            }
+        }
+    } else {
+        words.clear();
+        words.extend(values.map(HashWord::Int));
+    }
+}
 
 #[derive(Clone, Copy, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
 enum PointId {
@@ -87,9 +103,13 @@ impl Motion {
     }
 
     pub fn target(&self, e: &Entity) -> Option<u32> {
-        self.linked_target.and_then(|(route, id)| {
-            (route == e.waypoints_revision && !e.waypoints.is_empty()).then_some(id)
-        })
+        self.lookup_target(|| Some(e))
+    }
+
+    pub fn lookup_target<'a>(&self, entity: impl FnOnce() -> Option<&'a Entity>) -> Option<u32> {
+        let (route, id) = self.linked_target?;
+        let e = entity()?;
+        (route == e.waypoints_revision && !e.waypoints.is_empty()).then_some(id)
     }
 
     pub fn update_linked_point(&mut self, e: &mut Entity, point: &Vec2i) {
@@ -143,13 +163,20 @@ impl Motion {
         future_deployment: [i32; 3],
     ) {
         use HashWord::{Int, Text};
-        let mut hash = e.motion_hash.take().unwrap_or_else(|| MotionHash {
+        let recovery = self.recovery_words(e);
+        let hash = e.motion_hash.get_or_insert_with(|| MotionHash {
             deployment: Vec::with_capacity(3),
             march_and_recovery: Vec::with_capacity(29),
         });
-        hash.deployment.clear();
-        hash.deployment.extend(deployment.map(Int));
+        set_integer_words(&mut hash.deployment, deployment);
         let words = &mut hash.march_and_recovery;
+        if order.is_none() && self.parked_failures == 0 {
+            let mut values = [0; 29];
+            values[..NO_MARCH_ORDER.len()].copy_from_slice(&NO_MARCH_ORDER);
+            values[NO_MARCH_ORDER.len()..].copy_from_slice(&recovery);
+            set_integer_words(words, values);
+            return;
+        }
         words.clear();
         words.extend(
             [
@@ -193,6 +220,13 @@ impl Motion {
                 .map(Int),
             );
         }
+        words.extend(recovery.map(Int));
+        if self.parked_failures != 0 {
+            words.push(Int(self.parked_failures as i32));
+        }
+    }
+
+    fn recovery_words(&self, e: &Entity) -> [i32; 19] {
         let checkpoint_is_head = match e.waypoints.first() {
             Some(head) => {
                 // Leaving an obstruction invalidates route planning. The stored
@@ -203,33 +237,26 @@ impl Motion {
             }
             None => self.checkpoint.is_none(),
         };
-        words.extend(
-            [
-                self.revision,
-                i32::from(self.engaged),
-                self.last_travel as i32,
-                i32::from(self.docking),
-                i32::from(checkpoint_is_head),
-                self.job_id.map_or(-1, |n| n as i32),
-                self.side.unwrap_or(0),
-                i32::from(self.checkpoint == Some(PointId::Escape) && self.escape.is_some()),
-                self.job.as_ref().map_or(-1, |p| p.x),
-                self.job.as_ref().map_or(-1, |p| p.y),
-                self.exit.as_ref().map_or(-1, |p| p.x),
-                self.exit.as_ref().map_or(-1, |p| p.y),
-                self.velocity.x,
-                self.velocity.y,
-                self.since as i32,
-                self.remaining as i32,
-                self.attempts as i32,
-                self.escape.as_ref().map_or(-1, |p| p.x),
-                self.escape.as_ref().map_or(-1, |p| p.y),
-            ]
-            .map(Int),
-        );
-        if self.parked_failures != 0 {
-            words.push(Int(self.parked_failures as i32));
-        }
-        e.motion_hash = Some(hash);
+        [
+            self.revision,
+            i32::from(self.engaged),
+            self.last_travel as i32,
+            i32::from(self.docking),
+            i32::from(checkpoint_is_head),
+            self.job_id.map_or(-1, |n| n as i32),
+            self.side.unwrap_or(0),
+            i32::from(self.checkpoint == Some(PointId::Escape) && self.escape.is_some()),
+            self.job.as_ref().map_or(-1, |p| p.x),
+            self.job.as_ref().map_or(-1, |p| p.y),
+            self.exit.as_ref().map_or(-1, |p| p.x),
+            self.exit.as_ref().map_or(-1, |p| p.y),
+            self.velocity.x,
+            self.velocity.y,
+            self.since as i32,
+            self.remaining as i32,
+            self.attempts as i32,
+            self.escape.as_ref().map_or(-1, |p| p.x),
+            self.escape.as_ref().map_or(-1, |p| p.y),
+        ]
     }
 }

@@ -243,7 +243,12 @@ fn pair_plane(
             let (x, y) = COMPASS[((lo.wrapping_mul(19) ^ hi.wrapping_mul(37)) & 7) as usize];
             if a.id == lo { (x, y) } else { (-x, -y) }
         };
-        correction = ceil_ratio(radius * Q - nx * wx - ny * wy, horizon);
+        let gap = radius * Q - nx * wx - ny * wy;
+        correction = if overlapping {
+            gap
+        } else {
+            ceil_ratio(gap, i64::from(HORIZON))
+        };
     } else {
         let leg = (distance_sq - radius * radius).isqrt();
         let side = if px * wy - py * wx > 0 { 1 } else { -1 };
