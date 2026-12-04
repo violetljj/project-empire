@@ -55,6 +55,14 @@ try {
         try { Remove-Item -LiteralPath $request.FullName -ErrorAction Stop }
         catch [System.Management.Automation.ItemNotFoundException] { } # Already settled by another sweep.
     }
+    if ($Mode -eq 'cache' -and -not $Preview) {
+        $cache = Join-Path $primary 'target/.desktop-cache'
+        if (-not (Get-PlainItem $primary $cache)) { [void][IO.Directory]::CreateDirectory($cache) }
+        $marker = Join-Path $cache 'last-successful-sweep'
+        $temp = Join-Path $cache ([Guid]::NewGuid().ToString('N') + '.tmp')
+        try { [IO.File]::WriteAllText($temp, [DateTimeOffset]::UtcNow.ToString('O')); [IO.File]::Move($temp, $marker, $true) }
+        finally { if ([IO.File]::Exists($temp)) { Remove-Item -LiteralPath $temp } }
+    }
 } finally {
     $after = $drive.AvailableFreeSpace
     Write-Host ("Volume free after {0:N0} bytes; change {1:N0} bytes (includes concurrent volume writes)." -f $after, ($after - $before))

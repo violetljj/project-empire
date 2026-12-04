@@ -1,18 +1,24 @@
 // Entry for the desktop machine's cargo.cmd. Compiler wrappers stay inside Cargo.
-import { spawn } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { existsSync, realpathSync } from 'node:fs';
-import { mkdir, rename, rm, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, rename, rm, stat, statfs, writeFile } from 'node:fs/promises';
 import { basename, dirname, join, resolve } from 'node:path';
 import { createInterface } from 'node:readline';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { promisify } from 'node:util';
 import { checkBuildCheckout } from './checkout-policy.mjs';
 
 const maintenance = fileURLToPath(new URL('./maintenance.ps1', import.meta.url));
 const buildAliases = new Set(['build', 'b', 'desktop-dev-build']);
 const compileCommands = new Set([...buildAliases, 'test', 't', 'check', 'c', 'clippy']);
 const cargoRecords = new Set(['compiler-artifact', 'build-script-executed', 'build-finished']);
+const minuteMs = 60_000;
+const sweepIntervalMs = 30 * minuteMs;
+const maxTargetBytes = 35_000_000_000n;
+const minFreeBytes = 20_000_000_000n;
+const exec = promisify(execFile);
 const samePath = (a, b) => resolve(a).toLowerCase() === resolve(b).toLowerCase();
 
 async function buildEnvironment(primary, checkout) {
@@ -116,6 +122,65 @@ async function atomicFile(path, contents) {
   }
 }
 
+async function lastSweepTime(directory) {
+  try {
+    return (await stat(join(directory, 'last-successful-sweep'))).mtimeMs;
+  } catch (error) {
+    if (error.code !== 'ENOENT') throw error;
+  }
+
+  // Builds from before the sweep marker still have a receipt for their latest attempt.
+  try {
+    const receipt = JSON.parse(await readFile(join(directory, 'last-clean.json'), 'utf8'));
+    if (receipt.status === 'completed' && receipt.cleanExit === 0) return Date.parse(receipt.finishedAt);
+  } catch (error) {
+    if (error.code !== 'ENOENT') throw error;
+  }
+}
+
+async function volumeFreeBytes(target) {
+  const volume = await statfs(dirname(target), { bigint: true });
+  return volume.bavail * volume.bsize;
+}
+
+export async function targetSizeBytes(target) {
+  // In list-only mode Robocopy reads each size from the directory listing. The
+  // destination is under this script file, so there is no writable copy target.
+  const destination = join(fileURLToPath(import.meta.url), 'cache-size-probe');
+  const { stdout } = await exec('robocopy.exe', [target, destination,
+    '/L', '/E', '/BYTES', '/NFL', '/NDL', '/NJH', '/XJ', '/SL', '/R:0', '/W:0', '/NP', '/MT:8'], {
+    windowsHide: true,
+  }).catch(error => {
+    if (Number.isInteger(error.code) && error.code > 0 && error.code < 8) return error;
+    throw error;
+  });
+  // The Dirs, Files and Bytes rows each contain six integer columns. Match
+  // their layout as the row labels are localized on Windows.
+  const totals = [...stdout.matchAll(/^[ \t]+[^:\r\n]+:[ \t]+(\d+)(?:[ \t]+\d+){5}[ \t]*\r?$/gm)];
+  if (totals.length !== 3) throw new Error('Robocopy did not report the shared target size');
+  return BigInt(totals[2][1]);
+}
+
+export async function recentSweepMinutes(target, nativeDebug, {
+  now = Date.now(), freeBytes = volumeFreeBytes, targetBytes = targetSizeBytes,
+} = {}) {
+  if (nativeDebug) return null;
+  const age = now - await lastSweepTime(join(target, '.desktop-cache'));
+  if (!(age >= 0 && age < sweepIntervalMs)) return null;
+  if (await freeBytes(target) < minFreeBytes || await targetBytes(target) > maxTargetBytes) return null;
+  return Math.floor(age / minuteMs);
+}
+
+async function clientIdentity(path) {
+  try {
+    const exe = await stat(path, { bigint: true });
+    return `${exe.ino}:${exe.size}:${exe.mtimeNs}`;
+  } catch (error) {
+    if (error.code === 'ENOENT') return null;
+    console.error('[desktop-cache] could not identify the desktop executable:', error.message);
+  }
+}
+
 async function afterBuild(checkout, target, trace, nativeDebug, env, action, code) {
   const directory = join(target, '.desktop-cache');
   const pending = join(directory, 'pending');
@@ -181,12 +246,14 @@ async function run() {
   if (targetArg && !samePath(target, targetArg)) {
     return completed(spawn(cargo, args, { stdio: 'inherit', windowsHide: true }));
   }
+  const client = join(target, 'debug', 'empire-client.exe');
+  const previousClient = buildAliases.has(action) ? await clientIdentity(client) : undefined;
   const env = await buildEnvironment(primary, checkout);
   const output = messages(cargoArgs);
   const child = spawn(cargo, [...output.args, ...forwarded], { env, windowsHide: true, stdio: ['inherit', 'pipe', 'inherit'] });
   const exit = completed(child);
   const trace = [];
-  let finished, sharedProduct = false, nativeDebug = false;
+  let finished, sharedProduct = false, clientArtifact, testTargetSize;
   if (output.passthrough) child.stdout.pipe(process.stdout, { end: false });
   for await (const line of createInterface({ input: child.stdout, crlfDelay: Infinity })) {
     let message;
@@ -198,21 +265,45 @@ async function run() {
     }
     if (buildAliases.has(action) && message?.reason === 'compiler-artifact' && message.target?.kind.includes('bin')
       && message.target.name === 'empire-client' && !message.profile.test && message.executable
-      && samePath(message.manifest_path, join(checkout, 'crates/empire-client/Cargo.toml'))) {
-      nativeDebug ||= samePath(message.executable, join(target, 'debug', 'empire-client.exe'))
-        && message.features.includes('desktop-dev') && message.features.includes('webview2-hud');
+      && samePath(message.manifest_path, join(checkout, 'crates/empire-client/Cargo.toml'))
+      && samePath(message.executable, client) && message.features.includes('desktop-dev')
+      && message.features.includes('webview2-hud')) {
+      clientArtifact = message;
     }
-    if (message?.reason === 'build-finished') finished = message.success === true;
+    if (message?.reason === 'build-finished') {
+      finished = message.success === true;
+      if (finished && sharedProduct && (action === 'test' || action === 't')) {
+        // Cargo has finished writing compilation units. Measure while its test
+        // binaries and rustdoc run, then check free space at command exit.
+        testTargetSize = targetSizeBytes(target).catch(error => error);
+      }
+    }
     if (cargoRecords.has(message?.reason)) trace.push(line);
     else if (!output.passthrough && message?.reason !== 'compiler-message') console.log(line);
   }
   const code = await exit;
   if (sharedProduct || finished === false) {
-    try { await afterBuild(checkout, target, trace, nativeDebug && finished === true && code === 0, env, action, code); }
+    try {
+      const nativeDebug = !!clientArtifact && finished === true && code === 0 && (
+        clientArtifact.fresh === false || previousClient === undefined || await clientIdentity(client) !== previousClient
+      );
+      const targetBytes = testTargetSize && (async () => {
+        const bytes = await testTargetSize;
+        if (bytes instanceof Error) throw bytes;
+        return bytes;
+      });
+      let age = null;
+      try { age = await recentSweepMinutes(target, nativeDebug, { targetBytes }); }
+      catch (error) { console.error('[desktop-cache] could not check sweep thresholds; running cleanup:', error.message); }
+      if (age === null) await afterBuild(checkout, target, trace, nativeDebug, env, action, code);
+      else console.error(`[desktop-cache] skipped (last sweep ${age} min ago)`);
+    }
     catch (error) { console.error('[desktop-cache] could not record cleanup:', error.message); }
   }
   return code;
 }
 
-try { process.exitCode = await run(); }
-catch (error) { console.error(error.message); process.exitCode = 1; }
+if (process.argv[1] && samePath(process.argv[1], fileURLToPath(import.meta.url))) {
+  try { process.exitCode = await run(); }
+  catch (error) { console.error(error.message); process.exitCode = 1; }
+}
