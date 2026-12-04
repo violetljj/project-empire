@@ -1,6 +1,6 @@
 # TASK-263 · 竖切片缺失建筑补模
 
-状态：2026-12-04 派发，与 [TASK-262](./archive/TASK-262-orca-speed.md) 并行，交给做资产的 Codex 线程。负责人：Codex（资产管线），主代理审片。依据 [ART_DIRECTION](../ART_DIRECTION.md)、[CIVS](../CIVS.md) 圣盾与苍穹两节、[TASK-239](./TASK-239-vertical-slice-assets.md) 规格与 [ASSET_PIPELINE「桌面建筑单网格」](../ASSET_PIPELINE.md)。
+状态：2026-12-04 验收归档。38 件（圣盾 20、苍穹 18）三轮审片全部通过，审片记录见 [REVIEW](../../art/civs/REVIEW.md) 的 TASK-263 三节。两国城堡时代城镇实机已无方盒占位；码头的岸线贴合度留待有水的对局再看。负责人：Codex（资产管线），主代理审片。
 
 ## 为什么
 
