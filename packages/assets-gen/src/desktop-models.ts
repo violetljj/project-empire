@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { AssetManifestSchema } from '@empire/contracts';
+import { desktopShipFiles } from './v2/ships.js';
 
 export const desktopVillagerIds = ['v2_villager_west_europe', 'v2_villager_steppe_nomad'] as const;
 export const desktopHumanIds = [
@@ -29,7 +30,8 @@ export const desktopRegimentIds = ['west_europe', 'steppe_nomad'].flatMap(style 
 const humanModelIds = new Set<string>(desktopHumanIds);
 export const desktopRegimentModels = desktopRegimentIds.filter(id => !humanModelIds.has(id))
   .map(id => ({ id, file: `models/v2/${id}.glb` }));
-const authoredIds = [...desktopHumanIds, ...desktopAnimalIds, ...desktopRegimentModels.map(entry => entry.id)];
+const authoredIds = [...desktopHumanIds, ...desktopAnimalIds, ...desktopRegimentModels.map(entry => entry.id),
+  ...desktopShipFiles.map(entry => entry.id)];
 
 interface TerrainFamily {
   family: string;
@@ -46,7 +48,7 @@ export const desktopTerrainModels = desktopTerrainFamilies.flatMap(family => fam
   const id = `v2_${variant}`;
   return { id, file: `models/v2/${id}.glb`, source: resolve(desktopTerrainAuthoring, `${id}.glb`) };
 }));
-export const desktopAdditionalModels = [...desktopRegimentModels, ...desktopBuildingFiles, ...desktopTerrainModels];
+export const desktopAdditionalModels = [...desktopRegimentModels, ...desktopBuildingFiles, ...desktopTerrainModels, ...desktopShipFiles];
 
 export function authoredDesktopModel(file: string) {
   const id = authoredIds.find(candidate => file === `models/v2/${candidate}.glb`);
