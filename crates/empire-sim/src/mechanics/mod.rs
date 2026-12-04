@@ -11,7 +11,7 @@ use std::{
     sync::Arc,
 };
 
-use empire_contracts::generated::{DesktopHudMechanics, SimCommand};
+use empire_contracts::generated::{CivMechanics, DesktopHudMechanics, SimCommand};
 
 use crate::{engine::World, math::StateHasher};
 
@@ -46,6 +46,11 @@ pub(crate) fn rules(world: &World, owner: i32) -> Option<&config::SeatRules> {
 
 pub(crate) fn civilization_rules(world: &World, owner: i32) -> Option<Arc<config::SeatRules>> {
     world.mechanics.as_ref()?.seats.get(&owner).map(Arc::clone)
+}
+
+/// Returns the civilization mechanics loaded for this seat.
+pub fn civilization_mechanics(world: &World, owner: i32) -> Option<CivMechanics> {
+    civilization_rules(world, owner).map(|rules| rules.mechanics.clone())
 }
 
 pub(crate) fn step(world: &mut World, herd_threats: &mut Vec<u32>) {

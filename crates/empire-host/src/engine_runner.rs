@@ -79,7 +79,13 @@ impl EngineRunner {
             .get(&viewer_player_id)
             .and_then(|seat| world.table_row("civilizations", &seat.civ_id))
             .and_then(|row| serde_json::from_value(row.clone()).ok())
-            .map(Arc::new);
+            .map(|mut civilization: CivilizationDef| {
+                if civilization.mechanics.is_none() {
+                    civilization.mechanics =
+                        empire_sim::mechanics::civilization_mechanics(world, viewer_player_id);
+                }
+                Arc::new(civilization)
+            });
         let mut runner = Self {
             notices: notices::Notices::new(world, viewer_player_id),
             engine,
