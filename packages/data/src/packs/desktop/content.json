@@ -121,7 +121,16 @@
       "params": {
         "default": {
           "military": {"aggressionPermille":650,"retreatThresholdPermille":1000,"guardFractionPermille":250},
-          "diplomacy": {"aggressionPermille":550,"termsFloor":14}
+          "diplomacy": {
+            "aggressionPermille": 550,
+            "termsFloor": 14,
+            "endgame": {
+              "opensAtTicks": 21600,
+              "peaceDeficitPermille": 250,
+              "vassalDeficitPermille": 400,
+              "wearinessDiscountPermille": 120
+            }
+          }
         },
         "civilizations": {
           "steppe_khanate": {
@@ -156,10 +165,10 @@
         "tributeGold": 30,
         "tributeIntervalTicks": 400,
         "hegemony": {
-          "_comment": "黑林四席：经济需守住三条不同的跨区商路，四种库存合计两万，并连续维持六分钟。外交需本国与藩属实控至少四分之三的地区，留给对手八分钟反攻。每秒 20 tick。",
-          "economy": { "minGuardedTradeRoutes": 3, "minWealth": 20000, "holdTicks": 7200 },
-          "minRegionPermille": 750,
-          "diplomaticHoldTicks": 9600
+          "_comment": "经济需守住一条跨区商路，四种库存合计一万六，并连续维持四分钟。外交需本国与藩属实控至少 42.5% 的地区（黑林为七地中的三地），连续维持五分钟。每秒 20 tick。",
+          "economy": { "minGuardedTradeRoutes": 1, "minWealth": 16000, "holdTicks": 4800 },
+          "minRegionPermille": 425,
+          "diplomaticHoldTicks": 6000
         },
         "maps": {
           "hegemony_review": {
