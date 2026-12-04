@@ -1,6 +1,6 @@
 # TASK-264 · 竖切片缺失单位补模
 
-状态：2026-12-04 派发，给做完 TASK-263 的资产线程。负责人：Codex（资产管线），主代理审片。依据 [ART_DIRECTION](../ART_DIRECTION.md)、[CIVS](../CIVS.md) 圣盾与苍穹两节、[TASK-239](./TASK-239-vertical-slice-assets.md) 的单位规格。
+状态：2026-12-04 派发，给做完 TASK-263 的资产线程。首审（同日）：渔船通过，战舰与重炮盖伦返修，全部船只按长度阶梯缩小，见 [REVIEW](../art/civs/REVIEW.md#task-264-首审第一批三艘船艺术总设计师2026-12-04)。负责人：Codex（资产管线），主代理审片。依据 [ART_DIRECTION](../ART_DIRECTION.md)、[CIVS](../CIVS.md) 圣盾与苍穹两节、[TASK-239](./TASK-239-vertical-slice-assets.md) 的单位规格。
 
 ## 为什么
 
@@ -27,7 +27,7 @@
 
 ## 文件边界
 
-- Allowed：`packages/assets-gen/blender/v2/**`、`packages/assets-gen/src/v2/**`、`tools/desktop-assets/**`、`tmp/task-264/**`。
+- Allowed：`packages/assets-gen/blender/v2/**`、`packages/assets-gen/src/v2/**`、`tools/desktop-assets/**`、`tmp/task-264/**`；`packages/assets-gen/src/desktop-models.ts` 只许接入首审时审过的船只登记补丁。
 - Forbidden：`crates/**`、`packages/data/**`、`docs/`（审片结论由主代理写）。
 - 在 `E:\rtx` 的 `main` 上做，只暂存本单文件。所有 Blender、VAT 烘焙和桌面转换都套 `node tools/job-lock/cli.mjs run --name task-264 -- ...`。
 
