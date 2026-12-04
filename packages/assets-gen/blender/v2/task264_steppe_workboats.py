@@ -60,16 +60,22 @@ def skin_shell():
         box("Narrow removable footboard",(x,.01,.039),(.055,.78,.018),TIMBER,bevel=0)
     for y in (-.015,.34):
         w=.30*sqrt(1-(y/.69)**2)
-        box("Coracle seat",(0,y,.163),(2*w,.078,.022),PALE_WOOD,bevel=0)
+        seat=box("Willow thwart for the fishing crew",(0,y,.163),(2*w,.078,.022),PALE_WOOD,bevel=0)
+        if y > 0:
+            # A single dyed felt seat cover keeps the adjacent net handler's bench in plain wood.
+            seat.data.materials.append(team_cloth())
+            for face in seat.data.polygons:
+                if face.normal.z > .9 or abs(face.normal.y) > .9:
+                    face.material_index = 1
 
 
-def pennant(x,y,base,height,length):
+def pennant(x,y,base,height,length,*,drop=.88):
     top=base+height
     tube("Short willow flagstaff",[(x,y,base),(x,y,top+.027)],.013,TIMBER,sides=7)
     team=team_cloth()
     # Shaped fly with a central bite. The two faces carry the same identity.
     def cloth(u,v):
-        bottom=top-height*.62+height*(.094*u+.14*max(0,1-abs(u-.83)/.17))
+        bottom=top-height*drop+height*(.094*u+.14*max(0,1-abs(u-.83)/.17))
         return (x+.020*sin(tau*u-.35)*u,y+length*u,bottom+(top-bottom-.023*u)*v)
     segments=8
     verts=[cloth(i/segments,v) for i in range(segments+1) for v in (0,1)]
@@ -111,7 +117,7 @@ def lift_net():
         members.append(tube("Bent rib from boom to net corner",[tip,
                     (tip[0]+u*.145,tip[1]+v*.153,.752+.021*v),corner],.0125,PALE_WOOD,sides=5))
     mouth=[pocket(u,v) for u,v in ((-1,-1),(-1,1),(1,1),(1,-1),(-1,-1))]
-    members.append(tube("Heavy handline around the square mouth",mouth,.010,rope,sides=5))
+    members.append(tube("Dyed handline around the square mouth",mouth,.010,team_cloth(),sides=5))
     for k in range(1,8):
         fixed=k/4-1
         series=[i/4-1 for i in range(9)]
@@ -122,7 +128,7 @@ def lift_net():
 
 def fishing_boat():
     skin_shell()
-    groups=[lift_net(),pennant(-.15,.353,.154,.305,.225)]
+    groups=[lift_net(),pennant(-.15,.353,.154,.305,.225,drop=.62)]
     # The sweep pivots sit close to the sheer so that the outer blade just
     # brushes the water at the end of a stroke.
     for side,mark in ((-1,"L"),(1,"R")):
@@ -181,10 +187,10 @@ def cargo_deck():
             tube("Bowed hurdle stanchion",[(x,y,.195),(x*1.04,y,.319)],.015,TIMBER,sides=6)
         tube("Side keep rail",[(x*1.04,.405,.302),(x*1.04,.727,.302)],.014,PALE_WOOD,sides=6)
     tube("Low rear stop", [(-.376,.722,.288),(0,.74,.284),(.376,.722,.288)],.017,TIMBER,sides=6)
-    for x,y in ((-.203,.565),(.020,.584)):
+    for x,y,wrap in ((-.203,.565,FELT),(.020,.584,team_cloth())):
         rad=.076
         tube("Rolled felt blanket under two cargo straps",[(x,y-.104,.275),(x,y+.108,.275)],
-             rad,FELT,sides=10)
+             rad,wrap,sides=10)
         for offset in (-.061,.070):
             tube("Dark woven band around the felt",[(x+(rad+.003)*cos(tau*j/10),y+offset,
                  .275+(rad+.003)*sin(tau*j/10)) for j in range(11)],.009,TIMBER,sides=4)

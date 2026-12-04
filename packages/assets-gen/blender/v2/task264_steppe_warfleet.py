@@ -6,6 +6,7 @@ from building_fittings import team_cloth
 from mesh import beam, box, mesh, plain, profile_z, tube
 from steppe_nomad import FELT, PALE_WOOD, TIMBER
 from task264_steppe_galley import oiled_hide, paddle
+from vessel_ember import ember_material
 
 
 MOVES = {
@@ -77,7 +78,7 @@ def raft(length, width, depth, deck, hide):
             (width*.108,end-start,.052),PALE_WOOD if i%3 else TIMBER,bevel=0)
 
 
-def marked_flag(x, y, floor, top, width, drop, team):
+def marked_flag(x, y, floor, top, width, drop, team, *, broad=False):
     post=top-.073
     tube("Larch finial of the riding standard",[(x,y,floor),(x,y,post),(x+.008,y,top)],
          width*.058,TIMBER,sides=7)
@@ -91,9 +92,10 @@ def marked_flag(x, y, floor, top, width, drop, team):
         pieces.append(profile_z("Gathered horsehair tail",[(.010,z),(.028,z+drop*.13),
             (.024,z+drop*.35),(.012,post-.022)],horsehair,center=(xx,y),sides=7,cap=True))
     verts=[]
+    cloth_left=-.34 if broad else .10
     for i in range(7):
         u=i/6
-        xx=x+width*(.10+.61*u)
+        xx=x+width*(cloth_left+(.71-cloth_left)*u)
         yy=y-.016+width*.07*sin(tau*u)
         verts.extend(((xx,yy,post-drop+drop*.19*(1-abs(2*u-1))),(xx,yy,post-.012)))
     n=len(verts)
@@ -132,6 +134,20 @@ def cast_silhouette(name, stations, surface, sides):
     return mesh(name,vertices,faces,surface,smooth=True)
 
 
+def felt_canopy(name, rings, hem_z, y, team):
+    # Cut the existing straight roof slope at the top seam of the dyed felt.
+    outer,z0=rings[1]
+    inner,z1=rings[2]
+    radius=outer+(inner-outer)*(hem_z-z0)/(z1-z0)
+    hood=profile_z(name,[*rings[:2],(radius,hem_z),*rings[2:]],FELT,
+                   center=(0,y),sides=20,cap=True)
+    hood.data.materials.append(team)
+    for face in hood.data.polygons:
+        if face.center.z < hem_z:
+            face.material_index=1
+    return hood
+
+
 def fire_ship():
     team=team_cloth()
     deck=.203
@@ -159,13 +175,13 @@ def fire_ship():
     x,y=0,.51
     profile_z("Dark circular wheelhouse sill",[(.202,deck+.02),(.232,deck+.07),
               (.221,.414)],TIMBER,center=(x,y),sides=16,cap=True)
-    hood=profile_z("Shallow aft ger hood",[(.255,.402),(.268,.437),(.182,.511),(.067,.555)],
-                   FELT,center=(x,y),sides=20,cap=True)
+    hood=felt_canopy("Shallow aft ger hood",[(.255,.402),(.268,.437),(.182,.511),(.067,.555)],
+                     .460,y,team)
     binding=profile_z("Dyed skirt of wheelhouse hood",[(.257,.406),(.268,.442)],
                       team,center=(x,y),sides=20)
     groups=paddles(1.91,.75,deck,(-.17,.085))
     groups.extend((("Nozzle",(0,-.25,.331),[body,lip,*cheek]),("Sail",(0,y,.425),[hood,binding]),
-                   marked_flag(-.13,.64,deck,.666,.22,.203,team)))
+                   marked_flag(-.13,.64,deck,.666,.22,.203,team,broad=True)))
     return groups
 
 
@@ -200,6 +216,29 @@ def demolition_raft():
     for side in (-1,1):
         box("Low larch crib beside the cargo",(side*.159,y,.234),
             (.056,.399,.078),TIMBER,bevel=.006)
+    cord=plain("Ochre wool twist of the jar tassels",(.71,.43,.143),.89)
+    knot=(.144,.420,.195)
+    # The long braid hugs the glaze around the lip, neck and belly, leaving
+    # open sky on both sides of the pottery neck in side view.
+    braid=[(x+dx,y+dy,z) for dx,dy,z in ((.051,-.098,.893),(.073,-.133,.885),
+           (.082,-.144,.859),(.081,-.142,.802),(.067,-.118,.784),(.023,-.049,.776),
+           (.026,-.048,.704),(.026,-.051,.638),(.064,-.102,.616),(.147,-.145,.601),
+           (.229,-.083,.553),(.254,.053,.451),(.183,.168,.348),(.152,.171,.299))]
+    cargo.append(tube("Long gold braid on the jar and cargo crib",braid+[(.160,.089,.251),
+                      (.155,.122,.197),(.117,.204,.174),(.096,.286,.174),(.101,.366,.2),knot],
+                      .011,cord,sides=6))
+    for xx,yy in ((-.18,.321),(.17,.35)):
+        cargo.append(tube("Little jar tassel gathered at the stern",[(xx+.019,yy,.351),
+              (xx+.034,yy+.039,.342),(xx+.046,yy+.045,.312),(xx+.058,yy+.063,.283),
+              (xx+.035,yy+.076,.233),(xx,yy+.086,.196),((xx+knot[0])*.5,.422,.190),knot],
+              .010,cord,sides=6))
+    cargo.append(tube("Upturned end of the gathered cords",[knot,(.162,.417,.197),
+                      (.177,.425,.212)],.011,cord,sides=6))
+    spark=mesh("Emissive fleck at the stern tassel",[(.167,.416,.200),(.193,.419,.211),
+               (.188,.439,.209),(.162,.436,.216),(.166,.423,.233),(.180,.426,.196)],
+               [(0,1,4),(1,2,4),(2,3,4),(3,0,4),(1,0,5),(2,1,5),(3,2,5),(0,3,5)],
+               ember_material())
+    cargo.append(spark)
     groups=paddles(1.20,.635,deck,(.13,))
     groups.extend((("Cargo",(x,-.055,foot),cargo),marked_flag(-.18,.388,deck,.495,.158,.138,team)))
     return groups
@@ -246,13 +285,13 @@ def cannon_galleon():
         a=tau*i/8
         beam("Open timber wheelhouse rail and pillar",(.32*cos(a),y+.32*sin(a),upper-.015),
              (.332*cos(a),y+.332*sin(a),1.002),.051,.050,TIMBER,bevel=0)
-    hood=profile_z("Shallow felt canopy over the open gallery",[(.414,.989),(.429,1.026),
-                   (.329,1.085),(.109,1.205)],FELT,center=(0,y),sides=20,cap=True)
+    hood=felt_canopy("Shallow felt canopy over the open gallery",[(.414,.989),(.429,1.026),
+                     (.329,1.085),(.109,1.205)],1.064,y,team)
     skirt=profile_z("Player-colour edge of the high felt canopy",[(.413,.983),(.429,1.017)],
                     team,center=(0,y),sides=20)
     groups=paddles(2.60,1.08,deck,(-.26,-.06,.14))
     groups.extend((("BowRig",(0,-.354,.61),pieces),("Sail",(0,y,1.016),[hood,skirt]),
-                   marked_flag(-.282,.82,deck,1.316,.248,.256,team)))
+                   marked_flag(-.282,.82,deck,1.316,.248,.256,team,broad=True)))
     return groups
 
 

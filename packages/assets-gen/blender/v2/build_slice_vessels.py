@@ -19,6 +19,7 @@ from finish import attach_geometry_ao, bake_scene_geometry, bake_surface_repeats
 from mesh import UV_SURFACE, activate
 from single_mesh import combine
 from units_build import TEXTURE_FILES, bake_vat
+from vessel_ember import preserve_ember
 from vessel_motion import CLIPS, animate, make_rig
 
 
@@ -131,6 +132,8 @@ def build(identity, scratch, threads):
         raise ValueError(f"{identity}: authored sail/flag team material missing")
     packed = scratch / (identity+".glb")
     report = combine(unpacked, packed, density=.58)
+    if key == "demolition_raft":
+        preserve_ember(original, packed, scratch)
     document, _ = verify_glb(packed, 6000)
     primitive, = document["meshes"][0]["primitives"]
     attrs = primitive["attributes"]

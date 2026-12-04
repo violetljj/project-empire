@@ -221,7 +221,11 @@ def fire_ship():
         for y in (a,b):
             arch=[(u*.36,y,.477+.158*(1-u*u)) for u in (-1,-.67,-.30,0,.30,.67,1)]
             rows.append(arch+[(x,y,z-.029) for x,y,z in reversed(arch)])
-        strip("Lapped rain plate over the rowing shelter",rows,iron)
+        plate=strip("Lapped rain plate over the rowing shelter",rows,iron)
+        plate.data.materials.append(team_cloth())
+        for face in plate.data.polygons:
+            if abs(face.center.x)>.235:
+                face.material_index=1
         tube("Bright folded leading edge",rows[0][:7],.011,BRONZE,sides=5)
     board("Foredeck of the figurehead",(0,-.665,.387),(.577,.519,.114),OAK)
     for s in (-1,1):
@@ -230,12 +234,11 @@ def fire_ship():
               for dx in (-.030,.030)],OAK)
         board("Small livery plate under the figurehead",(s*.188,-.617,.520),(.039,.203,.148),team_cloth())
     pivot=(0,-.638,.682)
-    patina=plain("Patinated bronze of the sea griffin",(.307,.160,.075),.54,.53)
     stations_head=((-0.54,.067,.680,.061),(-.642,.114,.697,.110),(-.81,.106,.747,.086),
                    (-.99,.113,.823,.087),(-1.10,.142,.897,.113),(-1.225,.159,.93,.125),
                    (-1.302,.162,.945,.134),(-1.330,.150,.947,.128))
     rows=[[(w*cos(tau*i/12),y,z+h*sin(tau*i/12)) for i in range(12)] for y,w,z,h in stations_head]
-    head=[strip("Stylised cast sea-griffin nozzle",rows,patina)]
+    head=[strip("Stylised cast sea-griffin nozzle",rows,BRONZE)]
     # The dark recessed face is solid; all detailing is sculpted into the outside silhouette.
     mouth=[[(rx*cos(tau*i/12),y,.947+rz*sin(tau*i/12)) for i in range(12)]
            for rx,rz,y in ((.153,.130,-1.329),(.155,.132,-1.363),(.116,.087,-1.363),(.113,.085,-1.349))]
@@ -243,7 +246,8 @@ def fire_ship():
     shade=plain("Inky shadow in the griffin's mouth",(.013,.012,.009),.93)
     lip.data.materials.append(shade)
     lip.data.polygons[1].material_index=1
-    for face in lip.data.polygons[-12:]:
+    # The annular front and the inner bevel are blackened; the outside retains its copper patina.
+    for face in lip.data.polygons[14:]:
         face.material_index=1
     head.append(lip)
     for s in (-1,1):
@@ -270,9 +274,10 @@ def pot(x,y,r,height,clay):
     cream=plain("Pale slip on the broad jar shoulder",(.464,.321,.180),.78)
     pieces.append(profile_z("Painted slip ring",[(r*.978,base+height*.588),(r*.963,base+height*.615),
                   (r*.940,base+height*.643)],cream,center=(x,y),sides=16,cap=True))
-    pieces.append(profile_z("Fitted ceramic jar stopper",[(r*.450,base+height*.980),
+    pitch=plain("Pitch-black jar cover",(.018,.012,.010),.37,.035)
+    pieces.append(profile_z("Pitch on the original stopper",[(r*.450,base+height*.980),
                   (r*.448,base+height*1.005),(r*.375,base+height*1.046),(r*.155,base+height*1.067)],
-                  clay,center=(x,y),sides=12,cap=True))
+                  pitch,center=(x,y),sides=12,cap=True))
     for s in (-1,1):
         curve=[(x+s*r*u,y+.016*sin(pi*i/5),base+height*v) for i,(u,v) in enumerate(
             ((.46,.88),(.69,.94),(.95,.89),(1.08,.805),(1.04,.70),(.865,.66)))]
@@ -281,6 +286,8 @@ def pot(x,y,r,height,clay):
 
 
 def demolition_raft():
+    from vessel_ember import ember_material
+
     # A short squared float with visible ends to its planks; leave air between the jars.
     for i in range(6):
         x=(i-2.5)*.153
@@ -299,13 +306,34 @@ def demolition_raft():
     ochre=plain("Salt-streaked ochre clay",(.455,.232,.113),.82)
     red=plain("Iron-red earthenware",(.383,.130,.073),.76)
     buff=plain("Unslipped pale buff clay",(.519,.350,.192),.83)
+    cord=plain("Ochre twisted cord ornament",(.392,.236,.100),.89)
+    tail=(.266,.497,.165)
     jars=[]
-    for x,y,r,h,clay in ((-.204,-.303,.185,.413,ochre),(.196,-.196,.174,.336,buff),
-                         (-.016,.286,.207,.541,red)):
+    cargo=((-.204,-.303,.185,.413,ochre,1),(.196,-.196,.174,.336,buff,1),
+           (-.016,.286,.207,.541,red,-1))
+    for x,y,r,h,clay,facing in cargo:
         for s in (-1,1):
             bar("Riven cradle beneath an individual jar",(x+s*r*.58,y-r*.74,.188),
                 (x+s*r*.58,y+r*.74,.188),r*.30,.091)
         jars.extend(pot(x,y,r,h,clay))
+        # Surface decoration follows the outside of the closed jar and stays inside the raft profile.
+        drape=[(x+r*u,y+facing*r*v,.173+h*z) for u,v,z in
+               ((.31,.39,.98),(.39,.32,.86),(.75,.54,.68),(.82,.60,.50),
+                (.69,.58,.28),(.47,.41,.09))]
+        lane=x+r*.48
+        drape.append((lane,y+r*.59,.166))
+        if y<0:
+            drape.extend(((lane,.176,.164),(lane,.414,.164)))
+        drape.extend(((tail[0]-.062,.469,.165),tail))
+        jars.append(tube("Braided sternward cord beside jar lip",drape,.0175,cord,sides=6))
+    tufts=(.290,.505,.218)
+    jars.append(tube("Short dark tassel at the stern ornament",
+                     [tail,(.282,.505,.182),tufts],.023,OAK,sides=7))
+    glow=ember_material()
+    for x,y,z,r in ((*tufts,.030),(.307,.507,.254,.012),(.312,.511,.288,.008)):
+        verts=[(x-r,y,z),(x,y-r,z),(x+r,y,z),(x,y+r,z),(x,y,z+r*1.65),(x,y,z-r)]
+        faces=[(j,(j+1)%4,4) for j in range(4)]+[((j+1)%4,j,5) for j in range(4)]
+        jars.append(mesh("Glowing fleck at the stern",verts,faces,glow))
     for side in (-1,1):
         board("Narrow painted side rail",(side*.438,.01,.180),(.051,1.29,.080),team_cloth())
     staff=(.316,.514)
