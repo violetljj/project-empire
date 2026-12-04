@@ -146,8 +146,13 @@ pub struct HudState {
 #[derive(Clone, Debug)]
 pub enum HudAction {
     Command(SimCommand),
+    Commands(Vec<SimCommand>),
     Build(String),
     Landmark(String, SimCommand),
+    UnpackCamp {
+        entity_id: u32,
+        building_def_id: String,
+    },
     Target(HudTarget),
 }
 
@@ -248,6 +253,7 @@ impl HudState {
                     unmet_needs: city.unmet_needs,
                     resident_state: city.resident_state,
                     draft_group_id: city.draft_group_id,
+                    camp: frame.camps.get(&e.id).cloned(),
                     entity_id: e.id,
                     owner_id: e.owner_id,
                     def_id: e.def_id.clone(),

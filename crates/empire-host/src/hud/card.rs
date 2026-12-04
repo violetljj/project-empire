@@ -15,6 +15,7 @@ use crate::{input::TargetOrder, runner::WorldView};
 use super::{HudAction, HudTarget, IdleSelection};
 
 mod draft;
+mod mechanics;
 mod rules;
 mod shortcuts;
 mod workplace;
@@ -40,6 +41,7 @@ pub(super) fn command_card(
         view,
         buttons: Vec::new(),
     };
+    card.mechanics(selected);
     let queue = card.production(selected);
     card.workplace(selected);
     card.drafts(selected);

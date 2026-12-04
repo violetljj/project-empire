@@ -1,5 +1,6 @@
 use empire_contracts::generated::{
-    EffectHookEvent, EntityDef, EntityKind, ResourceBundle, SimCommand, Vec2i,
+    DesktopCampStatePhase, EffectHookEvent, EntityDef, EntityKind, ResourceBundle, SimCommand,
+    Vec2i,
 };
 use glam::{IVec2, Vec2, Vec3};
 
@@ -59,12 +60,15 @@ pub struct BuildPreview {
 pub enum BuildRequest {
     Construct(String),
     Landmark { def_id: String, advance: SimCommand },
+    UnpackCamp { entity_id: u32, def_id: String },
 }
 
 impl BuildRequest {
     pub fn def_id(&self) -> &str {
         match self {
-            Self::Construct(id) | Self::Landmark { def_id: id, .. } => id,
+            Self::Construct(id)
+            | Self::Landmark { def_id: id, .. }
+            | Self::UnpackCamp { def_id: id, .. } => id,
         }
     }
 }
@@ -106,6 +110,9 @@ impl Placement {
     }
 
     pub fn rotate(&mut self, frame: &Frame<'_>) -> bool {
+        if matches!(self.request, Some(BuildRequest::UnpackCamp { .. })) {
+            return false;
+        }
         let Some(def) = self
             .request
             .as_ref()
@@ -126,6 +133,9 @@ impl Placement {
     }
 
     pub fn begin(&mut self, frame: &Frame<'_>, ground: Vec3) {
+        if matches!(self.request, Some(BuildRequest::UnpackCamp { .. })) {
+            return;
+        }
         let Some(def) = self
             .request
             .as_ref()
@@ -159,6 +169,17 @@ impl Placement {
             return;
         };
         let point = board(ground);
+        if let Some(BuildRequest::UnpackCamp { entity_id, def_id }) = &self.request {
+            let size = IVec2::new(
+                def.footprint.tiles_x.unwrap_or(1),
+                def.footprint.tiles_y.unwrap_or(1),
+            );
+            let site = Site::new(tile(point - size.as_vec2() * 0.5), size);
+            let issue =
+                (!can_unpack(frame, *entity_id, def_id, site.tile)).then_some(BuildIssue::Blocked);
+            self.preview.push(BuildPreview { site, issue });
+            return;
+        }
         let grid = PlacementGrid::new(frame);
         if let Some(Drag::Wall { start, horizontal }) = &mut self.drag {
             let end = tile(point - Vec2::splat(0.5));
@@ -224,6 +245,26 @@ impl Placement {
         let Some(request) = self.request.as_ref() else {
             return Vec::new();
         };
+        if let BuildRequest::UnpackCamp { entity_id, def_id } = request {
+            let order = self
+                .preview
+                .first()
+                .filter(|preview| {
+                    preview.issue.is_none()
+                        && can_unpack(frame, *entity_id, def_id, preview.site.tile)
+                })
+                .map(|preview| SimCommand::UnpackBuilding {
+                    player_id: frame.local_id(),
+                    entity_id: *entity_id,
+                    tile_x: preview.site.tile.x,
+                    tile_y: preview.site.tile.y,
+                    queued: None,
+                });
+            if order.is_some() {
+                self.cancel();
+            }
+            return order.into_iter().collect();
+        }
         let Some(def) = frame.definition(request.def_id()) else {
             return Vec::new();
         };
@@ -299,6 +340,19 @@ impl Placement {
             })
             .collect()
     }
+}
+
+fn can_unpack(frame: &Frame<'_>, id: u32, building: &str, tile: IVec2) -> bool {
+    frame.can_submit()
+        && frame.view.camps.get(&id).is_some_and(|camp| {
+            camp.phase == DesktopCampStatePhase::Packed && camp.building_def_id == building
+        })
+        && frame.view.unpack_sites.get(&id).is_some_and(|sites| {
+            sites.contains(&Vec2i {
+                x: tile.x,
+                y: tile.y,
+            })
+        })
 }
 
 fn board(ground: Vec3) -> Vec2 {

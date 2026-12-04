@@ -36,6 +36,68 @@ fn recipes(world: &World, owner: i32) -> &[HerdMechanicPastures] {
         .map_or(&[], |herd| &herd.pastures)
 }
 
+/// Lists the nearest five currently eligible animals per completed friendly slaughter site.
+pub(crate) fn slaughter_choices(world: &World, owner: i32) -> BTreeMap<u32, Vec<i32>> {
+    let recipes = recipes(world, owner);
+    let Some(state) = world.mechanics.as_ref().filter(|_| !recipes.is_empty()) else {
+        return BTreeMap::new();
+    };
+    let excluded: BTreeSet<_> = state
+        .slaughter
+        .values()
+        .flat_map(|job| job.animals.keys().copied())
+        .chain(state.livestock_orders.values().flatten().copied())
+        .collect();
+    let tracked: BTreeSet<_> = state
+        .pastures
+        .values()
+        .flat_map(|pasture| pasture.animals.iter().copied())
+        .collect();
+    let livestock: Vec<_> = tracked
+        .into_iter()
+        .filter(|id| !excluded.contains(id))
+        .filter_map(|id| world.entities.get(id))
+        .filter(|animal| animal.owner_id == owner && animal.hp > 0)
+        .collect();
+    world
+        .entities
+        .iter()
+        .filter(|site| {
+            site.owner_id == owner
+                && site.is_complete
+                && site.hp > 0
+                && recipes
+                    .iter()
+                    .any(|recipe| recipe.slaughter_site_def_ids.contains(&site.def_id))
+        })
+        .map(|site| {
+            let mut nearby = Vec::new();
+            if !state.slaughter.contains_key(&site.id) {
+                for animal in &livestock {
+                    let Some(recipe) = recipes.iter().find(|recipe| {
+                        recipe.food_per_animal > 0
+                            && recipe.livestock_def_id == animal.def_id
+                            && recipe.slaughter_site_def_ids.contains(&site.def_id)
+                    }) else {
+                        continue;
+                    };
+                    let distance = distance(animal, site);
+                    if distance <= i64::from(recipe.capture_radius_milli).pow(2)
+                        && let Ok(id) = i32::try_from(animal.id)
+                    {
+                        nearby.push((distance, id));
+                    }
+                }
+            }
+            nearby.sort_unstable();
+            (
+                site.id,
+                nearby.into_iter().take(5).map(|(_, id)| id).collect(),
+            )
+        })
+        .collect()
+}
+
 pub(crate) fn workplace_only(world: &World, owner: i32, def_id: &str) -> bool {
     recipes(world, owner).iter().any(|r| {
         r.pasture_def_id == def_id || r.slaughter_site_def_ids.iter().any(|id| id == def_id)

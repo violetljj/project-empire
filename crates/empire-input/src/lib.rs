@@ -151,6 +151,12 @@ impl BattlefieldInput {
             .start(BuildRequest::Landmark { def_id, advance });
     }
 
+    pub fn start_unpacking(&mut self, entity_id: u32, def_id: String) {
+        self.cancel_order();
+        self.placement
+            .start(BuildRequest::UnpackCamp { entity_id, def_id });
+    }
+
     pub fn start_targeting(&mut self, target: impl Into<HudTarget>) {
         match target.into() {
             HudTarget::Order(mode) => {
