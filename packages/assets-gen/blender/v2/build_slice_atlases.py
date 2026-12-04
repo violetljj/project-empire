@@ -28,6 +28,7 @@ WORKSHOPS = {
     "v2_castle_west_europe": ("task263_castle", "build"),
     "v2_landmark_castle_eco_west_europe": ("task263_eco", "build"),
     "v2_monastery_steppe_nomad": ("task263_monastery", "build"),
+    "v2_wonder_west_europe": ("task263_cathedral", "build"),
 }
 for style, module, keys in (
     ("west_europe", "task263_west_military",
@@ -38,6 +39,11 @@ for style, module, keys in (
      ("castle", "siege_workshop", "khan_ger_fort", "landmark_castle_mil", "field_stakes")),
     ("steppe_nomad", "task263_steppe_civic",
      ("university", "guild_hall", "treasury_vault", "trade_waystation", "landmark_castle_eco")),
+    ("west_europe", "task263_west_imperial",
+     ("arsenal", "stone_bastion", "landmark_imperial_eco", "landmark_imperial_mil", "dock", "harbor_fort")),
+    ("steppe_nomad", "task263_steppe_water", ("harbor_fort", "dock", "stone_bastion", "arsenal")),
+    ("steppe_nomad", "task263_steppe_imperial", ("wonder", "landmark_imperial_mil")),
+    ("steppe_nomad", "task263_caravan", ("landmark_imperial_eco",)),
 ):
     WORKSHOPS.update({f"v2_{key}_{style}": (module, key) for key in keys})
 

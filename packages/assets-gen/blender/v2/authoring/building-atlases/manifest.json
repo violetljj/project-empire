@@ -14,6 +14,20 @@
     "expectsTeamColor": true, "expectedAnimations": [], "scale": 1
   },
   {
+    "id": "v2_arsenal_steppe_nomad",
+    "url": "/assets/models/v2/v2_arsenal_steppe_nomad.glb",
+    "logicalKey": "arsenal", "archStyle": "steppe_nomad", "age": "imperial",
+    "category": "building_standard", "footprintTiles": [3, 3],
+    "expectsTeamColor": true, "expectedAnimations": [], "scale": 1
+  },
+  {
+    "id": "v2_arsenal_west_europe",
+    "url": "/assets/models/v2/v2_arsenal_west_europe.glb",
+    "logicalKey": "arsenal", "archStyle": "west_europe", "age": "imperial",
+    "category": "building_standard", "footprintTiles": [3, 3],
+    "expectsTeamColor": true, "expectedAnimations": [], "scale": 1
+  },
+  {
     "id": "v2_blacksmith_steppe_nomad",
     "url": "/assets/models/v2/v2_blacksmith_steppe_nomad.glb",
     "logicalKey": "blacksmith", "archStyle": "steppe_nomad", "age": "feudal",
@@ -45,6 +59,20 @@
     "id": "v2_chapter_house_west_europe",
     "url": "/assets/models/v2/v2_chapter_house_west_europe.glb",
     "logicalKey": "chapter_house", "archStyle": "west_europe", "age": "feudal",
+    "category": "building_standard", "footprintTiles": [3, 3],
+    "expectsTeamColor": true, "expectedAnimations": [], "scale": 1
+  },
+  {
+    "id": "v2_dock_steppe_nomad",
+    "url": "/assets/models/v2/v2_dock_steppe_nomad.glb",
+    "logicalKey": "dock", "archStyle": "steppe_nomad", "age": "dark",
+    "category": "building_standard", "footprintTiles": [3, 3],
+    "expectsTeamColor": true, "expectedAnimations": [], "scale": 1
+  },
+  {
+    "id": "v2_dock_west_europe",
+    "url": "/assets/models/v2/v2_dock_west_europe.glb",
+    "logicalKey": "dock", "archStyle": "west_europe", "age": "dark",
     "category": "building_standard", "footprintTiles": [3, 3],
     "expectsTeamColor": true, "expectedAnimations": [], "scale": 1
   },
@@ -88,6 +116,20 @@
     "url": "/assets/models/v2/v2_guild_hall_west_europe.glb",
     "logicalKey": "guild_hall", "archStyle": "west_europe", "age": "castle",
     "category": "building_standard", "footprintTiles": [3, 3],
+    "expectsTeamColor": true, "expectedAnimations": [], "scale": 1
+  },
+  {
+    "id": "v2_harbor_fort_steppe_nomad",
+    "url": "/assets/models/v2/v2_harbor_fort_steppe_nomad.glb",
+    "logicalKey": "harbor_fort", "archStyle": "steppe_nomad", "age": "castle",
+    "category": "building_standard", "footprintTiles": [2, 2],
+    "expectsTeamColor": true, "expectedAnimations": [], "scale": 1
+  },
+  {
+    "id": "v2_harbor_fort_west_europe",
+    "url": "/assets/models/v2/v2_harbor_fort_west_europe.glb",
+    "logicalKey": "harbor_fort", "archStyle": "west_europe", "age": "castle",
+    "category": "building_standard", "footprintTiles": [2, 2],
     "expectsTeamColor": true, "expectedAnimations": [], "scale": 1
   },
   {
@@ -196,6 +238,34 @@
     "expectsTeamColor": true, "expectedAnimations": [], "scale": 1
   },
   {
+    "id": "v2_landmark_imperial_eco_steppe_nomad",
+    "url": "/assets/models/v2/v2_landmark_imperial_eco_steppe_nomad.glb",
+    "logicalKey": "landmark_imperial_eco", "archStyle": "steppe_nomad", "age": "imperial",
+    "category": "building_landmark", "footprintTiles": [4, 4],
+    "expectsTeamColor": true, "expectedAnimations": [], "scale": 1
+  },
+  {
+    "id": "v2_landmark_imperial_eco_west_europe",
+    "url": "/assets/models/v2/v2_landmark_imperial_eco_west_europe.glb",
+    "logicalKey": "landmark_imperial_eco", "archStyle": "west_europe", "age": "imperial",
+    "category": "building_landmark", "footprintTiles": [4, 4],
+    "expectsTeamColor": true, "expectedAnimations": [], "scale": 1
+  },
+  {
+    "id": "v2_landmark_imperial_mil_steppe_nomad",
+    "url": "/assets/models/v2/v2_landmark_imperial_mil_steppe_nomad.glb",
+    "logicalKey": "landmark_imperial_mil", "archStyle": "steppe_nomad", "age": "imperial",
+    "category": "building_landmark", "footprintTiles": [4, 4],
+    "expectsTeamColor": true, "expectedAnimations": [], "scale": 1
+  },
+  {
+    "id": "v2_landmark_imperial_mil_west_europe",
+    "url": "/assets/models/v2/v2_landmark_imperial_mil_west_europe.glb",
+    "logicalKey": "landmark_imperial_mil", "archStyle": "west_europe", "age": "imperial",
+    "category": "building_landmark", "footprintTiles": [4, 4],
+    "expectsTeamColor": true, "expectedAnimations": [], "scale": 1
+  },
+  {
     "id": "v2_monastery_steppe_nomad",
     "url": "/assets/models/v2/v2_monastery_steppe_nomad.glb",
     "logicalKey": "monastery", "archStyle": "steppe_nomad", "age": "castle",
@@ -262,6 +332,20 @@
     "id": "v2_siege_workshop_west_europe",
     "url": "/assets/models/v2/v2_siege_workshop_west_europe.glb",
     "logicalKey": "siege_workshop", "archStyle": "west_europe", "age": "castle",
+    "category": "building_standard", "footprintTiles": [3, 3],
+    "expectsTeamColor": true, "expectedAnimations": [], "scale": 1
+  },
+  {
+    "id": "v2_stone_bastion_steppe_nomad",
+    "url": "/assets/models/v2/v2_stone_bastion_steppe_nomad.glb",
+    "logicalKey": "stone_bastion", "archStyle": "steppe_nomad", "age": "imperial",
+    "category": "building_standard", "footprintTiles": [3, 3],
+    "expectsTeamColor": true, "expectedAnimations": [], "scale": 1
+  },
+  {
+    "id": "v2_stone_bastion_west_europe",
+    "url": "/assets/models/v2/v2_stone_bastion_west_europe.glb",
+    "logicalKey": "stone_bastion", "archStyle": "west_europe", "age": "imperial",
     "category": "building_standard", "footprintTiles": [3, 3],
     "expectsTeamColor": true, "expectedAnimations": [], "scale": 1
   },
@@ -340,6 +424,20 @@
     "url": "/assets/models/v2/v2_warehouse_west_europe.glb",
     "logicalKey": "warehouse", "archStyle": "west_europe", "age": "feudal",
     "category": "building_standard", "footprintTiles": [3, 3],
+    "expectsTeamColor": true, "expectedAnimations": [], "scale": 1
+  },
+  {
+    "id": "v2_wonder_steppe_nomad",
+    "url": "/assets/models/v2/v2_wonder_steppe_nomad.glb",
+    "logicalKey": "wonder", "archStyle": "steppe_nomad", "age": "imperial",
+    "category": "building_landmark", "footprintTiles": [7, 7],
+    "expectsTeamColor": true, "expectedAnimations": [], "scale": 1
+  },
+  {
+    "id": "v2_wonder_west_europe",
+    "url": "/assets/models/v2/v2_wonder_west_europe.glb",
+    "logicalKey": "wonder", "archStyle": "west_europe", "age": "imperial",
+    "category": "building_landmark", "footprintTiles": [7, 7],
     "expectsTeamColor": true, "expectedAnimations": [], "scale": 1
   }
 ]

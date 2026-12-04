@@ -254,43 +254,61 @@ def counting_hall(review):
 def landmark_castle_eco(footprint, review):
     build_lot(footprint)
     counting_hall(review)
-    y=.35
-    # A long raised chamber spans the archive. Two high, splayed mastheads
-    # put the steep outer folds of its suspension roof against the sky.
-    box("Planked floor of the raised charter gallery",(0,y,2.11),
-        (1.78,.98,.18),TIMBER,bevel=.018)
-    for x in (-.77,0,.77):
-        for sign in (-1,1):
-            timber("Through-post of the charter gallery", (x,y+sign*.36,1.71),
-                   (x,y+sign*.36,2.78),.102)
-    box("Felt-lined shelves under the raised gallery", (0,y,2.38),
-        (1.57,.68,.41),"cloth_wool",bevel=.018)
-    for sign in (-1,1):
-        beam("Tall paired support at the end of the gallery", (sign*.86,y,.18),
-             (sign*1.08,y,3.94),.114,.13,TIMBER,bevel=.008)
-        timber("Curved canopy fork, forward tine", (sign*1.047,y,3.29),
-               (sign*1.116,y-.32,3.76),.086,PALE_WOOD)
-        timber("Curved canopy fork, rear tine", (sign*1.047,y,3.29),
-               (sign*1.116,y+.32,3.76),.086,PALE_WOOD)
-        anchor=(sign*1.33,.87,.205)
-        tube("Diagonal rawhide guy at the gallery masthead",
-             [(sign*1.08,y,3.87),(sign*1.20,.57,1.98),anchor],.017,TIMBER,sides=6)
-        timber("Cross peg for the masthead rope", (sign*1.31,.84,.075),
-               (sign*1.36,.90,.28),.061,PALE_WOOD)
+    x, y = 0, .27
 
-    xs=(-1.12,-.96,-.72,-.40,0,.40,.72,.96,1.12)
-    roof=[]
-    for x in xs:
-        curve=(abs(x)/1.12)**2.4
-        for row in (-1,0,1):
-            half_depth=.67-.35*curve
-            z=2.67+.34*(1-abs(row))+curve*(1.08-.17*(1-abs(row)))
-            roof.append((x,y+row*half_depth,z))
-    faces=[(3*i+j,3*i+3+j,3*i+4+j,3*i+1+j) for i in range(len(xs)-1) for j in range(2)]
-    mesh("Suspended canopy gathered to the two mastheads",roof,faces,FELT,smooth=True)
-    for row in (0,1,2):
-        tube("Corded seam beneath the suspended canopy", roof[row::3],.030,TIMBER,sides=6)
-    for i in (0,2,4,6,8):
-        tube("Cross-lashing across the full felt width",roof[3*i:3*i+3],.020,PALE_WOOD,sides=5)
-    timber("Socketed flag arm on the forward mast", (1.04,y,3.20),(1.04,-.13,3.18),.065)
-    banner(STYLE,review,(.90,-.11,3.16),.47,.74)
+    # The charter gallery bears on the roof ring. Its eight independent
+    # wall bays have solid timber aprons and deep openings above them.
+    angles = [tau*i/8 for i in range(8)]
+    def ring(radius, z):
+        return [(x+radius*cos(a), y+radius*sin(a), z) for a in angles]
+
+    for name, courses, material in (
+        ("Faceted larch floor outside the ger crown",
+         [(.45,1.96),(.62,2.035),(.62,2.13)], TIMBER),
+        ("Eight solid plank aprons below the windows",
+         [(.54,2.11),(.52,2.46)], PALE_WOOD),
+        ("Octagonal cornice of the charter gallery",
+         [(.535,2.78),(.62,2.825),(.62,2.90)], TIMBER),
+        ("Small eight-gored weather cap",
+         [(.65,2.88),(.662,2.93),(.45,3.07),(.18,3.19),(.082,3.21)], FELT),
+    ):
+        vertices=[v for radius,z in courses for v in ring(radius,z)]
+        walls=[(row*8+i,row*8+(i+1)%8,(row+1)*8+(i+1)%8,(row+1)*8+i)
+               for row in range(len(courses)-1) for i in range(8)]
+        walls.extend((tuple(reversed(range(8))),tuple(range(len(vertices)-8,len(vertices)))))
+        mesh(name,vertices,walls,material)
+
+    for a in angles:
+        lower=(x+.512*cos(a),y+.512*sin(a),2.12)
+        upper=(x+.486*cos(a),y+.486*sin(a),2.835)
+        timber("Dressed post framing the gallery openings",lower,upper,.083)
+        tube("Raised seam of the gallery roof",[
+            (x+.65*cos(a),y+.65*sin(a),2.946),
+            (x+.44*cos(a),y+.44*sin(a),3.086),
+            (x+.15*cos(a),y+.15*sin(a),3.21)],.014,PALE_WOOD,sides=5)
+    belt=profile_z("Narrow woven belt pinned to the timber gallery",
+                   [(.55,2.25),(.55,2.40)],STYLE,center=(x,y),sides=8)
+    trim_uv(belt,STYLE,"woven_step_chevron",closed=True)
+
+    # A single horsehair standard crowns the gallery. Separate tapered
+    # locks fall from the ring, with a narrow visible length of mast below.
+    profile_z("Socketed shaft of the sulde",[(.073,3.15),(.069,3.38),(.046,3.99)],
+              TIMBER,center=(x,y),sides=12,cap=True)
+    profile_z("Bronze horsehair suspension plate",
+              [(.062,3.71),(.207,3.765),(.213,3.80),(.076,3.835)],
+              "metal_copper",center=(x,y),sides=16,cap=True)
+    profile_z("Finial on the single charter standard",
+              [(.046,3.825),(.061,3.89),(.019,4.035)],PALE_WOOD,center=(x,y),sides=12,cap=True)
+    hair=plain("Warm ivory horsehair of the charter standard",(.57,.48,.34),.88)
+    for i in range(10):
+        a=tau*i/10
+        fall=.28+.072*(i%3)
+        path=[(.16,3.775,.029),(.191,3.71,.046),(.204,3.60,.040),(.207,3.766-fall,.008)]
+        verts=[]
+        for j,(r,z,w) in enumerate(path):
+            cx=x+r*cos(a)+.010*j*j
+            cy=y+r*sin(a)-.009*j
+            verts += [(cx+w*cos(tau*k/5),cy+w*sin(tau*k/5),z) for k in range(5)]
+        faces=[(j*5+k,j*5+(k+1)%5,(j+1)*5+(k+1)%5,(j+1)*5+k)
+               for j in range(3) for k in range(5)]
+        mesh("Tied horsehair lock below the bronze plate",verts,faces,hair,smooth=True)
