@@ -1,0 +1,424 @@
+{
+  "id": "golden_basin_highlands",
+  "displayName": "金盆高地",
+  "question": "所有人都想要盆地里的金子，但从高地下去就回不来。",
+  "biome": "golden_highland",
+  "lightPreset": "noon",
+  "sizes": [
+    {
+      "seats": 2,
+      "sizeTiles": 112
+    },
+    {
+      "seats": 4,
+      "sizeTiles": 128
+    }
+  ],
+  "symmetry": {
+    "kind": "rotate",
+    "order": 2
+  },
+  "minSpawnPathTiles": 53,
+  "forestCover": 12,
+  "regions": [
+    {
+      "id": "home_west",
+      "kind": "home",
+      "territoryNames": [
+        "西风台",
+        "东照台"
+      ],
+      "centre": {
+        "x": 0.142,
+        "y": 0.49
+      },
+      "radiusTiles": 11,
+      "elevation": 3,
+      "seatSlot": 0,
+      "jitterTiles": 0
+    },
+    {
+      "id": "home_north",
+      "kind": "home",
+      "territoryNames": [
+        "北望台",
+        "南望台"
+      ],
+      "centre": {
+        "x": 0.51,
+        "y": 0.14
+      },
+      "radiusTiles": 11,
+      "elevation": 3,
+      "seatSlot": 1,
+      "jitterTiles": 0,
+      "seatCounts": [
+        4
+      ]
+    },
+    {
+      "id": "basin",
+      "kind": "basin",
+      "territoryNames": [
+        "金盏盆地"
+      ],
+      "outline": [
+        {
+          "x": 0.5,
+          "y": 0.29
+        },
+        {
+          "x": 0.65,
+          "y": 0.35
+        },
+        {
+          "x": 0.71,
+          "y": 0.5
+        },
+        {
+          "x": 0.65,
+          "y": 0.65
+        },
+        {
+          "x": 0.5,
+          "y": 0.71
+        },
+        {
+          "x": 0.35,
+          "y": 0.65
+        },
+        {
+          "x": 0.29,
+          "y": 0.5
+        },
+        {
+          "x": 0.35,
+          "y": 0.35
+        }
+      ],
+      "jitterTiles": 0
+    },
+    {
+      "id": "west_gate",
+      "kind": "hinterland",
+      "territoryNames": [
+        "西北羊角口",
+        "东南羊角口"
+      ],
+      "centre": {
+        "x": 0.335,
+        "y": 0.335
+      },
+      "radiusTiles": 3,
+      "jitterTiles": 0
+    },
+    {
+      "id": "east_gate",
+      "kind": "hinterland",
+      "territoryNames": [
+        "东北鹰背口",
+        "西南鹰背口"
+      ],
+      "centre": {
+        "x": 0.665,
+        "y": 0.335
+      },
+      "radiusTiles": 3,
+      "jitterTiles": 0
+    }
+  ],
+  "lines": [
+    {
+      "id": "ring_ridge",
+      "kind": "ridge",
+      "points": [
+        {
+          "x": 0.265,
+          "y": 0.5
+        },
+        {
+          "x": 0.283,
+          "y": 0.41
+        },
+        {
+          "x": 0.335,
+          "y": 0.335
+        },
+        {
+          "x": 0.41,
+          "y": 0.283
+        },
+        {
+          "x": 0.5,
+          "y": 0.265
+        },
+        {
+          "x": 0.59,
+          "y": 0.283
+        },
+        {
+          "x": 0.665,
+          "y": 0.335
+        },
+        {
+          "x": 0.717,
+          "y": 0.41
+        },
+        {
+          "x": 0.735,
+          "y": 0.5
+        }
+      ],
+      "widthTiles": 5,
+      "swayTiles": 0,
+      "gaps": [
+        {
+          "at": 0.25,
+          "kind": "pass",
+          "widthTiles": 8,
+          "slideTiles": 0
+        },
+        {
+          "at": 0.75,
+          "kind": "pass",
+          "widthTiles": 8,
+          "slideTiles": 0
+        }
+      ]
+    },
+    {
+      "id": "outer_ring",
+      "kind": "road",
+      "points": [
+        {
+          "x": 0.14,
+          "y": 0.68
+        },
+        {
+          "x": 0.116,
+          "y": 0.5
+        },
+        {
+          "x": 0.15,
+          "y": 0.32
+        },
+        {
+          "x": 0.255,
+          "y": 0.22
+        },
+        {
+          "x": 0.37,
+          "y": 0.145
+        },
+        {
+          "x": 0.5,
+          "y": 0.114
+        },
+        {
+          "x": 0.68,
+          "y": 0.15
+        },
+        {
+          "x": 0.75,
+          "y": 0.22
+        },
+        {
+          "x": 0.86,
+          "y": 0.32
+        }
+      ],
+      "widthTiles": 3,
+      "swayTiles": 0,
+      "gaps": []
+    },
+    {
+      "id": "west_descent",
+      "kind": "trail",
+      "points": [
+        {
+          "x": 0.255,
+          "y": 0.22
+        },
+        {
+          "x": 0.335,
+          "y": 0.335
+        },
+        {
+          "x": 0.5,
+          "y": 0.5
+        }
+      ],
+      "widthTiles": 2,
+      "swayTiles": 0,
+      "gaps": []
+    },
+    {
+      "id": "east_descent",
+      "kind": "trail",
+      "points": [
+        {
+          "x": 0.75,
+          "y": 0.22
+        },
+        {
+          "x": 0.665,
+          "y": 0.335
+        },
+        {
+          "x": 0.5,
+          "y": 0.5
+        }
+      ],
+      "widthTiles": 2,
+      "swayTiles": 0,
+      "gaps": []
+    }
+  ],
+  "sites": [
+    {
+      "id": "start_west",
+      "kind": "start",
+      "candidates": [
+        {
+          "x": 0.142,
+          "y": 0.49
+        }
+      ],
+      "radiusTiles": 3,
+      "contents": [],
+      "seatSlot": 0
+    },
+    {
+      "id": "start_north",
+      "kind": "start",
+      "candidates": [
+        {
+          "x": 0.51,
+          "y": 0.14
+        }
+      ],
+      "radiusTiles": 3,
+      "contents": [],
+      "seatSlot": 1,
+      "seatCounts": [
+        4
+      ]
+    },
+    {
+      "id": "west_pass",
+      "kind": "pass",
+      "candidates": [
+        {
+          "x": 0.335,
+          "y": 0.335
+        }
+      ],
+      "radiusTiles": 2,
+      "contents": [],
+      "regionValue": "strategic_pass"
+    },
+    {
+      "id": "east_pass",
+      "kind": "pass",
+      "candidates": [
+        {
+          "x": 0.665,
+          "y": 0.335
+        }
+      ],
+      "radiusTiles": 2,
+      "contents": [],
+      "regionValue": "strategic_pass"
+    },
+    {
+      "id": "basin_gold",
+      "kind": "gold_basin",
+      "candidates": [
+        {
+          "x": 0.42,
+          "y": 0.47
+        },
+        {
+          "x": 0.44,
+          "y": 0.52
+        }
+      ],
+      "radiusTiles": 3,
+      "contents": [
+        {
+          "defId": "rich_gold_mine",
+          "count": {
+            "min": 1,
+            "max": 1
+          }
+        }
+      ],
+      "regionValue": "rich_mine"
+    },
+    {
+      "id": "basin_stone",
+      "kind": "stone",
+      "candidates": [
+        {
+          "x": 0.39,
+          "y": 0.54
+        }
+      ],
+      "radiusTiles": 3,
+      "contents": [
+        {
+          "defId": "rich_stone_mine",
+          "count": {
+            "min": 1,
+            "max": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "basin_relic",
+      "kind": "relic",
+      "candidates": [
+        {
+          "x": 0.49,
+          "y": 0.4
+        },
+        {
+          "x": 0.52,
+          "y": 0.44
+        }
+      ],
+      "radiusTiles": 2,
+      "contents": [
+        {
+          "defId": "relic",
+          "count": {
+            "min": 1,
+            "max": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "basin_shrine",
+      "kind": "sacred_site",
+      "candidates": [
+        {
+          "x": 0.5,
+          "y": 0.5
+        }
+      ],
+      "radiusTiles": 1,
+      "contents": [
+        {
+          "defId": "sacred_site",
+          "count": {
+            "min": 1,
+            "max": 1
+          }
+        }
+      ],
+      "regionValue": "sacred_site"
+    }
+  ]
+}
