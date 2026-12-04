@@ -146,7 +146,10 @@ impl VelocitySearch<'_> {
                     let opposite = if p.nx >= 0 { left } else { right };
                     let unfavorable_y = if p.ny > 0 { bottom } else { top };
                     if p.ny != 0 && p.nx * opposite + p.ny * unfavorable_y <= limit {
-                        self.block.push(*p);
+                        self.block.push(HalfPlane {
+                            offset: limit,
+                            ..*p
+                        });
                     }
                 }
                 if bottom > top {
@@ -165,7 +168,7 @@ impl VelocitySearch<'_> {
                         if low > high {
                             break;
                         }
-                        clip(&mut low, &mut high, p.ny, p.offset - slack - p.nx * x);
+                        clip(&mut low, &mut high, p.ny, p.offset - p.nx * x);
                     }
                     if low <= high {
                         let y = gy.clamp(low, high);
