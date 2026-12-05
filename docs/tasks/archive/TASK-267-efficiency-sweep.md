@@ -448,3 +448,11 @@ Windows job-lock 将原有 Job Object 监管器编译一次，按源码 SHA-256 
 本单不再等待上述候选；在活动目录留给主代理验收归档，不改总看板、不推 main。
 
 **最终核对：** `pnpm verify:fast` 2/2（9 文件、59 项通过、40 项原跳过）；未改模拟行为，因此不重复逐 tick、arena 或整套 `pnpm verify`。本轮第 3 项后 rebase 到 `origin/main`。E 盘收尾约 31.8 GiB，共享队列为空。
+
+## 主代理验收（2026-12-05）
+
+三轮共 15 个提交，均已快进合入 main。第三轮的一行接线（`main.rs` 用 `platform::asset_plugin()` 构建 `DefaultPlugins`）已由主代理应用，客户端 clippy 与 7 项测试通过；自动化入口和探针默认关闭资源热监听，交互运行与审资产保留 Bevy 默认。主树复测：`cargo test -p empire-sim` 热跑 1.15–1.34 秒，`empire-host` 1.63–1.68 秒。
+
+验收中发现的遗留问题，转为后续候选：
+- **清扫会删掉 sim / host 的测试产物。** 对客户端构建用到的包，清扫保留的只有客户端那一份，其余变体全部删除，test 与 clippy 的产物也在其中。每次客户端构建之后，下一次 `cargo test -p empire-sim` 都要冷编约 93 秒，`empire-host` 约 39 秒。第二轮只保护了 check 的产物图，没有覆盖这里。
+- **客户端产物缺失时，清扫会每次都失败。** 如果 `target/debug/empire-client.exe` 依赖的 render 产物已经被删，清扫会拒绝修剪，并在每条 cargo 命令结束时白跑一次（约 3 秒），直到客户端重编为止。验收时重编一次就恢复了，并回收了 11.9 GB。
