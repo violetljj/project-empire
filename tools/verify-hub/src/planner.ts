@@ -44,7 +44,7 @@ const fixedRules = (): Step => ({
 const contracts = () => tool('contracts:check', 'contract-gen', '--check');
 const smoke = () => vitest('test:smoke', smokeConfig);
 const cargo = (action: 'check' | 'clippy' | 'test', ...args: string[]): Step => ({
-  id: 'cargo:' + action, command: 'cargo', args: [action, '--workspace', '--jobs', '6', ...args],
+  id: 'cargo:' + action, command: 'cargo', args: [action, '--workspace', '--jobs', '8', ...args],
 });
 const rustPackages = [
   'empire-contracts', 'empire-sim', 'empire-net', 'empire-host',
@@ -68,7 +68,7 @@ function rustPlan(paths: string[], strict: boolean): Step[] {
   function add(crate: string, action: 'clippy' | 'test', ...args: string[]) {
     const previous = steps.at(-1);
     steps.push({ id: `cargo:${action}:${crate}`, command: 'cargo',
-      args: [action, '-p', crate, '--jobs', '6', ...args], ...(previous ? { after: [previous.id] } : {}) });
+      args: [action, '-p', crate, '--jobs', '8', ...args], ...(previous ? { after: [previous.id] } : {}) });
   }
   for (const crate of rustPackages.filter(crate => crates.has(crate))) {
     if (strict) add(crate, 'clippy', '--', '-D', 'warnings');
