@@ -1,9 +1,11 @@
 import { createHash } from 'node:crypto';
 import { mkdir, mkdtemp, readFile, readdir, rm } from 'node:fs/promises';
 import { createRequire } from 'node:module';
+import { availableParallelism } from 'node:os';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
+import { Worker } from 'node:worker_threads';
 import { AnimationMixer, Box3, LoopOnce } from '../../client/node_modules/three/build/three.module.js';
 import { GLTFLoader } from '../../client/node_modules/three/examples/jsm/loaders/GLTFLoader.js';
 
@@ -285,23 +287,73 @@ export async function checkVat(model, folder, legacyId) {
   return { asset: meta.assetId, frames, vertices, samples: frames * vertices, failures };
 }
 
+export async function inspectVat({ id, model, folder, legacyId }) {
+  try {
+    const result = await checkVat(model, folder, legacyId);
+    if (result.failures.length) return { error: JSON.stringify(result) };
+    return { pass: `[VAT] ${result.asset}: ${result.frames} frames, ${result.samples} vertex samples passed` };
+  } catch (error) {
+    return { error: `[VAT] ${id}: ${error.message}` };
+  }
+}
+
+function runVatBatch(batch, reports) {
+  return new Promise((resolve, reject) => {
+    const worker = new Worker(new URL('./vat-worker.mjs', import.meta.url), {
+      workerData: batch, execArgv: ['--import', 'tsx'],
+    });
+    let received = 0;
+    let failure;
+    worker.on('message', report => {
+      reports[batch[received++].index] = report;
+    });
+    worker.once('error', error => { failure = error; });
+    worker.once('exit', code => {
+      if (failure) reject(failure);
+      else if (code || received !== batch.length) reject(new Error(
+        `VAT worker exited ${code} after reporting ${received}/${batch.length} assets`,
+      ));
+      else resolve();
+    });
+  });
+}
+
 export async function validateVats(ids, quiet) {
   const sets = [
     { vat: join(authoring, 'vat'), models: authoring },
     { vat: legacy, models: join(root, 'crates/empire-client/assets/models/units') },
   ];
-  let failures = 0;
+  const jobs = [];
   for (const { vat, models } of sets) {
     for (const dir of await readdir(vat, { withFileTypes: true })) {
       if (!dir.isDirectory() || (ids.size && !ids.has(dir.name))) continue;
-      try {
-        const result = await checkVat(join(models, dir.name + '.glb'), join(vat, dir.name), vat === legacy ? dir.name : undefined);
-        if (result.failures.length) { console.error(JSON.stringify(result)); failures++; }
-        else if (!quiet) console.log(`[VAT] ${result.asset}: ${result.frames} frames, ${result.samples} vertex samples passed`);
-      } catch (error) { console.error(`[VAT] ${dir.name}: ${error.message}`); failures++; }
+      jobs.push({ index: jobs.length, id: dir.name, model: join(models, dir.name + '.glb'),
+        folder: join(vat, dir.name), legacyId: vat === legacy ? dir.name : undefined });
     }
   }
-  return failures ? 1 : 0;
+  const reports = new Array(jobs.length);
+  const workers = ids.size ? 1 : Math.min(8, Math.max(1, Math.floor(availableParallelism() / 2)), jobs.length);
+  let failed = false;
+  if (workers <= 1) {
+    for (const job of jobs) reports[job.index] = await inspectVat(job);
+  } else {
+    const batches = Array.from({ length: workers }, () => []);
+    for (const job of jobs) batches[job.index % workers].push(job);
+    const outcomes = await Promise.allSettled(batches.map(batch => runVatBatch(batch, reports)));
+    for (const [lane, outcome] of outcomes.entries()) {
+      if (outcome.status === 'fulfilled') continue;
+      const message = `VAT worker failed: ${outcome.reason.message}`;
+      console.error(message);
+      failed = true;
+      for (const job of batches[lane]) reports[job.index] ??= { error: `[VAT] ${job.id}: ${message}` };
+    }
+  }
+  // Keep the same ordered diagnostics even when assets finish on different threads.
+  for (const report of reports) {
+    if (report.error) { console.error(report.error); failed = true; }
+    else if (!quiet) console.log(report.pass);
+  }
+  return Number(failed);
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
