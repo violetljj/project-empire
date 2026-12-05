@@ -150,6 +150,12 @@ function Merge-CheckoutFamilies([string]$Workspace, [string]$Profile, $Keep, [ha
     }
 }
 
+function New-MissingClientFingerprint([string]$Message) {
+    $failure = [InvalidOperationException]::new($Message)
+    $failure.Data['MissingClientFingerprint'] = $true
+    return $failure
+}
+
 function Get-PresentBuildFamilies([string]$Profile) {
     $keep = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
     $client = Join-Path $Profile 'empire-client.exe'
@@ -182,11 +188,15 @@ function Get-PresentBuildFamilies([string]$Profile) {
     while ($todo.Count) {
         $family = $todo.Pop()
         if (-not $keep.Add($family)) { continue }
-        if (-not $units.ContainsKey($family)) { throw "Missing fingerprint for currently promoted client unit: $family" }
+        if (-not $units.ContainsKey($family)) {
+            throw (New-MissingClientFingerprint "Missing fingerprint for currently promoted client unit: $family")
+        }
         $fp = ConvertFrom-Json -AsHashtable -InputObject ([IO.File]::ReadAllText($units[$family]))
         foreach ($dep in $fp.deps) {
             $sum = [uint64]$dep[3]
-            if (-not $sums.ContainsKey($sum)) { throw "Missing fingerprint for $($dep[1]) ($sum), required by $family. Rebuild the desktop client before trimming." }
+            if (-not $sums.ContainsKey($sum)) {
+                throw (New-MissingClientFingerprint "Missing fingerprint for $($dep[1]) ($sum), required by $family. Rebuild the desktop client before trimming.")
+            }
             foreach ($dependency in $sums[$sum]) { $todo.Push($dependency) }
         }
     }

@@ -1,10 +1,12 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdir, mkdtemp, realpath, rm, utimes, writeFile } from 'node:fs/promises';
+import { copyFile, link, mkdir, mkdtemp, readFile, readdir, realpath, rm, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { test } from 'node:test';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { cargoEnvironment, cargoEnvironmentForCheckout } from '../build-cache/env.mjs';
+import { JobQueue } from '../job-lock/queue.mjs';
 import { recentSweepMinutes, targetSizeBytes } from './cargo-build.mjs';
 
 const now = Date.UTC(2026, 11, 5, 12);
@@ -157,3 +159,89 @@ test('the Windows size probe totals plain files in nested directories', { skip: 
   await writeFile(join(nested, 'second'), Buffer.alloc(817));
   assert.equal(await targetSizeBytes(target), 832n);
 });
+
+test('only the proven missing client graph is coalesced, until its inputs or storage limits change',
+  { skip: process.platform !== 'win32' }, async t => {
+    const root = await mkdtemp(join(tmpdir(), 'empire-missing-client-'));
+    t.after(() => rm(root, { recursive: true }));
+    execFileSync('git', ['init', '--quiet', root], { windowsHide: true });
+    const source = fileURLToPath(new URL('../../', import.meta.url));
+    const tools = ['clean-workspace/maintenance.ps1', 'clean-workspace/filesystem.ps1', 'clean-workspace/target.ps1',
+      'clean-workspace/cache-policy.ps1', 'clean-workspace/cache-trace.ps1', 'clean-workspace/check-trace.mjs',
+      'clean-workspace/checkout-policy.mjs', 'clean-workspace/cargo-build.mjs',
+      'clean-workspace/verify-lease.mjs', 'job-lock/queue.mjs', 'build-cache/env.mjs', 'build-cache/worktree.mjs'];
+    for (const tool of tools) {
+      const path = join(root, 'tools', tool);
+      await mkdir(dirname(path), { recursive: true });
+      await copyFile(join(source, 'tools', tool), path);
+    }
+    // The maintained script resolves its target from its own Git common dir,
+    // not the caller's cwd. Both the entry and its lease belong to this fixture.
+    const queue = await JobQueue.open(join(root, '.git', 'empire-job-lock'));
+    const lease = { id: 'client-proof', directory: queue.directory, ownerPid: process.pid, exclusive: true };
+    await queue.update(jobs => jobs.push({ ...lease, slots: 2, supervisorPid: process.pid }));
+    const env = { ...process.env, EMPIRE_JOB_LOCK_LEASE: JSON.stringify(lease) };
+    const target = join(root, 'target'), profile = join(target, 'debug'), store = join(target, '.desktop-cache');
+    const src = join(profile, 'build', 'empire-client', '1111111111111111');
+    const fp = join(src, 'fingerprint', 'bin-empire-client');
+    const canonical = join(store, 'client-debug.jsonl'), pending = join(store, 'pending');
+    await mkdir(join(src, 'out'), { recursive: true });
+    await mkdir(dirname(fp)); await mkdir(store);
+    const binary = join(src, 'out', 'empire-client.exe');
+    await writeFile(binary, 'fixture'); await link(binary, join(profile, 'empire-client.exe'));
+    await writeFile(join(profile, '.cargo-lock'), '');
+    await writeFile(fp, '0100000000000000');
+    await writeFile(fp + '.json', JSON.stringify({ deps: [[0, 'empire_render', false, 42]] }));
+    const stale = '{"reason":"build-finished","success":true}';
+    await writeFile(canonical, stale);
+    const { afterBuild } = await import(pathToFileURL(join(root, 'tools/clean-workspace/cargo-build.mjs')));
+    const clean = (limits = headroom, native = false, age = null) => afterBuild(root, target, [stale], native, env, 'build', 0, { limits, age });
+    const last = async () => JSON.parse(await readFile(join(store, 'last-clean.json'), 'utf8'));
+    const manual = (...args) => execFileSync('pwsh', ['-NoProfile', '-NonInteractive', '-File',
+      join(root, 'tools/clean-workspace/maintenance.ps1'), '-Mode', 'cache', ...args], { env, stdio: 'pipe' });
+    await Promise.all([clean(), clean(), clean()]);
+    const first = await last();
+    assert.equal(first.status, 'missing-client');
+    assert.match(first.missing, /Missing fingerprint for empire_render \(42\)/);
+    assert.equal((await readdir(pending)).length, 1, 'concurrent callers register and diagnose the same failure once');
+    await writeFile(join(store, 'target-size-generation'), 'unrelated-native-output'); await clean();
+    assert.equal((await last()).request, first.request, 'unrelated Cargo writes do not repeat the same failure');
+    assert.throws(() => manual('-Preview'), error => error.status === 1 && error.stderr.toString().includes('Missing fingerprint for empire_render (42)'));
+    const low = { ...headroom, freeBytes: () => 19_999_999_999n };
+    await clean(low); await clean(low);
+    assert.equal((await readdir(pending)).length, 2, 'crossing the free-space limit retries once, not on every Cargo invocation');
+    await clean(headroom, false, 1); await clean(low);
+    assert.equal((await readdir(pending)).length, 3, 'a return to normal headroom arms the next crossing');
+    const large = { ...headroom, now: now + 10 * minute, targetBytes: () => 35_000_000_001n };
+    await clean(large); await clean(large);
+    assert.equal((await readdir(pending)).length, 4, 'crossing the target-size limit also retries exactly once');
+    await writeFile(canonical, stale + '\n');
+    await clean();
+    assert.equal((await readdir(pending)).length, 5, 'new trace must retry');
+    await clean(headroom, true);
+    assert.equal((await last()).status, 'failed', 'a genuinely rebuilt client bypasses the proof; invalid explicit trace is not cached');
+    await clean();
+    assert.equal((await last()).status, 'missing-client');
+
+    // A deliberate manual repair needs no build: explicit maintenance always
+    // rechecks the real graph and settles all outstanding requests on success.
+    const provider = join(profile, 'build', 'renamed-package', '2222222222222222', 'fingerprint', 'lib-different');
+    await mkdir(dirname(provider), { recursive: true });
+    await writeFile(provider + '.json', '{"deps":[]}');
+    await writeFile(provider, '2a00000000000000');
+    manual();
+    await clean(headroom, false, 0);
+    assert.equal((await last()).status, 'resolved');
+    assert.deepEqual(await readdir(pending), []);
+    await rm(fp);
+    await clean();
+    const missingRoot = await last();
+    assert.match(missingRoot.missing, /Missing fingerprint for currently promoted client unit/);
+    await clean();
+    assert.equal((await last()).request, missingRoot.request);
+    await writeFile(fp, '0100000000000000'); await writeFile(binary, 'rebuilt native fixture client');
+    const liveClock = { freeBytes: headroom.freeBytes, targetBytes: headroom.targetBytes };
+    const recovered = await Promise.all([clean(liveClock), clean(liveClock)]);
+    assert.equal(recovered.filter(status => status === 'completed').length, 1, 'one successful sweep also settles a concurrent caller');
+    assert.equal((await last()).status, 'completed');
+  });

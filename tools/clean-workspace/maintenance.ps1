@@ -63,6 +63,13 @@ try {
         try { [IO.File]::WriteAllText($temp, [DateTimeOffset]::UtcNow.ToString('O')); [IO.File]::Move($temp, $marker, $true) }
         finally { if ([IO.File]::Exists($temp)) { Remove-Item -LiteralPath $temp } }
     }
+} catch {
+    # Only an automatic sweep may remember these two proven incomplete graphs.
+    # Explicit maintenance and every other error retain their normal diagnostics.
+    $missing = $_.Exception.Data['MissingClientFingerprint']
+    if (-not $AfterBuild -or -not $missing) { throw }
+    Write-Host ('[desktop-cache-missing] ' + $_.Exception.Message)
+    exit 76
 } finally {
     $after = $drive.AvailableFreeSpace
     Write-Host ("Volume free after {0:N0} bytes; change {1:N0} bytes (includes concurrent volume writes)." -f $after, ($after - $before))
