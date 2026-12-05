@@ -156,6 +156,15 @@ function Invoke-CachePolicy {
         $build = Get-PlainItem $profile (Join-Path $profile 'build')
         $expired = [Collections.Generic.List[hashtable]]::new()
         if ($build) {
+            $checkGraph = & node (Join-Path $PSScriptRoot 'check-trace.mjs') $Workspace
+            if ($LASTEXITCODE) { throw 'Could not read the native check receipts.' }
+            $checked = ConvertFrom-Json -AsHashtable -InputObject $checkGraph
+            if ($checked.publishing) {
+                Write-Host 'Deferred cache cleanup: a native check is publishing its Cargo graph.'
+                $stats.busyProfiles++
+                $stats.skipped++
+                return $stats
+            }
             $protected = $null
             $checkout = @{clientId=$null; units=@()}
             if ($BuildTrace) {
@@ -170,6 +179,7 @@ function Invoke-CachePolicy {
             }
             Merge-CheckoutFamilies $Workspace $profile $protected $checkout -Preview:$Preview
             Write-Host "Desktop build references $($protected.Count) Cargo units."
+            foreach ($id in $checked.families) { [void]$protected.Add([IO.Path]::GetFullPath([IO.Path]::Combine($profile, 'build', $id))) }
             foreach ($pkg in $build.EnumerateDirectories()) {
                 if ($pkg.Attributes.HasFlag([IO.FileAttributes]::ReparsePoint)) { $stats.skipped++; continue }
                 $usedByBuild = $false

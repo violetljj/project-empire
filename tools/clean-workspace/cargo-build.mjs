@@ -10,6 +10,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { promisify } from 'node:util';
 import { cargoEnvironmentForCheckout } from '../build-cache/env.mjs';
 import { checkBuildCheckout } from './checkout-policy.mjs';
+import { beginCheckTrace } from './check-trace.mjs';
 
 const maintenance = fileURLToPath(new URL('./maintenance.ps1', import.meta.url));
 const buildAliases = new Set(['build', 'b', 'desktop-dev-build']);
@@ -299,6 +300,8 @@ async function run() {
   const previousClient = buildAliases.has(action) ? await clientIdentity(client) : undefined;
   const env = await buildEnvironment(project);
   const output = messages(cargoArgs);
+  const checkTrace = await beginCheckTrace(action, cargoArgs, target, checkout)
+    .catch(error => console.error('[desktop-cache] could not register native check:', error.message));
   const child = spawn(cargo, [...output.args, ...forwarded], { env, windowsHide: true, stdio: ['inherit', 'pipe', 'inherit'] });
   const exit = completed(child);
   const trace = [];
@@ -332,6 +335,8 @@ async function run() {
     else if (!output.passthrough && message?.reason !== 'compiler-message') console.log(line);
   }
   const code = await exit;
+  if (checkTrace) await checkTrace(trace, finished === true && code === 0, atomicFile)
+    .catch(error => console.error('[desktop-cache] could not record native check:', error.message));
   if (sharedProduct || finished === false) {
     try {
       const nativeDebug = !!clientArtifact && finished === true && code === 0 && (
