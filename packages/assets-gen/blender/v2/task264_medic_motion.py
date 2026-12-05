@@ -21,16 +21,16 @@ X = Vector((1, 0, 0))
 HOLD = Vector((-.373, -.164, 1.075))
 
 
-def base_motion(rig, body):
+def base_motion(rig, body, source=SOURCE):
     # Keep the recorded foot contacts and side fall. Assistance uses the breathing
     # stance as its base: a medic neither chops wood nor swings at the patient.
-    samples, hips = _read_clips(SOURCE, bpy.context.scene, names=("idle","walk","death"), feet_only=True)
+    samples, hips = _read_clips(source, bpy.context.scene, names=("idle","walk","death"), feet_only=True)
     idle = samples["idle"]
     for name, count in (("gather",49),("build",55),("attack",45)):
         samples[name] = [(i+1, *idle[round(i*(len(idle)-1)/(count-1))][1:])
                          for i in range(count)]
     rig["right_grip_point"] = tuple(rig.data.bones["WorkTool"].head_local)
-    retarget_villager(rig, body, SOURCE, clips=(samples,hips), names=CLIPS, feet_only=True)
+    retarget_villager(rig, body, source, clips=(samples,hips), names=CLIPS, feet_only=True)
 
 
 def envelope(phase, a=.09, b=.38, c=.66, d=.97):
@@ -156,12 +156,12 @@ def fallen_flag(axis, grip_height, offsets, amount):
     return valid
 
 
-def animate(rig, body):
+def animate(rig, body, *, source=SOURCE):
     """Create six 30 fps actions on the fitted anatomical rig; +Z up and -Y facing."""
     scene = bpy.context.scene
     scene.render.fps = 30
     rig.data.pose_position = "POSE"
-    base_motion(rig,body)
+    base_motion(rig,body,source)
     anim = rig.animation_data
     bones,rest = rig.pose.bones,rig.data.bones
     tool,root,chest,spine = (bones[n] for n in ("WorkTool","Root","Chest","Spine"))

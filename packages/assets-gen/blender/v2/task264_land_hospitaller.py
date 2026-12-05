@@ -71,18 +71,18 @@ def workwear(rig):
     return dst.objects
 
 
-def dress(rig, base):
+def dress(rig, base, *, identity=ID, steppe=True, wardrobe=workwear, equipment=gear):
     # Retain the original weighted head, forearms and hands inside the fitted wardrobe.
     for vertex in base.data.vertices:
         vertex.co = head_proportions(vertex.co)
     base.data.update()
-    skin = exposed_skin(base, steppe=True)
+    skin = exposed_skin(base, steppe=steppe)
     for obj in tuple(bpy.context.scene.objects):
         if obj not in (rig, skin):
             bpy.data.objects.remove(obj, do_unlink=True)
-    clothing = workwear(rig)
-    body = merge([*gear(rig), *clothing, skin])
-    body.name = ID
+    clothing = wardrobe(rig)
+    body = merge([*equipment(rig), *clothing, skin])
+    body.name = identity
     body.parent = rig
     if not any(modifier.type == "ARMATURE" for modifier in body.modifiers):
         body.modifiers.new("Shared human skin", "ARMATURE").object = rig
@@ -95,10 +95,10 @@ def dress(rig, base):
     return body
 
 
-def build(output_dir: Path, *, threads=2):
+def build_medic(output_dir: Path, *, identity, scratch, dress_body, animate_body, threads):
     output_dir = Path(output_dir).resolve()
     output_dir.mkdir(parents=True, exist_ok=True)
-    SCRATCH.mkdir(parents=True, exist_ok=True)
+    scratch.mkdir(parents=True, exist_ok=True)
     bpy.ops.wm.open_mainfile(filepath=str(AUTHORING / "human-base-male.blend"), load_ui=False)
     scene = bpy.context.scene
     scene.render.threads_mode = "FIXED"
@@ -109,9 +109,9 @@ def build(output_dir: Path, *, threads=2):
         bpy.data.actions.remove(action)
     rig.data.pose_position = "REST"
     rig["right_grip_point"] = tuple(fit(GRIP))
-    body = dress(rig, bpy.data.objects["Human base surface"])
+    body = dress_body(rig, bpy.data.objects["Human base surface"])
     fit_rig(body, rig)
-    with TemporaryDirectory(dir=SCRATCH) as work:
+    with TemporaryDirectory(dir=scratch) as work:
         stage = Path(work)
         mask = stage / "medic-ao.png"
         bake_scene_geometry(body, mask, resolution=512, ao_strength=.65)
@@ -119,25 +119,29 @@ def build(output_dir: Path, *, threads=2):
         for mat in body.data.materials:
             mat.use_backface_culling = True
         rig.data.pose_position = "POSE"
-        animate(rig, body)
+        animate_body(rig, body)
         select(body, rig)
         pack_png_textures(768)
-        raw = stage / (ID + "-raw.glb")
+        raw = stage / (identity + "-raw.glb")
         bpy.ops.export_scene.gltf(filepath=str(raw), export_format="GLB", use_selection=True,
                                   export_vertex_color="NONE", export_tangents=True, export_yup=True,
                                   export_skins=True, export_force_sampling=True, export_animation_mode="ACTIONS")
-        packed = stage / (ID + ".glb")
+        packed = stage / (identity + ".glb")
         report = combine(raw, packed, density=.8)
         doc, counts = verify_glb(packed, 6000)
         primitive, = doc["meshes"][0]["primitives"]
         if ({a["name"] for a in doc["animations"]} != set(CLIPS) or counts["uvSets"] != 2
                 or report["teamTriangles"] == 0 or primitive["extras"].get("empireTeamColorAttribute") != "COLOR_0.r"):
-            raise ValueError(f"{ID}: six clips, double UV or packed team colour lost")
-        baked = stage / "vat" / ID
+            raise ValueError(f"{identity}: six clips, double UV or packed team colour lost")
+        baked = stage / "vat" / identity
         bake_vat(packed, baked, 30, False)
         publish(packed, baked, output_dir)
-        print(f"{ID}: {counts}, team triangles={report['teamTriangles']}", flush=True)
-    return output_dir / (ID + ".glb")
+        print(f"{identity}: {counts}, team triangles={report['teamTriangles']}", flush=True)
+    return output_dir / (identity + ".glb")
+
+
+def build(output_dir: Path, *, threads=2):
+    return build_medic(output_dir, identity=ID, scratch=SCRATCH, dress_body=dress, animate_body=animate, threads=threads)
 
 
 if __name__ == "__main__":

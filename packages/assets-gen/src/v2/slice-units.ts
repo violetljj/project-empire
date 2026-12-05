@@ -37,9 +37,12 @@ export const desktopShipModels = [
 ];
 
 export const desktopLandUnitModels = [
+  unit('trade_cart', 'west_europe', 'feudal', 'cavalry_siege', [0.9656, 2.1330]),
   unit('trade_cart', 'steppe_nomad', 'feudal', 'cavalry_siege', [0.9799, 2.2501]),
   unit('field_pioneer', 'west_europe', 'castle', 'infantry', [0.5816, 0.4805]),
-  unit('hospitaller_standard', 'steppe_nomad', 'castle', 'infantry', [0.5771, 0.2770]),
+  unit('field_pioneer', 'steppe_nomad', 'castle', 'infantry', [0.5897, 0.4805]),
+  unit('hospitaller_standard', 'west_europe', 'castle', 'infantry', [0.4730, 0.2036]),
+  unit('hospitaller_standard', 'steppe_nomad', 'castle', 'infantry', [0.4904, 0.2421]),
 ];
 
 export const desktopSliceUnitModels = [...desktopShipModels, ...desktopLandUnitModels];

@@ -46,7 +46,7 @@ def connected(occupied,seed,diagonal):
     return reached
 
 
-def check_flag(parts,geometry,view,gain,floor,full,mode):
+def check_flag(parts,geometry,view,gain,floor,full,mode,unit):
     standard,cloth = parts
     horizontal = geometry @ np.asarray(view[0])
     limits = (horizontal.min(),horizontal.max())
@@ -64,7 +64,7 @@ def check_flag(parts,geometry,view,gain,floor,full,mode):
     expected_base = int(np.ceil(24.-(pole_y.min()-floor)*gain)-1)
     body_pixel = np.argwhere(body)
     torso = body_pixel[np.square(body_pixel-body_pixel.mean(axis=0)).sum(axis=1).argmin()]
-    result = {"grid":mode,"pixelsPerTile":round(gain,5),"clothPixels":int(field.sum()),
+    result = {"unit":unit,"grid":mode,"pixelsPerTile":round(gain,5),"clothPixels":int(field.sum()),
               "shaftBaseRow":base_row,"geometricBaseRow":expected_base,
               "clothSeed":seed.tolist(),"torsoSeed":torso.tolist()}
     for neighbors in (4,8):
