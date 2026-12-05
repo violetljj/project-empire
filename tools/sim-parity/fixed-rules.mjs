@@ -114,7 +114,7 @@ async function main(options) {
 }
 
 function buildEngine() {
-  const args = ['build', '-p', 'empire-sim', '--example', 'economy-profile', '--profile', 'release'];
+  const args = ['build', '-p', 'empire-sim', '--example', 'economy-profile', '--profile', 'release', '--jobs', '8'];
   console.log(`[fixed-rules] cargo ${args.join(' ')}`);
   return new Promise((resolveBuild, rejectBuild) => {
     const windows = process.platform === 'win32';

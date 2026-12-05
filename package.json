@@ -39,7 +39,7 @@
     "assets:validate": "tsx packages/assets-gen/qa/validate-assets.mjs",
     "assets:audit": "tsx tools/asset-audit/src/cli.ts",
     "assets:draco": "tsx packages/assets-gen/src/compress-draco.ts",
-    "verify:fast": "tsx tools/verify-hub/src/cli.ts --mode fast",
+    "verify:fast": "node --import tsx tools/verify-hub/src/cli.ts --mode fast",
     "verify:smart": "tsx tools/verify-hub/src/cli.ts --mode smart",
     "verify:full": "tsx tools/verify-hub/src/cli.ts --mode full",
     "accept": "tsx tools/verify-hub/src/cli.ts --mode accept",

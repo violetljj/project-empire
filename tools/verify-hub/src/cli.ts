@@ -85,6 +85,7 @@ function invocation(step: Step) {
   const req = createRequire(join(cwd, 'package.json'));
   let args = step.args;
   const env = step.command === 'cargo' ? cargoEnvironment(root) : { ...process.env };
+  if (step.id === 'test:smoke') env.EMPIRE_SMOKE_COMPILED_INPUTS = '1';
   if (step.command === 'cargo') {
     // Fixed planner arguments. CMD also accepts the Cargo .cmd shims used on Windows dev hosts.
     return process.platform === 'win32'

@@ -30,7 +30,7 @@ describe('smart working tree coverage', () => {
     expect(ids(sim)).toEqual(['cargo:clippy:empire-sim', 'cargo:test:empire-sim', 'sim:fixed-rules']);
     expect(step(sim, 'sim:fixed-rules').after).toEqual(['cargo:test:empire-sim']);
     const host = plan('fast', ['crates/empire-host/src/input.rs']);
-    expect(step(host, 'cargo:test:empire-host').args).toEqual(['test', '-p', 'empire-host', '--jobs', '6']);
+    expect(step(host, 'cargo:test:empire-host').args).toEqual(['test', '-p', 'empire-host', '--jobs', '8']);
     const client = plan('smart', ['crates/empire-client/src/host/mod.rs', 'Cargo.lock']);
     expect(ids(client)).toEqual(['cargo:clippy:empire-client', 'cargo:test:empire-client']);
     for (const name of ['empire-client-core', 'empire-render', 'empire-input', 'empire-hud']) {
@@ -105,12 +105,12 @@ describe('release and visual modes', () => {
     expect(result.filter(row => !row.after?.length).map(row => row.id).sort()).toEqual([
       'assets:validate', 'cargo:clippy', 'contracts:check', 'data:lint', 'sim:arena', 'sim:fixed-rules', 'squad:status', 'test:fast', 'typecheck',
     ]);
-    expect(step(result, 'cargo:clippy')).toMatchObject({ command: 'cargo', args: ['clippy', '--workspace', '--jobs', '6', '--', '-D', 'warnings'] });
+    expect(step(result, 'cargo:clippy')).toMatchObject({ command: 'cargo', args: ['clippy', '--workspace', '--jobs', '8', '--', '-D', 'warnings'] });
     expect(step(result, 'sim:fixed-rules')).toEqual({
       id: 'sim:fixed-rules', command: 'node', args: ['tools/sim-parity/fixed-rules.mjs'],
     });
     expect(step(result, 'cargo:test')).toEqual({
-      id: 'cargo:test', command: 'cargo', args: ['test', '--workspace', '--jobs', '6'], after: ['cargo:clippy'],
+      id: 'cargo:test', command: 'cargo', args: ['test', '--workspace', '--jobs', '8'], after: ['cargo:clippy'],
     });
     expect(step(result, 'build:vite')).toEqual({
       id: 'build:vite', command: 'vite', args: ['build'], cwd: 'packages/client', after: ['typecheck'],
