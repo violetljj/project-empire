@@ -5,6 +5,7 @@ mod city_life;
 mod economy;
 mod fog;
 mod hegemony;
+mod naval_review;
 pub mod regiment_clash;
 mod slice_match;
 mod town;
@@ -58,6 +59,9 @@ fn create_runner(
     if name == "border_war" {
         return border_war::showcase(registry, config);
     }
+    if name == "naval_review" {
+        return naval_review::showcase(registry, config);
+    }
     if name == "two_civs" {
         return two_civs::showcase(registry, config, 0);
     }
@@ -89,7 +93,7 @@ fn create_runner(
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
                 format!(
-                    "unknown desktop scenario {name:?}; expected opening, economy, battle, town, city_life, regiment_clash, border_war, two_civs, two_civs_steppe, slice_match, fog, hegemony_economy or hegemony_diplomacy (also available with _loss)"
+                    "unknown desktop scenario {name:?}; expected opening, economy, battle, town, city_life, regiment_clash, border_war, naval_review, two_civs, two_civs_steppe, slice_match, fog, hegemony_economy or hegemony_diplomacy (also available with _loss)"
                 ),
             ));
         }
