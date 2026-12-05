@@ -8,7 +8,7 @@ mod platform;
 
 fn main() {
     App::new()
-        .add_plugins(DefaultPlugins.set(WindowPlugin {
+        .add_plugins(DefaultPlugins.set(platform::asset_plugin()).set(WindowPlugin {
             primary_window: Some(Window { title: "代号：帝国".into(), ..default() }),
             ..default()
         }))
