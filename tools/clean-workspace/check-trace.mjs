@@ -1,11 +1,13 @@
 import { createHash } from 'node:crypto';
-import { mkdir, readFile, readdir } from 'node:fs/promises';
-import { basename, join, relative, resolve } from 'node:path';
+import { mkdir, readFile, readdir, stat } from 'node:fs/promises';
+import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { inheritedLease, JobQueue } from '../job-lock/queue.mjs';
 
 const familyId = /^[a-zA-Z0-9_][a-zA-Z0-9_-]*\/[0-9a-f]{16}$/;
 const nonstandard = /^--(?:release|profile|target|tests?|all-targets|benches?|examples?|bench|doc|features|all-features|no-default-features)(?:=|$)|^-r$|^-F/;
+const otherProfile = /^--(?:release|profile|target)(?:=|$)|^-r$/;
+const targetSelection = /^--(?:lib|bins?|tests?|all-targets|bench(?:es)?|examples?|doc|features|all-features|no-default-features|exclude)(?:=|$)|^-F/;
 
 async function readIfPresent(path) {
   try { return await readFile(path); }
@@ -26,32 +28,84 @@ async function inputHash(tree) {
   return hash.digest('hex');
 }
 
-function checkGraph(tree, target, trace) {
+// Cargo reports promoted binaries (notably debug/examples/foo-bar.exe), not
+// their owning build/<package>/<hash>/out/foo_bar.exe. Names and timestamps
+// alone cannot distinguish the two worktrees. Match their actual NTFS file IDs.
+async function promotedFamily(profile, event, path, buckets) {
+  const pkg = event.package_id?.split('#').pop().match(/^([^@]+)@/)?.[1] ?? basename(dirname(event.manifest_path));
+  const bucket = join(profile, 'build', pkg);
+  if (!buckets.has(pkg)) buckets.set(pkg, readdir(bucket));
+  const file = await stat(path, { bigint: true });
+  const name = basename(path);
+  const variants = (await buckets.get(pkg)).filter(id => familyId.test(pkg + '/' + id));
+  const matches = await Promise.all(variants.map(async id => {
+    for (const leaf of new Set([name, name.replaceAll('-', '_')])) {
+      try {
+        const output = await stat(join(bucket, id, 'out', leaf), { bigint: true });
+        if (file.ino !== 0n && file.dev === output.dev && file.ino === output.ino) return pkg + '/' + id;
+      } catch (error) { if (error.code !== 'ENOENT') throw error; }
+    }
+  }));
+  const family = matches.find(Boolean);
+  if (!family) throw new Error('Could not resolve promoted Cargo unit for ' + path);
+  return family;
+}
+
+function workloadSlot(action, args, tree, members) {
+  const packages = args.flatMap((arg, i) => {
+    if (arg === '-p' || arg === '--package') return [args[i + 1]];
+    const match = /^(?:-p=?|--package=)(.+)$/.exec(arg);
+    return match ? [match[1]] : [];
+  });
+  const manifest = args.find(arg => arg.startsWith('--manifest-path='))?.slice('--manifest-path='.length)
+    ?? (args.includes('--manifest-path') ? args[args.indexOf('--manifest-path') + 1] : undefined);
+  const cwd = manifest ? dirname(resolve(manifest)) : process.cwd();
+  const implicit = relative(tree, cwd).replaceAll('\\', '/').match(/^crates\/([^/]+)(?:\/|$)/)?.[1];
+  let root = members.has(implicit) ? implicit : '@default';
+  if (args.includes('--workspace') || args.includes('--all')) root = '@workspace';
+  // A combined package selection can unify different features than either package alone.
+  if (packages.length) root = packages.length === 1 && members.has(packages[0]) ? packages[0] : '@selection';
+  return action + ':' + root + (args.some(arg => targetSelection.test(arg)) ? ':selected' : '');
+}
+
+async function checkGraph(action, args, tree, target, trace) {
   const families = new Set();
   const profile = join(target, 'debug');
-  let local = false, desktop = false;
+  const members = new Set(), promotions = [], buckets = new Map();
+  let desktop = false;
   for (const line of trace) {
     const event = JSON.parse(line);
     let files;
     if (event.reason === 'compiler-artifact') {
-      if (event.profile.test) return;
+      if (action === 'check' && event.profile.test) return;
       files = event.filenames;
-      const member = /^crates\/[^/]+\/Cargo\.toml$/i.test(relative(tree, event.manifest_path).replaceAll('\\', '/'));
-      if (member && !event.executable && files.some(file => file.endsWith('.rmeta'))) {
-        local = true;
+      const member = /^crates\/([^/]+)\/Cargo\.toml$/i.exec(relative(tree, event.manifest_path).replaceAll('\\', '/'));
+      if (member && (action !== 'check' || (!event.executable && files.some(file => file.endsWith('.rmeta'))))) {
+        members.add(member[1]);
         if (event.target.name === 'empire-client' && event.target.kind.includes('bin')) desktop = true;
       }
     } else if (event.reason === 'build-script-executed') {
       files = [event.out_dir];
     } else continue;
+    let direct = false;
     for (const file of files) {
-      const [layout, pkg, id] = relative(profile, file).replaceAll('\\', '/').split('/');
-      const unit = `${pkg}/${id}`;
-      if (layout !== 'build' || !familyId.test(unit)) return;
-      families.add(unit);
+      const location = relative(profile, file).replaceAll('\\', '/');
+      const [layout, pkg, id] = location.split('/');
+      if (layout === 'build' && familyId.test(pkg + '/' + id)) {
+        families.add(pkg + '/' + id);
+        direct = true;
+      } else if (action === 'check' || event.reason !== 'compiler-artifact' || isAbsolute(location)
+                 || !/^(?:examples\/)?[^/]+$/.test(location) || location.startsWith('..')) {
+        return;
+      }
     }
+    if (files.length && !direct) promotions.push([event, event.executable ?? files[0]]);
   }
-  if (local) return { slot: desktop ? 'desktop' : 'focused', families: [...families].sort() };
+  if (!members.size) return;
+  const promoted = await Promise.all(promotions.map(([event, path]) => promotedFamily(profile, event, path, buckets)));
+  for (const id of promoted) families.add(id);
+  const slot = action === 'check' ? (desktop ? 'desktop' : 'focused') : workloadSlot(action, args, tree, members);
+  return { slot, families: [...families].sort() };
 }
 
 function receiptFile(target, tree) {
@@ -72,8 +126,11 @@ async function readReceipt(target, tree) {
   if (!contents) return;
   try {
     const receipt = JSON.parse(contents);
-    if (typeof receipt?.tree !== 'string' || resolve(receipt.tree).toLowerCase() !== resolve(tree).toLowerCase()
-        || ![receipt.desktop, receipt.focused].every(a => Array.isArray(a) && a.every(id => familyId.test(id)))) {
+    receipt.workloads ??= {};
+    if (typeof receipt.tree !== 'string' || resolve(receipt.tree).toLowerCase() !== resolve(tree).toLowerCase()
+        || typeof receipt.workloads !== 'object' || Array.isArray(receipt.workloads)
+        || ![receipt.desktop, receipt.focused, ...Object.values(receipt.workloads)]
+          .every(a => Array.isArray(a) && a.every(id => typeof id === 'string' && familyId.test(id)))) {
       throw new Error('invalid native check tree or Cargo families');
     }
     return receipt;
@@ -88,11 +145,13 @@ async function sharedQueue(target) {
   return JobQueue.open(inheritedLease()?.directory ?? join(target, '..', '.git', 'empire-job-lock'));
 }
 
-// The existing job ticket outlives Cargo. Mark only successful-check writers in flight,
+// The existing job ticket outlives Cargo. Mark graph writers in flight,
 // so an automatic sweep cannot race the gap between Cargo releasing its fingerprint lock
 // and the wrapper publishing the receipt. Owner death already retires its job ticket.
 export async function beginCheckTrace(action, args, target, tree) {
-  if (!['check', 'c'].includes(action) || args.some(arg => nonstandard.test(arg))) return;
+  const kind = action === 'c' ? 'check' : action === 't' ? 'test' : action;
+  const excluded = kind === 'check' ? nonstandard : otherProfile;
+  if (!['check', 'test', 'clippy'].includes(kind) || args.some(arg => excluded.test(arg))) return;
   const queue = await sharedQueue(target);
   const id = inheritedLease()?.id;
   if (id) await queue.update(jobs => {
@@ -101,15 +160,18 @@ export async function beginCheckTrace(action, args, target, tree) {
   });
   return async (trace, succeeded, atomicFile) => {
     try {
-      const graph = succeeded ? checkGraph(tree, target, trace) : null;
+      const graph = succeeded ? await checkGraph(kind, args, tree, target, trace) : null;
       if (graph) {
         const inputs = await inputHash(tree);
         await queue.update(async () => {
           const current = await readReceipt(target, tree);
-          const receipt = current?.inputs === inputs ? current : { tree, inputs, desktop: [], focused: [] };
+          const receipt = current?.inputs === inputs ? current : { tree, inputs, desktop: [], focused: [], workloads: {} };
+          // Test/Clippy graphs belong to the requesting root, not each dependency:
+          // testing host and testing sim can need different variants of the same sim library.
+          const store = kind === 'check' ? receipt : receipt.workloads;
           const units = graph.slot === 'focused' ? mergeFocused(receipt.focused, graph.families) : graph.families;
-          if (receipt[graph.slot].join('\n') === units.join('\n')) return;
-          receipt[graph.slot] = units;
+          if (store[graph.slot]?.join('\n') === units.join('\n')) return;
+          store[graph.slot] = units;
           await mkdir(join(target, '.desktop-cache'), { recursive: true });
           await atomicFile(receiptFile(target, tree), JSON.stringify(receipt) + '\n');
         });
@@ -139,7 +201,11 @@ export async function retainedCheckFamilies(primary) {
     let inputs;
     try { inputs = await inputHash(tree); }
     catch (error) { if (error.code === 'ENOENT') continue; throw error; }
-    if (receipt.inputs === inputs) for (const id of [...receipt.desktop, ...receipt.focused]) protectedUnits.add(id);
+    if (receipt.inputs === inputs) {
+      for (const graph of [receipt.desktop, receipt.focused, ...Object.values(receipt.workloads)]) {
+        for (const id of graph) protectedUnits.add(id);
+      }
+    }
   }
   return { families: [...protectedUnits] };
 }
