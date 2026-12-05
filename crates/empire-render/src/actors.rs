@@ -21,7 +21,7 @@ use super::lab::{asset_root, Team, TEAM_COLOURS};
 use super::vat::{self, VatBake, VatMaterial, VatUnitKind};
 use empire_host::runner::{EntityView, RememberedView};
 use empire_client_core::{BattlefieldMap, HostRuntime};
-use empire_contracts::generated::{DesktopEntityActivity, RegimentState, ResourceType};
+use empire_contracts::generated::{DesktopCampStatePhase, DesktopEntityActivity, RegimentState, ResourceType};
 
 pub struct ActorsPlugin;
 
@@ -434,6 +434,12 @@ fn sync_actors(
         }
     }
 
+    // A camp being packed comes down the way a building goes up, top course first under its scaffold
+    // (TASK-249): its site progress runs backwards while the sim counts the packing up.
+    let site_progress = |e: &EntityView| match current.camps.get(&e.id) {
+        Some(camp) if camp.phase == DesktopCampStatePhase::Packing => Some(1000 - camp.permille.clamp(0, 999)),
+        _ => e.build_permille,
+    };
     let live = current.entities.iter().map(|e| (e, false));
     for (e, memory) in live.chain(remembered.iter().map(|e| (e, true))) {
         let before = previous.entities.binary_search_by_key(&e.id, |p| p.id).ok().map(|i| &previous.entities[i]);
@@ -456,7 +462,7 @@ fn sync_actors(
             }
             mark.hp = e.hp_permille;
             if !actor.unit {
-                match (construction, e.build_permille) {
+                match (construction, site_progress(e)) {
                     (Some(mut site), progress) => site.permille = progress.unwrap_or(1000),
                     (None, Some(progress)) if progress < 1000 => {
                         commands.entity(entity).insert(Construction::new(progress));
@@ -549,7 +555,7 @@ fn sync_actors(
                 }
                 if building {
                     root.insert(BuildingModel { model, half, height: None });
-                    if let Some(progress) = e.build_permille.filter(|&p| p < 1000) {
+                    if let Some(progress) = site_progress(e).filter(|&p| p < 1000) {
                         root.insert(Construction::new(progress));
                     }
                 }
@@ -586,7 +592,7 @@ fn sync_actors(
                     BuildingModel { model, half, height: None },
                 ));
                 root.add_child(model);
-                if let Some(progress) = e.build_permille.filter(|&p| p < 1000) {
+                if let Some(progress) = site_progress(e).filter(|&p| p < 1000) {
                     root.insert(Construction::new(progress));
                 }
                 root.id()

@@ -10,13 +10,14 @@
 //! `rallies_from_view` the rally points from the player's view.
 //! `EMPIRE_MARKS_DEMO=1` instead marks the local town and its people, for look review without a mouse;
 //! `EMPIRE_MARKS_DEMO=rally` selects its buildings too, to show their rally points.
-use std::f32::consts::FRAC_PI_2;
+use std::f32::consts::{FRAC_PI_2, TAU};
 
 use bevy::prelude::*;
 
 use super::actors::ActorMark;
 use super::battlefield::ground_height;
 use empire_client_core::BattlefieldMap;
+use empire_contracts::generated::DesktopCampStatePhase;
 
 /// What to mark this frame. Selected ids ascend; placement sites are (tile, size, legal).
 #[derive(Resource, Default)]
@@ -58,7 +59,7 @@ impl Plugin for MarksPlugin {
             .init_gizmo_group::<PlacementGizmos>()
             .init_gizmo_group::<BarGizmos>()
             .add_systems(Startup, configure)
-            .add_systems(Update, (draw_marks, draw_bars))
+            .add_systems(Update, (draw_marks, draw_bars, draw_unpacking))
             .add_systems(Update, rallies_from_view.before(draw_marks));
         if std::env::var("EMPIRE_MARKS_DEMO").is_ok_and(|v| v == "1" || v == "rally") {
             app.add_systems(Update, demo_marks.before(draw_marks));
@@ -84,6 +85,41 @@ fn configure(mut store: ResMut<GizmoConfigStore>) {
     let (config, _) = store.config_mut::<BarGizmos>();
     config.line.width = 3.0;
     config.depth_bias = -1.0;
+}
+
+/// Gold of the HUD's progress rules, and the faint track it closes over.
+const CAMP_GOLD: Color = Color::srgb(0.894, 0.729, 0.439);
+const CAMP_TRACK: Color = Color::srgba(0.953, 0.937, 0.902, 0.28);
+
+/// A camp coming off its wagon (TASK-249): a thin ring on the ground round the halted cart closes, from
+/// the far side clockwise, as the sim counts the unpacking up, so the cart reads as busy rather than stuck.
+fn draw_unpacking(
+    runtime: Option<Res<empire_client_core::HostRuntime>>,
+    field: Option<Res<BattlefieldMap>>,
+    actors: Query<(&ActorMark, &GlobalTransform)>,
+    mut gizmos: Gizmos<MarkGizmos>,
+) {
+    const STEPS: usize = 48;
+    let (Some(runtime), Some(field)) = (runtime, field) else { return };
+    let sample = runtime.sample_view();
+    let camps = &sample.current.camps;
+    if !camps.values().any(|camp| camp.phase == DesktopCampStatePhase::Unpacking) {
+        return;
+    }
+    for (mark, at) in &actors {
+        let Some(camp) = camps.get(&mark.id).filter(|camp| camp.phase == DesktopCampStatePhase::Unpacking) else { continue };
+        // Clear of the cart and its ox: the wagon's footprint is far smaller than its model.
+        let (centre, radius) = (at.translation(), (mark.radius + 0.45).max(1.6));
+        let point = |t: f32| {
+            let angle = -FRAC_PI_2 + t * TAU;
+            on_ground(&field, centre.x + radius * angle.cos(), centre.z + radius * angle.sin())
+        };
+        let done = camp.permille.clamp(0, 1000) as f32 / 1000.0;
+        // Gold up to the progress, the faint track only beyond it: overlapping strips would fight.
+        let lit = ((done * STEPS as f32).ceil() as usize).max(1);
+        gizmos.linestrip((0..=lit).map(|i| point((i as f32 / STEPS as f32).min(done))), CAMP_GOLD);
+        gizmos.linestrip((lit..=STEPS).map(|i| point((i as f32 / STEPS as f32).max(done))), CAMP_TRACK);
+    }
 }
 
 /// How long a bar stays up after a hit, and how long it then takes to fade.
