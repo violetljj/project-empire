@@ -1,8 +1,10 @@
 import assert from 'node:assert/strict';
-import { mkdir, mkdtemp, rm, utimes, writeFile } from 'node:fs/promises';
+import { execFileSync } from 'node:child_process';
+import { mkdir, mkdtemp, realpath, rm, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
+import { cargoEnvironment, cargoEnvironmentForCheckout } from '../build-cache/env.mjs';
 import { recentSweepMinutes, targetSizeBytes } from './cargo-build.mjs';
 
 const now = Date.UTC(2026, 11, 5, 12);
@@ -50,12 +52,101 @@ test('a new native client and either storage limit make cleanup due', async t =>
   assert.equal(await recentSweepMinutes(target, true, headroom), null);
   assert.equal(await recentSweepMinutes(target, false, headroom), 0);
   assert.equal(await recentSweepMinutes(target, false, {
-    ...headroom, freeBytes: async () => 19_999_999_999n,
+    ...headroom, outputsChanged: true, freeBytes: async () => 19_999_999_999n,
     targetBytes: async () => assert.fail('low space already requires cleanup'),
   }), null);
   assert.equal(await recentSweepMinutes(target, false, {
     ...headroom, targetBytes: async () => 35_000_000_001n,
   }), null);
+});
+
+test('reuses a live size for ten minutes and reads volume headroom every time', async t => {
+  const { target, directory } = await fixture(t);
+  await receipt(directory, 0, 'completed', 0);
+  let scans = 0, volumes = 0;
+  const options = {
+    ...headroom,
+    freeBytes: async () => { volumes++; return 20_000_000_000n; },
+    targetBytes: async () => ++scans === 1 ? 35_000_000_000n : 35_000_000_001n,
+  };
+  assert.equal(await recentSweepMinutes(target, false, options), 0);
+  assert.equal(await recentSweepMinutes(target, false, { ...options, now: now + 10 * minute - 1 }), 9);
+  assert.equal(await recentSweepMinutes(target, false, { ...options, now: now + 10 * minute }), null);
+  assert.equal(await recentSweepMinutes(target, true, options), null);
+  assert.equal(await recentSweepMinutes(target, false, { ...options, now: now + 30 * minute }), null);
+  assert.equal(scans, 2);
+  assert.equal(volumes, 5);
+});
+
+test('a new sweep, unreadable contents or a future reading forces a fresh size', async t => {
+  const { target, directory } = await fixture(t);
+  const record = join(directory, 'target-size.json');
+  await receipt(directory, 2, 'completed', 0);
+  let scans = 0;
+  const options = { ...headroom, targetBytes: async () => BigInt(++scans) };
+  assert.equal(await recentSweepMinutes(target, false, options), 2);
+  await receipt(directory, 1, 'completed', 0);
+  assert.equal(await recentSweepMinutes(target, false, options), 1);
+  await writeFile(record, '{');
+  assert.equal(await recentSweepMinutes(target, false, { ...options, now: now + minute }), 2);
+  assert.equal(await recentSweepMinutes(target, false, options), 1);
+  assert.equal(scans, 4);
+});
+
+test('an older concurrent scan cannot mask later Cargo output', async t => {
+  const { target, directory } = await fixture(t);
+  await receipt(directory, 0, 'completed', 0);
+  const entered = Promise.withResolvers();
+  const release = Promise.withResolvers();
+  let size = 1n;
+  const first = recentSweepMinutes(target, false, {
+    ...headroom, targetBytes: async () => {
+      const observed = size;
+      entered.resolve();
+      await release.promise;
+      return observed;
+    },
+  });
+  await entered.promise;
+  size = 35_000_000_001n;
+  try {
+    assert.equal(await recentSweepMinutes(target, false, {
+      ...headroom, outputsChanged: true, targetBytes: async () => size,
+    }), null);
+  } finally {
+    release.resolve();
+  }
+  assert.equal(await first, null);
+  assert.equal(await recentSweepMinutes(target, false, {
+    ...headroom, targetBytes: () => assert.fail('the new generation has an intact size'),
+  }), null);
+});
+
+test('verified Cargo roots preserve worktree isolation and standalone checkout discovery', async t => {
+  const { target } = await fixture(t);
+  const base = await realpath(target);
+  const primary = join(base, 'primary'), linked = join(base, 'linked');
+  const archive = join(base, 'archive'), bare = join(base, 'bare');
+  const git = (...args) => execFileSync('git', args, { windowsHide: true, stdio: 'pipe' });
+  git('init', '--quiet', primary);
+  git('-C', primary, '-c', 'user.name=test', '-c', 'user.email=test@example.invalid',
+    '-c', 'commit.gpgsign=false', 'commit', '--quiet', '--no-verify', '--allow-empty', '-m', 'fixture');
+  git('-C', primary, 'worktree', 'add', '--quiet', '--detach', linked);
+  git('init', '--quiet', '--bare', bare);
+  await mkdir(join(linked, 'crate'));
+  await mkdir(archive);
+  const inherited = { PATH: '', RUSTC_WRAPPER: 'caller-cache', RUSTC_WORKSPACE_WRAPPER: 'caller-workspace' };
+  const seen = [];
+  for (const [cwd, root, checkout] of [
+    [primary, primary, primary], [join(linked, 'crate'), primary, linked], [archive, archive, archive], [bare, bare, bare],
+  ]) {
+    const discovered = cargoEnvironment(cwd, inherited);
+    assert.equal(discovered.CARGO_TARGET_DIR, join(root, 'target'));
+    const verified = cargoEnvironmentForCheckout({ primary: root, checkout }, inherited,
+      (env, shared, worktree) => seen.push([env.RUSTC_WORKSPACE_WRAPPER, shared, worktree]));
+    assert.deepEqual(verified, discovered);
+  }
+  assert.deepEqual(seen, [['caller-workspace', join(primary, 'target'), linked]]);
 });
 
 test('the Windows size probe totals plain files in nested directories', { skip: process.platform !== 'win32' }, async t => {

@@ -17,6 +17,10 @@ export function cargoEnvironment(checkout, inherited = process.env) {
   } catch {
     // Source archives have a single checkout and use its own target directory.
   }
+  return cargoEnvironmentForCheckout({ primary, checkout: workspace }, inherited);
+}
+
+export function cargoEnvironmentForCheckout({ primary, checkout: workspace }, inherited, isolate = isolateWorkspaceArtifacts) {
   const target = join(primary, 'target');
   const env = { ...inherited, CARGO_TARGET_DIR: target };
   const executable = process.platform === 'win32' ? 'sccache.exe' : 'sccache';
@@ -31,6 +35,6 @@ export function cargoEnvironment(checkout, inherited = process.env) {
       env.SCCACHE_BASEDIRS ??= [...new Set([primary, workspace])].join(delimiter);
     }
   }
-  if (workspace !== primary) isolateWorkspaceArtifacts(env, target, workspace);
+  if (workspace !== primary) isolate(env, target, workspace);
   return env;
 }
