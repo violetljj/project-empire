@@ -26,6 +26,7 @@ pub(super) enum HudMessage {
     Action(DesktopHudActionRequest),
     /// The stress page's report of what reached it (`stress.rs`).
     Probe(Value),
+    Cue(String),
     /// A minimap click or drag: centre the battlefield on this tile position.
     Jump(f32, f32),
     Order(f32, f32, Option<bool>),
@@ -45,6 +46,11 @@ impl HudMessage {
             }),
             "regions" => Some(Self::Regions(serde_json::from_value(data["rects"].take()).ok()?)),
             "probe" => Some(Self::Probe(data)),
+            "cue" => {
+                let name = data["name"].as_str()?;
+                name.strip_prefix("ui.").filter(|suffix| !suffix.is_empty())?;
+                Some(Self::Cue(name.to_owned()))
+            }
             "ready" => Some(Self::Ready),
             "jump" =>Some(Self::Jump(data["x"].as_f64()? as f32, data["y"].as_f64()? as f32)),
             "order" => {
@@ -77,6 +83,16 @@ impl HudMessage {
             _ => None,
         }
     }
+}
+
+#[cfg(test)]
+#[test]
+fn page_cues_are_limited_to_named_ui_events() {
+    assert!(matches!(HudMessage::decode(r#"{"type":"cue","name":"ui.click"}"#), Some(HudMessage::Cue(name)) if name == "ui.click"));
+    for name in ["order.attack", "select.foot", "ui.", "ui", ""] {
+        assert!(HudMessage::decode(&format!(r#"{{"type":"cue","name":"{name}"}}"#)).is_none());
+    }
+    assert!(HudMessage::decode(r#"{"type":"cue","name":12}"#).is_none());
 }
 
 #[cfg(test)]

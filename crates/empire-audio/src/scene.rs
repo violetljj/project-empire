@@ -16,6 +16,7 @@ pub(crate) struct Frame {
     pub current: Arc<WorldView>,
     pub listener: Option<Listener>,
     pub session: u64,
+    pub input_sounds: Vec<String>,
     pub now: Instant,
     pub measure: bool,
 }
@@ -64,6 +65,13 @@ impl Scene {
             .as_ref()
             .is_none_or(|last| (last.tick, last.paused) != (view.tick, view.paused));
         let mut accent = None;
+        // Input still responds when the simulation tick is paused or unchanged.
+        for name in &frame.input_sounds {
+            if let Some(stats) = &mut stats {
+                stats.event(name);
+            }
+            voices.shot(name, 1.0, 0.0);
+        }
         if changed {
             let previous = self.last.as_deref().unwrap_or(&frame.previous);
             events::derive(previous, view, &mut self.events);

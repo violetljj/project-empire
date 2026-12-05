@@ -320,6 +320,7 @@ impl Voices {
     fn play(&mut self, voice: Voice, sound: Playback) {
         if let Some(mixer) = self.mixer.get() {
             voice.level.set(self.gain(&voice), voice.pan);
+            trace!(target: "empire_audio::playback", event = %voice.event, bus = %voice.bus, "voice started");
             mixer.add(sound);
             self.active.push(voice);
             self.sequence += 1;
