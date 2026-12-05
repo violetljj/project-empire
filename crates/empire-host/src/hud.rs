@@ -240,6 +240,14 @@ impl HudState {
                 names
                     .entry(e.def_id.clone())
                     .or_insert_with(|| def.display_name.clone());
+                // A camp on the move is named for the building it carries (TASK-249).
+                if let Some(camp) = frame.camps.get(&e.id)
+                    && let Some(building) = view.resolved_defs.get(&camp.building_def_id)
+                {
+                    names
+                        .entry(camp.building_def_id.clone())
+                        .or_insert_with(|| building.display_name.clone());
+                }
                 let kind = def.kind;
                 let city = frame.city_entities.get(&e.id).cloned().unwrap_or_default();
                 Some(DesktopHudSelectionItem {

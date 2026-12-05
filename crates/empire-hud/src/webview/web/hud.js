@@ -71,7 +71,8 @@ function commandSubject(action) {
   if (verb === 'advance') return { kind: 'age', id: subject.toLowerCase(), branch };
   return undefined;
 }
-const TARGET_ICONS = { rally: 'rally', attack_move: 'attackMove', patrol: 'patrol', bell: 'bell', garrison: 'garrison' };
+const TARGET_ICONS = { rally: 'rally', attack_move: 'attackMove', patrol: 'patrol', bell: 'bell', garrison: 'garrison',
+  pack: 'campPack', unpack: 'campUnpack', slaughter_1: 'slaughter', slaughter_5: 'slaughter' };
 // Drafting residents (draft/militia, draft/repair, disband/<group>).
 const DRAFT_ICONS = { militia: 'sword', repair: 'rebuild' };
 function commandIcon(action) {
@@ -175,17 +176,28 @@ function replay(el, cls) {
 const SIM_TPS = 20;
 const tiles = milli => (milli / 1000).toFixed(1).replace(/\.0$/, '');
 const chip = (icon, label, value, tip) => `<span class="stat-chip" title="${esc(tip)}">${hudIcon(icon)}<small class="stat-label">${label}</small><span>${value}</span></span>`;
-function statChips(inspect) {
+function statChips(inspect, wagon = false) {
   if (!inspect) return '';
   const chips = [];
   if (inspect.attack != null) chips.push(chip('statAtk', '攻击', inspect.attack, '攻击力'));
   if (inspect.range > 1500) chips.push(chip('statRange', '射程', tiles(inspect.range), `攻击射程 ${tiles(inspect.range)} 格`));
-  chips.push(chip('shield', '护甲', `${inspect.meleeArmor}/${inspect.pierceArmor}`, `近战护甲 ${inspect.meleeArmor} · 远程护甲 ${inspect.pierceArmor}`));
+  // A packed camp is a cart with the camp's health: armour figures would only say 0/0.
+  if (!wagon) chips.push(chip('shield', '护甲', `${inspect.meleeArmor}/${inspect.pierceArmor}`, `近战护甲 ${inspect.meleeArmor} · 远程护甲 ${inspect.pierceArmor}`));
   if (inspect.speedMilli) {
     const speed = tiles(inspect.speedMilli * SIM_TPS);
     chips.push(chip('speed', '移速', speed, `${speed} 格 / 秒`));
   }
   return chips.join('');
+}
+// A steppe camp on the move (TASK-266 camp state): named and pictured as the building it carries, with
+// the stage it is at; packing and unpacking show their progress on the same hairline as construction.
+const CAMP_STAGE = { packing: '收拢中', packed: '车队', unpacking: '展开中' };
+function campLine(camp, own) {
+  if (camp.phase === 'packed') {
+    return own ? '<div class="sel-status-line" data-tone="idle">选好落点后<strong>展开</strong></div>' : '';
+  }
+  const done = Math.max(0, Math.min(100, Math.round(camp.permille / 10)));
+  return `<div class="camp-progress"><span>${CAMP_STAGE[camp.phase]}</span><strong>${done}%</strong><span class="building-health-track" aria-hidden="true"><i style="width:${done}%"></i></span></div>`;
 }
 const TASK_ZH = { idle: '待命', gather: '采集中', build: '建造中', repair: '修理中', attack: '交战中', move: '行军中', garrison: '驻守中' };
 function unitOrder(inspect) {
@@ -214,8 +226,9 @@ function renderSelection() {
     $('sel-inspector').dataset.kind = first.kind;
     delete $('sel-grid').dataset.kind;
     const own = first.ownerId === state.playerId;
-    put($('sel-title'), nameOf(first.defId));
-    put($('sel-sub'), own ? (first.kind === 'building' ? '建筑' : '单位') : '敌方');
+    const camp = first.camp;
+    put($('sel-title'), nameOf(camp?.buildingDefId ?? first.defId));
+    put($('sel-sub'), !own ? '敌方' : camp ? CAMP_STAGE[camp.phase] : first.kind === 'building' ? '建筑' : '单位');
     $('sel-sub').className = `faction-badge ${own ? 'ally' : 'enemy'}`;
     const hp = pct(first.hpPermille);
     const tone = hp > 55 ? '' : hp > 28 ? 'warn' : 'crit';
@@ -225,8 +238,8 @@ function renderSelection() {
     const building = first.buildPermille != null && first.buildPermille < 1000
       ? `<div class="sel-status-line" data-tone="march">建造进度：<strong>${pct(first.buildPermille)}%</strong></div>` : '';
     putHtml($('sel-inspector'), `
-      <div class="sel-portrait-frame">${portrait(first.defId, first.kind)}</div>
-      <div class="sel-detail-col">${health}<div class="sel-stat-grid">${statChips(state.inspect)}</div>${building}${city.dossier(first, state)}</div>
+      <div class="sel-portrait-frame">${camp ? portrait(camp.buildingDefId, 'building') : portrait(first.defId, first.kind)}</div>
+      <div class="sel-detail-col">${health}<div class="sel-stat-grid">${statChips(state.inspect, camp && camp.phase !== 'packing')}</div>${building}${camp ? campLine(camp, own) : ''}${city.dossier(first, state)}</div>
       ${state.inspect ? unitOrder(state.inspect) : ''}`);
     renderQueue();
     putHtml($('sel-grid'), '');
@@ -245,7 +258,8 @@ function renderSelection() {
       `<span class="sel-type-chip">${esc(nameOf(id))} ×${n}</span>`).join('')}</div>` : '';
     putHtml($('sel-grid'), filters + sel.map(u => {
       const hp = pct(u.hpPermille);
-      return `<button type="button" class="unit-tile" aria-label="${esc(nameOf(u.defId))}">${portrait(u.defId, u.kind)}
+      const shown = u.camp?.buildingDefId ?? u.defId;
+      return `<button type="button" class="unit-tile" aria-label="${esc(nameOf(shown))}">${u.camp ? portrait(shown, 'building') : portrait(u.defId, u.kind)}
         ${u.kind === 'building' ? `<span class="sel-building-name">${esc(nameOf(u.defId))}</span>` : `<div class="unit-tile-hp"><div class="${hp <= 28 ? 'crit' : hp <= 55 ? 'warn' : ''}" style="width:${hp}%"></div></div>`}</button>`;
     }).join(''));
   }
@@ -596,6 +610,21 @@ if (host) {
     mechanics: { plunderBalance: 820, pastures: [{ pastureId: 1, livestockCount: 9, capacity: 12 }, { pastureId: 2, livestockCount: 12, capacity: 12 }],
       ageProgress: { targetAge: 'feudal', current: 1_220, threshold: 1_800, sources: [{ kind: 'plunder', points: 820 }, { kind: 'food', points: 400 }] },
       packedBuildingCount: 2 } };
+  // A camp on the move: the khan's tent as a cart, ready to unpack; then a camp coming down, and one going up.
+  const caravanNames = { ...base.names, khan_ger_fort: '汗帐', stable: '马厩', ovoo_pasture: '敖包牧场', steppe_camp_wagon: '迁营车队' };
+  demos['demo-caravan'] = { ...demos['demo-steppe'], names: caravanNames,
+    selection: [{ entityId: 77, ownerId: 0, defId: 'steppe_camp_wagon', kind: 'unit', hpPermille: 820, camp: { phase: 'packed', permille: 1000, buildingDefId: 'khan_ger_fort' } }],
+    inspect: { meleeArmor: 0, pierceArmor: 0, speedMilli: 65, task: 'move' }, productionQueue: [],
+    actions: [act('target/unpack', 'target', '展开', null, 'U'), act('target/attack_move', 'target', '攻击移动', null, 'A')] };
+  demos['demo-caravan-unpacking'] = { ...demos['demo-caravan'],
+    selection: [{ ...demos['demo-caravan'].selection[0], camp: { phase: 'unpacking', permille: 640, buildingDefId: 'khan_ger_fort' } }],
+    inspect: { meleeArmor: 0, pierceArmor: 0, speedMilli: 65, task: 'idle' }, actions: [] };
+  demos['demo-caravan-packing'] = { ...demos['demo-caravan'],
+    selection: [{ entityId: 78, ownerId: 0, defId: 'stable', kind: 'building', hpPermille: 1000, camp: { phase: 'packing', permille: 350, buildingDefId: 'stable' } }],
+    inspect: { meleeArmor: 1, pierceArmor: 6 }, actions: [] };
+  demos['demo-pasture'] = { ...demos['demo-caravan'],
+    selection: [{ entityId: 79, ownerId: 0, defId: 'ovoo_pasture', kind: 'building', hpPermille: 1000 }], inspect: { meleeArmor: 1, pierceArmor: 6 },
+    actions: [act('target/pack', 'target', '收拢成车队', null, 'P'), act('target/slaughter_1', 'target', '宰杀一头', null), act('target/slaughter_5', 'target', '宰杀五头', null, undefined, false)] };
   demos['demo-aegis-ready'] = { ...demos['demo-hegemony'], delegation: { economy: false, military: false, diplomacy: false }, age: 'feudal',
     mechanics: { plunderBalance: 0, pastures: [], packedBuildingCount: 0,
       ageProgress: { targetAge: 'castle', current: 2_400, threshold: 2_400, sources: [{ kind: 'prosperity', points: 2_400 }] },

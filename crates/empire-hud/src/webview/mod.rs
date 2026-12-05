@@ -90,11 +90,13 @@ impl Battlefield<'_> {
         // Look review without window focus: `EMPIRE_HUD_REVIEW_SELECT=villager` shows the local seat's
         // entities of that definition as the selection (the input module's own selection is untouched).
         if let Ok(def) = std::env::var("EMPIRE_HUD_REVIEW_SELECT") {
-            let local = self.context.as_deref().and_then(|context| context.local_player_id).unwrap_or(0);
-            let ids: Vec<u32> = view.current.entities.iter()
-                .filter(|e| e.owner_id == local && view.current.model_ids.get(e.model_index as usize).is_some_and(|id| *id == def))
-                .map(|e| e.id)
-                .collect();
+            let local = self.context.as_deref().and_then(|context| context.local_player_id)
+                .or_else(|| view.current.player_view.as_deref().map(|player| player.player_id))
+                .unwrap_or(0);
+            // By definition id: the view's model table holds visual keys (a camp wagon shows as `trade_cart`).
+            let ids: Vec<u32> = view.current.player_view.as_deref()
+                .map(|player| player.visible_entities().filter(|e| e.owner_id == local && e.def_id == def).map(|e| e.id).collect())
+                .unwrap_or_default();
             return HudState::current_for_frame(&view.current, &ids, hovered, self.context.as_deref());
         }
         let selected = self.presentation.as_deref().map_or(&[][..], |p| p.selected_ids());
