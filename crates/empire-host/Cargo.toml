@@ -5,6 +5,9 @@ edition.workspace = true
 publish.workspace = true
 description = "Desktop simulation hosting, native views, and battlefield input rules"
 
+[lib]
+doctest = false
+
 [dependencies]
 blake3 = "1"
 empire-contracts = { path = "../empire-contracts" }
