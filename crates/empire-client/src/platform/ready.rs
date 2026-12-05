@@ -21,9 +21,8 @@ use bevy::{
     window::{PrimaryWindow, RawHandleWrapper},
 };
 
-pub(super) fn install(app: &mut App) {
+pub(super) fn install(app: &mut App, probe: bool) {
     let with_hud = std::env::var("EMPIRE_WEBVIEW2_HUD").as_deref() == Ok("1");
-    let probe = std::env::var("EMPIRE_PROBE_FPS").as_deref() == Ok("1");
     if probe {
         info!("EMPIRE_STARTUP phase=platform_probe_install");
         if with_hud {

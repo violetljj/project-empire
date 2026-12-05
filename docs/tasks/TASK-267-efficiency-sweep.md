@@ -405,3 +405,19 @@ Windows job-lock 将原有 Job Object 监管器编译一次，按源码 SHA-256 
 
 12 份正式日志逐项对照：sim 仍跑 6 个测试程序，62 通过 / 11 原忽略；host 仍跑 1 个，55 通过 / 18 原忽略。原生套件自计耗时中位数分别为 0.12 → 0.12 s 与 0.32 → 0.31 s。没有改 Rust 源码、断言、workspace profile 或依赖。原始样本、各套件名称及状态见 `tmp/task-267/r3-doctest-comparison.json`。
 定向 `cargo clippy -p empire-sim -p empire-host --jobs 8 -- -D warnings` 通过。
+
+### 2 · 资源热监听：同二进制的后台冷启动 A/B
+
+在 `platform` 实现开关和实际状态日志。显式 `EMPIRE_ASSET_WATCH=0/1` 优先；未显式设置时，FPS 探针和明确的自动评测场景请求关闭，普通启动、人工审资产、仅后台运行或仅设置报告路径不改变 Bevy 默认。**没有修改 Cargo 特性或渲染代码。** 诊断入口由原客户端入口生成，只在 DefaultPlugins 构建前传入平台配置；其余插件、资源根、Cargo 实参和动态库不变。六次使用同一个 exe（SHA-256 `e5cfc9d0babb47b5c631efb0a7f3a9796bdb111e1395a4862c453d84f3e88005`），运行时核验 AssetServer 真实 active 状态，不从环境变量反推。
+
+开/关按「开关、关开、开关」交替配对，各三次。每次都是新进程、新私有 WebView2 配置、同一 1280×720 后台窗口、第 20 tick 冻结和八帧稳定判据，未清空 OS 文件缓存。六次冻结哈希均为 `901653665`，六次均通过画面与后台窗口检查。
+
+| 指标（ms） | 开：三次 | 关：三次 | 中位数（开 → 关） |
+|---|---|---|---|
+| AssetPlugin → 下一内建插件 | 899.025 / 861.364 / 793.209 | 0.456 / 0.730 / 0.458 | **861.364 → 0.458（−99.95%）** |
+| 进程创建 → 首个实际 present | 3364.444 / 2976.868 / 2873.946 | 2136.168 / 2098.927 / 2092.116 | **2976.868 → 2098.927（−29.49%）** |
+| launch → 通过连续八帧稳定判据 | 7555.743 / 7120.636 / 7455.589 | 6248.664 / 6274.923 / 6092.008 | **7455.589 → 6248.664（−16.19%）** |
+
+三对首帧和稳定耗时方向一致，关闭热监听值得用于自动化；仍未达到首帧 1.643 s、稳定 3.907 s 的原硬目标。交互策略以定向测试验证，未另开第七个交互窗口。全量 UTC、各轮日志路径及校验值见 `tmp/task-267/round3-watch/results.json`。
+
+**普通入口与实测入口的区别。** 生产 `main.rs` 先同步构建 `DefaultPlugins` 再加载 host/platform；在 `PlatformPlugin::build` 时设置字段已来不及避免扫描。按本工单 `src/{host,input,platform}/**` 的写入范围，分支提交了平台策略、真实状态对照与两项配置测试，**没有把实验的默认提速算成普通客户端已上线**。正常入口只差将 `DefaultPlugins.set(WindowPlugin { ... })` 接为 `DefaultPlugins.set(platform::asset_plugin()).set(WindowPlugin { ... })`。可直接应用的单行补丁 `tmp/task-267/round3-watch/main-wire.patch` 已通过 `git apply --check`，未应用。最终源的定向 `cargo clippy -p empire-client --jobs 8 -- -D warnings` 通过，`cargo test -p empire-client --jobs 8` 7/7。六样本后仅把 active/requested 日志移到同一同步平台插件安装末尾，避免诊断函数只在 Windows 调试构建中被引用；没有移动首帧或 READY 时间点。
