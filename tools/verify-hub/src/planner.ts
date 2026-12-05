@@ -1,3 +1,5 @@
+import { availableParallelism } from 'node:os';
+
 export type Mode = 'fast' | 'smart' | 'gate' | 'accept' | 'full';
 
 export interface Step {
@@ -24,6 +26,16 @@ function typecheck(projects: string[]): Step {
 
 function vitest(id: string, config?: string, filters: string[] = []): Step {
   return { id, command: 'vitest', args: ['run', ...(config ? ['--config', config] : []), ...filters] };
+}
+
+function gateTests(): Step {
+  // The two Vitest pools share a quarter of the machine while Cargo, Vite and the asset checks run.
+  const perPool = Math.max(1, Math.min(8, Math.floor(availableParallelism() / 8)));
+  const step = vitest('test:fast', fastConfig);
+  for (const pool of ['threads', 'vmThreads']) {
+    step.args.push(`--poolOptions.${pool}.minThreads=${perPool}`, `--poolOptions.${pool}.maxThreads=${perPool}`);
+  }
+  return step;
 }
 
 // These CLIs can run beside the compiler. Resolve their workspace imports to the
@@ -189,7 +201,7 @@ export function plan(mode: Mode, changed: readonly string[], options: PlanOption
   if (mode === 'fast') return fastPlan(paths);
   if (mode === 'gate' || mode === 'full') {
     return [
-      typecheck([rootProject]), mode === 'full' ? vitest('test') : vitest('test:fast', fastConfig),
+      typecheck([rootProject]), mode === 'full' ? vitest('test') : gateTests(),
       arena(), fixedRules(), assets(), lint(), status(), contracts(), cargo('clippy', '--', '-D', 'warnings'),
       { ...cargo('test'), after: ['cargo:clippy'] },
       { id: 'build:vite', command: 'vite', args: ['build'], cwd: 'packages/client', after: ['typecheck'] },

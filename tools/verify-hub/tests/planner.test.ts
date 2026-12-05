@@ -1,3 +1,4 @@
+import { availableParallelism } from 'node:os';
 import { describe, expect, it } from 'vitest';
 import { plan, type Step } from '../src/planner.js';
 
@@ -102,6 +103,10 @@ describe('smart working tree coverage', () => {
 describe('release and visual modes', () => {
   it('runs Rust checks in one lane alongside the TS gate checks', () => {
     const result = plan('gate', ['docs/tasks/example.md']);
+    const perPool = Math.max(1, Math.min(8, Math.floor(availableParallelism() / 8)));
+    expect(step(result, 'test:fast').args).toEqual(['run', '--config', 'vitest.fast.config.ts',
+      `--poolOptions.threads.minThreads=${perPool}`, `--poolOptions.threads.maxThreads=${perPool}`,
+      `--poolOptions.vmThreads.minThreads=${perPool}`, `--poolOptions.vmThreads.maxThreads=${perPool}`]);
     expect(result.filter(row => !row.after?.length).map(row => row.id).sort()).toEqual([
       'assets:validate', 'cargo:clippy', 'contracts:check', 'data:lint', 'sim:arena', 'sim:fixed-rules', 'squad:status', 'test:fast', 'typecheck',
     ]);
