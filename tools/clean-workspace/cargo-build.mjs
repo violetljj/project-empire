@@ -9,6 +9,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { promisify } from 'node:util';
 import { cargoEnvironmentForCheckout } from '../build-cache/env.mjs';
+import { worktreeClippyCommand } from '../build-cache/worktree.mjs';
 import { JobQueue } from '../job-lock/queue.mjs';
 import { checkBuildCheckout } from './checkout-policy.mjs';
 import { beginCheckTrace } from './check-trace.mjs';
@@ -59,12 +60,13 @@ function projectManifest(project, directory) {
   }
 }
 
-function subcommand(args) {
+function subcommandIndex(args) {
   for (let i = 0; i < args.length; i++) {
     const arg = args[i];
     if (['--config', '--color', '-Z'].includes(arg)) i++;
-    else if (!arg.startsWith('-') && !arg.startsWith('+')) return arg;
+    else if (!arg.startsWith('-') && !arg.startsWith('+')) return i;
   }
+  return -1;
 }
 
 function argument(args, name) {
@@ -353,7 +355,8 @@ async function run() {
   const separator = args.indexOf('--');
   const cargoArgs = separator < 0 ? args : args.slice(0, separator);
   const forwarded = separator < 0 ? [] : args.slice(separator);
-  const action = subcommand(cargoArgs);
+  const actionIndex = subcommandIndex(cargoArgs);
+  const action = cargoArgs[actionIndex];
   const manifest = argument(cargoArgs, '--manifest-path');
   const candidate = manifest && existsSync(manifest) ? dirname(resolve(manifest)) : process.cwd();
   const project = compileCommands.has(action) ? checkBuildCheckout(candidate) : null;
@@ -372,6 +375,9 @@ async function run() {
   const previousClient = buildAliases.has(action) ? await clientIdentity(client) : undefined;
   const env = await buildEnvironment(project);
   const output = messages(cargoArgs);
+  if (action === 'clippy') {
+    output.args = output.args.with(actionIndex, worktreeClippyCommand(env, target, checkout));
+  }
   const checkTrace = await beginCheckTrace(action, cargoArgs, target, checkout)
     .catch(error => console.error('[desktop-cache] could not register native check:', error.message));
   const child = spawn(cargo, [...output.args, ...forwarded], { env, windowsHide: true, stdio: ['inherit', 'pipe', 'inherit'] });
