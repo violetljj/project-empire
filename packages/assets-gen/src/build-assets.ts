@@ -3,10 +3,12 @@ import { createRequire } from 'node:module';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
 import { culturalArchitectureGenerator, culturalGenerator, groups, rosterGenerator, selectAssets } from './asset-catalogue.js';
 import { assetsDir, detectBlenderBinary, packageDir, previewsDir, renderHudIcons, runBlenderScript, runBlenderScriptAsync } from './blender-runtime.js';
 import { iconPath, portraitId } from './map-landmark-props.js';
+import { mergeManifest, publish, readExisting, RollbackError, withAssetLock } from './publish-assets.js';
 
 type Selection = ReturnType<typeof selectAssets>;
 const generatorsWithIcons = [culturalGenerator, rosterGenerator, culturalArchitectureGenerator];
@@ -52,9 +54,6 @@ async function buildModels(bin: string, stage: string, recipes: Selection['recip
 }
 
 async function build(selection: Selection, incremental: boolean, skipPreviews: boolean, concurrency: number) {
-  const { AssetManifestSchema } = await import('@empire/contracts');
-  const { mergeManifest, publish, readExisting, RollbackError, withAssetLock } = await import('./publish-assets.js');
-  const { checkModelOutput, checkPng } = await import('./check-output.js');
   const file = path.join(assetsDir, 'manifest.json');
   fs.mkdirSync(assetsDir, { recursive: true });
   if (incremental) readExisting(file);
@@ -66,6 +65,9 @@ async function build(selection: Selection, incremental: boolean, skipPreviews: b
   try {
     const { recipes, textures } = selection;
     await buildModels(bin, stage, recipes, concurrency);
+    const [{ AssetManifestSchema }, { checkModelOutput, checkPng }] = await Promise.all([
+      import('@empire/contracts'), import('./check-output.js'),
+    ]);
     // Only private model outputs exist so far. Hold the publish lock while
     // reading shared assets for preview plates, merging and replacing files.
     await withAssetLock(assetsDir, () => {
@@ -139,7 +141,7 @@ async function build(selection: Selection, incremental: boolean, skipPreviews: b
   }
 }
 
-async function main(args: string[]) {
+export async function buildBrowserAssets(args: string[]) {
   // The workspace's recursive build has always compiled this TypeScript package.
   // Root assets:build enters without this marker and retains its full art build.
   const packageCommand = args[0] === '--package-build';
@@ -174,7 +176,9 @@ async function main(args: string[]) {
   await build(selection, terms.length > 0, !!values['skip-previews'], concurrency);
 }
 
-main(process.argv.slice(2)).catch((error: unknown) => {
-  console.error('[assets:build]', error);
-  process.exitCode = 1;
-});
+if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href) {
+  buildBrowserAssets(process.argv.slice(2)).catch((error: unknown) => {
+    console.error('[assets:build]', error);
+    process.exitCode = 1;
+  });
+}
