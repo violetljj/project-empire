@@ -125,7 +125,7 @@ fn actor_change(
 
 /// Resolve an actor's content definition from seat-visible, ID-sorted lists. The renderer's
 /// model ID is a visual asset key and can be shared by multiple game entities.
-fn definition(view: &WorldView, id: u32) -> Option<&EntityDef> {
+pub(super) fn definition(view: &WorldView, id: u32) -> Option<&EntityDef> {
     let player = view.player_view.as_deref()?;
     for list in [
         &player.own_entities,

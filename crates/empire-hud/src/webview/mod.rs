@@ -25,7 +25,7 @@ use windows::Win32::{
     UI::WindowsAndMessaging::GetCursorPos,
 };
 
-use empire_client_core::{HostRuntime, InputPresentation};
+use empire_client_core::{HostRuntime, InputPresentation, presentation::HudAudioCue};
 use empire_input::{BattlefieldContext, BattlefieldFocus, BattlefieldInput, BattlefieldUiShortcut};
 
 use self::{
@@ -40,7 +40,8 @@ pub(super) fn install(app: &mut App) {
     let enabled = std::env::var("EMPIRE_WEBVIEW2_HUD").as_deref() == Ok("1");
     app.insert_resource(HudTelemetry::default());
     if enabled {
-        app.insert_non_send(Overlay::Waiting)
+        app.add_message::<HudAudioCue>()
+            .insert_non_send(Overlay::Waiting)
             .add_systems(PreUpdate, pump);
     }
     if let Some(report) = std::env::var_os("EMPIRE_WEBVIEW2_STRESS") {
@@ -117,6 +118,7 @@ fn pump(
     mut page: Local<reload::PageWatch>,
     camera: Query<(&Camera, &GlobalTransform)>,
     mut shortcuts: MessageReader<BattlefieldUiShortcut>,
+    mut audio: MessageWriter<HudAudioCue>,
 ) {
     if let Some(focus) = field.focus.as_deref_mut() {
         focus.pointer = false;
@@ -192,6 +194,9 @@ fn pump(
     telemetry.hud_left_presses = active.pointer.left_presses();
     while let Some(message) = active.receive() {
         match message {
+            HudMessage::Cue(name) => {
+                audio.write(HudAudioCue(name));
+            }
             // The web-message handler has already applied the regions to the mouse hook.
             HudMessage::Regions(rects) => {
                 if telemetry.regions != rects {

@@ -44,13 +44,17 @@ impl MainWindow {
 
 #[derive(Default)]
 pub(crate) struct ControlWindow {
-    pub counts: BTreeMap<&'static str, u64>,
+    pub counts: BTreeMap<String, u64>,
     pub times: Vec<Duration>,
 }
 
 impl ControlWindow {
-    pub fn event(&mut self, id: &'static str) {
-        *self.counts.entry(id).or_default() += 1;
+    pub fn event(&mut self, id: &str) {
+        if let Some(count) = self.counts.get_mut(id) {
+            *count += 1;
+        } else {
+            self.counts.insert(id.to_owned(), 1);
+        }
     }
 
     pub fn report(&mut self, mut main: MainWindow, voices: &Voices) {

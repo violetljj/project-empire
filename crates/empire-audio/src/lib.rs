@@ -3,6 +3,7 @@
 
 mod cues;
 mod events;
+mod feedback;
 mod probe;
 mod scene;
 mod spatial;
@@ -17,7 +18,7 @@ use std::{
 };
 
 use bevy::{camera::RenderTarget, prelude::*};
-use empire_client_core::HostRuntime;
+use empire_client_core::{HostRuntime, InputPresentation, presentation::HudAudioCue};
 
 use cues::CueDeck;
 use probe::{ControlWindow, MainWindow};
@@ -44,6 +45,7 @@ impl Plugin for BattlefieldAudioPlugin {
             .spawn(move || control(receive, voices, CueDeck::load(&root)))
         {
             Ok(worker) => {
+                app.add_message::<HudAudioCue>();
                 app.insert_resource(AudioControl {
                     send: Some(send),
                     worker: Some(worker),
@@ -98,6 +100,9 @@ fn sample(
     host: Option<Res<HostRuntime>>,
     cameras: Query<(&Camera, &GlobalTransform, &RenderTarget), With<Camera3d>>,
     mut control: ResMut<AudioControl>,
+    presentation: Option<Res<InputPresentation>>,
+    mut hud: MessageReader<HudAudioCue>,
+    mut input: Local<InputSounds>,
 ) {
     let start = Instant::now();
     let Some(host) = host else { return };
@@ -110,6 +115,24 @@ fn sample(
         control.report = Some(report);
     }
     let view = host.sample_view();
+    let session = u64::from(host.last_changed().get());
+    if input
+        .session
+        .replace(session)
+        .is_some_and(|old| old != session)
+    {
+        input.pending.clear();
+        if let Some(presentation) = &presentation {
+            input.feedback.reset(presentation);
+        }
+    }
+    if let Some(presentation) = &presentation {
+        let sounds = input.feedback.sample(presentation, &view.current, start);
+        input
+            .pending
+            .extend(sounds.into_iter().flatten().map(str::to_owned));
+    }
+    input.pending.extend(hud.read().map(|cue| cue.0.clone()));
     let tick = view.current.tick;
     if control
         .start_tick
@@ -127,16 +150,29 @@ fn sample(
         previous: view.previous,
         current: view.current,
         listener,
-        session: u64::from(host.last_changed().get()),
+        session,
+        input_sounds: std::mem::take(&mut input.pending),
         now: start,
         measure: control.window.is_some(),
     });
-    let dropped = send.try_send(message).is_err();
+    let result = send.try_send(message);
+    let dropped = result.is_err();
+    if let Err(TrySendError::Full(Message::Frame(frame))) = result {
+        // A newer world snapshot can replace a dropped one, but a one-shot cannot be resampled.
+        input.pending = frame.input_sounds;
+    }
     if let Some(window) = &mut control.window
         && window.frame(tick, start, dropped)
     {
         control.report = control.window.take();
     }
+}
+
+#[derive(Default)]
+struct InputSounds {
+    session: Option<u64>,
+    feedback: feedback::Feedback,
+    pending: Vec<String>,
 }
 
 fn control(receive: Receiver<Message>, mut voices: Voices, mut score: CueDeck) {

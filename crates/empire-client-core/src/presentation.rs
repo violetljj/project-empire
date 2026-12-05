@@ -8,6 +8,10 @@ pub use empire_host::input::BuildPreview;
 #[derive(SystemSet, Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub struct InputPresentationReady;
 
+/// A local HUD sound by audio-manifest event name; never a simulation command.
+#[derive(Message)]
+pub struct HudAudioCue(pub String);
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum OrderEchoKind {
     Move,

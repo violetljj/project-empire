@@ -1,4 +1,5 @@
 //! Native battlefield input reads the host's last published view and submits standard commands.
+mod cursor;
 mod hotkeys;
 mod keyboard;
 mod pointer;
@@ -19,7 +20,7 @@ use bevy::{
     ecs::system::SystemParam,
     input::mouse::{MouseScrollUnit, MouseWheel},
     prelude::*,
-    window::{CursorIcon, PrimaryWindow, SystemCursorIcon, WindowRef},
+    window::{PrimaryWindow, WindowRef},
 };
 use empire_contracts::generated::SimCommand;
 use empire_host::hud::{HudTarget, IdleSelection};
@@ -90,6 +91,8 @@ impl Plugin for InputPlugin {
             .init_resource::<InputPresentation>()
             .add_message::<MouseWheel>()
             .add_message::<BattlefieldUiShortcut>()
+            .add_systems(Startup, cursor::load)
+            .add_systems(Update, cursor::apply.after(read_battlefield))
             .add_systems(
                 Update,
                 (
@@ -136,7 +139,6 @@ pub struct BattlefieldInput {
     pending_idle_selection: VecDeque<IdleSelection>,
     pending_minimap_moves: VecDeque<(Vec2, Option<bool>)>,
     pending_removal: PendingRemoval,
-    external_cursor: bool,
 }
 
 impl BattlefieldInput {
@@ -285,7 +287,6 @@ fn read_battlefield(
     windows: Query<(Entity, &Window), With<PrimaryWindow>>,
     cameras: Cameras,
     mut wheel: MessageReader<MouseWheel>,
-    mut commands: Commands,
 ) {
     let primary = windows.single().ok();
     let wheel_steps = wheel
@@ -331,7 +332,6 @@ fn read_battlefield(
         input.camera_motion.zoom = zoom::Zoom::default();
     }
     input.camera_motion.camera = Some(entity);
-    let old_cursor = input.cursor;
     let sample = host.sample_view();
     let frame = frame::Frame::new(&sample.current, &state.context);
     let new_view = input
@@ -458,14 +458,6 @@ fn read_battlefield(
     } else {
         input.capture_pointer();
     }
-    // Let WebView own the system cursor while the pointer is over its surface.
-    if device.focus.pointer {
-        input.external_cursor = true;
-    } else if std::mem::take(&mut input.external_cursor) || old_cursor != input.cursor {
-        commands
-            .entity(window_entity)
-            .insert(CursorIcon::from(system_cursor(input.cursor)));
-    }
 }
 
 fn edge_pan_axes(cursor: Vec2, size: Vec2) -> Vec2 {
@@ -504,17 +496,6 @@ fn screen_projection(camera: &Camera, pose: &GlobalTransform) -> Option<ScreenPr
 
 fn view_ray(ray: Ray3d) -> ViewRay {
     ViewRay::new(ray.origin, *ray.direction)
-}
-
-fn system_cursor(cursor: BattlefieldCursor) -> SystemCursorIcon {
-    use BattlefieldCursor as C;
-    match cursor {
-        C::Default => SystemCursorIcon::Default,
-        C::Pan => SystemCursorIcon::Grabbing,
-        C::Attack | C::CounterAttack | C::Rally | C::Flare => SystemCursorIcon::Crosshair,
-        C::Invalid => SystemCursorIcon::NotAllowed,
-        _ => SystemCursorIcon::Pointer,
-    }
 }
 
 struct InputView<'a> {
