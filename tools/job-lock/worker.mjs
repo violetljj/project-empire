@@ -1,13 +1,18 @@
-import { spawn } from 'node:child_process';
-import { randomUUID } from 'node:crypto';
+import { execFile, spawn } from 'node:child_process';
+import { createHash, randomUUID } from 'node:crypto';
+import { existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, rmdirSync, unlinkSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { constants } from 'node:os';
+import { join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
+import { promisify } from 'node:util';
 
 import { LEASE_ENV } from './queue.mjs';
 
 const windowsJob = fileURLToPath(new URL('./windows-job.ps1', import.meta.url));
+const cache = fileURLToPath(new URL('../../target/.build-tools/job-lock/', import.meta.url));
+const exec = promisify(execFile);
 let server;
 let control;
 let supervisor;
@@ -50,6 +55,37 @@ function quoteArg(value) {
   return `"${value.replace(/(\\*)"/g, '$1$1\\"').replace(/\\+$/, '$&$&')}"`;
 }
 
+async function supervisorExecutable() {
+  // The two worktrees share target and can check out this script with different line endings.
+  const script = readFileSync(windowsJob, 'utf8').replaceAll('\r\n', '\n');
+  const key = createHash('sha256').update(script).digest('hex');
+  const binary = join(cache, 'supervisor-' + key + '.exe');
+  if (existsSync(binary)) return binary;
+
+  mkdirSync(cache, { recursive: true });
+  const staging = mkdtempSync(join(cache, 'build-'));
+  const snapshot = join(staging, 'windows-job.ps1');
+  const pending = join(staging, 'supervisor.exe');
+  try {
+    // Compile precisely the bytes in the key, even if a worktree changes during bootstrap.
+    writeFileSync(snapshot, script);
+    console.error('[job-lock] building Windows supervisor ' + key);
+    await exec('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass',
+      '-File', snapshot, '-OutputAssembly', pending], { windowsHide: true });
+    try {
+      linkSync(pending, binary);
+    } catch (error) {
+      // A different queue can publish the same complete executable first.
+      if (error.code !== 'EEXIST') throw error;
+    }
+  } finally {
+    if (existsSync(pending)) unlinkSync(pending);
+    if (existsSync(snapshot)) unlinkSync(snapshot);
+    rmdirSync(staging);
+  }
+  return binary;
+}
+
 async function prepare({ launch, lease }) {
   const name = `empire-job-control-${randomUUID()}`;
   server = createServer(socket => {
@@ -74,9 +110,9 @@ async function prepare({ launch, lease }) {
   const commandLine = [quoteArg(launch.command), ...(
     launch.windowsVerbatimArguments ? launch.args : launch.args.map(quoteArg)
   )].join(' ');
-  supervisor = spawn('powershell.exe', [
-    '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', windowsJob, '-ControlPipe', name,
-  ], {
+  const executable = await supervisorExecutable();
+  if (stopped) return;
+  supervisor = spawn(executable, [name], {
     stdio: 'inherit',
     windowsHide: true,
     env: { ...process.env, [LEASE_ENV]: JSON.stringify(lease), EMPIRE_JOB_LOCK_COMMAND_LINE: commandLine },
