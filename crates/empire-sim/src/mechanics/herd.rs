@@ -11,7 +11,7 @@ use empire_contracts::{
 
 use crate::{
     engine::{Entity, World},
-    math::StateHasher,
+    math::{MILLI_TILE, StateHasher},
     rules::credit_harvest,
 };
 
@@ -213,20 +213,32 @@ pub(super) fn order(world: &mut World, owner: i32, site: u32, ids: &[i32]) {
 }
 
 fn birth_site(world: &World, site: &Entity) -> Option<(i32, i32)> {
-    let origin = (site.x.div_euclid(1000), site.y.div_euclid(1000));
-    for ring in 1_i32..=4 {
+    const RADIUS: i32 = 4;
+    const SIDE: usize = (2 * RADIUS + 1) as usize;
+    let origin = (site.x.div_euclid(MILLI_TILE), site.y.div_euclid(MILLI_TILE));
+    // Build this for each birth attempt, so a later clutch sees animals born
+    // earlier in the same tick, including births at neighbouring pastures.
+    let mut occupied = [[false; SIDE]; SIDE];
+    for entity in world.entities.iter().filter(|entity| entity.hp > 0) {
+        let dx = entity.x.div_euclid(MILLI_TILE) - origin.0;
+        if !(-RADIUS..=RADIUS).contains(&dx) {
+            continue;
+        }
+        let dy = entity.y.div_euclid(MILLI_TILE) - origin.1;
+        if (-RADIUS..=RADIUS).contains(&dy) {
+            occupied[(dy + RADIUS) as usize][(dx + RADIUS) as usize] = true;
+        }
+    }
+    for ring in 1..=RADIUS {
         for dy in -ring..=ring {
             for dx in -ring..=ring {
-                if dx.abs().max(dy.abs()) != ring {
+                if dx.abs().max(dy.abs()) != ring
+                    || occupied[(dy + RADIUS) as usize][(dx + RADIUS) as usize]
+                {
                     continue;
                 }
                 let (x, y) = (origin.0 + dx, origin.1 + dy);
-                if world.nav.can_place_building(x, y, 1, 1, None)
-                    && !world
-                        .entities
-                        .iter()
-                        .any(|e| e.hp > 0 && e.x.div_euclid(1000) == x && e.y.div_euclid(1000) == y)
-                {
+                if world.nav.can_place_building(x, y, 1, 1, None) {
                     return Some((x, y));
                 }
             }
