@@ -293,3 +293,19 @@ Windows job-lock 将原有 Job Object 监管器编译一次，按源码 SHA-256 
 | 4 客户端启动 | 首轮实际首帧 2.738 s。仅分段观测，不把新增日志或 WebView2 回调算成首帧。 |
 | 5 默认完整门禁 | 首轮默认并发连续三次失败；诊断时控制并发得到的 438.816 s 不是默认绿灯。保留 M29 / M26 原超时与断言。 |
 | 6 遗留脚本 | 已核对 12 月 2 日 04:12–04:13（本地时间）Codex 在本工作树写入和修改两个文件的记录。预备的桌面构建入口未被任何现行命令引用；正式 `desktop:build` 已走统一 Cargo 收尾（`2d622694`、`e902fcfb`）。只删除 `tools/clean-workspace/desktop-build.mjs` 与其 `.test.mjs`，并确认二者均不存在：未跟踪遗留文件 **2 → 0**，受跟踪文件删除 **0**。 |
+
+### 4 · 客户端启动分段（只测量）
+
+仅在 `crates/empire-client/src/platform/ready.rs` 为已有探针增加观测；常规启动不输出新日志。GPU 初始化早于平台插件，直接使用锁定版本 wgpu/Bevy 的原生事件。命令按首轮 1280×720、经济场景、关闭 AI、第 20 tick 冻结、后台单窗口及稳定 8 帧；新进程使用独立 WebView2 目录。额外设置 `RUST_LOG=info,wgpu=warn,naga=warn,empire_client::hud=debug,bevy_app::plugin_group=debug,bevy_render::renderer=debug,wgpu_core::instance=trace`。
+
+| 边界 | 三次实测中位数 | 解读 |
+|---|---:|---|
+| 请求 GPU 适配器 → 选中；→ Bevy 报告 | 384.945；426.223 ms | 两个终点，不相加 |
+| 请求设备 → 发布 Device/Queue | 88.710 ms | 其中 HAL open 返回前 82.295 ms |
+| 请求 WebView2 环境 → 环境回调 | 0–13.372 ms | 只在允许的模块围住 PreUpdate，给出范围，不冒充调用点精确值 |
+| 环境回调 → DirectComposition 挂载成功 | 1003.825 ms | 含异步 controller、主线程等待和连接，不是纯 CPU 耗时 |
+| 新进程 → 首个主交换链 present | 3469.957 ms | 三次 5065.202 / 3469.957 / 2927.071 ms；同进程旧观察法 5064.556 / 3470.301 / 2924.407 ms，两法最大差 2.664 ms |
+| launch → 连续 8 帧稳定 | 8.199 s | 三次 9.703 / 8.199 / 7.097 s，全部通过 |
+
+三个进程均先出首帧、后挂载 HUD，中位差 80.088 ms；不能把挂载耗时与首帧时间直接相加。AssetPlugin 添加到下个插件的区间三次为 1540.125 / 1110.157 / 784.714 ms。**提案**：用同一可执行文件，仅切换开发用资源热监听作 A/B，先确认递归监视索引贡献，再决定是否修改加载或渲染编排；本轮未改。第一轮首帧 2.738 s、稳定 7.815 s 与本轮不是同级日志、同二进制的性能对照，不据此宣称快慢。证据：`tmp/task-267/round2-startup-timing.json`、`round2-startup-final-probe-{1,2,3}.log`。
+新增客户端自有时间事件 **0 → 5**，同一份绝对时间事件清单可定位 **9 → 30** 个事件。按最终源文件复用同一次正式门禁：workspace clippy 通过；workspace test 152 通过、29 原忽略，其中客户端 5/5。

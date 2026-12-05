@@ -18,11 +18,33 @@ use bevy::{
         sync_world::MainEntity,
         view::{ViewTarget, window::ExtractedWindow},
     },
-    window::PrimaryWindow,
+    window::{PrimaryWindow, RawHandleWrapper},
 };
 
 pub(super) fn install(app: &mut App) {
     let with_hud = std::env::var("EMPIRE_WEBVIEW2_HUD").as_deref() == Ok("1");
+    let probe = std::env::var("EMPIRE_PROBE_FPS").as_deref() == Ok("1");
+    if probe {
+        info!("EMPIRE_STARTUP phase=platform_probe_install");
+        if with_hud {
+            // The HUD requests its environment in the first PreUpdate with a native window.
+            // These surrounding schedules bound the call without changing the HUD's ordering.
+            app.add_systems(
+                First,
+                (|window: Query<&RawHandleWrapper, With<PrimaryWindow>>| {
+                    info!(
+                        "EMPIRE_STARTUP phase=before_first_preupdate raw_primary={}",
+                        window.single().is_ok()
+                    );
+                })
+                .run_if(run_once),
+            )
+            .add_systems(
+                Update,
+                (|| info!("EMPIRE_STARTUP phase=after_first_preupdate")).run_if(run_once),
+            );
+        }
+    }
     let attached = Arc::new(AtomicBool::new(!with_hud));
     if with_hud {
         // The HUD owns its private COM controller. Observe the existing success event
@@ -39,7 +61,7 @@ pub(super) fn install(app: &mut App) {
         .add_systems(PostUpdate, finish_listening);
     }
     if let Some(render) = app.get_sub_app_mut(RenderApp) {
-        if std::env::var("EMPIRE_PROBE_FPS").as_deref() == Ok("1") {
+        if probe {
             render.init_resource::<PresentSample>().add_systems(
                 Render,
                 (
@@ -66,6 +88,9 @@ pub(super) fn install(app: &mut App) {
                             && w.swap_chain_texture.is_none()
                     })
                 {
+                    if probe {
+                        info!("EMPIRE_STARTUP phase=ready");
+                    }
                     println!("EMPIRE_READY");
                     *done = true;
                 }
@@ -125,6 +150,12 @@ fn measure_presents(
     }
     let now = Instant::now();
     let Some(started) = sample.started else {
+        // Emit once per primary surface size. The first event timestamps the same
+        // post-present observation that starts the first FPS interval.
+        info!(
+            "EMPIRE_STARTUP phase=first_present width={} height={}",
+            size.x, size.y
+        );
         sample.started = Some(now);
         return;
     };
