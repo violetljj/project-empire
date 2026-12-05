@@ -16,6 +16,7 @@ sys.path.insert(0,str(HERE))
 import task264_review as studio
 from gen_portraits import resize
 from task264_fleet_review import blank, CIVS, PLATE, idle_geometry
+from task264_land_review_flag import flag_geometry, check_flag
 from task264_land_review_vat import LandVat, axes, mask, render
 
 MODELS = HERE/"authoring/desktop"
@@ -88,7 +89,12 @@ def focus(key,vat,parts,blue,scratch,board,labels):
         names = ("翻土","夯地","挥镐") if key==PIONEER else ("取绷带","俯身敷药","摊掌示意")
         groups = ("WorkTool","Hand.R","Fore.R") if key==PIONEER else ("Fore.L","Hand.L")
         def sample(c):
-            return vat.lowest_tool(c) if key==PIONEER else vat.peak(c,groups)
+            if key==PIONEER:
+                return vat.lowest_tool(c)
+            if c=="gather":
+                # The hand is inside the pouch at 40%; its larger later motion lifts it back out.
+                return round((vat.clips[c]["frameCount"]-1)*.40)
+            return vat.peak(c,groups)
         samples = [(c,sample(c),n) for c,n in zip(("gather","build","attack"),names,strict=True)]
         labels.append((21,23,475,INK,"工具与握姿" if key==PIONEER else "医护手势"))
         text = "取工具最低点，青圈标出握镐手。" if key==PIONEER else "固定近景，青色圆环标出操作手位置。"
@@ -117,14 +123,13 @@ def focus(key,vat,parts,blue,scratch,board,labels):
         ids = vat.indices(interest)
         hand = vat.palm_vertices("R" if key==PIONEER else "L")
         crop = window(pixels,ids,(416,229),native)
-        if key==PIONEER:
-            # Frame the complete blade at contact, including breathing room below it.
-            left,top,right,bottom = crop
-            blade = vat.indices(["WorkTool"])
-            tip = max(xy[blade,1].max() for xy in pixels)
-            pad = 18*(bottom-top)/229
-            shift = max(0,min(native[1]-bottom,int(np.ceil(tip+pad-bottom))))
-            crop = left,top+shift,right,bottom+shift
+        # Keep the complete blade or extended fingertips clear of the lower edge.
+        left,top,right,bottom = crop
+        tips = vat.indices(["WorkTool"] if key==PIONEER else ["Hand.L","Fingers.L","Fore.L"])
+        lowest = max(xy[tips,1].max() for xy in pixels)
+        pad = 18*(bottom-top)/229
+        shift = max(0,min(native[1]-bottom,int(np.ceil(lowest+pad-bottom))))
+        crop = left,top+shift,right,bottom+shift
         zones = [(crop,(416,229),518)]
     for j,(_,f,caption) in enumerate(samples):
         x=21+j*(328 if cart else 435)
@@ -153,7 +158,8 @@ def card(key,out,workspace):
     view = axes(HERO[key])
     board = blank(H,W)
     board[447:448,20:-20,:3]=RULE
-    subtitle = {CART:"苍穹汗国   ·   贸易马车的牛车造型",PIONEER:"圣盾王国",MEDIC:"苍穹汗国   ·   医护掌旗手"}[key]
+    subtitle = {CART:"苍穹汗国   ·   贸易马车的牛车造型",PIONEER:"圣盾王国",
+                MEDIC:"苍穹汗国   ·   医护掌旗手　／　三列共用机位、比例与地线"}[key]
     labels=[(33,23,50,INK,NAMES[key]),(16,23,79,SUB,subtitle)]
     with TemporaryDirectory(prefix="land-card-",dir=workspace) as directory:
         scratch = Path(directory)
@@ -166,27 +172,33 @@ def card(key,out,workspace):
         paints = studio.seat_palettes(parts)
         info = f"{len(faces):,} 三角面   ·   {meta['fps']} 帧/秒   ·   待机高 {np.ptp(idle[1][:,2]):.2f} 格"
         labels.append((16,792,47,SUB,info))
-        columns = 4 if key==PIONEER else 2
-        width = (W-32)//columns
-        hero_poses = [idle]
+        views = [("蓝方 · 待机",parts,idle,paints["蓝方"],view),
+                 ("红方 · 待机",parts,idle,paints["红方"],view)]
         if key==PIONEER:
-            ref_folder,ref_meta,ref_glb,_,ref_parts = studio.ship_meshes(SWORD,MODELS,scratch)
-            ref_pose = LandVat(ref_folder,ref_meta,ref_glb).pose("idle",0)
-            hero_poses.append(ref_pose)
-        frame = studio.measured_frame(hero_poses,view,width-41,288)
-        for j,seat in enumerate(("蓝方","红方","背架","步兵参照")[:columns]):
+            views.append(("背架 · 待机",parts,idle,paints["蓝方"],axes((-.68,1.32,.41))))
+        reference = {PIONEER:SWORD,MEDIC:STANDARD}.get(key)
+        if reference:
+            folder,ref_meta,ref_glb,_,ref_parts = studio.ship_meshes(reference,MODELS,scratch)
+            ref_pose = LandVat(folder,ref_meta,ref_glb).pose("idle",0)
+            views.append(("步兵参照 · "+NAMES[reference],ref_parts,ref_pose,studio.seat_palettes(ref_parts)["蓝方"],view))
+        columns = len(views)
+        width = (W-32)//columns
+        frame = studio.measured_frame([idle,ref_pose] if reference else [idle],view,width-41,288)
+        for j,(caption,models,pose,paint,facing) in enumerate(views):
             x=16+j*width
             board[98:423,x:x+width-8,:3] = PLATE
-            models,pose,paint = (ref_parts,ref_pose,studio.seat_palettes(ref_parts)["蓝方"]) if j==3 else (parts,idle,paints["红方" if j==1 else "蓝方"])
-            facing = axes((-.68,1.32,.41)) if j==2 else view
-            fit = (studio.measured_frame([pose],facing,width-41,288)[0],frame[1]) if j==2 else frame
+            # Front views share their world origin (and thus the ground plane), zoom and camera.
+            fit = frame if facing is view else (studio.measured_frame([pose],facing,width-41,288)[0],frame[1])
             studio.add_pose(scene,models,pose,paint,facing,fit,(x+(width-8)/2,264),H)
-            labels.append((17,x+10,125,INK,seat+(" · 重盾剑士" if j==3 else " · 待机")))
+            labels.append((17,x+10,125,INK,caption))
+            if key==MEDIC:
+                ground_y = round(264+frame[0][1]*frame[1]*studio.UNIT)
+                board[ground_y:ground_y+1,x+9:x+width-17,:3] = RULE
         for j,(clip,label) in enumerate(CLIPS.items()):
             x,y = 19+(j%3)*438,773+(j//3)*229
             board[y:y+1,x:x+421,:3]=RULE
             labels.extend([(18,x+4,y+26,INK,f"{label}   {clip}"),(15,x+4,y+51,SUB,NOTES[key][j])])
-            peak = vat.peak(clip)
+            peak = vat.clips[clip]["frameCount"]-1 if key==MEDIC and clip=="death" else vat.peak(clip)
             poses = [vat.pose(clip,i) for i in (0,peak)]
             motion = studio.measured_frame(poses,view,194,129)
             for k,p in enumerate(poses):
@@ -208,8 +220,8 @@ def card(key,out,workspace):
     return geometry
 
 
-def sheets(geometry,out):
-    for ids in REFS.values():
+def sheets(geometry,out,styles):
+    for ids in ([CART],*(REFS[s] for s in styles)):
         for key in ids:
             if key not in geometry:
                 geometry[key] = idle_geometry(key,MODELS)
@@ -220,11 +232,15 @@ def sheets(geometry,out):
         for view in views:
             screen_y = triangles @ np.asarray(view[1])
             limits[key].append((float(screen_y.min()),float(screen_y.max())))
-    low = min(lo for pair in limits.values() for lo,_ in pair)
-    high = max(hi for pair in limits.values() for _,hi in pair)
+    # This unchanged ox cart set both extrema in the first review. Keep its
+    # camera calibration even when rendering just one civ or revising a unit.
+    low = min(lo for lo,_ in limits[CART])
+    high = max(hi for _,hi in limits[CART])
     shared = 23.6/(high-low)
-    for style,ids in REFS.items():
+    for style in styles:
+        ids = REFS[style]
         board = blank(180+158*len(ids),1344)
+        flag_checks = []
         labels = [(32,21,48,INK,f"{CIVS[style]}   陆上单位轮廓"),
                   (16,22,81,SUB,f"待机 VAT 首帧　·　前两列共同比例 {shared:.2f} 像素/格　·　后两列按身形投影定高 24 像素，保留原宽高比。")]
         for col,name in enumerate(("共同比例 · 斜视","共同比例 · 侧视","定高 24 px · 斜视","定高 24 px · 侧视")):
@@ -234,12 +250,17 @@ def sheets(geometry,out):
             board[y:y+1,20:-20,:3] = RULE
             labels.extend([(20,22,y+46,INK,NAMES[key]),(14,23,y+74,SUB,"本轮样片" if key in HERO else "现役对照"),
                            (14,23,y+101,SUB,f"待机高 {np.ptp(geometry[key][:,:,2]):.2f} 格")])
+            flag_parts = flag_geometry(key,MODELS) if key==MEDIC else None
             for col in range(4):
                 idx = col%2
                 lo,hi = limits[key][idx]
                 gain = shared if col<2 else 23.6/(hi-lo)
                 floor = low-.2/gain if col<2 else lo-.2/gain
                 bitmap = mask(geometry[key],views[idx],gain,floor)
+                if flag_parts is not None and idx==0:
+                    measured = check_flag(flag_parts,geometry[key],views[idx],gain,floor,bitmap,
+                                          "common" if col<2 else "fit-24")
+                    flag_checks.append(measured["8"]["reachesPoleBase"] and measured["8"]["reachesBearer"])
                 rgb = np.where(bitmap[:,:,None],INK,studio.PAPER).astype(np.uint8)
                 x=234+col*273
                 scale = min(4,253//rgb.shape[1])
@@ -248,33 +269,41 @@ def sheets(geometry,out):
                 board[bottom-enlarged.shape[0]:bottom,x:x+enlarged.shape[1],:3] = enlarged
                 board[y+113:y+137,x:x+rgb.shape[1],:3] = rgb
         labels.append((14,22,board.shape[0]-12,SUB,"每格上方为整数倍就近放大，下方为原尺寸。侧视共用水平镜头。"))
+        if flag_checks:
+            shared_result,fitted_result = ["连通" if value else "未连通" for value in flag_checks]
+            labels.append((14,525,board.shape[0]-12,SUB,
+                           f"斜视：旗面至杖端与持旗人（8 邻域）　共同比例：{shared_result}　定高 24 px：{fitted_result}"))
         studio.write_board(board,labels,out/f"task264-land-{style.replace('_','-')}-24px.png")
 
 
-def website(out,workspace):
+def website(out,workspace,keys,styles,medic_rework):
     rows=[]
-    for key in HERO:
+    for key in keys:
         name=NAMES[key]
         file=image_name(key)
         rows.append((name,file))
-    rows.extend((CIVS[style]+" · 24 px 轮廓",f"task264-land-{style.replace('_','-')}-24px.png") for style in REFS)
+    rows.extend((CIVS[style]+" · 24 px 轮廓",f"task264-land-{style.replace('_','-')}-24px.png") for style in styles)
     entries=[]
     for name,file in rows:
         path=out/file
         if path.exists():
             url=escape(os.path.relpath(path,workspace).replace(os.sep,"/"))
             entries.append(f'<section><h2>{name}</h2><a href="{url}"><img src="{url}" alt="{name}审片图"></a></section>')
-    html="""<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>TASK-264 陆上样片</title><style>*{box-sizing:border-box}body{margin:32px auto;max-width:1350px;padding:0 16px;
+    title = "赭衣掌旗医官复审" if medic_rework else "陆上单位首审"
+    intro = ("蓝红待机与现役掌旗长矛兵共用尺度、机位和地线。轮廓来自真实待机 VAT 首帧。" if medic_rework else
+             "第二批六件中的三件样片。每张单卡包含红蓝待机、六个动作与专项近景。")
+    html=f"""<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>TASK-264 {title}</title>""" + """<style>*{box-sizing:border-box}body{margin:32px auto;max-width:1350px;padding:0 16px;
 color:#1f2f2f;background:#f6f3ea;font:16px/1.6 "Microsoft YaHei",sans-serif}h1{font-size:clamp(28px,4vw,42px);margin:0}
-h2{font-size:24px;margin:0 0 12px}p{color:#4b5853}img{width:100%;height:auto;display:block}section{border-top:1px solid #adb5a8;padding-top:16px;margin:32px 0}</style>
-<h1>陆上单位首审</h1><p>第二批六件中的三件样片。每张单卡包含红蓝待机、六个动作与专项近景。点击图片可打开保存在资产目录中的原图。</p>"""
+h2{font-size:24px;margin:0 0 12px}p{color:#4b5853}img{width:100%;height:auto;display:block}section{border-top:1px solid #adb5a8;padding-top:16px;margin:32px 0}</style>"""
+    html += f"<h1>{title}</h1><p>{intro}点击图片可打开原图。</p>"
     (workspace/"index.html").write_text(html+"".join(entries)+"</html>",encoding="utf-8")
 
 
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--only",nargs="+",choices=list(HERO),default=list(HERO))
+    parser.add_argument("--styles",nargs="+",choices=list(REFS),default=list(REFS))
     mode=parser.add_mutually_exclusive_group()
     mode.add_argument("--no-sheets",action="store_true")
     mode.add_argument("--sheets-only",action="store_true",help="Update the two silhouettes from published idle VAT without re-rendering cards.")
@@ -286,8 +315,9 @@ def main():
     workspace.mkdir(parents=True,exist_ok=True)
     geometry={} if args.sheets_only else {key:card(key,out,workspace) for key in args.only}
     if not args.no_sheets:
-        sheets(geometry,out)
-    website(out,workspace)
+        sheets(geometry,out,args.styles)
+    medic_rework = args.only==[MEDIC] and args.styles==["steppe_nomad"]
+    website(out,workspace,[MEDIC] if medic_rework else HERO,args.styles,medic_rework)
 
 
 if __name__=="__main__":
