@@ -107,21 +107,24 @@ export function createMinimap(canvas, send) {
       if (y + 1 < map.h && at(x, y + 1) !== here) borders.push(x, y + 1, x + 1, y + 1);
     }
   }
-  // Owner tint: each held region washed in its owner's ink, repainted only when an owner changes.
+  // Owner tint: each held region washed in its owner's ink, repainted only when an owner changes. An
+  // occupation (control without title) is hatched: diagonal bands of the holder's ink over the title's.
   function paintTint() {
-    const key = regions.map(g => g.ownerPlayerId ?? g.controllerPlayerId ?? '').join(',');
+    const key = regions.map(g => `${g.ownerPlayerId ?? ''}/${g.controllerPlayerId ?? ''}`).join(',');
     if (key === ownerKey || !map.regions) return;
     ownerKey = key;
     tint.canvas.width = map.w;
     tint.canvas.height = map.h;
-    const owner = new Map(regions.map(g => [g.id, g.ownerPlayerId ?? g.controllerPlayerId]));
-    const inks = (map.regionIds ?? []).map(id => owner.get(id));
+    const held = new Map(regions.map(g => [g.id, [g.controllerPlayerId ?? g.ownerPlayerId, g.ownerPlayerId ?? g.controllerPlayerId]]));
+    const inks = (map.regionIds ?? []).map(id => held.get(id));
+    const rgb = seat => { const hex = TEAM[seat % 8]; return [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16)); };
     const image = tint.createImageData(map.w, map.h);
     for (let i = 0; i < map.w * map.h; i++) {
-      const seat = inks[parseInt(map.regions[i], 36)];
-      if (seat == null || Number.isNaN(seat)) continue;
-      const hex = TEAM[seat % 8];
-      image.data.set([parseInt(hex.slice(1, 3), 16), parseInt(hex.slice(3, 5), 16), parseInt(hex.slice(5, 7), 16), 38], i * 4);
+      const [holder, title] = inks[parseInt(map.regions[i], 36)] ?? [];
+      if (holder == null || Number.isNaN(holder)) continue;
+      const x = i % map.w, y = (i - x) / map.w;
+      const band = holder !== title && (x + y) % 6 < 3;
+      image.data.set([...rgb(band ? holder : title), band ? 84 : 38], i * 4);
     }
     tint.putImageData(image, 0, 0);
   }
@@ -140,12 +143,12 @@ export function createMinimap(canvas, send) {
     ctx.strokeStyle = 'rgb(243 233 212 / .3)';
     ctx.stroke(borderPath.path);
   }
-  // Each region's capture point as a small ring in its owner's ink; a point being taken gets an arc of
-  // progress in the taker's ink.
+  // Each region's capture point as a small ring in its holder's ink; a point being taken (or reclaimed by
+  // its title holder) gets an arc of progress in the taker's ink.
   function drawCaptures() {
     for (const g of regions) {
       const x = (g.captureTile.x + .5) * scale, y = (g.captureTile.y + .5) * scale;
-      const owner = g.ownerPlayerId ?? g.controllerPlayerId;
+      const owner = g.controllerPlayerId ?? g.ownerPlayerId;
       ctx.beginPath();
       ctx.arc(x, y, 3.2, 0, Math.PI * 2);
       ctx.lineWidth = 2.6;

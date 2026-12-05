@@ -991,6 +991,8 @@ pub struct RegionView {
     pub controller_player_id: Option<i32>,
     #[serde(rename = "ownerPlayerId", skip_serializing_if = "Option::is_none")]
     pub owner_player_id: Option<i32>,
+    #[serde(rename = "occupiedValuePermille", skip_serializing_if = "Option::is_none")]
+    pub occupied_value_permille: Option<i32>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub capture: Option<RegionViewCapture>,
 }

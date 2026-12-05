@@ -113,6 +113,8 @@ fn empty_occupation_reclaims_but_moving_controller_or_hostile_troops_suppress_it
     advance(&mut engine, 4);
     assert_eq!(region(&engine, 1).controller_player_id, Some(0));
     assert_eq!(region(&engine, 1).owner_player_id, Some(1));
+    // The view names the occupier's share while title and control differ (default: undiscounted).
+    assert_eq!(region(&engine, 1).occupied_value_permille, Some(1000));
 
     engine
         .world_mut()
@@ -150,6 +152,7 @@ fn empty_occupation_reclaims_but_moving_controller_or_hostile_troops_suppress_it
         (home.owner_player_id, home.controller_player_id),
         (Some(1), Some(1))
     );
+    assert_eq!(home.occupied_value_permille, None);
     assert_eq!(home.capture.unwrap().progress_permille, 0);
 }
 

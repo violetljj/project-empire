@@ -1,6 +1,6 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
-  "$comment": "Source SHA-256 97b15a8379e75ec52a36bc4cd7fa8f47483aa5e347c26b9a3d48bc81189fa0a6",
+  "$comment": "Source SHA-256 4a3d6e7cd5c42c694bdb0239eb7db95f27450c8621b4bb107a32f8ee60743272",
   "definitions": {
     "AgeId": {
       "type": "string",
@@ -7753,6 +7753,12 @@
         "ownerPlayerId": {
           "type": "integer",
           "minimum": 0,
+          "x-zod-optional": true
+        },
+        "occupiedValuePermille": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 1000,
           "x-zod-optional": true
         },
         "capture": {

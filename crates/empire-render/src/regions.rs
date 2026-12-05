@@ -6,6 +6,11 @@
 //! frontier reads at a glance. The bands are ordinary scenery for the fog (`fog_material.rs`), so they
 //! dim and vanish with the ground under them. Owners come from the host's region views and are only
 //! re-tinted when they change.
+//!
+//! An occupation (control without title, GDD §0.6) shows as a border in two colours: the band is built
+//! as two halves of alternating tile-long dashes, one in the holder's colour and one in the title
+//! holder's, as the minimap hatches the region and the region panel stripes its edge. While control and
+//! title agree, both halves wear the same colour and the band reads as one.
 use std::sync::Arc;
 
 use bevy::asset::RenderAssetUsages;
@@ -27,7 +32,9 @@ const UNHELD: Color = Color::srgba(0.953, 0.918, 0.835, 0.32);
 #[derive(Component)]
 struct RegionBand {
     index: usize,
-    owner: Option<i32>,
+    /// Even tile edges carry the holder's colour, odd ones the title holder's.
+    title: bool,
+    seat: Option<i32>,
 }
 
 pub struct RegionsPlugin;
@@ -60,10 +67,10 @@ fn spawn_bands(
     }
     let map = &field.document;
     let Some(territory) = map.territory.as_ref() else { return };
-    for index in 0..territory.regions.len() {
-        let Some(mesh) = band_mesh(map, &territory.tile_region_indices, index) else { continue };
+    for (index, title) in (0..territory.regions.len()).flat_map(|index| [(index, false), (index, true)]) {
+        let Some(mesh) = band_mesh(map, &territory.tile_region_indices, index, title) else { continue };
         commands.spawn((
-            RegionBand { index, owner: None },
+            RegionBand { index, title, seat: None },
             Mesh3d(meshes.add(mesh)),
             MeshMaterial3d(materials.add(StandardMaterial {
                 base_color: UNHELD,
@@ -99,11 +106,14 @@ fn tint_bands(
     let Some(regions) = sample.current.regions.as_ref() else { return };
     for (mut band, plain, fog) in &mut bands {
         let Some(id) = territory.regions.get(band.index).map(|r| r.id.as_str()) else { continue };
-        let owner = regions.iter().find(|r| r.id == id).and_then(|r| r.owner_player_id.or(r.controller_player_id));
-        if owner == band.owner {
+        let seat = regions.iter().find(|r| r.id == id).and_then(|r| {
+            let (holder, title) = (r.controller_player_id.or(r.owner_player_id), r.owner_player_id.or(r.controller_player_id));
+            if band.title { title } else { holder }
+        });
+        if seat == band.seat {
             continue;
         }
-        let colour = owner
+        let colour = seat
             .and_then(|owner| field.seats.iter().find(|s| s.player_id == owner))
             .map_or(UNHELD, |seat| TEAM_COLOURS[seat.color_index.max(0) as usize % TEAM_COLOURS.len()]);
         let tinted = match (plain, fog) {
@@ -112,14 +122,15 @@ fn tint_bands(
             _ => false,
         };
         if tinted {
-            band.owner = owner;
+            band.seat = seat;
         }
     }
 }
 
 /// Every tile edge between this region and another, as a band reaching into this region. Edges are cut
-/// at their midpoint so the band's vertices sit on the ground mesh's half-tile grid.
-fn band_mesh(map: &MapDocument, regions: &[i32], index: usize) -> Option<Mesh> {
+/// at their midpoint so the band's vertices sit on the ground mesh's half-tile grid. `odd` picks the half
+/// of the edges whose tile has odd `x + y`, so neighbouring edges along a border fall in different halves.
+fn band_mesh(map: &MapDocument, regions: &[i32], index: usize, odd: bool) -> Option<Mesh> {
     let (w, h) = (map.width, map.height);
     let at = |x: i32, y: i32| {
         if !(0..w).contains(&x) || !(0..h).contains(&y) {
@@ -133,7 +144,7 @@ fn band_mesh(map: &MapDocument, regions: &[i32], index: usize) -> Option<Mesh> {
     let mut indices: Vec<u32> = Vec::new();
     for y in 0..h {
         for x in 0..w {
-            if at(x, y) != Some(me) {
+            if at(x, y) != Some(me) || ((x + y) & 1 == 1) != odd {
                 continue;
             }
             // Each side: the neighbour across it, the edge's start and end corners, and the inward normal.

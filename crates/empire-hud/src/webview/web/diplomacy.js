@@ -3,14 +3,17 @@
 // - a "列国" chip by the menu buttons opens a sheet: every other realm with its stance, war weariness and
 //   power against ours, the four terms when at war, and the map's regions with owner and capture progress;
 // - terms sent to us arrive as a card under the bar, region by region, with the time left to answer;
-// - a region of ours being taken, or one we are taking, shows as a strip in the alert stack.
+// - a region of ours being taken, or one we are taking, shows as a strip in the alert stack;
+// - an occupation (control without title, GDD §0.6) wears both inks: the holder's and the title's,
+//   alternating, as on the minimap and the ground. Its row says whose it is, the discounted share and
+//   the reclaim under way; terms that would sign it over say what the signature gains.
 //
 // In: state.diplomacy = { weariness, power, overlordId?, locked, seats: [{ playerId, civ }], rivals: [{ playerId,
 //       civId, civ, relation: war|peace|ally|vassal|overlord, weariness, power, defeated, overlordId? }],
 //       offers: [{ id, from, civId, kind: peace|vassalage|surrender, theyYield, cede?: [regionId],
 //       tribute?: [{ regionId, gold, seconds }], ratePct?, expiresTick }] },
 //     state.regions = [{ id, name, captureTile: {x, y}, values: [{ kind }], ownerPlayerId?, controllerPlayerId?,
-//       capture?: { playerId?, progressPermille, contested } }],
+//       occupiedValuePermille?, capture?: { playerId?, progressPermille, contested } }],
 //     state.actions with ids terms/{offerId}/{true|false} and terms/{playerId}/{peace|vassal|demand|yield}.
 // Out: {type:'action', actionId} and {type:'jump', x, y} in tiles.
 
@@ -29,6 +32,13 @@ const PROPOSALS = [
 export const TEAM = ['#2b6cb0', '#c53030', '#2f855a', '#d69e2e', '#00a3c4', '#805ad5', '#718096', '#dd6b20'];
 
 const fmt = n => Number(n ?? 0).toLocaleString('zh-CN');
+/** Held by force: someone controls it, someone else holds the title. */
+export const occupied = g => g.ownerPlayerId != null && g.controllerPlayerId != null && g.ownerPlayerId !== g.controllerPlayerId;
+const share = g => Math.round((g.occupiedValuePermille ?? 1000) / 10);
+// A capture under way, by what it does: a title holder taking back an occupation, a march on someone's
+// region, or troops settling an unheld one. "占领中" itself is kept for an occupation that has happened.
+const verb = g => occupied(g) && g.capture.playerId === g.ownerPlayerId ? '收回'
+  : (g.controllerPlayerId ?? g.ownerPlayerId) == null ? '进驻' : '攻占';
 
 export function createDiplomacy({ esc, send, crest, onLayout }) {
   const $ = id => document.getElementById(id);
@@ -59,19 +69,42 @@ export function createDiplomacy({ esc, send, crest, onLayout }) {
       <span class="realm-crest">${crest(r.civId)}</span>
       <div class="realm-head"><h3>${esc(r.civ)}</h3><span class="realm-tag">${r.defeated ? '已覆灭' : RELATION[r.relation] ?? ''}</span></div>
       ${r.defeated ? '' : weariness(r.weariness) + balance(dip().power, r.power)}
-      ${buttons ? `<div class="realm-terms">${buttons}</div>` : ''}</li>`;
+      ${buttons ? realmStakes(r.playerId) + `<div class="realm-terms">${buttons}</div>` : ''}</li>`;
+  }
+
+  // What terms with this realm would move: its regions our troops hold go to us under fealty (or
+  // surrender), ours its troops hold go to it if we sue for peace. Occupation keeps a discounted share
+  // and needs a garrison; a signature turns it into full title.
+  function realmStakes(rival) {
+    const me = state.playerId, regions = state?.regions ?? [];
+    const gains = regions.filter(g => g.ownerPlayerId === rival && g.controllerPlayerId === me);
+    const losses = regions.filter(g => g.ownerPlayerId === me && g.controllerPlayerId === rival);
+    if (!gains.length && !losses.length) return '';
+    const chip = (g, note) => `<span class="stake">${esc(g.name)}<i>${note}</i></span>`;
+    return `<dl class="terms-stakes realm-stakes">
+      ${gains.length ? `<div><dt>称臣可得</dt><dd>${gains.map(g => chip(g, share(g) < 100 ? `现产出 ${share(g)}%` : '我军占着')).join('')}</dd></div>` : ''}
+      ${losses.length ? `<div><dt>议和须让</dt><dd>${losses.map(g => chip(g, '已被对方占着')).join('')}</dd></div>` : ''}
+      ${gains.length ? '<p class="stakes-gain">签约后归属一并转来：产出恢复全额，不必再驻军。</p>' : ''}</dl>`;
   }
 
   function regionRow(g) {
-    const owner = g.ownerPlayerId ?? g.controllerPlayerId;
-    const ink = owner == null ? 'transparent' : TEAM[owner % TEAM.length];
+    const me = state.playerId;
+    const held = g.controllerPlayerId ?? g.ownerPlayerId;
+    const occ = occupied(g);
+    const ink = held == null ? 'transparent' : TEAM[held % TEAM.length];
     const values = (g.values ?? []).map(v => VALUE[v.kind]).filter(Boolean);
     const cap = g.capture && g.capture.progressPermille > 0 ? g.capture : null;
-    const taking = cap ? (cap.contested ? '争夺中' : `${seatName(cap.playerId)}占领中`) : '';
-    return `<li><button type="button" data-jump="${g.captureTile.x},${g.captureTile.y}" style="--ink:${ink}">
+    const reclaim = cap && occ && cap.playerId === g.ownerPlayerId;
+    const taking = cap ? (cap.contested ? '争夺中' : `${seatName(cap.playerId)}${verb(g)}中`) : '';
+    // Whose title it is, what the holder draws from it, and what happens if the holder walks away.
+    const note = !occ ? '' : `<span class="region-occupied">归${esc(seatName(g.ownerPlayerId))}所有${
+      share(g) < 100 ? `，占领方产出与计分 ${share(g)}%` : ''}${g.ownerPlayerId === me && !reclaim ? '，敌军一撤便自动收回' : ''}</span>`;
+    return `<li><button type="button" data-jump="${g.captureTile.x},${g.captureTile.y}" style="--ink:${ink}${
+        occ ? `;--title:${TEAM[g.ownerPlayerId % TEAM.length]}` : ''}"${occ ? ' data-occupied=""' : ''}>
       <span class="region-name">${esc(g.name)}</span><span class="region-values">${values.map(esc).join('、')}</span>
-      <span class="region-owner"${owner === state.playerId ? ' data-ours=""' : ''}>${owner == null ? '无主' : esc(seatName(owner))}</span>
-      ${cap ? `<span class="region-take"${cap.playerId === state.playerId ? ' data-ours=""' : ''}>${esc(taking)} ${Math.round(cap.progressPermille / 10)}%</span>
+      <span class="region-owner"${held === me ? ' data-ours=""' : ''}>${held == null ? '无主' : esc(seatName(held)) + (occ ? '占领中' : '')}</span>
+      ${note}
+      ${cap ? `<span class="region-take"${cap.playerId === me ? ' data-ours=""' : ''}>${esc(taking)} ${Math.round(cap.progressPermille / 10)}%</span>
         <span class="region-meter" style="--fill:${(cap.progressPermille / 1000).toFixed(3)};--take:${cap.playerId == null ? 'var(--ui-ink-2)' : TEAM[cap.playerId % TEAM.length]}"></span>` : ''}
     </button></li>`;
   }
@@ -122,12 +155,23 @@ export function createDiplomacy({ esc, send, crest, onLayout }) {
     }
   }
   // The regional stakes, said from the side that gives them up.
+  // An occupied region changing title is mostly a signature: say so on each one.
   function stakes(o) {
     const giver = o.theyYield ? '对方' : '我方';
+    const taker = o.theyYield ? state.playerId : o.from;
     const rows = [];
-    if (o.cede?.length) rows.push(`<div><dt>${giver}割让</dt><dd>${o.cede.map(id => `<span class="stake">${esc(regionName(id))}</span>`).join('')}</dd></div>`);
+    let gain = false;
+    const ceded = id => {
+      const g = state?.regions?.find(r => r.id === id);
+      const held = g && occupied(g) && g.controllerPlayerId === taker;
+      gain ||= held && o.theyYield;
+      const note = !held ? '' : o.theyYield ? (share(g) < 100 ? `现产出 ${share(g)}%` : '我军占着') : '已被对方占着';
+      return `<span class="stake">${esc(regionName(id))}${note ? `<i>${note}</i>` : ''}</span>`;
+    };
+    if (o.cede?.length) rows.push(`<div><dt>${giver}割让</dt><dd>${o.cede.map(ceded).join('')}</dd></div>`);
     if (o.tribute?.length) rows.push(`<div><dt>${giver}纳贡</dt><dd>${o.tribute.map(t =>
       `<span class="stake">${esc(regionName(t.regionId))}<i>每 ${t.seconds} 秒 ${fmt(t.gold)} 金</i></span>`).join('')}</dd></div>`);
+    if (gain) rows.push('<p class="stakes-gain">签约后归属一并转来：产出恢复全额，不必再驻军。</p>');
     return rows.length ? `<dl class="terms-stakes">${rows.join('')}</dl>` : '';
   }
 
@@ -174,11 +218,13 @@ export function createDiplomacy({ esc, send, crest, onLayout }) {
   // ── Regions changing hands: ours being taken first, then ours to take ─────────────────────────────────
   function renderStrips() {
     const me = state?.playerId;
+    // What is at stake is control: an occupation of ours slipping back counts as a loss, and our own
+    // title coming home as a gain.
     const live = (state?.regions ?? []).filter(g => g.capture?.progressPermille > 0 && !state?.outcome).map(g => {
-      const mine = (g.ownerPlayerId ?? g.controllerPlayerId) === me;
+      const mine = (g.controllerPlayerId ?? g.ownerPlayerId) === me;
       const ours = g.capture.playerId === me;
-      return mine && !ours ? { g, tone: 'loss', text: `${g.name} 告急` }
-        : ours ? { g, tone: 'gain', text: `占领 ${g.name}` } : null;
+      return mine && !ours ? { g, tone: 'loss', text: verb(g) === '收回' ? `${g.name} 正被收回` : `${g.name} 告急` }
+        : ours ? { g, tone: 'gain', text: `${verb(g)} ${g.name}` } : null;
     }).filter(Boolean).sort((a, b) => (a.tone === 'loss' ? -1 : 1) - (b.tone === 'loss' ? -1 : 1)).slice(0, 2);
     const html = live.map(({ g, tone, text }) => `<button type="button" class="capture-strip" data-tone="${tone}"
         data-jump="${g.captureTile.x},${g.captureTile.y}" style="--fill:${(g.capture.progressPermille / 1000).toFixed(3)}">

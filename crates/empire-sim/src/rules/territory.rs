@@ -372,6 +372,9 @@ impl Territory {
                     values,
                     owner_player_id: holders.owner,
                     controller_player_id: holders.controller,
+                    occupied_value_permille: (holders.owner.is_some()
+                        && holders.owner != holders.controller)
+                        .then_some(self.config.occupation.occupied_value_permille),
                     capture: can_see_capture.then(|| RegionViewCapture {
                         player_id: region.capture_player,
                         progress_permille: (u64::from(region.capture_ticks) * 1000

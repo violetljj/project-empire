@@ -240,6 +240,9 @@ export const RegionViewSchema = z.object({
   /** Current control, which may change before diplomatic title does. */
   controllerPlayerId: z.number().int().nonnegative().optional(),
   ownerPlayerId: z.number().int().nonnegative().optional(),
+  /** Present while control differs from title (an occupation, GDD §0.6): the share of the region's output
+   *  and hegemony score its controller draws. A signed cession restores the full share. */
+  occupiedValuePermille: z.number().int().min(0).max(1000).optional(),
   /** Omit when the viewer cannot observe the forces involved. */
   capture: z.object({
     playerId: z.number().int().nonnegative().optional(),
