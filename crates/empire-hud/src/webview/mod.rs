@@ -259,6 +259,11 @@ fn pump(
             }
         }
     }
+    // After this frame's messages, so a text field the page just focused is already marked as editing.
+    if active.pointer.reclaim_focus() {
+        telemetry.focus_battlefield += 1;
+        let _ = active.push(r#"{"type":"blur"}"#);
+    }
     if let Some(focus) = field.focus.as_deref_mut()
         && let Some(point) = cursor_in_client(active.pointer.hwnd())
     {

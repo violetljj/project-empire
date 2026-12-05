@@ -15,11 +15,12 @@ use windows::{
         Graphics::Gdi::ScreenToClient,
         UI::{
             Input::KeyboardAndMouse::{
-                ReleaseCapture, SetCapture, SetFocus, TME_LEAVE, TRACKMOUSEEVENT, TrackMouseEvent,
+                GetFocus, ReleaseCapture, SetCapture, SetFocus, TME_LEAVE, TRACKMOUSEEVENT,
+                TrackMouseEvent,
             },
             Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass},
             WindowsAndMessaging::{
-                WM_CAPTURECHANGED, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP,
+                IsChild, WM_CAPTURECHANGED, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP,
                 WM_MBUTTONDBLCLK, WM_MBUTTONDOWN, WM_MBUTTONUP, WM_MOUSEHWHEEL, WM_MOUSEMOVE,
                 WM_MOUSEWHEEL, WM_NCDESTROY, WM_RBUTTONDBLCLK, WM_RBUTTONDOWN, WM_RBUTTONUP,
             },
@@ -150,6 +151,16 @@ impl PointerHook {
         self.state.left_presses.get()
     }
 
+    /// A click on the HUD hands Win32 focus to WebView's own child window, and the game then reads
+    /// as unfocused: no battlefield clicks, drags or hotkeys. Outside text editing and mid-press,
+    /// focus goes straight back to the game window. Called once per frame on the window thread.
+    pub(super) fn reclaim_focus(&self) -> bool {
+        if self.state.editing.get() || self.state.route.borrow().gesture.is_some() {
+            return false;
+        }
+        reclaim(self.hwnd)
+    }
+
     pub(super) fn focus_battlefield(&self) {
         self.state.editing.set(false);
         // Same UI thread, and only our game's HWND receives focus.
@@ -168,6 +179,20 @@ impl Drop for PointerHook {
             }
         }
     }
+}
+
+/// Takes focus back from a child of the game window (WebView's input window). Focus held by another
+/// application, or already on the game window, is left alone.
+fn reclaim(hwnd: HWND) -> bool {
+    // SAFETY: plain Win32 focus queries and changes on the window's own UI thread.
+    unsafe {
+        let focus = GetFocus();
+        if focus.is_invalid() || focus == hwnd || !IsChild(hwnd, focus).as_bool() {
+            return false;
+        }
+        let _ = SetFocus(Some(hwnd));
+    }
+    true
 }
 
 fn mouse_down(message: u32) -> bool {
@@ -257,11 +282,16 @@ unsafe extern "system" fn mouse_proc(
             if mouse_down(message) {
                 state.field_pressed.set(true);
             }
-            if mouse_down(message) && state.editing.replace(false) {
-                // Restore native focus before Winit sees the battlefield down event.
-                state.blur_requested.set(true);
-                unsafe {
-                    let _ = SetFocus(Some(hwnd));
+            if mouse_down(message) {
+                // Restore native focus before Winit sees the battlefield down event, whether a
+                // text field or a plain HUD click took it.
+                if state.editing.replace(false) {
+                    state.blur_requested.set(true);
+                    unsafe {
+                        let _ = SetFocus(Some(hwnd));
+                    }
+                } else if reclaim(hwnd) {
+                    state.blur_requested.set(true);
                 }
             }
         }
