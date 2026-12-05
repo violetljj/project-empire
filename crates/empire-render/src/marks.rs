@@ -23,6 +23,8 @@ use empire_contracts::generated::DesktopCampStatePhase;
 #[derive(Resource, Default)]
 pub struct Marks {
     pub selected: Vec<u32>,
+    /// When each selected id joined the selection (app seconds), so its mark can settle into place.
+    pub selected_at: std::collections::BTreeMap<u32, f32>,
     pub hovered: Option<u32>,
     pub placement: Vec<(IVec2, IVec2, bool)>,
     /// Orders just given, acknowledged on the ground: (point, target, hostile, app seconds given).
@@ -35,6 +37,8 @@ pub struct Marks {
 
 /// How long an order's acknowledgement lasts.
 const PING: f32 = 0.55;
+/// How long a new selection's mark takes to close in from wide, like the order ping's lens.
+const SETTLE: f32 = 0.16;
 
 #[derive(Default, Reflect, GizmoConfigGroup)]
 struct MarkGizmos;
@@ -233,12 +237,15 @@ fn draw_marks(
         if !selected && !hovered {
             continue;
         }
-        let colour = if selected { WARM } else { WARM.with_alpha(0.45) };
+        // A mark just selected closes in from a little wider and brightens as it lands.
+        let fresh = marks.selected_at.get(&mark.id).filter(|_| selected).map_or(1.0, |&at| ((now - at) / SETTLE).clamp(0.0, 1.0));
+        let open = (1.0 - fresh).powi(3);
+        let colour = if selected { WARM.with_alpha(1.0 - 0.5 * open) } else { WARM.with_alpha(0.45) };
         let at = transform.translation();
         if mark.building {
-            corners(&mut gizmos, &field, at, mark.radius + 0.15, colour);
+            corners(&mut gizmos, &field, at, mark.radius + 0.15 + 0.4 * open, colour);
         } else {
-            let radius = (mark.radius * 1.15).max(0.32);
+            let radius = (mark.radius * 1.15).max(0.32) * (1.0 + 0.35 * open);
             let centre = on_ground(&field, at.x, at.z);
             gizmos.circle(Isometry3d::new(centre, Quat::from_rotation_x(FRAC_PI_2)), radius, colour).resolution(32);
         }
@@ -329,6 +336,11 @@ fn from_input(
     }
     marks.selected.clear();
     marks.selected.extend_from_slice(input.selected_ids());
+    let Marks { selected, selected_at, .. } = &mut *marks;
+    selected_at.retain(|id, _| selected.binary_search(id).is_ok());
+    for &id in selected.iter() {
+        selected_at.entry(id).or_insert(now);
+    }
     marks.hovered = input.hovered_id();
     marks.placement.clear();
     marks.placement.extend(input.placement_sites().iter().map(|preview| {

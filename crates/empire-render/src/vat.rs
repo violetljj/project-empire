@@ -146,17 +146,36 @@ impl VatBake {
     }
 }
 
-/// Clip index in bits 0-2, team in bits 3-5, the clip's start time (seconds of `Time::elapsed_secs_wrapped`, the
-/// clock the shader's `globals.time` runs on) in milliseconds above: an hour's wrap fits the 26 bits left.
-/// One-shots started now play from their first frame; for loops a small start offset only staggers neighbours.
+/// Start times are kept in steps of this many seconds (18 bits of steps cover the hour-long clock wrap).
+const START_STEP: f32 = 0.02;
+
+/// Clip index in bits 0-2, team in bits 3-5, the previous clip in bits 6-8 and the phase it was left at in
+/// bits 9-13 (32ths of its length), and above bit 14 the clip's start time in 20 ms steps of
+/// `Time::elapsed_secs_wrapped` (the clock the shader's `globals.time` runs on). For its first
+/// 0.2 s (`FADE` in the shaders) a clip blends in from the previous clip held at that phase; a tag whose previous clip is
+/// its own clip has nothing to blend from. One-shots play from their start; loops start at a phase drawn
+/// from the start step, so units set walking together do not stride in step.
 pub fn vat_tag(clip: u32, team: usize, start_seconds: f32) -> MeshTag {
-    let team = (team % MAX_TEAMS) as u32;
-    MeshTag::new((clip & 7) | (team << 3) | (((start_seconds.max(0.0) * 1000.0) as u32) << 6))
+    pack(clip, team as u32, clip, 0, start_seconds)
 }
 
-/// The same unit's tag with a new clip and start, keeping its team.
-pub fn retag(tag: &MeshTag, clip: u32, start_seconds: f32) -> MeshTag {
-    vat_tag(clip, ((tag.value >> 3) & 7) as usize, start_seconds)
+fn pack(clip: u32, team: u32, previous: u32, phase: u32, start_seconds: f32) -> MeshTag {
+    let steps = (start_seconds.max(0.0) / START_STEP) as u32;
+    MeshTag::new((clip & 7) | ((team % MAX_TEAMS as u32) << 3) | ((previous & 7) << 6) | ((phase & 31) << 9) | (steps << 14))
+}
+
+/// The same unit's tag with a new clip and start, keeping its team and blending from where the old clip
+/// was at `now` (wrapped app seconds).
+pub fn retag(tag: &MeshTag, bake: &VatBake, clip: u32, start_seconds: f32, now: f32, wrap: f32) -> MeshTag {
+    let old = tag.value & 7;
+    let phase = (bake.phase(tag, now, wrap) * 31.0).round() as u32;
+    pack(clip, (tag.value >> 3) & 7, old, phase, start_seconds)
+}
+
+/// The shader's per-start loop phase, 0..1: the start step hashed.
+fn loop_offset(steps: u32) -> f32 {
+    let x = steps.wrapping_mul(0x9e37_79b9);
+    ((x ^ (x >> 16)) & 0xffff) as f32 / 65536.0
 }
 
 impl VatBake {
@@ -164,6 +183,19 @@ impl VatBake {
     pub fn clip_timing(&self, clip: u32) -> (f32, bool) {
         let c = self.params.clips[(clip as usize).min(self.params.clips.len() - 1)];
         (c.z, c.w > 0.5)
+    }
+
+    /// How far through its clip (0..1) a tagged unit is at `now`, as the shader plays it.
+    fn phase(&self, tag: &MeshTag, now: f32, wrap: f32) -> f32 {
+        let (duration, looping) = self.clip_timing(tag.value & 7);
+        let duration = duration.max(0.0001);
+        let steps = tag.value >> 14;
+        let mut elapsed = now - steps as f32 * START_STEP;
+        if elapsed < -1.0 {
+            elapsed += wrap;
+        }
+        let seconds = if looping { (elapsed + loop_offset(steps) * duration).rem_euclid(duration) } else { elapsed.clamp(0.0, duration) };
+        seconds / duration
     }
 }
 

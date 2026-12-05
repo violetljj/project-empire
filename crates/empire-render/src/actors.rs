@@ -124,11 +124,13 @@ struct Actor {
     /// Its regiment's charge was stopped last frame, and until when (app seconds) the recoil plays.
     blocked: bool,
     recoil_until: f32,
+    /// A looping clip waiting out `SETTLE_SECONDS`, and since when (app seconds).
+    pending: Option<(u32, f32)>,
 }
 
 impl Actor {
     fn scenery() -> Self {
-        Self { unit: false, clip: 0, start: 0.0, dying: false, load: None, blocked: false, recoil_until: 0.0 }
+        Self { unit: false, clip: 0, start: 0.0, dying: false, load: None, blocked: false, recoil_until: 0.0, pending: None }
     }
 }
 
@@ -145,10 +147,18 @@ fn clip_name(activity: DesktopEntityActivity) -> &'static str {
     }
 }
 
-/// Start time for a clip entered now: one-shots from their first frame, loops staggered per unit.
+/// Start time for a clip entered now. A loop's phase is drawn from its start step (`vat.rs`), so a few
+/// tens of milliseconds per unit keep a group set walking together from striding in step.
 fn clip_start(looping: bool, id: u32, now: f32) -> f32 {
-    if looping { hash01(id, 5) * 2.0 } else { now }
+    if looping { now + hash01(id, 5) * 0.06 } else { now }
 }
+
+/// How quickly a unit turns to its simulation facing (per second, exponential): most of a half turn in a
+/// fifth of a second, rather than a snap.
+const TURN_RATE: f32 = 11.0;
+/// How long a unit must keep a new looping clip before it switches to it, so a pause of a tick or two in a
+/// walk does not flicker the body between walking and standing.
+const SETTLE_SECONDS: f32 = 0.12;
 
 enum KindState {
     Loading { gltf: Handle<Gltf>, textures: (Handle<Image>, Handle<Image>), bake: VatBake },
@@ -472,7 +482,7 @@ fn sync_actors(
                 continue;
             }
             transform.translation = at;
-            transform.rotation = facing(e);
+            transform.rotation = transform.rotation.slerp(facing(e), 1.0 - (-TURN_RATE * time.delta_secs()).exp());
             actor.dying = e.activity == DesktopEntityActivity::Death;
             if actor.load.map(|(kind, _)| kind) != e.carrying {
                 if let Some((_, load)) = actor.load.take() {
@@ -497,14 +507,25 @@ fn sync_actors(
             // The clock wraps (an hour by default): time since the swing is taken around the wrap.
             let since = (clock - actor.start).rem_euclid(time.wrap_period().as_secs_f32());
             let swing_again = !looping && e.activity == DesktopEntityActivity::Attack && since > duration + 0.15;
-            if clip != actor.clip || swing_again {
+            let settling = clip != actor.clip && looping && kind.bake.clip_timing(actor.clip).1 && {
+                let since = match actor.pending {
+                    Some((pending, at)) if pending == clip => at,
+                    _ => actor.pending.insert((clip, now_s)).1,
+                };
+                now_s - since < SETTLE_SECONDS
+            };
+            if (clip != actor.clip && !settling) || swing_again {
                 actor.clip = clip;
                 actor.start = clip_start(looping, e.id, clock);
+                actor.pending = None;
+                let wrap = time.wrap_period().as_secs_f32();
                 for child in children.into_iter().flatten() {
                     if let Ok(mut mesh_tag) = tags.get_mut(*child) {
-                        *mesh_tag = vat::retag(&mesh_tag, clip, actor.start);
+                        *mesh_tag = vat::retag(&mesh_tag, &kind.bake, clip, actor.start, clock, wrap);
                     }
                 }
+            } else if clip == actor.clip {
+                actor.pending = None;
             }
             continue;
         }
@@ -572,7 +593,7 @@ fn sync_actors(
                     info!(target: "empire_client::render::actors", "actors: first {name} at {:.1}, {:.1}", at.x, at.z);
                 }
                 let load = e.carrying.map(|load| (load, feedback::spawn_load(&mut commands, &kit, unit, load)));
-                let actor = Actor { unit: true, clip, start, dying: e.activity == DesktopEntityActivity::Death, load, blocked: false, recoil_until: 0.0 };
+                let actor = Actor { unit: true, clip, start, dying: e.activity == DesktopEntityActivity::Death, load, blocked: false, recoil_until: 0.0, pending: None };
                 commands.entity(unit).insert((actor, ActorMark::new(e, false, true, kind.bake.bounds.1.y)));
                 unit
             }

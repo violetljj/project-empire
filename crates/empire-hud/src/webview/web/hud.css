@@ -155,6 +155,10 @@
 :root.theme-shift *, :root.theme-shift *::before, :root.theme-shift *::after {
   transition: background-color .45s ease, border-color .45s ease, color .45s ease, box-shadow .45s ease !important;
 }
+/* Every button answers the press: it sinks a pixel and dims while held, and eases back on release.
+   Zero specificity, so panels' own pressed looks add to it rather than lose to it. */
+:where(button, [role="button"], .cmd-btn) { transition-property: translate, filter; transition-duration: .14s; transition-timing-function: var(--ease-out); }
+:where(button, [role="button"], .cmd-btn):not(:disabled, [aria-disabled="true"]):active { translate: 0 1px; filter: brightness(.86); transition-duration: 0s; }
 /* "Reduce motion" preference from the settings menu */
 :root[data-motion="reduced"] *, :root[data-motion="reduced"] *::before, :root[data-motion="reduced"] *::after {
   animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important;
