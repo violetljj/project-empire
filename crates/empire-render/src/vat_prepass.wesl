@@ -52,13 +52,18 @@ fn read_frame(id: u32, frame: u32) -> Pose {
     return Pose(vat.position_min + p * vat.position_span, oct_decode(n));
 }
 
-fn sample_pose(id: u32, tag: u32, time: f32) -> Pose {
-    let clip = vat.clips[min(tag & 7u, vat.clip_count - 1u)];
+const START_STEP: f32 = 0.02;
+const FADE: f32 = 0.2;
+
+// The loop phase a start step begins at (vat.rs `loop_offset`): units set walking together stride apart.
+fn loop_offset(steps: u32) -> f32 {
+    let x = steps * 0x9e3779b9u;
+    return f32((x ^ (x >> 16u)) & 0xffffu) / 65536.0;
+}
+
+fn clip_pose(id: u32, index: u32, seconds: f32) -> Pose {
+    let clip = vat.clips[index];
     let duration = max(clip.z, 0.0001);
-    // The tag carries the clip's start time (ms of wrapped app time): loops wrap, one-shots play from
-    // their start and hold the last frame.
-    let elapsed = time - f32(tag >> 6u) * 0.001;
-    let seconds = select(clamp(elapsed, 0.0, duration), elapsed - floor(elapsed / duration) * duration, clip.w > 0.5);
     let frame_count = u32(clip.y);
     let left = min(u32(seconds * vat.fps), frame_count - 2u);
     let left_t = f32(left) / vat.fps;
@@ -69,6 +74,30 @@ fn sample_pose(id: u32, tag: u32, time: f32) -> Pose {
     let b = read_frame(id, frame + 1u);
     let n = mix(a.normal, b.normal, blend);
     return Pose(mix(a.position, b.position, blend), normalize(select(a.normal, n, dot(n, n) > 0.00000001)));
+}
+
+// The tag (vat.rs `vat_tag`) carries the clip, its start in 20 ms steps of wrapped app time, and the clip
+// it replaced with the phase that one was left at. Loops wrap from a phase drawn from their start, one-shots
+// play from their start and hold the last frame; for its first FADE seconds a clip blends in from the old
+// one held still.
+fn sample_pose(id: u32, tag: u32, time: f32) -> Pose {
+    let index = min(tag & 7u, vat.clip_count - 1u);
+    let clip = vat.clips[index];
+    let duration = max(clip.z, 0.0001);
+    let steps = tag >> 14u;
+    let elapsed = time - f32(steps) * START_STEP;
+    let looped = elapsed + loop_offset(steps) * duration;
+    let seconds = select(clamp(elapsed, 0.0, duration), looped - floor(looped / duration) * duration, clip.w > 0.5);
+    let pose = clip_pose(id, index, seconds);
+    let previous = min((tag >> 6u) & 7u, vat.clip_count - 1u);
+    // Past the fade, or across the clock's wrap, there is nothing to blend from.
+    if previous == index || elapsed >= FADE || elapsed < -1.0 {
+        return pose;
+    }
+    let held = clip_pose(id, previous, f32((tag >> 9u) & 31u) / 31.0 * max(vat.clips[previous].z, 0.0001));
+    let w = smoothstep(0.0, FADE, elapsed);
+    let n = mix(held.normal, pose.normal, w);
+    return Pose(mix(held.position, pose.position, w), normalize(select(pose.normal, n, dot(n, n) > 0.00000001)));
 }
 
 @vertex
