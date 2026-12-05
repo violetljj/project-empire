@@ -1,6 +1,6 @@
 # TASK-266 · 苍穹机制的玩家操作
 
-状态：2026-12-04 派发。负责人：Codex（宿主、输入与契约生成）。主代理在 [TASK-249](./TASK-249-slice-presentation.md) 第 4 段做显示，本单只做操作。依据 [CIVS §4.2](../CIVS.md#42-苍穹汗国steppe_nomad整个国家骑在马背上)。
+状态：**已完成并归档**（2026-12-05，主代理验收：契约 `d8632968`、指令盘 `3ff78e1d`、机制字段 `48a28e04`；two_civs 实机走通收拢、十格迁营、非法落点红框、合法展开后恢复生产、宰杀加食物）。原 2026-12-04 派发。负责人：Codex（宿主、输入与契约生成）。主代理在 [TASK-249](./TASK-249-slice-presentation.md) 第 4 段做显示，本单只做操作。依据 [CIVS §4.2](../CIVS.md#42-苍穹汗国steppe_nomad整个国家骑在马背上)。
 
 ## 为什么
 
@@ -50,3 +50,17 @@
 - `two_civs` 苍穹一侧实机：选大帐，收拢，车队走 10 格，展开到合法落点，城镇中心恢复生产；选宰杀点宰一头，食物增加。
 - 落点非法（太远、压到别的建筑）时落点框变红，不能确认。
 - `cargo test -p empire-host`、`cargo clippy -p empire-client -- -D warnings`；编译 `--jobs 8`，套 job-lock。
+
+## 主代理验收（2026-12-05）
+
+功能全部按验收条走通。越界的两处改动都很小，而且是功能必需的，主代理接受：
+- `empire-hud/src/webview/bridge.rs` 加了 11 行，用于派发 `Commands` 和 `UnpackCamp`；
+- `empire-input/src/lib.rs` 加了 `start_unpacking`。
+
+`mechanics/herd.rs` 和 `packable.rs` 新增的都只是只读查询，没有改规则行为。
+
+画面上还没做的部分转入 TASK-249，由主代理负责：
+- 收拢、宰杀按钮目前借用的是箭头图标；
+- 选中车队时显示的是"单位 · 护甲 0/0"，应改为显示原建筑；
+- 收拢和展开的过程表现；
+- 车队模型在行进中的外观。
