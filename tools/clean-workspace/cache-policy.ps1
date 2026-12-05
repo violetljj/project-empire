@@ -157,10 +157,10 @@ function Invoke-CachePolicy {
         $expired = [Collections.Generic.List[hashtable]]::new()
         if ($build) {
             $checkGraph = & node (Join-Path $PSScriptRoot 'check-trace.mjs') $Workspace
-            if ($LASTEXITCODE) { throw 'Could not read the native check receipts.' }
+            if ($LASTEXITCODE) { throw 'Could not read the native check/test/Clippy receipts.' }
             $checked = ConvertFrom-Json -AsHashtable -InputObject $checkGraph
             if ($checked.publishing) {
-                Write-Host 'Deferred cache cleanup: a native check is publishing its Cargo graph.'
+                Write-Host 'Deferred cache cleanup: a Cargo command is publishing its native unit graph.'
                 $stats.busyProfiles++
                 $stats.skipped++
                 return $stats
@@ -190,9 +190,8 @@ function Invoke-CachePolicy {
                     $info = Get-CacheTreeInfo $variant
                     if ($info) { $unused.Add($info) } else { $stats.skipped++ }
                 }
-                # The successful client command may need multiple versions, host build
-                # scripts or feature sets of this package. They are its latest used units.
-                # A package outside that build still retains its single newest variant.
+                # Keep all variants referenced by the current build and retained worktree
+                # graphs. Only packages outside every graph fall back to their newest variant.
                 $keep = if ($usedByBuild) { 0 } else { 1 }
                 if ($keep -eq 1 -and $unused.Count -gt 1) {
                     foreach ($unit in $unused) { $unit.success = Get-CompletedUnitStamp ([IO.DirectoryInfo]::new($unit.path)) }
