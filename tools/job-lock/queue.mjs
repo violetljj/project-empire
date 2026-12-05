@@ -106,19 +106,21 @@ export function inheritedLease() {
   return raw ? JSON.parse(raw) : null;
 }
 
-export async function requireExclusiveLease() {
+export async function requireLease(exclusive = false) {
   const lease = inheritedLease();
-  if (!lease?.exclusive || typeof lease.directory !== 'string') {
-    throw new Error('Run this operation through job-lock run --exclusive');
+  if (typeof lease?.directory !== 'string' || (exclusive && !lease.exclusive)) {
+    throw new Error('Run this operation through job-lock run' + (exclusive ? ' --exclusive' : ''));
   }
   const queue = await JobQueue.open(lease.directory);
   await queue.update(jobs => {
     const running = jobs.filter(isRunning);
-    const current = running[0];
-    if (running.length !== 1 || current.id !== lease.id || current.ownerPid !== lease.ownerPid ||
-        current.slots !== CAPACITY || !processExists(current.supervisorPid)) {
-      throw new Error('The inherited job-lock lease is no longer exclusive');
+    const current = running.find(job => job.id === lease.id && job.ownerPid === lease.ownerPid);
+    if (!current || !processExists(current.supervisorPid) ||
+        (exclusive && (running.length !== 1 || current.slots !== CAPACITY))) {
+      throw new Error('The inherited job-lock lease is no longer ' + (exclusive ? 'exclusive' : 'active'));
     }
   });
   return lease;
 }
+
+export const requireExclusiveLease = () => requireLease(true);

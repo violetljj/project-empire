@@ -11,7 +11,7 @@ pub fn run_matches<Job: Send, Output: Send>(
     play: impl Fn(Job) -> (Output, Option<Job>) + Sync,
 ) -> Vec<Output> {
     let cores = thread::available_parallelism().map_or(1, |n| n.get());
-    let workers = jobs.len().min((cores / 2).max(1));
+    let workers = jobs.len().min((cores / 2).clamp(1, 8));
     let mut pending = jobs.len();
     let (send_job, jobs_rx) = mpsc::channel();
     let jobs_rx = Mutex::new(jobs_rx);
