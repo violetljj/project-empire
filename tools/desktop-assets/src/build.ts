@@ -3,10 +3,10 @@ import { parseArgs } from 'node:util';
 import { queueJob } from '../../job-lock/run.mjs';
 import { selectAssets } from '../../../packages/assets-gen/src/asset-catalogue.js';
 import { assetsDir } from '../../../packages/assets-gen/src/blender-runtime.js';
+import { buildBrowserAssets } from '../../../packages/assets-gen/src/build-assets.js';
 import { desktopAdditionalModels, desktopBuildingFiles, desktopTerrainModels } from '../../../packages/assets-gen/src/desktop-models.js';
 import { readDesktopVerticalModels } from '../../../packages/assets-gen/src/model-manifests.js';
-import { buildVerticalSlice, v2BuildingSpecs } from './build-v2.js';
-import { repo, syncDesktopAssets } from './pipeline.js';
+import { repo } from './paths.js';
 
 const argv = process.argv.slice(2);
 const { values } = parseArgs({
@@ -34,11 +34,19 @@ function runScript(path: string, args: string[]) {
   if (run.status !== 0) throw new Error(`${path} exited with ${run.status ?? run.signal ?? 'unknown status'}`);
 }
 
-async function build() {
-  if (buildAll || legacy.length) runScript('packages/assets-gen/src/build-assets.ts', legacyArgs);
+async function generateSources() {
+  if (buildAll || legacy.length) await buildBrowserAssets(legacyArgs);
+  if (buildAll || vertical.length) {
+    const { buildVerticalSlice } = await import('./build-v2.js');
+    await buildVerticalSlice(vertical);
+  }
+}
 
+async function build() {
   if (values.list) {
+    if (buildAll || legacy.length) await buildBrowserAssets(legacyArgs);
     if (buildAll || vertical.length) {
+      const { v2BuildingSpecs } = await import('./build-v2.js');
       const known = new Set([
         ...[...v2BuildingSpecs(), ...readDesktopVerticalModels(assetsDir)].map(entry => entry.id),
         ...desktopAdditionalModels.map(entry => entry.id),
@@ -47,7 +55,14 @@ async function build() {
     }
     return;
   }
-  if (buildAll || vertical.length) await buildVerticalSlice(vertical);
+  // Loading the desktop converters can run while Blender writes its private model stage.
+  // Let Blender drain and clean up even if a desktop dependency fails to load.
+  const [generation, pipeline] = await Promise.allSettled([generateSources(), import('./pipeline.js')]);
+  if (generation.status === 'rejected' && pipeline.status === 'rejected') {
+    throw new AggregateError([generation.reason, pipeline.reason], 'Asset generation and desktop pipeline loading failed');
+  }
+  if (generation.status === 'rejected') throw generation.reason;
+  if (pipeline.status === 'rejected') throw pipeline.reason;
   const verticalModels = readDesktopVerticalModels(assetsDir)
     .filter(entry => buildAll || vertical.includes(entry.id));
   const files = [
@@ -57,7 +72,7 @@ async function build() {
   files.push(...desktopAdditionalModels.filter(entry => buildAll || vertical.includes(entry.id)).map(entry => entry.file));
   // Each registered static atlas contains all of its materials.
   const standaloneOnly = !buildAll && terms.every(id => standaloneAtlases.has(id));
-  const result = await syncDesktopAssets({ files, materials: standaloneOnly ? false : undefined });
+  const result = await pipeline.value.syncDesktopAssets({ files, materials: standaloneOnly ? false : undefined });
   if (result.failures.length) process.exitCode = 1;
   if (!values['skip-previews'] && verticalModels.length) {
     runScript('packages/assets-gen/src/inspect-asset.ts', [

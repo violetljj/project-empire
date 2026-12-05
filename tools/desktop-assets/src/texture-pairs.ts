@@ -26,16 +26,16 @@ interface TextureReceipt {
 
 interface PendingTexture extends EncodeInput {
   png: Buffer;
+  pngHash: string;
   pair: TexturePair;
   cachePath: string;
 }
 
 const ENCODER_VERSION = 1;
 const BATCH_SIZE = 18;
+const READ_CONCURRENCY = 4;
 
-async function cachedPair(target: string, cachePath: string, pngHash: string, source: TextureSource) {
-  const receiptBytes = await optionalRead(cachePath);
-  if (!receiptBytes) return;
+async function cachedPair(target: string, receiptBytes: Buffer, pngHash: string, sourcePng: Buffer, source: TextureSource) {
   let receipt: TextureReceipt;
   try {
     receipt = JSON.parse(receiptBytes.toString('utf8')) as TextureReceipt;
@@ -47,9 +47,20 @@ async function cachedPair(target: string, cachePath: string, pngHash: string, so
   const [ktx, png] = await Promise.all([
     optionalRead(join(target, receipt.pair.ktx2)), optionalRead(join(target, receipt.pair.png)),
   ]);
-  if (!ktx || !png || sha(ktx) !== receipt.ktxHash || sha(png) !== pngHash) return;
+  if (!ktx || !png || !png.equals(sourcePng) || sha(ktx) !== receipt.ktxHash) return;
   assertKtx(ktx, receipt.pair, source.colorSpace);
   return receipt.pair;
+}
+
+async function inspectSource(target: string, cacheDir: string, source: TextureSource, force: boolean) {
+  const cachePath = join(cacheDir, source.png + '.json');
+  const [png, receipt] = await Promise.all([
+    typeof source.input === 'string' ? readFile(source.input) : source.input,
+    force ? undefined : optionalRead(cachePath),
+  ]);
+  const pngHash = sha(png);
+  const cached = receipt && await cachedPair(target, receipt, pngHash, png, source);
+  return { source, png, pngHash, cachePath, cached };
 }
 
 export async function syncTexturePairs(target: string, sources: TextureSource[], force = false) {
@@ -63,30 +74,32 @@ export async function syncTexturePairs(target: string, sources: TextureSource[],
       const batch = sources.slice(offset, offset + BATCH_SIZE);
       const pending: PendingTexture[] = [];
       const batchScratch = join(scratch, String(offset));
-      await mkdir(batchScratch);
-      for (const source of batch) {
-        const { input, png: pngPath, colorSpace, alphaCutoff } = source;
-        const png = typeof input === 'string' ? await readFile(input) : input;
-        const pngHash = sha(png);
-        const cachePath = join(cacheDir, pngPath + '.json');
-        const cached = !force && await cachedPair(target, cachePath, pngHash, source);
-        if (cached) {
-          pairs.set(pngPath, cached);
-          continue;
+      for (let first = 0; first < batch.length; first += READ_CONCURRENCY) {
+        const inspected = await Promise.all(batch.slice(first, first + READ_CONCURRENCY)
+          .map(source => inspectSource(target, cacheDir, source, force)));
+        // Only reads overlap. Preserve input order for encoder names, receipts and publication.
+        for (const { source, png, pngHash, cachePath, cached } of inspected) {
+          const { png: pngPath, colorSpace, alphaCutoff } = source;
+          if (cached) {
+            pairs.set(pngPath, cached);
+            continue;
+          }
+          if (!pending.length) await mkdir(batchScratch);
+          const shape = await textureShape(png);
+          const pair = { png: pngPath, ktx2: pngPath.replace(/\.png$/u, '.ktx2'), colorSpace, alphaCutoff, ...shape };
+          const name = String(pending.length);
+          const path = join(batchScratch, name + '.png');
+          await writeFile(path, png);
+          pending.push({ input: path, png, pngHash, pair, cachePath, name, colorSpace, alphaCutoff, shape });
         }
-        const shape = await textureShape(png);
-        const pair = { png: pngPath, ktx2: pngPath.replace(/\.png$/u, '.ktx2'), colorSpace, alphaCutoff, ...shape };
-        const name = String(pending.length);
-        const path = join(batchScratch, name + '.png');
-        await writeFile(path, png);
-        pending.push({ input: path, png, pair, cachePath, name, colorSpace, alphaCutoff, shape });
       }
+      if (!pending.length) continue;
       const encoded = await encodeBc7Batch(pending, batchScratch);
-      for (const { name, png, pair, cachePath } of pending) {
+      for (const { name, png, pngHash, pair, cachePath } of pending) {
         const ktx = encoded.get(name)!;
         await publish(join(target, pair.ktx2), ktx);
         await publish(join(target, pair.png), png);
-        const receipt: TextureReceipt = { version: ENCODER_VERSION, pngHash: sha(png), ktxHash: sha(ktx), pair };
+        const receipt: TextureReceipt = { version: ENCODER_VERSION, pngHash, ktxHash: sha(ktx), pair };
         await publish(cachePath, JSON.stringify(receipt) + '\n');
         pairs.set(pair.png, pair);
         ++converted;
