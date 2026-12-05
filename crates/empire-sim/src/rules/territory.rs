@@ -1,5 +1,6 @@
 mod config;
 mod hegemony;
+mod occupation;
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -18,8 +19,8 @@ use super::{
     regional_terms::{RegionalTreaties, hash_offer},
     weariness::add_loss,
 };
-use config::TerritoryConfig;
 pub(crate) use config::limited_war_params;
+use config::{OccupationRules, TerritoryConfig};
 use hegemony::Hegemony;
 pub use hegemony::{HegemonyStatus, HegemonyTargets};
 
@@ -42,6 +43,14 @@ pub(super) struct Region {
 }
 
 impl Region {
+    fn control_value(&self, occupied_permille: i32) -> i32 {
+        if self.owner != self.controller {
+            occupied_permille
+        } else {
+            1000
+        }
+    }
+
     fn holders(&self) -> Holders {
         Holders {
             owner: self.owner,
@@ -63,6 +72,7 @@ pub(crate) struct Territory {
     knowledge: BTreeMap<i32, Vec<Option<Holders>>>,
     hegemony: Hegemony,
     map_digest: u32,
+    yield_fractions: BTreeMap<i32, [u16; 8]>,
 }
 
 #[derive(serde::Deserialize, serde::Serialize)]
@@ -71,6 +81,8 @@ pub(crate) struct SavedTerritory {
     regions: Vec<Region>,
     knowledge: BTreeMap<i32, Vec<Option<Holders>>>,
     hegemony: Hegemony,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    yield_fractions: BTreeMap<i32, [u16; 8]>,
 }
 
 impl Territory {
@@ -80,6 +92,7 @@ impl Territory {
             regions: self.regions.clone(),
             knowledge: self.knowledge.clone(),
             hegemony: self.hegemony.clone(),
+            yield_fractions: self.yield_fractions.clone(),
         }
     }
 
@@ -88,6 +101,7 @@ impl Territory {
         self.regions = state.regions;
         self.knowledge = state.knowledge;
         self.hegemony = state.hegemony;
+        self.yield_fractions = state.yield_fractions;
     }
 }
 
@@ -191,6 +205,7 @@ impl Territory {
             knowledge: BTreeMap::new(),
             hegemony: Hegemony::default(),
             map_digest: hash.digest(),
+            yield_fractions: BTreeMap::new(),
         })
     }
 
@@ -241,6 +256,34 @@ impl Territory {
         &self.regions
     }
 
+    pub(crate) fn occupation_rules(&self) -> &OccupationRules {
+        &self.config.occupation
+    }
+
+    pub(crate) fn owner_at_position(
+        &self,
+        map: &MapDocument,
+        x_milli: i32,
+        y_milli: i32,
+    ) -> Option<i32> {
+        self.at_position(map, x_milli, y_milli)?.owner
+    }
+
+    fn at_position(&self, map: &MapDocument, x_milli: i32, y_milli: i32) -> Option<&Region> {
+        Some(&self.regions[region_at(map, x_milli.div_euclid(1000), y_milli.div_euclid(1000))?])
+    }
+
+    pub(crate) fn supplies_at_position(
+        &self,
+        map: &MapDocument,
+        x_milli: i32,
+        y_milli: i32,
+        seat: i32,
+    ) -> bool {
+        self.at_position(map, x_milli, y_milli)
+            .is_some_and(|region| region.owner == Some(seat) && region.controller == Some(seat))
+    }
+
     pub(crate) fn blocker_ids(&self) -> impl Iterator<Item = u32> + '_ {
         self.regions
             .iter()
@@ -251,7 +294,10 @@ impl Territory {
         let Some(region) = self.regions.iter_mut().find(|r| r.id == id) else {
             return;
         };
-        if region.controller.is_none() || region.controller == region.owner {
+        if self.config.occupation != OccupationRules::default()
+            || region.controller.is_none()
+            || region.controller == region.owner
+        {
             region.controller = Some(owner);
             region.clear_capture();
         }
@@ -364,6 +410,15 @@ impl Territory {
             hash_offer(offer, hash);
         }
         self.hegemony.write_hash(hash);
+        if !self.yield_fractions.is_empty() {
+            hash.write_string("occupation_yield_fractions");
+            for (&seat, fractions) in &self.yield_fractions {
+                hash.write_int(seat);
+                for &fraction in fractions {
+                    hash.write_int(i32::from(fraction));
+                }
+            }
+        }
     }
 }
 
@@ -437,7 +492,21 @@ fn capture(world: &mut World, territory: &mut Territory) {
             .capture_player
             .filter(|&seat| first == Some(seat) || attackers.any(|a| a == seat))
             .or(first);
-        let Some(contender) = contender else {
+        let reclaim_rate = territory.config.occupation.reclaim_permille;
+        let reclaim = region.owner.filter(|owner| {
+            contender.is_none()
+                && reclaim_rate > 0
+                && region.controller.is_some()
+                && region.controller != Some(*owner)
+                && !world.players[owner].defeated
+                && !region
+                    .controller
+                    .is_some_and(|controller| present.contains_key(&controller))
+                && !present.keys().any(|seat| {
+                    seat != owner && hostile(&world.players[owner], &world.players[seat])
+                })
+        });
+        let Some(contender) = contender.or(reclaim) else {
             region.contested = false;
             region.capture_ticks = region.capture_ticks.saturating_sub(1);
             if region.capture_ticks == 0 {
@@ -455,7 +524,15 @@ fn capture(world: &mut World, territory: &mut Territory) {
         if region.contested {
             continue;
         }
-        region.capture_ticks += 1;
+        // Fractional speed advances the same whole capture ticks as a garrison;
+        // a fixed simulation-clock phase needs no new state or save field.
+        region.capture_ticks += if reclaim.is_some() {
+            let phase = world.tick % 1000;
+            let rate = reclaim_rate as u32;
+            (phase + 1) * rate / 1000 - phase * rate / 1000
+        } else {
+            1
+        };
         if region.capture_ticks == territory.config.capture_ticks {
             if let Some(loser) = region
                 .controller

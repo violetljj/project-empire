@@ -220,6 +220,12 @@ impl Regiments {
         for (_, camp) in camps {
             // A scattered regiment cannot replenish by leaving a single member at a distant camp.
             let host = w.entities.get(camp).expect("reinforcement camp");
+            if let Some(territory) = &w.territory
+                && territory.occupation_rules().reinforce_owned_region_only
+                && !territory.supplies_at_position(&w.map, host.x, host.y, owner)
+            {
+                continue;
+            }
             if !at_camp(group, w, host, radius) {
                 continue;
             }

@@ -1,11 +1,63 @@
 use empire_contracts::generated::{EntityDef, EntityKind, ResourceBundle, ResourceType};
+use std::collections::BTreeMap;
 
 use crate::engine::{Player, World};
 
-use super::diplomacy::{hostile, stock_mut};
+use super::diplomacy::{has_truce, hostile, stock_mut};
 
 pub const VASSAL_TAX_PCT: i32 = 15;
 const WEARINESS_INTERVAL: u32 = 200;
+const EXPEDITION_INTERVAL: u32 = 600;
+
+impl World {
+    /// Weariness that fielded regiments would add in this tick's WarWeariness phase.
+    /// Read-only so match reports can count this source separately from casualties.
+    pub fn expedition_weariness_due(&self) -> BTreeMap<i32, i32> {
+        let mut due = BTreeMap::new();
+        if !(self.tick + 1).is_multiple_of(EXPEDITION_INTERVAL) || self.treaty_remaining_ticks > 0 {
+            return due;
+        }
+        let (Some(territory), Some(regiments)) = (&self.territory, &self.regiments) else {
+            return due;
+        };
+        let policy = territory.occupation_rules();
+        if policy.expedition_weariness_per_pop == 0 || policy.expedition_weariness_cap == 0 {
+            return due;
+        }
+        for group in regiments.groups.values() {
+            let seat = &self.players[&group.owner];
+            let cap = policy
+                .expedition_weariness_cap
+                .min(100 - seat.war_weariness);
+            if seat.defeated || cap == 0 || due.get(&group.owner) == Some(&cap) {
+                continue;
+            }
+            for member in group.living(self).filter(|e| e.garrisoned_in_id.is_none()) {
+                let Some(owner) = territory.owner_at_position(&self.map, member.x, member.y) else {
+                    continue;
+                };
+                let defender = &self.players[&owner];
+                if defender.defeated
+                    || !hostile(seat, defender)
+                    || has_truce(seat, owner, self.tick)
+                {
+                    continue;
+                }
+                let pop = self.get_def_for_entity(member).population_cost;
+                if pop > 0 {
+                    let pending = due.entry(group.owner).or_insert(0_i32);
+                    *pending = pending
+                        .saturating_add(pop.saturating_mul(policy.expedition_weariness_per_pop))
+                        .min(cap);
+                    if *pending == cap {
+                        break;
+                    }
+                }
+            }
+        }
+        due
+    }
+}
 
 pub fn record_war_loss(owner: &mut Player, def: &EntityDef) {
     let loss = if owner.regional_war {
@@ -53,6 +105,9 @@ pub fn note_war_contact(world: &mut World, attacker: i32, defender: i32) {
 pub(super) fn step(world: &mut World) {
     if !(world.tick + 1).is_multiple_of(WEARINESS_INTERVAL) {
         return;
+    }
+    for (id, loss) in world.expedition_weariness_due() {
+        add_loss(world.players.get_mut(&id).expect("expedition seat"), loss);
     }
     let mut ratings = None;
     let changes: Vec<_> = world

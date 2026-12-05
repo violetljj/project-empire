@@ -75,6 +75,8 @@ impl Default for Personality {
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
 pub struct Controller {
     personality: Personality,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    occupied_cession_cost: Option<i32>,
     contacts: BTreeMap<i32, Contact>,
     retry_at: BTreeMap<i32, u32>,
 }
@@ -94,6 +96,11 @@ impl Controller {
             personality,
             ..Self::default()
         }
+    }
+
+    pub(super) fn with_occupation_cost(mut self, cost: Option<i32>) -> Self {
+        self.occupied_cession_cost = cost;
+        self
     }
 
     pub fn should_decide(&self, tick: u32, seat: i32) -> bool {
@@ -152,10 +159,15 @@ impl Controller {
                         player_id: view.player_id,
                         queued: None,
                         offer_id: offer.id,
-                        accept: front.accepts(view.player_id, view.resources.gold, offer, floor)
-                            || endgame.is_some_and(|endgame| {
-                                front.accepts_endgame(view, rival, offer, endgame)
-                            }),
+                        accept: front.accepts(
+                            view.player_id,
+                            view.resources.gold,
+                            offer,
+                            floor,
+                            self.cession_discount(view, offer, front.advantage),
+                        ) || endgame.is_some_and(|endgame| {
+                            front.accepts_endgame(view, rival, offer, endgame)
+                        }),
                     });
                     self.retry_at.insert(id, view.tick + RETRY);
                 }
@@ -167,7 +179,14 @@ impl Controller {
             {
                 continue;
             }
-            let subject = if front.lost > 0
+            // The rules attach land held by the beneficiary to this proposal. An
+            // advantaged occupier asks for title before offering its own concessions.
+            let subject = if self.occupied_cession_cost.is_some()
+                && front.occupied > 0
+                && front.advantage >= 0
+            {
+                id
+            } else if front.lost > 0
                 || front.ours >= floor
                 || exhausted
                 || need_peace
@@ -203,7 +222,38 @@ impl Controller {
         }
         commands
     }
+
+    fn cession_discount(&self, view: &PlayerView, offer: &DiplomaticOffer, advantage: i32) -> i32 {
+        let Some(cost) = self.occupied_cession_cost else {
+            return 0;
+        };
+        if offer.subject_id != view.player_id || advantage >= 0 {
+            return 0;
+        }
+        let cessions = offer
+            .regional_terms
+            .as_ref()
+            .and_then(|terms| terms.cede_region_ids.as_deref())
+            .unwrap_or_default();
+        let occupied = view
+            .regions
+            .iter()
+            .flatten()
+            .filter(|region| {
+                region.owner_player_id == Some(view.player_id)
+                    && region.controller_player_id == Some(offer.from_player_id)
+                    && view.is_visible(region.capture_tile.x, region.capture_tile.y)
+                    && cessions.contains(&region.id)
+            })
+            .count() as i32;
+        occupied * LAND_PRICE * (1000 - cost) / 1000
+    }
 }
+
+const LAND_PRICE: i32 = 6;
+
+#[cfg(test)]
+mod occupation_tests;
 
 fn is_warring(view: &PlayerView, rival: &PublicSeat) -> bool {
     !rival.defeated
@@ -290,6 +340,7 @@ impl Front {
         available_gold: i32,
         offer: &DiplomaticOffer,
         floor: i32,
+        cession_discount: i32,
     ) -> bool {
         let (land, gold) = regional_price(offer);
         if offer.subject_id != player_id {
@@ -298,7 +349,7 @@ impl Front {
         if offer.kind == TermsKind::Surrender || available_gold < gold {
             return false;
         }
-        let price = land * 6 + gold.div_euclid(15);
+        let price = land * LAND_PRICE - cession_discount + gold.div_euclid(15);
         if offer.kind == TermsKind::Vassalage {
             self.lost > 0 && self.advantage < -250 && self.ours >= 55 + price
         } else {
@@ -357,9 +408,9 @@ mod tests {
             theirs: 5,
             contact: true,
         };
-        assert!(!front.accepts(1, 100, &offer, 19));
+        assert!(!front.accepts(1, 100, &offer, 19, 0));
         front.ours = 40;
-        assert!(!front.accepts(1, 29, &offer, 19));
-        assert!(front.accepts(1, 30, &offer, 19));
+        assert!(!front.accepts(1, 29, &offer, 19, 0));
+        assert!(front.accepts(1, 30, &offer, 19, 0));
     }
 }

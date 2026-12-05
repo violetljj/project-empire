@@ -148,13 +148,16 @@ impl Workers {
             .and_then(|origin| world.entities.get(*origin))
             .is_some_and(|origin| has_tag(world.get_def_for_entity(origin), "fish"));
 
-        let worker = world.entities.get_mut(id).expect("worker exists");
-        worker.facing_milli_deg = bearing;
         if needs_hunt {
+            let worker = world.entities.get_mut(id).expect("worker exists");
+            worker.facing_milli_deg = bearing;
             worker.action = Action::Attacking;
             worker.target_entity_id = Some(target_id);
             return;
         }
+        let work = world.occupied_gather_work(worker.owner_id, target_id, kind, work);
+        let worker = world.entities.get_mut(id).expect("worker exists");
+        worker.facing_milli_deg = bearing;
         worker.gather_accum_milli += work;
         let mut taken = 0;
         if worker.gather_accum_milli >= MILLI_TILE {
