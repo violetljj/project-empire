@@ -9,6 +9,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { promisify } from 'node:util';
 import { cargoEnvironmentForCheckout } from '../build-cache/env.mjs';
+import { JobQueue } from '../job-lock/queue.mjs';
 import { checkBuildCheckout } from './checkout-policy.mjs';
 import { beginCheckTrace } from './check-trace.mjs';
 
@@ -185,7 +186,7 @@ function savedSize(raw, generation, sweep, now) {
   }
 }
 
-export async function recentSweepMinutes(target, nativeDebug, {
+async function sweepWindow(target, nativeDebug, limitsOnly, {
   now = Date.now(), freeBytes = volumeFreeBytes, targetBytes = targetSizeBytes, outputsChanged = false,
 } = {}) {
   const free = await freeBytes(target);
@@ -198,10 +199,14 @@ export async function recentSweepMinutes(target, nativeDebug, {
     await mkdir(directory, { recursive: true });
     await atomicFile(generationFile, generation);
   }
-  if (nativeDebug || free < minFreeBytes) return null;
-  const sweep = await lastSweepTime(directory);
-  const age = now - sweep;
-  if (!(age >= 0 && age < sweepIntervalMs)) return null;
+  if (nativeDebug) return null;
+  if (free < minFreeBytes) return limitsOnly ? 'low-volume' : null;
+  const lastSuccess = await lastSweepTime(directory);
+  const age = now - lastSuccess;
+  if (!limitsOnly && !(age >= 0 && age < sweepIntervalMs)) return null;
+  // A blocked client may have no successful sweep yet, but it may never
+  // suppress the free-space or target-size limit.
+  const sweep = lastSuccess ?? 0;
   const record = join(directory, 'target-size.json');
   let size;
   if (!outputsChanged) {
@@ -218,20 +223,80 @@ export async function recentSweepMinutes(target, nativeDebug, {
       size = await targetBytes(target);
     }
   }
-  return size > maxTargetBytes ? null : Math.floor(age / minuteMs);
+  if (size > maxTargetBytes) return limitsOnly ? 'large-target' : null;
+  return limitsOnly ? 'normal' : Math.floor(age / minuteMs);
+}
+
+export function recentSweepMinutes(target, nativeDebug, options) {
+  return sweepWindow(target, nativeDebug, false, options);
 }
 
 async function clientIdentity(path) {
   try {
     const exe = await stat(path, { bigint: true });
-    return `${exe.ino}:${exe.size}:${exe.mtimeNs}`;
+    return `${exe.ino}:${exe.size}:${exe.mtimeNs}:${exe.ctimeNs}`;
   } catch (error) {
     if (error.code === 'ENOENT') return null;
-    console.error('[desktop-cache] could not identify the desktop executable:', error.message);
+    console.error(`[desktop-cache] could not identify ${path}:`, error.message);
   }
 }
 
-async function afterBuild(checkout, target, trace, nativeDebug, env, action, code) {
+async function cleanReceipt(path) {
+  const raw = await readOptional(path);
+  return raw && JSON.parse(raw);
+}
+
+export async function afterBuild(checkout, target, trace, nativeDebug, env, action, code, { age = null, limits } = {}) {
+  const directory = join(target, '.desktop-cache');
+  const receipt = join(directory, 'last-clean.json');
+  const requestedAt = Date.now();
+  const blocked = last => last?.status === 'missing-client' && last.cleanExit === 76;
+  const recent = minutes => console.error(`[desktop-cache] skipped (last sweep ${minutes} min ago)`);
+  // The healthy hot path reads one small receipt and does not take a mutex.
+  if (age !== null && !nativeDebug) {
+    try { if (!blocked(await cleanReceipt(receipt))) return recent(age); }
+    catch (error) { console.error('[desktop-cache] could not read the last cleanup receipt; running cleanup:', error.message); }
+  }
+  // A second automatic cleanup must observe the first one's receipt. Use the
+  // existing OS-released queue mutex, scoped to this cache (not the job lease).
+  const serial = await JobQueue.open(directory);
+  return serial.update(async () => {
+    let inputs, pressure;
+    if (!nativeDebug) {
+      try {
+        const last = await cleanReceipt(receipt);
+        if (age !== null && !blocked(last)) return recent(age);
+        if (last?.status === 'completed' && Date.parse(last.finishedAt) >= requestedAt) {
+          const updated = await recentSweepMinutes(target, false, limits);
+          if (updated !== null) return recent(updated);
+        }
+        const [client, traceFile, sweep] = await Promise.all([join(target, 'debug/empire-client.exe'),
+          join(directory, 'client-debug.jsonl'), join(directory, 'last-successful-sweep')].map(clientIdentity));
+        if (![client, traceFile, sweep].includes(undefined)) inputs = { client, traceFile, sweep };
+        if (blocked(last) && inputs) {
+          if (age !== null && sweep && sweep !== last.inputs.sweep) {
+            // An explicit clean settled the outstanding graph; keep its original failure for diagnosis.
+            await atomicFile(receipt, JSON.stringify({ ...last, status: 'resolved', resolvedBy: 'successful cache sweep' }, null, 2) + '\n');
+            return recent(age);
+          }
+          if (client === last.inputs.client && traceFile === last.inputs.traceFile && sweep === last.inputs.sweep) {
+            pressure = age === null ? await sweepWindow(target, false, true, limits) : 'normal';
+            if (pressure === 'normal' || pressure === last.pressure) {
+              if (pressure !== last.pressure) await atomicFile(receipt, JSON.stringify({ ...last, pressure }, null, 2) + '\n');
+              console.error(`[desktop-cache] skipped: desktop fingerprint still missing; receipt ${receipt}`);
+              return;
+            }
+          }
+        }
+      } catch (error) {
+        console.error('[desktop-cache] could not verify the previous missing-client proof; running cleanup:', error.message);
+      }
+    }
+    return runCleanup(checkout, target, trace, nativeDebug, env, action, code, inputs, pressure, limits);
+  });
+}
+
+async function runCleanup(checkout, target, trace, nativeDebug, env, action, code, inputs, pressure, limits) {
   const directory = join(target, '.desktop-cache');
   const pending = join(directory, 'pending');
   const request = join(pending, randomUUID() + '.json');
@@ -247,13 +312,19 @@ async function afterBuild(checkout, target, trace, nativeDebug, env, action, cod
     if (nativeDebug) args.push('-BuildTrace', canonical);
     const cleaner = spawn('pwsh', args, { cwd: checkout, env, windowsHide: true, stdio: ['ignore', 'pipe', process.stderr] });
     const exit = completed(cleaner);
+    let missing;
     for await (const line of createInterface({ input: cleaner.stdout, crlfDelay: Infinity })) {
       console.error(line);
+      if (line.startsWith('[desktop-cache-missing] ')) missing = line.slice('[desktop-cache-missing] '.length);
       const deferred = /Deferred: (\d+) busy Cargo profiles, (\d+) in-use units/.exec(line);
       if (deferred) { result.busyProfiles = Number(deferred[1]); result.lockedUnits = Number(deferred[2]); }
     }
     result.cleanExit = await exit;
     result.status = result.cleanExit === 0 ? 'completed' : result.cleanExit === 75 ? 'deferred' : 'failed';
+    if (result.cleanExit === 76 && missing && inputs && !nativeDebug) {
+      pressure ??= await sweepWindow(target, false, true, limits);
+      Object.assign(result, { status: 'missing-client', missing, inputs, pressure, retry: 'desktop rebuild, changed trace or clean:cache' });
+    }
     if (result.status === 'deferred') result.retry = 'next managed build or clean:cache';
   } catch (error) {
     result.status = 'failed';
@@ -273,6 +344,7 @@ async function afterBuild(checkout, target, trace, nativeDebug, env, action, cod
   }
   await atomicFile(receipt, JSON.stringify(result, null, 2) + '\n');
   console.error(`[desktop-cache] cleanup ${result.status}; ${result.retry ? 'retry on ' + result.retry + '; ' : ''}receipt ${receipt}${result.error ? ' (' + result.error + ')' : ''}`);
+  return result.status;
 }
 
 async function run() {
@@ -351,8 +423,7 @@ async function run() {
         });
       }
       catch (error) { console.error('[desktop-cache] could not check sweep thresholds; running cleanup:', error.message); }
-      if (age === null) await afterBuild(checkout, target, trace, nativeDebug, env, action, code);
-      else console.error(`[desktop-cache] skipped (last sweep ${age} min ago)`);
+      await afterBuild(checkout, target, trace, nativeDebug, env, action, code, { age });
     }
     catch (error) { console.error('[desktop-cache] could not record cleanup:', error.message); }
   }
