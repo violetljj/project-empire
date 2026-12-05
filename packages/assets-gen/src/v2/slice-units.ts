@@ -39,7 +39,7 @@ export const desktopShipModels = [
 export const desktopLandUnitModels = [
   unit('trade_cart', 'steppe_nomad', 'feudal', 'cavalry_siege', [0.9799, 2.2501]),
   unit('field_pioneer', 'west_europe', 'castle', 'infantry', [0.5816, 0.4805]),
-  unit('hospitaller_standard', 'steppe_nomad', 'castle', 'infantry', [0.6910, 0.3166]),
+  unit('hospitaller_standard', 'steppe_nomad', 'castle', 'infantry', [0.5771, 0.2770]),
 ];
 
 export const desktopSliceUnitModels = [...desktopShipModels, ...desktopLandUnitModels];

@@ -8,6 +8,16 @@ import task264_review as studio
 from task264_fix_review import load_image
 
 
+def dominant_bones(glb,binding):
+    doc = glb.document
+    attrs = doc["meshes"][binding["mesh"]]["primitives"][binding["primitive"]]["attributes"]
+    joint,weight = (glb.array(attrs[key]) for key in ("JOINTS_0","WEIGHTS_0"))
+    strongest = np.take_along_axis(joint,weight.argmax(axis=1)[:,None],axis=1)[:,0]
+    skin = doc["skins"][doc["nodes"][binding["node"]]["skin"]]
+    names = np.asarray([doc["nodes"][i]["name"] for i in skin["joints"]])
+    return names[strongest]
+
+
 class LandVat:
     def __init__(self,folder,meta,glb):
         self.count = meta["vertices"]
@@ -18,17 +28,8 @@ class LandVat:
         self.low = np.asarray(meta["bounds"]["min"],np.float32)
         self.span = np.asarray(meta["bounds"]["max"],np.float32)-self.low
         self.clips = {c["name"]:c for c in meta["clips"]}
-        labels = []
         doc = glb.document
-        for p in meta["primitives"]:
-            attrs = doc["meshes"][p["mesh"]]["primitives"][p["primitive"]]["attributes"]
-            joint = glb.array(attrs["JOINTS_0"])
-            weight = glb.array(attrs["WEIGHTS_0"])
-            strongest = np.take_along_axis(joint,weight.argmax(axis=1)[:,None],axis=1)[:,0]
-            skin = doc["skins"][doc["nodes"][p["node"]]["skin"]]
-            names = np.asarray([doc["nodes"][i]["name"] for i in skin["joints"]])
-            labels.append(names[strongest])
-        self.bones = np.concatenate(labels)
+        self.bones = np.concatenate([dominant_bones(glb,p) for p in meta["primitives"]])
         self.faces = np.concatenate([glb.array(doc["meshes"][p["mesh"]]["primitives"][p["primitive"]]["indices"])
                                      .reshape(-1,3).astype(np.int32)+p["vertexOffset"] for p in meta["primitives"]])
 
@@ -105,11 +106,11 @@ def render(scene,path,width,height):
     return load_image(path)
 
 
-def mask(geometry,view,gain,floor):
+def mask(geometry,view,gain,floor,*,x_bounds=None):
     # The cart can be considerably wider than 24 pixels when its height is
     # normalized. Keep the entire native-width image in the 24-pixel-high strip.
     triangles = (geometry @ np.asarray(view).T)[:,:,:2]
-    x_min,x_max = triangles[:,:,0].min(),triangles[:,:,0].max()
+    x_min,x_max = (triangles[:,:,0].min(),triangles[:,:,0].max()) if x_bounds is None else x_bounds
     width = int(np.ceil((x_max-x_min)*gain))+2
     scale = 5
     xy = np.empty_like(triangles)
