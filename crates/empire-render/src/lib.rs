@@ -10,6 +10,7 @@ use bevy::render::{
 };
 
 mod actors;
+mod afloat;
 mod battlefield;
 mod building_atlas;
 mod canopy;
