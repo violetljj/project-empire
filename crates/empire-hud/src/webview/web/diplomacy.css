@@ -98,6 +98,14 @@ li:is([data-relation="ally"], [data-relation="vassal"]) .realm-tag { color: var(
 .region-values { min-width: 0; overflow: hidden; color: var(--ui-ink-3); font-size: var(--ui-fs-meta); white-space: nowrap; text-overflow: ellipsis; }
 .region-owner { grid-column: 3; color: var(--ui-ink-2); font-size: var(--ui-fs-meta); white-space: nowrap; }
 .region-owner[data-ours] { color: var(--gold-hi); }
+/* An occupation: the holder's ink and the title's alternate down the edge, the minimap's hatch and the
+ * ground's border in the same two colours. */
+.region-list button[data-occupied] { position: relative; box-shadow: none; }
+.region-list button[data-occupied]::before {
+  content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 3px; border-radius: 2px 0 0 2px;
+  background: repeating-linear-gradient(180deg, var(--ink) 0 6px, var(--title) 6px 12px);
+}
+.region-occupied { grid-column: 1 / -1; color: var(--ui-ink-3); font-size: var(--ui-fs-meta); line-height: 1.4; }
 .region-take { grid-column: 1 / -1; color: var(--ui-danger-text); font-size: var(--ui-fs-meta); font-variant-numeric: tabular-nums; }
 .region-take[data-ours] { color: var(--gold-hi); }
 .region-meter {
@@ -141,6 +149,12 @@ li:is([data-relation="ally"], [data-relation="vassal"]) .realm-tag { color: var(
 .terms-stakes dd { display: flex; flex-wrap: wrap; gap: 6px 14px; margin: 0; }
 .stake { display: inline-flex; align-items: baseline; gap: 8px; color: var(--ui-ink); font: 500 15px/1.3 var(--font-display); letter-spacing: .06em; }
 .stake i { color: var(--ui-ink-2); font: 400 var(--ui-fs-meta)/1 var(--font-sans); font-style: normal; letter-spacing: 0; font-variant-numeric: tabular-nums; }
+/* The signature's gain, as one plain sentence under the stakes. */
+.stakes-gain { margin: 1px 0 0; color: var(--gold-hi); font-size: var(--ui-fs-meta); line-height: 1.45; }
+/* The same ledger inside a realm row, before its terms. */
+.realm-list > li > .realm-stakes { grid-column: 1 / -1; margin-top: 10px; padding-top: 9px; }
+.realm-stakes > div { grid-template-columns: 4.6em 1fr; }
+.realm-stakes .stake { font-size: 14px; }
 .terms-foot { display: flex; align-items: center; gap: 8px; margin-top: 14px; }
 .terms-foot button {
   min-height: 30px; padding: 0 18px; border: 0; border-radius: 8px; cursor: pointer;

@@ -42,6 +42,7 @@ fn an_occupier_demands_title_and_the_loser_discounts_only_known_lost_land() {
         capture_tile: Vec2i { x: 1, y: 1 },
         owner_player_id: Some(1),
         controller_player_id: Some(0),
+        occupied_value_permille: Some(500),
     }]);
     let legacy = Controller::new(Personality::default());
     let occupied = legacy.clone().with_occupation_cost(Some(250));

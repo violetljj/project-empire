@@ -604,6 +604,12 @@ if (host) {
         { playerId: 2, civId: 'steppe_khanate', civ: '苍原汗国', relation: 'war', weariness: 71, power: 5_310, defeated: false }],
       offers: [] } };
   demos['demo-realms'] = realms;
+  // Limited war: the khanate sits on our gold field but has walked off, so it is coming home; we sit on
+  // its pasture at half yield, and its riders are back to reclaim it. Fealty would sign the pasture over.
+  const occupiedRegions = demoRegions.map(g => g.id === 'north_gold' ? { ...g, controllerPlayerId: 2, occupiedValuePermille: 500, capture: { playerId: 0, progressPermille: 340, contested: false } }
+    : g.id === 'steppe_pasture' ? { ...g, controllerPlayerId: 0, occupiedValuePermille: 500, capture: { playerId: 2, progressPermille: 180, contested: false } }
+    : g.id === 'capital' || g.id === 'jade_pass' ? { ...g, controllerPlayerId: g.ownerPlayerId } : g);
+  demos['demo-occupied'] = { ...realms, regions: occupiedRegions };
   // Ages and mechanics: the khanate two thirds of the way to feudal on plunder and food, herds and a camp
   // on the move, the economy handed to the deputy; Aegis ready to advance on prosperity with a branch.
   demos['demo-steppe'] = { ...demos['demo-hegemony'], civId: 'steppe_khanate', delegation: { economy: true, military: false, diplomacy: false },
@@ -629,11 +635,11 @@ if (host) {
     mechanics: { plunderBalance: 0, pastures: [], packedBuildingCount: 0,
       ageProgress: { targetAge: 'castle', current: 2_400, threshold: 2_400, sources: [{ kind: 'prosperity', points: 2_400 }] },
       pendingAgeBranch: { targetAge: 'castle', choices: [{ id: 'knights', displayName: '骑士团' }, { id: 'monastic', displayName: '修道会' }] } } };
-  demos['demo-terms'] = { ...realms, diplomacy: { ...realms.diplomacy, offers: [
+  demos['demo-terms'] = { ...realms, regions: occupiedRegions, diplomacy: { ...realms.diplomacy, offers: [
     { id: 41, from: 2, civId: 'steppe_khanate', kind: 'vassalage', theyYield: false, cede: ['north_gold'], tribute: [{ regionId: 'ford', gold: 120, seconds: 60 }], ratePct: 15, expiresTick: 21_400 + 22 * 20 },
     { id: 40, from: 2, civId: 'steppe_khanate', kind: 'peace', theyYield: false, cede: ['ford'], expiresTick: 21_400 + 9 * 20 }] } };
-  demos['demo-terms-favour'] = { ...realms, diplomacy: { ...realms.diplomacy, offers: [
-    { id: 52, from: 2, civId: 'steppe_khanate', kind: 'peace', theyYield: true, cede: ['steppe_pasture'], tribute: [{ regionId: 'steppe_pasture', gold: 80, seconds: 60 }], expiresTick: 21_400 + 27 * 20 }] } };
+  demos['demo-terms-favour'] = { ...realms, regions: occupiedRegions, diplomacy: { ...realms.diplomacy, offers: [
+    { id: 52, from: 2, civId: 'steppe_khanate', kind: 'peace', theyYield: true, cede: ['steppe_pasture'], expiresTick: 21_400 + 27 * 20 }] } };
   // The archive: a quick save, two autosaves and two named saves; the list arrives after opening.
   const day = Date.parse('2026-12-04T09:00:00+08:00');
   const saves = [
@@ -657,7 +663,7 @@ if (host) {
       render({ ...demos[name], paused: true, saves: name === 'demo-archive-empty' ? [] : saves, civNames });
     }
     if (name.startsWith('demo-hegemony') && name !== 'demo-hegemony-win') document.getElementById('hegemony-chip').click();
-    if (name === 'demo-realms') document.getElementById('realms-chip').click();
+    if (name === 'demo-realms' || name === 'demo-occupied') document.getElementById('realms-chip').click();
     if (name === 'demo-steppe') mechanics.open.deputy();
     if (name === 'demo-aegis-ready') mechanics.open.ledger();
   };
