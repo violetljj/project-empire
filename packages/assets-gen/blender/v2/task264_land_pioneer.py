@@ -222,7 +222,7 @@ def working_pose(name, phase):
     return engage, (66 if name=="gather" else 82) + (159 if name=="gather" else 151)*sweep, sweep
 
 
-def pose_tools(rig, body):
+def pose_tools(rig, body, *, ground_walk=False):
     scene = bpy.context.scene
     anim = rig.animation_data
     rest = rig.data.bones
@@ -286,12 +286,11 @@ def pose_tools(rig, body):
                 limbs += left
             for joint in limbs:
                 joint.keyframe_insert("rotation_quaternion",frame=f,group=joint.name)
-            if name=="death":
-                # The strapped load and the relocated tool, not the villager's old hand axe,
-                # determine the contact plane as the figure lands.
+            if name=="death" or (ground_walk and name=="walk"):
+                # Contact follows the fitted soles and carried tools as the worker moves.
                 bpy.context.view_layer.update()
-                fallen = body.evaluated_get(bpy.context.evaluated_depsgraph_get())
-                root.location -= rest_up * min(v.co.z for v in fallen.data.vertices)
+                posed = body.evaluated_get(bpy.context.evaluated_depsgraph_get())
+                root.location -= rest_up * min(v.co.z for v in posed.data.vertices)
                 root.keyframe_insert("location",frame=f,group="Root")
         _curve_interpolation(anim)
         anim.action = None
@@ -310,8 +309,13 @@ def build(output_dir: Path, *, threads=2):
     rig.data.pose_position = "REST"
     rig["right_grip_point"] = tuple(HAND)
     body = dress(rig)
+    finish_pioneer(body,rig,output_dir,IDENTITY,SCRATCH,MOTION_SOURCES/"v2_villager_west_europe.glb")
+
+
+def finish_pioneer(body,rig,output_dir,identity,scratch,motion_source,*,ground_walk=False):
+    """Fit the retained locomotion to the worker, then bake its world-space tool contacts."""
     fit_rig(body,rig)
-    with TemporaryDirectory(dir=SCRATCH) as work:
+    with TemporaryDirectory(dir=scratch) as work:
         stage = Path(work)
         mask = stage/"pioneer-ao.png"
         bake_scene_geometry(body,mask,resolution=512,ao_strength=.65)
@@ -319,16 +323,15 @@ def build(output_dir: Path, *, threads=2):
         for mat in body.data.materials:
             mat.use_backface_culling = True
         rig.data.pose_position = "POSE"
-        source = MOTION_SOURCES/"v2_villager_west_europe.glb"
-        retarget_villager(rig,body,source,names=tuple(MOVES),feet_only=True)
-        pose_tools(rig,body)
+        retarget_villager(rig,body,motion_source,names=tuple(MOVES),feet_only=True)
+        pose_tools(rig,body,ground_walk=ground_walk)
         select(body,rig)
         pack_png_textures(768)
-        raw = stage/(IDENTITY+"-raw.glb")
+        raw = stage/(identity+"-raw.glb")
         bpy.ops.export_scene.gltf(filepath=str(raw),export_format="GLB",use_selection=True,
                                   export_vertex_color="NONE",export_tangents=True,export_yup=True,
                                   export_skins=True,export_force_sampling=True,export_animation_mode="ACTIONS")
-        packed = stage/(IDENTITY+".glb")
+        packed = stage/(identity+".glb")
         report = combine(raw,packed,density=.8)
         glb,info = verify_glb(packed,6000)
         primitive, = glb["meshes"][0]["primitives"]
@@ -336,8 +339,8 @@ def build(output_dir: Path, *, threads=2):
                 or primitive["extras"].get("empireTeamColorAttribute")!="COLOR_0.r"):
             raise ValueError("Pioneer lost a clip, the ambient UV or the packed team-color mask")
         bake_vat(packed,archive=stage/"vat",desktop=stage/"vat")
-        publish(packed, stage/"vat"/IDENTITY, output_dir)
-        print(f"PIONEER {IDENTITY}: {info}, team triangles={report['teamTriangles']}",flush=True)
+        publish(packed, stage/"vat"/identity, output_dir)
+        print(f"PIONEER {identity}: {info}, team triangles={report['teamTriangles']}",flush=True)
 
 
 if __name__ == "__main__":

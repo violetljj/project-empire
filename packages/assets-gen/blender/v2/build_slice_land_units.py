@@ -9,8 +9,11 @@ import sys
 HERE = Path(__file__).resolve().parent
 AUTHORING = HERE / "authoring" / "desktop"
 UNITS = {
+    "v2_trade_cart_west_europe": "task264_west_cart",
     "v2_trade_cart_steppe_nomad": "task264_land_cart",
     "v2_field_pioneer_west_europe": "task264_land_pioneer",
+    "v2_field_pioneer_steppe_nomad": "task264_steppe_pioneer",
+    "v2_hospitaller_standard_west_europe": "task264_west_medic",
     "v2_hospitaller_standard_steppe_nomad": "task264_land_hospitaller",
 }
 

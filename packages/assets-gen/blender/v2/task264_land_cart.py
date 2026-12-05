@@ -137,7 +137,7 @@ def lower(pose,legs,t):
         folded_leg(pose,name,stance,y+shift,z+.20*t,.27*t)
 
 
-def animate(rig,legs,body,sole):
+def animate(rig,legs,body,sole,*,wheel_floor=None):
     pose=rig.pose.bones
     for bone in pose:bone.rotation_mode="XYZ"
     rig.animation_data_create()
@@ -170,6 +170,8 @@ def animate(rig,legs,body,sole):
                     pose["Nape"].rotation_euler.x=-.25*swell
                     pose["Neck"].rotation_euler.x+=.15*swell
                     pose["EarR"].rotation_euler.z-=.27*swell
+            if wheel_floor is not None:
+                pose["Cart"].location.z=-wheel_floor(pose["WheelR"].rotation_euler.x)
             bpy.context.view_layer.update()
             evaluated=body.evaluated_get(bpy.context.evaluated_depsgraph_get()).data
             floor=(min(v.co.z for v in evaluated.vertices) if clip=="death"
@@ -180,6 +182,8 @@ def animate(rig,legs,body,sole):
                 if bone.name=="Torso":
                     bone.keyframe_insert("location",frame=i+1,group=bone.name)
                     bone.keyframe_insert("scale",frame=i+1,group=bone.name)
+                elif bone.name=="Cart" and wheel_floor is not None:
+                    bone.keyframe_insert("location",frame=i+1,group=bone.name)
     rig.animation_data.action=None
     clear_pose(pose)
     scene.frame_set(1)
@@ -204,12 +208,16 @@ def build(output_dir: Path, *, threads=2):
         rigid(obj,"Cart",list(range(len(obj.data.vertices))))
     for obj in [wagon,*new]:obj.data.transform(transform)
     extend_rig(rig,transform,axle)
-    animate(rig,legs,body,sole)
+    publish_cart(ID,output_dir,scratch,body,rig,legs,sole,wagon,new,scale*.337)
+
+
+def publish_cart(identity,output_dir,scratch,body,rig,legs,sole,wagon,new,wheel_radius,*,wheel_floor=None):
+    animate(rig,legs,body,sole,wheel_floor=wheel_floor)
     # Join into the ox as the active object so the existing multiweight skin survives.
     activate(body,wagon,*sorted(new,key=lambda o:o.name))
     bpy.context.view_layer.objects.active=body
     bpy.ops.object.join()
-    body.name=ID
+    body.name=identity
     center_y=(min(v.co.y for v in body.data.vertices)+max(v.co.y for v in body.data.vertices))*.5
     shift=Matrix.Translation((0,-center_y,0))
     body.data.transform(shift)
@@ -232,21 +240,21 @@ def build(output_dir: Path, *, threads=2):
             export_texcoords=True,export_normals=True,export_tangents=True,export_vertex_color="NONE",
             export_animation_mode="ACTIONS",export_force_sampling=True,export_skins=True)
         verify_glb(raw,6000)
-        packed=folder/(ID+".glb")
+        packed=folder/(identity+".glb")
         report=combine(raw,packed,density=.72)
         doc,_=verify_glb(packed,6000)
         prim,=doc["meshes"][0]["primitives"]
         if (set(CLIPS)!={a["name"] for a in doc["animations"]} or "TEXCOORD_1" not in prim["attributes"]
                 or not report["teamTriangles"]):
-            raise ValueError(f"{ID}: incomplete VAT, UV or team binding")
+            raise ValueError(f"{identity}: incomplete VAT, UV or team binding")
         bake=folder/"vat"
         bake_vat(packed,archive=bake,desktop=bake)
-        metadata=json.loads((bake/ID/"vat.json").read_bytes())
+        metadata=json.loads((bake/identity/"vat.json").read_bytes())
         if metadata["bounds"]["min"][1] < -.001:
-            raise ValueError(f"{ID}: a baked pose went below ground: {metadata['bounds']['min'][1]}")
-        publish(packed, bake/ID, output_dir)
-    print(f"TRADE CART {ID}: {report['triangles']} triangles, {report['teamTriangles']} team triangles, "
-          f"wheel radius {scale*.337:.5f} tiles",flush=True)
+            raise ValueError(f"{identity}: a baked pose went below ground: {metadata['bounds']['min'][1]}")
+        publish(packed, bake/identity, output_dir)
+    print(f"TRADE CART {identity}: {report['triangles']} triangles, {report['teamTriangles']} team triangles, "
+          f"wheel radius {wheel_radius:.5f} tiles",flush=True)
 
 
 if __name__=="__main__":
