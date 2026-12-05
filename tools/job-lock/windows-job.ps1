@@ -1,10 +1,12 @@
-param([Parameter(Mandatory = $true)][string] $ControlPipe)
+[CmdletBinding(DefaultParameterSetName = 'Run')]
+param(
+    [Parameter(Mandatory = $true, Position = 0, ParameterSetName = 'Run')][string] $ControlPipe,
+    [Parameter(Mandatory = $true, ParameterSetName = 'Build')][string] $OutputAssembly
+)
 
 $ErrorActionPreference = 'Stop'
-$jobCommand = $env:EMPIRE_JOB_LOCK_COMMAND_LINE
-Remove-Item -LiteralPath Env:EMPIRE_JOB_LOCK_COMMAND_LINE
 
-Add-Type -TypeDefinition @'
+$source = @'
 using System;
 using System.ComponentModel;
 using System.IO;
@@ -108,6 +110,23 @@ public static class EmpireJob
         } while (usage.ActiveProcesses != 0);
     }
 
+    public static int Main(string[] args)
+    {
+        try
+        {
+            string command = Environment.GetEnvironmentVariable("EMPIRE_JOB_LOCK_COMMAND_LINE");
+            Environment.SetEnvironmentVariable("EMPIRE_JOB_LOCK_COMMAND_LINE", null);
+            if (args.Length != 1 || String.IsNullOrEmpty(command))
+                throw new ArgumentException("Expected a control pipe and EMPIRE_JOB_LOCK_COMMAND_LINE.");
+            return Run(args[0], command);
+        }
+        catch (Exception error)
+        {
+            Console.Error.WriteLine("[job-lock] " + error);
+            return 1;
+        }
+    }
+
     public static int Run(string pipe, string command)
     {
         using (var channel = new NamedPipeClientStream(".", pipe, PipeDirection.InOut))
@@ -175,4 +194,9 @@ public static class EmpireJob
 }
 '@
 
-exit ([EmpireJob]::Run($ControlPipe, $jobCommand))
+if ($PSCmdlet.ParameterSetName -eq 'Build') {
+    Add-Type -TypeDefinition $source -OutputAssembly $OutputAssembly -OutputType ConsoleApplication
+} else {
+    Add-Type -TypeDefinition $source
+    exit ([EmpireJob]::Main([string[]]@($ControlPipe)))
+}
