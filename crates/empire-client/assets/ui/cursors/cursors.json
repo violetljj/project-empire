@@ -1,0 +1,170 @@
+{
+  "default": {
+    "file32": "32/default.png",
+    "file48": "48/default.png",
+    "hotspot": [
+      2,
+      2
+    ]
+  },
+  "pan": {
+    "file32": "32/pan.png",
+    "file48": "48/pan.png",
+    "hotspot": [
+      16,
+      16
+    ]
+  },
+  "attack": {
+    "file32": "32/attack.png",
+    "file48": "48/attack.png",
+    "hotspot": [
+      16,
+      16
+    ]
+  },
+  "counter_attack": {
+    "file32": "32/counter_attack.png",
+    "file48": "48/counter_attack.png",
+    "hotspot": [
+      16,
+      16
+    ]
+  },
+  "rally": {
+    "file32": "32/rally.png",
+    "file48": "48/rally.png",
+    "hotspot": [
+      2,
+      2
+    ]
+  },
+  "flare": {
+    "file32": "32/flare.png",
+    "file48": "48/flare.png",
+    "hotspot": [
+      16,
+      16
+    ]
+  },
+  "invalid": {
+    "file32": "32/invalid.png",
+    "file48": "48/invalid.png",
+    "hotspot": [
+      2,
+      2
+    ]
+  },
+  "chop": {
+    "file32": "32/chop.png",
+    "file48": "48/chop.png",
+    "hotspot": [
+      2,
+      2
+    ]
+  },
+  "mine": {
+    "file32": "32/mine.png",
+    "file48": "48/mine.png",
+    "hotspot": [
+      2,
+      2
+    ]
+  },
+  "gather": {
+    "file32": "32/gather.png",
+    "file48": "48/gather.png",
+    "hotspot": [
+      2,
+      2
+    ]
+  },
+  "fish": {
+    "file32": "32/fish.png",
+    "file48": "48/fish.png",
+    "hotspot": [
+      2,
+      2
+    ]
+  },
+  "build": {
+    "file32": "32/build.png",
+    "file48": "48/build.png",
+    "hotspot": [
+      2,
+      2
+    ]
+  },
+  "repair": {
+    "file32": "32/repair.png",
+    "file48": "48/repair.png",
+    "hotspot": [
+      2,
+      2
+    ]
+  },
+  "garrison": {
+    "file32": "32/garrison.png",
+    "file48": "48/garrison.png",
+    "hotspot": [
+      2,
+      2
+    ]
+  },
+  "escort": {
+    "file32": "32/escort.png",
+    "file48": "48/escort.png",
+    "hotspot": [
+      2,
+      2
+    ]
+  },
+  "trade": {
+    "file32": "32/trade.png",
+    "file48": "48/trade.png",
+    "hotspot": [
+      2,
+      2
+    ]
+  },
+  "heal": {
+    "file32": "32/heal.png",
+    "file48": "48/heal.png",
+    "hotspot": [
+      2,
+      2
+    ]
+  },
+  "convert": {
+    "file32": "32/convert.png",
+    "file48": "48/convert.png",
+    "hotspot": [
+      2,
+      2
+    ]
+  },
+  "land": {
+    "file32": "32/land.png",
+    "file48": "48/land.png",
+    "hotspot": [
+      2,
+      2
+    ]
+  },
+  "move": {
+    "file32": "32/move.png",
+    "file48": "48/move.png",
+    "hotspot": [
+      16,
+      23
+    ]
+  },
+  "deposit": {
+    "file32": "32/deposit.png",
+    "file48": "48/deposit.png",
+    "hotspot": [
+      2,
+      2
+    ]
+  }
+}
