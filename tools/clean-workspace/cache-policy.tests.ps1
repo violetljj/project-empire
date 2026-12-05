@@ -72,6 +72,72 @@ try {
     $done = Invoke-CachePolicy -Workspace $workspace
     Assert-Cache ($done.groups -eq 1 -and -not (Test-Path -LiteralPath (Split-Path $s1))) 'Remove the retired session, its lock and the resulting empty bucket.'
     Assert-Cache ((Invoke-CachePolicy -Workspace $workspace).groups -eq 0) 'Repeated cleanup must not remove further units.'
+    $pair = Join-Path $workspace 'check-policy/twin'
+    $checkFixture = @'
+import assert from 'node:assert/strict';
+import { mkdir, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
+const module = pathToFileURL(process.argv[2]);
+const { beginCheckTrace, retainedCheckFamilies } = await import(module);
+const { JobQueue } = await import(new URL('../job-lock/queue.mjs', module));
+const tree = process.argv[3], target = join(tree, 'target'), art = tree+'-art';
+const queue = await JobQueue.open(join(tree, 'fixture-queue'));
+await queue.update(jobs => jobs.push({id:'fixture',name:'check',ownerPid:process.pid,slots:2}));
+process.env.EMPIRE_JOB_LOCK_LEASE = JSON.stringify({id:'fixture',directory:queue.directory});
+const roots = ['empire-client','focus-a','focus-b'];
+for (const checkout of [tree, art]) {
+  await mkdir(join(checkout, 'crates'), { recursive: true });
+  await writeFile(join(checkout, 'Cargo.lock'), 'original');
+}
+async function unit(checkout, pkg, ids, success = true) {
+  const publish = await beginCheckTrace('check',['check','--jobs','8'],target,checkout);
+  assert.equal((await retainedCheckFamilies(tree)).publishing, true);
+  const trace = [];
+  for (const id of [ids].flat()) {
+    const folder = join(target, 'debug/build',pkg,id,'out');
+    await mkdir(folder, { recursive: true });
+    const file = join(folder, pkg+'.rmeta');
+    await writeFile(file, 'metadata');
+    trace.push(JSON.stringify({reason:'compiler-artifact',profile:{test:false},target:{name:pkg,kind:[pkg===roots[0]?'bin':'lib']},
+      executable:null,manifest_path:join(checkout,'crates',pkg,'Cargo.toml'),filenames:[file]}));
+  }
+  await publish(trace,success,writeFile);
+}
+const mainIds = [['1'.repeat(16)], ['2'.repeat(16),'3'.repeat(16)], ['4'.repeat(16)]];
+const artIds = [['a'.repeat(16)], ['b'.repeat(16),'c'.repeat(16)], ['d'.repeat(16)]];
+async function currentUnits(checkout, ids) {
+  await Promise.all([unit(checkout,roots[0],ids[0]),unit(checkout,roots[1],ids[1])]);
+  await unit(checkout,roots[2],ids[2]);
+  return ids.flatMap((group,i)=>group.map(id=>roots[i]+'/'+id)).sort();
+}
+await unit(tree,roots[1],'6'.repeat(16));
+await unit(art,roots[1],'7'.repeat(16));
+const mainExpected = await currentUnits(tree,mainIds);
+const artExpected = await currentUnits(art,artIds);
+await unit(tree,roots[0],'5555555555555555',false);
+for(const args of [['check','--release'],['check','--target','wasm32-unknown-unknown'],['check','--tests'],['check','--no-default-features']]) {
+  assert.equal(await beginCheckTrace('check',args,target,tree),undefined);
+}
+const chosen = async () => (await retainedCheckFamilies(tree)).families.sort();
+const expected = [...mainExpected,...artExpected].sort();
+assert.deepEqual(await chosen(),expected);
+await writeFile(join(tree,'Cargo.lock'),'new-package-version');
+assert.deepEqual(await chosen(),artExpected);
+await writeFile(join(tree,'Cargo.lock'),'original');
+await writeFile(join(target,'.desktop-cache','check-twin.json'),'{truncated');
+assert.deepEqual(await chosen(),artExpected);
+await currentUnits(tree,mainIds);
+assert.deepEqual(await chosen(),expected);
+await writeFile(join(target,'debug','.cargo-lock'),'');
+'@
+    $checkFixture | & node --input-type=module - (Join-Path $PSScriptRoot 'check-trace.mjs') $pair
+    if ($LASTEXITCODE) { throw 'Check receipt fixture failed.' }
+    $checkClean = Invoke-CachePolicy -Workspace $pair
+    Assert-Cache ($checkClean.groups -eq 3) 'Retain both trees and all fresh families for A after checking unrelated B.'
+    foreach ($oldFamily in 'empire-client/5555555555555555','focus-a/6666666666666666','focus-a/7777777777777777') {
+        Assert-Cache (-not (Test-Path -LiteralPath (Join-Path $pair "target/debug/build/$oldFamily"))) 'The failed target and replaced versions of A must expire.'
+    }
     Write-Host 'PASS newest successful native unit, failed and script units, two finalized sessions across hashes, held locks, scope and reparse safety.'
 } finally {
     if ($held) { $held.Dispose() }
