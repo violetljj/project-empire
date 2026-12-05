@@ -41,6 +41,18 @@ fn is_water(t: TerrainType) -> bool {
     matches!(t, TerrainType::ShallowWater | TerrainType::DeepWater)
 }
 
+/// The water sheet's height at a point, if that point's tile is water.
+pub fn water_surface(map: &MapDocument, x: f32, z: f32) -> Option<f32> {
+    let (w, h) = (map.width, map.height);
+    let (tx, tz) = (x.floor() as i32, z.floor() as i32);
+    if tx < 0 || tz < 0 || tx >= w || tz >= h {
+        return None;
+    }
+    let tile = (tz * w + tx) as usize;
+    map.terrain.get(tile).copied().filter(|&t| is_water(t))?;
+    Some(map.elevation.get(tile).copied().unwrap_or(0) as f32 * ELEVATION_STEP + WATER_SURFACE)
+}
+
 /// Ground height of one tile: its level, with river beds sunk below the water sheet.
 fn tile_height(map: &MapDocument, tile: usize) -> f32 {
     let level = map.elevation.get(tile).copied().unwrap_or(0) as f32 * ELEVATION_STEP;

@@ -12,6 +12,7 @@ use bevy::mesh::MeshTag;
 use bevy::prelude::*;
 use bevy::world_serialization::WorldAssetRoot;
 
+use super::afloat::{self, Hull};
 use super::battlefield::ground_height;
 use super::canopy::{self, Canopy, CanopyInterior};
 use super::houses::{self, HouseLook};
@@ -30,10 +31,10 @@ impl Plugin for ActorsPlugin {
         if super::scene() == super::Scene::Battlefield {
             app.init_resource::<Actors>()
                 .init_resource::<UnitLibrary>()
-                .add_systems(Startup, (feedback::make_kit, placeholder::make_kit))
+                .add_systems(Startup, (feedback::make_kit, placeholder::make_kit, afloat::make_kit))
                 .add_systems(
                     Update,
-                    (reset_map_actors.run_if(resource_exists_and_changed::<BattlefieldMap>), canopy::rebuild.run_if(resource_exists_and_changed::<BattlefieldMap>), load_unit_kinds, sync_actors, canopy::shade_interior, houses::retier, feedback::measure_buildings, feedback::raise_buildings, feedback::sink_corpses).chain(),
+                    (reset_map_actors.run_if(resource_exists_and_changed::<BattlefieldMap>), canopy::rebuild.run_if(resource_exists_and_changed::<BattlefieldMap>), load_unit_kinds, sync_actors, afloat::float_hulls, afloat::draw_wakes, canopy::shade_interior, houses::retier, feedback::measure_buildings, feedback::raise_buildings, feedback::sink_corpses).chain(),
                 );
         }
     }
@@ -594,7 +595,9 @@ fn sync_actors(
                 }
                 let load = e.carrying.map(|load| (load, feedback::spawn_load(&mut commands, &kit, unit, load)));
                 let actor = Actor { unit: true, clip, start, dying: e.activity == DesktopEntityActivity::Death, load, blocked: false, recoil_until: 0.0, pending: None };
-                commands.entity(unit).insert((actor, ActorMark::new(e, false, true, kind.bake.bounds.1.y)));
+                let (low, high) = kind.bake.bounds;
+                let hull = Hull { half_length: (high.z - low.z) / 2.0, half_beam: (high.x - low.x) / 2.0 };
+                commands.entity(unit).insert((actor, hull, ActorMark::new(e, false, true, kind.bake.bounds.1.y)));
                 unit
             }
             Look::Placeholder => {
