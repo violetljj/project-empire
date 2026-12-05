@@ -12,8 +12,10 @@ from pathlib import Path
 import random
 import subprocess
 import sys
+from tempfile import TemporaryDirectory
 import zlib
 
+import feedback
 
 RATE = 48_000
 TAU = math.tau
@@ -36,6 +38,7 @@ MATERIALS = {
 # also vary within each recipe to give adjacent variants different transients.
 # Each tuple describes a start time, material, fundamental frequency and gain.
 RECIPES = {
+    **feedback.IMPACTS,
     "unit.hit": (.30, [(0, "hide", 142, .9), (.013, "iron", 741, .44)]),
     "unit.death": (.58, [(0, "cloth", 142, .50), (.12, "hide", 77, .95), (.22, "stone", 263, .40)]),
     "formation.charge": (.76, [(0, "cloth", 223, .65), (.15, "wood", 187, .42),
@@ -113,6 +116,7 @@ def synthesize(event, seed):
     tempo = 1.0 if bed else rng.uniform(.95, 1.05)
     for position, material, frequency, gain in pattern:
         strike(samples, rng, position * tempo, material, frequency, gain, bed)
+    feedback.friction(samples, event, rng, RATE)
     if not bed:
         fade = round(.01 * RATE)
         for i in range(fade):
@@ -125,23 +129,56 @@ def synthesize(event, seed):
     return pcm.tobytes()
 
 
+def encode(ffmpeg, pcm, dest, seed, gain_db=0.):
+    gain = ["-af", f"volume={gain_db:.6f}dB"] if gain_db else []
+    subprocess.run([
+        ffmpeg, "-nostdin", "-y", "-loglevel", "error",
+        "-f", "s16le", "-ar", str(RATE), "-ac", "1", "-i", "pipe:0", *gain,
+        "-c:a", "libvorbis", "-q:a", "4", "-flags:a", "+bitexact",
+        "-fflags", "+bitexact", "-serial_offset", str(seed & 0x7fff_ffff), str(dest),
+    ], input=pcm, check=True)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--ffmpeg", default="ffmpeg", help="FFmpeg executable with libvorbis")
+    parser.add_argument("--feedback-only", action="store_true", help="Rebuild only the nine selection/order/UI cues")
     args = parser.parse_args()
-    events = json.loads((AUDIO / "manifest.json").read_text(encoding="utf-8"))["events"]
+    manifest = json.loads((AUDIO / "manifest.json").read_text(encoding="utf-8"))
+    events = manifest["events"]
+    # Write legacy effects first: the actual encoded unit.hit pair supplies the
+    # energy reference for either a full rebuild or an incremental feedback run.
     for event, spec in events.items():
+        if args.feedback_only or event in feedback.EVENTS:
+            continue
         for filename in spec["variants"]:
             seed = zlib.crc32(filename.encode("utf-8"))
             pcm = synthesize(event, seed)
             dest = AUDIO / filename
             dest.parent.mkdir(exist_ok=True, parents=True)
-            subprocess.run([
-                args.ffmpeg, "-nostdin", "-y", "-loglevel", "error",
-                "-f", "s16le", "-ar", str(RATE), "-ac", "1", "-i", "pipe:0",
-                "-c:a", "libvorbis", "-q:a", "4", "-flags:a", "+bitexact",
-                "-fflags", "+bitexact", "-serial_offset", str(seed & 0x7fff_ffff), str(dest),
-            ], input=pcm, check=True)
+            encode(args.ffmpeg, pcm, dest, seed)
+
+    hit = events["unit.hit"]
+    hit_db = feedback.reference_energy(args.ffmpeg, AUDIO, hit["variants"])
+    hit_gain = manifest["buses"][hit["bus"]] * hit["volume"]
+    with TemporaryDirectory(dir=AUDIO) as temporary:
+        draft = Path(temporary) / "draft.ogg"
+        for event in feedback.EVENTS:
+            spec = events[event]
+            gain = manifest["buses"][spec["bus"]] * spec["volume"]
+            target = hit_db - 3 + 20*math.log10(hit_gain/gain)
+            for filename in spec["variants"]:
+                dest = AUDIO / filename
+                dest.parent.mkdir(exist_ok=True, parents=True)
+                seed = zlib.crc32(filename.encode("utf-8"))
+                pcm = synthesize(event, seed)
+                encode(args.ffmpeg, pcm, draft, seed)
+                correction = target-feedback.measure(args.ffmpeg, draft)
+                encode(args.ffmpeg, pcm, draft, seed, correction)
+                actual = feedback.measure(args.ffmpeg, draft)
+                if abs(target-actual) > .15:
+                    raise ValueError(f"{filename}: measured {actual:.3f} LUFS, expected {target:.3f}")
+                draft.replace(dest)
 
 
 if __name__ == "__main__":
