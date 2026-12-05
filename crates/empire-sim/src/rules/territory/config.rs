@@ -33,6 +33,32 @@ pub(in crate::rules) struct TerritoryConfig {
     pub tribute_gold: i32,
     pub tribute_interval_ticks: u32,
     pub(super) hegemony: Option<HegemonyThresholds>,
+    #[serde(flatten)]
+    pub(super) occupation: OccupationRules,
+}
+
+#[derive(Debug, Deserialize, PartialEq, Eq)]
+#[serde(default, rename_all = "camelCase")]
+pub(crate) struct OccupationRules {
+    pub reclaim_permille: i32,
+    pub occupied_value_permille: i32,
+    pub reinforce_owned_region_only: bool,
+    pub expedition_weariness_per_pop: i32,
+    pub expedition_weariness_cap: i32,
+    pub occupied_cession_cost_permille: Option<i32>,
+}
+
+impl Default for OccupationRules {
+    fn default() -> Self {
+        Self {
+            reclaim_permille: 0,
+            occupied_value_permille: 1000,
+            reinforce_owned_region_only: false,
+            expedition_weariness_per_pop: 0,
+            expedition_weariness_cap: 0,
+            occupied_cession_cost_permille: None,
+        }
+    }
 }
 
 #[derive(Debug, Deserialize)]
@@ -60,6 +86,14 @@ impl TerritoryConfig {
             .unwrap_or(&value);
         let config = Self::deserialize(params)?;
         if config.capture_ticks == 0
+            || !(0..=1000).contains(&config.occupation.reclaim_permille)
+            || !(0..=1000).contains(&config.occupation.occupied_value_permille)
+            || config.occupation.expedition_weariness_per_pop < 0
+            || !(0..=100).contains(&config.occupation.expedition_weariness_cap)
+            || config
+                .occupation
+                .occupied_cession_cost_permille
+                .is_some_and(|n| !(0..=1000).contains(&n))
             || !(1..=256).contains(&config.capture_radius_tiles)
             || !(1..=100).contains(&config.region_loss_weariness)
             || config.tribute_gold <= 0
@@ -99,6 +133,20 @@ impl TerritoryConfig {
             economic.map_or(0, |e| e.hold_ticks),
         ] {
             hash.write_int(value);
+        }
+        let rules = &self.occupation;
+        if rules != &OccupationRules::default() {
+            hash.write_string("occupation_rules");
+            for value in [
+                rules.reclaim_permille,
+                rules.occupied_value_permille,
+                i32::from(rules.reinforce_owned_region_only),
+                rules.expedition_weariness_per_pop,
+                rules.expedition_weariness_cap,
+                rules.occupied_cession_cost_permille.unwrap_or(-1),
+            ] {
+                hash.write_int(value);
+            }
         }
     }
 }

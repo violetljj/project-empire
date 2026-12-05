@@ -164,6 +164,12 @@
       "params": {
         "captureTicks": 120,
         "captureRadiusTiles": 6,
+        "reclaimPermille": 333,
+        "occupiedValuePermille": 500,
+        "reinforceOwnedRegionOnly": true,
+        "expeditionWearinessPerPop": 1,
+        "expeditionWearinessCap": 4,
+        "occupiedCessionCostPermille": 250,
         "regionLossWeariness": 20,
         "tributeGold": 30,
         "tributeIntervalTicks": 400,

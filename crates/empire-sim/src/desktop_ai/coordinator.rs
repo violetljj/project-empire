@@ -31,6 +31,10 @@ pub(crate) struct Coordinator {
 impl Coordinator {
     pub(crate) fn new(world: &World) -> Result<Self, EngineError> {
         let override_profiles = Profiles::registry_override(&world.registry)?;
+        let occupied_cession_cost = world
+            .territory
+            .as_ref()
+            .and_then(|t| t.occupation_rules().occupied_cession_cost_permille);
         let hegemony_profiles = hegemony::Profiles::load(&world.registry)?;
         let profiles = match &override_profiles {
             Some(profiles) => profiles,
@@ -46,7 +50,8 @@ impl Coordinator {
                     Seat {
                         economy: economy::Controller::default(),
                         military: military::Controller::new(profile.military),
-                        diplomacy: diplomacy::Controller::new(profile.diplomacy),
+                        diplomacy: diplomacy::Controller::new(profile.diplomacy)
+                            .with_occupation_cost(occupied_cession_cost),
                         military_orders: BTreeSet::new(),
                         hegemony: hegemony::Controller::new(
                             &hegemony_profiles,

@@ -73,7 +73,7 @@ fn living(e: &Entity) -> bool {
 }
 
 impl Regiment {
-    fn living<'a>(&'a self, w: &'a World) -> impl Iterator<Item = &'a Entity> {
+    pub(crate) fn living<'a>(&'a self, w: &'a World) -> impl Iterator<Item = &'a Entity> {
         self.members
             .iter()
             .filter_map(|&id| w.entities.get(id))
