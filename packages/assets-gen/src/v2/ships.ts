@@ -1,35 +1,5 @@
-import { readFileSync } from 'node:fs';
-import type { ModelAssetEntry } from '@empire/contracts';
-
-export const shipAnimations = ['idle', 'walk', 'gather', 'build', 'attack', 'death'] as const;
-const lengthsUrl = new URL('../../src/v2/vessel-lengths.json', import.meta.url);
-const lengths = JSON.parse(readFileSync(lengthsUrl, 'utf8')) as Record<string, unknown>;
-
-function vessel(logicalKey: string, archStyle: ModelAssetEntry['archStyle'], age: ModelAssetEntry['age'],
-  category: ModelAssetEntry['category'], width: number): ModelAssetEntry {
-  const length = lengths[logicalKey];
-  if (typeof length !== 'number' || !Number.isFinite(length) || length <= 0) {
-    throw new Error(`Missing or invalid vessel length for ${logicalKey}`);
-  }
-  const id = `v2_${logicalKey}_${archStyle}`;
-  return { id, logicalKey, archStyle, age, category, footprintTiles: [width, length], url: `/assets/models/v2/${id}.glb`,
-    expectsTeamColor: true, expectedAnimations: [...shipAnimations], scale: 1 };
-}
-
-export const desktopShipModels = [
-  vessel('fishing_boat', 'west_europe', 'dark', 'cavalry_siege', 0.5446),
-  vessel('fishing_boat', 'steppe_nomad', 'dark', 'cavalry_siege', 0.9893),
-  vessel('transport_ship', 'west_europe', 'feudal', 'cavalry_siege', 0.8498),
-  vessel('transport_ship', 'steppe_nomad', 'feudal', 'cavalry_siege', 1.1518),
-  vessel('war_galley', 'west_europe', 'feudal', 'cavalry_siege', 1.4149),
-  vessel('war_galley', 'steppe_nomad', 'feudal', 'cavalry_siege', 1.3435),
-  vessel('fire_ship', 'west_europe', 'castle', 'cavalry_siege', 1.2115),
-  vessel('fire_ship', 'steppe_nomad', 'castle', 'cavalry_siege', 1.1902),
-  vessel('demolition_raft', 'west_europe', 'castle', 'cavalry_siege', 0.7266),
-  vessel('demolition_raft', 'steppe_nomad', 'castle', 'cavalry_siege', 0.9910),
-  vessel('cannon_galleon', 'west_europe', 'imperial', 'hero_elite', 1.1788),
-  vessel('cannon_galleon', 'steppe_nomad', 'imperial', 'hero_elite', 1.6907),
-];
-
-export type DesktopShipModel = (typeof desktopShipModels)[number];
-export const desktopShipFiles = desktopShipModels.map(({ id, url }) => ({ id, file: url.slice('/assets/'.length) }));
+// The original desktop registry consumes this name for both source lookup and file discovery.
+export {
+  desktopShipModels, desktopSliceUnitFiles as desktopShipFiles, unitAnimations as shipAnimations,
+} from './slice-units.js';
+export type { ModelAssetEntry as DesktopShipModel } from '@empire/contracts';

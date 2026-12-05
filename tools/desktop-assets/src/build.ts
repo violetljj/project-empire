@@ -5,6 +5,7 @@ import { selectAssets } from '../../../packages/assets-gen/src/asset-catalogue.j
 import { assetsDir } from '../../../packages/assets-gen/src/blender-runtime.js';
 import { buildBrowserAssets } from '../../../packages/assets-gen/src/build-assets.js';
 import { desktopAdditionalModels, desktopBuildingFiles, desktopTerrainModels } from '../../../packages/assets-gen/src/desktop-models.js';
+import { desktopLandUnitModels } from '../../../packages/assets-gen/src/v2/slice-units.js';
 import { readDesktopVerticalModels } from '../../../packages/assets-gen/src/model-manifests.js';
 import { repo } from './paths.js';
 
@@ -19,7 +20,7 @@ if (terms.includes('')) throw new Error('--only expects a nonempty comma-separat
 const vertical = terms.filter(term => term.startsWith('v2_'));
 const legacy = terms.filter(term => !term.startsWith('v2_'));
 const buildAll = terms.length === 0;
-const standaloneAtlases = new Set([...desktopBuildingFiles, ...desktopTerrainModels].map(model => model.id));
+const standaloneAtlases = new Set([...desktopBuildingFiles, ...desktopTerrainModels, ...desktopLandUnitModels].map(model => model.id));
 const legacyArgs = [
   ...(values.list ? ['--list'] : []),
   ...(values['skip-previews'] ? ['--skip-previews'] : []),
@@ -70,7 +71,7 @@ async function build() {
     ...verticalModels.map(entry => entry.url),
   ].map(url => url.slice('/assets/'.length));
   files.push(...desktopAdditionalModels.filter(entry => buildAll || vertical.includes(entry.id)).map(entry => entry.file));
-  // Each registered static atlas contains all of its materials.
+  // These packed assets already carry all of their materials.
   const standaloneOnly = !buildAll && terms.every(id => standaloneAtlases.has(id));
   const result = await pipeline.value.syncDesktopAssets({ files, materials: standaloneOnly ? false : undefined });
   if (result.failures.length) process.exitCode = 1;

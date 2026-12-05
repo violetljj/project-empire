@@ -6,7 +6,7 @@ import {
   authoredDesktopSource, desktopAnimalIds, desktopAuthoring, desktopBuildingFiles, desktopHumanIds, desktopRegimentIds,
   desktopTerrainAuthoring, desktopTerrainModels,
 } from '../../../packages/assets-gen/src/desktop-models.js';
-import { desktopShipModels } from '../../../packages/assets-gen/src/v2/ships.js';
+import { desktopLandUnitModels, desktopShipModels } from '../../../packages/assets-gen/src/v2/slice-units.js';
 import { fetchBlackwoodScans } from './blackwood-scans.js';
 
 const buildingTypes = [
@@ -66,6 +66,10 @@ export async function buildVerticalSlice(ids: readonly string[]) {
   const ships = desktopShipModels.filter(model => !ids.length || ids.includes(model.id));
   if (ships.length) {
     runBlenderScript(blender, 'v2/build_slice_vessels.py', ships.map(model => model.id));
+  }
+  const landUnits = desktopLandUnitModels.filter(model => !ids.length || ids.includes(model.id));
+  if (landUnits.length) {
+    runBlenderScript(blender, 'v2/build_slice_land_units.py', ['--threads', '2', ...landUnits.map(model => model.id)]);
   }
   const terrain = desktopTerrainModels.filter(entry => !ids.length || ids.includes(entry.id));
   if (terrain.length) {
