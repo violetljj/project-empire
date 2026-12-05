@@ -8,6 +8,7 @@ import { createInterface } from 'node:readline';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { promisify } from 'node:util';
+import { cargoEnvironmentForCheckout } from '../build-cache/env.mjs';
 import { checkBuildCheckout } from './checkout-policy.mjs';
 
 const maintenance = fileURLToPath(new URL('./maintenance.ps1', import.meta.url));
@@ -16,15 +17,17 @@ const compileCommands = new Set([...buildAliases, 'test', 't', 'check', 'c', 'cl
 const cargoRecords = new Set(['compiler-artifact', 'build-script-executed', 'build-finished']);
 const minuteMs = 60_000;
 const sweepIntervalMs = 30 * minuteMs;
+const sizeIntervalMs = 10 * minuteMs;
 const maxTargetBytes = 35_000_000_000n;
 const minFreeBytes = 20_000_000_000n;
 const exec = promisify(execFile);
 const samePath = (a, b) => resolve(a).toLowerCase() === resolve(b).toLowerCase();
 
-async function buildEnvironment(primary, checkout) {
+async function buildEnvironment(project) {
+  const { primary } = project;
   // pnpm can arrive with a checkout-local forwarder already installed. Its source
   // hash varies with Git line endings, so both launchers use the primary helper.
-  const { cargoEnvironment } = await import(pathToFileURL(join(primary, 'tools/build-cache/env.mjs')).href);
+  const { isolateWorkspaceArtifacts } = await import(pathToFileURL(join(primary, 'tools/build-cache/worktree.mjs')).href);
   const env = { ...process.env };
   const { RUSTC_WRAPPER: forward, RUSTC_WORKSPACE_WRAPPER: workspace, EMPIRE_WORKTREE_RUSTC_IDENTITY: identity } = env;
   const wrapperDir = join(primary, 'target/.build-tools/worktree-rustc');
@@ -42,7 +45,7 @@ async function buildEnvironment(primary, checkout) {
       delete env.EMPIRE_WORKTREE_RUSTC_IDENTITY;
     }
   }
-  return cargoEnvironment(checkout, env);
+  return cargoEnvironmentForCheckout(project, env, isolateWorkspaceArtifacts);
 }
 
 function projectManifest(project, directory) {
@@ -161,14 +164,60 @@ export async function targetSizeBytes(target) {
   return BigInt(totals[2][1]);
 }
 
+async function readOptional(path) {
+  try { return await readFile(path, 'utf8'); }
+  catch (error) { if (error.code !== 'ENOENT') throw error; }
+}
+
+function savedSize(raw, generation, sweep, now) {
+  if (raw === undefined) return;
+  try {
+    const record = JSON.parse(raw);
+    if (!Number.isSafeInteger(record.at) || !Number.isFinite(record.sweep) ||
+        typeof record.generation !== 'string' || typeof record.bytes !== 'string' || !/^\d+$/.test(record.bytes)) {
+      throw new Error('invalid target-size record');
+    }
+    if (record.generation === generation && record.sweep === sweep &&
+        now >= record.at && now - record.at < sizeIntervalMs) return BigInt(record.bytes);
+  } catch (error) {
+    console.error('[desktop-cache] could not read cached target size; measuring again:', error.message);
+  }
+}
+
 export async function recentSweepMinutes(target, nativeDebug, {
-  now = Date.now(), freeBytes = volumeFreeBytes, targetBytes = targetSizeBytes,
+  now = Date.now(), freeBytes = volumeFreeBytes, targetBytes = targetSizeBytes, outputsChanged = false,
 } = {}) {
-  if (nativeDebug) return null;
-  const age = now - await lastSweepTime(join(target, '.desktop-cache'));
+  const free = await freeBytes(target);
+  const directory = join(target, '.desktop-cache');
+  const generationFile = join(directory, 'target-size-generation');
+  let generation;
+  if (outputsChanged || nativeDebug) {
+    // An older concurrent scan may still publish. Its generation can no longer be reused.
+    generation = randomUUID();
+    await mkdir(directory, { recursive: true });
+    await atomicFile(generationFile, generation);
+  }
+  if (nativeDebug || free < minFreeBytes) return null;
+  const sweep = await lastSweepTime(directory);
+  const age = now - sweep;
   if (!(age >= 0 && age < sweepIntervalMs)) return null;
-  if (await freeBytes(target) < minFreeBytes || await targetBytes(target) > maxTargetBytes) return null;
-  return Math.floor(age / minuteMs);
+  const record = join(directory, 'target-size.json');
+  let size;
+  if (!outputsChanged) {
+    generation = await readOptional(generationFile) ?? '';
+    size = savedSize(await readOptional(record), generation, sweep, now);
+  }
+  if (size === undefined) {
+    size = await targetBytes(target);
+    if ((await readOptional(generationFile) ?? '') === generation) {
+      await atomicFile(record, JSON.stringify({ at: now, generation, sweep, bytes: String(size) }) + '\n');
+    } else {
+      // Another Cargo finished writing during this scan. Take a live reading
+      // after its change and leave that writer's cache record in place.
+      size = await targetBytes(target);
+    }
+  }
+  return size > maxTargetBytes ? null : Math.floor(age / minuteMs);
 }
 
 async function clientIdentity(path) {
@@ -248,12 +297,12 @@ async function run() {
   }
   const client = join(target, 'debug', 'empire-client.exe');
   const previousClient = buildAliases.has(action) ? await clientIdentity(client) : undefined;
-  const env = await buildEnvironment(primary, checkout);
+  const env = await buildEnvironment(project);
   const output = messages(cargoArgs);
   const child = spawn(cargo, [...output.args, ...forwarded], { env, windowsHide: true, stdio: ['inherit', 'pipe', 'inherit'] });
   const exit = completed(child);
   const trace = [];
-  let finished, sharedProduct = false, clientArtifact, testTargetSize;
+  let finished, sharedProduct = false, outputsChanged = false, clientArtifact, testSizeCheck;
   if (output.passthrough) child.stdout.pipe(process.stdout, { end: false });
   for await (const line of createInterface({ input: child.stdout, crlfDelay: Infinity })) {
     let message;
@@ -262,6 +311,7 @@ async function run() {
       && message.filenames.some(path => resolve(path).toLowerCase().startsWith(target.toLowerCase() + '\\'))) {
       // A cold build may fail in a dependency before the first workspace package is compiled.
       sharedProduct = true;
+      if (message.fresh !== true) outputsChanged = true;
     }
     if (buildAliases.has(action) && message?.reason === 'compiler-artifact' && message.target?.kind.includes('bin')
       && message.target.name === 'empire-client' && !message.profile.test && message.executable
@@ -273,9 +323,9 @@ async function run() {
     if (message?.reason === 'build-finished') {
       finished = message.success === true;
       if (finished && sharedProduct && (action === 'test' || action === 't')) {
-        // Cargo has finished writing compilation units. Measure while its test
-        // binaries and rustdoc run, then check free space at command exit.
-        testTargetSize = targetSizeBytes(target).catch(error => error);
+        // On a miss, overlap the scan with the test binaries and rustdoc. Check
+        // the volume and the latest shared-size record again at command exit.
+        testSizeCheck = recentSweepMinutes(target, false, { outputsChanged }).catch(error => error);
       }
     }
     if (cargoRecords.has(message?.reason)) trace.push(line);
@@ -287,13 +337,14 @@ async function run() {
       const nativeDebug = !!clientArtifact && finished === true && code === 0 && (
         clientArtifact.fresh === false || previousClient === undefined || await clientIdentity(client) !== previousClient
       );
-      const targetBytes = testTargetSize && (async () => {
-        const bytes = await testTargetSize;
-        if (bytes instanceof Error) throw bytes;
-        return bytes;
-      });
       let age = null;
-      try { age = await recentSweepMinutes(target, nativeDebug, { targetBytes }); }
+      try {
+        const check = await testSizeCheck;
+        if (check instanceof Error) throw check;
+        age = await recentSweepMinutes(target, nativeDebug, {
+          outputsChanged: (!testSizeCheck && outputsChanged) || finished !== true || code !== 0,
+        });
+      }
       catch (error) { console.error('[desktop-cache] could not check sweep thresholds; running cleanup:', error.message); }
       if (age === null) await afterBuild(checkout, target, trace, nativeDebug, env, action, code);
       else console.error(`[desktop-cache] skipped (last sweep ${age} min ago)`);
