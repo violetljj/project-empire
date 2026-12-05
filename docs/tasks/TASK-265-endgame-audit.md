@@ -37,6 +37,18 @@ GDD §0.7 规定桌面版的对局按三条路线收官：征服（投降或全�
 
 调整顺序：先改 `packages/data/src/packs/desktop/content.json` 里的参数（厌战度的上升与恢复、条款的国力门槛），再改 AI 求和、索要条款的意愿（`desktop_ai/diplomacy/**`）。方向参考 TASK-216：交战状态本身不再持续累积厌战，和平时恢复更快，国力门槛随厌战度放宽，明显劣势的 AI 更主动求和。最多两轮，达不到就停，交数据。
 
+## 第三步：有限战争的激励规则（2026-12-05 用户批准）
+
+规则见 [GDD §0.6「为什么占优方愿意停手」](../GDD.md#为什么占优方愿意停手2026-12-05-定)。第二步按原目标收口后再做这一步；第二步已经提交的调参保留，在此基础上叠加。全部基于地区现有的 `owner`（归属）和 `controller`（控制）两层，参数放进 `limited_war_params`，没有这些参数时行为和现在完全一致。
+
+1. **无驻军自动收回**：控制 ≠ 归属，且控制方没有军事单位在占领点半径内、原主也没有被敌军压制时，原主的占领进度按 `reclaimPermille`（初值 333，即正常速度的三分之一）自动上涨，满了就收回控制。复用现有的 `capture_player` 和 `capture_ticks`，让 `RegionView.capture` 直接显示收回进度，不改契约。
+2. **占领地打折**：控制 ≠ 归属的地区，产出和称霸计分（`hegemony.rs` 按控制方统计的地方）都乘以 `occupiedValuePermille`（初值 500）。
+3. **补员限制**：编队只能在本方归属地区内的兵营补员；在占领地或敌方地区内，补员入口不可用。
+4. **远征厌战**：编队停留在敌方归属地区内时，所属国厌战度每 600 tick 增加 `expeditionWearinessPerPop × 在场人口`，单次有上限（`expeditionWearinessCap`）；回到本方或无主地区，或者签约后，立即停止增加。
+5. **AI 估价**：`desktop_ai/diplomacy` 索要条款时，优先索要"自己控制、但对方名义拥有"的地区。劣势方评估割让条款时，已经丢了控制权的地区按低价计。
+
+第三步的目标（黑林 2v2 十局，与第二步对照）：割让的地区里，至少一半是条款签订前就已被索要方控制的；被接受的割地或称臣条款，比第二步多；超时局数不增加；占领地因无驻军被收回的事件每局都要出现，但不能成为地区易手的主要来源。最多两轮，达不到就停下，交数据。
+
 ## 底线
 
 - 只动 `desktop_v1`：冻结规则 31/31 不回退，旧规则哈希不变。
@@ -46,10 +58,11 @@ GDD §0.7 规定桌面版的对局按三条路线收官：征服（投降或全�
 
 ## 文件边界
 
-- Allowed：`crates/empire-sim/src/rules/{weariness,terms,regional_terms,victory}*`、`crates/empire-sim/src/desktop_ai/diplomacy/**`、`crates/empire-sim/tests/**`、`packages/data/src/packs/desktop/content.json`（只改终局相关参数）、`tmp/task-265/**`。
-- Forbidden：契约、`render/client/hud`、`packages/sim`、其他 AI 模块、`Cargo.toml`、`docs/`。
+- Allowed：`crates/empire-sim/src/rules/{weariness,terms,regional_terms,victory}*`、`crates/empire-sim/src/desktop_ai/diplomacy/**`、`crates/empire-sim/tests/**`、`packages/data/src/packs/desktop/content.json`（只改终局相关参数）、`tmp/task-265/**`。第三步另外放开：`crates/empire-sim/src/rules/territory*`（含 `territory/**`）、`crates/empire-sim/src/regiments/**` 里与补员判定相关的部分。
+- Forbidden：契约、`render/client/hud`、`packages/sim`、其他 AI 模块、`Cargo.toml`、`docs/`。如果第三步确实需要新的视图字段（例如占领地的折扣），写成提案交主代理，不要自己改契约。HUD 的"占领中"标注和签约增益提示，由主代理在 TASK-249 里做。
 
 ## 验收
 
 - 审计表加调参前后对比表，各局种子、收官方式、条款次数逐局列出。
 - `cargo test -p empire-sim`、严格 Clippy、冻结规则 31/31、无脚本切片十局不卡死。
+- 第三步：五条规则各至少一条单测，其中包括"不配参数时与现状逐 tick 哈希一致"；对照表新增几列：割让前控制权、无驻军收回次数、远征厌战累计、补员被拒次数。

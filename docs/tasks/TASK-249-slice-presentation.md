@@ -41,3 +41,5 @@
 - 文件边界：`crates/empire-sim/src/economy/residents/**`、`packages/data/src/packs/desktop/content.json`、`crates/empire-host/src/scenarios/city_life/**`（只改测试）。
 - 验收：同一盘 `city_life` 对比改前改后三项，即第 4 分钟待命人数（目标 ≤ 6）、新开工位填满耗时（≤ 30 秒）、遇袭后人口恢复耗时（不比改前慢）；sim 单测与严格 clippy；旧规则固定回放不回退；`city_life` 两次回放哈希一致。
 
+
+- **待做（主代理，2026-12-05 加）：有限战争的激励显示**，随 TASK-265 第三步一起做。地图和地区面板里，控制 ≠ 归属的地区标"占领中"；`RegionView.capture` 的玩家是原主时，显示自动收回的进度；外交面板索要割让时，显示签约增益（产出恢复全额、不用再驻军）。规则见 GDD §0.6。
