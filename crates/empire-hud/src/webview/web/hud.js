@@ -519,7 +519,12 @@ if (host) {
   // The host hands keyboard focus back to the game after every HUD click, except while a text field
   // (the save name) is being typed into: say when that starts and ends.
   const typing = el => el?.matches?.('input:not([type=button], [type=checkbox], [type=radio]), textarea');
-  document.addEventListener('focusin', e => { if (typing(e.target)) send({ type: 'editing', active: true }); });
+  // Every enabled button answers a press with the host's click cue (TASK-268), as it answers it on screen.
+document.addEventListener('pointerdown', e => {
+  const button = e.button === 0 && e.target.closest?.('button, [role="button"], .cmd-btn');
+  if (button && !button.matches(':disabled, [aria-disabled="true"]')) send({ type: 'cue', name: 'ui.click' });
+}, true);
+document.addEventListener('focusin', e => { if (typing(e.target)) send({ type: 'editing', active: true }); });
   document.addEventListener('focusout', e => { if (typing(e.target) && !typing(e.relatedTarget)) send({ type: 'editing', active: false }); });
   // Tell the host this page is listening (a hot reload replaces the page mid-session).
   send({ type: 'ready' });
