@@ -87,7 +87,7 @@ export const SUPPORT_UNITS: EntityDef[] = [
       passabilityMask: LAND_PASSABILITY, blocksMovement: false, isGate: false,
     },
     health: { maxHp: 250, armorByClass: { melee: 2, pierce: 3 }, regenPerMinute: 0 },
-    locomotion: { speedMilliPerTick: 30, turnRateDegPerTick: 28 },
+    locomotion: { speedMilliPerTick: 145, turnRateDegPerTick: 28 },
     visionRadiusTiles: 6,
     visualAssetKey: 'king',
   },
