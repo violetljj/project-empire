@@ -65,6 +65,7 @@ fn score(
                 AgeProgressSource::Food => seat.resources.food,
                 AgeProgressSource::Gold => seat.resources.gold,
                 AgeProgressSource::Fame => super::fame::earned(world, owner),
+                AgeProgressSource::Patent => super::patent::balance(world, owner),
             };
             DesktopHudAgeProgressSources {
                 kind: source.kind,

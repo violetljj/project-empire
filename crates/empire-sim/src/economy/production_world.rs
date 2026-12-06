@@ -202,13 +202,19 @@ pub(super) fn step_production(
                     building.production_payments.insert(0, payment);
                 } else {
                     crate::mechanics::herd::remove_order(world, id, 0, true);
+                    if let Some((payer, paid)) = payment {
+                        crate::mechanics::network::training_refund(world, payer, id, &paid);
+                    }
                 }
             }
             Kind::Tech => {
                 crate::mechanics::herd::remove_order(world, id, 0, false);
                 let player = world.players.get_mut(&owner).expect("owning player exists");
-                player.researched_tech_ids.insert(item.id.clone());
+                let newly_researched = player.researched_tech_ids.insert(item.id.clone());
                 player.score += 150;
+                if newly_researched {
+                    crate::mechanics::patent::complete(world, owner, &item.id);
+                }
                 let _ = world.rebuild_resolved_defs(owner);
                 world.recompute_populations();
             }
