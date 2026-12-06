@@ -1,7 +1,9 @@
 """Generate desktop villagers on the shared torso, hand and face rig."""
 
 import argparse
+from importlib import import_module
 import json
+import os
 from pathlib import Path
 import struct
 import sys
@@ -21,6 +23,7 @@ sys.path[:0] = [str(V2), str(V2.parent), str(V2.parent.parent / "vat")]
 from finish import pack_png_textures, verify_glb
 from heraldry import TEAM_MATERIAL
 from single_mesh import PILOT_IDS, combine
+from task269_sources import CORE_BUILDERS
 from units_build import bake_vat
 from villagers.body import GAME_SCALE, fit, select
 from villagers.garments import AXE_LENGTH, GRIP
@@ -178,13 +181,23 @@ def main():
     parser.add_argument("ids", choices=tuple(UNITS), nargs="+")
     args = parser.parse_args(sys.argv[sys.argv.index("--") + 1:])
     output = args.output.resolve()
+    motion_sources = args.motion_sources.resolve()
+    # buildVerticalSlice passes its configured browser asset root as the donor directory.
+    asset_root = os.environ.get("EMPIRE_ASSET_ROOT")
+    desktop_sources = (Path(asset_root) / "models/v2").resolve() if asset_root else MOTION_SOURCES
     desktop_vat = args.desktop_vat.resolve() if args.desktop_vat else output / "vat"
     output.mkdir(parents=True, exist_ok=True)
     with TemporaryDirectory(prefix="villager-build-", dir=output.parent) as directory:
         stage = Path(directory)
         for identity in args.ids:
             path = stage / f"{identity}.glb"
-            build(identity, path, args.motion_sources.resolve(), stage)
+            if identity in CORE_BUILDERS and motion_sources in (MOTION_SOURCES, desktop_sources):
+                # The desktop rebuild uses the polished army rig and its archived actions.
+                # Keep the original retargeting path for callers supplying custom action donors.
+                raw = import_module(CORE_BUILDERS[identity]).build(stage / "source", threads=2)
+                raw.replace(path)
+            else:
+                build(identity, path, motion_sources, stage)
             if identity in PILOT_IDS:
                 print("[vat-atlas] " + json.dumps({"id": identity, **combine(path, path)}), flush=True)
             bake_vat(path, args.archive.resolve(), desktop_vat)

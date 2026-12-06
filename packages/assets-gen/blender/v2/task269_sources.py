@@ -7,6 +7,11 @@ import subprocess
 REPO = Path(__file__).resolve().parents[4]
 ROSTER_REVISION = "5158ad1cad7b3c46e28a9c114aab3366ac79f887"
 REVIEW_REVISION = "ec994337d835f74f7b339a614ef59f1716713371"
+CORE_BUILDERS = {
+    "v2_spearman_west_europe": "task269_core_spearman",
+    "v2_archer_steppe_nomad": "task269_core_archer",
+    "v2_knight_west_europe": "task269_core_knight",
+}
 
 
 def _read_blob(revision: str, path: str) -> bytes:
