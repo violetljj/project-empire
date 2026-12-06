@@ -155,8 +155,9 @@ def detail_row(model,clip,frames,titles,direction,scratch,width,heading,caption,
 def supplements(key,unit,model,scratch,width,local_frame):
     clips = model.vat.clips
     role = key.split("_")[1]
-    if role=="archer":
-        phases = [local_frame(model,"attack",t/33) for t in (4,17,20,30)]
+    if role=="archer" or key=="v2_steppe_mangudai_steppe_nomad":
+        frames = (4,17,20,30) if role=="archer" else (6,16,20,33)
+        phases = [local_frame(model,"attack",t/33) for t in frames]
         return [detail_row(model,"attack",phases,unit.new_attack_labels,unit.attack_view,scratch,width,
                            "弓手手部与弦　／　attack","四格固定裁切；弦深为实际弦中点到两端弓梢连线的距离。",True)]
     if role=="spearman":
@@ -164,6 +165,8 @@ def supplements(key,unit,model,scratch,width,local_frame):
         peak = model.vat.peak("brace")
         return [detail_row(model,"brace",(0,peak,end),("首帧","架矛位","末帧"),unit.attack_view,scratch,width,
                            "架矛　／　brace","从真实架矛段取初始、相对起点位移峰值和末帧。")]
+    if role!="knight":
+        return []
     rows = []
     for clip,heading,names in (("charge","冲锋　／　charge",("初始","冲锋姿态","末帧")),
                                ("recoil","后仰　／　recoil",("初始","后仰姿态","末帧"))):

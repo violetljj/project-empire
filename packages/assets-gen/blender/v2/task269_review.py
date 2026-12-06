@@ -21,6 +21,7 @@ from task264_fleet_review import blank, PLATE
 from task264_land_review_vat import LandVat, axes, mask, render
 import task269_review_inspect as inspect
 import task269_review_core as core
+import task269_review_expansion as expand
 from task269_sources import REVIEW_REVISION, review_baseline
 
 ROOT = HERE.parents[3]
@@ -62,6 +63,16 @@ UNITS = {
                                   (0,.3,.60,1),(4/33,15/33,19/33,30/33),("搭箭","开弓","撒放","回收")),
     "v2_knight_west_europe":Unit("骑士","圣盾王国",(-1.15,-.72,.53),(-1,-.3,.36),
                                  (0,.3,.57,1),(0,10/33,17/33,1),("举枪","后蓄","刺出","回收")),
+    expand.SPEAR:Unit("长矛兵","苍穹汗国",(.9,-1.65,.57),(1,-.19,.28),
+                      (0,12/34,21/34,1),(0,12/34,21/34,1),("持矛","引矛","刺出","回位")),
+    expand.WEST_SWORD:Unit("剑盾兵","圣盾王国",(.9,-1.65,.57),(-1.5,.25,.5),
+                           (0,.3,.56,1),(0,.3,.56,1),("持盾","蓄势","挥剑","回位")),
+    expand.EAST_SWORD:Unit("剑盾兵","苍穹汗国",(.9,-1.65,.57),(-1.5,.25,.5),
+                           (0,.3,.56,1),(0,.3,.56,1),("持盾","蓄势","挥刀","回位")),
+    expand.WEST_BOW:Unit("弓手","圣盾王国",(.95,-1.5,.56),(-3.3,-1.95,1.5),
+                         (0,.3,.60,1),(4/33,15/33,19/33,30/33),("搭箭","开弓","撒放","回收")),
+    expand.MANGUDAI:Unit("蒙古骑射手","苍穹汗国",(-1.2,-.72,.53),(-3.3,-1.95,1.5),
+                         (0,.3,.6,1),(6/33,16/33,20/33,1),("搭箭","满弓","撒放","回收")),
 }
 
 OPPOSITE = {
@@ -69,7 +80,8 @@ OPPOSITE = {
     "v2_skirmisher_west_europe":"v2_skirmisher_steppe_nomad",
     "v2_scout_cavalry_west_europe":"v2_scout_cavalry_steppe_nomad",
 }
-COHORTS = {"pilots":tuple(OPPOSITE.values()),"counterparts":tuple(OPPOSITE),"core":tuple(core.SPEEDS)}
+COHORTS = {"pilots":tuple(OPPOSITE.values()),"counterparts":tuple(OPPOSITE),"core":tuple(core.SPEEDS),
+           "expansion":tuple(expand.RECORDS)}
 COUNTERPART_REVISION = "ad6dbe23f048348bffca3413b40e027b2b816138"
 
 
@@ -204,9 +216,11 @@ def other_clips(scene,board,labels,model,view):
             labels.append((13,cx-17,1653,SUB,f"F{pose[0]:03d}"))
 
 
-def archived_model(key,baseline,scratch):
+def archived_model(key,baseline,scratch,expansion=False):
     if baseline is None:
-        if key in core.SPEEDS:
+        if expansion:
+            baseline,revision = TMP/"expansion/baseline",expand.REVISION
+        elif key in core.SPEEDS:
             baseline,revision = TMP/"core/baseline",core.CORE_REVISION
         elif key in OPPOSITE:
             baseline,revision = TMP/"counterparts/baseline",COUNTERPART_REVISION
@@ -218,13 +232,15 @@ def archived_model(key,baseline,scratch):
     return Model(key,baseline,scratch)
 
 
-def card(key,baseline,current,references,workspace,out,rule,inspect_only=False):
+def card(key,baseline,current,references,workspace,out,rule,inspect_only=False,*,expansion=False):
     bpy.ops.wm.read_factory_settings(use_empty=True)
     unit = UNITS[key]
     scene = bpy.context.scene
     board = blank(H,W)
-    core_unit = key in core.SPEEDS
+    core_unit = expansion or key in core.SPEEDS
     edition = "核心兵种打磨" if core_unit else "军队底模更换"
+    if expansion:
+        edition = {expand.EAST_BOW:"服饰补件",expand.KNIGHT:"贴图补件"}.get(key,"核心兵种扩展")
     labels = [(36,20,49,INK,unit.name),(16,22,82,SUB,f"{unit.civ}　／　{edition}"),
               (15,729,45,SUB,key)]
     with TemporaryDirectory(dir=workspace,prefix="army-card-") as directory:
@@ -232,7 +248,7 @@ def card(key,baseline,current,references,workspace,out,rule,inspect_only=False):
         new = Model(key,current,scratch)
         peer_key = OPPOSITE.get(key)
         if core_unit:
-            old = archived_model(key,baseline,scratch)
+            old = archived_model(key,baseline,scratch,expansion)
             ref_key,ref_name,reference = key,unit.name,old
             photo_frame = inspect.framing(new,old)
         else:
@@ -254,7 +270,7 @@ def card(key,baseline,current,references,workspace,out,rule,inspect_only=False):
         heroes(scene,board,labels,unit,old,new,opposite)
         native_silhouettes(board,labels,old,new)
         horizontal_rule(board,625)
-        mounted = "cavalry" in key or "knight" in key
+        mounted = "cavalry" in key or "knight" in key or key==expand.MANGUDAI
         gait_text(labels,(old,new),rule,unit,mounted)
         phases = (0,.25,.5,.75)
         walk_labels = ()
@@ -284,12 +300,15 @@ def card(key,baseline,current,references,workspace,out,rule,inspect_only=False):
             raise ValueError(f"{key}: red and blue idle panels do not show the team material")
         alpha = raw[:,:,3:4]/255.
         board[:,:,:3] = np.rint(raw[:,:,:3]*alpha+board[:,:,:3]*(1-alpha))
-        section,section_labels = inspect.panel(unit.name,ref_name,pictures,W,same_unit=core_unit)
+        section,section_labels = inspect.panel(unit.name,ref_name,pictures,W,same_unit=core_unit,
+                                               revision=expand.REVISION[:8] if expansion else core.CORE_REVISION[:8])
         board = np.concatenate((board[:440],section,board[440:]))
         labels = [(s,x,y+(inspect.SECTION_H if y>=440 else 0),color,t) for s,x,y,color,t in labels]
         labels.extend((s,x,y+440,color,t) for s,x,y,color,t in section_labels)
         if core_unit:
             inserts = core.supplements(key,unit,new,scratch,W,local_frame)
+            if expansion:
+                inserts.insert(0,expand.source_strip(key,W,core.file_facts(new)[0]))
             inserts.append(core.data_panel((new,old),pictures,W))
             for plate,notes in inserts:
                 offset = len(board)
@@ -344,6 +363,8 @@ def main():
     p.add_argument("--only",nargs="+",choices=UNITS)
     p.add_argument("--baseline",type=Path,help="Archived desktop layout; otherwise use the TASK-269 snapshot or recover it from git.")
     p.add_argument("--current",type=Path,default=MODELS)
+    p.add_argument("--packed-root",type=Path,help="Expansion input root with line/archers/mangudai/knight packed directories.")
+    p.add_argument("--assemble-only",action="store_true",help="Publish the expansion's five plates using seven already rendered SHA-matched components.")
     p.add_argument("--references",type=Path,default=MODELS,help="Desktop GLB/VAT directory for the approved core references.")
     p.add_argument("--workspace",type=Path)
     p.add_argument("--inspect-only",action="store_true",help="Render the isolated 37° RGBA readbacks without replacing a card.")
@@ -359,6 +380,10 @@ def main():
     out,workspace = args.output.resolve(),(args.workspace or default_work).resolve()
     workspace.mkdir(parents=True,exist_ok=True)
     out.mkdir(parents=True,exist_ok=True)
+    if cohort=="expansion":
+        return expand.run(args,keys,workspace,out,card,image_name,audit)
+    if args.assemble_only or args.packed_root:
+        p.error("--assemble-only and --packed-root apply only to the expansion cohort.")
     for key in keys:
         rule = movement_rule(key)
         if audit and any(not np.isclose(value,audit[key][field]) for field,value in rule.items()):

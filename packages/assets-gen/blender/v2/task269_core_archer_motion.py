@@ -37,13 +37,25 @@ def shot(rig):
     hand = right[-1]
     finger = hand.bone.matrix_local.inverted() @ Vector(rig["bow_draw_point"])
     palm = Vector(rig["bow_grip_point"])
+    rest_offset = Vector(rig.get("arrow_rest_offset", (0,0,.022)))
     arrow = bones["NockedArrow"]
     mid = arrow.bone.head_local
+    # When the character has a raised rest, nock opposite it on the relaxed
+    # string. Using the original grip-height midpoint tips the parked arrow into the hood.
+    span = bones["UpperString"].bone.head_local-bones["LowerString"].bone.head_local
+    brace_point = mid+rig.get("arrow_nock_rise",0.)*span.normalized()
     rear = (mid-palm)
     rear.z = 0
     rear.normalize()
     previous = {}
     first,last = (round(v) for v in strip.action.frame_range)
+    carry_arm = [bones[n+".L"] for n in ("Arm","Fore","Hand")]
+    lowered = []
+    if "arrow_rest_offset" in rig:
+        # The western wrist hangs beside the quiver at rest. For the one-arrow
+        # shot keep the bow in front of the quilt, at a low ready, until recovery.
+        bpy.context.scene.frame_set(first+8)
+        lowered = [b.rotation_quaternion.copy() for b in carry_arm]
     bpy.context.scene.frame_set(first)
     chest = bones["Chest"]
     home = chest.matrix.inverted() @ (hand.matrix @ finger)
@@ -56,8 +68,14 @@ def shot(rig):
         draw = ease(.15,.48,phase)*(1-ease(.54,.62,phase))
         pickup = ease(.00,.15,phase)
         catch = ease(.10,.17,phase)*(1-ease(.54,.62,phase))
+        carry_weight = 1-ease(.04,.18,phase)+ease(.59,.80,phase)
+        if lowered and carry_weight:
+            for bone,carry_rotation in zip(carry_arm,lowered):
+                bone.rotation_quaternion = bone.rotation_quaternion.slerp(carry_rotation,carry_weight)
+                key(bone,frame,("rotation_quaternion",))
+            bpy.context.view_layer.update()
         delta = left.matrix @ left.bone.matrix_local.inverted()
-        brace = delta @ mid
+        brace = delta @ brace_point
         head = bones["Head"]
         headrot = head.matrix.to_quaternion() @ head.bone.matrix_local.to_quaternion().inverted()
         cheek = head.head + headrot @ Vector((-.031,-.021,.024))
@@ -102,7 +120,7 @@ def shot(rig):
             tip = limb.matrix @ limb.bone.matrix_local.inverted() @ string.bone.head_local
             segment(string,tip,nock,previous)
             key(string,frame,("location","rotation_quaternion","scale"))
-        shelf = delta @ (palm+Vector((0,0,.022)))
+        shelf = delta @ (palm+rest_offset)
         forward = (shelf-nock).normalized()
         # Only collapse the cross section for projectile handoff: the vertex path
         # stays continuous instead of pulling the visible point backwards by a shaft length.

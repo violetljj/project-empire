@@ -12,6 +12,7 @@ sys.dont_write_bytecode = True
 sys.path[:0] = [str(HERE),str(HERE.parent),str(HERE.parents[1]/"vat")]
 
 from finish import attach_geometry_ao, bake_scene_geometry, pack_png_textures
+from task269_archer_livery import quiver_flap, steppe_facing
 from task269_core_archer_motion import shot
 from task269_skirmisher_motion import fit_walk
 from task269_sources import motion_source
@@ -116,7 +117,15 @@ def turn_collar_out(model):
     raise ValueError("Could not locate the original 18-stitch, five-ring deel collar")
 
 
-def fit_bow(rig,model):
+def steppe_livery(model,rig):
+    turn_collar_out(model)
+    badge=service_marks(model,rig)
+    steppe_facing(model)
+    flap=quiver_flap(model,rig,(-.158,.153,1.031),(-.239,.199,1.582),.076)
+    return [badge,flap]
+
+
+def fit_bow(rig,model,identity,decorate):
     rig.data.pose_position = "REST"
     palm = Vector(rig["bow_grip_point"])
     names = ("UpperString","LowerString")
@@ -158,9 +167,8 @@ def fit_bow(rig,model):
             limbs[side].add([i],weight,"REPLACE")
     active = field_arrow(center,direction)
     active.parent = rig
-    turn_collar_out(model)
-    model = merge([active,service_marks(model,rig),model])
-    model.name = ID
+    model = merge([active,*decorate(model,rig),model])
+    model.name = identity
     edit = bmesh.new()
     edit.from_mesh(model.data)
     bmesh.ops.triangulate(edit,faces=[f for f in edit.faces if len(f.verts)>3])
@@ -173,13 +181,13 @@ def fit_bow(rig,model):
     return model
 
 
-def build(raw_dir,threads=2):
+def build_archer(raw_dir,threads,identity,dress,decorate,team_region):
     raw_dir = Path(raw_dir).resolve()
     raw_dir.mkdir(parents=True,exist_ok=True)
-    path = raw_dir/(ID+".glb")
-    with TemporaryDirectory(dir=raw_dir,prefix="steppe-archer-") as tmp:
+    path = raw_dir/(identity+".glb")
+    with TemporaryDirectory(dir=raw_dir,prefix="archer-") as tmp:
         scratch = Path(tmp)
-        source = motion_source(ID,scratch)
+        source = motion_source(identity,scratch)
         bpy.ops.wm.open_mainfile(filepath=str(SOURCE),load_ui=False)
         scene = bpy.context.scene
         scene.render.threads_mode,scene.render.threads,scene.render.fps = "FIXED",threads,30
@@ -189,8 +197,8 @@ def build(raw_dir,threads=2):
             bpy.data.actions.remove(action)
         clips = _read_clips(source,scene,names=CLIPS,feet_only=True)
         scene.frame_set(1)
-        model = steppe_infantry.dress(bpy.data.objects["Human base surface"],rig,ID,scratch)
-        model = fit_bow(rig,model)
+        model = dress(bpy.data.objects["Human base surface"],rig,identity,scratch)
+        model = fit_bow(rig,model,identity,decorate)
         fit_rig(model,rig)
         mask = scratch/"archer-ao.png"
         bake_scene_geometry(model,mask,resolution=512,ao_strength=.65)
@@ -209,5 +217,9 @@ def build(raw_dir,threads=2):
                                   export_vertex_color="NONE",export_tangents=True,export_yup=True,
                                   export_skins=True,export_force_sampling=True,export_animation_mode="ACTIONS",
                                   export_anim_slide_to_zero=True)
-        verify(path,ID,CLIPS,"CoatBinding")
+        verify(path,identity,CLIPS,team_region)
     return path
+
+
+def build(raw_dir,threads=2):
+    return build_archer(raw_dir,threads,ID,steppe_infantry.dress,steppe_livery,"CoatBinding")

@@ -163,12 +163,12 @@ def paste(board,rgba,x,y):
     dest[:] = np.rint(rgba[...,:3]*a + dest*(1-a))
 
 
-def panel(unit_name,ref_name,paths,width,*,same_unit=False):
+def panel(unit_name,ref_name,paths,width,*,same_unit=False,revision="50329d3d"):
     """Keep world scale fixed in four high-resolution views; native swatches are long-edge fit."""
     board = blank(SECTION_H,width)
     ink,sub = studio.INK,studio.SUB
     board[0:1,20:width-20,:3] = studio.RULE
-    detail = ("新版与 50329d3d 旧版使用同一机位、灯光、世界尺度和 24 px 裁切。"
+    detail = (f"新版与 {revision} 旧版使用同一机位、灯光、世界尺度和 24 px 裁切。"
               if same_unit else "同一正交镜头、相同灯光与世界比例；新版与已过审的同国核心兵种并排。")
     labels = [(23,21,34,ink,"37° 实机视角　·　阵营色"),(15,415,32,sub,detail)]
     titles = ("新版","旧版") if same_unit else ("新版","同国参照")

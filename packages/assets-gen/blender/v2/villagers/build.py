@@ -22,7 +22,8 @@ sys.path[:0] = [str(V2), str(V2.parent), str(V2.parent.parent / "vat")]
 
 from finish import pack_png_textures, verify_glb
 from heraldry import TEAM_MATERIAL
-from single_mesh import PILOT_IDS, combine
+from single_mesh import PILOT_IDS
+from task269_atlases import combine_army_atlases
 from task269_sources import CORE_BUILDERS
 from units_build import bake_vat
 from villagers.body import GAME_SCALE, fit, select
@@ -199,7 +200,8 @@ def main():
             else:
                 build(identity, path, motion_sources, stage)
             if identity in PILOT_IDS:
-                print("[vat-atlas] " + json.dumps({"id": identity, **combine(path, path)}), flush=True)
+                report = combine_army_atlases(identity, path, path)
+                print("[vat-atlas] " + json.dumps({"id": identity, **report}), flush=True)
             bake_vat(path, args.archive.resolve(), desktop_vat)
             path.replace(output / path.name)
             if library := workwear.LIBRARIES.get(identity):
