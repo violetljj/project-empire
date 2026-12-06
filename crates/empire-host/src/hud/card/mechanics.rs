@@ -44,6 +44,7 @@ impl CommandCard<'_> {
         }
         if entity.is_complete {
             self.mercenary_offers(entity);
+            self.tribute_actions(entity);
         }
         if let Some(camp) = self.frame.camps.get(&entity.id)
             && camp.phase == DesktopCampStatePhase::Packed
