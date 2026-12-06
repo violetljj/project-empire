@@ -73,6 +73,26 @@ pub enum AgeProgressSource {
     Food,
     #[serde(rename = "gold")]
     Gold,
+    #[serde(rename = "fame")]
+    Fame,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct CaptureMechanic {
+    #[serde(rename = "captorDefIds")]
+    pub captor_def_ids: Vec<String>,
+    #[serde(rename = "immuneTags")]
+    pub immune_tags: Vec<String>,
+    #[serde(rename = "hpThresholdBps")]
+    pub hp_threshold_bps: i32,
+    #[serde(rename = "altarDefIds")]
+    pub altar_def_ids: Vec<String>,
+    #[serde(rename = "rescueRadiusMilli")]
+    pub rescue_radius_milli: i32,
+    #[serde(rename = "resourceReward")]
+    pub resource_reward: ResourceBundle,
+    #[serde(rename = "laborerDefId")]
+    pub laborer_def_id: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -97,6 +117,20 @@ pub struct CivMechanics {
     pub network: Option<NetworkMechanic>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub mercenary: Option<MercenaryMechanic>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fame: Option<FameMechanic>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub veterancy: Option<VeterancyMechanic>,
+    #[serde(rename = "landingBuff", skip_serializing_if = "Option::is_none")]
+    pub landing_buff: Option<LandingBuffMechanic>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub capture: Option<CaptureMechanic>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub terrace: Option<TerraceMechanic>,
+    #[serde(rename = "stagedBuilding", skip_serializing_if = "Option::is_none")]
+    pub staged_building: Option<StagedBuildingMechanic>,
+    #[serde(rename = "solarCycle", skip_serializing_if = "Option::is_none")]
+    pub solar_cycle: Option<SolarCycleMechanic>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -112,6 +146,54 @@ pub struct DesktopHudAgeProgress {
     pub current: i32,
     pub threshold: i32,
     pub sources: Vec<DesktopHudAgeProgressSources>,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub enum DesktopHudCaptiveStatus {
+    #[serde(rename = "escorting")]
+    Escorting,
+    #[serde(rename = "held")]
+    Held,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct DesktopHudCaptive {
+    #[serde(rename = "entityId")]
+    pub entity_id: u32,
+    #[serde(rename = "formerOwnerId")]
+    pub former_owner_id: i32,
+    #[serde(rename = "targetEntityId", skip_serializing_if = "Option::is_none")]
+    pub target_entity_id: Option<u32>,
+    #[serde(rename = "buildingId", skip_serializing_if = "Option::is_none")]
+    pub building_id: Option<u32>,
+    pub status: DesktopHudCaptiveStatus,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct DesktopHudCaptureTotals {
+    pub captured: i32,
+    pub delivered: i32,
+    pub rescued: i32,
+    pub redeemed: i32,
+    pub laborers: i32,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct DesktopHudFame {
+    pub earned: i32,
+    pub balance: i32,
+    #[serde(rename = "raidCount")]
+    pub raid_count: i32,
+    #[serde(rename = "heroDeeds")]
+    pub hero_deeds: i32,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct DesktopHudLandingBuff {
+    #[serde(rename = "entityId")]
+    pub entity_id: u32,
+    #[serde(rename = "remainingTicks")]
+    pub remaining_ticks: i32,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -147,6 +229,22 @@ pub struct DesktopHudMechanics {
     pub networks: Option<Vec<DesktopHudNetwork>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub mercenary: Option<DesktopHudMercenary>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fame: Option<DesktopHudFame>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub veterans: Option<Vec<DesktopHudVeteran>>,
+    #[serde(rename = "landingBuffs", skip_serializing_if = "Option::is_none")]
+    pub landing_buffs: Option<Vec<DesktopHudLandingBuff>>,
+    #[serde(rename = "landingCount", skip_serializing_if = "Option::is_none")]
+    pub landing_count: Option<i32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub captives: Option<Vec<DesktopHudCaptive>>,
+    #[serde(rename = "captureTotals", skip_serializing_if = "Option::is_none")]
+    pub capture_totals: Option<DesktopHudCaptureTotals>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub temples: Option<Vec<DesktopHudTemple>>,
+    #[serde(rename = "solarPhase", skip_serializing_if = "Option::is_none")]
+    pub solar_phase: Option<DesktopHudSolarPhase>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -183,6 +281,34 @@ pub struct DesktopHudPasture {
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct DesktopHudSolarPhase {
+    pub id: String,
+    #[serde(rename = "remainingTicks")]
+    pub remaining_ticks: i32,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct DesktopHudTemple {
+    #[serde(rename = "entityId")]
+    pub entity_id: u32,
+    pub level: i32,
+    #[serde(rename = "targetAge", skip_serializing_if = "Option::is_none")]
+    pub target_age: Option<AdvancingAge>,
+    #[serde(rename = "remainingTicks", skip_serializing_if = "Option::is_none")]
+    pub remaining_ticks: Option<i32>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct DesktopHudVeteran {
+    #[serde(rename = "entityId")]
+    pub entity_id: u32,
+    pub participations: i32,
+    pub rank: i32,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct DesktopHudWardCombinations {
     pub id: String,
     #[serde(rename = "matchedTags")]
@@ -202,9 +328,27 @@ pub struct DesktopHudWard {
     pub combinations: Vec<DesktopHudWardCombinations>,
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub enum DesktopMechanicCommandRedeemCaptiveMode {
+    #[serde(rename = "resources")]
+    Resources,
+    #[serde(rename = "labor")]
+    Labor,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type")]
 pub enum DesktopMechanicCommand {
+    #[serde(rename = "redeem_captive")]
+    RedeemCaptive {
+        #[serde(rename = "playerId")]
+        player_id: i32,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        queued: Option<bool>,
+        #[serde(rename = "entityId")]
+        entity_id: u32,
+        mode: DesktopMechanicCommandRedeemCaptiveMode,
+    },
     #[serde(rename = "hire_mercenaries")]
     HireMercenaries {
         #[serde(rename = "playerId")]
@@ -409,6 +553,26 @@ pub struct EstateMechanic {
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct FameMechanic {
+    #[serde(rename = "unitKillPoints")]
+    pub unit_kill_points: i32,
+    #[serde(rename = "buildingKillPoints")]
+    pub building_kill_points: i32,
+    #[serde(rename = "raidPoints")]
+    pub raid_points: i32,
+    #[serde(rename = "raidTargetTags")]
+    pub raid_target_tags: Vec<String>,
+    #[serde(rename = "raidCooldownTicks")]
+    pub raid_cooldown_ticks: i32,
+    #[serde(rename = "heroDeedPoints")]
+    pub hero_deed_points: i32,
+    #[serde(rename = "heroDefId")]
+    pub hero_def_id: String,
+    #[serde(rename = "heroFameCost")]
+    pub hero_fame_cost: i32,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct HerdMechanicPastures {
     #[serde(rename = "pastureDefId")]
     pub pasture_def_id: String,
@@ -462,6 +626,20 @@ pub struct InfluenceMechanic {
     pub terrain_anchors: Option<Vec<InfluenceMechanicTerrainAnchors>>,
     #[serde(rename = "exemptBuildingDefIds")]
     pub exempt_building_def_ids: Vec<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct LandingBuffMechanic {
+    #[serde(rename = "transportTags")]
+    pub transport_tags: Vec<String>,
+    #[serde(rename = "unitTags")]
+    pub unit_tags: Vec<String>,
+    #[serde(rename = "durationTicks")]
+    pub duration_ticks: i32,
+    #[serde(rename = "moveSpeedPct")]
+    pub move_speed_pct: i32,
+    #[serde(rename = "attackSpeedPct")]
+    pub attack_speed_pct: i32,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -561,6 +739,60 @@ pub struct PlunderMechanic {
     pub rewards: Vec<PlunderMechanicRewards>,
     #[serde(rename = "ageCosts")]
     pub age_costs: Vec<PlunderMechanicAgeCosts>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct SolarCycleMechanicPhases {
+    pub id: String,
+    #[serde(rename = "durationTicks")]
+    pub duration_ticks: i32,
+    #[serde(rename = "tributeDurationBps")]
+    pub tribute_duration_bps: i32,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct SolarCycleMechanic {
+    pub phases: Vec<SolarCycleMechanicPhases>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct StagedBuildingMechanicStages {
+    #[serde(rename = "targetAge")]
+    pub target_age: AdvancingAge,
+    pub resources: ResourceBundle,
+    pub captives: i32,
+    #[serde(rename = "baseTicks")]
+    pub base_ticks: i32,
+    #[serde(rename = "unlockEntityDefIds")]
+    pub unlock_entity_def_ids: Vec<String>,
+    #[serde(rename = "unlockTechIds")]
+    pub unlock_tech_ids: Vec<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct StagedBuildingMechanic {
+    #[serde(rename = "buildingDefId")]
+    pub building_def_id: String,
+    pub stages: Vec<StagedBuildingMechanicStages>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct TerraceMechanic {
+    #[serde(rename = "buildingDefIds")]
+    pub building_def_ids: Vec<String>,
+    #[serde(rename = "slopeBonusBps")]
+    pub slope_bonus_bps: i32,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct VeterancyMechanic {
+    #[serde(rename = "unitTags")]
+    pub unit_tags: Vec<String>,
+    #[serde(rename = "assistWindowTicks")]
+    pub assist_window_ticks: i32,
+    pub thresholds: Vec<i32>,
+    #[serde(rename = "rankNames")]
+    pub rank_names: Vec<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
