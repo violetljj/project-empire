@@ -17,6 +17,7 @@ sys.path[:0] = [str(HERE), str(HERE.parent), str(HERE.parents[1] / "vat")]
 from finish import verify_glb
 from single_mesh import combine
 from task264_land_output import publish
+from task269_sources import CORE_BUILDERS
 from vat_bake import run as bake_vat
 
 
@@ -27,8 +28,13 @@ UNITS = {
     "v2_scout_cavalry_west_europe": "task269_scout_west",
     "v2_skirmisher_steppe_nomad": "task269_skirmisher",
     "v2_skirmisher_west_europe": "task269_skirmisher_west",
+    **CORE_BUILDERS,
 }
 CLIPS = {"idle", "walk", "run", "attack", "death"}
+EXTRA_CLIPS = {
+    "v2_spearman_west_europe": {"brace"},
+    "v2_knight_west_europe": {"charge", "recoil"},
+}
 
 
 def package(raw, identity, output, stage, thin_materials):
@@ -38,8 +44,9 @@ def package(raw, identity, output, stage, thin_materials):
     backs = {m["name"] for m in materials if m.get("doubleSided", False)}
     if backs - thin_materials:
         raise ValueError(f"{identity}: undeclared double-sided surfaces: {sorted(backs - thin_materials)}")
-    if {clip["name"] for clip in doc["animations"]} != CLIPS:
-        raise ValueError(f"{identity}: expected {sorted(CLIPS)}")
+    expected = CLIPS.union(EXTRA_CLIPS.get(identity, ()))
+    if {clip["name"] for clip in doc["animations"]} != expected:
+        raise ValueError(f"{identity}: expected {sorted(expected)}")
 
     packed = stage / (identity + ".glb")
     report = combine(raw, packed)

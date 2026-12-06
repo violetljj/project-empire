@@ -20,6 +20,7 @@ import task264_review as studio
 from task264_fleet_review import blank, PLATE
 from task264_land_review_vat import LandVat, axes, mask, render
 import task269_review_inspect as inspect
+import task269_review_core as core
 from task269_sources import REVIEW_REVISION, review_baseline
 
 ROOT = HERE.parents[3]
@@ -55,6 +56,12 @@ UNITS = {
                                     (0,.28,.57,1),(12/33,17/33,21/33,30/33),("蓄势","即将出手","离手随动","补矛归位")),
     "v2_scout_cavalry_west_europe":Unit("斥候骑兵","圣盾王国",(-1.25,-.76,.49),(-.38,-1.4,.43),
                                        (0,.28,.57,1),(0,11/33,17/33,1),("起势","蓄势","挥剑","归位")),
+    "v2_spearman_west_europe":Unit("长矛兵","圣盾王国",(.9,-1.65,.57),(1,-.19,.28),
+                                   (0,12/34,21/34,1),(0,12/34,21/34,1),("持矛","引矛","刺出","回位")),
+    "v2_archer_steppe_nomad":Unit("弓手","苍穹汗国",(.95,-1.5,.56),(-3.3,-1.95,1.5),
+                                  (0,.3,.60,1),(4/33,15/33,19/33,30/33),("搭箭","开弓","撒放","回收")),
+    "v2_knight_west_europe":Unit("骑士","圣盾王国",(-1.15,-.72,.53),(-1,-.3,.36),
+                                 (0,.3,.57,1),(0,10/33,17/33,1),("举枪","后蓄","刺出","回收")),
 }
 
 OPPOSITE = {
@@ -62,13 +69,14 @@ OPPOSITE = {
     "v2_skirmisher_west_europe":"v2_skirmisher_steppe_nomad",
     "v2_scout_cavalry_west_europe":"v2_scout_cavalry_steppe_nomad",
 }
-COHORTS = {"pilots":tuple(OPPOSITE.values()),"counterparts":tuple(OPPOSITE)}
+COHORTS = {"pilots":tuple(OPPOSITE.values()),"counterparts":tuple(OPPOSITE),"core":tuple(core.SPEEDS)}
 COUNTERPART_REVISION = "ad6dbe23f048348bffca3413b40e027b2b816138"
 
 
 class Model:
     def __init__(self,key,models,scratch):
         folder,self.meta,glb,faces,self.parts = studio.ship_meshes(key,models,scratch)
+        self.folder,self.glb = folder,glb
         self.vat = LandVat(folder,self.meta,glb)
         self.paint = inspect.seat_palettes(self.parts)
         self.idle = self.vat.pose("idle",0)
@@ -164,10 +172,10 @@ def motion_rows(scene,board,labels,models,clip,phases,direction,y,new_labels=())
             labels.append((13,cx-(45 if r==1 and new_labels else 21),top+132,SUB,caption))
 
 
-def gait_text(labels,models,rule,unit):
+def gait_text(labels,models,rule,unit,mounted=False):
     speed = rule["speedTilesPerSecond"]
     formation_speed = rule.get("defaultRegimentSpeedTilesPerSecond")
-    kind = "单骑行速" if formation_speed and formation_speed!=speed else "兵种行速"
+    kind = "单骑行速" if mounted else "兵种行速"
     durations = [m.vat.clips["walk"]["durationSeconds"] for m in models]
     old_time,new_time = durations
     labels.extend([(23,21,655,INK,"步态　walk"),(16,280,652,SUB,
@@ -176,7 +184,7 @@ def gait_text(labels,models,rule,unit):
     cycle = f"新版每段 {unit.walk_cycles} 个同足步态周期，每周期 {new_time*speed/unit.walk_cycles:.3f} 格。"
     if formation_speed and formation_speed!=speed:
         cycle += f"　六骑侧翼阵 {formation_speed:.2f} 格/秒，新版每剪辑 {formation_speed*new_time:.3f} 格。"
-    else:
+    elif not mounted:
         cycle += f"　每分钟 {120*unit.walk_cycles/new_time:.0f} 步。"
     labels.append((15,22,687,SUB,cycle+"　以下为四个步相；相机不随脚移动。"))
 
@@ -196,32 +204,48 @@ def other_clips(scene,board,labels,model,view):
             labels.append((13,cx-17,1653,SUB,f"F{pose[0]:03d}"))
 
 
+def archived_model(key,baseline,scratch):
+    if baseline is None:
+        if key in core.SPEEDS:
+            baseline,revision = TMP/"core/baseline",core.CORE_REVISION
+        elif key in OPPOSITE:
+            baseline,revision = TMP/"counterparts/baseline",COUNTERPART_REVISION
+        else:
+            baseline,revision = TMP/"baseline",REVIEW_REVISION
+        archived = baseline/"vat"/key
+        if not all(p.is_file() for p in (baseline/(key+".glb"),archived/"vat.json",archived/"positions.png",archived/"normals.png")):
+            baseline = review_baseline(key,scratch/"baseline",revision)
+    return Model(key,baseline,scratch)
+
+
 def card(key,baseline,current,references,workspace,out,rule,inspect_only=False):
     bpy.ops.wm.read_factory_settings(use_empty=True)
     unit = UNITS[key]
     scene = bpy.context.scene
     board = blank(H,W)
-    labels = [(36,20,49,INK,unit.name),(16,22,82,SUB,f"{unit.civ}　／　军队底模更换"),
+    core_unit = key in core.SPEEDS
+    edition = "核心兵种打磨" if core_unit else "军队底模更换"
+    labels = [(36,20,49,INK,unit.name),(16,22,82,SUB,f"{unit.civ}　／　{edition}"),
               (15,729,45,SUB,key)]
     with TemporaryDirectory(dir=workspace,prefix="army-card-") as directory:
         scratch = Path(directory)
         new = Model(key,current,scratch)
-        ref_key,ref_name = inspect.reference_for(key)
-        core = Model(ref_key,references,scratch)
-        pictures = [inspect.readback(identity,model,workspace/"readback")
-                    for identity,model in ((key,new),(ref_key,core))]
+        peer_key = OPPOSITE.get(key)
+        if core_unit:
+            old = archived_model(key,baseline,scratch)
+            ref_key,ref_name,reference = key,unit.name,old
+            photo_frame = inspect.framing(new,old)
+        else:
+            ref_key,ref_name = inspect.reference_for(key)
+            reference = Model(ref_key,references,scratch)
+            photo_frame = None
+        pictures = [inspect.readback(identity,model,workspace/"readback",photo_frame)
+                    for identity,model in ((key,new),(ref_key,reference))]
         if inspect_only:
             return
-        peer_key = OPPOSITE.get(key)
+        if not core_unit:
+            old = archived_model(key,baseline,scratch)
         opposite = (peer_key,Model(peer_key,references,scratch)) if peer_key else None
-        if baseline is None:
-            baseline = TMP/"counterparts/baseline" if opposite else TMP/"baseline"
-            archived = baseline/"vat"/key
-            if not all(path.is_file() for path in (baseline/(key+".glb"),archived/"vat.json",
-                                                   archived/"positions.png",archived/"normals.png")):
-                revision = COUNTERPART_REVISION if opposite else REVIEW_REVISION
-                baseline = review_baseline(key,scratch/"baseline",revision)
-        old = Model(key,baseline,scratch)
         if old.digest==new.digest:
             raise ValueError(f"{key}: the current GLB is still the archived baseline {old.digest[:12]}")
         if old.vat.clips.keys()!=new.vat.clips.keys():
@@ -230,10 +254,11 @@ def card(key,baseline,current,references,workspace,out,rule,inspect_only=False):
         heroes(scene,board,labels,unit,old,new,opposite)
         native_silhouettes(board,labels,old,new)
         horizontal_rule(board,625)
-        gait_text(labels,(old,new),rule,unit)
+        mounted = "cavalry" in key or "knight" in key
+        gait_text(labels,(old,new),rule,unit,mounted)
         phases = (0,.25,.5,.75)
         walk_labels = ()
-        if "cavalry" not in key:
+        if not mounted:
             # Compare alternate support and actual flight. Flight heights are read
             # from the displayed VAT, not inferred from the intended keyframes.
             phases = (.15,.45,.65,.95)
@@ -259,10 +284,17 @@ def card(key,baseline,current,references,workspace,out,rule,inspect_only=False):
             raise ValueError(f"{key}: red and blue idle panels do not show the team material")
         alpha = raw[:,:,3:4]/255.
         board[:,:,:3] = np.rint(raw[:,:,:3]*alpha+board[:,:,:3]*(1-alpha))
-        section,section_labels = inspect.panel(unit.name,ref_name,pictures,W)
+        section,section_labels = inspect.panel(unit.name,ref_name,pictures,W,same_unit=core_unit)
         board = np.concatenate((board[:440],section,board[440:]))
         labels = [(s,x,y+(inspect.SECTION_H if y>=440 else 0),color,t) for s,x,y,color,t in labels]
         labels.extend((s,x,y+440,color,t) for s,x,y,color,t in section_labels)
+        if core_unit:
+            inserts = core.supplements(key,unit,new,scratch,W,local_frame)
+            inserts.append(core.data_panel((new,old),pictures,W))
+            for plate,notes in inserts:
+                offset = len(board)
+                labels.extend((s,x,y+offset,color,t) for s,x,y,color,t in notes)
+                board = np.concatenate((board,plate))
         studio.write_board(board,labels,out/image_name(key))
         print(f"{key}: old/new {old.digest[:12]}/{new.digest[:12]}; "
               f"triangles {len(old.geometry)}/{len(new.geometry)}; {seat.sum()} red/blue pixels",flush=True)
@@ -280,11 +312,15 @@ def gallery(out,workspace,keys):
 <title>TASK-269 军队样片</title><style>*{box-sizing:border-box}body{margin:32px auto;max-width:1376px;padding:0 16px;
 color:#1f2f2f;background:#f6f3ea;font:16px/1.6 "Microsoft YaHei",sans-serif}h1{font-size:36px;margin:0}
 h2{font-size:24px;margin:0 0 12px}img{width:100%;height:auto;display:block}section{border-top:1px solid #adb5a8;padding-top:16px;margin:28px 0}
-</style><h1>军队换装 · 三件样片</h1><p>旧版来自换装前归档，新版来自正式发布的 GLB 与对应 VAT。点击审片卡查看原图。</p>"""
+</style>"""
+    title = "核心兵种打磨" if tuple(keys)==COHORTS["core"] else "军队换装"
+    html += f"<h1>{title} · 三件样片</h1><p>旧版来自归档，新版取自注明签名的 GLB 与对应 VAT。点击审片卡查看原图。</p>"
     (workspace/"index.html").write_text(html+"".join(links)+"</html>",encoding="utf-8")
 
 
 def movement_rule(key):
+    if key in core.SPEEDS:
+        return {"speedTilesPerSecond":core.SPEEDS[key]}
     module,name = {
         "v2_militia_west_europe":("task269_militia","SPEED"),
         "v2_militia_steppe_nomad":("task269_militia","SPEED"),
@@ -315,11 +351,11 @@ def main():
     p.add_argument("--motion-contract",type=Path,help="Optionally cross-check the authoring speeds against an independent motion audit JSON.")
     args=p.parse_args(sys.argv[sys.argv.index("--")+1:] if "--" in sys.argv else [])
     audit = json.loads(args.motion_contract.read_text(encoding="utf-8"))["units"] if args.motion_contract else None
-    cohort = args.cohort or ("counterparts" if args.only and args.only[0] in OPPOSITE else "pilots")
+    cohort = args.cohort or next((c for c,ids in COHORTS.items() if args.only and args.only[0] in ids),"pilots")
     keys = args.only or COHORTS[cohort]
     if not set(keys)<=set(COHORTS[cohort]):
         p.error("Select one cohort per invocation; the baseline and gallery are specific to that batch.")
-    default_work = TMP/("counterparts" if cohort=="counterparts" else "rework")/"plates"
+    default_work = TMP/("rework" if cohort=="pilots" else cohort)/"plates"
     out,workspace = args.output.resolve(),(args.workspace or default_work).resolve()
     workspace.mkdir(parents=True,exist_ok=True)
     out.mkdir(parents=True,exist_ok=True)
