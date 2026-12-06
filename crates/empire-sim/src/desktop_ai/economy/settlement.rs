@@ -90,6 +90,10 @@ pub(super) fn build(sites: &Sites, center: &VisibleEntityView) -> Option<SimComm
         return Some(order);
     }
 
+    if let Some(order) = super::expeditions::first_voyage(sites, center) {
+        return order;
+    }
+
     let estate = sites
         .city
         .rules
@@ -151,6 +155,9 @@ pub(super) fn build(sites: &Sites, center: &VisibleEntityView) -> Option<SimComm
         }
     }
 
+    if let Some(order) = super::expeditions::project(sites, center) {
+        return order;
+    }
     if super::water_market::army_needs_housing(sites)
         && let Some(order) = sites.build(home, origin, 3, 12)
     {

@@ -272,10 +272,17 @@ pub(super) fn assign_gather_command(
     let workers_ids: Vec<_> = owner_actors(world, owner, ids)
         .into_iter()
         .filter(|&id| {
-            can_gather_resource(
-                world.get_def_for_entity(world.entities.get(id).expect("worker exists")),
-                def,
-            )
+            let worker = world.entities.get(id).expect("worker exists");
+            can_gather_resource(world.get_def_for_entity(worker), def)
+                && crate::mechanics::capture::can_work(
+                    world,
+                    owner,
+                    &worker.def_id,
+                    def.resource_node
+                        .as_ref()
+                        .expect("resource target")
+                        .resource_type,
+                )
         })
         .collect();
     workers.refresh(world);

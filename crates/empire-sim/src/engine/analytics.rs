@@ -91,6 +91,33 @@ impl MatchTracker {
             }
         }
     }
+    pub(crate) fn record_veteran(
+        &mut self,
+        tick: u32,
+        owner: i32,
+        name: &str,
+        x: i32,
+        y: i32,
+        fallen: bool,
+    ) {
+        let (title, detail) = if fallen {
+            (format!("{name}阵亡"), "曾经并肩作战的三级老兵长眠于此。")
+        } else {
+            (format!("{name}受勋"), "凭战场协同升至三级，获授军名。")
+        };
+        self.chronicle.keep(
+            super::chronicle::entry(
+                tick,
+                ChronicleEntryKind::Battle,
+                vec![owner],
+                title,
+                detail,
+                Some((x, y)),
+            ),
+            5,
+        );
+    }
+
     pub fn record_trade_gold(&mut self, id: i32, amount: i32) {
         if let Some(s) = self.seat(id) {
             s.trade_gold_earned += amount

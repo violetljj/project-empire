@@ -36,6 +36,8 @@ mod tests {
 
     use super::*;
 
+    mod fixed_replay;
+
     #[test]
     fn generated_opening_is_deterministic_and_ready_when_host_starts() {
         let (_, first) = opening(TEST_REGISTRY).expect("generate the built-in Blackwood Pass map");

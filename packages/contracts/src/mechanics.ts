@@ -22,7 +22,7 @@ export const DesktopHudPastureSchema = z.object({
 });
 export type DesktopHudPasture = z.infer<typeof DesktopHudPastureSchema>;
 
-export const AgeProgressSourceSchema = z.enum(['prosperity', 'plunder', 'renown', 'trade_scale', 'food', 'gold']);
+export const AgeProgressSourceSchema = z.enum(['prosperity', 'plunder', 'renown', 'trade_scale', 'food', 'gold', 'fame']);
 export type AgeProgressSource = z.infer<typeof AgeProgressSourceSchema>;
 
 export const AgeProgressMechanicSchema = z.object({
@@ -83,6 +83,55 @@ export const DesktopHudMercenarySchema = z.object({
   offers: z.array(MercenaryOfferSchema),
 });
 
+export const DesktopHudFameSchema = z.object({
+  earned: nonnegative,
+  balance: nonnegative,
+  raidCount: nonnegative,
+  heroDeeds: nonnegative,
+});
+
+export const DesktopHudVeteranSchema = z.object({
+  entityId: positive.max(0xffff_ffff),
+  participations: nonnegative,
+  rank: nonnegative.max(3),
+  name: definitionId.optional(),
+});
+
+export const DesktopHudLandingBuffSchema = z.object({
+  entityId: positive.max(0xffff_ffff),
+  remainingTicks: positive,
+});
+
+export const DesktopHudCaptiveSchema = z.object({
+  entityId: positive.max(0xffff_ffff),
+  formerOwnerId: nonnegative,
+  /** Unit escorting this prisoner (absent once delivered). */
+  targetEntityId: positive.max(0xffff_ffff).optional(),
+  /** Assigned destination while travelling, or the holding altar after delivery. */
+  buildingId: positive.max(0xffff_ffff).optional(),
+  status: z.enum(['escorting', 'held']),
+});
+
+export const DesktopHudCaptureTotalsSchema = z.object({
+  captured: nonnegative,
+  delivered: nonnegative,
+  rescued: nonnegative,
+  redeemed: nonnegative,
+  laborers: nonnegative,
+});
+
+export const DesktopHudTempleSchema = z.object({
+  entityId: positive.max(0xffff_ffff),
+  level: nonnegative,
+  targetAge: AdvancingAgeSchema.optional(),
+  remainingTicks: nonnegative.optional(),
+});
+
+export const DesktopHudSolarPhaseSchema = z.object({
+  id: definitionId,
+  remainingTicks: positive,
+});
+
 export const DesktopHudMechanicsSchema = z.object({
   plunderBalance: nonnegative,
   pastures: z.array(DesktopHudPastureSchema),
@@ -96,6 +145,14 @@ export const DesktopHudMechanicsSchema = z.object({
   officials: z.array(DesktopHudOfficialSchema).optional(),
   networks: z.array(DesktopHudNetworkSchema).optional(),
   mercenary: DesktopHudMercenarySchema.optional(),
+  fame: DesktopHudFameSchema.optional(),
+  veterans: z.array(DesktopHudVeteranSchema).optional(),
+  landingBuffs: z.array(DesktopHudLandingBuffSchema).optional(),
+  landingCount: nonnegative.optional(),
+  captives: z.array(DesktopHudCaptiveSchema).optional(),
+  captureTotals: DesktopHudCaptureTotalsSchema.optional(),
+  temples: z.array(DesktopHudTempleSchema).optional(),
+  solarPhase: DesktopHudSolarPhaseSchema.optional(),
 });
 export type DesktopHudMechanics = z.infer<typeof DesktopHudMechanicsSchema>;
 
@@ -208,6 +265,74 @@ export const MercenaryMechanicSchema = z.object({
 });
 export type MercenaryMechanic = z.infer<typeof MercenaryMechanicSchema>;
 
+export const FameMechanicSchema = z.object({
+  unitKillPoints: nonnegative,
+  buildingKillPoints: nonnegative,
+  raidPoints: nonnegative,
+  raidTargetTags: definitionIds,
+  raidCooldownTicks: positive,
+  heroDeedPoints: nonnegative,
+  heroDefId: definitionId,
+  heroFameCost: positive,
+});
+export type FameMechanic = z.infer<typeof FameMechanicSchema>;
+
+export const VeterancyMechanicSchema = z.object({
+  unitTags: definitionIds,
+  assistWindowTicks: positive,
+  thresholds: z.array(positive).length(3),
+  rankNames: definitionIds,
+});
+export type VeterancyMechanic = z.infer<typeof VeterancyMechanicSchema>;
+
+export const LandingBuffMechanicSchema = z.object({
+  transportTags: definitionIds,
+  unitTags: definitionIds,
+  durationTicks: positive,
+  moveSpeedPct: nonnegative,
+  attackSpeedPct: nonnegative,
+});
+export type LandingBuffMechanic = z.infer<typeof LandingBuffMechanicSchema>;
+
+export const CaptureMechanicSchema = z.object({
+  captorDefIds: definitionIds,
+  immuneTags: z.array(definitionId),
+  hpThresholdBps: positive.max(10_000),
+  altarDefIds: definitionIds,
+  rescueRadiusMilli: positive,
+  resourceReward: ResourceBundleSchema,
+  laborerDefId: definitionId,
+});
+export type CaptureMechanic = z.infer<typeof CaptureMechanicSchema>;
+
+export const TerraceMechanicSchema = z.object({
+  buildingDefIds: definitionIds,
+  slopeBonusBps: nonnegative,
+});
+export type TerraceMechanic = z.infer<typeof TerraceMechanicSchema>;
+
+export const StagedBuildingMechanicSchema = z.object({
+  buildingDefId: definitionId,
+  stages: z.array(z.object({
+    targetAge: AdvancingAgeSchema,
+    resources: ResourceBundleSchema,
+    captives: nonnegative,
+    baseTicks: positive,
+    unlockEntityDefIds: z.array(definitionId),
+    unlockTechIds: z.array(definitionId),
+  })).min(1),
+});
+export type StagedBuildingMechanic = z.infer<typeof StagedBuildingMechanicSchema>;
+
+export const SolarCycleMechanicSchema = z.object({
+  phases: z.array(z.object({
+    id: definitionId,
+    durationTicks: positive,
+    tributeDurationBps: positive,
+  })).min(1),
+});
+export type SolarCycleMechanic = z.infer<typeof SolarCycleMechanicSchema>;
+
 /** Optional in legacy CivilizationDef rows. Desktop content enables individual modules. */
 export const CivMechanicsSchema = z.object({
   ageProgress: AgeProgressMechanicSchema.optional(),
@@ -220,6 +345,13 @@ export const CivMechanicsSchema = z.object({
   ward: WardMechanicSchema.optional(),
   network: NetworkMechanicSchema.optional(),
   mercenary: MercenaryMechanicSchema.optional(),
+  fame: FameMechanicSchema.optional(),
+  veterancy: VeterancyMechanicSchema.optional(),
+  landingBuff: LandingBuffMechanicSchema.optional(),
+  capture: CaptureMechanicSchema.optional(),
+  terrace: TerraceMechanicSchema.optional(),
+  stagedBuilding: StagedBuildingMechanicSchema.optional(),
+  solarCycle: SolarCycleMechanicSchema.optional(),
 });
 export type CivMechanics = z.infer<typeof CivMechanicsSchema>;
 
@@ -228,6 +360,7 @@ const event = z.object({ tick: nonnegative, playerId: nonnegative });
 
 /** Proposed SimCommand variants for the desktop dispatcher. */
 export const DesktopMechanicCommandSchema = z.discriminatedUnion('type', [
+  order.extend({ type: z.literal('redeem_captive'), entityId: positive.max(0xffff_ffff), mode: z.enum(['resources', 'labor']) }),
   order.extend({ type: z.literal('hire_mercenaries'), buildingId: positive, offerId: definitionId, round: nonnegative }),
   order.extend({ type: z.literal('pack_building'), entityId: positive }),
   order.extend({ type: z.literal('unpack_building'), entityId: positive, tileX: nonnegative, tileY: nonnegative }),

@@ -18,6 +18,7 @@ mod draft;
 mod mechanics;
 mod rules;
 mod shortcuts;
+mod third_pair;
 mod workplace;
 use rules::{
     adjusted_research_cost, affordable, allowed, capable, listed, research_factor, tagged,
@@ -219,6 +220,11 @@ impl CommandCard<'_> {
                 );
             }
             let production = def.production.as_ref();
+            if self.frame.mechanics.as_ref().and_then(|hud| hud.temples.as_deref())
+                .is_some_and(|temples| temples.iter().any(|t| t.entity_id == building_id && t.target_age.is_some()))
+            {
+                continue;
+            }
             let unique = civ
                 .filter(|_| tagged(def, "castle"))
                 .map(|civ| &civ.unique_unit_id);
@@ -258,11 +264,16 @@ impl CommandCard<'_> {
                     .as_ref()
                     .and_then(|_| empire_sim::regiments::regiment_cost(unit));
                 let cost = regiment_cost.as_ref().or(unit.cost.as_ref());
+                let hero = self.hero_price(id);
+                let label = hero.map_or_else(|| unit.display_name.clone(), |(price, _)| {
+                    format!("{}（{} 名望）", unit.display_name, price)
+                });
                 self.offer(
                     format!("train/{building_id}/{id}"),
                     Kind::Train,
-                    &unit.display_name,
-                    building.production_queue.len() < 15 && affordable(&self.view.resources, cost),
+                    label,
+                    building.production_queue.len() < 15 && affordable(&self.view.resources, cost)
+                        && hero.is_none_or(|(price, balance)| balance >= price),
                     cost,
                     HudAction::Command(SimCommand::Train {
                         player_id,
@@ -345,6 +356,10 @@ impl CommandCard<'_> {
     }
 
     fn ages(&mut self, building_id: u32, selected: &[&VisibleEntityView]) {
+        // These seats advance by funding a particular temple layer, never at a town centre.
+        if self.frame.mechanics.as_ref().is_some_and(|hud| hud.temples.is_some()) {
+            return;
+        }
         let view = self.view;
         let Some(age) = self
             .frame

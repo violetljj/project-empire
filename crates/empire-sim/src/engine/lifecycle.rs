@@ -346,6 +346,7 @@ impl World {
         let Some(e) = self.entities.mark_dead(id) else {
             return;
         };
+        crate::mechanics::veterancy::removed(self, &e);
         if self
             .base_defs
             .get(&e.def_id)

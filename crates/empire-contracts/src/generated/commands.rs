@@ -122,6 +122,14 @@ pub enum RevealMode {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub enum SimCommandRedeemCaptiveMode {
+    #[serde(rename = "resources")]
+    Resources,
+    #[serde(rename = "labor")]
+    Labor,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub enum SimCommandDraftRole {
     #[serde(rename = "militia")]
     Militia,
@@ -197,6 +205,16 @@ pub struct SimCommandSetCampaignDirectiveDirective {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type")]
 pub enum SimCommand {
+    #[serde(rename = "redeem_captive")]
+    RedeemCaptive {
+        #[serde(rename = "playerId")]
+        player_id: i32,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        queued: Option<bool>,
+        #[serde(rename = "entityId")]
+        entity_id: u32,
+        mode: SimCommandRedeemCaptiveMode,
+    },
     #[serde(rename = "hire_mercenaries")]
     HireMercenaries {
         #[serde(rename = "playerId")]
@@ -796,6 +814,7 @@ pub enum SimCommand {
 impl SimCommand {
     pub fn player_id(&self) -> i32 {
         match self {
+            Self::RedeemCaptive { player_id, .. } => *player_id,
             Self::HireMercenaries { player_id, .. } => *player_id,
             Self::PackBuilding { player_id, .. } => *player_id,
             Self::UnpackBuilding { player_id, .. } => *player_id,
@@ -856,6 +875,7 @@ impl SimCommand {
 
     pub fn wire_type(&self) -> &'static str {
         match self {
+            Self::RedeemCaptive { .. } => "redeem_captive",
             Self::HireMercenaries { .. } => "hire_mercenaries",
             Self::PackBuilding { .. } => "pack_building",
             Self::UnpackBuilding { .. } => "unpack_building",

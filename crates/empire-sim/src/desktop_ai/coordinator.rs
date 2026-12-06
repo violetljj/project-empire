@@ -12,6 +12,8 @@ use super::{diplomacy, economy, military, military::recruitment, profiles::Profi
 
 #[path = "hegemony/mod.rs"]
 mod hegemony;
+#[path = "river_campaign.rs"]
+mod river_campaign;
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
 struct Seat {
@@ -19,6 +21,8 @@ struct Seat {
     military: military::Controller,
     diplomacy: diplomacy::Controller,
     military_orders: BTreeSet<u32>,
+    #[serde(default)]
+    river: river_campaign::Campaign,
     #[serde(default)]
     hegemony: hegemony::Controller,
 }
@@ -53,6 +57,7 @@ impl Coordinator {
                         diplomacy: diplomacy::Controller::new(profile.diplomacy)
                             .with_occupation_cost(occupied_cession_cost),
                         military_orders: BTreeSet::new(),
+                        river: Default::default(),
                         hegemony: hegemony::Controller::new(
                             &hegemony_profiles,
                             &player.civ_id,
@@ -93,7 +98,12 @@ impl Coordinator {
                 .collect();
         let run =
             |(owner, seat, ready, release_army): (i32, &mut Seat, DesktopDelegation, bool)| {
-                let view = if ready.economy {
+                let diplomatic_beat = ready.diplomacy;
+                let river_military = (ready.military || diplomatic_beat)
+                    && crate::mechanics::civilization_rules(world, owner).is_some_and(|r| {
+                        r.mechanics.capture.is_some() || r.mechanics.landing_buff.is_some()
+                    });
+                let view = if ready.economy || river_military {
                     world.desktop_player_view(owner)
                 } else {
                     world.player_view(owner)
@@ -131,6 +141,12 @@ impl Coordinator {
                         seat.military_orders.extend(order_recipients(&escort));
                         commands.push(escort);
                     }
+                    seat.river.orders(
+                        &view,
+                        &mut commands,
+                        &mut seat.military_orders,
+                        diplomatic_beat,
+                    );
                     if let Some(observe) = observe {
                         observe(owner, false);
                     }

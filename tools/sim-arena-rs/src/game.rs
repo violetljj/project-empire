@@ -176,9 +176,34 @@ fn observe(
                 && (hud.wards.is_some()
                     || hud.networks.is_some()
                     || hud.mercenary.is_some()
+                    || hud.fame.is_some()
+                    || hud.capture_totals.is_some()
+                    || hud.temples.is_some()
+                    || hud.landing_count.is_some()
                     || !water_anchors[id].is_empty())
             {
                 let usage = result.mechanics.get_or_insert_with(Default::default);
+                if let Some(fame) = &hud.fame {
+                    usage.fame_earned = fame.earned;
+                    usage.raids = fame.raid_count;
+                    usage.hero_deeds = fame.hero_deeds;
+                }
+                if let Some(total) = &hud.capture_totals {
+                    usage.captured = total.captured;
+                    usage.delivered = total.delivered;
+                    usage.rescued = total.rescued;
+                    usage.redeemed = total.redeemed;
+                    usage.laborers = total.laborers;
+                }
+                if let Some(count) = hud.landing_count {
+                    usage.successful_landings = count;
+                }
+                if let Some(rank) = hud.veterans.iter().flatten().map(|v| v.rank).max() {
+                    usage.peak_veteran_rank = usage.peak_veteran_rank.max(rank);
+                }
+                if let Some(level) = hud.temples.iter().flatten().map(|t| t.level).max() {
+                    usage.peak_temple_level = usage.peak_temple_level.max(level);
+                }
                 if !water_anchors[id].is_empty() {
                     let count = world
                         .entities
