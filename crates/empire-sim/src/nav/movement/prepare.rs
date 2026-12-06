@@ -154,7 +154,9 @@ fn effective_speed(world: &World, e: &Entity, def: &EntityDef, base: i32, edict:
             pct -= 20;
         }
     }
-    (i64::from(speed) * i64::from((100 + pct).max(0)) / 100) as i32
+    let landing_bonus = crate::mechanics::landing::speeds(world, e.owner_id, e.id).0;
+    let multiplier = (i64::from(100 + pct) + i64::from(landing_bonus)).max(0);
+    (i64::from(speed) * multiplier / 100).min(i64::from(i32::MAX)) as i32
 }
 
 fn prepare_route(

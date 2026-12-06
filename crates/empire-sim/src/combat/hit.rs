@@ -388,7 +388,24 @@ fn apply_impact(
         return;
     };
     let (owner, x, y) = (entity.owner_id, entity.x, entity.y);
+    if crate::mechanics::capture::held(world, hit.target_id) {
+        return;
+    }
     let kind = world.get_def_for_entity(entity).kind;
+    if hit.damage > 0 {
+        if hit.source_id.is_some_and(|source| {
+            world
+                .entities
+                .get(source)
+                .is_some_and(|e| e.owner_id == hit.owner_id)
+                && crate::mechanics::capture::try_hit(world, source, hit.target_id, hit.damage)
+        }) {
+            crate::mechanics::veterancy::clear_assists(world, hit.target_id);
+            return;
+        }
+        crate::mechanics::veterancy::hit(world, hit.owner_id, hit.source_id, hit.target_id);
+        crate::mechanics::fame::raid(world, hit.owner_id, hit.target_id);
+    }
     let target = world
         .entities
         .get_mut(hit.target_id)
@@ -427,3 +444,6 @@ fn apply_impact(
         finish_casualty(world, frame, &hit);
     }
 }
+
+#[cfg(test)]
+mod fame_tests;
