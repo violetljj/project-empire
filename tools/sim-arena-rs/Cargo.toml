@@ -3,6 +3,8 @@ name = "empire-sim-arena"
 version = "0.1.0"
 edition = "2024"
 publish = false
+# Share the desktop host's build-time catalogue; both crates sit two levels below the root.
+build = "../../crates/empire-host/build.rs"
 
 [workspace]
 resolver = "3"

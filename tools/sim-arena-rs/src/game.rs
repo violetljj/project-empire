@@ -6,14 +6,15 @@ use crate::cli::Job;
 use crate::report::{GameResult, Outcome, ReplayCheck, Sample, SeatResult};
 use empire_contracts::{
     generated::{
-        AgeId, ReplayDocument, ReplayPlayer, ReplayPlayerAiDifficulty, SimCommand, SimEvent,
+        AgeId, MapSkeletonDef, ReplayDocument, ReplayPlayer, ReplayPlayerAiDifficulty, RulesetId,
+        SimCommand, SimEvent,
     },
     map::{MapDocument, MapGeneratorConfig},
 };
 use empire_sim::{
     content::ContentRegistry,
     engine::{Engine, MatchConfig, PlayerView, SeatController, World, play_replay},
-    mapgen::generate_fair_map,
+    mapgen::{generate_fair_map, skeleton::generate_desktop},
 };
 use std::{path::Path, sync::Arc};
 
@@ -35,6 +36,17 @@ pub fn parse_fixed_map(
     Ok(map)
 }
 
+pub(super) fn skeleton(id: &str) -> Result<MapSkeletonDef, String> {
+    let maps: Vec<MapSkeletonDef> = serde_json::from_slice(include_bytes!(concat!(
+        env!("OUT_DIR"),
+        "/map-skeletons.json"
+    )))
+    .map_err(|error| format!("invalid desktop skeleton catalogue: {error}"))?;
+    maps.into_iter()
+        .find(|map| map.id == id)
+        .ok_or_else(|| format!("unknown desktop map skeleton: {id}"))
+}
+
 fn match_map(
     job: &Job,
     registry: &ContentRegistry,
@@ -42,6 +54,17 @@ fn match_map(
 ) -> Result<MapDocument, String> {
     if let Some(map) = fixed_map {
         return Ok(map.clone());
+    }
+    if job.desktop {
+        return generate_desktop(
+            registry,
+            &skeleton(&job.map)?,
+            i64::from(job.seed),
+            2,
+            false,
+        )
+        .map(|generated| generated.map)
+        .map_err(|error| error.message);
     }
     // RMS otherwise falls back to open_plains for an unknown template.
     if !registry.map_templates().iter().any(|t| t.id == job.map) {
@@ -97,7 +120,7 @@ fn match_config(
         });
     }
     Ok(MatchConfig {
-        ruleset: None,
+        ruleset: job.desktop.then_some(RulesetId::DesktopV1),
         seed: i64::from(job.seed),
         map: match_map(job, registry, fixed_map)?,
         players,
@@ -113,7 +136,30 @@ fn match_config(
     })
 }
 
-fn observe(world: &World, seats: &mut [SeatResult; 2], sample: bool) {
+fn water_anchor_defs(world: &World, owner: i32) -> Vec<String> {
+    let Some(influence) = empire_sim::mechanics::civilization_mechanics(world, owner)
+        .and_then(|rules| rules.influence)
+        .filter(|rule| {
+            rule.terrain_anchors
+                .as_ref()
+                .is_some_and(|anchors| !anchors.is_empty())
+        })
+    else {
+        return Vec::new();
+    };
+    influence
+        .anchors
+        .into_iter()
+        .map(|anchor| anchor.building_def_id)
+        .collect()
+}
+
+fn observe(
+    world: &World,
+    seats: &mut [SeatResult; 2],
+    water_anchors: &[Vec<String>; 2],
+    sample: bool,
+) {
     for (id, result) in seats.iter_mut().enumerate() {
         let seat = &world.players[&(id as i32)];
         let age = match seat.age {
@@ -126,6 +172,54 @@ fn observe(world: &World, seats: &mut [SeatResult; 2], sample: bool) {
             result.age_ticks.insert(age.to_owned(), world.tick);
         }
         if sample {
+            if let Some(hud) = empire_sim::mechanics::hud(world, id as i32)
+                && (hud.wards.is_some()
+                    || hud.networks.is_some()
+                    || hud.mercenary.is_some()
+                    || !water_anchors[id].is_empty())
+            {
+                let usage = result.mechanics.get_or_insert_with(Default::default);
+                if !water_anchors[id].is_empty() {
+                    let count = world
+                        .entities
+                        .iter()
+                        .filter(|e| {
+                            e.owner_id == id as i32
+                                && e.hp > 0
+                                && e.is_complete
+                                && water_anchors[id].contains(&e.def_id)
+                        })
+                        .count();
+                    usage.peak_completed_water_anchors =
+                        usage.peak_completed_water_anchors.max(count);
+                }
+                let complete = hud
+                    .wards
+                    .iter()
+                    .flatten()
+                    .flat_map(|ward| &ward.combinations)
+                    .filter(|combo| combo.required_tags.len() == combo.matched_tags.len())
+                    .count();
+                usage.peak_ward_combinations = usage.peak_ward_combinations.max(complete);
+                if let Some(tax) = hud
+                    .officials
+                    .iter()
+                    .flatten()
+                    .map(|o| o.tax_collected)
+                    .max()
+                {
+                    usage.peak_official_tax_collected = usage.peak_official_tax_collected.max(tax);
+                }
+                if let Some(nodes) = hud
+                    .networks
+                    .iter()
+                    .flatten()
+                    .map(|net| net.entity_ids.len())
+                    .max()
+                {
+                    usage.peak_connected_nodes = usage.peak_connected_nodes.max(nodes);
+                }
+            }
             result.samples.push(Sample {
                 tick: world.tick,
                 population: seat.population,
@@ -227,19 +321,26 @@ fn play(
         samples: Vec::new(),
         deaths: Default::default(),
         losses_by_def: Default::default(),
+        mechanics: None,
     });
-    observe(engine.world(), &mut seats, true);
+    let water_anchors = [0, 1].map(|owner| water_anchor_defs(engine.world(), owner));
+    observe(engine.world(), &mut seats, &water_anchors, true);
     while engine.world().tick < job.max_ticks
         && engine.world().game_over.is_none()
         && !engine.world().all_players_defeated
     {
         engine.step(&[]);
         let world = engine.world();
-        observe(world, &mut seats, world.tick.is_multiple_of(600));
+        observe(
+            world,
+            &mut seats,
+            &water_anchors,
+            world.tick.is_multiple_of(600),
+        );
     }
     let ticks = engine.world().tick;
     if !ticks.is_multiple_of(600) {
-        observe(engine.world(), &mut seats, true);
+        observe(engine.world(), &mut seats, &water_anchors, true);
     }
     let state_hash = engine.state_hash();
     let outcome = outcome(engine.world())?;
@@ -256,10 +357,19 @@ fn play(
         None
     };
     drop(engine);
-    for loss in losses {
-        let seat = &mut seats[loss.seat];
-        *seat.deaths.entry(loss.cause.to_owned()).or_default() += 1;
-        *seat.losses_by_def.entry(loss.definition).or_default() += 1;
+    for observation in losses {
+        match observation {
+            losses::Observation::Death(loss) => {
+                let seat = &mut seats[loss.seat];
+                *seat.deaths.entry(loss.cause.to_owned()).or_default() += 1;
+                *seat.losses_by_def.entry(loss.definition).or_default() += 1;
+            }
+            losses::Observation::MercenaryPurchase { seat, gold_cost } => {
+                let usage = seats[seat].mechanics.get_or_insert_with(Default::default);
+                usage.mercenary_purchases += 1;
+                usage.mercenary_gold_spent += i64::from(gold_cost);
+            }
+        }
     }
     Ok(GameResult {
         index: job.index,
