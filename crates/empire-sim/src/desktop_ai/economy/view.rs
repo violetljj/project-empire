@@ -20,6 +20,7 @@ pub(crate) struct CityView {
     pub places: BTreeMap<u32, CityEntityView>,
     pub workplaces: BTreeMap<String, ResourceType>,
     pub available: BTreeSet<String>,
+    pub blocked: BTreeSet<String>,
     pub mechanics: Option<DesktopHudMechanics>,
     pub rules: Option<Arc<empire_contracts::generated::CivMechanics>>,
     pub livestock_costs: BTreeMap<String, LivestockCost>,
@@ -115,6 +116,10 @@ pub(crate) fn observe(world: &World, view: &PlayerView) -> Option<CityView> {
             .map(|(id, kind)| (id.to_owned(), kind))
             .collect(),
         available,
+        blocked: blocked
+            .into_iter()
+            .chain(disabled.into_iter().map(str::to_owned))
+            .collect(),
         mechanics: mechanics::hud(world, owner),
         rules: rules
             .as_ref()

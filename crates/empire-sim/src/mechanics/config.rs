@@ -47,7 +47,7 @@ pub(crate) fn load(
             .into_iter()
             .map(|(id, rules)| (id, Arc::new(rules)))
             .collect();
-    let seats: BTreeMap<_, _> = players
+    let seats: BTreeMap<i32, Arc<SeatRules>> = players
         .iter()
         .filter_map(|player| {
             civilizations
@@ -56,6 +56,10 @@ pub(crate) fn load(
         })
         .collect();
     for (id, rules) in &civilizations {
+        super::ward::validate(&rules.mechanics)
+            .map_err(|why| EngineError(format!("{id}: {why}")))?;
+        super::mercenary::validate(&rules.mechanics)
+            .map_err(|why| EngineError(format!("{id}: {why}")))?;
         let mut ages = BTreeSet::new();
         if let Some(progress) = &rules.mechanics.age_progress {
             for stage in &progress.transitions {
@@ -85,6 +89,11 @@ pub(crate) fn load(
     } else {
         Arc::new(registry.with_entity_overlays(entities)?)
     };
+    for seat in seats.values() {
+        if let Some(rule) = &seat.mechanics.mercenary {
+            super::mercenary::validate_references(&registry, rule).map_err(EngineError)?;
+        }
+    }
     let exclusive = civilizations
         .iter()
         .flat_map(|(civ, rules)| {
@@ -106,6 +115,10 @@ pub(crate) fn load(
             slaughter: BTreeMap::new(),
             livestock_orders: BTreeMap::new(),
             packed: BTreeMap::new(),
+            patrols: BTreeMap::new(),
+            mercenary_sales: BTreeMap::new(),
+            district_layout: None,
+            network_layout: None,
         }),
     ))
 }

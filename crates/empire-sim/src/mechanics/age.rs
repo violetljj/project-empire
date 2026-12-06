@@ -63,6 +63,7 @@ fn score(
                     })
                     .count() as i32,
                 AgeProgressSource::Food => seat.resources.food,
+                AgeProgressSource::Gold => seat.resources.gold,
             };
             DesktopHudAgeProgressSources {
                 kind: source.kind,
@@ -120,13 +121,19 @@ pub(super) fn pending_branch(
     })
 }
 
+pub(crate) struct AgeQuote {
+    pub resources: ResourceBundle,
+    pub plunder: i32,
+    pub purchase: bool,
+}
+
 /// `None` selects the unchanged resource-and-landmark path for stages without points.
 pub(crate) fn advancement(
     world: &World,
     owner: i32,
     age: AgeId,
     branch: Option<&str>,
-) -> Option<Result<(ResourceBundle, i32), &'static str>> {
+) -> Option<Result<AgeQuote, &'static str>> {
     let target =
         next_age(world.players.get(&owner)?.age).filter(|target| as_age(*target) == age)?;
     let stage = stage(world, owner, target)?;
@@ -150,15 +157,17 @@ pub(crate) fn advancement(
                 .iter()
                 .find(|cost| cost.target_age == target)
         });
-    let free = ResourceBundle {
+    let resources = ResourceBundle {
         food: 0,
         wood: 0,
-        gold: 0,
+        gold: stage.gold_cost.unwrap_or(0),
         stone: 0,
     };
-    Some(Ok(cost.map_or((free, 0), |cost| {
-        (cost.resources.clone(), cost.plunder)
-    })))
+    Some(Ok(AgeQuote {
+        resources: cost.map_or(resources, |cost| cost.resources.clone()),
+        plunder: cost.map_or(0, |cost| cost.plunder),
+        purchase: stage.gold_cost.is_some(),
+    }))
 }
 
 pub(crate) fn select_branch(world: &World, command: &SimCommand) -> Option<SimCommand> {

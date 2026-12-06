@@ -12,6 +12,7 @@ use super::*;
 use crate::input::{BattlefieldContext, Selection, frame::Frame};
 
 mod camp_controls;
+mod second_pair;
 
 #[test]
 fn only_the_action_id_is_accepted_from_the_command_card() {

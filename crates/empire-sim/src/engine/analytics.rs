@@ -254,6 +254,7 @@ fn event_tick(event: &SimEvent) -> u32 {
         | SimEvent::BuildingPacked { tick, .. }
         | SimEvent::BuildingUnpacked { tick, .. }
         | SimEvent::AgeBranchSelected { tick, .. }
+        | SimEvent::MercenariesHired { tick, .. }
         | SimEvent::ChargeBlocked { tick, .. } => *tick,
     }
 }

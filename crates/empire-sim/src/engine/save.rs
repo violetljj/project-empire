@@ -35,6 +35,7 @@ pub use controllers::ControllerSave;
 use controllers::SavedControllers;
 
 pub(crate) mod arc;
+mod definition_indices;
 
 #[derive(Deserialize, Serialize)]
 pub struct EngineSave {
@@ -268,7 +269,7 @@ impl WorldSave {
         }
     }
 
-    fn restore(self, w: &mut World) -> Result<(), EngineError> {
+    fn restore(mut self, w: &mut World) -> Result<(), EngineError> {
         if self.mechanics.is_some() != w.mechanics.is_some()
             || self.territory.is_some() != w.territory.is_some()
             || self.residents.is_some() != w.residents.is_some()
@@ -292,6 +293,7 @@ impl WorldSave {
         }
         w.players = self.players;
         w.entities = EntityStore::default();
+        definition_indices::rebind(w, &mut self.entities, &mut self.span_defs)?;
         restore_definitions(w, self.span_defs)?;
         if self.entities.history().any(|e| {
             w.indexed_definitions

@@ -19,6 +19,7 @@ const HELP: &str = "Usage: pnpm sim:arena:rs [--matches N] [--workers N] [--seed
   --matches N          Number of duels (default 2); with --round-robin, full circuits (default 1)
   --workers N          Independent single-threaded games; defaults to physical core count
   --civA ID --civB ID  Pin either or both civilizations; return legs swap seats on the same seed
+  --desktop            Play desktop_v1 on a desktop map skeleton (default blackwood_pass) or map file
   --round-robin        Play each civilization against every other in both seats
   --map ID|FILE        Registry template ID or existing MapDocument JSON (default open_plains)
   --template ID        Alias for --map
@@ -38,6 +39,8 @@ Game 0 and every 1000th index are replay-verified before committing their result
 pub struct Settings {
     matches: usize,
     round_robin: bool,
+    #[serde(default)]
+    desktop: bool,
     seed: i32,
     civ_a: Option<String>,
     civ_b: Option<String>,
@@ -49,6 +52,7 @@ pub struct Settings {
 
 #[derive(Debug)]
 pub struct Job {
+    pub desktop: bool,
     pub index: usize,
     pub seed: i32,
     pub civ_a: String,
@@ -74,7 +78,7 @@ fn parse(args: impl Iterator<Item = String>) -> Result<Flags, String> {
             other => other,
         };
         let value = match name {
-            "--help" | "--round-robin" | "--resume" => {
+            "--help" | "--round-robin" | "--resume" | "--desktop" => {
                 if inline.is_some() {
                     return Err(format!("{name} does not take a value"));
                 }
@@ -108,18 +112,29 @@ fn number<T: std::str::FromStr + Copy>(flags: &Flags, key: &str, default: T) -> 
 fn settings(flags: &Flags, previous: Option<&Settings>) -> Result<Settings, String> {
     let round_robin =
         flags.contains_key("--round-robin") || previous.is_some_and(|s| s.round_robin);
+    let desktop = flags.contains_key("--desktop") || previous.is_some_and(|s| s.desktop);
     let mut s = previous.cloned().unwrap_or_else(|| Settings {
         matches: if round_robin { 1 } else { 2 },
         round_robin,
+        desktop,
         seed: 1000,
         civ_a: None,
         civ_b: None,
         size: 64,
         difficulty: "standard".into(),
-        map: "open_plains".into(),
+        map: if desktop {
+            "blackwood_pass"
+        } else {
+            "open_plains"
+        }
+        .into(),
         max_ticks: 600,
     });
     s.round_robin = round_robin;
+    s.desktop = desktop;
+    if desktop && flags.contains_key("--size") {
+        return Err("--desktop uses the map's authored dimensions; omit --size".into());
+    }
     s.matches = number(flags, "--matches", s.matches)?;
     s.seed = number(flags, "--seed", s.seed)?;
     s.size = number(flags, "--size", s.size)?;
@@ -281,6 +296,9 @@ pub fn run(args: impl Iterator<Item = String>) -> Result<(), String> {
             Some(map),
             Some(crate::checkpoint::input_digest(bytes.as_slice())?),
         )
+    } else if s.desktop {
+        game::skeleton(&s.map)?;
+        (None, None)
     } else if registry
         .map_templates()
         .iter()

@@ -95,6 +95,7 @@ pub(super) fn filter(w: &World, pid: i32, mut c: SimCommand) -> Option<SimComman
                 military(def)
             }
         }
+        SimCommand::HireMercenaries { .. } => !economy,
         SimCommand::Research { tech_id, .. } => {
             let tech = w.table_row("techs", tech_id)?;
             let economic_tech = tech["modifiers"].as_array().into_iter().flatten().any(|m| {

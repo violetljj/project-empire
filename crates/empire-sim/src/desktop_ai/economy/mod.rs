@@ -1,8 +1,13 @@
 mod civilization;
+mod network;
 mod placement;
 mod recovery;
 mod settlement;
+#[cfg(test)]
+mod signature_tests;
 mod view;
+pub(super) mod ward;
+mod water_market;
 
 use empire_contracts::generated::{AdvancingAge, AgeId, SimCommand};
 use serde::{Deserialize, Serialize};
@@ -54,6 +59,23 @@ impl Controller {
             .any(|order| matches!(order, SimCommand::AdvanceAge { .. }))
         {
             return orders;
+        }
+        if let Some(order) = ward::official(&sites) {
+            orders.push(order);
+        }
+        if let Some(order) = ward::timber(&sites) {
+            orders.push(order);
+        }
+        if let Some(order) = water_market::finance(&sites) {
+            orders.push(order);
+        }
+        if view.military_delegated
+            && let Some(order) = water_market::hire(&sites)
+        {
+            orders.push(order);
+        }
+        if let Some(order) = network::caravan(&sites) {
+            orders.push(order);
         }
         if let Some(order) = civilization::slaughter(&sites) {
             orders.push(order);

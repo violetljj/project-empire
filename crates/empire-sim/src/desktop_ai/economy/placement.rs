@@ -81,7 +81,7 @@ pub(super) struct Sites<'a> {
 struct Geometry {
     occupied: Vec<bool>,
     parked: Vec<(i64, i64)>,
-    mine_entrances: Vec<Plot>,
+    workplace_access: Vec<Plot>,
     influence: Vec<(i64, i64, i64)>,
 }
 
@@ -153,7 +153,7 @@ impl<'a> Sites<'a> {
 impl Geometry {
     fn observe(view: &PlayerView, city: &CityView) -> Self {
         let mut parked = Vec::new();
-        let mut mine_entrances = Vec::new();
+        let mut workplace_access = Vec::new();
         let mut occupied = vec![false; (view.map_width * view.map_height) as usize];
         for e in view
             .visible_entities()
@@ -189,9 +189,15 @@ impl Geometry {
                 height,
             };
             if e.owner_id == view.player_id
-                && city.workplaces.get(&def.id) == Some(&ResourceType::Gold)
+                && (city.workplaces.get(&def.id) == Some(&ResourceType::Gold)
+                    || city
+                        .rules
+                        .as_ref()
+                        .is_some_and(|rules| rules.ward.is_some())
+                        && (city.workplaces.contains_key(&def.id)
+                            || def.tags.iter().any(|tag| tag == "town_center")))
             {
-                mine_entrances.push(plot);
+                workplace_access.push(plot);
             }
             for (x, y) in plot.footprint() {
                 if let Some(index) = board_index(view, x, y) {
@@ -224,7 +230,7 @@ impl Geometry {
         Self {
             occupied,
             parked,
-            mine_entrances,
+            workplace_access,
             influence,
         }
     }
@@ -232,6 +238,16 @@ impl Geometry {
 
 impl Sites<'_> {
     fn fits(&self, def: &EntityDef, plot: Plot) -> bool {
+        if let Some(ward) = self
+            .city
+            .rules
+            .as_ref()
+            .and_then(|rules| rules.ward.as_ref())
+            && crate::mechanics::ward::snap_tile(ward, def, plot.x, plot.y) != (plot.x, plot.y)
+        {
+            // Check the very site the build command will occupy, not a pre-snap footprint.
+            return false;
+        }
         let geometry = self.geometry();
         // Residents approach the center of passable foundations, including farms.
         if !def.footprint.blocks_movement && plot.center_is_blocked(&geometry.parked) {
@@ -243,7 +259,7 @@ impl Sites<'_> {
             .rules
             .as_ref()
             .and_then(|rules| rules.influence.as_ref())
-            .is_some_and(|rules| !rules.exempt_building_def_ids.contains(&def.id));
+            .filter(|rules| !rules.exempt_building_def_ids.contains(&def.id));
         plot.footprint().all(|(x, y)| {
             if board_index(self.view, x, y).is_none_or(|index| geometry.occupied[index]) {
                 return false;
@@ -253,10 +269,15 @@ impl Sites<'_> {
             };
             lowest = lowest.min(elevation);
             highest = highest.max(elevation);
-            let inside = !limited
+            let inside = limited.is_none()
                 || geometry.influence.iter().any(|&(cx, cy, radius)| {
                     let (px, py) = (i64::from(x) * 1000 + 500, i64::from(y) * 1000 + 500);
                     (px - cx).pow(2) + (py - cy).pow(2) <= radius
+                })
+                || limited.is_some_and(|rule| {
+                    crate::mechanics::influence::terrain_covers(rule, x, y, |tx, ty| {
+                        self.view.tile_terrain(tx, ty)
+                    })
                 });
             highest - lowest <= 1
                 && inside
@@ -277,7 +298,7 @@ impl Sites<'_> {
         }
         u8::from(
             self.geometry()
-                .mine_entrances
+                .workplace_access
                 .iter()
                 .any(|site| plot.touches(*site)),
         )

@@ -49,6 +49,8 @@ pub struct AgeProgressMechanicTransitions {
     #[serde(rename = "targetAge")]
     pub target_age: AdvancingAge,
     pub threshold: i32,
+    #[serde(rename = "goldCost", skip_serializing_if = "Option::is_none")]
+    pub gold_cost: Option<i32>,
     pub sources: Vec<AgeProgressMechanicTransitionsSources>,
 }
 
@@ -69,6 +71,8 @@ pub enum AgeProgressSource {
     TradeScale,
     #[serde(rename = "food")]
     Food,
+    #[serde(rename = "gold")]
+    Gold,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -87,6 +91,12 @@ pub struct CivMechanics {
     pub plunder: Option<PlunderMechanic>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub packable: Option<PackableMechanic>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ward: Option<WardMechanic>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub network: Option<NetworkMechanic>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub mercenary: Option<MercenaryMechanic>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -129,6 +139,38 @@ pub struct DesktopHudMechanics {
     pub pending_age_branch: Option<DesktopHudMechanicsPendingAgeBranch>,
     #[serde(rename = "packedBuildingCount")]
     pub packed_building_count: i32,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub wards: Option<Vec<DesktopHudWard>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub officials: Option<Vec<DesktopHudOfficial>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub networks: Option<Vec<DesktopHudNetwork>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub mercenary: Option<DesktopHudMercenary>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct DesktopHudMercenary {
+    pub round: i32,
+    #[serde(rename = "ticksUntilRefresh")]
+    pub ticks_until_refresh: i32,
+    pub offers: Vec<MercenaryOffer>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct DesktopHudNetwork {
+    #[serde(rename = "entityIds")]
+    pub entity_ids: Vec<u32>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct DesktopHudOfficial {
+    #[serde(rename = "entityId")]
+    pub entity_id: u32,
+    #[serde(rename = "targetEntityId", skip_serializing_if = "Option::is_none")]
+    pub target_entity_id: Option<u32>,
+    #[serde(rename = "taxCollected")]
+    pub tax_collected: i32,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -141,8 +183,40 @@ pub struct DesktopHudPasture {
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct DesktopHudWardCombinations {
+    pub id: String,
+    #[serde(rename = "matchedTags")]
+    pub matched_tags: Vec<String>,
+    #[serde(rename = "requiredTags")]
+    pub required_tags: Vec<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct DesktopHudWard {
+    #[serde(rename = "tileX")]
+    pub tile_x: i32,
+    #[serde(rename = "tileY")]
+    pub tile_y: i32,
+    #[serde(rename = "buildingCount")]
+    pub building_count: i32,
+    pub combinations: Vec<DesktopHudWardCombinations>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type")]
 pub enum DesktopMechanicCommand {
+    #[serde(rename = "hire_mercenaries")]
+    HireMercenaries {
+        #[serde(rename = "playerId")]
+        player_id: i32,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        queued: Option<bool>,
+        #[serde(rename = "buildingId")]
+        building_id: u32,
+        #[serde(rename = "offerId")]
+        offer_id: String,
+        round: i32,
+    },
     #[serde(rename = "pack_building")]
     PackBuilding {
         #[serde(rename = "playerId")]
@@ -192,6 +266,18 @@ pub enum DesktopMechanicCommand {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type")]
 pub enum DesktopMechanicEvent {
+    #[serde(rename = "mercenaries_hired")]
+    MercenariesHired {
+        tick: u32,
+        #[serde(rename = "playerId")]
+        player_id: i32,
+        #[serde(rename = "buildingId")]
+        building_id: u32,
+        #[serde(rename = "offerId")]
+        offer_id: String,
+        #[serde(rename = "goldCost")]
+        gold_cost: i32,
+    },
     #[serde(rename = "estate_bonus_applied")]
     EstateBonusApplied {
         tick: u32,
@@ -354,9 +440,26 @@ pub struct InfluenceMechanicAnchors {
     pub radius_tiles: i32,
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub enum InfluenceMechanicTerrainAnchorsTerrain {
+    #[serde(rename = "shallow_water")]
+    ShallowWater,
+    #[serde(rename = "deep_water")]
+    DeepWater,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct InfluenceMechanicTerrainAnchors {
+    pub terrain: InfluenceMechanicTerrainAnchorsTerrain,
+    #[serde(rename = "radiusTiles")]
+    pub radius_tiles: i32,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct InfluenceMechanic {
     pub anchors: Vec<InfluenceMechanicAnchors>,
+    #[serde(rename = "terrainAnchors", skip_serializing_if = "Option::is_none")]
+    pub terrain_anchors: Option<Vec<InfluenceMechanicTerrainAnchors>>,
     #[serde(rename = "exemptBuildingDefIds")]
     pub exempt_building_def_ids: Vec<String>,
 }
@@ -366,6 +469,46 @@ pub struct LivestockCost {
     #[serde(rename = "livestockDefId")]
     pub livestock_def_id: String,
     pub count: i32,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct MercenaryMechanic {
+    #[serde(rename = "marketDefId")]
+    pub market_def_id: String,
+    #[serde(rename = "refreshTicks")]
+    pub refresh_ticks: i32,
+    #[serde(rename = "offerCount")]
+    pub offer_count: i32,
+    pub pool: Vec<MercenaryOffer>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct MercenaryOfferUnits {
+    #[serde(rename = "unitDefId")]
+    pub unit_def_id: String,
+    pub count: i32,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct MercenaryOffer {
+    pub id: String,
+    #[serde(rename = "goldCost")]
+    pub gold_cost: i32,
+    pub units: Vec<MercenaryOfferUnits>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct NetworkMechanic {
+    #[serde(rename = "buildingTags")]
+    pub building_tags: Vec<String>,
+    #[serde(rename = "linkRadiusTiles")]
+    pub link_radius_tiles: i32,
+    #[serde(rename = "sharedVision")]
+    pub shared_vision: bool,
+    #[serde(rename = "visionPerNodeTiles")]
+    pub vision_per_node_tiles: i32,
+    #[serde(rename = "tradeBonusPerNodeBps")]
+    pub trade_bonus_per_node_bps: i32,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -418,4 +561,32 @@ pub struct PlunderMechanic {
     pub rewards: Vec<PlunderMechanicRewards>,
     #[serde(rename = "ageCosts")]
     pub age_costs: Vec<PlunderMechanicAgeCosts>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct WardMechanicCombinations {
+    pub id: String,
+    #[serde(rename = "requiredTags")]
+    pub required_tags: Vec<String>,
+    #[serde(rename = "gatherBonusBps")]
+    pub gather_bonus_bps: i32,
+    #[serde(rename = "productionBonusBps")]
+    pub production_bonus_bps: i32,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct WardMechanic {
+    #[serde(rename = "gridSizeTiles")]
+    pub grid_size_tiles: i32,
+    #[serde(rename = "snapStepTiles")]
+    pub snap_step_tiles: i32,
+    pub combinations: Vec<WardMechanicCombinations>,
+    #[serde(rename = "officialDefId")]
+    pub official_def_id: String,
+    #[serde(rename = "taxIntervalTicks")]
+    pub tax_interval_ticks: i32,
+    #[serde(rename = "taxPerBuilding")]
+    pub tax_per_building: i32,
+    #[serde(rename = "taxPerCombination")]
+    pub tax_per_combination: i32,
 }

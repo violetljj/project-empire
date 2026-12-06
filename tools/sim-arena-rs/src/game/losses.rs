@@ -15,14 +15,19 @@ pub(super) struct Loss {
     pub(super) cause: &'static str,
 }
 
+pub(super) enum Observation {
+    Death(Loss),
+    MercenaryPurchase { seat: usize, gold_cost: i32 },
+}
+
 pub(super) struct Observer {
     cursor: usize,
     deleted: BTreeSet<(i32, u32)>,
-    sink: Sender<Loss>,
+    sink: Sender<Observation>,
 }
 
 impl Observer {
-    pub(super) fn new() -> (Self, Receiver<Loss>) {
+    pub(super) fn new() -> (Self, Receiver<Observation>) {
         let (sink, receiver) = mpsc::channel();
         (
             Self {
@@ -45,6 +50,18 @@ impl Observer {
                 } => {
                     surrendered[*id as usize] = true;
                 }
+                SimEvent::MercenariesHired {
+                    player_id: id @ (0 | 1),
+                    gold_cost,
+                    ..
+                } => {
+                    self.sink
+                        .send(Observation::MercenaryPurchase {
+                            seat: *id as usize,
+                            gold_cost: *gold_cost,
+                        })
+                        .expect("the match owns its observer receiver");
+                }
                 SimEvent::EntityDied {
                     entity_id,
                     def_id,
@@ -64,11 +81,11 @@ impl Observer {
                         "unknown"
                     };
                     self.sink
-                        .send(Loss {
+                        .send(Observation::Death(Loss {
                             seat,
                             definition: def_id.clone(),
                             cause,
-                        })
+                        }))
                         .expect("the match owns the loss receiver until it drops the engine");
                 }
                 _ => {}
