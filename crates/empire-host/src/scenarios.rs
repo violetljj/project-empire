@@ -4,6 +4,7 @@ mod border_war;
 mod city_life;
 mod economy;
 mod fog;
+mod fourth_pair;
 mod hegemony;
 mod naval_review;
 pub mod regiment_clash;
@@ -67,6 +68,9 @@ fn create_runner(
     if let Some(scene) = third_pair::Scene::named(name) {
         return scene.showcase(registry, config);
     }
+    if let Some(scene) = fourth_pair::Scene::named(name) {
+        return scene.showcase(registry, config);
+    }
     if matches!(name, "ward_city" | "mercenary_market") {
         return second_pair::showcase(registry, config, name);
     }
@@ -101,7 +105,7 @@ fn create_runner(
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
                 format!(
-                    "unknown desktop scenario {name:?}; expected opening, economy, battle, town, city_life, regiment_clash, border_war, naval_review, two_civs, two_civs_steppe, ward_city, mercenary_market, longship_raid, capture_altar, slice_match, fog, hegemony_economy or hegemony_diplomacy (also available with _loss)"
+                    "unknown desktop scenario {name:?}; expected opening, economy, battle, town, city_life, regiment_clash, border_war, naval_review, two_civs, two_civs_steppe, ward_city, mercenary_market, longship_raid, capture_altar, cistern_walls, forge_line, slice_match, fog, hegemony_economy or hegemony_diplomacy (also available with _loss)"
                 ),
             ));
         }
