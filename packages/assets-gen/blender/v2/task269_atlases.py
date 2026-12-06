@@ -8,6 +8,7 @@ import imbuf
 
 from single_mesh import Glb, combine
 from task269_sources import BOUNDED_ATLAS_IDS
+from task269_queue import BATCH_OF
 
 
 MAX_SIDE = 2048
@@ -65,7 +66,7 @@ def limit_material_atlases(path):
 
 def combine_army_atlases(identity, source, destination):
     report = combine(source, destination)
-    if identity in BOUNDED_ATLAS_IDS:
+    if identity in BOUNDED_ATLAS_IDS or identity in BATCH_OF:
         sizes = limit_material_atlases(destination)
         report["atlas"] = sizes["VAT atlas base"]
         report["aoAtlas"] = sizes.get("VAT atlas ao")

@@ -28,7 +28,11 @@ def main(argv):
     sys.dont_write_bytecode = True
     sys.path.insert(0, str(HERE))
     for identity in args.ids:
-        import_module(UNITS[identity]).build(args.output, threads=args.threads)
+        if identity.startswith(("v2_field_pioneer_", "v2_hospitaller_standard_")):
+            from task269_b3 import pack_unit
+            pack_unit(identity, args.output, threads=args.threads)
+        else:
+            import_module(UNITS[identity]).build(args.output, threads=args.threads)
 
 
 if __name__ == "__main__":

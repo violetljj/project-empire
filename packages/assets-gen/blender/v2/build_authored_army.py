@@ -2,6 +2,7 @@
 
 import argparse
 from importlib import import_module
+from importlib.util import find_spec
 import json
 from pathlib import Path
 import sys
@@ -18,6 +19,7 @@ from finish import verify_glb
 from task264_land_output import publish
 from task269_atlases import combine_army_atlases
 from task269_sources import CORE_BUILDERS
+from task269_queue import BATCHES, BATCH_OF
 from vat_bake import run as bake_vat
 
 
@@ -29,12 +31,18 @@ UNITS = {
     "v2_skirmisher_steppe_nomad": "task269_skirmisher",
     "v2_skirmisher_west_europe": "task269_skirmisher_west",
     **CORE_BUILDERS,
+    **{identity: f"task269_b{batch}" for batch, ids in BATCHES.items()
+       if find_spec(f"task269_b{batch}") for identity in ids},
 }
 CLIPS = {"idle", "walk", "run", "attack", "death"}
 EXTRA_CLIPS = {
     "v2_spearman_west_europe": {"brace"},
     "v2_spearman_steppe_nomad": {"brace"},
     "v2_knight_west_europe": {"charge", "recoil"},
+    "v2_knight_steppe_nomad": {"charge", "recoil"},
+    "v2_templar_paladin_west_europe": {"charge", "recoil"},
+    **{key: {"brace"} for key in BATCHES[9] if "_spearman_" in key},
+    **{key: {"charge", "recoil"} for key in BATCHES[9] if "_heavy_cavalry_" in key},
 }
 
 
@@ -78,10 +86,23 @@ def main(argv):
         with TemporaryDirectory(dir=SCRATCH, prefix="army-stage-") as directory:
             stage = Path(directory)
             builder = import_module(UNITS[identity])
+            if hasattr(builder, "pack_unit") and args.raw_dir is None:
+                builder.pack_unit(identity, output, threads=args.threads)
+                continue
             if args.raw_dir is None:
-                raw = builder.build(stage / "source", threads=args.threads)
+                if identity in BATCH_OF:
+                    raw = builder.build_unit(identity, stage / "source", threads=args.threads)
+                else:
+                    raw = builder.build(stage / "source", threads=args.threads)
             else:
                 raw = args.raw_dir / (identity + ".glb")
+                if identity in BATCHES[3]:
+                    # The civilian author returns a finished atlas, not multipart equipment.
+                    # Preserve its work/heal tracks and its existing COLOR_0/UV1 layout.
+                    verify_glb(raw, 6000)
+                    bake_vat(raw, stage / "vat", 30, False)
+                    publish(raw, stage / "vat", output)
+                    continue
             package(raw, identity, output, stage, getattr(builder, "THIN_MATERIALS", set()))
 
 

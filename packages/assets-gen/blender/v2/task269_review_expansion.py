@@ -6,12 +6,6 @@ import json
 import os
 import shutil
 
-import numpy as np
-
-import task264_review as studio
-from task264_fleet_review import blank
-from task264_fix_review import load_image
-
 
 REVISION = "f379b9d71926493e2a12290e8bbcd6cb44c0c9c2"
 SPEAR = "v2_spearman_steppe_nomad"
@@ -44,6 +38,9 @@ TITLES = {"steppe-spearman":"苍穹长矛兵","foot-archers":"两国步弓手","
 
 
 def source_strip(key,width,embedded):
+    import task264_review as studio
+    from task264_fleet_review import blank
+
     height = 91
     board = blank(height,width)
     board[0:1,20:width-20,:3] = studio.RULE
@@ -93,6 +90,10 @@ article{padding-top:14px;margin:24px 0;border-top:1px solid #afb3a5}header{displ
 
 def assemble(out,work,sources,image_name):
     """Only publish units whose rendered signature matches the selected matched source/VAT pair."""
+    import numpy as np
+    import task264_review as studio
+    from task264_fix_review import load_image
+
     groups = {}
     for group,units in GROUPS.items():
         parts = []
@@ -123,6 +124,8 @@ def assemble(out,work,sources,image_name):
 
 
 def run(args,keys,work,out,render_card,image_name,audit):
+    import numpy as np
+
     sources = {key:(args.packed_root/record[2]/"packed" if args.packed_root else args.current)
                for key,record in RECORDS.items()}
     if not args.assemble_only:
