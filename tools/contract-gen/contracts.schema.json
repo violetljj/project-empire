@@ -1,6 +1,6 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
-  "$comment": "Source SHA-256 4a3d6e7cd5c42c694bdb0239eb7db95f27450c8621b4bb107a32f8ee60743272",
+  "$comment": "Source SHA-256 11c0f7c6b57a54e8cf9b3bc58f2cb751e2bcc2ff828295778f6300227b9892e0",
   "definitions": {
     "AgeId": {
       "type": "string",
@@ -2564,6 +2564,11 @@
                 "minimum": 1,
                 "maximum": 2147483647
               },
+              "goldCost": {
+                "type": "integer",
+                "minimum": 1,
+                "x-zod-optional": true
+              },
               "sources": {
                 "type": "array",
                 "items": {
@@ -2609,7 +2614,8 @@
         "plunder",
         "renown",
         "trade_scale",
-        "food"
+        "food",
+        "gold"
       ]
     },
     "CivMechanics": {
@@ -2641,6 +2647,18 @@
         },
         "packable": {
           "$ref": "#/definitions/PackableMechanic",
+          "x-zod-optional": true
+        },
+        "ward": {
+          "$ref": "#/definitions/WardMechanic",
+          "x-zod-optional": true
+        },
+        "network": {
+          "$ref": "#/definitions/NetworkMechanic",
+          "x-zod-optional": true
+        },
+        "mercenary": {
+          "$ref": "#/definitions/MercenaryMechanic",
           "x-zod-optional": true
         }
       },
@@ -2750,12 +2768,105 @@
         "packedBuildingCount": {
           "type": "integer",
           "minimum": 0
+        },
+        "wards": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/DesktopHudWard"
+          },
+          "x-zod-optional": true
+        },
+        "officials": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/DesktopHudOfficial"
+          },
+          "x-zod-optional": true
+        },
+        "networks": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/DesktopHudNetwork"
+          },
+          "x-zod-optional": true
+        },
+        "mercenary": {
+          "$ref": "#/definitions/DesktopHudMercenary",
+          "x-zod-optional": true
         }
       },
       "required": [
         "plunderBalance",
         "pastures",
         "packedBuildingCount"
+      ],
+      "additionalProperties": false
+    },
+    "DesktopHudMercenary": {
+      "type": "object",
+      "properties": {
+        "round": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "ticksUntilRefresh": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "offers": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/MercenaryOffer"
+          }
+        }
+      },
+      "required": [
+        "round",
+        "ticksUntilRefresh",
+        "offers"
+      ],
+      "additionalProperties": false
+    },
+    "DesktopHudNetwork": {
+      "type": "object",
+      "properties": {
+        "entityIds": {
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 4294967295
+          },
+          "minItems": 1
+        }
+      },
+      "required": [
+        "entityIds"
+      ],
+      "additionalProperties": false
+    },
+    "DesktopHudOfficial": {
+      "type": "object",
+      "properties": {
+        "entityId": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 4294967295
+        },
+        "targetEntityId": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 4294967295,
+          "x-zod-optional": true
+        },
+        "taxCollected": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "entityId",
+        "taxCollected"
       ],
       "additionalProperties": false
     },
@@ -2783,8 +2894,102 @@
       ],
       "additionalProperties": false
     },
+    "DesktopHudWard": {
+      "type": "object",
+      "properties": {
+        "tileX": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "tileY": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "buildingCount": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "combinations": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "minLength": 1
+              },
+              "matchedTags": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              },
+              "requiredTags": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "minItems": 1
+              }
+            },
+            "required": [
+              "id",
+              "matchedTags",
+              "requiredTags"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": [
+        "tileX",
+        "tileY",
+        "buildingCount",
+        "combinations"
+      ],
+      "additionalProperties": false
+    },
     "DesktopMechanicCommand": {
       "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "playerId": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "queued": {
+              "type": "boolean",
+              "x-zod-optional": true
+            },
+            "type": {
+              "type": "string",
+              "const": "hire_mercenaries"
+            },
+            "buildingId": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "offerId": {
+              "type": "string",
+              "minLength": 1
+            },
+            "round": {
+              "type": "integer",
+              "minimum": 0
+            }
+          },
+          "required": [
+            "playerId",
+            "type",
+            "buildingId",
+            "offerId",
+            "round"
+          ],
+          "additionalProperties": false
+        },
         {
           "type": "object",
           "properties": {
@@ -2920,6 +3125,44 @@
     },
     "DesktopMechanicEvent": {
       "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "tick": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "playerId": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "type": {
+              "type": "string",
+              "const": "mercenaries_hired"
+            },
+            "buildingId": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "offerId": {
+              "type": "string",
+              "minLength": 1
+            },
+            "goldCost": {
+              "type": "integer",
+              "minimum": 1
+            }
+          },
+          "required": [
+            "tick",
+            "playerId",
+            "type",
+            "buildingId",
+            "offerId",
+            "goldCost"
+          ],
+          "additionalProperties": false
+        },
         {
           "type": "object",
           "properties": {
@@ -3416,6 +3659,31 @@
           },
           "minItems": 1
         },
+        "terrainAnchors": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "terrain": {
+                "type": "string",
+                "enum": [
+                  "shallow_water",
+                  "deep_water"
+                ]
+              },
+              "radiusTiles": {
+                "type": "integer",
+                "minimum": 1
+              }
+            },
+            "required": [
+              "terrain",
+              "radiusTiles"
+            ],
+            "additionalProperties": false
+          },
+          "x-zod-optional": true
+        },
         "exemptBuildingDefIds": {
           "type": "array",
           "items": {
@@ -3445,6 +3713,114 @@
       "required": [
         "livestockDefId",
         "count"
+      ],
+      "additionalProperties": false
+    },
+    "MercenaryMechanic": {
+      "type": "object",
+      "properties": {
+        "marketDefId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "refreshTicks": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "offerCount": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "pool": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/MercenaryOffer"
+          },
+          "minItems": 1
+        }
+      },
+      "required": [
+        "marketDefId",
+        "refreshTicks",
+        "offerCount",
+        "pool"
+      ],
+      "additionalProperties": false
+    },
+    "MercenaryOffer": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "goldCost": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "units": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "unitDefId": {
+                "type": "string",
+                "minLength": 1
+              },
+              "count": {
+                "type": "integer",
+                "minimum": 1
+              }
+            },
+            "required": [
+              "unitDefId",
+              "count"
+            ],
+            "additionalProperties": false
+          },
+          "minItems": 1
+        }
+      },
+      "required": [
+        "id",
+        "goldCost",
+        "units"
+      ],
+      "additionalProperties": false
+    },
+    "NetworkMechanic": {
+      "type": "object",
+      "properties": {
+        "buildingTags": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "minItems": 1
+        },
+        "linkRadiusTiles": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "sharedVision": {
+          "type": "boolean"
+        },
+        "visionPerNodeTiles": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "tradeBonusPerNodeBps": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "buildingTags",
+        "linkRadiusTiles",
+        "sharedVision",
+        "visionPerNodeTiles",
+        "tradeBonusPerNodeBps"
       ],
       "additionalProperties": false
     },
@@ -3560,6 +3936,81 @@
       "required": [
         "rewards",
         "ageCosts"
+      ],
+      "additionalProperties": false
+    },
+    "WardMechanic": {
+      "type": "object",
+      "properties": {
+        "gridSizeTiles": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "snapStepTiles": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "combinations": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "minLength": 1
+              },
+              "requiredTags": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "minItems": 1
+              },
+              "gatherBonusBps": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "productionBonusBps": {
+                "type": "integer",
+                "minimum": 0
+              }
+            },
+            "required": [
+              "id",
+              "requiredTags",
+              "gatherBonusBps",
+              "productionBonusBps"
+            ],
+            "additionalProperties": false
+          },
+          "minItems": 1
+        },
+        "officialDefId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "taxIntervalTicks": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "taxPerBuilding": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "taxPerCombination": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "gridSizeTiles",
+        "snapStepTiles",
+        "combinations",
+        "officialDefId",
+        "taxIntervalTicks",
+        "taxPerBuilding",
+        "taxPerCombination"
       ],
       "additionalProperties": false
     },
@@ -3754,6 +4205,43 @@
     },
     "SimCommand": {
       "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "playerId": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "queued": {
+              "type": "boolean",
+              "x-zod-optional": true
+            },
+            "type": {
+              "type": "string",
+              "const": "hire_mercenaries"
+            },
+            "buildingId": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "offerId": {
+              "type": "string",
+              "minLength": 1
+            },
+            "round": {
+              "type": "integer",
+              "minimum": 0
+            }
+          },
+          "required": [
+            "playerId",
+            "type",
+            "buildingId",
+            "offerId",
+            "round"
+          ],
+          "additionalProperties": false
+        },
         {
           "type": "object",
           "properties": {
@@ -7985,6 +8473,44 @@
             },
             "type": {
               "type": "string",
+              "const": "mercenaries_hired"
+            },
+            "buildingId": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "offerId": {
+              "type": "string",
+              "minLength": 1
+            },
+            "goldCost": {
+              "type": "integer",
+              "minimum": 1
+            }
+          },
+          "required": [
+            "tick",
+            "playerId",
+            "type",
+            "buildingId",
+            "offerId",
+            "goldCost"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "tick": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "playerId": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "type": {
+              "type": "string",
               "const": "estate_bonus_applied"
             },
             "manorId": {
@@ -10825,6 +11351,47 @@
         }
       },
       "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "playerId": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "queued": {
+              "type": "boolean",
+              "x-zod-optional": true
+            },
+            "type": {
+              "type": "string",
+              "const": "hire_mercenaries"
+            },
+            "buildingId": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "offerId": {
+              "type": "string",
+              "minLength": 1
+            },
+            "round": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "clientId": {
+              "type": "string",
+              "x-zod-optional": true
+            }
+          },
+          "required": [
+            "playerId",
+            "type",
+            "buildingId",
+            "offerId",
+            "round"
+          ],
+          "additionalProperties": false
+        },
         {
           "type": "object",
           "properties": {
