@@ -1,6 +1,6 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
-  "$comment": "Source SHA-256 11c0f7c6b57a54e8cf9b3bc58f2cb751e2bcc2ff828295778f6300227b9892e0",
+  "$comment": "Source SHA-256 84f1d9e66d7478c4b9181e6b4647f600876ae8cea0f04ffb6b007c199f6f6810",
   "definitions": {
     "AgeId": {
       "type": "string",
@@ -2615,8 +2615,63 @@
         "renown",
         "trade_scale",
         "food",
-        "gold"
+        "gold",
+        "fame"
       ]
+    },
+    "CaptureMechanic": {
+      "type": "object",
+      "properties": {
+        "captorDefIds": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "minItems": 1
+        },
+        "immuneTags": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "hpThresholdBps": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 10000
+        },
+        "altarDefIds": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "minItems": 1
+        },
+        "rescueRadiusMilli": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "resourceReward": {
+          "$ref": "#/definitions/ResourceBundle"
+        },
+        "laborerDefId": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "captorDefIds",
+        "immuneTags",
+        "hpThresholdBps",
+        "altarDefIds",
+        "rescueRadiusMilli",
+        "resourceReward",
+        "laborerDefId"
+      ],
+      "additionalProperties": false
     },
     "CivMechanics": {
       "type": "object",
@@ -2659,6 +2714,34 @@
         },
         "mercenary": {
           "$ref": "#/definitions/MercenaryMechanic",
+          "x-zod-optional": true
+        },
+        "fame": {
+          "$ref": "#/definitions/FameMechanic",
+          "x-zod-optional": true
+        },
+        "veterancy": {
+          "$ref": "#/definitions/VeterancyMechanic",
+          "x-zod-optional": true
+        },
+        "landingBuff": {
+          "$ref": "#/definitions/LandingBuffMechanic",
+          "x-zod-optional": true
+        },
+        "capture": {
+          "$ref": "#/definitions/CaptureMechanic",
+          "x-zod-optional": true
+        },
+        "terrace": {
+          "$ref": "#/definitions/TerraceMechanic",
+          "x-zod-optional": true
+        },
+        "stagedBuilding": {
+          "$ref": "#/definitions/StagedBuildingMechanic",
+          "x-zod-optional": true
+        },
+        "solarCycle": {
+          "$ref": "#/definitions/SolarCycleMechanic",
           "x-zod-optional": true
         }
       },
@@ -2708,6 +2791,125 @@
         "current",
         "threshold",
         "sources"
+      ],
+      "additionalProperties": false
+    },
+    "DesktopHudCaptive": {
+      "type": "object",
+      "properties": {
+        "entityId": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 4294967295
+        },
+        "formerOwnerId": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "targetEntityId": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 4294967295,
+          "x-zod-optional": true
+        },
+        "buildingId": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 4294967295,
+          "x-zod-optional": true
+        },
+        "status": {
+          "type": "string",
+          "enum": [
+            "escorting",
+            "held"
+          ]
+        }
+      },
+      "required": [
+        "entityId",
+        "formerOwnerId",
+        "status"
+      ],
+      "additionalProperties": false
+    },
+    "DesktopHudCaptureTotals": {
+      "type": "object",
+      "properties": {
+        "captured": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "delivered": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "rescued": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "redeemed": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "laborers": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "captured",
+        "delivered",
+        "rescued",
+        "redeemed",
+        "laborers"
+      ],
+      "additionalProperties": false
+    },
+    "DesktopHudFame": {
+      "type": "object",
+      "properties": {
+        "earned": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "balance": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "raidCount": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "heroDeeds": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "earned",
+        "balance",
+        "raidCount",
+        "heroDeeds"
+      ],
+      "additionalProperties": false
+    },
+    "DesktopHudLandingBuff": {
+      "type": "object",
+      "properties": {
+        "entityId": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 4294967295
+        },
+        "remainingTicks": {
+          "type": "integer",
+          "minimum": 1
+        }
+      },
+      "required": [
+        "entityId",
+        "remainingTicks"
       ],
       "additionalProperties": false
     },
@@ -2792,6 +2994,51 @@
         },
         "mercenary": {
           "$ref": "#/definitions/DesktopHudMercenary",
+          "x-zod-optional": true
+        },
+        "fame": {
+          "$ref": "#/definitions/DesktopHudFame",
+          "x-zod-optional": true
+        },
+        "veterans": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/DesktopHudVeteran"
+          },
+          "x-zod-optional": true
+        },
+        "landingBuffs": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/DesktopHudLandingBuff"
+          },
+          "x-zod-optional": true
+        },
+        "landingCount": {
+          "type": "integer",
+          "minimum": 0,
+          "x-zod-optional": true
+        },
+        "captives": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/DesktopHudCaptive"
+          },
+          "x-zod-optional": true
+        },
+        "captureTotals": {
+          "$ref": "#/definitions/DesktopHudCaptureTotals",
+          "x-zod-optional": true
+        },
+        "temples": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/DesktopHudTemple"
+          },
+          "x-zod-optional": true
+        },
+        "solarPhase": {
+          "$ref": "#/definitions/DesktopHudSolarPhase",
           "x-zod-optional": true
         }
       },
@@ -2894,6 +3141,82 @@
       ],
       "additionalProperties": false
     },
+    "DesktopHudSolarPhase": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "remainingTicks": {
+          "type": "integer",
+          "minimum": 1
+        }
+      },
+      "required": [
+        "id",
+        "remainingTicks"
+      ],
+      "additionalProperties": false
+    },
+    "DesktopHudTemple": {
+      "type": "object",
+      "properties": {
+        "entityId": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 4294967295
+        },
+        "level": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "targetAge": {
+          "$ref": "#/definitions/AdvancingAge",
+          "x-zod-optional": true
+        },
+        "remainingTicks": {
+          "type": "integer",
+          "minimum": 0,
+          "x-zod-optional": true
+        }
+      },
+      "required": [
+        "entityId",
+        "level"
+      ],
+      "additionalProperties": false
+    },
+    "DesktopHudVeteran": {
+      "type": "object",
+      "properties": {
+        "entityId": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 4294967295
+        },
+        "participations": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "rank": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 3
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "x-zod-optional": true
+        }
+      },
+      "required": [
+        "entityId",
+        "participations",
+        "rank"
+      ],
+      "additionalProperties": false
+    },
     "DesktopHudWard": {
       "type": "object",
       "properties": {
@@ -2953,6 +3276,42 @@
     },
     "DesktopMechanicCommand": {
       "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "playerId": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "queued": {
+              "type": "boolean",
+              "x-zod-optional": true
+            },
+            "type": {
+              "type": "string",
+              "const": "redeem_captive"
+            },
+            "entityId": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 4294967295
+            },
+            "mode": {
+              "type": "string",
+              "enum": [
+                "resources",
+                "labor"
+              ]
+            }
+          },
+          "required": [
+            "playerId",
+            "type",
+            "entityId",
+            "mode"
+          ],
+          "additionalProperties": false
+        },
         {
           "type": "object",
           "properties": {
@@ -3569,6 +3928,58 @@
       ],
       "additionalProperties": false
     },
+    "FameMechanic": {
+      "type": "object",
+      "properties": {
+        "unitKillPoints": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "buildingKillPoints": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "raidPoints": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "raidTargetTags": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "minItems": 1
+        },
+        "raidCooldownTicks": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "heroDeedPoints": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "heroDefId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "heroFameCost": {
+          "type": "integer",
+          "minimum": 1
+        }
+      },
+      "required": [
+        "unitKillPoints",
+        "buildingKillPoints",
+        "raidPoints",
+        "raidTargetTags",
+        "raidCooldownTicks",
+        "heroDeedPoints",
+        "heroDefId",
+        "heroFameCost"
+      ],
+      "additionalProperties": false
+    },
     "HerdMechanic": {
       "type": "object",
       "properties": {
@@ -3695,6 +4106,47 @@
       "required": [
         "anchors",
         "exemptBuildingDefIds"
+      ],
+      "additionalProperties": false
+    },
+    "LandingBuffMechanic": {
+      "type": "object",
+      "properties": {
+        "transportTags": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "minItems": 1
+        },
+        "unitTags": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "minItems": 1
+        },
+        "durationTicks": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "moveSpeedPct": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "attackSpeedPct": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "transportTags",
+        "unitTags",
+        "durationTicks",
+        "moveSpeedPct",
+        "attackSpeedPct"
       ],
       "additionalProperties": false
     },
@@ -3936,6 +4388,165 @@
       "required": [
         "rewards",
         "ageCosts"
+      ],
+      "additionalProperties": false
+    },
+    "SolarCycleMechanic": {
+      "type": "object",
+      "properties": {
+        "phases": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "minLength": 1
+              },
+              "durationTicks": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "tributeDurationBps": {
+                "type": "integer",
+                "minimum": 1
+              }
+            },
+            "required": [
+              "id",
+              "durationTicks",
+              "tributeDurationBps"
+            ],
+            "additionalProperties": false
+          },
+          "minItems": 1
+        }
+      },
+      "required": [
+        "phases"
+      ],
+      "additionalProperties": false
+    },
+    "StagedBuildingMechanic": {
+      "type": "object",
+      "properties": {
+        "buildingDefId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "stages": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "targetAge": {
+                "$ref": "#/definitions/AdvancingAge"
+              },
+              "resources": {
+                "$ref": "#/definitions/ResourceBundle"
+              },
+              "captives": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "baseTicks": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "unlockEntityDefIds": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              },
+              "unlockTechIds": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              }
+            },
+            "required": [
+              "targetAge",
+              "resources",
+              "captives",
+              "baseTicks",
+              "unlockEntityDefIds",
+              "unlockTechIds"
+            ],
+            "additionalProperties": false
+          },
+          "minItems": 1
+        }
+      },
+      "required": [
+        "buildingDefId",
+        "stages"
+      ],
+      "additionalProperties": false
+    },
+    "TerraceMechanic": {
+      "type": "object",
+      "properties": {
+        "buildingDefIds": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "minItems": 1
+        },
+        "slopeBonusBps": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "buildingDefIds",
+        "slopeBonusBps"
+      ],
+      "additionalProperties": false
+    },
+    "VeterancyMechanic": {
+      "type": "object",
+      "properties": {
+        "unitTags": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "minItems": 1
+        },
+        "assistWindowTicks": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "thresholds": {
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "minItems": 3,
+          "maxItems": 3
+        },
+        "rankNames": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "minItems": 1
+        }
+      },
+      "required": [
+        "unitTags",
+        "assistWindowTicks",
+        "thresholds",
+        "rankNames"
       ],
       "additionalProperties": false
     },
@@ -4205,6 +4816,42 @@
     },
     "SimCommand": {
       "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "playerId": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "queued": {
+              "type": "boolean",
+              "x-zod-optional": true
+            },
+            "type": {
+              "type": "string",
+              "const": "redeem_captive"
+            },
+            "entityId": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 4294967295
+            },
+            "mode": {
+              "type": "string",
+              "enum": [
+                "resources",
+                "labor"
+              ]
+            }
+          },
+          "required": [
+            "playerId",
+            "type",
+            "entityId",
+            "mode"
+          ],
+          "additionalProperties": false
+        },
         {
           "type": "object",
           "properties": {
@@ -11351,6 +11998,46 @@
         }
       },
       "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "playerId": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "queued": {
+              "type": "boolean",
+              "x-zod-optional": true
+            },
+            "type": {
+              "type": "string",
+              "const": "redeem_captive"
+            },
+            "entityId": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 4294967295
+            },
+            "mode": {
+              "type": "string",
+              "enum": [
+                "resources",
+                "labor"
+              ]
+            },
+            "clientId": {
+              "type": "string",
+              "x-zod-optional": true
+            }
+          },
+          "required": [
+            "playerId",
+            "type",
+            "entityId",
+            "mode"
+          ],
+          "additionalProperties": false
+        },
         {
           "type": "object",
           "properties": {
