@@ -334,7 +334,8 @@ impl SimRunner for EngineRunner {
                 return true;
             }
             match event {
-                SimEvent::EstateBonusApplied { player_id, .. }
+                SimEvent::MercenariesHired { player_id, .. }
+                | SimEvent::EstateBonusApplied { player_id, .. }
                 | SimEvent::EstateTithePaid { player_id, .. }
                 | SimEvent::HerdBorn { player_id, .. }
                 | SimEvent::HerdSlaughtered { player_id, .. }

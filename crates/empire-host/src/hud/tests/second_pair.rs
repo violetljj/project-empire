@@ -1,0 +1,204 @@
+use std::{collections::BTreeSet, time::Duration};
+
+use empire_contracts::generated::{DesktopHudActionKind, DesktopHudActionRequest, SimCommand};
+
+use crate::{
+    SimSpeed,
+    blackwood::TEST_REGISTRY,
+    hud::{CancelGate, HudAction, HudContext, HudState},
+    scenarios,
+};
+
+#[test]
+fn ward_city_hud_shows_combo_progress_officials_and_network_members_of_its_seat() {
+    let (host, _) = scenarios::spawn("ward_city", TEST_REGISTRY, SimSpeed::Normal, true).unwrap();
+    let frame = host.sample_view().current;
+    let own_ids: BTreeSet<_> = frame
+        .player_view
+        .as_deref()
+        .unwrap()
+        .own_entities
+        .iter()
+        .map(|entity| entity.id)
+        .collect();
+    let hud = HudState::for_frame(&frame, &[], None).unwrap();
+    let wire: serde_json::Value = serde_json::from_str(&hud.wire()).unwrap();
+    assert!(wire["mechanics"].get("mercenary").is_none());
+    let state = hud.payload().mechanics.as_ref().unwrap();
+    assert!(
+        state
+            .wards
+            .as_ref()
+            .unwrap()
+            .iter()
+            .any(|ward| ward.building_count > 0
+                && ward
+                    .combinations
+                    .iter()
+                    .any(|combo| !combo.matched_tags.is_empty()
+                        && combo
+                            .matched_tags
+                            .iter()
+                            .all(|tag| combo.required_tags.contains(tag))))
+    );
+    let officials = state.officials.as_ref().unwrap();
+    assert!(!officials.is_empty());
+    assert!(officials.iter().all(|official| {
+        own_ids.contains(&official.entity_id)
+            && official
+                .target_entity_id
+                .is_none_or(|id| own_ids.contains(&id))
+    }));
+    let networks = state.networks.as_ref().unwrap();
+    assert!(networks.iter().any(|network| network.entity_ids.len() > 1));
+    assert!(
+        networks
+            .iter()
+            .flat_map(|network| &network.entity_ids)
+            .all(|id| own_ids.contains(id))
+    );
+}
+
+#[test]
+fn market_card_buys_an_advertised_group_and_retires_its_quote() {
+    let (host, _) =
+        scenarios::spawn("mercenary_market", TEST_REGISTRY, SimSpeed::Normal, true).unwrap();
+    let frames = host.subscribe_views().unwrap();
+    let next = || frames.recv_timeout(Duration::from_secs(2)).unwrap();
+    let before = next();
+    let view = before.player_view.as_deref().unwrap();
+    let rules = before
+        .local_civilization
+        .as_ref()
+        .unwrap()
+        .mechanics
+        .as_ref()
+        .unwrap();
+    let market_rule = rules.mercenary.as_ref().unwrap();
+    let market = view
+        .own_entities
+        .iter()
+        .find(|e| e.def_id == market_rule.market_def_id)
+        .unwrap();
+    let town = view
+        .own_entities
+        .iter()
+        .find(|e| e.def_id == "town_center")
+        .unwrap();
+    let town_card = HudState::for_frame(&before, &[town.id], None).unwrap();
+    let age_button = town_card
+        .payload()
+        .actions
+        .iter()
+        .find(|button| button.kind == DesktopHudActionKind::AdvanceAge)
+        .unwrap();
+    let age = town_card
+        .payload()
+        .mechanics
+        .as_ref()
+        .unwrap()
+        .age_progress
+        .as_ref()
+        .unwrap();
+    let price = rules
+        .age_progress
+        .as_ref()
+        .unwrap()
+        .transitions
+        .iter()
+        .find(|stage| stage.target_age == age.target_age)
+        .unwrap()
+        .gold_cost
+        .unwrap();
+    assert_eq!(
+        age_button.cost.as_ref().map(|c| (c.gold, c.food)),
+        Some((price, 0))
+    );
+
+    let selection = [market.id];
+    let hud = HudState::for_frame(&before, &selection, None).unwrap();
+    let wire: serde_json::Value = serde_json::from_str(&hud.wire()).unwrap();
+    assert!(wire["mechanics"].get("officials").is_none());
+    let quotes = hud
+        .payload()
+        .mechanics
+        .as_ref()
+        .unwrap()
+        .mercenary
+        .as_ref()
+        .unwrap();
+    assert_eq!(quotes.offers.len(), 3);
+    assert_eq!(quotes.ticks_until_refresh, market_rule.refresh_ticks);
+    let offer = &quotes.offers[0];
+    let id = format!("hire/{}/{}/{}", market.id, quotes.round, offer.id);
+    let request = DesktopHudActionRequest {
+        action_id: id.clone(),
+        slot: None,
+        name: None,
+    };
+    let button = hud
+        .payload()
+        .actions
+        .iter()
+        .find(|button| button.id == id)
+        .expect("market quote action");
+    assert_eq!(button.cost.as_ref().map(|c| c.gold), Some(offer.gold_cost));
+    let mut gate = CancelGate::default();
+    let Some(HudAction::Command(command @ SimCommand::HireMercenaries { .. })) =
+        hud.resolve(&request, &mut gate)
+    else {
+        panic!("opening quote should be purchasable");
+    };
+    assert!(town_card.resolve(&request, &mut gate).is_none());
+    let spectator = HudState::for_frame(
+        &before,
+        &selection,
+        Some(HudContext {
+            read_only: true,
+            local_player_id: None,
+        }),
+    )
+    .unwrap();
+    assert!(spectator.resolve(&request, &mut gate).is_none());
+    host.submit(command.clone()).unwrap();
+    host.step().unwrap();
+    let after = next();
+    let after_hud = HudState::for_frame(&after, &selection, None).unwrap();
+    assert!(after_hud.resolve(&request, &mut gate).is_none());
+    let remaining = after_hud
+        .payload()
+        .mechanics
+        .as_ref()
+        .unwrap()
+        .mercenary
+        .as_ref()
+        .unwrap();
+    assert_eq!(remaining.offers.len(), 2);
+    assert_eq!(
+        remaining.ticks_until_refresh,
+        quotes.ticks_until_refresh - 1
+    );
+    let updated = after.player_view.as_deref().unwrap();
+    assert_eq!(
+        updated.resources.gold,
+        view.resources.gold - offer.gold_cost
+    );
+    assert_eq!(
+        updated
+            .own_entities
+            .iter()
+            .find(|e| e.id == market.id)
+            .unwrap()
+            .production_queue,
+        market.production_queue
+    );
+    for group in &offer.units {
+        let count = |v: &empire_sim::engine::PlayerView| {
+            v.own_entities
+                .iter()
+                .filter(|e| e.def_id == group.unit_def_id)
+                .count()
+        };
+        assert_eq!(count(updated), count(view) + group.count as usize);
+    }
+}

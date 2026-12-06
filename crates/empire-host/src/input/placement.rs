@@ -223,6 +223,18 @@ impl Placement {
                 ordinary
             }
         };
+        let site = match (
+            &self.request,
+            frame.local_civilization()
+                .and_then(|civ| civ.mechanics.as_ref()?.ward.as_ref()),
+        ) {
+            (Some(BuildRequest::Construct(_)), Some(rule)) => {
+                let (x, y) =
+                    empire_sim::mechanics::ward::snap_tile(rule, def, site.tile.x, site.tile.y);
+                Site::new(IVec2::new(x, y), site.size)
+            }
+            _ => site,
+        };
         let mut issue = grid.issue(site, def);
         if gate(def)
             && issue.is_none()
