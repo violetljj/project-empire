@@ -42,6 +42,8 @@ const desktopArmyModels = [
   'v2_king_west_europe', 'v2_king_steppe_nomad',
   'v2_hussar_raider_west_europe', 'v2_hussar_raider_steppe_nomad',
   'v2_templar_paladin_west_europe', 'v2_carbine_dragoon_steppe_nomad',
+  'v2_cavalry_archer_steppe_nomad', 'v2_nomad_horse_archer_steppe_nomad',
+  'v2_camel_rider_steppe_nomad',
 ].map(id => ({ id, file: `models/v2/${id}.glb` }));
 const authoredIds = [...desktopHumanIds, ...desktopAnimalIds, ...desktopRegimentModels.map(entry => entry.id),
   ...desktopShipFiles.map(entry => entry.id), ...desktopArmyModels.map(entry => entry.id)];
