@@ -64,6 +64,10 @@ const secondPairUnitModels = [
   'v2_knight_east_asia', 'v2_cavalry_archer_east_asia',
   'v2_carbine_dragoon_east_asia', 'v2_scout_cavalry_desert_oasis',
   'v2_camel_rider_desert_oasis', 'v2_imperial_camel_desert_oasis',
+  'v2_archer_east_asia', 'v2_field_pioneer_east_asia',
+  'v2_halberdier_east_asia', 'v2_hand_cannoneer_east_asia',
+  'v2_heavy_crossbowman_east_asia', 'v2_hospitaller_standard_east_asia',
+  'v2_king_east_asia', 'v2_militia_east_asia',
 ]
   .map(id => ({ id, file: `models/v2/${id}.glb` }));
 const authoredIds = [...desktopHumanIds, ...desktopAnimalIds, ...desktopRegimentModels.map(entry => entry.id),
