@@ -467,5 +467,13 @@
     "logicalKey": "wonder", "archStyle": "west_europe", "age": "imperial",
     "category": "building_landmark", "footprintTiles": [7, 7],
     "expectsTeamColor": true, "expectedAnimations": [], "scale": 1
-  }
+  },
+  {"id": "v2_house_desert_oasis", "url": "/assets/models/v2/v2_house_desert_oasis.glb", "logicalKey": "house", "archStyle": "desert_oasis", "age": "dark", "category": "building_standard", "footprintTiles": [2, 2], "expectsTeamColor": true, "expectedAnimations": [], "scale": 1},
+  {"id": "v2_house_desert_oasis_tier1", "url": "/assets/models/v2/v2_house_desert_oasis_tier1.glb", "logicalKey": "house", "archStyle": "desert_oasis", "age": "dark", "category": "building_standard", "footprintTiles": [2, 2], "expectsTeamColor": true, "expectedAnimations": [], "scale": 1},
+  {"id": "v2_house_desert_oasis_tier3", "url": "/assets/models/v2/v2_house_desert_oasis_tier3.glb", "logicalKey": "house", "archStyle": "desert_oasis", "age": "dark", "category": "building_standard", "footprintTiles": [2, 2], "expectsTeamColor": true, "expectedAnimations": [], "scale": 1},
+  {"id": "v2_house_desert_oasis_v2", "url": "/assets/models/v2/v2_house_desert_oasis_v2.glb", "logicalKey": "house", "archStyle": "desert_oasis", "age": "dark", "category": "building_standard", "footprintTiles": [2, 2], "expectsTeamColor": true, "expectedAnimations": [], "scale": 1},
+  {"id": "v2_house_desert_oasis_v3", "url": "/assets/models/v2/v2_house_desert_oasis_v3.glb", "logicalKey": "house", "archStyle": "desert_oasis", "age": "dark", "category": "building_standard", "footprintTiles": [2, 2], "expectsTeamColor": true, "expectedAnimations": [], "scale": 1},
+  {"id": "v2_town_center_desert_oasis_dark", "url": "/assets/models/v2/v2_town_center_desert_oasis_dark.glb", "logicalKey": "town_center", "archStyle": "desert_oasis", "age": "dark", "category": "building_landmark", "footprintTiles": [4, 4], "expectsTeamColor": true, "expectedAnimations": [], "scale": 1},
+  {"id": "v2_town_center_desert_oasis_feudal", "url": "/assets/models/v2/v2_town_center_desert_oasis_feudal.glb", "logicalKey": "town_center", "archStyle": "desert_oasis", "age": "feudal", "category": "building_landmark", "footprintTiles": [4, 4], "expectsTeamColor": true, "expectedAnimations": [], "scale": 1},
+  {"id": "v2_town_center_desert_oasis_castle", "url": "/assets/models/v2/v2_town_center_desert_oasis_castle.glb", "logicalKey": "town_center", "archStyle": "desert_oasis", "age": "castle", "category": "building_landmark", "footprintTiles": [4, 4], "expectsTeamColor": true, "expectedAnimations": [], "scale": 1}
 ]
