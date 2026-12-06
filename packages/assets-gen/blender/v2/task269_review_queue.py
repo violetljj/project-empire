@@ -248,6 +248,7 @@ def main():
     p.add_argument("--metrics",type=Path);p.add_argument("--baseline",type=Path)
     p.add_argument("--inspect-only",action="store_true");p.add_argument("--assemble-only",action="store_true")
     p.add_argument("--output",type=Path,default=HERE/"previews")
+    p.add_argument("--work",type=Path,help="Location for source-signed component cards and readbacks")
     args=p.parse_args(sys.argv[sys.argv.index("--")+1:])
     batch=args.batch
     ids=BATCHES[batch]
@@ -255,7 +256,8 @@ def main():
     if not set(keys)<=set(ids):
         p.error("--only must select IDs from this batch")
     root=cards.TMP/f"batch{batch}"
-    work=root/"plates";work.mkdir(parents=True,exist_ok=True)
+    work=(args.work or root/"plates").resolve()
+    work.mkdir(parents=True,exist_ok=True)
     out=args.output.resolve()
     current=args.current or (root/"packed" if (root/"packed").is_dir() else cards.MODELS)
     index=out/f"task269-batch{batch}-index.html"

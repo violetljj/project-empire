@@ -158,14 +158,14 @@ def mount_model(identity,key,speed,raw,scratch,threads,bow=False):
     elif west: rider=west_scout.outfit(human,dye,ivory)
     else: rider=archer.uniform(donor,human,dye)
     bpy.data.objects.remove(human,do_unlink=True)
-    if heavy: horse,bind,point=knight.heavy_horse()
+    if key=="templar_paladin": horse,bind,point=knight.heavy_horse()
     elif west: horse,bind,point=west_scout.chestnut()
     else:
         horse,bind,point=mount.load_horse(False)
         seat_hock_weights(horse)
-    # A second reduction of the order courser's captured head collapses a
-    # smooth corner at death frame 35. Keep its proven native topology.
-    if key!="templar_paladin":
+    # Keep the fitted heavy mounts' topology: an extra reduction folds the
+    # chestnut's cheek at death F35 and the dun's near foreleg at recoil F12.
+    if not heavy:
         mount.reduce(horse,2340 if bow else 2460)
     for action in list(bpy.data.actions): bpy.data.actions.remove(action)
     if heavy: mount.seat_rider(donor,True)
@@ -196,7 +196,11 @@ def mount_model(identity,key,speed,raw,scratch,threads,bow=False):
             archer.set_dye(tack[0],dye,filter(cross_field,tack[0].data.polygons))
             tack.append(cross)
         else:
-            old=tack[0]; tack[0]=archer.horses_livery(horse,dye)
+            old=tack[0]
+            if key=="knight":
+                tack[0]=gear.khanate_saddle_pad(horse,seat,dye,ivory)
+            else:
+                tack[0]=archer.horses_livery(horse,dye)
             bpy.data.objects.remove(old,do_unlink=True)
             for obj in tack[:]:
                 if " · Decal" in obj.name or ("ManePennant" in obj.name and not bow):

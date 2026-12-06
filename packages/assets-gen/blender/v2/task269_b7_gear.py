@@ -1,5 +1,5 @@
 """Distinct equipment silhouettes for the horse regiments and frontier riders."""
-from math import cos, radians, sin, tau
+from math import cos, pi, radians, sin, tau
 
 from mathutils import Matrix, Vector
 
@@ -8,8 +8,48 @@ from task269_mangudai import set_dye
 from task269_skirmisher import javelin, spear_skin
 from task269_skirmisher_livery import chevrons
 from unit_mesh import UnitMesh
+from villagers.body import transfer_weights
+from villagers.cloth_fit import panel_mesh
 from villagers.mounted_workwear_tack import helmets, solid_parts
 from villagers.steppe_infantry_kit import fitted_sabre
+from villagers.textiles import make_atlas
+from villagers.workwear_parts import surface_tree
+
+
+def khanate_saddle_pad(horse, seat, dye, ivory):
+    """Short felt beneath the saddle, with a woven chevron rather than a decal."""
+    surface=surface_tree(horse)
+    rows=[]
+    # The stitching shares its edges with the facing so it cannot sink into
+    # the cloth during the canter. The larger rear chevron clears the knee.
+    stations=((0,.83),(.10,.65),(.20,.45),(.30,.65),(.40,.84),
+              (.50,.71),(.60,.57),(.70,.43),(.80,.57),(.90,.71),(1,.84))
+    for along,crest in stations:
+        row=[]
+        widths=(0,.24,crest-.102,crest+.102,.963,1.)
+        for across in (*[-w for w in reversed(widths[1:])],*widths):
+            y=seat.y-.102+.280*along+.009*abs(across)**2*(2*along-1)
+            center=Vector((seat.x,y,seat.z-.145))
+            angle=across*(.47*pi+.035*sin(pi*along))
+            ray=Vector((sin(angle),0,cos(angle)))
+            hit=surface.ray_cast(center+.40*ray,-ray,.55)[0]
+            if hit is None:
+                raise ValueError(f"Steppe knight pad misses the pony at {along}, {across}")
+            ease=.013+.002*sin(3*pi*along)**2*abs(across)
+            row.append(hit+ease*ray)
+        rows.append(row)
+    pad=panel_mesh("Khanate knight · short saddle felt and ivory chevron hem",rows)
+    binding,_=make_atlas("Smoked saddle edging",("belt",))
+    for mat in (dye,ivory,binding): pad.data.materials.append(mat)
+    for face in pad.data.polygons:
+        index=face.index%10
+        if index in (2,7): face.material_index=1
+        elif index in (0,9): face.material_index=2
+        center=Vector((seat.x,face.center.y,seat.z-.145))
+        if face.normal.dot(face.center-center)<0: face.flip()
+    pad.data.update()
+    transfer_weights(horse,pad)
+    return pad
 
 
 def source_lance(grip):

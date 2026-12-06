@@ -13,7 +13,7 @@ from villagers.textiles import assign_atlas, make_atlas
 from villagers.workwear import exposed_skin
 from villagers.workwear_parts import surface_tree
 
-SPEED = {"monk":1.44,"king":.60}
+SPEED = {"monk":1.44,"king":2.90}
 
 
 def textile(name,rows,tag,material,rig,bone_at):
@@ -268,7 +268,8 @@ def habit(identity,base,rig,scratch):
     pinned_cape(kit,east,king,stitched_surface([coat,*parts["02 Mantle"]],True) if king else None)
     if king:
         coronet(kit,east)
-        extras.append(mantle_badges(mantle,east,rig))
+        embroidery = mantle_badges(mantle,east,rig)
+        extras.append(embroidery)
     extras.append(finish_kit(kit,rig))
     # Budget only the source garment's obscured dense folds, not face or hands.
     for o in [*pieces,skin,*extras]:
@@ -278,6 +279,10 @@ def habit(identity,base,rig,scratch):
     factor = min(1.,(5850-settled)/sum(counts))
     for o,count in zip(pieces,counts):
         reduce(o,max(10,int(count*factor)))
+    if king:
+        from task269_b6_motion import fit_royal_cloth
+        ground = min(v.co.z for o in pieces for v in o.data.vertices)
+        fit_royal_cloth(rig,coat,mantle,embroidery,ground)
     model=merge([*pieces,*extras,skin])
     use_team_material(model)
     return model
