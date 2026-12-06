@@ -48,6 +48,10 @@ const desktopArmyModels = [
 ].map(id => ({ id, file: `models/v2/${id}.glb` }));
 const secondPairUnitModels = [
   'v2_ward_official_east_asia', 'v2_trade_cart_desert_oasis',
+  'v2_fishing_boat_east_asia', 'v2_transport_ship_east_asia',
+  'v2_war_galley_east_asia', 'v2_fire_ship_east_asia',
+  'v2_demolition_raft_east_asia', 'v2_cannon_galleon_east_asia',
+  'v2_treasure_junk_east_asia',
 ]
   .map(id => ({ id, file: `models/v2/${id}.glb` }));
 const authoredIds = [...desktopHumanIds, ...desktopAnimalIds, ...desktopRegimentModels.map(entry => entry.id),
