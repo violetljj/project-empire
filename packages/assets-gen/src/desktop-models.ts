@@ -30,8 +30,11 @@ export const desktopRegimentIds = ['west_europe', 'steppe_nomad'].flatMap(style 
 const humanModelIds = new Set<string>(desktopHumanIds);
 export const desktopRegimentModels = desktopRegimentIds.filter(id => !humanModelIds.has(id))
   .map(id => ({ id, file: `models/v2/${id}.glb` }));
+const desktopArmyPilots = [
+  'v2_militia_west_europe', 'v2_scout_cavalry_steppe_nomad', 'v2_skirmisher_steppe_nomad',
+].map(id => ({ id, file: `models/v2/${id}.glb` }));
 const authoredIds = [...desktopHumanIds, ...desktopAnimalIds, ...desktopRegimentModels.map(entry => entry.id),
-  ...desktopShipFiles.map(entry => entry.id)];
+  ...desktopShipFiles.map(entry => entry.id), ...desktopArmyPilots.map(entry => entry.id)];
 
 interface TerrainFamily {
   family: string;
@@ -48,7 +51,9 @@ export const desktopTerrainModels = desktopTerrainFamilies.flatMap(family => fam
   const id = `v2_${variant}`;
   return { id, file: `models/v2/${id}.glb`, source: resolve(desktopTerrainAuthoring, `${id}.glb`) };
 }));
-export const desktopAdditionalModels = [...desktopRegimentModels, ...desktopBuildingFiles, ...desktopTerrainModels, ...desktopShipFiles];
+export const desktopAdditionalModels = [
+  ...desktopRegimentModels, ...desktopArmyPilots, ...desktopBuildingFiles, ...desktopTerrainModels, ...desktopShipFiles,
+];
 
 export function authoredDesktopModel(file: string) {
   const id = authoredIds.find(candidate => file === `models/v2/${candidate}.glb`);
