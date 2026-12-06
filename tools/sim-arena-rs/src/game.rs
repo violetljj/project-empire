@@ -340,6 +340,7 @@ fn play(
     let mut engine = Engine::new_live(Arc::clone(&registry), config).map_err(|e| e.to_string())?;
     let (observer, losses) = losses::Observer::new();
     engine.add_system(observer);
+    let endgame = job.endgame.then(|| crate::endgame::attach(&mut engine));
     let mut seats = [&job.civ_a, &job.civ_b].map(|civ| SeatResult {
         civ: civ.clone(),
         age_ticks: Default::default(),
@@ -381,6 +382,7 @@ fn play(
     } else {
         None
     };
+    let endgame = endgame.map(|observer| observer.finish(engine.world()));
     drop(engine);
     for observation in losses {
         match observation {
@@ -404,6 +406,7 @@ fn play(
         state_hash,
         replay_check,
         final_scores,
+        endgame,
         seats,
         outcome,
     })

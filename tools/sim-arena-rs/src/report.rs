@@ -27,6 +27,8 @@ pub struct GameResult {
     pub final_scores: Option<[i32; 2]>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub replay_check: Option<ReplayCheck>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub endgame: Option<crate::endgame::Report>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -373,6 +375,7 @@ mod tests {
             }),
             outcome,
             final_scores: None,
+            endgame: None,
             replay_check: None,
         };
         let win = |seat| Outcome::Win {

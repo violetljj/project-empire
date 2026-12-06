@@ -1,0 +1,273 @@
+//! Read-only observer for the three regional victory routes. It never issues a command.
+use empire_contracts::generated::{EntityKind, SimEvent, TermsKind};
+use empire_sim::engine::{Engine, Phase, TickSystem, World};
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+use std::sync::{Arc, Mutex};
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct Report {
+    thresholds: Thresholds,
+    seats: [Seat; 2],
+    regions: Vec<Region>,
+    // Include rejected / outstanding offers: an offered cession is not a transfer.
+    offers: BTreeMap<i32, Offer>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Thresholds {
+    region_permille: Option<i32>,
+    diplomacy_hold: Option<i32>,
+    guarded_routes: Option<i32>,
+    wealth: Option<i32>,
+    economy_hold: Option<i32>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Offer {
+    kind: TermsKind,
+    subject: i32,
+    beneficiary: i32,
+    offered_tick: u32,
+    cessions: Vec<String>,
+    resolved_tick: Option<u32>,
+    accepted: Option<bool>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Region {
+    id: String,
+    owner: Option<i32>,
+    controller: Option<i32>,
+    control_weight: i32,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Seat {
+    max_guarded_routes: i32,
+    max_wealth: i32,
+    max_wealth_with_guard: Option<i32>,
+    max_economy_hold: i32,
+    max_diplomacy_hold: i32,
+    first_diplomacy_tick: Option<u32>,
+    routes_met_ticks: u32,
+    wealth_met_ticks: u32,
+    guarded_routes: i32,
+    wealth: i32,
+    defeated: bool,
+    overlord: Option<i32>,
+    power: i32,
+    war_weariness: i32,
+    military_units: usize,
+    producing_buildings: usize,
+    peak_active_trade_pairs_sampled: usize,
+}
+
+#[derive(Default)]
+struct Ledger {
+    cursor: usize,
+    report: Report,
+}
+
+impl Ledger {
+    fn events(&mut self, world: &World) {
+        // Fast matches clear this tick's buffer after ObserveTick; replay-recording matches append.
+        let start = if world.config.retain_history == Some(false) {
+            0
+        } else {
+            self.cursor
+        };
+        for event in &world.events[start..] {
+            match event {
+                SimEvent::TermsOffered { tick, offer } => {
+                    let beneficiary = if offer.subject_id == offer.from_player_id {
+                        offer.to_player_id
+                    } else {
+                        offer.from_player_id
+                    };
+                    self.report.offers.insert(
+                        offer.id,
+                        Offer {
+                            kind: offer.kind,
+                            subject: offer.subject_id,
+                            beneficiary,
+                            offered_tick: *tick,
+                            cessions: offer
+                                .regional_terms
+                                .iter()
+                                .flat_map(|terms| terms.cede_region_ids.iter().flatten().cloned())
+                                .collect(),
+                            accepted: None,
+                            resolved_tick: None,
+                        },
+                    );
+                }
+                SimEvent::TermsResolved {
+                    tick,
+                    offer_id,
+                    accepted,
+                    ..
+                } => {
+                    let offer = self
+                        .report
+                        .offers
+                        .get_mut(offer_id)
+                        .expect("a resolution follows its offer in the same match");
+                    offer.accepted = Some(*accepted);
+                    offer.resolved_tick = Some(*tick);
+                }
+                _ => {}
+            }
+        }
+        self.cursor = world.events.len();
+    }
+
+    fn step(&mut self, world: &World) {
+        for (id, seat) in self.report.seats.iter_mut().enumerate() {
+            let Some(progress) = world.hegemony_progress(id as i32) else {
+                continue;
+            };
+            let economy = progress.economy;
+            let thresholds = &self.report.thresholds;
+            seat.guarded_routes = economy.guarded_trade_routes;
+            seat.wealth = economy.wealth;
+            seat.max_guarded_routes = seat.max_guarded_routes.max(seat.guarded_routes);
+            seat.max_wealth = seat.max_wealth.max(seat.wealth);
+            seat.max_economy_hold = seat.max_economy_hold.max(economy.held_ticks);
+            if thresholds
+                .guarded_routes
+                .is_some_and(|min| seat.guarded_routes >= min)
+            {
+                seat.routes_met_ticks += 1;
+                seat.max_wealth_with_guard =
+                    Some(seat.max_wealth_with_guard.unwrap_or(0).max(seat.wealth));
+            }
+            if thresholds.wealth.is_some_and(|min| seat.wealth >= min) {
+                seat.wealth_met_ticks += 1;
+            }
+        }
+        for clock in world.hegemony_countdowns() {
+            if let (Some(remaining), Some(hold)) =
+                (clock.diplomacy, self.report.thresholds.diplomacy_hold)
+            {
+                let seat = &mut self.report.seats[clock.player_id as usize];
+                seat.first_diplomacy_tick.get_or_insert(world.tick);
+                seat.max_diplomacy_hold = seat.max_diplomacy_hold.max(hold - remaining);
+            }
+        }
+        if world.tick.is_multiple_of(64) || world.game_over.is_some() {
+            self.trade_pairs(world);
+        }
+    }
+
+    fn trade_pairs(&mut self, world: &World) {
+        let mut pairs = [
+            std::collections::BTreeSet::new(),
+            std::collections::BTreeSet::new(),
+        ];
+        for cart in world
+            .entities
+            .iter()
+            .filter(|cart| cart.hp > 0 && cart.trade_leg.is_some())
+        {
+            if let (Some(a), Some(b), Some(seat)) = (
+                cart.trade_home_market_id,
+                cart.trade_remote_market_id,
+                pairs.get_mut(cart.owner_id as usize),
+            ) {
+                seat.insert((a.min(b), a.max(b)));
+            }
+        }
+        for (seat, active) in self.report.seats.iter_mut().zip(pairs) {
+            seat.peak_active_trade_pairs_sampled =
+                seat.peak_active_trade_pairs_sampled.max(active.len());
+        }
+    }
+}
+
+#[derive(Clone)]
+pub(super) struct Observer(Arc<Mutex<Ledger>>);
+
+pub(super) fn attach(engine: &mut Engine) -> Observer {
+    let mut ledger = Ledger::default();
+    if let Some(t) = engine.world().hegemony_targets() {
+        ledger.report.thresholds = Thresholds {
+            guarded_routes: t.guarded_trade_routes,
+            wealth: t.wealth,
+            economy_hold: t.economy_hold_ticks,
+            region_permille: t.region_permille,
+            diplomacy_hold: t.diplomacy_hold_ticks,
+        };
+    }
+    let observer = Observer(Arc::new(Mutex::new(ledger)));
+    engine.add_system(observer.clone());
+    observer
+}
+
+impl TickSystem for Observer {
+    fn run(&mut self, phase: Phase, world: &mut World) {
+        match phase {
+            // This is the last opportunity to read the complete fast-mode event buffer.
+            Phase::ObserveTick => self.0.lock().expect("arena observer").events(world),
+            // The engine advances the regional clocks in Terms, *after* ObserveTick.
+            Phase::Terms => self.0.lock().expect("arena observer").step(world),
+            _ => {}
+        }
+    }
+}
+
+impl Observer {
+    pub(super) fn finish(self, world: &World) -> Report {
+        let mut ledger = self.0.lock().expect("arena observer");
+        ledger.events(world);
+        let report = &mut ledger.report;
+        // Spectator view: do not mistake one seat's fog memory for legal or actual control.
+        report.regions = world
+            .region_views(-1)
+            .into_iter()
+            .flatten()
+            .map(|region| Region {
+                id: region.id,
+                owner: region.owner_player_id,
+                controller: region.controller_player_id,
+                control_weight: if region.controller_player_id.is_none() {
+                    0
+                } else {
+                    region.occupied_value_permille.unwrap_or(1000)
+                },
+            })
+            .collect();
+        let power = world.power_ratings();
+        for (id, seat) in report.seats.iter_mut().enumerate() {
+            let p = &world.players[&(id as i32)];
+            seat.defeated = p.defeated;
+            seat.overlord = p.overlord_id;
+            seat.power = power[&(id as i32)].total;
+            seat.war_weariness = p.war_weariness;
+            for entity in world
+                .entities
+                .iter()
+                .filter(|unit| unit.hp > 0 && unit.owner_id == id as i32)
+            {
+                let def = world.get_def_for_entity(entity);
+                seat.military_units += usize::from(
+                    def.kind == EntityKind::Unit && def.tags.iter().any(|t| t == "military"),
+                );
+                seat.producing_buildings += usize::from(
+                    def.kind == EntityKind::Building
+                        && entity.is_complete
+                        && def
+                            .production
+                            .as_ref()
+                            .is_some_and(|p| !p.trainable_ids.is_empty()),
+                );
+            }
+        }
+        std::mem::take(report)
+    }
+}
