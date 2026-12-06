@@ -123,9 +123,17 @@ impl Delivery {
                 if self.work_ticks < recipe.batch_ticks {
                     return (state, false);
                 }
+                let site = world.entities.get(workplace).expect("assigned workplace");
+                let amount = crate::mechanics::terrace::yield_on(
+                    world,
+                    site.owner_id,
+                    site,
+                    recipe.resource,
+                    recipe.batch_amount,
+                );
                 let worker = world.entities.get_mut(id).expect("worker at the workplace");
                 worker.carry_type = Some(recipe.resource);
-                worker.carry_amount = recipe.batch_amount;
+                worker.carry_amount = amount;
                 worker.villager_role = Some(carry_role(recipe.resource));
                 self.work_ticks = 0;
                 self.destination = None;

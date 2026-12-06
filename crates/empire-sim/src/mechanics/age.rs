@@ -64,6 +64,7 @@ fn score(
                     .count() as i32,
                 AgeProgressSource::Food => seat.resources.food,
                 AgeProgressSource::Gold => seat.resources.gold,
+                AgeProgressSource::Fame => super::fame::earned(world, owner),
             };
             DesktopHudAgeProgressSources {
                 kind: source.kind,

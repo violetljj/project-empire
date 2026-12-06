@@ -263,6 +263,7 @@ pub(super) fn release(w: &mut World, ship_id: u32, selected: Option<&BTreeSet<u3
             [(exit.y.div_euclid(1000) * w.map.width + exit.x.div_euclid(1000)) as usize]
             * 750;
         occupied.push((exit.clone(), land.radius));
+        crate::mechanics::landing::landed(w, ship_id, id);
     }
     w.entities.get_mut(ship_id).expect("ship").garrisoned_ids = retained;
 }

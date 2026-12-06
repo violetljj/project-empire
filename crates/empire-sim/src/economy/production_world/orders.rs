@@ -21,6 +21,7 @@ fn own_building(world: &World, owner: i32, id: u32) -> Option<&Entity> {
             && entity.is_complete
             && entity.action != Action::Dead
             && !mechanics::packable::packing(world, id)
+            && !mechanics::temple::busy(world, id)
     })
 }
 
@@ -109,16 +110,23 @@ pub(in crate::economy) fn train(
     let total_ticks = def.train_ticks.max(1);
     let previous_len = building.production_queue.len();
     let count = count.min((15usize.saturating_sub(previous_len)) as i32);
+    let fame_cost = mechanics::fame::hero_cost(world, owner, unit_id);
+    let mut missing_fame = false;
     let mut queued = 0;
     let mut missing_livestock = false;
     for _ in 0..count {
         if !contains(&world.players[&owner].resources, &cost) {
             break;
         }
+        if fame_cost > 0 && mechanics::fame::balance(world, owner) < fame_cost {
+            missing_fame = true;
+            break;
+        }
         if !herd::reserve(world, owner, building_id, previous_len + queued, &def) {
             missing_livestock = true;
             break;
         }
+        mechanics::fame::pay(world, owner, fame_cost);
         enqueue(
             world,
             building_id,
@@ -137,6 +145,8 @@ pub(in crate::economy) fn train(
     if queued == 0 {
         let reason = if previous_len >= 15 {
             "queue_full"
+        } else if missing_fame {
+            "insufficient_fame"
         } else if missing_livestock {
             "insufficient_livestock"
         } else {
@@ -166,6 +176,9 @@ pub(in crate::economy) fn cancel(world: &mut World, owner: i32, id: u32, index: 
     building.production_payments.remove(index);
     let item = building.production_queue.remove(index);
     herd::remove_order(world, id, index, false);
+    if item.kind == Kind::Unit {
+        mechanics::fame::refund_hero(world, payer, &item.id);
+    }
     mechanics::refund_age(world, owner, &item);
 }
 
@@ -277,6 +290,9 @@ fn has_pending_age(world: &World, owner: i32) -> bool {
 }
 
 pub(in crate::economy) fn queue_age(world: &mut World, order: &SimCommand) {
+    if mechanics::temple::order(world, order) {
+        return;
+    }
     let SimCommand::AdvanceAge {
         player_id,
         building_id,

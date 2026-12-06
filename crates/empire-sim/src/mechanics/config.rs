@@ -60,6 +60,10 @@ pub(crate) fn load(
             .map_err(|why| EngineError(format!("{id}: {why}")))?;
         super::mercenary::validate(&rules.mechanics)
             .map_err(|why| EngineError(format!("{id}: {why}")))?;
+        super::fame::validate(&rules.mechanics)
+            .map_err(|why| EngineError(format!("{id}: {why}")))?;
+        super::temple::validate(&rules.mechanics)
+            .map_err(|why| EngineError(format!("{id}: {why}")))?;
         let mut ages = BTreeSet::new();
         if let Some(progress) = &rules.mechanics.age_progress {
             for stage in &progress.transitions {
@@ -90,6 +94,7 @@ pub(crate) fn load(
         Arc::new(registry.with_entity_overlays(entities)?)
     };
     for seat in seats.values() {
+        super::temple::validate_references(&registry, &seat.mechanics).map_err(EngineError)?;
         if let Some(rule) = &seat.mechanics.mercenary {
             super::mercenary::validate_references(&registry, rule).map_err(EngineError)?;
         }
@@ -117,6 +122,13 @@ pub(crate) fn load(
             packed: BTreeMap::new(),
             patrols: BTreeMap::new(),
             mercenary_sales: BTreeMap::new(),
+            fame: Default::default(),
+            veterans: Default::default(),
+            landings: Default::default(),
+            captives: Default::default(),
+            capture_totals: Default::default(),
+            temple_projects: Default::default(),
+            temple_levels: Default::default(),
             district_layout: None,
             network_layout: None,
         }),

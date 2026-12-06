@@ -90,11 +90,10 @@ impl AuraFrame {
                 continue;
             }
             let def = world.get_def_for_entity(entity);
-            let Some(aura) = def
-                .building_aura
-                .as_ref()
-                .filter(|_| def.kind == EntityKind::Building)
-            else {
+            let Some(aura) = def.building_aura.as_ref().filter(|_| {
+                def.kind == EntityKind::Building
+                    || crate::mechanics::fame::is_hero(world, entity.owner_id, &def.id)
+            }) else {
                 continue;
             };
             let key = (entity.owner_id, entity.def_id.as_str());

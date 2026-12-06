@@ -104,6 +104,12 @@ pub(super) fn strike(
         0
     };
     let cooldown = round_percent(weapon.reload_ticks, 100 - cooldown_pct).max(1);
+    let landing_speed = crate::mechanics::landing::speeds(world, owner_id, id).1;
+    let cooldown = if landing_speed == 0 {
+        cooldown
+    } else {
+        ((100 * i64::from(cooldown)) / (100 + i64::from(landing_speed))).max(1) as i32
+    };
     let buff = if unit && owner.civ_attack_buff_ticks != 0 {
         owner.civ_attack_buff_pct
     } else {

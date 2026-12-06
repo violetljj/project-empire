@@ -1,12 +1,19 @@
 mod age;
+pub(crate) mod capture;
 mod config;
 pub(crate) mod estate;
+pub(crate) mod fame;
 pub(crate) mod herd;
 pub(crate) mod influence;
+pub(crate) mod landing;
 pub(crate) mod mercenary;
 pub(crate) mod network;
 pub(crate) mod packable;
 pub(crate) mod plunder;
+pub(crate) mod solar;
+pub(crate) mod temple;
+pub(crate) mod terrace;
+pub(crate) mod veterancy;
 pub mod ward;
 
 use std::{
@@ -18,7 +25,7 @@ use empire_contracts::generated::{CivMechanics, DesktopHudMechanics, SimCommand}
 
 use crate::{engine::World, math::StateHasher};
 
-pub(crate) use age::{advancement, complete_age, refund as refund_age, select_branch, unlocked};
+pub(crate) use age::{advancement, complete_age, refund as refund_age, select_branch};
 pub(crate) use config::load;
 
 #[derive(Clone, serde::Deserialize, serde::Serialize)]
@@ -38,6 +45,20 @@ pub(crate) struct Mechanics {
     patrols: BTreeMap<u32, ward::Patrol>,
     #[serde(default)]
     mercenary_sales: BTreeMap<i32, mercenary::Sales>,
+    #[serde(default)]
+    fame: fame::State,
+    #[serde(default)]
+    veterans: veterancy::State,
+    #[serde(default)]
+    landings: landing::State,
+    #[serde(default)]
+    captives: BTreeMap<u32, capture::Captive>,
+    #[serde(default)]
+    capture_totals: BTreeMap<i32, capture::Totals>,
+    #[serde(default)]
+    temple_projects: BTreeMap<u32, temple::Project>,
+    #[serde(default)]
+    temple_levels: BTreeMap<u32, u32>,
     #[serde(skip)]
     district_layout: Option<ward::Layout>,
     #[serde(skip)]
@@ -75,11 +96,23 @@ pub(crate) fn step(world: &mut World, herd_threats: &mut Vec<u32>) {
         packable::step(world);
         network::refresh(world);
         ward::step(world);
+        veterancy::prune(world);
+        landing::prune(world);
+        capture::step(world);
+        temple::step(world);
     }
 }
 
 pub(crate) fn command(world: &mut World, command: &SimCommand) -> bool {
     match command {
+        SimCommand::RedeemCaptive {
+            player_id,
+            entity_id,
+            mode,
+            ..
+        } => {
+            capture::redeem(world, *player_id, *entity_id, *mode);
+        }
         SimCommand::HireMercenaries {
             player_id,
             building_id,
@@ -128,6 +161,14 @@ pub fn hud(world: &World, owner: i32) -> Option<DesktopHudMechanics> {
     });
     let (wards, officials) = ward::hud(world, owner);
     Some(DesktopHudMechanics {
+        fame: fame::hud(world, owner),
+        veterans: veterancy::hud(world, owner),
+        landing_buffs: landing::hud(world, owner),
+        landing_count: landing::count(world, owner),
+        captives: capture::hud(world, owner),
+        capture_totals: capture::totals(world, owner),
+        temples: temple::hud(world, owner),
+        solar_phase: solar::hud(world, owner),
         wards,
         officials,
         networks: network::hud(world, owner),
@@ -138,6 +179,10 @@ pub fn hud(world: &World, owner: i32) -> Option<DesktopHudMechanics> {
         pending_age_branch,
         packed_building_count: packable::count(world, owner, state),
     })
+}
+
+pub(crate) fn unlocked(world: &World, owner: i32, id: &str, tech: bool) -> bool {
+    age::unlocked(world, owner, id, tech) && temple::unlocked(world, owner, id, tech)
 }
 
 /// Content entries that the local seat's command card should suppress.
@@ -154,6 +199,24 @@ pub fn unavailable_content(world: &World, owner: i32) -> (BTreeSet<String>, BTre
     let mut technologies = BTreeSet::new();
     if let Some(rules) = rules(world, owner) {
         entities.extend(rules.disabled_entities.iter().cloned());
+        if let Some(building) = &rules.mechanics.staged_building {
+            for stage in &building.stages {
+                entities.extend(
+                    stage
+                        .unlock_entity_def_ids
+                        .iter()
+                        .filter(|id| !temple::unlocked(world, owner, id, false))
+                        .cloned(),
+                );
+                technologies.extend(
+                    stage
+                        .unlock_tech_ids
+                        .iter()
+                        .filter(|id| !temple::unlocked(world, owner, id, true))
+                        .cloned(),
+                );
+            }
+        }
         if let Some(branches) = &rules.mechanics.age_branch {
             for choice in branches
                 .transitions
@@ -203,5 +266,10 @@ impl Mechanics {
         packable::write_hash(self, hash);
         ward::write_hash(self, hash);
         mercenary::write_hash(self, hash);
+        self.fame.write_hash(hash);
+        self.veterans.write_hash(hash);
+        self.landings.write_hash(hash);
+        capture::write_hash(self, hash);
+        temple::write_hash(self, hash);
     }
 }
