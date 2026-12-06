@@ -15,8 +15,8 @@ sys.dont_write_bytecode = True
 sys.path[:0] = [str(HERE), str(HERE.parent), str(HERE.parents[1] / "vat")]
 
 from finish import verify_glb
-from single_mesh import combine
 from task264_land_output import publish
+from task269_atlases import combine_army_atlases
 from task269_sources import CORE_BUILDERS
 from vat_bake import run as bake_vat
 
@@ -33,6 +33,7 @@ UNITS = {
 CLIPS = {"idle", "walk", "run", "attack", "death"}
 EXTRA_CLIPS = {
     "v2_spearman_west_europe": {"brace"},
+    "v2_spearman_steppe_nomad": {"brace"},
     "v2_knight_west_europe": {"charge", "recoil"},
 }
 
@@ -49,7 +50,7 @@ def package(raw, identity, output, stage, thin_materials):
         raise ValueError(f"{identity}: expected {sorted(expected)}")
 
     packed = stage / (identity + ".glb")
-    report = combine(raw, packed)
+    report = combine_army_atlases(identity, raw, packed)
     final, counts = verify_glb(packed, 6000)
     mesh, = final["meshes"]
     part, = mesh["primitives"]

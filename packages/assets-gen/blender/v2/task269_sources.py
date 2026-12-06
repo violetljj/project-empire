@@ -11,6 +11,18 @@ CORE_BUILDERS = {
     "v2_spearman_west_europe": "task269_core_spearman",
     "v2_archer_steppe_nomad": "task269_core_archer",
     "v2_knight_west_europe": "task269_core_knight",
+    "v2_archer_west_europe": "task269_archer_west",
+    "v2_steppe_mangudai_steppe_nomad": "task269_mangudai",
+    "v2_spearman_steppe_nomad": "task269_line_spearman_steppe",
+    "v2_shield_swordsman_west_europe": "task269_line_sword_west",
+    "v2_shield_swordsman_steppe_nomad": "task269_line_sword_steppe",
+}
+
+# Apply the new material budget only to this release, not previous signed bakes.
+BOUNDED_ATLAS_IDS = {
+    "v2_archer_west_europe", "v2_archer_steppe_nomad", "v2_steppe_mangudai_steppe_nomad",
+    "v2_shield_swordsman_west_europe", "v2_shield_swordsman_steppe_nomad",
+    "v2_spearman_steppe_nomad", "v2_knight_west_europe",
 }
 
 
