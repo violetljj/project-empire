@@ -134,6 +134,7 @@ impl Workers {
             weary: owner.war_weariness > 60,
         };
         let work = gather_work(base, node_def, kind, modifiers, world.tick);
+        let work = crate::mechanics::terrace::yield_on(world, worker.owner_id, node, kind, work);
         let fishing = has_tag(worker_def, "fishing_boat");
         let fish = has_tag(node_def, "fish");
         let shore = has_tag(node_def, "shore_fish");

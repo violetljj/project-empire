@@ -1,4 +1,5 @@
 mod civilization;
+pub(super) mod expeditions;
 mod network;
 mod placement;
 mod recovery;
@@ -40,7 +41,17 @@ impl Controller {
         let Some(city) = &view.desktop_city else {
             return Vec::new();
         };
-        let Some(center) = town(view) else {
+        let Some(center) = town(view).or_else(|| {
+            let temple = &city
+                .rules
+                .as_ref()?
+                .staged_building
+                .as_ref()?
+                .building_def_id;
+            view.own_entities
+                .iter()
+                .find(|e| e.hp > 0 && e.is_complete && e.def_id == *temple)
+        }) else {
             return Vec::new();
         };
         if view.defeated || view.match_ended {
@@ -59,6 +70,17 @@ impl Controller {
             .any(|order| matches!(order, SimCommand::AdvanceAge { .. }))
         {
             return orders;
+        }
+        if let Some(order) = expeditions::redeem(&sites) {
+            orders.push(order);
+        }
+        if let Some(order) = expeditions::stone(&sites) {
+            orders.push(order);
+        }
+        if view.military_delegated
+            && let Some(order) = expeditions::train(&sites)
+        {
+            orders.push(order);
         }
         if let Some(order) = ward::official(&sites) {
             orders.push(order);
@@ -114,6 +136,13 @@ fn town(view: &PlayerView) -> Option<&VisibleEntityView> {
 }
 
 fn advance(city: &CityView, view: &PlayerView, town: &VisibleEntityView) -> Option<SimCommand> {
+    if city
+        .rules
+        .as_ref()
+        .is_some_and(|rules| rules.staged_building.is_some())
+    {
+        return expeditions::offering(city, view);
+    }
     let mechanics = city.mechanics.as_ref()?;
     let progress = mechanics.age_progress.as_ref()?;
     if progress.current < progress.threshold {

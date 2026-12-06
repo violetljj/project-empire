@@ -146,6 +146,14 @@ pub(super) fn finish_casualty(world: &mut World, frame: &mut CombatFrame, hit: &
             });
         }
     }
+    if hostile {
+        crate::mechanics::fame::kill(world, hit.owner_id, hit.source_id, kind);
+        if kind == EntityKind::Unit {
+            for id in crate::mechanics::veterancy::award(world, hit.target_id, victim_owner) {
+                frame.promoted(world.entities.get(id).expect("live promoted contributor"));
+            }
+        }
+    }
     frame.died(world, hit.target_id);
     world.recompute_populations();
     on_civ_kill(world, hit.owner_id, hit.target_id);
@@ -203,8 +211,12 @@ fn promote_attacker(world: &mut World, frame: &mut CombatFrame, hit: &ResolvedHi
     {
         return;
     }
+    let uses_assists = crate::mechanics::veterancy::participates(world, source);
     let source = world.entities.get_mut(source.id).expect("source exists");
     source.kill_count += 1;
+    if uses_assists {
+        return;
+    }
     let rank = i32::from(source.kill_count >= 2)
         + i32::from(source.kill_count >= 5)
         + i32::from(source.kill_count >= 10);
