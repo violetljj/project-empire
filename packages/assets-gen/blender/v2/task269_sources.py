@@ -23,12 +23,12 @@ def motion_source(identity: str, scratch: Path) -> Path:
     return donor
 
 
-def review_baseline(identity: str, parent: Path) -> Path:
+def review_baseline(identity: str, parent: Path, revision: str = REVIEW_REVISION) -> Path:
     """Recreate the pre-migration desktop mesh and its matching VAT for the plate."""
     parent = Path(parent)
     vat = f"vat/{identity}"
     (parent / vat).mkdir(parents=True, exist_ok=True)
     files = [identity + ".glb", *(f"{vat}/{name}" for name in ("normals.png", "positions.png", "vat.json"))]
     for name in files:
-        (parent / name).write_bytes(_read_blob(REVIEW_REVISION, f"packages/assets-gen/blender/v2/authoring/desktop/{name}"))
+        (parent / name).write_bytes(_read_blob(revision, f"packages/assets-gen/blender/v2/authoring/desktop/{name}"))
     return parent
