@@ -1,4 +1,4 @@
-"""30 Hz support-phase targets for the Khanate scout's pony and seated rider."""
+"""30 Hz support-phase targets for an authored scout's horse and seated rider."""
 from math import cos, pi, sin, tau
 
 import bpy
@@ -16,10 +16,10 @@ ATTACK = ((0,0,0),(5,.36,0),(11,1,0),(14,.55,.25),(17,0,1),
           (20,0,.88),(26,0,.27),(33,0,0))
 
 
-def gait(pose, running):
+def gait(pose, running, speed=SCOUT_SPEED):
     frames = 16 if running else WALK_FRAMES
     support = .27 if running else .32
-    distance = SCOUT_SPEED * frames / 30
+    distance = speed * frames / 30
     beats = BEATS if running else (("Hind.R",0),("Front.L",.035),("Hind.L",.50),("Front.R",.535))
     binds = hoof_binds(pose)
     for frame in range(frames + 1):
@@ -84,7 +84,7 @@ def shift_24hz_to_30hz(action):
         curve.update()
 
 
-def motions(rig):
+def motions(rig, speed=SCOUT_SPEED):
     bpy.context.scene.render.fps=30
     rig.animation_data_create()
     p=Pose(rig)
@@ -94,7 +94,7 @@ def motions(rig):
     shift_24hz_to_30hz(rig.animation_data.action)
     for name in ("walk","run"):
         p.begin(name)
-        gait(p,name=="run")
+        gait(p,name=="run",speed)
     p.begin("attack")
     mount_swing(p)
     p.begin("death")

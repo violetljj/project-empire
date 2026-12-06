@@ -22,8 +22,11 @@ from vat_bake import run as bake_vat
 
 UNITS = {
     "v2_militia_west_europe": "task269_militia",
+    "v2_militia_steppe_nomad": "task269_militia_steppe",
     "v2_scout_cavalry_steppe_nomad": "task269_scout",
+    "v2_scout_cavalry_west_europe": "task269_scout_west",
     "v2_skirmisher_steppe_nomad": "task269_skirmisher",
+    "v2_skirmisher_west_europe": "task269_skirmisher_west",
 }
 CLIPS = {"idle", "walk", "run", "attack", "death"}
 
