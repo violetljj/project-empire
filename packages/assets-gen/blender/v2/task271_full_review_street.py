@@ -147,4 +147,13 @@ def shoot_scene(scene,style,entries,points,folder):
 def render_batch(batch,scratch):
     for i,(style,keys) in enumerate(neighborhoods(batch),1):
         folder=data.WORK/batch/f"street-{i:02d}"
+        stamp=folder/"stamp.json"
+        if stamp.exists() and (folder/"street.png").exists():
+            saved=data.read(stamp)
+            source_hashes={o["id"]:o["sha256"] for o in saved["objects"]}
+            if (set(source_hashes)==set(keys) and saved["photo"]==digest(folder/"street.png")
+                    and all((data.ATLAS/(key+".glb")).is_file() or (data.DESKTOP/(key+".glb")).is_file() for key in keys)
+                    and all(digest(data.locate(key))==source_hashes[key] for key in keys)):
+                print("Using verified street",batch,i,flush=True)
+                continue
         street(style,keys,folder,scratch,pilot_axes=batch=="R01")

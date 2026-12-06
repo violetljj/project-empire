@@ -138,6 +138,8 @@ def publish(batch):
         n,d=record["colors"]["inspect37"]
         if record.get("requires20") and n<d*.20:
             raise ValueError(f"{key}: {n}/{d} does not meet the 20% 37° requirement")
+        if not record["colors"]["native24"][1]:
+            raise ValueError(f"{key}: no solid foreground survives the shared native 24px crop")
         if "clips" in record:
             previous=data.published().get(batch,{}).get("assets",{}).get(key,{})
             speeds=data.FULL/"speeds.json"
