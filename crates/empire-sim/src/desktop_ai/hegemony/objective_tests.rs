@@ -9,8 +9,7 @@ use crate::{
     engine::{Engine, MatchConfig},
 };
 
-#[test]
-fn clearing_a_district_targets_its_visible_blocker_not_other_hunt_or_the_marker() {
+pub(super) fn district_scene() -> Engine {
     let mut fixture: Value =
         serde_json::from_str(include_str!("../../economy/fixtures/settlement.json")).unwrap();
     let mut config: MatchConfig = serde_json::from_value(fixture["config"].take()).unwrap();
@@ -19,7 +18,8 @@ fn clearing_a_district_targets_its_visible_blocker_not_other_hunt_or_the_marker(
     let map = &mut config.map;
     map.placements = serde_json::from_value(json!([
         {"defId":"wild_boar","ownerId":-1,"tileX":18,"tileY":20},
-        {"defId":"wild_boar","ownerId":-1,"tileX":16,"tileY":5}
+        {"defId":"wild_boar","ownerId":-1,"tileX":16,"tileY":5},
+        {"defId":"militia","ownerId":0,"tileX":16,"tileY":4}
     ]))
     .unwrap();
     map.player_starts = serde_json::from_value(json!([
@@ -43,6 +43,12 @@ fn clearing_a_district_targets_its_visible_blocker_not_other_hunt_or_the_marker(
     .unwrap();
     let mut engine = Engine::new(Arc::new(registry), config).unwrap();
     engine.world_mut().update_fog();
+    engine
+}
+
+#[test]
+fn clearing_a_district_targets_its_visible_blocker_not_other_hunt_or_the_marker() {
+    let engine = district_scene();
     let world = engine.world();
     let view = world.player_view(0).unwrap();
     let blockers: Vec<_> = world.visible_region_blockers(0).collect();

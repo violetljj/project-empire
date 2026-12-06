@@ -247,7 +247,7 @@ fn enlistment_cost(def: &EntityDef) -> i32 {
     cost(def).saturating_mul(def.regiment.as_ref().map_or(1, |r| r.size))
 }
 
-fn can_enlist(sites: &Sites, def: &EntityDef) -> bool {
+pub(super) fn can_enlist(sites: &Sites, def: &EntityDef) -> bool {
     let size = def.regiment.as_ref().map_or(1, |r| r.size);
     let regiment = crate::regiments::regiment_cost(def);
     sites.view.population + def.population_cost * size <= sites.view.population_cap

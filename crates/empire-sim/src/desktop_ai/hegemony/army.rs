@@ -69,6 +69,11 @@ pub(super) struct Group<'a> {
     pub(super) regiment: Option<&'a RegimentView>,
 }
 
+pub(super) struct Field<'a> {
+    pub blockers: Option<&'a [u32]>,
+    pub reserved: &'a BTreeSet<u32>,
+}
+
 impl Orders {
     pub fn claimed(&self) -> &BTreeSet<u32> {
         &self.claimed
@@ -85,7 +90,7 @@ impl Orders {
         intent: Intent,
         has_trade_territory: bool,
         trade: &super::trade::Routes,
-        visible_blockers: Option<&[u32]>,
+        field: Field<'_>,
     ) -> Vec<SimCommand> {
         let stocks = intent.is_stockpiling();
         if view.treaty_remaining_ticks > 0
@@ -111,7 +116,7 @@ impl Orders {
                     .own_entities
                     .iter()
                     .any(|actor| actor.action == EntityActionState::Trading));
-        let mut groups = groups::collect(view, stocks);
+        let mut groups = groups::collect(view, stocks || intent.settle_frontier, field.reserved);
         if stocks
             && let Some(town) = threatened_town(view)
             && let Some((index, _)) = groups
@@ -165,7 +170,7 @@ impl Orders {
             intent,
             &self.resume_capture,
             previous_capture,
-            visible_blockers,
+            field.blockers,
         ) else {
             if let Some((index, destination)) =
                 self.scout

@@ -1,5 +1,6 @@
 //! Each job owns a native engine. Workers share the registry and the batch's optional fixed map.
 mod losses;
+mod fourth_pair;
 mod map_document;
 
 use crate::cli::Job;
@@ -180,9 +181,11 @@ fn observe(
                     || hud.capture_totals.is_some()
                     || hud.temples.is_some()
                     || hud.landing_count.is_some()
+                    || hud.subvert.is_some() || hud.chain.is_some()
                     || !water_anchors[id].is_empty())
             {
                 let usage = result.mechanics.get_or_insert_with(Default::default);
+                fourth_pair::observe(world, id as i32, &hud, usage);
                 if let Some(fame) = &hud.fame {
                     usage.fame_earned = fame.earned;
                     usage.raids = fame.raid_count;

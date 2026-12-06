@@ -78,7 +78,7 @@ pub(super) fn target(
         })
         .min_by_key(|region| {
             (
-                if intent.is_stockpiling() {
+                if intent.is_stockpiling() || intent.settle_frontier && !intent.intercept {
                     contested(region)
                 } else {
                     !contested(region)

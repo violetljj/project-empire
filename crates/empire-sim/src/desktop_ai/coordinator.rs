@@ -13,7 +13,7 @@ use super::{diplomacy, economy, military, military::recruitment, profiles::Profi
 #[path = "hegemony/mod.rs"]
 mod hegemony;
 #[path = "river_campaign.rs"]
-mod river_campaign;
+pub(super) mod river_campaign;
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
 struct Seat {
@@ -23,6 +23,8 @@ struct Seat {
     military_orders: BTreeSet<u32>,
     #[serde(default)]
     river: river_campaign::Campaign,
+    #[serde(default)]
+    home_defense: economy::garrison::Defense,
     #[serde(default)]
     hegemony: hegemony::Controller,
 }
@@ -58,6 +60,7 @@ impl Coordinator {
                             .with_occupation_cost(occupied_cession_cost),
                         military_orders: BTreeSet::new(),
                         river: Default::default(),
+                        home_defense: Default::default(),
                         hegemony: hegemony::Controller::new(
                             &hegemony_profiles,
                             &player.civ_id,
@@ -101,7 +104,9 @@ impl Coordinator {
                 let diplomatic_beat = ready.diplomacy;
                 let river_military = (ready.military || diplomatic_beat)
                     && crate::mechanics::civilization_rules(world, owner).is_some_and(|r| {
-                        r.mechanics.capture.is_some() || r.mechanics.landing_buff.is_some()
+                        r.mechanics.capture.is_some()
+                            || r.mechanics.landing_buff.is_some()
+                            || diplomatic_beat && r.mechanics.subvert.is_some()
                     });
                 let view = if ready.economy || river_military {
                     world.desktop_player_view(owner)
@@ -124,6 +129,8 @@ impl Coordinator {
                             .filter(|rules| {
                                 rules.mechanics.ward.is_some()
                                     || rules.mechanics.mercenary.is_some()
+                                    || rules.mechanics.district.is_some()
+                                    || rules.mechanics.rail.is_some()
                             })
                             .map(|_| world.visible_region_blockers(owner).collect::<Vec<_>>())
                     } else {
@@ -133,7 +140,7 @@ impl Coordinator {
                         seat,
                         &view,
                         &regiments.rules,
-                        ready,
+                        ready.clone(),
                         release_army,
                         visible_blockers.as_deref(),
                     );
@@ -147,6 +154,15 @@ impl Coordinator {
                         &mut seat.military_orders,
                         diplomatic_beat,
                     );
+                    let reserved = seat.home_defense.orders(
+                        &view,
+                        ready.economy,
+                        diplomatic_beat,
+                        &mut commands,
+                    );
+                    if !reserved.is_empty() {
+                        seat.military_orders.extend(reserved);
+                    }
                     if let Some(observe) = observe {
                         observe(owner, false);
                     }
