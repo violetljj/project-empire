@@ -52,6 +52,10 @@ const secondPairUnitModels = [
   'v2_war_galley_east_asia', 'v2_fire_ship_east_asia',
   'v2_demolition_raft_east_asia', 'v2_cannon_galleon_east_asia',
   'v2_treasure_junk_east_asia',
+  'v2_fishing_boat_desert_oasis', 'v2_transport_ship_desert_oasis',
+  'v2_war_galley_desert_oasis', 'v2_fire_ship_desert_oasis',
+  'v2_demolition_raft_desert_oasis', 'v2_cannon_galleon_desert_oasis',
+  'v2_mamluk_dhow_desert_oasis',
 ]
   .map(id => ({ id, file: `models/v2/${id}.glb` }));
 const authoredIds = [...desktopHumanIds, ...desktopAnimalIds, ...desktopRegimentModels.map(entry => entry.id),
