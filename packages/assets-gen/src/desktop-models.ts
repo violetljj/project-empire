@@ -72,6 +72,7 @@ const secondPairUnitModels = [
   'v2_hospitaller_standard_desert_oasis', 'v2_king_desert_oasis',
   'v2_militia_desert_oasis', 'v2_monk_desert_oasis',
   'v2_shield_swordsman_desert_oasis', 'v2_skirmisher_desert_oasis',
+  'v2_spearman_desert_oasis', 'v2_villager_desert_oasis',
 ]
   .map(id => ({ id, file: `models/v2/${id}.glb` }));
 const authoredIds = [...desktopHumanIds, ...desktopAnimalIds, ...desktopRegimentModels.map(entry => entry.id),
