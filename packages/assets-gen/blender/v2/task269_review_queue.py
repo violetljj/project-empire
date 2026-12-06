@@ -114,7 +114,7 @@ def special_frames(model,clip):
 def camel_hoof_phases(model):
     clip=model.vat.clips["walk"]
     feet=[]
-    for bone in ("Front.L.lower","Hind.L.lower","Front.R.lower","Hind.R.lower"):
+    for bone in ("ForeLHoof","HindLHoof","ForeRHoof","HindRHoof"):
         ids=model.vat.indices([bone])
         series=[model.vat.points(clip["firstFrame"]+f)[ids,2].min() for f in range(clip["frameCount"]-1)]
         feet.append(f"F{np.argmax(series):03d}")

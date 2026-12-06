@@ -33,6 +33,9 @@ export const desktopRegimentModels = desktopRegimentIds.filter(id => !humanModel
 const desktopArmyModels = [
   'v2_militia_west_europe', 'v2_scout_cavalry_steppe_nomad', 'v2_skirmisher_steppe_nomad',
   'v2_militia_steppe_nomad', 'v2_scout_cavalry_west_europe', 'v2_skirmisher_west_europe',
+  'v2_halberdier_west_europe', 'v2_halberdier_steppe_nomad',
+  'v2_pavise_warden_west_europe', 'v2_petard_west_europe',
+  'v2_petard_steppe_nomad',
 ].map(id => ({ id, file: `models/v2/${id}.glb` }));
 const authoredIds = [...desktopHumanIds, ...desktopAnimalIds, ...desktopRegimentModels.map(entry => entry.id),
   ...desktopShipFiles.map(entry => entry.id), ...desktopArmyModels.map(entry => entry.id)];
