@@ -1,0 +1,11 @@
+[
+  {"tick":0,"commands":[{"type":"set_rally","playerId":0,"buildingIds":[4918],"target":{"x":17500,"y":16500}}]},
+  {"tick":4,"commands":[{"type":"set_stance","playerId":1,"entityIds":[4929],"stance":"defensive"},{"type":"guard","playerId":1,"entityIds":[4929],"targetEntityId":4924}]},
+  {"tick":20,"commands":[{"type":"build","playerId":1,"builderIds":[],"buildingDefId":"house","tileX":75,"tileY":69}]},
+  {"tick":260,"commands":[{"type":"build","playerId":1,"builderIds":[],"buildingDefId":"lumber_camp","tileX":75,"tileY":71}]},
+  {"tick":500,"commands":[{"type":"build","playerId":1,"builderIds":[],"buildingDefId":"steppe_pasture","tileX":75,"tileY":73}]},
+  {"tick":596,"commands":[{"type":"build","playerId":1,"builderIds":[],"buildingDefId":"steppe_slaughter_site","tileX":77,"tileY":72}]},
+  {"tick":668,"commands":[{"type":"build","playerId":1,"builderIds":[],"buildingDefId":"house","tileX":69,"tileY":74}]},
+  {"tick":1100,"commands":[{"type":"slaughter_herd","playerId":1,"buildingId":4934,"livestockIds":[4936,4938]}]},
+  {"tick":1172,"commands":[{"type":"build","playerId":1,"builderIds":[],"buildingDefId":"house","tileX":71,"tileY":75}]}
+]

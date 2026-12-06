@@ -179,9 +179,9 @@
         "tributeGold": 30,
         "tributeIntervalTicks": 400,
         "hegemony": {
-          "_comment": "经济需守住一条跨区商路，四种库存合计一万四，并连续维持两分钟。外交需本国与藩属实控至少 28.5% 的地区（黑林为七地中的两地），连续维持 22 分钟。每秒 20 tick。",
+          "_comment": "经济需守住一条跨区商路，四种库存合计一万四，并连续维持两分钟。外交需本国与藩属实控至少 42.8% 的地区（七个地区需实控三个），连续维持 22 分钟。每秒 20 tick。",
           "economy": { "minGuardedTradeRoutes": 1, "minWealth": 14000, "holdTicks": 2400 },
-          "minRegionPermille": 285,
+          "minRegionPermille": 428,
           "diplomaticHoldTicks": 26400
         },
         "maps": {
