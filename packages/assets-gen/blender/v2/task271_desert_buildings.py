@@ -3,11 +3,11 @@ from math import cos, pi, sin, tau
 from pathlib import Path
 
 import bpy
-from mathutils import Vector
+import numpy as np
 
 from building_fittings import foundation, team_cloth
 from heraldry import make_decal
-from mesh import UV_SURFACE, beam, box, mesh, plain, profile_z, tube
+from mesh import UV_SURFACE, beam, box, material, mesh, plain, profile_z, tube
 from task263_eco import prism
 
 
@@ -20,6 +20,30 @@ LINEN="cloth_linen"
 CLAY="tile_terracotta"
 COPPER="metal_copper"
 ROPE="thatch_reed"
+
+
+def warm_lime(work):
+    """A fresh ivory limewash; retain the scanned plaster grain, normal and roughness."""
+    name = "Crescent limewash / cured ivory"
+    if existing := bpy.data.materials.get(name):
+        return existing
+    finish = material(LIME).copy()
+    finish.name = name
+    texture = next(n for n in finish.node_tree.nodes if n.label == "Base color")
+    albedo = texture.image.copy()
+    albedo.scale(512, 512)
+    pixels = np.empty(512 * 512 * 4, np.float32)
+    albedo.pixels.foreach_get(pixels)
+    rgba = pixels.reshape(-1, 4)
+    grain = rgba[:, :3].mean(axis=1)
+    # Calibrated in the exported PNG: median sRGB (244,233,202), retaining scan grain.
+    rgba[:, :3] = np.clip((grain - np.median(grain))[:, None] * .40 + (.956, .913, .791), 0, 1)
+    albedo.pixels.foreach_set(pixels)
+    albedo.filepath_raw = str(Path(work) / "cured-ivory-limewash.png")
+    albedo.file_format = "PNG"
+    albedo.save()
+    texture.image = bpy.data.images.load(albedo.filepath_raw, check_existing=False)
+    return finish
 
 
 def rod(name,a,b,r,mat=WOOD,sides=8):
@@ -173,11 +197,11 @@ def portal(name,origin,along,width,floor,spring,rise,top,depth):
         plank(name+" · impost",(px,py,spring-.012),(dims[0]+.033,dims[1]+.029,.065),STONE)
 
 
-def dome(x,y,floor,r,rise):
+def dome(x,y,floor,r,rise,finish):
     profile_z("Octagonal whitewashed drum",[(r*.96,floor),(r*.97,floor+.112),
-              (r*1.03,floor+.126),(r*1.03,floor+.164)],LIME,center=(x,y),sides=12,cap=True)
+              (r*1.03,floor+.126),(r*1.03,floor+.164)],finish,center=(x,y),sides=12,cap=True)
     rings=[(r*(.025+.975*cos(pi*i/18)),floor+.162+rise*sin(pi*i/18)) for i in range(10)]
-    profile_z("Hand-burnished white lime market vault",rings,LIME,center=(x,y),sides=32,cap=True)
+    profile_z("Hand-burnished white lime market vault",rings,finish,center=(x,y),sides=32,cap=True)
     profile_z("Bronze knob of the vault",[(.046,rings[-1][1]),(.043,rings[-1][1]+.036),
               (.016,rings[-1][1]+.068)],COPPER,center=(x,y),sides=9,cap=True)
 
@@ -189,7 +213,7 @@ def market(footprint,work):
     back_y=.802
     box("Adobes of the merchant counting hall",(-.042,back_y,.825),(2.405,.998,1.342),EARTH,bevel=.026)
     box("Whitewashed parapet band",(-.042,back_y,1.511),(2.471,1.073,.103),LIME,bevel=.018)
-    dome(-.53,back_y,1.562,.503,.375)
+    dome(-.53,back_y,1.562,.503,.375,warm_lime(work))
     # The arcade has no painted-in portals. The dark, open porch runs all
     # the way to the office wall; the east return is open from the game camera.
     centers=(-.831,0,.831)

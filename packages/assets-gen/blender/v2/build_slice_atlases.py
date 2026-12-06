@@ -93,11 +93,20 @@ def build(entry, root, work):
 
 
 def main():
+    entries = {entry["id"]: entry for entry in json.loads((ATLAS / "manifest.json").read_text("utf8"))}
+    for identity, entry in entries.items():
+        style = entry["archStyle"]
+        if identity in WORKSHOPS or style not in ("east_asia", "desert_oasis"):
+            continue
+        key = entry["logicalKey"]
+        # The renderer puts housing variants and TC ages after the style suffix.
+        variant = identity.removeprefix(f"v2_{key}_{style}")
+        module = "task271_east_buildings" if style == "east_asia" else "task271_desert_full"
+        WORKSHOPS[identity] = (module, key + variant)
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--source-root", type=Path, required=True)
     parser.add_argument("ids", nargs="+", choices=sorted(WORKSHOPS))
     args = parser.parse_args(sys.argv[sys.argv.index("--") + 1:])
-    entries = {entry["id"]: entry for entry in json.loads((ATLAS / "manifest.json").read_text("utf8"))}
     root = args.source_root.resolve()
     models = root / "models/v2"
     models.mkdir(parents=True, exist_ok=True)

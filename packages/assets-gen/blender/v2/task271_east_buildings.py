@@ -1,78 +1,12 @@
 """Xuanyao ward threshold and a commoner's tile house. The street faces -Y."""
 
-from math import pi, sin
-
-from building_fittings import banner, foundation
+from building_fittings import foundation
 from mesh import beam, box, mesh, plain, profile_z, tube
-from task241.identity_centers_forms import gable, hip_roof
+from task241.identity_centers_forms import gable
+from task271_east_roofs import cover
 
 
-TILE = "tile_blue_gray"
-EARTH = "earth_rammed"
-STONE = "stone_ashlar"
-LIME = "plaster_lime"
-WOOD = "wood_old_planks"
-
-
-def lacquer():
-    # Linear tones: an earthier red on pillars than bright imperial vermilion.
-    return plain("Weathered oxblood lacquer", (.33, .094, .052), .70)
-
-
-def block(name, xyz, size, surface):
-    return box(name, xyz, size, surface, bevel=0)
-
-
-def post(x, y, bottom, top, radius, finish):
-    profile_z("Splayed stone post shoe",
-              [(radius*1.34, bottom), (radius*1.34, bottom+.056),
-               (radius*1.15, bottom+.092), (radius*1.07, bottom+.14)],
-              STONE, center=(x, y), sides=10, cap=True)
-    profile_z("Lacquer on tapered timber",
-              [(radius, bottom+.132), (radius, bottom+.26), (radius*.85, top)],
-              finish, center=(x, y), sides=12, cap=True)
-
-
-def bracket(x, y, z, outward, paint):
-    """Two shoulders, then alternating cantilevers to the eave purlin."""
-    block("Tou bearing block", (x, y, z), (.24, .23, .12), WOOD)
-    for level, reach in enumerate((.19, .34)):
-        foot = z+.042+.105*level
-        for sign in (-1, 1):
-            beam("Paired rising bracket arm", (x+sign*.04, y, foot),
-                 (x+sign*reach, y, foot+.105), .072, .075, paint, bevel=0)
-        block("Projecting eaves cantilever", (x, y+outward*(.07+.056*level), foot+.09),
-              (.118, .31+.105*level, .091), paint)
-
-
-def end_tiles(center, width, depth, eave, flare, count):
-    """Baked tile field covers the planes; these are only the projecting pan ends."""
-    cx, cy = center
-    for side in (-1, 1):
-        for i in range(count):
-            u = (i+.5)/count-.5
-            x = cx+width*u
-            # Match the hip shell's upswept end bays.
-            lift = flare*max(0, (abs(u)-.2)/.3)
-            y = cy+side*depth*.505
-            tube("Half-round drip tile under the eave",
-                 [(x,y-side*.060,eave+lift+.013),(x,y+side*.018,eave+lift-.018)],
-                 .027, TILE, sides=6)
-
-
-def flag(work, x, y, z, w, h, support, foot=None):
-    """The small woven selvedges are gold, even when the field changes team."""
-    banner("east_asia", work, (x,y,z), w, h, support=support, floor=foot)
-    width, height = 1.18*w, 1.22*h
-    gold = plain("Old gold cotton selvedge", (.51,.322,.119), .89)
-    for edge in (.04,.94):
-        verts = []
-        for v in (.01, .99):
-            for u in (edge, edge+.018):
-                wave = width*(.079*sin(pi*u)+.027*sin(3*pi*u))*(1.1-v)
-                notch = (1-abs(2*u-1))*(1-v)*height*.16
-                verts.append((x+(u-.5)*width,y+wave-.005,z-height*(1-v)+notch))
-        mesh("Woven ochre edge", verts, [(0,1,3,2)], gold)
+from task271_east_joinery import EARTH, LIME, STONE, TILE, WOOD, block, bracket, flag, lacquer, lattice, post
 
 
 def ward_gate(footprint, work):
@@ -111,55 +45,27 @@ def ward_gate(footprint, work):
             block("Intermediate eave bearing", (x,y,2.045), (.16,.24,.105), paint)
     block("Portal coffer beneath the roof", (0,0,2.183), (2.54,1.32,.105), WOOD)
     roof_w, roof_d, base, rise = 2.99, 1.85, 2.202, .624
-    hip_roof("Swept hip over the axial gateway", (0,0), roof_w,roof_d,base,rise,
-             TILE,flare=.183,ridge=.43)
-    end_tiles((0,0),roof_w,roof_d,base,.183,17)
-    tube("Mortared dark ridge with returned ends",
-         [(-.82,0,2.982),(-.76,0,2.876),(-.61,0,2.856),
-          (.61,0,2.856),(.76,0,2.876),(.82,0,2.982)], .060, TILE, sides=8)
+    cover("Swept hip over the axial gateway",work,0,0,roof_w,roof_d,base,rise,
+          hip=.47,up=.27,crown=.27)
     block("Gate plaque in old wood", (0,-.690,1.921), (.60,.063,.187), WOOD)
     for x in (-.226,0,.226):
         block("Three gilt rail pins on the plaque", (x,-.726,1.917),
               (.030,.010,.047), plain("Aged brass joinery", (.45,.27,.092),.52,.47))
 
 
-def lattice(x, y, sill, width, height, side=False):
-    """A deep dark window with a returned reveal and a few stout mullions."""
-    def piece(name, u, z, w, depth, h, mat, offset=0):
-        if side:
-            block(name,(x+offset,y+u,z),(depth,w,h),mat)
-        else:
-            block(name,(x+u,y-offset,z),(w,depth,h),mat)
-    piece("Shadow in window reveal",0,sill+height/2,width,.038,height,WOOD)
-    paper = plain("Amber oiled window paper",(.46,.35,.215),.87)
-    piece("Oiled paper behind lattice",0,sill+height/2,width-.059,.026,height-.064,paper,.020)
-    for u in (-.5,-.17,.17,.5):
-        piece("Oiled lattice uprights",u*(width-.023),sill+height/2,.024,.042,height,WOOD,.040)
-    for v in (0,.55,1):
-        piece("Lattice transom",0,sill+v*height,width+.026,.043,.026,WOOD,.041)
-
-
-def domestic_roof(cx, cy):
+def domestic_roof(cx, cy, work):
     # Leave air under the bargeboards: the plaster gable is set back from the tile overhang.
-    vertices = []
-    profile = ((-.745,0),(-.358,.259),(0,.448),(.358,.259),(.745,0))
-    for x,lift in ((-.879,.045),(-.635,0),(.14,-.025),(.671,0),(.879,.032)):
-        top = [(cx+x,cy+dy,.882+z+(1-abs(dy)/.745)*lift) for dy,z in profile]
-        vertices.extend(top+[(vx,vy,vz-.038) for vx,vy,vz in reversed(top)])
-    sides = 2*len(profile)
-    faces = [tuple(range(sides))[::-1],tuple(range(4*sides,5*sides))]
-    for band in range(4):
-        for j in range(sides):
-            k = (j+1)%sides
-            faces.append((band*sides+j,band*sides+k,(band+1)*sides+k,(band+1)*sides+j))
-    mesh("Layered fired tile above the plaster gable",vertices,faces,TILE)
+    cover("Domestic row of grey tube tiles",work,cx,cy,1.61,1.49,.882,.448,
+          hip=1,up=.12,crown=.115)
 
     for side in (-1,1):
         x = cx+side*.703
-        end = [(x,cy+dy,z) for dy,z in ((-.485,.886),(-.485,1.026),(0,1.306),(.485,1.026),(.485,.886))]
+        end = [(x,cy+dy,z) for dy,z in ((-.485,.886),(-.485,.983),(-.25,1.097),
+                                        (0,1.294),(.25,1.097),(.485,.983),(.485,.886))]
         inner = [(vx-side*.043,vy,vz) for vx,vy,vz in end]
-        faces = [tuple(range(5)),tuple(range(5,10))[::-1]]
-        faces.extend((j,(j+1)%5,(j+1)%5+5,j+5) for j in range(5))
+        n=len(end)
+        faces = [tuple(range(n)),tuple(range(n,2*n))[::-1]]
+        faces.extend((j,(j+1)%n,(j+1)%n+n,j+n) for j in range(n))
         mesh("Recessed limewashed gable end",end+inner,faces,LIME)
         block("Gable king stud", (x+side*.023,cy,1.069),(.050,.053,.361),WOOD)
         for sign in (-1,1):
@@ -191,15 +97,16 @@ def house(footprint, work):
         post(x,-.453,.051,.874,.05,paint)
     block("Veranda sill", (cx,-.365,.136), (1.442,.356,.122), STONE)
     block("Sunken threshold step", (.287,-.579,.090), (.64,.18,.070), STONE)
-    domestic_roof(cx,cy)
-    tube("Capped ridge of the two-room house",
-         [(-.941,cy,1.389),(-.83,cy,1.373),(-.28,cy,1.358),
-          (.39,cy,1.356),(.745,cy,1.363),(.827,cy,1.375)], .044,TILE,sides=8)
+    domestic_roof(cx,cy,work)
     for side in (-1,1):
-        x = cx+side*.859
+        x = cx+side*.802
         for fy in (-1,1):
-            beam("Dark bargeboard returns", (x,cy+fy*.724,.89),(x,cy,1.34),
-                 .049,.062,WOOD,bevel=0)
+            curve=[]
+            for t in (0,.27,.56,.79,1):
+                z=.882+.448*(.2*t+.8*t**1.55)+.12*(1-t)**1.45
+                curve.append((x,cy+fy*.745*(1-t),z-.041))
+            for a,b in zip(curve,curve[1:]):
+                beam("Raked bargeboard return",a,b,.046,.041,WOOD,bevel=0)
     for x in (-.780,-.589,-.394,-.198,.001,.194,.391,.584,.722):
         tube("Domestic eave drip", [(x,-.463,.901),(x,-.519,.871)], .022,TILE,sides=6)
 
@@ -219,3 +126,21 @@ def house(footprint, work):
         x=-.777+.064*i
         beam("Split fuel billet under the eave",(x,-.85,.107),(x+.009,-.65,.118),.059,.065,WOOD,bevel=0)
     beam("Top course of split firewood",(-.733,-.856,.157),(-.73,-.65,.160),.068,.069,WOOD,bevel=0)
+
+
+# The shared building entry dispatches by logical key; keep town planning, industry and
+# ceremonial architecture in separate workshops, loaded only when their entry is requested.
+def __getattr__(name):
+    from importlib import import_module
+    workshops = {
+        "towns": "house_tier1 house_tier3 house_v2 house_v3 town_center_dark town_center_feudal town_center_castle",
+        "economy": "farm lumber_camp mining_camp mill granary market ward_workshop guild_hall",
+        "military": "barracks archery_range stable war_camp ward_drill ward_arsenal blacksmith siege_workshop",
+        "defenses": "palisade_wall palisade_gate stone_wall stone_gate outpost watch_tower field_stakes keep_tower",
+        "landmarks": "imperial_academy monastery university pagoda_beacon wonder treasury_vault castle",
+        "water": "dock harbor_fort arsenal stone_bastion ward_complete ward_incomplete",
+    }
+    for module, keys in workshops.items():
+        if name in keys.split():
+            return getattr(import_module("task271_east_"+module), name)
+    raise AttributeError(name)

@@ -1,6 +1,7 @@
 """Fixed 37° review camera, source-faithful fallbacks and instancing of frozen VAT frames."""
 from dataclasses import dataclass
 import math
+import os
 from pathlib import Path
 import sys
 
@@ -133,20 +134,33 @@ def box(scene,name,x,y,z,w,d,h,mat):
     return solid(scene,name,v,[(3,2,1,0),(4,5,6,7),(0,1,5,4),(1,2,6,5),(2,3,7,6),(3,0,4,7)],mat)
 
 
-def hall(width,depth):
-    """The non-landmark, non-tower settled hall from placeholder::spawn, in Blender axes."""
+def hall(width,depth,tags=()):
+    """The settled branch of the original placeholder::spawn, in Blender axes."""
     scene=bpy.data.scenes.new("Historical massing")
     bpy.context.window.scene=scene
     stone=material("Stone",(.30,.28,.26),.95); plaster=material("Plaster",(.50,.45,.37),.92)
     timber=material("Timber",(.26,.17,.10),.85);slate=material("Slate",(.20,.21,.24),.80)
     team=material("Placeholder seat",SEATS["blue"],.75)
-    w,d=width*.86,depth*.86
-    base=.26; wall=.55+.22*max(width,depth); roof=.42*max(1,min(w,d));top=base+wall+roof
-    box(scene,"Stone plinth",0,0,base/2,w+.12,d+.12,base,stone)
+    fw,fd=width*.86,depth*.86
+    if {"stakes","trap"}.intersection(tags):
+        for i in range(5):
+            bpy.ops.mesh.primitive_cylinder_add(vertices=6,radius=.03,depth=.6,location=((i/4-.5)*fw,0,.25),
+                                                rotation=(.5,0,0))
+            bpy.context.object.data.materials.append(timber)
+        return collected(scene)
+    tower=bool({"tower","outpost"}.intersection(tags))
+    landmark=bool({"landmark","wonder"}.intersection(tags))
+    w,d=(fw*.7,fd*.7) if tower else (fw,fd)
+    base=.26
+    wall=(1.6+.5*width if tower else .55+.22*max(width,depth))+(.6 if landmark else 0)
+    roof=.5*w if tower else .42*max(1,min(w,d))
+    top=base+wall+roof
+    box(scene,"Stone plinth",0,0,base/2,fw+.12,fd+.12,base,stone)
     box(scene,"Plastered hall",0,0,base+wall/2,w,d,wall,plaster)
-    box(scene,"Timber girt",0,0,base+wall*.88,w+.03,d+.03,wall*.08,timber)
-    v=[(x,y,base+wall+z) for x in (-(w+.16)/2,(w+.16)/2)
-       for y,z in ((-(d+.16)/2,0),((d+.16)/2,0),(0,roof))]
+    box(scene,"Timber girt",0,0,base+wall*.88,w+.03,d+.03,wall*.08,team if landmark else timber)
+    length,span=max(w,d),min(w,d)
+    v=[(x,y,base+wall+z) if w>=d else (-y,x,base+wall+z) for x in (-(length+.16)/2,(length+.16)/2)
+       for y,z in ((-(span+.16)/2,0),((span+.16)/2,0),(0,roof))]
     solid(scene,"Dark gable",v,[(2,1,0),(3,4,5),(0,1,4,3),(1,2,5,4),(2,0,3,5)],slate)
     bpy.ops.mesh.primitive_cylinder_add(vertices=6,radius=.025,depth=.7,location=(0,0,top+.35))
     bpy.context.object.data.materials.append(timber)
@@ -196,6 +210,16 @@ def shoot(scene,path,frame,width,height,direction=GAME_DIRECTION):
             obj.rotation_euler=(camera.rotation_euler.to_matrix()@obj.rotation_euler.to_matrix()).to_euler()
     scene.render.engine="CYCLES"
     scene.render.threads_mode,scene.render.threads="FIXED",2
+    if os.environ.get("TASK271_REVIEW_GPU")=="1":
+        prefs=bpy.context.preferences.addons["cycles"].preferences
+        prefs.compute_device_type="OPTIX"
+        prefs.refresh_devices()
+        devices=[d for d in prefs.devices if d.type=="OPTIX"]
+        if not devices:
+            raise RuntimeError("No OptiX render device. Unset TASK271_REVIEW_GPU to run the same Cycles studio on CPU.")
+        for device in prefs.devices:
+            device.use=device.type=="OPTIX"
+        scene.cycles.device="GPU"
     scene.cycles.samples,scene.cycles.max_bounces=12,3
     scene.cycles.use_denoising=True
     scene.render.film_transparent=True

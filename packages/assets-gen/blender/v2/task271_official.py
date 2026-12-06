@@ -66,8 +66,9 @@ def outfit(base, rig):
     with patch.dict(SWATCH,PIGMENTS):
         cloth=make_atlas("Pleated Xuanyao court silks",(
             "cinnabar","cinnabar_edge","ochre_silk","cloud","legcloth"))
-        coat=robe(rig,cloth)
-        pieces=[coat,*[sleeve(rig,s,cloth,coat) for s in ("L","R")],
+        dye,cells=make_atlas("Rank silk",["team"],team=True)
+        coat=robe(rig,cloth,dye)
+        pieces=[coat,*[sleeve(rig,s,cloth,coat,dye) for s in ("L","R")],
                 *[leggings(rig,s,cloth) for s in ("L","R")]]
         kit=UnitMesh("Xuanyao gauze, lacquer, paper and woven gilt")
         dyed=UnitMesh("Player-dyed rank squares")
@@ -78,7 +79,6 @@ def outfit(base, rig):
         hip_gear(kit)
         gear=finish_kit(kit,rig)
         team=finish_kit(dyed,rig)
-        dye,cells=make_atlas("Rank silk",["team"],team=True)
         team.data.materials[0]=dye
         lower=[coat]
         for rows in streamers(coat):
