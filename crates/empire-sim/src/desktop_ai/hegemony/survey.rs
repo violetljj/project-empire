@@ -1,0 +1,164 @@
+//! Choose a reachable frontier from a seat's explored terrain. A local search around
+//! the unit cannot find a side road once its entire immediate neighbourhood is charted.
+use std::collections::{BTreeMap, VecDeque};
+
+use empire_contracts::{generated::Vec2i, map::TerrainType};
+
+use crate::engine::PlayerView;
+
+use super::tagged;
+
+const ADJACENT: [(i32, i32); 4] = [(0, -1), (-1, 0), (1, 0), (0, 1)];
+
+pub(super) fn destination(
+    view: &PlayerView,
+    from: &Vec2i,
+    failed: &BTreeMap<u32, u32>,
+) -> Option<Vec2i> {
+    let width = view.map_width;
+    let height = view.map_height;
+    let index = |x: i32, y: i32| {
+        ((0..width).contains(&x) && (0..height).contains(&y)).then_some((y * width + x) as usize)
+    };
+    let origin = (from.x.div_euclid(1000), from.y.div_euclid(1000));
+    let start = index(origin.0, origin.1)?;
+    let home = view
+        .own_entities
+        .iter()
+        .find(|e| e.hp > 0 && tagged(view, &e.def_id, "town_center"))
+        .map_or(origin, |e| (e.x.div_euclid(1000), e.y.div_euclid(1000)));
+    let axis = (width - 1 - 2 * home.0, height - 1 - 2 * home.1);
+    let scale = axis.0.abs().max(axis.1.abs()).max(1);
+
+    let mut closed = vec![false; view.fog.len()];
+    for e in view.visible_entities().filter(|e| e.hp > 0) {
+        let Some(def) = view.resolved_defs.get(&e.def_id) else {
+            continue;
+        };
+        if !def.footprint.blocks_movement {
+            continue;
+        }
+        let w = e.footprint_tiles_x.or(def.footprint.tiles_x).unwrap_or(1);
+        let h = e.footprint_tiles_y.or(def.footprint.tiles_y).unwrap_or(1);
+        let left = (e.x - 500 * w).div_euclid(1000);
+        let top = (e.y - 500 * h).div_euclid(1000);
+        for y in top..top + h {
+            for x in left..left + w {
+                if let Some(i) = index(x, y) {
+                    closed[i] = true;
+                }
+            }
+        }
+    }
+    // A survey party is not an assault group. Route around visible guard posts and troops.
+    for enemy in view
+        .visible_enemies
+        .iter()
+        .filter(|e| e.hp > 0 && tagged(view, &e.def_id, "military"))
+    {
+        let (cx, cy) = (enemy.x.div_euclid(1000), enemy.y.div_euclid(1000));
+        for dy in -4..=4 {
+            for dx in -4..=4 {
+                if dx * dx + dy * dy <= 16
+                    && let Some(i) = index(cx + dx, cy + dy)
+                {
+                    closed[i] = true;
+                }
+            }
+        }
+    }
+
+    let mut queue = VecDeque::from([(origin.0, origin.1, 0)]);
+    closed[start] = true;
+    let mut best = None;
+    while let Some((x, y, steps)) = queue.pop_front() {
+        let mut border = false;
+        for (dx, dy) in ADJACENT {
+            let (nx, ny) = (x + dx, y + dy);
+            let Some(i) = index(nx, ny) else { continue };
+            if !view.is_explored(nx, ny) {
+                border = true;
+                continue;
+            }
+            if closed[i] {
+                continue;
+            }
+            closed[i] = true;
+            if view.is_bridge_tile(nx, ny)
+                || view.tile_terrain(nx, ny).is_some_and(|t| {
+                    !matches!(
+                        t,
+                        TerrainType::DeepWater | TerrainType::ShallowWater | TerrainType::Rock
+                    )
+                })
+            {
+                queue.push_back((nx, ny, steps + 1));
+            }
+        }
+        let key = (y * width + x) as u32;
+        if !border || steps == 0 || failed.get(&key).is_some_and(|until| *until > view.tick) {
+            continue;
+        }
+        let mut unseen = 0;
+        for dy in -3..=3 {
+            for dx in -3..=3 {
+                if dx * dx + dy * dy <= 9
+                    && index(x + dx, y + dy).is_some()
+                    && !view.is_explored(x + dx, y + dy)
+                {
+                    unseen += 1;
+                }
+            }
+        }
+        // Prefer the nearer half of the board. Within it, compare fresh sight, lateral
+        // distance from the home-to-centre line and actual walking cost, in tile units.
+        let (hx, hy) = (x - home.0, y - home.1);
+        let far_half = 2 * (hx * axis.0 + hy * axis.1) > axis.0 * axis.0 + axis.1 * axis.1;
+        let flank = (hx * axis.1 - hy * axis.0).abs() / scale;
+        let rank = (far_half, steps - unseen * 3 - flank.min(18), steps, y, x);
+        if best.is_none_or(|previous| rank < previous) {
+            best = Some(rank);
+        }
+    }
+    best.map(|(_, _, _, y, x)| Vec2i {
+        x: x * 1000 + 500,
+        y: y * 1000 + 500,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        content::ContentRegistry,
+        engine::{Engine, MatchConfig},
+    };
+    use serde_json::Value;
+    use std::sync::Arc;
+
+    #[test]
+    fn traverses_charted_land_to_a_frontier_beyond_local_sight() {
+        let fixture: Value =
+            serde_json::from_str(include_str!("../../economy/fixtures/settlement.json")).unwrap();
+        let mut config: MatchConfig = serde_json::from_value(fixture["config"].clone()).unwrap();
+        config.map.terrain.fill(TerrainType::Grass);
+        config.map.placements.clear();
+        config.map.player_starts.clear();
+        let registry =
+            ContentRegistry::from_json(&serde_json::to_vec(&fixture["registry"]).unwrap()).unwrap();
+        let engine = Engine::new(Arc::new(registry), config).unwrap();
+        let mut view = engine.world().player_view(0).unwrap();
+        let width = view.map_width;
+        view.fog = (0..width * view.map_height)
+            .map(|i| u8::from(i % width < 21))
+            .collect::<Vec<_>>()
+            .into();
+        let origin = Vec2i { x: 1500, y: 8500 };
+        let goal = destination(&view, &origin, &BTreeMap::new()).unwrap();
+        assert_eq!(goal.x, 20_500);
+        let blocked: BTreeMap<_, _> = (0..view.map_height)
+            .map(|y| ((width * y + 20) as u32, view.tick + 10))
+            .collect();
+        assert!(destination(&view, &origin, &blocked).is_none());
+    }
+}

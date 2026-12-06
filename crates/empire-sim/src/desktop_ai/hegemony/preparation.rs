@@ -59,19 +59,28 @@ pub(super) fn mobilize(
     {
         return None;
     }
+    let uses_companies = city
+        .rules
+        .as_ref()
+        .is_some_and(|rules| rules.mercenary.is_some());
     let producers = |def: &EntityDef| {
         def.kind == EntityKind::Building
             && def.production.as_ref().is_some_and(|producer| {
                 producer
                     .trainable_ids
                     .iter()
-                    .any(|id| tagged(view, id, "military"))
+                    .any(|id| !city.blocked.contains(id) && tagged(view, id, "military"))
             })
     };
     let barracks = view
         .own_entities
         .iter()
-        .filter(|actor| actor.hp > 0 && tagged(view, &actor.def_id, "barracks"))
+        .filter(|actor| {
+            actor.hp > 0
+                && view.resolved_defs.get(&actor.def_id).is_some_and(|def| {
+                    producers(def) && (uses_companies || tagged(view, &actor.def_id, "barracks"))
+                })
+        })
         .collect::<Vec<_>>();
     if !barracks.is_empty() {
         return barracks
@@ -92,6 +101,7 @@ pub(super) fn mobilize(
                         let population = unit.population_cost
                             * unit.regiment.as_ref().map_or(1, |regiment| regiment.size);
                         (unit.kind == EntityKind::Unit
+                            && !city.blocked.contains(id)
                             && tagged(view, id, "military")
                             && unit.age as u8 <= view.age as u8
                             && unit.livestock_cost.is_none()
@@ -118,7 +128,7 @@ pub(super) fn mobilize(
         .values()
         .filter(|def| {
             producers(def)
-                && tagged(view, &def.id, "barracks")
+                && (uses_companies || tagged(view, &def.id, "barracks"))
                 && city.available.contains(&def.id)
                 && def.age as u8 <= view.age as u8
                 && def
@@ -190,7 +200,10 @@ fn committing_resources(orders: &[SimCommand]) -> bool {
     orders.iter().any(|order| {
         matches!(
             order,
-            SimCommand::AdvanceAge { .. } | SimCommand::Build { .. } | SimCommand::Train { .. }
+            SimCommand::AdvanceAge { .. }
+                | SimCommand::Build { .. }
+                | SimCommand::Train { .. }
+                | SimCommand::HireMercenaries { .. }
         )
     })
 }
@@ -270,8 +283,19 @@ pub(super) fn build_matching(
                             <= (i64::from(entry.radius_tiles) * 1000).pow(2)
                     })
             })
+            || crate::mechanics::influence::terrain_covers(rules, x, y, |tx, ty| {
+                view.tile_terrain(tx, ty)
+            })
     };
+    let ward = view
+        .desktop_city
+        .as_ref()
+        .and_then(|city| city.rules.as_ref())
+        .and_then(|rules| rules.ward.as_ref());
     let fits = |x: i32, y: i32| {
+        if ward.is_some_and(|rule| crate::mechanics::ward::snap_tile(rule, def, x, y) != (x, y)) {
+            return false;
+        }
         if obstacles
             .iter()
             .any(|&(a, b, aw, bh)| x < a + aw && a < x + w && y < b + bh && b < y + h)

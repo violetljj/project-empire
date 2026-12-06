@@ -1,0 +1,50 @@
+use super::{Group, distance, point};
+use crate::{desktop_ai::coordinator::hegemony::soldier, engine::PlayerView};
+
+pub(super) fn collect(view: &PlayerView, split_for_trade: bool) -> Vec<Group<'_>> {
+    let own = |id: u32| {
+        view.own_entities
+            .binary_search_by_key(&id, |actor| actor.id)
+            .is_ok()
+    };
+    let mut groups: Vec<_> = view
+        .regiments
+        .iter()
+        .filter_map(|regiment| {
+            let members: Vec<_> = regiment
+                .members
+                .iter()
+                .filter_map(|&id| u32::try_from(id).ok())
+                .filter(|&id| own(id))
+                .collect();
+            (!members.is_empty()).then(|| Group {
+                members,
+                at: regiment.center.clone(),
+                formation: Some(regiment.formation),
+                regiment: Some(regiment),
+            })
+        })
+        .collect();
+    let spare = view
+        .own_entities
+        .iter()
+        .filter(|actor| actor.regiment_id.is_none() && soldier(view, actor));
+    let regiments = groups.len();
+    for actor in spare {
+        let at = point(actor);
+        if let Some(group) = groups[regiments..].iter_mut().find(|group| {
+            !split_for_trade
+                || group.members.len() < 4 && distance(&group.at, &at) <= 7_000_i64.pow(2)
+        }) {
+            group.members.push(actor.id);
+        } else {
+            groups.push(Group {
+                members: vec![actor.id],
+                at,
+                formation: None,
+                regiment: None,
+            });
+        }
+    }
+    groups
+}

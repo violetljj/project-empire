@@ -1,3 +1,5 @@
+mod groups;
+
 use std::collections::{BTreeMap, BTreeSet};
 
 use empire_contracts::generated::{
@@ -11,7 +13,6 @@ use super::{
     guard,
     objectives::{distance, favorable, land_near, point, realm_holds, target},
     scout::Scout,
-    soldier,
     strategy::Intent,
     tagged,
 };
@@ -83,8 +84,8 @@ impl Orders {
         rules: &RegimentRules,
         intent: Intent,
         has_trade_territory: bool,
-        route_regions: Option<&[String; 2]>,
-        survey_at: Option<&Vec2i>,
+        trade: &super::trade::Routes,
+        visible_blockers: Option<&[u32]>,
     ) -> Vec<SimCommand> {
         let stocks = intent.is_stockpiling();
         if view.treaty_remaining_ticks > 0
@@ -105,12 +106,12 @@ impl Orders {
         self.claimed.clear();
         let guarding_routes = stocks
             && has_trade_territory
-            && (route_regions.is_some()
+            && (trade.guard_regions().is_some()
                 || view
                     .own_entities
                     .iter()
                     .any(|actor| actor.action == EntityActionState::Trading));
-        let mut groups = groups(view, stocks);
+        let mut groups = groups::collect(view, stocks);
         if stocks
             && let Some(town) = threatened_town(view)
             && let Some((index, _)) = groups
@@ -127,11 +128,17 @@ impl Orders {
         let mut result = Tactical::default();
         let mut issued = std::mem::take(&mut self.issued);
         if guarding_routes {
-            self.guard_trade(view, &groups, route_regions, &mut result, &mut issued);
+            self.guard_trade(
+                view,
+                &groups,
+                trade.guard_regions(),
+                &mut result,
+                &mut issued,
+            );
         }
         if stocks
             && has_trade_territory
-            && let Some(at) = survey_at
+            && let Some(at) = trade.survey_at()
             && !view.is_visible(at.x.div_euclid(1000), at.y.div_euclid(1000))
             && let Some(group) = groups
                 .iter()
@@ -158,6 +165,7 @@ impl Orders {
             intent,
             &self.resume_capture,
             previous_capture,
+            visible_blockers,
         ) else {
             if let Some((index, destination)) =
                 self.scout
@@ -402,52 +410,4 @@ pub(super) fn conflicts(order: &SimCommand, claimed: &BTreeSet<u32>) -> bool {
         _ => super::super::order_recipients(order),
     };
     recipients.iter().any(|id| claimed.contains(id))
-}
-
-fn groups(view: &PlayerView, split_for_trade: bool) -> Vec<Group<'_>> {
-    let own = |id: u32| {
-        view.own_entities
-            .binary_search_by_key(&id, |actor| actor.id)
-            .is_ok()
-    };
-    let mut groups: Vec<_> = view
-        .regiments
-        .iter()
-        .filter_map(|regiment| {
-            let members: Vec<_> = regiment
-                .members
-                .iter()
-                .filter_map(|&id| u32::try_from(id).ok())
-                .filter(|&id| own(id))
-                .collect();
-            (!members.is_empty()).then(|| Group {
-                members,
-                at: regiment.center.clone(),
-                formation: Some(regiment.formation),
-                regiment: Some(regiment),
-            })
-        })
-        .collect();
-    let spare = view
-        .own_entities
-        .iter()
-        .filter(|actor| actor.regiment_id.is_none() && soldier(view, actor));
-    let regiments = groups.len();
-    for actor in spare {
-        let at = point(actor);
-        if let Some(group) = groups[regiments..].iter_mut().find(|group| {
-            !split_for_trade
-                || group.members.len() < 4 && distance(&group.at, &at) <= 7_000_i64.pow(2)
-        }) {
-            group.members.push(actor.id);
-        } else {
-            groups.push(Group {
-                members: vec![actor.id],
-                at,
-                formation: None,
-                regiment: None,
-            });
-        }
-    }
-    groups
 }

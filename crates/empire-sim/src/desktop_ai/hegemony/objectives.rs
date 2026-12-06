@@ -23,6 +23,7 @@ pub(super) fn target(
     intent: Intent,
     delayed: &BTreeMap<String, u32>,
     ongoing: Option<(&str, &Vec2i)>,
+    visible_blockers: Option<&[u32]>,
 ) -> Option<(Task, Vec2i)> {
     let nearest = |at: &Vec2i| {
         groups
@@ -92,7 +93,23 @@ pub(super) fn target(
         });
     if let Some(region) = region {
         let at = capture(region);
+        if let Some(blockers) = visible_blockers
+            && !blockers.is_empty()
+            && let Some(blocker) = view
+                .visible_entities()
+                .filter(|actor| {
+                    blockers.contains(&actor.id)
+                        && view
+                            .known_region_id_at(actor.x.div_euclid(1000), actor.y.div_euclid(1000))
+                            == Some(region.id.as_str())
+                })
+                .min_by_key(|actor| (nearest(&point(actor)), actor.id))
+        {
+            // A living blocker prevents capture anywhere in its district, even far from the marker.
+            return Some((Task::Raid(blocker.id), point(blocker)));
+        }
         if !intent.intercept
+            && visible_blockers.is_none()
             && let Some(camp) = view
                 .neutral_entities
                 .iter()

@@ -18,7 +18,7 @@ fn count(sites: &Sites, id: &str) -> i32 {
         .count() as i32
 }
 
-fn tagged_building<'a>(sites: &'a Sites, tag: &str) -> Option<&'a EntityDef> {
+pub(super) fn tagged_building<'a>(sites: &'a Sites, tag: &str) -> Option<&'a EntityDef> {
     sites
         .city
         .available
@@ -77,6 +77,9 @@ pub(super) fn build(sites: &Sites, center: &VisibleEntityView) -> Option<SimComm
         + residents.hauling
         + residents.sheltered
         + residents.drafted;
+    if let Some(order) = super::water_market::establish_anchor(sites, center) {
+        return Some(order);
+    }
     if count_homes == 0 {
         return sites.build(home, origin, 3, 7);
     }
@@ -148,9 +151,26 @@ pub(super) fn build(sites: &Sites, center: &VisibleEntityView) -> Option<SimComm
         }
     }
 
+    if super::water_market::army_needs_housing(sites)
+        && let Some(order) = sites.build(home, origin, 3, 12)
+    {
+        return Some(order);
+    }
+    if super::ward::civil_project(sites).is_some() {
+        return super::ward::complete_combination(sites, center);
+    }
+
     if let Some((gold_id, gold)) = workplace(sites, ResourceType::Gold)
         && needs_mine(sites, gold_id)
         && let Some(order) = sites.build(gold, origin, 3, 8)
+    {
+        return Some(order);
+    }
+
+    if let Some(order) = super::ward::serve_uncovered_homes(sites)
+        .or_else(|| super::ward::complete_combination(sites, center))
+        .or_else(|| super::water_market::expand(sites, center))
+        .or_else(|| super::network::extend(sites, center))
     {
         return Some(order);
     }

@@ -54,6 +54,23 @@ pub struct SeatResult {
     pub samples: Vec<Sample>,
     pub deaths: BTreeMap<String, u32>,
     pub losses_by_def: BTreeMap<String, u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mechanics: Option<MechanicsUsage>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MechanicsUsage {
+    /// Largest number of simultaneous completed ward combinations seen at a sample.
+    pub peak_ward_combinations: usize,
+    /// Highest actual lifetime tax ledger on a living official at a sample.
+    pub peak_official_tax_collected: i32,
+    pub peak_connected_nodes: usize,
+    /// Largest number of simultaneously live, finished water-source buildings at a sample.
+    #[serde(default)]
+    pub peak_completed_water_anchors: usize,
+    pub mercenary_purchases: u32,
+    pub mercenary_gold_spent: i64,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
