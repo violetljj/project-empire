@@ -14,21 +14,22 @@ sys.path[:0] = [str(HERE),str(HERE.parent)]
 
 from finish import attach_geometry_ao, bake_scene_geometry, pack_png_textures, verify_glb
 from heraldry import TEAM_MATERIAL
-from mesh import activate, tube
+from mesh import UV_SURFACE, activate, plain, tube
 from task269_scout_motion import motions
 from unit_mesh import UnitMesh
 from villagers import mounted_workwear as mount
-from villagers.body import GAME_SCALE, merge
+from villagers.body import GAME_SCALE, merge, shell, transfer_weights
 from villagers.mounted_workwear_tack import (
     fit_saddle, helmets, horse_tack, measure_boots, palm, solid_parts,
 )
 from villagers.steppe_infantry_kit import fitted_sabre
 from villagers.textiles import make_atlas
+from villagers.workwear_parts import surface_tree
 
 
 ID = "v2_scout_cavalry_steppe_nomad"
 CLIPS = {"idle","walk","run","attack","death"}
-SCRATCH = HERE.parents[3]/"tmp/task-269/scout"
+SCRATCH = HERE.parents[3]/"tmp/task-269/rework/scout"
 
 
 def scout_seat(rig):
@@ -177,6 +178,64 @@ def team_cloth(parts,blanket):
     dye.name=TEAM_MATERIAL
 
 
+def riding_jerkin(rider):
+    """Turn the outer layer of the deel into a belted, sleeveless riding coat."""
+    coat=next(obj for obj in rider if "riding skirts" in obj.name)
+    facing=next(obj for obj in rider if "dyed cross-over placket" in obj.name)
+    dyed=next(mat for mat in facing.data.materials if mat.name.startswith(TEAM_MATERIAL))
+    rider.remove(facing)
+    bpy.data.objects.remove(facing,do_unlink=True)
+    if dyed.name not in coat.data.materials:
+        coat.data.materials.append(dyed)
+    slot=coat.data.materials.find(dyed.name)
+    edit=bmesh.new()
+    edit.from_mesh(coat.data)
+    hem=.904
+    cut=bmesh.ops.bisect_plane(edit,geom=[*edit.verts,*edit.edges,*edit.faces],
+                               plane_co=(0,0,hem),plane_no=(0,0,1),dist=.00001)
+    edges=[e for e in cut["geom_cut"] if isinstance(e,bmesh.types.BMEdge)]
+    bmesh.ops.split_edges(edit,edges=edges)
+    upper=[f for f in edit.faces if f.calc_center_median().z>hem]
+    # Only the visible shell is kept above the hem. The wool lower skirt laps
+    # underneath the new edge, while the undyed sleeve and belt remain separate.
+    for f in upper:
+        f.material_index=slot
+    for v in {v for f in upper for v in f.verts}:
+        radial=Vector((v.co.x,v.co.y-.025,0)).normalized()
+        edge=max(0,1-abs(v.co.z-hem)/.09)
+        v.co+=radial*(.005+.011*edge)
+        v.co.z-=.020*edge
+    edit.to_mesh(coat.data)
+    edit.free()
+    coat.data.update()
+
+    # A quartered band puts one complete crest towards each shoulder. Front-only
+    # embroidery gets hidden behind the rein hand at the 37-degree game camera.
+    tree=surface_tree(coat)
+    points,faces=[],[]
+    for azimuth in (-135,-45,45,135):
+        for peak in (1.480,1.393):
+            start=len(points)
+            for pos in (-1,-.5,0,.5,1):
+                angle=radians(azimuth+36*pos)
+                radial=Vector((sin(angle),-cos(angle),0))
+                slope=.075*abs(pos)
+                for z in (peak-slope-.039,peak-slope):
+                    hit,normal,_,_=tree.ray_cast(Vector((0,.026,z))+.50*radial,-radial,1)
+                    points.append(hit+.011*normal)
+            for column in range(4):
+                k=start+2*column
+                faces.append((k,k+2,k+3,k+1))
+    badge=shell("Scout · ivory double chevrons front and back",points,faces)
+    badge.data.materials.append(plain("Warm ivory wool embroidery",(.94,.87,.70),.90))
+    uv=badge.data.uv_layers.new(name=UV_SURFACE)
+    for loop in badge.data.loops:
+        i=loop.vertex_index%10
+        uv.data[loop.index].uv=(.035+.93*(i//2)/4,.25+.50*(i%2))
+    transfer_weights(coat,badge)
+    rider.append(badge)
+
+
 def build(raw_dir, threads=2):
     raw_dir=Path(raw_dir)
     raw_dir.mkdir(parents=True,exist_ok=True)
@@ -192,6 +251,7 @@ def build(raw_dir, threads=2):
         if obj not in (donor,human):
             bpy.data.objects.remove(obj,do_unlink=True)
     rider=mount.wardrobe(donor,False)+[mount.visible_skin(human,False)]
+    riding_jerkin(rider)
     bpy.data.objects.remove(human,do_unlink=True)
     horse,bind,point=mount.load_horse(False)
     seat_hock_weights(horse)

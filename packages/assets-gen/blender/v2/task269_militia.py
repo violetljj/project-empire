@@ -1,4 +1,4 @@
-"""Aegis levy: an open linen hood, a quilted jack and fitted short sword and shield."""
+"""Aegis levy: a cross surcoat over quilt, a linen hood and a fitted short sword and shield."""
 
 import argparse
 from math import cos, pi, sin, sqrt, tau
@@ -30,8 +30,8 @@ CLIPS = ("idle", "walk", "run", "attack", "death")
 THIN_MATERIALS = set()
 # 92 millitiles/tick at 20 Hz, unmodified Move. One same-foot cycle, sampled at 30 Hz.
 SPEED = 1.84
-WALK_INTERVALS = 12
-STANCE = .50
+WALK_INTERVALS = 20
+STANCE = .30
 
 
 def compact_arms(arms):
@@ -48,17 +48,38 @@ def compact_arms(arms):
         part.data.update()
 
 
-def shoulder_yoke(coat, canvas):
-    """The short wool shoulder facing covers the sleeve heads; no heavy surcoat skirt."""
+def strip_belt_lining(belt):
+    # The fitted leather sits against the coat. Only the outer strap and its upper welt
+    # read in a top-down view; remove the concealed return instead of thinning the figure.
     edit = bmesh.new()
-    edit.from_mesh(coat.data)
-    bmesh.ops.delete(edit, geom=[f for f in edit.faces if f.calc_center_median().z < 1.341], context="FACES")
-    edit.to_mesh(coat.data)
+    edit.from_mesh(belt.data)
+    hidden = []
+    for face in edit.faces:
+        p = face.calc_center_median()
+        outward = Vector((p.x, p.y-.03, 0)).normalized()
+        if face.normal.dot(outward) < -.35 or face.normal.z < -.65:
+            hidden.append(face)
+    bmesh.ops.delete(edit, geom=hidden, context="FACES")
+    edit.to_mesh(belt.data)
     edit.free()
-    coat.data.update()
-    coat.data.materials[1] = canvas
+
+
+def share_dyed_wool(coat, canvas):
+    # Keep the shield UVs inside the same woven swatch. Its standalone fitted
+    # face originally covers a whole image; using those UVs directly on the
+    # garment atlas would paint streaks of neighbouring leather and steel on it.
+    uv = coat.data.uv_layers.active.data
+    wool = [uv[i].uv.copy() for f in coat.data.polygons if f.material_index == 1 for i in f.loop_indices]
+    lo = Vector(tuple(min(p[i] for p in wool) for i in (0,1)))
+    hi = Vector(tuple(max(p[i] for p in wool) for i in (0,1)))
+    panel = canvas.data.uv_layers.active.data
+    bounds = [(min(v.uv[i] for v in panel), max(v.uv[i] for v in panel)) for i in (0,1)]
+    for v in panel:
+        u,w = ((v.uv[i] - a) / (b-a) for i,(a,b) in enumerate(bounds))
+        v.uv = (lo.x + (.33+.25*u)*(hi.x-lo.x), lo.y + (.30+.41*w)*(hi.y-lo.y))
+    canvas.data.materials[0] = coat.data.materials[1]
     for face in coat.data.polygons:
-        face.material_index = int(face.center.z < 1.365)
+        face.material_index = 1
 
 
 def dress(base, rig):
@@ -74,25 +95,32 @@ def dress(base, rig):
                          for kind in ("slit dyed", "waist strap", "cross decal"))
     donor, chest, neck, rib = clothes.donor_stations(base, rig)
     clothes.seat_sleeves(rig, donor, rib, [p for p in pads if p != jacket], [])
-    clothes.cinch_belt(belt, surface_tree(coat), surface_tree(jacket))
+    old_shell = surface_tree(coat)
     clothes.pad_tone("spearman", pads)
     cowl = village["01 Hood"][0]
     cowl.data.materials[0] = clothes.dyed_fabric(cowl.data.materials[0], "Levy hood · smoked russet", (.63,.50,.43))
     skin = clothes.visible_skin(base, "archer")
     arms = fitted_arms(crest.data.materials[0])
     compact_arms(arms)
+    clothes.shortened(coat, .78, .08)
     clothes.seat_coat(coat, donor, chest, neck, pads)
+    clothes.fit_split_hem(coat, rig)
+    clothes.cinch_belt(belt, old_shell, surface_tree(coat))
+    strip_belt_lining(belt)
+    clothes.set_chest_cross(crest, coat)
     canvas = next(p for p in arms if "continuous dyed canvas" in p.name)
-    shoulder_yoke(coat, canvas.data.materials[0])
+    share_dyed_wool(coat, canvas)
     clothes.seat_gear_grips(skin, rig, arms)
-    # The levy has no mail or long dyed military surcoat. Keep its own leather belt and
-    # prune the trousers enclosed by the longer quilt; the exposed cuffs remain modelled.
+    # Only the collar and sleeve openings expose quilt. Don't draw another torso
+    # or the seat of the trousers beneath the solid, vented surcoat.
     hose = soldier["04 Trousers"]
     hip = next(p for p in hose if "waist and seat" in p.name)
-    clothes.prune_lining(hip, [jacket], 1.05)
-    for obj in (base, crest):
-        bpy.data.objects.remove(obj, do_unlink=True)
-    objects = [*pads, coat, belt, *hose, cowl, *village["06 Boots"], *arms, skin]
+    clothes.prune_lining(hip, [jacket, coat], 1.05)
+    for leg in (p for p in hose if p != hip):
+        clothes.prune_lining(leg, [coat], .88)
+    clothes.prune_lining(jacket, [coat], 1.50)
+    bpy.data.objects.remove(base, do_unlink=True)
+    objects = [*pads, coat, belt, crest, *hose, cowl, *village["06 Boots"], *arms, skin]
     for obj in objects:
         obj.parent = rig
     joined = merge(objects)
@@ -133,9 +161,24 @@ def ankle_offset(phase):
     if phase <= STANCE:
         return -reach + travel * phase, 0.
     swing = (phase - STANCE) / (1 - STANCE)
-    # A cycloidal return starts and finishes with stance velocity (no pop at foot-off).
-    y = reach + travel * (1-STANCE) * swing - travel * (swing - sin(tau*swing)/tau)
-    return y, .058 * sin(pi*swing)**2
+    # Match stance velocity at either end, rolling gently out of it during recovery.
+    arch = sin(pi*swing)
+    roll = travel*(1-STANCE) * sin(tau*swing)/tau * (1-arch)**4
+    return reach*cos(pi*swing) + roll, .089 * arch**1.25
+
+
+def carry_at_jog(rig, phase):
+    """Hug the shield to the left flank; let the short sword arm counter the stride."""
+    chest = rig.pose.bones["Chest"]
+    bind_to_torso = chest.matrix @ chest.bone.matrix_local.inverted()
+    for side, sign in (("L", 1), ("R", -1)):
+        arm = tuple(rig.pose.bones[f"{name}.{side}"] for name in ("Arm", "Fore", "Hand"))
+        hand = arm[-1].bone.head_local.copy()
+        sway = sin(tau*phase) * (.006 if side == "L" else -.022)
+        hand += Vector((-.021*sign, -.065+sway, .028 if side == "L" else .020))
+        _place_end(arm, bind_to_torso @ hand, pole=Vector((.20*sign,.25,-1)))
+        for bone in arm:
+            bone.keyframe_insert("rotation_quaternion", frame=bpy.context.scene.frame_current, group=bone.name)
 
 
 def march(rig):
@@ -161,7 +204,7 @@ def march(rig):
             d = thigh.head - ankle
             available_z = sqrt(max(0., reach*reach - d.x*d.x - d.y*d.y))
             hip_limits.append(root.head.z + available_z - d.z)
-        bob = .007 * (1 - cos(2*tau*tick/WALK_INTERVALS))
+        bob = .007 * (1 - cos(2*tau*(tick/WALK_INTERVALS - STANCE/2)))
         contacts.append((targets, min(hip_limits), bob))
     # The original slow walk used a much shorter stride. Fit one continuous pelvis arc
     # under *both* legs' reach instead of allowing the root to bounce between IK limits.
@@ -175,6 +218,7 @@ def march(rig):
             _place_end(leg, targets[side], pole=Vector((0,-1,.05)), end_rotation=leg[-1].bone.matrix_local.to_quaternion())
             for bone in leg:
                 bone.keyframe_insert("rotation_quaternion", frame=frame, group=bone.name)
+        carry_at_jog(rig, (frame-1)/WALK_INTERVALS)
     _curve_interpolation(anim)
     anim.action = None
 
