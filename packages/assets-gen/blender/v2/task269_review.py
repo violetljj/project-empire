@@ -19,6 +19,7 @@ sys.path.insert(0,str(HERE))
 import task264_review as studio
 from task264_fleet_review import blank, PLATE
 from task264_land_review_vat import LandVat, axes, mask, render
+import task269_review_inspect as inspect
 from task269_sources import review_baseline
 
 ROOT = HERE.parents[3]
@@ -46,7 +47,7 @@ UNITS = {
                                   (0,.28,.57,1),(0,14/43,23/43,1),("起势","蓄势","挥击","归位")),
     "v2_skirmisher_steppe_nomad":Unit("投矛手（散兵）","苍穹汗国",(2.45,-3.2,1.15),(-1.3,-.83,.42),
                                       (0,.28,.57,1),(13/33,17/33,22/33,31/33),("蓄势","即将出手","离手随动","补矛归位")),
-    "v2_scout_cavalry_steppe_nomad":Unit("斥候骑兵","苍穹汗国",(-1.25,-.76,.49),(.65,-1.4,.55),
+    "v2_scout_cavalry_steppe_nomad":Unit("斥候骑兵","苍穹汗国",(-1.25,-.76,.49),(-.38,-1.4,.43),
                                          (0,.28,.57,1),(0,11/33,17/33,1),("起势","蓄势","挥刀","归位")),
 }
 
@@ -55,7 +56,7 @@ class Model:
     def __init__(self,key,models,scratch):
         folder,self.meta,glb,faces,self.parts = studio.ship_meshes(key,models,scratch)
         self.vat = LandVat(folder,self.meta,glb)
-        self.paint = studio.seat_palettes(self.parts)
+        self.paint = inspect.seat_palettes(self.parts)
         self.idle = self.vat.pose("idle",0)
         self.geometry = self.idle[1][faces]
         self.digest = self.meta["sourceSha256"]
@@ -133,6 +134,9 @@ def motion_rows(scene,board,labels,models,clip,phases,direction,y,new_labels=())
         labels.append((17,30,top+27,INK,("旧版","新版")[r]))
         for i,pose in enumerate(poses):
             cx = 231+i*305
+            if clip=="walk":
+                ground = round(top+62+frame[0][1]*frame[1]*studio.UNIT)
+                horizontal_rule(board,ground,cx-96,192)
             studio.add_pose(scene,model.parts,pose,model.paint["蓝方"],view,frame,(cx,top+62),H)
             caption = f"{new_labels[i]}　F{pose[0]:03d}" if r==1 and new_labels else f"F{pose[0]:03d}"
             labels.append((13,cx-(45 if r==1 and new_labels else 21),top+132,SUB,caption))
@@ -150,6 +154,8 @@ def gait_text(labels,models,rule,unit):
     cycle = f"新版每段 {unit.walk_cycles} 个同足步态周期，每周期 {new_time*speed/unit.walk_cycles:.3f} 格。"
     if formation_speed and formation_speed!=speed:
         cycle += f"　六骑侧翼阵 {formation_speed:.2f} 格/秒，新版每剪辑 {formation_speed*new_time:.3f} 格。"
+    else:
+        cycle += f"　每分钟 {120*unit.walk_cycles/new_time:.0f} 步。"
     labels.append((15,22,687,SUB,cycle+"　以下为四个步相；相机不随脚移动。"))
 
 
@@ -168,7 +174,7 @@ def other_clips(scene,board,labels,model,view):
             labels.append((13,cx-17,1653,SUB,f"F{pose[0]:03d}"))
 
 
-def card(key,baseline,current,workspace,out,rule):
+def card(key,baseline,current,references,workspace,out,rule,inspect_only=False):
     bpy.ops.wm.read_factory_settings(use_empty=True)
     unit = UNITS[key]
     scene = bpy.context.scene
@@ -177,13 +183,20 @@ def card(key,baseline,current,workspace,out,rule):
               (15,729,45,SUB,key)]
     with TemporaryDirectory(dir=workspace,prefix="army-card-") as directory:
         scratch = Path(directory)
+        new = Model(key,current,scratch)
+        ref_key,ref_name = inspect.reference_for(key)
+        core = Model(ref_key,references,scratch)
+        pictures = [inspect.readback(identity,model,workspace/"readback")
+                    for identity,model in ((key,new),(ref_key,core))]
+        if inspect_only:
+            return
         if baseline is None:
             baseline = TMP/"baseline"
             archived = baseline/"vat"/key
             if not all(path.is_file() for path in (baseline/(key+".glb"),archived/"vat.json",
                                                    archived/"positions.png",archived/"normals.png")):
                 baseline = review_baseline(key,scratch/"baseline")
-        old,new = (Model(key,source,scratch) for source in (baseline,current))
+        old = Model(key,baseline,scratch)
         if old.digest==new.digest:
             raise ValueError(f"{key}: the current GLB is still the archived baseline {old.digest[:12]}")
         if old.vat.clips.keys()!=new.vat.clips.keys():
@@ -194,8 +207,19 @@ def card(key,baseline,current,workspace,out,rule):
         horizontal_rule(board,625)
         gait_text(labels,(old,new),rule,unit)
         phases = (0,.25,.5,.75)
+        walk_labels = ()
+        if "cavalry" not in key:
+            # Compare alternate support and actual flight. Flight heights are read
+            # from the displayed VAT, not inferred from the intended keyframes.
+            phases = (.15,.45,.65,.95)
+            feet = new.vat.indices(["Foot.L","Foot.R"])
+            walk_labels = []
+            for fraction in phases:
+                f = local_frame(new,"walk",fraction)
+                h = new.vat.points(new.vat.clips["walk"]["firstFrame"]+f)[feet,2].min()
+                walk_labels.append(f"腾空 {h:.3f} 格" if h>.002 else "支撑")
         motion_rows(scene,board,labels,(old,new),"walk",(phases,[t/unit.walk_cycles for t in phases]),
-                    (1,-.22,.22),708)
+                    (1,0,0),708,walk_labels)
         horizontal_rule(board,1012)
         labels.extend([(23,21,1048,INK,"攻击　attack"),(15,282,1046,SUB,"旧、新各取同一段动作的四帧。每行使用同一台固定相机。")])
         motion_rows(scene,board,labels,(old,new),"attack",(unit.old_attack,unit.new_attack),unit.attack_view,1062,unit.new_attack_labels)
@@ -211,6 +235,10 @@ def card(key,baseline,current,workspace,out,rule):
             raise ValueError(f"{key}: red and blue idle panels do not show the team material")
         alpha = raw[:,:,3:4]/255.
         board[:,:,:3] = np.rint(raw[:,:,:3]*alpha+board[:,:,:3]*(1-alpha))
+        section,section_labels = inspect.panel(unit.name,ref_name,pictures,W)
+        board = np.concatenate((board[:440],section,board[440:]))
+        labels = [(s,x,y+(inspect.SECTION_H if y>=440 else 0),color,t) for s,x,y,color,t in labels]
+        labels.extend((s,x,y+440,color,t) for s,x,y,color,t in section_labels)
         studio.write_board(board,labels,out/image_name(key))
         print(f"{key}: old/new {old.digest[:12]}/{new.digest[:12]}; "
               f"triangles {len(old.geometry)}/{len(new.geometry)}; {seat.sum()} red/blue pixels",flush=True)
@@ -251,7 +279,9 @@ def main():
     p.add_argument("--only",nargs="+",choices=UNITS,default=list(UNITS))
     p.add_argument("--baseline",type=Path,help="Archived desktop layout; otherwise use the TASK-269 snapshot or recover it from git.")
     p.add_argument("--current",type=Path,default=MODELS)
-    p.add_argument("--workspace",type=Path,default=TMP/"review")
+    p.add_argument("--references",type=Path,default=MODELS,help="Desktop GLB/VAT directory for the approved core references.")
+    p.add_argument("--workspace",type=Path,default=TMP/"rework/plates")
+    p.add_argument("--inspect-only",action="store_true",help="Render the isolated 37° RGBA readbacks without replacing a card.")
     p.add_argument("--output",type=Path,default=HERE/"previews")
     p.add_argument("--motion-contract",type=Path,help="Optionally cross-check the authoring speeds against an independent motion audit JSON.")
     args=p.parse_args(sys.argv[sys.argv.index("--")+1:] if "--" in sys.argv else [])
@@ -263,8 +293,9 @@ def main():
         rule = movement_rule(key)
         if audit and any(not np.isclose(value,audit[key][field]) for field,value in rule.items()):
             raise ValueError(f"{key}: authored gait and independently audited movement speeds disagree")
-        card(key,args.baseline,args.current,workspace,out,rule)
-    gallery(out,workspace)
+        card(key,args.baseline,args.current,args.references,workspace,out,rule,args.inspect_only)
+    if not args.inspect_only:
+        gallery(out,workspace)
 
 
 if __name__=="__main__":

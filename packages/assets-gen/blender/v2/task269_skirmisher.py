@@ -25,6 +25,7 @@ from villagers.build import fit_rig, verify
 from villagers.motion import _read_clips, retarget_villager
 from villagers.mounted_workwear import reduce
 from task269_skirmisher_motion import animate
+from task269_skirmisher_livery import cut_waistcoat, marks, neutral_canvas, team_face
 from task269_sources import motion_source
 
 ID = "v2_skirmisher_steppe_nomad"
@@ -93,13 +94,19 @@ def javelin(skin, name, anchor, direction, bone, grip):
     return obj
 
 
-def field_equipment(body, left, scratch):
+def field_equipment(body,left,binding):
     brush = UnitMesh("Skirmisher · felt cap, reed buckler and open lance carrier")
     kit.hat(brush,"spearman")
     # The light convex buckler leaves both shoulders legible. Scale its existing wraps,
     # wooden rim and bosses together about the grip rather than substituting a plate.
     first = len(brush.vertices)
     charts, mark = kit.shield(brush,body,left)
+    # The original wicker surface's sections fan outward then turn back at the rim.
+    # Give that shallow dome its outward winding; the perimeter and rear stay leather.
+    for face in charts:
+        brush.faces[face] = tuple(reversed(brush.faces[face]))
+        charts[face] = list(reversed(charts[face]))
+    face_indices = list(charts)
     for i in range(first,len(brush.vertices)):
         brush.vertices[i] = left+.77*(brush.vertices[i]-left)
     chest = brush.brush("Chest")
@@ -108,7 +115,7 @@ def field_equipment(body, left, scratch):
         low = Vector((x,.161,.834))
         axis = Vector((x*.3+.15,.073,.99)).normalized()
         chest.rod(low,low+.24*axis,.033,.042,"hide",8)
-        chest.rod(low+.212*axis,low+.245*axis,.044,.044,"wrap",8)
+        chest.rod(low+.212*axis,low+.245*axis,.044,.044,"linen",8)
     points = [(-.139,-.081,1.430),(-.137,-.023,1.495),(-.133,.068,1.447),
               (-.100,.153,1.354),(-.037,.167,1.164),(.022,.158,.960)]
     chest.sections([[(x-.021,y-.004,z),(x+.021,y-.004,z),
@@ -117,10 +124,10 @@ def field_equipment(body, left, scratch):
     for bone, vertices in brush.groups.items():
         gear.vertex_groups.new(name=bone).add(vertices,1,"REPLACE")
     kit.paint(brush,gear,charts)
-    badge = kit.shield_mark(*mark,scratch)
-    for vertex in badge.data.vertices:
-        vertex.co = left+.77*(vertex.co-left)
-    return gear,badge
+    gear.data.materials.append(binding.data.materials["MAT_TEAM_COLOR"])
+    for index in face_indices:
+        team_face(gear,gear.data.polygons[index],1,binding,charts[index])
+    return gear,mark
 
 
 def dress(rig,body,scratch):
@@ -131,6 +138,7 @@ def dress(rig,body,scratch):
     clothes, robe, boots = clothing.load_clothes(rig)
     coat = next(o for o in robe if "riding skirts" in o.name)
     binding = next(o for o in robe if "placket" in o.name)
+    neutral_canvas(binding)
     sleeves = [o for o in robe if "sleeve" in o.name]
     clothing.dyes([coat,*sleeves],"967862")
     clothing.gather_skirt(coat,"spearman")
@@ -138,9 +146,11 @@ def dress(rig,body,scratch):
     clothing.sewn_shoulders(body,coat,sleeves)
     left,right = kit.grip_centers(body,"spearman")
     rig["right_grip_point"],rig["left_grip_point"] = tuple(right),tuple(left)
-    gear,badge = field_equipment(body,left,scratch)
+    gear,mark = field_equipment(body,left,binding)
     clothing.widen_binding(binding,coat,gear,"spearman")
     collar = clothing.turned_neck(body,coat,binding)
+    vest = cut_waistcoat(coat,binding)
+    insignia = marks(mark,left,vest)
     skin = clothing.visible_skin(body,"spearman")
     donor = spear_skin()
     spears = [javelin(donor,"Right hand · fitted throwing spear",right,CARRY_AXIS,"Javelin",.66)]
@@ -160,11 +170,11 @@ def dress(rig,body,scratch):
         bpy.data.objects.remove(o,do_unlink=True)
     for boot in boots:
         reduce(boot,200)
-    for o in (skin,collar,badge,gear,*spears):
+    for o in (skin,collar,vest,*insignia,gear,*spears):
         o.parent = rig
         if not any(m.type=="ARMATURE" for m in o.modifiers):
             o.modifiers.new("Fitted Steppe anatomy","ARMATURE").object = rig
-    model = merge([*kept,*boots,collar,badge,gear,*spears,skin])
+    model = merge([*kept,*boots,collar,vest,*insignia,gear,*spears,skin])
     rig.data.pose_position = "POSE"
     model.name = ID
     edit = bmesh.new()

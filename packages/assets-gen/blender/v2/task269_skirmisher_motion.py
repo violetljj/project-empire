@@ -1,5 +1,5 @@
 """Fit a moving-ground contact cycle and a visible throw/rearm to the old five tracks."""
-from math import cos,pi,sin,sqrt
+from math import cos,pi,sin
 
 import bpy
 from mathutils import Quaternion, Vector
@@ -8,15 +8,20 @@ from villagers.body import ease
 from villagers.motion import _curve_interpolation, _lowest, _place_end, _soles, _target_rotation
 
 SPEED = 1.92             # 96 millitiles / 50-ms simulation tick
-WALK_INTERVALS = 12      # one same-foot cycle, 0.400 seconds at the source's 30 fps
+WALK_INTERVALS = 20      # 180 steps/minute at a fixed 30 fps; one same-foot cycle
 STRIDE = SPEED*WALK_INTERVALS/30
+PLANT = .35              # alternate 7-frame plants and 3-frame flight transitions
 
 
 def gait(phase):
-    if phase <= .5:
-        return STRIDE*(phase-.25),0
-    swing = 2*phase-1
-    return .25*STRIDE*cos(pi*swing),.073*sin(pi*swing)**1.1
+    if phase <= PLANT:
+        return STRIDE*(phase-.5*PLANT),0
+    swing = (phase-PLANT)/(1-PLANT)
+    # Smooth toe-off and pickup: the shoe initially continues backwards and approaches
+    # the next touchdown already travelling at the belt speed, rather than reversing there.
+    smooth = swing*swing*(3-2*swing)
+    offset = STRIDE*(PLANT*(.5-smooth)+(1-PLANT)*swing*(1-swing)*(1-2*swing))
+    return offset,.130*sin(pi*swing)**1.05
 
 
 def fit_walk(rig,body,strip):
@@ -37,20 +42,28 @@ def fit_walk(rig,body,strip):
     rest = {s:sum(body.data.vertices[i].co.y for i in patch)/len(patch) for s,patch in patches.items()}
     graph = bpy.context.evaluated_depsgraph_get()
     samples = []
+    scene.frame_set(1)
+    steady = {n:rig.pose.bones[n].rotation_quaternion.copy()
+              for n in ("Spine","Chest","Clavicle.L","Arm.L","Fore.L","Hand.L")}
     for index in range(WALK_INTERVALS+1):
         frame = index+1
         scene.frame_set(frame)
+        for n,home in steady.items():
+            bone = rig.pose.bones[n]
+            bone.rotation_quaternion = home.slerp(bone.rotation_quaternion,.22)
+            bone.keyframe_insert("rotation_quaternion",frame=frame,group=n)
+        bpy.context.view_layer.update()
         targets,heights,along_targets = {},{},{}
-        lower = .048  # a brisk, low scout's stance; do not hyperextend the leading knee
         for side,leg in legs.items():
             phase = (index/WALK_INTERVALS + (.5 if side=="R" else 0))%1
             along,z = gait(phase)
             target = leg[-1].bone.head_local+Vector((0,along,z))
             targets[side],heights[side],along_targets[side] = target,z,rest[side]+along
-            reach = (leg[0].head-leg[1].head).length+(leg[1].head-leg[2].head).length-.002
-            remaining = sqrt(max(.0001,reach**2-(leg[0].head-target).xy.length_squared))
-            lower = max(lower,leg[0].head.z-target.z-remaining+.003)
-        root.location += root.bone.matrix_local.to_quaternion().inverted()@Vector((0,0,-lower))
+        # Hold a low, nearly level seat through the spring phase: the knees gather
+        # under it in flight instead of pulling the torso down to meet their reach.
+        pelvis = rig.pose.bones["Pelvis"]
+        height = .251+.007*cos(4*pi*(index/WALK_INTERVALS-.44))
+        root.location += root.bone.matrix_local.to_quaternion().inverted()@Vector((0,0,height-pelvis.head.z))
         root.keyframe_insert("location",frame=frame,group="Root")
         bpy.context.view_layer.update()
         for side,leg in legs.items():
@@ -119,8 +132,9 @@ def fit_carry(rig,carry,name):
         for j,bone in enumerate((arm,elbow,hand)):
             direction = arc(phase,keys[j]) if name=="attack" else Vector(READY[j])
             if name in ("walk","run"):
-                direction.y += (.08 if j==1 else .12)*sin(2*pi*phase)
-                direction.z += .035*cos(2*pi*phase)
+                swing = .53 if name=="walk" else 1
+                direction.y += swing*(.08 if j==1 else .12)*sin(2*pi*phase)
+                direction.z += swing*.035*cos(2*pi*phase)
             elif name=="idle":
                 direction.z += .025*sin(2*pi*phase)
             target = rest_axes[j].rotation_difference(direction)@bone.bone.matrix_local.to_quaternion()
