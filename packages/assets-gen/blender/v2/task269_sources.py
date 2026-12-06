@@ -1,0 +1,34 @@
+"""Original action donors, before the browser roster was retired."""
+
+from pathlib import Path
+import subprocess
+
+
+REPO = Path(__file__).resolve().parents[4]
+ROSTER_REVISION = "5158ad1cad7b3c46e28a9c114aab3366ac79f887"
+REVIEW_REVISION = "ec994337d835f74f7b339a614ef59f1716713371"
+
+
+def _read_blob(revision: str, path: str) -> bytes:
+    return subprocess.check_output(["git", "cat-file", "blob", f"{revision}:{path}"], cwd=REPO)
+
+
+def motion_source(identity: str, scratch: Path) -> Path:
+    """Use an immutable donor, never yesterday's output from authoring/desktop."""
+    scratch = Path(scratch)
+    scratch.mkdir(parents=True, exist_ok=True)
+    donor = scratch / (identity + "-motion.glb")
+    path = f"packages/client/public/assets/models/v2/{identity}.glb"
+    donor.write_bytes(_read_blob(ROSTER_REVISION, path))
+    return donor
+
+
+def review_baseline(identity: str, parent: Path) -> Path:
+    """Recreate the pre-migration desktop mesh and its matching VAT for the plate."""
+    parent = Path(parent)
+    vat = f"vat/{identity}"
+    (parent / vat).mkdir(parents=True, exist_ok=True)
+    files = [identity + ".glb", *(f"{vat}/{name}" for name in ("normals.png", "positions.png", "vat.json"))]
+    for name in files:
+        (parent / name).write_bytes(_read_blob(REVIEW_REVISION, f"packages/assets-gen/blender/v2/authoring/desktop/{name}"))
+    return parent
