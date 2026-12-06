@@ -115,13 +115,13 @@ def string_depth(model,points):
     return float(np.linalg.norm(np.cross(nock-low,axis))/np.linalg.norm(axis))
 
 
-def detail_row(model,clip,frames,titles,direction,scratch,width,heading,caption,bow=False):
+def detail_row(model,clip,frames,titles,direction,scratch,width,heading,caption,bow=False,focus_groups=()):
     view = axes(direction)
     poses = [model.vat.pose(clip,int(i)) for i in frames]
-    if bow:
-        ids = np.flatnonzero(np.isin(model.vat.bones,list(BOW_PARTS)))
+    if bow or focus_groups:
+        ids = np.flatnonzero(np.isin(model.vat.bones,list(focus_groups or BOW_PARTS)))
         if not len(ids):
-            raise ValueError("No bow, string or hand vertices for the archery close-up")
+            raise ValueError("No bound weapon vertices for the action close-up")
         focus_poses = [(i,points[ids],normals[ids]) for i,points,normals in poses]
     else:
         focus_poses = poses
@@ -140,7 +140,7 @@ def detail_row(model,clip,frames,titles,direction,scratch,width,heading,caption,
         row[50:319,x:x+sw-6,:3] = PLATE
         cx = int((i+.5)*cell)
         tile = raw[:,cx-155:cx+155]
-        if not bow:
+        if not bow and not focus_groups:
             ground = int(50+ih/2+frame[0][1]*frame[1]*studio.UNIT)
             if 50<ground<279:
                 row[ground:ground+1,x+16:x+sw-22,:3] = studio.RULE

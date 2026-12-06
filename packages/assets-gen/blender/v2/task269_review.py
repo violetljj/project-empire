@@ -104,7 +104,7 @@ def horizontal_rule(canvas,y,x=20,width=W-40):
     canvas[y:y+1,x:x+width,:3] = LINE
 
 
-def heroes(scene,board,labels,unit,old,new,opposite=None):
+def heroes(scene,board,labels,unit,old,new,opposite=None,*,canvas_height=H):
     view = axes(unit.view)
     entries = [(old,"蓝方","旧版 · 蓝方"),(new,"蓝方","新版 · 蓝方")]
     if opposite:
@@ -120,7 +120,7 @@ def heroes(scene,board,labels,unit,old,new,opposite=None):
         # Same scale, world origin and ground zero, without pose-specific re-centering.
         ground = round(262+frame[0][1]*frame[1]*studio.UNIT)
         horizontal_rule(board,ground,x+8,414)
-        studio.add_pose(scene,model.parts,model.idle,model.paint[seat],view,frame,(x+215,262),H)
+        studio.add_pose(scene,model.parts,model.idle,model.paint[seat],view,frame,(x+215,262),canvas_height)
         if opposite and i==2:
             labels.append((12,x+12,390,SUB,f"参照 GLB　{model.digest[:10]}"))
     labels.extend([(15,21,423,SUB,"待机首帧　／　同机位、同地面原点、同一世界比例"),
@@ -165,7 +165,7 @@ def local_frame(model,name,fraction):
     return min(round(model.meta["fps"]*clip["durationSeconds"]*fraction),clip["frameCount"]-1)
 
 
-def motion_rows(scene,board,labels,models,clip,phases,direction,y,new_labels=()):
+def motion_rows(scene,board,labels,models,clip,phases,direction,y,new_labels=(),*,canvas_height=H):
     view = axes(direction)
     rows = [[model.vat.pose(clip,local_frame(model,clip,t)) for t in fractions]
             for model,fractions in zip(models,phases,strict=True)]
@@ -179,7 +179,7 @@ def motion_rows(scene,board,labels,models,clip,phases,direction,y,new_labels=())
             if clip=="walk":
                 ground = round(top+62+frame[0][1]*frame[1]*studio.UNIT)
                 horizontal_rule(board,ground,cx-96,192)
-            studio.add_pose(scene,model.parts,pose,model.paint["蓝方"],view,frame,(cx,top+62),H)
+            studio.add_pose(scene,model.parts,pose,model.paint["蓝方"],view,frame,(cx,top+62),canvas_height)
             caption = f"{new_labels[i]}　F{pose[0]:03d}" if r==1 and new_labels else f"F{pose[0]:03d}"
             labels.append((13,cx-(45 if r==1 and new_labels else 21),top+132,SUB,caption))
 

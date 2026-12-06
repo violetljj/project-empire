@@ -4,6 +4,7 @@ import argparse
 from importlib import import_module
 import json
 import os
+from shutil import copy2
 from pathlib import Path
 import struct
 import sys
@@ -192,7 +193,19 @@ def main():
         stage = Path(directory)
         for identity in args.ids:
             path = stage / f"{identity}.glb"
-            if identity in CORE_BUILDERS and motion_sources in (MOTION_SOURCES, desktop_sources):
+            default_motions = motion_sources in (MOTION_SOURCES, desktop_sources)
+            library = workwear.LIBRARIES.get(identity)
+            if default_motions and library:
+                from task269_b3 import build_packed
+                build_packed(identity, stage, threads=2)
+                bake_vat(path, args.archive.resolve(), desktop_vat)
+                path.replace(output / path.name)
+                # This pass retains the released clothing library rather than re-authoring it.
+                source = AUTHORING / "desktop" / library
+                if source.resolve() != (output / library).resolve():
+                    copy2(source, output / library)
+                continue
+            if identity in CORE_BUILDERS and default_motions:
                 # The desktop rebuild uses the polished army rig and its archived actions.
                 # Keep the original retargeting path for callers supplying custom action donors.
                 raw = import_module(CORE_BUILDERS[identity]).build(stage / "source", threads=2)
