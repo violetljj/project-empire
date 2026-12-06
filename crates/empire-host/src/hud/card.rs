@@ -15,6 +15,7 @@ use crate::{input::TargetOrder, runner::WorldView};
 use super::{HudAction, HudTarget, IdleSelection};
 
 mod draft;
+mod fourth_pair;
 mod mechanics;
 mod rules;
 mod shortcuts;
@@ -43,6 +44,7 @@ pub(super) fn command_card(
         buttons: Vec::new(),
     };
     card.mechanics(selected);
+    card.fourth_pair(selected);
     let queue = card.production(selected);
     card.workplace(selected);
     card.drafts(selected);
@@ -268,11 +270,13 @@ impl CommandCard<'_> {
                 let label = hero.map_or_else(|| unit.display_name.clone(), |(price, _)| {
                     format!("{}（{} 名望）", unit.display_name, price)
                 });
+                let (label, stocked) = self.arms_price(id, false, label);
                 self.offer(
                     format!("train/{building_id}/{id}"),
                     Kind::Train,
                     label,
                     building.production_queue.len() < 15 && affordable(&self.view.resources, cost)
+                        && stocked
                         && hero.is_none_or(|(price, balance)| balance >= price),
                     cost,
                     HudAction::Command(SimCommand::Train {
@@ -313,11 +317,12 @@ impl CommandCard<'_> {
                 let factor = *research_price_factor
                     .get_or_insert_with(|| research_factor(self.frame, self.view));
                 let cost = adjusted_research_cost(&tech.cost, factor);
+                let (label, stocked) = self.arms_price(&tech.id, true, tech.display_name.clone());
                 self.offer(
                     format!("research/{building_id}/{}", tech.id),
                     Kind::Research,
-                    &tech.display_name,
-                    no_conflict
+                    label,
+                    stocked && no_conflict
                         && tech
                             .requires_tech_ids
                             .iter()
