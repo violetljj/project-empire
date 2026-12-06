@@ -309,14 +309,16 @@ pub(in crate::economy) fn queue_age(world: &mut World, order: &SimCommand) {
         return;
     };
     if let Some(quote) = mechanics::advancement(world, owner, *target_age, branch_id.as_deref()) {
-        let (cost, raids) = match quote {
+        let quote = match quote {
             Ok(quote) => quote,
             Err(reason) => {
                 reject(world, owner, reason);
                 return;
             }
         };
-        if !contains(&player.resources, &cost) || plunder::balance(world, owner) < raids {
+        if !contains(&player.resources, &quote.resources)
+            || plunder::balance(world, owner) < quote.plunder
+        {
             reject(world, owner, "insufficient_resources");
             return;
         }
@@ -324,8 +326,20 @@ pub(in crate::economy) fn queue_age(world: &mut World, order: &SimCommand) {
             reject(world, owner, "age_requires_confirmation");
             return;
         }
+        if quote.purchase {
+            spend(
+                &mut world
+                    .players
+                    .get_mut(&owner)
+                    .expect("purchasing seat")
+                    .resources,
+                &quote.resources,
+            );
+            mechanics::complete_age(world, owner, *target_age, branch_id.as_deref());
+            return;
+        }
         let total_ticks = age_def["advanceTicks"].as_i64().unwrap_or(1).max(1) as i32;
-        plunder::spend(world, owner, raids);
+        plunder::spend(world, owner, quote.plunder);
         enqueue(
             world,
             *building_id,
@@ -337,7 +351,7 @@ pub(in crate::economy) fn queue_age(world: &mut World, order: &SimCommand) {
                 progress_ticks: 0,
                 total_ticks,
             },
-            cost,
+            quote.resources,
         );
         return;
     }

@@ -179,7 +179,7 @@ impl Residents {
                 home.upgrade_ticks = 0;
             }
             let tier = &self.rules.tiers[home.tier];
-            if count > 0 {
+            if count > 0 && crate::mechanics::ward::rule(world, home.owner).is_none() {
                 home.tax_ticks += elapsed;
                 let payments = home.tax_ticks / self.rules.tax_interval_ticks;
                 home.tax_ticks %= self.rules.tax_interval_ticks;

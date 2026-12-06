@@ -263,6 +263,7 @@ fn unload(world: &mut World, id: u32, workplace: u32, storage: u32, bonus: i32) 
     };
     let amount = (i64::from(batch) + premium).min(i64::from(i32::MAX)) as i32;
     let amount = world.occupied_delivery(owner, workplace, resource, amount);
+    let amount = crate::mechanics::ward::delivery(world, workplace, amount);
     let amount = crate::mechanics::estate::delivery(world, owner, workplace, resource, amount);
     credit_harvest(world, owner, resource, amount);
     world.players.get_mut(&owner).expect("delivery owner").score += amount;

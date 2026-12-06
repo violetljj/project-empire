@@ -3,8 +3,11 @@ mod config;
 pub(crate) mod estate;
 pub(crate) mod herd;
 pub(crate) mod influence;
+pub(crate) mod mercenary;
+pub(crate) mod network;
 pub(crate) mod packable;
 pub(crate) mod plunder;
+pub mod ward;
 
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -31,9 +34,22 @@ pub(crate) struct Mechanics {
     slaughter: BTreeMap<u32, herd::Slaughter>,
     livestock_orders: BTreeMap<(u32, usize), Vec<u32>>,
     packed: BTreeMap<u32, packable::Camp>,
+    #[serde(default)]
+    patrols: BTreeMap<u32, ward::Patrol>,
+    #[serde(default)]
+    mercenary_sales: BTreeMap<i32, mercenary::Sales>,
+    #[serde(skip)]
+    district_layout: Option<ward::Layout>,
+    #[serde(skip)]
+    network_layout: Option<network::Layout>,
 }
 
 impl Mechanics {
+    pub(crate) fn invalidate_districts(&mut self) {
+        self.network_layout = None;
+        self.district_layout = None;
+    }
+
     pub(crate) fn reattach_content(&mut self, original: Self) {
         self.seats = original.seats;
         self.exclusive = original.exclusive;
@@ -57,11 +73,20 @@ pub(crate) fn step(world: &mut World, herd_threats: &mut Vec<u32>) {
     if world.mechanics.is_some() {
         herd::step(world, herd_threats);
         packable::step(world);
+        network::refresh(world);
+        ward::step(world);
     }
 }
 
 pub(crate) fn command(world: &mut World, command: &SimCommand) -> bool {
     match command {
+        SimCommand::HireMercenaries {
+            player_id,
+            building_id,
+            offer_id,
+            round,
+            ..
+        } => mercenary::hire(world, *player_id, *building_id, offer_id, *round),
         SimCommand::SlaughterHerd {
             player_id,
             building_id,
@@ -101,7 +126,12 @@ pub fn hud(world: &World, owner: i32) -> Option<DesktopHudMechanics> {
             .then(|| age::pending_branch(world, owner, progress.target_age))
             .flatten()
     });
+    let (wards, officials) = ward::hud(world, owner);
     Some(DesktopHudMechanics {
+        wards,
+        officials,
+        networks: network::hud(world, owner),
+        mercenary: mercenary::hud(world, owner),
         plunder_balance: plunder::balance(world, owner),
         pastures: herd::hud(world, owner, state),
         age_progress,
@@ -171,5 +201,7 @@ impl Mechanics {
         }
         herd::write_hash(self, hash);
         packable::write_hash(self, hash);
+        ward::write_hash(self, hash);
+        mercenary::write_hash(self, hash);
     }
 }

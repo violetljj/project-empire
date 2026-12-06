@@ -49,6 +49,7 @@ pub fn spawn_trained(w: &mut World, building: u32, owner: i32, def_id: &str) -> 
         def,
         size,
         r.rules.spawn_search_radius_tiles,
+        &[],
     );
     if tiles.len() != size || size == 0 {
         return Some(false);
@@ -61,7 +62,7 @@ pub fn spawn_trained(w: &mut World, building: u32, owner: i32, def_id: &str) -> 
     Some(true)
 }
 
-fn spawn(w: &mut World, owner: i32, def_id: &str, tiles: &[Vec2i]) -> Vec<u32> {
+pub(crate) fn spawn(w: &mut World, owner: i32, def_id: &str, tiles: &[Vec2i]) -> Vec<u32> {
     tiles
         .iter()
         .map(|at| {
@@ -86,13 +87,14 @@ fn spawn(w: &mut World, owner: i32, def_id: &str, tiles: &[Vec2i]) -> Vec<u32> {
 
 /// Plan a whole batch before spending or spawning. Prefer the building's front,
 /// search outward, reserve room for both existing units and other recruits.
-fn spawn_tiles(
+pub(crate) fn spawn_tiles(
     w: &World,
     building: u32,
     owner: i32,
     def: &EntityDef,
     count: usize,
     search: i32,
+    reserved: &[(i32, i32, i32)],
 ) -> Vec<Vec2i> {
     let Some(b) = w.entities.get(building) else {
         return Vec::new();
@@ -137,7 +139,7 @@ fn spawn_tiles(
         }
     }
     options.sort_unstable_by_key(|(dist, y, x, _)| (*dist, *y, *x));
-    let occupied: Vec<_> = w
+    let mut occupied: Vec<_> = w
         .entities
         .iter()
         .filter(|e| living(e) && e.garrisoned_in_id.is_none())
@@ -147,6 +149,7 @@ fn spawn_tiles(
                 .then(|| (e.x, e.y, d.footprint.radius_milli.unwrap_or(300)))
         })
         .collect();
+    occupied.extend_from_slice(reserved);
     let mut taken = Vec::<Vec2i>::new();
     let mut tiles = Vec::new();
     for (_, y, x, pos) in options {
@@ -236,6 +239,7 @@ impl Regiments {
                 def,
                 count as usize,
                 self.rules.spawn_search_radius_tiles,
+                &[],
             );
             if !tiles.is_empty() {
                 let cost = scale(cost, tiles.len() as i32);
