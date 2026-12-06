@@ -1,9 +1,10 @@
+mod coast;
 use std::{cell::OnceCell, collections::BTreeSet};
 
 use empire_contracts::{
     generated::{
-        EntityActionState, EntityDef, EntityDefFootprintShape, EntityKind, ResourceType,
-        SimCommand, Vec2i,
+        EntityActionState, EntityDef, EntityDefFootprintPlacementRule, EntityDefFootprintShape,
+        EntityKind, ResourceType, SimCommand, Vec2i,
     },
     map::TerrainType,
 };
@@ -248,6 +249,9 @@ impl Sites<'_> {
             // Check the very site the build command will occupy, not a pre-snap footprint.
             return false;
         }
+        if def.footprint.placement_rule == Some(EntityDefFootprintPlacementRule::Coastal) {
+            return self.coastal_site(plot);
+        }
         let geometry = self.geometry();
         // Residents approach the center of passable foundations, including farms.
         if !def.footprint.blocks_movement && plot.center_is_blocked(&geometry.parked) {
@@ -399,7 +403,7 @@ impl Sites<'_> {
         Some(self.order(def, nearest?.1))
     }
 
-    fn order(&self, def: &EntityDef, plot: Plot) -> SimCommand {
+    pub(super) fn order(&self, def: &EntityDef, plot: Plot) -> SimCommand {
         SimCommand::Build {
             player_id: self.view.player_id,
             queued: None,

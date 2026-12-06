@@ -159,3 +159,130 @@ fn an_incomplete_civil_ward_saves_for_its_market_instead_of_buying_drill_fields(
     let sites = Sites::observe(&view, view.desktop_city.as_ref().unwrap());
     assert!(settlement::build(&sites, town(&view).unwrap()).is_none());
 }
+
+#[test]
+fn river_producer_trains_its_armed_transport_and_does_not_duplicate_a_live_hull() {
+    let mut engine = opening("landingBuff");
+    let start = engine.world().desktop_player_view(0).unwrap();
+    let rule = start
+        .desktop_city
+        .as_ref()
+        .unwrap()
+        .rules
+        .as_ref()
+        .unwrap()
+        .landing_buff
+        .as_ref()
+        .unwrap();
+    let hull = start
+        .resolved_defs
+        .values()
+        .find(|def| expeditions::tagged_any(def, &rule.transport_tags) && def.garrison.is_some())
+        .unwrap();
+    let dock = start
+        .resolved_defs
+        .values()
+        .find(|def| {
+            def.production
+                .as_ref()
+                .is_some_and(|p| p.trainable_ids.contains(&hull.id))
+        })
+        .unwrap();
+    place(&mut engine, &dock.id, 15, 7);
+    let mut view = engine.world().desktop_player_view(0).unwrap();
+    view.resources = hull.cost.clone().unwrap();
+    view.population_cap = 30;
+    let sites = Sites::observe(&view, view.desktop_city.as_ref().unwrap());
+    assert!(
+        matches!(expeditions::train(&sites),Some(SimCommand::Train {unit_def_id,..}) if unit_def_id==hull.id)
+    );
+    place(&mut engine, &hull.id, 17, 10);
+    let view = engine.world().desktop_player_view(0).unwrap();
+    let sites = Sites::observe(&view, view.desktop_city.as_ref().unwrap());
+    assert!(
+        !matches!(expeditions::train(&sites),Some(SimCommand::Train {unit_def_id,..}) if unit_def_id==hull.id)
+    );
+}
+
+#[test]
+fn only_a_delivered_prisoner_pays_tribute_and_the_next_tier_keeps_its_reserve() {
+    use empire_contracts::generated::{
+        DesktopHudCaptive, DesktopHudCaptiveStatus, DesktopHudTemple,
+    };
+
+    let mut engine = opening("stagedBuilding");
+    let start = engine.world().desktop_player_view(0).unwrap();
+    let stages = start
+        .desktop_city
+        .as_ref()
+        .unwrap()
+        .rules
+        .as_ref()
+        .unwrap()
+        .staged_building
+        .as_ref()
+        .unwrap();
+    place(&mut engine, &stages.building_def_id, 15, 7);
+    let mut view = engine.world().desktop_player_view(0).unwrap();
+    view.resources = stages.stages[0].resources.clone();
+    let altar = view
+        .own_entities
+        .iter()
+        .find(|e| e.def_id == stages.building_def_id)
+        .unwrap()
+        .id;
+    let hud = view
+        .desktop_city
+        .as_mut()
+        .unwrap()
+        .mechanics
+        .as_mut()
+        .unwrap();
+    hud.temples = Some(vec![DesktopHudTemple {
+        entity_id: altar,
+        level: 0,
+        target_age: None,
+        remaining_ticks: None,
+    }]);
+    hud.captives = Some(vec![DesktopHudCaptive {
+        entity_id: 100,
+        former_owner_id: 1,
+        target_entity_id: Some(101),
+        building_id: Some(altar),
+        status: DesktopHudCaptiveStatus::Escorting,
+    }]);
+    assert!(expeditions::offering(view.desktop_city.as_ref().unwrap(), &view).is_none());
+    let captive = &mut view
+        .desktop_city
+        .as_mut()
+        .unwrap()
+        .mechanics
+        .as_mut()
+        .unwrap()
+        .captives
+        .as_mut()
+        .unwrap()[0];
+    captive.target_entity_id = None;
+    captive.status = DesktopHudCaptiveStatus::Held;
+    let sites = Sites::observe(&view, view.desktop_city.as_ref().unwrap());
+    assert!(
+        matches!(expeditions::offering(sites.city,&view),Some(SimCommand::AdvanceAge {building_id,target_age:AgeId::Feudal,..}) if building_id==altar)
+    );
+    assert!(expeditions::redeem(&sites).is_none());
+    let hud = view
+        .desktop_city
+        .as_mut()
+        .unwrap()
+        .mechanics
+        .as_mut()
+        .unwrap();
+    hud.temples.as_mut().unwrap()[0].level = 1;
+    let held = hud.captives.as_mut().unwrap();
+    let mut second = held[0].clone();
+    second.entity_id += 100;
+    held.push(second);
+    let sites = Sites::observe(&view, view.desktop_city.as_ref().unwrap());
+    // One prisoner would pay for Castle, but trading away the other would leave
+    // the two-prisoner Imperial offering short.
+    assert!(expeditions::redeem(&sites).is_none());
+}

@@ -69,6 +69,28 @@ pub struct MechanicsUsage {
     /// Largest number of simultaneously live, finished water-source buildings at a sample.
     #[serde(default)]
     pub peak_completed_water_anchors: usize,
+    #[serde(default)]
+    pub fame_earned: i32,
+    #[serde(default)]
+    pub raids: i32,
+    #[serde(default)]
+    pub hero_deeds: i32,
+    #[serde(default)]
+    pub successful_landings: i32,
+    #[serde(default)]
+    pub peak_veteran_rank: i32,
+    #[serde(default)]
+    pub captured: i32,
+    #[serde(default)]
+    pub delivered: i32,
+    #[serde(default)]
+    pub redeemed: i32,
+    #[serde(default)]
+    pub laborers: i32,
+    #[serde(default)]
+    pub rescued: i32,
+    #[serde(default)]
+    pub peak_temple_level: i32,
     pub mercenary_purchases: u32,
     pub mercenary_gold_spent: i64,
 }
@@ -135,6 +157,7 @@ struct WinRates {
 #[derive(Default)]
 struct Counts {
     wins: [u64; 2],
+    wins_by_reason: BTreeMap<String, u64>,
     draws: u64,
     timeouts: u64,
     ticks: u64,
@@ -144,7 +167,10 @@ impl Counts {
     fn add(&mut self, game: &GameResult) {
         self.ticks += u64::from(game.ticks);
         match &game.outcome {
-            Outcome::Win { seat, .. } => self.wins[usize::from(*seat)] += 1,
+            Outcome::Win { seat, reason } => {
+                self.wins[usize::from(*seat)] += 1;
+                *self.wins_by_reason.entry(reason.clone()).or_default() += 1;
+            }
             Outcome::Draw { .. } => self.draws += 1,
             Outcome::Timeout => self.timeouts += 1,
         }
@@ -165,6 +191,7 @@ impl Counts {
         Totals {
             games,
             decisive_games: seat0.decisive_games.denominator,
+            wins_by_reason: self.wins_by_reason.clone(),
             draws: self.draws,
             timeouts: self.timeouts,
             total_ticks: self.ticks,
@@ -183,6 +210,8 @@ impl Counts {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Totals {
+    #[serde(default)]
+    wins_by_reason: BTreeMap<String, u64>,
     games: u64,
     decisive_games: u64,
     draws: u64,

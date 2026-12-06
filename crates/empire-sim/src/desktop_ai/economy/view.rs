@@ -21,6 +21,7 @@ pub(crate) struct CityView {
     pub workplaces: BTreeMap<String, ResourceType>,
     pub available: BTreeSet<String>,
     pub blocked: BTreeSet<String>,
+    pub(super) unavailable_recruits: BTreeSet<String>,
     pub mechanics: Option<DesktopHudMechanics>,
     pub rules: Option<Arc<empire_contracts::generated::CivMechanics>>,
     pub livestock_costs: BTreeMap<String, LivestockCost>,
@@ -93,6 +94,21 @@ pub(crate) fn observe(world: &World, view: &PlayerView) -> Option<CityView> {
         })
         .collect();
     let rules = mechanics::civilization_rules(world, owner);
+    let unavailable_recruits = if rules
+        .as_ref()
+        .is_some_and(|r| r.mechanics.landing_buff.is_some() || r.mechanics.capture.is_some())
+    {
+        view.resolved_defs
+            .values()
+            .filter(|d| {
+                d.kind == EntityKind::Unit
+                    && !crate::economy::unit_available(world, &world.players[&owner], &d.id)
+            })
+            .map(|d| d.id.clone())
+            .collect()
+    } else {
+        BTreeSet::new()
+    };
     let livestock_costs = rules
         .as_ref()
         .map_or_else(BTreeMap::new, |rules| rules.livestock_costs.clone());
@@ -116,6 +132,7 @@ pub(crate) fn observe(world: &World, view: &PlayerView) -> Option<CityView> {
             .map(|(id, kind)| (id.to_owned(), kind))
             .collect(),
         available,
+        unavailable_recruits,
         blocked: blocked
             .into_iter()
             .chain(disabled.into_iter().map(str::to_owned))
