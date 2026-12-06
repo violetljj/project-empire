@@ -133,6 +133,8 @@ def render_views(points, pieces, colors, scratch):
 def inspect(entry, source, output, colors):
     front, triangles, team, digest = count_faces(source)
     limit = 25000 if entry["logicalKey"] in ("castle", "wonder") or entry["logicalKey"].startswith("landmark_") else 8000
+    if entry["archStyle"] in ("east_asia", "desert_oasis"):
+        limit = 6000
     entry = dict(entry, hardLimit=limit, targetMax=limit)
     points, meshes, info = read_geometry(source, entry)
     if info["triangles"] != triangles:

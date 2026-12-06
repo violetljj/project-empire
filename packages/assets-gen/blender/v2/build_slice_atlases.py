@@ -1,4 +1,4 @@
-"""Author the later-age vertical-slice buildings and pack their desktop atlases.
+"""Author the registered slice buildings and pack their desktop atlases.
 
 Pass explicit model IDs after Blender's -- separator. --source-root retains the
 unpacked models for assets:inspect. Atlas output uses the registered desktop IDs.
@@ -19,6 +19,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 
 from building_single_mesh import atlas_building
+from task269_atlases import limit_material_atlases
 from finish import (attach_geometry_ao, bake_scene_geometry, bake_surface_repeats,
                     export_glb, glb_document, join_architecture, verify_glb)
 
@@ -44,6 +45,8 @@ for style, module, keys in (
     ("steppe_nomad", "task263_steppe_water", ("harbor_fort", "dock", "stone_bastion", "arsenal")),
     ("steppe_nomad", "task263_steppe_imperial", ("wonder", "landmark_imperial_mil")),
     ("steppe_nomad", "task263_caravan", ("landmark_imperial_eco",)),
+    ("east_asia", "task271_east_buildings", ("ward_gate", "house")),
+    ("desert_oasis", "task271_desert_buildings", ("oasis_well", "market")),
 ):
     WORKSHOPS.update({f"v2_{key}_{style}": (module, key) for key in keys})
 
@@ -52,6 +55,9 @@ def build(entry, root, work):
     identity = entry["id"]
     footprint = entry["footprintTiles"]
     limit = 25_000 if entry["category"] == "building_landmark" else 8_000
+    second_pair = entry["archStyle"] in ("east_asia", "desert_oasis")
+    if second_pair:
+        limit = 6_000
     bpy.ops.wm.read_factory_settings(use_empty=True)
     module, function = WORKSHOPS[identity]
     getattr(importlib.import_module(module), function)(footprint, work)
@@ -75,6 +81,8 @@ def build(entry, root, work):
     verify_glb(source, limit, has_baked_geometry=True)
     packed = work / source.name
     atlas_building(source, packed, density=.20)
+    if second_pair:
+        limit_material_atlases(packed)
     doc = glb_document(packed)
     parts = [p for mesh in doc["meshes"] for p in mesh["primitives"]]
     triangles = sum(doc["accessors"][p["indices"]]["count"] // 3 for p in parts)

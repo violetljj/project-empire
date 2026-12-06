@@ -54,6 +54,7 @@ function inspectBuilding(bytes, entry) {
     return { ...acc, offset: base + (view.byteOffset ?? 0) + (acc.byteOffset ?? 0) };
   };
   let totalFronts = 0;
+  let drawnTriangles = 0;
   let hasTeamColor = false;
   for (const mesh of doc.meshes) {
     const [part] = mesh.primitives;
@@ -96,9 +97,15 @@ function inspectBuilding(bytes, entry) {
       hasTeamColor ||= masks[0] === 0xffffffff;
     }
     totalFronts += frontTri;
+    drawnTriangles += indices.count / 3;
   }
   if (totalFronts !== audit.frontTriangles) throw new Error('Source triangle count differs');
   if (entry) {
+    if (entry.archStyle === 'east_asia' || entry.archStyle === 'desert_oasis') {
+      if (drawnTriangles > 6000 || Math.max(...dims[0]) > 2048) {
+        throw new Error(`Second-pair budget: ${drawnTriangles}/6000 drawn triangles, ${dims[0].join('×')} atlas (max 2048)`);
+      }
+    }
     if (totalFronts > modelBudget(entry).hardLimit || (entry.expectsTeamColor && !hasTeamColor)) {
       throw new Error('Registered building triangle budget or team mask differs');
     }

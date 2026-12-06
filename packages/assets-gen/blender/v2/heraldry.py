@@ -19,6 +19,19 @@ def emblem_pixels(style):
         arm = .128+.205*np.abs(y)
         cross = ((np.abs(x)<arm)&(np.abs(y)<.77)) | ((np.abs(y)<arm.T)&(np.abs(x)<.77))
         mark = cross
+    elif style == "east_asia":
+        # Four long compass points alternate with four shorter diagonal rays.
+        angle = np.arctan2(y, x)
+        sector = (angle + math.pi / 8) % (math.pi / 4) - math.pi / 8
+        long_ray = np.cos(4 * (angle - sector)) > 0
+        tip = np.where(long_ray, .80, .58)
+        radius = tip * .24 / (.24*np.cos(sector) + (tip-.24)*np.abs(np.sin(sector))/math.tan(math.pi/8))
+        mark = np.hypot(x, y) <= radius
+    elif style == "desert_oasis":
+        outer = x*x + (y-.13)**2 <= .53**2
+        cut = x*x + (y-.36)**2 < .47**2
+        frame = np.maximum(np.abs(x), np.abs(y))
+        mark = (outer & ~cut) | ((frame >= .71) & (frame <= .78))
     else:
         ridge = .48 - .79*np.abs(x)
         mark = (np.abs(x)<.73) & ((np.abs(y-ridge)<.128) | (np.abs(y-ridge+.42)<.128))
@@ -29,7 +42,7 @@ def emblem_pixels(style):
                 outline |= np.roll(mark,(dy,dx),axis=(0,1))
     rgba=np.zeros((size,size,4),np.float32)
     rgba[..., :3] = (.013,.017,.021)
-    rgba[mark, :3] = (.94,.90,.79)
+    rgba[mark, :3] = (.83,.63,.30) if style == "east_asia" else (.94,.90,.79)
     rgba[...,3]=outline
     return rgba
 

@@ -23,7 +23,7 @@ from single_mesh import Glb, backfaces
 
 MATERIAL_NAME = "MAT_BUILDING_ATLAS"
 GUTTER = 8
-STYLE = re.compile(r"v2_[a-z0-9_]+_(west_europe|steppe_nomad)(?:_[a-z0-9_]+)?")
+STYLE = re.compile(r"v2_[a-z0-9_]+_(west_europe|steppe_nomad|east_asia|desert_oasis)(?:_[a-z0-9_]+)?")
 STRUCTURE_ATTRIBUTES = {"POSITION", "NORMAL", "TANGENT", "TEXCOORD_0", "TEXCOORD_1", "COLOR_0"}
 ROTOR_PIVOT = np.array((0, 1.79, .81))
 

@@ -1,5 +1,33 @@
 [
   {
+    "id": "v2_house_east_asia",
+    "url": "/assets/models/v2/v2_house_east_asia.glb",
+    "logicalKey": "house", "archStyle": "east_asia", "age": "dark",
+    "category": "building_standard", "footprintTiles": [2, 2],
+    "expectsTeamColor": true, "expectedAnimations": [], "scale": 1
+  },
+  {
+    "id": "v2_market_desert_oasis",
+    "url": "/assets/models/v2/v2_market_desert_oasis.glb",
+    "logicalKey": "market", "archStyle": "desert_oasis", "age": "feudal",
+    "category": "building_standard", "footprintTiles": [3, 3],
+    "expectsTeamColor": true, "expectedAnimations": [], "scale": 1
+  },
+  {
+    "id": "v2_oasis_well_desert_oasis",
+    "url": "/assets/models/v2/v2_oasis_well_desert_oasis.glb",
+    "logicalKey": "oasis_well", "archStyle": "desert_oasis", "age": "dark",
+    "category": "building_standard", "footprintTiles": [2, 2],
+    "expectsTeamColor": true, "expectedAnimations": [], "scale": 1
+  },
+  {
+    "id": "v2_ward_gate_east_asia",
+    "url": "/assets/models/v2/v2_ward_gate_east_asia.glb",
+    "logicalKey": "ward_gate", "archStyle": "east_asia", "age": "dark",
+    "category": "building_standard", "footprintTiles": [4, 2],
+    "expectsTeamColor": true, "expectedAnimations": [], "scale": 1
+  },
+  {
     "id": "v2_archery_range_steppe_nomad",
     "url": "/assets/models/v2/v2_archery_range_steppe_nomad.glb",
     "logicalKey": "archery_range", "archStyle": "steppe_nomad", "age": "feudal",
