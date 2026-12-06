@@ -29,7 +29,7 @@ fn is_market(world: &World, entity: &Entity) -> bool {
     complete(entity) && has_tag(world.get_def_for_entity(entity), "market")
 }
 
-fn remote_market(world: &World, owner: i32, entity: &Entity) -> bool {
+fn reachable_market(world: &World, owner: i32, entity: &Entity, home: Option<u32>) -> bool {
     if !complete(entity) {
         return false;
     }
@@ -38,6 +38,8 @@ fn remote_market(world: &World, owner: i32, entity: &Entity) -> bool {
         def.building_aura
             .as_ref()
             .is_some_and(|aura| aura.is_domestic_trade_hub == Some(true))
+            || is_market(world, entity)
+                && crate::mechanics::network::domestic_route(world, owner, entity.id, home)
     } else if entity.owner_id == -1 {
         def.is_trade_waystation == Some(true) || has_tag(def, "neutral_market")
     } else {
@@ -55,11 +57,13 @@ fn trade_homes<'a>(
             && is_market(world, entity)
             && world.get_def_for_entity(entity).kind == EntityKind::Building
             && distance_sq(&point(entity), &point(remote)) >= MIN_ROUTE_SQUARED
+            && reachable_market(world, owner, remote, Some(entity.id))
     })
 }
 
 pub(super) fn has_trade_route(world: &World, owner: i32, remote: &Entity) -> bool {
-    remote_market(world, owner, remote) && trade_homes(world, owner, remote).next().is_some()
+    reachable_market(world, owner, remote, None)
+        && trade_homes(world, owner, remote).next().is_some()
 }
 
 fn protects_market(world: &World, player: &Player) -> bool {
@@ -121,7 +125,7 @@ pub(super) fn assign_trade(world: &mut World, owner: i32, ids: &[u32], remote_id
     let Some(remote) = world
         .entities
         .get(remote_id)
-        .filter(|entity| remote_market(world, owner, entity))
+        .filter(|entity| reachable_market(world, owner, entity, None))
     else {
         return;
     };
@@ -200,7 +204,7 @@ fn step_cart(world: &mut World, id: u32, bonuses: &BTreeMap<u32, i32>) {
     if home.owner_id != owner_id
         || !is_market(world, home)
         || distance_sq(&point(home), &point(remote)) < MIN_ROUTE_SQUARED
-        || !remote_market(world, owner_id, remote)
+        || !reachable_market(world, owner_id, remote, Some(home.id))
     {
         return cancel_trade(world, id);
     }
@@ -225,7 +229,12 @@ fn step_cart(world: &mut World, id: u32, bonuses: &BTreeMap<u32, i32>) {
         let pct = bonuses.get(&home.id).copied().unwrap_or_default()
             + match_param(world, owner_id, "tradeBonusGoldPct", 0)
             + trade_yield_pct(world, owner);
-        new_cargo = (base_gold * (100 + pct)).div_euclid(100).max(0);
+        new_cargo = crate::mechanics::network::trade_yield(
+            world,
+            owner_id,
+            home.id,
+            (base_gold * (100 + pct)).div_euclid(100).max(0),
+        );
     } else {
         let kind = cart.trade_cargo_resource.unwrap_or(ResourceType::Gold);
         let amount = cart.trade_gold_carried;

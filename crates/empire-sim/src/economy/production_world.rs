@@ -151,11 +151,10 @@ pub(super) fn step_production(
             crate::mechanics::herd::remove_order(world, id, 0, false);
             continue;
         }
-        let extra = if !world.flags.instant_build && item.kind == Kind::Unit {
-            bonus_ticks(world, host, bonuses)
-        } else {
-            0
-        };
+        let mut extra = crate::mechanics::ward::extra_production_ticks(world, host);
+        if !world.flags.instant_build && item.kind == Kind::Unit {
+            extra += bonus_ticks(world, host, bonuses);
+        }
         let next = &mut world
             .entities
             .get_mut(id)

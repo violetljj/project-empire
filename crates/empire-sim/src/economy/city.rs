@@ -360,6 +360,8 @@ pub(super) fn build(world: &mut World, workers: &mut Workers, command: &SimComma
     else {
         return;
     };
+    let (x, y) = crate::mechanics::ward::rule(world, owner)
+        .map_or((x, y), |rule| crate::mechanics::ward::snap_tile(rule, &def, x, y));
     if !building_available(world, owner, building_def_id)
         || !crate::mechanics::influence::available(world, owner, building_def_id)
         || def.cost.is_none()

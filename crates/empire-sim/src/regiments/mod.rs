@@ -26,6 +26,7 @@ use std::{
     sync::Arc,
 };
 pub use training::{regiment_cost, spawn_trained, training_cost, training_population};
+pub(crate) use training::{spawn as spawn_recruits, spawn_tiles};
 
 pub struct Regiments {
     pub rules: Arc<RegimentRules>,

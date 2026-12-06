@@ -97,6 +97,7 @@ impl World {
     }
 
     pub fn update_fog(&mut self) {
+        crate::mechanics::network::refresh(self);
         let seats: Vec<_> = self
             .players
             .values()
@@ -124,7 +125,8 @@ impl World {
                 if p.defeated {
                     return None;
                 }
-                let radius = self.sight_radius(owner, e);
+                let radius = crate::mechanics::network::sight(self, e.id)
+                    .unwrap_or_else(|| self.sight_radius(owner, e));
                 if radius <= 0 {
                     return None;
                 }

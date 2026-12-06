@@ -108,8 +108,29 @@ impl Coordinator {
                     if let Some(observe) = observe {
                         observe(owner, true);
                     }
-                    let commands =
-                        hegemony::decide(seat, &view, &regiments.rules, ready, release_army);
+                    let protect_official = ready.economy && view.military_delegated;
+                    let visible_blockers = if ready.military {
+                        crate::mechanics::civilization_rules(world, owner)
+                            .filter(|rules| {
+                                rules.mechanics.ward.is_some()
+                                    || rules.mechanics.mercenary.is_some()
+                            })
+                            .map(|_| world.visible_region_blockers(owner).collect::<Vec<_>>())
+                    } else {
+                        None
+                    };
+                    let mut commands = hegemony::decide(
+                        seat,
+                        &view,
+                        &regiments.rules,
+                        ready,
+                        release_army,
+                        visible_blockers.as_deref(),
+                    );
+                    if protect_official && let Some(escort) = economy::ward::protect(&view) {
+                        seat.military_orders.extend(order_recipients(&escort));
+                        commands.push(escort);
+                    }
                     if let Some(observe) = observe {
                         observe(owner, false);
                     }
@@ -195,7 +216,12 @@ impl Seat {
                     if view.military_delegated {
                         raid = Some(order);
                     }
-                } else if view.military_delegated || !matches!(order, SimCommand::Train { .. }) {
+                } else if view.military_delegated
+                    || !matches!(&order, SimCommand::Train { unit_def_id, .. }
+                    if view.desktop_city.as_ref().and_then(|city| city.rules.as_ref())
+                        .and_then(|rules| rules.ward.as_ref())
+                        .is_none_or(|ward| &ward.official_def_id != unit_def_id))
+                {
                     commands.push(order);
                 }
             }

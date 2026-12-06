@@ -402,12 +402,20 @@ fn last_seen_freezes_hidden_buildings_and_resources_until_the_tile_is_seen_again
         def_id: "town_center".into(),
         owner_id: 1,
     });
+    world.events.push(SimEvent::MercenariesHired {
+        tick: world.tick,
+        player_id: 1,
+        building_id: building,
+        offer_id: "hidden-company".into(),
+        gold_cost: 100,
+    });
     let still_hidden = observe(&mut runner, &[]);
     assert_eq!(remembered(&still_hidden, building), Some(&building_memory));
     let mut visible_events = Vec::new();
     runner.take_events(&mut visible_events);
     assert!(!visible_events.iter().any(|event| matches!(event,
         SimEvent::BuildingCompleted { entity_id, .. } if *entity_id == building)));
+    assert!(!visible_events.iter().any(|event| matches!(event, SimEvent::MercenariesHired { .. })));
 
     let seen_again = observe(&mut runner, &[building_tile]);
     let live = seen_again

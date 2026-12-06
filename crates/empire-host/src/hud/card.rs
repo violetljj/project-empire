@@ -357,6 +357,15 @@ impl CommandCard<'_> {
         if let Some(mechanics) = &self.frame.mechanics
             && let Some(progress) = &mechanics.age_progress
         {
+            let cost = self.frame.local_civilization.as_deref()
+                .and_then(|civ| civ.mechanics.as_ref()?.age_progress.as_ref())
+                .and_then(|rules| rules.transitions.iter().find(|stage| {
+                    stage.target_age == progress.target_age
+                }))
+                .and_then(|stage| stage.gold_cost)
+                .map(mechanics::gold_price);
+            let ready = progress.current >= progress.threshold
+                && cost.as_ref().is_none_or(|price| view.resources.gold >= price.gold);
             let choices = mechanics
                 .pending_age_branch
                 .as_ref()
@@ -380,8 +389,8 @@ impl CommandCard<'_> {
                     ),
                     Kind::AdvanceAge,
                     label,
-                    progress.current >= progress.threshold,
-                    None,
+                    ready,
+                    cost.as_ref(),
                     HudAction::Command(SimCommand::AdvanceAge {
                         player_id: view.player_id,
                         building_id,

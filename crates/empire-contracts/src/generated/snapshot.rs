@@ -1116,6 +1116,18 @@ pub enum SimEventTacticalCalloutKind {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type")]
 pub enum SimEvent {
+    #[serde(rename = "mercenaries_hired")]
+    MercenariesHired {
+        tick: u32,
+        #[serde(rename = "playerId")]
+        player_id: i32,
+        #[serde(rename = "buildingId")]
+        building_id: u32,
+        #[serde(rename = "offerId")]
+        offer_id: String,
+        #[serde(rename = "goldCost")]
+        gold_cost: i32,
+    },
     #[serde(rename = "estate_bonus_applied")]
     EstateBonusApplied {
         tick: u32,

@@ -229,6 +229,7 @@ fn actor_ids(command: &SimCommand) -> impl Iterator<Item = i64> + '_ {
             &[],
         ),
         Train { building_id, .. }
+        | HireMercenaries { building_id, .. }
         | SetWorkerSlots { building_id, .. }
         | SetWorkPriority { building_id, .. }
         | CancelTrain { building_id, .. }

@@ -36,6 +36,7 @@ pub(super) fn fixtures(config: &Settings, civs: &[String]) -> Result<Vec<Job>, S
             .ok_or("fixture seed exceeds the 32-bit map seed range")?;
         jobs.push(Job {
             index: jobs.len(),
+            desktop: config.desktop,
             seed,
             civ_a: a.into(),
             civ_b: b.into(),

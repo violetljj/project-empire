@@ -276,6 +276,12 @@ impl World {
         let index = span
             .and_then(|size| self.span_defs.get(&owner)?.get(&base)?.get(&size).copied())
             .unwrap_or_else(|| self.seat_definition_index(owner, base));
+        if owner != e.owner_id
+            && self.get_def_for_entity(e).kind == empire_contracts::generated::EntityKind::Building
+            && let Some(mechanics) = &mut self.mechanics
+        {
+            mechanics.invalidate_districts();
+        }
         let e = self.entities.get_mut(id).expect("entity exists");
         e.owner_id = owner;
         e.definition_index = index;

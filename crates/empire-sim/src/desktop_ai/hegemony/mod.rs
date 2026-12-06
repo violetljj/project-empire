@@ -1,12 +1,16 @@
 //! Strategic decisions use the seat's own economy and the public victory announcements.
 mod army;
+mod expedition;
 mod guard;
+#[cfg(test)]
+mod objective_tests;
 mod objectives;
 mod preparation;
 mod profile;
 mod road;
 mod scout;
 mod strategy;
+mod survey;
 mod trade;
 mod trade_watch;
 
@@ -33,6 +37,7 @@ pub(super) struct Controller {
     conquest_only: bool,
     strategy: strategy::Strategy,
     army: army::Orders,
+    expedition: expedition::Expedition,
     trade: trade::Routes,
     market_age_cost: Option<ResourceBundle>,
     next_economic_order: u32,
@@ -61,10 +66,12 @@ pub(super) fn decide(
     rules: &RegimentRules,
     ready: DesktopDelegation,
     release_army: bool,
+    visible_blockers: Option<&[u32]>,
 ) -> Vec<SimCommand> {
     let mut commands = seat.decide(view, rules, ready.clone(), release_army);
     if release_army {
         seat.hegemony.army = army::Orders::default();
+        seat.hegemony.expedition = expedition::Expedition::default();
     }
     let Some(policy) = seat.hegemony.personality else {
         return commands;
@@ -125,8 +132,8 @@ pub(super) fn decide(
                 rules,
                 intent,
                 has_trade_territory,
-                hegemony.trade.guard_regions(),
-                hegemony.trade.survey_at(),
+                &hegemony.trade,
+                visible_blockers,
             )
         };
         let claimed = hegemony.army.claimed();
@@ -134,6 +141,12 @@ pub(super) fn decide(
             commands.retain(|order| !army::conflicts(order, claimed));
             seat.military_orders.extend(claimed);
             commands.extend(tactical);
+        }
+        if visible_blockers.is_some() && !hegemony.conquest_only {
+            hegemony
+                .expedition
+                .plan(view, policy.stalemate_ticks, &mut commands);
+            seat.military_orders.extend(hegemony.expedition.members());
         }
     }
     let reserve = if intent.is_stockpiling() && has_trade_territory {
