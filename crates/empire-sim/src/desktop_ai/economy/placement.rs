@@ -17,8 +17,8 @@ use super::CityView;
 pub(super) struct Plot {
     pub x: i32,
     pub y: i32,
-    width: i32,
-    height: i32,
+    pub(super) width: i32,
+    pub(super) height: i32,
 }
 
 impl Plot {
@@ -238,7 +238,7 @@ impl Geometry {
 }
 
 impl Sites<'_> {
-    fn fits(&self, def: &EntityDef, plot: Plot) -> bool {
+    pub(super) fn fits(&self, def: &EntityDef, plot: Plot) -> bool {
         if let Some(ward) = self
             .city
             .rules

@@ -201,7 +201,7 @@ impl Campaign {
     }
 }
 
-fn unclaimed(cmd: &mut SimCommand, reserved: &BTreeSet<u32>) -> bool {
+pub(in crate::desktop_ai) fn unclaimed(cmd: &mut SimCommand, reserved: &BTreeSet<u32>) -> bool {
     let ids = match cmd {
         SimCommand::Move { entity_ids, .. }
         | SimCommand::AttackMove { entity_ids, .. }

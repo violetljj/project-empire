@@ -1,11 +1,15 @@
+pub(in crate::desktop_ai) mod arsenal;
 mod civilization;
 pub(super) mod expeditions;
+pub(crate) mod garrison;
 mod network;
 mod placement;
 mod recovery;
 mod settlement;
 #[cfg(test)]
 mod signature_tests;
+mod study;
+mod timber;
 mod view;
 pub(super) mod ward;
 mod water_market;
@@ -30,6 +34,8 @@ pub struct Controller {
     relocation: Relocation,
     #[serde(default)]
     recovery: Recovery,
+    #[serde(default)]
+    timber: timber::Relief,
 }
 
 impl Controller {
@@ -71,6 +77,9 @@ impl Controller {
         {
             return orders;
         }
+        if let Some(order) = study::order(&sites) {
+            orders.push(order);
+        }
         if let Some(order) = expeditions::redeem(&sites) {
             orders.push(order);
         }
@@ -88,6 +97,7 @@ impl Controller {
         if let Some(order) = ward::timber(&sites) {
             orders.push(order);
         }
+        orders.extend(self.timber.orders(&sites));
         if let Some(order) = water_market::finance(&sites) {
             orders.push(order);
         }
@@ -142,6 +152,22 @@ fn advance(city: &CityView, view: &PlayerView, town: &VisibleEntityView) -> Opti
         .is_some_and(|rules| rules.staged_building.is_some())
     {
         return expeditions::offering(city, view);
+    }
+    if let Some((target_age, cost)) = &city.standard_age {
+        return (crate::economy::contains(&view.resources, cost)
+            && !town
+                .production_queue
+                .iter()
+                .any(|q| q.kind == empire_contracts::generated::ProductionQueueItemViewKind::Age))
+        .then_some(SimCommand::AdvanceAge {
+            player_id: view.player_id,
+            queued: None,
+            building_id: town.id,
+            target_age: *target_age,
+            branch_id: None,
+            landmark_tile: None,
+            builder_ids: None,
+        });
     }
     let mechanics = city.mechanics.as_ref()?;
     let progress = mechanics.age_progress.as_ref()?;
