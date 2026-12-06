@@ -2,7 +2,7 @@
   "formatVersion": 1,
   "assetId": "v2_ward_official_east_asia",
   "blenderVersion": "5.3.0",
-  "sourceSha256": "cc09402ddb661ddfe3ed1213536a773adcb189a50e58baf9adf49363fb656551",
+  "sourceSha256": "140e22380b9d6fa7dc54e9dad3f5358688fb6499e3aff49ebc227ec16e3b232f",
   "fps": 30,
   "vertices": 6244,
   "frames": 217,
@@ -46,8 +46,8 @@
     "layout": "x=vertexIndex%width, y=(vertexIndex/width)*frames+frameIndex"
   },
   "textureBytes": {
-    "positions.png": 3198526,
-    "normals.png": 3566846
+    "positions.png": 3226980,
+    "normals.png": 3585335
   },
   "gpuBytesRgba16PlusRg16": 21331968,
   "clips": [
@@ -68,7 +68,7 @@
         "above90Degrees": 0
       },
       "worstMidpointNormalSample": {
-        "vertexId": 3897,
+        "vertexId": 4474,
         "timeSeconds": 1.9833333333333334,
         "triangleAreaMm2": 193.07118225097656
       },
@@ -140,7 +140,7 @@
         "above90Degrees": 0
       },
       "worstMidpointNormalSample": {
-        "vertexId": 3897,
+        "vertexId": 4474,
         "timeSeconds": 1.1833333333333333,
         "triangleAreaMm2": 190.31158447265625
       },
@@ -164,7 +164,7 @@
         "above90Degrees": 0
       },
       "worstMidpointNormalSample": {
-        "vertexId": 4115,
+        "vertexId": 3203,
         "timeSeconds": 0.75,
         "triangleAreaMm2": 99.46931457519531
       },

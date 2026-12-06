@@ -270,7 +270,8 @@ def habit(identity,base,rig,scratch):
         coronet(kit,east)
         embroidery = mantle_badges(mantle,east,rig)
         extras.append(embroidery)
-    extras.append(finish_kit(kit,rig))
+    old_kit=finish_kit(kit,rig)
+    extras.append(old_kit)
     # Budget only the source garment's obscured dense folds, not face or hands.
     for o in [*pieces,skin,*extras]:
         o.data.calc_loop_triangles()
@@ -281,8 +282,18 @@ def habit(identity,base,rig,scratch):
         reduce(o,max(10,int(count*factor)))
     if king:
         from task269_b6_motion import fit_royal_cloth
+        from task271_royal import dress as national_regalia
+        ornament=national_regalia(rig,coat,mantle,embroidery,old_kit,east)
+        extras.extend(ornament)
+        for item in [*pieces,*extras,skin]:
+            item.data.calc_loop_triangles()
+        dressed=sum(len(item.data.loop_triangles) for item in [*pieces,*extras])
+        reduce(skin, min(len(skin.data.loop_triangles), 5940-dressed))
         ground = min(v.co.z for o in pieces for v in o.data.vertices)
         fit_royal_cloth(rig,coat,mantle,embroidery,ground)
+        if not east:
+            for side in ("L","R"):
+                ornament[1].vertex_groups["Thigh."+side].name="RoyalMantle."+side
     model=merge([*pieces,*extras,skin])
     use_team_material(model)
     return model
@@ -290,4 +301,8 @@ def habit(identity,base,rig,scratch):
 
 def build_unit(identity,raw_dir,threads=2):
     role = "king" if "_king_" in identity else "monk"
-    return build(identity,raw_dir,threads,habit,SPEED[role],role)
+    raw=build(identity,raw_dir,threads,habit,SPEED[role],role)
+    if role=="king":
+        from task271_foot_source import archived, copy_actions
+        copy_actions(raw,archived(identity,raw_dir),replace={"death"})
+    return raw

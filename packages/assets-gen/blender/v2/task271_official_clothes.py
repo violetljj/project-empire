@@ -9,7 +9,7 @@ from villagers.workwear_parts import surface_tree
 
 
 PIGMENTS = {
-    "cinnabar": ("965447", "wool"), "cinnabar_edge": ("713e37", "edge"),
+    "cinnabar": ("965447", "wool"), "cinnabar_edge": ("493f39", "edge"),
     "silk_ink": ("393837", "linen"), "silk_shade": ("524b49", "edge"),
     "cloud": ("d6c8ac", "linen"), "ochre_silk": ("cbab70", "edge"),
     "seal_ink": ("714b44", "wood"), "ledger": ("455554", "linen"),
@@ -17,7 +17,7 @@ PIGMENTS = {
 }
 
 
-def panel(name, rows, tags, rig, cloth, skin_weights, *, reverse=False):
+def panel(name, rows, tags, rig, cloth, skin_weights, *, reverse=False, dyed=None):
     """Closed circumferential panels, with the hem and cuff turnbacks in the same mesh."""
     columns = len(rows[0])
     verts = [Vector(p) for row in rows for p in row]
@@ -37,11 +37,16 @@ def panel(name, rows, tags, rig, cloth, skin_weights, *, reverse=False):
     mat, cells = cloth
     obj.data.materials.append(mat)
     assign_atlas(obj, labels, None, "skirt", cells, verts)
+    if dyed is not None:
+        obj.data.materials.append(dyed)
+        for face, label in zip(obj.data.polygons,labels,strict=True):
+            if label=="cinnabar":
+                face.material_index=1
     obj.parent = rig
     return obj
 
 
-def robe(rig, cloth):
+def robe(rig, cloth, dye):
     # The quartered hem has side slits and soft pressed folds, not a cylindrical tube.
     sections = ((.856,.230,.162,.150),(.741,.242,.174,.155),(.619,.247,.179,.168),(.569,.252,.184,.180),(.550,.256,.187,.183),(.560,.263,.193,.188),
                 (.591,.259,.190,.183),(.711,.257,.191,.173),(.823,.251,.185,.169),
@@ -67,10 +72,10 @@ def robe(rig, cloth):
         shoulder = ease(1.11,1.37,z)
         return {"Spine":1-shoulder, "Chest":shoulder}
     return panel("Court robe 路 pleated walking gores",rows,
-                 ["cinnabar_edge"]*6+["cinnabar"]*11,rig,cloth,weights)
+                 ["cinnabar_edge"]*6+["cinnabar"]*11,rig,cloth,weights,dyed=dye)
 
 
-def sleeve(rig, side, cloth, bodice):
+def sleeve(rig, side, cloth, bodice, dye):
     bones = rig.data.bones
     shoulder, elbow, wrist = [bones[f"{b}.{side}"].head_local for b in ("Arm","Fore","Hand")]
     direction = (wrist-shoulder).normalized()
@@ -102,7 +107,7 @@ def sleeve(rig, side, cloth, bodice):
         return {"Chest":sewn, f"Arm.{side}":upper-sewn, f"Fore.{side}":1-upper}
     return panel("Court robe 路 bell sleeve "+side,rows,
                  ["cinnabar"]*6+["cinnabar_edge","ochre_silk","cinnabar_edge","cloud","cloud"],
-                 rig,cloth,weights)
+                 rig,cloth,weights,dyed=dye)
 
 
 def leggings(rig, side, cloth):
@@ -155,7 +160,7 @@ def court_trim(kit, garment, team):
             x=sign*(.057*(1-t)-.026*t)
             z=1.501*(1-t)+1.411*t
             rows.extend([contact(x+k*.011,z+k*.009,True,.006) for k in (-1,1)])
-        fabric_face(lapel,rows,[(i,i+2,i+3,i+1) for i in range(0,12,2)],"cloud")
+        fabric_face(lapel,rows,[(i,i+2,i+3,i+1) for i in range(0,12,2)],"silk_ink")
 
 
 def belt(kit):
