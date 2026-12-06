@@ -16,19 +16,24 @@ def resample(frames, intervals):
         result.append((tick+1,pose,{side:a[2][side]*(1-t)+b[2][side]*t for side in SIDES}))
     return result
 
-def sole_offset(phase,speed,intervals,stance,king):
+def sole_offset(phase,speed,intervals,stance,king,royal_stride=False):
     travel = speed*intervals/30
     reach = travel*stance/2
     if phase <= stance:
         return -reach+travel*phase,0.
     u = (phase-stance)/(1-stance)
     arch = max(0.,sin(pi*u))
-    roll = travel*(1-stance)*sin(tau*u)/tau*(1-arch)**4
+    roll = travel*(1-stance)*sin(tau*u)/tau*(1-arch)**(10 if royal_stride else 4)
+    if royal_stride:
+        return reach*cos(pi*u)+roll,.047*arch**.26+.018*arch
     return reach*cos(pi*u)+roll,(.027 if king else .089)*arch**(.93 if king else .79)
 
 def march(rig,body,speed,*,king=False,polearm=False,clip="walk"):
-    intervals = 21 if king else 20
-    stance = .57 if king else .30
+    royal_stride = king and clip=="walk"
+    intervals = (18 if royal_stride else 21) if king else 20
+    # At actual king speed the foot moves 0.0967 tiles per sample. Four planted
+    # intervals keep full foot travel inside the original anatomical leg span.
+    stance = (4/18 if royal_stride else .57) if king else .30
     scene = bpy.context.scene
     anim = rig.animation_data
     strip = anim.nla_tracks[clip].strips[0]
@@ -45,14 +50,14 @@ def march(rig,body,speed,*,king=False,polearm=False,clip="walk"):
         poses,limits = {},[]
         for s,(thigh,shin,foot) in legs.items():
             phase = (tick/intervals + (.5 if s == "L" else 0))%1
-            back,lift = sole_offset(phase,speed,intervals,stance,king)
+            back,lift = sole_offset(phase,speed,intervals,stance,king and not royal_stride,royal_stride)
 
             ankle = foot.bone.head_local+Vector((0,back,lift))
             poses[s] = ankle,centers[s]+back,lift
             reach = (shin.head-thigh.head).length+(foot.head-shin.head).length-.004
             d = thigh.head-ankle
             limits.append(root.head.z+sqrt(max(0,reach*reach-d.x*d.x-d.y*d.y))-d.z)
-        bob = (.0018 if king else .006)*(1-cos(2*tau*(tick/intervals-stance/2)))
+        bob = (.008 if royal_stride else .0018 if king else .006)*(1-cos(2*tau*(tick/intervals-stance/2)))
         contacts.append((poses,min(limits),bob))
     base = min(limit-bob for _,limit,bob in contacts)
     scene.frame_set(1)

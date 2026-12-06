@@ -321,9 +321,13 @@ def build(identity,raw_dir,threads,outfit,speed,role):
         bpy.data.actions.remove(action)
     motions,hips = _read_clips(donor,scene,names=COMMON,feet_only=True)
     king = role=="king"
-    motions["walk"] = resample(motions["walk"],21 if king else 20)
     if king:
-        motions["run"] = motions["walk"]
+        # The old ceremonial gait remains available in the compatibility run slot.
+        motions["run"] = resample(motions["walk"],21)
+    motions["walk"] = resample(motions["walk"],18 if king else 20)
+    if king:
+        last,first = motions["walk"][-1],motions["walk"][0]
+        motions["walk"][-1] = (last[0],first[1],first[2])
     scene.frame_set(1)
     model = outfit(identity,base,rig,raw_dir)
     model.name = identity
@@ -337,7 +341,9 @@ def build(identity,raw_dir,threads,outfit,speed,role):
     retarget_villager(rig,model,donor,clips=(motions,hips),names=COMMON,feet_only=True)
     march(rig,model,speed,king=king,polearm=role=="halberdier")
     if king:
-        march(rig,model,speed,king=True,clip="run")
+        from task269_b6_motion import step_cloth
+        step_cloth(rig)
+        march(rig,model,.60,king=True,clip="run")
     if role=="petard":
         from task269_b4_motion import cradle
         cradle(rig)
