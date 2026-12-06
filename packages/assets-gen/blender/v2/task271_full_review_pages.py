@@ -193,7 +193,7 @@ def publish(batch):
                 picture(sheet,fn.parent/"street.png",x,y+54,(700,452))
                 names=[assets[o["id"]]["name"] if o["id"] in assets else
                        {"town_center":"城镇中心","ward_gate":"坊门","market":"商栈","oasis_well":"商路水井",
-                        "ward_official":"官吏","trade_cart":"商队","house":"民居"}[o["id"][3:].split("_"+meta["style"])[0]]
+                        "ward_official":"官吏","trade_cart":"商队","house":"民居","ward_workshop":"坊作坊"}[o["id"][3:].split("_"+meta["style"])[0]]
                        for o in meta["objects"]]
                 txt(d,x+16,y+518,"　·　".join(names),15,SUB)
             sheet.save(stage/name)
@@ -206,6 +206,7 @@ def publish(batch):
 
 
 def publish_master():
+    from task271_full_review_sizes import section as large_assets
     plan=data.plan();all_pages=data.published()
     batches=plan["batches"]
     if set(all_pages)!=set(batches):
@@ -231,7 +232,7 @@ def publish_master():
 main{{max-width:1250px;margin:36px auto;padding:0 30px}}h1{{font-size:40px;margin:0}}h2{{font-size:23px;margin:0 0 6px}}p,span{{color:{SUB}}}
 section{{border-top:2px solid #889781;margin:26px 0;padding:12px 0 0}}ul{{padding:0;margin:0}}li{{list-style:none;padding:7px 0;border-bottom:1px solid #d0d2c5;display:flex;gap:14px;justify-content:space-between}}span{{white-space:nowrap}}a{{color:#365a58;text-underline-offset:.17em}}</style>
 <main><h1>玄曜与新月　／　全量审片</h1><p>{len(batches)} 个已冻结批次，{count} 件逐件对照。<a href="task271-pilots-index.html">查看首轮六件样片</a></p>
-{"".join(groups)}</main></html>'''
+{"".join(groups)}{large_assets(all_pages)}</main></html>'''
     target=data.OUT/"task271-full-index.html"
     target.write_text(html,encoding="utf-8")
     print(f"{target}: {len(batches)} batches / {count} assets")
