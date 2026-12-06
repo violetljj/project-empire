@@ -75,7 +75,7 @@ fn protect_truce(world: &mut World, a: i32, b: i32, expires: i32) {
         .insert(a, expires);
 }
 
-pub(super) fn set_realm_stance(
+pub(crate) fn set_realm_stance(
     world: &mut World,
     from: i32,
     to: i32,
@@ -170,7 +170,7 @@ pub(super) fn swear_fealty(world: &mut World, subject: i32, lord: i32) {
     refresh_relations(world, &changed);
 }
 
-pub(super) fn release_vassal(world: &mut World, subject: i32, lord: i32, stance: DiplomaticStance) {
+pub(crate) fn release_vassal(world: &mut World, subject: i32, lord: i32, stance: DiplomaticStance) {
     let player = world
         .players
         .get_mut(&subject)

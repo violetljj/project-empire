@@ -147,7 +147,7 @@ impl Engine {
     }
 
     pub fn from_save(
-        registry: Arc<ContentRegistry>,
+        mut registry: Arc<ContentRegistry>,
         saved: EngineSave,
     ) -> Result<Self, EngineError> {
         if saved.replay.simulation_version.as_deref() != Some("m24") {
@@ -158,6 +158,27 @@ impl Engine {
         }
         if saved.replay.final_tick != Some(saved.world.tick) {
             return Err(EngineError("存档的对局与录像边界不一致".into()));
+        }
+        if saved.config.ruleset == Some(empire_contracts::generated::RulesetId::DesktopV1) {
+            let entities = saved.world.entities.history();
+            let ids = saved
+                .config
+                .map
+                .placements
+                .iter()
+                .map(|p| p.def_id.as_str())
+                .chain(entities.flat_map(|e| {
+                    std::iter::once(e.def_id.as_str())
+                        .chain(e.production_queue.iter().map(|item| item.id.as_str()))
+                }))
+                .chain(
+                    saved
+                        .world
+                        .players
+                        .values()
+                        .flat_map(|p| p.researched_tech_ids.iter().map(String::as_str)),
+                );
+            Arc::make_mut(&mut registry).retain_saved_ids(ids);
         }
         let mut engine = Self::new(registry, saved.config)?;
         saved.world.restore(&mut engine.world)?;

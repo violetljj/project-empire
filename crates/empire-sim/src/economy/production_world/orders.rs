@@ -111,6 +111,8 @@ pub(in crate::economy) fn train(
     let previous_len = building.production_queue.len();
     let count = count.min((15usize.saturating_sub(previous_len)) as i32);
     let fame_cost = mechanics::fame::hero_cost(world, owner, unit_id);
+    let arms = mechanics::chain::cost(world, owner, unit_id, false);
+    let mut missing_arms = false;
     let mut missing_fame = false;
     let mut queued = 0;
     let mut missing_livestock = false;
@@ -122,11 +124,16 @@ pub(in crate::economy) fn train(
             missing_fame = true;
             break;
         }
+        if arms > 0 && mechanics::chain::balance(world, owner) < arms {
+            missing_arms = true;
+            break;
+        }
         if !herd::reserve(world, owner, building_id, previous_len + queued, &def) {
             missing_livestock = true;
             break;
         }
         mechanics::fame::pay(world, owner, fame_cost);
+        mechanics::chain::pay(world, owner, arms);
         enqueue(
             world,
             building_id,
@@ -149,6 +156,8 @@ pub(in crate::economy) fn train(
             "insufficient_fame"
         } else if missing_livestock {
             "insufficient_livestock"
+        } else if missing_arms {
+            "insufficient_armaments"
         } else {
             "insufficient_resources"
         };
@@ -179,6 +188,8 @@ pub(in crate::economy) fn cancel(world: &mut World, owner: i32, id: u32, index: 
     if item.kind == Kind::Unit {
         mechanics::fame::refund_hero(world, payer, &item.id);
     }
+    mechanics::chain::refund(world, payer, &item);
+    mechanics::patent::refund_age(world, payer, &item);
     mechanics::refund_age(world, owner, &item);
 }
 
@@ -261,6 +272,12 @@ pub(in crate::economy) fn research(world: &mut World, owner: i32, building_id: u
         return;
     }
     let total_ticks = tech["researchTicks"].as_i64().unwrap_or(1).max(1) as i32;
+    let arms = mechanics::chain::cost(world, owner, tech_id, true);
+    if arms > mechanics::chain::balance(world, owner) {
+        reject(world, owner, "insufficient_armaments");
+        return;
+    }
+    mechanics::chain::pay(world, owner, arms);
     enqueue(
         world,
         building_id,
@@ -342,6 +359,11 @@ pub(in crate::economy) fn queue_age(world: &mut World, order: &SimCommand) {
             reject(world, owner, "age_requires_confirmation");
             return;
         }
+        let total_ticks = age_def["advanceTicks"].as_i64().unwrap_or(1).max(1) as i32;
+        if !mechanics::patent::pay_age(world, owner, *target_age) {
+            reject(world, owner, "insufficient_patents");
+            return;
+        }
         if quote.purchase {
             spend(
                 &mut world
@@ -354,7 +376,6 @@ pub(in crate::economy) fn queue_age(world: &mut World, order: &SimCommand) {
             mechanics::complete_age(world, owner, *target_age, branch_id.as_deref());
             return;
         }
-        let total_ticks = age_def["advanceTicks"].as_i64().unwrap_or(1).max(1) as i32;
         plunder::spend(world, owner, quote.plunder);
         enqueue(
             world,
