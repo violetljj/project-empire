@@ -2,6 +2,7 @@
 
 mod checkpoint;
 mod cli;
+mod endgame;
 mod game;
 mod report;
 
