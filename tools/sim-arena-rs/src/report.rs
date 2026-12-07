@@ -27,6 +27,8 @@ pub struct GameResult {
     pub final_scores: Option<[i32; 2]>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub replay_check: Option<ReplayCheck>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub endgame: Option<crate::endgame::Report>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -60,9 +62,39 @@ pub struct SeatResult {
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct HomeDefenseUsage {
+    pub fortification_tier: i32,
+    pub district_levies: i32,
+    #[serde(default)]
+    pub peak_local_levies: usize,
+    #[serde(default)]
+    pub peak_upgraded_fortifications: usize,
+    pub subvert_purchases: i32,
+    pub defections: i32,
+    pub truces: i32,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct IndustryUsage {
+    pub peak_connected_track_segments: usize,
+    pub arms_produced: i32,
+    pub arms_delivered: i32,
+    pub arms_spent: i32,
+    pub refits: i32,
+    pub patent_points_earned: i32,
+    pub technologies_completed: i32,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct MechanicsUsage {
     /// Largest number of simultaneous completed ward combinations seen at a sample.
     pub peak_ward_combinations: usize,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub home_defense: Option<HomeDefenseUsage>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub industry: Option<IndustryUsage>,
     /// Highest actual lifetime tax ledger on a living official at a sample.
     pub peak_official_tax_collected: i32,
     pub peak_connected_nodes: usize,
@@ -373,6 +405,7 @@ mod tests {
             }),
             outcome,
             final_scores: None,
+            endgame: None,
             replay_check: None,
         };
         let win = |seat| Outcome::Win {

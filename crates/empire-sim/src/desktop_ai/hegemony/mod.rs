@@ -43,6 +43,7 @@ pub(super) struct Controller {
     next_economic_order: u32,
     next_call_up: u32,
     herd_recruits: BTreeSet<String>,
+    frontier_settlement: bool,
 }
 
 impl Controller {
@@ -81,6 +82,10 @@ pub(super) fn decide(
     }
     let hegemony = &mut seat.hegemony;
     if let Some(city) = &view.desktop_city {
+        hegemony.frontier_settlement = city
+            .rules
+            .as_ref()
+            .is_some_and(|r| r.district.is_some() || r.rail.is_some());
         if hegemony.herd_recruits.is_empty() {
             hegemony
                 .herd_recruits
@@ -96,9 +101,13 @@ pub(super) fn decide(
             if hegemony.herd_recruits.contains(unit_def_id))
         });
     }
-    let intent = hegemony
-        .strategy
-        .intent(view, policy, hegemony.conquest_only, ready.diplomacy);
+    let mut intent =
+        hegemony
+            .strategy
+            .intent(view, policy, hegemony.conquest_only, ready.diplomacy);
+    intent.settle_frontier = hegemony.frontier_settlement
+        && view.age == empire_contracts::generated::AgeId::Imperial
+        && !hegemony.conquest_only;
     if ready.diplomacy
         && let Some(rival) = intent.rival
     {
@@ -133,7 +142,10 @@ pub(super) fn decide(
                 intent,
                 has_trade_territory,
                 &hegemony.trade,
-                visible_blockers,
+                army::Field {
+                    blockers: visible_blockers,
+                    reserved: seat.home_defense.reserved(),
+                },
             )
         };
         let claimed = hegemony.army.claimed();
@@ -142,10 +154,17 @@ pub(super) fn decide(
             seat.military_orders.extend(claimed);
             commands.extend(tactical);
         }
-        if visible_blockers.is_some() && !hegemony.conquest_only {
-            hegemony
-                .expedition
-                .plan(view, policy.stalemate_ticks, &mut commands);
+        if let Some(blockers) = visible_blockers
+            && !hegemony.conquest_only
+        {
+            hegemony.expedition.plan(
+                view,
+                policy.stalemate_ticks,
+                &mut commands,
+                intent.settle_frontier,
+                seat.home_defense.reserved(),
+                blockers,
+            );
             seat.military_orders.extend(hegemony.expedition.members());
         }
     }
@@ -183,8 +202,13 @@ pub(super) fn decide(
             {
                 hegemony.next_call_up = view.tick.saturating_add(30 * SIM_TPS);
                 commands.push(order);
-            } else if let Some(order) = preparation::mobilize(view, reserve, &commands) {
-                commands.push(order);
+            } else {
+                let isolated = intent.settle_frontier
+                    && hegemony.expedition.isolated(view, policy.stalemate_ticks);
+                let home_guard = isolated.then(|| seat.home_defense.reserved());
+                if let Some(order) = preparation::mobilize(view, reserve, &commands, home_guard) {
+                    commands.push(order);
+                }
             }
         }
     }

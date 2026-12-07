@@ -5,6 +5,9 @@ use serde::Deserialize;
 use serde_json::Value;
 use std::collections::BTreeMap;
 
+#[path = "mechanics/desktop_ids.rs"]
+mod desktop_ids;
+
 #[derive(Clone, Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Footprint {
@@ -24,7 +27,7 @@ fn hundred() -> i32 {
     100
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ResourceNode {
     pub resource_type: String,
@@ -33,7 +36,7 @@ pub struct ResourceNode {
     pub fields: BTreeMap<String, Value>,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct EntityDef {
     pub id: String,
@@ -71,32 +74,53 @@ struct RegistryWire {
     tables: BTreeMap<String, Vec<Value>>,
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct ContentRegistry {
     data: RegistryWire,
     entities: Vec<EntityDef>,
     entity_indices: BTreeMap<String, usize>,
+    desktop_ids: desktop_ids::ReadAliases,
 }
 impl ContentRegistry {
     pub fn from_json(json: &[u8]) -> Result<Self, serde_json::Error> {
         let data: RegistryWire = serde_json::from_slice(json)?;
-        Self::from_wire(data)
+        Self::from_wire(data, Default::default())
     }
 
-    pub(crate) fn with_entity_overlays(&self, rows: &[Value]) -> Result<Self, serde_json::Error> {
-        let mut data = self.data.clone();
-        for row in rows {
-            let id = row["id"].as_str();
-            if let Some(index) = id.and_then(|id| self.entity_indices.get(id)) {
-                data.entities[*index] = row.clone();
-            } else {
-                data.entities.push(row.clone());
+    /// Layer desktop pack definitions onto the frozen registry without changing its table order.
+    /// Keep the original registry untouched for browser rules and older replay formats.
+    pub(crate) fn with_desktop_overlays(&self, pack: &Value) -> Result<Self, serde_json::Error> {
+        fn overlay(rows: &mut Vec<Value>, overrides: &[Value]) {
+            for row in overrides {
+                if let Some(prev) = rows.iter_mut().find(|prev| prev["id"] == row["id"]) {
+                    *prev = row.clone();
+                } else {
+                    rows.push(row.clone());
+                }
             }
         }
-        Self::from_wire(data)
+        let mut data = self.data.clone();
+        if let Some(entities) = pack["entities"].as_array() {
+            overlay(&mut data.entities, entities);
+        }
+        for key in ["techs", "civilizations"] {
+            if let Some(rows) = pack[key].as_array() {
+                overlay(data.tables.entry(key.to_owned()).or_default(), rows);
+            }
+        }
+        let mut aliases = self.desktop_ids.clone();
+        aliases.apply(&mut data, pack)?;
+        Self::from_wire(data, aliases)
     }
 
-    fn from_wire(data: RegistryWire) -> Result<Self, serde_json::Error> {
+    pub(crate) fn retain_saved_ids<'a>(&mut self, ids: impl Iterator<Item = &'a str>) {
+        self.desktop_ids.request(ids);
+    }
+
+    fn from_wire(
+        data: RegistryWire,
+        desktop_ids: desktop_ids::ReadAliases,
+    ) -> Result<Self, serde_json::Error> {
         let entities: Vec<_> = data
             .entities
             .iter()
@@ -111,6 +135,7 @@ impl ContentRegistry {
             data,
             entities,
             entity_indices,
+            desktop_ids,
         })
     }
     pub fn pack_ids(&self) -> &[String] {
@@ -150,6 +175,60 @@ mod tests {
     use super::*;
     use crate::mapgen::{MapError, generate_fair_map};
     use empire_contracts::map::MapGeneratorConfig;
+
+    #[test]
+    fn a_saved_archived_building_keeps_its_original_footprint_and_checksum() {
+        use crate::engine::{Engine, MatchConfig};
+        use empire_contracts::generated::RulesetId;
+        use std::sync::Arc;
+
+        let registry = Arc::new(
+            ContentRegistry::from_json(include_bytes!(
+                "../../empire-client/src/host/registry.generated.json"
+            ))
+            .unwrap(),
+        );
+        let fixture: Value =
+            serde_json::from_str(include_str!("economy/fixtures/settlement.json")).unwrap();
+        let mut config: MatchConfig = serde_json::from_value(fixture["config"].clone()).unwrap();
+        config.ruleset = Some(RulesetId::DesktopV1);
+        let mut workshop = config.map.placements[0].clone();
+        workshop.def_id = "steam_foundry".into();
+        workshop.tile_x = 12;
+        workshop.tile_y = 8;
+        config.map.placements.push(workshop);
+        let mut archived = Arc::clone(&registry);
+        Arc::make_mut(&mut archived)
+            .retain_saved_ids(["steam_foundry", "steam_rail_haulage"].into_iter());
+        let mut before = Engine::new(archived, config).unwrap();
+        before
+            .world_mut()
+            .players
+            .get_mut(&0)
+            .unwrap()
+            .researched_tech_ids
+            .insert("steam_rail_haulage".into());
+        before.world_mut().rebuild_resolved_defs(0).unwrap();
+        let image = before.capture_save().unwrap();
+        let after = Engine::from_save(registry, image).unwrap();
+        assert_eq!(before.state_hash(), after.state_hash());
+        let world = after.world();
+        let old = world
+            .entities
+            .iter()
+            .find(|e| e.def_id == "steam_foundry")
+            .unwrap();
+        let def = world.get_def_for_entity(old);
+        assert_eq!(def.footprint.tiles_x, Some(3));
+        assert!(def.cost.is_none() && def.production.is_none());
+        assert!(
+            world.table_row("techs", "steam_rail_haulage").unwrap()["researchedAtIds"]
+                .as_array()
+                .unwrap()
+                .is_empty()
+        );
+        assert!(world.registry.find_entity("iron_rail_depot").is_none());
+    }
 
     #[test]
     fn compiled_tables_keep_order_and_missing_rms_definitions_report_their_name() {

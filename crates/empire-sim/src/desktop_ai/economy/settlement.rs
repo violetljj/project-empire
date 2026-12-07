@@ -155,10 +155,22 @@ pub(super) fn build(sites: &Sites, center: &VisibleEntityView) -> Option<SimComm
         }
     }
 
+    if let Some(order) =
+        super::arsenal::project(sites, center).or_else(|| super::garrison::project(sites, center))
+    {
+        return Some(order);
+    }
     if let Some(order) = super::expeditions::project(sites, center) {
         return order;
     }
-    if super::water_market::army_needs_housing(sites)
+    let recruits_need_beds = sites
+        .city
+        .rules
+        .as_ref()
+        .is_some_and(|r| r.refit.is_some() || r.district.is_some())
+        && sites.view.military_delegated
+        && sites.view.population + 5 >= sites.view.population_cap;
+    if (recruits_need_beds || super::water_market::army_needs_housing(sites))
         && let Some(order) = sites.build(home, origin, 3, 12)
     {
         return Some(order);

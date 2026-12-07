@@ -1,5 +1,7 @@
 //! A single independent detachment can look for an uncontested district while
 //! the field army holds its ground. It only gets called for district/network economies.
+mod frontier;
+
 use std::collections::{BTreeMap, BTreeSet};
 
 use empire_contracts::generated::{
@@ -24,6 +26,7 @@ pub(super) struct Expedition {
     rested_leaders: BTreeMap<u32, u32>,
     members: BTreeSet<u32>,
     race: Race,
+    patrol: frontier::Patrol,
 }
 
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
@@ -68,6 +71,15 @@ struct Mission {
 }
 
 impl Expedition {
+    pub fn isolated(&self, view: &PlayerView, patience: u32) -> bool {
+        self.known.len() == 1
+            && view.tick.saturating_sub(self.last_discovery) >= patience
+            && view
+                .hegemony_progress
+                .as_ref()
+                .is_some_and(|p| p.diplomacy.total_regions > 1)
+    }
+
     pub fn members(&self) -> &BTreeSet<u32> {
         &self.members
     }
@@ -77,23 +89,65 @@ impl Expedition {
         view: &PlayerView,
         stalemate_ticks: u32,
         commands: &mut Vec<SimCommand>,
+        settle_frontier: bool,
+        reserved: &BTreeSet<u32>,
+        blockers: &[u32],
     ) {
         if view.age != AgeId::Imperial || view.treaty_remaining_ticks > 0 {
             return;
         }
         let order = if view.tick >= self.next_review {
             self.next_review = view.tick + 4 * SIM_TPS;
-            self.review(view, stalemate_ticks)
+            if settle_frontier
+                && let Some(leader) = self
+                    .mission
+                    .as_ref()
+                    .and_then(|m| view.own_entities.iter().find(|e| e.id == m.leader))
+            {
+                self.patrol.observe(view, leader);
+            }
+            self.review(view, stalemate_ticks, settle_frontier, reserved)
         } else {
             None
         };
         if !self.members.is_empty() {
             commands.retain_mut(|command| keep_others(command, &self.members));
-            commands.extend(order);
+            let contact = settle_frontier
+                .then(|| {
+                    view.visible_entities()
+                        .filter(|e| blockers.contains(&e.id) && e.hp > 0)
+                        .filter_map(|e| {
+                            let range = view
+                                .own_entities
+                                .iter()
+                                .filter(|unit| self.members.contains(&unit.id))
+                                .map(|unit| distance(&point(unit), &point(e)))
+                                .min()?;
+                            (range <= 16_000_i64.pow(2)).then_some((range, e.id))
+                        })
+                        .min()
+                })
+                .flatten();
+            if let Some((_, target_entity_id)) = contact {
+                commands.push(SimCommand::AttackTarget {
+                    player_id: view.player_id,
+                    queued: None,
+                    entity_ids: self.members.iter().copied().collect(),
+                    target_entity_id,
+                });
+            } else {
+                commands.extend(order);
+            }
         }
     }
 
-    fn review(&mut self, view: &PlayerView, stalemate_ticks: u32) -> Option<SimCommand> {
+    fn review(
+        &mut self,
+        view: &PlayerView,
+        stalemate_ticks: u32,
+        settle_frontier: bool,
+        reserved: &BTreeSet<u32>,
+    ) -> Option<SimCommand> {
         let regions = view.regions.as_deref()?;
         let clock = view
             .hegemony_countdowns
@@ -124,7 +178,7 @@ impl Expedition {
             let actor = view
                 .own_entities
                 .iter()
-                .find(|e| e.id == mission.leader && soldier(view, e));
+                .find(|e| e.id == mission.leader && soldier(view, e) && !reserved.contains(&e.id));
             if let Some(actor) = actor {
                 let at = point(actor);
                 if distance(&at, &mission.last_position) >= 800_i64.pow(2) {
@@ -162,6 +216,19 @@ impl Expedition {
                 if !finished {
                     self.rested_leaders
                         .insert(actor.id, view.tick + 45 * SIM_TPS);
+                    if settle_frontier
+                        && self.known.len() == 1
+                        && mission.last_motion == mission.started
+                    {
+                        // If a packed exit did not move, choosing another soldier
+                        // standing on the same tile sends the same failed patrol again.
+                        for other in view.own_entities.iter().filter(|e| {
+                            soldier(view, e) && distance(&point(e), &at) <= 1_800_i64.pow(2)
+                        }) {
+                            self.rested_leaders
+                                .insert(other.id, view.tick + 45 * SIM_TPS);
+                        }
+                    }
                 }
             }
             let goal = &mission.destination;
@@ -171,7 +238,13 @@ impl Expedition {
             self.members.clear();
         }
         let progress = view.hegemony_progress.as_ref()?;
-        if regions.len() as i32 >= progress.diplomacy.total_regions
+        let frontier: Vec<_> = regions
+            .iter()
+            .filter(|r| {
+                settle_frontier && r.owner_player_id.is_none() && r.controller_player_id.is_none()
+            })
+            .collect();
+        if (regions.len() as i32 >= progress.diplomacy.total_regions && frontier.is_empty())
             || view.tick.saturating_sub(self.last_discovery) < stalemate_ticks
             || clock.is_some() && !contested_front
             || view.hegemony_countdowns.iter().any(|c| c.economy.is_some())
@@ -183,13 +256,21 @@ impl Expedition {
         let mut soldiers: Vec<_> = view
             .own_entities
             .iter()
-            .filter(|e| soldier(view, e))
+            .filter(|e| soldier(view, e) && !reserved.contains(&e.id))
             .collect();
         soldiers.sort_by_key(|actor| {
             let def = &view.resolved_defs[&actor.def_id];
             (
                 actor.action == EntityActionState::Attacking,
-                actor.regiment_id.is_some(),
+                actor.regiment_id.is_some_and(|id| {
+                    !settle_frontier
+                        || self.known.len() != 1
+                        || view
+                            .regiments
+                            .iter()
+                            .find(|r| r.id == id)
+                            .is_some_and(|r| r.members.len() > 1)
+                }),
                 std::cmp::Reverse(def.vision_radius_tiles),
                 std::cmp::Reverse(
                     def.locomotion
@@ -199,6 +280,31 @@ impl Expedition {
                 actor.id,
             )
         });
+        if !frontier.is_empty() {
+            soldiers.sort_by_key(|actor| {
+                (
+                    actor.action == EntityActionState::Attacking,
+                    frontier
+                        .iter()
+                        .map(|region| distance(&point(actor), &capture(region)))
+                        .min(),
+                )
+            });
+        }
+        // A mobile scout can leave a defended town, even when it is the only
+        // non-garrison unit. Never strip the last unit from an undefended seat.
+        let defended_home = settle_frontier
+            && view.visible_attackers.is_empty()
+            && view.own_entities.iter().any(|town| {
+                town.hp > 0
+                    && town.is_complete
+                    && super::tagged(view, &town.def_id, "town_center")
+                    && view.own_entities.iter().any(|e| {
+                        reserved.contains(&e.id)
+                            && soldier(view, e)
+                            && distance(&point(e), &point(town)) <= 12_000_i64.pow(2)
+                    })
+            });
         let mut regiments = BTreeSet::new();
         for actor in &soldiers {
             if self.rested_leaders.contains_key(&actor.id)
@@ -211,15 +317,34 @@ impl Expedition {
                 .filter(|member| same_group(actor, member))
                 .map(|member| member.id)
                 .collect();
-            if squad.len() == soldiers.len() {
-                continue; // Never send the whole field army exploring.
+            if squad.len() == soldiers.len() && !(squad.len() == 1 && defended_home) {
+                continue;
             }
-            if let Some(destination) = survey::destination(view, &point(actor), &self.failed_tiles)
-            {
+            let region = frontier.iter().min_by_key(|region| {
+                (
+                    distance(&point(actor), &capture(region)),
+                    region.id.as_str(),
+                )
+            });
+            let site = region.and_then(|region| {
+                self.patrol
+                    .destination(view, actor, region, &self.failed_tiles)
+            });
+            let (district, destination) = if let Some((claim, at)) = site {
+                (claim, Some(at))
+            } else if region.is_none() {
+                (
+                    None,
+                    survey::destination(view, &point(actor), &self.failed_tiles),
+                )
+            } else {
+                (None, None)
+            };
+            if let Some(destination) = destination {
                 self.mission = Some(Mission {
                     leader: actor.id,
                     destination: destination.clone(),
-                    district: None,
+                    district,
                     last_position: point(actor),
                     last_motion: view.tick,
                     started: view.tick,

@@ -87,6 +87,9 @@ pub(super) fn strike(
     target_id: Option<u32>,
     aim: Vec2i,
 ) {
+    if crate::mechanics::subvert::pacified(world, id) {
+        return;
+    }
     let attacker = world.entities.get(id).expect("attacker retains its slot");
     let def = world.get_def_for_entity(attacker);
     let weapon = active_weapon(attacker, def)

@@ -188,6 +188,7 @@ impl World {
             for m in &mods {
                 apply(d, m, p.age as i32, &p.researched_tech_ids, &mut power)
             }
+            crate::mechanics::fortification::apply(self, pid, d);
             if let Some(p) = power {
                 build_power.insert(d.id.clone(), p);
             }

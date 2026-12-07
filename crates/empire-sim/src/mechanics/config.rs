@@ -64,6 +64,12 @@ pub(crate) fn load(
             .map_err(|why| EngineError(format!("{id}: {why}")))?;
         super::temple::validate(&rules.mechanics)
             .map_err(|why| EngineError(format!("{id}: {why}")))?;
+        super::subvert::validate(&rules.mechanics)
+            .and_then(|()| super::fortification::validate(&rules.mechanics))
+            .and_then(|()| super::network::validate_service(&rules.mechanics))
+            .map_err(|why| EngineError(format!("{id}: {why}")))?;
+        super::chain::validate(&rules.mechanics)
+            .map_err(|why| EngineError(format!("{id}: {why}")))?;
         let mut ages = BTreeSet::new();
         if let Some(progress) = &rules.mechanics.age_progress {
             for stage in &progress.transitions {
@@ -87,13 +93,11 @@ pub(crate) fn load(
             }
         }
     }
-    let entities = pack["entities"].as_array().map_or(&[][..], Vec::as_slice);
-    let registry = if entities.is_empty() {
-        registry
-    } else {
-        Arc::new(registry.with_entity_overlays(entities)?)
-    };
+    let registry = Arc::new(registry.with_desktop_overlays(&pack)?);
     for seat in seats.values() {
+        super::district::validate(&seat.mechanics, &registry)
+            .map_err(|why| EngineError(why.to_owned()))?;
+        super::chain::validate_references(&registry, &seat.mechanics).map_err(EngineError)?;
         super::temple::validate_references(&registry, &seat.mechanics).map_err(EngineError)?;
         if let Some(rule) = &seat.mechanics.mercenary {
             super::mercenary::validate_references(&registry, rule).map_err(EngineError)?;
@@ -129,6 +133,11 @@ pub(crate) fn load(
             capture_totals: Default::default(),
             temple_projects: Default::default(),
             temple_levels: Default::default(),
+            subversion: Default::default(),
+            districts: Default::default(),
+            chain: Default::default(),
+            rail: Default::default(),
+            patent: Default::default(),
             district_layout: None,
             network_layout: None,
         }),

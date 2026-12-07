@@ -187,6 +187,126 @@ pub(crate) fn sight(world: &World, entity: u32) -> Option<i32> {
         .copied()
 }
 
+pub(super) fn validate_service(
+    m: &empire_contracts::generated::CivMechanics,
+) -> Result<(), &'static str> {
+    if let Some(n) = &m.network
+        && (n.service_radius_tiles.is_some_and(|n| n <= 0)
+            || n.repair_hp_per_second.is_some_and(|n| n < 0)
+            || n.training_refund_bps
+                .is_some_and(|n| !(0..=10_000).contains(&n))
+            || (n.repair_hp_per_second.is_some() || n.training_refund_bps.is_some())
+                && n.service_radius_tiles.is_none())
+    {
+        return Err("invalid network service radius or benefits");
+    }
+    Ok(())
+}
+
+/// Range comes from connected nodes only. An isolated cistern cannot serve itself.
+fn serviced(
+    world: &World,
+    layout: &Layout,
+    owner: i32,
+    e: &crate::engine::Entity,
+    radius: i32,
+) -> bool {
+    layout.groups.get(&owner).is_some_and(|g| {
+        g.iter()
+            .filter(|g| g.entity_ids.len() > 1)
+            .flat_map(|g| &g.entity_ids)
+            .filter_map(|id| world.entities.get(*id))
+            .any(|node| {
+                (i128::from(e.x) - i128::from(node.x)).pow(2)
+                    + (i128::from(e.y) - i128::from(node.y)).pow(2)
+                    <= (i128::from(radius) * i128::from(MILLI_TILE)).pow(2)
+            })
+    })
+}
+
+pub(super) fn service(world: &mut World) {
+    if !world
+        .tick
+        .is_multiple_of(empire_contracts::generated::SIM_TPS)
+    {
+        return;
+    }
+    let Some(state) = &world.mechanics else {
+        return;
+    };
+    let repairs: Vec<_> = state
+        .seats
+        .iter()
+        .filter_map(|(&owner, s)| {
+            let n = s.mechanics.network.as_ref()?;
+            Some((
+                owner,
+                n.service_radius_tiles?,
+                n.repair_hp_per_second.filter(|&v| v > 0)?,
+            ))
+        })
+        .collect();
+    if repairs.is_empty() {
+        return;
+    }
+    let layout = current(world);
+    let mut targets = Vec::new();
+    for (owner, radius, heal) in repairs {
+        targets.extend(
+            world
+                .entities
+                .iter()
+                .filter(|e| {
+                    e.owner_id == owner
+                        && e.is_complete
+                        && e.hp > 0
+                        && e.hp < e.max_hp
+                        && world.get_def_for_entity(e).kind == EntityKind::Building
+                        && serviced(world, &layout, owner, e, radius)
+                })
+                .map(|e| (e.id, heal)),
+        );
+    }
+    for (id, heal) in targets {
+        let e = world.entities.get_mut(id).expect("connected building");
+        e.hp = e.hp.saturating_add(heal).min(e.max_hp);
+    }
+}
+
+pub(crate) fn training_refund(
+    world: &mut World,
+    owner: i32,
+    producer: u32,
+    paid: &empire_contracts::generated::ResourceBundle,
+) {
+    let Some(n) = super::rules(world, owner).and_then(|s| s.mechanics.network.as_ref()) else {
+        return;
+    };
+    let (Some(radius), Some(bps)) = (n.service_radius_tiles, n.training_refund_bps) else {
+        return;
+    };
+    let Some(site) = world
+        .entities
+        .get(producer)
+        .filter(|e| e.owner_id == owner && e.hp > 0 && e.is_complete)
+    else {
+        return;
+    };
+    if !serviced(world, &current(world), owner, site, radius) {
+        return;
+    }
+    let refund = |v: i32| (i64::from(v) * i64::from(bps) / 10000) as i32;
+    let stock = &mut world
+        .players
+        .get_mut(&owner)
+        .expect("producer owner")
+        .resources;
+    stock.food = stock.food.saturating_add(refund(paid.food));
+    stock.wood = stock.wood.saturating_add(refund(paid.wood));
+    stock.gold = stock.gold.saturating_add(refund(paid.gold));
+    stock.stone = stock.stone.saturating_add(refund(paid.stone));
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

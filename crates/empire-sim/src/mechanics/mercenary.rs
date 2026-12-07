@@ -191,7 +191,8 @@ fn hire_company(
         .resources
         .gold -= offer.gold_cost;
     for (group, tiles) in offer.units.iter().zip(sites) {
-        regiments::spawn_recruits(world, owner, &group.unit_def_id, &tiles);
+        let ids = regiments::spawn_recruits(world, owner, &group.unit_def_id, &tiles);
+        super::subvert::record_hires(world, &ids);
     }
     world.recompute_populations();
     Ok(())

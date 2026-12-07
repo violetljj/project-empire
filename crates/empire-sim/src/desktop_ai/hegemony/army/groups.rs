@@ -1,7 +1,11 @@
 use super::{Group, distance, point};
 use crate::{desktop_ai::coordinator::hegemony::soldier, engine::PlayerView};
 
-pub(super) fn collect(view: &PlayerView, split_for_trade: bool) -> Vec<Group<'_>> {
+pub(super) fn collect<'a>(
+    view: &'a PlayerView,
+    split_for_trade: bool,
+    reserved: &std::collections::BTreeSet<u32>,
+) -> Vec<Group<'a>> {
     let own = |id: u32| {
         view.own_entities
             .binary_search_by_key(&id, |actor| actor.id)
@@ -17,18 +21,19 @@ pub(super) fn collect(view: &PlayerView, split_for_trade: bool) -> Vec<Group<'_>
                 .filter_map(|&id| u32::try_from(id).ok())
                 .filter(|&id| own(id))
                 .collect();
-            (!members.is_empty()).then(|| Group {
-                members,
-                at: regiment.center.clone(),
-                formation: Some(regiment.formation),
-                regiment: Some(regiment),
+            (!members.is_empty() && !members.iter().any(|id| reserved.contains(id))).then(|| {
+                Group {
+                    members,
+                    at: regiment.center.clone(),
+                    formation: Some(regiment.formation),
+                    regiment: Some(regiment),
+                }
             })
         })
         .collect();
-    let spare = view
-        .own_entities
-        .iter()
-        .filter(|actor| actor.regiment_id.is_none() && soldier(view, actor));
+    let spare = view.own_entities.iter().filter(|actor| {
+        actor.regiment_id.is_none() && soldier(view, actor) && !reserved.contains(&actor.id)
+    });
     let regiments = groups.len();
     for actor in spare {
         let at = point(actor);

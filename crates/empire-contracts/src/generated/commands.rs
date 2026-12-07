@@ -12,6 +12,7 @@ use super::ResourceBundle;
 use super::ResourceType;
 use super::RulesetId;
 use super::StartingResourcesMode;
+use super::SubvertMode;
 use super::TurretUpgradeId;
 use super::Vec2i;
 use super::VictoryMode;
@@ -205,6 +206,42 @@ pub struct SimCommandSetCampaignDirectiveDirective {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type")]
 pub enum SimCommand {
+    #[serde(rename = "subvert")]
+    Subvert {
+        #[serde(rename = "playerId")]
+        player_id: i32,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        queued: Option<bool>,
+        mode: SubvertMode,
+        #[serde(rename = "targetEntityId", skip_serializing_if = "Option::is_none")]
+        target_entity_id: Option<u32>,
+        #[serde(rename = "targetPlayerId", skip_serializing_if = "Option::is_none")]
+        target_player_id: Option<i32>,
+        #[serde(rename = "patronPlayerId", skip_serializing_if = "Option::is_none")]
+        patron_player_id: Option<i32>,
+    },
+    #[serde(rename = "levy_district")]
+    LevyDistrict {
+        #[serde(rename = "playerId")]
+        player_id: i32,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        queued: Option<bool>,
+        #[serde(rename = "buildingId")]
+        building_id: u32,
+    },
+    #[serde(rename = "refit_unit")]
+    RefitUnit {
+        #[serde(rename = "playerId")]
+        player_id: i32,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        queued: Option<bool>,
+        #[serde(rename = "entityId")]
+        entity_id: u32,
+        #[serde(rename = "buildingId")]
+        building_id: u32,
+        #[serde(rename = "toDefId")]
+        to_def_id: String,
+    },
     #[serde(rename = "redeem_captive")]
     RedeemCaptive {
         #[serde(rename = "playerId")]
@@ -814,6 +851,9 @@ pub enum SimCommand {
 impl SimCommand {
     pub fn player_id(&self) -> i32 {
         match self {
+            Self::Subvert { player_id, .. } => *player_id,
+            Self::LevyDistrict { player_id, .. } => *player_id,
+            Self::RefitUnit { player_id, .. } => *player_id,
             Self::RedeemCaptive { player_id, .. } => *player_id,
             Self::HireMercenaries { player_id, .. } => *player_id,
             Self::PackBuilding { player_id, .. } => *player_id,
@@ -875,6 +915,9 @@ impl SimCommand {
 
     pub fn wire_type(&self) -> &'static str {
         match self {
+            Self::Subvert { .. } => "subvert",
+            Self::LevyDistrict { .. } => "levy_district",
+            Self::RefitUnit { .. } => "refit_unit",
             Self::RedeemCaptive { .. } => "redeem_captive",
             Self::HireMercenaries { .. } => "hire_mercenaries",
             Self::PackBuilding { .. } => "pack_building",

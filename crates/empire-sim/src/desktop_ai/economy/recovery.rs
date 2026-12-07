@@ -408,7 +408,7 @@ fn slot_counts(sites: &Sites) -> BTreeMap<String, i32> {
     counts
 }
 
-fn available_builder<'a>(
+pub(super) fn available_builder<'a>(
     sites: &'a Sites,
     anchor: &VisibleEntityView,
     crew: &[u32],

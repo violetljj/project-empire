@@ -20,6 +20,7 @@ const HELP: &str = "Usage: pnpm sim:arena:rs [--matches N] [--workers N] [--seed
   --workers N          Independent single-threaded games; defaults to physical core count
   --civA ID --civB ID  Pin either or both civilizations; return legs swap seats on the same seed
   --desktop            Play desktop_v1 on a desktop map skeleton (default blackwood_pass) or map file
+  --endgame            Record regional victory routes and treaty evidence in games.json
   --round-robin        Play each civilization against every other in both seats
   --map ID|FILE        Registry template ID or existing MapDocument JSON (default open_plains)
   --template ID        Alias for --map
@@ -41,6 +42,8 @@ pub struct Settings {
     round_robin: bool,
     #[serde(default)]
     desktop: bool,
+    #[serde(default)]
+    endgame: bool,
     seed: i32,
     civ_a: Option<String>,
     civ_b: Option<String>,
@@ -53,6 +56,7 @@ pub struct Settings {
 #[derive(Debug)]
 pub struct Job {
     pub desktop: bool,
+    pub endgame: bool,
     pub index: usize,
     pub seed: i32,
     pub civ_a: String,
@@ -78,7 +82,7 @@ fn parse(args: impl Iterator<Item = String>) -> Result<Flags, String> {
             other => other,
         };
         let value = match name {
-            "--help" | "--round-robin" | "--resume" | "--desktop" => {
+            "--help" | "--round-robin" | "--resume" | "--desktop" | "--endgame" => {
                 if inline.is_some() {
                     return Err(format!("{name} does not take a value"));
                 }
@@ -117,6 +121,7 @@ fn settings(flags: &Flags, previous: Option<&Settings>) -> Result<Settings, Stri
         matches: if round_robin { 1 } else { 2 },
         round_robin,
         desktop,
+        endgame: false,
         seed: 1000,
         civ_a: None,
         civ_b: None,
@@ -132,6 +137,7 @@ fn settings(flags: &Flags, previous: Option<&Settings>) -> Result<Settings, Stri
     });
     s.round_robin = round_robin;
     s.desktop = desktop;
+    s.endgame |= flags.contains_key("--endgame");
     if desktop && flags.contains_key("--size") {
         return Err("--desktop uses the map's authored dimensions; omit --size".into());
     }
