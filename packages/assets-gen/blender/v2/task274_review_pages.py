@@ -7,9 +7,9 @@ from pathlib import Path
 from PIL import Image, ImageDraw
 
 from task271_full_review_data import CIVS, OUT, civilization, published
-from task271_full_review_pages import compose, percentage
+from task271_full_review_pages import compose
 from task271_review_data import digest
-from task271_review_pages import INK, PAPER, SUB, WIDTH, txt
+from task271_review_pages import PAPER, WIDTH, txt
 
 
 CUES = {
