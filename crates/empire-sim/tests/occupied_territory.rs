@@ -184,6 +184,7 @@ fn inactive_parameters_preserve_every_boundary_through_an_unguarded_occupation()
 
 fn trade_leg(world: &mut World, cart: u32, home: u32, remote: u32, leg: &str, x: i32) {
     let cart = world.entities.get_mut(cart).unwrap();
+    cart.action = Action::Trading;
     cart.trade_home_market_id = Some(home);
     cart.trade_remote_market_id = Some(remote);
     cart.trade_leg = Some(leg.into());
@@ -221,6 +222,9 @@ fn two_half_weight_districts_and_distinct_completed_trade_routes_meet_their_thre
     trade_leg(engine.world_mut(), second, home, other, "to_remote", 6);
     advance(&mut engine, 4);
     trade_leg(engine.world_mut(), second, home, other, "to_home", 30);
+    // One cart is exchanging; the other must actually move this tick to
+    // contribute its half of the two distinct guarded routes.
+    engine.world_mut().entities.get_mut(first).unwrap().x += 100;
     advance(&mut engine, 1);
     let score = engine.world().hegemony_progress(0).unwrap();
     assert_eq!(score.economy.guarded_trade_routes, 1);
