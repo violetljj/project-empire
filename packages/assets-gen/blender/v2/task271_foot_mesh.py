@@ -30,7 +30,7 @@ def components(pts, triangles):
     return buckets.values()
 
 
-def read_issued(glb, role):
+def read_issued(glb, role, *, replace_shield=False, keep_shield_neutral=False,replace_weapon=False,neutral_banner=False):
     part=glb.document["meshes"][0]["primitives"][0]
     a=part["attributes"]
     triangles=glb.array(part["indices"]).reshape(-1,3)
@@ -40,7 +40,7 @@ def read_issued(glb, role):
     # These first-face ranges identify accessories on the pinned c54bbdf0 mesh,
     # not an arbitrary incoming model. The connected-component search preserves
     # all UV-seam duplicates of each selected original piece.
-    keep=[]; banner=[]
+    keep=[]; banner=[]; neutral=[]
     for group in components(points,triangles):
         v=np.unique(triangles[group])
         names=set(bones[v]); first=min(group); n=len(group)
@@ -53,14 +53,21 @@ def read_issued(glb, role):
                     or (role=="archer" and first>=5708) or (role=="petard" and first>=5436)
                     or (role=="skirmisher" and first>=5260)))
         pouch=(role=="hospitaller_standard" and names=={"Spine"} and first>=5101)
+        if replace_weapon and names=={"Hand.R"}:
+            continue
+        if shield:
+            if replace_shield:
+                continue
+            if keep_shield_neutral:
+                neutral.extend(group)
         if hands or shoes or wielded or shield or cargo or pouch:
             keep.extend(group)
             if role=="hospitaller_standard" and names=={"WorkTool"} and first==4721:
-                banner.extend(group)
+                (neutral if neutral_banner else banner).extend(group)
     faces=np.array(sorted(keep))
     acc=glb.source_accessors[a["COLOR_0"]]
     color=np.frombuffer(glb.view(acc["bufferView"]),dtype="u1",count=4*len(points),offset=acc.get("byteOffset",0)).reshape(-1,4)
-    dye=(color[triangles[faces,0],0]>0)|np.isin(faces,banner)
+    dye=((color[triangles[faces,0],0]>0)|np.isin(faces,banner)) & ~np.isin(faces,neutral)
     return [(part,triangles[faces[~dye]],False),(part,triangles[faces[dye]],True)]
 
 
