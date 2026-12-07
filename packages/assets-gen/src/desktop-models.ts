@@ -81,6 +81,12 @@ const secondPairUnitModels = [
 ]
   .map(id => ({ id, file: `models/v2/${id}.glb` }));
 const thirdPairPilotUnits = [
+  'v2_king_nordic_viking',
+  'v2_mangonel_nordic_viking',
+  'v2_militia_nordic_viking',
+  'v2_monk_nordic_viking',
+  'v2_petard_nordic_viking',
+  'v2_saga_champion_nordic_viking',
   'v2_fire_ship_nordic_viking',
   'v2_fishing_boat_nordic_viking',
   'v2_frost_berserker_nordic_viking',
