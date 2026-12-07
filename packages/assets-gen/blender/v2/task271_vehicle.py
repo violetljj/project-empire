@@ -100,10 +100,10 @@ def export_pack(identity,model,rig,stage,expected):
 
 
 def build(identity,output,stage,threads):
-    if identity=="v2_trade_cart_east_asia":
+    if identity in {"v2_trade_cart_east_asia","v2_trade_cart_meso_sun"}:
         from task271_vehicle_cart import build_cart
         return build_cart(identity,output,stage,threads,export_pack)
-    style="east_asia" if identity.endswith("east_asia") else "desert_oasis"
+    style=next(st for st in ("east_asia","desert_oasis","nordic_viking","meso_sun") if identity.endswith("_"+st))
     key=identity.removeprefix("v2_").removesuffix("_"+style)
     if key not in SPEED or (style=="desert_oasis" and key!="battering_ram"):
         raise ValueError(f"Unexpected vehicle identity: {identity}")
@@ -113,7 +113,7 @@ def build(identity,output,stage,threads):
     donor=ART/("v2_"+key+"_west_europe.glb")
     groups,frames,radius=donor_parts(donor,key,SPEED[key])
     pivot=next(p for n,p,_ in groups if n=="Mechanism")
-    groups.append(frame(key,style=="east_asia",pivot))
+    groups.append(frame(key,style=="east_asia",pivot,style=style))
     model=assemble(identity,groups)
     bind={"Hull":(Vector(),None),**{n:(Vector(p),"Hull") for n,p,_ in groups}}
     rig=mount_rig(identity,bind,model)

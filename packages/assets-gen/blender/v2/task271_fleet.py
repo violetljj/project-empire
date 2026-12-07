@@ -37,7 +37,7 @@ PURPOSE={"fishing_boat":"Net fishing with an animated dipping net.","transport_s
 
 
 def build(identity,output,stage,threads):
-    style=next(v for v in ("east_asia","desert_oasis","nordic_viking") if identity.endswith("_"+v))
+    style=next(v for v in ("east_asia","desert_oasis","nordic_viking","meso_sun") if identity.endswith("_"+v))
     key=identity.removeprefix("v2_").removesuffix("_"+style)
     if key not in LENGTHS or (key=="treasure_junk" and style!="east_asia") or (key=="mamluk_dhow" and style!="desert_oasis"):
         raise ValueError(f"Unknown national ship: {identity}")
@@ -48,11 +48,14 @@ def build(identity,output,stage,threads):
         import task271_fleet_east as factory
     elif style=="desert_oasis":
         import task271_fleet_desert as factory
-    if style=="nordic_viking":
+    if key=="viking_longboat":
+        if style!="nordic_viking":
+            raise ValueError(f"Longboat is not registered for {style}")
         from task274_pilot_longboat import longboat
-        if key!="viking_longboat":
-            raise ValueError(f"Unknown Nordic vessel: {key}")
         groups=longboat()
+    elif style in {"nordic_viking","meso_sun"}:
+        from task274_full_fleet import build as build_fleet
+        groups=build_fleet(key,style=="nordic_viking")
     else:
         groups=factory.build(key)
     model=assemble(identity,groups)

@@ -67,8 +67,10 @@ def donor_parts(path,key,speed):
     return groups,frames,exact_radius
 
 
-def hood(east):
+def hood(east,style):
     """East: raised ridge and turned ends; oasis: rolled woven barrel shade."""
+    nord=style=="nordic_viking"
+    sun=style=="meso_sun"
     w,l=.267,.375
     for s in (-1,1):
         for t in (-1,1):
@@ -81,13 +83,15 @@ def hood(east):
             u=(i-4)/4
             z=(.514+.13*(1-abs(u))+.035*abs(t)**3*abs(u)**2 if east
                else .478+.161*(1-u*u)-.014*sin(pi*j/6))
+            if nord:
+                z=.48+.166*(1-abs(u)**1.23)+.032*t*t
             row.append((u*w,t*l,z))
         rows.append(row)
     top=[p for row in rows for p in row];n=len(top)
     quads=[(j*9+i,j*9+i+1,(j+1)*9+i+1,(j+1)*9+i) for j in range(6) for i in range(8)]
     edge=[*range(9),*[j*9+8 for j in range(1,7)],*[n-1-i for i in range(1,9)],*[j*9 for j in range(5,0,-1)]]
     faces=quads+[tuple(n+i for i in reversed(q)) for q in quads]+[(a,b,b+n,a+n) for a,b in zip(edge,edge[1:]+edge[:1])]
-    canopy=mesh("Raised protective carriage cover",top+[(x,y,z-.016) for x,y,z in top],faces,LINEN if not east else OAK)
+    canopy=mesh("Raised protective carriage cover",top+[(x,y,z-.016) for x,y,z in top],faces,DECK if nord else LINEN if not east else OAK)
     canopy.data.materials.append(team_cloth())
     for i in range(len(quads)):
         if (i%8 in (0,1,6,7) if east else i//8 in (0,2,3,5)):
@@ -96,12 +100,23 @@ def hood(east):
     if east:
         tube("Hardwood central crest",[r[4] for r in rows],.014,DECK,sides=6)
     else:
-        for j in (0,3,6):tube("Wicker canopy hoop",rows[j],.010,DECK,sides=6)
+        for j in (0,3,6):
+            tube("Banded canopy scarf" if nord else "Wicker canopy hoop",rows[j],.010,DECK,sides=6)
+        if sun:
+            rim=plain("Burnished limestone-madder textile",(.405,.095,.039),.85)
+            for i in (0,8):
+                tube("Red mineral hem",[r[i] for r in rows],.012,rim,sides=5)
 
 
-def frame(key,east,pivot):
+def frame(key,east,pivot,*,style=None):
     red=plain("Seal-red lacquer",(.291,.045,.026),.70)
     hue=red if east else plain("Oiled date-palm timber",(.285,.142,.058),.76)
+    nord=style=="nordic_viking"
+    sun=style=="meso_sun"
+    if nord:
+        hue=plain("Pitch dark oak stocks",(.077,.045,.024),.67)
+    elif sun:
+        hue=plain("Pale hardwood with green lashings",(.276,.209,.097),.81)
     for x in (-.177,.177):
         board("Longitudinal carriage timber",(x,0,.218),(.069,.81,.086),hue)
     for y in (-.275,.270):
@@ -109,7 +124,7 @@ def frame(key,east,pivot):
     for j in range(6):
         board("Spaced bed board",(0,-.30+.12*j,.265),(.421,.105,.032),DECK)
     if key=="battering_ram":
-        hood(east)
+        hood(east,style)
         for s in (-1,1):
             for y in (-.18,.18):
                 bar("Ram sling",(s*.083,y,.535),(s*.052,y+.014,.363),.019,.018,OAK)
@@ -140,4 +155,14 @@ def frame(key,east,pivot):
             bar("Sloping gun-carriage cheek",(s*.136,.207,.260),(s*.131,-.145,.397),.064,.11,hue)
             board("Dyed rear carriage apron",(s*.208,.191,.311),(.025,.250,.100),team_cloth())
         for y in (-.325,.302):board("Bronze carriage clasp",(0,y,.265),(.448,.021,.052),IRON)
-    return ensign(.253,.249,.57 if key!="trebuchet" else .663,east,x=-.199,l=.20)
+    if nord:
+        from task274_pilot_buildings import shield
+        for s in (-1,1):
+            shield(s*.228,.159,.339,.107,s*pi/2,DECK,IRON)
+    elif sun:
+        bindings=plain("Mineral green rope binds axle to stock",(.106,.309,.194),.82)
+        for side in (-1,1):
+            for y in (-.241,.251):
+                bar("Carriage lash passes over the plank",(side*.129,y-.048,.265),(side*.214,y+.037,.278),
+                    .023,.021,bindings)
+    return ensign(.253,.249,.57 if key!="trebuchet" else .663,east or nord,x=-.199,l=.20)
