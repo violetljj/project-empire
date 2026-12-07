@@ -165,6 +165,10 @@ impl Coordinator {
                         ready.clone(),
                         release_army,
                         visible_blockers.as_deref(),
+                        world
+                            .delegation
+                            .view(owner, world.players[&owner].is_ai)
+                            .diplomacy,
                     );
                     if protect_official && let Some(escort) = economy::ward::protect(&view) {
                         seat.military_orders.extend(order_recipients(&escort));

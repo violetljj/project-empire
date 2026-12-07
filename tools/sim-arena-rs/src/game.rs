@@ -359,6 +359,12 @@ fn play(
         && !engine.world().all_players_defeated
     {
         engine.step(&[]);
+        if let Some(observer) = &endgame
+            && engine.world().tick <= 5 * 60 * empire_contracts::generated::SIM_TPS
+        {
+            let orders = engine.take_replay_commands();
+            observer.opening_orders(engine.world(), &orders);
+        }
         let world = engine.world();
         observe(
             world,

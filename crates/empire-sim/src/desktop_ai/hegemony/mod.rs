@@ -5,6 +5,7 @@ mod guard;
 #[cfg(test)]
 mod objective_tests;
 mod objectives;
+mod opening_raid;
 mod preparation;
 mod profile;
 mod road;
@@ -38,6 +39,7 @@ pub(super) struct Controller {
     strategy: strategy::Strategy,
     army: army::Orders,
     expedition: expedition::Expedition,
+    opening_raid: opening_raid::OpeningRaid,
     trade: trade::Routes,
     market_age_cost: Option<ResourceBundle>,
     next_economic_order: u32,
@@ -72,6 +74,7 @@ pub(super) fn decide(
     ready: DesktopDelegation,
     release_army: bool,
     visible_blockers: Option<&[u32]>,
+    diplomacy_delegated: bool,
 ) -> Vec<SimCommand> {
     let mut commands = seat.decide(view, rules, ready.clone(), release_army);
     if release_army {
@@ -228,6 +231,10 @@ pub(super) fn decide(
             }
         }
     }
+    hegemony
+        .opening_raid
+        .orders(view, ready.economy, diplomacy_delegated, &mut commands);
+    seat.military_orders.extend(hegemony.opening_raid.members());
     commands
 }
 
