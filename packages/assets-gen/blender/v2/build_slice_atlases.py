@@ -31,6 +31,12 @@ WORKSHOPS = {
     "v2_monastery_steppe_nomad": ("task263_monastery", "build"),
     "v2_wonder_west_europe": ("task263_cathedral", "build"),
 }
+WORKSHOPS.update({
+    "v2_mead_hall_nordic_viking": ("task274_pilot_buildings", "mead_hall"),
+    "v2_farm_meso_sun": ("task274_pilot_buildings", "farm"),
+    **{f"v2_sun_pyramid_meso_sun{suffix}": ("task274_pilot_buildings", f"pyramid_{stage}")
+       for stage, suffix in enumerate(("", "_stage2", "_stage3", "_stage4"), start=1)},
+})
 for style, module, keys in (
     ("west_europe", "task263_west_military",
      ("siege_workshop", "keep_tower", "chapter_house", "jousting_arena", "landmark_castle_mil")),
@@ -55,8 +61,8 @@ def build(entry, root, work):
     identity = entry["id"]
     footprint = entry["footprintTiles"]
     limit = 25_000 if entry["category"] == "building_landmark" else 8_000
-    second_pair = entry["archStyle"] in ("east_asia", "desert_oasis")
-    if second_pair:
+    bounded_atlas = entry["archStyle"] in ("east_asia", "desert_oasis", "nordic_viking", "meso_sun")
+    if bounded_atlas:
         limit = 6_000
     bpy.ops.wm.read_factory_settings(use_empty=True)
     module, function = WORKSHOPS[identity]
@@ -81,7 +87,7 @@ def build(entry, root, work):
     verify_glb(source, limit, has_baked_geometry=True)
     packed = work / source.name
     atlas_building(source, packed, density=.20)
-    if second_pair:
+    if bounded_atlas:
         limit_material_atlases(packed)
     doc = glb_document(packed)
     parts = [p for mesh in doc["meshes"] for p in mesh["primitives"]]
@@ -105,7 +111,7 @@ def main():
         WORKSHOPS[identity] = (module, key + variant)
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--source-root", type=Path, required=True)
-    parser.add_argument("ids", nargs="+", choices=sorted(WORKSHOPS))
+    parser.add_argument("ids", nargs="+", choices=sorted(WORKSHOPS.keys() & entries.keys()))
     args = parser.parse_args(sys.argv[sys.argv.index("--") + 1:])
     root = args.source_root.resolve()
     models = root / "models/v2"
@@ -116,7 +122,7 @@ def main():
     # The inspection CLI accepts a standalone AssetManifest via EMPIRE_ASSET_ROOT.
     manifest = {"formatVersion": 1, "generatedAt": datetime.now(timezone.utc).isoformat(),
                 "blenderVersion": bpy.app.version_string, "textures": {}, "icons": {},
-                "models": [entries[id_] for id_ in WORKSHOPS]}
+                "models": [entries[id_] for id_ in WORKSHOPS if id_ in entries]}
     with NamedTemporaryFile(mode="w", dir=root, suffix=".json", encoding="utf8", delete=False) as staged:
         json.dump(manifest, staged, indent=2)
     Path(staged.name).replace(root / "manifest.json")
