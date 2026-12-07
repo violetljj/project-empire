@@ -81,6 +81,12 @@ const secondPairUnitModels = [
 ]
   .map(id => ({ id, file: `models/v2/${id}.glb` }));
 const thirdPairPilotUnits = [
+  'v2_archer_nordic_viking',
+  'v2_battering_ram_nordic_viking',
+  'v2_bombard_cannon_nordic_viking',
+  'v2_cannon_galleon_nordic_viking',
+  'v2_demolition_raft_nordic_viking',
+  'v2_field_pioneer_nordic_viking',
   'v2_viking_longboat_nordic_viking', 'v2_shield_swordsman_nordic_viking', 'v2_jaguar_warrior_meso_sun',
 ].map(id => ({ id, file: `models/v2/${id}.glb` }));
 const authoredIds = [...desktopHumanIds, ...desktopAnimalIds, ...desktopRegimentModels.map(entry => entry.id),
