@@ -29,6 +29,8 @@ struct Thresholds {
 #[serde(rename_all = "camelCase")]
 struct Offer {
     kind: TermsKind,
+    #[serde(default)]
+    from: Option<i32>,
     subject: i32,
     beneficiary: i32,
     offered_tick: u32,
@@ -74,12 +76,15 @@ struct Seat {
     cross_region_trade_samples: u32,
     #[serde(default)]
     trade_samples: u32,
+    #[serde(default)]
+    max_collapse_ticks: u32,
 }
 
 #[derive(Default)]
 struct Ledger {
     cursor: usize,
     report: Report,
+    collapse_ticks: [u32; 2],
 }
 
 impl Ledger {
@@ -102,6 +107,7 @@ impl Ledger {
                         offer.id,
                         Offer {
                             kind: offer.kind,
+                            from: Some(offer.from_player_id),
                             subject: offer.subject_id,
                             beneficiary,
                             offered_tick: *tick,
@@ -159,6 +165,28 @@ impl Ledger {
             if thresholds.wealth.is_some_and(|min| seat.wealth >= min) {
                 seat.wealth_met_ticks += 1;
             }
+            let owner = id as i32;
+            let player = &world.players[&owner];
+            let collapsed = !player.defeated
+                && player.war_weariness >= 90
+                && !world.entities.iter().any(|actor| {
+                    if actor.owner_id != owner || actor.hp <= 0 {
+                        return false;
+                    }
+                    let def = world.get_def_for_entity(actor);
+                    military(def)
+                        || def.kind == EntityKind::Building
+                            && actor.is_complete
+                            && def.production.as_ref().is_some_and(|queue| {
+                                queue
+                                    .trainable_ids
+                                    .iter()
+                                    .any(|id| world.definition(owner, id).is_some_and(military))
+                            })
+                });
+            let elapsed = &mut self.collapse_ticks[id];
+            *elapsed = if collapsed { *elapsed + 1 } else { 0 };
+            seat.max_collapse_ticks = seat.max_collapse_ticks.max(*elapsed);
         }
         for clock in world.hegemony_countdowns() {
             if let (Some(remaining), Some(hold)) =
@@ -217,6 +245,10 @@ impl Ledger {
                 seat.peak_active_trade_pairs_sampled.max(active.len());
         }
     }
+}
+
+fn military(def: &empire_contracts::generated::EntityDef) -> bool {
+    def.kind == EntityKind::Unit && def.tags.iter().any(|tag| tag == "military")
 }
 
 #[derive(Clone)]
