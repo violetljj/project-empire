@@ -19,7 +19,7 @@ from task269_line import finish_skin
 from task271_foot_clothes import build as dress
 from task271_foot_fit import FITTED_ROLES,fit_deep_poses
 from task271_foot_mesh import assemble,joint_names,read_issued
-from task271_foot_source import archived,copy_walk_legs
+from task271_foot_source import archived,copy_actions,copy_walk_legs
 from villagers.aegis_infantry import use_team_material
 from villagers.body import select
 from vat_bake import run as bake
@@ -37,7 +37,7 @@ def bind_fit(glb,rig):
     return Matrix.Translation(point("Pelvis")-scale*pelvis)@Matrix.Scale(scale,4)
 
 
-def build_unit(identity,raw_dir,threads=2):
+def build_unit(identity,raw_dir,threads=2,wardrobe=False):
     raw_dir=Path(raw_dir).resolve()
     raw_dir.mkdir(exist_ok=True,parents=True)
     if identity.endswith("_east_asia"):role,culture=identity[3:-len("_east_asia")],"east_asia"
@@ -48,6 +48,9 @@ def build_unit(identity,raw_dir,threads=2):
     ref=Glb(previous)
     issued=read_issued(ref,donor_role)
     issued_faces=sum(len(t) for _,t,_ in issued)
+    if wardrobe:
+        issued=read_issued(ref,donor_role,replace_shield=culture=="desert_oasis",
+                           keep_shield_neutral=culture=="east_asia",neutral_banner=culture=="desert_oasis")
     bpy.ops.wm.open_mainfile(filepath=str(HERE/"authoring/human-base-male.blend"),load_ui=False)
     scene=bpy.context.scene
     scene.render.threads_mode,scene.render.threads,scene.render.fps="FIXED",threads,30
@@ -55,7 +58,8 @@ def build_unit(identity,raw_dir,threads=2):
     rig.animation_data_clear()
     rig.data.pose_position="REST"
     fitting=bind_fit(ref,rig)
-    model=dress(rig,base,role,culture=="east_asia",issued_faces,ref,fitting)
+    import task274_foot_livery as livery
+    model=dress(rig,base,role,culture=="east_asia",issued_faces,ref,fitting,livery if wardrobe else None)
     bpy.data.objects.remove(base,do_unlink=True)
     use_team_material(model)
     finish_skin(model,rig)
@@ -70,18 +74,20 @@ def build_unit(identity,raw_dir,threads=2):
         export_vertex_color="NONE",export_tangents=True,export_yup=True,export_skins=True,export_animations=False)
     raw=raw_dir/(identity+".glb")
     assemble(previous,garment,identity,raw,issued)
-    if role=="repeater_crossbowman":
+    if wardrobe:
+        copy_actions(raw,HERE/"authoring/desktop"/(identity+".glb"))
+    elif role=="repeater_crossbowman":
         copy_walk_legs(raw,archived("v2_hand_cannoneer_west_europe",raw_dir))
-    if culture=="east_asia" and role in FITTED_ROLES:
+    if wardrobe or (culture=="east_asia" and role in FITTED_ROLES):
         fit_deep_poses(raw,issued)
     print("Assembled uniform and",issued_faces,"issued triangles for",identity,flush=True)
     return raw
 
 
-def build(identity,output,threads=2):
+def build(identity,output,threads=2,wardrobe=False):
     output=Path(output).resolve();output.mkdir(parents=True,exist_ok=True)
     with TemporaryDirectory(prefix="national-foot-",dir=output) as tmp:
-        stage=Path(tmp);raw=build_unit(identity,stage/"source",threads)
+        stage=Path(tmp);raw=build_unit(identity,stage/"source",threads,wardrobe)
         packed=stage/(identity+".glb")
         details=combine(raw,packed)
         if details["doubleSidedTriangles"] or not details["teamTriangles"]:
@@ -96,5 +102,6 @@ def build(identity,output,threads=2):
 if __name__=="__main__":
     p=argparse.ArgumentParser(description=__doc__);p.add_argument("ids",nargs="+");p.add_argument("--threads",type=int,default=2)
     p.add_argument("--output",type=Path,default=HERE/"authoring/desktop")
+    p.add_argument("--livery",action="store_true",help="Re-tailor the issue dress using the checked-in action tracks")
     args=p.parse_args(sys.argv[sys.argv.index("--")+1:])
-    for key in args.ids:build(key,args.output,args.threads)
+    for key in args.ids:build(key,args.output,args.threads,args.livery)
