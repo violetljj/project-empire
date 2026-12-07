@@ -56,6 +56,8 @@ struct Seat {
     max_wealth_with_guard: Option<i32>,
     max_economy_hold: i32,
     #[serde(default)]
+    max_economy_hold_with_active_cart: u32,
+    #[serde(default)]
     first_guarded_tick: Option<u32>,
     max_diplomacy_hold: i32,
     first_diplomacy_tick: Option<u32>,
@@ -85,6 +87,7 @@ struct Ledger {
     cursor: usize,
     report: Report,
     collapse_ticks: [u32; 2],
+    active_hold_ticks: [u32; 2],
 }
 
 impl Ledger {
@@ -142,11 +145,13 @@ impl Ledger {
     }
 
     fn step(&mut self, world: &World) {
+        let mut holding = [false; 2];
         for (id, seat) in self.report.seats.iter_mut().enumerate() {
             let Some(progress) = world.hegemony_progress(id as i32) else {
                 continue;
             };
             let economy = progress.economy;
+            holding[id] = economy.held_ticks > 0;
             let thresholds = &self.report.thresholds;
             seat.guarded_routes = economy.guarded_trade_routes;
             seat.wealth = economy.wealth;
@@ -197,12 +202,25 @@ impl Ledger {
                 seat.max_diplomacy_hold = seat.max_diplomacy_hold.max(hold - remaining);
             }
         }
-        if world.tick.is_multiple_of(64) || world.game_over.is_some() {
-            self.trade_pairs(world);
+        let sample = world.tick.is_multiple_of(64) || world.game_over.is_some();
+        let crosses_region = if sample || holding.contains(&true) {
+            self.trade_pairs(world, sample)
+        } else {
+            [false; 2]
+        };
+        for (id, seat) in self.report.seats.iter_mut().enumerate() {
+            let active = &mut self.active_hold_ticks[id];
+            *active = if holding[id] && crosses_region[id] {
+                *active + 1
+            } else {
+                0
+            };
+            seat.max_economy_hold_with_active_cart =
+                seat.max_economy_hold_with_active_cart.max(*active);
         }
     }
 
-    fn trade_pairs(&mut self, world: &World) {
+    fn trade_pairs(&mut self, world: &World, sample: bool) -> [bool; 2] {
         let mut pairs = [
             std::collections::BTreeSet::new(),
             std::collections::BTreeSet::new(),
@@ -230,11 +248,16 @@ impl Ledger {
                 cart.trade_remote_market_id,
                 pairs.get_mut(cart.owner_id as usize),
             ) {
-                seat.insert((a.min(b), a.max(b)));
+                if sample {
+                    seat.insert((a.min(b), a.max(b)));
+                }
                 if let (Some(home), Some(remote)) = (region(a), region(b)) {
                     crosses_region[cart.owner_id as usize] |= home != remote;
                 }
             }
+        }
+        if !sample {
+            return crosses_region;
         }
         for ((seat, active), cross_region) in
             self.report.seats.iter_mut().zip(pairs).zip(crosses_region)
@@ -245,6 +268,7 @@ impl Ledger {
             seat.peak_active_trade_pairs_sampled =
                 seat.peak_active_trade_pairs_sampled.max(active.len());
         }
+        crosses_region
     }
 }
 
