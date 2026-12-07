@@ -30,7 +30,7 @@ impl Posts {
     pub(super) fn positions(
         &mut self,
         view: &PlayerView,
-        route_regions: Option<&[String; 2]>,
+        route_regions: Option<&[&str]>,
         count: usize,
     ) -> Vec<Station> {
         let markets = route_regions.is_none().then(|| markets(view));
@@ -50,7 +50,7 @@ impl Posts {
                                     distance(market, &capture(region)) <= 16_000_i64.pow(2)
                                 })
                         },
-                        |route| route.contains(&region.id),
+                        |route| route.contains(&region.id.as_str()),
                     )
             })
             .collect();

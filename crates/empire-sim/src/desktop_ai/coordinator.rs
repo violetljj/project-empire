@@ -94,6 +94,17 @@ impl Coordinator {
                         return None;
                     }
                     let ready = world.delegation.ready(world.tick, owner, player.is_ai);
+                    seat.hegemony.observe_trade(|id| {
+                        let cart = world.entities.get(id)?;
+                        if cart.owner_id != owner || cart.trade_leg.is_none() {
+                            return None;
+                        }
+                        let map = &world.map;
+                        let regions = map.territory.as_ref()?;
+                        let (x, y) = (cart.x.div_euclid(1000), cart.y.div_euclid(1000));
+                        let index = regions.tile_region_indices[(y * map.width + x) as usize];
+                        Some(regions.regions[index as usize].id.as_str())
+                    });
                     let release_army = returned.binary_search(&owner).is_ok();
                     (ready.economy || ready.military || ready.diplomacy || release_army)
                         .then_some((owner, seat, ready, release_army))

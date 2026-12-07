@@ -16,11 +16,15 @@ pub(super) struct Stage {
 pub(super) fn closest_home<'a>(
     home: &[&'a VisibleEntityView],
     from: &Vec2i,
-    remote: &Vec2i,
+    remote: &VisibleEntityView,
+    reachable: impl Fn(&VisibleEntityView, &VisibleEntityView) -> bool,
 ) -> Option<&'a VisibleEntityView> {
     home.iter()
         .copied()
-        .filter(|source| distance(&point(source), remote) >= TRADE_RANGE.pow(2))
+        .filter(|source| {
+            distance(&point(source), &point(remote)) >= TRADE_RANGE.pow(2)
+                && reachable(source, remote)
+        })
         .min_by_key(|source| (distance(&point(source), from), source.id))
 }
 
@@ -31,6 +35,7 @@ pub(super) fn stage<Score: Ord + Copy>(
     remotes: &[&VisibleEntityView],
     quality: impl Fn(&VisibleEntityView, &VisibleEntityView) -> Option<Score>,
     eligible: impl Fn(u32, u32) -> bool,
+    reachable: impl Fn(&VisibleEntityView, &VisibleEntityView) -> bool,
 ) -> Option<(Stage, SimCommand)> {
     let at = point(cart);
     let (_, source, remote) = home
@@ -45,7 +50,7 @@ pub(super) fn stage<Score: Ord + Copy>(
         })?;
     // Trade selects the nearest eligible home market to the cart's current position.
     let target = land_near(view, &point(source), true);
-    if closest_home(home, &target, &point(remote))?.id != source.id {
+    if closest_home(home, &target, remote, reachable)?.id != source.id {
         return None;
     }
     Some((
