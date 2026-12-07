@@ -36,7 +36,7 @@ TASK-273 的诊断（结论见 [GDD §0.7](../GDD.md#07-胜利与终局)）显�
 ## 文件边界
 
 - **Allowed**：`crates/empire-sim/**`、`crates/empire-host/**`（只限 AI 数据）、`packages/data/src/packs/desktop/content.json`（八国内容参数，不含胜利参数）、`tools/sim-arena-rs/**`、`tools/balance-lab/**`、`tmp/task-275/**`
-- **Forbidden**：渲染、HUD、资产；`hegemony` 胜利参数（外交门槛 501‰ 待用户拍板，拍板前不动）；契约改动先停下来问。
+- **Forbidden**：渲染、HUD、资产；`hegemony` 胜利参数（用户 2026-12-07 定：外交门槛维持 428‰，不改）；契约改动先停下来问。
 
 ## 验收
 
