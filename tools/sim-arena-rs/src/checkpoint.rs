@@ -14,6 +14,8 @@ struct Header {
     civilizations: Vec<String>,
     executable_hash: String,
     map_file_hash: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    registry_hash: Option<String>,
 }
 
 pub(crate) fn input_digest(mut stream: impl Read) -> Result<String, String> {
@@ -92,6 +94,7 @@ impl Checkpoint {
         civs: &[String],
         jobs: &[Job],
         map_file_hash: Option<String>,
+        registry_hash: Option<String>,
     ) -> Result<Vec<Option<GameResult>>, String> {
         let executable = std::env::current_exe().map_err(|e| e.to_string())?;
         let archive =
@@ -102,11 +105,12 @@ impl Checkpoint {
             civilizations: civs.to_vec(),
             executable_hash: input_digest(archive)?,
             map_file_hash,
+            registry_hash,
         };
         let mut results: Vec<Option<GameResult>> = (0..jobs.len()).map(|_| None).collect();
         if let Some(saved) = &self.header {
             if saved != &header {
-                return Err("--resume checkpoint differs in configuration, roster, executable or map contents; use its original inputs or choose a new --out directory".into());
+                return Err("--resume checkpoint differs in configuration, roster, executable, map or registry contents; use its original inputs or choose a new --out directory".into());
             }
             self.file
                 .seek(SeekFrom::Start(self.header_end))

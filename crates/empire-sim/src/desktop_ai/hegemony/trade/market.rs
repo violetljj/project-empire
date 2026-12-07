@@ -198,6 +198,18 @@ pub(super) fn expand(
                 active_roads,
             )
         });
+    // On dry maps the city wells may cover both local markets but not the
+    // owned crossing. Extend the legal build area before retrying.
+    if regular.is_none()
+        && limit == 1
+        && active_roads.is_empty()
+        && let Some(anchor) = [priority, 1 - priority]
+            .into_iter()
+            .filter(|&side| count[side] < maximum[side])
+            .find_map(|side| expand_influence(view, lane, side, construction))
+    {
+        return Some(anchor);
+    }
     if regular.is_some() || !alternate || view.tick < construction.next_alternative {
         return regular;
     }
@@ -229,6 +241,61 @@ pub(super) fn expand(
         construction,
         active_roads,
     )
+}
+
+fn expand_influence(
+    view: &PlayerView,
+    lane: &Lane,
+    side: usize,
+    construction: &Construction,
+) -> Option<SimCommand> {
+    let city = view.desktop_city.as_ref()?;
+    let influence = city.rules.as_ref()?.influence.as_ref()?;
+    let anchor = influence.anchors.iter().find(|anchor| {
+        influence
+            .exempt_building_def_ids
+            .contains(&anchor.building_def_id)
+    })?;
+    let def = view.resolved_defs.get(&anchor.building_def_id)?;
+    if !city.available.contains(&def.id)
+        || def.age as u8 > view.age as u8
+        || !contains(&view.resources, def.cost.as_ref()?)
+    {
+        return None;
+    }
+    let nearby: Vec<_> = view
+        .own_entities
+        .iter()
+        .filter(|actor| actor.hp > 0 && actor.def_id == def.id)
+        .map(point)
+        .collect();
+    let at = &lane.markets[side];
+    let center = Vec2i {
+        x: at.x * 1000 + 500,
+        y: at.y * 1000 + 500,
+    };
+    if nearby
+        .iter()
+        .any(|other| distance(other, &center) <= (i64::from(anchor.radius_tiles - 3) * 1000).pow(2))
+    {
+        return None;
+    }
+    let w = def.footprint.tiles_x.unwrap_or(1);
+    let h = def.footprint.tiles_y.unwrap_or(1);
+    let mut order = super::super::preparation::build_matching(view, def, at, 3..=8, |x, y| {
+        let site = Vec2i {
+            x: x * 1000 + 500 * (w % 2),
+            y: y * 1000 + 500 * (h % 2),
+        };
+        (lane.near_border(view, &site) == Some(side)
+            && !construction.blocked.contains(&site)
+            && nearby.iter().all(|other| {
+                distance(&site, other) >= (i64::from(anchor.radius_tiles) * 750).pow(2)
+            }))
+        .then_some(lane.market_clearance_cost(view, x, y))
+    })?;
+    assign_builder(view, def, &mut order, construction)?;
+    Some(order)
 }
 
 struct SiteSearch {
@@ -338,12 +405,22 @@ fn place(
             Some(clearance + corridor)
         },
     )?;
+    assign_builder(view, def, &mut order, construction)?;
+    Some(order)
+}
+
+fn assign_builder(
+    view: &PlayerView,
+    def: &EntityDef,
+    order: &mut SimCommand,
+    construction: &Construction,
+) -> Option<()> {
     let SimCommand::Build {
         builder_ids,
         tile_x,
         tile_y,
         ..
-    } = &mut order
+    } = order
     else {
         return None;
     };
@@ -352,7 +429,7 @@ fn place(
         y: *tile_y * 1000 + 500 * def.footprint.tiles_y.unwrap_or(1),
     };
     builder_ids.push(builder(view, &at, &[], &construction.stalled_departures)?.id);
-    Some(order)
+    Some(())
 }
 
 fn builder<'a>(

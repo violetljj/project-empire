@@ -1,5 +1,5 @@
 //! Read-only observer for the three regional victory routes. It never issues a command.
-use empire_contracts::generated::{EntityKind, SimEvent, TermsKind};
+use empire_contracts::generated::{EntityActionState, EntityKind, SimEvent, TermsKind};
 use empire_sim::engine::{Engine, Phase, TickSystem, World};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -29,6 +29,8 @@ struct Thresholds {
 #[serde(rename_all = "camelCase")]
 struct Offer {
     kind: TermsKind,
+    #[serde(default)]
+    from: Option<i32>,
     subject: i32,
     beneficiary: i32,
     offered_tick: u32,
@@ -53,6 +55,10 @@ struct Seat {
     max_wealth: i32,
     max_wealth_with_guard: Option<i32>,
     max_economy_hold: i32,
+    #[serde(default)]
+    max_economy_hold_with_active_cart: u32,
+    #[serde(default)]
+    first_guarded_tick: Option<u32>,
     max_diplomacy_hold: i32,
     first_diplomacy_tick: Option<u32>,
     routes_met_ticks: u32,
@@ -66,12 +72,22 @@ struct Seat {
     military_units: usize,
     producing_buildings: usize,
     peak_active_trade_pairs_sampled: usize,
+    #[serde(default)]
+    active_trade_samples: u32,
+    #[serde(default)]
+    cross_region_trade_samples: u32,
+    #[serde(default)]
+    trade_samples: u32,
+    #[serde(default)]
+    max_collapse_ticks: u32,
 }
 
 #[derive(Default)]
 struct Ledger {
     cursor: usize,
     report: Report,
+    collapse_ticks: [u32; 2],
+    active_hold_ticks: [u32; 2],
 }
 
 impl Ledger {
@@ -94,6 +110,7 @@ impl Ledger {
                         offer.id,
                         Offer {
                             kind: offer.kind,
+                            from: Some(offer.from_player_id),
                             subject: offer.subject_id,
                             beneficiary,
                             offered_tick: *tick,
@@ -128,11 +145,13 @@ impl Ledger {
     }
 
     fn step(&mut self, world: &World) {
+        let mut holding = [false; 2];
         for (id, seat) in self.report.seats.iter_mut().enumerate() {
             let Some(progress) = world.hegemony_progress(id as i32) else {
                 continue;
             };
             let economy = progress.economy;
+            holding[id] = economy.held_ticks > 0;
             let thresholds = &self.report.thresholds;
             seat.guarded_routes = economy.guarded_trade_routes;
             seat.wealth = economy.wealth;
@@ -143,6 +162,7 @@ impl Ledger {
                 .guarded_routes
                 .is_some_and(|min| seat.guarded_routes >= min)
             {
+                seat.first_guarded_tick.get_or_insert(world.tick);
                 seat.routes_met_ticks += 1;
                 seat.max_wealth_with_guard =
                     Some(seat.max_wealth_with_guard.unwrap_or(0).max(seat.wealth));
@@ -150,6 +170,28 @@ impl Ledger {
             if thresholds.wealth.is_some_and(|min| seat.wealth >= min) {
                 seat.wealth_met_ticks += 1;
             }
+            let owner = id as i32;
+            let player = &world.players[&owner];
+            let collapsed = !player.defeated
+                && player.war_weariness >= 90
+                && !world.entities.iter().any(|actor| {
+                    if actor.owner_id != owner || actor.hp <= 0 {
+                        return false;
+                    }
+                    let def = world.get_def_for_entity(actor);
+                    military(def)
+                        || def.kind == EntityKind::Building
+                            && actor.is_complete
+                            && def.production.as_ref().is_some_and(|queue| {
+                                queue
+                                    .trainable_ids
+                                    .iter()
+                                    .any(|id| world.definition(owner, id).is_some_and(military))
+                            })
+                });
+            let elapsed = &mut self.collapse_ticks[id];
+            *elapsed = if collapsed { *elapsed + 1 } else { 0 };
+            seat.max_collapse_ticks = seat.max_collapse_ticks.max(*elapsed);
         }
         for clock in world.hegemony_countdowns() {
             if let (Some(remaining), Some(hold)) =
@@ -160,34 +202,78 @@ impl Ledger {
                 seat.max_diplomacy_hold = seat.max_diplomacy_hold.max(hold - remaining);
             }
         }
-        if world.tick.is_multiple_of(64) || world.game_over.is_some() {
-            self.trade_pairs(world);
+        let sample = world.tick.is_multiple_of(64) || world.game_over.is_some();
+        let crosses_region = if sample || holding.contains(&true) {
+            self.trade_pairs(world, sample)
+        } else {
+            [false; 2]
+        };
+        for (id, seat) in self.report.seats.iter_mut().enumerate() {
+            let active = &mut self.active_hold_ticks[id];
+            *active = if holding[id] && crosses_region[id] {
+                *active + 1
+            } else {
+                0
+            };
+            seat.max_economy_hold_with_active_cart =
+                seat.max_economy_hold_with_active_cart.max(*active);
         }
     }
 
-    fn trade_pairs(&mut self, world: &World) {
+    fn trade_pairs(&mut self, world: &World, sample: bool) -> [bool; 2] {
         let mut pairs = [
             std::collections::BTreeSet::new(),
             std::collections::BTreeSet::new(),
         ];
-        for cart in world
-            .entities
-            .iter()
-            .filter(|cart| cart.hp > 0 && cart.trade_leg.is_some())
-        {
+        let mut crosses_region = [false; 2];
+        let territory = world.map.territory.as_ref();
+        let region = |id| {
+            let market = world
+                .entities
+                .get(id)
+                .filter(|e| e.hp > 0 && e.is_complete)?;
+            let (x, y) = (market.x.div_euclid(1000), market.y.div_euclid(1000));
+            territory?
+                .tile_region_indices
+                .get((y * world.map.width + x) as usize)
+        };
+        for cart in world.entities.iter().filter(|cart| {
+            cart.hp > 0
+                && cart.garrisoned_in_id.is_none()
+                && cart.action == EntityActionState::Trading
+                && cart.trade_leg.is_some()
+        }) {
             if let (Some(a), Some(b), Some(seat)) = (
                 cart.trade_home_market_id,
                 cart.trade_remote_market_id,
                 pairs.get_mut(cart.owner_id as usize),
             ) {
-                seat.insert((a.min(b), a.max(b)));
+                if sample {
+                    seat.insert((a.min(b), a.max(b)));
+                }
+                if let (Some(home), Some(remote)) = (region(a), region(b)) {
+                    crosses_region[cart.owner_id as usize] |= home != remote;
+                }
             }
         }
-        for (seat, active) in self.report.seats.iter_mut().zip(pairs) {
+        if !sample {
+            return crosses_region;
+        }
+        for ((seat, active), cross_region) in
+            self.report.seats.iter_mut().zip(pairs).zip(crosses_region)
+        {
+            seat.trade_samples += 1;
+            seat.active_trade_samples += u32::from(!active.is_empty());
+            seat.cross_region_trade_samples += u32::from(cross_region);
             seat.peak_active_trade_pairs_sampled =
                 seat.peak_active_trade_pairs_sampled.max(active.len());
         }
+        crosses_region
     }
+}
+
+fn military(def: &empire_contracts::generated::EntityDef) -> bool {
+    def.kind == EntityKind::Unit && def.tags.iter().any(|tag| tag == "military")
 }
 
 #[derive(Clone)]

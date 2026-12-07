@@ -72,6 +72,7 @@ pub(super) struct Group<'a> {
 pub(super) struct Field<'a> {
     pub blockers: Option<&'a [u32]>,
     pub reserved: &'a BTreeSet<u32>,
+    pub trade_priority: bool,
 }
 
 impl Orders {
@@ -109,14 +110,19 @@ impl Orders {
         self.last_intent = Some(intent);
         self.next_plan = view.tick.saturating_add(TACTICAL_PERIOD);
         self.claimed.clear();
-        let guarding_routes = stocks
+        let route_regions = trade.guard_regions();
+        let guarding_routes = (stocks || field.trade_priority)
             && has_trade_territory
-            && (trade.guard_regions().is_some()
+            && (route_regions.is_some()
                 || view
                     .own_entities
                     .iter()
                     .any(|actor| actor.action == EntityActionState::Trading));
-        let mut groups = groups::collect(view, stocks || intent.settle_frontier, field.reserved);
+        let mut groups = groups::collect(
+            view,
+            stocks || guarding_routes || intent.settle_frontier,
+            field.reserved,
+        );
         if stocks
             && let Some(town) = threatened_town(view)
             && let Some((index, _)) = groups
@@ -136,7 +142,7 @@ impl Orders {
             self.guard_trade(
                 view,
                 &groups,
-                trade.guard_regions(),
+                route_regions.as_deref(),
                 &mut result,
                 &mut issued,
             );
@@ -259,7 +265,7 @@ impl Orders {
         &mut self,
         view: &PlayerView,
         groups: &[Group],
-        route_regions: Option<&[String; 2]>,
+        route_regions: Option<&[&str]>,
         result: &mut Tactical,
         issued: &mut BTreeMap<u32, Issued>,
     ) {
