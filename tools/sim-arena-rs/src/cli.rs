@@ -21,6 +21,7 @@ const HELP: &str = "Usage: pnpm sim:arena:rs [--matches N] [--workers N] [--seed
   --civA ID --civB ID  Pin either or both civilizations; return legs swap seats on the same seed
   --desktop            Play desktop_v1 on a desktop map skeleton (default blackwood_pass) or map file
   --endgame            Record regional victory routes and treaty evidence in games.json
+  --registry FILE      Use a compiled content registry instead of the bundled registry
   --round-robin        Play each civilization against every other in both seats
   --map ID|FILE        Registry template ID or existing MapDocument JSON (default open_plains)
   --template ID        Alias for --map
@@ -44,6 +45,8 @@ pub struct Settings {
     desktop: bool,
     #[serde(default)]
     endgame: bool,
+    #[serde(default)]
+    registry: Option<PathBuf>,
     seed: i32,
     civ_a: Option<String>,
     civ_b: Option<String>,
@@ -89,7 +92,7 @@ fn parse(args: impl Iterator<Item = String>) -> Result<Flags, String> {
                 String::new()
             }
             "--matches" | "--workers" | "--seed" | "--civA" | "--civB" | "--size"
-            | "--difficulty" | "--map" | "--max-ticks" | "--out" | "--compare" => {
+            | "--difficulty" | "--map" | "--max-ticks" | "--out" | "--compare" | "--registry" => {
                 let value = inline.map(str::to_owned).or_else(|| args.next());
                 value
                     .filter(|s| !s.is_empty() && !s.starts_with("--"))
@@ -122,6 +125,7 @@ fn settings(flags: &Flags, previous: Option<&Settings>) -> Result<Settings, Stri
         round_robin,
         desktop,
         endgame: false,
+        registry: None,
         seed: 1000,
         civ_a: None,
         civ_b: None,
@@ -138,6 +142,9 @@ fn settings(flags: &Flags, previous: Option<&Settings>) -> Result<Settings, Stri
     s.round_robin = round_robin;
     s.desktop = desktop;
     s.endgame |= flags.contains_key("--endgame");
+    if let Some(path) = flags.get("--registry") {
+        s.registry = Some(fs::canonicalize(path).map_err(|error| format!("{path}: {error}"))?);
+    }
     if desktop && flags.contains_key("--size") {
         return Err("--desktop uses the map's authored dimensions; omit --size".into());
     }
@@ -284,7 +291,18 @@ pub fn run(args: impl Iterator<Item = String>) -> Result<(), String> {
         flags.contains_key("--resume"),
     )?;
     let s = settings(&flags, checkpoint.saved_settings())?;
-    let registry = game::registry()?;
+    let (registry, registry_hash) = if let Some(path) = &s.registry {
+        let bytes = fs::read(path).map_err(|error| format!("{}: {error}", path.display()))?;
+        (
+            Arc::new(
+                ContentRegistry::from_json(&bytes)
+                    .map_err(|e| format!("{}: {e}", path.display()))?,
+            ),
+            Some(crate::checkpoint::input_digest(bytes.as_slice())?),
+        )
+    } else {
+        (game::registry()?, None)
+    };
     // Both arenas schedule opponents in content-pack order, including tournaments.
     let civs: Vec<String> = registry
         .table("civilizations")
@@ -318,7 +336,7 @@ pub fn run(args: impl Iterator<Item = String>) -> Result<(), String> {
         ));
     };
     let jobs = schedule::fixtures(&s, &civs)?;
-    let mut results = checkpoint.prepare(&s, &civs, &jobs, map_file_hash)?;
+    let mut results = checkpoint.prepare(&s, &civs, &jobs, map_file_hash, registry_hash)?;
     let resumed = results.iter().filter(|r| r.is_some()).count();
     let fresh = jobs.len() - resumed;
     let active_workers = workers.min(fresh);
