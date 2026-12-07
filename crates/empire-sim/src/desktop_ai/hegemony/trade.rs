@@ -66,17 +66,24 @@ pub(super) fn protect_stock(view: &PlayerView, reserve: u8, commands: &mut Vec<S
 }
 
 impl Routes {
-    pub fn guard_regions(&self) -> Option<&[String; 2]> {
-        self.lane.as_ref().map(|lane| &lane.regions)
+    pub fn has_lane(&self) -> bool {
+        self.lane.is_some()
+    }
+
+    pub fn guard_regions(&self) -> Option<Vec<&str>> {
+        let lane = self.lane.as_ref()?;
+        let mut regions: BTreeSet<_> = lane.regions.iter().map(String::as_str).collect();
+        regions.extend(self.watch.visited_regions());
+        Some(regions.into_iter().collect())
     }
 
     pub fn survey_at(&self) -> Option<&Vec2i> {
         self.survey_at.as_ref()
     }
 
-    pub fn observe_crossings(&mut self, view: &PlayerView) {
+    pub fn observe_crossings<'a>(&mut self, cart_region: impl Fn(u32) -> Option<&'a str>) {
         if let Some(lane) = &self.lane {
-            self.watch.note_crossings(view, lane, &self.carts);
+            self.watch.note_crossings(lane, &self.carts, cart_region);
         }
     }
 
@@ -87,10 +94,17 @@ impl Routes {
         market_age_cost: Option<&ResourceBundle>,
         commands: &mut Vec<SimCommand>,
     ) {
-        let holding = view
+        let ledger = view
             .hegemony_progress
             .as_ref()
-            .is_some_and(|progress| progress.economy.held_ticks > 0);
+            .map(|progress| &progress.economy);
+        let holding = ledger.is_some_and(|progress| progress.held_ticks > 0);
+        let first_guarded = ledger.is_some_and(|progress| progress.guarded_trade_routes >= 1);
+        let route_limit = if first_guarded {
+            personality.caravans
+        } else {
+            1
+        };
         let home: Vec<_> = view
             .own_entities
             .iter()
@@ -109,6 +123,7 @@ impl Routes {
             .is_some_and(|lane| !lane.active(view, regions))
         {
             self.lane = None;
+            self.carts.clear();
             self.next_survey = view.tick;
             self.watch = Watch::default();
             self.staging = None;
@@ -152,7 +167,7 @@ impl Routes {
             return;
         };
         self.survey_at = None;
-        if self.carts.len() < usize::from(personality.caravans)
+        if self.carts.len() < usize::from(route_limit)
             && let Some(at) = lane.markets.iter().find(|tile| {
                 !view.is_explored(tile.x, tile.y)
                     && !home.iter().any(|market| {
@@ -167,8 +182,24 @@ impl Routes {
                 y: at.y * 1000 + 500,
             });
         }
-        let quality = |from: &VisibleEntityView, to: &VisibleEntityView| {
-            let (from, to) = (point(from), point(to));
+        let networks = commercial_networks(view);
+        let connected = |home: u32, remote: u32| {
+            networks.iter().any(|group| {
+                group.entity_ids.len() > 1
+                    && group.entity_ids.contains(&home)
+                    && group.entity_ids.contains(&remote)
+            })
+        };
+        let reachable = |source: &VisibleEntityView, remote: &VisibleEntityView| {
+            remote.owner_id != view.player_id
+                || view.resolved_defs.get(&remote.def_id).is_some_and(domestic)
+                || connected(source.id, remote.id)
+        };
+        let quality = |source: &VisibleEntityView, remote: &VisibleEntityView| {
+            if !reachable(source, remote) {
+                return None;
+            }
+            let (from, to) = (point(source), point(remote));
             let length = distance(&from, &to);
             if length >= TRADE_RANGE.pow(2)
                 && matches!(
@@ -199,6 +230,9 @@ impl Routes {
                 };
                 if actor.owner_id == view.player_id {
                     domestic(def)
+                        || networks.iter().any(|group| {
+                            group.entity_ids.len() > 1 && group.entity_ids.contains(&actor.id)
+                        })
                 } else if actor.owner_id < 0 {
                     def.is_trade_waystation == Some(true) || tagged(view, &def.id, "neutral_market")
                 } else {
@@ -238,6 +272,9 @@ impl Routes {
         for actor in view.own_entities.iter().filter(|actor| {
             cart(actor) && actor.action != EntityActionState::Moving && !stopped.contains(&actor.id)
         }) {
+            if used.len() >= usize::from(route_limit) {
+                break;
+            }
             // Keep working routes when another market becomes available. Watch releases
             // the assignment if the cart stalls or leaves the guarded corridor.
             if self.carts.contains_key(&actor.id) {
@@ -246,7 +283,7 @@ impl Routes {
             let choice = remotes
                 .iter()
                 .filter_map(|market| {
-                    let start = dispatch::closest_home(&home, &point(actor), &point(market))?;
+                    let start = dispatch::closest_home(&home, &point(actor), market, reachable)?;
                     let key = pair(start.id, market.id);
                     let score = quality(start, market)?;
                     (!used.contains(&key) && available(start.id, market.id))
@@ -265,18 +302,22 @@ impl Routes {
                     target_market_id,
                 });
             } else if self.staging.is_none()
-                && self.watch.needs_alternative_market()
-                && let Some((stage, order)) =
-                    dispatch::stage(view, actor, &home, &remotes, quality, |a, b| {
-                        !used.contains(&pair(a, b)) && available(a, b)
-                    })
+                && let Some((stage, order)) = dispatch::stage(
+                    view,
+                    actor,
+                    &home,
+                    &remotes,
+                    quality,
+                    |a, b| !used.contains(&pair(a, b)) && available(a, b),
+                    reachable,
+                )
             {
                 used.insert(stage.pair);
                 self.staging = Some(stage);
                 commands.push(order);
             }
         }
-        if holding {
+        if holding || !first_guarded && !used.is_empty() {
             // Keep spare carts working through the countdown without spending its stockpile.
             return;
         }
@@ -294,16 +335,24 @@ impl Routes {
                 Some((point(from), point(to)))
             })
             .collect();
+        let ready_pair = home.iter().any(|source| {
+            remotes.iter().any(|remote| {
+                available(source.id, remote.id)
+                    && !used.contains(&pair(source.id, remote.id))
+                    && quality(source, remote).is_some()
+            })
+        });
         if view.hegemony_progress.as_ref().is_none_or(|progress| {
             progress.economy.guarded_trade_routes < i32::from(personality.caravans)
-        }) && !commands
-            .iter()
-            .any(|order| matches!(order, SimCommand::Build { .. }))
+        }) && (first_guarded || !ready_pair)
+            && !commands
+                .iter()
+                .any(|order| matches!(order, SimCommand::Build { .. }))
             && let Some(build) = market::expand(
                 view,
                 lane,
                 first,
-                personality.caravans,
+                route_limit,
                 self.watch.needs_alternative_market(),
                 &mut self.construction,
                 &active_roads,
@@ -313,7 +362,21 @@ impl Routes {
             commands.push(build);
             return;
         }
-        if self.carts.len() >= usize::from(personality.caravans) {
+        if used.len() >= usize::from(route_limit) {
+            return;
+        }
+        if !first_guarded
+            && (view
+                .own_entities
+                .iter()
+                .any(|actor| cart(actor) && !stopped.contains(&actor.id))
+                || home.iter().any(|market| {
+                    market.production_queue.iter().any(|item| {
+                        item.kind == ProductionQueueItemViewKind::Unit
+                            && tagged(view, &item.id, "trade")
+                    })
+                }))
+        {
             return;
         }
         if commands.iter().any(|order| {
@@ -416,6 +479,19 @@ fn unlock_market(
 
 fn live(actor: &VisibleEntityView) -> bool {
     actor.hp > 0 && actor.is_complete && actor.garrisoned_in_id.is_none()
+}
+
+fn commercial_networks(view: &PlayerView) -> &[empire_contracts::generated::DesktopHudNetwork] {
+    view.desktop_city
+        .as_ref()
+        .filter(|city| {
+            city.rules
+                .as_ref()
+                .and_then(|rules| rules.network.as_ref())
+                .is_some_and(|rule| rule.trade_bonus_per_node_bps > 0)
+        })
+        .and_then(|city| city.mechanics.as_ref()?.networks.as_deref())
+        .unwrap_or_default()
 }
 
 fn domestic(def: &EntityDef) -> bool {
