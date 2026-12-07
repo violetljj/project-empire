@@ -59,6 +59,7 @@ def create(identity, stage, threads, livery=False):
     camel=key in ("camel_rider","imperial_camel")
     heavy=key in ("knight","imperial_camel")
     if camel: bind,legs,heights,cache=dromedary.camel_body(stage)
+    repaired=east and livery and key in {"knight","scout_cavalry","carbine_dragoon"}
     human,donor=cavalry.open_human(threads)
     dye,_=make_atlas("Woven regimental field",("team",))
     rider=gear.riding_coat(donor,human,dye,east)
@@ -76,6 +77,9 @@ def create(identity, stage, threads, livery=False):
         mount.seat_rider(donor,True)
     else:
         body,bind,point=mount.load_horse(False)
+        if repaired and heavy:
+            from task274_cavalry_repair import dark_horse
+            dark_horse(body)
         seat_hock_weights(body)
         mount.reduce(body,2240 if key=="cavalry_archer" else 2340)
         # The captured cheek is on the head, not the withers. A few source
@@ -121,12 +125,18 @@ def create(identity, stage, threads, livery=False):
         tack+=solid_parts(rigging,False,stage)
     else:
         tack=horse_tack(body,point,seat,width,measure_boots(rider),bind,frames,False,stage)
-        textile=gear.national_rug(body,seat,dye,east)
-        if livery:
-            wardrobe.hem(textile,dye,16,east,heavy)
-            if heavy:
-                tack.append(wardrobe.chamfron(body))
         old=tack.pop(0)
+        textile=[]
+        if repaired and heavy:
+            from task274_cavalry_repair import barding
+            textile=barding(body,seat,dye)
+        elif not (repaired and key=="scout_cavalry"):
+            rug=gear.national_rug(body,seat,dye,east)
+            if livery:
+                wardrobe.hem(rug,dye,16,east,heavy)
+            textile.append(rug)
+        if livery and heavy:
+            textile.append(wardrobe.chamfron(body))
         bpy.data.objects.remove(old,do_unlink=True)
         for part in tack[:]:
             if " · Decal" in part.name or "ManePennant" in part.name:
@@ -134,7 +144,7 @@ def create(identity, stage, threads, livery=False):
                 bpy.data.objects.remove(part,do_unlink=True)
             elif "Leather and fittings" in part.name:
                 remove_pennant(part)
-        tack.append(textile)
+        tack.extend(textile)
     palms={s:palm(frames,s) for s in ("R","L")}
     kit=gear.fittings(frames,bind,dye,stage,east,heavy,key,livery)
     bags=UnitMesh("Saddle furniture")

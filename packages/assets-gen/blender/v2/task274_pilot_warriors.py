@@ -7,7 +7,6 @@ from tempfile import TemporaryDirectory
 
 sys.dont_write_bytecode=True
 HERE=Path(__file__).resolve().parent
-sys.dont_write_bytecode=True
 sys.path[:0]=[str(HERE),str(HERE.parents[1]/"vat")]
 
 import bpy
@@ -43,9 +42,9 @@ class Wardrobe:
     PIGMENTS = {
         "tar_wool":("6e7366","wool"), "felt_bone":("c3ac86","wool"), "fur_base":("9f896c","wool"),
         "fur_dark":("594c3e","wool"), "fur_tip":("c0ad92","wool"), "hide":("775239","leather"),
-        "black_iron":("596168","iron"), "dark_oboe":("46413d","iron"),
+        "ruddy_beard":("563b2b","wool"), "black_iron":("838b8d","iron"), "dark_oboe":("46413d","iron"),
         "jaguar_ochre":("bd863f","leather"), "jaguar_belly":("d9bd82","wool"),
-        "jaguar_spots":("3e3428","wool"), "cotton_armor":("d4bd92","linen"),
+        "jaguar_spots":("211b15","wool"), "cotton_armor":("d4bd92","linen"),
         "warm_feather":("ab5946","wool"), "reed_green":("52785d","wool"),
         "team":("e2e2e2","wool"),
     }
@@ -61,6 +60,11 @@ class Wardrobe:
     def tunic(self,rig,role,east,cloth,dye,rows,weights):
         color="tar_wool" if self.nordic else "cotton_armor"
         trims=("fur_dark",color,color,"fur_dark","fur_dark",color,color,color,color,"felt_bone")
+        if self.nordic:
+            rows=[[(x*(1.03 if z<1.11 else 1.22),y,z) for x,y,z in row] for row in rows]
+        else:
+            trims=("fur_dark",color,color,"fur_dark","fur_dark",color,
+                   "jaguar_ochre","jaguar_ochre","jaguar_belly","felt_bone")
         return panel("Long wool tunic" if self.nordic else "Padded banded cotton",
                      rows,trims,rig,cloth,weights)
 
@@ -79,8 +83,10 @@ class Wardrobe:
         else:
             plume(kit)
             hunting_pelt(kit)
+            patterned_chest(kit,bodice)
         national_badge(kit,self.rig,self.reference,self.fitting,role,False,
-                       replace_shield=True,badge=wolf_mark if self.nordic else sun_mark)
+                       replace_shield=True,badge=wolf_mark if self.nordic else sun_mark,
+                       shield_extent=.314 if self.nordic else .266)
         hand_gear(kit,self.nordic)
 
 
@@ -107,14 +113,23 @@ def sun_mark(brush,centre,normal,right,up):
 
 def nordic_cap(kit):
     head=kit.brush("Head")
-    head.loft(((0,.022,1.663,.121,.137),(0,.034,1.701,.151,.151),
-               (0,.048,1.780,.107,.120),(0,.055,1.835,.041,.051)),
-              "black_iron",20)
-    head.loft(((0,.025,1.687,.152,.151),(0,.033,1.700,.153,.153),
-               (0,.036,1.714,.144,.149)), "dark_oboe",20,(False,False))
-    head.plate([(-.115,-.079,1.699),(-.075,-.127,1.704),(0,-.134,1.693),
-                (.075,-.127,1.704),(.115,-.079,1.699),(.032,-.108,1.639),
-                (0,-.143,1.599),(-.032,-.108,1.639)],(0,.011,0),"dark_oboe")
+    head.loft(((0,.030,1.719,.124,.142),(0,.037,1.744,.151,.153),
+               (0,.042,1.793,.137,.139),(0,.049,1.849,.102,.110),
+               (0,.053,1.887,.045,.052),(0,.053,1.897,.013,.018)),
+              "black_iron",18)
+    head.loft(((0,.030,1.720,.139,.148),(0,.033,1.744,.151,.153)),
+               "dark_oboe",18,(False,False))
+    head.plate([(-.026,-.124,1.745),(.026,-.124,1.745),(.026,-.145,1.662),
+                (.014,-.150,1.623),(-.014,-.150,1.623),(-.026,-.145,1.662)],
+               (0,.010,0),"black_iron")
+    for sign in (-1,1):
+        head.plate([(sign*x,y,z) for x,y,z in
+                    ((.069,-.097,1.645),(.105,-.063,1.660),(.113,.009,1.622),
+                     (.076,-.032,1.512),(.038,-.095,1.492),(.027,-.122,1.576))],
+                   (0,.014,0),"ruddy_beard")
+    head.plate([(-.061,-.133,1.588),(0,-.135,1.572),(.064,-.131,1.588),
+                (.048,-.119,1.531),(0,-.117,1.493),(-.052,-.120,1.529)],
+               (0,.012,0),"ruddy_beard")
 
 
 def fur_yoke(kit):
@@ -123,26 +138,39 @@ def fur_yoke(kit):
     for i in range(count):
         def p(j,outer):
             a=tau*j/count
-            r=.195+.083*abs(sin(a)) if outer else .113
-            depth=.178 if outer else .092
+            r=.207+.129*abs(sin(a)) if outer else .115
+            depth=.222 if outer else .094
             return (r*sin(a),.018-depth*cos(a),
                     1.382+.109*(not outer)+.021*sin(5*a)+.011*cos(9*a))
         a,b,c,d=p(i,False),p(i+1,False),p(i+1,True),p(i,True)
         chest.plate([a,b,c,d],(0,0,.014),"fur_base" if i%3 else "fur_dark")
         tip=Vector(c).lerp(Vector(d),.5)
-        tip.z-=.081+.032*sin(i*3.7)
+        tip.z-=.103+.033*sin(i*3.7)
         chest.plate([c,d,tip],(0,0,.006),"fur_tip" if i%3==1 else "fur_base")
 
 
 def plume(kit):
     head=kit.brush("Head")
-    head.loft(((0,.025,1.669,.123,.141),(0,.035,1.717,.146,.149),
-               (0,.049,1.785,.103,.111),(0,.058,1.827,.052,.059)),"jaguar_ochre",20)
-    for side in (-1,1):
-        x=side*.114
-        head.jewel((x,.021,1.78),(.061,.041,.059),"jaguar_ochre")
-        head.jewel((x,-.012,1.783),(.037,.014,.036),"jaguar_spots")
-    head.loft(((0,.027,1.686,.152,.151),(0,.029,1.709,.149,.148)),"brass",20,(False,False))
+    # A rounded spotted hood runs behind the cheeks. The muzzle is built above
+    # the face: an open jaw, not an opaque painted mask over the wearer.
+    head.loft(((0,.077,1.746,.127,.120),(0,.079,1.800,.161,.140),
+               (0,.064,1.850,.137,.133),(0,.049,1.886,.081,.093)),"jaguar_ochre",18)
+    for sign in (-1,1):
+        head.jewel((sign*.130,.018,1.870),(.053,.039,.057),"jaguar_ochre")
+        head.jewel((sign*.130,-.012,1.876),(.032,.016,.036),"jaguar_spots")
+        cheek=[(sign*x,y,z) for x,y,z in ((.066,-.122,1.808),(.152,-.056,1.832),
+              (.155,.055,1.792),(.135,.048,1.665),(.105,-.038,1.632),(.106,-.107,1.746))]
+        head.plate(cheek,(0,.014,0),"jaguar_ochre")
+        head.jewel((sign*.067,-.161,1.806),(.023,.013,.017),"jaguar_spots")
+        head.rod((sign*.071,-.179,1.754),(sign*.068,-.173,1.705),.012,.003,"felt_bone",6)
+        skull_dot=[(sign*x,y,z) for x,y,z in ((.123,-.071,1.844),(.141,-.070,1.859),
+                    (.152,-.045,1.849),(.143,-.048,1.824))]
+        head.plate(skull_dot,(0,.004,0),"jaguar_spots")
+    muzzle=[(-.143,-.086,1.806),(-.095,-.186,1.790),(-.057,-.215,1.774),
+            (.057,-.215,1.774),(.095,-.186,1.790),(.143,-.086,1.806)]
+    head.plate(muzzle,(0,.015,.047),"jaguar_ochre")
+    head.plate([(-.050,-.215,1.785),(.050,-.215,1.785),(.026,-.220,1.753),(-.027,-.220,1.753)],
+               (0,.008,.010),"jaguar_spots")
     for i in range(-4,5):
         top=2.199-.059*abs(i)**.8
         root=Vector((.021*i,.044,1.772))
@@ -153,7 +181,7 @@ def plume(kit):
         head.plate([root,bend-width,shaft-width*.73,tip,shaft+width*.73,bend+width],
                    (0,.012,0),"team" if i not in (-4,-2,2,4) else "reed_green")
         head.rod(root,shaft,.006,.0034,"felt_bone",5,(False,False))
-    head.jewel((0,-.104,1.746),(.051,.015,.049),"brass")
+
 
 
 def hunting_pelt(kit):
@@ -171,6 +199,25 @@ def hunting_pelt(kit):
                 points=[at(u+.122+.063*cos(a),v+.103+.056*sin(a))+Vector((0,.012,0))
                         for a in (tau*k/7 for k in range(7))]
                 fabric_face(back,points,[tuple(range(7))[::side]],"jaguar_spots")
+
+
+def patterned_chest(kit,bodice):
+    from villagers.workwear_parts import surface_tree
+    tree=surface_tree(bodice)
+    torso=kit.brush("Chest")
+    for row,z in enumerate((1.17,1.245,1.32,1.395)):
+        for col,x in enumerate((-.105,-.024,.060,.132)):
+            x+=.013*sin(row*3+col*7)
+            points=[]
+            for i in range(8):
+                a=i*tau/8
+                px=x+.030*cos(a)*(1+.15*sin(3*a+row))
+                pz=z+.025*sin(a)
+                hit,_,_,_=tree.ray_cast(Vector((px,-.6,pz)),Vector((0,1,0)),1.0)
+                if hit is not None:
+                    points.append(hit+Vector((0,-.007,0)))
+            if len(points)==8:
+                fabric_face(torso,points,[tuple(range(8))],"jaguar_spots")
 
 
 def hand_gear(kit,nordic):
@@ -205,20 +252,20 @@ def pose_asset(raw,speed,stage,*,brace=False):
     bpy.ops.import_scene.gltf(filepath=str(raw),merge_vertices=False)
     rig=next(o for o in scene.objects if o.type=="ARMATURE")
     body=next(o for o in scene.objects if o.type=="MESH")
+    pace_walk(rig,body,speed)
+    clips={"walk"}
     if brace:
         brace_action(rig)
-        clip="brace"
-    else:
-        pace_walk(rig,body,speed)
-        clip="walk"
+        clips.add("brace")
     select(body,rig)
     paced=stage/"motion.glb"
     bpy.ops.export_scene.gltf(filepath=str(paced),export_format="GLB",use_selection=True,
         export_animations=True,export_skins=True,export_animation_mode="NLA_TRACKS",
         export_force_sampling=True,export_anim_slide_to_zero=True)
-    copy_actions(raw,paced,{clip})
-    if clip not in {a["name"] for a in Glb(raw).document["animations"]}:
-        raise ValueError(f"Missing {clip} from the new pilot tracks")
+    generated={a["name"] for a in Glb(paced).document["animations"]}
+    if not clips <= generated:
+        raise ValueError(f"Missing {clips-generated} from the new pilot tracks")
+    copy_actions(raw,paced,clips)
 
 
 def pace_walk(rig,body,speed):
@@ -236,7 +283,7 @@ def pace_walk(rig,body,speed):
         strip.action_frame_end += 1
         strip.action_frame_start = 1
         strip.frame_start = 1
-    march(rig,body,speed)
+    march(rig,body,speed,upright=True)
 
 
 def brace_action(rig):

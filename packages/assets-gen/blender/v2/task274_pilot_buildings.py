@@ -3,7 +3,7 @@ from functools import partial
 from math import cos, sin, tau
 
 from building_fittings import banner, foundation, team_cloth
-from mesh import beam, box, material, mesh, plain
+from mesh import beam, box, material, mesh, plain, tube
 from task241.identity_centers_forms import gable
 from task271_desert_kit import wall
 
@@ -22,6 +22,30 @@ def shield(x,y,z,radius,angle,wood,iron):
     return boss
 
 
+def bulged_stave_wall(name,x,y,width,thickness,foot,mat,*,height=.65):
+    # Convex plank wall: outboard at the waist, tucked under eave and sill.
+    rings=((.0,0),(.17,.066),(.40,.083),(.65,.012))
+    pts=[(x+sx*width/2,y+sy*thickness/2-amount,foot+z*height/.65)
+         for z,amount in rings for sx,sy in ((-1,-1),(1,-1),(1,1),(-1,1))]
+    quads=[(4*k+i,4*k+(i+1)%4,4*(k+1)+(i+1)%4,4*(k+1)+i)
+           for k in range(3) for i in range(4)]
+    return mesh(name,pts,[(3,2,1,0),*quads,(12,13,14,15)],mat)
+
+
+def carved_crossheads(x,y,mat):
+    # Paired finials follow the bargeboards and face away from one another.
+    profile=((.09,1.74),(.15,1.96),(.29,2.035),(.40,1.99),(.45,1.919),
+             (.36,1.917),(.411,1.884),(.309,1.880),(.243,1.842),(.197,1.734))
+    for side in (-1,1):
+        vertices=[(x+dx,y+side*a,z) for dx in (-.028,.028) for a,z in profile]
+        n=len(profile)
+        faces=[tuple(range(n)),tuple(reversed(range(n,2*n)))]
+        faces.extend((j,n+j,n+(j+1)%n,(j+1)%n) for j in range(n))
+        if side<0:
+            faces=[tuple(reversed(f)) for f in faces]
+        mesh("Split dragon-head rake carving",vertices,faces,mat)
+
+
 def mead_hall(fp,work):
     soil=material("terrain_talus")
     stone=material("stone_rough")
@@ -36,9 +60,9 @@ def mead_hall(fp,work):
     wall("Battered granite hall foot",0,.16,2.66,1.54,.057,base,stone,taper=.065)
     # The entrance is a real recessed bay between the staves.
     for s in (-1,1):
-        box("Seaward stave wall beside entrance",(s*.73,-.56,.49),(.97,.139,.67),plank,bevel=.014)
+        bulged_stave_wall("Convex seaward staves",s*.73,-.56,.97,.139,base,plank)
         box("End wall of split staves",(s*1.21,.16,.49),(.137,1.43,.68),plank,bevel=.015)
-    box("Landward wind screen",(0,.82,.50),(2.44,.108,.69),plank)
+    bulged_stave_wall("Curved leeward staves",0,.82,2.44,.108,base,plank)
     box("Opaque back of central hearth",(0,.30,.48),(1.10,.11,.67),shade)
     box("Stone threshold to open bay",(0,-.68,.137),(.73,.58,.145),stone,bevel=.025)
     for y in (-.60,.82):
@@ -46,11 +70,13 @@ def mead_hall(fp,work):
             beam("Hand split upright", (x,y,.14),(x-.015*sin(2*j),y,.88),.082,.083,bark,bevel=.010)
         beam("Continuous wind tie",(-1.26,y,.817),(1.26,y,.817),.091,.111,bark)
     for x in (-1.28,1.28):
+        carved_crossheads(x,.14,bark)
         for side in (-1,1):
             beam("Crossed gable rakes",(x,.14+side*.884,.775),(x,.14-side*.140,1.92),.079,.092,bark)
-    gable("Pitch-dark split roof deck",(0,.14),2.69,1.88,.823,.859,shingle,upsweep=.085)
-    gable("Cut turf blanket",(0,.14),2.52,1.80,.965,.792,turf,upsweep=.062)
-    beam("Heavy ridge tree",(-1.35,.14,1.736),(1.39,.14,1.748),.10,.09,plank)
+    gable("Pitch-dark split roof deck",(0,.14),2.69,1.88,.823,.859,shingle,upsweep=.188)
+    gable("Cut turf blanket",(0,.14),2.52,1.80,.965,.792,turf,upsweep=.188)
+    ridge=[(x,.14,1.737+.209*(abs(x)/1.39)**1.8) for x in (-1.39,-1.04,-.69,-.35,0,.35,.69,1.04,1.39)]
+    tube("Bent keel-like ridge timber",ridge,.055,plank,sides=7)
     for index,x in enumerate((-.98,-.68,.68,.98)):
         shield(x,-.693,.53+sin(index*4)*.035,.143,0,bark,iron)
     for side in (-1,1):
@@ -65,35 +91,48 @@ def pyramid(stage,fp,work):
     seam=material("stone_ashlar")
     chalk=material("plaster_lime")
     ink=plain("Doorway into unlit temple",(.024,.020,.016),.97)
-    terra=plain("Ground iron-oxide stuc",(.37,.096,.052),.89)
-    blue=plain("Turquoise mineral inlay",(.09,.27,.215),.82)
-    ochre=plain("Yellow ground around the altar",(.54,.304,.10),.82)
-    foundation("Limestone precinct",fp,.084,seam)
+    terra=plain("Ground iron-oxide stuc",(.55,.069,.029),.89)
+    blue=plain("Turquoise mineral inlay",(.035,.43,.319),.82)
+    ochre=plain("Yellow ground around the altar",(.66,.34,.035),.82)
+    foundation("Weight-bearing limestone precinct",fp,.162,seam)
+    box("Wide talus-cut stone socle",(0,.19,.158),(2.79,2.37,.143),seam,bevel=.018)
     origin_y=.23
     for i in range(stage):
         width=2.69-i*.520
         depth=2.29-i*.393
-        floor=.076+i*.333
+        floor=.147+i*.333
         ceiling=floor+.333
         wall("Battered stone terrace",0,origin_y,width,depth,floor,ceiling,cut,taper=.047)
         box("Drip edge on separate stone course",(0,origin_y,ceiling-.022),(width-.030,depth-.030,.067),chalk,bevel=.013)
+        # Full-length applied mineral bands continue around each return.
+        y=origin_y-depth/2
+        for n,(mat,ht) in enumerate(((terra,.040),(ochre,.028),(blue,.036))):
+            rim_width=width-.039+n*.021
+            rim_depth=depth-.041+n*.018
+            z=ceiling-.063-n*.034
+            box("Wraparound band of mineral stuc",(0,origin_y,z),
+                (rim_width,rim_depth,ht),mat,bevel=0)
         for side in (-1,1):
-            x=side*(width*.33)
-            for j in range(3):
-                width_f=(.112 if j%2 else .151)
-                box("Alternating ochre and cinnabar frieze",(x+side*.145*j,origin_y-depth/2+.034,ceiling-.079),
-                    (width_f,.027,.063),(terra,blue,ochre)[j],bevel=.004)
-    level=.076+stage*.333
+            for n in range(3):
+                x=side*(.47+(.12+n*.15)*(width-.65)/2)
+                box("Stepped turquoise fret tile",(x,y-.018,ceiling-.041),(.071,.027,.036),blue,bevel=0)
+    level=.147+stage*.333
     crown=2.69-(stage-1)*.520
     step_count=4*stage
     y_back=.17
     for step in range(step_count):
         end=y_back-1.50*(1-step/step_count)
-        z=.076+(level-.076)*(step+1)/step_count
+        z=.147+(level-.147)*(step+1)/step_count
         box("Individual worn stair nosing",(0,end+.065,(z+.071)/2),
-            (.66,.154,z-.071),cut if step%4 else seam,bevel=.009 if stage<4 else 0)
-    for x in (-.390,.390):
-        beam("Limestone stair cheek",(x,-1.34,.151),(x,.145,level+.045),.132,.131,cut,bevel=.015)
+            (.66,.154,z-.071),cut if step%4 else seam,bevel=0)
+    for x in (-.413,.413):
+        y0,y1=-1.40,.173
+        # The sloping wall has exposed stone sides and a separately capped top.
+        verts=[(x+s*.081,y,z) for s in (-1,1)
+               for y,z in ((y0,.145),(y1,.145),(y1,level+.134),(y0,.286))]
+        mesh("Solid raised stair balustrade",verts,
+             [(3,2,1,0),(4,5,6,7),(0,1,5,4),(1,2,6,5),(2,3,7,6),(3,0,4,7)],cut,bevel=.011)
+        beam("Cap of the stair balustrade",(x,y0,.295),(x,y1,level+.148),.185,.073,ochre,bevel=.008)
         box("Pigmented foot of stair",(x,-1.30,.138),(.185,.23,.155),terra,bevel=.011)
     if stage==1:
         box("Low sacrificial table with corners",(0,.31,level+.128),(.64,.57,.255),chalk,bevel=.014)
@@ -121,7 +160,20 @@ def farm(fp,work):
     water=plain("Upland irrigation channel",(.073,.192,.168),.40)
     leaves=plain("Maize leaves",(.17,.33,.055),.85)
     pale=plain("Maize tops in afternoon sun",(.275,.342,.075),.76)
-    foundation("Low rocky skirt exactly on the plot boundary",fp,.055,base)
+    w,d=fp
+    banks=((-.5*d,.018),(-.35*d,.067),(-.10*d,.23),(.19*d,.42),(.5*d,.586))
+    # The cut banks become continuous ground on both sides and behind the
+    # terraces. Preserve flat source origin at the downhill toe.
+    verts=[]
+    for y,z in banks:
+        verts.extend(((-w/2,y,0),(-w/2,y,z-.012),(-w*.427,y,z+.015),
+                      (w*.428,y,z+.014),(w/2,y,z-.012),(w/2,y,0)))
+    faces=[(6*i+j,6*i+j+1,6*(i+1)+j+1,6*(i+1)+j) for i in range(4) for j in (0,1,3,4)]
+    faces.extend(((0,1,2,3,4,5),(29,28,27,26,25,24),(0,5,29,24)))
+    for i in range(4):
+        a=6*i
+        faces.append((a+2,a+3,a+9,a+8))
+    mesh("Continuous cut slope and earth shoulders",verts,faces,base)
     for tier in range(3):
         y=-.884+.83*tier
         z=.13+.203*tier
