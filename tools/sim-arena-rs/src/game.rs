@@ -1,5 +1,6 @@
 //! Each job owns a native engine. Workers share the registry and the batch's optional fixed map.
 mod losses;
+mod fourth_pair;
 mod map_document;
 
 use crate::cli::Job;
@@ -180,9 +181,11 @@ fn observe(
                     || hud.capture_totals.is_some()
                     || hud.temples.is_some()
                     || hud.landing_count.is_some()
+                    || hud.subvert.is_some() || hud.chain.is_some()
                     || !water_anchors[id].is_empty())
             {
                 let usage = result.mechanics.get_or_insert_with(Default::default);
+                fourth_pair::observe(world, id as i32, &hud, usage);
                 if let Some(fame) = &hud.fame {
                     usage.fame_earned = fame.earned;
                     usage.raids = fame.raid_count;
@@ -340,6 +343,7 @@ fn play(
     let mut engine = Engine::new_live(Arc::clone(&registry), config).map_err(|e| e.to_string())?;
     let (observer, losses) = losses::Observer::new();
     engine.add_system(observer);
+    let endgame = job.endgame.then(|| crate::endgame::attach(&mut engine));
     let mut seats = [&job.civ_a, &job.civ_b].map(|civ| SeatResult {
         civ: civ.clone(),
         age_ticks: Default::default(),
@@ -381,6 +385,7 @@ fn play(
     } else {
         None
     };
+    let endgame = endgame.map(|observer| observer.finish(engine.world()));
     drop(engine);
     for observation in losses {
         match observation {
@@ -404,6 +409,7 @@ fn play(
         state_hash,
         replay_check,
         final_scores,
+        endgame,
         seats,
         outcome,
     })

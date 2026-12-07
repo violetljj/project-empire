@@ -19,9 +19,15 @@ pub(crate) struct CityView {
     pub city: CityPlayerView,
     pub places: BTreeMap<u32, CityEntityView>,
     pub workplaces: BTreeMap<String, ResourceType>,
+    pub(super) timber_quote: i32,
     pub available: BTreeSet<String>,
     pub blocked: BTreeSet<String>,
     pub(super) unavailable_recruits: BTreeSet<String>,
+    pub(super) studies: Vec<super::study::Study>,
+    pub(super) standard_age: Option<(
+        empire_contracts::generated::AgeId,
+        empire_contracts::generated::ResourceBundle,
+    )>,
     pub mechanics: Option<DesktopHudMechanics>,
     pub rules: Option<Arc<empire_contracts::generated::CivMechanics>>,
     pub livestock_costs: BTreeMap<String, LivestockCost>,
@@ -94,10 +100,11 @@ pub(crate) fn observe(world: &World, view: &PlayerView) -> Option<CityView> {
         })
         .collect();
     let rules = mechanics::civilization_rules(world, owner);
-    let unavailable_recruits = if rules
-        .as_ref()
-        .is_some_and(|r| r.mechanics.landing_buff.is_some() || r.mechanics.capture.is_some())
-    {
+    let unavailable_recruits = if rules.as_ref().is_some_and(|r| {
+        r.mechanics.landing_buff.is_some()
+            || r.mechanics.capture.is_some()
+            || r.mechanics.refit.is_some()
+    }) {
         view.resolved_defs
             .values()
             .filter(|d| {
@@ -126,6 +133,14 @@ pub(crate) fn observe(world: &World, view: &PlayerView) -> Option<CityView> {
         .collect();
     Some(CityView {
         city: residents.player_view(owner),
+        timber_quote: crate::economy::effective_market_prices(
+            &world.market_prices,
+            view.doctrine_id
+                .as_deref()
+                .and_then(|id| world.table_row("doctrines", id))
+                .is_some_and(|row| row["marketNoPricePenalty"].as_bool() == Some(true)),
+        )
+        .wood,
         places,
         workplaces: residents
             .workplace_kinds()
@@ -137,6 +152,16 @@ pub(crate) fn observe(world: &World, view: &PlayerView) -> Option<CityView> {
             .into_iter()
             .chain(disabled.into_iter().map(str::to_owned))
             .collect(),
+        studies: rules
+            .as_ref()
+            .filter(|r| r.mechanics.patent.is_some())
+            .map_or_else(Vec::new, |r| {
+                super::study::offers(world, view, &r.mechanics)
+            }),
+        standard_age: rules
+            .as_ref()
+            .filter(|r| r.mechanics.fortification.is_some() && r.mechanics.age_progress.is_none())
+            .and_then(|_| super::study::standard_age(world, view)),
         mechanics: mechanics::hud(world, owner),
         rules: rules
             .as_ref()

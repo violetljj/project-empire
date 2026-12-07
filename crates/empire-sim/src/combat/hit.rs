@@ -313,6 +313,13 @@ pub(super) fn deal_damage(
     let owner = target.owner_id;
     if target.hp <= 0
         || hit.damage <= 0
+        || crate::mechanics::subvert::prevents_hit(
+            world,
+            hit.source_id
+                .or_else(|| hit.projectile.map(|p| p.source_entity_id)),
+            hit.owner_id,
+            hit.target_id,
+        )
         || treaty_protects(world, hit.owner_id, owner)
         || world
             .players
@@ -323,6 +330,12 @@ pub(super) fn deal_damage(
     }
     hit.damage =
         crate::regiments::battle::scale_damage(world, hit.source_id, hit.target_id, hit.damage);
+    hit.damage = crate::mechanics::district::scale_damage(
+        world,
+        hit.source_id
+            .or_else(|| hit.projectile.map(|p| p.source_entity_id)),
+        hit.damage,
+    );
     let def = world.get_def_for_entity(target);
     let kind = def.kind;
     let shelter = def.gatherer.is_some()

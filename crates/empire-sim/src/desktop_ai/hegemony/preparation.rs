@@ -1,4 +1,4 @@
-use std::ops::RangeInclusive;
+use std::{collections::BTreeSet, ops::RangeInclusive};
 
 use empire_contracts::{
     generated::{
@@ -45,6 +45,7 @@ pub(super) fn mobilize(
     view: &PlayerView,
     reserve: u8,
     orders: &[SimCommand],
+    home_guard: Option<&BTreeSet<u32>>,
 ) -> Option<SimCommand> {
     let city = view.desktop_city.as_ref()?;
     if city.city.resident_counts.sheltered != 0
@@ -52,7 +53,9 @@ pub(super) fn mobilize(
         || view
             .own_entities
             .iter()
-            .filter(|actor| soldier(view, actor))
+            .filter(|actor| {
+                soldier(view, actor) && home_guard.is_none_or(|guard| !guard.contains(&actor.id))
+            })
             .take(usize::from(reserve))
             .count()
             >= usize::from(reserve)
@@ -72,13 +75,23 @@ pub(super) fn mobilize(
                     .any(|id| !city.blocked.contains(id) && tagged(view, id, "military"))
             })
     };
+    // A stranded force can recruit from its existing armory. An unfinished
+    // barracks is a future producer, not a reason to ignore the working one.
+    let armory = home_guard
+        .and_then(|_| city.rules.as_ref()?.chain.as_ref())
+        .map(|chain| chain.armory_def_id.as_str());
     let barracks = view
         .own_entities
         .iter()
         .filter(|actor| {
             actor.hp > 0
                 && view.resolved_defs.get(&actor.def_id).is_some_and(|def| {
-                    producers(def) && (uses_companies || tagged(view, &actor.def_id, "barracks"))
+                    producers(def)
+                        && (uses_companies
+                            || tagged(view, &actor.def_id, "barracks")
+                            || actor.is_complete
+                                && armory == Some(actor.def_id.as_str())
+                                && crate::desktop_ai::economy::arsenal::can_muster_at(view, actor))
                 })
         })
         .collect::<Vec<_>>();
@@ -144,6 +157,20 @@ pub(super) fn mobilize(
         x: town.x.div_euclid(1000),
         y: town.y.div_euclid(1000),
     };
+    // Once a mature town still knows only its homeland, a new field barracks
+    // must open onto a street. Preserve ordinary settlement plans while growing.
+    if view.age == empire_contracts::generated::AgeId::Imperial
+        && view.regions.as_ref().is_some_and(|known| known.len() == 1)
+        && city
+            .rules
+            .as_ref()
+            .is_some_and(|r| r.district.is_some() || r.rail.is_some())
+    {
+        return build_matching(view, def, &tile, 3..=8, |cx, cy| {
+            crate::desktop_ai::economy::arsenal::can_muster_from_plan(view, def, cx, cy)
+                .then_some(0)
+        });
+    }
     build(view, def, &tile, 3..=8)
 }
 

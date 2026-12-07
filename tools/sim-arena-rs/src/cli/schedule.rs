@@ -37,6 +37,7 @@ pub(super) fn fixtures(config: &Settings, civs: &[String]) -> Result<Vec<Job>, S
         jobs.push(Job {
             index: jobs.len(),
             desktop: config.desktop,
+            endgame: config.endgame,
             seed,
             civ_a: a.into(),
             civ_b: b.into(),

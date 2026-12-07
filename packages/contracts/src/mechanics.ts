@@ -22,7 +22,7 @@ export const DesktopHudPastureSchema = z.object({
 });
 export type DesktopHudPasture = z.infer<typeof DesktopHudPastureSchema>;
 
-export const AgeProgressSourceSchema = z.enum(['prosperity', 'plunder', 'renown', 'trade_scale', 'food', 'gold', 'fame']);
+export const AgeProgressSourceSchema = z.enum(['prosperity', 'plunder', 'renown', 'trade_scale', 'food', 'gold', 'fame', 'patent']);
 export type AgeProgressSource = z.infer<typeof AgeProgressSourceSchema>;
 
 export const AgeProgressMechanicSchema = z.object({
@@ -132,6 +132,50 @@ export const DesktopHudSolarPhaseSchema = z.object({
   remainingTicks: positive,
 });
 
+export const SubvertModeSchema = z.enum(['truce', 'defect', 'recruit_building', 'buy_ally', 'free_vassal']);
+export type SubvertMode = z.infer<typeof SubvertModeSchema>;
+
+const entityKey = positive.max(0xffff_ffff);
+const subvertTarget = {
+  mode: SubvertModeSchema,
+  targetEntityId: entityKey.optional(),
+  targetPlayerId: nonnegative.optional(),
+  patronPlayerId: nonnegative.optional(),
+};
+export const DesktopHudSubvertQuoteSchema = z.object({ ...subvertTarget, goldCost: positive });
+export const DesktopHudSubvertSchema = z.object({
+  quotes: z.array(DesktopHudSubvertQuoteSchema),
+  uses: nonnegative,
+  defections: nonnegative,
+  truces: nonnegative,
+});
+export const DesktopHudDistrictSchema = z.object({
+  entityId: entityKey, radiusTiles: positive, entityIds: z.array(entityKey),
+  unitDefId: definitionId, cost: ResourceBundleSchema,
+});
+export const DesktopHudFoundrySchema = z.object({
+  entityId: entityKey, ore: nonnegative, arms: nonnegative, progressTicks: nonnegative,
+  status: z.enum(['waiting_ore', 'waiting_charcoal', 'smelting', 'ready']),
+  connectedArmory: z.boolean(),
+});
+export const DesktopHudChainSchema = z.object({
+  arms: nonnegative, produced: nonnegative, delivered: nonnegative,
+  spent: nonnegative, refitted: nonnegative, foundries: z.array(DesktopHudFoundrySchema),
+});
+export const DesktopHudRailSchema = z.object({
+  buildingId: entityKey, entityId: entityKey.optional(), targetEntityId: entityKey.optional(),
+  entityIds: z.array(entityKey),
+  status: z.enum(['no_track', 'to_mine', 'to_foundry', 'depleted', 'no_cart']),
+  cargo: nonnegative,
+});
+export const DesktopHudRefitSchema = z.object({
+  entityId: entityKey, buildingId: entityKey, toDefId: definitionId,
+  arms: positive, resources: ResourceBundleSchema,
+});
+export const DesktopHudPatentsSchema = z.object({
+  earned: nonnegative, balance: nonnegative, researched: nonnegative,
+});
+
 export const DesktopHudMechanicsSchema = z.object({
   plunderBalance: nonnegative,
   pastures: z.array(DesktopHudPastureSchema),
@@ -153,6 +197,14 @@ export const DesktopHudMechanicsSchema = z.object({
   captureTotals: DesktopHudCaptureTotalsSchema.optional(),
   temples: z.array(DesktopHudTempleSchema).optional(),
   solarPhase: DesktopHudSolarPhaseSchema.optional(),
+  subvert: DesktopHudSubvertSchema.optional(),
+  districts: z.array(DesktopHudDistrictSchema).optional(),
+  districtLevies: nonnegative.optional(),
+  fortificationTier: nonnegative.optional(),
+  chain: DesktopHudChainSchema.optional(),
+  rails: z.array(DesktopHudRailSchema).optional(),
+  patents: DesktopHudPatentsSchema.optional(),
+  refits: z.array(DesktopHudRefitSchema).optional(),
 });
 export type DesktopHudMechanics = z.infer<typeof DesktopHudMechanicsSchema>;
 
@@ -254,6 +306,9 @@ export const NetworkMechanicSchema = z.object({
   sharedVision: z.boolean(),
   visionPerNodeTiles: nonnegative,
   tradeBonusPerNodeBps: nonnegative,
+  serviceRadiusTiles: positive.optional(),
+  repairHpPerSecond: positive.optional(),
+  trainingRefundBps: shareBps.optional(),
 });
 export type NetworkMechanic = z.infer<typeof NetworkMechanicSchema>;
 
@@ -333,6 +388,40 @@ export const SolarCycleMechanicSchema = z.object({
 });
 export type SolarCycleMechanic = z.infer<typeof SolarCycleMechanicSchema>;
 
+export const SubvertMechanicSchema = z.object({
+  baseGold: positive, goldPerUnit: nonnegative, valueBps: nonnegative,
+  diplomaticGold: positive, truceTicks: positive,
+  mercenaryTags: definitionIds, neutralBuildingTags: definitionIds,
+});
+export const DistrictMechanicSchema = z.object({
+  buildingDefIds: definitionIds, unitDefId: definitionId, unitCount: positive,
+  radiusTiles: positive, costBps: shareBps, outsideAttackBps: shareBps,
+});
+export const FortificationMechanicSchema = z.object({
+  buildingTags: definitionIds, hpPctPerAge: nonnegative, armorPerAge: nonnegative,
+});
+
+const armsCost = z.object({ id: definitionId, arms: positive });
+export const ChainMechanicSchema = z.object({
+  foundryDefId: definitionId, armoryDefId: definitionId,
+  orePerBatch: positive, woodPerBatch: positive, armsPerBatch: positive,
+  batchTicks: positive, adjacencyBonusBps: nonnegative,
+  unitCosts: z.array(armsCost), techCosts: z.array(armsCost),
+});
+export const RailMechanicSchema = z.object({
+  trackDefId: definitionId, cartDefId: definitionId, mineDefIds: definitionIds,
+  cargoCapacity: positive, linkRadiusTiles: positive,
+});
+export const PatentMechanicSchema = z.object({
+  pointsPerTech: positive, bonusPerPriorTech: nonnegative,
+});
+export const RefitMechanicSchema = z.object({
+  armoryDefId: definitionId,
+  recipes: z.array(z.object({
+    fromDefId: definitionId, toDefId: definitionId, arms: positive, resources: ResourceBundleSchema,
+  })).min(1),
+});
+
 /** Optional in legacy CivilizationDef rows. Desktop content enables individual modules. */
 export const CivMechanicsSchema = z.object({
   ageProgress: AgeProgressMechanicSchema.optional(),
@@ -352,6 +441,13 @@ export const CivMechanicsSchema = z.object({
   terrace: TerraceMechanicSchema.optional(),
   stagedBuilding: StagedBuildingMechanicSchema.optional(),
   solarCycle: SolarCycleMechanicSchema.optional(),
+  subvert: SubvertMechanicSchema.optional(),
+  district: DistrictMechanicSchema.optional(),
+  fortification: FortificationMechanicSchema.optional(),
+  chain: ChainMechanicSchema.optional(),
+  rail: RailMechanicSchema.optional(),
+  patent: PatentMechanicSchema.optional(),
+  refit: RefitMechanicSchema.optional(),
 });
 export type CivMechanics = z.infer<typeof CivMechanicsSchema>;
 
@@ -360,6 +456,9 @@ const event = z.object({ tick: nonnegative, playerId: nonnegative });
 
 /** Proposed SimCommand variants for the desktop dispatcher. */
 export const DesktopMechanicCommandSchema = z.discriminatedUnion('type', [
+  order.extend({ type: z.literal('subvert'), ...subvertTarget }),
+  order.extend({ type: z.literal('levy_district'), buildingId: entityKey }),
+  order.extend({ type: z.literal('refit_unit'), entityId: entityKey, buildingId: entityKey, toDefId: definitionId }),
   order.extend({ type: z.literal('redeem_captive'), entityId: positive.max(0xffff_ffff), mode: z.enum(['resources', 'labor']) }),
   order.extend({ type: z.literal('hire_mercenaries'), buildingId: positive, offerId: definitionId, round: nonnegative }),
   order.extend({ type: z.literal('pack_building'), entityId: positive }),

@@ -178,6 +178,7 @@ pub(crate) fn spawn_tiles(
 struct Recruits {
     tiles: Vec<Vec2i>,
     cost: ResourceBundle,
+    arms: i32,
 }
 impl Regiments {
     fn recruit_plan(&self, w: &World, owner: i32, id: u32) -> Option<Recruits> {
@@ -193,6 +194,10 @@ impl Regiments {
         } else {
             missing
         };
+        let arms = crate::mechanics::chain::unit_cost(w, owner, &group.def_id);
+        if arms > 0 {
+            count = count.min(crate::mechanics::chain::balance(w, owner) / arms);
+        }
         for (stock, unit_cost) in [
             (seat.resources.food, cost.food),
             (seat.resources.wood, cost.wood),
@@ -243,8 +248,11 @@ impl Regiments {
             );
             if !tiles.is_empty() {
                 let cost = scale(cost, tiles.len() as i32);
-                return crate::economy::contains(&seat.resources, &cost)
-                    .then_some(Recruits { cost, tiles });
+                return crate::economy::contains(&seat.resources, &cost).then_some(Recruits {
+                    cost,
+                    arms: arms.saturating_mul(tiles.len() as i32),
+                    tiles,
+                });
             }
         }
         None
@@ -257,6 +265,7 @@ impl Regiments {
             return false;
         };
         let group = self.groups.get_mut(&id).expect("reinforcement group");
+        crate::mechanics::chain::pay(w, owner, plan.arms);
         crate::economy::spend(
             &mut w
                 .players

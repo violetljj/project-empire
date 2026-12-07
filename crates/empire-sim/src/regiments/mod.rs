@@ -252,9 +252,11 @@ impl TickSystem for RegimentSystem {
     }
 
     fn run(&mut self, phase: Phase, w: &mut World) {
-        if phase == Phase::Regiments
-            && let Some(mut r) = w.regiments.take()
-        {
+        if phase != Phase::Regiments {
+            return;
+        }
+        crate::mechanics::subvert::remember_honors(w);
+        if let Some(mut r) = w.regiments.take() {
             r.observe_contacts(w);
             r.refresh(w);
             w.regiments = Some(r);

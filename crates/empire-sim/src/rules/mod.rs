@@ -25,6 +25,7 @@ pub use civ::{
     construction_power, match_param, on_civ_age_up, on_civ_building_complete, on_civ_kill,
     on_civ_unit_spawn, player_has_ballistics, research_cost,
 };
+pub(crate) use diplomacy::{release_vassal,set_realm_stance};
 pub use diplomacy::{allowed_gate_teams, has_truce, market_fee, received_tributes};
 pub use fog::{EXPLORED, FogOfWar, FogSnapshot, SightSeat, SightSource, UNEXPLORED, VISIBLE};
 pub use territory::HegemonyStatus;

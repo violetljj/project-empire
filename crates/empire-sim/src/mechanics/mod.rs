@@ -1,16 +1,23 @@
 mod age;
 pub(crate) mod capture;
+pub(crate) mod chain;
 mod config;
+pub(crate) mod district;
 pub(crate) mod estate;
 pub(crate) mod fame;
+pub(crate) mod fortification;
 pub(crate) mod herd;
 pub(crate) mod influence;
 pub(crate) mod landing;
 pub(crate) mod mercenary;
 pub(crate) mod network;
 pub(crate) mod packable;
+pub(crate) mod patent;
 pub(crate) mod plunder;
+pub(crate) mod rail;
+pub(crate) mod refit;
 pub(crate) mod solar;
+pub(crate) mod subvert;
 pub(crate) mod temple;
 pub(crate) mod terrace;
 pub(crate) mod veterancy;
@@ -59,6 +66,16 @@ pub(crate) struct Mechanics {
     temple_projects: BTreeMap<u32, temple::Project>,
     #[serde(default)]
     temple_levels: BTreeMap<u32, u32>,
+    #[serde(default)]
+    subversion: subvert::State,
+    #[serde(default)]
+    districts: district::State,
+    #[serde(default)]
+    chain: chain::State,
+    #[serde(default)]
+    rail: rail::State,
+    #[serde(default)]
+    patent: patent::State,
     #[serde(skip)]
     district_layout: Option<ward::Layout>,
     #[serde(skip)]
@@ -100,11 +117,49 @@ pub(crate) fn step(world: &mut World, herd_threats: &mut Vec<u32>) {
         landing::prune(world);
         capture::step(world);
         temple::step(world);
+        subvert::step(world);
+        district::step(world);
+        network::service(world);
+        rail::step(world);
+        chain::step(world);
     }
 }
 
 pub(crate) fn command(world: &mut World, command: &SimCommand) -> bool {
     match command {
+        SimCommand::Subvert {
+            player_id,
+            mode,
+            target_entity_id,
+            target_player_id,
+            patron_player_id,
+            ..
+        } => {
+            subvert::order(
+                world,
+                *player_id,
+                *mode,
+                *target_entity_id,
+                *target_player_id,
+                *patron_player_id,
+            );
+        }
+        SimCommand::LevyDistrict {
+            player_id,
+            building_id,
+            ..
+        } => {
+            district::levy(world, *player_id, *building_id);
+        }
+        SimCommand::RefitUnit {
+            player_id,
+            entity_id,
+            building_id,
+            to_def_id,
+            ..
+        } => {
+            refit::order(world, *player_id, *entity_id, *building_id, to_def_id);
+        }
         SimCommand::RedeemCaptive {
             player_id,
             entity_id,
@@ -161,6 +216,14 @@ pub fn hud(world: &World, owner: i32) -> Option<DesktopHudMechanics> {
     });
     let (wards, officials) = ward::hud(world, owner);
     Some(DesktopHudMechanics {
+        subvert: subvert::hud(world, owner),
+        districts: district::hud(world, owner),
+        district_levies: district::count(world, owner),
+        fortification_tier: fortification::tier(world, owner),
+        chain: chain::hud(world, owner),
+        rails: rail::hud(world, owner),
+        patents: patent::hud(world, owner),
+        refits: refit::offers(world, owner),
         fame: fame::hud(world, owner),
         veterans: veterancy::hud(world, owner),
         landing_buffs: landing::hud(world, owner),
@@ -271,5 +334,10 @@ impl Mechanics {
         self.landings.write_hash(hash);
         capture::write_hash(self, hash);
         temple::write_hash(self, hash);
+        self.subversion.write_hash(hash);
+        self.districts.write_hash(hash);
+        self.chain.write_hash(hash);
+        self.rail.write_hash(hash);
+        self.patent.write_hash(hash);
     }
 }

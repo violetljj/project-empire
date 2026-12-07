@@ -14,6 +14,8 @@ pub(super) struct Intent {
     pub route: Option<Route>,
     pub rival: Option<i32>,
     pub intercept: bool,
+    #[serde(default)]
+    pub settle_frontier: bool,
 }
 
 impl Intent {
@@ -48,6 +50,7 @@ impl Strategy {
                 route: Some(route),
                 rival: Some(rival),
                 intercept: true,
+                settle_frontier: false,
             };
         }
         if deliberate {
@@ -77,6 +80,7 @@ impl Strategy {
             route: self.pursuit,
             rival: self.campaign,
             intercept: false,
+            settle_frontier: false,
         }
     }
 

@@ -9,7 +9,13 @@ use empire_contracts::{
 };
 use std::sync::Arc;
 
+mod timber_recovery;
+
 fn opening(mechanic: &str) -> Engine {
+    opening_with_rival(mechanic, false)
+}
+
+pub(super) fn opening_with_rival(mechanic: &str, rival: bool) -> Engine {
     let pack: serde_json::Value = serde_json::from_slice(include_bytes!(
         "../../../../../packages/data/src/packs/desktop/content.json"
     ))
@@ -30,6 +36,12 @@ fn opening(mechanic: &str) -> Engine {
     let mut fixture: serde_json::Value =
         serde_json::from_str(include_str!("../../economy/fixtures/settlement.json")).unwrap();
     let mut config: MatchConfig = serde_json::from_value(fixture["config"].take()).unwrap();
+    if rival {
+        let mut opponent = config.players[0].clone();
+        opponent.player_id = 1;
+        opponent.team = 1;
+        config.players.push(opponent);
+    }
     config.players[0].civ_id = id.clone();
     config.ruleset = Some(RulesetId::DesktopV1);
     config.reveal_mode = Some(RevealMode::Visible);
@@ -44,20 +56,134 @@ fn opening(mechanic: &str) -> Engine {
 }
 
 fn place(engine: &mut Engine, id: &str, x: i32, y: i32) {
+    place_for(engine, id, 0, x, y);
+}
+
+pub(super) fn place_for(engine: &mut Engine, id: &str, owner: i32, x: i32, y: i32) -> u32 {
     let building = MapEntityPlacement {
         def_id: id.into(),
-        owner_id: 0,
+        owner_id: owner,
         tile_x: x,
         tile_y: y,
         facing_milli_deg: 0,
         footprint_tiles_x: None,
         footprint_tiles_y: None,
     };
-    engine
+    let id = engine
         .world_mut()
         .spawn_entity_at_tile(&building, true)
         .unwrap();
     engine.world_mut().recompute_populations();
+    id
+}
+
+#[test]
+fn a_patent_research_offer_uses_an_owned_producer_and_is_not_bought_twice() {
+    let mut engine = opening("patent");
+    let mut view = engine.world().desktop_player_view(0).unwrap();
+    view.resources.gold = 500;
+    view.resources.food = 500;
+    view.resources.wood = 500;
+    let research = |view: &PlayerView| {
+        let sites = Sites::observe(view, view.desktop_city.as_ref().unwrap());
+        study::order(&sites)
+    };
+    let Some(SimCommand::Research {
+        building_id,
+        tech_id,
+        ..
+    }) = research(&view)
+    else {
+        panic!("missing starter research")
+    };
+    assert_eq!(Some(building_id), town(&view).map(|tc| tc.id));
+    engine
+        .world_mut()
+        .players
+        .get_mut(&0)
+        .unwrap()
+        .researched_tech_ids
+        .insert(tech_id.clone());
+    let next = engine.world().desktop_player_view(0).unwrap();
+    assert!(
+        !matches!(research(&next),Some(SimCommand::Research{tech_id:next,..}) if next==tech_id)
+    );
+}
+
+#[test]
+fn a_stalled_town_imports_missing_construction_timber_only_at_a_completed_market() {
+    let mut engine = opening("district");
+    let mut relief = timber::Relief::default();
+    let decisions = |relief: &mut timber::Relief, view: &PlayerView| {
+        let sites = Sites::observe(view, view.desktop_city.as_ref().unwrap());
+        relief.orders(&sites)
+    };
+    let mut view = engine.world().desktop_player_view(0).unwrap();
+    view.age = AgeId::Imperial;
+    view.resources.wood = 0;
+    view.resources.gold = 3_000;
+    assert!(decisions(&mut relief, &view).is_empty());
+    view.tick += 3 * 60 * empire_contracts::generated::SIM_TPS;
+    assert!(decisions(&mut relief, &view).is_empty());
+    place(&mut engine, "market", 15, 7);
+    let mut view = engine.world().desktop_player_view(0).unwrap();
+    view.age = AgeId::Imperial;
+    view.resources.wood = 0;
+    view.resources.gold = 3_000;
+    view.tick = 6 * 60 * empire_contracts::generated::SIM_TPS;
+    let orders = decisions(&mut relief, &view);
+    assert!(matches!(orders.as_slice(), [SimCommand::MarketTrade {
+        action: empire_contracts::generated::SimCommandMarketTradeAction::Buy,
+        resource: empire_contracts::generated::ResourceType::Wood, amount, ..
+    }] if *amount > 0 && amount % 100 == 0));
+    assert!(decisions(&mut relief, &view).is_empty());
+    view.resources.wood = 1_000;
+    view.tick *= 2;
+    assert!(decisions(&mut relief, &view).is_empty());
+}
+
+#[test]
+fn a_visible_raid_calls_the_foundry_guard_and_a_clear_line_releases_it() {
+    use empire_contracts::generated::DiplomaticStance;
+    let mut engine = opening_with_rival("chain", true);
+    let world = engine.world();
+    let rules = crate::mechanics::civilization_mechanics(world, 0).unwrap();
+    let chain = rules.chain.unwrap();
+    let recruit = &rules.refit.unwrap().recipes[0].from_def_id;
+    place_for(&mut engine, &chain.foundry_def_id, 0, 16, 16);
+    let guard = place_for(&mut engine, recruit, 0, 14, 14);
+    let raider = place_for(&mut engine, recruit, 1, 20, 15);
+    engine
+        .world_mut()
+        .players
+        .get_mut(&0)
+        .unwrap()
+        .diplomacy
+        .insert(1, DiplomaticStance::Enemy);
+    engine.world_mut().update_fog();
+    let mut defense = garrison::Defense::default();
+    let mut view = engine.world().desktop_player_view(0).unwrap();
+    view.military_delegated = true;
+    assert!(view.visible_enemies.iter().any(|e| e.id == raider));
+    let mut submitted = Vec::new();
+    let reserved = defense.orders(&view, true, false, &mut submitted);
+    assert!(reserved.contains(&guard));
+    assert!(submitted.iter().any(|c|matches!(c,SimCommand::AttackTarget{entity_ids,target_entity_id,..} if entity_ids.contains(&guard)&&*target_entity_id==raider)));
+    engine.world_mut().entities.get_mut(raider).unwrap().hp = 0;
+    let mut clear = engine.world().desktop_player_view(0).unwrap();
+    clear.military_delegated = true;
+    let field_order = SimCommand::Move {
+        player_id: 0,
+        queued: None,
+        entity_ids: vec![guard],
+        target: empire_contracts::generated::Vec2i { x: 7000, y: 7000 },
+        formation: None,
+        line_end: None,
+        facing_milli_deg: None,
+    };
+    let mut orders = vec![field_order.clone()];
+    assert!(defense.orders(&clear, true, false, &mut orders).is_empty());
+    assert_eq!(orders, vec![field_order]);
 }
 
 #[test]
