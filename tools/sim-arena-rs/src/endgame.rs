@@ -1,5 +1,5 @@
 //! Read-only observer for the three regional victory routes. It never issues a command.
-use empire_contracts::generated::{EntityKind, SimEvent, TermsKind};
+use empire_contracts::generated::{EntityActionState, EntityKind, SimEvent, TermsKind};
 use empire_sim::engine::{Engine, Phase, TickSystem, World};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -219,11 +219,12 @@ impl Ledger {
                 .tile_region_indices
                 .get((y * world.map.width + x) as usize)
         };
-        for cart in world
-            .entities
-            .iter()
-            .filter(|cart| cart.hp > 0 && cart.trade_leg.is_some())
-        {
+        for cart in world.entities.iter().filter(|cart| {
+            cart.hp > 0
+                && cart.garrisoned_in_id.is_none()
+                && cart.action == EntityActionState::Trading
+                && cart.trade_leg.is_some()
+        }) {
             if let (Some(a), Some(b), Some(seat)) = (
                 cart.trade_home_market_id,
                 cart.trade_remote_market_id,
