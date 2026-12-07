@@ -81,6 +81,13 @@ const secondPairUnitModels = [
 ]
   .map(id => ({ id, file: `models/v2/${id}.glb` }));
 const thirdPairPilotUnits = [
+  'v2_field_pioneer_meso_sun',
+  'v2_fire_ship_meso_sun',
+  'v2_fishing_boat_meso_sun',
+  'v2_halberdier_meso_sun',
+  'v2_heavy_crossbowman_meso_sun',
+  'v2_hospitaller_standard_meso_sun',
+  'v2_king_meso_sun',
   'v2_archer_meso_sun',
   'v2_battering_ram_meso_sun',
   'v2_bombard_cannon_meso_sun',
