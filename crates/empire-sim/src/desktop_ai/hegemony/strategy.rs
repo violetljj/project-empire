@@ -1,6 +1,8 @@
 use std::collections::BTreeMap;
 
-use empire_contracts::generated::{AgeId, DiplomaticStance, SIM_TPS, SimCommand};
+use empire_contracts::generated::{
+    AgeId, DiplomaticStance, SIM_TPS, SimCommand, SimCommandProposeTermsKind,
+};
 use serde::{Deserialize, Serialize};
 
 use crate::engine::{PlayerView, PublicSeat};
@@ -8,6 +10,7 @@ use crate::engine::{PlayerView, PublicSeat};
 use super::{Personality, Route, soldier};
 
 const DECLARATION_RETRY: u32 = 45 * SIM_TPS;
+const BREAK_STALEMATE: u32 = 20 * 60 * SIM_TPS;
 
 #[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
 pub(super) struct Intent {
@@ -16,6 +19,8 @@ pub(super) struct Intent {
     pub intercept: bool,
     #[serde(default)]
     pub settle_frontier: bool,
+    #[serde(default)]
+    pub stalled: bool,
 }
 
 impl Intent {
@@ -35,6 +40,16 @@ pub(super) struct Strategy {
     age: Option<AgeId>,
     since_age: u32,
     previous_age_ticks: Option<u32>,
+    last_proposal: BTreeMap<i32, Proposal>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]
+struct Proposal {
+    kind: SimCommandProposeTermsKind,
+    subject: i32,
+    cessions: Vec<String>,
+    power_band: i32,
+    weariness_bands: [i32; 2],
 }
 
 impl Strategy {
@@ -50,7 +65,7 @@ impl Strategy {
                 route: Some(route),
                 rival: Some(rival),
                 intercept: true,
-                settle_frontier: false,
+                ..Intent::default()
             };
         }
         if deliberate {
@@ -69,6 +84,16 @@ impl Strategy {
                 && !view.diplomacy_locked
             {
                 self.campaign = choose_rival(view, policy, self.pursuit, self.campaign);
+                if self.campaign.is_none() && self.stalled(view) {
+                    // A deadlock is not a reason to wait forever for the usual
+                    // power lead. Use the same public rival information as a campaign.
+                    self.campaign = view
+                        .other_players
+                        .iter()
+                        .filter(|rival| rival_seat(view, rival))
+                        .min_by_key(|rival| (!hostile(rival), rival.power, rival.player_id))
+                        .map(|rival| rival.player_id);
+                }
             } else {
                 self.campaign = None;
             }
@@ -79,9 +104,73 @@ impl Strategy {
         Intent {
             route: self.pursuit,
             rival: self.campaign,
-            intercept: false,
-            settle_frontier: false,
+            stalled: self.stalled(view),
+            ..Intent::default()
         }
+    }
+
+    pub(super) fn stalled(&self, view: &PlayerView) -> bool {
+        view.hegemony_progress.is_some()
+            && view.tick.saturating_sub(self.last_progress) >= BREAK_STALEMATE
+    }
+
+    pub(super) fn worth_retrying(&mut self, view: &PlayerView, order: &SimCommand) -> bool {
+        let SimCommand::ProposeTerms {
+            target_player_id,
+            subject_id,
+            kind,
+            ..
+        } = order
+        else {
+            return true;
+        };
+        if !matches!(
+            kind,
+            SimCommandProposeTermsKind::Peace | SimCommandProposeTermsKind::Vassalage
+        ) {
+            return true;
+        }
+        let Some(rival) = view
+            .other_players
+            .iter()
+            .find(|rival| rival.player_id == *target_player_id)
+        else {
+            return true;
+        };
+        let beneficiary = if *subject_id == view.player_id {
+            *target_player_id
+        } else {
+            view.player_id
+        };
+        let cessions: Vec<_> = view
+            .regions
+            .iter()
+            .flatten()
+            .filter(|region| {
+                region.owner_player_id == Some(*subject_id)
+                    && region.controller_player_id == Some(beneficiary)
+            })
+            .map(|region| region.id.clone())
+            .collect();
+        // Preserve real settlements, but don't keep resetting the campaign for
+        // an empty truce or repeating terms before the visible front changes.
+        if cessions.is_empty() && *kind == SimCommandProposeTermsKind::Peace {
+            return false;
+        }
+        let own = i64::from(own_power(view));
+        let their = i64::from(rival.power);
+        let proposal = Proposal {
+            kind: *kind,
+            subject: *subject_id,
+            cessions,
+            power_band: ((own * 10) / (own + their).max(1)) as i32,
+            weariness_bands: [view.war_weariness / 20, rival.war_weariness / 20],
+        };
+        if self.last_proposal.get(target_player_id) == Some(&proposal) {
+            return false;
+        }
+        self.last_proposal.insert(*target_player_id, proposal);
+        true
     }
 
     fn observe(&mut self, view: &PlayerView) {
@@ -150,6 +239,49 @@ fn threat(view: &PlayerView) -> Option<(i32, i32, Route)> {
             .filter_map(move |(remaining, route)| Some((remaining?, clock.player_id, route)))
         })
         .min_by_key(|&(remaining, seat, route)| (remaining, seat, route == Route::Diplomacy))
+}
+
+pub(super) fn exhausted_submission(view: &PlayerView) -> Option<(i32, SimCommand)> {
+    // This is negotiated vassalage for an exhausted surviving army, not
+    // surrender-on-collapse. Never pre-empt a viable victory or a truce.
+    if view.tick < 60 * 60 * SIM_TPS
+        || view.war_weariness < 90
+        || view.diplomacy_locked
+        || view.treaty_remaining_ticks > 0
+        || view.overlord_id.is_some()
+        || !view.own_entities.iter().any(|actor| soldier(view, actor))
+        || view.hegemony_progress.as_ref().is_some_and(|progress| {
+            progress.diplomacy.threshold_met || progress.economy.threshold_met
+        })
+    {
+        return None;
+    }
+    let power = i64::from(own_power(view));
+    let rival = view
+        .other_players
+        .iter()
+        .filter(|rival| {
+            rival_seat(view, rival) && hostile(rival) && i64::from(rival.power) * 4 >= power * 5
+        })
+        .max_by_key(|rival| (rival.power, std::cmp::Reverse(rival.player_id)))?;
+    if view.other_players.iter().any(|ally| {
+        !ally.defeated
+            && ally.overlord_id.is_none()
+            && ally.power >= rival.power
+            && view.mutually_allied(ally.player_id)
+    }) {
+        return None;
+    }
+    Some((
+        rival.player_id,
+        SimCommand::ProposeTerms {
+            player_id: view.player_id,
+            queued: None,
+            target_player_id: rival.player_id,
+            kind: SimCommandProposeTermsKind::Vassalage,
+            subject_id: view.player_id,
+        },
+    ))
 }
 
 fn leading(view: &PlayerView, margin: i32) -> bool {

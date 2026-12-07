@@ -1,5 +1,6 @@
 //! Strategic decisions use the seat's own economy and the public victory announcements.
 mod army;
+mod egress;
 mod expedition;
 mod guard;
 #[cfg(test)]
@@ -39,6 +40,7 @@ pub(super) struct Controller {
     strategy: strategy::Strategy,
     army: army::Orders,
     expedition: expedition::Expedition,
+    egress: egress::Egress,
     opening_raid: opening_raid::OpeningRaid,
     trade: trade::Routes,
     market_age_cost: Option<ResourceBundle>,
@@ -64,6 +66,15 @@ impl Controller {
 
     pub(super) fn observe_trade<'a>(&mut self, cart_region: impl Fn(u32) -> Option<&'a str>) {
         self.trade.observe_crossings(cart_region);
+    }
+
+    pub(super) fn keep_exit(&mut self, view: &PlayerView, orders: &mut Vec<SimCommand>) {
+        self.egress
+            .keep_open(view, orders, self.strategy.stalled(view));
+    }
+
+    pub(super) fn needs_late_reconnaissance(&self, view: &PlayerView) -> bool {
+        self.strategy.stalled(view)
     }
 }
 
@@ -112,6 +123,16 @@ pub(super) fn decide(
         hegemony
             .strategy
             .intent(view, policy, hegemony.conquest_only, ready.diplomacy);
+    if ready.diplomacy && intent.stalled && view.military_delegated {
+        if let Some((rival, offer)) = strategy::exhausted_submission(view) {
+            commands.retain(|order| {
+                !matches!(order, SimCommand::ProposeTerms { target_player_id, .. }
+                    if *target_player_id == rival)
+            });
+            commands.push(offer);
+        }
+        commands.retain(|order| hegemony.strategy.worth_retrying(view, order));
+    }
     intent.settle_frontier = hegemony.frontier_settlement
         && view.age == empire_contracts::generated::AgeId::Imperial
         && !hegemony.conquest_only;
@@ -172,17 +193,24 @@ pub(super) fn decide(
             seat.military_orders.extend(claimed);
             commands.extend(tactical);
         }
-        if let Some(blockers) = visible_blockers
+        let protected_lane = trade_priority
+            && hegemony.trade.has_lane()
+            && (!intent.stalled
+                || view
+                    .hegemony_progress
+                    .as_ref()
+                    .is_some_and(|progress| progress.economy.guarded_trade_routes > 0));
+        if (visible_blockers.is_some() || intent.stalled)
             && !hegemony.conquest_only
-            && !(trade_priority && hegemony.trade.has_lane())
+            && !protected_lane
         {
             hegemony.expedition.plan(
                 view,
                 policy.stalemate_ticks,
                 &mut commands,
-                intent.settle_frontier,
+                intent.settle_frontier || intent.stalled,
                 seat.home_defense.reserved(),
-                blockers,
+                visible_blockers.unwrap_or_default(),
             );
             seat.military_orders.extend(hegemony.expedition.members());
         }
@@ -193,7 +221,7 @@ pub(super) fn decide(
         policy.campaign_units
     };
     let safe_to_spend = view.visible_attackers.is_empty()
-        || intent.is_stockpiling()
+        || (intent.is_stockpiling() || intent.stalled)
             && view
                 .desktop_city
                 .as_ref()
@@ -220,6 +248,12 @@ pub(super) fn decide(
                 && let Some(order) = preparation::emergency_militia(view, &commands)
             {
                 hegemony.next_call_up = view.tick.saturating_add(30 * SIM_TPS);
+                commands.push(order);
+            } else if intent.stalled
+                && intent.rival.is_some()
+                && !trade_priority
+                && let Some(order) = preparation::muster_siege(view, &commands)
+            {
                 commands.push(order);
             } else {
                 let isolated = intent.settle_frontier

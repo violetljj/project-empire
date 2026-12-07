@@ -66,6 +66,53 @@ pub(super) fn destination(
 pub(super) fn reachable(
     view: &PlayerView,
     origin: (i32, i32),
+    visit: impl FnMut(i32, i32, i32, bool),
+) {
+    reachable_without(view, origin, None, visit);
+}
+
+pub(super) fn reachable_without(
+    view: &PlayerView,
+    origin: (i32, i32),
+    ignored: Option<u32>,
+    visit: impl FnMut(i32, i32, i32, bool),
+) {
+    walk(view, origin, ignored, true, visit);
+}
+
+pub(super) fn capture_approach(
+    view: &PlayerView,
+    origin: (i32, i32),
+    region: &str,
+    marker: &Vec2i,
+) -> Option<(i32, Vec2i)> {
+    let mut best = None;
+    walk(view, origin, None, false, |x, y, steps, _| {
+        let gap = (x - marker.x).pow(2) + (y - marker.y).pow(2);
+        let rank = (steps, gap, y, x);
+        if gap <= 16
+            && view.known_region_id_at(x, y) == Some(region)
+            && best.is_none_or(|old| rank < old)
+        {
+            best = Some(rank);
+        }
+    });
+    best.map(|(steps, _, y, x)| {
+        (
+            steps,
+            Vec2i {
+                x: x * 1000 + 500,
+                y: y * 1000 + 500,
+            },
+        )
+    })
+}
+
+fn walk(
+    view: &PlayerView,
+    origin: (i32, i32),
+    ignored: Option<u32>,
+    avoid_enemy: bool,
     mut visit: impl FnMut(i32, i32, i32, bool),
 ) {
     let index = |x: i32, y: i32| {
@@ -76,7 +123,10 @@ pub(super) fn reachable(
         return;
     };
     let mut closed = vec![false; view.fog.len()];
-    for e in view.visible_entities().filter(|e| e.hp > 0) {
+    for e in view
+        .visible_entities()
+        .filter(|e| e.hp > 0 && Some(e.id) != ignored)
+    {
         let Some(def) = view.resolved_defs.get(&e.def_id) else {
             continue;
         };
@@ -99,7 +149,7 @@ pub(super) fn reachable(
     for enemy in view
         .visible_enemies
         .iter()
-        .filter(|e| e.hp > 0 && tagged(view, &e.def_id, "military"))
+        .filter(|e| avoid_enemy && e.hp > 0 && tagged(view, &e.def_id, "military"))
     {
         let (cx, cy) = (enemy.x.div_euclid(1000), enemy.y.div_euclid(1000));
         for dy in -4..=4 {

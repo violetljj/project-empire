@@ -1,4 +1,6 @@
 //! Read-only observer for the three regional victory routes. It never issues a command.
+mod pressure;
+
 use empire_contracts::generated::{
     DiplomaticStance, EntityActionState, EntityKind, PlunderMechanicRewardsTrigger, SIM_TPS,
     SimCommand, SimEvent, TermsKind,
@@ -14,6 +16,8 @@ pub(crate) struct Report {
     thresholds: Thresholds,
     seats: [Seat; 2],
     regions: Vec<Region>,
+    #[serde(default)]
+    pressure: pressure::Timeline,
     // Include rejected / outstanding offers: an offered cession is not a transfer.
     offers: BTreeMap<i32, Offer>,
 }
@@ -182,6 +186,9 @@ impl Ledger {
     }
 
     fn step(&mut self, world: &World) {
+        if world.tick.is_multiple_of(60 * SIM_TPS) {
+            self.report.pressure.sample(world);
+        }
         let mut holding = [false; 2];
         for (id, seat) in self.report.seats.iter_mut().enumerate() {
             let Some(progress) = world.hegemony_progress(id as i32) else {
@@ -318,6 +325,7 @@ pub(super) struct Observer(Arc<Mutex<Ledger>>);
 
 pub(super) fn attach(engine: &mut Engine) -> Observer {
     let mut ledger = Ledger::default();
+    ledger.report.pressure.before(engine.world());
     if let Some(t) = engine.world().hegemony_targets() {
         ledger.report.thresholds = Thresholds {
             guarded_routes: t.guarded_trade_routes,
@@ -400,6 +408,7 @@ impl Observer {
         let mut ledger = self.0.lock().expect("arena observer");
         ledger.events(world);
         let report = &mut ledger.report;
+        report.pressure.after(world);
         // Spectator view: do not mistake one seat's fog memory for legal or actual control.
         report.regions = world
             .region_views(-1)

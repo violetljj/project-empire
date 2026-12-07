@@ -3,7 +3,8 @@ mod groups;
 use std::collections::{BTreeMap, BTreeSet};
 
 use empire_contracts::generated::{
-    CombatStance, EntityActionState, FormationType, RegimentView, SIM_TPS, SimCommand, Vec2i,
+    CombatStance, EntityActionState, EntityKind, FormationType, RegimentView, SIM_TPS, SimCommand,
+    Vec2i,
 };
 use serde::{Deserialize, Serialize};
 
@@ -14,7 +15,7 @@ use super::{
     objectives::{distance, favorable, land_near, point, realm_holds, target},
     scout::Scout,
     strategy::Intent,
-    tagged,
+    survey, tagged,
 };
 
 const RETRY: u32 = 4 * SIM_TPS;
@@ -120,7 +121,7 @@ impl Orders {
                     .any(|actor| actor.action == EntityActionState::Trading));
         let mut groups = groups::collect(
             view,
-            stocks || guarding_routes || intent.settle_frontier,
+            stocks || guarding_routes || intent.settle_frontier || intent.stalled,
             field.reserved,
         );
         if stocks
@@ -164,11 +165,17 @@ impl Orders {
                 &mut issued,
             );
         }
+        if intent.stalled
+            && let Some(rival) = intent.rival
+            && let Some((siege, fort)) = siege_target(view, &groups, rival, &result.claimed)
+        {
+            self.issue(view, siege, Task::Raid(fort), &mut result, &mut issued);
+        }
         self.review_capture(view, &groups);
         let previous_capture = self
             .capture
             .as_ref()
-            .filter(|_| stocks)
+            .filter(|_| stocks || intent.stalled)
             .map(|site| (site.region.as_str(), &site.at));
         let Some((task, at)) = target(
             view,
@@ -194,12 +201,44 @@ impl Orders {
             return result.commands;
         };
         let stationed = |group: &&Group| result.claimed.contains(&group.members[0]);
-        let chosen = groups
+        let candidates = groups
             .iter()
             .filter(|group| !stationed(group))
-            .filter(|group| intent.intercept || favorable(view, rules, group, &at))
-            .min_by_key(|group| (distance(&group.at, &at), group.members[0]));
-        if let Some(group) = chosen {
+            .filter(|group| intent.intercept || favorable(view, rules, group, &at));
+        let nearest = |group: &&Group| (distance(&group.at, &at), group.members[0]);
+        let chosen = if intent.stalled
+            && let Task::Take { region, .. } = &task
+            && self
+                .capture
+                .as_ref()
+                .is_none_or(|attempt| attempt.region != *region)
+            && let Some(marker) = view.regions.iter().flatten().find(|r| r.id == *region)
+        {
+            let mut nearby = candidates.clone().collect::<Vec<_>>();
+            nearby.sort_unstable_by_key(nearest);
+            nearby
+                .into_iter()
+                .take(3)
+                .filter_map(|group| {
+                    let start = super::scout::tile(&group.at);
+                    let (steps, at) =
+                        survey::capture_approach(view, start, region, &marker.capture_tile)?;
+                    Some((
+                        steps,
+                        group,
+                        Task::Take {
+                            region: region.clone(),
+                            at,
+                        },
+                    ))
+                })
+                .min_by_key(|(steps, group, _)| (*steps, group.members[0]))
+                .map(|(_, group, task)| (group, task))
+        } else {
+            None
+        }
+        .or_else(|| candidates.min_by_key(nearest).map(|group| (group, task)));
+        if let Some((group, task)) = chosen {
             if let Task::Take { region, at } = &task
                 && self
                     .capture
@@ -315,7 +354,7 @@ impl Orders {
         let arrived = matches!(&task, Task::Guard(at) if distance(&group.at, at) < 1900_i64.pow(2));
         let in_capture =
             matches!(&task, Task::Take { at, .. } if distance(&group.at, at) < 2900_i64.pow(2));
-        let settling = arrived
+        let settling = (arrived || in_capture)
             && group.members.iter().any(|id| {
                 view.own_entities
                     .binary_search_by_key(id, |actor| actor.id)
@@ -348,6 +387,13 @@ impl Orders {
         let entity_ids = group.members.clone();
         let formation = group.formation;
         let command = match &task {
+            // A group still executing AttackMove near a flag need not stop by
+            // itself. Give the capture rule a stationary unit on the objective.
+            Task::Take { .. } if in_capture && settling => Some(SimCommand::Stop {
+                player_id,
+                queued: None,
+                entity_ids,
+            }),
             Task::Take { at: target, .. } | Task::Advance(target) => Some(SimCommand::AttackMove {
                 player_id,
                 queued: None,
@@ -411,6 +457,36 @@ fn threatened_town(view: &PlayerView) -> Option<Vec2i> {
                 })
         })
         .map(point)
+}
+
+fn siege_target<'a, 'v>(
+    view: &PlayerView,
+    groups: &'a [Group<'v>],
+    rival: i32,
+    claimed: &BTreeSet<u32>,
+) -> Option<(&'a Group<'v>, u32)> {
+    let forts = view.visible_enemies.iter().filter(|actor| {
+        actor.owner_id == rival
+            && actor.hp > 0
+            && actor.is_complete
+            && view.resolved_defs.get(&actor.def_id).is_some_and(|def| {
+                def.kind == EntityKind::Building
+                    && (def.combat.is_some() || def.tags.iter().any(|tag| tag == "town_center"))
+            })
+    });
+    let siege = groups.iter().filter(|group| {
+        !claimed.contains(&group.members[0])
+            && group.members.iter().any(|id| {
+                view.own_entities
+                    .binary_search_by_key(id, |actor| actor.id)
+                    .ok()
+                    .is_some_and(|index| tagged(view, &view.own_entities[index].def_id, "siege"))
+            })
+    });
+    siege
+        .flat_map(|group| forts.clone().map(move |fort| (group, fort)))
+        .min_by_key(|(group, fort)| (distance(&group.at, &point(fort)), group.members[0], fort.id))
+        .map(|(group, fort)| (group, fort.id))
 }
 
 pub(super) fn conflicts(order: &SimCommand, claimed: &BTreeSet<u32>) -> bool {
