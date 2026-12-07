@@ -79,9 +79,12 @@ const secondPairUnitModels = [
   'v2_spearman_east_asia', 'v2_villager_east_asia',
 ]
   .map(id => ({ id, file: `models/v2/${id}.glb` }));
+const thirdPairPilotUnits = [
+  'v2_viking_longboat_nordic_viking', 'v2_shield_swordsman_nordic_viking',
+].map(id => ({ id, file: `models/v2/${id}.glb` }));
 const authoredIds = [...desktopHumanIds, ...desktopAnimalIds, ...desktopRegimentModels.map(entry => entry.id),
   ...desktopShipFiles.map(entry => entry.id), ...desktopArmyModels.map(entry => entry.id),
-  ...secondPairUnitModels.map(entry => entry.id)];
+  ...secondPairUnitModels.map(entry => entry.id), ...thirdPairPilotUnits.map(entry => entry.id)];
 
 interface TerrainFamily {
   family: string;
@@ -99,7 +102,7 @@ export const desktopTerrainModels = desktopTerrainFamilies.flatMap(family => fam
   return { id, file: `models/v2/${id}.glb`, source: resolve(desktopTerrainAuthoring, `${id}.glb`) };
 }));
 export const desktopAdditionalModels = [
-  ...desktopRegimentModels, ...desktopArmyModels, ...secondPairUnitModels,
+  ...desktopRegimentModels, ...desktopArmyModels, ...secondPairUnitModels, ...thirdPairPilotUnits,
   ...desktopBuildingFiles, ...desktopTerrainModels, ...desktopShipFiles,
 ];
 
