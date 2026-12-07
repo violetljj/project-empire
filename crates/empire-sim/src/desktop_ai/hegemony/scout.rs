@@ -91,7 +91,7 @@ impl Scout {
     }
 }
 
-fn frontier(
+pub(super) fn frontier(
     view: &PlayerView,
     origin: (i32, i32),
     towards: (i32, i32),
@@ -189,7 +189,7 @@ fn frontier(
     best.map(|(_, _, _, y, x)| milli((x, y)))
 }
 
-fn tile(at: &Vec2i) -> (i32, i32) {
+pub(super) fn tile(at: &Vec2i) -> (i32, i32) {
     (at.x.div_euclid(1000), at.y.div_euclid(1000))
 }
 
@@ -197,7 +197,7 @@ fn sector(at: &Vec2i) -> u64 {
     key(at.x.div_euclid(3_000), at.y.div_euclid(3_000))
 }
 
-fn key(x: i32, y: i32) -> u64 {
+pub(super) fn key(x: i32, y: i32) -> u64 {
     (u64::from(x as u32) << 32) | u64::from(y as u32)
 }
 
