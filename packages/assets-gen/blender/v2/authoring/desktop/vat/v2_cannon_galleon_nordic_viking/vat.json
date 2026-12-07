@@ -1,0 +1,361 @@
+{
+  "formatVersion": 1,
+  "assetId": "v2_cannon_galleon_nordic_viking",
+  "blenderVersion": "5.3.0",
+  "sourceSha256": "8f43b833076c0777956f1068f6e83a53bfb3b503b4a936b292fc9033a73db5dc",
+  "fps": 30,
+  "vertices": 5296,
+  "frames": 374,
+  "primitives": [
+    {
+      "node": 6,
+      "mesh": 0,
+      "primitive": 0,
+      "positionAccessor": 0,
+      "vertexOffset": 0,
+      "vertexCount": 5296,
+      "isTeamColor": false,
+      "teamColorAttribute": "COLOR_0.r"
+    }
+  ],
+  "positionSpace": "glTF asset-root meters (+Y up, +Z forward)",
+  "bounds": {
+    "min": [
+      -1.200638771057129,
+      -2.1793212890625,
+      -1.4053629636764526
+    ],
+    "max": [
+      1.6736176013946533,
+      1.5528186559677124,
+      1.2755666971206665
+    ]
+  },
+  "encoding": {
+    "range": [
+      0,
+      65535
+    ],
+    "positions": "rgb16-unorm",
+    "normals": "gray-alpha16-octahedral-unorm"
+  },
+  "atlas": {
+    "width": 4096,
+    "height": 748,
+    "vertexLanes": 2,
+    "layout": "x=vertexIndex%width, y=(vertexIndex/width)*frames+frameIndex"
+  },
+  "textureBytes": {
+    "positions.png": 2664465,
+    "normals.png": 2320302
+  },
+  "gpuBytesRgba16PlusRg16": 36765696,
+  "clips": [
+    {
+      "name": "idle",
+      "firstFrame": 0,
+      "frameCount": 82,
+      "durationSeconds": 2.7,
+      "loopByDefault": true,
+      "maxBakedPositionErrorMm": 0.04107359051704407,
+      "maxBakedNormalErrorDegrees": 0.0036721488467912427,
+      "maxMidpointPositionErrorMm": 0.07037053257226944,
+      "maxMidpointNormalErrorDegrees": 0.013505447027931073,
+      "midpointNormalSamples": {
+        "total": 428976,
+        "above10Degrees": 0,
+        "above45Degrees": 0,
+        "above90Degrees": 0
+      },
+      "worstMidpointNormalSample": {
+        "vertexId": 2708,
+        "timeSeconds": 1.25,
+        "triangleAreaMm2": 763.3463745117188
+      },
+      "endpointPositionDeltaMm": 9.313225746154785e-07,
+      "endpointPositionP95Mm": 0.0
+    },
+    {
+      "name": "walk",
+      "firstFrame": 82,
+      "frameCount": 50,
+      "durationSeconds": 1.6333333333333333,
+      "loopByDefault": true,
+      "maxBakedPositionErrorMm": 0.04104694351553917,
+      "maxBakedNormalErrorDegrees": 0.0035922416079024353,
+      "maxMidpointPositionErrorMm": 0.31381288170814514,
+      "maxMidpointNormalErrorDegrees": 0.03584151749769242,
+      "midpointNormalSamples": {
+        "total": 259504,
+        "above10Degrees": 0,
+        "above45Degrees": 0,
+        "above90Degrees": 0
+      },
+      "worstMidpointNormalSample": {
+        "vertexId": 2476,
+        "timeSeconds": 1.6166666666666667,
+        "triangleAreaMm2": 175.470947265625
+      },
+      "endpointPositionDeltaMm": 1.862645149230957e-06,
+      "endpointPositionP95Mm": 0.0
+    },
+    {
+      "name": "gather",
+      "firstFrame": 132,
+      "frameCount": 66,
+      "durationSeconds": 2.1666666666666665,
+      "loopByDefault": true,
+      "maxBakedPositionErrorMm": 0.04083186760544777,
+      "maxBakedNormalErrorDegrees": 0.0036439056072351144,
+      "maxMidpointPositionErrorMm": 0.1451304703950882,
+      "maxMidpointNormalErrorDegrees": 0.017602494482852282,
+      "midpointNormalSamples": {
+        "total": 344240,
+        "above10Degrees": 0,
+        "above45Degrees": 0,
+        "above90Degrees": 0
+      },
+      "worstMidpointNormalSample": {
+        "vertexId": 2549,
+        "timeSeconds": 1.65,
+        "triangleAreaMm2": 71.86089324951172
+      },
+      "endpointPositionDeltaMm": 1.862645149230957e-06,
+      "endpointPositionP95Mm": 0.0
+    },
+    {
+      "name": "build",
+      "firstFrame": 198,
+      "frameCount": 58,
+      "durationSeconds": 1.9,
+      "loopByDefault": true,
+      "maxBakedPositionErrorMm": 0.04100176692008972,
+      "maxBakedNormalErrorDegrees": 0.0036676101009102662,
+      "maxMidpointPositionErrorMm": 0.14452575147151947,
+      "maxMidpointNormalErrorDegrees": 0.01658875408642611,
+      "midpointNormalSamples": {
+        "total": 301872,
+        "above10Degrees": 0,
+        "above45Degrees": 0,
+        "above90Degrees": 0
+      },
+      "worstMidpointNormalSample": {
+        "vertexId": 2539,
+        "timeSeconds": 1.4166666666666665,
+        "triangleAreaMm2": 69.21084594726562
+      },
+      "endpointPositionDeltaMm": 0.0004298313579056412,
+      "endpointPositionP95Mm": 0.0003371747734490782
+    },
+    {
+      "name": "attack",
+      "firstFrame": 256,
+      "frameCount": 38,
+      "durationSeconds": 1.2333333333333334,
+      "loopByDefault": false,
+      "maxBakedPositionErrorMm": 0.04051920399069786,
+      "maxBakedNormalErrorDegrees": 0.003543052311545152,
+      "maxMidpointPositionErrorMm": 0.6156988739967346,
+      "maxMidpointNormalErrorDegrees": 0.07548857479458251,
+      "midpointNormalSamples": {
+        "total": 195952,
+        "above10Degrees": 0,
+        "above45Degrees": 0,
+        "above90Degrees": 0
+      },
+      "worstMidpointNormalSample": {
+        "vertexId": 2476,
+        "timeSeconds": 0.35,
+        "triangleAreaMm2": 175.47105407714844
+      },
+      "endpointPositionDeltaMm": 0.0,
+      "endpointPositionP95Mm": 0.0
+    },
+    {
+      "name": "death",
+      "firstFrame": 294,
+      "frameCount": 80,
+      "durationSeconds": 2.6333333333333333,
+      "loopByDefault": false,
+      "maxBakedPositionErrorMm": 0.04080755263566971,
+      "maxBakedNormalErrorDegrees": 0.0036880115995961836,
+      "maxMidpointPositionErrorMm": 0.08263923227787018,
+      "maxMidpointNormalErrorDegrees": 0.015784432966554667,
+      "midpointNormalSamples": {
+        "total": 418384,
+        "above10Degrees": 0,
+        "above45Degrees": 0,
+        "above90Degrees": 0
+      },
+      "worstMidpointNormalSample": {
+        "vertexId": 2540,
+        "timeSeconds": 2.3833333333333333,
+        "triangleAreaMm2": 57.83139419555664
+      },
+      "endpointPositionDeltaMm": 3054.458251953125,
+      "endpointPositionP95Mm": 2536.4677734375
+    }
+  ],
+  "transitionSnapFromEndToStart": {
+    "idle": {
+      "idle": {
+        "maxMm": 9.313225746154785e-07,
+        "p95Mm": 0.0
+      },
+      "walk": {
+        "maxMm": 44.767765045166016,
+        "p95Mm": 30.03761863708496
+      },
+      "gather": {
+        "maxMm": 39.25812911987305,
+        "p95Mm": 28.14331817626953
+      },
+      "build": {
+        "maxMm": 10.768714904785156,
+        "p95Mm": 7.457218647003174
+      },
+      "attack": {
+        "maxMm": 51.60173416137695,
+        "p95Mm": 33.367435455322266
+      },
+      "death": {
+        "maxMm": 36.852516174316406,
+        "p95Mm": 28.231815338134766
+      }
+    },
+    "walk": {
+      "idle": {
+        "maxMm": 44.767765045166016,
+        "p95Mm": 30.03761863708496
+      },
+      "walk": {
+        "maxMm": 1.862645149230957e-06,
+        "p95Mm": 0.0
+      },
+      "gather": {
+        "maxMm": 8.95082950592041,
+        "p95Mm": 6.663850784301758
+      },
+      "build": {
+        "maxMm": 34.57740020751953,
+        "p95Mm": 24.120304107666016
+      },
+      "attack": {
+        "maxMm": 71.88150787353516,
+        "p95Mm": 54.468177795410156
+      },
+      "death": {
+        "maxMm": 78.00890350341797,
+        "p95Mm": 57.84208297729492
+      }
+    },
+    "gather": {
+      "idle": {
+        "maxMm": 39.25812911987305,
+        "p95Mm": 28.14331817626953
+      },
+      "walk": {
+        "maxMm": 8.95082950592041,
+        "p95Mm": 6.663850784301758
+      },
+      "gather": {
+        "maxMm": 1.862645149230957e-06,
+        "p95Mm": 0.0
+      },
+      "build": {
+        "maxMm": 29.981380462646484,
+        "p95Mm": 22.670101165771484
+      },
+      "attack": {
+        "maxMm": 75.28182983398438,
+        "p95Mm": 55.00580978393555
+      },
+      "death": {
+        "maxMm": 74.16903686523438,
+        "p95Mm": 56.23291778564453
+      }
+    },
+    "build": {
+      "idle": {
+        "maxMm": 10.7684965133667,
+        "p95Mm": 7.457049369812012
+      },
+      "walk": {
+        "maxMm": 34.577491760253906,
+        "p95Mm": 24.120176315307617
+      },
+      "gather": {
+        "maxMm": 29.981334686279297,
+        "p95Mm": 22.67010498046875
+      },
+      "build": {
+        "maxMm": 0.0004298313579056412,
+        "p95Mm": 0.0003371747734490782
+      },
+      "attack": {
+        "maxMm": 51.286041259765625,
+        "p95Mm": 35.13058090209961
+      },
+      "death": {
+        "maxMm": 44.20770263671875,
+        "p95Mm": 33.51585388183594
+      }
+    },
+    "attack": {
+      "idle": {
+        "maxMm": 51.60173416137695,
+        "p95Mm": 33.367435455322266
+      },
+      "walk": {
+        "maxMm": 71.88150787353516,
+        "p95Mm": 54.468177795410156
+      },
+      "gather": {
+        "maxMm": 75.28182983398438,
+        "p95Mm": 55.00580978393555
+      },
+      "build": {
+        "maxMm": 51.28617858886719,
+        "p95Mm": 35.13058090209961
+      },
+      "attack": {
+        "maxMm": 0.0,
+        "p95Mm": 0.0
+      },
+      "death": {
+        "maxMm": 27.6905574798584,
+        "p95Mm": 20.615646362304688
+      }
+    },
+    "death": {
+      "idle": {
+        "maxMm": 3027.805908203125,
+        "p95Mm": 2523.08056640625
+      },
+      "walk": {
+        "maxMm": 3007.062744140625,
+        "p95Mm": 2511.148681640625
+      },
+      "gather": {
+        "maxMm": 3005.483642578125,
+        "p95Mm": 2511.148681640625
+      },
+      "build": {
+        "maxMm": 3025.0556640625,
+        "p95Mm": 2521.109375
+      },
+      "attack": {
+        "maxMm": 3059.06396484375,
+        "p95Mm": 2536.6357421875
+      },
+      "death": {
+        "maxMm": 3054.458251953125,
+        "p95Mm": 2536.4677734375
+      }
+    }
+  },
+  "maxBakedPositionErrorMm": 0.04107359051704407,
+  "maxBakedNormalErrorDegrees": 0.0036880115995961836,
+  "maxMidpointPositionErrorMm": 0.6156988739967346,
+  "maxMidpointNormalErrorDegrees": 0.07548857479458251
+}
