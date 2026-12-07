@@ -17,7 +17,7 @@ PIGMENTS = {
 }
 
 
-def panel(name, rows, tags, rig, cloth, skin_weights, *, reverse=False, dyed=None):
+def panel(name, rows, tags, rig, cloth, skin_weights, *, reverse=False, dyed=None, dye_tag="cinnabar"):
     """Closed circumferential panels, with the hem and cuff turnbacks in the same mesh."""
     columns = len(rows[0])
     verts = [Vector(p) for row in rows for p in row]
@@ -40,7 +40,7 @@ def panel(name, rows, tags, rig, cloth, skin_weights, *, reverse=False, dyed=Non
     if dyed is not None:
         obj.data.materials.append(dyed)
         for face, label in zip(obj.data.polygons,labels,strict=True):
-            if label=="cinnabar":
+            if label==dye_tag:
                 face.material_index=1
     obj.parent = rig
     return obj

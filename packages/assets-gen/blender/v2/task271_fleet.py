@@ -26,17 +26,18 @@ from vessel_motion import CLIPS, animate, make_rig
 ROOT=HERE.parents[3]
 DEFAULT_OUTPUT=HERE/"authoring/desktop"
 SCRATCH=ROOT/"tmp/task-271/full/mobile"
-LENGTHS={**json.loads((HERE.parents[1]/"src/v2/vessel-lengths.json").read_text()),"treasure_junk":3.0,"mamluk_dhow":2.3}
+LENGTHS={**json.loads((HERE.parents[1]/"src/v2/vessel-lengths.json").read_text()),"treasure_junk":3.0,"mamluk_dhow":2.3,"viking_longboat":2.64}
 PURPOSE={"fishing_boat":"Net fishing with an animated dipping net.","transport_ship":"Open landing deck and hinged bow boarding ramp.",
          "war_galley":"Light oared fighting galley with a bow display fixture.","fire_ship":"Low fast ship with a bronze figurehead.",
          "demolition_raft":"Short disposable platform carrying large sealed decorative ceramic jars.",
          "cannon_galleon":"Heavy broadside gunship; the starboard display group recoils.",
          "treasure_junk":"High-capacity imperial three-masted junk with a stern gallery and a broadside.",
-         "mamluk_dhow":"Lean merchant fighting dhow with a long lateen sail and forward archer platform."}
+          "mamluk_dhow":"Lean merchant fighting dhow with a long lateen sail and forward archer platform.",
+         "viking_longboat":"Narrow clinker longship with open dragon prow, shield row and wool square sail."}
 
 
 def build(identity,output,stage,threads):
-    style="east_asia" if identity.endswith("_east_asia") else "desert_oasis"
+    style=next(v for v in ("east_asia","desert_oasis","nordic_viking") if identity.endswith("_"+v))
     key=identity.removeprefix("v2_").removesuffix("_"+style)
     if key not in LENGTHS or (key=="treasure_junk" and style!="east_asia") or (key=="mamluk_dhow" and style!="desert_oasis"):
         raise ValueError(f"Unknown national ship: {identity}")
@@ -45,9 +46,15 @@ def build(identity,output,stage,threads):
     scene.render.threads_mode,scene.render.threads,scene.render.fps="FIXED",threads,30
     if style=="east_asia":
         import task271_fleet_east as factory
-    else:
+    elif style=="desert_oasis":
         import task271_fleet_desert as factory
-    groups=factory.build(key)
+    if style=="nordic_viking":
+        from task274_pilot_longboat import longboat
+        if key!="viking_longboat":
+            raise ValueError(f"Unknown Nordic vessel: {key}")
+        groups=longboat()
+    else:
+        groups=factory.build(key)
     model=assemble(identity,groups)
     model.data.name=identity+" surface"
     longitudinal=[v.co.y for v in model.data.vertices]
@@ -65,7 +72,7 @@ def build(identity,output,stage,threads):
     bake_scene_geometry(model,ao,resolution=512,ao_strength=.68)
     attach_geometry_ao(model,ao)
     rig=make_rig(model,[(n,Vector(p)*scale) for n,p,_ in groups])
-    motion_key={"treasure_junk":"cannon_galleon","mamluk_dhow":"war_galley"}.get(key,key)
+    motion_key={"treasure_junk":"cannon_galleon","mamluk_dhow":"war_galley","viking_longboat":"war_galley"}.get(key,key)
     kick=None if motion_key=="cannon_galleon" else extent*(.055 if key in ("fishing_boat","transport_ship") else .073)
     animate(rig,motion_key,scale,kick,ramp)
     pack_png_textures(512)

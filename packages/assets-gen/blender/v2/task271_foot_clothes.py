@@ -26,7 +26,7 @@ def rings(cuts,n=20):
              for a in (i*tau/n for i in range(n))] for z,rx,ry in cuts]
 
 
-def coat(rig,role,east,cloth,dye):
+def coat(rig,role,east,cloth,dye,livery=None):
     bottom=.825 if role in ARMOR else .788 if role in LABOR else .804
     cuts=((bottom+.028,.224,.155),(bottom,.236,.164),(bottom+.023,.235,.165),(.930,.214,.153),
           (1.040,.175,.138),(1.104,.178,.143),(1.239,.207,.169),(1.362,.219,.166),
@@ -34,11 +34,13 @@ def coat(rig,role,east,cloth,dye):
     def weights(i,p):
         side="L" if p.x>0 else "R"; t=.50*(1-ease(bottom,1.025,p.z));c=ease(1.085,1.375,p.z)
         return {"Thigh."+side:t,"Spine":1-t-c,"Chest":c}
+    if livery:
+        return livery.tunic(rig,role,east,cloth,dye,rings(cuts),weights)
     return panel("Cross-wrapped tunic" if east else "Side-vented coast kaftan",rings(cuts),
                  ["inkcloth","ochre",*(["cinnabar"]*7),"cream"],rig,cloth,weights,dyed=dye)
 
 
-def limbs(rig,side,cloth,dye,bodice,east,role):
+def limbs(rig,side,cloth,dye,bodice,east,role,livery=None):
     armed=role in ARMOR
     active_cut=east and role in {"field_pioneer","pavise_warden","halberdier"}
     bones=rig.data.bones
@@ -59,8 +61,10 @@ def limbs(rig,side,cloth,dye,bodice,east,role):
     def weights(i,p):
         t=cuts[i][0]; fore=ease(.60,1.22,t); chest=([.88,.23] if active_cut else [.92,.42])[i] if i<2 else 0.
         return {"Chest":chest,"Arm."+side:1-fore-chest,"Fore."+side:fore}
-    sleeve=panel("Wrapped vambrace and surcoat sleeve "+side,rows,
-        ["cinnabar"]*5+["inkcloth" if armed else "cream","brass" if armed else "ochre","inkcloth"],rig,cloth,weights,dyed=dye)
+    sleeve_tags = (livery.sleeves(role,east) if livery else
+                   ["cinnabar"]*5+["inkcloth" if armed else "cream","brass" if armed else "ochre","inkcloth"])
+    sleeve=panel("Wrapped vambrace and surcoat sleeve "+side,rows,sleeve_tags,rig,cloth,weights,
+                 dyed=None if livery else dye)
     thigh,knee,ankle=[bones[j+"."+side].head_local for j in ("Thigh","Shin","Foot")]
     legcuts=((-0.03,.084),(.24,.103),(.62,.087),(.94,.074),(1.13,.073),(1.48,.060),(1.82,.054),(1.89,.051))
     rows=[]
@@ -175,28 +179,48 @@ def decor(kit,role,east,bodice):
         waist.rod((.172,0,1.001),(.172,-.006,.939),.006,.006,"brass",6)
 
 
-def build(rig,base,role,east,retained_faces,ref,fitting):
+def build(rig,base,role,east,retained_faces,ref,fitting,livery=None):
     for vertex in base.data.vertices: vertex.co=head_proportions(vertex.co)
     base.data.update()
     tags=[None if 1.49<p.center.z<1.752 and abs(p.center.x)<.155 else "covered" for p in base.data.polygons]
     skin=body_subset(base,tags,skin=True);soften_skin(skin)
-    with patch.dict(SWATCH,PIGMENTS):
-        cloth=make_atlas("Xuanyao field silks" if east else "Oasis cotton and indigo",PIGMENTS)
+    with patch.dict(SWATCH,{**PIGMENTS,**(livery.PIGMENTS if livery else {})}):
+        cloth=make_atlas("Xuanyao field silks" if east else "Oasis cotton and indigo",
+                         [*dict.fromkeys([*PIGMENTS,*(livery.PIGMENTS if livery else ())])])
         dye,_=make_atlas("Regimental dyed coat",["team"],team=True)
-        bodice=coat(rig,role,east,cloth,dye)
+        bodice=coat(rig,role,east,cloth,dye,livery)
         pieces=[bodice]
-        for side in ("R","L"):pieces.extend(limbs(rig,side,cloth,dye,bodice,east,role))
+        for side in ("R","L"):pieces.extend(limbs(rig,side,cloth,dye,bodice,east,role,livery))
         kit=UnitMesh("Eight-ray fittings" if east else "Oasis crescent fittings")
         headwear(kit,role,east);decor(kit,role,east,bodice)
         from task271_foot_role import role_layers,national_badge
         role_layers(kit,rig,role,east)
+        issued_decals=len(kit.faces)
         national_badge(kit,rig,ref,fitting,role,east)
         if role=="repeater_crossbowman":
             from task271_foot_role import repeater_case
             repeater_case(kit,rig)
-        pieces.append(finish_kit(kit,rig))
+        if livery:
+            # Budget the face against the original wardrobe, not the new
+            # fittings. Replacing a cap cannot silently re-decimate the head.
+            original=finish_kit(kit,rig)
+            for o in [*pieces,original]:o.data.calc_loop_triangles()
+            original_faces=sum(len(o.data.loop_triangles) for o in [*pieces,original])
+            if not east and role in {"shield_swordsman","skirmisher","militia"}:
+                del kit.faces[issued_decals:]
+                del kit.face_materials[issued_decals:]
+                if not getattr(livery,"custom_shield",False):
+                    national_badge(kit,rig,ref,fitting,role,east,replace_shield=True)
+            livery.replace_fittings(kit,role,east,bodice)
+            import bpy
+            bpy.data.objects.remove(original,do_unlink=True)
+        else:
+            original_faces=None
+        finished=finish_kit(kit,rig)
+        if livery: livery.dye_fittings(finished,kit,dye)
+        pieces.append(finished)
     for o in pieces:o.data.calc_loop_triangles()
-    budget=5940-retained_faces-sum(len(p.data.loop_triangles) for p in pieces)
+    budget=5940-retained_faces-(original_faces if livery else sum(len(p.data.loop_triangles) for p in pieces))
     if budget<350:raise ValueError(f"Insufficient remaining head budget: {budget}")
     skin.data.calc_loop_triangles()
     if len(skin.data.loop_triangles)>budget:reduce(skin,budget)
