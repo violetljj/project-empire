@@ -21,7 +21,7 @@ impl Lane {
         self.regions.iter().all(|id| {
             regions
                 .iter()
-                .any(|region| region.id == *id && realm_holds(view, region))
+                .any(|region| region.id == *id && guardable(view, region))
         })
     }
 
@@ -159,7 +159,7 @@ fn held_pairs<'a>(
 ) -> Vec<(&'a RegionView, &'a RegionView)> {
     let held: Vec<_> = regions
         .iter()
-        .filter(|region| realm_holds(view, region))
+        .filter(|region| guardable(view, region))
         .collect();
     let mut pairs: Vec<_> = held
         .iter()
@@ -168,6 +168,11 @@ fn held_pairs<'a>(
         .collect();
     pairs.sort_by_key(|(a, b)| (distance(&capture(a), &capture(b)), &a.id, &b.id));
     pairs
+}
+
+pub(super) fn guardable(view: &PlayerView, region: &RegionView) -> bool {
+    // An occupation worth half a province cannot give one whole route.
+    realm_holds(view, region) && region.occupied_value_permille.unwrap_or(1000) >= 1000
 }
 
 fn survey(view: &PlayerView, a: &RegionView, b: &RegionView) -> Option<Lane> {

@@ -53,6 +53,8 @@ struct Seat {
     max_wealth: i32,
     max_wealth_with_guard: Option<i32>,
     max_economy_hold: i32,
+    #[serde(default)]
+    first_guarded_tick: Option<u32>,
     max_diplomacy_hold: i32,
     first_diplomacy_tick: Option<u32>,
     routes_met_ticks: u32,
@@ -66,6 +68,12 @@ struct Seat {
     military_units: usize,
     producing_buildings: usize,
     peak_active_trade_pairs_sampled: usize,
+    #[serde(default)]
+    active_trade_samples: u32,
+    #[serde(default)]
+    cross_region_trade_samples: u32,
+    #[serde(default)]
+    trade_samples: u32,
 }
 
 #[derive(Default)]
@@ -143,6 +151,7 @@ impl Ledger {
                 .guarded_routes
                 .is_some_and(|min| seat.guarded_routes >= min)
             {
+                seat.first_guarded_tick.get_or_insert(world.tick);
                 seat.routes_met_ticks += 1;
                 seat.max_wealth_with_guard =
                     Some(seat.max_wealth_with_guard.unwrap_or(0).max(seat.wealth));
@@ -170,6 +179,18 @@ impl Ledger {
             std::collections::BTreeSet::new(),
             std::collections::BTreeSet::new(),
         ];
+        let mut crosses_region = [false; 2];
+        let territory = world.map.territory.as_ref();
+        let region = |id| {
+            let market = world
+                .entities
+                .get(id)
+                .filter(|e| e.hp > 0 && e.is_complete)?;
+            let (x, y) = (market.x.div_euclid(1000), market.y.div_euclid(1000));
+            territory?
+                .tile_region_indices
+                .get((y * world.map.width + x) as usize)
+        };
         for cart in world
             .entities
             .iter()
@@ -181,9 +202,17 @@ impl Ledger {
                 pairs.get_mut(cart.owner_id as usize),
             ) {
                 seat.insert((a.min(b), a.max(b)));
+                if let (Some(home), Some(remote)) = (region(a), region(b)) {
+                    crosses_region[cart.owner_id as usize] |= home != remote;
+                }
             }
         }
-        for (seat, active) in self.report.seats.iter_mut().zip(pairs) {
+        for ((seat, active), cross_region) in
+            self.report.seats.iter_mut().zip(pairs).zip(crosses_region)
+        {
+            seat.trade_samples += 1;
+            seat.active_trade_samples += u32::from(!active.is_empty());
+            seat.cross_region_trade_samples += u32::from(cross_region);
             seat.peak_active_trade_pairs_sampled =
                 seat.peak_active_trade_pairs_sampled.max(active.len());
         }

@@ -15,7 +15,8 @@ use super::{
 pub(super) struct Watch {
     progress: BTreeMap<u32, Progress>,
     rejected: BTreeMap<u64, u32>,
-    detours: BTreeSet<u32>,
+    #[serde(default)]
+    visited: BTreeMap<u32, BTreeSet<String>>,
     failures: BTreeMap<u64, u8>,
 }
 
@@ -31,6 +32,10 @@ struct Progress {
 }
 
 impl Watch {
+    pub(super) fn visited_regions(&self) -> impl Iterator<Item = &str> {
+        self.visited.values().flatten().map(String::as_str)
+    }
+
     pub(super) fn tracks_failed_route(&self, a: u32, b: u32) -> bool {
         self.rejected.contains_key(&key(a, b))
     }
@@ -39,24 +44,20 @@ impl Watch {
         !self.rejected.is_empty()
     }
 
-    pub(super) fn note_crossings(
+    pub(super) fn note_crossings<'a>(
         &mut self,
-        view: &PlayerView,
         lane: &Lane,
         assignments: &BTreeMap<u32, (u32, u32)>,
+        cart_region: impl Fn(u32) -> Option<&'a str>,
     ) {
         for &id in assignments.keys() {
-            if let Ok(index) = view
-                .own_entities
-                .binary_search_by_key(&id, |actor| actor.id)
+            if let Some(region) = cart_region(id)
+                && !lane.regions.iter().any(|end| end == region)
             {
-                let cart = &view.own_entities[index];
-                if view
-                    .known_region_id_at(cart.x.div_euclid(1000), cart.y.div_euclid(1000))
-                    .is_some_and(|id| !lane.regions.iter().any(|region| region.as_str() == id))
-                {
-                    self.detours.insert(id);
-                }
+                self.visited
+                    .entry(id)
+                    .or_default()
+                    .insert(region.to_owned());
             }
         }
     }
@@ -70,8 +71,16 @@ impl Watch {
     ) -> BTreeSet<u32> {
         let tick = view.tick;
         self.progress.retain(|id, _| assignments.contains_key(id));
-        self.detours.retain(|id| assignments.contains_key(id));
+        self.visited.retain(|id, _| assignments.contains_key(id));
         self.rejected.retain(|_, retry_at| tick < *retry_at);
+        let safe = |id: &str| {
+            lane.regions.iter().any(|end| end == id)
+                || view
+                    .regions
+                    .iter()
+                    .flatten()
+                    .any(|region| region.id == id && super::road::guardable(view, region))
+        };
         let mut stopped = BTreeSet::new();
         let mut halt = Vec::new();
         assignments.retain(|&id, route| {
@@ -83,8 +92,7 @@ impl Watch {
             };
             let at = point(&view.own_entities[index]);
             let region = view.known_region_id_at(at.x.div_euclid(1000), at.y.div_euclid(1000));
-            let outside =
-                region.is_some_and(|id| !lane.regions.iter().any(|region| region.as_str() == id));
+            let outside = region.is_some_and(|id| !safe(id));
             let entry = self.progress.entry(id).or_insert_with(|| Progress {
                 route: *route,
                 at: at.clone(),
@@ -101,8 +109,11 @@ impl Watch {
             if region.is_some() && !outside {
                 entry.last_in_lane = Some(at.clone());
             }
-            let detoured = self.detours.remove(&id);
-            if !outside && !detoured && tick.saturating_sub(entry.last_move) < 24 * SIM_TPS {
+            let unsafe_detour = self
+                .visited
+                .get(&id)
+                .is_some_and(|visited| visited.iter().any(|region| !safe(region)));
+            if !outside && !unsafe_detour && tick.saturating_sub(entry.last_move) < 24 * SIM_TPS {
                 return true;
             }
             let pair = key(route.0, route.1);
@@ -134,6 +145,7 @@ impl Watch {
             }
             false
         });
+        self.visited.retain(|id, _| assignments.contains_key(id));
         if !halt.is_empty() {
             commands.push(SimCommand::Stop {
                 player_id: view.player_id,

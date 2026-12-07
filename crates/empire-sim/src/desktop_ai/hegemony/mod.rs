@@ -59,6 +59,10 @@ impl Controller {
             ..Self::default()
         }
     }
+
+    pub(super) fn observe_trade<'a>(&mut self, cart_region: impl Fn(u32) -> Option<&'a str>) {
+        self.trade.observe_crossings(cart_region);
+    }
 }
 
 pub(super) fn decide(
@@ -128,10 +132,20 @@ pub(super) fn decide(
         .hegemony_progress
         .as_ref()
         .is_some_and(|progress| progress.diplomacy.controlled_regions >= 2);
+    let trade_priority = policy.route == Route::Economy
+        && !hegemony.conquest_only
+        && has_trade_territory
+        && (intent.is_stockpiling() || hegemony.trade.has_lane());
+    if trade_priority {
+        // The economy deputy runs local commercial loops. Reuse its carts,
+        // but give one planner control of trade orders during the route plan.
+        commands.retain(|order| match order {
+            SimCommand::Trade { .. } => false,
+            SimCommand::Train { unit_def_id, .. } => !tagged(view, unit_def_id, "trade"),
+            _ => true,
+        });
+    }
     if ready.military {
-        if intent.is_stockpiling() {
-            hegemony.trade.observe_crossings(view);
-        }
         let tactical = if ready.economy && intent.is_stockpiling() && hegemony.army.planned(intent)
         {
             Vec::new()
@@ -145,6 +159,7 @@ pub(super) fn decide(
                 army::Field {
                     blockers: visible_blockers,
                     reserved: seat.home_defense.reserved(),
+                    trade_priority,
                 },
             )
         };
@@ -156,6 +171,7 @@ pub(super) fn decide(
         }
         if let Some(blockers) = visible_blockers
             && !hegemony.conquest_only
+            && !(trade_priority && hegemony.trade.has_lane())
         {
             hegemony.expedition.plan(
                 view,
@@ -187,7 +203,7 @@ pub(super) fn decide(
         && view.tick >= hegemony.next_economic_order
     {
         hegemony.next_economic_order = view.tick.saturating_add(120);
-        if intent.is_stockpiling() {
+        if intent.is_stockpiling() || trade_priority {
             hegemony.trade.plan(
                 view,
                 policy,
