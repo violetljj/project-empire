@@ -1,6 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 
-use empire_contracts::generated::{DesktopDelegation, SimCommand};
+use empire_contracts::generated::{DesktopDelegation, EntityKind, SimCommand};
 use serde::{Deserialize, Serialize};
 
 use crate::{
@@ -9,6 +9,7 @@ use crate::{
 };
 
 use super::{diplomacy, economy, military, military::recruitment, profiles::Profiles};
+use diplomacy::surrender::{self, Surrender};
 
 #[path = "hegemony/mod.rs"]
 mod hegemony;
@@ -27,6 +28,8 @@ struct Seat {
     home_defense: economy::garrison::Defense,
     #[serde(default)]
     hegemony: hegemony::Controller,
+    #[serde(default)]
+    surrender: Surrender,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -66,6 +69,7 @@ impl Coordinator {
                             &player.civ_id,
                             world.config.victory_mode,
                         ),
+                        surrender: Surrender::default(),
                     },
                 )
             })
@@ -92,6 +96,13 @@ impl Coordinator {
                     let player = world.players.get(&owner)?;
                     if player.defeated || overridden(owner) {
                         return None;
+                    }
+                    // Observe only the seat's own forces every tick; a rebuilt
+                    // producer or recruit must reset the clock between diplomacy beats.
+                    if player.is_ai && world.territory.is_some() {
+                        let collapsed = player.war_weariness >= surrender::MIN_WEARINESS
+                            && !has_military_recovery(world, owner);
+                        seat.surrender.observe(world.tick, collapsed);
                     }
                     let ready = world.delegation.ready(world.tick, owner, player.is_ai);
                     seat.hegemony.observe_trade(|id| {
@@ -174,6 +185,12 @@ impl Coordinator {
                     if !reserved.is_empty() {
                         seat.military_orders.extend(reserved);
                     }
+                    if diplomatic_beat {
+                        let own_offers = world.terms_offers.values().filter(|offer| {
+                            offer.from_player_id == owner || offer.to_player_id == owner
+                        });
+                        seat.surrender.plan(&view, own_offers, &mut commands);
+                    }
                     if let Some(observe) = observe {
                         observe(owner, false);
                     }
@@ -220,6 +237,25 @@ impl Coordinator {
             });
         }
     }
+}
+
+fn has_military_recovery(world: &World, owner: i32) -> bool {
+    world
+        .entities
+        .iter()
+        .filter(|actor| actor.owner_id == owner && actor.hp > 0)
+        .any(|actor| {
+            let def = world.get_def_for_entity(actor);
+            surrender::military(def)
+                || actor.is_complete
+                    && def.kind == EntityKind::Building
+                    && def.production.as_ref().is_some_and(|producer| {
+                        producer
+                            .trainable_ids
+                            .iter()
+                            .any(|id| world.definition(owner, id).is_some_and(surrender::military))
+                    })
+        })
 }
 
 impl Seat {

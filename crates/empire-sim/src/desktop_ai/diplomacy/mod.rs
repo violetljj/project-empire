@@ -7,6 +7,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::engine::{PlayerView, PublicSeat};
 
+pub(super) mod surrender;
+
 pub(super) const DECISION_TICKS: u32 = 64;
 const RETRY: u32 = 40 * SIM_TPS;
 const CONTACT_MEMORY: u32 = 120 * SIM_TPS;
