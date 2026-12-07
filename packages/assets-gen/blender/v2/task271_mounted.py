@@ -52,7 +52,7 @@ def mounted_bow(palms, rider, bind, scratch):
     return bow+solid_parts(kit,False,scratch),(palms,mid,rear,pinch),tails
 
 
-def create(identity, stage, threads):
+def create(identity, stage, threads, livery=False):
     east=identity.endswith("_east_asia")
     key=identity.removeprefix("v2_").removesuffix("_east_asia" if east else "_desert_oasis")
     speed=SPEED[key]
@@ -62,6 +62,9 @@ def create(identity, stage, threads):
     human,donor=cavalry.open_human(threads)
     dye,_=make_atlas("Woven regimental field",("team",))
     rider=gear.riding_coat(donor,human,dye,east)
+    if livery:
+        import task274_mounted_livery as wardrobe
+        wardrobe.undyed_rider(rider,dye,east,key)
     bpy.data.objects.remove(human,do_unlink=True)
     if camel:
         with bpy.data.libraries.load(str(cache),link=False) as (_,dst):
@@ -112,10 +115,17 @@ def create(identity, stage, threads):
                 row, depth=divmod(face.index,5)
                 if depth==4 or (depth==2 and row in (2,5,8)):
                     face.material_index=1
+        if livery:
+            rug=next(part for part in tack if "striped saddle felt" in part.name)
+            wardrobe.hem(rug,dye,12,east,heavy)
         tack+=solid_parts(rigging,False,stage)
     else:
         tack=horse_tack(body,point,seat,width,measure_boots(rider),bind,frames,False,stage)
         textile=gear.national_rug(body,seat,dye,east)
+        if livery:
+            wardrobe.hem(textile,dye,16,east,heavy)
+            if heavy:
+                tack.append(wardrobe.chamfron(body))
         old=tack.pop(0)
         bpy.data.objects.remove(old,do_unlink=True)
         for part in tack[:]:
@@ -126,7 +136,7 @@ def create(identity, stage, threads):
                 remove_pennant(part)
         tack.append(textile)
     palms={s:palm(frames,s) for s in ("R","L")}
-    kit=gear.fittings(frames,bind,dye,stage,east,heavy,key)
+    kit=gear.fittings(frames,bind,dye,stage,east,heavy,key,livery)
     bags=UnitMesh("Saddle furniture")
     tails={}
     if key=="cavalry_archer":
@@ -137,6 +147,8 @@ def create(identity, stage, threads):
         if heavy: cavalry.pauldrons(bags,bind)
     elif key=="carbine_dragoon":
         arms.carbine(bags,palms,bind)
+        if livery:
+            wardrobe.slung_piece(bags,bind)
     else:
         kit.append(arms.sabre(palms["R"]))
         if key=="hussar_raider": arms.saddle_bags(bags,seat,width,key)
@@ -160,12 +172,15 @@ def create(identity, stage, threads):
     return out
 
 
-def build(identity,output,threads):
+def build(identity,output,threads,livery=False):
     output=Path(output).resolve()
     output.mkdir(parents=True,exist_ok=True)
     with TemporaryDirectory(dir=output,prefix=".riding-") as tmp:
         stage=Path(tmp)
-        raw=create(identity,stage,threads)
+        raw=create(identity,stage,threads,livery)
+        if livery:
+            from task271_foot_source import copy_actions
+            copy_actions(raw,HERE/"authoring/desktop"/(identity+".glb"))
         packed=stage/(identity+".glb")
         combined=combine(raw,packed)
         limit_material_atlases(packed)
@@ -185,5 +200,6 @@ if __name__=="__main__":
     parser.add_argument("--id",required=True)
     parser.add_argument("--root",type=Path,required=True)
     parser.add_argument("--threads",type=int,default=2)
+    parser.add_argument("--livery",action="store_true")
     args=parser.parse_args(sys.argv[sys.argv.index("--")+1:])
-    build(args.id,args.root,args.threads)
+    build(args.id,args.root,args.threads,args.livery)

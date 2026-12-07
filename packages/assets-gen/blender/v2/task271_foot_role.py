@@ -76,7 +76,7 @@ def role_layers(kit,rig,role,east):
             upper.rod((-.139+.044*j,-.094,1.27),(-.146+.044*j,-.099,1.20),.015,.014,"cream",8)
 
 
-def national_badge(kit,rig,ref,fitting,role,east):
+def national_badge(kit,rig,ref,fitting,role,east,*,replace_shield=False,badge=None):
     """Lay the new charge directly on both physical faces of the issued shield or banner."""
     import numpy as np
     from math import sin,cos,pi,tau
@@ -84,7 +84,7 @@ def national_badge(kit,rig,ref,fitting,role,east):
     from task271_foot_mesh import joint_names,components
     from task271_official_gear import fabric_face
     shield=role in {"militia","pavise_warden","shield_swordsman","skirmisher"}
-    if not shield and role!="hospitaller_standard":return
+    if not shield and (replace_shield or role!="hospitaller_standard"):return
     bone="Fore.L" if shield else "WorkTool"
     proxy_joint(rig,bone)
     part=ref.document["meshes"][0]["primitives"][0];attr=part["attributes"]
@@ -101,6 +101,13 @@ def national_badge(kit,rig,ref,fitting,role,east):
     tree=BVHTree.FromPolygons([Vector(p) for p in pts],faces.reshape(-1,3).tolist(),all_triangles=True)
     radius=min(np.ptp(pts@np.array(right)),np.ptp(pts@np.array(up)))*.228
     brush=kit.brush(bone)
+    if replace_shield:
+        from task274_foot_livery import round_shield
+        breadth={"militia":.241,"skirmisher":.245,"shield_swordsman":.244}[role] if not badge else .266
+        round_shield(brush,Vector(center),normal,right,up,breadth)
+        if badge:
+            badge(brush,Vector(center),normal,right,up)
+        return
     for sign in (-1,1):
         def point(x,z):
             origin=Vector(center)+right*float(x)+up*float(z)+normal*sign

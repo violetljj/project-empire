@@ -70,12 +70,18 @@ def national_rug(horse, seat, dye, east):
     return rug
 
 
-def panels(kit, frames, east, heavy, role):
+def panels(kit, frames, east, heavy, role, livery=False):
     head = kit.brush("Head")
     matrix = frames["Head"]
     def ring(z, w, d, slant=0):
         return [matrix @ Vector((w*cos(a), .018+d*sin(a), z+slant*cos(a)))
                 for a in (tau*i/12 for i in range(12))]
+    if livery and east and role in {"scout_cavalry","cavalry_archer","carbine_dragoon"}:
+        peak = 1.797 if role == "carbine_dragoon" else 1.840
+        head.sections([ring(1.680,.114,.130),ring(1.694,.151,.162),
+                       ring(1.716,.131,.146),ring(peak,.064,.082)],
+                      "steppe_tunic" if role=="scout_cavalry" else "smoke",(True,True))
+        return
     if east:
         head.sections([ring(z,w,d) for z,w,d in ((1.674,.108,.118),(1.700,.123,.132),
                      (1.725,.104,.117),(1.794,.066,.080),(1.814,.019,.022))],
@@ -105,17 +111,21 @@ def panels(kit, frames, east, heavy, role):
                            ring(1.845,.027,.040),ring(1.868,.009,.013)],"fitting",(False,True))
         tail=[matrix@Vector(p) for p in ((.048,.088,1.738),(.107,.074,1.713),
                               (.100,.125,1.508),(.058,.146,1.478))]
-        head.plate(tail,(.002,0,0),"linen")
+        head.plate(tail,(.002,0,0),"ManePennant" if livery else "linen")
+        if livery:
+            second=[matrix@Vector(p) for p in ((.064,.063,1.748),(.138,.036,1.708),
+                              (.326,.041,1.477),(.197,-.071,1.460))]
+            head.plate(second,(.006,0,0),"ManePennant")
 
 
-def guidon(kit, bind, east, heavy):
+def guidon(kit, bind, east, heavy, livery=False):
     # Back-mounted square command silk in the east; a narrow caravan swallowtail
     # in the oasis. The rod is on the rider, not anchored to the animal's spine.
     brush=kit.brush("Chest")
     base=bind["Chest"][0]+Vector((-.086,.079,-.048))
     top=base+Vector((-.025,.033,.48 if east else .39))
-    span=Vector((.084,.247 if east else .184,0))
-    down=Vector((0,0,-.235 if east else -.164))
+    span=Vector((.274,.34,0)) if livery else Vector((.084,.247 if east else .184,0))
+    down=Vector((0,0,-.345 if livery else -.235 if east else -.164))
     brush.rod(base,top+Vector((0,0,.019)),.006,.0045,"ash",6)
     brush.rod(top,top+span,.004,.003,"fitting",5)
     def point(u,v):
@@ -161,10 +171,14 @@ def guidon(kit, bind, east, heavy):
                 brush.solid([stitch(a,False),stitch(b,False),stitch(b,True),stitch(a,True)][::sign],[(0,1,2,3)],"linen")
 
 
-def fittings(frames,bind,dye,scratch,east,heavy,role):
+def fittings(frames,bind,dye,scratch,east,heavy,role,livery=False):
     kit=UnitMesh("Guard headwear and command silk")
-    panels(kit,frames,east,heavy,role)
-    guidon(kit,bind,east,heavy)
+    panels(kit,frames,east,heavy,role,livery)
+    if east or not livery:
+        guidon(kit,bind,east,heavy,livery)
+    if livery:
+        from task274_mounted_livery import rider_gear
+        rider_gear(kit,frames,east,heavy,role)
     result=solid_parts(kit,False,scratch)
     for part in result:
         if part.name.endswith("ManePennant"):

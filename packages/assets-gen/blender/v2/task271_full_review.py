@@ -102,10 +102,12 @@ def phase_samples(model,key):
     return groups
 
 
-def strips(model,key,target):
+def strips(model,key,target,*,only_walk=False):
     """Place the poses in one orthographic world per row: identical ground, zoom and lighting."""
     result=[]
     for row,(name,entries) in enumerate(phase_samples(model,key)):
+        if only_walk and not all(clip == "walk" for clip,_ in entries):
+            continue
         poses=[art.pose(model,clip,f) for clip,f in entries]
         direction=(.8,-1.35,.38) if row!=1 else (1,-.4,.27)
         if "archer" in key and row==2:
