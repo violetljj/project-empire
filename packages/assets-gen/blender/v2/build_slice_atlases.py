@@ -60,11 +60,17 @@ for style, module, keys in (
     WORKSHOPS.update({f"v2_{key}_{style}": (module, key) for key in keys})
 
 
+WORKSHOPS.update({
+    "v2_theodosian_bastion_byzantine_med": ("task274_fourth_buildings", "triple_wall"),
+    "v2_monastery_byzantine_med": ("task274_fourth_buildings", "monastery"),
+})
+
+
 def build(entry, root, work):
     identity = entry["id"]
     footprint = entry["footprintTiles"]
     limit = 25_000 if entry["category"] == "building_landmark" else 8_000
-    bounded_atlas = entry["archStyle"] in ("east_asia", "desert_oasis", "nordic_viking", "meso_sun", "ironforge_guild")
+    bounded_atlas = entry["archStyle"] in ("east_asia", "desert_oasis", "nordic_viking", "meso_sun", "ironforge_guild", "byzantine_med")
     if bounded_atlas:
         limit = 6_000
     bpy.ops.wm.read_factory_settings(use_empty=True)
@@ -79,7 +85,7 @@ def build(entry, root, work):
         variant = identity.removeprefix(f"v2_{key}_{style}")
         third_pair(style, key + variant, footprint, work)
     model = join_architecture(identity)
-    if identity not in WORKSHOPS:
+    if identity not in WORKSHOPS or WORKSHOPS[identity][0] == "task274_fourth_buildings":
         # The new construction kits include slight roof overhangs. Fit the
         # finished envelope to the registered plot, including the outer sill.
         for axis, size in enumerate(footprint):
