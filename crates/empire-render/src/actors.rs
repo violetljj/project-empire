@@ -21,7 +21,7 @@ use super::placeholder::{self, PlaceholderKit};
 use super::feedback::{self, BuildingModel, Construction, Corpse, FeedbackKit};
 use super::lab::{asset_root, Team, TEAM_COLOURS};
 use super::vat::{self, VatBake, VatMaterial, VatUnitKind};
-use empire_host::runner::{EntityView, RememberedView};
+use empire_host::runner::{ActorLook, EntityView, RememberedView};
 use empire_client_core::{BattlefieldMap, HostRuntime};
 use empire_contracts::generated::{DesktopCampStatePhase, DesktopEntityActivity, RegimentState, ResourceType};
 
@@ -88,7 +88,28 @@ fn remembered_entity(r: &RememberedView, radius: &BTreeMap<u32, i32>) -> EntityV
         radius_milli: radius.get(&r.model_index).copied().unwrap_or(1000),
         facing_milli_deg: (r.facing_deg * 1000.0).round() as i32,
         build_permille: r.build_permille,
+        look: r.look,
         ..EntityView::default()
+    }
+}
+
+/// Looks are cached per definition and owner. A captive (TASK-278) is a kind of its own whatever it was
+/// before, the bound figure of `v2_captive`, dyed for the seat it was taken from; the changed key also
+/// rebuilds a soldier that has just been taken.
+const CAPTIVE: u32 = u32::MAX;
+
+fn look_key(e: &EntityView) -> (u32, i32) {
+    match e.look {
+        ActorLook::Captive { former_owner, .. } => (CAPTIVE, former_owner),
+        _ => (e.model_index, e.owner_id),
+    }
+}
+
+/// What the actor's clip follows: a kneeling captive kneels (its bake's idle) whatever its escort does.
+fn activity_of(e: &EntityView) -> DesktopEntityActivity {
+    match e.look {
+        ActorLook::Captive { kneeling: true, .. } => DesktopEntityActivity::Idle,
+        _ => e.activity,
     }
 }
 
@@ -323,6 +344,11 @@ fn decide_look(field: &BattlefieldMap, def_id: &str, content: Option<&str>, owne
             name
         }
     };
+    unit_look(name, grazer, library, assets)
+}
+
+/// A VAT unit look, its bake queued for loading the first time the kind is seen.
+fn unit_look(name: String, grazer: bool, library: &mut UnitLibrary, assets: &AssetServer) -> Look {
     library.0.entry(name.clone()).or_insert_with(|| {
         let bake = std::fs::read_to_string(asset_root().join(format!("vat/{name}/vat.json")))
             .map_err(|e| e.to_string())
@@ -472,7 +498,7 @@ fn sync_actors(
         let before = previous.entities.binary_search_by_key(&e.id, |p| p.id).ok().map(|i| &previous.entities[i]);
         let now = world_position(&field, e);
         let at = before.filter(|_| !memory).map_or(now, |p| world_position(&field, p).lerp(now, sample.alpha));
-        if !memory && actors.model_of.get(&e.id).is_some_and(|&model| model != e.model_index) {
+        if !memory && actors.model_of.get(&e.id).is_some_and(|&model| model != look_key(e).0) {
             actors.model_of.remove(&e.id);
             if let Some(entity) = actors.by_id.remove(&e.id) {
                 commands.entity(entity).despawn();
@@ -518,7 +544,7 @@ fn sync_actors(
             actor.blocked = blocked;
             let clip = recoil.filter(|_| !actor.dying && now_s < actor.recoil_until)
                 .or_else(|| regiment_clip(state, e.activity).and_then(|name| kind.bake.find(name)))
-                .unwrap_or_else(|| kind.bake.clip(unit_clip(e.activity, grazer, e.id)));
+                .unwrap_or_else(|| kind.bake.clip(unit_clip(activity_of(e), grazer, e.id)));
             let (duration, looping) = kind.bake.clip_timing(clip);
             // Attack is a one-shot swing: swing again once the last one finished, while still attacking.
             // The clock wraps (an hour by default): time since the swing is taken around the wrap.
@@ -548,12 +574,17 @@ fn sync_actors(
         }
         let Some(def_id) = models.get(e.model_index as usize) else { continue };
         let content = current.player_view.as_deref().and_then(|view| view.resolved_defs.get(def_id.as_str())).map(|def| def.visual_asset_key.as_str());
-        let look = actors.looks.get(&(e.model_index, e.owner_id)).cloned().unwrap_or_else(|| {
-            let look = decide_look(&field, def_id, content, e.owner_id, e.id, &mut library, &assets);
-            actors.looks.insert((e.model_index, e.owner_id), look.clone());
+        let key = look_key(e);
+        let look = actors.looks.get(&key).cloned().unwrap_or_else(|| {
+            let look = if key.0 == CAPTIVE {
+                unit_look("v2_captive".to_owned(), false, &mut library, &assets)
+            } else {
+                decide_look(&field, def_id, content, e.owner_id, e.id, &mut library, &assets)
+            };
+            actors.looks.insert(key, look.clone());
             look
         });
-        let team = seat(&field, e.owner_id).map(|(_, colour)| colour);
+        let team = seat(&field, key.1).map(|(_, colour)| colour);
         let entity = match look {
             Look::Scene => {
                 // Per-id variety for nature; buildings follow their simulation facing.
@@ -606,7 +637,7 @@ fn sync_actors(
             }
             Look::Unit(name, grazer) => {
                 let Some(KindState::Ready(kind)) = library.0.get(&name) else { continue }; // spawns once loaded
-                let clip_name = unit_clip(e.activity, grazer, e.id);
+                let clip_name = unit_clip(activity_of(e), grazer, e.id);
                 let clip = kind.bake.clip(clip_name);
                 let start = clip_start(kind.bake.clip_timing(clip).1, e.id, clock);
                 let unit = vat::spawn_unit(&mut commands, kind, Transform::from_translation(at).with_rotation(facing(e)), team.unwrap_or(0), clip_name, start);
@@ -650,13 +681,13 @@ fn sync_actors(
             }
         };
         actors.by_id.insert(e.id, entity);
-        actors.model_of.insert(e.id, e.model_index);
+        actors.model_of.insert(e.id, key.0);
     }
 }
 
 /// The VAT kind behind an entity, if it is a loaded unit, and whether it grazes.
 fn actors_kind<'a>(actors: &Actors, library: &'a UnitLibrary, e: &EntityView) -> Option<(&'a KindState, bool)> {
-    match actors.looks.get(&(e.model_index, e.owner_id))? {
+    match actors.looks.get(&look_key(e))? {
         Look::Unit(name, grazer) => library.0.get(name).map(|kind| (kind, *grazer)),
         _ => None,
     }
