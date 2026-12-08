@@ -188,6 +188,10 @@ def render_batch(records,work,archive,out,scratch,*,streets=True,walking=True):
                 item["motion"]=walks[item["id"]]
         bpy.data.scenes.remove(scene)
     places=[]
+    if out.name=="PI01":
+        from task274_guild_yard import guild_yard
+        places.extend(guild_yard(records,work,out,scratch))
+        streets=False
     buildings=[rec for rec in records if rec["kind"]=="building"] if streets else []
     if buildings:
         group_count=2 if len(buildings)>5 else 1
