@@ -286,10 +286,25 @@ fn visual_key<'a>(field: &'a BattlefieldMap, def_id: &'a str) -> &'a str {
     index.definitions.get(def_id).map_or(def_id, |&i| field.initial_entities[i].visual_asset_key.as_str())
 }
 
-fn decide_look(field: &BattlefieldMap, def_id: &str, owner: i32, id: u32, library: &mut UnitLibrary, assets: &AssetServer) -> Look {
-    let key = visual_key(field, def_id);
+/// The key a definition's model is found by: its own id when the owner's set has a model made for it
+/// (the 玄曜 official and ward buildings, the 新月 well), else the content's visual key. The opening
+/// carries that key for its own entities; for anything built or trained later it comes from the seat's
+/// resolved definitions (`content`), so a theme garrison stands as barracks rather than a placeholder.
+fn model_key<'a>(field: &'a BattlefieldMap, def_id: &'a str, style: Option<&str>, content: Option<&'a str>) -> &'a str {
+    let own = style.is_some_and(|s| v2_exists(&format!("models/v2/v2_{def_id}_{s}.glb")) || v2_exists(&format!("vat/v2_{def_id}_{s}/vat.json")));
+    if own {
+        return def_id;
+    }
+    match visual_key(field, def_id) {
+        key if key != def_id => key,
+        _ => content.filter(|key| !key.is_empty()).unwrap_or(def_id),
+    }
+}
+
+fn decide_look(field: &BattlefieldMap, def_id: &str, content: Option<&str>, owner: i32, id: u32, library: &mut UnitLibrary, assets: &AssetServer) -> Look {
     let owner_seat = seat(field, owner);
     let style = owner_seat.and_then(|(style, _)| style);
+    let key = model_key(field, def_id, style, content);
     // Order matters: a unit's own animation bake first (a v2 unit also ships a static glTF, which would
     // freeze it as scenery), then a static model, then a borrowed unit of the closest role.
     let baked = |name: &String| v2_exists(&format!("vat/{name}/vat.json"));
@@ -531,8 +546,9 @@ fn sync_actors(
             continue;
         }
         let Some(def_id) = models.get(e.model_index as usize) else { continue };
+        let content = current.player_view.as_deref().and_then(|view| view.resolved_defs.get(def_id.as_str())).map(|def| def.visual_asset_key.as_str());
         let look = actors.looks.get(&(e.model_index, e.owner_id)).cloned().unwrap_or_else(|| {
-            let look = decide_look(&field, def_id, e.owner_id, e.id, &mut library, &assets);
+            let look = decide_look(&field, def_id, content, e.owner_id, e.id, &mut library, &assets);
             actors.looks.insert((e.model_index, e.owner_id), look.clone());
             look
         });
@@ -540,8 +556,8 @@ fn sync_actors(
         let entity = match look {
             Look::Scene => {
                 // Per-id variety for nature; buildings follow their simulation facing.
-                let key = visual_key(&field, def_id);
                 let style = seat(&field, e.owner_id).and_then(|s| s.0);
+                let key = model_key(&field, def_id, style, content);
                 let Some((path, scale)) = scene_model(key, e.id, style) else { continue };
                 // A house shows its city tier (`houses.rs`).
                 let house = style.filter(|_| key == "house").map(|style| (style, current.city_entities.get(&e.id).and_then(|c| c.house_tier)));

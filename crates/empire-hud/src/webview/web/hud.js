@@ -9,6 +9,8 @@ import { createForecast } from './forecast.js';
 import { createHegemony } from './hegemony.js';
 import { createDiplomacy } from './diplomacy.js';
 import { createMechanics } from './mechanics.js';
+import { createRealm } from './realm.js';
+import { realmDemos } from './realm-demo.js';
 
 const host = window.chrome?.webview;
 // In the game the browser client's art is served as https://ui.empire/; reviewed in a plain browser
@@ -480,6 +482,7 @@ function render(next) {
   hegemony.render(state);
   diplomacy.render(state);
   mechanics.render(state);
+  realm.render(state);
   minimap.setRegions(state.regions);
   requestAnimationFrame(publish);
 }
@@ -490,6 +493,8 @@ const forecast = createForecast({ esc, putHtml });
 const hegemony = createHegemony({ esc, onLayout: () => requestAnimationFrame(publish) });
 const mechanics = createMechanics({ esc, send, onLayout: () => requestAnimationFrame(publish), icon: (set, name) => generated(set, name, 'hud-svg') });
 const diplomacy = createDiplomacy({ esc, send, onLayout: () => requestAnimationFrame(publish),
+  crest: civ => (has('identity', civ) ? generated('identity', civ, 'civ-crest-svg') : hudIcon('shield', 'civ-crest-svg')) });
+const realm = createRealm({ esc, send, onLayout: () => requestAnimationFrame(publish), icon: (set, name) => generated(set, name, 'hud-svg'),
   crest: civ => (has('identity', civ) ? generated('identity', civ, 'civ-crest-svg') : hudIcon('shield', 'civ-crest-svg')) });
 const session = createSession({ hudIcon, esc, send, live: !!host, onLayout: () => requestAnimationFrame(publish) });
 $('ico-idle').innerHTML = hudIcon('idle');
@@ -645,6 +650,7 @@ document.addEventListener('focusin', e => { if (typing(e.target)) send({ type: '
     mechanics: { plunderBalance: 0, pastures: [], packedBuildingCount: 0,
       ageProgress: { targetAge: 'castle', current: 2_400, threshold: 2_400, sources: [{ kind: 'prosperity', points: 2_400 }] },
       pendingAgeBranch: { targetAge: 'castle', choices: [{ id: 'knights', displayName: '骑士团' }, { id: 'monastic', displayName: '修道会' }] } } };
+  Object.assign(demos, realmDemos(demos['demo-hegemony']));
   demos['demo-terms'] = { ...realms, regions: occupiedRegions, diplomacy: { ...realms.diplomacy, offers: [
     { id: 41, from: 2, civId: 'steppe_khanate', kind: 'vassalage', theyYield: false, cede: ['north_gold'], tribute: [{ regionId: 'ford', gold: 120, seconds: 60 }], ratePct: 15, expiresTick: 21_400 + 22 * 20 },
     { id: 40, from: 2, civId: 'steppe_khanate', kind: 'peace', theyYield: false, cede: ['ford'], expiresTick: 21_400 + 9 * 20 }] } };
@@ -676,6 +682,7 @@ document.addEventListener('focusin', e => { if (typing(e.target)) send({ type: '
     if (name === 'demo-realms' || name === 'demo-occupied') document.getElementById('realms-chip').click();
     if (name === 'demo-steppe') mechanics.open.deputy();
     if (name === 'demo-aegis-ready') mechanics.open.ledger();
+    if (name in realmDemos.names) realm.open();
   };
   addEventListener('hashchange', pick);
   pick();

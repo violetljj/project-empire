@@ -1,0 +1,180 @@
+/* The civilisation ledger (realm.js, realm-parts.js). Same family as the realms and hegemony sheets: smoked
+ * glass under the bar's right end, serif heads, sans figures, hairlines. One bold device per civilisation,
+ * the lead section's instrument (ward map, sun dial, production line, contracts, fame figure); everything
+ * after it stays quiet rows. Gold means "on / needs you", red "stopped", ivory the resting state. */
+
+/* ---------- Bar chip: the engine's name, and a gold dot while something waits ---------- */
+#top-bar #realm-chip {
+  position: relative; display: inline-flex; align-items: center; height: 30px; padding: 0 12px; margin-inline-end: 2px;
+  border: 0; border-radius: 15px; background: none; cursor: pointer;
+  color: var(--ui-on-ink); font: 500 14px/1 var(--font-display); letter-spacing: .18em;
+}
+#top-bar #realm-chip[hidden] { display: none; }
+#realm-chip:is(:hover, :focus-visible, [aria-expanded="true"]) { outline: 0; background: var(--ui-hover); }
+#realm-chip[data-alert="true"]::after {
+  content: ""; position: absolute; top: 6px; right: 5px; width: 6px; height: 6px; border-radius: 50%;
+  background: var(--gold-hi); box-shadow: 0 0 0 2px rgb(var(--glass-bot-rgb) / .9);
+}
+
+/* ---------- The bar's figures ---------- */
+.resource.measure.realm { cursor: pointer; }
+.resource[data-res-cell="fame"] { --res-tone: var(--gold-hi); }
+.resource[data-res-cell="arms"] { --res-tone: #c9cfd8; }
+.resource[data-res-cell="wards"] { --res-tone: var(--gold); }
+/* The sun: a disc in the phase's light, its corona thinning towards night. */
+.sun-disc::before {
+  content: ""; width: 11px; height: 11px; border-radius: 50%;
+  background: radial-gradient(circle at 40% 38%, #fff4d8, var(--sun) 70%); box-shadow: 0 0 0 2px rgb(0 0 0 / .25), 0 0 9px var(--sun);
+}
+.resource[data-res-cell="sun"] { --sun: #f2dca6; }
+.resource[data-phase="dawn"] { --sun: #e2a27c; }
+.resource[data-phase="dusk"] { --sun: #d07a52; }
+.resource[data-phase="night"] { --sun: #6d7cac; }
+.resource[data-phase="night"] .sun-disc::before { background: radial-gradient(circle at 62% 38%, transparent 42%, var(--sun) 45%); box-shadow: none; }
+
+/* ---------- The sheet ---------- */
+#realm-sheet {
+  position: absolute; z-index: 30; top: calc(var(--bar-h) + 8px); right: 12px;
+  box-sizing: border-box; width: min(384px, calc(100% - 24px)); max-height: calc(100dvh - var(--bar-h) - 24px); overflow: auto;
+  padding: 16px 18px 12px; border-radius: var(--ui-r-panel);
+  color: var(--ui-ink); background: rgb(var(--glass-bot-rgb) / .95); box-shadow: var(--ui-shadow), inset 0 0 0 1px var(--ui-hair);
+  font: 400 14px/1.45 var(--font-sans); letter-spacing: 0; scrollbar-width: thin; animation: heg-drop .18s var(--ease-out) both;
+}
+#realm-sheet[hidden] { display: none; }
+#realm-sheet > header { display: grid; grid-template-columns: 40px 1fr; gap: 12px; align-items: center; padding-bottom: 12px; border-bottom: 1px solid var(--ui-hair); }
+#realm-sheet > header .realm-crest { --ink: var(--gold); grid-row: auto; width: 40px; height: 40px; }
+#realm-sheet > header .realm-crest .civ-crest-svg { width: 28px; height: 28px; }
+#realm-sheet h2 { margin: 0; color: var(--gold-hi); font: 500 20px/1.1 var(--font-display); letter-spacing: .3em; }
+#realm-sheet > header p { margin: 5px 0 0; color: var(--ui-ink-2); font-size: var(--ui-fs-meta); }
+#realm-sheet ul, #realm-sheet ol { margin: 0; padding: 0; list-style: none; }
+#realm-sheet button { padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: start; cursor: pointer; }
+
+.rl-sec { padding: 12px 0 10px; border-bottom: 1px solid var(--ui-hair); }
+.rl-sec:last-child { border-bottom: 0; padding-bottom: 2px; }
+.rl-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; margin-bottom: 8px; }
+.rl-head h3 { margin: 0; color: var(--ui-ink); font: 500 15px/1.3 var(--font-display); letter-spacing: .1em; }
+.rl-head span { color: var(--ui-ink-2); font-size: var(--ui-fs-meta); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.rl-head span b { color: var(--gold-hi); font: 600 13px/1 var(--figures); }
+.rl-sec.lead { padding-top: 14px; }
+.rl-sec.lead .rl-head h3 { color: var(--gold-hi); font-size: 16px; }
+.rl-line { margin: 8px 0 0; color: var(--ui-ink-2); font-size: var(--ui-fs-label); }
+.rl-line b { color: var(--ui-ink); font: 600 var(--ui-fs-label)/1 var(--figures); font-variant-numeric: tabular-nums; }
+.rl-foot { margin: 8px 0 0; color: var(--ui-ink-3); font-size: var(--ui-fs-meta); }
+.rl-quiet { margin: 2px 0 0; color: var(--ui-ink-2); font-size: var(--ui-fs-meta); }
+.rl-figure { display: flex; align-items: baseline; gap: 10px; margin: 0; }
+.rl-figure b { color: var(--gold-hi); font: 600 30px/1 var(--figures); font-variant-numeric: tabular-nums; }
+.rl-figure span { color: var(--ui-ink-2); font-size: var(--ui-fs-meta); }
+
+.rl-stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(58px, 1fr)); gap: 6px; margin: 10px 0 0; }
+.rl-stats.wide { grid-template-columns: repeat(2, 1fr); }
+.rl-stats div { padding: 6px 8px 7px; border-radius: 6px; background: rgb(255 255 255 / .035); }
+.rl-stats dt { color: var(--ui-ink-3); font-size: var(--ui-fs-badge); }
+.rl-stats dd { margin: 2px 0 0; color: var(--ui-ink); font: 600 15px/1.1 var(--figures); font-variant-numeric: tabular-nums; }
+
+/* Rows that jump the camera: a name, a state, a figure. */
+.rl-rows { display: grid; gap: 2px; margin-top: 8px !important; }
+.rl-rows button { display: grid; grid-template-columns: auto 1fr auto; align-items: baseline; gap: 10px; width: 100%; padding: 6px 8px; border-radius: 6px; }
+.rl-rows button:not([data-jump]) { cursor: default; }
+.rl-rows button[data-jump]:is(:hover, :focus-visible) { outline: 0; background: var(--ui-hover); }
+.rl-rows span { color: var(--ui-ink); font-size: var(--ui-fs-label); }
+.rl-rows em { overflow: hidden; color: var(--ui-ink-2); font: normal var(--ui-fs-meta)/1.3 var(--font-sans); text-overflow: ellipsis; white-space: nowrap; }
+.rl-rows b { color: var(--ui-ink-2); font: 500 var(--ui-fs-meta)/1 var(--figures); font-variant-numeric: tabular-nums; }
+[data-tone="warn"] { --tone: var(--ui-on-ink); }
+[data-tone="stop"] { --tone: var(--ui-danger-text); }
+.rl-rows em[data-tone]:not([data-tone="ok"]) { color: var(--tone); }
+
+.rl-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+#realm-sheet .rl-chip {
+  display: inline-flex; align-items: baseline; gap: 8px; height: 26px; padding: 0 10px; border-radius: 13px;
+  background: rgb(255 255 255 / .045); color: var(--ui-ink-2); font-size: var(--ui-fs-meta); line-height: 26px;
+}
+.rl-chip b { color: var(--ui-ink); font: 600 13px/1 var(--figures); }
+.rl-chip:is(:hover, :focus-visible) { outline: 0; background: var(--ui-tile-hover); }
+
+/* ---------- 玄曜: the ward map ---------- */
+.rl-wardmap { display: grid; grid-template-columns: repeat(var(--cols), 52px); grid-template-rows: repeat(var(--rows), 52px); gap: 5px; padding: 4px 0 2px; }
+#realm-sheet .rl-ward {
+  position: relative; display: grid; align-content: end; gap: 3px; padding: 6px; border-radius: 3px;
+  background: repeating-linear-gradient(0deg, transparent 0 9px, rgb(255 255 255 / .025) 9px 10px), rgb(255 255 255 / .035);
+  box-shadow: inset 0 0 0 1px rgb(255 255 255 / .1);
+}
+#realm-sheet .rl-ward b { position: absolute; top: 4px; left: 6px; color: var(--ui-ink-2); font: 600 12px/1 var(--figures); }
+#realm-sheet .rl-ward.done { background: linear-gradient(160deg, rgb(var(--gold-rgb) / .22), rgb(var(--gold-rgb) / .07)); box-shadow: inset 0 0 0 1px rgb(var(--gold-rgb) / .75); }
+#realm-sheet .rl-ward.done b { color: var(--gold-hi); }
+#realm-sheet .rl-ward.done::after { content: "成"; position: absolute; top: 3px; right: 5px; color: var(--gold-hi); font: 500 12px/1 var(--font-display); }
+#realm-sheet .rl-ward:is(:hover, :focus-visible) { outline: 0; box-shadow: inset 0 0 0 1px var(--ui-ink-2); }
+.rl-pips { display: flex; gap: 2px; }
+.rl-pips i { flex: 1; height: 4px; border-radius: 1px; background: rgb(255 255 255 / .12); }
+.rl-pips i.on { background: var(--gold); }
+.rl-legend { display: grid; gap: 4px; margin-top: 10px !important; }
+.rl-legend li { display: grid; grid-template-columns: 3.6em 1fr auto; gap: 8px; align-items: baseline; font-size: var(--ui-fs-meta); }
+.rl-legend b { color: var(--ui-ink); font: 500 13px/1.3 var(--font-display); letter-spacing: .06em; }
+.rl-legend span { color: var(--ui-ink-3); }
+.rl-legend em { color: var(--gold-hi); font-style: normal; font-variant-numeric: tabular-nums; }
+
+/* ---------- 新月: contracts on the market table, the round's hairline running out ---------- */
+.rl-refresh { height: 2px; margin: -2px 0 10px; border-radius: 1px; background: linear-gradient(90deg, var(--gold-mid), var(--gold-hi)) no-repeat, rgb(255 255 255 / .08); background-size: calc(var(--left) * 100%) 100%, 100% 100%; }
+.rl-contracts { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
+.rl-contracts li {
+  display: grid; align-content: start; gap: 8px; padding: 10px 10px 11px; border-radius: 4px 4px 10px 10px;
+  background: linear-gradient(180deg, rgb(var(--gold-rgb) / .1), rgb(255 255 255 / .02) 60%); box-shadow: inset 0 0 0 1px rgb(var(--gold-rgb) / .22), inset 0 2px 0 rgb(var(--gold-rgb) / .55);
+}
+.rl-contracts b { color: var(--gold-hi); font: 600 20px/1 var(--figures); font-variant-numeric: tabular-nums; }
+.rl-contracts b small { color: var(--ui-ink-3); font: 500 11px/1 var(--font-sans); }
+.rl-contracts span { color: var(--ui-ink-2); font-size: var(--ui-fs-meta); line-height: 1.55; }
+.rl-contracts span i { margin-left: 3px; color: var(--ui-ink); font: 600 12px/1 var(--figures); font-style: normal; }
+
+/* ---------- 霜狼: fame and the hero's price, the veterans' ladder ---------- */
+.rl-meter { display: grid; grid-template-columns: 1fr auto; gap: 5px 12px; margin-top: 12px; font-size: var(--ui-fs-meta); }
+.rl-meter span { color: var(--ui-ink-2); }
+.rl-meter b { color: var(--ui-ink); font-weight: 500; }
+.rl-meter::after { content: ""; grid-column: 1 / -1; height: 3px; border-radius: 2px; background: linear-gradient(90deg, var(--gold-mid), var(--gold-hi)) no-repeat, rgb(255 255 255 / .09); background-size: calc(var(--fill) * 100%) 100%, 100% 100%; }
+.rl-ladder { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; align-items: end; }
+.rl-ladder li { display: grid; justify-items: center; gap: 3px; }
+.rl-ladder i { width: 100%; height: calc(6px + var(--h) * 34px); border-radius: 2px 2px 0 0; background: linear-gradient(180deg, rgb(var(--gold-rgb) / .55), rgb(var(--gold-rgb) / .15)); }
+.rl-ladder li:first-child i { background: rgb(255 255 255 / .1); }
+.rl-ladder b { color: var(--ui-ink); font: 600 14px/1 var(--figures); }
+.rl-ladder span { color: var(--ui-ink); font: 500 12px/1.2 var(--font-display); letter-spacing: .06em; }
+.rl-ladder small { color: var(--ui-ink-3); font-size: var(--ui-fs-badge); }
+
+/* ---------- 曦阳: the sun dial, the temple's tiers ---------- */
+.rl-sun { display: grid; grid-template-columns: 112px 1fr; gap: 16px; align-items: center; }
+.rl-sun svg { width: 112px; height: 112px; overflow: visible; }
+.rl-sun path { fill: none; stroke: var(--ink); stroke-width: 7; stroke-linecap: butt; opacity: .32; }
+.rl-sun path.on { opacity: 1; filter: drop-shadow(0 0 4px var(--ink)); }
+.rl-sun .needle { stroke: var(--ui-ink); stroke-width: 1.5; stroke-linecap: round; }
+.rl-sun .hub { fill: var(--ui-ink); }
+.rl-sun .rl-figure b { font-size: 24px; font-family: var(--font-display); letter-spacing: .1em; }
+.rl-phases { display: grid; gap: 3px; margin-top: 10px !important; }
+.rl-phases li { display: grid; grid-template-columns: 8px 1fr auto; gap: 8px; align-items: center; color: var(--ui-ink-3); font-size: var(--ui-fs-meta); }
+.rl-phases li::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--ink); opacity: .5; }
+.rl-phases li.now { color: var(--ui-ink); }
+.rl-phases li.now::before { opacity: 1; }
+.rl-phases b { font: 500 12px/1 var(--figures); font-variant-numeric: tabular-nums; }
+.rl-tiers { display: inline-flex; flex-direction: column-reverse; gap: 2px; }
+.rl-tiers i { width: calc(30px - var(--k, 0) * 6px); height: 4px; border-radius: 1px; background: rgb(255 255 255 / .12); }
+.rl-tiers i:nth-child(2) { --k: 1; } .rl-tiers i:nth-child(3) { --k: 2; } .rl-tiers i:nth-child(4) { --k: 3; }
+.rl-tiers { align-items: center; }
+.rl-tiers i.on { background: var(--gold); }
+.rl-tiers i.rising { background: repeating-linear-gradient(90deg, var(--gold) 0 3px, transparent 3px 5px); }
+
+/* ---------- 紫宸: price list ---------- */
+.rl-quotes { display: grid; gap: 2px; margin-top: 10px !important; }
+.rl-quotes li { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; padding: 5px 8px; border-radius: 6px; background: rgb(255 255 255 / .03); }
+.rl-quotes span { color: var(--ui-ink-2); font-size: var(--ui-fs-label); }
+.rl-quotes b { color: var(--ui-ink); font: 600 13px/1 var(--figures); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.rl-quotes b small { color: var(--ui-ink-3); font: 500 11px/1 var(--font-sans); }
+
+/* ---------- 赤铁: the line from mine to armoury, stations on a rail ---------- */
+.rl-line-diagram { position: relative; display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px; padding-top: 4px; }
+.rl-line-diagram::before { content: ""; position: absolute; left: 12%; right: 12%; top: 10px; height: 2px; background: repeating-linear-gradient(90deg, rgb(255 255 255 / .22) 0 6px, transparent 6px 9px); }
+.rl-line-diagram li { position: relative; display: grid; justify-items: center; gap: 4px; text-align: center; --tone: var(--gold); }
+.rl-line-diagram i { width: 14px; height: 14px; border-radius: 50%; background: rgb(var(--glass-bot-rgb)); box-shadow: inset 0 0 0 2px var(--tone), 0 0 0 3px rgb(var(--glass-bot-rgb)); }
+.rl-line-diagram li[data-tone="ok"] i { background: var(--tone); }
+.rl-line-diagram span { color: var(--ui-ink); font: 500 13px/1.2 var(--font-display); letter-spacing: .08em; }
+.rl-line-diagram b { color: var(--ui-ink-2); font: 500 var(--ui-fs-badge)/1.2 var(--figures); font-variant-numeric: tabular-nums; }
+.rl-line-diagram li:not([data-tone="ok"]) b { color: var(--tone); }
+
+@media (prefers-reduced-motion: reduce) { #realm-sheet { animation: none; } }
+.resource[data-res-cell="sun"] strong { font-family: var(--font-display); font-weight: 500; letter-spacing: .06em; }
+.resource[data-res-cell="sun"] strong small { margin-left: 5px; font-family: var(--figures); letter-spacing: 0; }

@@ -28,6 +28,7 @@
 <link rel="stylesheet" href="diplomacy.css">
 <link rel="stylesheet" href="mechanics.css">
 <link rel="stylesheet" href="archive.css">
+<link rel="stylesheet" href="realm.css">
 </head>
 <body>
 <main id="viewport-root" aria-label="帝国战场">
@@ -36,6 +37,7 @@
     <button type="button" id="victory-countdown" class="glass hit" role="timer" aria-label="称霸倒计时" aria-controls="hegemony-ledger" hidden></button>
     <section id="hegemony-ledger" class="hit" role="dialog" aria-label="霸业" hidden></section>
     <section id="age-ledger" class="hit" role="dialog" aria-label="时代进度" hidden></section>
+    <section id="realm-sheet" class="hit" role="dialog" aria-label="本国机制" hidden></section>
     <section id="deputy-sheet" class="hit" role="dialog" aria-label="副官" hidden></section>
     <section id="realms-sheet" class="hit" role="dialog" aria-label="列国" hidden></section>
     <section id="terms-card" class="hit" role="alertdialog" aria-labelledby="terms-card-title" hidden></section>
@@ -84,6 +86,10 @@
         <div id="mechanic-measures" hidden>
           <div class="resource measure" data-res-cell="plunder" aria-label="劫掠值" title="劫掠值：拆毁、击杀和袭击采集点获得，召开忽里勒台晋升时代要用" hidden><span id="ico-plunder" class="resource-art"></span><strong id="res-plunder">—</strong></div>
           <div class="resource measure" data-res-cell="herd" aria-label="畜群" hidden><span id="ico-herd" class="resource-art"></span><strong id="res-herd">—</strong></div>
+          <div class="resource measure realm" data-res-cell="fame" aria-label="名望" role="button" hidden><span id="ico-fame" class="resource-art"></span><strong id="res-fame">—</strong></div>
+          <div class="resource measure realm" data-res-cell="arms" aria-label="甲械" role="button" hidden><span id="ico-arms" class="resource-art"></span><strong id="res-arms">—</strong></div>
+          <div class="resource measure realm" data-res-cell="wards" aria-label="成坊" role="button" hidden><span id="ico-wards" class="resource-art"></span><strong id="res-wards">—</strong></div>
+          <div class="resource measure realm" data-res-cell="sun" aria-label="日相" role="button" hidden><span class="resource-art sun-disc" aria-hidden="true"></span><strong id="res-sun">—</strong></div>
           <div class="resource measure" data-res-cell="camps" aria-label="行进中的营帐" title="收拢成车队、正在迁营的建筑" hidden><span id="ico-camps" class="resource-art"></span><strong id="res-camps">—</strong></div>
         </div>
       </div>
@@ -105,6 +111,7 @@
         </div>
       </div>
       <nav class="session-controls" aria-label="对局菜单">
+        <button type="button" id="realm-chip" class="bar-button" aria-controls="realm-sheet" aria-expanded="false" hidden><span>国务</span></button>
         <button type="button" id="deputy-chip" class="bar-button" aria-controls="deputy-sheet" aria-expanded="false" hidden><span>副官</span><span class="deputy-marks" aria-hidden="true"><i data-module="economy"></i><i data-module="military"></i><i data-module="diplomacy"></i></span></button>
         <button type="button" id="realms-chip" class="bar-button" aria-controls="realms-sheet" aria-expanded="false" hidden><span>列国</span></button>
         <button type="button" id="hegemony-chip" class="bar-button" aria-controls="hegemony-ledger" aria-expanded="false" hidden><span>霸业</span><i class="heg-bar" data-route="economy"></i><i class="heg-bar" data-route="diplomacy"></i></button>
