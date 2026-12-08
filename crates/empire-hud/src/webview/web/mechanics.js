@@ -96,7 +96,7 @@ export function createMechanics({ esc, send, icon, onLayout }) {
     const packed = m?.packedBuildingCount ?? 0;
     cell(camps).hidden = packed <= 0;
     if (packed > 0) camps.textContent = String(packed);
-    $('mechanic-measures').hidden = cell(plunder).hidden && cell(herd).hidden && cell(camps).hidden;
+    $('mechanic-measures').hidden = [...$('mechanic-measures').querySelectorAll('.measure')].every(c => c.hidden);
   }
   const cell = el => el.closest('.resource');
   function gain(at, amount) {

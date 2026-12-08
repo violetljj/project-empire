@@ -4,6 +4,7 @@ mod card;
 mod details;
 mod diplomacy;
 mod hegemony;
+mod realm;
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -138,6 +139,7 @@ pub struct HudState {
     names: BTreeMap<String, String>,
     hegemony: Option<hegemony::Ledger>,
     diplomacy: diplomacy::Roster,
+    realm: realm::Realm,
     /// Civilization names for the save list, sent alongside it.
     civilizations: std::sync::Arc<[empire_contracts::generated::CivilizationDef]>,
     effects: Vec<HudAction>,
@@ -308,6 +310,9 @@ impl HudState {
             }
         }
 
+        let realm = realm::Realm::new(frame.local_civilization.as_ref(), frame.mechanics.as_ref(), view);
+        realm.unit_names(frame.mechanics.as_ref(), view, &mut names);
+
         let center = view
             .own_entities
             .iter()
@@ -365,6 +370,7 @@ impl HudState {
             names,
             hegemony: hegemony::ledger(frame.hegemony_targets, view, &frame.civilization_defs),
             diplomacy: diplomacy::roster(view, &frame.civilization_defs),
+            realm,
             civilizations: std::sync::Arc::clone(&frame.civilization_defs),
             effects: card.effects,
         })
@@ -386,6 +392,10 @@ impl HudState {
             #[serde(skip_serializing_if = "Option::is_none")]
             hegemony: Option<&'a hegemony::Ledger>,
             diplomacy: &'a diplomacy::Roster,
+            #[serde(skip_serializing_if = "Option::is_none")]
+            civ_mechanics: Option<&'a empire_contracts::generated::CivMechanics>,
+            #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+            places: &'a BTreeMap<u32, [f32; 2]>,
             town_center: Option<i32>,
             rally_target: &'a Option<Vec2i>,
             rally_point: &'a Option<Vec2i>,
@@ -410,6 +420,8 @@ impl HudState {
             names: &self.names,
             hegemony: self.hegemony.as_ref(),
             diplomacy: &self.diplomacy,
+            civ_mechanics: self.realm.rules(),
+            places: self.realm.places(),
             town_center: self.town_center,
             rally_target: &self.rally_target,
             rally_point: &self.rally_point,

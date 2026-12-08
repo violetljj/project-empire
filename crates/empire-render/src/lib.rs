@@ -27,6 +27,7 @@ mod placeholder;
 mod regions;
 mod regiments;
 mod slice;
+mod wards;
 pub mod look;
 pub mod terrain;
 pub mod tilt_shift;
@@ -38,7 +39,7 @@ pub struct RenderPlugin;
 impl Plugin for RenderPlugin {
     fn build(&self, app: &mut App) {
         app.add_plugins((vat::VatPlugin, tilt_shift::TiltShiftPlugin, look::LookPlugin, terrain::TerrainPlugin, lab::LabPlugin, building_atlas::BuildingAtlasPlugin, slice::SlicePlugin, battlefield::BattlefieldPlugin, actors::ActorsPlugin, fog::FogPlugin, fog_material::FogMaterialPlugin, marks::MarksPlugin, regiments::RegimentsPlugin, mips::MipsPlugin, diagnostics::DiagnosticsPlugin));
-        app.add_plugins((wind::WindPlugin, regions::RegionsPlugin, estates::EstatesPlugin));
+        app.add_plugins((wind::WindPlugin, regions::RegionsPlugin, estates::EstatesPlugin, wards::WardsPlugin));
         if let Some(render_app) = app.get_sub_app_mut(RenderApp) {
             render_app.add_systems(
                 Render,

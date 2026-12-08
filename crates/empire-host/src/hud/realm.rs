@@ -1,0 +1,72 @@
+//! What the HUD's civilisation ledger needs besides `DesktopHudMechanics` (main agent): the local
+//! civilisation's mechanic rules (bonuses, rank names, solar phases, recipes), where each building or
+//! unit the mechanics name stands so a row can jump the camera to it, and the display names of the
+//! units those rows mention. Only the local seat's own entities are placed.
+use std::collections::BTreeMap;
+use std::sync::Arc;
+
+use empire_contracts::generated::{CivMechanics, CivilizationDef, DesktopHudMechanics};
+use empire_sim::engine::PlayerView;
+
+#[derive(Clone, Debug)]
+pub(super) struct Realm {
+    civilization: Option<Arc<CivilizationDef>>,
+    /// Entity id → its tile position, for the mechanic rows that name a building or a unit.
+    places: BTreeMap<u32, [f32; 2]>,
+}
+
+impl Realm {
+    pub(super) fn new(
+        civilization: Option<&Arc<CivilizationDef>>,
+        mechanics: Option<&DesktopHudMechanics>,
+        view: &PlayerView,
+    ) -> Self {
+        let mut ids = Vec::new();
+        if let Some(m) = mechanics {
+            ids.extend(m.officials.iter().flatten().map(|o| o.entity_id));
+            ids.extend(m.temples.iter().flatten().map(|t| t.entity_id));
+            ids.extend(m.districts.iter().flatten().map(|d| d.entity_id));
+            ids.extend(m.rails.iter().flatten().map(|r| r.building_id));
+            ids.extend(m.networks.iter().flatten().filter_map(|n| n.entity_ids.first().copied()));
+            ids.extend(m.veterans.iter().flatten().map(|v| v.entity_id));
+            if let Some(chain) = &m.chain {
+                ids.extend(chain.foundries.iter().map(|f| f.entity_id));
+            }
+        }
+        ids.sort_unstable();
+        ids.dedup();
+        let places = view
+            .own_entities
+            .iter()
+            .filter(|e| ids.binary_search(&e.id).is_ok())
+            .map(|e| (e.id, [e.x as f32 / 1000.0, e.y as f32 / 1000.0]))
+            .collect();
+        Self { civilization: civilization.cloned(), places }
+    }
+
+    pub(super) fn rules(&self) -> Option<&CivMechanics> {
+        self.civilization.as_ref()?.mechanics.as_ref()
+    }
+
+    pub(super) fn places(&self) -> &BTreeMap<u32, [f32; 2]> {
+        &self.places
+    }
+
+    /// The units a mercenary offer brings, named so the ledger can list them.
+    pub(super) fn unit_names(&self, mechanics: Option<&DesktopHudMechanics>, view: &PlayerView, names: &mut BTreeMap<String, String>) {
+        let offers = mechanics.and_then(|m| m.mercenary.as_ref()).map(|m| m.offers.as_slice()).unwrap_or_default();
+        for unit in offers.iter().flat_map(|offer| &offer.units) {
+            if let Some(def) = view.resolved_defs.get(&unit.unit_def_id) {
+                names.entry(unit.unit_def_id.clone()).or_insert_with(|| def.display_name.clone());
+            }
+        }
+        if let Some(rules) = self.rules() {
+            let recipes = rules.refit.iter().flat_map(|r| &r.recipes).flat_map(|r| [&r.from_def_id, &r.to_def_id]);
+            for id in recipes.chain(rules.fame.as_ref().map(|f| &f.hero_def_id)) {
+                if let Some(def) = view.resolved_defs.get(id) {
+                    names.entry(id.clone()).or_insert_with(|| def.display_name.clone());
+                }
+            }
+        }
+    }
+}
