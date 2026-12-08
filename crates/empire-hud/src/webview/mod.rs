@@ -25,7 +25,7 @@ use windows::Win32::{
     UI::WindowsAndMessaging::GetCursorPos,
 };
 
-use empire_client_core::{HostRuntime, InputPresentation, presentation::HudAudioCue};
+use empire_client_core::{GraphicsQuality, HostRuntime, InputPresentation, presentation::HudAudioCue};
 use empire_input::{BattlefieldContext, BattlefieldFocus, BattlefieldInput, BattlefieldUiShortcut};
 
 use self::{
@@ -119,6 +119,7 @@ fn pump(
     camera: Query<(&Camera, &GlobalTransform)>,
     mut shortcuts: MessageReader<BattlefieldUiShortcut>,
     mut audio: MessageWriter<HudAudioCue>,
+    mut graphics: Option<ResMut<GraphicsQuality>>,
 ) {
     if let Some(focus) = field.focus.as_deref_mut() {
         focus.pointer = false;
@@ -237,6 +238,17 @@ fn pump(
             HudMessage::Ready => {
                 *last_push = None;
                 chart.reset();
+                if let Some(quality) = graphics.as_deref() {
+                    let _ = active.push(&serde_json::json!({"type": "graphics", "quality": quality.id()}).to_string());
+                }
+            }
+            HudMessage::Graphics(quality) => {
+                if let Some(current) = graphics.as_deref_mut().filter(|current| **current != quality) {
+                    *current = quality;
+                    if let Err(error) = quality.save() {
+                        warn!(target: "empire_client::hud::webview", "graphics setting not saved: {error}");
+                    }
+                }
             }
             HudMessage::Jump(x, y) => {
                 if let Some(input) = field.input.as_deref_mut() {

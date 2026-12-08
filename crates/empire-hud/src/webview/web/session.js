@@ -198,6 +198,7 @@ export function createSession({ hudIcon, esc, send, live, onLayout }) {
     <button type="button" class="menu-row" data-menu="save"><span>存档</span><kbd>Ctrl S</kbd></button>
     <button type="button" class="menu-row" data-menu="load"><span>读档</span><kbd>Ctrl L</kbd></button>
     <button type="button" class="menu-row" data-menu="help"><span>快捷键</span><kbd>F1</kbd></button>
+    <button type="button" class="menu-row" data-menu="graphics"><span>画面</span></button>
     <i class="menu-rule" aria-hidden="true"></i>
     <button type="button" class="menu-row quiet" data-menu="ask-surrender"><span>投降</span></button>
     <button type="button" class="menu-row quiet" data-menu="ask-quit"><span>返回大厅</span></button>`;
@@ -205,6 +206,19 @@ export function createSession({ hudIcon, esc, send, live, onLayout }) {
     surrender: ['投降后本局判负，对手获胜。', '确认投降'],
     quit: ['离开后本局结束，不会保存。', '离开对局'],
   };
+  // Graphics quality: applied by the renderer at once (quality.rs) and kept between sessions. The host
+  // tells the page the current setting when the page loads ({type:'graphics', quality}).
+  const QUALITY = [
+    ['high', '高', '按设计呈现：低空薄雾与光束、环境遮蔽、两级阴影。'],
+    ['medium', '中', '薄雾和环境遮蔽降一档，远看几乎没有差别，显卡稍轻。'],
+    ['low', '低', '去掉薄雾、光束和环境遮蔽，阴影只留一级。画面偏平，显卡负担少约三成。'],
+  ];
+  let quality = 'high';
+  const qualityRows = () => QUALITY.map(([id, name, note]) => `
+    <button type="button" class="menu-row menu-choice${id === quality ? ' chosen' : ''}" data-menu="quality-${id}" aria-pressed="${id === quality}">
+      <span class="choice-name">${name}</span><span class="choice-note">${note}</span></button>`).join('')
+    + `<i class="menu-rule" aria-hidden="true"></i>
+    <button type="button" class="menu-row quiet" data-menu="back"><span>返回</span></button>`;
   function menuBody(html) {
     // No focus moves here: the keyboard stays with the game, which hands Esc and F1 to the page.
     menu.querySelector('.menu-body').innerHTML = html;
@@ -236,6 +250,12 @@ export function createSession({ hudIcon, esc, send, live, onLayout }) {
     else if (act === 'save' || act === 'load') openArchive(act);
     else if (act === 'help') { closeMenu(); openHelp(); }
     else if (act === 'back') menuBody(MENU_ROWS);
+    else if (act === 'graphics') menuBody(qualityRows());
+    else if (act.startsWith('quality-')) {
+      quality = act.slice(8);
+      send({ type: 'graphics', quality });
+      menuBody(qualityRows());
+    }
     else if (act.startsWith('ask-')) {
       const [line, verb] = CONFIRM[act.slice(4)];
       menuBody(`<p class="menu-confirm">${line}</p>
@@ -334,7 +354,10 @@ export function createSession({ hudIcon, esc, send, live, onLayout }) {
       archive.render(next);
       if (!menu.hidden) menu.querySelector('.menu-clock').textContent = clock();
     },
-    receive(message) { if (message.type === 'ui') shortcut(message.action); },
+    receive(message) {
+      if (message.type === 'ui') shortcut(message.action);
+      else if (message.type === 'graphics' && QUALITY.some(([id]) => id === message.quality)) quality = message.quality;
+    },
     shortcut,
     open: { menu: openMenu, help: openHelp, archive: openArchive },
   };
