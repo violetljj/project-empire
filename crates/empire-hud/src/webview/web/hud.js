@@ -526,7 +526,7 @@ if (host) {
       // A generated map's name is an id and seed; the atlas then keeps its own title.
       if (e.data.type === 'map') put($('map-name'), /[一-鿿]/.test(e.data.name ?? '') ? e.data.name : '战场舆图');
     } else if (e.data?.type === 'state') { minimap.setPlayer(e.data.playerId); render(e.data); }
-    else if (e.data?.type === 'ui') session.receive(e.data);
+    else if (e.data?.type === 'ui' || e.data?.type === 'graphics') session.receive(e.data);
     else if (e.data?.type === 'blur') document.activeElement?.blur();
     // A press on the battlefield never reaches the page: it stands in as an outside press for every sheet
     // that closes on one (realms, hegemony, ages, deputies).

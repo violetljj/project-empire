@@ -168,7 +168,7 @@ fn stage(
         // so distance fog becomes a flat veil over the whole frame. Depth comes from the low mist volume,
         // light and the depth of field instead.
         // Half Bevy's default march: 2.3 ms less at 1080p, and the low mist shows no banding at 32 steps.
-        VolumetricFog { ambient_intensity: 0.0, step_count: 32, ..default() },
+        volumetric_fog(32),
     )).id();
     // Depth of field does nothing under an orthographic camera; the miniature look is screen-space.
     if let Some(tilt) = TiltShift::from_env() {
@@ -184,7 +184,7 @@ fn stage(
         },
         VolumetricLight,
         Transform::from_translation(l.sun_dir_from).looking_at(Vec3::ZERO, Vec3::Y),
-        shadow_cascades(),
+        shadow_cascades(2),
     ));
     // Low lit dust / ground mist where the light shafts read.
     commands.spawn((
@@ -227,6 +227,12 @@ fn stage(
 
 /// The sun's shadow cascades. Two cover the whole orthographic view: a third and fourth only drew the
 /// forest into the shadow maps again (2.1 ms at 1080p) with no visible gain.
-fn shadow_cascades() -> bevy::light::CascadeShadowConfig {
-    CascadeShadowConfigBuilder { num_cascades: 2, maximum_distance: 160.0, first_cascade_far_bound: 40.0, ..default() }.build()
+/// The low graphics setting keeps one (`quality.rs`).
+pub(crate) fn shadow_cascades(count: usize) -> bevy::light::CascadeShadowConfig {
+    CascadeShadowConfigBuilder { num_cascades: count, maximum_distance: 160.0, first_cascade_far_bound: 40.0, ..default() }.build()
+}
+
+/// The low mist's ray march; the medium graphics setting halves it (`quality.rs`).
+pub(crate) fn volumetric_fog(steps: u32) -> VolumetricFog {
+    VolumetricFog { ambient_intensity: 0.0, step_count: steps, ..default() }
 }

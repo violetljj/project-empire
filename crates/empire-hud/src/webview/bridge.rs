@@ -3,7 +3,7 @@ use empire_host::hud::{self, HudAction, HudContext};
 use serde_json::Value;
 use std::ops::Deref;
 
-use empire_client_core::HostRuntime;
+use empire_client_core::{GraphicsQuality, HostRuntime};
 use empire_host::runner::WorldView;
 use empire_input::{BattlefieldContext, BattlefieldInput};
 
@@ -31,6 +31,8 @@ pub(super) enum HudMessage {
     Jump(f32, f32),
     Order(f32, f32, Option<bool>),
     Menu(hud::MenuAction),
+    /// The player picked a graphics setting in the menu.
+    Graphics(GraphicsQuality),
     /// A freshly loaded page is listening: the map and state go to it from scratch.
     Ready,
 }
@@ -65,6 +67,7 @@ impl HudMessage {
                 "surrender" => hud::MenuAction::Surrender,
                 _ => return None,
             })),
+            "graphics" => GraphicsQuality::parse(data["quality"].as_str()?).map(Self::Graphics),
             "action" => hud::decode_action(message).map(Self::Action),
             "editing" => Some(Self::Editing(data["active"].as_bool()?)),
             "edited" => Some(Self::Edited(u32::try_from(data["length"].as_u64()?).ok()?)),
@@ -102,6 +105,8 @@ fn menu_and_minimap_messages_use_the_local_wire_shape() {
     assert!(matches!(HudMessage::decode(r#"{"type":"order","x":16.5,"y":4}"#), Some(HudMessage::Order(16.5, 4.0, None))));
     assert!(matches!(HudMessage::decode(r#"{"type":"order","x":16.5,"y":4,"queue":true}"#), Some(HudMessage::Order(16.5, 4.0, Some(true)))));
     assert!(HudMessage::decode(r#"{"type":"menu","action":"unknown"}"#).is_none());
+    assert!(matches!(HudMessage::decode(r#"{"type":"graphics","quality":"low"}"#), Some(HudMessage::Graphics(GraphicsQuality::Low))));
+    assert!(HudMessage::decode(r#"{"type":"graphics","quality":"ultra"}"#).is_none());
     assert!(HudMessage::decode(r#"{"type":"order","x":1e100,"y":4}"#).is_none());
 }
 

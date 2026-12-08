@@ -1,5 +1,6 @@
 //! Bevy resources shared by the client host, renderer, input and HUD.
 mod battlefield;
+mod graphics;
 pub mod order_echo;
 pub mod presentation;
 mod runtime;
@@ -8,6 +9,7 @@ use bevy::prelude::Resource;
 use empire_host::SimSpeed;
 
 pub use battlefield::BattlefieldMap;
+pub use graphics::GraphicsQuality;
 pub use order_echo::OrderEchoMode;
 pub use presentation::{BuildPreview, InputPresentation, InputPresentationReady, OrderEcho, OrderEchoKind};
 pub use runtime::HostRuntime;
