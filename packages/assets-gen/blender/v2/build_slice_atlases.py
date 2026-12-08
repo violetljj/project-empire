@@ -63,6 +63,7 @@ for style, module, keys in (
 WORKSHOPS.update({
     "v2_theodosian_bastion_byzantine_med": ("task274_fourth_buildings", "triple_wall"),
     "v2_monastery_byzantine_med": ("task274_fourth_buildings", "monastery"),
+    "v2_timber_rail_depot_ironforge_guild": ("task274_fourth_buildings", "track"),
 })
 
 

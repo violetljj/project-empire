@@ -77,3 +77,19 @@ def monastery(fp,work):
             box("Gold tesserae across portal band",(side*(.256+.038*j),-.970,.460+.037*j),
                 (.043,.022,.035),gold,bevel=.004)
     banner("byzantine_med",work,(-.674,-.977,.67),.252,.322,support="wood_old_planks",floor=.105)
+
+
+def track(fp,work):
+    wood=material("wood_old_planks")
+    w,d=fp
+    foundation("Packed runway below all-timber track",fp,.052,material("terrain_talus"))
+    for i in range(5):
+        y=d*(i/4-.5)*.863
+        box("Wide split wooden sleeper",(0,y,.086),(w*.741,.10,.073),wood,bevel=.008)
+    for side in (-1,1):
+        x=side*w*.222
+        beam("Wooden flange rail, no metal running plate",(x,-d*.494,.142),(x,d*.494,.142),
+             .066,.072,wood,bevel=.010)
+        for y in (-d*.332,d*.34):
+            box("Counter-wedged timber joint",(x,y,.174),(.086,.104,.031),wood,bevel=.004)
+    banner("ironforge_guild",work,(w*.288,.32*d,.371),.123,.232,support="wood_old_planks",floor=.074)

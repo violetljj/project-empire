@@ -163,13 +163,15 @@ def publish(group,records,work,hip):
         assert digest(source)==old["sha256"]
         filename=f"task274-{group.lower()}-street-{i}.png"
         (OUT/filename).write_bytes(source.read_bytes())
-        sections.append(f'<section><h2>同国组合街景 {i}</h2><img src="{filename}" width="1000" height="610" '
+        sections.append(f'<section><h2>{escape(old.get("title", f"同国组合街景 {i}"))}</h2><img src="{filename}" width="1000" height="610" '
                         'alt="同国模型在同一三维场地的组合外观"></section>')
         plates.append(filename)
     assert len(plates)<=5
     links="".join(f'<a href="#{r["id"]}">{escape(r["name"])}</a>' for r in records)
     data=json.dumps(receipt,ensure_ascii=False,separators=(",",":")).replace("<","\\u003c")
-    title="紫宸 · 三件样片" if group=="PZ01" else "复审" if group.startswith("R") else COUNTRY[records[0]["model"]["archStyle"]]+"全量资产"
+    title={"PZ01":"紫宸 · 三件样片","PI01":"赤铁 · 三件样片"}.get(group)
+    if title is None:
+        title="复审" if group.startswith("R") else COUNTRY[records[0]["model"]["archStyle"]]+"全量资产"
     body='<p>同一机位、同一世界比例；新旧并排、37° 蓝红及原生 24 px。点图可打开原图。</p>'
     body+=f'<nav>{links}</nav>'+"".join(sections)+f'<script id="signed-assets" type="application/json">{data}</script>'
     filename=f"task274-{group.lower()}-index.html"
