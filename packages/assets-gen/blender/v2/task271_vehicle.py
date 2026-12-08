@@ -26,12 +26,14 @@ from villagers.mounted_workwear import mount_rig
 
 ART=HERE/"authoring/desktop"
 SCRATCH=HERE.parents[3]/"tmp/task-271/full/mobile"
-SPEED={"battering_ram":1.20,"bombard_cannon":1.28,"mangonel":1.20,"springald":1.52,"trebuchet":1.30}
+SPEED={"battering_ram":1.20,"bombard_cannon":1.28,"mangonel":1.20,"springald":1.52,"trebuchet":1.30,
+       "organ_gun":1.56}
 PURPOSE={"battering_ram":"Covered, four-wheeled ram cart with a swinging blunt display log.",
          "bombard_cannon":"Heavy open artillery carriage; original blunt display piece recoils.",
          "springald":"Low, wide siege cart with a transverse recurved display prop.",
          "trebuchet":"Tall wooden siege tower and long animated scenic arm.",
-         "mangonel":"Low wheeled thrower and visible stone cargo."}
+         "mangonel":"Low wheeled thrower and visible stone cargo.",
+         "organ_gun":"Broad bank of blunt cast-iron display pipes behind a guild-painted shield."}
 
 
 def travel(rig,key,frames):
@@ -100,24 +102,30 @@ def export_pack(identity,model,rig,stage,expected):
 
 
 def build(identity,output,stage,threads):
-    if identity in {"v2_trade_cart_east_asia","v2_trade_cart_meso_sun"}:
+    if identity in {"v2_trade_cart_east_asia","v2_trade_cart_meso_sun","v2_trade_cart_byzantine_med",
+                    "v2_trade_cart_ironforge_guild"}:
         from task271_vehicle_cart import build_cart
         return build_cart(identity,output,stage,threads,export_pack)
-    style=next(st for st in ("east_asia","desert_oasis","nordic_viking","meso_sun") if identity.endswith("_"+st))
+    style=next(st for st in ("east_asia","desert_oasis","nordic_viking","meso_sun","byzantine_med",
+                             "ironforge_guild") if identity.endswith("_"+st))
     key=identity.removeprefix("v2_").removesuffix("_"+style)
     if key not in SPEED or (style=="desert_oasis" and key!="battering_ram"):
         raise ValueError(f"Unexpected vehicle identity: {identity}")
     bpy.ops.wm.read_factory_settings(use_empty=True)
     scene=bpy.context.scene
     scene.render.threads_mode,scene.render.threads,scene.render.fps="FIXED",threads,30
-    donor=ART/("v2_"+key+"_west_europe.glb")
-    groups,frames,radius=donor_parts(donor,key,SPEED[key])
+    carriage="bombard_cannon" if key=="organ_gun" else key
+    donor=ART/("v2_"+carriage+"_west_europe.glb")
+    groups,frames,radius=donor_parts(donor,carriage,SPEED[key])
     pivot=next(p for n,p,_ in groups if n=="Mechanism")
-    groups.append(frame(key,style=="east_asia",pivot,style=style))
+    if key=="organ_gun":
+        from task274_fourth_carriages import organ_face
+        organ_face(groups)
+    groups.append(frame(carriage,style=="east_asia",pivot,style=style))
     model=assemble(identity,groups)
     bind={"Hull":(Vector(),None),**{n:(Vector(p),"Hull") for n,p,_ in groups}}
     rig=mount_rig(identity,bind,model)
-    travel(rig,key,frames)
+    travel(rig,carriage,frames)
     path,vat,record=export_pack(identity,model,rig,stage,("idle","walk","run","attack","death"))
     publish(path,vat,output)
     return {**record,"speed":SPEED[key],"purpose":PURPOSE[key],"cycleSeconds":frames/30,

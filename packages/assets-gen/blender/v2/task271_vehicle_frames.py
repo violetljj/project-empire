@@ -117,6 +117,10 @@ def frame(key,east,pivot,*,style=None):
         hue=plain("Pitch dark oak stocks",(.077,.045,.024),.67)
     elif sun:
         hue=plain("Pale hardwood with green lashings",(.276,.209,.097),.81)
+    elif style=="byzantine_med":
+        hue=plain("Oxblood painted imperial undercarriage",(.267,.058,.037),.78)
+    elif style=="ironforge_guild":
+        hue=plain("Oil-dark workshop oak",(.129,.075,.042),.70)
     for x in (-.177,.177):
         board("Longitudinal carriage timber",(x,0,.218),(.069,.81,.086),hue)
     for y in (-.275,.270):
@@ -124,7 +128,11 @@ def frame(key,east,pivot,*,style=None):
     for j in range(6):
         board("Spaced bed board",(0,-.30+.12*j,.265),(.421,.105,.032),DECK)
     if key=="battering_ram":
-        hood(east,style)
+        if style in ("byzantine_med","ironforge_guild"):
+            from task274_fourth_carriages import ram_roof
+            ram_roof(style=="byzantine_med")
+        else:
+            hood(east,style)
         for s in (-1,1):
             for y in (-.18,.18):
                 bar("Ram sling",(s*.083,y,.535),(s*.052,y+.014,.363),.019,.018,OAK)
@@ -165,4 +173,8 @@ def frame(key,east,pivot,*,style=None):
             for y in (-.241,.251):
                 bar("Carriage lash passes over the plank",(side*.129,y-.048,.265),(side*.214,y+.037,.278),
                     .023,.021,bindings)
-    return ensign(.253,.249,.57 if key!="trebuchet" else .663,east or nord,x=-.199,l=.20)
+    elif style in ("byzantine_med","ironforge_guild"):
+        from task274_fourth_carriages import cheek_plates
+        cheek_plates(key,style=="byzantine_med")
+    return ensign(.253,.249,.57 if key!="trebuchet" else .663,east or nord or style in
+                  ("byzantine_med","ironforge_guild"),x=-.199,l=.20)
