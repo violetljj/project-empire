@@ -25,7 +25,7 @@ pub const fn difficulty_rules(level: AIDifficulty) -> DifficultyRules {
             counter_weight: 0,
             micro_depth: 0,
             attack_size: 7,
-            target_workers: 18,
+            target_workers: 12,
             camp_distance: 9000,
         },
         AIDifficulty::Standard => DifficultyRules {
