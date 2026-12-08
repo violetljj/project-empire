@@ -112,12 +112,23 @@ def forge(a,role):
             stock(a,s*w*.25,-.20*d,.58,bars=True)
         a.flag(.15,-.29*d,1.02,.37,.48)
     else:
-        a.hall(-.21*w,.13*d,.39*w,.53*d,.073,.74,axis="y")
-        canopy(a,.13*w,.12*d,.36*w,.51*d,.07,.84,a.shingle)
-        crane(a,.30*w,-.16*d,1.04,.72)
-        wheel(a,.06,-.22*d,.40,.29)
-        stock(a,-.23*w,-.29*d,.65)
-        a.flag(.28*w,-.33*d,.89,.35,.44)
+        # Unroofed erection yard: twin trestles and a suspended unfinished
+        # wheel dominate the skyline. The low tool crib sits behind the gantry.
+        a.hall(-.54,.81,1.15,.65,.073,.45,roof=a.shingle)
+        for yy in (-.40,.29):
+            for foot in (-.84,.92):
+                beam("Open lifting trestle",(foot,yy,.088),(.08,yy,1.81),
+                     .16,.16,a.wood,bevel=.007)
+            box("Trestle spreader",(.03,yy,.38),(1.53,.15,.11),a.oak,bevel=.004)
+        beam("Derrick beam raking over the work yard",(-.72,.06,1.19),(.98,-.20,2.32),
+             .18,.17,a.wood,bevel=.008)
+        beam("Iron strap across the trestle crowns",(.08,-.50,1.76),(.08,.38,1.76),
+             .18,.18,a.iron,bevel=.005)
+        tube("Suspension line",[(.91,-.19,2.28),(.91,-.19,1.36)],.026,a.dark,sides=6)
+        wheel(a,.91,-.19,1.04,.33)
+        wheel(a,-.47,-.67,.60,.52)
+        stock(a,.03,-1.03,1.19)
+        a.flag(-.98,-.46,1.03,.34,.47)
 
 
 def farmyard(a,role):
@@ -205,14 +216,33 @@ def barracks(a,role):
             box("Training yard paving",(0,-.21*d+i*.39,.078),(.36,.27,.034),a.cut,bevel=.009)
         a.flag(0,-.28*d,.92,.36,.47)
     elif role=="stable":
-        a.hall(-.17*w,.16*d,.48*w,.46*d,.07,.67,axis="y")
-        canopy(a,.195*w,.12*d,.31*w,.56*d,.067,.60,a.shingle)
-        for j in range(3):
-            yy=-.04*d+j*.190*d
-            box("Half-height stall divider",(.194*w,yy,.252),(.26*w,.048,.35),a.wood,bevel=.004)
-        box("Hollowed watering trough",(.10*w,-.29*d,.184),(.96,.27,.24),a.oak,bevel=.018)
-        box("Dark water surface in the trough",(.10*w,-.29*d,.310),(.84,.18,.016),a.dark,bevel=.006)
-        a.flag(-.31*w,-.26*d,.84,.34,.43)
+        from mathutils import Matrix
+        from villagers.mounted_workwear import load_horse, reduce
+        # A single long pale hay roof leaves the front two thirds clear.
+        # Horse bodies are static instances of horse-base, not symbolic heads.
+        straw=material("thatch_straw")
+        canopy(a,0,.82,2.55,.65,.07,.83,straw)
+        box("Rear windbreak of the open shelter",(0,1.12,.428),(2.51,.076,.70),a.wood,bevel=.004)
+        bare,_,_=load_horse(True)
+        reduce(bare,820)
+        pair=bare.copy()
+        pair.data=bare.data.copy()
+        import bpy
+        bpy.context.collection.objects.link(pair)
+        for horse,x,y,heading in ((bare,-.67,-.17,-.71),(pair,.52,-.09,.49)):
+            rotation=Matrix.Rotation(heading,4,'Z')
+            horse.data.transform(rotation @ Matrix.Scale(1.18,4))
+            floor=min(v.co.z for v in horse.data.vertices)
+            horse.data.transform(Matrix.Translation((x,y,.063-floor)))
+        for x in (-1.26,.00,1.26):
+            for y in (-.98,.46):
+                box("Square paddock post",(x,y,.316),(.086,.09,.50),a.oak,bevel=.008)
+            for z in (.223,.431):
+                box("Open rails beside the horses",(x,-.26,z),(.054,1.50,.061),a.wood,bevel=.004)
+        for x in (-.64,.63):
+            box("Oak manger set into the gate",(x,-1.02,.264),(1.09,.22,.236),a.oak,bevel=.012)
+            box("Fresh hay at the manger lip",(x,-1.02,.394),(.98,.17,.054),straw,bevel=.010)
+        a.flag(1.01,-.88,.89,.295,.392)
     else:
         felt=material("cloth_felt")
         for x,y,sz in ((-.37,.22,.73),(.32,.32,.67)):
