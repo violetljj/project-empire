@@ -1,0 +1,278 @@
+// The skirmish lobby (lobby.html): pick a map, a size, a civilisation and difficulty for every seat, and
+// send the same settings the WinForms picker sends (lobby.rs). Opened in a plain browser it runs on the
+// launch maps and the eight civilisations, and remembers its choices in localStorage.
+const host = window.chrome?.webview;
+const send = message => (host ? host.postMessage(message) : console.info('lobby →', message));
+const $ = selector => document.querySelector(selector);
+const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
+
+// Who each civilisation is and the one thing it does that no one else does (docs/CIVS.md §3, §4). The bar
+// marks where the line breaks on a banner; the sheet sets it on one line.
+const CIVS = {
+  aegis_kingdom: ['以土地养骑士的|封建王国', '烽火'],
+  steppe_khanate: ['整个国家|骑在马背上', '迁营'],
+  xuanyao_dynasty: ['一座按图纸|生长的城', '坊区'],
+  frostwolf_jarldom: ['靠名望与劫掠|立国的海寇', '长船登陆'],
+  solaris_dominion: ['太阳历驱动的|祭祀之国', '俘获'],
+  crescent_sultanate: ['用金子买一切的|商路之城', '雇佣'],
+  aurelian_empire: ['城墙与金币|守护的老帝国', '收买'],
+  ironforge_guild: ['把战争做成流水线的|工匠联盟', '流水线'],
+};
+const LEVELS = [['casual', '休闲'], ['standard', '标准'], ['hard', '困难'], ['grandmaster', '宗师']];
+// Seat dyes: the minimap's team colours (minimap.js), so a banner here is the same colour on the field.
+const DYES = ['#2b6cb0', '#c53030', '#2f855a', '#d69e2e', '#00a3c4', '#805ad5', '#718096', '#dd6b20'];
+const NUMERALS = ['一', '二', '三', '四', '五', '六', '七', '八'];
+const SEED_MAX = 999999;
+
+const DEMO = {
+  maps: [
+    { id: 'blackwood_pass', displayName: '黑林隘道', question: '林墙把世界切成几条路，你要决定守哪条、开哪条。', sizes: [{ seats: 2, sizeTiles: 88 }, { seats: 4, sizeTiles: 112 }] },
+    { id: 'twin_river_crossings', displayName: '双河渡口', question: '两条河把地图分成三条带，渡口就是一切。', sizes: [{ seats: 2, sizeTiles: 96 }, { seats: 4, sizeTiles: 128, teamSize: 2 }] },
+    { id: 'golden_basin_highlands', displayName: '金盆高地', question: '所有人都想要盆地里的金子，但从高地下去就回不来。', sizes: [{ seats: 2, sizeTiles: 112 }, { seats: 4, sizeTiles: 128 }] },
+    { id: 'grass_sea', displayName: '草海', question: '一望无际的草原，木头才是稀缺资源。', sizes: [{ seats: 2, sizeTiles: 96 }, { seats: 4, sizeTiles: 128 }] },
+  ],
+  civilizations: [
+    ['aegis_kingdom', '圣盾王国'], ['steppe_khanate', '苍穹汗国'], ['xuanyao_dynasty', '玄曜皇朝'], ['frostwolf_jarldom', '霜狼公国'],
+    ['solaris_dominion', '曦阳神国'], ['crescent_sultanate', '新月商邦'], ['aurelian_empire', '紫宸拜占庭'], ['ironforge_guild', '赤铁工坊邦'],
+  ].map(([id, displayName]) => ({ id, displayName })),
+};
+
+let catalog = null;
+let state = null;
+let picking = -1;
+
+const plate = id => `lobby/${id}.jpg`;
+// The WebView maps ui.empire to packages/client/public; a plain browser serving the repository finds it by path.
+const UI = host ? 'https://ui.empire' : new URL('../../../../../packages/client/public', location.href).href;
+const emblem = id => `${UI}/assets/ui/generated/identity/${id ?? 'dice'}.png`;
+if (!host) {
+  const face = document.createElement('style');
+  face.textContent = `@font-face { font-family: "Empire Serif"; src: url('${UI}/fonts/empire-serif.woff2') format('woff2'); font-weight: 400 700; }`;
+  document.head.append(face);
+}
+const map = () => catalog.maps.find(m => m.id === state.skeleton) ?? catalog.maps[0];
+const size = () => map().sizes.find(s => s.seats === state.seats) ?? map().sizes[0];
+const civ = id => catalog.civilizations.find(c => c.id === id);
+const rollSeed = () => 1 + Math.floor(Math.random() * SEED_MAX);
+
+/** Fits a saved or default choice to the catalogue: an unknown map, size or civilisation falls back. */
+function settle(saved) {
+  const first = catalog.maps[0];
+  const chosen = catalog.maps.find(m => m.id === saved?.skeleton) ?? first;
+  const seats = chosen.sizes.some(s => s.seats === saved?.seats) ? saved.seats : chosen.sizes[0].seats;
+  const next = {
+    skeleton: chosen.id, seats, seed: Number.isSafeInteger(saved?.seed) ? saved.seed : rollSeed(),
+    competitive: !!saved?.competitive, civs: [], difficulties: [],
+  };
+  return fit(next, saved ?? next);
+}
+
+/** Pads or trims the seat lists to the seat count, keeping what each seat already had. */
+function fit(next, from = next) {
+  const seats = Array.from({ length: next.seats }, (_, i) => i);
+  next.civs = seats.map(i => (civ(from.civs?.[i]) ? from.civs[i] : null));
+  next.difficulties = seats.slice(1).map(i => from.difficulties?.[i - 1] ?? 'standard');
+  return next;
+}
+
+function save() {
+  if (!host) localStorage.setItem('empire.lobby', JSON.stringify(state));
+}
+
+// ── The field: the plate, the map's name down the left edge, its question and its sizes ───────────────
+// Two layers: the new plate decodes behind the shown one, then crossfades in. Only the latest choice wins.
+let wantedPlate = null;
+function showPlate(id) {
+  if (wantedPlate === id) return;
+  wantedPlate = id;
+  const plates = [...document.querySelectorAll('.plate')];
+  const next = plates.find(p => !p.classList.contains('shown')) ?? plates[0];
+  next.src = plate(id);
+  const reveal = () => {
+    if (wantedPlate !== id) return;
+    for (const p of plates) p.classList.toggle('shown', p === next);
+  };
+  next.decode().then(reveal, reveal);
+}
+
+function renderField() {
+  const m = map();
+  showPlate(m.id);
+  const name = $('#map-name');
+  if (name.textContent !== m.displayName) {
+    name.textContent = m.displayName;
+    name.classList.remove('arrive');
+    void name.offsetWidth;
+    name.classList.add('arrive');
+  }
+  // The question breaks after its first clause, so each line reads as one thought.
+  $('#map-question').innerHTML = esc(m.question).replace(/([，；：])/, '$1<br>');
+  $('.sizes').innerHTML = m.sizes.map(s => `
+    <button type="button" class="size" role="radio" aria-checked="${s.seats === state.seats}" data-seats="${s.seats}">
+      <span class="size-name">${s.teamSize > 1 ? `${s.seats / s.teamSize} 对 ${s.seats / s.teamSize}` : `${NUMERALS[s.seats - 1]}人`}</span>
+      <span class="size-note">${s.sizeTiles} × ${s.sizeTiles}</span>
+    </button>`).join('');
+}
+
+// ── The roster: one hanging banner per seat ──────────────────────────────────────────────────────────
+function banner(i) {
+  const id = state.civs[i];
+  const c = civ(id);
+  const [line, mark] = CIVS[id] ?? ['开局时抽签决定', null];
+  const level = i ? LEVELS.findIndex(([key]) => key === state.difficulties[i - 1]) : -1;
+  const who = i ? `电脑 ${NUMERALS[i - 1]}` : '你';
+  const pips = LEVELS.map((_, k) => `<i class="${k <= level ? 'lit' : ''}"></i>`).join('');
+  return `
+    <article class="banner${i ? '' : ' own'}" style="--dye:${DYES[i % DYES.length]}; --i:${i}" data-seat="${i}">
+      <span class="banner-who">${who}</span>
+      <button type="button" class="banner-civ" data-pick="${i}" aria-haspopup="dialog" aria-label="${who}的文明：${esc(c?.displayName ?? '随机')}">
+        <span class="crest" style="--crest:url('${emblem(id)}')"></span>
+        <span class="banner-name">${esc(c?.displayName ?? '随机文明')}</span>
+        <span class="banner-line">${esc(line).replace('|', '<br>')}</span>
+        ${mark ? `<span class="banner-mark">${esc(mark)}</span>` : ''}
+      </button>
+      ${i
+        ? `<button type="button" class="banner-level" data-level="${i}" aria-label="难度：${LEVELS[level][1]}，点击切换">
+             <span>${LEVELS[level][1]}</span><span class="pips">${pips}</span></button>`
+        : '<span class="banner-level own-hand">亲自指挥</span>'}
+    </article>`;
+}
+
+function renderRoster() {
+  const team = size().teamSize > 1 ? size().teamSize : 0;
+  const seats = state.civs.map((_, i) => banner(i));
+  const groups = team
+    ? Array.from({ length: seats.length / team }, (_, t) => `
+        <div class="team"><div class="team-name">第${NUMERALS[t]}队</div>
+        <div class="team-banners">${seats.slice(t * team, (t + 1) * team).join('')}</div></div>`)
+    : seats;
+  const roster = $('.roster');
+  roster.dataset.seats = String(state.seats);
+  roster.classList.toggle('teams', !!team);
+  roster.innerHTML = groups.join('');
+}
+
+// ── The muster: the map strip, the seed, the rules and the start ─────────────────────────────────────
+function renderMuster() {
+  $('.atlas').innerHTML = catalog.maps.map(m => `
+    <button type="button" class="atlas-map" role="radio" aria-checked="${m.id === state.skeleton}" data-map="${m.id}">
+      <img src="${plate(m.id)}" alt="" loading="lazy"><span>${esc(m.displayName)}</span>
+    </button>`).join('');
+  const seed = $('#seed');
+  if (document.activeElement !== seed) seed.value = String(state.seed);
+  $('#competitive').setAttribute('aria-checked', String(state.competitive));
+}
+
+function render() {
+  renderField();
+  renderRoster();
+  renderMuster();
+  save();
+}
+
+// ── The civilisation sheet ───────────────────────────────────────────────────────────────────────────
+function openPicker(seat) {
+  picking = seat;
+  const current = state.civs[seat];
+  const choices = [{ id: null, displayName: '随机文明' }, ...catalog.civilizations];
+  $('.picker-title').textContent = seat ? `电脑 ${NUMERALS[seat - 1]} 的文明` : '你的文明';
+  $('.picker-grid').innerHTML = choices.map(c => {
+    const [line, mark] = CIVS[c.id] ?? ['开局时抽签决定', null];
+    return `
+      <button type="button" class="pick${c.id === current ? ' chosen' : ''}" data-civ="${c.id ?? ''}">
+        <span class="crest" style="--crest:url('${emblem(c.id)}')"></span>
+        <span class="pick-name">${esc(c.displayName)}</span>
+        <span class="pick-line">${esc(line.replace('|', ''))}</span>
+        ${mark ? `<span class="pick-mark">${esc(mark)}</span>` : ''}
+      </button>`;
+  }).join('');
+  const picker = $('#picker');
+  picker.style.setProperty('--dye', DYES[seat % DYES.length]);
+  picker.hidden = false;
+  (picker.querySelector('.pick.chosen') ?? picker.querySelector('.pick')).focus();
+}
+
+function closePicker() {
+  if (picking < 0) return;
+  $('#picker').hidden = true;
+  document.querySelector(`[data-pick="${picking}"]`)?.focus();
+  picking = -1;
+}
+
+// ── Wiring ───────────────────────────────────────────────────────────────────────────────────────────
+function bind() {
+  $('#reroll').style.setProperty('--crest', `url('${emblem(null)}')`);
+  document.addEventListener('click', e => {
+    const t = e.target.closest('button');
+    if (!t) return;
+    if (t.dataset.map) {
+      state = settle({ ...state, skeleton: t.dataset.map });
+      render();
+    } else if (t.dataset.seats) {
+      state.seats = Number(t.dataset.seats);
+      fit(state, { ...state });
+      render();
+    } else if (t.dataset.pick) openPicker(Number(t.dataset.pick));
+    else if (t.dataset.level) {
+      const seat = Number(t.dataset.level) - 1;
+      const k = LEVELS.findIndex(([key]) => key === state.difficulties[seat]);
+      state.difficulties[seat] = LEVELS[(k + 1) % LEVELS.length][0];
+      renderRoster();
+      save();
+      document.querySelector(`[data-level="${seat + 1}"]`)?.focus();
+    } else if (t.classList.contains('pick')) {
+      state.civs[picking] = t.dataset.civ || null;
+      renderRoster();
+      closePicker();
+      save();
+    } else if (t.id === 'reroll') {
+      state.seed = rollSeed();
+      renderMuster();
+      save();
+    } else if (t.id === 'competitive') {
+      state.competitive = !state.competitive;
+      renderMuster();
+      save();
+    } else if (t.id === 'start') start();
+    else if (t.id === 'leave') send({ action: 'cancel' });
+  });
+  $('#picker').addEventListener('click', e => { if (e.target.id === 'picker') closePicker(); });
+  document.addEventListener('keydown', e => {
+    if (e.key === 'Escape') closePicker();
+  });
+  const seed = $('#seed');
+  seed.addEventListener('input', () => { seed.value = seed.value.replace(/\D/g, ''); });
+  seed.addEventListener('change', () => {
+    const value = Number(seed.value);
+    state.seed = seed.value && value >= 0 && value <= SEED_MAX * 10 ? value : state.seed;
+    renderMuster();
+    save();
+  });
+}
+
+function start() {
+  const button = $('#start');
+  if (button.disabled) return;
+  button.disabled = true;
+  button.textContent = '出征';
+  const { skeleton, seed, seats, competitive, civs, difficulties } = state;
+  send({ action: 'skirmish', settings: { skeleton, seed, seats, competitive, civs, difficulties } });
+  if (!host) setTimeout(() => { button.disabled = false; button.textContent = '开战'; }, 1600);
+}
+
+function load(data) {
+  catalog = { maps: data.maps, civilizations: data.civilizations };
+  let saved = data.saved;
+  if (!host) try { saved = JSON.parse(localStorage.getItem('empire.lobby') ?? 'null'); } catch { saved = null; }
+  state = settle(saved);
+  render();
+  // The banners drop in once, when the table is laid; later changes redraw them in place.
+  document.body.classList.add('entering');
+  setTimeout(() => document.body.classList.remove('entering'), 1400);
+}
+
+bind();
+if (host) {
+  host.addEventListener('message', e => { if (e.data?.type === 'lobby') load(e.data); });
+  send({ type: 'ready' });
+} else load(DEMO);
