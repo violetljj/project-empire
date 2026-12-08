@@ -9,10 +9,14 @@ use crate::ai::{
 use crate::engine::VisibleEntityView as Unit;
 use crate::math::normalize_milli;
 use empire_contracts::generated::{
-    EntityActionState as Action, EntityKind, SimCommand, Vec2i, VictoryCountdownKind,
+    AIDifficulty, EntityActionState as Action, EntityKind, SimCommand, Vec2i, VictoryCountdownKind,
 };
 use std::cmp::Reverse;
 use std::collections::BTreeMap;
+
+#[cfg(test)]
+#[path = "tests/civic_monks.rs"]
+mod tests;
 
 #[derive(Clone, Copy, serde::Deserialize, serde::Serialize)]
 struct Assignment {
@@ -49,7 +53,82 @@ fn ready(unit: &Unit) -> bool {
     matches!(unit.action, Action::Idle | Action::Moving)
 }
 
+fn friendly_sacred_countdown(frame: &TacticalFrame<'_>) -> bool {
+    frame
+        .view
+        .victory_countdown
+        .as_ref()
+        .is_some_and(|c| c.kind == VictoryCountdownKind::SacredSites)
+        && hostile_countdown(frame.view).is_none()
+}
+
+fn friendly_sacred_owner(frame: &TacticalFrame<'_>, site: &Unit) -> bool {
+    site.sacred_owner_id.is_some_and(|owner| {
+        owner == frame.view.player_id
+            || frame.view.allied_player_ids.contains(&owner)
+                && frame
+                    .view
+                    .other_players
+                    .iter()
+                    .any(|seat| seat.player_id == owner && seat.team == frame.view.team)
+    })
+}
+
+fn needs_stop(monk: &Unit) -> bool {
+    monk.action != Action::Idle || monk.queued_waypoints || monk.target_entity_id.is_some()
+}
+
 impl CivicMonks {
+    pub(super) fn reserve_sacred_guard(
+        &mut self,
+        frame: &TacticalFrame<'_>,
+        budget: &mut OrderBudget<'_>,
+        difficulty: AIDifficulty,
+    ) {
+        if difficulty != AIDifficulty::Grandmaster || !friendly_sacred_countdown(frame) {
+            return;
+        }
+        // Reserve one monk already on a friendly site. Prefer one that needn't
+        // break an active order, then the one furthest inside the capture circle.
+        let Some((_, _, _, guard)) = frame
+            .view
+            .visible_objectives
+            .iter()
+            .filter(|site| friendly_sacred_owner(frame, site))
+            .flat_map(|site| {
+                frame
+                    .own
+                    .near(&position(site), 3000)
+                    .into_iter()
+                    .copied()
+                    .filter(|monk| {
+                        monk.is_complete
+                            && monk.hp > 0
+                            && monk.garrisoned_in_id.is_none()
+                            && tagged(frame, monk, &["monk"])
+                    })
+                    .map(move |monk| (needs_stop(monk), distance_sq(monk, site), monk.id, monk))
+            })
+            .min_by_key(|(stop, distance, id, _)| (*stop, *distance, *id))
+        else {
+            return;
+        };
+        if !needs_stop(guard)
+            || budget.issue(
+                SimCommand::Stop {
+                    player_id: frame.view.player_id,
+                    queued: None,
+                    entity_ids: vec![guard.id],
+                },
+                None,
+            )
+        {
+            self.orders.remove(&guard.id);
+            self.captures.remove(&guard.id);
+        }
+        budget.hold(&[guard.id]);
+    }
+
     pub fn manage(&mut self, frame: &TacticalFrame<'_>, budget: &mut OrderBudget<'_>) {
         if frame.rules.micro_depth == 0 {
             return;
@@ -66,12 +145,7 @@ impl CivicMonks {
         }
         let now = frame.view.tick;
         let player = frame.view.player_id;
-        let friendly_clock = frame
-            .view
-            .victory_countdown
-            .as_ref()
-            .is_some_and(|c| c.kind == VictoryCountdownKind::SacredSites)
-            && hostile_countdown(frame.view).is_none();
+        let friendly_clock = friendly_sacred_countdown(frame);
         let sites: Vec<_> = frame
             .view
             .visible_objectives
@@ -81,13 +155,7 @@ impl CivicMonks {
             .filter(|site| {
                 !friendly_clock
                     && site.owner_id != player
-                    && !site.sacred_owner_id.is_some_and(|owner| {
-                        owner == player
-                            || frame.view.allied_player_ids.contains(&owner)
-                                && frame.view.other_players.iter().any(|seat| {
-                                    seat.player_id == owner && seat.team == frame.view.team
-                                })
-                    })
+                    && !friendly_sacred_owner(frame, site)
                     && tagged(frame, site, &["sacred_site"])
                     && !frame
                         .enemies
