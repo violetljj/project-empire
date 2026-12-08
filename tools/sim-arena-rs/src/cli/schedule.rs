@@ -21,19 +21,31 @@ pub(super) fn fixtures(config: &Settings, civs: &[String]) -> Result<Vec<Job>, S
             .checked_mul(civs.len())
             .and_then(|n| n.checked_mul(civs.len() - 1))
             .ok_or("round-robin fixture count overflows")?
+    } else if config.ladder.is_some() {
+        config
+            .matches
+            .checked_mul(civs.len())
+            .ok_or("ladder fixture count overflows")?
     } else {
         config.matches
     };
     let mut jobs = Vec::new();
     jobs.try_reserve_exact(count)
         .map_err(|e| format!("cannot allocate {count} fixtures: {e}"))?;
-    let mut add = |pair: usize, a: &str, b: &str| -> Result<(), String> {
+    let mut add = |pair: usize, a: &str, b: &str, reverse_levels: bool| -> Result<(), String> {
         let seed = i64::try_from(pair)
             .ok()
             .and_then(|n| n.checked_mul(97))
             .and_then(|n| n.checked_add(i64::from(config.seed)))
             .and_then(|n| i32::try_from(n).ok())
             .ok_or("fixture seed exceeds the 32-bit map seed range")?;
+        let mut difficulties = config
+            .ladder
+            .clone()
+            .unwrap_or_else(|| [config.difficulty.clone(), config.difficulty.clone()]);
+        if reverse_levels {
+            difficulties.swap(0, 1);
+        }
         jobs.push(Job {
             index: jobs.len(),
             desktop: config.desktop,
@@ -42,13 +54,20 @@ pub(super) fn fixtures(config: &Settings, civs: &[String]) -> Result<Vec<Job>, S
             civ_a: a.into(),
             civ_b: b.into(),
             map: config.map.clone(),
-            difficulty: config.difficulty.clone(),
+            difficulties,
+            ladder: config.ladder.is_some(),
             max_ticks: config.max_ticks,
             size: config.size,
         });
         Ok(())
     };
-    if config.round_robin {
+    if config.ladder.is_some() {
+        for seed in 0..config.matches {
+            for (index, civ) in civs.iter().enumerate() {
+                add(seed, civ, civ, (seed + index).is_multiple_of(2))?;
+            }
+        }
+    } else if config.round_robin {
         // Keep the first seat fixed, rotating the rest. All legs in one round
         // share their map seed; the reverse leg changes only the physical seats.
         let mut circle: Vec<Option<&str>> = civs.iter().map(|s| Some(s.as_str())).collect();
@@ -60,8 +79,8 @@ pub(super) fn fixtures(config: &Settings, civs: &[String]) -> Result<Vec<Job>, S
             for round in 0..rounds {
                 for i in 0..circle.len() / 2 {
                     if let (Some(a), Some(b)) = (circle[i], circle[rounds - i]) {
-                        add(cycle * rounds + round, a, b)?;
-                        add(cycle * rounds + round, b, a)?;
+                        add(cycle * rounds + round, a, b, false)?;
+                        add(cycle * rounds + round, b, a, false)?;
                     }
                 }
                 circle[1..].rotate_right(1);
@@ -75,16 +94,49 @@ pub(super) fn fixtures(config: &Settings, civs: &[String]) -> Result<Vec<Job>, S
             let a = config.civ_a.as_ref().unwrap_or(other);
             let b = config.civ_b.as_ref().unwrap_or(other);
             if i.is_multiple_of(2) {
-                add(pair, a, b)?;
+                add(pair, a, b, false)?;
             } else {
-                add(pair, b, a)?;
+                add(pair, b, a, false)?;
             }
         }
     } else {
         for i in 0..count {
             let seat = 2 * (i % civs.len()) % civs.len();
-            add(i, &civs[seat], &civs[(seat + 1) % civs.len()])?;
+            add(i, &civs[seat], &civs[(seat + 1) % civs.len()], false)?;
         }
     }
     Ok(jobs)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ladder_holds_civ_and_seed_constant_and_balances_the_stronger_seat() {
+        let flags = super::super::parse(
+            ["--ladder", "hard,grandmaster"]
+                .map(str::to_owned)
+                .into_iter(),
+        )
+        .unwrap();
+        let settings = super::super::settings(&flags, None).unwrap();
+        let civs: Vec<_> = (0..8).map(|i| format!("civ-{i}")).collect();
+        let jobs = fixtures(&settings, &civs).unwrap();
+        assert_eq!(jobs.len(), 24);
+        for (cycle, group) in jobs.chunks_exact(8).enumerate() {
+            assert_eq!(
+                group
+                    .iter()
+                    .filter(|j| j.difficulties[0] == "grandmaster")
+                    .count(),
+                4
+            );
+            for (index, job) in group.iter().enumerate() {
+                assert_eq!((&job.civ_a, &job.civ_b), (&civs[index], &civs[index]));
+                assert_eq!(job.seed, 1000 + 97 * cycle as i32);
+                assert_eq!(job.difficulties[(cycle + index) % 2], "grandmaster");
+            }
+        }
+    }
 }

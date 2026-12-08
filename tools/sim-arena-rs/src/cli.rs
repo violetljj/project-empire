@@ -27,6 +27,8 @@ const HELP: &str = "Usage: pnpm sim:arena:rs [--matches N] [--workers N] [--seed
   --template ID        Alias for --map
   --size N             Square RMS map width/height, 48..256 tiles (default 64)
   --difficulty LEVEL   Both AI seats: casual, standard, hard or grandmaster (default standard)
+  --ladder LOW,HIGH    Mirror each civilization vs itself; --matches counts map seeds (default 3).
+                     Alternates the stronger seat. Uses lobby map generation (Legacy unless --desktop).
   --max-ticks N        Stop a game at this tick if victory has not occurred (default 600)
   --seed N             First 32-bit map seed (default 1000); successive seeds increase by 97
   --out DIR            Write games.json, summary.json, timing.json and checkpoint.jsonl
@@ -52,6 +54,8 @@ pub struct Settings {
     civ_b: Option<String>,
     map: String,
     difficulty: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    ladder: Option<[String; 2]>,
     max_ticks: u32,
     size: i32,
 }
@@ -65,7 +69,8 @@ pub struct Job {
     pub civ_a: String,
     pub civ_b: String,
     pub map: String,
-    pub difficulty: String,
+    pub difficulties: [String; 2],
+    pub ladder: bool,
     pub max_ticks: u32,
     pub size: i32,
 }
@@ -92,7 +97,8 @@ fn parse(args: impl Iterator<Item = String>) -> Result<Flags, String> {
                 String::new()
             }
             "--matches" | "--workers" | "--seed" | "--civA" | "--civB" | "--size"
-            | "--difficulty" | "--map" | "--max-ticks" | "--out" | "--compare" | "--registry" => {
+            | "--difficulty" | "--ladder" | "--map" | "--max-ticks" | "--out" | "--compare"
+            | "--registry" => {
                 let value = inline.map(str::to_owned).or_else(|| args.next());
                 value
                     .filter(|s| !s.is_empty() && !s.starts_with("--"))
@@ -121,7 +127,13 @@ fn settings(flags: &Flags, previous: Option<&Settings>) -> Result<Settings, Stri
         flags.contains_key("--round-robin") || previous.is_some_and(|s| s.round_robin);
     let desktop = flags.contains_key("--desktop") || previous.is_some_and(|s| s.desktop);
     let mut s = previous.cloned().unwrap_or_else(|| Settings {
-        matches: if round_robin { 1 } else { 2 },
+        matches: if flags.contains_key("--ladder") {
+            3
+        } else if round_robin {
+            1
+        } else {
+            2
+        },
         round_robin,
         desktop,
         endgame: false,
@@ -131,7 +143,8 @@ fn settings(flags: &Flags, previous: Option<&Settings>) -> Result<Settings, Stri
         civ_b: None,
         size: 64,
         difficulty: "standard".into(),
-        map: if desktop {
+        ladder: None,
+        map: if desktop || flags.contains_key("--ladder") {
             "blackwood_pass"
         } else {
             "open_plains"
@@ -145,7 +158,28 @@ fn settings(flags: &Flags, previous: Option<&Settings>) -> Result<Settings, Stri
     if let Some(path) = flags.get("--registry") {
         s.registry = Some(fs::canonicalize(path).map_err(|error| format!("{path}: {error}"))?);
     }
-    if desktop && flags.contains_key("--size") {
+    if let Some(pair) = flags.get("--ladder") {
+        let tiers = ["casual", "standard", "hard", "grandmaster"];
+        s.ladder = Some(
+            tiers
+                .windows(2)
+                .find(|levels| levels.join(",") == *pair)
+                .map(|levels| [levels[0].to_owned(), levels[1].to_owned()])
+                .ok_or("--ladder expects adjacent levels in ascending order, e.g. standard,hard")?,
+        );
+    }
+    if s.ladder.is_some()
+        && (round_robin
+            || flags.contains_key("--difficulty")
+            || flags.contains_key("--civA")
+            || flags.contains_key("--civB"))
+    {
+        return Err(
+            "--ladder chooses both seats; omit --round-robin, --difficulty, --civA and --civB"
+                .into(),
+        );
+    }
+    if (desktop || s.ladder.is_some()) && flags.contains_key("--size") {
         return Err("--desktop uses the map's authored dimensions; omit --size".into());
     }
     s.matches = number(flags, "--matches", s.matches)?;
@@ -320,7 +354,7 @@ pub fn run(args: impl Iterator<Item = String>) -> Result<(), String> {
             Some(map),
             Some(crate::checkpoint::input_digest(bytes.as_slice())?),
         )
-    } else if s.desktop {
+    } else if s.desktop || s.ladder.is_some() {
         game::skeleton(&s.map)?;
         (None, None)
     } else if registry

@@ -136,6 +136,14 @@ impl Checkpoint {
                     || result.map != job.map
                     || result.seats[0].civ != job.civ_a
                     || result.seats[1].civ != job.civ_b
+                    || (job.ladder
+                        && !result
+                            .seats
+                            .iter()
+                            .zip(&job.difficulties)
+                            .all(|(seat, level)| {
+                                seat.difficulty.as_deref() == Some(level.as_str())
+                            }))
                     || result.ticks > job.max_ticks
                     || matches!(result.outcome, Outcome::Win { seat: 2.., .. })
                     || results[index].is_some()
