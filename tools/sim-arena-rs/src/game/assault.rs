@@ -34,6 +34,13 @@ impl Observer {
         seats: &mut [SeatResult; 2],
     ) {
         let tick = world.tick - 1;
+        if world.tick.is_multiple_of(30 * SIM_TPS)
+            && seats.iter().any(|s| {
+                s.first_sampled_monk_tick.is_none() || s.first_sampled_monk_producer_tick.is_none()
+            })
+        {
+            sample_monk_openings(world, seats);
+        }
         if let Some(clock) = &world.victory_countdown
             && clock.kind == VictoryCountdownKind::SacredSites
         {
@@ -109,6 +116,33 @@ impl Observer {
             if recent.len() >= 4 {
                 seats[seat].first_main_attack_tick.get_or_insert(tick);
             }
+        }
+    }
+}
+
+// Half-minute snapshots of completed, living actors; these diagnose the opening,
+// not its exact issue/build timestamp. Sampling stops once both seats have both.
+fn sample_monk_openings(world: &World, seats: &mut [SeatResult; 2]) {
+    for actor in world
+        .entities
+        .iter()
+        .filter(|e| e.owner_id >= 0 && e.hp > 0 && e.is_complete)
+    {
+        let seat = &mut seats[actor.owner_id as usize];
+        let def = world.get_def_for_entity(actor);
+        if def.tags.iter().any(|tag| tag == "monk") {
+            seat.first_sampled_monk_tick.get_or_insert(world.tick);
+        }
+        if seat.first_sampled_monk_producer_tick.is_none()
+            && def.production.as_ref().is_some_and(|p| {
+                p.trainable_ids.iter().any(|id| {
+                    world
+                        .definition(actor.owner_id, id)
+                        .is_some_and(|unit| unit.tags.iter().any(|tag| tag == "monk"))
+                })
+            })
+        {
+            seat.first_sampled_monk_producer_tick = Some(world.tick);
         }
     }
 }
