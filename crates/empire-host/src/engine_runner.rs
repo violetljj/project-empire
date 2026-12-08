@@ -299,9 +299,11 @@ impl SimRunner for EngineRunner {
             .entities
             .iter()
             .filter(|e| last_seen::live_actor(w, self.viewer, e))
+            .filter(|e| !(e.garrisoned_in_id.is_some() && w.is_registered_captive(e.id)))
         {
-            let mut actor =
-                actor_view::project(e, w.get_def_for_entity(e), self.model_index[&e.def_id]);
+            let definition = w.get_def_for_entity(e);
+            let mut actor = actor_view::project(e, definition, self.model_index[&e.def_id]);
+            actor.look = actor_view::building_look(w, e, definition);
             actor.regiment_id = w
                 .regiments
                 .as_ref()
@@ -321,7 +323,8 @@ impl SimRunner for EngineRunner {
             }
         }
         out.slaughter_choices = w.slaughter_choices(self.viewer);
-        if !self.corpses.is_empty() {
+        let added_captives = actor_view::append_captives(w, &self.model_index, &mut out.entities);
+        if added_captives || !self.corpses.is_empty() {
             out.entities.extend(self.corpses.values().copied());
             out.entities.sort_unstable_by_key(|actor| actor.id);
         }
