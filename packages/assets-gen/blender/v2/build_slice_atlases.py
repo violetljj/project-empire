@@ -33,6 +33,9 @@ WORKSHOPS = {
 }
 WORKSHOPS.update({
     "v2_mead_hall_nordic_viking": ("task274_pilot_buildings", "mead_hall"),
+    "v2_sun_pyramid_meso_sun_stage1": ("task274_state_buildings", "pyramid_base"),
+    "v2_bellows_foundry_ironforge_guild": ("task274_state_buildings", "foundry_hot"),
+    "v2_bellows_foundry_ironforge_guild_cold": ("task274_state_buildings", "foundry_cold"),
     "v2_farm_meso_sun": ("task274_pilot_buildings", "farm"),
     **{f"v2_sun_pyramid_meso_sun{suffix}": ("task274_pilot_buildings", f"pyramid_{stage}")
        for stage, suffix in enumerate(("", "_stage2", "_stage3", "_stage4"), start=1)},
@@ -61,7 +64,7 @@ def build(entry, root, work):
     identity = entry["id"]
     footprint = entry["footprintTiles"]
     limit = 25_000 if entry["category"] == "building_landmark" else 8_000
-    bounded_atlas = entry["archStyle"] in ("east_asia", "desert_oasis", "nordic_viking", "meso_sun")
+    bounded_atlas = entry["archStyle"] in ("east_asia", "desert_oasis", "nordic_viking", "meso_sun", "ironforge_guild")
     if bounded_atlas:
         limit = 6_000
     bpy.ops.wm.read_factory_settings(use_empty=True)
