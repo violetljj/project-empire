@@ -4,6 +4,7 @@ use crate::{blackwood, runner::RememberedView};
 
 use super::*;
 
+mod mechanic_looks;
 mod regiments;
 
 #[test]

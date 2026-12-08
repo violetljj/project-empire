@@ -6,7 +6,7 @@ use empire_sim::{
     rules::EXPLORED,
 };
 
-use super::{actor_view::construction_progress, runner::RememberedView};
+use super::{actor_view, runner::RememberedView};
 
 #[derive(Clone, serde::Deserialize, serde::Serialize)]
 struct Observation {
@@ -69,7 +69,8 @@ impl LastSeen {
                         x: actor.x as f32 / 1_000.0,
                         z: actor.y as f32 / 1_000.0,
                         facing_deg: actor.facing_milli_deg as f32 / 1_000.0,
-                        build_permille: construction_progress(actor, definition),
+                        build_permille: actor_view::construction_progress(actor, definition),
+                        look: actor_view::building_look(world, actor, definition),
                     },
                 },
             );
