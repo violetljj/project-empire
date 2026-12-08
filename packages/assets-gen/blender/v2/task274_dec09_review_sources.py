@@ -1,5 +1,6 @@
 """Immutable TASK-274 comparisons: store only the selected blobs under tmp, not a second checkout."""
 from functools import lru_cache
+from hashlib import sha256
 from pathlib import Path
 import subprocess
 
@@ -19,6 +20,13 @@ PILOTS = {
 }
 AUTHOR = "packages/assets-gen/blender/v2/authoring"
 BROWSER = "packages/client/public/assets/models/v2"
+
+
+def vat_digest(path):
+    data=path.read_bytes()
+    if path.name=="vat.json":
+        data=data.replace(b"\r\n",b"\n")
+    return sha256(data).hexdigest()
 
 
 @lru_cache
