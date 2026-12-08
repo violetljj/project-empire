@@ -39,6 +39,27 @@ fn rule(w: &World, owner: i32) -> Option<&ChainMechanic> {
     super::rules(w, owner)?.mechanics.chain.as_ref()
 }
 
+impl World {
+    /// A paid batch stays hot until it finishes. An idle foundry waits for both ore and firewood.
+    pub fn foundry_appearance_cold(&self, entity: &Entity) -> bool {
+        let Some(r) = rule(self, entity.owner_id) else {
+            return false;
+        };
+        if entity.hp <= 0 || !entity.is_complete || entity.def_id != r.foundry_def_id {
+            return false;
+        }
+        // The first production beat may not have registered a newly completed furnace yet.
+        let site = self
+            .mechanics
+            .as_ref()
+            .and_then(|m| m.chain.sites.get(&entity.id))
+            .filter(|f| f.owner == entity.owner_id);
+        !site.is_some_and(|f| f.burning)
+            && (site.map_or(0, |f| f.ore) < r.ore_per_batch
+                || self.players[&entity.owner_id].resources.wood < r.wood_per_batch)
+    }
+}
+
 pub(crate) fn unit_cost(w: &World, owner: i32, id: &str) -> i32 {
     rule(w, owner)
         .and_then(|r| r.unit_costs.iter().find(|c| c.id == id))
