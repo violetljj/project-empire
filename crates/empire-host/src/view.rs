@@ -98,6 +98,18 @@ impl ViewWriter {
         hash: u32,
         period: Option<Duration>,
     ) -> Arc<WorldView> {
+        self.publish_with_boundary(runner, boundary, hash, period, || ())
+            .0
+    }
+
+    pub(super) fn publish_with_boundary<T>(
+        &mut self,
+        runner: &impl SimRunner,
+        boundary: u32,
+        hash: u32,
+        period: Option<Duration>,
+        assembled: impl FnOnce() -> T,
+    ) -> (Arc<WorldView>, T) {
         // Only the publishing thread owns staging. Rendering can keep reading both finished views
         // while the next view is assembled.
         runner.write_view(&mut self.staging);
@@ -107,6 +119,7 @@ impl ViewWriter {
         self.staging.observing = self.observing;
         self.staging.state_hash = hash;
         self.staging.pending_saves = Some(Arc::clone(&self.save_list));
+        let sample = assembled();
         let next = Arc::new(mem::take(&mut self.staging));
         let retired = {
             let mut views = self
@@ -132,7 +145,7 @@ impl ViewWriter {
                     .unwrap_or_default()
             }
         };
-        next
+        (next, sample)
     }
 
     pub(super) fn current(&self) -> Arc<WorldView> {

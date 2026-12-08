@@ -282,7 +282,7 @@ fn match_players(
     Ok(players)
 }
 
-fn skirmish_ruleset(selection: Result<&str, &env::VarError>) -> io::Result<RulesetId> {
+pub(super) fn skirmish_ruleset(selection: Result<&str, &env::VarError>) -> io::Result<RulesetId> {
     match selection {
         // Engine::new installs the bundled desktop overlay even for a base registry.
         Err(env::VarError::NotPresent) | Ok("desktop_v1") => Ok(RulesetId::DesktopV1),
