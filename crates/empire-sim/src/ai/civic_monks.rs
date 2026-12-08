@@ -81,7 +81,13 @@ impl CivicMonks {
             .filter(|site| {
                 !friendly_clock
                     && site.owner_id != player
-                    && site.sacred_owner_id != Some(player)
+                    && !site.sacred_owner_id.is_some_and(|owner| {
+                        owner == player
+                            || frame.view.allied_player_ids.contains(&owner)
+                                && frame.view.other_players.iter().any(|seat| {
+                                    seat.player_id == owner && seat.team == frame.view.team
+                                })
+                    })
                     && tagged(frame, site, &["sacred_site"])
                     && !frame
                         .enemies

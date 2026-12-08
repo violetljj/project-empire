@@ -74,6 +74,11 @@ pub(super) fn develop<'a>(
     if house.is_some_and(|house| build(base, budget, house, None, false)) {
         return;
     }
+    if let Some(wonder) = plan.civic.filter(|d| has_tag(d, "wonder"))
+        && build(base, budget, wonder, None, false)
+    {
+        return;
+    }
     let infrastructure = infrastructure(
         frame,
         budget,
