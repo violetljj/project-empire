@@ -1,5 +1,5 @@
-use crate::report::SeatResult;
-use empire_contracts::generated::{EntityKind, SIM_TPS, SimCommand};
+use crate::report::{SacredClock, SeatResult};
+use empire_contracts::generated::{EntityKind, SIM_TPS, SimCommand, VictoryCountdownKind};
 use empire_sim::engine::World;
 use std::collections::BTreeMap;
 
@@ -34,6 +34,17 @@ impl Observer {
         seats: &mut [SeatResult; 2],
     ) {
         let tick = world.tick - 1;
+        if let Some(clock) = &world.victory_countdown
+            && clock.kind == VictoryCountdownKind::SacredSites
+        {
+            let control = seats[clock.owner_player_id as usize]
+                .sacred_clock
+                .get_or_insert(SacredClock {
+                    first_tick: tick,
+                    active_ticks: 0,
+                });
+            control.active_ticks += 1;
+        }
         for order in orders {
             let seat = order.player_id() as usize;
             if seats[seat].first_attack_tick.is_some()
