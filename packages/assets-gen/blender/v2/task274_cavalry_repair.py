@@ -28,11 +28,15 @@ def dark_horse(horse):
     tex.image=atlas_texture("Seal bay on the supplied horse hide",rgba,color=True)
 
 
-def barding(horse,seat,dye):
+def barding(horse,seat,dye,*,gilt=False):
     surface=surface_tree(horse)
     lacquer=plain("Blacked laced horse lamellae",(.039,.032,.023),.49,.32)
     binding=plain("Aged bronze tie holes and selvedge",(.34,.23,.083),.51,.34)
     dark_edge=plain("Polished raised edges on lacquered plates",(.098,.084,.064),.46,.37)
+    if gilt:
+        lacquer=plain("Worn tinned scales, rubbed pewter",(.39,.37,.31),.49,.53)
+        binding=plain("Saffron lining beneath the scales",(.46,.237,.064),.63,.18)
+        dark_edge=plain("Beaten gilt lips of the scales",(.53,.33,.119),.46,.40)
     parts=[]
     for sign in (-1,1):
         rows=[]
@@ -59,7 +63,7 @@ def barding(horse,seat,dye):
             row,col=divmod(f.index,6)
             if f.normal.x*sign<0:
                 f.flip()
-            f.material_index=2 if col==5 else int(col>=3 and (2*row+col)%6==0)
+            f.material_index=2 if col==5 else int(col>=(2 if gilt else 3) and (2*row+col)%(4 if gilt else 6)==0)
         skirt.data.update()
         transfer_weights(horse,skirt)
         parts.append(skirt)
