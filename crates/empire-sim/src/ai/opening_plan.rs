@@ -385,8 +385,18 @@ impl<'a> OpeningPlan<'a> {
         });
         let civic = threat
             .is_none()
-            .then(|| civic::project(frame, budget, options, posture, &own_ids))
+            .then(|| {
+                civic::project(
+                    frame,
+                    budget,
+                    options,
+                    posture,
+                    &own_ids,
+                    director.observed_victory_clock,
+                )
+            })
             .flatten();
+        let team_wonder = civic.filter(|def| has_tag(def, "wonder"));
         let worker_cost = (workers < worker_goal as usize)
             .then(|| {
                 frame
@@ -516,11 +526,17 @@ impl<'a> OpeningPlan<'a> {
                     )
                 },
                 SpendingGoal {
-                    investment: signature.is_some(),
+                    investment: signature.is_some() || team_wonder.is_some(),
                     ..goal(
                         cost(civic.or(signature)),
                         1,
-                        if posture == Posture::Sacred { 83 } else { 40 },
+                        if team_wonder.is_some() {
+                            140
+                        } else if posture == Posture::Sacred {
+                            83
+                        } else {
+                            40
+                        },
                     )
                 },
                 goal(research.tech_cost.as_ref(), 1, 52),
@@ -537,7 +553,7 @@ impl<'a> OpeningPlan<'a> {
         let branch = opening_branch
             .or_else(|| choose_branch(frame, posture, age, &demand.weights, disabled));
         budget.protect(super::resource_priorities::Investment::new(
-            fort_bill.or(prerequisite.and(age_site)),
+            team_wonder.or(fort_bill).or(prerequisite.and(age_site)),
             age_bill,
             view.resolved_defs.values(),
         ));

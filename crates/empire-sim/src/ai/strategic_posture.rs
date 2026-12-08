@@ -49,6 +49,8 @@ pub struct PostureDirector {
     current: Option<Posture>,
     previous_force: usize,
     rebuilding_until: Option<u32>,
+    #[serde(default)]
+    pub(super) observed_victory_clock: bool,
 }
 
 impl PostureDirector {
@@ -60,6 +62,7 @@ impl PostureDirector {
         home_threat: bool,
     ) -> Posture {
         let view = frame.view;
+        self.observed_victory_clock |= view.victory_countdown.is_some();
         let age = age_rank(view.age);
         let army = frame.army.len() as i64;
         let workers = frame.workers.len() as i64;
