@@ -1,4 +1,4 @@
-"""Produce the eight mounted units for the eastern court and crescent sultanate."""
+"""Build national riding dress on the anatomical rider and issued horse or camel."""
 import argparse
 from pathlib import Path
 import sys
@@ -55,19 +55,24 @@ def mounted_bow(palms, rider, bind, scratch):
 def create(identity, stage, threads, livery=False):
     roman=identity=="v2_cataphract_byzantine_med"
     east=identity.endswith("_east_asia")
-    suffix="_byzantine_med" if roman else "_east_asia" if east else "_desert_oasis"
-    key=identity.removeprefix("v2_").removesuffix(suffix)
-    speed=SPEED[key]
+    style=next(s for s in ("byzantine_med","ironforge_guild","east_asia","desert_oasis") if identity.endswith("_"+s))
+    district=style=="byzantine_med"
+    fourth=(district or style=="ironforge_guild") and not roman
+    key=identity.removeprefix("v2_").removesuffix("_"+style)
+    speed=2.90 if district and key=="camel_rider" else SPEED[key]
     camel=key in ("camel_rider","imperial_camel")
     heavy=key in ("knight","imperial_camel","cataphract")
     if camel: bind,legs,heights,cache=dromedary.camel_body(stage)
     repaired=east and livery and key in {"knight","scout_cavalry","carbine_dragoon"}
     human,donor=cavalry.open_human(threads)
     dye,_=make_atlas("Woven regimental field",("team",))
-    rider=gear.riding_coat(donor,human,dye,east or roman)
+    rider=gear.riding_coat(donor,human,dye,east or district)
     if livery:
         import task274_mounted_livery as wardrobe
         wardrobe.undyed_rider(rider,dye,east,key)
+    if fourth:
+        import task274_fourth_people_mounted as riding_issue
+        riding_issue.riding_colors(rider,dye,district,key)
     if roman:
         from task274_cataphract import court_cloth
         court_cloth(rider,dye)
@@ -82,7 +87,7 @@ def create(identity, stage, threads, livery=False):
         mount.seat_rider(donor,True)
     else:
         body,bind,point=mount.load_horse(False)
-        if roman or (repaired and heavy):
+        if roman or (heavy and (repaired or fourth)):
             from task274_cavalry_repair import dark_horse
             dark_horse(body)
         seat_hock_weights(body)
@@ -95,7 +100,11 @@ def create(identity, stage, threads, livery=False):
         for vertex in body.data.vertices:
             weights={g.group:g.weight for g in vertex.groups}
             h,w=weights.get(head.index,0),weights.get(barrel.index,0)
-            if h>.62 and w>0 and vertex.co.y<-.33:
+            # This skin's under-jaw ring on the district knight still carries
+            # 39-71% barrel weight and collapses at walk/run frame 4.
+            x,y,z=vertex.co
+            jaw_ring=district and key=="knight" and abs(x)<.059 and -.475<y<-.400 and .414<z<.503
+            if w>0 and ((h>.62 and y<-.33) or (jaw_ring and h>0)):
                 head.add([vertex.index],h+w,"REPLACE")
                 barrel.remove([vertex.index])
         seat,width=fit_saddle(body,bind)
@@ -120,13 +129,22 @@ def create(identity, stage, threads, livery=False):
         binding,_=make_atlas("Undyed saddle-woven wool",("linen",))
         for felt in (part for part in tack if "swept flank" in part.name):
             felt.data.materials.append(binding)
+            if fourth:
+                from mesh import plain
+                felt.data.materials.append(plain("Oxide-garnet camel side blanket",(.23,.098,.115),.76))
             for face in felt.data.polygons:
                 row, depth=divmod(face.index,5)
-                if depth==4 or (depth==2 and row in (2,5,8)):
+                if fourth:
+                    # The two vertical flanks are separate from the saddle-top felt.
+                    face.material_index=0 if depth==4 or (depth==3 and row%3==1) else 1 if depth==3 else 2
+                elif depth==4 or (depth==2 and row in (2,5,8)):
                     face.material_index=1
         if livery:
             rug=next(part for part in tack if "striped saddle felt" in part.name)
             wardrobe.hem(rug,dye,12,east,heavy)
+        if fourth:
+            rug=next(part for part in tack if "striped saddle felt" in part.name)
+            riding_issue.saddle_hem(rug,12,district,key)
         tack+=solid_parts(rigging,False,stage)
     else:
         tack=horse_tack(body,point,seat,width,measure_boots(rider),bind,frames,False,stage)
@@ -139,8 +157,10 @@ def create(identity, stage, threads, livery=False):
             rug=gear.national_rug(body,seat,dye,east)
             if livery:
                 wardrobe.hem(rug,dye,16,east,heavy)
+            elif fourth:
+                riding_issue.saddle_hem(rug,16,district,key)
             textile.append(rug)
-        if roman or (livery and heavy):
+        if roman or ((livery or fourth) and heavy):
             from task274_mounted_livery import chamfron
             textile.append(chamfron(body))
         bpy.data.objects.remove(old,do_unlink=True)
@@ -155,6 +175,8 @@ def create(identity, stage, threads, livery=False):
     if roman:
         from task274_cataphract import court_armor
         kit=court_armor(frames,stage)
+    elif fourth:
+        kit=riding_issue.rider_furniture(frames,bind,dye,stage,district,key)
     else:
         kit=gear.fittings(frames,bind,dye,stage,east,heavy,key,livery)
     bags=UnitMesh("Saddle furniture")
@@ -208,7 +230,7 @@ def build(identity,output,threads,livery=False):
         if not combined["teamTriangles"] or counts["uvSets"]!=2:
             raise ValueError((identity,counts))
         expected={"idle","walk","run","attack","death"}
-        if identity in {"v2_knight_east_asia","v2_cataphract_byzantine_med"}: expected|={"charge","recoil"}
+        if identity.startswith(("v2_knight_","v2_cataphract_")): expected|={"charge","recoil"}
         assert {a["name"] for a in doc["animations"]}==expected,identity
         bake(packed,stage/"vat",30,False)
         publish(packed,stage/"vat",output)
