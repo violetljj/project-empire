@@ -82,6 +82,8 @@ export function realmDemos(base) {
         patents: { earned: 12, balance: 4, researched: 3 }, refits: [{ entityId: 930, buildingId: 940, toDefId: 'shield_swordsman', arms: 2, resources: { food: 15, gold: 15 } }] },
       places: at([[901, 30, 30], [902, 34, 28], [910, 40, 40], [911, 44, 22]]) },
   };
+  // The advisor reads the civilisation's line only under the resident-city rules.
+  for (const demo of Object.values(demos)) Object.assign(demo, { prosperity: 640, needGaps: [{ need: 'market', houses: 2 }], residentCounts: { working: 14, hauling: 3, idle: 1, drafted: 0, sheltered: 0 } });
   return demos;
 }
 realmDemos.names = { 'demo-xuanyao': 1, 'demo-crescent': 1, 'demo-nordic': 1, 'demo-solar': 1, 'demo-aurelian': 1, 'demo-ironforge': 1 };
