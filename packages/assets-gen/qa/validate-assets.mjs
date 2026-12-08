@@ -101,7 +101,7 @@ function inspectBuilding(bytes, entry) {
   }
   if (totalFronts !== audit.frontTriangles) throw new Error('Source triangle count differs');
   if (entry) {
-    if (['east_asia', 'desert_oasis', 'nordic_viking', 'meso_sun'].includes(entry.archStyle)) {
+    if (['east_asia', 'desert_oasis', 'nordic_viking', 'meso_sun', 'ironforge_guild', 'byzantine_med'].includes(entry.archStyle)) {
       if (drawnTriangles > 6000 || Math.max(...dims[0]) > 2048) {
         throw new Error(`Regional atlas budget: ${drawnTriangles}/6000 drawn triangles, ${dims[0].join('×')} atlas (max 2048)`);
       }

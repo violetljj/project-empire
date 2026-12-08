@@ -76,8 +76,15 @@ def panels(kit, frames, east, heavy, role, livery=False):
     def ring(z, w, d, slant=0):
         return [matrix @ Vector((w*cos(a), .018+d*sin(a), z+slant*cos(a)))
                 for a in (tau*i/12 for i in range(12))]
-    if livery and east and role in {"scout_cavalry","cavalry_archer","carbine_dragoon"}:
-        peak = 1.797 if role == "carbine_dragoon" else 1.840
+    if livery and east and role=="carbine_dragoon":
+        head.sections([ring(1.677,.155,.179,-.022),ring(1.695,.162,.181,-.020),
+                       ring(1.716,.125,.146),ring(1.773,.119,.134),
+                       ring(1.805,.093,.102)],"smoke",(True,True))
+        head.sections([ring(1.690,.163,.183,-.020),ring(1.710,.143,.164,-.010)],
+                      "felt",(False,False))
+        return
+    if livery and east and role in {"scout_cavalry","cavalry_archer"}:
+        peak = 1.840
         head.sections([ring(1.680,.114,.130),ring(1.694,.151,.162),
                        ring(1.716,.131,.146),ring(peak,.064,.082)],
                       "steppe_tunic" if role=="scout_cavalry" else "smoke",(True,True))
@@ -174,7 +181,13 @@ def guidon(kit, bind, east, heavy, livery=False):
 def fittings(frames,bind,dye,scratch,east,heavy,role,livery=False):
     kit=UnitMesh("Guard headwear and command silk")
     panels(kit,frames,east,heavy,role,livery)
-    if east or not livery:
+    if east and livery and role=="scout_cavalry":
+        from task274_cavalry_repair import scout_flag
+        scout_flag(kit,bind)
+    elif east and livery and role=="carbine_dragoon":
+        from task274_cavalry_repair import dragoon_guidon
+        dragoon_guidon(kit,bind)
+    elif east or not livery:
         guidon(kit,bind,east,heavy,livery)
     if livery:
         from task274_mounted_livery import rider_gear

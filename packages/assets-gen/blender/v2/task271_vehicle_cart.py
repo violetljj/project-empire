@@ -22,8 +22,18 @@ from task271_fleet_forms import canopy,ensign
 CLIPS={"idle":54,"walk":27,"gather":48,"build":46,"attack":30,"death":48}
 
 
-def goods():
+def goods(solaris=False):
     red=plain("Lacquered warehouse chest",(.31,.063,.032),.71)
+    if solaris:
+        from mesh import profile_z
+        pottery=plain("Sun-cured clay transport amphora",(.42,.162,.068),.81)
+        for x in (-.179,.151):
+            for y in (-.058,.242,.53):
+                profile_z("Tied clay cargo jar",[(.070,.70),(.098,.76),(.099,.91),(.052,.961),(.051,1.003)],
+                          pottery,center=(x,y),sides=9,cap=True)
+        board("Jar tying frame",(0,.24,.737),(.66,.73,.061),OAK)
+        ensign(.69,.75,1.341,False,x=-.302,l=.27)
+        return
     # Front chest of silk bolts and rear stacks under a woven rain hood. Do not
     # reuse the Aegis barrels or the steppe felt-covered household wagon.
     board("Lacquered silk merchant chest",(0,.148,.862),(.70,.43,.323),red)
@@ -112,7 +122,7 @@ def build_cart(identity,output,stage,threads,packer):
     z=animal_ox.SHOULDER_HEIGHT-.010
     wagon,transform=prepare_wagon(max(v.co.y for v in body.data.vertices),yoke,z)
     wheel_rig(rig,transform)
-    before=set(scene.objects);goods()
+    before=set(scene.objects);goods(identity.endswith("_meso_sun"))
     freight=sorted((o for o in set(scene.objects)-before if o.type=="MESH"),key=lambda o:o.name)
     for obj in freight:
         obj.data.transform(transform)

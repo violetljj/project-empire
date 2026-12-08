@@ -1,0 +1,2 @@
+# Keep the baked and signed VAT metadata byte-identical on checkout.
+v2_captive/vat.json -text whitespace=trailing-space,space-before-tab,cr-at-eol

@@ -33,6 +33,9 @@ WORKSHOPS = {
 }
 WORKSHOPS.update({
     "v2_mead_hall_nordic_viking": ("task274_pilot_buildings", "mead_hall"),
+    "v2_sun_pyramid_meso_sun_stage1": ("task274_state_buildings", "pyramid_base"),
+    "v2_bellows_foundry_ironforge_guild": ("task274_state_buildings", "foundry_hot"),
+    "v2_bellows_foundry_ironforge_guild_cold": ("task274_state_buildings", "foundry_cold"),
     "v2_farm_meso_sun": ("task274_pilot_buildings", "farm"),
     **{f"v2_sun_pyramid_meso_sun{suffix}": ("task274_pilot_buildings", f"pyramid_{stage}")
        for stage, suffix in enumerate(("", "_stage2", "_stage3", "_stage4"), start=1)},
@@ -57,17 +60,43 @@ for style, module, keys in (
     WORKSHOPS.update({f"v2_{key}_{style}": (module, key) for key in keys})
 
 
+WORKSHOPS.update({
+    "v2_theodosian_bastion_byzantine_med": ("task274_fourth_buildings", "triple_wall"),
+    "v2_monastery_byzantine_med": ("task274_fourth_buildings", "monastery"),
+    "v2_timber_rail_depot_ironforge_guild": ("task274_fourth_buildings", "track"),
+})
+
+
 def build(entry, root, work):
     identity = entry["id"]
     footprint = entry["footprintTiles"]
     limit = 25_000 if entry["category"] == "building_landmark" else 8_000
-    bounded_atlas = entry["archStyle"] in ("east_asia", "desert_oasis", "nordic_viking", "meso_sun")
+    bounded_atlas = entry["archStyle"] in ("east_asia", "desert_oasis", "nordic_viking", "meso_sun", "ironforge_guild", "byzantine_med")
     if bounded_atlas:
         limit = 6_000
     bpy.ops.wm.read_factory_settings(use_empty=True)
-    module, function = WORKSHOPS[identity]
-    getattr(importlib.import_module(module), function)(footprint, work)
+    bpy.context.scene.render.threads_mode="FIXED"
+    bpy.context.scene.render.threads=2
+    if identity in WORKSHOPS:
+        module, function = WORKSHOPS[identity]
+        getattr(importlib.import_module(module), function)(footprint, work)
+    else:
+        from task274_full_buildings import build as third_pair
+        style, key = entry["archStyle"], entry["logicalKey"]
+        variant = identity.removeprefix(f"v2_{key}_{style}")
+        third_pair(style, key + variant, footprint, work)
     model = join_architecture(identity)
+    if identity not in WORKSHOPS or WORKSHOPS[identity][0] == "task274_fourth_buildings":
+        # The new construction kits include slight roof overhangs. Fit the
+        # finished envelope to the registered plot, including the outer sill.
+        for axis, size in enumerate(footprint):
+            points=[vertex.co[axis] for vertex in model.data.vertices]
+            low,high=min(points),max(points)
+            centre=(low+high)*.5
+            ratio=size/(high-low)
+            for vertex in model.data.vertices:
+                vertex.co[axis]=(vertex.co[axis]-centre)*ratio
+        model.data.update()
     # Outward-facing masonry, planks and timbers are solids. Keep the exposed
     # backs of felt sheets, drumheads, pennants and their applied heraldry.
     for surface in model.data.materials:
@@ -111,7 +140,8 @@ def main():
         WORKSHOPS[identity] = (module, key + variant)
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--source-root", type=Path, required=True)
-    parser.add_argument("ids", nargs="+", choices=sorted(WORKSHOPS.keys() & entries.keys()))
+    parser.add_argument("ids", nargs="+", choices=sorted(k for k,e in entries.items() if k in WORKSHOPS
+                                         or e["archStyle"] in {"nordic_viking","meso_sun"}))
     args = parser.parse_args(sys.argv[sys.argv.index("--") + 1:])
     root = args.source_root.resolve()
     models = root / "models/v2"

@@ -37,18 +37,31 @@ def bind_fit(glb,rig):
     return Matrix.Translation(point("Pelvis")-scale*pelvis)@Matrix.Scale(scale,4)
 
 
-def build_unit(identity,raw_dir,threads=2,wardrobe=False):
+def build_unit(identity,raw_dir,threads=2,wardrobe=False,*,pace=None):
     raw_dir=Path(raw_dir).resolve()
     raw_dir.mkdir(exist_ok=True,parents=True)
-    if identity.endswith("_east_asia"):role,culture=identity[3:-len("_east_asia")],"east_asia"
-    elif identity.endswith("_desert_oasis"):role,culture=identity[3:-len("_desert_oasis")],"desert_oasis"
-    else:raise ValueError(f"Not a TASK-271 national foot unit: {identity}")
-    donor_role="heavy_crossbowman" if role=="repeater_crossbowman" else role
+    cultures=("east_asia","desert_oasis","nordic_viking","meso_sun","ironforge_guild")
+    culture=next((style for style in cultures if identity.endswith("_"+style)),None)
+    if culture is None:
+        raise ValueError(f"Unknown national foot unit: {identity}")
+    role=identity.removeprefix("v2_").removesuffix("_"+culture)
+    guild=culture=="ironforge_guild"
+    third_pair=culture in cultures[2:4]
+    if guild:
+        donor_role="hand_cannoneer"
+    elif third_pair:
+        from task274_full_people import Issue, SHIELDED, SPECIAL
+        donor_role=SPECIAL.get(role,role)
+    else:
+        donor_role="heavy_crossbowman" if role=="repeater_crossbowman" else role
     previous=archived("v2_"+donor_role+"_west_europe",raw_dir)
     ref=Glb(previous)
     issued=read_issued(ref,donor_role)
     issued_faces=sum(len(t) for _,t,_ in issued)
-    if wardrobe:
+    if third_pair:
+        issued=read_issued(ref,donor_role,replace_shield=donor_role in SHIELDED,
+                           replace_weapon=role in {"frost_berserker","saga_champion"})
+    elif wardrobe:
         issued=read_issued(ref,donor_role,replace_shield=culture=="desert_oasis",
                            keep_shield_neutral=culture=="east_asia",neutral_banner=culture=="desert_oasis")
     bpy.ops.wm.open_mainfile(filepath=str(HERE/"authoring/human-base-male.blend"),load_ui=False)
@@ -58,8 +71,16 @@ def build_unit(identity,raw_dir,threads=2,wardrobe=False):
     rig.animation_data_clear()
     rig.data.pose_position="REST"
     fitting=bind_fit(ref,rig)
-    import task274_foot_livery as livery
-    model=dress(rig,base,role,culture=="east_asia",issued_faces,ref,fitting,livery if wardrobe else None)
+    if guild:
+        from task274_guild_guard import GuildGuard
+        livery=GuildGuard(culture,role,rig,ref,fitting)
+    elif third_pair:
+        livery=Issue(culture,role,rig,ref,fitting)
+    elif wardrobe:
+        import task274_foot_livery as livery
+    else:
+        livery=None
+    model=dress(rig,base,donor_role if third_pair or guild else role,culture=="east_asia",issued_faces,ref,fitting,livery)
     bpy.data.objects.remove(base,do_unlink=True)
     use_team_material(model)
     finish_skin(model,rig)
@@ -74,20 +95,23 @@ def build_unit(identity,raw_dir,threads=2,wardrobe=False):
         export_vertex_color="NONE",export_tangents=True,export_yup=True,export_skins=True,export_animations=False)
     raw=raw_dir/(identity+".glb")
     assemble(previous,garment,identity,raw,issued)
-    if wardrobe:
+    if (third_pair or guild) and pace is not None:
+        from task274_pilot_warriors import pose_asset
+        pose_asset(raw,pace,raw_dir)
+    elif wardrobe:
         copy_actions(raw,HERE/"authoring/desktop"/(identity+".glb"))
     elif role=="repeater_crossbowman":
         copy_walk_legs(raw,archived("v2_hand_cannoneer_west_europe",raw_dir))
-    if wardrobe or (culture=="east_asia" and role in FITTED_ROLES):
+    if third_pair or guild or wardrobe or (culture=="east_asia" and role in FITTED_ROLES):
         fit_deep_poses(raw,issued)
     print("Assembled uniform and",issued_faces,"issued triangles for",identity,flush=True)
     return raw
 
 
-def build(identity,output,threads=2,wardrobe=False):
+def build(identity,output,threads=2,wardrobe=False,*,pace=None):
     output=Path(output).resolve();output.mkdir(parents=True,exist_ok=True)
     with TemporaryDirectory(prefix="national-foot-",dir=output) as tmp:
-        stage=Path(tmp);raw=build_unit(identity,stage/"source",threads,wardrobe)
+        stage=Path(tmp);raw=build_unit(identity,stage/"source",threads,wardrobe,pace=pace)
         packed=stage/(identity+".glb")
         details=combine(raw,packed)
         if details["doubleSidedTriangles"] or not details["teamTriangles"]:
@@ -103,5 +127,6 @@ if __name__=="__main__":
     p=argparse.ArgumentParser(description=__doc__);p.add_argument("ids",nargs="+");p.add_argument("--threads",type=int,default=2)
     p.add_argument("--output",type=Path,default=HERE/"authoring/desktop")
     p.add_argument("--livery",action="store_true",help="Re-tailor the issue dress using the checked-in action tracks")
+    p.add_argument("--pace",type=float,help="Movement reference in tiles per second")
     args=p.parse_args(sys.argv[sys.argv.index("--")+1:])
-    for key in args.ids:build(key,args.output,args.threads,args.livery)
+    for key in args.ids:build(key,args.output,args.threads,args.livery,pace=args.pace)

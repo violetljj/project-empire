@@ -76,7 +76,7 @@ def role_layers(kit,rig,role,east):
             upper.rod((-.139+.044*j,-.094,1.27),(-.146+.044*j,-.099,1.20),.015,.014,"cream",8)
 
 
-def national_badge(kit,rig,ref,fitting,role,east,*,replace_shield=False,badge=None):
+def national_badge(kit,rig,ref,fitting,role,east,*,replace_shield=False,badge=None,shield_extent=None):
     """Lay the new charge directly on both physical faces of the issued shield or banner."""
     import numpy as np
     from math import sin,cos,pi,tau
@@ -104,7 +104,7 @@ def national_badge(kit,rig,ref,fitting,role,east,*,replace_shield=False,badge=No
     if replace_shield:
         from task274_foot_livery import round_shield
         breadth={"militia":.241,"skirmisher":.245,"shield_swordsman":.244}[role] if not badge else .266
-        round_shield(brush,Vector(center),normal,right,up,breadth)
+        round_shield(brush,Vector(center),normal,right,up,shield_extent or breadth)
         if badge:
             badge(brush,Vector(center),normal,right,up)
         return
