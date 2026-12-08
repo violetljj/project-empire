@@ -66,7 +66,9 @@ def bodywork(bind,dye):
             bind[joint]=(Vector((x,y,RIM)),"Cart")
             # One solid flanged ring: four cross sections instead of twelve
             # intersecting bevel boxes. The rim radius matches the wheel clock.
-            n=12
+            # A circular rolling fit even between baked frames: with 36 rim
+            # segments, the largest change in rolling height is below .001 tile.
+            n=36
             rings=((-1,RIM*.70),(-1,RIM),(1,RIM),(1,RIM*.70))
             vertices=[(x+sign*.028,y+r*cos(tau*j/n),RIM+r*sin(tau*j/n))
                       for sign,r in rings for j in range(n)]

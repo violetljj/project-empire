@@ -175,7 +175,8 @@ def make_tile(glb, scratch, material_index, uv, images, density, separate_ao, *,
     spec = mat.get("extensions", {}).get("KHR_materials_specular", {})
     if (mat.keys() - {"name", "normalTexture", "occlusionTexture", "pbrMetallicRoughness",
                       "extensions", "alphaMode", "alphaCutoff", "doubleSided", "emissiveTexture", "emissiveFactor"}
-            or mat.get("extensions", {}).keys() - {"KHR_materials_specular"}
+            or mat.get("extensions", {}).keys() - ({"KHR_materials_specular", "KHR_materials_emissive_strength"}
+                                                   if repeat_uv else {"KHR_materials_specular"})
             or spec.keys() - {"specularFactor"}
             or mat.get("alphaMode", "OPAQUE") not in ({"OPAQUE", "MASK", "BLEND"} if repeat_uv else {"OPAQUE", "MASK"})):
         raise ValueError(f"Unsupported material parameters on {mat['name']}")
