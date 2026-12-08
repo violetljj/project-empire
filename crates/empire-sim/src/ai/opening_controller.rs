@@ -239,6 +239,7 @@ impl OpeningSeat {
             &mut self.strategy,
             &config,
             OpeningForecast {
+                sacred_objective: super::difficulty::sacred_objective(difficulty),
                 age,
                 advancing,
                 operation: &briefing.operation,

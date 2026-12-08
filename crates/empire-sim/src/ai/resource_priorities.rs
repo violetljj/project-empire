@@ -151,10 +151,19 @@ pub(super) struct Investment {
 impl Investment {
     pub(super) fn new<'a>(
         building: Option<&empire_contracts::generated::EntityDef>,
+        timber_only: bool,
         age: Option<&empire_contracts::generated::AgeDef>,
         definitions: impl Iterator<Item = &'a empire_contracts::generated::EntityDef>,
     ) -> Self {
-        let building = building.and_then(|d| Some((d.id.clone(), d.cost.clone()?)));
+        let building = building.and_then(|d| {
+            let mut bill = d.cost.clone()?;
+            if timber_only {
+                bill.food = 0;
+                bill.gold = 0;
+                bill.stone = 0;
+            }
+            Some((d.id.clone(), bill))
+        });
         if building.is_none() && age.is_none() {
             return Self::default();
         }
@@ -164,7 +173,7 @@ impl Investment {
             livelihood: definitions
                 .filter(|d| {
                     super::has_tag(d, "house")
-                        || super::has_tag(d, "drop_off")
+                        || !timber_only && super::has_tag(d, "drop_off")
                         || d.resource_node.as_ref().is_some_and(|r| r.is_farm)
                 })
                 .map(|d| d.id.clone())
