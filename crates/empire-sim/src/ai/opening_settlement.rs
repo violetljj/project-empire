@@ -60,6 +60,12 @@ pub(super) fn develop<'a>(
     {
         return;
     }
+    if let Some(monastery) = plan.first_monastery
+        && (house.is_none() || spare > 2)
+        && build(base, budget, monastery, None, false)
+    {
+        return;
+    }
     if let Some((yard, cost)) = screen.and_then(|yard| Some((yard, yard.cost.as_ref()?)))
         && (house.is_none() || spare > 2)
         && (build(base, budget, yard, None, false)

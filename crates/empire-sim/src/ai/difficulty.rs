@@ -39,13 +39,13 @@ pub const fn difficulty_rules(level: AIDifficulty) -> DifficultyRules {
             camp_distance: 7000,
         },
         AIDifficulty::Hard => DifficultyRules {
-            cadence: 16,
-            apm: 120,
-            burst: 9,
+            cadence: 12,
+            apm: 180,
+            burst: 13,
             counter_weight: 4,
-            micro_depth: 2,
-            attack_size: 3,
-            target_workers: 28,
+            micro_depth: 1,
+            attack_size: 2,
+            target_workers: 18,
             camp_distance: 6000,
         },
         AIDifficulty::Grandmaster => DifficultyRules {
@@ -70,6 +70,15 @@ pub(super) const fn first_main_attack_tick(level: AIDifficulty) -> u32 {
     match level {
         AIDifficulty::Casual => 12 * 60 * SIM_TPS,
         _ => 0,
+    }
+}
+
+/// Earliest timber reservation for a first monk producer, and the target monk count.
+pub(super) const fn sacred_objective(level: AIDifficulty) -> Option<(u32, usize)> {
+    match level {
+        AIDifficulty::Hard => Some((9 * 60 * SIM_TPS, 2)),
+        AIDifficulty::Grandmaster => Some((6 * 60 * SIM_TPS, 3)),
+        _ => None,
     }
 }
 
