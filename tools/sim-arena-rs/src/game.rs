@@ -1,6 +1,7 @@
 //! Each job owns a native engine. Workers share the registry and the batch's optional fixed map.
-mod losses;
+mod assault;
 mod fourth_pair;
+mod losses;
 mod map_document;
 
 use crate::cli::Job;
@@ -15,7 +16,10 @@ use empire_contracts::{
 use empire_sim::{
     content::ContentRegistry,
     engine::{Engine, MatchConfig, PlayerView, SeatController, World, play_replay},
-    mapgen::{generate_fair_map, skeleton::generate_desktop},
+    mapgen::{
+        generate_fair_map,
+        skeleton::{generate, generate_desktop},
+    },
 };
 use std::{path::Path, sync::Arc};
 
@@ -56,8 +60,13 @@ fn match_map(
     if let Some(map) = fixed_map {
         return Ok(map.clone());
     }
-    if job.desktop {
-        return generate_desktop(
+    if job.desktop || job.ladder {
+        let build = if job.desktop {
+            generate_desktop
+        } else {
+            generate
+        };
+        return build(
             registry,
             &skeleton(&job.map)?,
             i64::from(job.seed),
@@ -93,15 +102,15 @@ fn match_config(
     verify: bool,
     fixed_map: Option<&MapDocument>,
 ) -> Result<MatchConfig, String> {
-    let difficulty = match job.difficulty.as_str() {
-        "casual" => ReplayPlayerAiDifficulty::Casual,
-        "standard" => ReplayPlayerAiDifficulty::Standard,
-        "hard" => ReplayPlayerAiDifficulty::Hard,
-        "grandmaster" => ReplayPlayerAiDifficulty::Grandmaster,
-        level => return Err(format!("unknown AI difficulty: {level}")),
-    };
     let mut players = Vec::with_capacity(2);
     for (player_id, civ) in [(0, &job.civ_a), (1, &job.civ_b)] {
+        let difficulty = match job.difficulties[player_id as usize].as_str() {
+            "casual" => ReplayPlayerAiDifficulty::Casual,
+            "standard" => ReplayPlayerAiDifficulty::Standard,
+            "hard" => ReplayPlayerAiDifficulty::Hard,
+            "grandmaster" => ReplayPlayerAiDifficulty::Grandmaster,
+            level => return Err(format!("unknown AI difficulty: {level}")),
+        };
         if !registry
             .table("civilizations")
             .unwrap_or_default()
@@ -112,7 +121,7 @@ fn match_config(
         }
         players.push(ReplayPlayer {
             player_id,
-            team: player_id,
+            team: player_id + i32::from(job.ladder),
             color_index: player_id,
             civ_id: civ.clone(),
             name: format!("AI_{civ}"),
@@ -181,7 +190,8 @@ fn observe(
                     || hud.capture_totals.is_some()
                     || hud.temples.is_some()
                     || hud.landing_count.is_some()
-                    || hud.subvert.is_some() || hud.chain.is_some()
+                    || hud.subvert.is_some()
+                    || hud.chain.is_some()
                     || !water_anchors[id].is_empty())
             {
                 let usage = result.mechanics.get_or_insert_with(Default::default);
@@ -346,12 +356,15 @@ fn play(
     let endgame = job.endgame.then(|| crate::endgame::attach(&mut engine));
     let mut seats = [&job.civ_a, &job.civ_b].map(|civ| SeatResult {
         civ: civ.clone(),
-        age_ticks: Default::default(),
-        samples: Vec::new(),
-        deaths: Default::default(),
-        losses_by_def: Default::default(),
-        mechanics: None,
+        ..SeatResult::default()
     });
+    let mut assault = job
+        .ladder
+        .then(|| assault::Observer::new(engine.world()))
+        .transpose()?;
+    for (index, seat) in seats.iter_mut().enumerate() {
+        seat.difficulty = job.ladder.then(|| job.difficulties[index].clone());
+    }
     let water_anchors = [0, 1].map(|owner| water_anchor_defs(engine.world(), owner));
     observe(engine.world(), &mut seats, &water_anchors, true);
     while engine.world().tick < job.max_ticks
@@ -359,11 +372,17 @@ fn play(
         && !engine.world().all_players_defeated
     {
         engine.step(&[]);
-        if let Some(observer) = &endgame
-            && engine.world().tick <= 5 * 60 * empire_contracts::generated::SIM_TPS
-        {
+        let opening_endgame = endgame
+            .as_ref()
+            .filter(|_| engine.world().tick <= 5 * 60 * empire_contracts::generated::SIM_TPS);
+        if opening_endgame.is_some() || assault.is_some() {
             let orders = engine.take_replay_commands();
-            observer.opening_orders(engine.world(), &orders);
+            if let Some(observer) = opening_endgame {
+                observer.opening_orders(engine.world(), &orders);
+            }
+            if let Some(observer) = &mut assault {
+                observer.record(engine.world(), &orders, &mut seats);
+            }
         }
         let world = engine.world();
         observe(

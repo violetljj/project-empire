@@ -52,6 +52,12 @@ pub enum Outcome {
 #[serde(rename_all = "camelCase")]
 pub struct SeatResult {
     pub civ: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub difficulty: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub first_attack_tick: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub first_main_attack_tick: Option<u32>,
     pub age_ticks: BTreeMap<String, u32>,
     pub samples: Vec<Sample>,
     pub deaths: BTreeMap<String, u32>,
