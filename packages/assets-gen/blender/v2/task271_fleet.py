@@ -26,18 +26,19 @@ from vessel_motion import CLIPS, animate, make_rig
 ROOT=HERE.parents[3]
 DEFAULT_OUTPUT=HERE/"authoring/desktop"
 SCRATCH=ROOT/"tmp/task-271/full/mobile"
-LENGTHS={**json.loads((HERE.parents[1]/"src/v2/vessel-lengths.json").read_text()),"treasure_junk":3.0,"mamluk_dhow":2.3,"viking_longboat":2.64}
+LENGTHS={**json.loads((HERE.parents[1]/"src/v2/vessel-lengths.json").read_text()),"treasure_junk":3.0,"mamluk_dhow":2.3,"viking_longboat":2.64,"dromon_fire_ship":2.47}
 PURPOSE={"fishing_boat":"Net fishing with an animated dipping net.","transport_ship":"Open landing deck and hinged bow boarding ramp.",
          "war_galley":"Light oared fighting galley with a bow display fixture.","fire_ship":"Low fast ship with a bronze figurehead.",
          "demolition_raft":"Short disposable platform carrying large sealed decorative ceramic jars.",
          "cannon_galleon":"Heavy broadside gunship; the starboard display group recoils.",
          "treasure_junk":"High-capacity imperial three-masted junk with a stern gallery and a broadside.",
           "mamluk_dhow":"Lean merchant fighting dhow with a long lateen sail and forward archer platform.",
-         "viking_longboat":"Narrow clinker longship with open dragon prow, shield row and wool square sail."}
+         "viking_longboat":"Narrow clinker longship with open dragon prow, shield row and wool square sail.",
+         "dromon_fire_ship":"Double-banked imperial dromon, lion prow, high aftercastle and imperial awning."}
 
 
 def build(identity,output,stage,threads):
-    style=next(v for v in ("east_asia","desert_oasis","nordic_viking","meso_sun") if identity.endswith("_"+v))
+    style=next(v for v in ("east_asia","desert_oasis","nordic_viking","meso_sun","byzantine_med","ironforge_guild") if identity.endswith("_"+v))
     key=identity.removeprefix("v2_").removesuffix("_"+style)
     if key not in LENGTHS or (key=="treasure_junk" and style!="east_asia") or (key=="mamluk_dhow" and style!="desert_oasis"):
         raise ValueError(f"Unknown national ship: {identity}")
@@ -56,6 +57,9 @@ def build(identity,output,stage,threads):
     elif style in {"nordic_viking","meso_sun"}:
         from task274_full_fleet import build as build_fleet
         groups=build_fleet(key,style=="nordic_viking")
+    elif style in {"byzantine_med","ironforge_guild"}:
+        from task274_fourth_fleet import build as build_fleet
+        groups=build_fleet(key,style)
     else:
         groups=factory.build(key)
     model=assemble(identity,groups)
@@ -75,7 +79,8 @@ def build(identity,output,stage,threads):
     bake_scene_geometry(model,ao,resolution=512,ao_strength=.68)
     attach_geometry_ao(model,ao)
     rig=make_rig(model,[(n,Vector(p)*scale) for n,p,_ in groups])
-    motion_key={"treasure_junk":"cannon_galleon","mamluk_dhow":"war_galley","viking_longboat":"war_galley"}.get(key,key)
+    motion_key={"treasure_junk":"cannon_galleon","mamluk_dhow":"war_galley","viking_longboat":"war_galley",
+                "dromon_fire_ship":"fire_ship"}.get(key,key)
     kick=None if motion_key=="cannon_galleon" else extent*(.055 if key in ("fishing_boat","transport_ship") else .073)
     animate(rig,motion_key,scale,kick,ramp)
     pack_png_textures(512)

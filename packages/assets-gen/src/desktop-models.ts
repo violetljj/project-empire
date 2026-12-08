@@ -80,6 +80,74 @@ const secondPairUnitModels = [
   'v2_spearman_east_asia', 'v2_villager_east_asia',
 ]
   .map(id => ({ id, file: `models/v2/${id}.glb` }));
+const fourthPairUnitModels = [
+  'v2_mangonel_ironforge_guild',
+  'v2_organ_gun_ironforge_guild',
+  'v2_springald_ironforge_guild',
+  'v2_trade_cart_ironforge_guild',
+  'v2_transport_ship_ironforge_guild',
+  'v2_trebuchet_ironforge_guild',
+  'v2_war_galley_ironforge_guild',
+  'v2_battering_ram_ironforge_guild',
+  'v2_bombard_cannon_ironforge_guild',
+  'v2_cannon_galleon_ironforge_guild',
+  'v2_demolition_raft_ironforge_guild',
+  'v2_fire_ship_ironforge_guild',
+  'v2_fishing_boat_ironforge_guild',
+  'v2_pavise_warden_ironforge_guild',
+  'v2_petard_ironforge_guild',
+  'v2_scout_cavalry_ironforge_guild',
+  'v2_shield_swordsman_ironforge_guild',
+  'v2_skirmisher_ironforge_guild',
+  'v2_spearman_ironforge_guild',
+  'v2_villager_ironforge_guild',
+  'v2_hospitaller_standard_ironforge_guild',
+  'v2_hussar_raider_ironforge_guild',
+  'v2_king_ironforge_guild',
+  'v2_knight_ironforge_guild',
+  'v2_militia_ironforge_guild',
+  'v2_monk_ironforge_guild',
+  'v2_archer_ironforge_guild',
+  'v2_carbine_dragoon_ironforge_guild',
+  'v2_field_pioneer_ironforge_guild',
+  'v2_halberdier_ironforge_guild',
+  'v2_hand_cannoneer_ironforge_guild',
+  'v2_heavy_crossbowman_ironforge_guild',
+  'v2_fishing_boat_byzantine_med',
+  'v2_mangonel_byzantine_med',
+  'v2_springald_byzantine_med',
+  'v2_trade_cart_byzantine_med',
+  'v2_transport_ship_byzantine_med',
+  'v2_trebuchet_byzantine_med',
+  'v2_war_galley_byzantine_med',
+  'v2_battering_ram_byzantine_med',
+  'v2_bombard_cannon_byzantine_med',
+  'v2_cannon_galleon_byzantine_med',
+  'v2_demolition_raft_byzantine_med',
+  'v2_dromon_fire_ship_byzantine_med',
+  'v2_fire_ship_byzantine_med',
+  'v2_pavise_warden_byzantine_med',
+  'v2_petard_byzantine_med',
+  'v2_scout_cavalry_byzantine_med',
+  'v2_shield_swordsman_byzantine_med',
+  'v2_skirmisher_byzantine_med',
+  'v2_spearman_byzantine_med',
+  'v2_villager_byzantine_med',
+  'v2_heavy_crossbowman_byzantine_med',
+  'v2_hospitaller_standard_byzantine_med',
+  'v2_hussar_raider_byzantine_med',
+  'v2_king_byzantine_med',
+  'v2_knight_byzantine_med',
+  'v2_militia_byzantine_med',
+  'v2_monk_byzantine_med',
+  'v2_archer_byzantine_med',
+  'v2_camel_rider_byzantine_med',
+  'v2_carbine_dragoon_byzantine_med',
+  'v2_cavalry_archer_byzantine_med',
+  'v2_field_pioneer_byzantine_med',
+  'v2_halberdier_byzantine_med',
+  'v2_hand_cannoneer_byzantine_med',
+].map(id => ({ id, file: `models/v2/${id}.glb` }));
 const thirdPairPilotUnits = [
   'v2_horse_ore_cart_ironforge_guild',
   'v2_hand_cannoneer_guard_ironforge_guild',
@@ -140,7 +208,7 @@ const thirdPairPilotUnits = [
 ].map(id => ({ id, file: `models/v2/${id}.glb` }));
 const authoredIds = [...desktopHumanIds, ...desktopAnimalIds, ...desktopRegimentModels.map(entry => entry.id),
   ...desktopShipFiles.map(entry => entry.id), ...desktopArmyModels.map(entry => entry.id),
-  ...secondPairUnitModels.map(entry => entry.id), ...thirdPairPilotUnits.map(entry => entry.id)];
+  ...secondPairUnitModels.map(entry => entry.id), ...thirdPairPilotUnits.map(entry => entry.id), ...fourthPairUnitModels.map(entry => entry.id)];
 
 interface TerrainFamily {
   family: string;
@@ -158,7 +226,7 @@ export const desktopTerrainModels = desktopTerrainFamilies.flatMap(family => fam
   return { id, file: `models/v2/${id}.glb`, source: resolve(desktopTerrainAuthoring, `${id}.glb`) };
 }));
 export const desktopAdditionalModels = [
-  ...desktopRegimentModels, ...desktopArmyModels, ...secondPairUnitModels, ...thirdPairPilotUnits,
+  ...desktopRegimentModels, ...desktopArmyModels, ...secondPairUnitModels, ...thirdPairPilotUnits, ...fourthPairUnitModels,
   ...desktopBuildingFiles, ...desktopTerrainModels, ...desktopShipFiles,
 ];
 
