@@ -86,7 +86,7 @@ def mead_hall(fp,work):
             box("Stone courses with split edges",(x,y,.119),(.22,.29,.14+.04*cos(j*3)),stone,bevel=.027)
 
 
-def pyramid(stage,fp,work):
+def pyramid(stage,fp,work,*,bare_base=False):
     cut=material("stone_limestone")
     seam=material("stone_ashlar")
     chalk=material("plaster_lime")
@@ -119,25 +119,35 @@ def pyramid(stage,fp,work):
     level=.147+stage*.333
     crown=2.69-(stage-1)*.520
     step_count=4*stage
-    y_back=.17
+    y_back,run,rise_from=.17,1.50,.147
+    nosing_offset,tread_depth=.065,.154
+    rail_front,rail_back,rail_top=-1.40,.173,level+.134
+    if bare_base:
+        # Terminate at the front lip of the first terrace, not the upper shrine.
+        # Four treads fill the apron between the precinct and the plaster coping.
+        y_back,run,rise_from=-.875,.548,.162
+        level=.4915
+        nosing_offset=run/(2*step_count)
+        tread_depth=run/step_count+.004
+        rail_front,rail_back,rail_top=y_back-run,y_back,level+.072
     for step in range(step_count):
-        end=y_back-1.50*(1-step/step_count)
-        z=.147+(level-.147)*(step+1)/step_count
-        box("Individual worn stair nosing",(0,end+.065,(z+.071)/2),
-            (.66,.154,z-.071),cut if step%4 else seam,bevel=0)
+        end=y_back-run*(1-step/step_count)
+        z=rise_from+(level-rise_from)*(step+1)/step_count
+        box("Individual worn stair nosing",(0,end+nosing_offset,(z+.071)/2),
+            (.66,tread_depth,z-.071),cut if step%4 else seam,bevel=0)
     for x in (-.413,.413):
-        y0,y1=-1.40,.173
         # The sloping wall has exposed stone sides and a separately capped top.
         verts=[(x+s*.081,y,z) for s in (-1,1)
-               for y,z in ((y0,.145),(y1,.145),(y1,level+.134),(y0,.286))]
+               for y,z in ((rail_front,.145),(rail_back,.145),(rail_back,rail_top),(rail_front,.286))]
         mesh("Solid raised stair balustrade",verts,
              [(3,2,1,0),(4,5,6,7),(0,1,5,4),(1,2,6,5),(2,3,7,6),(3,0,4,7)],cut,bevel=.011)
-        beam("Cap of the stair balustrade",(x,y0,.295),(x,y1,level+.148),.185,.073,ochre,bevel=.008)
+        beam("Cap of the stair balustrade",(x,rail_front,.295),(x,rail_back,rail_top+.014),
+             .185,.073,ochre,bevel=.008)
         box("Pigmented foot of stair",(x,-1.30,.138),(.185,.23,.155),terra,bevel=.011)
-    if stage==1:
+    if stage==1 and not bare_base:
         box("Low sacrificial table with corners",(0,.31,level+.128),(.64,.57,.255),chalk,bevel=.014)
         box("Mineral lip of the altar",(0,.30,level+.258),(.73,.66,.055),ochre,bevel=.008)
-    else:
+    elif stage>1:
         w=min(crown-.365,.97)
         for side in (-1,1):
             box("Pier of the open ritual chamber",(side*w*.39,.31,level+.247),(.17,.66,.491),chalk,bevel=.016)
