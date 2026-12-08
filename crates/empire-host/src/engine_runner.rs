@@ -203,14 +203,36 @@ impl EngineRunner {
         commands: &[SimCommand],
         boundary: impl FnOnce() -> T,
     ) -> T {
+        self.tick_with(commands, Engine::step, boundary)
+    }
+
+    pub(crate) fn tick_with_phase_observer<T>(
+        &mut self,
+        commands: &[SimCommand],
+        observe: impl FnMut(empire_sim::engine::TickStage),
+        boundary: impl FnOnce() -> T,
+    ) -> T {
+        self.tick_with(
+            commands,
+            |engine, input| engine.step_with_phase_observer(input, observe),
+            boundary,
+        )
+    }
+
+    fn tick_with<T>(
+        &mut self,
+        commands: &[SimCommand],
+        step: impl FnOnce(&mut Engine, &[SimCommand]),
+        boundary: impl FnOnce() -> T,
+    ) -> T {
         // The initial world also carries setup events. Observe only this step's new events.
         let first_event = self.engine.world().events.len();
         if let Some(mut scheduled) = self.scheduled_commands.remove(&self.engine.world().tick) {
             // Scenario orders enter the same authoritative tape as player orders at this boundary.
             scheduled.extend_from_slice(commands);
-            self.engine.step(&scheduled);
+            step(&mut self.engine, &scheduled);
         } else {
-            self.engine.step(commands);
+            step(&mut self.engine, commands);
         }
         let sample = boundary();
         let world = self.engine.world();

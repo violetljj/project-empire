@@ -77,6 +77,16 @@ pub enum Phase {
     ObserveTick,
     Terms,
 }
+
+/// Boundaries of a tick. Observers may measure them externally; the engine never reads a clock.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TickStage {
+    Ai,
+    Commands,
+    Rules(Phase),
+    Finish,
+}
+
 const PIPELINE: &[Phase] = &[
     Phase::Seasons,
     Phase::GarrisonOrders,
@@ -254,7 +264,7 @@ impl Engine {
         }
     }
     pub fn step(&mut self, external: &[SimCommand]) {
-        self.step_inner(external, None);
+        self.step_inner(external, None, |_| {});
     }
 
     /// Observe each active desktop seat before and after its decision. The observer lives only
@@ -264,13 +274,23 @@ impl Engine {
         external: &[SimCommand],
         observe: &(dyn Fn(i32, bool) + Sync),
     ) {
-        self.step_inner(external, Some(observe));
+        self.step_inner(external, Some(observe), |_| {});
+    }
+
+    /// Observe the start of each stage for this tick, without changing the saved engine state.
+    pub fn step_with_phase_observer(
+        &mut self,
+        external: &[SimCommand],
+        observe_stage: impl FnMut(TickStage),
+    ) {
+        self.step_inner(external, None, observe_stage);
     }
 
     fn step_inner(
         &mut self,
         external: &[SimCommand],
         observe: Option<&(dyn Fn(i32, bool) + Sync)>,
+        mut observe_stage: impl FnMut(TickStage),
     ) {
         if self.world.config.ruleset != Some(RulesetId::DesktopV1) {
             for c in external
@@ -281,6 +301,7 @@ impl Engine {
             }
         }
         // Manual orders run last for desktop seats. The recorded order is the applied order.
+        observe_stage(TickStage::Ai);
         let mut recorded = self.desktop_commands(external, observe);
         recorded.extend_from_slice(external);
         let mut deputies = Vec::new();
@@ -323,6 +344,7 @@ impl Engine {
                 recorded.extend(orders);
             }
         }
+        observe_stage(TickStage::Commands);
         if self.world.config.retain_history != Some(false) && !recorded.is_empty() {
             self.command_log.push(TickCommandBundle {
                 tick: self.world.tick,
@@ -344,14 +366,18 @@ impl Engine {
         self.last_recorded = recorded;
         self.world.waystation_vision_changed = false;
         for &p in PIPELINE {
-            if p == Phase::Fog {
-                if !self.world.tick.is_multiple_of(2) && !self.world.waystation_vision_changed {
-                    continue;
-                }
-                self.world.update_fog();
+            if p == Phase::Fog
+                && !self.world.tick.is_multiple_of(2)
+                && !self.world.waystation_vision_changed
+            {
+                continue;
             }
             if p == Phase::Victory && self.world.game_over.is_some() {
                 continue;
+            }
+            observe_stage(TickStage::Rules(p));
+            if p == Phase::Fog {
+                self.world.update_fog();
             }
             if p == Phase::GarrisonOrders {
                 garrison::step(&mut self.world);
@@ -387,6 +413,7 @@ impl Engine {
                 }
             }
         }
+        observe_stage(TickStage::Finish);
         if (self.world.game_over.is_some() || (self.world.tick + 1).is_multiple_of(600))
             && let Some(mut a) = self.world.analytics.take()
         {
