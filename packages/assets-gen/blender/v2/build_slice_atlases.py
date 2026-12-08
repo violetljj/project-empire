@@ -81,10 +81,15 @@ def build(entry, root, work):
         module, function = WORKSHOPS[identity]
         getattr(importlib.import_module(module), function)(footprint, work)
     else:
-        from task274_full_buildings import build as third_pair
         style, key = entry["archStyle"], entry["logicalKey"]
         variant = identity.removeprefix(f"v2_{key}_{style}")
-        third_pair(style, key + variant, footprint, work)
+        regional_module = {"byzantine_med": "task274_byzantine_buildings",
+                           "ironforge_guild": "task274_iron_buildings"}.get(style)
+        if regional_module:
+            importlib.import_module(regional_module).build(key + variant, footprint, work)
+        else:
+            from task274_full_buildings import build as third_pair
+            third_pair(style, key + variant, footprint, work)
     model = join_architecture(identity)
     if identity not in WORKSHOPS or WORKSHOPS[identity][0] == "task274_fourth_buildings":
         # The new construction kits include slight roof overhangs. Fit the
@@ -141,7 +146,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--source-root", type=Path, required=True)
     parser.add_argument("ids", nargs="+", choices=sorted(k for k,e in entries.items() if k in WORKSHOPS
-                                         or e["archStyle"] in {"nordic_viking","meso_sun"}))
+                                         or e["archStyle"] in {"nordic_viking","meso_sun","byzantine_med","ironforge_guild"}))
     args = parser.parse_args(sys.argv[sys.argv.index("--") + 1:])
     root = args.source_root.resolve()
     models = root / "models/v2"
@@ -152,7 +157,7 @@ def main():
     # The inspection CLI accepts a standalone AssetManifest via EMPIRE_ASSET_ROOT.
     manifest = {"formatVersion": 1, "generatedAt": datetime.now(timezone.utc).isoformat(),
                 "blenderVersion": bpy.app.version_string, "textures": {}, "icons": {},
-                "models": [entries[id_] for id_ in WORKSHOPS if id_ in entries]}
+                "models": [entry for id_, entry in entries.items() if id_ in WORKSHOPS or id_ in args.ids]}
     with NamedTemporaryFile(mode="w", dir=root, suffix=".json", encoding="utf8", delete=False) as staged:
         json.dump(manifest, staged, indent=2)
     Path(staged.name).replace(root / "manifest.json")

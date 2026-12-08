@@ -17,6 +17,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parents[1] / "vat"))
 
 from glb_source import TEAM_COLOR, TEAM_COLOR_MASK, scene_mesh_nodes
+from building_emission import pack_constant_emission
 from material_atlas import REPEAT, make_ao_tile, make_tile, pack, source_map, texture_costs, tile_for, write_atlas
 from single_mesh import Glb, backfaces
 
@@ -236,7 +237,7 @@ def write_mesh(glb, parts, materials, pivot):
 def atlas_building(source, output, density):
     glb = Glb(source)
     doc = glb.document
-    if doc.get("skins") or doc.get("extensionsUsed"):
+    if doc.get("skins") or set(doc.get("extensionsUsed", [])) - {"KHR_materials_emissive_strength"}:
         raise ValueError(f"{source.stem}: expected the unpacked static GLB")
     materials = doc["materials"]
     primitive_before = sum(len(mesh["primitives"]) for mesh in doc["meshes"])
@@ -268,6 +269,7 @@ def atlas_building(source, output, density):
             raise ValueError(f"{source.stem}: expected {before_triangles} original triangles, got {front_count}")
         glb.keep_skin_and_animations()
         write_atlas(glb, scratch, list(primary.values()), size, material_name=MATERIAL_NAME, overlays=overlays)
+        pack_constant_emission(glb, scratch, primary.values(), size)
         pending = scratch / output.name
         doc["asset"].setdefault("extras", {})["empireBuildingAtlas"] = {
             "sourceSha256": sha256(glb.raw).hexdigest(), "frontTriangles": front_count,

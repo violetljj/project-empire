@@ -122,7 +122,12 @@ def build_cart(identity,output,stage,threads,packer):
     z=animal_ox.SHOULDER_HEIGHT-.010
     wagon,transform=prepare_wagon(max(v.co.y for v in body.data.vertices),yoke,z)
     wheel_rig(rig,transform)
-    before=set(scene.objects);goods(identity.endswith("_meso_sun"))
+    before=set(scene.objects)
+    if identity.endswith(("_byzantine_med","_ironforge_guild")):
+        from task274_fourth_carriages import trade_goods
+        trade_goods(identity.endswith("_byzantine_med"))
+    else:
+        goods(identity.endswith("_meso_sun"))
     freight=sorted((o for o in set(scene.objects)-before if o.type=="MESH"),key=lambda o:o.name)
     for obj in freight:
         obj.data.transform(transform)
@@ -147,5 +152,5 @@ def build_cart(identity,output,stage,threads,packer):
     publish(path,vat,output)
     return {**record,"speed":2.,"cycleSeconds":.9,"gaitCycles":2,"advance":1.8,
             "wheelRadius":SIZE*WHEEL_Z,"distancePerTurn":tau*SIZE*WHEEL_Z,
-            "purpose":"Merchant ox transports bound silk rolls beneath a reed hood, with dyed lacquer chest.",
+            "purpose":"National freight loaded on the original ox-drawn, wooden stake wagon.",
             "source":"authoring/sources/ox/raw.glb + TASK-250 v2_cart","sourceSha256":sha256(source.read_bytes()).hexdigest()}
