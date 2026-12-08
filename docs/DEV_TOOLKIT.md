@@ -32,6 +32,8 @@
 
 从仓库根目录运行。探针只需 Python 3 标准库，直接复用共享的 `target/debug/empire-client.exe`。改过客户端源码时运行一次 `pnpm desktop:build`。
 
+**后期性能复测**：先编 `cargo build -p empire-client --profile profiling`，再设 `EMPIRE_PROBE_EXE=E:/rtx/target/profiling/empire-client.exe`，用 `--size 1920x1080 --env EMPIRE_OBSERVE=1 EMPIRE_MAP_SEATS=4 EMPIRE_SPEED=8 EMPIRE_FREEZE_AT=8000 EMPIRE_GPU_PASSES=1` 启动，冻结后取 60 秒的 `EMPIRE_GPU_PASSES`、`EMPIRE_RENDER_PHASES` 和 `EMPIRE_CPU_SPLIT` 的中位数。比较两个版本时只比 GPU 各通道：CPU 分段受后台编译影响，能差三倍。`prepare_views_acquire` 大，说明在等 GPU；小，说明 CPU 是瓶颈。
+
 ```powershell
 $r = (python tools/desktop-probe launch --size 1280x720 --env EMPIRE_SCENARIO=economy EMPIRE_AI=off EMPIRE_FREEZE_AT=20 | ConvertFrom-Json).run
 python tools/desktop-probe --run $r shot economy
