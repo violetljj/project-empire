@@ -21,6 +21,7 @@ pub(super) fn runner(
         seed: room.config.seed,
         seats: seats.len() as i32,
         competitive: false,
+        ..SkeletonMatch::default()
     };
     let (registry, mut config) = skeleton_match::opening_with_ruleset(
         registry,

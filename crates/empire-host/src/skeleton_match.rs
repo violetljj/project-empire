@@ -1,9 +1,11 @@
 use std::{env, io};
 
 use empire_contracts::generated::{
-    MapSkeletonDef, ReplayPlayer, ReplayPlayerAiDifficulty, RulesetId,
+    AIDifficulty, MapSkeletonDef, ReplayPlayer, ReplayPlayerAiDifficulty, RulesetId,
 };
-use empire_sim::{content::ContentRegistry, engine::MatchConfig, mapgen::skeleton};
+use empire_sim::{
+    content::ContentRegistry, engine::MatchConfig, mapgen::skeleton, math::SeededRng,
+};
 
 use crate::{
     SimSpeed, battlefield::BattlefieldMap, match_files::spawn_engine, runtime::HostRuntime,
@@ -17,6 +19,12 @@ pub struct SkeletonMatch {
     pub seed: i64,
     pub seats: i32,
     pub competitive: bool,
+    /// All seats including the human. Empty keeps the legacy ordered roster; None rolls a seat.
+    #[serde(default)]
+    pub civs: Vec<Option<String>>,
+    /// AI seats only, starting with seat 1. Empty keeps Standard for every AI.
+    #[serde(default)]
+    pub difficulties: Vec<AIDifficulty>,
 }
 
 impl Default for SkeletonMatch {
@@ -26,23 +34,26 @@ impl Default for SkeletonMatch {
             seed: 1000,
             seats: 2,
             competitive: false,
+            civs: Vec::new(),
+            difficulties: Vec::new(),
         }
     }
 }
 
 impl SkeletonMatch {
     pub fn from_env() -> io::Result<Self> {
+        Self::from_values(|key| match env::var(key) {
+            Ok(value) => Ok(Some(value)),
+            Err(env::VarError::NotPresent) => Ok(None),
+            Err(error) => Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                format!("{key}: {error}"),
+            )),
+        })
+    }
+
+    fn from_values(value: impl Fn(&str) -> io::Result<Option<String>>) -> io::Result<Self> {
         let mut config = Self::default();
-        fn value(key: &str) -> io::Result<Option<String>> {
-            match env::var(key) {
-                Ok(value) => Ok(Some(value)),
-                Err(env::VarError::NotPresent) => Ok(None),
-                Err(error) => Err(io::Error::new(
-                    io::ErrorKind::InvalidInput,
-                    format!("{key}: {error}"),
-                )),
-            }
-        }
         if let Some(id) = value("EMPIRE_MAP_SKELETON")? {
             config.skeleton = id;
         }
@@ -62,8 +73,62 @@ impl SkeletonMatch {
                 )
             })?;
         }
+        if let Some(civs) = value("EMPIRE_MAP_CIVS")? {
+            config.civs = civs
+                .split(',')
+                .map(str::trim)
+                .map(|id| {
+                    if id.is_empty() {
+                        return Err(invalid(
+                            "empty EMPIRE_MAP_CIVS entry; use random or a civilization ID",
+                        ));
+                    }
+                    Ok((id != "random").then(|| id.to_owned()))
+                })
+                .collect::<io::Result<_>>()?;
+        }
+        if let Some(levels) = value("EMPIRE_AI_DIFFICULTY")? {
+            config.difficulties = levels
+                .split(',')
+                .map(str::trim)
+                .map(|level| {
+                    serde_json::from_value(serde_json::Value::String(level.into()))
+                        .map_err(|e| invalid(format!("invalid EMPIRE_AI_DIFFICULTY: {e}")))
+                })
+                .collect::<io::Result<_>>()?;
+        }
+        config.validate_roster_lengths()?;
         Ok(config)
     }
+
+    fn validate_roster_lengths(&self) -> io::Result<()> {
+        let seats = usize::try_from(self.seats);
+        if !self.civs.is_empty() && seats != Ok(self.civs.len()) {
+            return Err(invalid(format!(
+                "expected {} civilization choices (one per seat), got {}",
+                self.seats,
+                self.civs.len()
+            )));
+        }
+        if !self.difficulties.is_empty() && seats != Ok(self.difficulties.len() + 1) {
+            return Err(invalid(format!(
+                "expected one difficulty per AI seat, got {} for {} total seats",
+                self.difficulties.len(),
+                self.seats
+            )));
+        }
+        Ok(())
+    }
+}
+
+fn invalid(message: impl Into<String>) -> io::Error {
+    io::Error::new(io::ErrorKind::InvalidInput, message.into())
+}
+
+/// Symmetric map cells are teams; on free layouts each occupied seat is its own team.
+pub fn team_size(skeleton: &MapSkeletonDef, seats: i32) -> i32 {
+    let cells = skeleton::cell_count(skeleton);
+    if cells == 1 { 1 } else { seats / cells }
 }
 
 /// The desktop map catalogue comes from the content pack in its authored order.
@@ -85,6 +150,7 @@ pub(super) fn opening_with_ruleset(
     settings: &SkeletonMatch,
     selected_ruleset: Option<RulesetId>,
 ) -> io::Result<(ContentRegistry, MatchConfig)> {
+    settings.validate_roster_lengths()?;
     let registry = ContentRegistry::from_json(registry).map_err(io::Error::other)?;
     let ruleset = selected_ruleset.or_else(|| {
         registry
@@ -125,13 +191,31 @@ pub(super) fn opening_with_ruleset(
     )
     .map_err(|error| io::Error::other(error.message))?
     .map;
-    let cells = skeleton::cell_count(skeleton);
-    // Symmetric cells are competing teams. In a free layout each seat competes independently.
-    let team_size = if cells == 1 {
-        1
-    } else {
-        settings.seats / cells
+    let team_size = team_size(skeleton, settings.seats);
+    let players = match_players(&registry, settings, team_size)?;
+    let config = MatchConfig {
+        ruleset,
+        seed: settings.seed,
+        map,
+        players,
+        max_population_cap: None,
+        victory_mode: None,
+        diplomacy_locked: None,
+        starting_age: None,
+        starting_resources_mode: None,
+        reveal_mode: None,
+        treaty_minutes: None,
+        seasons_enabled: None,
+        retain_history: None,
     };
+    Ok((registry, config))
+}
+
+fn match_players(
+    registry: &ContentRegistry,
+    settings: &SkeletonMatch,
+    team_size: i32,
+) -> io::Result<Vec<ReplayPlayer>> {
     let civs = registry.table("civilizations").ok_or_else(|| {
         io::Error::new(
             io::ErrorKind::InvalidData,
@@ -155,36 +239,46 @@ pub(super) fn opening_with_ruleset(
             "no playable civilizations in the desktop content registry",
         ));
     }
-    let players = (0..settings.seats)
-        .map(|seat| {
-            let (id, name) = roster[seat as usize % roster.len()];
-            ReplayPlayer {
-                player_id: seat,
-                name: name.into(),
-                civ_id: id.into(),
-                team: seat / team_size + 1,
-                color_index: seat,
-                is_ai: seat != 0,
-                ai_difficulty: (seat != 0).then_some(ReplayPlayerAiDifficulty::Standard),
+    // A separate stream leaves map/engine RNG untouched. Draw once per seat, so pinning
+    // another player's civilization never changes this seat's random result.
+    let seed = settings.seed as u64;
+    let mut draws =
+        SeededRng::new(seed as u32 ^ (seed >> 32) as u32 ^ u32::from_be_bytes(*b"CIVS"));
+    let mut players = Vec::new();
+    for seat in 0..settings.seats {
+        let roll = draws.next_int(0, roster.len() as i32 - 1) as usize;
+        let (id, name) = match settings.civs.get(seat as usize) {
+            None => roster[seat as usize % roster.len()],
+            Some(None) => roster[roll],
+            Some(Some(id)) => roster
+                .iter()
+                .copied()
+                .find(|&(candidate, _)| candidate == id)
+                .ok_or_else(|| invalid(format!("unknown civilization {id:?} for seat {seat}")))?,
+        };
+        let ai_difficulty = (seat != 0).then(|| {
+            match settings
+                .difficulties
+                .get(seat as usize - 1)
+                .unwrap_or(&AIDifficulty::Standard)
+            {
+                AIDifficulty::Casual => ReplayPlayerAiDifficulty::Casual,
+                AIDifficulty::Standard => ReplayPlayerAiDifficulty::Standard,
+                AIDifficulty::Hard => ReplayPlayerAiDifficulty::Hard,
+                AIDifficulty::Grandmaster => ReplayPlayerAiDifficulty::Grandmaster,
             }
-        })
-        .collect();
-    let config = MatchConfig {
-        ruleset,
-        seed: settings.seed,
-        map,
-        players,
-        max_population_cap: None,
-        victory_mode: None,
-        diplomacy_locked: None,
-        starting_age: None,
-        starting_resources_mode: None,
-        reveal_mode: None,
-        treaty_minutes: None,
-        seasons_enabled: None,
-        retain_history: None,
-    };
-    Ok((registry, config))
+        });
+        players.push(ReplayPlayer {
+            player_id: seat,
+            name: name.into(),
+            civ_id: id.into(),
+            team: seat / team_size + 1,
+            color_index: seat,
+            is_ai: seat != 0,
+            ai_difficulty,
+        });
+    }
+    Ok(players)
 }
 
 /// Boots a fresh session; the old session stays usable if loading or generation fails.
@@ -209,6 +303,10 @@ pub fn spawn(
     let (registry, config) = opening_with_ruleset(registry, catalog, settings, ruleset)?;
     spawn_engine(registry, config, speed, paused)
 }
+
+#[cfg(test)]
+#[path = "skeleton_match_tests.rs"]
+mod tests;
 
 #[cfg(test)]
 #[test]

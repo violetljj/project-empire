@@ -10,8 +10,13 @@ try {
     $wire = [IO.StreamReader]::new([Console]::OpenStandardInput(), $utf8)
     $launch = $wire.ReadLine() | ConvertFrom-Json
     $maps = @($launch.maps)
+    $civilizations = @($launch.civilizations)
     $fixture = $launch.fixture
     if (!$maps.Count) { throw '地图目录中没有可用的骨架。' }
+    if (!$civilizations.Count) { throw '文明目录为空。' }
+    $civIds = @('random') + @($civilizations.id)
+    $difficultyIds = @('casual', 'standard', 'hard', 'grandmaster')
+    $settingsPath = Join-Path $env:APPDATA 'ProjectEmpire/skirmish-lobby.json'
 
     $dialog = [Windows.Forms.Form]::new()
     $dialog.Text = '代号：帝国 · 遭遇战'
@@ -93,6 +98,87 @@ try {
     $lanControls += @($relay, $name, $code, $seat, $coRule, $create, $join, $advance, $roster, $roomStatus)
     foreach ($control in $lanControls) { $control.Visible = $false }
 
+    $columns = @(
+        (Add-Label '席位' 24 263 98 24)
+        (Add-Label '文明' 126 263 175 24)
+        (Add-Label 'AI 难度' 318 263 135 24)
+    )
+    $line = Add-Control ([Windows.Forms.Label]::new()) 24 255 432 1 '席位设置'
+    $line.BackColor = [Drawing.SystemColors]::ControlDark
+    $army = Add-Control ([Windows.Forms.Panel]::new()) 24 288 432 180 '玩家与电脑'
+    $army.AutoScroll = $true
+    $skirmishControls = $columns + @($line, $army, $competitive, $start)
+    function New-RosterControl($control, $text, $x, $width) {
+        $control.SetBounds($x, 0, $width, 27)
+        $control.AccessibleName = $text
+        $army.Controls.Add($control)
+        return $control
+    }
+    $maxSeats = ($maps.sizes | ForEach-Object { $_.seats } | Measure-Object -Maximum).Maximum
+    $rows = @(for ($i = 0; $i -lt $maxSeats; $i++) {
+        $team = New-RosterControl ([Windows.Forms.Label]::new()) '队伍' 0 412
+        $team.TextAlign = 'MiddleLeft'
+        $team.BackColor = [Drawing.SystemColors]::ControlLight
+        $team.ForeColor = [Drawing.SystemColors]::ControlText
+        $team.Padding = [Windows.Forms.Padding]::new(6, 0, 0, 0)
+        $team.Height = 23
+        $who = if (!$i) { '你' } else { "电脑 $i" }
+        $role = New-RosterControl ([Windows.Forms.Label]::new()) $who 0 97
+        $role.Text = $who
+        $role.TextAlign = 'MiddleLeft'
+        $civ = New-RosterControl ([Windows.Forms.ComboBox]::new()) "${who}的文明" 102 175
+        $civ.DropDownStyle = 'DropDownList'
+        $civ.Items.AddRange([object[]](@('随机') + @($civilizations.displayName)))
+        $civ.SelectedIndex = 0
+        if ($i) {
+            $level = New-RosterControl ([Windows.Forms.ComboBox]::new()) "${who}的难度" 294 118
+            $level.DropDownStyle = 'DropDownList'
+            $level.Items.AddRange([object[]]@('休闲', '标准', '困难', '宗师'))
+            $level.SelectedIndex = 1
+        } else {
+            $level = New-RosterControl ([Windows.Forms.Label]::new()) '玩家操作' 294 118
+            $level.Text = '—'
+            $level.ForeColor = [Drawing.SystemColors]::GrayText
+            $level.TextAlign = 'MiddleLeft'
+        }
+        @{ team = $team; role = $role; civ = $civ; level = $level }
+    })
+    function Update-Seats {
+        if ($seats.SelectedIndex -lt 0 -or $lan.open) { return }
+        $size = $maps[$list.SelectedIndex].sizes[$seats.SelectedIndex]
+        $y = 0
+        $army.SuspendLayout()
+        try {
+            $army.AutoScrollPosition = [Drawing.Point]::Empty
+            for ($i = 0; $i -lt $rows.Count; $i++) {
+                $row = $rows[$i]
+                $active = $i -lt $size.seats
+                $group = $active -and $size.teamSize -gt 1 -and $i % $size.teamSize -eq 0
+                $row.team.Visible = $group
+                if ($group) {
+                    $side = if ($i) { '对方' } else { '我方' }
+                    $row.team.Text = '队伍 {0} · {1}' -f (1 + $i / $size.teamSize), $side
+                    $row.team.Top = $y
+                    $y += 28
+                }
+                foreach ($field in @($row.role, $row.civ, $row.level)) {
+                    $field.Visible = $active
+                    if ($active) { $field.Top = $y }
+                }
+                if ($active) { $y += 36 }
+            }
+            $screen = [Windows.Forms.Screen]::FromControl($dialog).WorkingArea
+            $available = $screen.Height - $army.Top - 130
+            $army.Height = [Math]::Min($y, [Math]::Max(66, $available))
+        } finally { $army.ResumeLayout() }
+        $footer = $army.Bottom + 12
+        foreach ($button in @($mode, $start, $close)) { $button.Top = $footer }
+        $dialog.ClientSize = [Drawing.Size]::new(480, $footer + 60)
+        if ($dialog.Visible -and $dialog.Bottom -gt $screen.Bottom) {
+            $dialog.Top = [Math]::Max($screen.Top, $screen.Bottom - $dialog.Height)
+        }
+    }
+
     function Send-Request($request) {
         [Console]::Out.WriteLine(($request | ConvertTo-Json -Depth 8 -Compress))
         [Console]::Out.Flush()
@@ -127,8 +213,7 @@ try {
     $mode.add_Click({
         $lan.open = !$lan.open
         foreach ($control in $lanControls) { $control.Visible = $lan.open }
-        $competitive.Visible = !$lan.open
-        $start.Visible = !$lan.open
+        foreach ($control in $skirmishControls) { $control.Visible = !$lan.open }
         if ($lan.open) {
             $mode.Text = '单人遭遇战'
             $dialog.Text = '代号：帝国 · 局域网联机'
@@ -139,9 +224,7 @@ try {
         } else {
             $mode.Text = '局域网联机'
             $dialog.Text = '代号：帝国 · 遭遇战'
-            $mode.Top = 286
-            $close.Top = 286
-            $dialog.ClientSize = [Drawing.Size]::new(480, 346)
+            Update-Seats
             $dialog.AcceptButton = $start
         }
     })
@@ -211,6 +294,7 @@ try {
         }
     })
 
+    $seats.add_SelectedIndexChanged({ Update-Seats })
     $list.add_SelectedIndexChanged({
         $map = $maps[$list.SelectedIndex]
         $description.Text = $map.question
@@ -222,6 +306,34 @@ try {
         if ($start.Enabled) { $seats.SelectedIndex = 0 }
     })
     $list.SelectedIndex = 0
+    if (!$fixture) {
+        try {
+            $saved = [IO.File]::ReadAllText($settingsPath, $utf8) | ConvertFrom-Json
+            $mapIndex = [Array]::IndexOf(@($maps.id), $saved.skeleton)
+            if ($mapIndex -ge 0) {
+                $list.SelectedIndex = $mapIndex
+                $sizeIndex = [Array]::IndexOf(@($maps[$mapIndex].sizes.seats), $saved.seats)
+                if ($sizeIndex -ge 0) { $seats.SelectedIndex = $sizeIndex }
+            }
+            if ($null -ne $saved.seed) { $seed.Value = [long]$saved.seed }
+            $competitive.Checked = $saved.competitive -eq $true
+            for ($i = 0; $i -lt $rows.Count; $i++) {
+                if ($i -lt $saved.civs.Count) {
+                    $rows[$i].civ.SelectedIndex = [Math]::Max(0, [Array]::IndexOf($civIds, $saved.civs[$i]))
+                }
+                if ($i -gt 0 -and $i -le $saved.difficulties.Count) {
+                    $index = [Array]::IndexOf($difficultyIds, $saved.difficulties[$i - 1])
+                    if ($index -ge 0) { $rows[$i].level.SelectedIndex = $index }
+                }
+            }
+        } catch [IO.FileNotFoundException] {
+            # No saved match yet.
+        } catch [IO.DirectoryNotFoundException] {
+            # First launch, before any ProjectEmpire settings have been saved.
+        } catch {
+            $null = [Windows.Forms.MessageBox]::Show("未能恢复上次的设置：$($_.Exception.Message)", '遭遇战设置', 'OK', 'Warning')
+        }
+    }
     if ($fixture) {
         $dialog.add_Shown({
             $mode.PerformClick()
@@ -238,11 +350,32 @@ try {
     $timer.Start()
     if ($dialog.ShowDialog() -eq 'OK') {
         $chosen = $maps[$list.SelectedIndex]
+        $count = $chosen.sizes[$seats.SelectedIndex].seats
+        $allCivs = @($rows | ForEach-Object { $civIds[$_.civ.SelectedIndex] })
+        $allLevels = @($rows | Select-Object -Skip 1 | ForEach-Object { $difficultyIds[$_.level.SelectedIndex] })
         $result = @{
             skeleton = $chosen.id
-            seats = $chosen.sizes[$seats.SelectedIndex].seats
+            seats = $count
             seed = [long]$seed.Value
             competitive = $competitive.Checked
+            civs = @(for ($i = 0; $i -lt $count; $i++) {
+                if ($allCivs[$i] -eq 'random') { $null } else { $allCivs[$i] }
+            })
+            difficulties = @($allLevels | Select-Object -First ($count - 1))
+        }
+        $saved = $result.Clone()
+        $saved.civs = $allCivs
+        $saved.difficulties = $allLevels
+        $temporary = "$settingsPath.$PID.tmp"
+        try {
+            $null = [IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($settingsPath))
+            [IO.File]::WriteAllText($temporary, ($saved | ConvertTo-Json -Depth 4), $utf8)
+            try { [IO.File]::Move($temporary, $settingsPath) }
+            catch [IO.IOException] { [IO.File]::Replace($temporary, $settingsPath, [NullString]::Value) }
+        } catch {
+            $null = [Windows.Forms.MessageBox]::Show("本局仍将开始，但设置未保存：$($_.Exception.Message)", '遭遇战设置', 'OK', 'Warning')
+        } finally {
+            if ([IO.File]::Exists($temporary)) { [IO.File]::Delete($temporary) }
         }
         Send-Request @{ action = 'skirmish'; settings = $result }
     }

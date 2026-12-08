@@ -22,6 +22,8 @@ const DIRECT_LAUNCH: &[&str] = &[
     "EMPIRE_MAP_SKELETON",
     "EMPIRE_MAP_SEED",
     "EMPIRE_MAP_SEATS",
+    "EMPIRE_MAP_CIVS",
+    "EMPIRE_AI_DIFFICULTY",
     "EMPIRE_CONTENT_REGISTRY",
     "EMPIRE_MATCH_CONFIG",
     "EMPIRE_FAKE_UNITS",
@@ -89,8 +91,32 @@ pub(super) enum Opening {
     Lan(Box<super::Session>),
 }
 
+fn picker_data(catalog: &[u8], fixture: Option<&Value>) -> io::Result<Value> {
+    let maps = skeleton_match::catalog(catalog)?
+        .iter()
+        .map(|map| {
+            let sizes: Vec<_> = map.sizes.iter().map(|size| json!({
+                "seats": size.seats,
+                "sizeTiles": size.size_tiles,
+                "teamSize": skeleton_match::team_size(map, size.seats),
+            })).collect();
+            json!({ "id": map.id, "displayName": map.display_name, "question": map.question, "sizes": sizes })
+        })
+        .collect::<Vec<_>>();
+    let registry: Value = serde_json::from_slice(super::REGISTRY).map_err(io::Error::other)?;
+    let civilizations = registry["civilizations"]
+        .as_array()
+        .ok_or_else(|| io::Error::other("文明目录不存在"))?
+        .iter()
+        .map(|civ| json!({ "id": civ["id"], "displayName": civ["displayName"] }))
+        .collect::<Vec<_>>();
+    Ok(json!({ "maps": maps, "civilizations": civilizations, "fixture": fixture }))
+}
+
 pub(super) fn choose() -> io::Result<Option<Opening>> {
     let catalog = catalog()?;
+    let fixture = picker_fixture()?;
+    let launch = picker_data(&catalog, fixture.as_ref())?;
     let shell = PathBuf::from(
         env::var_os("SystemRoot")
             .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "SystemRoot is missing"))?,
@@ -123,9 +149,7 @@ pub(super) fn choose() -> io::Result<Option<Opening>> {
         }
     });
     let result = (|| {
-        let maps = serde_json::from_slice::<Value>(&catalog).map_err(io::Error::other)?;
-        let fixture = picker_fixture()?;
-        send_json(&mut input, json!({ "maps": maps, "fixture": fixture }))?;
+        send_json(&mut input, launch)?;
         picker(&requests, &mut input, fixture.is_some())
     })()
     .or_else(|error| {
