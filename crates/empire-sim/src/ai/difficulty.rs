@@ -49,14 +49,14 @@ pub const fn difficulty_rules(level: AIDifficulty) -> DifficultyRules {
             camp_distance: 6000,
         },
         AIDifficulty::Grandmaster => DifficultyRules {
-            cadence: 10,
-            apm: 200,
-            burst: 12,
+            cadence: 8,
+            apm: 230,
+            burst: 16,
             counter_weight: 7,
-            micro_depth: 3,
-            attack_size: 3,
-            target_workers: 32,
-            camp_distance: 5500,
+            micro_depth: 1,
+            attack_size: 1,
+            target_workers: 18,
+            camp_distance: 13000,
         },
     }
 }

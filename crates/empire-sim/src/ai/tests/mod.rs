@@ -430,7 +430,17 @@ fn native_skirmish_difficulty_profiles() {
                 target_workers: 18,
                 ..case.rules
             },
-            _ => case.rules,
+            AIDifficulty::Grandmaster => DifficultyRules {
+                cadence: 8,
+                apm: 230,
+                burst: 16,
+                micro_depth: 1,
+                attack_size: 1,
+                target_workers: 18,
+                camp_distance: 13000,
+                ..case.rules
+            },
+            AIDifficulty::Standard => case.rules,
         };
         assert_eq!(difficulty_rules(case.difficulty), expected);
     }
