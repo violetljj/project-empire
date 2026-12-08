@@ -81,6 +81,12 @@ const secondPairUnitModels = [
 ]
   .map(id => ({ id, file: `models/v2/${id}.glb` }));
 const fourthPairUnitModels = [
+  'v2_hospitaller_standard_ironforge_guild',
+  'v2_hussar_raider_ironforge_guild',
+  'v2_king_ironforge_guild',
+  'v2_knight_ironforge_guild',
+  'v2_militia_ironforge_guild',
+  'v2_monk_ironforge_guild',
   'v2_archer_ironforge_guild',
   'v2_carbine_dragoon_ironforge_guild',
   'v2_field_pioneer_ironforge_guild',
