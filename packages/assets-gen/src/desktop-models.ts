@@ -81,6 +81,13 @@ const secondPairUnitModels = [
 ]
   .map(id => ({ id, file: `models/v2/${id}.glb` }));
 const fourthPairUnitModels = [
+  'v2_pavise_warden_byzantine_med',
+  'v2_petard_byzantine_med',
+  'v2_scout_cavalry_byzantine_med',
+  'v2_shield_swordsman_byzantine_med',
+  'v2_skirmisher_byzantine_med',
+  'v2_spearman_byzantine_med',
+  'v2_villager_byzantine_med',
   'v2_heavy_crossbowman_byzantine_med',
   'v2_hospitaller_standard_byzantine_med',
   'v2_hussar_raider_byzantine_med',
