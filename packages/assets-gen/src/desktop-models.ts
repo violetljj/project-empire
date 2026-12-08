@@ -81,6 +81,13 @@ const secondPairUnitModels = [
 ]
   .map(id => ({ id, file: `models/v2/${id}.glb` }));
 const fourthPairUnitModels = [
+  'v2_fishing_boat_byzantine_med',
+  'v2_mangonel_byzantine_med',
+  'v2_springald_byzantine_med',
+  'v2_trade_cart_byzantine_med',
+  'v2_transport_ship_byzantine_med',
+  'v2_trebuchet_byzantine_med',
+  'v2_war_galley_byzantine_med',
   'v2_battering_ram_byzantine_med',
   'v2_bombard_cannon_byzantine_med',
   'v2_cannon_galleon_byzantine_med',
