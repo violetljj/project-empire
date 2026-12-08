@@ -65,6 +65,14 @@ pub fn cadence_phase(player_id: i32, rules: DifficultyRules) -> i32 {
     (player_id % 8 * rules.cadence).div_euclid(8)
 }
 
+/// A grace period for the player's opening, not a pause on the AI's economy or home defense.
+pub(super) const fn first_main_attack_tick(level: AIDifficulty) -> u32 {
+    match level {
+        AIDifficulty::Casual => 12 * 60 * SIM_TPS,
+        _ => 0,
+    }
+}
+
 pub fn combat_interval(rules: DifficultyRules) -> i32 {
     90.min(40 + (3 - rules.micro_depth) * 16)
 }
