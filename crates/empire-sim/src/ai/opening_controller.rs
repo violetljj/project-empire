@@ -222,6 +222,8 @@ impl OpeningSeat {
             rules,
             &mut self.history,
         );
+        self.monks
+            .reserve_sacred_guard(&frame, &mut budget, difficulty);
         let treaty = super::treaty::treaty_active(view);
         let hold_main_army = view.tick < super::difficulty::first_main_attack_tick(difficulty);
         let briefing = self.campaign.prepare(
