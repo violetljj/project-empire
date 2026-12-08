@@ -13,19 +13,20 @@ def prow():
     edge=plain("Carved ochre eye and jaw",(.49,.253,.076),.65)
     # Cut the open jaw in side profile. The tapered extrusion is carved
     # wood, with a negative space at the mouth rather than a painted slash.
-    sides=[(-1.11,.30),(-1.25,.38),(-1.36,.54),(-1.41,.73),(-1.50,.84),
-           (-1.66,.84),(-1.71,.78),(-1.58,.751),(-1.64,.728),(-1.71,.727),
-           (-1.68,.664),(-1.53,.653),(-1.47,.613),(-1.46,.50),(-1.38,.39),(-1.20,.28)]
-    verts=[(sign*(.030+.012*(z<.66)),y,z) for sign in (-1,1) for y,z in sides]
+    sides=[(-1.11,.30),(-1.25,.38),(-1.36,.60),(-1.36,.83),(-1.41,1.02),
+           (-1.45,1.14),(-1.53,1.25),(-1.58,1.075),(-1.76,1.055),(-1.86,.971),
+           (-1.85,.894),(-1.68,.910),(-1.75,.855),(-1.86,.827),(-1.79,.754),
+           (-1.59,.794),(-1.49,.735),(-1.47,.53),(-1.38,.39),(-1.20,.28)]
+    verts=[(sign*(.048+.016*(z<.73)),y,z) for sign in (-1,1) for y,z in sides]
     n=len(sides)
     faces=[tuple(range(n)),tuple(range(n,2*n))[::-1]]
     faces.extend((i,n+i,n+(i+1)%n,(i+1)%n) for i in range(n))
     mesh("Open jaw dragon on curled oak stem",verts,faces,oak)
     for s in (-1,1):
-        mesh("Ochre eye and notch",[(s*.032,y,z) for y,z in
-             ((-1.56,.792),(-1.52,.821),(-1.482,.788),(-1.52,.759))],
+        mesh("Ochre eye and notch",[(s*.050,y,z) for y,z in
+             ((-1.67,.974),(-1.59,1.012),(-1.545,.963),(-1.59,.936))],
              [tuple(range(4))[::s]],edge)
-        bar("Incised warm stem edge",(s*.043,-1.34,.479),(s*.037,-1.51,.724),.021,.017,edge)
+        bar("Incised warm stem edge",(s*.065,-1.34,.479),(s*.054,-1.50,.831),.023,.019,edge)
 
 
 def square_sail():
@@ -57,8 +58,10 @@ def longboat():
               (.95,.289,.268),(1.23,.053,.408),(1.38,.024,.515)]
     planked_body(stations,.120)
     prow()
+    from mesh import tube
+    tube("High scarfed rising stern",( (0,1.21,.367),(0,1.35,.532),(0,1.45,.713),
+                                      (0,1.43,.930),(0,1.35,1.002)),.046,DECK,sides=9)
     for side in (-1,1):
-        spar("Swept tailpost",(0,1.247,.365),(0,1.426,.676),.038,.024,DECK,8)
         for i in range(4):
             yy=-.627+.361*i
             shield(side*(.405+.01*sin(3*i)),yy,.245,.164,side*pi/2,DECK,IRON)

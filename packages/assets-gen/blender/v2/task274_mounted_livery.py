@@ -13,7 +13,7 @@ from villagers.workwear_parts import surface_tree
 
 
 def undyed_rider(rider,dye,east,role):
-    color = ("794539" if role=="knight" else "936f4c" if role=="scout_cavalry" else "485e7e") if east else "dbc9a6"
+    color = ("32302c" if role=="knight" else "936f4c" if role=="scout_cavalry" else "485e7e") if east else "dbc9a6"
     with patch.dict(SWATCH,{"coat274":(color,"linen")}):
         cloth,_=make_atlas("National riding cloth",("coat274",))
     for part in rider:
@@ -96,9 +96,9 @@ def slung_piece(kit,bind):
     # its original attack action are still present.
     torso=kit.brush("Chest")
     back=bind["Chest"][0]+Vector((.101,.126,-.035))
-    toe=back+Vector((.106,.116,-.136))
-    muzzle=back+Vector((-.204,.012,.291))
-    torso.rod(toe,back,.023,.014,"hide",6)
+    toe=back+Vector((.190,.102,-.182))
+    muzzle=back+Vector((-.081,.340,.405))
+    torso.rod(toe,back,.032,.022,"hide",6)
     torso.rod(back,muzzle,.014,.010,"helmet",8)
     for d in (.23,.69):
         p=back.lerp(muzzle,d)

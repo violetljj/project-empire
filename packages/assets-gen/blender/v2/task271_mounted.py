@@ -30,7 +30,7 @@ from villagers.textiles import make_atlas
 from villagers.workwear_parts import surface_tree
 
 # Unformed movement in tiles/s, resolved per civilization from desktop content.
-SPEED = {"scout_cavalry":2.90, "hussar_raider":3.24, "knight":2.70,
+SPEED = {"cataphract":2.70, "scout_cavalry":2.90, "hussar_raider":3.24, "knight":2.70,
          "cavalry_archer":2.80, "carbine_dragoon":2.90, "camel_rider":3.14, "imperial_camel":3.14}
 
 
@@ -53,18 +53,24 @@ def mounted_bow(palms, rider, bind, scratch):
 
 
 def create(identity, stage, threads, livery=False):
+    roman=identity=="v2_cataphract_byzantine_med"
     east=identity.endswith("_east_asia")
-    key=identity.removeprefix("v2_").removesuffix("_east_asia" if east else "_desert_oasis")
+    suffix="_byzantine_med" if roman else "_east_asia" if east else "_desert_oasis"
+    key=identity.removeprefix("v2_").removesuffix(suffix)
     speed=SPEED[key]
     camel=key in ("camel_rider","imperial_camel")
-    heavy=key in ("knight","imperial_camel")
+    heavy=key in ("knight","imperial_camel","cataphract")
     if camel: bind,legs,heights,cache=dromedary.camel_body(stage)
+    repaired=east and livery and key in {"knight","scout_cavalry","carbine_dragoon"}
     human,donor=cavalry.open_human(threads)
     dye,_=make_atlas("Woven regimental field",("team",))
-    rider=gear.riding_coat(donor,human,dye,east)
+    rider=gear.riding_coat(donor,human,dye,east or roman)
     if livery:
         import task274_mounted_livery as wardrobe
         wardrobe.undyed_rider(rider,dye,east,key)
+    if roman:
+        from task274_cataphract import court_cloth
+        court_cloth(rider,dye)
     bpy.data.objects.remove(human,do_unlink=True)
     if camel:
         with bpy.data.libraries.load(str(cache),link=False) as (_,dst):
@@ -76,6 +82,9 @@ def create(identity, stage, threads, livery=False):
         mount.seat_rider(donor,True)
     else:
         body,bind,point=mount.load_horse(False)
+        if roman or (repaired and heavy):
+            from task274_cavalry_repair import dark_horse
+            dark_horse(body)
         seat_hock_weights(body)
         mount.reduce(body,2240 if key=="cavalry_archer" else 2340)
         # The captured cheek is on the head, not the withers. A few source
@@ -121,12 +130,19 @@ def create(identity, stage, threads, livery=False):
         tack+=solid_parts(rigging,False,stage)
     else:
         tack=horse_tack(body,point,seat,width,measure_boots(rider),bind,frames,False,stage)
-        textile=gear.national_rug(body,seat,dye,east)
-        if livery:
-            wardrobe.hem(textile,dye,16,east,heavy)
-            if heavy:
-                tack.append(wardrobe.chamfron(body))
         old=tack.pop(0)
+        textile=[]
+        if roman or (repaired and heavy):
+            from task274_cavalry_repair import barding
+            textile=barding(body,seat,dye,gilt=roman)
+        elif not (repaired and key=="scout_cavalry"):
+            rug=gear.national_rug(body,seat,dye,east)
+            if livery:
+                wardrobe.hem(rug,dye,16,east,heavy)
+            textile.append(rug)
+        if roman or (livery and heavy):
+            from task274_mounted_livery import chamfron
+            textile.append(chamfron(body))
         bpy.data.objects.remove(old,do_unlink=True)
         for part in tack[:]:
             if " · Decal" in part.name or "ManePennant" in part.name:
@@ -134,9 +150,13 @@ def create(identity, stage, threads, livery=False):
                 bpy.data.objects.remove(part,do_unlink=True)
             elif "Leather and fittings" in part.name:
                 remove_pennant(part)
-        tack.append(textile)
+        tack.extend(textile)
     palms={s:palm(frames,s) for s in ("R","L")}
-    kit=gear.fittings(frames,bind,dye,stage,east,heavy,key,livery)
+    if roman:
+        from task274_cataphract import court_armor
+        kit=court_armor(frames,stage)
+    else:
+        kit=gear.fittings(frames,bind,dye,stage,east,heavy,key,livery)
     bags=UnitMesh("Saddle furniture")
     tails={}
     if key=="cavalry_archer":
@@ -163,7 +183,7 @@ def create(identity, stage, threads, livery=False):
         else: motions(rig,speed)
         for name in ("walk","run"): cavalry.stride(rig,name,speed,key=="cavalry_archer")
     out=stage/"skinned.glb"
-    if key=="knight":
+    if key in {"knight","cataphract"}:
         cavalry.stride(rig,"box_stride",knight.BOX_SPEED)
         source=stage/"pre-formation.glb"
         cavalry.export(model,rig,source)
@@ -188,7 +208,7 @@ def build(identity,output,threads,livery=False):
         if not combined["teamTriangles"] or counts["uvSets"]!=2:
             raise ValueError((identity,counts))
         expected={"idle","walk","run","attack","death"}
-        if identity=="v2_knight_east_asia": expected|={"charge","recoil"}
+        if identity in {"v2_knight_east_asia","v2_cataphract_byzantine_med"}: expected|={"charge","recoil"}
         assert {a["name"] for a in doc["animations"]}==expected,identity
         bake(packed,stage/"vat",30,False)
         publish(packed,stage/"vat",output)
