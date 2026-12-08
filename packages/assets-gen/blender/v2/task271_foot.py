@@ -40,12 +40,13 @@ def bind_fit(glb,rig):
 def build_unit(identity,raw_dir,threads=2,wardrobe=False,*,pace=None):
     raw_dir=Path(raw_dir).resolve()
     raw_dir.mkdir(exist_ok=True,parents=True)
-    cultures=("east_asia","desert_oasis","nordic_viking","meso_sun","ironforge_guild")
+    cultures=("east_asia","desert_oasis","nordic_viking","meso_sun","ironforge_guild","byzantine_med")
     culture=next((style for style in cultures if identity.endswith("_"+style)),None)
     if culture is None:
         raise ValueError(f"Unknown national foot unit: {identity}")
     role=identity.removeprefix("v2_").removesuffix("_"+culture)
-    guild=culture=="ironforge_guild"
+    guild=identity=="v2_hand_cannoneer_guard_ironforge_guild"
+    fourth=culture in {"ironforge_guild","byzantine_med"} and not guild
     third_pair=culture in cultures[2:4]
     if guild:
         donor_role="hand_cannoneer"
@@ -61,6 +62,9 @@ def build_unit(identity,raw_dir,threads=2,wardrobe=False,*,pace=None):
     if third_pair:
         issued=read_issued(ref,donor_role,replace_shield=donor_role in SHIELDED,
                            replace_weapon=role in {"frost_berserker","saga_champion"})
+    elif fourth:
+        from task274_full_people import SHIELDED
+        issued=read_issued(ref,donor_role,replace_shield=donor_role in SHIELDED,keep_shield_neutral=True)
     elif wardrobe:
         issued=read_issued(ref,donor_role,replace_shield=culture=="desert_oasis",
                            keep_shield_neutral=culture=="east_asia",neutral_banner=culture=="desert_oasis")
@@ -74,6 +78,9 @@ def build_unit(identity,raw_dir,threads=2,wardrobe=False,*,pace=None):
     if guild:
         from task274_guild_guard import GuildGuard
         livery=GuildGuard(culture,role,rig,ref,fitting)
+    elif fourth:
+        from task274_fourth_people import FourthFoot
+        livery=FourthFoot(culture,role,rig,ref,fitting)
     elif third_pair:
         livery=Issue(culture,role,rig,ref,fitting)
     elif wardrobe:
@@ -95,14 +102,14 @@ def build_unit(identity,raw_dir,threads=2,wardrobe=False,*,pace=None):
         export_vertex_color="NONE",export_tangents=True,export_yup=True,export_skins=True,export_animations=False)
     raw=raw_dir/(identity+".glb")
     assemble(previous,garment,identity,raw,issued)
-    if (third_pair or guild) and pace is not None:
+    if (third_pair or guild or fourth) and pace is not None:
         from task274_pilot_warriors import pose_asset
         pose_asset(raw,pace,raw_dir)
     elif wardrobe:
         copy_actions(raw,HERE/"authoring/desktop"/(identity+".glb"))
     elif role=="repeater_crossbowman":
         copy_walk_legs(raw,archived("v2_hand_cannoneer_west_europe",raw_dir))
-    if third_pair or guild or wardrobe or (culture=="east_asia" and role in FITTED_ROLES):
+    if third_pair or guild or fourth or wardrobe or (culture=="east_asia" and role in FITTED_ROLES):
         fit_deep_poses(raw,issued)
     print("Assembled uniform and",issued_faces,"issued triangles for",identity,flush=True)
     return raw

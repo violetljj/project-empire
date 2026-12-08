@@ -80,6 +80,15 @@ const secondPairUnitModels = [
   'v2_spearman_east_asia', 'v2_villager_east_asia',
 ]
   .map(id => ({ id, file: `models/v2/${id}.glb` }));
+const fourthPairUnitModels = [
+  'v2_archer_byzantine_med',
+  'v2_camel_rider_byzantine_med',
+  'v2_carbine_dragoon_byzantine_med',
+  'v2_cavalry_archer_byzantine_med',
+  'v2_field_pioneer_byzantine_med',
+  'v2_halberdier_byzantine_med',
+  'v2_hand_cannoneer_byzantine_med',
+].map(id => ({ id, file: `models/v2/${id}.glb` }));
 const thirdPairPilotUnits = [
   'v2_horse_ore_cart_ironforge_guild',
   'v2_hand_cannoneer_guard_ironforge_guild',
@@ -140,7 +149,7 @@ const thirdPairPilotUnits = [
 ].map(id => ({ id, file: `models/v2/${id}.glb` }));
 const authoredIds = [...desktopHumanIds, ...desktopAnimalIds, ...desktopRegimentModels.map(entry => entry.id),
   ...desktopShipFiles.map(entry => entry.id), ...desktopArmyModels.map(entry => entry.id),
-  ...secondPairUnitModels.map(entry => entry.id), ...thirdPairPilotUnits.map(entry => entry.id)];
+  ...secondPairUnitModels.map(entry => entry.id), ...thirdPairPilotUnits.map(entry => entry.id), ...fourthPairUnitModels.map(entry => entry.id)];
 
 interface TerrainFamily {
   family: string;
@@ -158,7 +167,7 @@ export const desktopTerrainModels = desktopTerrainFamilies.flatMap(family => fam
   return { id, file: `models/v2/${id}.glb`, source: resolve(desktopTerrainAuthoring, `${id}.glb`) };
 }));
 export const desktopAdditionalModels = [
-  ...desktopRegimentModels, ...desktopArmyModels, ...secondPairUnitModels, ...thirdPairPilotUnits,
+  ...desktopRegimentModels, ...desktopArmyModels, ...secondPairUnitModels, ...thirdPairPilotUnits, ...fourthPairUnitModels,
   ...desktopBuildingFiles, ...desktopTerrainModels, ...desktopShipFiles,
 ];
 
