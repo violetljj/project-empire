@@ -1,19 +1,25 @@
-//! The native Windows skirmish picker runs before the game window or HUD is created.
+//! Starts matches requested by the in-window lobby. LAN still uses its native picker.
 use std::{
     borrow::Cow,
-    env,
+    env, fs,
     io::{self, BufRead, BufReader, Write},
     os::windows::process::CommandExt,
     path::PathBuf,
     process::{Command, Stdio},
-    sync::mpsc::{self, Receiver, RecvTimeoutError},
-    thread,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+        mpsc::{self, Receiver, RecvTimeoutError},
+    },
+    thread::{self, JoinHandle},
     time::Duration,
 };
 
 use bevy::prelude::*;
+use empire_client_core::{HostSettings, LobbyCatalog, LobbyChoice};
 use empire_host::{
     network::{LanLobby, LobbyUpdate, NetRoomConfigPatch},
+    replay::FileSaves,
     skeleton_match::{self, SkeletonMatch},
 };
 use serde_json::{Value, json};
@@ -53,7 +59,7 @@ pub(super) fn return_to_lobby(
     if !host.is_some_and(|host| host.take_lobby_request()) {
         return;
     }
-    // A new client starts at the native picker with fresh renderer, HUD and input state.
+    // A new client starts at the in-window lobby with fresh renderer, HUD and input state.
     // Keep the end screen available if Windows cannot start it.
     let launch = env::current_exe().and_then(|exe| {
         let mut command = Command::new(exe);
@@ -86,12 +92,166 @@ fn catalog() -> io::Result<Cow<'static, [u8]>> {
     Ok(Cow::Borrowed(skeleton_match::PACKAGED_CATALOG))
 }
 
-pub(super) enum Opening {
-    Skirmish(SkeletonMatch),
-    Lan(Box<super::Session>),
+#[derive(Resource)]
+struct PendingLan {
+    cancelled: Arc<AtomicBool>,
+    worker: Option<JoinHandle<io::Result<Option<super::Session>>>>,
 }
 
-fn picker_data(catalog: &[u8], fixture: Option<&Value>) -> io::Result<Value> {
+impl PendingLan {
+    fn start(mut data: Value, fixture: Option<Value>) -> io::Result<Self> {
+        data["fixture"] = fixture.into();
+        let cancelled = Arc::new(AtomicBool::new(false));
+        let flag = Arc::clone(&cancelled);
+        let worker = thread::Builder::new()
+            .name("empire-lan-picker".into())
+            .spawn(move || choose_lan(data, &flag))?;
+        Ok(Self {
+            cancelled,
+            worker: Some(worker),
+        })
+    }
+}
+
+impl Drop for PendingLan {
+    fn drop(&mut self) {
+        self.cancelled.store(true, Ordering::Relaxed);
+        if let Some(worker) = self.worker.take() {
+            let _ = worker.join();
+        }
+    }
+}
+
+pub(super) fn install(app: &mut App) -> io::Result<()> {
+    let data = picker_data(&catalog()?)?;
+    if let Some(fixture) = picker_fixture()? {
+        app.insert_resource(PendingLan::start(data.clone(), Some(fixture))?);
+    }
+    app.insert_resource(LobbyCatalog(data));
+    app.add_systems(Update, receive_choice);
+    Ok(())
+}
+
+fn receive_choice(
+    mut commands: Commands,
+    catalog: Option<Res<LobbyCatalog>>,
+    choice: Option<Res<LobbyChoice>>,
+    mut pending: Option<ResMut<PendingLan>>,
+    settings: Res<HostSettings>,
+    mut exit: MessageWriter<AppExit>,
+) {
+    if choice.is_some() {
+        commands.remove_resource::<LobbyChoice>();
+    }
+    let Some(catalog) = catalog else { return };
+    if choice.as_ref().is_some_and(|c| c.0["action"] == "cancel") {
+        exit.write(AppExit::Success);
+        return;
+    }
+    if let Some(picker) = pending.as_mut() {
+        if picker
+            .worker
+            .as_ref()
+            .is_some_and(|worker| worker.is_finished())
+        {
+            let worker = picker.worker.take().expect("finished picker worker");
+            commands.remove_resource::<PendingLan>();
+            match worker.join() {
+                Ok(Ok(Some(session))) => enter_match(&mut commands, session),
+                Ok(Ok(None)) => {}
+                Ok(Err(error)) => error!("无法打开联机大厅：{error}"),
+                Err(_) => error!("联机大厅线程意外退出"),
+            }
+        }
+        return;
+    }
+    let Some(choice) = choice else { return };
+    match choice.0["action"].as_str() {
+        Some("skirmish") => {
+            let result = serde_json::from_value::<SkeletonMatch>(choice.0["settings"].clone())
+                .map_err(io::Error::other)
+                .and_then(|parameters| super::spawn_skeleton(&mut commands, &settings, parameters));
+            match result {
+                Ok(session) => {
+                    if let Err(error) = save_selection(&catalog.0, &choice.0["settings"]) {
+                        warn!("对局已开始，但未能保存遭遇战设置：{error}");
+                    }
+                    enter_match(&mut commands, session);
+                }
+                Err(error) => error!("无法开始遭遇战：{error}"),
+            }
+        }
+        Some("lan") => match PendingLan::start(catalog.0.clone(), None) {
+            Ok(picker) => {
+                commands.insert_resource(picker);
+            }
+            Err(error) => error!("无法打开联机大厅：{error}"),
+        },
+        _ => warn!("未知的遭遇战大厅操作"),
+    }
+}
+
+fn enter_match(commands: &mut Commands, session: super::Session) {
+    super::publish(commands, session);
+    commands.remove_resource::<LobbyCatalog>();
+}
+
+fn settings_path() -> io::Result<PathBuf> {
+    env::var_os("APPDATA")
+        .map(PathBuf::from)
+        .filter(|path| path.is_absolute())
+        .map(|path| path.join("ProjectEmpire/skirmish-lobby.json"))
+        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "APPDATA is not an absolute path"))
+}
+
+fn load_selection() -> io::Result<Value> {
+    match FileSaves::read(&settings_path()?) {
+        Ok(bytes) => serde_json::from_slice(&bytes).map_err(io::Error::other),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(Value::Null),
+        Err(error) => Err(error),
+    }
+}
+
+fn save_selection(catalog: &Value, selection: &Value) -> io::Result<()> {
+    let path = settings_path()?;
+    let slots = catalog["maps"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .flat_map(|map| map["sizes"].as_array().into_iter().flatten())
+        .filter_map(|size| size["seats"].as_u64())
+        .max()
+        .ok_or_else(|| io::Error::other("地图目录没有可用席位"))? as usize;
+    let previous = &catalog["saved"];
+    let list = |field: &str, count: usize, default: &'static str| {
+        let chosen = selection[field].as_array();
+        (0..count)
+            .map(|i| {
+                chosen
+                    .and_then(|entries| entries.get(i))
+                    .or_else(|| previous[field].get(i))
+                    .and_then(Value::as_str)
+                    .unwrap_or(default)
+            })
+            .collect::<Vec<_>>()
+    };
+    // WinForms writes all slots, including the inactive ones, and spells null civs "random".
+    let saved = json!({
+        "skeleton": selection["skeleton"],
+        "seed": selection["seed"],
+        "seats": selection["seats"],
+        "competitive": selection["competitive"],
+        "civs": list("civs", slots, "random"),
+        "difficulties": list("difficulties", slots - 1, "standard"),
+    });
+    fs::create_dir_all(path.parent().expect("settings path has a parent"))?;
+    FileSaves::write(
+        &path,
+        &serde_json::to_vec(&saved).map_err(io::Error::other)?,
+    )
+}
+
+fn picker_data(catalog: &[u8]) -> io::Result<Value> {
     let maps = skeleton_match::catalog(catalog)?
         .iter()
         .map(|map| {
@@ -110,13 +270,14 @@ fn picker_data(catalog: &[u8], fixture: Option<&Value>) -> io::Result<Value> {
         .iter()
         .map(|civ| json!({ "id": civ["id"], "displayName": civ["displayName"] }))
         .collect::<Vec<_>>();
-    Ok(json!({ "maps": maps, "civilizations": civilizations, "fixture": fixture }))
+    let saved = load_selection().unwrap_or_else(|error| {
+        warn!("未能恢复上次的遭遇战设置：{error}");
+        Value::Null
+    });
+    Ok(json!({ "maps": maps, "civilizations": civilizations, "saved": saved }))
 }
 
-pub(super) fn choose() -> io::Result<Option<Opening>> {
-    let catalog = catalog()?;
-    let fixture = picker_fixture()?;
-    let launch = picker_data(&catalog, fixture.as_ref())?;
+fn choose_lan(launch: Value, cancelled: &AtomicBool) -> io::Result<Option<super::Session>> {
     let shell = PathBuf::from(
         env::var_os("SystemRoot")
             .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "SystemRoot is missing"))?,
@@ -148,9 +309,10 @@ pub(super) fn choose() -> io::Result<Option<Opening>> {
             }
         }
     });
+    let probe = !launch["fixture"].is_null();
     let result = (|| {
         send_json(&mut input, launch)?;
-        picker(&requests, &mut input, fixture.is_some())
+        picker(&requests, &mut input, probe, cancelled)
     })()
     .or_else(|error| {
         if error.kind() == io::ErrorKind::BrokenPipe {
@@ -160,12 +322,13 @@ pub(super) fn choose() -> io::Result<Option<Opening>> {
         }
     });
     drop(input);
-    if result.is_err() {
+    let cancelled = cancelled.load(Ordering::Relaxed);
+    if result.is_err() || cancelled {
         let _ = child.kill();
     }
     let output = child.wait_with_output()?;
     let _ = reader.join();
-    if result.is_ok() && !output.status.success() {
+    if result.is_ok() && !cancelled && !output.status.success() {
         return Err(io::Error::other(
             String::from_utf8_lossy(&output.stderr).into_owned(),
         ));
@@ -193,9 +356,10 @@ fn picker(
     requests: &Receiver<io::Result<String>>,
     input: &mut impl Write,
     probe: bool,
-) -> io::Result<Option<Opening>> {
+    cancelled: &AtomicBool,
+) -> io::Result<Option<super::Session>> {
     let mut lobby: Option<LanLobby> = None;
-    loop {
+    while !cancelled.load(Ordering::Relaxed) {
         let wait = if lobby.is_some() {
             Duration::from_millis(5)
         } else {
@@ -204,11 +368,6 @@ fn picker(
         match requests.recv_timeout(wait) {
             Ok(line) => {
                 let request: Value = serde_json::from_str(&line?).map_err(io::Error::other)?;
-                if request["action"] == "skirmish" {
-                    let settings = serde_json::from_value(request["settings"].clone())
-                        .map_err(io::Error::other)?;
-                    return Ok(Some(Opening::Skirmish(settings)));
-                }
                 let result = match request["action"].as_str() {
                     Some("create" | "join") => connect(&request).map(|connected| {
                         lobby = Some(connected);
@@ -247,7 +406,7 @@ fn picker(
             Ok(LobbyUpdate::Started) => {
                 let session = lobby.take().expect("started lobby is present").launch()?;
                 send_json(input, json!({ "type": "started" }))?;
-                return Ok(Some(Opening::Lan(Box::new(session))));
+                return Ok(Some(session));
             }
             Ok(LobbyUpdate::Rejected(message)) => {
                 send_json(input, json!({ "type": "error", "message": message }))?
@@ -261,6 +420,7 @@ fn picker(
             }
         }
     }
+    Ok(None)
 }
 
 fn connect(request: &Value) -> io::Result<LanLobby> {
