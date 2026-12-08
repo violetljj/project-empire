@@ -1,0 +1,104 @@
+/* The order deck (main agent, 2026-12-08 polish round). Loaded after refine.css; desktop widths only.
+ *
+ * Orders are keycaps. Each is a square cap of smoked glass with its hotkey cut into the lower right
+ * corner, the way it sits under the player's left hand. Rows hold at most seven caps, so a villager's
+ * fourteen buildings sit as a block of two rows instead of a strip across half the screen. Kinds of
+ * order (production, research, the age, field orders) are set apart by space instead of hairlines,
+ * and a kind that would not fit on the row starts the next one. The deck's first row lines up with
+ * the dossier's name. */
+@media (min-width: 821px) {
+  #bottom-dock { --tile-size: 50px; --tile-gap: 6px; --deck-cols: 7; --kind-gap: 12px; }
+
+  /* The word "指令" above the caps said nothing the caps do not. */
+  #command-panel .command-heading:has(> #command-title:only-child) { display: none; }
+  #orders-dock:has(> #selection-panel:not([hidden])) > #command-panel:not([hidden]) { padding: 14px 14px 12px 16px; justify-content: flex-start; }
+
+  /* Seven caps wide. hud.js breaks a row before a kind that would not fit (`.cmd-break`) and sets a kind
+   * that shares a row a little apart from the one before it (`.cmd-kind`). */
+  #command-grid {
+    display: flex; flex-wrap: wrap; align-content: start; gap: var(--tile-gap);
+    width: calc(var(--tile-size) * var(--deck-cols) + var(--tile-gap) * (var(--deck-cols) - 1) + 2 * var(--kind-gap));
+    max-height: none; overflow: visible;
+  }
+  #command-grid .cmd-btn { flex: none; }
+  #command-grid .cmd-kind { margin-left: var(--kind-gap); }
+  #command-grid .cmd-break { flex: 0 0 100%; height: 0; }
+  #command-grid .cmd-sep { display: none; }
+
+  /* ---------- The cap ---------- */
+  #command-grid .cmd-btn {
+    width: var(--tile-size); height: var(--tile-size); border-radius: 10px; overflow: hidden;
+    background: linear-gradient(180deg, rgb(255 246 228 / .085), rgb(255 246 228 / .03) 55%, rgb(0 0 0 / .08));
+    box-shadow: inset 0 1px 0 rgb(255 246 228 / .10), inset 0 0 0 1px rgb(255 246 228 / .05), inset 0 -2px 0 rgb(0 0 0 / .32);
+  }
+  #command-grid .cmd-btn:is(:not([aria-disabled="true"]):hover, :focus-visible) {
+    background: linear-gradient(180deg, rgb(255 232 190 / .16), rgb(255 232 190 / .05) 60%, rgb(0 0 0 / .06));
+    box-shadow: inset 0 1px 0 rgb(255 236 200 / .2), inset 0 0 0 1px rgb(220 184 115 / .34), inset 0 -2px 0 rgb(0 0 0 / .3);
+  }
+  /* Pressed: the cap goes down, its lower lip disappears. */
+  #command-grid .cmd-btn:not([aria-disabled="true"]):active {
+    background: linear-gradient(180deg, rgb(0 0 0 / .18), rgb(255 246 228 / .03));
+    box-shadow: inset 0 1px 2px rgb(0 0 0 / .45), inset 0 0 0 1px rgb(220 184 115 / .3);
+  }
+  #command-grid .cmd-btn.active { box-shadow: inset 0 1px 0 rgb(255 236 200 / .2), inset 0 0 0 1px rgb(220 184 115 / .6), inset 0 -2px 0 rgb(0 0 0 / .3); }
+  #command-grid .cmd-btn[aria-disabled="true"] { background: rgb(255 246 228 / .02); box-shadow: inset 0 0 0 1px rgb(255 246 228 / .06); }
+
+  /* The glyph sits a little high, leaving the lower right corner to the key. */
+  #command-grid .cmd-icon-frame { width: 34px; height: 34px; margin-top: -3px; outline: none; }
+  #command-grid .cmd-icon-frame > .hud-svg { width: 26px; height: 26px; }
+
+  /* ---------- The key, cut into the cap ---------- */
+  #command-grid .cmd-btn[aria-keyshortcuts]::after {
+    top: auto; right: 5px; bottom: 3px;
+    color: rgb(239 231 214 / .5); font: 600 11px/1 var(--figures); letter-spacing: 0;
+    text-shadow: 0 1px 0 rgb(0 0 0 / .6);
+  }
+  #command-grid .cmd-btn[aria-keyshortcuts]:is(:hover, :focus-visible)::after { color: var(--ui-on-ink); }
+
+  /* ---------- Short of resources: the cap's floor glows the shortfall colour ---------- */
+  /* The browser's dashed ring drew a box inside the box; one warm line on the cap's floor is enough. */
+  #command-grid .cant-afford:not(.is-locked, [aria-disabled="true"]) {
+    box-shadow: inset 0 1px 0 rgb(255 246 228 / .08), inset 0 0 0 1px rgb(255 246 228 / .04), inset 0 -2px 0 rgb(var(--ui-danger-rgb) / .75);
+  }
+  #command-grid .cant-afford:not(.is-locked, [aria-disabled="true"]) .cmd-icon-frame { outline: none; }
+
+  /* The age cap carries the HUD's gold: it is the one order that changes the whole civilisation. */
+  #command-grid .cmd-unique:not([aria-disabled="true"]) {
+    background: linear-gradient(180deg, rgb(var(--gold-rgb) / .18), rgb(var(--gold-rgb) / .05) 60%, rgb(0 0 0 / .08));
+    box-shadow: inset 0 1px 0 rgb(255 236 200 / .22), inset 0 0 0 1px rgb(var(--gold-rgb) / .4), inset 0 -2px 0 rgb(0 0 0 / .32);
+  }
+  #command-grid .cmd-unique:not([aria-disabled="true"]) .cmd-icon-frame > .hud-svg { color: var(--ui-on-ink); }
+
+  /* ---------- The desk hugs seven caps ---------- */
+  #orders-dock.production-orders:has(> #selection-panel:not([hidden])):has(> #command-panel:not([hidden])) {
+    --order-columns: var(--deck-cols);
+    /* Tall enough for the longest dossier (a resident villager: life, figures, task, residence), so it
+     * never scrolls; refine.css fixed it at 200 px, 20 px short. */
+    height: min(224px, 44dvh);
+    --orders-width: calc(var(--dossier-width) + (var(--tile-size) + var(--tile-gap)) * var(--deck-cols) - var(--tile-gap) + 2 * var(--kind-gap) + 30px);
+  }
+}
+
+/* ---------- Idle keys: the same caps, a little lower, the count set beside the glyph ---------- */
+/* The browser's round buttons with a badge hanging off the rim read as a second, older button family.
+ * As caps they join the deck; the count is a figure on the cap, lit gold while someone stands idle. */
+@media (min-width: 821px) {
+  #idle-rail { gap: 6px; bottom: calc(100% + 10px); }
+  #idle-rail .idle-units {
+    display: inline-flex; align-items: center; gap: 6px; width: auto; height: 34px; padding: 0 11px 0 9px; border-radius: 9px;
+    background: linear-gradient(180deg, rgb(255 246 228 / .085), rgb(255 246 228 / .03) 55%, rgb(0 0 0 / .08));
+    box-shadow: inset 0 1px 0 rgb(255 246 228 / .10), inset 0 0 0 1px rgb(255 246 228 / .05), inset 0 -2px 0 rgb(0 0 0 / .32);
+    backdrop-filter: none; -webkit-backdrop-filter: none;
+  }
+  #idle-rail .idle-units:is(:hover, :focus-visible) {
+    background: linear-gradient(180deg, rgb(255 232 190 / .16), rgb(255 232 190 / .05) 60%, rgb(0 0 0 / .06));
+    box-shadow: inset 0 1px 0 rgb(255 236 200 / .2), inset 0 0 0 1px rgb(220 184 115 / .34), inset 0 -2px 0 rgb(0 0 0 / .3);
+  }
+  #idle-rail .resource-art .hud-svg { width: 18px; height: 18px; }
+  #idle-rail .idle-units strong {
+    position: static; min-width: 0; height: auto; padding: 0; border-radius: 0; background: none;
+    color: var(--ui-ink-3); font: 600 14px/1 var(--figures); font-variant-numeric: tabular-nums;
+  }
+  #idle-rail .idle-units.has-idle strong { background: none; color: var(--ui-on-ink); }
+  #idle-rail .idle-units:not(.has-idle) .resource-art { opacity: .55; }
+}

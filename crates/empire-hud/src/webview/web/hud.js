@@ -318,13 +318,24 @@ function renderCommands() {
   if (ages.length) tiles.push({ age: true, kind: 'advance_age', ...ageTile(ages) });
   tiles.sort((a, b) => (GROUP[a.kind] ?? 3) - (GROUP[b.kind] ?? 3));
   $('command-panel').hidden = tiles.length === 0;
-  let group;
+  // Kinds of order sit side by side, a little apart, while a row of seven caps has room; a kind that
+  // would not fit starts the next row (deck.css). A kind longer than a row wraps inside itself.
+  const COLS = 7, KIND_GAP = 0.24;
+  let group, used = 0;
   putHtml($('command-grid'), tiles.map(a => {
-    const sep = group !== undefined && (GROUP[a.kind] ?? 3) !== group ? '<i class="cmd-sep" aria-hidden="true"></i>' : '';
-    group = GROUP[a.kind] ?? 3;
+    const kind = GROUP[a.kind] ?? 3;
+    let lead = '';
+    if (group !== undefined && kind !== group) {
+      const size = tiles.filter(t => (GROUP[t.kind] ?? 3) === kind).length;
+      // The deck is two kind gaps wider than seven caps (deck.css), room for a short kind to share the row.
+      if (used + KIND_GAP + Math.min(size, COLS) > COLS + 2 * KIND_GAP) { lead = '<i class="cmd-break" aria-hidden="true"></i>'; used = 0; }
+    }
+    const opens = group !== undefined && kind !== group && !lead;
+    group = kind;
+    used = used % COLS + 1 + (opens ? KIND_GAP : 0);
     const cant = !affordable(a.cost, state.resources);
     const key = a.age ? ' data-age-open' : ` data-id="${esc(a.id)}"`;
-    return `${sep}<button type="button" class="cmd-btn${commandSubject(a) || a.age ? '' : ' cmd-action'}${cant ? ' cant-afford' : ''}${a.age ? ' cmd-unique' : ''}${a.age && !$('age-chooser').hidden ? ' active' : ''}"
+    return `${lead}<button type="button" class="cmd-btn${opens ? ' cmd-kind' : ''}${commandSubject(a) || a.age ? '' : ' cmd-action'}${cant ? ' cant-afford' : ''}${a.age ? ' cmd-unique' : ''}${a.age && !$('age-chooser').hidden ? ' active' : ''}"
       ${key}${a.enabled ? '' : ' aria-disabled="true"'}${a.hotkey && a.enabled ? ` aria-keyshortcuts="${esc(a.hotkey)}"` : ''} aria-label="${esc(a.label)}">
       <span class="cmd-icon-frame">${a.age ? subjectIcon('age', a.target) : commandIcon(a)}</span><span class="cmd-btn-title">${esc(a.label)}</span></button>`;
   }).join(''));
@@ -534,7 +545,9 @@ document.addEventListener('focusin', e => { if (typing(e.target)) send({ type: '
   // Tell the host this page is listening (a hot reload replaces the page mid-session).
   send({ type: 'ready' });
 } else {
-  // Design review in a plain browser.
+  // Design review in a plain browser. `?bg=<image>` lays a battlefield shot under the HUD.
+  const backdrop = new URLSearchParams(location.search).get('bg');
+  if (backdrop) document.head.insertAdjacentHTML('beforeend', `<style>:root{background:url("${encodeURI(backdrop)}") center/cover no-repeat!important}body,main{background:transparent!important}</style>`);
   const act = (id, kind, label, cost, hotkey, enabled = true) => ({ id, kind, label, cost, hotkey, enabled });
   const base = { tick: 340, playerId: 0, age: 'dark', resources: { food: 325, wood: 300, gold: 150, stone: 200 }, population: 5, populationCap: 10,
     matchEnded: false, defeated: false, names: { town_center: '城镇中心', villager: '村民', spearman: '长枪兵', archer: '弓手' },
