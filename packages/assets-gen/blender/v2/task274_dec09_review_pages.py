@@ -1,6 +1,5 @@
 """Publish a dated comparison batch or assemble a verified, offline review index."""
 import argparse
-from hashlib import sha256
 from html import escape
 import json
 from pathlib import Path
@@ -12,7 +11,7 @@ from task271_review_data import digest, OUT
 from task271_review_pages import WIDTH, PAPER, txt, picture
 from task274_batch_pages import ROLE, card
 from task274_review_pages import html
-from task274_dec09_review_sources import BASE, HERE, ROOT, WORK
+from task274_dec09_review_sources import BASE, HERE, ROOT, WORK, vat_digest
 
 
 CUES = {
@@ -54,10 +53,6 @@ def png(canvas, destination):
                                   dither=Image.Dither.NONE).save(destination, optimize=True)
 
 
-def vat_digest(path):
-    return sha256(path.read_bytes().replace(b"\r\n",b"\n")).hexdigest() if path.name=="vat.json" else digest(path)
-
-
 def furnace_pixels(directory):
     key="v2_bellows_foundry_ironforge_guild"
     with Image.open(directory/(key+"-new-blue-24.png")) as a, Image.open(directory/(key+"_cold-new-blue-24.png")) as b:
@@ -70,6 +65,14 @@ def furnace_pixels(directory):
     x,y,h,c=max(warm,key=lambda s:s[2][0]-s[3][0])
     return dict(seat="blue",roi=[7,11,10,13],criterion="hot.R-cold.R>=50 && hot.R-hot.B>=45",
                 warmPixels=len(warm),peakXY=[x,y],peakHot=h,peakCold=c)
+
+
+def seat_pixels24(folder, key):
+    with Image.open(folder/(key+"-new-blue-24.png")) as blue, Image.open(folder/(key+"-new-red-24.png")) as red:
+        pairs=zip(blue.convert("RGBA").get_flattened_data(),red.convert("RGBA").get_flattened_data(),strict=True)
+        solid=[(b,r) for b,r in pairs if min(b[3],r[3])>=128]
+    count=sum(r[0]-b[0]>=10 and b[2]-r[2]>=10 for b,r in solid)
+    return [count,len(solid)]
 
 
 def page(group):
@@ -88,6 +91,9 @@ def page(group):
         panels=[]
         for row in records[pos:pos+chunk]:
             key=row["id"]; item=items[key]; role=row["role"]
+            if role in {"iron_rail_depot","steam_foundry"}:
+                # Content IDs predate the historical art direction; label what the player sees.
+                row["name"]={"iron_rail_depot":"木轨转运站","steam_foundry":"铸造工坊"}[role]
             folder=HERE/"authoring"/("desktop" if row["kind"]=="unit" else "building-atlases")
             file=folder/(key+".glb")
             if digest(file)!=item["current"] or not (0<item["triangles"]<=6000):
@@ -98,6 +104,8 @@ def page(group):
             evidence=dict(id=key,source=file.relative_to(ROOT).as_posix(),sha256=item["current"],
                           previous=item["before"],previousTitle=item["beforeTitle"],
                           triangles=item["triangles"],dye=item["dye"])
+            if role in {"fire_ship","transport_ship","fishing_boat"}:
+                evidence["seatPixels24"]=seat_pixels24(work,key)
             vat=folder/"vat"/key
             if vat.is_dir():
                 evidence["vat"]={f.name:vat_digest(f) for f in (vat/n for n in ("vat.json","positions.png","normals.png"))}
@@ -170,6 +178,9 @@ def page(group):
         data["furnace24"]=heat
     signed_json=json.dumps(data,ensure_ascii=False,separators=(",",":")).replace("<","\\u003c")
     body='<p>左至右：旧蓝、本轮蓝、本轮红、旧红。相机与世界尺度相同；小图是原生 24 px 及最近邻放大。</p>'
+    vessels=[(r["name"],item["seatPixels24"]) for r,item in zip(records,signed,strict=True) if "seatPixels24" in item]
+    if vessels:
+        body+='<p>信号旗 / 原生 24 px 可辨蓝红像素：'+"；".join(f'{escape(name)} {n}/{total}' for name,(n,total) in vessels)+'。统计仅计两席均覆盖半像素以上的船身。</p>'
     body+='<nav>'+"".join(links)+'</nav>'+"".join(sections)
     body+='<script id="signed-assets" type="application/json">'+signed_json+'</script>'
     (OUT/(name+".html")).write_text(html(data["title"],body),encoding="utf-8")
@@ -228,6 +239,9 @@ def index(groups):
     for group in groups:
         path=OUT/("task274-dec09-"+group.lower()+".html")
         meta=read_receipt(path)
+        check=json.loads((WORK/"review"/group/"qa.json").read_text(encoding="utf-8"))
+        if check["needsFix"] or check["pageSha256"]!=digest(path) or check["accepted"]!={r["id"]:r["sha256"] for r in meta["items"]}:
+            raise ValueError(f"Final review still pending for {group}")
         for file,sha in meta["plates"].items():
             if digest(OUT/file)!=sha:
                 raise ValueError(file)
@@ -239,14 +253,16 @@ def index(groups):
                 if vat_digest(source.parent/"vat"/source.stem/name)!=sha:
                     raise ValueError((source,name))
         pages.append((path,meta))
-    count=sum(len(m["items"]) for _,m in pages)
-    body=f'<p>共 {len(pages)} 批、{count} 个模型；旧版与借模对照固定于 {BASE}。每批附蓝红同机位、24 px 彩图，建筑附同国组合。</p>'
+    repairs=sum(len(m["items"]) for _,m in pages if m["group"] in GROUPS)
+    full=[m for _,m in pages if m["group"] not in GROUPS]
+    count=sum(len(m["items"]) for m in full)
+    body=f'<p>样片返修 {repairs} 件（两张分表），两国全量 {len(full)} 批 {count} 件。旧版与借模对照固定于 {BASE}；建筑另附同国组合街景。</p>'
     for group in ("返修","紫宸建筑","紫宸单位","赤铁建筑","赤铁单位"):
         selected=[(f,m) for f,m in pages if (group in m["title"])]
         if selected:
             body+=f'<section><h2>{group}</h2><ul>'
             for file,meta in selected:
-                names="、".join(m["id"].removeprefix("v2_").split("_byzantine_med")[0].split("_ironforge_guild")[0] for m in meta["items"])
+                names="、".join(re.findall(r'<a href="#v2_[a-z0-9_]+">([^<]+)</a>',file.read_text(encoding="utf-8")))
                 body+=f'<li><a href="{file.name}">{meta["title"]}</a> · {len(meta["items"])} 件<br><small>{names}</small></li>'
             body+='</ul></section>'
     (OUT/"task274-dec09-index.html").write_text(html("紫宸与赤铁 · 资产审片",body),encoding="utf-8")

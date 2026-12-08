@@ -3,6 +3,8 @@ import argparse
 import json
 import os
 from pathlib import Path
+import re
+import shutil
 import sys
 from tempfile import TemporaryDirectory
 
@@ -14,8 +16,48 @@ from mathutils import Vector
 
 from task274_batch_review import image_set, render_batch, source_shape
 from task271_review_data import digest
-from task274_dec09_review_sources import BASE, OLD, PILOTS, WORK, original
+from task274_dec09_review_sources import BASE, OLD, PILOTS, WORK, original, vat_digest
 import task271_review_studio as art
+
+
+def changed_sources(records, out):
+    """Reuse the published photographs only for their exact source and VAT."""
+    signed=HERE/"previews"/("task274-dec09-"+out.name.lower()+".html")
+    if not signed.is_file() or not (out/"receipt.json").is_file():
+        return records
+    text=signed.read_text(encoding="utf-8")
+    snapshot=json.loads(re.search(r'<script id="signed-assets" type="application/json">(.*?)</script>',text)[1])
+    if snapshot["baseline"]!=BASE or [r["id"] for r in records]!=[p["id"] for p in snapshot["items"]]:
+        return records
+    changed=[]
+    for row,expected in zip(records,snapshot["items"],strict=True):
+        folder = "desktop" if row["kind"]=="unit" else "building-atlases"
+        path=HERE/"authoring"/folder/(row["id"]+".glb")
+        vat=path.parent/"vat"/row["id"]
+        if digest(path)!=expected["sha256"] or any(vat_digest(vat/f)!=sha for f,sha in expected.get("vat",{}).items()):
+            changed.append(row)
+    return changed
+
+
+def photographs(records, work, archive, out, scratch, *, streets):
+    changed=changed_sources(records,out) if streets and not out.name.startswith("R") else records
+    if len(changed)==len(records) or (changed and any(row["kind"]=="building" for row in records)):
+        render_batch(records,work,archive,out,scratch,streets=streets)
+        return
+    if not changed:
+        return
+    patch=scratch/"rephotographed"
+    render_batch(changed,work,archive,patch,scratch,streets=False)
+    prior=json.loads((out/"receipt.json").read_text(encoding="utf-8"))
+    updated={item["id"]:item for item in json.loads((patch/"receipt.json").read_text(encoding="utf-8"))["items"]}
+    for index,item in enumerate(prior["items"]):
+        key=item["id"]
+        if key in updated:
+            for filename in patch.glob(key+"-*.png"):
+                shutil.copy2(filename,out/filename.name)
+            prior["items"][index]=updated[key]
+    # Batch pages read individual model rows; aggregate raw sheets remain debug-only.
+    (out/"receipt.json").write_text(json.dumps(prior,ensure_ascii=False),encoding="utf-8")
 
 
 REPAIR = {
@@ -89,7 +131,7 @@ def cli():
                     records = [row for row in records if row["role"] in args.only]
                 records = inputs(records)
                 out = WORK / ("proof" if args.only else "review") / group
-                render_batch(records, WORK, OLD, out, Path(temp), streets=not args.only and group!="RI01")
+                photographs(records, WORK, OLD, out, Path(temp), streets=not args.only and group!="RI01")
                 if group == "RI01" and not args.only:
                     from task274_guild_yard import guild_yard
                     by_role = {r["role"]:r for r in records}
