@@ -4,9 +4,12 @@ use empire_contracts::generated::{
     DesktopEntityActivity as Activity, EntityActionState, EntityDef, EntityKind, RevealMode,
     SIM_TPS, SimEvent,
 };
-use empire_sim::engine::{Entity, World};
+use empire_sim::{
+    engine::{Entity, World},
+    math::atan2_milli_deg,
+};
 
-use super::runner::EntityView;
+use super::runner::{ActorLook, EntityView};
 
 const DEATH_TICKS: u32 = SIM_TPS * 2;
 
@@ -57,7 +60,84 @@ pub(super) fn project(entity: &Entity, definition: &EntityDef, model_index: u32)
         build_permille: construction_progress(entity, definition),
         carrying,
         death_tick: None,
+        look: ActorLook::Plain,
     }
+}
+
+pub(super) fn building_look(world: &World, entity: &Entity, definition: &EntityDef) -> ActorLook {
+    if definition.kind != EntityKind::Building {
+        return ActorLook::Plain;
+    }
+    if let Some(stage) = world.temple_appearance_stage(entity) {
+        ActorLook::Stage(stage)
+    } else if world.foundry_appearance_cold(entity) {
+        ActorLook::Cold
+    } else {
+        ActorLook::Plain
+    }
+}
+
+/// Only an anchor already in the sorted live projection can reveal a prisoner;
+/// neither remembered temples nor the prisoner's own saved position count.
+pub(super) fn append_captives(
+    world: &World,
+    models: &BTreeMap<String, u32>,
+    out: &mut Vec<EntityView>,
+) -> bool {
+    let live_count = out.len();
+    let mut rows: BTreeMap<u32, (EntityView, Vec<EntityView>)> = BTreeMap::new();
+    for (id, owner, former_owner, anchor_id, kneeling) in world.captive_appearance_records() {
+        let Ok(index) = out[..live_count].binary_search_by_key(&anchor_id, |actor| actor.id) else {
+            continue;
+        };
+        let anchor = out[index];
+        let Some(unit) = world.entities.get(id).filter(|unit| unit.hp > 0) else {
+            continue;
+        };
+        let mut actor = project(unit, world.get_def_for_entity(unit), models[&unit.def_id]);
+        actor.look = ActorLook::Captive {
+            kneeling,
+            former_owner,
+        };
+        actor.owner_id = owner;
+        actor.activity = Activity::Idle;
+        actor.carrying = None;
+        if kneeling {
+            rows.entry(anchor_id)
+                .or_insert_with(|| (anchor, Vec::new()))
+                .1
+                .push(actor);
+        } else {
+            position_captive(&mut actor, &anchor, -600, 0);
+            actor.facing_milli_deg = anchor.facing_milli_deg;
+            if anchor.activity == Activity::Move {
+                actor.activity = Activity::Move;
+            }
+            out.push(actor);
+        }
+    }
+    for (temple, prisoners) in rows.into_values() {
+        // The registry iterates captive IDs in order, so the line is stable between ticks.
+        let half_span = (prisoners.len() as i64 - 1) * 350;
+        let forward = i64::from(temple.radius_milli) + 350;
+        for (slot, mut actor) in prisoners.into_iter().enumerate() {
+            let side = slot as i64 * 700 - half_span;
+            position_captive(&mut actor, &temple, forward, side);
+            actor.facing_milli_deg = atan2_milli_deg(temple.y - actor.y, temple.x - actor.x);
+            out.push(actor);
+        }
+    }
+    out.len() != live_count
+}
+
+fn position_captive(actor: &mut EntityView, anchor: &EntityView, forward: i64, side: i64) {
+    // Simulation facing is +x at 0°, +y at 90°. Keep offsets in millitiles.
+    let (sin, cos) = (f64::from(anchor.facing_milli_deg) / 1_000.0)
+        .to_radians()
+        .sin_cos();
+    actor.x = anchor.x + (cos * forward as f64 - sin * side as f64).round() as i32;
+    actor.y = anchor.y + (sin * forward as f64 + cos * side as f64).round() as i32;
+    actor.z = anchor.z;
 }
 
 pub(super) fn construction_progress(entity: &Entity, definition: &EntityDef) -> Option<i32> {

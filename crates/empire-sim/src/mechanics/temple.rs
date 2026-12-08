@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 use super::{Mechanics, capture, civilization_rules, rules, solar};
 use crate::{
     economy::{contains, spend},
-    engine::World,
+    engine::{Entity, World},
     math::StateHasher,
 };
 
@@ -32,6 +32,25 @@ pub(crate) fn busy(world: &World, building: u32) -> bool {
         .mechanics
         .as_ref()
         .is_some_and(|m| m.temple_projects.contains_key(&building))
+}
+
+impl World {
+    /// Only completed upgrades change the model; a newly built temple starts at stage one.
+    pub fn temple_appearance_stage(&self, entity: &Entity) -> Option<u8> {
+        let state = self.mechanics.as_ref()?;
+        let rule = state
+            .seats
+            .get(&entity.owner_id)?
+            .mechanics
+            .staged_building
+            .as_ref()?;
+        if entity.hp <= 0 || !entity.is_complete || entity.def_id != rule.building_def_id {
+            return None;
+        }
+        // The validated rules contain at most one upgrade per advancing age.
+        let level = state.temple_levels.get(&entity.id).copied().unwrap_or(0);
+        Some(level as u8 + 1)
+    }
 }
 
 pub(crate) fn order(world: &mut World, cmd: &SimCommand) -> bool {

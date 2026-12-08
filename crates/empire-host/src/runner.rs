@@ -22,6 +22,19 @@ use empire_sim::{
 
 pub type PendingSaveList = Arc<Mutex<Option<Vec<DesktopHudSaveSlot>>>>;
 
+/// Appearance of an observed actor; never part of authoritative simulation state.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, serde::Deserialize, serde::Serialize)]
+pub enum ActorLook {
+    #[default]
+    Plain,
+    Captive {
+        kneeling: bool,
+        former_owner: i32,
+    },
+    Stage(u8),
+    Cold,
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct EntityView {
     pub id: u32,
@@ -34,6 +47,7 @@ pub struct EntityView {
     pub radius_milli: i32,
     pub facing_milli_deg: i32,
     pub activity: DesktopEntityActivity,
+    pub look: ActorLook,
     pub hp_permille: i32,
     pub build_permille: Option<i32>,
     pub carrying: Option<ResourceType>,
@@ -54,6 +68,7 @@ impl Default for EntityView {
             radius_milli: 0,
             facing_milli_deg: 0,
             activity: DesktopEntityActivity::Idle,
+            look: ActorLook::Plain,
             hp_permille: 1_000,
             build_permille: None,
             carrying: None,
@@ -76,6 +91,9 @@ pub struct RememberedView {
     pub z: f32,
     pub facing_deg: f32,
     pub build_permille: Option<i32>,
+    /// Frozen at the last observation. Saves from before looks were recorded have no variant.
+    #[serde(default)]
+    pub look: ActorLook,
 }
 
 mod remembered_definition {

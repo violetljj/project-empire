@@ -47,6 +47,26 @@ pub(crate) fn held(world: &World, id: u32) -> bool {
         .is_some_and(|m| m.captives.contains_key(&id))
 }
 
+impl World {
+    /// Captives are projected at their anchor rather than as ordinary garrisoned actors.
+    pub fn is_registered_captive(&self, id: u32) -> bool {
+        held(self, id)
+    }
+
+    /// (Captive, captor seat, former seat, anchor, kneeling), in stable captive ID order.
+    /// The escort remains the anchor en route even after it has picked a destination altar.
+    pub fn captive_appearance_records(
+        &self,
+    ) -> impl Iterator<Item = (u32, i32, i32, u32, bool)> + '_ {
+        self.mechanics.iter().flat_map(|state| {
+            state.captives.iter().filter_map(|(&id, c)| {
+                let anchor = c.escort.or(c.altar)?;
+                Some((id, c.owner, c.former, anchor, c.escort.is_none()))
+            })
+        })
+    }
+}
+
 /// Intercept damage before the death/kill hooks. An escort can take one prisoner at a time.
 pub(crate) fn try_hit(world: &mut World, source: u32, target: u32, damage: i32) -> bool {
     let Some(attacker) = world.entities.get(source) else {
