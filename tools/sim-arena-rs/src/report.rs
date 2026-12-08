@@ -58,12 +58,21 @@ pub struct SeatResult {
     pub first_attack_tick: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub first_main_attack_tick: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sacred_clock: Option<SacredClock>,
     pub age_ticks: BTreeMap<String, u32>,
     pub samples: Vec<Sample>,
     pub deaths: BTreeMap<String, u32>,
     pub losses_by_def: BTreeMap<String, u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mechanics: Option<MechanicsUsage>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SacredClock {
+    pub first_tick: u32,
+    pub active_ticks: u32,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
