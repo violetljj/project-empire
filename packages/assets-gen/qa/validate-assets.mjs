@@ -17,18 +17,23 @@ function inspectBuilding(bytes, entry) {
   const doc = JSON.parse(bytes.toString('utf8', 20, 20 + jsonSize));
   const base = 28 + jsonSize;
   const mat = doc.materials[0];
+  // Most atlases have three maps. A constant source glow gets an isolated
+  // UV0 emission mask; legacy texture-authored glow reuses the base map on UV2.
+  const emission = mat.emissiveTexture;
+  const separateEmission = emission?.index === 3 && (emission.texCoord ?? 0) === 0;
+  const sharedEmission = emission?.index === 0 && emission.texCoord === 2;
+  const mapCount = separateEmission ? 4 : 3;
   const audit = doc.asset?.extras?.empireBuildingAtlas;
   const meshNodes = doc.nodes.filter(node => node.mesh !== undefined);
   if (!audit || !/^[0-9a-f]{64}$/u.test(audit.sourceSha256) || doc.materials.length !== 1 ||
-      mat.name !== 'MAT_BUILDING_ATLAS' || mat.doubleSided !== false || doc.images.length !== 3 ||
-      doc.textures.length !== 3 || doc.meshes.length !== meshNodes.length) {
-    throw new Error('Expected a shared three-map single-sided building atlas with source provenance');
+      mat.name !== 'MAT_BUILDING_ATLAS' || mat.doubleSided !== false || doc.images.length !== mapCount ||
+      doc.textures.length !== mapCount || doc.meshes.length !== meshNodes.length) {
+    throw new Error('Expected a shared single-sided building atlas with source provenance');
   }
   const pbr = mat.pbrMetallicRoughness;
   if (pbr.baseColorTexture.index !== 0 || mat.normalTexture.index !== 1 ||
       pbr.metallicRoughnessTexture.index !== 2 || mat.occlusionTexture?.index !== 2 ||
-      mat.occlusionTexture?.texCoord !== 1 || (mat.emissiveTexture &&
-        (mat.emissiveTexture.index !== 0 || mat.emissiveTexture.texCoord !== 2)) ||
+      mat.occlusionTexture?.texCoord !== 1 || (emission && !separateEmission && !sharedEmission) ||
       (mat.alphaMode !== undefined && (mat.alphaMode !== 'MASK' || mat.alphaCutoff !== 0.5))) {
     throw new Error('Invalid PBR layout or alpha mask on the shared atlas');
   }
@@ -36,7 +41,7 @@ function inspectBuilding(bytes, entry) {
     const view = doc.bufferViews[image.bufferView];
     const start = base + (view.byteOffset ?? 0);
     if (doc.textures[i].source !== i || image.mimeType !== 'image/png' ||
-        bytes.toString('hex', start, start + 8) !== '89504e470d0a1a0a') throw new Error('Expected three embedded PNG atlases');
+        bytes.toString('hex', start, start + 8) !== '89504e470d0a1a0a') throw new Error('Expected embedded PNG atlases');
     return [bytes.readUInt32BE(start + 16), bytes.readUInt32BE(start + 20)];
   });
   if (dims.some(([width, height]) => width !== dims[0][0] || height !== dims[0][1] || !width || !height)) {
@@ -74,7 +79,7 @@ function inspectBuilding(bytes, entry) {
         indices.count % 3 || ![5123, 5125].includes(indices.componentType)) {
       throw new Error('Invalid building mask, surface wear or index layout');
     }
-    for (const channel of ['TEXCOORD_0', 'TEXCOORD_1', ...(mat.emissiveTexture ? ['TEXCOORD_2'] : [])]) {
+    for (const channel of ['TEXCOORD_0', 'TEXCOORD_1', ...(sharedEmission ? ['TEXCOORD_2'] : [])]) {
       const uv = resolveAccessor(attributes[channel]);
       if (uv.count !== position.count || uv.type !== 'VEC2') throw new Error(`Invalid ${channel}`);
       for (let i = 0; i < position.count * 2; i++) {
@@ -103,7 +108,7 @@ function inspectBuilding(bytes, entry) {
   if (entry) {
     if (['east_asia', 'desert_oasis', 'nordic_viking', 'meso_sun', 'ironforge_guild', 'byzantine_med'].includes(entry.archStyle)) {
       if (drawnTriangles > 6000 || Math.max(...dims[0]) > 2048) {
-        throw new Error(`Regional atlas budget: ${drawnTriangles}/6000 drawn triangles, ${dims[0].join('×')} atlas (max 2048)`);
+        throw new Error(`Regional atlas budget: ${drawnTriangles}/6000 drawn triangles, ${dims[0].join('脳')} atlas (max 2048)`);
       }
     }
     if (totalFronts > modelBudget(entry).hardLimit || (entry.expectsTeamColor && !hasTeamColor)) {

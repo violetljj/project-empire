@@ -2,9 +2,9 @@
   "formatVersion": 1,
   "assetId": "v2_horse_ore_cart_ironforge_guild",
   "blenderVersion": "5.3.0",
-  "sourceSha256": "8b4575c0b262479c5ff2674457ec46893d6c41158b0b7e2526040dc89251b003",
+  "sourceSha256": "3bc3d10113ab25f71b13a4c7e7580b8d6eab26df7b70c29d6a5db4a95f5a165f",
   "fps": 30,
-  "vertices": 5708,
+  "vertices": 6843,
   "frames": 111,
   "primitives": [
     {
@@ -13,7 +13,7 @@
       "primitive": 0,
       "positionAccessor": 0,
       "vertexOffset": 0,
-      "vertexCount": 5708,
+      "vertexCount": 6843,
       "isTeamColor": false,
       "teamColorAttribute": "COLOR_0.r"
     }
@@ -46,8 +46,8 @@
     "layout": "x=vertexIndex%width, y=(vertexIndex/width)*frames+frameIndex"
   },
   "textureBytes": {
-    "positions.png": 700231,
-    "normals.png": 917969
+    "positions.png": 696588,
+    "normals.png": 915746
   },
   "gpuBytesRgba16PlusRg16": 10911744,
   "clips": [
@@ -62,13 +62,13 @@
       "maxMidpointPositionErrorMm": 0.7592079639434814,
       "maxMidpointNormalErrorDegrees": 3.0571078919356136,
       "midpointNormalSamples": {
-        "total": 416684,
+        "total": 499539,
         "above10Degrees": 0,
         "above45Degrees": 0,
         "above90Degrees": 0
       },
       "worstMidpointNormalSample": {
-        "vertexId": 2402,
+        "vertexId": 2398,
         "timeSeconds": 1.65,
         "triangleAreaMm2": 22.017900466918945
       },
@@ -86,18 +86,18 @@
       "maxMidpointPositionErrorMm": 6.305685997009277,
       "maxMidpointNormalErrorDegrees": 62.954626428988725,
       "midpointNormalSamples": {
-        "total": 205488,
+        "total": 246348,
         "above10Degrees": 12,
         "above45Degrees": 3,
         "above90Degrees": 0
       },
       "worstMidpointNormalSample": {
-        "vertexId": 1153,
+        "vertexId": 1160,
         "timeSeconds": 0.08333333333333334,
         "triangleAreaMm2": 527.8443603515625
       },
       "endpointPositionDeltaMm": 0.0001273155794478953,
-      "endpointPositionP95Mm": 5.972094731987454e-05
+      "endpointPositionP95Mm": 6.664002285106108e-05
     }
   ],
   "transitionSnapFromEndToStart": {
@@ -108,17 +108,17 @@
       },
       "walk": {
         "maxMm": 200.87832641601562,
-        "p95Mm": 133.6759796142578
+        "p95Mm": 125.43641662597656
       }
     },
     "walk": {
       "idle": {
         "maxMm": 200.87832641601562,
-        "p95Mm": 133.6759796142578
+        "p95Mm": 125.43641662597656
       },
       "walk": {
         "maxMm": 0.0001273155794478953,
-        "p95Mm": 5.972094731987454e-05
+        "p95Mm": 6.664002285106108e-05
       }
     }
   },
