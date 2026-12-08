@@ -1,14 +1,14 @@
 //! Buildings that change model with a mechanic's state (main agent, TASK-274 part 4 contract).
 //!
-//! The 曦阳 sun pyramid grows a course for each stage consecrated: level L of the seat's temple shows
-//! `v2_<key>_<style>_stage<L+1>`, stage 1 being the bare base. A 赤铁 foundry waiting for ore or
-//! charcoal stands cold: `v2_<key>_<style>_cold`. State comes from the local seat's HUD payload
-//! (`mechanics.temples`, `mechanics.chain.foundries`), so another seat's buildings keep their plain
-//! model. A missing state model keeps the plain one, so the assets can land after this code.
+//! The 曦阳 sun pyramid grows a course for each stage consecrated: `Stage(n)` shows
+//! `v2_<key>_<style>_stage<n>`, stage 1 being the bare base. A 赤铁 foundry waiting for ore or
+//! charcoal stands cold: `v2_<key>_<style>_cold`. The state is the actor view's look (TASK-278), so
+//! every viewer who can see the building sees it, and a building in fog keeps the look it had when last
+//! seen. A missing state model keeps the plain one, so the assets can land after this code.
 use bevy::prelude::*;
 use bevy::world_serialization::WorldAssetRoot;
 use empire_client_core::HostRuntime;
-use empire_contracts::generated::{DesktopHudFoundryStatus, DesktopHudMechanics};
+use empire_host::runner::ActorLook;
 
 use super::actors::{v2_exists, ActorMark};
 use super::feedback::BuildingModel;
@@ -34,14 +34,10 @@ pub(super) fn look(key: &str, style: Option<&str>, plain: &str) -> Option<StateL
 }
 
 /// The model a building should show in its mechanic's current state.
-fn wanted(look: &StateLook, id: u32, mechanics: Option<&DesktopHudMechanics>) -> String {
-    let temple = mechanics.and_then(|m| m.temples.as_ref()).and_then(|t| t.iter().find(|t| t.entity_id == id));
-    let cold = mechanics.and_then(|m| m.chain.as_ref()).and_then(|c| c.foundries.iter().find(|f| f.entity_id == id)).is_some_and(|f| {
-        matches!(f.status, DesktopHudFoundryStatus::WaitingOre | DesktopHudFoundryStatus::WaitingCharcoal)
-    });
-    let state = match (temple, cold) {
-        (Some(temple), _) => Some(format!("stage{}", temple.level.max(0) + 1)),
-        (None, true) => Some("cold".to_owned()),
+fn wanted(look: &StateLook, state: ActorLook) -> String {
+    let state = match state {
+        ActorLook::Stage(stage) => Some(format!("stage{}", stage.max(1))),
+        ActorLook::Cold => Some("cold".to_owned()),
         _ => None,
     };
     state.map(|state| path(&look.stem, &state)).filter(|p| v2_exists(p)).unwrap_or_else(|| look.plain.clone())
@@ -57,9 +53,14 @@ pub(super) fn restate(
 ) {
     let Some(runtime) = runtime else { return };
     let sample = runtime.sample_view();
-    let mechanics = sample.current.mechanics.as_ref();
+    let current = &sample.current;
+    let seen = |id: u32| {
+        let live = current.entities.binary_search_by_key(&id, |e| e.id).ok().map(|i| current.entities[i].look);
+        live.or_else(|| current.remembered.iter().find(|r| r.id == id).map(|r| r.look))
+    };
     for (root, mark, mut look, mut building) in &mut buildings {
-        let path = wanted(&look, mark.id, mechanics);
+        let Some(state) = seen(mark.id) else { continue };
+        let path = wanted(&look, state);
         if path == look.path {
             continue;
         }
