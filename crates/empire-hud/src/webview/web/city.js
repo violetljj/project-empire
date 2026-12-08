@@ -9,6 +9,8 @@
 //   workers/<buildingId>/priority/<low|normal|high>
 // Without them the rows are read-only.
 
+import { realmAdvice } from './realm-advice.js';
+
 const NEED_ZH = { food: '缺粮', market: '离市集太远', protection: '没有防护' };
 const STOP_ZH = { blocked: '道路被堵，货送不出去', sheltered: '居民在避难', no_workers: '没有人上岗' };
 const RESIDENT_ZH = { idle: '待命', working: '上工中', hauling: '搬运中', drafted: '征召中', sheltered: '避难中' };
@@ -40,7 +42,7 @@ export function createCity({ hudIcon, esc, put, putHtml }) {
   const detail = $('advisor-detail');
   let opened = true;
   try { opened = localStorage.getItem('empire.advisor.open') !== '0'; } catch { /* storage may be denied */ }
-  toggle.innerHTML = `${hudIcon('advisor')}<span>城市顾问</span><small></small><i aria-hidden="true"></i>`;
+  toggle.innerHTML = `${hudIcon('advisor')}<span>顾问</span><small></small><i aria-hidden="true"></i>`;
   toggle.addEventListener('click', () => {
     opened = !opened;
     try { localStorage.setItem('empire.advisor.open', opened ? '1' : '0'); } catch { /* not kept */ }
@@ -52,6 +54,8 @@ export function createCity({ hudIcon, esc, put, putHtml }) {
     const out = [];
     const c = state.residentCounts ?? {};
     if (c.sheltered > 0) out.push({ tone: 'alarm', text: `${c.sheltered} 名居民在避难，相关建筑停工。敌军撤走后他们会自己回岗。` });
+    // The civilisation's own engine (realm-advice.js), at most two lines, ahead of the city's needs.
+    out.push(...realmAdvice(state).slice(0, 2));
     const gaps = [...(state.needGaps ?? [])].sort((a, b) => b.houses - a.houses);
     for (const gap of gaps) {
       const n = gap.houses;
@@ -71,9 +75,11 @@ export function createCity({ hudIcon, esc, put, putHtml }) {
     toggle.setAttribute('aria-expanded', String(opened));
     detail.hidden = !opened;
     const needs = (state.needGaps ?? []).length;
-    put(toggle.querySelector('small'), needs ? `${needs} 项需求` : '安定');
-    guide.dataset.tone = (state.residentCounts?.sheltered ?? 0) > 0 ? 'alarm' : needs ? 'need' : 'calm';
-    if (opened) putHtml(detail.querySelector('ul'), advice(state).map(a => `<li${a.tone ? ` data-tone="${a.tone}"` : ''}>${esc(a.text)}</li>`).join(''));
+    const list = advice(state);
+    const stopped = list.some(a => a.tone === 'alarm');
+    put(toggle.querySelector('small'), needs ? `${needs} 项需求` : stopped ? '有停工' : list.some(a => a.tone === 'need') ? '有事待办' : '安定');
+    guide.dataset.tone = stopped ? 'alarm' : needs || list.some(a => a.tone === 'need') ? 'need' : 'calm';
+    if (opened) putHtml(detail.querySelector('ul'), list.map(a => `<li${a.tone ? ` data-tone="${a.tone}"` : ''}>${esc(a.text)}</li>`).join(''));
   }
 
   // ── Dossier rows ─────────────────────────────────────────────────────────────────────────────────

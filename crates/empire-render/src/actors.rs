@@ -16,6 +16,7 @@ use super::afloat::{self, Hull};
 use super::battlefield::ground_height;
 use super::canopy::{self, Canopy, CanopyInterior};
 use super::houses::{self, HouseLook};
+use super::state_models;
 use super::placeholder::{self, PlaceholderKit};
 use super::feedback::{self, BuildingModel, Construction, Corpse, FeedbackKit};
 use super::lab::{asset_root, Team, TEAM_COLOURS};
@@ -34,7 +35,7 @@ impl Plugin for ActorsPlugin {
                 .add_systems(Startup, (feedback::make_kit, placeholder::make_kit, afloat::make_kit))
                 .add_systems(
                     Update,
-                    (reset_map_actors.run_if(resource_exists_and_changed::<BattlefieldMap>), canopy::rebuild.run_if(resource_exists_and_changed::<BattlefieldMap>), load_unit_kinds, sync_actors, afloat::float_hulls, afloat::draw_wakes, canopy::shade_interior, houses::retier, feedback::measure_buildings, feedback::raise_buildings, feedback::sink_corpses).chain(),
+                    (reset_map_actors.run_if(resource_exists_and_changed::<BattlefieldMap>), canopy::rebuild.run_if(resource_exists_and_changed::<BattlefieldMap>), load_unit_kinds, sync_actors, afloat::float_hulls, afloat::draw_wakes, canopy::shade_interior, houses::retier, state_models::restate, feedback::measure_buildings, feedback::raise_buildings, feedback::sink_corpses).chain(),
                 );
         }
     }
@@ -572,6 +573,8 @@ fn sync_actors(
                 // The model is a child, so a building can rise out of the ground under fixed marks.
                 let shown = lod.unwrap_or_else(|| path.clone());
                 let house = house.map(|(style, tier)| HouseLook { style: style.to_owned(), tier, path: shown.clone() });
+                // A temple's stage or a cold foundry (`state_models.rs`).
+                let state = house.is_none().then(|| state_models::look(key, style.filter(|_| building), &path)).flatten();
                 let model = commands
                     .spawn((WorldAssetRoot(assets.load(GltfAssetLabel::Scene(0).from_asset(shown))), Transform::from_scale(Vec3::splat(scale))))
                     .id();
@@ -590,6 +593,8 @@ fn sync_actors(
                 }
                 if let Some(house) = house {
                     root.insert(house);
+                } else if let Some(state) = state {
+                    root.insert(state);
                 }
                 if building {
                     root.insert(BuildingModel { model, half, height: None });
