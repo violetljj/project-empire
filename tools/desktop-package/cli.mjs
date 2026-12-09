@@ -1,0 +1,45 @@
+import { execFileSync, spawnSync } from 'node:child_process';
+import { readFileSync, realpathSync } from 'node:fs';
+import { dirname, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { parseArgs } from 'node:util';
+import { inheritedLease, requireLease } from '../job-lock/queue.mjs';
+import { queueJob } from '../job-lock/run.mjs';
+
+const entry = fileURLToPath(import.meta.url);
+const source = realpathSync.native(resolve(dirname(entry), '../..'));
+const gitPath = (cwd, flag) => realpathSync.native(execFileSync('git',
+  ['rev-parse', '--path-format=absolute', flag], { cwd, encoding: 'utf8', windowsHide: true }).trim());
+const same = (a, b) => a.toLowerCase() === b.toLowerCase();
+
+async function main() {
+  const { values } = parseArgs({ options: { 'build-checkout': { type: 'string' }, help: { type: 'boolean', short: 'h' } } });
+  if (values.help) {
+    console.log('pnpm desktop:package [--build-checkout <checkout>]\nBuild the Windows x64 release in an exclusive job and archive this checkout’s desktop assets.');
+    return 0;
+  }
+  if (process.platform !== 'win32') throw new Error('The desktop release needs Windows x64.');
+  const build = realpathSync.native(resolve(values['build-checkout'] ?? source));
+  const common = gitPath(source, '--git-common-dir');
+  if (!same(common, gitPath(build, '--git-common-dir')) || !same(build, gitPath(build, '--show-toplevel'))) {
+    throw new Error('--build-checkout must be the root of another worktree of the same repository.');
+  }
+  if (!inheritedLease()) {
+    return queueJob('desktop portable release', [process.execPath, entry, '--build-checkout', build], { cwd: source, exclusive: true });
+  }
+  // A nested shared lease cannot upgrade in place or wait on itself.
+  await requireLease(true);
+  const lab = root => readFileSync(join(root, 'crates/empire-render/src/lab.rs'), 'utf8').replaceAll('\r\n', '\n');
+  if (!same(build, source) && lab(source) !== lab(build)) {
+    throw new Error('The build checkout has a different lab.rs; its asset_root would not represent this delivery.');
+  }
+  const target = join(dirname(common), 'target');
+  const child = spawnSync('python.exe', ['-B', join(dirname(entry), 'package.py'), source, build, target], {
+    cwd: source, windowsHide: true, stdio: 'inherit', env: { ...process.env, PYTHONUTF8: '1' },
+  });
+  if (child.error) throw child.error;
+  return child.status ?? 1;
+}
+
+try { process.exitCode = await main(); }
+catch (error) { console.error('[desktop-package]', error.message); process.exitCode = 1; }
