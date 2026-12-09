@@ -81,11 +81,21 @@ function summarize(report) {
     const navigationNames = ['index', 'prepare', 'traffic', 'steering', 'orca', 'contacts', 'apply', 'phaseBoundary'];
     const navigation = Object.fromEntries(navigationNames.map((key, i) =>
       [key, stats(window.navigationPartsNs.map(row => row[i]))]));
+    const aiNames = ['view', 'planning'];
+    const ai = Object.fromEntries(aiNames.map((key, i) => [key, stats(window.aiSeatsNs.map(
+      seats => Math.max(...seats.map(times => times[i])),
+    ))]));
+    const aiSpikes = window.samplesNs
+      .map((row, i) => ({
+        tick: window.ticks[0] + i, totalMs: row[0] / 1e6,
+        seatsMs: window.aiSeatsNs[i].map(parts => parts.map(ns => ns / 1e6)),
+      }))
+      .toSorted((a, b) => b.totalMs - a.totalMs).slice(0, 5);
     return {
       ticks: window.ticks, population: window.population, published: window.published, startHash: window.startHash, endHash: window.endHash,
       elapsedSeconds: window.elapsedNs / 1e9, ticksPerSecond, actualSpeed: ticksPerSecond / TPS,
       targetFraction: ticksPerSecond / TARGET, overBudget: work.filter(ns => ns > BUDGET).length,
-      metrics, publication, navigation,
+      metrics, publication, navigation, ai, aiSpikes,
     };
   });
   const e = perWindow.find(window => window.ticks[0] === 0);
@@ -134,6 +144,20 @@ function summarize(report) {
     ...Object.keys(l.navigation).map(key => '| ' + [key, fmt(e?.navigation[key].mean),
       fmt(l.navigation[key].mean), fmt(l.navigation[key].p99)].join(' | ') + ' |'),
     '',
+    '| 桌面 AI 子阶段（每 tick 最慢席） | 开局均值 | 后期均值 | 后期 P99 |',
+    '|---|---:|---:|---:|',
+    ...Object.keys(l.ai).map(key => '| ' + [key, fmt(e?.ai[key].mean),
+      fmt(l.ai[key].mean), fmt(l.ai[key].p99)].join(' | ') + ' |'),
+    '',
+    ...(report.ruleset === 'desktop_v1' ? [
+      '| AI 最慢 tick | AI 墙钟 ms | 席位 0–3：视图／规划 ms |',
+      '|---:|---:|---|',
+      ...l.aiSpikes.map(row => '| ' + [row.tick, fmt(row.totalMs),
+        row.seatsMs.map(parts => parts.map(fmt).join('／')).join('；')].join(' | ') + ' |'),
+      '',
+    ] : []),
+    '席位任务可能并行，视图和规划的最慢席不求和；Legacy 没有桌面副官的席位计时。',
+    '',
     '阶段未执行的 tick 记作 0。各阶段均值可加，百分位不可加。',
     '移动阶段计移动系统、避障与队列中的路径工作；分发阶段另计发令时同步进行的路径工作。',
     'AI 含准备决策视图；迷雾列只计权威迷雾更新。视图发布列还包含回放记账、视图交换和事件搬运。8× 以 60 Hz 模拟消费请求；无请求的 tick 跳过视图构建。',
@@ -168,6 +192,7 @@ if (values.quick) {
   writeFileSync(join(values.out, 'samples.json'), JSON.stringify(report));
   writeFileSync(join(values.out, 'summary.json'), JSON.stringify(perWindow, null, 2));
   const wall = report.wallSeconds.toFixed(3) + ' s';
-  writeFileSync(join(values.out, 'report.md'), markdown + '\n测量进程墙钟（含开局窗口、启动与存档恢复）：' + wall + '。\n');
+  const timeScope = values.late ? '启动与存档恢复' : '开局窗口、启动与存档恢复';
+  writeFileSync(join(values.out, 'report.md'), markdown + '\n测量进程墙钟（含' + timeScope + '）：' + wall + '。\n');
   console.log('[sim-profile] ' + join(values.out, 'report.md') + ' (' + wall + ')');
 }

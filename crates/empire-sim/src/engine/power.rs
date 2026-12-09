@@ -1,5 +1,6 @@
 use super::World;
 use empire_contracts::generated::*;
+use serde::Deserialize;
 use std::collections::BTreeMap;
 fn total(c: &ResourceBundle) -> i32 {
     c.food + c.wood + c.gold + c.stone
@@ -23,9 +24,7 @@ pub fn ratings(w: &World) -> BTreeMap<i32, PlayerPowerBreakdown> {
                 for id in &p.researched_tech_ids {
                     let cost = w
                         .table_row("techs", id)
-                        .and_then(|t| {
-                            serde_json::from_value::<ResourceBundle>(t["cost"].clone()).ok()
-                        })
+                        .and_then(|t| ResourceBundle::deserialize(&t["cost"]).ok())
                         .map_or(0, |v| total(&v));
                     r.technology += 45 + cost / 4;
                 }

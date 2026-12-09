@@ -214,11 +214,12 @@ impl EngineRunner {
         &mut self,
         commands: &[SimCommand],
         observe: impl FnMut(empire_sim::engine::TickStage),
+        observe_ai: &(dyn Fn(i32, empire_sim::engine::AiStage, bool) + Sync),
         boundary: impl FnOnce() -> T,
     ) -> T {
         self.tick_with(
             commands,
-            |engine, input| engine.step_with_phase_observer(input, observe),
+            |engine, input| engine.step_with_tick_observers(input, observe, observe_ai),
             boundary,
         )
     }
