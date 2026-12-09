@@ -2,7 +2,7 @@
   "formatVersion": 1,
   "assetId": "v2_mangonel_desert_oasis",
   "blenderVersion": "5.3.0",
-  "sourceSha256": "f46244b533896b52b8faa4e458b0298f4e082d78eaff0ea5252338e1a9ced31f",
+  "sourceSha256": "99ea0df35f4225fd1cca5fea595b8c35c78cecdefd7012f53bb1478ada1bbe59",
   "fps": 30,
   "vertices": 10866,
   "frames": 180,
@@ -46,8 +46,8 @@
     "layout": "x=vertexIndex%width, y=(vertexIndex/width)*frames+frameIndex"
   },
   "textureBytes": {
-    "positions.png": 1090783,
-    "normals.png": 1055019
+    "positions.png": 1090770,
+    "normals.png": 1054477
   },
   "gpuBytesRgba16PlusRg16": 26542080,
   "clips": [

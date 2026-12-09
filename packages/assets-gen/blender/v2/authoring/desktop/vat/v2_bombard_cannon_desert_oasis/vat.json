@@ -2,7 +2,7 @@
   "formatVersion": 1,
   "assetId": "v2_bombard_cannon_desert_oasis",
   "blenderVersion": "5.3.0",
-  "sourceSha256": "32b1e1c5e897a6c260035f69857b9515cc3122722d4a60ac0af30899b61b2ca1",
+  "sourceSha256": "34e15ecd68bccec82df4ed5678ff65788f5c6252dda84753b79c4a96b6432c34",
   "fps": 30,
   "vertices": 11019,
   "frames": 176,
@@ -46,8 +46,8 @@
     "layout": "x=vertexIndex%width, y=(vertexIndex/width)*frames+frameIndex"
   },
   "textureBytes": {
-    "positions.png": 1060611,
-    "normals.png": 1051287
+    "positions.png": 1060617,
+    "normals.png": 1051241
   },
   "gpuBytesRgba16PlusRg16": 25952256,
   "clips": [
