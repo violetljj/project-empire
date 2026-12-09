@@ -18,9 +18,7 @@ mod trade_watch;
 
 use std::collections::BTreeSet;
 
-use empire_contracts::generated::{
-    DesktopDelegation, EntityKind, ResourceBundle, SIM_TPS, SimCommand, VictoryMode,
-};
+use empire_contracts::generated::{EntityKind, ResourceBundle, SIM_TPS, SimCommand, VictoryMode};
 use serde::{Deserialize, Serialize};
 
 use crate::{
@@ -28,7 +26,7 @@ use crate::{
     regiments::config::RegimentRules,
 };
 
-use super::Seat;
+use super::{DecisionBeat, Seat};
 pub(super) use profile::Profiles;
 use profile::{Personality, Route};
 
@@ -82,17 +80,22 @@ pub(super) fn decide(
     seat: &mut Seat,
     view: &PlayerView,
     rules: &RegimentRules,
-    ready: DesktopDelegation,
-    release_army: bool,
+    beat: &DecisionBeat,
     visible_blockers: Option<&[u32]>,
     diplomacy_delegated: bool,
 ) -> Vec<SimCommand> {
-    let mut commands = seat.decide(view, rules, ready.clone(), release_army);
-    if release_army {
+    let mut commands = seat.decide(view, rules, beat);
+    let DecisionBeat {
+        ready,
+        release_army,
+        profile,
+    } = beat;
+    let protect_home = profile.protect_home(view.tick);
+    if *release_army {
         seat.hegemony.army = army::Orders::default();
         seat.hegemony.expedition = expedition::Expedition::default();
     }
-    let Some(policy) = seat.hegemony.personality else {
+    let Some(mut policy) = seat.hegemony.personality else {
         return commands;
     };
     if view.regions.is_none() || view.defeated || view.match_ended {
@@ -119,6 +122,11 @@ pub(super) fn decide(
             if hegemony.herd_recruits.contains(unit_def_id))
         });
     }
+    // These are a seat's planning preferences, not any of the victory thresholds.
+    policy.mobilize_ticks = policy.mobilize_ticks * profile.mobilize_percent / 100;
+    policy.stalemate_ticks = policy.stalemate_ticks * profile.mobilize_percent / 100;
+    policy.lead_permille += profile.hegemony_lead_delta;
+    policy.war_lead_permille += profile.hegemony_lead_delta;
     let mut intent =
         hegemony
             .strategy
@@ -139,7 +147,14 @@ pub(super) fn decide(
     if ready.diplomacy
         && let Some(rival) = intent.rival
     {
-        if let Some(declaration) = hegemony.strategy.declare(view, rival, intent.intercept) {
+        if !protect_home
+            && let Some(declaration) = hegemony.strategy.declare(
+                view,
+                rival,
+                intent.intercept,
+                profile.minimum_campaign_units,
+            )
+        {
             commands.push(declaration);
         }
         if intent.intercept {
@@ -169,7 +184,7 @@ pub(super) fn decide(
             _ => true,
         });
     }
-    if ready.military {
+    if ready.military && !protect_home {
         let tactical = if ready.economy && intent.is_stockpiling() && hegemony.army.planned(intent)
         {
             Vec::new()

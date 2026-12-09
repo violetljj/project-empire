@@ -10,6 +10,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::{engine::PlayerView, regiments::config::RegimentRules};
 
+use super::difficulty::Profile;
+
 use intel::{Battle, distance, point};
 pub use personality::Personality;
 use strategy::{Mission, choose, movement_target, reinforce, stationed};
@@ -17,7 +19,11 @@ use strategy::{Mission, choose, movement_target, reinforce, stationed};
 pub const DECISION_TICKS: u32 = 8;
 
 pub(super) fn decision_beat(tick: u32, owner: i32) -> bool {
-    (tick + (owner.max(0) as u32 % 2) * (DECISION_TICKS / 2)).is_multiple_of(DECISION_TICKS)
+    decision_beat_at(tick, owner, DECISION_TICKS)
+}
+
+pub(super) fn decision_beat_at(tick: u32, owner: i32, period: u32) -> bool {
+    (tick + (owner.max(0) as u32 % 2) * (period / 2)).is_multiple_of(period)
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -64,6 +70,19 @@ impl Controller {
     }
 
     pub fn decide(&mut self, view: &PlayerView, rules: &RegimentRules) -> Decision {
+        self.decide_at(
+            view,
+            rules,
+            Profile::for_level(empire_contracts::generated::AIDifficulty::Standard),
+        )
+    }
+
+    pub(super) fn decide_at(
+        &mut self,
+        view: &PlayerView,
+        rules: &RegimentRules,
+        profile: Profile,
+    ) -> Decision {
         let mut result = Decision::default();
         if view.defeated || view.match_ended {
             return result;
@@ -72,6 +91,7 @@ impl Controller {
         self.assignments
             .retain(|id, _| battle.own_regiments.iter().any(|group| group.id == *id));
         let guards = guards(&battle, self.personality);
+        let protect_home = profile.protect_home(view.tick);
         let mut claims = BTreeSet::new();
         if let Some(order) = reinforce(&battle, rules) {
             result.commands.push(order);
@@ -84,7 +104,7 @@ impl Controller {
                 rules,
                 self.personality,
                 prior.map(|entry| &entry.mission),
-                guards.contains(&group.id),
+                protect_home || guards.contains(&group.id),
                 &claims,
             );
             let Some(mission) = mission else { continue };
@@ -94,7 +114,9 @@ impl Controller {
             if let Mission::Capture(id, _) = &mission {
                 claims.insert(id.clone());
             }
-            if !will_issue(&battle, group, &mission, prior) {
+            if protect_home && battle.town.is_none()
+                || !will_issue(&battle, group, &mission, prior, profile)
+            {
                 continue;
             }
             if let Mission::Retreat(target) = &mission
@@ -145,12 +167,13 @@ fn will_issue(
     group: &RegimentView,
     next: &Mission,
     old: Option<&Assignment>,
+    profile: Profile,
 ) -> bool {
     let Some(old) = old else { return true };
     let elapsed = battle.view.tick - old.last_order;
     if let (Mission::Engage(a), Mission::Engage(b)) = (next, &old.mission)
-        && distance(a, b) <= 2400_i64.pow(2)
-        && elapsed < 160
+        && distance(a, b) <= profile.retarget_distance.pow(2)
+        && elapsed < profile.order_retry_ticks
     {
         return false;
     }
@@ -168,7 +191,7 @@ fn will_issue(
     {
         return false;
     }
-    elapsed >= 120
+    elapsed >= profile.order_retry_ticks * 3 / 4
 }
 
 fn issue(
