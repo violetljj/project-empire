@@ -63,4 +63,5 @@ fn place(w: &mut World, def: &str, owner: i32, x: i32, y: i32) -> u32 {
     )
     .unwrap_or_else(|e| panic!("place {def}: {e:?}"))
 }
+mod content;
 mod softlocks;
