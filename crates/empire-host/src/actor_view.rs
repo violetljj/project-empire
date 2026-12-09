@@ -41,7 +41,7 @@ pub(super) fn project(entity: &Entity, definition: &EntityDef, model_index: u32)
         x: entity.x,
         y: entity.y,
         z: entity.z,
-        radius_milli: definition.footprint.radius_milli.unwrap_or(
+        radius_milli: definition.footprint.radius_milli.unwrap_or_else(|| {
             entity
                 .footprint_tiles_x
                 .or(definition.footprint.tiles_x)
@@ -52,8 +52,8 @@ pub(super) fn project(entity: &Entity, definition: &EntityDef, model_index: u32)
                         .or(definition.footprint.tiles_y)
                         .unwrap_or(1),
                 )
-                * 500,
-        ),
+                * 500
+        }),
         facing_milli_deg: entity.facing_milli_deg,
         activity,
         hp_permille: permille(entity.hp, entity.max_hp),

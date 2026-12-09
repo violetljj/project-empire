@@ -77,7 +77,7 @@ function summarize(report) {
     const publication = Object.fromEntries(publicationNames.map((key, i) =>
       [key, stats(window.publicationPartsNs.map(row => row[i]))]));
     return {
-      ticks: window.ticks, population: window.population, startHash: window.startHash, endHash: window.endHash,
+      ticks: window.ticks, population: window.population, published: window.published, startHash: window.startHash, endHash: window.endHash,
       elapsedSeconds: window.elapsedNs / 1e9, ticksPerSecond, actualSpeed: ticksPerSecond / TPS,
       targetFraction: ticksPerSecond / TARGET, overBudget: work.filter(ns => ns > BUDGET).length,
       metrics, publication,
@@ -102,12 +102,12 @@ function summarize(report) {
     '使用原生模拟和宿主的 TickClock、视图发布、回放与事件路径；无 GPU、渲染、WebView2 或玩家指令。',
     '计时窗口之间不等待时钟、不构建未被消费的视图。目标 160 tick/s，每 tick 工作预算 6.25 ms。',
     '',
-    '| 窗口（游戏时间） | tick（左闭右开） | 样本 | 总人口 | 墙钟秒 | tick/s | 实际倍速 | 达到 8x 目标 | 超预算 tick | 起始哈希 | 终态哈希 |',
-    '|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|',
+    '| 窗口（游戏时间） | tick（左闭右开） | 样本 | 总人口 | 墙钟秒 | tick/s | 实际倍速 | 达到 8x 目标 | 超预算 tick | 发布帧数 | 起始哈希 | 终态哈希 |',
+    '|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|',
     ...[[early, e, '00:00–01:00'], [late, l, '64:00–72:00']].map(([window, result, label]) =>
       '| ' + [label, span(window), window.samplesNs.length, result.population.join('–'),
         fmt(result.elapsedSeconds), fmt(result.ticksPerSecond), fmt(result.actualSpeed),
-        (result.targetFraction * 100).toFixed(2) + '%', result.overBudget, result.startHash, result.endHash].join(' | ') + ' |'),
+        (result.targetFraction * 100).toFixed(2) + '%', result.overBudget, result.published, result.startHash, result.endHash].join(' | ') + ' |'),
     '',
     '## 分阶段工作耗时（ms/tick）',
     '',
@@ -122,7 +122,7 @@ function summarize(report) {
     '',
     '阶段未执行的 tick 记作 0。各阶段均值可加，百分位不可加。',
     '移动阶段计移动系统、避障与队列中的路径工作；分发阶段另计发令时同步进行的路径工作。',
-    'AI 含准备决策视图；迷雾列只计权威迷雾更新。视图发布列还包含回放记账、视图交换和事件搬运。',
+    'AI 含准备决策视图；迷雾列只计权威迷雾更新。视图发布列还包含回放记账、视图交换和事件搬运。8× 以 60 Hz 模拟消费请求；无请求的 tick 跳过视图构建。',
     '总工作时长不含主机等待时钟。实际倍速按整段墙钟计算，包含赶帧限制、休眠以及系统调度。',
     '',
   ].join('\n');
