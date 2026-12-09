@@ -73,8 +73,8 @@
     },
     "building.complete": {
       "variants": [
-        "sfx/building_complete_placeholder_1.ogg",
-        "sfx/building_complete_placeholder_2.ogg"
+        "sfx/building_complete_1.ogg",
+        "sfx/building_complete_2.ogg"
       ],
       "volume": 0.45,
       "pitchJitter": 0.04,
@@ -151,8 +151,8 @@
     },
     "age.up": {
       "variants": [
-        "sfx/age_up_placeholder_1.ogg",
-        "sfx/age_up_placeholder_2.ogg"
+        "sfx/age_up_1.ogg",
+        "sfx/age_up_2.ogg"
       ],
       "volume": 0.69,
       "pitchJitter": 0.018,
@@ -164,8 +164,8 @@
     },
     "alert.under_attack": {
       "variants": [
-        "sfx/alert_under_attack_placeholder_1.ogg",
-        "sfx/alert_under_attack_placeholder_2.ogg"
+        "sfx/alert_under_attack_1.ogg",
+        "sfx/alert_under_attack_2.ogg"
       ],
       "volume": 0.71,
       "pitchJitter": 0.023,
@@ -268,8 +268,8 @@
     },
     "select.villager": {
       "variants": [
-        "sfx/select_villager_placeholder_1.ogg",
-        "sfx/select_villager_placeholder_2.ogg"
+        "sfx/select_villager_1.ogg",
+        "sfx/select_villager_2.ogg"
       ],
       "volume": 0.489,
       "pitchJitter": 0.035,
@@ -281,8 +281,8 @@
     },
     "select.foot": {
       "variants": [
-        "sfx/select_foot_placeholder_1.ogg",
-        "sfx/select_foot_placeholder_2.ogg"
+        "sfx/select_foot_1.ogg",
+        "sfx/select_foot_2.ogg"
       ],
       "volume": 0.489,
       "pitchJitter": 0.035,
@@ -294,8 +294,8 @@
     },
     "select.mounted": {
       "variants": [
-        "sfx/select_mounted_placeholder_1.ogg",
-        "sfx/select_mounted_placeholder_2.ogg"
+        "sfx/select_mounted_1.ogg",
+        "sfx/select_mounted_2.ogg"
       ],
       "volume": 0.489,
       "pitchJitter": 0.035,
@@ -307,8 +307,8 @@
     },
     "select.siege": {
       "variants": [
-        "sfx/select_siege_placeholder_1.ogg",
-        "sfx/select_siege_placeholder_2.ogg"
+        "sfx/select_siege_1.ogg",
+        "sfx/select_siege_2.ogg"
       ],
       "volume": 0.489,
       "pitchJitter": 0.035,
@@ -320,8 +320,8 @@
     },
     "select.ship": {
       "variants": [
-        "sfx/select_ship_placeholder_1.ogg",
-        "sfx/select_ship_placeholder_2.ogg"
+        "sfx/select_ship_1.ogg",
+        "sfx/select_ship_2.ogg"
       ],
       "volume": 0.489,
       "pitchJitter": 0.035,
@@ -333,8 +333,8 @@
     },
     "select.building": {
       "variants": [
-        "sfx/select_building_placeholder_1.ogg",
-        "sfx/select_building_placeholder_2.ogg"
+        "sfx/select_building_1.ogg",
+        "sfx/select_building_2.ogg"
       ],
       "volume": 0.489,
       "pitchJitter": 0.035,
@@ -346,8 +346,8 @@
     },
     "order.move": {
       "variants": [
-        "sfx/order_move_placeholder_1.ogg",
-        "sfx/order_move_placeholder_2.ogg"
+        "sfx/order_move_1.ogg",
+        "sfx/order_move_2.ogg"
       ],
       "volume": 0.629,
       "pitchJitter": 0.025,
@@ -359,8 +359,8 @@
     },
     "order.attack": {
       "variants": [
-        "sfx/order_attack_placeholder_1.ogg",
-        "sfx/order_attack_placeholder_2.ogg"
+        "sfx/order_attack_1.ogg",
+        "sfx/order_attack_2.ogg"
       ],
       "volume": 0.629,
       "pitchJitter": 0.025,
@@ -372,8 +372,8 @@
     },
     "ui.click": {
       "variants": [
-        "sfx/ui_click_placeholder_1.ogg",
-        "sfx/ui_click_placeholder_2.ogg"
+        "sfx/ui_click_1.ogg",
+        "sfx/ui_click_2.ogg"
       ],
       "volume": 0.629,
       "pitchJitter": 0.045,
