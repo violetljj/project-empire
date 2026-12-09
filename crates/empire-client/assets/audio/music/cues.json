@@ -439,6 +439,76 @@
       "loopStartSample": 0,
       "loopEndSample": 1459864,
       "lufs": -18.0
+    },
+    {
+      "id": "byzantine_med.peace.1",
+      "file": "music/byzantine_med/peace_1.ogg",
+      "state": "peace",
+      "civ": "byzantine_med",
+      "loop": true,
+      "loopStartSample": 0,
+      "loopEndSample": 6160428,
+      "lufs": -17.9
+    },
+    {
+      "id": "byzantine_med.peace.2",
+      "file": "music/byzantine_med/peace_2.ogg",
+      "state": "peace",
+      "civ": "byzantine_med",
+      "loop": true,
+      "loopStartSample": 0,
+      "loopEndSample": 6152322,
+      "lufs": -18.0
+    },
+    {
+      "id": "byzantine_med.tension.1",
+      "file": "music/byzantine_med/tension_1.ogg",
+      "state": "tension",
+      "civ": "byzantine_med",
+      "loop": true,
+      "loopStartSample": 0,
+      "loopEndSample": 3450980,
+      "lufs": -18.0
+    },
+    {
+      "id": "byzantine_med.battle.1",
+      "file": "music/byzantine_med/battle_1.ogg",
+      "state": "battle",
+      "civ": "byzantine_med",
+      "loop": true,
+      "loopStartSample": 0,
+      "loopEndSample": 3441176,
+      "lufs": -18.0
+    },
+    {
+      "id": "byzantine_med.age_up.1",
+      "file": "music/byzantine_med/age_up_1.ogg",
+      "state": "age_up",
+      "civ": "byzantine_med",
+      "loop": false,
+      "loopStartSample": 0,
+      "loopEndSample": 354361,
+      "lufs": -18.0
+    },
+    {
+      "id": "byzantine_med.victory.1",
+      "file": "music/byzantine_med/victory_1.ogg",
+      "state": "victory",
+      "civ": "byzantine_med",
+      "loop": false,
+      "loopStartSample": 0,
+      "loopEndSample": 1495285,
+      "lufs": -18.0
+    },
+    {
+      "id": "byzantine_med.defeat.1",
+      "file": "music/byzantine_med/defeat_1.ogg",
+      "state": "defeat",
+      "civ": "byzantine_med",
+      "loop": false,
+      "loopStartSample": 0,
+      "loopEndSample": 1338422,
+      "lufs": -18.0
     }
   ]
 }
