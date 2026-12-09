@@ -128,6 +128,9 @@ def cliff_plan(kind, distance, depth):
 
 
 def layered_cliff(kind):
+    if kind in ("straight_v2","straight_v3"):
+        from task285_map_cliffs import straight_variant
+        return straight_variant(kind)
     rng = Random({"straight": 8957, "outer_corner": 9263, "end": 9857}[kind])
     shadow = stone("Fine streaks in layered slate", "terrain_dry_rock", color=(.96,.93,.85), bands=True)
     shelf = exposed_ledge()

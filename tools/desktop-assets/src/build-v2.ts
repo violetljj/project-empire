@@ -3,8 +3,8 @@ import { fileURLToPath } from 'node:url';
 import { BASE_CONTENT_PACK } from '../../../packages/data/src/index.js';
 import { assetsDir, detectBlenderBinary, runBlenderScript } from '../../../packages/assets-gen/src/blender-runtime.js';
 import {
-  authoredDesktopSource, desktopAnimalIds, desktopAuthoring, desktopBuildingFiles, desktopHumanIds, desktopRegimentIds,
-  desktopTerrainAuthoring, desktopTerrainModels,
+  authoredDesktopSource, desertSiegeRoles, desktopAnimalIds, desktopAuthoring, desktopBuildingFiles, desktopHumanIds, desktopRegimentIds,
+  desktopObjectiveModels, desktopTerrainAuthoring, desktopTerrainModels,
 } from '../../../packages/assets-gen/src/desktop-models.js';
 import { desktopLandUnitModels, desktopShipModels } from '../../../packages/assets-gen/src/v2/slice-units.js';
 import { fetchBlackwoodScans } from './blackwood-scans.js';
@@ -62,6 +62,14 @@ export async function buildVerticalSlice(ids: readonly string[]) {
   const animals = ids.length ? desktopAnimalIds.filter(id => ids.includes(id)) : desktopAnimalIds;
   if (animals.length) {
     runBlenderScript(blender, 'v2/author_land_animals.py', ['--output', desktopAuthoring, ...animals]);
+  }
+  const objectives = desktopObjectiveModels.filter(model => !ids.length || ids.includes(model.id));
+  if (objectives.length) {
+    runBlenderScript(blender, 'v2/task285_map.py', ['--output', desktopAuthoring, ...objectives.map(model => model.id)]);
+  }
+  const siege = desertSiegeRoles.filter(role => !ids.length || ids.includes(`v2_${role}_desert_oasis`));
+  if (siege.length) {
+    runBlenderScript(blender, 'v2/task285_desert_siege.py', [...siege, '--output', desktopAuthoring]);
   }
   const ships = desktopShipModels.filter(model => !ids.length || ids.includes(model.id));
   if (ships.length) {

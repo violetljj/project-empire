@@ -47,7 +47,9 @@ const desktopArmyModels = [
   'v2_camel_rider_steppe_nomad',
   'v2_standard_bearer_archer_west_europe', 'v2_standard_bearer_light_cavalry_steppe_nomad',
 ].map(id => ({ id, file: `models/v2/${id}.glb` }));
+export const desertSiegeRoles = ['mangonel', 'springald', 'bombard_cannon', 'trebuchet'] as const;
 const secondPairUnitModels = [
+  ...desertSiegeRoles.map(role => `v2_${role}_desert_oasis`),
   'v2_ward_official_east_asia', 'v2_trade_cart_desert_oasis',
   'v2_fishing_boat_east_asia', 'v2_transport_ship_east_asia',
   'v2_war_galley_east_asia', 'v2_fire_ship_east_asia',
@@ -225,9 +227,12 @@ export const desktopTerrainModels = desktopTerrainFamilies.flatMap(family => fam
   const id = `v2_${variant}`;
   return { id, file: `models/v2/${id}.glb`, source: resolve(desktopTerrainAuthoring, `${id}.glb`) };
 }));
+export const desktopObjectiveModels = ['v2_sacred_site', 'v2_relic'].map(id => ({
+  id, file: `models/v2/${id}.glb`, source: resolve(desktopAuthoring, `${id}.glb`),
+}));
 export const desktopAdditionalModels = [
   ...desktopRegimentModels, ...desktopArmyModels, ...secondPairUnitModels, ...thirdPairPilotUnits, ...fourthPairUnitModels,
-  ...desktopBuildingFiles, ...desktopTerrainModels, ...desktopShipFiles,
+  ...desktopBuildingFiles, ...desktopTerrainModels, ...desktopObjectiveModels, ...desktopShipFiles,
 ];
 
 export function authoredDesktopModel(file: string) {
@@ -236,5 +241,6 @@ export function authoredDesktopModel(file: string) {
 }
 
 export function authoredDesktopSource(file: string) {
-  return authoredDesktopModel(file) ?? desktopTerrainModels.find(entry => entry.file === file);
+  return authoredDesktopModel(file) ?? desktopTerrainModels.find(entry => entry.file === file)
+    ?? desktopObjectiveModels.find(entry => entry.file === file);
 }

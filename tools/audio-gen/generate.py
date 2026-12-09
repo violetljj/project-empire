@@ -16,6 +16,7 @@ from tempfile import TemporaryDirectory
 import zlib
 
 import feedback
+import task285_sfx
 
 RATE = 48_000
 TAU = math.tau
@@ -142,14 +143,16 @@ def encode(ffmpeg, pcm, dest, seed, gain_db=0.):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--ffmpeg", default="ffmpeg", help="FFmpeg executable with libvorbis")
-    parser.add_argument("--feedback-only", action="store_true", help="Rebuild only the nine selection/order/UI cues")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--feedback-only", action="store_true", help="Rebuild only the nine selection/order/UI cues")
+    mode.add_argument("--high-frequency-only", action="store_true", help="Rebuild the twelve production events from TASK-285")
     args = parser.parse_args()
     manifest = json.loads((AUDIO / "manifest.json").read_text(encoding="utf-8"))
     events = manifest["events"]
     # Write legacy effects first: the actual encoded unit.hit pair supplies the
     # energy reference for either a full rebuild or an incremental feedback run.
     for event, spec in events.items():
-        if args.feedback_only or event in feedback.EVENTS:
+        if args.feedback_only or args.high_frequency_only or event in task285_sfx.DURATION:
             continue
         for filename in spec["variants"]:
             seed = zlib.crc32(filename.encode("utf-8"))
@@ -163,15 +166,19 @@ def main():
     hit_gain = manifest["buses"][hit["bus"]] * hit["volume"]
     with TemporaryDirectory(dir=AUDIO) as temporary:
         draft = Path(temporary) / "draft.ogg"
-        for event in feedback.EVENTS:
+        selected = feedback.EVENTS if args.feedback_only else task285_sfx.DURATION
+        for event in selected:
             spec = events[event]
-            gain = manifest["buses"][spec["bus"]] * spec["volume"]
-            target = hit_db - 3 + 20*math.log10(hit_gain/gain)
-            for filename in spec["variants"]:
+            if event in feedback.EVENTS:
+                gain = manifest["buses"][spec["bus"]] * spec["volume"]
+                target = hit_db - 3 + 20*math.log10(hit_gain/gain)
+            else:
+                target = task285_sfx.NOTICE_LUFS[event]
+            for variant, filename in enumerate(spec["variants"], start=1):
                 dest = AUDIO / filename
                 dest.parent.mkdir(exist_ok=True, parents=True)
                 seed = zlib.crc32(filename.encode("utf-8"))
-                pcm = synthesize(event, seed)
+                pcm = task285_sfx.score(event, variant, seed)
                 encode(args.ffmpeg, pcm, draft, seed)
                 correction = target-feedback.measure(args.ffmpeg, draft)
                 encode(args.ffmpeg, pcm, draft, seed, correction)

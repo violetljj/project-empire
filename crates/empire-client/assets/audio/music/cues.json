@@ -229,6 +229,426 @@
       "loopStartSample": 0,
       "loopEndSample": 4320000,
       "lufs": -24
+    },
+    {
+      "id": "east_asia.peace.1",
+      "file": "music/east_asia/peace_1.ogg",
+      "state": "peace",
+      "civ": "east_asia",
+      "loop": true,
+      "loopStartSample": 0,
+      "loopEndSample": 5984416,
+      "lufs": -17.9
+    },
+    {
+      "id": "east_asia.peace.2",
+      "file": "music/east_asia/peace_2.ogg",
+      "state": "peace",
+      "civ": "east_asia",
+      "loop": true,
+      "loopStartSample": 0,
+      "loopEndSample": 6236391,
+      "lufs": -17.9
+    },
+    {
+      "id": "east_asia.tension.1",
+      "file": "music/east_asia/tension_1.ogg",
+      "state": "tension",
+      "civ": "east_asia",
+      "loop": true,
+      "loopStartSample": 0,
+      "loopEndSample": 3352381,
+      "lufs": -18.0
+    },
+    {
+      "id": "east_asia.battle.1",
+      "file": "music/east_asia/battle_1.ogg",
+      "state": "battle",
+      "civ": "east_asia",
+      "loop": true,
+      "loopStartSample": 0,
+      "loopEndSample": 3342857,
+      "lufs": -17.9
+    },
+    {
+      "id": "east_asia.age_up.1",
+      "file": "music/east_asia/age_up_1.ogg",
+      "state": "age_up",
+      "civ": "east_asia",
+      "loop": false,
+      "loopStartSample": 0,
+      "loopEndSample": 345718,
+      "lufs": -17.9
+    },
+    {
+      "id": "east_asia.victory.1",
+      "file": "music/east_asia/victory_1.ogg",
+      "state": "victory",
+      "civ": "east_asia",
+      "loop": false,
+      "loopStartSample": 0,
+      "loopEndSample": 1454949,
+      "lufs": -17.9
+    },
+    {
+      "id": "east_asia.defeat.1",
+      "file": "music/east_asia/defeat_1.ogg",
+      "state": "defeat",
+      "civ": "east_asia",
+      "loop": false,
+      "loopStartSample": 0,
+      "loopEndSample": 1302568,
+      "lufs": -18.0
+    },
+    {
+      "id": "desert_oasis.peace.1",
+      "file": "music/desert_oasis/peace_1.ogg",
+      "state": "peace",
+      "civ": "desert_oasis",
+      "loop": true,
+      "loopStartSample": 0,
+      "loopEndSample": 5960089,
+      "lufs": -17.9
+    },
+    {
+      "id": "desert_oasis.peace.2",
+      "file": "music/desert_oasis/peace_2.ogg",
+      "state": "peace",
+      "civ": "desert_oasis",
+      "loop": true,
+      "loopStartSample": 0,
+      "loopEndSample": 6211040,
+      "lufs": -17.9
+    },
+    {
+      "id": "desert_oasis.tension.1",
+      "file": "music/desert_oasis/tension_1.ogg",
+      "state": "tension",
+      "civ": "desert_oasis",
+      "loop": true,
+      "loopStartSample": 0,
+      "loopEndSample": 3382114,
+      "lufs": -18.0
+    },
+    {
+      "id": "desert_oasis.battle.1",
+      "file": "music/desert_oasis/battle_1.ogg",
+      "state": "battle",
+      "civ": "desert_oasis",
+      "loop": true,
+      "loopStartSample": 0,
+      "loopEndSample": 3512195,
+      "lufs": -17.9
+    },
+    {
+      "id": "desert_oasis.age_up.1",
+      "file": "music/desert_oasis/age_up_1.ogg",
+      "state": "age_up",
+      "civ": "desert_oasis",
+      "loop": false,
+      "loopStartSample": 0,
+      "loopEndSample": 302711,
+      "lufs": -18.1
+    },
+    {
+      "id": "desert_oasis.victory.1",
+      "file": "music/desert_oasis/victory_1.ogg",
+      "state": "victory",
+      "civ": "desert_oasis",
+      "loop": false,
+      "loopStartSample": 0,
+      "loopEndSample": 1546935,
+      "lufs": -17.9
+    },
+    {
+      "id": "desert_oasis.defeat.1",
+      "file": "music/desert_oasis/defeat_1.ogg",
+      "state": "defeat",
+      "civ": "desert_oasis",
+      "loop": false,
+      "loopStartSample": 0,
+      "loopEndSample": 1471054,
+      "lufs": -18.0
+    },
+    {
+      "id": "nordic_viking.peace.1",
+      "file": "music/nordic_viking/peace_1.ogg",
+      "state": "peace",
+      "civ": "nordic_viking",
+      "loop": true,
+      "loopStartSample": 0,
+      "loopEndSample": 6005865,
+      "lufs": -17.9
+    },
+    {
+      "id": "nordic_viking.peace.2",
+      "file": "music/nordic_viking/peace_2.ogg",
+      "state": "peace",
+      "civ": "nordic_viking",
+      "loop": true,
+      "loopStartSample": 0,
+      "loopEndSample": 6160951,
+      "lufs": -17.9
+    },
+    {
+      "id": "nordic_viking.tension.1",
+      "file": "music/nordic_viking/tension_1.ogg",
+      "state": "tension",
+      "civ": "nordic_viking",
+      "loop": true,
+      "loopStartSample": 0,
+      "loopEndSample": 3440860,
+      "lufs": -18.1
+    },
+    {
+      "id": "nordic_viking.battle.1",
+      "file": "music/nordic_viking/battle_1.ogg",
+      "state": "battle",
+      "civ": "nordic_viking",
+      "loop": true,
+      "loopStartSample": 0,
+      "loopEndSample": 3483871,
+      "lufs": -18.0
+    },
+    {
+      "id": "nordic_viking.age_up.1",
+      "file": "music/nordic_viking/age_up_1.ogg",
+      "state": "age_up",
+      "civ": "nordic_viking",
+      "loop": false,
+      "loopStartSample": 0,
+      "loopEndSample": 383637,
+      "lufs": -18.0
+    },
+    {
+      "id": "nordic_viking.victory.1",
+      "file": "music/nordic_viking/victory_1.ogg",
+      "state": "victory",
+      "civ": "nordic_viking",
+      "loop": false,
+      "loopStartSample": 0,
+      "loopEndSample": 1244810,
+      "lufs": -18.0
+    },
+    {
+      "id": "nordic_viking.defeat.1",
+      "file": "music/nordic_viking/defeat_1.ogg",
+      "state": "defeat",
+      "civ": "nordic_viking",
+      "loop": false,
+      "loopStartSample": 0,
+      "loopEndSample": 1459864,
+      "lufs": -18.0
+    },
+    {
+      "id": "byzantine_med.peace.1",
+      "file": "music/byzantine_med/peace_1.ogg",
+      "state": "peace",
+      "civ": "byzantine_med",
+      "loop": true,
+      "loopStartSample": 0,
+      "loopEndSample": 6160428,
+      "lufs": -17.9
+    },
+    {
+      "id": "byzantine_med.peace.2",
+      "file": "music/byzantine_med/peace_2.ogg",
+      "state": "peace",
+      "civ": "byzantine_med",
+      "loop": true,
+      "loopStartSample": 0,
+      "loopEndSample": 6152322,
+      "lufs": -18.0
+    },
+    {
+      "id": "byzantine_med.tension.1",
+      "file": "music/byzantine_med/tension_1.ogg",
+      "state": "tension",
+      "civ": "byzantine_med",
+      "loop": true,
+      "loopStartSample": 0,
+      "loopEndSample": 3450980,
+      "lufs": -18.0
+    },
+    {
+      "id": "byzantine_med.battle.1",
+      "file": "music/byzantine_med/battle_1.ogg",
+      "state": "battle",
+      "civ": "byzantine_med",
+      "loop": true,
+      "loopStartSample": 0,
+      "loopEndSample": 3441176,
+      "lufs": -18.0
+    },
+    {
+      "id": "byzantine_med.age_up.1",
+      "file": "music/byzantine_med/age_up_1.ogg",
+      "state": "age_up",
+      "civ": "byzantine_med",
+      "loop": false,
+      "loopStartSample": 0,
+      "loopEndSample": 354361,
+      "lufs": -18.0
+    },
+    {
+      "id": "byzantine_med.victory.1",
+      "file": "music/byzantine_med/victory_1.ogg",
+      "state": "victory",
+      "civ": "byzantine_med",
+      "loop": false,
+      "loopStartSample": 0,
+      "loopEndSample": 1495285,
+      "lufs": -18.0
+    },
+    {
+      "id": "byzantine_med.defeat.1",
+      "file": "music/byzantine_med/defeat_1.ogg",
+      "state": "defeat",
+      "civ": "byzantine_med",
+      "loop": false,
+      "loopStartSample": 0,
+      "loopEndSample": 1338422,
+      "lufs": -18.0
+    },
+    {
+      "id": "meso_sun.peace.1",
+      "file": "music/meso_sun/peace_1.ogg",
+      "state": "peace",
+      "civ": "meso_sun",
+      "loop": true,
+      "loopStartSample": 0,
+      "loopEndSample": 6082645,
+      "lufs": -18.0
+    },
+    {
+      "id": "meso_sun.peace.2",
+      "file": "music/meso_sun/peace_2.ogg",
+      "state": "peace",
+      "civ": "meso_sun",
+      "loop": true,
+      "loopStartSample": 0,
+      "loopEndSample": 6200957,
+      "lufs": -18.0
+    },
+    {
+      "id": "meso_sun.tension.1",
+      "file": "music/meso_sun/tension_1.ogg",
+      "state": "tension",
+      "civ": "meso_sun",
+      "loop": true,
+      "loopStartSample": 0,
+      "loopEndSample": 3393939,
+      "lufs": -17.9
+    },
+    {
+      "id": "meso_sun.battle.1",
+      "file": "music/meso_sun/battle_1.ogg",
+      "state": "battle",
+      "civ": "meso_sun",
+      "loop": true,
+      "loopStartSample": 0,
+      "loopEndSample": 3477273,
+      "lufs": -17.9
+    },
+    {
+      "id": "meso_sun.age_up.1",
+      "file": "music/meso_sun/age_up_1.ogg",
+      "state": "age_up",
+      "civ": "meso_sun",
+      "loop": false,
+      "loopStartSample": 0,
+      "loopEndSample": 285606,
+      "lufs": -17.9
+    },
+    {
+      "id": "meso_sun.victory.1",
+      "file": "music/meso_sun/victory_1.ogg",
+      "state": "victory",
+      "civ": "meso_sun",
+      "loop": false,
+      "loopStartSample": 0,
+      "loopEndSample": 1447156,
+      "lufs": -18.0
+    },
+    {
+      "id": "meso_sun.defeat.1",
+      "file": "music/meso_sun/defeat_1.ogg",
+      "state": "defeat",
+      "civ": "meso_sun",
+      "loop": false,
+      "loopStartSample": 0,
+      "loopEndSample": 1376449,
+      "lufs": -18.0
+    },
+    {
+      "id": "ironforge_guild.peace.1",
+      "file": "music/ironforge_guild/peace_1.ogg",
+      "state": "peace",
+      "civ": "ironforge_guild",
+      "loop": true,
+      "loopStartSample": 0,
+      "loopEndSample": 5941973,
+      "lufs": -18.0
+    },
+    {
+      "id": "ironforge_guild.peace.2",
+      "file": "music/ironforge_guild/peace_2.ogg",
+      "state": "peace",
+      "civ": "ironforge_guild",
+      "loop": true,
+      "loopStartSample": 0,
+      "loopEndSample": 6192161,
+      "lufs": -18.0
+    },
+    {
+      "id": "ironforge_guild.tension.1",
+      "file": "music/ironforge_guild/tension_1.ogg",
+      "state": "tension",
+      "civ": "ironforge_guild",
+      "loop": true,
+      "loopStartSample": 0,
+      "loopEndSample": 3404255,
+      "lufs": -18.1
+    },
+    {
+      "id": "ironforge_guild.battle.1",
+      "file": "music/ironforge_guild/battle_1.ogg",
+      "state": "battle",
+      "civ": "ironforge_guild",
+      "loop": true,
+      "loopStartSample": 0,
+      "loopEndSample": 3446809,
+      "lufs": -18.0
+    },
+    {
+      "id": "ironforge_guild.age_up.1",
+      "file": "music/ironforge_guild/age_up_1.ogg",
+      "state": "age_up",
+      "civ": "ironforge_guild",
+      "loop": false,
+      "loopStartSample": 0,
+      "loopEndSample": 270685,
+      "lufs": -18.0
+    },
+    {
+      "id": "ironforge_guild.victory.1",
+      "file": "music/ironforge_guild/victory_1.ogg",
+      "state": "victory",
+      "civ": "ironforge_guild",
+      "loop": false,
+      "loopStartSample": 0,
+      "loopEndSample": 1360116,
+      "lufs": -18.0
+    },
+    {
+      "id": "ironforge_guild.defeat.1",
+      "file": "music/ironforge_guild/defeat_1.ogg",
+      "state": "defeat",
+      "civ": "ironforge_guild",
+      "loop": false,
+      "loopStartSample": 0,
+      "loopEndSample": 1596522,
+      "lufs": -18.1
     }
   ]
 }
