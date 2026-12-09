@@ -22,15 +22,30 @@ def ram_roof(byz):
     faces += [(i,i+10,i+11,i+1) for i in range(4)] + [(i+5,i+6,i+16,i+15) for i in range(4)]
     faces += [(0,5,15,10),(4,14,19,9)]
     mesh("Arched scale canopy" if byz else "Pitched oak canopy",points,faces,colour)
+    if byz:
+        binding = BRONZE
+    else:
+        from task280_guild_vehicle_iron import iron, rivet
+        binding = iron()
     for y in (-.350,-.145,.092,.333):
         tube("Gilded transverse rib" if byz else "Dark forged keeper",
-             [(x,y,z+.009) for x,z in section],.013,BRONZE if byz else IRON,sides=5)
+             [(x,y,z+.009) for x,z in section],.013,binding,sides=5)
+        if not byz:
+            for x,z in (section[1],section[-2]):
+                rivet((x,y,z+.019),(x,y,z+.028),.017)
     for side in (-1,1):
         board("Owner-colour valance",(side*half,0,.449),(.018,.657,.065),team_cloth())
 
 
 def cheek_plates(key,byz):
     z=.359 if key!="trebuchet" else .418
+    if not byz:
+        from task280_guild_vehicle_iron import black_prop, carriage, iron, worn
+        carriage(key)
+        if key == "bombard_cannon":
+            for piece in bpy.context.scene.objects:
+                if piece.name.startswith(("Retained carriage Mechanism","Painted black powder-cart mouth")):
+                    black_prop(piece)
     for side in (-1,1):
         x=side*.221
         if byz:
@@ -38,10 +53,10 @@ def cheek_plates(key,byz):
             spar("Oxblood centre of roundel",(x+side*.023,.111,z),(x+side*.038,.111,z),
                  .071,.039,plain("Cinnabar leather",(.365,.069,.040),.79),10)
         else:
-            board("Hammered corner iron",(x,.128,z),(.035,.246,.142),IRON)
+            board("Hammered corner iron",(x,.128,z),(.035,.246,.142),iron())
             for y in (.048,.211):
-                spar("Flush copper fastener",(x+side*.017,y,z+.014),(x+side*.025,y,z+.014),
-                     .019,.017,BRONZE,6)
+                spar("Peened iron fastener",(x+side*.017,y,z+.014),(x+side*.025,y,z+.014),
+                     .019,.017,worn(),6)
             bar("Brace across the cheeks",(x+side*.014,.026,z-.076),
                 (x+side*.014,.222,z+.065),.018,.021,DECK)
 
@@ -49,6 +64,7 @@ def cheek_plates(key,byz):
 def organ_face(groups):
     # Sculptural, sealed barrels in a wide cradle. These pieces only express
     # the recognisable repeating-pipe silhouette and move on the existing rig.
+    from task280_guild_vehicle_iron import black_prop
     _,pivot,parts=next(group for group in groups if group[0]=="Mechanism")
     for obj in parts:
         bpy.data.objects.remove(obj,do_unlink=True)
@@ -59,7 +75,7 @@ def organ_face(groups):
         x=(i-3)*.071
         start=(x,y+.084,z+.051)
         end=(x*1.11,y-.347-.045*cos(pi*(i-3)/6),z+.099)
-        parts.append(display_muzzle("Sealed organ-pipe silhouette",start,end,.032))
+        parts.append(black_prop(display_muzzle("Sealed organ-pipe silhouette",start,end,.032)))
     for yy in (-.181,.052):
         parts.append(bar("Copper keeper across pipes",(-.249,y+yy,z+.101),(.249,y+yy,z+.101),
                          .021,.020,BRONZE))
@@ -81,14 +97,16 @@ def trade_goods(byz):
             board("Gilded chest straps",(x,.555,.950),(.032,.386,.018),BRONZE)
         board("Seat-colour cloth over the lid",(.02,.555,.961),(.223,.382,.022),team_cloth())
     else:
+        from task280_guild_vehicle_iron import cart, iron
+        cart()
         for side in (-1,1):
             for i in range(3):
                 board("Billet beneath merchant frame",(side*.172,-.065+i*.204,.806),
                       (.267,.176,.174),DECK)
                 board("Bent iron bundle",(side*.172,-.065+i*.204,.923),
-                      (.245,.127,.042),IRON)
+                      (.245,.127,.042),iron())
         for i in range(3):
             spar("Lashed workshop blanks",(-.247,.506+i*.092,.813),(.247,.506+i*.092,.813),
-                 .044,.044,IRON,8)
+                 .044,.044,iron(),8)
         board("Guild inspection board",(0,.595,.878),(.315,.258,.024),team_cloth())
     ensign(.65,.75,1.20,True,x=-.29,l=.25)
