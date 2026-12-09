@@ -229,6 +229,76 @@
       "loopStartSample": 0,
       "loopEndSample": 4320000,
       "lufs": -24
+    },
+    {
+      "id": "east_asia.peace.1",
+      "file": "music/east_asia/peace_1.ogg",
+      "state": "peace",
+      "civ": "east_asia",
+      "loop": true,
+      "loopStartSample": 0,
+      "loopEndSample": 5984416,
+      "lufs": -17.9
+    },
+    {
+      "id": "east_asia.peace.2",
+      "file": "music/east_asia/peace_2.ogg",
+      "state": "peace",
+      "civ": "east_asia",
+      "loop": true,
+      "loopStartSample": 0,
+      "loopEndSample": 6236391,
+      "lufs": -17.9
+    },
+    {
+      "id": "east_asia.tension.1",
+      "file": "music/east_asia/tension_1.ogg",
+      "state": "tension",
+      "civ": "east_asia",
+      "loop": true,
+      "loopStartSample": 0,
+      "loopEndSample": 3352381,
+      "lufs": -18.0
+    },
+    {
+      "id": "east_asia.battle.1",
+      "file": "music/east_asia/battle_1.ogg",
+      "state": "battle",
+      "civ": "east_asia",
+      "loop": true,
+      "loopStartSample": 0,
+      "loopEndSample": 3342857,
+      "lufs": -17.9
+    },
+    {
+      "id": "east_asia.age_up.1",
+      "file": "music/east_asia/age_up_1.ogg",
+      "state": "age_up",
+      "civ": "east_asia",
+      "loop": false,
+      "loopStartSample": 0,
+      "loopEndSample": 345718,
+      "lufs": -17.9
+    },
+    {
+      "id": "east_asia.victory.1",
+      "file": "music/east_asia/victory_1.ogg",
+      "state": "victory",
+      "civ": "east_asia",
+      "loop": false,
+      "loopStartSample": 0,
+      "loopEndSample": 1454949,
+      "lufs": -17.9
+    },
+    {
+      "id": "east_asia.defeat.1",
+      "file": "music/east_asia/defeat_1.ogg",
+      "state": "defeat",
+      "civ": "east_asia",
+      "loop": false,
+      "loopStartSample": 0,
+      "loopEndSample": 1302568,
+      "lufs": -18.0
     }
   ]
 }
