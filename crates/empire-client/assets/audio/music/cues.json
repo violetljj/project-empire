@@ -509,6 +509,76 @@
       "loopStartSample": 0,
       "loopEndSample": 1338422,
       "lufs": -18.0
+    },
+    {
+      "id": "meso_sun.peace.1",
+      "file": "music/meso_sun/peace_1.ogg",
+      "state": "peace",
+      "civ": "meso_sun",
+      "loop": true,
+      "loopStartSample": 0,
+      "loopEndSample": 6082645,
+      "lufs": -18.0
+    },
+    {
+      "id": "meso_sun.peace.2",
+      "file": "music/meso_sun/peace_2.ogg",
+      "state": "peace",
+      "civ": "meso_sun",
+      "loop": true,
+      "loopStartSample": 0,
+      "loopEndSample": 6200957,
+      "lufs": -18.0
+    },
+    {
+      "id": "meso_sun.tension.1",
+      "file": "music/meso_sun/tension_1.ogg",
+      "state": "tension",
+      "civ": "meso_sun",
+      "loop": true,
+      "loopStartSample": 0,
+      "loopEndSample": 3393939,
+      "lufs": -17.9
+    },
+    {
+      "id": "meso_sun.battle.1",
+      "file": "music/meso_sun/battle_1.ogg",
+      "state": "battle",
+      "civ": "meso_sun",
+      "loop": true,
+      "loopStartSample": 0,
+      "loopEndSample": 3477273,
+      "lufs": -17.9
+    },
+    {
+      "id": "meso_sun.age_up.1",
+      "file": "music/meso_sun/age_up_1.ogg",
+      "state": "age_up",
+      "civ": "meso_sun",
+      "loop": false,
+      "loopStartSample": 0,
+      "loopEndSample": 285606,
+      "lufs": -17.9
+    },
+    {
+      "id": "meso_sun.victory.1",
+      "file": "music/meso_sun/victory_1.ogg",
+      "state": "victory",
+      "civ": "meso_sun",
+      "loop": false,
+      "loopStartSample": 0,
+      "loopEndSample": 1447156,
+      "lufs": -18.0
+    },
+    {
+      "id": "meso_sun.defeat.1",
+      "file": "music/meso_sun/defeat_1.ogg",
+      "state": "defeat",
+      "civ": "meso_sun",
+      "loop": false,
+      "loopStartSample": 0,
+      "loopEndSample": 1376449,
+      "lufs": -18.0
     }
   ]
 }
