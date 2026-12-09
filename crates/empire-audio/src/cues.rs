@@ -30,11 +30,28 @@ pub(crate) enum Accent {
     Defeat,
 }
 
+/// The local civilization's music group: its architecture style's own id, so a library added for it
+/// (TASK-285) plays without code changes.
 pub(crate) fn cue_civ(view: &WorldView) -> &'static str {
     match view.local_civilization.as_ref().map(|c| c.arch_style) {
         Some(ArchStyleId::WestEurope) => "west_europe",
         Some(ArchStyleId::SteppeNomad) => "steppe_nomad",
+        Some(ArchStyleId::EastAsia) => "east_asia",
+        Some(ArchStyleId::DesertOasis) => "desert_oasis",
+        Some(ArchStyleId::NordicViking) => "nordic_viking",
+        Some(ArchStyleId::ByzantineMed) => "byzantine_med",
+        Some(ArchStyleId::MesoSun) => "meso_sun",
+        Some(ArchStyleId::IronforgeGuild) => "ironforge_guild",
         _ => "shared",
+    }
+}
+
+/// A style with no tracks of its own for a state borrows the closest library that has them, so no
+/// civilization plays a silent match.
+fn kin(civ: &str) -> &'static str {
+    match civ {
+        "steppe_nomad" | "desert_oasis" => "steppe_nomad",
+        _ => "west_europe",
     }
 }
 
@@ -171,11 +188,10 @@ impl CueDeck {
     fn pick(&self, civ: &str, state: &str, biome: Option<usize>) -> Option<(usize, usize)> {
         let matches =
             |c: &Cue| c.state == state && biome.is_none_or(|b| biome_of(&c.id) == Some(b));
-        let selected_civ = if self.clips.iter().any(|c| c.civ == civ && matches(c)) {
-            civ
-        } else {
-            "shared"
-        };
+        let selected_civ = [civ, "shared", kin(civ)]
+            .into_iter()
+            .find(|group| self.clips.iter().any(|c| c.civ == *group && matches(c)))
+            .unwrap_or("shared");
         let choices = self
             .clips
             .iter()

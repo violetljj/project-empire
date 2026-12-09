@@ -7,7 +7,7 @@ use webview2_com::{
     CoTaskMemPWSTR, CreateCoreWebView2CompositionControllerCompletedHandler,
     CreateCoreWebView2EnvironmentCompletedHandler, Microsoft::Web::WebView2::Win32::*,
     NavigationCompletedEventHandler, NavigationStartingEventHandler,
-    NewWindowRequestedEventHandler, WebMessageReceivedEventHandler,
+    NewWindowRequestedEventHandler, ProcessFailedEventHandler, WebMessageReceivedEventHandler,
 };
 use windows::{
     Win32::{
@@ -52,14 +52,21 @@ fn page(lobby: bool) -> Page {
 
 /// Virtual hosts the HUD reads from: its own page, styles and script; the browser client's UI art,
 /// textures and fonts (reused as they are); and the client's assets, for rendered portraits.
+/// A packaged build keeps them beside the executable (`hud/`, `ui/`, `assets/`); a development build
+/// reads them from the source tree.
 fn hosts() -> [(&'static str, PathBuf); 3] {
     let crate_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-    let assets = std::env::var_os("BEVY_ASSET_ROOT")
-        .map_or_else(|| crate_dir.join("../empire-client"), PathBuf::from)
-        .join("assets");
+    let beside = std::env::current_exe().ok().and_then(|exe| exe.parent().map(PathBuf::from));
+    let pick = |name: &str, source: PathBuf| {
+        beside.as_ref().map(|dir| dir.join(name)).filter(|dir| dir.is_dir()).unwrap_or(source)
+    };
+    let assets = std::env::var_os("BEVY_ASSET_ROOT").map_or_else(
+        || pick("assets", crate_dir.join("../empire-client/assets")),
+        |root| PathBuf::from(root).join("assets"),
+    );
     [
-        ("hud.empire", crate_dir.join("src/webview/web")),
-        ("ui.empire", crate_dir.join("../../packages/client/public")),
+        ("hud.empire", pick("hud", crate_dir.join("src/webview/web"))),
+        ("ui.empire", pick("ui", crate_dir.join("../../packages/client/public"))),
         ("assets.empire", assets),
     ]
 }
@@ -218,6 +225,15 @@ impl Pending {
             settings.SetIsWebMessageEnabled(true)?;
 
             let mut token = 0;
+            let failed = self.message_outbox.clone();
+            webview.add_ProcessFailed(
+                &ProcessFailedEventHandler::create(Box::new(move |_, _| {
+                    bevy::log::warn!(target: "empire_client::hud::webview::native", "WebView2 HUD process failed; reloading the page");
+                    let _ = failed.send(HudMessage::Crashed);
+                    Ok(())
+                })),
+                &mut token,
+            )?;
             let routed = regions.clone();
             webview.add_WebMessageReceived(
                 &WebMessageReceivedEventHandler::create(Box::new(move |_, args| {

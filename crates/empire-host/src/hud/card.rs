@@ -35,6 +35,7 @@ pub(super) fn command_card(
     frame: &WorldView,
     view: &PlayerView,
     selected: &[&VisibleEntityView],
+    foreign: &[&VisibleEntityView],
     idle: &DesktopHudIdle,
     enabled: bool,
 ) -> Card {
@@ -44,7 +45,7 @@ pub(super) fn command_card(
         buttons: Vec::new(),
     };
     card.mechanics(selected);
-    card.fourth_pair(selected);
+    card.fourth_pair(selected, foreign);
     let queue = card.production(selected);
     card.workplace(selected);
     card.drafts(selected);

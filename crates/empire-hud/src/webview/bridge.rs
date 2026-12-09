@@ -35,6 +35,8 @@ pub(super) enum HudMessage {
     Graphics(GraphicsQuality),
     /// A freshly loaded page is listening: the map and state go to it from scratch.
     Ready,
+    /// The WebView's render process failed (sent by `native.rs`, never by a page).
+    Crashed,
     /// The lobby page's answer (`lobby.js`), passed to the host as it came: skirmish, lan or cancel.
     Lobby(Value),
 }

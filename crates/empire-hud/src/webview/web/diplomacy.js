@@ -226,7 +226,7 @@ export function createDiplomacy({ esc, send, crest, onLayout }) {
       return mine && !ours ? { g, tone: 'loss', text: verb(g) === '收回' ? `${g.name} 正被收回` : `${g.name} 告急` }
         : ours ? { g, tone: 'gain', text: `${verb(g)} ${g.name}` } : null;
     }).filter(Boolean).sort((a, b) => (a.tone === 'loss' ? -1 : 1) - (b.tone === 'loss' ? -1 : 1)).slice(0, 2);
-    const html = live.map(({ g, tone, text }) => `<button type="button" class="capture-strip" data-tone="${tone}"
+    const html = live.map(({ g, tone, text }) => `<button type="button" class="capture-strip hit" data-tone="${tone}"
         data-jump="${g.captureTile.x},${g.captureTile.y}" style="--fill:${(g.capture.progressPermille / 1000).toFixed(3)}">
         <span>${esc(text)}</span><b>${g.capture.contested ? '争夺中' : `${Math.round(g.capture.progressPermille / 10)}%`}</b></button>`).join('');
     if (strips.dataset.html !== html) { strips.dataset.html = html; strips.innerHTML = html; onLayout(); }

@@ -10,7 +10,8 @@
   #bottom-dock { --tile-size: 50px; --tile-gap: 6px; --deck-cols: 7; --kind-gap: 12px; }
 
   /* The word "指令" above the caps said nothing the caps do not. */
-  #command-panel .command-heading:has(> #command-title:only-child) { display: none; }
+  #command-panel .command-heading:has(> #vil-build-tabs[hidden]) { display: none; }
+  #command-panel .command-heading:has(> #vil-build-tabs:not([hidden])) #command-title { display: none; }
   #orders-dock:has(> #selection-panel:not([hidden])) > #command-panel:not([hidden]) { padding: 14px 14px 12px 16px; justify-content: flex-start; }
 
   /* Seven caps wide. hud.js breaks a row before a kind that would not fit (`.cmd-break`) and sets a kind

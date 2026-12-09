@@ -375,7 +375,10 @@ pub(super) fn spawn(commands: &mut Commands, field: &BattlefieldMap, assets: &As
         let prop = Prop::ALL[slot];
         (!used[slot].is_empty()).then(|| {
             ["", "_v2", "_v3"].map(|suffix| {
-                let path = format!("models/v2/v2_{}{suffix}.glb", prop.id());
+                // A variant not yet modelled falls back to the base prop instead of drawing nothing.
+                let path = Some(format!("models/v2/v2_{}{suffix}.glb", prop.id()))
+                    .filter(|path| crate::actors::v2_exists(path))
+                    .unwrap_or_else(|| format!("models/v2/v2_{}.glb", prop.id()));
                 let mesh: Handle<Mesh> = assets.load(GltfAssetLabel::Primitive { mesh: 0, primitive: 0 }.from_asset(path.clone()));
                 // bevy_pbr files a StandardMaterial beside each glTF material, under `<label>/std`.
                 let material: Handle<StandardMaterial> =

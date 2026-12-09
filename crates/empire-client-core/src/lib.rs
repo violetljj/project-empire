@@ -16,6 +16,11 @@ pub use order_echo::OrderEchoMode;
 pub use presentation::{BuildPreview, InputPresentation, InputPresentationReady, OrderEcho, OrderEchoKind};
 pub use runtime::HostRuntime;
 
+/// The WebView2 HUD is on unless `EMPIRE_WEBVIEW2_HUD=0` turns it off.
+pub fn webview_hud_enabled() -> bool {
+    std::env::var("EMPIRE_WEBVIEW2_HUD").as_deref() != Ok("0")
+}
+
 #[derive(Resource)]
 pub struct HostSettings {
     pub fake_units: usize,

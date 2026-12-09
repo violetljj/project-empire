@@ -22,7 +22,7 @@ use bevy::{
 };
 
 pub(super) fn install(app: &mut App, probe: bool) {
-    let with_hud = std::env::var("EMPIRE_WEBVIEW2_HUD").as_deref() == Ok("1");
+    let with_hud = empire_client_core::webview_hud_enabled();
     if probe {
         info!("EMPIRE_STARTUP phase=platform_probe_install");
         if with_hud {

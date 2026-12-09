@@ -79,6 +79,7 @@ export function createSession({ hudIcon, esc, send, live, onLayout }) {
   const alarm = document.createElement('button');
   alarm.type = 'button';
   alarm.id = 'btn-under-attack';
+  alarm.className = 'hit';
   alarm.hidden = true;
   alarm.innerHTML = `${hudIcon('statAtk')}<span>遇袭</span><span class="front-count" hidden></span><kbd aria-hidden="true">Tab</kbd>`;
   alarm.title = '定位最近遇袭处，连续点击轮切战线';
@@ -122,11 +123,12 @@ export function createSession({ hudIcon, esc, send, live, onLayout }) {
   ticker.removeAttribute('aria-live');
   const history = document.createElement('button');
   history.type = 'button';
-  history.className = 'battle-report-toggle';
+  history.className = 'battle-report-toggle hit';
   history.setAttribute('aria-controls', 'battle-report-list');
   history.innerHTML = `${hudIcon('techTab')}<span>战报</span><span class="battle-report-count" aria-hidden="true"></span>`;
   const list = document.createElement('div');
   list.id = 'battle-report-list';
+  list.className = 'hit';
   list.setAttribute('role', 'log');
   list.setAttribute('aria-live', 'polite');
   ticker.append(history, list);

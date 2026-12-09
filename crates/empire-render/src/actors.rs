@@ -69,7 +69,8 @@ struct Actors {
     by_id: BTreeMap<u32, Entity>,
     /// The definition each actor was built for. A steppe camp packs into a wagon and back under the same
     /// id, so a changed definition rebuilds the actor.
-    model_of: BTreeMap<u32, u32>,
+    /// The look each actor was built with; a new model or a new owner (a converted unit) rebuilds it.
+    model_of: BTreeMap<u32, (u32, i32)>,
     looks: BTreeMap<(u32, i32), Look>,
     missing: std::collections::BTreeSet<String>,
     first_seen: std::collections::BTreeSet<String>,
@@ -213,6 +214,11 @@ pub(super) fn v2_exists(path: &str) -> bool {
                 files.insert(format!("models/v2/{}", entry.file_name().to_string_lossy()));
             }
         }
+        for entry in std::fs::read_dir(root.join("models/nature")).into_iter().flatten().flatten() {
+            if entry.path().extension().is_some_and(|ext| ext == "glb") {
+                files.insert(format!("models/nature/{}", entry.file_name().to_string_lossy()));
+            }
+        }
         for entry in std::fs::read_dir(root.join("vat")).into_iter().flatten().flatten() {
             if entry.path().join("vat.json").is_file() {
                 files.insert(format!("vat/{}/vat.json", entry.file_name().to_string_lossy()));
@@ -273,14 +279,20 @@ fn scene_model(key: &str, id: u32, style: Option<&str>) -> Option<(String, f32)>
             let own = style.map(|style| format!("ox_cart_{style}")).filter(|name| v2_exists(&format!("models/v2/v2_{name}.glb")));
             (own.unwrap_or_else(|| "cart".to_owned()), 1.0)
         }
-        _ => {
-            let style = style?;
-            let base = if key == "town_center" { format!("town_center_{style}_dark") } else { format!("{key}_{style}") };
-            (base, 1.0)
-        }
+        _ => match style {
+            Some(style) if key == "town_center" => (format!("town_center_{style}_dark"), 1.0),
+            Some(style) => (format!("{key}_{style}"), 1.0),
+            None => (key.to_owned(), 1.0),
+        },
     };
     let path = format!("models/v2/v2_{name}.glb");
-    v2_exists(&path).then_some((path, scale))
+    if v2_exists(&path) {
+        return Some((path, scale));
+    }
+    // Map objectives and wildlife without a v2 model yet (sacred sites, relics, fish, lions) borrow the
+    // browser client's nature set rather than vanish (audit §五 P0-3; TASK-285 brings v2 models).
+    let nature = format!("models/nature/{key}.glb");
+    v2_exists(&nature).then_some((nature, 1.0))
 }
 
 /// Seat look-up: architecture style and team colour index for an owner.
@@ -413,7 +425,9 @@ fn load_unit_kinds(
 
 fn world_position(field: &BattlefieldMap, e: &EntityView) -> Vec3 {
     let (x, z) = (e.x as f32 / 1000.0, e.y as f32 / 1000.0);
-    Vec3::new(x, ground_height(&field.document, x, z), z)
+    // On a crossing a unit walks the deck, not the riverbed under it.
+    let y = crate::battlefield::deck_height(&field.document, x, z).unwrap_or_else(|| ground_height(&field.document, x, z));
+    Vec3::new(x, y, z)
 }
 
 /// Simulation facing (0° along +x, turning towards +y) as a yaw for models that face +Z.
@@ -498,7 +512,7 @@ fn sync_actors(
         let before = previous.entities.binary_search_by_key(&e.id, |p| p.id).ok().map(|i| &previous.entities[i]);
         let now = world_position(&field, e);
         let at = before.filter(|_| !memory).map_or(now, |p| world_position(&field, p).lerp(now, sample.alpha));
-        if !memory && actors.model_of.get(&e.id).is_some_and(|&model| model != look_key(e).0) {
+        if !memory && actors.model_of.get(&e.id).is_some_and(|&built| built != look_key(e)) {
             actors.model_of.remove(&e.id);
             if let Some(entity) = actors.by_id.remove(&e.id) {
                 commands.entity(entity).despawn();
@@ -647,9 +661,14 @@ fn sync_actors(
                 }
                 let load = e.carrying.map(|load| (load, feedback::spawn_load(&mut commands, &kit, unit, load)));
                 let actor = Actor { unit: true, clip, start, dying: e.activity == DesktopEntityActivity::Death, load, blocked: false, recoil_until: 0.0, pending: None };
-                let (low, high) = kind.bake.bounds;
-                let hull = Hull { half_length: (high.z - low.z) / 2.0, half_beam: (high.x - low.x) / 2.0 };
-                commands.entity(unit).insert((actor, hull, ActorMark::new(e, false, true, kind.bake.bounds.1.y)));
+                commands.entity(unit).insert((actor, ActorMark::new(e, false, true, kind.bake.bounds.1.y)));
+                // Only a ship rides the swell and leaves a wake; soldiers wading a ford stay upright.
+                let ship = current.player_view.as_deref().and_then(|view| view.resolved_defs.get(def_id.as_str()))
+                    .is_some_and(|def| def.tags.iter().any(|tag| tag == "ship"));
+                if ship {
+                    let (low, high) = kind.bake.bounds;
+                    commands.entity(unit).insert(Hull { half_length: (high.z - low.z) / 2.0, half_beam: (high.x - low.x) / 2.0 });
+                }
                 unit
             }
             Look::Placeholder => {
@@ -681,7 +700,7 @@ fn sync_actors(
             }
         };
         actors.by_id.insert(e.id, entity);
-        actors.model_of.insert(e.id, key.0);
+        actors.model_of.insert(e.id, key);
     }
 }
 
