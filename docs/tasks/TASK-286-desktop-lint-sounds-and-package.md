@@ -26,7 +26,7 @@
 
 ## 验收记录（第一至三批）
 
-- 体检 `pnpm data:lint --desktop` 在 E:tx 跑 3.0 秒，有 24 个错误、1 个警告。转出：21 项科技不可研、herd horse 模型映射交模拟线程（283 补充）；2 个 aura 钩子本来就在 283；`trade_waystation` 进第四批。
+- 体检 `pnpm data:lint --desktop` 在 `E:\rtx` 跑 3.0 秒，有 24 个错误、1 个警告。转出：21 项科技不可研、herd horse 模型映射交模拟线程（283 补充）；2 个 aura 钩子本来就在 283；`trade_waystation` 进第四批。
 - 21 个图标风格与现有剪影一致，通过。32 个音效沿用 285 的合成管线并做了响度对齐，通过。
 - 便携包能离开源码树运行，但有 11.70 GiB：PNG 5.3、GLB 3.6、KTX2 2.7，同一贴图常打了两种格式，浏览器时代的 `models/buildings` 与 `models/units` 也占 1.3。这个体积不能发行，所以续派第五批。
 

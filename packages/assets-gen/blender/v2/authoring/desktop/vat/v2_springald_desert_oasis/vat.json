@@ -2,7 +2,7 @@
   "formatVersion": 1,
   "assetId": "v2_springald_desert_oasis",
   "blenderVersion": "5.3.0",
-  "sourceSha256": "397bd55e3cec3146f31a4424cd406493126428466d2341a110abc595dbe3800d",
+  "sourceSha256": "a4af80b85d4b075303417641e9f0b2f22238fc040abb7579faf1f3ee9488601c",
   "fps": 30,
   "vertices": 11161,
   "frames": 164,
@@ -46,8 +46,8 @@
     "layout": "x=vertexIndex%width, y=(vertexIndex/width)*frames+frameIndex"
   },
   "textureBytes": {
-    "positions.png": 1057817,
-    "normals.png": 966501
+    "positions.png": 1057818,
+    "normals.png": 966467
   },
   "gpuBytesRgba16PlusRg16": 24182784,
   "clips": [
