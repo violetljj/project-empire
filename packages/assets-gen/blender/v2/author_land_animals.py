@@ -24,10 +24,11 @@ from finish import verify_glb
 from land_animal_motion import graze_motion, rest_motion, walk_motion
 from mesh import UV_SURFACE, activate
 from sheep_motion import clear_pose
+from task285_map import ANIMALS as MAP_ANIMALS, build as build_map_animal
 from units_build import TEXTURE_FILES, bake_vat, export_rigged, validate_unit
 
 
-ANIMALS = ("v2_ox", "v2_deer", "v2_camel", SHEEP_ID, *(f"v2_{key}" for key in PREDATORS), *HORSE_IDS)
+ANIMALS = ("v2_ox", "v2_deer", "v2_camel", SHEEP_ID, *(f"v2_{key}" for key in PREDATORS), *HORSE_IDS, *MAP_ANIMALS)
 AUTHORING = HERE / "authoring"
 
 
@@ -175,6 +176,9 @@ def publish_reviewed_sheep(output, model_only):
 
 
 def build(identity, sources, output, archive, model_only):
+    if identity in MAP_ANIMALS:
+        build_map_animal(identity,output,model_only)
+        return
     if identity == SHEEP_ID:
         publish_reviewed_sheep(output, model_only)
         return

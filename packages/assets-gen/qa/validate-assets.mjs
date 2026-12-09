@@ -5,6 +5,7 @@ import { modelBudget } from '../src/check-output.ts';
 import { desktopAdditionalModels, desktopBuildingModels } from '../src/desktop-models.ts';
 import { validateTerrainProps } from './terrain-props.mjs';
 import { validateVats } from './vat-bounds.mjs';
+import { audioRegistry, validateAudio } from './validate-audio.mjs';
 
 const buildings = new URL('../blender/v2/authoring/building-atlases/', import.meta.url);
 const registeredBuildings = new Map(desktopBuildingModels.map(entry => [entry.id, entry]));
@@ -151,11 +152,31 @@ async function validateBuildingAtlases(ids, quiet) {
   return Number(failures > 0);
 }
 
-const args = process.argv.slice(2);
-const models = await runValidator(args, undefined, desktopAdditionalModels);
-const { values } = parseArgs({ args, strict: false, allowPositionals: true, options: {
-  only: { type: 'string', multiple: true }, quiet: { type: 'boolean', short: 'q' },
-} });
-const ids = new Set(values.only?.flatMap(value => value.split(',').map(id => id.trim())));
-process.exitCode = Math.max(models, await validateVats(ids, values.quiet), await validateBuildingAtlases(ids, values.quiet),
-  await validateTerrainProps(ids, values.quiet));
+async function validateSelection(args) {
+  const { values } = parseArgs({ args, options: {
+    only: { type: 'string', multiple: true }, quiet: { type: 'boolean', short: 'q', default: false },
+  } });
+  const ids = new Set(values.only?.flatMap(value => value.split(',').map(id => id.trim())));
+  if (ids.has('')) throw new Error('--only expects a nonempty comma-separated list of asset IDs.');
+  const registry = await audioRegistry();
+  const audioIds = values.only ? [...ids].filter(id => registry.has(id)) : [...registry.keys()];
+  const modelIds = new Set([...ids].filter(id => !registry.has(id)));
+  let result = 0;
+  // An empty model filter means "all" to the original validators.
+  if (!values.only || modelIds.size) {
+    const modelArgs = values.only ? ['--only', [...modelIds].join(',')] : [];
+    if (values.quiet) modelArgs.push('--quiet');
+    result = Math.max(await runValidator(modelArgs, undefined, desktopAdditionalModels),
+      await validateVats(modelIds, values.quiet), await validateBuildingAtlases(modelIds, values.quiet),
+      await validateTerrainProps(modelIds, values.quiet));
+  }
+  if (audioIds.length) result = Math.max(result, await validateAudio(registry, audioIds, values.quiet));
+  return result;
+}
+
+try {
+  process.exitCode = await validateSelection(process.argv.slice(2));
+} catch (error) {
+  console.error(`[asset-validator] FAILED: ${error.message}`);
+  process.exitCode = 1;
+}
