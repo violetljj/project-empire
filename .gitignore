@@ -41,3 +41,4 @@ tools/perf-bench/out/
 # Desktop client assets are generated from the browser GLBs (tools/desktop-assets); audio is authored and tracked
 /crates/empire-client/assets/*
 !/crates/empire-client/assets/audio/
+tools/sim-arena-rs/target/

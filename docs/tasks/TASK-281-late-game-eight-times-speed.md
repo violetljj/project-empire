@@ -1,6 +1,8 @@
 # TASK-281 · 后期 8 倍速：把每 tick 工作压进 6.25 ms
 
-状态：2026-12-09 派发。负责人：Codex 模拟线程。主代理验收。做完接着做 [TASK-276](./TASK-276-ledger-timeouts-and-balance-pass.md) 第 4、5 段（平衡第二轮与汇报），联赛会因此跑得更快。
+状态：2026-12-09 派发，排在 [TASK-282](./TASK-282-desktop-rules-by-default.md) 之后。负责人：Codex 模拟线程。主代理验收。之后依次是 [TASK-283](./TASK-283-audit-exploits-and-softlocks.md) 和 [TASK-276](./TASK-276-ledger-timeouts-and-balance-pass.md) 第 4、5 段。
+
+**测哪套规则**：7a90a809 的计时量的是 Legacy。282 之后玩家默认走 `desktop_v1`，本单以 `desktop_v1` 为准：第 0 段先在 `desktop_v1` 下重测同一地图、种子和窗口，把新的终态哈希写进汇报，作为本单的不变量。下文 Legacy 的两个哈希继续当回归，不再是目标。
 
 ## 为什么
 
