@@ -223,6 +223,87 @@ pub(super) fn emergency_militia(view: &PlayerView, orders: &[SimCommand]) -> Opt
     })
 }
 
+pub(super) fn muster_siege(view: &PlayerView, orders: &[SimCommand]) -> Option<SimCommand> {
+    let city = view.desktop_city.as_ref()?;
+    if committing_resources(orders)
+        || view.own_entities.iter().any(|actor| {
+            actor.hp > 0
+                && (soldier(view, actor) && tagged(view, &actor.def_id, "siege")
+                    || actor
+                        .production_queue
+                        .iter()
+                        .any(|item| tagged(view, &item.id, "siege")))
+        })
+    {
+        return None;
+    }
+    let options = |producer: &EntityDef| {
+        producer
+            .production
+            .iter()
+            .flat_map(|production| &production.trainable_ids)
+            .filter_map(|id| view.resolved_defs.get(id))
+            .filter(|unit| {
+                tagged(view, &unit.id, "siege")
+                    && unit.age as u8 <= view.age as u8
+                    && !city.blocked.contains(&unit.id)
+            })
+            .collect::<Vec<_>>()
+    };
+    let mut building_started = false;
+    for actor in view.own_entities.iter().filter(|actor| actor.hp > 0) {
+        let Some(def) = view.resolved_defs.get(&actor.def_id) else {
+            continue;
+        };
+        let options = options(def);
+        if options.is_empty() {
+            continue;
+        }
+        building_started = true;
+        if actor.is_complete
+            && actor.production_queue.is_empty()
+            && let Some(unit) = options.into_iter().find(|unit| {
+                regiment_cost(unit)
+                    .or_else(|| unit.cost.clone())
+                    .is_some_and(|cost| contains(&view.resources, &cost))
+                    && view.population
+                        + unit.population_cost
+                            * unit.regiment.as_ref().map_or(1, |regiment| regiment.size)
+                        <= view.population_cap
+            })
+        {
+            return Some(SimCommand::Train {
+                player_id: view.player_id,
+                queued: None,
+                building_id: actor.id,
+                unit_def_id: unit.id.clone(),
+                count: 1,
+            });
+        }
+    }
+    if building_started {
+        return None;
+    }
+    let town = view.own_entities.iter().find(|actor| {
+        actor.hp > 0 && actor.is_complete && tagged(view, &actor.def_id, "town_center")
+    })?;
+    let producer = view.resolved_defs.values().find(|def| {
+        def.kind == EntityKind::Building
+            && def.age as u8 <= view.age as u8
+            && city.available.contains(&def.id)
+            && def
+                .cost
+                .as_ref()
+                .is_some_and(|cost| contains(&view.resources, cost))
+            && !options(def).is_empty()
+    })?;
+    let at = Vec2i {
+        x: town.x.div_euclid(1000),
+        y: town.y.div_euclid(1000),
+    };
+    build(view, producer, &at, 5..=8)
+}
+
 fn committing_resources(orders: &[SimCommand]) -> bool {
     orders.iter().any(|order| {
         matches!(

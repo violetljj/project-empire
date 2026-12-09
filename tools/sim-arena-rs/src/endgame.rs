@@ -1,5 +1,10 @@
 //! Read-only observer for the three regional victory routes. It never issues a command.
-use empire_contracts::generated::{EntityActionState, EntityKind, SimEvent, TermsKind};
+mod pressure;
+
+use empire_contracts::generated::{
+    DiplomaticStance, EntityActionState, EntityKind, PlunderMechanicRewardsTrigger, SIM_TPS,
+    SimCommand, SimEvent, TermsKind,
+};
 use empire_sim::engine::{Engine, Phase, TickSystem, World};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -11,6 +16,8 @@ pub(crate) struct Report {
     thresholds: Thresholds,
     seats: [Seat; 2],
     regions: Vec<Region>,
+    #[serde(default)]
+    pressure: pressure::Timeline,
     // Include rejected / outstanding offers: an offered cession is not a transfer.
     offers: BTreeMap<i32, Offer>,
 }
@@ -80,6 +87,14 @@ struct Seat {
     trade_samples: u32,
     #[serde(default)]
     max_collapse_ticks: u32,
+    #[serde(default)]
+    first_plunder_tick: Option<u32>,
+    #[serde(default)]
+    first_plunder_target: Option<String>,
+    #[serde(default)]
+    first_hostile_tick: Option<u32>,
+    #[serde(default)]
+    first_opening_raid_order_tick: Option<u32>,
 }
 
 #[derive(Default)]
@@ -100,6 +115,32 @@ impl Ledger {
         };
         for event in &world.events[start..] {
             match event {
+                SimEvent::PlunderAwarded {
+                    tick,
+                    player_id,
+                    target_id,
+                    ..
+                } if let Some(seat) = self.report.seats.get_mut(*player_id as usize)
+                    && seat.first_plunder_tick.is_none() =>
+                {
+                    seat.first_plunder_tick = Some(*tick);
+                    seat.first_plunder_target = world
+                        .entities
+                        .get(*target_id as u32)
+                        .map(|target| target.def_id.clone());
+                }
+                SimEvent::DiplomacyChanged {
+                    tick,
+                    player_id,
+                    target_player_id,
+                    stance: DiplomaticStance::Enemy,
+                } => {
+                    for id in [*player_id, *target_player_id] {
+                        if let Some(seat) = self.report.seats.get_mut(id as usize) {
+                            seat.first_hostile_tick.get_or_insert(*tick);
+                        }
+                    }
+                }
                 SimEvent::TermsOffered { tick, offer } => {
                     let beneficiary = if offer.subject_id == offer.from_player_id {
                         offer.to_player_id
@@ -145,6 +186,9 @@ impl Ledger {
     }
 
     fn step(&mut self, world: &World) {
+        if world.tick.is_multiple_of(60 * SIM_TPS) {
+            self.report.pressure.sample(world);
+        }
         let mut holding = [false; 2];
         for (id, seat) in self.report.seats.iter_mut().enumerate() {
             let Some(progress) = world.hegemony_progress(id as i32) else {
@@ -281,6 +325,7 @@ pub(super) struct Observer(Arc<Mutex<Ledger>>);
 
 pub(super) fn attach(engine: &mut Engine) -> Observer {
     let mut ledger = Ledger::default();
+    ledger.report.pressure.before(engine.world());
     if let Some(t) = engine.world().hegemony_targets() {
         ledger.report.thresholds = Thresholds {
             guarded_routes: t.guarded_trade_routes,
@@ -308,10 +353,62 @@ impl TickSystem for Observer {
 }
 
 impl Observer {
+    pub(super) fn opening_orders(&self, world: &World, commands: &[SimCommand]) {
+        let tick = world.tick.saturating_sub(1);
+        if tick >= 5 * 60 * SIM_TPS {
+            return;
+        }
+        let mut ledger = self.0.lock().expect("arena observer");
+        for command in commands {
+            let SimCommand::AttackTarget {
+                player_id,
+                entity_ids,
+                target_entity_id,
+                ..
+            } = command
+            else {
+                continue;
+            };
+            let Some(seat) = ledger.report.seats.get_mut(*player_id as usize) else {
+                continue;
+            };
+            let Some(target) = world.entities.get(*target_entity_id) else {
+                continue;
+            };
+            if seat.first_opening_raid_order_tick.is_some()
+                || target.owner_id < 0
+                || target.owner_id == *player_id
+                || !entity_ids.iter().any(|&id| {
+                    world.entities.get(id).is_some_and(|unit| {
+                        world
+                            .get_def_for_entity(unit)
+                            .tags
+                            .iter()
+                            .any(|tag| tag == "cavalry")
+                    })
+                })
+            {
+                continue;
+            }
+            if empire_sim::mechanics::civilization_mechanics(world, *player_id)
+                .and_then(|mechanics| mechanics.plunder)
+                .is_some_and(|plunder| {
+                    plunder.rewards.iter().any(|reward| {
+                        reward.trigger == PlunderMechanicRewardsTrigger::RaidResource
+                            && reward.target_def_ids.contains(&target.def_id)
+                    })
+                })
+            {
+                seat.first_opening_raid_order_tick = Some(tick);
+            }
+        }
+    }
+
     pub(super) fn finish(self, world: &World) -> Report {
         let mut ledger = self.0.lock().expect("arena observer");
         ledger.events(world);
         let report = &mut ledger.report;
+        report.pressure.after(world);
         // Spectator view: do not mistake one seat's fog memory for legal or actual control.
         report.regions = world
             .region_views(-1)

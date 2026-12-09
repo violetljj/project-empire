@@ -93,7 +93,7 @@ impl Expedition {
         reserved: &BTreeSet<u32>,
         blockers: &[u32],
     ) {
-        if view.age != AgeId::Imperial || view.treaty_remaining_ticks > 0 {
+        if (view.age != AgeId::Imperial && !settle_frontier) || view.treaty_remaining_ticks > 0 {
             return;
         }
         let order = if view.tick >= self.next_review {

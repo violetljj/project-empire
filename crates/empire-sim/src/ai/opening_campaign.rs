@@ -43,10 +43,10 @@ impl OpeningCampaign {
         budget: &mut OrderBudget<'_>,
         sight: &SightGrid,
         memory: &ScoutMemory,
-        treaty: bool,
+        defer_directives: bool,
     ) -> Briefing {
         let view = frame.view;
-        let mandate = (!treaty && view.military_delegated)
+        let mandate = (!defer_directives && view.military_delegated)
             .then(|| {
                 if let Some(mut inherited) = view.overlord_campaign.clone() {
                     inherited.initial_army_count = 0;

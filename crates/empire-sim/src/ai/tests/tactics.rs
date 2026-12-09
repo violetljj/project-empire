@@ -102,7 +102,7 @@ fn ts_tactics_and_scout_memory_on_filtered_views() {
         let mut strategy = StrategicIntentPlanner::default();
         let mut base_planner = BasePlanner::default();
         let mut history = OrderHistory::default();
-        let rules = difficulty_rules(case.difficulty);
+        let rules = ts_fixture_rules(case.difficulty);
         if case
             .turns
             .iter()

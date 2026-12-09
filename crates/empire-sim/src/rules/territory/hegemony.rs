@@ -10,6 +10,9 @@ use crate::{engine::World, math::StateHasher};
 use super::{Region, Territory, config::HegemonyThresholds, living, region_at};
 use crate::rules::diplomacy::sovereign;
 
+#[cfg(test)]
+mod tests;
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct HegemonyStatus {
     pub economic: bool,
@@ -38,6 +41,8 @@ struct Route {
     outbound: bool,
     visited: BTreeSet<usize>,
     last_leg: BTreeSet<usize>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    position: Option<(i32, i32)>,
 }
 
 impl Route {
@@ -47,16 +52,29 @@ impl Route {
             outbound,
             visited: BTreeSet::new(),
             last_leg: BTreeSet::new(),
+            position: None,
         }
     }
 
-    fn sample(&mut self, outbound: bool, at: usize, ends: [usize; 2]) {
-        if self.outbound != outbound {
+    fn sample(
+        &mut self,
+        outbound: bool,
+        at: usize,
+        ends: [usize; 2],
+        position: (i32, i32),
+    ) -> bool {
+        let traded = self.outbound != outbound;
+        let moved = self
+            .position
+            .replace(position)
+            .is_some_and(|old| old != position);
+        if traded {
             self.last_leg = std::mem::take(&mut self.visited);
             self.last_leg.extend(ends);
             self.outbound = outbound;
         }
         self.visited.insert(at);
+        traded || moved
     }
 }
 
@@ -119,11 +137,9 @@ impl Hegemony {
             .collect();
         let mut old_routes = std::mem::take(&mut self.routes);
         let mut guarded_routes = BTreeMap::new();
-        for cart in world
-            .entities
-            .iter()
-            .filter(|e| living(e) && e.garrisoned_in_id.is_none())
-        {
+        for cart in world.entities.iter().filter(|e| {
+            living(e) && e.action == EntityActionState::Trading && e.garrisoned_in_id.is_none()
+        }) {
             let (Some(home_id), Some(remote_id), Some(leg)) = (
                 cart.trade_home_market_id,
                 cart.trade_remote_market_id,
@@ -154,9 +170,11 @@ impl Hegemony {
                 .remove(&cart.id)
                 .filter(|route| route.markets == markets)
                 .unwrap_or_else(|| Route::new(markets, outbound));
-            route.sample(outbound, at, [home, remote]);
+            let working = route.sample(outbound, at, [home, remote], (cart.x, cart.y));
             let realm = sovereign(world, cart.owner_id);
-            if route.last_leg.len() >= 2 {
+            // An assigned trade command alone cannot keep the clock running:
+            // pathfinding can leave a Trading cart stationary before its next exchange.
+            if working && route.last_leg.len() >= 2 {
                 // A complete guarded route is worth its weakest stretch. Neither
                 // multiple occupied districts nor extra carts stack discounts.
                 let weight = route
@@ -353,6 +371,11 @@ impl Hegemony {
                 for &region in visited {
                     hash.write_int(region as i32);
                 }
+            }
+            if let Some((x, y)) = route.position {
+                hash.write_string("trade_position");
+                hash.write_int(x);
+                hash.write_int(y);
             }
         }
         hash.write_int(self.seats.len() as i32);

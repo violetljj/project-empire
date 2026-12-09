@@ -1,0 +1,281 @@
+use empire_contracts::generated::{
+    AdvancingAge, AgeId, CombatStance, DiplomaticStance, EntityActionState, EntityKind,
+    PlunderMechanic, PlunderMechanicRewardsTrigger, SIM_TPS, SimCommand, Vec2i,
+};
+use serde::{Deserialize, Serialize};
+use std::collections::{BTreeMap, BTreeSet};
+
+use crate::engine::{PlayerView, VisibleEntityView};
+
+use super::{
+    army,
+    objectives::{distance, point},
+    preparation, scout, soldier, tagged,
+};
+
+const SCOUT_TRIAL_TICKS: u32 = 18 * SIM_TPS;
+const RAID_REVIEW_TICKS: u32 = 4 * SIM_TPS;
+const MAX_RAIDERS: usize = 3;
+const RELIEF_UNITS: u8 = 6;
+
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
+#[serde(default)]
+pub(super) struct OpeningRaid {
+    members: BTreeSet<u32>,
+    visited: BTreeMap<u64, u32>,
+    survey: Option<(Vec2i, u32)>,
+    stances: BTreeMap<u32, CombatStance>,
+    next_review: u32,
+    next_muster: u32,
+    dispatched: bool,
+}
+
+impl OpeningRaid {
+    pub(super) fn members(&self) -> &BTreeSet<u32> {
+        &self.members
+    }
+
+    pub(super) fn orders(
+        &mut self,
+        view: &PlayerView,
+        economy_beat: bool,
+        diplomacy_delegated: bool,
+        commands: &mut Vec<SimCommand>,
+    ) {
+        if view.age != AgeId::Dark || !view.military_delegated || view.overlord_id.is_some() {
+            self.release(view, commands);
+            return;
+        }
+        let mut opening = Vec::new();
+        if economy_beat {
+            let plunder = view.desktop_city.as_ref().and_then(|city| {
+                let rule = city.rules.as_ref()?.plunder.as_ref()?;
+                let balance = city.mechanics.as_ref()?.plunder_balance;
+                rule.age_costs
+                    .iter()
+                    .any(|age| age.target_age == AdvancingAge::Feudal && age.plunder > balance)
+                    .then_some(rule)
+            });
+            if let Some(rule) = plunder {
+                self.plan(view, rule, diplomacy_delegated, commands, &mut opening);
+            } else {
+                self.release(view, &mut opening);
+            }
+        }
+        if !self.members.is_empty() {
+            // Preserve this patrol even on military-only beats or while its
+            // previous order is in flight. The rest of the army is unaffected.
+            commands.retain(|order| !army::conflicts(order, &self.members));
+        }
+        commands.extend(opening);
+    }
+
+    fn release(&mut self, view: &PlayerView, orders: &mut Vec<SimCommand>) {
+        for (&id, &stance) in &self.stances {
+            if view.own_entities.iter().any(|rider| {
+                rider.id == id && rider.hp > 0 && rider.stance == CombatStance::NoAttack
+            }) {
+                orders.push(SimCommand::SetStance {
+                    player_id: view.player_id,
+                    queued: None,
+                    entity_ids: vec![id],
+                    stance,
+                });
+            }
+        }
+        *self = Self::default();
+    }
+
+    fn plan(
+        &mut self,
+        view: &PlayerView,
+        rule: &PlunderMechanic,
+        diplomacy_delegated: bool,
+        existing: &[SimCommand],
+        orders: &mut Vec<SimCommand>,
+    ) {
+        let mut riders: Vec<_> = view
+            .own_entities
+            .iter()
+            .filter(|e| soldier(view, e) && tagged(view, &e.def_id, "cavalry"))
+            .collect();
+        if riders.is_empty() && self.dispatched {
+            // The Dark Age mount cannot be replaced from a Feudal stable.
+            // Muster a relief group using normal production, never a new unlock.
+            if view.tick >= self.next_muster {
+                self.next_muster = view.tick.saturating_add(6 * SIM_TPS);
+                if let Some(order) = preparation::mobilize(view, RELIEF_UNITS, existing, None) {
+                    orders.push(order);
+                }
+            }
+            riders.extend(
+                view.own_entities
+                    .iter()
+                    .filter(|actor| soldier(view, actor)),
+            );
+            if riders.len() < usize::from(RELIEF_UNITS)
+                && !riders.iter().any(|actor| self.members.contains(&actor.id))
+            {
+                self.members.clear();
+                return;
+            }
+        }
+        riders.sort_unstable_by_key(|rider| (!self.members.contains(&rider.id), rider.id));
+        riders.truncate(MAX_RAIDERS);
+        self.members = riders.iter().map(|rider| rider.id).collect();
+        let Some(lead) = riders.first() else { return };
+        if view.tick < self.next_review {
+            return;
+        }
+        self.next_review = view.tick.saturating_add(RAID_REVIEW_TICKS);
+        let player_id = view.player_id;
+        for rider in &riders {
+            if rider.stance != CombatStance::NoAttack {
+                self.stances.entry(rider.id).or_insert(rider.stance);
+                orders.push(SimCommand::SetStance {
+                    player_id,
+                    queued: None,
+                    entity_ids: vec![rider.id],
+                    stance: CombatStance::NoAttack,
+                });
+            }
+        }
+        let entity_ids = riders.iter().map(|actor| actor.id).collect();
+        let at = point(lead);
+        let defenses: Vec<_> = view
+            .visible_enemies
+            .iter()
+            .filter_map(|actor| {
+                let def = view.resolved_defs.get(&actor.def_id)?;
+                if !actor.is_complete || actor.hp <= 0 || def.kind != EntityKind::Building {
+                    return None;
+                }
+                let range = def
+                    .combat
+                    .as_ref()?
+                    .weapons
+                    .iter()
+                    .map(|w| w.max_range_milli)
+                    .max()?;
+                Some((point(actor), range + 1500))
+            })
+            .collect();
+        let covered = |position: &Vec2i| {
+            defenses
+                .iter()
+                .any(|(at, radius)| distance(at, position) <= i64::from(*radius).pow(2))
+        };
+        if view.treaty_remaining_ticks == 0
+            && let Some(target) = raid_target(view, rule, lead, diplomacy_delegated, covered)
+        {
+            let enemy = view
+                .diplomacy
+                .get(&target.owner_id)
+                .copied()
+                .unwrap_or(DiplomaticStance::Enemy)
+                == DiplomaticStance::Enemy;
+            if !enemy {
+                orders.push(SimCommand::SetDiplomacy {
+                    player_id,
+                    target_player_id: target.owner_id,
+                    queued: None,
+                    stance: DiplomaticStance::Enemy,
+                });
+            }
+            if !enemy
+                || riders.iter().any(|rider| {
+                    rider.target_entity_id != Some(target.id)
+                        || !matches!(
+                            rider.action,
+                            EntityActionState::Moving | EntityActionState::Attacking
+                        )
+                })
+            {
+                self.dispatched = true;
+                orders.push(SimCommand::AttackTarget {
+                    player_id,
+                    queued: None,
+                    entity_ids,
+                    target_entity_id: target.id,
+                });
+            }
+            return;
+        }
+        if self.survey.as_ref().is_some_and(|(goal, until)| {
+            view.tick < *until
+                && distance(&at, goal) > 1500_i64.pow(2)
+                && lead.action == EntityActionState::Moving
+        }) {
+            return;
+        }
+        if let Some((previous, _)) = self.survey.take() {
+            let (x, y) = scout::tile(&previous);
+            self.visited.insert(scout::key(x, y), view.tick);
+        }
+        self.visited
+            .retain(|_, tick| view.tick.saturating_sub(*tick) < 120 * SIM_TPS);
+        let toward = view
+            .own_entities
+            .iter()
+            .find(|e| e.hp > 0 && tagged(view, &e.def_id, "town_center"))
+            .map_or((view.map_width / 2, view.map_height / 2), |town| {
+                let (x, y) = scout::tile(&point(town));
+                (view.map_width - x - 1, view.map_height - y - 1)
+            });
+        if let Some(target) = scout::frontier(view, scout::tile(&at), toward, &self.visited) {
+            self.survey = Some((target.clone(), view.tick.saturating_add(SCOUT_TRIAL_TICKS)));
+            orders.push(SimCommand::Move {
+                player_id,
+                queued: None,
+                entity_ids,
+                target,
+                formation: None,
+                line_end: None,
+                facing_milli_deg: None,
+            });
+        }
+    }
+}
+
+fn raid_target<'a>(
+    view: &'a PlayerView,
+    rule: &PlunderMechanic,
+    lead: &VisibleEntityView,
+    diplomacy_delegated: bool,
+    covered: impl Fn(&Vec2i) -> bool,
+) -> Option<&'a VisibleEntityView> {
+    view.visible_enemies
+        .iter()
+        .chain(&view.neutral_entities)
+        .filter(|actor| {
+            actor.hp > 0
+                && actor.owner_id >= 0
+                && (diplomacy_delegated && !view.diplomacy_locked
+                    || view
+                        .diplomacy
+                        .get(&actor.owner_id)
+                        .copied()
+                        .unwrap_or(DiplomaticStance::Enemy)
+                        == DiplomaticStance::Enemy)
+                && view.other_players.iter().any(|rival| {
+                    rival.player_id == actor.owner_id
+                        && rival.team != view.team
+                        && !rival.defeated
+                        && !view.mutually_allied(actor.owner_id)
+                })
+                && rule.rewards.iter().any(|reward| {
+                    reward.trigger == PlunderMechanicRewardsTrigger::RaidResource
+                        && reward.target_def_ids.contains(&actor.def_id)
+                })
+        })
+        .min_by_key(|actor| {
+            let at = point(actor);
+            (
+                lead.target_entity_id != Some(actor.id),
+                covered(&at),
+                actor.hp > 25,
+                distance(&point(lead), &at),
+                actor.id,
+            )
+        })
+}

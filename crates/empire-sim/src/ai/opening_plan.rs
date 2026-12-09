@@ -30,6 +30,7 @@ pub(super) struct OpeningCatalog<'a> {
 }
 
 pub(super) struct OpeningForecast<'a, 'operation> {
+    pub sacred_objective: Option<(u32, usize)>,
     pub age: Option<&'a AgeDef>,
     pub advancing: bool,
     pub operation: &'operation StrategicOperation,
@@ -52,6 +53,8 @@ pub(super) struct OpeningPlan<'a> {
     pub first_producer: Option<&'a EntityDef>,
     pub age_site: Option<&'a EntityDef>,
     pub civic: Option<&'a EntityDef>,
+    pub first_monastery: Option<&'a EntityDef>,
+    pub monk_goal: Option<usize>,
     pub counter_units: BTreeSet<String>,
     pub vulnerable_units: BTreeSet<String>,
     pub fort: Option<&'a Unit>,
@@ -71,6 +74,7 @@ impl<'a> OpeningPlan<'a> {
         forecast: OpeningForecast<'a, '_>,
     ) -> Self {
         let OpeningForecast {
+            sacred_objective,
             age,
             advancing,
             operation,
@@ -385,8 +389,28 @@ impl<'a> OpeningPlan<'a> {
         });
         let civic = threat
             .is_none()
-            .then(|| civic::project(frame, budget, options, posture, &own_ids))
+            .then(|| {
+                civic::project(
+                    frame,
+                    budget,
+                    options,
+                    posture,
+                    &own_ids,
+                    director.observed_victory_clock,
+                )
+            })
             .flatten();
+        let team_wonder = civic.filter(|def| has_tag(def, "wonder"));
+        let sacred_objective = sacred_objective.filter(|_| {
+            threat.is_none()
+                && !recent_recall
+                && matches!(view.age, AgeId::Castle | AgeId::Imperial)
+                && civic::observed_sacred_target(frame)
+        });
+        let first_monastery = sacred_objective
+            .filter(|(tick, _)| team_wonder.is_none() && view.tick >= *tick)
+            .and_then(|_| civic::first_monastery(frame, budget, options, &own_ids));
+        let civic = first_monastery.or(civic);
         let worker_cost = (workers < worker_goal as usize)
             .then(|| {
                 frame
@@ -516,11 +540,19 @@ impl<'a> OpeningPlan<'a> {
                     )
                 },
                 SpendingGoal {
-                    investment: signature.is_some(),
+                    investment: signature.is_some()
+                        || team_wonder.is_some()
+                        || first_monastery.is_some(),
                     ..goal(
                         cost(civic.or(signature)),
                         1,
-                        if posture == Posture::Sacred { 83 } else { 40 },
+                        if team_wonder.is_some() || first_monastery.is_some() {
+                            140
+                        } else if posture == Posture::Sacred {
+                            83
+                        } else {
+                            40
+                        },
                     )
                 },
                 goal(research.tech_cost.as_ref(), 1, 52),
@@ -537,7 +569,11 @@ impl<'a> OpeningPlan<'a> {
         let branch = opening_branch
             .or_else(|| choose_branch(frame, posture, age, &demand.weights, disabled));
         budget.protect(super::resource_priorities::Investment::new(
-            fort_bill.or(prerequisite.and(age_site)),
+            team_wonder
+                .or(first_monastery)
+                .or(fort_bill)
+                .or(prerequisite.and(age_site)),
+            first_monastery.is_some(),
             age_bill,
             view.resolved_defs.values(),
         ));
@@ -556,6 +592,8 @@ impl<'a> OpeningPlan<'a> {
             first_producer,
             age_site,
             civic,
+            first_monastery,
+            monk_goal: sacred_objective.map(|(_, count)| count),
             fort: fort.map(|s| &s.entity),
             frontier_defense: frontier,
             signature_lab: research.signature_lab,

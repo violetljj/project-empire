@@ -1,5 +1,5 @@
 use super::*;
-use crate::ai::difficulty_rules;
+use crate::ai::tests::ts_fixture_rules;
 use empire_contracts::generated::AIDifficulty;
 use serde::Deserialize;
 
@@ -73,7 +73,7 @@ fn ts_command_budget_and_coalescing_with_tactical_history() {
                 victory_countdown: input.countdown,
                 enemy_contact: input.contact,
             },
-            difficulty_rules(input.difficulty),
+            ts_fixture_rules(input.difficulty),
             &mut history,
         );
         let mut accepted = Vec::new();

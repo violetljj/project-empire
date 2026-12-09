@@ -84,6 +84,7 @@ impl OpeningProduction {
         } else {
             1
         };
+        let monk_goal = plan.monk_goal.unwrap_or(monk_goal);
         let cart_goal =
             if plan.threat.is_none() && frame.profile.is_some_and(|p| p.trade_bias >= 70) {
                 3

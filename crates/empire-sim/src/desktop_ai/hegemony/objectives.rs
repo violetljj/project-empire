@@ -138,7 +138,10 @@ pub(super) fn target(
         }
         let at = ongoing
             .filter(|(id, _)| *id == region.id.as_str())
-            .map_or_else(|| land_near(view, &at, false), |(_, at)| at.clone());
+            .map_or_else(
+                || land_near(view, &at, intent.stalled),
+                |(_, at)| at.clone(),
+            );
         return Some((
             Task::Take {
                 region: region.id.clone(),

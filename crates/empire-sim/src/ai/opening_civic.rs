@@ -1,12 +1,10 @@
 use super::{OpeningCatalog, OrderBudget, Posture, TacticalFrame, has_tag};
 use crate::ai::{military::trained_units, resource_priorities::resource_parts};
-use empire_contracts::generated::{AgeId, EntityDef};
+use empire_contracts::generated::{AgeId, EntityDef, SIM_TPS, VictoryCountdownKind};
 use std::collections::BTreeSet;
 
-pub(in crate::ai) fn needs_monk(frame: &TacticalFrame<'_>) -> bool {
-    frame.profile.is_some_and(|p| {
-        p.preferred_unit_tags.iter().any(|tag| tag == "monk") && frame.army.len() >= 2
-    }) || frame
+pub(super) fn observed_sacred_target(frame: &TacticalFrame<'_>) -> bool {
+    frame
         .resources
         .sacred()
         .chain(&frame.view.visible_objectives)
@@ -15,11 +13,65 @@ pub(in crate::ai) fn needs_monk(frame: &TacticalFrame<'_>) -> bool {
                 .enemy_definition(e)
                 .is_some_and(|d| has_tag(d, "sacred_site") || has_tag(d, "relic"))
         })
+}
+
+pub(in crate::ai) fn needs_monk(frame: &TacticalFrame<'_>) -> bool {
+    frame.profile.is_some_and(|p| {
+        p.preferred_unit_tags.iter().any(|tag| tag == "monk") && frame.army.len() >= 2
+    }) || observed_sacred_target(frame)
         || frame.army.len() >= 2 * frame.rules.attack_size as usize
         || frame
             .army
             .iter()
             .any(|u| i64::from(u.hp) * 100 < i64::from(u.max_hp) * 85)
+}
+
+pub(super) fn first_monastery<'a>(
+    frame: &TacticalFrame<'_>,
+    budget: &OrderBudget<'_>,
+    config: &OpeningCatalog<'a>,
+    existing: &BTreeSet<&str>,
+) -> Option<&'a EntityDef> {
+    let nation = config.nation?;
+    let trains_monk = |d: &EntityDef| {
+        trained_units(
+            d,
+            frame.view.age,
+            Some(&nation.civilization.unique_unit_id),
+            &config.disabled,
+            &config.definitions,
+        )
+        .iter()
+        .any(|u| has_tag(u, "monk"))
+    };
+    // An unfinished local replacement already counts as the first producer.
+    if frame.workers.is_empty()
+        || frame.home.is_none()
+        || existing
+            .iter()
+            .any(|id| config.definitions.get(id).is_some_and(|d| trains_monk(d)))
+    {
+        return None;
+    }
+    let stock = budget.funds();
+    config
+        .buildings
+        .iter()
+        .copied()
+        .filter(|d| trains_monk(d))
+        .filter_map(|d| Some((d, d.cost.as_ref()?)))
+        .filter(|(_, c)| stock.food >= c.food && stock.gold >= c.gold && stock.stone >= c.stone)
+        .min_by_key(|(_, c)| {
+            (
+                stock.wood < c.wood,
+                resource_parts(c).into_iter().sum::<i64>(),
+            )
+        })
+        .filter(|(_, c)| {
+            stock.wood >= c.wood
+                || super::has_income(frame, empire_contracts::generated::ResourceType::Wood)
+        })
+        .map(|(d, _)| d)
 }
 
 pub(super) fn project<'a>(
@@ -28,9 +80,51 @@ pub(super) fn project<'a>(
     config: &OpeningCatalog<'a>,
     posture: Posture,
     existing: &BTreeSet<&str>,
+    observed_victory_clock: bool,
 ) -> Option<&'a EntityDef> {
     let worker = *frame.workers.first()?;
     let nation = config.nation?;
+    // Let one Imperial teammate fund the alternative victory while the other keeps
+    // fielding troops. Select the sponsor using only public seats, not allied stockpiles.
+    if observed_victory_clock
+        && frame.view.age == AgeId::Imperial
+        && frame.view.tick >= 20 * 60 * SIM_TPS
+        && frame
+            .view
+            .victory_countdown
+            .as_ref()
+            .is_none_or(|clock| clock.kind == VictoryCountdownKind::SacredSites)
+        && frame.workers.len() >= 4
+        && frame.army.len() >= 2 * frame.rules.attack_size as usize
+    {
+        let mut allies = frame
+            .view
+            .other_players
+            .iter()
+            .filter(|seat| {
+                seat.team == frame.view.team
+                    && !seat.defeated
+                    && frame.view.allied_player_ids.contains(&seat.player_id)
+            })
+            .peekable();
+        if allies.peek().is_some()
+            && !allies
+                .any(|seat| seat.age == AgeId::Imperial && seat.player_id < frame.view.player_id)
+            && let Some(wonder) = config
+                .buildings
+                .iter()
+                .copied()
+                .find(|d| has_tag(d, "wonder"))
+            && !existing.contains(wonder.id.as_str())
+            && !frame
+                .view
+                .allied_entities
+                .iter()
+                .any(|site| site.def_id == wonder.id)
+        {
+            return Some(wonder);
+        }
+    }
     let signature_id = nation.civilization.unique_building_id.as_deref();
     let missing = || {
         config.buildings.iter().copied().filter(|d| {

@@ -147,14 +147,15 @@ impl Coordinator {
                     }
                     let protect_official = ready.economy && view.military_delegated;
                     let visible_blockers = if ready.military {
-                        crate::mechanics::civilization_rules(world, owner)
-                            .filter(|rules| {
+                        let specialist = crate::mechanics::civilization_rules(world, owner)
+                            .is_some_and(|rules| {
                                 rules.mechanics.ward.is_some()
                                     || rules.mechanics.mercenary.is_some()
                                     || rules.mechanics.district.is_some()
                                     || rules.mechanics.rail.is_some()
-                            })
-                            .map(|_| world.visible_region_blockers(owner).collect::<Vec<_>>())
+                            });
+                        (specialist || seat.hegemony.needs_late_reconnaissance(&view))
+                            .then(|| world.visible_region_blockers(owner).collect::<Vec<_>>())
                     } else {
                         None
                     };
@@ -165,7 +166,14 @@ impl Coordinator {
                         ready.clone(),
                         release_army,
                         visible_blockers.as_deref(),
+                        world
+                            .delegation
+                            .view(owner, world.players[&owner].is_ai)
+                            .diplomacy,
                     );
+                    if ready.economy && view.military_delegated && world.players[&owner].is_ai {
+                        seat.hegemony.keep_exit(&view, &mut commands);
+                    }
                     if protect_official && let Some(escort) = economy::ward::protect(&view) {
                         seat.military_orders.extend(order_recipients(&escort));
                         commands.push(escort);

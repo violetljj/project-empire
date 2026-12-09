@@ -357,7 +357,24 @@ impl MarketExchange {
         }) {
             return;
         }
-        let targets = Targets::new(frame, config, budget.funds(), age, ready);
+        let mut targets = Targets::new(frame, config, budget.funds(), age, ready);
+        if let Some(bill) = plan
+            .civic
+            .filter(|def| has_tag(def, "wonder"))
+            .and_then(|def| def.cost.as_ref())
+        {
+            // The sponsor needs the actual bill, not another castle's stone or an
+            // extra emergency food purchase just as the builders become ready.
+            if budget.can_afford(bill) {
+                return;
+            }
+            targets.food = bill
+                .food
+                .max(budget.funds().food.min(targets.operating_food));
+            targets.wood = bill.wood;
+            targets.stone = bill.stone;
+            targets.wonder_gold = bill.gold;
+        }
         if let Some(order) = targets.order(
             budget.funds(),
             &plan.demand.weights,
