@@ -1,6 +1,6 @@
 # TASK-286 · 桌面内容体检、剩余占位音效与便携包（资产线程）
 
-状态：2026-12-10 派发。负责人：Codex 资产线程。依据：审计 `tmp/audit-20261209/game_audit_report.md` §五 P0-5、P1-12、P2，§六 P1-2；收尾 [TASK-226](./TASK-226-desktop-platform.md) 的打包部分。三批连做，每批一个本地提交，第二批做完和全部做完各报一次。
+状态：2026-12-10 派发；第一至三批当天合入 `36c58aca`，续派第四、五批。负责人：Codex 资产线程。依据：审计 `tmp/audit-20261209/game_audit_report.md` §五 P0-5、P1-12、P2，§六 P1-2；收尾 [TASK-226](./TASK-226-desktop-platform.md) 的打包部分。三批连做，每批一个本地提交，第二批做完和全部做完各报一次。
 
 ## 第一批：桌面内容体检 `pnpm data:lint --desktop`
 
@@ -23,6 +23,23 @@
 - `package.json` 的 `desktop:package` 改为指向这个脚本；旧浏览器版打包改名为 `web:package`；
 - `crates/empire-render/src/lab.rs` 的 `asset_root()`：查找顺序为 `BEVY_ASSET_ROOT`，然后 exe 同级目录下的 `assets/`（目录存在才用），最后 `CARGO_MANIFEST_DIR`；
 - 验收：把 zip 解到 `D:\pack-test\`，启动前临时改名 `E:\rtx\crates\empire-client\assets`，防止误读源码树，验完改回。开一局双河渡口，截图有 HUD、模型和音乐；报告 zip 大小和启动耗时。安装包、WebView2 引导安装器和 LTO 留到以后。
+
+## 验收记录（第一至三批）
+
+- 体检 `pnpm data:lint --desktop` 在 E:tx 跑 3.0 秒，有 24 个错误、1 个警告。转出：21 项科技不可研、herd horse 模型映射交模拟线程（283 补充）；2 个 aura 钩子本来就在 283；`trade_waystation` 进第四批。
+- 21 个图标风格与现有剪影一致，通过。32 个音效沿用 285 的合成管线并做了响度对齐，通过。
+- 便携包能离开源码树运行，但有 11.70 GiB：PNG 5.3、GLB 3.6、KTX2 2.7，同一贴图常打了两种格式，浏览器时代的 `models/buildings` 与 `models/units` 也占 1.3。这个体积不能发行，所以续派第五批。
+
+## 第四批：中立商路驿站 `trade_waystation`
+
+按风格圣经与中立市场的同一套语言出 `v2_trade_waystation.glb`，走资产全流程，并运行 `assets:validate`。体检的模型节应为 0 错误。
+
+## 第五批：便携包瘦身
+
+- 先量清楚 release 实际读取哪些文件：KTX2 替换 GLB 内嵌 PNG 后，外置 PNG 还读不读；旧 `models/buildings`、`models/units` 还有哪些查找路径会走到（`lab.rs` 的观察场景不算正式路径）。只打包会被读到的文件；
+- 改变运行时行为的瘦身（例如剥掉 GLB 里内嵌的 PNG），只报出“方案 + 能省多少”，由主代理定；
+- 目标是 zip ≤ 4 GiB；做不到就报告体积大头和对应方案。仍然只做一次 release 构建（不改代码就不必重编，复用上次的 exe），实机验收同第三批；
+- 不改 `package.py` 以外的打包结构，不新增恢复与回滚机制。
 
 ## 边界
 
