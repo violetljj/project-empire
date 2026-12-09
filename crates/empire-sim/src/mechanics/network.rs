@@ -4,6 +4,10 @@ use empire_contracts::generated::{DesktopHudNetwork, EntityKind, NetworkMechanic
 
 use crate::{engine::World, math::MILLI_TILE};
 
+// The strongest connected lookout keeps its own full vision; only the relay bonus is capped.
+const MAX_LINK_VISION_TILES: i32 = 6;
+const MAX_NETWORK_TRADE_BONUS_BPS: i32 = 4_000;
+
 /// Pure projection of live, completed buildings; no network state needs saving or hashing.
 #[derive(Clone, Default)]
 pub(super) struct Layout {
@@ -94,13 +98,21 @@ impl Layout {
                     self.sight.insert(
                         node.id,
                         best_sight
-                            .saturating_add(rule.vision_per_node_tiles.saturating_mul(peers))
+                            .saturating_add(
+                                rule.vision_per_node_tiles
+                                    .saturating_mul(peers)
+                                    .min(MAX_LINK_VISION_TILES),
+                            )
                             .min(world.map.width.saturating_add(world.map.height)),
                     );
                 }
                 if peers > 0 && rule.trade_bonus_per_node_bps > 0 {
-                    self.trade_bps
-                        .insert(node.id, rule.trade_bonus_per_node_bps.saturating_mul(peers));
+                    self.trade_bps.insert(
+                        node.id,
+                        rule.trade_bonus_per_node_bps
+                            .saturating_mul(peers)
+                            .min(MAX_NETWORK_TRADE_BONUS_BPS),
+                    );
                 }
             }
             groups.push(DesktopHudNetwork {

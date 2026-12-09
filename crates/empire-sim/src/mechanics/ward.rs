@@ -20,6 +20,7 @@ use crate::{
 use super::Mechanics;
 
 type Origin = (i32, i32);
+const MAX_TAXABLE_BUILDINGS: usize = 8;
 
 /// Nearest building lattice point; ties go towards the lower coordinate. Continuous spans,
 /// walls and gates keep their tile alignment so a dragged wall has no holes.
@@ -62,7 +63,7 @@ impl District {
     fn finish(&mut self, rule: &WardMechanic) {
         self.tax = rule
             .tax_per_building
-            .saturating_mul(self.buildings.len() as i32);
+            .saturating_mul(self.buildings.len().min(MAX_TAXABLE_BUILDINGS) as i32);
         for combination in &rule.combinations {
             if combination
                 .required_tags
@@ -130,7 +131,13 @@ impl Layout {
                 continue;
             }
             let district = layout.districts.entry((site.owner_id, key)).or_default();
-            district.buildings.push(site.id);
+            if !def
+                .tags
+                .iter()
+                .any(|tag| matches!(tag.as_str(), "wall" | "gate" | "farm"))
+            {
+                district.buildings.push(site.id);
+            }
             district.tags.extend(def.tags.iter().cloned());
         }
         for (&(owner, _), district) in &mut layout.districts {

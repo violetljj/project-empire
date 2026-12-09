@@ -1,5 +1,7 @@
 //! Headless fixed-tick engine. System registration preserves the TS phase order.
 mod analytics;
+#[cfg(test)]
+mod audit;
 mod battles;
 mod chronicle;
 mod heroes;

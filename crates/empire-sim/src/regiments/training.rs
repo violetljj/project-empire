@@ -2,6 +2,7 @@ use super::{Regiment, Regiments, living};
 use crate::{
     engine::{Entity, World},
     math::{MILLI_TILE, dist_sq_big_int},
+    mechanics::herd,
     nav::{TravelProfile, clear_sweep},
     rules::on_civ_unit_spawn,
 };
@@ -179,16 +180,42 @@ struct Recruits {
     tiles: Vec<Vec2i>,
     cost: ResourceBundle,
     arms: i32,
+    animals: Vec<u32>,
+}
+
+fn reinforce_price(def: &EntityDef, profile: &super::config::ArchetypeRule) -> ResourceBundle {
+    let base = &profile.member_cost;
+    let price = &profile.reinforce_cost;
+    let Some(resolved) = &def.cost else {
+        return price.clone();
+    };
+    let adjust = |price: i32, base: i32, modified: i32| {
+        if base > 0 {
+            (i64::from(price) * i64::from(modified) / i64::from(base)).clamp(0, i64::from(i32::MAX))
+                as i32
+        } else {
+            price
+        }
+    };
+    ResourceBundle {
+        food: adjust(price.food, base.food, resolved.food),
+        wood: adjust(price.wood, base.wood, resolved.wood),
+        gold: adjust(price.gold, base.gold, resolved.gold),
+        stone: adjust(price.stone, base.stone, resolved.stone),
+    }
 }
 impl Regiments {
     fn recruit_plan(&self, w: &World, owner: i32, id: u32) -> Option<Recruits> {
-        let group = self.groups.get(&id).filter(|g| g.owner == owner)?;
+        let group = self
+            .groups
+            .get(&id)
+            .filter(|g| g.owner == owner && g.refill_after_refit <= w.tick)?;
         let at = group.center(w)?;
         let missing = group.size - group.living(w).count() as i32;
         let seat = w.players.get(&owner).filter(|p| !p.defeated)?;
         let def = w.definition(owner, &group.def_id)?;
         let room = (seat.population_cap - seat.population).max(0);
-        let cost = &self.rules.profile(group.archetype).reinforce_cost;
+        let cost = reinforce_price(def, self.rules.profile(group.archetype));
         let mut count = if def.population_cost > 0 {
             missing.min(room / def.population_cost)
         } else {
@@ -211,6 +238,21 @@ impl Regiments {
         if count <= 0 {
             return None;
         }
+        let mut animals = Vec::new();
+        let mut animals_per_recruit = 0;
+        if let Some(livestock) = herd::livestock_cost(w, owner, def).filter(|cost| cost.count > 0) {
+            animals_per_recruit = livestock.count as usize;
+            animals = herd::reinforcement_animals(
+                w,
+                owner,
+                &livestock.livestock_def_id,
+                (count as usize).saturating_mul(animals_per_recruit),
+            );
+            count = count.min((animals.len() / animals_per_recruit) as i32);
+            if count == 0 {
+                return None;
+            }
+        }
         let radius = i128::from(self.rules.reinforce_radius_milli).pow(2);
         let mut camps: Vec<_> = w
             .entities
@@ -219,7 +261,11 @@ impl Regiments {
             .filter(|e| {
                 let d = w.get_def_for_entity(e);
                 d.kind == EntityKind::Building
-                    && d.tags.iter().any(|t| self.rules.reinforce_tags.contains(t))
+                    && (d.tags.iter().any(|t| self.rules.reinforce_tags.contains(t))
+                        || d.tags.iter().any(|t| t == "stable")
+                            && d.production
+                                .as_ref()
+                                .is_some_and(|p| p.trainable_ids.contains(&group.def_id)))
             })
             .map(|e| (dist_sq_big_int(at.x, at.y, e.x, e.y), e.id))
             .filter(|(distance, _)| *distance <= radius)
@@ -247,11 +293,13 @@ impl Regiments {
                 &[],
             );
             if !tiles.is_empty() {
-                let cost = scale(cost, tiles.len() as i32);
+                let cost = scale(&cost, tiles.len() as i32);
+                animals.truncate(tiles.len() * animals_per_recruit);
                 return crate::economy::contains(&seat.resources, &cost).then_some(Recruits {
                     cost,
                     arms: arms.saturating_mul(tiles.len() as i32),
                     tiles,
+                    animals,
                 });
             }
         }
@@ -274,6 +322,9 @@ impl Regiments {
                 .resources,
             &plan.cost,
         );
+        for animal in plan.animals {
+            w.deplete_resource(animal);
+        }
         for recruit in spawn(w, owner, &group.def_id, &plan.tiles) {
             let e = w.entities.get_mut(recruit).expect("recruit exists");
             e.stance = group.stance;

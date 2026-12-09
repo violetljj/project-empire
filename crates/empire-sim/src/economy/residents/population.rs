@@ -17,10 +17,11 @@ use crate::{
 impl Residents {
     pub(super) fn discover(&mut self, world: &World) {
         self.people.retain(|&id, person| {
-            world
-                .entities
-                .get(id)
-                .is_some_and(|e| alive(e) && e.owner_id == person.owner)
+            world.entities.get(id).is_some_and(|e| {
+                alive(e)
+                    && e.owner_id == person.owner
+                    && (e.def_id == self.rules.resident_def_id || person.draft.is_some())
+            })
         });
         self.homes.retain(|&id, home| {
             world
