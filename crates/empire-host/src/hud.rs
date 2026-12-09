@@ -137,6 +137,8 @@ pub struct HudState {
     state: DesktopHudState,
     pending_saves: Option<PendingSaveList>,
     names: BTreeMap<String, String>,
+    /// Which page of the build card each offered building sits on (`build_page`).
+    build_pages: BTreeMap<String, &'static str>,
     hegemony: Option<hegemony::Ledger>,
     diplomacy: diplomacy::Roster,
     realm: realm::Realm,
@@ -277,13 +279,18 @@ impl HudState {
         let inspect = details::inspect(view, &selected);
         let engagement_forecast = details::engagement_forecast(frame, view, &selected, hovered_id);
         let idle = details::idle_counts(frame, view);
+        let alive = |e: &&empire_sim::engine::VisibleEntityView| e.hp > 0 && e.action != EntityActionState::Dead;
+        // Another seat's entity gets no orders, only what can be offered for it (a subversion quote).
+        let foreign = selected
+            .iter()
+            .copied()
+            .filter(|e| e.owner_id != view.player_id && alive(e))
+            .collect::<Vec<_>>();
         let selected = selected
             .into_iter()
-            .filter(|e| {
-                e.owner_id == view.player_id && e.hp > 0 && e.action != EntityActionState::Dead
-            })
+            .filter(|e| e.owner_id == view.player_id && alive(e))
             .collect::<Vec<_>>();
-        let card = command_card(frame, view, &selected, &idle, enabled);
+        let card = command_card(frame, view, &selected, &foreign, &idle, enabled);
         for queued in &card.queue {
             let item = &queued.item;
             if names.contains_key(&item.id) {
@@ -328,6 +335,13 @@ impl HudState {
             .city_player
             .as_ref()
             .filter(|_| details::has_town_center(view));
+        let build_pages = card
+            .actions
+            .iter()
+            .filter_map(|action| action.id.strip_prefix("build/"))
+            .filter_map(|id| view.resolved_defs.get(id))
+            .map(|def| (def.id.clone(), build_page(&def.tags)))
+            .collect();
         Some(Self {
             tick: view.tick,
             town_center,
@@ -367,6 +381,7 @@ impl HudState {
                 idle: Some(idle),
             },
             pending_saves: frame.pending_saves.clone(),
+            build_pages,
             names,
             hegemony: hegemony::ledger(frame.hegemony_targets, view, &frame.civilization_defs),
             diplomacy: diplomacy::roster(view, &frame.civilization_defs),
@@ -389,6 +404,8 @@ impl HudState {
             #[serde(skip_serializing_if = "Option::is_none")]
             civ_names: Option<BTreeMap<&'a str, &'a str>>,
             names: &'a BTreeMap<String, String>,
+            #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+            build_pages: &'a BTreeMap<String, &'static str>,
             #[serde(skip_serializing_if = "Option::is_none")]
             hegemony: Option<&'a hegemony::Ledger>,
             diplomacy: &'a diplomacy::Roster,
@@ -418,6 +435,7 @@ impl HudState {
             saves,
             civ_names,
             names: &self.names,
+            build_pages: &self.build_pages,
             hegemony: self.hegemony.as_ref(),
             diplomacy: &self.diplomacy,
             civ_mechanics: self.realm.rules(),
@@ -507,3 +525,19 @@ fn age_key(age: AgeId) -> &'static str {
 
 #[cfg(test)]
 mod tests;
+
+/// The build card's pages, as the browser HUD had them (eco, tech, mil, def) plus the civilization's own.
+fn build_page(tags: &[String]) -> &'static str {
+    let has = |tag: &str| tags.iter().any(|t| t == tag);
+    if has("unique_building") {
+        "civ"
+    } else if ["defense", "wall", "gate", "tower"].into_iter().any(has) {
+        "def"
+    } else if has("military") {
+        "mil"
+    } else if has("tech") || has("religious") {
+        "tech"
+    } else {
+        "eco"
+    }
+}

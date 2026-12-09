@@ -39,7 +39,7 @@ use self::{
 const PUSH_INTERVAL: Duration = Duration::from_millis(100);
 
 pub(super) fn install(app: &mut App) {
-    let enabled = std::env::var("EMPIRE_WEBVIEW2_HUD").as_deref() == Ok("1");
+    let enabled = empire_client_core::webview_hud_enabled();
     app.insert_resource(HudTelemetry::default());
     if enabled {
         app.add_message::<HudAudioCue>()
@@ -124,6 +124,7 @@ fn pump(
     mut graphics: Option<ResMut<GraphicsQuality>>,
     lobby: Option<Res<LobbyCatalog>>,
     mut commands: Commands,
+    mut marquee: Local<Option<[i32; 4]>>,
 ) {
     // The host offers the lobby until a match runs; the overlay then switches to the battlefield page.
     let want_lobby = lobby.is_some() && field.host.is_none();
@@ -250,6 +251,11 @@ fn pump(
                 }
             }
             // After a reload the old page may have taken the map before it unloaded.
+            // The page's renderer died: its old hit regions would swallow every click, so start it again.
+            HudMessage::Crashed => {
+                telemetry.regions.clear();
+                let _ = active.show_lobby(active.lobby());
+            }
             HudMessage::Ready => {
                 *last_push = None;
                 chart.reset();
@@ -315,6 +321,17 @@ fn pump(
         focus.pointer = telemetry.regions.iter().any(|&[left, top, right, bottom]| {
             left <= point.x && point.x < right && top <= point.y && point.y < bottom
         });
+    }
+    // The box drag-select draws, in physical pixels; the page divides by its own scale.
+    let scale = window.scale_factor();
+    let drawn = field.input.as_deref().and_then(|input| input.marquee).map(|rect| {
+        [rect.min.x, rect.min.y, rect.max.x, rect.max.y].map(|v| (v * scale).round() as i32)
+    });
+    if drawn != *marquee {
+        let wire = serde_json::json!({"type": "marquee", "rect": drawn});
+        if active.push(&wire.to_string()).is_ok() {
+            *marquee = drawn;
+        }
     }
     for &shortcut in shortcuts.read() {
         let wire = serde_json::json!({"type": "ui", "action": shortcut.action()});

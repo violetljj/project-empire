@@ -44,8 +44,14 @@ impl CommandCard<'_> {
         (format!("{label}（{price} 甲械）"), stocked)
     }
 
-    pub(super) fn fourth_pair(&mut self, selected: &[&VisibleEntityView]) {
-        let [selected] = selected else { return };
+    pub(super) fn fourth_pair(
+        &mut self,
+        selected: &[&VisibleEntityView],
+        foreign: &[&VisibleEntityView],
+    ) {
+        let [selected] = (if selected.is_empty() { foreign } else { selected }) else {
+            return;
+        };
         let Some(hud) = self.frame.mechanics.as_ref() else {
             return;
         };
@@ -109,7 +115,8 @@ impl CommandCard<'_> {
                 }),
             );
         }
-        // The command centre lists all currently visible offers. Selecting a target shows only its own.
+        // Selecting a target shows its own offers; the command centre keeps only the offers that name a
+        // seat, not an entity (buying an ally, freeing a vassal), so they do not push out its production.
         let command_center = selected.owner_id == player_id
             && selected.is_complete
             && self
@@ -122,7 +129,10 @@ impl CommandCard<'_> {
             .subvert
             .iter()
             .flat_map(|s| &s.quotes)
-            .filter(|q| command_center || q.target_entity_id == Some(selected.id))
+            .filter(|q| {
+                q.target_entity_id == Some(selected.id)
+                    || command_center && q.target_entity_id.is_none()
+            })
         {
             let (key, action) = match q.mode {
                 SubvertMode::Truce => ("truce", "停战"),

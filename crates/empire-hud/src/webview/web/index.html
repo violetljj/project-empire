@@ -128,7 +128,7 @@
 
     <div id="hud-alert-stack" aria-label="战况与警报">
       <aside id="event-ticker" aria-label="战况播报" role="log" aria-live="polite"></aside>
-      <div id="capture-strips" class="hit" aria-label="地区争夺"></div>
+      <div id="capture-strips" aria-label="地区争夺"></div>
     </div>
 
     <div id="forecast-slip" role="status" aria-label="交战预判" hidden></div>
@@ -137,8 +137,8 @@
         <button type="button" id="btn-idle-vil" class="idle-units" data-id="select/idle_villager" aria-label="闲置村民"><span id="ico-idle" class="resource-art"></span><strong id="idle-vil-count">0</strong></button>
         <button type="button" id="btn-idle-mil" class="idle-units" data-id="select/idle_military" aria-label="闲置军队"><span id="ico-idle-mil" class="resource-art"></span><strong id="idle-mil-count">0</strong></button>
       </nav>
-      <div id="orders-dock" class="hit">
-        <section id="selection-panel" class="dock-card" aria-label="选中目标" hidden>
+      <div id="orders-dock">
+        <section id="selection-panel" class="dock-card hit" aria-label="选中目标" hidden>
           <div class="selection-heading">
             <h2 id="sel-title"></h2>
             <span id="sel-sub" class="faction-badge"></span>
@@ -147,8 +147,9 @@
           <div id="sel-queue"></div>
           <div id="sel-grid"></div>
         </section>
-        <section id="command-panel" class="dock-card" aria-label="指令盘" hidden>
-          <div class="command-heading"><h3 id="command-title">指令</h3></div>
+        <section id="command-panel" class="dock-card hit" aria-label="指令盘" hidden>
+          <div class="command-heading"><h3 id="command-title">指令</h3>
+            <div id="vil-build-tabs" class="cmd-seg-tabs" role="group" aria-label="建造类别" hidden></div></div>
           <div id="command-grid"></div>
         </section>
       </div>

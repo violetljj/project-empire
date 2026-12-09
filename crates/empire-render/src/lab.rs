@@ -16,7 +16,18 @@ const OLD_TOWN_CENTER: &str = "models/buildings/town_center_west_europe_dark.glb
 const HOUSE: &str = "models/buildings/house_west_europe_feudal.glb";
 /// Clip order inside villager.glb: attack, build, death, gather, idle, walk.
 const CLIP_COUNT: usize = 6;
-pub(super) const TEAM_COLOURS: [Color; 2] = [Color::srgb(0.16, 0.36, 0.78), Color::srgb(0.78, 0.18, 0.14)];
+/// Seat dyes by colour index: the reviewed blue and red, then the minimap's six (minimap.js), as many as
+/// the VAT shader's team slots.
+pub(super) const TEAM_COLOURS: [Color; 8] = [
+    Color::srgb(0.16, 0.36, 0.78),
+    Color::srgb(0.78, 0.18, 0.14),
+    Color::srgb(0.184, 0.522, 0.353),
+    Color::srgb(0.839, 0.620, 0.180),
+    Color::srgb(0.0, 0.639, 0.769),
+    Color::srgb(0.502, 0.353, 0.835),
+    Color::srgb(0.443, 0.502, 0.588),
+    Color::srgb(0.867, 0.420, 0.125),
+];
 
 pub struct LabPlugin;
 
@@ -42,7 +53,7 @@ struct Clip {
 struct LabAssets {
     graph: Handle<AnimationGraph>,
     nodes: Vec<AnimationNodeIndex>,
-    team_materials: [Handle<StandardMaterial>; 2],
+    team_materials: [Handle<StandardMaterial>; TEAM_COLOURS.len()],
 }
 
 /// Marks lab units that `EMPIRE_LAB_MOVE=1` keeps marching, to measure the cost of moving armies.

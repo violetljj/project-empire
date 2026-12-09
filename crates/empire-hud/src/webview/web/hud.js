@@ -304,6 +304,35 @@ function renderQueue() {
 }
 let queueOwner = null;
 
+// Build pages (the browser HUD's build tabs): every building the selection can raise, one page at a time.
+// B cycles the pages; the page holds while the selection keeps offering it.
+const BUILD_PAGES = [['eco', '经济', 'ecoTab', '经济建筑'], ['tech', '科技', 'techTab', '科技与信仰建筑'],
+  ['mil', '军事', 'milTab', '军事训练建筑'], ['def', '防御', 'shield', '城防与防御工事'], ['civ', '本国', 'castle', '本国特色建筑']];
+let buildPage = 'eco';
+const buildPageOf = a => state.buildPages?.[a.id.slice(6)] ?? 'eco';
+function buildTabs(actions) {
+  const present = new Set(actions.filter(a => a.kind === 'build').map(buildPageOf));
+  const pages = BUILD_PAGES.filter(([id]) => present.has(id));
+  const tabs = $('vil-build-tabs');
+  tabs.hidden = pages.length < 2;
+  if (!pages.length) return null;
+  if (!present.has(buildPage)) buildPage = pages[0][0];
+  putHtml(tabs, pages.map(([id, label, icon, tip]) => `<button type="button" class="cmd-seg-btn${id === buildPage ? ' active' : ''}"
+    data-build-page="${id}" aria-pressed="${id === buildPage}" title="${tip}（B 切换）">${hudIcon(icon)}<span>${label}</span></button>`).join(''));
+  return buildPage;
+}
+function cycleBuildPage() {
+  const present = new Set((state?.actions ?? []).filter(a => a.kind === 'build').map(buildPageOf));
+  const pages = BUILD_PAGES.map(([id]) => id).filter(id => present.has(id));
+  if (pages.length < 2) return;
+  buildPage = pages[(pages.indexOf(buildPage) + 1) % pages.length];
+  renderCommands();
+}
+$('vil-build-tabs').addEventListener('click', e => {
+  const page = e.target.closest('[data-build-page]')?.dataset.buildPage;
+  if (page && page !== buildPage) { buildPage = page; renderCommands(); }
+});
+
 // The command card (command-card.ts): icon tiles with the hotkey in the corner; title, state and cost
 // in the tooltip. Cancelling lives on the queue, diplomacy outside the card.
 // Kinds of order in card order; a hairline separates one kind from the next. Every way to advance the
@@ -314,7 +343,8 @@ function renderCommands() {
   // Workplace orders live on the dossier (city.js), not the card.
   const actions = (state.actions ?? []).filter(a => a.kind !== 'terms' && a.kind !== 'cancel_train' && a.kind !== 'workplace' && !a.id.startsWith('select/'));
   const ages = actions.filter(a => a.kind === 'advance_age');
-  const tiles = actions.filter(a => a.kind !== 'advance_age').slice(0, 14);
+  const page = buildTabs(actions);
+  const tiles = actions.filter(a => a.kind !== 'advance_age' && (a.kind !== 'build' || buildPageOf(a) === page));
   if (ages.length) tiles.push({ age: true, kind: 'advance_age', ...ageTile(ages) });
   tiles.sort((a, b) => (GROUP[a.kind] ?? 3) - (GROUP[b.kind] ?? 3));
   $('command-panel').hidden = tiles.length === 0;
@@ -431,6 +461,16 @@ function renderIdle() {
   }
 }
 
+// ── Drag-select: the host sends the box in physical pixels while the left button sweeps the field ────────
+function drawMarquee(rect) {
+  let box = $('selection-box');
+  if (!rect) { if (box) box.hidden = true; return; }
+  if (!box) { box = document.createElement('div'); box.id = 'selection-box'; box.setAttribute('aria-hidden', 'true'); document.body.append(box); }
+  const [l, t, r, b] = rect.map(v => v / devicePixelRatio);
+  Object.assign(box.style, { left: `${l}px`, top: `${t}px`, width: `${r - l}px`, height: `${b - t}px` });
+  box.hidden = false;
+}
+
 // ── Hit regions: the top bar and the order dock, whatever their current size ───────────────────────
 function publish() {
   const rects = [...document.querySelectorAll('.hit')].map(el => el.getBoundingClientRect())
@@ -526,6 +566,8 @@ if (host) {
       // A generated map's name is an id and seed; the atlas then keeps its own title.
       if (e.data.type === 'map') put($('map-name'), /[一-鿿]/.test(e.data.name ?? '') ? e.data.name : '战场舆图');
     } else if (e.data?.type === 'state') { minimap.setPlayer(e.data.playerId); render(e.data); }
+    else if (e.data?.type === 'marquee') drawMarquee(e.data.rect);
+    else if (e.data?.type === 'ui' && e.data.action === 'build_category') cycleBuildPage();
     else if (e.data?.type === 'ui' || e.data?.type === 'graphics') session.receive(e.data);
     else if (e.data?.type === 'blur') document.activeElement?.blur();
     // A press on the battlefield never reaches the page: it stands in as an outside press for every sheet
