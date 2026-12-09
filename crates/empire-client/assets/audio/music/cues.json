@@ -579,6 +579,76 @@
       "loopStartSample": 0,
       "loopEndSample": 1376449,
       "lufs": -18.0
+    },
+    {
+      "id": "ironforge_guild.peace.1",
+      "file": "music/ironforge_guild/peace_1.ogg",
+      "state": "peace",
+      "civ": "ironforge_guild",
+      "loop": true,
+      "loopStartSample": 0,
+      "loopEndSample": 5941973,
+      "lufs": -18.0
+    },
+    {
+      "id": "ironforge_guild.peace.2",
+      "file": "music/ironforge_guild/peace_2.ogg",
+      "state": "peace",
+      "civ": "ironforge_guild",
+      "loop": true,
+      "loopStartSample": 0,
+      "loopEndSample": 6192161,
+      "lufs": -18.0
+    },
+    {
+      "id": "ironforge_guild.tension.1",
+      "file": "music/ironforge_guild/tension_1.ogg",
+      "state": "tension",
+      "civ": "ironforge_guild",
+      "loop": true,
+      "loopStartSample": 0,
+      "loopEndSample": 3404255,
+      "lufs": -18.1
+    },
+    {
+      "id": "ironforge_guild.battle.1",
+      "file": "music/ironforge_guild/battle_1.ogg",
+      "state": "battle",
+      "civ": "ironforge_guild",
+      "loop": true,
+      "loopStartSample": 0,
+      "loopEndSample": 3446809,
+      "lufs": -18.0
+    },
+    {
+      "id": "ironforge_guild.age_up.1",
+      "file": "music/ironforge_guild/age_up_1.ogg",
+      "state": "age_up",
+      "civ": "ironforge_guild",
+      "loop": false,
+      "loopStartSample": 0,
+      "loopEndSample": 270685,
+      "lufs": -18.0
+    },
+    {
+      "id": "ironforge_guild.victory.1",
+      "file": "music/ironforge_guild/victory_1.ogg",
+      "state": "victory",
+      "civ": "ironforge_guild",
+      "loop": false,
+      "loopStartSample": 0,
+      "loopEndSample": 1360116,
+      "lufs": -18.0
+    },
+    {
+      "id": "ironforge_guild.defeat.1",
+      "file": "music/ironforge_guild/defeat_1.ogg",
+      "state": "defeat",
+      "civ": "ironforge_guild",
+      "loop": false,
+      "loopStartSample": 0,
+      "loopEndSample": 1596522,
+      "lufs": -18.1
     }
   ]
 }
