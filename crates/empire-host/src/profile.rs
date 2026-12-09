@@ -7,7 +7,7 @@ use std::{
 };
 
 use empire_contracts::generated::{ReplayPlayer, RulesetId, SIM_TPS};
-use empire_sim::engine::{Phase, TickStage};
+use empire_sim::engine::{NavigationStage, Phase, TickStage};
 use serde::Serialize;
 
 use crate::{
@@ -58,6 +58,7 @@ struct Window {
     elapsed_ns: u64,
     samples_ns: Vec<[u64; 10]>,
     publication_parts_ns: Vec<[u64; 4]>,
+    navigation_parts_ns: Vec<[u64; 8]>,
     population: [i32; 2],
     published: u32,
     start_hash: u32,
@@ -67,7 +68,7 @@ struct Window {
 fn bucket(stage: TickStage) -> usize {
     match stage {
         TickStage::Ai => 0,
-        TickStage::Rules(Phase::Movement) => 1,
+        TickStage::Rules(Phase::Movement) | TickStage::Navigation(_) => 1,
         TickStage::Rules(Phase::BeforeCombat | Phase::Combat | Phase::Relics | Phase::Wildlife) => {
             2
         }
@@ -85,8 +86,29 @@ fn bucket(stage: TickStage) -> usize {
     }
 }
 
+fn navigation_bucket(stage: TickStage) -> usize {
+    match stage {
+        TickStage::Navigation(NavigationStage::Spatial) => 0,
+        TickStage::Navigation(NavigationStage::Prepare) => 1,
+        TickStage::Navigation(NavigationStage::Traffic) => 2,
+        TickStage::Navigation(NavigationStage::Steering) => 3,
+        TickStage::Navigation(NavigationStage::Avoidance) => 4,
+        TickStage::Navigation(NavigationStage::Contacts) => 5,
+        TickStage::Navigation(NavigationStage::Apply) => 6,
+        _ => 7,
+    }
+}
+
 fn nanos(duration: std::time::Duration) -> u64 {
     duration.as_nanos() as u64
+}
+
+#[derive(Default)]
+struct TickSample {
+    stages: [u64; 10],
+    publication: [u64; 4],
+    navigation: [u64; 8],
+    published: bool,
 }
 
 struct Probe {
@@ -120,21 +142,24 @@ impl Probe {
         })
     }
 
-    fn tick(&mut self, window: Option<(&TickClock, bool, bool)>) -> ([u64; 10], [u64; 4], bool) {
-        let mut row = [0; 10];
-        let mut publication = [0; 4];
-        let mut published_view = false;
+    fn tick(&mut self, window: Option<(&TickClock, bool, bool)>) -> TickSample {
+        let mut sample = TickSample::default();
+        let row = &mut sample.stages;
         let tick = self.runner.engine().world().tick;
         if let Some((clock, profiled, force_view)) = window {
             let started = Instant::now();
-            let (mut at, mut col) = (started, 6);
+            let (mut at, mut col, mut nav_col) = (started, 6, 7);
             let projection = if profiled {
                 self.runner.tick_with_phase_observer(
                     &[],
                     |stage| {
                         let now = Instant::now();
-                        row[col] += nanos(now.duration_since(at));
-                        (at, col) = (now, bucket(stage));
+                        let elapsed = nanos(now.duration_since(at));
+                        row[col] += elapsed;
+                        if col == 1 {
+                            sample.navigation[nav_col] += elapsed;
+                        }
+                        (at, col, nav_col) = (now, bucket(stage), navigation_bucket(stage));
                     },
                     Instant::now,
                 )
@@ -149,7 +174,7 @@ impl Probe {
             self.replay.record(tick, commands, hash);
             let view_started = Instant::now();
             let built = if self.views.needs_tick(force_view) {
-                published_view = true;
+                sample.published = true;
                 self.views
                     .publish_with_boundary(
                         &self.runner,
@@ -168,7 +193,7 @@ impl Probe {
             let end = Instant::now();
             row[8] = nanos(end.duration_since(publish));
             row[9] = nanos(end.duration_since(started));
-            publication = [
+            sample.publication = [
                 nanos(view_started.duration_since(publish)),
                 nanos(built.duration_since(view_started)),
                 nanos(published.duration_since(built)),
@@ -183,7 +208,7 @@ impl Probe {
             let commands = self.runner.take_replay_commands(Vec::new());
             self.replay.record(tick, commands, hash);
         }
-        (row, publication, published_view)
+        sample
     }
 
     fn can_step(&self, tick: u32) -> io::Result<()> {
@@ -222,6 +247,7 @@ impl Probe {
         let frame_period = Duration::from_nanos(1_000_000_000 / 60);
         let mut samples_ns = Vec::with_capacity((end - start) as usize);
         let mut publication_parts_ns = Vec::with_capacity(samples_ns.capacity());
+        let mut navigation_parts_ns = Vec::with_capacity(samples_ns.capacity());
         let mut population = [i32::MAX, 0];
         eprintln!("[sim-profile] sampling [{start}, {end}) at 8x");
         while tick < end {
@@ -251,11 +277,11 @@ impl Probe {
                 .map(|seat| seat.population)
                 .sum();
             population = [population[0].min(pop), population[1].max(pop)];
-            let (sample, publication, published_view) =
-                self.tick(Some((&clock, profiled, tick + 1 == end)));
-            published += u32::from(published_view);
-            samples_ns.push(sample);
-            publication_parts_ns.push(publication);
+            let sample = self.tick(Some((&clock, profiled, tick + 1 == end)));
+            published += u32::from(sample.published);
+            samples_ns.push(sample.stages);
+            publication_parts_ns.push(sample.publication);
+            navigation_parts_ns.push(sample.navigation);
             tick += 1;
             burst += 1;
         }
@@ -264,6 +290,7 @@ impl Probe {
             elapsed_ns: nanos(started.elapsed()),
             samples_ns,
             publication_parts_ns,
+            navigation_parts_ns,
             population,
             published,
             start_hash,
