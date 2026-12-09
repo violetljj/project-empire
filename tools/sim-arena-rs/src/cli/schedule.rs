@@ -32,39 +32,49 @@ pub(super) fn fixtures(config: &Settings, civs: &[String]) -> Result<Vec<Job>, S
     let mut jobs = Vec::new();
     jobs.try_reserve_exact(count)
         .map_err(|e| format!("cannot allocate {count} fixtures: {e}"))?;
-    let mut add = |pair: usize, a: &str, b: &str, reverse_levels: bool| -> Result<(), String> {
-        let seed = i64::try_from(pair)
-            .ok()
-            .and_then(|n| n.checked_mul(97))
-            .and_then(|n| n.checked_add(i64::from(config.seed)))
-            .and_then(|n| i32::try_from(n).ok())
-            .ok_or("fixture seed exceeds the 32-bit map seed range")?;
-        let mut difficulties = config
-            .ladder
-            .clone()
-            .unwrap_or_else(|| [config.difficulty.clone(), config.difficulty.clone()]);
-        if reverse_levels {
-            difficulties.swap(0, 1);
-        }
-        jobs.push(Job {
-            index: jobs.len(),
-            desktop: config.desktop,
-            endgame: config.endgame,
-            seed,
-            civ_a: a.into(),
-            civ_b: b.into(),
-            map: config.map.clone(),
-            difficulties,
-            ladder: config.ladder.is_some(),
-            max_ticks: config.max_ticks,
-            size: config.size,
-        });
-        Ok(())
-    };
+    let mut add =
+        |pair: usize, a: &str, b: &str, reverse_levels: bool, map: &str| -> Result<(), String> {
+            let seed = i64::try_from(pair)
+                .ok()
+                .and_then(|n| n.checked_mul(97))
+                .and_then(|n| n.checked_add(i64::from(config.seed)))
+                .and_then(|n| i32::try_from(n).ok())
+                .ok_or("fixture seed exceeds the 32-bit map seed range")?;
+            let mut difficulties = config
+                .ladder
+                .clone()
+                .unwrap_or_else(|| [config.difficulty.clone(), config.difficulty.clone()]);
+            if reverse_levels {
+                difficulties.swap(0, 1);
+            }
+            jobs.push(Job {
+                index: jobs.len(),
+                desktop: config.desktop,
+                endgame: config.endgame,
+                seed,
+                civ_a: a.into(),
+                civ_b: b.into(),
+                map: map.into(),
+                difficulties,
+                ladder: config.ladder.is_some(),
+                max_ticks: config.max_ticks,
+                size: config.size,
+            });
+            Ok(())
+        };
     if config.ladder.is_some() {
         for seed in 0..config.matches {
             for (index, civ) in civs.iter().enumerate() {
-                add(seed, civ, civ, (seed + index).is_multiple_of(2))?;
+                // In each adjacent pair of civs use the same map and alternate
+                // the stronger seat. The next seed reverses the pair's map.
+                let map = if !config.mixed_ladder {
+                    config.map.as_str()
+                } else if (seed + index / 2).is_multiple_of(2) {
+                    super::BLACKWOOD
+                } else {
+                    super::TWIN_RIVER
+                };
+                add(seed, civ, civ, (seed + index).is_multiple_of(2), map)?;
             }
         }
     } else if config.round_robin {
@@ -79,8 +89,8 @@ pub(super) fn fixtures(config: &Settings, civs: &[String]) -> Result<Vec<Job>, S
             for round in 0..rounds {
                 for i in 0..circle.len() / 2 {
                     if let (Some(a), Some(b)) = (circle[i], circle[rounds - i]) {
-                        add(cycle * rounds + round, a, b, false)?;
-                        add(cycle * rounds + round, b, a, false)?;
+                        add(cycle * rounds + round, a, b, false, &config.map)?;
+                        add(cycle * rounds + round, b, a, false, &config.map)?;
                     }
                 }
                 circle[1..].rotate_right(1);
@@ -94,15 +104,21 @@ pub(super) fn fixtures(config: &Settings, civs: &[String]) -> Result<Vec<Job>, S
             let a = config.civ_a.as_ref().unwrap_or(other);
             let b = config.civ_b.as_ref().unwrap_or(other);
             if i.is_multiple_of(2) {
-                add(pair, a, b, false)?;
+                add(pair, a, b, false, &config.map)?;
             } else {
-                add(pair, b, a, false)?;
+                add(pair, b, a, false, &config.map)?;
             }
         }
     } else {
         for i in 0..count {
             let seat = 2 * (i % civs.len()) % civs.len();
-            add(i, &civs[seat], &civs[(seat + 1) % civs.len()], false)?;
+            add(
+                i,
+                &civs[seat],
+                &civs[(seat + 1) % civs.len()],
+                false,
+                &config.map,
+            )?;
         }
     }
     Ok(jobs)
@@ -115,9 +131,14 @@ mod tests {
     #[test]
     fn ladder_holds_civ_and_seed_constant_and_balances_the_stronger_seat() {
         let flags = super::super::parse(
-            ["--ladder", "hard,grandmaster"]
-                .map(str::to_owned)
-                .into_iter(),
+            [
+                "--ladder",
+                "hard,grandmaster",
+                "--desktop",
+                "--mixed-ladder",
+            ]
+            .map(str::to_owned)
+            .into_iter(),
         )
         .unwrap();
         let settings = super::super::settings(&flags, None).unwrap();
@@ -132,6 +153,16 @@ mod tests {
                     .count(),
                 4
             );
+            for map in [super::super::BLACKWOOD, super::super::TWIN_RIVER] {
+                assert_eq!(group.iter().filter(|j| j.map == map).count(), 4);
+                assert_eq!(
+                    group
+                        .iter()
+                        .filter(|j| j.map == map && j.difficulties[0] == "grandmaster")
+                        .count(),
+                    2
+                );
+            }
             for (index, job) in group.iter().enumerate() {
                 assert_eq!((&job.civ_a, &job.civ_b), (&civs[index], &civs[index]));
                 assert_eq!(job.seed, 1000 + 97 * cycle as i32);
