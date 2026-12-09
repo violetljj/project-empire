@@ -369,6 +369,76 @@
       "loopStartSample": 0,
       "loopEndSample": 1471054,
       "lufs": -18.0
+    },
+    {
+      "id": "nordic_viking.peace.1",
+      "file": "music/nordic_viking/peace_1.ogg",
+      "state": "peace",
+      "civ": "nordic_viking",
+      "loop": true,
+      "loopStartSample": 0,
+      "loopEndSample": 6005865,
+      "lufs": -17.9
+    },
+    {
+      "id": "nordic_viking.peace.2",
+      "file": "music/nordic_viking/peace_2.ogg",
+      "state": "peace",
+      "civ": "nordic_viking",
+      "loop": true,
+      "loopStartSample": 0,
+      "loopEndSample": 6160951,
+      "lufs": -17.9
+    },
+    {
+      "id": "nordic_viking.tension.1",
+      "file": "music/nordic_viking/tension_1.ogg",
+      "state": "tension",
+      "civ": "nordic_viking",
+      "loop": true,
+      "loopStartSample": 0,
+      "loopEndSample": 3440860,
+      "lufs": -18.1
+    },
+    {
+      "id": "nordic_viking.battle.1",
+      "file": "music/nordic_viking/battle_1.ogg",
+      "state": "battle",
+      "civ": "nordic_viking",
+      "loop": true,
+      "loopStartSample": 0,
+      "loopEndSample": 3483871,
+      "lufs": -18.0
+    },
+    {
+      "id": "nordic_viking.age_up.1",
+      "file": "music/nordic_viking/age_up_1.ogg",
+      "state": "age_up",
+      "civ": "nordic_viking",
+      "loop": false,
+      "loopStartSample": 0,
+      "loopEndSample": 383637,
+      "lufs": -18.0
+    },
+    {
+      "id": "nordic_viking.victory.1",
+      "file": "music/nordic_viking/victory_1.ogg",
+      "state": "victory",
+      "civ": "nordic_viking",
+      "loop": false,
+      "loopStartSample": 0,
+      "loopEndSample": 1244810,
+      "lufs": -18.0
+    },
+    {
+      "id": "nordic_viking.defeat.1",
+      "file": "music/nordic_viking/defeat_1.ogg",
+      "state": "defeat",
+      "civ": "nordic_viking",
+      "loop": false,
+      "loopStartSample": 0,
+      "loopEndSample": 1459864,
+      "lufs": -18.0
     }
   ]
 }
