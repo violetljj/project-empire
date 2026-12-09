@@ -109,6 +109,32 @@ impl Engine {
         commands::execute(&mut self.world, cmd);
     }
     pub(super) fn dispatch(&mut self, cmd: &SimCommand) {
+        if self.world.config.ruleset == Some(RulesetId::DesktopV1) {
+            let nav = &self.world.nav;
+            let point = |p: &Vec2i| nav.in_bounds(p.x.div_euclid(1000), p.y.div_euclid(1000));
+            let valid = match cmd {
+                SimCommand::Build { tile_x, tile_y, .. }
+                | SimCommand::UnpackBuilding { tile_x, tile_y, .. } => {
+                    nav.in_bounds(*tile_x, *tile_y)
+                }
+                SimCommand::Move {
+                    target, line_end, ..
+                }
+                | SimCommand::AttackMove {
+                    target, line_end, ..
+                } => point(target) && line_end.as_ref().is_none_or(point),
+                SimCommand::AttackGround { target, .. } => point(target),
+                _ => true,
+            };
+            if !valid {
+                self.world.events.push(SimEvent::CommandRejected {
+                    tick: self.world.tick,
+                    player_id: cmd.player_id(),
+                    reason: "outside_map".to_owned(),
+                });
+                return;
+            }
+        }
         if let Some(orders) = crate::regiments::expand_orders(&self.world, cmd) {
             for order in &orders {
                 self.dispatch_order(order);

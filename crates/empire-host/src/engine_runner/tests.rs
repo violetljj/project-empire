@@ -410,13 +410,35 @@ fn last_seen_freezes_hidden_buildings_and_resources_until_the_tile_is_seen_again
         offer_id: "hidden-company".into(),
         gold_cost: 100,
     });
+    for player_id in [0, 1] {
+        world.events.push(SimEvent::CivBonusTriggered {
+            tick: world.tick,
+            player_id,
+            title: "rebate".into(),
+            detail: "training".into(),
+            x: Some(15000),
+            y: Some(15000),
+        });
+    }
     let still_hidden = observe(&mut runner, &[]);
     assert_eq!(remembered(&still_hidden, building), Some(&building_memory));
     let mut visible_events = Vec::new();
     runner.take_events(&mut visible_events);
     assert!(!visible_events.iter().any(|event| matches!(event,
         SimEvent::BuildingCompleted { entity_id, .. } if *entity_id == building)));
-    assert!(!visible_events.iter().any(|event| matches!(event, SimEvent::MercenariesHired { .. })));
+    assert!(
+        !visible_events
+            .iter()
+            .any(|event| matches!(event, SimEvent::MercenariesHired { .. }))
+    );
+    let rebate_seats: Vec<_> = visible_events
+        .iter()
+        .filter_map(|event| match event {
+            SimEvent::CivBonusTriggered { player_id, .. } => Some(*player_id),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(rebate_seats, [0]);
 
     let seen_again = observe(&mut runner, &[building_tile]);
     let live = seen_again

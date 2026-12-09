@@ -13,6 +13,7 @@ mod save_requests;
 use save_requests::{SaveRequest, SaveWorker};
 
 const HUD_VIEW_BACKLOG: usize = 16;
+const EVENT_BACKLOG: usize = 256;
 
 use empire_contracts::generated::{NetHudFields, ReplayDocument, SimCommand, SimEvent};
 
@@ -28,6 +29,27 @@ use super::{
 pub struct TickEvents {
     pub tick: u32,
     pub events: Vec<SimEvent>,
+}
+
+/// Presentation must not block the authoritative tick loop if the consumer stalls.
+pub(super) struct EventWriter {
+    sender: SyncSender<(u64, TickEvents)>,
+    reported_full: bool,
+}
+
+impl EventWriter {
+    pub(super) fn send(&mut self, generation: u64, events: TickEvents) {
+        match self.sender.try_send((generation, events)) {
+            Ok(()) => self.reported_full = false,
+            Err(mpsc::TrySendError::Full(_)) if !self.reported_full => {
+                self.reported_full = true;
+                eprintln!(
+                    "[empire-host] presentation event backlog full; dropping new events until the reader catches up"
+                );
+            }
+            Err(mpsc::TrySendError::Full(_) | mpsc::TrySendError::Disconnected(_)) => {}
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -65,7 +87,7 @@ pub(super) trait SessionDriver: Send + 'static {
 
 pub(super) struct SessionChannels {
     pub(super) views: ViewWriter,
-    pub(super) emit: Sender<(u64, TickEvents)>,
+    pub(super) emit: EventWriter,
     event_generation: Arc<AtomicU64>,
     loaded_map: Arc<Mutex<Option<BattlefieldMap>>>,
     requests: Sender<Request>,
@@ -169,7 +191,11 @@ impl HostRuntime {
     ) -> io::Result<Self> {
         let (writer, views) = ViewWriter::new(initial);
         let (requests, inbox) = mpsc::channel();
-        let (emit, events) = mpsc::channel();
+        let (sender, events) = mpsc::sync_channel(EVENT_BACKLOG);
+        let emit = EventWriter {
+            sender,
+            reported_full: false,
+        };
         let event_generation = Arc::new(AtomicU64::new(0));
         let loaded_map = Arc::new(Mutex::new(None));
         let channels = SessionChannels {
@@ -302,7 +328,7 @@ struct Session<R> {
     clock: TickClock,
     views: ViewWriter,
     replay: ReplayRecorder,
-    emit: Sender<(u64, TickEvents)>,
+    emit: EventWriter,
     view_subscriber: Option<SyncSender<Arc<WorldView>>>,
     pending: Vec<SimCommand>,
     tick: u32,
@@ -464,13 +490,13 @@ impl<R: SimRunner> Session<R> {
         self.runner.take_events(&mut events);
         if !events.is_empty() {
             let generation = self.event_generation.load(Ordering::Relaxed);
-            let _ = self.emit.send((
+            self.emit.send(
                 generation,
                 TickEvents {
                     tick: processed_tick,
                     events,
                 },
-            ));
+            );
         }
         self.autosave();
     }
@@ -531,5 +557,25 @@ mod tests {
                 boundary + 1
             );
         }
+    }
+    #[test]
+    fn audit_ii_p2_presentation_backlog_is_bounded_and_resumes_after_draining() {
+        let (sender, receiver) = mpsc::sync_channel(1);
+        let mut writer = EventWriter {
+            sender,
+            reported_full: false,
+        };
+        let batch = |tick| TickEvents {
+            tick,
+            events: vec![SimEvent::TreatyEnded { tick }],
+        };
+        writer.send(0, batch(1));
+        writer.send(0, batch(2));
+        assert!(writer.reported_full);
+        assert_eq!(receiver.try_recv().unwrap().1.tick, 1);
+        assert!(receiver.try_recv().is_err());
+        writer.send(0, batch(3));
+        assert!(!writer.reported_full);
+        assert_eq!(receiver.try_recv().unwrap().1.tick, 3);
     }
 }

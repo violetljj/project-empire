@@ -64,10 +64,10 @@ export class RoomLockstep {
     if (this.state.phase !== 'playing' || this.finished.has(seatIndex)) {
       return { code: 'wrong_phase', message: '此席位已结束对局。' };
     }
-    const canAutopilot = !this.desktop && this.state.config.allowAutopilot && seat.connected && seat.occupant === 'human';
+    const mayDelegate = this.state.config.allowAutopilot && seat.connected && seat.occupant === 'human';
     if (commands.some(command => command.type.startsWith('debug_')
-      || (command.type === 'set_player_autopilot' && !canAutopilot)
-      || (command.type === 'set_delegation' && !this.desktop))) {
+      || (command.type === 'set_player_autopilot' && (this.desktop || !mayDelegate))
+      || (command.type === 'set_delegation' && (!this.desktop || !mayDelegate)))) {
       return { code: 'forbidden', message: '联机席位不能提交系统指令。' };
     }
     if (turn < this.nextTurn || turn >= this.nextTurn + LOCKSTEP_PIPELINE_DEPTH) {

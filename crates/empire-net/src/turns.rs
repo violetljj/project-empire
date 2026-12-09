@@ -1,4 +1,8 @@
-use std::{collections::VecDeque, mem, time::Duration};
+use std::{
+    collections::{BTreeMap, VecDeque},
+    mem,
+    time::Duration,
+};
 
 use empire_contracts::generated::{
     ClientNetMessage, LOCKSTEP_PIPELINE_DEPTH, LockstepTurnBundle, NetRoomState, NetSeatOccupant,
@@ -10,6 +14,8 @@ use crate::{NetError, TurnSink};
 
 // The browser reports at these checkpoints even if one falls inside an adaptive turn.
 const BROWSER_HASH_INTERVAL: u32 = 30;
+const MAX_COMMANDS_PER_SUBMISSION: usize = 256;
+const MAX_BUNDLED_COMMANDS: usize = 8_256;
 
 pub(crate) struct TurnWindow {
     next_turn: u32,
@@ -21,6 +27,8 @@ pub(crate) struct TurnWindow {
     default_ticks: u32,
     allow_autopilot: bool,
     initial_humans: Vec<i32>,
+    authors: BTreeMap<String, i32>,
+    attributed: bool,
     seat: i32,
     paused: bool,
     speed: f64,
@@ -32,6 +40,7 @@ impl TurnWindow {
         room: &NetRoomState,
         initial_seats: &[NetSeatState],
         seat: i32,
+        attributed: bool,
         now: Instant,
     ) -> Result<Self, NetError> {
         let default_ticks = room.config.turn_ticks;
@@ -51,6 +60,22 @@ impl TurnWindow {
                 "invalid lockstep room settings or local seat",
             ));
         }
+        let mut authors = BTreeMap::new();
+        for seat in initial_seats
+            .iter()
+            .filter(|seat| seat.occupant == NetSeatOccupant::Human)
+        {
+            for id in seat.client_id.iter().chain(seat.co_rulers.iter().flatten()) {
+                if authors
+                    .insert(id.clone(), seat.seat_index)
+                    .is_some_and(|first| first != seat.seat_index)
+                {
+                    return Err(NetError::Protocol(
+                        "ambiguous command author in opening roster",
+                    ));
+                }
+            }
+        }
         Ok(Self {
             next_turn: 0,
             next_tick: 0,
@@ -61,6 +86,8 @@ impl TurnWindow {
             default_ticks,
             allow_autopilot: room.config.allow_autopilot,
             initial_humans,
+            authors,
+            attributed,
             seat,
             paused: room.paused.unwrap_or(false),
             speed,
@@ -75,11 +102,14 @@ impl TurnWindow {
     pub fn queue(&mut self, command: SimCommand) -> Result<(), NetError> {
         if command.player_id() != self.seat
             || command.wire_type().starts_with("debug_")
-            || (!self.allow_autopilot && command.wire_type() == "set_player_autopilot")
+            || (!self.allow_autopilot && is_delegation(&command))
         {
             return Err(NetError::InvalidInput(
                 "command is not permitted for the local seat",
             ));
+        }
+        if self.pending.len() >= MAX_COMMANDS_PER_SUBMISSION {
+            return Err(NetError::InvalidInput("too many commands in one turn"));
         }
         self.pending.push(command);
         Ok(())
@@ -158,15 +188,26 @@ impl TurnWindow {
             .turn
             .checked_add(self.depth)
             .ok_or(NetError::Protocol("turn horizon overflow"))?;
-        if bundle.commands.iter().enumerate().any(|(index, entry)| {
-            let command = &entry.command;
-            let tag = command.wire_type();
-            tag.starts_with("debug_")
-                || (tag == "set_player_autopilot"
-                    && index >= system_prefix
-                    && !(self.allow_autopilot
-                        && self.initial_humans.contains(&command.player_id())))
-        }) {
+        if bundle.commands.len() > MAX_BUNDLED_COMMANDS
+            || bundle.commands.iter().enumerate().any(|(index, entry)| {
+                let command = &entry.command;
+                let seat = command.player_id();
+                if !self.initial_humans.contains(&seat) || command.wire_type().starts_with("debug_")
+                {
+                    return true;
+                }
+                if index < system_prefix {
+                    return entry.client_id.is_some()
+                        || !(is_delegation(command)
+                            || matches!(command, SimCommand::ToggleAutoShelter { .. }));
+                }
+                let authorized = entry
+                    .client_id
+                    .as_ref()
+                    .map_or(!self.attributed, |id| self.authors.get(id) == Some(&seat));
+                !authorized || (is_delegation(command) && !self.allow_autopilot)
+            })
+        {
             return Err(NetError::Protocol("turn contains an unauthorized command"));
         }
 
@@ -209,6 +250,13 @@ impl TurnWindow {
     }
 }
 
+fn is_delegation(command: &SimCommand) -> bool {
+    matches!(
+        command,
+        SimCommand::SetPlayerAutopilot { .. } | SimCommand::SetDelegation { .. }
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -242,11 +290,11 @@ mod tests {
             "roomCode": "TEST22", "hostClientId": "host", "phase": "playing",
             "config": { "seed": 225 },
             "seats": [
-                { "seatIndex": 0, "occupant": "human", "name": "Host", "civId": "aegis_kingdom", "team": 0 },
-                { "seatIndex": 1, "occupant": "human", "name": "Peer", "civId": "aurelian_empire", "team": 1 },
+                { "seatIndex": 0, "occupant": "human", "clientId": "peer-a", "name": "Host", "civId": "aegis_kingdom", "team": 0 },
+                { "seatIndex": 1, "occupant": "human", "clientId": "peer-b", "name": "Peer", "civId": "aurelian_empire", "team": 1 },
             ]
         })).expect("room wire fixture");
-        TurnWindow::new(&room, &room.seats, 0, now).expect("turn window")
+        TurnWindow::new(&room, &room.seats, 0, false, now).expect("turn window")
     }
 
     fn bundle(turn: u32, start_tick: u32, ticks: u32) -> LockstepTurnBundle {
@@ -363,5 +411,18 @@ mod tests {
         assert!(
             matches!(window.take_submission(resumed + Duration::from_millis(75)), Some(ClientNetMessage::TurnCommands { turn: 2, commands }) if commands == [marker(0)])
         );
+    }
+    #[test]
+    fn audit_ii_p1_4_competitive_turn_does_not_queue_local_delegation() {
+        let mut window = start(Instant::now());
+        window.queue(marker(0)).expect("ordinary local order");
+        let order = SimCommand::SetDelegation {
+            player_id: 0,
+            queued: None,
+            module: empire_contracts::generated::SimCommandSetDelegationModule::Military,
+            delegated: true,
+        };
+        assert!(window.queue(order).is_err());
+        assert_eq!(window.pending.len(), 1);
     }
 }

@@ -17,17 +17,13 @@ export type RulesetId = z.infer<typeof RulesetIdSchema>;
 export const WorkPrioritySchema = z.enum(['low', 'normal', 'high']);
 export type WorkPriority = z.infer<typeof WorkPrioritySchema>;
 
-export const Vec2iSchema = z.object({
-  x: z.number().int(),
-  y: z.number().int(),
-});
+export const I32Schema = z.number().int().min(-0x8000_0000).max(0x7fff_ffff);
+export const U32Schema = z.number().int().min(0).max(0xffff_ffff);
+
+export const Vec2iSchema = z.object({ x: I32Schema, y: I32Schema });
 export type Vec2i = z.infer<typeof Vec2iSchema>;
 
-export const Vec3iSchema = z.object({
-  x: z.number().int(),
-  y: z.number().int(),
-  z: z.number().int(),
-});
+export const Vec3iSchema = z.object({ x: I32Schema, y: I32Schema, z: I32Schema });
 export type Vec3i = z.infer<typeof Vec3iSchema>;
 
 export const ResourceTypeSchema = z.enum(['food', 'wood', 'gold', 'stone']);
