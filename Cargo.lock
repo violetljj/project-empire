@@ -2629,6 +2629,7 @@ dependencies = [
  "bevy",
  "empire-contracts",
  "empire-host",
+ "serde_json",
  "windows",
 ]
 
