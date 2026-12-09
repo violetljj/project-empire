@@ -111,7 +111,9 @@ pub(crate) fn pacified(w: &World, id: u32) -> bool {
     truce(w, id).is_some()
 }
 pub(crate) fn prevents_hit(w: &World, source: Option<u32>, attacker: i32, target: u32) -> bool {
-    source.is_some_and(|id| pacified(w, id)) || truce(w, target) == Some(attacker)
+    source.is_some_and(|id| pacified(w, id))
+        || truce(w, target)
+            .is_some_and(|buyer| buyer == attacker || w.mutually_allied(buyer, attacker))
 }
 pub(super) fn hud(w: &World, owner: i32) -> Option<DesktopHudSubvert> {
     let r = super::rules(w, owner)?.mechanics.subvert.as_ref()?;

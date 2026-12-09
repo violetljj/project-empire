@@ -115,6 +115,20 @@ pub(super) fn target(w: &World, buyer: i32, id: u32, r: &SubvertMechanic) -> Opt
             || members
                 .iter()
                 .all(|id| merc(w.entities.get(*id).expect("live member"))));
+    let recruit_population: i64 = members
+        .iter()
+        .map(|&id| {
+            let unit = w.entities.get(id).expect("quoted unit");
+            i64::from(
+                w.definition(buyer, &unit.def_id)
+                    .expect("known definition")
+                    .population_cost,
+            )
+        })
+        .sum();
+    let seat = &w.players[&buyer];
+    let defects =
+        defects && recruit_population <= i64::from((seat.population_cap - seat.population).max(0));
     let cost = (i128::from(r.base_gold)
         + i128::from(r.gold_per_unit) * count as i128
         + (value * i128::from(r.value_bps) + 9999) / 10000)

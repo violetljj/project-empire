@@ -11,20 +11,16 @@ fn reservable<'a>(
     livestock_def_id: &'a str,
     keep: Option<(u32, usize)>,
 ) -> impl Iterator<Item = u32> + 'a {
-    state
-        .pastures
-        .values()
-        .flat_map(|pasture| &pasture.animals)
-        .copied()
+    world
+        .entities
+        .iter()
+        .filter(move |e| e.owner_id == owner && e.hp > 0 && e.def_id == livestock_def_id)
+        .map(|e| e.id)
         .filter(move |&id| {
-            world
-                .entities
-                .get(id)
-                .is_some_and(|e| e.owner_id == owner && e.hp > 0 && e.def_id == livestock_def_id)
-                && !state
-                    .livestock_orders
-                    .iter()
-                    .any(|(key, animals)| Some(*key) != keep && animals.contains(&id))
+            !state
+                .livestock_orders
+                .iter()
+                .any(|(key, animals)| Some(*key) != keep && animals.contains(&id))
                 && !state
                     .slaughter
                     .values()

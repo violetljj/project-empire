@@ -95,7 +95,8 @@ fn ward_city(map: &mut MapDocument) {
         ("ward_arsenal", 32, 12),
         ("outpost", 14, 6),
         ("palisade_wall", 20, 6),
-        ("outpost", 26, 6),
+        // The marked defensive wall is not a relay. Connect the outposts directly.
+        ("outpost", 21, 6),
     ] {
         ORIGIN.place(map, id, 0, x, y);
     }
