@@ -1,9 +1,9 @@
 import { readFile } from 'node:fs/promises';
 import { parseArgs } from 'node:util';
-import { AssetManifestSchema } from '../../../packages/contracts/src/assets.js';
-import { errorMessages, lintContent } from './lint.js';
+import { errorMessages } from './errors.js';
 
 async function readManifest() {
+  const { AssetManifestSchema } = await import('../../../packages/contracts/src/assets.js');
   const file = new URL('../../../packages/client/public/assets/manifest.json', import.meta.url);
   try {
     const manifest = AssetManifestSchema.parse(JSON.parse(await readFile(file, 'utf8')));
@@ -16,11 +16,17 @@ async function readManifest() {
 }
 
 async function main(): Promise<void> {
-  const { values } = parseArgs({ options: { strict: { type: 'boolean' }, help: { type: 'boolean', short: 'h' } } });
+  const { values } = parseArgs({ options: { desktop: { type: 'boolean' }, strict: { type: 'boolean' }, help: { type: 'boolean', short: 'h' } } });
   if (values.help) {
-    console.log('tsx tools/data-lint/src/cli.ts [--strict]\n默认遇到 Error 失败；--strict 同时将 Warning 计为失败。');
+    console.log('tsx tools/data-lint/src/cli.ts [--desktop] [--strict]\n--desktop 检查桌面资产与文明内容；默认遇到 Error 失败；--strict 同时将 Warning 计为失败。');
     return;
   }
+  if (values.desktop) {
+    const { lintDesktop } = await import('./desktop.js');
+    await lintDesktop(values.strict ?? false);
+    return;
+  }
+  const { lintContent } = await import('./lint.js');
   // Read @empire/data directly from its workspace entry so unbuilt edits are linted.
   // Dynamic loading also routes base-pack initialization errors through the reporter.
   const [{ BASE_CONTENT_PACK }, { manifest, errors: manifestErrors, missing: missingManifest }] = await Promise.all([
