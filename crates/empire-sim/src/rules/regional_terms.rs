@@ -17,6 +17,8 @@ struct Installment {
     other: i32,
     next_tick: u32,
     peace: bool,
+    #[serde(default)]
+    arrears: i32,
 }
 
 #[derive(Clone, Debug, Default, serde::Deserialize, serde::Serialize)]
@@ -33,6 +35,10 @@ impl RegionalTreaties {
             h.write_int(installment.other);
             h.write_int(installment.next_tick as i32);
             h.write_byte(u8::from(installment.peace));
+            if installment.arrears != 0 {
+                h.write_string("regional-tribute-arrears");
+                h.write_int(installment.arrears);
+            }
         }
     }
 }
@@ -69,14 +75,16 @@ pub(super) fn propose(
     let territory = world.territory.as_ref()?;
     let mut cessions = Vec::new();
     let mut payments = Vec::new();
-    for region in territory
-        .regions()
-        .iter()
-        .filter(|region| region.owner == Some(subject))
-    {
-        if kind == TermsKind::Surrender || region.controller == Some(other) {
+    for region in territory.regions() {
+        let reverse = kind == TermsKind::Peace
+            && region.owner == Some(other)
+            && region.controller == Some(subject);
+        let forward = region.owner == Some(subject);
+        if reverse || forward && (kind == TermsKind::Surrender || region.controller == Some(other))
+        {
             cessions.push(region.id.clone());
-        } else if region.controller == Some(subject) && territory.config.tribute_gold > 0 {
+        } else if forward && region.controller == Some(subject) && territory.config.tribute_gold > 0
+        {
             payments.push(DiplomaticRegionalTermsTributeByRegion {
                 region_id: region.id.clone(),
                 gold: territory.config.tribute_gold,
@@ -121,7 +129,10 @@ pub(super) fn valid(world: &World, offer: &DiplomaticOffer, other: i32) -> bool 
     cessions.iter().all(|id| {
         find(id).is_some_and(|region| {
             offer.kind == TermsKind::Surrender || region.controller == Some(other)
-        })
+        }) || offer.kind == TermsKind::Peace
+            && territory.regions().iter().any(|region| {
+                region.id == *id && region.owner == Some(other) && region.controller == subject
+            })
     }) && payments
         .iter()
         .all(|payment| find(&payment.region_id).is_some_and(|region| region.controller == subject))
@@ -135,7 +146,17 @@ pub(super) fn accept(world: &mut World, offer: &DiplomaticOffer, other: i32) {
         return;
     };
     for id in terms.cede_region_ids.iter().flatten() {
-        territory.cede(id, other);
+        let receiving_seat = if offer.kind == TermsKind::Peace
+            && territory
+                .regions()
+                .iter()
+                .any(|region| region.id == *id && region.owner == Some(other))
+        {
+            offer.subject_id
+        } else {
+            other
+        };
+        territory.cede(id, receiving_seat);
     }
     for payment in terms.tribute_by_region.iter().flatten() {
         territory.treaties.installments.push(Installment {
@@ -144,6 +165,7 @@ pub(super) fn accept(world: &mut World, offer: &DiplomaticOffer, other: i32) {
             other,
             next_tick: world.tick.saturating_add(payment.interval_ticks as u32),
             peace: offer.kind == TermsKind::Peace,
+            arrears: 0,
         });
     }
 }
@@ -174,31 +196,37 @@ pub(super) fn step(world: &mut World) {
         else {
             return false;
         };
+        let controls_region = region.controller == Some(due.subject);
         if world.tick >= due.next_tick {
             due.next_tick = world.tick.saturating_add(due.payment.interval_ticks as u32);
-            let amount = due.payment.gold;
-            if region.controller == Some(due.subject) && subject.resources.gold >= amount {
-                world
-                    .players
-                    .get_mut(&due.subject)
-                    .expect("active subject")
-                    .resources
-                    .gold -= amount;
-                world
-                    .players
-                    .get_mut(&due.other)
-                    .expect("active recipient")
-                    .resources
-                    .gold += amount;
-                world.events.push(SimEvent::TributeSent {
-                    tick: world.tick,
-                    from_player_id: due.subject,
-                    to_player_id: due.other,
-                    resource: ResourceType::Gold,
-                    amount,
-                    net_amount: amount,
-                });
+            if controls_region {
+                due.arrears = due.arrears.saturating_add(due.payment.gold);
             }
+        }
+        let amount = due.arrears.min(subject.resources.gold.max(0));
+        if controls_region && amount > 0 {
+            due.arrears -= amount;
+            world
+                .players
+                .get_mut(&due.subject)
+                .expect("active subject")
+                .resources
+                .gold -= amount;
+            let stock = &mut world
+                .players
+                .get_mut(&due.other)
+                .expect("active recipient")
+                .resources
+                .gold;
+            *stock = stock.saturating_add(amount);
+            world.events.push(SimEvent::TributeSent {
+                tick: world.tick,
+                from_player_id: due.subject,
+                to_player_id: due.other,
+                resource: ResourceType::Gold,
+                amount,
+                net_amount: amount,
+            });
         }
         true
     });

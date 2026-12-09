@@ -222,3 +222,179 @@ fn regional_capture_waits_for_blockers_and_contest_then_preserves_legal_title() 
     assert_eq!(captured.owner_player_id, Some(1));
     assert_eq!(world.players[&1].war_weariness, loss);
 }
+
+#[test]
+fn audit_i_p0_3_eliminated_territorial_seat_cannot_prevent_conquest() {
+    let mut e = fixture(2, false);
+    let w = e.world_mut();
+    let x = w.map.player_starts[0].tile_x;
+    w.spawn_entity_at_tile(&spear(0, x, 12), true).unwrap();
+    let fallen: Vec<_> = w
+        .entities
+        .iter()
+        .filter(|e| e.owner_id == 1)
+        .map(|e| e.id)
+        .collect();
+    for id in fallen {
+        w.kill_entity(id);
+    }
+    victory::step(w);
+    assert!(w.players[&1].defeated);
+    assert!(matches!(
+        w.game_over,
+        Some(SimEvent::GameOver { winner_team: 0, .. })
+    ));
+}
+
+#[test]
+fn audit_i_p0_3_losing_a_town_center_counts_toward_regional_weariness() {
+    let mut e = fixture(2, false);
+    let w = e.world_mut();
+    let tc = w.definition(0, "town_center").unwrap().clone();
+    let seat = w.players.get_mut(&0).unwrap();
+    assert!(seat.regional_war);
+    crate::rules::record_war_loss(seat, &tc);
+    assert!(seat.war_weariness > 0);
+}
+
+#[test]
+fn audit_i_p1_16_surviving_occupier_inherits_a_defeated_seats_region() {
+    let mut e = fixture(2, false);
+    let w = e.world_mut();
+    let x = w.map.player_starts[1].tile_x;
+    let victims: Vec<_> = w
+        .entities
+        .iter()
+        .filter(|e| e.owner_id == 1)
+        .map(|e| e.id)
+        .collect();
+    for id in victims {
+        w.kill_entity(id);
+    }
+    w.spawn_entity_at_tile(&spear(0, x, 8), true).unwrap();
+    for _ in 0..w.territory.as_ref().unwrap().config.capture_ticks {
+        territory::step(w);
+        w.tick += 1;
+    }
+    let region = |w: &World| w.region_views(-1).unwrap().remove(1);
+    assert_eq!(region(w).controller_player_id, Some(0));
+    assert_eq!(region(w).owner_player_id, Some(1));
+    victory::defeat_player(
+        w,
+        1,
+        empire_contracts::generated::SimEventPlayerDefeatedReason::Conquest,
+        Some(0),
+    );
+    assert_eq!(region(w).owner_player_id, Some(0));
+}
+
+#[test]
+fn audit_i_p1_19_unpaid_tribute_is_collected_when_stock_recovers() {
+    let mut e = fixture(3, false);
+    let w = e.world_mut();
+    let territory = w.territory.as_ref().unwrap();
+    let interval = territory.config.tribute_interval_ticks;
+    let amount = territory.config.tribute_gold;
+    w.players.get_mut(&1).unwrap().resources.gold = 0;
+    propose_and_accept(w, SimCommandProposeTermsKind::Vassalage);
+    let starting_gold = w.players[&0].resources.gold;
+    w.tick = interval;
+    terms::step(w);
+    assert_eq!(w.players[&0].resources.gold, starting_gold);
+    w.tick += 1;
+    w.players.get_mut(&1).unwrap().resources.gold = amount;
+    terms::step(w);
+    assert_eq!(w.players[&0].resources.gold, starting_gold + amount);
+    assert_eq!(w.players[&1].resources.gold, 0);
+}
+
+#[test]
+fn audit_i_p1_19_peace_resolves_both_sides_occupied_regions() {
+    let mut e = fixture(2, false);
+    let w = e.world_mut();
+    let defenders: Vec<_> = w
+        .entities
+        .iter()
+        .filter(|e| territory::military(w, e))
+        .map(|e| e.id)
+        .collect();
+    for id in defenders {
+        w.kill_entity(id);
+    }
+    let west = w.map.player_starts[0].tile_x;
+    let east = w.map.player_starts[1].tile_x;
+    w.spawn_entity_at_tile(&spear(1, west, 8), true).unwrap();
+    w.spawn_entity_at_tile(&spear(0, east, 8), true).unwrap();
+    for _ in 0..w.territory.as_ref().unwrap().config.capture_ticks {
+        territory::step(w);
+        w.tick += 1;
+    }
+    let view = w.region_views(-1).unwrap();
+    assert_eq!(
+        (view[0].controller_player_id, view[1].controller_player_id),
+        (Some(1), Some(0))
+    );
+    propose_and_accept(w, SimCommandProposeTermsKind::Peace);
+    let view = w.region_views(-1).unwrap();
+    assert_eq!(
+        (view[0].owner_player_id, view[1].owner_player_id),
+        (Some(1), Some(0))
+    );
+}
+
+#[test]
+fn audit_i_p1_19_administrative_reclaim_does_not_add_casualty_weariness() {
+    let mut e = fixture(2, false);
+    let w = e.world_mut();
+    let armies: Vec<_> = w
+        .entities
+        .iter()
+        .filter(|e| territory::military(w, e))
+        .map(|e| e.id)
+        .collect();
+    for id in armies {
+        w.kill_entity(id);
+    }
+    let east = w.map.player_starts[1].tile_x;
+    let invader = w.spawn_entity_at_tile(&spear(0, east, 8), true).unwrap();
+    let ticks = w.territory.as_ref().unwrap().config.capture_ticks;
+    for _ in 0..ticks {
+        territory::step(w);
+        w.tick += 1;
+    }
+    assert_eq!(w.region_views(-1).unwrap()[1].controller_player_id, Some(0));
+    w.kill_entity(invader);
+    let original_weariness = w.players[&0].war_weariness;
+    for _ in 0..ticks * 4 {
+        territory::step(w);
+        w.tick += 1;
+    }
+    assert_eq!(w.region_views(-1).unwrap()[1].controller_player_id, Some(1));
+    assert_eq!(w.players[&0].war_weariness, original_weariness);
+}
+
+#[test]
+fn audit_i_p1_19_nonregiment_military_expeditions_are_not_free() {
+    let mut e = fixture(2, false);
+    let w = e.world_mut();
+    let armies: Vec<_> = w
+        .entities
+        .iter()
+        .filter(|e| territory::military(w, e))
+        .map(|e| e.id)
+        .collect();
+    for id in armies {
+        w.kill_entity(id);
+    }
+    let east = w.map.player_starts[1].tile_x;
+    let mut unit = spear(0, east, 8);
+    unit.def_id = "shield_swordsman".into();
+    let id = w.spawn_entity_at_tile(&unit, true).unwrap();
+    assert!(w.regiments.as_ref().unwrap().id_for(id).is_none());
+    w.tick = 599;
+    assert!(
+        w.expedition_weariness_due()
+            .get(&0)
+            .is_some_and(|loss| *loss > 0)
+    );
+}

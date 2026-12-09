@@ -307,7 +307,8 @@ impl Territory {
     pub(super) fn release_control(&mut self, defeated: i32) {
         for region in &mut self.regions {
             if region.owner == Some(defeated) {
-                region.owner = None;
+                region.owner = region.controller.filter(|&seat| seat != defeated);
+                region.clear_capture();
             }
             if region.controller == Some(defeated) {
                 region.controller = region.owner;
@@ -537,9 +538,10 @@ fn capture(world: &mut World, territory: &mut Territory) {
             1
         };
         if region.capture_ticks == territory.config.capture_ticks {
-            if let Some(loser) = region
-                .controller
-                .and_then(|seat| world.players.get_mut(&seat))
+            if reclaim.is_none()
+                && let Some(loser) = region
+                    .controller
+                    .and_then(|seat| world.players.get_mut(&seat))
             {
                 add_loss(loser, territory.config.region_loss_weariness);
             }

@@ -93,10 +93,7 @@ pub(super) fn step(world: &mut World) {
     if world.game_over.is_some() {
         return;
     }
-    if world.territory.is_some() {
-        regional_conquest(world);
-        return;
-    }
+    let territorial = world.territory.is_some();
     let mode = if world.config.ruleset == Some(RulesetId::DesktopV1) {
         VictoryMode::Conquest
     } else {
@@ -118,10 +115,11 @@ pub(super) fn step(world: &mut World) {
         let def = world.get_def_for_entity(force);
         if def.kind == EntityKind::Unit
             || (def.kind == EntityKind::Building
-                && def
-                    .production
-                    .as_ref()
-                    .is_some_and(|p| !p.trainable_ids.is_empty()))
+                && (territorial
+                    || def
+                        .production
+                        .as_ref()
+                        .is_some_and(|p| !p.trainable_ids.is_empty())))
         {
             missing.remove(&force.owner_id);
         }
@@ -167,6 +165,11 @@ pub(super) fn step(world: &mut World) {
     if eliminated && seats.len() > 1 && !survivors.is_empty() {
         remove_defeated_assets(world);
     }
+    world.all_players_defeated = !seats.is_empty() && survivors.is_empty();
+    if territorial {
+        regional_conquest(world);
+        return;
+    }
     let sites: Vec<_> = world
         .entities
         .iter()
@@ -181,7 +184,6 @@ pub(super) fn step(world: &mut World) {
         .map(|site| site.id)
         .collect();
     sacred::step(world, &sites);
-    world.all_players_defeated = !seats.is_empty() && survivors.is_empty();
     if let Some(&first) = survivors.first()
         && seats.len() > 1
         && allied(world, &survivors)
