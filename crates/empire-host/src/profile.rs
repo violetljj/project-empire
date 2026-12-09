@@ -3,7 +3,7 @@ use std::{
     env, io,
     path::Path,
     sync::{Arc, mpsc},
-    time::Instant,
+    time::{Duration, Instant},
 };
 
 use empire_contracts::generated::{ReplayPlayer, RulesetId, SIM_TPS};
@@ -18,7 +18,7 @@ use crate::{
     runner::{SimRunner, WorldView},
     saves::SaveStore,
     skeleton_match::{self, PACKAGED_CATALOG, SkeletonMatch},
-    view::ViewWriter,
+    view::{ViewExchange, ViewWriter},
 };
 
 pub const LATE_START: u32 = 64 * 60 * SIM_TPS;
@@ -59,6 +59,7 @@ struct Window {
     samples_ns: Vec<[u64; 10]>,
     publication_parts_ns: Vec<[u64; 4]>,
     population: [i32; 2],
+    published: u32,
     start_hash: u32,
     end_hash: u32,
 }
@@ -92,6 +93,7 @@ struct Probe {
     runner: EngineRunner,
     replay: ReplayRecorder,
     views: ViewWriter,
+    view_reader: Arc<ViewExchange>,
     events: Vec<empire_contracts::generated::SimEvent>,
 }
 
@@ -108,20 +110,22 @@ impl Probe {
             ..WorldView::default()
         };
         runner.write_view(&mut initial);
-        let (views, _) = ViewWriter::new(initial);
+        let (views, view_reader) = ViewWriter::new(initial);
         Ok(Self {
             runner,
             replay,
             views,
+            view_reader,
             events: Vec::new(),
         })
     }
 
-    fn tick(&mut self, window: Option<(&TickClock, bool)>) -> ([u64; 10], [u64; 4]) {
+    fn tick(&mut self, window: Option<(&TickClock, bool, bool)>) -> ([u64; 10], [u64; 4], bool) {
         let mut row = [0; 10];
         let mut publication = [0; 4];
+        let mut published_view = false;
         let tick = self.runner.engine().world().tick;
-        if let Some((clock, profiled)) = window {
+        if let Some((clock, profiled, force_view)) = window {
             let started = Instant::now();
             let (mut at, mut col) = (started, 6);
             let projection = if profiled {
@@ -144,13 +148,20 @@ impl Probe {
             let commands = self.runner.take_replay_commands(Vec::new());
             self.replay.record(tick, commands, hash);
             let view_started = Instant::now();
-            let (_, built) = self.views.publish_with_boundary(
-                &self.runner,
-                tick + 1,
-                hash,
-                clock.interpolation_period(),
-                Instant::now,
-            );
+            let built = if self.views.needs_tick(force_view) {
+                published_view = true;
+                self.views
+                    .publish_with_boundary(
+                        &self.runner,
+                        tick + 1,
+                        hash,
+                        clock.interpolation_period(),
+                        Instant::now,
+                    )
+                    .1
+            } else {
+                view_started
+            };
             let published = Instant::now();
             self.runner.take_events(&mut self.events);
             self.events.clear();
@@ -172,7 +183,7 @@ impl Probe {
             let commands = self.runner.take_replay_commands(Vec::new());
             self.replay.record(tick, commands, hash);
         }
-        (row, publication)
+        (row, publication, published_view)
     }
 
     fn can_step(&self, tick: u32) -> io::Result<()> {
@@ -206,12 +217,23 @@ impl Probe {
         let started = Instant::now();
         let mut clock = TickClock::new(started, SimSpeed::Octuple, false);
         let mut burst = 0;
+        let mut published = 0;
+        let mut next_frame = started;
+        let frame_period = Duration::from_nanos(1_000_000_000 / 60);
         let mut samples_ns = Vec::with_capacity((end - start) as usize);
         let mut publication_parts_ns = Vec::with_capacity(samples_ns.capacity());
         let mut population = [i32::MAX, 0];
         eprintln!("[sim-profile] sampling [{start}, {end}) at 8x");
         while tick < end {
             let now = Instant::now();
+            if now >= next_frame {
+                // Emulate the renderer's 60 Hz pull without GPU or persistent snapshot holds.
+                self.view_reader.sample(now);
+                next_frame += frame_period;
+                if next_frame <= now {
+                    next_frame = now + frame_period;
+                }
+            }
             if !clock.claim_tick(now, burst) {
                 burst = 0;
                 if let Some(wait) = clock.wait(now) {
@@ -229,7 +251,9 @@ impl Probe {
                 .map(|seat| seat.population)
                 .sum();
             population = [population[0].min(pop), population[1].max(pop)];
-            let (sample, publication) = self.tick(Some((&clock, profiled)));
+            let (sample, publication, published_view) =
+                self.tick(Some((&clock, profiled, tick + 1 == end)));
+            published += u32::from(published_view);
             samples_ns.push(sample);
             publication_parts_ns.push(publication);
             tick += 1;
@@ -241,6 +265,7 @@ impl Probe {
             samples_ns,
             publication_parts_ns,
             population,
+            published,
             start_hash,
             end_hash: self.runner.engine().state_hash(),
         })

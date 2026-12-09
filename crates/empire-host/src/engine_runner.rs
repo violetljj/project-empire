@@ -121,7 +121,11 @@ impl EngineRunner {
         self.notices.continue_ids_from(&previous.notices);
     }
 
-    pub(crate) fn push_notice(&mut self, kind: DesktopHudNoticeKind, text: String) -> &[DesktopHudNotice] {
+    pub(crate) fn push_notice(
+        &mut self,
+        kind: DesktopHudNoticeKind,
+        text: String,
+    ) -> &[DesktopHudNotice] {
         self.notices.push(kind, text, None);
         &self.notices.recent
     }
@@ -291,7 +295,10 @@ impl SimRunner for EngineRunner {
             Some(player) => player.regions.clone(),
             None => w.region_views(self.viewer),
         };
-        out.hegemony_progress = w.hegemony_progress(self.viewer);
+        out.hegemony_progress = match out.player_view.as_deref() {
+            Some(player) => player.hegemony_progress.clone(),
+            None => w.hegemony_progress(self.viewer),
+        };
         out.hegemony_targets = w.hegemony_targets();
         out.region_blockers.clear();
         out.region_blockers
@@ -299,8 +306,10 @@ impl SimRunner for EngineRunner {
         out.project_city(w);
         out.mechanics = empire_sim::mechanics::hud(w, self.viewer);
         out.delegation = w.desktop_delegation(self.viewer);
-        (out.mechanic_blocked_entities, out.mechanic_blocked_technologies) =
-            empire_sim::mechanics::unavailable_content(w, self.viewer);
+        (
+            out.mechanic_blocked_entities,
+            out.mechanic_blocked_technologies,
+        ) = empire_sim::mechanics::unavailable_content(w, self.viewer);
         out.reinforcement_costs.clear();
         out.regiment_rules = w
             .regiments

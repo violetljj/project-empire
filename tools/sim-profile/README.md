@@ -10,7 +10,7 @@ node tools/job-lock/cli.mjs run --exclusive --name native-profile-quick -- node 
 node tools/job-lock/cli.mjs run --exclusive --name native-profile -- node tools/sim-profile/native.mjs --engine E:/rtx/target/profiling/examples/blackwood-phase-profile.exe
 ~~~
 
-默认报告在 `tmp/blackwood-phase-profile/`（可用 `--out` 覆盖），包括 `report.md`、`summary.json` 和逐 tick 的 `samples.json`。`--quick` 在相同输入下比较开关计时后的开局／64 tick 哈希。晚局走原生 TickClock 的 8 倍速及赶帧限制，每 tick 保留完整视图构建、回放记账和事件消耗；不包含渲染、WebView 或渲染线程持有快照造成的争用。模拟核只报阶段边界，墙钟读数在宿主，计时不进入状态和存档。
+默认报告在 `tmp/blackwood-phase-profile/`（可用 `--out` 覆盖），包括 `report.md`、`summary.json` 和逐 tick 的 `samples.json`。`--quick` 在相同输入下比较开关计时后的开局／64 tick 哈希。晚局走原生 TickClock 的 8 倍速及赶帧限制；模拟每秒 60 次取样，非消费 tick 不构建视图，但每 tick 的回放记账和事件消耗不变。不包含渲染、WebView 或渲染线程持有快照造成的争用。模拟核只报阶段边界，墙钟读数在宿主，计时不进入状态和存档。
 
 做前后对照时先一次性生成 64:00 存档，后续用同一份存档，不再热身 76,800 tick。存档包含真实 AI、模拟系统及宿主的记忆状态，恢复走正常存档路径。准备时间单独计；`--checkpoint` 测量有 295 秒进程时限，报告记录包含恢复和开局窗口的总墙钟。发布列进一步拆成回放、视图构建、交换和事件。
 

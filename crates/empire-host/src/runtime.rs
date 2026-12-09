@@ -387,7 +387,8 @@ impl<R: SimRunner> Session<R> {
                 let _ = reply.send(None);
             }
             Request::SubscribeViews(sender) => {
-                self.view_subscriber = sender.try_send(self.views.current()).ok().map(|_| sender);
+                let current = self.ensure_current_view();
+                self.view_subscriber = sender.try_send(current).ok().map(|_| sender);
             }
             Request::Save(request) => self.save_request(request),
             Request::Shutdown => return false,
@@ -398,8 +399,26 @@ impl<R: SimRunner> Session<R> {
     fn publish_clock_change(&mut self) {
         self.views
             .set_clock(self.clock.speed(), self.clock.is_paused());
-        let view = self.views.publish_clock_change();
+        let view = if self.views.is_current_at(self.tick) {
+            self.views.publish_clock_change()
+        } else {
+            self.views
+                .publish(&self.runner, self.tick, self.runner.state_hash(), None)
+        };
         self.notify_view(view);
+    }
+
+    fn ensure_current_view(&mut self) -> Arc<WorldView> {
+        if self.views.is_current_at(self.tick) {
+            self.views.current()
+        } else {
+            self.views.publish(
+                &self.runner,
+                self.tick,
+                self.runner.state_hash(),
+                self.clock.interpolation_period(),
+            )
+        }
     }
 
     fn notify_view(&mut self, view: Arc<WorldView>) {
@@ -426,13 +445,18 @@ impl<R: SimRunner> Session<R> {
             self.clock.set_paused(Instant::now(), true);
             self.views.set_clock(self.clock.speed(), true);
         }
-        let view = self.views.publish(
-            &self.runner,
-            self.tick,
-            hash,
-            self.clock.interpolation_period(),
-        );
-        self.notify_view(view);
+        if self
+            .views
+            .needs_tick(freeze || self.ended || self.view_subscriber.is_some())
+        {
+            let view = self.views.publish(
+                &self.runner,
+                self.tick,
+                hash,
+                self.clock.interpolation_period(),
+            );
+            self.notify_view(view);
+        }
         if freeze {
             println!("EMPIRE_FROZEN tick={} checkpoint_hash={hash}", self.tick);
         }
