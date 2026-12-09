@@ -47,7 +47,9 @@ const desktopArmyModels = [
   'v2_camel_rider_steppe_nomad',
   'v2_standard_bearer_archer_west_europe', 'v2_standard_bearer_light_cavalry_steppe_nomad',
 ].map(id => ({ id, file: `models/v2/${id}.glb` }));
+export const desertSiegeRoles = ['mangonel', 'springald', 'bombard_cannon', 'trebuchet'] as const;
 const secondPairUnitModels = [
+  ...desertSiegeRoles.map(role => `v2_${role}_desert_oasis`),
   'v2_ward_official_east_asia', 'v2_trade_cart_desert_oasis',
   'v2_fishing_boat_east_asia', 'v2_transport_ship_east_asia',
   'v2_war_galley_east_asia', 'v2_fire_ship_east_asia',
