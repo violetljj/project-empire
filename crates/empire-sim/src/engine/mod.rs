@@ -100,6 +100,13 @@ pub enum NavigationStage {
     Apply,
 }
 
+/// Per-seat desktop decision spans. The callbacks only fire when a caller profiles a tick.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AiStage {
+    View,
+    Planning,
+}
+
 const PIPELINE: &[Phase] = &[
     Phase::Seasons,
     Phase::GarrisonOrders,
@@ -300,7 +307,12 @@ impl Engine {
         external: &[SimCommand],
         observe: &(dyn Fn(i32, bool) + Sync),
     ) {
-        self.step_inner::<false>(external, Some(observe), |_| {});
+        let planning = |seat, stage, begin| {
+            if stage == AiStage::Planning {
+                observe(seat, begin);
+            }
+        };
+        self.step_inner::<false>(external, Some(&planning), |_| {});
     }
 
     /// Observe the start of each stage for this tick, without changing the saved engine state.
@@ -312,10 +324,20 @@ impl Engine {
         self.step_inner::<true>(external, None, observe_stage);
     }
 
+    /// Capture simulation phases and the parallel seat spans without merging their durations.
+    pub fn step_with_tick_observers(
+        &mut self,
+        external: &[SimCommand],
+        observe_stage: impl FnMut(TickStage),
+        observe_ai: &(dyn Fn(i32, AiStage, bool) + Sync),
+    ) {
+        self.step_inner::<true>(external, Some(observe_ai), observe_stage);
+    }
+
     fn step_inner<const PROFILED: bool>(
         &mut self,
         external: &[SimCommand],
-        observe: Option<&(dyn Fn(i32, bool) + Sync)>,
+        observe: Option<&(dyn Fn(i32, AiStage, bool) + Sync)>,
         mut observe_stage: impl FnMut(TickStage),
     ) {
         if self.world.config.ruleset != Some(RulesetId::DesktopV1) {

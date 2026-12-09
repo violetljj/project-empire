@@ -1,10 +1,13 @@
-use std::collections::{BTreeMap, BTreeSet};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    sync::OnceLock,
+};
 
 use empire_contracts::generated::{DesktopDelegation, EntityKind, SimCommand};
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    engine::{EngineError, PlayerView, World},
+    engine::{AiStage, EngineError, PlayerView, World},
     regiments::{Regiments, config::RegimentRules},
 };
 
@@ -96,7 +99,7 @@ impl Coordinator {
         world: &World,
         external: &[SimCommand],
         returned: &[i32],
-        observe: Option<&(dyn Fn(i32, bool) + Sync)>,
+        observe: Option<&(dyn Fn(i32, AiStage, bool) + Sync)>,
         overridden: impl Fn(i32) -> bool,
     ) -> Vec<SimCommand> {
         let Some(regiments) = world.regiments.as_ref() else {
@@ -146,6 +149,9 @@ impl Coordinator {
                 ))
             })
             .collect();
+        // Every eligible seat reads the same frozen world. Share only the ratings
+        // already published through PlayerView, without changing any seat's fog.
+        let ratings = OnceLock::new();
         let run = |(owner, seat, configured_ai, beat): (i32, &mut Seat, bool, DecisionBeat)| {
             let DecisionBeat {
                 ref ready,
@@ -170,20 +176,30 @@ impl Coordinator {
                         || r.mechanics.landing_buff.is_some()
                         || diplomatic_beat && r.mechanics.subvert.is_some()
                 });
-            let view = if ready.economy || river_military {
-                world.desktop_player_view(owner)
-            } else {
-                world.player_view(owner)
-            };
-            view.map_or_else(Vec::new, |mut view| {
-                if ready.military
-                    && !ready.economy
-                    && recruitment::should_recruit(view.tick, owner, profile)
-                {
-                    view.desktop_recruits = recruitment::observe(world, &view);
-                }
+            if let Some(observe) = observe {
+                observe(owner, AiStage::View, true);
+            }
+            let ratings = ratings.get_or_init(|| world.power_ratings());
+            let view = world
+                .player_view_with_ratings(owner, ratings)
+                .map(|mut view| {
+                    if ready.economy || river_military {
+                        view.desktop_city = economy::observe(world, &view);
+                    }
+                    if ready.military
+                        && !ready.economy
+                        && recruitment::should_recruit(view.tick, owner, profile)
+                    {
+                        view.desktop_recruits = recruitment::observe(world, &view);
+                    }
+                    view
+                });
+            if let Some(observe) = observe {
+                observe(owner, AiStage::View, false);
+            }
+            view.map_or_else(Vec::new, |view| {
                 if let Some(observe) = observe {
-                    observe(owner, true);
+                    observe(owner, AiStage::Planning, true);
                 }
                 // Commit whole command batches. A declined stance/march pair or
                 // training order must not update the corresponding plan or cooldown.
@@ -242,7 +258,7 @@ impl Coordinator {
                     seat.surrender.plan(&view, own_offers, &mut commands);
                 }
                 if let Some(observe) = observe {
-                    observe(owner, false);
+                    observe(owner, AiStage::Planning, false);
                 }
                 seat.budget = saved_budget;
                 if let Some(previous) = previous {

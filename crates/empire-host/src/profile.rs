@@ -2,12 +2,12 @@
 use std::{
     env, io,
     path::Path,
-    sync::{Arc, mpsc},
+    sync::{Arc, Mutex, mpsc},
     time::{Duration, Instant},
 };
 
 use empire_contracts::generated::{ReplayPlayer, RulesetId, SIM_TPS};
-use empire_sim::engine::{NavigationStage, Phase, TickStage};
+use empire_sim::engine::{AiStage, NavigationStage, Phase, TickStage};
 use serde::Serialize;
 
 use crate::{
@@ -59,6 +59,7 @@ struct Window {
     samples_ns: Vec<[u64; 10]>,
     publication_parts_ns: Vec<[u64; 4]>,
     navigation_parts_ns: Vec<[u64; 8]>,
+    ai_seats_ns: Vec<[[u64; 2]; 4]>,
     population: [i32; 2],
     published: u32,
     start_hash: u32,
@@ -108,7 +109,14 @@ struct TickSample {
     stages: [u64; 10],
     publication: [u64; 4],
     navigation: [u64; 8],
+    ai_seats: [[u64; 2]; 4],
     published: bool,
+}
+
+#[derive(Default)]
+struct SeatTiming {
+    starts: [[Option<Instant>; 2]; 4],
+    elapsed: [[u64; 2]; 4],
 }
 
 struct Probe {
@@ -148,6 +156,25 @@ impl Probe {
         let tick = self.runner.engine().world().tick;
         if let Some((clock, profiled, force_view)) = window {
             let started = Instant::now();
+            let seats = Mutex::new(SeatTiming::default());
+            let observe_ai = |id: i32, stage, begin| {
+                let at = Instant::now();
+                let mut seats = seats.lock().expect("seat timing collector");
+                let index = match stage {
+                    AiStage::View => 0,
+                    AiStage::Planning => 1,
+                };
+                // This probe always opens the four Blackwood seats with IDs 0..4.
+                let seat = id as usize;
+                if begin {
+                    seats.starts[seat][index] = Some(at);
+                } else {
+                    let start = seats.starts[seat][index]
+                        .take()
+                        .expect("AI end without start");
+                    seats.elapsed[seat][index] += nanos(at.duration_since(start));
+                }
+            };
             let (mut at, mut col, mut nav_col) = (started, 6, 7);
             let projection = if profiled {
                 self.runner.tick_with_phase_observer(
@@ -161,6 +188,7 @@ impl Probe {
                         }
                         (at, col, nav_col) = (now, bucket(stage), navigation_bucket(stage));
                     },
+                    &observe_ai,
                     Instant::now,
                 )
             } else {
@@ -193,6 +221,7 @@ impl Probe {
             let end = Instant::now();
             row[8] = nanos(end.duration_since(publish));
             row[9] = nanos(end.duration_since(started));
+            sample.ai_seats = seats.into_inner().expect("seat timing collector").elapsed;
             sample.publication = [
                 nanos(view_started.duration_since(publish)),
                 nanos(built.duration_since(view_started)),
@@ -248,6 +277,7 @@ impl Probe {
         let mut samples_ns = Vec::with_capacity((end - start) as usize);
         let mut publication_parts_ns = Vec::with_capacity(samples_ns.capacity());
         let mut navigation_parts_ns = Vec::with_capacity(samples_ns.capacity());
+        let mut ai_seats_ns = Vec::with_capacity(samples_ns.capacity());
         let mut population = [i32::MAX, 0];
         eprintln!("[sim-profile] sampling [{start}, {end}) at 8x");
         while tick < end {
@@ -282,6 +312,7 @@ impl Probe {
             samples_ns.push(sample.stages);
             publication_parts_ns.push(sample.publication);
             navigation_parts_ns.push(sample.navigation);
+            ai_seats_ns.push(sample.ai_seats);
             tick += 1;
             burst += 1;
         }
@@ -291,6 +322,7 @@ impl Probe {
             samples_ns,
             publication_parts_ns,
             navigation_parts_ns,
+            ai_seats_ns,
             population,
             published,
             start_hash,
