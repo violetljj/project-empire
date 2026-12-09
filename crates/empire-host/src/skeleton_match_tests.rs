@@ -17,7 +17,18 @@ fn absent_choices_keep_old_picker_and_direct_launch_identical() {
     )
     .unwrap();
     assert_eq!(env_config(&[]).unwrap(), old);
-    let (_, config) = opening(TEST_REGISTRY, PACKAGED_CATALOG, &old).unwrap();
+    let default = skirmish_ruleset(Err(&env::VarError::NotPresent)).unwrap();
+    let (_, config) =
+        opening_with_ruleset(TEST_REGISTRY, PACKAGED_CATALOG, &old, Some(default)).unwrap();
+    assert_eq!(
+        opening(TEST_REGISTRY, PACKAGED_CATALOG, &old)
+            .unwrap()
+            .1
+            .ruleset,
+        None
+    );
+    assert_eq!(config.ruleset, Some(RulesetId::DesktopV1));
+    assert!(config.map.territory.is_some());
     assert_eq!(config.players[0].civ_id, "aegis_kingdom");
     assert_eq!(config.players[0].ai_difficulty, None);
     assert_eq!(config.players[1].civ_id, "steppe_khanate");
@@ -25,6 +36,15 @@ fn absent_choices_keep_old_picker_and_direct_launch_identical() {
         config.players[1].ai_difficulty,
         Some(ReplayPlayerAiDifficulty::Standard)
     );
+    let (_, legacy) = opening_with_ruleset(
+        TEST_REGISTRY,
+        PACKAGED_CATALOG,
+        &old,
+        Some(skirmish_ruleset(Ok("legacy")).unwrap()),
+    )
+    .unwrap();
+    assert_eq!(legacy.ruleset, Some(RulesetId::Legacy));
+    assert_eq!(config.players, legacy.players);
 }
 
 #[test]
@@ -111,7 +131,13 @@ fn casual_seat_defers_a_field_army_even_with_a_campaign_order() {
     use std::sync::Arc;
 
     let settings = env_config(&[("EMPIRE_AI_DIFFICULTY", "casual")]).unwrap();
-    let (registry, mut config) = opening(TEST_REGISTRY, PACKAGED_CATALOG, &settings).unwrap();
+    let (registry, mut config) = opening_with_ruleset(
+        TEST_REGISTRY,
+        PACKAGED_CATALOG,
+        &settings,
+        Some(RulesetId::Legacy),
+    )
+    .unwrap();
     config.starting_age = Some(AgeId::Feudal);
     let enemy = &config.map.player_starts[0];
     let order = CampaignDirective {
