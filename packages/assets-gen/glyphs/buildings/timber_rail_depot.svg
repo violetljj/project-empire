@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48" fill="#fff">
+  <!-- Twin wooden rails receding on sleepers. No roof: the gameplay object is a track. -->
+  <path d="M4 43 20 5h3L11 43zm28 0L26 5h3l11 38z"/>
+  <path fill-opacity=".67" d="m15 11 18-2 1 3-20 2zm-3 7 23-3 1 3-25 4zm-4 9 30-4 1 4-33 4zm-4 10 37-5 2 5-40 6z"/>
+</svg>

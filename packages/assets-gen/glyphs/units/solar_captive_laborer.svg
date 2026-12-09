@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48" fill="#fff">
+  <!-- Quarry labourer stooping under an angular block, secured with a sling. -->
+  <path d="m9 12 13-6 8 5-14 7zM8 15l7 5v12l-8-5z"/>
+  <path fill-opacity=".6" d="m18 20 13-7-1 12-12 8z"/>
+  <path d="M34 13a4.4 4.4 0 1 1 0 8.8 4.4 4.4 0 0 1 0-8.8z"/>
+  <path d="m33 23 4 2-1 8 6 7-3 3-9-8-5 1-5 7h-6l7-11 7-5 2-3z"/>
+  <path d="m30 24-5-1-2 3 7 2z"/>
+</svg>

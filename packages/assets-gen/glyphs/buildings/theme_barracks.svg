@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48" fill="#fff">
+  <!-- District garrison: eastern imperial round tower and long forked military standard. -->
+  <path d="M7 18q2-8 9-10l1-4h3l1 4q6 2 9 10zM5 20h27v4H5z"/>
+  <path fill-rule="evenodd" d="M8 26h21v16H8zm7 16V33q3-6 7 0v9z"/>
+  <path d="M33 43V5h3v3h9v19l-4-4-5 4v16z"/>
+  <path fill-opacity=".58" d="M5 43h26v2H5z"/>
+</svg>

@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48" fill="#fff">
+  <!-- Military drill yard: round straw target on an A-frame, double-tailed training pennant. -->
+  <path d="M7 42V5h3v2c4-1 7 3 12 1l-3 4 3 2c-4 2-8-1-12-1v29z"/>
+  <path fill-rule="evenodd" d="M29 13a11 11 0 1 1 0 22 11 11 0 0 1 0-22zm0 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14z"/>
+  <circle cx="29" cy="24" r="3.8"/>
+  <path d="m23 34 4 2-4 7h-5zm9 2 4-2 6 9h-6z"/>
+</svg>
