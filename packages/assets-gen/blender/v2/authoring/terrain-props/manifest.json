@@ -23,7 +23,8 @@
   {
     "family": "layered_cliff",
     "label": "层状岩壁",
-    "variants": ["layered_cliff_straight", "layered_cliff_outer_corner", "layered_cliff_end"],
+    "variants": ["layered_cliff_straight", "layered_cliff_outer_corner", "layered_cliff_end",
+                 "layered_cliff_straight_v2", "layered_cliff_straight_v3"],
     "triangleLimit": 3000,
     "wind": false
   },

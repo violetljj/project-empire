@@ -1,5 +1,32 @@
 [
   {
+    "id": "v2_shore_fish",
+    "url": "/assets/models/v2/v2_shore_fish.glb",
+    "logicalKey": "shore_fish",
+    "category": "resource",
+    "footprintTiles": [1.126, 0.498],
+    "expectsTeamColor": false,
+    "expectedAnimations": ["idle"]
+  },
+  {
+    "id": "v2_deep_fish",
+    "url": "/assets/models/v2/v2_deep_fish.glb",
+    "logicalKey": "deep_fish",
+    "category": "resource",
+    "footprintTiles": [0.943, 0.871],
+    "expectsTeamColor": false,
+    "expectedAnimations": ["idle"]
+  },
+  {
+    "id": "v2_desert_lion",
+    "url": "/assets/models/v2/v2_desert_lion.glb",
+    "logicalKey": "desert_lion",
+    "category": "resource",
+    "footprintTiles": [0.387, 1.44],
+    "expectsTeamColor": false,
+    "expectedAnimations": ["idle", "walk", "attack", "death"]
+  },
+  {
     "id": "v2_ox",
     "url": "/assets/models/v2/v2_ox.glb",
     "logicalKey": "ox",

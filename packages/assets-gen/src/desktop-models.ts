@@ -225,9 +225,12 @@ export const desktopTerrainModels = desktopTerrainFamilies.flatMap(family => fam
   const id = `v2_${variant}`;
   return { id, file: `models/v2/${id}.glb`, source: resolve(desktopTerrainAuthoring, `${id}.glb`) };
 }));
+export const desktopObjectiveModels = ['v2_sacred_site', 'v2_relic'].map(id => ({
+  id, file: `models/v2/${id}.glb`, source: resolve(desktopAuthoring, `${id}.glb`),
+}));
 export const desktopAdditionalModels = [
   ...desktopRegimentModels, ...desktopArmyModels, ...secondPairUnitModels, ...thirdPairPilotUnits, ...fourthPairUnitModels,
-  ...desktopBuildingFiles, ...desktopTerrainModels, ...desktopShipFiles,
+  ...desktopBuildingFiles, ...desktopTerrainModels, ...desktopObjectiveModels, ...desktopShipFiles,
 ];
 
 export function authoredDesktopModel(file: string) {
@@ -236,5 +239,6 @@ export function authoredDesktopModel(file: string) {
 }
 
 export function authoredDesktopSource(file: string) {
-  return authoredDesktopModel(file) ?? desktopTerrainModels.find(entry => entry.file === file);
+  return authoredDesktopModel(file) ?? desktopTerrainModels.find(entry => entry.file === file)
+    ?? desktopObjectiveModels.find(entry => entry.file === file);
 }
