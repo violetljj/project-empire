@@ -140,8 +140,13 @@ class FourthFoot(Issue):
     def __init__(self,style,role,rig,ref,fitting):
         super().__init__(style,role,rig,ref,fitting)
         self.roman=style==ROMAN
+        if not self.roman:
+            from task280_iron_harness import PIGMENTS
+            self.PIGMENTS={**self.PIGMENTS,**PIGMENTS}
 
     def cloth(self):
+        if not self.roman:
+            return "coal_wool"
         if self.role=="king":
             return "wine" if self.roman else "oxblood"
         if self.role=="monk":
@@ -158,6 +163,10 @@ class FourthFoot(Issue):
         if role in {"king","monk"}:
             rows=[[(x*1.04,y*1.045,z-.103*(1-min(1,max(0,(z-.80)/.32)))) for x,y,z in row] for row in rows]
         tags=[hem,color,hem,color,color,"hide",color,color,color,hem]
+        if not self.roman:
+            from task280_iron_harness import BREAST
+            if role in BREAST:
+                tags[6:10]=["blued","planished","planished","turned_edge"]
         return panel("District chiton" if self.roman else "Workshop doublet",rows,tags,rig,cloth,weights)
 
     def sleeves(self,role,east):
@@ -169,15 +178,29 @@ class FourthFoot(Issue):
         kit.faces.clear()
         kit.face_materials.clear()
         role=self.role
-        head_dress(kit,role,self.roman)
+        if self.roman:
+            head_dress(kit,role,True)
+        else:
+            from task280_iron_harness import MORIONS, SALLET, foot_harness, morion, sallet
+            if role in MORIONS:
+                morion(kit,role=="halberdier")
+            elif role in SALLET:
+                sallet(kit,role=="heavy_crossbowman")
+            else:
+                head_dress(kit,role,False)
+            foot_harness(kit,role,self.rig)
         if role in {"king","monk","hospitaller_standard"}:
             mantle(kit,role=="king",self.roman)
-        elif role in LINE or role=="hand_cannoneer":
+        elif self.roman and (role in LINE or role=="hand_cannoneer"):
             armor(kit,self.roman,role in LINE)
         if donor in SHIELDED:
+            badge_start=len(kit.face_materials)
             national_badge(kit,self.rig,self.reference,self.fitting,donor,False,replace_shield=True,
                           badge=mosaic if self.roman else makers_mark,
                           shield_extent=.274 if donor=="shield_swordsman" else .230)
+            if not self.roman:
+                kit.face_materials[badge_start:]=["blued" if tag=="team" else tag
+                                                 for tag in kit.face_materials[badge_start:]]
         elif role=="pavise_warden":
             national_badge(kit,self.rig,self.reference,self.fitting,donor,self.roman)
         shoulder_baldric(kit.brush("Chest"),bodice)
