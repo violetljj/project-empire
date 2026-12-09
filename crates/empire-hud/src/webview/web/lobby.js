@@ -119,7 +119,9 @@ function banner(i) {
   const id = state.civs[i];
   const c = civ(id);
   const [line, mark] = CIVS[id] ?? ['开局时抽签决定', null];
-  const level = i ? LEVELS.findIndex(([key]) => key === state.difficulties[i - 1]) : -1;
+  // A saved difficulty this build does not know reads as standard (audit 4 P1-9).
+  const known = i ? LEVELS.findIndex(([key]) => key === state.difficulties[i - 1]) : -1;
+  const level = i && known < 0 ? 1 : known;
   const who = i ? `电脑 ${NUMERALS[i - 1]}` : '你';
   const pips = LEVELS.map((_, k) => `<i class="${k <= level ? 'lit' : ''}"></i>`).join('');
   return `

@@ -681,6 +681,16 @@ body.multiplayer #top-bar :is(.speed-btn, #btn-lobby) { display: none; }
   .crown { padding: 0 20px; }
   .crown::before, .crown::after { width: 36px; }
   #match-clock { font-size: 19px; }
+  /* At 4:3 the band cannot hold the realm's figures, the crown and the session chips in one line (audit 4
+   * P1-10): the crown hangs beneath the band's centre as a tab, and the band keeps the rest. */
+  #top-bar .time-group {
+    position: absolute; left: 50%; top: 100%; translate: -50% 0; height: 46px; margin: 0; padding: 0 10px;
+    border-radius: 0 0 var(--ui-r-chip) var(--ui-r-chip); background: var(--ui-battle-glass); box-shadow: var(--ui-shadow);
+    backdrop-filter: var(--ui-battle-blur); -webkit-backdrop-filter: var(--ui-battle-blur);
+  }
+  #top-bar .session-controls { margin-left: auto; }
+  /* Everything that hangs beneath the band (countdowns, banners, sheets) clears the crown's tab. */
+  :root { --bar-h: 100px; }
 }
 
 /* ---------- Compact: a two-row glass bar ---------- */
@@ -1168,6 +1178,13 @@ body.multiplayer #top-bar :is(.speed-btn, #btn-lobby) { display: none; }
 #command-grid .cmd-btn.is-locked .cmd-icon-frame { opacity: .4; }
 #command-grid .cmd-btn-title { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 #command-grid .cmd-icon-frame { display: flex; align-items: center; justify-content: center; width: 38px; height: 38px; }
+/* a civilisation's own order carries its verb along the tile's foot */
+#command-grid .cmd-btn:has(.cmd-caption) .cmd-icon-frame { translate: 0 -4px; }
+#command-grid .cmd-caption {
+  position: absolute; left: 5px; right: 14px; bottom: 3px; overflow: hidden; pointer-events: none;
+  color: var(--ui-ink-2); font: 600 10px/1 var(--font-sans); text-align: left; white-space: nowrap;
+}
+#command-grid .cmd-btn:is(:hover, :focus-visible) .cmd-caption { color: var(--ui-on-ink); }
 #command-grid .cmd-icon { display: block; width: 100%; height: 100%; object-fit: contain; filter: drop-shadow(0 3px 4px rgb(0 0 0 / .5)); }
 #command-grid .cmd-icon-frame > .hud-svg { width: 26px; height: 26px; color: var(--ui-ink-2); }
 #command-grid .field-command-icon { color: var(--ui-ink); }

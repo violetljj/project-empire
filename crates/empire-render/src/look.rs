@@ -115,7 +115,22 @@ impl Plugin for LookPlugin {
         app.insert_resource(GlobalAmbientLight { color: l.ambient, brightness: l.ambient_brightness, ..default() })
             .insert_resource(ClearColor(TABLE))
             .insert_resource(CurrentPreset(preset))
-            .add_systems(Startup, stage);
+            .add_systems(Startup, stage)
+            .add_systems(Update, fit_mist.run_if(resource_exists_and_changed::<empire_client_core::BattlefieldMap>));
+    }
+}
+
+/// The low mist volume (`stage`), laid over the whole battlefield.
+#[derive(Component)]
+struct GroundMist;
+
+/// Maps run from tile 0 to their width and height: the mist box covers the map in play, with a margin,
+/// instead of a fixed square at the origin whose edge crossed the larger maps (audit 5 P1-10).
+fn fit_mist(field: Res<empire_client_core::BattlefieldMap>, mut mist: Query<&mut Transform, With<GroundMist>>) {
+    let (width, height) = (field.document.width as f32, field.document.height as f32);
+    for mut transform in &mut mist {
+        transform.translation = Vec3::new(width / 2.0, 3.0, height / 2.0);
+        transform.scale = Vec3::new(width + 24.0, 6.0, height + 24.0);
     }
 }
 
@@ -195,6 +210,7 @@ fn stage(
             ..default()
         },
         Transform::from_xyz(0.0, 3.0, 0.0).with_scale(Vec3::new(150.0, 6.0, 150.0)),
+        GroundMist,
     ));
     // Golden hour stands on the scanned terrain (`terrain.rs`); winter keeps a plain snow plane for now.
     if preset.0 == Preset::WinterNight {

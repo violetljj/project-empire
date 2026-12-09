@@ -110,6 +110,8 @@ impl Plugin for InputPlugin {
 pub struct BattlefieldFocus {
     pub keyboard: bool,
     pub pointer: bool,
+    /// A sheet (menu, help, archive) covers the battlefield: only `Esc` gets through, to close it.
+    pub modal: bool,
     /// Physical client coordinates from a platform that intercepts pointer messages.
     pub cursor_pixels: Option<Vec2>,
 }
@@ -398,7 +400,9 @@ fn read_battlefield(
         input.pending_idle_selection.clear();
     }
     let window_focused = window.focused || device.probe_focus.0;
-    if window_focused && !device.focus.keyboard {
+    if window_focused && !device.focus.keyboard && device.focus.modal {
+        keyboard::handle_modal(&view, &device, &mut state.ui);
+    } else if window_focused && !device.focus.keyboard {
         keyboard::handle(
             input,
             &mut state.selection,
@@ -409,7 +413,7 @@ fn read_battlefield(
         );
     }
     if window_focused {
-        let keys = if device.focus.keyboard {
+        let keys = if device.focus.keyboard || device.focus.modal {
             Vec2::ZERO
         } else {
             keyboard::pan_axes(&view, &device)

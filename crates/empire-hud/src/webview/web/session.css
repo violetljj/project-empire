@@ -77,6 +77,39 @@
   content: ""; position: absolute; left: 16px; top: 19px; width: 6px; height: 6px;
   background: var(--gold-hi); transform: rotate(45deg);
 }
+/* Settings: quality as three segments with the chosen one's cost below, the window mode as a switch,
+ * and the sound levels as gold rules with the figure at the end. */
+.menu-section {
+  margin: 14px 34px 6px; color: var(--ivory-dim); font: 500 12px/1 var(--font-sans); letter-spacing: .3em;
+}
+.menu-section:first-child { margin-top: 0; }
+.menu-segments { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; margin: 0 34px; }
+.menu-segment {
+  appearance: none; padding: 9px 0; border: 0; border-radius: 2px; cursor: pointer;
+  color: var(--ivory); background: rgb(255 255 255 / .04); box-shadow: inset 0 0 0 1px rgb(var(--gold-rgb) / .18);
+  font: 500 15px/1 var(--font-display); letter-spacing: .3em; text-indent: .3em; transition: background .15s, color .15s;
+}
+.menu-segment:is(:hover, :focus-visible) { outline: 0; color: var(--gold-hi); background: rgb(var(--gold-rgb) / .1); }
+.menu-segment.chosen { color: #241a0b; background: linear-gradient(180deg, #f6e4b4, var(--gold)); box-shadow: none; }
+.menu-note { margin: 8px 34px 0; min-height: 3.1em; color: var(--ivory-dim); font: 400 12px/1.55 var(--font-sans); }
+.menu-switch .switch-state { color: var(--ivory-dim); font: 500 14px/1 var(--font-display); letter-spacing: .2em; }
+.menu-switch[aria-checked="true"] .switch-state { color: var(--gold-hi); }
+.menu-level {
+  display: grid; grid-template-columns: 5em minmax(0, 1fr) 3.2em; align-items: center; gap: 14px;
+  padding: 7px 34px; color: var(--ivory); font: 500 15px/1.2 var(--font-display); letter-spacing: .2em;
+}
+.menu-level output { color: var(--ivory-dim); font: 500 13px/1 var(--figures); letter-spacing: 0; text-align: right; }
+.menu-level input[type="range"] {
+  appearance: none; width: 100%; height: 18px; margin: 0; background: none; cursor: pointer;
+}
+.menu-level input[type="range"]::-webkit-slider-runnable-track {
+  height: 2px; background: linear-gradient(90deg, var(--gold) var(--fill, 100%), rgb(239 231 214 / .18) var(--fill, 100%));
+}
+.menu-level input[type="range"]::-webkit-slider-thumb {
+  appearance: none; width: 10px; height: 10px; margin-top: -4px; background: var(--gold-hi); transform: rotate(45deg);
+}
+.menu-level input[type="range"]:focus-visible { outline: 0; }
+.menu-level input[type="range"]:focus-visible::-webkit-slider-thumb { box-shadow: 0 0 0 3px rgb(var(--gold-rgb) / .35); }
 @keyframes menu-dim { from { opacity: 0; } }
 @keyframes menu-hang { from { opacity: 0; transform: translateY(-10px); clip-path: inset(0 0 60% 0); } to { clip-path: inset(0 0 0 0); } }
 

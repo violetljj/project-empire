@@ -17,7 +17,7 @@ use std::{
 use bevy::{
     ecs::system::SystemParam,
     prelude::*,
-    window::{PrimaryWindow, RawHandleWrapper},
+    window::{MonitorSelection, PrimaryWindow, RawHandleWrapper, WindowMode},
 };
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use windows::Win32::{
@@ -26,7 +26,8 @@ use windows::Win32::{
 };
 
 use empire_client_core::{
-    GraphicsQuality, HostRuntime, InputPresentation, LobbyCatalog, LobbyChoice, presentation::HudAudioCue,
+    GraphicsQuality, HostRuntime, InputPresentation, LobbyCatalog, LobbyChoice, PlayerSettings,
+    presentation::HudAudioCue,
 };
 use empire_input::{BattlefieldContext, BattlefieldFocus, BattlefieldInput, BattlefieldUiShortcut};
 
@@ -40,7 +41,9 @@ const PUSH_INTERVAL: Duration = Duration::from_millis(100);
 
 pub(super) fn install(app: &mut App) {
     let enabled = empire_client_core::webview_hud_enabled();
-    app.insert_resource(HudTelemetry::default());
+    app.insert_resource(HudTelemetry::default())
+        .insert_resource(PlayerSettings::saved())
+        .add_systems(Update, apply_display.run_if(resource_changed::<PlayerSettings>));
     if enabled {
         app.add_message::<HudAudioCue>()
             .insert_non_send(Overlay::Waiting)
@@ -72,6 +75,26 @@ enum Overlay {
     Creating(HWND, Pending),
     Active(Active),
     Disabled,
+}
+
+/// The settings page's choices: graphics quality, sound levels and window mode.
+#[derive(SystemParam)]
+struct Preferences<'w> {
+    graphics: Option<ResMut<'w, GraphicsQuality>>,
+    settings: Option<ResMut<'w, PlayerSettings>>,
+}
+
+/// Borderless fullscreen on the window's own monitor, or back to a window (audit 4 P1-12).
+fn apply_display(settings: Res<PlayerSettings>, mut window: Query<&mut Window, With<PrimaryWindow>>) {
+    let Ok(mut window) = window.single_mut() else { return };
+    let mode = if settings.fullscreen {
+        WindowMode::BorderlessFullscreen(MonitorSelection::Current)
+    } else {
+        WindowMode::Windowed
+    };
+    if window.mode != mode {
+        window.mode = mode;
+    }
 }
 
 /// What the HUD reads from the host and the input module, and hands back to them.
@@ -121,7 +144,7 @@ fn pump(
     camera: Query<(&Camera, &GlobalTransform)>,
     mut shortcuts: MessageReader<BattlefieldUiShortcut>,
     mut audio: MessageWriter<HudAudioCue>,
-    mut graphics: Option<ResMut<GraphicsQuality>>,
+    mut prefs: Preferences,
     lobby: Option<Res<LobbyCatalog>>,
     mut commands: Commands,
     mut marquee: Local<Option<[i32; 4]>>,
@@ -241,6 +264,11 @@ fn pump(
                 }
             }
             HudMessage::Editing(false) => active.pointer.focus_battlefield(),
+            HudMessage::Modal(open) => {
+                if let Some(focus) = field.focus.as_deref_mut() {
+                    focus.modal = open;
+                }
+            }
             HudMessage::Edited(length) => telemetry.note_length = length,
             HudMessage::Action(request) => {
                 if let Some(state) = field.state()
@@ -257,6 +285,10 @@ fn pump(
                 let _ = active.show_lobby(active.lobby());
             }
             HudMessage::Ready => {
+                // A fresh page has no sheet open; it reports its own when one opens.
+                if let Some(focus) = field.focus.as_deref_mut() {
+                    focus.modal = false;
+                }
                 *last_push = None;
                 chart.reset();
                 if active.lobby()
@@ -266,8 +298,13 @@ fn pump(
                     wire["type"] = "lobby".into();
                     let _ = active.push(&wire.to_string());
                 }
-                if let Some(quality) = graphics.as_deref() {
+                if let Some(quality) = prefs.graphics.as_deref() {
                     let _ = active.push(&serde_json::json!({"type": "graphics", "quality": quality.id()}).to_string());
+                }
+                if let Some(settings) = prefs.settings.as_deref() {
+                    let mut wire = settings.to_json();
+                    wire["type"] = "settings".into();
+                    let _ = active.push(&wire.to_string());
                 }
             }
             HudMessage::Lobby(choice) => {
@@ -276,10 +313,21 @@ fn pump(
                 }
             }
             HudMessage::Graphics(quality) => {
-                if let Some(current) = graphics.as_deref_mut().filter(|current| **current != quality) {
+                if let Some(current) = prefs.graphics.as_deref_mut().filter(|current| **current != quality) {
                     *current = quality;
                     if let Err(error) = quality.save() {
                         warn!(target: "empire_client::hud::webview", "graphics setting not saved: {error}");
+                    }
+                }
+            }
+            HudMessage::Settings(change) => {
+                if let Some(current) = prefs.settings.as_deref_mut() {
+                    let next = current.merged(&change);
+                    if next != *current {
+                        *current = next;
+                        if let Err(error) = next.save() {
+                            warn!(target: "empire_client::hud::webview", "player settings not saved: {error}");
+                        }
                     }
                 }
             }

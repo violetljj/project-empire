@@ -105,6 +105,8 @@ export function createMechanics({ esc, send, icon, onLayout }) {
     float.textContent = `+${fmt(amount)}`;
     at.append(float);
     float.addEventListener('animationend', () => float.remove());
+    // With reduced motion there is no animation to end: the figure still leaves (audit 4 P2).
+    setTimeout(() => float.remove(), 2400);
   }
 
   // ── Deputies ──────────────────────────────────────────────────────────────────────────────────────

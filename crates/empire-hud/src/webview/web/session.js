@@ -200,7 +200,7 @@ export function createSession({ hudIcon, esc, send, live, onLayout }) {
     <button type="button" class="menu-row" data-menu="save"><span>存档</span><kbd>Ctrl S</kbd></button>
     <button type="button" class="menu-row" data-menu="load"><span>读档</span><kbd>Ctrl L</kbd></button>
     <button type="button" class="menu-row" data-menu="help"><span>快捷键</span><kbd>F1</kbd></button>
-    <button type="button" class="menu-row" data-menu="graphics"><span>画面</span></button>
+    <button type="button" class="menu-row" data-menu="settings"><span>设置</span></button>
     <i class="menu-rule" aria-hidden="true"></i>
     <button type="button" class="menu-row quiet" data-menu="ask-surrender"><span>投降</span></button>
     <button type="button" class="menu-row quiet" data-menu="ask-quit"><span>返回大厅</span></button>`;
@@ -216,10 +216,26 @@ export function createSession({ hudIcon, esc, send, live, onLayout }) {
     ['low', '低', '去掉薄雾、光束和环境遮蔽，阴影只留一级。画面偏平，显卡负担少约三成。'],
   ];
   let quality = 'high';
-  const qualityRows = () => QUALITY.map(([id, name, note]) => `
-    <button type="button" class="menu-row menu-choice${id === quality ? ' chosen' : ''}" data-menu="quality-${id}" aria-pressed="${id === quality}">
-      <span class="choice-name">${name}</span><span class="choice-note">${note}</span></button>`).join('')
-    + `<i class="menu-rule" aria-hidden="true"></i>
+  // Sound levels and window mode (audit 4 P1-12): the host keeps them in player-settings.json and tells
+  // the page on load ({type:'settings', master, music, effects, fullscreen}); levels run 0..1.
+  let settings = { master: 1, music: 1, effects: 1, fullscreen: false };
+  const LEVELS = [['master', '总音量'], ['music', '音乐'], ['effects', '音效']];
+  const percent = v => `${Math.round(v * 100)}%`;
+  const settingsRows = () => `
+    <p class="menu-section">画质</p>
+    <div class="menu-segments" role="group" aria-label="画质">${QUALITY.map(([id, name]) => `
+      <button type="button" class="menu-segment${id === quality ? ' chosen' : ''}" data-menu="quality-${id}" aria-pressed="${id === quality}">${name}</button>`).join('')}
+    </div>
+    <p class="menu-note">${QUALITY.find(([id]) => id === quality)?.[2] ?? ''}</p>
+    <p class="menu-section">显示</p>
+    <button type="button" class="menu-row menu-switch" data-menu="fullscreen" role="switch" aria-checked="${settings.fullscreen}">
+      <span>全屏</span><span class="switch-state">${settings.fullscreen ? '开' : '关'}</span></button>
+    <p class="menu-section">声音</p>
+    ${LEVELS.map(([key, name]) => `
+    <label class="menu-level"><span>${name}</span>
+      <input type="range" min="0" max="100" step="5" value="${Math.round(settings[key] * 100)}" data-level="${key}" style="--fill: ${Math.round(settings[key] * 100)}%">
+      <output>${percent(settings[key])}</output></label>`).join('')}
+    <i class="menu-rule" aria-hidden="true"></i>
     <button type="button" class="menu-row quiet" data-menu="back"><span>返回</span></button>`;
   function menuBody(html) {
     // No focus moves here: the keyboard stays with the game, which hands Esc and F1 to the page.
@@ -252,11 +268,16 @@ export function createSession({ hudIcon, esc, send, live, onLayout }) {
     else if (act === 'save' || act === 'load') openArchive(act);
     else if (act === 'help') { closeMenu(); openHelp(); }
     else if (act === 'back') menuBody(MENU_ROWS);
-    else if (act === 'graphics') menuBody(qualityRows());
+    else if (act === 'settings') menuBody(settingsRows());
     else if (act.startsWith('quality-')) {
       quality = act.slice(8);
       send({ type: 'graphics', quality });
-      menuBody(qualityRows());
+      menuBody(settingsRows());
+    }
+    else if (act === 'fullscreen') {
+      settings.fullscreen = !settings.fullscreen;
+      send({ type: 'settings', fullscreen: settings.fullscreen });
+      menuBody(settingsRows());
     }
     else if (act.startsWith('ask-')) {
       const [line, verb] = CONFIRM[act.slice(4)];
@@ -271,7 +292,32 @@ export function createSession({ hudIcon, esc, send, live, onLayout }) {
     }
   });
 
+  // A level follows the slider as it moves; the host saves each change.
+  menu.addEventListener('input', e => {
+    const key = e.target.dataset?.level;
+    if (!key) return;
+    settings[key] = Number(e.target.value) / 100;
+    e.target.style.setProperty('--fill', `${e.target.value}%`);
+    e.target.nextElementSibling.textContent = percent(settings[key]);
+    send({ type: 'settings', [key]: settings[key] });
+  });
+
   // ── Archive: from the menu it takes over the menu's pause; from a hotkey it pauses on its own ───────
+  // While a sheet covers the battlefield the host holds back every battlefield key but Esc.
+  let modal = false;
+  const syncModal = () => {
+    const open = !menu.hidden || !help.hidden || archive.isOpen();
+    if (open !== modal) send({ type: 'modal', open: modal = open });
+  };
+  queueMicrotask(() => {
+    const watch = new MutationObserver(syncModal);
+    for (const id of ['game-menu', 'hotkey-help', 'archive']) {
+      const el = document.getElementById(id);
+      if (el) watch.observe(el, { attributes: true, attributeFilter: ['hidden'] });
+    }
+    syncModal();
+  });
+
   const archive = createArchive({ esc, send, onLayout, onClose: ({ keepPaused }) => {
     if (resumeOnClose && !keepPaused) send({ type: 'menu', action: 'resume' });
     if (!keepPaused) resumeOnClose = false;
@@ -359,6 +405,10 @@ export function createSession({ hudIcon, esc, send, live, onLayout }) {
     receive(message) {
       if (message.type === 'ui') shortcut(message.action);
       else if (message.type === 'graphics' && QUALITY.some(([id]) => id === message.quality)) quality = message.quality;
+      else if (message.type === 'settings') {
+        for (const key of ['master', 'music', 'effects']) if (typeof message[key] === 'number') settings[key] = message[key];
+        if (typeof message.fullscreen === 'boolean') settings.fullscreen = message.fullscreen;
+      }
     },
     shortcut,
     open: { menu: openMenu, help: openHelp, archive: openArchive },

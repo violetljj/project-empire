@@ -118,6 +118,7 @@ pub(crate) struct Voices {
     random: u32,
     now: f64,
     duck: f32,
+    pub(crate) settings: empire_client_core::PlayerSettings,
     last_mix: f64,
     loader: Sender<String>,
     loaded: Receiver<Loaded>,
@@ -170,6 +171,7 @@ impl Voices {
             random: 0x53de_a681,
             now: 0.,
             duck: 1.,
+            settings: empire_client_core::PlayerSettings::default(),
             last_mix: 0.,
             loader,
             loaded,
@@ -335,6 +337,7 @@ impl Voices {
             * duck
             * buses.get("master").copied().unwrap_or(1.)
             * buses.get(&v.bus).copied().unwrap_or(1.)
+            * self.settings.gain(&v.bus)
     }
 
     pub(crate) fn prepare_cue(&mut self, file: &str) {

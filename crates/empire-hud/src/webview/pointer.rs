@@ -35,6 +35,12 @@ pub(super) type Rect = [i32; 4];
 /// message is routed by the new layout without waiting for a game frame.
 pub(super) type Regions = Arc<Mutex<Vec<Rect>>>;
 const SUBCLASS_ID: usize = 4854;
+
+#[link(name = "imm32")]
+unsafe extern "system" {
+    /// A null context with no flags detaches the window from any input method.
+    fn ImmAssociateContextEx(hwnd: HWND, himc: isize, flags: u32) -> i32;
+}
 const WM_MOUSELEAVE: u32 = 0x02a3;
 
 #[derive(Default)]
@@ -63,6 +69,10 @@ impl PointerRoute {
             .regions
             .lock()
             .is_ok_and(|regions| regions.iter().any(|&rect| contains(rect, point)));
+        // A release outside the window, or one another capture swallowed, never reached us: a move
+        // with no button held ends the gesture, so the next click is routed afresh (audit 4 P1-7).
+        let stale = message == WM_MOUSEMOVE && key_bits & 0x0013 == 0 && self.gesture.is_some();
+        let stale_capture = stale && self.gesture.take() == Some(true);
         let had_gesture = self.gesture.is_some();
         if mouse_down(message) && !had_gesture {
             self.gesture = Some(inside);
@@ -78,7 +88,7 @@ impl PointerRoute {
             enter: to_hud && !was_hovered,
             leave: !to_hud && was_hovered,
             capture,
-            release,
+            release: release || stale_capture,
         }
     }
 }
@@ -128,6 +138,12 @@ impl PointerHook {
             .ok()?;
         }
         state.attached.set(true);
+        // Battlefield hotkeys are single letters: with a Chinese IME on, the candidate box would
+        // swallow them (audit 4 P1-8). The game window gets no input context; WebView's own input
+        // window keeps its IME for the HUD's text fields.
+        unsafe {
+            ImmAssociateContextEx(hwnd, 0, 0);
+        }
         Ok(Self { hwnd, state })
     }
 
@@ -241,9 +257,8 @@ unsafe extern "system" fn mouse_proc(
         WM_CAPTURECHANGED | WM_MOUSELEAVE => {
             let was_hovered = {
                 let mut pointer = state.route.borrow_mut();
-                if message == WM_CAPTURECHANGED {
-                    pointer.gesture = None;
-                }
+                // Leaving the window with a button still held and releasing outside sends no button-up.
+                pointer.gesture = None;
                 std::mem::take(&mut pointer.hovered)
             };
             if was_hovered {
@@ -275,6 +290,11 @@ unsafe extern "system" fn mouse_proc(
                 }
                 forward_mouse(state, hwnd, message, route, wparam, point, wheel);
                 return LRESULT(0);
+            }
+            if route.release {
+                unsafe {
+                    let _ = ReleaseCapture();
+                }
             }
             if route.leave {
                 send_leave(state);
@@ -370,5 +390,24 @@ mod tests {
         assert!(router.route(outside, WM_MOUSEMOVE, 1).to_hud);
         assert!(router.route(outside, WM_LBUTTONUP, 0).release);
         assert!(router.route(outside, WM_MOUSEMOVE, 0).leave);
+    }
+
+    #[test]
+    fn a_release_outside_the_window_does_not_pin_the_next_click() {
+        let mut router = PointerRoute {
+            regions: Arc::new(Mutex::new(vec![[10, 10, 100, 100]])),
+            ..PointerRoute::default()
+        };
+        let panel = POINT { x: 50, y: 50 };
+        let field = POINT { x: 300, y: 300 };
+        // A battlefield drag whose button-up happened outside the window.
+        router.route(field, WM_LBUTTONDOWN, 1);
+        router.route(panel, WM_MOUSEMOVE, 0);
+        assert!(router.route(panel, WM_LBUTTONDOWN, 1).to_hud);
+        // A HUD drag released outside: the stale capture is released on the next plain move.
+        router.route(panel, WM_LBUTTONUP, 0);
+        router.route(panel, WM_LBUTTONDOWN, 1);
+        assert!(router.route(field, WM_MOUSEMOVE, 0).release);
+        assert!(!router.route(field, WM_LBUTTONDOWN, 1).to_hud);
     }
 }

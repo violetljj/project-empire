@@ -19,6 +19,8 @@ pub(crate) struct Frame {
     pub input_sounds: Vec<String>,
     pub now: Instant,
     pub measure: bool,
+    /// The player's levels from the settings page, applied on top of the manifest's bus mix.
+    pub settings: empire_client_core::PlayerSettings,
 }
 
 const BEDS: [(&str, f32, f32); 3] = [

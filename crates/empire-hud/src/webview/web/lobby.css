@@ -278,6 +278,55 @@ body.entering .banner { animation: hang .62s var(--ease-out) both; animation-del
 .lobby :is(button, input):focus-visible { outline: 1px solid rgb(var(--gold-rgb) / .8); outline-offset: 4px; }
 .lobby .banner-civ:focus-visible { outline-offset: -6px; }
 
+/* ---------- Smaller windows (audit 4 P1-9) ----------
+ * The page is drawn for a 1600×900 canvas. Below 1440 wide or 820 tall (1280×800, 1080p at 150%) the
+ * table tightens; at 1024 wide the map name drops its note beneath it and the banners narrow, so the
+ * start plaque and every seat stay on screen. */
+@media (max-width: 1439px), (max-height: 819px) {
+  #table { grid-template-columns: 420px minmax(0, 1fr); }
+  .modes { top: 26px; left: 40px; }
+  .field { gap: 22px; padding: 84px 0 0 40px; }
+  #map-name { font-size: min(84px, 10.5vh); }
+  .field-note { width: 280px; gap: 26px; }
+  #map-question { font-size: 17px; }
+  .roster { gap: 18px; padding: 0 40px 0 16px; }
+  .roster.teams { gap: 36px; }
+  .banner { width: 172px; height: min(440px, calc(100vh - 280px)); }
+  .roster[data-seats="2"] .banner { width: 204px; height: min(460px, calc(100vh - 270px)); }
+  .banner-civ { padding-top: 24px; }
+  .crest { width: 76px; height: 76px; }
+  .banner-name { margin-top: 16px; font-size: 22px; }
+  .banner-line { margin-top: 8px; }
+  .banner-mark { margin-top: 14px; }
+  .muster { gap: 28px; padding: 0 40px 28px; }
+  .atlas { gap: 10px; }
+  .atlas-map img { width: 116px; height: 66px; }
+  .terms { flex-direction: column; align-items: start; gap: 16px; }
+  .seed > span, .toggle-note { white-space: nowrap; }
+  .go { gap: 22px; }
+  .start { width: 196px; height: 60px; font-size: 24px; }
+}
+@media (max-width: 1151px) {
+  #table { grid-template-columns: 300px minmax(0, 1fr); }
+  .field { flex-direction: column; gap: 22px; padding: 78px 0 0 32px; }
+  #map-name { font-size: min(64px, 8vh); }
+  .field-note { width: 250px; padding-left: 20px; }
+  .field-note::before { height: 140px; }
+  #map-question { font-size: 15px; }
+  .roster { gap: 12px; padding: 0 28px 0 8px; }
+  .roster.teams { gap: 26px; }
+  .team-banners { gap: 12px; }
+  .banner { width: 144px; }
+  .roster[data-seats="2"] .banner { width: 188px; }
+  .banner-civ { padding-inline: 8px; }
+  .banner-line { font-size: 12px; }
+  .muster { gap: 20px; padding: 0 28px 24px; }
+  .atlas { gap: 8px; }
+  .atlas-map img { width: 92px; height: 52px; }
+  .go { gap: 18px; }
+  .start { width: 168px; height: 56px; font-size: 21px; }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .plate, #map-name.arrive, body.entering .banner, .picker, .picker-sheet { animation: none; }
   .plate { transition: none; }
