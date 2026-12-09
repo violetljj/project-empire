@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48" fill="#fff">
+  <!-- Butcher camp: broad cleaver hanging from an upright beam over a chopping block. -->
+  <path d="M5 43V10l4-4h24v4H10v33zM12 13h9l-9 8z"/>
+  <path fill-rule="evenodd" d="M28 9h4v9h8v11c-4 4-9 5-15 5V19l3-1zm8 12a1.5 1.5 0 1 0 0 3 1.5 1.5 0 0 0 0-3z"/>
+  <path fill-opacity=".58" d="m17 37 10-2 14 2v3H17z"/>
+  <path d="M19 41h20v3H19z"/>
+</svg>

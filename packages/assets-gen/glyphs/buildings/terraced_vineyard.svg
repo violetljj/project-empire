@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48" fill="#fff">
+  <!-- Three stepped vineyard terraces below a trellis-grown bunch of grapes. -->
+  <path d="M22 10q3-6 2-8l4 1-1 6c4-4 8-4 12-3-3 4-7 6-11 6z"/>
+  <path d="M12 12c-2-3-6-4-10-2 2 4 5 6 9 6z"/>
+  <g><circle cx="17" cy="14" r="3.8"/><circle cx="25.3" cy="14" r="3.8"/><circle cx="33.6" cy="14" r="3.8"/><circle cx="21" cy="20.6" r="3.8"/><circle cx="29.2" cy="20.6" r="3.8"/><circle cx="25.2" cy="27" r="3.5"/></g>
+  <path fill-opacity=".58" d="m5 28 10-3 3 3-5 2v2l-8 2z"/>
+  <path d="m4 36 15-4v3l12-4v-3l10-3v5l-10 3v3L5 42zm12 6 18-5v-3l10-3v5l-9 3v2l-15 4z"/>
+</svg>
