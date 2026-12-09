@@ -88,6 +88,17 @@ pub(crate) fn balance(w: &World, owner: i32) -> i32 {
         .and_then(|m| m.chain.stock.get(&owner))
         .map_or(0, |a| a.arms)
 }
+#[cfg(test)]
+pub(crate) fn seed_test_arms(w: &mut World, owner: i32, arms: i32) {
+    w.mechanics
+        .as_mut()
+        .unwrap()
+        .chain
+        .stock
+        .entry(owner)
+        .or_default()
+        .arms = arms;
+}
 pub(crate) fn pay(w: &mut World, owner: i32, arms: i32) {
     if arms > 0 {
         let account = w
