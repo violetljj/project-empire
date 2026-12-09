@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48" fill="#fff">
+  <!-- Gabled manor house, twin chimney stacks and a stepped front portico. -->
+  <path d="M8 15V7h4v6l3-2V5h4v7l8 6-7 6H4zM24 14l7-5 14 13H33z"/>
+  <path fill-rule="evenodd" d="M6 26h12v14H6zm3 4h5v5H9zm24-6h9v16h-9zm3 4h3v6h-3z"/>
+  <path fill-rule="evenodd" d="m19 27 6-6 6 6v14H19zm3 14v-9a3 3 0 0 1 6 0v9z"/>
+  <path fill-opacity=".58" d="M16 42h18v3H16z"/>
+</svg>

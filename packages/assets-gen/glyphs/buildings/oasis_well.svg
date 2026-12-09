@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48" fill="#fff">
+  <!-- Open well sweep: stone kerb, tall lifting beam and a hanging bucket. -->
+  <path d="m5 17 34-9 1 4-34 9zM13 20l4-1 4 17h-5z"/>
+  <path fill-opacity=".58" d="m34 14 3-1v12h-3z"/>
+  <path d="M31 24h10l-2 7h-6z"/>
+  <path fill-rule="evenodd" d="M3 35c0-3 5-5 13-5s13 2 13 5v5c-6 4-20 4-26 0zm4 0c2 2 13 2 18 0-3-2-13-3-18 0z"/>
+</svg>
