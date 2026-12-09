@@ -1,33 +1,37 @@
-"""Late-medieval mining guild: slate roofs, framed lime infill and civic halls."""
+"""Late-medieval mining guild: slate roofs, brick-infilled bents and civic halls."""
 
-from building_fittings import banner, foundation
+from building_fittings import foundation
+from task280_guild_banners import guild_banner
 from mesh import beam, box, material, mesh, plain, profile_z
 from task241.identity_centers_forms import gable
 from task274_iron_buildings_defense import DEFENSE, fortification
 from task274_iron_buildings_yards import YARDS, yard
+from task280_iron_materials import guild_surface
 
 
 class GuildSite:
-    def __init__(self, footprint, work):
+    def __init__(self, role, footprint, work):
+        self.role = role
         self.w, self.d = footprint
         self.work = work
         self.stone = material("stone_rough")
         self.cut = material("stone_ashlar")
         self.wood = material("wood_old_planks")
         self.oak = material("wood_bark")
-        self.white = material("plaster_lime")
-        self.slate = material("tile_slate")
-        self.shingle = material("wood_shingles")
-        self.iron = material("metal_iron")
+        self.brick = guild_surface("brick",work)
+        self.kiln = guild_surface("kiln",work)
+        self.slate = guild_surface("slate",work)
+        self.sheet = guild_surface("sheet",work)
+        self.shingle = self.sheet
+        self.iron = guild_surface("iron",work)
+        self.soot = guild_surface("soot",work)
         self.brass = material("metal_copper")
         self.dark = plain("Shadow inside a guild doorway", (.040, .028, .021), .94)
-        self.brick = plain("Basel earth-fired bricks", (.282, .091, .052), .88)
-        self.ground = material("terrain_gravel")
-        foundation("Grit and rubble at plot boundary", footprint, .059, self.ground)
+        self.ground = guild_surface("ground",work)
+        foundation("Trampled coal cinders with scattered hammer scale", footprint, .059, self.ground)
 
     def flag(self, x, y, top, width, height):
-        banner("ironforge_guild", self.work, (x,y,top), width, height,
-               support="wood_old_planks", floor=.061)
+        guild_banner(self.role, self.work, (self.w, self.d), (x, y, top), width, height)
 
     def opening(self, x,y,bottom, width,height, *, stone=False):
         # The pentagonal passage has depth behind the projecting timber lintel.
@@ -51,11 +55,11 @@ class GuildSite:
         lower = z+min(h*.32,.23)
         box("Masonry sill of the framed hall",(x,y,(z+lower)/2),(w*1.023,d*1.025,lower-z),self.stone,bevel=.013)
         top = z+h
-        box("Cut-stone hall" if stone else "Limewashed panels between timber bents",
-            (x,y,(lower+top)/2),(w,d,top-lower),self.cut if stone else self.white,bevel=.009)
+        box("Fired-brick wall" if stone else "Firebrick panels between timber bents",
+            (x,y,(lower+top)/2),(w,d,top-lower),self.brick,bevel=.009)
         front=y-d*.5-.013
         if stone:
-            box("Dressed cornice",(x,y,top-.045),(w+.036,d+.036,.071),self.cut,bevel=.010)
+            box("Clinker-brick cornice",(x,y,top-.045),(w+.036,d+.036,.071),self.kiln,bevel=.010)
         else:
             thick=min(w*.069,.075)
             for zz in (lower+.009,top-.018):
@@ -76,8 +80,15 @@ class GuildSite:
         span = d if axis=="x" else w
         rise = span*.48
         length = w if axis=="x" else d
-        gable("Dressed slate or split-shingle saddle roof",(x,y),length*1.09,span*1.13,top+.012,rise,
+        gable("Dressed slate or plate-metal saddle roof",(x,y),length*1.09,span*1.13,top+.012,rise,
               roof or self.slate,axis=axis)
+        # Blackened flatstock wraps the two exposed eaves, just beneath the
+        # existing roof edge. Keep the ridge silhouette and old outer bounds.
+        for sign in (-1,1):
+            eave=sign*span*.558
+            center=(x,y+eave,top+.004) if axis=="x" else (x+eave,y,top+.004)
+            size=(length*1.085,.034,.049) if axis=="x" else (.034,length*1.085,.049)
+            box("Hand-forged eaves strap",center,size,self.iron,bevel=.003)
         return top+rise
 
     def windows(self, x,y,z, width, count, size):
@@ -89,8 +100,8 @@ class GuildSite:
     def tower(self,x,y,z,width,height, *, spire=True):
         top=z+height
         box("Tapered bell-house footing",(x,y,z+.06),(width*1.09,width*1.07,.12),self.stone,bevel=.012)
-        box("Square masonry tower",(x,y,(top+z)/2),(width,width,height),self.cut,bevel=.017)
-        box("Tower cornice",(x,y,top-.055),(width*1.12,width*1.12,.096),self.wood,bevel=.008)
+        box("Square fired-brick tower",(x,y,(top+z)/2),(width,width,height),self.brick,bevel=.017)
+        box("Iron girdle below the slate cap",(x,y,top-.055),(width*1.12,width*1.12,.096),self.iron,bevel=.008)
         self.windows(x,y-width*.50-.012,top-.23,width*.76,2,min(.288,height*.30))
         if spire:
             # The four faces line up with the rectangular eaves below.
@@ -104,8 +115,14 @@ class GuildSite:
 
     def chimney(self,x,y,z,size,h):
         box("Brick hearth stack",(x,y,z+h/2),(size,size*.85,h),self.brick,bevel=.008)
-        box("Projecting stone rain cap",(x,y,z+h),(size*1.23,size*1.06,size*.22),self.cut,bevel=.007)
-        box("Open unlit flue",(x,y,z+h+size*.121),(size*.70,size*.49,.015),self.dark,bevel=0)
+        box("Overfired brick chimney crown",(x,y,z+h),(size*1.23,size*1.06,size*.22),self.kiln,bevel=.007)
+        # A real dark mouth with four clinker lips at the old cap height.
+        for sign in (-1,1):
+            box("Black rim on chimney sides",(x+sign*size*.484,y,z+h+size*.107),
+                (size*.17,size*.87,size*.094),self.soot,bevel=.002)
+            box("Black rim across chimney face",(x,y+sign*size*.375,z+h+size*.107),
+                (size*.85,size*.12,size*.094),self.soot,bevel=.002)
+        box("Open unlit flue",(x,y,z+h+size*.113),(size*.81,size*.63,.004),self.dark,bevel=0)
 
 
 HOUSES = {"house_tier1", "house", "house_tier3", "house_v2", "house_v3"}
@@ -144,6 +161,10 @@ def civic(a, role):
         a.hall(-.09*w,.12*d,w*.65,d*.40,.072,h,roof=a.shingle if stage==1 else a.slate,braces=4)
         a.opening(-.09*w,-.08*d-.021,.074,.52,.67 if stage>1 else .50)
         a.windows(-.09*w,-.08*d-.016,h-.12,w*.52,3,.17)
+        # Low flue on the rear slope. Its crown barely clears the ridge in the
+        # dark age; later guild towers remain the dominant vertical form.
+        flue_height=.425 if stage==1 else .55+.035*stage
+        a.chimney(-.245*w,.185*d,.072+h+.28,.24+.028*stage,flue_height)
         if stage>1:
             a.tower(.272*w,.12*d,.07,.74,1.38+.24*stage)
         if stage==3:
@@ -197,7 +218,7 @@ def civic(a, role):
 
 
 def build(role, footprint, work):
-    a=GuildSite(footprint,work)
+    a=GuildSite(role,footprint,work)
     if role in DEFENSE:
         fortification(a,role)
     elif role in YARDS:
