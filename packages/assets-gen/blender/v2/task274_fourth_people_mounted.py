@@ -15,7 +15,7 @@ def riding_colors(rider,dye,roman,role):
         tone={"knight":"793e51","cavalry_archer":"627474","camel_rider":"a78356",
               "scout_cavalry":"a49070"}.get(role,"744452")
     else:
-        tone={"knight":"534d47","carbine_dragoon":"58473e","hussar_raider":"815342"}.get(role,"9d8564")
+        tone={"knight":"514c48","carbine_dragoon":"494643","hussar_raider":"5c4c44"}.get(role,"605950")
     with patch.dict(SWATCH,{"ridingcloth":(tone,"wool")}):
         coat,_=make_atlas("District riding wool" if roman else "Guild riding wool",["ridingcloth"])
     for part in rider:
@@ -60,7 +60,8 @@ def rider_furniture(frames,bind,dye,stage,roman,role):
                 (1.789 if roman else 1.766,.052,.071,.053))
     else:
         levels=((1.675,.137,.157,0),(1.699,.140,.158,.007),(1.78,.092,.115,.013),(1.825,.032,.051,.035))
-    brush.sections([ring(*row) for row in levels],"helmet" if heavy or not light else ("linen" if roman else "hide"))
+    cap="helmet" if heavy or not light or not roman else "linen"
+    brush.sections([ring(*row) for row in levels],cap)
     brush.sections([ring(1.685,levels[1][1]+.003,levels[1][2]+.004,levels[1][3]),
                     ring(1.709,levels[1][1]+.003,levels[1][2]+.003,levels[1][3])],
                    "fitting" if heavy and roman else "ManePennant",(False,False))
@@ -71,7 +72,7 @@ def rider_furniture(frames,bind,dye,stage,roman,role):
                         (side*.005,0,0),"mail")
     if role=="hussar_raider":
         brush.plate([pose@Vector(p) for p in ((.028,.05,1.793),(.050,.06,1.80),(.099,.141,1.944),
-                    (.094,.169,1.958),(.060,.131,1.845))],(.003,0,0),"ManePennant")
+                    (.094,.169,1.958),(.060,.131,1.845))],(.003,0,0),"ManePennant" if roman else "linen")
     chest=kit.brush("Chest")
     matrix=frames["Chest"]
     if heavy:
@@ -88,6 +89,9 @@ def rider_furniture(frames,bind,dye,stage,roman,role):
         for sign in (-1,1):
             o=bind["Withers"][0]+Vector((sign*.185,.24,.11))
             bag.jewel(o,(.067,.115,.082),"hide")
+    if not roman:
+        from task280_iron_harness import rider_harness
+        rider_harness(kit,role,frames,bind)
     result=solid_parts(kit,False,stage)
     for part in result:
         if part.name.endswith("ManePennant"):
