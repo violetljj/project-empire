@@ -27,7 +27,7 @@ CAPTIONS = {
     "reed_clump": ("高穗苇丛", "顺风倒伏", "枯青混生"),
     "pebble_shore": ("浅滩圆砾", "斜向涟滩", "流线疏砾"),
     "gold_vein_outcrop": ("卧式露岩", "陡裂露岩", "宽裂露岩"),
-    "layered_cliff": ("直段", "外转角", "端头"),
+    "layered_cliff": ("直段", "外转角", "端头", "崩隙直段", "岩肋直段"),
     "tall_grass_clump": ("散展草穗", "顺风细丛", "宽叶密丛"),
     "island_edge_shrub": ("林边新叶", "半披伏", "宽展低丛"),
 }
@@ -59,7 +59,7 @@ def family_card(family, models, reference, output):
                                        reference / "vat" / IDLE_REFERENCE)
         samples.extend(rigged)
         pixels = studio.render_poses(samples, scratch)
-    note = "同一张卡上的四栏使用相同比例。长枪兵取自桌面 VAT。"
+    note = "同一张卡上的各栏使用相同比例。长枪兵取自桌面 VAT。"
     studio.write_grid(output / (family + ".png"), pixels, row["label"] + " · 首发地图",
                       f"{row['triangleLimit']:,} TRI LIMIT    1 DRAW",
                       (*CAPTIONS[family], "长枪兵 · 比例参照"), note)
