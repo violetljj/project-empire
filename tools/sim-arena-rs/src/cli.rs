@@ -15,6 +15,9 @@ use std::{thread, time::Instant};
 mod schedule;
 mod workers;
 
+const BLACKWOOD: &str = "blackwood_pass";
+const TWIN_RIVER: &str = "twin_river_crossings";
+
 const HELP: &str = "Usage: pnpm sim:arena:rs [--matches N] [--workers N] [--seed N] [--out DIR]
   --matches N          Number of duels (default 2); with --round-robin, full circuits (default 1)
   --workers N          Independent single-threaded games; defaults to physical core count
@@ -29,6 +32,8 @@ const HELP: &str = "Usage: pnpm sim:arena:rs [--matches N] [--workers N] [--seed
   --difficulty LEVEL   Both AI seats: casual, standard, hard or grandmaster (default standard)
   --ladder LOW,HIGH    Mirror each civilization vs itself; --matches counts map seeds (default 3).
                      Alternates the stronger seat. Uses lobby map generation (Legacy unless --desktop).
+  --mixed-ladder       Split each seed evenly between Blackwood Pass and Twin River Crossings;
+                      requires --desktop --ladder and replaces --map.
   --max-ticks N        Stop a game at this tick if victory has not occurred (default 600)
   --seed N             First 32-bit map seed (default 1000); successive seeds increase by 97
   --out DIR            Write games.json, summary.json, timing.json and checkpoint.jsonl
@@ -56,6 +61,8 @@ pub struct Settings {
     difficulty: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     ladder: Option<[String; 2]>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    mixed_ladder: bool,
     max_ticks: u32,
     size: i32,
 }
@@ -90,7 +97,8 @@ fn parse(args: impl Iterator<Item = String>) -> Result<Flags, String> {
             other => other,
         };
         let value = match name {
-            "--help" | "--round-robin" | "--resume" | "--desktop" | "--endgame" => {
+            "--help" | "--round-robin" | "--resume" | "--desktop" | "--endgame"
+            | "--mixed-ladder" => {
                 if inline.is_some() {
                     return Err(format!("{name} does not take a value"));
                 }
@@ -144,8 +152,9 @@ fn settings(flags: &Flags, previous: Option<&Settings>) -> Result<Settings, Stri
         size: 64,
         difficulty: "standard".into(),
         ladder: None,
+        mixed_ladder: false,
         map: if desktop || flags.contains_key("--ladder") {
-            "blackwood_pass"
+            BLACKWOOD
         } else {
             "open_plains"
         }
@@ -178,6 +187,10 @@ fn settings(flags: &Flags, previous: Option<&Settings>) -> Result<Settings, Stri
             "--ladder chooses both seats; omit --round-robin, --difficulty, --civA and --civB"
                 .into(),
         );
+    }
+    s.mixed_ladder |= flags.contains_key("--mixed-ladder");
+    if s.mixed_ladder && (!desktop || s.ladder.is_none() || flags.contains_key("--map")) {
+        return Err("--mixed-ladder requires --desktop and --ladder; omit --map".into());
     }
     if (desktop || s.ladder.is_some()) && flags.contains_key("--size") {
         return Err("--desktop uses the map's authored dimensions; omit --size".into());
@@ -344,6 +357,9 @@ pub fn run(args: impl Iterator<Item = String>) -> Result<(), String> {
         .iter()
         .filter_map(|v| v["id"].as_str().map(str::to_owned))
         .collect();
+    if s.mixed_ladder {
+        game::skeleton(TWIN_RIVER)?;
+    }
     let path = Path::new(&s.map);
     let (fixed_map, map_file_hash) = if path.is_file() {
         // Every game and the checkpoint refer to the same validated input,
