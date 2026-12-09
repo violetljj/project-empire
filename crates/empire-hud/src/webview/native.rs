@@ -31,18 +31,21 @@ const PROTOTYPE_PAGE: &str = include_str!("hud.html");
 const STRESS_PAGE: &str = include_str!("stress.html");
 /// The battlefield HUD, a page in `web/` served from the `hud.empire` host.
 const BATTLEFIELD_URL: &str = "https://hud.empire/index.html";
+/// The skirmish lobby, shown while the host offers a `LobbyCatalog` and no match runs.
+const LOBBY_URL: &str = "https://hud.empire/lobby.html";
 
 enum Page {
     Url(&'static str),
     Html(&'static str),
 }
 
-/// The battlefield HUD; `EMPIRE_WEBVIEW2_PAGE=stress` loads the hit-routing stress page (`stress.rs`) and
-/// `prototype` the TASK-218 prototype panel that `measure.ps1` drives.
-fn page() -> Page {
+/// The battlefield HUD or the lobby; `EMPIRE_WEBVIEW2_PAGE=stress` loads the hit-routing stress page
+/// (`stress.rs`) and `prototype` the TASK-218 prototype panel that `measure.ps1` drives.
+fn page(lobby: bool) -> Page {
     match std::env::var("EMPIRE_WEBVIEW2_PAGE").as_deref() {
         Ok("stress") => Page::Html(STRESS_PAGE),
         Ok("prototype") => Page::Html(PROTOTYPE_PAGE),
+        _ if lobby => Page::Url(LOBBY_URL),
         _ => Page::Url(BATTLEFIELD_URL),
     }
 }
@@ -170,6 +173,7 @@ impl Pending {
         self,
         hwnd: HWND,
         composition: ICoreWebView2CompositionController,
+        lobby: bool,
     ) -> Result<Active> {
         // `windows::core::Interface` validates that the same composition controller also supports
         // the resize, focus and background interfaces. Every COM call remains in this STA.
@@ -276,14 +280,16 @@ impl Pending {
                 })),
                 &mut token,
             )?;
-            match page() {
+            match page(lobby) {
                 Page::Url(url) => webview.Navigate(&HSTRING::from(url))?,
                 Page::Html(html) => webview.NavigateToString(&HSTRING::from(html))?,
             }
             (device, target, webview, bounds)
         };
-        let pointer = PointerHook::attach(hwnd, composition, regions)?;
+        let pointer = PointerHook::attach(hwnd, composition, regions.clone())?;
         Ok(Active {
+            lobby,
+            regions,
             pointer,
             keeper: PaintKeeper::start(hwnd),
             controller,
@@ -309,6 +315,9 @@ impl Drop for Controller {
 }
 
 pub(super) struct Active {
+    /// Whether the lobby page, not the battlefield HUD, is the one loaded.
+    lobby: bool,
+    regions: Regions,
     pub pointer: PointerHook,
     pub keeper: PaintKeeper,
     controller: Controller,
@@ -349,6 +358,23 @@ impl Active {
             self.bounds = bounds;
         }
         Ok(())
+    }
+
+    pub(super) fn lobby(&self) -> bool {
+        self.lobby
+    }
+
+    /// Swaps between the lobby and the battlefield HUD. The new page publishes its own hit regions;
+    /// until then the mouse belongs to the battlefield.
+    pub(super) fn show_lobby(&mut self, lobby: bool) -> Result<()> {
+        if let Ok(mut current) = self.regions.lock() {
+            current.clear();
+        }
+        self.lobby = lobby;
+        match page(lobby) {
+            Page::Url(url) => unsafe { self.webview.Navigate(&HSTRING::from(url)) },
+            Page::Html(_) => Ok(()),
+        }
     }
 
     pub(super) fn receive(&self) -> Option<HudMessage> {
