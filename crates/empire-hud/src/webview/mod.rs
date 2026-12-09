@@ -25,7 +25,9 @@ use windows::Win32::{
     UI::WindowsAndMessaging::GetCursorPos,
 };
 
-use empire_client_core::{GraphicsQuality, HostRuntime, InputPresentation, presentation::HudAudioCue};
+use empire_client_core::{
+    GraphicsQuality, HostRuntime, InputPresentation, LobbyCatalog, LobbyChoice, presentation::HudAudioCue,
+};
 use empire_input::{BattlefieldContext, BattlefieldFocus, BattlefieldInput, BattlefieldUiShortcut};
 
 use self::{
@@ -120,7 +122,11 @@ fn pump(
     mut shortcuts: MessageReader<BattlefieldUiShortcut>,
     mut audio: MessageWriter<HudAudioCue>,
     mut graphics: Option<ResMut<GraphicsQuality>>,
+    lobby: Option<Res<LobbyCatalog>>,
+    mut commands: Commands,
 ) {
+    // The host offers the lobby until a match runs; the overlay then switches to the battlefield page.
+    let want_lobby = lobby.is_some() && field.host.is_none();
     if let Some(focus) = field.focus.as_deref_mut() {
         focus.pointer = false;
         focus.cursor_pixels = None;
@@ -156,7 +162,7 @@ fn pump(
         && let Overlay::Creating(hwnd, pending) =
             std::mem::replace(&mut *overlay, Overlay::Disabled)
     {
-        match result.and_then(|composition| pending.connect(hwnd, composition)) {
+        match result.and_then(|composition| pending.connect(hwnd, composition, want_lobby)) {
             Ok(active) => {
                 *overlay = Overlay::Active(active);
                 *last_push = None;
@@ -170,6 +176,15 @@ fn pump(
         return;
     };
     active.keeper.beat();
+    if active.lobby() != want_lobby {
+        if let Err(error) = active.show_lobby(want_lobby) {
+            disable(&mut overlay, &error);
+            return;
+        }
+        telemetry.regions.clear();
+        *last_push = None;
+        chart.reset();
+    }
     if let Err(error) = active.resize(
         window.physical_width() as i32,
         window.physical_height() as i32,
@@ -238,8 +253,20 @@ fn pump(
             HudMessage::Ready => {
                 *last_push = None;
                 chart.reset();
+                if active.lobby()
+                    && let Some(catalog) = lobby.as_deref()
+                {
+                    let mut wire = catalog.0.clone();
+                    wire["type"] = "lobby".into();
+                    let _ = active.push(&wire.to_string());
+                }
                 if let Some(quality) = graphics.as_deref() {
                     let _ = active.push(&serde_json::json!({"type": "graphics", "quality": quality.id()}).to_string());
+                }
+            }
+            HudMessage::Lobby(choice) => {
+                if active.lobby() && lobby.is_some() {
+                    commands.insert_resource(LobbyChoice(choice));
                 }
             }
             HudMessage::Graphics(quality) => {

@@ -12,7 +12,7 @@
   In:  {type:'lobby', maps:[{id, displayName, question, sizes:[{seats, sizeTiles, teamSize?}]}],
         civilizations:[{id, displayName}], saved?:{skeleton, seed, seats, competitive, civs, difficulties}}
   Out: {action:'skirmish', settings:{skeleton, seed, seats, competitive, civs:[id|null], difficulties:[...]}}
-       {action:'cancel'}
+       {action:'lan'} (the host opens its native LAN window), {action:'cancel'}
   Opened in a plain browser it runs on the launch maps and the eight civilisations.
 -->
 <link rel="stylesheet" href="hud.css">
@@ -24,7 +24,7 @@
 
   <nav class="modes" aria-label="模式">
     <button type="button" class="mode" aria-pressed="true">遭遇战</button>
-    <button type="button" class="mode" aria-pressed="false" disabled title="局域网对局在下一版接入">局域网</button>
+    <button type="button" class="mode" id="lan" aria-pressed="false" title="建房或加入局域网对局">局域网</button>
   </nav>
 
   <section class="field" aria-live="polite">

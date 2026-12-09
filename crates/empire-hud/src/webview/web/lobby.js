@@ -233,7 +233,8 @@ function bind() {
       state.competitive = !state.competitive;
       renderMuster();
       save();
-    } else if (t.id === 'start') start();
+    } else if (t.id === 'lan') send({ action: 'lan' });
+    else if (t.id === 'start') start();
     else if (t.id === 'leave') send({ action: 'cancel' });
   });
   $('#picker').addEventListener('click', e => { if (e.target.id === 'picker') closePicker(); });
@@ -273,6 +274,16 @@ function load(data) {
 
 bind();
 if (host) {
+  // In the game window the lobby covers the whole client area, so every click and key is the page's.
+  const cover = () => send({ type: 'regions', rects: [[0, 0, innerWidth, innerHeight].map(v => Math.round(v * devicePixelRatio))] });
+  new ResizeObserver(cover).observe(document.body);
+  const typing = el => el?.matches?.('input:not([type=button], [type=checkbox], [type=radio])');
+  document.addEventListener('focusin', e => { if (typing(e.target)) send({ type: 'editing', active: true }); });
+  document.addEventListener('focusout', e => { if (typing(e.target) && !typing(e.relatedTarget)) send({ type: 'editing', active: false }); });
+  document.addEventListener('pointerdown', e => {
+    const button = e.button === 0 && e.target.closest?.('button');
+    if (button && !button.disabled) send({ type: 'cue', name: 'ui.click' });
+  }, true);
   host.addEventListener('message', e => { if (e.data?.type === 'lobby') load(e.data); });
   send({ type: 'ready' });
 } else load(DEMO);

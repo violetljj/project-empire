@@ -13,6 +13,7 @@ desktop-dev = ["bevy/dynamic_linking", "bevy/embedded_watcher", "dep:windows"]
 bevy = { workspace = true }
 empire-contracts = { path = "../empire-contracts" }
 empire-host = { path = "../empire-host" }
+serde_json = "1"
 
 # Match the WebView2 development build so a standalone plugin test reuses its Bevy artifacts.
 [target.'cfg(windows)'.dependencies]

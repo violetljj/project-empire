@@ -35,11 +35,17 @@ pub(super) enum HudMessage {
     Graphics(GraphicsQuality),
     /// A freshly loaded page is listening: the map and state go to it from scratch.
     Ready,
+    /// The lobby page's answer (`lobby.js`), passed to the host as it came: skirmish, lan or cancel.
+    Lobby(Value),
 }
 
 impl HudMessage {
     pub(super) fn decode(message: &str) -> Option<Self> {
         let mut data: Value = serde_json::from_str(message).ok()?;
+        // The lobby speaks the WinForms picker's protocol: an `action` and no `type`.
+        if data.get("type").is_none() {
+            return matches!(data["action"].as_str()?, "skirmish" | "lan" | "cancel").then_some(Self::Lobby(data));
+        }
         match data.get("type")?.as_str()? {
             "region" => Some(Self::Region {
                 panel: serde_json::from_value(data["rect"].take()).ok()?,
@@ -108,6 +114,8 @@ fn menu_and_minimap_messages_use_the_local_wire_shape() {
     assert!(matches!(HudMessage::decode(r#"{"type":"graphics","quality":"low"}"#), Some(HudMessage::Graphics(GraphicsQuality::Low))));
     assert!(HudMessage::decode(r#"{"type":"graphics","quality":"ultra"}"#).is_none());
     assert!(HudMessage::decode(r#"{"type":"order","x":1e100,"y":4}"#).is_none());
+    assert!(matches!(HudMessage::decode(r#"{"action":"lan"}"#), Some(HudMessage::Lobby(_))));
+    assert!(HudMessage::decode(r#"{"action":"resume"}"#).is_none());
 }
 
 pub(super) struct HudState(hud::HudState);
