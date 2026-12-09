@@ -4,6 +4,7 @@ from math import cos, pi, sin, tau
 
 from mesh import beam, box, material, mesh, profile_z, tube
 from task241.identity_centers_forms import gable
+import task280_guild_roofwork as roofer
 
 
 YARDS = {"archery_range","arsenal","barracks","blacksmith","dock","farm","granary",
@@ -43,7 +44,8 @@ def canopy(a,x,y,w,d,z,h,roof):
                 (.070,.076,h),a.wood,bevel=.004)
     roof_w, roof_d, rise=w*1.04,d*1.08,d*.31
     top=z+h
-    gable("Covered bays under the guild roof",(x,y),roof_w,roof_d,top,rise,roof)
+    gable("Covered bays under the guild roof",(x,y),roof_w,roof_d,top,rise,roofer.covering(a,roof))
+    roofer.ridge(a,x,y,top+rise,roof_w,roof_d)
     for sign in (-1,1):
         box("Black iron lip around the open-shed eaves",(x,y+sign*roof_d*.5,top),
             (roof_w,.031,.050),a.iron,bevel=0)
@@ -101,7 +103,12 @@ def forge(a,role):
         a.flag(.59,-.44,.98,.259,.361)
     elif role=="blacksmith":
         a.hall(-.12*w,.10*d,w*.58,d*.44,.07,.66)
-        a.chimney(-.24*w,.16*d,.67,.31,.95)
+        # Separate actual hearths feed the two draughts. The clear span of
+        # pitched roof between them keeps both flues legible from the street.
+        a.chimney(-.84,-.01,.64,.37,1.43)
+        roofer.flue(a,-.84,-.01,2.10,.149,.69)
+        a.chimney(.22,.78,.66,.31,1.04)
+        roofer.flue(a,.22,.78,1.73,.118,.31)
         canopy(a,.22*w,-.10*d,w*.35,d*.40,.069,.59,a.sheet)
         box("Oak block below the smith's anvil",(.53,-.56,.22),(.36,.31,.31),a.oak,bevel=.027)
         mesh("Forged anvil and horn",[(xx,yy,zz) for yy in (-.66,-.46) for xx,zz in
@@ -132,18 +139,27 @@ def forge(a,role):
     else:
         # Unroofed erection yard: twin trestles and a suspended unfinished
         # wheel dominate the skyline. The low tool crib sits behind the gantry.
-        a.hall(-.54,.81,1.15,.65,.073,.45,roof=a.sheet)
+        a.hall(-.65,.77,.98,.58,.073,.40,roof=a.sheet)
         for yy in (-.40,.29):
             for foot in (-.84,.92):
-                beam("Open lifting trestle",(foot,yy,.088),(.08,yy,1.81),
+                beam("Open lifting trestle",(foot,yy,.088),(-.08,yy,2.02),
                      .16,.16,a.wood,bevel=.007)
             box("Trestle spreader",(.03,yy,.38),(1.53,.15,.11),a.oak,bevel=.004)
-        beam("Derrick beam raking over the work yard",(-.72,.06,1.19),(.98,-.20,2.32),
-             .18,.17,a.wood,bevel=.008)
-        beam("Iron strap across the trestle crowns",(.08,-.50,1.76),(.08,.38,1.76),
+        # Slew the beam diagonally across the lot. Its head clears the crib
+        # and the crown; the return on the hook hangs free of the open A-frame.
+        beam("Long diagonal lifting jib",(-.89,-.76,1.39),(1.30,1.18,3.03),
+             .228,.218,a.wood,bevel=.008)
+        beam("Iron strap across the trestle crowns",(-.08,-.50,1.96),(-.08,.38,1.96),
              .18,.18,a.iron,bevel=.005)
-        tube("Suspension line",[(.91,-.19,2.28),(.91,-.19,1.36)],.026,a.dark,sides=6)
-        wheel(a,.91,-.19,1.04,.33)
+        roofer.pulley(a,1.27,1.15,2.94,.172)
+        beam("Underslung oak jib strut",(-.08,-.03,1.33),(.98,.88,2.76),
+             .135,.14,a.oak,bevel=0)
+        tube("Tarred fall of the crane",[(1.27,1.15,2.97),(1.27,1.15,1.96)],.051,a.dark,sides=6)
+        tube("Open wrought lifting hook",[(1.27,1.15,2.00),(1.28,1.15,1.87),
+             (1.22,1.09,1.73),(1.09,.96,1.70),(.99,.86,1.81),(1.01,.88,1.94)],.074,a.iron,sides=7)
+        for xx in (.72,1.08):
+            box("Oak wheel chock",(xx,-.19,.15),(.13,.25,.17),a.oak,bevel=.008)
+        wheel(a,.91,-.19,.44,.33)
         wheel(a,-.47,-.67,.60,.52)
         stock(a,.03,-1.03,1.19)
         a.flag(-.98,-.46,1.03,.34,.47)
@@ -200,6 +216,7 @@ def farmyard(a,role):
                       pile,center=(x,y),sides=7,cap=True)
         a.opening(-.30,-.058,.069,.41,.39)
         crane(a,.45,.16,.89,.59)
+        roofer.pulley(a,-.11,.01,.98,.11)
         for s in (-1,1):
             box("Wooden adit tramway",(-.30+s*.126,-.43,.089),(.057,.69,.051),a.wood,bevel=.005)
         a.flag(.56,-.47,.77,.26,.33)
@@ -207,6 +224,10 @@ def farmyard(a,role):
         a.hall(0,.23*d,.72*w,.28*d,.069,.65)
         for j,x in enumerate((-.27*w,.015*w,.285*w)):
             canopy(a,x,-.15*d,.25*w,.33*d,.07,.55,a.slate if j==1 else a.sheet)
+            if j==1:
+                # Central exchange: a broad open gallery under the octagonal
+                # copper lantern, supported by the inner arcade of the stalls.
+                roofer.market_pavilion(a,x,-.095*d,.84,.76)
             box("Display counter",(x,-.27*d,.226),(.22*w,.25,.312),a.wood,bevel=.008)
             for i in range(2):
                 profile_z("Copper or earthenware on display",[(.055,.389),(.077,.44),(.052,.506)],
@@ -266,6 +287,7 @@ def barracks(a,role):
             beam("Ridge pole",(x,y-sz*.51,.605),(x,y+sz*.51,.605),.050,.057,a.oak,bevel=.003)
             for sign in (-1,1):
                 box("Black iron edge of the lean-to",(x+sign*sz*.42,y,.111),(.035,sz,.043),a.iron,bevel=0)
+        roofer.vane(a,-.37,.37,.60,.129)
         for x in (-.42,.41):
             box("Folded camp footlocker",(x,-.40,.151),(.44,.27,.16),a.wood,bevel=.011)
         a.flag(0,-.37,.85,.26,.37)
@@ -285,6 +307,7 @@ def landing(a,role):
             for y in (-.33*d,.23*d):
                 box("Mooring pile",(x,y,.238),(.13,.15,.37),a.oak,bevel=.015)
         crane(a,.21*w,.13*d,1.08,.66)
+        roofer.pulley(a,.21*w-.63,.13*d-.16,1.17,.126)
         canopy(a,-.22*w,.18*d,.35*w,.24*d,.257,.51,a.sheet)
         a.flag(-.27*w,-.13*d,.91,.33,.43)
     else:

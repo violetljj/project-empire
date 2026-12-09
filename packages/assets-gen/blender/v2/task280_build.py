@@ -29,6 +29,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("ids", nargs="+", choices=sorted(entries))
     parser.add_argument("--output", type=Path, default=AUTHORING)
+    parser.add_argument("--source-root", type=Path, help="Keep the signed multi-material GLBs for ground and surface inspection")
     args = parser.parse_args(sys.argv[sys.argv.index("--") + 1:])
 
     # Only this authoring pass dispatches the hot variant to the new furnace recipe.
@@ -41,8 +42,8 @@ def main():
     for identity in args.ids:
         with TemporaryDirectory(prefix=identity + "-", dir=scratch) as folder:
             work = Path(folder)
-            raw = work / "unpacked"
-            raw.mkdir()
+            raw = args.source_root or work / "unpacked"
+            raw.mkdir(parents=True, exist_ok=True)
             atlas.build(entries[identity], raw, work)
 
 

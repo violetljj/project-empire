@@ -3,15 +3,17 @@
 python task280_review_pages.py B01
 python task280_review_pages.py --accept B01
 python task280_review_pages.py --index
+Use TASK280_BUILDING_PASS=rework on the second pass to preserve the approved first edition.
 """
 import argparse
+from hashlib import sha256
 from html import escape
 import json
 
 from PIL import Image, ImageDraw
 
 from task271_review_pages import txt
-from task280_review_data import (BASE, GROUPS, HEAT, OUT, ROOT, WORK, archived, current,
+from task280_review_data import (BASE, GROUPS, HEAT, INDEX, OUT, PREFIX, REWORK, ROOT, STREET_IMAGE, WORK, archived, current,
                                  dump, roster, sha, signed)
 
 CELL, SMALL = 244, 24
@@ -50,7 +52,7 @@ def script(data):
 
 
 def output(group):
-    return OUT / f"task280-{group.lower()}.html"
+    return OUT / f"{PREFIX}{group.lower()}.html"
 
 
 def validate(item):
@@ -78,7 +80,7 @@ def draw_strip(group, index, items):
                 with Image.open(source) as im:
                     atlas.paste(im.convert("RGBA"), (col * CELL, row * STRIDE + y))
     # Lossless RGBA means the signed blue/red counts can be remeasured from the shipped plates.
-    path = OUT / f"task280-{group.lower()}-{index:02d}.webp"
+    path = OUT / f"{PREFIX}{group.lower()}-{index:02d}.webp"
     atlas.save(path, lossless=True, exact=True, method=5)
     return path
 
@@ -135,7 +137,7 @@ def publish(group):
             info["plate"] = dict(file=path.name, row=row, cell=CELL, stride=STRIDE)
             items_public.append(info)
     links = "".join(f'<a href="#{r["id"]}">{escape(r["name"])}</a>' for r in items)
-    header = (f'<header><a href="task280-index.html">赤铁建筑总览</a><h1>赤铁建筑 · {group}</h1>'
+    header = (f'<header><a href="{INDEX}">赤铁建筑总览</a><h1>赤铁建筑 · {group}</h1>'
               f'<p>旧版取自 {BASE}，同镜头与灯光拍摄。每幅主图下方是原生 24 像素及其 3 倍最近邻放大。</p>'
               f'<nav>{links}</nav></header>')
     evidence = dict(baseline=BASE, group=group, items=items_public, plates=plates)
@@ -197,7 +199,7 @@ def street_plate():
         with Image.open(source) as im:
             rgb = im.convert("RGBA")
             sheet.paste(rgb, (x, 57), rgb.getchannel("A"))
-    destination = OUT / "task280-street.png"
+    destination = OUT / STREET_IMAGE
     sheet.save(destination, optimize=True)
     data.update(file=destination.name, sha256=sha(destination))
     return data
@@ -211,20 +213,27 @@ def index():
         report = json.loads((WORK / group / "qa.json").read_text(encoding="utf-8"))
         if report["pageSha256"] != sha(output(group)) or report["needsFix"]:
             raise ValueError(f"Final visual inspection missing for {group}")
-        batches[group] = dict(file=output(group).name, sha256=sha(output(group)))
+        checksum = sha256(output(group).read_bytes().replace(b"\r\n", b"\n")).hexdigest() if REWORK else sha(output(group))
+        batches[group] = dict(file=output(group).name, sha256=checksum)
         names = "、".join(i["name"] for i in info["items"])
         parts.append(f'<a class="entry" href="{output(group).name}"><strong>{group}</strong> {escape(names)}</a>')
     street = street_plate()
     title = "赤铁工坊邦 · 建筑返修"
     evidence = dict(baseline=BASE, groups=batches, street=street)
+    roof_section = ""
+    if REWORK:
+        from task280_roof_review import SHEET, gallery
+        roof_section = gallery()
+        shot = json.loads((WORK / "roofs" / "shot.json").read_text(encoding="utf8"))
+        evidence.update(pageDigest="sha256(lf)", roofs=dict(shot, file=SHEET, sha256=sha(OUT / SHEET)))
     body = (f'<header><h1>{title}</h1><p>41 件建筑与 1 件热态高炉。逐件对照 {BASE} 旧版，全部用同一 37° 机位与光照检查。'
             '停炉态不在本轮改动中。</p></header><section><h2>同一条街，两个国家</h2>'
             '<p>兵营、铁匠铺、军械库和城堡按相同的世界坐标摆放；两个街区共用蓝方、地面、镜头和光照，未单独缩放。</p>'
-            '<a href="task280-street.png"><img class="street" src="task280-street.png" width="1480" height="595" '
-            'alt="赤铁和圣盾同职能、同尺度建筑街景并排"></a></section><section class="directory"><h2>逐件对照</h2>'
+            f'<a href="{STREET_IMAGE}"><img class="street" src="{STREET_IMAGE}" width="1480" height="595" '
+            f'alt="赤铁和圣盾同职能、同尺度建筑街景并排"></a></section>{roof_section}<section class="directory"><h2>逐件对照</h2>'
             + "".join(parts) + '</section><p class="method">阵营占比是在原始无损蓝红图中，取两者 alpha ≥ 192 的像素作分母；'
             '红增、蓝减均 ≥ 10 的像素计入分子。验收范围 1.5%–4%。炉口另以原生 24 px 测量 R/G。</p>' + script(evidence))
-    (OUT / "task280-index.html").write_text(page(title, body), encoding="utf-8")
+    (OUT / INDEX).write_text(page(title, body), encoding="utf-8")
 
 
 if __name__ == "__main__":

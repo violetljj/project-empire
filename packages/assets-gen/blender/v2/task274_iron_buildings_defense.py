@@ -3,6 +3,7 @@
 from math import cos, sin, tau
 
 from mesh import beam, box, mesh, profile_z
+import task280_guild_roofwork as roofer
 
 
 DEFENSE = {"castle","field_stakes","harbor_fort","keep_tower","outpost","palisade_gate",
@@ -89,6 +90,7 @@ def small_fort(a,role):
             box("Raised grille at the gatehead",(x,-.112,.594),(.023,.035,.117),a.iron,bevel=0)
         for x in (-.12,.12):
             box("Brick parapet on bridge",(x,-.071,.887),(.094,.157,.128),a.kiln,bevel=.005)
+        roofer.pulley(a,0,.061,.89,.098)
         a.flag(.32,-.22,.72,.145,.210)
     elif role in {"palisade_wall","palisade_gate"}:
         gate=role=="palisade_gate"
@@ -132,6 +134,7 @@ def small_fort(a,role):
         box("Iron fascia of sentry platform",(0,-.271,.650),(.542,.021,.054),a.iron,bevel=0)
         for x in (-.235,.235):
             box("Half-height lookout wall",(x,0,.788),(.051,.47,.184),a.wood,bevel=.006)
+        roofer.bell_frame(a,-.091,.124,.735,.094)
         a.flag(.086,-.291,.887,.150,.195)
     else:
         a.tower(-.017,.061,.063,.493,.967)
@@ -162,6 +165,7 @@ def fortification(a,role):
         a.flag(.24*w,-.243*d,.98,.34,.45)
     elif role=="harbor_fort":
         blocktower(a,-.17*w,.12*d,.43,.92,capped=True)
+        roofer.vane(a,-.17*w,.12*d,1.46,.11)
         curtain(a,.085*w,-.17*d,.70*w,.30,.62,merlons=5)
         blocktower(a,.29*w,-.09*d,.23,.72)
         for s in (-1,1):

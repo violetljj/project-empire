@@ -16,7 +16,8 @@ from material_library import channels, image_node, texture_coordinate
 SIZE = 384
 # Periods in scene tiles. The firebrick bond repeats four bricks by eight courses.
 REPEATS = {"brick":(1.20, .88), "kiln":(1.20, .88), "slate":(1.32,1.04),
-           "sheet":(1.42,1.18), "iron":(.68,.68), "ground":(3.22,2.96)}
+           "sheet":(1.42,1.18), "iron":(.68,.68), "ground":(3.22,2.96),
+           "rust_sheet":(1.42,1.18), "verdigris":(.84,.84)}
 
 
 @lru_cache(maxsize=None)
@@ -51,6 +52,11 @@ def firebrick(u,v,rng,deep):
     clay=np.array((128,53,37) if deep else (167,71,43))+variation[...,None]*np.array((1,.65,.48))
     mortar=np.array((92,77,66))+grain[...,None]*24
     color=mortar*(1-body[...,None])+clay*body[...,None]
+    # Relative reduction of HSV saturation at constant luminance. The ratios
+    # between red, yellow and grey fired batches still differ across the wall.
+    muted=color*.85+color.max(axis=-1,keepdims=True)*.15
+    luma=np.array((.2126,.7152,.0722))
+    color=muted*((color@luma)/(muted@luma))[...,None]
     return color,body*.93+grain*.43, .84+grain*.093, np.zeros_like(u)
 
 
@@ -85,7 +91,7 @@ def metal(u,v,roof):
 def cinder(u,v,rng):
     gravel=scan_detail("terrain_gravel")
     clinker=scan_detail("terrain_talus")
-    base=np.array((46,43,42))+(gravel*26+clinker*16)[...,None]
+    base=np.array((62,54,48))+(gravel*28+clinker*17)[...,None]
     height=gravel*.73+clinker*.65
     metallic=np.full_like(u,.048)
     grit=np.zeros_like(u)
@@ -158,8 +164,16 @@ def tile_images(kind):
         color,height,rough,metalness=firebrick(u,v,rng,kind=="kiln")
     elif kind=="slate":
         color,height,rough,metalness=slate(u,v,rng)
-    elif kind in ("sheet","iron"):
-        color,height,rough,metalness=metal(u,v,kind=="sheet")
+    elif kind in ("sheet","iron","rust_sheet","verdigris"):
+        color,height,rough,metalness=metal(u,v,kind in ("sheet","rust_sheet"))
+        if kind in ("rust_sheet","verdigris"):
+            grain=scan_detail("metal_copper")
+            pores=np.clip(.40+grain*.86+.16*np.sin(2*np.pi*(5*u+2*v)),0,.90)
+            tint=np.array((123,69,46) if kind=="rust_sheet" else (81,126,111))
+            base=np.array((60,56,52) if kind=="rust_sheet" else (86,70,53))
+            color=base+grain[...,None]*27+(tint-base)*pores[...,None]+(color-color.mean())*.55
+            rough=.56+pores*.29
+            metalness=.64-pores*.48
     elif kind=="ground":
         color,height,rough,metalness=cinder(u,v,rng)
     else:
@@ -174,15 +188,11 @@ def tile_images(kind):
     return tuple(np.uint8(np.clip(p,0,255)) for p in (color,(normal*.5+.5)*255,orm*255))
 
 
-def guild_surface(kind,work):
-    """Return a shared Blender material; only the exported GLB retains the scratch images."""
-    if kind=="soot":
-        return plain("Guild furnace lip · charred soot",(.016,.012,.010),.98)
+def image_surface(kind,scale,images,work):
     key="Guild PBR/"+kind
     existing=bpy.data.materials.get(key)
     if existing:
         return existing
-    scale=REPEATS[kind]
     surface=bpy.data.materials.new(key)
     surface.use_nodes=True
     surface["repeat_tiles"]=scale
@@ -191,7 +201,7 @@ def guild_surface(kind,work):
     shader=tree.nodes.get("Principled BSDF")
     colors=[]
     for label,space,pixels in zip(("basecolor","normal","orm"),("sRGB","Non-Color","Non-Color"),
-                               tile_images(kind),strict=True):
+                               images,strict=True):
         filename=work/("guild_"+kind+"_"+label+".png")
         write_image(filename,pixels)
         colors.append(image_node(tree,filename,uv,space,kind+" "+label))
@@ -204,3 +214,10 @@ def guild_surface(kind,work):
     tree.links.new(rough,shader.inputs["Roughness"])
     tree.links.new(metalness,shader.inputs["Metallic"])
     return surface
+
+
+def guild_surface(kind,work):
+    """Return a shared Blender material; only the exported GLB retains the scratch images."""
+    if kind=="soot":
+        return plain("Guild furnace lip · charred soot",(.016,.012,.010),.98)
+    return image_surface(kind,REPEATS[kind],tile_images(kind),work)
