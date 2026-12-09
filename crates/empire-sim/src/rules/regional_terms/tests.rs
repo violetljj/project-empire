@@ -398,3 +398,27 @@ fn audit_i_p1_19_nonregiment_military_expeditions_are_not_free() {
             .is_some_and(|loss| *loss > 0)
     );
 }
+
+#[test]
+fn audit_ii_p1_7_terms_display_uses_explored_regions_without_rewriting_the_offer() {
+    use empire_contracts::generated::RevealMode;
+
+    let mut e = fixture(2, false);
+    let w = e.world_mut();
+    terms::command(
+        w,
+        &SimCommand::ProposeTerms {
+            player_id: 1,
+            queued: None,
+            target_player_id: 0,
+            subject_id: 1,
+            kind: SimCommandProposeTermsKind::Vassalage,
+        },
+    );
+    let offer = w.terms_offers.values().next().unwrap().clone();
+    assert!(offer.regional_terms.is_some());
+    assert!(w.visible_terms(0, offer.clone()).regional_terms.is_none());
+    w.fog = crate::rules::FogOfWar::new(w.map.width, w.map.height, RevealMode::Explored);
+    w.update_fog();
+    assert_eq!(w.visible_terms(0, offer.clone()), offer);
+}

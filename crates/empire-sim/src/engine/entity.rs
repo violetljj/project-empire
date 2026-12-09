@@ -301,6 +301,15 @@ impl EntityStore {
         self.len -= 1;
         Some(before)
     }
+    pub(super) fn saved_slots_valid(&self) -> bool {
+        self.slots.len() < u32::MAX as usize
+            && self.slots.iter().enumerate().all(|(index, slot)| {
+                slot.as_ref()
+                    .is_none_or(|entity| entity.id as usize == index + 1)
+            })
+            && self.iter().count() == self.len
+    }
+
     pub fn len(&self) -> usize {
         self.len
     }

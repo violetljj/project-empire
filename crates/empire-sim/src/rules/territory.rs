@@ -96,12 +96,34 @@ impl Territory {
         }
     }
 
-    pub(crate) fn restore(&mut self, state: SavedTerritory) {
+    pub(crate) fn restore(&mut self, state: SavedTerritory) -> Result<(), EngineError> {
+        let seats = &self.knowledge;
+        let legal_owner = |id: Option<i32>| id.is_none_or(|id| seats.contains_key(&id));
+        if state.regions.len() != self.regions.len()
+            || state.knowledge.keys().ne(seats.keys())
+            || state
+                .knowledge
+                .values()
+                .any(|known| known.len() != self.regions.len())
+            || state
+                .regions
+                .iter()
+                .zip(&self.regions)
+                .any(|(saved, initial)| {
+                    saved.id != initial.id
+                        || !legal_owner(saved.owner)
+                        || !legal_owner(saved.controller)
+                        || !legal_owner(saved.capture_player)
+                })
+        {
+            return Err(EngineError("存档地区结构与地图不一致".into()));
+        }
         self.treaties = state.treaties;
         self.regions = state.regions;
         self.knowledge = state.knowledge;
         self.hegemony = state.hegemony;
         self.yield_fractions = state.yield_fractions;
+        Ok(())
     }
 }
 

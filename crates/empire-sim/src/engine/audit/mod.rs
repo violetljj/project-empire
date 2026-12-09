@@ -38,7 +38,7 @@ fn config(civs: &[&str]) -> MatchConfig {
     config
 }
 
-fn desktop(civs: &[&str]) -> Engine {
+pub(super) fn desktop(civs: &[&str]) -> Engine {
     let registry = ContentRegistry::from_json(include_bytes!(
         "../../../../empire-client/src/host/registry.generated.json"
     ))
@@ -65,3 +65,33 @@ fn place(w: &mut World, def: &str, owner: i32, x: i32, y: i32) -> u32 {
 }
 mod content;
 mod softlocks;
+
+#[test]
+fn audit_ii_p0_2_movement_requires_positions_on_the_desktop_map() {
+    use empire_contracts::generated::{SimCommand, SimEvent, Vec2i};
+
+    let mut engine = desktop(&["aegis_kingdom"]);
+    let id = place(engine.world_mut(), "spearman", 0, 4, 4);
+    let right_edge = engine.world().map.width * 1000;
+    let order = |x| SimCommand::Move {
+        player_id: 0,
+        queued: None,
+        entity_ids: vec![id],
+        target: Vec2i { x, y: 4_500 },
+        formation: None,
+        line_end: None,
+        facing_milli_deg: None,
+    };
+    engine.step(&[order(right_edge)]);
+    assert!(engine.world().events.iter().any(|e| matches!(e,
+        SimEvent::CommandRejected { reason, .. } if reason == "outside_map")));
+    engine.world_mut().events.clear();
+    engine.step(&[order(5_500)]);
+    assert!(
+        !engine
+            .world()
+            .events
+            .iter()
+            .any(|e| matches!(e, SimEvent::CommandRejected { .. }))
+    );
+}

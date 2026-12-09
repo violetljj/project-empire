@@ -18,6 +18,7 @@ use serde::de::DeserializeOwned;
 use std::{collections::BTreeMap, sync::Arc};
 
 mod endgame;
+mod events;
 mod notices;
 #[cfg(test)]
 mod tests;
@@ -202,6 +203,21 @@ fn definitions<T: DeserializeOwned>(registry: &ContentRegistry, table: &str) -> 
 
 impl EngineRunner {
     /// Sample the boundary after the authoritative step and before the host updates its projections.
+    pub(crate) fn reject_order(&mut self, player_id: i32, reason: &str) {
+        if player_id == self.viewer {
+            let world = self.engine.world_mut();
+            world.events.push(SimEvent::CommandRejected {
+                tick: world.tick,
+                player_id,
+                reason: reason.to_owned(),
+            });
+        }
+    }
+
+    pub(crate) fn discard_events(&mut self) {
+        self.engine.world_mut().events.clear();
+    }
+
     pub fn tick_with_sim_boundary<T>(
         &mut self,
         commands: &[SimCommand],
@@ -364,70 +380,22 @@ impl SimRunner for EngineRunner {
     fn take_events(&mut self, out: &mut Vec<SimEvent>) {
         let events = std::mem::take(&mut self.engine.world_mut().events);
         let w = self.engine.world();
-        out.extend(events.into_iter().filter(|event| {
-            if self.viewer < 0 {
-                return true;
+        if self.viewer < 0 {
+            out.extend(events);
+            return;
+        }
+        for event in events {
+            if !events::visible(w, self.viewer, &event) {
+                continue;
             }
-            match event {
-                SimEvent::MercenariesHired { player_id, .. }
-                | SimEvent::EstateBonusApplied { player_id, .. }
-                | SimEvent::EstateTithePaid { player_id, .. }
-                | SimEvent::HerdBorn { player_id, .. }
-                | SimEvent::HerdSlaughtered { player_id, .. }
-                | SimEvent::PlunderAwarded { player_id, .. }
-                | SimEvent::BuildingPacked { player_id, .. }
-                | SimEvent::BuildingUnpacked { player_id, .. }
-                | SimEvent::AgeBranchSelected { player_id, .. } => *player_id == self.viewer,
-                SimEvent::HerdDrivenOff {
-                    player_id,
-                    former_owner_id,
-                    ..
-                } => *player_id == self.viewer || *former_owner_id == self.viewer,
-                SimEvent::EntitySpawned { owner_id, x, y, .. }
-                | SimEvent::EntityDied { owner_id, x, y, .. } => {
-                    *owner_id == self.viewer || w.is_visible(self.viewer, x / 1000, y / 1000)
-                }
-                SimEvent::ResourceDepleted { tile_x, tile_y, .. } => {
-                    w.is_visible(self.viewer, *tile_x, *tile_y)
-                }
-                SimEvent::BuildingCompleted {
-                    entity_id,
-                    owner_id,
-                    ..
-                } => {
-                    *owner_id == self.viewer
-                        || w.entities
-                            .get(*entity_id)
-                            .is_some_and(|actor| last_seen::live_actor(w, self.viewer, actor))
-                }
-                SimEvent::TacticalCallout { x, y, .. } => {
-                    w.is_visible(self.viewer, x / 1000, y / 1000)
-                }
-                SimEvent::ChargeBlocked {
-                    at,
-                    regiment_id,
-                    by_regiment_id,
-                    ..
-                } => {
-                    w.is_visible(self.viewer, at.x.div_euclid(1000), at.y.div_euclid(1000))
-                        && w.regiments.as_ref().is_some_and(|army| {
-                            [regiment_id, by_regiment_id].into_iter().all(|id| {
-                                w.entities.iter().any(|actor| {
-                                    army.regiment_id(actor.id) == Some(*id)
-                                        && w.render_visible(self.viewer, actor)
-                                })
-                            })
-                        })
-                }
-                SimEvent::UnderAttack { player_id, .. }
-                | SimEvent::CommandRejected { player_id, .. } => *player_id == self.viewer,
-                SimEvent::MapFlare { player_id, .. } => w.mutually_allied(self.viewer, *player_id),
-                SimEvent::TermsOffered { offer, .. } => {
-                    offer.to_player_id == self.viewer || offer.from_player_id == self.viewer
-                }
-                _ => true,
-            }
-        }));
+            out.push(match event {
+                SimEvent::TermsOffered { tick, offer } => SimEvent::TermsOffered {
+                    tick,
+                    offer: w.visible_terms(self.viewer, offer),
+                },
+                event => event,
+            });
+        }
     }
     fn state_hash(&self) -> u32 {
         self.engine.checkpoint_hash()

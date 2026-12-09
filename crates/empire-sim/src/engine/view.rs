@@ -324,7 +324,7 @@ impl World {
                 .terms_offers
                 .values()
                 .filter(|o| o.to_player_id == id)
-                .cloned()
+                .map(|offer| self.visible_terms(id, offer.clone()))
                 .collect(),
             human_offerer_ids: self
                 .terms_offers
