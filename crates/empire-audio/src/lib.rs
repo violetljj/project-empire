@@ -18,7 +18,7 @@ use std::{
 };
 
 use bevy::{camera::RenderTarget, prelude::*};
-use empire_client_core::{HostRuntime, InputPresentation, presentation::HudAudioCue};
+use empire_client_core::{HostRuntime, InputPresentation, PlayerSettings, presentation::HudAudioCue};
 
 use cues::CueDeck;
 use probe::{ControlWindow, MainWindow};
@@ -101,6 +101,7 @@ fn sample(
     cameras: Query<(&Camera, &GlobalTransform, &RenderTarget), With<Camera3d>>,
     mut control: ResMut<AudioControl>,
     presentation: Option<Res<InputPresentation>>,
+    settings: Option<Res<PlayerSettings>>,
     mut hud: MessageReader<HudAudioCue>,
     mut input: Local<InputSounds>,
 ) {
@@ -154,6 +155,7 @@ fn sample(
         input_sounds: std::mem::take(&mut input.pending),
         now: start,
         measure: control.window.is_some(),
+        settings: settings.as_deref().copied().unwrap_or_default(),
     });
     let result = send.try_send(message);
     let dropped = result.is_err();
@@ -187,6 +189,7 @@ fn control(receive: Receiver<Message>, mut voices: Voices, mut score: CueDeck) {
                 let now = frame.now.saturating_duration_since(start).as_secs_f64();
                 let dt = frame.now.saturating_duration_since(previous).as_secs_f32();
                 previous = frame.now;
+                voices.settings = frame.settings;
                 voices.begin(now);
                 if frame.measure && stats.is_none() {
                     voices.peak = voices.active_count();

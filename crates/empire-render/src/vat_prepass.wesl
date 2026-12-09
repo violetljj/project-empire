@@ -54,6 +54,9 @@ fn read_frame(id: u32, frame: u32) -> Pose {
 
 const START_STEP: f32 = 0.02;
 const FADE: f32 = 0.2;
+// Bevy's `globals.time` wraps every hour (`Time::wrap_period`); a clip started before the wrap is still
+// that far in after it, so a fallen body stays down past the hour (audit 5 P2).
+const WRAP: f32 = 3600.0;
 
 // The loop phase a start step begins at (vat.rs `loop_offset`): units set walking together stride apart.
 fn loop_offset(steps: u32) -> f32 {
@@ -85,7 +88,8 @@ fn sample_pose(id: u32, tag: u32, time: f32) -> Pose {
     let clip = vat.clips[index];
     let duration = max(clip.z, 0.0001);
     let steps = tag >> 14u;
-    let elapsed = time - f32(steps) * START_STEP;
+    let since = time - f32(steps) * START_STEP;
+    let elapsed = select(since, since + WRAP, since < -1.0);
     let looped = elapsed + loop_offset(steps) * duration;
     let seconds = select(clamp(elapsed, 0.0, duration), looped - floor(looped / duration) * duration, clip.w > 0.5);
     let pose = clip_pose(id, index, seconds);

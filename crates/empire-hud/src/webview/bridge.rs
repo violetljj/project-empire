@@ -20,6 +20,10 @@ pub(super) enum HudMessage {
     /// Every interactive region of the page, in physical client pixels.
     Regions(Vec<Rect>),
     Editing(bool),
+    /// A sheet opened over the battlefield, or the last one closed.
+    Modal(bool),
+    /// Sound levels or window mode changed on the settings page (the fields that changed).
+    Settings(Value),
     Edited(u32),
     Command(SimCommand),
     /// A command-plate button the player clicked.
@@ -78,6 +82,8 @@ impl HudMessage {
             "graphics" => GraphicsQuality::parse(data["quality"].as_str()?).map(Self::Graphics),
             "action" => hud::decode_action(message).map(Self::Action),
             "editing" => Some(Self::Editing(data["active"].as_bool()?)),
+            "modal" => Some(Self::Modal(data["open"].as_bool()?)),
+            "settings" => Some(Self::Settings(data)),
             "edited" => Some(Self::Edited(u32::try_from(data["length"].as_u64()?).ok()?)),
             "command" => Some(Self::Command(
                 serde_json::from_value(data["command"].take()).ok()?,

@@ -5,6 +5,7 @@ mod lobby;
 pub mod order_echo;
 pub mod presentation;
 mod runtime;
+mod settings;
 
 use bevy::prelude::Resource;
 use empire_host::SimSpeed;
@@ -15,6 +16,7 @@ pub use lobby::{LobbyCatalog, LobbyChoice};
 pub use order_echo::OrderEchoMode;
 pub use presentation::{BuildPreview, InputPresentation, InputPresentationReady, OrderEcho, OrderEchoKind};
 pub use runtime::HostRuntime;
+pub use settings::PlayerSettings;
 
 /// The WebView2 HUD is on unless `EMPIRE_WEBVIEW2_HUD=0` turns it off.
 pub fn webview_hud_enabled() -> bool {

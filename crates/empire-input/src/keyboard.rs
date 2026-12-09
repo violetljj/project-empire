@@ -13,6 +13,19 @@ use super::{
     picking::positions,
 };
 
+/// With a sheet open over the battlefield, `Esc` asks the page to close the topmost sheet and every
+/// other battlefield key is held back: no camera, no orders, no deletes (audit 4 P1-6).
+pub(super) fn handle_modal(view: &InputView<'_>, device: &DeviceInput<'_>, ui: &mut MessageWriter<Ui>) {
+    let cancel = device
+        .bindings
+        .0
+        .iter()
+        .any(|binding| binding.action == S::Cancel && binding.matches(&device.keys, view.modifiers));
+    if cancel {
+        ui.write(Ui::Menu);
+    }
+}
+
 pub(super) fn handle(
     input: &mut BattlefieldInput,
     selection: &mut Selection,

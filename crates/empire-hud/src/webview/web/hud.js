@@ -77,10 +77,21 @@ const TARGET_ICONS = { rally: 'rally', attack_move: 'attackMove', patrol: 'patro
   pack: 'campPack', unpack: 'campUnpack', slaughter_1: 'slaughter', slaughter_5: 'slaughter' };
 // Drafting residents (draft/militia, draft/repair, disband/<group>).
 const DRAFT_ICONS = { militia: 'sword', repair: 'rebuild' };
+// The eight civilisations' own orders (audit 4 P1-11): each its own glyph and a verb printed on the tile,
+// since no one has learned these from another game. A refit shows the unit it becomes.
+const MECHANIC_ICONS = { hire: 'gold', district: 'home', subvert: 'trade', reinforce: 'formationBox' };
+function mechanicCaption(action) {
+  const [verb, , , mode] = action.id.split('/');
+  if (verb === 'redeem') return mode === 'labor' ? '劳役' : '换物资';
+  return { hire: '雇佣', district: '征召', refit: '改装', subvert: '收买', reinforce: '补员' }[verb];
+}
 function commandIcon(action) {
   const subject = commandSubject(action);
   if (subject) return subjectIcon(subject.kind, subject.id);
   const [verb, order] = action.id.split('/');
+  if (verb === 'refit') return subjectIcon('unit', action.id.split('/')[3]);
+  if (verb === 'redeem') return hudIcon(action.id.endsWith('/labor') ? 'rebuild' : 'carry', CARD);
+  if (MECHANIC_ICONS[verb]) return hudIcon(MECHANIC_ICONS[verb], CARD);
   if (verb === 'draft') return hudIcon(DRAFT_ICONS[order] ?? 'regent', CARD);
   if (verb === 'disband') return hudIcon('retreat', CARD);
   return hudIcon(TARGET_ICONS[order] ?? (action.label.includes('警') ? 'bell' : 'move'), CARD);
@@ -164,6 +175,8 @@ function debit(cell, amount) {
   ghost.className = 'tick-debit';
   ghost.textContent = `−${amount}`;
   ghost.addEventListener('animationend', () => ghost.remove());
+  // With reduced motion there is no animation to end: the figure still leaves (audit 4 P2).
+  setTimeout(() => ghost.remove(), 2000);
   cell.append(ghost);
 }
 // Restarts a one-shot animation class on an element that is already showing it.
@@ -367,7 +380,7 @@ function renderCommands() {
     const key = a.age ? ' data-age-open' : ` data-id="${esc(a.id)}"`;
     return `${lead}<button type="button" class="cmd-btn${opens ? ' cmd-kind' : ''}${commandSubject(a) || a.age ? '' : ' cmd-action'}${cant ? ' cant-afford' : ''}${a.age ? ' cmd-unique' : ''}${a.age && !$('age-chooser').hidden ? ' active' : ''}"
       ${key}${a.enabled ? '' : ' aria-disabled="true"'}${a.hotkey && a.enabled ? ` aria-keyshortcuts="${esc(a.hotkey)}"` : ''} aria-label="${esc(a.label)}">
-      <span class="cmd-icon-frame">${a.age ? subjectIcon('age', a.target) : commandIcon(a)}</span><span class="cmd-btn-title">${esc(a.label)}</span></button>`;
+      <span class="cmd-icon-frame">${a.age ? subjectIcon('age', a.target) : commandIcon(a)}</span><span class="cmd-btn-title">${esc(a.label)}</span>${mechanicCaption(a) ? `<span class="cmd-caption" aria-hidden="true">${mechanicCaption(a)}</span>` : ''}</button>`;
   }).join(''));
   if (!ages.length) closeAgeChooser();
   else if (!$('age-chooser').hidden) renderAgeChooser();
