@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48" fill="#fff">
+  <!-- A fenced meadow with a high waving tussock; the gate is open to the left. -->
+  <path d="M15 26C14 20 13 16 8 11c6 0 10 4 12 10-1-7 1-13 5-18 2 6 0 12-1 17 4-6 8-9 14-9-5 4-8 9-10 15z"/>
+  <path d="m4 23 4-2v6l11 2v-6l4-2v8l14-4v-7l4-2v8l4-1v4l-4 1v12l-4 1v-5l-14 4v4l-4-1v-4L8 36v5l-4-1zm4 8v2l11 2v-2zm15 2v3l14-4v-3z" fill-rule="evenodd"/>
+</svg>

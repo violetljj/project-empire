@@ -85,9 +85,16 @@ fn skinned() -> bool {
 }
 
 pub(super) fn asset_root() -> std::path::PathBuf {
-    std::env::var("BEVY_ASSET_ROOT").map(std::path::PathBuf::from)
-        .unwrap_or_else(|_| std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../empire-client"))
-        .join("assets")
+    if let Some(root) = std::env::var_os("BEVY_ASSET_ROOT") {
+        return std::path::PathBuf::from(root).join("assets");
+    }
+    if let Some(assets) = std::env::current_exe().ok()
+        .and_then(|exe| exe.parent().map(|dir| dir.join("assets")))
+        && assets.is_dir()
+    {
+        return assets;
+    }
+    std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../empire-client/assets")
 }
 
 fn town_center(team: usize) -> &'static str {

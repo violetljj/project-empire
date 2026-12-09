@@ -2,20 +2,15 @@ import type { ArchStyleId, AssetManifest, ContentPack, EntityDef, TechDef } from
 import { AGE_ORDER } from '../../../packages/contracts/src/primitives.js';
 import { ContentRegistry } from '../../../packages/data/src/registry.js';
 
+import { errorMessages } from './errors.js';
+
+export { errorMessages } from './errors.js';
+
 export interface LintReport {
   counts: { entities: number; techs: number; civilizations: number };
   coverage?: { total: number; models: number; icons: number };
   errors: string[];
   warnings: string[];
-}
-
-/** Zod also validates the base pack during module loading, before a registry exists. */
-export function errorMessages(error: unknown): string[] {
-  if (error instanceof Error && 'issues' in error && Array.isArray(error.issues)) {
-    return error.issues.map((issue: { path: (number | string)[]; message: string }) =>
-      `${issue.path.join('.')} — ${issue.message}`);
-  }
-  return [error instanceof Error ? error.message : String(error)];
 }
 
 function checkTechnologyGraph(techs: ReadonlyMap<string, TechDef>, errors: string[]): void {

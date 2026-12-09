@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48" fill="#fff">
+  <!-- Mobile ger: roof vent, round felt cover and two large wheels. -->
+  <path d="M17 11h12l-2-4h-8zM5 25q2-7 10-10h16q8 3 11 10z"/>
+  <path fill-rule="evenodd" d="M7 27h33v6H7zm12 6v-4h6v4z"/>
+  <path d="M3 35h38v3H3zm36-1 6-4 1 2-5 5z"/>
+  <path fill-rule="evenodd" d="M12 33a5 5 0 1 1 0 10 5 5 0 0 1 0-10zm0 3a2 2 0 1 0 0 4 2 2 0 0 0 0-4zm21-3a5 5 0 1 1 0 10 5 5 0 0 1 0-10zm0 3a2 2 0 1 0 0 4 2 2 0 0 0 0-4z"/>
+</svg>

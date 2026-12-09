@@ -21,8 +21,8 @@
   "events": {
     "unit.hit": {
       "variants": [
-        "sfx/unit_hit_placeholder_1.ogg",
-        "sfx/unit_hit_placeholder_2.ogg"
+        "sfx/unit_hit_1.ogg",
+        "sfx/unit_hit_2.ogg"
       ],
       "volume": 0.55,
       "pitchJitter": 0.09,
@@ -34,8 +34,8 @@
     },
     "unit.death": {
       "variants": [
-        "sfx/unit_death_placeholder_1.ogg",
-        "sfx/unit_death_placeholder_2.ogg"
+        "sfx/unit_death_1.ogg",
+        "sfx/unit_death_2.ogg"
       ],
       "volume": 0.57,
       "pitchJitter": 0.08,
@@ -47,8 +47,8 @@
     },
     "formation.charge": {
       "variants": [
-        "sfx/formation_charge_placeholder_1.ogg",
-        "sfx/formation_charge_placeholder_2.ogg"
+        "sfx/formation_charge_1.ogg",
+        "sfx/formation_charge_2.ogg"
       ],
       "volume": 0.6,
       "pitchJitter": 0.05,
@@ -60,8 +60,8 @@
     },
     "formation.charge_blocked": {
       "variants": [
-        "sfx/formation_charge_blocked_placeholder_1.ogg",
-        "sfx/formation_charge_blocked_placeholder_2.ogg"
+        "sfx/formation_charge_blocked_1.ogg",
+        "sfx/formation_charge_blocked_2.ogg"
       ],
       "volume": 0.67,
       "pitchJitter": 0.065,
@@ -86,8 +86,8 @@
     },
     "building.destroyed": {
       "variants": [
-        "sfx/building_destroyed_placeholder_1.ogg",
-        "sfx/building_destroyed_placeholder_2.ogg"
+        "sfx/building_destroyed_1.ogg",
+        "sfx/building_destroyed_2.ogg"
       ],
       "volume": 0.63,
       "pitchJitter": 0.06,
@@ -99,8 +99,8 @@
     },
     "work.woodcut": {
       "variants": [
-        "sfx/work_woodcut_placeholder_1.ogg",
-        "sfx/work_woodcut_placeholder_2.ogg"
+        "sfx/work_woodcut_1.ogg",
+        "sfx/work_woodcut_2.ogg"
       ],
       "volume": 0.39,
       "pitchJitter": 0.07,
@@ -112,8 +112,8 @@
     },
     "work.mine": {
       "variants": [
-        "sfx/work_mine_placeholder_1.ogg",
-        "sfx/work_mine_placeholder_2.ogg"
+        "sfx/work_mine_1.ogg",
+        "sfx/work_mine_2.ogg"
       ],
       "volume": 0.35,
       "pitchJitter": 0.06,
@@ -125,8 +125,8 @@
     },
     "work.farm": {
       "variants": [
-        "sfx/work_farm_placeholder_1.ogg",
-        "sfx/work_farm_placeholder_2.ogg"
+        "sfx/work_farm_1.ogg",
+        "sfx/work_farm_2.ogg"
       ],
       "volume": 0.34,
       "pitchJitter": 0.08,
@@ -138,8 +138,8 @@
     },
     "work.slaughter": {
       "variants": [
-        "sfx/work_slaughter_placeholder_1.ogg",
-        "sfx/work_slaughter_placeholder_2.ogg"
+        "sfx/work_slaughter_1.ogg",
+        "sfx/work_slaughter_2.ogg"
       ],
       "volume": 0.33,
       "pitchJitter": 0.06,
@@ -177,8 +177,8 @@
     },
     "treaty.proposed": {
       "variants": [
-        "sfx/treaty_proposed_placeholder_1.ogg",
-        "sfx/treaty_proposed_placeholder_2.ogg"
+        "sfx/treaty_proposed_1.ogg",
+        "sfx/treaty_proposed_2.ogg"
       ],
       "volume": 0.63,
       "pitchJitter": 0.03,
@@ -190,8 +190,8 @@
     },
     "treaty.completed": {
       "variants": [
-        "sfx/treaty_completed_placeholder_1.ogg",
-        "sfx/treaty_completed_placeholder_2.ogg"
+        "sfx/treaty_completed_1.ogg",
+        "sfx/treaty_completed_2.ogg"
       ],
       "volume": 0.66,
       "pitchJitter": 0.025,
@@ -203,8 +203,8 @@
     },
     "match.victory": {
       "variants": [
-        "sfx/match_victory_placeholder_1.ogg",
-        "sfx/match_victory_placeholder_2.ogg"
+        "sfx/match_victory_1.ogg",
+        "sfx/match_victory_2.ogg"
       ],
       "volume": 0.6,
       "pitchJitter": 0.02,
@@ -216,8 +216,8 @@
     },
     "match.defeat": {
       "variants": [
-        "sfx/match_defeat_placeholder_1.ogg",
-        "sfx/match_defeat_placeholder_2.ogg"
+        "sfx/match_defeat_1.ogg",
+        "sfx/match_defeat_2.ogg"
       ],
       "volume": 0.53,
       "pitchJitter": 0.02,
@@ -229,8 +229,8 @@
     },
     "battle.light": {
       "variants": [
-        "sfx/battle_light_placeholder_1.ogg",
-        "sfx/battle_light_placeholder_2.ogg"
+        "sfx/battle_light_1.ogg",
+        "sfx/battle_light_2.ogg"
       ],
       "volume": 0.28,
       "pitchJitter": 0.018,
@@ -242,8 +242,8 @@
     },
     "battle.medium": {
       "variants": [
-        "sfx/battle_medium_placeholder_1.ogg",
-        "sfx/battle_medium_placeholder_2.ogg"
+        "sfx/battle_medium_1.ogg",
+        "sfx/battle_medium_2.ogg"
       ],
       "volume": 0.32,
       "pitchJitter": 0.016,
@@ -255,8 +255,8 @@
     },
     "battle.heavy": {
       "variants": [
-        "sfx/battle_heavy_placeholder_1.ogg",
-        "sfx/battle_heavy_placeholder_2.ogg"
+        "sfx/battle_heavy_1.ogg",
+        "sfx/battle_heavy_2.ogg"
       ],
       "volume": 0.37,
       "pitchJitter": 0.016,
