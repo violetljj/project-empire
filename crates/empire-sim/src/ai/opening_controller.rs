@@ -10,16 +10,16 @@ mod defense;
 mod muster;
 #[path = "opening_production.rs"]
 pub(in crate::ai) mod production;
-#[path = "opening_settlement.rs"]
-mod settlement;
 #[path = "opening_save.rs"]
 mod save;
+#[path = "opening_settlement.rs"]
+mod settlement;
 
-pub use save::OpeningSave;
 use campaign::OpeningCampaign;
 use defense::{OpeningGuard, choose_scout};
 use muster::OpeningMuster;
 use production::OpeningProduction;
+pub use save::OpeningSave;
 
 use super::allied_reports::OpeningBrief;
 use super::harbor_survey::{HarborOptions, HarborSurvey};
@@ -57,7 +57,9 @@ impl OpeningController {
 
 impl SeatController for OpeningController {
     fn save_state(&self) -> Option<ControllerSave> {
-        Some(ControllerSave::Opening(Box::new(OpeningSave::capture(self))))
+        Some(ControllerSave::Opening(Box::new(OpeningSave::capture(
+            self,
+        ))))
     }
 
     fn should_decide(&self, tick: u32, player_id: i32) -> bool {
@@ -220,10 +222,17 @@ impl OpeningSeat {
             rules,
             &mut self.history,
         );
+        self.monks
+            .reserve_sacred_guard(&frame, &mut budget, difficulty);
         let treaty = super::treaty::treaty_active(view);
-        let briefing =
-            self.campaign
-                .prepare(&frame, &mut budget, &self.sight, &self.memory, treaty);
+        let hold_main_army = view.tick < super::difficulty::first_main_attack_tick(difficulty);
+        let briefing = self.campaign.prepare(
+            &frame,
+            &mut budget,
+            &self.sight,
+            &self.memory,
+            treaty || hold_main_army,
+        );
         self.published_intent = Some(briefing.operation.intent.clone());
         let mut plan = OpeningPlan::from_observations(
             &frame,
@@ -232,6 +241,7 @@ impl OpeningSeat {
             &mut self.strategy,
             &config,
             OpeningForecast {
+                sacred_objective: super::difficulty::sacred_objective(difficulty),
                 age,
                 advancing,
                 operation: &briefing.operation,
@@ -447,7 +457,17 @@ impl OpeningSeat {
         self.economy
             .gather(&frame, &mut budget, &plan.demand, &sources, handoff, false);
         budget.use_tactical_lane(0);
-        if treaty {
+        if hold_main_army {
+            // The local guard, shelter, recruitment and economy have already acted.
+            // Scout with one unit, but don't start an expedition, raid or army march.
+            if !treaty
+                && let Some(home) = frame.home
+                && let (Some(scout), _) = choose_scout(&frame, &self.memory, &mut self.micro)
+            {
+                self.micro
+                    .scout(&frame, &self.memory, &mut budget, scout, home);
+            }
+        } else if treaty {
             self.campaign
                 .issue(&frame, &mut budget, &self.sight, &briefing, treaty);
             self.treaty.stage(&frame, &self.memory, &mut budget);

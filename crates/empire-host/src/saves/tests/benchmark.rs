@@ -25,6 +25,7 @@ fn late_2v2_save_budget() -> Result<(), Box<dyn Error>> {
             seed: 1388,
             seats: 4,
             competitive: false,
+            ..SkeletonMatch::default()
         },
         Some(RulesetId::DesktopV1),
     )?;

@@ -1,0 +1,163 @@
+use std::sync::Arc;
+
+use empire_contracts::generated::{MapEntityPlacement, PlayerStartSlot, RulesetId};
+use serde_json::json;
+
+use super::{super::config::EconomicThreshold, *};
+use crate::{
+    content::ContentRegistry,
+    engine::{Engine, MatchConfig},
+};
+
+struct Fixture {
+    engine: Engine,
+    ledger: Hegemony,
+    regions: Vec<Region>,
+    cart: u32,
+    market: u32,
+}
+
+impl Fixture {
+    fn working_route() -> Self {
+        let fixture: serde_json::Value =
+            serde_json::from_str(include_str!("../../../economy/fixtures/settlement.json"))
+                .unwrap();
+        let mut config: MatchConfig = serde_json::from_value(fixture["config"].clone()).unwrap();
+        config.ruleset = Some(RulesetId::DesktopV1);
+        config.map.placements.clear();
+        config.map.player_starts = vec![PlayerStartSlot {
+            player_index: 0,
+            tile_x: 4,
+            tile_y: 10,
+        }];
+        let width = config.map.width;
+        let indices: Vec<_> = (0..width * config.map.height)
+            .map(|tile| i32::from(tile % width >= width / 2))
+            .collect();
+        config.map.territory = Some(
+            serde_json::from_value(json!({
+                "tileRegionIndices": indices,
+                "regions": [
+                    {"id":"west","name":"West","captureTile":{"x":4,"y":10},
+                     "values":[{"kind":"strategic_pass","tile":{"x":4,"y":10}}]},
+                    {"id":"east","name":"East","captureTile":{"x":17,"y":10},
+                     "values":[{"kind":"strategic_pass","tile":{"x":17,"y":10}}]}
+                ]
+            }))
+            .unwrap(),
+        );
+        let registry = ContentRegistry::from_json(include_bytes!(
+            "../../../../../empire-client/src/host/registry.generated.json"
+        ))
+        .unwrap();
+        let mut engine = Engine::new(Arc::new(registry), config).unwrap();
+        let world = engine.world_mut();
+        world.players.get_mut(&0).unwrap().resources.gold = 20_000;
+        let mut spawn = |def_id: &str, tile_x, tile_y| {
+            world
+                .spawn_entity_at_tile(
+                    &MapEntityPlacement {
+                        def_id: def_id.into(),
+                        owner_id: 0,
+                        tile_x,
+                        tile_y,
+                        facing_milli_deg: 0,
+                        footprint_tiles_x: None,
+                        footprint_tiles_y: None,
+                    },
+                    true,
+                )
+                .unwrap()
+        };
+        let home = spawn("market", 2, 3);
+        let market = spawn("market", 16, 3);
+        let cart = spawn("trade_cart", 8, 8);
+        let guards = [spawn("spearman", 4, 10), spawn("spearman", 17, 10)];
+        let mut regions = world.territory.as_ref().unwrap().regions.clone();
+        for (region, guard) in regions.iter_mut().zip(guards) {
+            region.owner = Some(0);
+            region.controller = Some(0);
+            region.participants.push(guard);
+        }
+        let actor = world.entities.get_mut(cart).unwrap();
+        actor.action = EntityActionState::Trading;
+        actor.trade_home_market_id = Some(home);
+        actor.trade_remote_market_id = Some(market);
+        actor.trade_leg = Some("to_remote".into());
+        let mut fixture = Self {
+            engine,
+            ledger: Hegemony::default(),
+            regions,
+            cart,
+            market,
+        };
+        assert_eq!(fixture.step(), (0, 0));
+        let actor = fixture.engine.world_mut().entities.get_mut(cart).unwrap();
+        actor.x = 16_500;
+        actor.trade_leg = Some("to_home".into());
+        assert_eq!(fixture.step(), (1, 1));
+        fixture
+    }
+
+    fn step(&mut self) -> (i32, i32) {
+        let thresholds = HegemonyThresholds {
+            economy: Some(EconomicThreshold {
+                min_guarded_trade_routes: 1,
+                min_wealth: 14_000,
+                hold_ticks: 2400,
+            }),
+            min_region_permille: None,
+            diplomatic_hold_ticks: None,
+        };
+        self.ledger
+            .step(self.engine.world(), &self.regions, Some(&thresholds), 500);
+        let progress = &self.ledger.seats[&0];
+        (progress.guarded_routes, progress.economic_ticks)
+    }
+}
+
+#[test]
+fn stopped_cart_cannot_keep_a_clock_with_stale_trade_fields() {
+    let mut fixture = Fixture::working_route();
+    let world = fixture.engine.world_mut();
+    let cart = world.entities.get_mut(fixture.cart).unwrap();
+    cart.action = EntityActionState::Idle;
+    assert!(cart.trade_leg.is_some());
+    assert_eq!(fixture.step(), (0, 0));
+}
+
+#[test]
+fn intercepting_the_cart_or_destroying_a_market_stops_the_clock() {
+    for intercept_cart in [true, false] {
+        let mut fixture = Fixture::working_route();
+        let target = if intercept_cart {
+            fixture.cart
+        } else {
+            fixture.market
+        };
+        fixture.engine.world_mut().kill_entity(target);
+        assert_eq!(fixture.step(), (0, 0));
+    }
+}
+
+#[test]
+fn a_stalled_cart_only_starts_counting_again_when_it_moves_or_trades() {
+    let mut fixture = Fixture::working_route();
+    assert_eq!(fixture.step(), (0, 0));
+    fixture
+        .engine
+        .world_mut()
+        .entities
+        .get_mut(fixture.cart)
+        .unwrap()
+        .x -= 100;
+    assert_eq!(fixture.step(), (1, 1));
+    fixture
+        .engine
+        .world_mut()
+        .entities
+        .get_mut(fixture.cart)
+        .unwrap()
+        .trade_leg = Some("to_remote".into());
+    assert_eq!(fixture.step(), (1, 2));
+}

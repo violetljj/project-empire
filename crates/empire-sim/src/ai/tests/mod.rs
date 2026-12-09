@@ -35,6 +35,20 @@ fn fixtures() -> &'static Fixtures {
     })
 }
 
+// Legacy TS golden outputs include the tier's original numerical inputs. Keep
+// testing those algorithms with those inputs, and pin the live Rust profiles below.
+pub(super) fn ts_fixture_rules(level: AIDifficulty) -> DifficultyRules {
+    if level == AIDifficulty::Standard {
+        return difficulty_rules(level);
+    }
+    fixtures()
+        .rules
+        .iter()
+        .find(|case| case.difficulty == level)
+        .expect("every difficulty is in the TS fixture")
+        .rules
+}
+
 impl Fixtures {
     fn definitions_by_id(&self) -> BTreeMap<&str, &EntityDef> {
         self.definitions
@@ -219,7 +233,7 @@ fn ts_military_rankings_with_army_composition_and_reserves() {
         let unique_units = input.unique_units.iter().map(String::as_str).collect();
         let unique_buildings = input.unique_buildings.iter().map(String::as_str).collect();
         let actual = rank_military(&MilitaryRankInput {
-            rules: difficulty_rules(input.difficulty),
+            rules: ts_fixture_rules(input.difficulty),
             age: input.age,
             population_cap: input.population_cap,
             funds: &input.funds,
@@ -399,11 +413,44 @@ struct ThresholdCase {
 }
 
 #[test]
+fn native_skirmish_difficulty_profiles() {
+    for case in &fixtures().rules {
+        let expected = match case.difficulty {
+            // Native skirmish tunes non-standard tiers; retain all other legacy values.
+            AIDifficulty::Casual => DifficultyRules {
+                target_workers: 12,
+                ..case.rules
+            },
+            AIDifficulty::Hard => DifficultyRules {
+                cadence: 12,
+                apm: 180,
+                burst: 13,
+                micro_depth: 1,
+                attack_size: 2,
+                target_workers: 18,
+                ..case.rules
+            },
+            AIDifficulty::Grandmaster => DifficultyRules {
+                cadence: 8,
+                apm: 230,
+                burst: 16,
+                micro_depth: 1,
+                attack_size: 1,
+                target_workers: 18,
+                camp_distance: 13000,
+                ..case.rules
+            },
+            AIDifficulty::Standard => case.rules,
+        };
+        assert_eq!(difficulty_rules(case.difficulty), expected);
+    }
+}
+
+#[test]
 fn ts_cadence_opening_and_force_thresholds() {
     let fixture = fixtures();
     for case in &fixture.rules {
-        let rules = difficulty_rules(case.difficulty);
-        assert_eq!(rules, case.rules);
+        let rules = ts_fixture_rules(case.difficulty);
         for &(player, phase) in &case.ticks {
             assert_eq!(cadence_phase(player, rules), phase);
         }
@@ -426,7 +473,7 @@ fn ts_cadence_opening_and_force_thresholds() {
     for case in &fixture.thresholds {
         assert_eq!(
             booming_worker_goal(
-                difficulty_rules(case.difficulty),
+                ts_fixture_rules(case.difficulty),
                 case.age,
                 case.population_cap,
                 3
