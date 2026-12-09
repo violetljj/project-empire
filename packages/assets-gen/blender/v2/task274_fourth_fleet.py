@@ -104,6 +104,9 @@ def build(key, style):
     if key=="demolition_raft":
         groups=jar_raft(False)
         goods(byz,.48)
+        if not byz:
+            from task280_guild_vehicle_iron import vessel
+            vessel([(-.80,.18,.155),(-.56,.35,.148),(.22,.39,.143),(.74,.23,.159)],raft=True)
         for side in (-1,1):
             bar("Gilt supply barge rails" if byz else "Iron-banded raft beam",
                 (side*.286,-.48,.189),(side*.283,.53,.204),.039,.042,BRONZE if byz else OAK)
@@ -115,6 +118,9 @@ def build(key, style):
     if not byz: width*=1.07
     stops=hull(width,.103 if byz else .132,prow,stern,.17 if byz else .64,
                .43 if key=="transport_ship" else .073 if byz else .29)
+    if not byz:
+        from task280_guild_vehicle_iron import vessel
+        vessel(stops)
     rails(stops,plain("Imperial vermilion sheer",(.40,.059,.033),.79) if byz else
           plain("Tarred red-brown wale",(.174,.065,.032),.75))
     if byz:
@@ -159,4 +165,11 @@ def build(key, style):
             for side in (-1,1):
                 spar("Bronze lion mane",(side*.06,-.942,.492),(side*.119,-.823,.726),
                      .040,.011,BRONZE,6)
+    if not byz:
+        from task280_guild_vehicle_iron import black_prop
+        for joint,_,parts in groups:
+            if joint.startswith("Broadside") or joint=="Nozzle":
+                for prop in parts:
+                    if prop.name.startswith(("Painted display gun","Blunt theatrical mouth")):
+                        black_prop(prop)
     return groups
