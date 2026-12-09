@@ -2,7 +2,7 @@
   "formatVersion": 1,
   "assetId": "v2_trebuchet_desert_oasis",
   "blenderVersion": "5.3.0",
-  "sourceSha256": "76884fcb083e9cadfb68eb3004e3f7751123d54f415d85c4d0294a57591c8f51",
+  "sourceSha256": "6996d9ec4569260c45efdda6938cff92318b57f58c59bf6bc3899944c3830599",
   "fps": 30,
   "vertices": 10892,
   "frames": 176,
@@ -46,8 +46,8 @@
     "layout": "x=vertexIndex%width, y=(vertexIndex/width)*frames+frameIndex"
   },
   "textureBytes": {
-    "positions.png": 1059349,
-    "normals.png": 1028786
+    "positions.png": 1059347,
+    "normals.png": 1028749
   },
   "gpuBytesRgba16PlusRg16": 25952256,
   "clips": [
