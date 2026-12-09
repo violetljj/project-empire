@@ -299,6 +299,76 @@
       "loopStartSample": 0,
       "loopEndSample": 1302568,
       "lufs": -18.0
+    },
+    {
+      "id": "desert_oasis.peace.1",
+      "file": "music/desert_oasis/peace_1.ogg",
+      "state": "peace",
+      "civ": "desert_oasis",
+      "loop": true,
+      "loopStartSample": 0,
+      "loopEndSample": 5960089,
+      "lufs": -17.9
+    },
+    {
+      "id": "desert_oasis.peace.2",
+      "file": "music/desert_oasis/peace_2.ogg",
+      "state": "peace",
+      "civ": "desert_oasis",
+      "loop": true,
+      "loopStartSample": 0,
+      "loopEndSample": 6211040,
+      "lufs": -17.9
+    },
+    {
+      "id": "desert_oasis.tension.1",
+      "file": "music/desert_oasis/tension_1.ogg",
+      "state": "tension",
+      "civ": "desert_oasis",
+      "loop": true,
+      "loopStartSample": 0,
+      "loopEndSample": 3382114,
+      "lufs": -18.0
+    },
+    {
+      "id": "desert_oasis.battle.1",
+      "file": "music/desert_oasis/battle_1.ogg",
+      "state": "battle",
+      "civ": "desert_oasis",
+      "loop": true,
+      "loopStartSample": 0,
+      "loopEndSample": 3512195,
+      "lufs": -17.9
+    },
+    {
+      "id": "desert_oasis.age_up.1",
+      "file": "music/desert_oasis/age_up_1.ogg",
+      "state": "age_up",
+      "civ": "desert_oasis",
+      "loop": false,
+      "loopStartSample": 0,
+      "loopEndSample": 302711,
+      "lufs": -18.1
+    },
+    {
+      "id": "desert_oasis.victory.1",
+      "file": "music/desert_oasis/victory_1.ogg",
+      "state": "victory",
+      "civ": "desert_oasis",
+      "loop": false,
+      "loopStartSample": 0,
+      "loopEndSample": 1546935,
+      "lufs": -17.9
+    },
+    {
+      "id": "desert_oasis.defeat.1",
+      "file": "music/desert_oasis/defeat_1.ogg",
+      "state": "defeat",
+      "civ": "desert_oasis",
+      "loop": false,
+      "loopStartSample": 0,
+      "loopEndSample": 1471054,
+      "lufs": -18.0
     }
   ]
 }
