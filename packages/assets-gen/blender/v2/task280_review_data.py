@@ -3,17 +3,22 @@ from functools import lru_cache
 from hashlib import sha256
 from html import unescape
 import json
+import os
 from pathlib import Path
 import re
 import subprocess
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[3]
-BASE = "01c05cec"
+REWORK = os.environ.get("TASK280_BUILDING_PASS") == "rework"
+BASE = "b7c675cb" if REWORK else "01c05cec"
+PREFIX = "task280-r" if REWORK else "task280-"
+INDEX = "task280-rework.html" if REWORK else "task280-index.html"
+STREET_IMAGE = "task280-rework-street.png" if REWORK else "task280-street.png"
 STUDIO = "packages/assets-gen/blender/v2"
 ATLAS = HERE / "authoring/building-atlases"
 OUT = HERE / "previews"
-WORK = ROOT / "tmp/task-280/review"
+WORK = ROOT / "tmp/task-280" / ("rework" if REWORK else "review")
 HEAT = "v2_bellows_foundry_ironforge_guild"
 GROUPS = tuple(f"B{i:02d}" for i in range(1, 7))
 

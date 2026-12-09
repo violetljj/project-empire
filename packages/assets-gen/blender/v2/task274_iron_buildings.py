@@ -1,12 +1,16 @@
 """Late-medieval mining guild: slate roofs, brick-infilled bents and civic halls."""
 
+import bpy
 from building_fittings import foundation
+from task280_guild_groundwork import dress_ground, yard_surface
+from task280_guild_masonry import dress_masonry
 from task280_guild_banners import guild_banner
 from mesh import beam, box, material, mesh, plain, profile_z
 from task241.identity_centers_forms import gable
 from task274_iron_buildings_defense import DEFENSE, fortification
 from task274_iron_buildings_yards import YARDS, yard
 from task280_iron_materials import guild_surface
+import task280_guild_roofwork as roofer
 
 
 class GuildSite:
@@ -27,8 +31,7 @@ class GuildSite:
         self.soot = guild_surface("soot",work)
         self.brass = material("metal_copper")
         self.dark = plain("Shadow inside a guild doorway", (.040, .028, .021), .94)
-        self.ground = guild_surface("ground",work)
-        foundation("Trampled coal cinders with scattered hammer scale", footprint, .059, self.ground)
+        foundation("Earth yard or dressed paving at the registered plot",footprint,.059,yard_surface(role))
 
     def flag(self, x, y, top, width, height):
         guild_banner(self.role, self.work, (self.w, self.d), (x, y, top), width, height)
@@ -81,7 +84,8 @@ class GuildSite:
         rise = span*.48
         length = w if axis=="x" else d
         gable("Dressed slate or plate-metal saddle roof",(x,y),length*1.09,span*1.13,top+.012,rise,
-              roof or self.slate,axis=axis)
+              roofer.covering(self,roof or self.slate),axis=axis)
+        roofer.ridge(self,x,y,top+rise,length,span,axis)
         # Blackened flatstock wraps the two exposed eaves, just beneath the
         # existing roof edge. Keep the ridge silhouette and old outer bounds.
         for sign in (-1,1):
@@ -108,9 +112,11 @@ class GuildSite:
             r=width*.68
             verts=[(x+sx*r*.85,y+sy*r*.85,top-.012) for sx,sy in ((-1,-1),(1,-1),(1,1),(-1,1))]
             mesh("Steep four-sided slate spire",verts+[(x,y,top+width*.98)],
-                 [(0,3,2,1),(0,1,4),(1,2,4),(2,3,4),(3,0,4)],self.slate)
+                 [(0,3,2,1),(0,1,4),(1,2,4),(2,3,4),(3,0,4)],roofer.covering(self,self.slate))
             profile_z("Small copper ferrule",[(width*.047,top+width*.94),(.009,top+width*1.14)],
                       self.brass,center=(x,y),sides=6,cap=True)
+            if self.role in {"watch_tower","keep_tower"}:
+                roofer.vane(self,x,y,top+width,r=min(.17,width*.22))
         return top
 
     def chimney(self,x,y,z,size,h):
@@ -227,3 +233,6 @@ def build(role, footprint, work):
         dwelling(a,role)
     else:
         civic(a,role)
+    pieces=list(bpy.context.scene.objects)
+    dress_ground(role,pieces,work)
+    dress_masonry(pieces,work)
