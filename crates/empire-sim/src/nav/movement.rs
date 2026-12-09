@@ -18,11 +18,11 @@ use self::finish::{apply, finish};
 use self::jobs::{Crews, work_target};
 use self::linked_routes::{RouteFollowers, refresh_targets};
 use self::prepare::{AgentSetup, prepare_body};
-use self::recovery::Recovery;
+use self::recovery::{ParkedRadii, Recovery};
 use self::resting::ContactActivity;
 use self::spatial::MovementSpace;
 use self::state::Motion;
-use crate::engine::{Phase, TickSystem, World};
+use crate::engine::{NavigationStage, Phase, TickStage, TickSystem, World};
 use crate::math::dist_milli;
 use crate::nav::{
     AgentFrame, ChokeEntry, ContactSolver, MarchPlanner, ParallelOrca, ParkedPath, VelocityAnswer,
@@ -37,6 +37,7 @@ pub struct MovementSystem {
     memory: BTreeMap<u32, Motion>,
     deployment: DeploymentPlanner,
     parked: ParkedPath,
+    parked_radii: ParkedRadii,
     spatial: MovementSpace,
     frame: AgentFrame,
     docking_frame: AgentFrame,
@@ -86,7 +87,18 @@ impl TickSystem for MovementSystem {
 
     fn run(&mut self, phase: Phase, world: &mut World) {
         if phase == Phase::Movement {
-            self.step(world);
+            self.step(world, |_| {});
+        }
+    }
+
+    fn run_profiled(
+        &mut self,
+        phase: Phase,
+        world: &mut World,
+        observe: &mut dyn FnMut(TickStage),
+    ) {
+        if phase == Phase::Movement {
+            self.step(world, |stage| observe(TickStage::Navigation(stage)));
         }
     }
 
@@ -96,7 +108,8 @@ impl TickSystem for MovementSystem {
 }
 
 impl MovementSystem {
-    fn collect(&mut self, world: &mut World) {
+    fn collect(&mut self, world: &mut World, observe: &mut impl FnMut(NavigationStage)) {
+        observe(NavigationStage::Spatial);
         refresh_targets(world, &mut self.memory);
         self.march.keep_orders(|id| {
             world
@@ -123,6 +136,7 @@ impl MovementSystem {
             }
         }
         self.spatial.finish();
+        observe(NavigationStage::Prepare);
         let mut forgotten = Vec::new();
         let mut active_ids = self.ids.iter().copied().peekable();
         self.memory.retain(|id, _| {
@@ -161,8 +175,9 @@ impl MovementSystem {
         }
     }
 
-    fn step(&mut self, world: &mut World) {
-        self.collect(world);
+    fn step(&mut self, world: &mut World, mut observe: impl FnMut(NavigationStage)) {
+        self.collect(world, &mut observe);
+        observe(NavigationStage::Traffic);
         self.stalled.clear();
         self.velocities.clear();
         self.unfiltered.clear();
@@ -222,11 +237,14 @@ impl MovementSystem {
             .prepare(&world.nav, &self.frame, &self.movers);
         self.frame.rebuild_ordered(self.movers.iter().map(|m| m.a));
         self.parked.keep(&self.frame);
+        observe(NavigationStage::Steering);
+        self.parked_radii.clear();
         let mut recovery = Recovery {
             frame: &self.frame,
             stalled: &self.stalled,
             crews: &self.crews,
             parked: &mut self.parked,
+            radii: &mut self.parked_radii,
             march: &self.march,
         };
         let mut has_moving = false;
@@ -292,7 +310,7 @@ impl MovementSystem {
                 m.mark_progress(distance, world.tick);
             } else if world.tick - m.since >= 12 * (1 + m.parked_failures.saturating_sub(2).min(3))
             {
-                recovery.recover(world, a, m, p);
+                recovery.recover(world, a, m, p, &mut self.scratch);
             }
             if let Some(e) = world.entities.get(id)
                 && let Some(head) = e.waypoints.first()
@@ -309,6 +327,7 @@ impl MovementSystem {
                 }
             }
         }
+        observe(NavigationStage::Avoidance);
         self.solver
             .solve(&self.frame, &self.unfiltered, &mut self.answers);
         if !self.docking.is_empty() {
@@ -343,6 +362,7 @@ impl MovementSystem {
                 self.velocities.insert(body.a.id, v);
             }
         }
+        observe(NavigationStage::Contacts);
         if has_moving {
             yield_to_traffic(
                 &world.nav,
@@ -371,6 +391,7 @@ impl MovementSystem {
                         .map(|i| &self.answers[i].contacts)
                 });
         }
+        observe(NavigationStage::Apply);
         let followers = RouteFollowers::new(world, &self.memory);
         for body in &self.movers {
             let id = body.a.id as u32;

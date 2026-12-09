@@ -8,6 +8,7 @@ const { values } = parseArgs({ options: {
   out: { type: 'string', default: 'tmp/blackwood-phase-profile' },
   checkpoint: { type: 'string' },
   quick: { type: 'boolean', default: false },
+  late: { type: 'boolean', default: false },
 } });
 const TPS = 20;
 const TARGET = TPS * 8;
@@ -49,6 +50,9 @@ function verify(report) {
       if (window.publicationPartsNs[i].reduce((sum, ns) => sum + ns, 0) !== row.at(-2)) {
         throw new Error('Native publication parts do not sum to their stage');
       }
+      if (window.navigationPartsNs[i].reduce((sum, ns) => sum + ns, 0) !== row[1]) {
+        throw new Error('Native navigation parts do not sum to their stage');
+      }
     }
   }
 }
@@ -64,8 +68,6 @@ function stats(samples) {
 }
 
 function summarize(report) {
-  const early = report.windows[0];
-  const late = report.windows[1];
   const perWindow = report.windows.map(window => {
     const n = window.samplesNs.length;
     const work = window.samplesNs.map(row => row.at(-1));
@@ -76,20 +78,24 @@ function summarize(report) {
     const publicationNames = ['replay', 'viewBuild', 'viewExchange', 'events'];
     const publication = Object.fromEntries(publicationNames.map((key, i) =>
       [key, stats(window.publicationPartsNs.map(row => row[i]))]));
+    const navigationNames = ['index', 'prepare', 'traffic', 'steering', 'orca', 'contacts', 'apply', 'phaseBoundary'];
+    const navigation = Object.fromEntries(navigationNames.map((key, i) =>
+      [key, stats(window.navigationPartsNs.map(row => row[i]))]));
     return {
       ticks: window.ticks, population: window.population, published: window.published, startHash: window.startHash, endHash: window.endHash,
       elapsedSeconds: window.elapsedNs / 1e9, ticksPerSecond, actualSpeed: ticksPerSecond / TPS,
       targetFraction: ticksPerSecond / TARGET, overBudget: work.filter(ns => ns > BUDGET).length,
-      metrics, publication,
+      metrics, publication, navigation,
     };
   });
-  const [e, l] = perWindow;
-  const fmt = n => n.toFixed(3);
+  const e = perWindow.find(window => window.ticks[0] === 0);
+  const l = perWindow.at(-1);
+  const fmt = n => n === undefined ? '—' : n.toFixed(3);
   const span = window => '[' + window.ticks.join(', ') + ')';
   const rows = [...stages].map(([key, title]) => {
-    const first = e.metrics[key];
+    const first = e?.metrics[key];
     const last = l.metrics[key];
-    return '| ' + [title, fmt(first.mean), fmt(last.mean), fmt(last.p50), fmt(last.p99),
+    return '| ' + [title, fmt(first?.mean), fmt(last.mean), fmt(last.p50), fmt(last.p99),
       fmt(last.max)].join(' | ') + ' |';
   });
   const markdown = [
@@ -104,10 +110,13 @@ function summarize(report) {
     '',
     '| 窗口（游戏时间） | tick（左闭右开） | 样本 | 总人口 | 墙钟秒 | tick/s | 实际倍速 | 达到 8x 目标 | 超预算 tick | 发布帧数 | 起始哈希 | 终态哈希 |',
     '|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|',
-    ...[[early, e, '00:00–01:00'], [late, l, '64:00–72:00']].map(([window, result, label]) =>
-      '| ' + [label, span(window), window.samplesNs.length, result.population.join('–'),
+    ...report.windows.map((window, index) => {
+      const result = perWindow[index];
+      const label = window.ticks[0] === 0 ? '00:00–01:00' : '64:00–72:00';
+      return '| ' + [label, span(window), window.samplesNs.length, result.population.join('–'),
         fmt(result.elapsedSeconds), fmt(result.ticksPerSecond), fmt(result.actualSpeed),
-        (result.targetFraction * 100).toFixed(2) + '%', result.overBudget, result.published, result.startHash, result.endHash].join(' | ') + ' |'),
+        (result.targetFraction * 100).toFixed(2) + '%', result.overBudget, result.published, result.startHash, result.endHash].join(' | ') + ' |';
+    }),
     '',
     '## 分阶段工作耗时（ms/tick）',
     '',
@@ -117,8 +126,13 @@ function summarize(report) {
     '',
     '| 发布子阶段 | 开局均值 | 后期均值 | 后期 P99 |',
     '|---|---:|---:|---:|',
-    ...Object.keys(l.publication).map(key => '| ' + [key, fmt(e.publication[key].mean),
+    ...Object.keys(l.publication).map(key => '| ' + [key, fmt(e?.publication[key].mean),
       fmt(l.publication[key].mean), fmt(l.publication[key].p99)].join(' | ') + ' |'),
+    '',
+    '| 移动子阶段 | 开局均值 | 后期均值 | 后期 P99 |',
+    '|---|---:|---:|---:|',
+    ...Object.keys(l.navigation).map(key => '| ' + [key, fmt(e?.navigation[key].mean),
+      fmt(l.navigation[key].mean), fmt(l.navigation[key].p99)].join(' | ') + ' |'),
     '',
     '阶段未执行的 tick 记作 0。各阶段均值可加，百分位不可加。',
     '移动阶段计移动系统、避障与队列中的路径工作；分发阶段另计发令时同步进行的路径工作。',
@@ -132,8 +146,12 @@ function summarize(report) {
 if (!values.engine) {
   throw new Error('Pass --engine <blackwood-phase-profile executable>');
 }
+if (values.late && (!values.checkpoint || values.quick)) {
+  throw new Error('--late requires --checkpoint and cannot be used with --quick');
+}
 const started = performance.now();
-const report = run(values.quick ? ['--quick'] : values.checkpoint ? ['--checkpoint', resolve(values.checkpoint)] : []);
+const checkpointFlag = values.late ? '--late' : '--checkpoint';
+const report = run(values.quick ? ['--quick'] : values.checkpoint ? [checkpointFlag, resolve(values.checkpoint)] : []);
 report.wallSeconds = (performance.now() - started) / 1000;
 verify(report);
 mkdirSync(values.out, { recursive: true });

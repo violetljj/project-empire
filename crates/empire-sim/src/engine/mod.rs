@@ -84,7 +84,20 @@ pub enum TickStage {
     Ai,
     Commands,
     Rules(Phase),
+    Navigation(NavigationStage),
     Finish,
+}
+
+/// Boundaries inside the movement phase. Workers and state never read the timer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NavigationStage {
+    Spatial,
+    Prepare,
+    Traffic,
+    Steering,
+    Avoidance,
+    Contacts,
+    Apply,
 }
 
 const PIPELINE: &[Phase] = &[
@@ -114,6 +127,15 @@ const PIPELINE: &[Phase] = &[
 ];
 pub trait TickSystem: Send {
     fn run(&mut self, phase: Phase, world: &mut World);
+    #[doc(hidden)]
+    fn run_profiled(
+        &mut self,
+        phase: Phase,
+        world: &mut World,
+        _observe: &mut dyn FnMut(TickStage),
+    ) {
+        self.run(phase, world);
+    }
     fn command(&mut self, _cmd: &SimCommand, _world: &mut World) -> bool {
         false
     }
@@ -255,16 +277,20 @@ impl Engine {
     pub fn take_replay_commands(&mut self) -> Vec<SimCommand> {
         std::mem::take(&mut self.last_recorded)
     }
-    fn phase(&mut self, phase: Phase) {
+    fn phase<const PROFILED: bool>(&mut self, phase: Phase, observe: &mut dyn FnMut(TickStage)) {
         for s in &mut self.systems {
-            s.run(phase, &mut self.world);
+            if PROFILED && phase == Phase::Movement {
+                s.run_profiled(phase, &mut self.world, observe);
+            } else {
+                s.run(phase, &mut self.world);
+            }
         }
         for cmd in std::mem::take(&mut self.world.internal_commands) {
             self.dispatch(&cmd);
         }
     }
     pub fn step(&mut self, external: &[SimCommand]) {
-        self.step_inner(external, None, |_| {});
+        self.step_inner::<false>(external, None, |_| {});
     }
 
     /// Observe each active desktop seat before and after its decision. The observer lives only
@@ -274,7 +300,7 @@ impl Engine {
         external: &[SimCommand],
         observe: &(dyn Fn(i32, bool) + Sync),
     ) {
-        self.step_inner(external, Some(observe), |_| {});
+        self.step_inner::<false>(external, Some(observe), |_| {});
     }
 
     /// Observe the start of each stage for this tick, without changing the saved engine state.
@@ -283,10 +309,10 @@ impl Engine {
         external: &[SimCommand],
         observe_stage: impl FnMut(TickStage),
     ) {
-        self.step_inner(external, None, observe_stage);
+        self.step_inner::<true>(external, None, observe_stage);
     }
 
-    fn step_inner(
+    fn step_inner<const PROFILED: bool>(
         &mut self,
         external: &[SimCommand],
         observe: Option<&(dyn Fn(i32, bool) + Sync)>,
@@ -382,7 +408,7 @@ impl Engine {
             if p == Phase::GarrisonOrders {
                 garrison::step(&mut self.world);
             }
-            self.phase(p);
+            self.phase::<PROFILED>(p, &mut observe_stage);
             if matches!(
                 p,
                 Phase::BeforeCombat | Phase::Regiments | Phase::ObserveTick
@@ -433,7 +459,7 @@ impl Engine {
             self.world.events.clear();
         }
         self.world.tick += 1;
-        self.phase(Phase::Terms);
+        self.phase::<false>(Phase::Terms, &mut |_| {});
     }
     pub fn match_analytics(&self) -> MatchAnalytics {
         self.world.analytics.as_ref().map_or_else(

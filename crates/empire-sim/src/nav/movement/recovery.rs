@@ -20,11 +20,14 @@ const TURNS: [(i32, i32); 6] = [
     (-707, -707),
 ];
 
+pub(super) type ParkedRadii = Vec<((Option<i32>, bool), i32)>;
+
 pub(super) struct Recovery<'a> {
     pub frame: &'a AgentFrame,
     pub stalled: &'a BTreeSet<i32>,
     pub crews: &'a Crews,
     pub parked: &'a mut ParkedPath,
+    pub radii: &'a mut ParkedRadii,
     pub march: &'a MarchPlanner,
 }
 
@@ -35,6 +38,7 @@ impl Recovery<'_> {
         a: &OrcaAgent,
         state: &mut Motion,
         p: TravelProfile<'_>,
+        neighbors: &mut Vec<i32>,
     ) {
         state.since = world.tick;
         state.attempts += 1;
@@ -47,10 +51,11 @@ impl Recovery<'_> {
             return;
         };
         let from = position(e);
+        let mut direct = None;
         if e.waypoints.len() > 1
             && self.march.orders.contains_key(&id)
             && !state.engaged
-            && clear_shortcut(&world.nav, &from, &end, p)
+            && *direct.get_or_insert_with(|| clear_shortcut(&world.nav, &from, &end, p))
             && let Some(e) = world.entities.get_mut(id)
         {
             let target = state.target(e);
@@ -94,7 +99,7 @@ impl Recovery<'_> {
         }
         if replacement.is_empty()
             && state.attempts.is_multiple_of(3)
-            && !clear_shortcut(&world.nav, &from, &end, p)
+            && !*direct.get_or_insert_with(|| clear_shortcut(&world.nav, &from, &end, p))
         {
             replacement = find_clearance_path(&world.nav, &from, &end, p, None);
         }
@@ -108,8 +113,13 @@ impl Recovery<'_> {
             let include_stalled = e.waypoints.len() == 1 || state.attempts >= 2;
             let skip_fine =
                 state.parked_failures >= 3 && !(state.parked_failures + 1).is_multiple_of(8);
+            let largest_radius = self.largest_parked_radius(a, include_stalled);
             let stalled = |id| self.stalled.contains(&id);
-            let query = ParkedQuery::for_frame(self.frame, a, include_stalled, stalled, skip_fine);
+            let query = ParkedQuery {
+                include_stalled,
+                skip_fine_on_exhaustion: skip_fine,
+                largest_radius,
+            };
             let (detour, blocked) = self
                 .parked
                 .around(&world.nav, a, &local, p, self.frame, query, stalled);
@@ -119,7 +129,7 @@ impl Recovery<'_> {
                 } else {
                     0
                 };
-                state.escape = self.bypass(&world.nav, a, &head, p, state);
+                state.escape = self.bypass(&world.nav, a, &head, p, state, neighbors);
             } else {
                 state.parked_failures = 0;
                 if let Some(e) = world.entities.get_mut(id) {
@@ -138,6 +148,24 @@ impl Recovery<'_> {
         }
     }
 
+    /// The agent frame and stalled set stay fixed for this entire steering pass.
+    fn largest_parked_radius(&mut self, a: &OrcaAgent, include_stalled: bool) -> i32 {
+        let key = (a.layer, include_stalled);
+        if let Some((_, radius)) = self.radii.iter().find(|(cached, _)| *cached == key) {
+            return *radius;
+        }
+        let radius = ParkedQuery::for_frame(
+            self.frame,
+            a,
+            include_stalled,
+            |id| self.stalled.contains(&id),
+            false,
+        )
+        .largest_radius;
+        self.radii.push((key, radius));
+        radius
+    }
+
     fn bypass(
         &self,
         nav: &NavGrid,
@@ -145,6 +173,7 @@ impl Recovery<'_> {
         target: &Vec2i,
         p: TravelProfile<'_>,
         state: &mut Motion,
+        neighbors: &mut Vec<i32>,
     ) -> Option<Vec2i> {
         let from = a.position();
         let axis = toward(&from, target, 1000);
@@ -152,7 +181,9 @@ impl Recovery<'_> {
             return None;
         }
         let reach = (3 * p.radius).max(1050);
-        let neighbors = self.frame.spatial.query_radius(a.x, a.y, 2 * reach);
+        self.frame
+            .spatial
+            .query_radius_into(a.x, a.y, 2 * reach, neighbors);
         let (mut best, mut score, mut side) = (None, i64::MIN, state.side.unwrap_or(1));
         for (forward, lateral) in TURNS {
             let point = Vec2i {
