@@ -2,12 +2,15 @@
 import json
 import os
 from pathlib import Path
+import posixpath
 import re
 import shutil
 import stat
+import struct
 import subprocess
 import sys
 from tempfile import mkdtemp, NamedTemporaryFile
+from urllib.parse import unquote
 from zipfile import ZIP_DEFLATED, ZIP_STORED, ZipFile
 
 # WebView2's three virtual hosts are defined in empire-hud/src/webview/native.rs.
@@ -19,7 +22,7 @@ TREES = {
     "ui/assets/hud/selection": "packages/client/public/assets/hud/selection",
     "ui/assets/hud/era": "packages/client/public/assets/hud/era",
 }
-RUNTIME_TYPES = {".glb", ".ktx2", ".png", ".ogg", ".meta", ".json", ".jpg", ".webp"}
+RUNTIME_TYPES = {".glb", ".bin", ".ktx2", ".png", ".ogg", ".meta", ".json", ".jpg", ".webp"}
 WEB_TYPES = {".css", ".js", ".mjs", ".html", ".woff2", ".webp", ".jpg", ".png", ".svg", ".json"}
 DEFLATE = {".glb", ".exe", ".json", ".meta", ".css", ".js", ".html", ".svg"}
 
@@ -56,49 +59,283 @@ def reject_link(path):
         raise ValueError(f"Not packaging a linked or redirected source: {path}")
 
 
+def runtime_model_paths(root, mappings):
+    """Mirror the normal actor, state, and terrain lookups on the full inventory, before filtering."""
+    assets = root / "crates/empire-client/assets"
+    frozen = json_data(root / "crates/empire-client/src/host/registry.generated.json")
+    pack = json_data(root / "packages/data/src/packs/desktop/content.json")
+    defs = {d["id"]: d for d in frozen["entities"] + pack["entities"]}
+    civs = {c["id"]: c for c in frozen["civilizations"] + pack["civilizations"]}
+    rules = next(a["params"] for t in pack["triggers"] for a in t["actions"] if a["type"] == "civilization_mechanics")
+    styles = {c["archStyle"] for c in civs.values()}
+    catalog = {p.stem for p in (assets / "models/v2").glob("*.glb")}
+    catalog.update(Path(name).stem for name in mappings if name.startswith("models/v2/"))
+    bakes = {p.parent.name for p in (assets / "vat").glob("*/vat.json")}
+    results = set()
+
+    def model(id):
+        results.add(f"models/v2/{id}.glb")
+
+    def vat(id):
+        model(id)
+        results.update(f"vat/{id}/{file}" for file in ("vat.json", "positions.png", "normals.png"))
+
+    def variants(key):
+        return ("v2_" + key + suffix for suffix in ("", "_v2", "_v3"))
+
+    def actor(id, key, style):
+        region = f"v2_{key}_{style}"
+        neutral = "v2_" + key
+        for name in ((region, neutral) if style else (neutral,)):
+            if name in bakes:
+                vat(name)
+                return
+        if key in {"pine_tree", "oak_tree", "palm_tree", "sakura_tree", "bamboo_grove"}:
+            trees = ["pine_tree"] if key == "pine_tree" else ["birch_tree", "oak_tree"]
+            for tree in trees:
+                for name in variants(tree):
+                    if name in catalog:
+                        model(name)
+                        if name + "_lod1" in catalog:
+                            model(name + "_lod1")
+            return
+        if key in {"trade_cart", "steppe_camp_wagon"}:
+            ox = f"v2_ox_cart_{style}"
+            name = ox if style and ox in catalog else "v2_cart"
+        elif key in {"rich_stone_mine", "rich_gold_mine", "stone_mine", "gold_mine", "berry_bush"}:
+            name = "v2_" + key.removeprefix("rich_")
+        else:
+            name = region if style else neutral
+            if style and key == "town_center":
+                name += "_dark"  # actors.rs uses this literal at every age.
+        if name in catalog:
+            model(name)
+            if style and key == "house":
+                for suffix in ("tier1", "tier3", "v2", "v3"):
+                    if name + "_" + suffix in catalog:
+                        model(name + "_" + suffix)
+            return
+        nature = f"models/nature/{key}.glb"
+        if (assets / nature).is_file():
+            results.add(nature)
+            return
+        # Missing building placeholders and missing neutral entities do not request another model.
+        if not style or id in placeholder:
+            return
+        cavalry = "steppe_mangudai" if style == "steppe_nomad" else "knight"
+        roles = (("villager", ("villager",)),
+                 (cavalry, ("cavalry", "knight", "horse", "paladin", "mangudai", "hussar", "camel", "cataphract", "dragoon")),
+                 ("archer", ("archer", "bow", "crossbow", "skirmisher", "javelin")), ("spearman", ("spear", "pike", "halberd")))
+        role = next((role for role, words in roles if any(w in key for w in words)), "shield_swordsman")
+        last = "v2_steppe_mangudai_steppe_nomad" if cavalry != "knight" else "v2_knight_west_europe"
+        for candidate in (f"v2_{role}_{style}", f"v2_{role}_west_europe", last):
+            if candidate in bakes:
+                vat(candidate)
+                break
+
+    placeholder = {d["id"] for d in frozen["entities"] if d["kind"] == "building"}
+    aliases = rules.get("definitionAliases", {}).get("entities", {})
+    owners = (*sorted(styles), None)
+    # Both official rulesets can be loaded from saves. Units can change owners;
+    # buildings cannot be converted by monks. Keep each ruleset's permitted
+    # architecture for buildings, notably the two original Ironforge save IDs.
+    building_styles = {}
+    base_ids = {entity["id"] for entity in frozen["entities"]}
+    for era_civs, era_ids in ((frozen["civilizations"], base_ids), (civs.values(), defs.keys() - aliases.keys())):
+        faction_buildings = {
+            civ["id"]: {civ.get("uniqueBuildingId"), *civ.get("extraUniqueBuildingIds", [])}
+            for civ in era_civs
+        }
+        all_exclusive = set().union(*faction_buildings.values())
+        for civ in era_civs:
+            unavailable = set(civ["disabledEntityIds"]) | (all_exclusive - faction_buildings[civ["id"]])
+            for entity_id in era_ids - unavailable:
+                if defs[entity_id]["kind"] == "building":
+                    building_styles.setdefault(entity_id, set()).add(civ["archStyle"])
+    for id, definition in defs.items():
+        canonical = aliases.get(id, id)
+        visual = defs[canonical].get("visualAssetKey") or canonical
+        owner_styles = (*building_styles.get(id, ()), None) if definition["kind"] == "building" else owners
+        # Sacred-site and trade-route control live in separate fields; relics are
+        # picked up/deposited, not reassigned to a faction. None has a train/build route.
+        if definition.get("isTradeWaystation") or {"sacred_site", "relic"} & set(definition.get("tags", [])):
+            owner_styles = (None,)
+        # Saves/pregenerated matches can keep entities unavailable to their current owner.
+        # The two compact keys cover both full opening/resolved content and sparse remembered views.
+        for style in owner_styles:
+            dedicated = f"v2_{id}_{style}"
+            has_own = style and (dedicated in catalog or dedicated in bakes)
+            for key in ({id} if has_own else {id, visual}):
+                actor(id, key, style)
+
+    # Captives and building-state substitutions do not travel through unit_model.
+    vat("v2_captive")
+    for stem in catalog:
+        if match := re.fullmatch(r"(.+)_(?:stage[1-9][0-9]*|cold)", stem):
+            if f"models/v2/{match[1]}.glb" in results:
+                model(stem)
+    for cid, rule in rules["civilizations"].items():
+        if rule.get("mechanics", {}).get("ward"):
+            for condition in ("complete", "incomplete"):
+                name = f"v2_ward_{condition}_{civs[cid]['archStyle']}"
+                if name in catalog:
+                    model(name)
+
+    # Battlefield dressing uses these three together whenever decorations are non-empty.
+    model("v2_rock")
+    model("v2_shrub")
+    results.add("models/props/prop_waystone_milestone.glb")
+    # Bridges can enter in four-map/lobby, via another seeded map, or from an existing map/save.
+    results.update(f"models/props/{p}.glb" for p in ("prop_stone_arch_bridge", "prop_bridge_wood", "prop_bamboo_bridge"))
+    for prop in ("reed_clump", "pebble_shore", "layered_cliff_straight", "gold_vein_outcrop", "tall_grass_clump", "island_edge_shrub"):
+        for name in variants(prop):
+            model(name if name in catalog else "v2_" + prop)
+    # The lab's AnimationGraph loads six clips BEFORE checking whether the lab is active.
+    results.add("models/units/villager.glb")
+    return results
+
+
+def glb_dependencies(path, relative, mappings):
+    """Resolve URI dependencies and the image substitutions used by MappedGltfLoader."""
+    with path.open("rb") as source:
+        header = source.read(20)
+        magic, version, size, json_size, chunk = struct.unpack("<4sIII4s", header)
+        if (magic, version, chunk) != (b"glTF", 2, b"JSON") or size != path.stat().st_size:
+            raise ValueError(f"Invalid GLB header: {path}")
+        doc = json.loads(source.read(json_size))
+        for resource in [*doc.get("buffers", []), *doc.get("images", [])]:
+            uri = resource.get("uri")
+            if uri and not uri.startswith("data:"):
+                yield posixpath.normpath(posixpath.join(posixpath.dirname(relative), unquote(uri)))
+        if not mappings:
+            return
+        bin_size, chunk = struct.unpack("<I4s", source.read(8))
+        if chunk != b"BIN\0":
+            raise ValueError(f"Expected embedded GLB buffer in {path}")
+        bin_start = source.tell()
+
+        # A missing/stale replacement leaves the original embedded PNG in use (also the
+        # non-BC GPU path). Neither the mapping's external PNG nor its auxiliary maps
+        # are loaded. Match the source's PNG chunk signatures, not its export filename.
+        images = doc.get("images", [])
+        for entry in mappings:
+            index = entry["imageIndex"]
+            if index >= len(images):  # Stale mapping from a previous export.
+                continue
+            image = images[index]
+            if "bufferView" not in image or not any(mapped_slot(doc, site, index) for site in entry["uses"]):
+                continue
+            view = doc["bufferViews"][image["bufferView"]]
+            offset, length = view.get("byteOffset", 0), view["byteLength"]
+            if offset + length > bin_size:
+                raise ValueError(f"Image outside GLB buffer: {path}")
+            source.seek(bin_start + offset)
+            if png_signature(source.read(length)) == entry["pngChunks"]:
+                yield entry["ktx2"]
+
+
+def mapped_slot(doc, site, index):
+    if site["materialIndex"] >= len(doc.get("materials", [])):
+        return False
+    value = doc["materials"][site["materialIndex"]]
+    for key in site["slot"].split("."):
+        value = value.get(key, {})
+    return "index" in value and doc["textures"][value["index"]].get("source") == index
+
+
+def png_signature(data):
+    if not data.startswith(b"\x89PNG\r\n\x1a\n"):
+        return None
+    cursor, crcs = 8, []
+    while cursor < len(data):
+        size = int.from_bytes(data[cursor:cursor + 4], "big")
+        crc = cursor + 8 + size
+        if crc + 4 > len(data):
+            return None
+        crcs.append(data[crc:crc + 4].hex())
+        cursor = crc + 4
+    return "".join(crcs)
+
+
 def inputs(root):
-    files = {}
+    inventory = {}
     for target, relative in TREES.items():
-        add_tree(files, root / relative, target, RUNTIME_TYPES if target == "assets" else WEB_TYPES)
+        add_tree(inventory, root / relative, target, RUNTIME_TYPES if target == "assets" else WEB_TYPES)
+    files = {}
 
     def require(name):
-        if name not in files or files[name].stat().st_size == 0:
+        path = inventory.get(name)
+        if path is None or path.stat().st_size == 0:
             raise ValueError(f"Desktop runtime is incomplete: {name}. Build/populate this checkout's assets before compiling.")
-        return files[name]
+        files[name] = path
+        return path
 
-    for name in ("hud/index.html", "hud/hud.js", "hud/lobby.html", "ui/fonts/empire-serif.woff2",
-                 "assets/materials/catalogue.json", "assets/models/v2/v2_town_center_west_europe_dark.glb",
-                 "assets/vat/v2_villager_west_europe/vat.json"):
+    def asset(relative):
+        return require("assets/" + relative)
+
+    # The desktop pages refer to icons by content ID. The browser's own lobby and its
+    # cursor sheets aren't used: WebView2 has its own lobby; Bevy reads ui/cursors.
+    for name in inventory:
+        if name.startswith("hud/"):
+            require(name)
+    for name in ("hud/index.html", "hud/hud.js", "hud/lobby.html", "ui/fonts/empire-serif.woff2"):
         require(name)
-    for model in json_data(require("assets/manifest.json"))["models"]:
-        require("assets/" + model["url"].removeprefix("/assets/"))
-    models = json_data(require("assets/texture-formats.json"))["models"]
-    if not models:
-        raise ValueError("Desktop texture mapping has no models")
-    for model, mapping in models.items():
-        require("assets/" + model)
-        for entry in [*mapping["images"], *mapping.get("auxiliary", [])]:
-            require("assets/" + entry["ktx2"])
-            require("assets/" + entry["png"])
-    for name in files:
-        if name.startswith("assets/vat/") and name.endswith("/vat.json"):
-            directory, _ = name.rsplit("/", 1)
-            identifier = directory.rsplit("/", 1)[-1]
-            if identifier.startswith("v2_"):
-                require("assets/models/v2/" + identifier + ".glb")
-            require(directory + "/positions.png")
-            require(directory + "/normals.png")
-        if name.endswith(".glb.meta"):
-            require(name.removesuffix(".meta"))
-    sound = json_data(require("assets/audio/manifest.json"))["events"]
-    music = json_data(require("assets/audio/music/cues.json"))["cues"]
-    if not sound or not music:
+    # icon-data.js is generated from the shared UI atlas: these exports are JSON literals.
+    icon_source = require("hud/icon-data.js").read_text(encoding="utf-8")
+
+    def exported(name):
+        literal = icon_source.split(f"export const {name} = ", 1)[1]
+        return json.JSONDecoder().raw_decode(literal)[0]
+
+    icons = exported("ICONS")
+    for group in ("controls", "identity", "technology", "units", "buildings"):
+        for stencil in icons[group]:
+            require(f"ui/assets/ui/generated/{group}/{stencil}.png")
+    require("ui/assets/ui/generated/identity/dice.png")
+    for portrait in set(exported("SELECTION_ART").values()) | {"infantry"}:
+        require(f"ui/assets/hud/selection/{portrait}.png")
+    for age in ("dark", "feudal", "castle", "imperial"):
+        if "age-" + age not in icons["technology"]:
+            require(f"ui/assets/hud/era/{age}.png")
+    stylesheets = [path for name, path in files.items() if name.startswith("hud/") and name.endswith(".css")]
+    for css in stylesheets:
+        for relative in re.findall(r"https://ui\.empire/([\w./-]+)", css.read_text(encoding="utf-8")):
+            require("ui/" + relative)
+
+    mapping = json_data(asset("texture-formats.json"))
+    if mapping["schemaVersion"] != 1 or not mapping["models"]:
+        raise ValueError("Unsupported or empty desktop texture mapping")
+    for required in ("models/v2/v2_town_center_west_europe_dark.glb", "vat/v2_villager_west_europe/vat.json"):
+        asset(required)
+    wanted = runtime_model_paths(root, mapping["models"])
+    # Do not use the authoring manifest as a shipping list. Models the desktop loader
+    # never requests must not pull in their textures, VAT, or Bevy loader settings.
+    for relative in sorted(wanted):
+        path = asset(relative)
+        if not relative.endswith(".glb"):
+            continue
+        mapped = mapping["models"].get(relative)
+        if mapped or "assets/" + relative + ".meta" in inventory:
+            asset(relative + ".meta")
+        for dependency in glb_dependencies(path, relative, mapped["images"] if mapped else []):
+            asset(dependency)
+
+    # terrain.rs reads PNGs directly (not these materials' KTX2/authoring copies).
+    for layer in ("terrain_grass", "terrain_dirt_road", "terrain_forest_floor", "terrain_gravel"):
+        for channel in ("basecolor", "normal", "orm"):
+            asset(f"materials/{layer}/{channel}.png")
+    for cursor in json_data(asset("ui/cursors/cursors.json")).values():
+        for size in ("file32", "file48"):
+            asset("ui/cursors/" + cursor[size])
+    sounds = json_data(asset("audio/manifest.json"))["events"]
+    music = json_data(asset("audio/music/cues.json"))["cues"]
+    if not sounds or not music:
         raise ValueError("Desktop audio catalogue has no events or cues")
-    for event in sound.values():
+    for event in sounds.values():
         for clip in event["variants"]:
-            require("assets/audio/" + clip)
+            asset("audio/" + clip)
     for cue in music:
-        require("assets/audio/" + cue["file"])
+        asset("audio/" + cue["file"])
     return files
 
 
