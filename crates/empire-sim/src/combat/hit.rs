@@ -12,7 +12,7 @@ use crate::engine::{Entity, Projectile, World};
 use crate::math::{atan2_milli_deg, milli_to_tile};
 use crate::rules::{ability_effects, edict_effects, has_truce, note_war_contact};
 use empire_contracts::generated::{
-    DiplomaticStance, EntityActionState, EntityKind, FormationType, SimEvent,
+    DiplomaticStance, EntityActionState, EntityKind, FormationType, RulesetId, SimEvent,
     SimEventTacticalCalloutKind as Callout, Vec2i,
 };
 use std::collections::BTreeMap;
@@ -266,7 +266,9 @@ fn remember_visible_attack(
     hit: &ResolvedHit,
     target_owner: i32,
 ) {
-    if world.players.len() < 3 || target_owner == hit.owner_id {
+    if target_owner == hit.owner_id
+        || (world.config.ruleset != Some(RulesetId::DesktopV1) && world.players.len() < 3)
+    {
         return;
     }
     let (Some(defender), Some(attacker), Some(source)) = (
@@ -460,3 +462,80 @@ fn apply_impact(
 
 #[cfg(test)]
 mod fame_tests;
+
+#[cfg(test)]
+mod duel_tests {
+    use super::*;
+    use crate::{
+        content::ContentRegistry,
+        engine::{Engine, MatchConfig},
+    };
+    use empire_contracts::generated::{RevealMode, TerrainType};
+    use serde_json::{Value, json};
+    use std::sync::Arc;
+
+    #[test]
+    fn task_282_regression_visible_duel_attacker_reaches_player_view() {
+        let mut fixture: Value =
+            serde_json::from_str(include_str!("../economy/fixtures/settlement.json")).unwrap();
+        let mut config: MatchConfig = serde_json::from_value(fixture["config"].take()).unwrap();
+        let mut rival = config.players[0].clone();
+        rival.player_id = 1;
+        rival.team = 1;
+        config.players.push(rival);
+        config.reveal_mode = Some(RevealMode::Normal);
+        config.map.terrain.fill(TerrainType::Grass);
+        config.map.elevation.fill(0);
+        config.map.placements = serde_json::from_value(json!([
+            {"defId":"militia","ownerId":0,"tileX":8,"tileY":8},
+            {"defId":"militia","ownerId":1,"tileX":9,"tileY":8}
+        ]))
+        .unwrap();
+        let registry = Arc::new(
+            ContentRegistry::from_json(include_bytes!(
+                "../../../empire-client/src/host/registry.generated.json"
+            ))
+            .unwrap(),
+        );
+
+        for ruleset in [None, Some(RulesetId::DesktopV1)] {
+            config.ruleset = ruleset;
+            let mut engine = Engine::new(registry.clone(), config.clone()).unwrap();
+            let world = engine.world_mut();
+            world.update_fog();
+            let actor = |owner| {
+                world
+                    .entities
+                    .iter()
+                    .find(|entity| entity.owner_id == owner && entity.def_id == "militia")
+                    .unwrap()
+                    .id
+            };
+            let (target_id, source_id) = (actor(0), actor(1));
+            assert!(world.is_visible(0, 9, 8));
+            let mut frame = CombatFrame::default();
+            frame.begin(world);
+            apply_impact(
+                world,
+                &mut frame,
+                &mut Feedback::default(),
+                ResolvedHit {
+                    target_id,
+                    source_id: Some(source_id),
+                    owner_id: 1,
+                    damage: 1,
+                    bonus: 0,
+                    callout: None,
+                    projectile_source: None,
+                    shelter: false,
+                },
+            );
+            let expected: &[i32] = if ruleset.is_some() { &[1] } else { &[] };
+            assert_eq!(
+                engine.player_view(0).unwrap().visible_attackers,
+                expected,
+                "{ruleset:?}"
+            );
+        }
+    }
+}

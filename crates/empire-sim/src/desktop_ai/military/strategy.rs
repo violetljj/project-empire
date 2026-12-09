@@ -38,7 +38,7 @@ pub(super) fn choose(
 ) -> Option<Mission> {
     let view = battle.view;
     if let Some(Mission::Retreat(target)) = previous
-        && distance(&group.center, target) > 1800_i64.pow(2)
+        && !retreat_arrived(battle, &group.center, target)
     {
         return Some(Mission::Retreat(target.clone()));
     }
@@ -60,7 +60,7 @@ pub(super) fn choose(
             && intact <= u32::from(personality.retreat_threshold_permille)
         {
             if let Some(position) = battle.safe_position(&group.center)
-                && distance(&group.center, &position) > 1800_i64.pow(2)
+                && !retreat_arrived(battle, &group.center, &position)
             {
                 return Some(Mission::Retreat(position));
             }
@@ -157,6 +157,25 @@ pub(super) fn choose(
         }
     }
     battle.town.map(|town| Mission::Guard(town.id))
+}
+
+fn retreat_arrived(battle: &Battle, center: &Vec2i, target: &Vec2i) -> bool {
+    const ARRIVAL: i64 = 1800;
+    if let Some(town) = battle.town {
+        let footprint = &battle.view.resolved_defs[&town.def_id].footprint;
+        let half_width = i64::from(town.footprint_tiles_x.or(footprint.tiles_x).unwrap_or(1)) * 500;
+        let half_height =
+            i64::from(town.footprint_tiles_y.or(footprint.tiles_y).unwrap_or(1)) * 500;
+        let dx = |x| (i64::from(x) - i64::from(town.x)).abs();
+        let dy = |y| (i64::from(y) - i64::from(town.y)).abs();
+        if dx(target.x) <= half_width && dy(target.y) <= half_height {
+            // The path ends outside the occupied footprint, not at its center.
+            return (dx(center.x) - half_width).max(0).pow(2)
+                + (dy(center.y) - half_height).max(0).pow(2)
+                <= ARRIVAL.pow(2);
+        }
+    }
+    distance(center, target) <= ARRIVAL.pow(2)
 }
 
 pub(super) fn reinforce(battle: &Battle, rules: &RegimentRules) -> Option<SimCommand> {

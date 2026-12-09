@@ -295,3 +295,83 @@ pub fn for_seats<T: Send>(
     results.sort_by_key(|(id, _)| *id);
     results
 }
+
+#[cfg(test)]
+mod retreat_tests {
+    use super::*;
+    use crate::{
+        content::ContentRegistry,
+        engine::{Engine, MatchConfig},
+    };
+    use empire_contracts::generated::{RulesetId, TerrainType};
+    use serde_json::{Value, json};
+    use std::sync::Arc;
+
+    #[test]
+    fn task_282_regression_regiment_resumes_defense_at_town_perimeter() {
+        let mut fixture: Value =
+            serde_json::from_str(include_str!("../../economy/fixtures/settlement.json")).unwrap();
+        let mut config: MatchConfig = serde_json::from_value(fixture["config"].take()).unwrap();
+        config.ruleset = Some(RulesetId::DesktopV1);
+        config.map.terrain.fill(TerrainType::Grass);
+        config.map.elevation.fill(0);
+        config.map.placements = serde_json::from_value(json!([
+            {"defId":"town_center","ownerId":0,"tileX":8,"tileY":8},
+            {"defId":"spearman","ownerId":0,"tileX":12,"tileY":9},
+            {"defId":"spearman","ownerId":0,"tileX":12,"tileY":10}
+        ]))
+        .unwrap();
+        let registry = Arc::new(
+            ContentRegistry::from_json(include_bytes!(
+                "../../../../empire-client/src/host/registry.generated.json"
+            ))
+            .unwrap(),
+        );
+        let mut engine = Engine::new(registry, config).unwrap();
+        for actor in engine.world_mut().entities.iter_mut() {
+            if actor.def_id == "spearman" {
+                actor.stance = CombatStance::NoAttack;
+            }
+        }
+        let view = engine.player_view(0).unwrap();
+        let battle = Battle::observe(&view);
+        let [group] = battle.own_regiments.as_slice() else {
+            panic!("expected the two retreating spearman to form one group");
+        };
+        let town = battle.town.unwrap();
+        assert_eq!(group.stance, CombatStance::NoAttack);
+        assert_eq!(group.center.x - town.x, 2500);
+        let mut controller = Controller::new(Personality {
+            guard_fraction_permille: 1000,
+            ..Personality::default()
+        });
+        controller.assignments.insert(
+            group.id,
+            Assignment {
+                mission: Mission::Retreat(point(town)),
+                last_order: 0,
+            },
+        );
+
+        let rules = &engine.world().regiments.as_ref().unwrap().rules;
+        let commands = controller.decide(&view, rules).commands;
+        assert!(
+            commands.iter().any(|order| matches!(
+                order,
+                SimCommand::SetStance {
+                    stance: CombatStance::Defensive,
+                    ..
+                }
+            )),
+            "{commands:?}"
+        );
+        assert!(
+            commands
+                .iter()
+                .any(|order| matches!(order, SimCommand::Guard {
+            target_entity_id, ..
+        } if *target_entity_id == town.id)),
+            "{commands:?}"
+        );
+    }
+}
