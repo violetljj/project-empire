@@ -5,6 +5,8 @@ use empire_host::battlefield::DecorationKind;
 
 use super::{BattlefieldSurface, ground_height};
 
+mod windfall;
+
 pub(super) fn spawn(
     commands: &mut Commands,
     field: &BattlefieldMap,
@@ -15,9 +17,11 @@ pub(super) fn spawn(
     if field.decorations.is_empty() {
         return;
     }
-    let bark = materials.add(Color::srgb(0.24, 0.16, 0.10));
-    let wood = materials.add(Color::srgb(0.51, 0.37, 0.22));
-    let timber = meshes.add(Cylinder::new(1.0, 1.0).mesh().resolution(9));
+    let bark = materials.add(StandardMaterial {
+        perceptual_roughness: 0.92,
+        ..default()
+    });
+    let timber = meshes.add(windfall::mesh());
     let model = |path| assets.load(GltfAssetLabel::Scene(0).from_asset(path));
     let pebbles = model("models/v2/v2_rock.glb");
     let shrub = model("models/v2/v2_shrub.glb");
@@ -29,34 +33,26 @@ pub(super) fn spawn(
             std::f32::consts::FRAC_PI_2 - (prop.facing_milli_deg as f32 / 1000.0).to_radians();
         let at = Transform::from_xyz(x, ground_height(&field.document, x, z), z)
             .with_rotation(Quat::from_rotation_y(yaw));
+        let size = 0.88 + (prop.facing_milli_deg % 251) as f32 * 0.001;
         let (scene, scale) = match prop.kind {
-            DecorationKind::Pebbles => (&pebbles, 0.33),
-            DecorationKind::Shrub => (&shrub, 0.58),
+            DecorationKind::Pebbles => (&pebbles, 0.36 * size),
+            DecorationKind::Shrub => (&shrub, 0.58 * size),
             DecorationKind::Waystone => (&waystone, 0.78),
             DecorationKind::FallenLog => {
-                // A broken limb and exposed heartwood keep a fallen trunk legible at game scale.
-                commands
-                    .spawn((BattlefieldSurface, at, Visibility::default()))
-                    .with_children(|p| {
-                        let log = Transform::from_xyz(0., 0.12, 0.)
-                            .with_rotation(Quat::from_rotation_x(std::f32::consts::FRAC_PI_2));
-                        for (material, transform) in [
-                            (&bark, log.with_scale(Vec3::new(0.12, 0.98, 0.12))),
-                            (&wood, log.with_scale(Vec3::new(0.095, 0.99, 0.095))),
-                            (
-                                &bark,
-                                Transform::from_xyz(0.04, 0.23, -0.18)
-                                    .with_rotation(Quat::from_rotation_z(-0.55))
-                                    .with_scale(Vec3::new(0.045, 0.26, 0.045)),
-                            ),
-                        ] {
-                            p.spawn((
-                                Mesh3d(timber.clone()),
-                                MeshMaterial3d(material.clone()),
-                                transform,
-                            ));
-                        }
-                    });
+                // Fit the trunk to the terrain at its two contact points, not just the pivot.
+                let axis = at.rotation * Vec3::Z * (0.45 * size);
+                let a = ground_height(&field.document, x - axis.x, z - axis.z);
+                let b = ground_height(&field.document, x + axis.x, z + axis.z);
+                let pitch = (a - b).atan2(0.90 * size);
+                let mut log = at.with_scale(Vec3::splat(size));
+                log.rotation *= Quat::from_rotation_x(pitch);
+                log.translation.y = (a + b) * 0.5 + 0.105 * size;
+                commands.spawn((
+                    BattlefieldSurface,
+                    Mesh3d(timber.clone()),
+                    MeshMaterial3d(bark.clone()),
+                    log,
+                ));
                 continue;
             }
         };

@@ -128,7 +128,7 @@ fn spawn_lab(
         ..default()
     }));
     commands.insert_resource(LabAssets { graph: graphs.add(graph), nodes, team_materials });
-    if super::scene() != super::Scene::Lab {
+    if super::scene() != super::Scene::Lab || super::architecture::review_requested() {
         return; // other scenes place their own content; the lab only lends team colour
     }
 

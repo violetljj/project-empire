@@ -1,0 +1,175 @@
+//! Freight is part of the actor, not a second simulation. Only actors actually
+//! carrying a resource wear a load. Cart movement comes from interpolated distance,
+//! not wall time: a halted or unloaded caravan cannot keep rattling down the road.
+use crate::actors::ActorMark;
+use crate::architecture::Kit;
+use bevy::mesh::MeshTag;
+use bevy::prelude::*;
+use bevy::world_serialization::WorldAssetRoot;
+use empire_contracts::generated::{DesktopEntityActivity, ResourceType};
+use std::f32::consts::TAU;
+
+mod dust;
+pub(super) use dust::road_dust;
+
+#[derive(Component)]
+pub(super) struct BundleMotion;
+
+pub(super) struct Loads([Handle<Mesh>; 4]);
+
+const ROPE: [f32; 3] = [0.42, 0.275, 0.115];
+const LASH: [f32; 3] = [0.108, 0.061, 0.030];
+
+impl Loads {
+    pub(super) fn new(meshes: &mut Assets<Mesh>) -> Self {
+        Self([firewood(), creel(), ore(), blocks()].map(|kit| meshes.add(kit.finish())))
+    }
+    pub(super) fn mesh(&self, load: ResourceType) -> Handle<Mesh> {
+        self.0[match load {
+            ResourceType::Wood => 0,
+            ResourceType::Food => 1,
+            ResourceType::Gold => 2,
+            ResourceType::Stone => 3,
+        }]
+        .clone()
+    }
+}
+
+// Three logs of slightly different lengths, pale cut ends, two lashings.
+fn firewood() -> Kit {
+    let mut kit = Kit::default();
+    for (x, y, length) in [(0.116, 0.616, 0.363), (0.18, 0.616, 0.416), (0.148, 0.668, 0.331)] {
+        let slice = |i: usize, z: f32| {
+            let (s, c) = (TAU * i as f32 / 7.0).sin_cos();
+            [x + 0.032 * c, y + 0.032 * s, z]
+        };
+        let (a, b) = (-length * 0.56, length * 0.44);
+        for i in 0..7 {
+            let bark = if i % 2 == 0 { [0.13, 0.066, 0.028] } else { [0.083, 0.044, 0.022] };
+            kit.face(&[slice(i, a), slice(i + 1, a), slice(i + 1, b), slice(i, b)], bark);
+        }
+        for z in [a, b] {
+            kit.face(&(0..7).map(|i| slice(i, z)).collect::<Vec<_>>(), [0.45, 0.274, 0.13]);
+        }
+    }
+    for z in [-0.12, 0.071] {
+        for ((x, y), (u, v)) in
+            [((0.073, 0.584), (0.223, 0.584)), ((0.223, 0.584), (0.148, 0.725)), ((0.148, 0.725), (0.073, 0.584))]
+        {
+            kit.beam([x, y, z], [u, v, z], 0.009, 0.016, ROPE);
+        }
+    }
+    kit
+}
+
+fn creel() -> Kit {
+    let mut kit = Kit::default();
+    kit.drum([0.178, 0.334, 0.026], 0.054, 0.089, 0.103, 10, [0.244, 0.134, 0.045]);
+    for (y, r) in [(0.338, 0.058), (0.383, 0.075), (0.43, 0.092)] {
+        kit.drum([0.178, y, 0.026], r, r, 0.01, 10, ROPE);
+    }
+    for i in 0..7 {
+        let (s, c) = (i as f32 * TAU / 7.).sin_cos();
+        let fruit = if i % 2 == 0 { [0.368, 0.037, 0.022] } else { [0.621, 0.17, 0.023] };
+        kit.dome([0.178 + 0.052 * c, 0.437, 0.026 + 0.052 * s], 0.026, 0.028, 6, fruit);
+    }
+    kit.dome([0.178, 0.436, 0.024], 0.036, 0.041, 6, [0.145, 0.20, 0.042]);
+    for z in [-0.052, 0.104] {
+        kit.beam([0.178, 0.434, z], [0.166, 0.549, 0.026], 0.011, 0.012, LASH);
+    }
+    kit
+}
+
+fn ore() -> Kit {
+    let mut kit = Kit::default();
+    let flax = [0.25, 0.163, 0.085];
+    kit.drum([0., 0.403, -0.136], 0.056, 0.099, 0.072, 9, flax);
+    kit.drum([0., 0.475, -0.136], 0.099, 0.059, 0.117, 9, flax);
+    kit.drum([0., 0.584, -0.136], 0.065, 0.066, 0.017, 9, LASH);
+    kit.drum([0., 0.601, -0.136], 0.059, 0.074, 0.028, 9, ROPE);
+    for side in [-1., 1.] {
+        kit.beam([side * 0.055, 0.461, -0.191], [side * 0.1, 0.633, 0.033], 0.019, 0.014, LASH);
+        kit.drum([side * 0.025, 0.629, -0.138], 0.031, 0.018, 0.024 + 0.009 * side, 5, [0.622, 0.333, 0.053]);
+    }
+    kit
+}
+
+fn blocks() -> Kit {
+    let mut kit = Kit::default();
+    kit.boxed([0.131, 0.621, -0.042], [0.17, 0.02, 0.232], LASH);
+    for (y, w, c) in [(0.631, 0.16, [0.225, 0.209, 0.187]), (0.691, 0.131, [0.327, 0.31, 0.29])] {
+        kit.taper([0.13, y, -0.042], [w, 0.20], [w - 0.018, 0.173], 0.058, c);
+    }
+    for z in [-0.097, 0.018] {
+        kit.boxed([0.13, 0.685, z], [0.166, 0.137, 0.018], ROPE);
+    }
+    kit
+}
+
+// One swing and two heel strikes per cycle. Baskets lag the hip, a shoulder
+// load is stiffer. Ease across work / gait changes, even at a loop boundary.
+pub(super) fn balance(pose: &mut Transform, load: ResourceType, activity: DesktopEntityActivity, phase: f32, dt: f32) {
+    let t = phase * TAU;
+    let (sway, bounce, nod) = match activity {
+        DesktopEntityActivity::Move => (0.022 * t.sin(), 0.013 - 0.016 * (2. * t).cos(), 0.053 * (t - 0.38).cos()),
+        DesktopEntityActivity::Gather | DesktopEntityActivity::Build => {
+            (0.009 * t.sin(), -0.022 * (1. - t.cos()), 0.072 * (1. - t.cos()))
+        }
+        _ => (0.004 * t.sin(), 0.004 * t.cos(), 0.008 * t.sin()),
+    };
+    let give = match load {
+        ResourceType::Food => 1.42,
+        ResourceType::Wood => 0.87,
+        _ => 0.62,
+    };
+    let ease = 1. - (-21. * dt).exp();
+    pose.translation = pose.translation.lerp(Vec3::new(sway * give, bounce, nod * 0.38), ease);
+    pose.rotation = pose.rotation.slerp(Quat::from_euler(EulerRot::YXZ, sway * 2., nod * give, -sway * give), ease);
+}
+
+#[derive(Component)]
+pub(super) struct Cart {
+    last: Vec3,
+    phase: f32,
+    moving: f32,
+    trail: dust::Trail,
+}
+
+impl Cart {
+    pub(super) fn new(at: Vec3, id: u32) -> Self {
+        Self { last: at, phase: (id % 31) as f32 * 0.47, moving: 0., trail: default() }
+    }
+}
+
+type Parts = (Or<(With<MeshTag>, With<WorldAssetRoot>)>, Without<Cart>);
+
+pub(super) fn travel(
+    time: Res<Time>,
+    mut carts: Query<(&Transform, &Children, &mut Cart), With<ActorMark>>,
+    mut parts: Query<&mut Transform, Parts>,
+) {
+    let dt = time.delta_secs().max(0.0001);
+    for (root, children, mut cart) in &mut carts {
+        let at = root.translation;
+        let delta = at - cart.last;
+        cart.last = at;
+        let moved = delta.xz().length();
+        if moved > 1.5 {
+            cart.trail = default();
+            cart.moving = 0.;
+        } else {
+            cart.moving += ((moved / dt).min(1.) - cart.moving) * (1. - (-8. * dt).exp());
+            cart.phase = (cart.phase + moved * 7.9) % TAU;
+            if moved > 0.0001 {
+                cart.trail.advance(at, delta, moved, time.elapsed_secs());
+            }
+        }
+        let (s, c) = cart.phase.sin_cos();
+        let strength = cart.moving;
+        for &child in children {
+            let Ok(mut body) = parts.get_mut(child) else { continue };
+            body.translation.y = 0.012 * strength * (1. + s);
+            body.rotation = Quat::from_euler(EulerRot::XZY, 0.014 * c * strength, 0.018 * s * strength, 0.);
+        }
+    }
+}

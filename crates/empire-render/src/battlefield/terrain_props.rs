@@ -15,11 +15,13 @@ use empire_contracts::map::TerrainType;
 use super::{BattlefieldSurface, ELEVATION_STEP, ground_height, is_water, tile_height};
 use crate::wind::Sway;
 
+mod fringe;
+
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-enum Prop { Reed, Pebbles, Cliff, GoldVein, TallGrass, EdgeShrub }
+enum Prop { Reed, Pebbles, Cliff, GoldVein, TallGrass, EdgeShrub, Rock }
 
 impl Prop {
-    const ALL: [Prop; 6] = [Prop::Reed, Prop::Pebbles, Prop::Cliff, Prop::GoldVein, Prop::TallGrass, Prop::EdgeShrub];
+    const ALL: [Prop; 7] = [Prop::Reed, Prop::Pebbles, Prop::Cliff, Prop::GoldVein, Prop::TallGrass, Prop::EdgeShrub, Prop::Rock];
 
     fn id(self) -> &'static str {
         match self {
@@ -29,6 +31,7 @@ impl Prop {
             Prop::GoldVein => "gold_vein_outcrop",
             Prop::TallGrass => "tall_grass_clump",
             Prop::EdgeShrub => "island_edge_shrub",
+            Prop::Rock => "rock",
         }
     }
 
@@ -122,8 +125,19 @@ impl<'a> Ground<'a> {
                 }
             }
         };
+        // Trees reserve their own cells, not a construction apron. Applying the building
+        // padding to a tree grid would make every single woodland edge inaccessible.
+        for &index in &field.forest_entities {
+            let p = field.initial_entities[index].position;
+            let (x, y) = (p[0].div_euclid(1000), p[1].div_euclid(1000));
+            mark(&mut ground.forest, x, y, x, y);
+            mark(&mut ground.taken, x, y, x, y);
+        }
         for entity in &field.initial_entities {
             let (cx, cy) = (entity.position[0] as f32 / 1000.0, entity.position[1] as f32 / 1000.0);
+            if ground.index(cx as i32, cy as i32).is_some_and(|i| ground.forest[i]) {
+                continue;
+            }
             let [fx, fy] = entity.footprint_tiles.map_or([0.0, 0.0], |[x, y]| [x as f32, y as f32]);
             let (x0, y0) = ((cx - fx / 2.0).floor() as i32 - 1, (cy - fy / 2.0).floor() as i32 - 1);
             let (x1, y1) = ((cx + fx / 2.0).floor() as i32 + 1, (cy + fy / 2.0).floor() as i32 + 1);
@@ -132,11 +146,6 @@ impl<'a> Ground<'a> {
             } else {
                 mark(&mut ground.taken, cx as i32, cy as i32, cx as i32, cy as i32);
             }
-        }
-        for &index in &field.forest_entities {
-            let p = field.initial_entities[index].position;
-            let (x, y) = (p[0].div_euclid(1000), p[1].div_euclid(1000));
-            mark(&mut ground.forest, x, y, x, y);
         }
         for d in &field.decorations {
             mark(&mut ground.taken, d.tile_x, d.tile_y, d.tile_x, d.tile_y);
@@ -186,44 +195,14 @@ impl<'a> Ground<'a> {
     }
 
     fn put(&mut self, prop: Prop, variant: usize, x: f32, z: f32, yaw: f32, scale: Vec3) {
-        let at = Vec3::new(x, ground_height(&self.field.document, x, z), z);
+        let sink = match prop {
+            Prop::Rock => 0.13 * scale.y,
+            Prop::Cliff => 0.26 * scale.y,
+            Prop::TallGrass | Prop::EdgeShrub | Prop::Reed => 0.022 * scale.y,
+            _ => 0.0,
+        };
+        let at = Vec3::new(x, ground_height(&self.field.document, x, z) - sink, z);
         self.out.push(Place { prop, variant, at, yaw, scale });
-    }
-
-    /// Reeds in clumps where the bank meets the water, with pebble shelves between them.
-    fn shores(&mut self) {
-        for y in 0..self.h {
-            for x in 0..self.w {
-                if !self.open(x, y) {
-                    continue;
-                }
-                let toward: Vec2 = [(0, -1), (1, 0), (0, 1), (-1, 0)]
-                    .into_iter()
-                    .filter(|&(dx, dy)| self.water(x + dx, y + dy))
-                    .map(|(dx, dy)| Vec2::new(dx as f32, dy as f32))
-                    .sum();
-                let Some(dir) = toward.try_normalize() else { continue };
-                let along = dir.perp();
-                let centre = Vec2::new(x as f32 + 0.5, y as f32 + 0.5);
-                let mut rng = Rng::new(self.seed, x, y, 1);
-                let reeds = self.patch(x, y, 6, 2);
-                if reeds > 0.36 && rng.float() < 0.9 {
-                    let count = 2 + usize::from(reeds > 0.55) + usize::from(rng.float() < 0.5);
-                    for _ in 0..count {
-                        let p = centre + dir * rng.range(0.25, 0.75) + along * rng.range(-0.5, 0.5);
-                        let s = rng.range(0.7, 1.0);
-                        let v = rng.variant();
-                        self.put(Prop::Reed, v, p.x, p.y, rng.range(0.0, std::f32::consts::TAU), Vec3::splat(s));
-                    }
-                } else if self.patch(x, y, 5, 3) > 0.45 && rng.float() < 0.45 {
-                    // On the bank itself: further out it drowns under the water sheet.
-                    let p = centre + dir * 0.05 + along * rng.range(-0.2, 0.2);
-                    let s = rng.range(0.8, 1.1);
-                    let v = rng.variant();
-                    self.put(Prop::Pebbles, v, p.x, p.y, facing(dir), Vec3::new(s, 1.0, s));
-                }
-            }
-        }
     }
 
     /// Layered rock on the highland's slopes. Every tile that drops to a lower neighbour faces the sum
@@ -266,17 +245,58 @@ impl<'a> Ground<'a> {
                 let centre = Vec2::new(x as f32 + 0.5, y as f32 + 0.5) + dir * 0.5;
                 let v = rng.variant();
                 if run {
-                    // The kit reads as flat planks when a face looks straight at the game camera (a 45°
-                    // face, and the kit's end model), so corners take one axis face per drop and runs end
-                    // on a narrower straight face.
-                    let faces = if diagonal { vec![Vec2::new(sum.x, 0.0), Vec2::new(0.0, sum.y)] } else { vec![dir] };
+                    // A long diagonal stair is one oblique ridge, not two identical stone
+                    // teeth per cell. Only projecting buttresses split into two planes.
+                    let crest = self.patch(x, y, 5, 61);
+                    let weathering = self.patch(x, y, 3, 87);
+                    let split = diagonal && rng.float() < 0.32;
+                    let faces = if split { vec![Vec2::new(sum.x, 0.0), Vec2::new(0.0, sum.y)] } else { vec![dir] };
                     let end = !diagonal && !(along(side) && along(-side));
                     for face in faces {
-                        let sx = if end { 0.9 } else { rng.range(1.04, 1.12) };
-                        let scale = Vec3::new(sx, (rise + 0.04) / 1.18, rng.range(1.1, 1.2));
-                        let c = Vec2::new(x as f32 + 0.5, y as f32 + 0.5) + face * 0.5;
-                        let at = Vec3::new(c.x, low - 0.08, c.y);
-                        self.out.push(Place { prop: Prop::Cliff, variant: rng.variant(), at, yaw: facing(face), scale });
+                        let sx = if end {
+                            0.9
+                        } else if diagonal && !split {
+                            rng.range(1.46, 1.83)
+                        } else {
+                            rng.range(1.04, 1.29)
+                        };
+                        let height = (rise + 0.10) * (0.76 + 0.48 * crest + rng.range(-0.11, 0.20));
+                        let scale = Vec3::new(sx, height / 1.18, 0.87 + 0.69 * weathering);
+                        let c = Vec2::new(x as f32 + 0.5, y as f32 + 0.5) + face * rng.range(0.36, 0.58);
+                        let at = Vec3::new(c.x, low - 0.13, c.y);
+                        let yaw = facing(face) + rng.range(-0.31, 0.31);
+                        self.out.push(Place { prop: Prop::Cliff, variant: rng.variant(), at, yaw, scale });
+                        // Coarser, rounded capstones interrupt the exposed razor edge. The
+                        // high point is a real rock cell; a playable pass stays completely open.
+                        if !split && field.document.terrain[i] == TerrainType::Rock && !self.taken[i]
+                            && !self.town[i] && rng.float() < 0.18 + weathering * 0.60
+                        {
+                            let cap = c - face * rng.range(0.47, 0.79);
+                            let s = rng.range(0.89, 1.47);
+                            self.put(Prop::Rock, 0, cap.x, cap.y, yaw + rng.float(), Vec3::new(s * 1.24, s * 0.84, s));
+                            // Broken ribs run back into the *unwalkable* crown. Capping every
+                            // cell at the same height made the cut look like a masonry wall.
+                            let spur = cap - face * rng.range(0.46, 0.92) + side * rng.range(-0.36, 0.36);
+                            if let Some(j) = self.index(spur.x.floor() as i32, spur.y.floor() as i32)
+                                && field.document.terrain[j] == TerrainType::Rock && elevation[j] == elevation[i]
+                                && !self.taken[j] && !self.town[j]
+                            {
+                                let bulk = 0.63 + crest * 1.32;
+                                let scale = Vec3::new(s * 1.49, bulk * rng.range(0.48, 1.21), s * 1.08);
+                                self.put(Prop::Rock, 0, spur.x, spur.y, yaw + rng.range(0.31, 2.69), scale);
+                                if weathering > 0.45 {
+                                    let bush = spur + face * 0.28 + side * 0.35;
+                                    self.put(Prop::EdgeShrub, rng.variant(), bush.x, bush.y, yaw, Vec3::splat(s * 0.77));
+                                }
+                            }
+                        }
+                        // Scree gathers at the feet of buttresses, never across a road or pass.
+                        let foot = c + face * 0.66;
+                        let (tx, ty) = (foot.x.floor() as i32, foot.y.floor() as i32);
+                        if self.open(tx, ty) && rng.float() < 0.44 {
+                            let size = rng.range(0.52, 0.95);
+                            self.put(Prop::Rock, 0, foot.x, foot.y, yaw + rng.float(), Vec3::new(size, size * 0.68, size * 0.8));
+                        }
                     }
                 } else if !self.taken[i] && !self.town[i] && field.document.terrain[i] != TerrainType::Dirt && rng.float() < 0.3 {
                     // A ledge: a short slab of the same strata out on the slope face, its back in the hill.
@@ -312,7 +332,7 @@ impl<'a> Ground<'a> {
         }
     }
 
-    /// Tall grass in wind-shaped drifts across open meadow, and shrubs ringing every wood.
+    /// Tall grass in wind-shaped drifts across open meadow away from the wood line.
     fn grassland(&mut self) {
         for y in 0..self.h {
             for x in 0..self.w {
@@ -320,21 +340,10 @@ impl<'a> Ground<'a> {
                     continue;
                 }
                 let mut rng = Rng::new(self.seed, x, y, 8);
-                let woods: Vec2 = (-1..=1)
-                    .flat_map(|dy| (-1..=1).map(move |dx| (dx, dy)))
-                    .filter(|&(dx, dy)| self.index(x + dx, y + dy).is_some_and(|i| self.forest[i]))
-                    .map(|(dx, dy)| Vec2::new(dx as f32, dy as f32))
-                    .sum();
-                let centre = Vec2::new(x as f32 + 0.5, y as f32 + 0.5);
-                if woods != Vec2::ZERO {
-                    if rng.float() < 0.45 {
-                        let p = centre + woods.normalize() * rng.range(0.1, 0.35) + Vec2::new(rng.range(-0.2, 0.2), rng.range(-0.2, 0.2));
-                        let s = rng.range(0.9, 1.25);
-                        let v = rng.variant();
-                        self.put(Prop::EdgeShrub, v, p.x, p.y, rng.range(0.0, std::f32::consts::TAU), Vec3::splat(s));
-                    }
+                if self.woodline(x, y).is_some() {
                     continue;
                 }
+                let centre = Vec2::new(x as f32 + 0.5, y as f32 + 0.5);
                 let drift = self.patch(x, y, 9, 9) * 0.75 + self.patch(x, y, 3, 10) * 0.25;
                 if drift < 0.63 || !matches!(self.terrain(x, y), Some(TerrainType::Grass | TerrainType::Meadow)) {
                     continue;
@@ -357,18 +366,20 @@ pub(super) fn spawn(commands: &mut Commands, field: &BattlefieldMap, assets: &As
         return;
     }
     let mut ground = Ground::new(field);
-    match field.document.template_id.as_str() {
-        "twin_river_crossings" => ground.shores(),
-        "golden_basin_highlands" => {
-            ground.cliffs();
-            ground.gold();
-        }
-        "grass_sea" => {
-            ground.shores();
-            ground.grassland();
-        }
+    let biome = field.document.template_id.as_str();
+    match biome {
+        "blackwood_pass" | "twin_river_crossings" => {}
+        "golden_basin_highlands" => ground.gold(),
+        "grass_sea" => ground.grassland(),
         _ => return,
     }
+    if !field.water_areas.is_empty() {
+        ground.shores();
+    }
+    if !field.cliffs.is_empty() {
+        ground.cliffs();
+    }
+    ground.understory(biome == "blackwood_pass");
     // Only the props this map uses are loaded.
     let used = Prop::ALL.map(|prop| ground.out.iter().filter(|p| p.prop == prop).collect::<Vec<_>>());
     let kit: [Option<[Variant; 3]>; Prop::ALL.len()] = std::array::from_fn(|slot| {

@@ -63,7 +63,7 @@ impl Plugin for FogMaterialPlugin {
 type Scenery<'a> = (Entity, &'a MeshMaterial3d<StandardMaterial>, Option<(&'a GltfMaterialName, &'a Mesh3d)>);
 
 /// Runs after scene spawning and the team-colour swap. A material still loading is retried next frame.
-fn fog_scenery(
+pub(crate) fn fog_scenery(
     mut commands: Commands,
     fog: Option<Res<FogImage>>,
     field: Option<Res<BattlefieldMap>>,
@@ -74,11 +74,15 @@ fn fog_scenery(
     mut fogged: ResMut<Assets<FoggedMaterial>>,
     mut cache: Local<HashMap<AssetId<StandardMaterial>, Handle<FoggedMaterial>>>,
 ) {
-    let (Some(fog), Some(field)) = (fog, field) else { return };
+    let Some(fog) = fog else { return };
     if fog.is_changed() {
         cache.clear();
     }
-    let map = Vec4::new(field.document.width as f32, field.document.height as f32, 0.0, 0.0);
+    let map = match field {
+        Some(field) => Vec4::new(field.document.width as f32, field.document.height as f32, 0.0, 0.0),
+        None if super::scene() == super::Scene::Lab => Vec4::new(1.0, 1.0, 0.0, 0.0),
+        None => return,
+    };
     for (entity, material, primitive) in &unswapped {
         let id = material.id();
         let handle = match cache.get(&id) {

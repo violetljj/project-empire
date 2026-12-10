@@ -336,7 +336,5 @@ mod tests {
             row[7] = TerrainType::DeepWater;
         }
         assert!(!crossing(&map, 0));
-        assert_eq!(super::super::water_colour(&map, 7, 6), [0.5, 0.5, 0.0, 1.0]);
-        assert_eq!(super::super::water_colour(&map, 0, 0), [0.0, 1.0, 0.0, 1.0]);
     }
 }

@@ -11,11 +11,14 @@ use bevy::asset::{embedded_asset, RenderAssetUsages};
 use bevy::camera::primitives::Aabb;
 use bevy::gltf::{Gltf, GltfMaterial, GltfMesh};
 use bevy::image::{ImageLoaderSettings, ImageSampler};
-use bevy::mesh::{MeshTag, MeshVertexAttribute, MeshVertexBufferLayoutRef, VertexAttributeValues};
+use bevy::mesh::{MeshVertexAttribute, MeshVertexBufferLayoutRef, VertexAttributeValues};
 use bevy::pbr::{ExtendedMaterial, MaterialExtension, MaterialExtensionKey, MaterialExtensionPipeline};
 use bevy::prelude::*;
 use bevy::render::render_resource::{AsBindGroup, RenderPipelineDescriptor, ShaderType, SpecializedMeshPipelineError, VertexFormat};
-use bevy::shader::ShaderRef;
+use bevy::shader::{ShaderRef, load_shader_library};
+
+mod clock;
+pub use clock::{retag, vat_tag};
 
 pub type VatMaterial = ExtendedMaterial<StandardMaterial, VatExtension>;
 
@@ -37,7 +40,12 @@ pub struct VatParams {
     pub total_frames: u32,
     pub fps: f32,
     pub clip_count: u32,
-    /// x first frame, y frame count, z duration in seconds, w 1 when looping.
+    /// Rest-pose waist height for the human rig. Zero disables secondary motion.
+    pub waist: f32,
+    pub idle_clip: u32,
+    /// Linear homespun dye and signed resting stance. Zero on non-villagers.
+    pub dress: Vec4,
+    /// x first frame, y frame count, z seconds, w 0 for a one-shot or 1 + cadence range.
     pub clips: [Vec4; MAX_CLIPS],
     /// Linear team colours, picked by the tag's team bits where `COLOR_0.r` marks a team triangle.
     pub teams: [Vec4; MAX_TEAMS],
@@ -75,9 +83,10 @@ impl MaterialExtension for VatExtension {
             Mesh::ATTRIBUTE_UV_0.at_shader_location(2),
             ATTRIBUTE_VAT_ID.at_shader_location(8),
         ];
-        // Only single-mesh kinds keep `COLOR_0` (the team mask); Bevy then defines `VERTEX_COLORS`.
-        if layout.0.contains(Mesh::ATTRIBUTE_COLOR) {
-            attributes.push(Mesh::ATTRIBUTE_COLOR.at_shader_location(5));
+        for (attribute, location) in [(Mesh::ATTRIBUTE_UV_1, 3), (Mesh::ATTRIBUTE_TANGENT, 4), (Mesh::ATTRIBUTE_COLOR, 5)] {
+            if layout.0.contains(attribute) {
+                attributes.push(attribute.at_shader_location(location));
+            }
         }
         let vertex_layout = layout.0.get_layout(&attributes)?;
         descriptor.vertex.buffers = vec![vertex_layout];
@@ -127,6 +136,9 @@ impl VatBake {
                 total_frames: num(&v["frames"])? as u32,
                 fps: num(&v["fps"])? as f32,
                 clip_count: clip_names.len() as u32,
+                waist: 0.0,
+                idle_clip: 0,
+                dress: Vec4::ZERO,
                 clips,
                 teams: [Vec4::ZERO; MAX_TEAMS],
             },
@@ -146,63 +158,11 @@ impl VatBake {
     }
 }
 
-/// Start times are kept in steps of this many seconds (18 bits of steps cover the hour-long clock wrap).
-const START_STEP: f32 = 0.02;
-
-/// Clip index in bits 0-2, team in bits 3-5, the previous clip in bits 6-8 and the phase it was left at in
-/// bits 9-13 (32ths of its length), and above bit 14 the clip's start time in 20 ms steps of
-/// `Time::elapsed_secs_wrapped` (the clock the shader's `globals.time` runs on). For its first
-/// 0.2 s (`FADE` in the shaders) a clip blends in from the previous clip held at that phase; a tag whose previous clip is
-/// its own clip has nothing to blend from. One-shots play from their start; loops start at a phase drawn
-/// from the start step, so units set walking together do not stride in step.
-pub fn vat_tag(clip: u32, team: usize, start_seconds: f32) -> MeshTag {
-    pack(clip, team as u32, clip, 0, start_seconds)
-}
-
-fn pack(clip: u32, team: u32, previous: u32, phase: u32, start_seconds: f32) -> MeshTag {
-    let steps = (start_seconds.max(0.0) / START_STEP) as u32;
-    MeshTag::new((clip & 7) | ((team % MAX_TEAMS as u32) << 3) | ((previous & 7) << 6) | ((phase & 31) << 9) | (steps << 14))
-}
-
-/// The same unit's tag with a new clip and start, keeping its team and blending from where the old clip
-/// was at `now` (wrapped app seconds).
-pub fn retag(tag: &MeshTag, bake: &VatBake, clip: u32, start_seconds: f32, now: f32, wrap: f32) -> MeshTag {
-    let old = tag.value & 7;
-    let phase = (bake.phase(tag, now, wrap) * 31.0).round() as u32;
-    pack(clip, (tag.value >> 3) & 7, old, phase, start_seconds)
-}
-
-/// The shader's per-start loop phase, 0..1: the start step hashed.
-fn loop_offset(steps: u32) -> f32 {
-    let x = steps.wrapping_mul(0x9e37_79b9);
-    ((x ^ (x >> 16)) & 0xffff) as f32 / 65536.0
-}
-
-impl VatBake {
-    /// (duration in seconds, loops) of a clip index.
-    pub fn clip_timing(&self, clip: u32) -> (f32, bool) {
-        let c = self.params.clips[(clip as usize).min(self.params.clips.len() - 1)];
-        (c.z, c.w > 0.5)
-    }
-
-    /// How far through its clip (0..1) a tagged unit is at `now`, as the shader plays it.
-    fn phase(&self, tag: &MeshTag, now: f32, wrap: f32) -> f32 {
-        let (duration, looping) = self.clip_timing(tag.value & 7);
-        let duration = duration.max(0.0001);
-        let steps = tag.value >> 14;
-        let mut elapsed = now - steps as f32 * START_STEP;
-        if elapsed < -1.0 {
-            elapsed += wrap;
-        }
-        let seconds = if looping { (elapsed + loop_offset(steps) * duration).rem_euclid(duration) } else { elapsed.clamp(0.0, duration) };
-        seconds / duration
-    }
-}
-
 pub struct VatPlugin;
 
 impl Plugin for VatPlugin {
     fn build(&self, app: &mut App) {
+        load_shader_library!(app, "vat/pose.wesl");
         embedded_asset!(app, "vat.wesl");
         embedded_asset!(app, "vat_prepass.wesl");
         embedded_asset!(app, "rim.wesl");
@@ -235,6 +195,13 @@ pub fn vat_mesh(source: &Mesh, vertex_offset: u32, team_mask: bool) -> Option<Me
     for attribute in [Mesh::ATTRIBUTE_POSITION, Mesh::ATTRIBUTE_NORMAL, Mesh::ATTRIBUTE_UV_0] {
         mesh.insert_attribute(attribute, source.attribute(attribute)?.clone());
     }
+    // The atlas places baked contact shading on its own UV page. Keep the
+    // authored tangent frame too; pose.wesl transports it with the VAT normal.
+    for attribute in [Mesh::ATTRIBUTE_UV_1, Mesh::ATTRIBUTE_TANGENT] {
+        if let Some(values) = source.attribute(attribute) {
+            mesh.insert_attribute(attribute, values.clone());
+        }
+    }
     if team_mask {
         mesh.insert_attribute(Mesh::ATTRIBUTE_COLOR, source.attribute(Mesh::ATTRIBUTE_COLOR)?.clone());
     }
@@ -253,12 +220,16 @@ fn baked_shape_keys_do_not_require_a_morph_bind_group() {
         .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, vec![[0., 0., 0.], [1., 0., 0.], [0., 1., 0.]])
         .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, vec![[0., 0., 1.]; 3])
         .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, vec![[0., 0.], [1., 0.], [0., 1.]])
+        .with_inserted_attribute(Mesh::ATTRIBUTE_UV_1, vec![[0.5, 0.75]; 3])
+        .with_inserted_attribute(Mesh::ATTRIBUTE_TANGENT, vec![[1., 0., 0., -1.]; 3])
         .with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, vec![[1.0; 4]; 3])
         .with_inserted_indices(Indices::U16(vec![0, 1, 2]))
         .with_morph_targets(vec![MorphAttributes::default(); 3]);
     let vat = vat_mesh(&source, 7, false).expect("valid VAT primitive");
     assert!(!vat.has_morph_targets());
     assert_eq!(vat.indices(), source.indices());
+    assert_eq!(vat.attribute(Mesh::ATTRIBUTE_UV_1), source.attribute(Mesh::ATTRIBUTE_UV_1));
+    assert_eq!(vat.attribute(Mesh::ATTRIBUTE_TANGENT), source.attribute(Mesh::ATTRIBUTE_TANGENT));
     assert_eq!(vat.attribute(ATTRIBUTE_VAT_ID), Some(&VertexAttributeValues::Uint32(vec![7, 8, 9])));
     assert!(!vat.contains_attribute(Mesh::ATTRIBUTE_COLOR));
     let team = vat_mesh(&source, 7, true).expect("valid masked primitive");
@@ -267,7 +238,7 @@ fn baked_shape_keys_do_not_require_a_morph_bind_group() {
 
 /// PBR settings from the glTF material. The metallic-roughness and occlusion maps must come along:
 /// glTF's metallic factor is usually 1.0 and the map scales it down, so dropping the map turns the
-/// whole unit into polished metal. Normal maps are left out until VAT tangents are baked.
+/// whole unit into polished metal.
 pub fn standard_from_gltf(m: &GltfMaterial) -> StandardMaterial {
     StandardMaterial {
         base_color: m.base_color,
@@ -277,6 +248,8 @@ pub fn standard_from_gltf(m: &GltfMaterial) -> StandardMaterial {
         metallic: m.metallic,
         metallic_roughness_channel: m.metallic_roughness_channel.clone(),
         metallic_roughness_texture: m.metallic_roughness_texture.clone(),
+        normal_map_channel: m.normal_map_channel.clone(),
+        normal_map_texture: m.normal_map_texture.clone(),
         occlusion_channel: m.occlusion_channel.clone(),
         occlusion_texture: m.occlusion_texture.clone(),
         reflectance: m.reflectance,
@@ -294,20 +267,38 @@ pub fn bake_aabb(bake: &VatBake) -> Aabb {
     Aabb::from_min_max(bake.bounds.0, bake.bounds.1)
 }
 
+// A bounded wardrobe shared by an entire village, not a material per person.
+// Linen, clay, sage, bark, weld and grey-green. The signed weight also gives
+// each silhouette a habitual pose, independent of its current animation phase.
+const HOMESPUN: [Vec4; 6] = [
+    Vec4::new(0.330, 0.245, 0.153, -0.78),
+    Vec4::new(0.202, 0.061, 0.033, 0.44),
+    Vec4::new(0.100, 0.144, 0.070, 0.95),
+    Vec4::new(0.099, 0.069, 0.047, -0.30),
+    Vec4::new(0.226, 0.134, 0.048, -1.00),
+    Vec4::new(0.075, 0.126, 0.112, 0.18),
+];
+
+#[derive(Clone)]
+pub enum VatSurface {
+    Team,
+    Fixed(Handle<VatMaterial>),
+    Homespun([Handle<VatMaterial>; HOMESPUN.len()]),
+}
+
 /// Everything needed to spawn one kind of VAT unit, built once its assets are loaded.
 pub struct VatUnitKind {
     pub bake: VatBake,
     /// Visual scale about the feet, shared by every pose, carried load and shadow.
     pub figure_scale: f32,
-    /// (mesh, its own material; `None` for a `MAT_TEAM_COLOR` part, which takes the team's material)
-    pub parts: Vec<(Handle<Mesh>, Option<Handle<VatMaterial>>)>,
+    pub parts: Vec<(Handle<Mesh>, VatSurface)>,
     pub team: Vec<Handle<VatMaterial>>,
 }
 
 /// Build a unit kind from a loaded glTF and its bake. Returns `None` until every asset is ready.
 #[allow(clippy::too_many_arguments)] // one call site; each argument is a distinct asset store
 pub fn build_unit_kind(
-    bake: VatBake,
+    mut bake: VatBake,
     gltf: &Gltf,
     gltf_meshes: &Assets<GltfMesh>,
     gltf_materials: &Assets<GltfMaterial>,
@@ -319,13 +310,30 @@ pub fn build_unit_kind(
     let Some(mesh) = gltf.meshes.first().and_then(|h| gltf_meshes.get(h)) else { return Err(Box::new(bake)) };
     let team_slot = gltf.named_materials.get("MAT_TEAM_COLOR").map(|h| h.id());
     let atlas = gltf.named_materials.get(ATLAS_MATERIAL).map(|h| h.id());
+    // Bind-pose pelvis heights of the three shared human rigs (before the
+    // existing figure scale). Do not bend mounts, wildlife or machinery.
+    let figure_scale = if !gltf.named_nodes.contains_key("Hand.L") {
+        1.0
+    } else if gltf.named_nodes.contains_key("HorseHead") {
+        bake.configure_motion(0.62);
+        1.12
+    } else if gltf.named_nodes.contains_key("CamelHead") {
+        bake.configure_motion(1.02);
+        1.12
+    } else {
+        bake.configure_motion(0.34);
+        1.22
+    };
     let mut params = bake.params;
     for (slot, colour) in params.teams.iter_mut().zip(team_colours) {
         *slot = colour.to_linear().to_vec4();
     }
     let extension = VatExtension { params, positions: textures.0, normals: textures.1 };
     // Every part keeps its own material (body, heraldry decal, equipment); parts sharing one share it.
-    let mut own: Vec<(AssetId<GltfMaterial>, Handle<VatMaterial>)> = Vec::new();
+    // The eight civilian models have a named asset root, even where the mesh
+    // was exported under the name of a prop. Do not infer a villager from colour.
+    let villager = gltf.named_nodes.keys().any(|name| name.starts_with("v2_villager_"));
+    let mut own: Vec<(AssetId<GltfMaterial>, VatSurface)> = Vec::new();
     let mut parts = Vec::new();
     for &(index, offset) in &bake.primitives {
         let Some(primitive) = mesh.primitives.get(index) else { return Err(Box::new(bake)) };
@@ -334,17 +342,26 @@ pub fn build_unit_kind(
         let team_mask = atlas.is_some() && id == atlas && source.attribute(Mesh::ATTRIBUTE_COLOR).is_some();
         let Some(vat) = vat_mesh(source, offset, team_mask) else { return Err(Box::new(bake)) };
         let material = match id {
-            Some(id) if Some(id) == team_slot => None,
+            Some(id) if Some(id) == team_slot => VatSurface::Team,
             Some(id) => match own.iter().find(|(seen, _)| *seen == id) {
-                Some((_, handle)) => Some(handle.clone()),
+                Some((_, surface)) => surface.clone(),
                 None => {
                     let Some(source) = gltf_materials.get(id) else { return Err(Box::new(bake)) };
-                    let handle = materials.add(VatMaterial { base: standard_from_gltf(source), extension: extension.clone() });
-                    own.push((id, handle.clone()));
-                    Some(handle)
+                    let base = standard_from_gltf(source);
+                    let surface = if villager {
+                        VatSurface::Homespun(HOMESPUN.map(|dress| {
+                            let mut extension = extension.clone();
+                            extension.params.dress = dress;
+                            materials.add(VatMaterial { base: base.clone(), extension })
+                        }))
+                    } else {
+                        VatSurface::Fixed(materials.add(VatMaterial { base, extension: extension.clone() }))
+                    };
+                    own.push((id, surface.clone()));
+                    surface
                 }
             },
-            None => Some(materials.add(VatMaterial { base: StandardMaterial::default(), extension: extension.clone() })),
+            None => VatSurface::Fixed(materials.add(VatMaterial { base: StandardMaterial::default(), extension: extension.clone() })),
         };
         parts.push((meshes.add(vat), material));
     }
@@ -352,31 +369,33 @@ pub fn build_unit_kind(
         base: StandardMaterial { base_color: colour, perceptual_roughness: 0.75, ..default() },
         extension: extension.clone(),
     })).collect();
-    // The shared human rig identifies people, including mounted figures. Its own footprint
-    // stays at the origin. Keep ships, equipment and wildlife at the authored scale.
-    let figure_scale = if !gltf.named_nodes.contains_key("Hand.L") {
-        1.0
-    } else if gltf.named_nodes.contains_key("HorseHead") || gltf.named_nodes.contains_key("CamelHead") {
-        1.12
-    } else {
-        1.22
-    };
     Ok(VatUnitKind { bake, figure_scale, parts, team })
 }
 
-/// Spawn one unit: a root with the transform, and one child per mesh part sharing the root's tag.
-pub fn spawn_unit(commands: &mut Commands, kind: &VatUnitKind, mut transform: Transform, team: usize, clip: &str, phase: f32) -> Entity {
+/// Review scenes already supply a different start time per figure.
+pub fn spawn_unit(commands: &mut Commands, kind: &VatUnitKind, transform: Transform, team: usize, clip: &str, phase: f32) -> Entity {
+    spawn_actor(commands, kind, transform, team, clip, phase, phase.to_bits())
+}
+
+/// All parts share one clock and one choice of cloth. Changing clips only
+/// replaces the tag, so a person's dye cannot jump with time or draw order.
+pub fn spawn_actor(commands: &mut Commands, kind: &VatUnitKind, mut transform: Transform, team: usize, clip: &str, start: f32, id: u32) -> Entity {
     transform.scale *= kind.figure_scale;
-    let tag = vat_tag(kind.bake.clip(clip), team, phase);
+    let tag = clock::spawn_tag(&kind.bake, kind.bake.clip(clip), team, start, id);
+    let outfit = ((u64::from(id.wrapping_mul(0x9e37_79b9)) * HOMESPUN.len() as u64) >> 32) as usize;
     let aabb = bake_aabb(&kind.bake);
     commands.spawn((transform, Visibility::default())).with_children(|unit| {
         // `EMPIRE_LAB_VAT_PARTS=team` draws only the small team-colour part: a stand-in for a low-poly unit.
         let team_only = std::env::var("EMPIRE_LAB_VAT_PARTS").is_ok_and(|v| v == "team");
-        for (mesh, own) in &kind.parts {
-            if team_only && own.is_some() {
+        for (mesh, surface) in &kind.parts {
+            if team_only && !matches!(surface, VatSurface::Team) {
                 continue;
             }
-            let material = own.clone().unwrap_or_else(|| kind.team[team % kind.team.len()].clone());
+            let material = match surface {
+                VatSurface::Team => &kind.team[team % kind.team.len()],
+                VatSurface::Fixed(handle) => handle,
+                VatSurface::Homespun(variants) => &variants[outfit],
+            }.clone();
             unit.spawn((Mesh3d(mesh.clone()), MeshMaterial3d(material), tag.clone(), aabb));
         }
     }).id()

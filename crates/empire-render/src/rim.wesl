@@ -7,6 +7,8 @@ import bevy_pbr::render::{
     forward_io::{VertexOutput, FragmentOutput},
     mesh_view_bindings::{lights, view},
 };
+@if(VERTEX_COLORS)
+import package::vat::pose::vat;
 
 const RIM_STRENGTH: f32 = 0.55;
 const RIM_POWER: f32 = 3.0;
@@ -15,14 +17,32 @@ const RIM_FLOOR: f32 = 0.35;
 
 @fragment
 fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> FragmentOutput {
-    var pbr_input = pbr_input_from_standard_material(in, is_front);
-    // Only the former MAT_TEAM_COLOR triangles carry dye. Their textile should hold
-    // its hue on the shaded side, rather than picking up a white metallic glint.
+    var surface = in;
+@if(VERTEX_COLORS)
+    surface.color.r = min(in.color.r, 1.0);
+    var pbr_input = pbr_input_from_standard_material(surface, is_front);
+    // The vertex colour has already multiplied the atlas. Recover its value,
+    // not its hue: some cloth tiles have a warm underpaint, others neutral linen.
+    // Bound the range so a dark fold cannot erase the team's identifying dye.
 @if(VERTEX_COLORS) {
-    if any(in.color.rgb < vec3<f32>(0.999)) {
-        pbr_input.material.base_color = vec4<f32>(in.color.rgb * 1.12, pbr_input.material.base_color.a);
+    if in.color.r > 1.0 {
+        // Keep the atlas weave, seam shading and normal map under the new
+        // pigment. The leather belt, skin, buttons and blue panels stay intact.
+        let atlas = pbr_input.material.base_color;
+        let value = max(atlas.r, max(atlas.g, atlas.b));
+        let cloth = (in.color.r - 1.0) * (1.0 - pbr_input.material.metallic);
+        let fibre = clamp(0.57 + 3.25 * value, 0.64, 1.48);
+        let fold = mix(0.77, 1.03, pbr_input.diffuse_occlusion.r);
+        let tint = vat.dress.rgb * fibre * fold;
+        pbr_input.material.base_color = vec4<f32>(mix(atlas.rgb, tint, cloth * 0.94), atlas.a);
+    } else if any(in.color.rgb < vec3<f32>(0.999)) {
+        let atlas = pbr_input.material.base_color;
+        let pigment = dot(atlas.rgb, vec3<f32>(1.0)) / max(dot(in.color.rgb, vec3<f32>(1.0)), 0.001);
+        let weave = clamp(0.88 + 0.52 * pigment, 0.88, 1.28);
+        let fold = mix(0.81, 1.04, pbr_input.diffuse_occlusion.r);
+        pbr_input.material.base_color = vec4<f32>(in.color.rgb * weave * fold, atlas.a);
         pbr_input.material.metallic = 0.0;
-        pbr_input.material.perceptual_roughness = 0.82;
+        pbr_input.material.perceptual_roughness = clamp(pbr_input.material.perceptual_roughness, 0.68, 0.94);
         pbr_input.material.reflectance = vec3<f32>(0.28);
     }
 }
@@ -37,7 +57,8 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     // A soft floor for the diffuse cloth return. Preserve lit folds and leave
     // faces, leather, mounts and the rest of the atlas entirely untouched.
     if any(in.color.rgb < vec3<f32>(0.999)) {
-        out.color = vec4<f32>(out.color.rgb + max(in.color.rgb * 0.32 - out.color.rgb, vec3<f32>(0.0)) * 0.65, out.color.a);
+        let floor_rgb = pbr_input.material.base_color.rgb * 0.29;
+        out.color = vec4<f32>(out.color.rgb + max(floor_rgb - out.color.rgb, vec3<f32>(0.0)) * 0.65, out.color.a);
     }
 }
 

@@ -20,6 +20,7 @@ use empire_client_core::BattlefieldMap;
 mod bridges;
 mod dressing;
 pub(crate) mod settlement;
+mod shore;
 mod terrain_props;
 
 pub use bridges::deck_height;
@@ -62,9 +63,9 @@ pub fn water_surface(map: &MapDocument, x: f32, z: f32) -> Option<f32> {
 /// Ground height of one tile: its level, with river beds sunk below the water sheet.
 fn tile_height(map: &MapDocument, tile: usize) -> f32 {
     let level = map.elevation.get(tile).copied().unwrap_or(0) as f32 * ELEVATION_STEP;
-    level - match map.terrain.get(tile) {
-        Some(TerrainType::ShallowWater) => 0.12,
-        Some(TerrainType::DeepWater) => 0.42,
+    level + match map.terrain.get(tile) {
+        Some(TerrainType::ShallowWater) => shore::bed(map, tile, false),
+        Some(TerrainType::DeepWater) => shore::bed(map, tile, true),
         _ => 0.0,
     }
 }
@@ -113,9 +114,12 @@ fn ground_mesh(map: &MapDocument) -> Mesh {
             let (x, z) = (i as f32 * 0.5, j as f32 * 0.5);
             positions.push([x, heights[j * cols + i], z]);
             let (ii, jj) = (i as isize, j as isize);
-            // Central differences over one half-tile step each side.
-            let dx = at(ii + 1, jj) - at(ii - 1, jj);
-            let dz = at(ii, jj + 1) - at(ii, jj - 1);
+            // A Sobel tangent frame rounds the lighting across diagonal staircase corners
+            // without flattening a pass or changing a single occupied plot's elevation.
+            let dx_at = |j| at(ii + 1, j) - at(ii - 1, j);
+            let dz_at = |i| at(i, jj + 1) - at(i, jj - 1);
+            let dx = 0.5 * dx_at(jj) + 0.25 * (dx_at(jj - 1) + dx_at(jj + 1));
+            let dz = 0.5 * dz_at(ii) + 0.25 * (dz_at(ii - 1) + dz_at(ii + 1));
             normals.push(Vec3::new(-dx, 1.0, -dz).normalize().to_array());
             uvs.push([x / w as f32, z / h as f32]);
         }
@@ -135,7 +139,7 @@ fn ground_mesh(map: &MapDocument) -> Mesh {
         .with_inserted_indices(Indices::U32(indices))
 }
 
-/// One texel per tile: R worn earth, G forest floor, B rock, A sand and river bed. Grass is the rest.
+/// One texel per tile: R meadow / worn earth, G forest floor, B rock, A damp soil / sand / bed.
 fn splat_image(field: &BattlefieldMap) -> Image {
     let map = &field.document;
     let (w, h) = (map.width as usize, map.height as usize);
@@ -145,15 +149,50 @@ fn splat_image(field: &BattlefieldMap) -> Image {
         match surface {
             TerrainType::Dirt => texel[0] = 255,
             TerrainType::Rock => texel[2] = 255,
-            TerrainType::Sand | TerrainType::ShallowWater | TerrainType::DeepWater => texel[3] = 255,
-            TerrainType::Grass | TerrainType::Meadow | TerrainType::Snow => {}
+            TerrainType::Sand => texel[3] = 135,
+            TerrainType::ShallowWater => texel[3] = 211,
+            TerrainType::DeepWater => texel[3] = 255,
+            TerrainType::Meadow => texel[0] = 32,
+            TerrainType::Grass | TerrainType::Snow => {}
         }
     }
-    // Leaf litter under and around every tree.
+    // Uneven fans of flood silt. A broad secondary margin carries dark, wet turf,
+    // not a uniformly pale stroke around each tile. Roads and rock retain their material.
+    for area in &field.water_areas {
+        for &tile in &area.cells {
+            let (x, z) = ((tile % w) as i32, (tile / w) as i32);
+            let fan = (x as f32 * 0.67 + z as f32 * 0.82 + (map.seed as u32 % 997) as f32).sin();
+            for dz in -2..=2 {
+                for dx in -2..=2 {
+                    let (tx, tz) = (x + dx, z + dz);
+                    if (0..map.width).contains(&tx) && (0..map.height).contains(&tz) {
+                        let n = tz as usize * w + tx as usize;
+                        if !matches!(map.terrain[n], TerrainType::Grass | TerrainType::Meadow) {
+                            continue;
+                        }
+                        let spread = match dx * dx + dz * dz {
+                            1 => 114.0 + 25.0 * fan,
+                            2 => 81.0 + 23.0 * fan,
+                            4 => 46.0 + 21.0 * fan,
+                            5 => 27.0 + 15.0 * fan,
+                            _ => continue,
+                        };
+                        let a = &mut data[n * 4 + 3];
+                        *a = (*a).max(spread as u8);
+                    }
+                }
+            }
+        }
+    }
+    // A feather of moss beyond the dark needle bed, including diagonal canopy edges.
     for &index in &field.forest_entities {
         let [x, y, _] = field.initial_entities[index].position;
         let (tx, ty) = ((x / 1000) as isize, (y / 1000) as isize);
-        for (dx, dy, add) in [(0, 0, 150u8), (1, 0, 50), (-1, 0, 50), (0, 1, 50), (0, -1, 50)] {
+        for (dx, dy, add) in [
+            (0, 0, 160u8), (1, 0, 54), (-1, 0, 54), (0, 1, 54), (0, -1, 54),
+            (1, 1, 29), (1, -1, 29), (-1, 1, 29), (-1, -1, 29),
+            (2, 0, 13), (-2, 0, 13), (0, 2, 13), (0, -2, 13),
+        ] {
             let (px, py) = (tx + dx, ty + dy);
             if px >= 0 && py >= 0 && (px as usize) < w && (py as usize) < h {
                 let g = &mut data[(py as usize * w + px as usize) * 4 + 1];
@@ -176,53 +215,6 @@ fn splat_image(field: &BattlefieldMap) -> Image {
         ..default()
     });
     image
-}
-
-/// Both quads at a seam must see the same shallows. Ignore missing neighbours at the map edge.
-fn water_colour(map: &MapDocument, x: i32, z: i32) -> [f32; 4] {
-    let (mut depth, mut bank, mut count) = (0.0, 0.0, 0.0);
-    for j in [z - 1, z] {
-        for i in [x - 1, x] {
-            if i < 0 || j < 0 || i >= map.width || j >= map.height { continue; }
-            match map.terrain[(j * map.width + i) as usize] {
-                TerrainType::DeepWater => depth += 1.0,
-                TerrainType::ShallowWater => depth += 0.32,
-                _ => bank += 1.0,
-            }
-            count += 1.0;
-        }
-    }
-    [depth / count, bank / count, 0.0, 1.0]
-}
-
-/// One quad per water tile at its surface level; neighbouring quads share edges, banks rise through them.
-fn water_mesh(map: &MapDocument) -> Option<Mesh> {
-    let w = map.width as usize;
-    let mut positions = Vec::new();
-    let mut colours = Vec::new();
-    let mut indices = Vec::new();
-    for (tile, &surface) in map.terrain.iter().enumerate() {
-        if !is_water(surface) {
-            continue;
-        }
-        let (x, z) = ((tile % w) as f32, (tile / w) as f32);
-        let y = map.elevation.get(tile).copied().unwrap_or(0) as f32 * ELEVATION_STEP + WATER_SURFACE;
-        let base = positions.len() as u32;
-        for (dx, dz) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
-            colours.push(water_colour(map, x as i32 + dx, z as i32 + dz));
-        }
-        positions.extend_from_slice(&[[x, y, z], [x + 1.0, y, z], [x, y, z + 1.0], [x + 1.0, y, z + 1.0]]);
-        indices.extend_from_slice(&[base, base + 2, base + 1, base + 1, base + 2, base + 3]);
-    }
-    if positions.is_empty() {
-        return None;
-    }
-    let normals = vec![[0.0, 1.0, 0.0]; positions.len()];
-    Some(Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::RENDER_WORLD)
-        .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, positions)
-        .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, normals)
-        .with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, colours)
-        .with_inserted_indices(Indices::U32(indices)))
 }
 
 #[allow(clippy::too_many_arguments)] // one-off scene construction; each argument is a distinct store
@@ -253,9 +245,17 @@ fn build_battlefield(
         material.extension.streets = images.add(settlement::blank(map));
         material.extension.fog = fog.clone();
         material.extension.params.map = Vec4::new(map.width as f32, map.height as f32, 1.0, 1.0);
+        let turf = match map.template_id.as_str() {
+            "blackwood_pass" => Vec3::new(0.78, 0.96, 1.05),
+            "twin_river_crossings" => Vec3::new(0.84, 1.06, 1.10),
+            "golden_basin_highlands" => Vec3::new(1.06, 0.94, 0.85),
+            "grass_sea" => Vec3::new(1.10, 1.03, 0.89),
+            _ => Vec3::ONE,
+        };
+        material.extension.params.landscape = turf.extend(CAMERA_OFFSET.length());
     }
     commands.spawn((BattlefieldSurface, Mesh3d(meshes.add(ground_mesh(map))), MeshMaterial3d(kit.material.clone())));
-    if let Some(water) = water_mesh(map) {
+    if let Some(water) = shore::mesh(map) {
         commands.spawn((
             BattlefieldSurface,
             Mesh3d(meshes.add(water)),
