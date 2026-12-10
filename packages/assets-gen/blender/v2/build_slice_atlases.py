@@ -35,6 +35,7 @@ WORKSHOPS.update({
     "v2_stable_nordic_viking": ("task285_markets", "stable"),
     "v2_market_nordic_viking": ("task285_markets", "market"),
     "v2_neutral_market": ("task285_markets", "neutral_market"),
+    "v2_trade_waystation": ("task286_waystation", "build"),
     "v2_mead_hall_nordic_viking": ("task274_pilot_buildings", "mead_hall"),
     "v2_sun_pyramid_meso_sun_stage1": ("task274_state_buildings", "pyramid_base"),
     "v2_bellows_foundry_ironforge_guild": ("task274_state_buildings", "foundry_hot"),
@@ -74,7 +75,8 @@ def build(entry, root, work):
     identity = entry["id"]
     footprint = entry["footprintTiles"]
     limit = 25_000 if entry["category"] == "building_landmark" else 8_000
-    bounded_atlas = entry["archStyle"] in ("east_asia", "desert_oasis", "nordic_viking", "meso_sun", "ironforge_guild", "byzantine_med")
+    bounded_atlas = identity == "v2_trade_waystation" or entry["archStyle"] in (
+        "east_asia", "desert_oasis", "nordic_viking", "meso_sun", "ironforge_guild", "byzantine_med")
     if bounded_atlas:
         limit = 6_000
     bpy.ops.wm.read_factory_settings(use_empty=True)
