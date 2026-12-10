@@ -14,6 +14,8 @@ pub mod input;
 mod last_seen;
 pub mod match_files;
 pub mod network;
+#[doc(hidden)]
+pub mod profile;
 pub mod replay;
 pub mod runner;
 pub mod runtime;

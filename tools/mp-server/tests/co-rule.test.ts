@@ -27,12 +27,12 @@ function peer(manager: RoomManager) {
   };
 }
 
-function lobby(allowCoRule?: boolean, seats = 2) {
+function lobby(allowCoRule?: boolean, seats = 2, allowAutopilot = false) {
   const manager = new RoomManager();
   managers.push(manager);
   const host = peer(manager);
   host.send({ type: 'create_room', playerName: '房主', seatCount: seats,
-    config: { templateId: 'blackwood_pass', seed: 1000, allowCoRule, reconnectGraceSec: 1 } });
+    config: { templateId: 'blackwood_pass', seed: 1000, allowCoRule, allowAutopilot, reconnectGraceSec: 1 } });
   const { room } = host.last('room_state');
   const join = (name: string, seatIndex: number) => {
     const client = peer(manager);
@@ -110,7 +110,7 @@ test('keeps the seat human when one member drops and catches up without stalling
 
 test('waits for the last co-ruler before handing the seat to AI, then reclaims it', () => {
   vi.useFakeTimers();
-  const { host, join, reclaim } = lobby(true, 4);
+  const { host, join, reclaim } = lobby(true, 4, true);
   const guest = join('共管者', 0);
   const opponent = join('另一席', 1);
   const token = guest.last('room_state').reconnectToken!;
@@ -140,4 +140,17 @@ test('waits for the last co-ruler before handing the seat to AI, then reclaims i
   returned.submit(4);
   opponent.submit(4);
   expect(opponent.last('turn_bundle').bundle.commands).toEqual(system(false));
+});
+
+
+test('audit_ii_p1_4_competitive_desktop_room_leaves_delegation_off', () => {
+  const { host, join } = lobby();
+  const guest = join('对手', 1);
+  guest.send({ type: 'update_seat', seatIndex: 1, ready: true });
+  host.send({ type: 'start_match' });
+  host.submit(2, { type: 'set_delegation', playerId: 0, module: 'military', delegated: true });
+  expect(host.last('error').code).toBe('forbidden');
+  host.submit(2, move(28000));
+  guest.submit(2);
+  expect(host.last('turn_bundle').bundle.commands).toMatchObject([move(28000)]);
 });

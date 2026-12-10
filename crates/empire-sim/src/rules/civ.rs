@@ -268,9 +268,15 @@ pub fn on_civ_building_complete(world: &mut World, owner: i32, id: u32) {
     for params in rules {
         let pct = amount(&params, "refundPercent");
         let refund = |cost| (i64::from(cost) * i64::from(pct)).div_euclid(100) as i32;
+        let wood = refund(cost.wood) + amount(&params, "flatWoodRefund");
         let reward = ResourceBundle {
             food: refund(cost.food),
-            wood: refund(cost.wood) + amount(&params, "flatWoodRefund"),
+            wood: if world.config.ruleset == Some(empire_contracts::generated::RulesetId::DesktopV1)
+            {
+                wood.min(cost.wood)
+            } else {
+                wood
+            },
             gold: refund(cost.gold),
             stone: refund(cost.stone),
         };

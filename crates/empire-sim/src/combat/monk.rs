@@ -58,6 +58,7 @@ fn patient(world: &World, monk: &Entity, unit: &Entity) -> bool {
         && def.health.is_some()
         && !tagged(def, "siege")
         && !tagged(def, "ship")
+        && !crate::mechanics::packable::packed(world, unit.id)
 }
 
 fn can_convert(world: &World, monk: &Entity, target: &Entity) -> bool {
@@ -78,6 +79,15 @@ fn can_convert(world: &World, monk: &Entity, target: &Entity) -> bool {
         || ["king", "siege", "ship", "transport"]
             .iter()
             .any(|tag| tagged(def, tag))
+    {
+        return false;
+    }
+    if world.mechanics.is_some()
+        && (crate::rules::has_truce(&world.players[&monk.owner_id], target.owner_id, world.tick)
+            || crate::mechanics::subvert::pacified(world, target.id)
+            || ["hero", "wagon", "ore_cart", "official"]
+                .iter()
+                .any(|tag| tagged(def, tag)))
     {
         return false;
     }

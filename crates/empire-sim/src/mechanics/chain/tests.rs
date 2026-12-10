@@ -376,3 +376,47 @@ fn actual_training_and_research_pay_only_for_accepted_queue_entries() {
     assert!(e.world().players[&0].researched_tech_ids.contains("loom"));
     assert_eq!(patent::balance(e.world(), 0), 4);
 }
+
+#[test]
+fn audit_i_p1_10_laden_cart_restarts_when_its_line_is_repaired_from_off_track() {
+    let mut e = fixture();
+    e.install_gameplay_systems();
+    let w = e.world_mut();
+    place(w, "market", 0, 4, 6);
+    place(w, "barracks", 0, 1, 6);
+    place(w, "fixture_track", 0, 7, 7);
+    let middle = place(w, "fixture_track", 0, 8, 7);
+    place(w, "fixture_track", 0, 9, 7);
+    let mine = place(w, "stone_mine", -1, 10, 7);
+    let mut loaded = None;
+    for _ in 0..500 {
+        e.step(&[]);
+        if let Some(line) = rail::hud(e.world(), 0)
+            .unwrap()
+            .first()
+            .filter(|l| l.cargo > 0)
+        {
+            loaded = line.entity_id;
+            break;
+        }
+    }
+    let cart = loaded.expect("loaded cart at the mine");
+    let w = e.world_mut();
+    w.kill_entity(middle);
+    let cart = w.entities.get_mut(cart).unwrap();
+    cart.y += 1_000;
+    cart.replace_waypoints(Vec::new());
+    cart.action = empire_contracts::generated::EntityActionState::Idle;
+    for _ in 0..25 {
+        e.step(&[]);
+    }
+    place(e.world_mut(), "fixture_track", 0, 8, 7);
+    let mine_before = e.world().entities.get(mine).unwrap().resource_remaining;
+    for _ in 0..450 {
+        e.step(&[]);
+        if e.world().entities.get(mine).unwrap().resource_remaining < mine_before {
+            break;
+        }
+    }
+    assert!(e.world().entities.get(mine).unwrap().resource_remaining < mine_before);
+}

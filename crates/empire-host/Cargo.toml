@@ -8,6 +8,10 @@ description = "Desktop simulation hosting, native views, and battlefield input r
 [lib]
 doctest = false
 
+[[example]]
+name = "blackwood-phase-profile"
+path = "../../tools/sim-profile/src/native.rs"
+
 [dependencies]
 blake3 = "1"
 empire-contracts = { path = "../empire-contracts" }

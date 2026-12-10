@@ -12,7 +12,11 @@ fn square(a: &VisibleEntityView, b: &VisibleEntityView) -> i64 {
     (i64::from(a.x) - i64::from(b.x)).pow(2) + (i64::from(a.y) - i64::from(b.y)).pow(2)
 }
 
-pub(super) fn raiding(sites: &Sites, center: &VisibleEntityView) -> Option<SimCommand> {
+pub(super) fn raiding(
+    sites: &Sites,
+    center: &VisibleEntityView,
+    protect_home: bool,
+) -> Option<SimCommand> {
     let view = sites.view;
     if matches!(view.age, AgeId::Castle | AgeId::Imperial) {
         return None;
@@ -54,7 +58,8 @@ pub(super) fn raiding(sites: &Sites, center: &VisibleEntityView) -> Option<SimCo
         .filter(|target| {
             target.hp > 0
                 && (target.owner_id < 0
-                    || (view.treaty_remaining_ticks == 0
+                    || (!protect_home
+                        && view.treaty_remaining_ticks == 0
                         && view.diplomacy.get(&target.owner_id) == Some(&DiplomaticStance::Enemy)))
                 && plunder.rewards.iter().any(|reward| {
                     reward.trigger == PlunderMechanicRewardsTrigger::RaidResource

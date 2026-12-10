@@ -46,6 +46,48 @@ pub(super) fn overlord_theatre(
     })
 }
 impl World {
+    /// Diplomatic resolution retains the complete terms. Only the displayed copy
+    /// omits regions the recipient has never explored.
+    pub fn visible_terms(
+        &self,
+        viewer: i32,
+        mut offer: empire_contracts::generated::DiplomaticOffer,
+    ) -> empire_contracts::generated::DiplomaticOffer {
+        let (Some(map), Some(terms)) = (self.map.territory.as_ref(), offer.regional_terms.as_mut())
+        else {
+            return offer;
+        };
+        if viewer < 0 {
+            return offer;
+        }
+        let known = |id: &str| {
+            map.regions
+                .iter()
+                .find(|region| region.id == id)
+                .is_some_and(|region| {
+                    self.fog.grid(viewer)
+                        [self.nav.index(region.capture_tile.x, region.capture_tile.y)]
+                        != crate::rules::UNEXPLORED
+                })
+        };
+        if let Some(ids) = &mut terms.cede_region_ids {
+            ids.retain(|id| known(id));
+            if ids.is_empty() {
+                terms.cede_region_ids = None;
+            }
+        }
+        if let Some(payments) = &mut terms.tribute_by_region {
+            payments.retain(|payment| known(&payment.region_id));
+            if payments.is_empty() {
+                terms.tribute_by_region = None;
+            }
+        }
+        if terms.cede_region_ids.is_none() && terms.tribute_by_region.is_none() {
+            offer.regional_terms = None;
+        }
+        offer
+    }
+
     pub fn render_visible(&self, viewer: i32, e: &super::Entity) -> bool {
         use empire_contracts::generated::{EntityActionState, EntityKind, RevealMode};
         if e.action == EntityActionState::Dead {

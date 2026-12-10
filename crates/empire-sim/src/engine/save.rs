@@ -70,6 +70,40 @@ impl EngineSave {
     pub fn state_hash(&self) -> u32 {
         self.state_hash
     }
+
+    fn validate_structure(&self) -> Result<(), EngineError> {
+        let map = &self.config.map;
+        let inside = |x, y| (0..map.width).contains(&x) && (0..map.height).contains(&y);
+        if !(1..=256).contains(&map.width)
+            || !(1..=256).contains(&map.height)
+            || map
+                .placements
+                .iter()
+                .any(|site| !inside(site.tile_x, site.tile_y))
+            || map
+                .player_starts
+                .iter()
+                .any(|start| !inside(start.tile_x, start.tile_y))
+        {
+            return Err(EngineError("存档包含无效的地图范围".into()));
+        }
+        let world = &self.world;
+        if !world.fog.saved_grid_valid(map.width, map.height)
+            || !world.entities.saved_slots_valid()
+            || world
+                .players
+                .iter()
+                .any(|(&seat, player)| seat != player.player_id)
+            || world.entities.iter().any(|e| {
+                (e.owner_id != -1 && !world.players.contains_key(&e.owner_id))
+                    || !inside(e.x.div_euclid(1000), e.y.div_euclid(1000))
+                    || e.tile_x.zip(e.tile_y).is_some_and(|(x, y)| !inside(x, y))
+            })
+        {
+            return Err(EngineError("存档包含无效的实体、席位或迷雾结构".into()));
+        }
+        Ok(())
+    }
 }
 
 #[doc(hidden)]
@@ -159,6 +193,7 @@ impl Engine {
         if saved.replay.final_tick != Some(saved.world.tick) {
             return Err(EngineError("存档的对局与录像边界不一致".into()));
         }
+        saved.validate_structure()?;
         if saved.config.ruleset == Some(empire_contracts::generated::RulesetId::DesktopV1) {
             let entities = saved.world.entities.history();
             let ids = saved
@@ -304,7 +339,7 @@ impl WorldSave {
             w.mechanics = Some(saved);
         }
         if let Some((initial, saved)) = w.territory.as_mut().zip(self.territory) {
-            initial.restore(saved);
+            initial.restore(saved)?;
         }
         if let Some((initial, saved)) = w.residents.as_mut().zip(self.residents) {
             initial.restore(saved);
@@ -463,4 +498,18 @@ fn rebuild_navigation(w: &mut World, water_frozen: bool) {
     }
     nav.set_winter_freeze(water_frozen);
     w.nav = nav;
+}
+
+#[cfg(test)]
+mod audit_tests {
+    use crate::engine::audit::desktop;
+
+    #[test]
+    fn audit_ii_p0_3_saved_map_and_fog_must_describe_the_same_grid() {
+        let engine = desktop(&["aegis_kingdom"]);
+        let mut image = engine.capture_save().expect("normal save");
+        assert!(image.validate_structure().is_ok());
+        image.config.map.width += 1;
+        assert!(image.validate_structure().is_err());
+    }
 }

@@ -1,12 +1,12 @@
 use empire_contracts::generated::{RulesetId, SimCommand};
 
-use super::Engine;
+use super::{AiStage, Engine};
 
 impl Engine {
     pub(super) fn desktop_commands(
         &mut self,
         external: &[SimCommand],
-        observe: Option<&(dyn Fn(i32, bool) + Sync)>,
+        observe: Option<&(dyn Fn(i32, AiStage, bool) + Sync)>,
     ) -> Vec<SimCommand> {
         let world = &mut self.world;
         if world.config.ruleset != Some(RulesetId::DesktopV1) || world.game_over.is_some() {

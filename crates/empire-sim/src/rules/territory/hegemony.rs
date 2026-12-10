@@ -120,7 +120,7 @@ impl Hegemony {
         world: &World,
         regions: &[Region],
         occupied_permille: i32,
-    ) -> BTreeMap<(i32, u32, u32), i32> {
+    ) -> BTreeMap<(i32, usize, usize), i32> {
         let guarded_regions: BTreeMap<_, _> = regions
             .iter()
             .enumerate()
@@ -176,7 +176,8 @@ impl Hegemony {
             // pathfinding can leave a Trading cart stationary before its next exchange.
             if working && route.last_leg.len() >= 2 {
                 // A complete guarded route is worth its weakest stretch. Neither
-                // multiple occupied districts nor extra carts stack discounts.
+                // multiple occupied districts nor extra markets on the same
+                // pair of districts stack partial routes.
                 let weight = route
                     .last_leg
                     .iter()
@@ -184,11 +185,7 @@ impl Hegemony {
                     .min()
                     .unwrap_or(0);
                 if weight > 0 {
-                    let key = (
-                        cart.owner_id,
-                        home_id.min(remote_id),
-                        home_id.max(remote_id),
-                    );
+                    let key = (cart.owner_id, home.min(remote), home.max(remote));
                     let best = guarded_routes.entry(key).or_insert(0);
                     *best = (*best).max(weight);
                 }
@@ -228,7 +225,7 @@ impl Hegemony {
             }
             let progress = self.seats.entry(seat).or_default();
             let route_weight: i64 = guarded_routes
-                .range((seat, 0, 0)..=(seat, u32::MAX, u32::MAX))
+                .range((seat, 0, 0)..=(seat, usize::MAX, usize::MAX))
                 .map(|(_, &weight)| i64::from(weight))
                 .sum();
             progress.guarded_routes = (route_weight / 1000) as i32;

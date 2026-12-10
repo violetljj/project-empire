@@ -461,9 +461,9 @@ export const DesktopMechanicCommandSchema = z.discriminatedUnion('type', [
   order.extend({ type: z.literal('refit_unit'), entityId: entityKey, buildingId: entityKey, toDefId: definitionId }),
   order.extend({ type: z.literal('redeem_captive'), entityId: positive.max(0xffff_ffff), mode: z.enum(['resources', 'labor']) }),
   order.extend({ type: z.literal('hire_mercenaries'), buildingId: positive, offerId: definitionId, round: nonnegative }),
-  order.extend({ type: z.literal('pack_building'), entityId: positive }),
-  order.extend({ type: z.literal('unpack_building'), entityId: positive, tileX: nonnegative, tileY: nonnegative }),
-  order.extend({ type: z.literal('slaughter_herd'), buildingId: positive, livestockIds: z.array(positive).min(1) }),
+  order.extend({ type: z.literal('pack_building'), entityId: entityKey }),
+  order.extend({ type: z.literal('unpack_building'), entityId: entityKey, tileX: nonnegative.max(255), tileY: nonnegative.max(255) }),
+  order.extend({ type: z.literal('slaughter_herd'), buildingId: entityKey, livestockIds: z.array(positive.max(0x7fff_ffff)).min(1).max(1024) }),
   order.extend({ type: z.literal('select_age_branch'), targetAge: AdvancingAgeSchema, branchId: definitionId }),
 ]);
 export type DesktopMechanicCommand = z.infer<typeof DesktopMechanicCommandSchema>;

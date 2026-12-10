@@ -93,15 +93,19 @@ impl LastSeen {
 }
 
 pub(super) fn live_actor(world: &World, viewer: i32, actor: &Entity) -> bool {
-    if !world.render_visible(viewer, actor) {
-        return false;
+    // Hidden buildings and resources are published from LastSeen instead. Reject
+    // them before the general visibility query, which accepts explored scenery.
+    if viewer != -1
+        && world.flags.reveal_mode != RevealMode::Visible
+        && memory_kind(world.get_def_for_entity(actor).kind)
+        && !own_or_allied(world, viewer, actor.owner_id)
+    {
+        let [x, z] = tile_of(actor.x, actor.y);
+        if !world.is_visible(viewer, x, z) {
+            return false;
+        }
     }
-    let [x, z] = tile_of(actor.x, actor.y);
-    viewer == -1
-        || world.flags.reveal_mode == RevealMode::Visible
-        || own_or_allied(world, viewer, actor.owner_id)
-        || world.is_visible(viewer, x, z)
-        || !memory_kind(world.get_def_for_entity(actor).kind)
+    world.render_visible(viewer, actor)
 }
 
 // The simulation's player view allows orders to surveyed resources. The

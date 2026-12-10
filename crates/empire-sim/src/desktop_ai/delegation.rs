@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::math::StateHasher;
 
-use super::{diplomacy, economy, military};
+use super::{difficulty::Profile, diplomacy, economy, military};
 
 const MODULES: [Module; 3] = [Module::Economy, Module::Military, Module::Diplomacy];
 const ALL: u8 = 0b111;
@@ -60,12 +60,20 @@ impl Delegation {
         }
     }
 
-    pub(super) fn ready(&self, tick: u32, seat: i32, configured_ai: bool) -> DesktopDelegation {
+    pub(super) fn ready(
+        &self,
+        tick: u32,
+        seat: i32,
+        configured_ai: bool,
+        profile: Profile,
+    ) -> DesktopDelegation {
         let active = self.view(seat, configured_ai);
         DesktopDelegation {
-            economy: active.economy && beat(Module::Economy, tick, seat),
-            military: active.military && beat(Module::Military, tick, seat),
-            diplomacy: active.diplomacy && beat(Module::Diplomacy, tick, seat),
+            economy: active.economy && economy::decision_beat_at(tick, seat, profile.economy_ticks),
+            military: active.military
+                && military::decision_beat_at(tick, seat, profile.military_ticks),
+            diplomacy: active.diplomacy
+                && diplomacy::decision_beat_at(tick, seat, profile.diplomacy_ticks),
         }
     }
 

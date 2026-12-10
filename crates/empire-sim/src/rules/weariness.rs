@@ -17,42 +17,40 @@ impl World {
         if !(self.tick + 1).is_multiple_of(EXPEDITION_INTERVAL) || self.treaty_remaining_ticks > 0 {
             return due;
         }
-        let (Some(territory), Some(regiments)) = (&self.territory, &self.regiments) else {
+        let Some(territory) = &self.territory else {
             return due;
         };
         let policy = territory.occupation_rules();
         if policy.expedition_weariness_per_pop == 0 || policy.expedition_weariness_cap == 0 {
             return due;
         }
-        for group in regiments.groups.values() {
-            let seat = &self.players[&group.owner];
+        for unit in self
+            .entities
+            .iter()
+            .filter(|unit| super::territory::military(self, unit))
+        {
+            let Some(seat) = self.players.get(&unit.owner_id) else {
+                continue;
+            };
             let cap = policy
                 .expedition_weariness_cap
                 .min(100 - seat.war_weariness);
-            if seat.defeated || cap == 0 || due.get(&group.owner) == Some(&cap) {
+            if seat.defeated || cap == 0 || due.get(&unit.owner_id) == Some(&cap) {
                 continue;
             }
-            for member in group.living(self).filter(|e| e.garrisoned_in_id.is_none()) {
-                let Some(owner) = territory.owner_at_position(&self.map, member.x, member.y) else {
-                    continue;
-                };
-                let defender = &self.players[&owner];
-                if defender.defeated
-                    || !hostile(seat, defender)
-                    || has_truce(seat, owner, self.tick)
-                {
-                    continue;
-                }
-                let pop = self.get_def_for_entity(member).population_cost;
-                if pop > 0 {
-                    let pending = due.entry(group.owner).or_insert(0_i32);
-                    *pending = pending
-                        .saturating_add(pop.saturating_mul(policy.expedition_weariness_per_pop))
-                        .min(cap);
-                    if *pending == cap {
-                        break;
-                    }
-                }
+            let Some(owner) = territory.owner_at_position(&self.map, unit.x, unit.y) else {
+                continue;
+            };
+            let defender = &self.players[&owner];
+            if defender.defeated || !hostile(seat, defender) || has_truce(seat, owner, self.tick) {
+                continue;
+            }
+            let pop = self.get_def_for_entity(unit).population_cost;
+            if pop > 0 {
+                let pending = due.entry(unit.owner_id).or_insert(0_i32);
+                *pending = pending
+                    .saturating_add(pop.saturating_mul(policy.expedition_weariness_per_pop))
+                    .min(cap);
             }
         }
         due
@@ -61,10 +59,10 @@ impl World {
 
 pub fn record_war_loss(owner: &mut Player, def: &EntityDef) {
     let loss = if owner.regional_war {
-        if def.kind == EntityKind::Unit && def.tags.iter().any(|tag| tag == "military") {
-            def.population_cost
-        } else {
-            0
+        match def.kind {
+            EntityKind::Unit if def.tags.iter().any(|tag| tag == "military") => def.population_cost,
+            EntityKind::Building if def.tags.iter().any(|tag| tag == "town_center") => 20,
+            _ => 0,
         }
     } else {
         match def.kind {

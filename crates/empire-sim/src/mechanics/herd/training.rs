@@ -1,4 +1,4 @@
-use empire_contracts::generated::EntityDef;
+use empire_contracts::generated::{EntityDef, LivestockCost};
 
 use crate::{engine::World, math::StateHasher};
 
@@ -11,20 +11,16 @@ fn reservable<'a>(
     livestock_def_id: &'a str,
     keep: Option<(u32, usize)>,
 ) -> impl Iterator<Item = u32> + 'a {
-    state
-        .pastures
-        .values()
-        .flat_map(|pasture| &pasture.animals)
-        .copied()
+    world
+        .entities
+        .iter()
+        .filter(move |e| e.owner_id == owner && e.hp > 0 && e.def_id == livestock_def_id)
+        .map(|e| e.id)
         .filter(move |&id| {
-            world
-                .entities
-                .get(id)
-                .is_some_and(|e| e.owner_id == owner && e.hp > 0 && e.def_id == livestock_def_id)
-                && !state
-                    .livestock_orders
-                    .iter()
-                    .any(|(key, animals)| Some(*key) != keep && animals.contains(&id))
+            !state
+                .livestock_orders
+                .iter()
+                .any(|(key, animals)| Some(*key) != keep && animals.contains(&id))
                 && !state
                     .slaughter
                     .values()
@@ -38,6 +34,30 @@ pub(crate) fn reservable_count(world: &World, owner: i32, livestock_def_id: &str
     })
 }
 
+pub(crate) fn livestock_cost<'a>(
+    world: &'a World,
+    owner: i32,
+    def: &'a EntityDef,
+) -> Option<&'a LivestockCost> {
+    world.mechanics.as_ref()?;
+    rules(world, owner)
+        .and_then(|rules| rules.livestock_costs.get(&def.id))
+        .or(def.livestock_cost.as_ref())
+}
+
+pub(crate) fn reinforcement_animals(
+    world: &World,
+    owner: i32,
+    def_id: &str,
+    limit: usize,
+) -> Vec<u32> {
+    world.mechanics.as_ref().map_or_else(Vec::new, |state| {
+        reservable(world, state, owner, def_id, None)
+            .take(limit)
+            .collect()
+    })
+}
+
 pub(crate) fn reserve(
     world: &mut World,
     owner: i32,
@@ -45,11 +65,7 @@ pub(crate) fn reserve(
     index: usize,
     def: &EntityDef,
 ) -> bool {
-    let Some(cost) = rules(world, owner)
-        .and_then(|rules| rules.livestock_costs.get(&def.id))
-        .or(def.livestock_cost.as_ref())
-        .filter(|_| world.mechanics.is_some())
-    else {
+    let Some(cost) = livestock_cost(world, owner, def) else {
         return true;
     };
     let size = world

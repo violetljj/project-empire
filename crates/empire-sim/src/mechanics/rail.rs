@@ -94,8 +94,13 @@ fn install(
             line.tracks = route;
             line.returning = true;
             line.recovering = true;
+            return;
         }
-        return;
+        // The broken route cannot deliver its current load. Rejoin a valid line
+        // empty, rather than leaving a permanent loading reservation at the mine.
+        line.cargo = 0;
+        line.returning = false;
+        line.recovering = false;
     }
     if let Some((mine, route)) = layout.trace(w, w.entities.get(id).expect("foundry"), rule) {
         if line.tracks != route || line.mine != Some(mine) {

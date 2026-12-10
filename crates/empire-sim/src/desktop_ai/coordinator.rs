@@ -1,14 +1,22 @@
-use std::collections::{BTreeMap, BTreeSet};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    sync::OnceLock,
+};
 
 use empire_contracts::generated::{DesktopDelegation, EntityKind, SimCommand};
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    engine::{EngineError, PlayerView, World},
+    engine::{AiStage, EngineError, PlayerView, World},
     regiments::{Regiments, config::RegimentRules},
 };
 
-use super::{diplomacy, economy, military, military::recruitment, profiles::Profiles};
+use super::{
+    difficulty::{Budget, Profile},
+    diplomacy, economy, military,
+    military::recruitment,
+    profiles::Profiles,
+};
 use diplomacy::surrender::{self, Surrender};
 
 #[path = "hegemony/mod.rs"]
@@ -30,6 +38,14 @@ struct Seat {
     hegemony: hegemony::Controller,
     #[serde(default)]
     surrender: Surrender,
+    #[serde(default)]
+    budget: Budget,
+}
+
+struct DecisionBeat {
+    ready: DesktopDelegation,
+    release_army: bool,
+    profile: Profile,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -70,6 +86,7 @@ impl Coordinator {
                             world.config.victory_mode,
                         ),
                         surrender: Surrender::default(),
+                        budget: Budget::default(),
                     },
                 )
             })
@@ -82,129 +99,180 @@ impl Coordinator {
         world: &World,
         external: &[SimCommand],
         returned: &[i32],
-        observe: Option<&(dyn Fn(i32, bool) + Sync)>,
+        observe: Option<&(dyn Fn(i32, AiStage, bool) + Sync)>,
         overridden: impl Fn(i32) -> bool,
     ) -> Vec<SimCommand> {
         let Some(regiments) = world.regiments.as_ref() else {
             return Vec::new();
         };
         self.forget_manual_orders(external, regiments);
-        let jobs: Vec<_> =
-            self.seats
-                .iter_mut()
-                .filter_map(|(&owner, seat)| {
-                    let player = world.players.get(&owner)?;
-                    if player.defeated || overridden(owner) {
+        let jobs: Vec<_> = self
+            .seats
+            .iter_mut()
+            .filter_map(|(&owner, seat)| {
+                let player = world.players.get(&owner)?;
+                if player.defeated || overridden(owner) {
+                    return None;
+                }
+                // Observe only the seat's own forces every tick; a rebuilt
+                // producer or recruit must reset the clock between diplomacy beats.
+                if player.is_ai && world.territory.is_some() {
+                    let collapsed = player.war_weariness >= surrender::MIN_WEARINESS
+                        && !has_military_recovery(world, owner);
+                    seat.surrender.observe(world.tick, collapsed);
+                }
+                let profile = Profile::for_seat(&world.config.players, owner);
+                let ready = world
+                    .delegation
+                    .ready(world.tick, owner, player.is_ai, profile);
+                seat.hegemony.observe_trade(|id| {
+                    let cart = world.entities.get(id)?;
+                    if cart.owner_id != owner || cart.trade_leg.is_none() {
                         return None;
                     }
-                    // Observe only the seat's own forces every tick; a rebuilt
-                    // producer or recruit must reset the clock between diplomacy beats.
-                    if player.is_ai && world.territory.is_some() {
-                        let collapsed = player.war_weariness >= surrender::MIN_WEARINESS
-                            && !has_military_recovery(world, owner);
-                        seat.surrender.observe(world.tick, collapsed);
+                    let map = &world.map;
+                    let regions = map.territory.as_ref()?;
+                    let (x, y) = (cart.x.div_euclid(1000), cart.y.div_euclid(1000));
+                    let index = regions.tile_region_indices[(y * map.width + x) as usize];
+                    Some(regions.regions[index as usize].id.as_str())
+                });
+                let release_army = returned.binary_search(&owner).is_ok();
+                (ready.economy || ready.military || ready.diplomacy || release_army).then_some((
+                    owner,
+                    seat,
+                    player.is_ai,
+                    DecisionBeat {
+                        ready,
+                        release_army,
+                        profile,
+                    },
+                ))
+            })
+            .collect();
+        // Every eligible seat reads the same frozen world. Share only the ratings
+        // already published through PlayerView, without changing any seat's fog.
+        let ratings = OnceLock::new();
+        let run = |(owner, seat, configured_ai, beat): (i32, &mut Seat, bool, DecisionBeat)| {
+            let DecisionBeat {
+                ref ready,
+                profile,
+                release_army,
+            } = beat;
+            let limited = configured_ai && !release_army;
+            let remaining = if limited {
+                seat.budget
+                    .remaining(world.tick, profile.commands_per_minute)
+            } else {
+                u32::MAX
+            };
+            if remaining == 0 {
+                return Vec::new();
+            }
+            let diplomatic_beat = ready.diplomacy;
+            let protect_home = profile.protect_home(world.tick);
+            let river_military = (!protect_home && ready.military || diplomatic_beat)
+                && crate::mechanics::civilization_rules(world, owner).is_some_and(|r| {
+                    r.mechanics.capture.is_some()
+                        || r.mechanics.landing_buff.is_some()
+                        || diplomatic_beat && r.mechanics.subvert.is_some()
+                });
+            if let Some(observe) = observe {
+                observe(owner, AiStage::View, true);
+            }
+            let ratings = ratings.get_or_init(|| world.power_ratings());
+            let view = world
+                .player_view_with_ratings(owner, ratings)
+                .map(|mut view| {
+                    if ready.economy || river_military {
+                        view.desktop_city = economy::observe(world, &view);
                     }
-                    let ready = world.delegation.ready(world.tick, owner, player.is_ai);
-                    seat.hegemony.observe_trade(|id| {
-                        let cart = world.entities.get(id)?;
-                        if cart.owner_id != owner || cart.trade_leg.is_none() {
-                            return None;
-                        }
-                        let map = &world.map;
-                        let regions = map.territory.as_ref()?;
-                        let (x, y) = (cart.x.div_euclid(1000), cart.y.div_euclid(1000));
-                        let index = regions.tile_region_indices[(y * map.width + x) as usize];
-                        Some(regions.regions[index as usize].id.as_str())
-                    });
-                    let release_army = returned.binary_search(&owner).is_ok();
-                    (ready.economy || ready.military || ready.diplomacy || release_army)
-                        .then_some((owner, seat, ready, release_army))
-                })
-                .collect();
-        let run =
-            |(owner, seat, ready, release_army): (i32, &mut Seat, DesktopDelegation, bool)| {
-                let diplomatic_beat = ready.diplomacy;
-                let river_military = (ready.military || diplomatic_beat)
-                    && crate::mechanics::civilization_rules(world, owner).is_some_and(|r| {
-                        r.mechanics.capture.is_some()
-                            || r.mechanics.landing_buff.is_some()
-                            || diplomatic_beat && r.mechanics.subvert.is_some()
-                    });
-                let view = if ready.economy || river_military {
-                    world.desktop_player_view(owner)
-                } else {
-                    world.player_view(owner)
-                };
-                view.map_or_else(Vec::new, |mut view| {
                     if ready.military
                         && !ready.economy
-                        && recruitment::should_recruit(view.tick, owner)
+                        && recruitment::should_recruit(view.tick, owner, profile)
                     {
                         view.desktop_recruits = recruitment::observe(world, &view);
                     }
-                    if let Some(observe) = observe {
-                        observe(owner, true);
-                    }
-                    let protect_official = ready.economy && view.military_delegated;
-                    let visible_blockers = if ready.military {
-                        let specialist = crate::mechanics::civilization_rules(world, owner)
-                            .is_some_and(|rules| {
-                                rules.mechanics.ward.is_some()
-                                    || rules.mechanics.mercenary.is_some()
-                                    || rules.mechanics.district.is_some()
-                                    || rules.mechanics.rail.is_some()
-                            });
-                        (specialist || seat.hegemony.needs_late_reconnaissance(&view))
-                            .then(|| world.visible_region_blockers(owner).collect::<Vec<_>>())
-                    } else {
-                        None
-                    };
-                    let mut commands = hegemony::decide(
-                        seat,
-                        &view,
-                        &regiments.rules,
-                        ready.clone(),
-                        release_army,
-                        visible_blockers.as_deref(),
-                        world
-                            .delegation
-                            .view(owner, world.players[&owner].is_ai)
-                            .diplomacy,
-                    );
-                    if ready.economy && view.military_delegated && world.players[&owner].is_ai {
-                        seat.hegemony.keep_exit(&view, &mut commands);
-                    }
-                    if protect_official && let Some(escort) = economy::ward::protect(&view) {
-                        seat.military_orders.extend(order_recipients(&escort));
-                        commands.push(escort);
-                    }
+                    view
+                });
+            if let Some(observe) = observe {
+                observe(owner, AiStage::View, false);
+            }
+            view.map_or_else(Vec::new, |view| {
+                if let Some(observe) = observe {
+                    observe(owner, AiStage::Planning, true);
+                }
+                // Commit whole command batches. A declined stance/march pair or
+                // training order must not update the corresponding plan or cooldown.
+                let saved_budget = std::mem::take(&mut seat.budget);
+                let previous = limited.then(|| seat.clone());
+                let protect_official = ready.economy && view.military_delegated;
+                let visible_blockers = if ready.military && !protect_home {
+                    let specialist = crate::mechanics::civilization_rules(world, owner)
+                        .is_some_and(|rules| {
+                            rules.mechanics.ward.is_some()
+                                || rules.mechanics.mercenary.is_some()
+                                || rules.mechanics.district.is_some()
+                                || rules.mechanics.rail.is_some()
+                        });
+                    (specialist || seat.hegemony.needs_late_reconnaissance(&view))
+                        .then(|| world.visible_region_blockers(owner).collect::<Vec<_>>())
+                } else {
+                    None
+                };
+                let mut commands = hegemony::decide(
+                    seat,
+                    &view,
+                    &regiments.rules,
+                    &beat,
+                    visible_blockers.as_deref(),
+                    world
+                        .delegation
+                        .view(owner, world.players[&owner].is_ai)
+                        .diplomacy,
+                );
+                if ready.economy && view.military_delegated && world.players[&owner].is_ai {
+                    seat.hegemony.keep_exit(&view, &mut commands);
+                }
+                if protect_official && let Some(escort) = economy::ward::protect(&view) {
+                    seat.military_orders.extend(order_recipients(&escort));
+                    commands.push(escort);
+                }
+                if !protect_home {
                     seat.river.orders(
                         &view,
                         &mut commands,
                         &mut seat.military_orders,
                         diplomatic_beat,
                     );
-                    let reserved = seat.home_defense.orders(
-                        &view,
-                        ready.economy,
-                        diplomatic_beat,
-                        &mut commands,
-                    );
-                    if !reserved.is_empty() {
-                        seat.military_orders.extend(reserved);
+                }
+                let reserved =
+                    seat.home_defense
+                        .orders(&view, ready.economy, diplomatic_beat, &mut commands);
+                if !reserved.is_empty() {
+                    seat.military_orders.extend(reserved);
+                }
+                if diplomatic_beat {
+                    let own_offers = world.terms_offers.values().filter(|offer| {
+                        offer.from_player_id == owner || offer.to_player_id == owner
+                    });
+                    seat.surrender.plan(&view, own_offers, &mut commands);
+                }
+                if let Some(observe) = observe {
+                    observe(owner, AiStage::Planning, false);
+                }
+                seat.budget = saved_budget;
+                if let Some(previous) = previous {
+                    if commands.len() > remaining as usize {
+                        let budget = std::mem::take(&mut seat.budget);
+                        *seat = previous;
+                        seat.budget = budget;
+                        return Vec::new();
                     }
-                    if diplomatic_beat {
-                        let own_offers = world.terms_offers.values().filter(|offer| {
-                            offer.from_player_id == owner || offer.to_player_id == owner
-                        });
-                        seat.surrender.plan(&view, own_offers, &mut commands);
-                    }
-                    if let Some(observe) = observe {
-                        observe(owner, false);
-                    }
-                    commands
-                })
-            };
+                    seat.budget.record(view.tick, commands.len() as u32);
+                }
+                commands
+            })
+        };
         let orders = if jobs.len() <= 1 || crate::batch::is_single_threaded() {
             jobs.into_iter().flat_map(run).collect()
         } else {
@@ -271,11 +339,16 @@ impl Seat {
         &mut self,
         view: &PlayerView,
         rules: &RegimentRules,
-        ready: DesktopDelegation,
-        release_army: bool,
+        beat: &DecisionBeat,
     ) -> Vec<SimCommand> {
+        let DecisionBeat {
+            ready,
+            release_army,
+            profile,
+        } = beat;
+        let protect_home = profile.protect_home(view.tick);
         let mut commands = Vec::new();
-        if release_army {
+        if *release_army {
             self.military.reset_orders();
             let owned = |id| {
                 view.own_entities
@@ -296,7 +369,7 @@ impl Seat {
         }
         let mut raid = None;
         if ready.economy {
-            for order in self.economy.decide(view) {
+            for order in self.economy.decide_at(view, protect_home) {
                 if matches!(order, SimCommand::AttackTarget { .. }) {
                     // The economy identifies profitable raids. The military deputy owns combat
                     // orders and hands their units back when the player reclaims the army.
@@ -319,13 +392,13 @@ impl Seat {
             commands.push(order);
         }
         if ready.military {
-            let result = self.military.decide(view, rules);
+            let result = self.military.decide_at(view, rules, *profile);
             if !view.desktop_recruits.is_empty()
                 && !result
                     .commands
                     .iter()
                     .any(|order| matches!(order, SimCommand::Reinforce { .. }))
-                && let Some(train) = recruitment::train(view, rules)
+                && let Some(train) = recruitment::train(view, rules, *profile)
             {
                 commands.push(train);
             }

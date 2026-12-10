@@ -344,3 +344,32 @@ fn saved_levies_and_bribed_units_replay_each_standard_command_once() {
     }
     assert_eq!(live.state_hash(), restored.state_hash());
 }
+
+#[test]
+fn audit_i_p1_17_defection_cannot_overfill_population() {
+    let mut engine = fixture();
+    let w = engine.world_mut();
+    let camp = spawn(w, "barracks", 1, 10, 10);
+    assert_eq!(regiments::spawn_trained(w, camp, 1, "spearman"), Some(true));
+    let group = w
+        .regiments
+        .as_ref()
+        .unwrap()
+        .groups
+        .values()
+        .next()
+        .unwrap()
+        .clone();
+    for &id in group.members.iter().skip(1) {
+        w.entities.get_mut(id).unwrap().hp = 0;
+    }
+    let id = group.members[0];
+    let seat = w.players.get_mut(&0).unwrap();
+    let cap = seat.population_cap;
+    seat.population_cap = seat.population;
+    assert!(execute(w, 0, SubvertMode::Defect, Some(id), None, None).is_err());
+    assert_eq!(w.entities.get(id).unwrap().owner_id, 1);
+    w.players.get_mut(&0).unwrap().population_cap = cap;
+    execute(w, 0, SubvertMode::Defect, Some(id), None, None).unwrap();
+    assert_eq!(w.entities.get(id).unwrap().owner_id, 0);
+}

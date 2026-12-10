@@ -43,7 +43,11 @@ impl Residents {
                 continue;
             }
             if role == Role::Militia
-                && !world.change_resident_definition(id, &self.rules.militia_def_id)
+                && (!crate::economy::unit_available(
+                    world,
+                    &world.players[&owner],
+                    &self.rules.militia_def_id,
+                ) || !world.change_resident_definition(id, &self.rules.militia_def_id))
             {
                 continue;
             }
@@ -69,17 +73,22 @@ impl Residents {
             let Some((current, role)) = person.draft else {
                 continue;
             };
-            if current != group
-                || person.owner != owner
-                || role == Role::Militia
-                    && !world.change_resident_definition(id, &self.rules.resident_def_id)
-            {
+            if current != group || person.owner != owner {
                 continue;
             }
-            let Some(actor) = world.entities.get_mut(id) else {
+            let Some(actor) = world.entities.get(id) else {
                 continue;
             };
-            clear(actor);
+            if role != Role::Militia || actor.def_id == self.rules.militia_def_id {
+                if role == Role::Militia
+                    && !world.change_resident_definition(id, &self.rules.resident_def_id)
+                {
+                    continue;
+                }
+                clear(world.entities.get_mut(id).expect("draft member exists"));
+            }
+            // Older saves can contain drafted people already refitted to another unit.
+            // Clear the draft without changing that unit's identity or orders.
             person.draft = None;
             person.state = ResidentState::Idle;
             released = true;

@@ -136,6 +136,7 @@ pub fn catalog(bytes: &[u8]) -> io::Result<Vec<MapSkeletonDef>> {
     serde_json::from_slice(bytes).map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))
 }
 
+// Scripted scenarios and headless tools retain their registry-selected ruleset.
 pub(crate) fn opening(
     registry: &[u8],
     catalog_bytes: &[u8],
@@ -281,6 +282,15 @@ fn match_players(
     Ok(players)
 }
 
+pub(super) fn skirmish_ruleset(selection: Result<&str, &env::VarError>) -> io::Result<RulesetId> {
+    match selection {
+        // Engine::new installs the bundled desktop overlay even for a base registry.
+        Err(env::VarError::NotPresent) | Ok("desktop_v1") => Ok(RulesetId::DesktopV1),
+        Ok("legacy") => Ok(RulesetId::Legacy),
+        _ => Err(invalid("EMPIRE_RULESET must be legacy or desktop_v1")),
+    }
+}
+
 /// Boots a fresh session; the old session stays usable if loading or generation fails.
 pub fn spawn(
     registry: &[u8],
@@ -289,19 +299,16 @@ pub fn spawn(
     speed: SimSpeed,
     paused: bool,
 ) -> io::Result<(HostRuntime, BattlefieldMap)> {
-    let ruleset = match env::var("EMPIRE_RULESET").as_deref() {
-        Err(env::VarError::NotPresent) => None,
-        Ok("legacy") => Some(RulesetId::Legacy),
-        Ok("desktop_v1") => Some(RulesetId::DesktopV1),
-        _ => {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidInput,
-                "EMPIRE_RULESET must be legacy or desktop_v1",
-            ));
-        }
+    let selected = skirmish_ruleset(env::var("EMPIRE_RULESET").as_deref())?;
+    let (registry, config) = opening_with_ruleset(registry, catalog, settings, Some(selected))?;
+    let ruleset = if selected == RulesetId::DesktopV1 {
+        "desktop_v1"
+    } else {
+        "legacy"
     };
-    let (registry, config) = opening_with_ruleset(registry, catalog, settings, ruleset)?;
-    spawn_engine(registry, config, speed, paused)
+    spawn_engine(registry, config, speed, paused).inspect(|_| {
+        tracing::info!(ruleset, "Opening skirmish ruleset");
+    })
 }
 
 #[cfg(test)]
