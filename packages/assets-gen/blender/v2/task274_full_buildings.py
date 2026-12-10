@@ -9,7 +9,7 @@ from task271_desert_kit import wall
 from task274_pilot_buildings import bulged_stave_wall, shield
 
 
-DEFENSE = {"castle","field_stakes","harbor_fort","keep_tower","outpost","palisade_gate",
+DEFENSE = {"field_stakes","harbor_fort","keep_tower","outpost","palisade_gate",
            "palisade_wall","stone_bastion","stone_gate","stone_wall","watch_tower"}
 CRAFT = {"arsenal","blacksmith","forge","iron_rail_depot","mill","obsidian_forge","siege_workshop","steam_foundry"}
 YARDS = {"archery_range","barracks","farm","lumber_camp","market","mining_camp","war_camp"}
@@ -223,7 +223,7 @@ def fortify(a,role):
             box("Clear gateway lintel",(0,0,.46),(w*.555,d*.29,.092),a.cut)
         a.flag(0,-d*.254,.465,.111)
     else:
-        keep=role in {"castle","stone_bastion","harbor_fort"}
+        keep=role in {"stone_bastion","harbor_fort"}
         a.hall(0,.077*d,w*(.746 if keep else .65),d*(.60 if keep else .65),.067,
                (.79 if keep else .54)+min(.4,.058*w),roof="flat")
         h=.821+min(.631,.147*w)
@@ -317,4 +317,8 @@ def yard(a,role):
 
 
 def build(style,role,footprint,work):
+    if role == "castle":
+        from regional_castles import build_castle
+        build_castle(style, footprint, work)
+        return
     Site(style,footprint,work).architecture(role)
