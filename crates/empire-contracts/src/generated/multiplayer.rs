@@ -6,6 +6,7 @@ use super::AgeId;
 use super::RevealMode;
 use super::SimCommand;
 use super::StartingResourcesMode;
+use super::U32;
 use super::VictoryMode;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -163,14 +164,14 @@ pub enum ClientNetMessage {
     },
     #[serde(rename = "turn_commands")]
     TurnCommands {
-        turn: u32,
+        turn: U32,
         commands: Vec<SimCommand>,
     },
     #[serde(rename = "hash_report")]
     HashReport {
-        tick: u32,
+        tick: U32,
         #[serde(rename = "stateHash")]
-        state_hash: u32,
+        state_hash: U32,
     },
     #[serde(rename = "ping")]
     Ping {
@@ -230,9 +231,9 @@ pub struct LockstepCommand {
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct LockstepTurnBundle {
-    pub turn: u32,
+    pub turn: U32,
     #[serde(rename = "startTick")]
-    pub start_tick: u32,
+    pub start_tick: U32,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub ticks: Option<u32>,
     pub commands: Vec<LockstepCommand>,
@@ -418,7 +419,7 @@ pub enum ServerNetMessage {
         reconnect_token: String,
         bundles: Vec<LockstepTurnBundle>,
         #[serde(rename = "currentTurn")]
-        current_turn: u32,
+        current_turn: U32,
     },
     #[serde(rename = "turn_bundle")]
     TurnBundle {
@@ -435,7 +436,7 @@ pub enum ServerNetMessage {
     },
     #[serde(rename = "desync_detected")]
     DesyncDetected {
-        tick: u32,
+        tick: U32,
         hashes: std::collections::BTreeMap<String, u32>,
     },
     #[serde(rename = "player_disconnected")]

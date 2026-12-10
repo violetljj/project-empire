@@ -50,6 +50,8 @@ export function childName(owner: string, key: string): string {
 export function integerType(path: readonly string[]): string {
   const [root] = path;
   const field = path.at(-1) ?? '';
+  // A shared wire integer is emitted at its own root, without the tick/hash field name.
+  if (root === 'U32') return 'u32';
   if (field === 'seed') {
     // JS seeds permit any safe signed integer, including the full unsigned 32-bit range.
     return 'i64';
