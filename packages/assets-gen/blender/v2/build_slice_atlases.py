@@ -71,7 +71,7 @@ WORKSHOPS.update({
 })
 
 
-def build(entry, root, work):
+def build(entry, root, work, *, density=.20):
     identity = entry["id"]
     footprint = entry["footprintTiles"]
     limit = 25_000 if entry["category"] == "building_landmark" else 8_000
@@ -125,7 +125,7 @@ def build(entry, root, work):
     export_glb(source)
     verify_glb(source, limit, has_baked_geometry=True)
     packed = work / source.name
-    atlas_building(source, packed, density=.20)
+    atlas_building(source, packed, density=density)
     if bounded_atlas:
         limit_material_atlases(packed)
     doc = glb_document(packed)
