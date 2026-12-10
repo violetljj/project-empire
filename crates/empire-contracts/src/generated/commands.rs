@@ -8,6 +8,7 @@ use super::CampaignDirectiveKind;
 use super::CombatStance;
 use super::DiplomaticStance;
 use super::FormationType;
+use super::I32;
 use super::ResourceBundle;
 use super::ResourceType;
 use super::RulesetId;
@@ -193,8 +194,8 @@ pub enum SimCommandSetDelegationModule {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct SimCommandSetCampaignDirectiveDirective {
     pub kind: CampaignDirectiveKind,
-    pub x: i32,
-    pub y: i32,
+    pub x: I32,
+    pub y: I32,
     #[serde(rename = "radiusTiles", skip_serializing_if = "Option::is_none")]
     pub radius_tiles: Option<i32>,
     #[serde(rename = "retreatLossPct", skip_serializing_if = "Option::is_none")]
@@ -370,7 +371,7 @@ pub enum SimCommand {
         #[serde(rename = "lineEnd", skip_serializing_if = "Option::is_none")]
         line_end: Option<Vec2i>,
         #[serde(rename = "facingMilliDeg", skip_serializing_if = "Option::is_none")]
-        facing_milli_deg: Option<i32>,
+        facing_milli_deg: Option<I32>,
     },
     #[serde(rename = "attack_move")]
     AttackMove {
@@ -386,7 +387,7 @@ pub enum SimCommand {
         #[serde(rename = "lineEnd", skip_serializing_if = "Option::is_none")]
         line_end: Option<Vec2i>,
         #[serde(rename = "facingMilliDeg", skip_serializing_if = "Option::is_none")]
-        facing_milli_deg: Option<i32>,
+        facing_milli_deg: Option<I32>,
     },
     #[serde(rename = "attack_target")]
     AttackTarget {

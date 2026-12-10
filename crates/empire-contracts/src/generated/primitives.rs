@@ -237,6 +237,8 @@ pub struct HistoricalLandmark {
     pub player_ids: Vec<i32>,
 }
 
+pub type I32 = i32;
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub enum RegimentArchetype {
     #[serde(rename = "spear")]
@@ -377,17 +379,19 @@ pub enum TurretUpgradeId {
     Cannon,
 }
 
+pub type U32 = u32;
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Vec2i {
-    pub x: i32,
-    pub y: i32,
+    pub x: I32,
+    pub y: I32,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Vec3i {
-    pub x: i32,
-    pub y: i32,
-    pub z: i32,
+    pub x: I32,
+    pub y: I32,
+    pub z: I32,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]

@@ -1,6 +1,6 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
-  "$comment": "Source SHA-256 30eb37c5112200deeb6330497680f477a82bb68f9c76d371d06786fed4ea5c1b",
+  "$comment": "Source SHA-256 64d51e382bafa7c87c8d5f09d0b84a00e4430b85f7b7a0e7918eb70aa81508d0",
   "definitions": {
     "AgeId": {
       "type": "string",
@@ -293,6 +293,11 @@
       ],
       "additionalProperties": false
     },
+    "I32": {
+      "type": "integer",
+      "minimum": -2147483648,
+      "maximum": 2147483647
+    },
     "RegimentArchetype": {
       "type": "string",
       "enum": [
@@ -459,14 +464,19 @@
         "cannon"
       ]
     },
+    "U32": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 4294967295
+    },
     "Vec2i": {
       "type": "object",
       "properties": {
         "x": {
-          "type": "integer"
+          "$ref": "#/definitions/I32"
         },
         "y": {
-          "type": "integer"
+          "$ref": "#/definitions/I32"
         }
       },
       "required": [
@@ -479,13 +489,13 @@
       "type": "object",
       "properties": {
         "x": {
-          "type": "integer"
+          "$ref": "#/definitions/I32"
         },
         "y": {
-          "type": "integer"
+          "$ref": "#/definitions/I32"
         },
         "z": {
-          "type": "integer"
+          "$ref": "#/definitions/I32"
         }
       },
       "required": [
@@ -3925,7 +3935,8 @@
             },
             "entityId": {
               "type": "integer",
-              "minimum": 1
+              "minimum": 1,
+              "maximum": 4294967295
             }
           },
           "required": [
@@ -3952,15 +3963,18 @@
             },
             "entityId": {
               "type": "integer",
-              "minimum": 1
+              "minimum": 1,
+              "maximum": 4294967295
             },
             "tileX": {
               "type": "integer",
-              "minimum": 0
+              "minimum": 0,
+              "maximum": 255
             },
             "tileY": {
               "type": "integer",
-              "minimum": 0
+              "minimum": 0,
+              "maximum": 255
             }
           },
           "required": [
@@ -3989,15 +4003,18 @@
             },
             "buildingId": {
               "type": "integer",
-              "minimum": 1
+              "minimum": 1,
+              "maximum": 4294967295
             },
             "livestockIds": {
               "type": "array",
               "items": {
                 "type": "integer",
-                "minimum": 1
+                "minimum": 1,
+                "maximum": 2147483647
               },
-              "minItems": 1
+              "minItems": 1,
+              "maxItems": 1024
             }
           },
           "required": [
@@ -5822,7 +5839,8 @@
             },
             "entityId": {
               "type": "integer",
-              "minimum": 1
+              "minimum": 1,
+              "maximum": 4294967295
             }
           },
           "required": [
@@ -5849,15 +5867,18 @@
             },
             "entityId": {
               "type": "integer",
-              "minimum": 1
+              "minimum": 1,
+              "maximum": 4294967295
             },
             "tileX": {
               "type": "integer",
-              "minimum": 0
+              "minimum": 0,
+              "maximum": 255
             },
             "tileY": {
               "type": "integer",
-              "minimum": 0
+              "minimum": 0,
+              "maximum": 255
             }
           },
           "required": [
@@ -5886,15 +5907,18 @@
             },
             "buildingId": {
               "type": "integer",
-              "minimum": 1
+              "minimum": 1,
+              "maximum": 4294967295
             },
             "livestockIds": {
               "type": "array",
               "items": {
                 "type": "integer",
-                "minimum": 1
+                "minimum": 1,
+                "maximum": 2147483647
               },
-              "minItems": 1
+              "minItems": 1,
+              "maxItems": 1024
             }
           },
           "required": [
@@ -5941,7 +5965,8 @@
           "properties": {
             "playerId": {
               "type": "integer",
-              "minimum": 0
+              "minimum": 0,
+              "maximum": 2147483647
             },
             "queued": {
               "type": "boolean",
@@ -5949,8 +5974,9 @@
             },
             "buildingId": {
               "type": "integer",
-              "exclusiveMinimum": 0,
-              "maximum": 4294967295
+              "minimum": 0,
+              "maximum": 4294967295,
+              "exclusiveMinimum": 0
             },
             "type": {
               "type": "string",
@@ -5975,7 +6001,8 @@
           "properties": {
             "playerId": {
               "type": "integer",
-              "minimum": 0
+              "minimum": 0,
+              "maximum": 2147483647
             },
             "queued": {
               "type": "boolean",
@@ -5983,8 +6010,9 @@
             },
             "buildingId": {
               "type": "integer",
-              "exclusiveMinimum": 0,
-              "maximum": 4294967295
+              "minimum": 0,
+              "maximum": 4294967295,
+              "exclusiveMinimum": 0
             },
             "type": {
               "type": "string",
@@ -6007,7 +6035,8 @@
           "properties": {
             "playerId": {
               "type": "integer",
-              "minimum": 0
+              "minimum": 0,
+              "maximum": 2147483647
             },
             "queued": {
               "type": "boolean",
@@ -6022,8 +6051,9 @@
             },
             "radius": {
               "type": "integer",
-              "exclusiveMinimum": 0,
-              "maximum": 2147483647
+              "minimum": -2147483648,
+              "maximum": 256000,
+              "exclusiveMinimum": 0
             },
             "role": {
               "type": "string",
@@ -6047,7 +6077,8 @@
           "properties": {
             "playerId": {
               "type": "integer",
-              "minimum": 0
+              "minimum": 0,
+              "maximum": 2147483647
             },
             "queued": {
               "type": "boolean",
@@ -6059,8 +6090,9 @@
             },
             "draftGroupId": {
               "type": "integer",
-              "exclusiveMinimum": 0,
-              "maximum": 2147483647
+              "minimum": -2147483648,
+              "maximum": 2147483647,
+              "exclusiveMinimum": 0
             }
           },
           "required": [
@@ -6075,7 +6107,8 @@
           "properties": {
             "playerId": {
               "type": "integer",
-              "minimum": 0
+              "minimum": 0,
+              "maximum": 2147483647
             },
             "queued": {
               "type": "boolean",
@@ -6087,8 +6120,9 @@
             },
             "regimentId": {
               "type": "integer",
-              "exclusiveMinimum": 0,
-              "maximum": 2147483647
+              "minimum": -2147483648,
+              "maximum": 2147483647,
+              "exclusiveMinimum": 0
             }
           },
           "required": [
@@ -6103,7 +6137,8 @@
           "properties": {
             "playerId": {
               "type": "integer",
-              "minimum": 0
+              "minimum": 0,
+              "maximum": 2147483647
             },
             "queued": {
               "type": "boolean",
@@ -6117,9 +6152,12 @@
               "type": "array",
               "items": {
                 "type": "integer",
-                "minimum": 1
+                "minimum": 0,
+                "maximum": 4294967295,
+                "exclusiveMinimum": 0
               },
-              "minItems": 1
+              "minItems": 1,
+              "maxItems": 1024
             },
             "target": {
               "$ref": "#/definitions/Vec2i"
@@ -6133,7 +6171,7 @@
               "x-zod-optional": true
             },
             "facingMilliDeg": {
-              "type": "integer",
+              "$ref": "#/definitions/I32",
               "x-zod-optional": true
             }
           },
@@ -6150,7 +6188,8 @@
           "properties": {
             "playerId": {
               "type": "integer",
-              "minimum": 0
+              "minimum": 0,
+              "maximum": 2147483647
             },
             "queued": {
               "type": "boolean",
@@ -6164,9 +6203,12 @@
               "type": "array",
               "items": {
                 "type": "integer",
-                "minimum": 1
+                "minimum": 0,
+                "maximum": 4294967295,
+                "exclusiveMinimum": 0
               },
-              "minItems": 1
+              "minItems": 1,
+              "maxItems": 1024
             },
             "target": {
               "$ref": "#/definitions/Vec2i"
@@ -6180,7 +6222,7 @@
               "x-zod-optional": true
             },
             "facingMilliDeg": {
-              "type": "integer",
+              "$ref": "#/definitions/I32",
               "x-zod-optional": true
             }
           },
@@ -6197,7 +6239,8 @@
           "properties": {
             "playerId": {
               "type": "integer",
-              "minimum": 0
+              "minimum": 0,
+              "maximum": 2147483647
             },
             "queued": {
               "type": "boolean",
@@ -6211,13 +6254,18 @@
               "type": "array",
               "items": {
                 "type": "integer",
-                "minimum": 1
+                "minimum": 0,
+                "maximum": 4294967295,
+                "exclusiveMinimum": 0
               },
-              "minItems": 1
+              "minItems": 1,
+              "maxItems": 1024
             },
             "targetEntityId": {
               "type": "integer",
-              "minimum": 1
+              "minimum": 0,
+              "maximum": 4294967295,
+              "exclusiveMinimum": 0
             }
           },
           "required": [
@@ -6233,7 +6281,8 @@
           "properties": {
             "playerId": {
               "type": "integer",
-              "minimum": 0
+              "minimum": 0,
+              "maximum": 2147483647
             },
             "queued": {
               "type": "boolean",
@@ -6247,13 +6296,18 @@
               "type": "array",
               "items": {
                 "type": "integer",
-                "minimum": 1
+                "minimum": 0,
+                "maximum": 4294967295,
+                "exclusiveMinimum": 0
               },
-              "minItems": 1
+              "minItems": 1,
+              "maxItems": 1024
             },
             "resourceEntityId": {
               "type": "integer",
-              "minimum": 1
+              "minimum": 0,
+              "maximum": 4294967295,
+              "exclusiveMinimum": 0
             }
           },
           "required": [
@@ -6269,7 +6323,8 @@
           "properties": {
             "playerId": {
               "type": "integer",
-              "minimum": 0
+              "minimum": 0,
+              "maximum": 2147483647
             },
             "queued": {
               "type": "boolean",
@@ -6283,19 +6338,24 @@
               "type": "array",
               "items": {
                 "type": "integer",
-                "minimum": 1
-              }
+                "minimum": 0,
+                "maximum": 4294967295,
+                "exclusiveMinimum": 0
+              },
+              "maxItems": 1024
             },
             "buildingDefId": {
               "type": "string"
             },
             "tileX": {
               "type": "integer",
-              "minimum": 0
+              "minimum": 0,
+              "maximum": 255
             },
             "tileY": {
               "type": "integer",
-              "minimum": 0
+              "minimum": 0,
+              "maximum": 255
             },
             "footprintTilesX": {
               "type": "integer",
@@ -6325,7 +6385,8 @@
           "properties": {
             "playerId": {
               "type": "integer",
-              "minimum": 0
+              "minimum": 0,
+              "maximum": 2147483647
             },
             "queued": {
               "type": "boolean",
@@ -6337,7 +6398,9 @@
             },
             "buildingId": {
               "type": "integer",
-              "minimum": 1
+              "minimum": 0,
+              "maximum": 4294967295,
+              "exclusiveMinimum": 0
             },
             "unitDefId": {
               "type": "string"
@@ -6362,7 +6425,8 @@
           "properties": {
             "playerId": {
               "type": "integer",
-              "minimum": 0
+              "minimum": 0,
+              "maximum": 2147483647
             },
             "queued": {
               "type": "boolean",
@@ -6374,11 +6438,14 @@
             },
             "buildingId": {
               "type": "integer",
-              "minimum": 1
+              "minimum": 0,
+              "maximum": 4294967295,
+              "exclusiveMinimum": 0
             },
             "queueIndex": {
               "type": "integer",
-              "minimum": 0
+              "minimum": 0,
+              "maximum": 2147483647
             }
           },
           "required": [
@@ -6394,7 +6461,8 @@
           "properties": {
             "playerId": {
               "type": "integer",
-              "minimum": 0
+              "minimum": 0,
+              "maximum": 2147483647
             },
             "queued": {
               "type": "boolean",
@@ -6406,7 +6474,9 @@
             },
             "buildingId": {
               "type": "integer",
-              "minimum": 1
+              "minimum": 0,
+              "maximum": 4294967295,
+              "exclusiveMinimum": 0
             },
             "techId": {
               "type": "string"
@@ -6425,7 +6495,8 @@
           "properties": {
             "playerId": {
               "type": "integer",
-              "minimum": 0
+              "minimum": 0,
+              "maximum": 2147483647
             },
             "queued": {
               "type": "boolean",
@@ -6437,7 +6508,9 @@
             },
             "buildingId": {
               "type": "integer",
-              "minimum": 1
+              "minimum": 0,
+              "maximum": 4294967295,
+              "exclusiveMinimum": 0
             },
             "targetAge": {
               "$ref": "#/definitions/AgeId"
@@ -6454,8 +6527,11 @@
               "type": "array",
               "items": {
                 "type": "integer",
-                "minimum": 1
+                "minimum": 0,
+                "maximum": 4294967295,
+                "exclusiveMinimum": 0
               },
+              "maxItems": 1024,
               "x-zod-optional": true
             }
           },
@@ -6472,7 +6548,8 @@
           "properties": {
             "playerId": {
               "type": "integer",
-              "minimum": 0
+              "minimum": 0,
+              "maximum": 2147483647
             },
             "queued": {
               "type": "boolean",
@@ -6486,16 +6563,21 @@
               "type": "array",
               "items": {
                 "type": "integer",
-                "minimum": 1
+                "minimum": 0,
+                "maximum": 4294967295,
+                "exclusiveMinimum": 0
               },
-              "minItems": 1
+              "minItems": 1,
+              "maxItems": 1024
             },
             "target": {
               "$ref": "#/definitions/Vec2i"
             },
             "targetEntityId": {
               "type": "integer",
-              "minimum": 1,
+              "minimum": 0,
+              "maximum": 4294967295,
+              "exclusiveMinimum": 0,
               "x-zod-optional": true
             }
           },
@@ -6512,7 +6594,8 @@
           "properties": {
             "playerId": {
               "type": "integer",
-              "minimum": 0
+              "minimum": 0,
+              "maximum": 2147483647
             },
             "queued": {
               "type": "boolean",
@@ -6526,9 +6609,12 @@
               "type": "array",
               "items": {
                 "type": "integer",
-                "minimum": 1
+                "minimum": 0,
+                "maximum": 4294967295,
+                "exclusiveMinimum": 0
               },
-              "minItems": 1
+              "minItems": 1,
+              "maxItems": 1024
             },
             "stance": {
               "$ref": "#/definitions/CombatStance"
@@ -6547,7 +6633,8 @@
           "properties": {
             "playerId": {
               "type": "integer",
-              "minimum": 0
+              "minimum": 0,
+              "maximum": 2147483647
             },
             "queued": {
               "type": "boolean",
@@ -6561,9 +6648,12 @@
               "type": "array",
               "items": {
                 "type": "integer",
-                "minimum": 1
+                "minimum": 0,
+                "maximum": 4294967295,
+                "exclusiveMinimum": 0
               },
-              "minItems": 1
+              "minItems": 1,
+              "maxItems": 1024
             },
             "formation": {
               "$ref": "#/definitions/FormationType"
@@ -6582,7 +6672,8 @@
           "properties": {
             "playerId": {
               "type": "integer",
-              "minimum": 0
+              "minimum": 0,
+              "maximum": 2147483647
             },
             "queued": {
               "type": "boolean",
@@ -6596,13 +6687,18 @@
               "type": "array",
               "items": {
                 "type": "integer",
-                "minimum": 1
+                "minimum": 0,
+                "maximum": 4294967295,
+                "exclusiveMinimum": 0
               },
-              "minItems": 1
+              "minItems": 1,
+              "maxItems": 1024
             },
             "buildingId": {
               "type": "integer",
-              "minimum": 1
+              "minimum": 0,
+              "maximum": 4294967295,
+              "exclusiveMinimum": 0
             }
           },
           "required": [
@@ -6618,7 +6714,8 @@
           "properties": {
             "playerId": {
               "type": "integer",
-              "minimum": 0
+              "minimum": 0,
+              "maximum": 2147483647
             },
             "queued": {
               "type": "boolean",
@@ -6630,7 +6727,9 @@
             },
             "buildingId": {
               "type": "integer",
-              "minimum": 1
+              "minimum": 0,
+              "maximum": 4294967295,
+              "exclusiveMinimum": 0
             },
             "target": {
               "$ref": "#/definitions/Vec2i",
@@ -6649,7 +6748,8 @@
           "properties": {
             "playerId": {
               "type": "integer",
-              "minimum": 0
+              "minimum": 0,
+              "maximum": 2147483647
             },
             "queued": {
               "type": "boolean",
@@ -6663,13 +6763,18 @@
               "type": "array",
               "items": {
                 "type": "integer",
-                "minimum": 1
+                "minimum": 0,
+                "maximum": 4294967295,
+                "exclusiveMinimum": 0
               },
-              "minItems": 1
+              "minItems": 1,
+              "maxItems": 1024
             },
             "targetEntityId": {
               "type": "integer",
-              "minimum": 1
+              "minimum": 0,
+              "maximum": 4294967295,
+              "exclusiveMinimum": 0
             }
           },
           "required": [
@@ -6685,7 +6790,8 @@
           "properties": {
             "playerId": {
               "type": "integer",
-              "minimum": 0
+              "minimum": 0,
+              "maximum": 2147483647
             },
             "queued": {
               "type": "boolean",
@@ -6699,9 +6805,12 @@
               "type": "array",
               "items": {
                 "type": "integer",
-                "minimum": 1
+                "minimum": 0,
+                "maximum": 4294967295,
+                "exclusiveMinimum": 0
               },
-              "minItems": 1
+              "minItems": 1,
+              "maxItems": 1024
             }
           },
           "required": [
@@ -6716,7 +6825,8 @@
           "properties": {
             "playerId": {
               "type": "integer",
-              "minimum": 0
+              "minimum": 0,
+              "maximum": 2147483647
             },
             "queued": {
               "type": "boolean",
@@ -6730,9 +6840,12 @@
               "type": "array",
               "items": {
                 "type": "integer",
-                "minimum": 1
+                "minimum": 0,
+                "maximum": 4294967295,
+                "exclusiveMinimum": 0
               },
-              "minItems": 1
+              "minItems": 1,
+              "maxItems": 1024
             }
           },
           "required": [
@@ -6747,7 +6860,8 @@
           "properties": {
             "playerId": {
               "type": "integer",
-              "minimum": 0
+              "minimum": 0,
+              "maximum": 2147483647
             },
             "queued": {
               "type": "boolean",
@@ -6769,6 +6883,8 @@
             },
             "amount": {
               "type": "integer",
+              "minimum": -2147483648,
+              "maximum": 2147483647,
               "exclusiveMinimum": 0
             }
           },
@@ -6786,7 +6902,8 @@
           "properties": {
             "playerId": {
               "type": "integer",
-              "minimum": 0
+              "minimum": 0,
+              "maximum": 2147483647
             },
             "queued": {
               "type": "boolean",
@@ -6798,7 +6915,8 @@
             },
             "targetPlayerId": {
               "type": "integer",
-              "minimum": 0
+              "minimum": 0,
+              "maximum": 2147483647
             },
             "stance": {
               "$ref": "#/definitions/DiplomaticStance"
@@ -6817,7 +6935,8 @@
           "properties": {
             "playerId": {
               "type": "integer",
-              "minimum": 0
+              "minimum": 0,
+              "maximum": 2147483647
             },
             "queued": {
               "type": "boolean",
@@ -6829,7 +6948,8 @@
             },
             "targetPlayerId": {
               "type": "integer",
-              "minimum": 0
+              "minimum": 0,
+              "maximum": 2147483647
             },
             "kind": {
               "type": "string",
@@ -6841,7 +6961,8 @@
             },
             "subjectId": {
               "type": "integer",
-              "minimum": 0
+              "minimum": 0,
+              "maximum": 2147483647
             }
           },
           "required": [
@@ -6858,7 +6979,8 @@
           "properties": {
             "playerId": {
               "type": "integer",
-              "minimum": 0
+              "minimum": 0,
+              "maximum": 2147483647
             },
             "queued": {
               "type": "boolean",
@@ -6870,7 +6992,8 @@
             },
             "offerId": {
               "type": "integer",
-              "minimum": 1
+              "minimum": 1,
+              "maximum": 2147483647
             },
             "accept": {
               "type": "boolean"
@@ -6889,7 +7012,8 @@
           "properties": {
             "playerId": {
               "type": "integer",
-              "minimum": 0
+              "minimum": 0,
+              "maximum": 2147483647
             },
             "queued": {
               "type": "boolean",
@@ -6911,7 +7035,8 @@
           "properties": {
             "playerId": {
               "type": "integer",
-              "minimum": 0
+              "minimum": 0,
+              "maximum": 2147483647
             },
             "queued": {
               "type": "boolean",
@@ -6923,13 +7048,16 @@
             },
             "targetPlayerId": {
               "type": "integer",
-              "minimum": 0
+              "minimum": 0,
+              "maximum": 2147483647
             },
             "resource": {
               "$ref": "#/definitions/ResourceType"
             },
             "amount": {
               "type": "integer",
+              "minimum": -2147483648,
+              "maximum": 2147483647,
               "exclusiveMinimum": 0
             }
           },
@@ -6947,7 +7075,8 @@
           "properties": {
             "playerId": {
               "type": "integer",
-              "minimum": 0
+              "minimum": 0,
+              "maximum": 2147483647
             },
             "queued": {
               "type": "boolean",
@@ -6961,13 +7090,18 @@
               "type": "array",
               "items": {
                 "type": "integer",
-                "minimum": 1
+                "minimum": 0,
+                "maximum": 4294967295,
+                "exclusiveMinimum": 0
               },
-              "minItems": 1
+              "minItems": 1,
+              "maxItems": 1024
             },
             "targetEntityId": {
               "type": "integer",
-              "minimum": 1
+              "minimum": 0,
+              "maximum": 4294967295,
+              "exclusiveMinimum": 0
             }
           },
           "required": [
@@ -6983,7 +7117,8 @@
           "properties": {
             "playerId": {
               "type": "integer",
-              "minimum": 0
+              "minimum": 0,
+              "maximum": 2147483647
             },
             "queued": {
               "type": "boolean",
@@ -6995,7 +7130,9 @@
             },
             "buildingId": {
               "type": "integer",
-              "minimum": 1
+              "minimum": 0,
+              "maximum": 4294967295,
+              "exclusiveMinimum": 0
             },
             "ring": {
               "type": "boolean"
@@ -7014,7 +7151,8 @@
           "properties": {
             "playerId": {
               "type": "integer",
-              "minimum": 0
+              "minimum": 0,
+              "maximum": 2147483647
             },
             "queued": {
               "type": "boolean",
@@ -7026,7 +7164,9 @@
             },
             "buildingId": {
               "type": "integer",
-              "minimum": 1
+              "minimum": 0,
+              "maximum": 4294967295,
+              "exclusiveMinimum": 0
             },
             "locked": {
               "type": "boolean"
@@ -7045,7 +7185,8 @@
           "properties": {
             "playerId": {
               "type": "integer",
-              "minimum": 0
+              "minimum": 0,
+              "maximum": 2147483647
             },
             "queued": {
               "type": "boolean",
@@ -7071,7 +7212,8 @@
           "properties": {
             "playerId": {
               "type": "integer",
-              "minimum": 0
+              "minimum": 0,
+              "maximum": 2147483647
             },
             "queued": {
               "type": "boolean",
@@ -7097,7 +7239,8 @@
           "properties": {
             "playerId": {
               "type": "integer",
-              "minimum": 0
+              "minimum": 0,
+              "maximum": 2147483647
             },
             "queued": {
               "type": "boolean",
@@ -7111,13 +7254,18 @@
               "type": "array",
               "items": {
                 "type": "integer",
-                "minimum": 1
+                "minimum": 0,
+                "maximum": 4294967295,
+                "exclusiveMinimum": 0
               },
-              "minItems": 1
+              "minItems": 1,
+              "maxItems": 1024
             },
             "targetMarketId": {
               "type": "integer",
-              "minimum": 1
+              "minimum": -2147483648,
+              "maximum": 2147483647,
+              "exclusiveMinimum": 0
             }
           },
           "required": [
@@ -7133,7 +7281,8 @@
           "properties": {
             "playerId": {
               "type": "integer",
-              "minimum": 0
+              "minimum": 0,
+              "maximum": 2147483647
             },
             "queued": {
               "type": "boolean",
@@ -7174,7 +7323,8 @@
           "properties": {
             "playerId": {
               "type": "integer",
-              "minimum": 0
+              "minimum": 0,
+              "maximum": 2147483647
             },
             "queued": {
               "type": "boolean",
@@ -7214,7 +7364,8 @@
           "properties": {
             "playerId": {
               "type": "integer",
-              "minimum": 0
+              "minimum": 0,
+              "maximum": 2147483647
             },
             "queued": {
               "type": "boolean",
@@ -7249,7 +7400,8 @@
           "properties": {
             "playerId": {
               "type": "integer",
-              "minimum": 0
+              "minimum": 0,
+              "maximum": 2147483647
             },
             "queued": {
               "type": "boolean",
@@ -7268,10 +7420,10 @@
                       "$ref": "#/definitions/CampaignDirectiveKind"
                     },
                     "x": {
-                      "type": "integer"
+                      "$ref": "#/definitions/I32"
                     },
                     "y": {
-                      "type": "integer"
+                      "$ref": "#/definitions/I32"
                     },
                     "radiusTiles": {
                       "type": "integer",
@@ -7315,7 +7467,8 @@
           "properties": {
             "playerId": {
               "type": "integer",
-              "minimum": 0
+              "minimum": 0,
+              "maximum": 2147483647
             },
             "queued": {
               "type": "boolean",
@@ -7329,9 +7482,12 @@
               "type": "array",
               "items": {
                 "type": "integer",
-                "minimum": 1
+                "minimum": 0,
+                "maximum": 4294967295,
+                "exclusiveMinimum": 0
               },
-              "minItems": 1
+              "minItems": 1,
+              "maxItems": 1024
             },
             "target": {
               "$ref": "#/definitions/Vec2i"
@@ -7350,7 +7506,8 @@
           "properties": {
             "playerId": {
               "type": "integer",
-              "minimum": 0
+              "minimum": 0,
+              "maximum": 2147483647
             },
             "queued": {
               "type": "boolean",
@@ -7364,9 +7521,12 @@
               "type": "array",
               "items": {
                 "type": "integer",
-                "minimum": 1
+                "minimum": 0,
+                "maximum": 4294967295,
+                "exclusiveMinimum": 0
               },
-              "minItems": 1
+              "minItems": 1,
+              "maxItems": 1024
             },
             "abilityId": {
               "type": "string",
@@ -7386,7 +7546,8 @@
           "properties": {
             "playerId": {
               "type": "integer",
-              "minimum": 0
+              "minimum": 0,
+              "maximum": 2147483647
             },
             "queued": {
               "type": "boolean",
@@ -7413,7 +7574,8 @@
           "properties": {
             "playerId": {
               "type": "integer",
-              "minimum": 0
+              "minimum": 0,
+              "maximum": 2147483647
             },
             "queued": {
               "type": "boolean",
@@ -7440,7 +7602,8 @@
           "properties": {
             "playerId": {
               "type": "integer",
-              "minimum": 0
+              "minimum": 0,
+              "maximum": 2147483647
             },
             "queued": {
               "type": "boolean",
@@ -7467,7 +7630,8 @@
           "properties": {
             "playerId": {
               "type": "integer",
-              "minimum": 0
+              "minimum": 0,
+              "maximum": 2147483647
             },
             "queued": {
               "type": "boolean",
@@ -7481,9 +7645,12 @@
               "type": "array",
               "items": {
                 "type": "integer",
-                "minimum": 1
+                "minimum": 0,
+                "maximum": 4294967295,
+                "exclusiveMinimum": 0
               },
-              "minItems": 1
+              "minItems": 1,
+              "maxItems": 1024
             },
             "resource": {
               "$ref": "#/definitions/ResourceType"
@@ -7502,7 +7669,8 @@
           "properties": {
             "playerId": {
               "type": "integer",
-              "minimum": 0
+              "minimum": 0,
+              "maximum": 2147483647
             },
             "queued": {
               "type": "boolean",
@@ -7514,7 +7682,9 @@
             },
             "buildingId": {
               "type": "integer",
-              "minimum": 1
+              "minimum": 0,
+              "maximum": 4294967295,
+              "exclusiveMinimum": 0
             },
             "turretId": {
               "$ref": "#/definitions/TurretUpgradeId"
@@ -7533,7 +7703,8 @@
           "properties": {
             "playerId": {
               "type": "integer",
-              "minimum": 0
+              "minimum": 0,
+              "maximum": 2147483647
             },
             "queued": {
               "type": "boolean",
@@ -7559,7 +7730,8 @@
           "properties": {
             "playerId": {
               "type": "integer",
-              "minimum": 0
+              "minimum": 0,
+              "maximum": 2147483647
             },
             "queued": {
               "type": "boolean",
@@ -7585,7 +7757,8 @@
           "properties": {
             "playerId": {
               "type": "integer",
-              "minimum": 0
+              "minimum": 0,
+              "maximum": 2147483647
             },
             "queued": {
               "type": "boolean",
@@ -7597,7 +7770,8 @@
             },
             "ownerId": {
               "type": "integer",
-              "minimum": -1
+              "minimum": -1,
+              "maximum": 2147483647
             },
             "defId": {
               "type": "string",
@@ -7605,11 +7779,13 @@
             },
             "tileX": {
               "type": "integer",
-              "minimum": 0
+              "minimum": 0,
+              "maximum": 255
             },
             "tileY": {
               "type": "integer",
-              "minimum": 0
+              "minimum": 0,
+              "maximum": 255
             },
             "complete": {
               "type": "boolean",
@@ -7631,7 +7807,8 @@
           "properties": {
             "playerId": {
               "type": "integer",
-              "minimum": 0
+              "minimum": 0,
+              "maximum": 2147483647
             },
             "queued": {
               "type": "boolean",
@@ -7661,7 +7838,8 @@
           "properties": {
             "playerId": {
               "type": "integer",
-              "minimum": 0
+              "minimum": 0,
+              "maximum": 2147483647
             },
             "queued": {
               "type": "boolean",
@@ -7675,9 +7853,12 @@
               "type": "array",
               "items": {
                 "type": "integer",
-                "minimum": 1
+                "minimum": 0,
+                "maximum": 4294967295,
+                "exclusiveMinimum": 0
               },
-              "minItems": 1
+              "minItems": 1,
+              "maxItems": 1024
             }
           },
           "required": [
@@ -12750,14 +12931,14 @@
               "const": "turn_commands"
             },
             "turn": {
-              "type": "integer",
-              "minimum": 0
+              "$ref": "#/definitions/U32"
             },
             "commands": {
               "type": "array",
               "items": {
                 "$ref": "#/definitions/SimCommand"
-              }
+              },
+              "maxItems": 256
             }
           },
           "required": [
@@ -12775,11 +12956,10 @@
               "const": "hash_report"
             },
             "tick": {
-              "type": "integer",
-              "minimum": 0
+              "$ref": "#/definitions/U32"
             },
             "stateHash": {
-              "type": "integer"
+              "$ref": "#/definitions/U32"
             }
           },
           "required": [
@@ -13133,7 +13313,8 @@
             },
             "entityId": {
               "type": "integer",
-              "minimum": 1
+              "minimum": 1,
+              "maximum": 4294967295
             },
             "clientId": {
               "type": "string",
@@ -13164,15 +13345,18 @@
             },
             "entityId": {
               "type": "integer",
-              "minimum": 1
+              "minimum": 1,
+              "maximum": 4294967295
             },
             "tileX": {
               "type": "integer",
-              "minimum": 0
+              "minimum": 0,
+              "maximum": 255
             },
             "tileY": {
               "type": "integer",
-              "minimum": 0
+              "minimum": 0,
+              "maximum": 255
             },
             "clientId": {
               "type": "string",
@@ -13205,15 +13389,18 @@
             },
             "buildingId": {
               "type": "integer",
-              "minimum": 1
+              "minimum": 1,
+              "maximum": 4294967295
             },
             "livestockIds": {
               "type": "array",
               "items": {
                 "type": "integer",
-                "minimum": 1
+                "minimum": 1,
+                "maximum": 2147483647
               },
-              "minItems": 1
+              "minItems": 1,
+              "maxItems": 1024
             },
             "clientId": {
               "type": "string",
@@ -13268,7 +13455,8 @@
           "properties": {
             "playerId": {
               "type": "integer",
-              "minimum": 0
+              "minimum": 0,
+              "maximum": 2147483647
             },
             "queued": {
               "type": "boolean",
@@ -13276,8 +13464,9 @@
             },
             "buildingId": {
               "type": "integer",
-              "exclusiveMinimum": 0,
-              "maximum": 4294967295
+              "minimum": 0,
+              "maximum": 4294967295,
+              "exclusiveMinimum": 0
             },
             "type": {
               "type": "string",
@@ -13306,7 +13495,8 @@
           "properties": {
             "playerId": {
               "type": "integer",
-              "minimum": 0
+              "minimum": 0,
+              "maximum": 2147483647
             },
             "queued": {
               "type": "boolean",
@@ -13314,8 +13504,9 @@
             },
             "buildingId": {
               "type": "integer",
-              "exclusiveMinimum": 0,
-              "maximum": 4294967295
+              "minimum": 0,
+              "maximum": 4294967295,
+              "exclusiveMinimum": 0
             },
             "type": {
               "type": "string",
@@ -13342,7 +13533,8 @@
           "properties": {
             "playerId": {
               "type": "integer",
-              "minimum": 0
+              "minimum": 0,
+              "maximum": 2147483647
             },
             "queued": {
               "type": "boolean",
@@ -13357,8 +13549,9 @@
             },
             "radius": {
               "type": "integer",
-              "exclusiveMinimum": 0,
-              "maximum": 2147483647
+              "minimum": -2147483648,
+              "maximum": 256000,
+              "exclusiveMinimum": 0
             },
             "role": {
               "type": "string",
@@ -13386,7 +13579,8 @@
           "properties": {
             "playerId": {
               "type": "integer",
-              "minimum": 0
+              "minimum": 0,
+              "maximum": 2147483647
             },
             "queued": {
               "type": "boolean",
@@ -13398,8 +13592,9 @@
             },
             "draftGroupId": {
               "type": "integer",
-              "exclusiveMinimum": 0,
-              "maximum": 2147483647
+              "minimum": -2147483648,
+              "maximum": 2147483647,
+              "exclusiveMinimum": 0
             },
             "clientId": {
               "type": "string",
@@ -13418,7 +13613,8 @@
           "properties": {
             "playerId": {
               "type": "integer",
-              "minimum": 0
+              "minimum": 0,
+              "maximum": 2147483647
             },
             "queued": {
               "type": "boolean",
@@ -13430,8 +13626,9 @@
             },
             "regimentId": {
               "type": "integer",
-              "exclusiveMinimum": 0,
-              "maximum": 2147483647
+              "minimum": -2147483648,
+              "maximum": 2147483647,
+              "exclusiveMinimum": 0
             },
             "clientId": {
               "type": "string",
@@ -13450,7 +13647,8 @@
           "properties": {
             "playerId": {
               "type": "integer",
-              "minimum": 0
+              "minimum": 0,
+              "maximum": 2147483647
             },
             "queued": {
               "type": "boolean",
@@ -13464,9 +13662,12 @@
               "type": "array",
               "items": {
                 "type": "integer",
-                "minimum": 1
+                "minimum": 0,
+                "maximum": 4294967295,
+                "exclusiveMinimum": 0
               },
-              "minItems": 1
+              "minItems": 1,
+              "maxItems": 1024
             },
             "target": {
               "$ref": "#/definitions/Vec2i"
@@ -13480,7 +13681,7 @@
               "x-zod-optional": true
             },
             "facingMilliDeg": {
-              "type": "integer",
+              "$ref": "#/definitions/I32",
               "x-zod-optional": true
             },
             "clientId": {
@@ -13501,7 +13702,8 @@
           "properties": {
             "playerId": {
               "type": "integer",
-              "minimum": 0
+              "minimum": 0,
+              "maximum": 2147483647
             },
             "queued": {
               "type": "boolean",
@@ -13515,9 +13717,12 @@
               "type": "array",
               "items": {
                 "type": "integer",
-                "minimum": 1
+                "minimum": 0,
+                "maximum": 4294967295,
+                "exclusiveMinimum": 0
               },
-              "minItems": 1
+              "minItems": 1,
+              "maxItems": 1024
             },
             "target": {
               "$ref": "#/definitions/Vec2i"
@@ -13531,7 +13736,7 @@
               "x-zod-optional": true
             },
             "facingMilliDeg": {
-              "type": "integer",
+              "$ref": "#/definitions/I32",
               "x-zod-optional": true
             },
             "clientId": {
@@ -13552,7 +13757,8 @@
           "properties": {
             "playerId": {
               "type": "integer",
-              "minimum": 0
+              "minimum": 0,
+              "maximum": 2147483647
             },
             "queued": {
               "type": "boolean",
@@ -13566,13 +13772,18 @@
               "type": "array",
               "items": {
                 "type": "integer",
-                "minimum": 1
+                "minimum": 0,
+                "maximum": 4294967295,
+                "exclusiveMinimum": 0
               },
-              "minItems": 1
+              "minItems": 1,
+              "maxItems": 1024
             },
             "targetEntityId": {
               "type": "integer",
-              "minimum": 1
+              "minimum": 0,
+              "maximum": 4294967295,
+              "exclusiveMinimum": 0
             },
             "clientId": {
               "type": "string",
@@ -13592,7 +13803,8 @@
           "properties": {
             "playerId": {
               "type": "integer",
-              "minimum": 0
+              "minimum": 0,
+              "maximum": 2147483647
             },
             "queued": {
               "type": "boolean",
@@ -13606,13 +13818,18 @@
               "type": "array",
               "items": {
                 "type": "integer",
-                "minimum": 1
+                "minimum": 0,
+                "maximum": 4294967295,
+                "exclusiveMinimum": 0
               },
-              "minItems": 1
+              "minItems": 1,
+              "maxItems": 1024
             },
             "resourceEntityId": {
               "type": "integer",
-              "minimum": 1
+              "minimum": 0,
+              "maximum": 4294967295,
+              "exclusiveMinimum": 0
             },
             "clientId": {
               "type": "string",
@@ -13632,7 +13849,8 @@
           "properties": {
             "playerId": {
               "type": "integer",
-              "minimum": 0
+              "minimum": 0,
+              "maximum": 2147483647
             },
             "queued": {
               "type": "boolean",
@@ -13646,19 +13864,24 @@
               "type": "array",
               "items": {
                 "type": "integer",
-                "minimum": 1
-              }
+                "minimum": 0,
+                "maximum": 4294967295,
+                "exclusiveMinimum": 0
+              },
+              "maxItems": 1024
             },
             "buildingDefId": {
               "type": "string"
             },
             "tileX": {
               "type": "integer",
-              "minimum": 0
+              "minimum": 0,
+              "maximum": 255
             },
             "tileY": {
               "type": "integer",
-              "minimum": 0
+              "minimum": 0,
+              "maximum": 255
             },
             "footprintTilesX": {
               "type": "integer",
@@ -13692,7 +13915,8 @@
           "properties": {
             "playerId": {
               "type": "integer",
-              "minimum": 0
+              "minimum": 0,
+              "maximum": 2147483647
             },
             "queued": {
               "type": "boolean",
@@ -13704,7 +13928,9 @@
             },
             "buildingId": {
               "type": "integer",
-              "minimum": 1
+              "minimum": 0,
+              "maximum": 4294967295,
+              "exclusiveMinimum": 0
             },
             "unitDefId": {
               "type": "string"
@@ -13733,7 +13959,8 @@
           "properties": {
             "playerId": {
               "type": "integer",
-              "minimum": 0
+              "minimum": 0,
+              "maximum": 2147483647
             },
             "queued": {
               "type": "boolean",
@@ -13745,11 +13972,14 @@
             },
             "buildingId": {
               "type": "integer",
-              "minimum": 1
+              "minimum": 0,
+              "maximum": 4294967295,
+              "exclusiveMinimum": 0
             },
             "queueIndex": {
               "type": "integer",
-              "minimum": 0
+              "minimum": 0,
+              "maximum": 2147483647
             },
             "clientId": {
               "type": "string",
@@ -13769,7 +13999,8 @@
           "properties": {
             "playerId": {
               "type": "integer",
-              "minimum": 0
+              "minimum": 0,
+              "maximum": 2147483647
             },
             "queued": {
               "type": "boolean",
@@ -13781,7 +14012,9 @@
             },
             "buildingId": {
               "type": "integer",
-              "minimum": 1
+              "minimum": 0,
+              "maximum": 4294967295,
+              "exclusiveMinimum": 0
             },
             "techId": {
               "type": "string"
@@ -13804,7 +14037,8 @@
           "properties": {
             "playerId": {
               "type": "integer",
-              "minimum": 0
+              "minimum": 0,
+              "maximum": 2147483647
             },
             "queued": {
               "type": "boolean",
@@ -13816,7 +14050,9 @@
             },
             "buildingId": {
               "type": "integer",
-              "minimum": 1
+              "minimum": 0,
+              "maximum": 4294967295,
+              "exclusiveMinimum": 0
             },
             "targetAge": {
               "$ref": "#/definitions/AgeId"
@@ -13833,8 +14069,11 @@
               "type": "array",
               "items": {
                 "type": "integer",
-                "minimum": 1
+                "minimum": 0,
+                "maximum": 4294967295,
+                "exclusiveMinimum": 0
               },
+              "maxItems": 1024,
               "x-zod-optional": true
             },
             "clientId": {
@@ -13855,7 +14094,8 @@
           "properties": {
             "playerId": {
               "type": "integer",
-              "minimum": 0
+              "minimum": 0,
+              "maximum": 2147483647
             },
             "queued": {
               "type": "boolean",
@@ -13869,16 +14109,21 @@
               "type": "array",
               "items": {
                 "type": "integer",
-                "minimum": 1
+                "minimum": 0,
+                "maximum": 4294967295,
+                "exclusiveMinimum": 0
               },
-              "minItems": 1
+              "minItems": 1,
+              "maxItems": 1024
             },
             "target": {
               "$ref": "#/definitions/Vec2i"
             },
             "targetEntityId": {
               "type": "integer",
-              "minimum": 1,
+              "minimum": 0,
+              "maximum": 4294967295,
+              "exclusiveMinimum": 0,
               "x-zod-optional": true
             },
             "clientId": {
@@ -13899,7 +14144,8 @@
           "properties": {
             "playerId": {
               "type": "integer",
-              "minimum": 0
+              "minimum": 0,
+              "maximum": 2147483647
             },
             "queued": {
               "type": "boolean",
@@ -13913,9 +14159,12 @@
               "type": "array",
               "items": {
                 "type": "integer",
-                "minimum": 1
+                "minimum": 0,
+                "maximum": 4294967295,
+                "exclusiveMinimum": 0
               },
-              "minItems": 1
+              "minItems": 1,
+              "maxItems": 1024
             },
             "stance": {
               "$ref": "#/definitions/CombatStance"
@@ -13938,7 +14187,8 @@
           "properties": {
             "playerId": {
               "type": "integer",
-              "minimum": 0
+              "minimum": 0,
+              "maximum": 2147483647
             },
             "queued": {
               "type": "boolean",
@@ -13952,9 +14202,12 @@
               "type": "array",
               "items": {
                 "type": "integer",
-                "minimum": 1
+                "minimum": 0,
+                "maximum": 4294967295,
+                "exclusiveMinimum": 0
               },
-              "minItems": 1
+              "minItems": 1,
+              "maxItems": 1024
             },
             "formation": {
               "$ref": "#/definitions/FormationType"
@@ -13977,7 +14230,8 @@
           "properties": {
             "playerId": {
               "type": "integer",
-              "minimum": 0
+              "minimum": 0,
+              "maximum": 2147483647
             },
             "queued": {
               "type": "boolean",
@@ -13991,13 +14245,18 @@
               "type": "array",
               "items": {
                 "type": "integer",
-                "minimum": 1
+                "minimum": 0,
+                "maximum": 4294967295,
+                "exclusiveMinimum": 0
               },
-              "minItems": 1
+              "minItems": 1,
+              "maxItems": 1024
             },
             "buildingId": {
               "type": "integer",
-              "minimum": 1
+              "minimum": 0,
+              "maximum": 4294967295,
+              "exclusiveMinimum": 0
             },
             "clientId": {
               "type": "string",
@@ -14017,7 +14276,8 @@
           "properties": {
             "playerId": {
               "type": "integer",
-              "minimum": 0
+              "minimum": 0,
+              "maximum": 2147483647
             },
             "queued": {
               "type": "boolean",
@@ -14029,7 +14289,9 @@
             },
             "buildingId": {
               "type": "integer",
-              "minimum": 1
+              "minimum": 0,
+              "maximum": 4294967295,
+              "exclusiveMinimum": 0
             },
             "target": {
               "$ref": "#/definitions/Vec2i",
@@ -14052,7 +14314,8 @@
           "properties": {
             "playerId": {
               "type": "integer",
-              "minimum": 0
+              "minimum": 0,
+              "maximum": 2147483647
             },
             "queued": {
               "type": "boolean",
@@ -14066,13 +14329,18 @@
               "type": "array",
               "items": {
                 "type": "integer",
-                "minimum": 1
+                "minimum": 0,
+                "maximum": 4294967295,
+                "exclusiveMinimum": 0
               },
-              "minItems": 1
+              "minItems": 1,
+              "maxItems": 1024
             },
             "targetEntityId": {
               "type": "integer",
-              "minimum": 1
+              "minimum": 0,
+              "maximum": 4294967295,
+              "exclusiveMinimum": 0
             },
             "clientId": {
               "type": "string",
@@ -14092,7 +14360,8 @@
           "properties": {
             "playerId": {
               "type": "integer",
-              "minimum": 0
+              "minimum": 0,
+              "maximum": 2147483647
             },
             "queued": {
               "type": "boolean",
@@ -14106,9 +14375,12 @@
               "type": "array",
               "items": {
                 "type": "integer",
-                "minimum": 1
+                "minimum": 0,
+                "maximum": 4294967295,
+                "exclusiveMinimum": 0
               },
-              "minItems": 1
+              "minItems": 1,
+              "maxItems": 1024
             },
             "clientId": {
               "type": "string",
@@ -14127,7 +14399,8 @@
           "properties": {
             "playerId": {
               "type": "integer",
-              "minimum": 0
+              "minimum": 0,
+              "maximum": 2147483647
             },
             "queued": {
               "type": "boolean",
@@ -14141,9 +14414,12 @@
               "type": "array",
               "items": {
                 "type": "integer",
-                "minimum": 1
+                "minimum": 0,
+                "maximum": 4294967295,
+                "exclusiveMinimum": 0
               },
-              "minItems": 1
+              "minItems": 1,
+              "maxItems": 1024
             },
             "clientId": {
               "type": "string",
@@ -14162,7 +14438,8 @@
           "properties": {
             "playerId": {
               "type": "integer",
-              "minimum": 0
+              "minimum": 0,
+              "maximum": 2147483647
             },
             "queued": {
               "type": "boolean",
@@ -14184,6 +14461,8 @@
             },
             "amount": {
               "type": "integer",
+              "minimum": -2147483648,
+              "maximum": 2147483647,
               "exclusiveMinimum": 0
             },
             "clientId": {
@@ -14205,7 +14484,8 @@
           "properties": {
             "playerId": {
               "type": "integer",
-              "minimum": 0
+              "minimum": 0,
+              "maximum": 2147483647
             },
             "queued": {
               "type": "boolean",
@@ -14217,7 +14497,8 @@
             },
             "targetPlayerId": {
               "type": "integer",
-              "minimum": 0
+              "minimum": 0,
+              "maximum": 2147483647
             },
             "stance": {
               "$ref": "#/definitions/DiplomaticStance"
@@ -14240,7 +14521,8 @@
           "properties": {
             "playerId": {
               "type": "integer",
-              "minimum": 0
+              "minimum": 0,
+              "maximum": 2147483647
             },
             "queued": {
               "type": "boolean",
@@ -14252,7 +14534,8 @@
             },
             "targetPlayerId": {
               "type": "integer",
-              "minimum": 0
+              "minimum": 0,
+              "maximum": 2147483647
             },
             "kind": {
               "type": "string",
@@ -14264,7 +14547,8 @@
             },
             "subjectId": {
               "type": "integer",
-              "minimum": 0
+              "minimum": 0,
+              "maximum": 2147483647
             },
             "clientId": {
               "type": "string",
@@ -14285,7 +14569,8 @@
           "properties": {
             "playerId": {
               "type": "integer",
-              "minimum": 0
+              "minimum": 0,
+              "maximum": 2147483647
             },
             "queued": {
               "type": "boolean",
@@ -14297,7 +14582,8 @@
             },
             "offerId": {
               "type": "integer",
-              "minimum": 1
+              "minimum": 1,
+              "maximum": 2147483647
             },
             "accept": {
               "type": "boolean"
@@ -14320,7 +14606,8 @@
           "properties": {
             "playerId": {
               "type": "integer",
-              "minimum": 0
+              "minimum": 0,
+              "maximum": 2147483647
             },
             "queued": {
               "type": "boolean",
@@ -14346,7 +14633,8 @@
           "properties": {
             "playerId": {
               "type": "integer",
-              "minimum": 0
+              "minimum": 0,
+              "maximum": 2147483647
             },
             "queued": {
               "type": "boolean",
@@ -14358,13 +14646,16 @@
             },
             "targetPlayerId": {
               "type": "integer",
-              "minimum": 0
+              "minimum": 0,
+              "maximum": 2147483647
             },
             "resource": {
               "$ref": "#/definitions/ResourceType"
             },
             "amount": {
               "type": "integer",
+              "minimum": -2147483648,
+              "maximum": 2147483647,
               "exclusiveMinimum": 0
             },
             "clientId": {
@@ -14386,7 +14677,8 @@
           "properties": {
             "playerId": {
               "type": "integer",
-              "minimum": 0
+              "minimum": 0,
+              "maximum": 2147483647
             },
             "queued": {
               "type": "boolean",
@@ -14400,13 +14692,18 @@
               "type": "array",
               "items": {
                 "type": "integer",
-                "minimum": 1
+                "minimum": 0,
+                "maximum": 4294967295,
+                "exclusiveMinimum": 0
               },
-              "minItems": 1
+              "minItems": 1,
+              "maxItems": 1024
             },
             "targetEntityId": {
               "type": "integer",
-              "minimum": 1
+              "minimum": 0,
+              "maximum": 4294967295,
+              "exclusiveMinimum": 0
             },
             "clientId": {
               "type": "string",
@@ -14426,7 +14723,8 @@
           "properties": {
             "playerId": {
               "type": "integer",
-              "minimum": 0
+              "minimum": 0,
+              "maximum": 2147483647
             },
             "queued": {
               "type": "boolean",
@@ -14438,7 +14736,9 @@
             },
             "buildingId": {
               "type": "integer",
-              "minimum": 1
+              "minimum": 0,
+              "maximum": 4294967295,
+              "exclusiveMinimum": 0
             },
             "ring": {
               "type": "boolean"
@@ -14461,7 +14761,8 @@
           "properties": {
             "playerId": {
               "type": "integer",
-              "minimum": 0
+              "minimum": 0,
+              "maximum": 2147483647
             },
             "queued": {
               "type": "boolean",
@@ -14473,7 +14774,9 @@
             },
             "buildingId": {
               "type": "integer",
-              "minimum": 1
+              "minimum": 0,
+              "maximum": 4294967295,
+              "exclusiveMinimum": 0
             },
             "locked": {
               "type": "boolean"
@@ -14496,7 +14799,8 @@
           "properties": {
             "playerId": {
               "type": "integer",
-              "minimum": 0
+              "minimum": 0,
+              "maximum": 2147483647
             },
             "queued": {
               "type": "boolean",
@@ -14526,7 +14830,8 @@
           "properties": {
             "playerId": {
               "type": "integer",
-              "minimum": 0
+              "minimum": 0,
+              "maximum": 2147483647
             },
             "queued": {
               "type": "boolean",
@@ -14556,7 +14861,8 @@
           "properties": {
             "playerId": {
               "type": "integer",
-              "minimum": 0
+              "minimum": 0,
+              "maximum": 2147483647
             },
             "queued": {
               "type": "boolean",
@@ -14570,13 +14876,18 @@
               "type": "array",
               "items": {
                 "type": "integer",
-                "minimum": 1
+                "minimum": 0,
+                "maximum": 4294967295,
+                "exclusiveMinimum": 0
               },
-              "minItems": 1
+              "minItems": 1,
+              "maxItems": 1024
             },
             "targetMarketId": {
               "type": "integer",
-              "minimum": 1
+              "minimum": -2147483648,
+              "maximum": 2147483647,
+              "exclusiveMinimum": 0
             },
             "clientId": {
               "type": "string",
@@ -14596,7 +14907,8 @@
           "properties": {
             "playerId": {
               "type": "integer",
-              "minimum": 0
+              "minimum": 0,
+              "maximum": 2147483647
             },
             "queued": {
               "type": "boolean",
@@ -14641,7 +14953,8 @@
           "properties": {
             "playerId": {
               "type": "integer",
-              "minimum": 0
+              "minimum": 0,
+              "maximum": 2147483647
             },
             "queued": {
               "type": "boolean",
@@ -14685,7 +14998,8 @@
           "properties": {
             "playerId": {
               "type": "integer",
-              "minimum": 0
+              "minimum": 0,
+              "maximum": 2147483647
             },
             "queued": {
               "type": "boolean",
@@ -14724,7 +15038,8 @@
           "properties": {
             "playerId": {
               "type": "integer",
-              "minimum": 0
+              "minimum": 0,
+              "maximum": 2147483647
             },
             "queued": {
               "type": "boolean",
@@ -14743,10 +15058,10 @@
                       "$ref": "#/definitions/CampaignDirectiveKind"
                     },
                     "x": {
-                      "type": "integer"
+                      "$ref": "#/definitions/I32"
                     },
                     "y": {
-                      "type": "integer"
+                      "$ref": "#/definitions/I32"
                     },
                     "radiusTiles": {
                       "type": "integer",
@@ -14794,7 +15109,8 @@
           "properties": {
             "playerId": {
               "type": "integer",
-              "minimum": 0
+              "minimum": 0,
+              "maximum": 2147483647
             },
             "queued": {
               "type": "boolean",
@@ -14808,9 +15124,12 @@
               "type": "array",
               "items": {
                 "type": "integer",
-                "minimum": 1
+                "minimum": 0,
+                "maximum": 4294967295,
+                "exclusiveMinimum": 0
               },
-              "minItems": 1
+              "minItems": 1,
+              "maxItems": 1024
             },
             "target": {
               "$ref": "#/definitions/Vec2i"
@@ -14833,7 +15152,8 @@
           "properties": {
             "playerId": {
               "type": "integer",
-              "minimum": 0
+              "minimum": 0,
+              "maximum": 2147483647
             },
             "queued": {
               "type": "boolean",
@@ -14847,9 +15167,12 @@
               "type": "array",
               "items": {
                 "type": "integer",
-                "minimum": 1
+                "minimum": 0,
+                "maximum": 4294967295,
+                "exclusiveMinimum": 0
               },
-              "minItems": 1
+              "minItems": 1,
+              "maxItems": 1024
             },
             "abilityId": {
               "type": "string",
@@ -14873,7 +15196,8 @@
           "properties": {
             "playerId": {
               "type": "integer",
-              "minimum": 0
+              "minimum": 0,
+              "maximum": 2147483647
             },
             "queued": {
               "type": "boolean",
@@ -14904,7 +15228,8 @@
           "properties": {
             "playerId": {
               "type": "integer",
-              "minimum": 0
+              "minimum": 0,
+              "maximum": 2147483647
             },
             "queued": {
               "type": "boolean",
@@ -14935,7 +15260,8 @@
           "properties": {
             "playerId": {
               "type": "integer",
-              "minimum": 0
+              "minimum": 0,
+              "maximum": 2147483647
             },
             "queued": {
               "type": "boolean",
@@ -14966,7 +15292,8 @@
           "properties": {
             "playerId": {
               "type": "integer",
-              "minimum": 0
+              "minimum": 0,
+              "maximum": 2147483647
             },
             "queued": {
               "type": "boolean",
@@ -14980,9 +15307,12 @@
               "type": "array",
               "items": {
                 "type": "integer",
-                "minimum": 1
+                "minimum": 0,
+                "maximum": 4294967295,
+                "exclusiveMinimum": 0
               },
-              "minItems": 1
+              "minItems": 1,
+              "maxItems": 1024
             },
             "resource": {
               "$ref": "#/definitions/ResourceType"
@@ -15005,7 +15335,8 @@
           "properties": {
             "playerId": {
               "type": "integer",
-              "minimum": 0
+              "minimum": 0,
+              "maximum": 2147483647
             },
             "queued": {
               "type": "boolean",
@@ -15017,7 +15348,9 @@
             },
             "buildingId": {
               "type": "integer",
-              "minimum": 1
+              "minimum": 0,
+              "maximum": 4294967295,
+              "exclusiveMinimum": 0
             },
             "turretId": {
               "$ref": "#/definitions/TurretUpgradeId"
@@ -15040,7 +15373,8 @@
           "properties": {
             "playerId": {
               "type": "integer",
-              "minimum": 0
+              "minimum": 0,
+              "maximum": 2147483647
             },
             "queued": {
               "type": "boolean",
@@ -15070,7 +15404,8 @@
           "properties": {
             "playerId": {
               "type": "integer",
-              "minimum": 0
+              "minimum": 0,
+              "maximum": 2147483647
             },
             "queued": {
               "type": "boolean",
@@ -15100,7 +15435,8 @@
           "properties": {
             "playerId": {
               "type": "integer",
-              "minimum": 0
+              "minimum": 0,
+              "maximum": 2147483647
             },
             "queued": {
               "type": "boolean",
@@ -15112,7 +15448,8 @@
             },
             "ownerId": {
               "type": "integer",
-              "minimum": -1
+              "minimum": -1,
+              "maximum": 2147483647
             },
             "defId": {
               "type": "string",
@@ -15120,11 +15457,13 @@
             },
             "tileX": {
               "type": "integer",
-              "minimum": 0
+              "minimum": 0,
+              "maximum": 255
             },
             "tileY": {
               "type": "integer",
-              "minimum": 0
+              "minimum": 0,
+              "maximum": 255
             },
             "complete": {
               "type": "boolean",
@@ -15150,7 +15489,8 @@
           "properties": {
             "playerId": {
               "type": "integer",
-              "minimum": 0
+              "minimum": 0,
+              "maximum": 2147483647
             },
             "queued": {
               "type": "boolean",
@@ -15184,7 +15524,8 @@
           "properties": {
             "playerId": {
               "type": "integer",
-              "minimum": 0
+              "minimum": 0,
+              "maximum": 2147483647
             },
             "queued": {
               "type": "boolean",
@@ -15198,9 +15539,12 @@
               "type": "array",
               "items": {
                 "type": "integer",
-                "minimum": 1
+                "minimum": 0,
+                "maximum": 4294967295,
+                "exclusiveMinimum": 0
               },
-              "minItems": 1
+              "minItems": 1,
+              "maxItems": 1024
             },
             "clientId": {
               "type": "string",
@@ -15220,12 +15564,10 @@
       "type": "object",
       "properties": {
         "turn": {
-          "type": "integer",
-          "minimum": 0
+          "$ref": "#/definitions/U32"
         },
         "startTick": {
-          "type": "integer",
-          "minimum": 0
+          "$ref": "#/definitions/U32"
         },
         "ticks": {
           "type": "integer",
@@ -15237,7 +15579,8 @@
           "type": "array",
           "items": {
             "$ref": "#/definitions/LockstepCommand"
-          }
+          },
+          "maxItems": 8256
         }
       },
       "required": [
@@ -15635,8 +15978,7 @@
               }
             },
             "currentTurn": {
-              "type": "integer",
-              "minimum": 0
+              "$ref": "#/definitions/U32"
             }
           },
           "required": [
@@ -15707,8 +16049,7 @@
               "const": "desync_detected"
             },
             "tick": {
-              "type": "integer",
-              "minimum": 0
+              "$ref": "#/definitions/U32"
             },
             "hashes": {
               "type": "object",
