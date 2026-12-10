@@ -18,6 +18,7 @@ mod diagnostics;
 mod estates;
 mod feedback;
 mod houses;
+mod landmarks;
 pub mod fog;
 mod fog_material;
 mod lab;

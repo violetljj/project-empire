@@ -16,11 +16,14 @@ const RIM_FLOOR: f32 = 0.35;
 @fragment
 fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> FragmentOutput {
     var pbr_input = pbr_input_from_standard_material(in, is_front);
-    // Single-mesh VAT units: a non-white vertex colour is a team triangle, painted flat in the team colour
-    // (what the separate MAT_TEAM_COLOR part used to be), keeping the atlas alpha.
+    // Only the former MAT_TEAM_COLOR triangles carry dye. Their textile should hold
+    // its hue on the shaded side, rather than picking up a white metallic glint.
 @if(VERTEX_COLORS) {
     if any(in.color.rgb < vec3<f32>(0.999)) {
-        pbr_input.material.base_color = vec4<f32>(in.color.rgb, pbr_input.material.base_color.a);
+        pbr_input.material.base_color = vec4<f32>(in.color.rgb * 1.12, pbr_input.material.base_color.a);
+        pbr_input.material.metallic = 0.0;
+        pbr_input.material.perceptual_roughness = 0.82;
+        pbr_input.material.reflectance = vec3<f32>(0.28);
     }
 }
     pbr_input.material.base_color = alpha_discard(
@@ -30,6 +33,13 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     );
     var out: FragmentOutput;
     out.color = apply_pbr_lighting(pbr_input);
+@if(VERTEX_COLORS) {
+    // A soft floor for the diffuse cloth return. Preserve lit folds and leave
+    // faces, leather, mounts and the rest of the atlas entirely untouched.
+    if any(in.color.rgb < vec3<f32>(0.999)) {
+        out.color = vec4<f32>(out.color.rgb + max(in.color.rgb * 0.32 - out.color.rgb, vec3<f32>(0.0)) * 0.65, out.color.a);
+    }
+}
 
     let n = normalize(pbr_input.N);
     let v = normalize(pbr_input.V);

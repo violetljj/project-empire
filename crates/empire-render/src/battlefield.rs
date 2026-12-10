@@ -12,12 +12,14 @@ use bevy::prelude::*;
 use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
 use empire_contracts::map::{MapDocument, TerrainType};
 
+use super::fog_material::{FogExtension, FogParams, FoggedMaterial};
 use super::look::CAMERA_OFFSET;
 use super::terrain::{TerrainKit, TerrainMaterial};
 use empire_client_core::BattlefieldMap;
 
 mod bridges;
 mod dressing;
+pub(crate) mod settlement;
 mod terrain_props;
 
 pub use bridges::deck_height;
@@ -35,7 +37,8 @@ pub struct BattlefieldPlugin;
 impl Plugin for BattlefieldPlugin {
     fn build(&self, app: &mut App) {
         if super::scene() == super::Scene::Battlefield {
-            app.add_systems(Update, build_battlefield.run_if(resource_exists_and_changed::<BattlefieldMap>));
+            app.add_systems(Update, build_battlefield.run_if(resource_exists_and_changed::<BattlefieldMap>))
+                .add_systems(PostUpdate, settlement::refresh.before(TransformSystems::Propagate));
         }
     }
 }
@@ -175,10 +178,28 @@ fn splat_image(field: &BattlefieldMap) -> Image {
     image
 }
 
+/// Both quads at a seam must see the same shallows. Ignore missing neighbours at the map edge.
+fn water_colour(map: &MapDocument, x: i32, z: i32) -> [f32; 4] {
+    let (mut depth, mut bank, mut count) = (0.0, 0.0, 0.0);
+    for j in [z - 1, z] {
+        for i in [x - 1, x] {
+            if i < 0 || j < 0 || i >= map.width || j >= map.height { continue; }
+            match map.terrain[(j * map.width + i) as usize] {
+                TerrainType::DeepWater => depth += 1.0,
+                TerrainType::ShallowWater => depth += 0.32,
+                _ => bank += 1.0,
+            }
+            count += 1.0;
+        }
+    }
+    [depth / count, bank / count, 0.0, 1.0]
+}
+
 /// One quad per water tile at its surface level; neighbouring quads share edges, banks rise through them.
 fn water_mesh(map: &MapDocument) -> Option<Mesh> {
     let w = map.width as usize;
     let mut positions = Vec::new();
+    let mut colours = Vec::new();
     let mut indices = Vec::new();
     for (tile, &surface) in map.terrain.iter().enumerate() {
         if !is_water(surface) {
@@ -187,6 +208,9 @@ fn water_mesh(map: &MapDocument) -> Option<Mesh> {
         let (x, z) = ((tile % w) as f32, (tile / w) as f32);
         let y = map.elevation.get(tile).copied().unwrap_or(0) as f32 * ELEVATION_STEP + WATER_SURFACE;
         let base = positions.len() as u32;
+        for (dx, dz) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
+            colours.push(water_colour(map, x as i32 + dx, z as i32 + dz));
+        }
         positions.extend_from_slice(&[[x, y, z], [x + 1.0, y, z], [x, y, z + 1.0], [x + 1.0, y, z + 1.0]]);
         indices.extend_from_slice(&[base, base + 2, base + 1, base + 1, base + 2, base + 3]);
     }
@@ -197,6 +221,7 @@ fn water_mesh(map: &MapDocument) -> Option<Mesh> {
     Some(Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::RENDER_WORLD)
         .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, positions)
         .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, normals)
+        .with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, colours)
         .with_inserted_indices(Indices::U32(indices)))
 }
 
@@ -204,20 +229,19 @@ fn water_mesh(map: &MapDocument) -> Option<Mesh> {
 fn build_battlefield(
     mut commands: Commands,
     field: Res<BattlefieldMap>,
-    kit: Option<Res<TerrainKit>>,
+    kit: Res<TerrainKit>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut images: ResMut<Assets<Image>>,
     mut terrain: ResMut<Assets<TerrainMaterial>>,
     mut standard: ResMut<Assets<StandardMaterial>>,
+    mut fogged: ResMut<Assets<FoggedMaterial>>,
     assets: Res<AssetServer>,
     mut cameras: Query<&mut Transform, With<Camera3d>>,
     previous_surfaces: Query<Entity, With<BattlefieldSurface>>,
 ) {
     let map = &field.document;
-    let Some(kit) = kit else {
-        warn!(target: "empire_client::render::battlefield", "battlefield: no terrain kit (winter preset has no ground set yet)");
-        return;
-    };
+    let fog = images.add(super::fog::fog_image(map.width as u32, map.height as u32));
+    commands.insert_resource(super::fog::FogImage(fog.clone()));
     for entity in &previous_surfaces {
         commands.entity(entity).despawn();
     }
@@ -226,9 +250,8 @@ fn build_battlefield(
     bridges::spawn(&mut commands, &field, &assets);
     if let Some(mut material) = terrain.get_mut(&kit.material) {
         material.extension.splat = images.add(splat_image(&field));
-        let fog = images.add(super::fog::fog_image(map.width as u32, map.height as u32));
+        material.extension.streets = images.add(settlement::blank(map));
         material.extension.fog = fog.clone();
-        commands.insert_resource(super::fog::FogImage(fog));
         material.extension.params.map = Vec4::new(map.width as f32, map.height as f32, 1.0, 1.0);
     }
     commands.spawn((BattlefieldSurface, Mesh3d(meshes.add(ground_mesh(map))), MeshMaterial3d(kit.material.clone())));
@@ -236,12 +259,17 @@ fn build_battlefield(
         commands.spawn((
             BattlefieldSurface,
             Mesh3d(meshes.add(water)),
-            MeshMaterial3d(standard.add(StandardMaterial {
-                base_color: Color::srgba(0.13, 0.20, 0.19, 0.86),
-                perceptual_roughness: 0.06,
-                reflectance: 0.6,
-                alpha_mode: AlphaMode::Blend,
-                ..default()
+            MeshMaterial3d(fogged.add(FoggedMaterial {
+                base: StandardMaterial {
+                    perceptual_roughness: 0.33,
+                    reflectance: 0.28,
+                    alpha_mode: AlphaMode::Blend,
+                    ..default()
+                },
+                extension: FogExtension {
+                    params: FogParams { map: Vec4::new(map.width as f32, map.height as f32, 1.0, 0.0), cut: Vec4::ZERO },
+                    fog,
+                },
             })),
         ));
     }
