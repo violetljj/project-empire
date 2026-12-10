@@ -7,6 +7,7 @@
 use bevy::prelude::*;
 use bevy::world_serialization::WorldAssetRoot;
 use empire_client_core::HostRuntime;
+use empire_contracts::generated::AgeId;
 
 use super::actors::{v2_exists, ActorMark};
 use super::feedback::BuildingModel;
@@ -56,16 +57,69 @@ pub(super) fn retier(
         if path == look.path {
             continue;
         }
-        let team = teams.get(building.model).ok().map(|t| t.0);
-        commands.entity(building.model).despawn();
-        let fresh = commands.spawn((WorldAssetRoot(assets.load(GltfAssetLabel::Scene(0).from_asset(path.clone()))), Transform::IDENTITY)).id();
-        if let Some(team) = team {
-            commands.entity(fresh).insert(Team(team));
-        }
-        commands.entity(root).add_child(fresh);
+        replace(&mut commands, &assets, &teams, root, &mut building, &path);
         look.path = path;
-        building.model = fresh;
-        building.height = None;
         info!(target: "empire_client::render::houses", "houses: {} now tier {:?}", mark.id, tier);
+    }
+}
+
+fn replace(commands: &mut Commands, assets: &AssetServer, teams: &Query<&Team>, root: Entity, building: &mut BuildingModel, path: &str) {
+    let team = teams.get(building.model).ok().map(|t| t.0);
+    commands.entity(building.model).despawn();
+    let fresh = commands.spawn((WorldAssetRoot(assets.load(GltfAssetLabel::Scene(0).from_asset(path.to_owned()))), Transform::IDENTITY)).id();
+    if let Some(team) = team {
+        commands.entity(fresh).insert(Team(team));
+    }
+    commands.entity(root).add_child(fresh);
+    building.model = fresh;
+    building.height = None;
+}
+
+/// PlayerView only publishes the viewer's age. Never infer another seat's age from ours.
+#[derive(Component)]
+pub(super) struct TownHall {
+    style: String,
+    owner: i32,
+    age: AgeId,
+    pub path: String,
+}
+
+fn hall_path(style: &str, age: AgeId) -> String {
+    let stem = format!("models/v2/v2_town_center_{style}");
+    let ages: &[&str] = match age {
+        AgeId::Dark => &[],
+        AgeId::Feudal => &["feudal"],
+        AgeId::Castle | AgeId::Imperial => &["castle", "feudal"],
+    };
+    ages.iter().map(|suffix| format!("{stem}_{suffix}.glb"))
+        .find(|path| v2_exists(path)).unwrap_or_else(|| format!("{stem}_dark.glb"))
+}
+
+impl TownHall {
+    pub fn new(style: &str, owner: i32, seat: Option<(i32, AgeId)>) -> Self {
+        let age = seat.filter(|(id, _)| *id == owner).map_or(AgeId::Dark, |(_, age)| age);
+        Self { style: style.to_owned(), owner, age, path: hall_path(style, age) }
+    }
+}
+
+pub(super) fn advance_halls(
+    mut commands: Commands,
+    runtime: Option<Res<HostRuntime>>,
+    assets: Res<AssetServer>,
+    mut halls: Query<(Entity, &mut TownHall, &mut BuildingModel), Without<super::feedback::Construction>>,
+    teams: Query<&Team>,
+) {
+    if halls.is_empty() { return; }
+    let Some(runtime) = runtime else { return };
+    let sample = runtime.sample_view();
+    let Some(view) = sample.current.player_view.as_deref() else { return };
+    for (root, mut hall, mut building) in &mut halls {
+        if hall.owner != view.player_id || hall.age == view.age { continue; }
+        hall.age = view.age;
+        let path = hall_path(&hall.style, hall.age);
+        if path != hall.path {
+            replace(&mut commands, &assets, &teams, root, &mut building, &path);
+            hall.path = path;
+        }
     }
 }

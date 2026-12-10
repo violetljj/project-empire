@@ -61,22 +61,22 @@ fn look(preset: Preset) -> Look {
         // behind the scene left every camera-facing wall in sky fill and turned the towns grey-blue.
         // Cool sky fill keeps a blue cast in the shade; thin lit dust; restrained bloom.
         Preset::GoldenHour => Look {
-            sun_dir_from: Vec3::new(50.0, 36.0, -44.0),
-            sun_colour: Color::srgb(1.0, 0.74, 0.47),
-            sun_lux: 14_000.0,
-            ambient: Color::srgb(0.52, 0.64, 0.88),
-            ambient_brightness: 3600.0,
+            sun_dir_from: Vec3::new(52.0, 39.0, -33.0),
+            sun_colour: Color::srgb(1.0, 0.77, 0.52),
+            sun_lux: 18_800.0,
+            ambient: Color::srgb(0.59, 0.69, 0.88),
+            ambient_brightness: 3200.0,
             ground: Color::srgb(0.30, 0.36, 0.18),
             ground_roughness: 0.95,
             ev100: 10.4,
-            mist_density: 0.012,
+            mist_density: 0.008,
             mist_colour: Color::srgb(1.0, 0.86, 0.68),
-            bloom: 0.10,
-            vignette: 0.22,
+            bloom: 0.085,
+            vignette: 0.17,
             grading: ColorGrading {
-                global: ColorGradingGlobal { post_saturation: 1.04, ..default() },
+                global: ColorGradingGlobal { post_saturation: 1.10, ..default() },
                 shadows: ColorGradingSection { saturation: 0.92, lift: 0.0, ..default() },
-                midtones: ColorGradingSection { contrast: 1.06, ..default() },
+                midtones: ColorGradingSection { contrast: 1.035, ..default() },
                 highlights: ColorGradingSection { gain: 1.04, ..default() },
             },
             practicals: false,
@@ -90,7 +90,7 @@ fn look(preset: Preset) -> Look {
             ambient_brightness: 180.0,
             ground: Color::srgb(0.82, 0.86, 0.93),
             ground_roughness: 0.82,
-            ev100: 6.4,
+            ev100: 6.9,
             mist_density: 0.008,
             mist_colour: Color::srgb(0.70, 0.78, 1.0),
             bloom: 0.22,
@@ -194,7 +194,7 @@ fn stage(
             color: l.sun_colour,
             illuminance: l.sun_lux,
             shadow_maps_enabled: true,
-            contact_shadows_enabled: true,
+            contact_shadows_enabled: false,
             ..default()
         },
         VolumetricLight,
@@ -212,8 +212,8 @@ fn stage(
         Transform::from_xyz(0.0, 3.0, 0.0).with_scale(Vec3::new(150.0, 6.0, 150.0)),
         GroundMist,
     ));
-    // Golden hour stands on the scanned terrain (`terrain.rs`); winter keeps a plain snow plane for now.
-    if preset.0 == Preset::WinterNight {
+    // The winter studio has a flat floor and fixed practicals. Matches use their own map and doors.
+    if preset.0 == Preset::WinterNight && super::scene() != super::Scene::Battlefield {
         commands.spawn((
             Mesh3d(meshes.add(Plane3d::default().mesh().size(240.0, 240.0))),
             MeshMaterial3d(materials.add(StandardMaterial {
@@ -223,7 +223,7 @@ fn stage(
             })),
         ));
     }
-    if l.practicals {
+    if l.practicals && super::scene() != super::Scene::Battlefield {
         // Windows and doors of the two towns, and a fire between them.
         let warm = Color::srgb(1.0, 0.62, 0.30);
         for (pos, lumens) in [

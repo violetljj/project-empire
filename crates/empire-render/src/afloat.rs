@@ -145,16 +145,15 @@ pub(super) fn float_hulls(
     time: Res<Time>,
     kit: Option<Res<WakeKit>>,
     mut meshes: ResMut<Assets<Mesh>>,
-    mut hulls: Query<(Entity, &Hull, &Transform, &Children, Option<&mut Afloat>)>,
+    mut hulls: Query<(Entity, &Hull, &mut Transform, &Children, Option<&mut Afloat>)>,
     // Only the VAT mesh parts sway; a carried load keeps its own place on the unit.
     mut parts: Query<&mut Transform, (With<MeshTag>, Without<Hull>)>,
     mut wakes: Query<&mut Wake>,
 ) {
     let (Some(field), Some(kit)) = (field, kit) else { return };
     let (dt, now) = (time.delta_secs().max(0.0001), time.elapsed_secs());
-    for (entity, hull, root, children, afloat) in &mut hulls {
-        let at = root.translation;
-        let Some(surface) = water_surface(&field.document, at.x, at.z) else {
+    for (entity, hull, mut root, children, afloat) in &mut hulls {
+        let Some(surface) = water_surface(&field.document, root.translation.x, root.translation.z) else {
             if afloat.is_some() {
                 // Ashore (a landing transport): stand straight again; the wake fades on by itself.
                 for &child in children {
@@ -166,6 +165,10 @@ pub(super) fn float_hulls(
             }
             continue;
         };
+        // The vessel rig is authored around its waterline. Actor interpolation follows the
+        // river bed for wading figures; float the ship root (including its marks) instead.
+        root.translation.y = surface;
+        let at = root.translation;
         let yaw = root.rotation.to_euler(EulerRot::YXZ).0;
         let Some(mut state) = afloat else {
             let mesh = meshes.add(Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default()));

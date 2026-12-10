@@ -10,9 +10,66 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use bevy::light::NotShadowCaster;
+use bevy::mesh::VertexAttributeValues;
 use bevy::prelude::*;
 use bevy::world_serialization::WorldAssetRoot;
 use empire_client_core::BattlefieldMap;
+
+/// A cutout is a spray of leaves, not a flat surface. Shade it as part of a
+/// crown: turning an individual card over must not turn a sunlit branch black.
+pub(crate) enum Crown {
+    Oak,
+    Birch,
+    Pine,
+}
+
+impl Crown {
+    pub(crate) fn from_slot(name: &str) -> Option<Self> {
+        match name {
+            "Oak alpha-cut foliage" => Some(Self::Oak),
+            "Birch alpha-cut foliage" => Some(Self::Birch),
+            "Pine alpha-cut foliage" => Some(Self::Pine),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn finish(&self, mesh: &mut Mesh, material: &mut StandardMaterial) {
+        let Some(VertexAttributeValues::Float32x3(points)) = mesh.attribute(Mesh::ATTRIBUTE_POSITION) else {
+            warn!(target: "empire_client::render::canopy", "cannot shade crown: expected float3 positions");
+            return;
+        };
+        // The same profile applies to an edge tree and its reduced inner-forest
+        // mesh. Keep cutout holes between sprays, in the depth and shadow passes too.
+        material.cull_mode = None;
+        material.double_sided = false;
+        material.alpha_mode = AlphaMode::Mask(0.47);
+        material.perceptual_roughness = 0.93;
+        material.reflectance = 0.22;
+        let (low, high) = points.iter().fold((f32::MAX, f32::MIN), |(lo, hi), p| (lo.min(p[1]), hi.max(p[1])));
+        let (shade, tips, spread) = match self {
+            Self::Oak => (Vec3::new(0.47, 0.54, 0.94), Vec3::new(1.06, 0.93, 1.24), 0.34),
+            Self::Birch => (Vec3::new(0.48, 0.53, 0.93), Vec3::new(1.29, 0.99, 1.04), 0.42),
+            // Needles have a much brighter source scan; reserve the warmest
+            // yellow-green for deciduous crowns rather than a whole stand of pines.
+            Self::Pine => (Vec3::new(0.31, 0.45, 0.61), Vec3::new(0.74, 0.88, 1.02), 0.53),
+        };
+        let mut normals = Vec::with_capacity(points.len());
+        let mut colours = Vec::with_capacity(points.len());
+        for &[x, y, z] in points {
+            // Broad, asymmetric lobes rather than unrelated highlights on each
+            // leaf. Object-space coordinates keep the pattern fixed under pan.
+            let height = (y - low) / (high - low).max(0.01);
+            let a = (x * 3.7 + y * 2.2 + z * 1.6).sin();
+            let b = (z * 4.3 - y * 1.1 + x * 1.7).sin();
+            let normal = Vec3::new(x * spread + a * 0.13, 0.84 + height * 0.36, z * spread + b * 0.13);
+            let sun = (height * 1.06 + (a + b) * 0.11).clamp(0.0, 1.0);
+            normals.push(normal.normalize().to_array());
+            colours.push(shade.lerp(tips, sun).extend(1.0).to_array());
+        }
+        mesh.insert_attribute(Mesh::ATTRIBUTE_NORMAL, normals);
+        mesh.insert_attribute(Mesh::ATTRIBUTE_COLOR, colours);
+    }
+}
 
 #[derive(Resource, Default)]
 pub(crate) struct Canopy {
@@ -121,6 +178,24 @@ mod tests {
     use bevy::world_serialization::WorldSerializationPlugin;
 
     use super::*;
+
+    #[test]
+    fn two_sides_of_a_leaf_share_light_without_filling_the_cutout() {
+        use bevy::asset::RenderAssetUsages;
+        use bevy::mesh::PrimitiveTopology;
+
+        let mut mesh = Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default())
+            .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, vec![[0., 1., 0.], [0., 1., 0.], [0., 2., 0.]])
+            .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, vec![Vec3::Y.to_array(), Vec3::NEG_Y.to_array(), Vec3::Y.to_array()]);
+        let mut material = StandardMaterial { double_sided: true, ..default() };
+        Crown::Oak.finish(&mut mesh, &mut material);
+        let Some(VertexAttributeValues::Float32x3(normals)) = mesh.attribute(Mesh::ATTRIBUTE_NORMAL) else { panic!("missing normals") };
+        assert_eq!(normals[0], normals[1]);
+        assert!(normals.iter().all(|n| n[1] > 0.0 && Vec3::from_array(*n).is_normalized()));
+        assert!(matches!(material.alpha_mode, AlphaMode::Mask(_)));
+        assert!(!material.double_sided && material.cull_mode.is_none());
+        assert!(Crown::from_slot("Berry alpha-cut foliage").is_none());
+    }
 
     /// A five-by-five stand, ids row by row.
     fn stand() -> Canopy {

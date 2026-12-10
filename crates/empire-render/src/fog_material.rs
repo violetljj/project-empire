@@ -6,6 +6,7 @@
 use std::collections::HashMap;
 
 use bevy::asset::embedded_asset;
+use bevy::gltf::GltfMaterialName;
 use bevy::pbr::{ExtendedMaterial, MaterialExtension};
 use bevy::prelude::*;
 use bevy::render::render_resource::{AsBindGroup, ShaderType};
@@ -16,10 +17,11 @@ use super::wind::Sway;
 use empire_client_core::BattlefieldMap;
 
 pub type FoggedMaterial = ExtendedMaterial<StandardMaterial, FogExtension>;
+pub type SiteMaterial = ExtendedMaterial<StandardMaterial, FogExtension<true>>;
 
 #[derive(Clone, Copy, Debug, ShaderType, Reflect)]
 pub struct FogParams {
-    /// x, y map size in tiles.
+    /// x, y map size in tiles; z identifies the water surface.
     pub map: Vec4,
     /// A building under construction (`feedback.rs`): x the world height it has reached, y 1 to cut
     /// everything above it, z its base height. Zero for all other scenery.
@@ -27,7 +29,7 @@ pub struct FogParams {
 }
 
 #[derive(Asset, AsBindGroup, Reflect, Debug, Clone)]
-pub struct FogExtension {
+pub struct FogExtension<const SITE: bool = false> {
     #[uniform(120)]
     pub params: FogParams,
     #[texture(121)]
@@ -35,7 +37,12 @@ pub struct FogExtension {
     pub fog: Handle<Image>,
 }
 
-impl MaterialExtension for FogExtension {
+impl<const SITE: bool> MaterialExtension for FogExtension<SITE> {
+    // The ordinary prepass knows nothing of the moving cut plane. If it writes the entire
+    // roof into depth, discarded fragments leave a black silhouette over the yard.
+    fn enable_prepass() -> bool { !SITE }
+    fn enable_shadows() -> bool { !SITE }
+
     fn fragment_shader() -> ShaderRef {
         "embedded://empire_render/fog_scene.wesl".into()
     }
@@ -46,12 +53,14 @@ pub struct FogMaterialPlugin;
 impl Plugin for FogMaterialPlugin {
     fn build(&self, app: &mut App) {
         embedded_asset!(app, "fog_scene.wesl");
-        app.add_plugins(MaterialPlugin::<FoggedMaterial>::default());
+        app.add_plugins((MaterialPlugin::<FoggedMaterial>::default(), MaterialPlugin::<SiteMaterial>::default()));
         if super::scene() == super::Scene::Battlefield {
             app.add_systems(PostUpdate, fog_scenery);
         }
     }
 }
+
+type Scenery<'a> = (Entity, &'a MeshMaterial3d<StandardMaterial>, Option<(&'a GltfMaterialName, &'a Mesh3d)>);
 
 /// Runs after scene spawning and the team-colour swap. A material still loading is retried next frame.
 fn fog_scenery(
@@ -60,8 +69,8 @@ fn fog_scenery(
     field: Option<Res<BattlefieldMap>>,
     // Every standard material not yet swapped; swapped entities leave the query, so this stays small.
     // Swaying props take their own swap (wind.rs).
-    unswapped: Query<(Entity, &MeshMaterial3d<StandardMaterial>), Without<Sway>>,
-    standard: Res<Assets<StandardMaterial>>,
+    unswapped: Query<Scenery, Without<Sway>>,
+    (standard, mut meshes): (Res<Assets<StandardMaterial>>, ResMut<Assets<Mesh>>),
     mut fogged: ResMut<Assets<FoggedMaterial>>,
     mut cache: Local<HashMap<AssetId<StandardMaterial>, Handle<FoggedMaterial>>>,
 ) {
@@ -70,14 +79,22 @@ fn fog_scenery(
         cache.clear();
     }
     let map = Vec4::new(field.document.width as f32, field.document.height as f32, 0.0, 0.0);
-    for (entity, material) in &unswapped {
+    for (entity, material, primitive) in &unswapped {
         let id = material.id();
         let handle = match cache.get(&id) {
             Some(handle) => handle.clone(),
             None => {
-                let Some(base) = standard.get(id) else { continue };
+                let Some(mut base) = standard.get(id).cloned() else { continue };
+                // Each crown GLB has a single leaf primitive and its own material. Derive
+                // the volume shading once here, not once per tree or once per frame.
+                if let Some((slot, mesh)) = primitive
+                    && let Some(crown) = super::canopy::Crown::from_slot(&slot.0)
+                {
+                    let Some(mut mesh) = meshes.get_mut(mesh.id()) else { continue };
+                    crown.finish(&mut mesh, &mut base);
+                }
                 let handle = fogged.add(FoggedMaterial {
-                    base: base.clone(),
+                    base,
                     extension: FogExtension { params: FogParams { map, cut: Vec4::ZERO }, fog: fog.0.clone() },
                 });
                 cache.insert(id, handle.clone());

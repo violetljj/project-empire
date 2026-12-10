@@ -12,7 +12,7 @@ import bevy_pbr::render::{
 struct TerrainParams {
     // tiles per texture repeat: grass, dirt road, forest floor, gravel
     repeat: vec4<f32>,
-    // x environment saturation, y macro variation strength, z road width, w unused
+    // x environment saturation, y macro variation strength, z road width, w snow cover
     look: vec4<f32>,
     // x, y map size in tiles; z 1 when weights come from the map's splat
     map: vec4<f32>,
@@ -38,14 +38,19 @@ struct TerrainParams {
 // Fog of war, one texel per tile: 0 unexplored, ~0.5 explored, 1 in view.
 @group(constants::MATERIAL_BIND_GROUP) @binding(116) var fog_map: texture_2d<f32>;
 @group(constants::MATERIAL_BIND_GROUP) @binding(117) var fog_sampler: sampler;
+@group(constants::MATERIAL_BIND_GROUP) @binding(118) var street_map: texture_2d<f32>;
 
 // The table beyond the map (look.rs TABLE, linear): unexplored land fades into it.
 const TABLE_LINEAR: vec3<f32> = vec3<f32>(0.0080, 0.0063, 0.0050);
 
 fn hash(p: vec2<f32>) -> f32 {
-    let q = fract(p * vec2<f32>(123.34, 456.21));
-    let r = q + dot(q, q + 45.32);
-    return fract(r.x * r.y);
+    // Hash lattice points in integers. The same corner must have identical bits from
+    // either adjoining cell, even when the shader compiler fuses multiply-adds.
+    let q = bitcast<vec2<u32>>(vec2<i32>(p));
+    var x = (q.x * 0x9e3779b9u) ^ (q.y * 0x85ebca6bu);
+    x = (x ^ (x >> 16u)) * 0x7feb352du;
+    x = (x ^ (x >> 15u)) * 0x846ca68bu;
+    return f32(x ^ (x >> 16u)) * (1.0 / 4294967296.0);
 }
 
 fn value_noise(p: vec2<f32>) -> f32 {
@@ -94,6 +99,18 @@ fn luminance(c: vec3<f32>) -> f32 {
     return dot(c, vec3<f32>(0.2126, 0.7152, 0.0722));
 }
 
+// Broken courses of small, unequal setts. Filter the joints at play zoom rather than
+// sharpening them into a grainy checkerboard. Only the civic courts use dressed stone.
+fn paving(p: vec2<f32>, wear: f32) -> vec2<f32> {
+    let row = floor(p.y * 4.3);
+    let width = 2.75 + 0.58 * hash(vec2<f32>(row, 12.0));
+    let grid = vec2<f32>(p.x * width + hash(vec2<f32>(row, 8.0)), p.y * 4.3);
+    let local = abs(fract(grid) - 0.5);
+    let bevel = smoothstep(0.27, 0.51, max(local.x, local.y) + 0.04 * wear);
+    let tint = hash(floor(grid));
+    return vec2<f32>(tint, bevel);
+}
+
 @fragment
 fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> FragmentOutput {
     var pbr_input = pbr_input_from_standard_material(in, is_front);
@@ -109,16 +126,22 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     // Layer weights: from the map's surface types on the battlefield, procedural masks in review scenes.
     var w: vec4<f32>;
     var sandiness = 0.0;
+    var street = vec4<f32>(0.0);
+    let rough_edge = value_noise(p * 4.7 + 14.0);
+    let tuft = fbm(p * 0.71 + 8.0);
+    let streak = value_noise(p * vec2<f32>(0.28, 0.42) + 2.2);
     if terrain.map.z > 0.5 {
         // Jitter the lookup by up to ~0.6 tile so the tile grid never shows in the transitions.
         let jitter = vec2<f32>(fbm(p * 0.9 + 11.0), fbm(p * 0.9 + 27.0)) - 0.5;
-        let world_xz = vec2<f32>(in.world_position.x, in.world_position.z) + jitter * 1.2;
+        let ground = in.world_position.xz;
+        let world_xz = ground + jitter * 1.6;
+        street = textureSampleLevel(street_map, splat_sampler, (ground + jitter * 0.54) / terrain.map.xy, 0.0);
         let splat = textureSampleLevel(splat_map, splat_sampler, world_xz / terrain.map.xy, 0.0);
         // Steep banks and cliffs are rock whatever the surface type says.
         let steep = 1.0 - smoothstep(0.78, 0.92, normalize(in.world_normal).y);
-        let worn = smoothstep(0.62, 0.76, fbm(p * 0.045 + 21.0)) * 0.5;
+        let worn = smoothstep(0.53, 0.8, tuft * 0.48 + streak * 0.34 + rough_edge * 0.18) * 0.51;
         sandiness = splat.a;
-        let others = vec3<f32>(max(max(splat.r, splat.a), worn), splat.g, max(splat.b, steep));
+        let others = vec3<f32>(max(max(splat.r * 0.88, splat.a), worn), splat.g, max(splat.b, steep));
         // Grass is whatever the other layers leave, so a fully earthen tile shows no turf.
         w = vec4<f32>(1.0 - max(max(others.x, others.y), others.z) * 0.85, others);
     } else {
@@ -138,33 +161,48 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     let h = vec4<f32>(luminance(grass.colour), luminance(dirt.colour), luminance(forest.colour), luminance(gravel.colour));
     let lifted = w + h * 0.35;
     let top = max(max(lifted.x, lifted.y), max(lifted.z, lifted.w));
-    w = max(lifted - (top - 0.18), vec4<f32>(0.0));
+    w = max(lifted - (top - 0.43), vec4<f32>(0.0));
     w = w / max(w.x + w.y + w.z + w.w, 0.0001);
 
     // The scan is dry khaki grass; golden light would turn it to mustard. Pull it down to a dark olive
     // meadow (north star: grass a full value step below the road) and let large patches drift between
     // lusher green and sun-dried straw so the field never reads as one flat felt.
-    let lush = fbm(p * 0.017 + 33.0);
-    let grass_tint = mix(vec3<f32>(0.40, 0.68, 0.55), vec3<f32>(0.58, 0.66, 0.45), smoothstep(0.35, 0.7, lush));
-    let grass_colour = grass.colour * grass_tint;
+    let lush = fbm(p * 0.109 + 33.0) * 0.53 + tuft * 0.32 + streak * 0.15;
+    let grass_tint = mix(vec3<f32>(0.15, 0.40, 0.27), vec3<f32>(0.60, 0.78, 0.37), smoothstep(0.31, 0.63, lush));
+    let straw = smoothstep(0.53, 0.74, lush + 0.14 * (rough_edge - 0.5));
+    let grass_colour = grass.colour * mix(grass_tint, vec3<f32>(0.93, 0.83, 0.49), straw);
     // Sand and river beds reuse the earth layer, bleached and warmed.
-    let earth = dirt.colour * 1.05 * mix(vec3<f32>(1.0), vec3<f32>(1.3, 1.22, 1.02), sandiness);
+    let earth = dirt.colour * mix(vec3<f32>(0.76, 0.62, 0.48), vec3<f32>(1.08, 0.98, 0.74), sandiness);
     // The gravel scan is pale; as rock and cliff faces it reads as sand. Darken and cool it into stone.
     let stone = gravel.colour * vec3<f32>(0.58, 0.60, 0.64);
     // Under woods the ground is dark humus, not pale litter; hidden (fogged) woods must still read as woods.
     let humus = forest.colour * vec3<f32>(0.50, 0.56, 0.42);
     var colour = grass_colour * w.x + earth * w.y + humus * w.z + stone * w.w;
-    let n_ts = normalize(grass.normal * w.x + dirt.normal * w.y + forest.normal * w.z + gravel.normal * w.w);
+    let frost = terrain.look.w * (1.0 - 0.68 * sandiness) * (1.0 - 0.60 * w.w);
+    let snow = vec3<f32>(0.73, 0.79, 0.89) * (0.78 + 0.24 * tuft + 0.16 * rough_edge);
+    colour = mix(colour, snow, frost * (1.0 - 0.30 * w.z));
+    let broken = (tuft - 0.46) * 0.54 + (rough_edge - 0.5) * 0.27;
+    let road = smoothstep(0.02, 0.79, street.r + broken * min(1.0, street.r * 6.0));
+    let court = smoothstep(0.18, 0.87, street.g + broken * 0.56);
+    let setts = paving(p + 0.022 * vec2<f32>(tuft, rough_edge), rough_edge);
+    let detail = 1.0 - smoothstep(0.05, 0.19, length(fwidth(p)));
+    let mortar = mix(0.93, (0.84 + setts.x * 0.31) * (1.0 - 0.27 * setts.y), detail);
+    let stonework = mix(gravel.colour, dirt.colour, 0.34) * vec3<f32>(0.96, 0.84, 0.71) * mortar;
+    let lane = mix(earth * (1.13 + 0.20 * streak - 0.26 * street.a), stonework, court);
+    let path = mix(lane, snow, terrain.look.w * (0.23 + 0.20 * rough_edge - 0.16 * street.a));
+    colour = mix(colour, path, road) * (1.0 - street.b * 0.33);
+    let turf_n = grass.normal * w.x + dirt.normal * w.y + forest.normal * w.z + gravel.normal * w.w;
+    let n_ts = normalize(mix(turf_n, mix(dirt.normal, gravel.normal, court), road));
     let ao = grass.ao * w.x + dirt.ao * w.y + forest.ao * w.z + gravel.ao * w.w;
     let rough = grass.rough * w.x + dirt.rough * w.y + forest.rough * w.z + gravel.rough * w.w;
 
     // Macro variation (sun-bleached and lush areas) and the environment's restrained saturation.
-    let variation = (fbm(p * 0.009 + 60.0) - 0.5) * terrain.look.y;
+    let variation = (fbm(p * 0.078 + 60.0) - 0.47) * terrain.look.y + (tuft - 0.47) * 0.22;
     colour = colour * (1.0 + variation) * vec3<f32>(1.0 + variation * 0.25, 1.0, 1.0 - variation * 0.3);
     colour = mix(vec3<f32>(luminance(colour)), colour, terrain.look.x);
 
     pbr_input.material.base_color = vec4<f32>(colour, 1.0);
-    pbr_input.material.perceptual_roughness = clamp(rough, 0.35, 1.0);
+    pbr_input.material.perceptual_roughness = clamp(rough, 0.74, 1.0);
     pbr_input.material.metallic = 0.0;
     pbr_input.diffuse_occlusion = vec3<f32>(ao);
     // Tangent frame around the mesh normal: tangent along +x, bitangent towards -z (flat ground gives

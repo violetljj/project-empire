@@ -5,10 +5,11 @@ import bevy_pbr::render::{
     pbr_fragment::pbr_input_from_standard_material,
     pbr_functions::{alpha_discard, apply_pbr_lighting, main_pass_post_lighting_processing},
     forward_io::{VertexOutput, FragmentOutput},
+    mesh_view_bindings::{globals, lights, view},
 };
 
 struct FogParams {
-    // x, y map size in tiles
+    // x, y map size in tiles, z 1 for the surface of water
     map: vec4<f32>,
     // a building under construction: x the height reached (world y), y 1 to cut above it, z its base
     cut: vec4<f32>,
@@ -21,9 +22,13 @@ struct FogParams {
 const TABLE_LINEAR: vec3<f32> = vec3<f32>(0.0080, 0.0063, 0.0050);
 
 fn hash(p: vec2<f32>) -> f32 {
-    let q = fract(p * vec2<f32>(123.34, 456.21));
-    let r = q + dot(q, q + 45.32);
-    return fract(r.x * r.y);
+    // Hash lattice points in integers. The same corner must have identical bits from
+    // either adjoining cell, even when the shader compiler fuses multiply-adds.
+    let q = bitcast<vec2<u32>>(vec2<i32>(p));
+    var x = (q.x * 0x9e3779b9u) ^ (q.y * 0x85ebca6bu);
+    x = (x ^ (x >> 16u)) * 0x7feb352du;
+    x = (x ^ (x >> 15u)) * 0x846ca68bu;
+    return f32(x ^ (x >> 16u)) * (1.0 / 4294967296.0);
 }
 
 fn value_noise(p: vec2<f32>) -> f32 {
@@ -53,8 +58,35 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         pbr_input.material.alpha_cutoff,
         pbr_input.material.base_color,
     );
+    // A shallow blue-green edge, dark channels, and two crossing trains of small ripples.
+    // r/g are interpolated depth and bank proximity, shared on both sides of a tile edge.
+    var reflection = vec3<f32>(0.0);
+@if(VERTEX_COLORS)
+    if fog.map.z > 0.5 {
+        let pos = in.world_position.xz;
+        let t = globals.time;
+        let swell = value_noise(pos * 0.62 + vec2<f32>(0.0, t * 0.09));
+        let flow = vec2<f32>(pos.x - pos.y, pos.x + pos.y);
+        let ripple = value_noise(flow * vec2<f32>(1.45, 8.4) + vec2<f32>(t * 0.18, -t * 0.48) + swell);
+        let crest = sin(flow.y * 21.0 + t * 1.6 + 9.0 * swell + ripple * 2.0);
+        let cross_wave = sin(flow.y * 12.1 - flow.x * 2.1 - t * 1.16 + 7.0 * swell);
+        let deep = smoothstep(0.12, 0.96, in.color.r + 0.17 * (swell - 0.5));
+        let bank = smoothstep(0.05, 0.57, in.color.g + 0.15 * (ripple - 0.5));
+        let body = mix(vec3<f32>(0.044, 0.148, 0.134), vec3<f32>(0.009, 0.044, 0.068), deep);
+        let foam = bank * smoothstep(0.56, 0.95, ripple + 0.12 * crest);
+        let light = smoothstep(0.71, 0.99, ripple * 0.52 + 0.24 * crest + 0.24 * cross_wave);
+        let shore = smoothstep(0.36, 0.55, in.color.g + (swell - 0.5) * 0.23 + (ripple - 0.5) * 0.14);
+        pbr_input.N = normalize(vec3<f32>(0.043 * cross_wave, 1.0, 0.073 * crest + 0.054 * (ripple - 0.5)));
+        pbr_input.material.base_color = vec4<f32>(body * (0.81 + swell * 0.32) + foam * 0.28, (0.68 + 0.25 * deep - 0.15 * bank) * (1.0 - shore * 0.89));
+        reflection = (vec3<f32>(0.009, 0.040, 0.050) * (0.43 + 0.66 * swell + 0.22 * crest) + vec3<f32>(0.25, 0.22, 0.18) * light)
+            * lights.ambient_color.rgb * view.exposure;
+    }
+    // Keep bounced skylight on timber, even where the baked crevice map and SSAO overlap.
+    pbr_input.diffuse_occlusion = max(pbr_input.diffuse_occlusion, vec3<f32>(0.38));
     var out: FragmentOutput;
     out.color = apply_pbr_lighting(pbr_input);
+    let bounce = pbr_input.material.base_color.rgb * lights.ambient_color.rgb * (0.105 * view.exposure);
+    out.color = vec4<f32>(max(out.color.rgb, bounce) + reflection, out.color.a);
     if building {
         // Looking into the open shell: the inside of the walls in shade, the newest course a little
         // paler, like fresh timber and stone.

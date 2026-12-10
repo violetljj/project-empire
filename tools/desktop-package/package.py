@@ -107,7 +107,10 @@ def runtime_model_paths(root, mappings):
         else:
             name = region if style else neutral
             if style and key == "town_center":
-                name += "_dark"  # actors.rs uses this literal at every age.
+                for age in ("feudal", "castle"):
+                    if f"{region}_{age}" in catalog:
+                        model(f"{region}_{age}")
+                name += "_dark"
         if name in catalog:
             model(name)
             if style and key == "house":
@@ -184,6 +187,17 @@ def runtime_model_paths(root, mappings):
     # Battlefield dressing uses these three together whenever decorations are non-empty.
     model("v2_rock")
     model("v2_shrub")
+    # Working yards and regional age complexes are scenery, not simulation definitions.
+    for prop in ("barrel", "fence", "cart", "cargo_wheat", "haystack", "cargo_stone", "cargo_logs"):
+        name = "v2_" + prop
+        if name in catalog:
+            model(name)
+    for style in styles:
+        for hall in ("treasury_vault", "monastery", "guild_hall", "arsenal", "university",
+                     "barracks", "stone_gate", "watch_tower", "market", "keep_tower"):
+            name = f"v2_{hall}_{style}"
+            if name in catalog:
+                model(name)
     results.add("models/props/prop_waystone_milestone.glb")
     # Bridges can enter in four-map/lobby, via another seeded map, or from an existing map/save.
     results.update(f"models/props/{p}.glb" for p in ("prop_stone_arch_bridge", "prop_bridge_wood", "prop_bamboo_bridge"))

@@ -1,7 +1,6 @@
 //! Terrain: the ground as a blend of scanned CC0 layers (TASK-237 library) in world space.
 //! On the battlefield the layer weights come from the map's surface types (`battlefield.rs` fills the
-//! splat texture); review scenes keep a flat plane with procedural masks. Winter keeps the plain snow
-//! plane from `look.rs` until a snow set exists.
+//! splat texture); review scenes keep a flat plane with procedural masks. The winter battlefield uses the same relief and fog under the snow.
 use bevy::asset::{embedded_asset, AssetEvent};
 use bevy::image::{ImageAddressMode, ImageFilterMode, ImageLoaderSettings, ImageSampler, ImageSamplerDescriptor};
 use bevy::pbr::{ExtendedMaterial, MaterialExtension};
@@ -24,7 +23,7 @@ const LAYERS: [(&str, f32); 4] = [
 #[derive(Clone, Copy, Debug, ShaderType, Reflect)]
 pub struct TerrainParams {
     pub repeat: Vec4,
-    /// x environment saturation, y macro variation, z road half-width (tiles), w unused.
+    /// x environment saturation, y macro variation, z road half-width (tiles), w snow cover.
     pub look: Vec4,
     /// x, y map size in tiles; z 1 when the splat comes from a map, 0 for procedural masks; w 1 when fog applies.
     pub map: Vec4,
@@ -67,6 +66,9 @@ pub struct TerrainExtension {
     #[texture(116)]
     #[sampler(117)]
     pub fog: Handle<Image>,
+    /// Occupied plots and lanes, painted from the host-filtered settlement.
+    #[texture(118)]
+    pub streets: Handle<Image>,
 }
 
 /// The shared ground material; `battlefield.rs` points its splat at the map.
@@ -118,7 +120,7 @@ fn spawn_ground(
     mut images: ResMut<Assets<Image>>,
     mut materials: ResMut<Assets<TerrainMaterial>>,
 ) {
-    if preset.0 == Preset::WinterNight {
+    if preset.0 == Preset::WinterNight && super::scene() != super::Scene::Battlefield {
         return;
     }
     let mut load = |layer: &str, map: &str, srgb: bool| -> Handle<Image> {
@@ -138,7 +140,7 @@ fn spawn_ground(
     let extension = TerrainExtension {
         params: TerrainParams {
             repeat: Vec4::new(LAYERS[0].1, LAYERS[1].1, LAYERS[2].1, LAYERS[3].1),
-            look: Vec4::new(1.0, 0.30, 1.9, 0.0),
+            look: Vec4::new(1.0, 0.30, 1.9, f32::from(preset.0 == Preset::WinterNight)),
             map: Vec4::ZERO,
         },
         grass_c: next(), grass_n: next(), grass_orm: next(),
@@ -147,6 +149,7 @@ fn spawn_ground(
         gravel_c: next(), gravel_n: next(), gravel_orm: next(),
         splat: images.add(Image::default()),
         fog: images.add(Image::default()),
+        streets: images.add(Image::default()),
     };
     let material = materials.add(TerrainMaterial { base: StandardMaterial::default(), extension });
     if super::scene() != super::Scene::Battlefield {

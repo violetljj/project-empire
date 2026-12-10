@@ -14,6 +14,7 @@ use bevy::world_serialization::WorldAssetRoot;
 
 use super::afloat::{self, Hull};
 use super::battlefield::ground_height;
+use super::battlefield::settlement::Plot;
 use super::canopy::{self, Canopy, CanopyInterior};
 use super::houses::{self, HouseLook};
 use super::state_models;
@@ -35,7 +36,7 @@ impl Plugin for ActorsPlugin {
                 .add_systems(Startup, (feedback::make_kit, placeholder::make_kit, afloat::make_kit))
                 .add_systems(
                     Update,
-                    (reset_map_actors.run_if(resource_exists_and_changed::<BattlefieldMap>), canopy::rebuild.run_if(resource_exists_and_changed::<BattlefieldMap>), load_unit_kinds, sync_actors, afloat::float_hulls, afloat::draw_wakes, canopy::shade_interior, houses::retier, state_models::restate, feedback::measure_buildings, feedback::raise_buildings, feedback::sink_corpses).chain(),
+                    (reset_map_actors.run_if(resource_exists_and_changed::<BattlefieldMap>), canopy::rebuild.run_if(resource_exists_and_changed::<BattlefieldMap>), load_unit_kinds, sync_actors, afloat::float_hulls, afloat::draw_wakes, canopy::shade_interior, houses::retier, houses::advance_halls, state_models::restate, feedback::measure_buildings, feedback::raise_buildings, feedback::sink_corpses).chain(),
                 );
         }
     }
@@ -607,7 +608,11 @@ fn sync_actors(
                 let Some((path, scale)) = scene_model(key, e.id, style) else { continue };
                 // A house shows its city tier (`houses.rs`).
                 let house = style.filter(|_| key == "house").map(|style| (style, current.city_entities.get(&e.id).and_then(|c| c.house_tier)));
-                let path = house.and_then(|(style, tier)| houses::model(style, tier, e.id)).unwrap_or(path);
+                let hall = style.filter(|_| key == "town_center").map(|style| {
+                    houses::TownHall::new(style, e.owner_id, current.player_view.as_deref().map(|v| (v.player_id, v.age)))
+                });
+                let path = hall.as_ref().map(|h| h.path.clone())
+                    .or_else(|| house.and_then(|(style, tier)| houses::model(style, tier, e.id))).unwrap_or(path);
                 let yaw = if team.is_none() { Quat::from_rotation_y(hash01(e.id, 3) * std::f32::consts::TAU) } else { facing(e) };
                 let rolling = ROLLING.contains(&key);
                 let building = team.is_some() && !rolling;
@@ -636,13 +641,16 @@ fn sync_actors(
                 if interior {
                     root.insert(CanopyInterior { model, full: path, scale });
                 }
-                if let Some(house) = house {
+                if let Some(hall) = hall {
+                    root.insert(hall);
+                } else if let Some(house) = house {
                     root.insert(house);
                 } else if let Some(state) = state {
                     root.insert(state);
                 }
                 if building {
                     root.insert(BuildingModel { model, half, height: None });
+                    root.insert(Plot::new(def_id, e.owner_id, e.id, half));
                     if let Some(progress) = site_progress(e).filter(|&p| p < 1000) {
                         root.insert(Construction::new(progress));
                     }
@@ -661,7 +669,7 @@ fn sync_actors(
                 }
                 let load = e.carrying.map(|load| (load, feedback::spawn_load(&mut commands, &kit, unit, load)));
                 let actor = Actor { unit: true, clip, start, dying: e.activity == DesktopEntityActivity::Death, load, blocked: false, recoil_until: 0.0, pending: None };
-                commands.entity(unit).insert((actor, ActorMark::new(e, false, true, kind.bake.bounds.1.y)));
+                commands.entity(unit).insert((actor, ActorMark::new(e, false, true, kind.bake.bounds.1.y * kind.figure_scale)));
                 // Only a ship rides the swell and leaves a wake; soldiers wading a ford stay upright.
                 let ship = current.player_view.as_deref().and_then(|view| view.resolved_defs.get(def_id.as_str()))
                     .is_some_and(|def| def.tags.iter().any(|tag| tag == "ship"));
@@ -674,9 +682,10 @@ fn sync_actors(
             Look::Placeholder => {
                 let (Some(kit), Some(def)) = (placeholders.as_deref(), placeholder::definition(def_id)) else { continue };
                 let style = seat(&field, e.owner_id).and_then(|s| s.0);
-                let model = placeholder::spawn(&mut commands, kit, def, style, team);
+                let landmark = super::landmarks::spawn(&mut commands, &assets, def_id, style, team);
+                let model = landmark.unwrap_or_else(|| placeholder::spawn(&mut commands, kit, def, style, team));
                 let half = def.tiles.0.max(def.tiles.1) / 2.0;
-                if actors.first_seen.insert(def_id.clone()) {
+                if landmark.is_none() && actors.first_seen.insert(def_id.clone()) {
                     info!(target: "empire_client::render::actors", "actors: placeholder for {def_id} ({style:?})");
                 }
                 let mut root = commands.spawn((
@@ -685,6 +694,7 @@ fn sync_actors(
                     Actor::scenery(),
                     ActorMark::new(e, true, false, feedback::estimated_height(half)),
                     BuildingModel { model, half, height: None },
+                    Plot::new(def_id, e.owner_id, e.id, half),
                 ));
                 root.add_child(model);
                 if let Some(progress) = site_progress(e).filter(|&p| p < 1000) {

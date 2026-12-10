@@ -6,12 +6,14 @@
 //! Scaffolds and loads are plain `StandardMaterial` geometry, so the fog swap (`fog_material.rs`)
 //! darkens them with the ground like any other scenery.
 use bevy::camera::primitives::Aabb;
-use bevy::light::NotShadowCaster;
 use bevy::prelude::*;
 use empire_contracts::generated::ResourceType;
 
 use super::actors::ActorMark;
-use super::fog_material::FoggedMaterial;
+use super::fog_material::{FogExtension, FoggedMaterial, SiteMaterial};
+
+mod scaffold;
+use scaffold::Lift;
 
 /// Shared meshes and materials for scaffolds, foundations and carried loads.
 #[derive(Resource)]
@@ -20,9 +22,7 @@ pub(super) struct FeedbackKit {
     log: Handle<Mesh>,
     basket: Handle<Mesh>,
     lump: Handle<Mesh>,
-    weathered: Handle<StandardMaterial>,
-    lumber: Handle<StandardMaterial>,
-    earth: Handle<StandardMaterial>,
+    scaffold: Handle<StandardMaterial>,
     bark: Handle<StandardMaterial>,
     straw: Handle<StandardMaterial>,
     berries: Handle<StandardMaterial>,
@@ -35,7 +35,8 @@ pub(super) fn make_kit(mut commands: Commands, mut meshes: ResMut<Assets<Mesh>>,
     let mut matte = |r: f32, g: f32, b: f32| {
         materials.add(StandardMaterial { base_color: Color::srgb(r, g, b), perceptual_roughness: 0.92, ..default() })
     };
-    let (weathered, lumber, earth) = (matte(0.30, 0.22, 0.15), matte(0.64, 0.50, 0.33), matte(0.27, 0.22, 0.17));
+    // Timbers, lashings and stone carry their own vertex tints in one draw.
+    let scaffold = matte(1.0, 1.0, 1.0);
     let (bark, straw, berries) = (matte(0.34, 0.24, 0.16), matte(0.70, 0.58, 0.34), matte(0.56, 0.17, 0.14));
     let (sack, stone) = (matte(0.50, 0.42, 0.31), matte(0.60, 0.60, 0.58));
     let gold = materials.add(StandardMaterial {
@@ -49,9 +50,7 @@ pub(super) fn make_kit(mut commands: Commands, mut meshes: ResMut<Assets<Mesh>>,
         log: meshes.add(Cylinder::new(0.026, 0.36).mesh().resolution(7)),
         basket: meshes.add(Cylinder::new(0.072, 0.075).mesh().resolution(10)),
         lump: meshes.add(Sphere::new(0.05).mesh().ico(1).unwrap_or_else(|_| Sphere::new(0.05).mesh().build())),
-        weathered,
-        lumber,
-        earth,
+        scaffold,
         bark,
         straw,
         berries,
@@ -80,9 +79,9 @@ pub(super) struct BuildingModel {
 pub(super) struct Construction {
     pub permille: i32,
     pub shown: f32,
-    scaffold: Option<Entity>,
+    scaffold: Option<(Entity, Lift)>,
     /// (shared material, this site's cut copy)
-    copies: Vec<(Handle<FoggedMaterial>, Handle<FoggedMaterial>)>,
+    copies: Vec<(Handle<FoggedMaterial>, Handle<SiteMaterial>)>,
     cut: f32,
 }
 
@@ -139,7 +138,11 @@ pub(super) fn raise_buildings(
     mut sites: Query<(Entity, &BuildingModel, &mut Construction, &GlobalTransform)>,
     children: Query<&Children>,
     worn: Query<&MeshMaterial3d<FoggedMaterial>>,
-    mut fogged: ResMut<Assets<FoggedMaterial>>,
+    cut_parts: Query<&MeshMaterial3d<SiteMaterial>>,
+    fogged: Res<Assets<FoggedMaterial>>,
+    mut cut_materials: ResMut<Assets<SiteMaterial>>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut frames: Local<std::collections::BTreeMap<Lift, Handle<Mesh>>>,
 ) {
     let Some(kit) = kit else { return };
     let k = 1.0 - (-6.0 * time.delta_secs()).exp();
@@ -151,17 +154,16 @@ pub(super) fn raise_buildings(
         // Every mesh wears this site's cut copy of its material (scenes load over several frames, and
         // the fog swap lands a frame late), and gets its shared material back once the building stands.
         for entity in children.iter_descendants(building.model) {
-            let Ok(material) = worn.get(entity) else { continue };
-            let id = material.id();
             if complete {
-                if let Some((shared, _)) = site.copies.iter().find(|(_, copy)| copy.id() == id) {
-                    commands.entity(entity).insert(MeshMaterial3d(shared.clone())).remove::<NotShadowCaster>();
+                if let Ok(part) = cut_parts.get(entity)
+                    && let Some((shared, _)) = site.copies.iter().find(|(_, copy)| copy.id() == part.id())
+                {
+                    commands.entity(entity).remove::<MeshMaterial3d<SiteMaterial>>().insert(MeshMaterial3d(shared.clone()));
                 }
                 continue;
             }
-            if site.copies.iter().any(|(_, copy)| copy.id() == id) {
-                continue;
-            }
+            let Ok(material) = worn.get(entity) else { continue };
+            let id = material.id();
             let copy = match site.copies.iter().find(|(shared, _)| shared.id() == id) {
                 Some((_, copy)) => copy.clone(),
                 None => {
@@ -171,17 +173,20 @@ pub(super) fn raise_buildings(
                     cut.base.cull_mode = None;
                     let base = at.translation().y;
                     cut.extension.params.cut = Vec4::new(base + FIRST_COURSE, 1.0, base, 0.0);
-                    let copy = fogged.add(cut);
+                    let copy = cut_materials.add(SiteMaterial {
+                        base: cut.base,
+                        extension: FogExtension { params: cut.extension.params, fog: cut.extension.fog },
+                    });
                     site.copies.push((material.0.clone(), copy.clone()));
                     site.cut = f32::NAN;
                     copy
                 }
             };
             // A half-built house must not throw a whole house's shadow; the scaffold still does.
-            commands.entity(entity).insert((MeshMaterial3d(copy), NotShadowCaster));
+            commands.entity(entity).remove::<MeshMaterial3d<FoggedMaterial>>().insert(MeshMaterial3d(copy));
         }
         if complete {
-            if let Some(scaffold) = site.scaffold.take() {
+            if let Some((scaffold, _)) = site.scaffold.take() {
                 commands.entity(scaffold).despawn();
             }
             commands.entity(root).remove::<Construction>();
@@ -192,62 +197,32 @@ pub(super) fn raise_buildings(
         if site.cut.is_nan() || (cut - site.cut).abs() >= 0.002 {
             site.cut = cut;
             for (_, copy) in &site.copies {
-                if let Some(mut material) = fogged.get_mut(copy) {
+                if let Some(mut material) = cut_materials.get_mut(copy) {
                     material.extension.params.cut.x = cut;
                 }
             }
         }
-        if site.scaffold.is_none() && building.height.is_some() {
-            site.scaffold = Some(spawn_scaffold(&mut commands, &kit, root, building.half, height));
+        // Leave the continuously rising masonry to the cut above. Scaffold work occurs
+        // only when another lift is needed, including the reverse order for packing camps.
+        let Some(measured) = building.height else { continue };
+        let lift = Lift::at(building.half, measured, site.shown);
+        if site.scaffold.is_some_and(|(_, previous)| previous == lift) {
+            continue;
         }
+        let frame = frames.entry(lift).or_insert_with(|| meshes.add(lift.mesh()));
+        let entity = match site.scaffold {
+            Some((id, _)) => {
+                commands.entity(id).insert(Mesh3d(frame.clone()));
+                id
+            }
+            None => commands.spawn((
+                Mesh3d(frame.clone()),
+                MeshMaterial3d(kit.scaffold.clone()),
+                ChildOf(root),
+            )).id(),
+        };
+        site.scaffold = Some((entity, lift));
     }
-}
-
-/// A timber scaffold round a footprint: a plank floor, corner and middle poles, ledgers every storey
-/// and one diagonal brace per side, all as children of the building actor.
-fn spawn_scaffold(commands: &mut Commands, kit: &FeedbackKit, root: Entity, half: f32, height: f32) -> Entity {
-    let reach = half + 0.08;
-    let tall = height * 0.86 + 0.15;
-    let piece = |at: Vec3, size: Vec3, rotation: Quat, material: &Handle<StandardMaterial>| {
-        (Mesh3d(kit.cube.clone()), MeshMaterial3d(material.clone()), Transform { translation: at, rotation, scale: size })
-    };
-    commands
-        .spawn((Transform::default(), Visibility::default(), ChildOf(root)))
-        .with_children(|s| {
-            s.spawn(piece(Vec3::Y * 0.02, Vec3::new(half * 2.0, 0.05, half * 2.0), Quat::IDENTITY, &kit.earth));
-            let posts = if half > 1.2 { vec![-1.0, 0.0, 1.0] } else { vec![-1.0, 1.0] };
-            for &px in &posts {
-                for &pz in &posts {
-                    // Corners and side middles, never the centre.
-                    if px != 0.0 || pz != 0.0 {
-                        let at = Vec3::new(px * reach, tall / 2.0, pz * reach);
-                        s.spawn(piece(at, Vec3::new(0.055, tall, 0.055), Quat::IDENTITY, &kit.weathered));
-                    }
-                }
-            }
-            let storeys = ((tall / 0.75).floor() as i32).max(1);
-            for level in 1..=storeys {
-                let y = tall * level as f32 / storeys as f32 - 0.03;
-                for (dir, side) in [(Vec3::X, Vec3::Z), (Vec3::Z, Vec3::X)] {
-                    for sign in [-1.0, 1.0] {
-                        let at = side * sign * reach + Vec3::Y * y;
-                        let size = dir * (reach * 2.0 + 0.1) + (Vec3::ONE - dir) * 0.04;
-                        s.spawn(piece(at, size, Quat::IDENTITY, &kit.lumber));
-                    }
-                }
-            }
-            // One brace per side, across the lowest storey.
-            let rise = tall / storeys as f32;
-            let span = reach * 2.0;
-            let angle = rise.atan2(span);
-            let length = (rise * rise + span * span).sqrt();
-            for (yaw, side) in [(0.0, Vec3::Z), (std::f32::consts::FRAC_PI_2, Vec3::X), (std::f32::consts::PI, -Vec3::Z), (-std::f32::consts::FRAC_PI_2, -Vec3::X)] {
-                let at = side * (reach + 0.03) + Vec3::Y * rise / 2.0;
-                let rotation = Quat::from_rotation_y(yaw) * Quat::from_rotation_z(angle);
-                s.spawn(piece(at, Vec3::new(length, 0.035, 0.035), rotation, &kit.weathered));
-            }
-        })
-        .id()
 }
 
 // ---------------------------------------------------------------------------------------------------

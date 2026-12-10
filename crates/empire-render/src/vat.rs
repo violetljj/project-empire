@@ -226,22 +226,43 @@ pub fn load_bake_textures(assets: &AssetServer, unit: &str) -> (Handle<Image>, H
     )
 }
 
-/// A glTF primitive turned into a VAT mesh: bake ids added; skin, tangent and extra UV data dropped. Vertex
-/// colour is dropped too (new-style assets bake wear and colour variation into textures, ART_DIRECTION §11)
-/// unless it is a single-mesh kind's team mask.
+/// Copy only the inputs consumed by the VAT shader. The bake already includes skinning and shape
+/// keys: cloning a fish's morph targets would ask Bevy for a morph bind group without MorphWeights.
 pub fn vat_mesh(source: &Mesh, vertex_offset: u32, team_mask: bool) -> Option<Mesh> {
     let count = source.count_vertices() as u32;
-    let mut mesh = source.clone();
-    for attribute in [Mesh::ATTRIBUTE_TANGENT, Mesh::ATTRIBUTE_JOINT_INDEX, Mesh::ATTRIBUTE_JOINT_WEIGHT, Mesh::ATTRIBUTE_UV_1] {
-        mesh.remove_attribute(attribute);
+    let usage = RenderAssetUsages::RENDER_WORLD | RenderAssetUsages::MAIN_WORLD;
+    let mut mesh = Mesh::new(source.primitive_topology(), usage);
+    for attribute in [Mesh::ATTRIBUTE_POSITION, Mesh::ATTRIBUTE_NORMAL, Mesh::ATTRIBUTE_UV_0] {
+        mesh.insert_attribute(attribute, source.attribute(attribute)?.clone());
     }
-    if !team_mask {
-        mesh.remove_attribute(Mesh::ATTRIBUTE_COLOR);
+    if team_mask {
+        mesh.insert_attribute(Mesh::ATTRIBUTE_COLOR, source.attribute(Mesh::ATTRIBUTE_COLOR)?.clone());
     }
-    mesh.attribute(Mesh::ATTRIBUTE_UV_0)?;
+    if let Some(indices) = source.indices() {
+        mesh.insert_indices(indices.clone());
+    }
     mesh.insert_attribute(ATTRIBUTE_VAT_ID, VertexAttributeValues::Uint32((0..count).map(|i| vertex_offset + i).collect()));
-    mesh.asset_usage = RenderAssetUsages::RENDER_WORLD | RenderAssetUsages::MAIN_WORLD;
     Some(mesh)
+}
+
+#[test]
+fn baked_shape_keys_do_not_require_a_morph_bind_group() {
+    use bevy::mesh::{Indices, PrimitiveTopology, morph::MorphAttributes};
+
+    let source = Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default())
+        .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, vec![[0., 0., 0.], [1., 0., 0.], [0., 1., 0.]])
+        .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, vec![[0., 0., 1.]; 3])
+        .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, vec![[0., 0.], [1., 0.], [0., 1.]])
+        .with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, vec![[1.0; 4]; 3])
+        .with_inserted_indices(Indices::U16(vec![0, 1, 2]))
+        .with_morph_targets(vec![MorphAttributes::default(); 3]);
+    let vat = vat_mesh(&source, 7, false).expect("valid VAT primitive");
+    assert!(!vat.has_morph_targets());
+    assert_eq!(vat.indices(), source.indices());
+    assert_eq!(vat.attribute(ATTRIBUTE_VAT_ID), Some(&VertexAttributeValues::Uint32(vec![7, 8, 9])));
+    assert!(!vat.contains_attribute(Mesh::ATTRIBUTE_COLOR));
+    let team = vat_mesh(&source, 7, true).expect("valid masked primitive");
+    assert_eq!(team.attribute(Mesh::ATTRIBUTE_COLOR), source.attribute(Mesh::ATTRIBUTE_COLOR));
 }
 
 /// PBR settings from the glTF material. The metallic-roughness and occlusion maps must come along:
@@ -276,6 +297,8 @@ pub fn bake_aabb(bake: &VatBake) -> Aabb {
 /// Everything needed to spawn one kind of VAT unit, built once its assets are loaded.
 pub struct VatUnitKind {
     pub bake: VatBake,
+    /// Visual scale about the feet, shared by every pose, carried load and shadow.
+    pub figure_scale: f32,
     /// (mesh, its own material; `None` for a `MAT_TEAM_COLOR` part, which takes the team's material)
     pub parts: Vec<(Handle<Mesh>, Option<Handle<VatMaterial>>)>,
     pub team: Vec<Handle<VatMaterial>>,
@@ -329,11 +352,21 @@ pub fn build_unit_kind(
         base: StandardMaterial { base_color: colour, perceptual_roughness: 0.75, ..default() },
         extension: extension.clone(),
     })).collect();
-    Ok(VatUnitKind { bake, parts, team })
+    // The shared human rig identifies people, including mounted figures. Its own footprint
+    // stays at the origin. Keep ships, equipment and wildlife at the authored scale.
+    let figure_scale = if !gltf.named_nodes.contains_key("Hand.L") {
+        1.0
+    } else if gltf.named_nodes.contains_key("HorseHead") || gltf.named_nodes.contains_key("CamelHead") {
+        1.12
+    } else {
+        1.22
+    };
+    Ok(VatUnitKind { bake, figure_scale, parts, team })
 }
 
 /// Spawn one unit: a root with the transform, and one child per mesh part sharing the root's tag.
-pub fn spawn_unit(commands: &mut Commands, kind: &VatUnitKind, transform: Transform, team: usize, clip: &str, phase: f32) -> Entity {
+pub fn spawn_unit(commands: &mut Commands, kind: &VatUnitKind, mut transform: Transform, team: usize, clip: &str, phase: f32) -> Entity {
+    transform.scale *= kind.figure_scale;
     let tag = vat_tag(kind.bake.clip(clip), team, phase);
     let aabb = bake_aabb(&kind.bake);
     commands.spawn((transform, Visibility::default())).with_children(|unit| {
