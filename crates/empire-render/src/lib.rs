@@ -10,6 +10,8 @@ use bevy::render::{
 };
 
 mod actors;
+mod architecture;
+mod life;
 mod afloat;
 mod battlefield;
 mod building_atlas;
@@ -31,6 +33,7 @@ mod regions;
 mod regiments;
 mod slice;
 mod state_models;
+mod traffic;
 mod wards;
 pub mod look;
 pub mod terrain;
@@ -44,6 +47,7 @@ impl Plugin for RenderPlugin {
     fn build(&self, app: &mut App) {
         app.add_plugins((vat::VatPlugin, tilt_shift::TiltShiftPlugin, look::LookPlugin, terrain::TerrainPlugin, lab::LabPlugin, building_atlas::BuildingAtlasPlugin, slice::SlicePlugin, battlefield::BattlefieldPlugin, actors::ActorsPlugin, fog::FogPlugin, fog_material::FogMaterialPlugin, marks::MarksPlugin, regiments::RegimentsPlugin, mips::MipsPlugin, diagnostics::DiagnosticsPlugin));
         app.add_plugins((wind::WindPlugin, regions::RegionsPlugin, estates::EstatesPlugin, wards::WardsPlugin, mechanic_marks::MechanicMarksPlugin, quality::QualityPlugin));
+        app.add_plugins((architecture::ArchitecturePlugin, life::LifePlugin));
         if let Some(render_app) = app.get_sub_app_mut(RenderApp) {
             render_app.add_systems(
                 Render,

@@ -13,6 +13,7 @@ use bevy::prelude::*;
 use bevy::world_serialization::WorldAssetRoot;
 
 use super::afloat::{self, Hull};
+use super::traffic::{self, BundleMotion, Cart};
 use super::battlefield::ground_height;
 use super::battlefield::settlement::Plot;
 use super::canopy::{self, Canopy, CanopyInterior};
@@ -36,7 +37,7 @@ impl Plugin for ActorsPlugin {
                 .add_systems(Startup, (feedback::make_kit, placeholder::make_kit, afloat::make_kit))
                 .add_systems(
                     Update,
-                    (reset_map_actors.run_if(resource_exists_and_changed::<BattlefieldMap>), canopy::rebuild.run_if(resource_exists_and_changed::<BattlefieldMap>), load_unit_kinds, sync_actors, afloat::float_hulls, afloat::draw_wakes, canopy::shade_interior, houses::retier, houses::advance_halls, state_models::restate, feedback::measure_buildings, feedback::raise_buildings, feedback::sink_corpses).chain(),
+                    (reset_map_actors.run_if(resource_exists_and_changed::<BattlefieldMap>), canopy::rebuild.run_if(resource_exists_and_changed::<BattlefieldMap>), load_unit_kinds, sync_actors, traffic::travel, traffic::road_dust, afloat::float_hulls, afloat::draw_wakes, canopy::shade_interior, houses::retier, houses::advance_halls, state_models::restate, feedback::measure_buildings, feedback::raise_buildings, feedback::sink_corpses).chain(),
                 );
         }
     }
@@ -456,6 +457,7 @@ fn sync_actors(
     mut library: ResMut<UnitLibrary>,
     mut spawned: Query<Spawned>,
     mut tags: Query<&mut MeshTag>,
+    mut bundles: Query<&mut Transform, (With<BundleMotion>, Without<Actor>)>,
     time: Res<Time>,
     mut canopy: Option<ResMut<Canopy>>,
     interiors: Query<&CanopyInterior>,
@@ -585,6 +587,13 @@ fn sync_actors(
             } else if clip == actor.clip {
                 actor.pending = None;
             }
+            if let Some((load, bundle)) = actor.load
+                && let Ok(mut pose) = bundles.get_mut(bundle)
+                && let Some(tag) = children.into_iter().flatten().find_map(|&child| tags.get(child).ok())
+            {
+                let phase = kind.bake.phase(tag, clock, time.wrap_period().as_secs_f32());
+                traffic::balance(&mut pose, load, e.activity, phase, time.delta_secs());
+            }
             continue;
         }
         let Some(def_id) = models.get(e.model_index as usize) else { continue };
@@ -606,8 +615,13 @@ fn sync_actors(
                 let style = seat(&field, e.owner_id).and_then(|s| s.0);
                 let key = model_key(&field, def_id, style, content);
                 let Some((path, scale)) = scene_model(key, e.id, style) else { continue };
-                // A house shows its city tier (`houses.rs`).
-                let house = style.filter(|_| key == "house").map(|style| (style, current.city_entities.get(&e.id).and_then(|c| c.house_tier)));
+                let specialty = super::architecture::Specialty::for_alias(def_id, key);
+                let (path, scale) = match specialty {
+                    Some(form) => form.base(path),
+                    None => (path, scale),
+                };
+                // Only real houses follow the city's residential tier.
+                let house = style.filter(|_| key == "house" && specialty.is_none()).map(|style| (style, current.city_entities.get(&e.id).and_then(|c| c.house_tier)));
                 let hall = style.filter(|_| key == "town_center").map(|style| {
                     houses::TownHall::new(style, e.owner_id, current.player_view.as_deref().map(|v| (v.player_id, v.age)))
                 });
@@ -628,6 +642,9 @@ fn sync_actors(
                 let model = commands
                     .spawn((WorldAssetRoot(assets.load(GltfAssetLabel::Scene(0).from_asset(shown))), Transform::from_scale(Vec3::splat(scale))))
                     .id();
+                if let Some(form) = specialty {
+                    commands.entity(model).insert(form);
+                }
                 if let Some(team) = team {
                     commands.entity(model).insert(Team(team));
                 }
@@ -638,6 +655,9 @@ fn sync_actors(
                     ActorMark::new(e, building, rolling, feedback::estimated_height(half)),
                 ));
                 root.add_child(model);
+                if rolling {
+                    root.insert(Cart::new(at, e.id));
+                }
                 if interior {
                     root.insert(CanopyInterior { model, full: path, scale });
                 }
@@ -662,7 +682,7 @@ fn sync_actors(
                 let clip_name = unit_clip(activity_of(e), grazer, e.id);
                 let clip = kind.bake.clip(clip_name);
                 let start = clip_start(kind.bake.clip_timing(clip).1, e.id, clock);
-                let unit = vat::spawn_unit(&mut commands, kind, Transform::from_translation(at).with_rotation(facing(e)), team.unwrap_or(0), clip_name, start);
+                let unit = vat::spawn_actor(&mut commands, kind, Transform::from_translation(at).with_rotation(facing(e)), team.unwrap_or(0), clip_name, start, e.id);
                 if actors.first_seen.insert(name.clone()) {
                     // For review shots: where to point the camera to find each kind.
                     info!(target: "empire_client::render::actors", "actors: first {name} at {:.1}, {:.1}", at.x, at.z);
@@ -670,6 +690,9 @@ fn sync_actors(
                 let load = e.carrying.map(|load| (load, feedback::spawn_load(&mut commands, &kit, unit, load)));
                 let actor = Actor { unit: true, clip, start, dying: e.activity == DesktopEntityActivity::Death, load, blocked: false, recoil_until: 0.0, pending: None };
                 commands.entity(unit).insert((actor, ActorMark::new(e, false, true, kind.bake.bounds.1.y * kind.figure_scale)));
+                if name.starts_with("v2_trade_cart_") || name.starts_with("v2_horse_ore_cart_") {
+                    commands.entity(unit).insert(Cart::new(at, e.id));
+                }
                 // Only a ship rides the swell and leaves a wake; soldiers wading a ford stay upright.
                 let ship = current.player_view.as_deref().and_then(|view| view.resolved_defs.get(def_id.as_str()))
                     .is_some_and(|def| def.tags.iter().any(|tag| tag == "ship"));

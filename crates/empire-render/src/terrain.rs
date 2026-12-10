@@ -27,6 +27,8 @@ pub struct TerrainParams {
     pub look: Vec4,
     /// x, y map size in tiles; z 1 when the splat comes from a map, 0 for procedural masks; w 1 when fog applies.
     pub map: Vec4,
+    /// RGB tints living ground only; w is the orthographic camera's focus distance in tiles.
+    pub landscape: Vec4,
 }
 
 #[derive(Asset, AsBindGroup, Reflect, Debug, Clone)]
@@ -58,7 +60,7 @@ pub struct TerrainExtension {
     pub gravel_n: Handle<Image>,
     #[texture(113)]
     pub gravel_orm: Handle<Image>,
-    /// One texel per tile: R worn earth, G forest floor, B rock, A sand and river bed.
+    /// One texel per tile: R meadow / worn earth, G forest floor, B rock, A damp soil / sand / bed.
     #[texture(114)]
     #[sampler(115)]
     pub splat: Handle<Image>,
@@ -142,6 +144,7 @@ fn spawn_ground(
             repeat: Vec4::new(LAYERS[0].1, LAYERS[1].1, LAYERS[2].1, LAYERS[3].1),
             look: Vec4::new(1.0, 0.30, 1.9, f32::from(preset.0 == Preset::WinterNight)),
             map: Vec4::ZERO,
+            landscape: Vec4::ONE,
         },
         grass_c: next(), grass_n: next(), grass_orm: next(),
         dirt_c: next(), dirt_n: next(), dirt_orm: next(),

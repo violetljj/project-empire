@@ -71,13 +71,19 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         let crest = sin(flow.y * 21.0 + t * 1.6 + 9.0 * swell + ripple * 2.0);
         let cross_wave = sin(flow.y * 12.1 - flow.x * 2.1 - t * 1.16 + 7.0 * swell);
         let deep = smoothstep(0.12, 0.96, in.color.r + 0.17 * (swell - 0.5));
-        let bank = smoothstep(0.05, 0.57, in.color.g + 0.15 * (ripple - 0.5));
+        // Blue marks only the rim that touches land, independently of the bank's
+        // convexity. The last pixels must reach zero coverage even at an inside corner.
+        let edge = in.color.b;
+        let bank = smoothstep(0.02, 0.67, edge * 0.76 + in.color.g * 0.48 + 0.14 * (ripple - 0.5));
         let body = mix(vec3<f32>(0.044, 0.148, 0.134), vec3<f32>(0.009, 0.044, 0.068), deep);
-        let foam = bank * smoothstep(0.56, 0.95, ripple + 0.12 * crest);
+        let wash = edge + (swell - 0.5) * 0.26 + (ripple - 0.5) * 0.17;
+        let lip = smoothstep(0.14, 0.40, wash) * (1.0 - smoothstep(0.46, 0.78, wash));
+        let foam = lip * smoothstep(0.53, 0.91, ripple + 0.12 * crest);
         let light = smoothstep(0.71, 0.99, ripple * 0.52 + 0.24 * crest + 0.24 * cross_wave);
-        let shore = smoothstep(0.36, 0.55, in.color.g + (swell - 0.5) * 0.23 + (ripple - 0.5) * 0.14);
+        let shore = smoothstep(0.25, 1.0, mix(wash, edge, smoothstep(0.72, 1.0, edge)));
+        let shallows = mix(body, vec3<f32>(0.105, 0.192, 0.134), bank * 0.68);
         pbr_input.N = normalize(vec3<f32>(0.043 * cross_wave, 1.0, 0.073 * crest + 0.054 * (ripple - 0.5)));
-        pbr_input.material.base_color = vec4<f32>(body * (0.81 + swell * 0.32) + foam * 0.28, (0.68 + 0.25 * deep - 0.15 * bank) * (1.0 - shore * 0.89));
+        pbr_input.material.base_color = vec4<f32>(shallows * (0.81 + swell * 0.32) + foam * 0.28, (0.70 + 0.23 * deep - 0.11 * bank) * (1.0 - shore));
         reflection = (vec3<f32>(0.009, 0.040, 0.050) * (0.43 + 0.66 * swell + 0.22 * crest) + vec3<f32>(0.25, 0.22, 0.18) * light)
             * lights.ambient_color.rgb * view.exposure;
     }

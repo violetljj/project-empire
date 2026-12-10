@@ -18,46 +18,13 @@ use scaffold::Lift;
 /// Shared meshes and materials for scaffolds, foundations and carried loads.
 #[derive(Resource)]
 pub(super) struct FeedbackKit {
-    cube: Handle<Mesh>,
-    log: Handle<Mesh>,
-    basket: Handle<Mesh>,
-    lump: Handle<Mesh>,
+    loads: super::traffic::Loads,
     scaffold: Handle<StandardMaterial>,
-    bark: Handle<StandardMaterial>,
-    straw: Handle<StandardMaterial>,
-    berries: Handle<StandardMaterial>,
-    sack: Handle<StandardMaterial>,
-    gold: Handle<StandardMaterial>,
-    stone: Handle<StandardMaterial>,
 }
 
 pub(super) fn make_kit(mut commands: Commands, mut meshes: ResMut<Assets<Mesh>>, mut materials: ResMut<Assets<StandardMaterial>>) {
-    let mut matte = |r: f32, g: f32, b: f32| {
-        materials.add(StandardMaterial { base_color: Color::srgb(r, g, b), perceptual_roughness: 0.92, ..default() })
-    };
-    // Timbers, lashings and stone carry their own vertex tints in one draw.
-    let scaffold = matte(1.0, 1.0, 1.0);
-    let (bark, straw, berries) = (matte(0.34, 0.24, 0.16), matte(0.70, 0.58, 0.34), matte(0.56, 0.17, 0.14));
-    let (sack, stone) = (matte(0.50, 0.42, 0.31), matte(0.60, 0.60, 0.58));
-    let gold = materials.add(StandardMaterial {
-        base_color: Color::srgb(0.86, 0.66, 0.26),
-        metallic: 0.85,
-        perceptual_roughness: 0.38,
-        ..default()
-    });
-    commands.insert_resource(FeedbackKit {
-        cube: meshes.add(Cuboid::new(1.0, 1.0, 1.0)),
-        log: meshes.add(Cylinder::new(0.026, 0.36).mesh().resolution(7)),
-        basket: meshes.add(Cylinder::new(0.072, 0.075).mesh().resolution(10)),
-        lump: meshes.add(Sphere::new(0.05).mesh().ico(1).unwrap_or_else(|_| Sphere::new(0.05).mesh().build())),
-        scaffold,
-        bark,
-        straw,
-        berries,
-        sack,
-        gold,
-        stone,
-    });
+    let scaffold = materials.add(StandardMaterial { perceptual_roughness: 0.90, double_sided: true, cull_mode: None, ..default() });
+    commands.insert_resource(FeedbackKit { loads: super::traffic::Loads::new(&mut meshes), scaffold });
 }
 
 // ---------------------------------------------------------------------------------------------------
@@ -230,35 +197,10 @@ pub(super) fn raise_buildings(
 
 /// The load a unit carries back to a drop-off, as a child of the unit (models face +Z, ~0.82 tall).
 pub(super) fn spawn_load(commands: &mut Commands, kit: &FeedbackKit, unit: Entity, load: ResourceType) -> Entity {
-    let along_z = Quat::from_rotation_x(std::f32::consts::FRAC_PI_2);
-    let mesh = |mesh: &Handle<Mesh>, material: &Handle<StandardMaterial>, at: Vec3, rotation: Quat, scale: Vec3| {
-        (Mesh3d(mesh.clone()), MeshMaterial3d(material.clone()), Transform { translation: at, rotation, scale })
-    };
-    commands
-        .spawn((Transform::default(), Visibility::default(), ChildOf(unit)))
-        .with_children(|l| match load {
-            // Three logs over the right shoulder, pointing ahead.
-            ResourceType::Wood => {
-                for (dx, dy) in [(0.0, 0.0), (0.05, 0.0), (0.025, 0.042)] {
-                    l.spawn(mesh(&kit.log, &kit.bark, Vec3::new(0.12 + dx, 0.62 + dy, -0.02), along_z, Vec3::ONE));
-                }
-            }
-            // A basket of berries on the hip.
-            ResourceType::Food => {
-                l.spawn(mesh(&kit.basket, &kit.straw, Vec3::new(0.17, 0.40, 0.05), Quat::IDENTITY, Vec3::ONE));
-                l.spawn(mesh(&kit.lump, &kit.berries, Vec3::new(0.17, 0.44, 0.05), Quat::IDENTITY, Vec3::new(1.2, 0.6, 1.2)));
-            }
-            // A sack on the back with ore showing at its mouth.
-            ResourceType::Gold => {
-                l.spawn(mesh(&kit.lump, &kit.sack, Vec3::new(0.0, 0.52, -0.15), Quat::IDENTITY, Vec3::new(1.5, 1.8, 1.3)));
-                l.spawn(mesh(&kit.lump, &kit.gold, Vec3::new(0.0, 0.62, -0.15), Quat::IDENTITY, Vec3::splat(0.55)));
-            }
-            // A dressed block on the shoulder.
-            ResourceType::Stone => {
-                l.spawn(mesh(&kit.cube, &kit.stone, Vec3::new(0.1, 0.66, -0.04), Quat::from_rotation_y(0.3), Vec3::new(0.15, 0.1, 0.13)));
-            }
-        })
-        .id()
+    commands.spawn((
+        Mesh3d(kit.loads.mesh(load)), MeshMaterial3d(kit.scaffold.clone()),
+        super::traffic::BundleMotion, ChildOf(unit),
+    )).id()
 }
 
 // ---------------------------------------------------------------------------------------------------

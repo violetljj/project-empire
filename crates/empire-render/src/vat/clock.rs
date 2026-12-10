@@ -1,0 +1,136 @@
+//! Per-instance animation clock. The GPU and CPU use the same phase so that a
+//! transition can begin from the pose actually on screen, even after a wrap.
+use bevy::mesh::MeshTag;
+
+use super::{MAX_TEAMS, VatBake};
+
+const START_STEP: f32 = 0.02;
+
+/// Clip 0..2, team 3..5, outgoing clip 6..8, outgoing phase 9..13,
+/// then 18 bits of 20 ms ticks (enough for Bevy's hour-long clock).
+pub fn vat_tag(clip: u32, team: usize, start_seconds: f32) -> MeshTag {
+    pack(clip, team as u32, clip, 0, start_seconds)
+}
+
+fn pack(clip: u32, team: u32, previous: u32, phase: u32, start_seconds: f32) -> MeshTag {
+    let steps = (start_seconds.max(0.0) / START_STEP) as u32;
+    MeshTag::new((clip & 7) | ((team % MAX_TEAMS as u32) << 3) | ((previous & 7) << 6) | ((phase & 31) << 9) | (steps << 14))
+}
+
+/// A fresh loop has no outgoing pose. Reuse those five bits for an evenly
+/// distributed starting phase instead of delaying the actor by up to a stride.
+pub(super) fn spawn_tag(bake: &VatBake, clip: u32, team: usize, start: f32, id: u32) -> MeshTag {
+    if !bake.clip_timing(clip).1 {
+        return vat_tag(clip, team, start);
+    }
+    let seed = id.wrapping_mul(0x9e37_79b9) >> 27;
+    pack(clip, team as u32, clip, seed, start)
+}
+
+/// The outgoing clock runs through the short stagger before the new clip.
+pub fn retag(tag: &MeshTag, bake: &VatBake, clip: u32, start_seconds: f32, now: f32, wrap: f32) -> MeshTag {
+    let old = tag.value & 7;
+    let start = (start_seconds / START_STEP).floor() * START_STEP;
+    let at = if bake.clip_timing(clip).1 { start } else { now };
+    let phase = (bake.phase(tag, at, wrap) * 31.0).round() as u32;
+    pack(clip, (tag.value >> 3) & 7, old, phase, start_seconds)
+}
+
+/// Match loop_clock in pose.wesl. The previous phase carries individual
+/// differences forward when a whole group changes its activity on one tick.
+fn loop_clock(tag: u32, spread: f32) -> (f32, f32) {
+    let seed = (tag >> 14) ^ ((tag >> 9) & 31).wrapping_mul(0x85eb_ca6b);
+    let hash = seed.wrapping_mul(0x9e37_79b9);
+    let offset = ((hash ^ (hash >> 16)) & 0xffff) as f32 / 65536.0;
+    let rate = 1.0 + ((hash >> 16) as f32 / 32768.0 - 1.0) * spread;
+    (offset, rate)
+}
+
+impl VatBake {
+    pub(super) fn configure_motion(&mut self, waist: f32) {
+        self.params.waist = waist;
+        self.params.idle_clip = self.find("idle").unwrap_or(u32::MAX);
+        for (clip, name) in self.params.clips.iter_mut().zip(&self.clip_names) {
+            if clip.w > 0.5 {
+                // Walking varies less than breathing: keep planted feet close
+                // to the authored gait. One-shots always keep their real timing.
+                clip.w = 1.0 + match name.as_str() {
+                    "idle" => 0.13,
+                    "gather" | "build" => 0.065,
+                    "walk" | "run" => 0.025,
+                    _ => 0.0,
+                };
+            }
+        }
+    }
+
+    /// (duration in seconds, loops) of a clip index.
+    pub fn clip_timing(&self, clip: u32) -> (f32, bool) {
+        let c = self.params.clips[(clip as usize).min(self.params.clips.len() - 1)];
+        (c.z, c.w > 0.5)
+    }
+
+    /// Normalized clip time for props that follow the same stride as their carrier.
+    pub(crate) fn phase(&self, tag: &MeshTag, now: f32, wrap: f32) -> f32 {
+        let clip = self.params.clips[(tag.value & 7) as usize];
+        let duration = clip.z.max(0.0001);
+        let mut elapsed = now - (tag.value >> 14) as f32 * START_STEP;
+        if elapsed < -1.0 {
+            elapsed += wrap;
+        }
+        if clip.w > 0.5 {
+            let (offset, rate) = loop_clock(tag.value, clip.w - 1.0);
+            (elapsed * rate / duration + offset).rem_euclid(1.0)
+        } else {
+            (elapsed / duration).clamp(0.0, 1.0)
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::vat::VatParams;
+    use bevy::prelude::{Vec3, Vec4};
+
+    fn figure() -> VatBake {
+        let mut params = VatParams::default();
+        params.clips[0] = Vec4::new(0.0, 91.0, 3.0, 1.0);
+        params.clips[1] = Vec4::new(91.0, 21.0, 2.0 / 3.0, 1.0);
+        params.clips[2] = Vec4::new(112.0, 31.0, 1.0, 0.0);
+        let mut bake = VatBake {
+            params,
+            clip_names: vec!["idle".into(), "walk".into(), "death".into()],
+            primitives: Vec::new(),
+            bounds: (Vec3::ZERO, Vec3::ONE),
+        };
+        bake.configure_motion(0.34);
+        bake
+    }
+
+    #[test]
+    fn a_group_retains_individual_phases_and_team_when_it_starts_walking() {
+        let bake = figure();
+        let mut idle = 0u32;
+        let mut walking = 0u32;
+        for id in 1..=64 {
+            let tag = spawn_tag(&bake, 0, 6, 4.0, id);
+            let next = retag(&tag, &bake, 1, 8.0, 8.0, 3600.0);
+            idle |= 1 << (bake.phase(&tag, 8.0, 3600.0) * 32.0) as u32;
+            walking |= 1 << (bake.phase(&next, 8.0, 3600.0) * 32.0) as u32;
+            assert_eq!((next.value >> 3) & 7, 6);
+            let outgoing = ((next.value >> 9) & 31) as f32 / 31.0;
+            assert!((outgoing - bake.phase(&tag, 8.0, 3600.0)).abs() <= 0.5 / 31.0 + 1e-5);
+        }
+        assert!(idle.count_ones() >= 12 && walking.count_ones() >= 10);
+    }
+
+    #[test]
+    fn one_shots_ignore_cadence_and_hold_the_last_frame_past_clock_wrap() {
+        let bake = figure();
+        let tag = spawn_tag(&bake, 2, 1, 3599.5, 97);
+        assert!((bake.phase(&tag, 0.0, 3600.0) - 0.5).abs() < 0.001);
+        assert_eq!(bake.phase(&tag, 0.7, 3600.0), 1.0);
+        assert_eq!(tag.value, spawn_tag(&bake, 2, 1, 3599.5, 2).value);
+    }
+}
