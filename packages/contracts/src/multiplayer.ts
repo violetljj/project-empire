@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { AIDifficultySchema } from './ai.js';
 import { RevealModeSchema, SimCommandSchema } from './commands.js';
-import { AgeIdSchema, StartingResourcesModeSchema, VictoryModeSchema } from './primitives.js';
+import { AgeIdSchema, StartingResourcesModeSchema, U32Schema, VictoryModeSchema } from './primitives.js';
 
 /** Fixed simulation ticks per deterministic lockstep network turn (3 ticks = 150ms @ 20 TPS). */
 export const LOCKSTEP_TURN_TICKS = 3;
@@ -10,6 +10,8 @@ export const LOCKSTEP_PROTOCOL_VERSION = '3';
 const SimulationBuildSchema = z.string().min(1).max(128).optional();
 /** Default in-flight turn pipeline depth so network RTT overlaps simulation. */
 export const LOCKSTEP_PIPELINE_DEPTH = 2;
+const MAX_COMMANDS_PER_SEAT_TURN = 256;
+const MAX_BUNDLED_COMMANDS = 8_256;
 
 export const FlareIntentSchema = z.enum(['ping', 'attack', 'defend', 'resources']);
 export type FlareIntent = z.infer<typeof FlareIntentSchema>;
@@ -105,11 +107,11 @@ export const LockstepCommandSchema = z.intersection(SimCommandSchema, z.object({
 export type LockstepCommand = z.infer<typeof LockstepCommandSchema>;
 
 export const LockstepTurnBundleSchema = z.object({
-  turn: z.number().int().min(0),
-  startTick: z.number().int().min(0),
+  turn: U32Schema,
+  startTick: U32Schema,
   /** Effective tick count for this bundle (defaults to room.config.turnTicks when omitted). */
   ticks: z.number().int().min(1).max(10).optional(),
-  commands: z.array(LockstepCommandSchema),
+  commands: z.array(LockstepCommandSchema).max(MAX_BUNDLED_COMMANDS),
 });
 export type LockstepTurnBundle = z.infer<typeof LockstepTurnBundleSchema>;
 
@@ -183,13 +185,13 @@ export const ClientNetMessageSchema = z.discriminatedUnion('type', [
   }),
   z.object({
     type: z.literal('turn_commands'),
-    turn: z.number().int().min(0),
-    commands: z.array(SimCommandSchema),
+    turn: U32Schema,
+    commands: z.array(SimCommandSchema).max(MAX_COMMANDS_PER_SEAT_TURN),
   }),
   z.object({
     type: z.literal('hash_report'),
-    tick: z.number().int().min(0),
-    stateHash: z.number().int(),
+    tick: U32Schema,
+    stateHash: U32Schema,
   }),
   z.object({
     type: z.literal('ping'),
@@ -233,7 +235,7 @@ export const ServerNetMessageSchema = z.discriminatedUnion('type', [
     yourClientId: z.string().optional(),
     reconnectToken: z.string(),
     bundles: z.array(LockstepTurnBundleSchema),
-    currentTurn: z.number().int().min(0),
+    currentTurn: U32Schema,
   }),
   z.object({
     type: z.literal('turn_bundle'),
@@ -248,7 +250,7 @@ export const ServerNetMessageSchema = z.discriminatedUnion('type', [
   }),
   z.object({
     type: z.literal('desync_detected'),
-    tick: z.number().int().min(0),
+    tick: U32Schema,
     hashes: z.record(z.string(), z.number().int()),
   }),
   z.object({

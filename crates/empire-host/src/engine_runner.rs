@@ -18,6 +18,7 @@ use serde::de::DeserializeOwned;
 use std::{collections::BTreeMap, sync::Arc};
 
 mod endgame;
+mod events;
 mod notices;
 #[cfg(test)]
 mod tests;
@@ -121,7 +122,11 @@ impl EngineRunner {
         self.notices.continue_ids_from(&previous.notices);
     }
 
-    pub(crate) fn push_notice(&mut self, kind: DesktopHudNoticeKind, text: String) -> &[DesktopHudNotice] {
+    pub(crate) fn push_notice(
+        &mut self,
+        kind: DesktopHudNoticeKind,
+        text: String,
+    ) -> &[DesktopHudNotice] {
         self.notices.push(kind, text, None);
         &self.notices.recent
     }
@@ -198,9 +203,47 @@ fn definitions<T: DeserializeOwned>(registry: &ContentRegistry, table: &str) -> 
 
 impl EngineRunner {
     /// Sample the boundary after the authoritative step and before the host updates its projections.
+    pub(crate) fn reject_order(&mut self, player_id: i32, reason: &str) {
+        if player_id == self.viewer {
+            let world = self.engine.world_mut();
+            world.events.push(SimEvent::CommandRejected {
+                tick: world.tick,
+                player_id,
+                reason: reason.to_owned(),
+            });
+        }
+    }
+
+    pub(crate) fn discard_events(&mut self) {
+        self.engine.world_mut().events.clear();
+    }
+
     pub fn tick_with_sim_boundary<T>(
         &mut self,
         commands: &[SimCommand],
+        boundary: impl FnOnce() -> T,
+    ) -> T {
+        self.tick_with(commands, Engine::step, boundary)
+    }
+
+    pub(crate) fn tick_with_phase_observer<T>(
+        &mut self,
+        commands: &[SimCommand],
+        observe: impl FnMut(empire_sim::engine::TickStage),
+        observe_ai: &(dyn Fn(i32, empire_sim::engine::AiStage, bool) + Sync),
+        boundary: impl FnOnce() -> T,
+    ) -> T {
+        self.tick_with(
+            commands,
+            |engine, input| engine.step_with_tick_observers(input, observe, observe_ai),
+            boundary,
+        )
+    }
+
+    fn tick_with<T>(
+        &mut self,
+        commands: &[SimCommand],
+        step: impl FnOnce(&mut Engine, &[SimCommand]),
         boundary: impl FnOnce() -> T,
     ) -> T {
         // The initial world also carries setup events. Observe only this step's new events.
@@ -208,9 +251,9 @@ impl EngineRunner {
         if let Some(mut scheduled) = self.scheduled_commands.remove(&self.engine.world().tick) {
             // Scenario orders enter the same authoritative tape as player orders at this boundary.
             scheduled.extend_from_slice(commands);
-            self.engine.step(&scheduled);
+            step(&mut self.engine, &scheduled);
         } else {
-            self.engine.step(commands);
+            step(&mut self.engine, commands);
         }
         let sample = boundary();
         let world = self.engine.world();
@@ -269,7 +312,10 @@ impl SimRunner for EngineRunner {
             Some(player) => player.regions.clone(),
             None => w.region_views(self.viewer),
         };
-        out.hegemony_progress = w.hegemony_progress(self.viewer);
+        out.hegemony_progress = match out.player_view.as_deref() {
+            Some(player) => player.hegemony_progress.clone(),
+            None => w.hegemony_progress(self.viewer),
+        };
         out.hegemony_targets = w.hegemony_targets();
         out.region_blockers.clear();
         out.region_blockers
@@ -277,8 +323,10 @@ impl SimRunner for EngineRunner {
         out.project_city(w);
         out.mechanics = empire_sim::mechanics::hud(w, self.viewer);
         out.delegation = w.desktop_delegation(self.viewer);
-        (out.mechanic_blocked_entities, out.mechanic_blocked_technologies) =
-            empire_sim::mechanics::unavailable_content(w, self.viewer);
+        (
+            out.mechanic_blocked_entities,
+            out.mechanic_blocked_technologies,
+        ) = empire_sim::mechanics::unavailable_content(w, self.viewer);
         out.reinforcement_costs.clear();
         out.regiment_rules = w
             .regiments
@@ -332,70 +380,22 @@ impl SimRunner for EngineRunner {
     fn take_events(&mut self, out: &mut Vec<SimEvent>) {
         let events = std::mem::take(&mut self.engine.world_mut().events);
         let w = self.engine.world();
-        out.extend(events.into_iter().filter(|event| {
-            if self.viewer < 0 {
-                return true;
+        if self.viewer < 0 {
+            out.extend(events);
+            return;
+        }
+        for event in events {
+            if !events::visible(w, self.viewer, &event) {
+                continue;
             }
-            match event {
-                SimEvent::MercenariesHired { player_id, .. }
-                | SimEvent::EstateBonusApplied { player_id, .. }
-                | SimEvent::EstateTithePaid { player_id, .. }
-                | SimEvent::HerdBorn { player_id, .. }
-                | SimEvent::HerdSlaughtered { player_id, .. }
-                | SimEvent::PlunderAwarded { player_id, .. }
-                | SimEvent::BuildingPacked { player_id, .. }
-                | SimEvent::BuildingUnpacked { player_id, .. }
-                | SimEvent::AgeBranchSelected { player_id, .. } => *player_id == self.viewer,
-                SimEvent::HerdDrivenOff {
-                    player_id,
-                    former_owner_id,
-                    ..
-                } => *player_id == self.viewer || *former_owner_id == self.viewer,
-                SimEvent::EntitySpawned { owner_id, x, y, .. }
-                | SimEvent::EntityDied { owner_id, x, y, .. } => {
-                    *owner_id == self.viewer || w.is_visible(self.viewer, x / 1000, y / 1000)
-                }
-                SimEvent::ResourceDepleted { tile_x, tile_y, .. } => {
-                    w.is_visible(self.viewer, *tile_x, *tile_y)
-                }
-                SimEvent::BuildingCompleted {
-                    entity_id,
-                    owner_id,
-                    ..
-                } => {
-                    *owner_id == self.viewer
-                        || w.entities
-                            .get(*entity_id)
-                            .is_some_and(|actor| last_seen::live_actor(w, self.viewer, actor))
-                }
-                SimEvent::TacticalCallout { x, y, .. } => {
-                    w.is_visible(self.viewer, x / 1000, y / 1000)
-                }
-                SimEvent::ChargeBlocked {
-                    at,
-                    regiment_id,
-                    by_regiment_id,
-                    ..
-                } => {
-                    w.is_visible(self.viewer, at.x.div_euclid(1000), at.y.div_euclid(1000))
-                        && w.regiments.as_ref().is_some_and(|army| {
-                            [regiment_id, by_regiment_id].into_iter().all(|id| {
-                                w.entities.iter().any(|actor| {
-                                    army.regiment_id(actor.id) == Some(*id)
-                                        && w.render_visible(self.viewer, actor)
-                                })
-                            })
-                        })
-                }
-                SimEvent::UnderAttack { player_id, .. }
-                | SimEvent::CommandRejected { player_id, .. } => *player_id == self.viewer,
-                SimEvent::MapFlare { player_id, .. } => w.mutually_allied(self.viewer, *player_id),
-                SimEvent::TermsOffered { offer, .. } => {
-                    offer.to_player_id == self.viewer || offer.from_player_id == self.viewer
-                }
-                _ => true,
-            }
-        }));
+            out.push(match event {
+                SimEvent::TermsOffered { tick, offer } => SimEvent::TermsOffered {
+                    tick,
+                    offer: w.visible_terms(self.viewer, offer),
+                },
+                event => event,
+            });
+        }
     }
     fn state_hash(&self) -> u32 {
         self.engine.checkpoint_hash()

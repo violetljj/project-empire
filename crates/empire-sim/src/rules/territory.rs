@@ -96,12 +96,34 @@ impl Territory {
         }
     }
 
-    pub(crate) fn restore(&mut self, state: SavedTerritory) {
+    pub(crate) fn restore(&mut self, state: SavedTerritory) -> Result<(), EngineError> {
+        let seats = &self.knowledge;
+        let legal_owner = |id: Option<i32>| id.is_none_or(|id| seats.contains_key(&id));
+        if state.regions.len() != self.regions.len()
+            || state.knowledge.keys().ne(seats.keys())
+            || state
+                .knowledge
+                .values()
+                .any(|known| known.len() != self.regions.len())
+            || state
+                .regions
+                .iter()
+                .zip(&self.regions)
+                .any(|(saved, initial)| {
+                    saved.id != initial.id
+                        || !legal_owner(saved.owner)
+                        || !legal_owner(saved.controller)
+                        || !legal_owner(saved.capture_player)
+                })
+        {
+            return Err(EngineError("存档地区结构与地图不一致".into()));
+        }
         self.treaties = state.treaties;
         self.regions = state.regions;
         self.knowledge = state.knowledge;
         self.hegemony = state.hegemony;
         self.yield_fractions = state.yield_fractions;
+        Ok(())
     }
 }
 
@@ -307,7 +329,8 @@ impl Territory {
     pub(super) fn release_control(&mut self, defeated: i32) {
         for region in &mut self.regions {
             if region.owner == Some(defeated) {
-                region.owner = None;
+                region.owner = region.controller.filter(|&seat| seat != defeated);
+                region.clear_capture();
             }
             if region.controller == Some(defeated) {
                 region.controller = region.owner;
@@ -537,9 +560,10 @@ fn capture(world: &mut World, territory: &mut Territory) {
             1
         };
         if region.capture_ticks == territory.config.capture_ticks {
-            if let Some(loser) = region
-                .controller
-                .and_then(|seat| world.players.get_mut(&seat))
+            if reclaim.is_none()
+                && let Some(loser) = region
+                    .controller
+                    .and_then(|seat| world.players.get_mut(&seat))
             {
                 add_loss(loser, territory.config.region_loss_weariness);
             }

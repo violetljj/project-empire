@@ -10,6 +10,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::{engine::PlayerView, regiments::config::RegimentRules};
 
+use super::difficulty::Profile;
+
 use intel::{Battle, distance, point};
 pub use personality::Personality;
 use strategy::{Mission, choose, movement_target, reinforce, stationed};
@@ -17,7 +19,11 @@ use strategy::{Mission, choose, movement_target, reinforce, stationed};
 pub const DECISION_TICKS: u32 = 8;
 
 pub(super) fn decision_beat(tick: u32, owner: i32) -> bool {
-    (tick + (owner.max(0) as u32 % 2) * (DECISION_TICKS / 2)).is_multiple_of(DECISION_TICKS)
+    decision_beat_at(tick, owner, DECISION_TICKS)
+}
+
+pub(super) fn decision_beat_at(tick: u32, owner: i32, period: u32) -> bool {
+    (tick + (owner.max(0) as u32 % 2) * (period / 2)).is_multiple_of(period)
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -64,6 +70,19 @@ impl Controller {
     }
 
     pub fn decide(&mut self, view: &PlayerView, rules: &RegimentRules) -> Decision {
+        self.decide_at(
+            view,
+            rules,
+            Profile::for_level(empire_contracts::generated::AIDifficulty::Standard),
+        )
+    }
+
+    pub(super) fn decide_at(
+        &mut self,
+        view: &PlayerView,
+        rules: &RegimentRules,
+        profile: Profile,
+    ) -> Decision {
         let mut result = Decision::default();
         if view.defeated || view.match_ended {
             return result;
@@ -72,6 +91,7 @@ impl Controller {
         self.assignments
             .retain(|id, _| battle.own_regiments.iter().any(|group| group.id == *id));
         let guards = guards(&battle, self.personality);
+        let protect_home = profile.protect_home(view.tick);
         let mut claims = BTreeSet::new();
         if let Some(order) = reinforce(&battle, rules) {
             result.commands.push(order);
@@ -84,7 +104,7 @@ impl Controller {
                 rules,
                 self.personality,
                 prior.map(|entry| &entry.mission),
-                guards.contains(&group.id),
+                protect_home || guards.contains(&group.id),
                 &claims,
             );
             let Some(mission) = mission else { continue };
@@ -94,7 +114,9 @@ impl Controller {
             if let Mission::Capture(id, _) = &mission {
                 claims.insert(id.clone());
             }
-            if !will_issue(&battle, group, &mission, prior) {
+            if protect_home && battle.town.is_none()
+                || !will_issue(&battle, group, &mission, prior, profile)
+            {
                 continue;
             }
             if let Mission::Retreat(target) = &mission
@@ -145,12 +167,13 @@ fn will_issue(
     group: &RegimentView,
     next: &Mission,
     old: Option<&Assignment>,
+    profile: Profile,
 ) -> bool {
     let Some(old) = old else { return true };
     let elapsed = battle.view.tick - old.last_order;
     if let (Mission::Engage(a), Mission::Engage(b)) = (next, &old.mission)
-        && distance(a, b) <= 2400_i64.pow(2)
-        && elapsed < 160
+        && distance(a, b) <= profile.retarget_distance.pow(2)
+        && elapsed < profile.order_retry_ticks
     {
         return false;
     }
@@ -168,7 +191,7 @@ fn will_issue(
     {
         return false;
     }
-    elapsed >= 120
+    elapsed >= profile.order_retry_ticks * 3 / 4
 }
 
 fn issue(
@@ -271,4 +294,84 @@ pub fn for_seats<T: Send>(
     });
     results.sort_by_key(|(id, _)| *id);
     results
+}
+
+#[cfg(test)]
+mod retreat_tests {
+    use super::*;
+    use crate::{
+        content::ContentRegistry,
+        engine::{Engine, MatchConfig},
+    };
+    use empire_contracts::generated::{RulesetId, TerrainType};
+    use serde_json::{Value, json};
+    use std::sync::Arc;
+
+    #[test]
+    fn task_282_regression_regiment_resumes_defense_at_town_perimeter() {
+        let mut fixture: Value =
+            serde_json::from_str(include_str!("../../economy/fixtures/settlement.json")).unwrap();
+        let mut config: MatchConfig = serde_json::from_value(fixture["config"].take()).unwrap();
+        config.ruleset = Some(RulesetId::DesktopV1);
+        config.map.terrain.fill(TerrainType::Grass);
+        config.map.elevation.fill(0);
+        config.map.placements = serde_json::from_value(json!([
+            {"defId":"town_center","ownerId":0,"tileX":8,"tileY":8},
+            {"defId":"spearman","ownerId":0,"tileX":12,"tileY":9},
+            {"defId":"spearman","ownerId":0,"tileX":12,"tileY":10}
+        ]))
+        .unwrap();
+        let registry = Arc::new(
+            ContentRegistry::from_json(include_bytes!(
+                "../../../../empire-client/src/host/registry.generated.json"
+            ))
+            .unwrap(),
+        );
+        let mut engine = Engine::new(registry, config).unwrap();
+        for actor in engine.world_mut().entities.iter_mut() {
+            if actor.def_id == "spearman" {
+                actor.stance = CombatStance::NoAttack;
+            }
+        }
+        let view = engine.player_view(0).unwrap();
+        let battle = Battle::observe(&view);
+        let [group] = battle.own_regiments.as_slice() else {
+            panic!("expected the two retreating spearman to form one group");
+        };
+        let town = battle.town.unwrap();
+        assert_eq!(group.stance, CombatStance::NoAttack);
+        assert_eq!(group.center.x - town.x, 2500);
+        let mut controller = Controller::new(Personality {
+            guard_fraction_permille: 1000,
+            ..Personality::default()
+        });
+        controller.assignments.insert(
+            group.id,
+            Assignment {
+                mission: Mission::Retreat(point(town)),
+                last_order: 0,
+            },
+        );
+
+        let rules = &engine.world().regiments.as_ref().unwrap().rules;
+        let commands = controller.decide(&view, rules).commands;
+        assert!(
+            commands.iter().any(|order| matches!(
+                order,
+                SimCommand::SetStance {
+                    stance: CombatStance::Defensive,
+                    ..
+                }
+            )),
+            "{commands:?}"
+        );
+        assert!(
+            commands
+                .iter()
+                .any(|order| matches!(order, SimCommand::Guard {
+            target_entity_id, ..
+        } if *target_entity_id == town.id)),
+            "{commands:?}"
+        );
+    }
 }

@@ -223,6 +223,15 @@ impl NavGrid {
         rule: Option<EntityDefFootprintPlacementRule>,
     ) -> bool {
         use EntityDefFootprintPlacementRule::{Coastal, Land};
+        if width <= 0
+            || height <= 0
+            || x < 0
+            || y < 0
+            || i64::from(x) + i64::from(width) > i64::from(self.width)
+            || i64::from(y) + i64::from(height) > i64::from(self.height)
+        {
+            return false;
+        }
         let coastal = rule == Some(Coastal);
         let water = SHALLOW | WATER;
         let mask = if coastal { LAND | water } else { LAND };

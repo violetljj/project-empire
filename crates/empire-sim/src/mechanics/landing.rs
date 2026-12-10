@@ -32,8 +32,19 @@ pub(crate) fn landed(world: &mut World, ship_id: u32, unit_id: u32) {
     {
         return;
     }
-    let until = world.tick.saturating_add(rule.duration_ticks as u32);
+    let duration = rule.duration_ticks as u32;
+    let until = world.tick.saturating_add(duration);
     let state = &mut world.mechanics.as_mut().expect("landing enabled").landings;
+    // Do not extend a current effect or trigger it again during one duration of recovery.
+    if state
+        .active
+        .get(&unit_id)
+        .is_some_and(|&(seat, previous_end)| {
+            seat == owner && world.tick < previous_end.saturating_add(duration)
+        })
+    {
+        return;
+    }
     state.active.insert(unit_id, (owner, until));
     let n = state.totals.entry(owner).or_default();
     *n = n.saturating_add(1);
@@ -105,8 +116,13 @@ pub(super) fn prune(world: &mut World) {
     let Some(state) = &mut world.mechanics else {
         return;
     };
+    let seats = &state.seats;
     state.landings.active.retain(|&id, &mut (owner, until)| {
-        until > world.tick
+        let recovery = seats
+            .get(&owner)
+            .and_then(|seat| seat.mechanics.landing_buff.as_ref())
+            .map_or(0, |rule| rule.duration_ticks as u32);
+        world.tick < until.saturating_add(recovery)
             && world
                 .entities
                 .get(id)

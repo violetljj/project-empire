@@ -1,4 +1,28 @@
-# TypeScript 模拟核逐 tick 性能基线
+# 模拟核逐 tick 性能基线
+
+## Windows 原生黑林 8 倍速
+
+在仓库根目录构建，并把下列可执行文件路径指向共享 target。默认选择桌面规则 `desktop_v1`、黑林隘道、种子 1000、4 席 AI 观战和标配阵容，前 1 分钟取基线，64–72 分钟精确采样；中间用同一个模拟快进。全程用优化构建，不带 Bevy。
+
+~~~powershell
+node tools/job-lock/cli.mjs run --exclusive --name native-profile-build -- cargo build -p empire-host --example blackwood-phase-profile --profile profiling --jobs 8
+node tools/job-lock/cli.mjs run --exclusive --name native-profile-quick -- node tools/sim-profile/native.mjs --engine E:/rtx/target/profiling/examples/blackwood-phase-profile.exe --quick
+node tools/job-lock/cli.mjs run --exclusive --name native-profile -- node tools/sim-profile/native.mjs --engine E:/rtx/target/profiling/examples/blackwood-phase-profile.exe
+~~~
+
+默认报告在 `tmp/blackwood-phase-profile/`（可用 `--out` 覆盖），包括 `report.md`、`summary.json` 和逐 tick 的 `samples.json`。`--quick` 在相同输入下比较开关计时后的开局／64 tick 哈希。晚局走原生 TickClock 的 8 倍速及赶帧限制；模拟每秒 60 次取样，非消费 tick 不构建视图，但每 tick 的回放记账和事件消耗不变。不包含渲染、WebView 或渲染线程持有快照造成的争用。模拟核只报阶段边界，墙钟读数在宿主，计时不进入状态和存档。
+
+做前后对照时先一次性生成 64:00 存档，后续用同一份存档，不再热身 76,800 tick。存档包含真实 AI、模拟系统及宿主的记忆状态，恢复走正常存档路径。准备时间单独计；`--checkpoint` 测量有 295 秒进程时限，报告记录包含恢复和开局窗口的总墙钟。发布列进一步拆成回放、视图构建、交换和事件。只测 64:00–72:00 时，在 `native.mjs --checkpoint DIR` 后加 `--late`，直接加载存档，不运行开局窗口。
+
+~~~powershell
+$env:EMPIRE_OBSERVE = '1'
+node tools/job-lock/cli.mjs run --exclusive --name prepare-blackwood64 -- E:/rtx/target/profiling/examples/blackwood-phase-profile.exe --prepare E:/rtx/tmp/task-281/desktop-blackwood64
+node tools/job-lock/cli.mjs run --exclusive --name time-blackwood64 -- node tools/sim-profile/native.mjs --engine E:/rtx/target/profiling/examples/blackwood-phase-profile.exe --checkpoint E:/rtx/tmp/task-281/desktop-blackwood64 --out E:/rtx/tmp/task-281/stage0
+~~~
+
+Legacy 回归设 `EMPIRE_RULESET=legacy`，使用单独的同规则存档，不能把 Legacy 和桌面存档混测。`--direct-opening` 输出与真实直启相同的初始哈希，不走四席观战参数。
+
+## TypeScript 浏览器版基线
 
 在仓库根目录运行。命令从当前 TypeScript 源码编译内存副本，执行三个场景，打印各阶段与单位规模统计。
 

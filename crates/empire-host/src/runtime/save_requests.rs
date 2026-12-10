@@ -292,7 +292,8 @@ impl<R: SimRunner> Session<R> {
             IoResult::Notice(kind, text) => self.save_notice(kind, text),
             IoResult::List(slots) => {
                 self.views.publish_saves(slots);
-                self.notify_view(self.views.current());
+                let view = self.ensure_current_view();
+                self.notify_view(view);
             }
             IoResult::Loaded(loaded) => {
                 let LoadedMatch {
@@ -329,7 +330,12 @@ impl<R: SimRunner> Session<R> {
 
     fn save_notice(&mut self, kind: DesktopHudNoticeKind, text: String) {
         if let Some(runner) = self.runner.save_engine() {
-            let view = self.views.publish_notices(runner.push_notice(kind, text));
+            let notices = runner.push_notice(kind, text);
+            let view = if self.views.is_current_at(self.tick) {
+                self.views.publish_notices(notices)
+            } else {
+                self.ensure_current_view()
+            };
             self.notify_view(view);
         }
     }

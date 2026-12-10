@@ -25,6 +25,7 @@ mod world_helpers;
 pub use area_index::EntityAreaIndex;
 pub use building_auras::{AuraEffect, AuraFrame};
 pub use building_tiles::{BuildingTiles, TileRect};
+pub(crate) use city::blocked_by_treaty;
 pub use city::sync_wall_orientations;
 pub use gather_assignments::GatherAssignments;
 pub use gathering::{

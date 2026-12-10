@@ -21,6 +21,14 @@ enum Phase {
     Unpacking { at: u32, x: i32, y: i32 },
 }
 
+pub(crate) fn packed(world: &World, id: u32) -> bool {
+    world
+        .mechanics
+        .as_ref()
+        .and_then(|state| state.packed.get(&id))
+        .is_some_and(|camp| !matches!(camp.phase, Phase::Packing { .. }))
+}
+
 pub(crate) fn packing(world: &World, id: u32) -> bool {
     world
         .mechanics
@@ -143,7 +151,8 @@ fn fits(world: &World, id: u32, camp: &Camp, x: i32, y: i32) -> bool {
         width,
         height,
     };
-    influence::can_build(world, camp.owner, &camp.building, rect)
+    !crate::economy::blocked_by_treaty(world, camp.owner, rect, building)
+        && influence::can_build(world, camp.owner, &camp.building, rect)
         && !world.entities.iter().any(|e| {
             if e.id == id || e.hp <= 0 || e.garrisoned_in_id.is_some() {
                 return false;
@@ -268,7 +277,32 @@ pub(super) fn step(world: &mut World) {
                 {
                     return false;
                 }
-                let tile = (site.x.div_euclid(1000), site.y.div_euclid(1000));
+                let center = (site.x.div_euclid(1000), site.y.div_euclid(1000));
+                let nav = &world.nav;
+                let cell = nav.index(center.0, center.1);
+                let mask = world
+                    .definition(owner, &camp.wagon)
+                    .expect("camp recipe wagon")
+                    .footprint
+                    .passability_mask;
+                // A coastal building may be centred on water. Launch the land wagon
+                // from the nearest shore instead of leaving it stuck under the old dock.
+                let tile = if crate::nav::terrain_passability(world.map.terrain[cell]) & mask != 0
+                    || (nav.is_bridge_tile(cell) || nav.is_winter_ice(cell))
+                        && mask & crate::nav::LAND != 0
+                {
+                    center
+                } else if let Some(land) = nav.find_nearest_walkable_tile(
+                    center.0,
+                    center.1,
+                    mask,
+                    world.map.width.max(world.map.height),
+                    world.players.get(&owner).map(|seat| seat.team),
+                ) {
+                    (land.x, land.y)
+                } else {
+                    return false;
+                };
                 refund_queue(world, id, owner);
                 world.release_garrison(id, None);
                 if !world
@@ -280,6 +314,7 @@ pub(super) fn step(world: &mut World) {
                 {
                     return true;
                 }
+                crate::combat::drop_held_relics(world, id);
                 if !world.transform_camp(id, &camp.wagon, tile) {
                     return false;
                 }

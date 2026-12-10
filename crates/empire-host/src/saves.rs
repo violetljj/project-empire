@@ -34,6 +34,17 @@ pub(crate) struct SaveHeader {
 
 pub(crate) struct SaveStore(PathBuf);
 
+const MAX_INFLATED_SAVE_BYTES: u64 = 128 * 1024 * 1024;
+
+fn read_save_payload(reader: impl Read, limit: u64) -> io::Result<Vec<u8>> {
+    let mut bytes = Vec::new();
+    reader.take(limit + 1).read_to_end(&mut bytes)?;
+    if bytes.len() as u64 > limit {
+        return Err(invalid("存档解压后超出大小上限"));
+    }
+    Ok(bytes)
+}
+
 fn invalid(text: impl Into<String>) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, text.into())
 }
@@ -109,10 +120,11 @@ impl SaveStore {
         if header.summary.slot != slot {
             return Err(invalid("存档槽位校验失败"));
         }
-        let mut compressed = ZlibDecoder::new(reader);
-        let image: SavedMatch = rmp_serde::from_read(&mut compressed)
+        let payload = read_save_payload(ZlibDecoder::new(reader), MAX_INFLATED_SAVE_BYTES)?;
+        let mut decoded = io::Cursor::new(payload.as_slice());
+        let image: SavedMatch = rmp_serde::from_read(&mut decoded)
             .map_err(|err| invalid(format!("存档内容无法读取（{err}）")))?;
-        if compressed.read(&mut [0])? != 0 {
+        if decoded.position() != payload.len() as u64 {
             return Err(invalid("存档内容包含多余数据"));
         }
         if image.engine.tick() != header.summary.tick

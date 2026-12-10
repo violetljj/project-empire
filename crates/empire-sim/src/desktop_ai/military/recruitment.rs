@@ -6,6 +6,8 @@ use crate::{
     regiments::{RegimentRules, regiment_cost},
 };
 
+use crate::desktop_ai::difficulty::Profile;
+
 #[derive(Clone, Debug)]
 pub(crate) struct Recruit {
     building: u32,
@@ -15,8 +17,9 @@ pub(crate) struct Recruit {
     cost: ResourceBundle,
 }
 
-pub(crate) fn should_recruit(tick: u32, owner: i32) -> bool {
-    tick / super::DECISION_TICKS % 20 == (owner as u32 % 20) * 3 % 20
+pub(in crate::desktop_ai) fn should_recruit(tick: u32, owner: i32, profile: Profile) -> bool {
+    tick / profile.military_ticks % profile.recruit_cycles
+        == (owner as u32 % profile.recruit_cycles) * 3 % profile.recruit_cycles
 }
 
 fn rank(age: AgeId) -> u8 {
@@ -67,7 +70,11 @@ pub(crate) fn observe(world: &World, view: &PlayerView) -> Vec<Recruit> {
     options
 }
 
-pub(crate) fn train(view: &PlayerView, rules: &RegimentRules) -> Option<SimCommand> {
+pub(in crate::desktop_ai) fn train(
+    view: &PlayerView,
+    rules: &RegimentRules,
+    profile: Profile,
+) -> Option<SimCommand> {
     let mut deployed = 0;
     let mut enemy = None;
     for regiment in &view.regiments {
@@ -92,18 +99,19 @@ pub(crate) fn train(view: &PlayerView, rules: &RegimentRules) -> Option<SimComma
             enemy.get_or_insert(regiment.archetype);
         }
     }
-    if deployed >= 20 {
+    if deployed >= profile.recruit_limit {
         return None;
     }
     let stock = &view.resources;
+    let reserve = |amount| amount * profile.recruit_reserve_percent / 100;
     let option = view
         .desktop_recruits
         .iter()
         .filter(|quote| {
             view.population + quote.population <= view.population_cap
-                && stock.food >= quote.cost.food + 110
-                && stock.wood >= quote.cost.wood + 70
-                && stock.gold >= quote.cost.gold + 60
+                && stock.food >= quote.cost.food + reserve(110)
+                && stock.wood >= quote.cost.wood + reserve(70)
+                && stock.gold >= quote.cost.gold + reserve(60)
                 && stock.stone >= quote.cost.stone
         })
         .max_by_key(|quote| {

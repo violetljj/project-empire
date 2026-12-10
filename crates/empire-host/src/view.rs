@@ -1,6 +1,9 @@
 use std::{
     mem,
-    sync::{Arc, PoisonError, RwLock},
+    sync::{
+        Arc, PoisonError, RwLock,
+        atomic::{AtomicBool, Ordering},
+    },
     time::{Duration, Instant},
 };
 
@@ -25,12 +28,18 @@ struct PublishedViews {
     interpolation: Option<Interpolation>,
 }
 
-pub(super) struct ViewExchange(RwLock<PublishedViews>);
+pub(super) struct ViewExchange {
+    views: RwLock<PublishedViews>,
+    requested: AtomicBool,
+}
 
 impl ViewExchange {
     pub(super) fn sample(&self, now: Instant) -> ViewSample {
         let (previous, current, timing) = {
-            let views = self.0.read().unwrap_or_else(PoisonError::into_inner);
+            let views = self.views.read().unwrap_or_else(PoisonError::into_inner);
+            if views.current.speed == crate::SimSpeed::Octuple && !views.current.paused {
+                self.requested.store(true, Ordering::Relaxed);
+            }
             (
                 Arc::clone(&views.previous),
                 Arc::clone(&views.current),
@@ -56,6 +65,7 @@ pub(super) struct ViewWriter {
     speed: crate::SimSpeed,
     paused: bool,
     observing: bool,
+    last_boundary: u32,
     exchange: Arc<ViewExchange>,
     staging: WorldView,
     deferred: Option<Arc<WorldView>>,
@@ -71,17 +81,22 @@ impl ViewWriter {
         let (speed, paused, observing) = (initial.speed, initial.paused, initial.observing);
         let save_list = PendingSaveList::default();
         initial.pending_saves = Some(Arc::clone(&save_list));
+        let last_boundary = initial.tick;
         let initial = Arc::new(initial);
-        let exchange = Arc::new(ViewExchange(RwLock::new(PublishedViews {
-            previous: Arc::clone(&initial),
-            current: initial,
-            interpolation: None,
-        })));
+        let exchange = Arc::new(ViewExchange {
+            views: RwLock::new(PublishedViews {
+                previous: Arc::clone(&initial),
+                current: initial,
+                interpolation: None,
+            }),
+            requested: AtomicBool::new(false),
+        });
         (
             Self {
                 speed,
                 paused,
                 observing,
+                last_boundary,
                 exchange: Arc::clone(&exchange),
                 staging,
                 deferred: None,
@@ -91,6 +106,15 @@ impl ViewWriter {
         )
     }
 
+    pub(super) fn needs_tick(&self, force: bool) -> bool {
+        let requested = self.exchange.requested.swap(false, Ordering::Relaxed);
+        force || self.paused || self.speed != crate::SimSpeed::Octuple || requested
+    }
+
+    pub(super) fn is_current_at(&self, boundary: u32) -> bool {
+        self.last_boundary == boundary
+    }
+
     pub(super) fn publish(
         &mut self,
         runner: &impl SimRunner,
@@ -98,6 +122,18 @@ impl ViewWriter {
         hash: u32,
         period: Option<Duration>,
     ) -> Arc<WorldView> {
+        self.publish_with_boundary(runner, boundary, hash, period, || ())
+            .0
+    }
+
+    pub(super) fn publish_with_boundary<T>(
+        &mut self,
+        runner: &impl SimRunner,
+        boundary: u32,
+        hash: u32,
+        period: Option<Duration>,
+        assembled: impl FnOnce() -> T,
+    ) -> (Arc<WorldView>, T) {
         // Only the publishing thread owns staging. Rendering can keep reading both finished views
         // while the next view is assembled.
         runner.write_view(&mut self.staging);
@@ -107,11 +143,17 @@ impl ViewWriter {
         self.staging.observing = self.observing;
         self.staging.state_hash = hash;
         self.staging.pending_saves = Some(Arc::clone(&self.save_list));
+        let sample = assembled();
         let next = Arc::new(mem::take(&mut self.staging));
+        let ticks = boundary.saturating_sub(self.last_boundary).max(1);
+        self.last_boundary = boundary;
+        // Keep the normal interpolation for neighboring frames. After a long
+        // idle gap a newly attached reader should snap to the current boundary.
+        let period = period.filter(|_| ticks <= 3).map(|period| period * ticks);
         let retired = {
             let mut views = self
                 .exchange
-                .0
+                .views
                 .write()
                 .unwrap_or_else(PoisonError::into_inner);
             let previous = mem::replace(&mut views.current, Arc::clone(&next));
@@ -132,14 +174,14 @@ impl ViewWriter {
                     .unwrap_or_default()
             }
         };
-        next
+        (next, sample)
     }
 
     pub(super) fn current(&self) -> Arc<WorldView> {
         Arc::clone(
             &self
                 .exchange
-                .0
+                .views
                 .read()
                 .unwrap_or_else(PoisonError::into_inner)
                 .current,
@@ -161,7 +203,7 @@ impl ViewWriter {
     pub(super) fn publish_notices(&mut self, notices: &[DesktopHudNotice]) -> Arc<WorldView> {
         let mut views = self
             .exchange
-            .0
+            .views
             .write()
             .unwrap_or_else(PoisonError::into_inner);
         let frame = Arc::make_mut(&mut views.current);
@@ -188,12 +230,14 @@ impl ViewWriter {
         let frame = Arc::new(frame);
         let mut views = self
             .exchange
-            .0
+            .views
             .write()
             .unwrap_or_else(PoisonError::into_inner);
         views.previous = Arc::clone(&frame);
         views.current = frame;
         views.interpolation = None;
+        self.last_boundary = tick;
+        self.exchange.requested.store(false, Ordering::Relaxed);
         self.staging = WorldView::default();
         self.deferred = None;
     }
@@ -201,7 +245,7 @@ impl ViewWriter {
     pub(super) fn publish_clock_change(&mut self) -> Arc<WorldView> {
         let mut views = self
             .exchange
-            .0
+            .views
             .write()
             .unwrap_or_else(PoisonError::into_inner);
         views.interpolation = None;
@@ -210,4 +254,30 @@ impl ViewWriter {
         frame.paused = self.paused;
         Arc::clone(&views.current)
     }
+}
+
+#[cfg(test)]
+#[test]
+fn octuple_publishes_on_demand_and_preserves_the_forced_boundary() {
+    let (mut writer, reader) = ViewWriter::new(WorldView {
+        speed: crate::SimSpeed::Octuple,
+        ..WorldView::default()
+    });
+    let sim = crate::fake::FakeSim::new(1);
+    assert!(!writer.needs_tick(false));
+    let before = reader.sample(Instant::now());
+    assert!(writer.needs_tick(false));
+    assert!(!writer.needs_tick(false));
+
+    let requested = writer.publish(&sim, 3, 17, Some(Duration::from_millis(6)));
+    assert_eq!(requested.tick, 3);
+    assert_eq!(requested.state_hash, 17);
+    assert_eq!(before.current.tick, 0);
+
+    assert!(writer.needs_tick(true));
+    writer.set_clock(crate::SimSpeed::Octuple, true);
+    let frozen = writer.publish(&sim, 4, 23, None);
+    assert!(frozen.paused);
+    assert_eq!(reader.sample(Instant::now()).current.tick, 4);
+    assert!(writer.needs_tick(false));
 }

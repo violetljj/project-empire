@@ -51,7 +51,12 @@ impl World {
         let row = replacement.y.div_euclid(1000).clamp(0, self.map.height - 1);
         replacement.z = self.map.elevation[(row * self.map.width + column) as usize] * 750;
         replacement.facing_milli_deg = old.facing_milli_deg;
-        replacement.stance = CombatStance::NoAttack;
+        replacement.stance = if target.kind == EntityKind::Building {
+            CombatStance::StandGround
+        } else {
+            CombatStance::NoAttack
+        };
+        replacement.turret_upgrade = old.turret_upgrade;
         replacement.tile_x = grid.then_some(tile.0);
         replacement.tile_y = grid.then_some(tile.1);
         let source_stamp = old

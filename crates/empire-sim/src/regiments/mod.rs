@@ -46,6 +46,8 @@ pub(crate) struct Regiment {
     pub stance: CombatStance,
     pub state: RegimentState,
     pub blocked_until: u32,
+    #[serde(default)]
+    refill_after_refit: u32,
     contact: Option<u32>,
 }
 
@@ -148,13 +150,26 @@ impl Regiments {
                 stance,
                 state: RegimentState::Idle,
                 blocked_until: 0,
+                refill_after_refit: 0,
                 contact: None,
             },
         );
         id
     }
+    pub(crate) fn refit_member(&mut self, member: u32, until: u32) {
+        if let Some(group) = self
+            .membership
+            .get(&member)
+            .and_then(|id| self.groups.get_mut(id))
+        {
+            group.refill_after_refit = group.refill_after_refit.max(until);
+        }
+    }
     fn refresh(&mut self, w: &World) {
         self.groups.retain(|_, group| {
+            if group.refill_after_refit <= w.tick {
+                group.refill_after_refit = 0;
+            }
             group.members.retain(|member| {
                 let keep = w.entities.get(*member).is_some_and(|e| {
                     living(e) && e.owner_id == group.owner && e.def_id == group.def_id
@@ -191,6 +206,10 @@ impl Regiments {
             h.write_int(r.members.len() as i32);
             for &member in &r.members {
                 h.write_int(member as i32);
+            }
+            if r.refill_after_refit > 0 {
+                h.write_string("reinforcement-after-refit");
+                h.write_int(r.refill_after_refit as i32);
             }
         }
     }

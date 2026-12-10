@@ -2,6 +2,7 @@
 
 pub(crate) mod coordinator;
 pub(crate) mod delegation;
+mod difficulty;
 pub mod diplomacy;
 pub mod economy;
 pub mod military;

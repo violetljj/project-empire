@@ -25,7 +25,11 @@ use self::{civilization::Relocation, placement::Sites, recovery::Recovery, view:
 pub const DECISION_TICKS: u32 = 24;
 
 pub(super) fn decision_beat(tick: u32, owner: i32) -> bool {
-    (tick + (owner.max(0) as u32 % DECISION_TICKS) * 4).is_multiple_of(DECISION_TICKS)
+    decision_beat_at(tick, owner, DECISION_TICKS)
+}
+
+pub(super) fn decision_beat_at(tick: u32, owner: i32, period: u32) -> bool {
+    (tick + (owner.max(0) as u32 % period) * 4).is_multiple_of(period)
 }
 
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
@@ -44,6 +48,10 @@ impl Controller {
     }
 
     pub fn decide(&mut self, view: &PlayerView) -> Vec<SimCommand> {
+        self.decide_at(view, false)
+    }
+
+    pub(super) fn decide_at(&mut self, view: &PlayerView, protect_home: bool) -> Vec<SimCommand> {
         let Some(city) = &view.desktop_city else {
             return Vec::new();
         };
@@ -68,7 +76,7 @@ impl Controller {
         if let Some(age) = advance(city, view, center) {
             orders.push(age);
         }
-        if let Some(order) = civilization::raiding(&sites, center) {
+        if let Some(order) = civilization::raiding(&sites, center, protect_home) {
             orders.push(order);
         }
         if orders

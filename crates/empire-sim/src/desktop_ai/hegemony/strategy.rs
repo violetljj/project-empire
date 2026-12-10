@@ -192,9 +192,15 @@ impl Strategy {
         }
     }
 
-    pub fn declare(&mut self, view: &PlayerView, rival: i32, urgent: bool) -> Option<SimCommand> {
+    pub fn declare(
+        &mut self,
+        view: &PlayerView,
+        rival: i32,
+        urgent: bool,
+        minimum_units: usize,
+    ) -> Option<SimCommand> {
         if !view.military_delegated
-            || !urgent && !mobilized(view)
+            || !urgent && !mobilized(view, minimum_units)
             || view.diplomacy_locked
             || view.treaty_remaining_ticks > 0
             || view.overlord_id.is_some()
@@ -354,11 +360,11 @@ fn choose_rival(
         .map(|rival| rival.player_id)
 }
 
-fn mobilized(view: &PlayerView) -> bool {
+fn mobilized(view: &PlayerView, minimum_units: usize) -> bool {
     view.own_entities
         .iter()
         .filter(|actor| soldier(view, actor))
-        .take(3)
+        .take(minimum_units)
         .count()
-        >= 3
+        >= minimum_units
 }

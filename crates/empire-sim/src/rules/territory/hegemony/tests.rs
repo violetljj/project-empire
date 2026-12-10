@@ -161,3 +161,43 @@ fn a_stalled_cart_only_starts_counting_again_when_it_moves_or_trades() {
         .trade_leg = Some("to_remote".into());
     assert_eq!(fixture.step(), (1, 2));
 }
+
+#[test]
+fn audit_i_p1_19_same_occupied_corridor_is_not_two_half_routes() {
+    let mut fixture = Fixture::working_route();
+    // The eastern endpoint is guarded but only occupied. A second home in the
+    // same western district must not convert this one half-route into a full one.
+    fixture.regions[1].owner = Some(1);
+    let world = fixture.engine.world_mut();
+    let mut another = |def_id: &str, x| {
+        world
+            .spawn_entity_at_tile(
+                &MapEntityPlacement {
+                    def_id: def_id.into(),
+                    owner_id: 0,
+                    tile_x: x,
+                    tile_y: 8,
+                    footprint_tiles_x: None,
+                    footprint_tiles_y: None,
+                    facing_milli_deg: 0,
+                },
+                true,
+            )
+            .unwrap()
+    };
+    let home = another("market", 3);
+    let cart = another("trade_cart", 8);
+    let actor = world.entities.get_mut(cart).unwrap();
+    actor.action = EntityActionState::Trading;
+    actor.trade_home_market_id = Some(home);
+    actor.trade_remote_market_id = Some(fixture.market);
+    actor.trade_leg = Some("to_remote".into());
+    fixture.step();
+    let world = fixture.engine.world_mut();
+    let actor = world.entities.get_mut(cart).unwrap();
+    actor.x = 16_500;
+    actor.trade_leg = Some("to_home".into());
+    let first = world.entities.get_mut(fixture.cart).unwrap();
+    first.x -= 100;
+    assert_eq!(fixture.step(), (0, 0));
+}

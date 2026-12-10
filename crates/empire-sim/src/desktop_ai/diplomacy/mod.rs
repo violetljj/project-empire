@@ -15,7 +15,11 @@ const CONTACT_MEMORY: u32 = 120 * SIM_TPS;
 const STALEMATE: u32 = 8 * 60 * SIM_TPS;
 
 pub(super) fn decision_beat(tick: u32, seat: i32) -> bool {
-    tick % DECISION_TICKS == ((seat as u32 % 8) * 8 + 3) % DECISION_TICKS
+    decision_beat_at(tick, seat, DECISION_TICKS)
+}
+
+pub(super) fn decision_beat_at(tick: u32, seat: i32, period: u32) -> bool {
+    tick % period == ((seat as u32 % 8) * 8 + 3) % period
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Serialize)]

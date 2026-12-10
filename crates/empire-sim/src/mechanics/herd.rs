@@ -1,12 +1,15 @@
 mod pasture;
 mod training;
 
-pub(crate) use training::{clear_orders, ready, remove_order, reservable_count, reserve};
+pub(crate) use training::{
+    clear_orders, livestock_cost, ready, reinforcement_animals, remove_order, reservable_count,
+    reserve,
+};
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use empire_contracts::generated::{
-    DesktopHudPasture, HerdMechanicPastures, ResourceType, SimEvent, WorkplaceOutput,
+    DesktopHudPasture, EntityKind, HerdMechanicPastures, ResourceType, SimEvent, WorkplaceOutput,
 };
 
 use crate::{engine::World, math::StateHasher, rules::credit_harvest};
@@ -44,16 +47,17 @@ pub(crate) fn slaughter_choices(world: &World, owner: i32) -> BTreeMap<u32, Vec<
         .flat_map(|job| job.animals.keys().copied())
         .chain(state.livestock_orders.values().flatten().copied())
         .collect();
-    let tracked: BTreeSet<_> = state
-        .pastures
-        .values()
-        .flat_map(|pasture| pasture.animals.iter().copied())
-        .collect();
-    let livestock: Vec<_> = tracked
-        .into_iter()
-        .filter(|id| !excluded.contains(id))
-        .filter_map(|id| world.entities.get(id))
-        .filter(|animal| animal.owner_id == owner && animal.hp > 0)
+    let livestock: Vec<_> = world
+        .entities
+        .iter()
+        .filter(|animal| {
+            animal.owner_id == owner
+                && animal.hp > 0
+                && !excluded.contains(&animal.id)
+                && recipes
+                    .iter()
+                    .any(|rule| rule.livestock_def_id == animal.def_id && rule.food_per_animal > 0)
+        })
         .collect();
     world
         .entities
@@ -169,10 +173,6 @@ pub(super) fn order(world: &mut World, owner: i32, site: u32, ids: &[i32]) {
             return;
         };
         if distance(animal, building) > i64::from(recipe.capture_radius_milli).pow(2)
-            || !state
-                .pastures
-                .values()
-                .any(|pasture| pasture.animals.contains(&id))
             || state
                 .slaughter
                 .values()
@@ -259,21 +259,21 @@ fn slaughter(world: &mut World, state: &mut Mechanics) {
 }
 
 fn driven_off(world: &mut World, state: &mut Mechanics, military: &mut Vec<u32>) {
-    if state
-        .pastures
-        .values()
-        .all(|pasture| pasture.animals.is_empty())
+    if world.treaty_remaining_ticks > 0
+        || state
+            .pastures
+            .values()
+            .all(|pasture| pasture.animals.is_empty())
     {
         return;
     }
     military.clear();
     military.extend(world.entities.iter().filter_map(|entity| {
-        world
-            .get_def_for_entity(entity)
-            .tags
-            .iter()
-            .any(|tag| tag == "military")
-            .then_some(entity.id)
+        let def = world.get_def_for_entity(entity);
+        (entity.is_complete
+            && def.kind == EntityKind::Unit
+            && def.tags.iter().any(|tag| tag == "military"))
+        .then_some(entity.id)
     }));
     for (&(site_id, index), pasture) in &mut state.pastures {
         let Some(site) = world
@@ -314,9 +314,16 @@ fn driven_off(world: &mut World, state: &mut Mechanics, military: &mut Vec<u32>)
                 })
                 .min_by_key(|&(range, id, _)| (range, id))
                 .map(|(_, _, owner)| owner);
-            if let Some(owner) =
-                next.filter(|&owner| owner != former && !world.mutually_allied(owner, former))
-            {
+            if let Some(owner) = next.filter(|&owner| {
+                owner != former
+                    && world.players.get(&owner).is_some_and(|seat| {
+                        let defender = &world.players[&former];
+                        !seat.defeated
+                            && crate::rules::hostile(seat, defender)
+                            && !crate::rules::has_truce(seat, former, world.tick)
+                            && !crate::rules::has_truce(defender, owner, world.tick)
+                    })
+            }) {
                 world.change_entity_owner(id, owner);
                 world.events.push(SimEvent::HerdDrivenOff {
                     tick: world.tick,

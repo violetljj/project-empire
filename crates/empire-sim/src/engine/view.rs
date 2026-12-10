@@ -1,4 +1,4 @@
-use super::{VisibleEntityView, World};
+use super::{Player, VisibleEntityView, World};
 use crate::rules::FogSnapshot;
 use empire_contracts::{generated::*, map::TerrainType};
 use std::{
@@ -217,9 +217,26 @@ impl World {
     }
 
     pub fn player_view(&self, id: i32) -> Option<PlayerView> {
-        let p = self.players.get(&id)?;
+        let player = self.players.get(&id)?;
+        Some(self.build_player_view(id, player, &self.power_ratings()))
+    }
+
+    pub(crate) fn player_view_with_ratings(
+        &self,
+        id: i32,
+        ratings: &BTreeMap<i32, PlayerPowerBreakdown>,
+    ) -> Option<PlayerView> {
+        let player = self.players.get(&id)?;
+        Some(self.build_player_view(id, player, ratings))
+    }
+
+    fn build_player_view(
+        &self,
+        id: i32,
+        p: &Player,
+        ratings: &BTreeMap<i32, PlayerPowerBreakdown>,
+    ) -> PlayerView {
         let fog = self.fog.snapshot(id);
-        let ratings = super::power::ratings(self);
         let mut view = PlayerView {
             desktop_city: None,
             desktop_recruits: Vec::new(),
@@ -307,7 +324,7 @@ impl World {
                 .terms_offers
                 .values()
                 .filter(|o| o.to_player_id == id)
-                .cloned()
+                .map(|offer| self.visible_terms(id, offer.clone()))
                 .collect(),
             human_offerer_ids: self
                 .terms_offers
@@ -480,6 +497,6 @@ impl World {
                 .collect();
             view.regiments = regiments.views_for(self, &members);
         }
-        Some(view)
+        view
     }
 }

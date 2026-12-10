@@ -17,22 +17,30 @@ use crate::{
 impl Residents {
     pub(super) fn discover(&mut self, world: &World) {
         self.people.retain(|&id, person| {
-            world
-                .entities
-                .get(id)
-                .is_some_and(|e| alive(e) && e.owner_id == person.owner)
+            world.entities.get(id).is_some_and(|e| {
+                alive(e)
+                    && e.owner_id == person.owner
+                    && (e.def_id == self.rules.resident_def_id || person.draft.is_some())
+            })
         });
         self.homes.retain(|&id, home| {
-            world
-                .entities
-                .get(id)
-                .is_some_and(|e| alive(e) && e.owner_id == home.owner)
+            world.entities.get(id).is_some_and(|e| {
+                let def = world.get_def_for_entity(e);
+                alive(e)
+                    && e.is_complete
+                    && e.owner_id == home.owner
+                    && def.kind == EntityKind::Building
+                    && has_tag(def, &self.rules.house_tag)
+            })
         });
         self.jobs.retain(|&id, job| {
-            world
-                .entities
-                .get(id)
-                .is_some_and(|e| alive(e) && e.owner_id == job.owner)
+            world.entities.get(id).is_some_and(|e| {
+                alive(e)
+                    && e.is_complete
+                    && e.owner_id == job.owner
+                    && e.def_id == job.def_id
+                    && world.get_def_for_entity(e).kind == EntityKind::Building
+            })
         });
         for e in world.entities.iter().filter(|e| {
             alive(e) && e.is_complete && world.players.get(&e.owner_id).is_some_and(|p| !p.defeated)

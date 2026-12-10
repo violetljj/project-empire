@@ -88,8 +88,8 @@ fn occupied_protection(center: &Vec2i, half: (i32, i32), point: &Vec2i) -> bool 
     dx < radius && dy < radius && dx.pow(2) + dy.pow(2) < radius.pow(2)
 }
 
-pub(super) fn reject_treaty(
-    world: &mut World,
+pub(crate) fn blocked_by_treaty(
+    world: &World,
     owner: i32,
     rect: TileRect,
     def: &EntityDef,
@@ -109,7 +109,7 @@ pub(super) fn reject_treaty(
     } else {
         (0, 0)
     };
-    let blocked = world
+    world
         .players
         .values()
         .filter(|other| !other.defeated && !world.mutually_allied(owner, other.player_id))
@@ -133,7 +133,16 @@ pub(super) fn reject_treaty(
                     .is_some_and(|start| {
                         occupied_protection(&center, half, &tile_center(start.tile_x, start.tile_y))
                     })
-        });
+        })
+}
+
+pub(super) fn reject_treaty(
+    world: &mut World,
+    owner: i32,
+    rect: TileRect,
+    def: &EntityDef,
+) -> bool {
+    let blocked = blocked_by_treaty(world, owner, rect, def);
     if blocked {
         reject(world, owner, "treaty_zone");
     }
@@ -367,8 +376,9 @@ pub(super) fn build(world: &mut World, workers: &mut Workers, command: &SimComma
     else {
         return;
     };
-    let (x, y) = crate::mechanics::ward::rule(world, owner)
-        .map_or((x, y), |rule| crate::mechanics::ward::snap_tile(rule, &def, x, y));
+    let (x, y) = crate::mechanics::ward::rule(world, owner).map_or((x, y), |rule| {
+        crate::mechanics::ward::snap_tile(rule, &def, x, y)
+    });
     if !building_available(world, owner, building_def_id)
         || !crate::mechanics::influence::available(world, owner, building_def_id)
         || def.cost.is_none()

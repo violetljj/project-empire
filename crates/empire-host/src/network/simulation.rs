@@ -1,9 +1,6 @@
 use std::{
     io,
-    sync::{
-        Arc,
-        mpsc::{Sender, SyncSender},
-    },
+    sync::{Arc, mpsc::SyncSender},
 };
 
 use empire_contracts::generated::{
@@ -16,7 +13,7 @@ use crate::{
     battlefield::BattlefieldMap,
     replay::ReplayRecorder,
     runner::{SimRunner, WorldView},
-    runtime::TickEvents,
+    runtime::{EventWriter, TickEvents},
     view::ViewWriter,
 };
 
@@ -41,7 +38,7 @@ struct Match {
 struct Output {
     views: ViewWriter,
     subscriber: Option<SyncSender<Arc<WorldView>>>,
-    emit: Sender<(u64, TickEvents)>,
+    emit: EventWriter,
     speed: SimSpeed,
     paused: bool,
 }
@@ -93,7 +90,7 @@ impl LanSimulation {
         ))
     }
 
-    pub(super) fn attach(&mut self, views: ViewWriter, emit: Sender<(u64, TickEvents)>) {
+    pub(super) fn attach(&mut self, views: ViewWriter, emit: EventWriter) {
         self.output = Some(Output {
             views,
             subscriber: None,
@@ -181,6 +178,49 @@ impl TurnSink for LanSimulation {
                 game.tick
             )));
         }
+        let validate = |command: &SimCommand| {
+            let world = game.runner.engine().world();
+            let owner = command.player_id();
+            let target = match command {
+                SimCommand::Gather {
+                    resource_entity_id, ..
+                } => *resource_entity_id,
+                SimCommand::Trade {
+                    target_market_id, ..
+                } => {
+                    let Ok(id) = u32::try_from(*target_market_id) else {
+                        return false;
+                    };
+                    id
+                }
+                SimCommand::AttackTarget {
+                    target_entity_id, ..
+                } => *target_entity_id,
+                _ => return true,
+            };
+            world.entities.get(target).is_some_and(|entity| {
+                world.render_visible(owner, entity)
+                    && (entity.owner_id == owner
+                        || world.is_visible(
+                            owner,
+                            entity.x.div_euclid(1000),
+                            entity.y.div_euclid(1000),
+                        ))
+            })
+        };
+        let filtered;
+        let commands = if commands.iter().all(validate) {
+            commands
+        } else {
+            let (accepted, rejected): (Vec<_>, Vec<_>) =
+                commands.iter().partition(|command| validate(command));
+            filtered = accepted.into_iter().cloned().collect::<Vec<_>>();
+            for command in rejected {
+                game.runner
+                    .reject_order(command.player_id(), "target_not_visible");
+            }
+            &filtered
+        };
         game.runner.tick(commands);
         game.tick += 1;
         game.hash = game.runner.state_hash();
@@ -189,6 +229,9 @@ impl TurnSink for LanSimulation {
             game.runner.take_replay_commands(Vec::new()),
             game.hash,
         );
+        if self.restoring || self.output.is_none() {
+            game.runner.discard_events();
+        }
         if !self.restoring
             && let Some(output) = &mut self.output
         {
@@ -197,7 +240,7 @@ impl TurnSink for LanSimulation {
             game.runner.take_events(&mut events);
             if !events.is_empty() {
                 // Only local save loads start a new event generation.
-                let _ = output.emit.send((0, TickEvents { tick, events }));
+                output.emit.send(0, TickEvents { tick, events });
             }
         }
         Ok(game.hash)

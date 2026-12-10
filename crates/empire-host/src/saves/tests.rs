@@ -130,3 +130,19 @@ pub(crate) fn verify_continuation(
     assert!(storage.list()?.is_empty());
     Ok(())
 }
+
+#[test]
+fn audit_ii_p0_3_save_reader_has_a_bounded_inflated_stream() {
+    let data = b"saved turn";
+    let limit = data.len() as u64;
+    assert_eq!(
+        super::read_save_payload(data.as_slice(), limit).unwrap(),
+        data
+    );
+    assert_eq!(
+        super::read_save_payload(data.as_slice(), limit - 1)
+            .unwrap_err()
+            .kind(),
+        std::io::ErrorKind::InvalidData
+    );
+}

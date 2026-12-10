@@ -1,5 +1,7 @@
 //! Headless fixed-tick engine. System registration preserves the TS phase order.
 mod analytics;
+#[cfg(test)]
+mod audit;
 mod battles;
 mod chronicle;
 mod heroes;
@@ -77,6 +79,36 @@ pub enum Phase {
     ObserveTick,
     Terms,
 }
+
+/// Boundaries of a tick. Observers may measure them externally; the engine never reads a clock.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TickStage {
+    Ai,
+    Commands,
+    Rules(Phase),
+    Navigation(NavigationStage),
+    Finish,
+}
+
+/// Boundaries inside the movement phase. Workers and state never read the timer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NavigationStage {
+    Spatial,
+    Prepare,
+    Traffic,
+    Steering,
+    Avoidance,
+    Contacts,
+    Apply,
+}
+
+/// Per-seat desktop decision spans. The callbacks only fire when a caller profiles a tick.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AiStage {
+    View,
+    Planning,
+}
+
 const PIPELINE: &[Phase] = &[
     Phase::Seasons,
     Phase::GarrisonOrders,
@@ -104,6 +136,15 @@ const PIPELINE: &[Phase] = &[
 ];
 pub trait TickSystem: Send {
     fn run(&mut self, phase: Phase, world: &mut World);
+    #[doc(hidden)]
+    fn run_profiled(
+        &mut self,
+        phase: Phase,
+        world: &mut World,
+        _observe: &mut dyn FnMut(TickStage),
+    ) {
+        self.run(phase, world);
+    }
     fn command(&mut self, _cmd: &SimCommand, _world: &mut World) -> bool {
         false
     }
@@ -245,16 +286,20 @@ impl Engine {
     pub fn take_replay_commands(&mut self) -> Vec<SimCommand> {
         std::mem::take(&mut self.last_recorded)
     }
-    fn phase(&mut self, phase: Phase) {
+    fn phase<const PROFILED: bool>(&mut self, phase: Phase, observe: &mut dyn FnMut(TickStage)) {
         for s in &mut self.systems {
-            s.run(phase, &mut self.world);
+            if PROFILED && phase == Phase::Movement {
+                s.run_profiled(phase, &mut self.world, observe);
+            } else {
+                s.run(phase, &mut self.world);
+            }
         }
         for cmd in std::mem::take(&mut self.world.internal_commands) {
             self.dispatch(&cmd);
         }
     }
     pub fn step(&mut self, external: &[SimCommand]) {
-        self.step_inner(external, None);
+        self.step_inner::<false>(external, None, |_| {});
     }
 
     /// Observe each active desktop seat before and after its decision. The observer lives only
@@ -264,13 +309,38 @@ impl Engine {
         external: &[SimCommand],
         observe: &(dyn Fn(i32, bool) + Sync),
     ) {
-        self.step_inner(external, Some(observe));
+        let planning = |seat, stage, begin| {
+            if stage == AiStage::Planning {
+                observe(seat, begin);
+            }
+        };
+        self.step_inner::<false>(external, Some(&planning), |_| {});
     }
 
-    fn step_inner(
+    /// Observe the start of each stage for this tick, without changing the saved engine state.
+    pub fn step_with_phase_observer(
         &mut self,
         external: &[SimCommand],
-        observe: Option<&(dyn Fn(i32, bool) + Sync)>,
+        observe_stage: impl FnMut(TickStage),
+    ) {
+        self.step_inner::<true>(external, None, observe_stage);
+    }
+
+    /// Capture simulation phases and the parallel seat spans without merging their durations.
+    pub fn step_with_tick_observers(
+        &mut self,
+        external: &[SimCommand],
+        observe_stage: impl FnMut(TickStage),
+        observe_ai: &(dyn Fn(i32, AiStage, bool) + Sync),
+    ) {
+        self.step_inner::<true>(external, Some(observe_ai), observe_stage);
+    }
+
+    fn step_inner<const PROFILED: bool>(
+        &mut self,
+        external: &[SimCommand],
+        observe: Option<&(dyn Fn(i32, AiStage, bool) + Sync)>,
+        mut observe_stage: impl FnMut(TickStage),
     ) {
         if self.world.config.ruleset != Some(RulesetId::DesktopV1) {
             for c in external
@@ -281,6 +351,7 @@ impl Engine {
             }
         }
         // Manual orders run last for desktop seats. The recorded order is the applied order.
+        observe_stage(TickStage::Ai);
         let mut recorded = self.desktop_commands(external, observe);
         recorded.extend_from_slice(external);
         let mut deputies = Vec::new();
@@ -323,6 +394,7 @@ impl Engine {
                 recorded.extend(orders);
             }
         }
+        observe_stage(TickStage::Commands);
         if self.world.config.retain_history != Some(false) && !recorded.is_empty() {
             self.command_log.push(TickCommandBundle {
                 tick: self.world.tick,
@@ -344,19 +416,23 @@ impl Engine {
         self.last_recorded = recorded;
         self.world.waystation_vision_changed = false;
         for &p in PIPELINE {
-            if p == Phase::Fog {
-                if !self.world.tick.is_multiple_of(2) && !self.world.waystation_vision_changed {
-                    continue;
-                }
-                self.world.update_fog();
+            if p == Phase::Fog
+                && !self.world.tick.is_multiple_of(2)
+                && !self.world.waystation_vision_changed
+            {
+                continue;
             }
             if p == Phase::Victory && self.world.game_over.is_some() {
                 continue;
             }
+            observe_stage(TickStage::Rules(p));
+            if p == Phase::Fog {
+                self.world.update_fog();
+            }
             if p == Phase::GarrisonOrders {
                 garrison::step(&mut self.world);
             }
-            self.phase(p);
+            self.phase::<PROFILED>(p, &mut observe_stage);
             if matches!(
                 p,
                 Phase::BeforeCombat | Phase::Regiments | Phase::ObserveTick
@@ -387,6 +463,7 @@ impl Engine {
                 }
             }
         }
+        observe_stage(TickStage::Finish);
         if (self.world.game_over.is_some() || (self.world.tick + 1).is_multiple_of(600))
             && let Some(mut a) = self.world.analytics.take()
         {
@@ -406,7 +483,7 @@ impl Engine {
             self.world.events.clear();
         }
         self.world.tick += 1;
-        self.phase(Phase::Terms);
+        self.phase::<false>(Phase::Terms, &mut |_| {});
     }
     pub fn match_analytics(&self) -> MatchAnalytics {
         self.world.analytics.as_ref().map_or_else(

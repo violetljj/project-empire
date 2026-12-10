@@ -156,6 +156,19 @@ impl FogOfWar {
         }
     }
 
+    pub(crate) fn saved_grid_valid(&self, width: i32, height: i32) -> bool {
+        let area = (width * height) as usize;
+        self.bounds.width == width
+            && self.bounds.height == height
+            && self.empty.as_slice().len() == area
+            && self.players.values().all(|seat| {
+                seat.cells.as_slice().len() == area
+                    && seat.coverage.len() == area
+                    && seat.explored.iter().all(|&tile| tile < area)
+            })
+            && self.personal.values().all(|cells| cells.len() == area)
+    }
+
     pub fn grid(&self, player_id: i32) -> &[u8] {
         self.seat_grid(player_id).as_slice()
     }

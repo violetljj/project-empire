@@ -170,14 +170,50 @@ fn restore_escort(world: &mut World, captive: Captive) {
 
 fn release(world: &mut World, id: u32, captive: Captive) {
     restore_escort(world, captive);
+    let state = world.mechanics.as_mut().expect("captive state");
+    state.captives.remove(&id);
+    let Some(former) = world
+        .players
+        .get(&captive.former)
+        .filter(|seat| !seat.defeated)
+    else {
+        world.kill_entity(id);
+        return;
+    };
+    let unit = world.entities.get(id).expect("released captive");
+    let mask = world.get_def_for_entity(unit).footprint.passability_mask;
+    let (x, y) = (unit.x.div_euclid(1000), unit.y.div_euclid(1000));
+    let team = Some(former.team);
+    let shore = if world.nav.is_walkable(x, y, mask, team, None) {
+        None
+    } else {
+        let Some(tile) = world.nav.find_nearest_walkable_tile(
+            x,
+            y,
+            mask,
+            world.map.width.max(world.map.height),
+            team,
+        ) else {
+            world.kill_entity(id);
+            return;
+        };
+        let z = world.map.elevation[world.nav.index(tile.x, tile.y)] * 750;
+        Some((tile.x * 1000 + 500, tile.y * 1000 + 500, z))
+    };
     let e = world.change_entity_owner(id, captive.former);
+    if let Some((x, y, z)) = shore {
+        (e.x, e.y, e.z) = (x, y, z);
+    }
     e.garrisoned_in_id = None;
     idle(e);
-    // Walk the injured unit out of the captor's reach; release itself grants no
-    // displacement, healing or protection against a genuine second interception.
     route::withdraw(world, id);
-    let m = world.mechanics.as_mut().expect("captive state");
-    m.captives.remove(&id);
-    m.capture_totals.entry(captive.owner).or_default().rescued += 1;
+    world
+        .mechanics
+        .as_mut()
+        .expect("captive state")
+        .capture_totals
+        .entry(captive.owner)
+        .or_default()
+        .rescued += 1;
     world.recompute_populations();
 }

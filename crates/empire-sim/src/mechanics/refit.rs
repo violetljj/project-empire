@@ -42,6 +42,12 @@ fn quote(
                 && e.mounted_on_wall_id.is_none()
         })
         .ok_or("invalid_refit_unit")?;
+    if w.residents
+        .as_ref()
+        .is_some_and(|city| city.entity_view(id).draft_group_id.is_some())
+    {
+        return Err("refit_drafted_resident");
+    }
     let recipe = rule
         .recipes
         .iter()
@@ -106,8 +112,16 @@ fn apply(w: &mut World, owner: i32, id: u32, building: u32, to: &str) -> Result<
     {
         return Err("insufficient_refit_resources");
     }
+    let refill_delay = w
+        .definition(owner, &w.entities.get(id).expect("quoted unit").def_id)
+        .expect("quoted unit definition")
+        .train_ticks
+        .max(1) as u32;
     if !w.change_resident_definition(id, to) {
         return Err("invalid_refit_unit");
+    }
+    if let Some(army) = &mut w.regiments {
+        army.refit_member(id, w.tick.saturating_add(refill_delay));
     }
     let unit = w.entities.get_mut(id).expect("refitted unit");
     unit.cancel_march();

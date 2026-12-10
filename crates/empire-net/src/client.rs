@@ -180,6 +180,30 @@ impl LockstepClient {
         }
 
         loop {
+            let now = Instant::now();
+            if self
+                .restore_deadline
+                .is_some_and(|deadline| now >= deadline)
+            {
+                return Err(NetError::Timeout("reconnect snapshot"));
+            }
+            // Outbound clocks do not depend on receive() becoming idle.
+            if now >= self.next_ping {
+                self.send(&ClientNetMessage::Ping {
+                    sent_at: self.stamp(now),
+                    rtt_ms: self.last_rtt_ms.map(|ms| ms as i32),
+                })
+                .await?;
+                self.next_ping = now + self.timeouts.heartbeat;
+            }
+            if self.restore_deadline.is_none()
+                && let Some(submission) = self
+                    .window
+                    .as_mut()
+                    .and_then(|window| window.take_submission(now))
+            {
+                self.send(&submission).await?;
+            }
             let idle_deadline = self.last_packet + self.timeouts.receive_idle;
             let mut deadline = end.min(idle_deadline).min(self.next_ping);
             if let Some(restore_deadline) = self.restore_deadline {
@@ -198,28 +222,6 @@ impl LockstepClient {
             let now = Instant::now();
             if now >= idle_deadline {
                 return Err(NetError::Timeout("relay heartbeat"));
-            }
-            if self
-                .restore_deadline
-                .is_some_and(|deadline| now >= deadline)
-            {
-                return Err(NetError::Timeout("reconnect snapshot"));
-            }
-            if now >= self.next_ping {
-                self.send(&ClientNetMessage::Ping {
-                    sent_at: self.stamp(now),
-                    rtt_ms: self.last_rtt_ms.map(|ms| ms as i32),
-                })
-                .await?;
-                self.next_ping = now + self.timeouts.heartbeat;
-            }
-            if self.restore_deadline.is_none()
-                && let Some(submission) = self
-                    .window
-                    .as_mut()
-                    .and_then(|window| window.take_submission(now))
-            {
-                self.send(&submission).await?;
             }
             if now >= end {
                 return Ok(None);
@@ -267,6 +269,7 @@ impl LockstepClient {
                     room,
                     initial_seats.as_deref().unwrap_or(&room.seats),
                     *your_seat_index,
+                    self.simulation_build.starts_with("desktop-v1-") || room.config.allow_co_rule,
                     sink,
                 )?);
             }
@@ -285,7 +288,13 @@ impl LockstepClient {
                     Some(reconnect_token),
                     your_client_id.as_deref(),
                 )?;
-                let mut window = begin(room, initial_seats, *your_seat_index, sink)?;
+                let mut window = begin(
+                    room,
+                    initial_seats,
+                    *your_seat_index,
+                    self.simulation_build.starts_with("desktop-v1-") || room.config.allow_co_rule,
+                    sink,
+                )?;
                 if bundles.len() != *current_turn as usize {
                     return Err(NetError::Protocol(
                         "reconnect snapshot does not cover the current turn",
@@ -300,12 +309,18 @@ impl LockstepClient {
                     ));
                 }
                 self.relay()?.opening_ready().await?;
-                window.reset_pacing(Instant::now());
+                let now = Instant::now();
+                window.reset_pacing(now);
+                self.last_packet = now;
+                self.next_ping = now;
                 self.window = Some(window);
                 self.restore_deadline = None;
                 self.retry_count = 0;
             }
             ServerNetMessage::TurnBundle { bundle } => {
+                if self.restore_deadline.is_some() {
+                    return Ok(None);
+                }
                 let Some(window) = self.window.as_mut() else {
                     return Ok(None);
                 };
@@ -403,8 +418,9 @@ impl LockstepClient {
 
     fn on_link_error(&mut self, error: NetError) -> Result<ClientEvent, NetError> {
         self.relay = None;
-        let may_restore =
-            self.credential.is_some() && (self.window.is_some() || self.restore_deadline.is_some());
+        let had_window = self.window.take().is_some();
+        let may_restore = self.credential.is_some()
+            && (had_window || self.restore_deadline.is_some() || self.retry_count > 0);
         let transient = matches!(
             error,
             NetError::WebSocket(_)
@@ -461,9 +477,10 @@ fn begin<S: TurnSink>(
     room: &NetRoomState,
     initial_seats: &[NetSeatState],
     seat: i32,
+    attributed: bool,
     sink: &mut S,
 ) -> Result<TurnWindow, NetError> {
-    let window = TurnWindow::new(room, initial_seats, seat, Instant::now())?;
+    let window = TurnWindow::new(room, initial_seats, seat, attributed, Instant::now())?;
     sink.reset(room, initial_seats, seat)
         .map_err(|error| NetError::Sink(Box::new(error)))?;
     Ok(window)
