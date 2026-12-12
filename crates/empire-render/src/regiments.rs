@@ -1,6 +1,7 @@
 //! Regiments on the battlefield (TASK-249 segment 2, GDD §0.5).
 //!
 //! A regiment reads as one body, in the same viewfinder language as the other marks:
+//! - **Colours**: one field standard on the back of a living, visible bearer, carried in the town breeze.
 //! - **Frame**: a selected regiment wears four corner brackets around its members, turned to its facing,
 //!   with a small notch on the front edge. Hover shows the same at half strength, red for the enemy.
 //! - **Counters made visible** (every visible regiment, own or enemy):
@@ -10,16 +11,18 @@
 //! - **Formation preview**: while the player drags a formation line, the line, its facing arrow and the
 //!   ground spot of every selected unit are drawn, laid out by the simulation's own drawn-line plan
 //!   (`nav::formation::plan_drawn_line_spaced`; regiment spacing and mixed ranks may shift a slot a little).
-use std::collections::{BTreeMap, HashMap};
+use std::collections::HashMap;
 use std::f32::consts::FRAC_PI_2;
 
 use bevy::prelude::*;
 use empire_client_core::{BattlefieldMap, HostRuntime, InputPresentation, InputPresentationReady};
-use empire_contracts::generated::{RegimentState, RegimentView};
+use empire_contracts::generated::{DiplomaticStance, RegimentState, RegimentView};
 
 use super::actors::ActorMark;
 use super::battlefield::ground_height;
 use super::marks::Marks;
+
+mod standards;
 
 const WARM: Color = Color::srgb(0.953, 0.937, 0.902);
 const ENEMY: Color = Color::srgb(0.90, 0.33, 0.25);
@@ -39,9 +42,19 @@ struct RegimentGizmos;
 #[derive(Default, Reflect, GizmoConfigGroup)]
 struct PreviewGizmos;
 
-/// Per regiment: its last state, and when its charge was last stopped (app seconds).
+// A bearer keeps the standard even if the centre shifts; hand it on only when he leaves sight.
+struct Cue {
+    state: RegimentState,
+    stopped_at: Option<f32>,
+    bearer: u32,
+    present: bool,
+}
+
 #[derive(Resource, Default)]
-struct Cues(BTreeMap<i32, (RegimentState, Option<f32>)>);
+struct Cues {
+    companies: HashMap<i32, Cue>,
+    standards: HashMap<i32, standards::Order>,
+}
 
 pub struct RegimentsPlugin;
 
@@ -54,7 +67,8 @@ impl Plugin for RegimentsPlugin {
             .init_gizmo_group::<RegimentGizmos>()
             .init_gizmo_group::<PreviewGizmos>()
             .add_systems(Startup, configure)
-            .add_systems(Update, (draw_regiments, draw_preview).after(InputPresentationReady));
+            .add_systems(Update, (draw_regiments, draw_preview).after(InputPresentationReady).after(super::feedback::sink_corpses))
+            .add_systems(Update, standards::carry.after(draw_regiments));
     }
 }
 
@@ -177,66 +191,116 @@ fn blocked(gizmos: &mut Gizmos<RegimentGizmos>, map: &BattlefieldMap, body: &Bod
     }
 }
 
-#[allow(clippy::too_many_arguments)] // one system; each argument is a distinct source it reads
+/// Reuse storage across frames: dense fighting used to allocate two vectors per regiment per frame.
+#[derive(Default)]
+struct Ranks {
+    live: HashMap<u32, (Transform, f32)>,
+    points: Vec<(Vec2, f32)>,
+}
+
+impl Ranks {
+    /// Intersect the current seat's visible roster with loaded, living actors. Retain
+    /// the bearer across formation changes, but never estimate a hidden unit's position.
+    fn form(&mut self, members: &[i32], old: Option<u32>, centre: Vec2) -> Option<(u32, Transform)> {
+        self.points.clear();
+        let mut nearest = f32::INFINITY;
+        let mut chosen = None;
+        for &member in members {
+            let id = member as u32;
+            let Some(&(at, radius)) = self.live.get(&id) else { continue };
+            let pos = at.translation.xz();
+            self.points.push((pos, radius));
+            let distance = if old == Some(id) { -1. } else { pos.distance_squared(centre) };
+            if distance < nearest {
+                nearest = distance;
+                chosen = Some((id, at));
+            }
+        }
+        chosen
+    }
+}
+
+#[allow(clippy::too_many_arguments)] // each argument is a separate view or output
 fn draw_regiments(
     runtime: Option<Res<HostRuntime>>,
     field: Option<Res<BattlefieldMap>>,
     marks: Res<Marks>,
     time: Res<Time>,
-    actors: Query<(&ActorMark, &GlobalTransform)>,
+    actors: Query<(&ActorMark, &Transform)>,
     mut cues: ResMut<Cues>,
+    mut ranks: Local<Ranks>,
     mut gizmos: Gizmos<RegimentGizmos>,
 ) {
-    let (Some(runtime), Some(field)) = (runtime, field) else { return };
+    let Cues { companies, standards } = &mut *cues;
+    standards.clear();
+    let (Some(runtime), Some(field)) = (runtime, field) else { companies.clear(); return };
     let sample = runtime.sample_view();
     let view = &sample.current;
-    let Some(player) = view.player_view.as_deref() else { return };
+    let Some(player) = view.player_view.as_deref() else { companies.clear(); return };
+    if field.is_changed() || player.regiments.is_empty() {
+        companies.clear();
+    }
     if player.regiments.is_empty() {
-        cues.0.clear();
         return;
     }
     let now = time.elapsed_secs();
-    let mut placed: HashMap<u32, (Vec2, f32)> = HashMap::new();
+    ranks.live.clear();
     for (mark, transform) in &actors {
-        if mark.unit {
-            let at = transform.translation();
-            placed.insert(mark.id, (Vec2::new(at.x, at.z), mark.radius));
+        if mark.unit && mark.hp > 0 {
+            ranks.live.insert(mark.id, (*transform, mark.radius));
         }
     }
-    let owner = |id: u32| view.entities.binary_search_by_key(&id, |e| e.id).ok().map(|i| view.entities[i].owner_id);
-    cues.0.retain(|id, _| player.regiments.iter().any(|r| r.id == *id));
     for regiment in &player.regiments {
-        draw_one(&mut gizmos, &field, regiment, &placed, &marks, &mut cues, now, |id| owner(id) == Some(player.player_id));
+        let old = companies.get(&regiment.id).map(|c| c.bearer);
+        let centre = Vec2::new(regiment.center.x as f32, regiment.center.y as f32) / 1000.;
+        let Some((bearer, at)) = ranks.form(&regiment.members, old, centre) else { continue };
+        let Ok(index) = view.entities.binary_search_by_key(&bearer, |e| e.id) else { continue };
+        let owner = view.entities[index].owner_id;
+        let cue = companies.entry(regiment.id).or_insert(Cue {
+            state: regiment.state, stopped_at: None, bearer, present: true,
+        });
+        if regiment.state == RegimentState::ChargeBlocked && cue.state != RegimentState::ChargeBlocked {
+            cue.stopped_at = Some(now);
+        }
+        cue.state = regiment.state;
+        cue.bearer = bearer;
+        cue.present = true;
+        if let Some(seat) = field.seats.iter().find(|s| s.player_id == owner) {
+            standards.insert(regiment.id, standards::order(regiment.archetype, seat.color_index, at));
+        }
+
+        // A foreign owner is not necessarily hostile. Match the two-way stance in the diplomacy window.
+        let tint = if owner == player.player_id {
+            WARM
+        } else if player.other_players.iter().any(|seat| {
+            seat.player_id == owner && (seat.our_stance == DiplomaticStance::Enemy || seat.their_stance == DiplomaticStance::Enemy)
+        }) {
+            ENEMY
+        } else if player.allied_player_ids.contains(&owner) {
+            Color::srgb(0.47, 0.83, 0.76)
+        } else {
+            Color::srgb(0.90, 0.78, 0.55)
+        };
+        draw_one(&mut gizmos, &field, regiment, &ranks.points, &marks, cue.stopped_at, now, tint);
     }
+    companies.retain(|_, cue| std::mem::take(&mut cue.present));
 }
 
-#[allow(clippy::too_many_arguments)] // the per-regiment half of `draw_regiments`
+#[allow(clippy::too_many_arguments)] // the per-regiment half of draw_regiments
 fn draw_one(
     gizmos: &mut Gizmos<RegimentGizmos>,
     field: &BattlefieldMap,
     regiment: &RegimentView,
-    placed: &HashMap<u32, (Vec2, f32)>,
+    points: &[(Vec2, f32)],
     marks: &Marks,
-    cues: &mut Cues,
+    stopped_at: Option<f32>,
     now: f32,
-    ours: impl Fn(u32) -> bool,
+    tint: Color,
 ) {
-    let members: Vec<u32> = regiment.members.iter().map(|&m| m as u32).collect();
-    let points: Vec<(Vec2, f32)> = members.iter().filter_map(|id| placed.get(id).copied()).collect();
     let forward = facing_dir(regiment.facing);
-    let Some(body) = Body::around(&points, forward, PAD) else { return };
-    let own = members.first().is_some_and(|&id| ours(id));
-    let tint = if own { WARM } else { ENEMY };
-
-    let cue = cues.0.entry(regiment.id).or_insert((regiment.state, None));
-    if regiment.state == RegimentState::ChargeBlocked && cue.0 != RegimentState::ChargeBlocked {
-        cue.1 = Some(now);
-    }
-    cue.0 = regiment.state;
-    let stopped_at = cue.1;
-
-    let selected = members.iter().any(|id| marks.selected.binary_search(id).is_ok());
-    let hovered = marks.hovered.is_some_and(|id| members.contains(&id));
+    let Some(body) = Body::around(points, forward, PAD) else { return };
+    let selected = regiment.members.iter().any(|&id| marks.selected.binary_search(&(id as u32)).is_ok());
+    let hovered = marks.hovered.is_some_and(|id| regiment.members.contains(&(id as i32)));
     let notch = regiment.state != RegimentState::Braced;
     if selected {
         brackets(gizmos, field, &body, tint, notch);
@@ -246,7 +310,7 @@ fn draw_one(
     let strength = if selected || hovered { 0.9 } else { 0.6 };
     match regiment.state {
         RegimentState::Braced => {
-            if let Some(front) = Body::around(&points, forward, HEDGE_PAD) {
+            if let Some(front) = Body::around(points, forward, HEDGE_PAD) {
                 hedge(gizmos, field, &front, tint.with_alpha(strength));
             }
         }
@@ -321,6 +385,20 @@ fn draw_preview(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn bearer_only_changes_when_missing_and_cannot_expose_a_hidden_rank() {
+        let mut ranks = Ranks::default();
+        ranks.live.insert(1, (Transform::from_xyz(3., 0., 2.), 0.2));
+        ranks.live.insert(2, (Transform::IDENTITY, 0.2));
+        let centre = Vec2::ZERO;
+        assert_eq!(ranks.form(&[1, 2, 3], None, centre).unwrap().0, 2);
+        assert_eq!(ranks.form(&[1, 2], Some(1), centre).unwrap().0, 1);
+        assert_eq!(ranks.form(&[2, 3], Some(1), centre).unwrap().0, 2);
+        assert_eq!(ranks.points, vec![(centre, 0.2)]);
+        assert!(ranks.form(&[3], Some(2), centre).is_none());
+        assert!(ranks.points.is_empty());
+    }
 
     #[test]
     fn drawn_line_rows_sit_behind_the_facing() {

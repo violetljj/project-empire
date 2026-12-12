@@ -12,10 +12,12 @@
 //! `EMPIRE_MARKS_DEMO=rally` selects its buildings too, to show their rally points.
 use std::f32::consts::{FRAC_PI_2, TAU};
 
+use bevy::ecs::entity::EntityHashMap;
 use bevy::prelude::*;
 
 use super::actors::ActorMark;
 use super::battlefield::ground_height;
+use super::feedback::impact::Impact;
 use empire_client_core::BattlefieldMap;
 use empire_contracts::generated::DesktopCampStatePhase;
 
@@ -63,7 +65,7 @@ impl Plugin for MarksPlugin {
             .init_gizmo_group::<PlacementGizmos>()
             .init_gizmo_group::<BarGizmos>()
             .add_systems(Startup, configure)
-            .add_systems(Update, (draw_marks, draw_bars, draw_unpacking))
+            .add_systems(Update, (draw_marks, draw_bars.after(super::feedback::sink_corpses), draw_unpacking))
             .add_systems(Update, rallies_from_view.before(draw_marks));
         if std::env::var("EMPIRE_MARKS_DEMO").is_ok_and(|v| v == "1" || v == "rally") {
             app.add_systems(Update, demo_marks.before(draw_marks));
@@ -135,26 +137,47 @@ const HURT_FADE: f32 = 1.0;
 fn draw_bars(
     marks: Res<Marks>,
     time: Res<Time>,
-    actors: Query<(&ActorMark, &GlobalTransform)>,
+    runtime: Option<Res<empire_client_core::HostRuntime>>,
+    actors: Query<(Entity, &ActorMark, &Transform)>,
     camera: Query<&GlobalTransform, With<Camera3d>>,
-    mut bars: Gizmos<BarGizmos>,
+    (mut bars, mut contacts): (Gizmos<BarGizmos>, Gizmos<MarkGizmos>),
+    mut wounds: Local<EntityHashMap<Impact>>,
 ) {
     let Ok(view) = camera.single() else { return };
     let (right, toward) = (view.right().as_vec3(), view.back().as_vec3());
     let now = time.elapsed_secs();
-    for (mark, transform) in &actors {
+    let sample = runtime.as_ref().map(|rt| rt.sample_view());
+    wounds.retain(|id, _| actors.contains(*id));
+    for (id, mark, transform) in &actors {
+        if !mark.unit && !mark.building {
+            continue;
+        }
+        // A remembered building can keep its actor. Never carry the health echo through
+        // fog or present a change during its absence as a fresh strike on re-entry.
+        if mark.building
+            && sample.as_ref().is_some_and(|s| s.current.remembered.binary_search_by_key(&mark.id, |r| r.id).is_ok())
+        {
+            wounds.remove(&id);
+            continue;
+        }
+        let hit = wounds.entry(id).or_insert_with(|| Impact::initial(mark.hp));
+        let at = transform.translation + Vec3::Y * (mark.height * 0.52).min(0.78);
+        hit.observe(mark.hp, mark.hurt_at, at);
+        if mark.unit && !mark.building {
+            hit.glints(mark.id, now, |a, b, c, d| contacts.line_gradient(a, b, c, d));
+        }
         let focused = marks.selected.binary_search(&mark.id).is_ok() || marks.hovered == Some(mark.id);
         let hp = if marks.demo_hurt && focused { 150 + (mark.id * 211) as i32 % 800 } else { mark.hp };
         if hp >= 1000 || hp <= 0 {
             continue;
         }
-        let since = now - mark.hurt_at;
+        let since = now - hit.last;
         let strength = if focused { 1.0 } else { 1.0 - ((since - HURT_SHOW) / HURT_FADE).clamp(0.0, 1.0) };
         if strength <= 0.0 {
             continue;
         }
         let length = if mark.building { (mark.radius * 1.2).clamp(0.7, 2.4) } else { 0.5 };
-        let centre = transform.translation() + Vec3::Y * (mark.height + 0.2);
+        let centre = transform.translation + Vec3::Y * (mark.height + 0.2);
         let (a, b) = (centre - right * length / 2.0, centre + right * length / 2.0);
         let health = hp as f32 / 1000.0;
         let fill = if health < 0.25 {
@@ -167,7 +190,12 @@ fn draw_bars(
         bars.line(a, b, Color::srgba(0.06, 0.05, 0.045, 0.6 * strength));
         // A hair toward the camera so the fill never fights the track.
         let lift = toward * 0.01;
-        bars.line(a + lift, a.lerp(b, health) + lift, fill.with_alpha(strength));
+        let edge = a.lerp(b, health) + lift;
+        let tail = hit.tail(now) / 1000.;
+        if !marks.demo_hurt && tail - health > 0.006 {
+            bars.line(edge, a.lerp(b, tail) + lift, Color::srgba(0.98, 0.47, 0.21, 0.94));
+        }
+        bars.line(a + lift, edge, fill.with_alpha(strength));
     }
 }
 

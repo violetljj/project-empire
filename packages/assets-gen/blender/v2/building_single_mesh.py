@@ -27,6 +27,10 @@ GUTTER = 8
 STYLE = re.compile(r"v2_[a-z0-9_]+_(west_europe|steppe_nomad|east_asia|desert_oasis)(?:_[a-z0-9_]+)?")
 STRUCTURE_ATTRIBUTES = {"POSITION", "NORMAL", "TANGENT", "TEXCOORD_0", "TEXCOORD_1", "COLOR_0"}
 ROTOR_PIVOT = np.array((0, 1.79, .81))
+MILL_DRIVES = {
+    "v2_mill_east_asia": ("MillWaterwheel", np.array((.715, .57, .055))),
+    "v2_mill_desert_oasis": ("MillWindcatcher", np.array((-.20, 1.35, 0.))),
+}
 
 
 @dataclass
@@ -96,6 +100,8 @@ def compact_part(glb, primitive, faces):
 
 
 def driven_faces(identity, mat, positions):
+    if identity in MILL_DRIVES and mat.startswith("Mill drive/"):
+        return MILL_DRIVES[identity][0], np.ones(len(positions), dtype=bool)
     if identity.endswith("_flagged") and (mat == TEAM_COLOR or mat.startswith("MAT_HERALDRY_")):
         return "BannerCloth", np.ones(len(positions), dtype=bool)
     if identity != "v2_mill_west_europe":
@@ -256,6 +262,8 @@ def atlas_building(source, output, density):
             if child_name:
                 xyz = np.concatenate([part.streams["POSITION"] for part in parts])
                 pivot = ROTOR_PIVOT if child_name == "WindmillRotor" else (xyz.min(axis=0) + xyz.max(axis=0)) * .5
+                if source.stem in MILL_DRIVES:
+                    pivot = MILL_DRIVES[source.stem][1]
                 child = {"name": child_name, "translation": pivot.tolist()}
                 node.setdefault("children", []).append(len(doc["nodes"]))
                 doc["nodes"].append(child)

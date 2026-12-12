@@ -18,23 +18,29 @@ pub(crate) struct Lift {
     eighths: u16,
     levels: u8,
     finishing: bool,
+    field: bool,
 }
 
 impl Lift {
-    pub(super) fn at(half: f32, height: f32, progress: f32) -> Self {
+    pub(super) fn at(half: f32, height: f32, progress: f32, field: bool) -> Self {
         // Quantise the reusable frame, never the building. A roof or spire does not
         // require an entire extra storey of staging.
         let limit = (height * 0.78 / RISE).round().clamp(1.0, 7.0);
         Self {
             eighths: (half * 8.0).round().max(4.0) as u16,
-            levels: (limit * ((progress - 0.14) / 0.68).clamp(0.0, 1.0)).ceil() as u8,
+            levels: if field { 0 } else { (limit * ((progress - 0.14) / 0.68).clamp(0.0, 1.0)).ceil() as u8 },
             finishing: progress > 0.9,
+            field,
         }
     }
 
     pub(super) fn mesh(self) -> Mesh {
         let mut yard = Yard::default();
         let r = self.eighths as f32 / 8.0 + 0.045;
+        if self.field {
+            yard.plot(r, self.finishing);
+            return yard.finish();
+        }
         let bays = (1.58 * r).round().clamp(1.0, 5.0) as usize;
         let deck = RISE * self.levels as f32;
         // Rotate the same joinery round the footprint. Two adjacent work fronts
@@ -74,13 +80,16 @@ impl Lift {
                 for j in 0..3 {
                     let d = 0.011 + 0.108 * j as f32;
                     let trim = 0.028 * j as f32;
-                    yard.board(
-                        at(-r - 0.05 + trim, deck, d),
-                        at(r + 0.058 - trim, deck, d),
-                        0.10,
-                        0.044,
-                        BOARD * (0.87 + 0.11 * j as f32),
-                    );
+                    let join = 1 + (bays - 1) * (j % 2);
+                    let seam = -r + join as f32 * width;
+                    let end = r + 0.058 - trim;
+                    let colour = BOARD * (0.74 + 0.113 * ((j + face) % 3) as f32);
+                    if join < bays {
+                        yard.board(at(-r - 0.05 + trim, deck, d), at(seam - 0.009, deck, d), 0.097, 0.044, colour);
+                        yard.board(at(seam + 0.009, deck, d), at(end, deck, d), 0.097, 0.044, colour * 1.13);
+                    } else {
+                        yard.board(at(-r - 0.05 + trim, deck, d), at(end, deck, d), 0.097, 0.044, colour);
+                    }
                 }
                 yard.beam(at(-r, deck + 0.24, 0.0), at(r, deck + 0.24, 0.0), 0.038, BOARD);
                 yard.beam(at(r, deck - 0.045, -0.1), at(r, deck - 0.045, 0.30), 0.071, OAK);
@@ -136,6 +145,44 @@ struct Yard {
 }
 
 impl Yard {
+    // A farmer strings out the plot, not a mason's gallery. Keep the entrance
+    // open and the furrows under the growing crop readable from either side.
+    fn plot(&mut self, r: f32, finishing: bool) {
+        for side in [-1.0, 1.0] {
+            let stake = |t: f32| Vec3::new(side * r, 0., t * r);
+            for (i, t) in [-1., 0., 1.].into_iter().enumerate() {
+                let p = stake(t);
+                self.beam(p, p + Vec3::Y * (0.36 + 0.033 * i as f32), 0.061, OAK);
+                self.block(p + Vec3::Y * 0.29, 0.081, 0.047, 0.081, BOARD);
+            }
+            for t in [-1., 1.] {
+                let low = stake(t * 0.5) + Vec3::Y * 0.20;
+                for end in [stake(0.), stake(t)] {
+                    self.beam(end + Vec3::Y * 0.29, low, 0.018, ROPE);
+                }
+            }
+        }
+        if finishing {
+            return;
+        }
+        // Seed boxes and a rake on the headland. Its teeth rest on the soil.
+        let edge = Vec3::new(-0.45 * r, 0., r + 0.16);
+        for i in 0..2 {
+            let c = edge + Vec3::X * (0.39 * i as f32);
+            for sign in [-1., 1.] {
+                self.block(c + Vec3::new(sign * 0.148, 0.105, 0.), 0.032, 0.21, 0.25, OAK);
+                self.block(c + Vec3::new(0., 0.099, sign * 0.11), 0.27, 0.198, 0.03, BOARD);
+            }
+            self.block(c + Vec3::Y * (0.135 - 0.031 * i as f32), 0.28, 0.061, 0.20, ROPE);
+        }
+        let head = edge + Vec3::new(-0.20, 0.081, 0.197);
+        self.block(head, 0.37, 0.041, 0.052, BOARD);
+        for i in -2..=2 {
+            self.block(head + Vec3::new(i as f32 * 0.08, -0.04, 0.), 0.021, 0.082, 0.021, OAK);
+        }
+        self.beam(head, head + Vec3::new(0.89, 0.37, -0.24), 0.035, OAK * 1.38);
+    }
+
     fn stores(&mut self, r: f32, levels: u8) {
         // Two bearers keep the split planks off the soil; shorter offcuts sit on top.
         let centre = Vec3::new(r * 0.43, 0.0, r + 0.176);
@@ -185,12 +232,36 @@ impl Yard {
         for drop in [-0.078, 0.069] {
             self.block(head + Vec3::Y * drop, 0.128, 0.04, 0.128, ROPE);
         }
-        let knot = hook - Vec3::Y * 0.58;
-        self.beam(hook, knot, 0.022, ROPE);
-        for dx in [-0.14, 0.14] {
-            self.beam(knot, knot + Vec3::new(dx, -0.22, 0.0), 0.019, ROPE);
+        // Split cheeks, a wheel and an exposed return line to the windlass.
+        let along = reach.normalize();
+        let axle = along.cross(Vec3::Y);
+        let hub = hook + Vec3::Y * 0.084;
+        let crank = head - Vec3::Y * 0.55;
+        for sign in [-1., 1.] {
+            let offset = axle * sign;
+            self.beam(hook - along * 0.071, hub + offset * 0.05, 0.042, OAK);
+            self.beam(crank + offset * 0.069, crank + offset * 0.095, 0.17, OAK);
         }
-        self.block(knot - Vec3::Y * 0.258, 0.32, 0.13, 0.19, STONE);
+        self.beam(crank - axle * 0.069, crank + axle * 0.069, 0.115, ROPE);
+        self.beam(hub - axle * 0.036, hub + axle * 0.036, 0.152, OAK * 1.44);
+        self.beam(hub - axle * 0.069, hub + axle * 0.069, 0.051, SLATE);
+        let lead = head + Vec3::Y * 0.158;
+        let drop = hub + along * 0.077;
+        let knot = drop - Vec3::Y * 0.51;
+        self.beam(crank - along * 0.055, lead, 0.021, ROPE);
+        self.beam(lead, hub + Vec3::Y * 0.075, 0.021, ROPE);
+        self.beam(drop, knot, 0.023, ROPE);
+        self.block(knot - Vec3::Y * 0.258, 0.34, 0.13, 0.20, STONE);
+        for dx in [-0.109, 0.109] {
+            let under = knot + Vec3::new(dx, -0.33, 0.);
+            for dz in [-0.106, 0.106] {
+                let toe = under + Vec3::Z * dz;
+                let shoulder = toe + Vec3::Y * 0.14;
+                self.beam(knot, shoulder, 0.019, ROPE);
+                self.beam(shoulder, toe, 0.019, ROPE);
+            }
+            self.beam(under - Vec3::Z * 0.11, under + Vec3::Z * 0.11, 0.018, ROPE);
+        }
     }
 
     fn block(&mut self, at: Vec3, width: f32, height: f32, depth: f32, colour: Vec3) {
@@ -263,7 +334,7 @@ mod tests {
 
     #[test]
     fn staging_rises_in_lifts_then_loses_the_derrick() {
-        let at = |progress| Lift::at(1.5, 3.2, progress);
+        let at = |progress| Lift::at(1.5, 3.2, progress, false);
         let top = |progress| {
             let bounds = at(progress).mesh().get_aabb().unwrap();
             assert!((bounds.center.y - bounds.half_extents.y).abs() < 0.01);
@@ -273,5 +344,9 @@ mod tests {
         assert!(top(0.0) < top(0.3));
         assert!(top(0.3) < top(0.85));
         assert!(top(0.85) > top(0.95));
+        let farm = Lift::at(1.5, 3.2, 0.85, true);
+        assert_eq!(farm, Lift::at(1.5, 1.8, 0.25, true));
+        let bounds = farm.mesh().get_aabb().unwrap();
+        assert!(bounds.center.y + bounds.half_extents.y < 0.5);
     }
 }

@@ -97,14 +97,25 @@ def mill(fp,work):
     for x in (-.65,.23):
         wall("Tall wind scoop cheek",x,.19,.17,.62,.76,1.89)
     cap(-.21,.31,1.11,.55,1.92)
-    rod("Vertical rotor axle",(-.20,.00,.73),(-.20,.00,1.87),.044,WOOD)
+    rod("Mill drive/vertical axle",(-.20,.00,.73),(-.20,.00,1.91),.044,WOOD)
+    for z in (.815,1.009,1.691,1.859):
+        rod("Mill drive/collar",(-.2,0,z-.026),(-.2,0,z+.026),.078,CEDAR)
     for i in range(6):
         a=tau*i/6
-        px,py=-.2+.36*cos(a),.36*sin(a)
+        # The tips have to clear the rear baffle through a full revolution.
+        px,py=-.2+.272*cos(a),.272*sin(a)
         for z in (1.04,1.66):
-            rod("Radial sail frame",(-.2,0,z),(px,py,z),.026,CEDAR,6)
-        mesh("Upright sailcloth panel",[(-.2+.10*cos(a),.10*sin(a),1.04),(px,py,1.04),
-             (px,py,1.66),(-.2+.10*cos(a),.10*sin(a),1.66)],[(0,1,2,3)],LINEN)
+            rod("Mill drive/radial frame",(-.2,0,z),(px,py,z),.023,CEDAR,6)
+        rod("Mill drive/leading edge",(px,py,1.03),(px,py,1.67),.016,WOOD,6)
+        for j in range(4):
+            def at(u):
+                r=.067+.205*u
+                bend=.039*sin(pi*u)
+                return (-.2+r*cos(a)-bend*sin(a),r*sin(a)+bend*cos(a),1.35)
+            beam("Mill drive/bowed sail",at(j/4),at((j+1)/4),.012,.604,LINEN,bevel=0)
+    for x in (-.65,.23):
+        for z in (.85,1.71):
+            plank("Scoop tie",(x,-.134,z),(.185,.036,.076),CEDAR)
     door(-.20,-.405,.067,.35,.54)
     shade(.57,-.38,.61,.52,.59,.76,3)
     for i in range(3):

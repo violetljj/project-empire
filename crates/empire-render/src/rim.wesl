@@ -38,8 +38,8 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     } else if any(in.color.rgb < vec3<f32>(0.999)) {
         let atlas = pbr_input.material.base_color;
         let pigment = dot(atlas.rgb, vec3<f32>(1.0)) / max(dot(in.color.rgb, vec3<f32>(1.0)), 0.001);
-        let weave = clamp(0.88 + 0.52 * pigment, 0.88, 1.28);
-        let fold = mix(0.81, 1.04, pbr_input.diffuse_occlusion.r);
+        let weave = clamp(0.68 + 0.98 * pigment, 0.68, 1.32);
+        let fold = mix(0.68, 1.04, pbr_input.diffuse_occlusion.r);
         pbr_input.material.base_color = vec4<f32>(in.color.rgb * weave * fold, atlas.a);
         pbr_input.material.metallic = 0.0;
         pbr_input.material.perceptual_roughness = clamp(pbr_input.material.perceptual_roughness, 0.68, 0.94);

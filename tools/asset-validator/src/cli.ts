@@ -215,11 +215,32 @@ function errorMessage(error: unknown): string {
 }
 
 async function validateDesktopModels(models: ModelAssetEntry[], extraFiles: readonly string[]): Promise<void> {
-  const files = [...models.map(model => model.url.slice('/assets/'.length)), ...extraFiles];
-  if (!files.length) return;
-  const args = ['--import', 'tsx', 'tools/desktop-assets/src/convert.ts', '--validate', '--files', files.join(',')];
-  const { stdout } = await promisify(execFile)(process.execPath, args, { cwd: REPO_ROOT, windowsHide: true });
-  process.stdout.write(stdout);
+  // The full eight-culture catalogue outgrew CreateProcess's command line.
+  // Bound the UTF-16 payload, not the number of files. Validate every batch
+  // serially so a missing desktop cache cannot cause simultaneous VAT writes.
+  const files = new Set([...models.map(model => model.url.slice('/assets/'.length)), ...extraFiles]);
+  async function check(list: string) {
+    const args = ['--import', 'tsx', 'tools/desktop-assets/src/convert.ts', '--validate', '--files', list];
+    try {
+      const { stdout } = await promisify(execFile)(process.execPath, args, { cwd: REPO_ROOT, windowsHide: true });
+      process.stdout.write(stdout);
+    } catch (error) {
+      // execFile prepends the entire catalogue to errors, burying the failing IDs.
+      if (error instanceof Error && 'stderr' in error && typeof error.stderr === 'string' && error.stderr.trim()) {
+        throw new Error(`Desktop model check:\n${error.stderr.trim()}`, { cause: error });
+      }
+      throw error;
+    }
+  }
+  let batch = '';
+  for (const file of files) {
+    if (batch && batch.length + file.length + 1 > 24_000) {
+      await check(batch);
+      batch = '';
+    }
+    batch = batch ? batch + ',' + file : file;
+  }
+  if (batch) await check(batch);
 }
 
 export async function runValidator(
