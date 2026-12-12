@@ -157,7 +157,7 @@ pub(super) fn step(world: &mut World) {
     }
     let stations: Vec<_> = world
         .entities
-        .iter()
+        .roster(crate::engine::Roster::Waystations)
         .filter(|entity| {
             entity.owner_id == -1
                 && finished(entity)
@@ -169,7 +169,10 @@ pub(super) fn step(world: &mut World) {
         return;
     }
     let mut guards = SpatialHashGrid::new(4000);
-    for e in world.entities.iter() {
+    for e in world
+        .entities
+        .roster(crate::engine::Roster::UnitsAndBuildings)
+    {
         if e.garrisoned_in_id.is_some()
             || !finished(e)
             || !world.players.get(&e.owner_id).is_some_and(|p| !p.defeated)

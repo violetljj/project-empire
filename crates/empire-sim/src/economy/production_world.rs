@@ -111,7 +111,7 @@ pub(super) fn step_production(
 ) {
     let hosts: Vec<_> = world
         .entities
-        .iter()
+        .roster(crate::engine::Roster::Owned)
         .filter(|site| {
             site.is_complete
                 && site.action != Action::Dead

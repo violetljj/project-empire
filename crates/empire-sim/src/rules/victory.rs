@@ -105,7 +105,10 @@ pub(super) fn step(world: &mut World) {
         .filter(|player| !player.defeated)
         .map(|player| player.player_id)
         .collect();
-    for force in world.entities.iter() {
+    for force in world
+        .entities
+        .roster(crate::engine::Roster::UnitsAndBuildings)
+    {
         if missing.is_empty() {
             break;
         }
@@ -172,15 +175,8 @@ pub(super) fn step(world: &mut World) {
     }
     let sites: Vec<_> = world
         .entities
-        .iter()
-        .filter(|site| {
-            alive(site)
-                && world
-                    .get_def_for_entity(site)
-                    .tags
-                    .iter()
-                    .any(|tag| tag == "sacred_site")
-        })
+        .roster(crate::engine::Roster::Sites)
+        .filter(|site| alive(site))
         .map(|site| site.id)
         .collect();
     sacred::step(world, &sites);
@@ -222,7 +218,11 @@ fn countdown(world: &mut World, survivors: &[i32], sites: &[u32]) {
     let mut wonder_owners = BTreeSet::new();
     let mut relic_owners = BTreeSet::new();
     let mut unclaimed_relic = false;
-    for entity in world.entities.iter().filter(|entity| alive(entity)) {
+    for entity in world
+        .entities
+        .roster(crate::engine::Roster::VictoryObjects)
+        .filter(|entity| alive(entity))
+    {
         let def = world.get_def_for_entity(entity);
         if entity.is_complete
             && def.kind == EntityKind::Building

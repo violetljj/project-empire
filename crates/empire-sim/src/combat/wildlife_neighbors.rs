@@ -31,7 +31,10 @@ impl UnitArea {
         self.claimed.clear();
         self.max_radius = 0;
         let mut exclusions = BTreeSet::new();
-        for unit in world.entities.iter() {
+        for unit in world
+            .entities
+            .roster(crate::engine::Roster::UnitsAndBuildings)
+        {
             let def = world.get_def_for_entity(unit);
             exclude_building_tiles(world, unit, def, &mut exclusions);
             if def.kind != EntityKind::Unit || unit.garrisoned_in_id.is_some() {

@@ -197,7 +197,6 @@ pub struct World {
     pub base_defs: BTreeMap<String, EntityDef>,
     pub(super) definition_ids: BTreeMap<String, u32>,
     pub(super) indexed_definitions: Vec<EntityDef>,
-    pub(super) wildlife_definitions: Vec<(bool, bool)>,
     pub(super) player_definition_offsets: BTreeMap<i32, u32>,
     pub(super) span_defs: BTreeMap<i32, super::span::SpanDefs>,
     pub config: MatchConfig,
@@ -257,11 +256,6 @@ impl World {
         &self.indexed_definitions[e.base_definition_index as usize]
     }
 
-    pub(crate) fn tracks_wildlife(&self, e: &Entity) -> bool {
-        // Neither seat modifiers nor footprint spans change these base-definition traits.
-        let (herdable, wild) = self.wildlife_definitions[e.base_definition_index as usize];
-        herdable || (e.owner_id == -1 && wild)
-    }
     pub(super) fn seat_definition_index(&self, owner: i32, base: u32) -> u32 {
         self.player_definition_offsets
             .get(&owner)
@@ -281,6 +275,12 @@ impl World {
             && let Some(mechanics) = &mut self.mechanics
         {
             mechanics.invalidate_districts();
+        }
+        if (e.owner_id == -1) != (owner == -1) && e.action != EntityActionState::Dead {
+            self.entities.rosters.remove(id);
+            self.entities
+                .rosters
+                .add(id, owner, &self.indexed_definitions[index as usize]);
         }
         let e = self.entities.get_mut(id).expect("entity exists");
         e.owner_id = owner;

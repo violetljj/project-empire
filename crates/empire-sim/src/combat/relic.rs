@@ -11,7 +11,7 @@ use crate::nav::{SpatialHashGrid, clear_sweep};
 use crate::rules::edict_gold_income;
 
 use super::{
-    monk::{HEAL_RANGE, active, finish, healer, profile, step_conversion, step_healing},
+    monk::{HEAL_RANGE, active, finish, profile, step_conversion, step_healing},
     point, sq_distance, tagged,
 };
 
@@ -28,8 +28,7 @@ pub fn step_relics(world: &mut World) {
     let heal_pulse = (world.tick + 1).is_multiple_of(10);
     let healer_ids: Vec<_> = world
         .entities
-        .iter()
-        .filter(|e| healer(world.get_def_for_entity(e)))
+        .roster(crate::engine::Roster::Healers)
         .map(|e| e.id)
         .collect();
     let mut monks = Vec::new();
@@ -53,18 +52,22 @@ pub fn step_relics(world: &mut World) {
     }
     let homes: Vec<_> = world
         .entities
-        .iter()
+        .roster(crate::engine::Roster::UnitsAndBuildings)
         .filter(|e| e.owner_id != -1 && active(e) && monastery(world.get_def_for_entity(e)))
         .map(|e| e.id)
         .collect();
     let mut injured = SpatialHashGrid::new(HEAL_RANGE);
     if heal_pulse && !monks.is_empty() {
-        for unit in world.entities.iter().filter(|unit| {
-            unit.hp < unit.max_hp
-                && unit.owner_id != -1
-                && active(unit)
-                && world.get_def_for_entity(unit).kind == EntityKind::Unit
-        }) {
+        for unit in world
+            .entities
+            .roster(crate::engine::Roster::UnitsAndBuildings)
+            .filter(|unit| {
+                unit.hp < unit.max_hp
+                    && unit.owner_id != -1
+                    && active(unit)
+                    && world.get_def_for_entity(unit).kind == EntityKind::Unit
+            })
+        {
             injured.insert_or_update(unit.id as i32, unit.x, unit.y);
         }
     }

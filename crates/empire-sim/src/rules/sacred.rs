@@ -14,17 +14,15 @@ pub(super) fn step(world: &mut World, sites: &[u32]) {
         return;
     }
     let mut units = SpatialHashGrid::new(4_000);
-    let healer_present = world.entities.iter().any(|unit| {
-        world
-            .get_def_for_entity(unit)
-            .tags
-            .iter()
-            .any(|tag| tag == "monk" || tag == "healer")
-    });
+    let healer_present = world
+        .entities
+        .roster(crate::engine::Roster::Healers)
+        .next()
+        .is_some();
     if healer_present {
         for unit in world
             .entities
-            .iter()
+            .roster(crate::engine::Roster::UnitsAndBuildings)
             .filter(|unit| world.get_def_for_entity(unit).kind == EntityKind::Unit)
         {
             if unit.is_complete

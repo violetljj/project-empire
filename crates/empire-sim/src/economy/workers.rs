@@ -49,7 +49,7 @@ fn active_worker(worker: &Entity) -> bool {
 impl Workers {
     pub(super) fn refresh(&mut self, world: &World) {
         self.candidates.clear();
-        for entity in world.entities.iter() {
+        for entity in world.entities.roster(crate::engine::Roster::Owned) {
             if entity.action == Action::Dead || entity.owner_id < 0 {
                 continue;
             }

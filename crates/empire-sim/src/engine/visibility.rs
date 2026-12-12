@@ -157,7 +157,7 @@ impl World {
             .collect();
         let sources = self
             .entities
-            .iter()
+            .roster(crate::engine::Roster::Sight)
             .filter_map(|e| {
                 if e.garrisoned_in_id.is_some() && e.mounted_on_wall_id.is_none() {
                     return None;
