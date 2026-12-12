@@ -2,6 +2,7 @@ import { Worker } from 'node:worker_threads';
 import type { AIDifficulty } from '../../../packages/contracts/src/ai.js';
 import type { ContentPack } from '../../../packages/contracts/src/content.js';
 import { ContentRegistry } from '../../../packages/data/src/registry.js';
+import { bundleBatchEntry } from './batch/kernel.js';
 import type { EconomyRow, TimedEconomy } from './economy-simulation.js';
 
 export const economySeed = 1000;
@@ -32,27 +33,27 @@ export async function runEconomyExperiment(pack: ContentPack, options: EconomyOp
   if (!Number.isSafeInteger(workers) || workers < 1) throw new Error('workers must be a positive safe integer');
   const ids = pack.civilizations.map(c => c.id).sort();
   const count = Math.min(workers, ids.length);
-  // Let the other isolates load the simulator while the main lane loads its own copy.
-  async function local(civIds: string[]) {
+  if (count <= 1) {
     const { simulateEconomies } = await import('./economy-simulation.js');
-    return simulateEconomies(new ContentRegistry([pack]), civIds, ticks, difficulty, economySeed);
+    const rows = simulateEconomies(new ContentRegistry([pack]), ids, ticks, difficulty, economySeed);
+    return makeReport(ticks, difficulty, rows, onTiming);
   }
-  if (count <= 1) return makeReport(ticks, difficulty, await local(ids), onTiming);
 
-  // Each lane loads the simulator and generates the map once for its entire batch.
+  // Bundle the working tree once instead of starting a TS loader per lane.
+  // Keep the coordinator free to collect errors and release finished workers.
+  const kernel = await bundleBatchEntry("import '../economy-worker.mjs'");
   const batches = Array.from({ length: count }, (_, i) => ids.filter((_, index) => index % count === i));
   const threads: Worker[] = [];
   try {
-    const results = batches.slice(1).map(civIds => new Promise<TimedEconomy[]>((resolve, reject) => {
-      const thread = new Worker(new URL('./economy-worker.mjs', import.meta.url), {
-        workerData: { pack, civIds, ticks, difficulty, seed: economySeed }, execArgv: [],
+    const results = batches.map(civIds => new Promise<TimedEconomy[]>((resolve, reject) => {
+      const thread = new Worker(kernel, {
+        eval: true, workerData: { pack, civIds, ticks, difficulty, seed: economySeed }, execArgv: [],
       });
       threads.push(thread);
       thread.once('message', resolve);
       thread.once('error', reject);
       thread.once('exit', code => reject(new Error(`经济实验线程提前退出 (${code}) · ${civIds.join(', ')}`)));
     }));
-    results.push(local(batches[0]!));
     return makeReport(ticks, difficulty, (await Promise.all(results)).flat(), onTiming);
   } finally {
     await Promise.all(threads.map(thread => thread.terminate()));

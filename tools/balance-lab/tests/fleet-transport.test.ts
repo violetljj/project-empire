@@ -5,13 +5,26 @@ import { join } from 'node:path';
 import { promisify } from 'node:util';
 import { expect, it } from 'vitest';
 import type { BatchConfig } from '../src/batch/types.js';
-import { startFleetWorker } from '../src/fleet/transport.js';
+import { packFleetKernel, startFleetWorker } from '../src/fleet/transport.js';
 
 const config: BatchConfig = {
   mode: 'rts', matches: 8, workers: 1, seed: 17, ticks: null, untilVictory: true,
   units: ['spearman', 'knight'], civs: ['aegis_kingdom', 'steppe_khanate'],
   budget: 1000, hp: {}, difficulty: 'standard',
 };
+
+it('round-trips a shared UTF-8 kernel and rejects a corrupt bootstrap before dispatch', async () => {
+  const bundle = `exports.createRunner = () => () => ({
+    outcome: 'a', ticks: 1, aRemaining: '封建'.codePointAt(0), bRemaining: 0
+  }); // ${'换边'.repeat(500)}`;
+  const packet = packFleetKernel(bundle);
+  expect(packet.gzip.length).toBeLessThan(Buffer.byteLength(bundle) / 2);
+  const worker = await startFleetWorker('local', packet, config);
+  try {
+    expect((await worker.run(0)).aRemaining).toBe('封'.codePointAt(0));
+  } finally { await worker.close(); }
+  await expect(startFleetWorker('local', { gzip: packet.gzip.slice(0, -20) }, config)).rejects.toThrow(/unexpected end/i);
+});
 
 it('initializes one local runner for multiple global indices and identifies a failed fixture', async () => {
   const bundle = `

@@ -29,8 +29,8 @@ export function baselineRegistry(registry: Catalogue, forces: Force[]): ContentR
   // The source registry still contains all asymmetric rules for the economy lab.
   return new ContentRegistry([{
     id: 'matchup_lab', displayName: '兵种对位实验', version: '1', dependencies: [],
-    entities: forces.map(f => f.def), techs: [], ages: [], triggers: [], mapTemplates: [],
-    abilities: [], edicts: [], economicPolicies: [], doctrines: [], prosperityTiers: [],
+    entities: forces.map(f => f.def), techs: [], ages: [], triggers: [], mapTemplates: [], mapSkeletons: [],
+    abilities: [], edicts: [], economicPolicies: [], doctrines: [], prosperityTiers: [], turretUpgrades: [],
     civilizations: [{
       ...civ, id: BASELINE_CIV, modifiers: [], hooks: [], startingUnits: [],
       uniqueUnitId: forces[0]!.def.id, uniqueTechIds: [], disabledEntityIds: [], disabledTechIds: [], replacesEntities: {},
@@ -68,7 +68,7 @@ export function fight(registry: ContentRegistry, west: Force, east: Force,
   lineUp(map, west, 0, setup?.west);
   lineUp(map, east, 1, setup?.east);
   const engine = new SimEngine(registry, {
-    map, seed,
+    map, seed, retainHistory: false,
     players: [0, 1].map(playerId => ({
       playerId, team: playerId, colorIndex: playerId, civId: BASELINE_CIV, name: String(playerId), isAI: false,
     })),

@@ -6,15 +6,17 @@ interface Tile { x: number; y: number }
 function flank(count: number, frontX: number, centerY: number, direction: number, rng: SeededRng): Tile[] {
   const width = Math.min(count, rng.nextInt(5, 8));
   const slots: Tile[] = [];
+  const lanes: number[] = [];
   for (let start = 0; start < count; start += width) {
     const rank = Math.floor(start / width);
-    const lanes = Array.from({ length: width }, (_, i) => i);
+    for (let i = 0; i < width; i++) lanes[i] = i;
     // Partial ranks sample distinct lanes. Shuffling also varies the unit-ID order used for ties.
     for (let i = lanes.length - 1; i > 0; i--) {
       const other = rng.nextInt(0, i);
       [lanes[i], lanes[other]] = [lanes[other]!, lanes[i]!];
     }
-    for (const [index, lane] of lanes.slice(0, count - start).entries()) {
+    for (let index = 0; index < width && start + index < count; index++) {
+      const lane = lanes[index]!;
       const stagger = index === 0 ? 0 : rng.nextInt(0, 1);
       slots.push({ x: frontX + direction * (rank * 2 + stagger), y: centerY + 2 * lane - width + 1 });
     }

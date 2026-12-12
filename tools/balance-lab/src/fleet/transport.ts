@@ -1,5 +1,6 @@
 import { spawn } from 'node:child_process';
 import { createInterface } from 'node:readline';
+import { gzipSync } from 'node:zlib';
 import type { BatchConfig, BatchResult } from '../batch/types.js';
 
 export interface FleetWorker {
@@ -27,7 +28,8 @@ input.on('line', line => {
   try {
     const message = JSON.parse(line);
     if (thread) { thread.postMessage(message.index); return; }
-    thread = new Worker(message.code, {
+    const code = require('node:zlib').gunzipSync(Buffer.from(message.gzip, 'base64')).toString('utf8');
+    thread = new Worker(code, {
       eval: true, workerData: message.config, execArgv: [], stdout: true, stderr: true
     });
     thread.stdout.pipe(process.stderr, { end: false });
@@ -56,6 +58,12 @@ const runnerEntry = String.raw`
 })().catch(error => { throw error; });
 `;
 
+// One immutable payload for every lane. Base64 keeps the line-oriented SSH
+// protocol intact, including for bundles with non-ASCII game content.
+export function packFleetKernel(bundle: string) {
+  return { gzip: gzipSync(bundle + '\n' + runnerEntry, { level: 5 }).toString('base64') };
+}
+
 function spawnWorker(host: string) {
   const options = { windowsHide: true, stdio: 'pipe' as const };
   if (host === 'local') return spawn(process.execPath, ['-e', supervisor], options);
@@ -82,7 +90,8 @@ function isOfficialResult(value: unknown): value is BatchResult {
     [result.ticks, result.aRemaining, result.bRemaining].every(n => Number.isSafeInteger(n) && n! >= 0);
 }
 
-export async function startFleetWorker(host: string, bundle: string, config: BatchConfig, signal?: AbortSignal): Promise<FleetWorker> {
+export async function startFleetWorker(host: string, bundle: string | ReturnType<typeof packFleetKernel>,
+  config: BatchConfig, signal?: AbortSignal): Promise<FleetWorker> {
   signal?.throwIfAborted();
   if (config.mode !== 'rts' || !config.untilVictory) throw new Error('Fleet workers require official-victory RTS mode');
   const child = spawnWorker(host);
@@ -136,7 +145,8 @@ export async function startFleetWorker(host: string, bundle: string, config: Bat
   };
   signal?.addEventListener('abort', abortInit, { once: true });
   try {
-    child.stdin.write(JSON.stringify({ code: bundle + '\n' + runnerEntry, config }) + '\n');
+    const packed = typeof bundle === 'string' ? packFleetKernel(bundle) : bundle;
+    child.stdin.write(JSON.stringify({ ...packed, config }) + '\n');
     await initialized;
   } catch (error) {
     stop(String(error));

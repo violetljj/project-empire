@@ -1,14 +1,13 @@
 import { performance } from 'node:perf_hooks';
 import type { AIDifficulty } from '../../../packages/contracts/src/ai.js';
-import { ResourceTypeSchema, SIM_TPS, type ResourceBundle } from '../../../packages/contracts/src/primitives.js';
+import { SIM_TPS, type ResourceBundle } from '../../../packages/contracts/src/primitives.js';
 import { StarterAIController } from '../../../packages/sim/src/ai/starter-ai.js';
 import { SimEngine } from '../../../packages/sim/src/engine.js';
 import { generateStarterMap } from '../../../packages/sim/src/mapgen/starter-map.js';
 import type { SimEntity } from '../../../packages/sim/src/types.js';
+import { resourceTypes, total } from './economy-format.js';
 
 export type EconomyRegistry = ConstructorParameters<typeof SimEngine>[0];
-export const resourceTypes = ResourceTypeSchema.options;
-export const total = (bundle: ResourceBundle) => resourceTypes.reduce((sum, key) => sum + bundle[key], 0);
 
 /** Count credits even when a deposit and a purchase share a tick. */
 function meterIncome(stockpile: ResourceBundle): ResourceBundle {
@@ -46,7 +45,8 @@ function simulateCivilization(registry: EconomyRegistry, civId: string, difficul
   map: ReturnType<typeof generateStarterMap>, checkpoints: Set<number>) {
   const civ = registry.getCivilization(civId);
   const engine = new SimEngine(registry, {
-    seed, map, players: [{ playerId: 0, name: civ.displayName, civId, team: 0, colorIndex: 0, isAI: true, aiDifficulty: difficulty }],
+    seed, map, retainHistory: false,
+    players: [{ playerId: 0, name: civ.displayName, civId, team: 0, colorIndex: 0, isAI: true, aiDifficulty: difficulty }],
   });
   engine.setAIController(0, new StarterAIController(difficulty, registry));
   const player = engine.players.get(0)!;

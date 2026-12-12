@@ -31,6 +31,34 @@ it('retains the full summary across worker counts and reports an untouched field
   expect(await runBatch({ ...config, workers: 2 })).toEqual(serial);
 }, 20_000);
 
+it('preserves the old indexed results through retargeting, last volleys and seed wraparound', async () => {
+  const result = await runBatch({
+    ...config, units: ['archer', 'archer'], seed: 0xffffffef, ticks: 800, matches: 221, budget: 1000,
+  });
+  expect(result).toMatchObject({
+    counts: { a: 116, b: 99, draw: 6 }, ticks: 100828, aRemaining: 292, bRemaining: 274, checksum: 2832099030,
+  });
+});
+
+it('stops bulk melee hits before casualties and honors a mid-exchange time limit', async () => {
+  const result = await runBatch({
+    ...config, units: ['militia', 'spearman'], seed: 202611, ticks: 10000, matches: 500, budget: 1000,
+    hp: { militia: 1200, spearman: 1200 },
+  });
+  expect(result).toMatchObject({
+    counts: { limitA: 500 }, ticks: 5_000_000, aRemaining: 4310, bRemaining: 1828, checksum: 2336120646,
+  });
+});
+
+it('keeps both initiatives in the one-on-one layout table, without sharing mutable results', async () => {
+  const duel: BatchConfig = { ...config, units: ['knight', 'knight'], seed: 2920, ticks: 800, matches: 221, budget: 10 };
+  expect(await runBatch(duel)).toMatchObject({ counts: { a: 111, b: 110 }, ticks: 103524, checksum: 3225816318 });
+  const run = makeSkirmish(duel);
+  run(0).ticks = 0;
+  expect(run(0).ticks).toBeGreaterThan(0);
+  expect(makeSkirmish({ ...duel, ticks: 1 })(0).outcome).toBe('limitDraw');
+});
+
 it('calibrates the same middle mirror pair against both combat runners', () => {
   const battle = { ...config, matches: 7, ticks: 315 };
   const fast = makeSkirmish(battle);
