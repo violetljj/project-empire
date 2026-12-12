@@ -374,6 +374,7 @@ impl HudState {
                 actions: card.actions,
                 notices: frame.notices.clone(),
                 mechanics: frame.mechanics.clone(),
+                influence_anchor_state: realm.anchor_state(view),
                 delegation: frame.delegation.clone(),
                 saves: None,
                 inspect,

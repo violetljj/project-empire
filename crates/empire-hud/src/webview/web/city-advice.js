@@ -98,6 +98,27 @@ export function cityAdvice(state) {
   const forage = state.civMechanics?.herd?.pastures[0];
   const pasture = forage && build(forage.pastureDefId);
   const p = state.mechanics?.ageProgress;
+  // An exempt anchor can open an inland site. Do not send workers straight
+  // to a farm that still requires coverage, or order a second well mid-build.
+  const reach = state.civMechanics?.influence;
+  const anchor = reach?.anchors.find(a => reach.exemptBuildingDefIds.includes(a.buildingDefId) && build(a.buildingDefId));
+  const water = reach?.terrainAnchors?.length ? '靠近水域也能建。' : '';
+  const source = farm ?? pasture;
+  const needsReach = anchor && source && !reach.exemptBuildingDefIds.includes(source.id.slice('build/'.length));
+  // Builders count as working even before the first anchor is usable.
+  const openingSite = state.influenceAnchorState === 'missing' && !c.working && !c.hauling;
+  if (needsReach && (openingSite || state.influenceAnchorState === 'building')) {
+    const order = build(anchor.buildingDefId);
+    const name = order.label.replace(/^建造/, '');
+    const crop = source.label.replace(/^建造/, '');
+    if (state.influenceAnchorState === 'building') {
+      plan('等待完工', `${name}正在建造。完工后，在周围 ${anchor.radiusTiles} 格内建${crop}。`);
+    } else {
+      plan('开辟建设区', `内陆先建${name}，再在周围 ${anchor.radiusTiles} 格内建${crop}。${water}`, order);
+    }
+    if (p) list.push(ageAdvice(state, p));
+    return list.slice(0, 2);
+  }
 
   if (food) {
     if (forage) {
@@ -113,9 +134,10 @@ export function cityAdvice(state) {
   if (work && !work.tone && !selectedFood) list.push(work);
   list.push(...realm.filter(a => a.tone === 'alarm'));
   if (full) plan('人口已满', '在城镇中心附近补建房屋，给居民和新兵腾出名额。', build('house'));
-  if (!food && c.idle > 0 && !c.working && !c.hauling && (farm || pasture)) {
-    const source = farm ?? pasture;
-    plan('安排生产', `${c.idle} 名居民待命。先在城边建${source.label.replace(/^建造/, '')}，居民会自动上工。`, source);
+  if (!food && c.idle > 0 && !c.working && !c.hauling && source) {
+    const place = needsReach && state.influenceAnchorState === 'ready'
+      ? `${build(anchor.buildingDefId).label.replace(/^建造/, '')}附近` : '城边';
+    plan('安排生产', `${c.idle} 名居民待命。先在${place}建${source.label.replace(/^建造/, '')}，居民会自动上工。`, source);
   }
   if (p && p.current >= p.threshold) list.push(ageAdvice(state, p));
   if (protection) plan('住宅缺防护', `${protection} 座住宅缺少防护。在住宅旁修建哨站、塔楼或城墙。`, build('outpost') ?? build('watch_tower'));

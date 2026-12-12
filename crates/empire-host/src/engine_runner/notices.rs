@@ -44,7 +44,12 @@ impl Notices {
                 SimEvent::CommandRejected {
                     player_id, reason, ..
                 } if *player_id == seat => {
-                    self.push(Kind::Rejected, rejection(reason).into(), None);
+                    let text = if reason == "outside_influence" {
+                        outside_influence(world, seat)
+                    } else {
+                        rejection(reason).into()
+                    };
+                    self.push(Kind::Rejected, text, None);
                 }
                 SimEvent::AgeAdvanced {
                     player_id, new_age, ..
@@ -108,6 +113,30 @@ impl Notices {
         }
         self.recent.push(DesktopHudNotice { id, kind, text, at });
     }
+}
+
+fn outside_influence(world: &World, seat: i32) -> String {
+    let Some(rule) = empire_sim::mechanics::civilization_mechanics(world, seat)
+        .and_then(|rules| rules.influence)
+    else {
+        return "整座建筑都要在己方建设范围内".into();
+    };
+    let mut sources = rule
+        .anchors
+        .iter()
+        .filter_map(|anchor| world.definition(seat, &anchor.building_def_id))
+        .map(|def| def.display_name.as_str())
+        .collect::<Vec<_>>();
+    if rule.terrain_anchors.iter().flatten().next().is_some() {
+        sources.push("水域");
+    }
+    if sources.is_empty() {
+        return "整座建筑都要在己方建设范围内".into();
+    }
+    format!(
+        "超出建设范围。请靠近{}，让整块地都在范围内",
+        sources.join("或")
+    )
 }
 
 fn rejection(reason: &str) -> &'static str {

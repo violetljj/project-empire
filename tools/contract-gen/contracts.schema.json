@@ -1,6 +1,6 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
-  "$comment": "Source SHA-256 00aeaf92173b4062ae58101fcd9be9cbdbc32bddd789361430479085583432dd",
+  "$comment": "Source SHA-256 fd69fb6bfe0029aec70b2320acad1748f13f46790c41d4c4270b5dcdadeec0ee",
   "definitions": {
     "AgeId": {
       "type": "string",
@@ -8631,6 +8631,15 @@
         },
         "mechanics": {
           "$ref": "#/definitions/DesktopHudMechanics",
+          "x-zod-optional": true
+        },
+        "influenceAnchorState": {
+          "type": "string",
+          "enum": [
+            "missing",
+            "building",
+            "ready"
+          ],
           "x-zod-optional": true
         },
         "delegation": {

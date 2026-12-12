@@ -5,7 +5,9 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use empire_contracts::generated::{CivMechanics, CivilizationDef, DesktopHudMechanics};
+use empire_contracts::generated::{
+    CivMechanics, CivilizationDef, DesktopHudMechanics, DesktopHudStateInfluenceAnchorState as Anchor,
+};
 use empire_sim::engine::PlayerView;
 
 #[derive(Clone, Debug)]
@@ -46,6 +48,21 @@ impl Realm {
 
     pub(super) fn rules(&self) -> Option<&CivMechanics> {
         self.civilization.as_ref()?.mechanics.as_ref()
+    }
+
+    pub(super) fn anchor_state(&self, view: &PlayerView) -> Option<Anchor> {
+        let rule = self.rules()?.influence.as_ref()?;
+        let mut state = Anchor::Missing;
+        for entity in &view.own_entities {
+            if entity.hp <= 0 || !rule.anchors.iter().any(|a| a.building_def_id == entity.def_id) {
+                continue;
+            }
+            if entity.is_complete {
+                return Some(Anchor::Ready);
+            }
+            state = Anchor::Building;
+        }
+        Some(state)
     }
 
     pub(super) fn places(&self) -> &BTreeMap<u32, [f32; 2]> {
