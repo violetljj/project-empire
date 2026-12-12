@@ -52,8 +52,10 @@ export async function buildVerticalSlice(ids: readonly string[]) {
       ...(!ids.length ? desktopHumanIds.flatMap(id => ['--exclude', id]) : remaining),
     ]);
   }
-  // Regiment sources already contain the authored channels and their matching VAT.
-  const humans = desktopHumanIds.filter(id => !desktopRegimentIds.includes(id) && (!ids.length || ids.includes(id)));
+  // Like regiments, the tailored villagers and archers are now authored bundles.
+  // Running the legacy generator over them loses the clothing and invalidates their VAT.
+  const humans = desktopHumanIds.filter(id => !desktopRegimentIds.includes(id)
+    && !id.startsWith('v2_villager_') && !id.startsWith('v2_archer_') && (!ids.length || ids.includes(id)));
   if (humans.length) {
     runBlenderScript(blender, 'v2/villagers/build.py', [
       '--output', desktopAuthoring, '--motion-sources', output, ...humans,
