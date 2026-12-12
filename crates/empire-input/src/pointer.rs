@@ -1,4 +1,4 @@
-use bevy::prelude::*;
+use bevy::{input::ButtonState, prelude::*, window::WindowEvent};
 
 use empire_client_core::HostRuntime;
 
@@ -14,9 +14,44 @@ pub(super) struct Pointer {
     primary: Option<Primary>,
     right: Option<RightPress>,
     middle: Option<Vec2>,
+    cursor: Option<Vec2>,
+    left_down: Option<Vec2>,
+    left_up: Option<Vec2>,
 }
 
 impl Pointer {
+    // ButtonInput knows which edges occurred, but Window holds only the final cursor.
+    // Keep the actual corners even when a whole drag arrives between rendered frames.
+    pub fn read_edges<'a>(
+        &mut self,
+        window: Option<Entity>,
+        events: impl Iterator<Item = &'a WindowEvent>,
+    ) {
+        self.left_down = None;
+        self.left_up = None;
+        for event in events {
+            match event {
+                WindowEvent::CursorMoved(e) if Some(e.window) == window => {
+                    self.cursor = Some(e.position);
+                }
+                WindowEvent::CursorLeft(e) if Some(e.window) == window => self.cursor = None,
+                WindowEvent::WindowFocused(e) if Some(e.window) == window && !e.focused => {
+                    self.clear();
+                }
+                WindowEvent::MouseButtonInput(e)
+                    if Some(e.window) == window && e.button == MouseButton::Left =>
+                {
+                    match e.state {
+                        ButtonState::Pressed => self.left_down = self.cursor,
+                        ButtonState::Released => self.left_up = self.cursor,
+                    }
+                    trace!("selection {:?} at {:?}", e.state, self.cursor);
+                }
+                _ => {}
+            }
+        }
+    }
+
     pub fn active(&self) -> bool {
         self.primary.is_some() || self.right.is_some() || self.middle.is_some()
     }
@@ -167,17 +202,22 @@ fn primary(
                 input.cancel_order();
             }
         } else {
+            let start = input.pointer.left_down.unwrap_or(screen);
+            if !view.projection.viewport.contains(start) {
+                return;
+            }
             input.pointer.primary = Some(Primary::Select {
-                start: screen,
-                hit: input.hovered,
+                start,
+                hit: pick_at(input, view, start, screen),
                 boxed: false,
             });
         }
     }
+    let end = input.pointer.left_up.unwrap_or(screen);
     if let Some(Primary::Select { start, hit, boxed }) = &mut input.pointer.primary {
         let threshold: f32 = if hit.is_some() { 14.0 } else { 10.0 };
-        *boxed |= screen.distance_squared(*start) >= threshold.powi(2);
-        input.marquee = (*boxed).then(|| Rect::from_corners(*start, screen));
+        *boxed |= end.distance_squared(*start) >= threshold.powi(2);
+        input.marquee = (*boxed).then(|| Rect::from_corners(*start, end));
     }
     if buttons.just_released(MouseButton::Left) {
         match input.pointer.primary.take() {
@@ -209,13 +249,17 @@ fn primary(
                     frame,
                     view.sample,
                     view.projection,
-                    ScreenRect::from_corners(start, screen),
+                    ScreenRect::from_corners(start, end),
                     view.modifiers,
+                );
+                trace!(
+                    "marquee {start:?} to {end:?}: {} selected",
+                    selection.ids.len()
                 );
             }
             Some(Primary::Select { hit, .. }) => {
                 selection.click(
-                    input.hovered.or(hit),
+                    pick_at(input, view, end, screen).or(hit),
                     frame,
                     view.sample,
                     view.projection,
@@ -230,6 +274,20 @@ fn primary(
         input.pointer.primary = None;
         input.placement.clear_drag();
         input.marquee = None;
+    }
+}
+
+fn pick_at(
+    input: &BattlefieldInput,
+    view: &InputView<'_>,
+    point: Vec2,
+    screen: Vec2,
+) -> Option<u32> {
+    if point == screen {
+        input.hovered
+    } else {
+        view.ray(point)
+            .and_then(|ray| input.pick_grid.cast(ray, view.sample.alpha))
     }
 }
 
