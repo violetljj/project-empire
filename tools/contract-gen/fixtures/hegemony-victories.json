@@ -2,7 +2,7 @@
   "economic_hegemony": {
     "progress": {
       "economy": { "guardedTradeRoutes": 3, "wealth": 45000, "heldTicks": 287, "thresholdMet": true, "countdownTicks": 13 },
-      "diplomacy": { "controlledRegions": 2, "totalRegions": 8, "thresholdMet": false }
+      "diplomacy": { "controlledRegions": 2, "controlledRegionMilli": 2500, "totalRegions": 8, "thresholdMet": false }
     },
     "gameOver": { "type": "game_over", "tick": 40000, "winnerTeam": 0, "reason": "economic_hegemony" },
     "outcome": { "result": "victory", "tick": 40000, "reason": "economic_hegemony" }

@@ -687,6 +687,8 @@ pub struct HegemonyProgressEconomy {
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct HegemonyProgressDiplomacy {
+    #[serde(rename = "controlledRegionMilli", skip_serializing_if = "Option::is_none")]
+    pub controlled_region_milli: Option<i32>,
     #[serde(rename = "controlledRegions")]
     pub controlled_regions: i32,
     #[serde(rename = "totalRegions")]

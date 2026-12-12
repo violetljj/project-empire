@@ -36,7 +36,12 @@
   <div id="hud">
     <div id="toast-banner" class="hidden" role="status"></div>
     <button type="button" id="victory-countdown" class="glass hit" role="timer" aria-label="称霸倒计时" aria-controls="hegemony-ledger" hidden></button>
-    <section id="hegemony-ledger" class="hit" role="dialog" aria-label="霸业" hidden></section>
+    <section id="hegemony-ledger" class="hit" role="dialog" aria-label="霸业" hidden>
+      <header><h2>霸业</h2><p>任选一条路线，达标后守到倒计时结束即可获胜。</p></header>
+      <section class="heg-route" data-route="economy"></section>
+      <section class="heg-route" data-route="diplomacy"></section>
+      <section class="heg-clocks"></section>
+    </section>
     <section id="age-ledger" class="hit" role="dialog" aria-label="时代进度" hidden></section>
     <section id="realm-sheet" class="hit" role="dialog" aria-label="本国机制" hidden></section>
     <section id="deputy-sheet" class="hit" role="dialog" aria-label="副官" hidden></section>

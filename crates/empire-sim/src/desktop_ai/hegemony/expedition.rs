@@ -1,5 +1,5 @@
 //! A single independent detachment can look for an uncontested district while
-//! the field army holds its ground. It only gets called for district/network economies.
+//! the field army holds its ground. Early patrols and late stalemates share the same map memory.
 mod frontier;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -84,6 +84,12 @@ impl Expedition {
         &self.members
     }
 
+    /// Return control immediately, but remember explored ground and failed paths.
+    pub fn stand_down(&mut self) {
+        self.members.clear();
+        self.mission = None;
+    }
+
     pub fn plan(
         &mut self,
         view: &PlayerView,
@@ -96,7 +102,8 @@ impl Expedition {
         if (view.age != AgeId::Imperial && !settle_frontier) || view.treaty_remaining_ticks > 0 {
             return;
         }
-        let order = if view.tick >= self.next_review {
+        let review = view.tick >= self.next_review;
+        let order = if review {
             self.next_review = view.tick + 4 * SIM_TPS;
             if settle_frontier
                 && let Some(leader) = self
@@ -112,6 +119,11 @@ impl Expedition {
         };
         if !self.members.is_empty() {
             commands.retain_mut(|command| keep_others(command, &self.members));
+            // Keep ownership between reviews without resetting the same attack
+            // every military beat and exhausting the seat's command budget.
+            if !review {
+                return;
+            }
             let contact = settle_frontier
                 .then(|| {
                     view.visible_entities()

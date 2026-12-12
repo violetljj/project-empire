@@ -31,12 +31,44 @@
 #advisor-detail[hidden] { display: none; }
 #advisor-detail ul { list-style: none; padding: 0; margin: 0; }
 #advisor-detail li { overflow-wrap: anywhere; }
-#advisor-detail li + li { margin-top: 6px; color: var(--ivory-dim); }
+#advisor-detail li + li {
+  margin-top: 8px; padding-top: 7px; border-top: 1px solid var(--ui-hair);
+  color: var(--ui-ink-2); font-size: var(--ui-fs-meta); line-height: 1.55;
+}
+#advisor-detail li:has(.advisor-goal) { border: 0; padding-top: 0; }
+#advisor-guide .advisor-goal {
+  display: flex; justify-content: space-between; align-items: center;
+  width: 100%; min-height: 25px; padding: 0 0 5px;
+  font-variant-numeric: tabular-nums;
+  background: linear-gradient(to right, var(--ui-on-ink) var(--progress), var(--ui-hair) var(--progress)) bottom / 100% 2px no-repeat;
+}
+#advisor-guide .advisor-goal:hover { color: var(--ui-on-ink); }
+#hud #advisor-guide .advisor-act {
+  display: flex; width: 100%; align-items: center; justify-content: space-between;
+  gap: 6px; padding: 6px 10px; margin-top: 8px; min-height: 30px;
+  color: var(--ui-on-ink); background: rgb(222 184 110 / .11);
+  border-radius: var(--ui-r-chip); box-shadow: inset 0 0 0 1px rgb(222 184 110 / .24);
+}
+#advisor-detail .advisor-act strong { font-weight: 600; }
+#advisor-detail .advisor-act::after {
+  content: ''; flex: none; width: 5px; height: 5px;
+  border: solid currentColor; border-width: 1px 1px 0 0; transform: rotate(45deg);
+}
+#advisor-detail .advisor-act span {
+  margin-inline-start: auto; color: var(--ui-ink-2); font-size: var(--ui-fs-meta);
+  font-variant-numeric: tabular-nums;
+}
+#hud #advisor-guide .advisor-act:hover { background: rgb(222 184 110 / .22); }
+#hud #advisor-guide .advisor-act:active { background: rgb(222 184 110 / .32); }
+.advisor-short {
+  display: block; margin-top: 5px; color: var(--ui-danger-text);
+  font-size: var(--ui-fs-meta); font-variant-numeric: tabular-nums;
+}
 /* The first line carries the city's mood: an alarm in the danger ink, a settled city quietly. */
 #advisor-detail li[data-tone="alarm"] { color: var(--ui-danger-text); }
 #advisor-detail li[data-tone="calm"] { color: var(--ivory-dim); }
-#advisor-guide[data-tone="need"] .advisor-toggle small { color: var(--ui-on-ink); }
-#advisor-guide[data-tone="alarm"] .advisor-toggle small { color: var(--ui-danger-text); }
+#hud #advisor-guide[data-tone="need"] .advisor-toggle small { color: var(--ui-on-ink); }
+#hud #advisor-guide[data-tone="alarm"] .advisor-toggle small { color: var(--ui-danger-text); }
 
 /* ---------- Top bar: prosperity reads as a store of the city, toned by how full it is ---------- */
 .resource.prosperity[hidden] { display: none; }

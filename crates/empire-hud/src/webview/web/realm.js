@@ -12,7 +12,7 @@ import { createParts, fmt, clock } from './realm-parts.js';
 // The lead mechanic names the chip and sets the sheet's opening line; the first one present wins.
 const LEADS = [
   ['wards', '坊市', '同一坊内凑齐一组建筑即成坊，得到加成；官吏巡坊按坊收税。'],
-  ['chain', '工坊', '木轨把矿石运进高炉，炼出的甲械用于造兵、研发和换装。'],
+  ['chain', '工坊', '用木轨把矿脉与风箱炉坊连起来。炉坊消耗木材和矿石，炼出甲械。'],
   ['solarPhase', '神殿', '擒获俘虏献上神殿，一层层加高晋升；日相决定献祭的快慢。'],
   ['mercenary', '商路', '市场连成商网，雇佣市场每轮挂出一批契约。'],
   ['fame', '名望', '袭掠、击杀和英雄事迹累积名望，用来晋升时代和召唤英雄。'],
@@ -47,11 +47,11 @@ export function createRealm({ esc, send, icon, crest, onLayout }) {
     if (!sheet.hidden) renderSheet();
   }
 
-  // Something waiting on the player: a furnace or a track stopped, a captive held, a ready hero.
+  // Distinguish a broken line (needs the player) from automatic cart replacement.
   function alerts() {
     const m = state.mechanics;
-    const stalled = (m.chain?.foundries ?? []).filter(f => f.status.startsWith('waiting')).length
-      + (m.rails ?? []).filter(r => ['no_track', 'depleted', 'no_cart'].includes(r.status)).length;
+    const stalled = (m.chain?.foundries ?? []).filter(f => f.status === 'waiting_charcoal' || (!f.connectedArmory && f.arms > 0)).length
+      + (m.rails ?? []).filter(r => ['no_track', 'depleted'].includes(r.status)).length;
     const held = (m.captives ?? []).filter(c => c.status === 'held').length;
     return stalled + held;
   }

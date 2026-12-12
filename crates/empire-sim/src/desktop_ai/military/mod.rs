@@ -180,7 +180,10 @@ fn will_issue(
     if next != &old.mission {
         return true;
     }
-    if let Mission::Guard(_) = next {
+    // A patrol may have taken the company after its guard order was
+    // planned. Once released and idle away from home, allow the normal
+    // retry interval below instead of assuming it is still on station.
+    if matches!(next, Mission::Guard(_)) && stationed(battle, next, group) {
         return false;
     }
     if movement_target(battle, next, group)

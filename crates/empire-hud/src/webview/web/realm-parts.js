@@ -11,11 +11,11 @@ const pct = bps => `${bps > 0 ? '+' : ''}${Math.round(bps / 100)}%`;
 const RES = { food: '食', wood: '木', gold: '金', stone: '石' };
 const bundle = b => Object.entries(b ?? {}).filter(([, v]) => v > 0).map(([k, v]) => `${RES[k] ?? k} ${fmt(v)}`).join(' · ');
 
-export const TAG = { house: '民居', market: '市场', barracks: '兵营', ward_workshop: '坊作坊', ward_drill: '校场', ward_arsenal: '军械坊' };
+export const TAG = { house: '房屋', market: '市场', barracks: '兵营', ward_workshop: '坊区作坊', ward_drill: '校场', ward_arsenal: '坊区武库' };
 export const COMBO = { artisan_quarter: '匠作坊', garrison_quarter: '营坊' };
 const PHASE = { dawn: ['黎明', '#e2a27c'], noon: ['正午', '#f2dca6'], dusk: ['黄昏', '#d07a52'], night: ['长夜', '#5b6b9c'] };
-const FOUNDRY = { waiting_ore: ['候矿', 'warn'], waiting_charcoal: ['候炭', 'warn'], smelting: ['熔炼', 'ok'], ready: ['出炉', 'ok'] };
-const RAIL = { no_track: ['未接轨', 'stop'], to_mine: ['回矿', 'ok'], to_foundry: ['运矿', 'ok'], depleted: ['矿竭', 'stop'], no_cart: ['无车', 'warn'] };
+const FOUNDRY = { waiting_ore: ['等矿', 'warn'], waiting_charcoal: ['缺木材', 'warn'], smelting: ['熔炼', 'ok'], ready: ['出炉', 'ok'] };
+const RAIL = { no_track: ['未接轨', 'stop'], to_mine: ['回矿', 'ok'], to_foundry: ['运矿', 'ok'], depleted: ['矿竭', 'stop'], no_cart: ['等待配车', 'warn'] };
 const SUBVERT = { truce: '买停战', defect: '收买倒戈', recruit_building: '收编据点', buy_ally: '买通盟友', free_vassal: '赎回藩属' };
 
 export function createParts({ esc, names }) {
@@ -50,9 +50,9 @@ export function createParts({ esc, names }) {
     const tax = officials.reduce((n, o) => n + o.taxCollected, 0);
     const levy = `每 ${clock(rule.taxIntervalTicks)} 按坊收税：每座建筑 ${rule.taxPerBuilding} 金，每成一组再加 ${rule.taxPerCombination} 金。`;
     return `<section class="rl-sec${lead ? ' lead' : ''}">${head('坊区', `成坊 <b>${done}</b> / ${list.length}`)}
-      ${map || '<p class="rl-quiet">还没有坊。把民居、作坊和市场建在同一个 12 格方块里，就能凑成第一组。</p>'}
+      ${map || `<p class="rl-quiet">还没有坊。在同一个 ${size} 格方块内凑齐下面任一组建筑，即可成坊。</p>`}
       <ul class="rl-legend">${legend}</ul>
-      <p class="rl-line">官吏 <b>${officials.length}</b> 名巡坊，已收税 <b>${fmt(tax)}</b> 金。${officials.length ? '' : '训练官吏后才会收税。'}</p>
+      <p class="rl-line">巡坊官吏 <b>${officials.filter(o => o.targetEntityId != null).length} / ${officials.length}</b> 名在岗，已收税 <b>${fmt(tax)}</b> 金。${officials.length ? '' : '训练官吏后才会收税。'}</p>
       <p class="rl-foot">${levy}</p></section>`;
   }
 
@@ -189,17 +189,18 @@ export function createParts({ esc, names }) {
     const tone = (ok, all) => !all ? 'stop' : ok === all ? 'ok' : ok ? 'warn' : 'stop';
     const stations = [['矿场', `${fmt(rails.reduce((n, x) => n + x.cargo, 0))} 在途`, tone(running, rails.length)],
       ['木轨', `${running} / ${rails.length} 在跑`, tone(running, rails.length)],
-      ['高炉', `${hot} / ${c.foundries.length} 开炉`, tone(hot, c.foundries.length)],
-      ['军械库', `${fmt(c.arms)} 甲械`, c.arms > 0 ? 'ok' : 'warn']];
+      ['炉坊', `${hot} / ${c.foundries.length} 开炉`, tone(hot, c.foundries.length)],
+      ['军械坊', `${fmt(c.arms)} 甲械`, c.arms > 0 ? 'ok' : 'warn']];
     const line = stations.map(([label, figure, t]) => `<li data-tone="${t}"><i></i><span>${label}</span><b>${figure}</b></li>`).join('');
-    const furnaces = c.foundries.map(f => `<li><button type="button"${jump(places, f.entityId)}><span>高炉</span>
-      <em data-tone="${FOUNDRY[f.status]?.[1] ?? 'warn'}">${FOUNDRY[f.status]?.[0] ?? esc(f.status)}${f.connectedArmory ? '' : ' · 未连军械库'}</em><b>矿 ${f.ore} · 械 ${f.arms}</b></button></li>`).join('');
-    const tracks = rails.map(x => `<li><button type="button"${jump(places, x.buildingId)}><span>木轨站</span>
+    const furnaces = c.foundries.map(f => `<li><button type="button"${jump(places, f.entityId)}><span>炉坊</span>
+      <em data-tone="${FOUNDRY[f.status]?.[1] ?? 'warn'}">${FOUNDRY[f.status]?.[0] ?? esc(f.status)}${f.connectedArmory ? '' : ' · 未连军械坊'}</em><b>矿 ${f.ore} · 械 ${f.arms}</b></button></li>`).join('');
+    const tracks = rails.map(x => `<li><button type="button"${jump(places, x.buildingId)}><span>木轨</span>
       <em data-tone="${RAIL[x.status]?.[1] ?? 'warn'}">${RAIL[x.status]?.[0] ?? esc(x.status)}</em><b>载矿 ${x.cargo}</b></button></li>`).join('');
     return `<section class="rl-sec${lead ? ' lead' : ''}">${head('加工链', `存 ${fmt(c.arms)} 甲械`)}
       <ol class="rl-line-diagram">${line}</ol>
       <dl class="rl-stats">${stat('出炉', fmt(c.produced))}${stat('入库', fmt(c.delivered))}${stat('耗用', fmt(c.spent))}${stat('换装', fmt(c.refitted))}</dl>
-      ${furnaces || tracks ? `<ul class="rl-rows">${furnaces}${tracks}</ul>` : ''}</section>`;
+      ${furnaces || tracks ? `<ul class="rl-rows">${furnaces}${tracks}</ul>` : ''}
+      <p class="rl-foot">木轨要逐格相连，斜角不通。接通矿脉后自动配车。行会军械坊要和炉坊共边，甲械才能入库。</p></section>`;
   }
 
   function workshop(m, r) {
@@ -208,7 +209,7 @@ export function createParts({ esc, names }) {
     const rows = recipes.map(x => `<li><span>${name(x.fromDefId)} → ${name(x.toDefId)}</span><b>甲械 ${x.arms}${bundle(x.resources) ? ` · ${bundle(x.resources)}` : ''}</b></li>`).join('');
     return `<section class="rl-sec">${head('专利与换装', p ? `已研发 ${fmt(p.researched)} 项` : '')}
       ${p ? `<dl class="rl-stats wide">${stat('可用专利', fmt(p.balance))}${stat('累计专利', fmt(p.earned))}</dl>` : ''}
-      ${rows ? `<ul class="rl-quotes">${rows}</ul><p class="rl-foot">选中军械库旁的兵即可换装${m.refits?.length ? `，眼下有 ${m.refits.length} 人可换` : ''}。</p>` : ''}</section>`;
+      ${rows ? `<ul class="rl-quotes">${rows}</ul><p class="rl-foot">选中行会军械坊旁的士兵查看换装选项${m.refits?.length ? `，当前有 ${m.refits.length} 项` : ''}。</p>` : ''}</section>`;
   }
 
   return { wards, networks, mercenary, fame, veterans, solar, captives, temples, subvert, districts, chain, workshop };

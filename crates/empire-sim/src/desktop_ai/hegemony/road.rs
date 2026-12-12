@@ -55,10 +55,7 @@ impl Lane {
                 None => unseen += 1,
                 _ => {}
             }
-            if view
-                .tile_terrain(x, y)
-                .is_some_and(|terrain| !traversable(terrain))
-            {
+            if view.is_explored(x, y) && !traversable(view, x, y) {
                 if offset == 0 {
                     return None;
                 }
@@ -74,7 +71,7 @@ impl Lane {
             let (x, y) = (x + dx, y + dy);
             match view.known_region_id_at(x, y) {
                 Some(id) if self.regions.iter().any(|region| region.as_str() == id) => {
-                    if !view.tile_terrain(x, y).is_some_and(traversable) {
+                    if !traversable(view, x, y) {
                         cost += 1;
                     }
                 }
@@ -138,7 +135,7 @@ fn frontier(view: &PlayerView, center: Vec2i, failed: &[(Vec2i, u32)]) -> Option
         .filter_map(|(dx, dy)| {
             let (x, y) = (center.x + dx, center.y + dy);
             (!view.is_visible(x, y)
-                && view.tile_terrain(x, y).is_some_and(traversable)
+                && traversable(view, x, y)
                 && !failed
                     .iter()
                     .any(|(at, _)| distance(at, &milli(x, y)) <= 4_000_i64.pow(2))
@@ -175,7 +172,7 @@ pub(super) fn guardable(view: &PlayerView, region: &RegionView) -> bool {
     realm_holds(view, region) && region.occupied_value_permille.unwrap_or(1000) >= 1000
 }
 
-fn survey(view: &PlayerView, a: &RegionView, b: &RegionView) -> Option<Lane> {
+pub(super) fn survey(view: &PlayerView, a: &RegionView, b: &RegionView) -> Option<Lane> {
     let midpoint = middle(a, b);
     let max = SURVEY_RADIUS + 3;
     let obstacles: Vec<_> = view
@@ -209,7 +206,7 @@ fn survey(view: &PlayerView, a: &RegionView, b: &RegionView) -> Option<Lane> {
         })
         .collect();
     let open = |x, y| {
-        view.tile_terrain(x, y).is_some_and(traversable)
+        traversable(view, x, y)
             && !obstacles
                 .iter()
                 .any(|&(l, t, w, h)| l <= x && x < l + w && t <= y && y < t + h)
@@ -266,11 +263,15 @@ fn middle(a: &RegionView, b: &RegionView) -> Vec2i {
     }
 }
 
-fn traversable(terrain: TerrainType) -> bool {
-    !matches!(
-        terrain,
-        TerrainType::Rock | TerrainType::DeepWater | TerrainType::ShallowWater
-    )
+/// Trade carts and their land escorts can use fords and bridge decks. Keep
+/// footprint placement on dry land; buildability is checked separately.
+pub(super) fn traversable(view: &PlayerView, x: i32, y: i32) -> bool {
+    view.tile_terrain(x, y)
+        .is_some_and(|terrain| match terrain {
+            TerrainType::DeepWater => view.is_bridge_tile(x, y),
+            TerrainType::Rock => false,
+            _ => true,
+        })
 }
 
 fn milli(x: i32, y: i32) -> Vec2i {

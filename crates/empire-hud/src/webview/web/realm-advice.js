@@ -2,8 +2,8 @@
 // as the thing to do, in the words the command card uses. Like the ledger (realm.js) it reads only
 // what the state carries, so no civilisation id is consulted; a seat without mechanics gets nothing.
 //
-// In: state.mechanics, state.civMechanics, state.names. Out: [{ tone?, text }], most pressing first.
-import { TAG, COMBO, clock } from './realm-parts.js';
+// Camera links use the same local-seat tile coordinates as the realm ledger.
+import { TAG, COMBO } from './realm-parts.js';
 
 const nameOf = (state, id) => state.names?.[id] ?? id;
 
@@ -11,32 +11,38 @@ export function realmAdvice(state) {
   const m = state.mechanics, r = state.civMechanics ?? {};
   if (!m) return [];
   const out = [];
-  const say = (text, tone) => out.push(tone ? { tone, text } : { text });
+  const say = (text, tone, place) => out.push({ text, tone, point: state.places?.[place] });
 
   // 赤铁: a stopped line first, it costs every second.
-  const waiting = (m.chain?.foundries ?? []).filter(f => f.status === 'waiting_ore' || f.status === 'waiting_charcoal');
+  const furnaces = m.chain?.foundries ?? [];
   const rails = m.rails ?? [];
-  const noTrack = rails.filter(x => x.status === 'no_track').length, noCart = rails.filter(x => x.status === 'no_cart').length;
-  const dry = rails.filter(x => x.status === 'depleted').length;
-  if (noTrack) say(`${noTrack} 座木轨站还没接上轨道。从站点铺轨到矿场。`, 'alarm');
-  if (noCart) say(`${noCart} 座木轨站没有矿车，在站里造一辆。`, 'alarm');
-  if (dry) say(`${dry} 座木轨站连着的矿已经挖空。把轨道改接到新矿。`, 'alarm');
-  if (waiting.length && !noTrack && !noCart) say(`${waiting.length} 座高炉在等矿石或木炭。加一辆矿车，或者多派人伐木。`, 'alarm');
-  if (m.chain && !m.chain.foundries.length) say('先建一座高炉。矿石炼成甲械，造兵、研发和换装都用得上。');
-  if ((m.chain?.arms ?? 0) >= 4 && r.refit?.recipes?.length && !(m.refits ?? []).length) {
-    const recipe = r.refit.recipes[0];
+  // The foundry owns the line; a connected line gets a cart automatically (mechanics/rail.rs).
+  const cut = rails.find(x => x.status === 'no_track' || x.status === 'depleted');
+  const wood = furnaces.find(f => f.status === 'waiting_charcoal');
+  const stored = furnaces.find(f => !f.connectedArmory && f.arms > 0);
+  if (cut) say(cut.status === 'depleted' ? '矿脉已尽。把炉坊的木轨接到另一处金矿或石矿。'
+    : '炉坊还没通车。用木轨连到金矿或石矿，矿车会自动出发。', 'alarm', cut.buildingId);
+  if (wood) say('炉坊缺木材，无法烧炭。到伐木场增加工位或调高优先级。', 'alarm', wood.entityId);
+  if (stored) say(`炉坊积压 ${stored.arms} 件甲械。紧挨炉坊建行会军械坊，甲械才能入库。`, 'need', stored.entityId);
+  if (m.chain && !furnaces.length) say('在矿区附近建风箱炉坊，用木轨接矿；再紧挨炉坊建行会军械坊。');
+  const recipe = r.refit?.recipes.find(x => x.arms <= m.chain?.arms);
+  if (recipe && !(m.refits ?? []).length) {
     say(`库存 ${m.chain.arms} 件甲械。到军械坊把${nameOf(state, recipe.fromDefId)}换装成${nameOf(state, recipe.toDefId)}。`);
   }
 
   // 曦阳: captives waiting in the temple, then how to take more.
-  const held = (m.captives ?? []).filter(c => c.status === 'held').length;
+  const held = (m.captives ?? []).filter(c => c.status === 'held');
   const noon = m.solarPhase?.id === 'noon';
-  if (held) say(`神殿里有 ${held} 名俘虏。选中神殿加建一层${noon ? '，正午献祭最快' : ''}；也可以编入劳役或换取物资。`, 'need');
-  else if (m.temples && !(m.captureTotals?.captured)) {
+  if (held.length) {
+    const rising = m.temples?.some(t => t.targetAge);
+    const next = rising ? '神殿正在加层。可留作下次加层，或编入劳役。'
+      : `选中神殿${noon ? '趁正午' : ''}加层，或编入劳役、换取物资。`;
+    say(`神殿中有 ${held.length} 名俘虏。${next}`, 'need', held[0].buildingId);
+  } else if (m.temples && !(m.captureTotals?.captured)) {
     const bps = r.capture?.hpThresholdBps;
-    say(`敌兵生命降到 ${bps ? Math.round(bps / 100) : 20}% 以下时会被俘获，押回神殿用来加建。`);
+    if (bps) say(`让擅长俘获的部队对付生命低于 ${Math.round(bps / 100)}% 的敌兵。俘虏可用于神殿加层。`);
   }
-  if (m.solarPhase && !m.temples?.length && r.stagedBuilding) say(`建一座${nameOf(state, r.stagedBuilding.buildingDefId)}，献上俘虏一层层加高，晋升时代要靠它。`);
+  if (m.solarPhase && !m.temples?.length && r.stagedBuilding) say('建太阳神金字塔，献上俘虏加高神殿就能晋升时代。', 'need');
 
   // 霜狼: fame to spend, or how to earn it.
   const fame = m.fame, heroCost = r.fame?.heroFameCost;
@@ -44,19 +50,23 @@ export function realmAdvice(state) {
   else if (fame && !fame.raidCount) say('袭掠敌方的采集点和商队能攒名望，名望用来晋升时代和召唤英雄。');
 
   // 玄曜: the ward closest to complete, and idle officials.
-  const ward = (m.wards ?? []).flatMap(w => w.combinations.map(c => ({ c, missing: c.requiredTags.filter(t => !c.matchedTags.includes(t)) })))
+  const ward = (m.wards ?? []).flatMap(w => w.combinations.map(c => ({ w, c, missing: c.requiredTags.filter(t => !c.matchedTags.includes(t)) })))
     .filter(x => x.missing.length && x.c.matchedTags.length).sort((a, b) => a.missing.length - b.missing.length)[0];
-  if (ward) say(`再建${ward.missing.map(t => TAG[t] ?? t).join('、')}，就能凑成${COMBO[ward.c.id] ?? ward.c.id}。要建在同一坊里。`);
-  const idle = (m.officials ?? []).filter(o => o.targetEntityId == null).length;
-  if (idle) say(`${idle} 名官吏没有巡坊。让官吏进驻建筑多的坊，按坊收税。`);
+  if (ward && r.ward) {
+    const half = r.ward.gridSizeTiles / 2;
+    const text = `在同一坊内补建${ward.missing.map(t => TAG[t] ?? t).join('、')}，就能凑成${COMBO[ward.c.id] ?? ward.c.id}。`;
+    out.push({ text, point: [ward.w.tileX + half, ward.w.tileY + half] });
+  }
+  const idle = (m.officials ?? []).filter(o => o.targetEntityId == null);
+  if (idle.length) say(`${idle.length} 名官吏没有巡坊。派往建筑密集的坊区收税。`, 'need', idle[0].entityId);
 
   // 新月: contracts on the market board.
   const offers = m.mercenary?.offers?.length ?? 0;
-  if (offers) say(`雇佣市场挂着 ${offers} 份契约，${clock(m.mercenary.ticksUntilRefresh)} 后换一批。选中市场即可雇佣。`);
+  if (offers) say(`市场有 ${offers} 份雇佣契约。选中市场即可招募，点「商路」查看报价。`, undefined, m.networks?.[0]?.entityIds[0]);
 
   // 紫宸: the district levy and the purse.
-  const empty = (m.districts ?? []).filter(d => !d.entityIds.length).length;
-  if (empty) say(`${empty} 座军区驻所附近没有民兵。敌军来时选中驻所，征召本地兵。`);
+  const empty = (m.districts ?? []).filter(d => !d.entityIds.length);
+  if (empty.length) say(`${empty.length} 座军区驻所附近没有民兵。敌军来时选中驻所，征召本地兵。`, undefined, empty[0].entityId);
   if (m.subvert && !m.subvert.uses) say('选中敌军单位或建筑可以花金币策反或招降；对一国出价能换来停战。');
 
   return out;

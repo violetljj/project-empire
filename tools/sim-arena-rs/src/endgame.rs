@@ -90,6 +90,8 @@ struct Seat {
     #[serde(default)]
     first_plunder_tick: Option<u32>,
     #[serde(default)]
+    second_plunder_tick: Option<u32>,
+    #[serde(default)]
     first_plunder_target: Option<String>,
     #[serde(default)]
     first_hostile_tick: Option<u32>,
@@ -120,14 +122,16 @@ impl Ledger {
                     player_id,
                     target_id,
                     ..
-                } if let Some(seat) = self.report.seats.get_mut(*player_id as usize)
-                    && seat.first_plunder_tick.is_none() =>
-                {
-                    seat.first_plunder_tick = Some(*tick);
-                    seat.first_plunder_target = world
-                        .entities
-                        .get(*target_id as u32)
-                        .map(|target| target.def_id.clone());
+                } if let Some(seat) = self.report.seats.get_mut(*player_id as usize) => {
+                    if seat.first_plunder_tick.is_some() {
+                        seat.second_plunder_tick.get_or_insert(*tick);
+                    } else {
+                        seat.first_plunder_tick = Some(*tick);
+                        seat.first_plunder_target = world
+                            .entities
+                            .get(*target_id as u32)
+                            .map(|target| target.def_id.clone());
+                    }
                 }
                 SimEvent::DiplomacyChanged {
                     tick,

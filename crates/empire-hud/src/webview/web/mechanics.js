@@ -15,7 +15,11 @@ const SOURCE = {
   prosperity: ['繁荣度', 'var(--gold)'],
   plunder: ['劫掠', '#b83c34'],
   food: ['食物', 'var(--res-food)'],
-  renown: ['名望', 'var(--gold-hi)'],
+  gold: ['黄金', 'var(--res-gold)'],
+  // The simulation scores lifetime fame, unspent patents and prestige separately.
+  fame: ['累计名望', 'var(--gold-hi)'],
+  patent: ['可用专利', '#94b5cf'],
+  renown: ['威望', 'var(--gold-hi)'],
   trade_scale: ['商贸规模', '#6fae9f'],
 };
 const MODULES = [

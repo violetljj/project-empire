@@ -1,5 +1,6 @@
 mod dispatch;
 mod market;
+mod public;
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -15,7 +16,7 @@ use crate::{
 };
 
 use super::{
-    Personality,
+    Personality, Route,
     objectives::{distance, point},
     road::{self, Lane},
     soldier, tagged,
@@ -100,7 +101,8 @@ impl Routes {
             .map(|progress| &progress.economy);
         let holding = ledger.is_some_and(|progress| progress.held_ticks > 0);
         let first_guarded = ledger.is_some_and(|progress| progress.guarded_trade_routes >= 1);
-        let route_limit = if first_guarded {
+        let supplemental = personality.route == Route::Diplomacy;
+        let route_limit = if first_guarded && !supplemental {
             personality.caravans
         } else {
             1
@@ -110,12 +112,6 @@ impl Routes {
             .iter()
             .filter(|actor| live(actor) && tagged(view, &actor.def_id, "market"))
             .collect();
-        let Some(&first) = home.first() else {
-            if let Some(order) = unlock_market(view, market_age_cost, commands) {
-                commands.push(order);
-            }
-            return;
-        };
         let regions = view.regions.as_deref().unwrap_or_default();
         if self
             .lane
@@ -129,6 +125,15 @@ impl Routes {
             self.staging = None;
             self.failed_lookouts.clear();
         }
+        if supplemental && !self.public_lane(view, &home, commands) {
+            return;
+        }
+        let Some(&first) = home.first() else {
+            if let Some(order) = unlock_market(view, market_age_cost, commands) {
+                commands.push(order);
+            }
+            return;
+        };
         if self.lane.is_none() && view.tick >= self.next_survey {
             self.failed_lookouts
                 .retain(|(_, retry_at)| view.tick < *retry_at);
@@ -147,7 +152,8 @@ impl Routes {
                 None
             };
         }
-        if view.tick >= self.next_lane_review
+        if !supplemental
+            && view.tick >= self.next_lane_review
             && self.watch.needs_alternative_market()
             && view.hegemony_progress.as_ref().is_some_and(|progress| {
                 progress.diplomacy.controlled_regions >= 3
@@ -233,10 +239,8 @@ impl Routes {
                         || networks.iter().any(|group| {
                             group.entity_ids.len() > 1 && group.entity_ids.contains(&actor.id)
                         })
-                } else if actor.owner_id < 0 {
-                    def.is_trade_waystation == Some(true) || tagged(view, &def.id, "neutral_market")
                 } else {
-                    view.mutually_allied(actor.owner_id) && tagged(view, &def.id, "market")
+                    public::partner(view, actor)
                 }
             })
             .collect();
@@ -342,9 +346,11 @@ impl Routes {
                     && quality(source, remote).is_some()
             })
         });
-        if view.hegemony_progress.as_ref().is_none_or(|progress| {
-            progress.economy.guarded_trade_routes < i32::from(personality.caravans)
-        }) && (first_guarded || !ready_pair)
+        if !supplemental
+            && view.hegemony_progress.as_ref().is_none_or(|progress| {
+                progress.economy.guarded_trade_routes < i32::from(personality.caravans)
+            })
+            && (first_guarded || !ready_pair)
             && !commands
                 .iter()
                 .any(|order| matches!(order, SimCommand::Build { .. }))
