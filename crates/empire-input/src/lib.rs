@@ -124,6 +124,14 @@ struct ProbeWindowFocus(bool);
 #[derive(Component)]
 pub struct BattlefieldCamera;
 
+// These messages can arrive together between frames. A minimap order
+// immediately following a roster click must use the narrowed selection.
+enum OverlayRequest {
+    Idle(IdleSelection),
+    Narrow(u32),
+    Move(Vec2, Option<bool>),
+}
+
 #[derive(Default, Resource)]
 pub struct BattlefieldInput {
     pub cursor: BattlefieldCursor,
@@ -138,8 +146,7 @@ pub struct BattlefieldInput {
     patrol: BTreeSet<u32>,
     wall_crews: WallCrews,
     camera_motion: CameraMotion,
-    pending_idle_selection: VecDeque<IdleSelection>,
-    pending_minimap_moves: VecDeque<(Vec2, Option<bool>)>,
+    overlay_requests: VecDeque<OverlayRequest>,
     pending_removal: PendingRemoval,
 }
 
@@ -167,7 +174,7 @@ impl BattlefieldInput {
                 self.cancel_order();
                 self.target_order = mode;
             }
-            HudTarget::SelectIdle(kind) => self.pending_idle_selection.push_back(kind),
+            HudTarget::SelectIdle(kind) => self.overlay_requests.push_back(OverlayRequest::Idle(kind)),
         }
     }
 
@@ -190,7 +197,11 @@ impl BattlefieldInput {
     }
 
     pub fn move_from_minimap(&mut self, tile: Vec2, queued: Option<bool>) {
-        self.pending_minimap_moves.push_back((tile, queued));
+        self.overlay_requests.push_back(OverlayRequest::Move(tile, queued));
+    }
+
+    pub fn narrow_selection(&mut self, anchor: u32) {
+        self.overlay_requests.push_back(OverlayRequest::Narrow(anchor));
     }
 
     pub fn pending_build(&self) -> Option<&str> {
@@ -301,8 +312,7 @@ fn read_battlefield(
         .sum();
     let Some(host) = state.host.as_deref() else {
         state.input.camera_motion = CameraMotion::default();
-        state.input.pending_idle_selection.clear();
-        state.input.pending_minimap_moves.clear();
+        state.input.overlay_requests.clear();
         state.input.capture_pointer();
         return;
     };
@@ -357,7 +367,7 @@ fn read_battlefield(
                 *state.selection = Selection::default();
                 input.wall_crews.clear();
                 input.cancel_order();
-                input.pending_idle_selection.clear();
+                input.overlay_requests.clear();
                 input.pending_removal.clear();
             }
             input.sample_identity = Some((
@@ -382,22 +392,32 @@ fn read_battlefield(
         modifiers: hotkeys::pressed_modifiers(&device.keys),
         now: device.time.elapsed_secs_f64(),
     };
-    while let Some((tile, queued)) = input.pending_minimap_moves.pop_front() {
-        if let Some(command) = targeting::minimap_move(
-            &view.frame,
-            &state.selection,
-            tile,
-            queued.unwrap_or(view.modifiers.shift),
-        ) {
-            input.submit(host, vec![command]);
-        }
-    }
     if view.frame.can_submit() {
-        while let Some(kind) = input.pending_idle_selection.pop_front() {
-            input.focus_next_idle(&mut state.selection, &view, kind.tag());
+        while let Some(request) = input.overlay_requests.pop_front() {
+            match request {
+                OverlayRequest::Idle(kind) => {
+                    input.focus_next_idle(&mut state.selection, &view, kind.tag());
+                }
+                OverlayRequest::Narrow(anchor) => {
+                    if state.selection.narrow_to(anchor, &view.frame) {
+                        input.cancel_order();
+                        input.pending_removal.clear();
+                    }
+                }
+                OverlayRequest::Move(tile, queued) => {
+                    if let Some(command) = targeting::minimap_move(
+                        &view.frame,
+                        &state.selection,
+                        tile,
+                        queued.unwrap_or(view.modifiers.shift),
+                    ) {
+                        input.submit(host, vec![command]);
+                    }
+                }
+            }
         }
     } else {
-        input.pending_idle_selection.clear();
+        input.overlay_requests.clear();
     }
     let window_focused = window.focused || device.probe_focus.0;
     if window_focused && !device.focus.keyboard && device.focus.modal {

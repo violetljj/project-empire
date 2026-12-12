@@ -331,6 +331,11 @@ fn pump(
                     }
                 }
             }
+            HudMessage::Narrow(anchor) => {
+                if let Some(input) = field.input.as_deref_mut() {
+                    input.narrow_selection(anchor);
+                }
+            }
             HudMessage::Jump(x, y) => {
                 if let Some(input) = field.input.as_deref_mut() {
                     input.focus_on(Vec3::new(x, 0.0, y));

@@ -30,6 +30,7 @@
 <link rel="stylesheet" href="mechanics.css">
 <link rel="stylesheet" href="archive.css">
 <link rel="stylesheet" href="realm.css">
+<link rel="stylesheet" href="roster.css">
 </head>
 <body>
 <main id="viewport-root" aria-label="帝国战场">
@@ -150,7 +151,10 @@
           </div>
           <div id="sel-inspector"></div>
           <div id="sel-queue"></div>
-          <div id="sel-grid"></div>
+          <div id="sel-grid" hidden>
+            <div id="roster-rows" role="list" aria-label="已选分组"></div>
+            <small id="roster-hint"></small>
+          </div>
         </section>
         <section id="command-panel" class="dock-card hit" aria-label="指令盘" hidden>
           <div class="command-heading"><h3 id="command-title">指令</h3>

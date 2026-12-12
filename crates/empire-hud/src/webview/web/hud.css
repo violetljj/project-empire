@@ -960,28 +960,6 @@ body.multiplayer #top-bar :is(.speed-btn, #btn-lobby) { display: none; }
   color: #ffe3db; background: #733f3a; font: 600 13px/1.1 var(--font-sans); pointer-events: none;
 }
 
-/* ---------- Group roster: rounded portrait tiles, a 2px health line ---------- */
-#sel-grid { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 5px; max-height: 100px; overflow-y: auto; padding: 1px; }
-#sel-grid[data-kind="buildings"] { grid-template-columns: repeat(auto-fill, minmax(58px, 1fr)); max-height: 127px; }
-#sel-grid[data-kind="buildings"] .unit-tile { display: grid; grid-template-rows: 36px auto auto; justify-items: center; gap: 1px; padding: 3px; aspect-ratio: auto; }
-.sel-building-name { max-width: 100%; font: 600 var(--ui-fs-label)/1.3 var(--font-sans); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.sel-building-load { color: var(--ui-ink-2); font: 500 var(--ui-fs-meta)/1.3 var(--font-sans); }
-.unit-tile {
-  position: relative; padding: 0; aspect-ratio: 1; overflow: hidden; border: 0; border-radius: var(--ui-r-chip);
-  background: var(--ui-tile); box-shadow: none; color: var(--ui-ink); transition: background .12s, box-shadow .12s;
-}
-.unit-tile:hover { background: var(--ui-tile-hover); box-shadow: var(--ui-tile-ring); }
-#sel-grid .unit-tile > :is(.selection-art, .hud-svg) { display: block; width: 78%; height: 78%; max-width: 30px; max-height: 30px; margin: auto; object-fit: contain; color: var(--ui-ink); }
-.unit-tile-hp { position: absolute; inset: auto 4px 3px; height: 2px; border-radius: 2px; overflow: hidden; background: rgb(0 0 0 / .6); }
-.unit-tile-hp > div { height: 100%; background: var(--ui-success); }
-.unit-tile-hp > .warn { background: var(--amber, #f0bb5a); }
-.unit-tile-hp > .crit { background: var(--crimson, #e8695c); }
-.sel-type-filters { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 4px; padding-bottom: 2px; }
-.sel-type-chip {
-  padding: 2px 8px; border: 0; border-radius: 9px; background: var(--ui-tile); color: var(--ui-ink-2); font: 500 var(--ui-fs-label)/1.4 var(--font-sans);
-}
-.sel-type-chip:is(:hover, :focus-visible, [aria-pressed="true"]) { color: var(--ui-ink); background: var(--ui-tile-hover); box-shadow: var(--ui-tile-ring); }
-
 /* ---------- Empty deck hint ---------- */
 #orders-dock:not(:has(> section:not([hidden])))::after {
   grid-row: 1; grid-column: 2; justify-self: center;

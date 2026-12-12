@@ -28,6 +28,8 @@ pub(super) enum HudMessage {
     Command(SimCommand),
     /// A command-plate button the player clicked.
     Action(DesktopHudActionRequest),
+    /// Pick one row from the current selection, not an arbitrary list of units.
+    Narrow(u32),
     /// The stress page's report of what reached it (`stress.rs`).
     Probe(Value),
     Cue(String),
@@ -66,7 +68,12 @@ impl HudMessage {
                 Some(Self::Cue(name.to_owned()))
             }
             "ready" => Some(Self::Ready),
-            "jump" =>Some(Self::Jump(data["x"].as_f64()? as f32, data["y"].as_f64()? as f32)),
+            "narrow" => Some(Self::Narrow(u32::try_from(data["entityId"].as_u64()?).ok()?)),
+            "jump" => {
+                let x = data["x"].as_f64()? as f32;
+                let y = data["y"].as_f64()? as f32;
+                (x.is_finite() && y.is_finite()).then_some(Self::Jump(x, y))
+            }
             "order" => {
                 let x = data["x"].as_f64()? as f32;
                 let y = data["y"].as_f64()? as f32;
@@ -115,6 +122,11 @@ fn page_cues_are_limited_to_named_ui_events() {
 #[cfg(test)]
 #[test]
 fn menu_and_minimap_messages_use_the_local_wire_shape() {
+    assert!(matches!(HudMessage::decode(r#"{"type":"narrow","entityId":9}"#), Some(HudMessage::Narrow(9))));
+    for id in ["-1", "4.2", "4294967296", "null", "[]"] {
+        assert!(HudMessage::decode(&format!(r#"{{"type":"narrow","entityId":{id}}}"#)).is_none());
+    }
+    assert!(HudMessage::decode(r#"{"type":"jump","x":1e100,"y":4}"#).is_none());
     assert!(matches!(HudMessage::decode(r#"{"type":"menu","action":"resume"}"#), Some(HudMessage::Menu(hud::MenuAction::Resume))));
     assert!(matches!(HudMessage::decode(r#"{"type":"order","x":16.5,"y":4}"#), Some(HudMessage::Order(16.5, 4.0, None))));
     assert!(matches!(HudMessage::decode(r#"{"type":"order","x":16.5,"y":4,"queue":true}"#), Some(HudMessage::Order(16.5, 4.0, Some(true)))));

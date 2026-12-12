@@ -96,6 +96,38 @@ fn entity(id: u32, owner_id: i32, model_index: u32, x: i32, y: i32) -> EntityVie
 }
 
 #[test]
+fn a_roster_click_only_narrows_live_own_units_in_the_displayed_group() {
+    let mut view = WorldView {
+        model_ids: vec!["foot".into(), "escort".into()].into(),
+        entities: (1..=9).map(|id| entity(id, 1, 0, 0, 0)).collect(),
+        ..WorldView::default()
+    };
+    view.entities[0].regiment_id = Some(3);
+    view.entities[1].regiment_id = Some(3);
+    view.entities[1].model_index = 1;
+    view.entities[2].regiment_id = Some(4);
+    view.entities[5].owner_id = 2;
+    view.entities[6].death_tick = Some(0);
+    view.entities[7].model_index = 1;
+    let context = BattlefieldContext::default();
+    let frame = Frame::new(&view, &context);
+    let mut selection = Selection::default();
+    selection.ids.extend(1..=8);
+    for stale in [6, 7, 9, 42] {
+        assert!(!selection.narrow_to(stale, &frame));
+        assert_eq!(selection.ids.len(), 8);
+    }
+    assert!(selection.narrow_to(2, &frame));
+    assert_eq!(selection.ids, [1, 2].into());
+    selection.ids.extend(3..=8);
+    selection.subgroup_model = Some(1);
+    assert!(selection.narrow_to(4, &frame));
+    assert_eq!(selection.ids, [4, 5].into());
+    assert_eq!(selection.subgroup_model, None);
+    assert!(!selection.narrow_to(2, &frame));
+}
+
+#[test]
 fn picking_follows_interpolation_and_preserves_unit_priority_over_a_gate() {
     let current = Arc::new(WorldView {
         entities: vec![entity(1, 1, 0, 7_000, 5_000), entity(2, 1, 1, 5_000, 5_000)],
