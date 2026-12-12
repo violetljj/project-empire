@@ -160,7 +160,7 @@ describe('smart working tree coverage', () => {
 describe('release and visual modes', () => {
   it('runs Rust checks in one lane alongside the TS gate checks', () => {
     const result = plan('gate', ['docs/tasks/example.md']);
-    const perPool = Math.max(1, Math.min(8, Math.floor(availableParallelism() / 8)));
+    const perPool = Math.max(1, Math.min(8, Math.floor(availableParallelism() / 6)));
     expect(step(result, 'test:fast').args).toEqual(['run', '--config', 'vitest.fast.config.ts',
       `--poolOptions.threads.minThreads=${perPool}`, `--poolOptions.threads.maxThreads=${perPool}`,
       `--poolOptions.vmThreads.minThreads=${perPool}`, `--poolOptions.vmThreads.maxThreads=${perPool}`]);

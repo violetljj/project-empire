@@ -1,0 +1,82 @@
+import { failureSummary, QueueTiming } from '../src/feedback.js';
+import { describe, expect, it } from 'vitest';
+import { Edits, focusPlan, sourcePath } from '../src/focus.js';
+
+describe('save-to-check loop', () => {
+  it('takes a single, deduplicated snapshot at launch and carries a failed scope into recovery', () => {
+    const edits = new Edits();
+    edits.add('a.ts');
+    edits.add('a.ts');
+    edits.add('b.ts');
+    const first = edits.take();
+    expect(first).toEqual({ paths: ['a.ts', 'b.ts'], saves: 3 });
+    edits.complete(first.paths, false);
+    expect(edits.dirty).toBe(false); // No hot error loop waiting for a fix.
+    edits.add('c.ts');
+    const retry = edits.take();
+    expect(retry.paths).toEqual(['a.ts', 'b.ts', 'c.ts']);
+    edits.add('d.ts');
+    edits.complete(retry.paths, true); // A save raced this run, so its green is not final.
+    const last = edits.take();
+    expect(last.paths).toEqual(['a.ts', 'b.ts', 'c.ts', 'd.ts']);
+    edits.complete(last.paths, true);
+    edits.add('e.ts');
+    expect(edits.take().paths).toEqual(['e.ts']);
+  });
+
+  it('runs Node suites for Node helpers and only the selected Rust packages', () => {
+    const result = focusPlan(['tools/qa-visual/probes.mjs', 'tools/qa-visual/probes.test.mjs',
+      'tools/sim-parity/receipts.mjs', 'crates/empire-sim/src/lib.rs', 'crates/empire-net/src/lib.rs']);
+    expect(result.map(s => s.id)).toEqual(['test:node', 'cargo:test:empire-sim+empire-net']);
+    expect(result[0]!.args).toContain('./tools/sim-parity/receipts.test.mjs');
+    expect(result[0]!.args.filter(a => a.endsWith('/probes.test.mjs'))).toHaveLength(1);
+    expect(focusPlan(['tools/verify-hub/src/watch.ts']).map(s => s.id)).toEqual(['test:smart', 'typecheck:hub']);
+    const file = 'packages/sim/tests/navigation.test.ts';
+    expect(focusPlan([file])[0]!.args).toEqual(['run', '--minWorkers=1', '--maxWorkers=4', file]);
+  });
+
+  it('rejects paths outside the checkout, generated outputs, and empty batches', () => {
+    for (const paths of [[], ['../other/src/index.ts'], ['tools/cli.ts\nfoo.ts'], ['packages/sim/dist/main.js']]) {
+      expect(() => focusPlan(paths)).toThrow();
+    }
+    expect(sourcePath('tools/map-preview/target/debug/build/main.rs')).toBe(false);
+    expect(sourcePath('packages/client/tsconfig.tsbuildinfo')).toBe(false);
+    expect(sourcePath('tools/sim-arena-rs/Cargo.lock')).toBe(true);
+    expect(sourcePath('.cargo/config.toml')).toBe(true);
+  });
+});
+
+it('keeps both named-pool failures, locations and short diffs when the tail spans multiple suites', () => {
+  const longStack = '\n    at stack'.repeat(30);
+  const result = failureSummary('\x1b[31m FAIL \x1b[0m |isolated| packages/client/tests/a.test.ts > handoff\n'
+    + 'AssertionError: expected false to be true\n\n- Expected\n+ Received\n\n- true\n+ false'
+    + longStack + '\n ❯ packages/client/tests/a.test.ts:70:20\n' + longStack
+    + '\n FAIL  |reusable| tools/example/tests/b.test.ts > packed\nError: mismatch' + longStack
+    + '\n2 failed');
+  expect(result).toContain('FAIL  |isolated|');
+  expect(result).toContain('+ false');
+  expect(result).toContain('a.test.ts:70:20');
+  expect(result).toContain('b.test.ts > packed');
+  expect(result.match(/Error: mismatch/g)).toHaveLength(1);
+  expect(result).toContain('2 failed');
+});
+
+it('separates only matched job-lock waits from elapsed verification time', () => {
+  const queue = new QueueTiming();
+  queue.observe('[job-lock] started outer', 123);
+  queue.observe('[job-lock] queued 固定规则回放', 350);
+  queue.observe('[job-lock] started cargo:test', 800);
+  expect(queue.waitMs).toBeUndefined();
+  queue.observe('[job-lock] started 固定规则回放', 1000);
+  queue.observe('[job-lock] started 固定规则回放', 1250);
+  expect(queue.waitMs).toBe(650);
+});
+
+it('targets only explicitly edited Rust integration suites and widens on shared changes', () => {
+  const test = 'crates/empire-sim/tests/math_vectors.rs';
+  const [step] = focusPlan([test]);
+  expect(step?.args).toEqual(['test', '-p', 'empire-sim', '--jobs', '8', '--test', 'math_vectors']);
+  for (const extra of ['src/lib.rs', 'tests/support/mod.rs', 'tests/deleted.rs']) {
+    expect(focusPlan([test, 'crates/empire-sim/' + extra])[0]?.args).not.toContain('--test');
+  }
+});

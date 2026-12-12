@@ -150,6 +150,25 @@ it('reads only geometry and the three PNG headers and rejects out-of-range atlas
   });
 });
 
+it('reuses no model verdict and observes equal-length manifest replacements', async () => {
+  const original = triangleGlb();
+  await withModels([{ id: 'changed', bytes: original }], async root => {
+    const args = ['--only', 'changed', '-q'];
+    const dir = path.join(root, 'assets');
+    const file = path.join(dir, 'changed.glb');
+    const manifest = path.join(dir, 'manifest.json');
+    const text = await fs.readFile(manifest, 'utf8');
+    expect((await checkCli(root, args)).code).toBe(0);
+    await fs.writeFile(file, Buffer.alloc(original.length));
+    expect((await checkCli(root, args)).output).toContain('Invalid GLB magic');
+    await fs.writeFile(file, original);
+    await fs.writeFile(manifest, text.replace('changed', 'renamed'));
+    expect((await checkCli(root, args)).output).toContain('Unknown asset IDs');
+    await fs.writeFile(manifest, text);
+    expect((await checkCli(root, args)).code).toBe(0);
+  });
+});
+
 it('reports budget, grounding, team material and animation errors in quiet mode', async () => {
   const limit = ASSET_TRI_BUDGETS.resource.hardLimit;
   await withModels([

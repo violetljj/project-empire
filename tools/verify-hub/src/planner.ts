@@ -29,8 +29,8 @@ function vitest(id: string, config?: string, filters: string[] = []): Step {
 }
 
 function gateTests(): Step {
-  // The two Vitest pools share a quarter of the machine while Cargo, Vite and the asset checks run.
-  const perPool = Math.max(1, Math.min(8, Math.floor(availableParallelism() / 8)));
+  // Leave two thirds for Cargo, Vite and the asset checks. On the 18-thread host, 3+3 was near 4+4 at lower CPU cost.
+  const perPool = Math.max(1, Math.min(8, Math.floor(availableParallelism() / 6)));
   const step = vitest('test:fast', fastConfig);
   for (const pool of ['threads', 'vmThreads']) {
     step.args.push(`--poolOptions.${pool}.minThreads=${perPool}`, `--poolOptions.${pool}.maxThreads=${perPool}`);
@@ -66,7 +66,7 @@ const rustTools = ['map-preview', 'sim-arena-rs'];
 const ownsRustTool = (path: string, name: string) => rustTools.includes(name)
   && (path.endsWith('.rs') || path === `tools/${name}/Cargo.toml` || path === `tools/${name}/Cargo.lock`);
 
-function rustPlan(paths: string[], strict: boolean): Step[] {
+export function rustPlan(paths: string[], strict: boolean): Step[] {
   const crates = new Set<string>();
   const tools = new Set<string>();
   for (const path of paths) {
@@ -175,7 +175,8 @@ function smartPlan(paths: string[]): Step[] {
         case 'verify-hub':
           add({ id: 'typecheck:hub', command: 'tsc', args: [
             '--noEmit', '--strict', '--noUncheckedIndexedAccess', '--skipLibCheck', '--target', 'ES2023',
-            '--module', 'ESNext', '--moduleResolution', 'Bundler', dir + '/src/cli.ts', dir + '/tests/planner.test.ts',
+            '--module', 'ESNext', '--moduleResolution', 'Bundler', dir + '/src/cli.ts', dir + '/src/watch.ts',
+            dir + '/tests/planner.test.ts', dir + '/tests/watch.test.ts',
           ] });
           suites(dir); break;
         case 'asset-audit':
