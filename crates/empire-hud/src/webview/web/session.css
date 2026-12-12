@@ -1,71 +1,105 @@
-/* Session fittings. The binding, paper and dimming are shared in chronicle.css. */
+/* The atlas edge opens over the left side. Keep the paused playfield in view. */
 /* ---------- Bar: help and menu at the far right; the crown sits centred on its own ---------- */
 #top-bar .session-controls { margin-inline-start: auto; }
 /* The browser bar folded help into the menu; on the desktop it stays one click away. */
 #top-bar .session-controls #btn-hotkey-help { display: grid; }
 
 /* ---------- The pause menu ---------- */
-#game-menu { z-index: 59; }
+#game-menu {
+  --spine: clamp(42px, 7.1vw, 140px);
+  --page: clamp(300px, 24vw, 376px);
+  --rise: clamp(5px, 26vh - 111px, 21vh);
+  z-index: 59; padding: 0; place-items: start; overflow: hidden;
+  background:
+    linear-gradient(90deg, #06111eff, #081727 var(--spine),
+      #091726f2 calc(var(--spine) + var(--page)), transparent calc(var(--spine) + var(--page) + 31vw)),
+    linear-gradient(180deg, #05111f88, transparent 22% 73%, #050d1980), #06111e28;
+}
 .menu-strip {
-  display: grid; grid-template-columns: minmax(0, 1fr);
-  grid-template-rows: auto auto auto minmax(0, 1fr); justify-items: center;
-  width: min(356px, 100%); max-height: calc(100dvh - 24px);
-  padding: clamp(20px, 3.6vh, 36px) 17px 17px;
+  isolation: isolate; width: var(--page); margin-left: var(--spine);
+  /* Keep the title fixed while a shorter confirmation replaces the menu. */
+  max-height: calc(100dvh - var(--rise) - 12px); margin-top: var(--rise);
+  display: grid; grid-template-columns: auto 1fr auto;
+  grid-template-rows: auto minmax(0, 1fr); align-items: center;
+  --head: clamp(74px, 13vh, 160px); padding-top: var(--head);
 }
-.menu-die { display: flex; align-items: center; gap: 18px; }
-.menu-die::before, .menu-die::after {
-  content: ""; width: 64px; height: 1px;
-  background: linear-gradient(90deg, transparent, var(--bronze));
+.menu-strip .atlas-landscape {
+  --height: clamp(230px, 39vh, 414px);
+  width: calc(143% + var(--spine)); height: var(--height); left: calc(-1 * var(--spine));
+  top: calc(var(--head) - var(--height) * .69);
+  mask-image:
+    linear-gradient(180deg, transparent, #000a 23%, black 40% 54%, transparent 82%),
+    linear-gradient(90deg, #000b, black 24% 55%, transparent);
+  mask-composite: intersect;
 }
-.menu-die::after { transform: scaleX(-1); }
-.menu-die .court-seal { filter: drop-shadow(0 3px 4px #04071294); }
+.menu-strip.painted .atlas-landscape { opacity: .88; }
+.menu-strip:not(.painted)::before {
+  content: ""; z-index: -1; position: absolute; pointer-events: none;
+  width: 140%; left: -25%; top: -14%; height: 58%;
+  background: radial-gradient(ellipse, rgb(var(--enamel) / .15), transparent 68%);
+}
+.menu-die { margin-right: 17px; }
+.menu-die .court-seal { filter: drop-shadow(0 3px 6px #030a14aa); }
 .menu-title {
-  margin: 8px 0 6px; color: var(--glint);
-  font: 600 32px/1.25 var(--font-display); text-indent: .32em; letter-spacing: .32em;
+  margin: 0; color: var(--vellum); text-shadow: 0 2px 11px #03101e;
+  font: 500 clamp(35px, 3.2vw, 48px)/1.28 var(--font-display); letter-spacing: .19em;
 }
 .menu-clock {
-  color: var(--notation); font: 500 15px/1.25 var(--figures);
-  font-variant-numeric: tabular-nums; letter-spacing: .14em; text-indent: .14em;
+  color: #e1e4df; font: 400 17px/1.3 var(--figures);
+  font-variant-numeric: tabular-nums; letter-spacing: .09em;
+  text-shadow: 0 1px 8px #030d19; margin: 6px 12px 0 0;
 }
 .menu-body {
-  width: 100%; margin-top: clamp(14px, 2.8vh, 25px); padding: 5px;
-  overflow: auto; overscroll-behavior: contain; scrollbar-width: thin;
-  scrollbar-color: inherit; animation: court-dim .22s .03s ease-out both;
+  grid-column: 1 / -1; align-self: stretch; margin-top: clamp(19px, 3.5vh, 40px);
+  overflow: auto; padding: 6px; overscroll-behavior: contain;
+  scrollbar-width: thin; scrollbar-color: inherit;
+  animation: court-dim .23s .04s ease-out both;
 }
 .menu-row {
-  appearance: none; display: flex; align-items: center; gap: 14px;
-  width: 100%; min-height: clamp(43px, 6.2vh, 52px); padding: 8px 16px;
-  border: 1px solid transparent; border-radius: 2px;
-  color: var(--vellum); background: none; text-align: start;
-  font: 500 16px/1.5 var(--font-sans); letter-spacing: .12em;
-  transition: background-color .14s, border-color .14s, color .14s;
+  appearance: none; display: flex; align-items: center; gap: 17px;
+  width: 100%; min-height: clamp(44px, 6.65vh, 60px); padding: 7px 11px;
+  border: 0; color: #ebeee7; background: none; text-align: start;
+  font: 500 18px/1.45 var(--font-display); letter-spacing: .14em;
+  transition: color .15s;
 }
-.menu-row svg { flex: none; color: var(--bronze); }
+.menu-row svg { flex: none; color: #b6bec5; }
+.menu-row span { transition: transform .18s ease-out; }
 .menu-row kbd { margin-left: auto; }
 .menu-row[data-menu="resume"] {
-  margin-bottom: 8px; min-height: 48px; color: var(--glint);
-  border-color: #dbbe846b;
-  background: linear-gradient(108deg, rgb(var(--enamel) / .17), rgb(var(--enamel) / .035));
-  box-shadow: inset 0 0 0 2px #0e131964;
+  position: relative; min-height: clamp(50px, 7.2vh, 64px); margin-bottom: 7px;
+  color: #fff1ce;
+  background: linear-gradient(90deg, #d2b78422, transparent);
 }
-.menu-row:not(.grave):is(:hover, :focus-visible) {
-  color: var(--glint); background-color: #efd2a11a; border-color: #e4c89945;
+.menu-row[data-menu="resume"]::before {
+  content: ""; position: absolute; width: 2px; left: -4px; inset-block: 7px;
+  background: var(--bronze);
 }
-.menu-row.quiet { color: var(--notation); min-height: 41px; font-size: 15px; }
-.menu-row.quiet svg { color: currentColor; }
-.menu-row[data-menu="ask-surrender"]:hover { color: #efaf97; }
+.menu-row[data-menu="resume"] svg { color: var(--bronze); }
+.menu-row:is(:hover, :focus-visible):not(.grave) {
+  color: var(--glint); background: linear-gradient(90deg, #e7d4ad24, transparent);
+}
+.menu-row:is(:hover, :focus-visible):not(.menu-switch) > span { transform: translateX(3px); }
+.menu-row:is(:hover, :focus-visible) svg { color: var(--bronze); }
+.menu-row.quiet { color: var(--notation); min-height: clamp(39px, 5.8vh, 48px); font-size: 16px; }
+.menu-row[data-menu="ask-surrender"]:hover { color: #edb99d; }
 .menu-rule {
-  display: block; height: 1px; margin: 9px 8px; background: var(--thread);
+  display: block; height: 1px; margin: 12px 8px;
+  background: linear-gradient(90deg, #d7bd8f5e, #e8dfcf21 70%, transparent);
 }
 .menu-confirm {
-  margin: 0 0 18px; padding: 14px 5px; border-block: 1px solid var(--thread);
-  text-align: center; color: var(--vellum); font: 400 15px/1.6 var(--font-sans);
+  margin: 0 0 20px; padding: 18px 0; border-top: 1px solid var(--thread);
+  text-align: center; color: var(--vellum); font: 400 16px/1.7 var(--font-sans);
 }
 .menu-row.grave, .menu-row[data-menu="back"] { justify-content: center; }
-.menu-row.grave { color: #ffd1bb; border-color: #c87d5e85; background: #b4533824; }
-.menu-row.grave:is(:hover, :focus-visible) { background-color: #b4533855; }
+.menu-row.grave { color: #ffd6c5; background: #a74c383b; }
+.menu-row.grave:is(:hover, :focus-visible) { background-color: #c2674852; }
 .menu-row[data-menu="back"] { margin-top: 5px; }
-#hud :is(.menu-row, .help-sheet, .archive-close) kbd {
+#hud .menu-row kbd {
+  color: var(--notation); background: none; box-shadow: none; border: 0; padding: 0;
+  font: 400 14px/1.3 var(--figures); letter-spacing: .05em;
+}
+#hud .menu-row[data-menu="resume"] kbd { color: #f7ecd8; }
+#hud :is(.help-sheet, .archive-close) kbd {
   flex: none; display: inline-flex; align-items: center; justify-content: center;
   min-width: 23px; min-height: 22px; padding: 2px 7px;
   border: 1px solid #ded0ad45; border-radius: 3px;
@@ -179,18 +213,23 @@
   .help-columns dl > div { gap: 3px; padding-block: 5px; }
 }
 @media (max-height: 635px) {
-  .menu-strip {
-    grid-template-columns: auto 1fr auto; grid-template-rows: auto minmax(0, 1fr);
-    align-items: center; padding-block: 16px 11px;
-  }
-  .menu-die { justify-self: start; margin-left: 9px; }
-  .menu-die::before, .menu-die::after { display: none; }
-  .menu-die .court-seal { width: 37px; height: 37px; }
-  .menu-title { font-size: 26px; }
-  .menu-clock { font-size: 14px; margin-right: 10px; }
-  .menu-body { grid-column: 1 / -1; align-self: stretch; margin-top: 8px; }
+  .menu-strip { --head: 65px; }
+  .menu-die .court-seal { width: 42px; height: 42px; }
+  .menu-title { font-size: 32px; }
+  .menu-clock { font-size: 15px; }
+  .menu-body { margin-top: 13px; }
+  .menu-row { min-height: 41px; }
   .menu-section { margin-top: 8px; }
   .menu-rule { margin-block: 6px; }
+}
+@media (max-height: 515px) {
+  .menu-strip { --head: 26px; }
+}
+@media (max-width: 630px) {
+  #game-menu {
+    --spine: 6vw; --page: min(332px, 88vw);
+    background: linear-gradient(90deg, #071624, #081725f5 65%, #08182787);
+  }
 }
 @media (max-width: 1000px) {
   .help-sheet { --rail: 15px; }

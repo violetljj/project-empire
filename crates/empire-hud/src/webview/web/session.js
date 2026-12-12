@@ -11,6 +11,7 @@
 
 import { createArchive } from './archive.js';
 import { seal } from './heraldry.js';
+import { mountLandscape } from './chronicle.js';
 
 const FRONT_RADIUS = 4;          // tiles: hits closer than this are one front
 const FRONT_LIFETIME = 12_000;   // ms a front stays on the alert after its last hit
@@ -218,6 +219,7 @@ export function createSession({ hudIcon, esc, send, live, onLayout }) {
     return `${String(Math.floor(s / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`;
   };
 
+  mountLandscape(menu.querySelector('.menu-strip'));
   const menuDie = document.createElement('div');
   menuDie.className = 'menu-die';
   menu.querySelector('.menu-title').before(menuDie);
@@ -275,7 +277,7 @@ export function createSession({ hudIcon, esc, send, live, onLayout }) {
     // The host pauses on its own for Esc; a click on the bar's button asks it to.
     resumeOnClose = !state?.paused;
     send({ type: 'menu', action: 'open' });
-    menuDie.innerHTML = seal(state?.civId ?? 'random', 56);
+    menuDie.innerHTML = seal(state?.civId ?? 'random', 54);
     menu.querySelector('.menu-clock').textContent = clock();
     menuBody(MENU_ROWS);
     menu.hidden = false;

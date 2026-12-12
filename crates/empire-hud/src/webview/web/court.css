@@ -45,8 +45,8 @@
 @media (min-width: 821px) {
   #top-bar { height: 52px; }
   #top-bar::before {
-    background: linear-gradient(180deg, #0c0e11eb, #100f10bc 41%, #131110a8 51px,
-      rgb(247 216 160 / .32) 51px 52px, #16110d57 52px, transparent 90px);
+    background: linear-gradient(180deg, #081019ed, #0a131dcf 41%, #0c131aa8 51px,
+      rgb(247 216 160 / .38) 51px 52px, #080d1357 52px, transparent 90px);
   }
   #top-bar .resource { height: 34px; border-radius: 0; }
   #top-bar .resource + .resource::after {

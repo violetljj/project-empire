@@ -59,8 +59,8 @@
   #command-grid .cmd-break { flex: 0 0 100%; height: 0; margin-block: -2px; }
   #command-grid .cmd-sep { display: none; }
   #command-grid .cmd-btn::before {
-    content: ''; position: absolute; inset: auto 3px 0; height: 1px;
-    background: linear-gradient(90deg, transparent, var(--deck-rule) 30% 70%, transparent);
+    content: ''; position: absolute; inset: auto 6px 0; height: 1px;
+    background: linear-gradient(90deg, transparent, #d1b98a26 40% 60%, transparent);
   }
   #command-grid .cmd-btn.cmd-kind::before {
     inset: 4px auto 5px 0; width: 1px; height: auto;
@@ -82,7 +82,7 @@
   }
   #command-grid .cmd-btn:has(.cmd-caption) .cmd-btn-title { display: none; }
   #command-grid .cmd-btn[aria-keyshortcuts]::after {
-    inset: 2px 2px auto auto; color: var(--deck-key); font: 600 11px/1 var(--figures);
+    inset: 2px 1px auto auto; color: var(--deck-key); font: 500 11px/1 var(--figures);
     letter-spacing: 0; text-shadow: 0 1px 2px #090805;
   }
 

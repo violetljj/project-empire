@@ -2,44 +2,85 @@
 // no outline, and a graver line can catch the light or cut into the surface.
 // Assemble the dies once. Updates to the command card only select a string.
 const fill = metal => 'var(--cut-' + metal + ')';
-const plate = (d, c = 'bone') => '<path fill="' + fill(c) + '" d="' + d + '"/>';
-const plane = (d, c = 'light') => '<path fill="' + fill(c) + '" stroke="none" d="' + d + '"/>';
+// One shared paint box: small reliefs in raking light, with separate ramps
+// for worn brass, forged steel, stone, wood and cloth. The SVG fragment fills
+// fall back to flat pigments outside a document (including HUD fixtures).
+const washes = {
+  bone: '#fff3ce #dfc391 #c4a177 #886446', shade: '#d8b57a #ae7746 #573529',
+  gold: '#e1ab51 #ffe7a0 #e0a843 #a56b22 #f0c069', amber: '#d48e43 #9b5425 #59301e',
+  copper: '#f3bd73 #b87742 #87502b #512c20', red: '#feaf66 #c45430 #82311f #4e231d',
+  fruit: '#ffba75 #ee7052 #af342d #681d28',
+  leaf: '#d5d683 #91a052 #465842', slate: '#b0c2cc #708398 #334658',
+  steel: '#f0f0df #abbfc7 #edf3ed #7d90a0 #435260', rock: '#fff5d9 #c7d5d3 #708297',
+  linen: '#fff4ca #dfc999 #b39563 #765638', hide: '#daa166 #a25d34 #753b28 #321f1a',
+  blue: '#cfd8c8 var(--court-accent,#76a0ae) #4b6a71 #233442', deep: '#5c655e #36444c #181d29',
+};
+const paint = c => washes[c] ? 'url(#relief-' + c + ') ' + fill(c) : fill(c);
+let palette;
+function mountPaints() {
+  if (palette?.isConnected || typeof document === 'undefined' || !document.body) return;
+  palette = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  palette.setAttribute('class','engraving-paints');
+  palette.setAttribute('aria-hidden','true');
+  palette.setAttribute('width','0');
+  palette.setAttribute('height','0');
+  palette.innerHTML = '<defs>' + Object.entries(washes).map(([c, ramp]) => {
+    const stops = ramp.split(' ').map((color, i, colors) =>
+      '<stop offset="'+i/(colors.length-1)+'" stop-color="'+color+'"/>');
+    return '<linearGradient id="relief-'+c+'" x2="58%" y2="93%">' + stops.join('') + '</linearGradient>';
+  }).join('') + '</defs>';
+  document.body.append(palette);
+}
+const plate = (d, c = 'bone') => '<path fill="' + paint(c) + '" d="' + d + '"/>';
+const plane = (d, c = 'light') => '<path fill="' + paint(c) + '" stroke="none" d="' + d + '"/>';
 const line = (d, c = 'line', w = 1.6) => '<path fill="none" stroke="' + fill(c) + '" stroke-width="' + w + '" d="' + d + '"/>';
-const disc = (x, y, r, c = 'gold') => '<circle cx="' + x + '" cy="' + y + '" r="' + r + '" fill="' + fill(c) + '"/>';
+const disc = (x, y, r, c = 'gold') => '<circle cx="' + x + '" cy="' + y + '" r="' + r + '" fill="' + paint(c) + '"/>';
 const at = (art, x, y, scale = 1, angle = 0) => '<g transform="translate(' + x + ' ' + y + ') scale(' + scale + ') rotate(' + angle + ' 16 16)">' + art + '</g>';
 const ray = n => Array.from({ length: n }, (_, i) => i * 360 / n);
 const star = plate('M16 1L19.5 12.5L31 16L19.5 19.5L16 31L12.5 19.5L1 16L12.5 12.5Z', 'gold') + plane('M16 3V16H3L13 13ZM29 16H16V29L19 19Z');
 const sun = ray(8).map(a => at(plane('M14.5 6L16 1L17.5 6Z', 'gold'), 0, 0, 1, a)).join('') + disc(16,16,9,'gold') + plane('M8 16Q10 7 18 8L13 12Z');
-const grain = line('M13 30Q20 17 15 6','gold',2.6) + plate('M16 11Q11 6 16 1Q21 6 16 11ZM16 17Q9 16 9 9Q15 10 16 17ZM17 18Q16 10 24 8Q24 15 17 18ZM16 24Q8 22 8 16Q15 16 16 24ZM16 25Q16 18 24 17Q22 24 16 25Z','gold') + plane('M11 10L14 15L11 13ZM19 15L22 10L21 14ZM15 8L16 3L17 6Z');
+const grain = line('M9 30Q18 20 17 5','gold',2.1) + plate('M17 12Q12 10 16 2Q21 8 17 12ZM16 17Q9 15 10 7Q16 11 16 17ZM18 17Q17 11 25 7Q24 15 18 17ZM14 23Q7 20 8 13Q15 16 14 23ZM15 24Q16 17 24 16Q22 23 15 24Z','gold') + line('M10 8L14 14M22 10L19 15M17 8L16 3M9 16L12 20','light',1);
 const apple = plate('M13 10Q10 4 15 3L16 8Q21 1 27 5Q24 12 16 10L16 13Z','leaf') +
-  plate('M15 11C21 7 29 9 28 17C27 24 23 30 19 30L15 29C9 33 4 24 3 18C2 10 9 7 15 11Z','red') +
+  plate('M15 11C21 7 29 9 28 17C27 24 23 30 19 30L15 29C9 33 4 24 3 18C2 10 9 7 15 11Z','fruit') +
   plane('M26 14Q28 23 20 28L16 27Q24 26 26 14Z','amber') + line('M7 17Q7 13 11 13','light',2.5);
-const log = plate('M4 13L19 3Q25 1 28 7L29 11L13 23Z','copper') + plane('M10 17L27 6L28 10L13 22Z','amber') +
-  line('M12 12L21 6','bone',1.5) + disc(9,18,6,'gold') + line('M7 20Q4 15 9 15Q13 15 11 20L9 19','amber',1.7);
-const ore = plate('M1 24L6 12L15 6L24 8L31 22L21 28L9 28Z','steel') +
-  plane('M14 7L17 16L8 25L3 23L7 13ZM18 17L24 10L30 22L21 27Z','slate') +
-  plane('M7 13L15 7L22 9L16 12ZM18 17L24 10L27 15Z') + line('M14 8L17 16L20 27M17 16L28 15','line',1.25);
+const log = plate('M4 13L19 3Q26 1 29 10L29 14L13 24Q3 25 4 13Z','hide') +
+  plane('M6 13L20 4L26 5L12 14ZM12 15L26 7L15 16Z','copper') + line('M13 20L27 11M18 19L28 13','amber',1.1) +
+  disc(9,18,6.4,'linen') + line('M7 22Q3 17 8 15Q13 14 12 20Q10 23 8 20Q7 17 10 18','amber',1.4);
+const ore = plate('M1 23L4 14L10 6L22 4L29 14L30 23L24 27L9 28Z','slate') +
+  plane('M2 22L5 14L11 7L21 5L15 13L9 25ZM17 15L22 8L28 14L24 18Z','rock') +
+  plane('M5 14L11 7L20 5L13 9ZM10 21L15 13L20 9L16 15ZM17 16L24 18L25 21ZM2 23L9 25L9 27Z','steel') +
+  plane('M16 16L23 21L24 26L11 27ZM24 19L28 15L30 22L26 24Z','deep');
 const ingot = plate('M2 20L5 11L18 7L27 10L30 18L14 24Z','gold') +
   plane('M14 18L26 12L29 18L14 23Z','amber') + plane('M6 12L18 8L25 10L14 14Z') + line('M5 12L14 15L27 10M14 15V23','amber',1.3);
-const people = plate('M18 27V18Q19 15 25 16Q31 17 31 26Z','blue') + disc(23,10,4.5,'shade') +
-  plate('M2 29Q2 18 12 17Q22 18 23 29Z') + plane('M12 18L16 25L18 20Q21 22 22 28H10Z','gold') +
-  disc(12,10,6,'bone') + plane('M7 10Q9 5 15 6L11 8L10 12Z');
+const people = plate('M17 29V22L20 18L18 12Q17 5 24 5Q29 6 29 13L27 18L31 24V28Z','rock') +
+  plane('M25 7L27 13L25 17L28 19L31 27L23 24Z','slate') +
+  plate('M1 27L3 21L9 17L6 12Q4 4 11 3Q18 1 19 8L20 12L18 13L17 17L14 17L15 19Q23 21 23 29L5 30Z','bone') +
+  plane('M7 11Q5 3 12 4L17 5L13 7L12 14L15 18L9 16Z','hide') + plane('M2 26L10 19L19 22L23 29H4ZM13 7L17 6L18 12L14 10Z','gold') + line('M5 23L11 20L17 23M15 7L17 8','light',1.5);
 const goods = {
-  food: at(apple,0,0,.97) + at(grain,15,4,.54,24),
-  wood: at(log,1,0,.96,-4) + at(log,2,8,.92,5),
-  gold: at(ingot,10,12,.7) + at(ingot,0,13,.74) + at(ingot,3,-1,.81) + at(star,19,0,.37),
-  stone: ore + at(ore,16,18,.44), pop: people,
+  food: at(grain,7,1,.87,13) + plate('M3 18Q1 9 7 9L13 11Q21 6 24 14Q27 20 20 28Q18 31 13 29Q7 32 3 22Z','fruit') +
+    plane('M12 13Q3 9 2 5Q12 3 13 10Q13 3 19 2L15 9Z','leaf') + plane('M6 23Q13 30 21 19L19 26L14 28L9 27Z','red')+
+    line('M7 19Q6 15 11 14M22 9L25 4','light',1.7),
+  wood: at(log,0,0,.91,-5)+at(log,2,7,.95,4)+line('M15 8Q21 10 23 20','gold',1.9),
+  gold: plate('M2 12V24C4 30 22 31 24 24V12Z','gold') + line('M3 17Q11 22 20 18M3 21Q11 26 20 22M3 25Q11 30 21 26','amber',1.55) +
+    plate('M2 12C2 6 23 6 23 12C23 18 2 18 2 12Z','gold') + disc(21,12,9.7,'gold')+disc(21,12,7.4,'amber')+
+    plane('M16 15L19 12L17 9L20 7L24 8L23 11L25 13L22 14L24 17H17Z','gold') + line('M14 9Q16 4 22 4M5 11L10 10','light',1.6),
+  stone:ore+at(ore,15,16,.49), pop:people,
 };
 const shield = plate('M3 6Q10 6 16 2Q22 6 29 6L27 19Q25 26 16 31Q7 26 5 19Z','gold') +
   plate('M7 9L16 6L25 9L24 18Q23 23 16 27Q9 23 8 18Z','blue') +
-  plane('M16 7V26Q22 22 23 17L24 10Z','deep') + plane('M6 7L15 4L10 7L6 16Z') + at(star,10,10,.38);
+  plane('M16 7V26Q22 22 23 17L24 10Z','deep') + plane('M6 7L15 4L10 7L6 16Z') +
+  line('M16 7V25M8 13L23 13','gold',2.45)+disc(16,13,3.7,'gold')+disc(15.5,12.5,1.7,'steel');
 const sword = plate('M10 19L22 5L30 2L28 10L14 23Z','steel') + plane('M12 19L24 5L28 4L13 21Z') +
   plate('M5 14L10 15L18 23L18 28L14 25L11 23L7 28L4 25L9 20Z','gold') + disc(5,27,3,'copper');
-const pennant = plate('M8 5Q15 1 21 6L30 5L25 11L29 17Q23 19 18 16Q12 13 8 16Z','gold') +
-  plane('M11 7Q17 4 21 9L25 9L20 13Q15 10 11 13Z','blue') +
-  line('M7 5V29','bone',2.8) + disc(7,4,2.3) + line('M2 29H14','gold',2.5);
-const bell = plate('M4 24Q9 21 8 14Q8 7 14 6L14 3H18V6Q24 7 24 14Q23 21 28 24L27 26H5Z','gold') +
-  plane('M21 10Q20 21 24 23H15L19 17Z','amber') + line('M11 17Q10 10 15 9','light',2.4) + line('M7 22H25','amber') + plate('M12 26H20Q19 33 12 26Z');
+const pennant = plate('M6 6Q11 2 18 4L23 7L31 5L27 12L30 18Q26 21 21 19L14 16L7 18Z','gold') +
+  plane('M8 7Q13 3 18 6L22 9L28 7L25 12L28 17L23 18L15 14L7 16Z','blue')+
+  plane('M14 5Q18 5 21 10L19 15L15 13ZM23 10L26 9L24 12L27 17L22 17Z','deep')+
+  line('M6 3L8 30','copper',3.2)+line('M5 4L7 29M9 6L14 5L20 7M10 16L15 15L22 18','bone',1.45)+disc(6,3,2.5)+
+  plate('M1 30L5 26L10 25L16 28L14 30Z','rock');
+const bell = disc(13,5,4,'gold')+disc(13,5,1.7,'hide')+plate('M5 28L4 25Q10 23 6 16Q5 9 12 7Q20 4 23 13Q25 20 29 20L30 23Q20 29 5 28Z','gold') +
+  plane('M16 7Q22 8 23 16L26 20L18 22Q21 15 16 7ZM7 17L10 23L7 24Z','amber')+
+  plate('M6 27Q22 22 29 23Q23 30 6 27Z','hide')+disc(19,28,2.65)+
+  line('M8 14L12 10L18 9M7 18Q8 23 12 24L25 20','amber',1.35)+line('M9 17Q9 12 13 12M6 26L15 23L27 20','light',1.65);
 const cross = line('M6 6L26 26M26 6L6 26','bone',4.2);
 const aim = disc(16,16,11,'blue') + disc(16,16,7,'deep') + disc(16,16,3,'gold') + line('M16 1V9M16 23V31M1 16H9M23 16H31','bone',2.6);
 const bag = plate('M12 11L8 3L16 5L22 3L20 11Q31 20 27 26Q24 31 16 30Q5 31 4 24Q3 18 12 11Z','gold') +
@@ -55,14 +96,18 @@ const person = plate('M4 29L6 21L12 17V10L17 7L22 10L20 17L27 22L29 29Z','blue')
   line('M11 12L16 12M20 12H22','line',1.8) + line('M10 20L17 26L22 20','gold',2.3);
 const hat = plate('M3 11L8 8L10 4L22 4L24 8L30 11L29 12H4Z','gold') +
   plane('M9 9L12 5L19 5L15 9Z') + line('M9 9H24','amber');
-const worker = plate('M3 29L5 23L12 19H20L27 23L29 29Z','blue') +
-  plane('M6 24L11 22L17 29H12ZM21 21L23 22L20 29H16Z','gold') +
-  plate('M9 11L22 10L21 14L23 17L21 18L20 21L16 22L12 19L9 18Z') +
-  plane('M10 12L20 13L16 15L14 18L16 21L12 18L10 17Z','shade') +
-  line('M18 15H20M12 11L12 15','deep',1.5) + hat;
-const horse = plate('M7 30Q17 23 15 16L10 18L5 22L1 18L9 8L9 3L14 6L18 2V6Q28 7 30 28Z') +
-  plane('M16 7Q23 12 19 25L12 29L28 27L23 11Z','blue') + plane('M23 9L27 18L25 18L28 26L29 23L27 14Z','gold') +
-  line('M5 14L10 18L18 9M10 18L17 23','amber',1.9) + disc(11,11,1.2,'line');
+const worker = plate('M2 29L4 24L11 20L18 18L27 22L30 30L19 31L10 29Z','blue') +
+  plane('M2 28L5 24L11 21L16 29L8 27ZM13 21L20 18L25 21L18 24Z','slate')+line('M8 22L14 28L22 21L27 23','gold',2.2) +
+  plate('M7 12L21 10L23 16L20 19L20 22L14 25L9 21L8 18L6 17L8 14Z','linen')+
+  plane('M8 13L21 11L23 15L20 20L17 20L16 15L14 15L13 19L9 19L11 17L11 14Z','hide')+line('M8 14L11 14M13 21L16 19','deep',1.1) +
+  plate('M1 14L7 9L9 5L17 2L22 7L29 9L28 12L13 15Z','gold') + plane('M6 11L15 4L12 9ZM3 13L7 11L21 9Z') +
+  line('M8 10L22 7M8 14L26 12','amber',1.75)+line('M11 6L17 3L20 6M2 13L8 11','bone',1.25);
+const horse = plate('M7 30Q15 21 14 17L10 18L6 23L3 22L1 18L8 9L8 3L13 6L17 1L17 6Q26 5 30 23L30 29L23 28L17 31Z','hide') +
+  plane('M2 18L10 7L14 8L15 5L15 9L18 12L16 15L13 16L12 13L6 19ZM10 29Q18 21 16 16L19 15Q24 22 14 29Z','shade') +
+  plane('M14 7Q24 0 30 14L26 12L31 23L28 21L30 29L24 25Q22 10 14 7Z','deep') +
+  line('M18 6Q24 5 28 12M21 9Q25 13 26 18L29 20M27 22L29 27','linen',1.45)+plane('M3 17L9 9L11 9L6 16L8 19L5 22Z','linen') +
+  line('M6 14L10 18L17 9M10 19Q17 25 25 22','amber',2.5)+line('M6 14L10 17L17 8M10 19Q17 24 25 21','gold',1.25)+
+  disc(10,18,1.95)+disc(11,11,1.4,'line')+line('M4 18L5 18','line',1.45);
 const wheel = disc(16,16,13,'amber') + disc(16,16,10,'deep') + line('M6 16H26M16 6V26M9 9L23 23M23 9L9 23','bone',2.1) + disc(16,16,3);
 const crown = plate('M3 7L10 14L16 3L22 14L29 7L26 25H6Z','gold') + plane('M6 12L10 17L16 8L21 17L26 12L24 20H8Z','amber') +
   line('M7 22H25','light',2.2) + disc(16,16,2.4,'blue') + disc(4,7,1.9) + disc(28,7,1.9);
@@ -77,9 +122,10 @@ const tent = plate('M1 27L13 6L15 2L18 6L22 10L31 27Z') + plane('M16 6L29 26H18Z
   plane('M9 26L15 12L19 26Z','deep') + line('M2 28H30M12 5H20','amber',2.3);
 const hammer = plate('M3 25L17 11L21 15L7 29Z','copper') + plate('M9 8L16 3L26 10L29 17L24 19Z','steel') +
   plane('M10 8L16 4L23 10L19 13Z') + line('M14 8L18 11','gold',2.2);
-const tower = plate('M7 28L9 13L5 10V4H10V7H14V3H18V7H22V4H27V10L23 13L25 28Z') +
-  plane('M18 9H26L22 13L24 27H18Z','shade') + plane('M13 28V21Q16 16 19 21V28Z','deep') +
-  line('M6 10H26M6 28H26','gold',2.1) + line('M12 14H14M18 14H20');
+const tower = plate('M6 29L9 14L4 11V4L9 5L10 8L14 9V5L19 4V8L23 7V3L28 2V11L25 14L27 27L17 30Z','rock') +
+  plane('M5 6L8 6L9 9L15 10L16 6L17 12L6 11ZM10 14L17 15L17 29L7 27Z','linen') +
+  plane('M18 11L27 9L26 12L24 14L26 26L18 29Z','slate')+plane('M9 28L10 20Q13 16 15 21V29ZM20 16L23 15V21L21 22Z','deep')+
+  line('M5 11L17 13L27 10M9 15L17 16L24 14M17 6V12M18 27L26 24','gold',1.55);
 const formation = points => points.map(([x,y]) => plate('M'+x+' '+(y-4)+'l4 4l-4 4l-4 -4Z', y<12?'gold':'bone')).join('');
 const flagPin = plate('M16 31L6 16Q1 3 16 2Q31 3 26 16Z','gold') + disc(16,12,6,'deep') + disc(16,12,3,'bone');
 const tree = plate('M13 29V24H3L9 16H5L11 9H9L16 1L23 9H21L27 16H23L29 24H19V29Z','leaf') + plane('M16 5L20 9H17L23 15H18L25 22H16Z','deep') + line('M16 20V30','copper',3);
@@ -91,9 +137,10 @@ const horn = plate('M2 12H8L17 5V27L8 20H2Z') + plane('M10 13L16 8V25L10 19Z','g
 const snow = ray(6).map(a => at(line('M16 16V2M12 6L16 10L20 6','steel',2.3),0,0,1,a)).join('') + disc(16,16,3,'light');
 const controls = {
   ...goods, aim, sword, shield, bell, patrol, carry:bag, vision:watch, rally:pennant, close:cross, check:checkmark,
-  move:at(arrows,4,4,.8,-39), attackMove:at(arrows,8,8,.74)+at(sword,0,1,.82),
+  move:at(arrows,4,4,.8,-39), attackMove:plate('M7 18L18 16L18 10L31 19L21 30L20 25L10 26Z','fruit')+
+    plane('M11 19L19 17L19 12L29 19L17 19L12 22Z','gold')+line('M20 12L29 19L22 27','gold',1.8)+at(sword,0,0,.83),
   attackGround:at(aim,0,7,.76)+at(arrows,10,2,.58,137), stop:plate('M9 3H23L29 9V23L23 29H9L3 23V9Z','red')+line('M8 16H24','bone',4),
-  garrison:at(tower,5,0,.95)+at(arrows,0,13,.62), defend:shield+at(chevron,6,5,.62), shelter:tent+at(shield,16,15,.48),
+  garrison:at(tower,5,0,.95)+plate('M1 18H11V13L21 20L11 28V24H1Z','gold')+plane('M2 19H12V15L19 20L2 21Z'), defend:shield+at(chevron,6,5,.62), shelter:tent+at(shield,16,15,.48),
   campPack:at(tent,2,7,.85)+at(chevron,6,0,.62), campUnpack:at(tent,2,7,.85)+at(chevron,6,-1,.62,180),
   rebuild:hammer, trade:rows,
   ecoTab:at(grain,-1,2,.9,-22)+at(grain,5,2,.89,22), milTab:at(sword,2,2,.9,90)+sword, techTab:book,
@@ -120,49 +167,67 @@ const controls = {
   dice:plate('M2 10L16 3L30 10V23L16 30L2 23Z')+plane('M16 16L29 11V22L16 29Z','gold')+line('M2 10L16 16L30 10M16 16V29')+disc(16,10,2,'deep')+disc(8,19,2,'deep')+disc(21,22,1.5,'deep')+disc(26,16,1.5,'deep'),
 };
 
-
 // Architectural vignettes, seen from just above the lintel. The main identifying
 // shape (mill sail, gable, sheaf, arcade, palisade) occupies the whole die.
 const foot = line('M3 28H29','gold',2.3);
-const cottage = plate('M5 14L15 6L27 15V28H5Z') + plane('M19 11L27 16V27H19Z','shade') +
-  plate('M22 4H26V15H22Z','copper') + plate('M1 15L14 3L18 3L31 15L26 17L16 8L6 17Z','blue') +
-  line('M4 14L15 4H18L27 13','gold',1.7) + plane('M12 28V21Q15 16 18 21V28ZM21 18H25V22H21ZM7 18H10V22H7Z','deep') + foot;
+const cottage = plate('M3 25L5 15L11 5L27 11L28 25L14 30Z','hide') + plane('M5 16L11 8L16 16L15 28L5 25Z','linen') +
+  plane('M17 17L27 14L27 24L17 27Z','shade') + line('M4 16L16 19L27 16M11 9V17M17 17L16 28M18 19L26 24','line',1.35) +
+  plate('M1 16L10 5L22 3L31 14L17 18L10 8L3 18Z','red') + plane('M12 6L22 4L29 13L18 16Z','red') +
+  line('M2 16L10 5L23 3M11 5L18 16M16 10L25 8M18 13L27 11','copper',1.25)+plate('M19 8V2L23 1V9Z','rock')+
+  plane('M7 26V21Q9 18 12 21V27Z','hide') + plane('M21 20L25 19V23L21 24Z','gold')+line('M5 15L11 7M12 11L15 16M19 3H23','light',1.1);
 const shutters = line('M6 26V14M11 26V14M21 26V14M26 26V14','bone',3.6) + line('M7 26V15M22 26V15','shade',1.3);
 const pediment = plate('M1 13L16 3L31 13Z','gold') + plane('M8 11L16 6L24 11Z','deep') + line('M3 14H29','bone',2);
 const arcade = shutters + pediment + line('M5 26H27M2 29H30','gold',2.2);
-const town = plate('M2 26V17L7 12H25L30 17V26Z','shade') + line('M2 17H30','gold',2.5) +
-  plate('M9 27V11H23V27Z') + plate('M6 12L16 3L26 12Z','blue') + disc(16,13,2.1) +
-  plane('M13 27V20Q16 16 19 20V27ZM4 20H7V24H4ZM25 20H28V24H25Z','deep') + at(pennant,13,0,.42) + foot;
+const town = plate('M2 26V15L10 8L25 9L30 14L29 25L17 29Z','rock') + plate('M1 16L7 9L23 8L31 14L16 18Z','blue')+
+  plane('M3 17L16 18L15 28L3 25Z','linen') + plate('M9 28V13L22 11V28L15 30Z','linen')+
+  plane('M16 12L22 12V27L16 29ZM5 21H7V25H5ZM24 19H27V24H24Z','slate')+
+  plate('M6 14L13 6L18 6L25 13L15 16Z','blue')+plane('M10 28L11 21Q13 18 15 21V29Z','deep')+
+  line('M1 16L7 17M7 14L15 16L24 13M23 16L30 14M17 20L21 19M18 25L21 24','gold',1.6)+at(pennant,12,0,.47);
 const fort = at(tower,-2,5,.74) + at(tower,10,5,.74) +
   plate('M10 28V11L16 6L22 11V28Z','gold') + plate('M7 12L16 4L25 12Z','blue') +
   plane('M13 28V21Q16 16 19 21V28Z','deep') + line('M13 14H19','bone',1.8) + foot;
 const barn = plate('M3 27V16L7 9L16 4L25 9L29 16V27Z','copper') + plate('M9 28V16H23V28Z','deep') +
   line('M1 16L6 8L16 3L26 8L31 16','gold',2.6) + line('M9 16L23 27M23 16L9 27M12 11H20','bone',1.9) + foot;
-const field = plate('M1 18L17 11L31 17L16 30Z','amber') + line('M5 20L23 13M10 24L27 15M15 28L30 17','gold',2.4) +
-  at(grain,0,2,.79,-22) + at(grain,12,1,.65,16);
-const mill = plate('M6 29L10 13L16 6L22 13L26 29Z') + plane('M16 11L21 15L25 28H16Z','shade') + line('M16 24V28','deep',4) + foot +
-  [0,90,180,270].map(a=>at(plate('M15 16L11 8L15 1L18 2L17 16Z','gold')+line('M16 15V3','bone',1.4),0,-1,1,a+38)).join('') + disc(16,15,3.2,'deep');
+const field = plate('M1 19L15 11L31 17L18 30L1 25Z','hide') + plane('M2 19L15 12L30 17L17 26L3 23Z','leaf') +
+  line('M5 23L20 14M11 25L25 16M16 27L29 18','amber',1.6)+line('M3 21L17 13M8 24L23 15M14 26L27 17','gold',1.6) +
+  at(grain,-2,2,.84,-17)+at(grain,6,0,.8,14)+line('M4 13L14 16L20 12','copper',1.6);
+const mill = plate('M8 28L11 12L17 7L23 11L27 28Q20 31 8 28Z','linen')+plane('M19 13L23 11L26 28L21 29Z','shade')+
+  plate('M9 12Q14 7 17 3L26 10L21 13Z','red')+line('M13 20L24 19M17 23V28','line',2.1) +
+  [0,90,180,270].map(a=>at(plate('M15 17L13 14L9 2L16 1L17 15Z','linen')+line('M14 13L11 3L15 2M12 8L15 7','light',1.7)+line('M16 15L16 1','copper',1.9),.9,.9,.94,a+36)).join('') +
+  disc(16,16,3.4,'hide')+disc(15.6,15.6,1.8);
 const trestle = plate('M1 9L29 5L31 10L2 14Z','gold') + line('M5 12L4 27M26 10L27 27','copper',3.4);
-const timber = at(tree,12,0,.65)+at(trestle,0,-1)+disc(10,24,4.5,'copper')+disc(21,24,4.5,'copper')+disc(15.5,17,4.5)+line('M9 24H11M20 24H22M15 17H17','amber',1.9);
-const mine = plate('M1 26L5 14L13 4L23 6L31 25Z','slate') + plane('M6 15L14 5L20 7L15 13L21 11L28 20Z','steel') +
-  plate('M8 26L11 15H21L24 26Z','line')+line('M8 26L10 15H22L24 26M7 14H25','gold',2.4)+line('M14 22L10 29M18 22L22 29','bone',2.1);
-const market = plate('M5 27V11H27V27Z','deep') + line('M6 15V26H26V15','copper',3.3) + line('M4 23H28','gold',3.3) +
-  plate('M2 13L7 5H25L30 13V16Q26 20 23 15Q19 21 16 15Q12 20 9 15Q5 20 2 16Z') +
-  plane('M10 6H14L13 15Q11 18 8 15ZM18 6H22L24 15Q22 18 19 15Z','blue')+line('M6 5H26','gold',2);
+const timber = at(tree,13,0,.57)+plate('M4 25L5 12L23 8L26 22Z','deep')+line('M5 12V25M24 10L26 24','copper',3) +
+  plate('M1 14L9 5L23 6L30 12L16 16Z','slate')+plane('M10 6L22 7L28 11L16 14Z','shade')+
+  line('M2 14L9 5L16 15L29 12M10 9L22 8','bone',1.5)+at(log,2,12,.64)+at(log,12,12,.68)+at(log,6,8,.6);
+const mine = plate('M1 25L3 16L10 6L18 3L25 9L31 25L22 27Z','rock') +
+  plane('M1 24L8 12L14 9L17 4L24 17L29 19L31 26L22 25Z','slate') + plane('M5 14L10 7L16 5L9 12ZM21 8L27 14L25 15Z')+
+  plate('M5 25L8 14L19 10L24 24Z','line')+line('M6 25L9 13L19 12L23 25M6 13L22 11','copper',3)+
+  line('M7 12L21 10M11 22L6 30M17 21L18 29','bone',1.45)+plane('M11 20L13 15L15 22L11 23Z','gold')+at(ore,19,18,.38);
+const market = plate('M4 26L4 11L27 10L28 24L15 29Z','deep')+line('M5 15L5 25M17 12L17 25M26 14L27 22','copper',2.6)+
+  plate('M2 20L16 22L29 19V25L16 29L2 26Z','hide')+line('M3 20L16 22L29 19M4 24L16 26L28 23','gold',1.65)+
+  plate('M1 14L7 4L24 3L31 12L30 15L26 14L22 17L18 15L14 17L10 15L6 16L3 14Z','linen')+
+  plane('M8 5L11 5L9 14L6 15L4 13ZM15 5L18 5V14L15 16L13 15ZM21 4L24 4L29 13L25 13Z','red')+line('M6 5L24 3M2 12L18 14L30 11','gold',1.45);
 const waves = line('M2 26Q6 23 10 26Q14 29 18 26Q22 23 26 26L30 26','steel',2.3);
-const ship = plate('M1 18L10 20H24L31 16L26 25H6Z','gold') + line('M15 2V20','bone',2) +
-  plate('M16 3Q25 9 26 16L16 18Z') + plate('M12 5L12 17L3 16Z','blue') + waves;
-const dock = line('M4 13V28M16 13V28M27 13V28','copper',3.2) + plate('M2 15L9 7H22L30 15L28 18H3Z','gold') +
-  line('M8 10H23M5 14H27','amber') + at(pennant,11,0,.54) + waves;
+const ship = plate('M1 17L12 19L22 18L31 14L27 24L17 27L6 26Z','hide')+line('M1 17L13 20L24 18L30 15M6 23L17 24L26 21','gold',1.6)+
+  line('M13 2L14 19','bone',1.8)+plate('M13 3L24 6Q29 11 26 15L16 17Q18 11 13 3Z','linen')+
+  plane('M15 5L21 7L24 12L23 15L18 16Z','light')+plate('M11 6L11 17L2 15Z','red')+
+  line('M19 5Q23 10 22 15M5 14L11 7','copper',1.4)+waves;
+const dock = plane('M1 23L14 17L30 20L23 29L7 29Z','slate')+line('M6 15L6 26M19 18L20 29M29 12L29 23','shade',3.2) +
+  plate('M3 18L16 11L30 15L18 23Z','copper') + line('M8 16L21 21M12 13L25 19M4 18L18 22','gold',1.4)+
+  line('M13 2L13 18','bone',1.9)+plate('M14 2Q23 5 25 13L14 15Q17 8 14 2Z','linen')+plane('M2 13L11 5L10 14Z','red')+
+  line('M2 25L8 27L13 25M19 27L24 25L30 26','steel',2.1);
 const fire = plate('M15 30C4 28 2 16 9 9Q9 15 13 16C11 9 18 7 16 1Q24 4 22 15L26 10C30 17 29 27 19 30Z','red') +
   plane('M16 29C11 27 10 22 16 16Q16 20 21 19Q24 24 19 29Z','gold');
-const anvil = plate('M2 10L14 12V9H30V16L22 18Q18 23 26 26V29H8V26L13 23V19Q6 18 2 10Z','steel') +
-  plane('M14 13H29V16L21 17L17 22L14 23Z','slate') + line('M5 12H15M15 10H29','light',2) + at(star,3,0,.38) + line('M9 27H25','gold',2);
-const keep = plate('M10 28L11 17H21L23 28Z','shade')+plate('M7 17V10H25V17Z')+plate('M4 10L16 2L28 10Z','blue')+
-  plane('M10 11H14V15H10ZM18 11H22V15H18ZM14 28V21H18V28Z','deep')+line('M6 17H26M7 28H25','gold',2.3);
+const anvil = plate('M1 11L10 12L14 9L30 11L28 17L22 18Q18 22 26 25L27 29L8 28L9 24Q14 22 12 19Q6 18 1 11Z','slate') +
+  plane('M2 12L11 13L16 11L29 12L23 15L18 19L16 23L11 26L16 25L23 26L25 28L9 27L14 23L14 18Z','steel') +
+  line('M3 11L11 12L15 10L29 11M9 26L20 25','light',1.35) + at(hammer,3,0,.51,78);
+const keep = plate('M7 29L10 12L22 11L25 27L15 30Z','hide') + line('M9 27L21 15M11 15L23 26M15 16L15 29','shade',2.4) +
+  plate('M5 15V9L23 6L27 13L26 17L16 19L6 17Z','deep')+line('M6 11V17L16 19L26 17V11M16 11V18','copper',2.4)+
+  plane('M4 10L12 3L22 2L30 9L16 12Z','blue') + plane('M4 10L12 3L16 12Z','steel') +
+  line('M3 10L16 12L29 9M4 16L16 18L28 15M9 12V15M21 12V15','gold',1.55);
 const archery = line('M5 29L14 10M27 29L19 8','gold',3.2) + disc(16,13,11,'bone') + disc(16,13,7,'red') + disc(16,13,3);
-const pickets = [0,1,2,3,4].map(i=>at(plate('M1 28V10L4 4L7 10V28Z',i%2?'gold':'bone'),i*6,0)).join('') +
-  line('M2 14H30M2 23H30','amber',2.4);
+const pickets = [0,1,2,3,4].map(i=>at(plate('M1 27V10L4 4L7 10V26Z','copper')+plane('M2 10L4 5V25L2 26Z','linen'),i*5.8,2-i*.8,1+(i%2)*.035)).join('') +
+  line('M2 16L30 12M2 24L30 20','hide',3.3)+line('M2 15L29 11M2 23L29 19','gold',1.2);
 const wall = plate('M2 27V6H8V11H13V6H19V11H24V6H30V27Z','shade') +
   plane('M3 7H7V12H14V7H18V12H25V7H29V18H3Z') + line('M3 18H29M12 12V18M21 12V18M8 19V26M17 19V26M26 19V26','amber') + foot;
 const arch = plate('M8 29V19Q16 6 24 19V29Z','gold') + plane('M12 29V20Q16 12 20 20V29Z','deep');
@@ -176,8 +241,11 @@ const palisade = at(pickets,0,1,.98);
 const store = at(barn,0,1,.99) + at(grain,10,9,.68,18);
 const rail = line('M4 30L14 12M28 30L18 12','steel',2.8) + line('M11 18H21M8 23H24M5 28H27','gold',2.4);
 const railDepot = rail + at(barn,6,-1,.64);
-const beacon = at(tower,2,7,.85) + at(fire,7,0,.57);
-const camp = tent + at(pennant,13,0,.5);
+const beacon = at(tower,2,6,.84) + at(fire,7,0,.57);
+const camp = line('M2 27L12 9M22 10L31 25','shade',1.2)+plate('M3 26L12 8L22 9L30 25L16 29Z','linen')+
+  plane('M12 9L20 12L29 24L17 28Z','red')+plane('M6 26L12 14L16 28ZM17 11L24 25L20 26Z','deep')+
+  plane('M3 25L12 10L7 25ZM13 11L17 26L15 24Z')+line('M12 10V2M5 26L17 28L30 24','gold',1.6)+
+  plate('M12 2Q19 4 24 2L21 5L24 7Q18 6 12 8Z','red');
 const guild = at(arcade,-1,1,1) + at(wheel,15,14,.52);
 const estate = at(cottage,1,2,.89) + at(tree,11,3,.69);
 const basilica = at(tower,-2,6,.77) + at(tower,10,6,.77) + at(dome,4,0,.76) + foot;
@@ -185,7 +253,7 @@ const gate = wall+arch;
 const buildings = {
   house:cottage, town_center:town, farm:field, mill, lumber_camp:timber, mining_camp:mine, granary:store,
   dock, market, neutral_market:market, monastery:steeple, university:arcade, blacksmith:anvil,
-  barracks:camp, archery_range:archery, stable:at(barn,0,5,.88)+at(horse,6,-1,.78), siege_workshop:at(trestle,0,0,.96)+at(wheel,8,10,.67),
+  barracks:camp, archery_range:archery, stable:at(barn,0,5,.88)+at(horse,6,0,.78), siege_workshop:at(trestle,0,0,.96)+at(wheel,8,10,.67),
   castle:fort, outpost:keep, watch_tower:at(keep,0,2,.95)+at(watch,9,-2,.54), keep_tower:tower,
   palisade_wall:palisade, stone_wall:wall, palisade_gate:pickets+arch, stone_gate:gate, field_stakes:at(pickets,2,2,.86,14),
   harbor_fort:at(fort,1,0,.92)+waves, wonder:at(basilica,0,2,.98)+at(star,9,0,.44),
@@ -195,12 +263,12 @@ const buildings = {
   caravanserai_palace:at(gate,1,5,.9)+at(dome,5,-1,.72), chapter_house:at(steeple,0,2,.96)+at(book,13,14,.59),
   estate_manor:estate, guild_hall:guild, imperial_academy:at(arcade,0,3,.93)+at(crown,8,0,.5),
   iron_rail_depot:railDepot, timber_rail_depot:railDepot+at(log,0,7,.51),
-  jousting_arena:at(camp,0,4,.91)+at(horse,8,7,.76), khan_ger_fort:at(dome,0,2,.95)+at(pennant,13,0,.62),
+  jousting_arena:at(camp,0,4,.91)+at(horse,8,7,.76), khan_ger_fort:at(dome,0,2,.95)+at(pennant,12,.5,.62),
   madrasa_dome:dome, mead_hall:at(barn,0,2,.96)+at(grain,16,6,.59),
   oasis_well:at(trestle,0,0,.95)+at(wall,5,10,.7)+waves, obsidian_forge:anvil+at(fire,13,0,.55),
-  olive_estate:estate+at(apple,15,11,.56), ovoo_pasture:field+at(pennant,8,-1,.63), sun_pyramid:step,
-  pagoda_beacon:at(keep,0,5,.92)+at(keep,5,-1,.69), runestone_circle:at(ore,0,5,.9)+at(star,8,1,.6),
-  steppe_pasture:field+at(horse,7,-1,.59), steppe_slaughter_site:tent+at(apple,13,13,.63),
+  olive_estate:estate+at(apple,15,11,.56), ovoo_pasture:field+at(pennant,8,.25,.63), sun_pyramid:step,
+  pagoda_beacon:at(keep,0,4,.9)+at(keep,5,-1,.69), runestone_circle:at(ore,0,5,.9)+at(star,8,1,.6),
+  steppe_pasture:field+at(horse,7,0,.59), steppe_slaughter_site:tent+at(apple,13,13,.63),
   stone_bastion:fort+at(shield,10,12,.49), theodosian_bastion:wall+at(tower,8,-1,.72), terraced_vineyard:field+at(tree,9,0,.67),
   theme_barracks:camp+at(shield,15,12,.55), trade_waystation:at(cottage,0,0,.93)+at(rows,11,10,.66),
   treasury_vault:at(gate,0,1,.95)+at(goods.gold,10,10,.67), war_camp:camp+at(shield,1,11,.59),
@@ -213,17 +281,24 @@ Object.assign(controls, {home:cottage, castle:fort, lobby:arcade, fieldStakes:pi
 
 // Portraits on order caps, distinguished by the outline of a cap, shoulder
 // wrap, crest or mount. The full-size selection portraits use their own art.
-const helm = plate('M4 27L7 17Q3 5 16 3Q29 4 27 18L29 26L20 30L16 26L12 30Z','steel') +
-  plane('M16 4Q24 4 26 16L25 20L28 25L21 28L17 23Z','slate') +
-  plane('M8 14L16 16L25 14L22 19L18 20L16 25L13 20L9 19Z','line') +
-  line('M15 5V13L16 21M7 13Q15 15 26 12','gold',2.6)+line('M9 10L12 6','light',2);
-const hood = plate('M3 28L8 17L7 12Q8 4 20 2L18 5Q28 11 23 20L30 27L17 31Z','blue') +
-  plane('M15 7Q23 12 22 20L17 25L10 20L9 14Z','deep') +
-  plate('M10 14L15 10L21 15L19 20L15 22L11 20Z') + line('M11 16H16M19 16H20') + line('M7 24L16 29L25 24','gold',2);
+const helm = plate('M4 25L7 15L4 12Q5 3 14 2Q27 1 27 15L26 18L30 25L21 30L15 25L11 29Z','slate') +
+  plane('M5 12Q6 3 15 3Q24 3 26 12L19 14L14 13ZM21 15L24 15L25 20L28 24L24 26Z','steel') +
+  plane('M5 13L14 15L22 13L17 19L11 24L12 19L6 17Z','line') + plate('M14 17L22 14L21 20L16 26L12 24Z','steel') +
+  line('M5 12L12 14L26 11M10 5L9 12L8 20M6 22L9 24M17 25L21 28','gold',1.9)+disc(22,13,2.1,'gold')+line('M7 9L11 5L16 4','light',1.4);
+const hood = plate('M2 27L7 19L5 12L9 6L19 2L25 7L24 12L22 18L29 24L30 29L13 31Z','leaf') +
+  plane('M9 7L18 3L12 9L10 12L6 15ZM7 22L16 26L25 22L21 26L11 28Z','linen')+
+  plane('M6 15L12 10L17 9L21 16L17 21L9 22ZM17 7L23 6L22 16ZM16 28L26 25L29 29L18 30Z','deep') +
+  plane('M7 18L10 14L16 13L14 17L16 16L14 20L10 21L10 19Z','copper')+
+  line('M6 16L8 12L13 8L18 6M4 26L7 24L13 29L22 21','gold',1.7) + disc(17,25,2,'gold');
 const plume = plate('M8 10Q7 0 21 1Q30 2 31 10Q27 6 24 9Q18 4 14 11Z','red') + line('M11 7Q15 1 24 5','gold',1.7);
-const quiver = plate('M20 12L27 1L26 7L31 4L26 13L22 15Z','gold') + plate('M18 27L22 11L30 14L25 28Z','copper') + line('M23 14L28 16','bone',2.1);
+const quiver = plate('M19 28L21 12L29 14L26 29Z','hide')+line('M22 15L27 16M24 13L26 4M26 12L30 6','gold',1.85)+
+  plane('M24 8L24 3L28 1L27 7L25 10ZM27 10L29 5L31 4L31 9Z','linen');
 const archer = quiver + at(hood,-1,2,.92);
-const knight = horse + plate('M9 9L12 5L19 7L18 13L14 17L11 13Z','steel') + line('M12 8L16 11L14 14','gold',2.1);
+const knight = horse + plate('M21 8Q29 8 31 18L29 17L31 27L19 31L13 27Q25 20 16 10Z','slate') +
+  plane('M21 10L28 15L23 14L24 18L28 20L24 20L23 24L27 26L20 26L19 29L15 27L21 21Z','steel')+
+  line('M19 10Q28 16 21 29M22 16L29 17M23 21L29 22M20 26H29','gold',1.6) +
+  plate('M4 14L10 6L17 5L21 11L16 17L13 14L14 11L9 12L10 18Z','steel') +
+  line('M5 14L12 6L19 8M17 10L16 15','gold',1.4)+plate('M14 6Q19 -1 26 2L31 8L26 6L28 9Q21 5 18 8Z','red');
 const camel = plate('M2 8L9 3L14 6L14 15Q15 21 19 16Q25 6 29 19L31 28H11L7 25L11 21Q8 17 8 11L3 13Z') +
   plane('M16 21L24 15L29 20L28 26H16Z','gold')+line('M5 8L9 11L12 6M10 22L17 24','amber',1.8);
 const wings = plate('M2 6L13 12L16 8L19 12L30 6L25 18L19 20L16 29L13 20L7 18Z','gold') +
@@ -246,13 +321,13 @@ const gear = controls.gear;
 const cartArm = at(wheel,3,11,.59)+line('M2 23H29M12 23L18 10L23 23','gold',2.8)+line('M3 6L28 13','bone',3)+disc(5,6,4,'copper');
 const flare = at(star,17,0,.46);
 const boom = at(wheel,9,12,.63)+plate('M3 6L7 4L23 14L19 21L2 13Z','steel')+line('M5 7L5 13M12 10L10 16','slate',2.7);
-const bannerGuard = at(helm,-1,5,.8)+at(pennant,15,0,.56);
+const bannerGuard = at(helm,-1,5,.8)+at(pennant,14,.25,.56);
 const crossbow = at(aim,0,1,.94)+at(arrows,10,3,.59,135);
 const sail = at(ship,-1,2,1);
 const units = {
   villager:worker, villager_female:hood+at(grain,14,6,.63), militia:helm, archer, spearman:bannerGuard,
   knight, scout_cavalry:horse, monk, king:at(person,0,4,.94)+at(crown,3,-2,.83),
-  skirmisher:at(hood,-2,1,.95)+at(shield,13,10,.64), shield_swordsman:at(helm,-1,0,.94)+at(shield,14,12,.57),
+  skirmisher:at(hood,-1,1,.95)+at(shield,13,10,.64), shield_swordsman:at(helm,-1,0,.94)+at(shield,14,12,.57),
   halberdier:at(helm,2,5,.84)+plume, cavalry_archer:quiver+at(horse,0,3,.88),
   heavy_crossbowman:at(helm,0,-1,.9)+at(crossbow,11,11,.61), hussar_raider:horse+plume,
   hand_cannoneer:at(person,0,2,.97)+at(hat,1,0,.92)+flare, hand_cannoneer_guard:bannerGuard+flare,
@@ -276,16 +351,17 @@ const units = {
 controls.slaughter = sheep + at(grain,0,3,.52,-20);
 controls.idle = worker + at(plate('M4 4H13V28H4ZM18 4H27V28H18Z','gold'),17,0,.48);
 
-
 // Technology uses combinations of familiar dies. Primary images match the
 // activity, while the second figure distinguishes the innovation or its tier.
 const pair = (a,b) => at(a,0,0,.84)+at(b,13,13,.61);
 const gleam = a => at(a,0,2,.94)+flare;
 const charter = plate('M6 6Q6 2 10 2H28Q24 3 24 7V25Q24 30 17 30H5L7 25Z')+
   plate('M2 24H19Q17 29 22 29H7Q2 29 2 24Z','gold') + line('M10 8H20M10 13H17M10 18H14','amber',1.7)+disc(21,20,4,'red');
-const loom = line('M5 3V29M27 3V29','copper',3.3)+plate('M8 7H24V24H8Z')+
-  line('M12 8V24M16 8V24M20 8V24','shade')+line('M3 6H29M3 24H29','gold',2.9)+plate('M3 18L7 15L26 12L30 15L25 17L7 20Z','blue');
-const shafts = at(quiver,-11,2,.92,-12) + at(quiver,-5,2,.91,20);
+const loom = line('M6 5L3 29M25 2L29 27M5 29L26 25','hide',4)+plate('M7 8L23 5L25 23L8 26Z','linen') +
+  line('M10 8L11 25M14 7L15 24M18 6L19 24M22 6L23 23','shade',1.5)+
+  plate('M7 17L24 14L25 25L7 28Z','red')+line('M8 20L11 21L15 18L19 20L23 17M8 25L25 22','gold',1.6)+
+  line('M3 9L28 5M2 28L29 24','copper',3.4)+line('M3 8L28 4M2 27L29 23','bone',1.3)+plate('M3 13L9 11L30 12L24 15L9 15Z','blue');
+const shafts = at(quiver,-11,2,.92,-12) + at(quiver,-5,.6,.9,20);
 const coin = disc(16,16,13)+disc(16,16,9,'amber')+at(star,6,6,.63)+line('M6 14Q8 6 16 6','light',1.8);
 const cartWheel = plate('M1 6L8 7L11 12L30 11L25 21L14 22L10 28L7 27L10 21L5 11H1Z','copper')+
   line('M9 11L28 11M13 16H24','gold',2.2)+at(wheel,15,17,.47);
@@ -358,7 +434,6 @@ const technology = {
   ut_siege_artillery:pair(cartArm,boom), ut_steel_gears:pair(anvil,gear), ut_wind_gallop:pair(horse,wings),
 };
 
-
 // A missing subject deliberately returns undefined so the HUD can keep the
 // original generated PNG, bespoke portrait or era illustration.
 const library = { controls, buildings, units, technology };
@@ -366,5 +441,6 @@ export function engraving(set, name, cls = 'hud-svg') {
   if (!Object.hasOwn(library, set)) return;
   const family = library[set];
   if (!Object.hasOwn(family, name)) return;
-  return '<span class="' + cls + ' engraving" aria-hidden="true"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" focusable="false" fill="none" stroke="var(--cut-line)" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round">' + family[name] + '</svg></span>';
+  mountPaints();
+  return '<span class="' + cls + ' engraving" aria-hidden="true"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" focusable="false" fill="none" stroke="var(--cut-line)" stroke-width="1.12" stroke-linecap="round" stroke-linejoin="round">' + family[name] + '</svg></span>';
 }

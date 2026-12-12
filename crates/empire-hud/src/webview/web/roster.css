@@ -91,12 +91,12 @@
 @media (min-width: 761px) and (min-height: 480px) {
   #orders-dock:has(#vil-build-tabs:not([hidden])) #sel-grid:has(.roster-row:only-child) {
     & .roster-identity {
-      height: 90px; column-gap: 9px;
-      grid-template: "face name count" 24px "face hp hp" 13px "face state state" 23px / 49px minmax(0, 1fr) auto;
+      height: 106px; column-gap: 15px;
+      grid-template: "face name count" 24px "face hp hp" 13px "face state state" 23px / 80px minmax(0, 1fr) auto;
     }
-    & .roster-face { width: 49px; height: 49px; }
+    & .roster-face { width: 80px; height: 86px; }
     & .roster-face > :is(.selection-art,.hud-svg) { width: 42px; height: 42px; }
-    & .roster-name { font-size: 17px; }
+    & .roster-name { font: 500 19px/1.2 var(--font-display); letter-spacing: .1em; }
     & .roster-count { font-size: 16px; }
     & .roster-hp { height: 4px; gap: 3px; }
     & .roster-state { font-size: 13px; text-align: left; }

@@ -6,6 +6,7 @@ import { engraving } from './engraving.js';
 import { seal } from './heraldry.js';
 import { createCourt, civName } from './court.js';
 import { createIndex } from './index-book.js';
+import { miniature } from './miniatures.js';
 import { ICONS, SELECTION_ART } from './icon-data.js';
 import { createMinimap } from './minimap.js';
 import { createCity } from './city.js';
@@ -74,7 +75,7 @@ function subjectIcon(kind, id) {
 
 function portrait(defId, kind) {
   const art = engraving(kind === 'building' ? 'buildings' : 'units', defId, CARD);
-  if (art) return art;
+  if (art) return miniature(defId, kind, art);
   const image = SELECTION_ART[defId];
   if (image) return `<img class="selection-art" src="${UI}/hud/selection/${image}.png" alt="">`;
   return subjectIcon(kind === 'building' ? 'building' : 'unit', defId);
@@ -255,7 +256,9 @@ function renderSelection() {
     $('sel-inspector').dataset.kind = first.kind;
     const own = first.ownerId === state.playerId;
     const camp = first.camp;
-    put($('sel-title'), nameOf(camp?.buildingDefId ?? first.defId));
+    const name = nameOf(camp?.buildingDefId ?? first.defId);
+    put($('sel-title'), name);
+    $('sel-title').parentElement.classList.toggle('long-name', name.length > 4 && !camp);
     put($('sel-sub'), !own ? '敌方' : camp ? CAMP_STAGE[camp.phase] : first.kind === 'building' ? '建筑' : '单位');
     $('sel-sub').className = `faction-badge ${own ? 'ally' : 'enemy'}`;
     const hp = pct(first.hpPermille);
