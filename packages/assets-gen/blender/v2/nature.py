@@ -9,10 +9,12 @@ from mathutils import Matrix, Vector
 
 from berry_bush import build_thicket
 from foliage import Crown, birch_bark
-from artisan_nature import BIRCH_KEYS, fit
+from artisan_nature import BIRCH_KEYS, PINE_KEYS, fit
+from artisan_pine import pine
+from artisan_rock import seat_boulder
 from artisan_nature_oak import oak, oak_key
 from nature_ore import gold_deposit, stone_deposit
-from nature_tree import limb, pine
+from nature_tree import limb
 from mesh import activate, beam, material
 
 SCAN_IDS = {"rock":"boulder_01", "cliff_block":"rock_face_02"}
@@ -97,7 +99,8 @@ def back_cliff(obj):
 
 def scanned_rock(key, scan_root):
     scan=SCAN_IDS[key]
-    bpy.ops.import_scene.gltf(filepath=str(scan_root/scan/f"{scan}_1k.gltf"))
+    source=scan_root if key=="rock" and scan_root.is_file() else scan_root/scan/f"{scan}_1k.gltf"
+    bpy.ops.import_scene.gltf(filepath=str(source.resolve()))
     cliff=key=="cliff_block"
     objects=[o for o in bpy.context.scene.objects if o.type=="MESH"]
     for obj in objects:
@@ -116,6 +119,8 @@ def scanned_rock(key, scan_root):
     editable.free()
     obj.data.calc_loop_triangles()
     target=2550 if cliff else 3350
+    if source == scan_root and (len(obj.data.loop_triangles) != target or obj.data.materials[0].name != scan):
+        raise ValueError("Use the original 3350-triangle boulder_01 scan, not a finished asset")
     decimate=obj.modifiers.new("RTS LOD preserving photographic UVs","DECIMATE")
     decimate.ratio=min(1.0,target/len(obj.data.loop_triangles))
     bpy.ops.object.modifier_apply(modifier=decimate.name)
@@ -128,6 +133,9 @@ def scanned_rock(key, scan_root):
     obj.data.update()
     if cliff:
         back_cliff(obj)
+    else:
+        seat_boulder(obj)
+        fit(key)
     for empty in [o for o in bpy.context.scene.objects if o.type=="EMPTY"]:
         bpy.data.objects.remove(empty,do_unlink=True)
 
@@ -139,8 +147,9 @@ def build(key, variant, source):
     elif key in ("birch_tree", "birch_tree_lod1"):
         broadleaf("birch",variant,interior=key.endswith("_lod1"))
         fit(BIRCH_KEYS[variant])
-    elif key=="pine_tree":
-        pine(variant)
+    elif key in ("pine_tree", "pine_tree_lod1"):
+        pine(variant,interior=key.endswith("_lod1"))
+        fit(PINE_KEYS[variant])
     elif key in SCAN_IDS:
         scanned_rock(key,source)
     elif key in ("shrub", "berry_bush"):

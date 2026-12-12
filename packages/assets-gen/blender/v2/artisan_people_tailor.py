@@ -28,9 +28,11 @@ def patches(glb, work):
     dev=np.abs(patches-mean[:,None,:,None]).mean((1,3,4))
     choices={}
     for key,goal in dict(team=(155,129,95), brass=(209,151,68), leather=(71,37,19),
-                         flax=(234,210,164), umber=(44,25,16), trim=(175,90,37)).items():
+                         flax=(234,210,164), umber=(44,25,16), trim=(175,90,37),
+                         steel=(106,115,119), charcoal=(44,43,45), pewter=(157,157,148)).items():
         # Prefer earth pigments to a bright, flat region in the unpainted gutter.
-        d=np.linalg.norm(mean-goal,axis=2)+1.35*dev+80*(mean[:,:,0]-mean[:,:,2]<12)
+        warm=key not in ("steel","charcoal","pewter")
+        d=np.linalg.norm(mean-goal,axis=2)+1.35*dev+80*warm*(mean[:,:,0]-mean[:,:,2]<12)
         y,x=np.unravel_index(d.argmin(),d.shape)
         choices[key]=np.array([(x*8+4.)/w,(y*8+4.)/h])
     if "VAT atlas ao" in images:
@@ -246,13 +248,16 @@ class Tailor:
                     self.tri.extend([(prev[0],edge[0],prev[1]),(prev[1],edge[0],edge[1])])
                 prev=edge
 
-    def sew(self):
+    def sew(self, interior=None):
         glb=self.glb
+        # A refit can retire old panels before looking for spare cloth triangles.
+        mesh=glb if interior is None else interior
         size=len(self.arrays["POSITION"])
+        atlas_count=glb.source_accessors[self.part["attributes"]["POSITION"]]["count"]
         n=len(self.new["POSITION"])
-        triangles=len(glb.array(self.part["indices"]))//3
-        kept,source,faces=cloth_reserve(glb,self.part,self.names,triangles+len(self.tri)-6000,
-                                       size+n-4096*((size+4095)//4096))
+        triangles=len(mesh.array(self.part["indices"]))//3
+        kept,source,faces=cloth_reserve(mesh,self.part,self.names,triangles+len(self.tri)-6000,
+                                       size+n-4096*((atlas_count+4095)//4096))
         faces=np.concatenate((faces,np.asarray(self.tri)+len(kept)))
         changes={}
         def pack(i,values):

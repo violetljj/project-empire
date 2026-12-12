@@ -13,7 +13,7 @@ import task269_review_inspect as inspect
 from task264_land_review_vat import LandVat, axes, render
 
 
-def review(keys, name):
+def review(keys, name, root=SCRATCH):
     bpy.ops.wm.read_factory_settings(use_empty=True)
     scene=bpy.context.scene
     height=len(keys)*298
@@ -21,7 +21,7 @@ def review(keys, name):
         rider=IDS[key][0] in ("scout_cavalry","knight")
         samples=[]
         for directory in ("before","current"):
-            folder,meta,g,_,parts=studio.ship_meshes(key,SCRATCH/directory,SCRATCH)
+            folder,meta,g,_,parts=studio.ship_meshes(key,root/directory,root)
             cloth=inspect.seat_palettes(parts)
             vat=LandVat(folder, meta, g)
             samples.append((parts,cloth,vat))
@@ -35,10 +35,10 @@ def review(keys, name):
             for i,((parts,cloth,_),pose) in enumerate(zip(samples,poses,strict=True)):
                 xy=((pair*2+i)*330+165,row*298+149)
                 studio.add_pose(scene,parts,pose,list(cloth.values())[pair],view,frame,xy,height)
-    render(scene,SCRATCH/(name+".png"),1320,height)
+    render(scene,root/(name+".png"),1320,height)
 
 
-def lineup(keys,name,motion=None):
+def lineup(keys,name,motion=None,root=SCRATCH):
     """Show both player colours or six consecutive VAT frames on one scale."""
     bpy.ops.wm.read_factory_settings(use_empty=True)
     scene=bpy.context.scene
@@ -48,7 +48,7 @@ def lineup(keys,name,motion=None):
     size=185 if motion else 182
     height=rows*size
     for i,key in enumerate(keys):
-        folder,meta,glb,_,parts=studio.ship_meshes(key,SCRATCH/"current",SCRATCH)
+        folder,meta,glb,_,parts=studio.ship_meshes(key,root/"current",root)
         paints=list(inspect.seat_palettes(parts).values())
         vat=LandVat(folder,meta,glb)
         if motion:
@@ -64,7 +64,7 @@ def lineup(keys,name,motion=None):
                 frame=studio.measured_frame([pose],view,size-4,size-4)
             xy=((i%across*lanes+c+.5)*size,(i//across+.5)*size)
             studio.add_pose(scene,parts,pose,paints[0 if motion else c],view,frame,xy,height)
-    render(scene,SCRATCH/(name+".png"),size*lanes*across,height)
+    render(scene,root/(name+".png"),size*lanes*across,height)
 
 
 if __name__=="__main__":

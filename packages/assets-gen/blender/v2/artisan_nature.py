@@ -1,7 +1,10 @@
 """Rebuild authored static resources into a review directory, without touching any manifests.
 
 blender -b -t 2 --factory-startup --python-exit-code 1 -P packages/assets-gen/blender/v2/artisan_nature.py
-    -- --out tmp/pass-nature/review gold_mine stone_mine berry_bush shrub oak_tree oak_tree_v2 oak_tree_v3
+    -- --out tmp/living-nature/review pine_tree pine_tree_v2 pine_tree_v3
+
+For the rock, supply --scan-root with the local scan folder or the original
+3350-triangle v2_rock.glb (e.g. revision fa1c93b8). No download is performed.
 """
 
 import argparse
@@ -11,8 +14,9 @@ import sys
 import bpy
 
 BIRCH_KEYS = ("birch_tree", "birch_tree_v2", "birch_tree_v3")
+PINE_KEYS = ("pine_tree", "pine_tree_v2", "pine_tree_v3")
 
-# Frozen horizontal envelopes, in tiles. Changing art must not change picking or overlap.
+# Frozen envelopes (width, depth, height), in tiles. Preserve picking and overlap.
 SPAN = {
     "gold_mine": (1.8938, 1.4954, .9903),
     "stone_mine": (1.3359, 1.1789, .7070),
@@ -24,6 +28,10 @@ SPAN = {
     "birch_tree": (2.8244, 2.6695, 3.7509),
     "birch_tree_v2": (2.5527, 2.7163, 4.0370),
     "birch_tree_v3": (2.6781, 2.6621, 4.4733),
+    "pine_tree": (3.9161, 3.7488, 3.5935),
+    "pine_tree_v2": (3.6074, 3.2576, 4.0758),
+    "pine_tree_v3": (3.9449, 3.3754, 3.8890),
+    "rock": (1.1800, 1.0200, .8400),
 }
 
 
@@ -39,6 +47,16 @@ def fit(key):
         data.update()
 
 
+def pine_leader(document, identity):
+    # Matching the bounds of the leaf cards alone used to hide a cut-off trunk.
+    parts = [part for mesh in document["meshes"] for part in mesh["primitives"]]
+    by_name = {document["materials"][p["material"]]["name"]:p for p in parts}
+    if len(parts) != 2 or set(by_name) != {"Pine alpha-cut foliage", "Empire PBR/wood_bark"}:
+        raise ValueError(f"{identity}: lost a renderer material slot")
+    wood = by_name["Empire PBR/wood_bark"]
+    return document["accessors"][wood["attributes"]["POSITION"]]["max"][1]
+
+
 if __name__ == "__main__":
     sys.dont_write_bytecode = True
     sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -48,27 +66,41 @@ if __name__ == "__main__":
 
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--out", type=Path, required=True)
+    parser.add_argument("--scan-root", type=Path)
     parser.add_argument("keys", nargs="+", choices=SPAN)
     args = parser.parse_args(sys.argv[sys.argv.index("--") + 1:])
+    if "rock" in args.keys and args.scan_root is None:
+        parser.error("rock requires --scan-root (local scan folder or untouched GLB)")
     args.out.mkdir(parents=True, exist_ok=True)
+    families = (PINE_KEYS, BIRCH_KEYS, tuple(oak_key(i) for i in range(3)))
     for key in args.keys:
-        variants = BIRCH_KEYS if key in BIRCH_KEYS else [oak_key(i) for i in range(3)]
+        variants = next((group for group in families if key in group), ())
         variant = variants.index(key) if key in variants else 0
         for suffix in (("", "_lod1") if key in variants else ("",)):
             identity = "v2_" + key + suffix
             logical = variants[0] + suffix if key in variants else key
-            row, report = static_model(identity, logical, variant, args.out.resolve(), 2, None, is_prop=False)
+            row, report = static_model(identity, logical, variant, args.out.resolve(), 2, args.scan_root, is_prop=False)
             if tuple(row["footprintTiles"]) != SPAN[key][:2]:
                 raise ValueError(f"{identity}: changed horizontal envelope: {row['footprintTiles']}")
             if suffix and report["triangles"] > 900:
                 raise ValueError(f"{identity}: exceeded interior budget")
-            if key in variants:
+            if key == "rock" and report["triangles"] > 3350:
+                raise ValueError(f"{identity}: exceeded boulder budget")
+            if key in variants or key == "rock":
                 doc = glb_document(args.out / (identity + ".glb"))
                 bounds = [doc["accessors"][p["attributes"]["POSITION"]]
                           for mesh in doc["meshes"] for p in mesh["primitives"]]
                 height = max(b["max"][1] for b in bounds) - min(b["min"][1] for b in bounds)
                 if abs(height - SPAN[key][2]) > .001:
-                    raise ValueError(f"{identity}: changed crown height: {height}")
-                if key in BIRCH_KEYS and "KHR_texture_transform" in doc.get("extensionsUsed", []):
-                    raise ValueError(f"{identity}: birch bark maps must share untransformed UV0")
+                    raise ValueError(f"{identity}: changed height: {height}")
+                if key in (*BIRCH_KEYS, *PINE_KEYS) and "KHR_texture_transform" in doc.get("extensionsUsed", []):
+                    raise ValueError(f"{identity}: bark maps must share untransformed UV0")
+                if key in PINE_KEYS:
+                    if report["triangles"] > (888 if suffix else 3698):
+                        raise ValueError(f"{identity}: exceeded original pine budget")
+                    leader = pine_leader(doc, identity)
+                    if not suffix:
+                        edge_leader = leader
+                    elif abs(edge_leader-leader) > .04:
+                        raise ValueError(f"{identity}: trunk mismatch: {leader} vs {edge_leader}")
             print(row, report, flush=True)
