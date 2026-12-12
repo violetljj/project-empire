@@ -1,6 +1,6 @@
 import { performance } from 'node:perf_hooks';
 import { parseArgs } from 'node:util';
-import { cpus } from 'node:os';
+import { availableParallelism } from 'node:os';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { dirname } from 'node:path';
 import { AIDifficultySchema } from '../../../packages/contracts/src/ai.js';
@@ -11,7 +11,8 @@ const help = [
   'tsx tools/balance-lab/src/cli.ts --mode civ-economy [--ticks 1800] [--workers N] [--difficulty casual|standard|hard|grandmaster] [--json result.json]',
   'tsx tools/balance-lab/src/cli.ts --mode audit [--budget 1000]',
   'tsx tools/balance-lab/src/cli.ts --mode all [--budget N] [--units id,id,...] [--ticks N]',
-  'all 同样支持经济实验选项。--workers 1 为串行，--json 保存按文明 ID 排序的经济实验数据。',
+  'all 同样支持经济实验选项。默认开局实验（≤ 1800 tick）最多 3 路，长局最多 8 路。',
+  '--workers 1 为串行，--json 保存按文明 ID 排序的经济实验数据。',
   '不指定模式时运行 all。标准输出为可复现的 Markdown 报告，标准错误输出本机实测耗时。',
 ].join('\n');
 
@@ -59,7 +60,9 @@ async function main(): Promise<void> {
     console.error(`[balance-lab] matchups ${(performance.now() - started).toFixed(1)} ms`);
   }
   if (values.mode !== 'matchups') {
-    const workers = values.workers === undefined ? Math.min(8, Math.max(1, cpus().length - 2)) : positiveInteger(values.workers, 'workers');
+    // Short openings finish before eight copies of the simulator warm up.
+    const suggested = Math.min(ticks <= 1800 ? 3 : 8, Math.max(1, availableParallelism() - 2));
+    const workers = values.workers === undefined ? suggested : positiveInteger(values.workers, 'workers');
     const difficulty = AIDifficultySchema.parse(values.difficulty ?? 'standard');
     const { runEconomyExperiment } = await import('./economy-pool.js');
     const timings: string[] = [];
@@ -67,7 +70,7 @@ async function main(): Promise<void> {
     if (values.mode === 'all') console.log();
     const report = await runEconomyExperiment(BASE_CONTENT_PACK, { workers, difficulty, ticks },
       (civId, ms) => timings.push(`${civId} ${ms.toFixed(1)}`));
-    const { formatEconomyReport } = await import('./economy.js');
+    const { formatEconomyReport } = await import('./economy-format.js');
     console.log(formatEconomyReport(report));
     if (values.json) {
       await mkdir(dirname(values.json), { recursive: true });

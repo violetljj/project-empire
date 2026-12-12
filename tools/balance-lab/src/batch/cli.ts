@@ -2,6 +2,7 @@ import { availableParallelism } from 'node:os';
 import { resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 import { AIDifficultySchema } from '@empire/contracts';
+import { duelLayouts } from './fixture.js';
 import { runBatch } from './pool.js';
 import { mergeShardFiles, shardRange } from './shards.js';
 import { shardSourceDigest } from './shard-source.js';
@@ -19,7 +20,7 @@ const help = `pnpm sim:batch [--mode skirmish|engine|rts] [--matches N] [--worke
   --civs aegis_kingdom,steppe_khanate --difficulty standard   RTS 文明与难度
   --seed 202611 --ticks N --hp knight=150   初始种子、每局上限、临时生命值（可重复）
   --calibrate N   从 skirmish 赛程抽 N 局与真实引擎逐局核对，默认最多 16 局，0 跳过
-  --workers N     默认最多 16 线程，并为系统预留 2 个可用逻辑核；小型赛程按工作量缩减
+  --workers N     默认最多 8 线程，并为系统预留 2 个可用逻辑核；小型赛程按工作量缩减
   --json FILE     保存赛程、调参与确定性汇总
   --compare FILE  按相同赛程比较基线与当前结果，允许调参或修改源码
   --shard 1/4     将赛程按种子切片，只跑第 1 片，可在不同机器上分别执行
@@ -108,7 +109,7 @@ async function main(): Promise<void> {
   const available = availableParallelism();
   // Small event-driven fixtures cost less than starting another isolate.
   const defaultWorkers = mode === 'skirmish' ? Math.ceil(localMatches / 25000) : localMatches;
-  const suggested = Math.min(16, Math.max(1, available - 2), defaultWorkers);
+  const suggested = Math.min(8, Math.max(1, available - 2), defaultWorkers);
   const requested = v.workers === undefined ? undefined : integer(v.workers, 'workers');
   const hosts = v.host && (await import('./fleet.js')).fleetSlots(v.host, Math.min(requested ?? localMatches, localMatches));
   const config: BatchConfig = {
@@ -127,8 +128,6 @@ async function main(): Promise<void> {
   const start = performance.now();
   const stop = untilVictory ? '官方胜利' + (config.ticks === null ? '（不限 tick）' : `（保护上限 ${config.ticks} tick）`)
     : `上限 ${config.ticks} tick`;
-  console.log(`[sim:batch] ${mode}  A=${sides[0]}  B=${sides[1]}  ${localMatches} 局 / ${Math.ceil(localMatches / 2)} 种子 / ${config.workers} 线程 / ${stop}`);
-  if (v.shard) console.log(`分片 ${v.shard}，完整赛程 ${matches} 局，本片全局区间 [${range.start}, ${range.end})`);
   let squads;
   if (mode !== 'rts') {
     const { BASE_CONTENT_PACK, ContentRegistry } = await import('@empire/data');
@@ -138,7 +137,16 @@ async function main(): Promise<void> {
       const { def, count, unitCost } = chooseForce(registry, id, config.budget);
       return { id, count, spent: count * unitCost, hp: config.hp[id] ?? def.health!.maxHp };
     });
+  }
+  const duel = mode === 'skirmish' && squads?.every(s => s.count === 1);
+  if (duel && !requested) config.workers = 1;
+  console.log(`[sim:batch] ${mode}  A=${sides[0]}  B=${sides[1]}  ${localMatches} 局 / ${Math.ceil(localMatches / 2)} 种子 / ${config.workers} 线程 / ${stop}`);
+  if (v.shard) console.log(`分片 ${v.shard}，完整赛程 ${matches} 局，本片全局区间 [${range.start}, ${range.end})`);
+  if (squads) {
     console.log(`每方预算 ${config.budget}；` + squads.map(s => `${s.count} × ${s.id}（${s.hp} HP，支出 ${s.spent}）`).join(' vs '));
+  }
+  if (duel && localMatches > duelLayouts) {
+    console.log(`单人对单人：含换边最多 ${duelLayouts} 种开局。相同开局复用本批结果，每局仍按原赛程计分，不能当作独立战况。`);
   }
   if (mode === 'skirmish') console.log('简化平地交战：按单位结算伤害与弹道，省略寻路、碰撞和特殊战技；可用 --calibrate 核对。');
   const fleetHosts = hosts ?? (deadline === undefined ? undefined : Array<string>(config.workers).fill('local'));

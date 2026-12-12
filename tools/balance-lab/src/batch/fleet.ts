@@ -3,7 +3,7 @@ import { bundleBatchEntry } from './kernel.js';
 import { progressReporter, type BatchProgress } from './lane.js';
 import type { BatchRange } from './pool.js';
 import { addResult, emptySummary } from './summary.js';
-import { startFleetWorker } from '../fleet/transport.js';
+import { packFleetKernel, startFleetWorker } from '../fleet/transport.js';
 import type { BatchConfig } from './types.js';
 
 /** Allocate slots across hosts in round-robin order even when the fixture has fewer games than slots. */
@@ -36,6 +36,7 @@ export async function runFleet(config: BatchConfig, range: BatchRange, hosts: st
   onProgress: BatchProgress, deadlineAt?: number) {
   if (!hosts.length || !config.untilVictory || config.mode !== 'rts') throw new Error('工作节点只运行正式终局赛程');
   const kernel = await buildFleetKernel();
+  const packed = packFleetKernel(kernel);
   const summary = emptySummary();
   const active = new Set<Awaited<ReturnType<typeof startFleetWorker>>>();
   const abort = new AbortController();
@@ -58,7 +59,7 @@ export async function runFleet(config: BatchConfig, range: BatchRange, hosts: st
   process.on('SIGTERM', interrupted);
   try {
     const lanes = hosts.map(async host => {
-      const worker = await startFleetWorker(host, kernel, config, abort.signal);
+      const worker = await startFleetWorker(host, packed, config, abort.signal);
       active.add(worker);
       try {
         while (!failure && next < range.end) {
