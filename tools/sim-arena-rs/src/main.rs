@@ -4,6 +4,7 @@ mod checkpoint;
 mod cli;
 mod endgame;
 mod game;
+mod profile;
 mod report;
 
 use std::process::ExitCode;

@@ -137,9 +137,13 @@ impl Hegemony {
             .collect();
         let mut old_routes = std::mem::take(&mut self.routes);
         let mut guarded_routes = BTreeMap::new();
-        for cart in world.entities.iter().filter(|e| {
-            living(e) && e.action == EntityActionState::Trading && e.garrisoned_in_id.is_none()
-        }) {
+        for cart in world
+            .entities
+            .roster(crate::engine::Roster::Owned)
+            .filter(|e| {
+                living(e) && e.action == EntityActionState::Trading && e.garrisoned_in_id.is_none()
+            })
+        {
             let (Some(home_id), Some(remote_id), Some(leg)) = (
                 cart.trade_home_market_id,
                 cart.trade_remote_market_id,

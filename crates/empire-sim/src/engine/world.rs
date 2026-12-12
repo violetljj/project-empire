@@ -312,9 +312,6 @@ impl World {
                 .is_some_and(|p| p.stance(a) == DiplomaticStance::Ally)
     }
     pub fn table_row(&self, table: &str, id: &str) -> Option<&serde_json::Value> {
-        self.registry
-            .table(table)?
-            .iter()
-            .find(|obj| obj["id"].as_str() == Some(id))
+        self.registry.row(table, id)
     }
 }

@@ -8,8 +8,8 @@ use crate::cli::Job;
 use crate::report::{GameResult, Outcome, ReplayCheck, Sample, SeatResult};
 use empire_contracts::{
     generated::{
-        AgeId, MapSkeletonDef, ReplayDocument, ReplayPlayer, ReplayPlayerAiDifficulty, RulesetId,
-        SimEvent,
+        AgeId, MapSkeletonDef, ReplayChecksum, ReplayDocument, ReplayPlayer,
+        ReplayPlayerAiDifficulty, RulesetId, SimEvent, TickCommandBundle,
     },
     map::{MapDocument, MapGeneratorConfig},
 };
@@ -99,7 +99,6 @@ fn match_map(
 fn match_config(
     job: &Job,
     registry: &ContentRegistry,
-    verify: bool,
     fixed_map: Option<&MapDocument>,
 ) -> Result<MatchConfig, String> {
     let mut players = Vec::with_capacity(2);
@@ -142,7 +141,7 @@ fn match_config(
         reveal_mode: None,
         treaty_minutes: None,
         seasons_enabled: None,
-        retain_history: Some(verify),
+        retain_history: Some(false),
     })
 }
 
@@ -334,8 +333,16 @@ pub fn run(
     registry: Arc<ContentRegistry>,
     verify: bool,
     fixed_map: Option<&MapDocument>,
+    profile: Option<&Path>,
 ) -> Result<GameResult, String> {
-    empire_sim::batch::single_threaded(|| play(job, registry, verify, fixed_map))
+    empire_sim::batch::single_threaded(|| {
+        let mut timer = profile.map(crate::profile::Profile::new);
+        let result = play(job, registry, verify, fixed_map, timer.as_mut())?;
+        if let Some(timer) = timer {
+            timer.finish(&result)?;
+        }
+        Ok(result)
+    })
 }
 
 fn play(
@@ -343,8 +350,11 @@ fn play(
     registry: Arc<ContentRegistry>,
     verify: bool,
     fixed_map: Option<&MapDocument>,
+    mut profile: Option<&mut crate::profile::Profile<'_>>,
 ) -> Result<GameResult, String> {
-    let config = match_config(job, &registry, verify, fixed_map)?;
+    let config = match_config(job, &registry, fixed_map)?;
+    let mut commands = Vec::new();
+    let mut checksums = Vec::new();
     let playback = verify.then(|| config.clone());
     let mut engine = Engine::new_live(Arc::clone(&registry), config).map_err(|e| e.to_string())?;
     let (observer, losses) = losses::Observer::new();
@@ -367,17 +377,36 @@ fn play(
         && engine.world().game_over.is_none()
         && !engine.world().all_players_defeated
     {
-        engine.step(&[]);
+        if let Some(timer) = profile.as_deref_mut() {
+            timer.step(&mut engine);
+        } else {
+            engine.step(&[]);
+        }
         let opening_endgame = endgame
             .as_ref()
             .filter(|_| engine.world().tick <= 5 * 60 * empire_contracts::generated::SIM_TPS);
-        if opening_endgame.is_some() || assault.is_some() {
+        if verify || opening_endgame.is_some() || assault.is_some() {
             let orders = engine.take_replay_commands();
             if let Some(observer) = opening_endgame {
                 observer.opening_orders(engine.world(), &orders);
             }
             if let Some(observer) = &mut assault {
                 observer.record(engine.world(), &orders, &mut seats);
+            }
+            if verify {
+                let tick = engine.world().tick - 1;
+                if !orders.is_empty() {
+                    commands.push(TickCommandBundle {
+                        tick,
+                        commands: orders,
+                    });
+                }
+                if tick.is_multiple_of(100) {
+                    checksums.push(ReplayChecksum {
+                        tick,
+                        state_hash: engine.checkpoint_hash(),
+                    });
+                }
             }
         }
         let world = engine.world();
@@ -398,17 +427,13 @@ fn play(
         engine.world().players[&0].score,
         engine.world().players[&1].score,
     ]);
-    let recording = playback
-        .map(|config| {
-            engine
-                .export_replay()
-                .map(|tape| (config, tape))
-                .map_err(|e| e.to_string())
-        })
-        .transpose()?;
+    let recording = playback.map(|config| (config, engine.replay_from_tape(commands, checksums)));
     let endgame = endgame.map(|observer| observer.finish(engine.world()));
     // Release the live match's map, history and AI before allocating a fresh world.
     drop(engine);
+    if let Some(timer) = profile {
+        timer.end_live();
+    }
     let replay_check = recording
         .map(|(config, tape)| verify_replay(registry, config, &tape, ticks, state_hash))
         .transpose()?;

@@ -33,7 +33,7 @@ use empire_contracts::generated::{CivMechanics, DesktopHudMechanics, SimCommand}
 use crate::{engine::World, math::StateHasher};
 
 pub(crate) use age::{advancement, complete_age, refund as refund_age, select_branch};
-pub(crate) use config::load;
+pub(crate) use config::{DesktopCache, load};
 
 #[derive(Clone, serde::Deserialize, serde::Serialize)]
 pub(crate) struct Mechanics {

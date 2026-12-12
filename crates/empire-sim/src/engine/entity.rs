@@ -290,6 +290,15 @@ impl EntityStore {
             .flatten()
             .filter(|e| e.action != EntityActionState::Dead)
     }
+    pub(crate) fn for_each_unit_or_building(&mut self, mut visit: impl FnMut(&mut Entity)) {
+        for &id in self.rosters.ids(super::Roster::UnitsAndBuildings) {
+            visit(
+                self.slots[id as usize - 1]
+                    .as_mut()
+                    .expect("live entity slot"),
+            );
+        }
+    }
     pub fn history(&self) -> impl Iterator<Item = &Entity> {
         self.slots.iter().flatten()
     }

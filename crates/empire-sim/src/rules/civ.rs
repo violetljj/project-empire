@@ -31,19 +31,13 @@ fn hooks<'a>(
     let civ = world.table_row("civilizations", &player.civ_id);
     let research = world
         .registry
-        .table("techs")
-        .into_iter()
-        .flatten()
-        .filter(move |tech| {
-            tech["id"]
-                .as_str()
-                .is_some_and(|id| player.researched_tech_ids.contains(id))
-        });
+        .tech_hooks(event)
+        .filter_map(move |(id, hook)| player.researched_tech_ids.contains(id).then_some(hook));
     civ.into_iter()
-        .chain(research)
         .filter_map(|def| def["hooks"].as_array())
         .flatten()
         .filter(move |hook| hook["event"].as_str() == Some(event))
+        .chain(research)
 }
 
 fn amount(params: &Value, key: &str) -> i32 {
@@ -409,7 +403,7 @@ pub(super) fn step(world: &mut World) {
     }
     let healed: Vec<_> = world
         .entities
-        .iter()
+        .roster(crate::engine::Roster::Owned)
         .filter_map(|entity| {
             if !entity.is_complete
                 || entity.action == EntityActionState::Dead

@@ -8,6 +8,8 @@ use std::fs::{File, OpenOptions};
 use std::io::{BufRead, BufReader, Read, Seek, SeekFrom, Write};
 use std::path::Path;
 
+mod extend;
+
 #[derive(Serialize, Deserialize, PartialEq, Eq)]
 struct Header {
     version: u32,
@@ -153,6 +155,7 @@ impl Checkpoint {
         jobs: &[Job],
         map_file_hash: Option<String>,
         registry_hash: Option<String>,
+        source: Option<Self>,
     ) -> Result<Vec<Option<Span>>, String> {
         let executable = std::env::current_exe().map_err(|e| e.to_string())?;
         let archive =
@@ -166,6 +169,9 @@ impl Checkpoint {
             registry_hash,
         };
         let mut results = vec![None; jobs.len()];
+        if let Some(previous) = source {
+            self.import(&header, previous)?;
+        }
         if let Some(saved) = &self.header {
             if saved != &header {
                 return Err("--resume checkpoint differs in configuration, roster, executable, map or registry contents; use its original inputs or choose a new --out directory".into());

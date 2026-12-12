@@ -387,7 +387,7 @@ fn summarize(games: &[&GameResult]) -> Result<Summary, String> {
 }
 
 /// Publish from a temporary file beside the target so a failed write cannot truncate the last report.
-fn write_json(path: &Path, value: &impl Serialize, pretty: bool) -> Result<(), String> {
+pub(super) fn write_json(path: &Path, value: &impl Serialize, pretty: bool) -> Result<(), String> {
     publish(path, |out| {
         if pretty {
             serde_json::to_writer_pretty(&mut *out, value)?;
