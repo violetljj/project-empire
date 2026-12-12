@@ -1,0 +1,38 @@
+import { stripVTControlCharacters } from 'node:util';
+
+/** Preserve every Vitest failure location, including named pools (|isolated|),
+ * instead of returning the first incomplete diff and the last suite's footer. */
+export function failureSummary(tail: string): string {
+  const lines = stripVTControlCharacters(tail).trim().split(/\r?\n/);
+  const keep = new Set<number>();
+  function include(start: number, count: number) {
+    for (let i = start; i < Math.min(lines.length, start + count); i++) keep.add(i);
+  }
+  let firstDiagnostic = true;
+  for (const [i, line] of lines.entries()) {
+    if (/^\s*FAIL\s+/.test(line)) include(i, 2);
+    if (/^\s*❯ .*\.test\.[cm]?[jt]sx?:\d+/.test(line)) include(i, 1);
+    if (/^\s*(?:AssertionError|TypeError|Error):/.test(line)) include(i, 9);
+    if (firstDiagnostic && /^(?:error(?:\[E\d+\])?:|.*: error TS\d+|✖ |not ok )/.test(line)) {
+      include(i, 6);
+      firstDiagnostic = false;
+    }
+  }
+  include(Math.max(0, lines.length - 12), 12);
+  return [...keep].sort((a, b) => a - b).map(i => lines[i]).join('\n');
+}
+
+/** Only attribute time between matching admission markers to the shared queue.
+ * Missing markers (e.g. inherited leases) do not imply a zero-cost wait. */
+export class QueueTiming {
+  private queued?: { job: string; at: number };
+  waitMs?: number;
+  observe(line: string, at: number) {
+    if (this.waitMs !== undefined) return;
+    const job = /^\[job-lock\] queued (.+)$/.exec(line)?.[1];
+    if (job) this.queued ??= { job, at };
+    if (this.queued && line === '[job-lock] started ' + this.queued.job) {
+      this.waitMs = at - this.queued.at;
+    }
+  }
+}

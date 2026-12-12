@@ -6,9 +6,6 @@ import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { Worker } from 'node:worker_threads';
-import { AnimationMixer, Box3, LoopOnce } from '../../client/node_modules/three/build/three.module.js';
-import { GLTFLoader } from '../../client/node_modules/three/examples/jsm/loaders/GLTFLoader.js';
-import { poseBounds } from './vat-pose.mjs';
 
 const root = fileURLToPath(new URL('../../../', import.meta.url));
 const authoring = join(root, 'packages/assets-gen/blender/v2/authoring/desktop');
@@ -16,6 +13,16 @@ const legacy = join(root, 'packages/assets-gen/vat/results');
 const sharp = createRequire(new URL('../../../tools/desktop-assets/package.json', import.meta.url))('sharp');
 
 const sha256 = bytes => createHash('sha256').update(bytes).digest('hex');
+// The dispatch process and building-only sessions do not evaluate any poses.
+// Load Three only in the lane that actually inspects a VAT.
+let runtime;
+function vatRuntime() {
+  return runtime ??= Promise.all([
+    import('../../client/node_modules/three/build/three.module.js'),
+    import('../../client/node_modules/three/examples/jsm/loaders/GLTFLoader.js'),
+    import('./vat-pose.mjs'),
+  ]);
+}
 
 async function referenceBytes(path, expected, legacyId) {
   let cached;
@@ -156,7 +163,7 @@ function checkWildHorse(gltf, meta) {
   }
 }
 
-async function animatedGeometry(bytes, meta) {
+async function animatedGeometry(bytes, meta, GLTFLoader) {
   // Keep the original geometry, skins, transforms and samplers. Images and materials
   // are irrelevant to skinning, and GLTFLoader can then evaluate this GLB in Node.
   const end = 20 + bytes.readUInt32LE(12);
@@ -231,8 +238,10 @@ function validateRegimentClips(meta, animations, positions, scale) {
 }
 
 export async function checkVat(model, folder, legacyId) {
-  const meta = JSON.parse(await readFile(join(folder, 'vat.json'), 'utf8'));
-  const { scene, animations } = await animatedGeometry(await referenceBytes(model, meta.sourceSha256, legacyId), meta);
+  const [text, modules] = await Promise.all([readFile(join(folder, 'vat.json'), 'utf8'), vatRuntime()]);
+  const [{ AnimationMixer, Box3, LoopOnce }, { GLTFLoader }, { poseBounds }] = modules;
+  const meta = JSON.parse(text);
+  const { scene, animations } = await animatedGeometry(await referenceBytes(model, meta.sourceSha256, legacyId), meta, GLTFLoader);
   let sourceVertices = 0;
   scene.traverse(node => { if (node.isMesh) sourceVertices += node.geometry.getAttribute('position').count; });
   if (sourceVertices !== meta.vertices) throw new Error(`VAT declares ${meta.vertices} vertices; the GLB has ${sourceVertices}`);

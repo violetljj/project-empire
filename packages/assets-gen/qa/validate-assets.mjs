@@ -3,13 +3,11 @@ import { readBuildingAtlas } from '../../../tools/asset-validator/src/glb.ts';
 import { readdir } from 'node:fs/promises';
 import { parseArgs } from 'node:util';
 import { modelBudget } from '../src/check-output.ts';
-import { desktopAdditionalModels, desktopBuildingModels } from '../src/desktop-models.ts';
-import { validateTerrainProps } from './terrain-props.mjs';
 import { validateVats } from './vat-bounds.mjs';
 import { audioRegistry, validateAudio } from './validate-audio.mjs';
+import { reviewSession } from './review-session.mjs';
 
 const buildings = new URL('../blender/v2/authoring/building-atlases/', import.meta.url);
-const registeredBuildings = new Map(desktopBuildingModels.map(entry => [entry.id, entry]));
 
 function inspectBuilding({ doc, bytes, headers }, entry) {
   const mat = doc.materials[0];
@@ -130,6 +128,8 @@ function inspectBuilding({ doc, bytes, headers }, entry) {
 }
 
 async function validateBuildingAtlases(ids, quiet, stats) {
+  const { desktopBuildingModels } = await import('../src/desktop-models.ts');
+  const registeredBuildings = new Map(desktopBuildingModels.map(entry => [entry.id, entry]));
   const files = await readdir(buildings);
   if (stats) { stats.readBytes = 0; stats.inputBytes = 0; }
   let count = 0, failures = 0;
@@ -171,15 +171,15 @@ async function profileStage(stage, quiet) {
   return status;
 }
 
-async function validateSelection(args) {
-  const { values } = parseArgs({ args, options: {
-    only: { type: 'string', multiple: true }, quiet: { type: 'boolean', short: 'q', default: false },
-    profile: { type: 'string' },
-  } });
-  if (values.profile !== undefined) {
-    if (values.only) throw new Error('--profile checks a full stage; do not combine with --only');
-    return profileStage(values.profile, values.quiet);
-  }
+// Same pipeline and validate flag as convert.ts, without a second JS runtime
+// (or a Windows command line limit) per incremental review. No result cache.
+async function checkDesktop(files) {
+  const { syncDesktopAssets } = await import('../../../tools/desktop-assets/src/pipeline.ts');
+  const { failures } = await syncDesktopAssets({ validate: true, files });
+  if (failures.length) throw new Error(`Desktop model check: ${failures.length} failure(s)`);
+}
+
+async function validateSelection(values) {
   const ids = new Set(values.only?.flatMap(value => value.split(',').map(id => id.trim())));
   if (ids.has('')) throw new Error('--only expects a nonempty comma-separated list of asset IDs.');
   const registry = await audioRegistry();
@@ -188,9 +188,11 @@ async function validateSelection(args) {
   let result = 0;
   // An empty model filter means "all" to the original validators.
   if (!values.only || modelIds.size) {
+    const { desktopAdditionalModels } = await import('../src/desktop-models.ts');
+    const { validateTerrainProps } = await import('./terrain-props.mjs');
     const modelArgs = values.only ? ['--only', [...modelIds].join(',')] : [];
     if (values.quiet) modelArgs.push('--quiet');
-    result = Math.max(await runValidator(modelArgs, undefined, desktopAdditionalModels),
+    result = Math.max(await runValidator(modelArgs, undefined, desktopAdditionalModels, values.only ? checkDesktop : undefined),
       await validateVats(modelIds, values.quiet), await validateBuildingAtlases(modelIds, values.quiet),
       await validateTerrainProps(modelIds, values.quiet));
   }
@@ -199,7 +201,17 @@ async function validateSelection(args) {
 }
 
 try {
-  process.exitCode = await validateSelection(process.argv.slice(2));
+  const { values } = parseArgs({ options: {
+    only: { type: 'string', multiple: true }, quiet: { type: 'boolean', short: 'q', default: false },
+    profile: { type: 'string' }, stdin: { type: 'boolean' }, watch: { type: 'boolean' },
+  } });
+  if ([values.only, values.profile, values.stdin, values.watch].filter(v => v !== undefined).length > 1) {
+    throw new Error('Choose one of --only, --profile, --stdin or --watch');
+  }
+  if (values.profile !== undefined) process.exitCode = await profileStage(values.profile, values.quiet);
+  else if (values.stdin || values.watch) {
+    process.exitCode = await reviewSession(values, only => validateSelection({ only, quiet: values.quiet }));
+  } else process.exitCode = await validateSelection(values);
 } catch (error) {
   console.error(`[asset-validator] FAILED: ${error.message}`);
   process.exitCode = 1;

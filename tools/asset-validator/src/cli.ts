@@ -193,11 +193,10 @@ function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
-async function validateDesktopModels(models: ModelAssetEntry[], extraFiles: readonly string[]): Promise<void> {
+async function validateDesktopModels(files: string[]): Promise<void> {
   // The full eight-culture catalogue outgrew CreateProcess's command line.
   // Bound the UTF-16 payload, not the number of files. Validate every batch
   // serially so a missing desktop cache cannot cause simultaneous VAT writes.
-  const files = new Set([...models.map(model => model.url.slice('/assets/'.length)), ...extraFiles]);
   async function check(list: string) {
     const args = ['--import', 'tsx', 'tools/desktop-assets/src/convert.ts', '--validate', '--files', list];
     try {
@@ -222,10 +221,23 @@ async function validateDesktopModels(models: ModelAssetEntry[], extraFiles: read
   if (batch) await check(batch);
 }
 
+// The review session reads all three manifests on every request. Only reuse the
+// parsed catalogue when their contents are identical, never a previous verdict.
+function parseCatalogue(legacy: string, v2: string | undefined, animals: string) {
+  const models = AssetManifestSchema.parse(JSON.parse(legacy)).models;
+  if (v2 !== undefined) models.push(...AssetManifestSchema.parse(JSON.parse(v2)).models);
+  const desktopModels = AssetManifestSchema.shape.models.parse(JSON.parse(animals));
+  const desktopIds = new Set(desktopModels.map(model => model.id));
+  models.push(...desktopModels);
+  return { legacy, v2, animals, models, desktopIds };
+}
+let catalogue: ReturnType<typeof parseCatalogue> | undefined;
+
 export async function runValidator(
   argv: string[],
   publicDir = PUBLIC_DIR,
   extraDesktopModels: readonly { id: string; file: string }[] = [],
+  checkDesktop: (files: string[]) => Promise<void> = validateDesktopModels,
 ): Promise<number> {
   const start = performance.now();
   const elapsed = () => Math.round(performance.now() - start);
@@ -244,11 +256,11 @@ export async function runValidator(
       }),
       defaultAssets ? fs.readFile(path.join(DESKTOP_AUTHORING, 'animals.json'), 'utf8') : '[]',
     ]);
-    let models = AssetManifestSchema.parse(JSON.parse(legacy)).models;
-    if (v2 !== undefined) models = [...models, ...AssetManifestSchema.parse(JSON.parse(v2)).models];
-    const desktopModels = AssetManifestSchema.shape.models.parse(JSON.parse(animals));
-    const desktopIds = new Set(desktopModels.map(model => model.id));
-    models.push(...desktopModels);
+    if (catalogue?.legacy !== legacy || catalogue.v2 !== v2 || catalogue.animals !== animals) {
+      catalogue = parseCatalogue(legacy, v2, animals);
+    }
+    const { desktopIds } = catalogue;
+    let models = catalogue.models;
     let additionalModels = defaultAssets ? extraDesktopModels : [];
     if (values.only) {
       const ids = new Set(values.only.flatMap(list => list.split(',').map(id => id.trim())));
@@ -266,8 +278,12 @@ export async function runValidator(
       console.error(`[asset-validator] FAILED: ${failures}/${models.length} asset(s) violated contract (${elapsed()} ms).`);
       return 1;
     }
-    if (defaultAssets) await validateDesktopModels(models, additionalModels.map(entry => entry.file));
-    console.log(`[asset-validator] ALL ASSETS PASSED CONTRACT CHECKS. ${models.length}/${models.length} (${elapsed()} ms).`);
+    if (defaultAssets) {
+      const files = new Set([...models.map(model => model.url.slice('/assets/'.length)), ...additionalModels.map(entry => entry.file)]);
+      if (files.size) await checkDesktop([...files]);
+    }
+    const count = models.length + additionalModels.length;
+    console.log(`[asset-validator] ${values.only ? 'SELECTED' : 'ALL'} ASSETS PASSED CONTRACT CHECKS. ${count}/${count} (${elapsed()} ms).`);
     return 0;
   } catch (error) {
     const message = (error as NodeJS.ErrnoException).code === 'ENOENT'

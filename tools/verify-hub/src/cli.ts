@@ -7,6 +7,8 @@ import { fileURLToPath } from 'node:url';
 import { parseArgs, promisify } from 'node:util';
 import { cargoEnvironment } from '../../build-cache/env.mjs';
 import { plan, type Mode, type Step } from './planner.js';
+import { failureSummary, QueueTiming } from './feedback.js';
+import { focusPlan } from './focus.js';
 
 const root = fileURLToPath(new URL('../../../', import.meta.url));
 const exec = promisify(execFile);
@@ -94,7 +96,10 @@ function invocation(step: Step) {
     ] };
   }
   const env = step.command === 'cargo' ? cargoEnvironment(root) : { ...process.env };
-  if (step.id === 'test:smoke') env.EMPIRE_SMOKE_COMPILED_INPUTS = '1';
+  // Only the managed runner checks TS references before scheduling Vitest.
+  if (step.id === 'test:smoke' || step.args.includes('vitest.fast.config.ts')) {
+    env.EMPIRE_SMOKE_COMPILED_INPUTS = '1';
+  }
   if (step.command === 'cargo') {
     // Fixed planner arguments. CMD also accepts the Cargo .cmd shims used on Windows dev hosts.
     return process.platform === 'win32'
@@ -118,12 +123,14 @@ function invocation(step: Step) {
   return { cwd, env, file: node, args: [resolve(dirname(manifest), path), ...args] };
 }
 
-type Result = { status: 'PASS' | 'FAIL' | 'SKIP'; ms: number; tail: string };
+type Result = { status: 'PASS' | 'FAIL' | 'SKIP'; ms: number; waitMs?: number; tail: string };
 const tailLimit = 16_384;
+
 function run(step: Step): Promise<Result> {
   const started = performance.now();
   console.log('▶ ' + step.id);
   return new Promise(resolveResult => {
+    const queue = new QueueTiming();
     let tail = '';
     const { cwd, args, env, file } = invocation(step);
     const child = spawn(file, args, {
@@ -138,6 +145,7 @@ function run(step: Step): Promise<Result> {
     if (step.id === 'sim:fixed-rules' || step.command === 'cargo') {
       for (const stream of [child.stdout, child.stderr]) {
         createInterface({ input: stream }).on('line', line => {
+          queue.observe(line, performance.now());
           if (/^\[fixed-rules\] (?:START|PROGRESS) |^\[job-lock\]/.test(line)) console.log(line);
         });
       }
@@ -149,7 +157,7 @@ function run(step: Step): Promise<Result> {
       const ms = performance.now() - started;
       console.log(`${status === 'PASS' ? '✓' : '✗'} ${step.id}  ${seconds(ms)}`);
       if (status === 'FAIL') tail += '\n' + (signal ?? 'exit ' + code);
-      resolveResult({ status, ms, tail });
+      resolveResult({ status, ms, tail, waitMs: queue.waitMs });
     });
   });
 }
@@ -183,7 +191,7 @@ async function main() {
     return;
   }
   const mode = values.full ? 'full' : values.mode;
-  if (!['fast', 'smart', 'gate', 'full', 'accept'].includes(mode)) throw new Error('未知模式 ' + mode);
+  if (!['fast', 'smart', 'gate', 'full', 'accept', 'focus'].includes(mode)) throw new Error('未知模式 ' + mode);
   const extraScenarios = values['extra-scenarios']?.split(',').map(s => s.trim());
   if (extraScenarios?.some(s => !/^[a-z0-9][a-z0-9_-]*$/i.test(s))) throw new Error('--extra-scenarios 需要逗号分隔的场景 ID');
   if ((values.visual || extraScenarios) && mode !== 'smart' && mode !== 'accept') {
@@ -191,8 +199,8 @@ async function main() {
   }
   const scan = mode === 'fast' || mode === 'smart' || mode === 'accept';
   if (!scan && values.since !== undefined) throw new Error('--since 适用于 fast、smart 和 accept 模式');
-  const paths = scan ? await changedPaths(values.since) : [];
-  const steps = plan(mode as Mode, paths, { visual: values.visual, extraScenarios });
+  const paths = mode === 'focus' ? await watchBatch() : scan ? await changedPaths(values.since) : [];
+  const steps = mode === 'focus' ? focusPlan(paths) : plan(mode as Mode, paths, { visual: values.visual, extraScenarios });
   console.log(`[verify] ${mode}` + (scan ? ` · ${paths.length} 个变更路径` : ''));
   if (scan && !paths.length) console.log('[verify] 工作区干净，运行轻量快检。');
   if (mode === 'smart' && paths.some(p => p.startsWith('packages/client/')) && !steps.some(s => s.id === 'qa:visual')) {
@@ -223,22 +231,26 @@ async function main() {
       if (interrupted || blocked.length) {
         return { status: 'SKIP', ms: 0, tail: interrupted ? '验收已中断' : '前置未通过 ' + blocked.join(', ') } as Result;
       }
-      try { return await run(step); }
-      catch (error) { return { status: 'FAIL', ms: 0, tail: String(error) } as Result; }
+      const result = await run(step).catch((error: unknown): Result => ({ status: 'FAIL', ms: 0, tail: String(error) }));
+      // Don't hold the first actionable error behind a long replay or a queued build.
+      if (result.status === 'FAIL') console.error('[' + step.id + '] ' + failureSummary(result.tail));
+      return result;
     });
     jobs.set(step.id, job);
     return job;
   };
   const results = await Promise.all(steps.map(schedule));
   console.table(results.map((r, i) => ({ 检查: steps[i]!.id,
-    状态: { PASS: '✅ PASS', FAIL: '❌ FAIL', SKIP: '— SKIP' }[r.status], 耗时: seconds(r.ms) })));
+    状态: { PASS: '✅ PASS', FAIL: '❌ FAIL', SKIP: '— SKIP' }[r.status], 总耗时: seconds(r.ms),
+    队列等待: r.waitMs === undefined ? '—' : seconds(r.waitMs),
+    扣除排队: r.waitMs === undefined ? '—' : seconds(r.ms - r.waitMs) })));
   for (const [i, result] of results.entries()) {
     const lines = result.tail.trim().split(/\r?\n/);
-    if (result.status !== 'PASS') {
-      const failedTests = lines.filter(line => /^\s*FAIL\s+(packages|tools)\//.test(line));
-      console.error('[' + steps[i]!.id + '] ' + [...new Set([...failedTests, ...lines.slice(-12)])].join('\n'));
-    } else if (steps[i]!.command === 'vitest') {
+    if (result.status === 'SKIP') console.error('[' + steps[i]!.id + '] ' + result.tail);
+    if (result.status === 'PASS' && steps[i]!.command === 'vitest') {
       console.log(lines.filter(line => /^\s*(Test Files|Tests)\s/.test(line)).join('\n').trim());
+    } else if (result.status === 'PASS' && steps[i]!.id === 'test:node') {
+      console.log(lines.filter(line => /^(?:ℹ|#) (?:tests|pass|fail|skipped) /.test(line)).join(' · '));
     }
     if (steps[i]!.id === 'qa:visual' && result.status !== 'SKIP') {
       if (result.status === 'PASS') console.log(lines.find(line => line.startsWith('[qa:visual] PASS')) ?? '视觉巡检通过');
@@ -248,6 +260,19 @@ async function main() {
   const failed = results.filter(r => r.status !== 'PASS').length;
   console.log(`[verify] ${mode} ${failed ? 'FAIL' : 'PASS'} · ${results.length - failed}/${results.length} · ${seconds(performance.now() - started)}`);
   if (failed && !interrupted) process.exitCode = 1;
+}
+
+// Private pipe from watch.ts. Read only after job-lock grants this child a slot.
+async function watchBatch(): Promise<string[]> {
+  if (process.platform === 'win32' && !process.env.EMPIRE_JOB_LOCK_LEASE) throw new Error('请通过 pnpm verify:watch 启动');
+  console.log('[verify] awaiting edits');
+  const lines = createInterface({ input: process.stdin });
+  for await (const line of lines) {
+    const paths: unknown = JSON.parse(line);
+    if (Array.isArray(paths) && paths.every(p => typeof p === 'string')) return paths;
+    break;
+  }
+  throw new Error('未收到有效的变更列表');
 }
 
 process.once('SIGINT', () => stop('SIGINT'));
