@@ -145,7 +145,7 @@ fn install(
     // The newer workshops include the entire apron and tools in their atlas.
     // Older packs still need their porch. Do not cover the windlass or the crop.
     let fitted = specialty.is_none()
-        && matches!(role, "farm" | "lumber_camp" | "mining_camp")
+        && matches!(role, "farm" | "lumber_camp" | "mining_camp" | "market" | "granary" | "stable" | "barracks")
         && children.iter_descendants(root).any(|e| nodes.get(e).is_ok_and(|n| n.ends_with("__fitted")));
     if fitted && review.is_none() {
         return;

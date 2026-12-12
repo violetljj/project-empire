@@ -20,6 +20,7 @@ sys.path.insert(0, str(HERE))
 
 from building_single_mesh import MILL_DRIVES, atlas_building
 import artisan_production
+import artisan_exchange
 from task269_atlases import limit_material_atlases
 from finish import (attach_geometry_ao, bake_scene_geometry, bake_surface_repeats,
                     export_glb, glb_document, join_architecture, verify_glb)
@@ -73,6 +74,8 @@ WORKSHOPS.update({
 
 
 artisan_production.install(sys.modules[__name__])
+artisan_exchange.install(sys.modules[__name__])
+FITTED = artisan_production.RECIPES.keys() | artisan_exchange.RECIPES.keys()
 
 
 def registered_buildings():
@@ -80,7 +83,7 @@ def registered_buildings():
     # The first two cultures use the slice registry, not the expansion list.
     base = HERE.parents[2] / "client/public/assets/models/v2/manifest.json"
     for entry in json.loads(base.read_text("utf8"))["models"]:
-        if entry["id"] in artisan_production.RECIPES:
+        if entry["id"] in FITTED:
             entries.setdefault(entry["id"], entry)
     return entries
 
@@ -156,7 +159,7 @@ def build(entry, root, work, *, density=.20):
     atlas_building(source, packed, density=density)
     if bounded_atlas:
         limit_material_atlases(packed)
-    if identity in artisan_production.RECIPES:
+    if identity in FITTED:
         artisan_production.mark_fitted(packed)
     doc = glb_document(packed)
     parts = [p for mesh in doc["meshes"] for p in mesh["primitives"]]
