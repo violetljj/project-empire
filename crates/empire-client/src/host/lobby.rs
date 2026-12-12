@@ -128,7 +128,9 @@ pub(super) fn install(app: &mut App) -> io::Result<()> {
         app.insert_resource(PendingLan::start(data.clone(), Some(fixture))?);
     }
     app.insert_resource(LobbyCatalog(data));
-    app.add_systems(Update, receive_choice);
+    // Publish before Update, like loading a save. Otherwise PostUpdate can paint
+    // the new town while terrain still has the lobby's 1×1 placeholder texture.
+    app.add_systems(PreUpdate, receive_choice);
     Ok(())
 }
 
