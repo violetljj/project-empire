@@ -74,13 +74,25 @@ def mining_camp(fp,work):
 def mill(fp,work):
     yard(fp)
     hall(work,-.15,.31,1.39,1.11,.13,.77,.43,hip=.58)
-    block("Stone-lined tailrace",(.64,-.15,.085),(.53,1.53,.05),STONE)
-    block("Flowing millrace",(.639,-.15,.114),(.35,1.50,.022),plain("Millrace green",(.13,.25,.233),.32))
-    for x in (.48,.694):
-        wheel("Timber undershot millwheel",x,-.055,.55,.433,axis="x",spokes=4)
+    block("Stone-lined tailrace",(.715,-.10,.073),(.54,1.73,.024),STONE)
+    block("Flowing millrace",(.715,-.10,.113),(.413,1.72,.054),plain("Millrace green",(.13,.25,.233),.32))
+    for x in (.478,.952):
+        for j in range(7):
+            block("Coping stone",(x,-.838+.246*j,.128),(.067,.239,.109),STONE)
+    for x in (.607,.823):
+        wheel("Mill drive/willow rim",x,-.055,.57,.407,axis="x",spokes=5)
+    from mathutils import Quaternion
+    from mesh import box
     for i in range(12):
         t=i*pi/6
-        block("Broad waterwheel paddles",(.59,-.055+.43*cos(t),.55+.43*sin(t)),(.298,.084,.075),WOOD)
+        centre=(.715,-.055+.415*cos(t),.57+.415*sin(t))
+        box("Mill drive/oak bucket",centre,(.297,.086,.041),WOOD,bevel=.004,rotation=Quaternion((1,0,0),t))
+    stick("Mill drive/axle",(.21,-.055,.57),(.993,-.055,.57),.079)
+    for y in (-.27,.16):
+        stick("Trestle",(.952,y,.16),(.952,-.055,.514),.064)
+    block("Outboard bearing",(.952,-.055,.51),(.09,.19,.05),lacquer())
+    for i in range(5):
+        stick("Spillway slats",(.501,-.76+i*.058,.192),(.928,-.76+i*.058,.192),.038)
     for j in range(3): crock(-.69+j*.245,-.45,.06,.101,.25)
     emblem(work,-.62,-.28,.87,.237,.34)
 

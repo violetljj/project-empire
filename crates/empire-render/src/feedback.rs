@@ -10,8 +10,10 @@ use bevy::prelude::*;
 use empire_contracts::generated::ResourceType;
 
 use super::actors::ActorMark;
+use super::battlefield::settlement::Plot;
 use super::fog_material::{FogExtension, FoggedMaterial, SiteMaterial};
 
+pub(super) mod impact;
 mod scaffold;
 use scaffold::Lift;
 
@@ -102,7 +104,7 @@ pub(super) fn raise_buildings(
     mut commands: Commands,
     kit: Option<Res<FeedbackKit>>,
     time: Res<Time>,
-    mut sites: Query<(Entity, &BuildingModel, &mut Construction, &GlobalTransform)>,
+    mut sites: Query<(Entity, &BuildingModel, &mut Construction, &GlobalTransform, &Plot)>,
     children: Query<&Children>,
     worn: Query<&MeshMaterial3d<FoggedMaterial>>,
     cut_parts: Query<&MeshMaterial3d<SiteMaterial>>,
@@ -113,7 +115,7 @@ pub(super) fn raise_buildings(
 ) {
     let Some(kit) = kit else { return };
     let k = 1.0 - (-6.0 * time.delta_secs()).exp();
-    for (root, building, mut site, at) in &mut sites {
+    for (root, building, mut site, at, plot) in &mut sites {
         let height = building.height.unwrap_or_else(|| estimated_height(building.half));
         let target = site.permille as f32 / 1000.0;
         site.shown += (target - site.shown) * k;
@@ -172,7 +174,7 @@ pub(super) fn raise_buildings(
         // Leave the continuously rising masonry to the cut above. Scaffold work occurs
         // only when another lift is needed, including the reverse order for packing camps.
         let Some(measured) = building.height else { continue };
-        let lift = Lift::at(building.half, measured, site.shown);
+        let lift = Lift::at(building.half, measured, site.shown, plot.field());
         if site.scaffold.is_some_and(|(_, previous)| previous == lift) {
             continue;
         }

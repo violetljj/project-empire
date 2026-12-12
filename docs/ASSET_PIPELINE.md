@@ -1,5 +1,17 @@
 # 《代号：帝国 (Project Empire)》美术与 Blender 5.3.0 资产管线合同（M15 版）
 
+## 桌面版增量出片（2026-12-12）
+
+以下入口在 `packages/assets-gen/blender/v2/`。用 Blender 5.3.0 后台运行 `-b --factory-startup -t 2 --python-exit-code 1 -P <脚本> -- <参数>`，先看单件，勿用全库重烘代替增量转码。
+
+* 民居和城镇中心：`artisan_civic.py -- v2_house_west_europe` 生成单件样稿；`--all` 发布这一族。以 Git 版本 `63efc820` 的原始图集为底，不叠加雕饰。重复制作需要该版本的历史对象。
+* 伐木场、采矿营和农田：`artisan_production.py -- --output tmp/proof v2_farm_east_asia`。去掉输出目录才写回源图集；`--check --all` 只读复查。根节点后缀 `__fitted` 表示本体含全套附属物，运行时不再加旧棚架；不要改 mesh ID。
+* 磨坊：`build_slice_atlases.py -- --source-root tmp/mill v2_mill_east_asia v2_mill_desert_oasis`。水轮、风斗、风帆分别用 `MillWaterwheel`、`MillWindcatcher`、`WindmillRotor` 子节点，局部 X/Y/Z 轴过轴承；共享图集。主机只按可见状态驱动，工作暂停、施工或失去视野不转。审片用 `EMPIRE_SCENE=lab EMPIRE_ARCH_REVIEW=mill`。
+* 赤铁高炉：`task280_build.py -- v2_bellows_foundry_ironforge_guild v2_bellows_foundry_ironforge_guild_cold`。热、冷态共用砖墙、铁箍和烟道，包围盒高度均为 2.1115；冷态保留焦渣，不得发光。转码后注意两份桌面 GLB 也在 Git 内，须一并核对。
+* 人物、坐骑：`artisan_people.py -- <ID...>` 从同一基线制作并重烘 30 fps VAT。复核连续动作后 `--publish <ID...>` 一起发布 GLB、positions、normals 和 vat.json。打包不能把村民、弓手再交给旧生成器。
+* 自然物：`artisan_nature.py -- --out tmp/nature gold_mine stone_mine berry_bush shrub oak_tree oak_tree_v2 oak_tree_v3`。对齐矿藏 AO 旁车与树的高低模边界。
+* 已发布的模型无需重新建模：`pnpm --filter @empire/desktop-assets exec tsx src/convert.ts --models-only --only <逗号分隔的ID>`。再加 `--validate --force` 回读几何、材质和 VAT，另跑 `pnpm assets:validate`。脚本中的 `--` 为 Blender 与脚本参数的分隔符，只传一次。
+
 ## 1. 整体美术基调
 * **风格定位**：**写实历史微缩史诗 PBR**（Realistic Historical Diorama PBR — *帝国时代 IV × 纪元 1800* 风格锚点）。
 * **核心特征**：

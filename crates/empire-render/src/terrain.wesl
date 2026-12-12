@@ -104,16 +104,17 @@ fn luminance(c: vec3<f32>) -> f32 {
     return dot(c, vec3<f32>(0.2126, 0.7152, 0.0722));
 }
 
-// Broken courses of small, unequal setts. Filter the joints at play zoom rather than
-// sharpening them into a grainy checkerboard. Only the civic courts use dressed stone.
-fn paving(p: vec2<f32>, wear: f32) -> vec2<f32> {
-    let row = floor(p.y * 4.3);
-    let width = 2.75 + 0.58 * hash(vec2<f32>(row, 12.0));
-    let grid = vec2<f32>(p.x * width + hash(vec2<f32>(row, 8.0)), p.y * 4.3);
-    let local = abs(fract(grid) - 0.5);
-    let bevel = smoothstep(0.27, 0.51, max(local.x, local.y) + 0.04 * wear);
-    let tint = hash(floor(grid));
-    return vec2<f32>(tint, bevel);
+// Rounded shoulders facing the key light, not a flat dark grid. XY slope in the
+// ground tangent frame, Z joint depth, W variation between neighbouring stones.
+fn paving(p: vec2<f32>, wear: f32, detail: f32) -> vec4<f32> {
+    let row = floor(p.y * 3.9);
+    let width = 2.2 + 0.83 * hash(vec2<f32>(row, 12.0));
+    let grid = vec2<f32>(p.x * width + hash(vec2<f32>(row, 8.0)), p.y * 3.9);
+    let local = fract(grid) - 0.5;
+    let roll = smoothstep(vec2<f32>(0.24), vec2<f32>(0.50), abs(local) + 0.04 * wear);
+    let joint = smoothstep(0.38, 1.03, max(roll.x, roll.y) + 0.32 * min(roll.x, roll.y));
+    let slope = sign(local) * roll * (1.0 - joint * 0.76);
+    return vec4<f32>(slope * detail, mix(0.34, joint, detail), (hash(floor(grid)) - 0.5) * detail);
 }
 
 @fragment
@@ -146,7 +147,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         let jitter = vec2<f32>(fbm(p * 0.9 + 11.0), fbm(p * 0.9 + 27.0)) - 0.5;
         let ground = in.world_position.xz;
         let world_xz = ground + jitter * 1.6;
-        street = textureSampleLevel(street_map, splat_sampler, (ground + jitter * 0.54) / terrain.map.xy, 0.0);
+        street = textureSampleLevel(street_map, splat_sampler, (ground + jitter * 0.32) / terrain.map.xy, 0.0);
         let splat = textureSampleLevel(splat_map, splat_sampler, world_xz / terrain.map.xy, 0.0);
         // Steep banks and cliffs are rock whatever the surface type says.
         scarp = 1.0 - smoothstep(0.78, 0.92, normalize(in.world_normal).y);
@@ -196,7 +197,12 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     let straw = smoothstep(0.53, 0.74, lush + 0.14 * (rough_edge - 0.5));
     let meadow_light = 1.0 + meadow * (0.045 + 0.24 * (streak - 0.5));
     let blades = mix(grass_tint, vec3<f32>(0.93, 0.83, 0.49), straw * (1.0 - 0.70 * moss));
-    let grass_colour = grass.colour * blades * terrain.landscape.rgb * meadow_light;
+    // Mown ribbons give way to clumps of seed heads. Reuse the turf scan and the
+    // damp/woodland fields so the warm patches follow the open, drier ground.
+    let pasture = smoothstep(0.41, 0.69, 0.46 * streak + 0.34 * tuft + 0.20 * rough_edge);
+    let oats = pasture * (1.0 - max(moss, damp)) * terrain.map.z;
+    let thatch = mix(blades, vec3<f32>(0.92, 0.77, 0.44), oats * 0.46);
+    let grass_colour = grass.colour * thatch * terrain.landscape.rgb * meadow_light;
     // Sand and river beds reuse the earth layer, bleached and warmed.
     let earth = dirt.colour * mix(vec3<f32>(0.76, 0.62, 0.48), vec3<f32>(1.08, 0.98, 0.74), sandiness);
     // The gravel scan is pale; as rock and cliff faces it reads as sand. Darken and cool it into stone.
@@ -219,20 +225,35 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     let frost = terrain.look.w * (1.0 - 0.68 * sandiness) * (1.0 - 0.60 * w.w);
     let snow = vec3<f32>(0.73, 0.79, 0.89) * (0.78 + 0.24 * tuft + 0.16 * rough_edge);
     colour = mix(colour, snow, frost * (1.0 - 0.30 * w.z));
-    let broken = (tuft - 0.46) * 0.54 + (rough_edge - 0.5) * 0.27;
-    let road = smoothstep(0.02, 0.79, street.r + broken * min(1.0, street.r * 6.0));
-    let court = smoothstep(0.18, 0.87, street.g + broken * 0.56);
-    let setts = paving(p + 0.022 * vec2<f32>(tuft, rough_edge), rough_edge);
-    let detail = 1.0 - smoothstep(0.05, 0.19, length(fwidth(p)));
-    let mortar = mix(0.93, (0.84 + setts.x * 0.31) * (1.0 - 0.27 * setts.y), detail);
-    let stonework = mix(gravel.colour, dirt.colour, 0.34) * vec3<f32>(0.96, 0.84, 0.71) * mortar;
-    let lane = mix(earth * (1.13 + 0.20 * streak - 0.26 * street.a), stonework, court);
-    let path = mix(lane, snow, terrain.look.w * (0.23 + 0.20 * rough_edge - 0.16 * street.a));
-    colour = mix(colour, path, road) * (1.0 - street.b * 0.33);
-    let turf_n = grass.normal * w.x + dirt.normal * w.y + forest.normal * w.z + gravel.normal * w.w;
-    let n_ts = normalize(mix(turf_n, mix(dirt.normal, gravel.normal, court), road));
-    let ao = grass.ao * w.x + dirt.ao * w.y + forest.ao * w.z + gravel.ao * w.w;
-    let rough = grass.rough * w.x + dirt.rough * w.y + forest.rough * w.z + gravel.rough * w.w;
+    var surface_n = grass.normal * w.x + dirt.normal * w.y + forest.normal * w.z + gravel.normal * w.w;
+    var ao = grass.ao * w.x + dirt.ao * w.y + forest.ao * w.z + gravel.ao * w.w;
+    var rough = grass.rough * w.x + dirt.rough * w.y + forest.rough * w.z + gravel.rough * w.w;
+    let detail = 1.0 - smoothstep(0.038, 0.135, length(fwidth(p)));
+    if street.r > 0.0 || street.b > 0.0 {
+        // Weed tufts interrupt the dirt at the verge. Chips of the gravel scan
+        // catch the sun along it, not over the entire street or the turf beyond.
+        let broken = (tuft - 0.47) * 0.57 + (rough_edge - 0.5) * 0.43 + (h.y - h.x) * 0.29;
+        let road = smoothstep(0.04, 0.85, street.r + broken * min(1.0, street.r * 5.0));
+        let rim = 4.0 * road * (1.0 - road);
+        let court = smoothstep(0.17, 0.85, street.g + broken * min(0.49, street.g * 3.0));
+        let rut = street.a * (1.0 - court) * (0.60 + 0.58 * rough_edge);
+        let chip = smoothstep(0.33, 0.68, h.w + 0.24 * rough_edge) * rim * detail;
+        let setts = paving(p + 0.048 * vec2<f32>(tuft, rough_edge), rough_edge, detail);
+        let joint = setts.z;
+        let mortar = (1.0 + setts.w * 0.35) * (1.0 - 0.30 * joint);
+        let stonework = mix(gravel.colour, dirt.colour, 0.30) * vec3<f32>(0.95, 0.86, 0.77) * mortar;
+        let beaten = mix(earth * (1.04 + 0.24 * streak - 0.38 * rut), stone * 1.22, chip * 0.55);
+        let lane = mix(beaten, stonework, court);
+        let path = mix(lane, snow, terrain.look.w * (0.23 + 0.20 * rough_edge - 0.16 * rut));
+        let root = street.b * (1.0 - 0.24 * street.g);
+        let weeds = rim * (1.0 - rough_edge) * (1.0 - frost) * (1.0 - court);
+        colour = mix(colour, path, road) * (1.0 - root * 0.46 - weeds * 0.22);
+        let paved_n = vec3<f32>(gravel.normal.xy * 0.55 + setts.xy * 0.35, 1.0);
+        surface_n = mix(surface_n, mix(dirt.normal, paved_n, court), road);
+        ao = mix(ao, mix(dirt.ao, gravel.ao * (1.0 - 0.24 * joint), court), road);
+        rough = mix(rough, mix(dirt.rough - 0.13 * rut, gravel.rough + 0.15 * joint - 0.09, court), road);
+    }
+    let n_ts = normalize(surface_n);
 
     // Macro variation (sun-bleached and lush areas) and the environment's restrained saturation.
     let variation = (fbm(p * 0.078 + 60.0) - 0.47) * terrain.look.y + (tuft - 0.47) * 0.22;

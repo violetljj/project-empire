@@ -33,15 +33,30 @@ impl Plugin for LifePlugin {
     }
 }
 
-type StreetMaterial = ExtendedMaterial<StandardMaterial, StreetMotion>;
+pub(crate) type StreetMaterial = ExtendedMaterial<StandardMaterial, StreetMotion>;
 
 #[derive(Asset, AsBindGroup, Reflect, Debug, Clone)]
-struct StreetMotion {
+pub(crate) struct StreetMotion {
     #[uniform(120)]
     params: FogParams,
     #[texture(121)]
     #[sampler(122)]
     fog: Handle<Image>,
+}
+
+/// Town standards and field colours share the same cloth, wind and visibility.
+pub(crate) fn cloth_material(field: &BattlefieldMap, fog: &FogImage) -> StreetMaterial {
+    let map = Vec4::new(field.document.width as f32, field.document.height as f32, 0., 0.);
+    StreetMaterial {
+        base: StandardMaterial {
+            perceptual_roughness: 0.96,
+            reflectance: 0.16,
+            cull_mode: None,
+            double_sided: true,
+            ..default()
+        },
+        extension: StreetMotion { params: FogParams { map, cut: Vec4::ZERO }, fog: fog.0.clone() },
+    }
 }
 
 impl MaterialExtension for StreetMotion {
@@ -132,7 +147,12 @@ impl Street {
         *self = Self::default();
     }
 
-    fn refresh(&mut self, commands: &mut Commands, assets: &AssetServer, motion: &StreetMotion, smoke: bool) {
+    fn refresh(
+        &mut self,
+        commands: &mut Commands,
+        assets: &AssetServer,
+        material: impl FnOnce() -> StreetMaterial,
+    ) {
         if self.next == self.shown {
             return;
         }
@@ -151,18 +171,7 @@ impl Street {
         if let Some(entity) = self.entity {
             commands.entity(entity).insert(mesh);
         } else {
-            let material = self.material.get_or_insert_with(|| {
-                let base = StandardMaterial {
-                    base_color_texture: smoke.then(|| assets.add(hearth::brush())),
-                    alpha_mode: if smoke { AlphaMode::Blend } else { AlphaMode::Opaque },
-                    perceptual_roughness: 0.96,
-                    reflectance: 0.16,
-                    cull_mode: None,
-                    double_sided: true,
-                    ..default()
-                };
-                assets.add(StreetMaterial { base, extension: motion.clone() })
-            });
+            let material = self.material.get_or_insert_with(|| assets.add(material()));
             self.entity = Some(commands.spawn((mesh, MeshMaterial3d(material.clone()), NoFrustumCulling)).id());
         }
     }
@@ -294,10 +303,13 @@ fn dress_streets(
             smoke.put(root, anchor + Vec3::Y * 0.36, Piece::Plume { size, forge: false });
         }
     }
-    let map = Vec4::new(field.document.width as f32, field.document.height as f32, 0., 0.);
-    let motion = StreetMotion { params: FogParams { map, cut: Vec4::ZERO }, fog: fog.0.clone() };
-    fittings.refresh(&mut commands, &assets, &motion, false);
-    smoke.refresh(&mut commands, &assets, &motion, true);
+    fittings.refresh(&mut commands, &assets, || cloth_material(&field, &fog));
+    smoke.refresh(&mut commands, &assets, || {
+        let mut smoke = cloth_material(&field, &fog);
+        smoke.base.base_color_texture = Some(assets.add(hearth::brush()));
+        smoke.base.alpha_mode = AlphaMode::Blend;
+        smoke
+    });
 }
 
 #[cfg(test)]

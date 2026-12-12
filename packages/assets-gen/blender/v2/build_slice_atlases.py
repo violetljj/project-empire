@@ -18,7 +18,8 @@ sys.dont_write_bytecode = True
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 
-from building_single_mesh import atlas_building
+from building_single_mesh import MILL_DRIVES, atlas_building
+import artisan_production
 from task269_atlases import limit_material_atlases
 from finish import (attach_geometry_ao, bake_scene_geometry, bake_surface_repeats,
                     export_glb, glb_document, join_architecture, verify_glb)
@@ -38,8 +39,8 @@ WORKSHOPS.update({
     "v2_trade_waystation": ("task286_waystation", "build"),
     "v2_mead_hall_nordic_viking": ("task274_pilot_buildings", "mead_hall"),
     "v2_sun_pyramid_meso_sun_stage1": ("task274_state_buildings", "pyramid_base"),
-    "v2_bellows_foundry_ironforge_guild": ("task274_state_buildings", "foundry_hot"),
-    "v2_bellows_foundry_ironforge_guild_cold": ("task274_state_buildings", "foundry_cold"),
+    "v2_bellows_foundry_ironforge_guild": ("task280_hot_foundry", "build"),
+    "v2_bellows_foundry_ironforge_guild_cold": ("task280_hot_foundry", "build_cold"),
     "v2_farm_meso_sun": ("task274_pilot_buildings", "farm"),
     **{f"v2_sun_pyramid_meso_sun{suffix}": ("task274_pilot_buildings", f"pyramid_{stage}")
        for stage, suffix in enumerate(("", "_stage2", "_stage3", "_stage4"), start=1)},
@@ -71,6 +72,19 @@ WORKSHOPS.update({
 })
 
 
+artisan_production.install(sys.modules[__name__])
+
+
+def registered_buildings():
+    entries = {entry["id"]: entry for entry in json.loads((ATLAS / "manifest.json").read_text("utf8"))}
+    # The first two cultures use the slice registry, not the expansion list.
+    base = HERE.parents[2] / "client/public/assets/models/v2/manifest.json"
+    for entry in json.loads(base.read_text("utf8"))["models"]:
+        if entry["id"] in artisan_production.RECIPES:
+            entries.setdefault(entry["id"], entry)
+    return entries
+
+
 def build(entry, root, work, *, density=.20):
     identity = entry["id"]
     footprint = entry["footprintTiles"]
@@ -95,6 +109,20 @@ def build(entry, root, work, *, density=.20):
         else:
             from task274_full_buildings import build as third_pair
             third_pair(style, key + variant, footprint, work)
+    if identity in MILL_DRIVES:
+        # Isolate the drive while the named Blender parts are still available.
+        # Material copies are folded into the same atlas after the AO bake.
+        moving = {}
+        for obj in bpy.context.scene.objects:
+            if not obj.name.startswith("Mill drive/"):
+                continue
+            for slot in obj.material_slots:
+                original = slot.material
+                if original not in moving:
+                    surface = original.copy()
+                    surface.name = "Mill drive/" + original.name
+                    moving[original] = surface
+                slot.material = moving[original]
     model = join_architecture(identity)
     if identity not in WORKSHOPS or WORKSHOPS[identity][0] == "task274_fourth_buildings":
         # The new construction kits include slight roof overhangs. Fit the
@@ -128,17 +156,23 @@ def build(entry, root, work, *, density=.20):
     atlas_building(source, packed, density=density)
     if bounded_atlas:
         limit_material_atlases(packed)
+    if identity in artisan_production.RECIPES:
+        artisan_production.mark_fitted(packed)
     doc = glb_document(packed)
     parts = [p for mesh in doc["meshes"] for p in mesh["primitives"]]
     triangles = sum(doc["accessors"][p["indices"]]["count"] // 3 for p in parts)
-    if len(parts) != 1 or triangles > limit:
+    if identity in MILL_DRIVES:
+        drive = MILL_DRIVES[identity][0]
+        if [n["name"] for n in doc["nodes"] if n["name"] == drive] != [drive]:
+            raise ValueError(f"{identity}: missing or duplicate {drive}")
+    if len(parts) != 1 + int(identity in MILL_DRIVES) or triangles > limit:
         raise ValueError(f"{identity}: packed {len(parts)} primitives and {triangles}/{limit} triangles")
     packed.replace(ATLAS / packed.name)
     print(f"[blender-gen] {identity}: {triangles}/{limit} packed triangles", flush=True)
 
 
 def main():
-    entries = {entry["id"]: entry for entry in json.loads((ATLAS / "manifest.json").read_text("utf8"))}
+    entries = registered_buildings()
     for identity, entry in entries.items():
         style = entry["archStyle"]
         if identity in WORKSHOPS or style not in ("east_asia", "desert_oasis"):

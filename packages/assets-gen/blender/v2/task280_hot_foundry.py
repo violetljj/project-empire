@@ -1,11 +1,11 @@
-"""Guild hot furnace finish over the registered waterwheel/bellows pilot."""
+"""Shared brick furnace and chimney; only the hearth changes when production stops."""
 import bmesh
 import bpy
 from mathutils import Vector
 from random import Random
 
 from mesh import box, mesh, plain
-from task274_state_buildings import foundry_hot
+from task274_state_buildings import foundry
 from task280_guild_groundwork import dress_ground, yard_surface
 from task280_guild_masonry import dress_masonry
 from task280_iron_materials import guild_surface
@@ -122,7 +122,15 @@ def ember_bed(throat):
 
 
 def build(footprint, work):
-    foundry_hot(footprint, work)
+    finish(footprint, work, cold=False)
+
+
+def build_cold(footprint, work):
+    finish(footprint, work, cold=True)
+
+
+def finish(footprint, work, *, cold):
+    foundry(footprint, work, cold=cold)
     pieces = list(bpy.context.scene.objects)
     brick, kiln, iron, soot = [guild_surface(kind,work)
                                for kind in ("brick","kiln","iron","soot")]
@@ -142,5 +150,6 @@ def build(footprint, work):
     next(o for o in pieces if o.name.startswith("Slag floor")).data.materials[0] = yard_surface("bellows_foundry")
     dress_ground("bellows_foundry",pieces,work,floor=.065)
     dress_masonry(pieces,work)
-    ember_bed(next(o for o in pieces if o.name.startswith("Incandescent throat")))
+    if not cold:
+        ember_bed(next(o for o in pieces if o.name.startswith("Incandescent throat")))
     stack_mouth(courses[-1], ties[-1], soot, iron)

@@ -14,6 +14,7 @@ mod east_asia;
 mod ironforge_guild;
 mod kit;
 mod meso_sun;
+mod mills;
 mod nordic_viking;
 mod review;
 mod specialties;
@@ -107,7 +108,7 @@ fn design(stem: &str) -> Option<(Builder, &str, &str)> {
 pub(super) struct ArchitecturePlugin;
 impl Plugin for ArchitecturePlugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<Joinery>().add_observer(install);
+        app.init_resource::<Joinery>().add_observer(install).add_systems(Update, mills::turn);
         if review_requested() {
             review::enable(app);
         }
@@ -117,6 +118,7 @@ impl Plugin for ArchitecturePlugin {
 #[derive(Resource, Default)]
 struct Joinery {
     material: Option<Handle<StandardMaterial>>,
+    sails: Option<Handle<Mesh>>,
     by_model: HashMap<(String, Option<Specialty>), Handle<Mesh>>,
 }
 
@@ -126,6 +128,8 @@ fn install(
     mut commands: Commands,
     roots: Query<(&WorldAssetRoot, Option<&Specialty>)>,
     children: Query<&Children>,
+    nodes: Query<&Name, Without<Mesh3d>>,
+    parents: Query<&ChildOf>,
     parts: Query<(&Mesh3d, &GltfMaterialName)>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
@@ -138,6 +142,31 @@ fn install(
     let Some(path) = world.0.path() else { return };
     let Some(stem) = path.path().file_stem().and_then(|s| s.to_str()) else { return };
     let Some((build, role, variant)) = design(stem) else { return };
+    // The newer workshops include the entire apron and tools in their atlas.
+    // Older packs still need their porch. Do not cover the windlass or the crop.
+    let fitted = specialty.is_none()
+        && matches!(role, "farm" | "lumber_camp" | "mining_camp")
+        && children.iter_descendants(root).any(|e| nodes.get(e).is_ok_and(|n| n.ends_with("__fitted")));
+    if fitted && review.is_none() {
+        return;
+    }
+    if role == "mill" && specialty.is_none() {
+        for node in children.iter_descendants(root) {
+            let Ok(name) = nodes.get(node) else { continue };
+            let owner = if review.is_some() { None } else { parents.get(root).ok().map(ChildOf::parent) };
+            let Some(drive) = mills::Drive::from_node(name.as_str(), owner) else {
+                continue;
+            };
+            if drive.sails() {
+                let frame = cache.sails.get_or_insert_with(|| meshes.add(mills::lattice())).clone();
+                let surface = cache.material.get_or_insert_with(|| materials.add(surfaces::material(&mut images)));
+                commands.entity(node).with_child((Mesh3d(frame), MeshMaterial3d(surface.clone())));
+            }
+            debug!("mill drive: {stem} {name}");
+            commands.entity(node).insert(drive);
+            break;
+        }
+    }
     let key = (stem.to_owned(), specialty.copied());
     let mesh = if let Some(mesh) = cache.by_model.get(&key) {
         mesh.clone()
@@ -162,11 +191,14 @@ fn install(
         let mut kit = Kit::default();
         if let Some(form) = specialty {
             form.build(&mut kit, &site);
-        } else {
+        } else if !fitted {
             build(&mut kit, &site, role);
         }
         if let Some(plate) = review {
             plate.arrange(&mut commands, root, stem, &site, &kit);
+        }
+        if fitted {
+            return;
         }
         if kit.indices.is_empty() {
             warn!("architecture: no fittings for {stem}");

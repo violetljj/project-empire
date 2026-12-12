@@ -1,6 +1,6 @@
 //! Small groups of workaday objects at the quiet edges of plots. Leave the threshold,
 //! the route through the yard and the neighbouring plot free. Props have no collision.
-use super::{DENSITY, Lot, Paint};
+use super::{Lot, Paint};
 use crate::actors::v2_exists;
 use crate::battlefield::{ground_height, is_water};
 use crate::wind::Sway;
@@ -40,9 +40,8 @@ fn free(paint: &Paint, lots: &[Lot], here: Lot, p: Vec2, extent: f32) -> bool {
     if is_water(map.terrain[index]) {
         return false;
     }
-    let c = (p * DENSITY as f32).as_uvec2();
-    let i = ((c.y * DENSITY * map.width as u32 + c.x) * 4) as usize;
-    if paint.pixels[i] > 176 || paint.pixels[i + 3] > 24 {
+    let street = paint.texel(p);
+    if street[0] > 176 || street[3] > 24 {
         return false;
     }
     if lots.iter().any(|lot| lot.plot.id != here.plot.id && lot.distance(p) < extent + 0.12) {
@@ -57,7 +56,7 @@ impl Scenery {
         &mut self,
         commands: &mut Commands,
         assets: &AssetServer,
-        paint: &Paint,
+        paint: &mut Paint,
         lots: &[Lot],
         winter: bool,
     ) {
@@ -94,6 +93,20 @@ impl Scenery {
                 if !free(paint, lots, lot, p, radius) {
                     return;
                 }
+                // Two rails may share a post, but never stack on the same pivot.
+                if paint.texel(p)[2] > 126 {
+                    return;
+                }
+                // Check the two ends as well: a rail is 1.72 tiles long and a cart
+                // extends past its wheels. A clear pivot alone can still block an alley.
+                let axis = match name {
+                    "fence" => across * (0.79 * scale),
+                    "cart" => Vec2::new(yaw.sin(), yaw.cos()) * (0.57 * scale),
+                    _ => Vec2::ZERO,
+                };
+                if axis != Vec2::ZERO && [p - axis, p + axis].iter().any(|&end| !free(paint, lots, lot, end, radius)) {
+                    return;
+                }
                 let key = (lot.root, slot);
                 let entity = if let Some(entity) = old.remove(&key) {
                     entity
@@ -119,10 +132,21 @@ impl Scenery {
                     }
                 };
                 self.placed.insert(key, entity);
+                // Press a soft contact into the same mask as the building. Paint only
+                // after a prop is accepted, never leave dirt under a missing asset.
+                if slot < 5 {
+                    let falloff = radius + 0.16;
+                    paint.brush(p - axis, p + axis, falloff, |q| {
+                        let t = ((q - p).dot(axis) / axis.length_squared().max(0.001)).clamp(-1.0, 1.0);
+                        let weight = (1.0 - q.distance_squared(p + axis * t) / (falloff * falloff)).max(0.0);
+                        Vec4::new(weight * 0.46, 0.0, weight * 0.87, 0.0)
+                    });
+                }
             };
             // A cart parked obliquely by the hall, sheaves beyond a field, timber behind a home.
             let (name, scale) = furnishing(role);
-            let store = lot.centre + across * (half.x + 0.37) + lot.front * (half.y * 0.48);
+            let setback = if name == "cart" { 0.53 } else { 0.44 };
+            let store = lot.centre + across * (half.x + setback) + lot.front * (half.y * 0.48);
             put(0, name, store, scale, angle + (rand(id, 77) - 0.5) * 0.67, 0.36);
             if lot.plot.civic() || role == "mill" {
                 put(1, "barrel", store - lot.front * 0.74, 0.53, angle + 0.7, 0.2);
@@ -130,9 +154,9 @@ impl Scenery {
             }
             if matches!(role, "farm" | "stable" | "mill" | "house") {
                 let back = lot.centre - lot.front * (half.y + 0.19);
-                put(3, "fence", back + across * (half.x - 0.63), 0.77, angle, 0.31);
+                put(3, "fence", back + across * (half.x - 0.63), 0.77, angle, 0.10);
                 if half.x > 1.2 {
-                    put(4, "fence", back + across * (half.x - 1.85), 0.77, angle, 0.31);
+                    put(4, "fence", back + across * (half.x - 1.85), 0.77, angle, 0.10);
                 }
             }
             // A loose wedge, not the same border traced around every foundation.

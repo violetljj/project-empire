@@ -7,6 +7,7 @@ use bevy::prelude::*;
 use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
 use empire_client_core::BattlefieldMap;
 use empire_contracts::map::MapDocument;
+use std::collections::BTreeSet;
 
 use super::{TerrainKit, TerrainMaterial, is_water};
 use crate::feedback::Construction;
@@ -30,6 +31,10 @@ impl Plot {
     pub fn new(role: &str, owner: i32, id: u32, radius: f32) -> Self {
         let half = placeholder::definition(role).map_or(Vec2::splat(radius), |d| Vec2::from(d.tiles) * 0.5);
         Self { id, owner, role: role.to_owned(), half }
+    }
+
+    pub(crate) fn field(&self) -> bool {
+        self.role == "farm"
     }
 
     fn civic(&self) -> bool {
@@ -59,8 +64,25 @@ impl<'a> Lot<'a> {
         self.centre + self.front * (self.plot.half.y + 0.26)
     }
 
+    fn local(self, p: Vec2) -> Vec2 {
+        Vec2::new(self.front.perp_dot(p - self.centre), self.front.dot(p - self.centre))
+    }
+
+    // Meet a side alley at the near wall rather than painting through the building
+    // from a door on the opposite side. Use the actual rotated footprint.
+    fn entry(self, from: Vec2) -> Vec2 {
+        let d = self.local(from);
+        let edge = d / (d.abs() / (self.plot.half + 0.12)).max_element().max(1.0);
+        let gate = self.centre + self.front.perp() * edge.x + self.front * edge.y;
+        if d.y > self.plot.half.y && self.door().distance(from) < gate.distance(from) + 1.45 {
+            self.door()
+        } else {
+            gate
+        }
+    }
+
     fn distance(self, p: Vec2) -> f32 {
-        let d = (p - self.centre).abs() - self.half;
+        let d = self.local(p).abs() - self.plot.half;
         d.max(Vec2::ZERO).length() + d.max_element().min(0.0)
     }
 
@@ -91,6 +113,12 @@ struct Paint<'a> {
 }
 
 impl Paint<'_> {
+    fn texel(&self, p: Vec2) -> &[u8] {
+        let c = (p * DENSITY as f32).as_uvec2();
+        let i = ((c.y * DENSITY * self.map.width as u32 + c.x) * 4) as usize;
+        &self.pixels[i..i + 4]
+    }
+
     /// R: packed earth, G: dressed stone, B: dark contact skirt, A: wheel ruts.
     fn brush(&mut self, a: Vec2, b: Vec2, radius: f32, paint: impl Fn(Vec2) -> Vec4) {
         let scale = DENSITY as f32;
@@ -114,17 +142,25 @@ impl Paint<'_> {
     }
 
     fn yard(&mut self, lot: Lot) {
-        let civic = lot.plot.civic();
-        let apron = if civic { 1.83 } else { 1.16 };
-        let entrance = lot.door() + lot.front * (if civic { 0.63 } else { 0.22 });
-        self.brush(lot.centre - lot.half, lot.centre + lot.half, apron + 1.6, |p| {
+        let civic = lot.complete && lot.plot.civic();
+        let wall = lot.plot.role.ends_with("_wall");
+        let field = lot.plot.field();
+        let apron = if civic { 2.35 } else if wall || field { 0.74 } else { 1.38 };
+        let half = lot.plot.half;
+        self.brush(lot.centre - lot.half, lot.centre + lot.half, apron + 0.85, |p| {
+            // Work is concentrated at the front. Behind a shed turf grows right up
+            // to the foundation. Incomplete buildings have dirt, never a laid court.
+            let q = lot.local(p);
+            let front = (0.5 + q.y / (2.0 * half.y)).clamp(0.0, 1.0);
             let d = lot.distance(p);
-            let threshold = p.distance(entrance) * if civic { 0.77 } else { 0.90 };
-            let walk = (1.0 - threshold / (apron + 0.55)).clamp(0.0, 1.0);
-            let skirt = (1.0 - d.max(0.0) / apron).max(0.0);
-            let earth = (skirt * 0.81).max(walk * 1.48);
-            let stone = if civic { (skirt * 0.68).max(walk * 1.30) } else { 0.0 };
-            Vec4::new(earth, stone, (1.0 - d.max(0.0) / 0.48).max(0.0), 0.0)
+            let band = if wall || field { 0.46 } else { 0.51 + 0.56 * front };
+            let skirt = (1.0 - d.max(0.0) / band).max(0.0);
+            let offset = Vec2::new(q.x * 0.86, q.y - half.y - apron * 0.23);
+            let walk = if wall { 0.0 } else { (1.0 - offset.length() / apron).max(0.0) };
+            let earth = (skirt * (0.46 + 0.27 * front)).max(walk * 1.56);
+            let stone = if civic { (skirt * front * 0.64).max(walk * 1.45) } else { 0.0 };
+            let contact = (1.0 - (d + 0.08).max(0.0) / 0.56).max(0.0);
+            Vec4::new(earth, stone, contact * contact, 0.0)
         });
     }
 
@@ -136,14 +172,17 @@ impl Paint<'_> {
         }
         let normal = delta.perp() / len;
         let bend = curvature(a, b);
-        let width = if civic { 0.94 } else { 0.68 };
+        let width = if civic { 0.91 } else { 0.57 };
         self.brush(a, b, width + 0.97, |p| {
             let t = ((p - a).dot(delta) / (len * len)).clamp(0.0, 1.0);
-            let d = p.distance(a + t * delta + normal * (bend * 4.0 * t * (1.0 - t)));
-            let track = (1.42 - d / width).clamp(0.0, 1.0);
-            let stone = if civic { (1.47 - d * 1.60).clamp(0.0, 1.0) } else { 0.0 };
-            let rut = (1.0 - (d - 0.23).abs() * 7.0).max(0.0);
-            Vec4::new(track, stone, 0.0, rut * (1.0 - stone))
+            let arc = 4.0 * t * (1.0 - t);
+            let d = p.distance(a + t * delta + normal * (bend * arc));
+            // Pinch between doorways, open out at intersections. Cart grooves fade
+            // before the turn so crossing paths don't stamp circles at their ends.
+            let track = (1.33 - d / (width * (1.08 - 0.16 * arc))).clamp(0.0, 1.0);
+            let stone = if civic { (1.55 - d * 1.81).clamp(0.0, 1.0) } else { 0.0 };
+            let rut = (1.0 - (d - 0.225).abs() * 6.5).max(0.0);
+            Vec4::new(track, stone, 0.0, rut * (1.0 - stone) * (arc * len * 0.34).min(1.0))
         });
     }
 }
@@ -152,19 +191,22 @@ fn curvature(a: Vec2, b: Vec2) -> f32 {
     (a.x * 1.37 + b.y * 2.3).sin() * (a.distance(b) * 0.065).min(0.55)
 }
 
-/// Local frontages make narrow lanes. Each open side of the town square can also
-/// carry a wider approach to a district beyond the nearest row of houses.
-fn approaches(paint: &mut Paint, lots: &[Lot], i: usize) {
+fn edge(i: usize, j: usize) -> (usize, usize) {
+    (i.min(j), i.max(j))
+}
+
+/// Set the main approaches first. A return route between the same two buildings
+/// bends the other way; painting both would fill in the bend and obliterate the ruts.
+fn approaches(paint: &mut Paint, lots: &[Lot], i: usize, laid: &mut BTreeSet<(usize, usize)>) {
     let hall = lots[i];
     for dir in [Vec2::X, Vec2::Y, Vec2::NEG_X, Vec2::NEG_Y] {
         let a = hall.centre + dir * (dir.abs().dot(hall.half) + 0.26);
         let mut options = Vec::new();
         for (j, &other) in lots.iter().enumerate() {
-            if j == i || hall.plot.owner != other.plot.owner || !other.connects() {
+            if j == i || hall.plot.owner != other.plot.owner || !other.connects() || !other.complete {
                 continue;
             }
-            let gate = other.centre - dir * dir.abs().dot(other.half);
-            let b = if other.door().distance(gate) < 2.1 { other.door() } else { gate };
+            let b = other.entry(a);
             let run = (b - a).dot(dir);
             let drift = (b - a).perp_dot(dir).abs();
             if !(2.0..=REACH).contains(&run) || drift > run * 0.86 {
@@ -174,51 +216,62 @@ fn approaches(paint: &mut Paint, lots: &[Lot], i: usize) {
             options.push((score, j, b));
         }
         options.sort_by(|a, b| a.0.total_cmp(&b.0));
-        if let Some((_, _, b)) = options.into_iter().find(|&(_, j, b)| clear(paint.map, lots, i, j, a, b)) {
+        if let Some((_, j, b)) = options.into_iter().find(|&(_, j, b)| {
+            !laid.contains(&edge(i, j)) && clear(paint.map, lots, i, j, a, b)
+        }) {
+            laid.insert(edge(i, j));
             paint.lane(a, b, true);
         }
     }
 }
 
 fn streets(paint: &mut Paint, lots: &[Lot]) {
+    let mut laid = BTreeSet::new();
     for (i, &lot) in lots.iter().enumerate() {
         paint.yard(lot);
+        if lot.complete && lot.plot.role == "town_center" {
+            approaches(paint, lots, i, &mut laid);
+        }
+    }
+    for (i, &lot) in lots.iter().enumerate() {
         if !lot.connects() {
             continue;
         }
-        if lot.plot.role == "town_center" {
-            approaches(paint, lots, i);
-        }
-        let a = lot.door();
         let mut neighbours = Vec::new();
         for (j, &other) in lots.iter().enumerate() {
-            if i == j || lot.plot.owner != other.plot.owner || !other.connects() {
+            if i == j || lot.plot.owner != other.plot.owner || !other.connects() || !other.complete {
                 continue;
             }
-            let to_lot = a - other.centre;
-            let gate = other.centre + to_lot / (to_lot.abs() / other.half).max_element().max(1.0);
-            let door = other.door();
-            let b = if a.distance(door) < a.distance(gate) + 1.65 { door } else { gate };
+            let reach = REACH + lot.half.max_element() + other.half.max_element() + 0.52;
+            if (lot.centre - other.centre).abs().max_element() > reach {
+                continue;
+            }
+            let a = lot.entry(other.centre);
+            let b = other.entry(a);
             let length = a.distance(b);
             if !(0.65..=REACH).contains(&length) {
                 continue;
             }
             // A short link to the next plinth is already covered by the two yards.
-            let score = (length - 3.35).abs() + 0.26 * length - if other.plot.civic() { 1.6 } else { 0.0 };
-            neighbours.push((score, j, b));
+            let score = (length - 3.35).abs() + 0.26 * length + a.distance(lot.door()) * 0.52
+                - if other.plot.civic() { 1.6 } else { 0.0 };
+            neighbours.push((score, j, a, b));
         }
         neighbours.sort_by(|a, b| a.0.total_cmp(&b.0));
         let mut first: Option<Vec2> = None;
-        for (_, j, b) in neighbours.into_iter().take(6) {
+        for (_, j, a, b) in neighbours.into_iter().take(6) {
             let direction = (b - a).normalize();
             if first.is_some_and(|d| d.dot(direction) > 0.12) {
                 continue;
             }
-            if !clear(paint.map, lots, i, j, a, b) {
-                continue;
+            if !laid.contains(&edge(i, j)) {
+                if !clear(paint.map, lots, i, j, a, b) {
+                    continue;
+                }
+                laid.insert(edge(i, j));
+                paint.lane(a, b, lot.complete && lot.plot.civic() && lots[j].plot.civic());
             }
-            paint.lane(a, b, lot.plot.civic() && lots[j].plot.civic());
-            if first.is_some() || (!lot.plot.civic() && a.distance(b) > 2.85) {
+            if first.is_some() || !lot.complete || (!lot.plot.civic() && a.distance(b) > 2.85) {
                 break;
             }
             first = Some(direction);
@@ -227,7 +280,7 @@ fn streets(paint: &mut Paint, lots: &[Lot]) {
 }
 
 fn clear(map: &MapDocument, lots: &[Lot], i: usize, j: usize, a: Vec2, b: Vec2) -> bool {
-    let steps = (a.distance(b) * 2.5).ceil() as usize;
+    let steps = (a.distance(b) * 4.0).ceil() as usize;
     let bend = (b - a).normalize().perp() * curvature(a, b);
     let point = |t: f32| a.lerp(b, t) + bend * (4.0 * t * (1.0 - t));
     let mut last = None;
@@ -243,12 +296,14 @@ fn clear(map: &MapDocument, lots: &[Lot], i: usize, j: usize, a: Vec2, b: Vec2) 
         }
         last = Some(level);
     }
+    let lo = a.min(b) - bend.abs() - 0.30;
+    let hi = a.max(b) + bend.abs() + 0.30;
     !lots.iter().enumerate().any(|(k, other)| {
-        if k == i || k == j {
-            return false;
-        }
-        let t = ((other.centre - a).dot(b - a) / a.distance_squared(b)).clamp(0.0, 1.0);
-        other.distance(point(t)) < -0.08
+        // Probe the actual arc, not just the projection of a building's centre:
+        // that missed corners, especially when a wall was near the end of a bend.
+        let in_range = (other.centre + other.half).cmpge(lo).all() && (other.centre - other.half).cmple(hi).all();
+        let margin = if i == k || j == k { 0.0 } else { 0.30 };
+        in_range && (0..=steps).any(|n| other.distance(point(n as f32 / steps as f32)) < margin)
     })
 }
 
@@ -282,7 +337,7 @@ pub(super) fn refresh(
         Paint { pixels: image.data.as_mut().expect("settlement mask keeps its CPU copy"), map: &field.document };
     paint.pixels.fill(0);
     streets(&mut paint, &lots);
-    scenery.update(&mut commands, &assets, &paint, &lots, preset.0 == Preset::WinterNight);
+    scenery.update(&mut commands, &assets, &mut paint, &lots, preset.0 == Preset::WinterNight);
 }
 
 #[cfg(test)]
@@ -307,6 +362,37 @@ mod tests {
             territory: None,
             triggers: vec![],
         }
+    }
+
+    #[test]
+    fn no_paved_square_until_the_market_opens() {
+        let map = valley();
+        let market = Plot::new("market", 0, 10, 1.5);
+        let mut mask = blank(&map);
+        let pixels = mask.data.as_mut().unwrap();
+        let mut paint = Paint { pixels, map: &map };
+        let mut lot = Lot::new(Entity::PLACEHOLDER, &market, &Transform::from_xyz(8.0, 0.0, 6.0), false);
+        paint.yard(lot);
+        assert!(paint.pixels.chunks_exact(4).all(|p| p[1] == 0));
+        lot.complete = true;
+        paint.yard(lot);
+        assert!(paint.texel(Vec2::new(8.0, 8.0))[1] > 180);
+        assert_eq!(paint.texel(Vec2::new(8.0, 4.0))[1], 0);
+    }
+
+    #[test]
+    fn a_back_alley_goes_to_the_near_edge_not_through_the_house() {
+        let map = valley();
+        let house = Plot::new("house", 0, 10, 1.0);
+        let mill = Plot::new("mill", 0, 19, 1.0);
+        let wall = Plot::new("stone_wall", 0, 20, 0.5);
+        let a = Lot::new(Entity::PLACEHOLDER, &house, &Transform::from_xyz(6.0, 0.0, 9.0), true);
+        let b = Lot::new(Entity::PLACEHOLDER, &mill, &Transform::from_xyz(6.0, 0.0, 2.0), true);
+        let block = Lot::new(Entity::PLACEHOLDER, &wall, &Transform::from_xyz(6.0, 0.0, 5.5), true);
+        let near = a.entry(b.centre);
+        assert!(!clear(&map, &[a, b], 0, 1, a.door(), b.door()));
+        assert!(clear(&map, &[a, b], 0, 1, near, b.door()));
+        assert!(!clear(&map, &[a, b, block], 0, 1, near, b.door()));
     }
 
     #[test]

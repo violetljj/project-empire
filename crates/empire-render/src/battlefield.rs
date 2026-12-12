@@ -274,17 +274,20 @@ fn build_battlefield(
         ));
     }
     // Open on the first seat's town, unless a review shot asked for a spot.
-    if std::env::var_os("EMPIRE_LAB_FOCUS").is_none()
-        && let Some(start) = map.player_starts.first()
-    {
-        // Centre on the town, nudged 3 tiles toward the map so its approaches show; fog of war and the dark
-        // table hide whatever lies beyond the edge.
-        let start_xz = Vec2::new(start.tile_x as f32 + 0.5, start.tile_y as f32 + 0.5);
+    if std::env::var_os("EMPIRE_LAB_FOCUS").is_none() {
         let centre = Vec2::new(map.width as f32, map.height as f32) * 0.5;
-        let towards = (centre - start_xz).clamp_length_max(3.0);
-        let (x, z) = (start_xz.x + towards.x, start_xz.y + towards.y);
+        let focus = if let Some(start) = map.player_starts.first() {
+            let town = Vec2::new(start.tile_x as f32 + 0.5, start.tile_y as f32 + 0.5);
+            town + (centre - town).clamp_length_max(3.0)
+        } else if map.template_id == "regiment_clash" {
+            // The two showcase encounters occupy the NW quarter, with no towns.
+            Vec2::splat(10.5)
+        } else {
+            centre
+        };
+        let (x, z) = (focus.x, focus.y);
         let target = Vec3::new(x, ground_height(map, x, z), z);
-        info!(target: "empire_client::render::battlefield", "battlefield: first seat's town at tile {}, {}; camera on {x:.1}, {z:.1}", start.tile_x, start.tile_y);
+        info!(target: "empire_client::render::battlefield", "battlefield: camera on {x:.1}, {z:.1}");
         for mut transform in &mut cameras {
             *transform = Transform::from_translation(target + CAMERA_OFFSET).looking_at(target, Vec3::Y);
         }
