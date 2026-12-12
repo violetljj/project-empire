@@ -196,6 +196,58 @@ fn mouse_button(app: &mut App, button: MouseButton, down: bool) {
 }
 
 #[test]
+fn fast_marquee_keeps_both_corners_even_when_one_update_receives_the_entire_drag() {
+    use bevy::{
+        input::{ButtonState, mouse::MouseButtonInput},
+        window::WindowEvent,
+    };
+
+    let mut app = fake_app(10);
+    let world = app.world_mut();
+    let window = world
+        .query_filtered::<Entity, With<PrimaryWindow>>()
+        .single(world)
+        .unwrap();
+    let sample = world.resource::<HostRuntime>().sample_view();
+    let (camera, pose) = camera();
+    let projection = screen_projection(&camera, &pose.into()).unwrap();
+    let center = projection
+        .project(super::picking::positions(&sample).next().unwrap().1)
+        .unwrap();
+    // The first four actors (alternating owners) fit in this box, not the fifth.
+    let end = center + Vec2::splat(23.0);
+    for (position, state) in [
+        (center - Vec2::splat(36.0), ButtonState::Pressed),
+        (end, ButtonState::Released),
+    ] {
+        world.write_message(WindowEvent::CursorMoved(CursorMoved {
+            window,
+            position,
+            delta: None,
+        }));
+        world.write_message(WindowEvent::MouseButtonInput(MouseButtonInput {
+            window,
+            button: MouseButton::Left,
+            state,
+        }));
+    }
+    let mut buttons = world.resource_mut::<ButtonInput<MouseButton>>();
+    buttons.press(MouseButton::Left);
+    buttons.release(MouseButton::Left);
+    let after = center + Vec2::splat(65.0);
+    world.write_message(WindowEvent::CursorMoved(CursorMoved {
+        window,
+        position: after,
+        delta: None,
+    }));
+    set_cursor(&mut app, after);
+    app.update();
+    let selected = &app.world().resource::<Selection>().ids;
+    assert_eq!(selected, &[1, 3].into());
+    assert!(app.world().resource::<BattlefieldInput>().marquee.is_none());
+}
+
+#[test]
 fn mouse_selection_and_shift_order_reach_the_next_fake_sim_tick() {
     let mut app = fake_app(2_000);
     let (camera, pose) = camera();

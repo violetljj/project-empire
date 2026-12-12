@@ -20,7 +20,7 @@ use bevy::{
     ecs::system::SystemParam,
     input::mouse::{MouseScrollUnit, MouseWheel},
     prelude::*,
-    window::{PrimaryWindow, WindowRef},
+    window::{PrimaryWindow, WindowEvent, WindowRef},
 };
 use empire_contracts::generated::SimCommand;
 use empire_host::hud::{HudTarget, IdleSelection};
@@ -89,6 +89,7 @@ impl Plugin for InputPlugin {
             .init_resource::<BattlefieldInput>()
             .init_resource::<Selection>()
             .init_resource::<InputPresentation>()
+            .add_message::<WindowEvent>()
             .add_message::<MouseWheel>()
             .add_message::<BattlefieldUiShortcut>()
             .add_systems(Startup, cursor::load)
@@ -174,7 +175,9 @@ impl BattlefieldInput {
                 self.cancel_order();
                 self.target_order = mode;
             }
-            HudTarget::SelectIdle(kind) => self.overlay_requests.push_back(OverlayRequest::Idle(kind)),
+            HudTarget::SelectIdle(kind) => {
+                self.overlay_requests.push_back(OverlayRequest::Idle(kind))
+            }
         }
     }
 
@@ -197,11 +200,13 @@ impl BattlefieldInput {
     }
 
     pub fn move_from_minimap(&mut self, tile: Vec2, queued: Option<bool>) {
-        self.overlay_requests.push_back(OverlayRequest::Move(tile, queued));
+        self.overlay_requests
+            .push_back(OverlayRequest::Move(tile, queued));
     }
 
     pub fn narrow_selection(&mut self, anchor: u32) {
-        self.overlay_requests.push_back(OverlayRequest::Narrow(anchor));
+        self.overlay_requests
+            .push_back(OverlayRequest::Narrow(anchor));
     }
 
     pub fn pending_build(&self) -> Option<&str> {
@@ -300,8 +305,13 @@ fn read_battlefield(
     windows: Query<(Entity, &Window), With<PrimaryWindow>>,
     cameras: Cameras,
     mut wheel: MessageReader<MouseWheel>,
+    mut events: MessageReader<WindowEvent>,
 ) {
     let primary = windows.single().ok();
+    state
+        .input
+        .pointer
+        .read_edges(primary.map(|(id, _)| id), events.read());
     let wheel_steps = wheel
         .read()
         .filter(|event| primary.is_some_and(|(window, _)| event.window == window))
