@@ -29,11 +29,25 @@ pub(super) fn fixtures(config: &Settings, civs: &[String]) -> Result<Vec<Job>, S
     } else {
         config.matches
     };
+    if let Some(i) = config.fixture
+        && i >= count
+    {
+        return Err(format!(
+            "--fixture {i} out of range for {count} scheduled games"
+        ));
+    }
+    let cycle_size = count / config.matches;
+    let mut index = config.fixture.map_or(0, |i| i / cycle_size * cycle_size);
     let mut jobs = Vec::new();
-    jobs.try_reserve_exact(count)
+    jobs.try_reserve_exact(if config.fixture.is_some() { 1 } else { count })
         .map_err(|e| format!("cannot allocate {count} fixtures: {e}"))?;
     let mut add =
         |pair: usize, a: &str, b: &str, reverse_levels: bool, map: &str| -> Result<(), String> {
+            let current = index;
+            index += 1;
+            if config.fixture.is_some_and(|wanted| wanted != current) {
+                return Ok(());
+            }
             let seed = i64::try_from(pair)
                 .ok()
                 .and_then(|n| n.checked_mul(97))
@@ -48,7 +62,7 @@ pub(super) fn fixtures(config: &Settings, civs: &[String]) -> Result<Vec<Job>, S
                 difficulties.swap(0, 1);
             }
             jobs.push(Job {
-                index: jobs.len(),
+                index: current,
                 desktop: config.desktop,
                 endgame: config.endgame,
                 seed,
@@ -62,8 +76,13 @@ pub(super) fn fixtures(config: &Settings, civs: &[String]) -> Result<Vec<Job>, S
             });
             Ok(())
         };
+    let selected = |n: usize, per: usize| match config.fixture {
+        None => 0..n,
+        Some(i) => (i / per)..(i / per + 1),
+    };
     if config.ladder.is_some() {
-        for seed in 0..config.matches {
+        let cycles = selected(config.matches, civs.len());
+        for seed in cycles {
             for (index, civ) in civs.iter().enumerate() {
                 // In each adjacent pair of civs use the same map and alternate
                 // the stronger seat. The next seed reverses the pair's map.
@@ -85,7 +104,7 @@ pub(super) fn fixtures(config: &Settings, civs: &[String]) -> Result<Vec<Job>, S
             circle.push(None);
         }
         let rounds = circle.len() - 1;
-        for cycle in 0..config.matches {
+        for cycle in selected(config.matches, civs.len() * (civs.len() - 1)) {
             for round in 0..rounds {
                 for i in 0..circle.len() / 2 {
                     if let (Some(a), Some(b)) = (circle[i], circle[rounds - i]) {
@@ -98,7 +117,7 @@ pub(super) fn fixtures(config: &Settings, civs: &[String]) -> Result<Vec<Job>, S
         }
     } else if let Some(pinned) = config.civ_a.as_ref().or(config.civ_b.as_ref()) {
         let others: Vec<_> = civs.iter().filter(|c| *c != pinned).collect();
-        for i in 0..count {
+        for i in selected(count, 1) {
             let pair = i / 2;
             let other = others[pair % others.len()];
             let a = config.civ_a.as_ref().unwrap_or(other);
@@ -110,7 +129,7 @@ pub(super) fn fixtures(config: &Settings, civs: &[String]) -> Result<Vec<Job>, S
             }
         }
     } else {
-        for i in 0..count {
+        for i in selected(count, 1) {
             let seat = 2 * (i % civs.len()) % civs.len();
             add(
                 i,
@@ -127,6 +146,45 @@ pub(super) fn fixtures(config: &Settings, civs: &[String]) -> Result<Vec<Job>, S
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn selection_preserves_the_original_fixture_identity_even_in_later_cycles() {
+        let civs: Vec<_> = (0..5).map(|i| format!("civ-{i}")).collect();
+        for args in [
+            "",
+            "--round-robin",
+            "--desktop --mixed-ladder --ladder casual,standard",
+            "--civB civ-2",
+        ] {
+            let flags = super::super::parse(
+                format!("--matches 3 {args}")
+                    .split_whitespace()
+                    .map(str::to_owned),
+            )
+            .unwrap();
+            let mut s = super::super::settings(&flags, None).unwrap();
+            let schedule = fixtures(&s, &civs).unwrap();
+            for j in &schedule {
+                s.fixture = Some(j.index);
+                let chosen = fixtures(&s, &civs).unwrap();
+                assert_eq!(chosen.len(), 1);
+                let job = &chosen[0];
+                assert_eq!(
+                    (
+                        job.index,
+                        job.seed,
+                        &job.map,
+                        &job.civ_a,
+                        &job.civ_b,
+                        &job.difficulties
+                    ),
+                    (j.index, j.seed, &j.map, &j.civ_a, &j.civ_b, &j.difficulties)
+                );
+            }
+            s.fixture = Some(schedule.len());
+            assert!(fixtures(&s, &civs).is_err());
+        }
+    }
 
     #[test]
     fn ladder_holds_civ_and_seed_constant_and_balances_the_stronger_seat() {

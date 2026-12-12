@@ -1,0 +1,125 @@
+"""Paired Windows arena benchmark. Every run plays all games, including replay checks."""
+import argparse
+import ctypes
+import gzip
+import hashlib
+import json
+import os
+import statistics
+import subprocess
+import sys
+import time
+from ctypes import wintypes
+from pathlib import Path
+
+
+class Counters(ctypes.Structure):
+    # PROCESS_MEMORY_COUNTERS: two DWORDs followed by eight SIZE_Ts.
+    _fields_ = [("cb", wintypes.DWORD), ("faults", wintypes.DWORD),
+                ("peak", ctypes.c_size_t), ("rest", ctypes.c_size_t * 7)]
+
+
+def resources(process):
+    # Keep the CPython Popen handle alive until both queries have completed.
+    # Reopening the PID after exit would race PID reuse, especially on tiny jobs.
+    handle = wintypes.HANDLE(int(process._handle))
+    memory = Counters(cb=ctypes.sizeof(Counters))
+    if not ctypes.windll.psapi.GetProcessMemoryInfo(handle, ctypes.byref(memory), memory.cb):
+        raise ctypes.WinError()
+    times = [ctypes.c_ulonglong() for _ in range(4)]
+    if not ctypes.windll.kernel32.GetProcessTimes(handle, *(ctypes.byref(t) for t in times)):
+        raise ctypes.WinError()
+    return (times[2].value + times[3].value) / 10000, memory.peak
+
+
+def digest(path):
+    opener = gzip.open if path.suffix == ".gz" else open
+    with opener(path, "rb") as file:
+        return hashlib.file_digest(file, "sha256").hexdigest()
+
+
+def run(exe, args, directory):
+    start = time.perf_counter()
+    with subprocess.Popen([exe, *args, "--out", directory]) as process:
+        if process.wait():
+            raise RuntimeError(f"{exe} failed ({process.returncode}) in {directory}")
+        wall = (time.perf_counter() - start) * 1000
+        cpu, peak = resources(process)
+    timing = directory / "timing.json"
+    info = json.loads(timing.read_bytes())
+    summary = directory / "summary.json"
+    totals = json.loads(summary.read_bytes())["totals"]
+    if (not totals["games"] or info["resumedGames"] or info["completedThisRun"] != totals["games"]
+            or info["ticksThisRun"] != totals["totalTicks"]):
+        raise ValueError(f"Not a fresh complete run in {directory}")
+    ext = ".gz" if "--compact" in args else ""
+    games = directory / ("games.json" + ext)
+    journal = directory / ("checkpoint.jsonl" + ext)
+    identity = {"gamesSha256": digest(games), "summarySha256": digest(summary),
+                "workers": info["workers"], "games": totals["games"], "ticks": totals["totalTicks"]}
+    metrics = {"wallMs": wall, "cpuMs": cpu, "peakWorkingSetBytes": peak,
+               "reportBytes": sum(f.stat().st_size for f in (timing, games, journal, summary))}
+    return identity, metrics
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
+    parser.add_argument("--before", required=True, type=Path)
+    parser.add_argument("--after", required=True, type=Path)
+    parser.add_argument("--out", required=True, type=Path, help="New output directory")
+    parser.add_argument("--rounds", type=int, default=3)
+    parser.add_argument("--workers", type=int, choices=range(1, 9), default=2)
+    parser.add_argument("--compact-after", action="store_true")
+    parser.add_argument("arena", nargs=argparse.REMAINDER, help="-- followed by common arena flags")
+    options = parser.parse_args()
+    if sys.platform != "win32" or sys.implementation.name != "cpython" or sys.version_info < (3, 11):
+        parser.error("requires CPython 3.11+ on Windows")
+    if not os.getenv("EMPIRE_JOB_LOCK_LEASE"):
+        parser.error("use pnpm sim:bench to run in the shared job queue")
+    if options.rounds < 1:
+        parser.error("--rounds must be positive")
+    args = options.arena
+    if args[:1] == ["--"]:
+        args = args[1:]
+    reserved = {"--out", "--workers", "--resume", "--compare", "--help", "-h"}
+    if any(arg.partition("=")[0] in reserved for arg in args):
+        parser.error("pass --workers and --out to the benchmark; only fresh games can be measured")
+    args = ["--workers", str(options.workers), *args]
+    after = args + (["--compact"] if options.compact_after and "--compact" not in args else [])
+    group = {"before": (options.before.resolve(strict=True), args),
+             "after": (options.after.resolve(strict=True), after)}
+    for exe, _ in group.values():
+        if exe.suffix.lower() != ".exe" or not exe.is_file():
+            parser.error(f"expected an arena executable: {exe}")
+    options.out.mkdir(parents=True, exist_ok=False)
+    samples = {side: [] for side in group}
+    builds = {side: {"sha256": digest(exe), "args": flags} for side, (exe, flags) in group.items()}
+    reference = None
+    for n in range(options.rounds):
+        for side in (group if n % 2 == 0 else reversed(group)):
+            exe, flags = group[side]
+            directory = options.out / f"{side}-{n + 1}"
+            if digest(exe) != builds[side]["sha256"]:
+                raise RuntimeError(f"Executable changed: {exe}")
+            identity, metrics = run(exe, flags, directory)
+            if reference is None:
+                reference = identity
+            elif reference != identity:
+                raise RuntimeError(f"Unpaired results or worker count. Inspect: pnpm sim:diff "
+                                   f'"{options.out / "before-1"}" "{directory}"')
+            samples[side].append(metrics)
+
+    table = {}
+    for key in samples["before"][0]:
+        a, b = [statistics.median(row[key] for row in rows) for rows in samples.values()]
+        table[key] = {"before": a, "after": b, "changePercent": 100 * (b / a - 1) if a else None}
+        print(f"{key:22} {a:14.2f} -> {b:14.2f}   " + (f"{100 * (b / a - 1):+.2f}%" if a else "n/a"))
+    speedup = table["wallMs"]["before"] / table["wallMs"]["after"]
+    report = {"paired": reference, "builds": builds, "samples": samples,
+              "medians": table, "wallSpeedup": speedup}
+    (options.out / "bench.json").write_text(json.dumps(report, indent=2) + "\n", encoding="utf8")
+    print(f"Wall speedup: {speedup:.2f}x. Matched games + summaries: {options.out / 'bench.json'}")
+
+
+if __name__ == "__main__":
+    main()

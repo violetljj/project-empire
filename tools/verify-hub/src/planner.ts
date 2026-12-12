@@ -60,16 +60,22 @@ const cargo = (action: 'check' | 'clippy' | 'test', ...args: string[]): Step => 
 });
 const rustPackages = [
   'empire-contracts', 'empire-sim', 'empire-net', 'empire-host',
-  'empire-client-core', 'empire-render', 'empire-input', 'empire-hud', 'empire-client',
+  'empire-client-core', 'empire-render', 'empire-input', 'empire-hud', 'empire-audio', 'empire-client',
 ];
+const rustTools = ['map-preview', 'sim-arena-rs'];
+const ownsRustTool = (path: string, name: string) => rustTools.includes(name)
+  && (path.endsWith('.rs') || path === `tools/${name}/Cargo.toml` || path === `tools/${name}/Cargo.lock`);
 
 function rustPlan(paths: string[], strict: boolean): Step[] {
   const crates = new Set<string>();
+  const tools = new Set<string>();
   for (const path of paths) {
     const [area, name, folder] = path.split('/');
     if (area === 'crates' && name && rustPackages.includes(name)
       && (path.endsWith('.rs') || folder === 'Cargo.toml' || folder === 'src')) {
       crates.add(name);
+    } else if (area === 'tools' && name && ownsRustTool(path, name)) {
+      tools.add(name);
     } else if (area === 'tools' && path.endsWith('.rs')) {
       if (name === 'sim-parity' || name === 'sim-profile') crates.add('empire-sim');
       if (name === 'contract-gen') crates.add('empire-contracts');
@@ -77,14 +83,29 @@ function rustPlan(paths: string[], strict: boolean): Step[] {
   }
 
   const steps: Step[] = [];
-  function add(crate: string, action: 'clippy' | 'test', ...args: string[]) {
-    const previous = steps.at(-1);
-    steps.push({ id: `cargo:${action}:${crate}`, command: 'cargo',
-      args: [action, '-p', crate, '--jobs', '8', ...args], ...(previous ? { after: [previous.id] } : {}) });
+  function check(name: string, selection: string[]) {
+    for (const action of strict ? ['clippy', 'test'] : ['test']) {
+      const previous = steps.at(-1);
+      const args = [action, ...selection, '--jobs', '8'];
+      if (action === 'clippy') args.push('--', '-D', 'warnings');
+      steps.push({ id: `cargo:${action}:${name}`, command: 'cargo', args,
+        ...(previous ? { after: [previous.id] } : {}) });
+    }
   }
-  for (const crate of rustPackages.filter(crate => crates.has(crate))) {
-    if (strict) add(crate, 'clippy', '--', '-D', 'warnings');
-    add(crate, 'test');
+  // Resolve the dependency graph and invoke the build/sweep wrapper once per workspace.
+  const selected = rustPackages.filter(crate => crates.has(crate));
+  const configChanged = paths.some(p => p === 'Cargo.toml' || p === 'Cargo.lock' || p === '.cargo/config.toml');
+  if (selected.length) {
+    const args = selected.flatMap(crate => ['-p', crate]);
+    if (configChanged) args.push('--locked');
+    check(selected.join('+'), args);
+  } else if (configChanged) {
+    // Fail on an invalid workspace graph/lock without pulling Bevy into a config-only quick check.
+    steps.push({ id: 'cargo:check:workspace-config', command: 'cargo',
+      args: ['check', '-p', 'empire-contracts', '--locked', '--jobs', '8'] });
+  }
+  for (const name of rustTools) {
+    if (tools.has(name)) check(name, ['--manifest-path', `tools/${name}/Cargo.toml`, '--locked']);
   }
 
   if (strict && paths.some(path => path.startsWith('crates/empire-sim/src/'))) {
@@ -94,7 +115,11 @@ function rustPlan(paths: string[], strict: boolean): Step[] {
   return steps;
 }
 
-const fastPlan = (paths: string[]) => [typecheck([rootProject]), smoke(), ...rustPlan(paths, false)];
+// Hot tsc -b is cheaper than loading TypeScript a second time just to predict its work.
+// Only the smoke suite needs its emitted JS; Cargo stays independent.
+const fastPlan = (paths: string[]) => [
+  typecheck([rootProject]), { ...smoke(), after: ['typecheck'] }, ...rustPlan(paths, false),
+];
 
 // A single solution build owns the shared project references (no concurrent
 // tsbuildinfo writers). One filtered Vitest invocation also shares one worker pool.
@@ -140,6 +165,7 @@ function smartPlan(paths: string[]): Step[] {
           rootChecks = true;
       }
     } else if (area === 'tools' && name) {
+      if (ownsRustTool(path, name)) continue; // Handled by rustPlan, not by the TS fallback.
       const dir = 'tools/' + name;
       switch (name) {
         case 'qa-visual':

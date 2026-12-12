@@ -9,13 +9,13 @@ use crate::report::{GameResult, Outcome, ReplayCheck, Sample, SeatResult};
 use empire_contracts::{
     generated::{
         AgeId, MapSkeletonDef, ReplayDocument, ReplayPlayer, ReplayPlayerAiDifficulty, RulesetId,
-        SimCommand, SimEvent,
+        SimEvent,
     },
     map::{MapDocument, MapGeneratorConfig},
 };
 use empire_sim::{
     content::ContentRegistry,
-    engine::{Engine, MatchConfig, PlayerView, SeatController, World, play_replay},
+    engine::{Engine, MatchConfig, World, play_replay},
     mapgen::{
         generate_fair_map,
         skeleton::{generate, generate_desktop},
@@ -292,18 +292,8 @@ fn outcome(world: &World) -> Result<Outcome, String> {
     Ok(Outcome::Timeout)
 }
 
-/// Replay the commands against a fresh engine with the same AI seat flags and gameplay systems.
-/// Suppress decisions only: is_ai controls authoritative setup such as automatic farm reseeding.
-struct RecordedSeat;
-impl SeatController for RecordedSeat {
-    fn should_decide(&self, _: u32, _: i32) -> bool {
-        false
-    }
-    fn decide(&mut self, _: &PlayerView) -> Vec<SimCommand> {
-        Vec::new()
-    }
-}
-
+/// Apply the original tape without installing a second set of AI controllers.
+/// Seat flags still participate in setup; play_replay validates every checksum.
 fn verify_replay(
     registry: Arc<ContentRegistry>,
     config: MatchConfig,
@@ -311,9 +301,15 @@ fn verify_replay(
     end_tick: u32,
     state_hash: u32,
 ) -> Result<ReplayCheck, String> {
-    let mut replay = Engine::new_live(registry, config).map_err(|e| e.to_string())?;
-    replay.set_controller(0, RecordedSeat);
-    replay.set_controller(1, RecordedSeat);
+    let mut replay = Engine::new(
+        registry,
+        MatchConfig {
+            retain_history: Some(false),
+            ..config
+        },
+    )
+    .map_err(|e| e.to_string())?;
+    replay.install_gameplay_systems();
     play_replay(&mut replay, recording, end_tick).map_err(|e| e.to_string())?;
     let actual = replay.state_hash();
     if actual != state_hash {
@@ -402,16 +398,20 @@ fn play(
         engine.world().players[&0].score,
         engine.world().players[&1].score,
     ]);
-    let replay_check = if let Some(config) = playback {
-        let recording = engine.export_replay().map_err(|e| e.to_string())?;
-        Some(verify_replay(
-            registry, config, &recording, ticks, state_hash,
-        )?)
-    } else {
-        None
-    };
+    let recording = playback
+        .map(|config| {
+            engine
+                .export_replay()
+                .map(|tape| (config, tape))
+                .map_err(|e| e.to_string())
+        })
+        .transpose()?;
     let endgame = endgame.map(|observer| observer.finish(engine.world()));
+    // Release the live match's map, history and AI before allocating a fresh world.
     drop(engine);
+    let replay_check = recording
+        .map(|(config, tape)| verify_replay(registry, config, &tape, ticks, state_hash))
+        .transpose()?;
     for observation in losses {
         match observation {
             losses::Observation::Death(loss) => {

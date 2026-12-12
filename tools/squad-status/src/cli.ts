@@ -1,4 +1,4 @@
-import { execFile, spawnSync } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
 import { readFile } from 'node:fs/promises';
 import { constants } from 'node:os';
 import { join } from 'node:path';
@@ -46,14 +46,16 @@ async function visualStatus() {
   }
 }
 
-function runFast(json: boolean): number {
+async function runFast(json: boolean): Promise<number> {
   const start = performance.now();
-  const windows = process.platform === 'win32';
-  const result = spawnSync(windows ? 'cmd.exe' : 'pnpm', windows ? ['/d', '/c', 'pnpm verify:fast'] : ['verify:fast'], {
+  // Same entry as pnpm verify:fast, without a second pnpm and shell in the process tree.
+  const child = spawn(process.execPath, ['--import', 'tsx', 'tools/verify-hub/src/cli.ts', '--mode', 'fast'], {
     cwd: root, stdio: ['inherit', json ? 2 : 1, 2], windowsHide: true,
   });
-  if (result.error) console.error(result.error.message);
-  const exitCode = result.status ?? (result.signal ? 128 + constants.signals[result.signal] : 1);
+  const exitCode = await new Promise<number>(resolve => {
+    child.once('error', error => { console.error(error.message); resolve(1); });
+    child.once('close', (code, signal) => resolve(code ?? (signal ? 128 + constants.signals[signal] : 1)));
+  });
   (json ? console.error : console.log)(`verify:fast · ${exitCode === 0 ? '绿灯' : '红灯'} · ${seconds(start)} 秒 · 退出码 ${exitCode}`);
   return exitCode;
 }
@@ -73,6 +75,7 @@ async function main() {
   if (values.owner !== 'codex' && values.owner !== 'antigravity') {
     throw new Error('--owner 需要 codex 或 antigravity');
   }
+  const fast = values.fast ? runFast(Boolean(values.json)) : undefined;
   const results = await Promise.allSettled([
     readChanges(includePaths, values.owner), readJson('packages/client/public/assets/manifest.json').then(manifestCounts),
     visualStatus(), scanWorkspaceReport(root),
@@ -102,8 +105,8 @@ async function main() {
       }
     }
   }
-  if (values.fast) {
-    const code = runFast(Boolean(values.json));
+  if (fast) {
+    const code = await fast;
     if (code) process.exitCode = code;
   }
   if (values.json) console.log(JSON.stringify({

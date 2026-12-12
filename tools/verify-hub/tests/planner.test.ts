@@ -1,4 +1,8 @@
+import { execFile } from 'node:child_process';
+import { existsSync, readdirSync } from 'node:fs';
 import { availableParallelism } from 'node:os';
+import { fileURLToPath } from 'node:url';
+import { promisify } from 'node:util';
 import { describe, expect, it } from 'vitest';
 import { plan, type Step } from '../src/planner.js';
 
@@ -13,10 +17,22 @@ function step(steps: Step[], id: string): Step {
 }
 
 describe('smart working tree coverage', () => {
+  it('previews commands without executing them and rejects unknown revisions', async () => {
+    const cwd = fileURLToPath(new URL('../../../', import.meta.url));
+    const preview = (ref: string) => promisify(execFile)(process.execPath,
+      ['--import', 'tsx', 'tools/verify-hub/src/cli.ts', '--mode', 'fast', '--since=' + ref, '--plan'], { cwd });
+    const { stdout } = await preview('HEAD');
+    expect(stdout).toContain('test:smoke');
+    expect(stdout).toContain('tsc -b tsconfig.json');
+    expect(stdout).not.toMatch(/▶|PASS/);
+    await expect(preview('--help')).rejects.toMatchObject({ code: 1 });
+  }, 15_000);
+
   it('runs hygiene for documentation and the quick health check for a clean tree', () => {
     expect(ids(plan('smart', ['docs/DEV_TOOLKIT.md', 'docs/tasks/TASK.md']))).toEqual(['squad:status']);
     expect(plan('smart', [])).toEqual(plan('fast', []));
     expect(step(plan('fast', []), 'test:smoke').args).toContain('tools/qa-visual/fast-vitest.config.mjs');
+    expect(step(plan('fast', []), 'test:smoke').after).toEqual(['typecheck']);
   });
 
   it('targets the client project and skips slow client suites', () => {
@@ -34,7 +50,10 @@ describe('smart working tree coverage', () => {
     expect(step(host, 'cargo:test:empire-host').args).toEqual(['test', '-p', 'empire-host', '--jobs', '8']);
     const client = plan('smart', ['crates/empire-client/src/host/mod.rs', 'Cargo.lock']);
     expect(ids(client)).toEqual(['cargo:clippy:empire-client', 'cargo:test:empire-client']);
-    for (const name of ['empire-client-core', 'empire-render', 'empire-input', 'empire-hud']) {
+    expect(step(client, 'cargo:test:empire-client').args).toContain('--locked');
+    expect(step(plan('smart', ['Cargo.toml']), 'cargo:check:workspace-config').args)
+      .toEqual(['check', '-p', 'empire-contracts', '--locked', '--jobs', '8']);
+    for (const name of ['empire-client-core', 'empire-render', 'empire-input', 'empire-hud', 'empire-audio']) {
       const changed = [`crates/${name}/src/lib.rs`];
       expect(plan('fast', changed).filter(s => s.command === 'cargo').map(s => s.id)).toEqual([`cargo:test:${name}`]);
       expect(ids(plan('smart', changed))).toEqual([`cargo:clippy:${name}`, `cargo:test:${name}`]);
@@ -44,6 +63,44 @@ describe('smart working tree coverage', () => {
       expect(plan(mode, art).some(item => item.command === 'cargo')).toBe(false);
     }
     expect(plan('fast', []).some(item => item.command === 'cargo')).toBe(false);
+  });
+
+  it('batches workspace crates once per action and serializes independent Rust workspaces', () => {
+    const changes = ['crates/empire-net/src/lib.rs', 'crates/empire-sim/src/lib.rs',
+      'tools/sim-arena-rs/tests/serial.rs', 'tools/map-preview/Cargo.lock', 'tools/sim-arena-rs/Cargo.toml'];
+    for (const mode of ['fast', 'smart'] as const) {
+      const result = plan(mode, changes);
+      const rust = result.filter(s => s.command === 'cargo');
+      const tests = rust.filter(s => s.args[0] === 'test');
+      expect(tests.map(s => s.args)).toEqual([
+        ['test', '-p', 'empire-sim', '-p', 'empire-net', '--jobs', '8'],
+        ['test', '--manifest-path', 'tools/map-preview/Cargo.toml', '--locked', '--jobs', '8'],
+        ['test', '--manifest-path', 'tools/sim-arena-rs/Cargo.toml', '--locked', '--jobs', '8'],
+      ]);
+      expect(rust.filter(s => s.args[0] === 'clippy')).toHaveLength(mode === 'fast' ? 0 : 3);
+      for (const [i, step] of rust.entries()) {
+        if (i) expect(step.after).toEqual([rust[i - 1]!.id]);
+        if (step.args[0] === 'clippy') expect(step.args.slice(-3)).toEqual(['--', '-D', 'warnings']);
+      }
+      if (mode === 'smart') {
+        expect(step(result, 'sim:fixed-rules').after).toEqual([rust.at(-1)!.id]);
+        expect(result.some(s => s.command === 'vitest')).toBe(false);
+      }
+    }
+    expect(plan('smart', ['tools/map-preview/cli.mjs']).some(s => s.command === 'cargo')).toBe(false);
+  });
+
+  it('keeps new crate and standalone tool manifests from slipping through fast checks', () => {
+    for (const parent of ['crates', 'tools']) {
+      const root = new URL(`../../../${parent}/`, import.meta.url);
+      for (const name of readdirSync(root)) {
+        if (!existsSync(new URL(name + '/Cargo.toml', root))) continue;
+        const manifest = `${parent}/${name}/Cargo.toml`;
+        const tests = plan('fast', [manifest]).filter(s => s.command === 'cargo');
+        expect(tests, manifest).toHaveLength(1);
+        expect(tests[0]!.args, manifest).toContain(parent === 'tools' ? manifest : name);
+      }
+    }
   });
 
   it('checks sim replay and adds math tests for foundational math changes', () => {

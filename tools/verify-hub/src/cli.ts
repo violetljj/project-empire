@@ -14,19 +14,19 @@ const seconds = (ms: number) => (ms / 1000).toFixed(2) + 's';
 const active = new Set<ChildProcess>();
 let interrupted = false;
 
-async function changedPaths(): Promise<string[]> {
+async function changedPaths(since?: string): Promise<string[]> {
   const git = async (...args: string[]) => (await exec('git', ['--no-optional-locks', ...args], {
     cwd: root, windowsHide: true, encoding: 'utf8', maxBuffer: 32 * 1024 * 1024,
   })).stdout;
-  const tracked = async () => {
-    try { return await git('diff', '--name-only', '--no-renames', '-z', 'HEAD', '--'); }
-    catch (error) {
-      // A repository with no first commit still has staged and untracked files.
-      if (error instanceof Error && 'stderr' in error && /bad revision 'HEAD'|ambiguous argument 'HEAD'/.test(String(error.stderr))) return '';
-      throw error;
-    }
+  const committed = async () => {
+    // Porcelain already includes the index and worktree, even before the first commit.
+    if (since === undefined) return '';
+    if (!since.trim()) throw new Error('--since 需要 Git 提交或分支');
+    const revision = await git('rev-parse', '--verify', '--end-of-options', since + '^{commit}');
+    // Compare commits, not the checkout: an unstaged revert must not hide a changed file.
+    return git('diff', '--name-only', '--no-renames', '-z', revision.trim(), 'HEAD', '--');
   };
-  const [status, diff] = await Promise.all([git('status', '--porcelain=v1', '-z', '--untracked-files=all'), tracked()]);
+  const [status, diff] = await Promise.all([git('status', '--porcelain=v1', '-z', '--untracked-files=all'), committed()]);
   const paths = new Set(diff.split('\0').filter(Boolean));
   const entries = status.split('\0');
   for (let i = 0; i < entries.length; i++) {
@@ -44,9 +44,8 @@ async function changedPaths(): Promise<string[]> {
 // Vitest imports workspace packages via dist; some tool tests also import dist by
 // relative path. Start tests alongside tsc only when their runtime inputs are current.
 async function guardTestInputs(steps: Step[]): Promise<void> {
-  const tests = steps.filter(s => s.command === 'vitest');
+  const tests = steps.filter(s => s.command === 'vitest' && !s.after?.includes('typecheck'));
   if (!tests.length) return;
-  const ts = await import('typescript');
   const required = new Map<Step, string[]>();
   for (const test of tests) {
     const filters = test.args.filter(a => a.endsWith('/tests') || a.endsWith('.test.ts'));
@@ -59,6 +58,8 @@ async function guardTestInputs(steps: Step[]): Promise<void> {
       else packages.add(/^packages\/(data|math|contracts)$/.exec(name)?.[1] ?? 'sim');
     }
     if (!filters.length) packages.add('sim');
+    if (!packages.size) continue;
+    const ts = await import('typescript');
     const runtimeProjects = packages.has('sim') ? ['sim'] : [...packages];
     const stale = runtimeProjects.map(p => `packages/${p}/tsconfig.json`).filter(config => {
       const host = ts.createSolutionBuilderHost(ts.sys);
@@ -84,6 +85,14 @@ function invocation(step: Step) {
   const cwd = resolve(root, step.cwd ?? '.');
   const req = createRequire(join(cwd, 'package.json'));
   let args = step.args;
+  if (step.command === 'cargo' && process.platform === 'win32' && !process.env.EMPIRE_JOB_LOCK_LEASE) {
+    // The standalone manifests are outside the root workspace. Set up the shared
+    // target (including any first-run wrapper build) inside the compile lease.
+    return { cwd, env: process.env, file: process.execPath, args: [
+      'tools/job-lock/cli.mjs', 'run', '--name', step.id, '--exclusive', '--',
+      process.execPath, 'tools/build-cache/cargo.mjs', ...args,
+    ] };
+  }
   const env = step.command === 'cargo' ? cargoEnvironment(root) : { ...process.env };
   if (step.id === 'test:smoke') env.EMPIRE_SMOKE_COMPILED_INPUTS = '1';
   if (step.command === 'cargo') {
@@ -126,7 +135,7 @@ function run(step: Step): Promise<Result> {
       pipe.setEncoding('utf8');
       pipe.on('data', (chunk: string) => { tail = (tail + chunk).slice(-tailLimit); });
     }
-    if (step.id === 'sim:fixed-rules') {
+    if (step.id === 'sim:fixed-rules' || step.command === 'cargo') {
       for (const stream of [child.stdout, child.stderr]) {
         createInterface({ input: stream }).on('line', line => {
           if (/^\[fixed-rules\] (?:START|PROGRESS) |^\[job-lock\]/.test(line)) console.log(line);
@@ -164,10 +173,13 @@ async function main() {
   const started = performance.now();
   const { values } = parseArgs({ options: {
     mode: { type: 'string', default: 'smart' }, full: { type: 'boolean' },
+    since: { type: 'string' }, plan: { type: 'boolean' },
     visual: { type: 'boolean' }, 'extra-scenarios': { type: 'string' }, help: { type: 'boolean', short: 'h' },
   } });
   if (values.help) {
-    console.log('verify-hub --mode fast|smart|gate|full|accept [--full] [--visual] [--extra-scenarios id,id]');
+    console.log('verify-hub --mode fast|smart|gate|full|accept [--full] [--visual] [--extra-scenarios id,id]\n'
+      + '--since <Git revision>  同时检查从该提交到 HEAD 的改动（fast/smart/accept）\n'
+      + '--plan                  只看步骤、命令和前置依赖，不执行验收');
     return;
   }
   const mode = values.full ? 'full' : values.mode;
@@ -178,7 +190,8 @@ async function main() {
     throw new Error('--visual 与 --extra-scenarios 适用于 smart 和 accept 模式');
   }
   const scan = mode === 'fast' || mode === 'smart' || mode === 'accept';
-  const paths = scan ? await changedPaths() : [];
+  if (!scan && values.since !== undefined) throw new Error('--since 适用于 fast、smart 和 accept 模式');
+  const paths = scan ? await changedPaths(values.since) : [];
   const steps = plan(mode as Mode, paths, { visual: values.visual, extraScenarios });
   console.log(`[verify] ${mode}` + (scan ? ` · ${paths.length} 个变更路径` : ''));
   if (scan && !paths.length) console.log('[verify] 工作区干净，运行轻量快检。');
@@ -186,6 +199,15 @@ async function main() {
     console.log('[verify] 加 --visual 可检查 home、main、villager 三个界面。');
   }
   await guardTestInputs(steps);
+  if (values.plan) {
+    console.log('[verify] 计划预览，未执行验收');
+    for (const step of steps) {
+      const prerequisites = step.after?.length ? ' ← ' + step.after.join(', ') : '';
+      const location = step.cwd ? ' (' + step.cwd + ')' : '';
+      console.log(`${step.id}${prerequisites}\n  ${step.command} ${step.args.join(' ')}${location}`);
+    }
+    return;
+  }
 
   const jobs = new Map<string, Promise<Result>>();
   const schedule = (step: Step): Promise<Result> => {

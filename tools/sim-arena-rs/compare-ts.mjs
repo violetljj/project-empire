@@ -1,11 +1,15 @@
 import { createReadStream, readFileSync } from 'node:fs';
+import { createGunzip, gunzipSync } from 'node:zlib';
 import { dirname, join } from 'node:path';
 import { createInterface } from 'node:readline';
 
 const usage = 'node tools/sim-arena-rs/compare-ts.mjs <rust-output>/games.json <ts-arena-report.json>';
 
 async function readSettings(gamesPath) {
-  const stream = createReadStream(join(dirname(gamesPath), 'checkpoint.jsonl'), { encoding: 'utf8' });
+  const compact = gamesPath.endsWith('.gz');
+  const input = createReadStream(join(dirname(gamesPath), compact ? 'checkpoint.jsonl.gz' : 'checkpoint.jsonl'));
+  const stream = compact ? input.pipe(createGunzip()) : input;
+  if (compact) input.on('error', error => stream.destroy(error));
   const lines = createInterface({ input: stream, crlfDelay: Infinity });
   try {
     for await (const line of lines) return JSON.parse(line).settings;
@@ -13,6 +17,7 @@ async function readSettings(gamesPath) {
   } finally {
     lines.close();
     stream.destroy();
+    input.destroy();
   }
 }
 
@@ -82,7 +87,8 @@ function countScore(tally, civs, seat) {
 }
 
 async function compare(rustPath, tsPath) {
-  const raw = JSON.parse(readFileSync(rustPath, 'utf8'));
+  const bytes = readFileSync(rustPath);
+  const raw = JSON.parse((rustPath.endsWith('.gz') ? gunzipSync(bytes) : bytes).toString('utf8'));
   const ts = JSON.parse(readFileSync(tsPath, 'utf8'));
   const settings = await readSettings(rustPath);
   equal('Tick budget', settings.maxTicks, ts.metadata.ticks);
