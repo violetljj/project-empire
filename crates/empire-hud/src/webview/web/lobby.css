@@ -1,5 +1,4 @@
-/* The war table. Keep the landscape visible below the hanging standards;
-   a single leather-bound strip gathers the controls along the near edge. */
+/* The war table. Keep the model clear of the standards and the map selector. */
 body.lobby {
   --edge: clamp(26px, 4.1vw, 88px);
   --gold-line: rgb(222 183 112 / .45);
@@ -9,7 +8,7 @@ body.lobby {
   --weave: url("lobby-weave.svg");
   --row-gap: clamp(14px, 2.1vw, 52px);
   --field: clamp(426px, 33vw, 645px);
-  background: #090c10;
+  background: #0a1118;
 }
 #table {
   position: fixed; inset: 0; display: grid; isolation: isolate;
@@ -18,24 +17,36 @@ body.lobby {
 }
 .lobby button { appearance: none; padding: 0; border: 0; background: none; }
 .lobby :is(button, input):focus-visible { outline: 2px solid var(--gold-hi); outline-offset: 3px; }
-.plates, .plate, .plates::after { position: absolute; inset: 0; pointer-events: none; }
-.plates { z-index: -2; overflow: hidden; }
+.plates {
+  --mx: 43%; --diameter: min(46vw, 77vh);
+  position: absolute; inset: 0; z-index: -2; overflow: hidden; pointer-events: none;
+  grid-column: 1/-1; grid-row: 1/2;
+  background: radial-gradient(ellipse 45% 74% at var(--mx) 41%, #374743, #18282c 54%, transparent),
+              linear-gradient(130deg,#131e25,#0b151d 62%,#0a1017);
+}
+.plates::before {
+  content: ""; position: absolute; inset: 0;
+  background: var(--weave); opacity: .33; mix-blend-mode: soft-light;
+}
+.plates::after {
+  content: ""; position: absolute; inset: 0;
+  background: linear-gradient(0deg,#0a1118,transparent 15%);
+}
 .plate {
-  width: 100%; height: 100%; object-fit: cover;
-  opacity: 0; object-position: 55% 51%;
-  transition: opacity .62s ease;
+  position: absolute; width: var(--diameter); aspect-ratio: 5/4; object-fit: contain;
+  left: var(--mx); top: 50%; translate: -50% -50%;
+  opacity: 0; filter: drop-shadow(0 2.2vh 1.55vh #02060acc);
+  transition: opacity .34s ease;
 }
 .plate.shown { opacity: 1; }
-.plates::after {
-  content: "";
-  background:
-    radial-gradient(ellipse 32% 18% at 8% 0%, #040a15ad, transparent),
-    radial-gradient(ellipse 46% 100% at 0% 48%, #050c17da 2%, #07101b95 43%, transparent 83%),
-    linear-gradient(0deg, #060b12 0%, #070e19ef 10%, #070e197a 18%, transparent 34%),
-    linear-gradient(180deg, #070b1047, transparent 23%),
-    radial-gradient(ellipse 76% 92% at 48% 41%, transparent 43%, #06101a3d 72%, #05090eac);
+.plate.survey { mask-image: radial-gradient(ellipse 50% 43%,black 53%,transparent); }
+.chart {
+  position: absolute; inset: 0; width: 100%; height: 100%; color: #a7b49c; opacity: .093;
+  mask-image: radial-gradient(ellipse 64% 80% at 42% 50%, transparent 19%,black 78%);
 }
-
+@media (max-width:1099px), (max-aspect-ratio:3/2) {
+  .plates { --mx: 43%; --diameter: min(42vw,72vh); }
+}
 
 .modes {
   display: flex; align-items: center; position: absolute; top: clamp(14px, 4vh, 44px); left: var(--edge);
@@ -57,27 +68,22 @@ body.lobby {
 #lan:hover svg { transform: translate(2px,-2px); }
 
 .field {
-  display: grid; align-self: center; justify-self: start; padding: 7vh 0 0 var(--edge);
+  display: grid; align-self: center; justify-self: start; padding: 4vh 0 0 var(--edge);
   grid-template-columns: auto 1fr; grid-template-rows: min(25.5vw,41vh,546px) auto;
   gap: clamp(17px,3.4vh,44px) clamp(16px,1.55vw,36px);
 }
 #map-name {
   grid-area: 1 / 1; margin: 0; writing-mode: vertical-rl; text-orientation: upright; white-space: nowrap;
   font: 500 min(5.3vw,8.55vh,112px)/1 var(--font-display); letter-spacing: .16em;
-  color: #fff1cf; text-shadow: 0 2px 8px #0006;
+  color: #f2e6cb;
 }
-#map-name.arrive, #map-name.arrive + .field-note .landscape { animation: unroll .55s var(--ease-out) both; }
+#map-name.arrive { animation: unroll .55s var(--ease-out) both; }
 @keyframes unroll { from { opacity: 0; clip-path: inset(0 0 100%); } to { opacity: 1; clip-path: inset(0); } }
 .field-note { display: contents; }
-.landscape {
-  grid-area: 1 / 2; align-self: end; margin: 0 0 1.15vh 1.1em;
-  width: clamp(74px,7.5vw,150px); color: #f4d8a4; filter: drop-shadow(0 1px 3px #030506);
-}
-.landscape svg { display: block; width: 100%; }
 #map-question {
   grid-area: 1 / 2; align-self: start; justify-self: start; margin-top: .33em; writing-mode: vertical-rl;
   border-left: 1px solid var(--gold-line); padding-left: .86em;
-  color: #fff3d8; white-space: nowrap;
+  color: #d0cabd; white-space: nowrap;
   font: 500 clamp(14px,min(1.28vw,2.07vh),22px)/2.15 var(--font-display); letter-spacing: .13em;
   text-shadow: 0 1px 3px #000, 0 3px 12px #000;
 }
@@ -94,7 +100,7 @@ body.lobby {
   transform: rotate(45deg); background: var(--gold);
 }
 
-/* Desk edge, inlaid route plates and engraved muster plaque. */
+/* Desk edge and the four pen-and-ink terrain keys. */
 .muster {
   position: relative; display: grid; grid-column: 1/-1; align-items: center;
   grid-template-columns: minmax(0,1fr) auto auto; gap: var(--row-gap);
@@ -112,29 +118,21 @@ body.lobby {
 }
 .atlas { display: grid; grid-template-columns: repeat(4,minmax(0,1fr)); gap: clamp(9px, 1.1vw, 24px); max-width: min(55vw, 100vh); }
 .lobby .atlas-map {
-  display: grid; gap: clamp(6px,1vh,12px); justify-items: start; color: #d6d0c3;
-  font: 500 clamp(13px,1vw,18px)/1.35 var(--font-display); letter-spacing: .19em;
-  text-shadow: 0 1px 2px #000; white-space: nowrap;
+  display: grid; justify-items: center; gap: clamp(5px,.85vh,10px);
+  color: #c7c5b9; font: 500 clamp(13px,1vw,18px)/1.35 var(--font-display);
+  letter-spacing: .16em; text-indent: .16em; white-space: nowrap;
 }
 .map-frame {
-  position: relative; display: block; width: 100%; aspect-ratio: 2.36; max-height: 9vh;
-  background: #0a0c0f; box-shadow: 0 1px 1px #0008, 0 0 0 1px #ebc89442;
+  display: grid; place-items: center; width: 100%; height: min(4vw,6.35vh);
+  color: #afafa5; transition: color .22s;
 }
-.map-frame img { display: block; width: 100%; height: 100%; object-fit: cover; filter: saturate(.68) brightness(.77); transition: filter .28s; }
-.map-frame::after { content: ""; position: absolute; inset: 0; box-shadow: inset 0 0 12px #0006; }
-.atlas-map:is(:hover,:focus-visible) img { filter: brightness(1.06); }
-.atlas-map[aria-checked="true"] { color: var(--gold-hi); }
-.atlas-map[aria-checked="true"] img { filter: brightness(1.03); }
-.atlas-map[aria-checked="true"] .map-frame {
-  box-shadow: 0 0 0 1px #111, 0 0 0 2px #f4da9b;
-}
-.atlas-map[aria-checked="true"] .map-frame::after {
-  border: 1px solid #f0cc858c;
-  box-shadow: inset 0 0 10px #20140399;
-}
-.map-label { display: flex; align-items: center; gap: .64em; }
+.map-frame svg { display: block; width: 100%; height: 100%; min-height: 0; }
+.atlas-map:is(:hover,:focus-visible,[aria-checked="true"]) { color: #f1d194; }
+.atlas-map:is(:hover,:focus-visible,[aria-checked="true"]) .map-frame { color: currentColor; }
+.map-label { position: relative; }
 .atlas-map[aria-checked="true"] .map-label::before {
-  content: ""; width: 6px; height: 6px; transform: rotate(45deg); background: var(--gold);
+  content: ""; position: absolute; top: calc(50% - 2.5px); left: -10px;
+  width: 5px; height: 5px; transform: rotate(45deg); background: var(--gold);
 }
 .terms { display: flex; align-items: center; gap: var(--row-gap); }
 .seed { display: grid; grid-template-columns: auto 34px; gap: 4px; align-items: center; color: var(--parchment); }
@@ -167,13 +165,10 @@ body.lobby {
   min-width: clamp(172px,14.1vw,286px); height: clamp(52px,6.9vh,84px);
   padding-left: .25em; letter-spacing: .32em; color: #302013;
   font: 700 clamp(22px,1.63vw,30px)/1 var(--font-display);
-  background: linear-gradient(114deg,#ab7c42b0,transparent 38%,#ffe4ae45 60%,#a5732a40),
-              linear-gradient(#f6deaa,#d4af70);
-  box-shadow: inset 0 1px 0 #fff3c4, inset 0 -2px 0 #88602c;
-  clip-path: polygon(0 5px,5px 0,calc(100% - 5px) 0,100% 5px,100% calc(100% - 5px),calc(100% - 5px) 100%,5px 100%,0 calc(100% - 5px));
+  background: linear-gradient(112deg,#caab74,#efd4a0 67%,#dbc08e);
+  box-shadow: inset 0 1px 0 #fff1c6;
 }
 .start svg { width: 1.15em; height: 1.15em; }
-.start::after { content: ""; position: absolute; inset: 5px; clip-path: inherit; border: 1px solid #5434108f; box-shadow: inset 0 0 0 1px #fae5b35e; }
 .start:is(:hover,:focus-visible) { filter: brightness(1.1); }
 .lobby .start:focus-visible { outline-offset: -8px; outline-color: #583c20; }
 .start:disabled { filter: saturate(.58); cursor: default; }
@@ -182,7 +177,6 @@ body.lobby {
 @media (max-width: 1279px), (max-aspect-ratio: 3/2) {
   body.lobby { --edge: 3.1vw; --row-gap: 1.85vw; --field: 32vw; }
   .field { gap: 1.5vw; grid-template-rows: max(224px, min(31vw,41vh)) auto; }
-  .landscape { display: none; }
   .terms { flex-direction: column; align-items: flex-start; gap: 10px; }
   .seed { grid-template-columns: auto auto 34px; }
   .seed label { grid-column: auto; }
@@ -205,14 +199,12 @@ body.lobby {
 @media (max-height: 660px) {
   .modes { top: 2.2vh; }
   .field { padding-top: 7vh; grid-template-rows: 44vh auto; }
-  .landscape { display: none; }
   #map-name { font-size: min(6.1vw,8.3vh); }
   #map-question { font-size: clamp(12px, 2.52vh, 15px); }
   .muster { padding-block: 12px; }
   .toggle-note { display: none; }
   .terms { gap: 4px; }
   .atlas { max-width: min(57vw,92vh); }
-  .map-frame { max-height: 10vh; }
   .lobby .start { height: 50px; font-size: 20px; }
 }
 @media (max-width: 899px) {

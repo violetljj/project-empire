@@ -1,9 +1,8 @@
 // The skirmish lobby (lobby.html): pick a map, a size, a civilisation and difficulty for every seat, and
 // send the same settings the WinForms picker sends (lobby.rs). Opened in a plain browser it runs on the
 // launch maps and the eight civilisations, and remembers its choices in localStorage.
-import { vista } from './miniatures.js';
 import { seal, palette } from './heraldry.js';
-import { landscape, brocade } from './lobby-etchings.js';
+import { landscape, brocade, chart } from './lobby-etchings.js';
 
 const host = window.chrome?.webview;
 const send = message => (host ? host.postMessage(message) : console.info('lobby →', message));
@@ -44,7 +43,7 @@ let catalog = null;
 let state = null;
 let picking = -1;
 
-const plate = id => `lobby/paintings/${encodeURIComponent(id)}.webp`;
+const plate = id => `lobby/reliefs/${encodeURIComponent(id)}.webp`;
 const survey = id => `lobby/${encodeURIComponent(id)}.jpg`;
 if (!host) {
   const UI = new URL('../../../../../packages/client/public', location.href).href;
@@ -84,8 +83,9 @@ function save() {
   if (!host) localStorage.setItem('empire.lobby', JSON.stringify(state));
 }
 
-// ── The field: the plate, the map's name down the left edge, its question and its sizes ───────────────
+// ── The field: the maquette, the map's name down the left edge, its question and its sizes ───────────────
 // Two layers: the new plate decodes behind the shown one, then crossfades in. Only the latest choice wins.
+$('.plates').insertAdjacentHTML('afterbegin', chart());
 let wantedPlate = null;
 function showPlate(id) {
   if (wantedPlate === id) return;
@@ -105,6 +105,7 @@ function showPlate(id) {
         }
       }
       if (wantedPlate !== id || next.getAttribute('src') !== src) return;
+      next.classList.toggle('survey', src === survey(id));
       for (const p of plates) p.classList.toggle('shown', p === next);
       return;
     }
@@ -122,7 +123,6 @@ function renderField() {
   if (name.textContent !== m.displayName) {
     const turningPage = !!name.textContent;
     name.textContent = m.displayName;
-    $('.landscape').innerHTML = landscape(m.id);
     if (turningPage) {
       name.classList.remove('arrive');
       void name.offsetWidth;
@@ -207,11 +207,8 @@ function renderRoster() {
 function renderMuster() {
   $('.atlas').innerHTML = catalog.maps.map(m => `
     <button type="button" class="atlas-map" role="radio" aria-checked="${m.id === state.skeleton}" data-map="${esc(m.id)}">
-      <span class="map-frame"><img src="${plate(m.id)}" alt=""></span><span class="map-label">${esc(m.displayName)}</span>
+      <span class="map-frame" aria-hidden="true">${landscape(m.id)}</span><span class="map-label">${esc(m.displayName)}</span>
     </button>`).join('');
-  for (const img of document.querySelectorAll('.atlas-map img')) {
-    img.addEventListener('error', () => { img.src = survey(img.closest('[data-map]').dataset.map); }, { once: true });
-  }
   const seed = $('#seed');
   if (document.activeElement !== seed) seed.value = String(state.seed);
   $('#competitive').setAttribute('aria-checked', String(state.competitive));
@@ -236,7 +233,6 @@ function openPicker(seat) {
     return `
       <button type="button" class="pick${c.id === current ? ' chosen' : ''}" data-civ="${esc(c.id ?? '')}"
           style="--ink:${ink}; --accent:${accent}; --light:${light}" aria-pressed="${c.id === current}">
-        ${vista(c.id)}
         <span class="crest">${seal(c.id ?? 'random', 76)}</span>
         <span class="pick-name">${esc(c.displayName)}</span>
         <span class="pick-line">${esc(line)}</span>

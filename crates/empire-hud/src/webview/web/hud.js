@@ -6,7 +6,6 @@ import { engraving } from './engraving.js';
 import { seal } from './heraldry.js';
 import { createCourt, civName } from './court.js';
 import { createIndex } from './index-book.js';
-import { miniature } from './miniatures.js';
 import { ICONS, SELECTION_ART } from './icon-data.js';
 import { createMinimap } from './minimap.js';
 import { createCity } from './city.js';
@@ -61,7 +60,8 @@ const hudIcon = (key, cls = 'hud-svg') => generated('controls', CONTROL_ALIASES[
 const CARD = 'hud-svg field-command-icon';
 
 function subjectIcon(kind, id) {
-  if (kind === 'building') return generated('buildings', has('buildings', id) ? id : 'house', CARD);
+  if (kind === 'building') return engraving('buildings', id, CARD)
+    ?? (has('buildings', id) ? ink(`/ui/generated/buildings/${id}.png`, CARD) : generated('buildings', 'house', CARD));
   if (kind === 'unit') {
     const art = engraving('units', id, CARD);
     if (art) return art;
@@ -73,13 +73,8 @@ function subjectIcon(kind, id) {
   return hudIcon('research', CARD);
 }
 
-function portrait(defId, kind) {
-  const art = engraving(kind === 'building' ? 'buildings' : 'units', defId, CARD);
-  if (art) return miniature(defId, kind, art);
-  const image = SELECTION_ART[defId];
-  if (image) return `<img class="selection-art" src="${UI}/hud/selection/${image}.png" alt="">`;
-  return subjectIcon(kind === 'building' ? 'building' : 'unit', defId);
-}
+// Use the same engraving for the inspection panel, roster and command.
+const portrait = (defId, kind) => subjectIcon(kind === 'building' ? 'building' : 'unit', defId);
 
 // What a command produces, from its id: train/<b>/<unit>, research/<b>/<tech>, build/<def>,
 // advance/<b>/<Age>/<branch>[/landmark], target/<order>.
@@ -259,7 +254,7 @@ function renderSelection() {
     const name = nameOf(camp?.buildingDefId ?? first.defId);
     put($('sel-title'), name);
     $('sel-title').parentElement.classList.toggle('long-name', name.length > 4 && !camp);
-    put($('sel-sub'), !own ? '敌方' : camp ? CAMP_STAGE[camp.phase] : first.kind === 'building' ? '建筑' : '单位');
+    put($('sel-sub'), !own ? '敌方' : camp ? CAMP_STAGE[camp.phase] : '');
     $('sel-sub').className = `faction-badge ${own ? 'ally' : 'enemy'}`;
     const hp = pct(first.hpPermille);
     const tone = hp > 55 ? '' : hp > 28 ? 'warn' : 'crit';
@@ -504,7 +499,7 @@ function publish() {
 new ResizeObserver(publish).observe(document.body);
 document.querySelectorAll('.hit').forEach(el => new ResizeObserver(publish).observe(el));
 
-const chronicle = createChronicle({ hudIcon, esc, put, putHtml, onOrder, tps: SIM_TPS, onLayout: () => requestAnimationFrame(publish) });
+const chronicle = createChronicle({ put, putHtml, onOrder, tps: SIM_TPS, onLayout: () => requestAnimationFrame(publish) });
 const court = createCourt({ ages: AGE_ORDER, roman: AGE_ROMAN, names: AGE_ZH });
 const book = createIndex({ send, esc, hudIcon, subjectIcon, costHtml, ages: AGE_ORDER, names: AGE_ZH,
   roman: AGE_ROMAN, tps: SIM_TPS, live: !!host, onLayout: () => requestAnimationFrame(publish) });

@@ -50,7 +50,7 @@
 .roster-face {
   grid-area: face; display: grid; place-items: center; width: 30px; height: 30px;
 }
-.roster-face > :is(.selection-art, .hud-svg) { display: block; width: 26px; height: 26px; object-fit: contain; }
+.roster-face > .hud-svg { display: block; width: 26px; height: 26px; }
 .roster-name { grid-area: name; font: 500 14px/1.3 var(--font-sans); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .roster-count { grid-area: count; font: 600 13px/1 var(--figures); color: var(--ui-ink-2); white-space: nowrap; }
 .roster-state {
@@ -91,12 +91,12 @@
 @media (min-width: 761px) and (min-height: 480px) {
   #orders-dock:has(#vil-build-tabs:not([hidden])) #sel-grid:has(.roster-row:only-child) {
     & .roster-identity {
-      height: 106px; column-gap: 15px;
-      grid-template: "face name count" 24px "face hp hp" 13px "face state state" 23px / 80px minmax(0, 1fr) auto;
+      height: 96px; column-gap: 12px;
+      grid-template: "face name count" 24px "face hp hp" 13px "face state state" 23px / 49px minmax(0, 1fr) auto;
     }
-    & .roster-face { width: 80px; height: 86px; }
-    & .roster-face > :is(.selection-art,.hud-svg) { width: 42px; height: 42px; }
-    & .roster-name { font: 500 19px/1.2 var(--font-display); letter-spacing: .1em; }
+    & .roster-face { width: 49px; height: 49px; }
+    & .roster-face > .hud-svg { width: 46px; height: 46px; }
+    & .roster-name { font: 500 18px/1.25 var(--font-display); letter-spacing: .05em; }
     & .roster-count { font-size: 16px; }
     & .roster-hp { height: 4px; gap: 3px; }
     & .roster-state { font-size: 13px; text-align: left; }

@@ -107,14 +107,7 @@
 }
 #tech-index .book-front {
   display: flex; align-items: center; gap: 12px;
-  position: relative; isolation: isolate; min-height: clamp(68px,12vh,122px);
-  text-shadow: 0 2px 4px #060910;
-}
-#tech-index .realm-vista {
-  position: absolute; z-index: -1; inset: -13px -15px -8px -22px; pointer-events: none;
-  background: linear-gradient(90deg, #101a24cf, #101a24a8 54%, transparent),
-    url("lobby/paintings/realms.webp") var(--view-x) var(--view-y) / 300% 300%;
-  mask-image: linear-gradient(180deg, black 40%, transparent);
+  padding-bottom: 13px; border-bottom: 1px solid #d4b48233;
 }
 #tech-index .book-front .hud-svg { width: 52px; height: 52px; }
 #tech-index .book-front h3 { color: var(--court-light); font: 500 22px/1.45 var(--font-display); letter-spacing: .07em; }
