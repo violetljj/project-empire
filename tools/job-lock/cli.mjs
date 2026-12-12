@@ -2,7 +2,7 @@ import { fork, spawnSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { constants } from 'node:os';
 import { win32 } from 'node:path';
-import { setTimeout as delay } from 'node:timers/promises';
+import { watch } from 'node:fs';
 import { parseArgs } from 'node:util';
 
 import { CAPACITY, inheritedLease, isRunning, JobQueue, processExists } from './queue.mjs';
@@ -73,20 +73,62 @@ function labels(jobs) {
   return jobs.map(job => `${job.name} (PID ${job.ownerPid})`).join(', ') || 'none';
 }
 
+// Arm while holding the mutex so a completion between unlock and await is
+// never lost. Watch the directory: queue.json is replaced with an atomic rename.
+// A dead owner may leave no notification, so periodically reap stale tickets.
+function queueChange(directory) {
+  let notify;
+  const done = new Promise(resolve => { notify = resolve; });
+  let watcher, timer;
+  const cancel = () => {
+    clearTimeout(timer);
+    watcher?.close();
+    notify();
+  };
+  const poll = error => {
+    console.warn(`[job-lock] file notifications unavailable; polling instead: ${error.message}`);
+    watcher?.close();
+    clearTimeout(timer);
+    timer = setTimeout(cancel, 250);
+  };
+  try {
+    watcher = watch(directory, (_, file) => {
+      if (!file || file.toLowerCase() === 'queue.json') cancel();
+    });
+    watcher.on('error', poll);
+    timer = setTimeout(cancel, 6000);
+  } catch (error) { poll(error); }
+  return { done, cancel };
+}
+
+async function status(args) {
+  const { values } = parseArgs({ args, options: { dir: { type: 'string' }, json: { type: 'boolean' } } });
+  const queue = await JobQueue.open(values.dir);
+  const rows = await queue.update(jobs => jobs.map(job => ({
+    name: job.name, state: isRunning(job) ? 'running' : 'waiting', slots: job.slots,
+    ownerPid: job.ownerPid, childPid: job.childPid ?? null,
+    queuedSeconds: job.since ? Math.floor((Date.now() - job.since) / 1000) : null,
+  })));
+  if (values.json) console.log(JSON.stringify({ capacity: CAPACITY, jobs: rows }));
+  else if (rows.length) console.table(rows);
+  else console.log('[job-lock] idle');
+}
+
 async function run(options) {
   const queue = await JobQueue.open(options.dir);
   const launch = launchArgs(options.command);
   const { name, exclusive = false } = options;
   const lease = { directory: queue.directory, id: randomUUID(), ownerPid: process.pid, exclusive };
-  const ticket = { id: lease.id, ownerPid: process.pid, name, slots: exclusive ? CAPACITY : 1 };
+  const ticket = { id: lease.id, ownerPid: process.pid, name, since: Date.now(), slots: exclusive ? CAPACITY : 1 };
   const parentLease = inheritedLease();
   let worker;
-  let stopping;
+  let stopping, changed;
   let queued = false;
   let launched = false;
   const signalHandlers = Object.entries({ SIGINT: 130, SIGTERM: 143, SIGBREAK: 149 })
     .map(([signal, code]) => [signal, () => {
       stopping ??= code;
+      changed?.cancel();
       send(worker, { action: 'stop' });
     }]);
   for (const [signal, handler] of signalHandlers) process.on(signal, handler);
@@ -113,6 +155,7 @@ async function run(options) {
         const activeSlots = running.reduce((total, job) => total + job.slots, 0);
         if (stopping || current === undefined) return null;
         if (ahead.length || activeSlots + current.slots > CAPACITY) {
+          changed = queueChange(queue.directory);
           return `[job-lock] ${name} waiting for active jobs [${labels(running)}] and earlier tickets [${labels(ahead)}]`;
         }
 
@@ -138,12 +181,14 @@ async function run(options) {
       if (!wait) break;
       if (wait !== lastWait) console.error(wait);
       lastWait = wait;
-      await delay(120);
+      await changed.done;
+      changed = undefined;
     }
     const code = worker ? await worker.done : 1;
     if (!stopping && code === 0 && !launched) throw new Error(`No process started for ${name}`);
     return stopping ?? code;
   } finally {
+    changed?.cancel();
     // Closing IPC asks the worker to cancel its Windows Job Object on failed launch or interruption.
     if (worker?.child.connected) worker.child.disconnect();
     if (worker) await worker.done;
@@ -167,7 +212,8 @@ async function run(options) {
 }
 
 try {
-  process.exitCode = await run(parse(process.argv.slice(2)));
+  if (process.argv[2] === 'status') await status(process.argv.slice(3));
+  else process.exitCode = await run(parse(process.argv.slice(2)));
 } catch (error) {
   console.error(`[job-lock] ${error.message}`);
   process.exitCode = 1;

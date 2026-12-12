@@ -2,7 +2,7 @@ use std::{
     collections::BTreeMap,
     error::Error,
     fs,
-    io::{self, Write},
+    io::{self, Read, Write},
     num::NonZeroUsize,
     sync::{
         Arc,
@@ -314,6 +314,13 @@ fn run(
     checkpoints: bool,
 ) -> Result<bool, Box<dyn Error>> {
     let replay_started = Instant::now();
+    let data = if path == "-" {
+        let mut buffer = Vec::new();
+        io::stdin().lock().read_to_end(&mut buffer)?;
+        buffer
+    } else {
+        fs::read(path)?
+    };
     let Trace {
         config,
         hashes,
@@ -325,7 +332,8 @@ fn run(
         probe_ids,
         audit_endgame,
         game_over,
-    } = serde_json::from_slice(&fs::read(path)?)?;
+    } = serde_json::from_slice(&data)?;
+    drop(data);
     let sample_start = sample_start.unwrap_or(0);
     if hashes.len() < sample_start as usize + 2 {
         return Err("the trace needs an initial hash and a nonempty sample window".into());

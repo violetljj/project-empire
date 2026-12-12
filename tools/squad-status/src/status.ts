@@ -91,10 +91,18 @@ export function visualCounts(value: unknown) {
     return count;
   });
   let passed = 0, samples = 0, fpsSum = 0, assertions = 0;
+  let firstFailure: string | undefined;
   for (const check of value.checks) {
     if (!isRecord(check) || !Array.isArray(check.failures)) throw new Error('视觉报告含无效的场景记录');
     if (check.ok === true) passed++;
     assertions += check.failures.length;
+    const failure = check.failures[0];
+    if (!firstFailure && typeof failure === 'string') {
+      const label = check.requestedScenario ?? check.name;
+      const prefix = typeof label === 'string' ? label + ' · ' : '';
+      // Don't send a full browser stack or terminal control sequences to the status line.
+      firstFailure = (prefix + failure).split(/[\n\r]/, 1)[0]!.replace(/\p{Cc}/gu, ' ').slice(0, 180);
+    }
     const fps = isRecord(check.metrics) ? check.metrics.fps : null;
     if (typeof fps === 'number' && Number.isFinite(fps) && fps >= 0) {
       fpsSum += fps;
@@ -105,13 +113,14 @@ export function visualCounts(value: unknown) {
   const ok = value.ok && errors === 0 && passed > 0 && passed === value.checks.length;
   return { startedAt: value.startedAt, ok, passed, total: value.checks.length, averageFps: samples ? fpsSum / samples : null,
     errors, counts: { pageerror: diagnostics[0]!, console: diagnostics[1]!, webgl: diagnostics[2]!, network: diagnostics[3]! },
-    assertions, toolErrors: value.errors.length };
+    assertions, toolErrors: value.errors.length, firstFailure };
 }
 
 export function formatVisual(report: ReturnType<typeof visualCounts>) {
   const fps = report.averageFps?.toFixed(1) ?? '无采样';
   return `${report.startedAt} · ${report.ok ? '绿灯' : '红灯'} · 通过 ${report.passed}/${report.total} · 平均 FPS ${fps} · 报错 ${report.errors}`
-    + `（页面/Console/WebGL/网络 ${Object.values(report.counts).join('/')}，断言 ${report.assertions}，工具 ${report.toolErrors}）`;
+    + `（页面/Console/WebGL/网络 ${Object.values(report.counts).join('/')}，断言 ${report.assertions}，工具 ${report.toolErrors}）`
+    + (report.firstFailure ? '\n  首条断言失败 · ' + report.firstFailure : '');
 }
 
 export const summarizeVisual = (value: unknown) => formatVisual(visualCounts(value));
@@ -120,7 +129,8 @@ const skippedDirs = new Set(['.git', 'node_modules', '.pnpm-store', 'dist', 'dis
 const skippedPaths = new Set([
   'packages/client/public', 'packages/assets-gen/previews', 'packages/assets-gen/concepts',
   'packages/assets-gen/textures', 'tools/qa-visual/out', 'tmp', '.codex',
-  'target', 'empire-native/target', 'crates/empire-client/assets',
+  'target', 'empire-native/target', 'tools/sim-arena-rs/target', 'tools/map-preview/target',
+  'crates/empire-client/assets',
 ]);
 const sourceExtensions = new Set(['.ts', '.tsx', '.py', '.css', '.mjs', '.rs']);
 const temporaryDirName = /^(?:\.task.*-benchmark|cli-check-.*|emit-smoke-.*)$/;

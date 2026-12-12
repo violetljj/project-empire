@@ -13,14 +13,13 @@ use std::sync::{
 use std::{thread, time::Instant};
 
 mod schedule;
-mod workers;
 
 const BLACKWOOD: &str = "blackwood_pass";
 const TWIN_RIVER: &str = "twin_river_crossings";
 
 const HELP: &str = "Usage: pnpm sim:arena:rs [--matches N] [--workers N] [--seed N] [--out DIR]
   --matches N          Number of duels (default 2); with --round-robin, full circuits (default 1)
-  --workers N          Independent single-threaded games; defaults to physical core count
+  --workers N          Independent single-threaded games; default available CPUs, capped at 8
   --civA ID --civB ID  Pin either or both civilizations; return legs swap seats on the same seed
   --desktop            Play desktop_v1 on a desktop map skeleton (default blackwood_pass) or map file
   --endgame            Record regional victory routes and treaty evidence in games.json
@@ -38,6 +37,8 @@ const HELP: &str = "Usage: pnpm sim:arena:rs [--matches N] [--workers N] [--seed
   --seed N             First 32-bit map seed (default 1000); successive seeds increase by 97
   --out DIR            Write games.json, summary.json, timing.json and checkpoint.jsonl
                        (default tmp/sim-arena-rs)
+  --fixture INDEX      Run and replay-verify just one zero-based fixture from the same schedule
+  --compact            Store journal and games as gzip; automatically detected on resume
   --resume             Continue checkpoint.jsonl in --out; omitted settings are restored
   --compare DIR|FILE   Compare against a previous report directory or summary.json
   --help, -h           Print this help
@@ -47,6 +48,8 @@ Game 0 and every 1000th index are replay-verified before committing their result
 #[serde(rename_all = "camelCase")]
 pub struct Settings {
     matches: usize,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) fixture: Option<usize>,
     round_robin: bool,
     #[serde(default)]
     desktop: bool,
@@ -98,13 +101,13 @@ fn parse(args: impl Iterator<Item = String>) -> Result<Flags, String> {
         };
         let value = match name {
             "--help" | "--round-robin" | "--resume" | "--desktop" | "--endgame"
-            | "--mixed-ladder" => {
+            | "--mixed-ladder" | "--compact" => {
                 if inline.is_some() {
                     return Err(format!("{name} does not take a value"));
                 }
                 String::new()
             }
-            "--matches" | "--workers" | "--seed" | "--civA" | "--civB" | "--size"
+            "--fixture" | "--matches" | "--workers" | "--seed" | "--civA" | "--civB" | "--size"
             | "--difficulty" | "--ladder" | "--map" | "--max-ticks" | "--out" | "--compare"
             | "--registry" => {
                 let value = inline.map(str::to_owned).or_else(|| args.next());
@@ -135,6 +138,7 @@ fn settings(flags: &Flags, previous: Option<&Settings>) -> Result<Settings, Stri
         flags.contains_key("--round-robin") || previous.is_some_and(|s| s.round_robin);
     let desktop = flags.contains_key("--desktop") || previous.is_some_and(|s| s.desktop);
     let mut s = previous.cloned().unwrap_or_else(|| Settings {
+        fixture: None,
         matches: if flags.contains_key("--ladder") {
             3
         } else if round_robin {
@@ -195,6 +199,9 @@ fn settings(flags: &Flags, previous: Option<&Settings>) -> Result<Settings, Stri
     if (desktop || s.ladder.is_some()) && flags.contains_key("--size") {
         return Err("--desktop uses the map's authored dimensions; omit --size".into());
     }
+    if flags.contains_key("--fixture") {
+        s.fixture = Some(number(flags, "--fixture", 0)?);
+    }
     s.matches = number(flags, "--matches", s.matches)?;
     s.seed = number(flags, "--seed", s.seed)?;
     s.size = number(flags, "--size", s.size)?;
@@ -231,7 +238,7 @@ fn play_batch(
     fixed_map: Option<&MapDocument>,
     workers: usize,
     checkpoint: &mut Checkpoint,
-    results: &mut [Option<report::GameResult>],
+    results: &mut [Option<crate::checkpoint::Span>],
 ) -> Result<u64, String> {
     let pending: Vec<usize> = results
         .iter()
@@ -256,7 +263,7 @@ fn play_batch(
                     let row = game::run(
                         &jobs[index],
                         Arc::clone(registry),
-                        index.is_multiple_of(1000),
+                        jobs.len() == 1 || jobs[index].index.is_multiple_of(1000),
                         fixed_map,
                     );
                     if sender.send((index, row)).is_err() {
@@ -268,20 +275,32 @@ fn play_batch(
         drop(tx);
         let mut first_error = None;
         let mut completed = jobs.len() - pending.len();
+        let start = Instant::now();
+        let mut last_progress = start;
         for (index, outcome) in rx {
             let write = outcome.and_then(|row| {
-                checkpoint.append(&row)?;
+                let position = checkpoint.record(&row)?;
                 ticks += u64::from(row.ticks);
-                results[index] = Some(row);
+                results[index] = Some(position);
                 completed += 1;
                 if completed.is_multiple_of(1000) {
                     checkpoint.sync()?;
-                    eprintln!("completed {completed}/{}", jobs.len());
+                }
+                if completed == jobs.len() || last_progress.elapsed().as_secs() >= 10 {
+                    let elapsed = start.elapsed().as_secs_f64();
+                    let done = completed - (jobs.len() - pending.len());
+                    let eta = elapsed * (jobs.len() - completed) as f64 / done as f64;
+                    eprintln!(
+                        "completed {completed}/{} · {:.0} ticks/s · ETA ~{eta:.0}s",
+                        jobs.len(),
+                        ticks as f64 / elapsed.max(1e-6)
+                    );
+                    last_progress = Instant::now();
                 }
                 Ok(())
             });
             if let Err(err) = write {
-                first_error.get_or_insert_with(|| format!("fixture {index}: {err}"));
+                first_error.get_or_insert_with(|| format!("fixture {}: {err}", jobs[index].index));
                 stop.store(true, Ordering::Relaxed);
                 // On a partial write no later record may follow the torn tail.
                 break;
@@ -311,7 +330,9 @@ pub fn run(args: impl Iterator<Item = String>) -> Result<(), String> {
         .map_or_else(|| PathBuf::from("tmp/sim-arena-rs"), PathBuf::from);
     let workers: usize = match flags.get("--workers") {
         Some(_) => number(&flags, "--workers", 1)?,
-        None => workers::physical_cores(),
+        None => thread::available_parallelism()
+            .map_or(1, usize::from)
+            .min(8),
     };
     if workers == 0 {
         return Err("--workers must be at least 1".into());
@@ -334,7 +355,8 @@ pub fn run(args: impl Iterator<Item = String>) -> Result<(), String> {
         }
     }
     let mut checkpoint = Checkpoint::open(
-        &out.join("checkpoint.jsonl"),
+        &out,
+        flags.contains_key("--compact"),
         flags.contains_key("--resume"),
     )?;
     let s = settings(&flags, checkpoint.saved_settings())?;
@@ -389,7 +411,7 @@ pub fn run(args: impl Iterator<Item = String>) -> Result<(), String> {
     let mut results = checkpoint.prepare(&s, &civs, &jobs, map_file_hash, registry_hash)?;
     let resumed = results.iter().filter(|r| r.is_some()).count();
     let fresh = jobs.len() - resumed;
-    let active_workers = workers.min(fresh);
+    let active_workers = workers.min(8).min(fresh);
     eprintln!(
         "{} fixtures, {resumed} resumed, {active_workers} workers",
         jobs.len()
@@ -404,11 +426,7 @@ pub fn run(args: impl Iterator<Item = String>) -> Result<(), String> {
         &mut results,
     )?;
     let seconds = start.elapsed().as_secs_f64();
-    let results = results
-        .into_iter()
-        .collect::<Option<Vec<_>>>()
-        .ok_or("incomplete batch; rerun with --resume")?;
-    report::write(&out, &results)?;
+    checkpoint.publish(&out, &results)?;
     if let Some(path) = &baseline {
         report::compare(path, &out)?;
     }

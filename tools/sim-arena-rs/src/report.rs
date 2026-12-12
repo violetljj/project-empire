@@ -304,11 +304,17 @@ struct PairCounts {
     a_in_seat0: u64,
 }
 
-fn summarize(games: &[&GameResult]) -> Result<Summary, String> {
-    let mut all = Counts::default();
-    let mut pairs: BTreeMap<[&str; 2], PairCounts> = BTreeMap::new();
-    let mut replay_checked_indices = Vec::new();
-    for &game in games {
+/// Aggregate on arrival, retaining no samples or endgame logs. All reductions
+/// are integer counts; completion order never enters the published report.
+#[derive(Default)]
+pub(super) struct Tally {
+    all: Counts,
+    pairs: BTreeMap<[String; 2], PairCounts>,
+    replay_checked_indices: Vec<usize>,
+}
+
+impl Tally {
+    pub(super) fn add(&mut self, game: &GameResult) -> Result<(), String> {
         if matches!(game.outcome, Outcome::Win { seat, .. } if seat >= 2) {
             return Err(format!(
                 "Game {} recorded an invalid winning seat",
@@ -321,47 +327,81 @@ fn summarize(games: &[&GameResult]) -> Result<Summary, String> {
             {
                 return Err(format!("Game {} has conflicting replay hashes", game.index));
             }
-            replay_checked_indices.push(game.index);
+            self.replay_checked_indices.push(game.index);
         }
-        all.add(game);
+        self.all.add(game);
         let [left, right] = &game.seats;
         let (key, a_seat) = if left.civ <= right.civ {
             ([left.civ.as_str(), right.civ.as_str()], 0)
         } else {
             ([right.civ.as_str(), left.civ.as_str()], 1)
         };
-        let pair = pairs.entry(key).or_default();
+        let pair = self.pairs.entry(key.map(str::to_owned)).or_default();
         pair.all.add(game);
         pair.a_in_seat0 += u64::from(a_seat == 0);
         pair.a_wins +=
             u64::from(matches!(game.outcome, Outcome::Win { seat, .. } if seat == a_seat));
+        Ok(())
     }
-    let matchups = pairs
-        .into_iter()
-        .map(|([a, b], pair)| {
-            let totals = pair.all.summary();
-            Matchup {
-                civilizations: [a.into(), b.into()],
-                games_with_civ_a_in_seat0: pair.a_in_seat0,
-                civ_a_win_rates: (a != b).then(|| pair.all.rates(pair.a_wins)),
-                civ_b_win_rates: (a != b)
-                    .then(|| pair.all.rates(totals.decisive_games - pair.a_wins)),
-                totals,
-            }
-        })
-        .collect();
-    replay_checked_indices.sort_unstable();
-    Ok(Summary {
-        schema_version: 1,
-        ticks_per_second: SIM_TPS,
-        totals: all.summary(),
-        matchups,
-        replay_checked_indices,
-    })
+    fn finish(self) -> Summary {
+        let Self {
+            all,
+            pairs,
+            mut replay_checked_indices,
+        } = self;
+        let matchups = pairs
+            .into_iter()
+            .map(|([a, b], pair)| {
+                let totals = pair.all.summary();
+                Matchup {
+                    games_with_civ_a_in_seat0: pair.a_in_seat0,
+                    civ_a_win_rates: (a != b).then(|| pair.all.rates(pair.a_wins)),
+                    civ_b_win_rates: (a != b)
+                        .then(|| pair.all.rates(totals.decisive_games - pair.a_wins)),
+                    civilizations: [a, b],
+                    totals,
+                }
+            })
+            .collect();
+        replay_checked_indices.sort_unstable();
+        Summary {
+            schema_version: 1,
+            ticks_per_second: SIM_TPS,
+            totals: all.summary(),
+            matchups,
+            replay_checked_indices,
+        }
+    }
+    pub(super) fn publish(self, output_dir: &Path) -> Result<(), String> {
+        write_json(&output_dir.join("summary.json"), &self.finish(), true)
+    }
+}
+
+#[cfg(test)]
+fn summarize(games: &[&GameResult]) -> Result<Summary, String> {
+    let mut tally = Tally::default();
+    for game in games {
+        tally.add(game)?;
+    }
+    Ok(tally.finish())
 }
 
 /// Publish from a temporary file beside the target so a failed write cannot truncate the last report.
 fn write_json(path: &Path, value: &impl Serialize, pretty: bool) -> Result<(), String> {
+    publish(path, |out| {
+        if pretty {
+            serde_json::to_writer_pretty(&mut *out, value)?;
+        } else {
+            serde_json::to_writer(&mut *out, value)?;
+        }
+        out.write_all(b"\n")
+    })
+}
+
+pub(super) fn publish(
+    path: &Path,
+    write: impl FnOnce(&mut BufWriter<fs::File>) -> std::io::Result<()>,
+) -> Result<(), String> {
     static SERIAL: AtomicU64 = AtomicU64::new(0);
     let temp = path.with_extension(format!(
         "{}.{}.tmp",
@@ -375,12 +415,7 @@ fn write_json(path: &Path, value: &impl Serialize, pretty: bool) -> Result<(), S
         .map_err(|e| format!("{}: {e}", temp.display()))?;
     let result = (|| -> std::io::Result<()> {
         let mut out = BufWriter::new(file);
-        if pretty {
-            serde_json::to_writer_pretty(&mut out, value)?;
-        } else {
-            serde_json::to_writer(&mut out, value)?;
-        }
-        out.write_all(b"\n")?;
+        write(&mut out)?;
         out.flush()?;
         drop(out);
         fs::rename(&temp, path)
@@ -389,21 +424,6 @@ fn write_json(path: &Path, value: &impl Serialize, pretty: bool) -> Result<(), S
         let _ = fs::remove_file(&temp);
     }
     result.map_err(|e| format!("{}: {e}", path.display()))
-}
-
-pub fn write(output_dir: &Path, games: &[GameResult]) -> Result<(), String> {
-    let mut ordered: Vec<_> = games.iter().collect();
-    ordered.sort_unstable_by_key(|game| game.index);
-    if ordered
-        .windows(2)
-        .any(|pair| pair[0].index == pair[1].index)
-    {
-        return Err("Duplicate game index in arena results".into());
-    }
-    let summary = summarize(&ordered)?;
-    fs::create_dir_all(output_dir).map_err(|e| format!("{}: {e}", output_dir.display()))?;
-    write_json(&output_dir.join("games.json"), &ordered, false)?;
-    write_json(&output_dir.join("summary.json"), &summary, true)
 }
 
 #[cfg(test)]

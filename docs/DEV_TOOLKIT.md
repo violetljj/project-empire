@@ -131,6 +131,26 @@ pnpm pack:scaffold --kind tech --id steel_stirrups --name 精钢马镫 --age cas
 
 ### C. 确定性录像诊断与多文明 AI 竞技场
 
+#### 桌面竞技场：从整轮联赛定位到一局
+
+```powershell
+# 8 文明 × 7 个对手 × 3 轮，含换边。输出目录要新建；中断后用 --resume。
+pnpm sim:arena:rs --desktop --round-robin --matches 3 --max-ticks 180 --workers 4 --out tmp/league-a
+pnpm sim:arena:rs --desktop --round-robin --matches 3 --max-ticks 180 --workers 4 --compact --out tmp/league-b
+pnpm sim:diff tmp/league-a tmp/league-b --assert-identical
+pnpm sim:arena:rs --desktop --round-robin --matches 3 --max-ticks 180 --fixture 157 --out tmp/game-157
+pnpm sim:arena:rs --out tmp/league-b --resume
+```
+
+- `sim:diff` 按原场次编号配对，不依赖并行完成顺序。赛程、种子、双方文明与难度、地图和时限须可比。分别报整条记录、终局哈希、胜负、时长和回放凭据变化。出现差异时给出编号最小的一局、首次可见人口/库存差异的**共同采样点**（不是精确分叉 tick），以及复打参数。加 `--json` 取结构化报告。输入不可比或损坏返回 2；加 `--assert-identical` 时不一致返回 1。只在同路数、全新批次、结果及凭据完全相同才显示批次速度比，不把续跑当加速。
+- `--fixture` 从 0 编号，保留原轮数、座次、地图和种子序列；即使原先不在抽查点，也强制用新世界实跑命令录像核验。正常批次仍核验第 0、1000、2000… 场。默认至多 8 路；有新结果时定期报进度和剩余时间估计。
+- 默认明文兼容旧工具；`--compact` 将流水和有序结果写为 `checkpoint.jsonl.gz`、`games.json.gz`，摘要与计时仍是 JSON。每条流水为独立 gzip 成员；续跑自动识别格式、校验原程序和输入身份。中断的尾记录会补跑，完整但 CRC 错误的记录会报错，不自动丢弃。汇总只保留计数和每局文件位置，不常驻全部战报。
+- `sim:bench` 用两份已构建的 Windows 竞技场 exe 做交错 A/B（CPython ≥3.11）。在各版本构建后，先将 `E:\rtx\target\release\empire-sim-arena.exe` 分别复制到下方两个位置。它独占队列、禁止续跑，每轮校验程序摘要、路数、完整局数、解压后战报和汇总 SHA-256，相同才给速度比。程序启动和写盘算在内；CPU 时间、峰值工作集只计竞技场进程，文件大小指四份结果的逻辑字节。每轮结果与 `bench.json` 留在指定新目录，失败也不覆盖。用 `--compact-after` 可单独测新版开启压缩的代价。
+
+```powershell
+pnpm sim:bench --before tmp/perf/base.exe --after tmp/perf/new.exe --rounds 5 --workers 2 --out tmp/perf/ab -- --desktop --matches 2 --max-ticks 3600
+```
+
 #### 批量调数值与算法回归
 
 用 `pnpm sim:batch` 跑几千到几万局。相邻两局共用一个种子并交换席位，种子决定战术布阵或 RTS 地图。兵种实验里 A、B 分别是 `--units` 的第一、第二项。两方均按预算取整，每方至少 1 名、最多 20 名。快速和正式两种交战模式使用相同的阵型、单位和基础数值。
@@ -206,8 +226,8 @@ pnpm sim:arena --civA xuanyao_dynasty --civB solaris_dominion --matches 2 --tick
 pnpm sim:arena --round-robin --ticks 2400
 
 # 用同一赛程比较改动前后，分开保存两次报告
-pnpm sim:arena --round-robin --ticks 2400 --fast --workers 12 --profile --json "$env:TEMP/arena-before.json"
-pnpm sim:arena --round-robin --ticks 2400 --fast --workers 12 --profile --json "$env:TEMP/arena-after.json" --compare "$env:TEMP/arena-before.json"
+pnpm sim:arena --round-robin --ticks 2400 --fast --workers 8 --profile --json "$env:TEMP/arena-before.json"
+pnpm sim:arena --round-robin --ticks 2400 --fast --workers 8 --profile --json "$env:TEMP/arena-after.json" --compare "$env:TEMP/arena-before.json"
 ```
 
 `--summary` 直接读命令日志，时间轴记录下令时刻。APM 和最长无指令时段按录像覆盖的游戏时间计算。排查 M10A 状态分叉时，用 `--compare` 对照政策冷却、信条、繁荣度、驿站争夺、贸易货物、地标目标时代及老兵等级。
@@ -305,22 +325,53 @@ node empire-native/bench/oracle-windows.mjs "$audit/reference.ndjson" empire-nat
 
 ### G. Rust 工具链
 
-Windows x64 需要 Rust stable（`x86_64-pc-windows-msvc`）、Visual Studio Build Tools 的 C++ 工具集和 Windows SDK。`rustup component add clippy rustfmt` 安装检查工具，`rustup target add wasm32-unknown-unknown` 用于无头核的 WASM 编译。
+Windows x64 需要 Rust stable（`x86_64-pc-windows-msvc`）、Visual Studio Build Tools 的 C++ 工具集和 Windows SDK。用 `rustup component add clippy rustfmt` 安装检查工具。本机所有工作树共用 `E:\rtx\target`；不要另设 target 目录或手改默认编译配置。编译任务通过队列串行运行，Cargo 统一 8 jobs。
 
 ```powershell
-cargo check -p empire-client --jobs 6
-cargo check -p empire-sim --target-dir target/sim-lane --jobs 6
-cargo test -p empire-sim --lib mapgen --target-dir target/sim-lane --jobs 6
-cargo desktop-dev --jobs 6                             # 开发时动态链接 Bevy
-cargo desktop-dev-build --bin empire-client --jobs 6   # 复用依赖，只重编客户端
-pnpm verify:fast                                      # TS 快检和 workspace Cargo check
-pnpm verify                                           # 提交前统一跑，Rust 和 TS 并行
-pnpm squad:status --files --owner codex                # 逐 crate 计数和桌面模块分工提醒
+node tools/job-lock/cli.mjs run --name mapgen --exclusive -- cargo test -p empire-sim --jobs 8 --lib mapgen
+node tools/job-lock/cli.mjs run --name client-check --exclusive -- cargo check -p empire-client --jobs 8
+pnpm jobs:status                             # 运行者、等待顺序、PID 和入队时长；可加 --json
+pnpm verify:fast                             # 类型检查、冒烟与按改动选中的 Rust 测试
+pnpm verify:smart --since HEAD~1 --plan      # 只看计划，包含已提交的变更和当前工作区
+pnpm verify:smart --since HEAD~1             # 实际运行所选门禁
+pnpm test:tools                              # 队列、回归凭据、战报对比与 VAT 的 Node 测试
+pnpm sim:regress                             # 日常快查：同一回放器和输入才复用通过记录
+pnpm verify                                  # 合并前全仓门禁，固定规则回放不读通过记录
+pnpm squad:status --files --owner codex       # 逐 crate 计数和桌面模块分工提醒
 ```
 
-两个 Codex 线程共用两条通道。客户端与 Bevy 使用 `target/`，独立的 `empire-sim` 检查和模块测试使用 `target/sim-lane/`，每条通道最多一个 Cargo 作业，每个 6 jobs。主代理 Claude 独占 `target/art-lane/`，只编 `empire-client`，另计。该目录的写入和清理由主代理负责。取消构建时以启动记录的 PID 为准，仅结束本次命令启动的进程及其子进程。
+`squad:status --fast` 与体检并行启动快检。同工作区的 Rust crate 合并为一次多包调用，独立工具按自己的锁文件执行。等待队列优先监听文件变化，定时兜底回收失活票据；通知不可用时会提示并回退到轮询。取消构建时仅结束本次启动的进程及子进程。Windows x64 的开发构建使用 `rust-lld`，原生发行打包显式指定 MSVC `link.exe`。
 
-提交前的全仓 Clippy 和全仓测试复用 Codex 客户端通道，按顺序跑一次，同时运行 TS 门禁。`squad:status --fast` 会执行 `verify:fast`，也要排客户端通道。用 `--owner antigravity` 从主代理的视角查看桌面分工提醒。Windows x64 默认用 Rust 工具链自带的 `rust-lld`。桌面开发启用 `desktop-dev` 动态链接 Bevy。原生发行打包显式指定 MSVC `link.exe`，并按静态 Bevy 构建。
+固定指令回归仍逐例验证压缩文件与解压数据、官方结局和指令带结构。普通门禁每 100 tick 和末尾比哈希；`--every-tick` 单独记录逐边界凭据。只有显式 `sim:regress` 才会读本地通过记录，回放器、注册表、指令带、检查密度、执行脚本或平台环境变化会触发实跑。日志分列 `reused` 与新跑 tick 数，详见[规则回归](../tools/sim-parity/README.md#冻结规则回归门禁)。
+
+### H. 性能复测
+
+2026-12-13，本机 Windows，基线 `049f37ee`。以下为不同工作负载，不能相乘，也不是客户端画面帧率。CPU 是累计时间，不是瞬时占用率。快模、正式 Rust 模拟、重用既有结果分别计量。
+
+| 工作负载 | 旧 → 新 | 验证和口径 |
+| --- | --- | --- |
+| Rust 桌面黑林，2 路共 2 局，每局 3,600 tick | 2.690 → 1.571 s（1.71×），CPU 3.672 → 2.219 s，峰值工作集约 45 MiB 持平（+0.13%） | 上述 `sim:bench` 命令，release exe，5 轮交错中位，含启动、抽查回放与写盘。10 次战报、摘要逐字节相同 |
+| 同图，2 路共 2 局，每局 18,000 tick | 15.089 → 9.725 s（1.55×），CPU 22.25 → 14.42 s，峰值工作集 50.3 → 50.0 MiB | 单次配对，两局均到 15 游戏分钟上限，非自然完赛。记录、结果、终局哈希及回放凭据均一致 |
+| Rust 八文明三轮联赛，168 局，每局 180 tick | 464,041 → 145,949 B（−68.5%） | 新版明文对比 `--compact`，4 路各跑一次，四个输出文件合计。解压后战报、摘要相同，墙钟 3.76 → 3.79 s |
+| 固定规则 31 例，同一 release 程序和指令带 | 实跑 262.10 s；紧接着 `sim:regress` 全命中 2.51 s（约 105×） | 同版工作流比较，含增量构建和输入核验，不含排队。实跑 188,338 tick、1,916 个哈希；复用时新跑 **0** tick。非模拟提速 |
+| 八文明经济实验，1,800 tick | 2.643 → 1.419 s；CPU 16.015 → 5.077 s；峰值 RSS 1,225,552 → 415,308 KiB | 同一 JSON，默认 8 → 3 路，内核一次打包；Node CLI 含启动和工作线程，不含独立 esbuild 子进程，交错 3 轮中位 |
+| `squad:status --fast`，235 个非 Rust 路径，热类型检查，59 项冒烟 | 3.972 → 3.176 s（−20.0%），Node 合计 CPU −2.2% | 含 pnpm，交错 3 轮中位，无 Rust 编译。调度进程峰值 RSS 145 → 57 MiB，但 Vitest 仍约 480 MiB；单跑体检 275 → 286 ms |
+| 兵种快模，长枪/骑士 2 万局、弓手/民兵 1.5 万局 | 单路计算段 1,248 → 956 ms、1,586 → 1,250 ms | 各 3 次中位；6 组对位 × 4 档预算 × 3 档时限 × 221 场另做新旧逐局核对，15,912 局一致 |
+| 近战极限压力，双方 10 万 HP × 100 局 | 计算段 3,950 → 13 ms；含 CLI 启动 4,655 → 540 ms | 仅在无人移动且无弹道时合并必不致死的攻击，潜在致死 tick 仍按先手逐兵算。人为拉长的压力用例，不能代表普通对局 |
+| VAT，273 件、69,519 帧、446,775,059 顶点样本 | 9.305 → 6.377 s；CPU −59.1%，峰值 RSS −47.5% | Node 24.16，两次交错均值。复用同帧骨矩阵及完全相同的蒙皮输入，不跳帧 |
+| 建筑，368 件 | 1.183 → 0.594 s；CPU −55.7%，GLB 读取 1,205,795,012 → 230,072,478 B | 两次交错均值。读几何和贴图头；Node 读取字节不是物理磁盘流量 |
+| 同房新旧连接，1,200 回合 | 每 5 回合下令：354,832 → 151,552 B（−57.3%）；每回合下令：−30.0% | 两端每回合报哈希，含双向 WebSocket 帧头和掩码，不含握手、TCP/IP、TLS。仅双方协商 `X-Empire-Turns: 1` 才用紧凑帧 |
+| 分布式快测启动包 | 1,560,437 → 525,025 B（−66.4%） | 同一内核 JSON 对比 gzip + Base64；只计发给一个 worker 的应用层字节，不是跨机网速 |
+| 36,000 回合合成重连，5 回合一次下令 | 快照体 3,419,419 → 1,295,421 B，发送至就绪 88.34 → 36.51 ms，CPU −66.7%，峰值工作集 −65.8% | Rust 回声宿主，交错 3 轮中位，CPU 含启动且计时粒度为 15.625 ms。追加一回合至 tick 108003，六次哈希均为 `56c358fd` |
+
+```powershell
+pnpm balance:lab --mode civ-economy --ticks 1800
+pnpm sim:batch --workers 1 --units militia,spearman --budget 1000 --hp militia=100000 --hp spearman=100000 --ticks 500000 --calibrate 0 --matches 100
+pnpm assets:validate --profile vat --quiet         # 单阶段；不能替代完整 assets:validate
+pnpm assets:validate --profile buildings --quiet
+node --import tsx tools/mp-server/probes/turn-traffic.mjs 5   # 换成 1 测每回合都下令
+node --import tsx crates/empire-net/probes/reconnect-profile.mjs E:/rtx/target/debug/examples/probe.exe
+```
 
 ## 3. 推荐标准工作流（AI 与人通用）
 

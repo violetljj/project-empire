@@ -32,12 +32,14 @@ describe('squad status', () => {
     const report = {
       startedAt: '2026-11-27T01:23:45Z', ok: false,
       checks: [{ ok: true, metrics: { fps: 60 }, failures: [] },
-        { ok: false, metrics: { fps: 0 }, failures: ['stopped drawing'] },
+        { ok: false, requestedScenario: 'civ_parade', metrics: { fps: 0 }, failures: ['stopped drawing\nstack'] },
         { ok: false, metrics: null, failures: [] }],
       counts: { pageerror: 0, console: 0, webgl: 0, network: 0 }, errors: ['lost browser'],
     };
     const line = summarizeVisual(report);
     expect(line).toContain('红灯 · 通过 1/3 · 平均 FPS 30.0 · 报错 2');
+    expect(line).toContain('civ_parade · stopped drawing');
+    expect(line).not.toContain('stack');
     expect(() => summarizeVisual({ ...report, counts: {} })).toThrow('counts.pageerror');
   });
 
@@ -108,7 +110,8 @@ describe('squad status', () => {
   it('skips only designated asset and scratch roots, including their descendants', async () => {
     await inTemporaryWorkspace(async root => {
       const excluded = ['packages/client/public', 'packages/assets-gen/previews', 'packages/assets-gen/concepts',
-        'packages/assets-gen/textures', 'tools/qa-visual/out', 'tmp', '.codex'];
+        'packages/assets-gen/textures', 'tools/qa-visual/out', 'tools/sim-arena-rs/target',
+        'tools/map-preview/target', 'tmp', '.codex'];
       const included = ['packages/client/src/public', 'packages/assets-gen/previews-old', 'tools/sample/out',
         'tools/sample/tmp', 'tools/sample/.codex'];
       for (const dir of [...excluded, ...included]) {
