@@ -359,6 +359,7 @@ impl WorldSave {
         }) {
             return Err(EngineError("存档包含无效的实体定义".into()));
         }
+        self.entities.rebuild_rosters(&w.indexed_definitions);
         w.entities = self.entities;
         w.tick = self.tick;
         w.building_topology_version = self.topology;

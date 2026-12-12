@@ -251,6 +251,8 @@ impl Entity {
 /// IDs are monotonic. Removed slots stay vacant so no surviving identifier shifts.
 #[derive(Clone, Default, serde::Deserialize, serde::Serialize)]
 pub struct EntityStore {
+    #[serde(skip)]
+    pub(super) rosters: super::roster::Rosters,
     slots: Vec<Option<Entity>>,
     len: usize,
 }
@@ -264,13 +266,15 @@ impl EntityStore {
     pub fn next_id(&self) -> u32 {
         u32::try_from(self.slots.len() + 1).expect("entity ID space exhausted")
     }
-    pub(super) fn insert(&mut self, entity: Entity) {
+    pub(super) fn insert(&mut self, entity: Entity, def: &EntityDef) {
         assert_eq!(entity.id, self.next_id());
+        self.rosters.add(entity.id, entity.owner_id, def);
         self.slots.push(Some(entity));
         self.len += 1;
     }
     pub fn remove(&mut self, id: u32) -> Option<Entity> {
         let old = self.slots.get_mut(id.checked_sub(1)? as usize)?.take()?;
+        self.rosters.remove(id);
         if old.action != EntityActionState::Dead {
             self.len -= 1;
         }
@@ -298,6 +302,7 @@ impl EntityStore {
         e.cancel_march();
         e.action = EntityActionState::Dead;
         e.hp = 0;
+        self.rosters.remove(id);
         self.len -= 1;
         Some(before)
     }

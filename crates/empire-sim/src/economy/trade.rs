@@ -352,7 +352,7 @@ pub(super) fn toggle_gate(world: &mut World, owner: i32, id: u32, locked: bool) 
 pub(super) fn step_trade_and_gates(world: &mut World, bonuses: &BTreeMap<u32, i32>) {
     let candidates: Vec<_> = world
         .entities
-        .iter()
+        .roster(crate::engine::Roster::Owned)
         .filter(|entity| {
             entity.owner_id >= 0
                 && entity.action != Action::Dead
@@ -392,21 +392,26 @@ pub(super) fn step_trade_and_gates(world: &mut World, bonuses: &BTreeMap<u32, i3
             let half_y = (entity.footprint_tiles_y.unwrap_or(1) - 1) * 500;
             let open = entity.is_complete
                 && !entity.gate_locked
-                && world.entities.iter().any(|other| {
-                    if other.action == Action::Dead || other.garrisoned_in_id.is_some() {
-                        return false;
-                    }
-                    let dx = (0i64)
-                        .max((i64::from(other.x) - i64::from(entity.x)).abs() - i64::from(half_x));
-                    let dy = (0i64)
-                        .max((i64::from(other.y) - i64::from(entity.y)).abs() - i64::from(half_y));
-                    dx <= 1800
-                        && dy <= 1800
-                        && dx * dx + dy * dy <= 1800 * 1800
-                        && (other.owner_id == entity.owner_id
-                            || world.mutually_allied(entity.owner_id, other.owner_id))
-                        && world.get_def_for_entity(other).kind == EntityKind::Unit
-                });
+                && world
+                    .entities
+                    .roster(crate::engine::Roster::UnitsAndBuildings)
+                    .any(|other| {
+                        if other.action == Action::Dead || other.garrisoned_in_id.is_some() {
+                            return false;
+                        }
+                        let dx = (0i64).max(
+                            (i64::from(other.x) - i64::from(entity.x)).abs() - i64::from(half_x),
+                        );
+                        let dy = (0i64).max(
+                            (i64::from(other.y) - i64::from(entity.y)).abs() - i64::from(half_y),
+                        );
+                        dx <= 1800
+                            && dy <= 1800
+                            && dx * dx + dy * dy <= 1800 * 1800
+                            && (other.owner_id == entity.owner_id
+                                || world.mutually_allied(entity.owner_id, other.owner_id))
+                            && world.get_def_for_entity(other).kind == EntityKind::Unit
+                    });
             world.entities.get_mut(id).expect("gate exists").gate_open = open;
         }
     }

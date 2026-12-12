@@ -82,6 +82,8 @@ impl World {
             self.nav
                 .stamp_obstacle(tile.0, tile.1, width, height, 1, None);
         }
+        self.entities.rosters.remove(id);
+        self.entities.rosters.add(id, owner, target);
         *self.entities.get_mut(id).expect("camp was alive") = replacement;
         self.building_topology_version += 1;
         self.recompute_populations();
@@ -195,7 +197,8 @@ impl World {
             x: e.x,
             y: e.y,
         });
-        self.entities.insert(e);
+        self.entities
+            .insert(e, &self.indexed_definitions[definition_index as usize]);
         if self
             .base_defs
             .get(&p.def_id)
@@ -229,7 +232,7 @@ impl World {
             p.population = 0;
             p.population_cap = 0;
         }
-        for e in self.entities.iter() {
+        for e in self.entities.roster(crate::engine::Roster::Owned) {
             if let Some(p) = self.players.get_mut(&e.owner_id)
                 && e.action != EntityActionState::Dead
             {
@@ -261,7 +264,7 @@ impl World {
         let mut counts: BTreeMap<&str, i32> = BTreeMap::new();
         let owned: Vec<_> = self
             .entities
-            .iter()
+            .roster(crate::engine::Roster::UnitsAndBuildings)
             .filter(|e| {
                 e.owner_id == id
                     && e.is_complete

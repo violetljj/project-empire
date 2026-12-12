@@ -79,7 +79,7 @@ impl AuraFrame {
         let mut sources = Vec::new();
         let mut copies: BTreeMap<(i32, &str), i32> = BTreeMap::new();
         let mut keys = Vec::new();
-        for entity in world.entities.iter() {
+        for entity in world.entities.roster(crate::engine::Roster::Auras) {
             if !entity.is_complete
                 || !present(entity)
                 || world

@@ -122,11 +122,8 @@ impl MovementSystem {
         self.crews.clear();
         self.movers.clear();
         self.spatial.begin();
-        for e in world.entities.iter() {
-            if e.action == Action::Dead
-                || e.garrisoned_in_id.is_some()
-                || world.get_def_for_entity(e).locomotion.is_none()
-            {
+        for e in world.entities.roster(crate::engine::Roster::Mobile) {
+            if e.garrisoned_in_id.is_some() {
                 continue;
             }
             self.ids.push(e.id);

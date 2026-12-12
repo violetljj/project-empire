@@ -42,9 +42,15 @@ impl Residents {
                     && world.get_def_for_entity(e).kind == EntityKind::Building
             })
         });
-        for e in world.entities.iter().filter(|e| {
-            alive(e) && e.is_complete && world.players.get(&e.owner_id).is_some_and(|p| !p.defeated)
-        }) {
+        for e in world
+            .entities
+            .roster(crate::engine::Roster::Owned)
+            .filter(|e| {
+                alive(e)
+                    && e.is_complete
+                    && world.players.get(&e.owner_id).is_some_and(|p| !p.defeated)
+            })
+        {
             let def = world.get_def_for_entity(e);
             if e.def_id == self.rules.resident_def_id {
                 self.people

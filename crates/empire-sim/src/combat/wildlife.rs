@@ -54,7 +54,10 @@ impl Wildlife {
 
 fn grazing_exclusions(world: &World) -> BTreeSet<usize> {
     let mut indices = BTreeSet::new();
-    for e in world.entities.iter() {
+    for e in world
+        .entities
+        .roster(crate::engine::Roster::UnitsAndBuildings)
+    {
         exclude_building_tiles(world, e, world.get_def_for_entity(e), &mut indices);
     }
     indices
@@ -248,9 +251,9 @@ impl Wildlife {
     pub fn step(&mut self, world: &mut World) {
         let mut animals = world
             .entities
-            .iter()
+            .roster(crate::engine::Roster::Wildlife)
             .filter_map(|e| {
-                if !world.tracks_wildlife(e) || e.resource_remaining == Some(0) {
+                if e.resource_remaining == Some(0) {
                     return None;
                 }
                 let def = world.get_def_for_entity(e);
