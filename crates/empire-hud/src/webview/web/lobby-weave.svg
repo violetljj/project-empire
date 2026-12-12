@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="144" height="144" viewBox="0 0 144 144">
+  <defs>
+    <pattern id="twill" width="6" height="6" patternUnits="userSpaceOnUse">
+      <path stroke="#1d1b17" stroke-opacity=".46" d="M1 0v6m3 0V0M0 1h6M0 4h6"/>
+      <path stroke="#fff6d7" stroke-opacity=".43" d="M0 0v2m3 1v2M0 3h2m1-3h2"/>
+    </pattern>
+    <filter id="fibre" x="0" y="0" width="1" height="1">
+      <feTurbulence type="fractalNoise" baseFrequency=".46 .25" numOctaves="3" stitchTiles="stitch"/>
+      <feColorMatrix type="saturate" values="0"/>
+    </filter>
+  </defs>
+  <rect width="144" height="144" fill="#888"/>
+  <rect width="144" height="144" filter="url(#fibre)"/>
+  <rect width="144" height="144" fill="url(#twill)" opacity=".65"/>
+</svg>

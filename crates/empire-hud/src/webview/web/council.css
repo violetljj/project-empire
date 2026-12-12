@@ -1,0 +1,134 @@
+/* One stone, one gauge of brass, different pigments inside the engraved edges. */
+#hud :is(#realm-sheet, #deputy-sheet, #realms-sheet, #age-ledger, #hegemony-ledger,
+  #age-chooser, #terms-card, #advisor-guide, #tech-index) {
+  background: var(--court-panel); border: 1px solid var(--edge-warm);
+  border-radius: 4px; box-shadow: var(--court-shadow);
+  scrollbar-width: thin; scrollbar-color: #b89e7080 transparent;
+}
+#hud :is(#realm-sheet, #deputy-sheet, #realms-sheet, #age-ledger, #hegemony-ledger, #age-chooser, #terms-card, #tech-index) {
+  border-top: 2px solid rgb(var(--court-rgb) / .74);
+}
+#hud :is(#realm-sheet, #deputy-sheet, #realms-sheet, #age-ledger, #hegemony-ledger, #age-chooser, #terms-card, #tech-index) h2 {
+  color: var(--court-light); letter-spacing: .12em;
+}
+#hud :is(#realm-sheet, #realms-sheet, #terms-card) .realm-crest {
+  flex-shrink: 0; background: transparent; border: 0; box-shadow: none;
+}
+.realm-crest .court-seal { width: 100%; height: 100%; max-width: 44px; max-height: 44px; }
+#hud #advisor-guide { border-inline-start: 2px solid var(--court-accent); }
+#advisor-guide .advisor-toggle { color: var(--court-light); letter-spacing: .035em; }
+#advisor-guide .advisor-toggle small { color: #d7cebe; letter-spacing: 0; }
+#advisor-detail { scrollbar-width: thin; scrollbar-color: rgb(246 220 172 / .33) transparent; }
+#advisor-detail li + li { color: #d2c9b8; }
+#advisor-detail li, #realm-sheet .rl-sec p { line-height: 1.65; text-wrap: pretty; }
+#realm-sheet > header p, #realms-sheet > header p { font-size: 13px; line-height: 1.65; text-wrap: pretty; }
+#realm-sheet :is(.rl-foot, .rl-quiet, .rl-legend), #realms-sheet .realm-list dt {
+  color: #c5bdab; line-height: 1.65;
+}
+#realm-sheet .rl-sec .rl-legend li { padding-block: 2px; }
+#realm-sheet .rl-sec .rl-foot { margin-top: 8px; }
+#realm-sheet .rl-sec .rl-line { margin-top: 10px; }
+#hud #advisor-guide .advisor-act { border-radius: 3px; }
+#hud #age-ledger .age-ledger-bar { height: 5px; border-radius: 1px; }
+#hud #age-chooser .age-branch { border-radius: 3px; }
+#hud #age-chooser .age-act { border-radius: 2px; }
+#hud #age-chooser .age-branch-name { color: var(--court-light); font-family: var(--font-display); }
+#hud #age-chooser .age-act[aria-disabled=true] { opacity: .72; }
+#hud :is(#hegemony-chip,#realms-chip,#realm-chip,#deputy-chip) { border-radius: 3px; }
+
+/* The book stays below the clock. Folds on the next press on the field and does not pause play. */
+#tech-index {
+  position: absolute; inset: calc(var(--bar-h) + 9px) auto auto 50%; transform: translateX(-50%);
+  box-sizing: border-box; width: min(996px, 100vw - 40px); height: min(595px, 100dvh - var(--bar-h) - 32px);
+  display: grid; grid-template-rows: auto auto minmax(0,1fr); padding: 16px 22px 20px;
+  z-index: 36; pointer-events: auto; color: #f1e6cf; text-shadow: none;
+  font: 400 14px/1.6 var(--font-sans); font-variant-numeric: tabular-nums;
+}
+#tech-index[hidden] { display: none; }
+#tech-index button {
+  appearance: none; border: 0; background: transparent; cursor: pointer; font: inherit;
+  color: inherit; border-radius: 2px; padding: 0; text-shadow: none;
+}
+#tech-index button:hover { background-color: #f2dcaf12; color: #fff7de; }
+#tech-index header { display: flex; align-items: center; gap: 16px; padding-bottom: 12px; }
+#tech-index h2 { font: 500 24px/1.35 var(--font-display); }
+#tech-index :is(h2,h3,p) { margin: 0; }
+#tech-index .book-seat { margin-right: auto; color: #cdc3b1; font-size: 13px; }
+#tech-index header button { font: 500 13px/30px var(--font-sans); color: #ecd5aa; padding: 0 10px; }
+#tech-index [data-book-close] { font-size: 22px; }
+#tech-index [data-book-site] { border: 1px solid var(--edge-warm); color: #f3dfba; }
+#tech-index [data-book-site]::after { content: "⌄"; margin-left: 12px; }
+#tech-index #book-facilities {
+  position: absolute; inset: 58px 22px auto auto; z-index: 2; display: grid;
+  grid-template-columns: repeat(4, minmax(0,1fr)); width: min(510px,90%); max-height: calc(100% - 80px);
+  background: #1a1a19; border: 1px solid var(--edge-warm); box-shadow: var(--court-shadow);
+  padding: 10px; overflow-y: auto; gap: 3px;
+}
+#tech-index #book-facilities[hidden] { display: none; }
+#tech-index #book-facilities button { font-size: 13px; padding: 7px 2px; }
+#tech-index #book-facilities [aria-pressed=true] { background: rgb(var(--court-rgb) / .14); color: var(--court-light); }
+#tech-index :is(nav,header) button:disabled { color: #999387; cursor: default; background: transparent; }
+#tech-index nav {
+  display: grid; grid-template-columns: repeat(4, 1fr); align-items: stretch;
+  border-block: 1px solid var(--edge-warm);
+}
+#tech-index nav button { padding: 9px 3px; color: #dbcdb7; letter-spacing: .06em; }
+#tech-index nav b { margin-right: 7px; font: 500 16px var(--font-display); color: #e7bf7f; }
+#tech-index nav small { padding-left: 6px; font: 12px var(--figures); color: #c5bdaf; }
+#tech-index nav [aria-pressed=true] {
+  color: var(--court-light); box-shadow: inset 0 -2px 0 var(--court-accent);
+  background: linear-gradient(0deg, rgb(var(--court-rgb) / .16), transparent);
+}
+.book-leaves {
+  display: grid; grid-template-columns: minmax(0, 1fr) minmax(270px, 34%);
+  min-height: 0; padding-top: 18px; gap: 16px;
+}
+#tech-index :is(.book-list, article) {
+  overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; scrollbar-color: #d4b48280 transparent;
+}
+#tech-index .book-list {
+  display: grid; grid-template-columns: repeat(3, minmax(0,1fr)); grid-auto-rows: min-content;
+  align-content: start; gap: 5px; padding-right: 6px;
+}
+#tech-index .book-list button {
+  display: flex; align-items: center; gap: 9px; padding: 9px 7px;
+  text-align: left; border-bottom: 1px solid #fdf2d710;
+}
+#tech-index .book-list button[aria-pressed=true] {
+  background: rgb(var(--court-rgb) / .13); box-shadow: inset 2px 0 var(--court-accent); color: var(--court-light);
+}
+#tech-index .book-list strong { display: block; font: 600 14px/1.4 var(--font-sans); letter-spacing: .03em; }
+#tech-index .book-list small { display: block; margin-top: 3px; color: #c4b9aa; font: 400 12px/1.5 var(--font-sans); }
+#tech-index .book-list .learned small { color: #a6d6b6; }
+#tech-index .hud-svg { display: inline-flex; width: 30px; height: 30px; flex: none; }
+#tech-index article {
+  border-left: 1px solid #dcc59442; padding: 13px 15px 12px 22px;
+  background: linear-gradient(110deg, rgb(var(--court-rgb) / .06), transparent 60%);
+}
+#tech-index .book-front { display: flex; align-items: center; gap: 12px; }
+#tech-index .book-front .hud-svg { width: 52px; height: 52px; }
+#tech-index .book-front h3 { color: var(--court-light); font: 500 22px/1.45 var(--font-display); letter-spacing: .07em; }
+#tech-index article small { font: 12px var(--font-sans); color: #c4bba8; }
+#tech-index article p { padding: 17px 0; color: #ece2d3; line-height: 1.8; text-wrap: pretty; }
+#hud #tech-index { background: linear-gradient(135deg, #262729, #171819 66%, #141416); }
+#tech-index .book-price > span:last-child { margin-left: auto; color: #dfd1b8; }
+#tech-index article :is(.book-price, .book-links, .book-location) {
+  display: flex; align-items: center; flex-wrap: wrap; gap: 7px; padding-block: 8px;
+  border-top: 1px solid #d4b48233; font-size: 13px;
+}
+#tech-index .book-links button { color: var(--court-accent); padding: 3px 5px; text-align: left; }
+#tech-index .book-location .hud-svg, #tech-index .book-price .hud-svg { width: 18px; height: 18px; }
+#tech-index :is(.cost-item,.cmd-cost) { display: inline-flex; gap: 4px; align-items: center; flex-wrap: wrap; }
+@media (max-width: 960px) {
+  #tech-index .book-list { grid-template-columns: repeat(2, minmax(0,1fr)); }
+  #tech-index { padding: 12px 14px 14px; }
+  #tech-index nav small { display: block; }
+}
+@media (max-width: 680px) {
+  #tech-index .book-list { grid-template-columns: minmax(0,1fr); }
+  #tech-index h2 { font-size: 17px; }
+  #tech-index .book-seat { font-size: 12px; }
+  #tech-index header { gap: 5px; }
+  .book-leaves { grid-template-columns: 40% 1fr; gap: 6px; }
+  #tech-index nav b { display: none; }
+}

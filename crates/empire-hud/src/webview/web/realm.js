@@ -11,12 +11,12 @@ import { createParts, fmt, clock } from './realm-parts.js';
 
 // The lead mechanic names the chip and sets the sheet's opening line; the first one present wins.
 const LEADS = [
-  ['wards', '坊市', '同一坊内凑齐一组建筑即成坊，得到加成；官吏巡坊按坊收税。'],
-  ['chain', '工坊', '用木轨把矿脉与风箱炉坊连起来。炉坊消耗木材和矿石，炼出甲械。'],
-  ['solarPhase', '神殿', '擒获俘虏献上神殿，一层层加高晋升；日相决定献祭的快慢。'],
-  ['mercenary', '商路', '市场连成商网，雇佣市场每轮挂出一批契约。'],
-  ['fame', '名望', '袭掠、击杀和英雄事迹累积名望，用来晋升时代和召唤英雄。'],
-  ['subvert', '权谋', '用金币收买敌军倒戈或换来停战；军区就地征兵，城防随时代加固。'],
+  ['wards', '坊市', '同坊集齐一组建筑可获加成，官吏按坊收税。'],
+  ['chain', '工坊', '用木轨连接矿脉与炉坊，消耗木材和矿石炼制甲械。'],
+  ['solarPhase', '神殿', '献祭俘虏以加高神殿、晋升时代。日相影响献祭速度。'],
+  ['mercenary', '商路', '市场相连成网，雇佣契约每轮更新。'],
+  ['fame', '名望', '袭掠、击杀和英雄事迹积累名望，可晋升时代或召唤英雄。'],
+  ['subvert', '权谋', '用金币收买敌军或议和。军区就地征兵，城防随时代加固。'],
 ];
 const ORDER = ['wards', 'networks', 'chain', 'workshop', 'solar', 'temples', 'captives', 'mercenary', 'fame', 'veterans', 'subvert', 'districts'];
 const LEAD_PART = { wards: 'wards', chain: 'chain', solarPhase: 'solar', mercenary: 'mercenary', fame: 'fame', subvert: 'subvert' };

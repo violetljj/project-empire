@@ -382,6 +382,58 @@
       "maxInstances": 2,
       "cooldownMs": 65,
       "category": "ui"
+    },
+    "ui.notch": {
+      "variants": [
+        "sfx/ui_notch_1.ogg",
+        "sfx/ui_notch_2.ogg"
+      ],
+      "volume": 0.629,
+      "pitchJitter": 0.032,
+      "bus": "ui",
+      "loop": false,
+      "maxInstances": 2,
+      "cooldownMs": 110,
+      "category": "ui"
+    },
+    "ui.page": {
+      "variants": [
+        "sfx/ui_page_1.ogg",
+        "sfx/ui_page_2.ogg"
+      ],
+      "volume": 0.629,
+      "pitchJitter": 0.02,
+      "bus": "ui",
+      "loop": false,
+      "maxInstances": 1,
+      "cooldownMs": 175,
+      "category": "ui"
+    },
+    "ui.banner": {
+      "variants": [
+        "sfx/ui_banner_1.ogg",
+        "sfx/ui_banner_2.ogg"
+      ],
+      "volume": 0.629,
+      "pitchJitter": 0.024,
+      "bus": "ui",
+      "loop": false,
+      "maxInstances": 1,
+      "cooldownMs": 215,
+      "category": "ui"
+    },
+    "ui.seal": {
+      "variants": [
+        "sfx/ui_seal_1.ogg",
+        "sfx/ui_seal_2.ogg"
+      ],
+      "volume": 0.629,
+      "pitchJitter": 0.018,
+      "bus": "ui",
+      "loop": false,
+      "maxInstances": 1,
+      "cooldownMs": 290,
+      "category": "ui"
     }
   }
 }

@@ -1,105 +1,166 @@
-/* The order deck (main agent, 2026-12-08 polish round). Loaded after refine.css; desktop widths only.
- *
- * Orders are keycaps. Each is a square cap of smoked glass with its hotkey cut into the lower right
- * corner, the way it sits under the player's left hand. Rows hold at most seven caps, so a villager's
- * fourteen buildings sit as a block of two rows instead of a strip across half the screen. Kinds of
- * order (production, research, the age, field orders) are set apart by space instead of hairlines,
- * and a kind that would not fit on the row starts the next one. The deck's first row lines up with
- * the dossier's name. */
-@media (min-width: 821px) {
-  #bottom-dock { --tile-size: 50px; --tile-gap: 6px; --deck-cols: 7; --kind-gap: 12px; }
-
-  /* The word "指令" above the caps said nothing the caps do not. */
-  #command-panel .command-heading:has(> #vil-build-tabs[hidden]) { display: none; }
-  #command-panel .command-heading:has(> #vil-build-tabs:not([hidden])) #command-title { display: none; }
-  #orders-dock:has(> #selection-panel:not([hidden])) > #command-panel:not([hidden]) { padding: 14px 14px 12px 16px; justify-content: flex-start; }
-
-  /* Seven caps wide. hud.js breaks a row before a kind that would not fit (`.cmd-break`) and sets a kind
-   * that shares a row a little apart from the one before it (`.cmd-kind`). */
-  #command-grid {
-    display: flex; flex-wrap: wrap; align-content: start; gap: var(--tile-gap);
-    width: calc(var(--tile-size) * var(--deck-cols) + var(--tile-gap) * (var(--deck-cols) - 1) + 2 * var(--kind-gap));
-    max-height: none; overflow: visible;
+/* A bank of engraved orders. The group, not every individual command, has
+ * a visible edge. Preserve the host's seven positions and shortcut order. */
+@media (min-width: 761px) {
+  #bottom-dock {
+    --tile-size: clamp(48px, 5.2vw, 59px);
+    --tile-gap: 3px;
+    --kind-gap: 10px;
+    --deck-cols: 7;
+    --deck-grid: calc(var(--tile-size) * var(--deck-cols) + var(--tile-gap) * 6 + var(--kind-gap) * 2);
+    --cap-h: 54px;
   }
-  #command-grid .cmd-btn { flex: none; }
-  #command-grid .cmd-kind { margin-left: var(--kind-gap); }
-  #command-grid .cmd-break { flex: 0 0 100%; height: 0; }
-  #command-grid .cmd-sep { display: none; }
-
-  /* ---------- The cap ---------- */
-  #command-grid .cmd-btn {
-    width: var(--tile-size); height: var(--tile-size); border-radius: 10px; overflow: hidden;
-    background: linear-gradient(180deg, rgb(255 246 228 / .085), rgb(255 246 228 / .03) 55%, rgb(0 0 0 / .08));
-    box-shadow: inset 0 1px 0 rgb(255 246 228 / .10), inset 0 0 0 1px rgb(255 246 228 / .05), inset 0 -2px 0 rgb(0 0 0 / .32);
-  }
-  #command-grid .cmd-btn:is(:not([aria-disabled="true"]):hover, :focus-visible) {
-    background: linear-gradient(180deg, rgb(255 232 190 / .16), rgb(255 232 190 / .05) 60%, rgb(0 0 0 / .06));
-    box-shadow: inset 0 1px 0 rgb(255 236 200 / .2), inset 0 0 0 1px rgb(220 184 115 / .34), inset 0 -2px 0 rgb(0 0 0 / .3);
-  }
-  /* Pressed: the cap goes down, its lower lip disappears. */
-  #command-grid .cmd-btn:not([aria-disabled="true"]):active {
-    background: linear-gradient(180deg, rgb(0 0 0 / .18), rgb(255 246 228 / .03));
-    box-shadow: inset 0 1px 2px rgb(0 0 0 / .45), inset 0 0 0 1px rgb(220 184 115 / .3);
-  }
-  #command-grid .cmd-btn.active { box-shadow: inset 0 1px 0 rgb(255 236 200 / .2), inset 0 0 0 1px rgb(220 184 115 / .6), inset 0 -2px 0 rgb(0 0 0 / .3); }
-  #command-grid .cmd-btn[aria-disabled="true"] { background: rgb(255 246 228 / .02); box-shadow: inset 0 0 0 1px rgb(255 246 228 / .06); }
-
-  /* The glyph sits a little high, leaving the lower right corner to the key. */
-  #command-grid .cmd-icon-frame { width: 34px; height: 34px; margin-top: -3px; outline: none; }
-  #command-grid .cmd-icon-frame > .hud-svg { width: 26px; height: 26px; }
-
-  /* ---------- The key, cut into the cap ---------- */
-  #command-grid .cmd-btn[aria-keyshortcuts]::after {
-    top: auto; right: 5px; bottom: 3px;
-    color: rgb(239 231 214 / .5); font: 600 11px/1 var(--figures); letter-spacing: 0;
-    text-shadow: 0 1px 0 rgb(0 0 0 / .6);
-  }
-  #command-grid .cmd-btn[aria-keyshortcuts]:is(:hover, :focus-visible)::after { color: var(--ui-on-ink); }
-
-  /* ---------- Short of resources: the cap's floor glows the shortfall colour ---------- */
-  /* The browser's dashed ring drew a box inside the box; one warm line on the cap's floor is enough. */
-  #command-grid .cant-afford:not(.is-locked, [aria-disabled="true"]) {
-    box-shadow: inset 0 1px 0 rgb(255 246 228 / .08), inset 0 0 0 1px rgb(255 246 228 / .04), inset 0 -2px 0 rgb(var(--ui-danger-rgb) / .75);
-  }
-  #command-grid .cant-afford:not(.is-locked, [aria-disabled="true"]) .cmd-icon-frame { outline: none; }
-
-  /* The age cap carries the HUD's gold: it is the one order that changes the whole civilisation. */
-  #command-grid .cmd-unique:not([aria-disabled="true"]) {
-    background: linear-gradient(180deg, rgb(var(--gold-rgb) / .18), rgb(var(--gold-rgb) / .05) 60%, rgb(0 0 0 / .08));
-    box-shadow: inset 0 1px 0 rgb(255 236 200 / .22), inset 0 0 0 1px rgb(var(--gold-rgb) / .4), inset 0 -2px 0 rgb(0 0 0 / .32);
-  }
-  #command-grid .cmd-unique:not([aria-disabled="true"]) .cmd-icon-frame > .hud-svg { color: var(--ui-on-ink); }
-
-  /* ---------- The desk hugs seven caps ---------- */
   #orders-dock.production-orders:has(> #selection-panel:not([hidden])):has(> #command-panel:not([hidden])) {
-    --order-columns: var(--deck-cols);
-    /* Tall enough for the longest dossier (a resident villager: life, figures, task, residence), so it
-     * never scrolls; refine.css fixed it at 200 px, 20 px short. */
-    height: min(224px, 44dvh);
-    --orders-width: calc(var(--dossier-width) + (var(--tile-size) + var(--tile-gap)) * var(--deck-cols) - var(--tile-gap) + 2 * var(--kind-gap) + 30px);
+    --orders-width: calc(var(--dossier-width) + var(--deck-grid) + 30px);
+    height: min(226px, 44dvh);
+  }
+  #orders-dock:has(> #selection-panel:not([hidden])) > #command-panel:not([hidden]) {
+    justify-content: flex-start; padding: 8px 10px 8px 20px;
+  }
+  #orders-dock:has(> #selection-panel[hidden]) > #command-panel:not([hidden]) {
+    flex: none; width: min(100%, calc(var(--deck-grid) + 20px)); padding: 7px 10px;
+    &:has(#vil-build-tabs:not([hidden])) { min-height: min(205px, 44dvh); }
+  }
+  #command-panel { container: orders / inline-size; }
+  #command-panel .command-heading:has(> #vil-build-tabs[hidden]),
+  #command-panel .command-heading:has(> #vil-build-tabs:not([hidden])) #command-title { display: none; }
+  #command-panel .command-heading { min-height: 30px; margin-bottom: 7px; }
+  #vil-build-tabs:not([hidden]) {
+    display: flex; justify-content: flex-start; gap: clamp(4px, 1.1vw, 18px);
+    width: 100%; height: 30px; border-bottom: 1px solid var(--deck-rule);
+  }
+  #vil-build-tabs .cmd-seg-btn {
+    height: 30px; gap: 6px; padding: 0 4px 5px; border-radius: 0;
+    color: var(--deck-secondary); font: 500 14px/1 var(--font-sans); letter-spacing: .08em;
+  }
+  #vil-build-tabs .cmd-seg-btn .hud-svg { width: 16px; height: 16px; opacity: .8; }
+  #vil-build-tabs .cmd-seg-btn:is(:hover,:focus-visible,.active) { background: none; color: var(--deck-brass); }
+  #vil-build-tabs .cmd-seg-btn.active::after {
+    content: ''; position: absolute; inset: auto 0 -1px; width: auto; height: 2px; transform: none; translate: none;
+    border-radius: 0; background: var(--deck-brass); box-shadow: 0 -4px 14px rgb(var(--deck-rgb) / .14);
+  }
+  @media (min-width: 1024px) {
+    #vil-build-tabs:not([hidden])::after {
+      content: "B"; margin: 0 3px 4px auto; padding: 1px 5px;
+      color: var(--deck-key); font: 500 12px/1.2 var(--figures);
+      border: 1px solid var(--deck-rule); border-radius: 2px;
+    }
+  }
+
+  #command-grid {
+    display: flex; flex-wrap: wrap; align-content: flex-start; gap: 4px var(--tile-gap);
+    width: var(--deck-grid); max-width: 100%; max-height: min(3 * var(--cap-h) + 8px, 35dvh);
+    overflow: auto; overscroll-behavior: contain; scrollbar-width: thin;
+  }
+  #command-grid .cmd-btn {
+    width: var(--tile-size); height: var(--cap-h); flex: none;
+    background: none; box-shadow: none; border-radius: 2px; color: var(--deck-paper);
+  }
+  #command-grid .cmd-kind { margin-inline-start: var(--kind-gap); }
+  #command-grid .cmd-break { flex: 0 0 100%; height: 0; margin-block: -2px; }
+  #command-grid .cmd-sep { display: none; }
+  #command-grid .cmd-btn::before {
+    content: ''; position: absolute; inset: auto 3px 0; height: 1px;
+    background: linear-gradient(90deg, transparent, var(--deck-rule) 30% 70%, transparent);
+  }
+  #command-grid .cmd-btn.cmd-kind::before {
+    inset: 4px auto 5px 0; width: 1px; height: auto;
+    background: linear-gradient(transparent, var(--deck-rule) 20% 80%, transparent);
+  }
+
+  /* The short name makes otherwise similar silhouettes legible even on a
+   * first visit; the original label and price remain in the tooltip. */
+  #command-grid .cmd-icon-frame {
+    width: 34px; height: 34px; margin: -13px 0 0; outline: none;
+  }
+  #command-grid .cmd-icon-frame > .hud-svg { width: 30px; height: 30px; color: var(--deck-paper); }
+  #command-grid .cmd-btn:has(.cmd-caption) .cmd-icon-frame { translate: none; }
+  #command-grid .cmd-btn :is(.cmd-caption, .cmd-btn-title) {
+    position: absolute; inset: auto 2px 4px; width: auto; height: auto; clip-path: none;
+    text-align: center; font: 500 12px/1.15 var(--font-sans); letter-spacing: .015em;
+    color: var(--deck-secondary); text-shadow: var(--float-text); white-space: nowrap;
+    overflow: hidden; text-overflow: ellipsis; pointer-events: none;
+  }
+  #command-grid .cmd-btn:has(.cmd-caption) .cmd-btn-title { display: none; }
+  #command-grid .cmd-btn[aria-keyshortcuts]::after {
+    inset: 2px 2px auto auto; color: var(--deck-key); font: 600 11px/1 var(--figures);
+    letter-spacing: 0; text-shadow: 0 1px 2px #090805;
+  }
+
+  #command-grid .cmd-btn:is(:not([aria-disabled="true"]):hover, :focus-visible),
+  #command-grid .cmd-btn.active {
+    background: linear-gradient(rgb(var(--deck-rgb) / .05), rgb(var(--deck-rgb) / .17));
+    box-shadow: inset 0 0 0 1px rgb(var(--deck-rgb) / .25), inset 0 -2px 0 var(--deck-brass);
+  }
+  #command-grid .cmd-btn:is(:hover,:focus-visible,.active):not([aria-disabled="true"]) :is(.cmd-caption,.cmd-btn-title),
+  #command-grid .cmd-btn[aria-keyshortcuts]:is(:hover,:focus-visible)::after { color: var(--deck-paper); }
+  #command-grid .cmd-btn:not([aria-disabled="true"]):active {
+    background: rgb(0 0 0 / .22); box-shadow: inset 0 1px 3px rgb(0 0 0 / .4), inset 0 -1px 0 var(--deck-brass);
+  }
+  #command-grid .cmd-btn[aria-disabled="true"] { background: none; box-shadow: none; }
+  #command-grid .cmd-btn[aria-disabled="true"] .cmd-btn-title { color: var(--deck-faint); }
+  #command-grid .cmd-btn.cant-afford::before {
+    inset: auto 18% 0; width: auto; height: 2px; background: var(--deck-debt);
+  }
+  #command-grid .cmd-btn.cant-afford .cmd-icon-frame { outline: none; }
+  #command-grid .cmd-btn.cant-afford .cmd-btn-title { color: var(--deck-debt); }
+  #command-grid .cmd-unique:not([aria-disabled="true"]) {
+    background: linear-gradient(180deg, rgb(219 173 93 / .15), transparent);
+    box-shadow: inset 0 1px 0 var(--deck-brass);
+  }
+  #command-grid .cmd-unique:not([aria-disabled="true"]) :is(.cmd-icon-frame > .hud-svg,.cmd-btn-title) {
+    color: var(--deck-brass);
+  }
+
+  /* Idle counts share one narrow strip, with a divided hit area. */
+  #idle-rail:not([hidden]) {
+    gap: 0; bottom: calc(100% + 7px); padding: 0 3px;
+    background: linear-gradient(90deg, rgb(17 17 15 / .73), rgb(17 17 15 / .38));
+    border-inline-start: 2px solid var(--deck-brass); border-radius: 0;
+  }
+  #idle-rail .idle-units {
+    display: inline-flex; align-items: center; gap: 7px; width: auto; height: 30px; padding: 0 12px 0 9px;
+    border-radius: 0; background: none; box-shadow: none; backdrop-filter: none;
+  }
+  #idle-rail .idle-units + .idle-units { box-shadow: inset 1px 0 0 var(--deck-rule); }
+  #idle-rail .idle-units:enabled:is(:hover,:focus-visible) { background: rgb(var(--deck-rgb) / .18); }
+  #idle-rail .idle-units .resource-art .hud-svg { width: 18px; height: 18px; }
+  #idle-rail .idle-units strong {
+    position: static; min-width: 0; margin: 0; padding: 0; border-radius: 0; background: none;
+    color: var(--deck-secondary); font: 500 15px/1 var(--figures); font-variant-numeric: tabular-nums;
+  }
+  #idle-rail .idle-units.has-idle strong { background: none; color: var(--deck-brass); }
+}
+/* Larger engravings on a two-row table. Use the available space beside
+ * the actual selection, not the viewport: mixed armies have wider books.
+ * The tabs and the first command stay put even on a one-row page. */
+@container orders (min-width: 400px) {
+  #command-grid:not(:has(:nth-child(13 of .cmd-btn), .cmd-break)) {
+    --cap-h: 66px;
+    margin-top: 9px; row-gap: 11px;
+    & .cmd-icon-frame { width: 39px; height: 39px; margin-top: -15px; }
+    & .cmd-icon-frame > .hud-svg { width: 36px; height: 36px; }
+    & .cmd-btn :is(.cmd-caption, .cmd-btn-title) { bottom: 7px; font-size: clamp(12px, 1.13vw, 13px); }
+    & .cmd-btn[aria-keyshortcuts]::after { top: 4px; right: 1px; font-size: 12px; }
   }
 }
-
-/* ---------- Idle keys: the same caps, a little lower, the count set beside the glyph ---------- */
-/* The browser's round buttons with a badge hanging off the rim read as a second, older button family.
- * As caps they join the deck; the count is a figure on the cap, lit gold while someone stands idle. */
-@media (min-width: 821px) {
-  #idle-rail { gap: 6px; bottom: calc(100% + 10px); }
-  #idle-rail .idle-units {
-    display: inline-flex; align-items: center; gap: 6px; width: auto; height: 34px; padding: 0 11px 0 9px; border-radius: 9px;
-    background: linear-gradient(180deg, rgb(255 246 228 / .085), rgb(255 246 228 / .03) 55%, rgb(0 0 0 / .08));
-    box-shadow: inset 0 1px 0 rgb(255 246 228 / .10), inset 0 0 0 1px rgb(255 246 228 / .05), inset 0 -2px 0 rgb(0 0 0 / .32);
-    backdrop-filter: none; -webkit-backdrop-filter: none;
+@media (min-width: 761px) and (max-width: 1000px) {
+  #bottom-dock { --kind-gap: 6px; --tile-gap: 2px; --tile-size: 48px; --cap-h: 49px; }
+  #command-grid .cmd-icon-frame > .hud-svg { width: 26px; height: 26px; }
+  #command-grid .cmd-btn :is(.cmd-caption,.cmd-btn-title) { font-size: 11px; letter-spacing: 0; }
+  #command-grid .cmd-btn[aria-keyshortcuts]::after { right: 0; }
+  #vil-build-tabs:not([hidden]) { justify-content: space-between; gap: 0; }
+  #vil-build-tabs .cmd-seg-btn { gap: 4px; font-size: 13px; }
+}
+@media (min-width: 581px) and (max-width: 930px) {
+  #vil-build-tabs .cmd-seg-btn .hud-svg { display: none; }
+  #vil-build-tabs .cmd-seg-btn { padding-inline: 3px; }
+}
+@media (min-width: 761px) and (max-width: 920px) {
+  /* A full late-game card has room for four compact rows on smaller screens. */
+  #command-grid:has(> :nth-child(16 of .cmd-btn)) {
+    --cap-h: 39px; --tile-size: 43px;
+    max-height: none;
+    & .cmd-icon-frame > .hud-svg { width: 21px; height: 21px; }
+    & .cmd-btn :is(.cmd-caption,.cmd-btn-title) { bottom: 2px; inset-inline: 0; font-size: 10.5px; }
   }
-  #idle-rail .idle-units:is(:hover, :focus-visible) {
-    background: linear-gradient(180deg, rgb(255 232 190 / .16), rgb(255 232 190 / .05) 60%, rgb(0 0 0 / .06));
-    box-shadow: inset 0 1px 0 rgb(255 236 200 / .2), inset 0 0 0 1px rgb(220 184 115 / .34), inset 0 -2px 0 rgb(0 0 0 / .3);
-  }
-  #idle-rail .resource-art .hud-svg { width: 18px; height: 18px; }
-  #idle-rail .idle-units strong {
-    position: static; min-width: 0; height: auto; padding: 0; border-radius: 0; background: none;
-    color: var(--ui-ink-3); font: 600 14px/1 var(--figures); font-variant-numeric: tabular-nums;
-  }
-  #idle-rail .idle-units.has-idle strong { background: none; color: var(--ui-on-ink); }
-  #idle-rail .idle-units:not(.has-idle) .resource-art { opacity: .55; }
 }

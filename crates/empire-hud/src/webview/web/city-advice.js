@@ -71,7 +71,7 @@ export function cityAdvice(state) {
     label: '定位查看',
   }));
   if (state.delegation?.economy) return [
-    { title: '经营托管中', text: '建造与生产由副官安排。想自己布局，可到「副官」收回经营权。', open: 'deputy', label: '查看分工' },
+    { title: '经营托管中', text: '副官正安排建造和生产。', open: 'deputy', label: '查看分工或收回经营权' },
     ...realm.filter(a => a.tone === 'alarm').slice(0, 1),
   ];
 

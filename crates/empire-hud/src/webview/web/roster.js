@@ -169,9 +169,10 @@ export function createRoster({ hudIcon, portrait, nameOf, esc, put, putHtml, sen
     }
     grid.hidden = false;
     dock.style.setProperty('--roster-lines', Math.min(4, groups.length));
-    const noun = buildings ? '座' : units && groups.every(g => g.regiment) ? '人' : '个目标';
+    const squads = units && groups.every(g => g.regiment);
+    const noun = buildings ? '座建筑' : squads ? '人' : units ? '个单位' : '个目标';
     put(title, `已选 ${selected.length} ${noun}`);
-    const count = `${groups.length} ${units ? '队' : '组'}`;
+    const count = `${groups.length} ${squads ? '队' : '组'}`;
     const lowCount = critical ? `${units ? '重伤' : '危急'} ${critical}` : '';
     put(sub, [ours ? count : '非己方', lowCount].filter(Boolean).join(' · '));
     sub.className = 'faction-badge roster-summary' + (critical ? ' at-risk' : '');
@@ -179,10 +180,9 @@ export function createRoster({ hudIcon, portrait, nameOf, esc, put, putHtml, sen
       : ours && canNarrow ? 'Ctrl + 1–9 编组  ·  连按两次数字定位' : '仅显示视野内的目标';
     // HP, costs and live coordinates never replace an in-flight click target.
     const html = groups.map(layout).join('');
-    const changed = list.dataset.html !== html;
+    const changed = putHtml(list, html);
     if (changed) {
       hovered = null;
-      putHtml(list, html);
       list.scrollTop = 0;
     }
     groups.forEach((g, i) => updateRow(list.children[i], g));

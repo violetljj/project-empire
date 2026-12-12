@@ -1,6 +1,9 @@
 // The skirmish lobby (lobby.html): pick a map, a size, a civilisation and difficulty for every seat, and
 // send the same settings the WinForms picker sends (lobby.rs). Opened in a plain browser it runs on the
 // launch maps and the eight civilisations, and remembers its choices in localStorage.
+import { seal, palette } from './heraldry.js';
+import { landscape, brocade } from './lobby-etchings.js';
+
 const host = window.chrome?.webview;
 const send = message => (host ? host.postMessage(message) : console.info('lobby →', message));
 const $ = selector => document.querySelector(selector);
@@ -16,7 +19,7 @@ const CIVS = {
   solaris_dominion: ['太阳历驱动的|祭祀之国', '俘获'],
   crescent_sultanate: ['用金子买一切的|商路之城', '雇佣'],
   aurelian_empire: ['城墙与金币|守护的老帝国', '收买'],
-  ironforge_guild: ['把战争做成流水线的|工匠联盟', '流水线'],
+  ironforge_guild: ['把战争做成|流水线的工匠联盟', '流水线'],
 };
 const LEVELS = [['casual', '休闲'], ['standard', '标准'], ['hard', '困难'], ['grandmaster', '宗师']];
 // Seat dyes: the minimap's team colours (minimap.js), so a banner here is the same colour on the field.
@@ -26,10 +29,10 @@ const SEED_MAX = 999999;
 
 const DEMO = {
   maps: [
-    { id: 'blackwood_pass', displayName: '黑林隘道', question: '林墙把世界切成几条路，你要决定守哪条、开哪条。', sizes: [{ seats: 2, sizeTiles: 88 }, { seats: 4, sizeTiles: 112 }] },
+    { id: 'blackwood_pass', displayName: '黑林隘道', question: '林墙把世界切成几条路，你要决定守哪条、开哪条。', sizes: [{ seats: 2, sizeTiles: 88 }, { seats: 4, sizeTiles: 112, teamSize: 2 }] },
     { id: 'twin_river_crossings', displayName: '双河渡口', question: '两条河把地图分成三条带，渡口就是一切。', sizes: [{ seats: 2, sizeTiles: 96 }, { seats: 4, sizeTiles: 128, teamSize: 2 }] },
-    { id: 'golden_basin_highlands', displayName: '金盆高地', question: '所有人都想要盆地里的金子，但从高地下去就回不来。', sizes: [{ seats: 2, sizeTiles: 112 }, { seats: 4, sizeTiles: 128 }] },
-    { id: 'grass_sea', displayName: '草海', question: '一望无际的草原，木头才是稀缺资源。', sizes: [{ seats: 2, sizeTiles: 96 }, { seats: 4, sizeTiles: 128 }] },
+    { id: 'golden_basin_highlands', displayName: '金盆高地', question: '所有人都想要盆地里的金子，但从高地下去就回不来。', sizes: [{ seats: 2, sizeTiles: 112 }, { seats: 4, sizeTiles: 128, teamSize: 2 }] },
+    { id: 'grass_sea', displayName: '草海', question: '一望无际的草原，木头才是稀缺资源。', sizes: [{ seats: 2, sizeTiles: 96 }, { seats: 4, sizeTiles: 128, teamSize: 2 }] },
   ],
   civilizations: [
     ['aegis_kingdom', '圣盾王国'], ['steppe_khanate', '苍穹汗国'], ['xuanyao_dynasty', '玄曜皇朝'], ['frostwolf_jarldom', '霜狼公国'],
@@ -41,11 +44,9 @@ let catalog = null;
 let state = null;
 let picking = -1;
 
-const plate = id => `lobby/${id}.jpg`;
-// The WebView maps ui.empire to packages/client/public; a plain browser serving the repository finds it by path.
-const UI = host ? 'https://ui.empire' : new URL('../../../../../packages/client/public', location.href).href;
-const emblem = id => `${UI}/assets/ui/generated/identity/${id ?? 'dice'}.png`;
+const plate = id => `lobby/${encodeURIComponent(id)}.jpg`;
 if (!host) {
+  const UI = new URL('../../../../../packages/client/public', location.href).href;
   const face = document.createElement('style');
   face.textContent = `@font-face { font-family: "Empire Serif"; src: url('${UI}/fonts/empire-serif.woff2') format('woff2'); font-weight: 400 700; }`;
   document.head.append(face);
@@ -71,7 +72,10 @@ function settle(saved) {
 function fit(next, from = next) {
   const seats = Array.from({ length: next.seats }, (_, i) => i);
   next.civs = seats.map(i => (civ(from.civs?.[i]) ? from.civs[i] : null));
-  next.difficulties = seats.slice(1).map(i => from.difficulties?.[i - 1] ?? 'standard');
+  next.difficulties = seats.slice(1).map(i => {
+    const value = from.difficulties?.[i - 1];
+    return LEVELS.some(([key]) => key === value) ? value : 'standard';
+  });
   return next;
 }
 
@@ -92,7 +96,12 @@ function showPlate(id) {
     if (wantedPlate !== id) return;
     for (const p of plates) p.classList.toggle('shown', p === next);
   };
-  next.decode().then(reveal, reveal);
+  next.decode().then(reveal, () => {
+    if (wantedPlate === id) {
+      if (next.naturalWidth) reveal();
+      else console.warn('大厅地图背景加载失败：', id);
+    }
+  });
 }
 
 function renderField() {
@@ -100,43 +109,71 @@ function renderField() {
   showPlate(m.id);
   const name = $('#map-name');
   if (name.textContent !== m.displayName) {
+    const turningPage = !!name.textContent;
     name.textContent = m.displayName;
-    name.classList.remove('arrive');
-    void name.offsetWidth;
-    name.classList.add('arrive');
+    $('.landscape').innerHTML = landscape(m.id);
+    if (turningPage) {
+      name.classList.remove('arrive');
+      void name.offsetWidth;
+      name.classList.add('arrive');
+    }
   }
   // The question breaks after its first clause, so each line reads as one thought.
   $('#map-question').innerHTML = esc(m.question).replace(/([，；：])/, '$1<br>');
   $('.sizes').innerHTML = m.sizes.map(s => `
     <button type="button" class="size" role="radio" aria-checked="${s.seats === state.seats}" data-seats="${s.seats}">
-      <span class="size-name">${s.teamSize > 1 ? `${s.seats / s.teamSize} 对 ${s.seats / s.teamSize}` : `${NUMERALS[s.seats - 1]}人`}</span>
+      <span class="size-name">${s.teamSize > 1 ? `${s.seats / s.teamSize} 对 ${s.seats / s.teamSize}` : s.seats === 2 ? '双人对决' : `${NUMERALS[s.seats - 1]}人混战`}</span>
       <span class="size-note">${s.sizeTiles} × ${s.sizeTiles}</span>
     </button>`).join('');
 }
 
 // ── The roster: one hanging banner per seat ──────────────────────────────────────────────────────────
+function levelOf(i) {
+  return LEVELS.findIndex(([key]) => key === state.difficulties[i - 1]);
+}
+
+function levelStrip(i) {
+  if (!i) return '<span class="banner-level own-hand">亲自指挥</span>';
+  const level = levelOf(i);
+  const arrow = step => `<button type="button" class="level-arrow" data-tune="${step}" data-for="${i}"
+      aria-label="电脑${NUMERALS[i - 1]}：${step < 0 ? '上一档' : '下一档'}难度">
+      <svg viewBox="0 0 16 24" aria-hidden="true"><path d="M5 4l7 8-7 8"/></svg>
+    </button>`;
+  return `<div class="level-controls">${arrow(-1)}
+    <button type="button" class="banner-level" data-level="${i}" title="切换难度">
+      <span class="rank" aria-live="polite">${LEVELS[level][1]}</span>
+      <span class="pips" aria-hidden="true">${LEVELS.map((_, k) => `<i class="${k <= level ? 'lit' : ''}"></i>`).join('')}</span>
+    </button>${arrow(1)}</div>`;
+}
+
+function tuneLevel(i, step) {
+  const level = (levelOf(i) + step + LEVELS.length) % LEVELS.length;
+  state.difficulties[i - 1] = LEVELS[level][0];
+  const strip = $(`[data-level="${i}"]`);
+  strip.querySelector('.rank').textContent = LEVELS[level][1];
+  strip.querySelectorAll('.pips i').forEach((pip, k) => pip.classList.toggle('lit', k <= level));
+  save();
+}
+
 function banner(i) {
   const id = state.civs[i];
   const c = civ(id);
   const [line, mark] = CIVS[id] ?? ['开局时抽签决定', null];
-  // A saved difficulty this build does not know reads as standard (audit 4 P1-9).
-  const known = i ? LEVELS.findIndex(([key]) => key === state.difficulties[i - 1]) : -1;
-  const level = i && known < 0 ? 1 : known;
   const who = i ? `电脑 ${NUMERALS[i - 1]}` : '你';
-  const pips = LEVELS.map((_, k) => `<i class="${k <= level ? 'lit' : ''}"></i>`).join('');
   return `
     <article class="banner${i ? '' : ' own'}" style="--dye:${DYES[i % DYES.length]}; --i:${i}" data-seat="${i}">
-      <span class="banner-who">${who}</span>
-      <button type="button" class="banner-civ" data-pick="${i}" aria-haspopup="dialog" aria-label="${who}的文明：${esc(c?.displayName ?? '随机')}">
-        <span class="crest" style="--crest:url('${emblem(id)}')"></span>
-        <span class="banner-name">${esc(c?.displayName ?? '随机文明')}</span>
-        <span class="banner-line">${esc(line).replace('|', '<br>')}</span>
-        ${mark ? `<span class="banner-mark">${esc(mark)}</span>` : ''}
-      </button>
-      ${i
-        ? `<button type="button" class="banner-level" data-level="${i}" aria-label="难度：${LEVELS[level][1]}，点击切换">
-             <span>${LEVELS[level][1]}</span><span class="pips">${pips}</span></button>`
-        : '<span class="banner-level own-hand">亲自指挥</span>'}
+      <span class="crossbar" aria-hidden="true"></span>
+      <div class="standard">
+        ${brocade}
+        <span class="banner-who">${who}</span>
+        <button type="button" class="banner-civ" data-pick="${i}" aria-haspopup="dialog" aria-label="${who}的文明：${esc(c?.displayName ?? '随机')}，点击选择">
+          <span class="crest">${seal(id ?? 'random', 108)}</span>
+          <span class="banner-name">${esc(c?.displayName ?? '随机文明')}</span>
+          <span class="banner-line">${esc(line).replace('|', '<br>')}</span>
+          <span class="banner-mark">${esc(mark ?? '选择文明')}</span>
+        </button>
+        ${levelStrip(i)}
+      </div>
     </article>`;
 }
 
@@ -157,8 +194,8 @@ function renderRoster() {
 // ── The muster: the map strip, the seed, the rules and the start ─────────────────────────────────────
 function renderMuster() {
   $('.atlas').innerHTML = catalog.maps.map(m => `
-    <button type="button" class="atlas-map" role="radio" aria-checked="${m.id === state.skeleton}" data-map="${m.id}">
-      <img src="${plate(m.id)}" alt="" loading="lazy"><span>${esc(m.displayName)}</span>
+    <button type="button" class="atlas-map" role="radio" aria-checked="${m.id === state.skeleton}" data-map="${esc(m.id)}">
+      <span class="map-frame"><img src="${plate(m.id)}" alt=""></span><span class="map-label">${esc(m.displayName)}</span>
     </button>`).join('');
   const seed = $('#seed');
   if (document.activeElement !== seed) seed.value = String(state.seed);
@@ -180,9 +217,11 @@ function openPicker(seat) {
   $('.picker-title').textContent = seat ? `电脑 ${NUMERALS[seat - 1]} 的文明` : '你的文明';
   $('.picker-grid').innerHTML = choices.map(c => {
     const [line, mark] = CIVS[c.id] ?? ['开局时抽签决定', null];
+    const { ink, accent, light } = palette(c.id ?? 'random');
     return `
-      <button type="button" class="pick${c.id === current ? ' chosen' : ''}" data-civ="${c.id ?? ''}">
-        <span class="crest" style="--crest:url('${emblem(c.id)}')"></span>
+      <button type="button" class="pick${c.id === current ? ' chosen' : ''}" data-civ="${esc(c.id ?? '')}"
+          style="--ink:${ink}; --accent:${accent}; --light:${light}" aria-pressed="${c.id === current}">
+        <span class="crest">${seal(c.id ?? 'random', 76)}</span>
         <span class="pick-name">${esc(c.displayName)}</span>
         <span class="pick-line">${esc(line.replace('|', ''))}</span>
         ${mark ? `<span class="pick-mark">${esc(mark)}</span>` : ''}
@@ -190,6 +229,7 @@ function openPicker(seat) {
   }).join('');
   const picker = $('#picker');
   picker.style.setProperty('--dye', DYES[seat % DYES.length]);
+  for (const el of document.querySelectorAll('#table > :not(#picker)')) el.inert = true;
   picker.hidden = false;
   (picker.querySelector('.pick.chosen') ?? picker.querySelector('.pick')).focus();
 }
@@ -197,43 +237,43 @@ function openPicker(seat) {
 function closePicker() {
   if (picking < 0) return;
   $('#picker').hidden = true;
+  for (const el of document.querySelectorAll('#table > :not(#picker)')) el.inert = false;
   document.querySelector(`[data-pick="${picking}"]`)?.focus();
   picking = -1;
 }
 
 // ── Wiring ───────────────────────────────────────────────────────────────────────────────────────────
 function bind() {
-  $('#reroll').style.setProperty('--crest', `url('${emblem(null)}')`);
+  $('.brand').innerHTML = seal('empire', 44);
   document.addEventListener('click', e => {
     const t = e.target.closest('button');
     if (!t) return;
     if (t.dataset.map) {
       state = settle({ ...state, skeleton: t.dataset.map });
       render();
+      $('.atlas [aria-checked="true"]').focus();
     } else if (t.dataset.seats) {
       state.seats = Number(t.dataset.seats);
       fit(state, { ...state });
       render();
+      $('.sizes [aria-checked="true"]').focus();
     } else if (t.dataset.pick) openPicker(Number(t.dataset.pick));
-    else if (t.dataset.level) {
-      const seat = Number(t.dataset.level) - 1;
-      const k = LEVELS.findIndex(([key]) => key === state.difficulties[seat]);
-      state.difficulties[seat] = LEVELS[(k + 1) % LEVELS.length][0];
-      renderRoster();
-      save();
-      document.querySelector(`[data-level="${seat + 1}"]`)?.focus();
-    } else if (t.classList.contains('pick')) {
+    else if (t.dataset.level) tuneLevel(+t.dataset.level, 1);
+    else if (t.dataset.tune) tuneLevel(+t.dataset.for, +t.dataset.tune);
+    else if (t.id === 'close-picker') closePicker();
+    else if (t.classList.contains('pick')) {
       state.civs[picking] = t.dataset.civ || null;
-      renderRoster();
+      $(`.banner[data-seat="${picking}"]`).outerHTML = banner(picking);
       closePicker();
       save();
     } else if (t.id === 'reroll') {
       state.seed = rollSeed();
-      renderMuster();
+      $('#seed').value = String(state.seed);
+      t.classList.toggle('rolled');
       save();
     } else if (t.id === 'competitive') {
       state.competitive = !state.competitive;
-      renderMuster();
+      t.setAttribute('aria-checked', String(state.competitive));
       save();
     } else if (t.id === 'lan') send({ action: 'lan' });
     else if (t.id === 'start') start();
@@ -242,13 +282,35 @@ function bind() {
   $('#picker').addEventListener('click', e => { if (e.target.id === 'picker') closePicker(); });
   document.addEventListener('keydown', e => {
     if (e.key === 'Escape') closePicker();
+    if (e.key === 'Tab' && picking >= 0) {
+      const controls = [...$('#picker').querySelectorAll('button')];
+      const i = controls.indexOf(e.target) + (e.shiftKey ? -1 : 1);
+      if (i < 0 || i >= controls.length) {
+        e.preventDefault();
+        controls.at(i < 0 ? -1 : 0).focus();
+      }
+    }
+    const delta = { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -3, ArrowDown: 3 }[e.key];
+    if (!delta || e.altKey || e.ctrlKey || e.metaKey) return;
+    if (e.target.matches('.pick')) {
+      e.preventDefault();
+      const choices = [...$('.picker-grid').children];
+      choices[(choices.indexOf(e.target) + delta + choices.length) % choices.length].focus();
+    } else if (e.target.matches('[role=radio]')) {
+      e.preventDefault();
+      const group = [...e.target.parentElement.children];
+      group[(group.indexOf(e.target) + Math.sign(delta) + group.length) % group.length].click();
+    } else if (e.target.matches('[data-level]')) {
+      e.preventDefault();
+      tuneLevel(+e.target.dataset.level, Math.sign(delta));
+    }
   });
   const seed = $('#seed');
   seed.addEventListener('input', () => { seed.value = seed.value.replace(/\D/g, ''); });
   seed.addEventListener('change', () => {
     const value = Number(seed.value);
     state.seed = seed.value && value >= 0 && value <= SEED_MAX * 10 ? value : state.seed;
-    renderMuster();
+    seed.value = String(state.seed);
     save();
   });
 }
@@ -256,11 +318,19 @@ function bind() {
 function start() {
   const button = $('#start');
   if (button.disabled) return;
+  const notice = $('#pending-notice');
+  notice.hidden = true;
   button.disabled = true;
-  button.textContent = '出征';
+  button.querySelector('span').textContent = '出征';
   const { skeleton, seed, seats, competitive, civs, difficulties } = state;
   send({ action: 'skirmish', settings: { skeleton, seed, seats, competitive, civs, difficulties } });
-  if (!host) setTimeout(() => { button.disabled = false; button.textContent = '开战'; }, 1600);
+  // Success navigates away. The host sends no reply if the LAN picker is
+  // still open or the launch fails; allow a manual retry, never auto-resend.
+  setTimeout(() => {
+    button.disabled = false;
+    button.querySelector('span').textContent = '开战';
+    notice.hidden = !host;
+  }, host ? 12000 : 1600);
 }
 
 function load(data) {
@@ -270,8 +340,7 @@ function load(data) {
   state = settle(saved);
   render();
   // The banners drop in once, when the table is laid; later changes redraw them in place.
-  document.body.classList.add('entering');
-  setTimeout(() => document.body.classList.remove('entering'), 1400);
+  document.querySelectorAll('.banner').forEach(banner => banner.classList.add('hung'));
 }
 
 bind();
@@ -282,10 +351,6 @@ if (host) {
   const typing = el => el?.matches?.('input:not([type=button], [type=checkbox], [type=radio])');
   document.addEventListener('focusin', e => { if (typing(e.target)) send({ type: 'editing', active: true }); });
   document.addEventListener('focusout', e => { if (typing(e.target) && !typing(e.relatedTarget)) send({ type: 'editing', active: false }); });
-  document.addEventListener('pointerdown', e => {
-    const button = e.button === 0 && e.target.closest?.('button');
-    if (button && !button.disabled) send({ type: 'cue', name: 'ui.click' });
-  }, true);
   host.addEventListener('message', e => { if (e.data?.type === 'lobby') load(e.data); });
   send({ type: 'ready' });
 } else load(DEMO);

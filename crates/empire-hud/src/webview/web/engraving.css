@@ -1,0 +1,34 @@
+/* Enamel, polished ridges and darker alloy on the right-facing cuts. No filters
+   or local paint-server IDs: the same die can occur many times on one strip. */
+.engraving {
+  --cut-line: #332520;
+  --cut-bone: #f6e7c6;
+  --cut-light: #fff7e0;
+  --cut-shade: #b99c73;
+  --cut-gold: #edbe69;
+  --cut-amber: #af6a32;
+  --cut-copper: #d18b58;
+  --cut-red: #dd7852;
+  --cut-leaf: #afbf78;
+  --cut-slate: #748b96;
+  --cut-steel: #c3d4d5;
+  --cut-blue: color-mix(in srgb, var(--court-accent, #6598af) 66%, #d4c9ae);
+  --cut-deep: color-mix(in srgb, var(--court-accent, #6598af) 54%, #242e31);
+  display: inline-block;
+  width: 1em;
+  height: 1em;
+  flex: none;
+  pointer-events: none;
+  vertical-align: middle;
+}
+.engraving > svg { width: 100%; height: 100%; display: block; }
+:where(.cmd-btn, .cmd-seg-btn):is(:hover,:focus-visible):not([aria-disabled="true"]) .engraving {
+  --cut-bone: #fff4d9;
+  --cut-gold: #ffd58b;
+  --cut-blue: color-mix(in srgb, var(--court-light, #9ac4d2) 70%, #ffedcd);
+}
+:where(.cost-item.lack, [aria-disabled="true"]) .engraving {
+  --cut-gold: #c7a470;
+  --cut-red: #c38466;
+  --cut-bone: #e2d1b5;
+}

@@ -52,12 +52,16 @@ impl Scene {
         mut stats: Option<&mut ControlWindow>,
     ) {
         if self.session != Some(frame.session) {
+            // Let the lobby's launch gesture finish on first entry. Only a
+            // replacement world (e.g. loading a save) has old field voices.
+            if self.session.is_some() {
+                voices.reset();
+            }
             *self = Self {
                 session: Some(frame.session),
                 ..Default::default()
             };
             score.reset();
-            voices.reset();
         }
         let view = &frame.current;
         let listener = frame.listener.map(|l| l.on_terrain(view));

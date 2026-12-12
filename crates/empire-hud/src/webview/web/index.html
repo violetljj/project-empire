@@ -9,8 +9,8 @@
   Desktop battlefield HUD (TASK-242, main agent): the browser client's battlefield HUD, ported.
   Markup, ids and classes follow packages/client/index.html so hud.css (its styles, ported once) applies
   unchanged; hud.js binds them to DesktopHudState instead of the browser snapshot. Desktop-only rules
-  live in desktop.css; the minimap draws in minimap.js. Parts the desktop state does not carry yet (civ name,
-  speed control) are left out until it does.
+  live in the desktop sheets below; the minimap draws in minimap.js. The reference book requests an
+  on-demand research_index from the current seat's filtered view (research.rs).
   In: {type:'state', ...DesktopHudState, names?} and {type:'blur'}. Out: {type:'action', actionId},
   {type:'regions', rects}, {type:'jump', x, y}, {type:'order', x, y, queue} (minimap right click),
   {type:'menu', action}. Also in: {type:'ui', action} hotkeys and state.notices, handled in session.js. Opened in a plain browser it runs on demo data (#demo-one, #demo-many,
@@ -31,11 +31,17 @@
 <link rel="stylesheet" href="archive.css">
 <link rel="stylesheet" href="realm.css">
 <link rel="stylesheet" href="roster.css">
+<link rel="stylesheet" href="court.css">
+<link rel="stylesheet" href="council.css">
+<link rel="stylesheet" href="engraving.css">
+<link rel="stylesheet" href="lower-deck.css">
+<link rel="stylesheet" href="chronicle.css">
 </head>
 <body>
 <main id="viewport-root" aria-label="帝国战场">
   <div id="hud">
     <div id="toast-banner" class="hidden" role="status"></div>
+    <aside id="age-proclamation" role="status" aria-live="polite" hidden></aside>
     <button type="button" id="victory-countdown" class="glass hit" role="timer" aria-label="称霸倒计时" aria-controls="hegemony-ledger" hidden></button>
     <section id="hegemony-ledger" class="hit" role="dialog" aria-label="霸业" hidden>
       <header><h2>霸业</h2><p>任选一条路线，达标后守到倒计时结束即可获胜。</p></header>
@@ -44,6 +50,16 @@
       <section class="heg-clocks"></section>
     </section>
     <section id="age-ledger" class="hit" role="dialog" aria-label="时代进度" hidden></section>
+    <section id="tech-index" class="hit" role="dialog" aria-labelledby="tech-title" hidden>
+      <header><h2 id="tech-title">科技图志</h2><span class="book-seat"></span>
+        <button type="button" data-book-site aria-expanded="false" aria-controls="book-facilities">全部建筑</button>
+        <button type="button" data-book-refresh title="更新研究记录">更新</button>
+        <button type="button" data-book-close aria-label="收起科技图志">×</button>
+      </header>
+      <div id="book-facilities" role="group" aria-label="选择研究建筑" hidden></div>
+      <nav aria-label="按时代翻阅"></nav>
+      <div class="book-leaves"><div class="book-list"></div><article></article></div>
+    </section>
     <section id="realm-sheet" class="hit" role="dialog" aria-label="本国机制" hidden></section>
     <section id="deputy-sheet" class="hit" role="dialog" aria-label="副官" hidden></section>
     <section id="realms-sheet" class="hit" role="dialog" aria-label="列国" hidden></section>
@@ -79,10 +95,10 @@
     </section>
 
     <header id="top-bar" class="hit" aria-label="帝国状态">
-      <div id="civ-crest-btn" role="img" aria-label="本方文明">
+      <button id="civ-crest-btn" type="button" title="本国科技图志（T）" aria-label="本国科技图志（T）" aria-controls="tech-index" aria-expanded="false" disabled>
         <span id="civ-crest-slot"></span>
         <span class="realm-name"><strong id="civ-badge"></strong></span>
-      </div>
+      </button>
       <div class="resources-group" aria-label="资源储备">
         <div class="resource" data-res-cell="food" aria-label="食物"><span id="ico-food" class="resource-art"></span><strong id="res-food">—</strong></div>
         <div class="resource" data-res-cell="wood" aria-label="木材"><span id="ico-wood" class="resource-art"></span><strong id="res-wood">—</strong></div>
@@ -103,7 +119,7 @@
       <div class="time-group hit" aria-label="时间与时代">
         <div id="speed-group" class="speed-group" aria-label="对局流速" hidden>
           <button type="button" class="speed-btn" data-speed="0" data-id="match/pause" aria-label="暂停 / 继续（P）" aria-pressed="false"></button>
-          <span class="speed-rates">
+          <span class="speed-rates hit">
           <button type="button" class="speed-btn" data-speed="0.5" data-id="match/speed/0.5" aria-label="半速" aria-pressed="false">½×</button>
           <button type="button" class="speed-btn" data-speed="1" data-id="match/speed/1" aria-label="常速" aria-pressed="false">1×</button>
           <button type="button" class="speed-btn" data-speed="2" data-id="match/speed/2" aria-label="两倍速" aria-pressed="false">2×</button>
@@ -171,5 +187,6 @@
   </div>
 </main>
 <script type="module" src="hud.js"></script>
+<script type="module" src="soundscape.js"></script>
 </body>
 </html>
