@@ -252,12 +252,19 @@ def run(key):
     print(f"{key}: {perf_counter()-start:.2f}s",flush=True)
 
 
-def check(key, old, stage):
+def check(key, old, stage, *, compact=False):
     prev,curr = [json.loads((base/"vat"/key/"vat.json").read_text("utf8")) for base in (old,stage)]
     for base,meta in zip((old,stage),(prev,curr),strict=True):
         if meta["sourceSha256"] != sha256((base/(key+".glb")).read_bytes()).hexdigest():
             raise ValueError(f"{key}: GLB/animation mismatch")
-    for index in ("frames","fps","atlas"):
+    old_atlas,atlas = prev["atlas"],curr["atlas"]
+    if compact and atlas["vertexLanes"] < old_atlas["vertexLanes"]:
+        # Removing broad rigid panels can free an entire texture lane.
+        lanes = (curr["vertices"]+old_atlas["width"]-1)//old_atlas["width"]
+        old_atlas = dict(old_atlas, vertexLanes=lanes, height=lanes*prev["frames"])
+    if old_atlas!=atlas:
+        raise ValueError(f"{key}: changed atlas")
+    for index in ("frames","fps"):
         if prev[index]!=curr[index]:
             raise ValueError(f"{key}: changed {index}")
     for name in ("name","frameCount","firstFrame","durationSeconds"):
