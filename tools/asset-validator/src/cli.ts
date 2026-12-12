@@ -1,5 +1,5 @@
 import { execFile } from 'node:child_process';
-import fs, { type FileHandle } from 'node:fs/promises';
+import fs from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs, promisify } from 'node:util';
@@ -9,13 +9,13 @@ import {
   TEAM_COLOR_MATERIAL_NAME,
   type ModelAssetEntry,
 } from '@empire/contracts';
+import { readGlbHeader } from './glb.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const REPO_ROOT = path.resolve(__dirname, '../../..');
 const PUBLIC_DIR = path.resolve(REPO_ROOT, 'packages/client/public');
 const DESKTOP_AUTHORING = path.resolve(REPO_ROOT, 'packages/assets-gen/blender/v2/authoring/desktop');
-const MAX_JSON_BYTES = 64 * 1024 * 1024;
 const CONCURRENCY = 16;
 
 interface GltfJson {
@@ -36,32 +36,11 @@ interface GltfJson {
   animations?: Array<{ name?: string }>;
 }
 
-async function readExactly(file: FileHandle, length: number, position: number): Promise<Buffer> {
-  const buffer = Buffer.allocUnsafe(length);
-  for (let offset = 0; offset < length;) {
-    const { bytesRead } = await file.read(buffer, offset, length - offset, position + offset);
-    if (bytesRead === 0) throw new Error('Truncated GLB header or JSON chunk');
-    offset += bytesRead;
-  }
-  return buffer;
-}
-
 export async function parseGlbJsonHeader(filePath: string): Promise<GltfJson> {
   const file = await fs.open(filePath, 'r');
   try {
-    const [header, stat] = await Promise.all([readExactly(file, 20, 0), file.stat()]);
-    if (header.readUInt32LE(0) !== 0x46546c67) throw new Error('Invalid GLB magic header (expected glTF)');
-    const version = header.readUInt32LE(4);
-    if (version !== 2) throw new Error(`Unsupported glTF version: ${version}`);
-    if (header.readUInt32LE(16) !== 0x4e4f534a) throw new Error('First GLB chunk is not JSON');
-    const totalLength = header.readUInt32LE(8);
-    if (totalLength !== stat.size) throw new Error(`GLB declared length ${totalLength} differs from file size ${stat.size}`);
-    const jsonLength = header.readUInt32LE(12);
-    if (!jsonLength || jsonLength % 4 || jsonLength > MAX_JSON_BYTES || 20 + jsonLength > totalLength) {
-      throw new Error(`Invalid GLB JSON chunk length: ${jsonLength}`);
-    }
-    const json = await readExactly(file, jsonLength, 20);
-    return JSON.parse(json.toString('utf8')) as GltfJson;
+    const { doc } = await readGlbHeader(file);
+    return doc as GltfJson;
   } finally {
     await file.close();
   }

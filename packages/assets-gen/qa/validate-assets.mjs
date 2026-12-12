@@ -1,5 +1,6 @@
 import { runValidator } from '../../../tools/asset-validator/src/cli.ts';
-import { readFile, readdir } from 'node:fs/promises';
+import { readBuildingAtlas } from '../../../tools/asset-validator/src/glb.ts';
+import { readdir } from 'node:fs/promises';
 import { parseArgs } from 'node:util';
 import { modelBudget } from '../src/check-output.ts';
 import { desktopAdditionalModels, desktopBuildingModels } from '../src/desktop-models.ts';
@@ -10,13 +11,7 @@ import { audioRegistry, validateAudio } from './validate-audio.mjs';
 const buildings = new URL('../blender/v2/authoring/building-atlases/', import.meta.url);
 const registeredBuildings = new Map(desktopBuildingModels.map(entry => [entry.id, entry]));
 
-function inspectBuilding(bytes, entry) {
-  const jsonSize = bytes.readUInt32LE(12);
-  if (bytes.toString('ascii', 0, 4) !== 'glTF' || bytes.readUInt32LE(4) !== 2 ||
-      bytes.readUInt32LE(8) !== bytes.length || bytes.toString('ascii', 16, 20) !== 'JSON' ||
-      bytes.readUInt32LE(24 + jsonSize) !== 0x004e4942) throw new Error('Invalid building GLB');
-  const doc = JSON.parse(bytes.toString('utf8', 20, 20 + jsonSize));
-  const base = 28 + jsonSize;
+function inspectBuilding({ doc, bytes, headers }, entry) {
   const mat = doc.materials[0];
   // Most atlases have three maps. A constant source glow gets an isolated
   // UV0 emission mask; legacy texture-authored glow reuses the base map on UV2.
@@ -39,11 +34,10 @@ function inspectBuilding(bytes, entry) {
     throw new Error('Invalid PBR layout or alpha mask on the shared atlas');
   }
   const dims = doc.images.map((image, i) => {
-    const view = doc.bufferViews[image.bufferView];
-    const start = base + (view.byteOffset ?? 0);
+    const header = headers[i];
     if (doc.textures[i].source !== i || image.mimeType !== 'image/png' ||
-        bytes.toString('hex', start, start + 8) !== '89504e470d0a1a0a') throw new Error('Expected embedded PNG atlases');
-    return [bytes.readUInt32BE(start + 16), bytes.readUInt32BE(start + 20)];
+        header.toString('hex', 0, 8) !== '89504e470d0a1a0a') throw new Error('Expected embedded PNG atlases');
+    return [header.readUInt32BE(16), header.readUInt32BE(20)];
   });
   if (dims.some(([width, height]) => width !== dims[0][0] || height !== dims[0][1] || !width || !height)) {
     throw new Error('Building maps must share the same atlas dimensions');
@@ -57,7 +51,7 @@ function inspectBuilding(bytes, entry) {
     const acc = doc.accessors[index];
     const view = doc.bufferViews[acc.bufferView];
     if (view.byteStride || view.buffer !== 0 || acc.sparse) throw new Error('Expected packed building streams');
-    return { ...acc, offset: base + (view.byteOffset ?? 0) + (acc.byteOffset ?? 0) };
+    return { ...acc, offset: (view.byteOffset ?? 0) + (acc.byteOffset ?? 0) };
   };
   let totalFronts = 0;
   let drawnTriangles = 0;
@@ -92,15 +86,17 @@ function inspectBuilding(bytes, entry) {
       bytes.readUInt32LE(indices.offset + i * 4);
     for (let i = 0; i < indices.count; i += 3) {
       const back = i >= frontTri * 3;
-      const masks = [];
-      for (const v of [at(i), at(i + 1), at(i + 2)]) {
+      let mask;
+      for (let j = i; j < i + 3; j++) {
+        const v = at(j);
         if (v >= position.count || (v >= frontVertices) !== back) throw new Error('Front/back index split differs');
-        masks.push(bytes.readUInt32LE(color.offset + v * 4));
+        const value = bytes.readUInt32LE(color.offset + v * 4);
+        mask ??= value;
+        if ((value !== 0xffffff00 && value !== 0xffffffff) || value !== mask) {
+          throw new Error('A building triangle mixes the two team mask values');
+        }
       }
-      if (![0xffffff00, 0xffffffff].includes(masks[0]) || masks.some(value => value !== masks[0])) {
-        throw new Error('A building triangle mixes the two team mask values');
-      }
-      hasTeamColor ||= masks[0] === 0xffffffff;
+      hasTeamColor ||= mask === 0xffffffff;
     }
     totalFronts += frontTri;
     drawnTriangles += indices.count / 3;
@@ -133,15 +129,21 @@ function inspectBuilding(bytes, entry) {
   return { primitives: doc.meshes.length, triangles: totalFronts };
 }
 
-async function validateBuildingAtlases(ids, quiet) {
+async function validateBuildingAtlases(ids, quiet, stats) {
   const files = await readdir(buildings);
+  if (stats) { stats.readBytes = 0; stats.inputBytes = 0; }
   let count = 0, failures = 0;
   for (const file of files.sort()) {
     const id = file.slice(0, -4);
     if (!file.endsWith('.glb') || (ids.size && !ids.has(id))) continue;
     count++;
     try {
-      const info = inspectBuilding(await readFile(new URL(file, buildings)), registeredBuildings.get(id));
+      const atlas = await readBuildingAtlas(new URL(file, buildings));
+      if (stats) {
+        stats.readBytes += atlas.readBytes;
+        stats.inputBytes += atlas.totalLength;
+      }
+      const info = inspectBuilding(atlas, registeredBuildings.get(id));
       if (!quiet) console.log(`[building-atlas] ${id}: ${info.primitives} primitive(s), ${info.triangles} original triangles`);
     } catch (error) {
       console.error(`[building-atlas] ${id}: ${error.message}`);
@@ -149,13 +151,35 @@ async function validateBuildingAtlases(ids, quiet) {
     }
   }
   console.log(`[building-atlas] ${count - failures}/${count} passed`);
+  if (stats) stats.models = count;
   return Number(failures > 0);
+}
+
+async function profileStage(stage, quiet) {
+  const validate = stage === 'vat' ? validateVats : stage === 'buildings' ? validateBuildingAtlases : undefined;
+  if (!validate) throw new Error('--profile expects vat or buildings');
+  const stats = { stage };
+  const start = performance.now();
+  const cpu = process.cpuUsage();
+  const status = await validate(new Set(), quiet, stats);
+  const wallMs = Math.round(performance.now() - start);
+  const { user, system } = process.cpuUsage(cpu);
+  const cpuMs = Math.round((user + system) / 1000);
+  const peakRssKiB = process.resourceUsage().maxRSS;
+  if (!stats.models) throw new Error(`No models found for ${stage}`);
+  console.log('[asset-profile] single stage only:', JSON.stringify({ ...stats, wallMs, cpuMs, peakRssKiB, status }));
+  return status;
 }
 
 async function validateSelection(args) {
   const { values } = parseArgs({ args, options: {
     only: { type: 'string', multiple: true }, quiet: { type: 'boolean', short: 'q', default: false },
+    profile: { type: 'string' },
   } });
+  if (values.profile !== undefined) {
+    if (values.only) throw new Error('--profile checks a full stage; do not combine with --only');
+    return profileStage(values.profile, values.quiet);
+  }
   const ids = new Set(values.only?.flatMap(value => value.split(',').map(id => id.trim())));
   if (ids.has('')) throw new Error('--only expects a nonempty comma-separated list of asset IDs.');
   const registry = await audioRegistry();

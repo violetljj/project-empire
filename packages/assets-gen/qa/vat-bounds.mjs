@@ -8,6 +8,7 @@ import { parseArgs } from 'node:util';
 import { Worker } from 'node:worker_threads';
 import { AnimationMixer, Box3, LoopOnce } from '../../client/node_modules/three/build/three.module.js';
 import { GLTFLoader } from '../../client/node_modules/three/examples/jsm/loaders/GLTFLoader.js';
+import { poseBounds } from './vat-pose.mjs';
 
 const root = fileURLToPath(new URL('../../../', import.meta.url));
 const authoring = join(root, 'packages/assets-gen/blender/v2/authoring/desktop');
@@ -24,7 +25,8 @@ async function referenceBytes(path, expected, legacyId) {
   if (!legacyId) throw new Error('VAT sourceSha256 differs from the reference GLB');
   // These three archives were baked from the unpacked desktop conversion of the
   // tracked browser GLBs. Regenerate only the requested bytes in task scratch.
-  const { browserAssets, convertModels } = await import('../../../tools/desktop-assets/src/pipeline.ts');
+  const { tsImport } = await import('tsx/esm/api');
+  const { browserAssets, convertModels } = await tsImport('../../../tools/desktop-assets/src/pipeline.ts', import.meta.url);
   const file = `models/units/${legacyId}.glb`;
   const tmp = join(root, 'tmp');
   await mkdir(tmp, { recursive: true });
@@ -40,7 +42,7 @@ async function referenceBytes(path, expected, legacyId) {
   }
 }
 
-function checkSingleMesh(bytes, gltf, meta) {
+export function checkSingleMesh(bytes, gltf, meta) {
   const prim = gltf.meshes[0]?.primitives[0];
   const desktop = meta.assetId.startsWith('v2_');
   if (!desktop) return; // The three historical VAT research archives are independent of the desktop roster.
@@ -62,13 +64,15 @@ function checkSingleMesh(bytes, gltf, meta) {
   function accessor(index, type) {
     const acc = gltf.accessors[index];
     const view = gltf.bufferViews[acc?.bufferView];
-    if (acc?.type !== type || !view || view.buffer !== 0 || acc.sparse || view.byteStride) {
+    if (acc?.type !== type || !view || view.buffer !== 0 || acc.sparse || view.byteStride ||
+        ![view.byteOffset ?? 0, acc.byteOffset ?? 0].every(n => Number.isSafeInteger(n) && n >= 0)) {
       throw new Error('Expected a packed atlas mesh accessor');
     }
     return { acc, offset: 28 + bytes.readUInt32LE(12) + (view.byteOffset ?? 0) + (acc.byteOffset ?? 0) };
   }
   const color = accessor(prim.attributes.COLOR_0, 'VEC4');
-  if (color.acc.count !== meta.vertices || color.acc.componentType !== 5121 || color.acc.normalized !== true) {
+  if (!Number.isSafeInteger(meta.vertices) || meta.vertices <= 0 || color.offset + 4 * meta.vertices > bytes.length ||
+      color.acc.count !== meta.vertices || color.acc.componentType !== 5121 || color.acc.normalized !== true) {
     throw new Error('Expected one normalized RGBA8 mask value per vertex');
   }
   const mask = new Uint8Array(meta.vertices);
@@ -80,7 +84,8 @@ function checkSingleMesh(bytes, gltf, meta) {
   if (!mask.includes(0) || !mask.includes(255)) throw new Error('Expected both team and ordinary vertices');
   const indices = accessor(prim.indices, 'SCALAR');
   const indexType = indices.acc.componentType;
-  if (![5123, 5125].includes(indexType) || (prim.mode ?? 4) !== 4 || indices.acc.count % 3 !== 0) {
+  if (![5123, 5125].includes(indexType) || (prim.mode ?? 4) !== 4 ||
+      !Number.isSafeInteger(indices.acc.count) || indices.acc.count % 3 !== 0) {
     throw new Error('Expected indexed triangles on the atlas mesh');
   }
   const at = i => indexType === 5123 ? bytes.readUInt16LE(indices.offset + 2 * i) : bytes.readUInt32LE(indices.offset + 4 * i);
@@ -100,6 +105,10 @@ function checkSingleMesh(bytes, gltf, meta) {
     });
   const n = accessor(prim.attributes.NORMAL, 'VEC3').offset;
   const t = accessor(prim.attributes.TANGENT, 'VEC4').offset;
+  if (n + 12 * meta.vertices > bytes.length || t + 16 * meta.vertices > bytes.length ||
+      stable.some(({ offset, stride }) => !stride || offset + stride * meta.vertices > bytes.length)) {
+    throw new Error('Truncated vertex stream');
+  }
   const vertexKey = (i, back) => {
     const attributes = stable.map(({ offset, stride }) => bytes.toString('hex', offset + i * stride, offset + (i + 1) * stride));
     const sign = back ? -1 : 1;
@@ -109,16 +118,20 @@ function checkSingleMesh(bytes, gltf, meta) {
     attributes.push(sign * bytes.readFloatLE(t + 16 * i + 12));
     return attributes.join('/');
   };
-  const vertexKeys = Array.from({ length: meta.vertices }, (_, i) => vertexKey(i, i >= frontVertices));
+  // Most meshes have no back triangles at all. Always validate every index
+  // and mask, but only build the exact mirror multiset if it will be queried.
+  const hasBacks = frontTriangles * 3 < indices.acc.count;
+  const vertexKeys = hasBacks ? Array.from({ length: meta.vertices }, (_, i) => vertexKey(i, i >= frontVertices)) : [];
   const fronts = new Map();
   for (let i = 0; i < indices.acc.count; i += 3) {
-    const vertices = [at(i), at(i + 1), at(i + 2)];
-    const [a, b, c] = vertices.map(index => mask[index]);
-    if (a === undefined || a !== b || a !== c) throw new Error('A triangle mixes team and ordinary vertices');
+    const a = at(i), b = at(i + 1), c = at(i + 2);
+    if (mask[a] === undefined || mask[a] !== mask[b] || mask[a] !== mask[c]) throw new Error('A triangle mixes team and ordinary vertices');
     const back = i >= frontTriangles * 3;
-    if (vertices.some(index => (index >= frontVertices) !== back)) throw new Error('Front and back vertices must be disjoint');
-    if (back) [vertices[1], vertices[2]] = [vertices[2], vertices[1]];
-    const key = vertices.map(index => vertexKeys[index]).join('|');
+    if ((a >= frontVertices) !== back || (b >= frontVertices) !== back || (c >= frontVertices) !== back) {
+      throw new Error('Front and back vertices must be disjoint');
+    }
+    if (!hasBacks) continue;
+    const key = [vertexKeys[a], vertexKeys[back ? c : b], vertexKeys[back ? b : c]].join('|');
     const count = fronts.get(key) ?? 0;
     if (back && count === 0) throw new Error('Back triangle has no matching reversed, normal-flipped front');
     fronts.set(key, count + (back ? -1 : 1));
@@ -154,7 +167,9 @@ async function animatedGeometry(bytes, meta) {
   for (const key of ['materials', 'images', 'textures', 'samplers']) delete json[key];
   bytes.fill(0x20, 20, end);
   bytes.write(JSON.stringify(json), 20, end - 20);
-  return new GLTFLoader().parseAsync(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength), '');
+  const buffer = bytes.byteLength === bytes.buffer.byteLength ? bytes.buffer
+    : bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength);
+  return new GLTFLoader().parseAsync(buffer, '');
 }
 
 function validateLayout(meta, info) {
@@ -233,6 +248,7 @@ export async function checkVat(model, folder, legacyId) {
   validateRegimentClips(meta, animations, positions, scale);
   const mixer = new AnimationMixer(scene);
   const box = new Box3();
+  const sourceBounds = poseBounds(scene);
   const failures = [];
   for (const clip of meta.clips) {
     const source = animations.find(animation => animation.name === clip.name);
@@ -249,7 +265,7 @@ export async function checkVat(model, folder, legacyId) {
       scene.updateMatrixWorld(true);
       // Three's precise box evaluates skinned/morphed vertices, including weapons,
       // in asset-root coordinates. The 1 mm slack covers import and float rounding.
-      box.setFromObject(scene, true).expandByScalar(0.001);
+      sourceBounds(box).expandByScalar(0.001);
       const min = box.min.toArray(), max = box.max.toArray();
       if (![...min, ...max].every(Number.isFinite)) throw new Error(`Empty source pose for ${clip.name} frame ${frame}`);
       const outside = [];
@@ -291,7 +307,8 @@ export async function inspectVat({ id, model, folder, legacyId }) {
   try {
     const result = await checkVat(model, folder, legacyId);
     if (result.failures.length) return { error: JSON.stringify(result) };
-    return { pass: `[VAT] ${result.asset}: ${result.frames} frames, ${result.samples} vertex samples passed` };
+    return { pass: `[VAT] ${result.asset}: ${result.frames} frames, ${result.samples} vertex samples passed`,
+      frames: result.frames, samples: result.samples };
   } catch (error) {
     return { error: `[VAT] ${id}: ${error.message}` };
   }
@@ -300,7 +317,8 @@ export async function inspectVat({ id, model, folder, legacyId }) {
 function runVatBatch(batch, reports) {
   return new Promise((resolve, reject) => {
     const worker = new Worker(new URL('./vat-worker.mjs', import.meta.url), {
-      workerData: batch, execArgv: ['--import', 'tsx'],
+      // Only a missing historical desktop GLB needs the TS conversion pipeline.
+      workerData: batch, execArgv: [],
     });
     let received = 0;
     let failure;
@@ -318,7 +336,7 @@ function runVatBatch(batch, reports) {
   });
 }
 
-export async function validateVats(ids, quiet) {
+export async function validateVats(ids, quiet, stats) {
   const sets = [
     { vat: join(authoring, 'vat'), models: authoring },
     { vat: legacy, models: join(root, 'crates/empire-client/assets/models/units') },
@@ -332,14 +350,25 @@ export async function validateVats(ids, quiet) {
     }
   }
   const reports = new Array(jobs.length);
-  const workers = ids.size ? 1 : Math.min(8, Math.max(1, Math.floor(availableParallelism() / 2)), jobs.length);
+  // Each lane holds a decoded RGB16 atlas and a Three scene; avoid paying
+  // for eight copies. Small --only runs still stay on the main thread.
+  const workers = Math.min(4, Math.max(1, Math.floor(availableParallelism() / 2)), Math.ceil(jobs.length / 4));
   let failed = false;
   if (workers <= 1) {
     for (const job of jobs) reports[job.index] = await inspectVat(job);
   } else {
     const batches = Array.from({ length: workers }, () => []);
     for (const job of jobs) batches[job.index % workers].push(job);
-    const outcomes = await Promise.allSettled(batches.map(batch => runVatBatch(batch, reports)));
+    // libvips defaults to one pool the size of the entire machine *per PNG*.
+    // Split work across models instead. This setting is process-wide.
+    const previous = sharp.concurrency();
+    let outcomes;
+    try {
+      sharp.concurrency(1);
+      outcomes = await Promise.allSettled(batches.map(batch => runVatBatch(batch, reports)));
+    } finally {
+      sharp.concurrency(previous);
+    }
     for (const [lane, outcome] of outcomes.entries()) {
       if (outcome.status === 'fulfilled') continue;
       const message = `VAT worker failed: ${outcome.reason.message}`;
@@ -352,6 +381,11 @@ export async function validateVats(ids, quiet) {
   for (const report of reports) {
     if (report.error) { console.error(report.error); failed = true; }
     else if (!quiet) console.log(report.pass);
+  }
+  if (stats) {
+    stats.models = jobs.length;
+    stats.passedFrames = reports.reduce((sum, report) => sum + (report.frames ?? 0), 0);
+    stats.passedVertexSamples = reports.reduce((sum, report) => sum + (report.samples ?? 0), 0);
   }
   return Number(failed);
 }
