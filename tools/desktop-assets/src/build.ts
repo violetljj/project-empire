@@ -4,8 +4,7 @@ import { queueJob } from '../../job-lock/run.mjs';
 import { selectAssets } from '../../../packages/assets-gen/src/asset-catalogue.js';
 import { assetsDir } from '../../../packages/assets-gen/src/blender-runtime.js';
 import { buildBrowserAssets } from '../../../packages/assets-gen/src/build-assets.js';
-import { desktopAdditionalModels, desktopBuildingFiles, desktopTerrainModels } from '../../../packages/assets-gen/src/desktop-models.js';
-import { desktopLandUnitModels } from '../../../packages/assets-gen/src/v2/slice-units.js';
+import { desktopAdditionalModels } from '../../../packages/assets-gen/src/desktop-models.js';
 import { readDesktopVerticalModels } from '../../../packages/assets-gen/src/model-manifests.js';
 import { repo } from './paths.js';
 
@@ -20,7 +19,7 @@ if (terms.includes('')) throw new Error('--only expects a nonempty comma-separat
 const vertical = terms.filter(term => term.startsWith('v2_'));
 const legacy = terms.filter(term => !term.startsWith('v2_'));
 const buildAll = terms.length === 0;
-const standaloneAtlases = new Set([...desktopBuildingFiles, ...desktopTerrainModels, ...desktopLandUnitModels].map(model => model.id));
+const standaloneAtlases = new Set(desktopAdditionalModels.map(model => model.id));
 const legacyArgs = [
   ...(values.list ? ['--list'] : []),
   ...(values['skip-previews'] ? ['--skip-previews'] : []),

@@ -157,7 +157,9 @@ export async function syncV2Textures(
     for (const { png } of model.images) {
       const pair = report.pairs.get(png)!;
       if (pair.alphaCutoff !== undefined && !canopyPairs.has(png)) {
-        canopyPairs.set(png, await readableCanopyPair(target, pair));
+        const input = sources.get(png)!.input;
+        if (!Buffer.isBuffer(input)) throw new Error(`Canopy must use an embedded texture: ${png}`);
+        canopyPairs.set(png, await readableCanopyPair(target, pair, input));
       }
     }
   }

@@ -14,6 +14,8 @@ export interface TextureSource {
   png: string;
   colorSpace: ColorSpace;
   alphaCutoff?: number;
+  // A buffer comes from the GLB itself. Its PNG name is a content key, not
+  // another runtime file. Only standalone materials and sidecars need a copy.
   input: string | Buffer;
 }
 
@@ -26,6 +28,7 @@ interface TextureReceipt {
 
 interface PendingTexture extends EncodeInput {
   png: Buffer;
+  external: boolean;
   pngHash: string;
   pair: TexturePair;
   cachePath: string;
@@ -42,10 +45,12 @@ async function cachedPair(target: string, receiptBytes: Buffer, pngHash: string,
   } catch {
     return;
   }
-  if (receipt.version !== ENCODER_VERSION || receipt.pngHash !== pngHash || receipt.pair.colorSpace !== source.colorSpace
+  if (receipt.version !== ENCODER_VERSION || receipt.pngHash !== pngHash || receipt.pair?.png !== source.png
+    || receipt.pair.ktx2 !== source.png.replace(/\.png$/u, '.ktx2') || receipt.pair.colorSpace !== source.colorSpace
     || receipt.pair.alphaCutoff !== source.alphaCutoff) return;
   const [ktx, png] = await Promise.all([
-    optionalRead(join(target, receipt.pair.ktx2)), optionalRead(join(target, receipt.pair.png)),
+    optionalRead(join(target, receipt.pair.ktx2)),
+    typeof source.input === 'string' ? optionalRead(join(target, receipt.pair.png)) : sourcePng,
   ]);
   if (!ktx || !png || !png.equals(sourcePng) || sha(ktx) !== receipt.ktxHash) return;
   assertKtx(ktx, receipt.pair, source.colorSpace);
@@ -90,15 +95,15 @@ export async function syncTexturePairs(target: string, sources: TextureSource[],
           const name = String(pending.length);
           const path = join(batchScratch, name + '.png');
           await writeFile(path, png);
-          pending.push({ input: path, png, pngHash, pair, cachePath, name, colorSpace, alphaCutoff, shape });
+          pending.push({ input: path, png, external: typeof source.input === 'string', pngHash, pair, cachePath, name, colorSpace, alphaCutoff, shape });
         }
       }
       if (!pending.length) continue;
       const encoded = await encodeBc7Batch(pending, batchScratch);
-      for (const { name, png, pngHash, pair, cachePath } of pending) {
+      for (const { name, png, external, pngHash, pair, cachePath } of pending) {
         const ktx = encoded.get(name)!;
         await publish(join(target, pair.ktx2), ktx);
-        await publish(join(target, pair.png), png);
+        if (external) await publish(join(target, pair.png), png);
         const receipt: TextureReceipt = { version: ENCODER_VERSION, pngHash, ktxHash: sha(ktx), pair };
         await publish(cachePath, JSON.stringify(receipt) + '\n');
         pairs.set(pair.png, pair);

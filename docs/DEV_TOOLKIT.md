@@ -254,7 +254,10 @@ pnpm assets:inspect --id farm --id gold_mine     # 等价写法，重复 ID 只�
 # 5. 全量重建、合同硬校验与资产防浪费审计
 pnpm assets:build
 pnpm assets:validate
-pnpm assets:audit                                            # <0.5s 体积预算/PNG/Draco/重复贴图/孤儿/缓存膨胀体检（--clean-caches 可清过期缓存）
+pnpm assets:audit                                            # 只读：分清 Web、桌面源、部署副本、审片和缺件；--json 给出路径
+pnpm clean:assets                                            # 默认预览：本工作树的过期贴图及与 GLB 完全相同的缓存 PNG
+pnpm clean:assets --apply                                    # 独占队列内重新核验再清理；不删除模型、原稿、VAT 或审片
+pnpm clean:tmp --preview                                     # 主工作树：仅预览已关闭且冷却 48h 的探针 WebView 缓存
 ```
 
 ---

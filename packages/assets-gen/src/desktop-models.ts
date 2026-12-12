@@ -32,6 +32,10 @@ export const desktopRegimentModels = desktopRegimentIds.filter(id => !humanModel
   .map(id => ({ id, file: `models/v2/${id}.glb` }));
 const desktopArmyModels = [
   'v2_captive',
+  // Already atlas-packed alongside the other VAT units. Both the GLB and
+  // the matching bake must come from authoring, never a leftover local pair.
+  ...['west_europe', 'steppe_nomad'].flatMap(style =>
+    ['battering_ram', 'bombard_cannon', 'mangonel', 'springald', 'trebuchet'].map(role => `v2_${role}_${style}`)),
   'v2_militia_west_europe', 'v2_scout_cavalry_steppe_nomad', 'v2_skirmisher_steppe_nomad',
   'v2_militia_steppe_nomad', 'v2_scout_cavalry_west_europe', 'v2_skirmisher_west_europe',
   'v2_halberdier_west_europe', 'v2_halberdier_steppe_nomad',
@@ -227,12 +231,15 @@ export const desktopTerrainModels = desktopTerrainFamilies.flatMap(family => fam
   const id = `v2_${variant}`;
   return { id, file: `models/v2/${id}.glb`, source: resolve(desktopTerrainAuthoring, `${id}.glb`) };
 }));
-export const desktopObjectiveModels = ['v2_sacred_site', 'v2_relic'].map(id => ({
+const staticSource = (id: string) => ({
   id, file: `models/v2/${id}.glb`, source: resolve(desktopAuthoring, `${id}.glb`),
-}));
+});
+export const desktopObjectiveModels = ['v2_sacred_site', 'v2_relic'].map(staticSource);
+// These are scenery, not units with VAT or inputs to the objective generator.
+export const desktopCargoModels = ['v2_cargo_logs', 'v2_cargo_stone', 'v2_cargo_wheat'].map(staticSource);
 export const desktopAdditionalModels = [
   ...desktopRegimentModels, ...desktopArmyModels, ...secondPairUnitModels, ...thirdPairPilotUnits, ...fourthPairUnitModels,
-  ...desktopBuildingFiles, ...desktopTerrainModels, ...desktopObjectiveModels, ...desktopShipFiles,
+  ...desktopBuildingFiles, ...desktopTerrainModels, ...desktopObjectiveModels, ...desktopCargoModels, ...desktopShipFiles,
 ];
 
 export function authoredDesktopModel(file: string) {
@@ -242,5 +249,6 @@ export function authoredDesktopModel(file: string) {
 
 export function authoredDesktopSource(file: string) {
   return authoredDesktopModel(file) ?? desktopTerrainModels.find(entry => entry.file === file)
-    ?? desktopObjectiveModels.find(entry => entry.file === file);
+    ?? desktopObjectiveModels.find(entry => entry.file === file)
+    ?? desktopCargoModels.find(entry => entry.file === file);
 }
