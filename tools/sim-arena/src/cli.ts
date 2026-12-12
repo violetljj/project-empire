@@ -1,9 +1,10 @@
-import { AGE_ORDER, type ResourceBundle } from '@empire/contracts';
-import { compareBaseline } from './compare.js';
+import type { AgeId, ResourceBundle } from '@empire/contracts';
+import { parseArgs } from 'node:util';
+import { extractFixture, extractSample, timingPath } from './trace.js';
 import type { MatchOutput } from './match.js';
-import { help, options } from './options.js';
+import type { options } from './options.js';
 import { runFixtures } from './pool.js';
-import { buildReport, buildTimings, formatAgeArrival, standingsTable, timingPath, writeReport, type ArenaReport } from './report.js';
+import type { ArenaReport, formatAgeArrival } from './report.js';
 
 type Config = NonNullable<ReturnType<typeof options>>;
 
@@ -11,7 +12,7 @@ function resources(bundle: ResourceBundle): string {
   return `F=${bundle.food} W=${bundle.wood} G=${bundle.gold} S=${bundle.stone}`;
 }
 
-function showDuel(match: MatchOutput, config: Config): void {
+function showDuel(match: MatchOutput, config: Config, ages: readonly AgeId[]): void {
   const { result, seatA, timing } = match;
   const winner = result.winner === undefined ? 'draw' : result.winner === seatA ? 'A' : 'B';
   const status = match.verified ? 'OK [100% DETERMINISTIC]' : '[unverified]';
@@ -20,7 +21,7 @@ function showDuel(match: MatchOutput, config: Config): void {
     `${result.mode}=${winner}` + (match.finishTick === null ? '' : ` finishTick=${match.finishTick}`));
   for (const p of match.telemetry.players) {
     const isA = p.playerId === seatA;
-    const arrivals = AGE_ORDER.slice(1).flatMap(age => {
+    const arrivals = ages.slice(1).flatMap(age => {
       const tick = p.ageArrivalTicks[age];
       return tick === null ? [] : [`${age}@${tick - 1}`]; // Legacy console uses the event's zero-based tick.
     });
@@ -39,7 +40,7 @@ function showProfile(match: MatchOutput): void {
     `step total=${profile.stepTotalMs.toFixed(2)}ms, p95=${profile.p95TickMs.toFixed(3)}ms, max=${profile.maxTickMs.toFixed(3)}ms | step ticks/s [${windows}]`);
 }
 
-function showSummary(report: ArenaReport): void {
+function showSummary(report: ArenaReport, formatArrival: typeof formatAgeArrival): void {
   const { matches, decisive, timed, decisiveWinsByReason, ageArrivals } = report.global;
   const finished = decisive.a + decisive.b + decisive.draws;
   const reasons = { conquest: 0, sacred_sites: 0, wonder: 0, relics: 0, ...decisiveWinsByReason };
@@ -49,15 +50,42 @@ function showSummary(report: ArenaReport): void {
   console.log(`[sim-arena] Unfinished at time limit ${timed.a + timed.b + timed.draws}/${matches}: ` +
     `A led=${timed.a}, B led=${timed.b}, tied=${timed.draws} (engine score).`);
   for (const [side, ages] of Object.entries(ageArrivals)) {
-    console.log(`[sim-arena] ${side.toUpperCase()} mean age arrival: feudal ${formatAgeArrival(ages.feudal, matches)}, ` +
-      `castle ${formatAgeArrival(ages.castle, matches)}, imperial ${formatAgeArrival(ages.imperial, matches)}.`);
+    console.log(`[sim-arena] ${side.toUpperCase()} mean age arrival: feudal ${formatArrival(ages.feudal, matches)}, ` +
+      `castle ${formatArrival(ages.castle, matches)}, imperial ${formatArrival(ages.imperial, matches)}.`);
   }
 }
 
 async function main(): Promise<void> {
+  if (process.argv.slice(2).some(arg => arg === '--extract' || arg.startsWith('--extract='))) {
+    const { values } = parseArgs({ options: {
+      extract: { type: 'string' }, fixture: { type: 'string' }, tick: { type: 'string' },
+    } });
+    const index = Number(values.fixture);
+    if (!values.extract || !values.fixture?.trim() || !Number.isSafeInteger(index) || index < 0) {
+      throw new Error('Use --extract FILE.json.gz --fixture INDEX [--tick N]');
+    }
+    const file = values.extract, companion = timingPath(file);
+    if (values.tick === undefined) console.log(JSON.stringify(extractFixture(file, companion, index)));
+    else {
+      const tick = Number(values.tick);
+      if (!values.tick.trim() || !Number.isSafeInteger(tick) || tick < 0) throw new Error('Invalid --tick');
+      console.log(JSON.stringify(extractSample(file, companion, index, tick)));
+    }
+    return;
+  }
+  // Indexed reads above need neither the content pack nor the simulation.
+  const { options, help } = await import('./options.js');
   const config = options(process.argv.slice(2));
   if (!config) { console.log(help); return; }
+  const { AGE_ORDER } = await import('@empire/contracts');
+  const { buildReport, buildTimings, formatAgeArrival, standingsTable, writeReport } = await import('./report.js');
   const { jobs, workers, tournament, difficultyA, difficultyB } = config;
+  for (const job of jobs) {
+    // Standings and console summaries consume only the final census. Counters
+    // and replay validation still run on every step in all output modes.
+    job.samplePolicy = !config.json ? 'final' : config.compact ? 'compact' : 'all';
+    job.compressReplay = config.compact;
+  }
   const count = jobs.length;
   const verification = config.verification === 'all' ? 'independent AI rerun + AI-off command replay' :
     config.verification === 'first' ? 'independent AI rerun + AI-off command replay on first fixture' : 'live only';
@@ -81,17 +109,17 @@ async function main(): Promise<void> {
   const timings = buildTimings(matches, workers, performance.now() - started);
   const report = buildReport(matches, config);
   const { verified, verifiedCheckpoints } = report.global;
-  showSummary(report);
+  showSummary(report, formatAgeArrival);
   const withoutHistory = jobs.filter(job => !job.verify && !job.dumpReplay).length;
   if (withoutHistory) console.log(`[sim-arena] Replay history disabled for ${withoutHistory}/${count} fixtures: 0 checkpoints, final state hash retained.`);
-  if (config.compare) console.log(compareBaseline(config.compare, report, timings));
+  if (config.compare) console.log((await import('./compare.js')).compareBaseline(config.compare, report, timings));
   console.log('[sim-arena] Decisive = wins-losses-draws; timed = leads-trails-ties. Both rates use all games. ' +
     'Ages = mean m:ss among arrivals (reached/played, %).');
   console.table(standingsTable(report, config.civIds));
   if (tournament) {
     console.log(`[sim-arena] AI reruns ${verified}/${count}; AI-off replays ${verified}/${count}; verified checkpoints per pass ${verifiedCheckpoints}.`);
   } else {
-    for (const match of matches) showDuel(match, config);
+    for (const match of matches) showDuel(match, config, AGE_ORDER);
   }
   if (config.profile) for (const match of matches) showProfile(match);
   for (const match of matches) if (match.replayPath) console.log(`[sim-arena] Replay #${match.index + 1}: ${match.replayPath}`);

@@ -11,7 +11,7 @@ export const help = `pnpm sim:arena [--matches N] [--ticks N] [--seed N] [--work
   --civA CIV --civB CIV or --mirror-civ CIV. One pinned civilization is supported.
   --round-robin: all civilizations in both seats; --matches repeats the entire circuit.
   Civ comparisons default to standard vs standard. One explicit level sets both.
-  --workers N: default min(availableParallelism() - 2, matches, 16), minimum 1. Use 1 for serial.
+  --workers N: default min(availableParallelism() - 2, matches, 8), minimum 1. Use 1 for serial.
   --fast: one live pass. --verify-replay all|first|none overrides this (default all).
   --template ID|all: cycle templates by map seed, keeping return legs on the same map.
   --size N: square map, 48..256 tiles. --sample-every N: game ticks, default 600.
@@ -19,6 +19,8 @@ export const help = `pnpm sim:arena [--matches N] [--ticks N] [--seed N] [--work
   --stop-on-gameover / --no-stop-on-gameover: end on victory; enabled by default with --fast.
   --profile: map generation, engine.step total, p95/max tick and 600-tick throughput windows.
   --json FILE: deterministic results and samples; adjacent .timing.json holds measured timings.
+  --compact: gzip report and replay dumps (adds .gz); --json FILE.json.gz also enables this.
+  --extract FILE.json.gz --fixture INDEX [--tick N]: read one zero-based fixture or an exact sample.
   --compare FILE: matched A/B results and throughput against a previous --json report.
   --dump-replay DIR: export replay:doctor documents. --dump-replay-on-loss filters to A losses and timeouts.`;
 
@@ -37,7 +39,7 @@ export function options(args: string[]) {
     civA: string, civB: string, 'round-robin': boolean, fast: boolean,
     'verify-replay': string, template: string, size: string, 'sample-every': string,
     'stop-on-gameover': boolean, 'no-stop-on-gameover': boolean, profile: boolean,
-    json: string, compare: string, 'dump-replay': string, 'dump-replay-on-loss': boolean,
+    json: string, compare: string, 'dump-replay': string, 'dump-replay-on-loss': boolean, compact: boolean,
     help: { type: 'boolean', short: 'h' },
   } });
   if (v.help) return;
@@ -55,6 +57,9 @@ export function options(args: string[]) {
     if (v[key] !== undefined && !v[key].trim()) throw new Error(`--${key} requires a path`);
   }
   if (v['dump-replay-on-loss'] && !v['dump-replay']) throw new Error('--dump-replay-on-loss requires --dump-replay DIR');
+  if (v.compact && !v.json && !v['dump-replay']) throw new Error('--compact needs --json or --dump-replay');
+  const compact = v.compact || v.json?.endsWith('.gz');
+  const json = compact && v.json && !v.json.endsWith('.gz') ? v.json + '.gz' : v.json;
   const registry = new ContentRegistry([BASE_CONTENT_PACK]);
   const civIds = [...registry.civilizations.keys()];
   const template = v.template ?? 'open_plains';
@@ -84,7 +89,7 @@ export function options(args: string[]) {
       difficultyA, difficultyB, sampleEvery, verify: verification === 'all' || (verification === 'first' && index === 0),
       stopOnGameover, profile, dumpReplay: v['dump-replay'], dumpReplayOnLoss: v['dump-replay-on-loss'] ?? false });
   }
-  const requested = v.workers === undefined ? Math.min(Math.max(1, availableParallelism() - 2), 16) : integer(v.workers, 'workers', 1);
-  return { jobs, workers: Math.min(requested, jobs.length), tournament, ticks, difficultyA, difficultyB, sampleEvery,
-    stopOnGameover, verification, profile, civIds, json: v.json, compare: v.compare };
+  const requested = v.workers === undefined ? Math.max(1, availableParallelism() - 2) : integer(v.workers, 'workers', 1);
+  return { jobs, workers: Math.min(requested, jobs.length, 8), tournament, ticks, difficultyA, difficultyB, sampleEvery,
+    stopOnGameover, verification, profile, civIds, json, compare: v.compare, compact };
 }

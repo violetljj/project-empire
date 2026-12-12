@@ -32,7 +32,7 @@ export function summarizeReplay(input: unknown): string {
   const stats = new Map(players.map(p => [p.playerId, playerStats()]));
   if (stats.size !== players.length) throw new Error('Duplicate player ID');
   const decisions: string[] = [];
-  let lastTick = -1;
+  let lastTick = (doc.finalTick ?? 0) - 1;
   for (const check of doc.checksums) lastTick = Math.max(lastTick, check.tick);
   for (const { tick, commands } of doc.commandLog.sort((a, b) => a.tick - b.tick)) {
     lastTick = Math.max(lastTick, tick);
@@ -53,7 +53,8 @@ export function summarizeReplay(input: unknown): string {
     `地图 ${cell(doc.mapTemplateId)}，种子 ${doc.seed}。` + (duration
       ? `已记录 tick 0–${lastTick}，共 ${seconds(duration)} 游戏秒。`
       : '录像未记录命令帧或校验帧。'),
-    'APM 按记录内每游戏分钟的指令条数计算。同 tick 的多条指令分别计数。最长空窗为连续无指令 tick，含开局和已记录的尾段。F9 导出的静默尾段可能晚于最后一条记录。', '',
+    'APM 按记录内每游戏分钟的指令条数计算。同 tick 的多条指令分别计数。最长空窗为连续无指令 tick，含开局和已记录的尾段。' +
+      (doc.finalTick === undefined ? '旧录像未标注结束时间，末条记录以后的静默时长未知。' : ''), '',
     '| 玩家 | 文明 | 总指令 | APM | 最长指令空窗 | 各指令条数 |',
     '|---|---|---:|---:|---|---|',
   ];

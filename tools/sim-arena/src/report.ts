@@ -1,8 +1,10 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { mkdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
-import { dirname, parse, resolve } from 'node:path';
+import { dirname, resolve } from 'node:path';
 import { AGE_ORDER, SIM_TPS, type AgeId, type ResourceBundle } from '@empire/contracts';
 import type { MatchOutput } from './match.js';
+import { timingPath, writeTrace } from './trace.js';
+export { timingPath };
 
 export interface ReportOptions {
   ticks: number;
@@ -200,12 +202,7 @@ export function buildTimings(matches: readonly MatchOutput[], workers: number, w
 
 export type ArenaTimings = ReturnType<typeof buildTimings>;
 
-export function timingPath(filename: string): string {
-  const { dir, name } = parse(resolve(filename));
-  return resolve(dir, `${name}.timing.json`);
-}
-
-export function reportDigest(data: string): string {
+export function reportDigest(data: string | Uint8Array): string {
   return createHash('sha256').update(data).digest('hex');
 }
 
@@ -214,10 +211,16 @@ export function writeReport(filename: string, report: ArenaReport, timings: Aren
   const companion = timingPath(main);
   const suffix = `.${randomUUID()}.tmp`;
   mkdirSync(dirname(main), { recursive: true });
-  const data = JSON.stringify(report, null, 2) + '\n';
   try {
-    writeFileSync(main + suffix, data);
-    writeFileSync(companion + suffix, JSON.stringify({ ...timings, reportSha256: reportDigest(data) }, null, 2) + '\n');
+    let evidence;
+    if (main.endsWith('.gz')) evidence = writeTrace(main + suffix, report);
+    else {
+      if (report.matches.some(match => match.telemetry.packed)) throw new Error('Packed samples require a .gz report');
+      const data = JSON.stringify(report, null, 2) + '\n';
+      writeFileSync(main + suffix, data);
+      evidence = { reportSha256: reportDigest(data) };
+    }
+    writeFileSync(companion + suffix, JSON.stringify({ ...timings, ...evidence }, null, 2) + '\n');
     renameSync(companion + suffix, companion);
     renameSync(main + suffix, main);
   } finally {

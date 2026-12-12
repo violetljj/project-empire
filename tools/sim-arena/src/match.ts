@@ -3,6 +3,8 @@ import { existsSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileS
 import { resolve } from 'node:path';
 import { performance } from 'node:perf_hooks';
 import { isDeepStrictEqual } from 'node:util';
+import { gzipSync, gunzipSync } from 'node:zlib';
+import type { SamplePolicy } from './trace.js';
 import type { AIDifficulty, ReplayDocument } from '@empire/contracts';
 import { BASE_CONTENT_PACK, ContentRegistry } from '@empire/data';
 import { generateStarterMap, SimEngine, type MatchPlayerConfig } from '@empire/sim';
@@ -25,6 +27,8 @@ export interface MatchJob extends Fixture {
   profile: boolean;
   dumpReplay?: string;
   dumpReplayOnLoss: boolean;
+  samplePolicy?: SamplePolicy;
+  compressReplay?: boolean;
 }
 
 export interface MatchTiming {
@@ -112,7 +116,7 @@ function stepProfile(durations: number[]): NonNullable<MatchTiming['profile']> {
   };
 }
 
-function dumpRecording(dir: string, index: number, engine: SimEngine, recording: ReplayDocument): string {
+function dumpRecording(dir: string, index: number, engine: SimEngine, recording: ReplayDocument, compact = false): string {
   // replay:doctor ends at the last command/checkpoint. Include quiet ticks after
   // the last periodic checksum, using the replay format's pre-increment tick label.
   const nextTick = engine.tick;
@@ -126,15 +130,16 @@ function dumpRecording(dir: string, index: number, engine: SimEngine, recording:
   }
   const json = JSON.stringify(recording) + '\n';
   const digest = createHash('sha256').update(json).digest('hex').slice(0, 16);
-  const path = resolve(dir, `match-${String(index + 1).padStart(4, '0')}-seed-${recording.seed}-${digest}.json`);
+  const path = resolve(dir, `match-${String(index + 1).padStart(4, '0')}-seed-${recording.seed}-${digest}.json${compact ? '.gz' : ''}`);
   mkdirSync(dir, { recursive: true });
   if (existsSync(path)) {
-    if (readFileSync(path, 'utf8') !== json) throw new Error(`Conflicting replay at ${path}`);
+    const existing = compact ? gunzipSync(readFileSync(path)).toString('utf8') : readFileSync(path, 'utf8');
+    if (existing !== json) throw new Error(`Conflicting replay at ${path}`);
     return path;
   }
   const temp = path + '.' + randomUUID() + '.tmp';
   try {
-    writeFileSync(temp, json);
+    writeFileSync(temp, compact ? gzipSync(json) : json);
     renameSync(temp, path);
   } finally {
     if (existsSync(temp)) unlinkSync(temp);
@@ -154,7 +159,7 @@ export function runMatch(job: MatchJob): MatchOutput {
   const mapgenMs = performance.now() - mapStart;
   const recordReplay = job.verify || Boolean(job.dumpReplay);
   const live = new SimEngine(registry, { seed, map, players, retainHistory: recordReplay });
-  const observer = new Telemetry(live, job.sampleEvery);
+  const observer = new Telemetry(live, job.sampleEvery, job.samplePolicy);
   const a = live.players.get(0)!;
   const b = live.players.get(1)!;
   const durations = job.profile ? [] as number[] : undefined;
@@ -187,7 +192,7 @@ export function runMatch(job: MatchJob): MatchOutput {
   const shouldDump = !job.dumpReplayOnLoss || result.mode === 'time-score' ||
     (result.winner !== undefined && result.winner !== seatA);
   const replayPath = job.dumpReplay && shouldDump && recording
-    ? dumpRecording(job.dumpReplay, index, live, recording) : undefined;
+    ? dumpRecording(job.dumpReplay, index, live, recording, job.compressReplay) : undefined;
   const profile = durations && stepProfile(durations);
   return {
     index, seed, civs, seatA, templateId, size, ticksPlayed, finishTick, victoryReason: gameOver?.reason,

@@ -1,6 +1,7 @@
 import { SIM_TPS, type AgeId, type EntityDef, type ResourceBundle } from '@empire/contracts';
 import type { SimEngine, SimEntity, SimPlayerState } from '@empire/sim';
 import { DepositCounter } from './statistics.js';
+import { PackedSamples, type SamplePolicy } from './trace.js';
 
 const resourceKeys = ['food', 'wood', 'gold', 'stone'] as const;
 const zeroResources = (): ResourceBundle => ({ food: 0, wood: 0, gold: 0, stone: 0 });
@@ -51,6 +52,8 @@ export interface PlayerTelemetry {
 export interface TelemetryResult {
   samples: Array<{ tick: number; players: PlayerTelemetry[] }>;
   players: PlayerTelemetry[];
+  /** CLI-only gzip members. Materialized reports still use the v1 samples array. */
+  packed?: ReturnType<PackedSamples['finish']>;
 }
 
 interface Counters {
@@ -113,12 +116,15 @@ interface UnitRecord {
 export class Telemetry {
   readonly income: DepositCounter;
   private readonly samples: TelemetryResult['samples'] = [];
+  private readonly packed?: PackedSamples;
+  private latest?: TelemetryResult['samples'][number];
   private readonly counters = new Map<number, Counters>();
   private readonly units = new Map<number, UnitRecord>();
   private readonly restoreStock: Array<() => void> = [];
   private highestId = 0;
 
-  constructor(engine: SimEngine, private readonly sampleEvery: number) {
+  constructor(engine: SimEngine, private readonly sampleEvery: number, private readonly policy: SamplePolicy = 'all') {
+    if (policy === 'compact') this.packed = new PackedSamples();
     this.income = new DepositCounter(engine);
     for (const player of engine.players.values()) {
       const income = zeroResources();
@@ -129,19 +135,21 @@ export class Telemetry {
       });
     }
     this.updateCounters(engine);
-    this.capture(engine);
+    if (policy !== 'final') this.capture(engine);
   }
 
   observe(engine: SimEngine): void {
     this.income.sample(engine);
     this.updateCounters(engine);
-    if (engine.tick % this.sampleEvery === 0) this.capture(engine);
+    if (this.policy !== 'final' && engine.tick % this.sampleEvery === 0) this.capture(engine);
   }
 
   finish(engine: SimEngine): TelemetryResult {
-    if (this.samples.at(-1)?.tick !== engine.tick) this.capture(engine);
+    if (this.latest?.tick !== engine.tick) this.capture(engine);
     for (const restore of this.restoreStock.splice(0)) restore();
-    return { samples: this.samples, players: this.samples.at(-1)!.players };
+    const result: TelemetryResult = { samples: this.samples, players: this.latest!.players };
+    if (this.packed) result.packed = this.packed.finish();
+    return result;
   }
 
   private updateCounters(engine: SimEngine): void {
@@ -205,7 +213,9 @@ export class Telemetry {
       const category = this.units.get(e.id)?.armyType;
       if (category) side.counts[category]++;
     }
-    this.samples.push({ tick: engine.tick, players: players.map(p => this.snapshot(p, totals.get(p.playerId)!, engine.tick)) });
+    this.latest = { tick: engine.tick, players: players.map(p => this.snapshot(p, totals.get(p.playerId)!, engine.tick)) };
+    if (this.packed) this.packed.push(this.latest);
+    else this.samples.push(this.latest);
   }
 
   private snapshot(p: SimPlayerState, totals: ReturnType<typeof census>, tick: number): PlayerTelemetry {

@@ -15,6 +15,8 @@ export interface BatchConfig {
   difficulty: AIDifficulty;
 }
 
+export type SquadConfig = Pick<BatchConfig, 'mode' | 'units' | 'hp' | 'budget' | 'seed' | 'ticks' | 'untilVictory'>;
+
 export interface ActiveMatch { index: number; seed: number; tick: number }
 
 export const outcomes = ['a', 'b', 'draw', 'limitA', 'limitB', 'limitDraw'] as const;

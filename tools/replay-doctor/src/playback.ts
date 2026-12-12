@@ -36,10 +36,10 @@ export function prepare(input: unknown) {
 
 /** A damaged recording still needs a useful first bad tick. Prefer the kernel with the longest
  * matching checkpoint prefix; an exact match can be returned immediately. */
-export async function prepareCompatible(input: unknown): Promise<Recording> {
+async function selectSimulation(input: unknown): Promise<{ rec: Recording; matched?: SimEngine }> {
   const rec = prepare(input);
   const versions = candidateVersions(rec.doc.simulationVersion, !!rec.checks.length);
-  if (versions.length === 1) return { ...rec, rules: await loadSimulation(versions[0]!) };
+  if (versions.length === 1) return { rec: { ...rec, rules: await loadSimulation(versions[0]!) } };
   let best: Recording | undefined;
   let bestPrefix = -1;
   for (const version of versions) {
@@ -52,13 +52,17 @@ export async function prepareCompatible(input: unknown): Promise<Recording> {
         if ((setupHashes.get(engine)?.[check.tick] ?? recordedHash(engine)) !== check.stateHash) break;
         prefix++;
       }
-      if (prefix === rec.checks.length) return attempt;
+      if (prefix === rec.checks.length) return { rec: attempt, matched: engine };
       if (prefix > bestPrefix) { best = attempt; bestPrefix = prefix; }
     } catch (error) {
       if (!best && version === versions.at(-1)) throw error;
     }
   }
-  return best ?? rec;
+  return { rec: best ?? rec };
+}
+
+export async function prepareCompatible(input: unknown): Promise<Recording> {
+  return (await selectSimulation(input)).rec;
 }
 
 export function createEngine(doc: ReplayDocument, orders = prepare(doc).orders, through = Infinity, rules: ReplaySimulation = currentSimulation) {
@@ -94,82 +98,81 @@ function recordedHash(engine: SimEngine) {
   } finally { engine.tick = nextTick; }
 }
 
-// Bisect the equality of whole ranges. Equal end hashes do not imply equal
-// histories: a changed order can be cancelled before the next checkpoint.
-function firstMismatch(left: ArrayLike<number>, right: ArrayLike<number>) {
-  const equal = (from: number, to: number) => {
-    for (let i = from; i < to; i++) if (left[i] !== right[i]) return false;
-    return true;
-  };
-  let lo = 0, hi = left.length;
-  if (equal(lo, hi)) return -1;
-  while (hi - lo > 1) {
-    const mid = lo + Math.floor((hi - lo) / 2);
-    if (equal(lo, mid)) lo = mid;
-    else hi = mid;
-  }
-  return lo;
+interface Verification {
+  checked: number;
+  mismatches: number;
+  first?: { tick: number; stateHash: number; actual: number; previous?: number };
 }
 
-function finishVerification(rec: Recording, engine: SimEngine, actual: number[]) {
-  for (const check of rec.checks.slice(actual.length)) {
-    advance(engine, rec, check.tick);
-    actual.push(setupHashes.get(engine)?.[check.tick] ?? recordedHash(engine));
+const progress = (checked = 0): Verification => ({ checked, mismatches: 0 });
+type FailureContext = (engine: SimEngine, rec: Recording, tick: number, previous?: number) => void;
+
+function account(rec: Recording, result: Verification, actual: number): void {
+  const index = result.checked++;
+  const expected = rec.checks[index]!;
+  if (expected.stateHash === actual) return;
+  result.mismatches++;
+  result.first ??= { ...expected, actual, previous: rec.checks[index - 1]?.tick };
+}
+
+function finishVerification(rec: Recording, engine: SimEngine, result: Verification, capture?: FailureContext) {
+  while (result.checked < rec.checks.length) {
+    const { tick } = rec.checks[result.checked]!;
+    advance(engine, rec, tick);
+    account(rec, result, setupHashes.get(engine)?.[tick] ?? recordedHash(engine));
+    if (capture && result.first) {
+      // Sandbox bootstrap can advance past a failed setup tick; only that
+      // exceptional case needs a second world to recover the exact fields.
+      capture(engine.tick === tick + 1 ? engine : engineAt(rec, tick), rec, tick, result.first.previous);
+      capture = undefined;
+    }
   }
   advance(engine, rec, rec.lastTick);
-  const index = firstMismatch(rec.checks.map(c => c.stateHash), actual);
-  const first = rec.checks[index];
-  return {
-    checked: actual.length,
-    mismatches: actual.filter((hash, i) => hash !== rec.checks[i]!.stateHash).length,
-    first: first ? { ...first, actual: actual[index]!, previous: rec.checks[index - 1]?.tick } : undefined,
-  };
+  return result;
 }
 
 export function verify(rec: Recording) {
-  return finishVerification(rec, createEngine(rec.doc, rec.orders, Infinity, rec.rules), []);
+  return finishVerification(rec, createEngine(rec.doc, rec.orders, Infinity, rec.rules), progress());
 }
 
-function sample(rec: Recording, engine: SimEngine, actual: number[], tick: number) {
+/** A perfect legacy version probe has already replayed and checked the whole
+ * recorded prefix. Continue *that engine* through the quiet tail. No cache;
+ * ambiguous or damaged inputs are still checked completely on the best kernel. */
+export async function inspectRecording(input: unknown, capture?: FailureContext) {
+  const { rec, matched } = await selectSimulation(input);
+  const engine = matched ?? createEngine(rec.doc, rec.orders, Infinity, rec.rules);
+  const verified = finishVerification(rec, engine, progress(matched ? rec.checks.length : 0), capture);
+  return { rec, verified };
+}
+
+function sample(rec: Recording, engine: SimEngine, result: Verification, tick: number) {
   let hash = setupHashes.get(engine)?.[tick];
   if (hash === undefined) {
     engine.step(rec.orders.get(tick));
     hash = recordedHash(engine);
   }
-  while (rec.checks[actual.length]?.tick === tick) actual.push(hash);
+  while (rec.checks[result.checked]?.tick === tick) account(rec, result, hash);
   return hash;
 }
 
-function firstFork(a: Recording, b: Recording, left: SimEngine, right: SimEngine, actualA: number[], actualB: number[]) {
+function firstFork(a: Recording, b: Recording, left: SimEngine, right: SimEngine, actualA: Verification, actualB: Verification) {
   const initialA = (left.tick ? engineAt(a, -1) : left).computeStateHash();
   const initialB = (right.tick ? engineAt(b, -1) : right).computeStateHash();
   if (initialA !== initialB) return { tick: 0, initial: true, leftHash: initialA, rightHash: initialB };
   const end = Math.min(a.lastTick, b.lastTick);
-  let start = 0;
-  const boundaries = [...new Set([...a.checks, ...b.checks].map(c => c.tick)
-    .filter(t => t >= start && t <= end).concat(end))].sort((x, y) => x - y);
-  for (const boundary of boundaries) {
-    while (start <= boundary) {
-      // Cap memory even for third-party documents with very sparse hashes.
-      const len = Math.min(boundary - start + 1, 256);
-      const ha = new Uint32Array(len), hb = new Uint32Array(len);
-      for (let i = 0; i < len; i++) {
-        ha[i] = sample(a, left, actualA, start + i);
-        hb[i] = sample(b, right, actualB, start + i);
-      }
-      const index = firstMismatch(ha, hb);
-      if (index >= 0) {
-        return { tick: start + index, initial: false, leftHash: ha[index]!, rightHash: hb[index]! };
-      }
-      start += len;
-    }
+  // Compare as we step: a transient divergence can disappear even before the
+  // following checkpoint. After a fork, both passes still verify every checksum.
+  for (let tick = 0; tick <= end; tick++) {
+    const leftHash = sample(a, left, actualA, tick);
+    const rightHash = sample(b, right, actualB, tick);
+    if (leftHash !== rightHash) return { tick, initial: false, leftHash, rightHash };
   }
 }
 
 export function compare(a: Recording, b: Recording) {
   // Run two independent engines even with identical inputs: determinism is under test.
   const left = createEngine(a.doc, a.orders, Infinity, a.rules), right = createEngine(b.doc, b.orders, Infinity, b.rules);
-  const actualA: number[] = [], actualB: number[] = [];
+  const actualA = progress(), actualB = progress();
   const fork = firstFork(a, b, left, right, actualA, actualB);
   const verifiedA = finishVerification(a, left, actualA);
   const verifiedB = finishVerification(b, right, actualB);
@@ -179,4 +182,22 @@ export function compare(a: Recording, b: Recording) {
   const hash = (e: SimEngine) => fork.initial ? e.computeStateHash() : recordedHash(e);
   const reproduced = hash(atA) === fork.leftHash && hash(atB) === fork.rightHash;
   return { verifiedA, verifiedB, split: { ...fork, left: atA, right: atB, reproduced } };
+}
+
+/** First changed input, not necessarily the cause of a state divergence.
+ * An ignored or redundant order is still valuable evidence. Command bundles
+ * may be unsorted, or split between multiple entries at the same tick. */
+export function firstChangedOrder(a: Recording, b: Recording) {
+  let tick = Infinity;
+  for (const [t, commands] of a.orders) {
+    if (t < tick && !isDeepStrictEqual(commands, b.orders.get(t) ?? [])) tick = t;
+  }
+  for (const [t, commands] of b.orders) {
+    if (t < tick && commands.length && !a.orders.has(t)) tick = t;
+  }
+  if (!Number.isFinite(tick)) return;
+  const left = a.orders.get(tick) ?? [], right = b.orders.get(tick) ?? [];
+  let slot = 0;
+  while (slot < left.length && slot < right.length && isDeepStrictEqual(left[slot], right[slot])) slot++;
+  return { tick, slot, left: left[slot], right: right[slot] };
 }

@@ -33,3 +33,10 @@ it('handles empty coverage, same-tick orders and a long opening gap without repl
   expect(report).toContain('set_player_autopilot × 2');
   expect(report).toContain('托管期间自动决策由回放重建');
 });
+
+it('includes the recorded quiet tail in APM and idle periods', () => {
+  const report = summarizeReplay({ ...doc, finalTick: 1200,
+    commandLog: [{ tick: 0, commands: [{ type: 'set_economic_policy', policyId: 'farm', playerId: 0 }] }],
+    checksums: [{ tick: 100, stateHash: 0 }] });
+  expect(report).toContain('| 1 | 1.00 | 59.95 秒（tick 1–1199）');
+});

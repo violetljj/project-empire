@@ -6,7 +6,7 @@ import { baselineRegistry, fight } from '../matchups.js';
 import { chooseForce } from '../force.js';
 import { formation } from './deployment.js';
 import { planFixture } from './fixture.js';
-import type { ActiveMatch, BatchConfig, BatchResult } from './types.js';
+import type { ActiveMatch, BatchConfig, BatchResult, SquadConfig } from './types.js';
 
 function configuredRegistry(hp: Record<string, number>): ContentRegistry {
   const registry = new ContentRegistry([BASE_CONTENT_PACK]);
@@ -27,7 +27,7 @@ function outcome(aAdvantage: number, timed: boolean): BatchResult['outcome'] {
   return timed ? 'limitDraw' : 'draw';
 }
 
-export function makeEngineRunner(config: BatchConfig): (index: number) => BatchResult {
+export function makeEngineRunner(config: SquadConfig): (index: number) => BatchResult {
   const ticks = config.ticks;
   if (ticks === null || config.untilVictory) throw new Error('小队交战需要固定 tick 上限');
   const registry = configuredRegistry(config.hp);
