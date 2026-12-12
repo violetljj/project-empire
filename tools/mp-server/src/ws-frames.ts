@@ -1,7 +1,7 @@
 import { isUtf8 } from 'node:buffer';
 
 // Bound per-peer allocation before accepting a declared frame or appending a fragment.
-const MAX_MESSAGE_BYTES = 1024 * 1024;
+export const MAX_MESSAGE_BYTES = 1024 * 1024;
 
 export class FrameError extends Error {
   constructor(readonly closeCode: number) {
