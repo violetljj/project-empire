@@ -286,10 +286,17 @@ impl Territory {
             .values()
             .filter_map(|s| remaining(s.diplomatic_ticks, diplomatic_hold))
             .min();
-        let control = self.regions.iter().filter(|r| {
-            r.controller
-                .is_some_and(|seat| sovereign(world, seat) == viewer)
-        });
+        // Match the victory comparison above. Rounding each occupation (or
+        // the total) before projecting it to the HUD can hide a live win.
+        let control: i32 = self
+            .regions
+            .iter()
+            .filter(|r| {
+                r.controller
+                    .is_some_and(|seat| sovereign(world, seat) == viewer)
+            })
+            .map(|r| r.control_value(self.config.occupation.occupied_value_permille))
+            .sum();
         Some(HegemonyProgress {
             economy: HegemonyProgressEconomy {
                 guarded_trade_routes: own.map_or(0, |s| s.guarded_routes),
@@ -299,12 +306,8 @@ impl Territory {
                 countdown_ticks: economy_clock,
             },
             diplomacy: HegemonyProgressDiplomacy {
-                controlled_regions: (control
-                    .map(|r| {
-                        i64::from(r.control_value(self.config.occupation.occupied_value_permille))
-                    })
-                    .sum::<i64>()
-                    / 1000) as i32,
+                controlled_region_milli: Some(control),
+                controlled_regions: control / 1000,
                 total_regions: self.regions.len() as i32,
                 threshold_met: diplomacy_clock.is_some(),
                 countdown_ticks: diplomacy_clock,

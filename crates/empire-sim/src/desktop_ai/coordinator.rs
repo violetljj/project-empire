@@ -187,8 +187,11 @@ impl Coordinator {
                         view.desktop_city = economy::observe(world, &view);
                     }
                     if ready.military
-                        && !ready.economy
-                        && recruitment::should_recruit(view.tick, owner, profile)
+                        && profile.muster_due(
+                            view.tick,
+                            owner,
+                            world.delegation.view(owner, configured_ai).economy,
+                        )
                     {
                         view.desktop_recruits = recruitment::observe(world, &view);
                     }
@@ -214,8 +217,10 @@ impl Coordinator {
                                 || rules.mechanics.district.is_some()
                                 || rules.mechanics.rail.is_some()
                         });
-                    (specialist || seat.hegemony.needs_late_reconnaissance(&view))
-                        .then(|| world.visible_region_blockers(owner).collect::<Vec<_>>())
+                    (specialist
+                        || profile.patrol_active(&view)
+                        || seat.hegemony.needs_late_reconnaissance(&view))
+                    .then(|| world.visible_region_blockers(owner).collect::<Vec<_>>())
                 } else {
                     None
                 };

@@ -171,10 +171,22 @@ pub(super) fn decide(
         .hegemony_progress
         .as_ref()
         .is_some_and(|progress| progress.diplomacy.controlled_regions >= 2);
-    let trade_priority = policy.route == Route::Economy
+    // An enemy's long territorial clock need not freeze civilian trade. Keep
+    // the field army on interception, and never guard a merely prospective road.
+    let public_trade = policy.route == Route::Diplomacy
         && !hegemony.conquest_only
+        && !protect_home
+        && view.tick >= policy.mobilize_ticks
+        && view.treaty_remaining_ticks <= 0
+        && view.military_delegated
+        && (!intent.intercept || intent.route == Some(Route::Diplomacy))
+        && view.visible_attackers.is_empty()
+        && has_trade_territory;
+    let trade_priority = !hegemony.conquest_only
         && has_trade_territory
-        && (intent.is_stockpiling() || hegemony.trade.has_lane());
+        && (policy.route == Route::Economy
+            && (intent.is_stockpiling() || hegemony.trade.has_lane())
+            || public_trade && !intent.intercept && hegemony.trade.in_service(view));
     if trade_priority {
         // The economy deputy runs local commercial loops. Reuse its carts,
         // but give one planner control of trade orders during the route plan.
@@ -215,15 +227,19 @@ pub(super) fn decide(
                     .hegemony_progress
                     .as_ref()
                     .is_some_and(|progress| progress.economy.guarded_trade_routes > 0));
-        if (visible_blockers.is_some() || intent.stalled)
-            && !hegemony.conquest_only
-            && !protected_lane
-        {
+        // A patrol retains its members between reviews. Drop the claim before
+        // it can filter the army's latest interception or home-defence order.
+        if intent.intercept || protected_lane || !view.visible_attackers.is_empty() {
+            hegemony.expedition.stand_down();
+        } else if (visible_blockers.is_some() || intent.stalled) && !hegemony.conquest_only {
+            let patrol = profile.patrol_delay.filter(|_| {
+                profile.patrol_active(view) && !trade_priority && !intent.is_stockpiling()
+            });
             hegemony.expedition.plan(
                 view,
-                policy.stalemate_ticks,
+                patrol.unwrap_or(policy.stalemate_ticks),
                 &mut commands,
-                intent.settle_frontier || intent.stalled,
+                patrol.is_some() || intent.settle_frontier || intent.stalled,
                 seat.home_defense.reserved(),
                 visible_blockers.unwrap_or_default(),
             );
@@ -249,7 +265,7 @@ pub(super) fn decide(
         && view.tick >= hegemony.next_economic_order
     {
         hegemony.next_economic_order = view.tick.saturating_add(120);
-        if intent.is_stockpiling() || trade_priority {
+        if intent.is_stockpiling() || trade_priority || public_trade {
             hegemony.trade.plan(
                 view,
                 policy,

@@ -96,7 +96,7 @@ impl Orders {
     ) -> Vec<SimCommand> {
         let stocks = intent.is_stockpiling();
         if view.treaty_remaining_ticks > 0
-            || intent.route.is_none() && intent.rival.is_none()
+            || intent.route.is_none() && intent.rival.is_none() && !field.trade_priority
             || !stocks && !intent.intercept && threatened_town(view).is_some()
         {
             self.issued.clear();
@@ -147,6 +147,10 @@ impl Orders {
                 &mut result,
                 &mut issued,
             );
+            if intent.route.is_none() && intent.rival.is_none() {
+                self.claimed = result.claimed;
+                return result.commands;
+            }
         }
         if stocks
             && has_trade_territory

@@ -261,6 +261,9 @@ export const HegemonyProgressSchema = z.object({
     countdownTicks: z.number().int().nonnegative().optional(),
   }),
   diplomacy: z.object({
+    /** Aggregate control credit in thousandths of a region, including vassals.
+     * Older snapshots carried only the floored count below. */
+    controlledRegionMilli: z.number().int().nonnegative().optional(),
     controlledRegions: z.number().int().nonnegative(),
     totalRegions: z.number().int().positive(),
     thresholdMet: z.boolean(),

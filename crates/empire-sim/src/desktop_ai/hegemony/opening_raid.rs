@@ -28,6 +28,8 @@ pub(super) struct OpeningRaid {
     next_review: u32,
     next_muster: u32,
     dispatched: bool,
+    last_balance: i32,
+    recent_raid: Option<(u32, u32)>,
 }
 
 impl OpeningRaid {
@@ -124,7 +126,20 @@ impl OpeningRaid {
         riders.truncate(MAX_RAIDERS);
         self.members = riders.iter().map(|rider| rider.id).collect();
         let Some(lead) = riders.first() else { return };
-        if view.tick < self.next_review {
+        // A second hit on the same site during its cooldown pays nothing.
+        // React on the first city beat after a gain, using only our own
+        // balance and the lead rider's visible target (never the enemy ledger).
+        let balance = view
+            .desktop_city
+            .as_ref()
+            .and_then(|c| c.mechanics.as_ref())
+            .map_or(0, |m| m.plunder_balance);
+        let gained = balance > self.last_balance;
+        self.last_balance = balance;
+        if gained {
+            self.recent_raid = lead.target_entity_id.map(|id| (id, view.tick));
+        }
+        if !gained && view.tick < self.next_review {
             return;
         }
         self.next_review = view.tick.saturating_add(RAID_REVIEW_TICKS);
@@ -166,7 +181,14 @@ impl OpeningRaid {
                 .any(|(at, radius)| distance(at, position) <= i64::from(*radius).pow(2))
         };
         if view.treaty_remaining_ticks == 0
-            && let Some(target) = raid_target(view, rule, lead, diplomacy_delegated, covered)
+            && let Some(target) = raid_target(
+                view,
+                rule,
+                lead,
+                diplomacy_delegated,
+                covered,
+                self.recent_raid,
+            )
         {
             let enemy = view
                 .diplomacy
@@ -223,6 +245,8 @@ impl OpeningRaid {
                 (view.map_width - x - 1, view.map_height - y - 1)
             });
         if let Some(target) = scout::frontier(view, scout::tile(&at), toward, &self.visited) {
+            // Even a scout lost before sighting a farm needs a replacement.
+            self.dispatched = true;
             self.survey = Some((target.clone(), view.tick.saturating_add(SCOUT_TRIAL_TICKS)));
             orders.push(SimCommand::Move {
                 player_id,
@@ -243,6 +267,7 @@ fn raid_target<'a>(
     lead: &VisibleEntityView,
     diplomacy_delegated: bool,
     covered: impl Fn(&Vec2i) -> bool,
+    recent_raid: Option<(u32, u32)>,
 ) -> Option<&'a VisibleEntityView> {
     view.visible_enemies
         .iter()
@@ -270,11 +295,24 @@ fn raid_target<'a>(
         })
         .min_by_key(|actor| {
             let at = point(actor);
+            let range = distance(&point(lead), &at);
+            let cooling = recent_raid.is_some_and(|(id, tick)| {
+                id == actor.id
+                    && rule.rewards.iter().any(|reward| {
+                        reward.trigger == PlunderMechanicRewardsTrigger::RaidResource
+                            && reward.target_def_ids.contains(&actor.def_id)
+                            && view.tick.saturating_sub(tick)
+                                < reward.per_target_cooldown_ticks as u32
+                    })
+            });
             (
-                lead.target_entity_id != Some(actor.id),
                 covered(&at),
+                // Rotate locally rather than abandoning a near-finished site
+                // or running across town for another raid.
+                actor.hp > 25 && (cooling || range > 5000_i64.pow(2)),
+                lead.target_entity_id != Some(actor.id),
                 actor.hp > 25,
-                distance(&point(lead), &at),
+                range,
                 actor.id,
             )
         })

@@ -192,6 +192,22 @@ fn trade_leg(world: &mut World, cart: u32, home: u32, remote: u32, leg: &str, x:
 }
 
 #[test]
+fn diplomatic_clock_and_display_agree_at_a_fractional_boundary() {
+    for (target, expected) in [(500, true), (501, false)] {
+        let (mut engine, _) = fixture(json!({"occupiedValuePermille":500,"hegemony":{
+            "minRegionPermille":target,"diplomaticHoldTicks":80}}));
+        spawn(engine.world_mut(), "spearman", 0, 6, 14);
+        spawn(engine.world_mut(), "spearman", 0, 18, 14);
+        advance(&mut engine, 5);
+        let score = engine.world().hegemony_progress(0).unwrap().diplomacy;
+        assert_eq!(score.controlled_region_milli, Some(1500));
+        assert_eq!(score.total_regions, 3);
+        assert_eq!(score.threshold_met, expected);
+        assert_eq!(score.countdown_ticks.is_some(), expected);
+    }
+}
+
+#[test]
 fn two_half_weight_districts_and_distinct_completed_trade_routes_meet_their_thresholds() {
     let (mut engine, registry) = fixture(json!({"occupiedValuePermille":500,"hegemony":{
         "minRegionPermille":666,"diplomaticHoldTicks":80,
@@ -217,6 +233,7 @@ fn two_half_weight_districts_and_distinct_completed_trade_routes_meet_their_thre
         "two carts on the same half-valued route are not two routes"
     );
     assert_eq!(first_score.diplomacy.controlled_regions, 1);
+    assert_eq!(first_score.diplomacy.controlled_region_milli, Some(1500));
     assert!(!first_score.diplomacy.threshold_met);
     spawn(engine.world_mut(), "spearman", 0, 30, 14);
     trade_leg(engine.world_mut(), second, home, other, "to_remote", 6);
@@ -230,6 +247,7 @@ fn two_half_weight_districts_and_distinct_completed_trade_routes_meet_their_thre
     assert_eq!(score.economy.guarded_trade_routes, 1);
     assert_eq!(score.economy.held_ticks, 1);
     assert_eq!(score.diplomacy.controlled_regions, 2);
+    assert_eq!(score.diplomacy.controlled_region_milli, Some(2000));
     assert!(score.diplomacy.threshold_met);
     let mut resumed = Engine::from_save(registry, engine.capture_save().unwrap()).unwrap();
     engine.step(&[]);

@@ -552,9 +552,9 @@ function render(next) {
 }
 
 for (const k of ['food', 'wood', 'gold', 'stone', 'pop']) $(`ico-${k}`).innerHTML = hudIcon(k);
-const city = createCity({ hudIcon, esc, put, putHtml });
+const city = createCity({ hudIcon, esc, put, putHtml, send });
 const forecast = createForecast({ esc, putHtml });
-const hegemony = createHegemony({ esc, onLayout: () => requestAnimationFrame(publish) });
+const hegemony = createHegemony({ esc, send, onLayout: () => requestAnimationFrame(publish) });
 const mechanics = createMechanics({ esc, send, onLayout: () => requestAnimationFrame(publish), icon: (set, name) => generated(set, name, 'hud-svg') });
 const diplomacy = createDiplomacy({ esc, send, onLayout: () => requestAnimationFrame(publish),
   crest: civ => (has('identity', civ) ? generated('identity', civ, 'civ-crest-svg') : hudIcon('shield', 'civ-crest-svg')) });
@@ -677,6 +677,12 @@ document.addEventListener('focusin', e => { if (typing(e.target)) send({ type: '
   demos['demo-hegemony-own'] = { ...demos['demo-hegemony'], hegemony: { ...heg, clocks: [{ playerId: 0, civ: '神盾王国', relation: 'own', economy: 5_020 }] },
     hegemonyProgress: { economy: { guardedTradeRoutes: 3, wealth: 21_960, heldTicks: 2_180 }, diplomacy: { controlledRegions: 4, totalRegions: 8 } } };
   demos['demo-hegemony-quiet'] = { ...demos['demo-hegemony'], hegemony: { ...heg, clocks: [] } };
+  demos['demo-hegemony-border'] = { ...demos['demo-hegemony'], playerId: 0,
+    hegemony: { targets: { routes: 1, wealth: 14000, economyHold: 2400, regionPermille: 428, diplomacyHold: 26400 },
+      clocks: [{ playerId: 0, relation: 'own', diplomacy: 25140 }] },
+    hegemonyProgress: { ...hegProgress, diplomacy: { controlledRegions: 2, controlledRegionMilli: 2500, totalRegions: 5 } },
+    regions: [{ id: 'pass', name: '黑林隘口', ownerPlayerId: 1, controllerPlayerId: 0, occupiedValuePermille: 500,
+      captureTile: { x: 34, y: 29 }, values: [{ kind: 'trade_chokepoint' }] }] };
   demos['demo-hegemony-win'] = { ...demos['demo-hegemony-own'], outcome: { result: 'victory', reason: 'economic_hegemony', tick: 28_460 }, summary };
   // Realms and regions: at war with the khanate, allied with the dynasty; one of our regions under siege.
   const term = (who, key, enabled = true) => ({ id: `terms/${who}/${key}`, kind: 'terms', label: key, enabled });

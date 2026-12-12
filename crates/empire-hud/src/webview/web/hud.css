@@ -653,9 +653,6 @@ body.multiplayer #top-bar :is(.speed-btn, #btn-lobby) { display: none; }
   #top-bar #btn-prestige { margin-left: auto; }
   /* everything else is one keystroke or the menu away */
   #top-bar :is(#btn-hotkey-help, #btn-tech-tree, #btn-lobby) { display: none; }
-}
-/* the crown holds the screen's axis once the band is wide enough */
-@media (min-width: 1121px) {
   #top-bar .time-group { position: absolute; left: 50%; top: 0; translate: -50% 0; margin: 0; }
   /* The crown stays put while the speeds open on hover: pause and the rates sit in equal side columns, so
    * the clock (and the age line under it) never slides from under the pointer. The empty box lets clicks
@@ -666,25 +663,25 @@ body.multiplayer #top-bar :is(.speed-btn, #btn-lobby) { display: none; }
   #top-bar .time-group .crown { grid-area: 1 / 2; }
   #top-bar .speed-rates { grid-area: 1 / 3; justify-self: start; display: flex; align-items: center; gap: 2px; height: 100%; }
 }
-@media (min-width: 821px) and (max-width: 1359px) {
+/* Leave room before pause even at four-digit stores and three-digit population. */
+@media (min-width: 821px) and (max-width: 1559px) {
   #top-bar .realm-name { display: none; }
-  #top-bar #civ-crest-btn { padding-inline: 14px 8px; }
-  .resource { padding: 0 9px; gap: 6px; }
-}
-@media (min-width: 821px) and (max-width: 1120px) {
   #top-bar #civ-crest-btn { padding-inline: 10px 4px; }
+  .resource { gap: 4px; padding: 0 6px; }
+  .resource strong { font-size: 15px; }
+}
+@media (min-width: 821px) and (max-width: 1279px) {
+  #top-bar .speed-btn { padding-inline: 2px; }
   #top-bar #btn-prestige { padding-inline: 8px; margin-left: 0; }
   #btn-prestige::after { left: 31px; right: 8px; }
   #btn-prestige strong { font-size: var(--ui-fs-label); }
-  .resource { gap: 4px; padding: 0 6px; }
-  .resource strong { font-size: 15px; }
   .crown { padding: 0 20px; }
   .crown::before, .crown::after { width: 36px; }
   #match-clock { font-size: 19px; }
   /* At 4:3 the band cannot hold the realm's figures, the crown and the session chips in one line (audit 4
    * P1-10): the crown hangs beneath the band's centre as a tab, and the band keeps the rest. */
   #top-bar .time-group {
-    position: absolute; left: 50%; top: 100%; translate: -50% 0; height: 46px; margin: 0; padding: 0 10px;
+    top: 100%; width: 448px; height: 46px; gap: 0; pointer-events: auto;
     border-radius: 0 0 var(--ui-r-chip) var(--ui-r-chip); background: var(--ui-battle-glass); box-shadow: var(--ui-shadow);
     backdrop-filter: var(--ui-battle-blur); -webkit-backdrop-filter: var(--ui-battle-blur);
   }
@@ -1598,6 +1595,9 @@ button.battle-report:hover { color: var(--ui-ink); }
 @media (min-width: 821px) {
   #control-group-bar { top: 54px; }
   #hud #advisor-guide { --advisor-top: calc(54px * var(--game-ui-scale, 1)); --advisor-inset: var(--edge, 10px); }
+}
+@media (min-width: 821px) and (max-width: 1023px) {
+  #hud #advisor-guide { --advisor-top: 102px; }
 }
 
 /* ---------- Production strip (left edge): round seals with a progress ring ---------- */

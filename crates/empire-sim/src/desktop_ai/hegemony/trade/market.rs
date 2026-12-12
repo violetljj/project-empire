@@ -298,6 +298,29 @@ fn expand_influence(
     Some(order)
 }
 
+pub(super) fn outpost(
+    view: &PlayerView,
+    lane: &Lane,
+    partner: &VisibleEntityView,
+    construction: &Construction,
+) -> Option<SimCommand> {
+    if construction.active.is_some() {
+        return None;
+    }
+    place(
+        view,
+        lane,
+        SiteSearch {
+            side: 0,
+            domestic: false,
+            near_border: false,
+        },
+        &[partner],
+        construction,
+        &[],
+    )
+}
+
 struct SiteSearch {
     side: usize,
     domestic: bool,
@@ -387,7 +410,9 @@ fn place(
             let corridor = partners
                 .iter()
                 .filter(|market| {
-                    search.domestic || view.resolved_defs.get(&market.def_id).is_some_and(domestic)
+                    search.domestic
+                        || market.owner_id != view.player_id
+                        || view.resolved_defs.get(&market.def_id).is_some_and(domestic)
                 })
                 .filter_map(|market| {
                     let partner = point(market);

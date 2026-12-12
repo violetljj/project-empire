@@ -9,16 +9,16 @@
 //   workers/<buildingId>/priority/<low|normal|high>
 // Without them the rows are read-only.
 
-import { realmAdvice } from './realm-advice.js';
+import { cityAdvice } from './city-advice.js';
 
-const NEED_ZH = { food: '缺粮', market: '离市集太远', protection: '没有防护' };
+const NEED_ZH = { food: '缺粮', market: '离市场太远', protection: '没有防护' };
 const STOP_ZH = { blocked: '道路被堵，货送不出去', sheltered: '居民在避难', no_workers: '没有人上岗' };
 const RESIDENT_ZH = { idle: '待命', working: '上工中', hauling: '搬运中', drafted: '征召中', sheltered: '避难中' };
 const PRIORITY_ZH = { low: '靠后', normal: '普通', high: '优先' };
 const TIER_ZH = ['', '一级住宅', '二级住宅', '三级住宅'];
 const MAX_PIPS = 8;
 
-export function createCity({ hudIcon, esc, put, putHtml }) {
+export function createCity({ hudIcon, esc, put, putHtml, send }) {
   const $ = id => document.getElementById(id);
 
   // ── Top bar: prosperity, with the residents' day in its tooltip ─────────────────────────────────
@@ -40,6 +40,8 @@ export function createCity({ hudIcon, esc, put, putHtml }) {
   const guide = $('advisor-guide');
   const toggle = guide.querySelector('.advisor-toggle');
   const detail = $('advisor-detail');
+  const main = document.createElement('li'), extra = document.createElement('li');
+  detail.querySelector('ul').append(main, extra);
   let opened = true;
   try { opened = localStorage.getItem('empire.advisor.open') !== '0'; } catch { /* storage may be denied */ }
   toggle.innerHTML = `${hudIcon('advisor')}<span>顾问</span><small></small><i aria-hidden="true"></i>`;
@@ -50,36 +52,56 @@ export function createCity({ hudIcon, esc, put, putHtml }) {
   });
   let last = null;
 
-  function advice(state) {
-    const out = [];
-    const c = state.residentCounts ?? {};
-    if (c.sheltered > 0) out.push({ tone: 'alarm', text: `${c.sheltered} 名居民在避难，相关建筑停工。敌军撤走后他们会自己回岗。` });
-    // The civilisation's own engine (realm-advice.js), at most two lines, ahead of the city's needs.
-    out.push(...realmAdvice(state).slice(0, 2));
-    const gaps = [...(state.needGaps ?? [])].sort((a, b) => b.houses - a.houses);
-    for (const gap of gaps) {
-      const n = gap.houses;
-      if (gap.need === 'food') out.push({ text: `${n} 座住宅缺粮。多开农田，或把农田调成优先。` });
-      else if (gap.need === 'market') out.push({ text: `${n} 座住宅离市集太远。在住宅区旁边建一座市集。` });
-      else if (gap.need === 'protection') out.push({ text: `${n} 座住宅没有防护。把住宅建在城镇中心附近，或在旁边建塔楼、城墙。` });
-    }
-    if (c.idle >= 3) out.push({ text: `${c.idle} 名居民没有活干。建新的生产建筑，或给现有建筑加工位。` });
-    if (!out.length) out.push({ tone: 'calm', text: '全城的需求都满足了，住宅会逐级升级。' });
-    return out.slice(0, 3);
+  // No blind purchases: a build order only starts placement. The age choice
+  // and deputy sheet stay on the normal UI path, including their confirmations.
+  const openers = { chooser: '#command-grid [data-age-open]', ledger: '#age-line', deputy: '#deputy-chip' };
+  let current;
+  detail.addEventListener('click', e => {
+    if (guide.hidden || !opened) return;
+    if (e.target.closest('.advisor-goal')) return $('age-line').click();
+    const button = e.target.closest('.advisor-act');
+    if (!button) return;
+    const { action, point, open } = current;
+    if (action?.enabled && button.dataset.order === action.id) send({ type: 'action', actionId: action.id });
+    else if (point) send({ type: 'jump', x: point[0], y: point[1] });
+    else if (open) document.querySelector(openers[open]).click();
+  });
+
+  function primary(a) {
+    if (a.short) return `<span class="advisor-short">${esc(a.short)}</span>`;
+    if (!a.action && !a.point && !a.open) return '';
+    const order = a.action ? ` data-order="${esc(a.action.id)}"` : '';
+    const title = a.action?.kind === 'build' ? ' title="左键放置 · R 旋转 · Esc 取消"' : '';
+    return `<button type="button" class="advisor-act"${order}${title}><strong>${esc(a.label)}</strong>${a.note ? `<span>${esc(a.note)}</span>` : ''}</button>`;
+  }
+
+  function followUp(a) {
+    if (!a.progress) return esc(a.text);
+    const { current, threshold } = a.progress;
+    return `<button type="button" class="advisor-goal" aria-controls="age-ledger" title="${esc(a.text)}"
+      style="--progress:${Math.min(100, 100 * current / threshold)}%">
+      <span>${esc(a.title)}</span><span>${esc(a.note)}</span></button>`;
   }
 
   function draw() {
     const state = last;
-    guide.hidden = !state || typeof state.prosperity !== 'number';
+    guide.hidden = !state || typeof state.prosperity !== 'number' || state.matchEnded || state.defeated;
     if (guide.hidden) return;
     toggle.setAttribute('aria-expanded', String(opened));
     detail.hidden = !opened;
-    const needs = (state.needGaps ?? []).length;
-    const list = advice(state);
-    const stopped = list.some(a => a.tone === 'alarm');
-    put(toggle.querySelector('small'), needs ? `${needs} 项需求` : stopped ? '有停工' : list.some(a => a.tone === 'need') ? '有事待办' : '安定');
-    guide.dataset.tone = stopped ? 'alarm' : needs || list.some(a => a.tone === 'need') ? 'need' : 'calm';
-    if (opened) putHtml(detail.querySelector('ul'), list.map(a => `<li${a.tone ? ` data-tone="${a.tone}"` : ''}>${esc(a.text)}</li>`).join(''));
+    const list = cityAdvice(state);
+    current = list[0];
+    put(toggle.querySelector('small'), current.title);
+    guide.dataset.tone = current.tone ?? 'need';
+    if (!opened) return;
+    // A changing age score must not replace a primary button between press and release.
+    main.dataset.tone = guide.dataset.tone;
+    putHtml(main, esc(current.text) + primary(current));
+    extra.hidden = !list[1];
+    if (list[1]) {
+      extra.dataset.tone = list[1].tone ?? 'need';
+      putHtml(extra, followUp(list[1]));
+    }
   }
 
   // ── Dossier rows ─────────────────────────────────────────────────────────────────────────────────
@@ -99,10 +121,11 @@ export function createCity({ hudIcon, esc, put, putHtml }) {
       ? `<span class="city-segment" role="group" aria-label="上工优先级">${priorities.map(([p, a]) =>
           `<button type="button"${a ? ` data-id="${esc(a.id)}"` : ' aria-disabled="true"'} aria-pressed="${p === w.priority}">${PRIORITY_ZH[p]}</button>`).join('')}</span>`
       : `<strong>${PRIORITY_ZH[w.priority] ?? w.priority}</strong>`;
+    const reason = !w.slots ? '工位已关闭' : w.assigned && item.stopReason === 'no_workers' ? '暂时离岗' : STOP_ZH[item.stopReason];
     const output = item.output === 'stopped'
-      ? `<div class="sel-status-line" data-tone="combat">停工：<strong>${STOP_ZH[item.stopReason] ?? '原因不明'}</strong></div>`
+      ? `<div class="sel-status-line" data-tone="combat">停工：<strong>${reason ?? '原因不明'}</strong></div>`
       : item.output === 'slowed'
-        ? `<div class="sel-status-line" data-tone="idle">减产${item.stopReason ? `：<strong>${STOP_ZH[item.stopReason]}</strong>` : ''}</div>`
+        ? `<div class="sel-status-line" data-tone="idle">减产：<strong>${w.assigned < w.slots ? '工位未满' : '部分离岗或受阻'}</strong></div>`
         : `<div class="sel-status-line">生产正常</div>`;
     return `<div class="sel-city">
       <div class="city-row"><span class="city-label">工位</span>${pips(w.assigned, w.slots, 'city-pips')}<span class="city-count">${w.assigned}<small>/${w.slots}</small></span>${stepper}</div>
@@ -114,7 +137,7 @@ export function createCity({ hudIcon, esc, put, putHtml }) {
     const needs = item.unmetNeeds ?? [];
     const chips = needs.length
       ? needs.map(n => `<span class="city-need">${NEED_ZH[n] ?? n}</span>`).join('')
-      : `<span class="city-need met">需求都已满足${tier < 3 ? '，等待升级' : ''}</span>`;
+      : `<span class="city-need met">${!item.residents ? '空置，等待入住' : tier < 3 ? '需求已满足，等待升级' : '需求已满足'}</span>`;
     const residents = item.capacity != null
       ? `<div class="city-row"><span class="city-label">住户</span>${pips(item.residents ?? 0, item.capacity, 'city-pips')}<span class="city-count">${item.residents ?? 0}<small>/${item.capacity}</small></span></div>` : '';
     return `<div class="sel-city">

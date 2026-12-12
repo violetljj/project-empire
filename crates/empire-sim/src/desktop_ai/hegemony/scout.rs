@@ -1,9 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
-use empire_contracts::{
-    generated::{SIM_TPS, Vec2i},
-    map::TerrainType,
-};
+use empire_contracts::generated::{SIM_TPS, Vec2i};
 use serde::{Deserialize, Serialize};
 
 use crate::engine::PlayerView;
@@ -139,7 +136,9 @@ pub(super) fn frontier(
     explored[(RADIUS * (GRID + 1)) as usize] = true;
     let mut best = None;
     while let Some((x, y, walked)) = queue.pop_front() {
-        if walked >= 3 && view.is_visible(x, y) && !visited.contains_key(&key(x, y)) {
+        // The accessible bank of a known crossing can be just outside the
+        // scout's current sight. It remains a legal waypoint, not fresh intel.
+        if walked >= 3 && !visited.contains_key(&key(x, y)) {
             let fog = [
                 (-4, 0),
                 (4, 0),
@@ -159,7 +158,7 @@ pub(super) fn frontier(
             .count() as i32;
             if fog > 0 {
                 let drift = (x - towards.0).abs() + (y - towards.1).abs();
-                let key = (drift - 3 * fog, -fog, walked, y, x);
+                let key = (!view.is_visible(x, y), drift - 3 * fog, -fog, walked, y, x);
                 if best.is_none_or(|old| key < old) {
                     best = Some(key);
                 }
@@ -172,21 +171,13 @@ pub(super) fn frontier(
             let Some(i) = index(nx, ny) else {
                 continue;
             };
-            if !explored[i]
-                && !blocked[i]
-                && view.tile_terrain(nx, ny).is_some_and(|t| {
-                    !matches!(
-                        t,
-                        TerrainType::ShallowWater | TerrainType::DeepWater | TerrainType::Rock
-                    )
-                })
-            {
+            if !explored[i] && !blocked[i] && super::road::traversable(view, nx, ny) {
                 explored[i] = true;
                 queue.push_back((nx, ny, walked + 1));
             }
         }
     }
-    best.map(|(_, _, _, y, x)| milli((x, y)))
+    best.map(|(_, _, _, _, y, x)| milli((x, y)))
 }
 
 pub(super) fn tile(at: &Vec2i) -> (i32, i32) {

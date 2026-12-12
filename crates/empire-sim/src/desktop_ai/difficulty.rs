@@ -4,6 +4,7 @@ use empire_contracts::generated::{AIDifficulty, ReplayPlayer, ReplayPlayerAiDiff
 use serde::{Deserialize, Serialize};
 
 use super::{diplomacy, economy, military};
+use crate::engine::PlayerView;
 
 #[derive(Clone, Copy)]
 pub(super) struct Profile {
@@ -20,6 +21,7 @@ pub(super) struct Profile {
     pub order_retry_ticks: u32,
     pub retarget_distance: i64,
     pub main_force_at: u32,
+    pub patrol_delay: Option<u32>,
 }
 
 impl Profile {
@@ -41,6 +43,7 @@ impl Profile {
                 order_retry_ticks: 220,
                 retarget_distance: 3000,
                 main_force_at: 12 * 60 * SIM_TPS,
+                patrol_delay: None,
             },
             Standard => Self {
                 economy_ticks: economy::DECISION_TICKS,
@@ -56,6 +59,7 @@ impl Profile {
                 order_retry_ticks: 160,
                 retarget_distance: 2400,
                 main_force_at: 0,
+                patrol_delay: Some(90 * SIM_TPS),
             },
             Hard => Self {
                 economy_ticks: 16,
@@ -71,6 +75,7 @@ impl Profile {
                 order_retry_ticks: 120,
                 retarget_distance: 1800,
                 main_force_at: 0,
+                patrol_delay: Some(30 * SIM_TPS),
             },
             Grandmaster => Self {
                 economy_ticks: 12,
@@ -86,6 +91,7 @@ impl Profile {
                 order_retry_ticks: 90,
                 retarget_distance: 1200,
                 main_force_at: 0,
+                patrol_delay: Some(8 * SIM_TPS),
             },
         }
     }
@@ -105,6 +111,27 @@ impl Profile {
 
     pub(super) fn protect_home(self, tick: u32) -> bool {
         tick < self.main_force_at
+    }
+
+    pub(super) fn patrol_active(self, view: &PlayerView) -> bool {
+        self.patrol_delay.is_some()
+            && view.age != empire_contracts::generated::AgeId::Dark
+            && view.visible_attackers.is_empty()
+            && view.hegemony_countdowns.is_empty()
+            && view.hegemony_progress.is_some()
+    }
+
+    /// Never spend the same treasury twice on a city beat. A collision
+    /// defers this muster by one military beat instead of dropping it.
+    pub(super) fn muster_due(self, tick: u32, owner: i32, economy_active: bool) -> bool {
+        let city_beat =
+            |at| economy_active && economy::decision_beat_at(at, owner, self.economy_ticks);
+        let due = |at| military::recruitment::should_recruit(at, owner, self);
+        !city_beat(tick)
+            && (due(tick)
+                || tick
+                    .checked_sub(self.military_ticks)
+                    .is_some_and(|prev| city_beat(prev) && due(prev)))
     }
 }
 
@@ -137,6 +164,31 @@ impl Budget {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_city_beat_cannot_starve_one_seat_of_recruitment() {
+        for level in [
+            AIDifficulty::Casual,
+            AIDifficulty::Standard,
+            AIDifficulty::Hard,
+            AIDifficulty::Grandmaster,
+        ] {
+            let p = Profile::for_level(level);
+            for seat in 0..8 {
+                for active in [false, true] {
+                    let period = p.military_ticks * p.recruit_cycles;
+                    // Include a full cycle of carry-in collisions for every phase.
+                    let count = (period..period * 7)
+                        .filter(|&tick| {
+                            military::decision_beat_at(tick, seat, p.military_ticks)
+                                && p.muster_due(tick, seat, active)
+                        })
+                        .count();
+                    assert_eq!(count, 6, "{level:?} seat {seat}, economy enabled: {active}");
+                }
+            }
+        }
+    }
 
     #[test]
     fn desktop_difficulty_comes_from_the_configured_cpu_seat() {
