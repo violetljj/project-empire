@@ -4,7 +4,7 @@ import { computeArmorClassDamage } from '../../../../packages/sim/src/systems/co
 import { chooseForce } from '../force.js';
 import { formation } from './deployment.js';
 import { duelLayout, duelLayouts, planFixture } from './fixture.js';
-import type { BatchConfig, BatchResult } from './types.js';
+import type { BatchConfig, BatchResult, SquadConfig } from './types.js';
 
 interface Force {
   count: number;
@@ -164,7 +164,16 @@ function applyNonlethalHits(army: Army, start: number, end: number): void {
   }
 }
 
-function fight(a: Army, b: Army, aWest: boolean, horizon: number): BatchResult {
+export function limitOutcome(a: number, maxA: number, b: number, maxB: number): BatchResult['outcome'] {
+  const left = a / maxA, right = b / maxB;
+  return left > right ? 'limitA' : left < right ? 'limitB' : 'limitDraw';
+}
+
+interface SkirmishResult extends BatchResult {
+  limitHp?: { a: number; b: number };
+}
+
+function fight(a: Army, b: Army, aWest: boolean, horizon: number, retainLimit: boolean): SkirmishResult {
   const first = aWest ? a : b, second = aWest ? b : a;
   const shots: Shot[] = [];
   let tick = 0;
@@ -204,24 +213,28 @@ function fight(a: Army, b: Army, aWest: boolean, horizon: number): BatchResult {
     }
     tick = next;
   }
-  let outcome: BatchResult['outcome'];
-  if (!a.alive && !b.alive) outcome = 'draw';
-  else if ((!a.alive || !b.alive) && !shots.length) outcome = a.alive ? 'a' : 'b';
+  const result: SkirmishResult = { outcome: 'draw', ticks: tick, aRemaining: a.alive, bRemaining: b.alive };
+  if (!a.alive && !b.alive) return result;
+  if ((!a.alive || !b.alive) && !shots.length) result.outcome = a.alive ? 'a' : 'b';
   else {
-    const aHp = a.members.reduce((total, unit) => total + unit.hp, 0) / (a.force.hp * a.force.count);
-    const bHp = b.members.reduce((total, unit) => total + unit.hp, 0) / (b.force.hp * b.force.count);
-    outcome = aHp > bHp ? 'limitA' : aHp < bHp ? 'limitB' : 'limitDraw';
+    const aHp = a.members.reduce((total, unit) => total + unit.hp, 0);
+    const bHp = b.members.reduce((total, unit) => total + unit.hp, 0);
+    result.outcome = limitOutcome(aHp, a.force.hp * a.force.count, bHp, b.force.hp * b.force.count);
+    if (retainLimit) result.limitHp = { a: aHp, b: bHp };
   }
-  return { outcome, ticks: tick, aRemaining: a.alive, bRemaining: b.alive };
+  return result;
 }
 
 /** Fast flat-ground approximation. No collision avoidance, fog, charge, bracing,
  * flanking, veteran ranks, heals, civilization effects or micro. Single-target
  * volleys use the game's per-projectile armor calculation and retain their target. */
 export function makeSkirmish(config: BatchConfig): (index: number) => BatchResult {
+  return prepareSkirmish(config, new ContentRegistry([BASE_CONTENT_PACK])).run;
+}
+
+export function prepareSkirmish(config: SquadConfig, registry: ContentRegistry, retainLimit = false) {
   const ticks = config.ticks;
   if (ticks === null || config.untilVictory) throw new Error('小队交战需要固定 tick 上限');
-  const registry = new ContentRegistry([BASE_CONTENT_PACK]);
   const [idA, idB] = config.units;
   const aSquad = chooseForce(registry, idA, config.budget);
   const bSquad = chooseForce(registry, idB, config.budget);
@@ -229,15 +242,16 @@ export function makeSkirmish(config: BatchConfig): (index: number) => BatchResul
   const b = force(bSquad, aSquad.def, config.hp[idB]);
   // Only the deterministic skirmish model can reuse an identical deployment.
   // Scope the table to one runner so HP overrides and horizons never collide.
-  const duels = a.count === 1 && b.count === 1 ? new Array<BatchResult>(duelLayouts) : undefined;
-  return index => {
+  const duels = a.count === 1 && b.count === 1 ? new Array<SkirmishResult>(duelLayouts) : undefined;
+  const run = (index: number): SkirmishResult => {
     const fixture = planFixture(config.seed, index);
     const key = duels ? duelLayout(fixture) : 0;
     const previous = duels?.[key];
     if (previous) return { ...previous };
     const tiles = formation(fixture, a.count, b.count);
-    const result = fight(deploy(a, tiles.a), deploy(b, tiles.b), fixture.aWest, ticks);
+    const result = fight(deploy(a, tiles.a), deploy(b, tiles.b), fixture.aWest, ticks, retainLimit);
     if (duels) duels[key] = { ...result };
     return result;
   };
+  return { a, b, run };
 }

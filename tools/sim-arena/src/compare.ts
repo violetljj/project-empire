@@ -1,5 +1,14 @@
 import { existsSync, readFileSync } from 'node:fs';
+import { gunzipSync } from 'node:zlib';
 import { reportDigest, timingPath, type ArenaReport, type ArenaTimings } from './report.js';
+import { traceBaseline } from './trace.js';
+
+function readBaseline(filename: string, timing: unknown) {
+  if (filename.endsWith('.gz') && timing) return traceBaseline(filename, timing);
+  const data = readFileSync(filename);
+  const json = filename.endsWith('.gz') ? gunzipSync(data) : data;
+  return { baseline: JSON.parse(json.toString('utf8')) as unknown, digest: reportDigest(data) };
+}
 
 function object(value: unknown, label: string): Record<string, unknown> {
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error(`Invalid baseline ${label}`);
@@ -70,8 +79,10 @@ function baselineFixtureKey(item: unknown): string {
 
 /** Refuse a changed fixture multiset, including mirrored seats. Input file order does not matter. */
 export function compareBaseline(filename: string, current: ArenaReport, timings: ArenaTimings): string {
-  const data = readFileSync(filename, 'utf8');
-  const baseline = object(JSON.parse(data), filename);
+  const companion = timingPath(filename);
+  const oldTimings = existsSync(companion) ? object(JSON.parse(readFileSync(companion, 'utf8')), companion) : undefined;
+  const { baseline: raw, digest } = readBaseline(filename, oldTimings);
+  const baseline = object(raw, filename);
   if (baseline.formatVersion !== current.formatVersion) throw new Error('Unsupported baseline report version');
   const meta = object(baseline.metadata, 'metadata');
   for (const setting of ['ticks', 'simTicksPerSecond'] as const) {
@@ -124,13 +135,11 @@ export function compareBaseline(filename: string, current: ArenaReport, timings:
       `${difference(nullable(old.idleWorkerPct, 'idleWorkerPct'), row.idleWorkerPct)} | ${ages.join(' | ')} |`);
   }
 
-  const companion = timingPath(filename);
-  if (!existsSync(companion)) {
+  if (!oldTimings) {
     lines.push('', `Throughput unavailable: missing baseline timing companion ${companion}.`);
     return lines.join('\n');
   }
-  const oldTimings = object(JSON.parse(readFileSync(companion, 'utf8')), companion);
-  if (oldTimings.formatVersion !== timings.formatVersion || oldTimings.reportSha256 !== reportDigest(data)) {
+  if (oldTimings.formatVersion !== timings.formatVersion || oldTimings.reportSha256 !== digest) {
     throw new Error(`Baseline timing companion does not match its report: ${companion}`);
   }
   const oldProfiles = array(oldTimings.matches, 'timing matches').filter(m => object(m, 'timing match').profile).length;

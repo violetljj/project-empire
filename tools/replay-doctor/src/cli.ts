@@ -32,12 +32,14 @@ function reportCheck(rec: Recording, label: string, { checked, mismatches, first
   return { ok: checked > 0 && !mismatches, first };
 }
 
-function printResources(engine: SimEngine, label: string) {
-  for (const p of engine.players.values()) console.log('  ' + label + ' player[' + p.playerId + '].resources ' + JSON.stringify(p.resources));
+function resources(engine: SimEngine, label: string) {
+  const lines: string[] = [];
+  for (const p of engine.players.values()) lines.push('  ' + label + ' player[' + p.playerId + '].resources ' + JSON.stringify(p.resources));
+  return lines;
 }
 
-function printCheckpointContext(engine: SimEngine, rec: Recording, tick: number, previous = -1) {
-  printResources(engine, 'replayed');
+function checkpointContext(engine: SimEngine, rec: Recording, tick: number, previous = -1) {
+  const lines = resources(engine, 'replayed');
   const ids = new Set<number>();
   const recent = [...rec.orders.keys()].filter(t => t > previous && t <= tick).sort((a, b) => b - a);
   for (const t of recent) {
@@ -53,9 +55,10 @@ function printCheckpointContext(engine: SimEngine, rec: Recording, tick: number,
   }
   for (const id of [...ids].slice(0, 6)) {
     const e = engine.entities.get(id);
-    if (e) console.log('  replayed entity[' + id + ' ' + e.defId + '] (referenced by a recorded order) '
+    if (e) lines.push('  replayed entity[' + id + ' ' + e.defId + '] (referenced by a recorded order) '
       + JSON.stringify({ x: e.x, y: e.y, hp: e.hp, action: e.action, carryAmount: e.carryAmount }));
   }
+  return lines;
 }
 
 async function main() {
@@ -78,12 +81,15 @@ async function main() {
     selfTest();
     return;
   }
-  const { compare, engineAt, prepareCompatible, verify } = await import('./playback.js');
+  const { compare, firstChangedOrder, inspectRecording, prepareCompatible } = await import('./playback.js');
   if (values.file) {
-    const rec = await load(values.file, prepareCompatible);
-    const check = reportCheck(rec, values.file, verify(rec));
+    let context: string[] = [];
+    const { rec, verified } = await load(values.file, input => inspectRecording(input, (...args) => {
+      context = checkpointContext(...args);
+    }));
+    const check = reportCheck(rec, values.file, verified);
     if (check.first) {
-      printCheckpointContext(engineAt(rec, check.first.tick), rec, check.first.tick, check.first.previous);
+      for (const line of context) console.log(line);
       console.error('Replay v1 stores hashes, not historical fields. Use --compare with a reference recording to locate the exact tick and field diff.');
     }
     if (values['emit-test'] !== undefined) {
@@ -98,12 +104,17 @@ async function main() {
   const [a, b] = await Promise.all([load(values.compare!, prepareCompatible), load(positionals[0]!, prepareCompatible)]);
   const { verifiedA, verifiedB, split } = compare(a, b);
   const left = reportCheck(a, 'A', verifiedA), right = reportCheck(b, 'B', verifiedB);
+  const order = firstChangedOrder(a, b);
+  if (order) {
+    const describe = (cmd: typeof order.left) => cmd ? JSON.stringify(cmd).slice(0, 400) : '<absent>';
+    console.log(`First input difference at tick ${order.tick}, slot ${order.slot} (not necessarily causal): `
+      + `A=${describe(order.left)} B=${describe(order.right)}`);
+  }
   if (split) {
     console.error('First ' + (split.initial ? 'initial-state divergence before command tick ' : 'state divergence after command tick ')
       + split.tick + ': A=' + hex(split.leftHash) + ' B=' + hex(split.rightHash));
     if (split.reproduced) {
-      printResources(split.left, 'A');
-      printResources(split.right, 'B');
+      for (const line of [...resources(split.left, 'A'), ...resources(split.right, 'B')]) console.log(line);
       for (const line of stateDiff(split.left, split.right)) console.log('  ' + line);
     } else console.error('A diagnostic rerun changed the hashes again; the observed field differences are not reproducible.');
   } else {

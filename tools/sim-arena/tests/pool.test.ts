@@ -3,10 +3,11 @@ import { expect, it } from 'vitest';
 import { options } from '../src/options.js';
 import { runFixtures } from '../src/pool.js';
 
-it('reserves two available CPUs by default and honors explicit worker counts up to the fixture count', () => {
+it('reserves two available CPUs by default and respects the eight-lane ceiling and fixture count', () => {
   const args = ['--matches', '24'];
-  expect(options(args)?.workers).toBe(Math.min(16, Math.max(1, availableParallelism() - 2)));
-  expect(options([...args, '--workers', '18'])?.workers).toBe(18);
+  expect(options(args)?.workers).toBe(Math.min(8, Math.max(1, availableParallelism() - 2)));
+  expect(options([...args, '--workers', '18'])?.workers).toBe(8);
+  expect(options([...args, '--workers', '5'])?.workers).toBe(5);
   expect(options(['--matches', '2', '--workers', '18'])?.workers).toBe(2);
 });
 

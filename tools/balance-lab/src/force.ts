@@ -7,6 +7,13 @@ export interface Force {
   unitCost: number;
 }
 
+const squadCap = 20;
+
+/** Inclusive upper budget that still buys this force. */
+export function lastBudget(force: Force): number {
+  return force.count === squadCap ? Infinity : (force.count + 1) * force.unitCost - 1;
+}
+
 export function chooseForce(registry: Pick<ContentRegistry, 'entities'>, id: string, budget: number): Force {
   const def = registry.entities.get(id);
   if (!def) throw new Error(`未知兵种 ${id}`);
@@ -16,5 +23,5 @@ export function chooseForce(registry: Pick<ContentRegistry, 'entities'>, id: str
   }
   const unitCost = def.cost ? def.cost.food + def.cost.wood + def.cost.gold + def.cost.stone : 0;
   if (!Number.isSafeInteger(unitCost) || unitCost <= 0) throw new Error(`${id} 缺少有效的正数单价`);
-  return { def, unitCost, count: Math.max(1, Math.min(20, Math.floor(budget / unitCost))) };
+  return { def, unitCost, count: Math.max(1, Math.min(squadCap, Math.floor(budget / unitCost))) };
 }
