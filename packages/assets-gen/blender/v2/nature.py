@@ -7,36 +7,17 @@ import bmesh
 import bpy
 from mathutils import Matrix, Vector
 
-from berry_bush import build_berry_bush
+from berry_bush import build_thicket
 from foliage import Crown, birch_bark
-from nature_ore import gold_deposit
-from nature_tree import oak, pine
-from mesh import activate, beam, material, mesh, profile_z, tube
+from artisan_nature import fit
+from artisan_nature_oak import oak, oak_key
+from nature_ore import gold_deposit, stone_deposit
+from nature_tree import limb, pine
+from mesh import activate, beam, material
 
 SCAN_IDS = {"rock":"boulder_01", "cliff_block":"rock_face_02"}
 TREE_SPECIES = ("oak", "pine", "birch")
 NATURE_KEYS = ("shrub", "berry_bush", "rock", "cliff_block", "gold_mine", "stone_mine")
-
-
-def limb(label, centers, radii, bark, sides=8):
-    points=[]
-    faces=[]
-    centers=[Vector(center) for center in centers]
-    for i,(point,radius) in enumerate(zip(centers,radii,strict=True)):
-        direction=(centers[min(i+1,len(centers)-1)]-centers[max(i-1,0)]).normalized()
-        across=direction.cross(Vector((0,1,0)))
-        if across.length < .02:
-            across=direction.cross(Vector((1,0,0)))
-        across.normalize()
-        up=direction.cross(across)
-        points.extend(point+radius*(across*cos(tau*j/sides)+up*sin(tau*j/sides)) for j in range(sides))
-        if i:
-            start=(i-1)*sides
-            for j in range(sides):
-                k=(j+1)%sides
-                faces.append((start+j,start+k,start+k+sides,start+j+sides))
-    faces.extend((tuple(range(sides))[::-1],tuple(range(len(points)-sides,len(points)))))
-    return mesh(label,points,faces,bark,smooth=True)
 
 
 def broadleaf(species, variant):
@@ -80,20 +61,6 @@ def broadleaf(species, variant):
     crown.cluster((drift,-.075,height*.99),.98 if birch else 1.28,rng,24)
     crown.finish(species)
 
-
-
-def shrub():
-    rng=Random(47)
-    crown=Crown()
-    for i in range(14):
-        a=i*2.399963
-        r=rng.uniform(.17,.57)
-        h=rng.uniform(.27,.66)
-        tip=(cos(a)*r,sin(a)*r,h)
-        limb("Splayed shrub stems",[(0,0,.001),(tip[0]*.44,tip[1]*.44,h*.46),tip],
-             [.027,.015,.005],"wood_bark",sides=5)
-        crown.cluster(tip,.60,rng,10,drop=.62)
-    crown.finish("shrub")
 
 
 def back_cliff(obj):
@@ -164,41 +131,21 @@ def scanned_rock(key, scan_root):
         bpy.data.objects.remove(empty,do_unlink=True)
 
 
-def stone_deposit():
-    rng=Random(531)
-    for i in range(9):
-        a=i*2.399963
-        r=0 if not i else rng.uniform(.17,.49)
-        z=rng.uniform(.35,.73)*(1-r*.77)
-        radius=rng.uniform(.18,.42)*(1-r*.58)
-        center=(cos(a)*r,sin(a)*r)
-        shard=profile_z("Quarried pale bedrock",[(radius*.82,0),(radius,.13),(radius*.72,z*.72),(radius*.36,z)],
-                        "stone_limestone",center=center,sides=7,cap=True)
-        for index,vertex in enumerate(shard.data.vertices):
-            step=index//7
-            ox,oy=vertex.co.x-center[0],vertex.co.y-center[1]
-            scrape=rng.uniform(.81,1.12)
-            vertex.co.x=center[0]+ox*scrape+.018*step*cos(a)
-            vertex.co.y=center[1]+oy*scrape+.025*step*sin(a)
-            if step:
-                vertex.co.z*=rng.uniform(.88,1.12)
-        shard.data.update()
-
-
 def build(key, variant, source):
-    if key=="oak_tree":
-        oak(variant)
+    if key in ("oak_tree", "oak_tree_lod1"):
+        oak(variant, interior=key.endswith("_lod1"))
+        fit(oak_key(variant))
     elif key=="birch_tree":
         broadleaf("birch",variant)
     elif key=="pine_tree":
         pine(variant)
     elif key in SCAN_IDS:
         scanned_rock(key,source)
-    elif key=="shrub":
-        shrub()
-    elif key=="berry_bush":
-        build_berry_bush()
+    elif key in ("shrub", "berry_bush"):
+        build_thicket(berry=key=="berry_bush")
     elif key=="gold_mine":
         gold_deposit()
     elif key=="stone_mine":
         stone_deposit()
+    if key in ("gold_mine", "stone_mine", "shrub", "berry_bush"):
+        fit(key)

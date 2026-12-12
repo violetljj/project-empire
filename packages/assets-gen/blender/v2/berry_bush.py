@@ -1,106 +1,92 @@
-"""Blackwood currants, with red fruit carried on the outer leafy shoots."""
+"""Arched wood and redcurrant trusses for the Blackwood understorey."""
 
 from math import cos, sin, tau
 from random import Random
 
 from mathutils import Vector
-from mathutils.bvhtree import BVHTree
-import numpy as np
 
-from foliage import Crown, image_texture
-from mesh import plain, profile_z, tube
+from artisan_nature_sprays import BentCrown
+from mesh import mesh, plain, tube
 from nature_tree import limb
 
 
-def dress_foliage(canopy):
-    mesh = canopy.data
-    normals = []
-    for vertex in mesh.vertices:
-        up = Vector((vertex.co.x * .45, vertex.co.y * .45, 1)).normalized()
-        if up.dot(vertex.normal) < 0:
-            up.negate()
-        normals.append(vertex.normal.lerp(up, .66).normalized())
-    mesh.normals_split_custom_set_from_vertices(normals)
-
-    tree = mesh.materials[0].node_tree
-    shader = tree.nodes.get("Principled BSDF")
-    scan = shader.inputs["Base Color"].links[0].from_node
-    width, height = scan.image.size
-    pixels = np.empty((height, width, 4), np.float32)
-    scan.image.pixels.foreach_get(pixels.ravel())
-    rgb = pixels[..., :3]
-    opaque = pixels[..., 3] > .52
-    twigs = opaque & (rgb[..., 0] > rgb[..., 1])
-    tone = rgb @ np.array([.213, .715, .072], np.float32)
-    blade = np.clip((tone - .080) / .174, 0, 1)
-    shaded = np.array([.081, .144, .023], np.float32)
-    tip = np.array([.174, .263, .060], np.float32)
-    foliage = shaded + blade[..., None] * (tip - shaded)
-    foliage[twigs] = (.122, .090, .037)
-    # Colour under the transparent perimeter keeps the alpha edge from picking up black.
-    foliage[~opaque] = np.median(foliage[opaque], axis=0)
-    rgb[:] = 1.055 * foliage**(1 / 2.4) - .055
-    scan.image = image_texture("currant_warm_green_leaves", pixels)
-    shader.inputs["Roughness"].default_value = .76
-    tree.links.new(scan.outputs["Color"], shader.inputs["Emission Color"])
-    shader.inputs["Emission Strength"].default_value = .066
+def currant(position, radius, skin, calyx):
+    # Rounded skin with a flattened distal end. The last ring carries the dried calyx.
+    rings = ((.77,.63), (0,1), (-.74,.68))
+    vertices = [position + Vector((0,0,radius))]
+    faces = []
+    for level, (height, width) in enumerate(rings):
+        for i in range(6):
+            a = tau*i/6
+            vertices.append(position + radius*Vector((width*cos(a),width*sin(a),height)))
+            k = level*6+1
+            p, q = k+i, k+(i+1)%6
+            if level == 0:
+                faces.append((0,p,q))
+            else:
+                faces.append((p-6,p,q,q-6))
+    bottom = position - Vector((0,0,.96*radius))
+    for i in range(6):
+        faces.append((13+i,len(vertices),13+(i+1)%6))
+    vertices.append(bottom)
+    mesh("Glossy currant", vertices, faces, skin, smooth=True)
+    calyx_points = [bottom-Vector((0,0,.143*radius))]
+    for i in range(4):
+        a = tau*i/4
+        calyx_points.append(bottom + radius*Vector((.29*cos(a),.29*sin(a),.138)))
+    mesh("Dried blossom end", calyx_points,
+         [(0,1+(i+1)%4,1+i) for i in range(4)], calyx)
 
 
-def crown_currants(tip, yaw, sizes, pigments, canopy):
-    """Raise the fruiting shoots into daylight near the top of the crown."""
-    stem, dark_red, ripe_red = pigments
-    out = Vector((cos(yaw), sin(yaw), 0))
-    across = Vector((-out.y, out.x, 0))
-    base = tip * .69
-    points = [out * (.234 + .043*i) + across * (.018 if i % 2 == 0 else -.018) for i in range(len(sizes))]
-    heights = []
-    for point in points:
-        hit, _, _, _ = canopy.ray_cast(Vector((point.x,point.y,1.25)), Vector((0,0,-1)))
-        heights.append(hit.z if hit is not None else tip.z)
-    centers = []
-    for i, (point, radius) in enumerate(zip(points, sizes, strict=True)):
-        point.z = max(heights[i], max(heights)-.042) + radius*.28 + .009
-        centers.append(point)
-    stalk = [base, Vector((centers[0].x,centers[0].y,centers[0].z-.042))]
-    stalk.extend(point - Vector((0,0,.014)) - across * .012 for point in centers)
-    tube("Curved currant raceme on a top shoot", stalk, .006, stem, sides=5)
-    for i, (center, radius) in enumerate(zip(centers, sizes, strict=True)):
-        hanger = stalk[i+2]
-        tube("Slender fruit pedicel", [hanger, center + Vector((0, 0, .021))], .0042, stem, sides=4)
-        x, y, z = center
-        profile_z("Ripe red currant", [(radius*.29,z-radius),(radius*.82,z-radius*.63),
-                  (radius,z-radius*.08),(radius*.84,z+radius*.55),(radius*.31,z+radius*.78)],
-                  dark_red if i % 2 == 0 else ripe_red, center=(x,y), sides=7, cap=True)
+def truss(tip, out, across, rng, pigments, count):
+    twig, garnet, red = pigments
+    # Fruit weighs down the unsupported tip: each pedicel meets the same arching cane.
+    shoulder = tip + out*.097 + Vector((0,0,.102))
+    joint = shoulder + out*.053 - Vector((0,0,.013))
+    lower = joint + out*.036 - Vector((0,0,.122))
+    tube("Crooked fruiting shoot", [tip, shoulder, joint, lower], .006, twig, sides=4)
+    for i in range(count):
+        sign = 1 if i%2 else -1
+        start = joint.lerp(lower, i/max(count-1,1))
+        center = start + across*(sign*.041) + out*(.023 if i<2 else -.007)
+        center.z -= .03
+        size = rng.uniform(.037,.044) * (1-.038*i)
+        tube("Fruit pedicel", [start,center], .004, twig, sides=3)
+        currant(center, size, garnet if rng.random()<.38 else red, twig)
 
 
-def build_berry_bush():
-    rng = Random(87)
-    crown = Crown()
-    twig = plain("Warm brown currant stem", (.145,.086,.027), .88)
-    ripe = plain("Ripe dark currant skin", (.215,.012,.011), .54)
-    red = plain("Sun-ripened currant skin", (.273,.018,.012), .55)
-    fruit_boughs = {1:(.031,.028,.026), 7:(.030,.032,.026), 11:(.029,.026)}
+def build_thicket(berry):
+    rng = Random(87 if berry else 47)
+    crown = BentCrown()
+    if berry:
+        pigments = (plain("Warm brown currant stem", (.115,.062,.022), .85),
+                    plain("Ripe dark currant skin", (.254,.009,.011), .38),
+                    plain("Sun-ripened currant skin", (.379,.017,.012), .39))
+    up = Vector((0,0,1))
+    # Three tiers: young vertical shoots, bent outer canes and lower lateral sprays.
     fruiting = []
-    for i in range(14):
-        angle = i * 2.399963
-        radius = rng.uniform(.20,.53)
-        height = rng.uniform(.32,.68)
-        if i in fruit_boughs:
-            radius = (.48,.51,.47)[i % 3]
-            height = (.62,.68,.61)[i % 3]
-        tip = Vector((cos(angle)*radius, sin(angle)*radius, height))
-        limb("Splayed currant bough", [(0,0,.003),(tip.x*.39,tip.y*.39,height*.42),tip],
-             [.024,.013,.0045], "wood_bark", sides=5)
-        if i in fruit_boughs:
-            inner = tip - Vector((cos(angle)*.068, sin(angle)*.068, .008))
-            crown.cluster(inner,.48,rng,11,drop=.54)
-            fruiting.append((tip, angle, fruit_boughs[i]))
-        else:
-            crown.cluster(tip,.53,rng,11,drop=.54)
-    for i in range(3):
-        angle = i * tau / 3 - .32
-        crown.cluster((cos(angle)*.19, sin(angle)*.20, .64 + .035*i),.50,rng,12,drop=.46)
-    canopy = BVHTree.FromPolygons(crown.points, crown.faces)
-    for tip, angle, sizes in fruiting:
-        crown_currants(tip, angle, sizes, (twig, ripe, red), canopy)
-    dress_foliage(crown.finish("berry"))
+    for i in range(15):
+        angle = i*2.399963+rng.uniform(-.18,.18)
+        out = Vector((cos(angle),sin(angle),0))
+        across = up.cross(out)
+        tier = i%3
+        r = (.18,.41,.47)[tier] + rng.uniform(-.052,.068)
+        h = (.742,.56,.33)[tier] + .067*sin(angle*1.9+.92) + rng.uniform(-.063,.053)
+        root = out*rng.uniform(.021,.087) + up*.012
+        base = root + out*(r*.22) + up*(h*.52) + across*rng.uniform(-.045,.045)
+        fork = out*(r*.69) + up*(h*.90) + across*rng.uniform(-.061,.061)
+        tip = out*r + up*h
+        limb("Bowed coppice cane", [root,base,fork,tip],
+             [.025,.018,.011,.004], "wood_bark", sides=5 if berry else 4)
+        for j in range(11 if berry else 9):
+            branch = fork.lerp(tip, j/10) if j>=2 else base.lerp(fork,.57)
+            yaw = j*2.399963 + rng.uniform(-.42,.42)
+            path = (out*(cos(yaw)+.32) + across*sin(yaw) +
+                    up*rng.uniform(-.87,1.10)).normalized()
+            length = rng.uniform(.188,.335) * (1 if berry else 1.11)
+            crown.blade(branch, path*length, length*rng.uniform(.68,.94), rng.uniform(-1.23,1.23))
+        if berry and i in (0,1,4,6,10,13):
+            fruiting.append((tip,out,across))
+    for i, (tip, out, across) in enumerate(fruiting):
+        truss(tip, out, across, rng, pigments, 3 if i%3==2 else 4)
+    crown.finish("berry" if berry else "shrub")
