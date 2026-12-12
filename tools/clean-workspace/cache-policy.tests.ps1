@@ -72,6 +72,68 @@ try {
     $done = Invoke-CachePolicy -Workspace $workspace
     Assert-Cache ($done.groups -eq 1 -and -not (Test-Path -LiteralPath (Split-Path $s1))) 'Remove the retired session, its lock and the resulting empty bucket.'
     Assert-Cache ((Invoke-CachePolicy -Workspace $workspace).groups -eq 0) 'Repeated cleanup must not remove further units.'
+    & {
+        $tree = Join-Path $workspace 'session-policy'
+        $profile = Join-Path $tree 'target/debug'
+        Write-Fixture (Join-Path $profile '.cargo-lock') ''
+        $hint = Join-Path $tree 'target/.desktop-cache/target-size.json'
+        $free = 20000000000L
+        function Get-CacheVolumeFreeBytes { return $free }
+        $target = Join-Path $tree 'target'
+        Assert-Cache (-not (Test-CacheSessionHeadroom $target)) 'Unknown size must not grant extra retention.'
+        $stamp = Join-Path $tree 'target/.desktop-cache/last-successful-sweep'
+        Write-Fixture $stamp ''
+        Write-Fixture (Join-Path $tree 'target/.desktop-cache/target-size-generation') 'current'
+        $mtime = ([datetimeoffset][IO.File]::GetLastWriteTimeUtc($stamp)).ToUnixTimeMilliseconds()
+        function Write-SizeHint([long]$Bytes = 35000000000L, [int]$Age = 0, [string]$Generation = 'current', [int]$Offset = 0) {
+            $data = @{ bytes = "$Bytes"; at = [datetimeoffset]::UtcNow.ToUnixTimeMilliseconds() - $Age
+                generation = $Generation; sweep = $mtime + 0.3 + $Offset }
+            Write-Fixture $hint (ConvertTo-Json -InputObject $data -Compress)
+        }
+        Write-SizeHint -Age 600000
+        Assert-Cache (-not (Test-CacheSessionHeadroom $target)) 'Expired sizes must not grant extra retention.'
+        Write-SizeHint -Age -600000
+        Assert-Cache (-not (Test-CacheSessionHeadroom $target)) 'Future sizes must not grant extra retention.'
+        Write-SizeHint -Generation 'stale'
+        Assert-Cache (-not (Test-CacheSessionHeadroom $target)) 'New builds must invalidate a previous size.'
+        Write-SizeHint -Offset -1
+        Assert-Cache (-not (Test-CacheSessionHeadroom $target)) 'A new sweep must invalidate a previous size.'
+        Write-SizeHint
+        $hot = @(
+            Session 'empire_sim-main' lib 1
+            Session 'empire_sim-main' prev 2
+            Session 'empire_sim-test' test 3
+            Session 'empire_sim-art' lib 4
+            Session 'empire_sim-arttest' test 5
+            Session 'empire_sim-check' check 6
+        )
+        & {
+            function Get-CacheTreeInfo { throw 'Retained sessions should not be walked.' }
+            Assert-Cache ((Invoke-CachePolicy -Workspace $tree).groups -eq 0) 'The original two and four recent hashes should survive.'
+        }
+        $duplicate = Session 'empire_sim-main' previous 3
+        $overflow = Session 'empire_sim-extra' other 8
+        $trim = Invoke-CachePolicy -Workspace $tree
+        Assert-Cache ($trim.groups -eq 2 -and $trim.files -eq 2 -and $trim.bytes -eq 14) 'Remove only duplicate and excess sessions.'
+        foreach ($path in $hot) { Assert-Cache (Test-Path -LiteralPath $path) "Removed active session: $path" }
+        foreach ($path in $duplicate,$overflow) { Assert-Cache (-not (Test-Path -LiteralPath $path)) "Unexpected retention: $path" }
+        $free = 19999999999L
+        Assert-Cache ((Invoke-CachePolicy -Workspace $tree -Preview).groups -eq 4) 'Low free space must disable extra retention.'
+        $free = 20000000000L
+        Write-SizeHint -Bytes 35000000001L
+        Assert-Cache ((Invoke-CachePolicy -Workspace $tree -Preview).groups -eq 4) 'A large target must disable extra retention.'
+        Write-SizeHint -Bytes 1000
+        foreach ($i in 0..5) { [IO.Directory]::SetLastWriteTimeUtc($hot[$i], [datetime]::UtcNow.AddHours(-7).AddMinutes(-$i)) }
+        Assert-Cache ((Invoke-CachePolicy -Workspace $tree).groups -eq 4) 'Expired hashes must return to the original two-session rule.'
+        foreach ($path in $hot[0..1]) { Assert-Cache (Test-Path -LiteralPath $path) 'Both newest sessions survive even in the same bucket.' }
+        $bad = Session 'empire_sim-main' unsafe 1
+        $file = Join-Path $bad 'dep-graph.bin'
+        try {
+            [IO.File]::SetAttributes($file, [IO.FileAttributes]::ReadOnly)
+            $protected = Invoke-CachePolicy -Workspace $tree
+            Assert-Cache ($protected.groups -eq 0 -and $protected.skipped -eq 1) 'Unsafe nested files must not displace a safe session.'
+        } finally { [IO.File]::SetAttributes($file, [IO.FileAttributes]::Normal) }
+    }
     $pair = Join-Path $workspace 'check-policy/twin'
     $checkFixture = @'
 import assert from 'node:assert/strict';
@@ -138,7 +200,7 @@ await writeFile(join(target,'debug','.cargo-lock'),'');
     foreach ($oldFamily in 'empire-client/5555555555555555','focus-a/6666666666666666','focus-a/7777777777777777') {
         Assert-Cache (-not (Test-Path -LiteralPath (Join-Path $pair "target/debug/build/$oldFamily"))) 'The failed target and replaced versions of A must expire.'
     }
-    Write-Host 'PASS newest successful native unit, failed and script units, two finalized sessions across hashes, held locks, scope and reparse safety.'
+    Write-Host 'PASS native unit retention, bounded hot workspace sessions, pressure and expiry, held locks, scope and reparse safety.'
 } finally {
     if ($held) { $held.Dispose() }
     if ($link -and (Test-Path -LiteralPath $link)) { Remove-Item -LiteralPath $link }

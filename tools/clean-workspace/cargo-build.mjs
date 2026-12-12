@@ -189,7 +189,7 @@ function savedSize(raw, generation, sweep, now) {
 }
 
 async function sweepWindow(target, nativeDebug, limitsOnly, {
-  now = Date.now(), freeBytes = volumeFreeBytes, targetBytes = targetSizeBytes, outputsChanged = false,
+  now = Date.now(), freeBytes = volumeFreeBytes, targetBytes = targetSizeBytes, outputsChanged = false, sizeDuringTests = false,
 } = {}) {
   const free = await freeBytes(target);
   const directory = join(target, '.desktop-cache');
@@ -205,7 +205,11 @@ async function sweepWindow(target, nativeDebug, limitsOnly, {
   if (free < minFreeBytes) return limitsOnly ? 'low-volume' : null;
   const lastSuccess = await lastSweepTime(directory);
   const age = now - lastSuccess;
-  if (!limitsOnly && !(age >= 0 && age < sweepIntervalMs)) return null;
+  const due = !(age >= 0 && age < sweepIntervalMs);
+  // Tests already overlap this probe with the binaries. Refresh the hint on
+  // scheduled cleanups too so an idle second worktree need not go cold.
+  // Never turn a due cleanup into a skip, or block ordinary builds on a scan.
+  if (!limitsOnly && due && !sizeDuringTests) return null;
   // A blocked client may have no successful sweep yet, but it may never
   // suppress the free-space or target-size limit.
   const sweep = lastSuccess ?? 0;
@@ -226,7 +230,7 @@ async function sweepWindow(target, nativeDebug, limitsOnly, {
     }
   }
   if (size > maxTargetBytes) return limitsOnly ? 'large-target' : null;
-  return limitsOnly ? 'normal' : Math.floor(age / minuteMs);
+  return limitsOnly ? 'normal' : due ? null : Math.floor(age / minuteMs);
 }
 
 export function recentSweepMinutes(target, nativeDebug, options) {
@@ -406,7 +410,7 @@ async function run() {
       if (finished && sharedProduct && (action === 'test' || action === 't')) {
         // On a miss, overlap the scan with the test binaries and rustdoc. Check
         // the volume and the latest shared-size record again at command exit.
-        testSizeCheck = recentSweepMinutes(target, false, { outputsChanged }).catch(error => error);
+        testSizeCheck = recentSweepMinutes(target, false, { outputsChanged, sizeDuringTests: true }).catch(error => error);
       }
     }
     if (cargoRecords.has(message?.reason)) trace.push(line);

@@ -134,6 +134,36 @@ function Remove-CacheUnit([string]$Target, [hashtable]$Info, [switch]$Preview) {
     return 'ok'
 }
 
+function Get-CacheVolumeFreeBytes([string]$Target) {
+    return [IO.DriveInfo]::new([IO.Path]::GetPathRoot($Target)).AvailableFreeSpace
+}
+
+function Test-CacheSessionHeadroom([string]$Target) {
+    # cargo-build.mjs decides when to sweep. Reuse its size hint here, never
+    # start a second target scan or relax either of the forced-sweep limits.
+    if ((Get-CacheVolumeFreeBytes $Target) -lt 20000000000L) { return $false }
+    try {
+        $cache = Join-Path $Target '.desktop-cache'
+        $hint = Get-PlainItem $Target (Join-Path $cache 'target-size.json')
+        if (-not $hint) { return $false }
+        $record = ConvertFrom-Json -AsHashtable -InputObject ([IO.File]::ReadAllText($hint.FullName))
+        if ($record.bytes -isnot [string] -or $record.bytes -notmatch '^\d+$' -or $record.at -isnot [long] -or
+            $record.generation -isnot [string] -or -not $record.generation -or
+            ($record.sweep -isnot [long] -and $record.sweep -isnot [double])) { throw 'Invalid target size receipt' }
+        $age = [datetimeoffset]::UtcNow.ToUnixTimeMilliseconds() - $record.at
+        if ($age -lt 0 -or $age -ge 600000 -or [long]$record.bytes -gt 35000000000L) { return $false }
+        $sweep = Get-PlainItem $Target (Join-Path $cache 'last-successful-sweep')
+        $generation = Get-PlainItem $Target (Join-Path $cache 'target-size-generation')
+        if (-not $sweep -or -not $generation) { return $false }
+        # Node reports fractional mtimeMs, DateTimeOffset truncates to milliseconds.
+        return [math]::Floor($record.sweep) -eq ([datetimeoffset]$sweep.LastWriteTimeUtc).ToUnixTimeMilliseconds() -and
+            $record.generation -ceq [IO.File]::ReadAllText($generation.FullName)
+    } catch {
+        Write-Warning "Cannot read target size, keeping only two incremental sessions per crate: $($_.Exception.Message)"
+        return $false
+    }
+}
+
 function Invoke-CachePolicy {
     param([Parameter(Mandatory)][string]$Workspace, [switch]$Preview, [string]$BuildTrace)
     $target = Get-AbsolutePath (Join-Path $Workspace 'target')
@@ -204,6 +234,10 @@ function Invoke-CachePolicy {
         $incremental = Get-PlainItem $profile (Join-Path $profile 'incremental')
         if ($incremental) {
             $crates = @{}
+            $hotSince = [datetime]::UtcNow.AddHours(-6)
+            $headroom = $null
+            $unsafe = [IO.FileAttributes]::ReparsePoint -bor [IO.FileAttributes]::Hidden -bor
+                [IO.FileAttributes]::System -bor [IO.FileAttributes]::ReadOnly
             foreach ($dir in $incremental.EnumerateDirectories()) {
                 if ($dir.Name -notmatch '^([a-z0-9_]+)-[a-z0-9]+$') { continue }
                 $crate = $Matches[1]
@@ -214,16 +248,47 @@ function Invoke-CachePolicy {
                     $marker = [IO.FileInfo]::new([IO.Path]::Combine($dir.FullName,$Matches[1] + '.lock'))
                     $working = $Matches[2] -eq 'working'
                     if (-not $marker.Exists -or $marker.Attributes.HasFlag([IO.FileAttributes]::ReparsePoint)) { $stats.skipped++; continue }
-                    $info = Get-CacheTreeInfo $session
-                    if (-not $info) { $stats.skipped++; continue }
-                    $info.sessionLock = $marker.FullName
-                    $info.finalized = $session.LastWriteTimeUtc
-                    if ($working) { $expired.Add($info) } else { $crates[$crate].Add($info) }
+                    if ($session.Attributes -band $unsafe) { $stats.skipped++; continue }
+                    if ($working) {
+                        $info = Get-CacheTreeInfo $session
+                        if (-not $info) { $stats.skipped++; continue }
+                        $info.sessionLock = $marker.FullName
+                        $expired.Add($info)
+                    } else {
+                        $crates[$crate].Add(@{ dir = $session; name = $session.Name; bucket = $dir.Name
+                            finalized = $session.LastWriteTimeUtc; sessionLock = $marker.FullName })
+                    }
                 }
             }
-            foreach ($units in $crates.Values) {
-                foreach ($old in ($units | Sort-Object @{Expression='finalized';Descending=$true},name | Select-Object -Skip 2)) {
-                    $expired.Add($old)
+            foreach ($crate in $crates.Keys) {
+                $units = $crates[$crate]
+                if ($units.Count -le 2) { continue }
+                $ordered = $units | Sort-Object @{Expression='finalized';Descending=$true},name
+                # Keep the original two even when both belong to one bucket. A
+                # second checkout's lib/test/clippy sessions use different hashes.
+                $keep = @{}
+                $buckets = @{}
+                foreach ($unit in $ordered) {
+                    if ($keep.Count -ge 2) {
+                        if ($crate -notlike 'empire_*' -or $keep.Count -ge 6 -or $unit.finalized -lt $hotSince) { break }
+                        if ($buckets[$unit.bucket]) { continue }
+                        if ($null -eq $headroom) { $headroom = Test-CacheSessionHeadroom $target }
+                        if (-not $headroom) { break }
+                    }
+                    $keep[$unit.dir.FullName] = $true
+                    $buckets[$unit.bucket] = $true
+                }
+                if ($keep.Count -eq $ordered.Count) { continue }
+                # Only if there are evictions, prove the two newest *safe*
+                # sessions are retained. A nested junction must not cost a slot.
+                $safe = 0
+                foreach ($unit in $ordered) {
+                    if ($safe -ge 2 -and $keep[$unit.dir.FullName]) { continue }
+                    $info = Get-CacheTreeInfo $unit.dir
+                    if (-not $info) { $stats.skipped++; continue }
+                    if ($safe -lt 2) { $safe++; continue }
+                    $info.sessionLock = $unit.sessionLock
+                    $expired.Add($info)
                 }
             }
         }

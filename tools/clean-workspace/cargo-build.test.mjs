@@ -245,3 +245,18 @@ test('only the proven missing client graph is coalesced, until its inputs or sto
     assert.equal(recovered.filter(status => status === 'completed').length, 1, 'one successful sweep also settles a concurrent caller');
     assert.equal((await last()).status, 'completed');
   });
+
+test('a due post-test sweep receives current pressure data without delaying ordinary builds or suppressing cleanup', async t => {
+  const { target, directory } = await fixture(t);
+  await receipt(directory, 31, 'completed', 0);
+  let scans = 0;
+  const options = { ...headroom, targetBytes: async () => { scans++; return 100n; } };
+  assert.equal(await recentSweepMinutes(target, false, options), null);
+  assert.equal(scans, 0);
+  assert.equal(await recentSweepMinutes(target, false, { ...options, sizeDuringTests: true, outputsChanged: true }), null);
+  assert.equal(scans, 1);
+  assert.equal(await recentSweepMinutes(target, false, { ...options, sizeDuringTests: true }), null);
+  assert.equal(scans, 1);
+  assert.equal(await recentSweepMinutes(target, false, { ...options, sizeDuringTests: true, freeBytes: async () => 0n }), null);
+  assert.equal(scans, 1);
+});
