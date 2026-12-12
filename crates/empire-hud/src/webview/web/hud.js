@@ -4,6 +4,7 @@
 import { ICONS, SELECTION_ART } from './icon-data.js';
 import { createMinimap } from './minimap.js';
 import { createCity } from './city.js';
+import { createRoster } from './roster.js';
 import { createSession } from './session.js';
 import { createForecast } from './forecast.js';
 import { createHegemony } from './hegemony.js';
@@ -222,14 +223,14 @@ function unitOrder(inspect) {
   return task || carry ? `<div class="sel-unit-order"><span class="sel-order-label">当前任务</span>${task}${carry}</div>` : '';
 }
 
-let selectionKey = '';
+let singleId;
 function renderSelection() {
   const panel = $('selection-panel');
   const sel = state.selection ?? [];
-  const key = sel.map(e => e.entityId).join(',');
-  if (key && key !== selectionKey) replay($('orders-dock'), 'swap');
-  selectionKey = key;
+  const previous = singleId;
+  singleId = sel.length === 1 ? sel[0].entityId : undefined;
   panel.hidden = sel.length === 0;
+  if (sel.length < 2) roster.clear();
   if (!sel.length) return;
   const first = sel[0];
   const pct = p => Math.max(0, Math.min(100, Math.round(p / 10)));
@@ -238,8 +239,8 @@ function renderSelection() {
   const producing = (state.actions ?? []).some(a => a.kind === 'train' || a.kind === 'research' || a.kind === 'build');
   $('orders-dock').classList.toggle('production-orders', producing);
   if (sel.length === 1) {
+    if (singleId !== previous) replay($('orders-dock'), 'swap');
     $('sel-inspector').dataset.kind = first.kind;
-    delete $('sel-grid').dataset.kind;
     const own = first.ownerId === state.playerId;
     const camp = first.camp;
     put($('sel-title'), nameOf(camp?.buildingDefId ?? first.defId));
@@ -257,26 +258,12 @@ function renderSelection() {
       <div class="sel-detail-col">${health}<div class="sel-stat-grid">${statChips(state.inspect, camp && camp.phase !== 'packing')}</div>${building}${camp ? campLine(camp, own) : ''}${city.dossier(first, state)}</div>
       ${state.inspect ? unitOrder(state.inspect) : ''}`);
     renderQueue();
-    putHtml($('sel-grid'), '');
   } else {
     delete $('sel-inspector').dataset.kind;
-    const buildings = sel.every(e => e.kind === 'building');
-    $('sel-grid').dataset.kind = buildings ? 'buildings' : 'group';
-    put($('sel-title'), buildings ? '已选建筑' : '已选队伍');
-    put($('sel-sub'), buildings ? `${sel.length} 座` : `${sel.length} 个目标`);
-    $('sel-sub').className = 'faction-badge ally';
     putHtml($('sel-inspector'), '');
     putHtml($('sel-queue'), '');
-    const counts = new Map();
-    for (const e of sel) counts.set(e.defId, (counts.get(e.defId) ?? 0) + 1);
-    const filters = counts.size > 1 ? `<div class="sel-type-filters" role="group" aria-label="按兵种筛选">${[...counts].map(([id, n]) =>
-      `<span class="sel-type-chip">${esc(nameOf(id))} ×${n}</span>`).join('')}</div>` : '';
-    putHtml($('sel-grid'), filters + sel.map(u => {
-      const hp = pct(u.hpPermille);
-      const shown = u.camp?.buildingDefId ?? u.defId;
-      return `<button type="button" class="unit-tile" aria-label="${esc(nameOf(shown))}">${u.camp ? portrait(shown, 'building') : portrait(u.defId, u.kind)}
-        ${u.kind === 'building' ? `<span class="sel-building-name">${esc(nameOf(u.defId))}</span>` : `<div class="unit-tile-hp"><div class="${hp <= 28 ? 'crit' : hp <= 55 ? 'warn' : ''}" style="width:${hp}%"></div></div>`}</button>`;
-    }).join(''));
+    // A casualty within the same squads shouldn't make the dock fade or jump.
+    if (roster.render(state)) replay($('orders-dock'), 'swap');
   }
 }
 
@@ -353,8 +340,9 @@ $('vil-build-tabs').addEventListener('click', e => {
 // browser version's age-branch book did.
 const GROUP = { train: 0, build: 0, draft: 0, research: 1, advance_age: 2, target: 3 };
 function renderCommands() {
-  // Workplace orders live on the dossier (city.js), not the card.
-  const actions = (state.actions ?? []).filter(a => a.kind !== 'terms' && a.kind !== 'cancel_train' && a.kind !== 'workplace' && !a.id.startsWith('select/'));
+  // Workplace and squad-specific orders already live on their dossier rows.
+  const actions = (state.actions ?? []).filter(a => a.kind !== 'terms' && a.kind !== 'cancel_train' && a.kind !== 'workplace'
+    && !a.id.startsWith('select/') && !roster.orders.has(a.id));
   const ages = actions.filter(a => a.kind === 'advance_age');
   const page = buildTabs(actions);
   const tiles = actions.filter(a => a.kind !== 'advance_age' && (a.kind !== 'build' || buildPageOf(a) === page));
@@ -553,6 +541,7 @@ function render(next) {
 
 for (const k of ['food', 'wood', 'gold', 'stone', 'pop']) $(`ico-${k}`).innerHTML = hudIcon(k);
 const city = createCity({ hudIcon, esc, put, putHtml, send });
+const roster = createRoster({ hudIcon, portrait, nameOf, esc, put, putHtml, send, resources: RESOURCE_ZH });
 const forecast = createForecast({ esc, putHtml });
 const hegemony = createHegemony({ esc, send, onLayout: () => requestAnimationFrame(publish) });
 const mechanics = createMechanics({ esc, send, onLayout: () => requestAnimationFrame(publish), icon: (set, name) => generated(set, name, 'hud-svg') });

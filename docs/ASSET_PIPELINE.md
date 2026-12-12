@@ -6,9 +6,13 @@
 
 * 民居和城镇中心：`artisan_civic.py -- v2_house_west_europe` 生成单件样稿；`--all` 发布这一族。以 Git 版本 `63efc820` 的原始图集为底，不叠加雕饰。重复制作需要该版本的历史对象。
 * 伐木场、采矿营和农田：`artisan_production.py -- --output tmp/proof v2_farm_east_asia`。去掉输出目录才写回源图集；`--check --all` 只读复查。根节点后缀 `__fitted` 表示本体含全套附属物，运行时不再加旧棚架；不要改 mesh ID。
+* 市场与粮仓：`build_slice_atlases.py -- --source-root tmp/exchange v2_market_east_asia v2_granary_east_asia`，源件留在临时目录，**成品直接写入** `authoring/building-atlases`。新件自带货架、货品、粮斗和吊袋，沿用 `__fitted`。检查门前净空、队旗以及棚布与压杆的交界。
+* 兵营与马厩：`artisan_quarters.py -- v2_barracks_west_europe v2_stable_west_europe` 在 `tmp/living-quarters/output` 出样，`--all` 才发整组 15 件。基线为 Git `fa1c93b8`，保留原材质和队色掩码；勿用旧通用生成器覆盖。八文明同机位检查用 `EMPIRE_SCENE=lab EMPIRE_ARCH_REVIEW=barracks`，也可换成 `stable`、`granary` 或 `market`。
 * 磨坊：`build_slice_atlases.py -- --source-root tmp/mill v2_mill_east_asia v2_mill_desert_oasis`。水轮、风斗、风帆分别用 `MillWaterwheel`、`MillWindcatcher`、`WindmillRotor` 子节点，局部 X/Y/Z 轴过轴承；共享图集。主机只按可见状态驱动，工作暂停、施工或失去视野不转。审片用 `EMPIRE_SCENE=lab EMPIRE_ARCH_REVIEW=mill`。
 * 赤铁高炉：`task280_build.py -- v2_bellows_foundry_ironforge_guild v2_bellows_foundry_ironforge_guild_cold`。热、冷态共用砖墙、铁箍和烟道，包围盒高度均为 2.1115；冷态保留焦渣，不得发光。转码后注意两份桌面 GLB 也在 Git 内，须一并核对。
 * 人物、坐骑：`artisan_people.py -- <ID...>` 从同一基线制作并重烘 30 fps VAT。复核连续动作后 `--publish <ID...>` 一起发布 GLB、positions、normals 和 vat.json。打包不能把村民、弓手再交给旧生成器。
+* 骑士和侦骑改用 `artisan_rider.py -- v2_knight_east_asia --proof comparison`（基线 `fa1c93b8`），检查转头、跑动、倒地时马裙与缰带，复核所有动作后再传 `--publish <ID...>`。源 GLB 与三份 VAT 文件必须同批更新；不得跳过退化法线检查。
+* 松树及林内 LOD：`artisan_nature.py -- --out tmp/pine pine_tree pine_tree_v2 pine_tree_v3`，主干高度、针叶覆盖和投影轮廓均需对照。岩石使用同一入口加 `--scan-root <原扫描目录或 fa1c93b8 的 v2_rock.glb> rock`；不要在新石块上重复取样。
 * 自然物：`artisan_nature.py -- --out tmp/nature gold_mine stone_mine berry_bush shrub oak_tree oak_tree_v2 oak_tree_v3 birch_tree birch_tree_v2 birch_tree_v3`。两类树按同一主干和枝位生成林缘、林内版本，校验高低模冠幅和树高。白桦树皮各通道共用 UV0，避免桌面引擎忽略独立的法线与粗糙度变换。
 * 已发布的模型无需重新建模：`pnpm --filter @empire/desktop-assets exec tsx src/convert.ts --models-only --only <逗号分隔的ID>`。再加 `--validate --force` 回读几何、材质和 VAT，另跑 `pnpm assets:validate`。脚本中的 `--` 为 Blender 与脚本参数的分隔符，只传一次。
 

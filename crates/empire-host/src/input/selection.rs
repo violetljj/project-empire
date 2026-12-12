@@ -37,6 +37,39 @@ impl Selection {
         self.ids.clear();
     }
 
+    /// A roster row is anchored to one currently selected actor. Never let a
+    /// delayed WebView click import units or split a regiment by model.
+    pub fn narrow_to(&mut self, anchor: u32, frame: &Frame<'_>) -> bool {
+        if !frame.can_submit() || !self.ids.contains(&anchor) {
+            return false;
+        }
+        let own_unit = |id| {
+            frame.by_id(id).filter(|actor| {
+                actor.view.owner_id == frame.local_id()
+                    && actor.kind() == EntityKind::Unit
+                    && actor.live()
+            })
+        };
+        let Some(row) = own_unit(anchor) else { return false };
+        let group = row.view.regiment_id;
+        if group.is_none() && row.def_id.is_empty() {
+            return false;
+        }
+        let before = self.ids.len();
+        self.ids.retain(|&id| {
+            own_unit(id).is_some_and(|actor| {
+                actor.view.regiment_id == group && (group.is_some() || actor.def_id == row.def_id)
+            })
+        });
+        if self.ids.len() == before && self.subgroup_model.is_none() {
+            return false;
+        }
+        self.subgroup_model = None;
+        self.last_click = None;
+        self.last_recall = None;
+        true
+    }
+
     pub fn retain_live(&mut self, frame: &Frame<'_>) {
         self.ids
             .retain(|id| frame.by_id(*id).is_some_and(Actor::live));
