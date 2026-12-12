@@ -36,7 +36,7 @@ function acceptUpgrade(req: IncomingMessage, socket: Duplex): boolean {
     return false;
   }
   const accept = createHash('sha1').update(key + WEBSOCKET_GUID).digest('base64');
-  socket.write(`HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ${accept}\r\n\r\n`);
+  socket.write(`HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ${accept}\r\nX-Empire-Turns: 1\r\n\r\n`);
   return true;
 }
 
@@ -131,7 +131,7 @@ export function createWebSocketServer(onConnection: (peer: WebSocketPeer) => Pee
     }
     let queuedBytes = 0;
     let snapshotPending = false;
-    function sendFrame(opcode: number, body: Buffer, replaySnapshot = false): void {
+    function sendFrame(opcode: number, body: Buffer | string, replaySnapshot = false): void {
       if (closing || socket.destroyed) return;
       const frame = encodeFrame(opcode, body);
       const bytes = frame.length;
@@ -149,7 +149,7 @@ export function createWebSocketServer(onConnection: (peer: WebSocketPeer) => Pee
       });
     }
     const peer: WebSocketPeer = {
-      send(text, options) { sendFrame(1, Buffer.from(text), options?.replaySnapshot); },
+      send(text, options) { sendFrame(1, text, options?.replaySnapshot); },
       close(code = 1000) { closeWithCode(code, true); },
     };
     let awaitingPong = false;
