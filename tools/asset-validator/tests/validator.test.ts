@@ -4,6 +4,7 @@ import path from 'node:path';
 import { ASSET_TRI_BUDGETS, TEAM_COLOR_MATERIAL_NAME } from '@empire/contracts';
 import { expect, it, vi } from 'vitest';
 import { inspectGlbHeader, parseGlbJsonHeader, runValidator } from '../src/cli.js';
+import { readBuildingAtlas } from '../src/glb.js';
 
 function triangleGlb({ triangles = 1, minY = 0, material = TEAM_COLOR_MATERIAL_NAME, padding = 0 } = {}) {
   const indexCount = 3 * triangles;
@@ -107,6 +108,45 @@ it.each([
 it('rejects a truncated BIN chunk even when the entire JSON chunk is present', async () => {
   await withModels([{ id: 'truncated', bytes: triangleGlb().subarray(0, -4) }], async (root) => {
     await expect(parseGlbJsonHeader(path.join(root, 'assets', 'truncated.glb'))).rejects.toThrow(/truncat|length|size/i);
+  });
+});
+
+it('reads only geometry and the three PNG headers and rejects out-of-range atlas views', async () => {
+  const mapSize = 1024 * 128;
+  const geometrySize = 32;
+  const binSize = geometrySize + mapSize * 3;
+  const maps = [0, 1, 2].map(i => ({ buffer: 0, byteOffset: geometrySize + i * mapSize, byteLength: mapSize }));
+  const doc = { images: maps.map((_, i) => ({ bufferView: i + 1 })),
+    bufferViews: [{ buffer: 0, byteLength: geometrySize }, ...maps] };
+  const json = JSON.stringify(doc);
+  const size = Math.ceil(json.length / 4) * 4;
+  const base = 28 + size;
+  const bytes = Buffer.alloc(base + binSize);
+  bytes.write('glTF');
+  bytes.writeUInt32LE(2, 4);
+  bytes.writeUInt32LE(bytes.length, 8);
+  bytes.writeUInt32LE(size, 12);
+  bytes.write('JSON' + json.padEnd(size), 16);
+  bytes.writeUInt32LE(binSize, base - 8);
+  bytes.write('BIN', base - 4);
+  for (const [i, view] of maps.entries()) bytes.fill(i + 1, base + view.byteOffset, base + view.byteOffset + 24);
+  await withModels([{ id: 'building', bytes }], async root => {
+    const file = path.join(root, 'assets', 'building.glb');
+    const handle = await fs.open(file, 'r');
+    const prototype = Object.getPrototypeOf(handle) as typeof handle;
+    await handle.close();
+    const read = vi.spyOn(prototype, 'read');
+    try {
+      const result = await readBuildingAtlas(file);
+      expect(result.bytes.length).toBe(geometrySize);
+      expect(result.headers).toEqual([1, 2, 3].map(value => Buffer.alloc(24, value)));
+      const reads = await Promise.all(read.mock.results.map(result => result.value));
+      expect(reads.reduce((sum, result) => sum + result.bytesRead, 0)).toBe(base + geometrySize + 3 * 24);
+    } finally { read.mockRestore(); }
+    maps[2]!.byteOffset++;
+    bytes.write(JSON.stringify(doc), 20);
+    await fs.writeFile(file, bytes);
+    await expect(readBuildingAtlas(file)).rejects.toThrow(/outside BIN/);
   });
 });
 
