@@ -315,6 +315,8 @@ export const DesktopHudStateSchema = z.object({
   matchEnded: z.boolean(),
   defeated: z.boolean(),
   mechanics: DesktopHudMechanicsSchema.optional(),
+  /** Local construction anchors only; nearby terrain may also grant building rights. */
+  influenceAnchorState: z.enum(['missing', 'building', 'ready']).optional(),
   delegation: DesktopDelegationSchema.optional(),
   saves: z.array(DesktopHudSaveSlotSchema).optional(),
   inspect: DesktopHudInspectSchema.optional(),

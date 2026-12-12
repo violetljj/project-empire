@@ -10,6 +10,70 @@ use crate::{
 };
 
 #[test]
+fn inland_opening_offers_a_well_and_explains_missing_water_for_farmland() {
+    use crate::skeleton_match::{self, PACKAGED_CATALOG, SkeletonMatch};
+    use empire_contracts::generated::DesktopHudStateInfluenceAnchorState as Anchor;
+
+    let settings = SkeletonMatch {
+        seed: 742342,
+        civs: vec![Some("crescent_sultanate".into()), None],
+        ..Default::default()
+    };
+    let (host, _) = skeleton_match::spawn(
+        TEST_REGISTRY,
+        PACKAGED_CATALOG,
+        &settings,
+        SimSpeed::Normal,
+        true,
+    )
+    .unwrap();
+    let frames = host.subscribe_views().unwrap();
+    let next = || frames.recv_timeout(Duration::from_secs(2)).unwrap();
+    let frame = next();
+    let hud = HudState::for_frame(&frame, &[], None).unwrap();
+    assert_eq!(hud.payload().influence_anchor_state, Some(Anchor::Missing));
+    assert!(
+        hud.payload()
+            .actions
+            .iter()
+            .any(|a| a.id == "build/oasis_well" && a.enabled)
+    );
+    let view = frame.player_view.as_deref().unwrap();
+    let town = view
+        .own_entities
+        .iter()
+        .find(|e| e.def_id == "town_center")
+        .unwrap();
+    let order = |id: &str| SimCommand::Build {
+        player_id: view.player_id,
+        building_def_id: id.into(),
+        builder_ids: vec![],
+        tile_x: town.x / 1000 + 3,
+        tile_y: town.y / 1000,
+        footprint_tiles_x: None,
+        footprint_tiles_y: None,
+        queued: None,
+    };
+    host.submit(order("farm")).unwrap();
+    host.step().unwrap();
+    let rejected = HudState::for_frame(&next(), &[], None).unwrap();
+    assert!(
+        rejected
+            .payload()
+            .notices
+            .iter()
+            .any(|n| n.text.contains("商路水井"))
+    );
+    host.submit(order("oasis_well")).unwrap();
+    host.step().unwrap();
+    let building = HudState::for_frame(&next(), &[], None).unwrap();
+    assert_eq!(
+        building.payload().influence_anchor_state,
+        Some(Anchor::Building)
+    );
+}
+
+#[test]
 fn ward_city_hud_shows_combo_progress_officials_and_network_members_of_its_seat() {
     let (host, _) = scenarios::spawn("ward_city", TEST_REGISTRY, SimSpeed::Normal, true).unwrap();
     let frame = host.sample_view().current;
@@ -86,6 +150,10 @@ fn market_card_buys_an_advertised_group_and_retires_its_quote() {
         .find(|e| e.def_id == "town_center")
         .unwrap();
     let town_card = HudState::for_frame(&before, &[town.id], None).unwrap();
+    assert_eq!(
+        town_card.payload().influence_anchor_state,
+        Some(empire_contracts::generated::DesktopHudStateInfluenceAnchorState::Ready)
+    );
     let age_button = town_card
         .payload()
         .actions
