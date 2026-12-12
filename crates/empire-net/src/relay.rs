@@ -8,14 +8,18 @@ use tokio::{
     time::{Instant, timeout, timeout_at},
 };
 use tokio_tungstenite::{
-    MaybeTlsStream, WebSocketStream, connect_async_with_config, tungstenite::Message,
+    MaybeTlsStream, WebSocketStream, connect_async_with_config,
+    tungstenite::{Message, protocol::WebSocketConfig},
 };
 
 use crate::NetError;
 
+mod compact;
+
 pub(crate) struct Relay {
     socket: WebSocketStream<MaybeTlsStream<TcpStream>>,
     io_timeout: Duration,
+    compact: bool,
 }
 
 pub(crate) struct Packet {
@@ -29,14 +33,22 @@ impl Relay {
         connect_timeout: Duration,
         io_timeout: Duration,
     ) -> Result<(Self, String), NetError> {
-        let (socket, _) = timeout(
+        // Tungstenite zero-fills up to this capacity on each read, even if no
+        // data are ready. Most lockstep frames are well under 1 KiB. Large
+        // messages still grow the buffer; the frame/message limits do not change.
+        let config = WebSocketConfig::default().read_buffer_size(8 * 1024);
+        let (socket, response) = timeout(
             connect_timeout,
-            connect_async_with_config(endpoint, None, true),
+            connect_async_with_config(endpoint, Some(config), true),
         )
         .await
         .map_err(|_| NetError::Timeout("WebSocket handshake"))?
         .map_err(Box::new)?;
-        let mut relay = Self { socket, io_timeout };
+        let mut relay = Self {
+            socket,
+            io_timeout,
+            compact: false,
+        };
         let welcome = relay
             .receive(Instant::now() + io_timeout)
             .await?
@@ -52,11 +64,26 @@ impl Relay {
         if protocol_version.as_deref() != Some(LOCKSTEP_PROTOCOL_VERSION) {
             return Err(NetError::Protocol("relay protocol version mismatch"));
         }
+        // Ordered, per-connection opt-in. Old servers and proxies which strip
+        // the offer keep the legacy format in both directions.
+        if response
+            .headers()
+            .get("x-empire-turns")
+            .is_some_and(|v| v == "1")
+        {
+            relay.send_text("@turns:1".into()).await?;
+            relay.compact = true;
+        }
         Ok((relay, client_id))
     }
 
     pub async fn send(&mut self, message: &ClientNetMessage) -> Result<(), NetError> {
-        self.send_text(serde_json::to_string(message)?).await
+        let text = if self.compact {
+            compact::encode(message)?
+        } else {
+            serde_json::to_string(message)?
+        };
+        self.send_text(text).await
     }
 
     pub async fn begin_reconnect(&mut self, request: &ClientNetMessage) -> Result<(), NetError> {
@@ -88,6 +115,7 @@ impl Relay {
                 return Ok(None);
             };
             match frame.ok_or(NetError::Closed)?.map_err(Box::new)? {
+                Message::Text(text) if self.compact => return compact::decode(&text).map(Some),
                 Message::Text(text) => return decode(&text).map(Some),
                 Message::Close(_) => return Err(NetError::Closed),
                 Message::Ping(_) => {

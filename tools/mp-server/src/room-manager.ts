@@ -95,7 +95,7 @@ export class RoomManager {
 
   constructor(private readonly turnTimeoutMs = 15_000) {}
 
-  connect(send: Send) {
+  connect(send: Send, decode: (text: string) => unknown = JSON.parse) {
     const session: Session = { id: randomUUID(), send, chatTimes: [] };
     let connected = true;
     send({ type: 'welcome', clientId: session.id, serverVersion: LOCKSTEP_PROTOCOL_VERSION, protocolVersion: LOCKSTEP_PROTOCOL_VERSION });
@@ -103,7 +103,7 @@ export class RoomManager {
       receive: (text: string): void => {
         if (!connected) return;
         let json: unknown;
-        try { json = JSON.parse(text); } catch {
+        try { json = decode(text); } catch {
           return error(session, 'invalid_message', '消息不是有效 JSON。');
         }
         if (json && typeof json === 'object' && 'type' in json &&

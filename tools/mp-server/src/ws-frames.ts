@@ -9,8 +9,8 @@ export class FrameError extends Error {
   }
 }
 
-export function encodeFrame(opcode: number, body: Buffer): Buffer {
-  const length = body.length;
+export function encodeFrame(opcode: number, body: Buffer | string): Buffer {
+  const length = typeof body === 'string' ? Buffer.byteLength(body) : body.length;
   const offset = length < 126 ? 2 : length <= 0xffff ? 4 : 10;
   const frame = Buffer.allocUnsafe(offset + length);
   frame[0] = 0x80 | opcode;
@@ -22,7 +22,9 @@ export function encodeFrame(opcode: number, body: Buffer): Buffer {
     frame[1] = 127;
     frame.writeBigUInt64BE(BigInt(length), 2);
   }
-  body.copy(frame, offset);
+  // Encode UTF-8 straight into the frame, including large reconnect snapshots.
+  if (typeof body === 'string') frame.write(body, offset);
+  else body.copy(frame, offset);
   return frame;
 }
 
