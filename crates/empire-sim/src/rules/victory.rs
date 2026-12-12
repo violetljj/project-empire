@@ -69,7 +69,7 @@ pub(super) fn defeat_player(
 pub(super) fn remove_defeated_assets(world: &mut World) {
     let defeated: Vec<_> = world
         .entities
-        .iter()
+        .roster(crate::engine::Roster::UnitsAndBuildings)
         .filter(|entity| {
             world
                 .players

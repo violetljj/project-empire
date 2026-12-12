@@ -90,7 +90,7 @@ impl InfluenceFrame {
         let mut buildings = Vec::new();
         for entity in world
             .entities
-            .iter()
+            .roster(crate::engine::Roster::Owned)
             .filter(|entity| entity.owner_id >= 0 && active(entity))
         {
             let def = world.get_def_for_entity(entity);

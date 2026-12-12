@@ -14,6 +14,7 @@ pub(crate) enum Roster {
     Waystations,
     Wildlife,
     Auras,
+    Actors,
     Sight,
 }
 
@@ -35,7 +36,20 @@ impl Rosters {
         use Roster::*;
         let tagged = |tag: &str| def.tags.iter().any(|t| t == tag);
         let station = def.is_trade_waystation == Some(true);
+        // Exclude only immobile, unowned resource props. Keep neutral units,
+        // structures, capturable livestock and modded attackable resources.
+        let actor = owner != -1
+            || def.kind != EntityKind::Resource
+            || def.health.is_some()
+            || def.combat.is_some()
+            || def.locomotion.is_some()
+            || def.garrison.is_some()
+            || def.footprint.is_gate
+            || station
+            || def.wildlife_behavior.is_some()
+            || tagged("herdable");
         for (roster, member) in [
+            (Actors, actor),
             (Owned, owner != -1),
             (
                 UnitsAndBuildings,
@@ -65,12 +79,16 @@ impl Rosters {
             }
         }
     }
+
+    pub(super) fn ids(&self, group: Roster) -> &[u32] {
+        &self.lists[group as usize]
+    }
 }
 
 impl EntityStore {
     /// Same order as iter(), without visiting thousands of trees for each system.
     pub(crate) fn roster(&self, group: Roster) -> impl Iterator<Item = &Entity> {
-        self.rosters.lists[group as usize].iter().map(|&id| {
+        self.rosters.ids(group).iter().map(|&id| {
             let entity = self.get(id).expect("roster references a live slot");
             debug_assert_ne!(entity.action, EntityActionState::Dead);
             entity
@@ -105,6 +123,23 @@ mod tests {
             w.entities.roster(Owned).map(|e| e.id).collect::<Vec<_>>(),
             expected
         );
+    }
+
+    #[test]
+    fn inert_resources_are_skipped_but_neutral_actors_survive() {
+        let mut engine = desktop(&["aegis_kingdom"]);
+        let w = engine.world_mut();
+        let tree = w
+            .spawn_entity_at_tile(&placement("pine_tree", -1, 4, 4), true)
+            .unwrap();
+        let boar = w
+            .spawn_entity_at_tile(&placement("wild_boar", -1, 7, 7), true)
+            .unwrap();
+        assert!(!w.entities.roster(Actors).any(|e| e.id == tree));
+        assert!(w.entities.roster(Actors).any(|e| e.id == boar));
+        w.change_entity_owner(tree, 0);
+        assert!(w.entities.roster(Actors).any(|e| e.id == tree));
+        check(w);
     }
 
     #[test]

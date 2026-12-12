@@ -467,13 +467,17 @@ fn capture(world: &mut World, territory: &mut Territory) {
         region.participants.clear();
     }
     let radius = i64::from(territory.config.capture_radius_tiles) * 1000;
-    for entity in world.entities.iter().filter(|e| {
-        world
-            .players
-            .get(&e.owner_id)
-            .is_some_and(|player| !player.defeated)
-            && military(world, e)
-    }) {
+    for entity in world
+        .entities
+        .roster(crate::engine::Roster::Owned)
+        .filter(|e| {
+            world
+                .players
+                .get(&e.owner_id)
+                .is_some_and(|player| !player.defeated)
+                && military(world, e)
+        })
+    {
         let Some(index) = region_at(map, entity.x.div_euclid(1000), entity.y.div_euclid(1000))
         else {
             continue;

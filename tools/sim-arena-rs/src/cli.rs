@@ -13,6 +13,7 @@ use std::sync::{
 use std::{thread, time::Instant};
 
 mod schedule;
+mod session;
 
 const BLACKWOOD: &str = "blackwood_pass";
 const TWIN_RIVER: &str = "twin_river_crossings";
@@ -38,8 +39,10 @@ const HELP: &str = "Usage: pnpm sim:arena:rs [--matches N] [--workers N] [--seed
   --out DIR            Write games.json, summary.json, timing.json and checkpoint.jsonl
                        (default tmp/sim-arena-rs)
   --fixture INDEX      Run and replay-verify just one zero-based fixture from the same schedule
+  --profile            Time live engine stages; write phase-INDEX.json per new game
   --compact            Store journal and games as gzip; automatically detected on resume
   --resume             Continue checkpoint.jsonl in --out; omitted settings are restored
+  --extend-from DIR    Copy a completed league to a fresh --out, with a larger --matches
   --compare DIR|FILE   Compare against a previous report directory or summary.json
   --help, -h           Print this help
 Game 0 and every 1000th index are replay-verified before committing their result.";
@@ -101,15 +104,15 @@ fn parse(args: impl Iterator<Item = String>) -> Result<Flags, String> {
         };
         let value = match name {
             "--help" | "--round-robin" | "--resume" | "--desktop" | "--endgame"
-            | "--mixed-ladder" | "--compact" => {
+            | "--mixed-ladder" | "--compact" | "--profile" => {
                 if inline.is_some() {
                     return Err(format!("{name} does not take a value"));
                 }
                 String::new()
             }
-            "--fixture" | "--matches" | "--workers" | "--seed" | "--civA" | "--civB" | "--size"
-            | "--difficulty" | "--ladder" | "--map" | "--max-ticks" | "--out" | "--compare"
-            | "--registry" => {
+            "--extend-from" | "--fixture" | "--matches" | "--workers" | "--seed" | "--civA"
+            | "--civB" | "--size" | "--difficulty" | "--ladder" | "--map" | "--max-ticks"
+            | "--out" | "--compare" | "--registry" => {
                 let value = inline.map(str::to_owned).or_else(|| args.next());
                 value
                     .filter(|s| !s.is_empty() && !s.starts_with("--"))
@@ -239,6 +242,7 @@ fn play_batch(
     workers: usize,
     checkpoint: &mut Checkpoint,
     results: &mut [Option<crate::checkpoint::Span>],
+    profile: Option<&Path>,
 ) -> Result<u64, String> {
     let pending: Vec<usize> = results
         .iter()
@@ -265,6 +269,7 @@ fn play_batch(
                         Arc::clone(registry),
                         jobs.len() == 1 || jobs[index].index.is_multiple_of(1000),
                         fixed_map,
+                        profile,
                     );
                     if sender.send((index, row)).is_err() {
                         break;
@@ -354,12 +359,7 @@ pub fn run(args: impl Iterator<Item = String>) -> Result<(), String> {
             );
         }
     }
-    let mut checkpoint = Checkpoint::open(
-        &out,
-        flags.contains_key("--compact"),
-        flags.contains_key("--resume"),
-    )?;
-    let s = settings(&flags, checkpoint.saved_settings())?;
+    let (mut checkpoint, s, source) = session::open(&flags, &out)?;
     let (registry, registry_hash) = if let Some(path) = &s.registry {
         let bytes = fs::read(path).map_err(|error| format!("{}: {error}", path.display()))?;
         (
@@ -408,7 +408,7 @@ pub fn run(args: impl Iterator<Item = String>) -> Result<(), String> {
         ));
     };
     let jobs = schedule::fixtures(&s, &civs)?;
-    let mut results = checkpoint.prepare(&s, &civs, &jobs, map_file_hash, registry_hash)?;
+    let mut results = checkpoint.prepare(&s, &civs, &jobs, map_file_hash, registry_hash, source)?;
     let resumed = results.iter().filter(|r| r.is_some()).count();
     let fresh = jobs.len() - resumed;
     let active_workers = workers.min(8).min(fresh);
@@ -424,6 +424,7 @@ pub fn run(args: impl Iterator<Item = String>) -> Result<(), String> {
         active_workers,
         &mut checkpoint,
         &mut results,
+        flags.contains_key("--profile").then_some(out.as_path()),
     )?;
     let seconds = start.elapsed().as_secs_f64();
     checkpoint.publish(&out, &results)?;
@@ -431,6 +432,7 @@ pub fn run(args: impl Iterator<Item = String>) -> Result<(), String> {
         report::compare(path, &out)?;
     }
     let timing = serde_json::json!({"workers":active_workers,"requestedWorkers":workers,"resumedGames":resumed,
+        "journalDigest":checkpoint.journal_digest()?, "extendedFrom": flags.get("--extend-from"),
         "completedThisRun":fresh,"ticksThisRun":ticks,"elapsedSeconds":seconds,
         "gamesPerSecond":if seconds>0.0 {fresh as f64/seconds} else {0.0},
         "ticksPerSecond":if seconds>0.0 {ticks as f64/seconds} else {0.0}});

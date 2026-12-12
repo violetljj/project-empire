@@ -227,7 +227,7 @@ pub(super) fn unload(w: &mut World, owner: i32, id: u32, target: Option<&Vec2i>)
 pub(super) fn step(w: &mut World) {
     let orders: Vec<_> = w
         .entities
-        .iter()
+        .roster(super::Roster::Actors)
         .filter(|e| e.guard_target_id.is_some() || e.transport_landing.is_some())
         .map(|e| (e.id, e.guard_target_id, e.transport_landing.clone()))
         .collect();
@@ -266,7 +266,7 @@ pub(super) fn step(w: &mut World) {
     }
     let orders: Vec<_> = w
         .entities
-        .iter()
+        .roster(super::Roster::Actors)
         .filter_map(|e| e.garrison_order.map(|o| (e.id, o)))
         .collect();
     for (id, (mut host_id, mut revision)) in orders {

@@ -358,11 +358,8 @@ pub(super) fn step(world: &mut World) {
         }
         p.edict_cooldown_ticks = (p.edict_cooldown_ticks - 1).max(0);
     }
-    for e in world
-        .entities
-        .iter_mut()
-        .filter(|e| e.active_ability_ticks != 0 || e.ability_cooldown_ticks != 0)
-    {
+    // Only units can activate abilities, including ones converted since activation.
+    world.entities.for_each_unit_or_building(|e| {
         if e.active_ability_ticks != 0 {
             e.active_ability_ticks -= 1;
             if e.active_ability_ticks == 0 {
@@ -370,5 +367,5 @@ pub(super) fn step(world: &mut World) {
             }
         }
         e.ability_cooldown_ticks = (e.ability_cooldown_ticks - 1).max(0);
-    }
+    });
 }

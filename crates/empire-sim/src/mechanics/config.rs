@@ -13,7 +13,7 @@ use super::Mechanics;
 
 const PACK: &[u8] = include_bytes!("../../../../packages/data/src/packs/desktop/content.json");
 
-#[derive(Deserialize)]
+#[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct SeatRules {
     pub mechanics: CivMechanics,
@@ -25,10 +25,16 @@ pub(crate) struct SeatRules {
     pub livestock_costs: BTreeMap<String, LivestockCost>,
 }
 
-pub(crate) fn load(
+/// Per input registry, not per process. Never share match state or player bindings.
+#[derive(Debug)]
+pub(crate) struct DesktopPack {
     registry: Arc<ContentRegistry>,
-    players: &[ReplayPlayer],
-) -> Result<(Arc<ContentRegistry>, Option<Mechanics>), EngineError> {
+    civilizations: BTreeMap<String, Arc<SeatRules>>,
+    exclusive: BTreeMap<String, String>,
+}
+pub(crate) type DesktopCache = std::sync::OnceLock<Result<Option<Arc<DesktopPack>>, String>>;
+
+fn prepare(registry: &ContentRegistry) -> Result<Option<Arc<DesktopPack>>, EngineError> {
     let pack: Value = serde_json::from_slice(PACK)?;
     let locate = |triggers: &[Value]| {
         triggers
@@ -40,21 +46,13 @@ pub(crate) fn load(
     let Some(params) = locate(registry.table("triggers").unwrap_or_default())
         .or_else(|| locate(pack["triggers"].as_array().map_or(&[], Vec::as_slice)))
     else {
-        return Ok((registry, None));
+        return Ok(None);
     };
     let civilizations: BTreeMap<_, _> =
         BTreeMap::<String, SeatRules>::deserialize(&params["civilizations"])?
             .into_iter()
             .map(|(id, rules)| (id, Arc::new(rules)))
             .collect();
-    let seats: BTreeMap<i32, Arc<SeatRules>> = players
-        .iter()
-        .filter_map(|player| {
-            civilizations
-                .get(&player.civ_id)
-                .map(|rules| (player.player_id, Arc::clone(rules)))
-        })
-        .collect();
     for (id, rules) in &civilizations {
         super::ward::validate(&rules.mechanics)
             .map_err(|why| EngineError(format!("{id}: {why}")))?;
@@ -94,15 +92,6 @@ pub(crate) fn load(
         }
     }
     let registry = Arc::new(registry.with_desktop_overlays(&pack)?);
-    for seat in seats.values() {
-        super::district::validate(&seat.mechanics, &registry)
-            .map_err(|why| EngineError(why.to_owned()))?;
-        super::chain::validate_references(&registry, &seat.mechanics).map_err(EngineError)?;
-        super::temple::validate_references(&registry, &seat.mechanics).map_err(EngineError)?;
-        if let Some(rule) = &seat.mechanics.mercenary {
-            super::mercenary::validate_references(&registry, rule).map_err(EngineError)?;
-        }
-    }
     let exclusive = civilizations
         .iter()
         .flat_map(|(civ, rules)| {
@@ -112,11 +101,49 @@ pub(crate) fn load(
                 .map(|id| (id.clone(), civ.clone()))
         })
         .collect();
+    Ok(Some(Arc::new(DesktopPack {
+        registry,
+        civilizations,
+        exclusive,
+    })))
+}
+
+pub(crate) fn load(
+    registry: Arc<ContentRegistry>,
+    players: &[ReplayPlayer],
+) -> Result<(Arc<ContentRegistry>, Option<Mechanics>), EngineError> {
+    let Some(prepared) = registry
+        .desktop
+        .get_or_init(|| prepare(&registry).map_err(|e| e.0))
+        .as_ref()
+        .map_err(|why| EngineError(why.clone()))?
+    else {
+        return Ok((registry, None));
+    };
+    let seats: BTreeMap<i32, Arc<SeatRules>> = players
+        .iter()
+        .filter_map(|player| {
+            prepared
+                .civilizations
+                .get(&player.civ_id)
+                .map(|rules| (player.player_id, Arc::clone(rules)))
+        })
+        .collect();
+    let registry = Arc::clone(&prepared.registry);
+    for seat in seats.values() {
+        super::district::validate(&seat.mechanics, &registry)
+            .map_err(|why| EngineError(why.to_owned()))?;
+        super::chain::validate_references(&registry, &seat.mechanics).map_err(EngineError)?;
+        super::temple::validate_references(&registry, &seat.mechanics).map_err(EngineError)?;
+        if let Some(rule) = &seat.mechanics.mercenary {
+            super::mercenary::validate_references(&registry, rule).map_err(EngineError)?;
+        }
+    }
     Ok((
         registry,
         Some(Mechanics {
             seats,
-            exclusive,
+            exclusive: prepared.exclusive.clone(),
             plunder: BTreeMap::new(),
             raids: BTreeMap::new(),
             tithes: BTreeMap::new(),

@@ -79,6 +79,9 @@ pub struct ContentRegistry {
     data: RegistryWire,
     entities: Vec<EntityDef>,
     entity_indices: BTreeMap<String, usize>,
+    row_ids: BTreeMap<String, BTreeMap<String, usize>>,
+    tech_hooks: BTreeMap<String, Vec<(usize, usize)>>,
+    pub(crate) desktop: crate::mechanics::DesktopCache,
     desktop_ids: desktop_ids::ReadAliases,
 }
 impl ContentRegistry {
@@ -114,6 +117,8 @@ impl ContentRegistry {
     }
 
     pub(crate) fn retain_saved_ids<'a>(&mut self, ids: impl Iterator<Item = &'a str>) {
+        // Saves can request retired aliases absent from the regular overlay.
+        self.desktop.take();
         self.desktop_ids.request(ids);
     }
 
@@ -131,7 +136,31 @@ impl ContentRegistry {
             .enumerate()
             .map(|(i, def)| (def.id.clone(), i))
             .collect();
+        let mut row_ids = BTreeMap::new();
+        let mut tech_hooks = BTreeMap::<String, Vec<_>>::new();
+        for (table, rows) in &data.tables {
+            let mut ids = BTreeMap::new();
+            for (i, row) in rows.iter().enumerate() {
+                if let Some(id) = row["id"].as_str() {
+                    // Match the original first-hit lookup for duplicate overlay IDs.
+                    ids.entry(id.to_owned()).or_insert(i);
+                }
+                if table == "techs"
+                    && let Some(hooks) = row["hooks"].as_array()
+                {
+                    for (j, hook) in hooks.iter().enumerate() {
+                        if let Some(event) = hook["event"].as_str() {
+                            tech_hooks.entry(event.to_owned()).or_default().push((i, j));
+                        }
+                    }
+                }
+            }
+            row_ids.insert(table.clone(), ids);
+        }
         Ok(Self {
+            desktop: Default::default(),
+            row_ids,
+            tech_hooks,
             data,
             entities,
             entity_indices,
@@ -157,6 +186,23 @@ impl ContentRegistry {
     }
     pub fn table(&self, name: &str) -> Option<&[Value]> {
         self.data.tables.get(name).map(Vec::as_slice)
+    }
+    pub(crate) fn row(&self, table: &str, id: &str) -> Option<&Value> {
+        let &i = self.row_ids.get(table)?.get(id)?;
+        Some(&self.data.tables[table][i])
+    }
+
+    /// Hook execution follows declaration order, never lookup-key order.
+    pub(crate) fn tech_hooks(&self, event: &str) -> impl Iterator<Item = (&str, &Value)> {
+        let techs = self.table("techs").unwrap_or_default();
+        self.tech_hooks
+            .get(event)
+            .into_iter()
+            .flatten()
+            .filter_map(move |&(i, j)| {
+                let tech = &techs[i];
+                Some((tech["id"].as_str()?, &tech["hooks"][j]))
+            })
     }
     pub fn find_entity(&self, id: &str) -> Option<&EntityDef> {
         self.entity_indices.get(id).map(|&i| &self.entities[i])
@@ -192,6 +238,15 @@ mod tests {
             serde_json::from_str(include_str!("economy/fixtures/settlement.json")).unwrap();
         let mut config: MatchConfig = serde_json::from_value(fixture["config"].clone()).unwrap();
         config.ruleset = Some(RulesetId::DesktopV1);
+        // Warm the normal overlay first. Loading a legacy save must not borrow that
+        // overlay, nor change the one used for subsequent games in this batch.
+        let regular = Engine::new(Arc::clone(&registry), config.clone()).unwrap();
+        let second = Engine::new(Arc::clone(&registry), config.clone()).unwrap();
+        assert!(Arc::ptr_eq(
+            &regular.world().registry,
+            &second.world().registry
+        ));
+        assert_eq!(regular.state_hash(), second.state_hash());
         let mut workshop = config.map.placements[0].clone();
         workshop.def_id = "steam_foundry".into();
         workshop.tile_x = 12;
@@ -228,6 +283,24 @@ mod tests {
                 .is_empty()
         );
         assert!(world.registry.find_entity("iron_rail_depot").is_none());
+    }
+
+    #[test]
+    fn raw_indexes_keep_first_hit_and_hook_declaration_order() {
+        let reg = ContentRegistry::from_json(
+            br#"{
+            "packIds":[],"entities":[],"mapTemplates":[],
+            "techs":[{"id":"z","hooks":[{"event":"a","v":1},{"event":"b"},{"event":"a","v":2}]},
+                     {"id":"a","hooks":[{"event":"a","v":3}]},{"id":"z"}]
+        }"#,
+        )
+        .unwrap();
+        assert!(reg.row("techs", "z").unwrap()["hooks"].is_array());
+        let hooks: Vec<_> = reg
+            .tech_hooks("a")
+            .map(|(id, h)| (id, h["v"].as_i64().unwrap()))
+            .collect();
+        assert_eq!(hooks, [("z", 1), ("z", 2), ("a", 3)]);
     }
 
     #[test]

@@ -4,6 +4,7 @@ import ctypes
 import gzip
 import hashlib
 import json
+import math
 import os
 import statistics
 import subprocess
@@ -62,6 +63,30 @@ def run(exe, args, directory):
     return identity, metrics
 
 
+def positive(value):
+    n = float(value)
+    if not math.isfinite(n) or n <= 0:
+        raise argparse.ArgumentTypeError("expected a finite positive ratio")
+    return n
+
+
+def budgets(table, speedup, options):
+    checks = {}
+    if options.min_speedup is not None:
+        checks["wallSpeedup"] = {"min": options.min_speedup, "actual": speedup,
+                                 "pass": speedup >= options.min_speedup}
+    for key, limit in [("cpuMs", options.max_cpu), ("peakWorkingSetBytes", options.max_memory),
+                       ("reportBytes", options.max_bytes)]:
+        if limit is None:
+            continue
+        before, after = table[key]["before"], table[key]["after"]
+        # Windows process CPU can be below clock resolution on very short runs.
+        # Neither a zero numerator nor a zero baseline is evidence of savings.
+        ratio = after / before if before and after else None
+        checks[key] = {"maxRatio": limit, "actual": ratio, "pass": ratio is not None and ratio <= limit}
+    return checks
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument("--before", required=True, type=Path)
@@ -70,6 +95,10 @@ def main():
     parser.add_argument("--rounds", type=int, default=3)
     parser.add_argument("--workers", type=int, choices=range(1, 9), default=2)
     parser.add_argument("--compact-after", action="store_true")
+    parser.add_argument("--min-speedup", type=positive, help="Minimum wall speedup, e.g. 1.2")
+    parser.add_argument("--max-cpu", type=positive, help="Maximum CPU time relative to baseline (0.5 = half)")
+    parser.add_argument("--max-memory", type=positive, help="Maximum peak working set relative to baseline")
+    parser.add_argument("--max-bytes", type=positive, help="Maximum report bytes relative to baseline")
     parser.add_argument("arena", nargs=argparse.REMAINDER, help="-- followed by common arena flags")
     options = parser.parse_args()
     if sys.platform != "win32" or sys.implementation.name != "cpython" or sys.version_info < (3, 11):
@@ -81,9 +110,9 @@ def main():
     args = options.arena
     if args[:1] == ["--"]:
         args = args[1:]
-    reserved = {"--out", "--workers", "--resume", "--compare", "--help", "-h"}
+    reserved = {"--out", "--workers", "--resume", "--extend-from", "--profile", "--compare", "--help", "-h"}
     if any(arg.partition("=")[0] in reserved for arg in args):
-        parser.error("pass --workers and --out to the benchmark; only fresh games can be measured")
+        parser.error("pass --workers and --out to the benchmark; only fresh, unprofiled games can be measured")
     args = ["--workers", str(options.workers), *args]
     after = args + (["--compact"] if options.compact_after and "--compact" not in args else [])
     group = {"before": (options.before.resolve(strict=True), args),
@@ -115,10 +144,15 @@ def main():
         table[key] = {"before": a, "after": b, "changePercent": 100 * (b / a - 1) if a else None}
         print(f"{key:22} {a:14.2f} -> {b:14.2f}   " + (f"{100 * (b / a - 1):+.2f}%" if a else "n/a"))
     speedup = table["wallMs"]["before"] / table["wallMs"]["after"]
-    report = {"paired": reference, "builds": builds, "samples": samples,
+    checks = budgets(table, speedup, options)
+    report = {"paired": reference, "builds": builds, "samples": samples, "budgets": checks,
               "medians": table, "wallSpeedup": speedup}
     (options.out / "bench.json").write_text(json.dumps(report, indent=2) + "\n", encoding="utf8")
     print(f"Wall speedup: {speedup:.2f}x. Matched games + summaries: {options.out / 'bench.json'}")
+    for metric, check in checks.items():
+        print(f"{'PASS' if check['pass'] else 'FAIL'} {metric}: {check}")
+    if any(not check["pass"] for check in checks.values()):
+        raise SystemExit(1)
 
 
 if __name__ == "__main__":

@@ -277,20 +277,25 @@ fn refresh_threats(world: &World, threats: &mut Vec<u32>) {
     if world.treaty_remaining_ticks != 0 {
         return;
     }
-    threats.extend(world.entities.iter().filter_map(|entity| {
-        let def = world.get_def_for_entity(entity);
-        (def.kind == EntityKind::Unit
-            && def.gatherer.is_none()
-            && def
-                .combat
-                .as_ref()
-                .is_some_and(|combat| !combat.weapons.is_empty())
-            && world
-                .residents
-                .as_ref()
-                .is_none_or(|city| city.is_threat(def)))
-        .then_some(entity.id)
-    }));
+    threats.extend(
+        world
+            .entities
+            .roster(crate::engine::Roster::UnitsAndBuildings)
+            .filter_map(|entity| {
+                let def = world.get_def_for_entity(entity);
+                (def.kind == EntityKind::Unit
+                    && def.gatherer.is_none()
+                    && def
+                        .combat
+                        .as_ref()
+                        .is_some_and(|combat| !combat.weapons.is_empty())
+                    && world
+                        .residents
+                        .as_ref()
+                        .is_none_or(|city| city.is_threat(def)))
+                .then_some(entity.id)
+            }),
+    );
 }
 
 fn danger(world: &World, threats: &[u32], owner: i32, at: &Vec2i, radius: i32) -> bool {

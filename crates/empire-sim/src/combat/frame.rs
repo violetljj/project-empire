@@ -128,7 +128,7 @@ impl CombatFrame {
         self.max_extent = 0;
         self.geometry_revision = 0;
         let check_concealment = world.forest_cover.is_some();
-        for entity in world.entities.iter() {
+        for entity in world.entities.roster(crate::engine::Roster::Actors) {
             if entity.stake_slow_ticks.is_some() || entity.stake_cooldown_ticks.is_some() {
                 self.stake_timers.push(entity.id);
             }

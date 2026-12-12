@@ -450,7 +450,7 @@ impl Engine {
                 let ready: Vec<_> = self
                     .world
                     .entities
-                    .iter()
+                    .roster(Roster::Actors)
                     .filter(|e| !e.command_queue.is_empty())
                     .map(|e| e.id)
                     .collect();
@@ -512,12 +512,22 @@ impl Engine {
         }
     }
     pub fn export_replay(&self) -> Result<ReplayDocument, EngineError> {
-        let w = &self.world;
-        let cfg = &w.config;
-        if cfg.retain_history == Some(false) {
+        if self.world.config.retain_history == Some(false) {
             return Err(EngineError("replay recording disabled".into()));
         }
-        Ok(ReplayDocument {
+        Ok(self.replay_from_tape(self.command_log.clone(), self.checksums.clone()))
+    }
+
+    /// Build a replay from applied command batches and checkpoint hashes collected by
+    /// a headless host. It need not retain the event timeline or desktop scoreboard.
+    pub fn replay_from_tape(
+        &self,
+        command_log: Vec<TickCommandBundle>,
+        checksums: Vec<ReplayChecksum>,
+    ) -> ReplayDocument {
+        let w = &self.world;
+        let cfg = &w.config;
+        ReplayDocument {
             ruleset: cfg.ruleset,
             format_version: 1,
             simulation_version: Some("m24".into()),
@@ -526,8 +536,8 @@ impl Engine {
             map_template_id: w.map.template_id.clone(),
             map_size_tiles: w.map.width,
             players: cfg.players.clone(),
-            command_log: self.command_log.clone(),
-            checksums: self.checksums.clone(),
+            command_log,
+            checksums,
             victory_mode: cfg.victory_mode,
             max_population_cap: cfg.max_population_cap,
             diplomacy_locked: cfg.diplomacy_locked,
@@ -538,6 +548,6 @@ impl Engine {
             seasons_enabled: cfg.seasons_enabled,
             spawn_layout: None,
             final_tick: Some(w.tick),
-        })
+        }
     }
 }

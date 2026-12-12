@@ -156,11 +156,16 @@ pub(super) fn is_reveal_source(world: &World, entity: &Entity) -> bool {
 
 pub fn is_entity_visible(world: &World, viewer: i32, target: &Entity) -> bool {
     immediate_visibility(world, viewer, target)
-        || world.entities.iter().any(|eye| {
-            sq_distance(eye.x, eye.y, target.x, target.y) <= i64::from(STEALTH_REVEAL_RADIUS).pow(2)
-                && is_reveal_source(world, eye)
-                && world.mutually_allied(viewer, eye.waystation_owner_id.unwrap_or(eye.owner_id))
-        })
+        || world
+            .entities
+            .roster(crate::engine::Roster::Sight)
+            .any(|eye| {
+                sq_distance(eye.x, eye.y, target.x, target.y)
+                    <= i64::from(STEALTH_REVEAL_RADIUS).pow(2)
+                    && is_reveal_source(world, eye)
+                    && world
+                        .mutually_allied(viewer, eye.waystation_owner_id.unwrap_or(eye.owner_id))
+            })
 }
 
 pub(super) fn high_ground_sight(elevation: i32) -> i32 {
