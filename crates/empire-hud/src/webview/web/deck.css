@@ -36,7 +36,7 @@
   #vil-build-tabs .cmd-seg-btn:is(:hover,:focus-visible,.active) { background: none; color: var(--deck-brass); }
   #vil-build-tabs .cmd-seg-btn.active::after {
     content: ''; position: absolute; inset: auto 0 -1px; width: auto; height: 2px; transform: none; translate: none;
-    border-radius: 0; background: var(--deck-brass); box-shadow: 0 -4px 14px rgb(var(--deck-rgb) / .14);
+    border-radius: 0; background: var(--deck-brass); box-shadow: none;
   }
   @media (min-width: 1024px) {
     #vil-build-tabs:not([hidden])::after {
@@ -58,9 +58,8 @@
   #command-grid .cmd-kind { margin-inline-start: var(--kind-gap); }
   #command-grid .cmd-break { flex: 0 0 100%; height: 0; margin-block: -2px; }
   #command-grid .cmd-sep { display: none; }
-  #command-grid .cmd-btn::before {
-    content: ''; position: absolute; inset: auto 6px 0; height: 1px;
-    background: linear-gradient(90deg, transparent, #d1b98a26 40% 60%, transparent);
+  #command-grid .cmd-btn:is(.cmd-kind,.cant-afford)::before {
+    content: ''; position: absolute;
   }
   #command-grid .cmd-btn.cmd-kind::before {
     inset: 4px auto 5px 0; width: 1px; height: auto;
@@ -89,7 +88,7 @@
   #command-grid .cmd-btn:is(:not([aria-disabled="true"]):hover, :focus-visible),
   #command-grid .cmd-btn.active {
     background: linear-gradient(rgb(var(--deck-rgb) / .05), rgb(var(--deck-rgb) / .17));
-    box-shadow: inset 0 0 0 1px rgb(var(--deck-rgb) / .25), inset 0 -2px 0 var(--deck-brass);
+    box-shadow: inset 0 -2px 0 var(--deck-brass);
   }
   #command-grid .cmd-btn:is(:hover,:focus-visible,.active):not([aria-disabled="true"]) :is(.cmd-caption,.cmd-btn-title),
   #command-grid .cmd-btn[aria-keyshortcuts]:is(:hover,:focus-visible)::after { color: var(--deck-paper); }

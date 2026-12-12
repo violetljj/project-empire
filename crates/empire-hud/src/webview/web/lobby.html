@@ -6,8 +6,8 @@
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self' 'unsafe-inline'; script-src 'self'; img-src 'self' https://ui.empire https://hud.empire data:; font-src 'self' https://ui.empire; connect-src 'self'">
 <title>代号：帝国 · 遭遇战</title>
 <!--
-  The skirmish lobby (the war table): the chosen map fills the screen, its name stands down the left edge,
-  and one banner hangs from the top for every seat. It speaks the WinForms picker's protocol (lobby.rs),
+  The skirmish lobby (the war table): the selected relief takes centre stage, its name stands down the left edge,
+  and the standards on the right group seats by team. It speaks the WinForms picker's protocol (lobby.rs),
   so it can replace it without touching the host:
   In:  {type:'lobby', maps:[{id, displayName, question, sizes:[{seats, sizeTiles, teamSize?}]}],
         civilizations:[{id, displayName}], saved?:{skeleton, seed, seats, competitive, civs, difficulties}}
@@ -34,7 +34,6 @@
   <section class="field" aria-live="polite">
     <h1 id="map-name"></h1>
     <div class="field-note">
-      <div class="landscape" aria-hidden="true"></div>
       <p id="map-question"></p>
       <div class="sizes" role="radiogroup" aria-label="人数"></div>
     </div>

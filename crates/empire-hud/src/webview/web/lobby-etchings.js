@@ -51,3 +51,19 @@ export const brocade = `<svg class="brocade" viewBox="0 0 200 460" preserveAspec
   <path d="M9 412 15 418 21 412 15 406ZM191 412 185 418 179 412 185 406ZM92 399 100 392 108 399 100 407Z"/>
   <path d="M30 421 80 402H89M170 421 120 402H111"/>
 </svg>`;
+
+// A blind impression in the tablecloth. Adjacent survey lines follow the
+// same ridge, with local spacing widening near the saddle.
+export function chart() {
+  const ridges = [
+    'M-140 505C66 470 78 660 238 594S330 457 519 507 674 328 796 394 955 236 1112 300 1282 96 1512 216',
+    'M-80 450C44 335 140 494 156 341S257 255 274 137 469 143 502 33 660 43 692 -182',
+    'M705 904C708 730 847 829 861 713S971 632 1031 582 1049 451 1156 445 1292 303 1487 375',
+  ];
+  const folds = ridges.map((d, k) => Array.from({ length: 24 }, (_, i) => {
+    const x = k ? i * 7 : -i * 4;
+    const y = i * (k ? 5 : 8) + Math.sin(i * .5) * 3;
+    return `<path d="${d}" transform="translate(${x} ${y.toFixed(1)})" stroke-width="${i % 6 ? .84 : 1.6}"/>`;
+  }).join('')).join('');
+  return `<svg class="chart" viewBox="0 0 1440 900" fill="none" stroke="currentColor" preserveAspectRatio="xMidYMid slice">${folds}</svg>`;
+}

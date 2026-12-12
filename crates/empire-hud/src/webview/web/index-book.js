@@ -1,6 +1,5 @@
 // A local, read-only projection. Ask only on open, refresh, or when a new completion arrives.
 // Preview prices are base costs; only command-card orders carry the current effective price.
-import { vista } from './miniatures.js';
 import { civName } from './court.js';
 
 export function createIndex({ send, esc, hudIcon, subjectIcon, costHtml, ages, names, roman, tps, live, onLayout }) {
@@ -69,7 +68,7 @@ export function createIndex({ send, esc, hudIcon, subjectIcon, costHtml, ages, n
     const group = data.techs.filter(o => o !== t && t.exclusiveGroup && o.exclusiveGroup === t.exclusiveGroup);
     const leads = data.techs.filter(o => o.requiresTechIds.includes(t.id));
     const links = (title, ids) => ids.length ? `<div class="book-links"><small>${title}</small>${ids.map(reference).join('')}</div>` : '';
-    page.innerHTML = `<div class="book-front">${vista(state.civId)}${subjectIcon('tech', t.id)}<div>
+    page.innerHTML = `<div class="book-front">${subjectIcon('tech', t.id)}<div>
         <small>${names[t.age]}${t.unique ? ' · 本国专属' : ''}</small><h3>${esc(t.displayName)}</h3>
       </div></div>
       <p>${esc(t.description)}</p>

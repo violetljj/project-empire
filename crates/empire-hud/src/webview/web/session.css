@@ -1,4 +1,4 @@
-/* The atlas edge opens over the left side. Keep the paused playfield in view. */
+/* Set type in the left margin; the paused field stays in its original light. */
 /* ---------- Bar: help and menu at the far right; the crown sits centred on its own ---------- */
 #top-bar .session-controls { margin-inline-start: auto; }
 /* The browser bar folded help into the menu; on the desktop it stays one click away. */
@@ -6,37 +6,21 @@
 
 /* ---------- The pause menu ---------- */
 #game-menu {
-  --spine: clamp(42px, 7.1vw, 140px);
-  --page: clamp(300px, 24vw, 376px);
-  --rise: clamp(5px, 26vh - 111px, 21vh);
+  --spine: clamp(30px, 6.4vw, 116px);
+  --page: clamp(286px, 23vw, 358px);
+  --rise: clamp(8px, 44vh - 196px, 26vh);
   z-index: 59; padding: 0; place-items: start; overflow: hidden;
-  background:
-    linear-gradient(90deg, #06111eff, #081727 var(--spine),
-      #091726f2 calc(var(--spine) + var(--page)), transparent calc(var(--spine) + var(--page) + 31vw)),
-    linear-gradient(180deg, #05111f88, transparent 22% 73%, #050d1980), #06111e28;
+  background: linear-gradient(90deg, #071526f7, #071626e8 var(--spine),
+    #071626cf calc(var(--spine) + var(--page)), transparent calc(var(--spine) + var(--page) + 13vw));
+  text-shadow: 0 1px 4px #040e1b;
 }
+/* Keep the regular HUD clear of the pause commands. Restore them instantly on resume. */
+#game-menu:not([hidden]) ~ :is(#top-bar, #advisor-guide, #bottom-dock, #hud-alert-stack) { visibility: hidden; }
 .menu-strip {
-  isolation: isolate; width: var(--page); margin-left: var(--spine);
-  /* Keep the title fixed while a shorter confirmation replaces the menu. */
-  max-height: calc(100dvh - var(--rise) - 12px); margin-top: var(--rise);
+  width: var(--page); margin-left: var(--spine); margin-top: var(--rise);
+  max-height: calc(100dvh - var(--rise) - 12px);
   display: grid; grid-template-columns: auto 1fr auto;
   grid-template-rows: auto minmax(0, 1fr); align-items: center;
-  --head: clamp(74px, 13vh, 160px); padding-top: var(--head);
-}
-.menu-strip .atlas-landscape {
-  --height: clamp(230px, 39vh, 414px);
-  width: calc(143% + var(--spine)); height: var(--height); left: calc(-1 * var(--spine));
-  top: calc(var(--head) - var(--height) * .69);
-  mask-image:
-    linear-gradient(180deg, transparent, #000a 23%, black 40% 54%, transparent 82%),
-    linear-gradient(90deg, #000b, black 24% 55%, transparent);
-  mask-composite: intersect;
-}
-.menu-strip.painted .atlas-landscape { opacity: .88; }
-.menu-strip:not(.painted)::before {
-  content: ""; z-index: -1; position: absolute; pointer-events: none;
-  width: 140%; left: -25%; top: -14%; height: 58%;
-  background: radial-gradient(ellipse, rgb(var(--enamel) / .15), transparent 68%);
 }
 .menu-die { margin-right: 17px; }
 .menu-die .court-seal { filter: drop-shadow(0 3px 6px #030a14aa); }
@@ -213,7 +197,6 @@
   .help-columns dl > div { gap: 3px; padding-block: 5px; }
 }
 @media (max-height: 635px) {
-  .menu-strip { --head: 65px; }
   .menu-die .court-seal { width: 42px; height: 42px; }
   .menu-title { font-size: 32px; }
   .menu-clock { font-size: 15px; }
@@ -222,14 +205,8 @@
   .menu-section { margin-top: 8px; }
   .menu-rule { margin-block: 6px; }
 }
-@media (max-height: 515px) {
-  .menu-strip { --head: 26px; }
-}
 @media (max-width: 630px) {
-  #game-menu {
-    --spine: 6vw; --page: min(332px, 88vw);
-    background: linear-gradient(90deg, #071624, #081725f5 65%, #08182787);
-  }
+  #game-menu { --spine: 6vw; --page: min(286px, 88vw); }
 }
 @media (max-width: 1000px) {
   .help-sheet { --rail: 15px; }
