@@ -65,26 +65,32 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     if fog.map.z > 0.5 {
         let pos = in.world_position.xz;
         let t = globals.time;
-        let swell = value_noise(pos * 0.62 + vec2<f32>(0.0, t * 0.09));
-        let flow = vec2<f32>(pos.x - pos.y, pos.x + pos.y);
-        let ripple = value_noise(flow * vec2<f32>(1.45, 8.4) + vec2<f32>(t * 0.18, -t * 0.48) + swell);
-        let crest = sin(flow.y * 21.0 + t * 1.6 + 9.0 * swell + ripple * 2.0);
-        let cross_wave = sin(flow.y * 12.1 - flow.x * 2.1 - t * 1.16 + 7.0 * swell);
-        let deep = smoothstep(0.12, 0.96, in.color.r + 0.17 * (swell - 0.5));
+        // Bend two independent wave fields around slow eddies. The old diagonal
+        // basis aligned exactly with the camera, leaving rows of horizontal dashes.
+        let shoal = value_noise(pos * 0.77);
+        let swell = value_noise(pos * 1.23 + vec2<f32>(-t * 0.13, t * 0.07));
+        let bend = pos + vec2<f32>(swell * 0.39, shoal * 0.26);
+        let flow = vec2<f32>(bend.x - 0.44 * bend.y, bend.y + 0.44 * bend.x);
+        let ripple = value_noise(flow * vec2<f32>(2.1, 6.7) + vec2<f32>(-t * 0.44, t * 0.67));
+        let cross_wave = value_noise(vec2<f32>(flow.x + flow.y * 0.87, flow.y - flow.x * 0.87)
+            * vec2<f32>(4.9, 1.7) + vec2<f32>(t * 0.77, -t * 0.15));
+        let crest = ripple * 0.57 + cross_wave * 0.43;
+        let deep = smoothstep(0.12, 0.96, in.color.r + 0.31 * (shoal - 0.5));
         // Blue marks only the rim that touches land, independently of the bank's
         // convexity. The last pixels must reach zero coverage even at an inside corner.
         let edge = in.color.b;
         let bank = smoothstep(0.02, 0.67, edge * 0.76 + in.color.g * 0.48 + 0.14 * (ripple - 0.5));
-        let body = mix(vec3<f32>(0.044, 0.148, 0.134), vec3<f32>(0.009, 0.044, 0.068), deep);
-        let wash = edge + (swell - 0.5) * 0.26 + (ripple - 0.5) * 0.17;
-        let lip = smoothstep(0.14, 0.40, wash) * (1.0 - smoothstep(0.46, 0.78, wash));
-        let foam = lip * smoothstep(0.53, 0.91, ripple + 0.12 * crest);
-        let light = smoothstep(0.71, 0.99, ripple * 0.52 + 0.24 * crest + 0.24 * cross_wave);
-        let shore = smoothstep(0.25, 1.0, mix(wash, edge, smoothstep(0.72, 1.0, edge)));
-        let shallows = mix(body, vec3<f32>(0.105, 0.192, 0.134), bank * 0.68);
-        pbr_input.N = normalize(vec3<f32>(0.043 * cross_wave, 1.0, 0.073 * crest + 0.054 * (ripple - 0.5)));
-        pbr_input.material.base_color = vec4<f32>(shallows * (0.81 + swell * 0.32) + foam * 0.28, (0.70 + 0.23 * deep - 0.11 * bank) * (1.0 - shore));
-        reflection = (vec3<f32>(0.009, 0.040, 0.050) * (0.43 + 0.66 * swell + 0.22 * crest) + vec3<f32>(0.25, 0.22, 0.18) * light)
+        let body = mix(vec3<f32>(0.036, 0.161, 0.145), vec3<f32>(0.006, 0.052, 0.071), deep);
+        let wash = edge + (shoal - 0.5) * 0.45 + (crest - 0.5) * 0.28;
+        let lip = 1.0 - smoothstep(0.02, 0.20, abs(wash - 0.46));
+        let foam = lip * smoothstep(0.42, 0.91, crest + (swell - 0.5) * 0.39);
+        let light = smoothstep(0.71, 0.96, crest + (swell - 0.5) * 0.19);
+        let shore = smoothstep(0.18, 1.0, mix(wash, edge, smoothstep(0.67, 1.0, edge)));
+        let shallows = mix(body, vec3<f32>(0.154, 0.221, 0.128), bank * (0.36 + 0.54 * shoal));
+        pbr_input.N = normalize(vec3<f32>(0.13 * (cross_wave - 0.5), 1.0, 0.18 * (ripple - 0.5)));
+        pbr_input.material.base_color = vec4<f32>(shallows * (0.55 + swell * 0.42 + crest * 0.42) + foam * 0.23,
+            (0.74 + 0.19 * deep - 0.19 * bank) * (1.0 - shore));
+        reflection = (vec3<f32>(0.009, 0.052, 0.057) * (0.22 + 0.58 * swell + 0.61 * crest) + vec3<f32>(0.32, 0.31, 0.24) * light)
             * lights.ambient_color.rgb * view.exposure;
     }
     // Keep bounced skylight on timber, even where the baked crevice map and SSAO overlap.

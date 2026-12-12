@@ -1,10 +1,7 @@
 //! Short-lived dust at the actual wheel contacts. Stored on the cart so no
 //! particle survives losing sight of the vehicle or replacing the battlefield.
 use super::{ActorMark, Cart};
-use bevy::asset::RenderAssetUsages;
-use bevy::camera::visibility::NoFrustumCulling;
-use bevy::light::NotShadowCaster;
-use bevy::mesh::{Indices, PrimitiveTopology};
+use crate::plumes::Plumes;
 use bevy::prelude::*;
 use empire_client_core::BattlefieldMap;
 use std::collections::VecDeque;
@@ -38,26 +35,16 @@ impl Trail {
     }
 }
 
-pub(crate) struct Dust {
-    entity: Entity,
-    mesh: Handle<Mesh>,
-}
-
 pub(crate) fn road_dust(
     mut commands: Commands,
     time: Res<Time>,
     field: Option<Res<BattlefieldMap>>,
     mut carts: Query<&mut Cart, With<ActorMark>>,
-    mut clouds: Local<Option<Dust>>,
+    mut clouds: Local<Plumes>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
 ) {
     let now = time.elapsed_secs();
-    let mut vertices = Vec::new();
-    let mut colours = Vec::new();
-    let mut indices = Vec::new();
-    let right = Vec3::new(0.707, 0., -0.707);
-    let up = Vec3::new(-0.408, 0.816, -0.408);
     for mut cart in &mut carts {
         let trail = &mut cart.trail.points;
         while trail.front().is_some_and(|p| now - p.birth >= LIFE) {
@@ -74,36 +61,10 @@ pub(crate) fn road_dust(
             let radius = 0.082 + age * 0.158;
             let drift = Vec3::new(0.087, 0.125 + puff.bias * 0.029, 0.058);
             let at = puff.pos + Vec3::Y * 0.057 + drift * age;
-            let first = vertices.len() as u32;
-            vertices.push(at.to_array());
-            colours.push([0.425, 0.321, 0.197, 0.34 * (1. - age).powi(2)]);
-            for i in 0..8 {
-                let (s, c) = (i as f32 * std::f32::consts::FRAC_PI_4).sin_cos();
-                vertices.push((at + radius * (right * c + up * s * 0.67)).to_array());
-                colours.push([0.52, 0.42, 0.32, 0.]);
-                indices.extend([first, first + 1 + i, first + 1 + (i + 1) % 8]);
-            }
+            clouds.puff(at, radius, radius * 0.67, [0.425, 0.321, 0.197, 0.34 * (1. - age).powi(2)]);
         }
     }
-    if vertices.is_empty() {
-        if let Some(cloud) = clouds.take() {
-            commands.entity(cloud.entity).despawn();
-        }
-        return;
-    }
-    let cloud = clouds.get_or_insert_with(|| {
-        let mesh = meshes.add(Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default()));
-        let material =
-            materials.add(StandardMaterial { alpha_mode: AlphaMode::Blend, perceptual_roughness: 1., ..default() });
-        let entity =
-            commands.spawn((Mesh3d(mesh.clone()), MeshMaterial3d(material), NoFrustumCulling, NotShadowCaster)).id();
-        Dust { entity, mesh }
-    });
-    let mut mesh = meshes.get_mut(&cloud.mesh).expect("live trail batch");
-    mesh.insert_attribute(Mesh::ATTRIBUTE_NORMAL, vec![[0., 1., 0.]; vertices.len()]);
-    mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, vertices);
-    mesh.insert_attribute(Mesh::ATTRIBUTE_COLOR, colours);
-    mesh.insert_indices(Indices::U32(indices));
+    clouds.submit(&mut commands, &mut meshes, &mut materials);
 }
 
 #[test]

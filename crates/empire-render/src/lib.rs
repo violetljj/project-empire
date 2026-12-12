@@ -28,6 +28,7 @@ mod marks;
 mod mechanic_marks;
 mod mips;
 mod placeholder;
+mod plumes;
 mod quality;
 mod regions;
 mod regiments;
