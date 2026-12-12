@@ -97,6 +97,13 @@ def birch_bark():
     bark=material("wood_bark").copy()
     bark.name="Silver birch bark with horizontal lenticels"
     tree=bark.node_tree
+    # Bevy only honours one UV transform per material. The generic bark
+    # normal/roughness come from a 1.7 m mapping, the lenticels from UV0.
+    # Use UV0 consistently instead of exporting ignored auxiliary transforms.
+    for node in tree.nodes:
+        if node.type == "TEX_IMAGE":
+            for link in list(node.inputs["Vector"].links):
+                tree.links.remove(link)
     base=tree.nodes.new("ShaderNodeTexImage")
     base.image=image_texture("silver_birch_bark",pixels)
     tree.links.new(base.outputs["Color"],tree.nodes.get("Principled BSDF").inputs["Base Color"])
@@ -104,13 +111,22 @@ def birch_bark():
 
 
 class Crown:
-    def __init__(self):
+    def __init__(self, *, interior=False):
+        self.interior=interior
+        self.blades=0
         self.points=[]
         self.faces=[]
         self.uv=[]
 
     def blade(self, root, path, width, rake):
         """Two hinged card panels avoid the flat square outline from grazing views."""
+        if self.interior:
+            # Sample the same sprays after consuming their random draws. This
+            # keeps the fork, droop and placements stable at a clearing edge.
+            self.blades += 1
+            if self.blades % 3 != 1:
+                return
+            width *= 1.42
         root,path=Vector(root),Vector(path)
         unit=path.normalized()
         edge=unit.cross(Vector((0,0,1)))
@@ -119,12 +135,14 @@ class Crown:
         edge.normalize()
         edge=edge*cos(rake)+unit.cross(edge)*sin(rake)
         index=len(self.points)
-        for axial in (0,.52,1):
+        for axial in ((0,1) if self.interior else (0,.52,1)):
             middle=root+path*axial
             span=width*(.76 if axial==1 else 1)*.5
             self.points.extend((middle-edge*span,middle+edge*span))
             self.uv.extend(((0,axial),(1,axial)))
-        self.faces.extend(((index,index+1,index+3,index+2),(index+2,index+3,index+5,index+4)))
+        self.faces.append((index,index+1,index+3,index+2))
+        if not self.interior:
+            self.faces.append((index+2,index+3,index+5,index+4))
 
     def cluster(self, tip, diameter, rng, count=13, *, drop=.2):
         tip=Vector(tip)

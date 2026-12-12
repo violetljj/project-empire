@@ -9,7 +9,7 @@
 * 磨坊：`build_slice_atlases.py -- --source-root tmp/mill v2_mill_east_asia v2_mill_desert_oasis`。水轮、风斗、风帆分别用 `MillWaterwheel`、`MillWindcatcher`、`WindmillRotor` 子节点，局部 X/Y/Z 轴过轴承；共享图集。主机只按可见状态驱动，工作暂停、施工或失去视野不转。审片用 `EMPIRE_SCENE=lab EMPIRE_ARCH_REVIEW=mill`。
 * 赤铁高炉：`task280_build.py -- v2_bellows_foundry_ironforge_guild v2_bellows_foundry_ironforge_guild_cold`。热、冷态共用砖墙、铁箍和烟道，包围盒高度均为 2.1115；冷态保留焦渣，不得发光。转码后注意两份桌面 GLB 也在 Git 内，须一并核对。
 * 人物、坐骑：`artisan_people.py -- <ID...>` 从同一基线制作并重烘 30 fps VAT。复核连续动作后 `--publish <ID...>` 一起发布 GLB、positions、normals 和 vat.json。打包不能把村民、弓手再交给旧生成器。
-* 自然物：`artisan_nature.py -- --out tmp/nature gold_mine stone_mine berry_bush shrub oak_tree oak_tree_v2 oak_tree_v3`。对齐矿藏 AO 旁车与树的高低模边界。
+* 自然物：`artisan_nature.py -- --out tmp/nature gold_mine stone_mine berry_bush shrub oak_tree oak_tree_v2 oak_tree_v3 birch_tree birch_tree_v2 birch_tree_v3`。两类树按同一主干和枝位生成林缘、林内版本，校验高低模冠幅和树高。白桦树皮各通道共用 UV0，避免桌面引擎忽略独立的法线与粗糙度变换。
 * 已发布的模型无需重新建模：`pnpm --filter @empire/desktop-assets exec tsx src/convert.ts --models-only --only <逗号分隔的ID>`。再加 `--validate --force` 回读几何、材质和 VAT，另跑 `pnpm assets:validate`。脚本中的 `--` 为 Blender 与脚本参数的分隔符，只传一次。
 
 ## 1. 整体美术基调
