@@ -15,11 +15,18 @@ use tokio_tungstenite::{
 use crate::NetError;
 
 mod compact;
+mod tokens;
+
+enum Wire {
+    Plain,
+    Compact,
+    Packed(tokens::TurnTokens),
+}
 
 pub(crate) struct Relay {
     socket: WebSocketStream<MaybeTlsStream<TcpStream>>,
     io_timeout: Duration,
-    compact: bool,
+    wire: Wire,
 }
 
 pub(crate) struct Packet {
@@ -47,7 +54,7 @@ impl Relay {
         let mut relay = Self {
             socket,
             io_timeout,
-            compact: false,
+            wire: Wire::Plain,
         };
         let welcome = relay
             .receive(Instant::now() + io_timeout)
@@ -71,17 +78,31 @@ impl Relay {
             .get("x-empire-turns")
             .is_some_and(|v| v == "1")
         {
-            relay.send_text("@turns:1".into()).await?;
-            relay.compact = true;
+            if response
+                .headers()
+                .get("x-empire-tokens")
+                .is_some_and(|v| v == "2")
+            {
+                relay.send_text("@turns:2".into()).await?;
+                relay.wire = Wire::Packed(tokens::TurnTokens::default());
+            } else {
+                relay.send_text("@turns:1".into()).await?;
+                relay.wire = Wire::Compact;
+            }
         }
         Ok((relay, client_id))
     }
 
     pub async fn send(&mut self, message: &ClientNetMessage) -> Result<(), NetError> {
-        let text = if self.compact {
-            compact::encode(message)?
-        } else {
-            serde_json::to_string(message)?
+        let text = match (&self.wire, message) {
+            (Wire::Plain, _) => serde_json::to_string(message)?,
+            (Wire::Packed(_), ClientNetMessage::HashReport { tick, state_hash }) => {
+                format!("h{tick:x}{state_hash:08x}")
+            }
+            (Wire::Packed(_), ClientNetMessage::TurnCommands { .. }) => {
+                tokens::pack(&compact::encode(message)?)
+            }
+            _ => compact::encode(message)?,
         };
         self.send_text(text).await
     }
@@ -115,8 +136,14 @@ impl Relay {
                 return Ok(None);
             };
             match frame.ok_or(NetError::Closed)?.map_err(Box::new)? {
-                Message::Text(text) if self.compact => return compact::decode(&text).map(Some),
-                Message::Text(text) => return decode(&text).map(Some),
+                Message::Text(text) => {
+                    return match &mut self.wire {
+                        Wire::Plain => decode(&text),
+                        Wire::Compact => compact::decode(&text),
+                        Wire::Packed(tokens) => compact::decode_packet(&text, Some(tokens)),
+                    }
+                    .map(Some);
+                }
                 Message::Close(_) => return Err(NetError::Closed),
                 Message::Ping(_) => {
                     timeout(self.io_timeout, self.socket.flush())
@@ -196,6 +223,68 @@ mod tests {
             serde_json::to_value(packet.message).unwrap(),
             fixture["turn"]
         );
+    }
+
+    #[tokio::test]
+    async fn old_server_and_proxy_without_a_v2_offer_keep_the_exact_old_wire() {
+        use tokio_tungstenite::{
+            accept_hdr_async,
+            tungstenite::handshake::server::{Request, Response},
+        };
+        let server = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let endpoint = format!("ws://{}", server.local_addr().unwrap());
+        for version in 0..=2 {
+            let peer = async {
+                let (stream, _) = server.accept().await.unwrap();
+                let mut socket = accept_hdr_async(stream, |_: &Request, mut response: Response| {
+                    if version > 0 {
+                        response
+                            .headers_mut()
+                            .insert("x-empire-turns", "1".parse().unwrap());
+                    }
+                    if version == 2 {
+                        response
+                            .headers_mut()
+                            .insert("x-empire-tokens", "2".parse().unwrap());
+                    }
+                    Ok(response)
+                })
+                .await
+                .unwrap();
+                let welcome = serde_json::json!({"type":"welcome","clientId":"p","serverVersion":"3","protocolVersion":LOCKSTEP_PROTOCOL_VERSION});
+                socket
+                    .send(Message::text(welcome.to_string()))
+                    .await
+                    .unwrap();
+                if version > 0 {
+                    assert_eq!(
+                        socket.next().await.unwrap().unwrap(),
+                        Message::text(format!("@turns:{version}"))
+                    );
+                }
+                socket.next().await.unwrap().unwrap()
+            };
+            let client = async {
+                let limit = Duration::from_secs(2);
+                let (mut relay, _) = Relay::open(&endpoint, limit, limit).await.unwrap();
+                relay
+                    .send(&ClientNetMessage::TurnCommands {
+                        turn: 2,
+                        commands: vec![],
+                    })
+                    .await
+                    .unwrap();
+            };
+            let (frame, ()) = tokio::join!(peer, client);
+            assert_eq!(
+                frame,
+                Message::text(match version {
+                    0 => r#"{"type":"turn_commands","turn":2,"commands":[]}"#,
+                    1 => "T[2,[]]",
+                    _ => "T[2\x1f",
+                })
+            );
+        }
     }
 
     #[tokio::test]

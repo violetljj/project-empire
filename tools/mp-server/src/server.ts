@@ -1,17 +1,25 @@
 import { RoomManager } from './room-manager.js';
 import { createWebSocketServer } from './ws-server.js';
 import { decodeClient, encodeServer } from './turn-codec.js';
+import { TurnTokens } from './turn-tokens.js';
 
 export function createMpServer(options: number | { turnTimeoutMs?: number; staticDir?: string } = {}) {
   const { turnTimeoutMs, staticDir } = typeof options === 'number' ? { turnTimeoutMs: options } : options;
   const rooms = new RoomManager(turnTimeoutMs);
   const transport = createWebSocketServer(peer => {
-    let compact = false;
-    const client = rooms.connect(message => peer.send(compact ? encodeServer(message) : JSON.stringify(message),
-      { replaySnapshot: message.type === 'reconnect_snapshot' }), text => compact ? decodeClient(text) : JSON.parse(text));
+    let version = 0;
+    let tokens: TurnTokens | undefined;
+    const client = rooms.connect(message => {
+      if (version === 2 && (message.type === 'match_started' || message.type === 'reconnect_snapshot')) {
+        tokens = new TurnTokens(message.initialSeats ?? message.room.seats);
+      }
+      peer.send(version ? encodeServer(message, tokens) : JSON.stringify(message),
+        { replaySnapshot: message.type === 'reconnect_snapshot' });
+    }, text => version ? decodeClient(text, version === 2) : JSON.parse(text));
     return {
       onText(text) {
-        if (!compact && text === '@turns:1') compact = true;
+        if (!version && text === '@turns:1') version = 1;
+        else if (!version && text === '@turns:2') version = 2;
         else client.receive(text);
       },
       onClose: client.disconnect,

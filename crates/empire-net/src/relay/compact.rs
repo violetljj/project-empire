@@ -4,7 +4,7 @@ use empire_contracts::generated::{
     ClientNetMessage, LockstepCommand, LockstepTurnBundle, ServerNetMessage,
 };
 
-use super::{NetError, Packet};
+use super::{NetError, Packet, tokens::TurnTokens};
 
 pub(super) fn encode(message: &ClientNetMessage) -> Result<String, NetError> {
     Ok(match message {
@@ -42,15 +42,45 @@ fn turn(text: &str) -> Result<(LockstepTurnBundle, usize), NetError> {
 }
 
 pub(super) fn decode(text: &str) -> Result<Packet, NetError> {
+    decode_packet(text, None)
+}
+
+pub(super) fn decode_packet(
+    text: &str,
+    mut tokens: Option<&mut TurnTokens>,
+) -> Result<Packet, NetError> {
+    // Match the relay's original single-frame ceiling, across ALL history rows.
+    let mut remaining = if tokens.is_some() && text.starts_with(['T', 'R']) {
+        (16_usize << 20)
+            .checked_sub(text.len())
+            .ok_or(NetError::Protocol("turn frame exceeds limit"))?
+    } else {
+        0
+    };
+    let mut scratch = String::new();
+    let mut read = |row: &str, dictionary: Option<&TurnTokens>| match dictionary {
+        Some(dictionary) => turn(dictionary.expand(row, &mut scratch, &mut remaining)?),
+        None => turn(row),
+    };
     if let Some(body) = text.strip_prefix('T') {
-        let (bundle, prefix) = turn(body)?;
+        let (bundle, prefix) = read(body, tokens.as_deref())?;
         return Ok(Packet {
             message: ServerNetMessage::TurnBundle { bundle },
             system_prefixes: vec![prefix],
         });
     }
     let Some(body) = text.strip_prefix('R') else {
-        return super::decode(text);
+        let packet = super::decode(text)?;
+        if let Some(dictionary) = tokens
+            && let ServerNetMessage::MatchStarted {
+                room,
+                initial_seats,
+                ..
+            } = &packet.message
+        {
+            dictionary.open(initial_seats.as_deref().unwrap_or(&room.seats));
+        }
+        return Ok(packet);
     };
     // Parse each history row directly into its final typed representation.
     // Do not allocate from an untrusted currentTurn or build a JSON DOM.
@@ -59,6 +89,7 @@ pub(super) fn decode(text: &str) -> Result<Packet, NetError> {
     let ServerNetMessage::ReconnectSnapshot {
         bundles,
         current_turn,
+        initial_seats,
         ..
     } = &mut message
     else {
@@ -67,12 +98,15 @@ pub(super) fn decode(text: &str) -> Result<Packet, NetError> {
     if !bundles.is_empty() {
         return Err(NetError::Protocol("unexpected inline history"));
     }
+    if let Some(dictionary) = tokens.as_deref_mut() {
+        dictionary.open(initial_seats);
+    }
     let mut system_prefixes = Vec::new();
     for line in lines {
         if bundles.len() >= *current_turn as usize {
             return Err(NetError::Protocol("excess reconnect turns"));
         }
-        let (bundle, prefix) = turn(line)?;
+        let (bundle, prefix) = read(line, tokens.as_deref())?;
         bundles.push(bundle);
         system_prefixes.push(prefix);
     }
@@ -88,6 +122,30 @@ pub(super) fn decode(text: &str) -> Result<Packet, NetError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn restores_coauthors_before_validating_commands_and_reuses_the_opening_table() {
+        let header = r#"R{"type":"reconnect_snapshot","room":{"roomCode":"ABCDE2","hostClientId":"a","phase":"playing","config":{"seed":7},"seats":[]},"yourSeatIndex":0,"initialSeats":[{"seatIndex":0,"occupant":"human","clientId":"a","coRulers":["a","b"],"civId":"aegis_kingdom","name":"A","team":0}],"reconnectToken":"token","bundles":[],"currentTurn":1}"#;
+        let row = "[0,0,3,0,[\x020\x05\x0e\x0f\x01#}]]";
+        let mut dictionary = TurnTokens::default();
+        let packet = decode_packet(&format!("{header}\n{row}"), Some(&mut dictionary)).unwrap();
+        let ServerNetMessage::ReconnectSnapshot { bundles, .. } = packet.message else {
+            panic!("expected history")
+        };
+        assert_eq!(bundles[0].commands[0].client_id.as_deref(), Some("b"));
+        let frame = format!("T{row}");
+        let live = decode_packet(&frame, Some(&mut dictionary)).unwrap();
+        assert_eq!(
+            live.message,
+            ServerNetMessage::TurnBundle {
+                bundle: bundles[0].clone()
+            }
+        );
+        assert!(decode(&frame).is_err());
+        assert!(decode_packet(&frame.replace('#', "$"), Some(&mut dictionary)).is_err());
+        assert!(decode_packet("T[0,0,3,0,[\x01", Some(&mut dictionary)).is_err());
+        assert!(decode_packet("T[0,0,3,0,[\x01河", Some(&mut dictionary)).is_err());
+    }
 
     #[test]
     fn history_matches_live_rows_and_keeps_system_and_player_order() {
