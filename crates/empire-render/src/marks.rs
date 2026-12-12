@@ -144,7 +144,7 @@ fn draw_bars(
     mut wounds: Local<EntityHashMap<Impact>>,
 ) {
     let Ok(view) = camera.single() else { return };
-    let (right, toward) = (view.right().as_vec3(), view.back().as_vec3());
+    let right = view.right().as_vec3();
     let now = time.elapsed_secs();
     let sample = runtime.as_ref().map(|rt| rt.sample_view());
     wounds.retain(|id, _| actors.contains(*id));
@@ -187,15 +187,19 @@ fn draw_bars(
         } else {
             WARM
         };
-        bars.line(a, b, Color::srgba(0.06, 0.05, 0.045, 0.6 * strength));
-        // A hair toward the camera so the fill never fights the track.
-        let lift = toward * 0.01;
-        let edge = a.lerp(b, health) + lift;
-        let tail = hit.tail(now) / 1000.;
-        if !marks.demo_hurt && tail - health > 0.006 {
-            bars.line(edge, a.lerp(b, tail) + lift, Color::srgba(0.98, 0.47, 0.21, 0.94));
+        // At full depth bias the track and fill land on the same depth even
+        // with a camera offset. Use adjoining spans so the fill cannot blink out.
+        let edge = a.lerp(b, health);
+        let tail = (hit.tail(now) / 1000.).min(1.);
+        let echo = if !marks.demo_hurt && tail - health > 0.006 { tail } else { health };
+        let end = a.lerp(b, echo);
+        bars.line(a, edge, fill.with_alpha(strength));
+        if echo > health {
+            bars.line(edge, end, Color::srgba(0.98, 0.47, 0.21, 0.94 * strength));
         }
-        bars.line(a + lift, edge, fill.with_alpha(strength));
+        if echo < 1. {
+            bars.line(end, b, Color::srgba(0.06, 0.05, 0.045, 0.6 * strength));
+        }
     }
 }
 

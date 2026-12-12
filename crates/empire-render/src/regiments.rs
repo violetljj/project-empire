@@ -16,12 +16,13 @@ use std::f32::consts::FRAC_PI_2;
 
 use bevy::prelude::*;
 use empire_client_core::{BattlefieldMap, HostRuntime, InputPresentation, InputPresentationReady};
-use empire_contracts::generated::{DiplomaticStance, RegimentState, RegimentView};
+use empire_contracts::generated::{DiplomaticStance, RegimentArchetype, RegimentState, RegimentView, SIM_TPS};
 
 use super::actors::ActorMark;
 use super::battlefield::ground_height;
 use super::marks::Marks;
 
+mod hoofbeats;
 mod standards;
 
 const WARM: Color = Color::srgb(0.953, 0.937, 0.902);
@@ -30,8 +31,6 @@ const ENEMY: Color = Color::srgb(0.90, 0.33, 0.25);
 const LIFT: f32 = 0.06;
 /// Space between the outermost members and the frame, in tiles.
 const PAD: f32 = 0.45;
-/// The pike hedge hugs the front rank much closer than the selection frame.
-const HEDGE_PAD: f32 = 0.05;
 /// How long the burst of a blocked charge lasts.
 const BURST: f32 = 1.2;
 
@@ -54,6 +53,7 @@ struct Cue {
 struct Cues {
     companies: HashMap<i32, Cue>,
     standards: HashMap<i32, standards::Order>,
+    trails: hoofbeats::Trails,
 }
 
 pub struct RegimentsPlugin;
@@ -68,7 +68,7 @@ impl Plugin for RegimentsPlugin {
             .init_gizmo_group::<PreviewGizmos>()
             .add_systems(Startup, configure)
             .add_systems(Update, (draw_regiments, draw_preview).after(InputPresentationReady).after(super::feedback::sink_corpses))
-            .add_systems(Update, standards::carry.after(draw_regiments));
+            .add_systems(Update, (standards::carry, hoofbeats::draw).after(draw_regiments));
     }
 }
 
@@ -150,25 +150,32 @@ fn brackets(gizmos: &mut Gizmos<RegimentGizmos>, map: &BattlefieldMap, body: &Bo
     segment(gizmos, map, tip, body.at(0.12_f32.min(0.4 / body.half.x), 1.0), colour);
 }
 
-/// Braced: a row of teeth along the front rank, points out, like the pikes it stands for.
-fn hedge(gizmos: &mut Gizmos<RegimentGizmos>, map: &BattlefieldMap, body: &Body, colour: Color) {
-    let (a, b) = body.front();
-    let teeth = ((a.distance(b) / 0.32) as usize).max(2);
-    let points = (0..=2 * teeth).map(|i| {
-        let along = a.lerp(b, i as f32 / (2 * teeth) as f32);
-        on_ground(map, if i % 2 == 1 { along + body.forward * 0.3 } else { along })
-    });
-    gizmos.linestrip(points, colour);
+/// A broken shield rim at each visible front-rank position. Leave gaps where
+/// ranks are missing, rather than drawing a solid barrier across empty ground.
+fn hedge(gizmos: &mut Gizmos<RegimentGizmos>, map: &BattlefieldMap, body: &Body, points: &[(Vec2, f32)], colour: Color) {
+    for &(p, radius) in points {
+        let behind = body.half.y - PAD - (p - body.centre).dot(body.forward) - radius;
+        if behind > 0.5 {
+            continue;
+        }
+        let base = p + body.forward * (radius + 0.14);
+        let wing = body.right * radius.clamp(0.19, 0.32);
+        let tip = base + body.forward * 0.16;
+        gizmos.linestrip(
+            [base - wing, tip - wing * 0.3, tip + wing * 0.3, base + wing].map(|v| on_ground(map, v)),
+            colour,
+        );
+    }
 }
 
 /// Charging: two chevrons running ahead of the front.
 fn chevrons(gizmos: &mut Gizmos<RegimentGizmos>, map: &BattlefieldMap, body: &Body, colour: Color, now: f32) {
-    let width = body.half.x.min(1.2);
+    let width = body.half.x.min(0.59);
     for k in 0..2 {
         let t = (now * 1.6 + k as f32 * 0.5).fract();
-        let ahead = body.at(0.0, 1.0) + body.forward * (0.4 + t * 1.2);
-        let fade = colour.with_alpha(colour.alpha() * (1.0 - t));
-        let back = ahead - body.forward * 0.45;
+        let ahead = body.at(0.0, 1.0) + body.forward * (0.22 + t * 0.95);
+        let fade = colour.with_alpha(colour.alpha() * (1.0 - t * t));
+        let back = ahead - body.forward * 0.32;
         segment(gizmos, map, back - body.right * width, ahead, fade);
         segment(gizmos, map, ahead, back + body.right * width, fade);
     }
@@ -220,30 +227,29 @@ impl Ranks {
     }
 }
 
-#[allow(clippy::too_many_arguments)] // each argument is a separate view or output
 fn draw_regiments(
     runtime: Option<Res<HostRuntime>>,
     field: Option<Res<BattlefieldMap>>,
     marks: Res<Marks>,
-    time: Res<Time>,
     actors: Query<(&ActorMark, &Transform)>,
     mut cues: ResMut<Cues>,
     mut ranks: Local<Ranks>,
     mut gizmos: Gizmos<RegimentGizmos>,
 ) {
-    let Cues { companies, standards } = &mut *cues;
+    let Cues { companies, standards, trails } = &mut *cues;
     standards.clear();
-    let (Some(runtime), Some(field)) = (runtime, field) else { companies.clear(); return };
+    let (Some(runtime), Some(field)) = (runtime, field) else { companies.clear(); trails.clear(); return };
     let sample = runtime.sample_view();
     let view = &sample.current;
-    let Some(player) = view.player_view.as_deref() else { companies.clear(); return };
+    let Some(player) = view.player_view.as_deref() else { companies.clear(); trails.clear(); return };
     if field.is_changed() || player.regiments.is_empty() {
         companies.clear();
+        trails.clear();
     }
     if player.regiments.is_empty() {
         return;
     }
-    let now = time.elapsed_secs();
+    let now = (sample.previous.tick as f32).lerp(view.tick as f32, sample.alpha) / SIM_TPS as f32;
     ranks.live.clear();
     for (mark, transform) in &actors {
         if mark.unit && mark.hp > 0 {
@@ -255,6 +261,13 @@ fn draw_regiments(
         let centre = Vec2::new(regiment.center.x as f32, regiment.center.y as f32) / 1000.;
         let Some((bearer, at)) = ranks.form(&regiment.members, old, centre) else { continue };
         let Ok(index) = view.entities.binary_search_by_key(&bearer, |e| e.id) else { continue };
+        if matches!(regiment.archetype, RegimentArchetype::HeavyCavalry | RegimentArchetype::LightCavalry) {
+            for &member in &regiment.members {
+                if let Some((actor, _)) = ranks.live.get(&(member as u32)) {
+                    trails.observe(member, actor.translation, now, regiment.state == RegimentState::Charging);
+                }
+            }
+        }
         let owner = view.entities[index].owner_id;
         let cue = companies.entry(regiment.id).or_insert(Cue {
             state: regiment.state, stopped_at: None, bearer, present: true,
@@ -284,6 +297,7 @@ fn draw_regiments(
         draw_one(&mut gizmos, &field, regiment, &ranks.points, &marks, cue.stopped_at, now, tint);
     }
     companies.retain(|_, cue| std::mem::take(&mut cue.present));
+    trails.finish_frame(now);
 }
 
 #[allow(clippy::too_many_arguments)] // the per-regiment half of draw_regiments
@@ -309,11 +323,7 @@ fn draw_one(
     }
     let strength = if selected || hovered { 0.9 } else { 0.6 };
     match regiment.state {
-        RegimentState::Braced => {
-            if let Some(front) = Body::around(points, forward, HEDGE_PAD) {
-                hedge(gizmos, field, &front, tint.with_alpha(strength));
-            }
-        }
+        RegimentState::Braced => hedge(gizmos, field, &body, points, tint.with_alpha(strength)),
         RegimentState::Charging => chevrons(gizmos, field, &body, tint.with_alpha(strength), now),
         RegimentState::ChargeBlocked => blocked(gizmos, field, &body, stopped_at, now),
         RegimentState::Engaged if selected => {

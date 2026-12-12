@@ -367,19 +367,23 @@ pub(super) fn spawn(commands: &mut Commands, field: &BattlefieldMap, assets: &As
     }
     let mut ground = Ground::new(field);
     let biome = field.document.template_id.as_str();
+    let authored = matches!(biome, "blackwood_pass" | "twin_river_crossings" | "golden_basin_highlands" | "grass_sea");
     match biome {
-        "blackwood_pass" | "twin_river_crossings" => {}
         "golden_basin_highlands" => ground.gold(),
         "grass_sea" => ground.grassland(),
-        _ => return,
+        _ => {}
     }
-    if !field.water_areas.is_empty() {
+    // Hand-built scenarios can have a river without a named biome or water-area
+    // metadata. Follow the same actual wet cells as the water mesh in that case.
+    if !field.water_areas.is_empty() || field.document.terrain.iter().copied().any(super::is_water) {
         ground.shores();
     }
-    if !field.cliffs.is_empty() {
-        ground.cliffs();
+    if authored {
+        if !field.cliffs.is_empty() {
+            ground.cliffs();
+        }
+        ground.understory(biome == "blackwood_pass");
     }
-    ground.understory(biome == "blackwood_pass");
     // Only the props this map uses are loaded.
     let used = Prop::ALL.map(|prop| ground.out.iter().filter(|p| p.prop == prop).collect::<Vec<_>>());
     let kit: [Option<[Variant; 3]>; Prop::ALL.len()] = std::array::from_fn(|slot| {

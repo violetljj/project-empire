@@ -1,0 +1,131 @@
+//! Hoof prints are sampled along actual, visible travel, not at a fixed rate.
+//! The simulation clock also drives their decay, including pause and replay.
+use super::Cues;
+use crate::battlefield::{ground_height, water_surface};
+use crate::plumes::Plumes;
+use bevy::prelude::*;
+use empire_client_core::BattlefieldMap;
+use std::collections::{BTreeMap, VecDeque};
+
+const STEP: f32 = 0.39;
+const LIFE: f32 = 0.87;
+
+struct Print {
+    at: Vec3,
+    birth: f32,
+    side: f32,
+    charge: bool,
+}
+
+struct Rider {
+    last: Vec3,
+    remainder: f32,
+    side: f32,
+    visible: bool,
+    prints: VecDeque<Print>,
+}
+
+#[derive(Default)]
+pub(super) struct Trails {
+    riders: BTreeMap<i32, Rider>,
+    now: f32,
+}
+
+impl Trails {
+    pub fn clear(&mut self) {
+        self.riders.clear();
+    }
+
+    pub fn observe(&mut self, id: i32, at: Vec3, now: f32, charge: bool) {
+        let rider = self.riders.entry(id).or_insert_with(|| Rider {
+            last: at,
+            remainder: (id as u32 % 11) as f32 * STEP / 11.,
+            side: if id % 2 == 0 { 1. } else { -1. },
+            visible: true,
+            prints: VecDeque::new(),
+        });
+        rider.visible = true;
+        let delta = (at - rider.last).with_y(0.);
+        rider.last = at;
+        let distance = delta.length();
+        if now < self.now || now - self.now > LIFE || distance > 1.6 {
+            rider.prints.clear();
+            rider.remainder = 0.;
+            return;
+        }
+        while rider.prints.front().is_some_and(|p| now - p.birth >= LIFE) {
+            rider.prints.pop_front();
+        }
+        if now == self.now || distance < 1e-5 {
+            return;
+        }
+        let dir = delta / distance;
+        rider.remainder += distance;
+        while rider.remainder >= STEP {
+            rider.remainder -= STEP;
+            let side = rider.side;
+            rider.side = -side;
+            let birth = now - (now - self.now) * rider.remainder / distance;
+            let foot = at - dir * (0.29 + rider.remainder) + dir.cross(Vec3::Y) * (side * 0.105);
+            if rider.prints.len() >= 8 {
+                rider.prints.pop_front();
+            }
+            rider.prints.push_back(Print { at: foot, birth, side, charge });
+        }
+    }
+
+    pub fn finish_frame(&mut self, now: f32) {
+        self.riders.retain(|_, rider| std::mem::take(&mut rider.visible));
+        self.now = now;
+    }
+}
+
+pub(super) fn draw(
+    mut commands: Commands,
+    field: Option<Res<BattlefieldMap>>,
+    cues: Res<Cues>,
+    mut batch: Local<Plumes>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+) {
+    if let Some(field) = field {
+        for rider in cues.trails.riders.values() {
+            for p in &rider.prints {
+                let t = (cues.trails.now - p.birth) / LIFE;
+                let power = if p.charge { 1. } else { 0.55 };
+                let (x, z) = (p.at.x, p.at.z);
+                if let Some(y) = water_surface(&field.document, x, z) {
+                    let u = t * 2.;
+                    if u < 1. {
+                        let at = Vec3::new(x + p.side * 0.09 * u, y + 0.032 + power * 0.74 * u * (1. - u), z);
+                        batch.puff(at, 0.09 + 0.15 * u, 0.19 - 0.13 * u, [0.49, 0.73, 0.81, power * (1. - u)]);
+                    }
+                } else {
+                    let base = p.at.with_y(ground_height(&field.document, x, z) + 0.065);
+                    let drift = Vec3::new(0.16 + 0.11 * p.side, 0.29 + 0.08 * p.side, 0.096);
+                    let w = (0.18 + 0.35 * t) * (0.65 + 0.35 * power);
+                    let alpha = power * 0.43 * (1. - t).powi(2);
+                    batch.puff(base + drift * t, w, w * (0.67 + 0.12 * p.side), [0.51, 0.38, 0.23, alpha]);
+                }
+            }
+        }
+    }
+    batch.submit(&mut commands, &mut meshes, &mut materials);
+}
+
+#[test]
+fn pause_holds_the_cloud_but_losing_sight_or_seeking_removes_it() {
+    let mut tracks = Trails::default();
+    for (t, x) in [(1., 0.), (1.2, 0.8), (1.2, 0.8)] {
+        tracks.observe(11, Vec3::X * x, t, true);
+        tracks.finish_frame(t);
+    }
+    let steps = &tracks.riders[&11].prints;
+    assert_eq!(steps.len(), 2);
+    assert!(steps[0].birth < steps[1].birth && steps[0].side != steps[1].side);
+    tracks.observe(11, Vec3::X, 0.2, false);
+    tracks.finish_frame(0.2);
+    assert!(tracks.riders[&11].prints.is_empty());
+    tracks.finish_frame(0.3);
+    assert!(tracks.riders.is_empty());
+}
