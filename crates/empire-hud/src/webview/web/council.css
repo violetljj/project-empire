@@ -105,12 +105,22 @@
   border-left: 1px solid #dcc59442; padding: 13px 15px 12px 22px;
   background: linear-gradient(110deg, rgb(var(--court-rgb) / .06), transparent 60%);
 }
-#tech-index .book-front { display: flex; align-items: center; gap: 12px; }
+#tech-index .book-front {
+  display: flex; align-items: center; gap: 12px;
+  position: relative; isolation: isolate; min-height: clamp(68px,12vh,122px);
+  text-shadow: 0 2px 4px #060910;
+}
+#tech-index .realm-vista {
+  position: absolute; z-index: -1; inset: -13px -15px -8px -22px; pointer-events: none;
+  background: linear-gradient(90deg, #101a24cf, #101a24a8 54%, transparent),
+    url("lobby/paintings/realms.webp") var(--view-x) var(--view-y) / 300% 300%;
+  mask-image: linear-gradient(180deg, black 40%, transparent);
+}
 #tech-index .book-front .hud-svg { width: 52px; height: 52px; }
 #tech-index .book-front h3 { color: var(--court-light); font: 500 22px/1.45 var(--font-display); letter-spacing: .07em; }
-#tech-index article small { font: 12px var(--font-sans); color: #c4bba8; }
+#tech-index article small { font: 12px var(--font-sans); color: #e9dabc; }
 #tech-index article p { padding: 17px 0; color: #ece2d3; line-height: 1.8; text-wrap: pretty; }
-#hud #tech-index { background: linear-gradient(135deg, #262729, #171819 66%, #141416); }
+#hud #tech-index { background: linear-gradient(130deg, #1e2a36, #121b24 66%, #0e151f); }
 #tech-index .book-price > span:last-child { margin-left: auto; color: #dfd1b8; }
 #tech-index article :is(.book-price, .book-links, .book-location) {
   display: flex; align-items: center; flex-wrap: wrap; gap: 7px; padding-block: 8px;

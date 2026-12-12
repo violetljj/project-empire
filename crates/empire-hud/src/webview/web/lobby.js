@@ -1,6 +1,7 @@
 // The skirmish lobby (lobby.html): pick a map, a size, a civilisation and difficulty for every seat, and
 // send the same settings the WinForms picker sends (lobby.rs). Opened in a plain browser it runs on the
 // launch maps and the eight civilisations, and remembers its choices in localStorage.
+import { vista } from './miniatures.js';
 import { seal, palette } from './heraldry.js';
 import { landscape, brocade } from './lobby-etchings.js';
 
@@ -9,17 +10,16 @@ const send = message => (host ? host.postMessage(message) : console.info('lobby 
 const $ = selector => document.querySelector(selector);
 const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
 
-// Who each civilisation is and the one thing it does that no one else does (docs/CIVS.md §3, §4). The bar
-// marks where the line breaks on a banner; the sheet sets it on one line.
+// Civilisation identity and signature.
 const CIVS = {
-  aegis_kingdom: ['以土地养骑士的|封建王国', '烽火'],
-  steppe_khanate: ['整个国家|骑在马背上', '迁营'],
-  xuanyao_dynasty: ['一座按图纸|生长的城', '坊区'],
-  frostwolf_jarldom: ['靠名望与劫掠|立国的海寇', '长船登陆'],
-  solaris_dominion: ['太阳历驱动的|祭祀之国', '俘获'],
-  crescent_sultanate: ['用金子买一切的|商路之城', '雇佣'],
-  aurelian_empire: ['城墙与金币|守护的老帝国', '收买'],
-  ironforge_guild: ['把战争做成|流水线的工匠联盟', '流水线'],
+  aegis_kingdom: ['以土地养骑士的封建王国', '烽火'],
+  steppe_khanate: ['整个国家骑在马背上', '迁营'],
+  xuanyao_dynasty: ['一座按图纸生长的城', '坊区'],
+  frostwolf_jarldom: ['靠名望与劫掠立国的海寇', '长船登陆'],
+  solaris_dominion: ['太阳历驱动的祭祀之国', '俘获'],
+  crescent_sultanate: ['用金子买一切的商路之城', '雇佣'],
+  aurelian_empire: ['城墙与金币守护的老帝国', '收买'],
+  ironforge_guild: ['把战争做成流水线的工匠联盟', '流水线'],
 };
 const LEVELS = [['casual', '休闲'], ['standard', '标准'], ['hard', '困难'], ['grandmaster', '宗师']];
 // Seat dyes: the minimap's team colours (minimap.js), so a banner here is the same colour on the field.
@@ -44,7 +44,8 @@ let catalog = null;
 let state = null;
 let picking = -1;
 
-const plate = id => `lobby/${encodeURIComponent(id)}.jpg`;
+const plate = id => `lobby/paintings/${encodeURIComponent(id)}.webp`;
+const survey = id => `lobby/${encodeURIComponent(id)}.jpg`;
 if (!host) {
   const UI = new URL('../../../../../packages/client/public', location.href).href;
   const face = document.createElement('style');
@@ -91,17 +92,27 @@ function showPlate(id) {
   wantedPlate = id;
   const plates = [...document.querySelectorAll('.plate')];
   const next = plates.find(p => !p.classList.contains('shown')) ?? plates[0];
-  next.src = plate(id);
-  const reveal = () => {
-    if (wantedPlate !== id) return;
-    for (const p of plates) p.classList.toggle('shown', p === next);
-  };
-  next.decode().then(reveal, () => {
-    if (wantedPlate === id) {
-      if (next.naturalWidth) reveal();
-      else console.warn('大厅地图背景加载失败：', id);
+  const reveal = async () => {
+    for (const src of [plate(id), survey(id)]) {
+      next.src = src;
+      try {
+        await next.decode();
+      } catch (error) {
+        if (wantedPlate !== id || next.getAttribute('src') !== src) return;
+        if (!next.naturalWidth) {
+          console.warn('大厅地图背景加载失败：', src, error);
+          continue;
+        }
+      }
+      if (wantedPlate !== id || next.getAttribute('src') !== src) return;
+      for (const p of plates) p.classList.toggle('shown', p === next);
+      return;
     }
-  });
+    // Never leave a different map's landmark under the new title.
+    for (const p of plates) p.classList.remove('shown');
+    wantedPlate = null;
+  };
+  void reveal();
 }
 
 function renderField() {
@@ -119,7 +130,9 @@ function renderField() {
     }
   }
   // The question breaks after its first clause, so each line reads as one thought.
-  $('#map-question').innerHTML = esc(m.question).replace(/([，；：])/, '$1<br>');
+  const question = $('#map-question');
+  question.setAttribute('aria-label', m.question);
+  question.innerHTML = esc(m.question).replace(/[，；：]/, '<br>').replace(/。$/, '');
   $('.sizes').innerHTML = m.sizes.map(s => `
     <button type="button" class="size" role="radio" aria-checked="${s.seats === state.seats}" data-seats="${s.seats}">
       <span class="size-name">${s.teamSize > 1 ? `${s.seats / s.teamSize} 对 ${s.seats / s.teamSize}` : s.seats === 2 ? '双人对决' : `${NUMERALS[s.seats - 1]}人混战`}</span>
@@ -158,7 +171,7 @@ function tuneLevel(i, step) {
 function banner(i) {
   const id = state.civs[i];
   const c = civ(id);
-  const [line, mark] = CIVS[id] ?? ['开局时抽签决定', null];
+  const mark = CIVS[id]?.[1];
   const who = i ? `电脑 ${NUMERALS[i - 1]}` : '你';
   return `
     <article class="banner${i ? '' : ' own'}" style="--dye:${DYES[i % DYES.length]}; --i:${i}" data-seat="${i}">
@@ -169,7 +182,6 @@ function banner(i) {
         <button type="button" class="banner-civ" data-pick="${i}" aria-haspopup="dialog" aria-label="${who}的文明：${esc(c?.displayName ?? '随机')}，点击选择">
           <span class="crest">${seal(id ?? 'random', 108)}</span>
           <span class="banner-name">${esc(c?.displayName ?? '随机文明')}</span>
-          <span class="banner-line">${esc(line).replace('|', '<br>')}</span>
           <span class="banner-mark">${esc(mark ?? '选择文明')}</span>
         </button>
         ${levelStrip(i)}
@@ -197,6 +209,9 @@ function renderMuster() {
     <button type="button" class="atlas-map" role="radio" aria-checked="${m.id === state.skeleton}" data-map="${esc(m.id)}">
       <span class="map-frame"><img src="${plate(m.id)}" alt=""></span><span class="map-label">${esc(m.displayName)}</span>
     </button>`).join('');
+  for (const img of document.querySelectorAll('.atlas-map img')) {
+    img.addEventListener('error', () => { img.src = survey(img.closest('[data-map]').dataset.map); }, { once: true });
+  }
   const seed = $('#seed');
   if (document.activeElement !== seed) seed.value = String(state.seed);
   $('#competitive').setAttribute('aria-checked', String(state.competitive));
@@ -221,9 +236,10 @@ function openPicker(seat) {
     return `
       <button type="button" class="pick${c.id === current ? ' chosen' : ''}" data-civ="${esc(c.id ?? '')}"
           style="--ink:${ink}; --accent:${accent}; --light:${light}" aria-pressed="${c.id === current}">
+        ${vista(c.id)}
         <span class="crest">${seal(c.id ?? 'random', 76)}</span>
         <span class="pick-name">${esc(c.displayName)}</span>
-        <span class="pick-line">${esc(line.replace('|', ''))}</span>
+        <span class="pick-line">${esc(line)}</span>
         ${mark ? `<span class="pick-mark">${esc(mark)}</span>` : ''}
       </button>`;
   }).join('');

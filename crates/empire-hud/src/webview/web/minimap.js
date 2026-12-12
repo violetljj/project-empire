@@ -10,7 +10,7 @@
 const PIGMENTS = [[107, 122, 105], [129, 144, 119], [145, 130, 111], [176, 158, 124], [126, 129, 117],
   [202, 209, 202], [83, 124, 136], [62, 102, 121]];
 // The indigo scene palette's chart inks (scene-palette.ts).
-const PAPER = '#0c0e11', UNKNOWN = [25, 27, 32], MEMORY_LIFT = [24, 25, 29], OUTLINE = '#0c0e11';
+const PAPER = '#0c0e11', UNKNOWN = [20, 29, 39], MEMORY_LIFT = [24, 25, 29], OUTLINE = '#0c0e11';
 const FRUSTUM_SHADOW = 'rgba(5,6,8,0.85)';
 const TEAM = ['#2b6cb0', '#c53030', '#2f855a', '#d69e2e', '#00a3c4', '#805ad5', '#718096', '#dd6b20'];
 const RESOURCE_INK = { gold_mine: ['#f4cb66', 2.7], stone_mine: ['#d7d5c2', 2.5], berry_bush: ['#a2554c', 1.7],
@@ -37,7 +37,10 @@ export function createMinimap(canvas, send) {
     for (let i = 0; i < n; i++) {
       const x = i % map.w, y = Math.floor(i / map.w);
       const grain = ((x * 13 + y * 7 + x * y * 3) % 9) * .28 - 1;
-      const paper = grain + 2 * Math.cos(x * 0.13 + Math.sin(y * 0.15));
+      // A survey grid only in uncharted water and land. It uses coordinates
+      // alone and disappears as the real terrain is revealed.
+      const rule = x % 12 === 0 || y % 12 === 0 ? 9 : 0;
+      const paper = grain + rule + 2 * Math.cos(x * 0.13 + Math.sin(y * 0.15));
       inks[0][i] = pack(UNKNOWN[0] + paper, UNKNOWN[1] + paper, UNKNOWN[2] + paper);
       const [r, g, b] = PIGMENTS[Number(map.terrain[i])] ?? PIGMENTS[0];
       const relief = grain + Math.min(21, (parseInt(map.elevation[i], 36) - 1) * 3.2);
@@ -214,7 +217,7 @@ export function createMinimap(canvas, send) {
     ctx.lineWidth = 2.4;
     ctx.strokeStyle = 'rgb(15 16 17 / .64)';
     ctx.stroke();
-    ctx.lineWidth = 1.1;
+    ctx.lineWidth = 1.35;
     ctx.strokeStyle = 'rgb(252 243 220 / .82)';
     ctx.stroke();
     ctx.beginPath();

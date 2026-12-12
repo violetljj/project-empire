@@ -1,17 +1,21 @@
-/* Enamel, polished ridges and darker alloy on the right-facing cuts. No filters
-   or local paint-server IDs: the same die can occur many times on one strip. */
+/* Paint definitions occupy no HUD space and cannot intercept orders. */
+.engraving-paints { position: absolute; inset: 0 auto auto 0; overflow: hidden; pointer-events: none; }
 .engraving {
-  --cut-line: #332520;
-  --cut-bone: #f6e7c6;
-  --cut-light: #fff7e0;
+  --cut-line: #211815;
+  --cut-bone: #ead6ac;
+  --cut-light: #fff1c7;
   --cut-shade: #b99c73;
   --cut-gold: #edbe69;
-  --cut-amber: #af6a32;
+  --cut-amber: #9e572a;
   --cut-copper: #d18b58;
-  --cut-red: #dd7852;
+  --cut-fruit: #ec7659;
+  --cut-red: #b95638;
   --cut-leaf: #afbf78;
+  --cut-hide: #92563a;
+  --cut-linen: #e4c894;
+  --cut-rock: #95a7b1;
   --cut-slate: #748b96;
-  --cut-steel: #c3d4d5;
+  --cut-steel: #b2c5d1;
   --cut-blue: color-mix(in srgb, var(--court-accent, #6598af) 66%, #d4c9ae);
   --cut-deep: color-mix(in srgb, var(--court-accent, #6598af) 54%, #242e31);
   display: inline-block;

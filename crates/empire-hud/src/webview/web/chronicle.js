@@ -75,7 +75,9 @@ function town(id) {
   if (!Object.hasOwn(TOWNS, id)) return '';
   const [roofs, lights] = TOWNS[id];
   const cut = `<path fill="var(--view-fore)" d="${roofs}"/><path fill="none" stroke="currentColor" opacity=".87" d="${lights}"/>`;
-  return `<g transform="translate(96 90)">${cut}</g><g transform="translate(869 107) scale(-.6 .68)">${cut}</g>`;
+  return `<circle cx="450" cy="104" r="52" fill="currentColor" opacity=".45"/>
+    <g transform="translate(401 69) scale(1.11)">${cut}</g>
+    <g transform="translate(869 107) scale(-.6 .68)">${cut}</g>`;
 }
 
 // A small intaglio on the verso of the ledger. Uneven folds of distant hills
@@ -85,7 +87,7 @@ function panorama() {
     [82, 173, .7], [99, 177, .64], [172, 184, .6], [184, 185, .88], [188, 185, .5],
     [722, 184, .54], [736, 185, .95], [744, 184, .53], [764, 183, .82], [778, 182, 1.6],
     [787, 183, .64], [804, 175, 1.2], [811, 177, 1.7], [843, 175, .8], [871, 168, 1.9], [885, 167, 1.4]];
-  return `<svg class="chronicle-land" aria-hidden="true" viewBox="0 0 900 230" preserveAspectRatio="none">
+  return `<svg class="chronicle-land" aria-hidden="true" viewBox="0 0 900 230" preserveAspectRatio="xMidYMid slice">
     <g fill="none" stroke="currentColor">
       <path opacity=".21" d="M269 212a181 181 0 0 1 362 0M263 212a187 187 0 0 1 374 0"/>
       <path opacity=".46" stroke-dasharray="1 7" d="M257 212a193 193 0 0 1 386 0"/>
@@ -105,6 +107,49 @@ function panorama() {
   </svg>`;
 }
 
+// Ground arrives separately from the HUD state (chart.rs). A generated map
+// carries “<display name> #<seed>”. Only known artwork may become an image URL,
+// never an arbitrary map name from a save. Open sheets share the browser cache.
+const PLATES = new Map([
+  ['黑林隘道', 'blackwood_pass'], ['双河渡口', 'twin_river_crossings'],
+  ['金盆高地', 'golden_basin_highlands'], ['草海', 'grass_sea'],
+]);
+
+export function mountLandscape(host, caption) {
+  const map = document.getElementById('map-name');
+  const panel = host.closest('[role="dialog"]');
+  const picture = new Image();
+  picture.className = 'atlas-landscape';
+  picture.alt = '';
+  picture.draggable = false;
+  picture.onload = () => host.classList.add('painted');
+  picture.onerror = clear;
+  host.prepend(picture);
+
+  function clear() {
+    host.classList.remove('painted');
+    delete host.dataset.plate;
+    picture.removeAttribute('src');
+  }
+
+  // The host can send the map after its last state push (including a frozen
+  // outcome). Revisit the plate when the label arrives or the sheet opens.
+  const watch = new MutationObserver(() => {
+    if (panel.hidden) return;
+    const name = map.textContent.replace(/\s*#\d+$/, '').trim();
+    const id = PLATES.get(name);
+    if (caption) caption.textContent = id ? name : '';
+    if (host.dataset.plate === id) return;
+    clear();
+    if (id) {
+      host.dataset.plate = id;
+      picture.src = `./lobby/paintings/${id}.webp`;
+    }
+  });
+  watch.observe(map, { childList: true });
+  watch.observe(panel, { attributes: true, attributeFilter: ['hidden'] });
+}
+
 export function createChronicle({ hudIcon, esc, put, putHtml, onOrder, tps, onLayout }) {
   const $ = id => document.getElementById(id);
   const panel = $('match-end'), chip = $('match-end-chip');
@@ -113,15 +158,23 @@ export function createChronicle({ hudIcon, esc, put, putHtml, onOrder, tps, onLa
   const front = document.createElement('header');
   front.className = 'chronicle-front';
   title.before(front);
-  front.innerHTML = panorama() + '<div class="chronicle-seal"></div>';
+  front.innerHTML = panorama() + `<div class="chronicle-signature">
+    <span class="chronicle-seal"></span><span class="chronicle-scribe"></span></div>`;
   front.append(title, reason);
-  ledger.insertAdjacentHTML('beforebegin', `<div class="chronicle-line">
-    <span class="chronicle-scribe"></span><i aria-hidden="true"></i><span>历时 <time></time></span>
-  </div>`);
+  const stats = document.createElement('div');
+  stats.className = 'chronicle-stats';
+  ledger.before(stats);
+  stats.append(ledger);
   ledger.insertAdjacentHTML('afterend', '<dl class="chronicle-stores" aria-label="各项采集量"></dl>');
+  const actions = panel.querySelector('.match-end-actions');
+  actions.insertAdjacentHTML('afterbegin', `<div class="chronicle-line">
+    <span class="chronicle-place"></span><span>历时 <time></time></span>
+  </div>`);
+  mountLandscape(front, actions.querySelector('.chronicle-place'));
   const die = front.querySelector('.chronicle-seal'), scribe = panel.querySelector('.chronicle-scribe');
-  const time = panel.querySelector('time'), stores = panel.querySelector('.chronicle-stores');
-  const glyphs = RESOURCES.map(([key]) => hudIcon(key));
+  const time = actions.querySelector('time'), stores = stats.querySelector('.chronicle-stores');
+  const glyphs = RESOURCES.map(([key, name]) =>
+    `<span title="${esc(name)}">${hudIcon(key)}<span>${esc(name)}</span></span>`);
 
   let lastTotals;
   function writeTotals(summary) {
@@ -134,10 +187,11 @@ export function createChronicle({ hudIcon, esc, put, putHtml, onOrder, tps, onLa
     const total = amounts.every(Number.isFinite) ? amounts.reduce((a, b) => a + b, 0) : null;
     const cell = (name, n) => !Number.isFinite(n) ? '' :
       `<div><dt>${name}</dt><dd>${figures.format(n)}</dd></div>`;
+    stats.classList.toggle('with-harvest', total !== null);
     putHtml(ledger, cell('采集总量', total)
       + cell('训练单位', summary?.unitsTrained) + cell('阵亡单位', summary?.unitsLost)
       + cell('建成建筑', summary?.buildingsBuilt) + cell('失守建筑', summary?.buildingsLost));
-    putHtml(stores, RESOURCES.map(([, name], i) => cell(glyphs[i] + esc(name), amounts[i])).join(''));
+    putHtml(stores, glyphs.map((glyph, i) => cell(glyph, amounts[i])).join(''));
   }
 
   let state, dismissedAt = null;
@@ -163,7 +217,7 @@ export function createChronicle({ hudIcon, esc, put, putHtml, onOrder, tps, onLa
     if (panel.dataset.result !== result) panel.dataset.result = result;
     const id = state.civId ?? 'random';
     if (die.dataset.civ !== id) {
-      die.innerHTML = seal(id, 70);
+      die.innerHTML = seal(id, 52);
       front.querySelector('.chronicle-town').innerHTML = town(id);
       die.dataset.civ = id;
     }

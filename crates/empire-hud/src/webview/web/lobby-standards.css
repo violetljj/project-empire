@@ -1,18 +1,18 @@
 /* A pole hangs from the top of the scene. The seat's dye belongs to the field
    army; the enamel on its seal belongs to the civilisation. */
 .roster {
-  --pole-gap: clamp(25px,2.6vw,62px);
-  --banner-width: min(14.2vw,22.2vh);
-  --banner-height: min(56vh,39vw);
-  --seal: min(7.1vw,10.7vh);
-  display: flex; justify-content: center; align-items: flex-start;
+  --pole-gap: clamp(17px,1.7vw,45px);
+  --banner-width: min(11vw,17.25vh);
+  --banner-height: min(41vh,28vw);
+  --seal: min(5.6vw,8.5vh);
+  display: flex; justify-content: flex-end; align-items: flex-start;
   gap: var(--pole-gap); padding: 0 var(--edge) 0 1vw;
 }
 .roster[data-seats="2"] {
-  --pole-gap: clamp(34px,4.5vw,92px);
-  --banner-width: min(16.2vw,26vh);
-  --banner-height: min(59vh,43vw);
-  --seal: min(8.45vw,12.7vh);
+  --pole-gap: clamp(21px,2.45vw,64px);
+  --banner-width: min(12.55vw,20vh);
+  --banner-height: min(47vh,32vw);
+  --seal: min(6.9vw,10.4vh);
 }
 .roster.teams { gap: calc(var(--pole-gap) * 1.45); }
 .team { display: grid; justify-items: center; gap: 1.5vh; }
@@ -93,9 +93,7 @@
   transition: transform .28s var(--ease-out),filter .22s;
 }
 .crest svg { display: block; width: 100%; height: 100%; }
-.banner-name { margin-top: .24em; font: 600 min(1.7vw,2.88vh)/1.2 var(--font-display); letter-spacing: .08em; text-indent: .08em; }
-.banner-line { min-height: 3.05em; color: #efe7da; text-align: center; letter-spacing: .04em; font-size: clamp(13px,.95vw,17px); line-height: 1.62; }
-.banner-line:not(:has(br)) { min-height: 0; }
+.banner-name { margin-top: .24em; font: 600 min(1.52vw,2.45vh)/1.2 var(--font-display); letter-spacing: .08em; text-indent: .08em; }
 .banner-mark, .pick-mark {
   display: flex; align-items: center; gap: .64em; color: #f2cf90;
   font: 600 clamp(13px,.99vw,17px)/1.2 var(--font-display); letter-spacing: .14em; text-indent: .14em;
@@ -165,54 +163,59 @@
 }
 #close-picker svg { width: 22px; }
 #close-picker:hover { color: var(--gold-hi); }
-.picker-grid { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 1px; border: 1px solid #ba9b5e39; background: #ba9b5e39; }
+.picker-grid { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: clamp(4px,.62vw,10px); }
+.realm-vista {
+  position: absolute; inset: 0; z-index: -1; pointer-events: none;
+  background: url("lobby/paintings/realms.webp") var(--view-x) var(--view-y) / 300% 300%;
+  opacity: .7; transition: opacity .24s;
+  mask-image: linear-gradient(97deg, transparent 2%, #0001 44%, #0006 69%, #000 92%);
+}
+.pick:is(:hover,:focus-visible,.chosen) .realm-vista { opacity: 1; }
 .lobby .pick {
-  position: relative; display: grid; grid-template-columns: var(--seal) minmax(0,1fr); grid-template-rows: auto auto auto;
+  position: relative; isolation: isolate; display: grid; grid-template-columns: var(--seal) minmax(0,1fr); grid-template-rows: auto auto auto;
   column-gap: clamp(11px,1.4vw,23px); align-content: center; text-align: left;
   padding: 0 clamp(13px,1.54vw,27px); min-height: clamp(100px,16.2vh,167px);
   background: radial-gradient(ellipse 70% 100% at 0 55%,color-mix(in srgb,var(--ink) 69%,transparent),transparent), #111720;
-  transition: box-shadow .2s;
+  transition: box-shadow .2s; text-shadow: 0 1px 4px #050608,0 0 7px #050608;
 }
 .pick::before { content: ""; position: absolute; inset: 0; pointer-events: none; opacity: 0; transition: opacity .2s; background: linear-gradient(105deg,color-mix(in srgb,var(--accent) 19%,transparent),transparent); }
 .pick .crest { grid-row: 1/-1; align-self: center; }
 .pick-name { position: relative; color: var(--parchment); font: 600 clamp(17px,min(1.6vw,2.65vh),25px)/1.24 var(--font-display); letter-spacing: .08em; }
-.pick-line { position: relative; color: #d2cdbe; margin-top: .5em; font: 400 clamp(12px,.94vw,15px)/1.55 var(--font-sans); text-wrap: pretty; }
+.pick-line { position: relative; color: #eee8d9; margin-top: .5em; font: 400 clamp(12px,.94vw,15px)/1.55 var(--font-sans); text-wrap: pretty; }
 .pick-mark { position: relative; margin-top: .57em; font: 500 clamp(13px,1vw,16px)/1.1 var(--font-display); color: var(--accent); text-indent: 0; }
 .pick:is(:hover,:focus-visible,.chosen)::before { opacity: 1; }
 .pick:is(:hover,:focus-visible) .crest { transform: translateY(-2px) scale(1.05); }
 .pick:is(:hover,:focus-visible) .pick-name { color: var(--light); }
 .lobby .pick:focus-visible { outline-offset: -5px; outline-width: 1px; }
-.pick.chosen { box-shadow: inset 0 0 0 1px #eac078; }
+.pick.chosen { outline: 1px solid #eac078; outline-offset: 0; }
+.pick.chosen .realm-vista::after { content: ""; position: absolute; inset: 0; background: radial-gradient(circle at 93% 16%, #090c15cf, transparent 10%); }
 .pick.chosen .pick-name { color: var(--gold-hi); }
 .pick.chosen::after {
-  content: ""; position: absolute; top: 13%; right: 6%; width: 10px; height: 5px;
+  content: ""; position: absolute; top: 13%; right: 6%; width: 10px; height: 5px; filter: drop-shadow(0 1px 1px #150e03) drop-shadow(0 0 4px #150e03);
   border-left: 2px solid #f1d599; border-bottom: 2px solid #f1d599; transform: rotate(-45deg);
 }
 @keyframes shade-in { from { opacity: 0; } }
 @keyframes folio-in { from { opacity: 0; transform: translateY(9px) scale(.989); } }
 
 @media (max-width:1279px), (max-aspect-ratio:3/2) {
-  .roster { --pole-gap: 2.1vw; --banner-width: 14.7vw; --banner-height: min(57vh,42vw); }
-  .roster[data-seats="2"] { --banner-width: min(18.5vw,28vh); --banner-height: min(60vh,46vw); }
+  .roster { --pole-gap: 2.1vw; --banner-width: 12.25vw; --banner-height: min(44vh,31vw); }
+  .roster[data-seats="2"] { --banner-width: min(14.2vw,22vh); --banner-height: min(49vh,36vw); }
   .lobby .banner-civ { gap: min(1.24vh,1.04vw); }
-  .banner-name { font-size: min(1.95vw,2.92vh); }
-  .banner-line { font-size: 13px; }
+  .banner-name { font-size: min(1.78vw,2.48vh); }
 }
 @media (max-width:1099px) {
-  .roster { --seal: min(7.85vw,10vh); --banner-width: 15.3vw; --banner-height: min(60vh,43vw); }
-  .roster[data-seats="2"] { --banner-width: min(21vw,29vh); --banner-height: min(62vh,49vw); }
-  .banner-line { font-size: 12px; }
+  .roster { --seal: min(6.7vw,9vh); --banner-width: 13.7vw; --banner-height: min(51vh,35vw); }
+  .roster[data-seats="2"] { --banner-width: min(16vw,25vh); --banner-height: min(54vh,37vw); }
   .banner-mark { font-size: 12px; }
   .banner-who { font-size: 13px; }
   .picker-sheet { --seal: 5.8vw; }
   .lobby .pick { padding: 0 11px; column-gap: 1.1vw; }
 }
 @media (max-height:660px), (max-width:899px) {
-  .roster { --banner-height: min(66vh,44vw); }
-  .roster[data-seats="2"] { --seal: min(9vw,12vh); --banner-height: min(67vh,50vw); }
+  .roster { --banner-width: max(106px, 13.7vw); --banner-height: min(55vh,37vw); }
+  .roster[data-seats="2"] { --seal: min(8vw,10.7vh); --banner-height: min(57vh,40vw); }
   .lobby .banner-civ { gap: 1.1vh; }
   .banner-name { font-size: clamp(14px,min(2vw,2.9vh),20px); }
-  .banner-line { min-height: 0; font-size: 12px; line-height: 1.5; letter-spacing: 0; }
   .level-controls, .banner .own-hand { font-size: 13px; }
   .team-name { font-size: 13px; }
   .picker-sheet { --seal: 9vh; width: min(92vw,154vh); padding: 16px; }
@@ -222,8 +225,11 @@
   .pick-line { margin-top: .28em; line-height: 1.34; }
 }
 @media (max-width: 759px), (max-height: 449px) {
-  .banner-line { display: none; }
+
+  .roster { --banner-width: 14.5vw; }
+  .banner-name { font-size: 13px; letter-spacing: .045em; }
   .banner-who { gap: .22em; font-size: 12px; }
+  .banner-mark { gap: .4em; letter-spacing: .06em; }
   .own .banner-who { font-size: 13px; }
   .pips { gap: .4em; }
   .lobby .banner-civ { gap: 1.65vh; }
