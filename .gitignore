@@ -13,7 +13,8 @@ dist-types/
 .vite/
 .cache/
 tmp/
-tools/desktop-probe/__pycache__/
+__pycache__/
+.ruff_cache/
 .task*-benchmark/
 **/cli-check-*/
 **/emit-smoke-*/
@@ -38,7 +39,12 @@ tools/perf-bench/out/
 # Rust build output
 /target/
 
-# Desktop client assets are generated from the browser GLBs (tools/desktop-assets); audio is authored and tracked
+# Desktop exports are local. Audio and cursor inputs are authored here.
 /crates/empire-client/assets/*
 !/crates/empire-client/assets/audio/
+!/crates/empire-client/assets/ui/
+/crates/empire-client/assets/ui/*
+!/crates/empire-client/assets/ui/cursors/
+/packages/client/public/assets/.build-*/
+/packages/client/public/assets/.legacy-pbr-*/
 tools/sim-arena-rs/target/

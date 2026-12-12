@@ -6,6 +6,7 @@ import net from 'node:net';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { defineConfig, type Plugin } from 'vite';
+import { webPublicAssets } from './web-public-assets.js';
 
 const empireCore = /\/packages\/(?:contracts|data|math)\//;
 const clientDir = path.dirname(fileURLToPath(import.meta.url));
@@ -19,7 +20,7 @@ function simulationBuild(): string {
   // Fingerprint the actual shared JS consumed by the Worker, plus its lobby setup.
   const files = fingerprintPackages.flatMap(name => {
     const dir = `packages/${name}/dist`;
-    return readdirSync(path.join(repoRoot, dir), { recursive: true }).filter(file => file.endsWith('.js'))
+    return readdirSync(path.join(repoRoot, dir), { recursive: true, encoding: 'utf8' }).filter(file => file.endsWith('.js'))
       .map(file => `${dir}/${file.replaceAll('\\', '/')}`);
   });
   for (const file of fingerprintWorkers) {
@@ -122,7 +123,7 @@ function clientChunk(id: string): string | undefined {
 
 export default defineConfig(({ command }) => ({
   define: command === 'build' ? { __EMPIRE_SIMULATION_BUILD__: JSON.stringify(simulationBuild()) } : {},
-  plugins: [developmentFingerprint(), embeddedMultiplayerRelay()],
+  plugins: [developmentFingerprint(), embeddedMultiplayerRelay(), webPublicAssets()],
   server: {
     host: process.env.HOST || '127.0.0.1',
     port: 5173,

@@ -1,4 +1,3 @@
-import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import sharp from 'sharp';
 import { writeKtx } from './bc7.js';
@@ -58,9 +57,9 @@ function mipChain(base: Buffer, width: number, height: number) {
   return levels;
 }
 
-export async function readableCanopyPair(target: string, bc7: TexturePair): Promise<TexturePair> {
+export async function readableCanopyPair(target: string, bc7: TexturePair, png: Buffer): Promise<TexturePair> {
   const ktx2 = bc7.ktx2.replace(/\.ktx2$/, '-canopy-rgba8.ktx2');
-  const {data, info} = await sharp(await readFile(join(target, bc7.png))).ensureAlpha().raw().toBuffer({resolveWithObject:true});
+  const {data, info} = await sharp(png).ensureAlpha().raw().toBuffer({resolveWithObject:true});
   const levels = mipChain(data, info.width, info.height);
   const shape = {width: info.width, height: info.height, mipLevels: levels.length};
   const [, ktx] = await textureTools();

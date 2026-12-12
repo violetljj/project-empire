@@ -124,4 +124,17 @@
 * **分类体积预算（WebP + Draco 后目标）**：`resource ≤ 1.5 MB`、`infantry ≤ 2.5 MB`、`cavalry_siege ≤ 3.5 MB`、`hero_elite ≤ 4.0 MB`、`building_standard ≤ 4.5 MB`、`building_landmark ≤ 6.5 MB`、`building_monument ≤ 9.0 MB`。
 * **运行时按局按需加载**：`AssetManager.init()` 仅拉取清单与 6 张地表贴图；进入主页/遭遇战/联机前由 `ensureArchStylesLoaded(archStyles)` **仅按当前对局出场的文明建筑风格加载对应 GLB**，避免 1v1 浪费下载与解码其余 6 个未出场文明的奇观/城堡。
 * **离线 Draco 解码器就绪**：前端已内置 `/assets/draco/` 本地 WASM 解码器（`DRACOLoader`），后续 Blender 导出开启 `KHR_draco_mesh_compression` 可将 `323 MB` 原始几何压缩 ~80%。
-* **一键治理审计**：`pnpm assets:audit`（`< 0.5s`）扫描全仓目录占用、PNG/WebP/Draco 覆盖率、跨模型重复内嵌贴图、孤儿资产、Git 误跟踪 `previews/` 与 `qa-visual/out/` 缓存膨胀（支持 `--clean-caches` 一键清理）。
+* **只读体检**：`pnpm assets:audit` 按下面的用途分组统计当前工作树的文件逻辑大小；`--json` 列出缺件、重复登记和未登记路径。桌面版核对源件、成套 VAT、贴图映射及其实际依赖，内容一致性另跑 `pnpm assets:validate`。浏览器模型的几何压缩与贴图预算只算主清单。未登记不等于可删。旧的 `--clean-caches` 已停用，不再整批删除 QA 证据。
+
+| 用途 | 唯一来源及去向 |
+| --- | --- |
+| 浏览器运行 | `packages/client/public/assets/manifest.json`、直接加载的城墙连接件及 UI、字体、声音等。Vite 生产构建及 `web:package` 排除 `assets/models/v2/` 和私有构建暂存区。开发服仍可审片。 |
+| 桌面源件 | 旧竖切片源件仍在 `public/assets/models/v2/`（含独立清单、树木 LOD 和审片样件）。新件在 `packages/assets-gen/blender/v2/authoring/`，按 `src/desktop-models.ts` 注册；动画件与同源 VAT 成套，场景摆件不带 VAT。 |
+| 桌面部署 | `crates/empire-client/assets/` 是转码目标；音频和光标是受版本管理的输入。已有入库的少量 GLB、VAT 和 .meta 不可整目录清空。发行清单按 `tools/desktop-package/package.py` 解析，不以开发目录总量估算。 |
+| 审片与恢复 | `previews`、概念稿、旧批次报告和 `tmp` 里的补丁不属贴图缓存。`clean:tmp` 只处理有关闭证据、至少 48 小时未写的探针 WebView 缓存，保留日志、截图和本地存储。 |
+
+**桌面贴图**：`texture-formats.json` 里模型 `images[].png` 是内嵌 PNG 的内容键；回退图一直在 GLB 内。编码器从内存生成 BC7 和树冠 RGBA8，不再额外落一份 PNG；独立地表、材质和辅助图仍双格式发布。`pnpm clean:assets` 默认只预览，`--apply` 才在独占队列里重读本工作树的映射、GLB 和编码回执。仅处理 `textures/v2/` 中可核对 SHA-256 的过期输出和已证实逐字节相同的内嵌副本；保留现用 KTX2、树冠 BC7 配对、来源不明或改动过的文件。若有外部 URI、缺失映射所指模型或自定义输出根，先排查再清理。
+
+**旧工作树同步**：圣盾、苍穹各五套已入库的单网格动画件曾遗漏在转换列表外；若仍有本机旧版多网格副本，先保留本地改动，再按需用 `pnpm --filter @empire/desktop-assets convert --models-only --only <ID列表>` 更新 GLB 和 VAT，不要混用。
+
+**历史源件**：原木、石块、麦捆用转码回执校验过的桌面定稿作为静态源。归档 `251bcb38` 的输入仍有双面材质，旧版转换器曾将不透明材质改为单面，不能用早期输入直接替换定稿。其余未被发行清单使用的 TASK-250 旧样件（营地与巢穴各两态、界碑、城门、矿石货物、挽马）若仍在本地会单列为未登记；归档路径为该版本的 `packages/client/public/assets/models/v2/`，不靠这些旧副本构建。

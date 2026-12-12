@@ -20,6 +20,7 @@
     "clean:target": "node tools/clean-workspace/cli.mjs target",
     "clean:stale": "node tools/clean-workspace/cli.mjs stale",
     "clean:cache": "node tools/clean-workspace/cli.mjs cache",
+    "clean:assets": "node tools/clean-workspace/cli.mjs assets",
     "clean:tmp": "node tools/clean-workspace/cli.mjs tmp",
     "desktop:package": "node tools/desktop-package/cli.mjs",
     "web:package": "tsx tools/desktop-launcher/src/package-desktop.ts",

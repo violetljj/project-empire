@@ -2,30 +2,14 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { execSync } from 'node:child_process';
+import { execFileSync } from 'node:child_process';
+import { parseArgs } from 'node:util';
+import type { AssetBudgetCategory as AssetCategory } from '../../../packages/contracts/src/assets.js';
+import { browser, inventory, previews } from './inventory.js';
 
-type AssetCategory =
-  | 'resource'
-  | 'infantry'
-  | 'cavalry_siege'
-  | 'hero_elite'
-  | 'building_standard'
-  | 'building_landmark'
-  | 'building_monument';
+const REPO_ROOT = fileURLToPath(new URL('../../../', import.meta.url));
 
-interface AssetManifest {
-  models: Array<{ id: string; url: string; category: AssetCategory }>;
-  textures: Record<string, string>;
-  icons: Record<string, string>;
-}
-
-const __filename = fileURLToPath(import.meta.url);
-const __dirname = path.dirname(__filename);
-const REPO_ROOT = path.resolve(__dirname, '../../..');
-const PUBLIC_ASSETS = path.join(REPO_ROOT, 'packages/client/public/assets');
-const MANIFEST_PATH = path.join(PUBLIC_ASSETS, 'manifest.json');
-
-/** Target soft MB budget per GLB asset category (post-WebP + Draco). */
+/** Target soft MiB budget per GLB asset category (post-WebP + Draco). */
 const CATEGORY_MB_BUDGET: Record<AssetCategory, number> = {
   resource: 1.5,
   infantry: 2.5,
@@ -36,24 +20,8 @@ const CATEGORY_MB_BUDGET: Record<AssetCategory, number> = {
   building_monument: 9.0,
 };
 
-interface FileStat {
-  absPath: string;
-  relPath: string;
-  bytes: number;
-}
-
-function walkFiles(dir: string, base = dir, out: FileStat[] = []): FileStat[] {
-  if (!fs.existsSync(dir)) return out;
-  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
-    const absPath = path.join(dir, entry.name);
-    if (entry.isDirectory()) walkFiles(absPath, base, out);
-    else out.push({ absPath, relPath: path.relative(base, absPath).replace(/\\/g, '/'), bytes: fs.statSync(absPath).size });
-  }
-  return out;
-}
-
 function mb(bytes: number): string {
-  return `${(bytes / 1048576).toFixed(2)} MB`;
+  return `${(bytes / 1048576).toFixed(2)} MiB`;
 }
 
 interface GlbAudit {
@@ -163,77 +131,33 @@ function auditGlb(id: string, category: AssetCategory, absPath: string, relPath:
   };
 }
 
-function countGitTracked(relDir: string): number {
+function countGitTracked() {
   try {
-    const out = execSync(`git ls-files ${relDir}`, { cwd: REPO_ROOT, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
-    return out ? out.split(/\r?\n/).length : 0;
-  } catch {
-    return 0;
+    return execFileSync('git', ['ls-files', '-z', '--', ...previews], { cwd: REPO_ROOT, encoding: 'utf8' })
+      .split('\0').filter(Boolean).length;
+  } catch (error) {
+    console.error('[assets:audit] 无法读取 Git 索引，跟踪数未知。', error);
+    return null;
   }
-}
-
-function cleanStaleCaches(): void {
-  const qaOut = path.join(REPO_ROOT, 'tools/qa-visual/out');
-  let freed = 0;
-  let removedDirs = 0;
-  if (fs.existsSync(qaOut)) {
-    for (const entry of fs.readdirSync(qaOut, { withFileTypes: true })) {
-      if (!entry.isDirectory()) continue;
-      const dirPath = path.join(qaOut, entry.name);
-      for (const f of walkFiles(dirPath)) freed += f.bytes;
-      fs.rmSync(dirPath, { recursive: true, force: true });
-      removedDirs++;
-    }
-  }
-  console.log(`[assets:audit] Cleaned ${removedDirs} stale QA subdirectories (${mb(freed)} freed).`);
 }
 
 function main() {
-  const args = new Set(process.argv.slice(2));
-  if (args.has('--clean-caches')) cleanStaleCaches();
-  const jsonOut = args.has('--json');
+  const argv = process.argv.slice(2);
+  const { values } = parseArgs({ args: argv[0] === '--' ? argv.slice(1) : argv, options: {
+    json: { type: 'boolean' }, 'clean-caches': { type: 'boolean' },
+  } });
+  if (values['clean-caches']) {
+    console.error('[assets:audit] 审计已改为只读，--clean-caches 不再执行。未删除任何 QA 输出。');
+    process.exitCode = 2;
+    return;
+  }
+  const { buckets: bucketStats, browser: web, desktop, models, conceptsPngCount } = inventory(REPO_ROOT);
 
-  const manifest = JSON.parse(fs.readFileSync(MANIFEST_PATH, 'utf8')) as AssetManifest;
-
-  const buckets = [
-    ['public/assets/models', 'packages/client/public/assets/models'],
-    ['public/assets/textures', 'packages/client/public/assets/textures'],
-    ['public/assets/icons', 'packages/client/public/assets/icons'],
-    ['public/assets/ui', 'packages/client/public/assets/ui'],
-    ['public/assets/audio', 'packages/client/public/assets/audio'],
-    ['assets-gen/concepts', 'packages/assets-gen/concepts'],
-    ['assets-gen/previews', 'packages/assets-gen/previews'],
-    ['assets-gen/textures', 'packages/assets-gen/textures'],
-    ['tools/qa-visual/out', 'tools/qa-visual/out'],
-  ] as const;
-
-  const bucketStats = buckets.map(([label, rel]) => {
-    const files = walkFiles(path.join(REPO_ROOT, rel));
-    const bytes = files.reduce((s, f) => s + f.bytes, 0);
-    return { label, rel, count: files.length, bytes };
-  });
-
-  // Orphan checks against manifest.json
-  const manifestModelUrls = new Set(manifest.models.map(m => m.url.replace(/^\/assets\/models\//, '')));
-  const diskModels = walkFiles(path.join(PUBLIC_ASSETS, 'models')).filter(f => f.relPath.endsWith('.glb'));
-  const orphanModels = diskModels.filter(f => !manifestModelUrls.has(f.relPath)).map(f => f.relPath);
-
-  const manifestIconUrls = new Set(Object.values(manifest.icons).map(u => u.replace(/^\/assets\/icons\//, '')));
-  const diskIcons = walkFiles(path.join(PUBLIC_ASSETS, 'icons'));
-  const orphanIcons = diskIcons.filter(f => !manifestIconUrls.has(f.relPath)).map(f => f.relPath);
-
-  const manifestTexUrls = new Set(Object.values(manifest.textures).map(u => u.replace(/^\/assets\/textures\//, '')));
-  const diskTex = walkFiles(path.join(PUBLIC_ASSETS, 'textures'));
-  const orphanTextures = diskTex.filter(f => !manifestTexUrls.has(f.relPath)).map(f => f.relPath);
-
-  // Per-GLB anatomy & duplicate embedded texture scan
+  // These compression targets apply only to shipped browser models, not desktop sources.
   const glbAudits: GlbAudit[] = [];
   const hashOwners = new Map<string, { bytes: number; count: number }>();
-  for (const entry of manifest.models) {
-    const rel = entry.url.replace(/^\/assets\/models\//, '');
-    const abs = path.join(PUBLIC_ASSETS, 'models', rel);
-    if (!fs.existsSync(abs)) continue;
-    const info = auditGlb(entry.id, entry.category, abs, rel);
+  for (const [rel, entry] of models) {
+    const info = auditGlb(entry.id, entry.category, path.join(REPO_ROOT, browser, rel), rel);
     glbAudits.push(info);
     for (const h of info.imageHashes) {
       const slot = hashOwners.get(h.hash);
@@ -256,10 +180,11 @@ function main() {
     if (count > 1) duplicateImgBytes += bytes * (count - 1);
   }
 
-  const trackedPreviews = countGitTracked('packages/assets-gen/previews');
-  const conceptsPngCount = walkFiles(path.join(REPO_ROOT, 'packages/assets-gen/concepts')).filter(f => f.relPath.endsWith('.png')).length;
-
+  const trackedPreviews = countGitTracked();
+  const { orphans, ...browserStats } = web;
   const report = {
+    scope: 'Non-overlapping checkout buckets, logical bytes (MB fields in MiB). Not a shipping or deletion list.',
+    browser: browserStats, desktop, orphans,
     buckets: bucketStats.map(b => ({ ...b, mb: +(b.bytes / 1048576).toFixed(2) })),
     models: {
       count: glbAudits.length,
@@ -281,35 +206,44 @@ function main() {
         geoMB: +(a.geoBytes / 1048576).toFixed(2),
       })),
     },
-    orphans: { models: orphanModels, icons: orphanIcons, textures: orphanTextures },
     hygiene: { trackedPreviews, conceptsPngCount },
   };
 
-  if (jsonOut) {
+  if (values.json) {
     console.log(JSON.stringify(report, null, 2));
     return;
   }
 
-  console.log('\n=== 《代号：帝国》资产治理体检 (assets:audit) ===');
+  console.log('\n=== 资产审计 · 当前工作树按文件逻辑大小分组，子组不重复计入父组，不等于安装包或可回收空间 ===');
   for (const b of bucketStats) {
-    if (b.count === 0) continue;
-    console.log(`  ${b.label.padEnd(26)} ${String(b.count).padStart(5)} files   ${mb(b.bytes).padStart(10)}`);
+    console.log(`  ${b.label.padEnd(34)} ${String(b.count).padStart(5)} files  ${mb(b.bytes).padStart(12)}`);
   }
-  const grandTotal = bucketStats.reduce((s, b) => s + b.bytes, 0);
-  console.log(`  ${'TOTAL'.padEnd(26)}               ${mb(grandTotal).padStart(10)}\n`);
+  console.log(`  合计：${mb(bucketStats.reduce((s, b) => s + b.bytes, 0))}`);
+  console.log(`\n浏览器主清单 ${web.main} · 桌面 V2 源清单 ${web.vertical} · 直读/LOD ${web.direct.length} · 审片 ${web.reviews.length}`);
+  console.log(`  主清单 GLB ${glbAudits.length} 个：${mb(totalGlbBytes)}（贴图 ${mb(totalImgBytes)} · 几何 ${mb(totalGeoBytes)} · 其他 ${mb(otherBytes)}）`);
+  console.log(`  WebP ${report.models.webpModels} · PNG ${pngModels.length} · Draco/Meshopt ${compressedGeoModels.length} · 重复内嵌贴图 ${mb(duplicateImgBytes)}`);
+  console.log(`桌面创作源 ${desktop.authored} 个 GLB · 本地部署 ${desktop.deployed} 个 GLB` +
+    (desktop.missingLocal === null ? '（未生成，跳过部署对照）' : ''));
+  console.log(`审片目录 Git 跟踪 ${trackedPreviews ?? '未知'} 个文件 · concepts PNG ${conceptsPngCount} 张`);
 
-  console.log(`GLB 结构体检 (${glbAudits.length} 模型):`);
-  console.log(`  • 总体积: ${mb(totalGlbBytes)}  (贴图 ${mb(totalImgBytes)} · 几何 ${mb(totalGeoBytes)} · 动画/元数据等 ${mb(otherBytes)})`);
-  console.log(`  • 贴图格式: WebP ${report.models.webpModels} 个 / 未压缩 PNG ${pngModels.length} 个`);
-  console.log(`  • 几何压缩: Draco/Meshopt ${compressedGeoModels.length}/${glbAudits.length} 个`);
-  console.log(`  • 跨模型重复内嵌贴图: ${mb(duplicateImgBytes)}`);
-  console.log(`  • 孤儿文件: 模型 ${orphanModels.length} / 图标 ${orphanIcons.length} / 地表 ${orphanTextures.length}`);
-  console.log(`  • 仓库卫生: Git 误跟踪 previews ${trackedPreviews} 个 · 未压缩 concepts PNG ${conceptsPngCount} 张`);
+  const checks = {
+    '清单/直读缺文件': web.missing, '清单模型 ID 重复': web.duplicateIds, '清单模型 URL 重复': web.duplicateUrls,
+    '未登记模型': orphans.models, '未登记图标': orphans.icons, '未登记贴图': orphans.textures,
+    '桌面源缺文件': desktop.missingSources, '桌面源未登记': desktop.unregistered, '桌面模型 ID 重复': desktop.duplicateIds,
+    '动画源 VAT 缺文件': desktop.missingSourceVat, '本地 VAT 缺文件': desktop.missingLocalVat,
+    '本地贴图映射缺文件': desktop.missingTextureFiles, '本地模型缺贴图映射': desktop.unmapped,
+    '桌面本地缺模型': desktop.missingLocal, '桌面本地无登记来源': desktop.localOnly,
+  };
+  console.log('\n登记核对（未登记不代表可删除；--json 查看明细）：');
+  for (const [name, files] of Object.entries(checks)) {
+    if (files?.length) console.log(`  ${name} ${files.length}：${files.slice(0, 3).join('、')}${files.length > 3 ? '…' : ''}`);
+  }
+  if (!Object.values(checks).some(files => files?.length)) console.log('  未发现异常。');
 
   if (overBudget.length > 0) {
     console.log(`\n超体积预算模型 (${overBudget.length} 个，显示前 10):`);
     for (const a of overBudget.slice(0, 10)) {
-      console.log(`  ⚠ ${a.id.padEnd(36)} ${mb(a.bytes).padStart(8)} / ${CATEGORY_MB_BUDGET[a.category]} MB  (贴图 ${mb(a.imgBytes)}, 几何 ${mb(a.geoBytes)})`);
+      console.log(`  ⚠ ${a.id.padEnd(36)} ${mb(a.bytes).padStart(8)} / ${CATEGORY_MB_BUDGET[a.category]} MiB  (贴图 ${mb(a.imgBytes)}, 几何 ${mb(a.geoBytes)})`);
     }
   }
 }
