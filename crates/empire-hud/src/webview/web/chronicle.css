@@ -1,0 +1,214 @@
+/* A cloth-bound campaign book. The pause, keys and saves all use the same
+ * binding; only the title page has an illustrated frontispiece. */
+:is(#game-menu, #archive, #hotkey-help, #match-end) {
+  --vellum: #f5eddb;
+  --notation: #c4bfb2;
+  --bronze: #dfc28a;
+  --glint: var(--court-light, #ffe6ae);
+  --enamel: var(--court-rgb, 132 178 220);
+  --thread: rgb(237 211 159 / .2);
+  --foil: linear-gradient(110deg, #bd955b, #edcf93 36%, #f1d7a8 56%, #d6b379 88%);
+  position: fixed; inset: 0;
+  display: grid; place-items: center; padding: 12px; box-sizing: border-box;
+  background: radial-gradient(ellipse at center, rgb(12 16 20 / .32), rgb(4 7 13 / .78) 87%);
+  animation: court-dim .24s ease-out both;
+}
+:is(#game-menu, #archive, #hotkey-help, #match-end)[hidden] { display: none; }
+:is(.menu-strip, .archive-scroll, .help-sheet, #match-end .match-end-band) {
+  position: relative; box-sizing: border-box;
+  color: var(--vellum);
+  background:
+    radial-gradient(ellipse 65% 54% at 50% -6%, rgb(var(--enamel) / .13), transparent),
+    repeating-linear-gradient(112deg, #fff1c704 0 1px, transparent 1px 4px),
+    linear-gradient(131deg, #242831, #131920 43%, #10151b 74%, #202226);
+  border: 1px solid #b69c6e;
+  border-radius: 3px;
+  box-shadow: inset 0 0 0 4px #101317, inset 0 0 0 5px #ab936353,
+    0 0 0 2px #0a0e13, 0 6px 24px #03060b8a, 0 28px 86px #03060b6e;
+  scrollbar-width: thin; scrollbar-color: #84755b transparent;
+  overscroll-behavior: contain;
+}
+/* Inlaid mitres. These eight short strokes never intercept a button. */
+:is(.menu-strip, .archive-scroll, .help-sheet, #match-end .match-end-band)::before {
+  --slip: linear-gradient(var(--bronze), var(--bronze));
+  content: ""; position: absolute; inset: 4px; height: auto; pointer-events: none; z-index: 1;
+  background:
+    var(--slip) left top / 22px 1px, var(--slip) left top / 1px 22px,
+    var(--slip) right top / 22px 1px, var(--slip) right top / 1px 22px,
+    var(--slip) right bottom / 22px 1px, var(--slip) right bottom / 1px 22px,
+    var(--slip) left bottom / 22px 1px, var(--slip) left bottom / 1px 22px;
+  background-repeat: no-repeat;
+}
+:is(#game-menu, #archive, #hotkey-help, #match-end) :is(button, input):focus-visible {
+  outline: 2px solid var(--glint); outline-offset: 2px;
+}
+@keyframes court-dim { from { opacity: 0; } }
+
+/* The field remains visible around the book. Actions are always in their final
+ * positions; only the ink and the gilding settle onto the page. */
+#match-end { z-index: 60; animation-duration: .44s; }
+#match-end .match-end-band {
+  --accent: #ffe3a8;
+  --view-high: #e7c586;
+  --view-mid: #354247;
+  --view-fore: #182228;
+  --gutter: clamp(22px, 3.4vw, 54px);
+  width: min(100%, clamp(748px, 65vw, 930px)); max-height: calc(100dvh - 24px);
+  display: grid; grid-template-columns: minmax(0, 1fr); justify-items: stretch; gap: 0;
+  padding: 5px var(--gutter) clamp(23px, 3.3vh, 36px); overflow: auto;
+}
+#match-end[data-result="defeat"] .match-end-band {
+  --accent: #ebe5d8;
+  --view-high: #ca9584;
+  --view-mid: #403b43;
+  --view-fore: #221f28;
+}
+.chronicle-front {
+  isolation: isolate; position: relative;
+  display: grid; justify-items: center; align-content: center; gap: clamp(6px, 1.1vh, 13px);
+  margin-inline: calc(5px - var(--gutter)); padding: clamp(20px, 3.3vh, 37px) 16px 22px;
+  background:
+    linear-gradient(transparent 68%, #151a21),
+    radial-gradient(ellipse at 50% 100%, #1d242e 15%, transparent 59%),
+    radial-gradient(ellipse 100% 62% at 42% 74%, color-mix(in srgb, var(--view-high) 46%, transparent), transparent),
+    linear-gradient(159deg, rgb(var(--enamel) / .14), transparent);
+}
+.chronicle-land {
+  position: absolute; inset: 0; width: 100%; height: 100%; color: var(--view-high);
+  z-index: -1; pointer-events: none; mask-image: linear-gradient(black 68%, transparent), radial-gradient(ellipse 34% 46% at 50% 98%, transparent 45%, black);
+  mask-composite: intersect;
+}
+.chronicle-seal {
+  display: flex; align-items: center; gap: 14px; color: var(--view-high);
+}
+.chronicle-seal::before, .chronicle-seal::after {
+  content: ""; width: clamp(52px, 10vw, 125px); height: 7px;
+  background: linear-gradient(90deg, transparent, currentColor 90%, transparent 91%) left/100% 1px no-repeat,
+    radial-gradient(closest-side, currentColor 45%, transparent 60%) right/7px 7px no-repeat;
+}
+.chronicle-seal::after { transform: scaleX(-1); }
+.chronicle-seal .court-seal {
+  width: clamp(56px, 8.7vh, 78px); height: auto;
+  filter: drop-shadow(0 4px 5px #0709108a);
+  animation: chronicle-die .5s ease-out both;
+}
+#match-end-title {
+  color: var(--accent); font: 600 clamp(54px, 8.6vh, 86px)/1.2 var(--font-display);
+  letter-spacing: .32em; text-indent: .32em;
+  text-shadow: 0 2px 0 #14151e, 0 2px 16px #16120b76;
+  animation: chronicle-word .65s .07s cubic-bezier(.15,.72,.19,1) both;
+}
+#match-end-reason {
+  text-align: center; color: var(--vellum); text-shadow: 0 1px 4px #080b0e;
+  font: 500 clamp(16px, 1.35vw, 19px)/1.6 var(--font-display); letter-spacing: .075em;
+  animation: court-dim .42s .18s ease-out both;
+}
+.chronicle-line {
+  display: flex; align-items: center; gap: 17px;
+  margin: 12px 0 clamp(18px, 3vh, 34px); color: var(--bronze);
+  font: 500 14px/1.5 var(--font-sans); letter-spacing: .1em;
+}
+.chronicle-line time {
+  color: var(--vellum); font: 500 16px/1 var(--figures); font-variant-numeric: tabular-nums;
+  margin-left: .35em; letter-spacing: .035em;
+}
+.chronicle-scribe { color: var(--glint); font: 600 17px/1.3 var(--font-display); letter-spacing: .12em; }
+.chronicle-line i {
+  flex: auto; height: 1px; background: linear-gradient(90deg, #b59b6990, var(--thread) 50%, #b59b6990);
+}
+.chronicle-line i::before, .chronicle-line i::after {
+  content: ""; float: left; width: 5px; height: 5px;
+  margin-top: -2px; background: var(--bronze); transform: rotate(45deg);
+}
+.chronicle-line i::after { float: right; }
+#match-end-ledger {
+  display: flex; margin: 0; justify-content: center; font-variant-numeric: tabular-nums;
+}
+#match-end-ledger > div { display: grid; justify-items: center; min-width: 0; flex: 1; padding: 0 5px; gap: 6px; }
+#match-end-ledger > div + div { border-left: 1px solid var(--thread); }
+#match-end-ledger dt { color: var(--notation); font: 400 14px/1.4 var(--font-sans); letter-spacing: .1em; }
+#match-end-ledger dd {
+  margin: 0; color: var(--vellum); font: 500 clamp(24px, 2.3vw, 34px)/1.35 var(--figures);
+  font-variant-numeric: tabular-nums; letter-spacing: .02em;
+}
+.chronicle-stores {
+  display: flex; flex-wrap: wrap; justify-content: space-evenly; align-items: center;
+  gap: 10px; padding: 13px 0; margin: clamp(19px, 3vh, 32px) 0 0;
+  border-block: 1px solid var(--thread);
+  background: linear-gradient(90deg, transparent, #050a0f44 15% 85%, transparent);
+}
+.chronicle-stores > div, .chronicle-stores dt { display: flex; align-items: center; gap: 8px; }
+.chronicle-stores .hud-svg { width: 23px; height: 23px; }
+.chronicle-stores dt { color: var(--notation); font: 400 14px/1.3 var(--font-sans); }
+.chronicle-stores dd { margin: 0; font: 500 16px/1 var(--figures); font-variant-numeric: tabular-nums; }
+#match-end-ledger:empty, .chronicle-stores:empty { display: none; }
+.match-end-actions {
+  display: flex; justify-content: center; gap: clamp(14px, 2vw, 27px);
+  margin-top: clamp(22px, 3.5vh, 37px);
+}
+#match-end .match-end-actions button {
+  min-width: clamp(136px, 12.6vw, 184px); min-height: 44px; padding: 9px 22px;
+  font: 600 16px/1.4 var(--font-display); text-indent: .12em; letter-spacing: .12em;
+  border: 1px solid #b99d6c8a; border-radius: 2px;
+  color: var(--vellum); background: #ffffff08;
+  box-shadow: inset 0 0 0 2px #080a0a38;
+  transition: background-color .18s, box-shadow .18s, color .18s;
+}
+#match-end .match-end-actions #match-end-exit {
+  color: #261d11; background: var(--foil); border-color: #f7dca6;
+  box-shadow: inset 0 0 0 1px #875a32, inset 0 0 0 2px #ffebb06b, 0 2px 8px #0406088c;
+}
+#match-end .match-end-actions button:hover { background-color: #f5dfae25; }
+#match-end .match-end-actions #match-end-exit:hover { box-shadow: inset 0 0 0 1px #875a32, inset 0 0 15px #fffada, 0 0 12px #f5d29639; }
+#match-end .match-end-actions button:active { filter: brightness(.88); }
+/* Hang outside the crown's flow so opening the report never moves the clock. */
+#match-end-chip {
+  position: absolute; top: calc(100% + 6px); left: 50%; transform: translateX(-50%); white-space: nowrap;
+  padding: 4px 11px; border-radius: 2px; border: 1px solid #d3b77b85;
+  color: var(--gold-hi); background: #171c23f2; box-shadow: 0 2px 8px #04060880;
+  font: 500 12px/1.5 var(--font-sans); letter-spacing: .08em;
+}
+#match-end-chip[data-result="defeat"] { color: #e1dccf; background: #171c23f2; border-color: #c8c1b268; }
+#match-end-chip[hidden] { display: none; }
+#match-end-chip:hover { border-color: currentColor; }
+@keyframes chronicle-word { from { opacity: 0; transform: translateY(6px); } }
+@keyframes chronicle-die { from { opacity: 0; transform: scale(1.07); } }
+
+@media (max-height: 620px) {
+  .chronicle-front { padding-block: 12px; gap: 4px; }
+  #match-end-title { font-size: 48px; }
+  .chronicle-seal .court-seal { width: 48px; }
+  .chronicle-line { margin: 8px 0 14px; }
+  .chronicle-stores { margin-top: 15px; padding-block: 9px; }
+  .match-end-actions { margin-top: 16px; }
+}
+@media (max-width: 680px) {
+  #match-end-ledger { flex-wrap: wrap; gap: 14px 0; }
+  #match-end-ledger > div { flex: auto; min-width: 94px; }
+  .chronicle-stores { display: grid; grid-template-columns: repeat(2, max-content); }
+  .chronicle-scribe { font-size: 15px; letter-spacing: .04em; }
+  .chronicle-line { gap: 10px; font-size: 13px; }
+  #match-end .match-end-actions button { min-width: 0; padding: 8px 12px; }
+}
+@media (max-width: 610px) {
+  #match-end .match-end-band { --gutter: 16px; }
+  #match-end-ledger > div { flex: 1; min-width: 62px; padding: 0 3px; gap: 4px; }
+  #match-end-ledger dt { font-size: 13px; letter-spacing: 0; }
+  #match-end-ledger dd { font-size: 19px; letter-spacing: 0; }
+}
+@media (max-height: 465px) {
+  #match-end .match-end-band { padding-bottom: 14px; }
+  .chronicle-front { padding-block: 8px; gap: 3px; }
+  #match-end-title { font-size: 40px; }
+  #match-end-reason { font-size: 15px; letter-spacing: .04em; }
+  .chronicle-seal .court-seal { width: 38px; }
+  .chronicle-line { margin: 6px 0 10px; }
+  .chronicle-stores { margin-top: 10px; padding-block: 6px; gap: 6px; }
+  .match-end-actions { margin-top: 12px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  :is(#game-menu, #archive, #hotkey-help, #match-end),
+  :is(#game-menu, #archive, #hotkey-help, #match-end) * {
+    animation: none; transition: none;
+  }
+}

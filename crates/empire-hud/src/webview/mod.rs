@@ -7,6 +7,7 @@ mod keeper;
 mod native;
 mod pointer;
 mod reload;
+mod research;
 mod stress;
 
 use std::{
@@ -234,6 +235,14 @@ fn pump(
     telemetry.hud_left_presses = active.pointer.left_presses();
     while let Some(message) = active.receive() {
         match message {
+            HudMessage::ResearchIndex => {
+                if !active.lobby() && let Some(host) = field.host.as_deref() {
+                    let wire = research::index(&host.sample_view().current);
+                    if active.push(&wire.to_string()).is_err() {
+                        warn!("Unable to deliver the local research index to the HUD");
+                    }
+                }
+            }
             HudMessage::Cue(name) => {
                 audio.write(HudAudioCue(name));
             }

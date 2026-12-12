@@ -195,7 +195,7 @@ export function createMinimap(canvas, send) {
     for (let i = 0; i < marks.length; i += 5) {
       const x = marks[i] / 10 * scale, y = marks[i + 1] / 10 * scale, owner = marks[i + 2];
       const building = marks[i + 3] >= 8;
-      const size = building ? Math.max(2.8, Math.min(9.2, marks[i + 3] / 10 * scale * 1.1)) : 2.2;
+      const size = building ? Math.max(3.6, Math.min(9.2, marks[i + 3] / 10 * scale * 1.1)) : 2.8;
       ctx.fillStyle = OUTLINE;
       if (building) ctx.fillRect(x - size / 2 - .8, y - size / 2 - .8, size + 1.6, size + 1.6);
       else { ctx.beginPath(); ctx.arc(x, y, size / 2 + .8, 0, Math.PI * 2); ctx.fill(); }
@@ -211,8 +211,11 @@ export function createMinimap(canvas, send) {
     ctx.moveTo(...p(0));
     for (let i = 1; i < 4; i++) ctx.lineTo(...p(i));
     ctx.closePath();
-    ctx.lineWidth = .72;
-    ctx.strokeStyle = 'rgb(243 237 226 / .46)';
+    ctx.lineWidth = 2.4;
+    ctx.strokeStyle = 'rgb(15 16 17 / .64)';
+    ctx.stroke();
+    ctx.lineWidth = 1.1;
+    ctx.strokeStyle = 'rgb(252 243 220 / .82)';
     ctx.stroke();
     ctx.beginPath();
     for (let i = 0; i < 4; i++) {
@@ -225,11 +228,11 @@ export function createMinimap(canvas, send) {
     }
     ctx.lineCap = 'square';
     ctx.lineJoin = 'bevel';
-    ctx.lineWidth = 2.2;
+    ctx.lineWidth = 3.1;
     ctx.strokeStyle = FRUSTUM_SHADOW;
     ctx.stroke();
-    ctx.lineWidth = 1.05;
-    ctx.strokeStyle = '#f3e9d4';
+    ctx.lineWidth = 1.7;
+    ctx.strokeStyle = '#fff4cd';
     ctx.stroke();
   }
 

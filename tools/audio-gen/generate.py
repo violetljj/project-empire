@@ -15,6 +15,7 @@ import sys
 from tempfile import TemporaryDirectory
 import zlib
 
+import court_ui
 import feedback
 import task285_sfx
 
@@ -146,39 +147,48 @@ def main():
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--feedback-only", action="store_true", help="Rebuild only the nine selection/order/UI cues")
     mode.add_argument("--high-frequency-only", action="store_true", help="Rebuild the twelve production events from TASK-285")
+    mode.add_argument("--court-only", action="store_true", help="Rebuild only the lobby and HUD gestures")
     args = parser.parse_args()
     manifest = json.loads((AUDIO / "manifest.json").read_text(encoding="utf-8"))
     events = manifest["events"]
-    # Write legacy effects first: the actual encoded unit.hit pair supplies the
-    # energy reference for either a full rebuild or an incremental feedback run.
-    for event, spec in events.items():
-        if args.feedback_only or args.high_frequency_only or event in task285_sfx.DURATION:
-            continue
-        for filename in spec["variants"]:
-            seed = zlib.crc32(filename.encode("utf-8"))
-            pcm = synthesize(event, seed)
-            dest = AUDIO / filename
-            dest.parent.mkdir(exist_ok=True, parents=True)
-            encode(args.ffmpeg, pcm, dest, seed)
+    if args.feedback_only:
+        selected = feedback.EVENTS
+    elif args.high_frequency_only:
+        selected = task285_sfx.DURATION
+    elif args.court_only:
+        selected = court_ui.BALANCE_DB
+    else:
+        selected = (*task285_sfx.DURATION, *court_ui.BALANCE_DB)
+        # Write legacy effects first: the encoded unit.hit pair supplies the
+        # energy reference for both full and incremental feedback runs.
+        for event, spec in events.items():
+            if event in selected:
+                continue
+            for filename in spec["variants"]:
+                seed = zlib.crc32(filename.encode("utf-8"))
+                pcm = synthesize(event, seed)
+                dest = AUDIO / filename
+                dest.parent.mkdir(exist_ok=True, parents=True)
+                encode(args.ffmpeg, pcm, dest, seed)
 
     hit = events["unit.hit"]
     hit_db = feedback.reference_energy(args.ffmpeg, AUDIO, hit["variants"])
     hit_gain = manifest["buses"][hit["bus"]] * hit["volume"]
     with TemporaryDirectory(dir=AUDIO) as temporary:
         draft = Path(temporary) / "draft.ogg"
-        selected = feedback.EVENTS if args.feedback_only else task285_sfx.DURATION
         for event in selected:
             spec = events[event]
-            if event in feedback.EVENTS:
+            score = court_ui.score if event in court_ui.BALANCE_DB else task285_sfx.score
+            if event in feedback.EVENTS or event in court_ui.BALANCE_DB:
                 gain = manifest["buses"][spec["bus"]] * spec["volume"]
-                target = hit_db - 3 + 20*math.log10(hit_gain/gain)
+                target = hit_db - 3 + 20*math.log10(hit_gain/gain) + court_ui.BALANCE_DB.get(event, 0.)
             else:
                 target = task285_sfx.NOTICE_LUFS[event]
             for variant, filename in enumerate(spec["variants"], start=1):
                 dest = AUDIO / filename
                 dest.parent.mkdir(exist_ok=True, parents=True)
                 seed = zlib.crc32(filename.encode("utf-8"))
-                pcm = task285_sfx.score(event, variant, seed)
+                pcm = score(event, variant, seed)
                 encode(args.ffmpeg, pcm, draft, seed)
                 correction = target-feedback.measure(args.ffmpeg, draft)
                 encode(args.ffmpeg, pcm, draft, seed, correction)

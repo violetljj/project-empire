@@ -18,7 +18,9 @@ use std::{
 };
 
 use bevy::{camera::RenderTarget, prelude::*};
-use empire_client_core::{HostRuntime, InputPresentation, PlayerSettings, presentation::HudAudioCue};
+use empire_client_core::{
+    HostRuntime, InputPresentation, PlayerSettings, presentation::HudAudioCue,
+};
 
 use cues::CueDeck;
 use probe::{ControlWindow, MainWindow};
@@ -74,6 +76,11 @@ fn audio_root() -> PathBuf {
 }
 
 enum Message {
+    Lobby {
+        name: String,
+        settings: PlayerSettings,
+        now: Instant,
+    },
     Frame(Frame),
     Report(MainWindow),
 }
@@ -106,9 +113,21 @@ fn sample(
     mut input: Local<InputSounds>,
 ) {
     let start = Instant::now();
-    let Some(host) = host else { return };
     let control = &mut *control;
     let Some(send) = &control.send else { return };
+    let settings = settings.as_deref().copied().unwrap_or_default();
+    let Some(host) = host else {
+        // The lobby has no simulation or camera. Don't wake the mixer while idle,
+        // or replay a backlog of clicks after a slow page load.
+        if let Some(cue) = hud.read().last() {
+            let _ = send.try_send(Message::Lobby {
+                name: cue.0.clone(),
+                settings,
+                now: start,
+            });
+        }
+        return;
+    };
     if let Some(report) = control.report.take()
         && let Err(TrySendError::Full(Message::Report(report))) =
             send.try_send(Message::Report(report))
@@ -155,7 +174,7 @@ fn sample(
         input_sounds: std::mem::take(&mut input.pending),
         now: start,
         measure: control.window.is_some(),
-        settings: settings.as_deref().copied().unwrap_or_default(),
+        settings,
     });
     let result = send.try_send(message);
     let dropped = result.is_err();
@@ -184,6 +203,16 @@ fn control(receive: Receiver<Message>, mut voices: Voices, mut score: CueDeck) {
     let mut stats: Option<ControlWindow> = None;
     for message in receive {
         match message {
+            Message::Lobby {
+                name,
+                settings,
+                now,
+            } => {
+                voices.settings = settings;
+                voices.begin(now.saturating_duration_since(start).as_secs_f64());
+                voices.shot(&name, 1., 0.);
+                voices.end();
+            }
             Message::Frame(frame) => {
                 let begin = Instant::now();
                 let now = frame.now.saturating_duration_since(start).as_secs_f64();
@@ -213,4 +242,37 @@ fn control(receive: Receiver<Message>, mut voices: Voices, mut score: CueDeck) {
             Message::Report(main) => stats.take().unwrap_or_default().report(main, &voices),
         }
     }
+}
+
+#[cfg(test)]
+#[test]
+fn lobby_forwards_one_gesture_with_player_levels_without_a_world() {
+    let (send, receive) = mpsc::sync_channel(2);
+    let mut app = App::new();
+    app.add_message::<HudAudioCue>()
+        .insert_resource(AudioControl {
+            send: Some(send),
+            worker: None,
+            start_tick: None,
+            window: None,
+            report: None,
+        })
+        .insert_resource(PlayerSettings {
+            effects: 0.,
+            ..default()
+        })
+        .add_systems(Last, sample);
+    app.update();
+    assert!(receive.try_recv().is_err());
+    app.world_mut()
+        .write_message(HudAudioCue("ui.click".into()));
+    app.world_mut().write_message(HudAudioCue("ui.page".into()));
+    app.update();
+    let Message::Lobby { name, settings, .. } = receive.try_recv().unwrap() else {
+        panic!("expected a lobby gesture");
+    };
+    assert_eq!(name, "ui.page");
+    assert_eq!(settings.gain("ui"), 0.);
+    app.update();
+    assert!(receive.try_recv().is_err());
 }

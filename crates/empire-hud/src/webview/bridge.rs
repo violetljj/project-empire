@@ -41,6 +41,8 @@ pub(super) enum HudMessage {
     Graphics(GraphicsQuality),
     /// A freshly loaded page is listening: the map and state go to it from scratch.
     Ready,
+    /// A read-only reference for the current seat. The page never supplies a player id.
+    ResearchIndex,
     /// The WebView's render process failed (sent by `native.rs`, never by a page).
     Crashed,
     /// The lobby page's answer (`lobby.js`), passed to the host as it came: skirmish, lan or cancel.
@@ -55,6 +57,7 @@ impl HudMessage {
             return matches!(data["action"].as_str()?, "skirmish" | "lan" | "cancel").then_some(Self::Lobby(data));
         }
         match data.get("type")?.as_str()? {
+            "research_index" => Some(Self::ResearchIndex),
             "region" => Some(Self::Region {
                 panel: serde_json::from_value(data["rect"].take()).ok()?,
                 rally: serde_json::from_value(data["rally"].take()).ok()?,

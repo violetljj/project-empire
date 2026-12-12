@@ -10,6 +10,7 @@
 // The archive (archive.js) opens from the menu or Ctrl S / Ctrl L and pauses like the menu does.
 
 import { createArchive } from './archive.js';
+import { seal } from './heraldry.js';
 
 const FRONT_RADIUS = 4;          // tiles: hits closer than this are one front
 const FRONT_LIFETIME = 12_000;   // ms a front stays on the alert after its last hit
@@ -20,38 +21,59 @@ const REPORT_KEEP = 24;
 const HELP = [
   ['选择与编队', [
     ['左键 / 拖框', '选择单位或建筑'],
-    ['双击', '选中屏内同型的单位或建筑'],
-    ['Ctrl + 1–9', '把当前选择编为一队'],
-    ['Shift + 1–9', '追加到这一队；按数字选队，连按两次镜头跟过去'],
-    ['. / ,', '依次定位待命的居民 / 军队'],
+    ['双击', '选中屏幕内同类目标'],
+    ['Ctrl + 1–9', '建立编队'],
+    ['Shift + 1–9', '加入编队'],
+    ['1–9', '选择编队，双按定位'],
+    ['. / ,', '定位待命居民 / 军队'],
     ['Shift + .', '全选待命居民'],
     ['Ctrl + Shift + A', '全选己方军队'],
-    ['Tab', '在混编队伍里轮选兵种；没有混编时跳到最近遇袭处'],
+    ['Tab', '轮选兵种，未混编时定位遇袭处'],
   ]],
-  ['指挥', [
-    ['右键', '移动、攻击或采集；Shift + 右键排队'],
-    ['右键拖线', '拉出阵线，部队沿线展开'],
-    ['A', '攻击移动，沿途接敌'],
+  ['指挥与建造', [
+    ['右键', '移动、攻击、采集，Shift 排队'],
+    ['右键拖线', '沿线展开部队'],
+    ['A', '攻击移动'],
     ['Q / W / E', '方阵 / 散阵 / 包抄阵'],
-    ['J / T / S', '巡逻 / 轰击地面 / 停止'],
-    ['G / V / U', '避难或集结 / 城镇警钟 / 卸下驻军'],
-    ['R', '放置建筑时旋转'],
-    ['Delete', '遣散或拆除，再按一次确认'],
+    ['J / S', '巡逻 / 停止'],
+    ['G / V / U', '避难或集结 / 敲钟 / 卸下驻军'],
+    ['R', '旋转待建建筑'],
+    ['Delete', '遣散或拆除，再按确认'],
+    ['国徽 / T', '科技图志；T 优先对地攻击'],
   ]],
   ['镜头与对局', [
-    ['方向键 / 中键拖动', '平移镜头'],
-    ['滚轮 / PageUp PageDown', '拉近或拉远'],
-    ['空格 / H', '镜头回到所选目标 / 城镇中心'],
-    ['小地图 左键 / 右键', '跳转镜头 / 把选中部队调过去'],
+    ['方向键 / 中键', '平移镜头'],
+    ['滚轮 / PgUp / PgDn', '缩放镜头'],
+    ['空格 / H', '定位所选目标 / 城镇中心'],
+    ['舆图左键 / 右键', '移动镜头 / 调动部队'],
     ['P', '暂停或继续'],
     ['[ / ]', '减速 / 加速'],
-    ['Esc / F10', '取消指令、取消选择，或打开菜单'],
-    ['F1', '打开或关闭这张速查表'],
+    ['Ctrl + S / Ctrl + L', '存档 / 读档'],
+    ['Esc / F10', '逐级取消 / 打开菜单'],
+    ['F1', '开关快捷键速查表'],
   ]],
 ];
 
+// Thin, open line cuts, not more full-colour crests. The legend and command
+// text stay readable without them. Paths are local constants only.
+const MARKS = {
+  resume: 'M6 4l13 8L6 20Z M9 10v4',
+  save: 'M4 15v5h16v-5 M12 3v12m-5-5 5 5 5-5',
+  load: 'M4 15v5h16v-5 M12 15V3M7 8l5-5 5 5',
+  help: 'M3 5h18v14H3Z M7 9h.5m4 0h.5m4 0h.5M7 12h.5m4 0h.5m4 0h.5M9 15h6',
+  settings: 'M4 6h4m4 0h8M8 4h4v4H8ZM4 13h10m4 0h2m-6-2h4v4h-4ZM4 19h2m4 0h10M6 17h4v4H6Z',
+  'ask-surrender': 'M6 21V3m0 2c6-5 6 3 13-1v9c-7 4-7-4-13 1',
+  'ask-quit': 'M12 20H4V4h8m-2 8h11m-5-5 5 5-5 5',
+};
+function menuRow(action, name, key = '') {
+  return `<button type="button" class="menu-row${action.startsWith('ask-') ? ' quiet' : ''}" data-menu="${action}">
+    <svg aria-hidden="true" width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+      stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="${MARKS[action]}"/></svg>
+    <span>${name}</span>${key ? `<kbd>${key}</kbd>` : ''}</button>`;
+}
+
 const PENDING = {
-  tech_tree: '科技树', power_scoreboard: '国力榜', toggle_autopilot: 'AI 托管', chat: '局内聊天',
+  power_scoreboard: '国力榜', toggle_autopilot: 'AI 托管', chat: '局内聊天',
 };
 const REPORT_ICON = { age_up: 'ageUp', research_done: 'research', built: 'rebuild' };
 const REPORT_TONE = { age_up: 'milestone', research_done: 'milestone', built: 'economy' };
@@ -150,7 +172,8 @@ export function createSession({ hudIcon, esc, send, live, onLayout }) {
     const tile = notice.at ? { x: notice.at.x / 1000, y: notice.at.y / 1000 } : null;
     const row = document.createElement(tile ? 'button' : 'div');
     if (tile) row.type = 'button';
-    row.className = 'battle-report live';
+    const proclaimed = notice.kind === 'age_up' && $('age-proclamation')?.hidden === false;
+    row.className = proclaimed ? 'battle-report' : 'battle-report live';
     row.dataset.tone = REPORT_TONE[notice.kind] ?? 'economy';
     row.innerHTML = `${hudIcon(REPORT_ICON[notice.kind] ?? 'check', 'hud-svg report-kind')}<span class="report-copy">${esc(notice.text)}</span>`
       + (tile ? hudIcon('signalPin', 'hud-svg report-locate') : '');
@@ -195,15 +218,19 @@ export function createSession({ hudIcon, esc, send, live, onLayout }) {
     return `${String(Math.floor(s / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`;
   };
 
-  const MENU_ROWS = `
-    <button type="button" class="menu-row" data-menu="resume"><span>继续游戏</span><kbd>Esc</kbd></button>
-    <button type="button" class="menu-row" data-menu="save"><span>存档</span><kbd>Ctrl S</kbd></button>
-    <button type="button" class="menu-row" data-menu="load"><span>读档</span><kbd>Ctrl L</kbd></button>
-    <button type="button" class="menu-row" data-menu="help"><span>快捷键</span><kbd>F1</kbd></button>
-    <button type="button" class="menu-row" data-menu="settings"><span>设置</span></button>
-    <i class="menu-rule" aria-hidden="true"></i>
-    <button type="button" class="menu-row quiet" data-menu="ask-surrender"><span>投降</span></button>
-    <button type="button" class="menu-row quiet" data-menu="ask-quit"><span>返回大厅</span></button>`;
+  const menuDie = document.createElement('div');
+  menuDie.className = 'menu-die';
+  menu.querySelector('.menu-title').before(menuDie);
+  const MENU_ROWS = [
+    menuRow('resume', '继续游戏', 'Esc'),
+    menuRow('save', '存档', 'Ctrl + S'),
+    menuRow('load', '读档', 'Ctrl + L'),
+    menuRow('help', '快捷键', 'F1'),
+    menuRow('settings', '设置'),
+    '<i class="menu-rule" aria-hidden="true"></i>',
+    menuRow('ask-surrender', '投降'),
+    menuRow('ask-quit', '返回大厅'),
+  ].join('');
   const CONFIRM = {
     surrender: ['投降后本局判负，对手获胜。', '确认投降'],
     quit: ['离开后本局结束，不会保存。', '离开对局'],
@@ -211,9 +238,9 @@ export function createSession({ hudIcon, esc, send, live, onLayout }) {
   // Graphics quality: applied by the renderer at once (quality.rs) and kept between sessions. The host
   // tells the page the current setting when the page loads ({type:'graphics', quality}).
   const QUALITY = [
-    ['high', '高', '按设计呈现：低空薄雾与光束、环境遮蔽、两级阴影。'],
-    ['medium', '中', '薄雾和环境遮蔽降一档，远看几乎没有差别，显卡稍轻。'],
-    ['low', '低', '去掉薄雾、光束和环境遮蔽，阴影只留一级。画面偏平，显卡负担少约三成。'],
+    ['high', '高', '保留低空薄雾、光束、环境遮蔽和两级阴影。'],
+    ['medium', '中', '降低薄雾和环境遮蔽的精度，减轻显卡负担。'],
+    ['low', '低', '关闭薄雾、光束和环境遮蔽，只保留一级阴影。'],
   ];
   let quality = 'high';
   // Sound levels and window mode (audit 4 P1-12): the host keeps them in player-settings.json and tells
@@ -248,9 +275,11 @@ export function createSession({ hudIcon, esc, send, live, onLayout }) {
     // The host pauses on its own for Esc; a click on the bar's button asks it to.
     resumeOnClose = !state?.paused;
     send({ type: 'menu', action: 'open' });
+    menuDie.innerHTML = seal(state?.civId ?? 'random', 56);
     menu.querySelector('.menu-clock').textContent = clock();
     menuBody(MENU_ROWS);
     menu.hidden = false;
+    menu.querySelector('.menu-body').scrollTop = 0;
     onLayout();
   }
   function closeMenu() {
@@ -339,6 +368,7 @@ export function createSession({ hudIcon, esc, send, live, onLayout }) {
   function openHelp() {
     if (!help.hidden) return;
     help.hidden = false;
+    help.querySelector('.help-columns').scrollTop = 0;
     $('btn-hotkey-help').setAttribute('aria-expanded', 'true');
     onLayout();
   }

@@ -1,0 +1,218 @@
+/* A horizontal register on smoked metal. The left column is sized for the
+ * workplace controls, not for a single portrait. It keeps those controls
+ * below the figures even when a city planner supplies a second column. */
+#bottom-dock, #cmd-tooltip {
+  --deck-paper: #f5ecda;
+  --deck-secondary: #ded6c7;
+  --deck-faint: #b0aa9e;
+  --deck-brass: #e7cb92;
+  --deck-rgb: var(--court-rgb, 206 180 132);
+  --deck-key: color-mix(in srgb, var(--court-light, #dec695) 42%, #ddd5c7);
+  --deck-debt: #ffad94;
+  --deck-rule: rgb(246 226 188 / .18);
+  --deck-glass: linear-gradient(103deg, rgb(24 23 20 / .91), rgb(20 20 19 / .79) 58%, rgb(21 21 20 / .61));
+}
+@media (min-width: 581px) {
+  /* No 1px press translation on a tight row: it can spawn a scrollbar
+   * between down and up, reflowing queue entries under the pointer. */
+  #orders-dock button:active { translate: none; }
+  #bottom-dock #orders-dock:has(> #selection-panel:not([hidden])) {
+    background: linear-gradient(120deg, rgb(var(--deck-rgb) / .085), transparent 45%), var(--deck-glass);
+    border-radius: 3px;
+    box-shadow: 0 6px 24px rgb(0 0 0 / .20), inset 0 1px 0 rgb(248 227 185 / .23), inset 0 -1px 0 rgb(0 0 0 / .38);
+    text-shadow: 0 1px 2px rgb(0 0 0 / .66);
+    & #selection-panel { background: none; border-inline-end: 1px solid var(--deck-rule); }
+    & #selection-panel:has(+ #command-panel[hidden]) { border: 0; }
+  }
+  #bottom-dock #orders-dock:has(> #selection-panel[hidden]) > #command-panel:not([hidden]) {
+    background: var(--deck-glass); border-radius: 3px;
+    box-shadow: inset 0 1px 0 rgb(248 227 185 / .23);
+  }
+  #bottom-dock #orders-dock:has(#selection-panel:not([hidden]) > #sel-grid[hidden]) {
+    --dossier-width: clamp(240px, 19.75vw, 274px);
+    height: min(200px, 44dvh);
+    &:is(.production-orders,:has(.sel-city)) { height: min(226px, 44dvh); }
+    &:has(#command-panel[hidden]) { --orders-width: var(--dossier-width); }
+    &:has(#command-grid > button:only-child):has(#vil-build-tabs[hidden]) { --orders-width: calc(var(--dossier-width) + 101px); }
+    & #selection-panel {
+      display: flex; flex-direction: column; min-width: 0; padding: 8px 14px;
+      overflow: auto; scrollbar-width: thin;
+    }
+    & .selection-heading {
+      display: flex; flex: none; align-items: baseline; gap: 8px;
+      min-height: 30px; padding: 0 0 5px; margin: 0 0 8px;
+      border-bottom: 1px solid var(--deck-rule);
+    }
+    & #sel-title {
+      flex: 1; color: var(--deck-paper); font: 500 22px/1.18 var(--font-display); letter-spacing: .065em;
+    }
+    & #sel-sub {
+      font: 500 12px/1.25 var(--font-sans); color: var(--deck-key);
+      padding: 0; background: none; letter-spacing: .12em; border: 0;
+    }
+    & #sel-sub.enemy { color: var(--deck-debt); }
+    & #selection-panel > #sel-inspector[data-kind] {
+      display: grid; grid-template: "portrait life" auto "stats stats" auto / 49px minmax(0,1fr);
+      grid-auto-rows: auto; align-content: start; align-items: center; gap: 7px 13px;
+      flex: 0 0 auto; min-height: 0; overflow: visible;
+    }
+    & #selection-panel #sel-inspector .sel-portrait-frame {
+      display: grid; grid-area: portrait; place-items: center; width: 49px; height: 49px; border-radius: 2px;
+      background: linear-gradient(153deg, rgb(242 214 158 / .11), rgb(0 0 0 / .10));
+      box-shadow: inset 0 1px 0 rgb(245 221 178 / .24), inset 0 -1px 0 rgb(245 221 178 / .15);
+    }
+    & #sel-inspector .sel-portrait-frame > :is(.hud-svg,.selection-art) {
+      width: 42px; height: 42px; object-fit: contain; opacity: 1;
+    }
+    & .sel-detail-col { display: contents; }
+    & #sel-inspector .sel-durability {
+      display: grid; grid-area: life; grid-template-columns: auto minmax(0,1fr);
+      align-content: center; align-items: baseline; gap: 5px 10px; padding: 0; margin: 0;
+    }
+    & #sel-inspector .sel-durability > span:first-child {
+      color: var(--deck-faint); font: 500 13px/1 var(--font-sans); letter-spacing: .045em;
+    }
+    & #sel-inspector .sel-durability strong {
+      color: var(--deck-paper); font: 500 21px/1 var(--figures); justify-self: start;
+    }
+    & #sel-inspector .sel-durability.warn strong { color: var(--deck-brass); }
+    & #sel-inspector .sel-durability.crit strong { color: var(--deck-debt); }
+    & #sel-inspector .building-health-track {
+      height: 3px; margin: 0; border-radius: 0; overflow: hidden; color: var(--deck-brass);
+      background: rgb(240 232 208 / .12);
+    }
+    & #sel-inspector .building-health.crit .building-health-track { color: var(--deck-debt); }
+
+    /* Single armour value (city, production, trade buildings) sits beside
+     * life, not on a separate row stealing height from the queue. */
+    & #selection-panel > #sel-inspector[data-kind="building"]:has(.sel-stat-grid > :only-child) {
+      grid-template: "portrait life stats" auto / 49px minmax(0,1fr) 49px;
+    }
+    & #selection-panel > #sel-inspector[data-kind="building"]:has(.sel-stat-grid:empty) {
+      grid-template: "portrait life" auto / 49px minmax(0,1fr);
+    }
+    & #sel-inspector .sel-stat-grid {
+      display: grid; grid-area: stats; grid-auto-flow: column; grid-auto-columns: minmax(0,1fr);
+      gap: 0 5px; margin: 0;
+    }
+    & #sel-inspector .sel-stat-grid:empty { display: none; }
+    & #sel-inspector .sel-stat-grid .stat-chip {
+      display: flex; flex-direction: column; align-items: flex-start; justify-content: center;
+      gap: 4px; height: auto; min-height: 34px; line-height: 1;
+    }
+    & #sel-inspector .sel-stat-grid .stat-label {
+      margin: 0; color: var(--deck-faint); font: 500 12px/1.1 var(--font-sans); letter-spacing: .04em;
+    }
+    & #sel-inspector .sel-stat-grid .stat-chip > span:last-child {
+      color: var(--deck-paper); font: 500 16px/1 var(--figures);
+    }
+    & #sel-inspector .sel-stat-grid .stat-chip > .hud-svg { display: none; }
+    & #sel-inspector .sel-stat-grid .stat-chip + .stat-chip { padding-left: 8px; border-left: 1px solid var(--deck-rule); }
+    & #sel-inspector .sel-unit-order {
+      grid-area: auto / 1 / auto / -1; display: flex; align-items: center; gap: 8px;
+      margin: 0; padding-top: 5px; border-top: 1px solid var(--deck-rule);
+    }
+    & #sel-inspector .sel-unit-order [data-stat="carry"] { margin-left: auto; }
+    & #sel-inspector .sel-unit-order meter { height: 9px; }
+    & #sel-inspector .sel-unit-order meter::-webkit-meter-bar { border: 0; border-radius: 0; background: var(--deck-rule); }
+    & #sel-inspector .sel-unit-order meter::-webkit-meter-optimum-value { background: var(--deck-brass); }
+    & #sel-inspector .sel-status-line { align-self: center; font: 500 13px/1.35 var(--font-sans); padding: 1px 0; }
+    & #sel-inspector .sel-status-line::before {
+      width: 4px; height: 4px; border-radius: 0; transform: rotate(45deg); margin: 0 7px 3px 2px;
+    }
+    & #sel-inspector .sel-status-line strong { font-weight: 550; }
+
+    /* No implicitly positioned 'city' column. A real row spans the full
+     * dossier whether the population and armour fields are present or not. */
+    & #sel-inspector .sel-detail-col > .sel-city {
+      grid-area: auto / 1 / auto / -1; grid-template-columns: minmax(0,1fr); min-width: 0; gap: 6px;
+      margin: 2px 0 0; padding: 8px 0 0; border: 0; border-top: 1px solid var(--deck-rule);
+    }
+    & .city-row { min-width: 0; min-height: 25px; gap: 7px; }
+    & .city-label { width: 2.35em; color: var(--deck-faint); font-size: 13px; }
+    & .city-pips { flex: 0 1 auto; gap: 2px; }
+    & .city-pips i { width: 7px; height: 6px; border-radius: 0; box-shadow: inset 0 0 0 1px rgb(231 203 146 / .35); }
+    & .city-pips i.on { background: var(--deck-brass); box-shadow: none; }
+    & .city-count { color: var(--deck-paper); font: 500 16px/1 var(--figures); white-space: nowrap; }
+    & .city-count small { color: var(--deck-faint); font-size: 13px; }
+    & :is(.city-stepper,.city-segment) {
+      gap: 0; background: rgb(0 0 0 / .16); border-radius: 2px; border: 1px solid var(--deck-rule); overflow: hidden;
+    }
+    & .city-stepper { flex: none; }
+    & .city-segment { flex: 1; min-width: 0; }
+    & :is(.city-stepper,.city-segment) button {
+      flex: 1; border-radius: 0; padding: 0 5px; height: 26px; font: 500 13px/1 var(--font-sans);
+      background: none; color: var(--deck-secondary);
+    }
+    & .city-stepper button { flex: none; width: 31px; color: var(--deck-brass); font: 500 18px/1 var(--figures); }
+    & .city-segment button + button { border-inline-start: 1px solid var(--deck-rule); }
+    & :is(.city-stepper,.city-segment) button:not([aria-disabled="true"]):is(:hover,:focus-visible) {
+      background: rgb(var(--deck-rgb) / .15); color: var(--deck-paper);
+    }
+    & .city-segment button[aria-pressed="true"] {
+      color: var(--deck-brass); background: rgb(216 171 91 / .14); box-shadow: inset 0 -2px 0 var(--deck-brass);
+    }
+    & .city-needs { display: flex; flex-wrap: wrap; gap: 3px 9px; min-height: 18px; }
+    & .city-need { background: none; padding: 0; color: var(--deck-brass); font-size: 12px; }
+    & .city-need.met { color: var(--deck-secondary); }
+
+    /* Queues remain reachable at capacity and do not resize the field. */
+    & #selection-panel > #sel-queue:not(:empty) {
+      margin-top: 9px; min-height: 0; max-height: none; flex: 0 1 auto; gap: 7px; padding-top: 7px;
+      grid-template-columns: minmax(0,1fr); border-color: var(--deck-rule);
+    }
+    & .queue-head { min-height: 32px; gap: 9px; }
+    & .queue-row b { color: var(--deck-paper); font-size: 14px; font-weight: 500; }
+    & .queue-pct { color: var(--deck-brass); }
+    & .queue-track { height: 3px; border-radius: 0; }
+    & .queue-track i { background: var(--deck-brass); }
+    & .queue-rest { gap: 3px; }
+    & #sel-queue .queue-chip {
+      border-radius: 2px; background: rgb(235 219 187 / .06); width: 25px; height: 25px;
+    }
+    & #sel-queue:has(.queue-rest > :nth-child(8)) .queue-chip { width: 22px; height: 22px; }
+  }
+}
+
+/* A producer with a single bank of orders needs no empty second register.
+   Grow a queue upwards, leaving the order buttons at the same screen coordinates. */
+@media (min-width: 961px) and (min-height: 560px) {
+  #bottom-dock #orders-dock.production-orders:has(#selection-panel:not([hidden]) #sel-inspector[data-kind=building]):has(#vil-build-tabs[hidden]):not(:has(.sel-city, .cmd-break, #command-grid > :nth-child(8))) {
+    &:has(#sel-queue:empty) { height: 144px; }
+    & > #command-panel:not([hidden]) { justify-content: flex-end; padding-bottom: 37px; }
+    &:has(#sel-queue:not(:empty)) {
+      background: none; box-shadow: none;
+      & > #selection-panel, & > #command-panel:not([hidden]) {
+        background: var(--deck-glass); border-radius: 3px;
+        box-shadow: inset 0 1px 0 var(--deck-rule), 0 4px 15px #0f0b0829;
+      }
+      & > #command-panel:not([hidden]) { height: 144px; align-self: flex-end; }
+    }
+    & #command-grid { --tile-gap: 6px; justify-content: center; padding-top: 0; }
+    & #command-grid .cmd-btn { width: calc(var(--tile-size) - 3px); }
+    & #command-grid .cmd-btn-title { font-size: 12px; }
+  }
+}
+
+/* Prices are printed on the same dark stock as the roster, with an explicit
+ * amount still needed. The host remains the sole authority on availability. */
+#cmd-tooltip {
+  --ui-glass: linear-gradient(115deg, #262521f7, #161715f5);
+  --ui-shadow: inset 0 1px 0 rgb(242 209 148 / .54), inset 0 0 0 1px rgb(240 223 185 / .13), 0 6px 22px rgb(0 0 0 / .38);
+  border-radius: 3px !important;
+  min-width: 154px; padding: 12px 15px; line-height: 1.5;
+}
+#cmd-tooltip > strong:first-of-type { color: var(--deck-paper); margin: 0; font: 500 18px/1.35 var(--font-display); }
+#cmd-tooltip > .cmd-tip-key {
+  border: 1px solid var(--deck-rule); border-radius: 2px; padding: 1px 6px;
+  color: var(--deck-brass); font: 500 13px/1.5 var(--figures);
+}
+#cmd-tooltip > .tip-cost {
+  gap: 12px; margin-top: 9px; padding-top: 8px; border-top: 1px solid var(--deck-rule);
+  align-items: center; font: 500 13px/1.45 var(--font-sans); color: var(--deck-faint);
+}
+#cmd-tooltip > .tip-cost .cost-item { gap: 4px; color: var(--deck-paper); font: 500 15px/1.1 var(--figures); }
+#cmd-tooltip > .tip-cost .cost-item .cost-glyph { width: 16px; height: 16px; }
+#cmd-tooltip > .tip-cost .cost-item.lack, #cmd-tooltip .age-short { color: var(--deck-debt); }
+#cmd-tooltip > .tip-desc { margin-top: 6px; font: 500 13px/1.5 var(--font-sans); }
+#cmd-tooltip .age-short { margin: 0; }

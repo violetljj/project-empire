@@ -1,6 +1,11 @@
 // Desktop battlefield HUD binding (TASK-242). The markup and styles are the browser client's battlefield
 // HUD, ported; this script fills them from DesktopHudState, following packages/client/src/app
 // (hud-controller.ts, selection-panel.ts, command-card.ts) for structure, classes and wording.
+import { createChronicle } from './chronicle.js';
+import { engraving } from './engraving.js';
+import { seal } from './heraldry.js';
+import { createCourt, civName } from './court.js';
+import { createIndex } from './index-book.js';
 import { ICONS, SELECTION_ART } from './icon-data.js';
 import { createMinimap } from './minimap.js';
 import { createCity } from './city.js';
@@ -32,7 +37,14 @@ const send = message => host?.postMessage(message);
 const $ = id => document.getElementById(id);
 const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
 const put = (el, text) => { if (el.textContent !== text) el.textContent = text; };
-const putHtml = (el, html) => { if (el.dataset.html !== html) { el.dataset.html = html; el.innerHTML = html; } };
+// Store long generated SVG strings outside the DOM. They are equality keys, not attributes.
+const lastMarkup = new WeakMap();
+const putHtml = (el, html) => {
+  if (lastMarkup.get(el) === html) return false;
+  lastMarkup.set(el, html);
+  el.innerHTML = html;
+  return true;
+};
 
 const AGE_ORDER = ['dark', 'feudal', 'castle', 'imperial'];
 const AGE_ROMAN = { dark: 'Ⅰ', feudal: 'Ⅱ', castle: 'Ⅲ', imperial: 'Ⅳ' };
@@ -42,7 +54,7 @@ const COST_GLYPHS = [['food', '食'], ['wood', '木'], ['gold', '金'], ['stone'
 // ── Icons (generated-ui-art.ts, svg-icons.ts, command-icon-art.ts) ──────────────────────────────────
 const ink = (path, cls = 'hud-svg') => `<span class="${cls} ui-ink-image" aria-hidden="true" style="--ui-art-image:url('${UI}${path}')"></span>`;
 const has = (set, name) => ICONS[set]?.includes(name);
-const generated = (set, name, cls) => ink(`/ui/generated/${set}/${name}.png`, cls);
+const generated = (set, name, cls) => engraving(set, name, cls) ?? ink(`/ui/generated/${set}/${name}.png`, cls);
 const CONTROL_ALIASES = { statAtk: 'sword', stopTab: 'stop' };
 const hudIcon = (key, cls = 'hud-svg') => generated('controls', CONTROL_ALIASES[key] ?? key, cls);
 const CARD = 'hud-svg field-command-icon';
@@ -50,15 +62,19 @@ const CARD = 'hud-svg field-command-icon';
 function subjectIcon(kind, id) {
   if (kind === 'building') return generated('buildings', has('buildings', id) ? id : 'house', CARD);
   if (kind === 'unit') {
+    const art = engraving('units', id, CARD);
+    if (art) return art;
     if (SELECTION_ART[id]) return ink(`/hud/selection/${SELECTION_ART[id]}.png`, CARD);
     return has('units', id) ? generated('units', id, CARD) : ink('/hud/selection/infantry.png', CARD);
   }
   if (kind === 'tech') return has('technology', id) ? generated('technology', id, CARD) : hudIcon('research', CARD);
-  if (kind === 'age') return has('technology', 'age-' + id) ? generated('technology', 'age-' + id, CARD) : ink(`/hud/era/${id}.png`, CARD);
+  if (kind === 'age') return engraving('technology', 'age-' + id, CARD) ?? ink(`/hud/era/${id}.png`, CARD);
   return hudIcon('research', CARD);
 }
 
 function portrait(defId, kind) {
+  const art = engraving(kind === 'building' ? 'buildings' : 'units', defId, CARD);
+  if (art) return art;
   const image = SELECTION_ART[defId];
   if (image) return `<img class="selection-art" src="${UI}/hud/selection/${image}.png" alt="">`;
   return subjectIcon(kind === 'building' ? 'building' : 'unit', defId);
@@ -118,6 +134,7 @@ const nameOf = id => state?.names?.[id] ?? id;
 
 function renderTopBar() {
   const r = state.resources ?? {};
+  $('top-bar').classList.toggle('long-counts', COST_GLYPHS.some(([id]) => r[id] >= 10_000));
   for (const k of ['food', 'wood', 'gold', 'stone']) tickValue($(`res-${k}`), r[k] ?? 0);
   tickValue($('res-pop'), state.population, `${state.population} / ${state.populationCap}`);
   const remaining = state.populationCap - state.population;
@@ -127,12 +144,7 @@ function renderTopBar() {
   put($('age-badge'), `${AGE_ROMAN[state.age] ?? 'Ⅰ'} ${AGE_ZH[state.age] ?? state.age}`);
   const ageIndex = AGE_ORDER.indexOf(state.age);
   document.querySelectorAll('#age-pips > i').forEach((pip, i) => pip.classList.toggle('on', i <= ageIndex));
-  // The seat's crest (hud-controller.ts getCivCrestSvg); the realm's name shows on wide screens only.
-  if (state.civId && $('civ-crest-slot').dataset.civ !== state.civId) {
-    $('civ-crest-slot').dataset.civ = state.civId;
-    $('civ-crest-slot').innerHTML = has('identity', state.civId) ? generated('identity', state.civId, 'civ-crest-svg') : hudIcon('shield', 'civ-crest-svg');
-  }
-  put($('civ-badge'), state.names?.[state.civId] ?? '');
+  put($('civ-badge'), civName(state));
   const s = Math.floor((state.tick ?? 0) / 20);
   put($('match-clock'), `${String(Math.floor(s / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`);
   renderSpeed();
@@ -307,7 +319,7 @@ let queueOwner = null;
 // Build pages (the browser HUD's build tabs): every building the selection can raise, one page at a time.
 // B cycles the pages; the page holds while the selection keeps offering it.
 const BUILD_PAGES = [['eco', '经济', 'ecoTab', '经济建筑'], ['tech', '科技', 'techTab', '科技与信仰建筑'],
-  ['mil', '军事', 'milTab', '军事训练建筑'], ['def', '防御', 'shield', '城防与防御工事'], ['civ', '本国', 'castle', '本国特色建筑']];
+  ['mil', '军事', 'milTab', '军事训练建筑'], ['def', '防御', 'shield', '城防与防御工事'], ['civ', '本国', 'regent', '本国特色建筑']];
 let buildPage = 'eco';
 const buildPageOf = a => state.buildPages?.[a.id.slice(6)] ?? 'eco';
 function buildTabs(actions) {
@@ -368,8 +380,9 @@ function renderCommands() {
     const key = a.age ? ' data-age-open' : ` data-id="${esc(a.id)}"`;
     return `${lead}<button type="button" class="cmd-btn${opens ? ' cmd-kind' : ''}${commandSubject(a) || a.age ? '' : ' cmd-action'}${cant ? ' cant-afford' : ''}${a.age ? ' cmd-unique' : ''}${a.age && !$('age-chooser').hidden ? ' active' : ''}"
       ${key}${a.enabled ? '' : ' aria-disabled="true"'}${a.hotkey && a.enabled ? ` aria-keyshortcuts="${esc(a.hotkey)}"` : ''} aria-label="${esc(a.label)}">
-      <span class="cmd-icon-frame">${a.age ? subjectIcon('age', a.target) : commandIcon(a)}</span><span class="cmd-btn-title">${esc(a.label)}</span>${mechanicCaption(a) ? `<span class="cmd-caption" aria-hidden="true">${mechanicCaption(a)}</span>` : ''}</button>`;
+      <span class="cmd-icon-frame">${a.age ? subjectIcon('age', a.target) : commandIcon(a)}</span><span class="cmd-btn-title">${esc(a.label.replace(/^(建造|训练|研究|晋升)(?=.)/, '').replace(/^设置集结点$/, '集结点'))}</span>${mechanicCaption(a) ? `<span class="cmd-caption" aria-hidden="true">${mechanicCaption(a)}</span>` : ''}</button>`;
   }).join(''));
+  if (tipButton && !tipButton.isConnected) hideTip();
   if (!ages.length) closeAgeChooser();
   else if (!$('age-chooser').hidden) renderAgeChooser();
 }
@@ -402,7 +415,7 @@ function renderAgeChooser() {
 function openAgeChooser(tile) {
   const chooser = $('age-chooser');
   renderAgeChooser();
-  tooltip.classList.add('hidden');
+  hideTip();
   chooser.hidden = false;
   const box = chooser.getBoundingClientRect();
   chooser.style.left = `${Math.max(8, Math.min(innerWidth - box.width - 8, tile.getBoundingClientRect().left - 12))}px`;
@@ -416,14 +429,20 @@ function closeAgeChooser() {
 
 // ── Tooltip (command-card.ts setTip) ────────────────────────────────────────────────────────────────
 const tooltip = $('cmd-tooltip');
+let tipButton;
+function hideTip() {
+  tipButton = null;
+  tooltip.classList.add('hidden');
+}
 function showTip(button) {
   const ages = (state?.actions ?? []).filter(a => a.kind === 'advance_age');
   const action = button.hasAttribute('data-age-open') ? ages.length && ageTile(ages)
     : (state?.actions ?? []).find(a => a.id === button.dataset.id);
-  if (!action || !$('age-chooser').hidden) return;
+  if (!action || !$('age-chooser').hidden) return hideTip();
+  tipButton = button;
   const key = action.hotkey && action.enabled ? `<kbd class="cmd-tip-key">${esc(action.hotkey)}</kbd>` : '';
   const cost = action.cost ? `<div class="tip-cost"><span>花费</span>${costHtml(action.cost, state.resources)}</div>` : '';
-  const why = action.enabled ? '' : `<div class="tip-desc">${affordable(action.cost, state.resources) ? '条件未满足' : '资源不足'}</div>`;
+  const why = action.enabled ? '' : `<div class="tip-desc">${shortfall(action.cost) || '条件未满足'}</div>`;
   tooltip.innerHTML = `${key}<strong>${esc(action.label)}</strong>${why}${cost}`;
   tooltip.classList.remove('hidden');
   const bounds = tooltip.getBoundingClientRect();
@@ -431,7 +450,7 @@ function showTip(button) {
   tooltip.style.top = `${Math.max(8, $('orders-dock').getBoundingClientRect().top - bounds.height - 7)}px`;
 }
 $('command-grid').addEventListener('mouseover', e => { const b = e.target.closest('.cmd-btn'); if (b) showTip(b); });
-$('command-grid').addEventListener('mouseleave', () => tooltip.classList.add('hidden'));
+$('command-grid').addEventListener('mouseleave', hideTip);
 
 const onOrder = e => {
   const age = e.target.closest('[data-age-open]');
@@ -482,52 +501,20 @@ function publish() {
 new ResizeObserver(publish).observe(document.body);
 document.querySelectorAll('.hit').forEach(el => new ResizeObserver(publish).observe(el));
 
-// ── Match end: the field recedes under smoke and one band states the result ─────────────────────────────
-const OUTCOME_TITLE = { victory: '胜利', defeat: '败北' };
-const OUTCOME_REASON = {
-  victory: { conquest: '敌军尽数覆灭，战场归于我方。', surrender: '对手递交降表，战事至此终结。', wonder: '奇观落成，帝国之名传遍四方。', relic: '圣物据守期满，天命归于我方。',
-    sacred_sites: '圣地尽在我手，期满而天下归心。', regicide: '敌方君主已殁，其国群龙无首。',
-    economic_hegemony: '商路与府库守满期限，列国俯首于我方的财力。', diplomatic_hegemony: '诸地尽归我方号令，期满而列国奉为盟主。' },
-  defeat: { conquest: '我方最后的据点已经陷落。', surrender: '我方递交降表，战事至此终结。', wonder: '敌方奇观落成，大势已去。', relic: '敌方据守圣物期满，天命已失。',
-    sacred_sites: '敌方据守圣地期满，天命已失。', regicide: '我方君主殒命，国本已倾。',
-    economic_hegemony: '敌方商路与府库守满期限，以财力称霸天下。', diplomatic_hegemony: '敌方号令诸地期满，已被列国奉为盟主。' },
-};
-let outcomeSeen = null;   // the outcome tick the player dismissed with "continue watching"
-const clockText = ticks => {
-  const s = Math.floor(ticks / SIM_TPS);
-  const h = Math.floor(s / 3600), m = Math.floor(s / 60) % 60, sec = s % 60;
-  return (h ? `${h}:${String(m).padStart(2, '0')}` : String(m).padStart(2, '0')) + `:${String(sec).padStart(2, '0')}`;
-};
-function renderOutcome() {
-  const outcome = state?.outcome;
-  const panel = $('match-end'), chip = $('match-end-chip');
-  if (!outcome) { panel.hidden = true; chip.hidden = true; return; }
-  const result = outcome.result === 'victory' ? 'victory' : 'defeat';
-  panel.dataset.result = result;
-  chip.dataset.result = result;
-  put($('match-end-title'), OUTCOME_TITLE[result]);
-  put($('match-end-reason'), `${OUTCOME_REASON[result][outcome.reason] ?? ''}历时 ${clockText(outcome.tick ?? state.tick ?? 0)}。`);
-  const sum = state.summary;
-  const gathered = sum ? COST_GLYPHS.reduce((n, [k]) => n + (sum.resourcesCollected?.[k] ?? 0), 0) : null;
-  const cell = (label, value) => value == null ? '' : `<div><dt>${label}</dt><dd>${Number(value).toLocaleString('zh-CN')}</dd></div>`;
-  putHtml($('match-end-ledger'), sum ? cell('采集', gathered) + cell('训练', sum.unitsTrained) + cell('阵亡', sum.unitsLost)
-    + cell('建成', sum.buildingsBuilt) + cell('失守', sum.buildingsLost) : '');
-  put(chip, result === 'victory' ? '已胜利，查看战报' : '已败北，查看战报');
-  const dismissed = outcomeSeen === outcome.tick;
-  panel.hidden = dismissed;
-  chip.hidden = !dismissed;
-}
-$('match-end-watch').addEventListener('click', () => { outcomeSeen = state?.outcome?.tick ?? null; renderOutcome(); requestAnimationFrame(publish); });
-$('match-end-chip').addEventListener('click', () => { outcomeSeen = null; renderOutcome(); requestAnimationFrame(publish); });
-$('match-end').addEventListener('click', onOrder);
+const chronicle = createChronicle({ hudIcon, esc, put, putHtml, onOrder, tps: SIM_TPS, onLayout: () => requestAnimationFrame(publish) });
+const court = createCourt({ ages: AGE_ORDER, roman: AGE_ROMAN, names: AGE_ZH });
+const book = createIndex({ send, esc, hudIcon, subjectIcon, costHtml, ages: AGE_ORDER, names: AGE_ZH,
+  roman: AGE_ROMAN, tps: SIM_TPS, live: !!host, onLayout: () => requestAnimationFrame(publish) });
 
 function render(next) {
+  court.render(next, state);
+  book.render(next, state);
   state = next;
   renderTopBar();
   renderSelection();
   renderCommands();
   renderIdle();
-  renderOutcome();
+  chronicle.render(state);
   city.render(state);
   session.render(state);
   forecast.render(state);
@@ -546,9 +533,9 @@ const forecast = createForecast({ esc, putHtml });
 const hegemony = createHegemony({ esc, send, onLayout: () => requestAnimationFrame(publish) });
 const mechanics = createMechanics({ esc, send, onLayout: () => requestAnimationFrame(publish), icon: (set, name) => generated(set, name, 'hud-svg') });
 const diplomacy = createDiplomacy({ esc, send, onLayout: () => requestAnimationFrame(publish),
-  crest: civ => (has('identity', civ) ? generated('identity', civ, 'civ-crest-svg') : hudIcon('shield', 'civ-crest-svg')) });
+  crest: civ => seal(civ, 32) });
 const realm = createRealm({ esc, send, onLayout: () => requestAnimationFrame(publish), icon: (set, name) => generated(set, name, 'hud-svg'),
-  crest: civ => (has('identity', civ) ? generated('identity', civ, 'civ-crest-svg') : hudIcon('shield', 'civ-crest-svg')) });
+  crest: civ => seal(civ, 32) });
 const session = createSession({ hudIcon, esc, send, live: !!host, onLayout: () => requestAnimationFrame(publish) });
 $('ico-idle').innerHTML = hudIcon('idle');
 $('ico-idle-mil').innerHTML = hudIcon('sword');
@@ -569,8 +556,10 @@ if (host) {
       if (e.data.type === 'map') put($('map-name'), /[一-鿿]/.test(e.data.name ?? '') ? e.data.name : '战场舆图');
     } else if (e.data?.type === 'state') { minimap.setPlayer(e.data.playerId); render(e.data); }
     else if (e.data?.type === 'marquee') drawMarquee(e.data.rect);
+    else if (e.data?.type === 'research_index') book.receive(e.data);
+    else if (e.data?.type === 'ui' && book.shortcut(e.data.action)) return;
     else if (e.data?.type === 'ui' && e.data.action === 'build_category') cycleBuildPage();
-    else if (e.data?.type === 'ui' || e.data?.type === 'graphics') session.receive(e.data);
+    else if (e.data?.type === 'ui' || e.data?.type === 'graphics' || e.data?.type === 'settings') session.receive(e.data);
     else if (e.data?.type === 'blur') document.activeElement?.blur();
     // A press on the battlefield never reaches the page: it stands in as an outside press for every sheet
     // that closes on one (realms, hegemony, ages, deputies).
@@ -579,12 +568,7 @@ if (host) {
   // The host hands keyboard focus back to the game after every HUD click, except while a text field
   // (the save name) is being typed into: say when that starts and ends.
   const typing = el => el?.matches?.('input:not([type=button], [type=checkbox], [type=radio]), textarea');
-  // Every enabled button answers a press with the host's click cue (TASK-268), as it answers it on screen.
-document.addEventListener('pointerdown', e => {
-  const button = e.button === 0 && e.target.closest?.('button, [role="button"], .cmd-btn');
-  if (button && !button.matches(':disabled, [aria-disabled="true"]')) send({ type: 'cue', name: 'ui.click' });
-}, true);
-document.addEventListener('focusin', e => { if (typing(e.target)) send({ type: 'editing', active: true }); });
+  document.addEventListener('focusin', e => { if (typing(e.target)) send({ type: 'editing', active: true }); });
   document.addEventListener('focusout', e => { if (typing(e.target) && !typing(e.relatedTarget)) send({ type: 'editing', active: false }); });
   // Tell the host this page is listening (a hot reload replaces the page mid-session).
   send({ type: 'ready' });
@@ -594,7 +578,7 @@ document.addEventListener('focusin', e => { if (typing(e.target)) send({ type: '
   if (backdrop) document.head.insertAdjacentHTML('beforeend', `<style>:root{background:url("${encodeURI(backdrop)}") center/cover no-repeat!important}body,main{background:transparent!important}</style>`);
   const act = (id, kind, label, cost, hotkey, enabled = true) => ({ id, kind, label, cost, hotkey, enabled });
   const base = { tick: 340, playerId: 0, age: 'dark', resources: { food: 325, wood: 300, gold: 150, stone: 200 }, population: 5, populationCap: 10,
-    matchEnded: false, defeated: false, names: { town_center: '城镇中心', villager: '村民', spearman: '长枪兵', archer: '弓手' },
+    matchEnded: false, defeated: false, names: { aegis_kingdom: '圣盾王国', town_center: '城镇中心', villager: '村民', spearman: '长枪兵', archer: '弓手' },
     civId: 'aegis_kingdom', idle: { villagers: 3, military: 1 } };
   const demoRegions = [
     { id: 'capital', name: '王都平原', captureTile: { x: 18, y: 20 }, values: [{ kind: 'core_resource' }], ownerPlayerId: 0 },
@@ -660,10 +644,10 @@ document.addEventListener('focusin', e => { if (typing(e.target)) send({ type: '
   demos['demo-forecast-bad'] = { ...spears, engagementForecast: { verdict: 'disadvantage', reason: 'numbers', ourArchetype: 'spear', theirArchetype: 'archer' } };
   // Hegemony (blackwood thresholds): our trade halfway there, a rival's diplomatic clock running, an ally's economy.
   const heg = { targets: { routes: 3, wealth: 20000, economyHold: 7200, regionPermille: 750, diplomacyHold: 9600 },
-    clocks: [{ playerId: 2, civ: '苍原汗国', relation: 'enemy', diplomacy: 3_840 }, { playerId: 1, civ: '金穹王朝', relation: 'ally', economy: 6_120 }] };
+    clocks: [{ playerId: 2, civ: '苍穹汗国', relation: 'enemy', diplomacy: 3_840 }, { playerId: 1, civ: '玄曜皇朝', relation: 'ally', economy: 6_120 }] };
   const hegProgress = { economy: { guardedTradeRoutes: 2, wealth: 13_480, heldTicks: 0 }, diplomacy: { controlledRegions: 3, totalRegions: 8 } };
   demos['demo-hegemony'] = { ...demos['demo-one'], speed: 1, paused: false, tick: 21_400, hegemony: heg, hegemonyProgress: hegProgress };
-  demos['demo-hegemony-own'] = { ...demos['demo-hegemony'], hegemony: { ...heg, clocks: [{ playerId: 0, civ: '神盾王国', relation: 'own', economy: 5_020 }] },
+  demos['demo-hegemony-own'] = { ...demos['demo-hegemony'], hegemony: { ...heg, clocks: [{ playerId: 0, civ: '圣盾王国', relation: 'own', economy: 5_020 }] },
     hegemonyProgress: { economy: { guardedTradeRoutes: 3, wealth: 21_960, heldTicks: 2_180 }, diplomacy: { controlledRegions: 4, totalRegions: 8 } } };
   demos['demo-hegemony-quiet'] = { ...demos['demo-hegemony'], hegemony: { ...heg, clocks: [] } };
   demos['demo-hegemony-border'] = { ...demos['demo-hegemony'], playerId: 0,
@@ -677,9 +661,9 @@ document.addEventListener('focusin', e => { if (typing(e.target)) send({ type: '
   const term = (who, key, enabled = true) => ({ id: `terms/${who}/${key}`, kind: 'terms', label: key, enabled });
   const realms = { ...demos['demo-hegemony'], regions: demoRegions, actions: [term(2, 'peace'), term(2, 'vassal'), term(2, 'demand', false), term(2, 'yield')],
     diplomacy: { weariness: 34, power: 4_820, locked: false,
-      seats: [{ playerId: 0, civ: '神盾王国' }, { playerId: 1, civ: '金穹王朝' }, { playerId: 2, civ: '苍原汗国' }],
-      rivals: [{ playerId: 1, civId: 'jade_dynasty', civ: '金穹王朝', relation: 'ally', weariness: 12, power: 3_900, defeated: false },
-        { playerId: 2, civId: 'steppe_khanate', civ: '苍原汗国', relation: 'war', weariness: 71, power: 5_310, defeated: false }],
+      seats: [{ playerId: 0, civ: '圣盾王国' }, { playerId: 1, civ: '玄曜皇朝' }, { playerId: 2, civ: '苍穹汗国' }],
+      rivals: [{ playerId: 1, civId: 'xuanyao_dynasty', civ: '玄曜皇朝', relation: 'ally', weariness: 12, power: 3_900, defeated: false },
+        { playerId: 2, civId: 'steppe_khanate', civ: '苍穹汗国', relation: 'war', weariness: 71, power: 5_310, defeated: false }],
       offers: [] } };
   demos['demo-realms'] = realms;
   // Limited war: the khanate sits on our gold field but has walked off, so it is coming home; we sit on
@@ -726,9 +710,9 @@ document.addEventListener('focusin', e => { if (typing(e.target)) send({ type: '
     { slot: 'auto-1', name: '自动存档', savedAt: day + 5_100_000, tick: 19_800, mapName: '黑林', civs: ['aegis_kingdom', 'steppe_khanate'], autosave: true },
     { slot: 'auto-2', name: '自动存档', savedAt: day + 4_500_000, tick: 13_800, mapName: '黑林', civs: ['aegis_kingdom', 'steppe_khanate'], autosave: true },
     { slot: 'manual-a1', name: '封建时代前的布局', savedAt: day + 2_700_000, tick: 9_200, mapName: '黑林', civs: ['aegis_kingdom', 'steppe_khanate'], autosave: false },
-    { slot: 'manual-a0', name: '河口试打', savedAt: day - 86_400_000, tick: 74_600, mapName: '双河口', civs: ['aegis_kingdom', 'jade_dynasty', 'steppe_khanate'], autosave: false },
+    { slot: 'manual-a0', name: '河口试打', savedAt: day - 86_400_000, tick: 74_600, mapName: '双河口', civs: ['aegis_kingdom', 'xuanyao_dynasty', 'steppe_khanate'], autosave: false },
   ];
-  const civNames = { aegis_kingdom: '神盾王国', steppe_khanate: '苍原汗国', jade_dynasty: '金穹王朝' };
+  const civNames = { aegis_kingdom: '圣盾王国', steppe_khanate: '苍穹汗国', xuanyao_dynasty: '玄曜皇朝' };
   demos['demo-archive'] = { ...demos['demo-one'], tick: 21_400, speed: 1, paused: false };
   demos['demo-archive-load'] = demos['demo-archive'];
   demos['demo-archive-empty'] = demos['demo-archive'];
