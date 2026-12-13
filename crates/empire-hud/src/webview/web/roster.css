@@ -38,7 +38,6 @@
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
 .roster-row { display: flex; gap: 4px; align-items: center; min-height: 39px; }
-.roster-row + .roster-row { border-top: 1px solid rgb(255 247 220 / .075); }
 .roster-row :where(button) { appearance: none; cursor: pointer; border: none; padding: 0; background: none; }
 .roster-identity > * { pointer-events: none; }
 .roster-identity {
@@ -82,9 +81,9 @@
 .roster-fill kbd:empty { display: none; }
 .roster-row [aria-disabled="true"] { cursor: help; color: var(--deck-faint); background: none; box-shadow: none; }
 .roster-row button:is(:hover, :focus-visible):not([aria-disabled="true"]) {
-  background: rgb(255 220 156 / .13); box-shadow: inset 0 0 0 1px rgb(235 202 139 / .35); color: var(--ui-on-ink);
+  background: linear-gradient(90deg, transparent, #f6f3e91a, transparent); box-shadow: none; color: var(--bright);
 }
-.roster-row button:active:not([aria-disabled="true"]) { background: rgb(255 220 156 / .21); }
+.roster-row button:active:not([aria-disabled="true"]) { opacity: .8; }
 
 @media (hover: hover) {
   #selection-panel:not(:hover,:has(:focus-visible)) #roster-hint { visibility: hidden; }
@@ -96,6 +95,40 @@
     & .roster-name { font: 500 18px/1.25 var(--font-display); }
     & .roster-count { font-size: 15px; }
     & .at-risk .roster-state { color: var(--deck-debt); }
+  }
+  /* Two to five groups fit a single rank. Keep each button on its own
+     column even when an injury changes the reading above the rank. */
+  #hud #bottom-dock #orders-dock #selection-panel:has(#sel-grid.lineup:not([hidden])) {
+    width: 294px; align-self: end; padding: 0 10px; height: 144px; overflow: visible;
+    & .selection-heading, & .roster-name, & .roster-state, & #roster-hint { display: none; }
+    & #roster-rows { display: flex; gap: 8px; margin: auto 0 0; overflow: visible; }
+    & .roster-row { flex: 0 1 54px; min-width: 0; }
+    & .roster-identity {
+      position: relative; grid-template: 'face' 50px 'hp' 12px 'count' 46px / 100%;
+      justify-items: center; text-align: center; padding: 0; background: none; height: 108px;
+      text-shadow: var(--edge-ink); outline: none;
+    }
+    & .roster-face { width: 100%; height: 44px; align-self: end; }
+    & .roster-face > .hud-svg { width: 41px; height: 41px; }
+    & .roster-hp { width: calc(100% - 4px); height: 3px; gap: 1px; filter: drop-shadow(0 1px 1px #0a0907b8); }
+    & .roster-count { font: 500 15px/1 var(--figures); font-variant-numeric: tabular-nums; color: var(--quiet); }
+    & .at-risk .roster-count { color: var(--deck-debt); }
+    & .roster-identity:is(:hover,:focus-visible)::before {
+      content: attr(data-tip); position: absolute; bottom: calc(100% + 6px);
+      left: 50%; transform: translateX(-50%); width: max-content; pointer-events: none;
+      text-shadow: var(--edge-ink); color: var(--bright);
+      font: 500 16px/1.45 var(--font-sans); letter-spacing: .045em;
+    }
+    & .roster-row:first-child .roster-identity::before { left: 0; transform: none; }
+    & #roster-rows:has(.roster-identity:hover) .roster-identity:focus-visible:not(:hover)::before { content: none; }
+    & .roster-identity:is(:hover,:focus-visible)::after {
+      content: ""; position: absolute; top: 61px; left: 50%; width: 5px; height: 5px;
+      transform: translateX(-50%) rotate(45deg); background: var(--bright);
+      box-shadow: 0 1px 3px #1119;
+    }
+    & #roster-rows:has(.roster-identity:is(:hover,:focus-visible)) .roster-identity:not(:hover,:focus-visible) .roster-face {
+      opacity: .7;
+    }
   }
 }
 

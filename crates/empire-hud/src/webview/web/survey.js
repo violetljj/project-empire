@@ -55,11 +55,11 @@ function register(ctx, width, height) {
     grid.moveTo(x, y - arm); grid.lineTo(x, y + arm);
   }
   rule(ctx, grid, 2.5, '#0f111535');
-  rule(ctx, grid, 1.35, '#faf9f599');
+  rule(ctx, grid, 1.25, '#f6f3e979');
   rule(ctx, ticks, 2.4, '#0f11154d');
-  rule(ctx, ticks, 1.35, '#faf9f5c0');
+  rule(ctx, ticks, 1.25, '#f6f3e99c');
   rule(ctx, corners, 3.1, '#0f111580');
-  rule(ctx, corners, 2.1, '#faf9f5ef');
+  rule(ctx, corners, 2.1, '#f6f3e9e8');
 }
 function rule(ctx, path, width, ink) {
   ctx.strokeStyle = ink;

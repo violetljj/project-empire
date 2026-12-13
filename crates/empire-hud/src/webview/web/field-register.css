@@ -159,7 +159,7 @@
 
 @media (min-width:821px) {
   #minimap-panel .map-caption { text-shadow: 0 1px 4px #000,0 0 10px #000; }
-  #bottom-dock { --atlas-width: 296px; }
+  #bottom-dock { --atlas-width: 286px; }
   @media (hover:hover) {
     #minimap-panel:not(:hover,:focus-within) .map-caption { opacity: 0; }
   }
@@ -184,22 +184,28 @@
 @media (min-width: 761px) {
   /* No scrim behind orders. Contour only the marks themselves so the scene
      between them keeps exactly its original colour. */
-  #bottom-dock { --edge-ink: 0 1px 2px #01040af2, 0 0 3px #01040acc; }
+  #bottom-dock {
+    --ivory: #f6f3e9;
+    --bright: #fffef9;
+    --quiet: #e4e1d8;
+    --edge-ink: 0 1px 2px #060708f2, 0 0 4px #070808ad;
+    --edge-cut: drop-shadow(0 1px 1px #090904cb) drop-shadow(0 0 1.6px #0606096b);
+    --deck-paper: var(--ivory);
+    --deck-secondary: var(--quiet);
+    --deck-brass: var(--ivory);
+  }
   #bottom-dock #orders-dock:not(:has(> section:not([hidden])))::after { display: none; }
   #bottom-dock #orders-dock .selection-heading { border-color: transparent; }
   #bottom-dock #orders-dock #selection-panel { text-shadow: var(--edge-ink); }
   #bottom-dock :is(#selection-panel,#command-grid) .engraving {
-    filter: drop-shadow(0 1px 1px #03060edf) drop-shadow(0 0 1px #03060eaf);
+    filter: var(--edge-cut);
   }
+  /* Read a name above the chosen action. Other titles stay folded instead
+     of flashing a second, sometimes truncated, row of the same names. */
   @media (hover:hover) {
-    /* Only secondary names fade. Active modes, warnings, live captions
-       and the clickable area never change when the pointer enters. */
-    #command-grid .cmd-btn-title { transition: opacity .14s; }
-    #command-panel:not(:hover,:focus-within) #command-grid .cmd-btn:not(.active) .cmd-btn-title {
-      opacity: 0;
-    }
+    #command-grid .cmd-btn:not(.active) .cmd-btn-title { display: none; }
   }
-  #bottom-dock #orders-dock .selection-heading #sel-title { color: #f5f6f9; letter-spacing: .07em; }
+  #bottom-dock #orders-dock .selection-heading #sel-title { color: var(--ivory); letter-spacing: .07em; }
   #bottom-dock #orders-dock #selection-panel :is(.sel-portrait-frame,.roster-face) {
     background: none; border: none;
     box-shadow: none; text-shadow: none;
@@ -214,7 +220,7 @@
   }
   #hud #vil-build-tabs .cmd-seg-btn {
     min-width: min(18%,76px); justify-content: center; letter-spacing: .15em;
-    color: #e5e8ed; font-family: var(--font-sans); font-weight: 500; padding-block: 0;
+    color: var(--quiet); font-family: var(--font-sans); font-weight: 500; padding-block: 0;
   }
   #hud #vil-build-tabs .cmd-seg-btn .hud-svg { display: none; }
   #hud #vil-build-tabs .cmd-seg-btn.active {
@@ -245,8 +251,8 @@
     background: none; box-shadow: none;
   }
 }
-/* On a wide field the three instruments sit on separate axes. The gaps
-   between them belong to the battlefield, not the WebView hit list. */
+/* Leave the intervals between instruments to the battlefield. A shared
+   visual baseline needs no painted strip or extra WebView hit region. */
 @media (min-width: 761px) {
 
   #bottom-dock #minimap-panel #btn-center-tc { background: none; }
@@ -255,7 +261,7 @@
   }
   #bottom-dock #minimap-panel #btn-center-tc .hud-svg { width: 19px; height: 19px; }
   #hud #bottom-dock #orders-dock:has(> #selection-panel:not([hidden])):has(> #command-panel:not([hidden])) {
-    --wing: max(var(--dossier-width), var(--atlas-width) + 10px);
+    --wing: max(var(--dossier-width), var(--atlas-width) + 20px);
     grid-template-columns: var(--wing) minmax(0,1fr) var(--wing);
     width: 100%;
     & > #command-panel {
@@ -265,7 +271,7 @@
     }
     & > #command-panel:not([hidden],.settlement):has(#vil-build-tabs[hidden]) {
       width: min(100%, max(100px, var(--actions) * 73px));
-      padding-bottom: 11px;
+      padding-bottom: 28px;
     }
     & > #command-panel #command-grid {
       width: 100%; margin: 0; gap: 6px 0; justify-content: center; align-content: flex-start;
@@ -294,10 +300,12 @@
       & #command-grid { flex-wrap: nowrap; align-items: end; overflow: visible; }
       & #command-grid .cmd-btn { width: 57px; height: 64px; }
       & #command-grid .cmd-btn-title { display: none; }
-      & #command-grid .cmd-icon-frame { margin-top: 5px; }
-      & #command-grid .cmd-btn:first-of-type { margin-left: 16px; }
-      &:not(.stacked) #command-grid:has(.cmd-btn) { padding-left: 73px; }
-      &:not(.stacked) #command-grid:has(.cmd-btn + .cmd-btn) { padding-left: 130px; }
+      & #command-grid .cmd-icon-frame { margin-top: 10px; }
+      &:not(.stacked) #command-grid .cmd-icon-frame > .hud-svg { width: 26px; height: 26px; }
+      &:not(.stacked) #command-grid .cmd-btn:not(:hover,:focus-visible,.active,[aria-disabled]) .cmd-icon-frame { opacity: .8; }
+      & #command-grid .cmd-btn:first-of-type { margin-left: 8px; }
+      &:not(.stacked) #command-grid:has(.cmd-btn) { padding-left: 65px; }
+      &:not(.stacked) #command-grid:has(.cmd-btn + .cmd-btn) { padding-left: 122px; }
       &.stacked #command-grid {
         flex-wrap: wrap-reverse; max-height: 100%; overflow-y: auto;
         & .cityline { flex-basis: 100%; }
@@ -305,27 +313,25 @@
         & .cmd-icon-frame { margin-top: -8px; }
       }
     }
-    &:has(#sel-grid.one-type:not([hidden])) {
-      height: 127px;
+    &:has(#sel-grid:is(.one-type,.lineup):not([hidden])) {
+      height: 128px;
       &:has(#command-grid :nth-child(12 of .cmd-btn), #command-panel.stacked) { height: 188px; }
-      & #selection-panel { align-self: end; height: 128px; padding-block: 0; }
-      & .roster-identity { height: 96px; }
-      & #roster-rows { margin: auto 0; }
-      & #roster-hint { position: absolute; bottom: 0; }
+      & #selection-panel:has(#sel-grid.one-type) { align-self: end; height: 128px; padding-block: 0; }
+      & #sel-grid.one-type #roster-rows { margin: auto 0; }
     }
   }
-  #bottom-dock #command-grid .cmd-btn:not([aria-disabled]):is(:hover,:focus-visible,.active) {
-    background: radial-gradient(ellipse at 50% 85%,#cfeaff30,transparent 70%);
-    box-shadow: none;
+  #bottom-dock #command-grid .cmd-btn:not([aria-disabled],:has(.cmd-caption),.active):is(:hover,:focus-visible)::before {
+    content: ""; display: block; position: absolute; margin: auto; pointer-events: none;
+    inset: auto 0 14px; width: 5px; height: 5px; transform: rotate(45deg);
+    background: var(--bright); box-shadow: 1px 1px 3px #100d09b8;
   }
-  #bottom-dock #command-grid .cmd-btn:not([aria-disabled]):is(:hover,:focus-visible,.active)::before {
-    content: ""; display: block; position: absolute; margin: auto;
-    inset: auto 0 0; height: 2px; width: 24px; background: #fff;
+  #bottom-dock .settlement #command-grid .cmd-btn:not([aria-disabled]):is(:hover,:focus-visible)::before {
+    bottom: 0;
   }
   #bottom-dock #command-grid .cmd-btn-title { color: #fff; text-shadow: var(--edge-ink); }
   #bottom-dock #command-grid .cmd-btn.cant-afford .cmd-btn-title { color: var(--deck-debt); }
   #bottom-dock #orders-dock #selection-panel #sel-grid.one-type .roster-hp i:not(.crit,.warn) {
-    --vital: #fff;
+    --vital: var(--ivory);
   }
   #bottom-dock #orders-dock #selection-panel #sel-grid.one-type {
     & #roster-rows { overflow: visible; }
@@ -340,12 +346,12 @@
       background: url("bearing.svg") center/contain no-repeat;
     }
     & .roster-face .engraving { width: 49px; height: 49px; color: white; }
-    & .roster-name { font-size: 22px; letter-spacing: .085em; }
-    & .roster-state { color: #f2f2f2; text-align: right; font: 500 15px/1 var(--figures); }
+    & .roster-name { font-size: 20px; letter-spacing: .085em; }
+    & .roster-state { color: var(--quiet); text-align: right; font: 500 15px/1 var(--figures); }
     & .at-risk .roster-state { color: var(--deck-debt); }
-    & .roster-count { font: 500 17px var(--figures); color: #e8ebf0; }
-    & .roster-hp { height: 3px; gap: 2px; filter: drop-shadow(0 1px 1px #000a); }
-    & #roster-hint { margin: 0; border: none; padding: 0 0 1px 9px; }
+    & .roster-count { font: 500 16px var(--figures); color: var(--quiet); }
+    & .roster-hp { height: 3px; gap: 3px; filter: drop-shadow(0 1px 1px #000a); }
+    & #roster-hint { position: absolute; bottom: 0; margin: 0; border: none; padding: 0 0 1px 9px; }
   }
 }
 @keyframes clock-paused { 50% { opacity: .78; } }
@@ -365,7 +371,6 @@
 }
 #hud #advisor-guide .advisor-act { background: #e9edf610; color: #e3e6ed; border-radius: 0; }
 #hud #advisor-guide .advisor-act:hover { background: #e9edf620; }
-#hud #cmd-tooltip { --ui-shadow: var(--court-shadow); --ui-r-chip: 0px; }
 @media (prefers-reduced-motion: reduce) {
   #bottom-dock #command-grid .cmd-btn { transition: none; }
 }
