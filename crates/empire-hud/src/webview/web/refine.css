@@ -1,4 +1,4 @@
-/* Refinements on top of the ported browser HUD (hud.css stays the browser version, verbatim). Each rule
+/* Refinements on top of the ported browser HUD. Each rule
  * here answers something the port showed on the desktop battlefield. */
 
 /* ---------- Command card: kinds of order read as groups ---------- */
@@ -18,32 +18,17 @@
   }
 }
 
-/* ---------- Material: the shades are smoke, not flat black ---------- */
-/* Over the miniature battlefield a pure-black gradient reads as a screen overlay. A fine warm grain, fading
- * with the shade, and a faint amber lift at the foot (the light of the field caught in the smoke) give the
- * bands a surface without adding a panel. */
+/* Fine grain only above the top row. No grade over the battlefield. */
 @media (min-width: 821px) {
   :root {
     --hud-grain: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='180' height='180'><filter id='g'><feTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='2' stitchTiles='stitch'/><feColorMatrix values='0 0 0 0 .62  0 0 0 0 .55  0 0 0 0 .44  0 0 0 .5 0'/></filter><rect width='100%25' height='100%25' filter='url(%23g)'/></svg>");
   }
-  #bottom-dock::after, #top-bar::after {
+  #top-bar::after {
     content: ""; position: absolute; z-index: -1; pointer-events: none; mix-blend-mode: soft-light;
     background: var(--hud-grain);
-  }
-  #bottom-dock::after {
-    left: -24px; right: -24px; bottom: -18px; height: 330px; opacity: .5;
-    -webkit-mask-image: linear-gradient(0deg, #000 30%, transparent); mask-image: linear-gradient(0deg, #000 30%, transparent);
-  }
-  #top-bar::after {
     inset: 0 0 auto; height: 96px; opacity: .4;
     -webkit-mask-image: linear-gradient(180deg, #000 30%, transparent); mask-image: linear-gradient(180deg, #000 30%, transparent);
   }
-  #bottom-dock::before {
-    background:
-      radial-gradient(60% 70% at 26% 100%, rgb(214 160 96 / .07), transparent 70%),
-      linear-gradient(0deg, rgb(10 9 7 / .94), rgb(10 9 7 / .84) 36%, rgb(10 9 7 / .52) 66%, rgb(10 9 7 / 0));
-  }
-  #top-bar::before { background: linear-gradient(180deg, rgb(10 9 7 / .82), rgb(10 9 7 / .46) 48%, rgb(10 9 7 / 0)); }
 
   /* ---------- Tiles: a bevel, not a tint ---------- */
   /* The browser tile is a 4.5 % white wash; on the desktop it vanished into the shade. A top-lit face and a

@@ -1,8 +1,8 @@
 // The skirmish lobby (lobby.html): pick a map, a size, a civilisation and difficulty for every seat, and
 // send the same settings the WinForms picker sends (lobby.rs). Opened in a plain browser it runs on the
 // launch maps and the eight civilisations, and remembers its choices in localStorage.
-import { seal, palette } from './heraldry.js';
-import { landscape, brocade, chart } from './lobby-etchings.js';
+import { seal } from './heraldry.js';
+import { stageRealms } from './skyline.js';
 
 const host = window.chrome?.webview;
 const send = message => (host ? host.postMessage(message) : console.info('lobby →', message));
@@ -43,14 +43,9 @@ let catalog = null;
 let state = null;
 let picking = -1;
 
-const plate = id => `lobby/reliefs/${encodeURIComponent(id)}.webp`;
+// Campaign views reuse the four art-direction studies; these are not seed-specific maps.
+const plate = id => `lobby/views/${encodeURIComponent(id)}.jpg`;
 const survey = id => `lobby/${encodeURIComponent(id)}.jpg`;
-if (!host) {
-  const UI = new URL('../../../../../packages/client/public', location.href).href;
-  const face = document.createElement('style');
-  face.textContent = `@font-face { font-family: "Empire Serif"; src: url('${UI}/fonts/empire-serif.woff2') format('woff2'); font-weight: 400 700; }`;
-  document.head.append(face);
-}
 const map = () => catalog.maps.find(m => m.id === state.skeleton) ?? catalog.maps[0];
 const size = () => map().sizes.find(s => s.seats === state.seats) ?? map().sizes[0];
 const civ = id => catalog.civilizations.find(c => c.id === id);
@@ -83,14 +78,13 @@ function save() {
   if (!host) localStorage.setItem('empire.lobby', JSON.stringify(state));
 }
 
-// ── The field: the maquette, the map's name down the left edge, its question and its sizes ───────────────
-// Two layers: the new plate decodes behind the shown one, then crossfades in. Only the latest choice wins.
-$('.plates').insertAdjacentHTML('afterbegin', chart());
+// Crossfade only decoded views. Rapid inspections must not change the settled choice.
 let wantedPlate = null;
 function showPlate(id) {
   if (wantedPlate === id) return;
   wantedPlate = id;
   const plates = [...document.querySelectorAll('.plate')];
+  if (plates.some(p => p.classList.contains('shown') && p.getAttribute('src') === plate(id))) return;
   const next = plates.find(p => !p.classList.contains('shown')) ?? plates[0];
   const reveal = async () => {
     for (const src of [plate(id), survey(id)]) {
@@ -116,8 +110,24 @@ function showPlate(id) {
   void reveal();
 }
 
-function renderField() {
-  const m = map();
+// A map can be inspected without changing the seat list, the saved setup
+// or the radio selection. Never replace the button currently under the mouse.
+let previewTimer;
+function previewField(m) {
+  clearTimeout(previewTimer);
+  if (!catalog) return;
+  const inspecting = !!m;
+  m ??= map();
+  $('#table').classList.toggle('surveying', inspecting);
+  showField(m);
+  for (const button of document.querySelectorAll('.size')) {
+    const s = m.sizes.find(it => it.seats === Number(button.dataset.seats));
+    button.querySelector('.size-note').textContent = s ? scaleOf(s) : '';
+  }
+}
+
+const scaleOf = size => size.sizeTiles + ' × ' + size.sizeTiles;
+function showField(m) {
   showPlate(m.id);
   const name = $('#map-name');
   if (name.textContent !== m.displayName) {
@@ -129,24 +139,29 @@ function renderField() {
       name.classList.add('arrive');
     }
   }
-  // The question breaks after its first clause, so each line reads as one thought.
   const question = $('#map-question');
-  question.setAttribute('aria-label', m.question);
-  question.innerHTML = esc(m.question).replace(/[，；：]/, '<br>').replace(/。$/, '');
+  question.textContent = m.question;
+}
+
+function renderField() {
+  clearTimeout(previewTimer);
+  $('#table').classList.remove('surveying');
+  const m = map();
+  showField(m);
   $('.sizes').innerHTML = m.sizes.map(s => `
     <button type="button" class="size" role="radio" aria-checked="${s.seats === state.seats}" data-seats="${s.seats}">
       <span class="size-name">${s.teamSize > 1 ? `${s.seats / s.teamSize} 对 ${s.seats / s.teamSize}` : s.seats === 2 ? '双人对决' : `${NUMERALS[s.seats - 1]}人混战`}</span>
-      <span class="size-note">${s.sizeTiles} × ${s.sizeTiles}</span>
+      <span class="size-note">${scaleOf(s)}</span>
     </button>`).join('');
 }
 
-// ── The roster: one hanging banner per seat ──────────────────────────────────────────────────────────
+// ── The roster: one line per seat ──────────────────────────────────────────────────────────
 function levelOf(i) {
   return LEVELS.findIndex(([key]) => key === state.difficulties[i - 1]);
 }
 
 function levelStrip(i) {
-  if (!i) return '<span class="banner-level own-hand">亲自指挥</span>';
+  if (!i) return '<svg viewBox="0 0 28 28" class="own-hand" aria-hidden="true" stroke="currentColor" fill="none" stroke-width="1.5"><path d="m4 7 5 6 5-9 5 9 5-6-3 12H7ZM8 23h12"/></svg>';
   const level = levelOf(i);
   const arrow = step => `<button type="button" class="level-arrow" data-tune="${step}" data-for="${i}"
       aria-label="电脑${NUMERALS[i - 1]}：${step < 0 ? '上一档' : '下一档'}难度">
@@ -171,18 +186,16 @@ function tuneLevel(i, step) {
 function banner(i) {
   const id = state.civs[i];
   const c = civ(id);
-  const mark = CIVS[id]?.[1];
+  const mark = CIVS[id]?.[1] ?? '';
   const who = i ? `电脑 ${NUMERALS[i - 1]}` : '你';
   return `
     <article class="banner${i ? '' : ' own'}" style="--dye:${DYES[i % DYES.length]}; --i:${i}" data-seat="${i}">
-      <span class="crossbar" aria-hidden="true"></span>
       <div class="standard">
-        ${brocade}
-        <span class="banner-who">${who}</span>
         <button type="button" class="banner-civ" data-pick="${i}" aria-haspopup="dialog" aria-label="${who}的文明：${esc(c?.displayName ?? '随机')}，点击选择">
-          <span class="crest">${seal(id ?? 'random', 108)}</span>
+          <span class="crest">${seal(id ?? 'random', 58)}</span>
+          <span class="banner-who">${who}</span>
           <span class="banner-name">${esc(c?.displayName ?? '随机文明')}</span>
-          <span class="banner-mark">${esc(mark ?? '选择文明')}</span>
+          <span class="banner-mark">${esc(mark)}</span>
         </button>
         ${levelStrip(i)}
       </div>
@@ -207,7 +220,7 @@ function renderRoster() {
 function renderMuster() {
   $('.atlas').innerHTML = catalog.maps.map(m => `
     <button type="button" class="atlas-map" role="radio" aria-checked="${m.id === state.skeleton}" data-map="${esc(m.id)}">
-      <span class="map-frame" aria-hidden="true">${landscape(m.id)}</span><span class="map-label">${esc(m.displayName)}</span>
+      <span class="map-frame" aria-hidden="true"><img src="${esc(plate(m.id))}" alt=""></span><span class="map-label">${esc(m.displayName)}</span>
     </button>`).join('');
   const seed = $('#seed');
   if (document.activeElement !== seed) seed.value = String(state.seed);
@@ -222,28 +235,39 @@ function render() {
 }
 
 // ── The civilisation sheet ───────────────────────────────────────────────────────────────────────────
+let setScene;
+function inspectRealm(button) {
+  if (!button || button.classList.contains('previewing')) return;
+  $('.pick.previewing')?.classList.remove('previewing');
+  button.classList.add('previewing');
+  setScene(button.dataset.civ);
+}
 function openPicker(seat) {
+  setScene ??= stageRealms($('.theatre'), Object.keys(CIVS));
   picking = seat;
   const current = state.civs[seat];
   const choices = [{ id: null, displayName: '随机文明' }, ...catalog.civilizations];
   $('.picker-title').textContent = seat ? `电脑 ${NUMERALS[seat - 1]} 的文明` : '你的文明';
   $('.picker-grid').innerHTML = choices.map(c => {
-    const [line, mark] = CIVS[c.id] ?? ['开局时抽签决定', null];
-    const { ink, accent, light } = palette(c.id ?? 'random');
+    const [line, mark] = Object.hasOwn(CIVS, c.id) ? CIVS[c.id] : ['', ''];
     return `
       <button type="button" class="pick${c.id === current ? ' chosen' : ''}" data-civ="${esc(c.id ?? '')}"
-          style="--ink:${ink}; --accent:${accent}; --light:${light}" aria-pressed="${c.id === current}">
+          aria-pressed="${c.id === current}">
         <span class="crest">${seal(c.id ?? 'random', 76)}</span>
         <span class="pick-name">${esc(c.displayName)}</span>
-        <span class="pick-line">${esc(line)}</span>
-        ${mark ? `<span class="pick-mark">${esc(mark)}</span>` : ''}
+        <span class="pick-note">
+          <span class="realm-display" aria-hidden="true">${esc(c.displayName)}</span>
+          <span class="pick-mark">${esc(mark ?? '')}</span>
+          <span class="pick-line">${esc(line)}</span>
+        </span>
       </button>`;
   }).join('');
   const picker = $('#picker');
-  picker.style.setProperty('--dye', DYES[seat % DYES.length]);
   for (const el of document.querySelectorAll('#table > :not(#picker)')) el.inert = true;
   picker.hidden = false;
-  (picker.querySelector('.pick.chosen') ?? picker.querySelector('.pick')).focus();
+  const first = picker.querySelector('.pick.chosen') ?? picker.querySelector('.pick');
+  inspectRealm(first);
+  first.focus();
 }
 
 function closePicker() {
@@ -256,7 +280,40 @@ function closePicker() {
 
 // ── Wiring ───────────────────────────────────────────────────────────────────────────────────────────
 function bind() {
-  $('.brand').innerHTML = seal('empire', 44);
+  const grid = $('.picker-grid');
+  grid.addEventListener('pointerover', e => inspectRealm(e.target.closest('.pick')));
+  grid.addEventListener('focusin', e => inspectRealm(e.target.closest('.pick')));
+  grid.addEventListener('pointerleave', () => inspectRealm(grid.querySelector('.pick:focus-visible') ?? grid.querySelector('.chosen')));
+  const atlas = $('.atlas');
+  const inspect = (target, delay) => {
+    const button = target.closest('[data-map]');
+    if (!button) return;
+    clearTimeout(previewTimer);
+    const m = catalog.maps.find(it => it.id === button.dataset.map);
+    if (delay) previewTimer = setTimeout(() => previewField(m), delay);
+    else previewField(m);
+  };
+  atlas.addEventListener('pointerover', e => {
+    const tile = e.target.closest('[data-map]');
+    if (e.pointerType === 'mouse' && tile && !tile.contains(e.relatedTarget)) inspect(tile, 130);
+  });
+  // Cross the gutter between thumbnails without flashing back to the pinned scene.
+  atlas.addEventListener('pointerout', e => {
+    if (e.relatedTarget !== atlas) return;
+    clearTimeout(previewTimer);
+    previewTimer = setTimeout(() => previewField(), 170);
+  });
+  atlas.addEventListener('pointerleave', () => previewField());
+  atlas.addEventListener('error', e => {
+    const img = e.target, tile = img.closest('[data-map]');
+    if (!tile || img.tagName !== 'IMG') return;
+    const fallback = survey(tile.dataset.map);
+    if (img.getAttribute('src') !== fallback) img.src = fallback;
+    else img.hidden = true;
+  }, true);
+  atlas.addEventListener('focusin', e => { if (e.target.matches(':focus-visible')) inspect(e.target); });
+  atlas.addEventListener('focusout', e => { if (!atlas.contains(e.relatedTarget)) previewField(); });
+  window.addEventListener('blur', () => { if (catalog) previewField(); });
   document.addEventListener('click', e => {
     const t = e.target.closest('button');
     if (!t) return;
@@ -293,7 +350,10 @@ function bind() {
   });
   $('#picker').addEventListener('click', e => { if (e.target.id === 'picker') closePicker(); });
   document.addEventListener('keydown', e => {
-    if (e.key === 'Escape') closePicker();
+    if (e.key === 'Escape') {
+      if (picking >= 0) closePicker();
+      else if (catalog) previewField();
+    }
     if (e.key === 'Tab' && picking >= 0) {
       const controls = [...$('#picker').querySelectorAll('button')];
       const i = controls.indexOf(e.target) + (e.shiftKey ? -1 : 1);
@@ -302,7 +362,7 @@ function bind() {
         controls.at(i < 0 ? -1 : 0).focus();
       }
     }
-    const delta = { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -3, ArrowDown: 3 }[e.key];
+    const delta = { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -1, ArrowDown: 1 }[e.key];
     if (!delta || e.altKey || e.ctrlKey || e.metaKey) return;
     if (e.target.matches('.pick')) {
       e.preventDefault();
@@ -351,7 +411,7 @@ function load(data) {
   if (!host) try { saved = JSON.parse(localStorage.getItem('empire.lobby') ?? 'null'); } catch { saved = null; }
   state = settle(saved);
   render();
-  // The banners drop in once, when the table is laid; later changes redraw them in place.
+  // Only stagger the initial entrance. Changing the setup must not move a target.
   document.querySelectorAll('.banner').forEach(banner => banner.classList.add('hung'));
 }
 

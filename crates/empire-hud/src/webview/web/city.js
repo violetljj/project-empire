@@ -42,10 +42,29 @@ export function createCity({ hudIcon, esc, put, putHtml, send }) {
   const detail = $('advisor-detail');
   const main = document.createElement('li'), extra = document.createElement('li');
   detail.querySelector('ul').append(main, extra);
-  let opened = true;
-  try { opened = localStorage.getItem('empire.advisor.open') !== '0'; } catch { /* storage may be denied */ }
-  toggle.innerHTML = `${hudIcon('advisor')}<span>顾问</span><small></small><i aria-hidden="true"></i>`;
+  // A glance never changes the user's pinned preference.
+  let opened = false, peeking = false, timer;
+  try { opened = localStorage.getItem('empire.advisor.open') === '1'; } catch { /* storage may be denied */ }
+  toggle.innerHTML = `${hudIcon('advisor')}<small></small><i aria-hidden="true"></i>`;
+  function peek(show) {
+    clearTimeout(timer);
+    if (peeking === show || opened) return;
+    peeking = show;
+    draw();
+  }
+  guide.addEventListener('pointerenter', e => {
+    if (!opened && e.pointerType === 'mouse') timer = setTimeout(() => peek(true), 140);
+  });
+  guide.addEventListener('pointerleave', () => {
+    if (!guide.querySelector(':focus-visible')) peek(false);
+  });
+  guide.addEventListener('focusin', e => { if (e.target.matches(':focus-visible')) peek(true); });
+  guide.addEventListener('focusout', e => { if (!guide.contains(e.relatedTarget)) peek(false); });
+  window.addEventListener('blur', () => peek(false));
+  document.addEventListener('keydown', e => { if (e.key === 'Escape') peek(false); });
   toggle.addEventListener('click', () => {
+    clearTimeout(timer);
+    peeking = false;
     opened = !opened;
     try { localStorage.setItem('empire.advisor.open', opened ? '1' : '0'); } catch { /* not kept */ }
     draw();
@@ -57,7 +76,7 @@ export function createCity({ hudIcon, esc, put, putHtml, send }) {
   const openers = { chooser: '#command-grid [data-age-open]', ledger: '#age-line', deputy: '#deputy-chip' };
   let current;
   detail.addEventListener('click', e => {
-    if (guide.hidden || !opened) return;
+    if (guide.hidden || detail.hidden) return;
     if (e.target.closest('.advisor-goal')) return $('age-line').click();
     const button = e.target.closest('.advisor-act');
     if (!button) return;
@@ -86,14 +105,19 @@ export function createCity({ hudIcon, esc, put, putHtml, send }) {
   function draw() {
     const state = last;
     guide.hidden = !state || typeof state.prosperity !== 'number' || state.matchEnded || state.defeated;
-    if (guide.hidden) return;
-    toggle.setAttribute('aria-expanded', String(opened));
-    detail.hidden = !opened;
+    if (guide.hidden) {
+      clearTimeout(timer);
+      peeking = false;
+      return;
+    }
+    toggle.setAttribute('aria-pressed', String(opened));
+    toggle.setAttribute('aria-expanded', String(opened || peeking));
+    detail.hidden = !opened && !peeking;
     const list = cityAdvice(state);
     current = list[0];
     put(toggle.querySelector('small'), current.title);
     guide.dataset.tone = current.tone ?? 'need';
-    if (!opened) return;
+    if (detail.hidden) return;
     // A changing age score must not replace a primary button between press and release.
     main.dataset.tone = guide.dataset.tone;
     putHtml(main, esc(current.text) + primary(current));

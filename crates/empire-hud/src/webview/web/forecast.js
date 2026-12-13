@@ -25,7 +25,7 @@ export function createForecast({ esc, putHtml }) {
 
   function place() {
     const top = dock.getBoundingClientRect().top;
-    slip.style.bottom = `${Math.max(8, innerHeight - top + 10)}px`;
+    slip.style.bottom = `${Math.max(8, (innerHeight - top) / dock.currentCSSZoom + 10)}px`;
   }
 
   return {

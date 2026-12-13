@@ -65,7 +65,8 @@ export function createRoster({ hudIcon, portrait, nameOf, esc, put, putHtml, sen
 
   function explain() {
     const focus = list.contains(document.activeElement) ? document.activeElement : null;
-    put(hint, (hovered?.isConnected && hovered.dataset.tip) || focus?.dataset.tip || guide);
+    const tip = hovered?.isConnected && hovered.dataset.tip || focus?.dataset.tip;
+    put(hint, grid.classList.contains('one-type') ? guide : tip || guide);
   }
   list.addEventListener('mouseover', event => {
     hovered = event.target.closest('[data-tip]');
@@ -82,7 +83,7 @@ export function createRoster({ hudIcon, portrait, nameOf, esc, put, putHtml, sen
     const locate = g.regiment ? `<button type="button" class="roster-locate" data-locate="${g.id}">${hudIcon('signalPin')}</button>` : '';
     const slot = g.id != null ? '<span class="roster-slot"></span>' : '';
     return `<div class="roster-row" role="listitem" data-index="${i}" data-def="${esc(first.defId)}"${g.id != null ? ' data-regiment="' + g.id + '"' : ''}>
-      <${tag} class="roster-identity"${g.narrow ? ' type="button"' : ''}>
+      <${tag} class="roster-identity"${g.narrow ? ' type="button"' : ' tabindex="0" aria-describedby="roster-hint"'}>
         <span class="roster-face">${badge}</span>
         <span class="roster-name"></span><span class="roster-count"></span>
         <span class="roster-hp" aria-hidden="true"></span><span class="roster-state"></span>
@@ -114,7 +115,8 @@ export function createRoster({ hudIcon, portrait, nameOf, esc, put, putHtml, sen
     put(row.querySelector('.roster-name'), tag);
     put(row.querySelector('.roster-count'), quantity);
     putHtml(row.querySelector('.roster-hp'), marks(items, size, health));
-    put(row.querySelector('.roster-state'), [formation, status].filter(Boolean).join(' · ') || life);
+    const reading = grid.classList.contains('one-type') ? health + '%' : life;
+    put(row.querySelector('.roster-state'), [formation, status].filter(Boolean).join(' · ') || reading);
     row.classList.toggle('at-risk', crit > 0);
     if (g.narrow) identity.dataset.narrow = first.entityId;
     const action = g.narrow ? '只选' + tag : tag;
@@ -167,6 +169,7 @@ export function createRoster({ hudIcon, portrait, nameOf, esc, put, putHtml, sen
       group.order = group.id != null && book.get('reinforce/' + group.id);
       if (group.order) orders.add(group.order.id);
     }
+    grid.classList.toggle('one-type', groups.length === 1 && ours && units && groups[0].id == null);
     grid.hidden = false;
     dock.style.setProperty('--roster-lines', Math.min(4, groups.length));
     const squads = units && groups.every(g => g.regiment);
@@ -176,8 +179,8 @@ export function createRoster({ hudIcon, portrait, nameOf, esc, put, putHtml, sen
     const lowCount = critical ? `${units ? '重伤' : '危急'} ${critical}` : '';
     put(sub, [ours ? count : '非己方', lowCount].filter(Boolean).join(' · '));
     sub.className = 'faction-badge roster-summary' + (critical ? ' at-risk' : '');
-    guide = groups.some(g => g.narrow) ? '点兵种只选该组  ·  Ctrl + 1–9 编组'
-      : ours && canNarrow ? 'Ctrl + 1–9 编组  ·  连按两次数字定位' : '仅显示视野内的目标';
+    guide = groups.some(g => g.narrow) ? '点击只选该组  ·  Ctrl + 1–9 编组'
+      : ours && canNarrow ? 'Ctrl + 1–9 编组  ·  双击数字定位' : '仅显示视野内的目标';
     // HP, costs and live coordinates never replace an in-flight click target.
     const html = groups.map(layout).join('');
     const changed = putHtml(list, html);

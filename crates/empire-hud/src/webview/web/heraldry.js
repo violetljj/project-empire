@@ -1,5 +1,4 @@
-// Enamel and struck metal. All drawing data is local; never interpolate a wire id as markup.
-// The outer dies turn to a solid silhouette at HUD size. Only large seals have a beaded edge.
+// The same die at every size. Never interpolate a wire id as markup.
 const enamels = {
   empire:            ['#21232a', '#d3aa6e', '#ffdf9f'],
   aegis_kingdom:     ['#112942', '#84b2dc', '#ffe4a9'],
@@ -85,18 +84,11 @@ const dies = {
 export function seal(id, size = 48) {
   const key = Object.hasOwn(dies, id) ? id : 'empire';
   const { rim, relief, cut, jewels } = dies[key];
-  const { ink, accent, light } = palette(key);
   const side = Number.isFinite(size) ? Math.max(1, size) : 48;
-  const fine = side >= 38;
   return `<svg class="court-seal" xmlns="http://www.w3.org/2000/svg" width="${side}" height="${side}" viewBox="0 0 100 100" aria-hidden="true" focusable="false">
-    <path d="${rim}" fill="${ink}" stroke="#140f0b" stroke-width="4"/>
-    <path d="${rim}" fill="none" stroke="${light}" stroke-width="${fine ? 2 : 3.6}"/>
-    <path d="${rim}" fill="${accent}" opacity=".19" transform="translate(6 6) scale(.88)"/>
-    ${fine ? `<path d="${rim}" transform="translate(4 4) scale(.92)" fill="none" stroke="${accent}" stroke-width="1.6" stroke-dasharray="1 4" stroke-linecap="round"/>` : ''}
-    <path d="${rim}" fill="${ink}" stroke="${accent}" stroke-opacity=".7" stroke-width="1.2" transform="translate(9 9) scale(.82)"/>
-    <path d="${relief}" fill="#090b11" fill-rule="evenodd" transform="translate(0 2)"/>
-    <path d="${relief}" fill="${light}" fill-rule="evenodd"/>
-    ${cut ? `<path d="${cut}" fill="${ink}"/>` : ''}
-    ${jewels ? `<path d="${jewels}" fill="${accent}"/>` : ''}
+    <path d="${rim}" fill="#000" fill-opacity=".32" stroke="#fff" stroke-opacity=".7" stroke-width="2"/>
+    <path d="${relief}" fill="#fff" fill-rule="evenodd"/>
+    ${cut ? `<path d="${cut}" fill="#080808"/>` : ''}
+    ${jewels ? `<path d="${jewels}" fill="#fff"/>` : ''}
   </svg>`;
 }

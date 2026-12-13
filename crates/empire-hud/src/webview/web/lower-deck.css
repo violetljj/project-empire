@@ -1,35 +1,30 @@
-/* A horizontal register on smoked metal. The left column is sized for the
+/* A floating selection, separate from the orders. The left column is sized for the
  * workplace controls, not for a single portrait. It keeps those controls
  * below the figures even when a city planner supplies a second column. */
 #bottom-dock, #cmd-tooltip {
-  --deck-paper: #f4eddf;
-  --deck-secondary: #ded6c7;
-  --deck-faint: #b0aa9e;
-  --deck-brass: #e7cb92;
+  --deck-paper: #f1f3f6;
+  --deck-secondary: #dde0e5;
+  --deck-faint: #dde1e7;
+  --deck-brass: #f6f4ee;
   --deck-rgb: var(--court-rgb, 206 180 132);
   --deck-key: color-mix(in srgb, var(--court-light, #dec695) 42%, #ddd5c7);
   --deck-debt: #ffad94;
   --deck-rule: rgb(234 228 210 / .16);
-  --deck-glass: linear-gradient(106deg, #141b20f2, #12191ee6 60%, #10181fda);
 }
 @media (min-width: 581px) {
   /* No 1px press translation on a tight row: it can spawn a scrollbar
    * between down and up, reflowing queue entries under the pointer. */
   #orders-dock button:active { translate: none; }
   #bottom-dock #orders-dock:has(> #selection-panel:not([hidden])) {
-    background: var(--deck-glass);
-    border-radius: 3px;
-    box-shadow: 0 5px 16px #03040538, inset 0 1px 0 var(--deck-rule);
+    background: none; box-shadow: none; backdrop-filter: none;
     text-shadow: 0 1px 2px rgb(0 0 0 / .66);
     & #selection-panel {
       background: none;
-      border-inline-end: 1px solid var(--deck-rule);
+      border-inline-end: none;
     }
-    & #selection-panel:has(+ #command-panel[hidden]) { border: 0; }
   }
   #bottom-dock #orders-dock:has(> #selection-panel[hidden]) > #command-panel:not([hidden]) {
-    background: var(--deck-glass); border-radius: 3px;
-    box-shadow: inset 0 1px 0 var(--deck-rule);
+    background: none; box-shadow: none; backdrop-filter: none;
   }
   #bottom-dock #orders-dock:has(#selection-panel:not([hidden]) > #sel-grid[hidden]) {
     --dossier-width: clamp(240px, 19.75vw, 274px);
@@ -44,7 +39,7 @@
     & .selection-heading {
       display: flex; flex: none; align-items: baseline; gap: 8px;
       min-height: 30px; padding: 0 0 5px; margin: 0 0 8px;
-      border-bottom: 1px solid var(--deck-rule);
+      border-bottom: none;
     }
     & #sel-title {
       flex: 1; color: var(--deck-paper); font: 500 21px/1.2 var(--font-display); letter-spacing: .05em;
@@ -63,7 +58,6 @@
     }
     & #selection-panel #sel-inspector .sel-portrait-frame {
       display: grid; grid-area: portrait; place-items: center; width: 49px; height: 49px;
-      background: none; box-shadow: none;
     }
     & #sel-inspector .sel-portrait-frame > .hud-svg {
       width: 46px; height: 46px;
@@ -161,6 +155,18 @@
     & .city-need { background: none; padding: 0; color: var(--deck-brass); font-size: 12px; }
     & .city-need.met { color: var(--deck-secondary); }
 
+    /* A common building reads as one horizontal identity, not a title
+       strip stacked on an icon and a second set of labels. */
+    & #selection-panel:has(> #sel-inspector[data-kind=building] .sel-stat-grid:empty) {
+      & .selection-heading { min-height: 26px; margin: 0 0 0 62px; padding: 0; }
+      & > #sel-inspector { margin-top: -26px; }
+      & #sel-inspector .sel-portrait-frame { height: 58px; }
+      & .sel-durability { align-self: end; gap: 6px 8px; padding-bottom: 4px; }
+      & .sel-durability strong { font-size: 15px; }
+      & .sel-durability > span:first-child { font-size: 13px; }
+      & .building-health-track { height: 2px; }
+    }
+
     /* Queues remain reachable at capacity and do not resize the field. */
     & #selection-panel > #sel-queue:not(:empty) {
       margin-top: 9px; min-height: 0; max-height: none; flex: 0 1 auto; gap: 7px; padding-top: 7px;
@@ -188,23 +194,23 @@
     &:has(#sel-queue:empty) #selection-panel { justify-content: center; }
     & > #command-panel:not([hidden]) { justify-content: flex-end; padding-bottom: 29px; }
     &:has(#sel-queue:not(:empty)) {
-      background: none; box-shadow: none;
-      & > #selection-panel, & > #command-panel:not([hidden]) {
-        background: var(--deck-glass); border-radius: 3px;
-        box-shadow: inset 0 1px 0 var(--deck-rule), 0 4px 15px #0f0b0829;
-      }
       & > #command-panel:not([hidden]) { height: 116px; align-self: flex-end; }
     }
-    & #command-grid { --tile-gap: 6px; justify-content: center; padding-top: 0; }
-    & #command-grid .cmd-btn { width: calc(var(--tile-size) - 3px); }
-    & #command-grid .cmd-btn-title { font-size: 12px; }
+    &:has(#sel-queue:not(:empty)):not(:has(.sel-status-line, .sel-stat-grid > :nth-child(2))) {
+      height: 194px;
+    }
+    @media (max-width: 1239px) {
+      & #command-grid { --tile-gap: 6px; justify-content: center; padding-top: 0; }
+      & #command-grid .cmd-btn { width: calc(var(--tile-size) - 3px); }
+      & #command-grid .cmd-btn-title { font-size: 12px; }
+    }
   }
 }
 
 /* Prices are printed on the same dark stock as the roster, with an explicit
  * amount still needed. The host remains the sole authority on availability. */
 #cmd-tooltip {
-  --ui-glass: #161d21f7;
+  --ui-glass: var(--court-panel);
   --ui-shadow: inset 0 1px 0 var(--deck-rule), 0 6px 22px rgb(0 0 0 / .32);
   border-radius: 3px !important;
   min-width: 154px; padding: 12px 15px; line-height: 1.5;

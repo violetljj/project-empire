@@ -41,8 +41,8 @@ export function createRealm({ esc, send, icon, crest, onLayout }) {
     const found = lead();
     chip.hidden = !found;
     if (!found) { if (!sheet.hidden) toggle(false); return; }
-    chip.querySelector('span').textContent = found[1];
-    chip.title = `${found[1]}：${found[2]}`;
+    chip.setAttribute('aria-label', found[1]);
+    chip.setAttribute('aria-description', found[2]);
     chip.dataset.alert = String(alerts() > 0);
     if (!sheet.hidden) renderSheet();
   }
@@ -61,12 +61,15 @@ export function createRealm({ esc, send, icon, crest, onLayout }) {
     const [key, title, line] = lead();
     const first = LEAD_PART[key];
     const body = [first, ...ORDER.filter(k => k !== first)].map(k => parts[k](m, r, places, k === first)).join('');
-    const html = `<header><span class="realm-crest">${crest(state.civId)}</span><div><h2>${title}</h2><p>${line}</p></div></header>${body}`;
+    const html = `<header><span class="realm-crest">${crest(state.civId)}</span><h2>${title}</h2>
+      <span class="rl-gloss" tabindex="0" aria-describedby="realm-rule">要诀<span id="realm-rule" role="tooltip">${line}</span></span></header>${body}`;
     if (sheet.dataset.html !== html) {
       const scroll = sheet.scrollTop;
+      const reading = sheet.querySelector('.rl-gloss:focus');
       sheet.dataset.html = html;
       sheet.innerHTML = html;
       sheet.scrollTop = scroll;
+      if (reading) sheet.querySelector('.rl-gloss').focus({ preventScroll: true });
     }
   }
 
