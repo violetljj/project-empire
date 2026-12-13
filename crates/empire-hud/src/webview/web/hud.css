@@ -161,7 +161,7 @@
 :where(button, [role="button"], .cmd-btn):not(:disabled, [aria-disabled="true"]):active { translate: 0 1px; filter: brightness(.86); transition-duration: 0s; }
 /* "Reduce motion" preference from the settings menu */
 :root[data-motion="reduced"] *, :root[data-motion="reduced"] *::before, :root[data-motion="reduced"] *::after {
-  animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important;
+  animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition: none !important;
 }
 
 * { box-sizing: border-box; }
@@ -223,19 +223,13 @@ input[type="checkbox"]:not([role="switch"]):focus-visible { outline: 2px solid v
   border: 0;
 }
 
-/* ---------- Viewport & cinematic grade ---------- */
+/* ---------- Viewport ---------- */
 #viewport-root { position: relative; isolation: isolate; }
 #game-canvas, #overlay-canvas { position: absolute; inset: 0; display: block; width: 100%; height: 100%; }
 #game-canvas { touch-action: none; }
 #game-canvas.cursor-attack { cursor: crosshair !important; }
 #overlay-canvas, #selection-box { pointer-events: none; }
-#viewport-root::after {
-  content: ""; position: absolute; inset: 0; z-index: 1; pointer-events: none;
-  background:
-    linear-gradient(180deg, rgb(var(--deep-rgb) / .42) 0, transparent 130px),
-    linear-gradient(0deg, rgb(var(--deep-rgb) / .5) 0, transparent 190px),
-    radial-gradient(ellipse 85% 80% at 50% 48%, transparent 62%, rgb(var(--deep-rgb) / .5) 100%);
-}
+
 #selection-box {
   position: fixed; z-index: 4; border-radius: 2px;
   border: 1px solid var(--gold-hi); background: rgb(var(--gold-rgb) / .08);
@@ -288,15 +282,15 @@ input[type="checkbox"]:not([role="switch"]):focus-visible { outline: 2px solid v
   position: fixed; inset: 0; isolation: isolate; overflow: hidden;
   display: flex; flex-direction: column; justify-content: end;
   padding: 0 var(--scene-gutter) max(clamp(22px, 4vh, 48px), env(safe-area-inset-bottom));
-  background: #101b1d; color: #f9efd9; font-family: var(--font-sans);
+  background: #1a1c22; color: #f9efd9; font-family: var(--font-sans);
 }
 #boot-splash { z-index: 40; transition: opacity 220ms ease-out, visibility 220ms; }
 #boot-splash.done { opacity: 0; visibility: hidden; pointer-events: none; }
-.loading-art { position: absolute; z-index: -1; inset: 0; pointer-events: none; background: #28363a url('https://ui.empire/assets/ui/xuanyao-river-gate.webp') center 41% / cover no-repeat; }
+.loading-art { position: absolute; z-index: -1; inset: 0; pointer-events: none; background: #2b2f39 url('https://ui.empire/assets/ui/xuanyao-river-gate.webp') center 41% / cover no-repeat; }
 .loading-art::after {
   content: ""; position: absolute; inset: 0;
-  background: linear-gradient(to top, #081316 0%, rgb(8 19 22 / .94) 7%, rgb(8 19 22 / .67) 19%, rgb(8 19 22 / .15) 36%, transparent 51%),
-    radial-gradient(ellipse 53% 35% at 6% 85%, rgb(4 12 13 / .56), transparent 88%);
+  background: linear-gradient(to top, #14161b 0%, rgb(20 22 27 / .94) 7%, rgb(20 22 27 / .67) 19%, rgb(20 22 27 / .15) 36%, transparent 51%),
+    radial-gradient(ellipse 53% 35% at 6% 85%, rgb(8 10 14 / .56), transparent 88%);
 }
 .loading-caption { margin: 0 0 clamp(22px, 3.9vh, 46px); max-width: min(100%, 46rem); }
 .loading-title { margin: 0; color: #f8efdc; font: 700 clamp(64px, 7.6vw, 118px)/1.06 var(--font-display); letter-spacing: .055em; text-shadow: 0 2px 10px rgb(5 12 12 / .35); }
@@ -324,7 +318,7 @@ input[type="checkbox"]:not([role="switch"]):focus-visible { outline: 2px solid v
 #boot-fill { transition: width 180ms ease-out; }
 .loading-retry:not([hidden]) {
   padding: 6px 16px; border: 1px solid #ab916b; border-radius: 2px; color: #f9ebce;
-  background: #28302e; font: 600 13px/1.35 var(--font-sans); cursor: pointer;
+  background: #292c34; font: 600 13px/1.35 var(--font-sans); cursor: pointer;
 }
 .loading-retry:focus-visible { outline: 2px solid #f7d69d; outline-offset: 4px; }
 #boot-splash[data-failed="true"] .loading-reading { align-items: center; }
@@ -347,7 +341,7 @@ input[type="checkbox"]:not([role="switch"]):focus-visible { outline: 2px solid v
 :root[data-motion="reduced"] :is(#boot-splash, #boot-fill) { transition: none; }
 
 @media (prefers-reduced-motion: reduce) {
-  *, *::before, *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; }
+  *, *::before, *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition: none !important; }
 }
 
 
@@ -378,7 +372,7 @@ input[type="checkbox"]:not([role="switch"]):focus-visible { outline: 2px solid v
   --ui-battle-glass: rgb(22 20 17 / .62);
   --ui-battle-blur: blur(14px) saturate(1.12) brightness(.92);
   --ui-preview-glass: rgb(24 21 18 / .8);
-  --ui-page: linear-gradient(160deg, rgb(25 30 29 / .91), rgb(12 16 18 / .96) 75%);
+  --ui-page: linear-gradient(160deg, rgb(33 36 43 / .96), rgb(19 21 25 / .98) 75%);
   --ui-pane: rgb(255 255 255 / .034);
   --ui-input: rgb(0 0 0 / .29);
   --ui-rim: rgb(255 255 255 / .05);
@@ -640,7 +634,7 @@ body.multiplayer #top-bar :is(.speed-btn, #btn-lobby) { display: none; }
 #edict-panel button:disabled :is(strong, b, b .hud-svg) { color: var(--ui-ink-3); }
 #edict-panel button:disabled b { background: rgb(255 255 255 / .05); }
 
-@keyframes bar-in { from { opacity: 0; transform: translateY(-12px); } to { opacity: 1; transform: none; } }
+@keyframes bar-in { from { opacity: 0; } to { opacity: 1; } }
 
 /* ---------- Desktop: no surface; a shade reaches below the band's hit area ---------- */
 @media (min-width: 821px) {
@@ -752,7 +746,9 @@ body.multiplayer #top-bar :is(.speed-btn, #btn-lobby) { display: none; }
   position: relative; display: flex; align-items: flex-end; justify-content: flex-start; gap: 8px;
   width: calc(100% - var(--atlas-width) - 16px); min-width: 0;
 }
-.dock-card { position: relative; pointer-events: auto; animation: deck-rise .34s var(--ease-out); }
+/* These rectangles are also native hit regions. Keep them stationary on
+   the first frame after closing a reference sheet. */
+.dock-card { position: relative; pointer-events: auto; }
 @keyframes deck-rise { from { opacity: 0; transform: translateY(14px); } to { opacity: 1; transform: none; } }
 
 /* ---------- The panel ---------- */
@@ -1012,10 +1008,7 @@ body.multiplayer #top-bar :is(.speed-btn, #btn-lobby) { display: none; }
  * top band) and the dossier and orders are set straight onto it, divided by one fading hairline ---------- */
 @media (min-width: 821px) {
   #bottom-dock { inset: auto 24px 18px; --atlas-width: clamp(220px, 17vw, 260px); }
-  #bottom-dock::before {
-    content: ""; position: absolute; z-index: -1; left: -24px; right: -24px; bottom: -18px; height: 330px; pointer-events: none;
-    background: linear-gradient(0deg, rgb(8 8 7 / .94), rgb(8 8 7 / .84) 36%, rgb(8 8 7 / .52) 66%, rgb(8 8 7 / 0));
-  }
+
   #orders-dock:has(> #selection-panel:not([hidden])) {
     border-radius: 0; background: none; box-shadow: none; backdrop-filter: none; -webkit-backdrop-filter: none;
     text-shadow: var(--float-text);
@@ -1856,4 +1849,3 @@ button.battle-report:hover { color: var(--ui-ink); }
 }
 #cmd-tooltip > .tip-cost .cmd-cost { display: flex; flex-wrap: wrap; gap: 4px 8px; }
 #cmd-tooltip > .tip-cost .cost-item { margin: 0; padding: 0; background: none; }
-

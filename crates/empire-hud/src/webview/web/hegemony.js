@@ -79,7 +79,7 @@ export function createHegemony({ esc, send, onLayout }) {
     chip.style.setProperty('--economy', String(s.economy));
     chip.style.setProperty('--diplomacy', String(s.diplomacy));
     chip.dataset.tone = rows[0]?.relation ?? '';
-    chip.title = `霸业 · 经济 ${progress(s.economy)}% · 外交 ${progress(s.diplomacy)}%`;
+    chip.setAttribute('aria-label', `霸业 · 经济 ${progress(s.economy)}% · 外交 ${progress(s.diplomacy)}%`);
   }
 
   function renderBanner(rows) {

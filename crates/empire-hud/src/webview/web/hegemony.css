@@ -17,12 +17,12 @@
 }
 #hegemony-chip .heg-bar[data-route="diplomacy"] { align-self: start; background-size: calc(var(--diplomacy, 0) * 100%) 100%; }
 #hegemony-chip:is(:hover, :focus-visible, [aria-expanded="true"]) { outline: 0; background: var(--ui-hover); }
-#hegemony-chip[data-tone="own"] { box-shadow: inset 0 0 0 1px rgb(var(--gold-rgb) / .55); }
-#hegemony-chip[data-tone="enemy"] { box-shadow: inset 0 0 0 1px rgb(var(--ui-danger-rgb) / .6); color: var(--ui-danger-text); }
+#hegemony-chip[data-tone="own"] .heg-bar { height: 2px; }
+#hegemony-chip[data-tone="enemy"] { color: var(--ui-danger-text); }
 @media (prefers-reduced-motion: no-preference) {
   :root:not([data-motion="reduced"]) #hegemony-chip[data-tone="enemy"] { animation: heg-alarm 2.4s ease-in-out infinite; }
 }
-@keyframes heg-alarm { 50% { box-shadow: inset 0 0 0 1px rgb(var(--ui-danger-rgb) / .2), 0 0 14px rgb(var(--ui-danger-rgb) / .28); } }
+@keyframes heg-alarm { 50% { filter: drop-shadow(0 0 5px rgb(var(--ui-danger-rgb) / .68)); } }
 
 /* ---------- Banner: the nearest deadline, clickable through to the ledger ---------- */
 #hud #victory-countdown {

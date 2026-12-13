@@ -120,16 +120,24 @@ export function createMechanics({ esc, send, icon, onLayout }) {
     if (!d) { if (!deputy.hidden) toggleDeputy(false); return; }
     for (const [key] of MODULES) chip.querySelector(`[data-module="${key}"]`).classList.toggle('on', !!d[key]);
     const any = MODULES.filter(([key]) => d[key]);
-    chip.title = any.length ? `副官代管：${any.map(([, label]) => label).join('、')}` : '副官：可把经营、军事或外交交给 AI 代管';
+    chip.setAttribute('aria-description', any.length ? `代管：${any.map(([, label]) => label).join('、')}` : '可把经营、军事或外交交给 AI 代管');
     if (!deputy.hidden) renderSheet();
   }
   function renderSheet() {
     const d = state.delegation;
-    const html = `<header><h2>副官</h2><p>把一块交给 AI 副官代管，随时收回。</p></header>
-      <ul>${MODULES.map(([key, label, scope]) => `<li><button type="button" role="switch" aria-checked="${!!d[key]}" data-module="${key}">
-        <span class="deputy-name">${label}</span><span class="deputy-scope">${d[key] ? `副官代管中：${scope}` : scope}</span>
-        <i class="deputy-switch" aria-hidden="true"></i></button></li>`).join('')}</ul>`;
-    if (deputy.dataset.html !== html) { deputy.dataset.html = html; deputy.innerHTML = html; }
+    const html = `<header><h2>副官</h2></header>
+      <ul>${MODULES.map(([key, label, scope]) => `<li><button type="button" role="switch" aria-checked="${!!d[key]}" data-module="${key}"
+          aria-label="${label}" aria-describedby="scope-${key}">
+        <span class="deputy-name">${label}</span><span class="deputy-role">${d[key] ? '副官代管' : '亲自指挥'}</span>
+        <i class="deputy-switch" aria-hidden="true"></i>
+        <span class="deputy-scope" id="scope-${key}">${label} · ${scope}</span></button></li>`).join('')}</ul>
+      <p class="deputy-note">交给 AI 代管后，随时可收回。</p>`;
+    if (deputy.dataset.html !== html) {
+      const focused = deputy.querySelector('button:focus')?.dataset.module;
+      deputy.dataset.html = html;
+      deputy.innerHTML = html;
+      if (focused) deputy.querySelector(`button[data-module="${focused}"]`).focus({ preventScroll: true });
+    }
   }
   function toggleDeputy(open = deputy.hidden) {
     deputy.hidden = !open;

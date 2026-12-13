@@ -1,28 +1,96 @@
-// A local, read-only projection. Ask only on open, refresh, or when a new completion arrives.
+// A local, read-only projection. The book and command glances share this seat’s research index.
 // Preview prices are base costs; only command-card orders carry the current effective price.
 import { civName } from './court.js';
 
-export function createIndex({ send, esc, hudIcon, subjectIcon, costHtml, ages, names, roman, tps, live, onLayout }) {
+// Marks along two interrupted arcs frame only the inspected technology.
+const study = `<svg class="book-gauge" viewBox="-160 -60 320 120" fill="none" stroke="currentColor" aria-hidden="true">
+  <g stroke-width=".8">
+    <path d="M-160 0h88m144 0h88M-59 0h11m96 0h11M0 49v10M0-49v-10"/>
+    <path d="M-47-18a50 50 0 0 1 94 0M-47 18a50 50 0 0 0 94 0"/>
+  </g>
+  <circle r="55" stroke-width="3" stroke-dasharray="1 4.76"/>
+</svg>`;
+
+// A small proofreader's mark on the icon; the full wording is on the leaf
+// and on the button's accessible name. A future age needs no row of padlocks.
+const marks = {
+  '已掌握': 'M3 8l3 3 7-7',
+  '队列中': 'M8 2a6 6 0 1 1 0 12A6 6 0 1 1 8 2M8 5v3l2 1',
+  '条件未满足': 'M4 7h8v6H4zM5 7V5a3 3 0 0 1 6 0v2',
+  '缺前置': 'M4 7h8v6H4zM5 7V5a3 3 0 0 1 6 0v2',
+  '互斥': 'M4 4l8 8m0-8-8 8',
+  '本国专属': 'M2 5l3 2 3-4 3 4 3-2-2 7H4z',
+};
+
+export function createIndex({ send, esc, subjectIcon, costHtml, ages, names, roman, tps, live, onLayout }) {
   const sheet = document.getElementById('tech-index');
+
   const crest = document.getElementById('civ-crest-btn');
   const nav = sheet.querySelector('nav'), list = sheet.querySelector('.book-list');
   const page = sheet.querySelector('article'), seat = sheet.querySelector('.book-seat');
   const filter = sheet.querySelector('[data-book-site]'), menu = sheet.querySelector('#book-facilities');
+  // A floating preview does not replace the pinned detail. Its links
+  // cannot take focus. Leaving the register restores the original controls,
+  // focus order and scroll position without rebuilding either column.
+  const preview = document.createElement('article');
+  preview.className = 'book-preview';
+  preview.inert = true;
+  let hovering, dwell;
+  function unpeek() {
+    clearTimeout(dwell);
+    hovering = null;
+    preview.remove();
+  }
+  function peek(button, keyboard) {
+    if (!keyboard && button === hovering) return;
+    unpeek();
+    if (!button || !menu.hidden || button.dataset.leaf === selected) return;
+    hovering = button;
+    const open = () => {
+      detail(records.get(button.dataset.leaf), preview);
+      page.before(preview);
+    };
+    if (keyboard) open();
+    else dwell = setTimeout(open, 100);
+  }
+  list.addEventListener('pointermove', e => {
+    if (e.pointerType !== 'touch') peek(e.target.closest('button[data-leaf]'), false);
+  });
+  list.addEventListener('pointerleave', unpeek);
+  list.addEventListener('focusin', e => {
+    if (e.target.matches('button[data-leaf]:focus-visible')) peek(e.target, true);
+  });
+  list.addEventListener('focusout', unpeek);
+  list.addEventListener('scroll', () => {
+    if (hovering && !hovering.matches(':hover, :focus-visible')) unpeek();
+  });
   let site = '';
   const facilities = (open = false) => {
     menu.hidden = !open;
     filter.setAttribute('aria-expanded', String(open));
   };
   const modal = () => document.querySelector('#hud [aria-modal=true]:not([hidden])');
-  let state, chapter, selected, data, records, pending, completed, timer;
+  let state, chapter, selected, data, records, pending, completed, timer, requested;
   const close = () => {
+    unpeek();
     facilities();
     clearTimeout(timer);
     sheet.hidden = true;
     crest.setAttribute('aria-expanded', 'false');
     onLayout();
   };
+  // WebView focus can stay on a tabbed button. In that case the key comes
+  // here rather than through the host's menu shortcut. Don't also open pause.
+  document.addEventListener('keydown', e => {
+    if (sheet.hidden || modal()) return;
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      e.stopPropagation();
+      close();
+    } else if (e.key === 'F1') close();
+  }, true);
   const note = message => {
+    unpeek();
     facilities();
     filter.disabled = true;
     filter.textContent = '全部建筑';
@@ -56,30 +124,53 @@ export function createIndex({ send, esc, hudIcon, subjectIcon, costHtml, ages, n
     if (ages.indexOf(t.age) > ages.indexOf(state.age)) return '待晋升';
     if (t.blocked) return '条件未满足';
     if (t.requiresTechIds.some(id => !completed.has(id))) return '缺前置';
-    return t.unique ? '本国专属' : '';
+    return '';
   }
   const reference = id => {
     const t = records.get(id);
     return t ? `<button type="button" data-leaf="${esc(id)}">${esc(t.displayName)}${completed.has(id) ? ' ✓' : ' ›'}</button>` : '本国未收录';
   };
-  function detail(t) {
-    if (!t) { page.replaceChildren(); return; }
+  function detail(t, leaf = page) {
+    if (!t) { leaf.replaceChildren(); return; }
     const time = Math.ceil(t.researchTicks / tps);
     const group = data.techs.filter(o => o !== t && t.exclusiveGroup && o.exclusiveGroup === t.exclusiveGroup);
     const leads = data.techs.filter(o => o.requiresTechIds.includes(t.id));
     const links = (title, ids) => ids.length ? `<div class="book-links"><small>${title}</small>${ids.map(reference).join('')}</div>` : '';
-    page.innerHTML = `<div class="book-front">${subjectIcon('tech', t.id)}<div>
-        <small>${names[t.age]}${t.unique ? ' · 本国专属' : ''}</small><h3>${esc(t.displayName)}</h3>
+    const sites = t.sites.length === 1 && site ? '' : t.sites.map(esc).join('、');
+    const tags = [sites, t.unique && '本国专属', status(t)].filter(Boolean);
+    leaf.innerHTML = `<div class="book-front">
+      <div class="book-figure">${study}${subjectIcon('tech', t.id)}</div><div>
+        <h3>${esc(t.displayName)}</h3>${tags.length ? '<small>' + tags.join(' · ') + '</small>' : ''}
       </div></div>
       <p>${esc(t.description)}</p>
-      <div class="book-location">${hudIcon('home')}${t.sites.map(esc).join('、') || '已掌握'}</div>
-      <div class="book-price">基础花费 ${costHtml(t.cost, t.cost)}<span>${time} 秒</span></div>
+      <div class="book-price"><small>基础花费</small>${costHtml(t.cost, t.cost)}<span>${time} 秒</span></div>
       ${links('前置', t.requiresTechIds)}
       ${links('后续', leads.map(o => o.id))}
       ${links('互斥', group.map(o => o.id))}`;
-    page.scrollTop = 0;
+    leaf.scrollTop = 0;
+  }
+  function entry(t) {
+    const tag = status(t) || (t.unique ? '本国专属' : '');
+    const mark = marks[tag] ? `<svg data-mark="${tag}" viewBox="0 0 16 16" aria-hidden="true">
+      <path d="${marks[tag]}" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>` : '';
+    const label = [t.displayName, t.sites.join('、'), tag].filter(Boolean).map(esc).join(' · ');
+    return `<button type="button" data-leaf="${esc(t.id)}" aria-pressed="${t.id === selected}" aria-label="${label}">
+      <span>${subjectIcon('tech', t.id)}${mark}</span>${esc(t.displayName)}</button>`;
+  }
+  function register(rows) {
+    // A multi-site item is listed only once, but the filter covers every site.
+    // Keep the host's order both between and within facilities.
+    const groups = new Map();
+    for (const t of rows) {
+      const place = t.sites[0] || '已掌握';
+      if (!groups.has(place)) groups.set(place, []);
+      groups.get(place).push(t);
+    }
+    return Array.from(groups, ([place, techs]) => `<div class="book-group">
+      <div class="book-site">${esc(place)}</div><div class="book-entries">${techs.map(entry).join('')}</div></div>`).join('');
   }
   function show(scroll = false) {
+    unpeek();
     const grouped = ages.map(age => data.techs.filter(t => t.age === age && (!site || t.sites.includes(site))));
     if (!grouped[ages.indexOf(chapter)]?.length && grouped.some(set => set.length)) {
       chapter = ages[grouped.findIndex(set => set.length)];
@@ -96,11 +187,8 @@ export function createIndex({ send, esc, hudIcon, subjectIcon, costHtml, ages, n
       return `<button type="button" data-chapter="${age}" aria-pressed="${chapter === age}"${grouped[i].length ? '' : ' disabled'}>
         <b>${roman[age]}</b>${names[age]} <small>${n} / ${grouped[i].length}</small></button>`;
     }).join('');
-    list.innerHTML = rows.map(t => {
-      const tags = [t.sites[0], status(t)].filter(Boolean);
-      return `<button type="button" data-leaf="${esc(t.id)}" aria-pressed="${t === current}"${completed.has(t.id) ? ' class="learned"' : ''}>
-        ${subjectIcon('tech', t.id)}<span><strong>${esc(t.displayName)}</strong><small>${tags.map(esc).join(' · ')}</small></span></button>`;
-    }).join('') || '本时代没有可查阅的科技。';
+    list.innerHTML = (site ? `<div class="book-entries">${rows.map(entry).join('')}</div>` : register(rows))
+      || '本时代没有可查阅的科技。';
     detail(current);
     if (scroll) {
       list.scrollTop = 0;
@@ -113,6 +201,7 @@ export function createIndex({ send, esc, hudIcon, subjectIcon, costHtml, ages, n
   sheet.addEventListener('click', e => {
     const b = e.target.closest('button');
     if (!b) return;
+    unpeek();
     if (b.hasAttribute('data-book-close')) return close();
     if (b === filter) return facilities(menu.hidden);
     facilities();
@@ -142,22 +231,32 @@ export function createIndex({ send, esc, hudIcon, subjectIcon, costHtml, ages, n
     if (!sheet.hidden && !sheet.contains(e.target) && !crest.contains(e.target)) close();
   }, true);
   return {
+    // Only static descriptions are reused. Prices always come from the live order.
+    description(id) {
+      if (live && !records && !requested && sheet.hidden) {
+        requested = true;
+        send({ type: 'research_index' });
+      }
+      return records?.get(id)?.description;
+    },
     render(next, prev) {
       state = next;
+      const reset = next.playerId !== prev?.playerId || next.civId !== prev?.civId || next.tick < prev?.tick;
+      if (reset) { records = undefined; requested = false; }
       if (!sheet.hidden) {
-        if (next.playerId !== prev?.playerId || next.civId !== prev?.civId || next.tick < prev?.tick
-          || (next.outcome && !prev?.outcome)) return close();
+        if (reset || (next.outcome && !prev?.outcome)) return close();
         const last = prev?.notices?.at(-1)?.id ?? -1;
         if (next.age !== prev?.age || next.notices?.some(n => n.kind === 'research_done' && n.id > last)) request();
       }
     },
     receive(msg) {
+      const available = !msg.unavailable && msg.playerId === state?.playerId;
+      if (available) records = new Map(msg.techs.map(t => [t.id, t]));
       if (sheet.hidden) return;
       clearTimeout(timer);
-      if (msg.unavailable || msg.playerId !== state.playerId) return note('本席当前没有研究记录。');
+      if (!available) return note('本席当前没有研究记录。');
       data = msg;
       if (site && !data.techs.some(t => t.sites.includes(site))) site = '';
-      records = new Map(data.techs.map(t => [t.id, t]));
       completed = new Set(data.researchedTechIds);
       pending = new Set(data.queued);
       const seconds = Math.floor(msg.tick / tps);

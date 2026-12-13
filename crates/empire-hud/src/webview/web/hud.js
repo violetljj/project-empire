@@ -4,7 +4,7 @@
 import { createChronicle } from './chronicle.js';
 import { engraving } from './engraving.js';
 import { seal } from './heraldry.js';
-import { createCourt, civName } from './court.js';
+import { createCourt, civName, mountDial } from './court.js';
 import { createIndex } from './index-book.js';
 import { ICONS, SELECTION_ART } from './icon-data.js';
 import { createMinimap } from './minimap.js';
@@ -35,6 +35,17 @@ if (!host) {
 }
 const send = message => host?.postMessage(message);
 const $ = id => document.getElementById(id);
+
+// One 16:9 composition in logical pixels. The world and the native hit
+// rectangles stay at display resolution. Wider fields just gain space.
+let fieldScale;
+function fitField() {
+  if (!innerWidth || !innerHeight) return;
+  fieldScale = Math.min(innerWidth / 1600, innerHeight / 900);
+  $('hud').style.zoom = String(fieldScale);
+}
+fitField();
+addEventListener('resize', fitField);
 const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
 const put = (el, text) => { if (el.textContent !== text) el.textContent = text; };
 // Store long generated SVG strings outside the DOM. They are equality keys, not attributes.
@@ -57,6 +68,9 @@ const has = (set, name) => ICONS[set]?.includes(name);
 const generated = (set, name, cls) => engraving(set, name, cls) ?? ink(`/ui/generated/${set}/${name}.png`, cls);
 const CONTROL_ALIASES = { statAtk: 'sword', stopTab: 'stop' };
 const hudIcon = (key, cls = 'hud-svg') => generated('controls', CONTROL_ALIASES[key] ?? key, cls);
+for (const [id, glyph] of [['realm','ministry'], ['deputy','steward'], ['realms','realms'], ['hegemony','councilCrown']]) {
+  $(id + '-chip').insertAdjacentHTML('afterbegin', hudIcon(glyph));
+}
 const CARD = 'hud-svg field-command-icon';
 
 function subjectIcon(kind, id) {
@@ -128,9 +142,9 @@ const affordable = (cost, r) => !cost || COST_GLYPHS.every(([k]) => (cost[k] ?? 
 let state = null;
 const nameOf = id => state?.names?.[id] ?? id;
 
+const setDial = mountDial($('match-clock'));
 function renderTopBar() {
   const r = state.resources ?? {};
-  $('top-bar').classList.toggle('long-counts', COST_GLYPHS.some(([id]) => r[id] >= 10_000));
   for (const k of ['food', 'wood', 'gold', 'stone']) tickValue($(`res-${k}`), r[k] ?? 0);
   tickValue($('res-pop'), state.population, `${state.population} / ${state.populationCap}`);
   const remaining = state.populationCap - state.population;
@@ -141,7 +155,8 @@ function renderTopBar() {
   const ageIndex = AGE_ORDER.indexOf(state.age);
   document.querySelectorAll('#age-pips > i').forEach((pip, i) => pip.classList.toggle('on', i <= ageIndex));
   put($('civ-badge'), civName(state));
-  const s = Math.floor((state.tick ?? 0) / 20);
+  const s = Math.floor((state.tick ?? 0) / SIM_TPS);
+  setDial(s);
   put($('match-clock'), `${String(Math.floor(s / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`);
   renderSpeed();
 }
@@ -343,7 +358,7 @@ $('vil-build-tabs').addEventListener('click', e => {
   if (page && page !== buildPage) { buildPage = page; renderCommands(); }
 });
 
-// The command card (command-card.ts): icon tiles with the hotkey in the corner; title, state and cost
+// The command card (command-card.ts): icon tiles with short names; hotkey, state and cost
 // in the tooltip. Cancelling lives on the queue, diplomacy outside the card.
 // Kinds of order in card order; a hairline separates one kind from the next. Every way to advance the
 // age (each branch, each landmark) folds into one age tile whose chooser opens above the card, as the
@@ -359,6 +374,7 @@ function renderCommands() {
   if (ages.length) tiles.push({ age: true, kind: 'advance_age', ...ageTile(ages) });
   tiles.sort((a, b) => (GROUP[a.kind] ?? 3) - (GROUP[b.kind] ?? 3));
   $('command-panel').hidden = tiles.length === 0;
+  $('command-panel').style.setProperty('--actions', tiles.length);
   // Kinds of order sit side by side, a little apart, while a row of seven caps has room; a kind that
   // would not fit starts the next row (deck.css). A kind longer than a row wraps inside itself.
   const COLS = 7, KIND_GAP = 0.24;
@@ -380,7 +396,7 @@ function renderCommands() {
       ${key}${a.enabled ? '' : ' aria-disabled="true"'}${a.hotkey && a.enabled ? ` aria-keyshortcuts="${esc(a.hotkey)}"` : ''} aria-label="${esc(a.label)}">
       <span class="cmd-icon-frame">${a.age ? subjectIcon('age', a.target) : commandIcon(a)}</span><span class="cmd-btn-title">${esc(a.label.replace(/^(建造|训练|研究|晋升)(?=.)/, '').replace(/^设置集结点$/, '集结点'))}</span>${mechanicCaption(a) ? `<span class="cmd-caption" aria-hidden="true">${mechanicCaption(a)}</span>` : ''}</button>`;
   }).join(''));
-  if (tipButton && !tipButton.isConnected) hideTip();
+  if (tipButton) showTip(tipButton);
   if (!ages.length) closeAgeChooser();
   else if (!$('age-chooser').hidden) renderAgeChooser();
 }
@@ -415,9 +431,7 @@ function openAgeChooser(tile) {
   renderAgeChooser();
   hideTip();
   chooser.hidden = false;
-  const box = chooser.getBoundingClientRect();
-  chooser.style.left = `${Math.max(8, Math.min(innerWidth - box.width - 8, tile.getBoundingClientRect().left - 12))}px`;
-  chooser.style.top = `${Math.max(8, $('orders-dock').getBoundingClientRect().top - box.height - 10)}px`;
+  placeAbove(chooser, tile, $('orders-dock'));
   tile.classList.add('active');
 }
 function closeAgeChooser() {
@@ -429,26 +443,54 @@ function closeAgeChooser() {
 const tooltip = $('cmd-tooltip');
 let tipButton;
 function hideTip() {
+  tipButton?.removeAttribute('aria-describedby');
   tipButton = null;
   tooltip.classList.add('hidden');
 }
 function showTip(button) {
+  if (!button.isConnected || !$('age-chooser').hidden || !$('tech-index').hidden || state?.matchEnded) return hideTip();
   const ages = (state?.actions ?? []).filter(a => a.kind === 'advance_age');
   const action = button.hasAttribute('data-age-open') ? ages.length && ageTile(ages)
     : (state?.actions ?? []).find(a => a.id === button.dataset.id);
-  if (!action || !$('age-chooser').hidden) return hideTip();
-  tipButton = button;
+  if (!action) return hideTip();
+  const moved = tipButton !== button;
+  if (moved) {
+    tipButton?.removeAttribute('aria-describedby');
+    tipButton = button;
+    button.setAttribute('aria-describedby', tooltip.id);
+  }
+  const effect = action.kind === 'research' && book.description(commandSubject(action)?.id);
   const key = action.hotkey && action.enabled ? `<kbd class="cmd-tip-key">${esc(action.hotkey)}</kbd>` : '';
-  const cost = action.cost ? `<div class="tip-cost"><span>花费</span>${costHtml(action.cost, state.resources)}</div>` : '';
+  const price = costHtml(action.cost, state.resources);
+  const cost = price ? `<div class="tip-cost">${price}</div>` : '';
+  const description = effect ? `<div class="tip-desc">${esc(effect)}</div>` : '';
   const why = action.enabled ? '' : `<div class="tip-desc">${shortfall(action.cost) || '条件未满足'}</div>`;
-  tooltip.innerHTML = `${key}<strong>${esc(action.label)}</strong>${why}${cost}`;
+  const changed = putHtml(tooltip, `${key}<strong>${esc(action.label)}</strong>${description}${why}${cost}`);
+  if (!changed && !moved) return;
   tooltip.classList.remove('hidden');
-  const bounds = tooltip.getBoundingClientRect();
-  tooltip.style.left = `${Math.max(8, Math.min(innerWidth - bounds.width - 8, button.getBoundingClientRect().left))}px`;
-  tooltip.style.top = `${Math.max(8, $('orders-dock').getBoundingClientRect().top - bounds.height - 7)}px`;
+  placeAbove(tooltip, button, $('command-panel'));
 }
-$('command-grid').addEventListener('mouseover', e => { const b = e.target.closest('.cmd-btn'); if (b) showTip(b); });
-$('command-grid').addEventListener('mouseleave', hideTip);
+// Keep the centre of a preview on the button even as its text changes.
+function placeAbove(panel, button, row) {
+  const anchor = button.getBoundingClientRect();
+  const x = (anchor.left + anchor.width / 2) / fieldScale - panel.offsetWidth / 2;
+  const y = row.getBoundingClientRect().top / fieldScale - panel.offsetHeight - 10;
+  panel.style.left = Math.max(8, Math.min(innerWidth / fieldScale - panel.offsetWidth - 8, x)) + 'px';
+  panel.style.top = Math.max(8, y) + 'px';
+}
+const card = $('command-grid');
+card.addEventListener('mouseover', e => {
+  const button = e.target.closest('.cmd-btn');
+  if (button) showTip(button); else hideTip();
+});
+card.addEventListener('focusin', e => {
+  if (e.target.matches('.cmd-btn:focus-visible')) showTip(e.target);
+});
+card.addEventListener('focusout', hideTip);
+card.addEventListener('mouseleave', hideTip);
+window.addEventListener('blur', hideTip);
+window.addEventListener('resize', hideTip);
+document.addEventListener('keydown', e => { if (e.key === 'Escape') hideTip(); });
 
 const onOrder = e => {
   const age = e.target.closest('[data-age-open]');
@@ -465,9 +507,24 @@ $('age-chooser').addEventListener('click', onOrder);
 $('idle-rail').addEventListener('click', onOrder);
 
 // ── Idle rail (hud-controller.ts updateIdleCount): the count on each button, lit while anyone waits ──
+// Keep the hover path open across any special measures below population.
+const population = $('res-pop').closest('.population');
+const citizens = population.closest('.citizens');
+population.addEventListener('pointerenter', () => citizens.classList.add('inspect-idle'));
+citizens.addEventListener('pointerleave', () => citizens.classList.remove('inspect-idle'));
+population.addEventListener('focus', () => {
+  if (population.matches(':focus-visible')) citizens.classList.add('tab-idle');
+});
+citizens.addEventListener('focusout', e => {
+  if (e.relatedTarget !== population && !$('idle-rail').contains(e.relatedTarget)) {
+    citizens.classList.remove('tab-idle');
+  }
+});
+
 function renderIdle() {
   const rail = $('idle-rail');
   rail.hidden = !state.idle;
+  population.tabIndex = rail.hidden ? -1 : 0;
   if (!state.idle) return;
   for (const [id, count] of [['vil', state.idle.villagers], ['mil', state.idle.military]]) {
     const button = $(`btn-idle-${id}`);
@@ -551,14 +608,20 @@ if (host) {
     if (e.data?.type === 'map' || e.data?.type === 'chart') {
       minimap.receive(e.data);
       // A generated map's name is an id and seed; the atlas then keeps its own title.
-      if (e.data.type === 'map') put($('map-name'), /[一-鿿]/.test(e.data.name ?? '') ? e.data.name : '战场舆图');
+      if (e.data.type === 'map') {
+        const name = /[一-鿿]/.test(e.data.name ?? '') ? e.data.name : '战场舆图';
+        putHtml($('map-name'), esc(name).replace(/(\s+#\d+)$/, '<span>$1</span>'));
+      }
     } else if (e.data?.type === 'state') { minimap.setPlayer(e.data.playerId); render(e.data); }
     else if (e.data?.type === 'marquee') drawMarquee(e.data.rect);
-    else if (e.data?.type === 'research_index') book.receive(e.data);
-    else if (e.data?.type === 'ui' && book.shortcut(e.data.action)) return;
+    else if (e.data?.type === 'research_index') {
+      book.receive(e.data);
+      if (tipButton) showTip(tipButton);
+    }
+    else if (e.data?.type === 'ui' && book.shortcut(e.data.action)) { hideTip(); return; }
     else if (e.data?.type === 'ui' && e.data.action === 'build_category') cycleBuildPage();
     else if (e.data?.type === 'ui' || e.data?.type === 'graphics' || e.data?.type === 'settings') session.receive(e.data);
-    else if (e.data?.type === 'blur') document.activeElement?.blur();
+    else if (e.data?.type === 'blur') { hideTip(); document.activeElement?.blur(); }
     // A press on the battlefield never reaches the page: it stands in as an outside press for every sheet
     // that closes on one (realms, hegemony, ages, deputies).
     else if (e.data?.type === 'field') document.body.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }));

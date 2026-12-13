@@ -6,20 +6,21 @@
 // marks, view, fog?, neutral?, memory?}; setRegions(state.regions) with owners and capture progress. Out: {type:'jump', x, y} in tiles; a right click sends {type:'order', x, y, queue}
 // (queue with Shift) to move the selection there, and rings the spot.
 
-// Atlas pigments (minimap.ts ATLAS_INK), in chart.rs TERRAIN order.
-const PIGMENTS = [[107, 122, 105], [129, 144, 119], [145, 130, 111], [176, 158, 124], [126, 129, 117],
-  [202, 209, 202], [83, 124, 136], [62, 102, 121]];
-// The indigo scene palette's chart inks (scene-palette.ts).
-const PAPER = '#0c0e11', UNKNOWN = [20, 29, 39], MEMORY_LIFT = [24, 25, 29], OUTLINE = '#0c0e11';
-const FRUSTUM_SHADOW = 'rgba(5,6,8,0.85)';
-const TEAM = ['#2b6cb0', '#c53030', '#2f855a', '#d69e2e', '#00a3c4', '#805ad5', '#718096', '#dd6b20'];
+// Coastal blues, pale rock and slate. Team colours stay distinct from the ground.
+const PIGMENTS = [[113, 125, 129], [135, 146, 148], [155, 143, 127], [182, 169, 143], [149, 151, 151],
+  [211, 221, 227], [60, 100, 132], [32, 62, 95]];
+const MEMORY_LIFT = [12, 18, 27], OUTLINE = '#060c1ade';
+const FRUSTUM_SHADOW = '#030610b3';
+const TEAM = ['#69bdff', '#ff554c', '#5be6ae', '#ffdb66', '#49efff', '#b687ff', '#eeeefa', '#ff9643'];
 const RESOURCE_INK = { gold_mine: ['#f4cb66', 2.7], stone_mine: ['#d7d5c2', 2.5], berry_bush: ['#a2554c', 1.7],
   relic: ['#ffe2a4', 2.5], sheep: ['#eee2b7', 1.4], deer: ['#9e6a42', 1.4] };
-const NEUTRAL_INK = ['#42624f', 1.15];
+const NEUTRAL_INK = ['#354950', 1.25];
+const diamond = matchMedia('(min-width: 821px)');
+const keep = new Path2D('M-5 -4h2v2h2v-3h2v3h2v-2h2v4l-1 1v3h-3v-3h-2v3h-3v-3l-1-1Z');
 
 export function createMinimap(canvas, send) {
-  const ctx = canvas.getContext('2d', { alpha: false });
-  const terrain = document.createElement('canvas').getContext('2d', { alpha: false });
+  const ctx = canvas.getContext('2d');
+  const terrain = document.createElement('canvas').getContext('2d');
   let map = null, inks = null, fog = '', image = null;
   let marks = [], neutral = [], memory = [], view = null, playerId = 0;
   let width = 1, height = 1, scale = 1, offsetX = 0, offsetY = 0;
@@ -33,15 +34,13 @@ export function createMinimap(canvas, send) {
   function bake() {
     const n = map.w * map.h;
     inks = [new Uint32Array(n), new Uint32Array(n), new Uint32Array(n)];
-    const pack = (r, g, b) => (255 << 24) | (clamp(b) << 16) | (clamp(g) << 8) | clamp(r);
+    const pack = (r, g, b, alpha = 255) => (alpha << 24) | (clamp(b) << 16) | (clamp(g) << 8) | clamp(r);
     for (let i = 0; i < n; i++) {
       const x = i % map.w, y = Math.floor(i / map.w);
       const grain = ((x * 13 + y * 7 + x * y * 3) % 9) * .28 - 1;
-      // A survey grid only in uncharted water and land. It uses coordinates
-      // alone and disappears as the real terrain is revealed.
-      const rule = x % 12 === 0 || y % 12 === 0 ? 9 : 0;
-      const paper = grain + rule + 2 * Math.cos(x * 0.13 + Math.sin(y * 0.15));
-      inks[0][i] = pack(UNKNOWN[0] + paper, UNKNOWN[1] + paper, UNKNOWN[2] + paper);
+      // Never sample the ground (even height or a neighbouring tile) for unknown ink.
+      const mist = grain + 2 * Math.cos(x * .12 + Math.sin(y * .15));
+      inks[0][i] = pack(10 + mist, 19 + mist, 34 + mist, 187);
       const [r, g, b] = PIGMENTS[Number(map.terrain[i])] ?? PIGMENTS[0];
       const relief = grain + Math.min(21, (parseInt(map.elevation[i], 36) - 1) * 3.2);
       inks[2][i] = pack(r + relief, g + relief, b + relief);
@@ -58,9 +57,12 @@ export function createMinimap(canvas, send) {
   }
 
   function resize() {
-    width = Math.max(1, canvas.clientWidth);
-    height = Math.max(1, canvas.clientHeight);
-    const dpr = Math.min(devicePixelRatio || 1, 2);
+    // Retain the last projection while a reference sheet hides the dock.
+    if (!canvas.clientWidth || !canvas.clientHeight) return;
+    width = canvas.clientWidth;
+    height = canvas.clientHeight;
+    // Supersample the tiny projected marks even at 100% desktop scaling.
+    const dpr = 2;
     canvas.width = Math.round(width * dpr);
     canvas.height = Math.round(height * dpr);
     if (map) {
@@ -74,8 +76,7 @@ export function createMinimap(canvas, send) {
 
   function draw() {
     ctx.setTransform(canvas.width / width, 0, 0, canvas.height / height, 0, 0);
-    ctx.fillStyle = PAPER;
-    ctx.fillRect(0, 0, width, height);
+    ctx.clearRect(0, 0, width, height);
     if (!map) return;
     ctx.translate(offsetX, offsetY);
     ctx.save();
@@ -84,9 +85,7 @@ export function createMinimap(canvas, send) {
     ctx.clip();
     ctx.imageSmoothingEnabled = true;
     ctx.imageSmoothingQuality = 'high';
-    if (scale > 1.3) ctx.filter = 'blur(.7px)';
     ctx.drawImage(terrain.canvas, 0, 0, map.w * scale, map.h * scale);
-    ctx.filter = 'none';
     drawRegions();
     drawNeutral();
     drawMemory();
@@ -95,6 +94,7 @@ export function createMinimap(canvas, send) {
     ctx.restore();
     if (view) drawView();
     if (pings.length) drawPings();
+    if (focus) drawLens();
   }
 
   // Region borders: every tile edge between two different regions, traced once in tiles.
@@ -192,20 +192,39 @@ export function createMinimap(canvas, send) {
     }
     ctx.globalAlpha = 1;
   }
-  // Seat-owned marks (minimap-ink.ts markerSize): buildings as squares sized by footprint, units as dots;
-  // each set on a dark rim so it reads over any ground.
+  // Buildings, moving units and the home keep have distinct silhouettes.
   function drawSeats() {
+    const dot = Math.min(1.65, Math.max(1.18, scale * .7));
     for (let i = 0; i < marks.length; i += 5) {
       const x = marks[i] / 10 * scale, y = marks[i + 1] / 10 * scale, owner = marks[i + 2];
-      const building = marks[i + 3] >= 8;
-      const size = building ? Math.max(3.6, Math.min(9.2, marks[i + 3] / 10 * scale * 1.1)) : 2.8;
-      ctx.fillStyle = OUTLINE;
-      if (building) ctx.fillRect(x - size / 2 - .8, y - size / 2 - .8, size + 1.6, size + 1.6);
-      else { ctx.beginPath(); ctx.arc(x, y, size / 2 + .8, 0, Math.PI * 2); ctx.fill(); }
-      ctx.fillStyle = TEAM[owner % 8] ?? '#ccc';
-      if (building) ctx.fillRect(x - size / 2, y - size / 2, size, size);
-      else { ctx.beginPath(); ctx.arc(x, y, size / 2, 0, Math.PI * 2); ctx.fill(); }
+      const radius = marks[i + 3];
+      ctx.beginPath();
+      if (radius >= 8) {
+        const side = Math.max(2.9, Math.min(8, radius / 10 * scale));
+        ctx.rect(x - side / 2, y - side / 2, side, side);
+      } else ctx.arc(x, y, dot, 0, Math.PI * 2);
+      ctx.lineWidth = 1.55;
+      ctx.strokeStyle = OUTLINE;
+      ctx.stroke();
+      ctx.fillStyle = TEAM[owner % 8] ?? '#fff';
+      ctx.fill();
     }
+    const site = home();
+    if (!site) return;
+    // Undo the field's pitch for the white keep, not for the coordinate it marks.
+    ctx.save();
+    ctx.translate(site[0] * scale, site[1] * scale);
+    if (diamond.matches) {
+      ctx.rotate(-Math.PI / 4);
+      ctx.scale(1, 5 / 3);
+    }
+    ctx.lineWidth = 2.6;
+    ctx.lineJoin = 'round';
+    ctx.strokeStyle = '#061123';
+    ctx.stroke(keep);
+    ctx.fillStyle = 'white';
+    ctx.fill(keep);
+    ctx.restore();
   }
   // The camera's footprint (minimap-cartography.ts paintAtlasViewport): a faint quad with bright corners.
   function drawView() {
@@ -214,11 +233,13 @@ export function createMinimap(canvas, send) {
     ctx.moveTo(...p(0));
     for (let i = 1; i < 4; i++) ctx.lineTo(...p(i));
     ctx.closePath();
-    ctx.lineWidth = 2.4;
-    ctx.strokeStyle = 'rgb(15 16 17 / .64)';
+    ctx.fillStyle = '#e3f5ff0e';
+    ctx.fill();
+    ctx.lineWidth = 2;
+    ctx.strokeStyle = '#04081888';
     ctx.stroke();
-    ctx.lineWidth = 1.35;
-    ctx.strokeStyle = 'rgb(252 243 220 / .82)';
+    ctx.lineWidth = 1.1;
+    ctx.strokeStyle = '#ffffffb5';
     ctx.stroke();
     ctx.beginPath();
     for (let i = 0; i < 4; i++) {
@@ -235,18 +256,74 @@ export function createMinimap(canvas, send) {
     ctx.strokeStyle = FRUSTUM_SHADOW;
     ctx.stroke();
     ctx.lineWidth = 1.7;
-    ctx.strokeStyle = '#fff4cd';
+    ctx.strokeStyle = '#fff';
     ctx.stroke();
   }
 
-  // Click or drag to move the camera; offsetX/Y are in the canvas's own box, so the CSS diamond is free.
+  // A non-interactive lens reads only the already fogged chart. No second world
+  // render, no shifting the click target on hover or during a drag.
+  const lens = document.createElement('canvas');
+  lens.className = 'map-lens';
+  lens.setAttribute('aria-hidden', 'true');
+  lens.width = lens.height = 300;
+  canvas.parentElement.append(lens);
+  const optic = lens.getContext('2d');
+  let focus = null, pending = 0;
+  function drawLens() {
+    if (!focus) return;
+    optic.setTransform(1, 0, 0, 1, 0, 0);
+    optic.fillStyle = '#070f1d';
+    optic.fillRect(0, 0, 300, 300);
+    optic.save();
+    optic.translate(150, 150);
+    optic.scale(2.6, 2.6 * .6);
+    optic.rotate(Math.PI / 4);
+    optic.drawImage(canvas, -focus.x, -focus.y, width, height);
+    optic.restore();
+    optic.strokeStyle = '#ffffffee';
+    optic.lineWidth = 2;
+    optic.beginPath();
+    optic.translate(150, 150);
+    for (let i = 0; i < 4; i++) {
+      optic.moveTo(0, 25);
+      optic.lineTo(0, 37);
+      optic.rotate(Math.PI / 2);
+    }
+    optic.stroke();
+  }
+  canvas.addEventListener('pointermove', e => {
+    if (!map || !lens.offsetWidth || e.pointerType !== 'mouse') return;
+    focus = position(e);
+    if (!pending) pending = requestAnimationFrame(() => {
+      pending = 0;
+      drawLens();
+      if (focus) lens.classList.add('reading');
+    });
+  });
+  canvas.addEventListener('pointerleave', () => {
+    focus = null;
+    lens.classList.remove('reading');
+  });
+
+  // Invert the projection in viewport coordinates. CSS zoom and OS scale
+  // affect the rectangle and the pointer equally, including captured drags.
+  function position(e) {
+    const rect = canvas.getBoundingClientRect();
+    const u = (e.clientX - rect.left) / rect.width;
+    const v = (e.clientY - rect.top) / rect.height;
+    return diamond.matches
+      ? { x: (v + u - .5) * width, y: (v - u + .5) * height }
+      : { x: u * width, y: v * height };
+  }
+  function tile(e) {
+    const point = position(e);
+    return {
+      x: Math.max(0, Math.min(map.w, (point.x - offsetX) / scale)),
+      y: Math.max(0, Math.min(map.h, (point.y - offsetY) / scale)),
+    };
+  }
   let dragging = null;
-  const jump = e => {
-    if (!map) return;
-    const x = Math.max(0, Math.min(map.w, (e.offsetX - offsetX) / scale));
-    const y = Math.max(0, Math.min(map.h, (e.offsetY - offsetY) / scale));
-    send({ type: 'jump', x, y });
-  };
+  const jump = e => { if (map) send({ type: 'jump', ...tile(e) }); };
   canvas.addEventListener('pointerdown', e => {
     if (e.button !== 0 || dragging !== null) return;
     dragging = e.pointerId;
@@ -257,8 +334,7 @@ export function createMinimap(canvas, send) {
   canvas.addEventListener('contextmenu', e => e.preventDefault());
   canvas.addEventListener('pointerdown', e => {
     if (e.button !== 2 || !map) return;
-    const x = Math.max(0, Math.min(map.w, (e.offsetX - offsetX) / scale));
-    const y = Math.max(0, Math.min(map.h, (e.offsetY - offsetY) / scale));
+    const { x, y } = tile(e);
     send({ type: 'order', x, y, queue: e.shiftKey });
     pings.push({ x, y, at: performance.now() });
     if (pings.length === 1) requestAnimationFrame(ring);
@@ -280,12 +356,21 @@ export function createMinimap(canvas, send) {
         ctx.beginPath();
         ctx.arc(p.x * scale, p.y * scale, 2 + k * 9, 0, Math.PI * 2);
         ctx.lineWidth = 1.4;
-        ctx.strokeStyle = `rgb(242 220 166 / ${(1 - k) * .95})`;
+        ctx.strokeStyle = `rgb(255 255 255 / ${(1 - k) * .95})`;
         ctx.stroke();
       }
     }
   }
   canvas.addEventListener('lostpointercapture', e => { if (dragging === e.pointerId) dragging = null; });
+
+  function home() {
+    const tc = map?.models.indexOf('town_center') ?? -1;
+    if (tc === -1) return null;
+    for (let i = 0; i < marks.length; i += 5) {
+      if (marks[i + 2] === playerId && marks[i + 4] === tc) return [marks[i] / 10, marks[i + 1] / 10];
+    }
+    return null;
+  }
 
   return {
     receive(message) {
@@ -314,13 +399,7 @@ export function createMinimap(canvas, send) {
       if (map) paintTint();
     },
     // The local town centre's tile position, for the back-home button.
-    home() {
-      const tc = map?.models.indexOf('town_center') ?? -1;
-      for (let i = 0; i < marks.length; i += 5) {
-        if (marks[i + 2] === playerId && marks[i + 4] === tc) return [marks[i] / 10, marks[i + 1] / 10];
-      }
-      return null;
-    },
+    home,
     name: () => map?.name ?? '',
   };
 }

@@ -48,11 +48,11 @@ export function createParts({ esc, names }) {
       <em>${[c.gatherBonusBps && `采集 ${pct(c.gatherBonusBps)}`, c.productionBonusBps && `生产 ${pct(c.productionBonusBps)}`].filter(Boolean).join('，')}</em></li>`).join('');
     const officials = m.officials ?? [];
     const tax = officials.reduce((n, o) => n + o.taxCollected, 0);
-    const levy = `每 ${clock(rule.taxIntervalTicks)} 按坊收税：每座建筑 ${rule.taxPerBuilding} 金，每成一组再加 ${rule.taxPerCombination} 金。`;
+    const levy = `每 ${clock(rule.taxIntervalTicks)} 收税 · 每座建筑 ${rule.taxPerBuilding} 金，每组另加 ${rule.taxPerCombination} 金`;
     return `<section class="rl-sec${lead ? ' lead' : ''}">${head('坊区', `成坊 <b>${done}</b> / ${list.length}`)}
       ${map || `<p class="rl-quiet">还没有坊。在同一个 ${size} 格方块内凑齐下面任一组建筑，即可成坊。</p>`}
       <ul class="rl-legend">${legend}</ul>
-      <p class="rl-line">巡坊官吏 <b>${officials.filter(o => o.targetEntityId != null).length} / ${officials.length}</b> 名在岗，已收税 <b>${fmt(tax)}</b> 金。${officials.length ? '' : '训练官吏后才会收税。'}</p>
+      <p class="rl-line">官吏在岗 <b>${officials.filter(o => o.targetEntityId != null).length} / ${officials.length}</b>　累计收税 <b>${fmt(tax)}</b> 金${officials.length ? '' : ' · 先训练官吏'}</p>
       <p class="rl-foot">${levy}</p></section>`;
   }
 
@@ -80,7 +80,7 @@ export function createParts({ esc, names }) {
     return `<section class="rl-sec${lead ? ' lead' : ''}">${head('雇佣市场', `第 ${market.round + 1} 轮 · ${clock(market.ticksUntilRefresh)} 后换约`)}
       <div class="rl-refresh" style="--left:${(market.ticksUntilRefresh / period).toFixed(3)}"></div>
       ${cards ? `<ul class="rl-contracts">${cards}</ul>` : '<p class="rl-quiet">市场完工后开始挂出契约。</p>'}
-      <p class="rl-foot">选中市场即可雇佣，契约到时整批更换。</p></section>`;
+      <p class="rl-foot">选中市场雇佣，契约到期整批更换。</p></section>`;
   }
 
   // ── 霜狼: fame, the hero's price, landings ───────────────────────────────────────────────────────
@@ -196,11 +196,11 @@ export function createParts({ esc, names }) {
       <em data-tone="${FOUNDRY[f.status]?.[1] ?? 'warn'}">${FOUNDRY[f.status]?.[0] ?? esc(f.status)}${f.connectedArmory ? '' : ' · 未连军械坊'}</em><b>矿 ${f.ore} · 械 ${f.arms}</b></button></li>`).join('');
     const tracks = rails.map(x => `<li><button type="button"${jump(places, x.buildingId)}><span>木轨</span>
       <em data-tone="${RAIL[x.status]?.[1] ?? 'warn'}">${RAIL[x.status]?.[0] ?? esc(x.status)}</em><b>载矿 ${x.cargo}</b></button></li>`).join('');
-    return `<section class="rl-sec${lead ? ' lead' : ''}">${head('加工链', `存 ${fmt(c.arms)} 甲械`)}
+    return `<section class="rl-sec${lead ? ' lead' : ''}">${head('加工链')}
       <ol class="rl-line-diagram">${line}</ol>
       <dl class="rl-stats">${stat('出炉', fmt(c.produced))}${stat('入库', fmt(c.delivered))}${stat('耗用', fmt(c.spent))}${stat('换装', fmt(c.refitted))}</dl>
       ${furnaces || tracks ? `<ul class="rl-rows">${furnaces}${tracks}</ul>` : ''}
-      <p class="rl-foot">木轨要逐格相连，斜角不通。接通矿脉后自动配车。行会军械坊要和炉坊共边，甲械才能入库。</p></section>`;
+      <p class="rl-foot">木轨逐格相连，斜角不通。接通矿脉即配车。行会军械坊须与炉坊共边，甲械才能入库。</p></section>`;
   }
 
   function workshop(m, r) {

@@ -6,7 +6,7 @@
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self' 'unsafe-inline'; script-src 'self'; img-src 'self' https://ui.empire https://hud.empire data:; font-src 'self' https://ui.empire; connect-src 'self'">
 <title>代号：帝国 · 遭遇战</title>
 <!--
-  The skirmish lobby (the war table): the selected relief takes centre stage, its name stands down the left edge,
+  The skirmish lobby: a full-bleed landscape and a separate civilisation stage,
   and the standards on the right group seats by team. It speaks the WinForms picker's protocol (lobby.rs),
   so it can replace it without touching the host:
   In:  {type:'lobby', maps:[{id, displayName, question, sizes:[{seats, sizeTiles, teamSize?}]}],
@@ -24,17 +24,24 @@
   <div class="plates" aria-hidden="true"><img class="plate" alt=""><img class="plate" alt=""></div>
 
   <nav class="modes" aria-label="模式">
-    <span class="brand" aria-hidden="true"></span>
+    <svg aria-hidden="true" class="brand" viewBox="0 0 48 48" fill="currentColor">
+      <path d="M24 1 28 8 24 12 20 8ZM4 11 16 19V34L10 30V22L4 18Zm40 0L32 19V34L38 30V22L44 18ZM24 15 28 19V37L24 41 20 37V19Z"/>
+      <path stroke="currentColor" stroke-width="1.4" fill="none" d="M4 24v8l20 14 20-14v-8"/>
+    </svg>
     <span class="mode" aria-current="page">遭遇战</span>
     <button type="button" class="mode" id="lan" title="建房或加入局域网对局">局域网
       <svg viewBox="0 0 18 18" aria-hidden="true"><path d="M3 15 14 4M5 4h9v9"/></svg>
     </button>
+    <button type="button" id="leave" class="quiet">
+      <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5">
+        <path d="M14 7V3H4v18h10v-4M9 12h13m-5-5 5 5-5 5"/>
+      </svg>退出</button>
   </nav>
 
   <section class="field" aria-live="polite">
+    <p id="map-question"></p>
     <h1 id="map-name"></h1>
     <div class="field-note">
-      <p id="map-question"></p>
       <div class="sizes" role="radiogroup" aria-label="人数"></div>
     </div>
   </section>
@@ -62,18 +69,17 @@
       </button>
     </div>
     <div class="go">
-      <button type="button" id="leave" class="quiet">退出</button>
       <button type="button" id="start" class="start">
-        <svg aria-hidden="true" viewBox="0 0 36 36" fill="currentColor">
-          <path d="M6 5a2 2 0 1 1 3 1.72V32H7V6.72A2 2 0 0 1 6 5Zm5 1C18 1 21 11 33 6l-5 7 5 5c-10 5-16-5-22 0z"/>
-          <path d="M11 20c6-4 11 4 17 2l-5 6c-5-1-8-6-12-3z"/>
-        </svg>
         <span>开战</span>
+        <svg aria-hidden="true" viewBox="0 0 44 20" stroke="currentColor" fill="none" stroke-width="1.6">
+          <path d="M1 10h40M32 1l9 9-9 9"/>
+        </svg>
       </button>
     </div>
   </footer>
 
   <div id="picker" class="picker" role="dialog" aria-modal="true" aria-labelledby="picker-title" hidden>
+    <div class="theatre" aria-hidden="true"></div>
     <div class="picker-sheet">
       <h2 class="picker-title" id="picker-title"></h2>
       <button type="button" id="close-picker" aria-label="关闭文明选择" title="关闭（Esc）">

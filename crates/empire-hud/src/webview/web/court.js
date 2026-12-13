@@ -12,6 +12,29 @@ function enamel(id) {
   root.style.setProperty('--court-rgb', channels.join(' '));
   document.getElementById('civ-crest-slot').innerHTML = seal(id, 36);
 }
+// The simulated clock drives the arc. Pause, speed changes and loading a
+// save need no separate animation loop or wall time.
+export function mountDial(clock) {
+  const angle = i => 68 - i * 136 / 60;
+  const arc = 'M-72.32 9.22A78 78 0 0 0 72.32 9.22';
+  const strokes = Array.from({ length: 61 }, (_, i) =>
+    `<path transform="rotate(${angle(i)} 0 -20)" d="M0 60v${i % 5 ? 2 : 5}" opacity="${i % 5 ? .29 : .7}"/>`
+  ).join('');
+  clock.insertAdjacentHTML('beforebegin', `<svg class="minute-scale" aria-hidden="true" viewBox="-80 0 160 68" fill="none">
+    <g stroke="#d6e1ef">${strokes}<path d="${arc}" opacity=".35"/></g>
+    <path class="sweep" d="${arc}" pathLength="60" stroke="#fff" stroke-width="1.25"/>
+    <path class="needle" d="M0 53l3 5-3 5-3-5Z" fill="#fff"/>
+  </svg>`);
+  const dial = clock.previousElementSibling;
+  const sweep = dial.querySelector('.sweep'), needle = dial.querySelector('.needle');
+  let second;
+  return elapsed => {
+    if (second === elapsed % 60) return;
+    second = elapsed % 60;
+    sweep.setAttribute('stroke-dasharray', `${second} 60`);
+    needle.setAttribute('transform', `rotate(${angle(second)} 0 -20)`);
+  };
+}
 
 export function createCourt({ ages, roman, names }) {
   const notice = document.getElementById('age-proclamation');

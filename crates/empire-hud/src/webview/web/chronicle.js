@@ -1,6 +1,5 @@
 // The last page of a campaign. The host owns the result and the totals; there
 // is no invented score, rank, comparison to hidden opponents or animated counter.
-import { seal } from './heraldry.js';
 import { civName } from './court.js';
 
 const REASON = {
@@ -43,25 +42,24 @@ export function createChronicle({ put, putHtml, onOrder, tps, onLayout }) {
   const front = document.createElement('header');
   front.className = 'chronicle-front';
   title.before(front);
-  front.innerHTML = '<span class="chronicle-seal"></span><span class="chronicle-scribe"></span>';
+  front.innerHTML = `<div class="chronicle-line">
+    <span class="chronicle-scribe"></span>
+    <span class="chronicle-place"></span>
+    <time title="对局时长"></time>
+  </div>`;
   front.append(title, reason);
   const stats = document.createElement('div');
   stats.className = 'chronicle-stats';
   ledger.before(stats);
   stats.append(ledger);
-  ledger.insertAdjacentHTML('afterend', '<dl class="chronicle-stores" aria-label="各项采集量"></dl>');
-  const actions = panel.querySelector('.match-end-actions');
-  actions.insertAdjacentHTML('afterbegin', `<div class="chronicle-line">
-    <span class="chronicle-place"></span><span>历时 <time></time></span>
-  </div>`);
-  // The chart can arrive after the final frozen snapshot, so copy the caption
-  // when its text changes. The host appends the seed to generated map names.
-  const map = $('map-name'), place = actions.querySelector('.chronicle-place');
+  ledger.insertAdjacentHTML('afterend', '<dl class="chronicle-stores" id="chronicle-stores" aria-label="各项采集量"></dl>');
+  // The map caption can arrive after the last simulation snapshot.
+  const map = $('map-name'), place = front.querySelector('.chronicle-place');
   const caption = () => put(place, map.textContent.replace(/\s*#\d+$/, '').trim());
   new MutationObserver(caption).observe(map, { childList: true });
   caption();
-  const die = front.querySelector('.chronicle-seal'), scribe = panel.querySelector('.chronicle-scribe');
-  const time = actions.querySelector('time'), stores = stats.querySelector('.chronicle-stores');
+  const scribe = front.querySelector('.chronicle-scribe'), time = front.querySelector('time');
+  const stores = stats.querySelector('.chronicle-stores');
   let lastTotals;
   function writeTotals(summary) {
     const collected = summary?.resourcesCollected;
@@ -71,10 +69,10 @@ export function createChronicle({ put, putHtml, onOrder, tps, onLayout }) {
     if (lastTotals === key) return;
     lastTotals = key;
     const total = amounts.every(Number.isFinite) ? amounts.reduce((a, b) => a + b, 0) : null;
-    const cell = (name, n) => !Number.isFinite(n) ? '' :
-      `<div><dt>${name}</dt><dd>${figures.format(n)}</dd></div>`;
+    const cell = (name, n, attrs = '') => !Number.isFinite(n) ? '' :
+      `<div${attrs}><dt>${name}</dt><dd>${figures.format(n)}</dd></div>`;
     stats.classList.toggle('with-harvest', total !== null);
-    putHtml(ledger, cell('采集总量', total)
+    putHtml(ledger, cell('采集总量', total, ' class="chronicle-amount" tabindex="0" aria-describedby="chronicle-stores"')
       + cell('训练单位', summary?.unitsTrained) + cell('阵亡单位', summary?.unitsLost)
       + cell('建成建筑', summary?.buildingsBuilt) + cell('失守建筑', summary?.buildingsLost));
     putHtml(stores, RESOURCES.map(([, name], i) => cell(name, amounts[i])).join(''));
@@ -101,13 +99,7 @@ export function createChronicle({ put, putHtml, onOrder, tps, onLayout }) {
     if (dismissed) return;
 
     if (panel.dataset.result !== result) panel.dataset.result = result;
-    const id = state.civId ?? 'random';
-    if (die.dataset.civ !== id) {
-      die.innerHTML = seal(id, 72);
-      die.dataset.civ = id;
-    }
-    const name = civName(state);
-    put(scribe, name ? `${name} · 战史` : '本局战史');
+    put(scribe, civName(state));
     put(time, elapsed(outcome.tick ?? state.tick, tps));
     put(title, word);
     put(reason, REASON[result][outcome.reason] ?? '');

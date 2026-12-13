@@ -1,5 +1,4 @@
-/* The selection register sits on the dock's existing smoke, never on the map.
- * Make room for four squads and keep the commands independent of roster length. */
+/* Make room for four squads and keep the commands independent of roster length. */
 #sel-grid[hidden] { display: none; }
 #bottom-dock #orders-dock:has(> #selection-panel:not([hidden]) #sel-grid:not([hidden])) {
   --dossier-width: 392px;
@@ -12,6 +11,7 @@
   & #command-panel:not([hidden]) { padding-top: 7px; }
   & #command-grid { max-width: 100%; overflow: auto; scrollbar-width: thin; }
   &:has(> #command-panel[hidden]) { width: min(var(--dossier-width), calc(100% - var(--atlas-width) - 8px)); }
+
   @media (min-width: 761px) {
     &:not(:has(.roster-locate)) { --dossier-width: 300px; }
     &:not(:has(#command-grid :nth-child(4 of button.cmd-btn), #vil-build-tabs:not([hidden]))) {
@@ -61,7 +61,7 @@
 .roster-hp { grid-area: hp; display: flex; gap: 2px; height: 3px; }
 .roster-hp i {
   flex: 1; border-radius: 1px;
-  background: linear-gradient(to right, var(--vital, #a5c8a1) var(--hp), rgb(255 255 255 / .14) var(--hp));
+  background: linear-gradient(to right, var(--vital, #f6f7f8) var(--hp), rgb(255 255 255 / .14) var(--hp));
 }
 .roster-hp .warn { --vital: #edbc72; }
 .roster-hp .crit { --vital: #f37961; background-color: rgb(234 102 77 / .45); }
@@ -86,23 +86,20 @@
 }
 .roster-row button:active:not([aria-disabled="true"]) { background: rgb(255 220 156 / .21); }
 
-/* A single class of builders on the planning desk gets the same portrait
- * scale as an individual worker. Keep the compact army rows unchanged. */
-@media (min-width: 761px) and (min-height: 480px) {
-  #orders-dock:has(#vil-build-tabs:not([hidden])) #sel-grid:has(.roster-row:only-child) {
-    & .roster-identity {
-      height: 96px; column-gap: 12px;
-      grid-template: "face name count" 24px "face hp hp" 13px "face state state" 23px / 49px minmax(0, 1fr) auto;
-    }
-    & .roster-face { width: 49px; height: 49px; }
-    & .roster-face > .hud-svg { width: 46px; height: 46px; }
-    & .roster-name { font: 500 18px/1.25 var(--font-display); letter-spacing: .05em; }
-    & .roster-count { font-size: 16px; }
-    & .roster-hp { height: 4px; gap: 3px; }
-    & .roster-state { font-size: 13px; text-align: left; }
-    & #roster-hint { padding-top: 10px; border-top: 1px solid var(--deck-rule); }
+@media (hover: hover) {
+  #selection-panel:not(:hover,:has(:focus-visible)) #roster-hint { visibility: hidden; }
+}
+@media (min-width: 761px) {
+  #bottom-dock #orders-dock #selection-panel:has(#sel-grid.one-type:not([hidden])) {
+    & .selection-heading { display: none; }
+    & #roster-rows { margin-block: auto; }
+    & .roster-name { font: 500 18px/1.25 var(--font-display); }
+    & .roster-count { font-size: 15px; }
+    & .at-risk .roster-state { color: var(--deck-debt); }
   }
 }
+
+
 @media (max-width: 820px) {
   #bottom-dock #orders-dock:has(> #selection-panel:not([hidden]) #sel-grid:not([hidden])) {
     --dossier-width: 344px;

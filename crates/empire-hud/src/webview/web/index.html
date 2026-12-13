@@ -9,7 +9,7 @@
   Desktop battlefield HUD (TASK-242, main agent): the browser client's battlefield HUD, ported.
   Markup, ids and classes follow packages/client/index.html so hud.css (its styles, ported once) applies
   unchanged; hud.js binds them to DesktopHudState instead of the browser snapshot. Desktop-only rules
-  live in the desktop sheets below; the minimap draws in minimap.js. The reference book requests an
+  live in the desktop sheets below; the minimap draws in minimap.js. The reference book and research order preview share an
   on-demand research_index from the current seat's filtered view (research.rs).
   In: {type:'state', ...DesktopHudState, names?} and {type:'blur'}. Out: {type:'action', actionId},
   {type:'regions', rects}, {type:'jump', x, y}, {type:'order', x, y, queue} (minimap right click),
@@ -36,6 +36,7 @@
 <link rel="stylesheet" href="engraving.css">
 <link rel="stylesheet" href="lower-deck.css">
 <link rel="stylesheet" href="chronicle.css">
+<link rel="stylesheet" href="field-register.css">
 </head>
 <body>
 <main id="viewport-root" aria-label="帝国战场">
@@ -104,16 +105,22 @@
         <div class="resource" data-res-cell="wood" aria-label="木材"><span id="ico-wood" class="resource-art"></span><strong id="res-wood">—</strong></div>
         <div class="resource" data-res-cell="gold" aria-label="黄金"><span id="ico-gold" class="resource-art"></span><strong id="res-gold">—</strong></div>
         <div class="resource" data-res-cell="stone" aria-label="石材"><span id="ico-stone" class="resource-art"></span><strong id="res-stone">—</strong></div>
-        <div class="resource population" data-res-cell="pop" aria-label="人口"><span id="ico-pop" class="resource-art"></span><strong id="res-pop">—</strong></div>
-        <div class="resource prosperity" data-res-cell="prosperity" aria-label="繁荣度" hidden><span id="ico-prosperity" class="resource-art"></span><strong id="res-prosperity">—</strong></div>
-        <div id="mechanic-measures" hidden>
-          <div class="resource measure" data-res-cell="plunder" aria-label="劫掠值" title="劫掠值：拆毁、击杀和袭击采集点获得，召开忽里勒台晋升时代要用" hidden><span id="ico-plunder" class="resource-art"></span><strong id="res-plunder">—</strong></div>
-          <div class="resource measure" data-res-cell="herd" aria-label="畜群" hidden><span id="ico-herd" class="resource-art"></span><strong id="res-herd">—</strong></div>
-          <div class="resource measure realm" data-res-cell="fame" aria-label="名望" role="button" hidden><span id="ico-fame" class="resource-art"></span><strong id="res-fame">—</strong></div>
-          <div class="resource measure realm" data-res-cell="arms" aria-label="甲械" role="button" hidden><span id="ico-arms" class="resource-art"></span><strong id="res-arms">—</strong></div>
-          <div class="resource measure realm" data-res-cell="wards" aria-label="成坊" role="button" hidden><span id="ico-wards" class="resource-art"></span><strong id="res-wards">—</strong></div>
-          <div class="resource measure realm" data-res-cell="sun" aria-label="日相" role="button" hidden><span class="resource-art sun-disc" aria-hidden="true"></span><strong id="res-sun">—</strong></div>
-          <div class="resource measure" data-res-cell="camps" aria-label="行进中的营帐" title="收拢成车队、正在迁营的建筑" hidden><span id="ico-camps" class="resource-art"></span><strong id="res-camps">—</strong></div>
+        <div class="citizens">
+          <div class="resource population" aria-controls="idle-rail" data-res-cell="pop" aria-label="人口"><span id="ico-pop" class="resource-art"></span><strong id="res-pop">—</strong></div>
+          <nav id="idle-rail" class="hit" aria-label="闲置单位" hidden>
+            <button type="button" id="btn-idle-vil" class="idle-units" data-id="select/idle_villager" aria-label="闲置村民"><span id="ico-idle" class="resource-art"></span>闲置村民<strong id="idle-vil-count">0</strong></button>
+            <button type="button" id="btn-idle-mil" class="idle-units" data-id="select/idle_military" aria-label="闲置军队"><span id="ico-idle-mil" class="resource-art"></span>闲置军队<strong id="idle-mil-count">0</strong></button>
+          </nav>
+          <div class="resource prosperity" data-res-cell="prosperity" aria-label="繁荣度" hidden><span id="ico-prosperity" class="resource-art"></span><strong id="res-prosperity">—</strong></div>
+          <div id="mechanic-measures" hidden>
+            <div class="resource measure" data-res-cell="plunder" aria-label="劫掠值" title="劫掠值：拆毁、击杀和袭击采集点获得，召开忽里勒台晋升时代要用" hidden><span id="ico-plunder" class="resource-art"></span><strong id="res-plunder">—</strong></div>
+            <div class="resource measure" data-res-cell="herd" aria-label="畜群" hidden><span id="ico-herd" class="resource-art"></span><strong id="res-herd">—</strong></div>
+            <div class="resource measure realm" data-res-cell="fame" aria-label="名望" role="button" hidden><span id="ico-fame" class="resource-art"></span><strong id="res-fame">—</strong></div>
+            <div class="resource measure realm" data-res-cell="arms" aria-label="甲械" role="button" hidden><span id="ico-arms" class="resource-art"></span><strong id="res-arms">—</strong></div>
+            <div class="resource measure realm" data-res-cell="wards" aria-label="成坊" role="button" hidden><span id="ico-wards" class="resource-art"></span><strong id="res-wards">—</strong></div>
+            <div class="resource measure realm" data-res-cell="sun" aria-label="日相" role="button" hidden><span class="resource-art sun-disc" aria-hidden="true"></span><strong id="res-sun">—</strong></div>
+            <div class="resource measure" data-res-cell="camps" aria-label="行进中的营帐" title="收拢成车队、正在迁营的建筑" hidden><span id="ico-camps" class="resource-art"></span><strong id="res-camps">—</strong></div>
+          </div>
         </div>
       </div>
       <div class="time-group hit" aria-label="时间与时代">
@@ -134,18 +141,18 @@
         </div>
       </div>
       <nav class="session-controls" aria-label="对局菜单">
-        <button type="button" id="realm-chip" class="bar-button" aria-controls="realm-sheet" aria-expanded="false" hidden><span>国务</span></button>
-        <button type="button" id="deputy-chip" class="bar-button" aria-controls="deputy-sheet" aria-expanded="false" hidden><span>副官</span><span class="deputy-marks" aria-hidden="true"><i data-module="economy"></i><i data-module="military"></i><i data-module="diplomacy"></i></span></button>
-        <button type="button" id="realms-chip" class="bar-button" aria-controls="realms-sheet" aria-expanded="false" hidden><span>列国</span></button>
-        <button type="button" id="hegemony-chip" class="bar-button" aria-controls="hegemony-ledger" aria-expanded="false" hidden><span>霸业</span><i class="heg-bar" data-route="economy"></i><i class="heg-bar" data-route="diplomacy"></i></button>
-        <button type="button" id="btn-hotkey-help" class="bar-button icon-btn" aria-label="快捷键（F1）" title="快捷键（F1）" aria-controls="hotkey-help" aria-haspopup="dialog" aria-expanded="false"></button>
-        <button type="button" id="btn-game-menu" class="bar-button icon-btn" aria-label="菜单（Esc）" title="菜单（Esc）" aria-controls="game-menu" aria-haspopup="dialog"></button>
+        <button type="button" id="realm-chip" class="bar-button" aria-label="国务" aria-controls="realm-sheet" aria-expanded="false" hidden></button>
+        <button type="button" id="deputy-chip" class="bar-button" aria-label="副官" aria-controls="deputy-sheet" aria-expanded="false" hidden><span class="deputy-marks" aria-hidden="true"><i data-module="economy"></i><i data-module="military"></i><i data-module="diplomacy"></i></span></button>
+        <button type="button" id="realms-chip" class="bar-button" aria-label="列国" aria-controls="realms-sheet" aria-expanded="false" hidden></button>
+        <button type="button" id="hegemony-chip" class="bar-button" aria-label="霸业" aria-controls="hegemony-ledger" aria-expanded="false" hidden><i class="heg-bar" data-route="economy"></i><i class="heg-bar" data-route="diplomacy"></i></button>
+        <button type="button" id="btn-hotkey-help" class="bar-button icon-btn" aria-label="快捷键（F1）" aria-controls="hotkey-help" aria-haspopup="dialog" aria-expanded="false"></button>
+        <button type="button" id="btn-game-menu" class="bar-button icon-btn" aria-label="菜单（Esc）" aria-controls="game-menu" aria-haspopup="dialog"></button>
       </nav>
     </header>
 
     <aside id="advisor-guide" class="hit" aria-label="城市顾问" hidden>
-      <div class="advisor-bar"><button class="advisor-toggle" type="button" aria-controls="advisor-detail" aria-expanded="true"></button></div>
-      <section id="advisor-detail"><ul aria-label="当下建议" aria-live="polite"></ul></section>
+      <div class="advisor-bar"><button class="advisor-toggle" type="button" aria-controls="advisor-detail" aria-expanded="false"></button></div>
+      <section id="advisor-detail" hidden><ul aria-label="当下建议" aria-live="polite"></ul></section>
     </aside>
 
     <div id="hud-alert-stack" aria-label="战况与警报">
@@ -155,10 +162,7 @@
 
     <div id="forecast-slip" role="status" aria-label="交战预判" hidden></div>
     <footer id="bottom-dock">
-      <nav id="idle-rail" class="hit" aria-label="闲置单位" hidden>
-        <button type="button" id="btn-idle-vil" class="idle-units" data-id="select/idle_villager" aria-label="闲置村民"><span id="ico-idle" class="resource-art"></span><strong id="idle-vil-count">0</strong></button>
-        <button type="button" id="btn-idle-mil" class="idle-units" data-id="select/idle_military" aria-label="闲置军队"><span id="ico-idle-mil" class="resource-art"></span><strong id="idle-mil-count">0</strong></button>
-      </nav>
+
       <div id="orders-dock">
         <section id="selection-panel" class="dock-card hit" aria-label="选中目标" hidden>
           <div class="selection-heading">
