@@ -3,6 +3,8 @@
 // (hud-controller.ts, selection-panel.ts, command-card.ts) for structure, classes and wording.
 import { createChronicle } from './chronicle.js';
 import { engraving } from './engraving.js';
+import { effigy } from './portraits.js';
+import { street, createEstimate } from './street.js';
 import { seal } from './heraldry.js';
 import { createCourt, civName, mountDial } from './court.js';
 import { createIndex } from './index-book.js';
@@ -87,8 +89,9 @@ function subjectIcon(kind, id) {
   return hudIcon('research', CARD);
 }
 
-// Use the same engraving for the inspection panel, roster and command.
-const portrait = (defId, kind) => subjectIcon(kind === 'building' ? 'building' : 'unit', defId);
+// Human profiles belong to the roster; small command marks stay pictographic.
+const portrait = (defId, kind) => kind === 'building' ? subjectIcon('building', defId)
+  : effigy(defId) ?? subjectIcon('unit', defId);
 
 // What a command produces, from its id: train/<b>/<unit>, research/<b>/<tech>, build/<def>,
 // advance/<b>/<Age>/<branch>[/landmark], target/<order>.
@@ -253,6 +256,7 @@ function renderSelection() {
   const previous = singleId;
   singleId = sel.length === 1 ? sel[0].entityId : undefined;
   panel.hidden = sel.length === 0;
+  if (singleId !== previous) panel.tabIndex = singleId != null && sel[0].kind === 'unit' ? 0 : -1;
   if (sel.length < 2) roster.clear();
   if (!sel.length) return;
   const first = sel[0];
@@ -275,7 +279,7 @@ function renderSelection() {
     const tone = hp > 55 ? '' : hp > 28 ? 'warn' : 'crit';
     const health = first.kind === 'building'
       ? `<div class="sel-durability building-health ${tone}"><span>生命</span><strong>${hp}%</strong><span class="building-health-track" aria-hidden="true"><i style="width:${hp}%"></i></span></div>`
-      : `<div class="sel-durability ${tone}"><span>生命</span><strong>${hp}%</strong></div>`;
+      : `<div class="sel-durability ${tone}"><span>生命</span><span class="vital-line" aria-hidden="true"><i style="width:${hp}%"></i></span><strong>${hp}%</strong></div>`;
     const building = first.buildPermille != null && first.buildPermille < 1000
       ? `<div class="sel-status-line" data-tone="march">建造进度：<strong>${pct(first.buildPermille)}%</strong></div>` : '';
     putHtml($('sel-inspector'), `
@@ -370,16 +374,22 @@ function renderCommands() {
     && !a.id.startsWith('select/') && !roster.orders.has(a.id));
   const ages = actions.filter(a => a.kind === 'advance_age');
   const page = buildTabs(actions);
-  const tiles = actions.filter(a => a.kind !== 'advance_age' && (a.kind !== 'build' || buildPageOf(a) === page));
+  const sites = actions.filter(a => a.kind === 'build' && buildPageOf(a) === page);
+  const tiles = actions.filter(a => a.kind !== 'advance_age' && a.kind !== 'build');
   if (ages.length) tiles.push({ age: true, kind: 'advance_age', ...ageTile(ages) });
   tiles.sort((a, b) => (GROUP[a.kind] ?? 3) - (GROUP[b.kind] ?? 3));
-  $('command-panel').hidden = tiles.length === 0;
-  $('command-panel').style.setProperty('--actions', tiles.length);
+  const panel = $('command-panel');
+  panel.hidden = tiles.length + sites.length === 0;
+  panel.classList.toggle('settlement', sites.length > 0);
+  // City planners can train and build at once. Set those orders apart so
+  // the plot under the pointer never turns into a production command.
+  panel.classList.toggle('stacked', sites.length > 0 && tiles.length > 2);
+  panel.style.setProperty('--actions', tiles.length + sites.length);
   // Kinds of order sit side by side, a little apart, while a row of seven caps has room; a kind that
   // would not fit starts the next row (deck.css). A kind longer than a row wraps inside itself.
   const COLS = 7, KIND_GAP = 0.24;
   let group, used = 0;
-  putHtml($('command-grid'), tiles.map(a => {
+  const orders = tiles.map(a => {
     const kind = GROUP[a.kind] ?? 3;
     let lead = '';
     if (group !== undefined && kind !== group) {
@@ -395,7 +405,17 @@ function renderCommands() {
     return `${lead}<button type="button" class="cmd-btn${opens ? ' cmd-kind' : ''}${commandSubject(a) || a.age ? '' : ' cmd-action'}${cant ? ' cant-afford' : ''}${a.age ? ' cmd-unique' : ''}${a.age && !$('age-chooser').hidden ? ' active' : ''}"
       ${key}${a.enabled ? '' : ' aria-disabled="true"'}${a.hotkey && a.enabled ? ` aria-keyshortcuts="${esc(a.hotkey)}"` : ''} aria-label="${esc(a.label)}">
       <span class="cmd-icon-frame">${a.age ? subjectIcon('age', a.target) : commandIcon(a)}</span><span class="cmd-btn-title">${esc(a.label.replace(/^(建造|训练|研究|晋升)(?=.)/, '').replace(/^设置集结点$/, '集结点'))}</span>${mechanicCaption(a) ? `<span class="cmd-caption" aria-hidden="true">${mechanicCaption(a)}</span>` : ''}</button>`;
-  }).join(''));
+  }).join('');
+  const replaced = putHtml(card, street(sites, state, esc) + orders);
+  if (tipButton && replaced) {
+    // Affordability can change under a stationary pointer. Keep the quote
+    // for the same building only, never for a new lot in its old position.
+    const next = card.querySelector('.build-site:hover');
+    if (next && next.dataset.id === tipButton.dataset.id) {
+      tipButton = next;
+      next.setAttribute('aria-describedby', tooltip.id);
+    } else hideTip();
+  }
   if (tipButton) showTip(tipButton);
   if (!ages.length) closeAgeChooser();
   else if (!$('age-chooser').hidden) renderAgeChooser();
@@ -443,6 +463,7 @@ function closeAgeChooser() {
 const tooltip = $('cmd-tooltip');
 let tipButton;
 function hideTip() {
+  if (tipButton?.matches('.build-site')) estimate.clear();
   tipButton?.removeAttribute('aria-describedby');
   tipButton = null;
   tooltip.classList.add('hidden');
@@ -455,20 +476,27 @@ function showTip(button) {
   if (!action) return hideTip();
   const moved = tipButton !== button;
   if (moved) {
+    if (tipButton?.matches('.build-site')) estimate.clear();
     tipButton?.removeAttribute('aria-describedby');
     tipButton = button;
     button.setAttribute('aria-describedby', tooltip.id);
   }
+  const build = action.kind === 'build';
+  tooltip.classList.toggle('estimate', build);
+  const content = build ? estimate.quote(action, state.resources) : orderTip(action);
+  const changed = putHtml(tooltip, content);
+  if (!changed && !moved) return;
+  tooltip.classList.remove('hidden');
+  placeAbove(tooltip, button, $('command-panel'));
+}
+function orderTip(action) {
   const effect = action.kind === 'research' && book.description(commandSubject(action)?.id);
   const key = action.hotkey && action.enabled ? `<kbd class="cmd-tip-key">${esc(action.hotkey)}</kbd>` : '';
   const price = costHtml(action.cost, state.resources);
   const cost = price ? `<div class="tip-cost">${price}</div>` : '';
   const description = effect ? `<div class="tip-desc">${esc(effect)}</div>` : '';
   const why = action.enabled ? '' : `<div class="tip-desc">${shortfall(action.cost) || '条件未满足'}</div>`;
-  const changed = putHtml(tooltip, `${key}<strong>${esc(action.label)}</strong>${description}${why}${cost}`);
-  if (!changed && !moved) return;
-  tooltip.classList.remove('hidden');
-  placeAbove(tooltip, button, $('command-panel'));
+  return `${key}<strong>${esc(action.label)}</strong>${description}${why}${cost}`;
 }
 // Keep the centre of a preview on the button even as its text changes.
 function placeAbove(panel, button, row) {
@@ -479,12 +507,13 @@ function placeAbove(panel, button, row) {
   panel.style.top = Math.max(8, y) + 'px';
 }
 const card = $('command-grid');
+const estimate = createEstimate({ card, hudIcon, esc, refresh: showTip });
 card.addEventListener('mouseover', e => {
-  const button = e.target.closest('.cmd-btn');
+  const button = e.target.closest('.cmd-btn, .build-site');
   if (button) showTip(button); else hideTip();
 });
 card.addEventListener('focusin', e => {
-  if (e.target.matches('.cmd-btn:focus-visible')) showTip(e.target);
+  if (e.target.matches(':is(.cmd-btn, .build-site):focus-visible')) showTip(e.target);
 });
 card.addEventListener('focusout', hideTip);
 card.addEventListener('mouseleave', hideTip);
@@ -498,6 +527,7 @@ const onOrder = e => {
   if (e.target.closest('[data-age-close]')) return closeAgeChooser();
   const button = e.target.closest('[data-id]');
   if (!button || button.getAttribute('aria-disabled') === 'true') return;
+  if (button.matches('.build-site')) hideTip();
   send({ type: 'action', actionId: button.dataset.id });
   if (button.classList.contains('cmd-btn')) replay(button, 'flash');
   if (button.closest('#age-chooser')) closeAgeChooser();
@@ -620,7 +650,10 @@ if (host) {
     }
     else if (e.data?.type === 'ui' && book.shortcut(e.data.action)) { hideTip(); return; }
     else if (e.data?.type === 'ui' && e.data.action === 'build_category') cycleBuildPage();
-    else if (e.data?.type === 'ui' || e.data?.type === 'graphics' || e.data?.type === 'settings') session.receive(e.data);
+    else if (e.data?.type === 'ui' || e.data?.type === 'graphics' || e.data?.type === 'settings') {
+      if (e.data.type === 'ui') hideTip();
+      session.receive(e.data);
+    }
     else if (e.data?.type === 'blur') { hideTip(); document.activeElement?.blur(); }
     // A press on the battlefield never reaches the page: it stands in as an outside press for every sheet
     // that closes on one (realms, hegemony, ages, deputies).

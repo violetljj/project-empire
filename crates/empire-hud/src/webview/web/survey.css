@@ -1,0 +1,22 @@
+/* A translucent survey in map space. The webview rotates it; do not change
+   the atlas bounds or add another hit target above the battlefield. */
+#bottom-dock #minimap-panel,
+#bottom-dock #minimap-panel .minimap-bezel {
+  background: none; border: none; border-radius: 0; box-shadow: none;
+  filter: none; backdrop-filter: none;
+}
+#bottom-dock #minimap-panel .minimap-bezel::before,
+#bottom-dock #minimap-panel .minimap-bezel::after { content: none; }
+#bottom-dock #minimap-panel #minimap-canvas {
+  box-shadow: none; border-radius: 0;
+}
+#minimap-panel .map-lens {
+  mask-image: radial-gradient(closest-side,#000 88%,#0009 92%,transparent 99%);
+}
+#minimap-panel .map-caption #map-name {
+  color: #f0f1ef; text-shadow: 0 1px 2px #08090bf2,0 0 4px #08090bea;
+}
+#bottom-dock #minimap-panel #btn-center-tc {
+  color: #f6f6f2; background: none; filter: drop-shadow(0 1px 2px #080a0e);
+}
+#bottom-dock #minimap-panel #btn-center-tc:is(:hover,:focus-visible) { color: #ffe2ac; }

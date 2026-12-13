@@ -1,0 +1,74 @@
+import { facade } from './facades.js';
+
+// Preserve the host's bindings, prices and order. The street is a row of
+// native actions, not a second list of definitions or a build queue.
+export function street(sites, state, esc) {
+  if (!sites.length) return '';
+  const lot = action => {
+    const disabled = !action.enabled ? ' aria-disabled="true"' : '';
+    const key = action.enabled && action.hotkey ? ` aria-keyshortcuts="${esc(action.hotkey)}"` : '';
+    return `<button type="button" class="build-site" data-id="${esc(action.id)}" aria-label="${esc(action.label)}"${key}${disabled}>` +
+      facade(action.id.slice(6), state.civId, state.age) + '</button>';
+  };
+  return `<div class="cityline" data-age="${esc(state.age)}" style="--sites:${sites.length}">${sites.map(lot).join('')}</div>`;
+}
+
+// A wheel gesture quotes multiple placements. Never change the dispatched
+// action or write projected balances into the host's live stock figures.
+export function createEstimate({ card, hudIcon, esc, refresh }) {
+  const stores = [...document.querySelectorAll('#top-bar .resources-group > [data-res-cell]')];
+  let count = 1, step = 0;
+  function clear() {
+    count = 1;
+    step = 0;
+    for (const cell of stores) {
+      delete cell.dataset.after;
+      cell.classList.remove('deficit');
+    }
+  }
+  function quote(action, resources) {
+    const costs = [];
+    let short = false;
+    for (const cell of stores) {
+      const key = cell.dataset.resCell;
+      const unit = action.cost?.[key];
+      if (!unit) {
+        delete cell.dataset.after;
+        cell.classList.remove('deficit');
+        continue;
+      }
+      const total = unit * count;
+      costs.push({ total, icon: hudIcon(key, 'hud-svg cost-glyph'), label: cell.getAttribute('aria-label') });
+      const remaining = resources[key] - total;
+      const label = remaining < 0 ? '差 ' + -remaining : '余 ' + remaining;
+      short ||= unit > resources[key];
+      if (cell.dataset.after !== label) cell.dataset.after = label;
+      cell.classList.toggle('deficit', remaining < 0);
+    }
+    // Equal prices share one number, e.g. the three resources for a wonder.
+    // Project deficits by the corresponding stores, not across the skyline.
+    const equal = costs.length > 1 && costs.every(c => c.total === costs[0].total);
+    const price = equal
+      ? `<span>${costs.map(c => c.icon).join('')} 各 ${costs[0].total}</span>`
+      : costs.map(c => `<span>${c.icon}${c.total}</span>`).join('');
+    const spoken = costs.map(c => c.label + ' ' + c.total).join('，');
+    const key = action.hotkey && action.enabled ? `<kbd>${esc(action.hotkey)}</kbd>` : '';
+    const status = !action.enabled && !short ? '暂不可建' : count > 1 ? '试算 × ' + count : key;
+    return `<strong>${esc(action.label.replace(/^建造/, ''))}</strong>` +
+      `<div class="quote-cost" aria-label="${esc(spoken)}">${price}${status}</div>`;
+  }
+  card.addEventListener('wheel', e => {
+    const site = e.target.closest('.build-site');
+    if (!site || !e.deltaY || e.ctrlKey) return;
+    e.preventDefault();
+    // A wheel can be the first event after a click or a replaced card.
+    if (!site.hasAttribute('aria-describedby')) refresh(site);
+    if (step * e.deltaY < 0) step = 0;
+    step += e.deltaY;
+    if (!e.deltaMode && Math.abs(step) < 36) return;
+    count = Math.max(1, Math.min(20, count - Math.sign(step)));
+    step = 0;
+    refresh(site);
+  }, { passive: false });
+  return { clear, quote };
+}

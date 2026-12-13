@@ -6,11 +6,10 @@
 // marks, view, fog?, neutral?, memory?}; setRegions(state.regions) with owners and capture progress. Out: {type:'jump', x, y} in tiles; a right click sends {type:'order', x, y, queue}
 // (queue with Shift) to move the selection there, and rings the spot.
 
-// Coastal blues, pale rock and slate. Team colours stay distinct from the ground.
-const PIGMENTS = [[113, 125, 129], [135, 146, 148], [155, 143, 127], [182, 169, 143], [149, 151, 151],
-  [211, 221, 227], [60, 100, 132], [32, 62, 95]];
-const MEMORY_LIFT = [12, 18, 27], OUTLINE = '#060c1ade';
-const FRUSTUM_SHADOW = '#030610b3';
+import { createSurvey } from './survey.js';
+
+const OUTLINE = '#0d1014e8';
+const FRUSTUM_SHADOW = '#0a0b0ed6';
 const TEAM = ['#69bdff', '#ff554c', '#5be6ae', '#ffdb66', '#49efff', '#b687ff', '#eeeefa', '#ff9643'];
 const RESOURCE_INK = { gold_mine: ['#f4cb66', 2.7], stone_mine: ['#d7d5c2', 2.5], berry_bush: ['#a2554c', 1.7],
   relic: ['#ffe2a4', 2.5], sheep: ['#eee2b7', 1.4], deer: ['#9e6a42', 1.4] };
@@ -20,41 +19,13 @@ const keep = new Path2D('M-5 -4h2v2h2v-3h2v3h2v-2h2v4l-1 1v3h-3v-3h-2v3h-3v-3l-1
 
 export function createMinimap(canvas, send) {
   const ctx = canvas.getContext('2d');
-  const terrain = document.createElement('canvas').getContext('2d');
-  let map = null, inks = null, fog = '', image = null;
+  let map = null, survey = null;
   let marks = [], neutral = [], memory = [], view = null, playerId = 0;
   let width = 1, height = 1, scale = 1, offsetX = 0, offsetY = 0;
   // Regions (TASK-249 segment 3): borders traced once per map, an owner tint per tile, capture rings.
   const tint = document.createElement('canvas').getContext('2d');
-  let borders = [], borderPath = null, regions = [], ownerKey = '';
+  let borders = null, regions = [], ownerKey = '';
   const pings = [];   // right-click orders still ringing
-
-  // One baked colour per tile and fog state (minimap.ts bakeInks): unknown paper by coordinates alone,
-  // so it cannot outline an undiscovered river; remembered ground at 42 % over a cool lift.
-  function bake() {
-    const n = map.w * map.h;
-    inks = [new Uint32Array(n), new Uint32Array(n), new Uint32Array(n)];
-    const pack = (r, g, b, alpha = 255) => (alpha << 24) | (clamp(b) << 16) | (clamp(g) << 8) | clamp(r);
-    for (let i = 0; i < n; i++) {
-      const x = i % map.w, y = Math.floor(i / map.w);
-      const grain = ((x * 13 + y * 7 + x * y * 3) % 9) * .28 - 1;
-      // Never sample the ground (even height or a neighbouring tile) for unknown ink.
-      const mist = grain + 2 * Math.cos(x * .12 + Math.sin(y * .15));
-      inks[0][i] = pack(10 + mist, 19 + mist, 34 + mist, 187);
-      const [r, g, b] = PIGMENTS[Number(map.terrain[i])] ?? PIGMENTS[0];
-      const relief = grain + Math.min(21, (parseInt(map.elevation[i], 36) - 1) * 3.2);
-      inks[2][i] = pack(r + relief, g + relief, b + relief);
-      inks[1][i] = pack((r + relief) * .42 + MEMORY_LIFT[0], (g + relief) * .42 + MEMORY_LIFT[1], (b + relief) * .42 + MEMORY_LIFT[2]);
-    }
-    terrain.canvas.width = map.w;
-    terrain.canvas.height = map.h;
-    image = terrain.createImageData(map.w, map.h);
-  }
-  function paintGround() {
-    const pixels = new Uint32Array(image.data.buffer);
-    for (let i = 0; i < pixels.length; i++) pixels[i] = inks[Math.min(2, Number(fog[i] ?? 0))][i];
-    terrain.putImageData(image, 0, 0);
-  }
 
   function resize() {
     // Retain the last projection while a reference sheet hides the dock.
@@ -85,7 +56,7 @@ export function createMinimap(canvas, send) {
     ctx.clip();
     ctx.imageSmoothingEnabled = true;
     ctx.imageSmoothingQuality = 'high';
-    ctx.drawImage(terrain.canvas, 0, 0, map.w * scale, map.h * scale);
+    survey.draw(ctx, scale);
     drawRegions();
     drawNeutral();
     drawMemory();
@@ -97,17 +68,28 @@ export function createMinimap(canvas, send) {
     if (focus) drawLens();
   }
 
-  // Region borders: every tile edge between two different regions, traced once in tiles.
+  // Trace in tile units, once. Join the midpoints of neighbouring boundary
+  // edges rather than drawing steps across a diagonal. A junction of three
+  // or more borders meets at the tile corner. Titles still use exact tiles.
   function traceBorders() {
-    borders = [];
-    borderPath = null;
+    borders = null;
     const r = map.regions;
     if (!r) return;
-    const at = (x, y) => r[y * map.w + x];
-    for (let y = 0; y < map.h; y++) for (let x = 0; x < map.w; x++) {
-      const here = at(x, y);
-      if (x + 1 < map.w && at(x + 1, y) !== here) borders.push(x + 1, y, x + 1, y + 1);
-      if (y + 1 < map.h && at(x, y + 1) !== here) borders.push(x, y + 1, x + 1, y + 1);
+    const at = (x, y) => r[Math.max(0, Math.min(map.h - 1, y)) * map.w + Math.max(0, Math.min(map.w - 1, x))];
+    for (let y = 0; y <= map.h; y++) for (let x = 0; x <= map.w; x++) {
+      const a = at(x - 1, y - 1), b = at(x, y - 1), c = at(x, y), d = at(x - 1, y);
+      if (a === b && b === c && c === d) continue;
+      const cuts = [];
+      if (a !== b) cuts.push([x, y - .5]);
+      if (b !== c) cuts.push([x + .5, y]);
+      if (c !== d) cuts.push([x, y + .5]);
+      if (d !== a) cuts.push([x - .5, y]);
+      borders ??= new Path2D();
+      if (cuts.length === 2) {
+        borders.moveTo(...cuts[0]); borders.lineTo(...cuts[1]);
+      } else for (const end of cuts) {
+        borders.moveTo(x, y); borders.lineTo(...end);
+      }
     }
   }
   // Owner tint: each held region washed in its owner's ink, repainted only when an owner changes. An
@@ -132,19 +114,15 @@ export function createMinimap(canvas, send) {
     tint.putImageData(image, 0, 0);
   }
   function drawRegions() {
-    if (!borders.length) return;
+    if (!borders) return;
     if (ownerKey) ctx.drawImage(tint.canvas, 0, 0, map.w * scale, map.h * scale);
-    if (borderPath?.scale !== scale) {
-      const path = new Path2D();
-      for (let i = 0; i < borders.length; i += 4) {
-        path.moveTo(borders[i] * scale, borders[i + 1] * scale);
-        path.lineTo(borders[i + 2] * scale, borders[i + 3] * scale);
-      }
-      borderPath = { scale, path };
-    }
-    ctx.lineWidth = .8;
-    ctx.strokeStyle = 'rgb(243 233 212 / .3)';
-    ctx.stroke(borderPath.path);
+    ctx.save();
+    ctx.scale(scale, scale);
+    ctx.lineCap = 'round';
+    ctx.lineWidth = 1.45 / scale;
+    ctx.strokeStyle = 'rgb(245 243 234 / .43)';
+    ctx.stroke(borders);
+    ctx.restore();
   }
   // Each region's capture point as a small ring in its holder's ink; a point being taken (or reclaimed by
   // its title holder) gets an arc of progress in the taker's ink.
@@ -194,7 +172,7 @@ export function createMinimap(canvas, send) {
   }
   // Buildings, moving units and the home keep have distinct silhouettes.
   function drawSeats() {
-    const dot = Math.min(1.65, Math.max(1.18, scale * .7));
+    const dot = Math.min(1.7, Math.max(1.4, scale * .72));
     for (let i = 0; i < marks.length; i += 5) {
       const x = marks[i] / 10 * scale, y = marks[i + 1] / 10 * scale, owner = marks[i + 2];
       const radius = marks[i + 3];
@@ -202,8 +180,12 @@ export function createMinimap(canvas, send) {
       if (radius >= 8) {
         const side = Math.max(2.9, Math.min(8, radius / 10 * scale));
         ctx.rect(x - side / 2, y - side / 2, side, side);
-      } else ctx.arc(x, y, dot, 0, Math.PI * 2);
-      ctx.lineWidth = 1.55;
+      } else {
+        // Counter the desktop pitch along the projected vertical. A moving
+        // unit stays round, in contrast to the diamond of a static building.
+        ctx.ellipse(x, y, diamond.matches ? dot * 5 / 3 : dot, dot, Math.PI / 4, 0, Math.PI * 2);
+      }
+      ctx.lineWidth = 1.8;
       ctx.strokeStyle = OUTLINE;
       ctx.stroke();
       ctx.fillStyle = TEAM[owner % 8] ?? '#fff';
@@ -220,7 +202,7 @@ export function createMinimap(canvas, send) {
     }
     ctx.lineWidth = 2.6;
     ctx.lineJoin = 'round';
-    ctx.strokeStyle = '#061123';
+    ctx.strokeStyle = OUTLINE;
     ctx.stroke(keep);
     ctx.fillStyle = 'white';
     ctx.fill(keep);
@@ -272,7 +254,8 @@ export function createMinimap(canvas, send) {
   function drawLens() {
     if (!focus) return;
     optic.setTransform(1, 0, 0, 1, 0, 0);
-    optic.fillStyle = '#070f1d';
+    optic.clearRect(0, 0, 300, 300);
+    optic.fillStyle = '#17191cc4';
     optic.fillRect(0, 0, 300, 300);
     optic.save();
     optic.translate(150, 150);
@@ -280,7 +263,7 @@ export function createMinimap(canvas, send) {
     optic.rotate(Math.PI / 4);
     optic.drawImage(canvas, -focus.x, -focus.y, width, height);
     optic.restore();
-    optic.strokeStyle = '#ffffffee';
+    optic.strokeStyle = '#f6f6f0e6';
     optic.lineWidth = 2;
     optic.beginPath();
     optic.translate(150, 150);
@@ -289,6 +272,14 @@ export function createMinimap(canvas, send) {
       optic.lineTo(0, 37);
       optic.rotate(Math.PI / 2);
     }
+    optic.stroke();
+    optic.beginPath();
+    for (let i = 0; i < 32; i++) {
+      optic.moveTo(0, i % 8 === 0 ? 116 : 127);
+      optic.lineTo(0, 134);
+      optic.rotate(Math.PI / 16);
+    }
+    optic.strokeStyle = '#f6f6f0b8';
     optic.stroke();
   }
   canvas.addEventListener('pointermove', e => {
@@ -376,12 +367,15 @@ export function createMinimap(canvas, send) {
     receive(message) {
       if (message.type === 'map') {
         map = message;
-        fog = '';
+        marks = [];
+        neutral = [];
+        memory = [];
+        view = null;
+        survey = createSurvey(message);
+        survey.reveal('');
         ownerKey = '';
-        bake();
         traceBorders();
         paintTint();
-        paintGround();
         resize();
         return;
       }
@@ -390,7 +384,7 @@ export function createMinimap(canvas, send) {
       view = message.view ?? null;
       if (message.neutral) neutral = message.neutral;
       if (message.memory) memory = message.memory;
-      if (message.fog) { fog = message.fog; paintGround(); }
+      if (message.fog) survey.reveal(message.fog);
       draw();
     },
     setPlayer(id) { playerId = id; },
@@ -403,5 +397,3 @@ export function createMinimap(canvas, send) {
     name: () => map?.name ?? '',
   };
 }
-
-const clamp = v => Math.max(0, Math.min(255, Math.round(v)));
