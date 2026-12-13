@@ -3,36 +3,38 @@
 .cityline {
   display: flex; justify-content: center; align-items: end; position: relative;
   flex: 0 1 calc(var(--sites) * 69px); min-width: 0; padding-block: 0 4px;
-  --sigil-mid: #fffb; --contour: drop-shadow(0 1.3px .8px #070808d9) drop-shadow(0 0 2px #02060e66);
+  --sigil-mid: #f6f3e9b3;
 }
 .cityline::before {
-  content: ""; position: absolute; inset: auto -6px 6px; height: 1px;
-  background: linear-gradient(90deg,transparent,#ffffff8c 12%,#fffc 50%,#ffffff8c 88%,transparent);
+  content: ""; position: absolute; inset: auto -18px 6px; height: 1px;
+  background: linear-gradient(90deg,transparent,#f6f3e970 12%,#f6f3e9af 50%,#f6f3e970 88%,transparent);
   filter: drop-shadow(0 1px 1px #08090aa8);
 }
 #command-grid .build-site {
   position: relative; display: flex; align-items: end; justify-content: center;
   width: min(69px, 100% / var(--sites)); height: 60px; min-width: 0;
-  color: white; cursor: pointer; outline: none; box-shadow: none; background: none;
+  color: var(--ivory, white); cursor: pointer; outline: none; box-shadow: none; background: none;
   border: 0; padding: 0; margin: 0; overflow: visible;
 }
 .build-site svg {
   display: block; width: min(49px, 82%); height: auto;
-  pointer-events: none; filter: var(--contour); transform-origin: 50% 94%;
+  pointer-events: none; filter: var(--edge-cut); transform-origin: 50% 94%;
 }
-.build-site .verge { position: absolute; bottom: 1px; right: -10px; width: 20px; opacity: .64; }
+.build-site .verge { position: absolute; bottom: 1px; right: -10px; width: 20px; opacity: .5; }
 .build-site:last-child .verge, .cityline[data-age=dark] .verge,
 .cityline:has(:nth-child(12)) .verge { display: none; }
 .cityline[data-age=feudal] .verge { transform: scale(.68); transform-origin: center bottom; }
 #command-grid .build-site[aria-disabled] { cursor: help; }
-.build-site[aria-disabled] .frontage { opacity: .52; }
-.cityline:has(:hover,:focus-visible) .build-site:not(:hover,:focus-visible,[aria-disabled]) .frontage { opacity: .78; }
+.build-site .frontage { opacity: .92; }
+.build-site[aria-disabled] .frontage { opacity: .48; }
+.cityline:has(:hover,:focus-visible) .build-site:not(:hover,:focus-visible,[aria-disabled]) .frontage { opacity: .74; }
 .build-site::after {
   position: absolute; content: ""; bottom: -2px; left: 50%; width: 1px; height: 4px;
-  background: white; opacity: .58;
+  background: currentColor; opacity: .38;
 }
 #command-grid .build-site:is(:hover,:focus-visible) {
-  & .frontage { opacity: 1; transform: scale(1.14); }
+  color: var(--bright, white);
+  & .frontage { opacity: 1; transform: scale(1.09); }
   &::before {
     content: ""; position: absolute; bottom: 2px; width: 90%; height: 2px;
     background: linear-gradient(90deg,transparent,white 25% 75%,transparent);
@@ -53,13 +55,13 @@
     height: 40px; justify-content: center; gap: 0; align-items: center; margin: 2px 0 0;
     & .cmd-seg-btn {
       width: 97px; min-width: 0; height: 100%; gap: 0; padding: 0;
-      font-size: 17px; letter-spacing: .19em; text-indent: .19em; text-shadow: var(--edge-ink);
+      font-size: 16px; letter-spacing: .19em; text-indent: .19em; text-shadow: var(--edge-ink);
     }
-    & .cmd-seg-btn:not(.active,:hover,:focus-visible) { opacity: .86; }
+    & .cmd-seg-btn:not(.active,:hover,:focus-visible) { opacity: .84; }
     & .cmd-seg-btn.active { font-weight: 600; }
     & .cmd-seg-btn:is(.active,:focus-visible)::before,
     & .cmd-seg-btn:is(.active,:focus-visible)::after {
-      content: ""; position: static; width: 14px; height: 1px; margin: 0 4px;
+      content: ""; position: static; width: 17px; height: 1px; margin: 0 6px;
       background: linear-gradient(90deg,transparent,white); box-shadow: none;
     }
     & .cmd-seg-btn:is(.active,:focus-visible)::after { transform: rotate(180deg); }
@@ -68,13 +70,13 @@
 
 /* A quote is always anchored to a site. Only affected stores gain a
    second number. Avoid overprinting a live debit if stock changes. */
-#hud #cmd-tooltip.estimate:not(.hidden) {
+#hud #cmd-tooltip:not(.hidden) {
   --ui-glass: none; --ui-shadow: none; --ui-glass-blur: none;
-  display: grid; justify-items: center; white-space: nowrap; gap: 6px;
-  width: max-content; min-width: 0; max-width: none; padding: 0;
+  display: grid; justify-items: center; text-align: center; gap: 6px;
+  width: max-content; min-width: 0; padding: 0;
   color: white; text-shadow: 0 1px 2px #090605,0 0 4px #100d09bb,0 0 10px #241b1394;
   & strong {
-    display: flex; align-items: center; gap: 10px;
+    display: flex; align-items: center; gap: 10px; margin: 0;
     color: white; font: 500 20px/1.25 var(--font-sans); letter-spacing: .1em;
   }
   & strong::before, & strong::after {
@@ -83,6 +85,11 @@
     filter: drop-shadow(0 1px 1px #1119);
   }
   & strong::after { transform: rotate(180deg); }
+  &.estimate { white-space: nowrap; max-width: none; }
+  & .tip-cost { margin: 0; padding: 0; border: none; align-items: center; gap: 12px; }
+  & .tip-cost .cost-item { gap: 4px; color: var(--deck-paper); font: 500 15px/1.1 var(--figures); }
+  & .age-short { margin: 0; color: var(--deck-debt); }
+  & .tip-desc { margin: 0; font: 500 15px/1.5 var(--font-sans); color: #f6f3e9; text-wrap: balance; }
   & .quote-cost {
     display: flex; align-items: center; gap: 14px;
     font: 500 15px/1.15 var(--font-sans); font-variant-numeric: tabular-nums;
@@ -107,55 +114,94 @@
     background: var(--balance); transform: rotate(45deg); box-shadow: 1px 1px 3px #080c17bf;
   }
 }
-/* A person and a group share the same left anchor. Read the task at a
-   glance, reveal the combat and movement figures by hovering the portrait. */
+
+/* A shared datum rather than a connecting rule. In the 900px composition,
+   the shoulder, the health line and the buildings meet at y=830; a carried
+   load reads one line below, level with the city categories. */
 #hud .vital-line { display: none; }
-#hud .effigy { display: block; color: white; filter: drop-shadow(0 1px 1px #03060eda); }
+#hud #bottom-dock .effigy {
+  display: block; color: var(--ivory, white); filter: var(--edge-cut); pointer-events: none;
+}
+#hud #bottom-dock #sel-queue .queue-icon .effigy { width: 24px; height: 24px; }
+#hud #bottom-dock #sel-queue .queue-chip .effigy { width: 17px; height: 17px; }
 @media (min-width: 761px) {
   #hud #bottom-dock #orders-dock #selection-panel {
-    & #sel-grid.one-type .roster-identity:has(.effigy) {
-      grid-template-columns: 66px fit-content(124px) minmax(0,1fr) auto;
-      & .roster-face > .effigy { width: 54px; height: 54px; }
-    }
-    & #sel-grid:not(.one-type) .roster-face > .effigy { width: 28px; height: 28px; }
+    --profile-rows: 39px 12px 46px;
+    --profile-width: 294px;
+    --portrait: 60px;
+    --meter-edge: drop-shadow(0 1px 1px #0a0907b8);
+    & #sel-grid:not(.one-type,.lineup) .roster-face > .effigy { width: 28px; height: 28px; }
+    & #sel-grid.one-type .roster-identity:has(.effigy),
     &:not([hidden]):has(#sel-inspector[data-kind=unit] .effigy) {
-      position: relative; display: grid; align-self: end; justify-self: start;
-      width: 287px; height: 128px; overflow: visible; padding: 0 12px 0 21px;
-      grid-template: "portrait heading" 34px "portrait health" 25px "portrait task" 23px / 66px minmax(0,1fr);
-      column-gap: 10px; align-content: center; align-items: center; outline: none;
-      & #sel-inspector, & #sel-inspector .sel-detail-col { display: contents; }
+      display: grid; position: relative; align-self: end; justify-self: start;
+      width: var(--profile-width); height: 128px; overflow: visible; padding: 0 10px;
+      grid-template-rows: var(--profile-rows); align-content: end; align-items: center;
+      column-gap: 10px; outline: none;
+      & .effigy { width: 54px; height: 54px; }
+      & :is(.roster-face, #sel-inspector .sel-portrait-frame) {
+        grid-area: face; align-self: end; margin: 0 0 3px;
+        width: var(--portrait); height: 54px; overflow: visible;
+      }
+      & .roster-name, & #sel-title {
+        color: var(--ivory); font: 500 20px/1.2 var(--font-sans); letter-spacing: .09em;
+      }
+      &.long-name .roster-name, & .long-name #sel-title { font-size: 16px; letter-spacing: .025em; }
+      & :is(.vital-line,.roster-hp) {
+        display: flex; grid-area: hp; height: 3px; filter: var(--meter-edge);
+      }
+      & :is(.roster-state, .sel-durability strong) {
+        grid-area: state; padding: 0; font: 500 15px/1 var(--figures);
+        font-variant-numeric: tabular-nums;
+      }
+    }
+    &:has(#sel-grid.one-type .effigy) {
+      width: var(--profile-width); height: 128px; align-self: end; padding: 0;
+      & #roster-rows { overflow: visible; }
+      & .roster-identity {
+        grid-template-columns: var(--portrait) minmax(0,max-content) max-content 1fr;
+        grid-template-areas: 'face name count state' 'face hp hp hp' '. . . .';
+      }
+      & .roster-count { align-self: center; }
+      & #roster-hint { inset: auto 0 0 10px; line-height: 46px; padding: 0; }
+    }
+    &:not([hidden]):has(#sel-inspector[data-kind=unit] .effigy) {
+      grid-template-columns: var(--portrait) minmax(0,1fr) auto;
+      grid-template-areas: 'face heading state' 'face hp hp' '. task task';
+      & #sel-inspector, & #sel-inspector .sel-detail-col, & #sel-inspector .sel-durability { display: contents; }
       & .selection-heading {
         grid-area: heading; padding: 0; margin: 0; min-height: 0; border: none;
-        align-self: end; align-items: center; justify-content: flex-start;
+        align-items: center; justify-content: flex-start;
       }
-      & #sel-title { flex: none; font-size: 22px; letter-spacing: .085em; }
-      & .long-name #sel-title { font-size: 17px; letter-spacing: .04em; }
-      & #sel-inspector .sel-portrait-frame {
-        position: relative; grid-area: portrait; width: 66px; height: 66px; overflow: visible;
-        & .effigy { width: 54px; height: 54px; }
-      }
+      & #sel-title { flex: none; }
       & #sel-inspector .sel-durability {
-        grid-area: health; align-items: center; width: 100%; display: flex; flex-flow: row nowrap;
-        padding: 0; margin: 0; gap: 10px; min-height: 0; color: white;
+        color: var(--ivory);
         & > span:first-child { display: none; }
         &.warn { color: #efcd97; } &.crit { color: #ff9c86; }
-        & strong { font: 500 15px/1 var(--figures); color: inherit; }
-        & .vital-line { display: block; height: 3px; flex: 1; color: inherit; background: #fff4; filter: drop-shadow(0 1px 1px #000b); }
+        & strong { color: inherit; }
+        & .vital-line { color: inherit; background: #fff4; }
         & i { display: block; height: 100%; background: currentColor; }
       }
       & #sel-inspector .sel-unit-order {
-        grid-area: task; margin: 0; padding: 0; min-height: 0; border: none;
+        grid-area: task; align-self: center; margin: 0; padding: 0; min-height: 0; border: none;
         & .sel-order-label, & .sel-status-line::before { display: none; }
         & .sel-status-line { margin: 0; padding: 0; }
-        & strong, & .stat-chip { font: 500 14px/1.2 var(--font-sans); color: #f6f6f8; }
+        & strong, & .stat-chip { font: 500 14px/1.2 var(--font-sans); color: var(--quiet); }
       }
       & #sel-inspector .sel-stat-grid {
-        display: none; position: absolute; bottom: 100%; left: 20px; width: calc(100% - 26px);
+        display: none; position: absolute; bottom: calc(100% - 8px); left: 10px; width: calc(100% - 20px);
         pointer-events: none; grid-area: auto; text-shadow: var(--edge-ink); justify-content: start; gap: 10px;
         & .stat-chip { align-items: center; padding: 0; border: none; }
-        & .stat-label { font-size: 13px; color: #e7e8eb; }
+        & .stat-label { font-size: 13px; color: var(--quiet); }
       }
       &:is(:hover,:focus-visible) #sel-inspector .sel-stat-grid:not(:empty) { display: grid; }
+    }
+    /* Never hide a wound or a status. Reserve the reading's width so
+       neither mouse nor keyboard inspection can displace the name. */
+    @media (hover:hover) {
+      &:not(:hover,:focus-visible,:has(:focus-visible)) {
+        & #sel-grid.one-type .roster-identity[data-full]:has(.effigy) .roster-state,
+        & #sel-inspector:has(.effigy) .sel-durability[data-full] strong { opacity: 0; }
+      }
     }
   }
 }

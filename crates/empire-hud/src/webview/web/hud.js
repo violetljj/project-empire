@@ -79,7 +79,8 @@ function subjectIcon(kind, id) {
   if (kind === 'building') return engraving('buildings', id, CARD)
     ?? (has('buildings', id) ? ink(`/ui/generated/buildings/${id}.png`, CARD) : generated('buildings', 'house', CARD));
   if (kind === 'unit') {
-    const art = engraving('units', id, CARD);
+    // Keep the profile from the train action through the queue to selection.
+    const art = effigy(id) ?? engraving('units', id, CARD);
     if (art) return art;
     if (SELECTION_ART[id]) return ink(`/hud/selection/${SELECTION_ART[id]}.png`, CARD);
     return has('units', id) ? generated('units', id, CARD) : ink('/hud/selection/infantry.png', CARD);
@@ -89,9 +90,7 @@ function subjectIcon(kind, id) {
   return hudIcon('research', CARD);
 }
 
-// Human profiles belong to the roster; small command marks stay pictographic.
-const portrait = (defId, kind) => kind === 'building' ? subjectIcon('building', defId)
-  : effigy(defId) ?? subjectIcon('unit', defId);
+const portrait = (defId, kind) => subjectIcon(kind === 'building' ? 'building' : 'unit', defId);
 
 // What a command produces, from its id: train/<b>/<unit>, research/<b>/<tech>, build/<def>,
 // advance/<b>/<Age>/<branch>[/landmark], target/<order>.
@@ -279,7 +278,7 @@ function renderSelection() {
     const tone = hp > 55 ? '' : hp > 28 ? 'warn' : 'crit';
     const health = first.kind === 'building'
       ? `<div class="sel-durability building-health ${tone}"><span>生命</span><strong>${hp}%</strong><span class="building-health-track" aria-hidden="true"><i style="width:${hp}%"></i></span></div>`
-      : `<div class="sel-durability ${tone}"><span>生命</span><span class="vital-line" aria-hidden="true"><i style="width:${hp}%"></i></span><strong>${hp}%</strong></div>`;
+      : `<div class="sel-durability ${tone}"${first.hpPermille === 1000 ? ' data-full' : ''}><span>生命</span><span class="vital-line" aria-hidden="true"><i style="width:${hp}%"></i></span><strong>${hp}%</strong></div>`;
     const building = first.buildPermille != null && first.buildPermille < 1000
       ? `<div class="sel-status-line" data-tone="march">建造进度：<strong>${pct(first.buildPermille)}%</strong></div>` : '';
     putHtml($('sel-inspector'), `
@@ -487,16 +486,16 @@ function showTip(button) {
   const changed = putHtml(tooltip, content);
   if (!changed && !moved) return;
   tooltip.classList.remove('hidden');
-  placeAbove(tooltip, button, $('command-panel'));
+  placeAbove(tooltip, button, card);
 }
 function orderTip(action) {
   const effect = action.kind === 'research' && book.description(commandSubject(action)?.id);
   const key = action.hotkey && action.enabled ? `<kbd class="cmd-tip-key">${esc(action.hotkey)}</kbd>` : '';
   const price = costHtml(action.cost, state.resources);
-  const cost = price ? `<div class="tip-cost">${price}</div>` : '';
+  const cost = price ? `<div class="tip-cost">${price}${key}</div>` : '';
   const description = effect ? `<div class="tip-desc">${esc(effect)}</div>` : '';
   const why = action.enabled ? '' : `<div class="tip-desc">${shortfall(action.cost) || '条件未满足'}</div>`;
-  return `${key}<strong>${esc(action.label)}</strong>${description}${why}${cost}`;
+  return `<strong>${esc(action.label)}${price ? '' : key}</strong>${description}${why}${cost}`;
 }
 // Keep the centre of a preview on the button even as its text changes.
 function placeAbove(panel, button, row) {

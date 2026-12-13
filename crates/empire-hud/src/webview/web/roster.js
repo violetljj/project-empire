@@ -112,16 +112,23 @@ export function createRoster({ hudIcon, portrait, nameOf, esc, put, putHtml, sen
     const status = !g.own ? '非己方' : regiment ? STATUS[regiment.state]
       : progress ? `在建 ${progress}` : g.unit ? injured : '';
     const life = `生命 ${health}%`;
+    identity.classList.toggle('long-name', tag.length > 4);
+    identity.toggleAttribute('data-full', items.every(item => item.hpPermille === 1000) && !status);
     put(row.querySelector('.roster-name'), tag);
-    put(row.querySelector('.roster-count'), quantity);
+    const lineup = grid.classList.contains('lineup');
+    put(row.querySelector('.roster-count'), lineup ? String(count) : quantity);
     putHtml(row.querySelector('.roster-hp'), marks(items, size, health));
     const reading = grid.classList.contains('one-type') ? health + '%' : life;
     put(row.querySelector('.roster-state'), [formation, status].filter(Boolean).join(' · ') || reading);
     row.classList.toggle('at-risk', crit > 0);
     if (g.narrow) identity.dataset.narrow = first.entityId;
     const action = g.narrow ? '只选' + tag : tag;
-    const stats = [action, '平均' + life, g.unit ? injured : ''].filter(Boolean);
-    detail(identity, [summary, status, formation].filter(Boolean).join('，'), stats.join(' · '));
+    if (lineup) {
+      detail(identity, '只选' + summary, [tag, health + '%', injured].filter(Boolean).join(' · '));
+    } else {
+      const stats = [action, '平均' + life, g.unit ? injured : ''].filter(Boolean);
+      detail(identity, [summary, status, formation].filter(Boolean).join('，'), stats.join(' · '));
+    }
     if (regiment) detail(row.querySelector('.roster-locate'), '定位' + summary, '镜头移到这支编队，不改变选择');
     // A casualty can add a command in the middle of a long roster. Do not
     // replace other rows or pull the player's scrollbar back up.
@@ -170,6 +177,10 @@ export function createRoster({ hudIcon, portrait, nameOf, esc, put, putHtml, sen
       if (group.order) orders.add(group.order.id);
     }
     grid.classList.toggle('one-type', groups.length === 1 && ours && units && groups[0].id == null);
+    // Only replace the short list when every group has exactly one action.
+    // Regiments keep their locate/reinforce controls and formation status.
+    grid.classList.toggle('lineup', groups.length >= 2 && groups.length <= 5
+      && groups.every(g => g.narrow && g.id == null && !g.items[0].camp));
     grid.hidden = false;
     dock.style.setProperty('--roster-lines', Math.min(4, groups.length));
     const squads = units && groups.every(g => g.regiment);
@@ -177,6 +188,7 @@ export function createRoster({ hudIcon, portrait, nameOf, esc, put, putHtml, sen
     put(title, `已选 ${selected.length} ${noun}`);
     const count = `${groups.length} ${squads ? '队' : '组'}`;
     const lowCount = critical ? `${units ? '重伤' : '危急'} ${critical}` : '';
+    list.setAttribute('aria-label', [title.textContent, count, lowCount].filter(Boolean).join('，'));
     put(sub, [ours ? count : '非己方', lowCount].filter(Boolean).join(' · '));
     sub.className = 'faction-badge roster-summary' + (critical ? ' at-risk' : '');
     guide = groups.some(g => g.narrow) ? '点击只选该组  ·  Ctrl + 1–9 编组'

@@ -10,11 +10,17 @@
 #bottom-dock #minimap-panel #minimap-canvas {
   box-shadow: none; border-radius: 0;
 }
+/* Match the outside shoulder margin. The bottom vertex lines up with the
+   foot of the category names. Keep the chart and its hit space together. */
+@media (min-width: 821px) {
+  #bottom-dock #minimap-panel { right: 14px; bottom: 15px; }
+  #bottom-dock #minimap-panel .minimap-bezel { grid-template: minmax(0,1fr) / minmax(0,1fr); }
+}
 #minimap-panel .map-lens {
   mask-image: radial-gradient(closest-side,#000 88%,#0009 92%,transparent 99%);
 }
 #minimap-panel .map-caption #map-name {
-  color: #f0f1ef; text-shadow: 0 1px 2px #08090bf2,0 0 4px #08090bea;
+  color: var(--ivory, white); text-shadow: 0 1px 2px #08090bf2,0 0 4px #08090bea;
 }
 #bottom-dock #minimap-panel #btn-center-tc {
   color: #f6f6f2; background: none; filter: drop-shadow(0 1px 2px #080a0e);
