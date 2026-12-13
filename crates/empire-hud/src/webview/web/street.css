@@ -1,0 +1,161 @@
+/* The town shares a single ground line. Buildings are the buttons; the
+   smaller trees between them never move the hit targets or take focus. */
+.cityline {
+  display: flex; justify-content: center; align-items: end; position: relative;
+  flex: 0 1 calc(var(--sites) * 69px); min-width: 0; padding-block: 0 4px;
+  --sigil-mid: #fffb; --contour: drop-shadow(0 1.3px .8px #070808d9) drop-shadow(0 0 2px #02060e66);
+}
+.cityline::before {
+  content: ""; position: absolute; inset: auto -6px 6px; height: 1px;
+  background: linear-gradient(90deg,transparent,#ffffff8c 12%,#fffc 50%,#ffffff8c 88%,transparent);
+  filter: drop-shadow(0 1px 1px #08090aa8);
+}
+#command-grid .build-site {
+  position: relative; display: flex; align-items: end; justify-content: center;
+  width: min(69px, 100% / var(--sites)); height: 60px; min-width: 0;
+  color: white; cursor: pointer; outline: none; box-shadow: none; background: none;
+  border: 0; padding: 0; margin: 0; overflow: visible;
+}
+.build-site svg {
+  display: block; width: min(49px, 82%); height: auto;
+  pointer-events: none; filter: var(--contour); transform-origin: 50% 94%;
+}
+.build-site .verge { position: absolute; bottom: 1px; right: -10px; width: 20px; opacity: .64; }
+.build-site:last-child .verge, .cityline[data-age=dark] .verge,
+.cityline:has(:nth-child(12)) .verge { display: none; }
+.cityline[data-age=feudal] .verge { transform: scale(.68); transform-origin: center bottom; }
+#command-grid .build-site[aria-disabled] { cursor: help; }
+.build-site[aria-disabled] .frontage { opacity: .52; }
+.cityline:has(:hover,:focus-visible) .build-site:not(:hover,:focus-visible,[aria-disabled]) .frontage { opacity: .78; }
+.build-site::after {
+  position: absolute; content: ""; bottom: -2px; left: 50%; width: 1px; height: 4px;
+  background: white; opacity: .58;
+}
+#command-grid .build-site:is(:hover,:focus-visible) {
+  & .frontage { opacity: 1; transform: scale(1.14); }
+  &::before {
+    content: ""; position: absolute; bottom: 2px; width: 90%; height: 2px;
+    background: linear-gradient(90deg,transparent,white 25% 75%,transparent);
+  }
+  &::after {
+    bottom: -4px; width: 6px; height: 6px; transform: translateX(-50%) rotate(45deg);
+    box-shadow: 1px 1px 3px #0e0a07; opacity: 1;
+  }
+  &:not([aria-disabled]):active .frontage { transform: scale(.98); }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .build-site .frontage { transition: transform .14s ease-out, opacity .14s; }
+}
+
+/* Physical tabs do not slide as a page gains new buildings. */
+@media (min-width: 761px) {
+  #hud #bottom-dock #vil-build-tabs:not([hidden]) {
+    height: 40px; justify-content: center; gap: 0; align-items: center; margin: 2px 0 0;
+    & .cmd-seg-btn {
+      width: 97px; min-width: 0; height: 100%; gap: 0; padding: 0;
+      font-size: 17px; letter-spacing: .19em; text-indent: .19em; text-shadow: var(--edge-ink);
+    }
+    & .cmd-seg-btn:not(.active,:hover,:focus-visible) { opacity: .86; }
+    & .cmd-seg-btn.active { font-weight: 600; }
+    & .cmd-seg-btn:is(.active,:focus-visible)::before,
+    & .cmd-seg-btn:is(.active,:focus-visible)::after {
+      content: ""; position: static; width: 14px; height: 1px; margin: 0 4px;
+      background: linear-gradient(90deg,transparent,white); box-shadow: none;
+    }
+    & .cmd-seg-btn:is(.active,:focus-visible)::after { transform: rotate(180deg); }
+  }
+}
+
+/* A quote is always anchored to a site. Only affected stores gain a
+   second number. Avoid overprinting a live debit if stock changes. */
+#hud #cmd-tooltip.estimate:not(.hidden) {
+  --ui-glass: none; --ui-shadow: none; --ui-glass-blur: none;
+  display: grid; justify-items: center; white-space: nowrap; gap: 6px;
+  width: max-content; min-width: 0; max-width: none; padding: 0;
+  color: white; text-shadow: 0 1px 2px #090605,0 0 4px #100d09bb,0 0 10px #241b1394;
+  & strong {
+    display: flex; align-items: center; gap: 10px;
+    color: white; font: 500 20px/1.25 var(--font-sans); letter-spacing: .1em;
+  }
+  & strong::before, & strong::after {
+    content: ""; width: 30px; height: 1px;
+    background: linear-gradient(90deg,transparent,#fffd);
+    filter: drop-shadow(0 1px 1px #1119);
+  }
+  & strong::after { transform: rotate(180deg); }
+  & .quote-cost {
+    display: flex; align-items: center; gap: 14px;
+    font: 500 15px/1.15 var(--font-sans); font-variant-numeric: tabular-nums;
+    color: #faf9f6;
+  }
+  & .quote-cost > span { display: flex; align-items: center; gap: 5px; }
+  & kbd { font: 500 14px var(--figures); color: #f3efe5; padding: 0; background: none; border: 0; }
+  & .cost-glyph { width: 16px; height: 16px; filter: drop-shadow(0 1px 1px #000c); }
+}
+#hud #top-bar [data-after] {
+  --balance: #ffe1ad;
+  &.deficit { --balance: #ffad94; }
+  & .tick-debit { display: none; }
+  &::after {
+    content: attr(data-after); position: absolute; top: 100%; left: 33px;
+    white-space: nowrap; pointer-events: none; color: var(--balance);
+    font: 500 15px/1.2 var(--font-sans); font-variant-numeric: tabular-nums;
+    text-shadow: 0 1px 2px black, 0 1px 10px #000;
+  }
+  &::before {
+    content: ""; position: absolute; top: calc(100% + 6px); left: 12px; width: 5px; height: 5px;
+    background: var(--balance); transform: rotate(45deg); box-shadow: 1px 1px 3px #080c17bf;
+  }
+}
+/* A person and a group share the same left anchor. Read the task at a
+   glance, reveal the combat and movement figures by hovering the portrait. */
+#hud .vital-line { display: none; }
+#hud .effigy { display: block; color: white; filter: drop-shadow(0 1px 1px #03060eda); }
+@media (min-width: 761px) {
+  #hud #bottom-dock #orders-dock #selection-panel {
+    & #sel-grid.one-type .roster-identity:has(.effigy) {
+      grid-template-columns: 66px fit-content(124px) minmax(0,1fr) auto;
+      & .roster-face > .effigy { width: 54px; height: 54px; }
+    }
+    & #sel-grid:not(.one-type) .roster-face > .effigy { width: 28px; height: 28px; }
+    &:not([hidden]):has(#sel-inspector[data-kind=unit] .effigy) {
+      position: relative; display: grid; align-self: end; justify-self: start;
+      width: 287px; height: 128px; overflow: visible; padding: 0 12px 0 21px;
+      grid-template: "portrait heading" 34px "portrait health" 25px "portrait task" 23px / 66px minmax(0,1fr);
+      column-gap: 10px; align-content: center; align-items: center; outline: none;
+      & #sel-inspector, & #sel-inspector .sel-detail-col { display: contents; }
+      & .selection-heading {
+        grid-area: heading; padding: 0; margin: 0; min-height: 0; border: none;
+        align-self: end; align-items: center; justify-content: flex-start;
+      }
+      & #sel-title { flex: none; font-size: 22px; letter-spacing: .085em; }
+      & .long-name #sel-title { font-size: 17px; letter-spacing: .04em; }
+      & #sel-inspector .sel-portrait-frame {
+        position: relative; grid-area: portrait; width: 66px; height: 66px; overflow: visible;
+        & .effigy { width: 54px; height: 54px; }
+      }
+      & #sel-inspector .sel-durability {
+        grid-area: health; align-items: center; width: 100%; display: flex; flex-flow: row nowrap;
+        padding: 0; margin: 0; gap: 10px; min-height: 0; color: white;
+        & > span:first-child { display: none; }
+        &.warn { color: #efcd97; } &.crit { color: #ff9c86; }
+        & strong { font: 500 15px/1 var(--figures); color: inherit; }
+        & .vital-line { display: block; height: 3px; flex: 1; color: inherit; background: #fff4; filter: drop-shadow(0 1px 1px #000b); }
+        & i { display: block; height: 100%; background: currentColor; }
+      }
+      & #sel-inspector .sel-unit-order {
+        grid-area: task; margin: 0; padding: 0; min-height: 0; border: none;
+        & .sel-order-label, & .sel-status-line::before { display: none; }
+        & .sel-status-line { margin: 0; padding: 0; }
+        & strong, & .stat-chip { font: 500 14px/1.2 var(--font-sans); color: #f6f6f8; }
+      }
+      & #sel-inspector .sel-stat-grid {
+        display: none; position: absolute; bottom: 100%; left: 20px; width: calc(100% - 26px);
+        pointer-events: none; grid-area: auto; text-shadow: var(--edge-ink); justify-content: start; gap: 10px;
+        & .stat-chip { align-items: center; padding: 0; border: none; }
+        & .stat-label { font-size: 13px; color: #e7e8eb; }
+      }
+      &:is(:hover,:focus-visible) #sel-inspector .sel-stat-grid:not(:empty) { display: grid; }
+    }
+  }
+}

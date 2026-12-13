@@ -160,17 +160,6 @@
 @media (min-width:821px) {
   #minimap-panel .map-caption { text-shadow: 0 1px 4px #000,0 0 10px #000; }
   #bottom-dock { --atlas-width: 296px; }
-  #minimap-panel .minimap-bezel { filter: drop-shadow(0 6px 9px #02060e94); }
-  #minimap-panel #minimap-canvas {
-    opacity: 1; border-radius: 2px; box-shadow: 0 0 0 1px #c6dfff60;
-  }
-  #minimap-panel:is(:hover,:focus-within) #minimap-canvas { box-shadow: 0 0 0 1px #e0edffaf; }
-  .minimap-bezel::before, .minimap-bezel::after {
-    content: ""; position: absolute; z-index: 1; height: 4px; width: 4px; rotate: 45deg;
-    top: calc(50% - 2px); pointer-events: none; background: #f3f5fa; box-shadow: 0 0 4px #060d19;
-  }
-  .minimap-bezel::before { left: -2px; }
-  .minimap-bezel::after { right: -2px; }
   @media (hover:hover) {
     #minimap-panel:not(:hover,:focus-within) .map-caption { opacity: 0; }
   }
@@ -274,7 +263,7 @@
       align-items: center; justify-content: flex-end; padding: 0 2px 8px;
       height: fit-content; max-height: 100%;
     }
-    & > #command-panel:not([hidden]):has(#vil-build-tabs[hidden]) {
+    & > #command-panel:not([hidden],.settlement):has(#vil-build-tabs[hidden]) {
       width: min(100%, max(100px, var(--actions) * 73px));
       padding-bottom: 11px;
     }
@@ -296,39 +285,35 @@
     & > #command-panel #command-grid .cmd-btn :is(.cmd-btn-title, .cmd-caption) {
       bottom: 4px; font-size: 14px; font-weight: 500;
     }
-    & #command-panel .command-heading { width: 100%; flex: none; margin-bottom: 3px; }
-    & #vil-build-tabs:not([hidden]) {
-      justify-content: center; gap: 1.5%; align-items: center;
-      height: 35px; margin-bottom: 0;
-    }
-    & #vil-build-tabs .cmd-seg-btn {
-      font-size: 17px; letter-spacing: .19em; text-indent: .19em;
-      min-width: 12.5%; height: 100%; padding: 0 0 7px; text-shadow: var(--edge-ink);
-    }
-    & #vil-build-tabs .cmd-seg-btn:not(.active,:hover,:focus-visible) { opacity: .8; }
-    & #vil-build-tabs .cmd-seg-btn.active { font-weight: 600; }
-    & #vil-build-tabs .cmd-seg-btn.active::before {
-      content: ""; position: absolute; left: 12%; right: 12%; bottom: 2px; height: 1px;
-      background: linear-gradient(90deg, transparent,#fff9 38%,transparent 43% 57%,#fff9 62%,transparent);
-    }
-    & #vil-build-tabs .cmd-seg-btn.active::after {
-      inset: auto 0 0; margin-inline: auto; width: 6px; height: 6px; transform: rotate(45deg);
-      background: #fff; box-shadow: 0 0 8px #ffffff80;
+    & > #command-panel.settlement {
+      /* Keep room for a separate order such as attack-move. Never shrink
+         the hit area to the width of the drawing on a sparse page. */
+      width: min(100%, clamp(504px, var(--actions) * 69px + 90px, 900px));
+      padding: 0 2px 3px;
+      & .command-heading { width: 100%; flex: none; order: 1; margin: 0; }
+      & #command-grid { flex-wrap: nowrap; align-items: end; overflow: visible; }
+      & #command-grid .cmd-btn { width: 57px; height: 64px; }
+      & #command-grid .cmd-btn-title { display: none; }
+      & #command-grid .cmd-icon-frame { margin-top: 5px; }
+      & #command-grid .cmd-btn:first-of-type { margin-left: 16px; }
+      &:not(.stacked) #command-grid:has(.cmd-btn) { padding-left: 73px; }
+      &:not(.stacked) #command-grid:has(.cmd-btn + .cmd-btn) { padding-left: 130px; }
+      &.stacked #command-grid {
+        flex-wrap: wrap-reverse; max-height: 100%; overflow-y: auto;
+        & .cityline { flex-basis: 100%; }
+        & .cmd-btn { height: 52px; margin: 0; }
+        & .cmd-icon-frame { margin-top: -8px; }
+      }
     }
     &:has(#sel-grid.one-type:not([hidden])) {
       height: 127px;
-      &:has(#command-grid :nth-child(12 of .cmd-btn)) { height: 188px; }
+      &:has(#command-grid :nth-child(12 of .cmd-btn), #command-panel.stacked) { height: 188px; }
       & #selection-panel { align-self: end; height: 128px; padding-block: 0; }
       & .roster-identity { height: 96px; }
       & #roster-rows { margin: auto 0; }
       & #roster-hint { position: absolute; bottom: 0; }
     }
   }
-  #bottom-dock #vil-build-tabs::before, #bottom-dock #vil-build-tabs::after {
-    content: ""; flex: 1; height: 1px; margin-block-end: 7px;
-    background: linear-gradient(90deg,transparent,#ffffff9c);
-  }
-  #bottom-dock #vil-build-tabs::after { transform: scaleX(-1); }
   #bottom-dock #command-grid .cmd-btn:not([aria-disabled]):is(:hover,:focus-visible,.active) {
     background: radial-gradient(ellipse at 50% 85%,#cfeaff30,transparent 70%);
     box-shadow: none;
@@ -350,7 +335,7 @@
       padding-inline: 9px 16px; text-shadow: var(--edge-ink); height: 96px;
     }
     & .roster-face { position: relative; width: 66px; height: 66px; background: none; }
-    & .roster-face::before {
+    & .roster-face:not(:has(.effigy))::before {
       content: ""; position: absolute; inset: -8px;
       background: url("bearing.svg") center/contain no-repeat;
     }
