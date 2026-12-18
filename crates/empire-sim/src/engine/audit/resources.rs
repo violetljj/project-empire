@@ -121,6 +121,24 @@ fn audit_i_p1_13_market_chain_cannot_multiply_yield_without_limit() {
     assert_eq!(mechanics::network::trade_yield(w, 0, first, 100), 140);
 }
 
+#[test]
+fn avoid_an_enemy_on_the_doorstep_but_keep_the_normal_exit_during_a_truce() {
+    let mut engine = desktop(&["steppe_khanate", "aegis_kingdom"]);
+    let w = engine.world_mut();
+    let camp = place(w, "barracks", 0, 10, 8);
+    let exit = |w: &World| {
+        regiments::spawn_tiles(w, camp, 0, w.definition(0, "militia").unwrap(), 1, 6, &[])[0]
+            .clone()
+    };
+    let front = exit(w);
+    place(w, "scout_cavalry", 1, front.x, front.y + 1);
+    w.update_fog();
+    let safe = exit(w);
+    assert!((safe.x - front.x).pow(2) + (safe.y - front.y - 1).pow(2) > 4);
+    w.players.get_mut(&0).unwrap().truces.insert(1, 1_000);
+    assert_eq!(exit(w), front);
+}
+
 fn regiment(w: &mut World, camp: u32, def: &str) -> u32 {
     let seat = w.players.get_mut(&0).unwrap();
     seat.population_cap = 200;

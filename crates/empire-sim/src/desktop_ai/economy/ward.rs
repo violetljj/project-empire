@@ -226,7 +226,7 @@ pub(in crate::desktop_ai) fn protect(view: &PlayerView) -> Option<SimCommand> {
     let official = view
         .own_entities
         .iter()
-        .find(|e| e.hp > 0 && e.def_id == rule.official_def_id)?;
+        .find(|e| e.hp > 0 && e.garrisoned_in_id.is_none() && e.def_id == rule.official_def_id)?;
     let distance = |e: &VisibleEntityView| {
         i64::from(e.x - official.x).pow(2) + i64::from(e.y - official.y).pow(2)
     };
@@ -237,6 +237,15 @@ pub(in crate::desktop_ai) fn protect(view: &PlayerView) -> Option<SimCommand> {
     {
         return None;
     }
+    // Guard keeps following while the escort is idle or attacking. An empty
+    // combat target does not mean the official needs a second escort.
+    if view
+        .own_entities
+        .iter()
+        .any(|e| e.hp > 0 && e.guard_target_id == Some(official.id))
+    {
+        return None;
+    }
     let guard = view
         .own_entities
         .iter()
@@ -244,10 +253,13 @@ pub(in crate::desktop_ai) fn protect(view: &PlayerView) -> Option<SimCommand> {
             e.hp > 0
                 && e.is_complete
                 && e.garrisoned_in_id.is_none()
+                && e.guard_target_id.is_none()
                 && e.action == EntityActionState::Idle
                 && view.resolved_defs.get(&e.def_id).is_some_and(|d| {
-                    d.locomotion.is_some()
-                        && d.combat.is_some()
+                    d.locomotion
+                        .as_ref()
+                        .is_some_and(|m| m.speed_milli_per_tick > 0)
+                        && d.combat.as_ref().is_some_and(|c| !c.weapons.is_empty())
                         && d.tags.iter().any(|tag| tag == "military")
                 })
         })
@@ -258,4 +270,52 @@ pub(in crate::desktop_ai) fn protect(view: &PlayerView) -> Option<SimCommand> {
         entity_ids: vec![guard.id],
         target_entity_id: official.id,
     })
+}
+
+#[test]
+fn one_official_escort_survives_idle_and_is_replaced_after_release() {
+    use super::signature_tests::{opening_with_rival, place_for};
+    use empire_contracts::generated::DiplomaticStance;
+
+    let mut engine = opening_with_rival("ward", true);
+    let rule = crate::mechanics::civilization_mechanics(engine.world(), 0)
+        .unwrap()
+        .ward
+        .unwrap();
+    let official = place_for(&mut engine, &rule.official_def_id, 0, 14, 14);
+    let escort = place_for(&mut engine, "spearman", 0, 15, 14);
+    place_for(&mut engine, "spearman", 0, 16, 14);
+    place_for(&mut engine, "spearman", 1, 20, 14);
+    for (seat, rival) in [(0, 1), (1, 0)] {
+        engine
+            .world_mut()
+            .players
+            .get_mut(&seat)
+            .unwrap()
+            .diplomacy
+            .insert(rival, DiplomaticStance::Enemy);
+    }
+    engine.world_mut().update_fog();
+    let order = protect(&engine.world().desktop_player_view(0).unwrap()).unwrap();
+    engine.step(&[order]);
+    let view = engine.world().desktop_player_view(0).unwrap();
+    let guard = view.own_entities.iter().find(|e| e.id == escort).unwrap();
+    assert_eq!(guard.guard_target_id, Some(official));
+    assert!(protect(&view).is_none());
+    let rival = engine.player_view(1).unwrap();
+    assert!(
+        rival
+            .visible_enemies
+            .iter()
+            .find(|e| e.id == escort)
+            .unwrap()
+            .guard_target_id
+            .is_none()
+    );
+    engine.step(&[SimCommand::Stop {
+        player_id: 0,
+        queued: None,
+        entity_ids: vec![escort],
+    }]);
+    assert!(protect(&engine.world().desktop_player_view(0).unwrap()).is_some());
 }

@@ -14,6 +14,9 @@ use crate::{
     mechanics,
 };
 
+#[cfg(test)]
+mod recruit_tests;
+
 #[derive(Clone, Debug)]
 pub(crate) struct CityView {
     pub city: CityPlayerView,
@@ -32,6 +35,7 @@ pub(crate) struct CityView {
     pub rules: Option<Arc<empire_contracts::generated::CivMechanics>>,
     pub livestock_costs: BTreeMap<String, LivestockCost>,
     pub reservable_livestock: BTreeMap<String, usize>,
+    pub(super) open_slaughter_sites: BTreeSet<u32>,
     pub(super) idle_workers: Vec<u32>,
     pub(super) stopped_workers: Vec<(u32, Vec2i)>,
 }
@@ -100,22 +104,17 @@ pub(crate) fn observe(world: &World, view: &PlayerView) -> Option<CityView> {
         })
         .collect();
     let rules = mechanics::civilization_rules(world, owner);
-    let unavailable_recruits = if rules.as_ref().is_some_and(|r| {
-        r.mechanics.landing_buff.is_some()
-            || r.mechanics.capture.is_some()
-            || r.mechanics.refit.is_some()
-    }) {
-        view.resolved_defs
-            .values()
-            .filter(|d| {
-                d.kind == EntityKind::Unit
-                    && !crate::economy::unit_available(world, &world.players[&owner], &d.id)
-            })
-            .map(|d| d.id.clone())
-            .collect()
-    } else {
-        BTreeSet::new()
-    };
+    // Shared producer menus include other civilizations' unique recruits.
+    // Ask the training gate once per unit before any planner ranks their costs.
+    let player = &world.players[&owner];
+    let unavailable_recruits: BTreeSet<_> = view
+        .resolved_defs
+        .values()
+        .filter(|d| {
+            d.kind == EntityKind::Unit && !crate::economy::unit_available(world, player, &d.id)
+        })
+        .map(|d| d.id.clone())
+        .collect();
     let livestock_costs = rules
         .as_ref()
         .map_or_else(BTreeMap::new, |rules| rules.livestock_costs.clone());
@@ -131,6 +130,19 @@ pub(crate) fn observe(world: &World, view: &PlayerView) -> Option<CityView> {
             )
         })
         .collect();
+    // The player's existing command card returns no choices for a busy
+    // butcher. Only consult it on beats that can place a slaughter order.
+    let open_slaughter_sites = if rules.as_ref().is_some_and(|r| r.mechanics.herd.is_some())
+        && super::civilization::slaughter_due(view.tick)
+    {
+        world
+            .slaughter_choices(owner)
+            .into_iter()
+            .filter_map(|(id, choices)| (!choices.is_empty()).then_some(id))
+            .collect()
+    } else {
+        BTreeSet::new()
+    };
     Some(CityView {
         city: residents.player_view(owner),
         timber_quote: crate::economy::effective_market_prices(
@@ -147,11 +159,12 @@ pub(crate) fn observe(world: &World, view: &PlayerView) -> Option<CityView> {
             .map(|(id, kind)| (id.to_owned(), kind))
             .collect(),
         available,
-        unavailable_recruits,
         blocked: blocked
             .into_iter()
             .chain(disabled.into_iter().map(str::to_owned))
+            .chain(unavailable_recruits.iter().cloned())
             .collect(),
+        unavailable_recruits,
         studies: rules
             .as_ref()
             .filter(|r| r.mechanics.patent.is_some())
@@ -168,6 +181,7 @@ pub(crate) fn observe(world: &World, view: &PlayerView) -> Option<CityView> {
             .map(|rules| Arc::new(rules.mechanics.clone())),
         livestock_costs,
         reservable_livestock,
+        open_slaughter_sites,
         idle_workers,
         stopped_workers,
     })

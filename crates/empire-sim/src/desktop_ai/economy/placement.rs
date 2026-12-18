@@ -1,10 +1,11 @@
 mod coast;
+use crate::desktop_ai::site_traffic::Traffic;
 use std::{cell::OnceCell, collections::BTreeSet};
 
 use empire_contracts::{
     generated::{
         EntityActionState, EntityDef, EntityDefFootprintPlacementRule, EntityDefFootprintShape,
-        EntityKind, ResourceType, SimCommand, Vec2i,
+        EntityKind, SimCommand, Vec2i,
     },
     map::TerrainType,
 };
@@ -82,6 +83,7 @@ pub(super) struct Sites<'a> {
 struct Geometry {
     occupied: Vec<bool>,
     parked: Vec<(i64, i64)>,
+    traffic: Traffic,
     workplace_access: Vec<Plot>,
     influence: Vec<(i64, i64, i64)>,
 }
@@ -153,9 +155,15 @@ impl<'a> Sites<'a> {
 
 impl Geometry {
     fn observe(view: &PlayerView, city: &CityView) -> Self {
+        let traffic = Traffic::observe(view, Some(city));
         let mut parked = Vec::new();
         let mut workplace_access = Vec::new();
         let mut occupied = vec![false; (view.map_width * view.map_height) as usize];
+        for &(x, y) in &traffic.occupied {
+            if let Some(i) = board_index(view, x, y) {
+                occupied[i] = true;
+            }
+        }
         for e in view
             .visible_entities()
             .filter(|e| e.hp > 0 && e.garrisoned_in_id.is_none())
@@ -190,13 +198,12 @@ impl Geometry {
                 height,
             };
             if e.owner_id == view.player_id
-                && (city.workplaces.get(&def.id) == Some(&ResourceType::Gold)
-                    || city
-                        .rules
+                && (city.workplaces.contains_key(&def.id)
+                    || def.tags.iter().any(|tag| tag == "town_center")
+                    || def
+                        .production
                         .as_ref()
-                        .is_some_and(|rules| rules.ward.is_some())
-                        && (city.workplaces.contains_key(&def.id)
-                            || def.tags.iter().any(|tag| tag == "town_center")))
+                        .is_some_and(|p| !p.trainable_ids.is_empty()))
             {
                 workplace_access.push(plot);
             }
@@ -231,6 +238,7 @@ impl Geometry {
         Self {
             occupied,
             parked,
+            traffic,
             workplace_access,
             influence,
         }
@@ -300,12 +308,27 @@ impl Sites<'_> {
         if !def.footprint.blocks_movement {
             return 0;
         }
-        u8::from(
-            self.geometry()
-                .workplace_access
-                .iter()
-                .any(|site| plot.touches(*site)),
-        )
+        // Leave an approach from the street. A passable edge is preferred,
+        // not mandatory: a sparse herd can move and space may be scarce.
+        let geometry = self.geometry();
+        let at_edge = def
+            .production
+            .as_ref()
+            .is_some_and(|p| !p.trainable_ids.is_empty())
+            && (plot.x < 3
+                || plot.y < 3
+                || plot.x + plot.width > self.view.map_width - 3
+                || plot.y + plot.height > self.view.map_height - 3);
+        u8::from(at_edge) * 2
+            + geometry
+                .traffic
+                .penalty(plot.x, plot.y, plot.width, plot.height)
+            + u8::from(
+                geometry
+                    .workplace_access
+                    .iter()
+                    .any(|site| plot.touches(*site)),
+            )
     }
 
     pub(super) fn find(
@@ -316,15 +339,26 @@ impl Sites<'_> {
         max: i32,
         protect_access: bool,
     ) -> Option<Plot> {
+        self.find_matching(def, origin, min..=max, protect_access, |_| true)
+    }
+
+    pub(super) fn find_matching(
+        &self,
+        def: &EntityDef,
+        origin: (i32, i32),
+        rings: std::ops::RangeInclusive<i32>,
+        protect_access: bool,
+        accept: impl Fn(Plot) -> bool,
+    ) -> Option<Plot> {
         let mut fallback = None;
-        for ring in min..=max {
+        for ring in rings {
             for dy in -ring..=ring {
                 for dx in -ring..=ring {
                     if dx.abs().max(dy.abs()) != ring {
                         continue;
                     }
                     let plot = Plot::new(origin.0 + dx, origin.1 + dy, def);
-                    if self.fits(def, plot) {
+                    if self.fits(def, plot) && accept(plot) {
                         let penalty = if protect_access {
                             self.access_penalty(def, plot)
                         } else {
@@ -424,19 +458,4 @@ impl Sites<'_> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::Plot;
-
-    #[test]
-    fn a_parked_scout_blocks_the_center_of_a_passable_foundation() {
-        let farm = Plot {
-            x: 12,
-            y: 40,
-            width: 3,
-            height: 3,
-        };
-        let scout = [(13_500, 41_500)];
-        assert!(farm.center_is_blocked(&scout));
-        assert!(!Plot { x: 14, ..farm }.center_is_blocked(&scout));
-    }
-}
+mod tests;

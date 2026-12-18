@@ -1,12 +1,15 @@
 use empire_contracts::generated::{
-    AgeId, DiplomaticStance, EntityActionState, EntityKind, PlunderMechanicRewardsTrigger,
+    AgeId, DiplomaticStance, EntityActionState, EntityKind, PlunderMechanicRewardsTrigger, SIM_TPS,
     SimCommand, Vec2i,
 };
 use serde::{Deserialize, Serialize};
 
 use crate::engine::VisibleEntityView;
 
-use super::placement::{Sites, tile};
+use super::placement::{Plot, Sites, tile};
+
+#[cfg(test)]
+mod relocation_tests;
 
 fn square(a: &VisibleEntityView, b: &VisibleEntityView) -> i64 {
     (i64::from(a.x) - i64::from(b.x)).pow(2) + (i64::from(a.y) - i64::from(b.y)).pow(2)
@@ -86,133 +89,136 @@ pub(super) fn raiding(
     })
 }
 
-pub(super) fn slaughter(sites: &Sites) -> Option<SimCommand> {
-    let view = sites.view;
-    let rules = &sites.city.rules.as_ref()?.herd.as_ref()?.pastures;
-    let food_reserve = if (view.age as u8) >= AgeId::Castle as u8 {
-        680
-    } else {
-        350
-    };
-    if view.resources.food > food_reserve || view.tick % DECISION_PERIOD >= super::DECISION_TICKS {
-        return None;
-    }
-    for pasture in rules {
-        let site = view.own_entities.iter().find(|site| {
-            site.hp > 0
-                && site.is_complete
-                && pasture.slaughter_site_def_ids.contains(&site.def_id)
-                && sites
-                    .city
-                    .places
-                    .get(&site.id)
-                    .and_then(|place| place.workers.as_ref())
-                    .is_some_and(|work| work.assigned > 0)
-        });
-        let Some(site) = site else { continue };
-        let mut animals: Vec<_> = view
-            .own_entities
-            .iter()
-            .filter(|e| {
-                e.hp > 0
-                    && e.def_id == pasture.livestock_def_id
-                    && square(e, site) <= i64::from(pasture.capture_radius_milli).pow(2)
-            })
-            .map(|e| e.id as i32)
-            .collect();
-        if animals.len() < 2 {
-            continue;
-        }
-        animals.truncate(3);
-        return Some(SimCommand::SlaughterHerd {
-            player_id: view.player_id,
-            queued: None,
-            building_id: site.id,
-            livestock_ids: animals,
-        });
-    }
-    None
-}
+mod mounted;
+#[cfg(test)]
+mod mounted_tests;
+
+pub(super) use mounted::{mounted_project, mounted_training};
 
 const DECISION_PERIOD: u32 = super::DECISION_TICKS * 5;
 
-pub(super) fn mounted_training(sites: &Sites) -> Option<SimCommand> {
+pub(super) fn slaughter_due(tick: u32) -> bool {
+    tick % DECISION_PERIOD < super::DECISION_TICKS
+}
+
+fn food_reserve(age: AgeId) -> i32 {
+    if (age as u8) >= AgeId::Castle as u8 {
+        680
+    } else {
+        350
+    }
+}
+
+/// A pasture produces multiple herds, not one farm's delivery stream. Keep
+/// capacity for the food reserve, a full company of mounts and one rotating
+/// pasture. Full yards while food is low indicate a processing bottleneck.
+pub(super) fn needs_pasture(sites: &Sites, id: &str, number: i32) -> bool {
+    let Some(herd) = sites.city.rules.as_ref().and_then(|r| r.herd.as_ref()) else {
+        return true;
+    };
+    let mut yield_per_yard = 0_i64;
+    let mut reserved = 0_i64;
+    let mut stock = i64::from(sites.view.resources.food);
+    for recipe in herd
+        .pastures
+        .iter()
+        .filter(|r| r.pasture_def_id == id && r.food_per_animal > 0)
+    {
+        let kind = &recipe.livestock_def_id;
+        let value = i64::from(recipe.food_per_animal);
+        let keep = mounted::reserve_animals(sites, kind).max(1);
+        let count = sites
+            .view
+            .own_entities
+            .iter()
+            .filter(|e| e.hp > 0 && e.def_id == *kind)
+            .count();
+        let free = sites
+            .city
+            .reservable_livestock
+            .get(kind)
+            .copied()
+            .unwrap_or(count);
+        stock += value * free.saturating_sub(keep) as i64;
+        yield_per_yard += i64::from(recipe.capacity) * value;
+        reserved += keep as i64 * value;
+    }
+    let target = i64::from(food_reserve(sites.view.age));
+    number < 2
+        || (yield_per_yard > 0
+            && stock < target
+            && i64::from(number - 1) * yield_per_yard < target + reserved)
+}
+
+pub(super) fn slaughter(sites: &Sites) -> Option<SimCommand> {
+    use empire_contracts::generated::WorkplaceOutput;
     let view = sites.view;
-    if (view.age as u8) < AgeId::Castle as u8 || sites.city.livestock_costs.is_empty() {
+    let rules = &sites.city.rules.as_ref()?.herd.as_ref()?.pastures;
+    if !slaughter_due(view.tick) || sites.city.open_slaughter_sites.is_empty() {
         return None;
     }
-    let mut candidate = None;
-    for building in view
-        .own_entities
+    let food_target = mounted::food_target(sites, food_reserve(view.age))?;
+    if view.resources.food >= food_target {
+        return None;
+    }
+    // Prefer meat stock, regardless of the order of recipes in the pack.
+    rules
         .iter()
-        .filter(|e| e.hp > 0 && e.is_complete && e.production_queue.is_empty())
-    {
-        let Some(producer) = view
-            .resolved_defs
-            .get(&building.def_id)
-            .and_then(|def| def.production.as_ref())
-        else {
-            continue;
-        };
-        for id in &producer.trainable_ids {
-            let Some(livestock) = sites.city.livestock_costs.get(id) else {
-                continue;
-            };
-            let Some(def) = view
-                .resolved_defs
-                .get(id)
-                .filter(|def| def.age as u8 <= view.age as u8)
-            else {
-                continue;
-            };
-            let Some(regiment) = &def.regiment else {
-                continue;
-            };
-            let Some(cost) = crate::regiments::regiment_cost(def) else {
-                continue;
-            };
-            if !crate::economy::contains(&view.resources, &cost)
-                || view.population + regiment.size * def.population_cost > view.population_cap
-                || view
-                    .own_entities
-                    .iter()
-                    .filter(|e| e.hp > 0 && e.def_id == *id)
-                    .count()
-                    >= regiment.size as usize
-                || view
-                    .own_entities
-                    .iter()
-                    .any(|e| e.production_queue.iter().any(|entry| entry.id == *id))
-            {
-                continue;
-            }
-            let needed = livestock.count * regiment.size;
-            let herd = view
+        .filter(|recipe| recipe.food_per_animal > 0)
+        .filter_map(|pasture| {
+            let site = view.own_entities.iter().find(|site| {
+                site.hp > 0
+                    && site.is_complete
+                    && pasture.slaughter_site_def_ids.contains(&site.def_id)
+                    && sites.city.open_slaughter_sites.contains(&site.id)
+                    && matches!(
+                        sites
+                            .city
+                            .places
+                            .get(&site.id)
+                            .and_then(|place| place.output),
+                        Some(WorkplaceOutput::Normal | WorkplaceOutput::Slowed)
+                    )
+            })?;
+            let kind = &pasture.livestock_def_id;
+            let mut animals = Vec::new();
+            let mut owned = 0_usize;
+            for animal in view
                 .own_entities
                 .iter()
-                .filter(|e| e.hp > 0 && e.def_id == livestock.livestock_def_id)
-                .count();
-            if herd < needed as usize {
-                continue;
+                .filter(|e| e.hp > 0 && &e.def_id == kind)
+            {
+                owned += 1;
+                if square(animal, site) <= i64::from(pasture.capture_radius_milli).pow(2) {
+                    animals.push(animal.id as i32);
+                }
             }
-            let score = (
-                cost.food + cost.wood + cost.gold + cost.stone,
-                building.id,
-                id,
-            );
-            if candidate.is_none_or(|best| score < best) {
-                candidate = Some(score);
+            // A count alone cannot identify which mounts another queue has
+            // reserved. Don't jeopardize that order by guessing their IDs.
+            let available = sites.city.reservable_livestock.get(kind);
+            if available.is_some_and(|&count| count < owned) {
+                return None;
             }
-        }
-    }
-    let (_, building_id, unit) = candidate?;
-    Some(SimCommand::Train {
-        player_id: view.player_id,
-        queued: None,
-        building_id,
-        unit_def_id: unit.clone(),
-        count: 1,
-    })
+            let keep = mounted::reserve_animals(sites, kind).max(1);
+            let need = ((food_target - view.resources.food) as usize)
+                .div_ceil(pasture.food_per_animal as usize);
+            animals.truncate(owned.saturating_sub(keep).min(3).min(need));
+            (!animals.is_empty()).then_some((
+                (
+                    available.is_some(),
+                    std::cmp::Reverse(pasture.food_per_animal),
+                    site.id,
+                ),
+                SimCommand::SlaughterHerd {
+                    player_id: view.player_id,
+                    queued: None,
+                    building_id: site.id,
+                    livestock_ids: animals,
+                },
+            ))
+        })
+        .min_by_key(|(rank, _)| *rank)
+        .map(|(_, command)| command)
 }
 
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
@@ -225,8 +231,32 @@ pub(super) enum Relocation {
         tile: [i32; 2],
         packed: bool,
         order_tick: u32,
+        #[serde(default)]
+        attempts: u8,
+        #[serde(default)]
+        rejected: Vec<([i32; 2], u32)>,
     },
     Finished,
+}
+
+// Unlike laying a foundation, unpacking requires *all* units except the
+// wagon to be clear, including stationary livestock in the destination.
+fn clear_for_wagon(sites: &Sites, wagon: u32, plot: Plot) -> bool {
+    !sites.view.visible_entities().any(|e| {
+        if e.hp <= 0 || e.id == wagon || e.garrisoned_in_id.is_some() {
+            return false;
+        }
+        let (x, y) = tile(e);
+        if x >= plot.x + plot.width || y >= plot.y + plot.height {
+            return false;
+        }
+        let Some(def) = sites.view.resolved_defs.get(&e.def_id) else {
+            return false;
+        };
+        def.kind == EntityKind::Unit
+            && plot.x < x + e.footprint_tiles_x.or(def.footprint.tiles_x).unwrap_or(1)
+            && plot.y < y + e.footprint_tiles_y.or(def.footprint.tiles_y).unwrap_or(1)
+    })
 }
 
 impl Relocation {
@@ -256,13 +286,17 @@ impl Relocation {
                             .is_some_and(|def| def.tags.iter().any(|tag| tag == "house"))
                 })?;
                 let def = view.resolved_defs.get(&site.def_id)?;
-                let plot = sites.find(def, tile(center), 7, 10, false)?;
+                let plot = sites.find_matching(def, tile(center), 7..=10, false, |plot| {
+                    clear_for_wagon(sites, site.id, plot)
+                })?;
                 *self = Self::Moving {
                     id: site.id,
                     building: site.def_id.clone(),
                     tile: [plot.x, plot.y],
                     packed: false,
                     order_tick: view.tick,
+                    attempts: 0,
+                    rejected: Vec::new(),
                 };
                 Some(SimCommand::PackBuilding {
                     player_id: owner,
@@ -276,6 +310,8 @@ impl Relocation {
                 tile,
                 packed,
                 order_tick,
+                attempts,
+                rejected,
             } => {
                 let Some(entity) = view.own_entities.iter().find(|e| e.hp > 0 && e.id == *id)
                 else {
@@ -289,38 +325,55 @@ impl Relocation {
                     return None;
                 }
                 let def = view.resolved_defs.get(building)?;
-                let center_at = |[x, y]: [i32; 2]| Vec2i {
-                    x: x * 1000 + def.footprint.tiles_x.unwrap_or(1) * 500,
-                    y: y * 1000 + def.footprint.tiles_y.unwrap_or(1) * 500,
-                };
-                let near = |target: &Vec2i| {
-                    (i64::from(entity.x) - i64::from(target.x)).pow(2)
-                        + (i64::from(entity.y) - i64::from(target.y)).pow(2)
-                        <= 1800_i64.pow(2)
-                };
                 let sent = *packed;
                 *packed = true;
-                let since = view.tick - *order_tick;
-                let mut target = center_at(*tile);
-                if sent && !near(&target) {
-                    let wait = if entity.action == EntityActionState::Moving {
-                        900
-                    } else {
-                        120
-                    };
-                    if since < wait {
-                        return None;
-                    }
-                    let from = (entity.x.div_euclid(1000), entity.y.div_euclid(1000));
-                    let fallback = sites.find(def, from, 2, 4, false)?;
-                    *tile = [fallback.x, fallback.y];
-                    target = center_at(*tile);
+                let mut plot = Plot::new(tile[0], tile[1], def);
+                let near = plot.within(entity, 3);
+                let wait = if *attempts > 0 {
+                    let recipe = recipes.iter().find(|r| r.building_def_id == *building)?;
+                    (recipe.unpack_ticks as u32 + 1).max(120)
+                } else if sent && !near && entity.action == EntityActionState::Moving {
+                    900
+                } else {
+                    120
+                };
+                if (sent || near) && view.tick.saturating_sub(*order_tick) < wait {
+                    return None;
                 }
-                if near(&target) {
-                    if since < 120 {
-                        return None;
+                *order_tick = view.tick;
+                rejected.retain(|&(_, until)| view.tick < until);
+                let cooling_down = rejected.iter().any(|(at, _)| *at == *tile);
+                if sent && !near
+                    || *attempts >= 2
+                    || cooling_down
+                    || !sites.fits(def, plot)
+                    || !clear_for_wagon(sites, *id, plot)
+                {
+                    // Avoid ping-pong between two blocked sites. Keep the wagon
+                    // in place if a nearby clear plot is in unpacking range.
+                    if !cooling_down {
+                        rejected.push((*tile, view.tick.saturating_add(60 * SIM_TPS)));
                     }
-                    *order_tick = view.tick;
+                    *attempts = 0;
+                    let from = (
+                        entity.x.div_euclid(1000) - plot.width / 2,
+                        entity.y.div_euclid(1000) - plot.height / 2,
+                    );
+                    let available = |candidate: Plot| {
+                        !rejected
+                            .iter()
+                            .any(|(at, _)| *at == [candidate.x, candidate.y])
+                            && clear_for_wagon(sites, *id, candidate)
+                    };
+                    plot = sites
+                        .find_matching(def, from, 0..=3, false, |candidate| {
+                            candidate.within(entity, 3) && available(candidate)
+                        })
+                        .or_else(|| sites.find_matching(def, from, 2..=6, false, available))?;
+                    *tile = [plot.x, plot.y];
+                }
+                if plot.within(entity, 3) {
+                    *attempts += 1;
                     return Some(SimCommand::UnpackBuilding {
                         player_id: owner,
                         queued: None,
@@ -329,12 +382,14 @@ impl Relocation {
                         tile_y: tile[1],
                     });
                 }
-                *order_tick = view.tick;
                 Some(SimCommand::Move {
                     player_id: owner,
                     queued: None,
                     entity_ids: vec![*id],
-                    target,
+                    target: Vec2i {
+                        x: plot.x * 1000 + plot.width * 500,
+                        y: plot.y * 1000 + plot.height * 500,
+                    },
                     formation: None,
                     line_end: None,
                     facing_milli_deg: None,

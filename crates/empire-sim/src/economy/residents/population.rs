@@ -1,7 +1,8 @@
 use std::collections::BTreeMap;
 
 use empire_contracts::generated::{
-    CityNeed, EntityKind, Vec2i, WorkplaceOutput, WorkplaceStopReason,
+    CityNeed, EntityActionState as Action, EntityKind, ProductionQueueItemViewKind as Kind, Vec2i,
+    WorkplaceOutput, WorkplaceStopReason,
 };
 
 use super::{House, Resident, Residents, Workplace, alive};
@@ -10,9 +11,33 @@ use crate::{
         gathering::{distance_sq, has_tag},
         world_helpers::{building_rect, placement, point},
     },
-    engine::World,
+    engine::{Roster, World},
     rules::on_civ_unit_spawn,
 };
+
+#[cfg(test)]
+mod tests;
+
+#[derive(Default)]
+struct BirthBudget {
+    capacity: i32,
+    used: i32,
+    training: Vec<i32>,
+}
+
+impl BirthBudget {
+    fn free_slots(self, limit: i32) -> i32 {
+        let mut free = self.capacity.min(limit) - self.used;
+        // Production visits hosts in roster order. Only a whole, currently
+        // deployable head gets a claim; an oversized one must not starve homes.
+        for cost in self.training {
+            if cost > 0 && cost <= free {
+                free -= cost;
+            }
+        }
+        free
+    }
+}
 
 impl Residents {
     pub(super) fn discover(&mut self, world: &World) {
@@ -127,15 +152,40 @@ impl Residents {
 
     pub(super) fn grow_homes(&mut self, world: &mut World) -> bool {
         let factors = self.birth_factors(world);
-        let mut occupied = self.house_occupancy(world);
+        let occupied = self.house_occupancy(world);
         let mut markets = BTreeMap::<i32, Vec<Vec2i>>::new();
         let mut defenses = BTreeMap::<i32, Vec<Vec2i>>::new();
+        // World temporarily lends us its resident state. Mirror the live
+        // population census here, counting homes below *after* all tier changes.
+        let mut budgets = BTreeMap::<i32, BirthBudget>::new();
         for e in world
             .entities
-            .iter()
-            .filter(|e| alive(e) && e.is_complete && e.owner_id >= 0)
+            .roster(Roster::Owned)
+            .filter(|e| e.action != Action::Dead)
         {
             let def = world.get_def_for_entity(e);
+            let budget = budgets.entry(e.owner_id).or_default();
+            budget.used += def.population_cost;
+            if !e.is_complete {
+                continue;
+            }
+            if !self.homes.contains_key(&e.id) {
+                budget.capacity += def.population_provided;
+            }
+            if let Some(head) = e.production_queue.first()
+                && head.kind == Kind::Unit
+                && e.production_payments.first().is_some_and(Option::is_some)
+                && !crate::mechanics::packable::packing(world, e.id)
+                && crate::economy::unit_available(world, &world.players[&e.owner_id], &head.id)
+                && let Some(unit) = world.definition(e.owner_id, &head.id)
+            {
+                budget
+                    .training
+                    .push(crate::regiments::training_population(world, unit));
+            }
+            if !alive(e) {
+                continue;
+            }
             if has_tag(def, &self.rules.market_tag) {
                 markets.entry(e.owner_id).or_default().push(point(e));
             }
@@ -149,7 +199,7 @@ impl Residents {
             }
         }
         let mut changed = false;
-        let mut births = BTreeMap::<i32, i32>::new();
+        let mut ready = Vec::new();
         for (&id, home) in &mut self.homes {
             let home_at = point(world.entities.get(id).expect("live house"));
             let elapsed = world.tick.saturating_sub(home.last_update);
@@ -193,6 +243,7 @@ impl Residents {
                 home.upgrade_ticks = 0;
             }
             let tier = &self.rules.tiers[home.tier];
+            budgets.entry(home.owner).or_default().capacity += tier.capacity;
             if count > 0 && crate::mechanics::ward::rule(world, home.owner).is_none() {
                 home.tax_ticks += elapsed;
                 let payments = home.tax_ticks / self.rules.tax_interval_ticks;
@@ -220,18 +271,35 @@ impl Residents {
                 interval
             };
             home.birth_ticks = home.birth_ticks.saturating_add(elapsed).min(progress_limit);
-            if home.birth_ticks >= interval
-                && world.players[&home.owner].population
-                    + births.get(&home.owner).copied().unwrap_or(0)
-                    < world.config.max_population_cap.unwrap_or(i32::MAX)
-                && let Some(newborn) =
-                    spawn_resident(world, id, home.owner, &self.rules.resident_def_id)
+            if home.birth_ticks >= interval {
+                ready.push((id, home.owner));
+            }
+        }
+        if ready.is_empty() {
+            return changed;
+        }
+        let limit = world.config.max_population_cap.unwrap_or(200);
+        let mut slots: BTreeMap<_, _> = budgets
+            .into_iter()
+            .map(|(owner, budget)| (owner, budget.free_slots(limit)))
+            .collect();
+        let mut births = BTreeMap::<i32, i32>::new();
+        // Stable house order. Charge a slot and consume the timer only after a
+        // successful spawn, so cancellation or a vacancy can release it at once.
+        for (id, owner) in ready {
+            let free = slots.get_mut(&owner).expect("live house budget");
+            if let Some(unit) = world.definition(owner, &self.rules.resident_def_id)
+                && unit.population_cost <= *free
             {
-                home.birth_ticks = 0;
-                self.people
-                    .insert(newborn, Resident::new(home.owner, Some(id)));
-                *births.entry(home.owner).or_default() += 1;
-                *occupied.entry(id).or_default() += 1;
+                let cost = unit.population_cost;
+                let Some(newborn) = spawn_resident(world, id, owner, &self.rules.resident_def_id)
+                else {
+                    continue;
+                };
+                *free -= cost;
+                self.homes.get_mut(&id).expect("live house").birth_ticks = 0;
+                self.people.insert(newborn, Resident::new(owner, Some(id)));
+                *births.entry(owner).or_default() += 1;
                 changed = true;
             }
         }

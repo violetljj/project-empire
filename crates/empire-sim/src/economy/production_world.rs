@@ -257,6 +257,22 @@ fn spawn_unit(world: &mut World, building_id: u32, owner: i32, unit_id: &str) ->
             return false;
         };
         berth
+    } else if let Some(regiments) = &world.regiments {
+        // Desktop singletons need the same physical exit as companies. The
+        // legacy ruleset retains its exact reference spawning order.
+        let tiles = crate::regiments::spawn_tiles(
+            world,
+            building_id,
+            owner,
+            def,
+            1,
+            regiments.rules.spawn_search_radius_tiles,
+            &[],
+        );
+        let Some(tile) = tiles.into_iter().next() else {
+            return false;
+        };
+        tile
     } else {
         let team = world.players.get(&owner).map(|owner| owner.team);
         world

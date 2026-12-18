@@ -13,6 +13,9 @@ use super::{
     preparation, scout, soldier, tagged,
 };
 
+#[cfg(test)]
+mod tests;
+
 const SCOUT_TRIAL_TICKS: u32 = 18 * SIM_TPS;
 const RAID_REVIEW_TICKS: u32 = 4 * SIM_TPS;
 const MAX_RAIDERS: usize = 3;
@@ -61,7 +64,8 @@ impl OpeningRaid {
             if let Some(rule) = plunder {
                 self.plan(view, rule, diplomacy_delegated, commands, &mut opening);
             } else {
-                self.release(view, &mut opening);
+                self.release(view, commands);
+                return;
             }
         }
         if !self.members.is_empty() {
@@ -69,14 +73,49 @@ impl OpeningRaid {
             // previous order is in flight. The rest of the army is unaffected.
             commands.retain(|order| !army::conflicts(order, &self.members));
         }
+        if economy_beat {
+            self.stances_for_patrol(view, commands);
+        }
         commands.extend(opening);
     }
 
     fn release(&mut self, view: &PlayerView, orders: &mut Vec<SimCommand>) {
-        for (&id, &stance) in &self.stances {
-            if view.own_entities.iter().any(|rider| {
-                rider.id == id && rider.hp > 0 && rider.stance == CombatStance::NoAttack
-            }) {
+        self.members.clear();
+        self.stances_for_patrol(view, orders);
+        *self = Self::default();
+    }
+
+    // A stance command addressed to any member affects its entire regiment.
+    // Restore only surviving patrols, and never override a new field order.
+    fn stances_for_patrol(&mut self, view: &PlayerView, orders: &mut Vec<SimCommand>) {
+        if self.members.is_empty() && self.stances.is_empty() {
+            return;
+        }
+        let mut assigned = BTreeSet::new();
+        for order in orders.iter() {
+            if let SimCommand::SetStance { entity_ids, .. } = order {
+                for &id in entity_ids {
+                    if let Ok(i) = view.own_entities.binary_search_by_key(&id, |r| r.id)
+                        && let Some(group) = view.own_entities[i].regiment_id
+                    {
+                        assigned.insert(group);
+                    }
+                }
+            }
+        }
+        let mut scouting = Vec::new();
+        for rider in view.own_entities.iter().filter(|actor| actor.hp > 0) {
+            let id = rider.id;
+            if self.members.contains(&id) {
+                if rider.stance != CombatStance::NoAttack {
+                    self.stances.entry(id).or_insert(rider.stance);
+                    scouting.push(id);
+                }
+            } else if let Some(&stance) = self.stances.get(&id)
+                && rider.stance == CombatStance::NoAttack
+                && rider.regiment_id.is_none_or(|group| assigned.insert(group))
+                && !orders.iter().any(|cmd| matches!(cmd, SimCommand::SetStance { entity_ids, .. } if entity_ids.contains(&id)))
+            {
                 orders.push(SimCommand::SetStance {
                     player_id: view.player_id,
                     queued: None,
@@ -85,7 +124,15 @@ impl OpeningRaid {
                 });
             }
         }
-        *self = Self::default();
+        self.stances.retain(|id, _| self.members.contains(id));
+        if !scouting.is_empty() {
+            orders.push(SimCommand::SetStance {
+                player_id: view.player_id,
+                queued: None,
+                entity_ids: scouting,
+                stance: CombatStance::NoAttack,
+            });
+        }
     }
 
     fn plan(
@@ -96,13 +143,16 @@ impl OpeningRaid {
         existing: &[SimCommand],
         orders: &mut Vec<SimCommand>,
     ) {
+        if self.members.is_empty() && view.tick < self.next_review {
+            return;
+        }
         let mut riders: Vec<_> = view
             .own_entities
             .iter()
             .filter(|e| soldier(view, e) && tagged(view, &e.def_id, "cavalry"))
             .collect();
         if riders.is_empty() && self.dispatched {
-            // The Dark Age mount cannot be replaced from a Feudal stable.
+            // A replacement mount can require a working camp and a herd.
             // Muster a relief group using normal production, never a new unlock.
             if view.tick >= self.next_muster {
                 self.next_muster = view.tick.saturating_add(6 * SIM_TPS);
@@ -123,7 +173,14 @@ impl OpeningRaid {
             }
         }
         riders.sort_unstable_by_key(|rider| (!self.members.contains(&rider.id), rider.id));
-        riders.truncate(MAX_RAIDERS);
+        // Never combine a lone scout with a fresh field company, or split
+        // two companies when the previous patrol has taken casualties.
+        if let Some(regiment) = riders.first().and_then(|r| r.regiment_id) {
+            riders.retain(|r| r.regiment_id == Some(regiment));
+        } else {
+            riders.retain(|r| r.regiment_id.is_none());
+            riders.truncate(MAX_RAIDERS);
+        }
         self.members = riders.iter().map(|rider| rider.id).collect();
         let Some(lead) = riders.first() else { return };
         // A second hit on the same site during its cooldown pays nothing.
@@ -144,17 +201,6 @@ impl OpeningRaid {
         }
         self.next_review = view.tick.saturating_add(RAID_REVIEW_TICKS);
         let player_id = view.player_id;
-        for rider in &riders {
-            if rider.stance != CombatStance::NoAttack {
-                self.stances.entry(rider.id).or_insert(rider.stance);
-                orders.push(SimCommand::SetStance {
-                    player_id,
-                    queued: None,
-                    entity_ids: vec![rider.id],
-                    stance: CombatStance::NoAttack,
-                });
-            }
-        }
         let entity_ids = riders.iter().map(|actor| actor.id).collect();
         let at = point(lead);
         let defenses: Vec<_> = view
@@ -257,6 +303,11 @@ impl OpeningRaid {
                 line_end: None,
                 facing_milli_deg: None,
             });
+        } else {
+            // No paying target and no reachable fog: let the field planner
+            // move us to another district before trying another local survey.
+            self.members.clear();
+            self.next_review = view.tick.saturating_add(SCOUT_TRIAL_TICKS);
         }
     }
 }
@@ -286,6 +337,7 @@ fn raid_target<'a>(
                     rival.player_id == actor.owner_id
                         && rival.team != view.team
                         && !rival.defeated
+                        && !rival.has_truce
                         && !view.mutually_allied(actor.owner_id)
                 })
                 && rule.rewards.iter().any(|reward| {

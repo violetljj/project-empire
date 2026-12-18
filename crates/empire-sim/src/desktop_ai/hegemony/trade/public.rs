@@ -2,7 +2,7 @@
 //! Never divert the army to guard an unbuilt road or a half-value occupation.
 use super::{
     EntityActionState, Lane, PlayerView, Routes, SIM_TPS, SimCommand, TRADE_RANGE, Vec2i,
-    VisibleEntityView, distance, live, market, point, road, tagged,
+    VisibleEntityView, distance, live, market, point, public_path, road, tagged,
 };
 
 pub(super) fn partner(view: &PlayerView, actor: &VisibleEntityView) -> bool {
@@ -28,15 +28,41 @@ fn district<'a>(view: &'a PlayerView, actor: &VisibleEntityView) -> Option<&'a s
 }
 
 impl Routes {
+    // Losing a market or an intervening district invalidates the cached plan
+    // immediately. A remembered neutral post is a valid partner until disproved.
+    fn current_passage(&self, view: &PlayerView) -> bool {
+        let (Some(lane), Some(path)) = (&self.lane, &self.passage) else {
+            return false;
+        };
+        let regions = view.regions.as_deref().unwrap_or_default();
+        path.districts.iter().all(|id| {
+            regions
+                .iter()
+                .any(|r| &r.id == id && road::guardable(view, r))
+        }) && view.own_entities.iter().any(|e| {
+            e.id == path.pair.0
+                && live(e)
+                && tile(e) == lane.markets[0]
+                && tagged(view, &e.def_id, "market")
+        }) && view
+            .visible_objectives
+            .iter()
+            .chain(&view.allied_entities)
+            .any(|e| {
+                e.id == path.pair.1 && live(e) && tile(e) == lane.markets[1] && partner(view, e)
+            })
+    }
+
     pub(in super::super) fn in_service(&self, view: &PlayerView) -> bool {
         self.carts.keys().any(|id| {
             view.own_entities
                 .binary_search_by_key(id, |e| e.id)
                 .is_ok_and(|i| view.own_entities[i].action == EntityActionState::Trading)
-        }) && self
-            .lane
-            .as_ref()
-            .is_some_and(|lane| lane.active(view, view.regions.as_deref().unwrap_or_default()))
+        }) && self.current_passage(view)
+            && self
+                .lane
+                .as_ref()
+                .is_some_and(|lane| lane.active(view, view.regions.as_deref().unwrap_or_default()))
     }
 
     pub(super) fn public_lane(
@@ -45,7 +71,7 @@ impl Routes {
         home: &[&VisibleEntityView],
         commands: &mut Vec<SimCommand>,
     ) -> bool {
-        if view.tick < self.next_survey {
+        if view.tick < self.next_survey && (self.lane.is_none() || self.current_passage(view)) {
             return self.lane.is_some();
         }
         self.next_survey = view.tick.saturating_add(30 * SIM_TPS);
@@ -80,28 +106,28 @@ impl Routes {
                     regions: [start.to_owned(), end.id.clone()],
                     markets: [tile(source), tile(remote)],
                 };
-                if let Some(cost) = lane.route_cost(view, &point(source), &point(remote)) {
+                if let Some(path) = public_path::survey(view, source, remote) {
                     // Prefer a usable alternative over a stalled route. Keep the
                     // old lane if all candidates failed so review can expire its ban.
-                    let active = self
-                        .lane
-                        .as_ref()
-                        .is_some_and(|old| old.regions == lane.regions);
+                    let active = self.carts.values().any(|pair| *pair == path.pair);
                     let failed = self.watch.tracks_failed_route(source.id, remote.id);
-                    let key = (failed, !active, cost, source.id, remote.id);
-                    if best.as_ref().is_none_or(|(old, _)| key < *old) {
-                        best = Some((key, lane));
+                    let key = (failed, !active, path.steps, path.districts.len(), path.pair);
+                    if best.as_ref().is_none_or(|(old, _, _)| key < *old) {
+                        best = Some((key, lane, path));
                     }
                 }
             }
         }
-        let lane = best.map(|(_, lane)| lane);
+        let (lane, passage) = best.map(|(_, lane, path)| (lane, path)).unzip();
         if self.lane.as_ref().map(|l| &l.regions) != lane.as_ref().map(|l| &l.regions) {
             self.watch = Default::default();
+        }
+        if self.passage.as_ref().map(|p| p.pair) != passage.as_ref().map(|p| p.pair) {
             self.carts.clear();
             self.staging = None;
         }
         self.lane = lane;
+        self.passage = passage;
         if self.lane.is_some() {
             return true;
         }
@@ -131,6 +157,7 @@ impl Routes {
                     && road::guardable(view, start)
                     && let Some(lane) = road::survey(view, start, end)
                     && let Some(order) = market::outpost(view, &lane, remote, &self.construction)
+                    && public_path::can_connect(view, &order, remote)
                 {
                     self.construction.started(view, &order);
                     commands.push(order);

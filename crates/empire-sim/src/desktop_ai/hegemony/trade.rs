@@ -1,6 +1,7 @@
 mod dispatch;
 mod market;
 mod public;
+mod public_path;
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -30,6 +31,8 @@ const TRADE_RANGE: i64 = 8_000;
 pub(super) struct Routes {
     carts: BTreeMap<u32, (u32, u32)>,
     lane: Option<Lane>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    passage: Option<public_path::Passage>,
     next_survey: u32,
     next_lane_review: u32,
     survey_at: Option<Vec2i>,
@@ -74,6 +77,9 @@ impl Routes {
     pub fn guard_regions(&self) -> Option<Vec<&str>> {
         let lane = self.lane.as_ref()?;
         let mut regions: BTreeSet<_> = lane.regions.iter().map(String::as_str).collect();
+        if let Some(passage) = &self.passage {
+            regions.extend(passage.districts.iter().map(String::as_str));
+        }
         regions.extend(self.watch.visited_regions());
         Some(regions.into_iter().collect())
     }
@@ -119,6 +125,7 @@ impl Routes {
             .is_some_and(|lane| !lane.active(view, regions))
         {
             self.lane = None;
+            self.passage = None;
             self.carts.clear();
             self.next_survey = view.tick;
             self.watch = Watch::default();
@@ -213,7 +220,17 @@ impl Routes {
                     (Some(a), Some(b)) if a != b
                 )
             {
-                lane.route_cost(view, &from, &to).map(|cost| {
+                let cost = if supplemental {
+                    // Use the surveyed pair, including a ford or bend. Reapplying
+                    // the straight-line test here would veto both hiring and dispatch.
+                    self.passage
+                        .as_ref()
+                        .filter(|p| p.pair == (source.id, remote.id))
+                        .map(|p| (0, p.steps, length))
+                } else {
+                    lane.route_cost(view, &from, &to)
+                };
+                cost.map(|cost| {
                     let local = lane.near_border(view, &from).is_some()
                         && lane.near_border(view, &to).is_some();
                     std::cmp::Reverse((!local, cost))

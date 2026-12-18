@@ -7,6 +7,7 @@ pub mod diplomacy;
 pub mod economy;
 pub mod military;
 mod profiles;
+mod site_traffic;
 
 pub(crate) use military::recruitment::Recruit;
 

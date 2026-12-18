@@ -38,8 +38,10 @@ pub(super) fn collect<'a>(
     for actor in spare {
         let at = point(actor);
         if let Some(group) = groups[regiments..].iter_mut().find(|group| {
-            !split_for_trade
-                || group.members.len() < 4 && distance(&group.at, &at) <= 7_000_i64.pow(2)
+            // A levy on the other bank is not a reinforcement already here.
+            // Keep real regiments intact and form local bands only for loose troops.
+            let limit = if split_for_trade { 4 } else { 10 };
+            group.members.len() < limit && distance(&group.at, &at) <= 7_000_i64.pow(2)
         }) {
             group.members.push(actor.id);
         } else {

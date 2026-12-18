@@ -1,6 +1,10 @@
+pub(super) mod guard_post;
 mod intel;
 mod personality;
 pub(super) mod recruitment;
+mod reinforcement;
+#[cfg(test)]
+mod reinforcement_tests;
 mod strategy;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -14,7 +18,7 @@ use super::difficulty::Profile;
 
 use intel::{Battle, distance, point};
 pub use personality::Personality;
-use strategy::{Mission, choose, movement_target, reinforce, stationed};
+use strategy::{Mission, choose, movement_target, stationed};
 
 pub const DECISION_TICKS: u32 = 8;
 
@@ -37,6 +41,8 @@ struct Assignment {
 pub struct Controller {
     personality: Personality,
     assignments: BTreeMap<i32, Assignment>,
+    #[serde(default)]
+    reinforcements: reinforcement::Reinforcements,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -58,7 +64,13 @@ impl Controller {
         Self {
             personality,
             assignments: BTreeMap::new(),
+            reinforcements: Default::default(),
         }
+    }
+
+    pub(super) fn with_home_supply(mut self, required: bool) -> Self {
+        self.reinforcements.home_only = required;
+        self
     }
 
     pub fn should_decide(&self, tick: u32, owner: i32) -> bool {
@@ -67,6 +79,7 @@ impl Controller {
 
     pub(super) fn reset_orders(&mut self) {
         self.assignments.clear();
+        self.reinforcements.reset_orders();
     }
 
     pub fn decide(&mut self, view: &PlayerView, rules: &RegimentRules) -> Decision {
@@ -93,7 +106,10 @@ impl Controller {
         let guards = guards(&battle, self.personality);
         let protect_home = profile.protect_home(view.tick);
         let mut claims = BTreeSet::new();
-        if let Some(order) = reinforce(&battle, rules) {
+        if let Some(order) = self
+            .reinforcements
+            .order(&battle, rules, profile.order_retry_ticks)
+        {
             result.commands.push(order);
         }
         for group in &battle.own_regiments {
@@ -103,11 +119,17 @@ impl Controller {
                 group,
                 rules,
                 self.personality,
-                prior.map(|entry| &entry.mission),
+                prior,
                 protect_home || guards.contains(&group.id),
                 &claims,
             );
-            let Some(mission) = mission else { continue };
+            let Some(mut mission) = mission else { continue };
+            if !protect_home
+                && matches!(mission, Mission::Guard(_))
+                && let Some(cover) = guard_post::cover(&battle, group, &claims)
+            {
+                mission = cover;
+            }
             if stationed(&battle, &mission, group) {
                 result.stationed.push(group.id);
             }
@@ -129,7 +151,7 @@ impl Controller {
             }
             issue(
                 &mut result.commands,
-                view.player_id,
+                &battle,
                 group,
                 &mission,
                 prior.is_none(),
@@ -184,7 +206,7 @@ fn will_issue(
     // planned. Once released and idle away from home, allow the normal
     // retry interval below instead of assuming it is still on station.
     if matches!(next, Mission::Guard(_)) && stationed(battle, next, group) {
-        return false;
+        return group.stance != CombatStance::Defensive && elapsed >= profile.order_retry_ticks;
     }
     if movement_target(battle, next, group)
         || matches!(
@@ -199,11 +221,12 @@ fn will_issue(
 
 fn issue(
     commands: &mut Vec<SimCommand>,
-    player_id: i32,
+    battle: &Battle,
     group: &RegimentView,
     mission: &Mission,
     first: bool,
 ) {
+    let player_id = battle.view.player_id;
     let entity_ids: Vec<_> = group
         .members
         .iter()
@@ -234,18 +257,39 @@ fn issue(
             formation: group.formation,
         });
     }
-    commands.push(match mission {
-        Mission::Retreat(target) | Mission::Hold(_, target) => SimCommand::Move {
-            player_id,
-            queued: None,
-            entity_ids,
-            target: target.clone(),
-            formation: Some(group.formation),
-            line_end: None,
-            facing_milli_deg: None,
-        },
+    let post = match mission {
+        Mission::Guard(_) if stationed(battle, mission, group) => {
+            if matches!(group.state, RegimentState::Moving | RegimentState::Charging) {
+                commands.push(SimCommand::Stop {
+                    player_id,
+                    queued: None,
+                    entity_ids,
+                });
+            }
+            return;
+        }
+        Mission::Guard(_) => {
+            let Some(target) = battle
+                .town
+                .and_then(|town| guard_post::approach(battle.view, town, &group.center))
+            else {
+                return;
+            };
+            target
+        }
+        Mission::Hold(_, target) if group.center == *target => return,
+        Mission::Retreat(target) | Mission::Hold(_, target) => target.clone(),
+        Mission::Clear(target) => {
+            commands.push(SimCommand::AttackTarget {
+                player_id,
+                queued: None,
+                entity_ids,
+                target_entity_id: *target,
+            });
+            return;
+        }
         Mission::Engage(target) | Mission::Capture(_, target) | Mission::Scout(target) => {
-            SimCommand::AttackMove {
+            commands.push(SimCommand::AttackMove {
                 player_id,
                 queued: None,
                 entity_ids,
@@ -253,20 +297,18 @@ fn issue(
                 formation: Some(group.formation),
                 line_end: None,
                 facing_milli_deg: None,
-            }
+            });
+            return;
         }
-        Mission::Clear(target) => SimCommand::AttackTarget {
-            player_id,
-            queued: None,
-            entity_ids,
-            target_entity_id: *target,
-        },
-        Mission::Guard(target) => SimCommand::Guard {
-            player_id,
-            queued: None,
-            entity_ids,
-            target_entity_id: *target,
-        },
+    };
+    commands.push(SimCommand::Move {
+        player_id,
+        queued: None,
+        entity_ids,
+        target: post,
+        formation: Some(group.formation),
+        line_end: None,
+        facing_milli_deg: None,
     });
 }
 
@@ -306,7 +348,7 @@ mod retreat_tests {
         content::ContentRegistry,
         engine::{Engine, MatchConfig},
     };
-    use empire_contracts::generated::{RulesetId, TerrainType};
+    use empire_contracts::generated::{RevealMode, RulesetId, TerrainType};
     use serde_json::{Value, json};
     use std::sync::Arc;
 
@@ -316,6 +358,7 @@ mod retreat_tests {
             serde_json::from_str(include_str!("../../economy/fixtures/settlement.json")).unwrap();
         let mut config: MatchConfig = serde_json::from_value(fixture["config"].take()).unwrap();
         config.ruleset = Some(RulesetId::DesktopV1);
+        config.reveal_mode = Some(RevealMode::Visible);
         config.map.terrain.fill(TerrainType::Grass);
         config.map.elevation.fill(0);
         config.map.placements = serde_json::from_value(json!([
@@ -371,10 +414,25 @@ mod retreat_tests {
         assert!(
             commands
                 .iter()
-                .any(|order| matches!(order, SimCommand::Guard {
-            target_entity_id, ..
-        } if *target_entity_id == town.id)),
+                .all(|order| matches!(order, SimCommand::SetStance { .. })),
             "{commands:?}"
         );
+
+        // The perimeter is a valid post. No repeat order until a patrol
+        // has actually carried this regiment away from home.
+        let mut released = view.clone();
+        released.tick = 240;
+        released.regiments[0].stance = CombatStance::Defensive;
+        assert!(controller.decide(&released, rules).commands.is_empty());
+        released.regiments[0].center.x += 7_000;
+        let returning = controller.decide(&released, rules).commands;
+        let [SimCommand::Move { target, .. }] = returning.as_slice() else {
+            panic!("expected a return to the town perimeter: {returning:?}");
+        };
+        assert!(distance(&point(town), target) <= guard_post::STATION_RADIUS.pow(2));
+        assert!((town.x - target.x).abs() > 2000 || (town.y - target.y).abs() > 2000);
+        released.tick += 240;
+        released.regiments[0].center = target.clone();
+        assert!(controller.decide(&released, rules).commands.is_empty());
     }
 }

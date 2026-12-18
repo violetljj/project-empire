@@ -102,6 +102,36 @@ fn slice_hud_hands_back_the_army_at_its_next_beat() -> Result<(), Box<dyn Error>
     assert!(current.permits(&toggle(0, Module::Military, true)));
     assert!(!current.permits(&toggle(1, Module::Military, false)));
 
+    // The opening scout is already on the town perimeter: defensive stance
+    // alone is valid there. Send it out first so the deputy must issue a real
+    // order, not a Guard against a building (which the engine ignores).
+    let scout = runner
+        .engine()
+        .player_view(0)
+        .expect("local seat")
+        .own_entities
+        .into_iter()
+        .find(|actor| actor.regiment_id.is_some())
+        .expect("opening scout");
+    let map = &runner.engine().world().map;
+    let destination = Vec2i {
+        x: map.width * 500,
+        y: map.height * 500,
+    };
+    runner.tick(&[SimCommand::Move {
+        player_id: 0,
+        queued: None,
+        entity_ids: vec![scout.id],
+        target: destination,
+        formation: None,
+        line_end: None,
+        facing_milli_deg: None,
+    }]);
+    // A multiple of the military period preserves the handover beat below.
+    for _ in 1..160 {
+        runner.tick(&[]);
+    }
+    runner.take_replay_commands(Vec::new());
     runner.tick(&[toggle(0, Module::Military, true)]);
     for _ in 1..8 {
         runner.tick(&[]);
@@ -124,14 +154,17 @@ fn slice_hud_hands_back_the_army_at_its_next_beat() -> Result<(), Box<dyn Error>
             .military
     );
     let army_orders = runner.take_replay_commands(Vec::new());
-    assert!(army_orders.iter().any(|order| order.player_id() == 0
-        && matches!(
-            order,
-            SimCommand::Guard { .. }
-                | SimCommand::Move { .. }
-                | SimCommand::AttackMove { .. }
-                | SimCommand::AttackTarget { .. }
-        )));
+    assert!(
+        army_orders.iter().any(|order| order.player_id() == 0
+            && matches!(
+                order,
+                SimCommand::Move { entity_ids,.. }
+                    | SimCommand::AttackMove { entity_ids,.. }
+                    | SimCommand::AttackTarget { entity_ids,.. }
+                    if entity_ids.contains(&scout.id)
+            )),
+        "the deployed scout must be given a field order: {army_orders:?}"
+    );
 
     runner.tick(&[toggle(0, Module::Military, false)]);
     for _ in 10..16 {
@@ -158,6 +191,7 @@ fn slice_hud_hands_back_the_army_at_its_next_beat() -> Result<(), Box<dyn Error>
             _ => None,
         })
         .expect("the deputy hands its active orders back");
+    assert!(released.contains(&scout.id));
     for &id in released {
         let actor = runner
             .engine()

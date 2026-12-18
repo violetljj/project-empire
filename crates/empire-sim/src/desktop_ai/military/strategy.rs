@@ -1,10 +1,7 @@
 use std::collections::BTreeSet;
 
 use empire_contracts::{
-    generated::{
-        CombatStance, DiplomaticStance, EngagementVerdict, EntityKind, RegimentState, RegimentView,
-        SimCommand, Vec2i,
-    },
+    generated::{CombatStance, DiplomaticStance, EngagementVerdict, RegimentView, Vec2i},
     map::TerrainType,
 };
 use serde::{Deserialize, Serialize};
@@ -32,11 +29,12 @@ pub(super) fn choose(
     group: &RegimentView,
     rules: &RegimentRules,
     personality: Personality,
-    previous: Option<&Mission>,
+    prior: Option<&super::Assignment>,
     home_guard: bool,
     claimed: &BTreeSet<String>,
 ) -> Option<Mission> {
     let view = battle.view;
+    let previous = prior.map(|entry| &entry.mission);
     if let Some(Mission::Retreat(target)) = previous
         && !retreat_arrived(battle, &group.center, target)
     {
@@ -124,7 +122,39 @@ pub(super) fn choose(
             district.center.clone(),
         ));
     }
+    let prior_scout = prior.and_then(|entry| match &entry.mission {
+        Mission::Scout(at) => Some((at, view.tick.saturating_sub(entry.last_order))),
+        _ => None,
+    });
     let from = (group.center.x / 1000, group.center.y / 1000);
+    let unknown = |x, y| {
+        x >= 1
+            && y >= 1
+            && x < view.map_width - 1
+            && y < view.map_height - 1
+            && !view.is_explored(x, y)
+    };
+    if let Some(target) = scouting_goal(group.id, from, prior_scout, unknown) {
+        return Some(Mission::Scout(target));
+    }
+    battle.town.map(|town| Mission::Guard(town.id))
+}
+
+// The search rings move with the company. Re-centring them every beat
+// can bounce a patrol between opposite banks just because its centre
+// crossed a tile edge. Finish the probe unless better intelligence arrived.
+fn scouting_goal(
+    id: i32,
+    from: (i32, i32),
+    previous: Option<(&Vec2i, u32)>,
+    unknown: impl Fn(i32, i32) -> bool,
+) -> Option<Vec2i> {
+    if let Some((goal, age)) = previous
+        && age < 15 * empire_contracts::generated::SIM_TPS
+        && unknown(goal.x / 1000, goal.y / 1000)
+    {
+        return Some(goal.clone());
+    }
     for ring in [8, 12, 16, 20] {
         let offsets = [
             (ring, 0),
@@ -139,24 +169,22 @@ pub(super) fn choose(
         for offset in offsets
             .into_iter()
             .cycle()
-            .skip(group.id.unsigned_abs() as usize % 8)
+            .skip(id.unsigned_abs() as usize % 8)
             .take(8)
         {
             let (x, y) = (from.0 + offset.0, from.1 + offset.1);
-            if x >= 1
-                && y >= 1
-                && x < view.map_width - 1
-                && y < view.map_height - 1
-                && !view.is_explored(x, y)
-            {
-                return Some(Mission::Scout(Vec2i {
+            if unknown(x, y) {
+                let goal = Vec2i {
                     x: x * 1000 + 500,
                     y: y * 1000 + 500,
-                }));
+                };
+                if previous.is_none_or(|(old, _)| *old != goal) {
+                    return Some(goal);
+                }
             }
         }
     }
-    battle.town.map(|town| Mission::Guard(town.id))
+    None
 }
 
 fn retreat_arrived(battle: &Battle, center: &Vec2i, target: &Vec2i) -> bool {
@@ -178,70 +206,6 @@ fn retreat_arrived(battle: &Battle, center: &Vec2i, target: &Vec2i) -> bool {
     distance(center, target) <= ARRIVAL.pow(2)
 }
 
-pub(super) fn reinforce(battle: &Battle, rules: &RegimentRules) -> Option<SimCommand> {
-    let view = battle.view;
-    let radius_sq = i64::from(rules.reinforce_radius_milli).pow(2);
-    let host = |group: &RegimentView| {
-        view.own_entities.iter().any(|actor| {
-            actor.is_complete
-                && actor.hp > 0
-                && distance(&group.center, &point(actor)) <= radius_sq
-                && view.resolved_defs.get(&actor.def_id).is_some_and(|def| {
-                    def.kind == EntityKind::Building
-                        && def
-                            .tags
-                            .iter()
-                            .any(|tag| rules.reinforce_tags.contains(tag))
-                })
-                && group.members.iter().all(|&id| {
-                    view.own_entities
-                        .binary_search_by_key(&(id as u32), |member| member.id)
-                        .ok()
-                        .map(|index| &view.own_entities[index])
-                        .is_some_and(|member| {
-                            member.garrisoned_in_id.is_none()
-                                && distance(&point(member), &point(actor)) <= radius_sq
-                        })
-                })
-        })
-    };
-    let target = battle.enemies.first().map(|enemy| enemy.archetype);
-    let regiment = battle
-        .own_regiments
-        .iter()
-        .filter(|group| {
-            let missing = group.size - group.members.len() as i32;
-            let Some(def) = view.resolved_defs.get(&group.def_id) else {
-                return false;
-            };
-            if group.id < 0
-                || missing <= 0
-                || def.livestock_cost.is_some()
-                || group.state != RegimentState::Idle
-                || !host(group)
-            {
-                return false;
-            }
-            let price = &rules.profile(group.archetype).reinforce_cost;
-            view.population + missing * def.population_cost <= view.population_cap
-                && view.resources.food >= price.food * missing
-                && view.resources.wood >= price.wood * missing
-                && view.resources.gold >= price.gold * missing
-                && view.resources.stone >= price.stone * missing
-        })
-        .max_by_key(|group| {
-            (
-                target.map_or(1000, |arch| rules.counter_permille(group.archetype, arch)),
-                std::cmp::Reverse(group.id),
-            )
-        })?;
-    Some(SimCommand::Reinforce {
-        player_id: view.player_id,
-        queued: None,
-        regiment_id: regiment.id,
-    })
-}
-
 pub(super) fn movement_target(battle: &Battle, mission: &Mission, group: &RegimentView) -> bool {
     let target = match mission {
         Mission::Capture(_, target)
@@ -261,13 +225,41 @@ pub(super) fn movement_target(battle: &Battle, mission: &Mission, group: &Regime
 
 pub(super) fn stationed(battle: &Battle, mission: &Mission, group: &RegimentView) -> bool {
     match mission {
-        Mission::Guard(target) => battle
-            .town
-            .filter(|town| town.id == *target)
-            .is_some_and(|town| distance(&group.center, &point(town)) <= 5500_i64.pow(2)),
+        Mission::Guard(target) => {
+            battle
+                .town
+                .filter(|town| town.id == *target)
+                .is_some_and(|town| {
+                    distance(&group.center, &point(town))
+                        <= super::guard_post::STATION_RADIUS.pow(2)
+                })
+        }
         Mission::Hold(_, target) | Mission::Capture(_, target) => {
             distance(&group.center, target) <= 4000_i64.pow(2)
         }
         _ => false,
     }
+}
+
+#[test]
+fn a_patrol_keeps_the_unknown_bank_across_a_tile_boundary_but_can_abandon_it() {
+    let west = Vec2i { x: 21500, y: 42500 };
+    let east = Vec2i { x: 57500, y: 23500 };
+    let unsurveyed = |x, y| matches!((x, y), (21, 42) | (57, 23));
+    assert_eq!(
+        scouting_goal(0, (37, 26), None, unsurveyed),
+        Some(west.clone())
+    );
+    assert_eq!(
+        scouting_goal(0, (37, 23), Some((&west, 8)), unsurveyed),
+        Some(west.clone())
+    );
+    assert_eq!(
+        scouting_goal(0, (37, 23), Some((&west, 8)), |x, y| x == 57 && y == 23),
+        Some(east.clone())
+    );
+    assert_eq!(
+        scouting_goal(0, (37, 23), Some((&west, 320)), unsurveyed),
+        Some(east)
+    );
 }

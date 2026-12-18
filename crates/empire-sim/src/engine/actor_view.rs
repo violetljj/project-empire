@@ -18,6 +18,8 @@ pub struct VisibleEntityView {
     pub construction_work_total: i32,
     pub resource_remaining: Option<i32>,
     pub target_entity_id: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub guard_target_id: Option<u32>,
     pub gather_target_id: Option<u32>,
     pub garrisoned_in_id: Option<u32>,
     pub production_queue: Vec<ProductionQueueItemView>,
@@ -66,6 +68,7 @@ impl VisibleEntityView {
             construction_work_total: e.construction_work_total,
             resource_remaining: e.resource_remaining,
             target_entity_id: own.then_some(e.target_entity_id).flatten(),
+            guard_target_id: own.then_some(e.guard_target_id).flatten(),
             gather_target_id: own.then_some(e.gather_target_id).flatten(),
             garrisoned_in_id: e.garrisoned_in_id,
             production_queue: if own {

@@ -86,6 +86,11 @@ impl Rosters {
 }
 
 impl EntityStore {
+    /// Non-neutral entities in stable id order, without visiting static scenery.
+    pub fn owned(&self) -> impl Iterator<Item = &Entity> {
+        self.roster(Roster::Owned)
+    }
+
     /// Same order as iter(), without visiting thousands of trees for each system.
     pub(crate) fn roster(&self, group: Roster) -> impl Iterator<Item = &Entity> {
         self.rosters.ids(group).iter().map(|&id| {
