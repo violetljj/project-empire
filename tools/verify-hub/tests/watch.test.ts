@@ -1,6 +1,36 @@
-import { failureSummary, QueueTiming } from '../src/feedback.js';
+import { failureSummary, nativeLane, QueueTiming } from '../src/feedback.js';
 import { describe, expect, it } from 'vitest';
 import { Edits, focusPlan, sourcePath } from '../src/focus.js';
+
+it('shares an inherited compiler lease without blocking JS or losing an independent replay on failure', async () => {
+  const lane = nativeLane(true);
+  const order: string[] = [];
+  const build = lane({ id: 'cargo:clippy', command: 'cargo' }, async () => {
+    order.push('start');
+    await Promise.resolve();
+    order.push('fail');
+    throw Error('compile');
+  });
+  const replay = lane({ id: 'sim:fixed-rules', command: 'node' }, async wait => {
+    order.push('replay');
+    return wait;
+  });
+  const js = lane({ id: 'contracts:check', command: 'node' }, async wait => {
+    order.push('js');
+    return wait;
+  });
+  await expect(js).resolves.toBeUndefined();
+  await expect(build).rejects.toThrow('compile');
+  await expect(replay).resolves.toBeGreaterThanOrEqual(0);
+  expect(order.indexOf('js')).toBeLessThan(order.indexOf('fail'));
+  expect(order.at(-1)).toBe('replay');
+  expect(await nativeLane(false)({ id: 'cargo:test', command: 'cargo' }, async wait => wait)).toBeUndefined();
+});
+
+it('keeps the compiler cache error above a long failing Cargo command', () => {
+  const result = failureSummary('sccache: error: compiler failed\n' + 'more output\n'.repeat(18) + 'error: could not compile');
+  expect(result).toContain('sccache: error: compiler failed');
+});
 
 describe('save-to-check loop', () => {
   it('takes a single, deduplicated snapshot at launch and carries a failed scope into recovery', () => {
