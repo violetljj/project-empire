@@ -7,6 +7,7 @@
 // (queue with Shift) to move the selection there, and rings the spot.
 
 import { createSurvey } from './survey.js';
+import { createSiteGuide } from './map-sites.js';
 
 const OUTLINE = '#0d1014e8';
 const FRUSTUM_SHADOW = '#0a0b0ed6';
@@ -19,6 +20,8 @@ const keep = new Path2D('M-5 -4h2v2h2v-3h2v3h2v-2h2v4l-1 1v3h-3v-3h-2v3h-3v-3l-1
 
 export function createMinimap(canvas, send) {
   const ctx = canvas.getContext('2d');
+  const sites = createSiteGuide(canvas);
+  let fog = '';
   let map = null, survey = null;
   let marks = [], neutral = [], memory = [], view = null, playerId = 0;
   let width = 1, height = 1, scale = 1, offsetX = 0, offsetY = 0;
@@ -60,6 +63,7 @@ export function createMinimap(canvas, send) {
     drawRegions();
     drawNeutral();
     drawMemory();
+    if (focus) sites.plot(ctx, regions, scale, fog, map.w);
     drawSeats();
     drawCaptures();
     ctx.restore();
@@ -262,6 +266,7 @@ export function createMinimap(canvas, send) {
     optic.scale(2.6, 2.6 * .6);
     optic.rotate(Math.PI / 4);
     optic.drawImage(canvas, -focus.x, -focus.y, width, height);
+    sites.read(optic, focus.x - offsetX, focus.y - offsetY, playerId);
     optic.restore();
     optic.strokeStyle = '#f6f6f0e6';
     optic.lineWidth = 2;
@@ -287,13 +292,21 @@ export function createMinimap(canvas, send) {
     focus = position(e);
     if (!pending) pending = requestAnimationFrame(() => {
       pending = 0;
-      drawLens();
-      if (focus) lens.classList.add('reading');
+      if (!focus) return;
+      // Only entering/leaving the chart changes the underlying survey.
+      if (lens.classList.contains('reading')) drawLens();
+      else {
+        lens.classList.add('reading');
+        draw();
+      }
     });
   });
   canvas.addEventListener('pointerleave', () => {
+    if (!focus) return;
     focus = null;
+    sites.clear();
     lens.classList.remove('reading');
+    draw();
   });
 
   // Invert the projection in viewport coordinates. CSS zoom and OS scale
@@ -371,6 +384,7 @@ export function createMinimap(canvas, send) {
         neutral = [];
         memory = [];
         view = null;
+        fog = '';
         survey = createSurvey(message);
         survey.reveal('');
         ownerKey = '';
@@ -384,7 +398,10 @@ export function createMinimap(canvas, send) {
       view = message.view ?? null;
       if (message.neutral) neutral = message.neutral;
       if (message.memory) memory = message.memory;
-      if (message.fog) survey.reveal(message.fog);
+      if (message.fog) {
+        fog = message.fog;
+        survey.reveal(fog);
+      }
       draw();
     },
     setPlayer(id) { playerId = id; },

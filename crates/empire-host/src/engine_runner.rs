@@ -20,6 +20,7 @@ use std::{collections::BTreeMap, sync::Arc};
 mod endgame;
 mod events;
 mod notices;
+mod projectiles;
 #[cfg(test)]
 mod tests;
 mod training;
@@ -38,6 +39,7 @@ pub struct EngineRunner {
     packable_building_ids: Arc<[String]>,
     corpses: BTreeMap<u32, EntityView>,
     last_seen: LastSeen,
+    flights: projectiles::Flights,
     scheduled_commands: BTreeMap<u32, Vec<SimCommand>>,
     endgame: endgame::SeatEndgame,
     notices: notices::Notices,
@@ -119,6 +121,7 @@ impl EngineRunner {
             packable_building_ids,
             corpses: BTreeMap::new(),
             last_seen: LastSeen::default(),
+            flights: projectiles::Flights::default(),
             scheduled_commands: BTreeMap::new(),
             endgame: endgame::SeatEndgame::default(),
             trained,
@@ -194,6 +197,7 @@ impl EngineRunner {
     }
 
     fn observe_world(&mut self) {
+        self.flights.observe(self.engine.world(), self.viewer);
         self.last_seen
             .observe(self.engine.world(), self.viewer, &self.model_index);
     }
@@ -356,6 +360,7 @@ impl SimRunner for EngineRunner {
             }
         }
         self.last_seen.publish(&mut out.remembered);
+        self.flights.publish(out);
         for e in w
             .entities
             .iter()

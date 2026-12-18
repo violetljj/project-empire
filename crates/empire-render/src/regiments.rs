@@ -14,6 +14,7 @@
 use std::collections::HashMap;
 use std::f32::consts::FRAC_PI_2;
 
+use bevy::camera::primitives::Frustum;
 use bevy::prelude::*;
 use empire_client_core::{BattlefieldMap, HostRuntime, InputPresentation, InputPresentationReady};
 use empire_contracts::generated::{DiplomaticStance, RegimentArchetype, RegimentState, RegimentView, SIM_TPS};
@@ -23,6 +24,7 @@ use super::battlefield::ground_height;
 use super::marks::Marks;
 
 mod hoofbeats;
+mod projectiles;
 mod standards;
 
 const WARM: Color = Color::srgb(0.953, 0.937, 0.902);
@@ -234,7 +236,7 @@ fn draw_regiments(
     actors: Query<(&ActorMark, &Transform)>,
     mut cues: ResMut<Cues>,
     mut ranks: Local<Ranks>,
-    mut gizmos: Gizmos<RegimentGizmos>,
+    (mut gizmos, cameras): (Gizmos<RegimentGizmos>, Query<&Frustum, With<Camera3d>>),
 ) {
     let Cues { companies, standards, trails } = &mut *cues;
     standards.clear();
@@ -242,6 +244,12 @@ fn draw_regiments(
     let sample = runtime.sample_view();
     let view = &sample.current;
     let Some(player) = view.player_view.as_deref() else { companies.clear(); trails.clear(); return };
+    // Archers and towers also fire in matches without regiment formations.
+    if !view.projectiles.is_empty()
+        && let Ok(frustum) = cameras.single()
+    {
+        projectiles::draw(&mut gizmos, &field, view, sample.alpha, frustum);
+    }
     if field.is_changed() || player.regiments.is_empty() {
         companies.clear();
         trails.clear();
