@@ -105,10 +105,14 @@ pub(crate) fn spawn_tiles(
     let y0 = b.tile_y.unwrap_or(b.y.div_euclid(MILLI_TILE));
     let width = b.footprint_tiles_x.or(fp.tiles_x).unwrap_or(1);
     let height = b.footprint_tiles_y.or(fp.tiles_y).unwrap_or(1);
-    let anchor = Vec2i {
-        x: (x0 + width / 2) * MILLI_TILE + MILLI_TILE / 2,
-        y: (y0 + height) * MILLI_TILE + MILLI_TILE / 2,
-    };
+    let yard = crate::engine::muster::Yard::producer(w, b, (x0, y0), (width, height));
+    let anchor = yard.map_or(
+        Vec2i {
+            x: (x0 + width / 2) * MILLI_TILE + MILLI_TILE / 2,
+            y: (y0 + height) * MILLI_TILE + MILLI_TILE / 2,
+        },
+        |yard| yard.door(),
+    );
     let radius = def.footprint.radius_milli.unwrap_or(300);
     let team = w.players.get(&owner).map(|p| p.team);
     let profile = TravelProfile {
@@ -190,7 +194,9 @@ pub(crate) fn spawn_tiles(
             *dist += i128::from(3 * MILLI_TILE).pow(2);
         }
     }
-    options.sort_unstable_by_key(|(dist, y, x, _)| (*dist, *y, *x));
+    options.sort_unstable_by_key(|&(dist, y, x, _)| {
+        (dist, yard.map_or((y, x), |yard| yard.order(x, y)))
+    });
     occupied.extend_from_slice(reserved);
     let mut taken = Vec::<Vec2i>::new();
     let mut tiles = Vec::new();
@@ -224,7 +230,10 @@ struct Recruits {
     animals: Vec<u32>,
 }
 
-fn reinforce_price(def: &EntityDef, profile: &super::config::ArchetypeRule) -> ResourceBundle {
+pub(crate) fn reinforce_price(
+    def: &EntityDef,
+    profile: &super::config::ArchetypeRule,
+) -> ResourceBundle {
     let base = &profile.member_cost;
     let price = &profile.reinforce_cost;
     let Some(resolved) = &def.cost else {
@@ -245,12 +254,22 @@ fn reinforce_price(def: &EntityDef, profile: &super::config::ArchetypeRule) -> R
         stone: adjust(price.stone, base.stone, resolved.stone),
     }
 }
+/// Both an existing company and a proposed AI order use this camp test.
+pub(crate) fn refill_site(rules: &super::RegimentRules, site: &EntityDef, unit: &str) -> bool {
+    site.kind == EntityKind::Building
+        && (site.tags.iter().any(|t| rules.reinforce_tags.contains(t))
+            || site.tags.iter().any(|t| t == "stable")
+                && site
+                    .production
+                    .as_ref()
+                    .is_some_and(|p| p.trainable_ids.iter().any(|id| id == unit)))
+}
 impl Regiments {
     fn recruit_plan(&self, w: &World, owner: i32, id: u32) -> Option<Recruits> {
         let group = self
             .groups
             .get(&id)
-            .filter(|g| g.owner == owner && g.refill_after_refit <= w.tick)?;
+            .filter(|g| g.owner == owner && !g.refit_pending(w.tick))?;
         let at = group.center(w)?;
         let missing = group.size - group.living(w).count() as i32;
         let seat = w.players.get(&owner).filter(|p| !p.defeated)?;
@@ -299,15 +318,7 @@ impl Regiments {
             .entities
             .iter()
             .filter(|e| e.owner_id == owner && living(e) && e.is_complete)
-            .filter(|e| {
-                let d = w.get_def_for_entity(e);
-                d.kind == EntityKind::Building
-                    && (d.tags.iter().any(|t| self.rules.reinforce_tags.contains(t))
-                        || d.tags.iter().any(|t| t == "stable")
-                            && d.production
-                                .as_ref()
-                                .is_some_and(|p| p.trainable_ids.contains(&group.def_id)))
-            })
+            .filter(|e| refill_site(&self.rules, w.get_def_for_entity(e), &group.def_id))
             .map(|e| (dist_sq_big_int(at.x, at.y, e.x, e.y), e.id))
             .filter(|(distance, _)| *distance <= radius)
             .collect();

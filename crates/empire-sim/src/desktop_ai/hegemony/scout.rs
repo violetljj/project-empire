@@ -103,34 +103,20 @@ pub(super) fn frontier(
             .filter(|_| (0..GRID).contains(&y))
             .map(|_| (x + y * GRID) as usize)
     };
-    for actor in view.visible_entities().filter(|actor| {
-        actor.hp > 0
-            && (actor.x.div_euclid(1000) - origin.0).abs() <= RADIUS + 4
-            && (actor.y.div_euclid(1000) - origin.1).abs() <= RADIUS + 4
-    }) {
-        let Some(def) = view
-            .resolved_defs
-            .get(&actor.def_id)
-            .filter(|def| def.footprint.blocks_movement)
-        else {
-            continue;
-        };
-        let w = actor
-            .footprint_tiles_x
-            .or(def.footprint.tiles_x)
-            .unwrap_or(1);
-        let h = actor
-            .footprint_tiles_y
-            .or(def.footprint.tiles_y)
-            .unwrap_or(1);
-        let x = (actor.x - 500 * w).div_euclid(1000);
-        let y = (actor.y - 500 * h).div_euclid(1000);
-        for (tx, ty) in (x..x + w).flat_map(|tx| (y..y + h).map(move |ty| (tx, ty))) {
-            if let Some(i) = index(tx, ty) {
-                blocked[i] = true;
+    super::survey::obstacles(
+        view,
+        |actor| {
+            (actor.x.div_euclid(1000) - origin.0).abs() <= RADIUS + 4
+                && (actor.y.div_euclid(1000) - origin.1).abs() <= RADIUS + 4
+        },
+        |x, y, w, h| {
+            for (tx, ty) in (x..x + w).flat_map(|tx| (y..y + h).map(move |ty| (tx, ty))) {
+                if let Some(i) = index(tx, ty) {
+                    blocked[i] = true;
+                }
             }
-        }
-    }
+        },
+    );
     let mut explored = [false; (GRID * GRID) as usize];
     let mut queue = VecDeque::from([(origin.0, origin.1, 0)]);
     explored[(RADIUS * (GRID + 1)) as usize] = true;

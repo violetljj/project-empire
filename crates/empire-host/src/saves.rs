@@ -8,6 +8,7 @@ use std::{
 };
 
 use empire_contracts::generated::{DesktopHudSaveSlot, ReplayPlayer};
+use empire_sim::engine::EngineSave;
 use flate2::{Compression, read::ZlibDecoder, write::ZlibEncoder};
 use serde::{Deserialize, Serialize};
 
@@ -108,10 +109,19 @@ impl SaveStore {
         image
             .serialize(&mut rmp_serde::Serializer::new(&mut writer).with_struct_map())
             .map_err(io::Error::other)?;
-        let bytes = writer.finish()?;
-        fs::create_dir_all(&self.0)?;
-        FileSaves::write(&path, &bytes)?;
+        self.publish(&path, writer, MAX_INFLATED_SAVE_BYTES)?;
         Ok(header.summary)
+    }
+
+    fn publish(&self, path: &Path, mut writer: ZlibEncoder<Vec<u8>>, limit: u64) -> io::Result<()> {
+        // Drain buffered input before counting. A long replay may compress
+        // very well but must still fit the reader before replacing a slot.
+        writer.try_finish()?;
+        if writer.total_in() > limit {
+            return Err(invalid("存档内容超出大小上限，未覆盖原存档"));
+        }
+        fs::create_dir_all(&self.0)?;
+        FileSaves::write(path, writer.get_ref())
     }
 
     pub(crate) fn read(&self, slot: &str) -> io::Result<(SaveHeader, SavedMatch)> {
@@ -196,7 +206,9 @@ fn read_header(mut reader: impl Read) -> io::Result<SaveHeader> {
     reader.read_exact(&mut payload)?;
     let header: SaveHeader = rmp_serde::from_slice(&payload)
         .map_err(|err| invalid(format!("存档文件头无法读取（{err}）")))?;
-    if header.format_version != FORMAT_VERSION || header.simulation_version != "m24" {
+    if header.format_version != FORMAT_VERSION
+        || !EngineSave::supports_version(&header.simulation_version)
+    {
         return Err(invalid("存档的模拟版本与当前版本不兼容"));
     }
     Ok(header)

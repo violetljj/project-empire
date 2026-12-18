@@ -34,12 +34,16 @@ export function summarize({ id, title, fingerprint, input, external, bundled, so
   const diagnosis = [];
   if (clock) {
     const held = clock.left + 1;
+    const resumed = clock.resumed ?? (held < log.field.goals?.[route]);
+    const council = route === 'diplomacy' && ticks > (log.field.goals?.councilTick ?? Infinity);
     const pause = ticks - clock.tick + 1 - held;
     const duration = held % (60 * data.tps) === 0 ? held / (60 * data.tps) + ' 分钟' : +(held / data.tps).toFixed(2) + ' 秒';
     const trigger = timestamps.filter(e => e.type === 'flag' && e.seat === winner && e.tick === clock.tick)
       .map(e => flags[e.flag][0]).join('、');
     diagnosis.push(time(clock.tick) + (trigger ? ' 拿下' + trigger + '，' : ' 起，') +
-      (route === 'economy' ? '商贸' : '控地') + '计满 ' + duration +
+      (route === 'economy' ? '商贸' : '控地') + (resumed ? '恢复，' : '') +
+      (council ? '本段用时 ' : resumed ? '最后计入 ' : '计满 ') + duration +
+      (council ? '（含会盟加速）' : '') +
       (pause > 0 ? '（另有 ' + +(pause / data.tps).toFixed(2) + ' 秒未计时）' : ''));
   }
   // A clock expiring with no winner can mean a live contest or a quiet map.

@@ -36,6 +36,7 @@ use controllers::SavedControllers;
 
 pub(crate) mod arc;
 mod definition_indices;
+mod legacy_map;
 
 #[derive(Deserialize, Serialize)]
 pub struct EngineSave {
@@ -51,6 +52,25 @@ pub struct EngineSave {
 }
 
 impl EngineSave {
+    // An image can be resumed without replaying old commands. Never use
+    // this allow-list for network negotiation or command-only playback.
+    fn snapshot_tag(version: &str) -> Option<&'static str> {
+        use empire_contracts::generated::{
+            DESKTOP_REPLAY_SIMULATION_VERSION, REPLAY_SIMULATION_VERSION,
+        };
+        [
+            DESKTOP_REPLAY_SIMULATION_VERSION,
+            REPLAY_SIMULATION_VERSION,
+            "desktop-25",
+        ]
+        .into_iter()
+        .find(|&tag| tag == version)
+    }
+
+    pub fn supports_version(version: &str) -> bool {
+        Self::snapshot_tag(version).is_some()
+    }
+
     pub fn config(&self) -> &MatchConfig {
         &self.config
     }
@@ -184,9 +204,25 @@ impl Engine {
         mut registry: Arc<ContentRegistry>,
         saved: EngineSave,
     ) -> Result<Self, EngineError> {
-        if saved.replay.simulation_version.as_deref() != Some("m24") {
+        // A snapshot has real positions and plot sizes, unlike a command tape.
+        // Keep the old tag on a resumed tape: its prefix still used the old rules.
+        let current = super::replay::version(saved.config.ruleset);
+        let legacy = empire_contracts::generated::REPLAY_SIMULATION_VERSION;
+        let Some(version) = saved
+            .replay
+            .simulation_version
+            .as_deref()
+            .and_then(EngineSave::snapshot_tag)
+            .filter(|v| current != legacy || *v == legacy)
+        else {
             return Err(EngineError("这个存档的模拟版本与当前版本不兼容".into()));
-        }
+        };
+        let needs_profile = version != current
+            && saved
+                .world
+                .territory
+                .as_ref()
+                .is_some_and(SavedTerritory::needs_profile);
         if registry.pack_ids() != saved.replay.pack_ids {
             return Err(EngineError("存档所需的内容包与当前内容包不一致".into()));
         }
@@ -215,7 +251,12 @@ impl Engine {
                 );
             Arc::make_mut(&mut registry).retain_saved_ids(ids);
         }
-        let mut engine = Self::new(registry, saved.config)?;
+        let mut engine = if version == legacy && current != legacy {
+            legacy_map::bootstrap(registry, saved.config)?
+        } else {
+            Self::new(registry, saved.config)?
+        };
+        engine.recording_version = version;
         saved.world.restore(&mut engine.world)?;
         engine.desktop_ai = saved.desktop_ai;
         engine.restore_controllers(saved.controllers)?;
@@ -227,10 +268,44 @@ impl Engine {
         engine.checkpoint = saved.checkpoint;
         engine.last_recorded = saved.last_recorded;
         if engine.state_hash() != saved.state_hash {
-            return Err(EngineError("存档状态校验失败".into()));
+            // Historical images may have used the earlier content row. No
+            // fallback for current saves; every candidate must verify fully.
+            let world = &mut engine.world;
+            let restored = if let Some(regions) = world.territory.as_mut().filter(|_| needs_profile)
+            {
+                regions.restore_profile(&world.registry, &world.map.template_id, version)?
+            } else {
+                false
+            };
+            if !restored || engine.state_hash() != saved.state_hash {
+                return Err(EngineError("存档状态校验失败".into()));
+            }
         }
         Ok(engine)
     }
+}
+
+#[test]
+fn snapshot_may_resume_without_mistaking_its_old_orders_for_a_new_recording() {
+    use empire_contracts::generated::{
+        DESKTOP_REPLAY_SIMULATION_VERSION, REPLAY_SIMULATION_VERSION,
+    };
+    let engine = super::audit::desktop(&["aegis_kingdom", "steppe_khanate"]);
+    let mut saved = engine.capture_save().unwrap();
+    assert_eq!(
+        saved.replay.simulation_version.as_deref(),
+        Some(DESKTOP_REPLAY_SIMULATION_VERSION)
+    );
+    let registry = &engine.world().registry;
+    saved.replay.simulation_version = Some(REPLAY_SIMULATION_VERSION.into());
+    let old = Engine::from_save(registry.clone(), saved).unwrap();
+    assert_eq!(old.state_hash(), engine.state_hash());
+    let tape = old.export_replay().unwrap();
+    assert_eq!(
+        tape.simulation_version.as_deref(),
+        Some(REPLAY_SIMULATION_VERSION)
+    );
+    assert!(super::open_replay(registry.clone(), (*engine.world().map).clone(), &tape).is_err());
 }
 
 #[derive(Deserialize, Serialize)]
@@ -349,6 +424,11 @@ impl WorldSave {
         }
         w.players = self.players;
         w.entities = EntityStore::default();
+        // Discard variants created while bootstrapping map placements
+        // before rebind assigns the first available saved slot.
+        w.span_defs.clear();
+        w.indexed_definitions
+            .truncate(w.base_defs.len() * (w.players.len() + 1));
         definition_indices::rebind(w, &mut self.entities, &mut self.span_defs)?;
         restore_definitions(w, self.span_defs)?;
         if self.entities.history().any(|e| {
@@ -359,6 +439,7 @@ impl WorldSave {
         }) {
             return Err(EngineError("存档包含无效的实体定义".into()));
         }
+        super::plots::restore(w, &mut self.entities);
         self.entities.rebuild_rosters(&w.indexed_definitions);
         w.entities = self.entities;
         w.tick = self.tick;
@@ -412,9 +493,6 @@ impl WorldSave {
 }
 
 fn restore_definitions(w: &mut World, spans: BTreeMap<i32, SpanDefs>) -> Result<(), EngineError> {
-    w.span_defs.clear();
-    w.indexed_definitions
-        .truncate(w.base_defs.len() * (w.players.len() + 1));
     for id in w.players.keys().copied().collect::<Vec<_>>() {
         w.rebuild_resolved_defs(id)?;
     }
@@ -429,7 +507,7 @@ fn restore_definitions(w: &mut World, spans: BTreeMap<i32, SpanDefs>) -> Result<
                 .definition(owner, &id.id)
                 .ok_or_else(|| EngineError("存档的建筑定义不在内容包中".into()))?;
             for (&(width, height), &index) in entries {
-                let variant = super::span::variant(def, width, height)
+                let variant = super::plots::recorded_variant(def, id, width, height)
                     .ok_or_else(|| EngineError("存档包含无效的建筑尺寸".into()))?;
                 variants.push((index, variant));
             }
@@ -447,7 +525,7 @@ fn restore_definitions(w: &mut World, spans: BTreeMap<i32, SpanDefs>) -> Result<
 }
 
 fn rebuild_navigation(w: &mut World, water_frozen: bool) {
-    let mut nav = NavGrid::new(&w.map);
+    let mut nav = NavGrid::for_ruleset(&w.map, w.config.ruleset);
     for p in &w.map.placements {
         if is_bridge_prop(&p.def_id) && !w.base_defs.contains_key(&p.def_id) {
             nav.stamp_bridge(p.tile_x, p.tile_y, 1, 1, 1);
@@ -480,7 +558,14 @@ fn rebuild_navigation(w: &mut World, water_frozen: bool) {
                 .is_gate
                 .then(|| w.players.get(&e.owner_id).map(|p| p.team))
                 .flatten();
-            nav.stamp_obstacle(x, y, width, height, 1, team);
+            super::plots::stamp(
+                &mut nav,
+                (x, y),
+                (width, height),
+                1,
+                team,
+                super::plots::open(fp, (width, height)),
+            );
             if alive && let Some(team) = team {
                 let allowed = allowed_gate_teams(w, e.owner_id);
                 nav.set_gate_access(

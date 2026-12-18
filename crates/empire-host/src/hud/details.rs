@@ -49,6 +49,7 @@ pub(super) fn engagement_forecast(
 }
 
 pub(super) fn inspect(
+    frame: &WorldView,
     view: &PlayerView,
     selected: &[&VisibleEntityView],
 ) -> Option<DesktopHudInspect> {
@@ -104,16 +105,26 @@ pub(super) fn inspect(
             .as_ref()
             .map(|move_def| move_def.speed_milli_per_tick),
         carry,
-        task: task(entity),
+        task: task(frame, entity),
     })
 }
 
-fn task(entity: &VisibleEntityView) -> Option<DesktopHudTask> {
+fn task(frame: &WorldView, entity: &VisibleEntityView) -> Option<DesktopHudTask> {
     use DesktopHudTask as Task;
     use EntityActionState as Action;
 
     if entity.garrisoned_in_id.is_some() {
         return Some(Task::Garrison);
+    }
+    // The city dossier already shows the resident's assignment. Standing
+    // at a workplace must not add a contradictory “waiting” order beside it.
+    if entity.action == Action::Idle
+        && frame
+            .city_entities
+            .get(&entity.id)
+            .is_some_and(|c| c.resident_state.is_some())
+    {
+        return None;
     }
     Some(match entity.action {
         Action::Idle => Task::Idle,
@@ -153,6 +164,53 @@ mod tests {
     use empire_contracts::generated::ResourceType;
 
     use super::*;
+
+    #[test]
+    fn idle_count_cycle_and_group_skip_a_resident_working_in_place() {
+        use crate::input::Selection;
+        use empire_contracts::generated::ResidentState;
+
+        let (host, _) = crate::blackwood::spawn(
+            crate::blackwood::TEST_REGISTRY,
+            crate::SimSpeed::Normal,
+            true,
+        )
+        .unwrap();
+        let mut frame = (*host.sample_view().current).clone();
+        let seat = Arc::make_mut(frame.player_view.as_mut().unwrap());
+        let mut workers = Vec::new();
+        for unit in &mut seat.own_entities {
+            unit.queued_waypoints = true;
+            if unit.def_id == "villager" && workers.len() < 2 {
+                unit.action = EntityActionState::Idle;
+                unit.queued_waypoints = false;
+                workers.push(unit.id);
+            }
+        }
+        let [busy, free] = workers[..] else {
+            panic!("two starting villagers")
+        };
+        for (id, state) in [(busy, ResidentState::Working), (free, ResidentState::Idle)] {
+            frame.city_entities.entry(id).or_default().resident_state = Some(state);
+        }
+        let seat = frame.player_view.as_ref().unwrap();
+        let worker = seat.own_entities.iter().find(|e| e.id == busy).unwrap();
+        assert_eq!(idle_counts(&frame, seat).villagers, 1);
+        assert_eq!(inspect(&frame, seat, &[worker]).unwrap().task, None);
+        let context = BattlefieldContext::default();
+        let input = Frame::new(&frame, &context);
+        let mut selection = Selection::default();
+        assert!(selection.select_next_idle(&input, |a| a.tags("villager")));
+        assert_eq!(selection.ids.first(), Some(&free));
+        selection.clear();
+        selection.select_all(&input, |a| a.idle() && a.tags("villager"));
+        assert_eq!(selection.ids, std::collections::BTreeSet::from([free]));
+
+        // No ledger: legacy workers are still judged by their current order.
+        frame.city_entities.clear();
+        assert_eq!(idle_counts(&frame, seat).villagers, 2);
+        assert_eq!(task(&frame, worker), Some(DesktopHudTask::Idle));
+    }
 
     #[test]
     fn single_own_unit_inspect_uses_resolved_values_and_current_task() {
@@ -198,7 +256,7 @@ mod tests {
         worker.action = EntityActionState::Gathering;
 
         assert_eq!(
-            inspect(&view, &[&worker]),
+            inspect(&frame, &view, &[&worker]),
             Some(DesktopHudInspect {
                 attack: Some(11),
                 melee_armor: 4,
@@ -215,7 +273,7 @@ mod tests {
         );
         let mut other = worker.clone();
         other.owner_id = view.player_id + 1;
-        assert_eq!(inspect(&view, &[&worker, &other]), None);
-        assert_eq!(inspect(&view, &[&other]), None);
+        assert_eq!(inspect(&frame, &view, &[&worker, &other]), None);
+        assert_eq!(inspect(&frame, &view, &[&other]), None);
     }
 }

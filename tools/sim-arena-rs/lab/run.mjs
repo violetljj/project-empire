@@ -21,6 +21,8 @@ const help = [
   'pnpm sim:lab ford --case escort --at 02:40             在实机暂停打开该时刻',
   'pnpm sim:lab ford --case assault --at 420 --shot bridge.png --focus 46,61 --zoom 15',
   'pnpm sim:lab custom --config match.json --registry registry.json --tape manual.json',
+  'pnpm sim:lab resume --config battle.empire-lab --ticks 600    续打、重存并核验后半程每一步',
+  '单局 / 续打加 --snapshot 路径.empire-lab 留下终点镜像；不覆盖文件。脚本局须先跑完外部指令。',
   '',
   '公共选项：--ticks N（20 tick/s） --interval N（位置采样间隔） --workers 1..8 --out 目录',
   '          --case id[,id] --verify（回放） --repeat（复跑 AI） --trace（另存压缩指令）',
@@ -34,7 +36,7 @@ const help = [
 
 const flags = ['help','profile','verify','repeat','trace','strict','no-html','check'];
 const values = ['ticks','interval','workers','case','out','against','save','seed','seeds','map',
-  'civs','levels','fixed','opening','at','shot','zoom','focus','config','registry','tape'];
+  'civs','levels','fixed','opening','at','shot','zoom','focus','config','registry','tape','snapshot'];
 const positive = (s, low, high, name) => {
   if (!/^\d+$/.test(s) || +s < low || +s > high) throw Error(name + ' 需要 ' + low + '..' + high + ' 范围内的整数');
   return +s;
@@ -47,6 +49,20 @@ export function options(args) {
   const { values: opts, positionals } = parseArgs({ args, allowPositionals: true, options: parser });
   opts.mode = positionals[0] ?? 'quick';
   if (opts.help) return opts;
+  if (opts.snapshot != null) {
+    if (!opts.snapshot.endsWith('.empire-lab') || opts.at != null || opts.fixed != null)
+      throw Error('--snapshot 需要单局或续打的 .empire-lab 新路径，不能与 --at、--fixed 合用');
+    opts.snapshot=resolve(opts.snapshot);
+    if (opts.config && opts.snapshot===resolve(opts.config)) throw Error('请另选路径，不能覆盖开局文件');
+  }
+  if (opts.mode === 'resume') {
+    if (positionals.length !== 1 || !opts.config?.endsWith('.empire-lab') ||
+        Object.keys(opts).some(k=>!['mode','ticks','config','registry','snapshot'].includes(k))) {
+      throw Error('resume 需要 --config 对局.empire-lab，可选 --ticks、--registry 和 --snapshot；不读取玩家存档槽');
+    }
+    opts.ticks=positive(opts.ticks ?? 600,2,2_000_000,'--ticks');
+    return opts;
+  }
   if (positionals.length > 1 || !['quick', 'ford', 'duel', 'custom'].includes(opts.mode)) throw Error(help);
   if (opts.mode === 'custom' && !opts.config) throw Error('custom 需要 --config');
   if (!['custom','ford'].includes(opts.mode) && opts.config) throw Error('使用 custom --config 指定开局');
@@ -106,9 +122,37 @@ function comparable(data) {
   return JSON.stringify([data.opening, data.hash, data.ticks, data.checksums, data.orders]);
 }
 
+export function validateSnapshot(opts, jobs) {
+  if (!opts.snapshot) return;
+  if (jobs.length !== 1) throw Error('--snapshot 一次只能保存一局；请使用 --case 指定');
+  // A save at N has processed [0, N). AI lives in the engine; a scenario's
+  // external commands live only in this runner and cannot follow the image.
+  const { id, input: { tape, ticks } } = jobs[0];
+  const next = tape.find(batch => batch.tick >= ticks);
+  if (!next) return;
+  const end = tape.at(-1).tick + 1;
+  const advice = end <= 2_000_000 ? '请至少运行到 --ticks ' + end + ' 再保存。' : '请先缩短指令带。';
+  throw Error(id + '：--snapshot 不保存待执行的外部指令，下一批在 tick ' + next.tick + '。' +
+    advice + '只看此刻的画面，请单独使用 --at ' + ticks + '。');
+}
+
 async function main(opts) {
   const start = performance.now();
+  if (opts.snapshot && existsSync(opts.snapshot)) throw Error('镜像已存在，不会覆盖：'+opts.snapshot);
   const queueMs = process.env.EMPIRE_LAB_ENTERED ? Date.now() - +process.env.EMPIRE_LAB_ENTERED : 0;
+  if (opts.mode === 'resume') {
+    const input={resume:resolve(opts.config), ticks:opts.ticks, interval:0, image:opts.snapshot};
+    if (opts.registry) input.registry=resolve(opts.registry);
+    if (!existsSync(input.resume)) throw Error('找不到实验存档：'+input.resume);
+    const tools=build(root);
+    const result=await runCase(tools.binary,input);
+    console.log(JSON.stringify(result));
+    console.log('恢复 '+result.initialTick+' → 重存 '+result.resavedTick+' → 终点 '+result.tick+
+      (result.checkedTicks ? ' · 后半程逐 tick 核对指令和哈希 '+result.checkedTicks+' 次' : ' · 已重载，无后续 tick 可比对')+
+      ' · 拒单 '+result.rejected+' 次'+(result.complete?'（对局结束）':'')+
+      ' · 排队 '+queueMs+' ms / 构建 '+tools.buildMs+' ms / 执行 '+Math.round(performance.now()-start-tools.buildMs)+' ms');
+    return;
+  }
   const out = opts.out;
   const named = name => join(out, 'baseline-' + name + '.json');
   let base;
@@ -139,6 +183,7 @@ async function main(opts) {
     if (jobs.length !== 1) throw Error('用 --case 选一局：' + jobs.map(j => j.id).join(', '));
     return inspect(root, (tools??=build(root)).target, out, jobs[0], opts, run);
   }
+  validateSnapshot(opts, jobs);
   if (base) for (const job of jobs) validateBase(job,base);
   const interval=sampleRate(opts,jobs);
   tools??=build(root);
@@ -147,7 +192,7 @@ async function main(opts) {
   console.log('演武台 · ' + (fixed?'固定双方指令 · ':'') + jobs.length + ' 局 / ' + workers + ' 线程 · ' + opts.ticks + ' tick 上限');
   const rows = await pool(jobs, workers, async job => {
     const request = { ...job.input, profile:!!opts.profile, interval, trace: opts.trace || opts.repeat };
-    const data = await run(request);
+    const data = await run({ ...request, image: opts.snapshot });
     if (fixed && data.opening !== job.expectedOpening) throw Error(job.id+'：实际开局哈希已变');
     if (opts.repeat) {
       const again = await run({ ...request, interval: 0, verify: false, profile:false });

@@ -49,6 +49,7 @@ struct PointerRoute {
     regions: Regions,
     // This gesture's receiver stays fixed until all pressed buttons are released.
     gesture: Option<bool>,
+    field_released: Option<POINT>,
     hovered: bool,
     client_point: Option<POINT>,
 }
@@ -66,18 +67,42 @@ struct Route {
 }
 
 impl PointerRoute {
+    fn take_field_gesture(&mut self) -> Option<POINT> {
+        // A subsequent move or a HUD entry must not replace an unconsumed button-up.
+        self.field_released
+            .take()
+            .or(self.client_point.filter(|_| self.gesture == Some(false)))
+    }
+
     fn leave(&mut self) -> bool {
         self.gesture = None;
+        self.field_released = None;
         self.client_point = None;
         std::mem::take(&mut self.hovered)
     }
 
+    fn inside(&self, point: POINT) -> bool {
+        self.regions
+            .lock()
+            .is_ok_and(|regions| regions.iter().any(|&rect| contains(rect, point)))
+    }
+
+    fn capture_changed(&mut self, released: bool) -> bool {
+        // Both Winit and the HUD call ReleaseCapture after the final button-up.
+        // That is not a lost gesture or a reason to unhover a stationary button.
+        if !released || self.gesture.is_some() {
+            return self.leave();
+        }
+        if self.hovered && !self.client_point.is_some_and(|point| self.inside(point)) {
+            self.hovered = false;
+            return true;
+        }
+        false
+    }
+
     fn route(&mut self, point: POINT, message: u32, key_bits: usize) -> Route {
         self.client_point = Some(point);
-        let inside = self
-            .regions
-            .lock()
-            .is_ok_and(|regions| regions.iter().any(|&rect| contains(rect, point)));
+        let inside = self.inside(point);
         // A release outside the window, or one another capture swallowed, never reached us: a move
         // with no button held ends the gesture, so the next click is routed afresh (audit 4 P1-7).
         let stale = message == WM_MOUSEMOVE && key_bits & 0x0013 == 0 && self.gesture.is_some();
@@ -90,6 +115,9 @@ impl PointerRoute {
         let last_up =
             matches!(message, WM_LBUTTONUP | WM_RBUTTONUP | WM_MBUTTONUP) && key_bits & 0x0013 == 0; // MK_LBUTTON | MK_RBUTTON | MK_MBUTTON
         let capture = !had_gesture && self.gesture == Some(true);
+        if last_up && self.gesture == Some(false) {
+            self.field_released = Some(point);
+        }
         let release = last_up && self.gesture.take() == Some(true);
         let was_hovered = std::mem::replace(&mut self.hovered, to_hud);
         Route {
@@ -105,10 +133,10 @@ impl PointerRoute {
 pub(super) struct PointerHook {
     hwnd: HWND,
     state: Box<HookState>,
-    probe_input: bool,
 }
 
 struct HookState {
+    probe_input: bool,
     composition: ICoreWebView2CompositionController,
     route: RefCell<PointerRoute>,
     editing: Cell<bool>,
@@ -126,6 +154,7 @@ impl PointerHook {
         regions: Regions,
     ) -> Result<Self> {
         let state = Box::new(HookState {
+            probe_input: std::env::var("EMPIRE_PROBE_INPUT").as_deref() == Ok("1"),
             composition,
             route: RefCell::new(PointerRoute {
                 regions,
@@ -154,12 +183,7 @@ impl PointerHook {
         unsafe {
             ImmAssociateContextEx(hwnd, 0, 0);
         }
-        let probe_input = std::env::var("EMPIRE_PROBE_INPUT").as_deref() == Ok("1");
-        Ok(Self {
-            hwnd,
-            state,
-            probe_input,
-        })
+        Ok(Self { hwnd, state })
     }
 
     pub(super) fn hwnd(&self) -> HWND {
@@ -169,7 +193,7 @@ impl PointerHook {
     pub(super) fn cursor_in_client(&self) -> Option<POINT> {
         // Posted probe messages never move the system cursor. Mixing the two
         // lets another application's mouse pan our camera or block clicks.
-        if self.probe_input {
+        if self.state.probe_input {
             return self.state.route.borrow().client_point;
         }
         let mut point = POINT::default();
@@ -192,6 +216,12 @@ impl PointerHook {
 
     pub(super) fn take_field_press(&self) -> bool {
         self.state.field_pressed.take()
+    }
+
+    /// Physical client pixels of the last battlefield release or the current battlefield drag.
+    /// Sample once per frame before masking battlefield input by current HUD hit regions.
+    pub(super) fn take_field_gesture(&self) -> Option<POINT> {
+        self.state.route.borrow_mut().take_field_gesture()
     }
 
     pub(super) fn left_presses(&self) -> u32 {
@@ -285,10 +315,20 @@ unsafe extern "system" fn mouse_proc(
                 let _ = RemoveWindowSubclass(hwnd, Some(mouse_proc), id);
             }
         }
+        // In background probes Windows tracks the user's real mouse, not
+        // the posted WM_MOUSEMOVE. Its immediate leave would erase the
+        // simulated point before Winit or the HUD could consume it. Keep
+        // the real capture-change path and our explicit HUD handoff below.
+        WM_MOUSELEAVE if state.probe_input => return LRESULT(0),
+        // Re-taking capture on this same window is not a handoff.
+        WM_CAPTURECHANGED if lparam.0 == hwnd.0 as isize => {}
         WM_CAPTURECHANGED | WM_MOUSELEAVE => {
-            // A release outside the window may not deliver a button-up.
-            let was_hovered = state.route.borrow_mut().leave();
-            if was_hovered {
+            let leave = if message == WM_CAPTURECHANGED {
+                state.route.borrow_mut().capture_changed(lparam.0 == 0)
+            } else {
+                state.route.borrow_mut().leave()
+            };
+            if leave {
                 send_leave(state);
             }
         }
@@ -324,12 +364,23 @@ unsafe extern "system" fn mouse_proc(
                 }
             }
             if route.leave {
+                // LEAVE carries no position. Without the first move off the HUD,
+                // WebView can coalesce the next move back to the exact same
+                // pixel, and never re-open that button's quote. No clicks cross.
+                if message == WM_MOUSEMOVE {
+                    unsafe {
+                        let _ = state.composition.SendMouseInput(
+                            COREWEBVIEW2_MOUSE_EVENT_KIND(WM_MOUSEMOVE as i32),
+                            COREWEBVIEW2_MOUSE_EVENT_VIRTUAL_KEYS((wparam.0 & 0xffff) as i32),
+                            0,
+                            point,
+                        );
+                    }
+                }
                 send_leave(state);
             }
             if mouse_down(message) {
                 state.field_pressed.set(true);
-            }
-            if mouse_down(message) {
                 // Restore native focus before Winit sees the battlefield down event, whether a
                 // text field or a plain HUD click took it.
                 if state.editing.replace(false) {
@@ -366,7 +417,7 @@ fn forward_mouse(
         0
     };
     unsafe {
-        if route.enter {
+        if route.enter && !state.probe_input {
             let _ = TrackMouseEvent(&mut TRACKMOUSEEVENT {
                 cbSize: size_of::<TRACKMOUSEEVENT>() as u32,
                 dwFlags: TME_LEAVE,
@@ -399,57 +450,4 @@ fn send_leave(state: &HookState) {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn mouse_keeps_its_receiver_during_drags_across_the_panel_edge() {
-        let mut router = PointerRoute {
-            regions: Arc::new(Mutex::new(vec![[10, 10, 100, 100]])),
-            ..PointerRoute::default()
-        };
-        let inside = POINT { x: 99, y: 20 };
-        let outside = POINT { x: 100, y: 20 };
-        assert!(!router.route(outside, WM_LBUTTONDOWN, 1).to_hud);
-        assert!(!router.route(inside, WM_MOUSEMOVE, 1).to_hud);
-        assert!(!router.route(inside, WM_LBUTTONUP, 0).to_hud);
-        assert!(router.route(inside, WM_LBUTTONDOWN, 1).capture);
-        assert!(router.route(outside, WM_MOUSEMOVE, 1).to_hud);
-        assert!(router.route(outside, WM_LBUTTONUP, 0).release);
-        assert!(router.route(outside, WM_MOUSEMOVE, 0).leave);
-    }
-
-    #[test]
-    fn probe_cursor_tracks_the_posted_client_point_even_over_the_hud() {
-        let mut router = PointerRoute::default();
-        router.regions.lock().unwrap().push([10, 10, 100, 100]);
-        let field = POINT { x: 873, y: 429 };
-        let panel = POINT { x: 29, y: 42 };
-        assert_eq!(router.client_point, None);
-        assert!(!router.route(field, WM_MOUSEMOVE, 0).to_hud);
-        assert_eq!(router.client_point, Some(field));
-        assert!(router.route(panel, WM_MOUSEMOVE, 0).to_hud);
-        assert_eq!(router.client_point, Some(panel));
-        assert!(router.leave());
-        assert_eq!(router.client_point, None);
-    }
-
-    #[test]
-    fn a_release_outside_the_window_does_not_pin_the_next_click() {
-        let mut router = PointerRoute {
-            regions: Arc::new(Mutex::new(vec![[10, 10, 100, 100]])),
-            ..PointerRoute::default()
-        };
-        let panel = POINT { x: 50, y: 50 };
-        let field = POINT { x: 300, y: 300 };
-        // A battlefield drag whose button-up happened outside the window.
-        router.route(field, WM_LBUTTONDOWN, 1);
-        router.route(panel, WM_MOUSEMOVE, 0);
-        assert!(router.route(panel, WM_LBUTTONDOWN, 1).to_hud);
-        // A HUD drag released outside: the stale capture is released on the next plain move.
-        router.route(panel, WM_LBUTTONUP, 0);
-        router.route(panel, WM_LBUTTONDOWN, 1);
-        assert!(router.route(field, WM_MOUSEMOVE, 0).release);
-        assert!(!router.route(field, WM_LBUTTONDOWN, 1).to_hud);
-    }
-}
+mod tests;

@@ -1,7 +1,12 @@
+mod territorial;
+
 use std::collections::BTreeMap;
 
 use empire_contracts::{
-    generated::{EngagementVerdict, RegionView, Vec2i, WildlifeBehaviorDefTemperament},
+    generated::{
+        EngagementVerdict, EntityActionState, EntityKind, RegionView, Vec2i,
+        WildlifeBehaviorDefTemperament,
+    },
     map::TerrainType,
 };
 
@@ -24,6 +29,7 @@ pub(super) fn target(
     delayed: &BTreeMap<String, u32>,
     ongoing: Option<(&str, &Vec2i)>,
     visible_blockers: Option<&[u32]>,
+    active_road: &[&str],
 ) -> Option<(Task, Vec2i)> {
     let nearest = |at: &Vec2i| {
         groups
@@ -32,15 +38,16 @@ pub(super) fn target(
             .min()
             .unwrap_or(0)
     };
+    let disruption = intent.intercept && intent.route == Some(Route::Economy);
     if let Some(rival) = intent.rival
-        && intent.intercept
-        && intent.route == Some(Route::Economy)
+        && disruption
         && let Some(actor) = view
             .visible_enemies
             .iter()
             .filter(|actor| {
-                belongs_to(view, actor.owner_id, rival)
+                opposition(view, actor.owner_id, rival)
                     && actor.hp > 0
+                    && actor.action == EntityActionState::Trading
                     && actor.garrisoned_in_id.is_none()
                     && tagged(view, &actor.def_id, "trade")
                     && view
@@ -48,55 +55,20 @@ pub(super) fn target(
                         .get(&actor.def_id)
                         .is_some_and(|d| d.locomotion.is_some())
             })
-            .min_by_key(|actor| (nearest(&point(actor)), actor.id))
+            .min_by_key(|actor| {
+                let pursued = view
+                    .own_entities
+                    .iter()
+                    .any(|unit| unit.target_entity_id == Some(actor.id));
+                (
+                    nearest(&point(actor)).isqrt() - if pursued { 8_000 } else { 0 },
+                    actor.id,
+                )
+            })
     {
         return Some((Task::Raid(actor.id), point(actor)));
     }
-    let contested = |region: &&RegionView| {
-        region
-            .controller_player_id
-            .or(region.owner_player_id)
-            .is_some_and(|id| {
-                intent
-                    .rival
-                    .is_some_and(|rival| belongs_to(view, id, rival))
-            })
-    };
-    let regions = view.regions.as_deref().unwrap_or_default();
-    let region = regions
-        .iter()
-        .filter(|region| !realm_holds(view, region))
-        .filter(|region| !delayed.contains_key(&region.id))
-        .filter(|region| {
-            contested(region)
-                || !intent.intercept
-                    && region.controller_player_id.is_none()
-                    && region.owner_player_id.is_none()
-        })
-        .min_by_key(|region| {
-            (
-                if intent.is_stockpiling() || intent.settle_frontier && !intent.intercept {
-                    contested(region)
-                } else {
-                    !contested(region)
-                },
-                !region.capture.as_ref().is_some_and(|c| {
-                    c.player_id == Some(view.player_id) && c.progress_permille > 0
-                }),
-                !trade_interest(view, region, intent),
-                region.capture.as_ref().is_some_and(|c| c.contested),
-                // Cost in millitiles. Prefer a lightly held outlying flag
-                // over a shorter route into a visible fortified town.
-                nearest(&capture(region)).isqrt()
-                    + i64::from(pressure(view, &capture(region))) * 4_000
-                    - if ongoing.is_some_and(|(id, _)| id == region.id) {
-                        6_000
-                    } else {
-                        0
-                    },
-                region.id.as_str(),
-            )
-        });
+    let region = territorial::select(view, intent, delayed, ongoing.map(|(id, _)| id), nearest);
     if let Some(region) = region {
         let at = capture(region);
         if let Some(blockers) = visible_blockers
@@ -111,7 +83,7 @@ pub(super) fn target(
                 })
                 .min_by_key(|actor| (nearest(&point(actor)), actor.id))
         {
-            // A living blocker prevents capture anywhere in its district, even far from the marker.
+            // Only visible guards still protecting this district matter.
             return Some((Task::Raid(blocker.id), point(blocker)));
         }
         if !intent.intercept
@@ -144,10 +116,7 @@ pub(super) fn target(
         }
         let at = ongoing
             .filter(|(id, _)| *id == region.id.as_str())
-            .map_or_else(
-                || land_near(view, &at, intent.stalled),
-                |(_, at)| at.clone(),
-            );
+            .map_or_else(|| land_near(view, &at, true), |(_, at)| at.clone());
         return Some((
             Task::Take {
                 region: region.id.clone(),
@@ -166,32 +135,41 @@ pub(super) fn target(
                 .iter()
                 .filter(|e| {
                     e.hp > 0
-                        && belongs_to(view, e.owner_id, rival)
+                        && e.is_complete
+                        && opposition(view, e.owner_id, rival)
                         && tagged(view, &e.def_id, "market")
                 })
                 .min_by_key(|e| (nearest(&point(e)), e.id))
         {
             return Some((Task::Raid(actor.id), point(actor)));
         }
-        let (x, y) = (view.map_width / 2, view.map_height / 2);
-        let centre = Vec2i {
-            x: x * 1000 + 500,
-            y: y * 1000 + 500,
-        };
-        let friendly = view.is_visible(x, y)
-            && view.known_region_id_at(x, y).is_some_and(|id| {
-                regions.iter().any(|region| {
-                    region.id == id
-                        && region.controller_player_id.is_some_and(|owner| {
-                            owner == view.player_id || view.mutually_allied(owner)
-                        })
+        if disruption
+            && let Some(post) = view
+                .visible_objectives
+                .iter()
+                .filter(|e| {
+                    e.hp > 0
+                        && e.owner_id < 0
+                        && tagged(view, &e.def_id, "neutral_market")
+                        && !view.is_visible(e.x.div_euclid(1000), e.y.div_euclid(1000))
+                        && !view
+                            .known_region_id_at(e.x.div_euclid(1000), e.y.div_euclid(1000))
+                            .is_some_and(|id| {
+                                // Losing sight of our own working stop is not
+                                // evidence of an enemy road. A real hostile
+                                // cart (even at this same stop) wins above.
+                                delayed.contains_key(id) || active_road.contains(&id)
+                            })
                 })
-            });
-        if !friendly && nearest(&centre) > 2_500_i64.pow(2) {
-            // Advance through the central approach while locating the rival's holdings.
-            let at = land_near(view, &centre, false);
+                .min_by_key(|e| (nearest(&point(e)), e.id))
+        {
+            // A previously scouted market may be outside current sight. Probe
+            // the approach; neither its present controller nor a cart is known.
+            let at = land_near(view, &point(post), true);
             return Some((Task::Advance(at.clone()), at));
         }
+        // Let the scout probe the edge of explored land. Marching everyone
+        // to map centre can revisit the same empty friendly district forever.
         return None;
     }
     if let Some(rival) = intent.rival
@@ -201,7 +179,7 @@ pub(super) fn target(
             .filter(|actor| {
                 actor.hp > 0
                     && actor.garrisoned_in_id.is_none()
-                    && belongs_to(view, actor.owner_id, rival)
+                    && opposition(view, actor.owner_id, rival)
             })
             .min_by_key(|actor| {
                 (
@@ -241,10 +219,7 @@ pub(super) fn pressure(view: &PlayerView, at: &Vec2i) -> i32 {
         .min(12)
 }
 
-fn trade_interest(view: &PlayerView, region: &RegionView, intent: Intent) -> bool {
-    if intent.intercept && intent.route != Some(Route::Economy) {
-        return false;
-    }
+fn trade_interest(view: &PlayerView, region: &RegionView) -> bool {
     // Prioritise a discovered partner. Do not mistake a generic trade
     // chokepoint for an actual station or infer an unseen cart's location.
     view.visible_objectives.iter().any(|actor| {
@@ -352,12 +327,42 @@ pub(super) fn realm_holds(view: &PlayerView, region: &RegionView) -> bool {
         .is_some_and(|id| belongs_to(view, id, view.player_id))
 }
 
-fn belongs_to(view: &PlayerView, seat: i32, realm: i32) -> bool {
-    seat == realm
-        || view
+pub(super) fn stronghold(view: &PlayerView, actor: &VisibleEntityView) -> bool {
+    actor.hp > 0
+        && actor.is_complete
+        && view.resolved_defs.get(&actor.def_id).is_some_and(|def| {
+            def.kind == EntityKind::Building
+                && (def.combat.as_ref().is_some_and(|c| !c.weapons.is_empty())
+                    || def.tags.iter().any(|t| t == "town_center"))
+        })
+}
+
+pub(super) fn opposition(view: &PlayerView, seat: i32, rival: i32) -> bool {
+    belongs_to(view, seat, rival)
+        && !view.mutually_allied(seat)
+        && !view
             .other_players
             .iter()
-            .any(|seat_info| seat_info.player_id == seat && seat_info.overlord_id == Some(realm))
+            .any(|s| (s.player_id == seat || s.player_id == rival) && (s.has_truce || s.defeated))
+}
+
+fn belongs_to(view: &PlayerView, seat: i32, realm: i32) -> bool {
+    let mut current = seat;
+    for _ in 0..=view.other_players.len() {
+        if current == realm {
+            return true;
+        }
+        let Some(lord) = view
+            .other_players
+            .iter()
+            .find(|s| s.player_id == current && !s.defeated)
+            .and_then(|s| s.overlord_id)
+        else {
+            return false;
+        };
+        current = lord;
+    }
+    false
 }
 
 pub(super) fn capture(region: &RegionView) -> Vec2i {

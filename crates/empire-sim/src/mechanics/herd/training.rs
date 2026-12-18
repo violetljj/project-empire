@@ -28,6 +28,15 @@ fn reservable<'a>(
         })
 }
 
+pub(crate) fn can_reserve(world: &World, owner: i32, kind: &str, count: usize) -> bool {
+    world.mechanics.as_ref().is_some_and(|state| {
+        reservable(world, state, owner, kind, None)
+            .take(count)
+            .count()
+            == count
+    })
+}
+
 pub(crate) fn reservable_count(world: &World, owner: i32, livestock_def_id: &str) -> usize {
     world.mechanics.as_ref().map_or(0, |state| {
         reservable(world, state, owner, livestock_def_id, None).count()
@@ -58,6 +67,19 @@ pub(crate) fn reinforcement_animals(
     })
 }
 
+fn requirement<'a>(world: &'a World, owner: i32, def: &'a EntityDef) -> Option<(&'a str, usize)> {
+    let cost = livestock_cost(world, owner, def)?;
+    let size = world
+        .regiments
+        .as_ref()
+        .and(def.regiment.as_ref())
+        .map_or(1, |regiment| regiment.size);
+    Some((
+        &cost.livestock_def_id,
+        cost.count.saturating_mul(size) as usize,
+    ))
+}
+
 pub(crate) fn reserve(
     world: &mut World,
     owner: i32,
@@ -65,25 +87,13 @@ pub(crate) fn reserve(
     index: usize,
     def: &EntityDef,
 ) -> bool {
-    let Some(cost) = livestock_cost(world, owner, def) else {
+    let Some((livestock, required)) = requirement(world, owner, def) else {
         return true;
     };
-    let size = world
-        .regiments
-        .as_ref()
-        .and(def.regiment.as_ref())
-        .map_or(1, |regiment| regiment.size);
-    let required = cost.count.saturating_mul(size) as usize;
     let state = world.mechanics.as_ref().expect("mechanics enabled");
-    let animals: Vec<_> = reservable(
-        world,
-        state,
-        owner,
-        &cost.livestock_def_id,
-        Some((building, index)),
-    )
-    .take(required)
-    .collect();
+    let animals: Vec<_> = reservable(world, state, owner, livestock, Some((building, index)))
+        .take(required)
+        .collect();
     if animals.len() != required {
         return false;
     }
@@ -103,17 +113,25 @@ pub(crate) fn ready(world: &mut World, owner: i32, building: u32, def_id: &str) 
     let Some(reserved) = state.livestock_orders.get(&(building, 0)) else {
         return true;
     };
-    if reserved.iter().all(|&id| {
-        world
-            .entities
-            .get(id)
-            .is_some_and(|e| e.owner_id == owner && e.hp > 0)
-    }) {
-        return true;
-    }
-    let Some(def) = world.definition(owner, def_id).cloned() else {
+    let Some(def) = world.definition(owner, def_id) else {
         return false;
     };
+    // A raid releases the stolen IDs for their new owner but keeps the order
+    // waiting, including when the last reserved horse was taken.
+    let Some((_, required)) = requirement(world, owner, def) else {
+        return true;
+    };
+    if reserved.len() == required
+        && reserved.iter().all(|&id| {
+            world
+                .entities
+                .get(id)
+                .is_some_and(|e| e.owner_id == owner && e.hp > 0)
+        })
+    {
+        return true;
+    }
+    let def = def.clone();
     reserve(world, owner, building, 0, &def)
 }
 

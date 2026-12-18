@@ -14,7 +14,9 @@ use crate::feedback::Construction;
 use crate::look::{CurrentPreset, Preset};
 use crate::placeholder;
 
+mod paving;
 mod verges;
+use paving::Paving;
 
 const DENSITY: u32 = 6;
 const REACH: f32 = 10.5;
@@ -24,13 +26,27 @@ pub(crate) struct Plot {
     id: u32,
     owner: i32,
     role: String,
-    half: Vec2,
+    pub(crate) half: Vec2,
+    pub(crate) passage: bool,
+    paving: Paving,
 }
 
 impl Plot {
     pub fn new(role: &str, owner: i32, id: u32, radius: f32) -> Self {
         let half = placeholder::definition(role).map_or(Vec2::splat(radius), |d| Vec2::from(d.tiles) * 0.5);
-        Self { id, owner, role: role.to_owned(), half }
+        Self { id, owner, role: role.to_owned(), half, passage: false, paving: Paving::Common }
+    }
+
+    pub(crate) fn role(&self) -> &str {
+        &self.role
+    }
+
+    pub(crate) fn court(&self) -> bool {
+        self.passage || (self.role == "barracks" && self.half.x != self.half.y)
+    }
+
+    pub(crate) fn through(&self) -> bool {
+        self.passage
     }
 
     pub(crate) fn field(&self) -> bool {
@@ -151,6 +167,14 @@ impl Paint<'_> {
             // Work is concentrated at the front. Behind a shed turf grows right up
             // to the foundation. Incomplete buildings have dirt, never a laid court.
             let q = lot.local(p);
+            // The wheel track leaves both ends of the building. Keep the
+            // deep contact shadow at the two shop walls, not across the road.
+            if lot.plot.through() && q.x.abs() <= half.x-1. && q.y.abs() < half.y+1.72 {
+                let t = (half.y+1.72-q.y.abs()).clamp(0.,1.);
+                let edge = (q.x.abs()-(half.x-1.42)).max(0.)/0.42;
+                let wheel = (1.-(q.x.abs()-0.54).abs()*4.15).max(0.);
+                return Vec4::new(t*(0.74+0.23*wheel), if lot.complete { t*(0.94-0.28*wheel) } else { 0. }, t*edge*edge,0.);
+            }
             let front = (0.5 + q.y / (2.0 * half.y)).clamp(0.0, 1.0);
             let d = lot.distance(p);
             let band = if wall || field { 0.46 } else { 0.51 + 0.56 * front };
@@ -164,7 +188,7 @@ impl Paint<'_> {
         });
     }
 
-    fn lane(&mut self, a: Vec2, b: Vec2, civic: bool) {
+    fn lane(&mut self, a: Vec2, b: Vec2, civic: bool, paving: Paving) {
         let delta = b - a;
         let len = delta.length();
         if len < 0.4 {
@@ -172,7 +196,8 @@ impl Paint<'_> {
         }
         let normal = delta.perp() / len;
         let bend = curvature(a, b);
-        let width = if civic { 0.91 } else { 0.57 };
+        let (width, stone_amount, wheels) = paving.section(civic);
+        let stone_falloff = 1.65 / width;
         self.brush(a, b, width + 0.97, |p| {
             let t = ((p - a).dot(delta) / (len * len)).clamp(0.0, 1.0);
             let arc = 4.0 * t * (1.0 - t);
@@ -180,8 +205,8 @@ impl Paint<'_> {
             // Pinch between doorways, open out at intersections. Cart grooves fade
             // before the turn so crossing paths don't stamp circles at their ends.
             let track = (1.33 - d / (width * (1.08 - 0.16 * arc))).clamp(0.0, 1.0);
-            let stone = if civic { (1.55 - d * 1.81).clamp(0.0, 1.0) } else { 0.0 };
-            let rut = (1.0 - (d - 0.225).abs() * 6.5).max(0.0);
+            let stone = stone_amount * (1.55 - d * stone_falloff).clamp(0.0, 1.0);
+            let rut = wheels * (1.0 - (d - 0.225).abs() * 6.5).max(0.0);
             Vec4::new(track, stone, 0.0, rut * (1.0 - stone) * (arc * len * 0.34).min(1.0))
         });
     }
@@ -220,7 +245,7 @@ fn approaches(paint: &mut Paint, lots: &[Lot], i: usize, laid: &mut BTreeSet<(us
             !laid.contains(&edge(i, j)) && clear(paint.map, lots, i, j, a, b)
         }) {
             laid.insert(edge(i, j));
-            paint.lane(a, b, true);
+            paint.lane(a, b, true, hall.plot.paving);
         }
     }
 }
@@ -269,7 +294,8 @@ fn streets(paint: &mut Paint, lots: &[Lot]) {
                     continue;
                 }
                 laid.insert(edge(i, j));
-                paint.lane(a, b, lot.complete && lot.plot.civic() && lots[j].plot.civic());
+                let civic = lot.complete && lot.plot.civic() && lots[j].plot.civic();
+                paint.lane(a, b, civic, lot.plot.paving);
             }
             if first.is_some() || !lot.complete || (!lot.plot.civic() && a.distance(b) > 2.85) {
                 break;

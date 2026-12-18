@@ -220,6 +220,65 @@ fn captives_follow_their_visible_carrier_and_kneel_at_the_enemy_temple() {
 }
 
 #[test]
+fn a_turn_survives_fog_and_a_legacy_plot_never_consults_the_hidden_occupant() {
+    use crate::input::frame::{BattlefieldContext, Frame};
+    let mut engine = fixture();
+    let id = engine
+        .world_mut()
+        .spawn_entity_at_tile(
+            &MapEntityPlacement {
+                def_id: "barracks".into(),
+                owner_id: 1,
+                tile_x: 24,
+                tile_y: 16,
+                facing_milli_deg: 0,
+                footprint_tiles_x: Some(3),
+                footprint_tiles_y: Some(4),
+            },
+            true,
+        )
+        .unwrap();
+    let mut runner = EngineRunner::new(engine, 0);
+    let seen = observe(&mut runner, &[[25, 18]]);
+    let turned = ActorLook::Court {
+        site: [3, 4],
+        model: [4, 3],
+        passage: false,
+    };
+    assert_eq!(projected(&seen, id).look, turned);
+    let context = BattlefieldContext::default();
+    let picked = Frame::new(&seen, &context).by_id(id).unwrap().shape();
+    assert_eq!([picked.width_tiles, picked.height_tiles], [3, 4]);
+    let dark = observe(&mut runner, &[]);
+    assert_eq!(remembered(&dark, id).unwrap().look, turned);
+
+    // The old save did not carry the plan. Only its previously observed
+    // identity and the unmodified content template may fill the gap.
+    let mut old = serde_json::to_value(&runner.last_seen).unwrap();
+    old[id.to_string()]["view"]
+        .as_object_mut()
+        .unwrap()
+        .remove("look");
+    let mut restored: crate::last_seen::LastSeen = serde_json::from_value(old).unwrap();
+    assert!(runner.engine.world_mut().entities.remove(id).is_some());
+    restored.restore_plots(runner.engine.world());
+    let mut legacy = WorldView::default();
+    restored.publish(&mut legacy.remembered);
+    let square = ActorLook::Court {
+        site: [3, 3],
+        model: [4, 3],
+        passage: false,
+    };
+    assert_eq!(remembered(&legacy, id).unwrap().look, square);
+    let mut view = *projected(&seen, id);
+    view.look = square;
+    let picked = Frame::new(&seen, &context).entity(&view).shape();
+    assert_eq!([picked.width_tiles, picked.height_tiles], [3, 3]);
+    let still_dark = observe(&mut runner, &[]);
+    assert_eq!(remembered(&still_dark, id).unwrap().look, turned);
+}
+
+#[test]
 fn enemy_foundry_only_loses_its_cold_look_when_it_can_smelt() {
     use empire_contracts::generated::DesktopHudFoundryStatus as Status;
     let mut engine = fixture();

@@ -13,7 +13,7 @@ use empire_contracts::generated::{
 use crate::{
     engine::{Entity, OrderKind, QueuedOrder, World},
     math::MILLI_TILE,
-    nav::building_attack_path,
+    nav::frontage,
 };
 
 use super::{
@@ -181,18 +181,21 @@ pub(super) fn assign_builders(world: &mut World, ids: &[u32], site: u32) {
         let def = world.get_def_for_entity(builder);
         let target_def = world.get_def_for_entity(target);
         let p = profile(world, builder);
-        let route = if def.gatherer.is_none()
+        let size = footprint(target, target_def);
+        let route = if (def.gatherer.is_none()
+            || crate::engine::plots::open(&target_def.footprint, size))
             && target_def.footprint.shape == EntityDefFootprintShape::Grid
             && target_def.footprint.blocks_movement
         {
             if reach(world, builder, target) {
                 Vec::new()
             } else {
-                building_attack_path(
+                frontage::direct(
                     &world.nav,
                     &point(builder),
                     &point(target),
-                    footprint(target, target_def),
+                    size,
+                    &target_def.footprint,
                     p,
                 )
             }

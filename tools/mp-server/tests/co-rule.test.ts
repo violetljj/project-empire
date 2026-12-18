@@ -48,6 +48,25 @@ function lobby(allowCoRule?: boolean, seats = 2, allowAutopilot = false) {
   return { host, join, reclaim };
 }
 
+test('desktop rooms use the same Longwater seats as the host on creation and resize', () => {
+  const manager = new RoomManager();
+  managers.push(manager);
+  const templateId = 'longwater_demesne';
+  const create = (seatCount: number) => {
+    const host = peer(manager);
+    host.send({ type: 'create_room', playerName: '房主', seatCount, config: { templateId } });
+    return host;
+  };
+  const host = create(2);
+  expect(host.last('room_state').room.config.templateId).toBe(templateId);
+  host.send({ type: 'resize_room', seatCount: 4 });
+  expect(host.last('error').code).toBe('invalid_map');
+  expect(create(4).last('error').code).toBe('invalid_map');
+  host.send({ type: 'update_room_config', config: { templateId: 'blackwood_pass' } });
+  host.send({ type: 'resize_room', seatCount: 4 });
+  expect(host.last('room_state').room.seats).toHaveLength(4);
+});
+
 const move = (x: number): SimCommand => ({ type: 'move', playerId: 0, entityIds: [41], target: { x, y: 28000 } });
 
 test('shares a seat only by request and waits for each co-ruler to ready', () => {

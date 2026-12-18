@@ -1,6 +1,7 @@
 //! One deterministic desktop experiment, invoked by lab/run.mjs over stdin.
 //! Use the real seat coordinator. Only the report can see both sides.
 mod observe;
+mod reentry;
 mod signals;
 
 use crate::{cli::Job, game};
@@ -47,6 +48,7 @@ struct Request {
     #[serde(default)]
     trace: bool,
     image: Option<PathBuf>,
+    resume: Option<PathBuf>,
 }
 
 fn read(path: &PathBuf) -> Result<Vec<u8>, String> {
@@ -117,12 +119,40 @@ pub(crate) fn run() -> Result<(), String> {
     serde_json::to_writer(io::stdout().lock(), &report).map_err(|e| e.to_string())
 }
 
+fn snapshot(engine: &Engine, path: &std::path::Path) -> Result<(), String> {
+    let save = engine.capture_save().map_err(|e| e.to_string())?;
+    let file = fs::File::create_new(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    let mut writer = BufWriter::new(file);
+    save.serialize(&mut rmp_serde::Serializer::new(&mut writer).with_struct_map())
+        .map_err(|e| e.to_string())?;
+    writer.flush().map_err(|e| e.to_string())
+}
+
 fn play(request: Request) -> Result<Value, String> {
     let registry = if let Some(path) = &request.registry {
         Arc::new(ContentRegistry::from_json(&read(path)?).map_err(|e| e.to_string())?)
     } else {
         game::registry()?
     };
+    if let Some(path) = &request.resume {
+        if request.duel.is_some()
+            || request.config.is_some()
+            || request.fixed
+            || request.verify
+            || request.trace
+            || request.profile
+            || !request.tape.is_empty()
+            || !(2..=2_000_000).contains(&request.ticks)
+        {
+            return Err("Resume needs only a snapshot and a continuation horizon".into());
+        }
+        return reentry::check(
+            &registry,
+            &read(path)?,
+            request.ticks,
+            request.image.as_deref(),
+        );
+    }
     let config = request.config(&registry)?;
     // A captured order stream already includes every AI seat. Keep the
     // original player flags for setup, but do not run a second set of brains.
@@ -175,11 +205,7 @@ fn play(request: Request) -> Result<Value, String> {
     let hash = engine.state_hash();
     let replay = engine.export_replay().map_err(|e| e.to_string())?;
     if let Some(path) = request.image {
-        let save = engine.capture_save().map_err(|e| e.to_string())?;
-        let mut writer = BufWriter::new(fs::File::create_new(path).map_err(|e| e.to_string())?);
-        save.serialize(&mut rmp_serde::Serializer::new(&mut writer).with_struct_map())
-            .map_err(|e| e.to_string())?;
-        writer.flush().map_err(|e| e.to_string())?;
+        snapshot(&engine, &path)?;
     }
     let result = engine.world().game_over.clone();
     let draw = engine.world().all_players_defeated;

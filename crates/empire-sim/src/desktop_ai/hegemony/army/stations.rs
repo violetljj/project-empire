@@ -1,0 +1,275 @@
+//! Allocate existing guards before sending relief. A column passing through a
+//! market must not take the only guard along, nor should an occupation be
+//! abandoned as soon as its flag changes colour.
+#[cfg(test)]
+mod tests;
+
+use super::super::{
+    Route,
+    guard::Station,
+    objectives::{capture, land_near, opposition, point, pressure, realm_holds},
+    soldier,
+    strategy::Intent,
+};
+use super::{
+    BTreeMap, EntityActionState, Group, Issued, Orders, PlayerView, SIM_TPS, Tactical, Task, Vec2i,
+    distance, threatened_town,
+};
+
+// A fresh territorial countdown need not send the whole relief force past
+// raiders already inside town. Never recall the field army or spend the last
+// interceptor on a short race. Only use soldiers and attackers in our view.
+fn local_relief(
+    view: &PlayerView,
+    mobile: &[&Group],
+    issued: &BTreeMap<u32, Issued>,
+    spare: usize,
+    territorial_ticks: Option<i32>,
+) -> Option<(usize, u32)> {
+    if spare == 0 && territorial_ticks.is_none_or(|left| left <= 120 * SIM_TPS as i32) {
+        return None;
+    }
+    let town = threatened_town(view)?;
+    let (index, guard) = mobile
+        .iter()
+        .enumerate()
+        .filter(|(_, g)| distance(&g.at, &town) <= 12_000_i64.pow(2))
+        .min_by_key(|(_, g)| {
+            let engaged = issued
+                .get(&g.members[0])
+                .is_some_and(|order| matches!(order.task, Task::Raid(_)));
+            (!engaged, distance(&g.at, &town), g.members[0])
+        })?;
+    let last = issued.get(&guard.members[0]);
+    let raider = view
+        .visible_enemies
+        .iter()
+        .filter(|e| {
+            e.owner_id >= 0
+                && soldier(view, e)
+                && view.resolved_defs[&e.def_id].combat.is_some()
+                && distance(&point(e), &town) <= 9_000_i64.pow(2)
+                && !view
+                    .other_players
+                    .iter()
+                    .any(|p| p.player_id == e.owner_id && p.has_truce)
+        })
+        .min_by_key(|e| {
+            // Keep the same target through small changes in the melee.
+            let engaging = last.is_some_and(|order| order.task == Task::Raid(e.id));
+            (!engaging, distance(&point(e), &guard.at), e.id)
+        })?;
+    Some((index, raider.id))
+}
+
+fn on_post(view: &PlayerView, at: &Vec2i, station: &Station) -> bool {
+    distance(at, &station.marker) <= 5500_i64.pow(2)
+        && view.known_region_id_at(at.x.div_euclid(1000), at.y.div_euclid(1000))
+            == Some(station.region.as_str())
+}
+
+impl Orders {
+    // Breaking a territorial lead can take two flags. Keep only the latest
+    // confirmed capture for the short crossing to the next one. A guard
+    // order (including a retry or a change of sentry) never renews the lease.
+    fn update_bridgehead(
+        &mut self,
+        view: &PlayerView,
+        issued: &BTreeMap<u32, Issued>,
+        intent: Intent,
+    ) {
+        if !intent.intercept || intent.route != Some(Route::Diplomacy) {
+            self.bridgehead = None;
+            return;
+        }
+        let held = |id: &str| {
+            view.regions.iter().flatten().any(|region| {
+                region.id == id
+                    && realm_holds(view, region)
+                    && view.is_visible(region.capture_tile.x, region.capture_tile.y)
+            })
+        };
+        if let Some(region) = issued.values().find_map(|order| match &order.task {
+            Task::Take { region, .. } if held(region) => Some(region),
+            _ => None,
+        }) {
+            self.bridgehead = Some((region.clone(), view.tick.saturating_add(40 * SIM_TPS)));
+        } else if self
+            .bridgehead
+            .as_ref()
+            .is_some_and(|(id, until)| view.tick >= *until || !held(id))
+        {
+            self.bridgehead = None;
+        }
+    }
+
+    pub(super) fn post_guards(
+        &mut self,
+        view: &PlayerView,
+        groups: &[Group],
+        mut posts: Vec<Station>,
+        intent: Intent,
+        result: &mut Tactical,
+        issued: &mut BTreeMap<u32, Issued>,
+    ) {
+        let intercept = intent.intercept;
+        let trade_posts = posts.len();
+        self.update_bridgehead(view, issued, intent);
+        let mut picket = None;
+        let holding_lead = !intercept
+            && view
+                .hegemony_countdowns
+                .iter()
+                .any(|c| c.player_id == view.player_id && c.diplomacy.is_some());
+        for region in view
+            .regions
+            .iter()
+            .flatten()
+            .filter(|r| realm_holds(view, r))
+        {
+            if posts.iter().any(|s| s.region == region.id) {
+                continue;
+            }
+            let marker = capture(region);
+            let threatened =
+                region.capture.as_ref().is_some_and(|c| {
+                    c.contested || c.player_id.is_some_and(|id| id != view.player_id)
+                }) || pressure(view, &marker) > 0;
+            let just_taken = holding_lead
+                && issued.values().any(|order| match &order.task {
+                    Task::Take { region: id, .. } => id == &region.id,
+                    Task::Guard(at) => distance(at, &marker) <= 5500_i64.pow(2),
+                    _ => false,
+                });
+            let temporary = region.occupied_value_permille.is_none() && !threatened && !just_taken;
+            if temporary
+                && self
+                    .bridgehead
+                    .as_ref()
+                    .is_none_or(|(id, _)| id != &region.id)
+            {
+                continue;
+            }
+            let post = Station {
+                region: region.id.clone(),
+                approach: marker.clone(),
+                marker,
+            };
+            if temporary {
+                picket = Some(post);
+            } else {
+                posts.push(post);
+            }
+        }
+        // Existing road guards, occupations and threatened posts come first.
+        // As with any intercept, do not call reinforcements to an empty flag.
+        posts.extend(picket);
+        if posts.is_empty() && (!intercept || view.visible_enemies.is_empty()) {
+            return;
+        }
+        // A cart passing our picket is a short-lived opening. Don't tie the
+        // closest interceptors to a post and send a column from miles away.
+        let mut mobile = groups.iter().filter(|g| !g.siege(view)).collect::<Vec<_>>();
+        let mut budget = mobile.len().saturating_sub(usize::from(intercept));
+        if intercept
+            && intent.route == Some(Route::Economy)
+            && let Some(rival) = intent.rival
+            && let Some((_, leader)) = view
+                .visible_enemies
+                .iter()
+                .filter(|e| {
+                    e.hp > 0
+                        && e.action == EntityActionState::Trading
+                        && opposition(view, e.owner_id, rival)
+                })
+                .flat_map(|e| {
+                    mobile
+                        .iter()
+                        .map(move |g| (distance(&g.at, &point(e)), g.members[0]))
+                })
+                .filter(|(d, _)| *d <= 8_000_i64.pow(2))
+                .min()
+        {
+            mobile.retain(|g| g.members[0] != leader);
+        }
+        if intercept && !mobile.is_empty() {
+            let territorial_ticks = view
+                .hegemony_countdowns
+                .iter()
+                .find(|c| {
+                    intent.route == Some(Route::Diplomacy) && Some(c.player_id) == intent.rival
+                })
+                .and_then(|c| c.diplomacy);
+            if let Some((index, raider)) =
+                local_relief(view, &mobile, issued, budget, territorial_ticks)
+            {
+                self.issue(view, mobile[index], Task::Raid(raider), result, issued);
+                budget = budget.saturating_sub(1);
+            }
+        }
+        let mut vacant = Vec::new();
+        for (i, station) in posts.iter().enumerate() {
+            if budget == 0 {
+                return;
+            }
+            let previous = |g: &Group| {
+                issued.get(&g.members[0]).and_then(|last| match &last.task {
+                    Task::Guard(at)
+                        if on_post(view, at, station) && distance(at, &g.at) <= 1500_i64.pow(2) =>
+                    {
+                        Some(at.clone())
+                    }
+                    _ => None,
+                })
+            };
+            let local = mobile
+                .iter()
+                .copied()
+                .filter(|g| {
+                    !result.claimed.contains(&g.members[0]) && on_post(view, &g.at, station)
+                })
+                .min_by_key(|g| {
+                    let moving = view
+                        .own_entities
+                        .binary_search_by_key(&g.members[0], |e| e.id)
+                        .is_ok_and(|j| view.own_entities[j].action == EntityActionState::Moving);
+                    (moving, g.members.len(), previous(g).is_none(), g.members[0])
+                });
+            if let Some(group) = local {
+                let anchor = previous(group).unwrap_or_else(|| group.at.clone());
+                self.issue(view, group, Task::Guard(anchor), result, issued);
+                budget -= 1;
+            } else if i < trade_posts || holding_lead {
+                vacant.push((i, station));
+            }
+        }
+        for (i, station) in vacant {
+            if budget == 0 {
+                break;
+            }
+            let at = if i < trade_posts {
+                station.approach.clone()
+            } else {
+                land_near(view, &station.marker, true)
+            };
+            let Some(group) = mobile.iter().copied()
+                .filter(|g| !result.claimed.contains(&g.members[0]))
+                .min_by_key(|g| {
+                    let en_route = issued.get(&g.members[0]).is_some_and(|prior| {
+                        matches!(&prior.task, Task::Guard(goal) | Task::Advance(goal) if goal == &at)
+                    });
+                    (!en_route, distance(&g.at, &at), g.members[0])
+                })
+            else { break; };
+            // A vacant commercial post needs a sentry; a threatened flag
+            // needs a force able to engage the enemy before settling down.
+            let task = if i < trade_posts {
+                Task::Guard(at)
+            } else {
+                Task::Advance(at)
+            };
+            self.issue(view, group, task, result, issued);
+            budget -= 1;
+        }
+    }
+}

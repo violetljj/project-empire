@@ -4,7 +4,9 @@ use bevy::asset::RenderAssetUsages;
 use bevy::mesh::{Indices, PrimitiveTopology};
 use bevy::prelude::*;
 
-use super::{Fixture, Fly, Piece, Stock, TEAM_COLOURS};
+use super::{Fixture, Fly, Piece, Stock, TEAM_COLOURS, traders::Trade};
+
+mod signs;
 
 const TIMBER: Vec3 = Vec3::new(0.18, 0.075, 0.029);
 const ASH: Vec3 = Vec3::new(0.37, 0.195, 0.077);
@@ -35,6 +37,8 @@ impl Batch {
         match fixture.piece {
             Piece::Standard { height, team, fly } => self.standard(height, dye(team), fly),
             Piece::Brazier => self.brazier(),
+            Piece::Sign(sign) => self.sign(sign),
+            Piece::Attendant(job) => self.attendant(job),
             Piece::Stall { team, stock, covered } => self.stall(dye(team), stock, covered),
             Piece::Plume { size, forge } => self.plume(size, forge),
         }
@@ -122,6 +126,57 @@ impl Batch {
                     _ => colour,
                 };
                 self.panel([cloth(u, a), cloth(u, b), cloth(v, b), cloth(v, a)], tint, [u, u, v, v]);
+            }
+        }
+    }
+
+    // Reuse the faceted sections for boots, smock and cap. The apron hangs
+    // loose underneath the goods and takes the same breeze as the banners.
+    fn attendant(&mut self, job: Trade) {
+        let skin = Vec3::new(0.57, 0.297, 0.151);
+        let (smock, lift) = match job {
+            Trade::Porter => (ASH, 0.41),
+            Trade::Cloth => (Vec3::new(0.067, 0.143, 0.216), 0.51),
+            Trade::Fruit => (CLAY, 0.45),
+            Trade::Herbalist => (Vec3::new(0.085, 0.192, 0.113), 0.47),
+        };
+        for side in [-1., 1.] {
+            let boot = Vec3::new(side * 0.046, 0., side * 0.027);
+            self.pot(boot, &[(0.034, 0.), (0.027, 0.13), (0.043, 0.29)], TIMBER, TIMBER);
+        }
+        self.pot(Vec3::ZERO, &[(0.105, 0.18), (0.074, 0.392), (0.093, 0.533), (0.046, 0.594)], smock, skin);
+        self.pot(Vec3::ZERO, &[(0.082, 0.375), (0.08, 0.409)], TIMBER, TIMBER);
+        self.panel([
+            Vec3::new(-0.053, 0.378, 0.078), Vec3::new(-0.066, 0.167, 0.126),
+            Vec3::new(0.071, 0.188, 0.134), Vec3::new(0.052, 0.378, 0.078),
+        ], FLAX * 0.68, [0., 0.116, 0.082, 0.]);
+        let head = Vec3::new(0., 0.57, 0.026);
+        self.pot(head, &[(0.037, 0.), (0.071, 0.076), (0.065, 0.109)], skin, TIMBER);
+        self.pot(head, &[(0.082, 0.094), (0.074, 0.14), (0.033, 0.169)], FLAX, smock);
+        let frame = self.frame;
+        for side in [-1., 1.] {
+            let shoulder = Vec3::new(side * 0.077, 0.529, 0.);
+            let elbow = Vec3::new(side * 0.121, 0.405, 0.041);
+            let hand = Vec3::new(side * 0.086, lift, 0.158);
+            for (from, to, tint) in [(shoulder, elbow, smock), (elbow, hand, FLAX * 0.74)] {
+                let axis = to - from;
+                let arm = Transform::from_translation(from)
+                    .with_rotation(Quat::from_rotation_arc(Vec3::Y, axis.normalize()));
+                self.frame = frame.mul_transform(arm);
+                self.pot(Vec3::ZERO, &[(0.037, -0.014), (0.026, axis.length())], tint, skin);
+            }
+            self.frame = frame;
+        }
+        let load = Vec3::new(0., lift, 0.151);
+        match job {
+            Trade::Porter | Trade::Cloth => {
+                let tint = if job == Trade::Porter { ASH } else { CLAY };
+                self.block(load, Vec3::new(0.158, 0.113, 0.108), tint);
+                self.block(load, Vec3::new(0.023, 0.121, 0.115), FLAX);
+            }
+            Trade::Herbalist | Trade::Fruit => {
+                let tint = if job == Trade::Herbalist { smock * 1.75 } else { BRASS };
+                self.pot(load, &[(0.047, -0.029), (0.09, 0.047), (0.084, 0.058)], ASH, tint);
             }
         }
     }

@@ -39,6 +39,13 @@ impl Residents {
             h.write_int(home.upgrade_ticks as i32);
             h.write_int(home.tax_ticks as i32);
             h.write_int(home.last_update as i32);
+            if let Some(r) = &home.receipt {
+                h.write_string("market_receipt");
+                h.write_int(r.building_id as i32);
+                h.write_int(r.tick as i32);
+                h.write_int(r.advanced_ticks);
+                h.write_int(r.benefit as i32);
+            }
             h.write_int(home.needs.len() as i32);
             for &need in &home.needs {
                 h.write_int(need as i32);

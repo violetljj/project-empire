@@ -3,7 +3,7 @@ use crate::engine::{Entity, World};
 use empire_contracts::generated::{
     CombatStance, EntityActionState as Action, RegimentArchetype, RegimentState, RegimentView,
 };
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 pub(super) fn state<'a>(
     r: &Regiment,
@@ -25,6 +25,8 @@ pub(super) fn state<'a>(
     }
     if w.tick < r.blocked_until {
         RegimentState::ChargeBlocked
+    } else if let Some(state) = r.cohesion.state(r.size) {
+        state
     } else if charging
         && matches!(
             r.archetype,
@@ -51,15 +53,54 @@ pub(super) fn state<'a>(
 }
 
 impl Regiments {
-    pub fn views_for(&self, w: &World, visible: &BTreeSet<u32>) -> Vec<RegimentView> {
-        self.groups
+    /// One pass over living members. A rider in a transport is absent from
+    /// the map view but does not create a recruitable vacancy. Neither this
+    /// nor the stock check probes hidden units or the actual spawn tiles.
+    pub(crate) fn views_for(
+        &self,
+        w: &World,
+        owner: i32,
+        visible: &BTreeSet<u32>,
+    ) -> (Vec<RegimentView>, BTreeSet<i32>) {
+        use crate::mechanics::{chain, herd};
+        let mut holds = BTreeSet::new();
+        let mut herds = BTreeMap::new();
+        let mut supplied = |g: &Regiment| {
+            if chain::unit_cost(w, owner, &g.def_id) > chain::balance(w, owner) {
+                return false;
+            }
+            // A seat may need mounts even when the base definition does not.
+            if let Some(def) = w.definition(owner, &g.def_id)
+                && let Some(cost) = herd::livestock_cost(w, owner, def)
+                && cost.count > 0
+            {
+                let kind = cost.livestock_def_id.as_str();
+                return *herds
+                    .entry((kind, cost.count))
+                    .or_insert_with(|| herd::can_reserve(w, owner, kind, cost.count as usize));
+            }
+            true
+        };
+        let troops = self
+            .groups
             .values()
             .filter_map(|group| {
+                let mut detached = false;
                 let seen: Vec<_> = group
                     .living(w)
-                    .filter(|e| visible.contains(&e.id))
+                    .filter(|e| {
+                        detached |= e.garrisoned_in_id.is_some();
+                        visible.contains(&e.id)
+                    })
                     .collect();
                 let first = seen.first()?;
+                if group.owner == owner
+                    && (detached
+                        || group.refit_pending(w.tick)
+                        || seen.len() < group.size as usize && !supplied(group))
+                {
+                    holds.insert(group.id as i32);
+                }
                 Some(RegimentView {
                     id: group.id as i32,
                     def_id: group.def_id.clone(),
@@ -73,6 +114,7 @@ impl Regiments {
                     members: seen.iter().map(|e| e.id as i32).collect(),
                 })
             })
-            .collect()
+            .collect();
+        (troops, holds)
     }
 }

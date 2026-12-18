@@ -1,4 +1,7 @@
 //! A small independent raiding/escort detachment; the rest of the army stays with the field deputy.
+#[cfg(test)]
+#[path = "solar_hunt/priority_tests.rs"]
+mod priority_tests;
 #[path = "river_diplomacy.rs"]
 mod river_diplomacy;
 #[path = "river_raid.rs"]
@@ -7,11 +10,30 @@ mod river_raid;
 mod solar_hunt;
 use std::collections::BTreeSet;
 
-use empire_contracts::generated::{EntityKind, SimCommand, Vec2i};
+use empire_contracts::generated::{CivMechanics, EntityKind, SimCommand, Vec2i};
 use serde::{Deserialize, Serialize};
 
 use super::super::economy::expeditions::tagged_any;
 use crate::engine::{PlayerView, VisibleEntityView};
+
+const BOARDING_RETRY: u32 = 720;
+
+fn rules(view: &PlayerView) -> Option<&CivMechanics> {
+    view.desktop_city
+        .as_ref()?
+        .rules
+        .as_deref()
+        .filter(|rule| rule.landing_buff.is_some() || rule.capture.is_some())
+}
+
+fn escorts(view: &PlayerView) -> impl Iterator<Item = u32> + '_ {
+    view.desktop_city
+        .as_ref()
+        .and_then(|city| city.mechanics.as_ref())
+        .into_iter()
+        .flat_map(|hud| hud.captives.iter().flatten())
+        .filter_map(|c| c.target_entity_id)
+}
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(default)]
@@ -93,32 +115,48 @@ fn attack(
     })
 }
 impl Campaign {
-    /// On military-only beats preserve the crew's existing route. On economic beats the
-    /// deputy can also see its configured rules, transport inventory and captive escort ledger.
+    pub(super) fn active(&self, view: &PlayerView) -> bool {
+        !self.claimed.is_empty() || self.ship.is_some() || rules(view).is_some()
+    }
+
+    /// Reserve only journeys already in progress, never yesterday's hunt or
+    /// shore patrol. Do not assign a flag to a loaded transport or its crew.
+    pub(super) fn reserve_transit(&self, view: &PlayerView, field: &mut BTreeSet<u32>) {
+        field.extend(escorts(view));
+        let Some(ship) = self.transport(view) else {
+            return;
+        };
+        field.insert(ship.id);
+        field.extend(&ship.garrisoned_ids);
+        if self.ship == Some(ship.id)
+            && !self.crossing
+            && view.tick.saturating_sub(self.last_ferry_order) <= BOARDING_RETRY
+        {
+            field.extend(&self.boarding);
+        }
+    }
+
+    /// The field planner can claim a group even between expedition reviews.
+    /// Ordinary military orders are still superseded by a specialist assignment.
     pub(super) fn orders(
         &mut self,
         view: &PlayerView,
         commands: &mut Vec<SimCommand>,
         issued: &mut BTreeSet<u32>,
         diplomatic_beat: bool,
+        field: &BTreeSet<u32>,
     ) {
         if !view.military_delegated {
             self.claimed.clear();
+            self.boarding.clear();
+            self.ship = None;
+            self.crossing = false;
             return;
         }
         let mut extra = Vec::new();
-        if let Some(city) = &view.desktop_city
-            && let Some(rule) = &city.rules
-            && (rule.landing_buff.is_some() || rule.capture.is_some())
-        {
+        if let Some(rule) = rules(view) {
             self.claimed.clear();
-            let escorts: BTreeSet<u32> = city
-                .mechanics
-                .as_ref()
-                .into_iter()
-                .flat_map(|h| h.captives.iter().flatten())
-                .filter_map(|c| c.target_entity_id)
-                .collect();
+            let escorts: BTreeSet<u32> = escorts(view).collect();
             self.claimed.extend(&escorts);
             if let Some(home) = view
                 .own_entities
@@ -151,19 +189,26 @@ impl Campaign {
                         rule.fame
                             .as_ref()
                             .map_or(&[], |r| r.raid_target_tags.as_slice()),
+                        field,
                         &mut extra,
                     );
                 }
                 if let Some(capture) = &rule.capture {
                     if diplomatic_beat {
-                        self.hunt_diplomacy(view, capture, commands);
+                        self.hunt_diplomacy(view, capture, field, commands);
                     }
-                    self.hunters(view, home, capture, &escorts, &mut extra);
+                    self.hunters(view, home, capture, &escorts, field, &mut extra);
                 }
             }
             if view.tick >= self.next_review {
                 self.next_review = view.tick + 96;
             }
+        }
+        // Also surrender cached claims when this view carries no city ledger.
+        // Keep the original orders untouched for every higher-priority member.
+        if !field.is_empty() {
+            self.claimed.retain(|id| !field.contains(id));
+            extra.retain_mut(|cmd| unclaimed(cmd, field));
         }
         if self.claimed.is_empty() && extra.is_empty() {
             return;

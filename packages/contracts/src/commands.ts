@@ -313,6 +313,8 @@ export type TickCommandBundle = z.infer<typeof TickCommandBundleSchema>;
 
 /** Bump when a released simulation's rules or generated maps change. */
 export const REPLAY_SIMULATION_VERSION = 'm24';
+// Desktop rules can evolve without changing the frozen reference engine.
+export const DESKTOP_REPLAY_SIMULATION_VERSION = 'desktop-26';
 
 export const ReplayDocumentSchema = z.object({
   ruleset: RulesetIdSchema.optional(),

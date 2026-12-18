@@ -34,6 +34,17 @@ impl World {
     }
 }
 pub(super) fn variant(base: &EntityDef, x: i32, y: i32) -> Option<EntityDef> {
+    if base.footprint.quarter_turn == Some(true) || base.footprint.arcade_width.is_some() {
+        if base.footprint.tiles_x.zip(base.footprint.tiles_y) == Some((x, y))
+            || !super::plots::accepts(&base.footprint, x, y)
+        {
+            return None;
+        }
+        let mut d = base.clone();
+        d.footprint.tiles_x = Some(x);
+        d.footprint.tiles_y = Some(y);
+        return Some(d);
+    }
     let rule = base.footprint.variable_span.as_ref()?;
     if (x, y)
         == (

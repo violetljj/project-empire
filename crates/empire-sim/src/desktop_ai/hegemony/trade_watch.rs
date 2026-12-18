@@ -32,6 +32,17 @@ struct Progress {
 }
 
 impl Watch {
+    // Changing depots must forget old cart positions, not the roads that just
+    // failed. A ban must also expire while no other lane is available to review.
+    pub(super) fn clear_assignments(&mut self) {
+        self.progress.clear();
+        self.visited.clear();
+    }
+
+    pub(super) fn expire(&mut self, tick: u32) {
+        self.rejected.retain(|_, retry_at| tick < *retry_at);
+    }
+
     pub(super) fn visited_regions(&self) -> impl Iterator<Item = &str> {
         self.visited.values().flatten().map(String::as_str)
     }
@@ -72,7 +83,7 @@ impl Watch {
         let tick = view.tick;
         self.progress.retain(|id, _| assignments.contains_key(id));
         self.visited.retain(|id, _| assignments.contains_key(id));
-        self.rejected.retain(|_, retry_at| tick < *retry_at);
+        self.expire(tick);
         let safe = |id: &str| {
             lane.regions.iter().any(|end| end == id)
                 || view
@@ -119,7 +130,7 @@ impl Watch {
             let pair = key(route.0, route.1);
             let failures = self.failures.entry(pair).or_default();
             let attempts = (*failures).min(2);
-            let retry = (3 * 60 * SIM_TPS) << attempts;
+            let retry = (90 * SIM_TPS) << attempts;
             *failures = (attempts + 1).min(2);
             self.rejected.insert(pair, tick.saturating_add(retry));
             stopped.insert(id);

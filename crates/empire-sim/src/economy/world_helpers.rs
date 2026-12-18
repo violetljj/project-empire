@@ -66,6 +66,15 @@ pub(super) fn facing(from: &Entity, to: &Entity) -> i32 {
     atan2_milli_deg(to.y.wrapping_sub(from.y), to.x.wrapping_sub(from.x))
 }
 
+pub(super) fn work_facing(from: &Entity, to: &Entity, def: &EntityDef) -> i32 {
+    let Some(aim) =
+        crate::nav::frontage::contact(&point(from), &point(to), footprint(to, def), &def.footprint)
+    else {
+        return facing(from, to);
+    };
+    atan2_milli_deg(aim.y - from.y, aim.x - from.x)
+}
+
 pub(super) fn present(entity: &Entity) -> bool {
     entity.action != EntityActionState::Dead && entity.garrisoned_in_id.is_none() && entity.hp > 0
 }

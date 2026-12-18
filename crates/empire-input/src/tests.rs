@@ -196,6 +196,62 @@ fn mouse_button(app: &mut App, button: MouseButton, down: bool) {
 }
 
 #[test]
+fn native_hit_survives_a_missing_winit_cursor_but_never_clicks_through_a_modal() {
+    let mut app = fake_app(2_000);
+    let (camera, pose) = camera();
+    let pose = GlobalTransform::from(pose);
+    let projection = screen_projection(&camera, &pose).expect("camera setup");
+    let first = app
+        .world()
+        .resource::<HostRuntime>()
+        .sample_view()
+        .current
+        .entities[0];
+    let point = Vec3::new(first.x as f32 / 1_000.0, 0.0, first.y as f32 / 1_000.0);
+    // A field release followed by entry into the webview leaves Window's
+    // cursor empty. The native hook still carries the field coordinates.
+    {
+        let mut focus = app.world_mut().resource_mut::<BattlefieldFocus>();
+        focus.cursor_pixels = Some(projection.project(point).expect("unit on screen"));
+        focus.modal = true;
+    }
+    mouse_button(&mut app, MouseButton::Left, true);
+    mouse_button(&mut app, MouseButton::Left, false);
+    assert!(
+        app.world()
+            .resource::<InputPresentation>()
+            .selected_ids()
+            .is_empty()
+    );
+
+    app.world_mut().resource_mut::<BattlefieldFocus>().modal = false;
+    mouse_button(&mut app, MouseButton::Left, true);
+    mouse_button(&mut app, MouseButton::Left, false);
+    assert_eq!(
+        app.world().resource::<InputPresentation>().selected_ids(),
+        &[first.id]
+    );
+    let destination = Vec3::new(20.25, 0.0, 60.0);
+    app.world_mut()
+        .resource_mut::<BattlefieldFocus>()
+        .cursor_pixels = Some(projection.project(destination).expect("target on screen"));
+    mouse_button(&mut app, MouseButton::Right, true);
+    mouse_button(&mut app, MouseButton::Right, false);
+    let echoes = app.world().resource::<InputPresentation>().order_echoes();
+    assert_eq!(echoes.len(), 1);
+    assert_eq!(echoes[0].kind, OrderEchoKind::Move);
+    assert_eq!(echoes[0].point, Vec2::new(destination.x, destination.z));
+    assert_eq!(
+        app.world()
+            .resource::<HostRuntime>()
+            .sample_view()
+            .current
+            .tick,
+        0
+    );
+}
+
+#[test]
 fn fast_marquee_keeps_both_corners_even_when_one_update_receives_the_entire_drag() {
     use bevy::{
         input::{ButtonState, mouse::MouseButtonInput},

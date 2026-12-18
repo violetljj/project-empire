@@ -11,6 +11,12 @@ use super::{
 };
 use crate::engine::{PlayerView, VisibleEntityView};
 
+pub(super) mod housing;
+pub(in crate::desktop_ai) use housing::muster_quote;
+
+#[cfg(test)]
+mod redeem_tests;
+
 pub(in crate::desktop_ai) fn tagged_any(def: &EntityDef, tags: &[String]) -> bool {
     tags.iter().any(|tag| def.tags.contains(tag))
 }
@@ -96,16 +102,22 @@ pub(super) fn redeem(sites: &Sites) -> Option<SimCommand> {
     if held.len() <= reserve {
         return None;
     }
-    let has_laborer = sites
-        .view
+    let view = sites.view;
+    let has_laborer = view
         .own_entities
         .iter()
         .any(|e| e.hp > 0 && e.def_id == capture.laborer_def_id);
+    // Redemption creates one worker immediately and can only assign a visible quarry.
+    // The resource exchange consumes no beds, even in an overcrowded settlement.
     let mode = if !has_laborer
-        && sites.view.discovered_resources.iter().any(|e| {
+        && view
+            .resolved_defs
+            .get(&capture.laborer_def_id)
+            .is_some_and(|d| d.population_cost <= (view.population_cap - view.population).max(0))
+        && view.discovered_resources.iter().any(|e| {
             e.resource_remaining.is_some_and(|n| n > 0)
-                && sites
-                    .view
+                && view.is_visible(e.x.div_euclid(1000), e.y.div_euclid(1000))
+                && view
                     .resolved_defs
                     .get(&e.def_id)
                     .and_then(|d| d.resource_node.as_ref())
@@ -221,7 +233,10 @@ pub(super) fn first_voyage(
         return sites.build(dock, tile(center), 3, 22).map(Some);
     }
     let price = hull.cost.as_ref()?;
-    if view.resources.gold < price.gold || view.resources.stone < price.stone {
+    if view.resources.gold < price.gold
+        || view.resources.stone < price.stone
+        || view.population + housing::batch_beds(hull) > view.population_cap
+    {
         return None;
     }
     let timber = view.own_entities.iter().find(|e| {
@@ -248,9 +263,8 @@ fn enlistment_cost(def: &EntityDef) -> i32 {
 }
 
 pub(super) fn can_enlist(sites: &Sites, def: &EntityDef) -> bool {
-    let size = def.regiment.as_ref().map_or(1, |r| r.size);
     let regiment = crate::regiments::regiment_cost(def);
-    sites.view.population + def.population_cost * size <= sites.view.population_cap
+    sites.view.population + housing::batch_beds(def) <= sites.view.population_cap
         && regiment
             .as_ref()
             .or(def.cost.as_ref())
@@ -298,6 +312,7 @@ pub(super) fn project(sites: &Sites, center: &VisibleEntityView) -> Option<Optio
         if has(view, &dock.id)
             && inventory(view, &hull.id) == 0
             && view.resources.wood < hull.cost.as_ref()?.wood
+            && view.population + housing::batch_beds(hull) <= view.population_cap
         {
             return Some(None);
         }
@@ -324,12 +339,6 @@ pub(super) fn project(sites: &Sites, center: &VisibleEntityView) -> Option<Optio
         if let Some(order) = project(producer, 12) {
             return Some(order);
         }
-    }
-    if (rules.staged_building.is_some() || rules.landing_buff.is_some())
-        && view.population + 3 >= view.population_cap
-        && let Some(house) = super::settlement::tagged_building(sites, "house")
-    {
-        return Some(sites.build(house, origin, 3, 14));
     }
     None
 }
@@ -397,8 +406,7 @@ pub(super) fn train(sites: &Sites) -> Option<SimCommand> {
         if unit.age as u8 > view.age as u8
             || inventory(view, &unit.id) >= limit
             || sites.city.unavailable_recruits.contains(&unit.id)
-            || view.population + unit.population_cost > view.population_cap
-            || !sites.affords(unit)
+            || !can_enlist(sites, unit)
         {
             continue;
         }

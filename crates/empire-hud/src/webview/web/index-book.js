@@ -35,9 +35,9 @@ export function createIndex({ send, esc, subjectIcon, costHtml, ages, names, rom
   const preview = document.createElement('article');
   preview.className = 'book-preview';
   preview.inert = true;
-  let hovering, dwell;
+  let hovering, previewFrame;
   function unpeek() {
-    clearTimeout(dwell);
+    cancelAnimationFrame(previewFrame);
     hovering = null;
     preview.remove();
   }
@@ -51,7 +51,7 @@ export function createIndex({ send, esc, subjectIcon, costHtml, ages, names, rom
       page.before(preview);
     };
     if (keyboard) open();
-    else dwell = setTimeout(open, 100);
+    else previewFrame = requestAnimationFrame(open);
   }
   list.addEventListener('pointermove', e => {
     if (e.pointerType !== 'touch') peek(e.target.closest('button[data-leaf]'), false);

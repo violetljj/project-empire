@@ -111,9 +111,10 @@ impl World {
         );
         let explicit = p.footprint_tiles_x.is_some() || p.footprint_tiles_y.is_some();
         if explicit
-            && (!fp.variable_span.as_ref().map_or((w, h) == base, |r| {
-                w.min(h) == 1 && (r.min..=r.max).contains(&w.max(h))
-            }) || p.tile_x < 0
+            && (!fp.variable_span.as_ref().map_or_else(
+                || super::plots::accepts(fp, w, h),
+                |r| w.min(h) == 1 && (r.min..=r.max).contains(&w.max(h)),
+            ) || p.tile_x < 0
                 || p.tile_y < 0
                 || w > self.map.width - p.tile_x
                 || h > self.map.height - p.tile_y)
@@ -135,15 +136,24 @@ impl World {
         let column = (e.x.div_euclid(1000)).clamp(0, self.map.width - 1);
         let row = (e.y.div_euclid(1000)).clamp(0, self.map.height - 1);
         e.z = self.map.elevation[(row * self.map.width + column) as usize] * 750;
-        e.facing_milli_deg = if fp.variable_span.is_some() && w != h {
+        let street = super::plots::open(fp, (w, h));
+        let court = fp.quarter_turn == Some(true) || street;
+        e.facing_milli_deg = if court {
+            // A model faces +Z: an unturned facade spans world X.
+            if (w, h) == base || street && w > h {
+                90_000
+            } else {
+                0
+            }
+        } else if fp.variable_span.is_some() && w != h {
             if h > w { 90000 } else { 0 }
         } else {
             p.facing_milli_deg
         };
         e.tile_x = grid.then_some(p.tile_x);
         e.tile_y = grid.then_some(p.tile_y);
-        e.footprint_tiles_x = span.then_some(w);
-        e.footprint_tiles_y = span.then_some(h);
+        e.footprint_tiles_x = (span || court).then_some(w);
+        e.footprint_tiles_y = (span || court).then_some(h);
         e.max_hp = def.health.as_ref().map_or(100, |c| c.max_hp)
             + extra * fp.variable_span.as_ref().map_or(0, |s| s.extra_tile_hp);
         e.hp = if complete {
@@ -184,7 +194,7 @@ impl World {
             self.register_span(&mut e, (w, h), variant);
         }
         if grid && blocks {
-            self.nav.stamp_obstacle(p.tile_x, p.tile_y, w, h, 1, gate)
+            super::plots::stamp(&mut self.nav, (p.tile_x, p.tile_y), (w, h), 1, gate, street)
         }
         if is_bridge_prop(&p.def_id) {
             self.nav.stamp_bridge(p.tile_x, p.tile_y, w, h, 1)
@@ -242,7 +252,7 @@ impl World {
                     p.population_cap += self
                         .residents
                         .as_ref()
-                        .and_then(|city| city.house_capacity(e.id))
+                        .and_then(|city| city.house_support(e.id, d, &self.base_defs[&d.id]))
                         .unwrap_or(d.population_provided);
                 }
             }
@@ -384,7 +394,8 @@ impl World {
                     .is_gate
                     .then(|| self.players.get(&e.owner_id).map(|p| p.team))
                     .flatten();
-                self.nav.stamp_obstacle(x, y, w, h, -1, team);
+                let street = super::plots::open(&d.footprint, (w, h));
+                super::plots::stamp(&mut self.nav, (x, y), (w, h), -1, team, street);
             }
             if is_bridge_prop(&e.def_id) {
                 self.nav.stamp_bridge(x, y, w, h, -1);

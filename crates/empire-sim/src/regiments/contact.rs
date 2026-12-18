@@ -87,6 +87,7 @@ pub(crate) fn clear_order_contact(world: &mut World, cmd: &SimCommand) {
             ..
         }
     );
+    let mut handled = std::collections::BTreeSet::new();
     for &id in ids {
         if let Some(group) = army
             .membership
@@ -94,6 +95,17 @@ pub(crate) fn clear_order_contact(world: &mut World, cmd: &SimCommand) {
             .and_then(|key| army.groups.get_mut(key))
             && group.owner == cmd.player_id()
         {
+            if !group.cohesion.clear()
+                && handled.insert(group.id)
+                && let Some(at) = super::center(group.members.iter().filter_map(|&member| {
+                    world
+                        .entities
+                        .get(member)
+                        .filter(|e| super::living(e) && e.owner_id == group.owner)
+                }))
+            {
+                group.cohesion.order(cmd, (at.x, at.y));
+            }
             group.contact = None;
             if cease_fire
                 && world

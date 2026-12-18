@@ -28,6 +28,17 @@
 
 ## 2. 命令行极速工具大全
 
+### 桌面回归：别把摆拍当实战
+
+- `pnpm sim:lab resume --config tmp/<任务>/battle.empire-lab --ticks 600`：在演武台镜像上续打，半程在内存重存并读回，逐 tick 与未中断分支核对后半程的指令和状态哈希，列出第一批指令、拒单总数和前八条原因；不改输入，不写玩家存档槽。支持自定义 `--registry`。旧局可按原地区规则继续，不代表其指令带能跨模拟版本播放。
+- 复测中途故障：在单局（多局用 `--case` 选一局）后加 `--snapshot tmp/<任务>/before.empire-lab` 留下终点，再运行 `pnpm sim:lab resume --config tmp/<任务>/before.empire-lab --ticks 600 --snapshot tmp/<任务>/after.empire-lab`。验证续打后可从后一个镜像继续。显式指定新路径，父目录需存在；不与 `--at`、`--fixed` 合用，不覆盖文件。省略此项不保留镜像。镜像不带未来的外部指令，脚本局须跑完指令带（例如 `ford --case recall` 最早保存于 `--ticks 3101`，中途取景用 `--at 3000`）。续打若显示无后续 tick 可比对，只能确认存档可读。
+- 主机槽位兼容：将 `EMPIRE_ARCHIVE_CASES` 设为旧版内置内容包产生的 `.empire-lab` 路径列表（Windows 用分号），运行 `node tools/job-lock/cli.mjs run --name slots -- cargo test --jobs 8 -p empire-host archive_versions_survive_quickslot_round_trip -- --ignored --nocapture`。使用测试槽验证列表、读取、覆盖、继续与清除，不碰玩家数据。
+
+- 实机放置：用 `EMPIRE_PROBE_INPUT=1` 启动隔离的 `tools/desktop-probe` 窗口，依次用 `--run <id> click <x> <y>` 点建造按钮、`--run <id> hover <x> <y>` 看落点、`--run <id> key R` 轮换，再 `shot`、`click`、`stable`、`close`。坐标均为客户区实际像素。hover 不按键鼠、不移系统指针，后台时不会因真实鼠标停在别处而立刻清空预览。审片预选只用于看指令卡；落单要用真实选择或城建规划模式，核对扣费与地基。
+- `EMPIRE_SCENARIO=market_street`：40×40 双向穿街。镜头 `EMPIRE_LAB_FOCUS=18,18.5`、`EMPIRE_LAB_ZOOM=9.6`。换成 `oath_street` 可测霜狼英灵长厅。第 40 tick 起商车（霜狼为英雄）和敌骑各走一条道；看门柱、压旗、出廊、点选与脚下铺地。另在实战放置时按 R 检查两朝向及紧凑市场，Shift 连建应遵守实际资源。
+- `regiment_clash` 与 `regiment_recovery`：前者展示枪阵迎冲与无掩护弓手承伤，后者在河两岸复现相同的弓手、后置枪阵和轻骑，只在南岸多发一次移动命令（第 86 步，推荐镜头 `EMPIRE_LAB_FOCUS=23.3,25.6`、`EMPIRE_LAB_ZOOM=13.5`）。宿主测试另测第 102 步才撤、无掩护时才撤两组对照。以上场景验证表现和因果，不计入对局胜率。
+- 比较 AI 时，固定地图、难度、版本和种子，每一对都换边。报告不同胜法、席位、未决与首个异常，别拿 8 局冒烟结果当八国平衡。重放用固定指令带查检查点和终局；自主决策换版后胜负改变不等于确定性失败。
+
 ### Windows 桌面版
 
 从仓库根目录运行。探针只需 Python 3 标准库，直接复用共享的 `target/debug/empire-client.exe`。改过客户端源码时运行一次 `pnpm desktop:build`。
@@ -43,7 +54,10 @@ python tools/desktop-probe --run $r close
 
 - 每局把 exe / DLL 复制到 `tmp/desktop-runs/<id>/`。探针用 `EMPIRE_WINDOW_BACKGROUND=1` 启动 debug 窗口，等 HUD 挂载和第一帧呈现后返回 `run`、`pid`、`hwnd`。两人同时操作时各传自己的 `--run`。
 - `shot 名称 [--crop x,y,w,h] [--zoom N]` 和 `burst N --every 毫秒` 都用 PrintWindow。`stable` 返回左、中、右的连续帧差，`max` 是所有栏和帧对的最大值。
-- `click x,y`、`drag x1,y1,x2,y2`、`key H`、`resize 1920x1080` 均作用于指定窗口。坐标从客户区左上角起算，单位是物理像素。`launch --scale 1.25` 设置界面缩放。
+- `click x y`、`drag x1 y1 x2 y2`、`key H`、`resize 1920x1080` 均作用于指定窗口。点击和拖拽默认左键，可追加 `--button right` 测右键改令、取消和列阵。坐标从客户区左上角起算，单位是物理像素。`launch --scale 1.25` 设置界面缩放。
+- 交互排查：调试版 `launch --env EMPIRE_PROBE_INPUT=1 EMPIRE_PROBE_TRACE=1`，操作后 `--run <id> feedback --last 8` 读取选中、框选、建筑预览、列阵线和末次订单回显。有变化才记录。按操作语义匹配（如右键用新增的 `echo.seq`），`(publishedUs - sentUs) / 1000` 是从投递松键或悬停到桌面渲染层拿到状态的毫秒数，两者取本机 Unix 微秒。不是模拟确认，也不含屏幕显示延迟。
+- 大厅实测：调试版 `launch --env EMPIRE_PROBE_INPUT=1 EMPIRE_PROBE_LOBBY=1` 可在后台从选图进入对局。不要同时指定直达场景、地图、内容表或 `EMPIRE_LAB_SECONDS`；读写的是本次 WebView2 临时目录内的开局设置。
+- 画面响应对照：默认只让透明 WebView2 界面使用软件合成，3D 仍用显卡。若要对比帧率与交互延迟，启动前设置 `EMPIRE_WEBVIEW2_GPU=1` 可恢复 WebView2 默认合成；不同模式并测请使用各自的 `EMPIRE_WEBVIEW2_DATA_DIR`。
 - `EMPIRE_SCENARIO` 支持 `opening` 开局、`economy` 采集施工、`battle` 双方交战、`town` 城堡时代城镇、`fog` 已探索地形与记忆建筑。场景使用固定种子和开局镜头。
 - `EMPIRE_AI=off` 停用 AI 决策。`EMPIRE_FREEZE_AT=N` 发布第 N tick 后暂停模拟，渲染继续更新，可在日志中查 `EMPIRE_FROZEN tick=N`。
 - `EMPIRE_LAB_FOCUS=x,z` 将镜头对准地图坐标。`EMPIRE_HUD_REVIEW_SELECT=town_center`（或 `villager`）让 HUD 展示本地玩家该类型实体的指令卡。

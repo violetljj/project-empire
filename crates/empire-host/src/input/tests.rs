@@ -194,6 +194,8 @@ fn context_orders_preserve_target_precedence_and_command_wire_shape() {
             entity(6, 1, 5, 1000, 1000),
             entity(7, -1, 6, 1000, 1000),
             entity(8, -1, 7, 1000, 1000),
+            entity(9, 1, 6, 1000, 1000),
+            entity(10, 2, 6, 1000, 1000),
         ],
         region_blockers: [8].into(),
         ..WorldView::default()
@@ -238,6 +240,8 @@ fn context_orders_preserve_target_precedence_and_command_wire_shape() {
             entity_state(4,1,"cart","unit",100,json!({})), entity_state(5,2,"knight","unit",100,json!({})),
             entity_state(6,1,"priest","unit",100,json!({})), entity_state(7,-1,"station","building",100,json!({})),
             entity_state(8,-1,"camp","building",100,json!({})),
+            entity_state(9,1,"station","building",100,json!({})),
+            entity_state(10,2,"station","building",100,json!({})),
         ], "projectiles":[],"fogGrid": fog_grid,"events":[] })).expect("wire snapshot"));
     let frame = Frame::new(&view, &context);
     let at = || Some(Vec2i { x: 1000, y: 1000 });
@@ -263,6 +267,16 @@ fn context_orders_preserve_target_precedence_and_command_wire_shape() {
     );
     assert!(
         matches!(play(&[4], 7, false), (BattlefieldCursor::Trade, orders) if matches!(&orders[..], [SimCommand::Trade { target_market_id: 7, .. }]))
+    );
+    assert!(
+        matches!(play(&[4], 9, false), (BattlefieldCursor::Trade, orders) if matches!(&orders[..], [SimCommand::Trade { target_market_id: 9, .. }]))
+    );
+    let (cursor, orders) = play(&[4], 10, false);
+    assert!(!matches!(cursor, BattlefieldCursor::Trade));
+    assert!(
+        !orders
+            .iter()
+            .any(|order| matches!(order, SimCommand::Trade { .. }))
     );
     assert!(
         matches!(play(&[1], 8, false), (BattlefieldCursor::Attack, orders) if matches!(&orders[..], [SimCommand::AttackTarget { target_entity_id: 8, .. }]))

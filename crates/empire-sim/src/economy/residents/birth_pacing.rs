@@ -1,6 +1,6 @@
 use std::collections::{BTreeMap, VecDeque};
 
-use empire_contracts::generated::SIM_TPS;
+use empire_contracts::generated::{SIM_TPS, WorkplaceStopReason};
 
 use super::{Residents, config::BirthPacingRule, sheltering};
 use crate::{engine::World, math::StateHasher};
@@ -18,9 +18,34 @@ pub(super) struct BirthPacing {
 #[derive(Clone, Default, serde::Deserialize, serde::Serialize)]
 struct Census {
     population: i32,
+    positions: i32,
     standby: i32,
     vacancies: i32,
     sheltering: bool,
+}
+
+/// Work attracts new households. A larger settlement can afford extra
+/// builders and porters, but another row of empty bedrooms is not a job.
+impl BirthPacingRule {
+    fn workforce_target(&self, jobs: i32, foundation: i32) -> Option<i32> {
+        let per = self.jobs_per_helper?;
+        Some(foundation.max(jobs.saturating_add(self.reserve).saturating_add(jobs / per)))
+    }
+}
+
+pub(super) struct Growth {
+    pub factor: u32,
+    pub places: i32,
+}
+
+impl super::Workplace {
+    fn positions(&self) -> i32 {
+        if self.stop_reason == Some(WorkplaceStopReason::Blocked) {
+            0
+        } else {
+            self.slots
+        }
+    }
 }
 
 impl BirthPacing {
@@ -44,6 +69,15 @@ impl BirthPacing {
         self.surplus_since.fill(None);
     }
 
+    /// Trade can settle between two censuses. Skip expired peaks without
+    /// changing the census or resetting the normal birth pacing window.
+    pub(super) fn recovering(&self, tick: u32, population: i32) -> bool {
+        self.peaks
+            .iter()
+            .find(|&&(at, _)| tick.saturating_sub(at) <= POPULATION_WINDOW)
+            .is_some_and(|&(_, peak)| population < peak)
+    }
+
     fn factor(&mut self, rule: &BirthPacingRule, tick: u32, city: &Census) -> u32 {
         while self
             .peaks
@@ -52,10 +86,7 @@ impl BirthPacing {
         {
             self.peaks.pop_front();
         }
-        let recovering = self
-            .peaks
-            .front()
-            .is_some_and(|&(_, peak)| city.population < peak);
+        let recovering = self.recovering(tick, city.population);
         self.record_population(tick, city.population);
 
         let surplus = city.standby - city.vacancies;
@@ -94,7 +125,18 @@ pub(super) fn interval(base: u32, factor_permille: u32) -> u32 {
 }
 
 impl Residents {
-    pub(super) fn birth_factors(&mut self, world: &World) -> BTreeMap<i32, u32> {
+    pub(super) fn workforce_target(&self, owner: i32) -> Option<i32> {
+        let rule = self.rules.birth_pacing.as_ref()?;
+        let jobs = self
+            .jobs
+            .values()
+            .filter(|j| j.owner == owner)
+            .map(super::Workplace::positions)
+            .sum();
+        rule.workforce_target(jobs, self.rules.prosperity.target_population)
+    }
+
+    pub(super) fn birth_plans(&mut self, world: &World) -> BTreeMap<i32, Growth> {
         let Some(rule) = &self.rules.birth_pacing else {
             return BTreeMap::new();
         };
@@ -127,6 +169,7 @@ impl Residents {
         }
         for (&id, job) in &self.jobs {
             if let Some(city) = census.get_mut(&job.owner) {
+                city.positions += job.positions();
                 city.vacancies += (job.slots - filled.get(&id).copied().unwrap_or(0)).max(0);
             }
         }
@@ -140,7 +183,10 @@ impl Residents {
                     .entry(owner)
                     .or_default()
                     .factor(rule, world.tick, &city);
-                (owner, factor)
+                let places = rule
+                    .workforce_target(city.positions, self.rules.prosperity.target_population)
+                    .map_or(i32::MAX, |goal| (goal - city.population).max(0));
+                (owner, Growth { factor, places })
             })
             .collect()
     }
@@ -160,6 +206,7 @@ mod tests {
     fn rule() -> BirthPacingRule {
         BirthPacingRule {
             reserve: 3,
+            jobs_per_helper: None,
             calm_ticks: 400,
             slowdowns: vec![
                 BirthSlowdown {

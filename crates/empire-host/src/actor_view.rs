@@ -72,8 +72,52 @@ pub(super) fn building_look(world: &World, entity: &Entity, definition: &EntityD
         ActorLook::Stage(stage)
     } else if world.foundry_appearance_cold(entity) {
         ActorLook::Cold
+    } else if (definition.footprint.quarter_turn == Some(true)
+        || definition.footprint.arcade_width.is_some())
+        && let Some(model) = world.definition(entity.owner_id, &entity.def_id)
+    {
+        // get_def_for_entity already contains the transposed/legacy site.
+        // Only the owner's unturned template describes the source artwork.
+        let site = entity.footprint_tiles_x.zip(entity.footprint_tiles_y);
+        court_look(world, model, site)
     } else {
         ActorLook::Plain
+    }
+}
+
+/// A turnable plot always carries its chosen rectangle on the live entity.
+/// Before turns were supported, the same building occupied the base plan.
+pub(super) fn court_look(
+    world: &World,
+    definition: &EntityDef,
+    site: Option<(i32, i32)>,
+) -> ActorLook {
+    let plan = &definition.footprint;
+    let street = site.filter(|&rectangle| empire_sim::engine::plots::open(plan, rectangle));
+    if plan.quarter_turn != Some(true) && street.is_none() {
+        return ActorLook::Plain;
+    }
+    let site = site.or_else(|| {
+        let base = &world.base_defs.get(&definition.id)?.footprint;
+        base.tiles_x.zip(base.tiles_y)
+    });
+    let dims = |(x, y): (i32, i32)| match (u8::try_from(x), u8::try_from(y)) {
+        (Ok(w), Ok(h)) if w > 0 && h > 0 => Some([w, h]),
+        _ => None,
+    };
+    match (
+        site.and_then(dims),
+        street
+            .map(|(w, h)| (w.max(h), w.min(h)))
+            .or_else(|| plan.tiles_x.zip(plan.tiles_y))
+            .and_then(dims),
+    ) {
+        (Some(site), Some(model)) => ActorLook::Court {
+            site,
+            model,
+            passage: street.is_some(),
+        },
+        _ => ActorLook::Plain,
     }
 }
 

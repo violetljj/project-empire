@@ -39,7 +39,14 @@ impl Plugin for BattlefieldPlugin {
     fn build(&self, app: &mut App) {
         if super::scene() == super::Scene::Battlefield {
             app.add_systems(Update, build_battlefield.run_if(resource_exists_and_changed::<BattlefieldMap>))
-                .add_systems(PostUpdate, settlement::refresh.before(TransformSystems::Propagate));
+                // Retire displaced props before SpawnScene and the PostUpdate wind/fog
+                // swaps can queue material writes to a child that is being despawned.
+                .add_systems(
+                    Update,
+                    settlement::refresh
+                        .after(build_battlefield)
+                        .after(super::feedback::raise_buildings),
+                );
         }
     }
 }
@@ -248,6 +255,7 @@ fn build_battlefield(
         let turf = match map.template_id.as_str() {
             "blackwood_pass" => Vec3::new(0.78, 0.96, 1.05),
             "twin_river_crossings" => Vec3::new(0.84, 1.06, 1.10),
+            "longwater_demesne" => Vec3::new(0.95, 1.05, 0.98),
             "golden_basin_highlands" => Vec3::new(1.06, 0.94, 0.85),
             "grass_sea" => Vec3::new(1.10, 1.03, 0.89),
             _ => Vec3::ONE,

@@ -1,15 +1,15 @@
 use empire_contracts::generated::{
-    EntityActionState, EntityDef, EntityKind, EntityRenderState, ResourceType,
+    EntityActionState, EntityDef, EntityKind, EntityRenderState, ResidentState, ResourceType,
 };
 use empire_sim::engine::VisibleEntityView;
 
-use crate::runner::EntityView;
+use crate::runner::{ActorLook, EntityView, WorldView};
 
 use super::picking::PickShape;
 
 #[derive(Clone, Copy)]
 pub(super) enum ActorState<'a> {
-    Native(&'a VisibleEntityView),
+    Native(&'a VisibleEntityView, &'a WorldView),
     Browser(&'a EntityRenderState),
 }
 
@@ -28,7 +28,7 @@ impl Actor<'_> {
         browser: impl FnOnce(&EntityRenderState) -> T,
     ) -> Option<T> {
         self.state.map(|state| match state {
-            ActorState::Native(entity) => native(entity),
+            ActorState::Native(entity, _) => native(entity),
             ActorState::Browser(entity) => browser(entity),
         })
     }
@@ -79,6 +79,23 @@ impl Actor<'_> {
     }
 
     pub fn idle(self) -> bool {
+        // At a workbench the actor stands still for an entire production
+        // cycle. The household ledger, not that pose, tells us who is free.
+        if let Some(ActorState::Native(entity, frame)) = self.state
+            && self.tags("villager")
+            && let Some(state) = frame
+                .city_entities
+                .get(&entity.id)
+                .and_then(|c| c.resident_state)
+            && (state != ResidentState::Idle
+                || entity.carry_amount > 0
+                || entity.garrisoned_in_id.is_some()
+                || entity.guard_target_id.is_some()
+                || entity.target_entity_id.is_some()
+                || entity.gather_target_id.is_some())
+        {
+            return false;
+        }
         self.value(
             |entity| entity.action == EntityActionState::Idle && !entity.queued_waypoints,
             |entity| {
@@ -148,6 +165,19 @@ impl Actor<'_> {
     }
 
     pub fn shape(self) -> PickShape {
+        // A viewer's own resolved definition can face a different way.
+        if let ActorLook::Court {
+            site: [width, height],
+            ..
+        } = self.view.look
+        {
+            return PickShape {
+                kind: EntityKind::Building,
+                width_tiles: i32::from(width),
+                height_tiles: i32::from(height),
+                gate: false,
+            };
+        }
         let kind = self.kind();
         if kind == EntityKind::Unit {
             return PickShape::UNIT;

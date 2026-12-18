@@ -1,6 +1,9 @@
 use std::collections::BTreeSet;
 
-use empire_contracts::{generated::SimEvent, map::MapEntityPlacement};
+use empire_contracts::{
+    generated::{HerdMechanicPastures, SIM_TPS, SimEvent},
+    map::MapEntityPlacement,
+};
 
 use crate::{
     engine::{Entity, World},
@@ -9,7 +12,16 @@ use crate::{
 
 use super::{Mechanics, distance, staffed};
 
-fn birth_site(world: &World, site: &Entity) -> Option<(i32, i32)> {
+// Sending one's own stock to graze cannot free a slot. Raiders must actually
+// lead their prize beyond this pasture's reach before it can be replaced.
+pub(super) fn occupies(animal: &Entity, site: &Entity, rule: &HerdMechanicPastures) -> bool {
+    animal.hp > 0
+        && animal.def_id == rule.livestock_def_id
+        && (animal.owner_id == site.owner_id
+            || distance(site, animal) <= i64::from(rule.capture_radius_milli).pow(2))
+}
+
+fn birth_site(world: &World, site: &Entity, radius: i32) -> Option<(i32, i32)> {
     const RADIUS: i32 = 4;
     const PAD: i32 = RADIUS + 1;
     const SIDE: usize = (2 * PAD + 1) as usize;
@@ -56,6 +68,13 @@ fn birth_site(world: &World, site: &Entity) -> Option<(i32, i32)> {
             let ring = dx.abs().max(dy.abs());
             let (u, v) = ((dx + PAD) as usize, (dy + PAD) as usize);
             if ring == 0 || !open[v][u] {
+                continue;
+            }
+            // On an even footprint the far corner of the search square can
+            // already be outside the pen. A newborn must start inside it.
+            let x = (origin.0 + dx) * MILLI_TILE + MILLI_TILE / 2 - site.x;
+            let y = (origin.1 + dy) * MILLI_TILE + MILLI_TILE / 2 - site.y;
+            if i64::from(x).pow(2) + i64::from(y).pow(2) > i64::from(radius).pow(2) {
                 continue;
             }
             // A new animal is stationary: prefer a clearing to the only
@@ -106,30 +125,42 @@ pub(super) fn pastures(world: &mut World, state: &mut Mechanics) {
                 world
                     .entities
                     .get(*id)
-                    .is_some_and(|animal| animal.owner_id == site.owner_id && animal.hp > 0)
+                    .is_some_and(|animal| occupies(animal, site, recipe))
             });
             if pasture.animals.len() >= recipe.capacity as usize || !staffed(world, site.id) {
                 continue;
             }
-            pasture.work_ticks = (pasture.work_ticks + 1).min(recipe.birth_interval_ticks);
+            // A saturated timer means the last attempt could not find space.
+            // First attempts stay immediate. Reuse the timer as the retry flag
+            // and spread blocked pens across one second, without new save state.
+            if pasture.work_ticks < recipe.birth_interval_ticks {
+                pasture.work_ticks += 1;
+            } else if !world
+                .tick
+                .wrapping_add(site.id)
+                .wrapping_add(index as u32)
+                .is_multiple_of(SIM_TPS)
+            {
+                continue;
+            }
             if pasture.work_ticks >= recipe.birth_interval_ticks {
-                clutches.push((key, site.owner_id, recipe.livestock_def_id.clone()));
+                clutches.push((key, site.owner_id, recipe));
             }
         }
     }
     state
         .pastures
         .retain(|key, _| active.contains(key) || state.packed.contains_key(&key.0));
-    for (key, owner, def_id) in clutches {
+    for (key, owner, recipe) in clutches {
         let Some((x, y)) = world
             .entities
             .get(key.0)
-            .and_then(|site| birth_site(world, site))
+            .and_then(|site| birth_site(world, site, recipe.capture_radius_milli))
         else {
             continue;
         };
         let placement = MapEntityPlacement {
-            def_id,
+            def_id: recipe.livestock_def_id.clone(),
             owner_id: owner,
             tile_x: x,
             tile_y: y,
@@ -152,7 +183,16 @@ pub(super) fn pastures(world: &mut World, state: &mut Mechanics) {
 }
 
 pub(super) fn seed_animals(world: &World, state: &mut Mechanics) {
-    for animal in world.entities.iter().filter(|animal| animal.hp > 0) {
+    let registered: BTreeSet<_> = state
+        .pastures
+        .values()
+        .flat_map(|pen| pen.animals.iter().copied())
+        .collect();
+    for animal in world
+        .entities
+        .iter()
+        .filter(|animal| animal.hp > 0 && !registered.contains(&animal.id))
+    {
         let Some(herd) = state
             .seats
             .get(&animal.owner_id)

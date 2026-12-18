@@ -15,7 +15,7 @@ const level = p => p.isAI?(diff[p.aiDifficulty]||p.aiDifficulty||'标准'):'手�
 const duration=t=>t%1200===0?t/1200+' 分钟':t/20+' 秒';
 function label(e,log) {
   switch(e.type){
-    case 'lead':return route(e.route)+'倒计时开始 · '+duration(e.left+1);
+    case 'lead':return route(e.route)+((e.resumed??(e.left+1<log.field.goals?.[e.route]))?'恢复计时 · 余 ':'倒计时开始 · ')+duration(e.left+1);
     case 'break':return route(e.route)+'计时中断';
     case 'route':return e.count?'在运且有守备的线路：'+e.count:'商路未计分';
     case 'flag':return (e.seat<0?'争回中立 · ':'控制 · ')+log.field.flags[e.flag][0];

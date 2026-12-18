@@ -2,9 +2,9 @@
 //! the unit cannot find a side road once its entire immediate neighbourhood is charted.
 use std::collections::{BTreeMap, VecDeque};
 
-use empire_contracts::{generated::Vec2i, map::TerrainType};
+use empire_contracts::generated::Vec2i;
 
-use crate::engine::PlayerView;
+use crate::engine::{PlayerView, VisibleEntityView, plots};
 
 use super::tagged;
 
@@ -108,6 +108,37 @@ pub(super) fn capture_approach(
     })
 }
 
+/// Walking surveys share the same observed barriers. The roof reserves the
+/// whole plot for construction, but only its wings block a scout or a cart.
+pub(super) fn obstacles(
+    view: &PlayerView,
+    include: impl Fn(&VisibleEntityView) -> bool,
+    mut block: impl FnMut(i32, i32, i32, i32),
+) {
+    for e in view
+        .visible_entities()
+        .filter(|e| e.hp > 0 && e.garrisoned_in_id.is_none() && include(e))
+    {
+        let Some(def) = view.resolved_defs.get(&e.def_id) else {
+            continue;
+        };
+        if !def.footprint.blocks_movement {
+            continue;
+        }
+        let w = e.footprint_tiles_x.or(def.footprint.tiles_x).unwrap_or(1);
+        let h = e.footprint_tiles_y.or(def.footprint.tiles_y).unwrap_or(1);
+        let left = (e.x - 500 * w).div_euclid(1000);
+        let top = (e.y - 500 * h).div_euclid(1000);
+        if e.open_passage {
+            for (x, y, width, height) in plots::wings((left, top), (w, h)) {
+                block(x, y, width, height);
+            }
+        } else {
+            block(left, top, w, h);
+        }
+    }
+}
+
 fn walk(
     view: &PlayerView,
     origin: (i32, i32),
@@ -123,28 +154,19 @@ fn walk(
         return;
     };
     let mut closed = vec![false; view.fog.len()];
-    for e in view
-        .visible_entities()
-        .filter(|e| e.hp > 0 && Some(e.id) != ignored)
-    {
-        let Some(def) = view.resolved_defs.get(&e.def_id) else {
-            continue;
-        };
-        if !def.footprint.blocks_movement {
-            continue;
-        }
-        let w = e.footprint_tiles_x.or(def.footprint.tiles_x).unwrap_or(1);
-        let h = e.footprint_tiles_y.or(def.footprint.tiles_y).unwrap_or(1);
-        let left = (e.x - 500 * w).div_euclid(1000);
-        let top = (e.y - 500 * h).div_euclid(1000);
-        for y in top..top + h {
-            for x in left..left + w {
-                if let Some(i) = index(x, y) {
-                    closed[i] = true;
+    obstacles(
+        view,
+        |e| Some(e.id) != ignored,
+        |left, top, w, h| {
+            for y in top..top + h {
+                for x in left..left + w {
+                    if let Some(i) = index(x, y) {
+                        closed[i] = true;
+                    }
                 }
             }
-        }
-    }
+        },
+    );
     // A survey party is not an assault group. Route around visible guard posts and troops.
     for enemy in view
         .visible_enemies
@@ -178,14 +200,7 @@ fn walk(
                 continue;
             }
             closed[i] = true;
-            if view.is_bridge_tile(nx, ny)
-                || view.tile_terrain(nx, ny).is_some_and(|t| {
-                    !matches!(
-                        t,
-                        TerrainType::DeepWater | TerrainType::ShallowWater | TerrainType::Rock
-                    )
-                })
-            {
+            if super::road::traversable(view, nx, ny) {
                 queue.push_back((nx, ny, steps + 1));
             }
         }
@@ -200,6 +215,7 @@ mod tests {
         content::ContentRegistry,
         engine::{Engine, MatchConfig},
     };
+    use empire_contracts::map::TerrainType;
     use serde_json::Value;
     use std::sync::Arc;
 
@@ -209,6 +225,16 @@ mod tests {
             serde_json::from_str(include_str!("../../economy/fixtures/settlement.json")).unwrap();
         let mut config: MatchConfig = serde_json::from_value(fixture["config"].clone()).unwrap();
         config.map.terrain.fill(TerrainType::Grass);
+        // There is exactly one ford and no bridge. A scout must be able
+        // to cross it, but only after this seat has charted it.
+        config.map.bridges = None;
+        for y in 0..config.map.height {
+            config.map.terrain[(y * config.map.width + 12) as usize] = if y == 8 {
+                TerrainType::ShallowWater
+            } else {
+                TerrainType::DeepWater
+            };
+        }
         config.map.placements.clear();
         config.map.player_starts.clear();
         let registry =
@@ -227,5 +253,9 @@ mod tests {
             .map(|y| ((width * y + 20) as u32, view.tick + 10))
             .collect();
         assert!(destination(&view, &origin, &blocked).is_none());
+        let mut fog = view.fog.to_vec();
+        fog[(8 * width + 12) as usize] = 0;
+        view.fog = fog.into();
+        reachable(&view, (1, 8), |x, _, _, _| assert!(x < 12));
     }
 }

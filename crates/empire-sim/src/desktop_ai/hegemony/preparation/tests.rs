@@ -1,0 +1,297 @@
+use super::*;
+use crate::{
+    content::ContentRegistry,
+    engine::{Engine, MatchConfig},
+};
+use empire_contracts::generated::{AgeId, RevealMode, RulesetId};
+use serde_json::{Value, json};
+use std::sync::Arc;
+
+fn rules() -> crate::regiments::RegimentRules {
+    crate::regiments::RegimentRules::from_registry(
+        &ContentRegistry::from_json(include_bytes!(
+            "../../../../../empire-client/src/host/registry.generated.json"
+        ))
+        .unwrap(),
+    )
+    .unwrap()
+}
+
+fn muster_engine(civ: &str, placements: Value) -> Engine {
+    let mut fixture: Value =
+        serde_json::from_str(include_str!("../../../economy/fixtures/settlement.json")).unwrap();
+    let mut config: MatchConfig = serde_json::from_value(fixture["config"].take()).unwrap();
+    config.players[0].civ_id = civ.into();
+    config.ruleset = Some(RulesetId::DesktopV1);
+    config.reveal_mode = Some(RevealMode::Visible);
+    config.map.player_starts.clear();
+    config.map.placements = serde_json::from_value(placements).unwrap();
+    let registry = ContentRegistry::from_json(include_bytes!(
+        "../../../../../empire-client/src/host/registry.generated.json"
+    ))
+    .unwrap();
+    Engine::new(Arc::new(registry), config).unwrap()
+}
+
+fn muster_view(civ: &str, building: &str) -> PlayerView {
+    let engine = muster_engine(
+        civ,
+        json!([
+            {"defId":building,"ownerId":0,"tileX":9,"tileY":9}
+        ]),
+    );
+    let mut view = engine.world().desktop_player_view(0).unwrap();
+    view.age = AgeId::Imperial;
+    view.population_cap = 50;
+    view.resources.food = 1_000;
+    view.resources.gold = 1_000;
+    view.resources.wood = 1_000;
+    view
+}
+
+#[test]
+fn emergency_call_uses_only_available_residents_and_a_permitted_militia() {
+    for (civ, can_draft) in [("steppe_khanate", true), ("crescent_sultanate", false)] {
+        let mut engine = muster_engine(
+            civ,
+            json!([
+                {"defId":"town_center","ownerId":0,"tileX":9,"tileY":9},
+                {"defId":"villager","ownerId":0,"tileX":4,"tileY":3},
+                {"defId":"villager","ownerId":0,"tileX":4,"tileY":4},
+                {"defId":"villager","ownerId":0,"tileX":18,"tileY":5}
+            ]),
+        );
+        engine.add_system(crate::economy::EconomySystem::default());
+        engine.step(&[SimCommand::Garrison {
+            player_id: 0,
+            queued: None,
+            building_id: 1,
+            entity_ids: vec![2, 3],
+        }]);
+        let mut view = engine.world().desktop_player_view(0).unwrap();
+        assert_eq!(
+            view.desktop_city.as_ref().unwrap().seeking_shelter,
+            BTreeSet::from([2, 3])
+        );
+        let order = emergency_militia(&view, &[]);
+        assert_eq!(order.is_some(), can_draft);
+        view.own_entities.retain(|e| e.id != 4);
+        assert!(emergency_militia(&view, &[]).is_none());
+        if let Some(order) = order {
+            engine.step(&[order]);
+            let residents = engine.world().residents.as_ref().unwrap();
+            assert!(residents.entity_view(4).draft_group_id.is_some());
+            for id in [2, 3] {
+                assert!(residents.entity_view(id).draft_group_id.is_none());
+            }
+        }
+    }
+}
+
+#[test]
+fn opposite_musters_rotate_the_entire_barracks_on_the_same_seat() {
+    let north = muster_view("aegis_kingdom", "town_center");
+    let mut south = north.clone();
+    for actor in &mut south.own_entities {
+        actor.x = south.map_width * 1000 - actor.x;
+        actor.y = south.map_height * 1000 - actor.y;
+    }
+    let muster = |view: &PlayerView| {
+        let SimCommand::Build {
+            building_def_id,
+            tile_x,
+            tile_y,
+            ..
+        } = mobilize(view, Gaps::default(), 16, &[], None).unwrap()
+        else {
+            panic!("a bare town must build a producer")
+        };
+        (building_def_id, tile_x, tile_y)
+    };
+    let (id, x, y) = muster(&north);
+    let (other, u, v) = muster(&south);
+    assert_eq!(id, other);
+    let size = &north.resolved_defs[&id].footprint;
+    assert_eq!(u + x + size.tiles_x.unwrap(), north.map_width);
+    assert_eq!(v + y + size.tiles_y.unwrap(), north.map_height);
+}
+
+#[test]
+fn a_spent_saga_uses_an_affordable_fighter_instead_of_repeating_a_rejected_hero() {
+    let mut view = muster_view("frostwolf_jarldom", "mead_hall");
+    let city = view.desktop_city.as_mut().unwrap();
+    let fame = city.rules.as_ref().unwrap().fame.as_ref().unwrap();
+    let hero = fame.hero_def_id.clone();
+    let cost = fame.hero_fame_cost;
+    let balance = city.mechanics.as_mut().unwrap().fame.as_mut().unwrap();
+    balance.earned = 3 * cost;
+    balance.balance = cost - 1;
+    assert!(matches!(
+        mobilize(&view, Gaps::default(), 16, &[], None),
+        Some(SimCommand::Train { unit_def_id, .. }) if unit_def_id != hero
+    ));
+    let city = view.desktop_city.as_mut().unwrap();
+    city.mechanics
+        .as_mut()
+        .unwrap()
+        .fame
+        .as_mut()
+        .unwrap()
+        .balance = cost;
+    assert!(matches!(
+        mobilize(&view, Gaps::default(), 16, &[], None),
+        Some(SimCommand::Train { unit_def_id, .. }) if unit_def_id == hero
+    ));
+    let already_spent = SimCommand::Reinforce {
+        player_id: 0,
+        regiment_id: 1,
+        queued: None,
+    };
+    assert!(mobilize(&view, Gaps::default(), 16, &[already_spent], None).is_none());
+}
+
+#[test]
+fn a_funded_siege_prefers_a_ranged_engine_over_a_single_blast() {
+    let mut view = muster_view("aegis_kingdom", "castle");
+    assert!(matches!(
+        muster_siege(&view, &[]),
+        Some(SimCommand::Train { unit_def_id, .. }) if unit_def_id == "trebuchet"
+    ));
+    view.resources.wood = 0;
+    assert!(matches!(
+        muster_siege(&view, &[]),
+        Some(SimCommand::Train { unit_def_id, .. }) if unit_def_id == "petard"
+    ));
+}
+
+#[test]
+fn the_siege_quote_checks_delivered_armaments_not_just_wood_and_gold() {
+    let mut view = muster_view("ironforge_guild", "guild_armory");
+    assert!(muster_siege(&view, &[]).is_none());
+    let city = view.desktop_city.as_mut().unwrap();
+    let chain = city.rules.as_ref().unwrap().chain.as_ref().unwrap();
+    let cost = chain
+        .unit_costs
+        .iter()
+        .find(|c| c.id == "organ_gun")
+        .unwrap();
+    city.mechanics
+        .as_mut()
+        .unwrap()
+        .chain
+        .as_mut()
+        .unwrap()
+        .arms = cost.arms;
+    assert!(matches!(
+        muster_siege(&view, &[]),
+        Some(SimCommand::Train { unit_def_id, .. }) if unit_def_id == "organ_gun"
+    ));
+}
+
+#[test]
+fn a_visible_lance_changes_the_bill_but_does_not_buy_a_partial_file() {
+    let mut view = muster_view("steppe_khanate", "barracks");
+    let policy = rules();
+    let quote = |view: &PlayerView| {
+        let Some(SimCommand::Train { unit_def_id, .. }) =
+            mobilize(view, Gaps::survey(view, &policy), 20, &[], None)
+        else {
+            panic!("expected an affordable fighter")
+        };
+        unit_def_id
+    };
+    let ordinary = quote(&view);
+    assert_ne!(ordinary, "spearman");
+    let mut rider = view.own_entities[0].clone();
+    rider.owner_id = 1;
+    rider.def_id = "knight".into();
+    for id in 80..84 {
+        rider.id = id;
+        view.visible_enemies.push(rider.clone());
+    }
+    let cost = crate::regiments::regiment_cost(&view.resolved_defs["spearman"]).unwrap();
+    view.resources.food = cost.food;
+    view.resources.wood = cost.wood;
+    assert_eq!(quote(&view), "spearman");
+    view.resources.wood -= 1;
+    assert_ne!(quote(&view), "spearman");
+    view.resources.wood += 1;
+    view.population_cap = view.population + 7;
+    assert_ne!(quote(&view), "spearman");
+    view.population_cap = 50;
+    for id in 84..88 {
+        let mut sentry = rider.clone();
+        sentry.id = id;
+        sentry.owner_id = 0;
+        sentry.def_id = "spearman".into();
+        view.own_entities.push(sentry);
+    }
+    assert_eq!(quote(&view), ordinary);
+    view.own_entities.truncate(1);
+    view.visible_enemies.clear();
+    assert_eq!(quote(&view), ordinary);
+}
+
+#[test]
+fn a_galley_does_not_hold_a_land_post_or_call_for_a_dock_in_a_meadow() {
+    let engine = muster_engine(
+        "crescent_sultanate",
+        json!([
+            {"defId":"town_center","ownerId":0,"tileX":10,"tileY":9},
+            {"defId":"oasis_well","ownerId":0,"tileX":8,"tileY":9},
+            {"defId":"market","ownerId":0,"tileX":4,"tileY":5}
+        ]),
+    );
+    let mut view = engine.world().desktop_player_view(0).unwrap();
+    view.age = AgeId::Imperial;
+    view.resources.wood = 2500;
+    view.resources.stone = 2500;
+    view.resources.gold = 2500;
+    view.population_cap = 80;
+    let ask = |v: &PlayerView| mobilize(v, Gaps::default(), 16, &[], None);
+    let Some(SimCommand::Build {
+        building_def_id, ..
+    }) = ask(&view)
+    else {
+        panic!("with a well and an open training ground a land company can be raised");
+    };
+    assert!(!tagged(&view, &building_def_id, "naval"));
+    // Losing every land hall option should yield no land order, not a dry dock.
+    let mut city = view.desktop_city.take().unwrap();
+    city.available.retain(|id| tagged(&view, id, "naval"));
+    view.desktop_city = Some(city);
+    assert!(ask(&view).is_none());
+}
+
+#[test]
+fn timber_and_the_hired_company_cannot_spend_the_same_coin() {
+    use crate::desktop_ai::coordinator::receipts;
+    use empire_contracts::generated::{ResourceType, SimCommandMarketTradeAction};
+    let mut view = muster_view("crescent_sultanate", "market");
+    let city = view.desktop_city.as_ref().unwrap();
+    let board = city.mechanics.as_ref().unwrap().mercenary.as_ref().unwrap();
+    let offer = &board.offers[0];
+    let bid = SimCommand::MarketTrade {
+        player_id: 0,
+        queued: None,
+        action: SimCommandMarketTradeAction::Buy,
+        amount: 100,
+        resource: ResourceType::Wood,
+    };
+    let hire = SimCommand::HireMercenaries {
+        player_id: 0,
+        queued: None,
+        building_id: 1,
+        round: board.round,
+        offer_id: offer.id.clone(),
+    };
+    let both = city.order_cost(&bid).unwrap().gold + offer.gold_cost;
+    let mut orders = vec![bid.clone(), hire.clone()];
+    view.resources.gold = both - 1;
+    receipts::reconcile(&view, &mut orders);
+    assert_eq!(orders, [bid]);
+    orders.push(hire);
+    view.resources.gold += 1;
+    receipts::reconcile(&view, &mut orders);
+    assert_eq!(orders.len(), 2);
+}

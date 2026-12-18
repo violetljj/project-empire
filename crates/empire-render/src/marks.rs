@@ -10,6 +10,9 @@
 //! `rallies_from_view` the rally points from the player's view.
 //! `EMPIRE_MARKS_DEMO=1` instead marks the local town and its people, for look review without a mouse;
 //! `EMPIRE_MARKS_DEMO=rally` selects its buildings too, to show their rally points.
+mod arcade;
+mod frontier;
+
 use std::f32::consts::{FRAC_PI_2, TAU};
 
 use bevy::ecs::entity::EntityHashMap;
@@ -17,6 +20,7 @@ use bevy::prelude::*;
 
 use super::actors::ActorMark;
 use super::battlefield::ground_height;
+use super::battlefield::settlement::Plot;
 use super::feedback::impact::Impact;
 use empire_client_core::BattlefieldMap;
 use empire_contracts::generated::DesktopCampStatePhase;
@@ -207,11 +211,16 @@ fn on_ground(map: &BattlefieldMap, x: f32, z: f32) -> Vec3 {
     Vec3::new(x, ground_height(&map.document, x, z) + LIFT, z)
 }
 
-/// The four corner marks of a viewfinder around a square footprint.
-fn corners(gizmos: &mut Gizmos<MarkGizmos>, map: &BattlefieldMap, centre: Vec3, half: f32, colour: Color) {
-    let arm = (half * 0.38).clamp(0.25, 0.9);
+/// The actor has the quarter turn; the plot is already in model coordinates.
+fn world_half(half: Vec2, at: &GlobalTransform) -> Vec2 {
+    if at.affine().matrix3.z_axis.x.abs() > 0.5 { half.yx() } else { half }
+}
+
+/// The four corner marks of a viewfinder around the actual foundation.
+fn corners(gizmos: &mut Gizmos<MarkGizmos>, map: &BattlefieldMap, centre: Vec3, half: Vec2, colour: Color) {
+    let arm = (half.min_element() * 0.38).clamp(0.25, 0.9);
     for (sx, sz) in [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)] {
-        let corner = Vec2::new(centre.x + sx * half, centre.z + sz * half);
+        let corner = centre.xz() + Vec2::new(sx, sz) * half;
         let along_x = Vec2::new(corner.x - sx * arm, corner.y);
         let along_z = Vec2::new(corner.x, corner.y - sz * arm);
         let c = on_ground(map, corner.x, corner.y);
@@ -220,18 +229,23 @@ fn corners(gizmos: &mut Gizmos<MarkGizmos>, map: &BattlefieldMap, centre: Vec3, 
     }
 }
 
+type Exchanges<'w, 's> = Query<'w, 's, (&'static Plot, &'static GlobalTransform), With<super::actors::FittedExchange>>;
+
 fn draw_marks(
     marks: Res<Marks>,
     field: Option<Res<BattlefieldMap>>,
     time: Res<Time>,
-    actors: Query<(&ActorMark, &GlobalTransform)>,
-    camera: Query<&GlobalTransform, With<Camera3d>>,
-    mut gizmos: Gizmos<MarkGizmos>,
-    mut placement: Gizmos<PlacementGizmos>,
+    actors: Query<(&ActorMark, &GlobalTransform, Option<&Plot>)>,
+    (camera, exchanges): (Query<&GlobalTransform, With<Camera3d>>, Exchanges),
+    (mut gizmos, mut placement): (Gizmos<MarkGizmos>, Gizmos<PlacementGizmos>),
+    (runtime, input, mut frontier): frontier::Preview,
 ) {
     let Some(field) = field else { return };
     if marks.selected.is_empty() && marks.hovered.is_none() && marks.placement.is_empty() && marks.pings.is_empty() {
         return;
+    }
+    if let (Some(host), Some(input)) = (runtime.as_deref(), input.as_deref()) {
+        frontier.draw(&mut gizmos, &field, host, input);
     }
     let now = time.elapsed_secs();
     if let Ok(view) = camera.single() {
@@ -251,7 +265,11 @@ fn draw_marks(
             placement.circle(ring, 0.12, colour.with_alpha((1.0 - t) * 0.8)).resolution(12);
         }
     }
-    for (mark, transform) in &actors {
+    for (mark, transform, plot) in &actors {
+        let extent = |pad: f32| {
+            let half = plot.filter(|p| p.court()).map_or(Vec2::splat(mark.radius), |p| world_half(p.half, transform));
+            half + Vec2::splat(pad)
+        };
         let selected = marks.selected.binary_search(&mark.id).is_ok();
         let hovered = marks.hovered == Some(mark.id) && !selected;
         // The target of an order just given flashes its own mark.
@@ -260,7 +278,7 @@ fn draw_marks(
             let colour = if hostile { ILLEGAL } else { WARM }.with_alpha(strength);
             let at = transform.translation();
             if mark.building {
-                corners(&mut gizmos, &field, at, mark.radius + 0.15 + 0.3 * strength, colour);
+                corners(&mut gizmos, &field, at, extent(0.15 + 0.3 * strength), colour);
             } else {
                 let ring = Isometry3d::new(on_ground(&field, at.x, at.z), Quat::from_rotation_x(FRAC_PI_2));
                 placement.circle(ring, (mark.radius * 1.15).max(0.32) + 0.25 * strength, colour).resolution(32);
@@ -275,29 +293,23 @@ fn draw_marks(
         let colour = if selected { WARM.with_alpha(1.0 - 0.5 * open) } else { WARM.with_alpha(0.45) };
         let at = transform.translation();
         if mark.building {
-            corners(&mut gizmos, &field, at, mark.radius + 0.15 + 0.4 * open, colour);
+            corners(&mut gizmos, &field, at, extent(0.15 + 0.4 * open), colour);
         } else {
             let radius = (mark.radius * 1.15).max(0.32) * (1.0 + 0.35 * open);
             let centre = on_ground(&field, at.x, at.z);
-            gizmos.circle(Isometry3d::new(centre, Quat::from_rotation_x(FRAC_PI_2)), radius, colour).resolution(32);
+            let feet = Isometry3d::new(centre, Quat::from_rotation_x(FRAC_PI_2));
+            // Keep a selected traveller locatable beneath a roof, but never
+            // advertise unselected units or project a hover through a wall.
+            if selected && mark.unit && exchanges.iter().any(|(market, site)| {
+                market.through() && (at.xz() - site.translation().xz()).abs().cmple(world_half(market.half, site)).all()
+            }) {
+                placement.circle(feet, radius, colour).resolution(32);
+            } else {
+                gizmos.circle(feet, radius, colour).resolution(32);
+            }
         }
     }
-    for &(tile, size, legal) in &marks.placement {
-        let colour = if legal { WARM.with_alpha(0.85) } else { ILLEGAL };
-        let (x0, z0) = (tile.x as f32, tile.y as f32);
-        let (x1, z1) = (x0 + size.x as f32, z0 + size.y as f32);
-        // Outline, then the inner cell lines faintly, so the footprint reads as tiles.
-        for (a, b) in [((x0, z0), (x1, z0)), ((x1, z0), (x1, z1)), ((x1, z1), (x0, z1)), ((x0, z1), (x0, z0))] {
-            edge(&mut placement, &field, a, b, colour);
-        }
-        let faint = colour.with_alpha(0.3);
-        for i in 1..size.x {
-            edge(&mut placement, &field, (x0 + i as f32, z0), (x0 + i as f32, z1), faint);
-        }
-        for j in 1..size.y {
-            edge(&mut placement, &field, (x0, z0 + j as f32), (x1, z0 + j as f32), faint);
-        }
-    }
+    arcade::footprints(&mut placement, &field, &marks.placement, runtime.as_deref(), input.as_deref());
 }
 
 /// A rally point: a dashed trail over the ground from the building's edge, a small ring where the units
@@ -431,4 +443,15 @@ fn demo_marks(field: Option<Res<BattlefieldMap>>, time: Res<Time>, actors: Query
         (ground + Vec2::new(-2.5, 1.0), None, true, now - PING * 0.3),
         (ground, hovered, false, now - PING * 0.3),
     ];
+}
+
+#[test]
+fn selection_and_order_flash_follow_the_long_side() {
+    let lot = Vec2::new(2., 1.5);
+    for turn in 0..4 {
+        let yaw = Quat::from_rotation_y(FRAC_PI_2 * turn as f32);
+        let at = GlobalTransform::from(Transform::from_rotation(yaw));
+        assert_eq!(world_half(lot, &at), if turn % 2 == 0 { lot } else { lot.yx() });
+        assert_eq!(world_half(Vec2::splat(1.5), &at), Vec2::splat(1.5));
+    }
 }

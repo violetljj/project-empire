@@ -4,6 +4,13 @@ use empire_contracts::generated::{
 };
 use glam::{IVec2, Vec2, Vec3};
 
+mod arcade;
+pub use arcade::Arcade;
+#[cfg(test)]
+mod arcade_tests;
+#[cfg(test)]
+mod turn_tests;
+
 use super::{
     frame::{Actor, Frame},
     placement_grid::PlacementGrid,
@@ -14,6 +21,7 @@ use super::{
 pub enum BuildIssue {
     Blocked,
     Cliff,
+    OutsideInfluence,
     Funds,
 }
 
@@ -90,6 +98,7 @@ pub struct Placement {
     pub preview: Vec<BuildPreview>,
     drag: Option<Drag>,
     gate_horizontal: Option<bool>,
+    plan: arcade::Plan,
 }
 
 impl Placement {
@@ -103,6 +112,7 @@ impl Placement {
         self.preview.clear();
         self.drag = None;
         self.gate_horizontal = None;
+        self.plan = arcade::Plan::default();
     }
 
     pub fn clear_drag(&mut self) {
@@ -117,10 +127,15 @@ impl Placement {
             .request
             .as_ref()
             .and_then(|request| frame.definition(request.def_id()))
-            .filter(|def| gate(def))
         else {
             return false;
         };
+        if self.plan.rotate(&def.footprint) {
+            return true;
+        }
+        if !gate(def) {
+            return false;
+        }
         let horizontal = self.preview.first().map_or_else(
             || {
                 self.gate_horizontal
@@ -212,10 +227,7 @@ impl Placement {
             });
             gate_site(start, end, direction, policy)
         } else {
-            let size = IVec2::new(
-                def.footprint.tiles_x.unwrap_or(2),
-                def.footprint.tiles_y.unwrap_or(2),
-            );
+            let size = self.plan.size(&def.footprint);
             let ordinary = Site::new(tile(point - size.as_vec2() * 0.5), size);
             if !shift && def.resource_node.as_ref().is_some_and(|node| node.is_farm) {
                 farm_snap(frame, &grid, def, point, ordinary)
@@ -225,7 +237,8 @@ impl Placement {
         };
         let site = match (
             &self.request,
-            frame.local_civilization()
+            frame
+                .local_civilization()
                 .and_then(|civ| civ.mechanics.as_ref()?.ward.as_ref()),
         ) {
             (Some(BuildRequest::Construct(_)), Some(rule)) => {
@@ -236,12 +249,20 @@ impl Placement {
             _ => site,
         };
         let mut issue = grid.issue(site, def);
-        if gate(def)
-            && issue.is_none()
-            && !grid.has_gate_replacement(site)
+        // Shift keeps the tool active after a purchase. Re-read the local
+        // seat's resolved cost, not the catalog price or the initial quote.
+        // Gate and wall replacements can receive credit for dismantling.
+        let may_refund = if gate(def) {
+            grid.has_gate_replacement(site)
+        } else {
+            wall(def)
+        };
+        if issue.is_none()
+            && matches!(self.request, Some(BuildRequest::Construct(_)))
+            && !may_refund
             && frame
                 .resources()
-                .is_some_and(|resources| affordable(resources, gate_cost(def, site.size)) == 0)
+                .is_some_and(|resources| affordable(resources, site_cost(def, site.size)) == 0)
         {
             issue = Some(BuildIssue::Funds);
         }
@@ -322,8 +343,10 @@ impl Placement {
         let grid = multiple.then(|| PlacementGrid::new(frame));
         let budget = if wall_drag {
             affordable(resources, quantities(def.cost.as_ref()))
-        } else {
+        } else if wall(def) || gate(def) {
             1
+        } else {
+            affordable(resources, quantities(def.cost.as_ref())).min(1)
         };
         self.preview
             .iter()
@@ -340,15 +363,21 @@ impl Placement {
             })
             .take(budget)
             .enumerate()
-            .map(|(index, preview)| SimCommand::Build {
-                player_id: frame.local_id(),
-                builder_ids: builders.clone(),
-                building_def_id: def.id.clone(),
-                tile_x: preview.site.tile.x,
-                tile_y: preview.site.tile.y,
-                footprint_tiles_x: gate(def).then_some(preview.site.size.x),
-                footprint_tiles_y: gate(def).then_some(preview.site.size.y),
-                queued: Some(shift || index > 0),
+            .map(|(index, preview)| {
+                let site = preview.site;
+                let explicit = gate(def)
+                    || def.footprint.quarter_turn == Some(true)
+                    || site.arcade(&def.footprint).is_some();
+                SimCommand::Build {
+                    player_id: frame.local_id(),
+                    builder_ids: builders.clone(),
+                    building_def_id: def.id.clone(),
+                    tile_x: site.tile.x,
+                    tile_y: site.tile.y,
+                    footprint_tiles_x: explicit.then_some(site.size.x),
+                    footprint_tiles_y: explicit.then_some(site.size.y),
+                    queued: Some(shift || index > 0),
+                }
             })
             .collect()
     }
@@ -397,7 +426,7 @@ fn affordable(resources: &ResourceBundle, cost: [i32; 4]) -> usize {
         .unwrap_or(usize::MAX)
 }
 
-fn gate_cost(def: &EntityDef, size: IVec2) -> [i32; 4] {
+fn site_cost(def: &EntityDef, size: IVec2) -> [i32; 4] {
     let mut price = quantities(def.cost.as_ref());
     if let Some(rule) = &def.footprint.variable_span
         && size

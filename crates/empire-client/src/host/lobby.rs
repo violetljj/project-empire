@@ -41,11 +41,26 @@ const DIRECT_LAUNCH: &[&str] = &[
     "EMPIRE_WEBVIEW2_STRESS",
 ];
 
+// Desktop QA normally skips the lobby. A deliberate probe can exercise the
+// real map picker without foregrounding a window or changing the saved roster.
+fn probe_profile() -> Option<PathBuf> {
+    if cfg!(debug_assertions)
+        && env::var("EMPIRE_WINDOW_BACKGROUND").as_deref() == Ok("1")
+        && env::var("EMPIRE_PROBE_LOBBY").as_deref() == Ok("1")
+    {
+        env::var_os("EMPIRE_WEBVIEW2_DATA_DIR")
+            .map(PathBuf::from)
+            .filter(|path| path.is_absolute())
+    } else {
+        None
+    }
+}
+
 pub(super) fn interactive(app: &App) -> bool {
     let fixture = cfg!(debug_assertions) && env::var_os("EMPIRE_LAN_PICKER_FIXTURE").is_some();
     app.is_plugin_added::<WindowPlugin>()
         && !app.world().contains_resource::<super::HostRuntime>()
-        && env::var("EMPIRE_WINDOW_BACKGROUND").as_deref() != Ok("1")
+        && (env::var("EMPIRE_WINDOW_BACKGROUND").as_deref() != Ok("1") || probe_profile().is_some())
         && env::var("EMPIRE_OBSERVE").as_deref() != Ok("1")
         && !DIRECT_LAUNCH.iter().any(|&variable| {
             env::var_os(variable).is_some() && !(fixture && variable == "EMPIRE_SHOT_REQUEST")
@@ -199,6 +214,9 @@ fn enter_match(commands: &mut Commands, session: super::Session) {
 }
 
 fn settings_path() -> io::Result<PathBuf> {
+    if let Some(dir) = probe_profile() {
+        return Ok(dir.join("skirmish-lobby.json"));
+    }
     env::var_os("APPDATA")
         .map(PathBuf::from)
         .filter(|path| path.is_absolute())

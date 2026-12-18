@@ -31,8 +31,7 @@ fn clock(progress: &HegemonyProgress, route: Route) -> (bool, Option<i32>) {
     }
 }
 
-// The HUD ledger names the running clock as this seat's and carries the map's targets.
-fn ledger_shows_own_clock(runner: &EngineRunner, route: Route) {
+fn ledger_for(runner: &EngineRunner) -> serde_json::Value {
     let mut frame = WorldView {
         tick: runner.engine().world().tick,
         ..WorldView::default()
@@ -42,7 +41,12 @@ fn ledger_shows_own_clock(runner: &EngineRunner, route: Route) {
         .unwrap()
         .wire();
     let state: serde_json::Value = serde_json::from_str(&wire).unwrap();
-    let ledger = &state["hegemony"];
+    state["hegemony"].clone()
+}
+
+// The HUD ledger names the running clock as this seat's and carries the map's targets.
+fn ledger_shows_own_clock(runner: &EngineRunner, route: Route) {
+    let ledger = ledger_for(runner);
     let key = match route {
         Route::Economy => "economy",
         Route::Diplomacy => "diplomacy",
@@ -194,6 +198,18 @@ fn hegemony_diplomacy_vassal_home_wins_only_in_standard() {
             .controlled_regions,
         3
     );
+}
+
+#[test]
+fn nonstandard_modes_hide_unwinnable_hegemony_targets_from_the_hud() {
+    for mode in [VictoryMode::Conquest, VictoryMode::Regicide] {
+        let runner = Scene::named("hegemony_economy")
+            .unwrap()
+            .runner(registry(), mode)
+            .unwrap();
+        assert!(runner.engine().world().hegemony_targets().is_none());
+        assert!(ledger_for(&runner).is_null());
+    }
 }
 
 #[test]

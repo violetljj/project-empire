@@ -1,6 +1,6 @@
 use empire_contracts::generated::{
-    AdvancingAge, AgeId, CombatStance, DiplomaticStance, EntityActionState, EntityKind,
-    PlunderMechanic, PlunderMechanicRewardsTrigger, SIM_TPS, SimCommand, Vec2i,
+    AgeId, CombatStance, DiplomaticStance, EntityActionState, EntityKind, PlunderMechanic,
+    PlunderMechanicRewardsTrigger, SIM_TPS, SimCommand, Vec2i,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
@@ -13,6 +13,13 @@ use super::{
     preparation, scout, soldier, tagged,
 };
 
+mod commitment;
+mod followup;
+#[cfg(test)]
+mod followup_tests;
+mod relay;
+#[cfg(test)]
+mod target_tests;
 #[cfg(test)]
 mod tests;
 
@@ -33,10 +40,17 @@ pub(super) struct OpeningRaid {
     dispatched: bool,
     last_balance: i32,
     recent_raid: Option<(u32, u32)>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    trail: Option<followup::Trail>,
 }
 
 impl OpeningRaid {
     pub(super) fn members(&self) -> &BTreeSet<u32> {
+        if let Some(trail) = &self.trail
+            && !trail.riders.is_empty()
+        {
+            return &trail.riders;
+        }
         &self.members
     }
 
@@ -45,24 +59,43 @@ impl OpeningRaid {
         view: &PlayerView,
         economy_beat: bool,
         diplomacy_delegated: bool,
+        withdrawing: &BTreeSet<u32>,
         commands: &mut Vec<SimCommand>,
     ) {
-        if view.age != AgeId::Dark || !view.military_delegated || view.overlord_id.is_some() {
+        if !self.members.is_disjoint(withdrawing) {
+            // Drop the old patrol claim before filtering orders or restoring
+            // a stance. The deputy's original retreat must reach the riders.
+            self.members.retain(|id| !withdrawing.contains(id));
+            self.stances.retain(|id, _| !withdrawing.contains(id));
+            self.survey = None;
+        }
+        if view.age != AgeId::Dark {
+            self.release(view, commands);
+            self.follow_up(view, economy_beat, withdrawing, commands);
+            return;
+        }
+        if !view.military_delegated
+            || view.overlord_id.is_some()
+            || !view.hegemony_countdowns.is_empty()
+        {
             self.release(view, commands);
             return;
         }
         let mut opening = Vec::new();
         if economy_beat {
-            let plunder = view.desktop_city.as_ref().and_then(|city| {
-                let rule = city.rules.as_ref()?.plunder.as_ref()?;
-                let balance = city.mechanics.as_ref()?.plunder_balance;
-                rule.age_costs
-                    .iter()
-                    .any(|age| age.target_age == AdvancingAge::Feudal && age.plunder > balance)
-                    .then_some(rule)
-            });
+            let plunder = view
+                .desktop_city
+                .as_ref()
+                .and_then(|city| city.plunder_gap());
             if let Some(rule) = plunder {
-                self.plan(view, rule, diplomacy_delegated, commands, &mut opening);
+                self.plan(
+                    view,
+                    rule,
+                    diplomacy_delegated,
+                    withdrawing,
+                    commands,
+                    &mut opening,
+                );
             } else {
                 self.release(view, commands);
                 return;
@@ -71,7 +104,7 @@ impl OpeningRaid {
         if !self.members.is_empty() {
             // Preserve this patrol even on military-only beats or while its
             // previous order is in flight. The rest of the army is unaffected.
-            commands.retain(|order| !army::conflicts(order, &self.members));
+            commands.retain_mut(|order| army::keep_unclaimed(order, &self.members));
         }
         if economy_beat {
             self.stances_for_patrol(view, commands);
@@ -82,7 +115,12 @@ impl OpeningRaid {
     fn release(&mut self, view: &PlayerView, orders: &mut Vec<SimCommand>) {
         self.members.clear();
         self.stances_for_patrol(view, orders);
-        *self = Self::default();
+        // The initial patrol must disband as soon as its bill is paid.
+        // Keep the last sighting, not the unit claim, across the age queue.
+        *self = Self {
+            trail: self.trail.take(),
+            ..Self::default()
+        };
     }
 
     // A stance command addressed to any member affects its entire regiment.
@@ -140,6 +178,7 @@ impl OpeningRaid {
         view: &PlayerView,
         rule: &PlunderMechanic,
         diplomacy_delegated: bool,
+        withdrawing: &BTreeSet<u32>,
         existing: &[SimCommand],
         orders: &mut Vec<SimCommand>,
     ) {
@@ -151,19 +190,28 @@ impl OpeningRaid {
             .iter()
             .filter(|e| soldier(view, e) && tagged(view, &e.def_id, "cavalry"))
             .collect();
+        if !riders.is_empty() {
+            riders.retain(|e| !withdrawing.contains(&e.id));
+            if riders.is_empty() {
+                self.members.clear();
+                return;
+            }
+        }
         if riders.is_empty() && self.dispatched {
             // A replacement mount can require a working camp and a herd.
             // Muster a relief group using normal production, never a new unlock.
             if view.tick >= self.next_muster {
                 self.next_muster = view.tick.saturating_add(6 * SIM_TPS);
-                if let Some(order) = preparation::mobilize(view, RELIEF_UNITS, existing, None) {
+                if let Some(order) =
+                    preparation::mobilize(view, Default::default(), RELIEF_UNITS, existing, None)
+                {
                     orders.push(order);
                 }
             }
             riders.extend(
                 view.own_entities
                     .iter()
-                    .filter(|actor| soldier(view, actor)),
+                    .filter(|actor| !withdrawing.contains(&actor.id) && soldier(view, actor)),
             );
             if riders.len() < usize::from(RELIEF_UNITS)
                 && !riders.iter().any(|actor| self.members.contains(&actor.id))
@@ -206,6 +254,11 @@ impl OpeningRaid {
         let defenses: Vec<_> = view
             .visible_enemies
             .iter()
+            .chain(
+                view.neutral_entities
+                    .iter()
+                    .filter(|actor| actor.owner_id >= 0),
+            )
             .filter_map(|actor| {
                 let def = view.resolved_defs.get(&actor.def_id)?;
                 if !actor.is_complete || actor.hp <= 0 || def.kind != EntityKind::Building {
@@ -236,6 +289,9 @@ impl OpeningRaid {
                 self.recent_raid,
             )
         {
+            if let Some(trail) = followup::Trail::sighting(view, rule, target) {
+                self.trail = Some(trail);
+            }
             let enemy = view
                 .diplomacy
                 .get(&target.owner_id)
@@ -290,7 +346,15 @@ impl OpeningRaid {
                 let (x, y) = scout::tile(&point(town));
                 (view.map_width - x - 1, view.map_height - y - 1)
             });
-        if let Some(target) = scout::frontier(view, scout::tile(&at), toward, &self.visited) {
+        // A relief patrol should check the last reported source of plunder
+        // before sweeping the entire countryside a second time.
+        let destination = self
+            .trail
+            .as_mut()
+            .and_then(|trail| trail.revisit(view, &at))
+            .or_else(|| scout::frontier(view, scout::tile(&at), toward, &self.visited))
+            .or_else(|| self.relay(view, &at, toward));
+        if let Some(target) = destination {
             // Even a scout lost before sighting a farm needs a replacement.
             self.dispatched = true;
             self.survey = Some((target.clone(), view.tick.saturating_add(SCOUT_TRIAL_TICKS)));
@@ -326,6 +390,7 @@ fn raid_target<'a>(
         .filter(|actor| {
             actor.hp > 0
                 && actor.owner_id >= 0
+                && actor.garrisoned_in_id.is_none()
                 && (diplomacy_delegated && !view.diplomacy_locked
                     || view
                         .diplomacy
@@ -340,25 +405,47 @@ fn raid_target<'a>(
                         && !rival.has_truce
                         && !view.mutually_allied(actor.owner_id)
                 })
-                && rule.rewards.iter().any(|reward| {
-                    reward.trigger == PlunderMechanicRewardsTrigger::RaidResource
-                        && reward.target_def_ids.contains(&actor.def_id)
-                })
         })
-        .min_by_key(|actor| {
+        .filter_map(|actor| {
             let at = point(actor);
             let range = distance(&point(lead), &at);
+            let exposed = !covered(&at);
+            let reward = |trigger| {
+                rule.rewards.iter().find(|r| {
+                    r.trigger == trigger && r.amount > 0 && r.target_def_ids.contains(&actor.def_id)
+                })
+            };
+            use PlunderMechanicRewardsTrigger::{DestroyBuilding, KillUnit, RaidResource};
+            let raid = reward(RaidResource);
+            // Never chase a healthy field army or besiege a fortress with a lone scout.
+            // Only take a nearby exposed kill when the pack actually pays for it.
+            if raid.is_none() {
+                let def = view.resolved_defs.get(&actor.def_id)?;
+                let easy = match def.kind {
+                    EntityKind::Unit => {
+                        reward(KillUnit).is_some()
+                            && (def.gatherer.is_some() || actor.hp <= lead.hp / 2)
+                    }
+                    EntityKind::Building => {
+                        reward(DestroyBuilding).is_some()
+                            && def.combat.is_none()
+                            && actor.hp <= lead.hp.saturating_mul(2)
+                    }
+                    _ => false,
+                };
+                if !easy || !exposed || range > 8_000_i64.pow(2) {
+                    return None;
+                }
+            }
             let cooling = recent_raid.is_some_and(|(id, tick)| {
                 id == actor.id
-                    && rule.rewards.iter().any(|reward| {
-                        reward.trigger == PlunderMechanicRewardsTrigger::RaidResource
-                            && reward.target_def_ids.contains(&actor.def_id)
-                            && view.tick.saturating_sub(tick)
-                                < reward.per_target_cooldown_ticks as u32
+                    && raid.is_some_and(|r| {
+                        view.tick.saturating_sub(tick) < r.per_target_cooldown_ticks as u32
                     })
             });
-            (
-                covered(&at),
+            let rank = (
+                !exposed,
+                raid.is_none(),
                 // Rotate locally rather than abandoning a near-finished site
                 // or running across town for another raid.
                 actor.hp > 25 && (cooling || range > 5000_i64.pow(2)),
@@ -366,6 +453,9 @@ fn raid_target<'a>(
                 actor.hp > 25,
                 range,
                 actor.id,
-            )
+            );
+            Some((rank, actor))
         })
+        .min_by_key(|(rank, _)| *rank)
+        .map(|(_, actor)| actor)
 }

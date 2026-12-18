@@ -128,7 +128,8 @@ pub(super) fn size_and_price(
         return Some((size, price));
     }
     let Some(span) = &def.footprint.variable_span else {
-        return (base == size).then_some((size, price));
+        return crate::engine::plots::accepts(&def.footprint, size.0, size.1)
+            .then_some((size, price));
     };
     let length = size.0.max(size.1);
     if size.0.min(size.1) != 1 || !(span.min..=span.max).contains(&length) {

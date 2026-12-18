@@ -8,7 +8,9 @@ use empire_contracts::generated::{
     SimCommandMarketTradeAction, Vec2i, WorkPriority,
 };
 
-use super::{Sites, recovery::available_builder, settlement::tagged_building, tagged};
+use super::{
+    Sites, expeditions::housing, recovery::available_builder, settlement::tagged_building, tagged,
+};
 use crate::engine::VisibleEntityView;
 
 const STALLED_TICKS: u32 = 2 * 60 * SIM_TPS;
@@ -52,7 +54,7 @@ impl Relief {
             // Market lots are 100; the exchange applies the current price and
             // never buys an unaffordable lot.
             let amount = ((needed + 99) / 100) * 100;
-            if view.resources.gold >= sites.city.timber_quote {
+            if view.resources.gold >= sites.city.quotes.wood {
                 return vec![SimCommand::MarketTrade {
                     player_id: view.player_id,
                     queued: None,
@@ -218,7 +220,8 @@ fn construction_shortfall(sites: &Sites) -> Option<i32> {
         })
         .min_by_key(|d| d.cost.as_ref().map(|c| c.wood))
         .filter(|d| missing(d));
-    let beds = (view.population + 5 >= view.population_cap)
+    let beds = housing::demand(sites)
+        .is_some()
         .then(|| tagged_building(sites, "house"))
         .flatten();
     [market, barracks, beds]

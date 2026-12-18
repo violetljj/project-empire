@@ -1,6 +1,6 @@
 //! A beachhead is an expedition, not a shuttle: delivered men advance inland,
 //! fresh crews rendezvous at home and the field deputy retains the other troops.
-use super::{Campaign, attack, combatants, distance, march, point, tagged_any};
+use super::{BOARDING_RETRY, Campaign, attack, combatants, distance, march, point, tagged_any};
 use crate::engine::{PlayerView, VisibleEntityView};
 use empire_contracts::{
     generated::{EntityActionState, EntityKind, LandingBuffMechanic, SimCommand, Vec2i},
@@ -37,22 +37,37 @@ fn regiment_mates(view: &PlayerView, selected: &[u32]) -> BTreeSet<u32> {
 }
 
 impl Campaign {
+    /// The longship is also marked as military. Identify the same ship before
+    /// the field muster and the boarding decision, including on launch day.
+    pub(super) fn transport<'a>(&self, view: &'a PlayerView) -> Option<&'a VisibleEntityView> {
+        if let Some(id) = self.ship
+            && let Ok(i) = view.own_entities.binary_search_by_key(&id, |e| e.id)
+            && view.own_entities[i].hp > 0
+        {
+            return Some(&view.own_entities[i]);
+        }
+        let landing = super::rules(view)?.landing_buff.as_ref()?;
+        view.own_entities.iter().find(|e| {
+            e.hp > 0
+                && view
+                    .resolved_defs
+                    .get(&e.def_id)
+                    .is_some_and(|d| d.garrison.is_some() && tagged_any(d, &landing.transport_tags))
+        })
+    }
+
     pub(super) fn raiders(
         &mut self,
         view: &PlayerView,
         home: &VisibleEntityView,
         rule: &LandingBuffMechanic,
         raid_tags: &[String],
+        field: &BTreeSet<u32>,
         out: &mut Vec<SimCommand>,
     ) {
         let mut troops = combatants(view, &rule.unit_tags);
-        let ship = view.own_entities.iter().find(|e| {
-            e.hp > 0
-                && view
-                    .resolved_defs
-                    .get(&e.def_id)
-                    .is_some_and(|d| tagged_any(d, &rule.transport_tags) && d.garrison.is_some())
-        });
+        troops.retain(|e| !field.contains(&e.id));
+        let ship = self.transport(view);
         if self.ship != ship.map(|e| e.id) {
             self.ship = ship.map(|e| e.id);
             self.boarding.clear();
@@ -64,6 +79,10 @@ impl Campaign {
                 || view.own_passengers.contains(id)
         });
         if let Some(ship) = ship {
+            // A timed-out boarder can now be sent elsewhere. Never call it
+            // back out of the field column on the next ferry retry.
+            self.boarding
+                .retain(|id| !field.contains(id) || ship.garrisoned_ids.contains(id));
             self.ferry(view, home, ship, &troops, out);
             let crew = regiment_mates(view, &self.boarding);
             troops.retain(|e| !crew.contains(&e.id));
@@ -282,7 +301,8 @@ impl Campaign {
             self.last_ferry_order = 0;
         }
         if !self.boarding.is_empty()
-            && (self.last_ferry_order == 0 || view.tick.saturating_sub(self.last_ferry_order) > 720)
+            && (self.last_ferry_order == 0
+                || view.tick.saturating_sub(self.last_ferry_order) > BOARDING_RETRY)
         {
             out.push(SimCommand::Garrison {
                 player_id: view.player_id,

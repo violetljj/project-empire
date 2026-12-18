@@ -6,6 +6,7 @@ mod reinforcement;
 #[cfg(test)]
 mod reinforcement_tests;
 mod strategy;
+mod withdrawal;
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -34,6 +35,8 @@ pub(super) fn decision_beat_at(tick: u32, owner: i32, period: u32) -> bool {
 struct Assignment {
     mission: Mission,
     last_order: u32,
+    #[serde(default)]
+    regroup: Option<withdrawal::Regroup>,
 }
 
 /// Assignment history prevents interrupting a formation that is already executing its orders.
@@ -87,6 +90,7 @@ impl Controller {
             view,
             rules,
             Profile::for_level(empire_contracts::generated::AIDifficulty::Standard),
+            &[],
         )
     }
 
@@ -95,6 +99,7 @@ impl Controller {
         view: &PlayerView,
         rules: &RegimentRules,
         profile: Profile,
+        prior: &[SimCommand],
     ) -> Decision {
         let mut result = Decision::default();
         if view.defeated || view.match_ended {
@@ -106,9 +111,17 @@ impl Controller {
         let guards = guards(&battle, self.personality);
         let protect_home = profile.protect_home(view.tick);
         let mut claims = BTreeSet::new();
-        if let Some(order) = self
-            .reinforcements
-            .order(&battle, rules, profile.order_retry_ticks)
+        // A training or slaughter order reserves animals before a refill
+        // resolves. Re-evaluate on the next military beat, without booking
+        // an attempt against the same mounts or beds twice.
+        if !prior.iter().any(|order| {
+            matches!(
+                order,
+                SimCommand::Train { .. } | SimCommand::SlaughterHerd { .. }
+            )
+        }) && let Some(order) =
+            self.reinforcements
+                .order(&battle, rules, profile.order_retry_ticks)
         {
             result.commands.push(order);
         }
@@ -156,11 +169,13 @@ impl Controller {
                 &mission,
                 prior.is_none(),
             );
+            let regroup = withdrawal::regroup(&battle, group, self.personality, &mission, prior);
             self.assignments.insert(
                 group.id,
                 Assignment {
                     mission,
                     last_order: view.tick,
+                    regroup,
                 },
             );
         }
@@ -201,6 +216,11 @@ fn will_issue(
     }
     if next != &old.mission {
         return true;
+    }
+    // scouting_goal ages the original probe out after 15 seconds. Reissuing
+    // the same target every six seconds would restart that clock forever.
+    if matches!(next, Mission::Scout(_)) {
+        return false;
     }
     // A patrol may have taken the company after its guard order was
     // planned. Once released and idle away from home, allow the normal
@@ -396,6 +416,7 @@ mod retreat_tests {
             Assignment {
                 mission: Mission::Retreat(point(town)),
                 last_order: 0,
+                regroup: None,
             },
         );
 

@@ -198,6 +198,16 @@ impl Ledger {
             let Some(progress) = world.hegemony_progress(id as i32) else {
                 continue;
             };
+            let claim = progress.diplomacy;
+            if let (Some(remaining), Some(hold)) =
+                (claim.countdown_ticks, self.report.thresholds.diplomacy_hold)
+            {
+                // The council shortens the ETA, but cannot grant territory
+                // credit before the actual lead. Legacy rules run at 1x.
+                let credit = claim.held_ticks.unwrap_or(hold - remaining);
+                seat.first_diplomacy_tick.get_or_insert(world.tick);
+                seat.max_diplomacy_hold = seat.max_diplomacy_hold.max(credit);
+            }
             let economy = progress.economy;
             holding[id] = economy.held_ticks > 0;
             let thresholds = &self.report.thresholds;
@@ -240,15 +250,6 @@ impl Ledger {
             let elapsed = &mut self.collapse_ticks[id];
             *elapsed = if collapsed { *elapsed + 1 } else { 0 };
             seat.max_collapse_ticks = seat.max_collapse_ticks.max(*elapsed);
-        }
-        for clock in world.hegemony_countdowns() {
-            if let (Some(remaining), Some(hold)) =
-                (clock.diplomacy, self.report.thresholds.diplomacy_hold)
-            {
-                let seat = &mut self.report.seats[clock.player_id as usize];
-                seat.first_diplomacy_tick.get_or_insert(world.tick);
-                seat.max_diplomacy_hold = seat.max_diplomacy_hold.max(hold - remaining);
-            }
         }
         let sample = world.tick.is_multiple_of(64) || world.game_over.is_some();
         let crosses_region = if sample || holding.contains(&true) {

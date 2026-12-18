@@ -2,13 +2,16 @@
 //! Never divert the army to guard an unbuilt road or a half-value occupation.
 use super::{
     EntityActionState, Lane, PlayerView, Routes, SIM_TPS, SimCommand, TRADE_RANGE, Vec2i,
-    VisibleEntityView, distance, live, market, point, public_path, road, tagged,
+    VisibleEntityView, caravan_for, distance, domestic, live, market, origin, point, public_path,
+    road, tagged,
 };
+use crate::economy::is_trade_post;
+use empire_contracts::generated::RegionView;
 
 pub(super) fn partner(view: &PlayerView, actor: &VisibleEntityView) -> bool {
-    if actor.owner_id < 0 {
+    if actor.owner_id == view.player_id || actor.owner_id == -1 {
         view.resolved_defs.get(&actor.def_id).is_some_and(|def| {
-            def.is_trade_waystation == Some(true) || tagged(view, &def.id, "neutral_market")
+            is_trade_post(def) || actor.owner_id == view.player_id && domestic(def)
         })
     } else {
         view.mutually_allied(actor.owner_id) && tagged(view, &actor.def_id, "market")
@@ -27,6 +30,41 @@ fn district<'a>(view: &'a PlayerView, actor: &VisibleEntityView) -> Option<&'a s
     view.known_region_id_at(at.x, at.y)
 }
 
+fn partners(view: &PlayerView) -> impl Iterator<Item = &VisibleEntityView> {
+    view.visible_objectives
+        .iter()
+        .chain(&view.allied_entities)
+        .chain(&view.own_entities)
+        .filter(move |e| live(e) && partner(view, e))
+}
+
+// One extra flag needs another detachment even if the shortcut looks cheap.
+fn exposure(steps: u32, districts: &[String]) -> u32 {
+    steps + 8 * districts.len().saturating_sub(2) as u32
+}
+
+fn funded(view: &PlayerView, order: &SimCommand) -> bool {
+    let SimCommand::Build {
+        building_def_id, ..
+    } = order
+    else {
+        return false;
+    };
+    let depot = &view.resolved_defs[building_def_id];
+    let Some(cost) = depot.cost.as_ref() else {
+        return false;
+    };
+    let mut remaining = view.resources.clone();
+    crate::economy::spend(&mut remaining, cost);
+    view.own_entities.iter().any(|e| {
+        live(e)
+            && (tagged(view, &e.def_id, "trade")
+                || e.production_queue
+                    .iter()
+                    .any(|item| tagged(view, &item.id, "trade")))
+    }) || caravan_for(view, building_def_id, &remaining, false).is_some()
+}
+
 impl Routes {
     // Losing a market or an intervening district invalidates the cached plan
     // immediately. A remembered neutral post is a valid partner until disproved.
@@ -40,17 +78,8 @@ impl Routes {
                 .iter()
                 .any(|r| &r.id == id && road::guardable(view, r))
         }) && view.own_entities.iter().any(|e| {
-            e.id == path.pair.0
-                && live(e)
-                && tile(e) == lane.markets[0]
-                && tagged(view, &e.def_id, "market")
-        }) && view
-            .visible_objectives
-            .iter()
-            .chain(&view.allied_entities)
-            .any(|e| {
-                e.id == path.pair.1 && live(e) && tile(e) == lane.markets[1] && partner(view, e)
-            })
+            e.id == path.pair.0 && live(e) && tile(e) == lane.markets[0] && origin(view, e)
+        }) && partners(view).any(|e| e.id == path.pair.1 && tile(e) == lane.markets[1])
     }
 
     pub(in super::super) fn in_service(&self, view: &PlayerView) -> bool {
@@ -71,30 +100,34 @@ impl Routes {
         home: &[&VisibleEntityView],
         commands: &mut Vec<SimCommand>,
     ) -> bool {
+        self.watch.expire(view.tick);
+        if self.in_service(view) {
+            // A completed or outbound run is better evidence than a fresh
+            // path around today's crowd. Watch still checks its real progress.
+            return true;
+        }
         if view.tick < self.next_survey && (self.lane.is_none() || self.current_passage(view)) {
             return self.lane.is_some();
         }
         self.next_survey = view.tick.saturating_add(30 * SIM_TPS);
         let regions = view.regions.as_deref().unwrap_or_default();
-        let partners = view
-            .visible_objectives
-            .iter()
-            .chain(&view.allied_entities)
-            .filter(|e| live(e) && partner(view, e))
+        let partners: Vec<_> = partners(view)
             .filter_map(|e| {
                 let id = district(view, e)?;
                 let end = regions
                     .iter()
                     .find(|r| r.id == id && road::guardable(view, r))?;
                 Some((e, end))
-            });
+            })
+            .collect();
         let mut best = None;
-        for (remote, end) in partners.clone() {
+        for &(remote, end) in &partners {
             for source in home {
                 let Some(start) = district(view, source) else {
                     continue;
                 };
                 if start == end.id
+                    || self.watch.tracks_failed_route(source.id, remote.id)
                     || distance(&point(source), &point(remote)) < TRADE_RANGE.pow(2)
                     || !regions
                         .iter()
@@ -107,64 +140,97 @@ impl Routes {
                     markets: [tile(source), tile(remote)],
                 };
                 if let Some(path) = public_path::survey(view, source, remote) {
-                    // Prefer a usable alternative over a stalled route. Keep the
-                    // old lane if all candidates failed so review can expire its ban.
-                    let active = self.carts.values().any(|pair| *pair == path.pair);
-                    let failed = self.watch.tracks_failed_route(source.id, remote.id);
-                    let key = (failed, !active, path.steps, path.districts.len(), path.pair);
+                    let key = (exposure(path.steps, &path.districts), path.steps, path.pair);
                     if best.as_ref().is_none_or(|(old, _, _)| key < *old) {
                         best = Some((key, lane, path));
                     }
                 }
             }
         }
-        let (lane, passage) = best.map(|(_, lane, path)| (lane, path)).unzip();
-        if self.lane.as_ref().map(|l| &l.regions) != lane.as_ref().map(|l| &l.regions) {
-            self.watch = Default::default();
+        let existing = best.as_ref().map(|(key, _, _)| key.0);
+        if !partners.is_empty()
+            && existing.is_none_or(|cost| cost > 30)
+            && self.prepare_depot(view, &partners, existing, commands)
+        {
+            best = None;
         }
+        let (lane, passage) = best.map(|(_, lane, path)| (lane, path)).unzip();
         if self.passage.as_ref().map(|p| p.pair) != passage.as_ref().map(|p| p.pair) {
+            self.watch.clear_assignments();
             self.carts.clear();
             self.staging = None;
         }
         self.lane = lane;
         self.passage = passage;
-        if self.lane.is_some() {
-            return true;
-        }
-        if commands.iter().any(|order| {
-            matches!(
-                order,
-                SimCommand::Build { .. } | SimCommand::AdvanceAge { .. }
-            )
-        }) {
-            return false;
-        }
+        self.lane.is_some()
+    }
+
+    fn prepare_depot(
+        &mut self,
+        view: &PlayerView,
+        partners: &[(&VisibleEntityView, &RegionView)],
+        existing: Option<u32>,
+        commands: &mut Vec<SimCommand>,
+    ) -> bool {
         let repairs = self.construction.upkeep(view);
         if !repairs.is_empty() {
             commands.extend(repairs);
-            return false;
+            return true;
         }
         if view
             .own_entities
             .iter()
-            .any(|e| !e.is_complete && e.hp > 0 && tagged(view, &e.def_id, "market"))
+            .any(|e| !e.is_complete && e.hp > 0 && origin(view, e))
+        {
+            return true;
+        }
+        if !self.construction.can_expand_public(view)
+            || self.staging.is_some()
+            || commands.iter().any(|order| {
+                matches!(
+                    order,
+                    SimCommand::Build { .. } | SimCommand::AdvanceAge { .. }
+                )
+            })
         {
             return false;
         }
-        for (remote, end) in partners {
-            for start in regions {
-                if start.id != end.id
-                    && road::guardable(view, start)
-                    && let Some(lane) = road::survey(view, start, end)
-                    && let Some(order) = market::outpost(view, &lane, remote, &self.construction)
-                    && public_path::can_connect(view, &order, remote)
+        let mut best = None;
+        for &(remote, end) in partners {
+            if end.capture.as_ref().is_some_and(|c| c.contested) {
+                continue;
+            }
+            for start in view.regions.iter().flatten() {
+                if start.id == end.id
+                    || !road::guardable(view, start)
+                    || start.capture.as_ref().is_some_and(|c| c.contested)
                 {
-                    self.construction.started(view, &order);
-                    commands.push(order);
-                    return false;
+                    continue;
+                }
+                let Some(lane) = road::survey(view, start, end) else {
+                    continue;
+                };
+                let Some(order) = market::outpost(view, &lane, remote, &self.construction) else {
+                    continue;
+                };
+                if funded(view, &order)
+                    && let Some((steps, districts)) = public_path::connection(view, &order, remote)
+                {
+                    let score = exposure(steps, &districts);
+                    // Don't spend a second market to save only a few steps.
+                    if existing.is_none_or(|old| score + 12 <= old)
+                        && best.as_ref().is_none_or(|(old, _)| score < *old)
+                    {
+                        best = Some((score, order));
+                    }
                 }
             }
         }
-        false
+        let Some((_, order)) = best else {
+            return false;
+        };
+        self.construction.start_public(view, &order);
+        commands.push(order);
+        true
     }
 }

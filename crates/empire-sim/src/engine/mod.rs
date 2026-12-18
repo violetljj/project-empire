@@ -25,12 +25,14 @@ mod interaction;
 mod kits;
 mod lifecycle;
 mod motion_hash;
+pub(crate) mod muster;
 mod orders;
 mod power;
 mod transport;
 pub use interaction::{can_interact, interaction_path};
 mod replay;
 pub use replay::{open_replay, play_replay};
+pub mod plots;
 mod resolve;
 mod roster;
 pub(crate) use resolve::round_content_value;
@@ -176,6 +178,7 @@ pub struct Engine {
     world: World,
     systems: Vec<Box<dyn TickSystem>>,
     controllers: BTreeMap<i32, Box<dyn SeatController>>,
+    recording_version: &'static str,
     command_log: Vec<TickCommandBundle>,
     checksums: Vec<ReplayChecksum>,
     last_recorded: Vec<SimCommand>,
@@ -186,6 +189,7 @@ impl Engine {
         let world = setup::assemble(registry, config)?;
         let checkpoint = hash::state_hash(&world);
         Ok(Self {
+            recording_version: replay::version(world.config.ruleset),
             world,
             systems: Vec::new(),
             controllers: BTreeMap::new(),
@@ -435,6 +439,11 @@ impl Engine {
                 garrison::step(&mut self.world);
             }
             self.phase::<PROFILED>(p, &mut observe_stage);
+            if p == Phase::Regiments {
+                for order in crate::regiments::cohesion::fallbacks(&self.world) {
+                    self.dispatch_order(&order);
+                }
+            }
             if matches!(
                 p,
                 Phase::BeforeCombat | Phase::Regiments | Phase::ObserveTick
@@ -530,7 +539,7 @@ impl Engine {
         ReplayDocument {
             ruleset: cfg.ruleset,
             format_version: 1,
-            simulation_version: Some("m24".into()),
+            simulation_version: Some(self.recording_version.into()),
             seed: cfg.seed,
             pack_ids: w.registry.pack_ids().to_vec(),
             map_template_id: w.map.template_id.clone(),

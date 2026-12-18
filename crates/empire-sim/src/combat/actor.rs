@@ -15,6 +15,7 @@ use empire_contracts::generated::{
 pub struct CombatSystem {
     pub(super) frame: CombatFrame,
     pub(super) feedback: Feedback,
+    pending_turns: Vec<(u32, i32)>,
     turret_research: Vec<u32>,
     wildlife: super::wildlife::Wildlife,
 }
@@ -84,6 +85,13 @@ impl CombatSystem {
             let id = self.frame.actors[index];
             let intent = intents.get(index).and_then(|slot| slot.as_ref());
             self.step_actor(world, id, intent);
+        }
+        // Melee evaluates flanks and bracing *before* recording damage. Publish
+        // turns together so a later striker cannot see an earlier one's new front.
+        for (id, facing) in self.pending_turns.drain(..) {
+            if let Some(unit) = world.entities.get_mut(id) {
+                unit.facing_milli_deg = facing;
+            }
         }
         super::hit::settle_regiment_impacts(world, &mut self.frame, &mut self.feedback);
     }
@@ -157,11 +165,11 @@ impl CombatSystem {
         if !may_act(entity) {
             return;
         }
-        if crate::regiments::battle::blocked(world, id) {
-            crate::regiments::battle::halt(world.entities.get_mut(id).expect("combat actor"));
+        let turret = entity.turret_upgrade.is_some() && entity.stance != CombatStance::NoAttack;
+        if crate::regiments::battle::interrupt(world, id) {
             return;
         }
-        if entity.turret_upgrade.is_some() && entity.stance != CombatStance::NoAttack {
+        if turret {
             self.step_turret(world, id);
         }
         let entity = world
@@ -336,13 +344,33 @@ impl CombatSystem {
             }
             return;
         }
+        let aim = if weapon.projectile_speed_milli_per_tick <= 0
+            && let Some(target) = target.filter(|e| e.footprint_tiles_x.is_some())
+        {
+            let td = world.get_def_for_entity(target);
+            crate::nav::frontage::contact(
+                &point(entity),
+                &aim,
+                super::frame::footprint(target, td),
+                &td.footprint,
+            )
+            .unwrap_or(aim)
+        } else {
+            aim
+        };
         let needs_unpack = weapon.requires_unpacked;
+        let simultaneous = mobile && crate::regiments::cohesion::enabled(world);
         let entity = world.entities.get_mut(id).expect("combat actor is present");
         if mobile {
             entity.replace_waypoints(Vec::new());
         }
         entity.action = Action::Attacking;
-        entity.facing_milli_deg = atan2_milli_deg(aim.y - entity.y, aim.x - entity.x);
+        let facing = atan2_milli_deg(aim.y - entity.y, aim.x - entity.x);
+        if !simultaneous {
+            entity.facing_milli_deg = facing;
+        } else if entity.facing_milli_deg != facing {
+            self.pending_turns.push((id, facing));
+        }
         if (needs_unpack && !ready_to_fire(entity, world.tick)) || entity.attack_cooldown_ticks > 0
         {
             return;

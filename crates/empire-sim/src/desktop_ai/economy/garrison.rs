@@ -110,7 +110,7 @@ impl Defense {
             if diplomacy
                 && let Some(offers) = &hud.subvert
                 && let Some(rule) = &rules.subvert
-                && let Some(order) = self.subversion.order(view, offers, rule)
+                && let Some(order) = self.subversion.order(view, offers, rule, commands)
             {
                 extra.push(order);
             }

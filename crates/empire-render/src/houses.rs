@@ -1,7 +1,7 @@
 //! House tiers (TASK-249 part 1): a house shows the level the resident city gives it.
 //!
-//! Tier 1 is the cottage or small ger, tier 2 the existing house models (three variants for the
-//! west), tier 3 the two-storey house or the great ger with its horse-tail standard. The tier comes
+//! Tier 1 is the cottage or small ger, tier 2 the neighbourhood's trades and homes,
+//! tier 3 the two-storey house or the great ger with its horse-tail standard. The tier comes
 //! from the host's city view, which covers the local seat's own houses; anyone else's house, and a
 //! house the city has not ranked, keeps the tier-2 model. A missing tier model falls back to tier 2.
 use bevy::prelude::*;
@@ -13,22 +13,49 @@ use super::actors::{v2_exists, ActorMark};
 use super::feedback::BuildingModel;
 use super::lab::Team;
 
+mod borough;
+
 /// What a house actor currently shows: its owner's architecture, the tier, and the model path.
 #[derive(Component)]
 pub(super) struct HouseLook {
     pub style: String,
     pub tier: Option<i32>,
+    pub lot: u32,
     pub path: String,
 }
 
-/// The model for a house of this style at this tier, varied per entity id at tier 2.
-pub(super) fn model(style: &str, tier: Option<i32>, id: u32) -> Option<String> {
+impl HouseLook {
+    /// Lateral threshold offset, in milli-tiles, of the mesh actually on screen.
+    pub(super) fn door_milli(&self) -> i16 {
+        borough::door_milli(self)
+    }
+
+    pub(super) fn height_scale(&self) -> f32 {
+        borough::height_scale(self)
+    }
+}
+
+/// Stagger four two-tile bays across successive streets. Keep the trade and
+/// the small variation in roof height independent of the order of construction.
+pub(super) fn house_address(x: i32, z: i32) -> u32 {
+    let row = z.div_euclid(2000).rem_euclid(4) as usize;
+    let bay = (x.div_euclid(2000) + [0, 2, 3, 1][row]).rem_euclid(4) as u32;
+    let hash = (x as u32).wrapping_mul(0x9e37_79b9) ^ (z as u32).wrapping_mul(0x85eb_ca6b);
+    bay + 4 * ((hash ^ (hash >> 16)) % 5)
+}
+
+/// A three-tile market and the one across the lane occupy different bays.
+pub(super) fn address(x: i32, z: i32) -> u32 {
+    (x.div_euclid(3000) + 2 * z.div_euclid(3000) + 3).rem_euclid(5) as u32
+}
+
+pub(super) fn model(style: &str, tier: Option<i32>, id: u32, lot: u32) -> Option<String> {
     let path = |name: String| format!("models/v2/v2_{name}.glb");
     let base = path(format!("house_{style}"));
     let tiered = match tier {
         Some(1) => Some(path(format!("house_{style}_tier1"))),
         Some(3) => Some(path(format!("house_{style}_tier3"))),
-        _ => match id % 3 {
+        _ => match borough::middle(style, id, lot) {
             0 => None,
             k => Some(path(format!("house_{style}_v{}", k + 1))),
         },
@@ -53,20 +80,31 @@ pub(super) fn retier(
             continue;
         }
         look.tier = tier;
-        let Some(path) = model(&look.style, tier, mark.id) else { continue };
+        let Some(path) = model(&look.style, tier, mark.id, look.lot) else { continue };
         if path == look.path {
             continue;
         }
-        replace(&mut commands, &assets, &teams, root, &mut building, &path);
         look.path = path;
+        replace(&mut commands, &assets, &teams, root, &mut building, &look.path, look.height_scale());
         info!(target: "empire_client::render::houses", "houses: {} now tier {:?}", mark.id, tier);
     }
 }
 
-fn replace(commands: &mut Commands, assets: &AssetServer, teams: &Query<&Team>, root: Entity, building: &mut BuildingModel, path: &str) {
+fn replace(
+    commands: &mut Commands,
+    assets: &AssetServer,
+    teams: &Query<&Team>,
+    root: Entity,
+    building: &mut BuildingModel,
+    path: &str,
+    rise: f32,
+) {
     let team = teams.get(building.model).ok().map(|t| t.0);
     commands.entity(building.model).despawn();
-    let fresh = commands.spawn((WorldAssetRoot(assets.load(GltfAssetLabel::Scene(0).from_asset(path.to_owned()))), Transform::IDENTITY)).id();
+    let fresh = commands.spawn((
+        WorldAssetRoot(assets.load(GltfAssetLabel::Scene(0).from_asset(path.to_owned()))),
+        Transform::from_scale(Vec3::new(1., rise, 1.)),
+    )).id();
     if let Some(team) = team {
         commands.entity(fresh).insert(Team(team));
     }
@@ -118,7 +156,7 @@ pub(super) fn advance_halls(
         hall.age = view.age;
         let path = hall_path(&hall.style, hall.age);
         if path != hall.path {
-            replace(&mut commands, &assets, &teams, root, &mut building, &path);
+            replace(&mut commands, &assets, &teams, root, &mut building, &path, 1.);
             hall.path = path;
         }
     }

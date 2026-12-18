@@ -1,7 +1,8 @@
 use std::collections::BTreeMap;
 
 use empire_contracts::generated::{
-    EntityActionState as Action, EntityKind, ResourceType, SimCommand, SimCommandMarketTradeAction,
+    EntityActionState as Action, EntityDef, EntityKind, ResourceType, RulesetId, SimCommand,
+    SimCommandMarketTradeAction,
 };
 
 use crate::{
@@ -21,12 +22,33 @@ use super::{
 
 const MIN_ROUTE_SQUARED: u128 = 8000 * 8000;
 
+#[cfg(test)]
+mod post_tests;
+
+/// A trading post remains a destination after it changes hands. Ownership
+/// and alliances are checked separately, not inferred from its original tags.
+pub fn is_trade_post(def: &EntityDef) -> bool {
+    def.is_trade_waystation == Some(true) || has_tag(def, "neutral_market")
+}
+
+/// Some waystations also carry the market tag, but only a regular market
+/// can originate a desktop route.
+pub(crate) fn is_trade_origin(def: &EntityDef) -> bool {
+    def.kind == EntityKind::Building && has_tag(def, "market") && !is_trade_post(def)
+}
+
 pub(super) fn complete(entity: &Entity) -> bool {
     entity.is_complete && entity.action != Action::Dead
 }
 
-fn is_market(world: &World, entity: &Entity) -> bool {
-    complete(entity) && has_tag(world.get_def_for_entity(entity), "market")
+fn home_market(world: &World, entity: &Entity) -> bool {
+    let def = world.get_def_for_entity(entity);
+    complete(entity)
+        && if world.config.ruleset == Some(RulesetId::DesktopV1) {
+            is_trade_origin(def)
+        } else {
+            def.kind == EntityKind::Building && has_tag(def, "market")
+        }
 }
 
 fn reachable_market(world: &World, owner: i32, entity: &Entity, home: Option<u32>) -> bool {
@@ -35,15 +57,17 @@ fn reachable_market(world: &World, owner: i32, entity: &Entity, home: Option<u32
     }
     let def = world.get_def_for_entity(entity);
     if entity.owner_id == owner {
-        def.building_aura
-            .as_ref()
-            .is_some_and(|aura| aura.is_domestic_trade_hub == Some(true))
-            || is_market(world, entity)
+        world.config.ruleset == Some(RulesetId::DesktopV1) && is_trade_post(def)
+            || def
+                .building_aura
+                .as_ref()
+                .is_some_and(|aura| aura.is_domestic_trade_hub == Some(true))
+            || has_tag(def, "market")
                 && crate::mechanics::network::domestic_route(world, owner, entity.id, home)
     } else if entity.owner_id == -1 {
-        def.is_trade_waystation == Some(true) || has_tag(def, "neutral_market")
+        is_trade_post(def)
     } else {
-        is_market(world, entity) && world.mutually_allied(owner, entity.owner_id)
+        has_tag(def, "market") && world.mutually_allied(owner, entity.owner_id)
     }
 }
 
@@ -54,8 +78,7 @@ fn trade_homes<'a>(
 ) -> impl Iterator<Item = &'a Entity> {
     world.entities.iter().filter(move |entity| {
         entity.owner_id == owner
-            && is_market(world, entity)
-            && world.get_def_for_entity(entity).kind == EntityKind::Building
+            && home_market(world, entity)
             && distance_sq(&point(entity), &point(remote)) >= MIN_ROUTE_SQUARED
             && reachable_market(world, owner, remote, Some(entity.id))
     })
@@ -202,7 +225,7 @@ fn step_cart(world: &mut World, id: u32, bonuses: &BTreeMap<u32, i32>) {
         return cancel_trade(world, id);
     };
     if home.owner_id != owner_id
-        || !is_market(world, home)
+        || !home_market(world, home)
         || distance_sq(&point(home), &point(remote)) < MIN_ROUTE_SQUARED
         || !reachable_market(world, owner_id, remote, Some(home.id))
     {
@@ -256,6 +279,7 @@ fn step_cart(world: &mut World, id: u32, bonuses: &BTreeMap<u32, i32>) {
             .resources;
         *resource_mut(stock, kind) += amount;
         stock.food += food;
+        super::residents::Residents::settle_market(world, id, amount);
     }
     let cart = world.entities.get_mut(id).expect("cart exists");
     cart.trade_gold_carried = new_cargo;

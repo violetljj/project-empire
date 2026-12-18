@@ -456,6 +456,26 @@ fn apply_impact(
     if target.hp > 0 {
         react_to_hit(world, frame, &hit);
     } else {
+        if world.regiments.is_some()
+            && owner >= 0
+            && kind == EntityKind::Unit
+            && world
+                .players
+                .get(&hit.owner_id)
+                .is_some_and(|p| p.stance(owner) == DiplomaticStance::Enemy)
+        {
+            let threat = hit
+                .source_id
+                .and_then(|id| world.entities.get(id))
+                .filter(|e| {
+                    e.owner_id == hit.owner_id
+                        && !inside_garrison(e)
+                        && world.is_visible(owner, milli_to_tile(e.x), milli_to_tile(e.y))
+                        && frame.can_see_stealth(world, owner, e)
+                })
+                .map(|e| (e.x, e.y));
+            crate::regiments::cohesion::casualty(world, hit.target_id, threat);
+        }
         finish_casualty(world, frame, &hit);
     }
 }

@@ -4,6 +4,7 @@
 use bevy::asset::RenderAssetUsages;
 use bevy::mesh::{Indices, PrimitiveTopology};
 use bevy::prelude::*;
+use super::Plot;
 
 // Linear albedos: aged chestnut uprights, freshly split boards and warm limestone.
 const OAK: Vec3 = Vec3::new(0.190, 0.084, 0.035);
@@ -14,30 +15,42 @@ const STONE: Vec3 = Vec3::new(0.409, 0.345, 0.255);
 const RISE: f32 = 0.76;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd)]
+enum Layout {
+    Solid,
+    Field,
+    Arcade,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd)]
 pub(crate) struct Lift {
     eighths: u16,
     levels: u8,
     finishing: bool,
-    field: bool,
+    layout: Layout,
 }
 
 impl Lift {
-    pub(super) fn at(half: f32, height: f32, progress: f32, field: bool) -> Self {
+    pub(super) fn at(half: f32, height: f32, progress: f32, plot: &Plot) -> Self {
         // Quantise the reusable frame, never the building. A roof or spire does not
         // require an entire extra storey of staging.
         let limit = (height * 0.78 / RISE).round().clamp(1.0, 7.0);
+        let layout = if plot.field() { Layout::Field } else if plot.through() { Layout::Arcade } else { Layout::Solid };
         Self {
             eighths: (half * 8.0).round().max(4.0) as u16,
-            levels: if field { 0 } else { (limit * ((progress - 0.14) / 0.68).clamp(0.0, 1.0)).ceil() as u8 },
+            levels: if layout == Layout::Field { 0 } else { (limit * ((progress - 0.14) / 0.68).clamp(0.0, 1.0)).ceil() as u8 },
             finishing: progress > 0.9,
-            field,
+            layout,
         }
     }
 
     pub(super) fn mesh(self) -> Mesh {
         let mut yard = Yard::default();
         let r = self.eighths as f32 / 8.0 + 0.045;
-        if self.field {
+        if self.layout == Layout::Arcade {
+            yard.arcade(self.levels, self.finishing);
+            return yard.finish();
+        }
+        if self.layout == Layout::Field {
             yard.plot(r, self.finishing);
             return yard.finish();
         }
@@ -145,6 +158,50 @@ struct Yard {
 }
 
 impl Yard {
+    // Two independent staging runs in one cached mesh. Like other courts
+    // the parent scales local Z to 3/4 depth and supplies the quarter turn.
+    fn arcade(&mut self, levels: u8, finishing: bool) {
+        let deck = RISE * f32::from(levels);
+        for side in [-1.0_f32, 1.] {
+            let p = |x, y, z| Vec3::new(side * x, y, z);
+            for z in [-1.88, 1.88] {
+                for x in [1.07, 1.93] {
+                    self.block(p(x, 0.054, z), 0.124, 0.108, 0.15, SLATE);
+                    self.beam(p(x, 0., z), p(x, deck + 0.31, z), 0.078, OAK);
+                    self.block(p(x, deck + 0.22, z), 0.111, 0.055, 0.111, ROPE);
+                }
+                if levels == 0 {
+                    self.block(p(1.5, 0.09, z * 0.962), 0.76, 0.18, 0.239, STONE);
+                }
+                for i in 0..levels {
+                    let top = RISE * f32::from(i + 1) - 0.051;
+                    let lean = if i.is_multiple_of(2) { 0.43 } else { -0.43 };
+                    self.beam(p(1.07, top, z), p(1.93, top, z), 0.066, BOARD);
+                    self.beam(p(1.5 - lean, top - 0.632, z), p(1.5 + lean, top, z), 0.041, OAK);
+                }
+            }
+            for x in [1.07, 1.93] {
+                self.beam(p(x, deck + 0.22, -1.88), p(x, deck + 0.22, 1.88), 0.038, BOARD);
+            }
+            if levels == 0 {
+                for i in 0..3 {
+                    self.block(p(1.63, 0.044 + 0.088 * i as f32, -0.27), 0.32, 0.085, 2.29 - 0.13 * i as f32, BOARD);
+                }
+            } else {
+                for x in [1.255, 1.413] {
+                    self.board(p(x, deck, -1.93), p(x, deck, 1.93), 0.15, 0.053, BOARD);
+                }
+            }
+        }
+        // Lay the lintels only once their lower edges clear the 2.23 m carriageway.
+        if levels >= 3 && !finishing {
+            for z in [-1.88, 1.88] {
+                self.block(Vec3::new(0., deck, z), 2.51, 0.078, 0.136, OAK);
+                self.block(Vec3::new(0., deck + 0.22, z), 2.17, 0.031, 0.038, ROPE);
+            }
+        }
+    }
+
     // A farmer strings out the plot, not a mason's gallery. Keep the entrance
     // open and the furrows under the growing crop readable from either side.
     fn plot(&mut self, r: f32, finishing: bool) {
@@ -334,7 +391,8 @@ mod tests {
 
     #[test]
     fn staging_rises_in_lifts_then_loses_the_derrick() {
-        let at = |progress| Lift::at(1.5, 3.2, progress, false);
+        let plot = Plot::new("house", 0, 1, 1.5);
+        let at = |progress| Lift::at(1.5, 3.2, progress, &plot);
         let top = |progress| {
             let bounds = at(progress).mesh().get_aabb().unwrap();
             assert!((bounds.center.y - bounds.half_extents.y).abs() < 0.01);
@@ -344,8 +402,9 @@ mod tests {
         assert!(top(0.0) < top(0.3));
         assert!(top(0.3) < top(0.85));
         assert!(top(0.85) > top(0.95));
-        let farm = Lift::at(1.5, 3.2, 0.85, true);
-        assert_eq!(farm, Lift::at(1.5, 1.8, 0.25, true));
+        let plot = Plot::new("farm", 0, 1, 1.5);
+        let farm = Lift::at(1.5, 3.2, 0.85, &plot);
+        assert_eq!(farm, Lift::at(1.5, 1.8, 0.25, &plot));
         let bounds = farm.mesh().get_aabb().unwrap();
         assert!(bounds.center.y + bounds.half_extents.y < 0.5);
     }

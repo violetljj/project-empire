@@ -15,6 +15,10 @@ use crate::nav::{
 };
 use crate::rules::{ability_effects, edict_effects};
 
+mod relief;
+#[cfg(test)]
+mod tests;
+
 pub(super) struct AgentSetup {
     pub a: OrcaAgent,
     pub profile: TravelProfile<'static>,
@@ -66,15 +70,26 @@ pub(super) fn prepare_body(
         speed = 0;
         m.exit = None;
     } else {
-        if m.revision != revision
-            && (m.exit.is_some() || sweep_changed(&world.nav, m.revision, &pos, &pos, p.radius))
-        {
+        let changed = m.revision != revision
+            && (m.exit.is_some() || sweep_changed(&world.nav, m.revision, &pos, &pos, p.radius));
+        // Contact clipping can strand two residents aiming at one exit
+        // forever, even in a loaded game. Recheck only stalled exits, in
+        // staggered slots, without waiting for terrain to change.
+        let retry = world.nav.street_traffic
+            && m.exit.is_some()
+            && world.tick.saturating_sub(m.last_travel) >= 8
+            && world.tick.wrapping_add(id).is_multiple_of(8);
+        if changed || retry {
             m.parked_failures = 0;
-            m.exit = if clear_sweep(&world.nav, &pos, &pos, p) {
-                None
-            } else {
-                exit_point(&world.nav, &pos, p, |_| true)
-            };
+            if clear_sweep(&world.nav, &pos, &pos, p) {
+                m.exit = None;
+            } else if world.nav.street_traffic
+                && let Some(goal) = relief::exit(world, spatial, e, &pos, p)
+            {
+                m.exit = Some(goal);
+            } else if changed {
+                m.exit = exit_point(&world.nav, &pos, p, |_| true);
+            }
         } else if e.action == Action::Idle && e.waypoints.is_empty() && m.job_id.is_none() {
             m.revision = revision;
         }
@@ -159,6 +174,19 @@ fn effective_speed(world: &World, e: &Entity, def: &EntityDef, base: i32, edict:
     (i64::from(speed) * multiplier / 100).min(i64::from(i32::MAX)) as i32
 }
 
+// A failed march can be left without a head until the next map edit. Only
+// outstanding movement orders qualify, not ranks holding a slot or a pursuit.
+pub(super) fn stranded_march(world: &World, march: &MarchPlanner, e: &Entity) -> bool {
+    world.nav.street_traffic
+        && e.action == Action::Moving
+        && e.waypoints.is_empty()
+        && e.target_entity_id.is_none()
+        && march.orders.get(&e.id).is_some_and(|o| {
+            o.after_passage.is_none()
+                && sq(&position(e), &o.goal) > i128::from(o.profile.radius.max(160)).pow(2)
+        })
+}
+
 fn prepare_route(
     world: &mut World,
     march: &mut MarchPlanner,
@@ -183,8 +211,11 @@ fn prepare_route(
         if let Some(route) = march.continue_march(&world.nav, id, &pos, !e.waypoints.is_empty()) {
             resume = Some(route);
         }
+        let retry = resume.is_none()
+            && tick.wrapping_add(id).is_multiple_of(48)
+            && stranded_march(world, march, e);
         if let Some(order) = march.orders.get(&id)
-            && (order.revision as i32 != revision || m.engaged)
+            && (order.revision as i32 != revision || m.engaged || retry)
         {
             let invalid = e.waypoints.first().is_none_or(|head| {
                 sweep_changed(&world.nav, order.revision as i32, &pos, head, p.radius)
@@ -192,6 +223,9 @@ fn prepare_route(
             });
             if m.engaged || invalid {
                 resume = march.refresh(&world.nav, id, &pos);
+                if retry && resume.as_ref().is_some_and(Vec::is_empty) {
+                    resume = None;
+                }
             }
             if let Some(order) = march.orders.get_mut(&id) {
                 order.revision = revision as u32;

@@ -26,6 +26,9 @@ pub struct VisibleEntityView {
     pub garrisoned_ids: Vec<u32>,
     pub footprint_tiles_x: Option<i32>,
     pub footprint_tiles_y: Option<i32>,
+    /// Current observation only. Old scout reports are not a live street map.
+    #[serde(skip)]
+    pub(crate) open_passage: bool,
     pub carry_type: Option<ResourceType>,
     pub carry_amount: i32,
     pub garrison_count: usize,
@@ -50,7 +53,7 @@ pub struct VisibleEntityView {
     pub rally_target_entity_id: Option<u32>,
 }
 impl VisibleEntityView {
-    pub(super) fn observe(e: &Entity, own: bool) -> Self {
+    pub(super) fn observe(e: &Entity, own: bool, open_passage: bool) -> Self {
         Self {
             id: e.id,
             regiment_id: None,
@@ -83,6 +86,7 @@ impl VisibleEntityView {
             },
             footprint_tiles_x: e.footprint_tiles_x,
             footprint_tiles_y: e.footprint_tiles_y,
+            open_passage,
             carry_type: own.then_some(e.carry_type).flatten(),
             carry_amount: if own { e.carry_amount } else { 0 },
             garrison_count: e.garrisoned_ids.len(),

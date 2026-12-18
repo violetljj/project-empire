@@ -1,15 +1,27 @@
-use super::{Group, distance, point};
-use crate::{desktop_ai::coordinator::hegemony::soldier, engine::PlayerView};
+use super::super::{
+    objectives::{capture, realm_holds},
+    soldier,
+};
+use super::{BTreeSet, EntityActionState, Group, distance, point, tagged};
+use crate::engine::PlayerView;
+
+impl Group<'_> {
+    pub(super) fn siege(&self, view: &PlayerView) -> bool {
+        view.own_entities
+            .binary_search_by_key(&self.members[0], |e| e.id)
+            .is_ok_and(|i| tagged(view, &view.own_entities[i].def_id, "siege"))
+    }
+}
 
 pub(super) fn collect<'a>(
     view: &'a PlayerView,
     split_for_trade: bool,
-    reserved: &std::collections::BTreeSet<u32>,
+    reserved: &BTreeSet<u32>,
 ) -> Vec<Group<'a>> {
     let own = |id: u32| {
         view.own_entities
             .binary_search_by_key(&id, |actor| actor.id)
-            .is_ok()
+            .is_ok_and(|i| soldier(view, &view.own_entities[i]))
     };
     let mut groups: Vec<_> = view
         .regiments
@@ -34,14 +46,45 @@ pub(super) fn collect<'a>(
     let spare = view.own_entities.iter().filter(|actor| {
         actor.regiment_id.is_none() && soldier(view, actor) && !reserved.contains(&actor.id)
     });
+    // Keep one stationary loose sentry per held flag out of passing bands.
+    // Never split a real regiment, even if only one member is on the marker.
+    let mut posts = BTreeSet::new();
+    let mut sentries = BTreeSet::new();
+    if split_for_trade {
+        for actor in spare
+            .clone()
+            .filter(|e| e.action != EntityActionState::Moving && !tagged(view, &e.def_id, "siege"))
+        {
+            let at = point(actor);
+            if let Some(region) = view.regions.iter().flatten().find(|r| {
+                !posts.contains(r.id.as_str())
+                    && realm_holds(view, r)
+                    && distance(&at, &capture(r)) <= 5500_i64.pow(2)
+                    && view.known_region_id_at(at.x.div_euclid(1000), at.y.div_euclid(1000))
+                        == Some(r.id.as_str())
+            }) {
+                posts.insert(region.id.as_str());
+                sentries.insert(actor.id);
+                groups.push(Group {
+                    members: vec![actor.id],
+                    at,
+                    formation: None,
+                    regiment: None,
+                });
+            }
+        }
+    }
     let regiments = groups.len();
-    for actor in spare {
+    for actor in spare.filter(|e| !sentries.contains(&e.id)) {
         let at = point(actor);
+        let siege = tagged(view, &actor.def_id, "siege");
         if let Some(group) = groups[regiments..].iter_mut().find(|group| {
             // A levy on the other bank is not a reinforcement already here.
             // Keep real regiments intact and form local bands only for loose troops.
             let limit = if split_for_trade { 4 } else { 10 };
-            group.members.len() < limit && distance(&group.at, &at) <= 7_000_i64.pow(2)
+            group.members.len() < limit
+                && distance(&group.at, &at) <= 7_000_i64.pow(2)
+                && group.siege(view) == siege
         }) {
             group.members.push(actor.id);
         } else {

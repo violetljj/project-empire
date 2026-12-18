@@ -180,7 +180,7 @@ impl<'a> Frame<'a> {
         let state = self
             .native
             .and_then(|player| find_native(player, view.id))
-            .map(ActorState::Native)
+            .map(|entity| ActorState::Native(entity, self.view))
             .or_else(|| {
                 self.snapshot.and_then(|snapshot| {
                     let index = snapshot
@@ -198,7 +198,7 @@ impl<'a> Frame<'a> {
                     .map_or("", String::as_str)
             },
             |entity| match entity {
-                ActorState::Native(entity) => entity.def_id.as_str(),
+                ActorState::Native(entity, _) => entity.def_id.as_str(),
                 ActorState::Browser(entity) => entity.def_id.as_str(),
             },
         );

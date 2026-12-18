@@ -175,8 +175,7 @@
   }
   #minimap-panel .map-lens.reading { opacity: 1; }
   @media (prefers-reduced-motion: no-preference) {
-    #minimap-panel .map-lens { transition: opacity .12s; }
-    #minimap-panel .map-lens.reading { transition-delay: .13s; }
+    #minimap-panel .map-lens { transition: opacity .06s; }
   }
 }
 #map-name span { display: none; }

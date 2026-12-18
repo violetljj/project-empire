@@ -1,4 +1,9 @@
-use std::collections::{BTreeMap, BTreeSet};
+mod release;
+#[cfg(test)]
+mod tests;
+
+use release::{dismiss, update_refuges};
+use std::collections::BTreeMap;
 
 use empire_contracts::generated::{
     DiplomaticStance, EntityActionState as Action, EntityKind, Vec2i,
@@ -28,6 +33,7 @@ pub(super) struct ShelterSettings {
     pub calm: u32,
     pub danger: i32,
     pub release: i32,
+    pub check_posts: bool,
     pub search: i32,
 }
 
@@ -220,40 +226,6 @@ pub(super) fn town_bell(world: &mut World, workers: &mut Workers, owner: i32, id
     }
 }
 
-fn dismiss(world: &mut World, workers: &mut Workers, owner: i32, host: u32, refuge: &mut Refuge) {
-    let selected: BTreeSet<_> = refuge.members.iter().copied().collect();
-    if world
-        .entities
-        .get(host)
-        .is_some_and(|host| host.owner_id == owner)
-    {
-        world.release_garrison(host, Some(&selected));
-    }
-    refuge.members.retain(|&id| {
-        let Some(worker) = world.entities.get_mut(id) else {
-            return false;
-        };
-        if worker.garrisoned_in_id == Some(host) {
-            return true;
-        }
-        if worker.owner_id != owner || worker.action == Action::Dead {
-            return false;
-        }
-        let en_route = worker
-            .garrison_order
-            .is_some_and(|(building, _)| building == host);
-        if en_route {
-            worker.garrison_order = None;
-        }
-        if en_route || (worker.garrisoned_in_id.is_none() && worker.action == Action::Idle) {
-            restore_job(world, workers, id);
-        } else {
-            worker.saved_job = None;
-        }
-        false
-    });
-}
-
 pub(super) fn toggle(world: &mut World, workers: &mut Workers, player: i32, enabled: bool) {
     let Some(owner) = world.players.get_mut(&player) else {
         return;
@@ -300,12 +272,21 @@ fn refresh_threats(world: &World, threats: &mut Vec<u32>) {
 
 fn danger(world: &World, threats: &[u32], owner: i32, at: &Vec2i, radius: i32) -> bool {
     let radius_sq = u128::from(radius.unsigned_abs()).pow(2);
+    visible_threat(world, threats, owner, |p| distance_sq(at, p) <= radius_sq)
+}
+
+fn visible_threat(
+    world: &World,
+    threats: &[u32],
+    owner: i32,
+    in_range: impl Fn(&Vec2i) -> bool,
+) -> bool {
     threats.iter().any(|&id| {
         let enemy = world
             .entities
             .get(id)
             .expect("shelter threat retains its ID");
-        distance_sq(at, &point(enemy)) <= radius_sq
+        in_range(&point(enemy))
             && world.players.contains_key(&enemy.owner_id)
             && world.players[&owner].stance(enemy.owner_id) == DiplomaticStance::Enemy
             && complete(enemy)
@@ -313,55 +294,6 @@ fn danger(world: &World, threats: &[u32], owner: i32, at: &Vec2i, radius: i32) -
             && world.is_visible(owner, milli_to_tile(enemy.x), milli_to_tile(enemy.y))
             && is_entity_visible(world, owner, enemy)
     })
-}
-
-fn update_refuges(
-    world: &mut World,
-    workers: &mut Workers,
-    player: i32,
-    watch: &mut ShelterWatch,
-    settings: ShelterSettings,
-    threats: &[u32],
-) {
-    watch.refuges.retain_mut(|(id, refuge)| {
-        let Some(host) = world
-            .entities
-            .get(*id)
-            .filter(|host| complete(host) && host.owner_id == player)
-        else {
-            dismiss(world, workers, player, *id, refuge);
-            return !refuge.members.is_empty();
-        };
-        let ring = host.town_bell_active;
-        let position = point(host);
-        refuge.members.retain(|&member| {
-            let Some(worker) = world.entities.get_mut(member) else {
-                return false;
-            };
-            if worker.garrisoned_in_id == Some(*id)
-                || worker.garrison_order.is_some_and(|(host, _)| host == *id)
-            {
-                return true;
-            }
-            if worker.owner_id == player && worker.saved_job.is_some() {
-                if worker.action == Action::Idle && worker.garrisoned_in_id.is_none() {
-                    restore_job(world, workers, member);
-                } else {
-                    worker.saved_job = None;
-                }
-            }
-            false
-        });
-        if ring || danger(world, threats, player, &position, settings.release) {
-            refuge.safe_since = None;
-        } else {
-            let safe = *refuge.safe_since.get_or_insert(world.tick);
-            if world.tick - safe >= settings.calm {
-                dismiss(world, workers, player, *id, refuge);
-            }
-        }
-        !refuge.members.is_empty()
-    });
 }
 
 fn find_refuges(
@@ -480,6 +412,7 @@ pub(super) fn step(world: &mut World, workers: &mut Workers, threats: &mut Vec<u
             calm: SHELTER_CALM,
             danger: 5_000,
             release: 12_000,
+            check_posts: false,
             search: 14_000,
         },
         |city| city.shelter_settings(),

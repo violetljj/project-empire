@@ -1,9 +1,18 @@
-use std::collections::BTreeMap;
+use std::{
+    collections::BTreeMap,
+    sync::{Arc, Weak},
+};
 
 use empire_contracts::generated::{EntityKind, Vec2i};
 use glam::{IVec2, Mat4, Vec2, Vec3};
 
-use crate::{runner::EntityView, view::ViewSample};
+use super::frame::Frame;
+use crate::{
+    runner::{EntityView, WorldView},
+    view::ViewSample,
+};
+
+mod arcade;
 
 pub(super) const MILLI_PER_TILE: f32 = 1_000.0;
 const PICK_CELL_TILES: f32 = 4.0;
@@ -127,10 +136,17 @@ impl PickShape {
     fn bounds(self, root: Vec3, radius_milli: i32) -> Bounds {
         let radius = (radius_milli as f32 / MILLI_PER_TILE).max(0.18);
         let size = if self.kind == EntityKind::Building {
+            // The selection radius describes a court's longest side. Do
+            // not let its short front steal clicks from the adjoining lane.
+            let floor = if self.width_tiles != self.height_tiles && !self.gate {
+                0.0
+            } else {
+                radius
+            };
             Vec3::new(
-                (self.width_tiles as f32 * 0.5).max(radius),
+                (self.width_tiles as f32 * 0.5).max(floor),
                 2.0,
-                (self.height_tiles as f32 * 0.5).max(radius),
+                (self.height_tiles as f32 * 0.5).max(floor),
             )
         } else {
             Vec3::new(radius, (radius * 2.0).max(0.95), radius)
@@ -148,6 +164,27 @@ struct PickItem {
     previous: Vec3,
     shape: PickShape,
     radius_milli: i32,
+    arcade: bool,
+    court_progress: u16,
+}
+
+impl PickItem {
+    fn bounds(&self, root: Vec3) -> Bounds {
+        let mut bounds = if self.arcade {
+            arcade::bounds(root, self.shape)
+        } else {
+            self.shape.bounds(root, self.radius_milli)
+        };
+        if self.court_progress < 1000 {
+            // The first course is visible immediately. Approximate the
+            // renderer's cut using the low end of the eight model heights
+            // (4.51–4.76 for streets, 3.33–3.89 for closed courts).
+            let peak = if self.arcade { 4.5 } else { 3.3 };
+            let cut = 0.08 + (peak - 0.08) * f32::from(self.court_progress) / MILLI_PER_TILE;
+            bounds.max.y = bounds.max.y.min(root.y + cut);
+        }
+        bounds
+    }
 }
 
 #[derive(Default)]
@@ -155,6 +192,8 @@ pub struct PickGrid {
     items: Vec<PickItem>,
     buckets: BTreeMap<(i32, i32), Vec<usize>>,
     bounds: Option<Bounds>,
+    // Do not pin the publication: the host recycles its entity buffers.
+    street_view: Option<Weak<WorldView>>,
 }
 
 impl PickGrid {
@@ -166,6 +205,7 @@ impl PickGrid {
         self.items.clear();
         self.buckets.clear();
         self.bounds = None;
+        self.street_view = None;
         let mut previous = sample.previous.entities.iter().peekable();
         for entity in &sample.current.entities {
             while previous.peek().is_some_and(|prior| prior.id < entity.id) {
@@ -179,9 +219,22 @@ impl PickGrid {
                 .peek()
                 .filter(|prior| prior.id == entity.id)
                 .map_or(current, |prior| world_position(prior));
-            let swept = shape
-                .bounds(prior, entity.radius_milli)
-                .union(shape.bounds(current, entity.radius_milli));
+            let item = PickItem {
+                id: entity.id,
+                current,
+                previous: prior,
+                shape,
+                radius_milli: entity.radius_milli,
+                arcade: entity.look.passage(),
+                court_progress: match (entity.look, entity.build_permille) {
+                    (crate::runner::ActorLook::Court { .. }, Some(p)) => p.clamp(0, 1000) as u16,
+                    _ => 1000,
+                },
+            };
+            let swept = item.bounds(prior).union(item.bounds(current));
+            if item.arcade && self.street_view.is_none() {
+                self.street_view = Some(Arc::downgrade(&sample.current));
+            }
             self.bounds = Some(self.bounds.map_or(swept, |bounds| bounds.union(swept)));
             let (min, max) = (cell(swept.min), cell(swept.max));
             for z in min.y..=max.y {
@@ -192,13 +245,7 @@ impl PickGrid {
                         .push(self.items.len());
                 }
             }
-            self.items.push(PickItem {
-                id: entity.id,
-                current,
-                previous: prior,
-                shape,
-                radius_milli: entity.radius_milli,
-            });
+            self.items.push(item);
         }
     }
 
@@ -208,30 +255,84 @@ impl PickGrid {
         let b = cell(ray.get_point(last));
         let min = a.min(b);
         let max = a.max(b);
-        let mut nearest: Option<(f32, u32)> = None;
-        let mut gate: Option<(f32, u32)> = None;
+        let mut nearest = None;
+        let mut gate = None;
+        let mut ground = None;
         for z in min.y..=max.y {
             for (_, indices) in self.buckets.range((z, min.x)..=(z, max.x)) {
                 for &index in indices {
                     let item = &self.items[index];
                     let root = item.previous.lerp(item.current, alpha);
-                    let Some((distance, _)) = item.shape.bounds(root, item.radius_milli).hit(ray)
-                    else {
+                    let bounds = item.bounds(root);
+                    let Some((mut distance, _)) = bounds.hit(ray) else {
                         continue;
                     };
+                    if item.arcade {
+                        // Resolve terrain once only for rays entering a gallery.
+                        let at = *ground.get_or_insert_with(|| {
+                            let view = self.street_view.as_ref()?.upgrade()?;
+                            Frame::new(&view, &super::BattlefieldContext::default())
+                                .terrain_hit(ray)
+                        });
+                        let Some(contact) = arcade::contact(bounds, ray, at) else {
+                            continue;
+                        };
+                        distance = contact;
+                    }
                     let hit = if item.shape.gate {
                         &mut gate
                     } else {
                         &mut nearest
                     };
-                    if hit.is_none_or(|prior| (distance, item.id) < prior) {
-                        *hit = Some((distance, item.id));
+                    let candidate = (distance, item.id, index);
+                    if hit.is_none_or(|prior| candidate < prior) {
+                        *hit = Some(candidate);
                     }
                 }
             }
         }
         // A wide gate under a unit does not steal the click from the unit.
-        nearest.or(gate).map(|(_, id)| id)
+        let (_, id, index) = nearest.or(gate)?;
+        let hit = &self.items[index];
+        if hit.arcade {
+            let lot = hit.bounds(hit.previous.lerp(hit.current, alpha));
+            if let Some(traveller) = self.traveller(lot, ray, alpha) {
+                return Some(traveller);
+            }
+        }
+        Some(id)
+    }
+
+    // An angled ray can meet the upper floor before it meets the cart and
+    // land beyond the road. Revisit just the few buckets inside this hall;
+    // nothing behind a solid building is eligible for this exception.
+    fn traveller(&self, lot: Bounds, ray: ViewRay, alpha: f32) -> Option<u32> {
+        let (lo, hi) = (cell(lot.min), cell(lot.max));
+        let mut best = None;
+        for z in lo.y..=hi.y {
+            for (_, occupants) in self.buckets.range((z, lo.x)..=(z, hi.x)) {
+                for &index in occupants {
+                    let actor = &self.items[index];
+                    if actor.shape.kind != EntityKind::Unit {
+                        continue;
+                    }
+                    let feet = actor.previous.lerp(actor.current, alpha);
+                    if !arcade::passage(lot, feet) {
+                        continue;
+                    }
+                    let bounds = actor.bounds(feet);
+                    let centre = (bounds.min + bounds.max) * 0.5;
+                    let depth = (centre - ray.origin).dot(ray.direction);
+                    let miss = ray.get_point(depth).distance_squared(centre);
+                    let reach = (bounds.max.x - feet.x).min(0.25);
+                    let candidate = (miss, depth, actor.id);
+                    if depth >= 0. && miss <= reach * reach && best.is_none_or(|b| candidate < b) {
+                        best = Some(candidate);
+                    }
+                }
+            }
+        }
+        best.map(|(_, _, id)| id)
     }
 }
 
@@ -301,4 +402,29 @@ pub fn plane_hit(ray: ViewRay, elevation: f32) -> Option<Vec3> {
     }
     let distance = (elevation - ray.origin.y) / ray.direction.y;
     (distance >= 0.0).then(|| ray.get_point(distance))
+}
+
+#[test]
+fn ordered_courts_do_not_claim_the_adjacent_half_tile() {
+    for (w, h, normal) in [(4, 3, Vec3::Z), (3, 4, Vec3::X)] {
+        let shape = PickShape {
+            kind: EntityKind::Building,
+            width_tiles: w,
+            height_tiles: h,
+            gate: false,
+        };
+        let cast = |shape: PickShape, d: f32| {
+            let ray = ViewRay::new(normal * d + Vec3::Y * 3., Vec3::NEG_Y);
+            shape.bounds(Vec3::ZERO, 2000).hit(ray).is_some()
+        };
+        assert!(cast(shape, 1.49));
+        assert!(!cast(shape, 1.51));
+        assert!(cast(
+            PickShape {
+                gate: true,
+                ..shape
+            },
+            1.51
+        ));
+    }
 }

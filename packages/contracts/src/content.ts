@@ -133,6 +133,10 @@ export const EntityDefSchema = z.object({
     passabilityMask: z.number().int().min(0),
     blocksMovement: z.boolean().default(false),
     isGate: z.boolean().default(false),
+    /** Fixed plot with a second, quarter-turned orientation. No extra cost or span upgrades. */
+    quarterTurn: z.boolean().optional(),
+    /** Alternative frontage with two one-tile wings enclosing a public street. */
+    arcadeWidth: z.number().int().min(3).max(16).optional(),
     placementRule: z.enum(['land', 'coastal', 'shore_land']).optional(),
     variableSpan: z
       .object({

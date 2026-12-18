@@ -1,6 +1,7 @@
 // Desktop battlefield HUD binding (TASK-242). The markup and styles are the browser client's battlefield
 // HUD, ported; this script fills them from DesktopHudState, following packages/client/src/app
 // (hud-controller.ts, selection-panel.ts, command-card.ts) for structure, classes and wording.
+import { observeHitRegions } from './hit-regions.js';
 import { createChronicle } from './chronicle.js';
 import { engraving } from './engraving.js';
 import { effigy } from './portraits.js';
@@ -145,22 +146,28 @@ let state = null;
 const nameOf = id => state?.names?.[id] ?? id;
 
 const setDial = mountDial($('match-clock'));
-function renderTopBar() {
+function renderTopBar(previous) {
   const r = state.resources ?? {};
-  for (const k of ['food', 'wood', 'gold', 'stone']) tickValue($(`res-${k}`), r[k] ?? 0);
+  for (const k of ['food', 'wood', 'gold', 'stone']) {
+    if (!previous || previous.resources?.[k] !== r[k]) tickValue($(`res-${k}`), r[k] ?? 0);
+  }
   tickValue($('res-pop'), state.population, `${state.population} / ${state.populationCap}`);
   const remaining = state.populationCap - state.population;
   const pop = $('res-pop').closest('.population');
   pop.classList.toggle('capped', remaining <= 0);
   pop.classList.toggle('near-cap', remaining > 0 && remaining <= 2);
   put($('age-badge'), `${AGE_ROMAN[state.age] ?? 'Ⅰ'} ${AGE_ZH[state.age] ?? state.age}`);
-  const ageIndex = AGE_ORDER.indexOf(state.age);
-  document.querySelectorAll('#age-pips > i').forEach((pip, i) => pip.classList.toggle('on', i <= ageIndex));
+  if (!previous || previous.age !== state.age) {
+    const ageIndex = AGE_ORDER.indexOf(state.age);
+    document.querySelectorAll('#age-pips > i').forEach((pip, i) => pip.classList.toggle('on', i <= ageIndex));
+  }
   put($('civ-badge'), civName(state));
   const s = Math.floor((state.tick ?? 0) / SIM_TPS);
-  setDial(s);
-  put($('match-clock'), `${String(Math.floor(s / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`);
-  renderSpeed();
+  if (!previous || Math.floor((previous.tick ?? 0) / SIM_TPS) !== s) {
+    setDial(s);
+    put($('match-clock'), `${String(Math.floor(s / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`);
+  }
+  if (!previous || previous.speed !== state.speed || previous.paused !== state.paused) renderSpeed();
 }
 
 // ── Match speed (old HUD index.html speed-group): pause left of the crown, the live speed right of it ──
@@ -185,13 +192,12 @@ function renderSpeed() {
 function tickValue(el, value, text = String(value)) {
   const prev = el.dataset.value;
   if (prev !== undefined && Number(prev) !== value) {
-    el.classList.remove('tick-up', 'tick-down');
-    void el.offsetWidth;
-    el.classList.add(value > Number(prev) ? 'tick-up' : 'tick-down');
+    const from = value > Number(prev) ? 'var(--emerald)' : 'var(--crimson)';
+    pulse(el, { color: [from, 'var(--ui-ink)'] }, 800, 'ease-out');
     const cell = el.closest('[data-res-cell]');
     if (value < Number(prev) && cell && cell.dataset.resCell !== 'pop') debit(cell, Number(prev) - value);
   }
-  el.dataset.value = String(value);
+  if (prev !== String(value)) el.dataset.value = String(value);
   put(el, text);
 }
 
@@ -205,11 +211,20 @@ function debit(cell, amount) {
   setTimeout(() => ghost.remove(), 2000);
   cell.append(ghost);
 }
-// Restarts a one-shot animation class on an element that is already showing it.
-function replay(el, cls) {
-  el.classList.remove(cls);
-  void el.offsetWidth;
-  el.classList.add(cls);
+// Restart only the feedback we own. Reading offsetWidth between successive
+// counter writes used to force layout once per resource, then again on selection.
+const pulses = new WeakMap();
+const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)');
+function pulse(el, frames, duration, easing = 'cubic-bezier(.2,.8,.2,1)') {
+  pulses.get(el)?.cancel();
+  if (!host || reduceMotion.matches || document.documentElement.dataset.motion === 'reduced') return;
+  const animation = el.animate(frames, { duration, easing });
+  pulses.set(el, animation);
+}
+function revealSelection() {
+  for (const panel of $('orders-dock').children) {
+    if (panel.matches('section:not([hidden])')) pulse(panel, { opacity: [.82, 1] }, 75);
+  }
 }
 
 // A single own unit's figures (selection-panel.ts stat chips): attack, range for missile troops, armour
@@ -252,9 +267,10 @@ let singleId;
 function renderSelection() {
   const panel = $('selection-panel');
   const sel = state.selection ?? [];
+  if (!sel.length && panel.hidden) return;
   const previous = singleId;
   singleId = sel.length === 1 ? sel[0].entityId : undefined;
-  panel.hidden = sel.length === 0;
+  if (panel.hidden !== !sel.length) panel.hidden = !sel.length;
   if (singleId !== previous) panel.tabIndex = singleId != null && sel[0].kind === 'unit' ? 0 : -1;
   if (sel.length < 2) roster.clear();
   if (!sel.length) return;
@@ -265,15 +281,16 @@ function renderSelection() {
   const producing = (state.actions ?? []).some(a => a.kind === 'train' || a.kind === 'research' || a.kind === 'build');
   $('orders-dock').classList.toggle('production-orders', producing);
   if (sel.length === 1) {
-    if (singleId !== previous) replay($('orders-dock'), 'swap');
-    $('sel-inspector').dataset.kind = first.kind;
+    if (singleId !== previous) revealSelection();
+    if ($('sel-inspector').dataset.kind !== first.kind) $('sel-inspector').dataset.kind = first.kind;
     const own = first.ownerId === state.playerId;
     const camp = first.camp;
     const name = nameOf(camp?.buildingDefId ?? first.defId);
     put($('sel-title'), name);
     $('sel-title').parentElement.classList.toggle('long-name', name.length > 4 && !camp);
     put($('sel-sub'), !own ? '敌方' : camp ? CAMP_STAGE[camp.phase] : '');
-    $('sel-sub').className = `faction-badge ${own ? 'ally' : 'enemy'}`;
+    const faction = `faction-badge ${own ? 'ally' : 'enemy'}`;
+    if ($('sel-sub').className !== faction) $('sel-sub').className = faction;
     const hp = pct(first.hpPermille);
     const tone = hp > 55 ? '' : hp > 28 ? 'warn' : 'crit';
     const health = first.kind === 'building'
@@ -285,13 +302,14 @@ function renderSelection() {
       <div class="sel-portrait-frame">${camp ? portrait(camp.buildingDefId, 'building') : portrait(first.defId, first.kind)}</div>
       <div class="sel-detail-col">${health}<div class="sel-stat-grid">${statChips(state.inspect, camp && camp.phase !== 'packing')}</div>${building}${camp ? campLine(camp, own) : ''}${city.dossier(first, state)}</div>
       ${state.inspect ? unitOrder(state.inspect) : ''}`);
-    renderQueue();
+    if (state.productionQueue?.length || queueOwner !== null) renderQueue();
   } else {
     delete $('sel-inspector').dataset.kind;
     putHtml($('sel-inspector'), '');
     putHtml($('sel-queue'), '');
+    queueOwner = null;
     // A casualty within the same squads shouldn't make the dock fade or jump.
-    if (roster.render(state)) replay($('orders-dock'), 'swap');
+    if (roster.render(state)) revealSelection();
   }
 }
 
@@ -337,16 +355,30 @@ let queueOwner = null;
 const BUILD_PAGES = [['eco', '经济', 'ecoTab', '经济建筑'], ['tech', '科技', 'techTab', '科技与信仰建筑'],
   ['mil', '军事', 'milTab', '军事训练建筑'], ['def', '防御', 'shield', '城防与防御工事'], ['civ', '本国', 'regent', '本国特色建筑']];
 let buildPage = 'eco';
+let pageList, activePage;
 const buildPageOf = a => state.buildPages?.[a.id.slice(6)] ?? 'eco';
 function buildTabs(actions) {
   const present = new Set(actions.filter(a => a.kind === 'build').map(buildPageOf));
   const pages = BUILD_PAGES.filter(([id]) => present.has(id));
   const tabs = $('vil-build-tabs');
-  tabs.hidden = pages.length < 2;
+  if (tabs.hidden !== (pages.length < 2)) tabs.hidden = pages.length < 2;
   if (!pages.length) return null;
   if (!present.has(buildPage)) buildPage = pages[0][0];
-  putHtml(tabs, pages.map(([id, label, icon, tip]) => `<button type="button" class="cmd-seg-btn${id === buildPage ? ' active' : ''}"
-    data-build-page="${id}" aria-pressed="${id === buildPage}" title="${tip}（B 切换）">${hudIcon(icon)}<span>${label}</span></button>`).join(''));
+  const key = pages.map(([id]) => id).join('/');
+  if (key !== pageList) {
+    pageList = key;
+    activePage = null;
+    tabs.innerHTML = pages.map(([id, label, icon, tip]) => `<button type="button" class="cmd-seg-btn"
+      data-build-page="${id}" title="${tip}（B 切换）">${hudIcon(icon)}<span>${label}</span></button>`).join('');
+  }
+  if (activePage !== buildPage) {
+    activePage = buildPage;
+    for (const button of tabs.children) {
+      const selected = button.dataset.buildPage === buildPage;
+      button.classList.toggle('active', selected);
+      button.setAttribute('aria-pressed', String(selected));
+    }
+  }
   return buildPage;
 }
 function cycleBuildPage() {
@@ -377,6 +409,46 @@ function renderCommands() {
   const tiles = actions.filter(a => a.kind !== 'advance_age' && a.kind !== 'build');
   if (ages.length) tiles.push({ age: true, kind: 'advance_age', ...ageTile(ages) });
   tiles.sort((a, b) => (GROUP[a.kind] ?? 3) - (GROUP[b.kind] ?? 3));
+  const replaced = updateDeck(sites, tiles);
+  if (tipButton && replaced) {
+    const next = card.querySelector('.build-site:hover');
+    if (next && next.dataset.id === tipButton.dataset.id) {
+      tipButton = next;
+      next.setAttribute('aria-describedby', tooltip.id);
+    } else hideTip();
+  }
+  // Even with stable controls, quotes and the open chooser depend on current
+  // prices, requirements, research and our progress towards victory.
+  if (tipButton) showTip(tipButton);
+  if (!$('age-chooser').hidden) {
+    if (ages.length) renderAgeChooser();
+    else closeAgeChooser();
+  }
+}
+
+// Keep a live button under the pointer through stock and hotkey changes.
+// A different action or a different order always rebuilds the bindings.
+let deck;
+function updateDeck(sites, tiles) {
+  const items = sites.concat(tiles);
+  if (deck && deck.civ === state.civId && deck.age === state.age && deck.items.length === items.length &&
+      items.every((a, i) => {
+        const old = deck.items[i];
+        return old.id === a.id && old.kind === a.kind && old.label === a.label && old.target === a.target && old.age === a.age;
+      })) {
+    items.forEach((a, i) => {
+      const old = deck.items[i], button = deck.buttons[i];
+      if (old.enabled !== a.enabled || old.hotkey !== a.hotkey) {
+        if (a.enabled) button.removeAttribute('aria-disabled');
+        else button.setAttribute('aria-disabled', 'true');
+        if (a.enabled && a.hotkey) button.setAttribute('aria-keyshortcuts', a.hotkey);
+        else button.removeAttribute('aria-keyshortcuts');
+      }
+      if (i >= sites.length) button.classList.toggle('cant-afford', !affordable(a.cost, state.resources));
+    });
+    deck.items = items;
+    return false;
+  }
   const panel = $('command-panel');
   panel.hidden = tiles.length + sites.length === 0;
   panel.classList.toggle('settlement', sites.length > 0);
@@ -405,19 +477,10 @@ function renderCommands() {
       ${key}${a.enabled ? '' : ' aria-disabled="true"'}${a.hotkey && a.enabled ? ` aria-keyshortcuts="${esc(a.hotkey)}"` : ''} aria-label="${esc(a.label)}">
       <span class="cmd-icon-frame">${a.age ? subjectIcon('age', a.target) : commandIcon(a)}</span><span class="cmd-btn-title">${esc(a.label.replace(/^(建造|训练|研究|晋升)(?=.)/, '').replace(/^设置集结点$/, '集结点'))}</span>${mechanicCaption(a) ? `<span class="cmd-caption" aria-hidden="true">${mechanicCaption(a)}</span>` : ''}</button>`;
   }).join('');
-  const replaced = putHtml(card, street(sites, state, esc) + orders);
-  if (tipButton && replaced) {
-    // Affordability can change under a stationary pointer. Keep the quote
-    // for the same building only, never for a new lot in its old position.
-    const next = card.querySelector('.build-site:hover');
-    if (next && next.dataset.id === tipButton.dataset.id) {
-      tipButton = next;
-      next.setAttribute('aria-describedby', tooltip.id);
-    } else hideTip();
-  }
-  if (tipButton) showTip(tipButton);
-  if (!ages.length) closeAgeChooser();
-  else if (!$('age-chooser').hidden) renderAgeChooser();
+  card.innerHTML = street(sites, state, esc) + orders;
+  deck = { items, civ: state.civId, age: state.age, buttons: card.querySelectorAll('.build-site, .cmd-btn') };
+  scheduleRegions();
+  return true;
 }
 
 // The age tile stands for all the ways to the next age: one price, enabled when any of them is.
@@ -482,11 +545,12 @@ function showTip(button) {
   }
   const build = action.kind === 'build';
   tooltip.classList.toggle('estimate', build);
-  const content = build ? estimate.quote(action, state.resources) : orderTip(action);
+  const content = build ? estimate.quote(action, state) : orderTip(action);
   const changed = putHtml(tooltip, content);
   if (!changed && !moved) return;
   tooltip.classList.remove('hidden');
-  placeAbove(tooltip, button, card);
+  // With a selection, the category row can sit below the street instead of above it.
+  placeAbove(tooltip, button, card, $('vil-build-tabs'));
 }
 function orderTip(action) {
   const effect = action.kind === 'research' && book.description(commandSubject(action)?.id);
@@ -498,24 +562,35 @@ function orderTip(action) {
   return `<strong>${esc(action.label)}${price ? '' : key}</strong>${description}${why}${cost}`;
 }
 // Keep the centre of a preview on the button even as its text changes.
-function placeAbove(panel, button, row) {
+function placeAbove(panel, button, ...rows) {
   const anchor = button.getBoundingClientRect();
-  const x = (anchor.left + anchor.width / 2) / fieldScale - panel.offsetWidth / 2;
-  const y = row.getBoundingClientRect().top / fieldScale - panel.offsetHeight - 10;
-  panel.style.left = Math.max(8, Math.min(innerWidth / fieldScale - panel.offsetWidth - 8, x)) + 'px';
+  const width = panel.offsetWidth;
+  const x = (anchor.left + anchor.width / 2) / fieldScale - width / 2;
+  const top = Math.min(...rows.filter(row => !row.hidden).map(row => row.getBoundingClientRect().top));
+  const y = top / fieldScale - panel.offsetHeight - 10;
+  panel.style.left = Math.max(8, Math.min(innerWidth / fieldScale - width - 8, x)) + 'px';
   panel.style.top = Math.max(8, y) + 'px';
 }
 const card = $('command-grid');
 const estimate = createEstimate({ card, hudIcon, esc, refresh: showTip });
-card.addEventListener('mouseover', e => {
+// WebView can hold a normal mouseover for a compositor frame. Use the
+// earliest hit for the quote, never for orders. One render per button edge,
+// not per sample (including travel across the SVG inside a single button).
+let overTile;
+function followTip(e) {
+  if (e.buttons) return;
   const button = e.target.closest('.cmd-btn, .build-site');
+  if (button === overTile) return;
+  overTile = button;
   if (button) showTip(button); else hideTip();
-});
+}
+card.addEventListener('pointerrawupdate', followTip, { passive: true });
+card.addEventListener('mouseover', followTip);
 card.addEventListener('focusin', e => {
   if (e.target.matches(':is(.cmd-btn, .build-site):focus-visible')) showTip(e.target);
 });
 card.addEventListener('focusout', hideTip);
-card.addEventListener('mouseleave', hideTip);
+card.addEventListener('mouseleave', () => { overTile = null; hideTip(); });
 window.addEventListener('blur', hideTip);
 window.addEventListener('resize', hideTip);
 document.addEventListener('keydown', e => { if (e.key === 'Escape') hideTip(); });
@@ -528,7 +603,9 @@ const onOrder = e => {
   if (!button || button.getAttribute('aria-disabled') === 'true') return;
   if (button.matches('.build-site')) hideTip();
   send({ type: 'action', actionId: button.dataset.id });
-  if (button.classList.contains('cmd-btn')) replay(button, 'flash');
+  if (button.matches('.cmd-btn, .build-site')) pulse(button, [
+    { transform: 'scale(.97)', boxShadow: 'inset 0 0 0 1px var(--gold-hi)' }, { transform: 'none' },
+  ], 125);
   if (button.closest('#age-chooser')) closeAgeChooser();
 };
 $('orders-dock').addEventListener('click', onOrder);
@@ -552,8 +629,9 @@ citizens.addEventListener('focusout', e => {
 
 function renderIdle() {
   const rail = $('idle-rail');
-  rail.hidden = !state.idle;
-  population.tabIndex = rail.hidden ? -1 : 0;
+  if (rail.hidden !== !state.idle) rail.hidden = !state.idle;
+  const tabIndex = rail.hidden ? -1 : 0;
+  if (population.tabIndex !== tabIndex) population.tabIndex = tabIndex;
   if (!state.idle) return;
   for (const [id, count] of [['vil', state.idle.villagers], ['mil', state.idle.military]]) {
     const button = $(`btn-idle-${id}`);
@@ -561,7 +639,8 @@ function renderIdle() {
     put($(`idle-${id}-count`), String(count));
     button.classList.toggle('has-idle', count > 0);
     button.toggleAttribute('disabled', !action?.enabled);
-    button.title = `${button.getAttribute('aria-label')} · 当前空闲 ${count}${action?.hotkey ? ` (${action.hotkey})` : ''}`;
+    const title = `${button.getAttribute('aria-label')} · 当前空闲 ${count}${action?.hotkey ? ` (${action.hotkey})` : ''}`;
+    if (button.title !== title) button.title = title;
   }
 }
 
@@ -575,26 +654,25 @@ function drawMarquee(rect) {
   box.hidden = false;
 }
 
-// ── Hit regions: the top bar and the order dock, whatever their current size ───────────────────────
-function publish() {
-  const rects = [...document.querySelectorAll('.hit')].map(el => el.getBoundingClientRect())
-    .filter(r => r.width > 0 && r.height > 0)
-    .map(r => [r.left, r.top, r.right, r.bottom].map(v => Math.round(v * devicePixelRatio)));
-  send({ type: 'regions', rects });
-}
-new ResizeObserver(publish).observe(document.body);
-document.querySelectorAll('.hit').forEach(el => new ResizeObserver(publish).observe(el));
-
-const chronicle = createChronicle({ put, putHtml, onOrder, tps: SIM_TPS, onLayout: () => requestAnimationFrame(publish) });
+const { scheduleRegions, refreshRegions } = observeHitRegions(send);
+const chronicle = createChronicle({ put, putHtml, onOrder, tps: SIM_TPS, onLayout: scheduleRegions });
 const court = createCourt({ ages: AGE_ORDER, roman: AGE_ROMAN, names: AGE_ZH });
 const book = createIndex({ send, esc, hudIcon, subjectIcon, costHtml, ages: AGE_ORDER, names: AGE_ZH,
-  roman: AGE_ROMAN, tps: SIM_TPS, live: !!host, onLayout: () => requestAnimationFrame(publish) });
+  roman: AGE_ROMAN, tps: SIM_TPS, live: !!host, onLayout: scheduleRegions });
 
 function render(next) {
+  const previous = state;
+  const reset = !previous || next.playerId !== previous.playerId || next.civId !== previous.civId
+    || next.tick < previous.tick || next.matchEnded !== previous.matchEnded;
+  if (reset && previous) {
+    hideTip();
+    closeAgeChooser();
+    deck = undefined;
+  }
   court.render(next, state);
   book.render(next, state);
   state = next;
-  renderTopBar();
+  renderTopBar(previous);
   renderSelection();
   renderCommands();
   renderIdle();
@@ -607,20 +685,20 @@ function render(next) {
   mechanics.render(state);
   realm.render(state);
   minimap.setRegions(state.regions);
-  requestAnimationFrame(publish);
+  if (reset) refreshRegions();
 }
 
 for (const k of ['food', 'wood', 'gold', 'stone', 'pop']) $(`ico-${k}`).innerHTML = hudIcon(k);
 const city = createCity({ hudIcon, esc, put, putHtml, send });
 const roster = createRoster({ hudIcon, portrait, nameOf, esc, put, putHtml, send, resources: RESOURCE_ZH });
 const forecast = createForecast({ esc, putHtml });
-const hegemony = createHegemony({ esc, send, onLayout: () => requestAnimationFrame(publish) });
-const mechanics = createMechanics({ esc, send, onLayout: () => requestAnimationFrame(publish), icon: (set, name) => generated(set, name, 'hud-svg') });
-const diplomacy = createDiplomacy({ esc, send, onLayout: () => requestAnimationFrame(publish),
+const hegemony = createHegemony({ esc, send, onLayout: scheduleRegions });
+const mechanics = createMechanics({ esc, send, onLayout: scheduleRegions, icon: (set, name) => generated(set, name, 'hud-svg') });
+const diplomacy = createDiplomacy({ esc, send, onLayout: scheduleRegions,
   crest: civ => seal(civ, 32) });
-const realm = createRealm({ esc, send, onLayout: () => requestAnimationFrame(publish), icon: (set, name) => generated(set, name, 'hud-svg'),
+const realm = createRealm({ esc, send, onLayout: scheduleRegions, icon: (set, name) => generated(set, name, 'hud-svg'),
   crest: civ => seal(civ, 32) });
-const session = createSession({ hudIcon, esc, send, live: !!host, onLayout: () => requestAnimationFrame(publish) });
+const session = createSession({ hudIcon, esc, send, live: !!host, onLayout: scheduleRegions });
 $('ico-idle').innerHTML = hudIcon('idle');
 $('ico-idle-mil').innerHTML = hudIcon('sword');
 
@@ -638,6 +716,7 @@ if (host) {
       minimap.receive(e.data);
       // A generated map's name is an id and seed; the atlas then keeps its own title.
       if (e.data.type === 'map') {
+        refreshRegions();
         const name = /[一-鿿]/.test(e.data.name ?? '') ? e.data.name : '战场舆图';
         putHtml($('map-name'), esc(name).replace(/(\s+#\d+)$/, '<span>$1</span>'));
       }
@@ -665,6 +744,7 @@ if (host) {
   document.addEventListener('focusout', e => { if (typing(e.target) && !typing(e.relatedTarget)) send({ type: 'editing', active: false }); });
   // Tell the host this page is listening (a hot reload replaces the page mid-session).
   send({ type: 'ready' });
+  refreshRegions();
 } else {
   // Design review in a plain browser. `?bg=<image>` lays a battlefield shot under the HUD.
   const backdrop = new URLSearchParams(location.search).get('bg');
@@ -848,4 +928,3 @@ if (host) {
     memory: [], view: [100, 90, 300, 90, 330, 300, 70, 300] });
   minimap.setPlayer(0);
 }
-addEventListener('resize', publish);

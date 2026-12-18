@@ -1,4 +1,6 @@
-use empire_contracts::generated::{DiplomaticStance, EntityActionState as Action, SimCommand, Vec2i};
+use empire_contracts::generated::{
+    DiplomaticStance, EntityActionState as Action, SimCommand, Vec2i,
+};
 
 use super::{inside_garrison, is_entity_visible, point, tagged, treaty_protects};
 use crate::{
@@ -44,7 +46,8 @@ fn attack_target(world: &mut World, owner: i32, ids: &[u32], target_id: u32) {
     else {
         return;
     };
-    let prey = world.get_def_for_entity(target).wildlife_behavior.is_some();
+    let def = world.get_def_for_entity(target);
+    let prey = def.wildlife_behavior.is_some();
     if prey && (target.resource_felled || target.hp <= 0) {
         return;
     }
@@ -55,7 +58,9 @@ fn attack_target(world: &mut World, owner: i32, ids: &[u32], target_id: u32) {
     }
     let team = player.team;
     let aim = point(target);
-    let explicit = (stance == DiplomaticStance::Neutral || prey).then_some(target_id);
+    let explicit =
+        (stance == DiplomaticStance::Neutral || prey || super::targeting::herd_stock(world, def))
+            .then_some(target_id);
     for &id in ids {
         let Some(unit) = world.entities.get(id).filter(|unit| eligible(unit, owner)) else {
             continue;
@@ -74,7 +79,10 @@ fn attack_target(world: &mut World, owner: i32, ids: &[u32], target_id: u32) {
                 true,
             )
         });
-        let unit = world.entities.get_mut(id).expect("command recipient exists");
+        let unit = world
+            .entities
+            .get_mut(id)
+            .expect("command recipient exists");
         unit.cancel_march();
         unit.attack_ground_target = None;
         unit.explicit_attack_target_id = explicit;
@@ -88,7 +96,10 @@ fn attack_target(world: &mut World, owner: i32, ids: &[u32], target_id: u32) {
 }
 
 fn attack_ground(world: &mut World, owner: i32, ids: &[u32], aim: &Vec2i) {
-    if !world.nav.in_bounds(milli_to_tile(aim.x), milli_to_tile(aim.y)) {
+    if !world
+        .nav
+        .in_bounds(milli_to_tile(aim.x), milli_to_tile(aim.y))
+    {
         return;
     }
     for &id in ids {
@@ -107,7 +118,10 @@ fn attack_ground(world: &mut World, owner: i32, ids: &[u32], aim: &Vec2i) {
         {
             continue;
         }
-        let unit = world.entities.get_mut(id).expect("command recipient exists");
+        let unit = world
+            .entities
+            .get_mut(id)
+            .expect("command recipient exists");
         unit.cancel_march();
         unit.action = Action::Attacking;
         unit.attack_ground_target = Some(aim.clone());

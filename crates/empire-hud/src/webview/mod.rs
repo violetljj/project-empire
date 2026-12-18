@@ -5,17 +5,16 @@ mod bridge;
 mod chart;
 mod keeper;
 mod native;
+mod outgoing;
 mod pointer;
 mod reload;
 mod research;
 mod stress;
 
-use std::{
-    path::PathBuf,
-    time::{Duration, Instant},
-};
+use std::{path::PathBuf, time::Instant};
 
 use bevy::{
+    camera::CameraUpdateSystems,
     ecs::system::SystemParam,
     prelude::*,
     window::{MonitorSelection, PrimaryWindow, RawHandleWrapper, WindowMode},
@@ -27,25 +26,35 @@ use empire_client_core::{
     GraphicsQuality, HostRuntime, InputPresentation, LobbyCatalog, LobbyChoice, PlayerSettings,
     presentation::HudAudioCue,
 };
-use empire_input::{BattlefieldContext, BattlefieldFocus, BattlefieldInput, BattlefieldUiShortcut};
+use empire_host::runner::WorldView;
+use empire_input::{BattlefieldContext, BattlefieldFocus, BattlefieldInput};
 
 use self::{
     bridge::{CancelGate, HudMessage, HudState},
     native::{Active, Pending},
+    outgoing::Outbox,
     pointer::Rect,
 };
-
-const PUSH_INTERVAL: Duration = Duration::from_millis(100);
 
 pub(super) fn install(app: &mut App) {
     let enabled = empire_client_core::webview_hud_enabled();
     app.insert_resource(HudTelemetry::default())
         .insert_resource(PlayerSettings::saved())
-        .add_systems(Update, apply_display.run_if(resource_changed::<PlayerSettings>));
+        .add_systems(
+            Update,
+            apply_display.run_if(resource_changed::<PlayerSettings>),
+        );
     if enabled {
         app.add_message::<HudAudioCue>()
             .insert_non_send(Overlay::Waiting)
-            .add_systems(PreUpdate, pump);
+            .init_resource::<Outbox>()
+            .add_systems(PreUpdate, pump)
+            .add_systems(
+                PostUpdate,
+                outgoing::send
+                    .after(TransformSystems::Propagate)
+                    .after(CameraUpdateSystems),
+            );
     }
     if let Some(report) = std::env::var_os("EMPIRE_WEBVIEW2_STRESS") {
         stress::install(app, PathBuf::from(report));
@@ -83,8 +92,13 @@ struct Preferences<'w> {
 }
 
 /// Borderless fullscreen on the window's own monitor, or back to a window (audit 4 P1-12).
-fn apply_display(settings: Res<PlayerSettings>, mut window: Query<&mut Window, With<PrimaryWindow>>) {
-    let Ok(mut window) = window.single_mut() else { return };
+fn apply_display(
+    settings: Res<PlayerSettings>,
+    mut window: Query<&mut Window, With<PrimaryWindow>>,
+) {
+    let Ok(mut window) = window.single_mut() else {
+        return;
+    };
     let mode = if settings.fullscreen {
         WindowMode::BorderlessFullscreen(MonitorSelection::Current)
     } else {
@@ -107,24 +121,39 @@ struct Battlefield<'w> {
 
 impl Battlefield<'_> {
     /// The local seat's HUD state for this frame, with the current selection and its command card.
-    fn state(&self) -> Option<HudState> {
-        let host = self.host.as_deref()?;
-        let view = host.sample_view();
-        let hovered = self.presentation.as_deref().and_then(InputPresentation::hovered_id);
+    fn state(&self, frame: &WorldView) -> Option<HudState> {
+        let hovered = self
+            .presentation
+            .as_deref()
+            .and_then(InputPresentation::hovered_id);
         // Look review without window focus: `EMPIRE_HUD_REVIEW_SELECT=villager` shows the local seat's
         // entities of that definition as the selection (the input module's own selection is untouched).
         if let Ok(def) = std::env::var("EMPIRE_HUD_REVIEW_SELECT") {
-            let local = self.context.as_deref().and_then(|context| context.local_player_id)
-                .or_else(|| view.current.player_view.as_deref().map(|player| player.player_id))
+            let local = self
+                .context
+                .as_deref()
+                .and_then(|context| context.local_player_id)
+                .or_else(|| frame.player_view.as_deref().map(|player| player.player_id))
                 .unwrap_or(0);
             // By definition id: the view's model table holds visual keys (a camp wagon shows as `trade_cart`).
-            let ids: Vec<u32> = view.current.player_view.as_deref()
-                .map(|player| player.visible_entities().filter(|e| e.owner_id == local && e.def_id == def).map(|e| e.id).collect())
+            let ids: Vec<u32> = frame
+                .player_view
+                .as_deref()
+                .map(|player| {
+                    player
+                        .visible_entities()
+                        .filter(|e| e.owner_id == local && e.def_id == def)
+                        .map(|e| e.id)
+                        .collect()
+                })
                 .unwrap_or_default();
-            return HudState::current_for_frame(&view.current, &ids, hovered, self.context.as_deref());
+            return HudState::current_for_frame(frame, &ids, hovered, self.context.as_deref());
         }
-        let selected = self.presentation.as_deref().map_or(&[][..], |p| p.selected_ids());
-        HudState::current_for_frame(&view.current, selected, hovered, self.context.as_deref())
+        let selected = self
+            .presentation
+            .as_deref()
+            .map_or(&[][..], |p| p.selected_ids());
+        HudState::current_for_frame(frame, selected, hovered, self.context.as_deref())
     }
 }
 
@@ -136,16 +165,12 @@ fn pump(
     mut telemetry: ResMut<HudTelemetry>,
     mut probes: Option<ResMut<stress::Probes>>,
     mut cancellations: Local<CancelGate>,
-    mut last_push: Local<Option<(String, Instant)>>,
-    mut chart: Local<chart::Chart>,
+    mut outbox: ResMut<Outbox>,
     mut page: Local<reload::PageWatch>,
-    camera: Query<(&Camera, &GlobalTransform)>,
-    mut shortcuts: MessageReader<BattlefieldUiShortcut>,
     mut audio: MessageWriter<HudAudioCue>,
     mut prefs: Preferences,
     lobby: Option<Res<LobbyCatalog>>,
     mut commands: Commands,
-    mut marquee: Local<Option<[i32; 4]>>,
 ) {
     // The host offers the lobby until a match runs; the overlay then switches to the battlefield page.
     let want_lobby = lobby.is_some() && field.host.is_none();
@@ -154,8 +179,7 @@ fn pump(
         focus.cursor_pixels = None;
     }
     if field.host.as_ref().is_some_and(|host| host.is_changed()) {
-        chart.reset();
-        *last_push = None;
+        outbox.reset();
         *cancellations = CancelGate::default();
     }
     let Ok((window, handle)) = window.single() else {
@@ -187,8 +211,7 @@ fn pump(
         match result.and_then(|composition| pending.connect(hwnd, composition, want_lobby)) {
             Ok(active) => {
                 *overlay = Overlay::Active(active);
-                *last_push = None;
-                chart.reset();
+                outbox.reset();
                 info!(target: "empire_client::hud::webview", "WebView2 HUD attached by DirectComposition");
             }
             Err(error) => disable(&mut overlay, &error),
@@ -204,8 +227,7 @@ fn pump(
             return;
         }
         telemetry.regions.clear();
-        *last_push = None;
-        chart.reset();
+        outbox.reset();
     }
     if let Err(error) = active.resize(
         window.physical_width() as i32,
@@ -219,8 +241,7 @@ fn pump(
     if page.changed(Instant::now()) && active.reload().is_ok() {
         info!(target: "empire_client::hud::webview", "WebView2 HUD page reloaded after an edit");
         telemetry.regions.clear();
-        *last_push = None;
-        chart.reset();
+        outbox.reset();
     }
     if active.pointer.take_blur_request() {
         telemetry.focus_battlefield += 1;
@@ -230,10 +251,13 @@ fn pump(
         let _ = active.push(r#"{"type":"field"}"#);
     }
     telemetry.hud_left_presses = active.pointer.left_presses();
+    let mut card = None;
     while let Some(message) = active.receive() {
         match message {
             HudMessage::ResearchIndex => {
-                if !active.lobby() && let Some(host) = field.host.as_deref() {
+                if !active.lobby()
+                    && let Some(host) = field.host.as_deref()
+                {
                     let wire = research::index(&host.sample_view().current);
                     if active.push(&wire.to_string()).is_err() {
                         warn!("Unable to deliver the local research index to the HUD");
@@ -277,11 +301,32 @@ fn pump(
             }
             HudMessage::Edited(length) => telemetry.note_length = length,
             HudMessage::Action(request) => {
-                if let Some(state) = field.state()
-                    && let Some(host) = field.host.as_deref()
-                    && !state.apply(&request, host, field.input.as_deref_mut(), &mut cancellations)
+                let Some(host) = field.host.as_deref() else {
+                    continue;
+                };
+                // Clock and save controls need no command card. All plate clicks
+                // in this input batch see the same selection, before Update.
+                if empire_host::hud::apply_match_action(&request, host).is_some() {
+                    continue;
+                }
+                let view = host.sample_view();
+                if card
+                    .as_ref()
+                    .is_none_or(|state: &HudState| state.tick != view.current.tick)
                 {
-                    debug!(target: "empire_client::hud::webview", "WebView2 HUD action {} not available", request.action_id);
+                    card = field.state(&view.current);
+                }
+                if let Some(state) = card.as_ref() {
+                    if state.apply(
+                        &request,
+                        host,
+                        field.input.as_deref_mut(),
+                        &mut cancellations,
+                    ) {
+                        outbox.command(state.tick);
+                    } else {
+                        debug!(target: "empire_client::hud::webview", "WebView2 HUD action {} not available", request.action_id);
+                    }
                 }
             }
             // After a reload the old page may have taken the map before it unloaded.
@@ -295,8 +340,7 @@ fn pump(
                 if let Some(focus) = field.focus.as_deref_mut() {
                     focus.modal = false;
                 }
-                *last_push = None;
-                chart.reset();
+                outbox.reset();
                 if active.lobby()
                     && let Some(catalog) = lobby.as_deref()
                 {
@@ -305,7 +349,10 @@ fn pump(
                     let _ = active.push(&wire.to_string());
                 }
                 if let Some(quality) = prefs.graphics.as_deref() {
-                    let _ = active.push(&serde_json::json!({"type": "graphics", "quality": quality.id()}).to_string());
+                    let _ = active.push(
+                        &serde_json::json!({"type": "graphics", "quality": quality.id()})
+                            .to_string(),
+                    );
                 }
                 if let Some(settings) = prefs.settings.as_deref() {
                     let mut wire = settings.to_json();
@@ -319,7 +366,11 @@ fn pump(
                 }
             }
             HudMessage::Graphics(quality) => {
-                if let Some(current) = prefs.graphics.as_deref_mut().filter(|current| **current != quality) {
+                if let Some(current) = prefs
+                    .graphics
+                    .as_deref_mut()
+                    .filter(|current| **current != quality)
+                {
                     *current = quality;
                     if let Err(error) = quality.save() {
                         warn!(target: "empire_client::hud::webview", "graphics setting not saved: {error}");
@@ -359,9 +410,11 @@ fn pump(
             }
             HudMessage::Command(command) => {
                 if let Some(host) = field.host.as_deref()
-                    && HudState::current(host).is_some_and(|state| state.permits(&command))
+                    && let Some(state) = HudState::current(host)
+                    && state.permits(&command)
                     && host.submit(command).is_ok()
                 {
+                    outbox.command(state.tick);
                     telemetry.command_count += 1;
                     info!(target: "empire_client::hud::webview", "WebView2 HUD submitted the town-center rally point to the local seat");
                 }
@@ -373,62 +426,15 @@ fn pump(
         telemetry.focus_battlefield += 1;
         let _ = active.push(r#"{"type":"blur"}"#);
     }
+    let field_gesture = active.pointer.take_field_gesture();
     if let Some(focus) = field.focus.as_deref_mut()
-        && let Some(point) = active.pointer.cursor_in_client()
+        && let Some(point) = field_gesture.or_else(|| active.pointer.cursor_in_client())
     {
         focus.cursor_pixels = Some(Vec2::new(point.x as f32, point.y as f32));
-        focus.pointer = telemetry.regions.iter().any(|&[left, top, right, bottom]| {
-            left <= point.x && point.x < right && top <= point.y && point.y < bottom
-        });
-    }
-    // The box drag-select draws, in physical pixels; the page divides by its own scale.
-    let scale = window.scale_factor();
-    let drawn = field.input.as_deref().and_then(|input| input.marquee).map(|rect| {
-        [rect.min.x, rect.min.y, rect.max.x, rect.max.y].map(|v| (v * scale).round() as i32)
-    });
-    if drawn != *marquee {
-        let wire = serde_json::json!({"type": "marquee", "rect": drawn});
-        if active.push(&wire.to_string()).is_ok() {
-            *marquee = drawn;
-        }
-    }
-    for &shortcut in shortcuts.read() {
-        let wire = serde_json::json!({"type": "ui", "action": shortcut.action()});
-        if active.push(&wire.to_string()).is_ok() && shortcut == BattlefieldUiShortcut::Menu
-            && let Some(host) = field.host.as_deref()
-        {
-            let _ = host.set_paused(true);
-        }
-    }
-    // Push when the state changed, at most every PUSH_INTERVAL; a new selection shows within one push.
-    let now = Instant::now();
-    if !telemetry.regions.is_empty()
-        && last_push.as_ref().is_none_or(|(_, sent)| now.duration_since(*sent) >= PUSH_INTERVAL)
-        && let Some(state) = field.state()
-    {
-        let wire = state.wire();
-        match last_push.as_mut() {
-            // Unchanged: the state is assembled again only after another interval, not every frame.
-            Some((last, sent)) if *last == wire => *sent = now,
-            _ => {
-                if active.push(&wire).is_ok() {
-                    telemetry.hud_pushes += 1;
-                    telemetry.rally_applied = telemetry.command_count > 0 && state.rally_applied;
-                    *last_push = Some((wire, now));
-                }
-            }
-        }
-    }
-    // The minimap keeps its own cadence (chart.rs).
-    if !telemetry.regions.is_empty()
-        && let Some(host) = field.host.as_deref()
-    {
-        let view = field.input.as_deref().and_then(BattlefieldInput::camera)
-            .and_then(|entity| camera.get(entity).ok())
-            .and_then(|(camera, pose)| chart::footprint(camera, pose));
-        for message in chart.messages(&host.sample_view().current, view, now) {
-            let _ = active.push(&message);
-        }
+        focus.pointer = field_gesture.is_none()
+            && telemetry.regions.iter().any(|&[left, top, right, bottom]| {
+                left <= point.x && point.x < right && top <= point.y && point.y < bottom
+            });
     }
 }
 

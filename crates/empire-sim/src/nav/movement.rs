@@ -8,6 +8,7 @@ mod recovery;
 mod resting;
 mod spatial;
 mod state;
+mod unstick;
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -369,7 +370,8 @@ impl MovementSystem {
                     Some(YieldBody {
                         profile: mover(id)?.profile,
                         owner: e.owner_id,
-                        idle: e.action == Action::Idle,
+                        idle: e.action == Action::Idle
+                            || prepare::stranded_march(world, &self.march, e),
                         target_id: e.target_entity_id.map(|id| id as i32),
                         goal: e.waypoints.first(),
                         group: self.march.orders.get(&e.id).map(|o| o.group.id),
@@ -378,6 +380,9 @@ impl MovementSystem {
                 &mut self.velocities,
                 &mut self.scratch,
             );
+            if world.nav.street_traffic && !self.stalled.is_empty() {
+                self.release_contacts(world);
+            }
         }
         if !self.velocities.is_empty() {
             self.contact

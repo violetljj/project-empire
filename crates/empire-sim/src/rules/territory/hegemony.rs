@@ -27,6 +27,8 @@ pub struct HegemonyTargets {
     pub economy_hold_ticks: Option<i32>,
     pub region_permille: Option<i32>,
     pub diplomacy_hold_ticks: Option<i32>,
+    pub lead_decay: Option<i32>,
+    pub council_tick: Option<u32>,
 }
 
 #[derive(Clone, Default, serde::Deserialize, serde::Serialize)]
@@ -83,9 +85,24 @@ struct SeatProgress {
     guarded_routes: i32,
     economic_ticks: i32,
     diplomatic_ticks: i32,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    receding: bool,
 }
 
 impl SeatProgress {
+    fn diplomatic_countdown(&self, target: Option<&HegemonyThresholds>, tick: u32) -> Option<i32> {
+        let rule = target.filter(|_| !self.receding)?;
+        let left = remaining(self.diplomatic_ticks, rule.diplomatic_hold_ticks)?;
+        // Forecast the exact finish *before* the council too. No jump in the
+        // public clock at the boundary; losing the lead still stops the clock.
+        let Some(at) = rule.diplomatic_council_tick else {
+            return Some(left);
+        };
+        let slow = at.saturating_sub(tick).min(left as u32) as i32;
+        let fast = left - slow;
+        Some(slow + fast / 2 + fast % 2)
+    }
+
     fn status(&self, thresholds: Option<&HegemonyThresholds>) -> HegemonyStatus {
         let economic_hold = thresholds
             .and_then(|t| t.economy.as_ref())
@@ -207,12 +224,12 @@ impl Hegemony {
         occupied_permille: i32,
     ) -> Option<(i32, &'static str)> {
         let guarded_routes = self.guarded_routes(world, regions, occupied_permille);
-        let thresholds = thresholds.filter(|_| {
-            world.config.victory_mode.unwrap_or(VictoryMode::Standard) == VictoryMode::Standard
-        });
+        let thresholds = thresholds.filter(|_| world.allows_hegemony());
         let economic = thresholds.and_then(|t| t.economy.as_ref());
-        let region_target = thresholds.and_then(|t| t.min_region_permille);
-        let diplomatic_hold = thresholds.and_then(|t| t.diplomatic_hold_ticks);
+        let leadership = thresholds.and_then(|t| t.diplomatic_lead_decay);
+        let required = thresholds
+            .and_then(|t| t.min_region_permille)
+            .map(|target| regions.len() as i64 * i64::from(target));
         let mut controlled = BTreeMap::<i32, i64>::new();
         for region in regions {
             if let Some(seat) = region.controller {
@@ -239,15 +256,51 @@ impl Hegemony {
                         && wealth(world, seat) >= target.min_wealth
                 })
                 .map(|target| target.hold_ticks);
-            let holds_regions = region_target.is_some_and(|target| {
-                controlled.get(&seat).copied().unwrap_or(0)
-                    >= regions.len() as i64 * i64::from(target)
-            });
             progress.economic_ticks = advance(progress.economic_ticks, economic_hold);
-            progress.diplomatic_ticks = advance(
-                progress.diplomatic_ticks,
-                diplomatic_hold.filter(|_| holds_regions),
-            );
+            let credit = controlled.get(&seat).copied().unwrap_or(0);
+            let rival = leadership
+                .and_then(|_| {
+                    controlled
+                        .iter()
+                        .filter(|(id, _)| {
+                            world
+                                .players
+                                .get(id)
+                                .is_some_and(|p| !p.defeated && p.team != player.team)
+                        })
+                        .map(|(_, &value)| value)
+                        .max()
+                })
+                .unwrap_or_default();
+            let qualified = required.is_some_and(|min| credit >= min);
+            let hold = thresholds.and_then(|t| t.diplomatic_hold_ticks);
+            // Points belong to a sovereign, never to a coalition of independent allies.
+            // A short recapture buys time without deleting a long campaign. Losing all
+            // ground or becoming a vassal cancels the former sovereign's claim outright.
+            if let Some(rate) = leadership
+                && (!qualified || credit <= rival)
+            {
+                let decay = if qualified && credit == rival {
+                    1
+                } else {
+                    rate
+                };
+                progress.diplomatic_ticks = if credit > 0 {
+                    progress.diplomatic_ticks.saturating_sub(decay).max(0)
+                } else {
+                    0
+                };
+                progress.receding = progress.diplomatic_ticks > 0;
+            } else {
+                let extra = thresholds
+                    .and_then(|t| t.diplomatic_council_tick)
+                    .is_some_and(|at| world.tick >= at);
+                progress.diplomatic_ticks = advance(
+                    progress.diplomatic_ticks.saturating_add(i32::from(extra)),
+                    hold.filter(|_| qualified),
+                );
+                progress.receding = false;
+            }
             let status = progress.status(thresholds);
             if status.economic {
                 winner.get_or_insert((seat, "economic_hegemony"));
@@ -280,7 +333,6 @@ impl Territory {
         let economic_hold = thresholds
             .and_then(|t| t.economy.as_ref())
             .map(|e| e.hold_ticks);
-        let diplomatic_hold = thresholds.and_then(|t| t.diplomatic_hold_ticks);
         // Only the earliest deadline on each route is public. Stocks and route counts stay local.
         let economy_clock = seats
             .values()
@@ -288,7 +340,7 @@ impl Territory {
             .min();
         let diplomacy_clock = seats
             .values()
-            .filter_map(|s| remaining(s.diplomatic_ticks, diplomatic_hold))
+            .filter_map(|s| s.diplomatic_countdown(thresholds, world.tick))
             .min();
         // Match the victory comparison above. Rounding each occupation (or
         // the total) before projecting it to the HUD can hide a live win.
@@ -311,6 +363,9 @@ impl Territory {
             },
             diplomacy: HegemonyProgressDiplomacy {
                 controlled_region_milli: Some(control),
+                held_ticks: thresholds
+                    .and_then(|t| t.diplomatic_lead_decay)
+                    .map(|_| own.map_or(0, |s| s.diplomatic_ticks)),
                 controlled_regions: control / 1000,
                 total_regions: self.regions.len() as i32,
                 threshold_met: diplomacy_clock.is_some(),
@@ -319,18 +374,20 @@ impl Territory {
         })
     }
 
-    pub(crate) fn countdowns(&self) -> impl Iterator<Item = (i32, Option<i32>, Option<i32>)> + '_ {
+    pub(crate) fn countdowns(
+        &self,
+        tick: u32,
+    ) -> impl Iterator<Item = (i32, Option<i32>, Option<i32>)> + '_ {
         let thresholds = self.config.hegemony.as_ref();
         let economy = thresholds
             .and_then(|t| t.economy.as_ref())
             .map(|t| t.hold_ticks);
-        let diplomacy = thresholds.and_then(|t| t.diplomatic_hold_ticks);
         self.hegemony
             .seats
             .iter()
             .filter_map(move |(&seat, progress)| {
                 let economy = remaining(progress.economic_ticks, economy);
-                let diplomacy = remaining(progress.diplomatic_ticks, diplomacy);
+                let diplomacy = progress.diplomatic_countdown(thresholds, tick);
                 (economy.is_some() || diplomacy.is_some()).then_some((seat, economy, diplomacy))
             })
     }
@@ -349,8 +406,15 @@ impl Territory {
 }
 
 impl World {
-    /// `None` when the map plays without hegemony.
+    fn allows_hegemony(&self) -> bool {
+        self.config.victory_mode.unwrap_or(VictoryMode::Standard) == VictoryMode::Standard
+    }
+
+    /// Conquest and regicide still count territory, but have no hegemony race to advertise.
     pub fn hegemony_targets(&self) -> Option<HegemonyTargets> {
+        if !self.allows_hegemony() {
+            return None;
+        }
         let t = self.territory.as_ref()?.config.hegemony.as_ref()?;
         Some(HegemonyTargets {
             guarded_trade_routes: t.economy.as_ref().map(|e| e.min_guarded_trade_routes),
@@ -358,6 +422,8 @@ impl World {
             economy_hold_ticks: t.economy.as_ref().map(|e| e.hold_ticks),
             region_permille: t.min_region_permille,
             diplomacy_hold_ticks: t.diplomatic_hold_ticks,
+            lead_decay: t.diplomatic_lead_decay,
+            council_tick: t.diplomatic_council_tick,
         })
     }
 }
@@ -388,6 +454,9 @@ impl Hegemony {
             hash.write_int(progress.guarded_routes);
             hash.write_int(progress.economic_ticks);
             hash.write_int(progress.diplomatic_ticks);
+            if progress.receding {
+                hash.write_string("receding_claim");
+            }
         }
     }
 }

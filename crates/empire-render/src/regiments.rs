@@ -4,28 +4,32 @@
 //! - **Colours**: one field standard on the back of a living, visible bearer, carried in the town breeze.
 //! - **Frame**: a selected regiment wears four corner brackets around its members, turned to its facing,
 //!   with a small notch on the front edge. Hover shows the same at half strength, red for the enemy.
-//! - **Counters made visible** (every visible regiment, own or enemy):
-//!   - braced spearmen grow a hedge of short pike ticks along their front;
-//!   - a charging regiment pushes chevrons ahead of it;
-//!   - a charge stopped on braced pikes bursts red at the front, and its front stays dashed red while blocked.
+//! - **Line and colours**: broken rims follow visible ranks. The simulation, not a
+//!   local casualty estimate, commands the flag to waver, withdraw or fall low.
+//! - **Contact**: a stopped charge throws steel and soil at the reported contact,
+//!   never at an estimated midpoint. A lost sight line kills the echo.
 //! - **Formation preview**: while the player drags a formation line, the line, its facing arrow and the
 //!   ground spot of every selected unit are drawn, laid out by the simulation's own drawn-line plan
 //!   (`nav::formation::plan_drawn_line_spaced`; regiment spacing and mixed ranks may shift a slot a little).
 use std::collections::HashMap;
 use std::f32::consts::FRAC_PI_2;
 
-use bevy::camera::primitives::Frustum;
+use bevy::camera::primitives::{Frustum, Sphere};
 use bevy::prelude::*;
 use empire_client_core::{BattlefieldMap, HostRuntime, InputPresentation, InputPresentationReady};
 use empire_contracts::generated::{DiplomaticStance, RegimentArchetype, RegimentState, RegimentView, SIM_TPS};
+use empire_host::{runner::WorldView, runtime::TickEvents};
 
 use super::actors::ActorMark;
-use super::battlefield::ground_height;
+use super::battlefield::{deck_height, ground_height};
 use super::marks::Marks;
 
+mod fronts;
 mod hoofbeats;
+mod impacts;
 mod projectiles;
 mod standards;
+mod underpass;
 
 const WARM: Color = Color::srgb(0.953, 0.937, 0.902);
 const ENEMY: Color = Color::srgb(0.90, 0.33, 0.25);
@@ -33,8 +37,6 @@ const ENEMY: Color = Color::srgb(0.90, 0.33, 0.25);
 const LIFT: f32 = 0.06;
 /// Space between the outermost members and the frame, in tiles.
 const PAD: f32 = 0.45;
-/// How long the burst of a blocked charge lasts.
-const BURST: f32 = 1.2;
 
 #[derive(Default, Reflect, GizmoConfigGroup)]
 struct RegimentGizmos;
@@ -45,8 +47,8 @@ struct PreviewGizmos;
 
 // A bearer keeps the standard even if the centre shifts; hand it on only when he leaves sight.
 struct Cue {
-    state: RegimentState,
-    stopped_at: Option<f32>,
+    signal: standards::Signal,
+    trail: Option<Vec2>,
     bearer: u32,
     present: bool,
 }
@@ -56,6 +58,20 @@ struct Cues {
     companies: HashMap<i32, Cue>,
     standards: HashMap<i32, standards::Order>,
     trails: hoofbeats::Trails,
+    impacts: impacts::Impacts,
+    last: Option<(i32, bool, u32)>,
+}
+
+/// The host mailbox is a queue, not a broadcast. Drain once, before Update,
+/// preserving *all* reports for other readers in this presentation frame.
+#[derive(Resource, Default)]
+pub(crate) struct BattleReports(pub Vec<TickEvents>);
+
+fn read_reports(runtime: Option<Res<HostRuntime>>, mut reports: ResMut<BattleReports>) {
+    reports.0.clear();
+    if let Some(runtime) = runtime {
+        runtime.drain_events(&mut reports.0);
+    }
 }
 
 pub struct RegimentsPlugin;
@@ -66,6 +82,8 @@ impl Plugin for RegimentsPlugin {
             return;
         }
         app.init_resource::<Cues>()
+            .init_resource::<BattleReports>()
+            .add_systems(PreUpdate, read_reports)
             .init_gizmo_group::<RegimentGizmos>()
             .init_gizmo_group::<PreviewGizmos>()
             .add_systems(Startup, configure)
@@ -84,7 +102,27 @@ fn configure(mut store: ResMut<GizmoConfigStore>) {
 }
 
 fn on_ground(map: &BattlefieldMap, p: Vec2) -> Vec3 {
-    Vec3::new(p.x, ground_height(&map.document, p.x, p.y) + LIFT, p.y)
+    let floor = deck_height(&map.document, p.x, p.y)
+        .unwrap_or_else(|| ground_height(&map.document, p.x, p.y));
+    Vec3::new(p.x, floor + LIFT, p.y)
+}
+
+struct Frame<'a> {
+    field: &'a BattlefieldMap,
+    view: &'a WorldView,
+    camera: &'a Frustum,
+    now: f32,
+}
+
+impl Frame<'_> {
+    fn visible(&self, p: Vec2) -> bool {
+        let tile = p.floor().as_ivec2();
+        self.view.player_view.as_deref().is_some_and(|v| v.is_visible(tile.x, tile.y))
+    }
+
+    fn in_shot(&self, p: Vec3, radius: f32) -> bool {
+        self.camera.intersects_sphere(&Sphere { center: p.into(), radius }, true)
+    }
 }
 
 /// The simulation's facing (milli-degrees, 0 along +x, turning toward +z) as a ground direction.
@@ -123,9 +161,6 @@ impl Body {
         self.centre + self.right * (x * self.half.x) + self.forward * (y * self.half.y)
     }
 
-    fn front(&self) -> (Vec2, Vec2) {
-        (self.at(-1.0, 1.0), self.at(1.0, 1.0))
-    }
 }
 
 fn segment(gizmos: &mut Gizmos<RegimentGizmos>, map: &BattlefieldMap, a: Vec2, b: Vec2, colour: Color) {
@@ -152,51 +187,13 @@ fn brackets(gizmos: &mut Gizmos<RegimentGizmos>, map: &BattlefieldMap, body: &Bo
     segment(gizmos, map, tip, body.at(0.12_f32.min(0.4 / body.half.x), 1.0), colour);
 }
 
-/// A broken shield rim at each visible front-rank position. Leave gaps where
-/// ranks are missing, rather than drawing a solid barrier across empty ground.
-fn hedge(gizmos: &mut Gizmos<RegimentGizmos>, map: &BattlefieldMap, body: &Body, points: &[(Vec2, f32)], colour: Color) {
-    for &(p, radius) in points {
-        let behind = body.half.y - PAD - (p - body.centre).dot(body.forward) - radius;
-        if behind > 0.5 {
-            continue;
-        }
-        let base = p + body.forward * (radius + 0.14);
-        let wing = body.right * radius.clamp(0.19, 0.32);
-        let tip = base + body.forward * 0.16;
-        gizmos.linestrip(
-            [base - wing, tip - wing * 0.3, tip + wing * 0.3, base + wing].map(|v| on_ground(map, v)),
-            colour,
-        );
-    }
-}
-
-/// Charging: two chevrons running ahead of the front.
-fn chevrons(gizmos: &mut Gizmos<RegimentGizmos>, map: &BattlefieldMap, body: &Body, colour: Color, now: f32) {
-    let width = body.half.x.min(0.59);
-    for k in 0..2 {
-        let t = (now * 1.6 + k as f32 * 0.5).fract();
-        let ahead = body.at(0.0, 1.0) + body.forward * (0.22 + t * 0.95);
-        let fade = colour.with_alpha(colour.alpha() * (1.0 - t * t));
-        let back = ahead - body.forward * 0.32;
-        segment(gizmos, map, back - body.right * width, ahead, fade);
-        segment(gizmos, map, ahead, back + body.right * width, fade);
-    }
-}
-
-/// A stopped charge: a red burst at the middle of the front, and the front itself dashed red.
-fn blocked(gizmos: &mut Gizmos<RegimentGizmos>, map: &BattlefieldMap, body: &Body, since: Option<f32>, now: f32) {
-    let (a, b) = body.front();
-    let dashes = ((a.distance(b) / 0.3) as usize).max(2);
-    for i in (0..dashes).step_by(2) {
-        segment(gizmos, map, a.lerp(b, i as f32 / dashes as f32), a.lerp(b, (i + 1) as f32 / dashes as f32), ENEMY);
-    }
-    let Some(t) = since.map(|s| (now - s) / BURST).filter(|t| (0.0..1.0).contains(t)) else { return };
-    let centre = body.at(0.0, 1.0) + body.forward * 0.2;
-    let colour = ENEMY.with_alpha(1.0 - t * t);
-    for ray in 0..8 {
-        let dir = Vec2::from_angle(ray as f32 * FRAC_PI_2 * 0.5 + 0.2);
-        let (inner, outer) = (0.15 + t * 0.5, if ray % 2 == 0 { 0.55 } else { 0.35 } + t * 0.6);
-        segment(gizmos, map, centre + dir * inner, centre + dir * outer, colour);
+impl Cues {
+    fn forget(&mut self) {
+        self.companies.clear();
+        self.standards.clear();
+        self.trails.clear();
+        self.impacts.clear();
+        self.last = None;
     }
 }
 
@@ -205,6 +202,7 @@ fn blocked(gizmos: &mut Gizmos<RegimentGizmos>, map: &BattlefieldMap, body: &Bod
 struct Ranks {
     live: HashMap<u32, (Transform, f32)>,
     points: Vec<(Vec2, f32)>,
+    streets: underpass::Streets,
 }
 
 impl Ranks {
@@ -232,36 +230,54 @@ impl Ranks {
 fn draw_regiments(
     runtime: Option<Res<HostRuntime>>,
     field: Option<Res<BattlefieldMap>>,
-    marks: Res<Marks>,
-    actors: Query<(&ActorMark, &Transform)>,
+    (marks, reports): (Res<Marks>, Res<BattleReports>),
+    actors: Query<(&ActorMark, &Transform, Option<&super::battlefield::settlement::Plot>)>,
     mut cues: ResMut<Cues>,
     mut ranks: Local<Ranks>,
     (mut gizmos, cameras): (Gizmos<RegimentGizmos>, Query<&Frustum, With<Camera3d>>),
 ) {
-    let Cues { companies, standards, trails } = &mut *cues;
-    standards.clear();
-    let (Some(runtime), Some(field)) = (runtime, field) else { companies.clear(); trails.clear(); return };
+    let (Some(runtime), Some(field), Ok(camera)) = (runtime, field, cameras.single()) else {
+        cues.forget();
+        return;
+    };
     let sample = runtime.sample_view();
     let view = &sample.current;
-    let Some(player) = view.player_view.as_deref() else { companies.clear(); trails.clear(); return };
-    // Archers and towers also fire in matches without regiment formations.
-    if !view.projectiles.is_empty()
-        && let Ok(frustum) = cameras.single()
-    {
-        projectiles::draw(&mut gizmos, &field, view, sample.alpha, frustum);
+    let Some(player) = view.player_view.as_deref() else {
+        cues.forget();
+        return;
+    };
+    let now = (sample.previous.tick as f32).lerp(view.tick as f32, sample.alpha) / SIM_TPS as f32;
+    let frame = Frame { field: &field, view, camera, now };
+    let viewer = (player.player_id, view.observing, view.tick);
+    let reset = field.is_changed() || runtime.is_added() || cues.last.is_none_or(|(seat, watching, tick)| {
+        seat != viewer.0 || watching != viewer.1 || view.tick < tick || view.tick - tick > SIM_TPS
+    });
+    if reset {
+        cues.forget();
     }
-    if field.is_changed() || player.regiments.is_empty() {
-        companies.clear();
-        trails.clear();
+    let new_tick = cues.last.replace(viewer).is_some_and(|last| view.tick != last.2);
+    // Archers and towers also fire in matches without regiment formations.
+    if !view.projectiles.is_empty() {
+        projectiles::draw(&mut gizmos, &field, view, sample.alpha, camera);
+    }
+    let Cues { companies, standards, trails, impacts, .. } = &mut *cues;
+    standards.clear();
+    if !reset {
+        let previous = (new_tick && !player.regiments.is_empty()).then_some(sample.previous.as_ref());
+        impacts.advance(&frame, &reports.0, previous, &mut gizmos);
     }
     if player.regiments.is_empty() {
+        companies.clear();
+        trails.clear();
         return;
     }
-    let now = (sample.previous.tick as f32).lerp(view.tick as f32, sample.alpha) / SIM_TPS as f32;
     ranks.live.clear();
-    for (mark, transform) in &actors {
+    ranks.streets.clear();
+    for (mark, transform, plot) in &actors {
         if mark.unit && mark.hp > 0 {
             ranks.live.insert(mark.id, (*transform, mark.radius));
+        } else if plot.is_some_and(|p| p.through()) {
+            ranks.streets.mark(transform);
         }
     }
     for regiment in &player.regiments {
@@ -271,23 +287,27 @@ fn draw_regiments(
         let Ok(index) = view.entities.binary_search_by_key(&bearer, |e| e.id) else { continue };
         if matches!(regiment.archetype, RegimentArchetype::HeavyCavalry | RegimentArchetype::LightCavalry) {
             for &member in &regiment.members {
-                if let Some((actor, _)) = ranks.live.get(&(member as u32)) {
+                if let Some((actor, _)) = ranks.live.get(&(member as u32))
+                    && frame.in_shot(actor.translation, 2.2)
+                {
                     trails.observe(member, actor.translation, now, regiment.state == RegimentState::Charging);
                 }
             }
         }
         let owner = view.entities[index].owner_id;
-        let cue = companies.entry(regiment.id).or_insert(Cue {
-            state: regiment.state, stopped_at: None, bearer, present: true,
+        let cue = companies.entry(regiment.id).or_insert_with(|| Cue {
+            signal: standards::Signal::new(regiment.state, now),
+            trail: None,
+            bearer,
+            present: true,
         });
-        if regiment.state == RegimentState::ChargeBlocked && cue.state != RegimentState::ChargeBlocked {
-            cue.stopped_at = Some(now);
-        }
-        cue.state = regiment.state;
         cue.bearer = bearer;
         cue.present = true;
         if let Some(seat) = field.seats.iter().find(|s| s.player_id == owner) {
-            standards.insert(regiment.id, standards::order(regiment.archetype, seat.color_index, at));
+            let forward = facing_dir(view.entities[index].facing_milli_deg);
+            let raised = cue.signal.raise(regiment.state, forward, now);
+            let rotation = ranks.streets.lower(at.translation.xz(), forward, raised, &mut cue.trail);
+            standards.insert(regiment.id, standards::order(regiment.archetype, seat.color_index, at, rotation));
         }
 
         // A foreign owner is not necessarily hostile. Match the two-way stance in the diplomacy window.
@@ -302,45 +322,37 @@ fn draw_regiments(
         } else {
             Color::srgb(0.90, 0.78, 0.55)
         };
-        draw_one(&mut gizmos, &field, regiment, &ranks.points, &marks, cue.stopped_at, now, tint);
+        draw_one(&mut gizmos, &frame, regiment, &ranks, &marks, at, tint);
     }
     companies.retain(|_, cue| std::mem::take(&mut cue.present));
     trails.finish_frame(now);
+    trails.clip(&frame);
 }
 
-#[allow(clippy::too_many_arguments)] // the per-regiment half of draw_regiments
 fn draw_one(
     gizmos: &mut Gizmos<RegimentGizmos>,
-    field: &BattlefieldMap,
+    frame: &Frame,
     regiment: &RegimentView,
-    points: &[(Vec2, f32)],
+    ranks: &Ranks,
     marks: &Marks,
-    stopped_at: Option<f32>,
-    now: f32,
+    bearer: Transform,
     tint: Color,
 ) {
-    let forward = facing_dir(regiment.facing);
-    let Some(body) = Body::around(points, forward, PAD) else { return };
+    let Some(body) = Body::around(&ranks.points, facing_dir(regiment.facing), PAD) else { return };
+    let centre = Vec3::new(body.centre.x, bearer.translation.y, body.centre.y);
+    if !frame.in_shot(centre, body.half.length() + 2.) {
+        return;
+    }
     let selected = regiment.members.iter().any(|&id| marks.selected.binary_search(&(id as u32)).is_ok());
     let hovered = marks.hovered.is_some_and(|id| regiment.members.contains(&(id as i32)));
-    let notch = regiment.state != RegimentState::Braced;
+    let notch = !matches!(regiment.state, RegimentState::Braced | RegimentState::Routing);
     if selected {
-        brackets(gizmos, field, &body, tint, notch);
+        brackets(gizmos, frame.field, &body, tint, notch);
     } else if hovered {
-        brackets(gizmos, field, &body, tint.with_alpha(0.5), notch);
+        brackets(gizmos, frame.field, &body, tint.with_alpha(0.5), notch);
     }
-    let strength = if selected || hovered { 0.9 } else { 0.6 };
-    match regiment.state {
-        RegimentState::Braced => hedge(gizmos, field, &body, points, tint.with_alpha(strength)),
-        RegimentState::Charging => chevrons(gizmos, field, &body, tint.with_alpha(strength), now),
-        RegimentState::ChargeBlocked => blocked(gizmos, field, &body, stopped_at, now),
-        RegimentState::Engaged if selected => {
-            let (a, b) = body.front();
-            let pulse = 0.45 + 0.3 * (now * 3.0).sin().abs();
-            segment(gizmos, field, a, b, tint.with_alpha(pulse));
-        }
-        _ => {}
-    }
+    let strength = if selected || hovered { 0.92 } else { 0.67 };
+    fronts::draw(gizmos, frame, regiment, ranks, &body, bearer, tint.with_alpha(strength));
 }
 
 /// Ground spots of a drawn formation line, as the simulation lays them out: one row along the line, more

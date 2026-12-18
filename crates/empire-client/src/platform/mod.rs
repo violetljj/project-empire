@@ -10,6 +10,8 @@ pub(crate) use saves::data_directory;
 #[cfg(all(windows, debug_assertions, feature = "webview2-hud"))]
 mod background;
 #[cfg(all(windows, debug_assertions, feature = "webview2-hud"))]
+mod input_probe;
+#[cfg(all(windows, debug_assertions, feature = "webview2-hud"))]
 mod ready;
 
 pub struct PlatformPlugin;
@@ -23,6 +25,7 @@ impl Plugin for PlatformPlugin {
         {
             if std::env::var("EMPIRE_WINDOW_BACKGROUND").as_deref() == Ok("1") {
                 background::install(app);
+                input_probe::install(app);
             }
             ready::install(app, fps_probe);
         }

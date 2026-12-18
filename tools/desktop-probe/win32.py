@@ -155,29 +155,45 @@ WM_MOUSEMOVE, WM_LBUTTONDOWN, WM_LBUTTONUP = 0x0200, 0x0201, 0x0202
 WM_MOUSEWHEEL = 0x020A
 WHEEL_DELTA = 120
 MK_LBUTTON = 1
+# Down, up, held-state bit. Only post to this run's verified window.
+BUTTONS = {"left": (WM_LBUTTONDOWN, WM_LBUTTONUP, MK_LBUTTON),
+           "right": (0x0204, 0x0205, 2)}
 
 
-def click(hwnd, x, y):
+def hover(hwnd, x, y):
+    """Send a client-pixel move to this run without moving the system pointer."""
+    _message(hwnd, WM_MOUSEMOVE, 0, _point(hwnd, x, y))
+
+
+def click(hwnd, x, y, *, button="left"):
+    down, up, held = BUTTONS[button]
     point = _point(hwnd, x, y)
     _message(hwnd, WM_MOUSEMOVE, 0, point)
-    _message(hwnd, WM_LBUTTONDOWN, MK_LBUTTON, point)
-    time.sleep(0.075)  # let frame-polled input see the held state
-    _message(hwnd, WM_LBUTTONUP, 0, point)
+    _message(hwnd, down, held, point)
+    try:
+        time.sleep(0.075)  # let frame-polled input see the held state
+    finally:
+        release_us = time.time_ns() // 1000
+        _message(hwnd, up, 0, point)
+    return release_us
 
 
-def drag(hwnd, x1, y1, x2, y2):
+def drag(hwnd, x1, y1, x2, y2, *, button="left"):
+    down, up, held = BUTTONS[button]
     start, end = _point(hwnd, x1, y1), _point(hwnd, x2, y2)
     _message(hwnd, WM_MOUSEMOVE, 0, start)
-    _message(hwnd, WM_LBUTTONDOWN, MK_LBUTTON, start)
+    _message(hwnd, down, held, start)
     try:
         time.sleep(0.075)
         for step in range(1, 9):
             x = x1 + (x2 - x1) * step // 8
             y = y1 + (y2 - y1) * step // 8
-            _message(hwnd, WM_MOUSEMOVE, MK_LBUTTON, (y << 16) | x)
+            _message(hwnd, WM_MOUSEMOVE, held, (y << 16) | x)
             time.sleep(0.025)
     finally:
-        _message(hwnd, WM_LBUTTONUP, 0, end)
+        release_us = time.time_ns() // 1000
+        _message(hwnd, up, 0, end)
+    return release_us
 
 
 def wheel(hwnd, x, y, steps):

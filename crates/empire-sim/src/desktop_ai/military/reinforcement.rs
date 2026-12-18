@@ -1,6 +1,8 @@
-use std::collections::BTreeMap;
+mod landing;
 
-use empire_contracts::generated::{EntityKind, RegimentState, RegimentView, SimCommand};
+use std::{cmp::Reverse, collections::BTreeMap};
+
+use empire_contracts::generated::{RegimentState, RegimentView, SimCommand};
 use serde::{Deserialize, Serialize};
 
 use super::intel::{Battle, distance, point};
@@ -45,7 +47,7 @@ impl Reinforcements {
         retry_ticks: u32,
     ) -> Option<SimCommand> {
         let view = battle.view;
-        // Reinforcement is immediate. No growth can mean blocked exits, refit or
+        // Reinforcement is immediate. No growth can mean blocked exits or
         // missing supplies. Never retry such an order on a recruitment beat:
         // on Standard the retry interval and muster period are identical.
         self.attempts.retain(|id, attempt| {
@@ -56,17 +58,15 @@ impl Reinforcements {
         });
         let radius_sq = i64::from(rules.reinforce_radius_milli).pow(2);
         let host = |group: &RegimentView| {
+            let unit = &view.resolved_defs[&group.def_id];
             view.own_entities.iter().any(|actor| {
                 actor.is_complete
                     && actor.hp > 0
                     && distance(&group.center, &point(actor)) <= radius_sq
-                    && view.resolved_defs.get(&actor.def_id).is_some_and(|def| {
-                        def.kind == EntityKind::Building
-                            && def
-                                .tags
-                                .iter()
-                                .any(|tag| rules.reinforce_tags.contains(tag))
-                    })
+                    && view
+                        .resolved_defs
+                        .get(&actor.def_id)
+                        .is_some_and(|def| crate::regiments::refill_site(rules, def, &group.def_id))
                     && (!self.home_only || supplied(view, actor))
                     && group.members.iter().all(|&id| {
                         view.own_entities
@@ -78,10 +78,11 @@ impl Reinforcements {
                                     && distance(&point(member), &point(actor)) <= radius_sq
                             })
                     })
+                    && landing::available(view, actor, unit, rules.spawn_search_radius_tiles)
             })
         };
         let target = battle.enemies.first().map(|enemy| enemy.archetype);
-        let regiment = battle
+        let mut candidates: Vec<_> = battle
             .own_regiments
             .iter()
             .filter(|group| {
@@ -91,28 +92,28 @@ impl Reinforcements {
                 };
                 if group.id < 0
                     || missing <= 0
-                    || def.livestock_cost.is_some()
+                    || view.refill_holds.contains(&group.id)
                     || group.state != RegimentState::Idle
                     || self.attempts.get(&group.id).is_some_and(|attempt| {
                         view.tick < attempt.retry_at || !view.desktop_recruits.is_empty()
                     })
-                    || !host(group)
                 {
                     return false;
                 }
-                let price = &rules.profile(group.archetype).reinforce_cost;
-                view.population + missing * def.population_cost <= view.population_cap
-                    && view.resources.food >= price.food * missing
-                    && view.resources.wood >= price.wood * missing
-                    && view.resources.gold >= price.gold * missing
-                    && view.resources.stone >= price.stone * missing
+                // The camp can refill one place, and resolved discounts
+                // apply to that recruit. The engine caps the actual count.
+                let price = crate::regiments::reinforce_price(def, rules.profile(group.archetype));
+                view.population + def.population_cost <= view.population_cap
+                    && crate::economy::contains(&view.resources, &price)
             })
-            .max_by_key(|group| {
-                (
-                    target.map_or(1000, |arch| rules.counter_permille(group.archetype, arch)),
-                    std::cmp::Reverse(group.id),
-                )
-            })?;
+            .collect();
+        // Probe the best affordable order first. A visible blockage is not
+        // a failed purchase: a door can reopen on the next military beat.
+        candidates.sort_unstable_by_key(|group| {
+            let counter = target.map_or(1000, |arch| rules.counter_permille(group.archetype, arch));
+            (Reverse(counter), group.id)
+        });
+        let regiment = candidates.into_iter().find(|group| host(group))?;
         self.attempts.insert(
             regiment.id,
             Attempt {

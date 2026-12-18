@@ -142,14 +142,8 @@ fn install(
     let Some(path) = world.0.path() else { return };
     let Some(stem) = path.path().file_stem().and_then(|s| s.to_str()) else { return };
     let Some((build, role, variant)) = design(stem) else { return };
-    // The newer workshops include the entire apron and tools in their atlas.
-    // Older packs still need their porch. Do not cover the windlass or the crop.
-    let fitted = specialty.is_none()
-        && matches!(role, "farm" | "lumber_camp" | "mining_camp" | "market" | "granary" | "stable" | "barracks")
-        && children.iter_descendants(root).any(|e| nodes.get(e).is_ok_and(|n| n.ends_with("__fitted")));
-    if fitted && review.is_none() {
-        return;
-    }
+    // Even a fully furnished mill has a moving child. Register its drive before
+    // skipping the procedural trim, without turning the foundations or flag.
     if role == "mill" && specialty.is_none() {
         for node in children.iter_descendants(root) {
             let Ok(name) = nodes.get(node) else { continue };
@@ -157,7 +151,7 @@ fn install(
             let Some(drive) = mills::Drive::from_node(name.as_str(), owner) else {
                 continue;
             };
-            if drive.sails() {
+            if drive.needs_sails() {
                 let frame = cache.sails.get_or_insert_with(|| meshes.add(mills::lattice())).clone();
                 let surface = cache.material.get_or_insert_with(|| materials.add(surfaces::material(&mut images)));
                 commands.entity(node).with_child((Mesh3d(frame), MeshMaterial3d(surface.clone())));
@@ -166,6 +160,17 @@ fn install(
             commands.entity(node).insert(drive);
             break;
         }
+    }
+    // Older packs still need their porch. A purpose-built atlas includes it.
+    let fitted = specialty.is_none()
+        && matches!(
+            role,
+            "town_center" | "house" | "farm" | "steppe_pasture" | "steppe_slaughter_site"
+                | "mill" | "lumber_camp" | "mining_camp" | "market" | "granary" | "stable" | "barracks"
+        )
+        && children.iter_descendants(root).any(|e| nodes.get(e).is_ok_and(|n| n.ends_with("__fitted")));
+    if fitted && review.is_none() {
+        return;
     }
     let key = (stem.to_owned(), specialty.copied());
     let mesh = if let Some(mesh) = cache.by_model.get(&key) {

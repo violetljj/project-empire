@@ -1,15 +1,31 @@
 use empire_contracts::generated::{
-    AgeId, DiplomaticStance, EntityActionState, EntityKind, PlunderMechanicRewardsTrigger, SIM_TPS,
-    SimCommand, Vec2i,
+    AgeId, CombatStance, DiplomaticStance, EntityActionState, EntityKind, PlunderMechanic,
+    PlunderMechanicRewardsTrigger, SIM_TPS, SimCommand, Vec2i,
 };
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeSet;
 
 use crate::engine::VisibleEntityView;
 
 use super::placement::{Plot, Sites, tile};
 
 #[cfg(test)]
+mod raid_tests;
+#[cfg(test)]
 mod relocation_tests;
+
+impl super::CityView {
+    /// Plunder is spent on each advance. A queued or final age has no next bill.
+    pub(in crate::desktop_ai) fn plunder_gap(&self) -> Option<&PlunderMechanic> {
+        let rule = self.rules.as_ref()?.plunder.as_ref()?;
+        let hud = self.mechanics.as_ref()?;
+        let next = hud.age_progress.as_ref()?.target_age;
+        rule.age_costs
+            .iter()
+            .any(|cost| cost.target_age == next && cost.plunder > hud.plunder_balance)
+            .then_some(rule)
+    }
+}
 
 fn square(a: &VisibleEntityView, b: &VisibleEntityView) -> i64 {
     (i64::from(a.x) - i64::from(b.x)).pow(2) + (i64::from(a.y) - i64::from(b.y)).pow(2)
@@ -21,16 +37,38 @@ pub(super) fn raiding(
     protect_home: bool,
 ) -> Option<SimCommand> {
     let view = sites.view;
-    if matches!(view.age, AgeId::Castle | AgeId::Imperial) {
+    // On territory maps the opening scout owns hostile raids. Abandoned
+    // sites are local opportunities, even during a treaty or in a slice.
+    if view.overlord_id.is_some() || !view.hegemony_countdowns.is_empty() {
         return None;
     }
-    let plunder = sites.city.rules.as_ref()?.plunder.as_ref()?;
-    let required = plunder
-        .age_costs
+    let plunder = sites.city.plunder_gap()?;
+    let may_raid_rival = !protect_home
+        && (view.age != AgeId::Dark || view.regions.is_none())
+        && view.treaty_remaining_ticks == 0;
+    let targets: Vec<_> = view
+        .neutral_entities
         .iter()
-        .map(|cost| cost.plunder)
-        .sum::<i32>();
-    if sites.city.mechanics.as_ref()?.plunder_balance >= required {
+        .chain(&view.visible_enemies)
+        .chain(&view.discovered_resources)
+        .filter(|target| {
+            target.hp > 0
+                && (target.owner_id < 0
+                    || may_raid_rival
+                        && view.diplomacy.get(&target.owner_id) == Some(&DiplomaticStance::Enemy)
+                        && view.other_players.iter().any(|s| {
+                            s.player_id == target.owner_id
+                                && s.team != view.team
+                                && !s.defeated
+                                && !s.has_truce
+                        }))
+                && plunder.rewards.iter().any(|reward| {
+                    reward.trigger == PlunderMechanicRewardsTrigger::RaidResource
+                        && reward.target_def_ids.contains(&target.def_id)
+                })
+        })
+        .collect();
+    if targets.is_empty() {
         return None;
     }
     let raiders: Vec<_> = view
@@ -38,7 +76,6 @@ pub(super) fn raiding(
         .iter()
         .filter(|e| {
             e.hp > 0
-                && e.garrisoned_in_id.is_none()
                 && view.resolved_defs.get(&e.def_id).is_some_and(|def| {
                     def.kind == EntityKind::Unit
                         && def.locomotion.is_some()
@@ -50,38 +87,52 @@ pub(super) fn raiding(
                 })
         })
         .collect();
-    if raiders.is_empty() {
+    if raiders.iter().any(|r| {
+        matches!(
+            r.action,
+            EntityActionState::Moving | EntityActionState::Attacking
+        ) && targets
+            .iter()
+            .any(|site| Some(site.id) == r.target_entity_id)
+    }) {
         return None;
     }
-    let target = view
-        .neutral_entities
+    let free = |r: &VisibleEntityView| {
+        r.action == EntityActionState::Idle
+            && r.garrisoned_in_id.is_none()
+            && r.guard_target_id.is_none()
+            && !r.queued_waypoints
+            && !matches!(r.stance, CombatStance::NoAttack | CombatStance::StandGround)
+            && !view.regions.iter().flatten().any(|region| {
+                let x = region.capture_tile.x * 1000 + 500;
+                let y = region.capture_tile.y * 1000 + 500;
+                i64::from(r.x - x).pow(2) + i64::from(r.y - y).pow(2) <= 3_000_i64.pow(2)
+            })
+    };
+    // An order addressed to one rider moves the entire company.
+    let busy: BTreeSet<_> = raiders
         .iter()
-        .chain(&view.visible_enemies)
-        .chain(&view.discovered_resources)
-        .filter(|target| {
-            target.hp > 0
-                && (target.owner_id < 0
-                    || (!protect_home
-                        && view.treaty_remaining_ticks == 0
-                        && view.diplomacy.get(&target.owner_id) == Some(&DiplomaticStance::Enemy)))
-                && plunder.rewards.iter().any(|reward| {
-                    reward.trigger == PlunderMechanicRewardsTrigger::RaidResource
-                        && reward.target_def_ids.contains(&target.def_id)
-                })
+        .filter(|r| !free(r))
+        .filter_map(|r| r.regiment_id)
+        .collect();
+    let (lead, target) = raiders
+        .iter()
+        .copied()
+        .filter(|r| {
+            r.regiment_id
+                .map_or_else(|| free(r), |id| !busy.contains(&id))
         })
-        .min_by_key(|target| (square(center, target), target.id))?;
-    let entity_ids: Vec<_> = raiders
+        .flat_map(|r| targets.iter().map(move |&target| (r, target)))
+        .filter(|(r, target)| square(r, target) <= 12_000_i64.pow(2))
+        .min_by_key(|(r, target)| (square(r, target), square(center, target), target.id, r.id))?;
+    let entity_ids = raiders
         .into_iter()
-        .filter(|actor| {
-            actor.target_entity_id != Some(target.id)
-                || !matches!(
-                    actor.action,
-                    EntityActionState::Moving | EntityActionState::Attacking
-                )
+        .filter(|r| {
+            r.id == lead.id || lead.regiment_id.is_some() && r.regiment_id == lead.regiment_id
         })
         .map(|actor| actor.id)
         .collect();
-    (!entity_ids.is_empty()).then_some(SimCommand::AttackTarget {
+    Some(SimCommand::AttackTarget {
         player_id: view.player_id,
         queued: None,
         entity_ids,
@@ -89,136 +140,18 @@ pub(super) fn raiding(
     })
 }
 
+mod herd;
 mod mounted;
 #[cfg(test)]
 mod mounted_tests;
 
+pub(super) use herd::{food_reserve, needs_pasture, slaughter};
 pub(super) use mounted::{mounted_project, mounted_training};
 
 const DECISION_PERIOD: u32 = super::DECISION_TICKS * 5;
 
 pub(super) fn slaughter_due(tick: u32) -> bool {
     tick % DECISION_PERIOD < super::DECISION_TICKS
-}
-
-fn food_reserve(age: AgeId) -> i32 {
-    if (age as u8) >= AgeId::Castle as u8 {
-        680
-    } else {
-        350
-    }
-}
-
-/// A pasture produces multiple herds, not one farm's delivery stream. Keep
-/// capacity for the food reserve, a full company of mounts and one rotating
-/// pasture. Full yards while food is low indicate a processing bottleneck.
-pub(super) fn needs_pasture(sites: &Sites, id: &str, number: i32) -> bool {
-    let Some(herd) = sites.city.rules.as_ref().and_then(|r| r.herd.as_ref()) else {
-        return true;
-    };
-    let mut yield_per_yard = 0_i64;
-    let mut reserved = 0_i64;
-    let mut stock = i64::from(sites.view.resources.food);
-    for recipe in herd
-        .pastures
-        .iter()
-        .filter(|r| r.pasture_def_id == id && r.food_per_animal > 0)
-    {
-        let kind = &recipe.livestock_def_id;
-        let value = i64::from(recipe.food_per_animal);
-        let keep = mounted::reserve_animals(sites, kind).max(1);
-        let count = sites
-            .view
-            .own_entities
-            .iter()
-            .filter(|e| e.hp > 0 && e.def_id == *kind)
-            .count();
-        let free = sites
-            .city
-            .reservable_livestock
-            .get(kind)
-            .copied()
-            .unwrap_or(count);
-        stock += value * free.saturating_sub(keep) as i64;
-        yield_per_yard += i64::from(recipe.capacity) * value;
-        reserved += keep as i64 * value;
-    }
-    let target = i64::from(food_reserve(sites.view.age));
-    number < 2
-        || (yield_per_yard > 0
-            && stock < target
-            && i64::from(number - 1) * yield_per_yard < target + reserved)
-}
-
-pub(super) fn slaughter(sites: &Sites) -> Option<SimCommand> {
-    use empire_contracts::generated::WorkplaceOutput;
-    let view = sites.view;
-    let rules = &sites.city.rules.as_ref()?.herd.as_ref()?.pastures;
-    if !slaughter_due(view.tick) || sites.city.open_slaughter_sites.is_empty() {
-        return None;
-    }
-    let food_target = mounted::food_target(sites, food_reserve(view.age))?;
-    if view.resources.food >= food_target {
-        return None;
-    }
-    // Prefer meat stock, regardless of the order of recipes in the pack.
-    rules
-        .iter()
-        .filter(|recipe| recipe.food_per_animal > 0)
-        .filter_map(|pasture| {
-            let site = view.own_entities.iter().find(|site| {
-                site.hp > 0
-                    && site.is_complete
-                    && pasture.slaughter_site_def_ids.contains(&site.def_id)
-                    && sites.city.open_slaughter_sites.contains(&site.id)
-                    && matches!(
-                        sites
-                            .city
-                            .places
-                            .get(&site.id)
-                            .and_then(|place| place.output),
-                        Some(WorkplaceOutput::Normal | WorkplaceOutput::Slowed)
-                    )
-            })?;
-            let kind = &pasture.livestock_def_id;
-            let mut animals = Vec::new();
-            let mut owned = 0_usize;
-            for animal in view
-                .own_entities
-                .iter()
-                .filter(|e| e.hp > 0 && &e.def_id == kind)
-            {
-                owned += 1;
-                if square(animal, site) <= i64::from(pasture.capture_radius_milli).pow(2) {
-                    animals.push(animal.id as i32);
-                }
-            }
-            // A count alone cannot identify which mounts another queue has
-            // reserved. Don't jeopardize that order by guessing their IDs.
-            let available = sites.city.reservable_livestock.get(kind);
-            if available.is_some_and(|&count| count < owned) {
-                return None;
-            }
-            let keep = mounted::reserve_animals(sites, kind).max(1);
-            let need = ((food_target - view.resources.food) as usize)
-                .div_ceil(pasture.food_per_animal as usize);
-            animals.truncate(owned.saturating_sub(keep).min(3).min(need));
-            (!animals.is_empty()).then_some((
-                (
-                    available.is_some(),
-                    std::cmp::Reverse(pasture.food_per_animal),
-                    site.id,
-                ),
-                SimCommand::SlaughterHerd {
-                    player_id: view.player_id,
-                    queued: None,
-                    building_id: site.id,
-                    livestock_ids: animals,
-                },
-            ))
-        })
-        .min_by_key(|(rank, _)| *rank)
-        .map(|(_, command)| command)
 }
 
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]

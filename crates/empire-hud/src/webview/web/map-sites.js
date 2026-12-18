@@ -5,8 +5,8 @@ const SITES = {
   core_resource: site('采集地', '生产建筑紧邻市场，交货有加成', '#dfd7af', 'M-3 2V-1L0-3L3-1V2Z'),
   rich_mine: site('富矿', '护住矿区，派村民采金', '#ffda80', 'M-4 0L-2-3H2L4 0L0 4Z'),
   strategic_pass: site('山口', '扼守狭道，截断增援', '#dfdad0', 'M-5 3L-2-3L0 1L2-3L5 3Z'),
-  trade_chokepoint: site('商道', '跨区通商，沿途控旗留兵', '#abdfed', 'M-5 0L-1-3V-1H1V-3L5 0L1 3V1H-1V3Z'),
-  neutral_city: site('商驿', '派商车往返中立商驿赚金', '#edbea0', 'M-5 0L-3-3H3L5 0H3V3H1V0H-1V3H-3V0Z'),
+  trade_chokepoint: site('商道', '跨区商道 · 守旗或截车', '#abdfed', 'M-5 0L-1-3V-1H1V-3L5 0L1 3V1H-1V3Z'),
+  neutral_city: site('商驿', '商车往返赚金 · 可截击', '#edbea0', 'M-5 0L-3-3H3L5 0H3V3H1V0H-1V3H-3V0Z'),
   sacred_site: site('圣地', '僧侣占领后持续获得黄金', '#f6efda', 'M0-5L1-1L4 0L1 1L0 5L-1 1L-4 0L-1-1Z'),
 };
 

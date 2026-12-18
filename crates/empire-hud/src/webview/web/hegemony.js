@@ -4,8 +4,8 @@
 // opens a ledger with the targets, the seat's standing and every running clock.
 //
 // In: state.hegemonyProgress = { economy: { guardedTradeRoutes, wealth, heldTicks }, diplomacy:
-//       { controlledRegionMilli?, controlledRegions, totalRegions } } and state.hegemony = { targets: { routes, wealth,
-//       economyHold, regionPermille, diplomacyHold }, clocks: [{ playerId, civ, relation: own|ally|enemy,
+//       { controlledRegionMilli?, controlledRegions, totalRegions, heldTicks? } } and state.hegemony = { canTrade?, targets: { routes, wealth,
+//       economyHold, regionPermille, diplomacyHold, leadDecay?, councilTick? }, clocks: [{ playerId, civ, relation: own|ally|enemy,
 //       economy?, diplomacy? }] }, clocks in ticks left. A map without hegemony sends neither.
 
 const TPS = 20;
@@ -16,7 +16,6 @@ const HINT = {
   ally: '盟友到期，我方同胜。',
   enemy: { economy: '袭扰其商路或压低其库存可以打断。', diplomacy: '夺回其控制的地区可以打断。' },
 };
-const TONE_RANK = { enemy: 0, own: 1, ally: 2 };
 
 const clockOf = ticks => {
   const s = Math.max(0, Math.ceil(ticks / TPS));
@@ -47,7 +46,7 @@ export function createHegemony({ esc, send, onLayout }) {
   const updateClocks = section('.heg-clocks');
   let state = null;
 
-  // Every running clock, one row per seat and route, the nearest deadline first; enemies win ties.
+  // Every running clock, one row per seat and route, the nearest deadline first. Same-tick ties resolve in seat order, economy first.
   function clocks() {
     const rows = [];
     if (state?.outcome) return rows;   // the match is decided; the clocks stopped meaning anything
@@ -56,7 +55,7 @@ export function createHegemony({ esc, send, onLayout }) {
         if (Number.isFinite(c[route])) rows.push({ ...c, route, left: c[route] });
       }
     }
-    return rows.sort((a, b) => a.left - b.left || TONE_RANK[a.relation] - TONE_RANK[b.relation]);
+    return rows.sort((a, b) => a.left - b.left || a.playerId - b.playerId || Number(a.route === 'diplomacy') - Number(b.route === 'diplomacy'));
   }
 
   function standing() {
@@ -67,11 +66,17 @@ export function createHegemony({ esc, send, onLayout }) {
     // the same thousandths and denominator as the simulation.
     const held = p?.diplomacy.controlledRegionMilli ?? (p?.diplomacy.controlledRegions ?? 0) * 1000;
     const needRegions = total * (t.regionPermille ?? 0);
+    // A tie can fill both control quotas without earning either seat any time.
+    // Only banked credit measures progress. The projected clock includes future acceleration.
+    const bank = p?.diplomacy.heldTicks ?? 0;
+    const convened = t.councilTick && state.tick >= t.councilTick;
+    // The race and hostile clocks are public. Only our own advice depends on the roster.
+    const noCaravan = !!t.routes && state.hegemony.canTrade === false;
     return {
-      t, routes, wealth, held, total, needRegions,
+      t, routes, wealth, held, total, needRegions, bank, convened, noCaravan,
       economy: t.routes || t.wealth ? Math.min(t.routes ? share(routes, t.routes) : 1,
         t.wealth ? share(wealth, t.wealth) : 1) : 0,
-      diplomacy: share(held, needRegions),
+      diplomacy: t.leadDecay ? share(bank, t.diplomacyHold) : share(held, needRegions),
     };
   }
 
@@ -79,7 +84,8 @@ export function createHegemony({ esc, send, onLayout }) {
     chip.style.setProperty('--economy', String(s.economy));
     chip.style.setProperty('--diplomacy', String(s.diplomacy));
     chip.dataset.tone = rows[0]?.relation ?? '';
-    chip.setAttribute('aria-label', `霸业 · 经济 ${progress(s.economy)}% · 外交 ${progress(s.diplomacy)}%`);
+    const economy = s.noCaravan ? '无商车' : `经济 ${progress(s.economy)}%`;
+    chip.setAttribute('aria-label', `霸业 · ${economy} · 外交 ${progress(s.diplomacy)}%`);
   }
 
   function renderBanner(rows) {
@@ -124,20 +130,33 @@ export function createHegemony({ esc, send, onLayout }) {
   function renderLedger(s, rows) {
     if (ledger.hidden) return;
     const { t } = s;
-    const route = (key, body, hold) => `<div class="heg-route-head"><h3>${ROUTE[key]}</h3><span>连续维持 ${clockOf(hold)}</span></div>${body}`;
-    const guidance = s.routes < t.routes ? '让商车往返不同地区的市场，派兵沿途护送。'
+    const route = (key, body, hold, action = '连续维持') => `<div class="heg-route-head"><h3>${ROUTE[key]}</h3><span>${action} ${clockOf(hold)}</span></div>${body}`;
+    const guidance = s.routes < t.routes ? '商车跨区通商，沿途各区都要控旗留兵。'
       : s.wealth < t.wealth ? `四项资源合计还差 ${(t.wealth - s.wealth).toLocaleString('zh-CN')}，留足库存。`
       : '保持通商，支出后库存也要达标。';
-    const economy = t.routes || t.wealth ? route('economy',
+    const economy = s.noCaravan
+      ? `<div class="heg-route-head"><h3>${ROUTE.economy}</h3><span>无商车</span></div>
+         <p class="heg-guide">${t.regionPermille ? '夺旗控地，截击敌方商车。' : '截击敌方商车，打断通商。'}</p>`
+      : t.routes || t.wealth ? route('economy',
       (t.routes ? meter('受护商路', s.routes, t.routes, ' 条') : '') + (t.wealth ? meter('库存合计', s.wealth, t.wealth) : '') +
       `<p class="heg-guide">${guidance}</p>`,
       t.economyHold) : '';
+    const active = rows.some(r => r.route === 'diplomacy' && r.relation === 'own');
+    const council = !t.councilTick ? '' : s.convened ? '会盟中 · 领先 1 秒计 2 秒'
+      : clockOf(t.councilTick) + ' 会盟后，领先 1 秒计 2 秒';
+    const claim = s.bank && !active && !state.outcome ? '进度回落中，夺旗重获领先。'
+      : s.held >= s.needRegions && !active && !state.outcome ? '已达门槛，继续夺旗争取领先。'
+      : `追平回退 ×1，落后或不足 ×${t.leadDecay}。`;
+    const control = t.leadDecay ? `实控达 ${t.regionPermille / 10}% 且领先敌国。<br>${claim}`
+      : `全图 ${s.total} 区，本国与藩属合计需达 ${t.regionPermille / 10}%。<br>占领地折算，签约割让后计全额。`;
+    const adviceFor = r => r.route === 'diplomacy' && t.leadDecay
+      ? '夺旗追平，让对手进度回落。' : HINT.enemy[r.route];
     const diplomacy = t.regionPermille ? route('diplomacy', cells(s.held, s.total, s.needRegions) +
-      `<p class="heg-guide">全图 ${s.total} 区，本国与藩属合计需达 ${t.regionPermille / 10}%。<br>占领地折算，签约割让后计全额。</p>` +
-      frontier(rows), t.diplomacyHold) : '';
+      `<p class="heg-guide">${control}${council ? '<br>' + council : ''}</p>` +
+      frontier(rows), t.diplomacyHold, t.leadDecay ? `进度 ${progress(s.diplomacy)}% · 目标` : '连续维持') : '';
     const running = rows.length ? `<h3>倒计时</h3><ul>${rows.map(r => `<li data-tone="${r.relation}">
         <span>${esc(r.relation === 'own' ? WHO.own : r.civ)}<small>${ROUTE[r.route]}</small></span><time>${clockOf(r.left)}</time>
-        <p>${r.relation === 'enemy' ? HINT.enemy[r.route] : HINT[r.relation]}</p></li>`).join('')}</ul>`
+        <p>${r.relation === 'enemy' ? adviceFor(r) : HINT[r.relation]}</p></li>`).join('')}</ul>`
       : '<p class="heg-quiet">目前没有国家进入称霸倒计时。</p>';
     updateEconomy(economy);
     updateDiplomacy(diplomacy);

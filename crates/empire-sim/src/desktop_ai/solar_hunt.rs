@@ -5,7 +5,9 @@ use std::collections::BTreeSet;
 
 use crate::engine::{PlayerView, VisibleEntityView};
 use empire_contracts::{
-    generated::{CaptureMechanic, EntityActionState, EntityKind, SimCommand, Vec2i},
+    generated::{
+        AgeId, CaptureMechanic, EntityActionState, EntityKind, SIM_TPS, SimCommand, Vec2i,
+    },
     map::TerrainType,
 };
 
@@ -92,6 +94,7 @@ fn screen(
     view: &PlayerView,
     escorts: &BTreeSet<u32>,
     hunters: &[&VisibleEntityView],
+    field: &BTreeSet<u32>,
     assigned: &mut BTreeSet<u32>,
     orders: &mut Vec<SimCommand>,
     review: bool,
@@ -105,6 +108,7 @@ fn screen(
                     && unit.is_complete
                     && unit.garrisoned_in_id.is_none()
                     && !escorts.contains(&unit.id)
+                    && !field.contains(&unit.id)
                     && !assigned.contains(&unit.id)
                     && unit
                         .guard_target_id
@@ -179,6 +183,7 @@ fn a_returning_captive_keeps_its_screen_without_reissuing_guard_during_combat() 
             view,
             &BTreeSet::from([escort]),
             &[],
+            &BTreeSet::new(),
             &mut assigned,
             &mut orders,
             true,
@@ -230,6 +235,7 @@ impl Campaign {
         home: &VisibleEntityView,
         rule: &CaptureMechanic,
         escorts: &BTreeSet<u32>,
+        field: &BTreeSet<u32>,
         out: &mut Vec<SimCommand>,
     ) {
         let mut hunters: Vec<_> = view
@@ -240,12 +246,13 @@ impl Campaign {
                     && e.garrisoned_in_id.is_none()
                     && rule.captor_def_ids.contains(&e.def_id)
                     && !escorts.contains(&e.id)
+                    && !field.contains(&e.id)
             })
             .take(10)
             .collect();
         let review = view.tick >= self.next_review;
         let mut guards = BTreeSet::new();
-        screen(view, escorts, &hunters, &mut guards, out, review);
+        screen(view, escorts, &hunters, field, &mut guards, out, review);
         self.claimed.extend(&guards);
         hunters.retain(|e| !guards.contains(&e.id));
         self.claimed.extend(hunters.iter().map(|e| e.id));
@@ -282,6 +289,11 @@ impl Campaign {
                 return;
             }
         }
+        // A capture is not income until it reaches the altar. During the first
+        // rites, intercept along our own road instead of feeding isolated
+        // prisoners to the enemy. A quiet border must not freeze advancement.
+        let short_sortie =
+            altar.is_some() && view.age != AgeId::Imperial && view.tick < 7 * 60 * SIM_TPS;
         let center = medoid(&hunters);
         let captives: BTreeSet<_> = view
             .desktop_city
@@ -310,6 +322,9 @@ impl Campaign {
                     .iter()
                     .filter(|h| distance(&point(h), &point(e)) < 12_000_i64.pow(2))
                     .count();
+                if short_sortie && distance(&point(e), &point(anchor)) > 24_000_i64.pow(2) {
+                    return None;
+                }
                 if !near_home && (altar.is_none() || threat > support.max(2)) {
                     return None;
                 }
@@ -376,7 +391,9 @@ impl Campaign {
                 },
             )
         };
-        let goal = if hunters.len() < 3 {
+        let goal = if short_sortie {
+            patrol((1_700_000 / norm).min(36))
+        } else if hunters.len() < 3 {
             patrol(25)
         } else if view.neutral_entities.iter().any(|e| {
             e.owner_id >= 0

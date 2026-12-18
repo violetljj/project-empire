@@ -7,10 +7,11 @@ pub(super) use regressions::assert_floor_regressions;
 use super::economy::Allocation;
 use super::layout::{Layout, Region};
 use crate::content::ContentRegistry;
+use crate::engine::muster::Yard;
 use crate::nav::{LAND, NavGrid, SHALLOW, is_bridge_prop};
 use empire_contracts::generated::{
-    EntityDefFootprintPlacementRule, MapDocument, MapEntityPlacement, MapSkeletonDef,
-    SkeletonRegionKind, SkeletonSiteKind,
+    EntityDefFootprint, EntityDefFootprintPlacementRule, MapDocument, MapEntityPlacement,
+    MapSkeletonDef, SkeletonRegionKind, SkeletonSiteKind, TerrainType,
 };
 use serde::Serialize;
 use std::cmp::Reverse;
@@ -72,6 +73,14 @@ pub(super) struct WalkMap {
 }
 impl WalkMap {
     pub(super) fn new(map: &MapDocument, registry: &ContentRegistry) -> Self {
+        Self::with_homes(map, registry, None).0
+    }
+
+    pub(super) fn with_homes(
+        map: &MapDocument,
+        registry: &ContentRegistry,
+        inward: Option<&EntityDefFootprint>,
+    ) -> (Self, Vec<Yard>) {
         let mut nav = NavGrid::new(map);
         for p in &map.placements {
             if is_bridge_prop(&p.def_id) && registry.find_entity(&p.def_id).is_none() {
@@ -91,10 +100,20 @@ impl WalkMap {
             }
         }
         let tc = registry.find_entity("town_center").map(|d| &d.footprint);
+        let mut yards = Vec::new();
         for start in &map.player_starts {
+            let (x, y) = (start.tile_x, start.tile_y);
+            let (left, top) = if let Some(fp) = inward {
+                let yard = Yard::project_opening(&nav, fp, (x, y));
+                yards.push(yard);
+                yard.corner()
+            } else {
+                // Keep the original floor certification and fixed-command maps.
+                ((x - 2).max(1), (y - 2).max(1))
+            };
             nav.stamp_obstacle(
-                (start.tile_x - 2).max(1),
-                (start.tile_y - 2).max(1),
+                left,
+                top,
                 tc.map_or(4, |f| f.tiles_x),
                 tc.map_or(4, |f| f.tiles_y),
                 1,
@@ -105,7 +124,7 @@ impl WalkMap {
             .flat_map(|y| (0..map.width).map(move |x| (x, y)))
             .map(|(x, y)| nav.is_walkable(x, y, LAND | SHALLOW, None, None))
             .collect();
-        Self { nav, open }
+        (Self { nav, open }, yards)
     }
     fn index(&self, p: Point) -> usize {
         self.nav.index(p.0, p.1)
@@ -162,14 +181,16 @@ impl WalkMap {
             && (d.0 == 0 || d.1 == 0 || self.open_at((q.0, p.1)) && self.open_at((p.0, q.1))))
         .then_some(q)
     }
-    fn distances(&self, root: Point) -> Vec<i32> {
+    fn distances(&self, roots: &[Point]) -> Vec<i32> {
         let mut dist = vec![i32::MAX; self.open.len()];
-        if !self.open_at(root) {
-            return dist;
+        let mut pending = BinaryHeap::new();
+        for &p in roots {
+            if self.open_at(p) {
+                let source = self.index(p);
+                dist[source] = 0;
+                pending.push(Reverse((0, source)));
+            }
         }
-        let source = self.index(root);
-        dist[source] = 0;
-        let mut pending = BinaryHeap::from([Reverse((0, source))]);
         while let Some(Reverse((cost, i))) = pending.pop() {
             if dist[i] != cost {
                 continue;
@@ -186,6 +207,24 @@ impl WalkMap {
             }
         }
         dist
+    }
+
+    /// Only for paired shores, after ordinary reachability has been certified.
+    /// A ford or a bridge is a crossing, not part of either home bank. Measure
+    /// from all exits rather than giving both teams a south-facing head start.
+    pub(super) fn bank_distances(mut self, map: &MapDocument) -> [Vec<i32>; 2] {
+        for (i, tile) in map.terrain.iter().enumerate() {
+            self.open[i] &= !matches!(tile, TerrainType::DeepWater | TerrainType::ShallowWater)
+                && !self.nav.is_bridge_tile(i);
+        }
+        let half = map.player_starts.len() / 2;
+        std::array::from_fn(|cell| {
+            let roots: Vec<_> = map.player_starts[cell * half..(cell + 1) * half]
+                .iter()
+                .flat_map(|s| CARDINAL.map(|(dx, dy)| (s.tile_x + 3 * dx, s.tile_y + 3 * dy)))
+                .collect();
+            self.distances(&roots)
+        })
     }
     pub(super) fn flood(&self, roots: &[Point], admit: impl Fn(Point) -> bool) -> Vec<bool> {
         let mut seen = vec![false; self.open.len()];
@@ -294,7 +333,7 @@ pub(super) fn certify(
     let present = |p: &MapEntityPlacement| actual[w.index((p.tile_x, p.tile_y))] == Some(p);
     let per_cell = spawns.len() / layout.cells as usize;
     for (seat, &root) in spawns.iter().enumerate() {
-        let dist = w.distances(root);
+        let dist = w.distances(&[root]);
         let rivals: Vec<_> = spawns
             .iter()
             .enumerate()

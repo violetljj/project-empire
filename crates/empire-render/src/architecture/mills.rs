@@ -12,6 +12,7 @@ use std::f32::consts::{FRAC_PI_2, TAU};
 pub(super) struct Drive {
     owner: Option<Entity>,
     axis: Vec3,
+    needs_sails: bool,
     speed: f32,
     previous: Option<f32>,
     angle: f32,
@@ -20,21 +21,29 @@ pub(super) struct Drive {
 impl Drive {
     pub(super) fn from_node(name: &str, owner: Option<Entity>) -> Option<Self> {
         let (axis, rpm) = match name {
-            "WindmillRotor" => (Vec3::Z, -6.3),
+            "WindmillRotor" | "MillFan" => (Vec3::Z, -6.3),
             "MillWaterwheel" => (Vec3::X, 5.2),
             "MillWindcatcher" => (Vec3::Y, 9.5),
             _ => return None,
         };
-        Some(Self { owner, axis, speed: rpm * TAU / 60., previous: None, angle: 0. })
+        Some(Self {
+            owner,
+            axis,
+            needs_sails: name == "WindmillRotor",
+            speed: rpm * TAU / 60.,
+            previous: None,
+            angle: 0.,
+        })
     }
 
-    pub(super) fn sails(&self) -> bool {
-        self.axis == Vec3::Z
+    // MillFan already carries the complete fan at the intended depth.
+    pub(super) fn needs_sails(&self) -> bool {
+        self.needs_sails
     }
 
     fn step(&mut self, clock: f32, running: bool, transform: &mut Transform) {
         // Leave clearance between the bottom sail and the hanging shop sign.
-        if self.sails() && self.previous.is_none() {
+        if self.needs_sails && self.previous.is_none() {
             transform.translation.z += 0.095;
         }
         let Some(last) = self.previous.replace(clock) else { return };
@@ -113,10 +122,14 @@ mod tests {
 
     #[test]
     fn bearings_stay_fixed_and_never_catch_up_stopped_time() {
-        for name in ["WindmillRotor", "MillWaterwheel", "MillWindcatcher"] {
+        for name in ["WindmillRotor", "MillFan", "MillWaterwheel", "MillWindcatcher"] {
             let mut drive = Drive::from_node(name, None).unwrap();
             let mut at = Transform::from_xyz(0., 1.79, 0.81);
             drive.step(0., true, &mut at);
+            assert_eq!(drive.needs_sails(), name == "WindmillRotor");
+            if name != "WindmillRotor" {
+                assert_eq!(at.translation, Vec3::new(0., 1.79, 0.81));
+            }
             let pivot = at.translation;
             drive.step(1., true, &mut at);
             let first = at.rotation;

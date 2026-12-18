@@ -6,14 +6,34 @@ use empire_contracts::generated::{
 use crate::engine::{Entity, Player, World};
 use crate::math::{dist_milli, milli_to_tile};
 use crate::nav::{
-    TravelProfile, building_strike_reach, hull_separation_radius, in_building_strike_range,
-    plan_route,
+    TravelProfile, building_strike_reach, frontage, hull_separation_radius, plan_route,
 };
 
 use super::{
     frame::{CombatFrame, Query, footprint},
     inside_garrison, point, sq_distance, tactics, tagged, treaty_protects,
 };
+
+#[cfg(test)]
+mod herd_tests;
+
+// Stolen stock no longer belongs to the pastoral seat. Match the recipe of
+// any participating herd, not the current owner's economy or a general prey tag.
+pub(super) fn herd_stock(world: &World, def: &EntityDef) -> bool {
+    def.kind == EntityKind::Unit
+        && def.combat.is_none()
+        && def.wildlife_behavior.is_none()
+        && tagged(def, "livestock")
+        && world.players.keys().any(|&seat| {
+            crate::mechanics::rules(world, seat)
+                .and_then(|rules| rules.mechanics.herd.as_ref())
+                .is_some_and(|herd| {
+                    herd.pastures
+                        .iter()
+                        .any(|recipe| recipe.livestock_def_id == def.id)
+                })
+        })
+}
 
 pub(super) fn elevation_at(world: &World, point: &Vec2i) -> i32 {
     let i = milli_to_tile(point.y) * world.map.width + milli_to_tile(point.x);
@@ -86,10 +106,12 @@ pub(super) fn in_strike_range(
             radius,
             high,
         );
-        return in_building_strike_range(
+        return frontage::in_range(
             &point(attacker),
             &point(target),
             footprint(target, target_def),
+            &target_def.footprint,
+            weapon.projectile_speed_milli_per_tick,
             reach,
         );
     }
@@ -132,7 +154,7 @@ impl Attack<'_> {
             return false;
         }
         let def = world.get_def_for_entity(target);
-        if def.health.is_none() {
+        if def.health.is_none() || !force_neutral && herd_stock(world, def) {
             return false;
         }
         if let Some(behavior) = &def.wildlife_behavior

@@ -69,8 +69,15 @@ pub fn is_within_interact_reach(
             .1
             .or(target_def.footprint.tiles_y)
             .unwrap_or(1);
-        dx = (dx - i64::from(width) * i64::from(MILLI_TILE) / 2).max(0);
-        dy = (dy - i64::from(height) * i64::from(MILLI_TILE) / 2).max(0);
+        if let Some(face) =
+            crate::nav::frontage::contact(actor, target, (width, height), &target_def.footprint)
+        {
+            dx = (i64::from(actor.x) - i64::from(face.x)).abs();
+            dy = (i64::from(actor.y) - i64::from(face.y)).abs();
+        } else {
+            dx = (dx - i64::from(width) * i64::from(MILLI_TILE) / 2).max(0);
+            dy = (dy - i64::from(height) * i64::from(MILLI_TILE) / 2).max(0);
+        }
         if action == EntityActionState::Repairing {
             (radius + 420).max(708) + 24
         } else {

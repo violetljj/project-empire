@@ -5,14 +5,18 @@
 //! colour, so each kind gets one mesh per team with the final colour written in: the team colour on the
 //! marked triangles (their atlas tile is a flat light grey, divided back out), the grime everywhere else.
 //! Buildings with the older per-material models keep `lab::dress_instance`'s team-material swap.
+mod eaves;
+
+use crate::battlefield::settlement::Plot;
 use std::collections::HashMap;
 
+use bevy::ecs::system::SystemParam;
 use bevy::gltf::GltfMaterialName;
 use bevy::mesh::VertexAttributeValues;
 use bevy::prelude::*;
 use bevy::world_serialization::WorldInstanceReady;
 
-use super::lab::{Team, TEAM_COLOURS};
+use super::lab::{TEAM_COLOURS, Team};
 
 const ATLAS_MATERIAL: &str = "MAT_BUILDING_ATLAS";
 /// The team tile in the atlas: sRGB 232 grey, in linear terms.
@@ -26,54 +30,104 @@ pub struct BuildingAtlasPlugin;
 
 impl Plugin for BuildingAtlasPlugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<Dressed>().add_observer(dress);
+        app.init_resource::<Dressed>()
+            .add_observer(dress)
+            .add_systems(PostUpdate, eaves::fit);
     }
+}
+
+#[derive(SystemParam)]
+struct Instance<'w, 's> {
+    parents: Query<'w, 's, (&'static ChildOf, &'static Transform)>,
+    plots: Query<'w, 's, &'static Plot>,
+    teams: Query<'w, 's, &'static Team>,
+    children: Query<'w, 's, &'static Children>,
+    slots: Query<'w, 's, &'static GltfMaterialName>,
 }
 
 fn dress(
     ready: On<WorldInstanceReady>,
-    teams: Query<&Team>,
-    children: Query<&Children>,
-    slots: Query<&GltfMaterialName>,
+    mut commands: Commands,
+    instance: Instance,
     mut handles: Query<&mut Mesh3d>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut dressed: ResMut<Dressed>,
 ) {
+    let Instance {
+        parents,
+        plots,
+        teams,
+        children,
+        slots,
+    } = instance;
     let root = ready.entity;
+    // A legacy plot can be square, with a rectangular model fitted to it.
+    let court = parents.get(root).ok().and_then(|(parent, at)| {
+        let actor = parent.parent();
+        plots
+            .get(actor)
+            .is_ok_and(|plot| plot.role() == "barracks" || plot.through())
+            .then_some((actor, at.scale.xz().abs()))
+    });
     let team = teams.get(root).ok().map(|team| team.0 % TEAM_COLOURS.len());
     for entity in children.iter_descendants(root) {
         if !slots.get(entity).is_ok_and(|name| name.0 == ATLAS_MATERIAL) {
             continue;
         }
-        let Ok(mut mesh) = handles.get_mut(entity) else { continue };
+        let Ok(mut mesh) = handles.get_mut(entity) else {
+            continue;
+        };
         let key = (mesh.0.id(), team);
+        let mut paint = |mesh: &mut Mesh3d, handle: Handle<Mesh>| {
+            if let Some((actor, model_scale)) = court {
+                commands.entity(entity).insert(eaves::Eave {
+                    actor,
+                    model_scale,
+                    full: handle.clone(),
+                });
+            }
+            mesh.0 = handle;
+        };
         if let Some(handle) = dressed.0.get(&key) {
-            mesh.0 = handle.clone();
+            paint(&mut mesh, handle.clone());
             continue;
         }
-        let Some(colours) = meshes.get(&mesh.0).and_then(|source| vertex_colours(source, team.map(|t| TEAM_COLOURS[t]))) else {
+        let Some(colours) = meshes
+            .get(&mesh.0)
+            .and_then(|source| vertex_colours(source, team.map(|t| TEAM_COLOURS[t])))
+        else {
             warn!(target: "empire_client::render::building_atlas", "atlas building mesh without readable vertex colours");
             continue;
         };
-        let Some(mut fresh) = meshes.get(&mesh.0).cloned() else { continue };
+        let Some(mut fresh) = meshes.get(&mesh.0).cloned() else {
+            continue;
+        };
         fresh.insert_attribute(Mesh::ATTRIBUTE_COLOR, colours);
         let handle = meshes.add(fresh);
         dressed.0.insert(key, handle.clone());
-        mesh.0 = handle;
+        paint(&mut mesh, handle);
     }
 }
 
 /// Final vertex colours: the team colour on marked vertices of an owned building, the grime elsewhere.
 fn vertex_colours(source: &Mesh, team: Option<Color>) -> Option<Vec<[f32; 4]>> {
-    let Some(VertexAttributeValues::Float32x4(marks)) = source.attribute(Mesh::ATTRIBUTE_COLOR) else { return None };
+    let Some(VertexAttributeValues::Float32x4(marks)) = source.attribute(Mesh::ATTRIBUTE_COLOR)
+    else {
+        return None;
+    };
     let team = team.map(|colour| {
         let [r, g, b, _] = colour.to_linear().to_f32_array();
         [r / TEAM_TILE, g / TEAM_TILE, b / TEAM_TILE, 1.0]
     });
-    Some(marks.iter().map(|&[mask, grime, ..]| match team {
-        Some(colour) if mask > 0.5 => colour,
-        _ => [grime, grime, grime, 1.0],
-    }).collect())
+    Some(
+        marks
+            .iter()
+            .map(|&[mask, grime, ..]| match team {
+                Some(colour) if mask > 0.5 => colour,
+                _ => [grime, grime, grime, 1.0],
+            })
+            .collect(),
+    )
 }
 
 #[cfg(test)]
@@ -85,8 +139,14 @@ mod tests {
 
     #[test]
     fn team_triangles_take_the_team_colour_and_the_rest_keep_their_grime() {
-        let mut mesh = Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default());
-        mesh.insert_attribute(Mesh::ATTRIBUTE_COLOR, vec![[1.0, 0.9, 1.0, 1.0], [0.0, 0.8, 1.0, 1.0]]);
+        let mut mesh = Mesh::new(
+            PrimitiveTopology::TriangleList,
+            RenderAssetUsages::default(),
+        );
+        mesh.insert_attribute(
+            Mesh::ATTRIBUTE_COLOR,
+            vec![[1.0, 0.9, 1.0, 1.0], [0.0, 0.8, 1.0, 1.0]],
+        );
         let owned = vertex_colours(&mesh, Some(Color::linear_rgb(0.5, 0.25, 0.0))).unwrap();
         assert!((owned[0][0] - 0.5 / TEAM_TILE).abs() < 1e-6 && owned[0][2] == 0.0);
         assert_eq!(owned[1], [0.8, 0.8, 0.8, 1.0]);

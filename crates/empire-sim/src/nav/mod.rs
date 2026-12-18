@@ -3,10 +3,12 @@
 mod building;
 mod choke;
 mod clearance;
+pub(crate) use clearance::Sweep;
 mod clearance_path;
 mod crowd;
 mod flow;
 mod formation;
+pub(crate) mod frontage;
 mod grid;
 mod hpa;
 mod march;

@@ -174,11 +174,14 @@ pub(super) fn raise_buildings(
         // Leave the continuously rising masonry to the cut above. Scaffold work occurs
         // only when another lift is needed, including the reverse order for packing camps.
         let Some(measured) = building.height else { continue };
-        let lift = Lift::at(building.half, measured, site.shown, plot.field());
+        let lift = Lift::at(building.half, measured, site.shown, plot);
         if site.scaffold.is_some_and(|(_, previous)| previous == lift) {
             continue;
         }
         let frame = frames.entry(lift).or_insert_with(|| meshes.add(lift.mesh()));
+        // A court shares the frame of its longest side. Its plot is already
+        // in model space: the parent supplies the quarter turn exactly once.
+        let scale = if plot.court() { plot.half / building.half } else { Vec2::ONE };
         let entity = match site.scaffold {
             Some((id, _)) => {
                 commands.entity(id).insert(Mesh3d(frame.clone()));
@@ -187,6 +190,7 @@ pub(super) fn raise_buildings(
             None => commands.spawn((
                 Mesh3d(frame.clone()),
                 MeshMaterial3d(kit.scaffold.clone()),
+                Transform::from_scale(Vec3::new(scale.x, 1., scale.y)),
                 ChildOf(root),
             )).id(),
         };
@@ -227,5 +231,37 @@ pub(super) fn sink_corpses(mut commands: Commands, time: Res<Time>, mut corpses:
             // Eased, and only a little per frame, so it settles rather than drops.
             transform.translation.y -= 0.55 * time.delta_secs() / SINK * (1.0 + t);
         }
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn staging_never_closes_the_market_road_or_reuses_the_barracks_frame() {
+    use bevy::mesh::{Indices, VertexAttributeValues};
+    let mut arcade = Plot::new("market", 0, 1, 2.);
+    arcade.half = Vec2::new(2., 1.5);
+    arcade.passage = true;
+    let mut court = Plot::new("barracks", 0, 2, 2.);
+    court.half = arcade.half;
+    for progress in [0., 0.2, 0.36, 0.49, 0.65, 0.84, 0.96] {
+        let lift = Lift::at(2., 4.76, progress, &arcade);
+        assert_ne!(lift, Lift::at(2., 4.76, progress, &court));
+        let mesh = lift.mesh();
+        let Some(VertexAttributeValues::Float32x3(points)) = mesh.attribute(Mesh::ATTRIBUTE_POSITION) else {
+            panic!("missing scaffold positions");
+        };
+        let Some(Indices::U32(indices)) = mesh.indices() else { panic!("missing scaffold indices") };
+        assert!(points.iter().all(|[x, _, z]| x.abs() <= 2. && z.abs() * 0.75 <= 1.5));
+        // Testing vertices alone misses rails with one end on each side of the road.
+        let mut overhead = false;
+        for face in indices.chunks_exact(3) {
+            let triangle = [face[0], face[1], face[2]].map(|i| points[i as usize]);
+            if triangle.iter().all(|p| p[0] >= 1.) || triangle.iter().all(|p| p[0] <= -1.) {
+                continue;
+            }
+            assert!(triangle.iter().all(|p| p[1] >= 2.23), "{progress}: {triangle:?}");
+            overhead = true;
+        }
+        assert_eq!(overhead, (0.49..=0.84).contains(&progress));
     }
 }

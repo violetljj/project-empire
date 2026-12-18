@@ -144,7 +144,7 @@ impl Engine {
         }
     }
 
-    fn dispatch_order(&mut self, cmd: &SimCommand) {
+    pub(super) fn dispatch_order(&mut self, cmd: &SimCommand) {
         if let Some(parts) = formation_queue::reserve_formation(&mut self.world, cmd) {
             for (part, facing) in parts {
                 self.world.queued_facing = facing;

@@ -1,13 +1,17 @@
+mod conquest;
 mod dispatch;
 #[cfg(test)]
 mod dispatch_tests;
 mod groups;
+mod relief;
+mod stations;
+mod strike;
+mod window;
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use empire_contracts::generated::{
-    CombatStance, EntityActionState, EntityKind, FormationType, RegimentView, SIM_TPS, SimCommand,
-    Vec2i,
+    CombatStance, EntityActionState, FormationType, RegimentView, SIM_TPS, SimCommand, Vec2i,
 };
 use serde::{Deserialize, Serialize};
 
@@ -51,19 +55,26 @@ struct CaptureAttempt {
     stalled_since: Option<u32>,
     #[serde(default)]
     best_gap: Option<i64>,
+    #[serde(default)]
+    best_progress: i32,
 }
 
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
 #[serde(default)]
 pub(super) struct Orders {
     issued: BTreeMap<u32, Issued>,
+    sighting: Option<conquest::Sighting>,
     scout: Scout,
     last_intent: Option<Intent>,
     next_plan: u32,
     claimed: BTreeSet<u32>,
     capture: Option<CaptureAttempt>,
+    bridgehead: Option<(String, u32)>,
     resume_capture: BTreeMap<String, u32>,
+    relieve_until: BTreeMap<u32, u32>,
     guard_posts: guard::Posts,
+    convoy: Option<(i32, Vec2i, u32)>,
+    rested_scouts: BTreeMap<u32, u32>,
 }
 
 #[derive(Default)]
@@ -83,6 +94,7 @@ pub(super) struct Field<'a> {
     pub blockers: Option<&'a [u32]>,
     pub reserved: &'a BTreeSet<u32>,
     pub trade_priority: bool,
+    pub reserve_columns: usize,
 }
 
 impl Orders {
@@ -112,16 +124,30 @@ impl Orders {
             self.last_intent = None;
             self.claimed.clear();
             self.capture = None;
+            self.bridgehead = None;
+            if !view.conquest {
+                self.sighting = None;
+            }
             return Vec::new();
         }
-        if self.last_intent == Some(intent) && view.tick < self.next_plan {
+        if self.last_intent == Some(intent)
+            && view.tick < self.next_plan
+            && self.claimed.is_disjoint(field.reserved)
+        {
             return Vec::new();
         }
         self.last_intent = Some(intent);
         self.next_plan = view.tick.saturating_add(TACTICAL_PERIOD);
         self.claimed.clear();
         let route_regions = trade.guard_regions();
-        let guarding_routes = (stocks || field.trade_priority)
+        // Intercepting a faster caravan does not make our own active road
+        // disposable. Only keep a confirmed lane; post_guards still reserves
+        // a mobile column and gives a nearby visible convoy first refusal.
+        let defending_lane = intent.intercept
+            && intent.route == Some(super::Route::Economy)
+            && has_trade_territory
+            && trade.in_service(view);
+        let guarding_routes = (stocks || field.trade_priority || defending_lane)
             && has_trade_territory
             && (route_regions.is_some()
                 || view
@@ -130,7 +156,7 @@ impl Orders {
                     .any(|actor| actor.action == EntityActionState::Trading));
         let mut groups = groups::collect(
             view,
-            stocks || guarding_routes || intent.settle_frontier || intent.stalled,
+            guarding_routes || intent.route.is_some() || intent.settle_frontier || intent.stalled,
             field.reserved,
         );
         if stocks
@@ -144,22 +170,23 @@ impl Orders {
         }
         if groups.is_empty() {
             self.issued.clear();
+            self.bridgehead = None;
             return Vec::new();
         }
         let mut result = Tactical::default();
         let mut issued = std::mem::take(&mut self.issued);
-        if guarding_routes {
-            self.guard_trade(
-                view,
-                &groups,
-                route_regions.as_deref(),
-                &mut result,
-                &mut issued,
-            );
-            if intent.route.is_none() && intent.rival.is_none() {
-                self.claimed = result.claimed;
-                return result.commands;
-            }
+        let posts = if guarding_routes {
+            self.guard_posts
+                .positions(view, route_regions.as_deref(), groups.len())
+        } else {
+            Vec::new()
+        };
+        self.post_guards(view, &groups, posts, intent, &mut result, &mut issued);
+        groups.retain(|group| !result.claimed.contains(&group.members[0]));
+        if groups.is_empty() || intent.route.is_none() && intent.rival.is_none() {
+            self.claimed = result.claimed;
+            self.capture = None;
+            return result.commands;
         }
         if stocks
             && has_trade_territory
@@ -178,30 +205,46 @@ impl Orders {
                 &mut issued,
             );
         }
-        if intent.stalled
+        if view.conquest
             && let Some(rival) = intent.rival
-            && let Some((siege, fort)) = siege_target(view, &groups, rival, &result.claimed)
+            && self.converge(view, &groups, rival, &mut result, &mut issued)
         {
-            self.issue(view, siege, Task::Raid(fort), &mut result, &mut issued);
+            self.capture = None;
+            self.claimed = result.claimed;
+            return result.commands;
         }
+        if view.conquest || view.hegemony_progress.is_none() {
+            self.breach(view, &groups, intent, &mut result, &mut issued);
+        } else {
+            self.standard_front(view, &groups, intent, &mut result, &mut issued);
+        }
+        groups.retain(|group| !result.claimed.contains(&group.members[0]));
         self.review_capture(view, &groups, &issued);
         let previous_capture = self
             .capture
             .as_ref()
-            .filter(|_| stocks || intent.stalled || intent.intercept)
             .map(|site| (site.region.as_str(), &site.at));
-        let Some((task, at)) = target(
+        let objective = target(
             view,
             &groups,
             intent,
             &self.resume_capture,
             previous_capture,
             field.blockers,
-        ) else {
-            if let Some((index, destination)) =
-                self.scout
-                    .next(view, &groups, &result.claimed, stocks || intent.intercept)
-            {
+            if defending_lane {
+                route_regions.as_deref().unwrap_or_default()
+            } else {
+                &[]
+            },
+        );
+        let Some((task, at)) = self.pursue_convoy(view, intent, objective) else {
+            self.rotate_scouts(view, &mut groups, &issued);
+            if let Some((index, destination)) = self.scout.next(
+                view,
+                &groups,
+                &result.claimed,
+                stocks || intent.intercept || view.conquest,
+            ) {
                 self.issue(
                     view,
                     &groups[index],
@@ -213,16 +256,24 @@ impl Orders {
             self.claimed = result.claimed;
             return result.commands;
         };
-        let stationed = |group: &&Group| result.claimed.contains(&group.members[0]);
         let candidates = groups
             .iter()
-            .filter(|group| !stationed(group))
             .filter(|group| intent.intercept || favorable(view, rules, group, &at));
         let resistance = super::objectives::pressure(view, &at) as usize;
         let nearest = |group: &&Group| {
+            let committed = issued
+                .get(&group.members[0])
+                .is_some_and(|prior| prior.task == task);
             (
+                group.siege(view),
+                matches!(task, Task::Take { .. })
+                    && group
+                        .members
+                        .iter()
+                        .any(|id| self.relieve_until.contains_key(id)),
                 distance(&group.at, &at).isqrt()
-                    + resistance.saturating_sub(group.members.len()) as i64 * 3000,
+                    + resistance.saturating_sub(group.members.len()) as i64 * 4000
+                    - if committed { 8_000 } else { 0 },
                 group.members[0],
             )
         };
@@ -252,12 +303,22 @@ impl Orders {
                         },
                     ))
                 })
-                .min_by_key(|(steps, group, _)| (*steps, group.members[0]))
+                .min_by_key(|(steps, group, _)| {
+                    // A short *static* route says nothing about the jam in front
+                    // of this company. Preserve relief priority in survey mode.
+                    let (siege, rested, _, leader) = nearest(group);
+                    (siege, rested, *steps, leader)
+                })
                 .map(|(_, group, task)| (group, task))
         } else {
             None
         }
-        .or_else(|| candidates.min_by_key(nearest).map(|group| (group, task)));
+        .or_else(|| {
+            candidates
+                .clone()
+                .min_by_key(nearest)
+                .map(|group| (group, task.clone()))
+        });
         if let Some((group, task)) = chosen {
             if let Task::Take { region, at } = &task
                 && self
@@ -271,102 +332,33 @@ impl Orders {
                     started: view.tick,
                     stalled_since: None,
                     best_gap: None,
+                    best_progress: 0,
                 });
+            }
+            // Hold the flag with one unit. A supporting company clears the
+            // approach instead of stopping on top of that same marker.
+            if let Task::Take { at, .. } = &task
+                && (intent.intercept || field.reserve_columns > 1)
+                && resistance >= group.members.len()
+            {
+                let mut needed = resistance + 1 - group.members.len();
+                let mut supports: Vec<_> = candidates
+                    .filter(|other| other.members[0] != group.members[0] && !other.siege(view))
+                    .collect();
+                supports.sort_unstable_by_key(nearest);
+                for support in supports.into_iter().take(field.reserve_columns.max(1)) {
+                    let clear = Task::Advance(at.clone());
+                    self.issue(view, support, clear, &mut result, &mut issued);
+                    needed = needed.saturating_sub(support.members.len());
+                    if needed == 0 {
+                        break;
+                    }
+                }
             }
             self.issue(view, group, task, &mut result, &mut issued);
         }
         self.claimed = result.claimed;
         result.commands
-    }
-
-    fn review_capture(
-        &mut self,
-        view: &PlayerView,
-        groups: &[Group],
-        issued: &BTreeMap<u32, Issued>,
-    ) {
-        self.resume_capture.retain(|_, ready| view.tick < *ready);
-        let Some(attempt) = &mut self.capture else {
-            return;
-        };
-        let region = view
-            .regions
-            .as_deref()
-            .unwrap_or_default()
-            .iter()
-            .find(|region| region.id == attempt.region);
-        if region.is_none_or(|region| realm_holds(view, region)) {
-            self.capture = None;
-            return;
-        }
-        let gap = groups.iter().filter(|group| issued.get(&group.members[0])
-            .is_some_and(|prior| matches!(&prior.task, Task::Take { region, .. } if *region == attempt.region)))
-            .map(|group| distance(&group.at, &attempt.at).isqrt()).min();
-        let taking = region
-            .and_then(|region| region.capture.as_ref())
-            .is_some_and(|capture| {
-                capture.player_id == Some(view.player_id) && capture.progress_permille > 0
-            });
-        if taking {
-            attempt.started = view.tick;
-            attempt.stalled_since = None;
-        } else if gap.is_some_and(|d| attempt.best_gap.is_none_or(|old| d + 500 < old)) {
-            attempt.best_gap = gap;
-            attempt.stalled_since = None;
-        } else {
-            attempt.stalled_since.get_or_insert(view.tick);
-        }
-        // No gain even after several retries: a blocker, an impassable
-        // approach or a repeatedly destroyed vanguard. Try another front.
-        if attempt
-            .stalled_since
-            .is_some_and(|tick| view.tick - tick >= 20 * SIM_TPS)
-            || view.tick - attempt.started >= 90 * SIM_TPS
-        {
-            self.resume_capture
-                .insert(attempt.region.clone(), view.tick + 60 * SIM_TPS);
-            self.capture = None;
-        }
-    }
-
-    fn guard_trade(
-        &mut self,
-        view: &PlayerView,
-        groups: &[Group],
-        route_regions: Option<&[&str]>,
-        result: &mut Tactical,
-        issued: &mut BTreeMap<u32, Issued>,
-    ) {
-        for station in self
-            .guard_posts
-            .positions(view, route_regions, groups.len())
-        {
-            if let Some((group, at, _)) = groups
-                .iter()
-                .filter(|group| !result.claimed.contains(&group.members[0]))
-                .map(|group| {
-                    let local = distance(&group.at, &station.marker) <= 5_500_i64.pow(2)
-                        && view.known_region_id_at(
-                            group.at.x.div_euclid(1000),
-                            group.at.y.div_euclid(1000),
-                        ) == Some(station.region.as_str());
-                    let at = if local {
-                        Vec2i {
-                            x: group.at.x.div_euclid(1000) * 1000 + 500,
-                            y: group.at.y.div_euclid(1000) * 1000 + 500,
-                        }
-                    } else {
-                        station.approach.clone()
-                    };
-                    (group, at, local)
-                })
-                .min_by_key(|(group, at, local)| {
-                    (!*local, distance(&group.at, at), group.members[0])
-                })
-            {
-                self.issue(view, group, Task::Guard(at), result, issued);
-            }
-        }
     }
 }
 
@@ -385,36 +377,6 @@ pub(super) fn threatened_town(view: &PlayerView) -> Option<Vec2i> {
         .map(point)
 }
 
-fn siege_target<'a, 'v>(
-    view: &PlayerView,
-    groups: &'a [Group<'v>],
-    rival: i32,
-    claimed: &BTreeSet<u32>,
-) -> Option<(&'a Group<'v>, u32)> {
-    let forts = view.visible_enemies.iter().filter(|actor| {
-        actor.owner_id == rival
-            && actor.hp > 0
-            && actor.is_complete
-            && view.resolved_defs.get(&actor.def_id).is_some_and(|def| {
-                def.kind == EntityKind::Building
-                    && (def.combat.is_some() || def.tags.iter().any(|tag| tag == "town_center"))
-            })
-    });
-    let siege = groups.iter().filter(|group| {
-        !claimed.contains(&group.members[0])
-            && group.members.iter().any(|id| {
-                view.own_entities
-                    .binary_search_by_key(id, |actor| actor.id)
-                    .ok()
-                    .is_some_and(|index| tagged(view, &view.own_entities[index].def_id, "siege"))
-            })
-    });
-    siege
-        .flat_map(|group| forts.clone().map(move |fort| (group, fort)))
-        .min_by_key(|(group, fort)| (distance(&group.at, &point(fort)), group.members[0], fort.id))
-        .map(|(group, fort)| (group, fort.id))
-}
-
 pub(super) fn conflicts(order: &SimCommand, claimed: &BTreeSet<u32>) -> bool {
     let recipients = match order {
         SimCommand::SetStance { entity_ids, .. } | SimCommand::SetFormation { entity_ids, .. } => {
@@ -423,4 +385,22 @@ pub(super) fn conflicts(order: &SimCommand, claimed: &BTreeSet<u32>) -> bool {
         _ => super::super::order_recipients(order),
     };
     recipients.iter().any(|id| claimed.contains(id))
+}
+
+// The military deputy can address several loose troops in one order. A
+// sentry's reservation must not discard a march for the other bank as well.
+pub(super) fn keep_unclaimed(order: &mut SimCommand, claimed: &BTreeSet<u32>) -> bool {
+    let ids = match order {
+        SimCommand::Move { entity_ids, .. }
+        | SimCommand::AttackMove { entity_ids, .. }
+        | SimCommand::AttackGround { entity_ids, .. }
+        | SimCommand::AttackTarget { entity_ids, .. }
+        | SimCommand::Guard { entity_ids, .. }
+        | SimCommand::Stop { entity_ids, .. }
+        | SimCommand::SetStance { entity_ids, .. }
+        | SimCommand::SetFormation { entity_ids, .. } => entity_ids,
+        _ => return !conflicts(order, claimed),
+    };
+    ids.retain(|id| !claimed.contains(id));
+    !ids.is_empty()
 }

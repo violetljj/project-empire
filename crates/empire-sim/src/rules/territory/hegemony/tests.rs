@@ -1,3 +1,5 @@
+mod lead;
+
 use std::sync::Arc;
 
 use empire_contracts::generated::{MapEntityPlacement, PlayerStartSlot, RulesetId};
@@ -108,6 +110,8 @@ impl Fixture {
             }),
             min_region_permille: None,
             diplomatic_hold_ticks: None,
+            diplomatic_lead_decay: None,
+            diplomatic_council_tick: None,
         };
         self.ledger
             .step(self.engine.world(), &self.regions, Some(&thresholds), 500);

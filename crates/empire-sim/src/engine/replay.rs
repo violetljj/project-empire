@@ -3,6 +3,32 @@ use crate::content::ContentRegistry;
 use empire_contracts::{generated::*, map::MapDocument};
 use std::sync::Arc;
 
+pub(super) fn version(rules: Option<RulesetId>) -> &'static str {
+    match rules {
+        Some(RulesetId::DesktopV1) => DESKTOP_REPLAY_SIMULATION_VERSION,
+        _ => REPLAY_SIMULATION_VERSION,
+    }
+}
+
+fn check_version(doc: &ReplayDocument) -> Result<(), EngineError> {
+    let expected = version(doc.ruleset);
+    // The reference format predates the version field. An old desktop tape
+    // has no plot orientation or new victory clocks; never silently resimulate
+    // its prefix under different rules.
+    if doc.format_version != 1
+        || doc
+            .simulation_version
+            .as_deref()
+            .unwrap_or(REPLAY_SIMULATION_VERSION)
+            != expected
+    {
+        return Err(EngineError(format!(
+            "录像的模拟版本不兼容（需要 {expected}），请用录制版本播放"
+        )));
+    }
+    Ok(())
+}
+
 /// Reconstruct a recording from a supplied map. Ordinary AI seats consume their recorded orders.
 /// Register the original gameplay systems (and toggled deputies, if any) before advancing.
 pub fn open_replay(
@@ -10,16 +36,7 @@ pub fn open_replay(
     map: MapDocument,
     doc: &ReplayDocument,
 ) -> Result<Engine, EngineError> {
-    if doc.format_version != 1
-        || doc
-            .simulation_version
-            .as_deref()
-            .is_some_and(|v| v != "m24")
-    {
-        return Err(EngineError(
-            "incompatible replay format or simulation version".into(),
-        ));
-    }
+    check_version(doc)?;
     if registry.pack_ids() != doc.pack_ids
         || map.template_id != doc.map_template_id
         || map.width != doc.map_size_tiles
@@ -52,6 +69,14 @@ pub fn play_replay(
     doc: &ReplayDocument,
     end_tick: u32,
 ) -> Result<(), EngineError> {
+    check_version(doc)?;
+    if doc.ruleset != engine.world().config.ruleset
+        || version(doc.ruleset) != engine.recording_version
+    {
+        return Err(EngineError(
+            "replay rules differ from the active match".into(),
+        ));
+    }
     if doc.final_tick.is_some_and(|t| end_tick > t) || end_tick < engine.world().tick {
         return Err(EngineError(format!("invalid replay boundary {end_tick}")));
     }

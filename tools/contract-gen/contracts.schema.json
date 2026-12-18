@@ -1,6 +1,6 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
-  "$comment": "Source SHA-256 fd69fb6bfe0029aec70b2320acad1748f13f46790c41d4c4270b5dcdadeec0ee",
+  "$comment": "Source SHA-256 ceeaee12f81781ead8a1ed248bbf509ee3363d5d4fcb66bec2b1a1fa9abc09b7",
   "definitions": {
     "AgeId": {
       "type": "string",
@@ -1456,6 +1456,16 @@
               "type": "boolean",
               "default": false
             },
+            "quarterTurn": {
+              "type": "boolean",
+              "x-zod-optional": true
+            },
+            "arcadeWidth": {
+              "type": "integer",
+              "minimum": 3,
+              "maximum": 16,
+              "x-zod-optional": true
+            },
             "placementRule": {
               "type": "string",
               "enum": [
@@ -2774,6 +2784,41 @@
     "CivMechanics": {
       "type": "object",
       "properties": {
+        "buildingPlots": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "buildingDefId": {
+                "type": "string",
+                "minLength": 1
+              },
+              "tilesX": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 16
+              },
+              "tilesY": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 16
+              },
+              "arcadeWidth": {
+                "type": "integer",
+                "minimum": 3,
+                "maximum": 16,
+                "x-zod-optional": true
+              }
+            },
+            "required": [
+              "buildingDefId",
+              "tilesX",
+              "tilesY"
+            ],
+            "additionalProperties": false
+          },
+          "x-zod-optional": true
+        },
         "ageProgress": {
           "$ref": "#/definitions/AgeProgressMechanic",
           "x-zod-optional": true
@@ -8445,6 +8490,16 @@
           "exclusiveMinimum": 0,
           "x-zod-optional": true
         },
+        "marketReceipt": {
+          "$ref": "#/definitions/MarketReceipt",
+          "x-zod-optional": true
+        },
+        "populationSupport": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 2147483647,
+          "x-zod-optional": true
+        },
         "regimentId": {
           "type": "integer",
           "exclusiveMinimum": 0,
@@ -8518,6 +8573,12 @@
         },
         "residentCounts": {
           "$ref": "#/definitions/ResidentCounts",
+          "x-zod-optional": true
+        },
+        "workforceTarget": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 2147483647,
           "x-zod-optional": true
         },
         "regiments": {
@@ -9303,6 +9364,11 @@
               "minimum": 0,
               "x-zod-optional": true
             },
+            "heldTicks": {
+              "type": "integer",
+              "minimum": 0,
+              "x-zod-optional": true
+            },
             "controlledRegions": {
               "type": "integer",
               "minimum": 0
@@ -9354,6 +9420,42 @@
         "food",
         "wood",
         "stone"
+      ],
+      "additionalProperties": false
+    },
+    "MarketReceipt": {
+      "type": "object",
+      "properties": {
+        "buildingId": {
+          "type": "integer",
+          "exclusiveMinimum": 0,
+          "maximum": 4294967295
+        },
+        "tick": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 2147483647
+        },
+        "advancedTicks": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 2147483647,
+          "exclusiveMinimum": 0
+        },
+        "benefit": {
+          "type": "string",
+          "enum": [
+            "recovery",
+            "upgrade",
+            "tax"
+          ]
+        }
+      },
+      "required": [
+        "buildingId",
+        "tick",
+        "advancedTicks",
+        "benefit"
       ],
       "additionalProperties": false
     },
@@ -9910,7 +10012,10 @@
         "engaged",
         "charging",
         "braced",
-        "charge_blocked"
+        "charge_blocked",
+        "wavering",
+        "withdrawing",
+        "routing"
       ]
     },
     "RegimentView": {

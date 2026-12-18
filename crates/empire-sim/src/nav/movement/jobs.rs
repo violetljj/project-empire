@@ -1,7 +1,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use empire_contracts::generated::{
-    CombatStance, EntityActionState as Action, EntityDefFootprintShape, EntityKind, Vec2i,
+    CombatStance, EntityActionState as Action, EntityDefFootprint, EntityDefFootprintShape,
+    EntityKind, Vec2i,
 };
 
 use crate::economy::{compute_interact_reach, is_within_interact_reach};
@@ -11,8 +12,8 @@ use crate::nav::clearance::tile_center;
 use crate::nav::work::sq;
 use crate::nav::{
     DockOccupant, SiegeBerthRequest, SiegeBody, SpatialHashGrid, TravelProfile, WorkSite,
-    building_strike_reach, hull_separation_radius, in_building_strike_range, plan_route,
-    siege_approach, standing_point, work_approach,
+    building_strike_reach, frontage, hull_separation_radius, plan_route, siege_approach,
+    standing_point, work_approach,
 };
 
 pub(super) fn position(e: &Entity) -> Vec2i {
@@ -28,10 +29,12 @@ pub(super) fn work_target(e: &Entity) -> Option<u32> {
     }
 }
 
+fn street_crew(e: &Entity, fp: &EntityDefFootprint) -> bool {
+    matches!(e.action, Action::Building | Action::Repairing)
+        && crate::engine::plots::open(fp, (fp.tiles_x.unwrap_or(1), fp.tiles_y.unwrap_or(1)))
+}
+
 pub(super) fn job_target<'a>(world: &'a World, e: &Entity) -> Option<&'a Entity> {
-    if e.action == Action::Repairing {
-        return None;
-    }
     let working = matches!(
         e.action,
         Action::Gathering | Action::Returning | Action::Building
@@ -47,9 +50,13 @@ pub(super) fn job_target<'a>(world: &'a World, e: &Entity) -> Option<&'a Entity>
     }
     let def = world.get_def_for_entity(e);
     let td = world.get_def_for_entity(target);
+    let street = street_crew(e, &td.footprint);
+    if e.action == Action::Repairing && !street {
+        return None;
+    }
     let from = position(e);
     let at = position(target);
-    if working && def.gatherer.is_some() {
+    if working && def.gatherer.is_some() || street {
         let inside = is_within_interact_reach(
             &from,
             e.action,
@@ -75,10 +82,12 @@ pub(super) fn job_target<'a>(world: &'a World, e: &Entity) -> Option<&'a Entity>
             0,
         );
         return (e.stance != CombatStance::StandGround
-            && !in_building_strike_range(
+            && !frontage::in_range(
                 &from,
                 &at,
                 (fp.tiles_x.unwrap_or(1), fp.tiles_y.unwrap_or(1)),
+                fp,
+                weapon.projectile_speed_milli_per_tick,
                 reach,
             ))
         .then_some(target);
@@ -114,13 +123,6 @@ pub(super) fn work_path(
     let def = world.get_def_for_entity(target);
     let fp = &def.footprint;
     let size = (fp.tiles_x.unwrap_or(1), fp.tiles_y.unwrap_or(1));
-    let site = WorkSite {
-        position: position(target),
-        shape: fp.shape,
-        size,
-        radius: fp.radius_milli.unwrap_or(300),
-        farm: def.resource_node.as_ref().is_some_and(|r| r.is_farm),
-    };
     let crew = crews.get(&target.id).map_or(&[][..], Vec::as_slice);
     let mut ids: BTreeSet<_> = spatial
         .query_radius(
@@ -149,7 +151,8 @@ pub(super) fn work_path(
             position: position(other),
             radius,
         });
-        if work_target(other).is_some()
+        if (work_target(other).is_some()
+            || other.target_entity_id == Some(target.id) && street_crew(other, fp))
             && let Some(end) = other.waypoints.last()
         {
             bodies.push(DockOccupant {
@@ -158,14 +161,17 @@ pub(super) fn work_path(
             });
         }
     }
-    work_approach(
-        &world.nav,
-        (e.id, &position(e)),
-        &site,
-        p,
-        &bodies,
-        rotation,
-    )
+    let from = position(e);
+    frontage::route(&from, &position(target), size, fp, |at, size| {
+        let site = WorkSite {
+            position: at.clone(),
+            shape: fp.shape,
+            size,
+            radius: fp.radius_milli.unwrap_or(300),
+            farm: def.resource_node.as_ref().is_some_and(|r| r.is_farm),
+        };
+        work_approach(&world.nav, (e.id, &from), &site, p, &bodies, rotation)
+    })
 }
 
 pub(super) fn siege_path(
@@ -241,20 +247,29 @@ pub(super) fn siege_path(
             });
         }
     }
-    siege_approach(
-        &world.nav,
-        &SiegeBerthRequest {
-            start: &position(e),
-            center: &position(target),
-            footprint,
-            profile: p,
-            melee_reach,
-            crew_size: crew.len(),
-            retry,
-            previous: e.waypoints.last(),
-        },
-        &bodies,
-    )
+    let from = position(e);
+    let center = position(target);
+    let berth = |center: &Vec2i, footprint| {
+        siege_approach(
+            &world.nav,
+            &SiegeBerthRequest {
+                start: &from,
+                center,
+                footprint,
+                profile: p,
+                melee_reach,
+                crew_size: crew.len(),
+                retry,
+                previous: e.waypoints.last(),
+            },
+            &bodies,
+        )
+    };
+    if melee_reach.is_some() {
+        frontage::route(&from, &center, footprint, &td.footprint, berth)
+    } else {
+        berth(&center, footprint)
+    }
 }
 
 pub(super) fn job_path(
@@ -267,7 +282,7 @@ pub(super) fn job_path(
 ) -> (Vec<Vec2i>, Option<u32>) {
     let def = world.get_def_for_entity(e);
     let td = world.get_def_for_entity(job);
-    if def.gatherer.is_some() && work_target(e) == Some(job.id) {
+    if def.gatherer.is_some() && work_target(e) == Some(job.id) || street_crew(e, &td.footprint) {
         (work_path(world, spatial, crews, e, job, p, 0), None)
     } else if def.combat.is_some()
         && td.kind == EntityKind::Building

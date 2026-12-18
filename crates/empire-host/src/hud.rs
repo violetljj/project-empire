@@ -261,7 +261,9 @@ impl HudState {
                     stop_reason: city.stop_reason,
                     residents: city.residents,
                     capacity: city.capacity,
+                    population_support: city.population_support,
                     house_tier: city.house_tier,
+                    market_receipt: city.market_receipt,
                     unmet_needs: city.unmet_needs,
                     resident_state: city.resident_state,
                     draft_group_id: city.draft_group_id,
@@ -276,7 +278,7 @@ impl HudState {
                 })
             })
             .collect();
-        let inspect = details::inspect(view, &selected);
+        let inspect = details::inspect(frame, view, &selected);
         let engagement_forecast = details::engagement_forecast(frame, view, &selected, hovered_id);
         let idle = details::idle_counts(frame, view);
         let alive = |e: &&empire_sim::engine::VisibleEntityView| e.hp > 0 && e.action != EntityActionState::Dead;
@@ -357,6 +359,7 @@ impl HudState {
                 prosperity: city.map(|city| city.prosperity),
                 need_gaps: city.map(|city| city.need_gaps.clone()),
                 resident_counts: city.map(|city| city.resident_counts.clone()),
+                workforce_target: city.and_then(|city| city.workforce_target),
                 tick: view.tick,
                 speed: f64::from(frame.speed.multiplier()),
                 paused: frame.paused,
@@ -384,7 +387,12 @@ impl HudState {
             pending_saves: frame.pending_saves.clone(),
             build_pages,
             names,
-            hegemony: hegemony::ledger(frame.hegemony_targets, view, &frame.civilization_defs),
+            hegemony: hegemony::ledger(
+                frame.hegemony_targets,
+                view,
+                &frame.civilization_defs,
+                &frame.mechanic_blocked_entities,
+            ),
             diplomacy: diplomacy::roster(view, &frame.civilization_defs),
             realm,
             civilizations: std::sync::Arc::clone(&frame.civilization_defs),

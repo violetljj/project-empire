@@ -1,7 +1,7 @@
 //! Hoof prints are sampled along actual, visible travel, not at a fixed rate.
 //! The simulation clock also drives their decay, including pause and replay.
-use super::Cues;
-use crate::battlefield::{ground_height, water_surface};
+use super::{Cues, Frame};
+use crate::battlefield::{deck_height, ground_height, water_surface};
 use crate::plumes::Plumes;
 use bevy::prelude::*;
 use empire_client_core::BattlefieldMap;
@@ -78,6 +78,12 @@ impl Trails {
         self.riders.retain(|_, rider| std::mem::take(&mut rider.visible));
         self.now = now;
     }
+
+    pub(super) fn clip(&mut self, frame: &Frame) {
+        for rider in self.riders.values_mut() {
+            rider.prints.retain(|p| frame.visible(p.at.xz()));
+        }
+    }
 }
 
 pub(super) fn draw(
@@ -94,14 +100,15 @@ pub(super) fn draw(
                 let t = (cues.trails.now - p.birth) / LIFE;
                 let power = if p.charge { 1. } else { 0.55 };
                 let (x, z) = (p.at.x, p.at.z);
-                if let Some(y) = water_surface(&field.document, x, z) {
+                let deck = deck_height(&field.document, x, z);
+                if deck.is_none() && let Some(y) = water_surface(&field.document, x, z) {
                     let u = t * 2.;
                     if u < 1. {
                         let at = Vec3::new(x + p.side * 0.09 * u, y + 0.032 + power * 0.74 * u * (1. - u), z);
                         batch.puff(at, 0.09 + 0.15 * u, 0.19 - 0.13 * u, [0.49, 0.73, 0.81, power * (1. - u)]);
                     }
                 } else {
-                    let base = p.at.with_y(ground_height(&field.document, x, z) + 0.065);
+                    let base = p.at.with_y(deck.unwrap_or_else(|| ground_height(&field.document, x, z)) + 0.065);
                     let drift = Vec3::new(0.16 + 0.11 * p.side, 0.29 + 0.08 * p.side, 0.096);
                     let w = (0.18 + 0.35 * t) * (0.65 + 0.35 * power);
                     let alpha = power * 0.43 * (1. - t).powi(2);
@@ -109,6 +116,7 @@ pub(super) fn draw(
                 }
             }
         }
+        cues.impacts.clouds(&mut batch);
     }
     batch.submit(&mut commands, &mut meshes, &mut materials);
 }

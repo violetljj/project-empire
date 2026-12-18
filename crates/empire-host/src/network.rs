@@ -15,8 +15,8 @@ use std::{
 
 pub use empire_contracts::generated::NetRoomConfigPatch;
 use empire_contracts::generated::{
-    ClientNetMessage, CoRuleHud, CoRuleMember, LockstepTurnBundle, NetRoomPhase, NetRoomState,
-    REPLAY_SIMULATION_VERSION, ReplayDocument, ServerNetMessage,
+    ClientNetMessage, CoRuleHud, CoRuleMember, DESKTOP_REPLAY_SIMULATION_VERSION,
+    LockstepTurnBundle, NetRoomPhase, NetRoomState, ReplayDocument, ServerNetMessage,
 };
 use empire_net::{ClientEvent, ClientTimeouts, LockstepClient};
 use tokio::runtime::{Builder, Runtime};
@@ -154,7 +154,7 @@ impl LanLobby {
         include_bytes!("../../../packages/data/src/packs/desktop/content.json").hash(&mut content);
         let build = format!(
             "desktop-v1-{}-{:016x}",
-            REPLAY_SIMULATION_VERSION,
+            DESKTOP_REPLAY_SIMULATION_VERSION,
             content.finish()
         );
         let client = io
