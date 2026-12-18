@@ -21,10 +21,7 @@ use bevy::{
     window::{MonitorSelection, PrimaryWindow, RawHandleWrapper, WindowMode},
 };
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
-use windows::Win32::{
-    Foundation::{HWND, POINT}, Graphics::Gdi::ScreenToClient,
-    UI::WindowsAndMessaging::GetCursorPos,
-};
+use windows::Win32::Foundation::HWND;
 
 use empire_client_core::{
     GraphicsQuality, HostRuntime, InputPresentation, LobbyCatalog, LobbyChoice, PlayerSettings,
@@ -377,7 +374,7 @@ fn pump(
         let _ = active.push(r#"{"type":"blur"}"#);
     }
     if let Some(focus) = field.focus.as_deref_mut()
-        && let Some(point) = cursor_in_client(active.pointer.hwnd())
+        && let Some(point) = active.pointer.cursor_in_client()
     {
         focus.cursor_pixels = Some(Vec2::new(point.x as f32, point.y as f32));
         focus.pointer = telemetry.regions.iter().any(|&[left, top, right, bottom]| {
@@ -433,15 +430,6 @@ fn pump(
             let _ = active.push(&message);
         }
     }
-}
-
-fn cursor_in_client(hwnd: HWND) -> Option<POINT> {
-    let mut point = POINT::default();
-    // SAFETY: the overlay and its HWND belong to this pump's window thread.
-    if unsafe { GetCursorPos(&mut point).is_err() || !ScreenToClient(hwnd, &mut point).as_bool() } {
-        return None;
-    }
-    Some(point)
 }
 
 fn disable(overlay: &mut Overlay, error: &windows::core::Error) {
