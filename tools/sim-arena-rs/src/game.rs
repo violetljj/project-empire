@@ -96,7 +96,7 @@ fn match_map(
     .map_err(|e| e.to_string())
 }
 
-fn match_config(
+pub(crate) fn match_config(
     job: &Job,
     registry: &ContentRegistry,
     fixed_map: Option<&MapDocument>,
@@ -293,7 +293,7 @@ fn outcome(world: &World) -> Result<Outcome, String> {
 
 /// Apply the original tape without installing a second set of AI controllers.
 /// Seat flags still participate in setup; play_replay validates every checksum.
-fn verify_replay(
+pub(crate) fn verify_replay(
     registry: Arc<ContentRegistry>,
     config: MatchConfig,
     recording: &ReplayDocument,

@@ -146,7 +146,29 @@ impl HostRuntime {
         freeze_at: Option<u32>,
         observing: bool,
     ) -> io::Result<Self> {
+        Self::spawn_at(
+            runner,
+            replay_header,
+            speed,
+            paused,
+            freeze_at,
+            observing,
+            0,
+        )
+    }
+
+    pub(super) fn spawn_at(
+        runner: impl SimRunner,
+        replay_header: ReplayDocument,
+        speed: SimSpeed,
+        paused: bool,
+        freeze_at: Option<u32>,
+        observing: bool,
+        tick: u32,
+    ) -> io::Result<Self> {
+        let ended = tick > 0 && runner.match_ended();
         let mut initial = WorldView {
+            tick,
             state_hash: runner.state_hash(),
             speed,
             paused: paused || freeze_at == Some(0),
@@ -159,14 +181,18 @@ impl HostRuntime {
                 runner,
                 clock: TickClock::new(Instant::now(), speed, paused || freeze_at == Some(0)),
                 views: channels.views,
-                replay: ReplayRecorder::new(replay_header),
+                replay: if tick == 0 {
+                    ReplayRecorder::new(replay_header)
+                } else {
+                    ReplayRecorder::resume(replay_header)
+                },
                 emit: channels.emit,
                 view_subscriber: None,
                 pending: Vec::new(),
-                tick: 0,
+                tick,
                 freeze_at,
                 observing,
-                ended: false,
+                ended,
                 event_generation: channels.event_generation,
                 loaded_map: channels.loaded_map,
                 requests: channels.requests,

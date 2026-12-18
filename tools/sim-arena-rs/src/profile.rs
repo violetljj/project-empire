@@ -23,30 +23,20 @@ fn slot(stage: TickStage) -> usize {
     }
 }
 
-pub(crate) struct Profile<'a> {
-    out: &'a Path,
-    start: Instant,
-    live: Option<Instant>,
+#[derive(Default)]
+pub(crate) struct Timings {
     stages: Vec<Cost>,
     windows: Vec<Value>,
     window_ns: u64,
     slowest: (u64, u32),
 }
 
-impl<'a> Profile<'a> {
-    pub fn new(out: &'a Path) -> Self {
-        Self {
-            out,
-            start: Instant::now(),
-            live: None,
-            stages: Vec::new(),
-            windows: Vec::new(),
-            window_ns: 0,
-            slowest: (0, 0),
-        }
-    }
-
-    pub fn step(&mut self, engine: &mut Engine) {
+impl Timings {
+    pub fn step(
+        &mut self,
+        engine: &mut Engine,
+        orders: &[empire_contracts::generated::SimCommand],
+    ) {
         let tick = engine.world().tick;
         let start = Instant::now();
         let mut previous = None;
@@ -71,7 +61,7 @@ impl<'a> Profile<'a> {
             last = now;
             previous = next;
         };
-        engine.step_with_phase_observer(&[], |stage| mark(Some(stage)));
+        engine.step_with_phase_observer(orders, |stage| mark(Some(stage)));
         mark(None);
         let elapsed = (last - start).as_nanos() as u64;
         self.window_ns += elapsed;
@@ -92,15 +82,9 @@ impl<'a> Profile<'a> {
         self.window_ns = 0;
     }
 
-    pub fn end_live(&mut self) {
-        self.live = Some(Instant::now());
-    }
-
-    pub fn finish(mut self, game: &GameResult) -> Result<(), String> {
-        let live = self.live.ok_or("profile missing live boundary")?;
-        let tail = live.elapsed();
-        if !game.ticks.is_multiple_of(1200) {
-            self.window(game.ticks);
+    pub fn report(mut self, ticks: u32) -> (u64, Vec<Value>, Vec<Value>) {
+        if !ticks.is_multiple_of(1200) {
+            self.window(ticks);
         }
         self.stages.sort_by_key(|cost| std::cmp::Reverse(cost.ns));
         let total: u64 = self.stages.iter().map(|s| s.ns).sum();
@@ -116,13 +100,46 @@ impl<'a> Profile<'a> {
                 }))
             })
             .collect::<Vec<_>>();
+        (total, stages, self.windows)
+    }
+}
+
+pub(crate) struct Profile<'a> {
+    out: &'a Path,
+    start: Instant,
+    live: Option<Instant>,
+    timings: Timings,
+}
+
+impl<'a> Profile<'a> {
+    pub fn new(out: &'a Path) -> Self {
+        Self {
+            out,
+            start: Instant::now(),
+            live: None,
+            timings: Timings::default(),
+        }
+    }
+
+    pub fn step(&mut self, engine: &mut Engine) {
+        self.timings.step(engine, &[]);
+    }
+
+    pub fn end_live(&mut self) {
+        self.live = Some(Instant::now());
+    }
+
+    pub fn finish(self, game: &GameResult) -> Result<(), String> {
+        let live = self.live.ok_or("profile missing live boundary")?;
+        let tail = live.elapsed();
+        let (total, stages, windows) = self.timings.report(game.ticks);
         let path = self.out.join(format!("phase-{}.json", game.index));
         write_json(
             &path,
             &json!({
                 "index":game.index, "ticks":game.ticks, "seed":game.seed, "stateHash":game.state_hash,
                 "liveNs":(live-self.start).as_nanos(), "engineNs":total, "replayAndReportNs":tail.as_nanos(),
-                "verified": game.replay_check.is_some(), "stages": stages, "windows":self.windows
+                "verified": game.replay_check.is_some(), "stages": stages, "windows":windows
             }),
             true,
         )?;
