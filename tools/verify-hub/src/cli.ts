@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { parseArgs, promisify } from 'node:util';
 import { cargoEnvironment } from '../../build-cache/env.mjs';
 import { plan, type Mode, type Step } from './planner.js';
-import { failureSummary, QueueTiming } from './feedback.js';
+import { failureSummary, nativeLane, QueueTiming } from './feedback.js';
 import { focusPlan } from './focus.js';
 
 const root = fileURLToPath(new URL('../../../', import.meta.url));
@@ -126,7 +126,7 @@ function invocation(step: Step) {
 type Result = { status: 'PASS' | 'FAIL' | 'SKIP'; ms: number; waitMs?: number; tail: string };
 const tailLimit = 16_384;
 
-function run(step: Step): Promise<Result> {
+function run(step: Step, laneWait?: number): Promise<Result> {
   const started = performance.now();
   console.log('▶ ' + step.id);
   return new Promise(resolveResult => {
@@ -154,10 +154,10 @@ function run(step: Step): Promise<Result> {
     child.once('close', (code, signal) => {
       active.delete(child);
       const status = code === 0 && !signal ? 'PASS' : 'FAIL';
-      const ms = performance.now() - started;
+      const ms = performance.now() - started + (laneWait ?? 0);
       console.log(`${status === 'PASS' ? '✓' : '✗'} ${step.id}  ${seconds(ms)}`);
       if (status === 'FAIL') tail += '\n' + (signal ?? 'exit ' + code);
-      resolveResult({ status, ms, tail, waitMs: queue.waitMs });
+      resolveResult({ status, ms, tail, waitMs: queue.waitMs ?? laneWait });
     });
   });
 }
@@ -217,6 +217,7 @@ async function main() {
     return;
   }
 
+  const admit = nativeLane(Boolean(process.env.EMPIRE_JOB_LOCK_LEASE));
   const jobs = new Map<string, Promise<Result>>();
   const schedule = (step: Step): Promise<Result> => {
     const existing = jobs.get(step.id);
@@ -231,7 +232,10 @@ async function main() {
       if (interrupted || blocked.length) {
         return { status: 'SKIP', ms: 0, tail: interrupted ? '验收已中断' : '前置未通过 ' + blocked.join(', ') } as Result;
       }
-      const result = await run(step).catch((error: unknown): Result => ({ status: 'FAIL', ms: 0, tail: String(error) }));
+      const result = await admit(step, async (waitMs): Promise<Result> => {
+        if (interrupted) return { status: 'SKIP', ms: waitMs ?? 0, waitMs, tail: '验收已中断' };
+        return run(step, waitMs);
+      }).catch((error: unknown): Result => ({ status: 'FAIL', ms: 0, tail: String(error) }));
       // Don't hold the first actionable error behind a long replay or a queued build.
       if (result.status === 'FAIL') console.error('[' + step.id + '] ' + failureSummary(result.tail));
       return result;
