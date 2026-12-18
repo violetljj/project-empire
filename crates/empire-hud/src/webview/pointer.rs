@@ -20,9 +20,10 @@ use windows::{
             },
             Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass},
             WindowsAndMessaging::{
-                IsChild, WM_CAPTURECHANGED, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP,
-                WM_MBUTTONDBLCLK, WM_MBUTTONDOWN, WM_MBUTTONUP, WM_MOUSEHWHEEL, WM_MOUSEMOVE,
-                WM_MOUSEWHEEL, WM_NCDESTROY, WM_RBUTTONDBLCLK, WM_RBUTTONDOWN, WM_RBUTTONUP,
+                GetCursorPos, IsChild, WM_CAPTURECHANGED, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN,
+                WM_LBUTTONUP, WM_MBUTTONDBLCLK, WM_MBUTTONDOWN, WM_MBUTTONUP, WM_MOUSEHWHEEL,
+                WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCDESTROY, WM_RBUTTONDBLCLK, WM_RBUTTONDOWN,
+                WM_RBUTTONUP,
             },
         },
     },
@@ -49,6 +50,7 @@ struct PointerRoute {
     // This gesture's receiver stays fixed until all pressed buttons are released.
     gesture: Option<bool>,
     hovered: bool,
+    client_point: Option<POINT>,
 }
 
 fn contains([left, top, right, bottom]: Rect, point: POINT) -> bool {
@@ -64,7 +66,14 @@ struct Route {
 }
 
 impl PointerRoute {
+    fn leave(&mut self) -> bool {
+        self.gesture = None;
+        self.client_point = None;
+        std::mem::take(&mut self.hovered)
+    }
+
     fn route(&mut self, point: POINT, message: u32, key_bits: usize) -> Route {
+        self.client_point = Some(point);
         let inside = self
             .regions
             .lock()
@@ -96,6 +105,7 @@ impl PointerRoute {
 pub(super) struct PointerHook {
     hwnd: HWND,
     state: Box<HookState>,
+    probe_input: bool,
 }
 
 struct HookState {
@@ -144,11 +154,32 @@ impl PointerHook {
         unsafe {
             ImmAssociateContextEx(hwnd, 0, 0);
         }
-        Ok(Self { hwnd, state })
+        let probe_input = std::env::var("EMPIRE_PROBE_INPUT").as_deref() == Ok("1");
+        Ok(Self {
+            hwnd,
+            state,
+            probe_input,
+        })
     }
 
     pub(super) fn hwnd(&self) -> HWND {
         self.hwnd
+    }
+
+    pub(super) fn cursor_in_client(&self) -> Option<POINT> {
+        // Posted probe messages never move the system cursor. Mixing the two
+        // lets another application's mouse pan our camera or block clicks.
+        if self.probe_input {
+            return self.state.route.borrow().client_point;
+        }
+        let mut point = POINT::default();
+        // SAFETY: the hook and its HWND belong to this pump's window thread.
+        if unsafe {
+            GetCursorPos(&mut point).is_err() || !ScreenToClient(self.hwnd, &mut point).as_bool()
+        } {
+            return None;
+        }
+        Some(point)
     }
 
     pub(super) fn set_editing(&self, editing: bool) {
@@ -255,12 +286,8 @@ unsafe extern "system" fn mouse_proc(
             }
         }
         WM_CAPTURECHANGED | WM_MOUSELEAVE => {
-            let was_hovered = {
-                let mut pointer = state.route.borrow_mut();
-                // Leaving the window with a button still held and releasing outside sends no button-up.
-                pointer.gesture = None;
-                std::mem::take(&mut pointer.hovered)
-            };
+            // A release outside the window may not deliver a button-up.
+            let was_hovered = state.route.borrow_mut().leave();
             if was_hovered {
                 send_leave(state);
             }
@@ -390,6 +417,21 @@ mod tests {
         assert!(router.route(outside, WM_MOUSEMOVE, 1).to_hud);
         assert!(router.route(outside, WM_LBUTTONUP, 0).release);
         assert!(router.route(outside, WM_MOUSEMOVE, 0).leave);
+    }
+
+    #[test]
+    fn probe_cursor_tracks_the_posted_client_point_even_over_the_hud() {
+        let mut router = PointerRoute::default();
+        router.regions.lock().unwrap().push([10, 10, 100, 100]);
+        let field = POINT { x: 873, y: 429 };
+        let panel = POINT { x: 29, y: 42 };
+        assert_eq!(router.client_point, None);
+        assert!(!router.route(field, WM_MOUSEMOVE, 0).to_hud);
+        assert_eq!(router.client_point, Some(field));
+        assert!(router.route(panel, WM_MOUSEMOVE, 0).to_hud);
+        assert_eq!(router.client_point, Some(panel));
+        assert!(router.leave());
+        assert_eq!(router.client_point, None);
     }
 
     #[test]
