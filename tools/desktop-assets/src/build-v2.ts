@@ -8,6 +8,7 @@ import {
 } from '../../../packages/assets-gen/src/desktop-models.js';
 import { desktopLandUnitModels, desktopShipModels } from '../../../packages/assets-gen/src/v2/slice-units.js';
 import { fetchBlackwoodScans } from './blackwood-scans.js';
+import { buildingAtlasModel } from './building-atlas.js';
 
 const buildingTypes = [
   'town_center', 'house', 'barracks', 'farm', 'lumber_camp', 'mill', 'mining_camp',
@@ -43,8 +44,13 @@ export async function buildVerticalSlice(ids: readonly string[]) {
   const output = resolve(assetsDir, 'models/v2');
   const scans = fileURLToPath(new URL('../../../tmp/task239-scans', import.meta.url));
   const blender = detectBlenderBinary();
-  const remaining = ids.filter(id => !authoredDesktopSource(`models/v2/${id}.glb`) &&
-    !desktopBuildingFiles.some(entry => entry.id === id));
+  // Atlas-only plans (including the raised street variants) have no
+  // legacy Blender generator. Don't dispatch them to the scan pipeline.
+  const bundles = new Set<string>(desktopBuildingFiles.map(({ id }) => id));
+  const remaining = ids.filter(id => {
+    const file = `models/v2/${id}.glb`;
+    return !bundles.has(id) && !authoredDesktopSource(file) && !buildingAtlasModel(file);
+  });
   if (!ids.length || remaining.length) {
     await fetchBlackwoodScans(scans, remaining);
     runBlenderScript(blender, 'v2/build.py', [

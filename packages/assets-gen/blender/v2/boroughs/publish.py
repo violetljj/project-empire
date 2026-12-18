@@ -1,0 +1,343 @@
+"""Eight boroughs / Blender 5.3, from project root:
+
+blender -b -t 4 --factory-startup --python-exit-code 1 -P packages/assets-gen/blender/v2/boroughs/publish.py -- v2_market_east_asia
+pnpm assets:build --only v2_market_east_asia --skip-previews
+
+Only the named atlas sources are published. --out <dir> for an isolated proof.
+"""
+from hashlib import sha256
+import importlib
+import json
+import math
+from pathlib import Path
+import struct
+import sys
+
+import bpy
+from mathutils.bvhtree import BVHTree
+import numpy as np
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+sys.dont_write_bytecode = True
+from book import Kit
+from botany import HERBS
+from pigments import MASONRY, TILES, TIMBER, maps
+
+STYLES = ['west_europe', 'steppe_nomad', 'east_asia', 'desert_oasis',
+          'nordic_viking', 'meso_sun', 'byzantine_med', 'ironforge_guild']
+WORKS = {'west_europe': 'iron', 'steppe_nomad': 'felt', 'east_asia': 'sun', 'desert_oasis': 'silk',
+         'nordic_viking': 'felt', 'meso_sun': 'sun', 'byzantine_med': 'silk', 'ironforge_guild': 'iron'}
+SIZES = {'house': 2, 'market': 3, 'town_center': 4, 'lumber_camp': 2, 'mining_camp': 2,
+         'barracks': 3, 'granary': 2, 'farm': 3, 'mill': 2, 'steppe_pasture': 2,
+         'steppe_slaughter_site': 2}
+
+
+# Ground lots are a production constraint. Only the part above a person's head
+# can project, and only on a plot whose eaves the renderer knows how to tuck.
+CLEARANCE, PROJECTION = 1.60, .32
+MANIFEST = HERE.parent/'authoring/building-atlases/manifest.json'
+LOTS = {m['id']: tuple(m['footprintTiles']) for m in json.loads(MANIFEST.read_bytes())}
+
+
+def identifiers():
+    for style in STYLES:
+        yield f'v2_market_{style}_through', (style, 'market', 'through')
+        for role in ('lumber_camp', 'mining_camp'):
+            for variant in (('', 'v2') if role == 'lumber_camp' else ('',)):
+                tail = '_'+variant if variant else ''
+                yield f'v2_{role}_{style}{tail}', (style, role, variant)
+        if style == 'west_europe':
+            # Leave the two existing modular market halls available to older plots.
+            yield 'v2_barracks_west_europe', (style, 'barracks', '')
+            yield 'v2_market_west_europe_arcade', (style, 'market', '')
+            continue
+        for role in ('barracks', 'granary'):
+            yield f'v2_{role}_{style}', (style, role, '')
+        food = ('steppe_pasture', 'steppe_slaughter_site') if style == 'steppe_nomad' else ('farm', 'mill')
+        for role in food:
+            yield f'v2_{role}_{style}', (style, role, '')
+        for role in ('house', 'market', 'town_center'):
+            variants = ['']
+            if role == 'town_center':
+                variants = ['dark', 'feudal', 'castle']
+            if role == 'house':
+                variants += ['tier1', 'tier3']
+                variants += ['v2', 'v3']
+            for variant in variants:
+                tail = '_'+variant if variant else ''
+                yield f'v2_{role}_{style}{tail}', (style, role, variant)
+
+
+def footing(k, style, side, field=False):
+    # A rubbed apron with broken corner returns, not a raised square pedestal.
+    # The extrema are also the canonical centred gameplay footprint.
+    width, depth = side
+    px, py = width*.5, depth*.5
+    rim = []
+    for i in range(4):
+        a, b = (1, 0, -1, 0)[i], (0, 1, 0, -1)[i]
+        for x, y in [(-.78, -.93), (-.53, -.91), (-.25, -.97), (.06, -1),
+                     (.23, -.996), (.36, -.92), (.67, -.94), (.83, -.87)]:
+            rim.append((px*(a*x-b*y), py*(b*x+a*y), .037))
+    mat = 'loam' if style == 'steppe_nomad' else 'lime' if style in (
+        'desert_oasis', 'meso_sun', 'byzantine_med') else 'stone'
+    if field:
+        mat = 'loam'
+    low = [(x, y, 0.) for x, y, z in rim]
+    k.join(low, rim, 'loam')
+    for i, p in enumerate(rim):
+        k.panel([rim[i-1], p, (0, 0, .037)], mat)
+    if style == 'steppe_nomad' or field:
+        return
+    for i in range(-2, 3):
+        x, y = width*i*.09, -.438*depth+.016*math.cos(i*3.2)
+        k.box((x, y, .039), (width*.084, depth*.066, .014), ['sill', 'quarry','stone'][i % 3])
+
+
+def ao(verts, normals, centers, faces, flags):
+    """Local shadows only. Cost at runtime: a grey factor on existing vertices."""
+    bvh = BVHTree.FromPolygons(verts.tolist(), faces.tolist(), all_triangles=True)
+    # Bring footprint samples just inside their own face to avoid cracks at butt joints.
+    start = verts*.946+centers*.054+normals*.0065
+    light = np.ones(len(verts))
+    for i in range(25):
+        z = (i+.5)*2./25.-1.
+        xy = math.sqrt(1.-z*z)
+        ray = (xy*math.cos(i*2.39996), xy*math.sin(i*2.39996), z)
+        for j in np.flatnonzero((normals @ ray > .18) & ~flags):
+            hit = bvh.ray_cast(start[j], ray, .46)[-1]
+            if hit is not None:
+                light[j] -= .095*(1-hit/.46)
+    dirt = np.exp(-np.maximum(0., verts[:, 2]-.07)*7.7)
+    # The light floor is deliberately short range; sunlight is evaluated live.
+    return np.where(flags, 1., np.clip(light-.34*dirt, .17, 1.))
+
+
+def ground(v, triangles, half, canopy):
+    if not canopy:
+        return
+    # A diagonal from a high beam to a low footing can cut a street even if
+    # both endpoints pass. Test the whole section at walking height.
+    a = v[triangles].reshape(-1, 3)
+    b = v[np.roll(triangles, 1, axis=1)].reshape(-1, 3)
+    cross = (a[:, 2] < CLEARANCE) != (b[:, 2] < CLEARANCE)
+    lo = a[cross]
+    delta = b[cross]-lo
+    cuts = lo[:, :2]+delta[:, :2]*((CLEARANCE-lo[:, 2])/delta[:, 2])[:, None]
+    feet = np.vstack([v[v[:, 2] <= CLEARANCE, :2], cuts])
+    if (np.abs(feet) > half+.0001).any():
+        raise ValueError(('street blocked', feet.min(0), feet.max(0)))
+
+
+def streams(k, side, centres, dims, canopy):
+    v = np.asarray(k.verts, dtype=float)
+    half = np.asarray(side)*.5
+    limit = half+(PROJECTION if canopy else .006)
+    if not np.isfinite(v).all() or np.min(v[:, 2]) < -.06 or (np.abs(v[:, :2]) > limit).any():
+        raise ValueError(('off lot', v.min(0), v.max(0)))
+    if 'team' not in k.mats or k.tris() > 6000:
+        raise ValueError(('budget', k.tris(), 'team' in k.mats))
+    # The ground rim, not a projecting eave or stray stake, owns the plot bounds.
+    if not canopy:
+        v[:, :2] = np.clip(v[:, :2], -half, half)
+    v[:, 2] -= np.min(v[:, 2])
+    shape = bpy.data.meshes.new("Borough")
+    try:
+        shape.from_pydata(v.tolist(), [], k.faces)
+        shape.update()
+        shape.calc_loop_triangles()
+        triangles = np.array([tri.loops[:] for tri in shape.loop_triangles], dtype='<u2')
+        normals = np.array([poly.normal[:] for poly in shape.polygons], dtype=float)
+        origins = np.array([poly.center[:] for poly in shape.polygons], dtype=float)
+        if len(shape.loops) != len(v) or len(v) >= 65536:
+            raise ValueError('Expect per-loop vertices')
+    finally:
+        bpy.data.meshes.remove(shape)
+    ground(v, triangles, half, canopy)
+    bad = np.flatnonzero(np.linalg.norm(normals, axis=1) < .99)
+    if len(bad):
+        idx = bad[0]
+        raise ValueError(('collapsed face', idx, k.mats[idx], v[list(k.faces[idx])]))
+    face = np.repeat(np.arange(len(k.faces)), [len(f) for f in k.faces])
+    # On beams follow the longer edge. Tile and brick courses stay horizontal
+    # irrespective of slope, including over hips and the curved ends of a hall.
+    ix = np.array([(f[0], f[1], f[-1]) for f in k.faces])
+    axis, other = v[ix[:, 1]]-v[ix[:, 0]], v[ix[:, 2]]-v[ix[:, 0]]
+    timber = np.isin(k.mats, list(TIMBER))
+    longest = (timber | (np.linalg.norm(axis, axis=1) < 1.e-6)) & (
+        np.linalg.norm(other, axis=1) > np.linalg.norm(axis, axis=1))
+    axis[longest] = other[longest]
+    flat = np.cross([0., 0., 1.], normals)
+    courses = np.isin(k.mats, list(TILES | MASONRY | {'reed'})) & (np.linalg.norm(flat, axis=1) > .08)
+    axis[courses] = flat[courses]
+    axis -= normals*np.sum(normals*axis, axis=1)[:, None]
+    axis /= np.linalg.norm(axis, axis=1)[:, None]
+    down = np.cross(axis, normals)
+    rel = v-origins[face]
+    uv = np.stack([(rel*axis[face]).sum(1), (rel*down[face]).sum(1)], axis=1)
+    reach = np.zeros((len(k.faces), 2))
+    np.maximum.at(reach, face, np.abs(uv))
+    pitch = np.where(courses, .535, np.where(timber, .615, .48))
+    zoom = np.minimum(.453/np.maximum(.001, reach), pitch[:, None])
+    # Do not stretch an entire roof tile down a skinny eave.
+    zoom = np.minimum(zoom, zoom.min(1)[:, None]*1.44)
+    rng = np.random.default_rng(937)
+    origin = np.array([centres[name] for name in k.mats])
+    origin += rng.uniform(-.96, .96, origin.shape)*(.453-reach*zoom)
+    uv = (origin[face]+uv*zoom[face])/dims
+    # Kit.sheet stores each reverse in the opposite order. Map a complete
+    # botanical plate by corner rather than stretching a repeating material.
+    vegetation = np.isin(k.mats, list(HERBS))[face]
+    if vegetation.any():
+        near = np.array([[-1.,1.],[1.,1.],[1.,-1.],[-1.,-1.]])
+        offsets = np.vstack([near, near[::-1]])*.992
+        sheet = np.array([centres[m] for m in k.mats if m in HERBS])
+        uv[vegetation] = (sheet[::2,None,:]+offsets).reshape(-1,2)/dims
+    if not np.isfinite(uv).all() or np.max(uv) > 1. or np.min(uv) < 0.:
+        raise ValueError('invalid swatch')
+    flags = (np.array(k.mats) == 'team')[face]
+    weather = ao(v, normals[face], origins[face], triangles, flags)
+    weather *= rng.uniform(.84, 1., len(k.faces))[face]
+    # A quad is not a solid wall. Keep occlusion at the roots rather than
+    # shading every head as if it were under a thatched roof.
+    weather[vegetation] = np.tile([.61,.61,.96,.96,.96,.96,.61,.61],int(vegetation.sum())//8)
+    colour = np.ones((len(v), 4))
+    colour[:, :3] = np.where(flags, 1., weather)[:, None]
+    if vegetation.any():
+        # A shared, low-frequency wave of ripe ochre and the cool green of
+        # the shaded side; no uniform, intensely yellow pigment across the lot.
+        x,y,_ = v[vegetation].T
+        wave = (.58*np.cos(5.07*x+2.67*y)+.42*np.sin(3.75*x-5.52*y))
+        colour[vegetation,:3] *= np.column_stack((.83-.16*wave,.84-.031*wave,.75+.045*wave))
+    mask = np.full((len(v), 4), 255, dtype='u1')
+    mask[:, 0] = flags*255
+
+    def gltf(a):
+        return a[:, [0, 2, 1]]*(1, 1, -1)
+
+    tangent = np.column_stack((gltf(axis[face]), -np.ones(len(v))))
+    return gltf(v), gltf(normals[face]), tangent, uv, colour, mask, triangles
+
+
+def encode(name, maps_png, pos, normal, tangent, uv, colour, mask, tris, drive=None, canopy=None, cutout=False):
+    blob, views, accessors = bytearray(), [], []
+
+    def store(data):
+        views.append(dict(buffer=0, byteOffset=len(blob), byteLength=len(data)))
+        blob.extend(data)
+        blob.extend(bytes(-len(data) % 4))
+        return len(views)-1
+
+    def put(values, dtype='<f4', **other):
+        a = values.astype(dtype)
+        desc = dict(bufferView=store(a.tobytes()), count=len(a),
+                    componentType={'<u2':5123, '<f4':5126, 'u1':5121}[dtype],
+                    type='SCALAR' if a.ndim == 1 else 'VEC'+str(a.shape[1]))
+        accessors.append(dict(desc, **other))
+        return len(accessors)-1
+
+    # Split a rigid mill drive at its bearing. Its vertices are consecutive;
+    # UVs, materials and wear are shared with the fixed timbers. No skinning.
+    meshes, nodes, independent = [], [], []
+
+    def part(node, take, pick, start=0, pivot=None):
+        xyz = pos[take] if pivot is None else pos[take]-pivot
+        tri = tris[pick]-start
+        attrs = dict(POSITION=put(xyz, min=xyz.min(0).tolist(), max=xyz.max(0).tolist()),
+                     NORMAL=put(normal[take]), TANGENT=put(tangent[take]), TEXCOORD_0=put(uv[take]), TEXCOORD_1=put(uv[take]),
+                     COLOR_1=put(colour[take]), COLOR_0=put(mask[take], 'u1', normalized=True))
+        prim = dict(attributes=attrs, material=0, indices=put(tri.reshape(-1), '<u2'),
+                    extras=dict(empireFrontVertices=len(xyz), empireFrontTriangles=len(tri),
+                                empireTeamColorAttribute='COLOR_0.r'))
+        nodes.append(dict(name=node, mesh=len(meshes)))
+        meshes.append(dict(name=node if pivot else name, primitives=[prim]))
+
+    if drive:
+        first, child, (x, y, z) = drive
+        fixed = tris[:, 0] < first
+        if not ((tris < first) == fixed[:, None]).all():
+            raise ValueError('Rotor shares vertices with the mill')
+        part(name+'__fitted', slice(first), fixed)
+        nodes[0]['children'] = [1]
+        pivot = [x, z, -y]
+        part(child, slice(first, None), ~fixed, first, pivot)
+        nodes[1]['translation'] = pivot
+        independent.append(child)
+    else:
+        part(name+'__fitted', slice(None), slice(None))
+    images = [dict(bufferView=store(png), mimeType='image/png', name='Borough '+title)
+              for png, title in zip(maps_png, ('Dyes', 'Relief', 'Chalk and metal'))]
+    material = dict(name='MAT_BUILDING_ATLAS', doubleSided=False, normalTexture=dict(index=1),
+                    pbrMetallicRoughness=dict(baseColorTexture=dict(index=0), metallicRoughnessTexture=dict(index=2)),
+                    occlusionTexture=dict(index=2, texCoord=1))
+    if cutout:
+        material.update(alphaMode='MASK', alphaCutoff=.5)
+    audit = dict(sourceSha256=sha256(blob).hexdigest(), frontTriangles=len(tris),
+                 sourcePrimitives=len(meshes), independentNodes=independent)
+    if canopy:
+        audit['canopy'] = dict(clearance=CLEARANCE, projection=PROJECTION, footprintTiles=canopy)
+    doc = dict(asset=dict(generator='Boroughs / Blender '+bpy.app.version_string, version='2.0',
+                          extras=dict(empireBuildingAtlas=audit)), scene=0, scenes=[dict(nodes=[0])],
+               nodes=nodes, meshes=meshes,
+               images=images, textures=[dict(sampler=0, source=i) for i in range(3)],
+               samplers=[dict(magFilter=9729, minFilter=9987, wrapS=33071, wrapT=33071)], materials=[material],
+               buffers=[dict(byteLength=len(blob))], bufferViews=views, accessors=accessors)
+    data = json.dumps(doc, separators=(',', ':')).encode()
+    data += b' '*(-len(data) % 4)
+    return (struct.pack('<4sIIII', b'glTF', 2, 28+len(data)+len(blob), len(data), 0x4E4F534A)+
+            data+struct.pack('<I4s', len(blob), b'BIN\x00')+blob)
+
+
+def publish(dest, name, style, role, variant):
+    k = Kit()
+    side = LOTS.get(name, (SIZES[role],)*2)
+    canopy = side if side[0] != side[1] else None
+    drive = None
+    if variant == 'through':
+        group = {'steppe_nomad':'silk','byzantine_med':'silk',
+                 'desert_oasis':'sun','meso_sun':'sun',
+                 'nordic_viking':'north','ironforge_guild':'north'}.get(style,'bells')
+        importlib.import_module('cross_'+group).build(k, style)
+        # Reserve the entire shadow of the market. Never cap the middle with
+        # a square plinth: the existing road has to flow right through it.
+        for sign in (-1,1):
+            k.box((1.5*sign,0,.0185),(1.,3.,.037),'sill')
+            for i, tone in enumerate(('sill','stone','quarry','sill','quarry')):
+                k.box((1.50*sign,-1.36+.683*i,.038),
+                      (.956,.251,.018+.006*math.sin(i*2.)),tone)
+    elif role in ('lumber_camp', 'mining_camp'):
+        importlib.import_module('works_'+WORKS[style]).build(k, style, role, variant)
+    elif role in ('barracks', 'granary'):
+        module = 'chapter' if style == 'west_europe' else 'grain_'+WORKS[style]
+        importlib.import_module(module).build(k, style, role)
+    elif role == 'mill':
+        group = {'nordic_viking': 'north', 'ironforge_guild': 'north'}.get(style, WORKS[style])
+        footing(k, style, side)
+        drive = importlib.import_module('wheels_'+group).build(k, style)
+    elif role in ('farm', 'steppe_pasture', 'steppe_slaughter_site'):
+        import acres
+        acres.build(k, style, role)
+    else:
+        importlib.import_module(style).build(k, role, variant)
+    if role != 'mill' and variant != 'through':
+        footing(k, style, side, role in ('farm', 'steppe_pasture'))
+    pngs, centres, dims = maps(k.mats)
+    buffers = streams(k, side, centres, dims, canopy)
+    blob = encode(name, pngs, *buffers, drive=drive, canopy=canopy, cutout=bool(set(k.mats) & HERBS))
+    out = dest/(name+'.glb')
+    if not out.exists() or out.read_bytes() != blob:
+        out.write_bytes(blob)
+    print(f'{name} · {len(buffers[-1])} tris · {buffers[0][:,1].max():.2f}m · {len(blob)} B', flush=True)
+
+
+if __name__ == '__main__':
+    args = sys.argv[sys.argv.index('--')+1:]
+    dest = HERE.parent/'authoring/building-atlases'
+    if args[:1] == ['--out']:
+        dest, args = Path(args[1]), args[2:]
+    dest.mkdir(parents=True, exist_ok=True)
+    models = dict(identifiers())
+    for model in (models if args == ['all'] else args):
+        print('Fitting', model, flush=True)
+        publish(dest, model, *models[model])

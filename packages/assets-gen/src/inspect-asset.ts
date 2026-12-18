@@ -5,7 +5,7 @@ import { parseArgs } from 'node:util';
 import { TEAM_COLORS, TEAM_COLOR_MATERIAL_NAME } from '@empire/contracts';
 import { assetsDir, blenderBinary, packageDir, previewsDir } from './blender-runtime.js';
 import { modelBudget } from './check-output.js';
-import { authoredDesktopModel } from './desktop-models.js';
+import { authoredDesktopModel, desktopBuildingAtlases } from './desktop-models.js';
 import { readModelEntriesForInspection } from './model-manifests.js';
 
 function modelPath(url: string): string {
@@ -15,6 +15,12 @@ function modelPath(url: string): string {
   }
   const desktop = process.env.EMPIRE_ASSET_ROOT ? undefined : authoredDesktopModel(url.slice('/assets/'.length));
   if (desktop) return desktop.source;
+  // Use the same atlas source as the desktop converter. Some v2 plate IDs
+  // also exist in the legacy browser set but describe a different model.
+  if (!process.env.EMPIRE_ASSET_ROOT && /^\/assets\/models\/v2\/v2_[a-z0-9_]+\.glb$/.test(url)) {
+    const source = path.join(desktopBuildingAtlases, path.basename(url));
+    if (fs.existsSync(source)) return source;
+  }
   const root = fs.realpathSync(path.join(assetsDir, 'models'));
   const filename = fs.realpathSync(path.resolve(root, decodeURIComponent(url.slice(prefix.length))));
   const relative = path.relative(root, filename);
