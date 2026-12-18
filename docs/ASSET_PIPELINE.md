@@ -17,6 +17,21 @@
 * 已发布的模型无需重新建模：`pnpm --filter @empire/desktop-assets exec tsx src/convert.ts --models-only --only <逗号分隔的ID>`。再加 `--validate --force` 回读几何、材质和 VAT，另跑 `pnpm assets:validate`。脚本中的 `--` 为 Blender 与脚本参数的分隔符，只传一次。
 
 ## 1. 整体美术基调
+
+### 桌面街区：实墙、通道与出檐
+
+先定地面行为与远景轮廓，再做素材。市场分紧凑和跨街，营房分长、短边，不能把方形旧模横向拉长。地块来自内容包的 `buildingPlots` 与图集清单的 `footprintTiles`；4×3 廊市在本地 X 的两侧各留 1 格店铺，中央 2 格从前到后至少净高 2.22，地板也不能封路。矩形地块只有 1.60 以上可外挑，最多 0.32。验收按裁过高度带的三角面而不是只查顶点；旧方地基、转向、相邻建筑和脚手架都需在桌面检查。
+
+八文明用各自屋架与结构，细部磨蚀、织纹、稻穗与花穗在离线图集中完成。主体共用单个 PBR 图集材质，保留可替色面和独立运动节点，不为每片瓦、每根草发一次绘制。举例（仓库根目录）：
+
+```powershell
+& $env:BLENDER_BIN -b --factory-startup --python-exit-code 1 -P packages/assets-gen/blender/v2/boroughs/publish.py -- v2_market_west_europe_through
+pnpm assets:build --only v2_market_west_europe_through --skip-previews
+pnpm assets:inspect --id v2_market_west_europe_through
+pnpm assets:validate --only v2_market_west_europe_through
+```
+
+第一条写作者源（未设 `BLENDER_BIN` 时替换为 Blender 可执行文件路径）；第二条才更新游戏所读文件。桌面审片用 `EMPIRE_ARCH_REVIEW=market@through` 看八国轮廓，再用 `EMPIRE_SCENARIO=market_street` 看实地穿行。
 * **风格定位**：**写实历史微缩史诗 PBR**（Realistic Historical Diorama PBR — *帝国时代 IV × 纪元 1800* 风格锚点）。
 * **核心特征**：
   * **拒绝廉价塑料感**：所有金属、砌石、砖瓦、橡木、毛皮、织锦、锁子甲与札甲均通过 **22 种 1024×1024 实拍级无缝 PBR 材质库**（`packages/assets-gen/textures/materials/*.png`）经由 `pbr_craft.py` 自动派生多尺度切线法线（Scharr）、深层腔体 AO（`0.38–1.0`）与微粗糙度/金属度分层；

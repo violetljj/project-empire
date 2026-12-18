@@ -31,6 +31,39 @@ class View:
     pixels_per_tile: float
 
 
+def separate_atlas_team(mesh, team_name):
+    """Only the studio copy needs a new slot. In-game this is COLOR_0.r."""
+    if len(mesh.materials) != 1 or not mesh.materials[0] or mesh.materials[0].name != "MAT_BUILDING_ATLAS":
+        return
+    if not mesh.color_attributes:
+        raise ValueError("Building atlas has no team mask")
+    mask = mesh.color_attributes[0]
+    colours = np.empty((len(mask.data), 4), np.float32)
+    mask.data.foreach_get("color", colours.ravel())
+    selected = colours[:, 0] > .5
+    team = []
+    for p in mesh.polygons:
+        vertices = list(p.vertices if mask.domain == "POINT" else p.loop_indices)
+        bits = selected[vertices]
+        if bits.any():
+            if not bits.all():
+                raise ValueError("Partial team mask across an atlas triangle")
+            team.append(p.index)
+    # The ordinary importer multiplies texture RGB by the raw protocol mask.
+    # Replace that mask with the actual weathering on the studio copy.
+    if len(mesh.color_attributes) > 1 and len(mesh.color_attributes[1].data) == len(mask.data):
+        mesh.color_attributes[1].data.foreach_get("color", colours.ravel())
+    else:
+        colours[:, :3] = colours[:, 1:2]
+    colours[selected] = 1.
+    mask.data.foreach_set("color", colours.ravel())
+    if team:
+        paint = bpy.data.materials.get(team_name) or team_paint(team_name, "#446ba0")
+        mesh.materials.append(paint)
+        for i in team:
+            mesh.polygons[i].material_index = 1
+
+
 def read_geometry(source, entry):
     # Action names come from the shipped GLB. Blender can rename imported actions
     # and can create invisible display geometry for armatures.
@@ -63,6 +96,7 @@ def read_geometry(source, entry):
         key = obj.as_pointer()
         if key not in cached_meshes:
             mesh = bpy.data.meshes.new_from_object(obj, preserve_all_data_layers=True, depsgraph=deps)
+            separate_atlas_team(mesh, team_name)
             mesh.calc_loop_triangles()
             points = np.empty((len(mesh.vertices), 3), np.float32)
             mesh.vertices.foreach_get("co", points.ravel())
@@ -85,10 +119,21 @@ def read_geometry(source, entry):
     # glTF uses Y up. Blender imported glTF +Z as local -Y.
     center = [float(middle[0]), float(low[2]), float(-middle[1])]
     w, d = entry["footprintTiles"]
+    footprint_ok = dx <= w + .35 and depth <= d + .35
+    plan = document.get("asset", {}).get("extras", {}).get("empireBuildingAtlas", {}).get("canopy")
+    if plan:
+        half = np.array([w, d]) * .5
+        sole = points[points[:, 2] < .08, :2]
+        mid = (sole.min(0) + sole.max(0)) * .5
+        center = [float(mid[0]), float(low[2]), float(-mid[1])]
+        limit = half + np.where(points[:, 2:] <= 1.60, 0., .32)
+        footprint_ok = (plan.get("footprintTiles") == [w, d] and
+                        np.all(np.abs(points[:, :2]) <= limit + .001) and
+                        np.all(np.abs(np.ptp(sole, axis=0) - 2*half) <= .001))
     clips = [anim.get("name", "") for anim in document.get("animations", [])]
     checks = {
         "triangles": 0 < triangles <= entry["hardLimit"],
-        "footprint": bool(dx <= w + .35 and depth <= d + .35),
+        "footprint": bool(footprint_ok),
         "grounded": -.08 <= center[1] <= .05,
         "centered": max(abs(center[0]), abs(center[2])) <= .05,
         "teamMaterial": not entry["expectsTeamColor"] or team_triangles > 0,
@@ -473,8 +518,8 @@ def inspect_asset(source, output, entry):
 
 
 def main():
-    if bpy.app.version != (5, 3, 0):
-        raise RuntimeError(f"Expected Blender 5.3.0; got {bpy.app.version_string}")
+    if bpy.app.version[:2] != (5, 3):
+        raise RuntimeError(f"Expected Blender 5.3.x; got {bpy.app.version_string}")
     args = sys.argv[sys.argv.index("--") + 1:]
     if len(args) == 2 and args[0] == "--batch":
         batch = Path(args[1])

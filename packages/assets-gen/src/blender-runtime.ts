@@ -18,11 +18,16 @@ export function blenderBinary(): string {
 }
 
 export function detectBlenderBinary(): string {
+  return detectBlender().bin;
+}
+
+export function detectBlender(): { bin: string; version: string } {
   for (const bin of new Set([blenderBinary(), ...installations, 'blender'])) {
     const found = spawnSync(bin, ['--version'], { encoding: 'utf8' });
-    if (found.status === 0 && found.stdout.split(/\r?\n/, 1)[0]?.trim() === 'Blender 5.3.0') return bin;
+    const version = found.stdout?.split(/\r?\n/, 1)[0]?.trim();
+    if (found.status === 0 && version && /^Blender 5\.3\.\d+$/.test(version)) return { bin, version };
   }
-  throw new Error('Blender 5.3.0 was not found. Set BLENDER_BIN to its executable.');
+  throw new Error('Blender 5.3.x was not found. Set BLENDER_BIN to its executable.');
 }
 
 function blenderArgs(script: string, args: string[]): string[] {

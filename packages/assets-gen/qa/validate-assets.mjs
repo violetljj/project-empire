@@ -3,6 +3,7 @@ import { readBuildingAtlas } from '../../../tools/asset-validator/src/glb.ts';
 import { readdir } from 'node:fs/promises';
 import { parseArgs } from 'node:util';
 import { modelBudget } from '../src/check-output.ts';
+import { canopyPlan, checkSection } from './ground-plan.mjs';
 import { validateVats } from './vat-bounds.mjs';
 import { audioRegistry, validateAudio } from './validate-audio.mjs';
 import { reviewSession } from './review-session.mjs';
@@ -51,6 +52,7 @@ function inspectBuilding({ doc, bytes, headers }, entry) {
     if (view.byteStride || view.buffer !== 0 || acc.sparse) throw new Error('Expected packed building streams');
     return { ...acc, offset: (view.byteOffset ?? 0) + (acc.byteOffset ?? 0) };
   };
+  const court = entry && canopyPlan(entry, doc);
   let totalFronts = 0;
   let drawnTriangles = 0;
   let hasTeamColor = false;
@@ -96,6 +98,7 @@ function inspectBuilding({ doc, bytes, headers }, entry) {
       }
       hasTeamColor ||= mask === 0xffffffff;
     }
+    if (court) checkSection(bytes, position, indices, at, court);
     totalFronts += frontTri;
     drawnTriangles += indices.count / 3;
   }
@@ -109,6 +112,7 @@ function inspectBuilding({ doc, bytes, headers }, entry) {
     if (totalFronts > modelBudget(entry).hardLimit || (entry.expectsTeamColor && !hasTeamColor)) {
       throw new Error('Registered building triangle budget or team mask differs');
     }
+    if (court) return { primitives: doc.meshes.length, triangles: totalFronts };
     const min = [Infinity, Infinity, Infinity], max = [-Infinity, -Infinity, -Infinity];
     for (const node of meshNodes) {
       const [part] = doc.meshes[node.mesh].primitives;

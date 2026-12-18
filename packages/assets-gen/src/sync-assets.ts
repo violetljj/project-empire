@@ -8,7 +8,7 @@ import path from 'node:path';
 import { parseArgs } from 'node:util';
 import { AssetManifestSchema } from '@empire/contracts';
 import { catalogue, terrainIds } from './asset-catalogue.js';
-import { assetsDir, detectBlenderBinary, previewsDir, renderHudIcons } from './blender-runtime.js';
+import { assetsDir, detectBlender, previewsDir, renderHudIcons } from './blender-runtime.js';
 import { iconPath, portraitId } from './map-landmark-props.js';
 import { checkModelOutput, checkPng } from './check-output.js';
 
@@ -34,9 +34,10 @@ const toRender = values['all-portraits']
   ? primaryIconIds
   : [...new Set([...missingIcons, ...requested])];
 
-if (toRender.length > 0) {
-  const bin = detectBlenderBinary();
-  console.log(`[assets:sync] Rendering ${toRender.length} portrait(s) via Blender 5.3.0...`);
+const runtime = toRender.length > 0 ? detectBlender() : undefined;
+if (runtime) {
+  const { bin, version } = runtime;
+  console.log(`[assets:sync] Rendering ${toRender.length} portrait(s) via ${version}...`);
   renderHudIcons(bin, assetsDir, previewsDir, toRender, { skipPreviews: true });
 }
 
@@ -46,7 +47,7 @@ const manifest = AssetManifestSchema.parse({
   ...existing,
   formatVersion: 1,
   generatedAt: new Date().toISOString(),
-  blenderVersion: 'Blender 5.3.0',
+  blenderVersion: runtime?.version ?? existing.blenderVersion,
   models,
   textures: Object.fromEntries(terrainIds.map((id) => [id, `/assets/textures/${id}.png`])),
   icons: Object.fromEntries(models.map((m) => [m.id, '/assets/' + iconPath(iconKeyFor(m.id))])),

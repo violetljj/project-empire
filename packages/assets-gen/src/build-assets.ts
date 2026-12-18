@@ -6,7 +6,7 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
 import { culturalArchitectureGenerator, culturalGenerator, groups, rosterGenerator, selectAssets } from './asset-catalogue.js';
-import { assetsDir, detectBlenderBinary, packageDir, previewsDir, renderHudIcons, runBlenderScript, runBlenderScriptAsync } from './blender-runtime.js';
+import { assetsDir, detectBlender, packageDir, previewsDir, renderHudIcons, runBlenderScript, runBlenderScriptAsync } from './blender-runtime.js';
 import { iconPath, portraitId } from './map-landmark-props.js';
 import { mergeManifest, publish, readExisting, RollbackError, withAssetLock } from './publish-assets.js';
 
@@ -57,8 +57,8 @@ async function build(selection: Selection, incremental: boolean, skipPreviews: b
   const file = path.join(assetsDir, 'manifest.json');
   fs.mkdirSync(assetsDir, { recursive: true });
   if (incremental) readExisting(file);
-  const bin = detectBlenderBinary();
-  console.log(`[assets:build] Using Blender 5.3.0 (${bin}), up to ${concurrency} model generator(s).`);
+  const { bin, version } = detectBlender();
+  console.log(`[assets:build] Using ${version} (${bin}), up to ${concurrency} model generator(s).`);
   const stage = fs.mkdtempSync(path.join(assetsDir, '.build-'));
   let previewStage: string | undefined;
   let keepBackups = false;
@@ -115,7 +115,7 @@ async function build(selection: Selection, incremental: boolean, skipPreviews: b
         }
       }
       const updates = AssetManifestSchema.parse({
-        formatVersion: 1, generatedAt: new Date().toISOString(), blenderVersion: 'Blender 5.3.0', models,
+        formatVersion: 1, generatedAt: new Date().toISOString(), blenderVersion: version, models,
         textures: Object.fromEntries(textures.map(id => [id, '/assets/textures/' + id + '.png'])),
         icons: Object.fromEntries(models.map(m => [m.id, '/assets/' + iconPath(m.id)])),
       });
