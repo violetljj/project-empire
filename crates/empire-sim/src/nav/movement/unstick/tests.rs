@@ -210,11 +210,12 @@ fn a_packed_barracks_exit_needs_the_third_man_to_give_way_too() {
 
 #[test]
 fn a_missed_bend_needs_the_next_whole_leg_clear_and_is_not_an_arrival() {
-    for (modern, elapsed, wall, turn) in [
-        (false, 48, false, false),
-        (true, 6, false, false),
-        (true, 48, true, false),
-        (true, 48, false, true),
+    for (modern, elapsed, wall, through_gate, turn) in [
+        (false, 48, false, false, false),
+        (true, 6, false, false, false),
+        (true, 48, true, false, false),
+        (true, 48, false, true, false),
+        (true, 48, false, false, true),
     ] {
         let mut engine = arena();
         let w = engine.world_mut();
@@ -233,10 +234,12 @@ fn a_missed_bend_needs_the_next_whole_leg_clear_and_is_not_an_arrival() {
         }
         let bend = Vec2i { x: 7500, y: 8500 };
         let end = Vec2i { x: 12500, y: 8500 };
-        w.entities
-            .get_mut(id)
-            .unwrap()
-            .replace_waypoints(vec![bend.clone(), end.clone()]);
+        let mut route = vec![bend.clone()];
+        if through_gate {
+            route.push(Vec2i { x: 11250, y: 8500 });
+        }
+        route.push(end.clone());
+        w.entities.get_mut(id).unwrap().replace_waypoints(route);
         w.tick = elapsed;
         super::super::finish(w, &mut movement.march, m, body, &movement.spatial.grid);
         let e = w.entities.get(id).unwrap();
