@@ -32,6 +32,7 @@ const DEMO = {
     { id: 'twin_river_crossings', displayName: '双河渡口', question: '两条河把地图分成三条带，渡口就是一切。', sizes: [{ seats: 2, sizeTiles: 96 }, { seats: 4, sizeTiles: 128, teamSize: 2 }] },
     { id: 'golden_basin_highlands', displayName: '金盆高地', question: '所有人都想要盆地里的金子，但从高地下去就回不来。', sizes: [{ seats: 2, sizeTiles: 112 }, { seats: 4, sizeTiles: 128, teamSize: 2 }] },
     { id: 'grass_sea', displayName: '草海', question: '一望无际的草原，木头才是稀缺资源。', sizes: [{ seats: 2, sizeTiles: 96 }, { seats: 4, sizeTiles: 128, teamSize: 2 }] },
+    { id: 'longwater_demesne', displayName: '长川王畿', question: '沿河经营第二座城，还是把兵力都压在王桥？', sizes: [{ seats: 2, sizeTiles: 144 }] },
   ],
   civilizations: [
     ['aegis_kingdom', '圣盾王国'], ['steppe_khanate', '苍穹汗国'], ['xuanyao_dynasty', '玄曜皇朝'], ['frostwolf_jarldom', '霜狼公国'],
@@ -43,7 +44,7 @@ let catalog = null;
 let state = null;
 let picking = -1;
 
-// Campaign views reuse the four art-direction studies; these are not seed-specific maps.
+// Campaign views reuse the art-direction studies; these are not seed-specific maps.
 const plate = id => `lobby/views/${encodeURIComponent(id)}.jpg`;
 const survey = id => `lobby/${encodeURIComponent(id)}.jpg`;
 const map = () => catalog.maps.find(m => m.id === state.skeleton) ?? catalog.maps[0];
@@ -295,13 +296,13 @@ function bind() {
   };
   atlas.addEventListener('pointerover', e => {
     const tile = e.target.closest('[data-map]');
-    if (e.pointerType === 'mouse' && tile && !tile.contains(e.relatedTarget)) inspect(tile, 130);
+    if (e.pointerType === 'mouse' && tile && !tile.contains(e.relatedTarget)) inspect(tile, 65);
   });
   // Cross the gutter between thumbnails without flashing back to the pinned scene.
   atlas.addEventListener('pointerout', e => {
     if (e.relatedTarget !== atlas) return;
     clearTimeout(previewTimer);
-    previewTimer = setTimeout(() => previewField(), 170);
+    previewTimer = setTimeout(() => previewField(), 100);
   });
   atlas.addEventListener('pointerleave', () => previewField());
   atlas.addEventListener('error', e => {

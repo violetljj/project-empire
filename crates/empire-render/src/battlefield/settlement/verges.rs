@@ -31,7 +31,7 @@ fn furnishing(role: &str) -> (&'static str, f32) {
     }
 }
 
-fn free(paint: &Paint, lots: &[Lot], here: Lot, p: Vec2, extent: f32) -> bool {
+fn free(paint: &Paint, lots: &[Lot], here: Lot, p: Vec2, extent: f32, gap: f32) -> bool {
     let map = paint.map;
     if p.min_element() < extent || p.x + extent >= map.width as f32 || p.y + extent >= map.height as f32 {
         return false;
@@ -44,7 +44,7 @@ fn free(paint: &Paint, lots: &[Lot], here: Lot, p: Vec2, extent: f32) -> bool {
     if street[0] > 176 || street[3] > 24 {
         return false;
     }
-    if lots.iter().any(|lot| lot.plot.id != here.plot.id && lot.distance(p) < extent + 0.12) {
+    if lots.iter().any(|lot| lot.plot.id != here.plot.id && lot.distance(p) < extent + gap) {
         return false;
     }
     (ground_height(map, p.x + extent, p.y) - ground_height(map, p.x - extent, p.y)).abs() < 0.17
@@ -90,7 +90,12 @@ impl Scenery {
                 self.placed.insert(key, lamp);
             }
             let mut put = |slot, name: &str, p: Vec2, scale: f32, yaw: f32, radius: f32| {
-                if !free(paint, lots, lot, p, radius) {
+                // Keep freestanding carts, barrels and rails off fitted streets.
+                // Soft verges and winter lamps can still dress their edges.
+                // Leave a full tile between rigid scenery and the opposite wall, even on unpainted alleys.
+                let gap = if slot < 5 { 1.0 } else { 0.12 };
+                let fits = |at| free(paint, lots, lot, at, radius, gap);
+                if (lot.plot.street() && slot < 5) || !fits(p) {
                     return;
                 }
                 // Two rails may share a post, but never stack on the same pivot.
@@ -104,7 +109,7 @@ impl Scenery {
                     "cart" => Vec2::new(yaw.sin(), yaw.cos()) * (0.57 * scale),
                     _ => Vec2::ZERO,
                 };
-                if axis != Vec2::ZERO && [p - axis, p + axis].iter().any(|&end| !free(paint, lots, lot, end, radius)) {
+                if axis != Vec2::ZERO && (!fits(p - axis) || !fits(p + axis)) {
                     return;
                 }
                 let key = (lot.root, slot);

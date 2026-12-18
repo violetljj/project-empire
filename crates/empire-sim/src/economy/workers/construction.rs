@@ -5,7 +5,7 @@ use super::{
     super::{
         building_auras::{AuraEffect, AuraFrame},
         gathering::{construction_work, distance_sq, is_farm},
-        world_helpers::{construction_power_milli, edict_effect, facing, point, reach},
+        world_helpers::{construction_power_milli, edict_effect, point, reach, work_facing},
     },
     Crew, Workers,
     delivery::{accepts, deposit},
@@ -36,15 +36,15 @@ impl Workers {
             self.assign(world, id, next);
             return;
         };
-        let power =
-            construction_power_milli(world, owner.player_id, def, world.get_def_for_entity(site));
+        let site_def = world.get_def_for_entity(site);
+        let power = construction_power_milli(world, owner.player_id, def, site_def);
         if power == 0 {
             self.set_target(world, id, None);
             return;
         }
         let site_id = site.id;
         let bearing = (entity.waypoints.is_empty() && reach(world, entity, site))
-            .then(|| facing(entity, site));
+            .then(|| work_facing(entity, site, site_def));
         let gathers = def.gatherer.is_some();
         let entity = world.entities.get_mut(id).expect("candidate exists");
         if gathers {

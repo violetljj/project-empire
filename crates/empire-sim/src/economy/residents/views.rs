@@ -42,7 +42,9 @@ pub struct CityEntityView {
     pub stop_reason: Option<WorkplaceStopReason>,
     pub residents: Option<i32>,
     pub capacity: Option<i32>,
+    pub population_support: Option<i32>,
     pub house_tier: Option<i32>,
+    pub market_receipt: Option<empire_contracts::generated::MarketReceipt>,
     pub unmet_needs: Option<Vec<CityNeed>>,
     pub resident_state: Option<ResidentState>,
     pub draft_group_id: Option<i32>,
@@ -53,6 +55,7 @@ pub struct CityPlayerView {
     pub prosperity: i32,
     pub need_gaps: Vec<NeedGap>,
     pub resident_counts: ResidentCounts,
+    pub workforce_target: Option<i32>,
 }
 
 impl Residents {
@@ -73,6 +76,7 @@ impl Residents {
                 Some(self.people.values().filter(|p| p.home == Some(id)).count() as i32);
             view.capacity = Some(self.rules.tiers[home.tier].capacity);
             view.house_tier = Some(home.tier as i32 + 1);
+            view.market_receipt = home.receipt.clone();
             view.unmet_needs = Some(home.needs.clone());
         }
         if let Some(person) = self.people.get(&id) {
@@ -128,6 +132,7 @@ impl Residents {
             prosperity: (tier + needs + population) as i32,
             need_gaps,
             resident_counts,
+            workforce_target: self.workforce_target(owner),
         }
     }
 }

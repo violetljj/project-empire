@@ -7,7 +7,7 @@ use bevy::asset::RenderAssetUsages;
 use bevy::mesh::{Indices, PrimitiveTopology};
 use bevy::prelude::*;
 use empire_client_core::BattlefieldMap;
-use empire_contracts::generated::RegimentArchetype as Kind;
+use empire_contracts::generated::{RegimentArchetype as Kind, RegimentState as State};
 
 use super::Cues;
 use crate::fog::FogImage;
@@ -25,12 +25,65 @@ pub(super) struct Order {
     pose: Transform,
 }
 
-pub(super) fn order(kind: Kind, colour: i32, at: Transform) -> Order {
+pub(super) fn order(kind: Kind, colour: i32, at: Transform, rotation: Quat) -> Order {
     let mounted = matches!(kind, Kind::LightCavalry | Kind::HeavyCavalry);
     let socket = if mounted { Vec3::new(-0.105, 0.66, -0.13) } else { Vec3::new(-0.073, 0.29, -0.085) };
-    let pose = Transform::from_translation(at.translation + at.rotation * socket);
+    let pose = Transform::from_translation(at.translation + at.rotation * socket).with_rotation(rotation);
     let pattern = Pattern { dye: colour.max(0) as usize % TEAM_COLOURS.len(), cut: kind };
     Order { pattern, pose }
+}
+
+/// Tilt the entire staff about its existing socket, not the cloth or the actor.
+/// Remember the previous angle only long enough to keep a change of orders from
+/// snapping the pole through the bearer. All timing is in simulation seconds.
+pub(super) struct Signal {
+    state: State,
+    since: f32,
+    from: Quat,
+    pose: Quat,
+}
+
+impl Signal {
+    pub(super) fn new(state: State, now: f32) -> Self {
+        // Coming into sight is not a new impact.
+        Self { state, since: now - 1., from: Quat::IDENTITY, pose: Quat::IDENTITY }
+    }
+
+    pub(super) fn raise(&mut self, state: State, forward: Vec2, now: f32) -> Quat {
+        if self.state != state {
+            self.state = state;
+            self.from = self.pose;
+            self.since = now;
+        }
+        let age = (now - self.since).max(0.);
+        let lean = match state {
+            State::Braced => forward * 0.072,
+            State::Charging => -forward * 0.24,
+            State::ChargeBlocked => {
+                let kick = if age < 0.65 { (age * 17.).sin() * (-age * 6.).exp() } else { 0. };
+                forward * (0.08 + kick * 0.72)
+            }
+            State::Wavering => {
+                let sway = 0.24 * (age * 8.).sin() + 0.07 * (age * 13.).sin();
+                forward.perp() * sway - forward * 0.18
+            }
+            // A disciplined withdrawal keeps the colours high. A rout lays the
+            // pole over the runner's shoulder, visibly lower even in silhouette.
+            State::Withdrawing => -forward * 0.095,
+            State::Routing => -forward * 0.91 + forward.perp() * (0.12 * (age * 10.).sin()),
+            _ => Vec2::ZERO,
+        };
+        let axis = Vec3::new(lean.x, 1., lean.y).normalize();
+        let target = Quat::from_rotation_arc(Vec3::Y, axis);
+        let duration = if state == State::ChargeBlocked { 0.085 } else { 0.2 };
+        self.pose = if age >= duration {
+            target
+        } else {
+            let t = age / duration;
+            self.from.slerp(target, t * t * (3. - 2. * t))
+        };
+        self.pose
+    }
 }
 
 #[derive(Component)]
@@ -174,6 +227,21 @@ fn standard(pattern: Pattern) -> Mesh {
         .with_inserted_attribute(Mesh::ATTRIBUTE_UV_1, motion)
         .with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, colours)
         .with_inserted_indices(Indices::U32(indices))
+}
+
+#[test]
+fn colours_distinguish_discipline_and_breaking_without_replaying_a_hidden_collision() {
+    let mut s = Signal::new(State::Withdrawing, 0.);
+    let upright = s.raise(State::Withdrawing, Vec2::X, 0.5);
+    assert!((upright * Vec3::Y).y > 0.98);
+    assert!(s.raise(State::Routing, Vec2::X, 0.6).abs_diff_eq(upright, 1e-5));
+    let low = s.raise(State::Routing, Vec2::X, 1.);
+    assert!((low * Vec3::Y).y < 0.8 && (low * Vec3::Y).x < -0.6);
+    assert_eq!(s.raise(State::Routing, Vec2::X, 1.), low);
+    let mut surprise = Signal::new(State::ChargeBlocked, 5.);
+    assert!((surprise.raise(State::ChargeBlocked, Vec2::X, 5.1) * Vec3::Y).x < 0.1);
+    s.raise(State::ChargeBlocked, Vec2::X, 5.);
+    assert!((s.raise(State::ChargeBlocked, Vec2::X, 5.1) * Vec3::Y).x > 0.3);
 }
 
 #[test]

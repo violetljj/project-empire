@@ -10,6 +10,19 @@ const EAST: u8 = 4;
 const SOUTH: u8 = 8;
 
 impl NavGrid {
+    pub(crate) fn reserve_passage(&mut self, x: i32, y: i32, w: i32, h: i32, delta: i32) {
+        for ty in y..y + h {
+            for tx in x..x + w {
+                let cell = self.index(tx, ty);
+                if delta > 0 {
+                    self.covered.insert(cell);
+                } else {
+                    self.covered.remove(&cell);
+                }
+            }
+        }
+    }
+
     pub fn stamp_obstacle(
         &mut self,
         x: i32,

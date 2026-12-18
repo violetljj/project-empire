@@ -87,6 +87,25 @@ fn part(mesh: &Handle<Mesh>, material: &Handle<StandardMaterial>, at: Vec3, size
     (Mesh3d(mesh.clone()), MeshMaterial3d(material.clone()), Transform::from_translation(at).with_scale(size))
 }
 
+/// A damaged asset pack must not plug a real road with a false wall.
+/// Same canonical width, headroom and rotation as the authored halls.
+pub(crate) fn open_hall(commands: &mut Commands, kit: &PlaceholderKit, team: Option<usize>) -> Entity {
+    let mut root = commands.spawn((Transform::default(), Visibility::default()));
+    root.with_children(|p| {
+        for x in [-1.5, 1.5] {
+            p.spawn(part(&kit.cube, &kit.stone, Vec3::new(x, 0.33, 0.), Vec3::new(0.97, 0.66, 2.9)));
+            p.spawn(part(&kit.cube, &kit.plaster, Vec3::new(x, 1.46, 0.), Vec3::new(0.88, 1.64, 2.77)));
+        }
+        p.spawn(part(&kit.cube, &kit.timber, Vec3::new(0., 2.36, 0.), Vec3::new(3.93, 0.24, 2.89)));
+        p.spawn(part(&kit.gable, &kit.slate, Vec3::new(0., 2.48, 0.), Vec3::new(4.14, 1.22, 3.08)));
+        let cloth = &kit.teams[team.unwrap_or(0) % kit.teams.len()];
+        for x in [-1.5, 1.5] {
+            p.spawn(part(&kit.cube, cloth, Vec3::new(x, 1.96, 1.43), Vec3::new(0.54, 0.78, 0.1)));
+        }
+    });
+    root.id()
+}
+
 /// The massing model of `def_id`, as a child-bearing entity standing on the ground at its origin.
 pub(crate) fn spawn(commands: &mut Commands, kit: &PlaceholderKit, def: &Definition, style: Option<&str>, team: Option<usize>) -> Entity {
     let (w, d) = def.tiles;

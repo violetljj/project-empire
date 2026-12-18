@@ -267,9 +267,8 @@ impl World {
         let e = self.entities.get(id).expect("entity exists");
         let base = e.base_definition_index;
         let span = e.footprint_tiles_x.zip(e.footprint_tiles_y);
-        let index = span
-            .and_then(|size| self.span_defs.get(&owner)?.get(&base)?.get(&size).copied())
-            .unwrap_or_else(|| self.seat_definition_index(owner, base));
+        let index = self.court_slot(owner, base, span);
+        let e = self.entities.get(id).expect("existing lot");
         if owner != e.owner_id
             && self.get_def_for_entity(e).kind == empire_contracts::generated::EntityKind::Building
             && let Some(mechanics) = &mut self.mechanics

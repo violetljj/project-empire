@@ -9,7 +9,13 @@ use empire_contracts::generated::Vec2i;
 /// not a new pathfinder: the destination must still have a clear sweep from a
 /// retained door. If every yard is small, prefer the largest legal yard.
 pub(super) fn prefer_room(nav: &NavGrid, profile: TravelProfile<'_>, exits: &mut Vec<Vec2i>) {
-    const ROOM: usize = 32;
+    prefer_room_by(exits, |a, b| clear_sweep(nav, a, b, profile));
+}
+
+pub(crate) const ROOM: usize = 32;
+
+// The planning side supplies only surfaces visible to that player.
+pub(crate) fn prefer_room_by(exits: &mut Vec<Vec2i>, clear: impl Fn(&Vec2i, &Vec2i) -> bool) {
     if exits.len() < 2 {
         return;
     }
@@ -30,7 +36,7 @@ pub(super) fn prefer_room(nav: &NavGrid, profile: TravelProfile<'_>, exits: &mut
                     x: here.x + dx * MILLI_TILE,
                     y: here.y + dy * MILLI_TILE,
                 };
-                if !queue.contains(&next) && clear_sweep(nav, &here, &next, profile) {
+                if !queue.contains(&next) && clear(&here, &next) {
                     queue.push(next);
                     if queue.len() == ROOM {
                         break;
@@ -60,10 +66,10 @@ mod tests {
         let plan = |w: &crate::engine::World| {
             spawn_tiles(w, camp, 0, w.definition(0, "spearman").unwrap(), 8, 6, &[])
         };
-        // 3x3 barracks at (10,8). Boxing in the preferred south edge leaves
-        // six perfectly walkable but completely disconnected spawning cells.
-        assert_eq!((plan(w)[0].x, plan(w)[0].y), (11, 11));
-        for (x, y, width, height) in [(9, 11, 1, 2), (13, 11, 1, 2), (9, 13, 5, 1)] {
+        // 4x3 barracks at (10,8). Boxing in the preferred south edge leaves
+        // eight perfectly walkable but completely disconnected spawning cells.
+        assert_eq!((plan(w)[0].x, plan(w)[0].y), (12, 11));
+        for (x, y, width, height) in [(9, 11, 1, 2), (14, 11, 1, 2), (9, 13, 6, 1)] {
             w.nav.stamp_obstacle(x, y, width, height, 1, None);
         }
         let tiles = plan(w);
@@ -71,11 +77,11 @@ mod tests {
         assert!(
             tiles
                 .iter()
-                .all(|p| !(10..13).contains(&p.x) || !(11..13).contains(&p.y))
+                .all(|p| !(10..14).contains(&p.x) || !(11..13).contains(&p.y))
         );
         // Open one side. The same cells become useful again, with no stale cache.
         w.nav.stamp_obstacle(9, 11, 1, 2, -1, None);
-        assert_eq!((plan(w)[0].x, plan(w)[0].y), (11, 11));
+        assert_eq!((plan(w)[0].x, plan(w)[0].y), (12, 11));
     }
 
     #[test]
@@ -88,7 +94,7 @@ mod tests {
             cfg.reveal_mode = Some(empire_contracts::generated::RevealMode::Visible);
             cfg.map.placements.push(
                 serde_json::from_value(serde_json::json!({
-                    "defId": "militia", "ownerId": 1, "tileX": 11, "tileY": 12
+                    "defId": "militia", "ownerId": 1, "tileX": 12, "tileY": 12
                 }))
                 .unwrap(),
             );
@@ -97,7 +103,7 @@ mod tests {
         w.update_fog();
         let south = |w: &crate::engine::World| {
             let plan = spawn_tiles(w, camp, 0, w.definition(0, "militia").unwrap(), 1, 5, &[]);
-            (plan[0].x, plan[0].y) == (11, 11)
+            (plan[0].x, plan[0].y) == (12, 11)
         };
         w.treaty_remaining_ticks = 100;
         assert!(south(w));
@@ -112,7 +118,7 @@ mod tests {
     fn never_jump_a_sealed_wall_to_fill_the_company() {
         let (mut engine, camp) = barracks_fixture_for(|_| {});
         let w = engine.world_mut();
-        for (x, y, width, height) in [(9, 7, 5, 1), (9, 8, 1, 4), (13, 8, 1, 4), (9, 12, 5, 1)] {
+        for (x, y, width, height) in [(9, 7, 6, 1), (9, 8, 1, 4), (14, 8, 1, 4), (9, 12, 6, 1)] {
             w.nav.stamp_obstacle(x, y, width, height, 1, None);
         }
         let before = w.entities.next_id();
@@ -122,6 +128,6 @@ mod tests {
         );
         assert_eq!(w.entities.next_id(), before);
         let tiles = spawn_tiles(w, camp, 0, w.definition(0, "militia").unwrap(), 1, 5, &[]);
-        assert_eq!((tiles[0].x, tiles[0].y), (11, 11));
+        assert_eq!((tiles[0].x, tiles[0].y), (12, 11));
     }
 }

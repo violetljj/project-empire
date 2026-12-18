@@ -7,6 +7,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::engine::{PlayerView, PublicSeat};
 
+mod armistice;
 pub(super) mod surrender;
 
 pub(super) const DECISION_TICKS: u32 = 64;
@@ -114,6 +115,10 @@ impl Controller {
     }
 
     pub fn decide(&mut self, view: &PlayerView) -> Vec<SimCommand> {
+        self.decide_at(view, false)
+    }
+
+    pub(super) fn decide_at(&mut self, view: &PlayerView, review_peace: bool) -> Vec<SimCommand> {
         if view.defeated || view.match_ended || view.diplomacy_locked || view.overlord_id.is_some()
         {
             return Vec::new();
@@ -155,25 +160,43 @@ impl Controller {
                 + i32::from(self.personality.aggression_permille / 100);
             let need_peace = endgame
                 .is_some_and(|endgame| endgame.weak(-front.advantage, view.war_weariness, false));
+            // When a crown is the only victory condition, the stronger,
+            // rested side need not sell eight minutes of peace for a token
+            // payment. Real exhaustion, submission and other modes keep
+            // their normal negotiations.
+            let press = view.conquest
+                && view.military_delegated
+                && front.advantage >= 0
+                && !exhausted
+                && !need_peace
+                && view
+                    .own_entities
+                    .iter()
+                    .any(|e| e.regiment_id.is_some() && e.hp > 0);
+            let keep_options = review_peace && !need_peace && front.needs_open_front(view, rival);
             if let Some(offer) = view
                 .incoming_offers
                 .iter()
                 .find(|offer| offer.from_player_id == id)
             {
                 if offer.expires_tick > view.tick as i32 {
+                    let balance = armistice::land_balance(view, offer);
                     commands.push(SimCommand::RespondTerms {
                         player_id: view.player_id,
                         queued: None,
                         offer_id: offer.id,
-                        accept: front.accepts(
-                            view.player_id,
-                            view.resources.gold,
-                            offer,
-                            floor,
-                            self.cession_discount(view, offer, front.advantage),
-                        ) || endgame.is_some_and(|endgame| {
-                            front.accepts_endgame(view, rival, offer, endgame)
-                        }),
+                        accept: !(offer.kind == TermsKind::Peace
+                            && (press || keep_options && balance <= 0))
+                            && (front.accepts(
+                                view.player_id,
+                                view.resources.gold,
+                                offer,
+                                floor,
+                                balance,
+                                self.cession_discount(view, offer, front.advantage),
+                            ) || endgame.is_some_and(|endgame| {
+                                front.accepts_endgame(view, rival, offer, endgame)
+                            })),
                     });
                     self.retry_at.insert(id, view.tick + RETRY);
                 }
@@ -213,6 +236,10 @@ impl Controller {
                             endgame.weak(front.advantage, rival.war_weariness, true)
                         }))
             };
+            let gains_title = subject == id && front.occupied > front.lost;
+            if !vassal && (press || keep_options && !gains_title) {
+                continue;
+            }
             commands.push(SimCommand::ProposeTerms {
                 player_id: view.player_id,
                 queued: None,
@@ -346,16 +373,21 @@ impl Front {
         available_gold: i32,
         offer: &DiplomaticOffer,
         floor: i32,
+        balance: i32,
         cession_discount: i32,
     ) -> bool {
-        let (land, gold) = regional_price(offer);
+        let (_, gold) = regional_price(offer);
+        let cost = (-balance * LAND_PRICE - cession_discount).max(0);
         if offer.subject_id != player_id {
-            return land > 0 || gold > 0 || self.ours >= floor || self.theirs >= floor;
+            if cost > 0 {
+                return self.ours >= floor + cost;
+            }
+            return balance > 0 || gold > 0 || self.ours >= floor || self.theirs >= floor;
         }
         if offer.kind == TermsKind::Surrender || available_gold < gold {
             return false;
         }
-        let price = land * LAND_PRICE - cession_discount + gold.div_euclid(15);
+        let price = cost + gold.div_euclid(15);
         if offer.kind == TermsKind::Vassalage {
             self.lost > 0 && self.advantage < -250 && self.ours >= 55 + price
         } else {
@@ -414,9 +446,9 @@ mod tests {
             theirs: 5,
             contact: true,
         };
-        assert!(!front.accepts(1, 100, &offer, 19, 0));
+        assert!(!front.accepts(1, 100, &offer, 19, -1, 0));
         front.ours = 40;
-        assert!(!front.accepts(1, 29, &offer, 19, 0));
-        assert!(front.accepts(1, 30, &offer, 19, 0));
+        assert!(!front.accepts(1, 29, &offer, 19, -1, 0));
+        assert!(front.accepts(1, 30, &offer, 19, -1, 0));
     }
 }

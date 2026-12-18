@@ -48,6 +48,14 @@ pub fn interaction_path(w: &World, actor: &Entity, target: &Entity) -> Vec<Vec2i
             .footprint_tiles_y
             .or(d.footprint.tiles_y)
             .unwrap_or(1);
+    // The trade cart can stop at the street, but a repair crew must be
+    // able to touch one of the shops. Use the same dock as construction.
+    let size = (max_x - tx, max_y - ty);
+    if actor.action == empire_contracts::generated::EntityActionState::Repairing
+        && super::plots::open(&d.footprint, size)
+    {
+        return crate::nav::frontage::direct(&w.nav, &src, &dest, size, &d.footprint, p);
+    }
     let reach = i64::from(compute_interact_reach(d, 280)).pow(2);
     let mut faces = Vec::new();
     for y in ty - 1..=max_y {

@@ -1,4 +1,4 @@
-use super::super::objectives::capture;
+use super::super::objectives::{capture, point};
 use super::{
     BTreeMap, CombatStance, EntityActionState, Group, Issued, Orders, PlayerView, RETRY,
     SimCommand, Tactical, Task, distance,
@@ -45,14 +45,36 @@ impl Orders {
         let arrived = matches!(&task, Task::Guard(at) if distance(&group.at, at) < 1900_i64.pow(2));
         // The walkable approach can be several tiles away from the flag, or
         // across the boundary. Stop only inside the actual district.
-        let in_capture = matches!(&task, Task::Take { region, .. }
-            if view.regions.iter().flatten().any(|r| r.id == *region
-                && distance(&group.at, &capture(r)) < 2900_i64.pow(2)
-                && view.known_region_id_at(group.at.x.div_euclid(1000), group.at.y.div_euclid(1000)) == Some(region)));
-        if let Some(mut prior) = previous
-            .remove(&leader)
-            .filter(|prior| prior.task == task && prior.members == group.members)
+        let mut stationary = false;
+        let mut in_capture = false;
+        if let Task::Take { region, .. } = &task
+            && let Some(marker) = view.regions.iter().flatten().find(|r| r.id == *region)
+            && !marker.capture.as_ref().is_some_and(|c| c.contested)
         {
+            let at = capture(marker);
+            for actor in actors.clone().filter(|e| {
+                distance(&point(e), &at) < 2900_i64.pow(2)
+                    && view.known_region_id_at(e.x.div_euclid(1000), e.y.div_euclid(1000))
+                        == Some(region.as_str())
+            }) {
+                in_capture = true;
+                stationary |= actor.action != EntityActionState::Moving;
+            }
+        }
+        // Preserve the survivors' path when a casualty changes the roster
+        // (or even the leader). New recruits still need an actual order.
+        let prior = previous.remove(&leader).or_else(|| {
+            let old = previous
+                .iter()
+                .find(|(_, p)| p.members.contains(&leader))?
+                .0;
+            let old = *old;
+            previous.remove(&old)
+        });
+        if let Some(mut prior) = prior.filter(|prior| {
+            prior.task == task && group.members.iter().all(|id| prior.members.contains(id))
+        }) {
+            prior.members.clone_from(&group.members);
             let settled = arrived || in_capture;
             let engaged = actors.clone().any(|e| {
                 e.action == EntityActionState::Attacking
@@ -65,7 +87,7 @@ impl Orders {
                     .at
                     .as_ref()
                     .is_some_and(|at| distance(&group.at, at) >= 500_i64.pow(2));
-            if settled && !moving
+            if settled && (!moving || stationary)
                 || !settled && (view.tick.saturating_sub(prior.tick) < RETRY || advanced || engaged)
             {
                 if advanced || engaged {
@@ -81,7 +103,7 @@ impl Orders {
         let command = match &task {
             // A group still executing AttackMove near a flag need not stop by
             // itself. Give the capture rule a stationary unit on the objective.
-            Task::Take { .. } if in_capture && moving => Some(SimCommand::Stop {
+            Task::Take { .. } if in_capture && moving && !stationary => Some(SimCommand::Stop {
                 player_id,
                 queued: None,
                 entity_ids,

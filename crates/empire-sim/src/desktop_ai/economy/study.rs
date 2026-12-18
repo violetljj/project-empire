@@ -19,6 +19,12 @@ pub(super) struct Study {
     ticks: i32,
 }
 
+impl Study {
+    pub(super) fn quote(&self, id: &str) -> Option<ResourceBundle> {
+        (self.id == id).then(|| self.cost.clone())
+    }
+}
+
 pub(super) fn standard_age(world: &World, view: &PlayerView) -> Option<(AgeId, ResourceBundle)> {
     let (age, key) = match view.age {
         AgeId::Dark => (AgeId::Feudal, "feudal"),

@@ -448,7 +448,7 @@ fn read_battlefield(
         } else {
             keyboard::pan_axes(&view, &device)
         };
-        let edges = if device.focus.pointer {
+        let edges = if device.focus.pointer || device.focus.modal {
             Vec2::ZERO
         } else {
             device
@@ -464,16 +464,18 @@ fn read_battlefield(
         };
         pan_camera(input, view.pose, keys + edges, device.time.delta_secs());
     }
-    if window_focused && !device.focus.pointer {
-        let zoom_cursor = device
+    if window_focused && !device.focus.pointer && !device.focus.modal {
+        // Use the native release/drag sample for picking, too. Winit's last cursor may
+        // already have crossed into the HUD (CursorLeft) in the same event batch.
+        let cursor = device
             .focus
             .cursor_pixels
             .map(|p| p / window.scale_factor())
             .or_else(|| window.cursor_position());
-        if let Some(point) = zoom_cursor.filter(|&point| projection.viewport.contains(point)) {
+        if let Some(point) = cursor.filter(|&point| projection.viewport.contains(point)) {
             input.camera_motion.zoom.request(wheel_steps, Some(point));
         }
-        if let Some(point) = window.cursor_position() {
+        if let Some(point) = cursor {
             if projection.viewport.contains(point) || input.pointer.active() {
                 pointer::handle(
                     input,

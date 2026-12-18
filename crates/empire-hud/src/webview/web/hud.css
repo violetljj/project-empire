@@ -260,7 +260,7 @@ input[type="checkbox"]:not([role="switch"]):focus-visible { outline: 2px solid v
 #cmd-tooltip {
   width: max-content; max-width: min(300px, 90vw); padding: 14px 16px 12px;
   color: var(--ui-ink-2); font-size: var(--ui-fs-label); line-height: 1.7;
-  animation: tip-in .16s var(--ease-out);
+  animation: tip-in .06s var(--ease-out);
 }
 #cmd-tooltip > strong:first-of-type { display: inline-block; margin-bottom: 4px; color: var(--ui-ink); font: 500 17px/1.3 var(--font-display); letter-spacing: .06em; }
 #cmd-tooltip strong { color: var(--ui-ink); font-weight: 600; }
@@ -274,7 +274,7 @@ input[type="checkbox"]:not([role="switch"]):focus-visible { outline: 2px solid v
   border-top: 1px solid rgb(255 255 255 / .08); color: var(--ui-ink-3); font-size: var(--ui-fs-meta);
 }
 #cmd-tooltip .tip-cost .cmd-cost { font-size: var(--ui-fs-label); color: var(--ui-ink); }
-@keyframes tip-in { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }
+@keyframes tip-in { from { opacity: .84; } to { opacity: 1; } }
 
 /* ---------- Illustrated loading scenes ---------- */
 .loading-scene {
@@ -1085,7 +1085,7 @@ body.multiplayer #top-bar :is(.speed-btn, #btn-lobby) { display: none; }
 :is(.cmd-seg-btn, #tactical-tabs button) {
   position: relative; display: inline-flex; align-items: center; gap: 4px; height: 24px; padding: 0 8px; border: 0; border-radius: 8px;
   background: none; color: var(--ui-ink-3); font: 500 var(--ui-fs-label)/1 var(--font-sans); letter-spacing: .04em; white-space: nowrap;
-  transition: color .15s, background .15s;
+  transition: color .06s, background .06s;
 }
 :is(.cmd-seg-btn, #tactical-tabs button) .hud-svg { width: 13px; height: 13px; }
 :is(.cmd-seg-btn, #tactical-tabs button):hover { color: var(--ui-ink); background: var(--ui-hover); }
@@ -1135,7 +1135,7 @@ body.multiplayer #top-bar :is(.speed-btn, #btn-lobby) { display: none; }
   position: relative; display: grid; grid-template: 1fr / minmax(0, 1fr); place-items: center;
   width: 100%; min-width: 0; min-height: 0; overflow: hidden; padding: 0;
   border: 0; border-radius: var(--ui-r-tile); background: var(--ui-tile); color: var(--ui-ink); text-align: center;
-  transition: background .14s, box-shadow .14s;
+  transition: background .06s, box-shadow .06s;
 }
 #command-grid .cmd-btn:is(:not([aria-disabled="true"]):hover, :focus-visible) { background: var(--ui-tile-hover); outline: 0; }
 #command-grid .cmd-btn.active { background: var(--ui-tile-hover); box-shadow: var(--ui-tile-ring); }

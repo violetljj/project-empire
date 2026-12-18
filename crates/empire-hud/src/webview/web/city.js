@@ -9,7 +9,7 @@
 //   workers/<buildingId>/priority/<low|normal|high>
 // Without them the rows are read-only.
 
-import { cityAdvice } from './city-advice.js';
+import { cityAdvice, housingStatus } from './city-advice.js';
 
 const NEED_ZH = { food: '缺粮', market: '离市场太远', protection: '没有防护' };
 const STOP_ZH = { blocked: '道路被堵，货送不出去', sheltered: '居民在避难', no_workers: '没有人上岗' };
@@ -34,6 +34,13 @@ export function createCity({ hudIcon, esc, put, putHtml, send }) {
     cell.title = c
       ? `繁荣度 ${value}%：上工 ${c.working} · 搬运 ${c.hauling} · 待命 ${c.idle} · 征召 ${c.drafted} · 避难 ${c.sheltered}`
       : `繁荣度 ${value}%`;
+    if (c && state.workforceTarget != null) {
+      const { people, full, atTarget } = housingStatus(state);
+      const hint = full ? '人口已满，暂停新增居民'
+        : atTarget ? '暂停新增居民，增开有效工位可提高目标'
+        : '迁入还需粮食、空床和可用人口名额';
+      cell.title += `\n居民 ${people} · 当前用工目标 ${state.workforceTarget} · ${hint}`;
+    }
   }
 
   // ── Advisor (browser advisor-guide.ts): what the city lacks, said as the next thing to do ──────
@@ -43,17 +50,16 @@ export function createCity({ hudIcon, esc, put, putHtml, send }) {
   const main = document.createElement('li'), extra = document.createElement('li');
   detail.querySelector('ul').append(main, extra);
   // A glance never changes the user's pinned preference.
-  let opened = false, peeking = false, timer;
+  let opened = false, peeking = false;
   try { opened = localStorage.getItem('empire.advisor.open') === '1'; } catch { /* storage may be denied */ }
   toggle.innerHTML = `${hudIcon('advisor')}<small></small><i aria-hidden="true"></i>`;
   function peek(show) {
-    clearTimeout(timer);
     if (peeking === show || opened) return;
     peeking = show;
     draw();
   }
   guide.addEventListener('pointerenter', e => {
-    if (!opened && e.pointerType === 'mouse') timer = setTimeout(() => peek(true), 140);
+    if (!opened && e.pointerType === 'mouse') peek(true);
   });
   guide.addEventListener('pointerleave', () => {
     if (!guide.querySelector(':focus-visible')) peek(false);
@@ -63,7 +69,6 @@ export function createCity({ hudIcon, esc, put, putHtml, send }) {
   window.addEventListener('blur', () => peek(false));
   document.addEventListener('keydown', e => { if (e.key === 'Escape') peek(false); });
   toggle.addEventListener('click', () => {
-    clearTimeout(timer);
     peeking = false;
     opened = !opened;
     try { localStorage.setItem('empire.advisor.open', opened ? '1' : '0'); } catch { /* not kept */ }
@@ -106,7 +111,6 @@ export function createCity({ hudIcon, esc, put, putHtml, send }) {
     const state = last;
     guide.hidden = !state || typeof state.prosperity !== 'number' || state.matchEnded || state.defeated;
     if (guide.hidden) {
-      clearTimeout(timer);
       peeking = false;
       return;
     }
@@ -156,24 +160,42 @@ export function createCity({ hudIcon, esc, put, putHtml, send }) {
       <div class="city-row"><span class="city-label">上工</span>${priority}</div>${output}</div>`;
   }
 
-  function house(item) {
+  function receipt({ benefit, advancedTicks }, needsMet, state) {
+    const stage = { recovery: '安置', upgrade: '扩建', tax: '收税' }[benefit];
+    // The clock is credited in whole simulation ticks (20/s). Do not
+    // advertise the entire nominal share when only one tick was usable.
+    const amount = String(advancedTicks / 20);
+    const summary = '回款 · ' + stage + '进度 +' + amount + ' 秒';
+    const limit = state.workforceTarget == null ? '' : '、用工余量';
+    const condition = benefit === 'recovery' ? '迁入仍需粮食、空床' + limit + '和人口名额。' : '';
+    const tip = needsMet + '。商车回款推进本户计时，每车最多惠及三户。' + condition;
+    return `<span class="city-need met" tabindex="0" aria-label="${summary}，${tip}" title="${tip}">${summary}</span>`;
+  }
+
+  function house(item, state) {
     const tier = item.houseTier ?? 0;
     const needs = item.unmetNeeds ?? [];
+    const { full, atTarget } = housingStatus(state);
+    const vacancy = full ? '空置 · 人口已满' : atTarget ? '空置 · 用工目标已达' : '空置';
+    const status = !item.residents ? vacancy : tier < 3 ? '需求已满足，等待升级' : '需求已满足';
     const chips = needs.length
       ? needs.map(n => `<span class="city-need">${NEED_ZH[n] ?? n}</span>`).join('')
-      : `<span class="city-need met">${!item.residents ? '空置，等待入住' : tier < 3 ? '需求已满足，等待升级' : '需求已满足'}</span>`;
+      : item.marketReceipt && item.residents ? receipt(item.marketReceipt, status, state)
+      : `<span class="city-need met">${status}</span>`;
+    const bunk = item.populationSupport > item.capacity
+      ? `<span class="city-need met" title="本楼共提供 ${item.populationSupport} 人口，含 ${item.capacity} 个住户床位。额外名额不自动生长人口。">营位 +${item.populationSupport - item.capacity}</span>` : '';
     const residents = item.capacity != null
       ? `<div class="city-row"><span class="city-label">住户</span>${pips(item.residents ?? 0, item.capacity, 'city-pips')}<span class="city-count">${item.residents ?? 0}<small>/${item.capacity}</small></span></div>` : '';
     return `<div class="sel-city">
       <div class="city-row"><span class="city-label">等级</span>${pips(tier, 3, 'city-pips tier')}<strong>${TIER_ZH[tier] ?? ''}</strong></div>
-      ${residents}<div class="city-needs">${chips}</div></div>`;
+      ${residents}<div class="city-needs">${bunk}${chips}</div></div>`;
   }
 
   /** Rows for one selected item, or '' when it is no part of the resident city. */
   function dossier(item, state) {
     if (item.ownerId !== state.playerId) return '';
     if (item.workers) return workplace(item, state);
-    if (item.houseTier != null) return house(item);
+    if (item.houseTier != null) return house(item, state);
     if (item.residentState) {
       const tone = item.residentState === 'sheltered' || item.residentState === 'drafted' ? ' data-tone="idle"' : '';
       return `<div class="sel-status-line"${tone}>居民 · <strong>${RESIDENT_ZH[item.residentState] ?? item.residentState}</strong></div>`;

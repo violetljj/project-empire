@@ -79,6 +79,44 @@ fn opening_a_workplace_releases_birth_progress_accumulated_at_the_slower_rate() 
 }
 
 #[test]
+fn simultaneous_households_draw_from_one_workforce_budget_without_evictions() {
+    let mut engine = town();
+    let homes = [5, 9, 13].map(|x| place(&mut engine, "house", x, 8));
+    for x in 4..9 {
+        place(&mut engine, "villager", x, 6);
+    }
+    let rules = &mut engine.world_mut().residents.as_mut().unwrap().rules;
+    rules.settlement_scan_ticks = 1;
+    rules.tiers[0].capacity = 8;
+    rules.tiers[0].birth_interval_ticks = 2;
+    rules.prosperity.target_population = 6;
+    let pace = rules.birth_pacing.as_mut().unwrap();
+    pace.reserve = 3;
+    pace.jobs_per_helper = Some(1);
+    for _ in 0..24 {
+        engine.step(&[]);
+    }
+    let city = engine.world().residents.as_ref().unwrap();
+    assert_eq!(city.people.len(), 6);
+    assert_eq!(city.player_view(0).workforce_target, Some(6));
+    assert!(homes.iter().any(|id| city.homes[id].birth_ticks >= 2));
+    let site = place(&mut engine, "farm", 12, 12);
+    engine.step(&[]);
+    let city = engine.world().residents.as_ref().unwrap();
+    let goal = city.player_view(0).workforce_target.unwrap();
+    assert!(goal > 6);
+    assert!(city.people.len() > 6 && city.people.len() <= goal as usize);
+    let before = city.people.len();
+    engine.world_mut().entities.get_mut(site).unwrap().hp = 0;
+    for _ in 0..4 {
+        engine.step(&[]);
+    }
+    let city = engine.world().residents.as_ref().unwrap();
+    assert_eq!(city.player_view(0).workforce_target, Some(6));
+    assert_eq!(city.people.len(), before);
+}
+
+#[test]
 fn idle_neighbours_take_distinct_walks_and_give_way_to_orders_and_work() {
     use crate::nav::MovementSystem;
     use std::collections::BTreeSet;

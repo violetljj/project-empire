@@ -1,6 +1,11 @@
 // The roster is the selection, not a second local selection model. Only the
 // next host state confirms a narrow, a reinforcement or the loss of a member.
-const STATUS = { idle: '待命', moving: '行军', engaged: '交战', charging: '冲锋', braced: '架枪', charge_blocked: '冲锋受阻' };
+const RALLY = {
+  wavering: '动摇 · 向敌军反方向移动约一格，稳住阵脚',
+  withdrawing: '整队后撤 · 拉开距离后再接战',
+  routing: '溃退 · 暂时无法进攻，仍可指定撤离方向',
+};
+const STATUS = { idle: '待命', moving: '行军', engaged: '交战', charging: '冲锋', braced: '架枪', charge_blocked: '冲锋受阻', wavering: '动摇', withdrawing: '整队后撤', routing: '溃退' };
 const SHAPE = { box: '方阵', staggered: '错列', line: '横列', flank: '两翼' };
 const hp = unit => Math.round(unit.hpPermille / 10);
 const low = unit => hp(unit) <= 28;
@@ -120,13 +125,14 @@ export function createRoster({ hudIcon, portrait, nameOf, esc, put, putHtml, sen
     putHtml(row.querySelector('.roster-hp'), marks(items, size, health));
     const reading = grid.classList.contains('one-type') ? health + '%' : life;
     put(row.querySelector('.roster-state'), [formation, status].filter(Boolean).join(' · ') || reading);
-    row.classList.toggle('at-risk', crit > 0);
+    row.classList.toggle('at-risk', crit > 0 || !!(g.own && RALLY[regiment?.state]));
     if (g.narrow) identity.dataset.narrow = first.entityId;
     const action = g.narrow ? '只选' + tag : tag;
     if (lineup) {
       detail(identity, '只选' + summary, [tag, health + '%', injured].filter(Boolean).join(' · '));
     } else {
-      const stats = [action, '平均' + life, g.unit ? injured : ''].filter(Boolean);
+      const rally = g.own && RALLY[regiment?.state];
+      const stats = rally ? [rally] : [action, '平均' + life, g.unit ? injured : ''].filter(Boolean);
       detail(identity, [summary, status, formation].filter(Boolean).join('，'), stats.join(' · '));
     }
     if (regiment) detail(row.querySelector('.roster-locate'), '定位' + summary, '镜头移到这支编队，不改变选择');
@@ -193,6 +199,10 @@ export function createRoster({ hudIcon, portrait, nameOf, esc, put, putHtml, sen
     sub.className = 'faction-badge roster-summary' + (critical ? ' at-risk' : '');
     guide = groups.some(g => g.narrow) ? '点击只选该组  ·  Ctrl + 1–9 编组'
       : ours && canNarrow ? 'Ctrl + 1–9 编组  ·  双击数字定位' : '仅显示视野内的目标';
+    if (ours && canNarrow) {
+      const state = ['wavering', 'withdrawing', 'routing'].find(s => groups.some(g => g.own && g.regiment?.state === s));
+      if (state) guide = RALLY[state];
+    }
     // HP, costs and live coordinates never replace an in-flight click target.
     const html = groups.map(layout).join('');
     const changed = putHtml(list, html);

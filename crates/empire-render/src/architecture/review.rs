@@ -56,6 +56,19 @@ pub(super) struct Plate {
 pub(super) fn enable(app: &mut App) {
     let group = std::env::var("EMPIRE_ARCH_REVIEW").expect("review name");
     let stem = |id: &str, style: &str| {
+        // Use the same dedicated working plots the player sees. Missing files
+        // leave the original catalogue bay in place for older content packs.
+        let alternate = match (style, id) {
+            ("steppe_nomad", "farm") => Some("models/v2/v2_steppe_pasture_steppe_nomad.glb"),
+            ("steppe_nomad", "mill") => Some("models/v2/v2_steppe_slaughter_site_steppe_nomad.glb"),
+            ("west_europe", "market") => Some(crate::actors::ARCADE),
+            _ => None,
+        };
+        if let Some(path) = alternate.filter(|path| asset_root().join(path).is_file())
+            && let Some(name) = std::path::Path::new(path).file_stem().and_then(|s| s.to_str())
+        {
+            return name.to_owned();
+        }
         let (key, var) = id.split_once('@').unwrap_or((id, if id == "town_center" { "castle" } else { "" }));
         if var.is_empty() { format!("v2_{key}_{style}") } else { format!("v2_{key}_{style}_{var}") }
     };

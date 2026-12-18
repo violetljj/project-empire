@@ -1,8 +1,8 @@
 //! Lay a compact production line around a surveyed deposit. If its mine is exhausted
 //! or a track is destroyed, extend the same foundry to the nearest usable deposit.
 use super::placement::{Plot, Sites, tile};
-use crate::engine::{PlayerView, VisibleEntityView};
-use empire_contracts::generated::{DesktopHudRailStatus, EntityDef, SimCommand};
+use crate::engine::{PlayerView, VisibleEntityView, muster::Yard, plots};
+use empire_contracts::generated::{DesktopHudRailStatus, EntityDef, EntityKind, SimCommand, Vec2i};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 type Cell = (i32, i32);
@@ -45,14 +45,50 @@ fn around(anchor: Plot, def: &EntityDef, radius: i32) -> impl Iterator<Item = Pl
         .filter(move |plot| (1..=radius).contains(&gap(anchor, *plot)))
 }
 
-// New foot soldiers normally muster at the south door. Only reject a known,
-// enclosed pocket: a blocked doorway uses the engine's alternative spawn search.
+// A company needs room for two files at its actual door. This is a preference:
+// a village with only a single-file lane can still raise a levy.
+pub(in crate::desktop_ai) fn yard(
+    view: &PlayerView,
+    corner: Cell,
+    size: Cell,
+    rally: Option<&Vec2i>,
+) -> Yard {
+    Yard::project_producer(
+        (view.map_width, view.map_height),
+        (
+            corner.0 * 1000 + size.0 * 500,
+            corner.1 * 1000 + size.1 * 500,
+        ),
+        rally,
+        corner,
+        size,
+    )
+}
+
+pub(in crate::desktop_ai) fn roomy(yard: Yard, open: impl Fn(Cell) -> bool) -> bool {
+    let file = |side| open(yard.apron(side, 0)) && open(yard.apron(side, 1));
+    // A clear straight exit costs a few tile probes. Check bends only when
+    // needed: a two-by-two courtyard with no outlet is not a street.
+    file(0)
+        && (file(-1) || file(1))
+        && (open(yard.apron(0, 2)) && open(yard.apron(0, 3))
+            || exit_reaches_street(yard.apron(0, 0), open))
+}
+
+#[derive(PartialEq, Eq)]
+enum Access {
+    Open,
+    Tight,
+    Shut,
+}
+
 pub(in crate::desktop_ai) fn can_muster_at(view: &PlayerView, actor: &VisibleEntityView) -> bool {
     muster_exit(
         view,
         footprint(actor, &view.resolved_defs[&actor.def_id]),
         None,
-    )
+        actor.rally_point.as_ref(),
+    ) != Access::Shut
 }
 
 pub(in crate::desktop_ai) fn can_muster_from_plan(
@@ -64,11 +100,21 @@ pub(in crate::desktop_ai) fn can_muster_from_plan(
     let mut plot = Plot::new(center_x, center_y, def);
     plot.x -= plot.width / 2;
     plot.y -= plot.height / 2;
-    muster_exit(view, plot, None)
+    muster_exit(view, plot, None, None) != Access::Shut
 }
 
-fn muster_exit(view: &PlayerView, shop: Plot, furnace: Option<Plot>) -> bool {
-    let origin = (shop.x + shop.width / 2, shop.y + shop.height);
+fn muster_exit(
+    view: &PlayerView,
+    shop: Plot,
+    furnace: Option<Plot>,
+    rally: Option<&Vec2i>,
+) -> Access {
+    let yard = yard(view, (shop.x, shop.y), (shop.width, shop.height), rally);
+    let origin = if view.inward_muster {
+        yard.apron(0, 0)
+    } else {
+        (shop.x + shop.width / 2, shop.y + shop.height)
+    };
     let mut obstacles = vec![shop];
     obstacles.extend(furnace);
     for actor in view.visible_entities().filter(|e| e.hp > 0) {
@@ -76,8 +122,21 @@ fn muster_exit(view: &PlayerView, shop: Plot, furnace: Option<Plot>) -> bool {
             continue;
         }
         let def = &view.resolved_defs[&actor.def_id];
-        if def.footprint.blocks_movement {
-            obstacles.push(footprint(actor, def));
+        if def.footprint.blocks_movement && (!view.inward_muster || def.kind != EntityKind::Unit) {
+            let area = footprint(actor, def);
+            let size = (area.width, area.height);
+            if actor.open_passage {
+                obstacles.extend(plots::wings((area.x, area.y), size).map(
+                    |(x, y, width, height)| Plot {
+                        x,
+                        y,
+                        width,
+                        height,
+                    },
+                ));
+            } else {
+                obstacles.push(area);
+            }
         }
     }
     let open = |(x, y): Cell| {
@@ -98,12 +157,37 @@ fn muster_exit(view: &PlayerView, shop: Plot, furnace: Option<Plot>) -> bool {
                     )
                 ))
     };
-    exit_reaches_street(origin, open)
+    if !view.inward_muster {
+        // Classic nearest-tile spawning keeps its old south-door fallback.
+        return if !open(origin) || exit_reaches_street(origin, open) {
+            Access::Open
+        } else {
+            Access::Shut
+        };
+    }
+    if roomy(yard, open) {
+        return Access::Open;
+    }
+    if exit_reaches_street(origin, open) {
+        return Access::Tight;
+    }
+    // A walled-in front isn't a sealed producer: the desktop spawner also
+    // checks side doors. Do not mistake a lone empty pocket for a way out.
+    let (x, y) = (shop.x, shop.y);
+    let (right, bottom) = (x + shop.width, y + shop.height);
+    let mut sides = (x..right)
+        .flat_map(|i| [(i, y - 1), (i, bottom)])
+        .chain((y..bottom).flat_map(|j| [(x - 1, j), (right, j)]));
+    if sides.any(|p| p != origin && exit_reaches_street(p, open)) {
+        Access::Tight
+    } else {
+        Access::Shut
+    }
 }
 
 fn exit_reaches_street(origin: Cell, open: impl Fn(Cell) -> bool) -> bool {
     if !open(origin) {
-        return true;
+        return false;
     }
     let mut queue = VecDeque::from([origin]);
     let mut visited = BTreeSet::from([origin]);
@@ -174,7 +258,9 @@ pub(super) fn project(sites: &Sites, home: &VisibleEntityView) -> Option<SimComm
                 if let Some(foundation) = around(link, forge, radius).find(|&p| {
                     sites.fits(forge, p)
                         && around(p, shop, 1).any(|q| {
-                            gap(q, link) > 0 && sites.fits(shop, q) && muster_exit(view, q, Some(p))
+                            gap(q, link) > 0
+                                && sites.fits(shop, q)
+                                && muster_exit(view, q, Some(p), None) != Access::Shut
                         })
                 }) {
                     return issue(forge, foundation);
@@ -218,10 +304,16 @@ pub(super) fn project(sites: &Sites, home: &VisibleEntityView) -> Option<SimComm
         .own_entities
         .iter()
         .any(|e| e.hp > 0 && e.def_id == shop.id && gap(source, footprint(e, shop)) == 1)
-        && let Some(p) =
-            around(source, shop, 1).find(|&p| sites.fits(shop, p) && muster_exit(view, p, None))
     {
-        return issue(shop, p);
+        let mut fallback = None;
+        for p in around(source, shop, 1).filter(|&p| sites.fits(shop, p)) {
+            match muster_exit(view, p, None, None) {
+                Access::Open => return issue(shop, p),
+                Access::Tight if fallback.is_none() => fallback = Some(p),
+                _ => {}
+            }
+        }
+        return issue(shop, fallback?);
     }
     None
 }
@@ -274,6 +366,16 @@ fn missing_track(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_enclosed_apron_is_not_a_street_but_a_bend_can_serve_it() {
+        let yard = Yard::project_producer((96, 96), (73500, 79500), None, (72, 78), (3, 3));
+        assert_eq!(yard.apron(0, 0), (73, 77));
+        let lot = |(x, y)| (73..=74).contains(&x) && (76..=77).contains(&y);
+        assert!(!roomy(yard, lot));
+        assert!(roomy(yard, |p| lot(p) || (p.1 == 77 && p.0 > 74)));
+        assert!(!roomy(yard, |(_, y)| y == 77));
+    }
     #[test]
     fn muster_point_rejects_a_three_tile_cul_de_sac_but_accepts_a_connected_street() {
         let pocket = [(0, 0), (1, 0), (0, 1)];

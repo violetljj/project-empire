@@ -1,5 +1,6 @@
 """python tools/desktop-probe launch | --run ID shot NAME | stable | close"""
 import argparse
+from collections import deque
 import json
 import math
 import os
@@ -56,10 +57,14 @@ def arguments():
     cmd.add_argument("name")
     cmd.add_argument("--crop", type=crop)
     cmd.add_argument("--zoom", type=positive, default=1)
-    for name, coords in (("click", ("x", "y")), ("drag", ("x1", "y1", "x2", "y2"))):
+    for name, coords in (("hover", ("x", "y")), ("click", ("x", "y")), ("drag", ("x1", "y1", "x2", "y2"))):
         cmd = cmds.add_parser(name)
         for coord in coords:
             cmd.add_argument(coord, type=int)
+        if name != "hover":
+            cmd.add_argument("--button", choices=("left", "right"), default="left")
+    cmd = cmds.add_parser("feedback", help="native input edges; launch with --env EMPIRE_PROBE_TRACE=1")
+    cmd.add_argument("--last", type=positive, default=8)
     cmd = cmds.add_parser("wheel", help="scroll at a point in physical client pixels")
     cmd.add_argument("x", type=int)
     cmd.add_argument("y", type=int)
@@ -149,10 +154,18 @@ def execute(args):
     elif args.command == "resize":
         win32.resize(hwnd, *args.size)
         out.update(size=list(win32.client_size(hwnd)))
+    elif args.command == "feedback":
+        prefix = "EMPIRE_INPUT_FRAME "
+        with (run / "game.log").open(encoding="utf8", errors="replace") as log:
+            rows = (line[len(prefix):] for line in log if line.startswith(prefix) and line.endswith("\n"))
+            out["samples"] = [json.loads(line) for line in deque(rows, maxlen=args.last)]
+    elif args.command == "hover":
+        out["sentUs"] = time.time_ns() // 1000
+        win32.hover(hwnd, args.x, args.y)
     elif args.command == "click":
-        win32.click(hwnd, args.x, args.y)
+        out["sentUs"] = win32.click(hwnd, args.x, args.y, button=args.button)
     elif args.command == "drag":
-        win32.drag(hwnd, args.x1, args.y1, args.x2, args.y2)
+        out["sentUs"] = win32.drag(hwnd, args.x1, args.y1, args.x2, args.y2, button=args.button)
     elif args.command == "wheel":
         win32.wheel(hwnd, args.x, args.y, args.steps)
     elif args.command == "key":

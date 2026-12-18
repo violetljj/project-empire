@@ -13,6 +13,15 @@ export function street(sites, state, esc) {
   return `<div class="cityline" data-age="${esc(state.age)}" style="--sites:${sites.length}">${sites.map(lot).join('')}</div>`;
 }
 
+// Read the same per-civilization plan as placement. Do not offer a
+// second entrance on a classic map or a compact-only scenario.
+export function planHint(action, state) {
+  const site = state.civMechanics?.buildingPlots?.find(p => action.id === 'build/' + p.buildingDefId);
+  if (!site) return '';
+  if (site.arcadeWidth) return `R 切换跨街式 · 中间 ${site.arcadeWidth-2} 格敌我通行`;
+  return site.tilesX !== site.tilesY ? `${site.tilesX}×${site.tilesY} · R 转向` : '';
+}
+
 // A wheel gesture quotes multiple placements. Never change the dispatched
 // action or write projected balances into the host's live stock figures.
 export function createEstimate({ card, hudIcon, esc, refresh }) {
@@ -26,7 +35,8 @@ export function createEstimate({ card, hudIcon, esc, refresh }) {
       cell.classList.remove('deficit');
     }
   }
-  function quote(action, resources) {
+  function quote(action, state) {
+    const { resources } = state;
     const costs = [];
     let short = false;
     for (const cell of stores) {
@@ -54,8 +64,13 @@ export function createEstimate({ card, hudIcon, esc, refresh }) {
     const spoken = costs.map(c => c.label + ' ' + c.total).join('，');
     const key = action.hotkey && action.enabled ? `<kbd>${esc(action.hotkey)}</kbd>` : '';
     const status = !action.enabled && !short ? '暂不可建' : count > 1 ? '试算 × ' + count : key;
-    return `<strong>${esc(action.label.replace(/^建造/, ''))}</strong>` +
-      `<div class="quote-cost" aria-label="${esc(spoken)}">${price}${status}</div>`;
+    const plan = planHint(action, state);
+    // The radius refers to construction rights, not sight, harvest or military control.
+    const grant = state.mechanics && state.civMechanics?.influence?.anchors.find(a => action.id === 'build/' + a.buildingDefId);
+    const reach = grant ? `<span class="build-reach">完工后周围 ${grant.radiusTiles} 格可建</span>` : '';
+    return `<strong>${esc(action.label.replace(/^建造/, ''))}${reach}</strong>` +
+      `<div class="quote-cost" aria-label="${esc(spoken)}">${price}${status}</div>` +
+      (plan ? `<div class="tip-desc">${esc(plan)}</div>` : '');
   }
   card.addEventListener('wheel', e => {
     const site = e.target.closest('.build-site');

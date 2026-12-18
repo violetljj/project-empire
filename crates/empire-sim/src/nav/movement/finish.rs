@@ -73,6 +73,14 @@ pub(super) fn finish(
     let reached = if let Some(next) = e.waypoints.get(1) {
         let threshold = if m.docking {
             18
+        } else if world.nav.street_traffic
+            && e.action == Action::Moving && !m.engaged
+            && world.tick.saturating_sub(m.last_travel) >= 24
+        {
+            // A file can be nudged just beyond the line of a corner.
+            // Don't turn back into the oncoming file for the exact centre.
+            // This is never an arrival; the entire next leg must be clear.
+            (2 * speed).max(p.radius + 500)
         } else {
             (2 * speed).max(p.radius)
         };

@@ -15,7 +15,9 @@ pub fn forecast(
     let force =
         |r: &RegimentView| (r.members.len() as i128) * i128::from(rules.member_value(r.archetype));
     let condition = |r: &RegimentView, foe: &RegimentView| {
-        let alertness = if r.stance == CombatStance::NoAttack && r.state != RegimentState::Engaged {
+        let alertness = if r.stance == CombatStance::NoAttack && r.state != RegimentState::Engaged
+            || matches!(r.state, RegimentState::Routing | RegimentState::Withdrawing)
+        {
             0
         } else if r.state == RegimentState::ChargeBlocked {
             rules.blocked_strength_permille

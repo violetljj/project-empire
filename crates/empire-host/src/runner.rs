@@ -34,6 +34,22 @@ pub enum ActorLook {
     },
     Stage(u8),
     Cold,
+    /// The last visible rectangle in world axes and the local plan of its
+    /// model. They can differ after a turn, a transfer or a legacy save.
+    Court {
+        site: [u8; 2],
+        model: [u8; 2],
+        #[serde(default)]
+        passage: bool,
+    },
+}
+
+impl ActorLook {
+    /// Whether the observed building spans an open lane. This belongs to the
+    /// owner's plan, not the viewing player's build menu or the model name.
+    pub fn passage(self) -> bool {
+        matches!(self, Self::Court { passage: true, .. })
+    }
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -194,7 +210,15 @@ impl WorldView {
             .map(|entity| entity.id)
             .chain(seat.own_passengers.iter().copied())
         {
-            let detail = city.entity_view(id);
+            let mut detail = city.entity_view(id);
+            if let Some(beds) = detail.capacity
+                && let Some(actor) = world.entities.get(id)
+            {
+                let def = world.get_def_for_entity(actor);
+                detail.population_support = city
+                    .house_support(id, def, &world.base_defs[&def.id])
+                    .filter(|&support| support != beds);
+            }
             if detail != CityEntityView::default() {
                 self.city_entities.insert(id, detail);
             }

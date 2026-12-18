@@ -1,4 +1,5 @@
 mod coast;
+mod quarter;
 use crate::desktop_ai::site_traffic::Traffic;
 use std::{cell::OnceCell, collections::BTreeSet};
 
@@ -10,12 +11,16 @@ use empire_contracts::{
     map::TerrainType,
 };
 
-use crate::engine::{PlayerView, VisibleEntityView};
+use crate::{
+    economy::TileRect,
+    engine::{PlayerView, VisibleEntityView},
+    mechanics::BuildInfluence,
+};
 
 use super::CityView;
 
 #[derive(Clone, Copy)]
-pub(super) struct Plot {
+pub(in crate::desktop_ai) struct Plot {
     pub x: i32,
     pub y: i32,
     pub(super) width: i32,
@@ -77,15 +82,16 @@ fn board_index(view: &PlayerView, x: i32, y: i32) -> Option<usize> {
 pub(super) struct Sites<'a> {
     pub view: &'a PlayerView,
     pub city: &'a CityView,
-    geometry: OnceCell<Geometry>,
+    geometry: OnceCell<Geometry<'a>>,
 }
 
-struct Geometry {
+struct Geometry<'a> {
     occupied: Vec<bool>,
+    passages: Vec<usize>,
     parked: Vec<(i64, i64)>,
     traffic: Traffic,
     workplace_access: Vec<Plot>,
-    influence: Vec<(i64, i64, i64)>,
+    influence: Option<BuildInfluence<'a>>,
 }
 
 impl<'a> Sites<'a> {
@@ -97,9 +103,25 @@ impl<'a> Sites<'a> {
         }
     }
 
-    fn geometry(&self) -> &Geometry {
+    fn geometry(&self) -> &Geometry<'a> {
         self.geometry
             .get_or_init(|| Geometry::observe(self.view, self.city))
+    }
+
+    /// A court's whole plot is leased, but people can use the aisle between shops.
+    pub(super) fn open_street(&self, x: i32, y: i32) -> bool {
+        let Some(i) = board_index(self.view, x, y) else {
+            return false;
+        };
+        let geometry = self.geometry();
+        (!geometry.occupied[i] || geometry.passages.contains(&i))
+            && self.view.is_visible(x, y)
+            && self.view.tile_terrain(x, y).is_some_and(|terrain| {
+                !matches!(
+                    terrain,
+                    TerrainType::DeepWater | TerrainType::ShallowWater | TerrainType::Rock
+                )
+            })
     }
 
     pub(super) fn recovery_detour(
@@ -109,17 +131,6 @@ impl<'a> Sites<'a> {
         reserved: &BTreeSet<(i32, i32)>,
     ) -> Option<(i32, i32)> {
         let (x, y) = tile(worker);
-        let occupied = &self.geometry().occupied;
-        let open = |tx, ty| {
-            board_index(self.view, tx, ty).is_some_and(|i| !occupied[i])
-                && self.view.is_visible(tx, ty)
-                && self.view.tile_terrain(tx, ty).is_some_and(|terrain| {
-                    !matches!(
-                        terrain,
-                        TerrainType::DeepWater | TerrainType::ShallowWater | TerrainType::Rock
-                    )
-                })
-        };
         let towards = (
             i64::from(waypoint.x - worker.x),
             i64::from(waypoint.y - worker.y),
@@ -128,7 +139,7 @@ impl<'a> Sites<'a> {
             .into_iter()
             .flat_map(|(dx, dy)| {
                 (1..=3)
-                    .take_while(move |&step| open(x + step * dx, y + step * dy))
+                    .take_while(move |&step| self.open_street(x + step * dx, y + step * dy))
                     .map(move |step| (dx, dy, step))
             })
             .filter_map(|(dx, dy, step)| {
@@ -153,11 +164,22 @@ impl<'a> Sites<'a> {
     }
 }
 
-impl Geometry {
-    fn observe(view: &PlayerView, city: &CityView) -> Self {
+impl<'a> Geometry<'a> {
+    fn observe(view: &PlayerView, city: &'a CityView) -> Self {
         let traffic = Traffic::observe(view, Some(city));
+        let mut influence = city
+            .rules
+            .as_ref()
+            .and_then(|rules| rules.influence.as_ref())
+            .map(BuildInfluence::new);
         let mut parked = Vec::new();
+        let mut passages = Vec::new();
         let mut workplace_access = Vec::new();
+        // Keep the street on later purchases too. Otherwise each new mill
+        // fills a gap the housing planner left open one beat earlier. The
+        // walled block has its own adjacency rules. This is a soft preference.
+        let keep_lanes =
+            view.regions.is_some() && city.rules.as_ref().and_then(|r| r.ward.as_ref()).is_none();
         let mut occupied = vec![false; (view.map_width * view.map_height) as usize];
         for &(x, y) in &traffic.occupied {
             if let Some(i) = board_index(view, x, y) {
@@ -181,6 +203,12 @@ impl Geometry {
                 }
                 continue;
             }
+            if let Some(influence) = &mut influence
+                && e.owner_id == view.player_id
+                && e.is_complete
+            {
+                influence.add_anchor(&e.def_id, e.x, e.y);
+            }
             let width = e.footprint_tiles_x.or(def.footprint.tiles_x).unwrap_or(1);
             let height = e.footprint_tiles_y.or(def.footprint.tiles_y).unwrap_or(1);
             let (x, y) = if def.footprint.shape == EntityDefFootprintShape::Grid {
@@ -199,7 +227,10 @@ impl Geometry {
             };
             if e.owner_id == view.player_id
                 && (city.workplaces.contains_key(&def.id)
-                    || def.tags.iter().any(|tag| tag == "town_center")
+                    || def
+                        .tags
+                        .iter()
+                        .any(|tag| tag == "town_center" || keep_lanes && tag == "house")
                     || def
                         .production
                         .as_ref()
@@ -207,36 +238,23 @@ impl Geometry {
             {
                 workplace_access.push(plot);
             }
-            for (x, y) in plot.footprint() {
-                if let Some(index) = board_index(view, x, y) {
+            for (tx, ty) in plot.footprint() {
+                if let Some(index) = board_index(view, tx, ty) {
+                    let (offset, span) = if width > height {
+                        (tx - x, width)
+                    } else {
+                        (ty - y, height)
+                    };
+                    if e.open_passage && !occupied[index] && (1..span - 1).contains(&offset) {
+                        passages.push(index);
+                    }
                     occupied[index] = true;
                 }
             }
         }
-        let influence = city
-            .rules
-            .as_ref()
-            .and_then(|rules| rules.influence.as_ref())
-            .map_or_else(Vec::new, |rules| {
-                view.own_entities
-                    .iter()
-                    .filter(|e| e.is_complete && e.hp > 0)
-                    .filter_map(|e| {
-                        let radius = rules
-                            .anchors
-                            .iter()
-                            .find(|anchor| anchor.building_def_id == e.def_id)?
-                            .radius_tiles;
-                        Some((
-                            i64::from(e.x),
-                            i64::from(e.y),
-                            (i64::from(radius) * 1000).pow(2),
-                        ))
-                    })
-                    .collect()
-            });
         Self {
             occupied,
+            passages,
             parked,
             traffic,
             workplace_access,
@@ -257,21 +275,34 @@ impl Sites<'_> {
             // Check the very site the build command will occupy, not a pre-snap footprint.
             return false;
         }
-        if def.footprint.placement_rule == Some(EntityDefFootprintPlacementRule::Coastal) {
-            return self.coastal_site(plot);
-        }
+        let clear =
+            if def.footprint.placement_rule == Some(EntityDefFootprintPlacementRule::Coastal) {
+                self.coastal_site(plot)
+            } else {
+                self.land_site(def, plot)
+            };
+        clear
+            && self.geometry().influence.as_ref().is_none_or(|influence| {
+                influence.exempt(&def.id)
+                    || influence.covers(
+                        TileRect {
+                            x: plot.x,
+                            y: plot.y,
+                            width: plot.width,
+                            height: plot.height,
+                        },
+                        |x, y| self.view.tile_terrain(x, y),
+                    )
+            })
+    }
+
+    fn land_site(&self, def: &EntityDef, plot: Plot) -> bool {
         let geometry = self.geometry();
         // Residents approach the center of passable foundations, including farms.
         if !def.footprint.blocks_movement && plot.center_is_blocked(&geometry.parked) {
             return false;
         }
         let (mut lowest, mut highest) = (i32::MAX, i32::MIN);
-        let limited = self
-            .city
-            .rules
-            .as_ref()
-            .and_then(|rules| rules.influence.as_ref())
-            .filter(|rules| !rules.exempt_building_def_ids.contains(&def.id));
         plot.footprint().all(|(x, y)| {
             if board_index(self.view, x, y).is_none_or(|index| geometry.occupied[index]) {
                 return false;
@@ -281,18 +312,7 @@ impl Sites<'_> {
             };
             lowest = lowest.min(elevation);
             highest = highest.max(elevation);
-            let inside = limited.is_none()
-                || geometry.influence.iter().any(|&(cx, cy, radius)| {
-                    let (px, py) = (i64::from(x) * 1000 + 500, i64::from(y) * 1000 + 500);
-                    (px - cx).pow(2) + (py - cy).pow(2) <= radius
-                })
-                || limited.is_some_and(|rule| {
-                    crate::mechanics::influence::terrain_covers(rule, x, y, |tx, ty| {
-                        self.view.tile_terrain(tx, ty)
-                    })
-                });
             highest - lowest <= 1
-                && inside
                 && self.view.is_visible(x, y)
                 && !self.view.is_bridge_tile(x, y)
                 && self.view.tile_terrain(x, y).is_some_and(|terrain| {
@@ -351,13 +371,14 @@ impl Sites<'_> {
         accept: impl Fn(Plot) -> bool,
     ) -> Option<Plot> {
         let mut fallback = None;
+        let scan = scan(self.view, def, origin, None);
         for ring in rings {
             for dy in -ring..=ring {
                 for dx in -ring..=ring {
                     if dx.abs().max(dy.abs()) != ring {
                         continue;
                     }
-                    let plot = Plot::new(origin.0 + dx, origin.1 + dy, def);
+                    let plot = scan(dx, dy);
                     if self.fits(def, plot) && accept(plot) {
                         let penalty = if protect_access {
                             self.access_penalty(def, plot)
@@ -415,12 +436,12 @@ impl Sites<'_> {
         {
             return None;
         }
-        let (cx, cy) = tile(anchor);
+        let scan = scan(self.view, def, tile(anchor), Some(anchor));
         let radius_sq = (i64::from(radius) * 1000).pow(2);
         let mut nearest = None;
         for dy in -radius..=radius {
             for dx in -radius..=radius {
-                let plot = Plot::new(cx + dx, cy + dy, def);
+                let plot = scan(dx, dy);
                 let (x, y) = plot.center_milli();
                 let dist = (x - i64::from(anchor.x)).pow(2) + (y - i64::from(anchor.y)).pow(2);
                 if dist <= radius_sq && nearest.is_none_or(|(best, _)| (0, dist) < best) {
@@ -454,6 +475,42 @@ impl Sites<'_> {
         def.cost
             .as_ref()
             .is_some_and(|cost| crate::economy::contains(&self.view.resources, cost))
+    }
+}
+
+// Scan in the home town's frame, not the seat's ID. On opposite banks the
+// same first-fit tie should put a workshop on the same side of the street.
+pub(in crate::desktop_ai) fn scan(
+    view: &PlayerView,
+    def: &EntityDef,
+    origin: (i32, i32),
+    anchor: Option<&VisibleEntityView>,
+) -> impl Fn(i32, i32) -> Plot {
+    let flipped = super::town(view)
+        .is_some_and(|home| (home.y, home.x) > (view.map_height * 500, view.map_width * 500));
+    let mut base = Plot::new(origin.0, origin.1, def);
+    let building = || {
+        view.own_entities.iter().find(|e| {
+            e.hp > 0
+                && tile(e) == origin
+                && view
+                    .resolved_defs
+                    .get(&e.def_id)
+                    .is_some_and(|d| d.kind == EntityKind::Building)
+        })
+    };
+    // The opposite of floor(anchor) is ceil(rotated anchor). Subtract
+    // the whole footprint, not one tile. A raw top-left origin (e.g.
+    // unpacking a wagon) needs no correction.
+    if flipped && let Some(at) = anchor.or_else(building) {
+        base.x = (at.x + 999).div_euclid(1000) - base.width;
+        base.y = (at.y + 999).div_euclid(1000) - base.height;
+    }
+    let sign = if flipped { -1 } else { 1 };
+    move |dx, dy| Plot {
+        x: base.x + dx * sign,
+        y: base.y + dy * sign,
+        ..base
     }
 }
 

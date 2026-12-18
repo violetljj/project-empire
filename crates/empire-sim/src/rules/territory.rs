@@ -1,4 +1,5 @@
 mod config;
+mod guards;
 mod hegemony;
 mod occupation;
 
@@ -77,6 +78,9 @@ pub(crate) struct Territory {
 
 #[derive(serde::Deserialize, serde::Serialize)]
 pub(crate) struct SavedTerritory {
+    // Preserve the actual race and occupation rules, not a second copy of the pack.
+    #[serde(default)]
+    rules: Option<TerritoryConfig>,
     treaties: RegionalTreaties,
     regions: Vec<Region>,
     knowledge: BTreeMap<i32, Vec<Option<Holders>>>,
@@ -85,9 +89,16 @@ pub(crate) struct SavedTerritory {
     yield_fractions: BTreeMap<i32, [u16; 8]>,
 }
 
+impl SavedTerritory {
+    pub(crate) fn needs_profile(&self) -> bool {
+        self.rules.is_none()
+    }
+}
+
 impl Territory {
     pub(crate) fn save(&self) -> SavedTerritory {
         SavedTerritory {
+            rules: Some(self.config.clone()),
             treaties: self.treaties.clone(),
             regions: self.regions.clone(),
             knowledge: self.knowledge.clone(),
@@ -117,6 +128,9 @@ impl Territory {
                 })
         {
             return Err(EngineError("存档地区结构与地图不一致".into()));
+        }
+        if let Some(rules) = state.rules {
+            self.config = rules.validate()?;
         }
         self.treaties = state.treaties;
         self.regions = state.regions;
@@ -306,12 +320,6 @@ impl Territory {
             .is_some_and(|region| region.owner == Some(seat) && region.controller == Some(seat))
     }
 
-    pub(crate) fn blocker_ids(&self) -> impl Iterator<Item = u32> + '_ {
-        self.regions
-            .iter()
-            .flat_map(|region| region.blockers.iter().copied())
-    }
-
     pub(super) fn cede(&mut self, id: &str, owner: i32) {
         let Some(region) = self.regions.iter_mut().find(|r| r.id == id) else {
             return;
@@ -489,12 +497,13 @@ fn capture(world: &mut World, territory: &mut Territory) {
             territory.regions[index].participants.push(entity.id);
         }
     }
-    for region in &mut territory.regions {
+    for (region, def) in territory.regions.iter_mut().zip(data) {
         if world.treaty_remaining_ticks > 0
-            || region
-                .blockers
-                .iter()
-                .any(|&id| world.entities.get(id).is_some_and(living))
+            || (!region.blockers.is_empty()
+                && region
+                    .guards(world, def, territory.config.wild_guard_radius_tiles)
+                    .next()
+                    .is_some())
         {
             region.clear_capture();
             continue;

@@ -1,15 +1,18 @@
+mod drive;
 mod pasture;
+#[cfg(test)]
+mod tests;
 mod training;
 
 pub(crate) use training::{
-    clear_orders, livestock_cost, ready, reinforcement_animals, remove_order, reservable_count,
-    reserve,
+    can_reserve, clear_orders, livestock_cost, ready, reinforcement_animals, remove_order,
+    reservable_count, reserve,
 };
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use empire_contracts::generated::{
-    DesktopHudPasture, EntityKind, HerdMechanicPastures, ResourceType, SimEvent, WorkplaceOutput,
+    DesktopHudPasture, HerdMechanicPastures, ResourceType, SimEvent, WorkplaceOutput,
 };
 
 use crate::{engine::World, math::StateHasher, rules::credit_harvest};
@@ -127,10 +130,19 @@ pub(super) fn hud(world: &World, owner: i32, state: &Mechanics) -> Vec<DesktopHu
                 .filter(|(_, r)| r.pasture_def_id == site.def_id)
             {
                 capacity += recipe.capacity;
-                count += state
-                    .pastures
-                    .get(&(site.id, index))
-                    .map_or(0, |pasture| pasture.animals.len() as i32);
+                count += state.pastures.get(&(site.id, index)).map_or(0, |pasture| {
+                    // Occupied pens include stolen livestock until it leaves.
+                    pasture
+                        .animals
+                        .iter()
+                        .filter(|&&id| {
+                            world
+                                .entities
+                                .get(id)
+                                .is_some_and(|e| e.owner_id == owner && e.hp > 0)
+                        })
+                        .count() as i32
+                });
             }
             (capacity > 0).then_some(DesktopHudPasture {
                 pasture_id: site.id,
@@ -258,90 +270,6 @@ fn slaughter(world: &mut World, state: &mut Mechanics) {
     });
 }
 
-fn driven_off(world: &mut World, state: &mut Mechanics, military: &mut Vec<u32>) {
-    if world.treaty_remaining_ticks > 0
-        || state
-            .pastures
-            .values()
-            .all(|pasture| pasture.animals.is_empty())
-    {
-        return;
-    }
-    military.clear();
-    military.extend(
-        world
-            .entities
-            .roster(crate::engine::Roster::UnitsAndBuildings)
-            .filter_map(|entity| {
-                let def = world.get_def_for_entity(entity);
-                (entity.is_complete
-                    && def.kind == EntityKind::Unit
-                    && def.tags.iter().any(|tag| tag == "military"))
-                .then_some(entity.id)
-            }),
-    );
-    for (&(site_id, index), pasture) in &mut state.pastures {
-        let Some(site) = world
-            .entities
-            .get(site_id)
-            .filter(|entity| entity.is_complete && entity.hp > 0)
-        else {
-            continue;
-        };
-        let former = site.owner_id;
-        let Some(recipe) = state
-            .seats
-            .get(&former)
-            .and_then(|seat| seat.mechanics.herd.as_ref())
-            .and_then(|herd| herd.pastures.get(index))
-        else {
-            continue;
-        };
-        let radius_sq = i64::from(recipe.capture_radius_milli).pow(2);
-        for &id in &pasture.animals {
-            let Some(animal) = world
-                .entities
-                .get(id)
-                .filter(|animal| animal.owner_id == former && animal.hp > 0)
-            else {
-                continue;
-            };
-            let next = military
-                .iter()
-                .filter_map(|&id| {
-                    let e = world.entities.get(id).expect("herd threat retains its ID");
-                    if e.hp > 0 && e.garrisoned_in_id.is_none() && e.owner_id >= 0 {
-                        let range = distance(e, animal);
-                        (range <= radius_sq).then_some((range, e.id, e.owner_id))
-                    } else {
-                        None
-                    }
-                })
-                .min_by_key(|&(range, id, _)| (range, id))
-                .map(|(_, _, owner)| owner);
-            if let Some(owner) = next.filter(|&owner| {
-                owner != former
-                    && world.players.get(&owner).is_some_and(|seat| {
-                        let defender = &world.players[&former];
-                        !seat.defeated
-                            && crate::rules::hostile(seat, defender)
-                            && !crate::rules::has_truce(seat, former, world.tick)
-                            && !crate::rules::has_truce(defender, owner, world.tick)
-                    })
-            }) {
-                world.change_entity_owner(id, owner);
-                world.events.push(SimEvent::HerdDrivenOff {
-                    tick: world.tick,
-                    player_id: owner,
-                    pasture_id: site_id as i32,
-                    livestock_id: id as i32,
-                    former_owner_id: former,
-                });
-            }
-        }
-    }
-}
-
 pub(super) fn step(world: &mut World, military: &mut Vec<u32>) {
     let state = world.mechanics.as_ref().expect("mechanics enabled");
     if !state
@@ -356,7 +284,7 @@ pub(super) fn step(world: &mut World, military: &mut Vec<u32>) {
         .livestock_orders
         .retain(|&(building, _), _| world.entities.get(building).is_some_and(|site| site.hp > 0));
     if world.tick.is_multiple_of(10) {
-        driven_off(world, &mut state, military);
+        drive::contests(world, &mut state, military);
     }
     slaughter(world, &mut state);
     pasture::pastures(world, &mut state);

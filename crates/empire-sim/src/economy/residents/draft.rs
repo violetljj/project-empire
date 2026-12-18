@@ -14,6 +14,10 @@ use crate::{
 };
 
 impl Residents {
+    pub(crate) fn militia_def_id(&self) -> &str {
+        &self.rules.militia_def_id
+    }
+
     pub(super) fn draft(
         &mut self,
         world: &mut World,

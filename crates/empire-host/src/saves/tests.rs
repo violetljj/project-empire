@@ -146,3 +146,97 @@ fn audit_ii_p0_3_save_reader_has_a_bounded_inflated_stream() {
         std::io::ErrorKind::InvalidData
     );
 }
+
+#[test]
+fn oversized_compressible_save_preserves_the_previous_slot() -> io::Result<()> {
+    use flate2::{Compression, read::ZlibDecoder, write::ZlibEncoder};
+    use std::io::Write;
+
+    let directory = TempDirectory::new()?;
+    let storage = SaveStore::new(directory.path().to_owned());
+    let path = storage.path("quick")?;
+    let payload = |bytes: &[u8]| -> io::Result<_> {
+        let mut stream = ZlibEncoder::new(MAGIC.to_vec(), Compression::fast());
+        stream.write_all(bytes)?;
+        Ok(stream)
+    };
+    let original = [1; 1024];
+    let limit = original.len() as u64;
+    storage.publish(&path, payload(&original)?, limit)?;
+    let previous = std::fs::read(&path)?;
+    let error = storage
+        .publish(&path, payload(&[2; 1025])?, limit)
+        .unwrap_err();
+    assert_eq!(error.kind(), io::ErrorKind::InvalidData);
+    let current = std::fs::read(&path)?;
+    assert_eq!(current, previous);
+    let decoder = ZlibDecoder::new(&current[MAGIC.len()..]);
+    assert_eq!(super::read_save_payload(decoder, limit)?, original);
+    Ok(())
+}
+
+/// Run on snapshots made by older binaries. The archive goes through the
+/// same slot, header and compressed payload I/O as the menu. No player files.
+#[test]
+#[ignore = "EMPIRE_ARCHIVE_CASES: path list of desktop lab images"]
+fn archive_versions_survive_quickslot_round_trip() -> Result<(), Box<dyn Error>> {
+    use crate::{blackwood::TEST_REGISTRY, engine_runner::SavedMatch};
+    use empire_contracts::generated::DESKTOP_REPLAY_SIMULATION_VERSION;
+    use empire_sim::content::ContentRegistry;
+
+    let directory = TempDirectory::new()?;
+    let storage = SaveStore::new(directory.path().to_owned());
+    let files = std::env::var_os("EMPIRE_ARCHIVE_CASES").ok_or("set EMPIRE_ARCHIVE_CASES")?;
+    let registry = Arc::new(ContentRegistry::from_json(TEST_REGISTRY)?);
+    let slot = "验收/旧局";
+    for path in std::env::split_paths(&files) {
+        let bytes = std::fs::read(&path)?;
+        let mut cursor = io::Cursor::new(bytes.as_slice());
+        let snapshot = rmp_serde::from_read(&mut cursor)?;
+        assert_eq!(cursor.position(), bytes.len() as u64);
+        let archive = SavedMatch::lab_image(snapshot, 0);
+        let expected = archive.engine.state_hash();
+        let first = storage.write(slot.into(), None, true, &archive)?;
+        assert_eq!(storage.list()?, vec![first.clone()]);
+        let (head, saved) = storage.read(slot)?;
+        let mut active = EngineRunner::from_save(registry.clone(), saved)?;
+        assert_eq!(active.engine().state_hash(), expected);
+        for _ in 0..120 {
+            active.tick(&[]);
+        }
+        let next = active.capture_save()?;
+        let last = storage.write(slot.into(), None, true, &next)?;
+        assert_eq!(storage.list()?, vec![last.clone()]);
+        let (now, saved) = storage.read(slot)?;
+        assert_eq!(now.simulation_version, head.simulation_version);
+        if now.simulation_version != DESKTOP_REPLAY_SIMULATION_VERSION {
+            assert!(
+                open_replay(
+                    registry.clone(),
+                    saved.engine.config().map.clone(),
+                    saved.engine.replay()
+                )
+                .is_err()
+            );
+        }
+        let mut restored = EngineRunner::from_save(registry.clone(), saved)?;
+        assert_eq!(active.engine().state_hash(), restored.engine().state_hash());
+        for _ in 0..120 {
+            active.tick(&[]);
+            restored.tick(&[]);
+            assert_eq!(active.engine().state_hash(), restored.engine().state_hash());
+        }
+        eprintln!(
+            "slot {} {}: {} -> {} -> {} hash={}",
+            path.display(),
+            head.simulation_version,
+            first.tick,
+            last.tick,
+            restored.engine().world().tick,
+            restored.engine().state_hash()
+        );
+        storage.delete(slot)?;
+        assert!(storage.list()?.is_empty());
+    }
+    Ok(())
+}

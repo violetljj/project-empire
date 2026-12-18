@@ -14,12 +14,23 @@ pub(super) fn home(style: &str, path: &str) -> Option<Vec3> {
         "west_europe" if second => Vec3::new(-0.401, 2.131, 0.475),
         "west_europe" if third => Vec3::new(0.225, 2.201, -0.397),
         "west_europe" if !first => Vec3::new(0.241, 2.049, -0.415),
-        "ironforge_guild" if rich => Vec3::new(-0.34, 1.586, -0.31),
-        "ironforge_guild" if second || third => Vec3::new(-0.49, 1.386, -0.31),
-        "ironforge_guild" if !first => Vec3::new(-0.34, 1.296, -0.31),
-        "steppe_nomad" if first => Vec3::new(0., 0.9, -0.091),
-        "steppe_nomad" if rich => Vec3::new(0., 2.354, -0.016),
-        "steppe_nomad" => Vec3::new(0., 1.486, -0.105),
+        "ironforge_guild" if rich => Vec3::new(-0.34, 2.24, -0.31),
+        "ironforge_guild" if second => Vec3::new(-0.49, 1.76, -0.31),
+        "ironforge_guild" if third => Vec3::new(-0.49, 2.00, -0.31),
+        "ironforge_guild" if !first => Vec3::new(-0.34, 1.78, -0.31),
+        "steppe_nomad" if second => Vec3::new(0.624, 0.431, 0.648),
+        "steppe_nomad" if third => Vec3::new(0.371, 1.148, -0.412),
+        "steppe_nomad" if !rich => Vec3::new(-0.695, 0.39, 0.583),
+        "east_asia" if first => Vec3::new(-0.704, 1.191, 0.393),
+        "east_asia" if !rich && !second && !third => Vec3::new(0.396, 1.672, -0.463),
+        "desert_oasis" if first => Vec3::new(0.591, 0.960, 0.384),
+        "meso_sun" if first => Vec3::new(0.199, 1.637, -0.043),
+        "meso_sun" if !rich && !second && !third => Vec3::new(0.547, 1.682, -0.307),
+        "nordic_viking" if first => Vec3::new(0.532, 1.374, -0.247),
+        "nordic_viking" if second => Vec3::new(-0.491, 1.395, 0.466),
+        "nordic_viking" if third => Vec3::new(-0.389, 1.781, -0.395),
+        "nordic_viking" if rich => Vec3::new(0.489, 1.95, -0.286),
+        "nordic_viking" => Vec3::new(0.404, 1.664, -0.431),
         _ => return None,
     })
 }
@@ -29,28 +40,15 @@ pub(super) fn hall(style: &str, path: &str) -> Option<Vec3> {
     let castle = path.ends_with("_castle.glb");
     Some(match style {
         "west_europe" if !castle => Vec3::new(-1.249, if feudal { 2.88 } else { 2.662 }, -0.948),
-        // The later pavilions have a vent on the centreline, not at the topmost point
-        // of the scene (a separate horsehair standard stands higher).
-        "steppe_nomad" if castle => Vec3::new(0., 3.655, -0.10),
-        "steppe_nomad" if feudal => Vec3::new(0., 2.75, -0.10),
-        "steppe_nomad" => Vec3::new(0., 1.682, -0.10),
-        "ironforge_guild" => Vec3::new(
-            -0.98,
-            if castle {
-                2.117
-            } else if feudal {
-                1.898
-            } else {
-                1.518
-            },
-            -0.74,
-        ),
+        "ironforge_guild" => Vec3::new(-0.98, if castle { 3.64 } else if feudal { 3.15 } else { 2.69 }, -0.74),
         _ => return None,
     })
 }
 
 pub(super) fn workshop(role: &str, style: &str) -> Option<Vec3> {
     Some(match (role, style) {
+        ("mining_camp", "nordic_viking") => Vec3::new(0.148, 1.874, -0.327),
+        ("barracks", "ironforge_guild") => Vec3::new(0.714, 3.334, -0.687),
         ("blacksmith", "ironforge_guild") => Vec3::new(-0.827, 2.79, 0.01),
         ("blacksmith", "east_asia") => Vec3::new(0.74, 1.455, -0.23),
         ("blacksmith", "desert_oasis") => Vec3::new(0.65, 2.19, -0.48),

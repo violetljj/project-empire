@@ -27,6 +27,17 @@ use empire_host::runner::{ActorLook, EntityView, RememberedView};
 use empire_client_core::{BattlefieldMap, HostRuntime};
 use empire_contracts::generated::{DesktopCampStatePhase, DesktopEntityActivity, RegimentState, ResourceType};
 
+mod identity;
+pub(crate) const ARCADE: &str = "models/v2/v2_market_west_europe_arcade.glb";
+
+/// Marks only a resolved 3D shop with built-in stalls; missing models retain
+/// their original fallback. An old patina arcade has different sockets.
+#[derive(Component)]
+pub(crate) struct FittedExchange;
+
+mod remembered;
+use remembered::Court;
+
 pub struct ActorsPlugin;
 
 impl Plugin for ActorsPlugin {
@@ -59,7 +70,7 @@ enum Look {
     /// animal (a neutral bake such as `v2_sheep`, whose gather clip is grazing).
     Unit(String, bool),
     /// A static glTF scene (the model itself varies per entity id, see `scene_model`).
-    Scene,
+    Scene(String),
     /// A building with no v2 model yet: a massing model in its owner's manner (`placeholder.rs`).
     Placeholder,
     /// No v2 model yet (logged once).
@@ -72,7 +83,7 @@ struct Actors {
     /// The definition each actor was built for. A steppe camp packs into a wagon and back under the same
     /// id, so a changed definition rebuilds the actor.
     /// The look each actor was built with; a new model or a new owner (a converted unit) rebuilds it.
-    model_of: BTreeMap<u32, (u32, i32)>,
+    model_of: BTreeMap<u32, ((u32, i32), Option<ActorLook>)>,
     looks: BTreeMap<(u32, i32), Look>,
     missing: std::collections::BTreeSet<String>,
     first_seen: std::collections::BTreeSet<String>,
@@ -88,7 +99,10 @@ fn remembered_entity(r: &RememberedView, radius: &BTreeMap<u32, i32>) -> EntityV
         model_index: r.model_index,
         x: (r.x * 1000.0).round() as i32,
         y: (r.z * 1000.0).round() as i32,
-        radius_milli: radius.get(&r.model_index).copied().unwrap_or(1000),
+        radius_milli: match r.look {
+            ActorLook::Court { site: [x, z], .. } => i32::from(x.max(z)) * 500,
+            _ => radius.get(&r.model_index).copied().unwrap_or(1000),
+        },
         facing_milli_deg: (r.facing_deg * 1000.0).round() as i32,
         build_permille: r.build_permille,
         look: r.look,
@@ -350,7 +364,7 @@ fn decide_look(field: &BattlefieldMap, def_id: &str, content: Option<&str>, owne
     let grazer = own_bake.is_none() && neutral.is_some();
     let name = match own_bake.or(neutral) {
         Some(name) => name,
-        None if scene_model(key, id, style).is_some() => return Look::Scene,
+        None if scene_model(key, id, style).is_some() => return Look::Scene(key.to_owned()),
         None if placeholder::definition(def_id).is_some_and(|d| d.building) => return Look::Placeholder,
         None => {
             let Some(style) = style else { return Look::Missing };
@@ -402,6 +416,8 @@ fn regiment_clip(state: Option<RegimentState>, activity: DesktopEntityActivity) 
 #[allow(clippy::too_many_arguments)] // each argument is a distinct asset store the VAT kind needs
 fn load_unit_kinds(
     mut library: ResMut<UnitLibrary>,
+    assets: Res<AssetServer>,
+    mut actors: ResMut<Actors>,
     gltfs: Res<Assets<Gltf>>,
     gltf_meshes: Res<Assets<GltfMesh>>,
     gltf_materials: Res<Assets<GltfMaterial>>,
@@ -409,8 +425,17 @@ fn load_unit_kinds(
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<VatMaterial>>,
 ) {
-    for state in library.0.values_mut() {
+    for (name, state) in &mut library.0 {
         let KindState::Loading { gltf: handle, textures, .. } = state else { continue };
+        if assets.load_state(handle.id()).is_failed()
+            || assets.load_state(textures.0.id()).is_failed()
+            || assets.load_state(textures.1.id()).is_failed()
+        {
+            // Reconsider the alias once. Do not queue the broken bake every frame.
+            *state = KindState::Failed;
+            actors.looks.retain(|_, look| !matches!(look, Look::Unit(unit, _) if unit == name));
+            continue;
+        }
         let Some(gltf) = gltfs.get(&*handle) else { continue };
         if images.get(&textures.0).is_none() || images.get(&textures.1).is_none() {
             continue;
@@ -469,6 +494,8 @@ fn sync_actors(
     let sample = runtime.sample_view();
     let (previous, current) = (&sample.previous, &sample.current);
     let models = &current.model_ids;
+    let context = empire_host::input::BattlefieldContext::default();
+    let frame = empire_host::input::frame::Frame::new(current, &context);
     let regiments: BTreeMap<i32, RegimentState> = current.player_view.as_deref()
         .map(|view| view.regiments.iter().map(|r| (r.id, r.state)).collect())
         .unwrap_or_default();
@@ -515,7 +542,9 @@ fn sync_actors(
         let before = previous.entities.binary_search_by_key(&e.id, |p| p.id).ok().map(|i| &previous.entities[i]);
         let now = world_position(&field, e);
         let at = before.filter(|_| !memory).map_or(now, |p| world_position(&field, p).lerp(now, sample.alpha));
-        if !memory && actors.model_of.get(&e.id).is_some_and(|&built| built != look_key(e)) {
+        if !memory && actors.model_of.get(&e.id).is_some_and(|&(built, old)| {
+            built != look_key(e) || old.is_some_and(|last| last != e.look)
+        }) {
             actors.model_of.remove(&e.id);
             if let Some(entity) = actors.by_id.remove(&e.id) {
                 commands.entity(entity).despawn();
@@ -599,23 +628,43 @@ fn sync_actors(
         let Some(def_id) = models.get(e.model_index as usize) else { continue };
         let content = current.player_view.as_deref().and_then(|view| view.resolved_defs.get(def_id.as_str())).map(|def| def.visual_asset_key.as_str());
         let key = look_key(e);
+        let observed = memory.then(|| current.remembered.binary_search_by_key(&e.id, |r| r.id).ok()
+            .map(|i| current.remembered[i].def_id.as_ref())).flatten();
         let look = actors.looks.get(&key).cloned().unwrap_or_else(|| {
             let look = if key.0 == CAPTIVE {
                 unit_look("v2_captive".to_owned(), false, &mut library, &assets)
             } else {
-                decide_look(&field, def_id, content, e.owner_id, e.id, &mut library, &assets)
+                let style = seat(&field, e.owner_id).and_then(|s| s.0);
+                identity::dedicated(&frame, e, observed, def_id, style, &mut library, &assets)
+                    .unwrap_or_else(|| decide_look(&field, def_id, content, e.owner_id, e.id, &mut library, &assets))
             };
             actors.looks.insert(key, look.clone());
             look
         });
         let team = seat(&field, key.1).map(|(_, colour)| colour);
+        // A leased street is not the solid shop behind the shared model key.
+        // Select it per placement, even if this installation lacks a compact shop.
+        let street = e.look.passage();
+        let gallery = street.then(|| identity::crossing(seat(&field, e.owner_id).and_then(|s| s.0))).flatten();
+        let look = if !street {
+            look
+        } else if gallery.is_some() {
+            Look::Scene(def_id.clone())
+        } else {
+            Look::Placeholder
+        };
         let entity = match look {
-            Look::Scene => {
+            Look::Scene(scene_key) => {
                 // Per-id variety for nature; buildings follow their simulation facing.
                 let style = seat(&field, e.owner_id).and_then(|s| s.0);
-                let key = model_key(&field, def_id, style, content);
-                let Some((path, scale)) = scene_model(key, e.id, style) else { continue };
-                let specialty = super::architecture::Specialty::for_alias(def_id, key);
+                let key = scene_key.as_str();
+                let Some((path, scale)) = gallery.map(|p| (p, 1.0)).or_else(|| scene_model(key, e.id, style)) else { continue };
+                let role = if team.is_some() && matches!(key, "house" | "monastery" | "farm" | "mill") {
+                    observed.unwrap_or_else(|| frame.entity(e).def_id)
+                } else {
+                    key
+                };
+                let specialty = super::architecture::Specialty::for_alias(role, key);
                 let (path, scale) = match specialty {
                     Some(form) => form.base(path),
                     None => (path, scale),
@@ -625,22 +674,41 @@ fn sync_actors(
                 let hall = style.filter(|_| key == "town_center").map(|style| {
                     houses::TownHall::new(style, e.owner_id, current.player_view.as_deref().map(|v| (v.player_id, v.age)))
                 });
-                let path = hall.as_ref().map(|h| h.path.clone())
-                    .or_else(|| house.and_then(|(style, tier)| houses::model(style, tier, e.id))).unwrap_or(path);
+                let lot = if house.is_some() { houses::house_address(e.x, e.y) } else { houses::address(e.x, e.y) };
+                let path = if street {
+                    path
+                } else {
+                    hall.as_ref().map(|h| h.path.clone())
+                        .or_else(|| house.and_then(|(style, tier)| houses::model(style, tier, e.id, lot)))
+                        .or_else(|| (role == "market" && style == Some("west_europe") && matches!(lot % 5, 1 | 3 | 4)
+                            && v2_exists(ARCADE)).then(|| ARCADE.to_owned()))
+                        .or_else(|| identity::work_yard(role, style, e.x, e.y))
+                        .unwrap_or(path)
+                };
+                let fitted_exchange = if street {
+                    style.is_some_and(|s| path.strip_prefix("models/v2/v2_market_")
+                        .and_then(|p| p.strip_suffix("_through.glb")) == Some(s))
+                } else {
+                    role == "market" && (path == ARCADE
+                        || (style != Some("west_europe") && path.starts_with("models/v2/v2_market_")))
+                };
                 let yaw = if team.is_none() { Quat::from_rotation_y(hash01(e.id, 3) * std::f32::consts::TAU) } else { facing(e) };
                 let rolling = ROLLING.contains(&key);
                 let building = team.is_some() && !rolling;
-                let half = e.radius_milli as f32 / 1000.0;
+                let court = Court::from_look(e.look, yaw);
+                let half = court.as_ref().map_or(e.radius_milli as f32 / 1000., |c| c.half.max_element());
                 // Inside a closed stand a tree stands as its card-reduced model, when it has one.
                 let interior = canopy.as_ref().is_some_and(|c| c.is_interior(e.id));
                 let lod = interior.then(|| canopy::interior_model(&path)).filter(|lod| v2_exists(lod));
                 // The model is a child, so a building can rise out of the ground under fixed marks.
                 let shown = lod.unwrap_or_else(|| path.clone());
-                let house = house.map(|(style, tier)| HouseLook { style: style.to_owned(), tier, path: shown.clone() });
+                let house = house.map(|(style, tier)| HouseLook { style: style.to_owned(), lot, tier, path: shown.clone() });
+                let rise = house.as_ref().map_or(1., HouseLook::height_scale);
                 // A temple's stage or a cold foundry (`state_models.rs`).
                 let state = house.is_none().then(|| state_models::look(key, style.filter(|_| building), &path)).flatten();
+                let size = Vec3::new(scale, scale * rise, scale) * court.as_ref().map_or(Vec3::ONE, |c| c.scale);
                 let model = commands
-                    .spawn((WorldAssetRoot(assets.load(GltfAssetLabel::Scene(0).from_asset(shown))), Transform::from_scale(Vec3::splat(scale))))
+                    .spawn((WorldAssetRoot(assets.load(GltfAssetLabel::Scene(0).from_asset(shown))), Transform::from_scale(size)))
                     .id();
                 if let Some(form) = specialty {
                     commands.entity(model).insert(form);
@@ -670,7 +738,16 @@ fn sync_actors(
                 }
                 if building {
                     root.insert(BuildingModel { model, half, height: None });
-                    root.insert(Plot::new(def_id, e.owner_id, e.id, half));
+                    if fitted_exchange {
+                        root.insert(FittedExchange);
+                    }
+                    let mut plot = Plot::new(role, e.owner_id, e.id, half);
+                    plot.fit_street(style, fitted_exchange || street);
+                    if let Some(court) = court {
+                        plot.half = court.half;
+                        plot.passage = street;
+                    }
+                    root.insert(plot);
                     if let Some(progress) = site_progress(e).filter(|&p| p < 1000) {
                         root.insert(Construction::new(progress));
                     }
@@ -704,20 +781,37 @@ fn sync_actors(
             }
             Look::Placeholder => {
                 let (Some(kit), Some(def)) = (placeholders.as_deref(), placeholder::definition(def_id)) else { continue };
+                let yaw = facing(e);
+                let court = Court::from_look(e.look, yaw);
+                let fitted = court.as_ref().map(|c| placeholder::Definition {
+                    tiles: (2. * c.half.x, 2. * c.half.y),
+                    building: def.building,
+                    tags: def.tags.clone(),
+                });
+                let def = fitted.as_ref().unwrap_or(def);
                 let style = seat(&field, e.owner_id).and_then(|s| s.0);
                 let landmark = super::landmarks::spawn(&mut commands, &assets, def_id, style, team);
-                let model = landmark.unwrap_or_else(|| placeholder::spawn(&mut commands, kit, def, style, team));
+                let model = if street {
+                    placeholder::open_hall(&mut commands, kit, team)
+                } else {
+                    landmark.unwrap_or_else(|| placeholder::spawn(&mut commands, kit, def, style, team))
+                };
                 let half = def.tiles.0.max(def.tiles.1) / 2.0;
+                let mut plot = Plot::new(def_id, e.owner_id, e.id, half);
+                if let Some(court) = court {
+                    plot.half = court.half;
+                    plot.passage = street;
+                }
                 if landmark.is_none() && actors.first_seen.insert(def_id.clone()) {
                     info!(target: "empire_client::render::actors", "actors: placeholder for {def_id} ({style:?})");
                 }
                 let mut root = commands.spawn((
-                    Transform::from_translation(now).with_rotation(facing(e)),
+                    Transform::from_translation(now).with_rotation(yaw),
                     Visibility::default(),
                     Actor::scenery(),
                     ActorMark::new(e, true, false, feedback::estimated_height(half)),
                     BuildingModel { model, half, height: None },
-                    Plot::new(def_id, e.owner_id, e.id, half),
+                    plot,
                 ));
                 root.add_child(model);
                 if let Some(progress) = site_progress(e).filter(|&p| p < 1000) {
@@ -733,7 +827,8 @@ fn sync_actors(
             }
         };
         actors.by_id.insert(e.id, entity);
-        actors.model_of.insert(e.id, key);
+        let observed = (memory && matches!(e.look, ActorLook::Court { .. })).then_some(e.look);
+        actors.model_of.insert(e.id, (key, observed));
     }
 }
 

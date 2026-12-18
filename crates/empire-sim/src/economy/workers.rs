@@ -16,7 +16,7 @@ use super::{
     building_auras::AuraFrame,
     can_gather_resource,
     gathering::{distance_sq, gather_role, repair_work},
-    world_helpers::{facing, point, reach},
+    world_helpers::{point, reach, work_facing},
 };
 
 #[derive(Default)]
@@ -266,7 +266,8 @@ impl Workers {
                 .filter(|c| c.stone > 0)
                 .map(|_| stock.stone);
             if timber.is_none_or(|v| v > 0) && masonry.is_none_or(|v| v > 0) {
-                let bearing = reach(world, worker, target).then(|| facing(worker, target));
+                let bearing =
+                    reach(world, worker, target).then(|| work_facing(worker, target, target_def));
                 let (damage, wood, stone) =
                     repair_work(target.max_hp - target.hp, power, timber, masonry);
                 let target_id = target.id;

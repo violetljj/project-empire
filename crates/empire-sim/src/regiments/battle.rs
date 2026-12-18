@@ -47,13 +47,29 @@ pub(crate) fn charge_and_brace(world: &World, id: u32) -> Option<(bool, bool)> {
     })
 }
 
-pub(crate) fn blocked(world: &World, id: u32) -> bool {
-    world.regiments.as_ref().is_some_and(|army| {
+pub(crate) fn interrupt(world: &mut World, id: u32) -> bool {
+    let Some(group) = world.regiments.as_ref().and_then(|army| {
         army.membership
             .get(&id)
-            .and_then(|k| army.groups.get(k))
-            .is_some_and(|r| r.blocked_until > world.tick)
-    })
+            .and_then(|key| army.groups.get(key))
+    }) else {
+        return false;
+    };
+    if group.blocked_until > world.tick {
+        halt(world.entities.get_mut(id).expect("combat actor"));
+        return true;
+    }
+    if !group.cohesion.disengaging() {
+        return false;
+    }
+    // Broken ranks cannot attack, charge or brace. Keep the movement plan
+    // (including fresh player orders) and the ordinary weapon cooldown.
+    let e = world.entities.get_mut(id).expect("combat actor");
+    e.attack_cooldown_ticks = (e.attack_cooldown_ticks - 1).max(0);
+    e.bracing = false;
+    e.charge_ready = false;
+    e.charge_dist_milli = 0;
+    true
 }
 
 /// Run before any actor can resolve a strike. The first contact freezes one whole mounted
@@ -66,6 +82,7 @@ pub(crate) fn intercept_charges(world: &mut World, nearby: impl Fn(i32, i32, i32
     let mut contacts = Vec::new();
     for group in army.groups.values() {
         if group.blocked_until > world.tick
+            || group.cohesion.disengaging()
             || !matches!(
                 group.archetype,
                 RegimentArchetype::LightCavalry | RegimentArchetype::HeavyCavalry
@@ -93,6 +110,7 @@ pub(crate) fn intercept_charges(world: &mut World, nearby: impl Fn(i32, i32, i32
                     continue;
                 };
                 if defender.archetype != RegimentArchetype::Spear
+                    || defender.cohesion.disengaging()
                     || defender.stance == CombatStance::NoAttack
                     || side.stance(defender.owner) != DiplomaticStance::Enemy
                     || has_truce(side, defender.owner, world.tick)

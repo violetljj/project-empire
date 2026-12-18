@@ -19,6 +19,8 @@ use super::{
 };
 use diplomacy::surrender::{self, Surrender};
 
+mod receipts;
+
 #[path = "hegemony/mod.rs"]
 mod hegemony;
 #[path = "river_campaign.rs"]
@@ -243,12 +245,14 @@ impl Coordinator {
                     seat.military_orders.extend(order_recipients(&escort));
                     commands.push(escort);
                 }
-                if !protect_home {
+                if !protect_home && seat.river.active(&view) {
+                    let field = seat.hegemony.field_claims(&view, &commands);
                     seat.river.orders(
                         &view,
                         &mut commands,
                         &mut seat.military_orders,
                         diplomatic_beat,
+                        &field,
                     );
                 }
                 let reserved =
@@ -265,6 +269,15 @@ impl Coordinator {
                 }
                 if let Some(observe) = observe {
                     observe(owner, AiStage::Planning, false);
+                }
+                receipts::reconcile(&view, &mut commands);
+                if configured_ai
+                    && !release_army
+                    && commands.len() < remaining as usize
+                    && let Some(crowd) = profile.rally_crowd
+                    && let Some(order) = hegemony::field_rally(&view, &commands, crowd)
+                {
+                    commands.push(order);
                 }
                 seat.budget = saved_budget;
                 if let Some(previous) = previous {
@@ -398,7 +411,7 @@ impl Seat {
             commands.push(order);
         }
         if ready.military {
-            let result = self.military.decide_at(view, rules, *profile);
+            let result = self.military.decide_at(view, rules, *profile, &commands);
             if !view.desktop_recruits.is_empty()
                 // Both deputies quote the same pre-order food, herd and beds.
                 // A committed training order has first claim on that budget.
@@ -421,7 +434,10 @@ impl Seat {
             commands.extend(result.commands);
         }
         if ready.diplomacy {
-            commands.extend(self.diplomacy.decide(view));
+            commands.extend(
+                self.diplomacy
+                    .decide_at(view, profile.review_peace && !self.hegemony.conquest_only),
+            );
         }
         commands
     }

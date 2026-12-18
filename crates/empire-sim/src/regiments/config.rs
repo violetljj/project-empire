@@ -18,6 +18,7 @@ pub struct RegimentRules {
     pub reinforce_tags: Vec<String>,
     pub spawn_search_radius_tiles: i32,
     pub charge_block_ticks: u32,
+    pub(super) cohesion: Option<super::cohesion::Doctrine>,
     pub brace_angle_milli_deg: i32,
     pub brace_reach_milli: i32,
     pub blocked_strength_permille: i32,
@@ -128,6 +129,7 @@ impl RegimentRules {
             || self.reinforce_tags.is_empty()
             || self.spawn_search_radius_tiles < 0
             || self.charge_block_ticks == 0
+            || self.cohesion.as_ref().is_some_and(|d| !d.valid())
             || !(0..=180_000).contains(&self.brace_angle_milli_deg)
             || self.brace_reach_milli <= 0
             || !(0..=1000).contains(&self.blocked_strength_permille)

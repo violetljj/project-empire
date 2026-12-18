@@ -19,7 +19,37 @@ use super::lab::TEAM_COLOURS;
 
 mod craft;
 mod hearth;
+mod signals;
 use craft::Batch;
+
+// One attendant per active exchange before any extra hands, independent of
+// query order. These are scenery inside measured sockets, not simulated units.
+mod traders {
+    use super::{Fixture, Piece, Street, Transform};
+
+    #[derive(Clone, Copy, PartialEq)]
+    pub(super) enum Trade {
+        Cloth,
+        Fruit,
+        Porter,
+        Herbalist,
+    }
+
+    #[derive(Default)]
+    pub(super) struct Roster(Vec<(bool, u32, Fixture)>);
+
+    impl Roster {
+        pub(super) fn at(&mut self, id: u32, frame: Transform, job: Trade, extra: bool) {
+            self.0.push((extra, id, Fixture { frame, piece: Piece::Attendant(job) }));
+        }
+
+        pub(super) fn fill(&mut self, street: &mut Street, available: i32) {
+            self.0.sort_unstable_by_key(|&(extra, id, _)| (extra, id));
+            let people = self.0.drain(..).take(available.clamp(0, 24) as usize);
+            street.next.extend(people.map(|(_, _, fixture)| fixture));
+        }
+    }
+}
 
 pub(crate) struct LifePlugin;
 
@@ -116,6 +146,8 @@ impl Fly {
 enum Piece {
     Standard { height: f32, team: usize, fly: Fly },
     Brazier,
+    Attendant(traders::Trade),
+    Sign(signals::Sign),
     Stall { team: usize, stock: Stock, covered: bool },
     Plume { size: f32, forge: bool },
 }
@@ -181,10 +213,12 @@ impl Street {
 struct Streets {
     fittings: Street,
     smoke: Street,
+    day: signals::Day,
+    traders: traders::Roster,
     sampled: Option<(u32, f32)>,
 }
 
-type Building<'a> = (&'a ActorMark, &'a Transform, &'a BuildingModel, Option<&'a HouseLook>, Option<&'a TownHall>);
+type Building<'a> = (&'a ActorMark, &'a Transform, &'a BuildingModel, Option<&'a HouseLook>, Option<&'a TownHall>, Has<super::actors::FittedExchange>);
 
 fn present(entity: &EntityView) -> bool {
     entity.death_tick.is_none() && entity.hp_permille > 0 && entity.build_permille.is_none_or(|p| p >= 1000)
@@ -217,10 +251,11 @@ fn dress_streets(
         return;
     }
     streets.sampled = Some((view.tick, now));
-    let Streets { fittings, smoke, .. } = streets;
+    let Streets { fittings, smoke, traders, day, .. } = streets;
+    day.observe(view);
     fittings.next.clear();
     smoke.next.clear();
-    for (mark, root, building, house, hall) in &buildings {
+    for (mark, root, building, house, hall, fitted) in &buildings {
         if building.height.is_none() {
             continue;
         }
@@ -243,21 +278,75 @@ fn dress_streets(
             let fly = Fly::for_style(style);
             fittings.put(root, Vec3::new(-half * 0.77, 0., half - 0.11), Piece::Standard { height, team, fly });
         }
-        if role == "market" {
+        let jamb = house.map_or(0., |h| h.door_milli() as f32 / 1000.);
+        let market = role == "market";
+        let passage = e.look.passage().then_some(style);
+        if passage.is_some() && !fitted {
+            // A missing gallery has no safe counter sockets. Never fill its lane.
+            continue;
+        }
+        if passage.is_some() || market || house.is_some() || hall.is_some() || role == "granary" {
+            if let Some(crew) = day.crew(e) {
+                fittings.repair(root, half, crew, passage.is_some());
+                continue;
+            }
+            if day.boarded(e) {
+                fittings.threshold(root, half, jamb, signals::Sign::Boards, passage);
+                continue;
+            }
+        }
+        if passage.is_some() && !market {
+            // Open long halls use their own heraldry, never street vendors.
+            continue;
+        }
+        if market {
             // Only this seat's own prosperity can influence its display. No fabricated
             // information for another player: their visible market has the basic stock.
             let ours = view.player_view.as_ref().filter(|p| p.player_id == e.owner_id);
-            let dispatching = ours.is_some_and(|p| {
-                p.own_entities
-                    .binary_search_by_key(&e.id, |a| a.id)
-                    .is_ok_and(|i| !p.own_entities[i].production_queue.is_empty())
+            let shop = ours.and_then(|p| {
+                let i = p.own_entities.binary_search_by_key(&e.id, |a| a.id).ok()?;
+                p.own_entities.get(i)
             });
+            let dispatching = shop.is_some_and(|e| !e.production_queue.is_empty());
             let local = view.city_player.as_ref().filter(|_| ours.is_some());
             let evacuated = local.is_some_and(|p| {
                 let counts = &p.resident_counts;
                 counts.sheltered > 0 && counts.working + counts.hauling + counts.idle == 0
             });
-            let stock = stock(stopped || evacuated, local.map(|p| p.prosperity), dispatching);
+            let paid = day.paid(e.id);
+            // The second gallery counter opens on a local receipt, not just
+            // because another district prospered or a cart is in training.
+            let stock = if passage.is_some() {
+                stock(stopped || evacuated, None, paid)
+            } else {
+                stock(stopped || evacuated, local.map(|p| p.prosperity), dispatching || paid)
+            };
+            if stock == Stock::Closed {
+                fittings.threshold(root, half, jamb, signals::Sign::Boards, passage);
+                continue;
+            }
+            if fitted {
+                // All eight exchanges already have shelves and roofs. A second
+                // generic booth here would obscure the goods and clip the steps.
+                if shop.is_some() {
+                    signals::assistants(traders, root, style, e.id, stock, passage.is_some());
+                    if paid {
+                        fittings.threshold(root, half, jamb, signals::Sign::Bunting(team), passage);
+                    }
+                }
+                if passage.is_some() {
+                    continue;
+                }
+                let flue = match style {
+                    "west_europe" => Some(Vec3::new(-0.737, 2.77, -0.548)),
+                    "ironforge_guild" => Some(Vec3::new(-0.57, 2.78, -0.16)),
+                    _ => None,
+                };
+                if let Some(anchor) = flue {
+                    smoke.put(root, anchor, Piece::Plume { size: 0.84, forge: style == "ironforge_guild" });
+                }
+                continue;
+            }
             // Aegis' weigh house already has a built-in scalloped roof. Slide just
             // the counter under it. The tent market and souk have a narrow apron.
             let (x, depth) = match style {
@@ -274,11 +363,19 @@ fn dress_streets(
             let piece = Piece::Stall { team, stock, covered: style == "west_europe" };
             fittings.next.push(Fixture { frame, piece });
         }
+        if house.is_some() && let Some(city) = city {
+            if city.residents == Some(0) || city.unmet_needs.as_ref().is_some_and(|v| v.len() >= 2) {
+                fittings.threshold(root, half, jamb, signals::Sign::Boards, None);
+                continue;
+            }
+            let front = Vec3::new(jamb + 0.186, 0.047, half - 0.092);
+            fittings.delivery(root, front, e.id, view);
+        }
         if stopped || city.is_some_and(|c| c.residents == Some(0)) {
             continue;
         }
         let flue = if let Some(home) = house {
-            hearth::home(style, &home.path)
+            hearth::home(style, &home.path).map(|p| p.with_y(p.y * home.height_scale()))
         } else if let Some(hall) = hall {
             hearth::hall(style, &hall.path)
         } else {
@@ -294,7 +391,7 @@ fn dress_streets(
                 0.83
             };
             smoke.put(root, anchor, Piece::Plume { size, forge });
-        } else if hall.is_some() || (house.is_some() && mark.id.is_multiple_of(3)) {
+        } else if style == "west_europe" && (hall.is_some() || (house.is_some() && mark.id.is_multiple_of(3))) {
             // No chimney in this model. Give the cook fire its own clay stove by the
             // threshold rather than venting smoke through intact tiles or a ridge ornament.
             let anchor = Vec3::new(half * 0.68, 0., half - 0.165);
@@ -303,6 +400,11 @@ fn dress_streets(
             smoke.put(root, anchor + Vec3::Y * 0.36, Piece::Plume { size, forge: false });
         }
     }
+    let available = view.city_player.as_ref().map_or(0, |p| {
+        let n = &p.resident_counts;
+        n.idle + n.hauling + n.working
+    });
+    traders.fill(fittings, available);
     fittings.refresh(&mut commands, &assets, || cloth_material(&field, &fog));
     smoke.refresh(&mut commands, &assets, || {
         let mut smoke = cloth_material(&field, &fog);
@@ -322,6 +424,23 @@ mod tests {
         assert_eq!(stock(false, Some(810), false), Stock::Abundant);
         assert_eq!(stock(false, Some(220), true), Stock::Abundant);
         assert_eq!(stock(true, Some(810), true), Stock::Closed);
+    }
+
+    #[test]
+    fn assistants_fill_the_first_counter_before_extras_and_clear_on_evacuation() {
+        let mut street = Street::default();
+        let mut roster = traders::Roster::default();
+        let frame = Transform::IDENTITY;
+        roster.at(1, frame, traders::Trade::Cloth, true);
+        roster.at(2, frame, traders::Trade::Porter, false);
+        roster.fill(&mut street, 1);
+        assert_eq!(street.next.len(), 1);
+        assert!(matches!(street.next[0].piece, Piece::Attendant(traders::Trade::Porter)));
+        street.next.clear();
+        roster.at(2, frame, traders::Trade::Porter, false);
+        roster.fill(&mut street, 0);
+        roster.fill(&mut street, 1);
+        assert!(street.next.is_empty());
     }
 
     #[test]

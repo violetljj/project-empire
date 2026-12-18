@@ -15,6 +15,8 @@ use crate::{
     rules::on_civ_unit_spawn,
 };
 
+mod market;
+mod moving;
 #[cfg(test)]
 mod tests;
 
@@ -90,6 +92,7 @@ impl Residents {
                         birth_ticks: 0,
                         upgrade_ticks: 0,
                         tax_ticks: 0,
+                        receipt: None,
                         last_update: world.tick,
                     });
                 }
@@ -151,7 +154,7 @@ impl Residents {
     }
 
     pub(super) fn grow_homes(&mut self, world: &mut World) -> bool {
-        let factors = self.birth_factors(world);
+        let plans = self.birth_plans(world);
         let occupied = self.house_occupancy(world);
         let mut markets = BTreeMap::<i32, Vec<Vec2i>>::new();
         let mut defenses = BTreeMap::<i32, Vec<Vec2i>>::new();
@@ -201,9 +204,15 @@ impl Residents {
         let mut changed = false;
         let mut ready = Vec::new();
         for (&id, home) in &mut self.homes {
-            let home_at = point(world.entities.get(id).expect("live house"));
+            let building = world.entities.get(id).expect("live house");
+            let home_at = point(building);
             let elapsed = world.tick.saturating_sub(home.last_update);
             home.last_update = world.tick;
+            if home.receipt.as_ref().is_some_and(|r| {
+                world.tick.saturating_sub(r.tick) >= 45 * empire_contracts::generated::SIM_TPS
+            }) {
+                home.receipt = None;
+            }
             let seat = &world.players[&home.owner];
             if seat.defeated {
                 continue;
@@ -243,7 +252,13 @@ impl Residents {
                 home.upgrade_ticks = 0;
             }
             let tier = &self.rules.tiers[home.tier];
-            budgets.entry(home.owner).or_default().capacity += tier.capacity;
+            let def = world.get_def_for_entity(building);
+            budgets.entry(home.owner).or_default().capacity += super::support(
+                tier.capacity,
+                def,
+                &world.base_defs[&def.id],
+                self.rules.company_housing_tag.as_deref(),
+            );
             if count > 0 && crate::mechanics::ward::rule(world, home.owner).is_none() {
                 home.tax_ticks += elapsed;
                 let payments = home.tax_ticks / self.rules.tax_interval_ticks;
@@ -263,7 +278,7 @@ impl Residents {
             }
             let interval = super::birth_pacing::interval(
                 tier.birth_interval_ticks,
-                factors.get(&home.owner).copied().unwrap_or(1000),
+                plans.get(&home.owner).map_or(1000, |p| p.factor),
             );
             let progress_limit = if self.rules.birth_pacing.is_some() {
                 interval.max(home.birth_ticks)
@@ -284,9 +299,27 @@ impl Residents {
             .map(|(owner, budget)| (owner, budget.free_slots(limit)))
             .collect();
         let mut births = BTreeMap::<i32, i32>::new();
+        // One shared pool for all ready homes. Give the first family in a
+        // vacant dwelling precedence; never evict a resident or reset a ready
+        // clock when an industry closes. Player production keeps its seats.
+        if self
+            .rules
+            .birth_pacing
+            .as_ref()
+            .is_some_and(|r| r.jobs_per_helper.is_some())
+        {
+            ready
+                .sort_unstable_by_key(|&(id, _)| (occupied.get(&id).copied().unwrap_or(0) > 0, id));
+        }
         // Stable house order. Charge a slot and consume the timer only after a
         // successful spawn, so cancellation or a vacancy can release it at once.
         for (id, owner) in ready {
+            if plans
+                .get(&owner)
+                .is_some_and(|p| births.get(&owner).copied().unwrap_or(0) >= p.places)
+            {
+                continue;
+            }
             let free = slots.get_mut(&owner).expect("live house budget");
             if let Some(unit) = world.definition(owner, &self.rules.resident_def_id)
                 && unit.population_cost <= *free

@@ -3,7 +3,7 @@ use bevy::{camera::ScalingMode, prelude::*};
 use super::{picking::plane_hit, view_ray};
 
 const MIN_HEIGHT: f32 = 16.0;
-const MAX_HEIGHT: f32 = 48.0;
+const MAX_HEIGHT: f32 = 64.0;
 const WHEEL_FACTOR: f32 = 0.88;
 const RESPONSE: f32 = 12.0;
 

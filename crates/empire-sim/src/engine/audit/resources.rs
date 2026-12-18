@@ -185,6 +185,13 @@ fn audit_i_p1_14_steppe_reinforcement_requires_a_horse_per_recruit() {
     let camp = place(w, "barracks", 0, 8, 8);
     let id = regiment(w, camp, "scout_cavalry");
     kill_member(w, id);
+    let unavailable = |w: &World| {
+        w.player_view(0)
+            .unwrap()
+            .refill_holds
+            .contains(&(id as i32))
+    };
+    assert!(unavailable(w));
     let before = w.players[&0].resources.food;
     reinforce(w, id);
     assert_eq!(w.players[&0].resources.food, before);
@@ -192,6 +199,13 @@ fn audit_i_p1_14_steppe_reinforcement_requires_a_horse_per_recruit() {
     let horse = place(w, "steppe_herd_horse", 0, 15, 10);
     mechanics::step(w, &mut Vec::new());
     w.players.get_mut(&0).unwrap().population_cap = 200;
+    assert!(!unavailable(w));
+    let mut single = w.definition(0, "scout_cavalry").unwrap().clone();
+    single.regiment = None;
+    assert!(mechanics::herd::reserve(w, 0, camp, 0, &single));
+    assert!(unavailable(w), "a mount already promised to a recruit");
+    mechanics::herd::remove_order(w, camp, 0, false);
+    assert!(!unavailable(w));
     reinforce(w, id);
     assert_eq!(w.players[&0].resources.food, before - 80);
     assert!(w.entities.get(horse).is_none_or(|e| e.hp <= 0));

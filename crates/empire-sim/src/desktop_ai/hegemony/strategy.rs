@@ -1,3 +1,7 @@
+mod negotiation;
+pub(super) use negotiation::intercept_terms;
+
+use negotiation::Proposal;
 use std::collections::BTreeMap;
 
 use empire_contracts::generated::{
@@ -7,7 +11,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::engine::{PlayerView, PublicSeat};
 
-use super::{Personality, Route, soldier};
+use super::{Personality, Route, objectives::stronghold, soldier};
 
 const DECLARATION_RETRY: u32 = 45 * SIM_TPS;
 const BREAK_STALEMATE: u32 = 20 * 60 * SIM_TPS;
@@ -40,16 +44,8 @@ pub(super) struct Strategy {
     age: Option<AgeId>,
     since_age: u32,
     previous_age_ticks: Option<u32>,
+    last_interception: Option<(i32, Route, u32)>,
     last_proposal: BTreeMap<i32, Proposal>,
-}
-
-#[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]
-struct Proposal {
-    kind: SimCommandProposeTermsKind,
-    subject: i32,
-    cessions: Vec<String>,
-    power_band: i32,
-    weariness_bands: [i32; 2],
 }
 
 impl Strategy {
@@ -60,11 +56,19 @@ impl Strategy {
         conquest_only: bool,
         deliberate: bool,
     ) -> Intent {
+        if deliberate {
+            self.observe(view);
+        }
+        if view.treaty_remaining_ticks > 0 {
+            self.last_interception = None;
+            return Intent::default();
+        }
         // A slower rival cannot force us off our own winning road. Use the
         // per-seat public clocks, not the shared HUD's fastest-per-route fields.
         let lead = race(view);
         if let Some((_, seat, route)) = lead {
             if seat != view.player_id {
+                self.last_interception = Some((seat, route, view.tick));
                 return Intent {
                     route: Some(route),
                     rival: Some(seat),
@@ -72,15 +76,30 @@ impl Strategy {
                     ..Intent::default()
                 };
             }
+            self.last_interception = None;
             if route == Route::Economy && !conquest_only {
                 return Intent {
                     route: Some(route),
                     ..Intent::default()
                 };
             }
+        } else if let Some((seat, route, seen)) = self.last_interception
+            && view.tick.saturating_sub(seen) < 10 * SIM_TPS
+            && view
+                .other_players
+                .iter()
+                .any(|s| s.player_id == seat && rival_seat(view, s) && hostile(s))
+        {
+            // Don't turn a column around on every brief tie or cart delay.
+            // A fresh public leader (including us) always takes precedence.
+            return Intent {
+                route: Some(route),
+                rival: Some(seat),
+                intercept: true,
+                ..Intent::default()
+            };
         }
         if deliberate {
-            self.observe(view);
             let cohort = self.previous_age_ticks.unwrap_or(policy.stalemate_ticks);
             let stale_after = cohort
                 .max(policy.stalemate_ticks / 2)
@@ -89,11 +108,7 @@ impl Strategy {
             if !conquest_only && (leading(view, policy.lead_permille) || stalemate) {
                 self.pursuit.get_or_insert(policy.route);
             }
-            if view.tick >= policy.mobilize_ticks
-                && view.treaty_remaining_ticks <= 0
-                && view.overlord_id.is_none()
-                && !view.diplomacy_locked
-            {
+            if view.tick >= policy.mobilize_ticks && view.overlord_id.is_none() {
                 self.campaign = choose_rival(view, policy, self.pursuit, self.campaign);
                 if self.campaign.is_none() && self.stalled(view) {
                     // A deadlock is not a reason to wait forever for the usual
@@ -109,15 +124,55 @@ impl Strategy {
                 self.campaign = None;
             }
         }
-        if view.tick < policy.mobilize_ticks || view.treaty_remaining_ticks > 0 {
+        if view.tick < policy.mobilize_ticks && lead.is_none() {
             return Intent::default();
         }
         Intent {
-            route: self.pursuit.or_else(|| lead.map(|(_, _, route)| route)),
-            rival: self.campaign,
-            stalled: self.stalled(view),
+            route: lead.map(|(_, _, route)| route).or(self.pursuit),
+            rival: self.campaign.filter(|id| {
+                view.other_players
+                    .iter()
+                    .any(|p| p.player_id == *id && rival_seat(view, p))
+            }),
+            stalled: lead.is_none() && self.stalled(view),
             ..Intent::default()
         }
+    }
+
+    pub(super) fn breach_due(
+        &self,
+        view: &PlayerView,
+        intent: Intent,
+        policy: Personality,
+    ) -> bool {
+        let Some(rival) = intent.rival else {
+            return false;
+        };
+        let escort = usize::from(policy.campaign_units.div_ceil(2));
+        if !matches!(view.age, AgeId::Castle | AgeId::Imperial)
+            || view.tick < policy.mobilize_ticks
+            || intent.route == Some(Route::Economy)
+            || view
+                .hegemony_countdowns
+                .iter()
+                .any(|c| c.player_id == view.player_id)
+            || !view
+                .other_players
+                .iter()
+                .any(|s| s.player_id == rival && rival_seat(view, s) && hostile(s))
+            || !mobilized(view, escort)
+        {
+            return false;
+        }
+        view.visible_enemies
+            .iter()
+            .any(|e| e.owner_id == rival && stronghold(view, e))
+            || view.tick.saturating_sub(self.last_progress) >= policy.stalemate_ticks
+                && view
+                    .regions
+                    .iter()
+                    .flatten()
+                    .any(|r| r.controller_player_id == Some(rival))
     }
 
     pub(super) fn stalled(&self, view: &PlayerView) -> bool {
@@ -125,72 +180,19 @@ impl Strategy {
             && view.tick.saturating_sub(self.last_progress) >= BREAK_STALEMATE
     }
 
-    pub(super) fn worth_retrying(&mut self, view: &PlayerView, order: &SimCommand) -> bool {
-        let SimCommand::ProposeTerms {
-            target_player_id,
-            subject_id,
-            kind,
-            ..
-        } = order
-        else {
-            return true;
-        };
-        if !matches!(
-            kind,
-            SimCommandProposeTermsKind::Peace | SimCommandProposeTermsKind::Vassalage
-        ) {
-            return true;
-        }
-        let Some(rival) = view
-            .other_players
-            .iter()
-            .find(|rival| rival.player_id == *target_player_id)
-        else {
-            return true;
-        };
-        let beneficiary = if *subject_id == view.player_id {
-            *target_player_id
-        } else {
-            view.player_id
-        };
-        let cessions: Vec<_> = view
-            .regions
-            .iter()
-            .flatten()
-            .filter(|region| {
-                region.owner_player_id == Some(*subject_id)
-                    && region.controller_player_id == Some(beneficiary)
-            })
-            .map(|region| region.id.clone())
-            .collect();
-        // Preserve real settlements, but don't keep resetting the campaign for
-        // an empty truce or repeating terms before the visible front changes.
-        if cessions.is_empty() && *kind == SimCommandProposeTermsKind::Peace {
-            return false;
-        }
-        let own = i64::from(own_power(view));
-        let their = i64::from(rival.power);
-        let proposal = Proposal {
-            kind: *kind,
-            subject: *subject_id,
-            cessions,
-            power_band: ((own * 10) / (own + their).max(1)) as i32,
-            weariness_bands: [view.war_weariness / 20, rival.war_weariness / 20],
-        };
-        if self.last_proposal.get(target_player_id) == Some(&proposal) {
-            return false;
-        }
-        self.last_proposal.insert(*target_player_id, proposal);
-        true
-    }
-
     fn observe(&mut self, view: &PlayerView) {
-        let held = view
-            .hegemony_progress
-            .as_ref()
-            .map(|p| p.diplomacy.controlled_regions);
-        if self.held != held {
-            self.held = held;
+        self.close_negotiations(view);
+        // Oscillating over one occupied outpost is not a breakthrough. Track
+        // the best weighted control actually attained, not every loss/recapture.
+        let control = view.hegemony_progress.as_ref().map(|p| {
+            p.diplomacy
+                .controlled_region_milli
+                .unwrap_or(p.diplomacy.controlled_regions * 1000)
+        });
+        if let Some(held) = control
+            && self.held.is_none_or(|best| held > best)
+        {
+            self.held = Some(held);
             self.last_progress = view.tick;
         }
         if self.age != Some(view.age) {
@@ -219,7 +221,11 @@ impl Strategy {
                 .other_players
                 .iter()
                 .find(|seat| seat.player_id == rival)
-                .is_none_or(|seat| !rival_seat(view, seat) || hostile(seat))
+                // A declaration is unilateral. Their hostility alone does
+                // not put their visible carts in our military target list.
+                .is_none_or(|seat| {
+                    !rival_seat(view, seat) || seat.our_stance == DiplomaticStance::Enemy
+                })
             || self
                 .last_attempts
                 .get(&rival)
@@ -243,11 +249,10 @@ fn race(view: &PlayerView) -> Option<(i32, i32, Route)> {
             .iter()
             .filter(|clock| {
                 clock.player_id == view.player_id
-                    || view.other_players.iter().any(|seat| {
-                        seat.player_id == clock.player_id
-                            && !seat.defeated
-                            && !view.mutually_allied(seat.player_id)
-                    })
+                    || view
+                        .other_players
+                        .iter()
+                        .any(|seat| seat.player_id == clock.player_id && rival_seat(view, seat))
             })
             .map(|clock| (clock.player_id, clock.economy, clock.diplomacy)),
     )
@@ -333,7 +338,12 @@ pub(super) fn hostile(rival: &PublicSeat) -> bool {
 }
 
 fn rival_seat(view: &PlayerView, rival: &PublicSeat) -> bool {
-    !rival.defeated && rival.overlord_id.is_none() && !view.mutually_allied(rival.player_id)
+    !rival.defeated
+        && !rival.has_truce
+        && (!view.diplomacy_locked || hostile(rival))
+        && rival.overlord_id.is_none()
+        && view.overlord_id != Some(rival.player_id)
+        && !view.mutually_allied(rival.player_id)
 }
 
 fn choose_rival(
@@ -366,7 +376,7 @@ fn choose_rival(
         .filter(|rival| {
             disputed(rival.player_id)
                 || ahead(power, rival.power, policy.war_lead_permille)
-                || hostile(rival) && pursuit == Some(Route::Diplomacy)
+                || hostile(rival) && (view.conquest || pursuit == Some(Route::Diplomacy))
         })
         .min_by_key(|rival| {
             (

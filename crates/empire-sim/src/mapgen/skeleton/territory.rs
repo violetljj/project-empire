@@ -1,9 +1,12 @@
 //! Map named territorial anchors from the authored skeleton to the final tile grid.
+mod bays;
+
 use super::{ContentRegistry, MapDocument, MapError};
 use super::{economy::Allocation, floor::WalkMap, layout::Layout};
+use crate::engine::muster::Yard;
 use empire_contracts::generated::{
-    MapRegion, MapRegionBlockers, MapSkeletonDef, MapTerritory, RegionBlockerKind, RegionValue,
-    RegionValueKind, SkeletonSite, Vec2i,
+    EntityDefFootprint, MapRegion, MapRegionBlockers, MapSkeletonDef, MapSkeletonDefSymmetryKind,
+    MapTerritory, RegionBlockerKind, RegionValue, RegionValueKind, SkeletonSite, Vec2i,
 };
 use serde::Deserialize;
 use std::collections::{BTreeMap, BTreeSet};
@@ -13,6 +16,7 @@ type Point = (i32, i32);
 #[derive(Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct Authored {
+    #[serde(default)]
     regions: BTreeMap<String, Vec<String>>,
     #[serde(default)]
     site_values: BTreeMap<String, RegionValueKind>,
@@ -20,11 +24,16 @@ pub(super) struct Authored {
     site_blockers: BTreeMap<String, RegionBlockerKind>,
     #[serde(default)]
     sites: Vec<SkeletonSite>,
+    #[serde(default)]
+    paired_lake_captures: BTreeSet<String>,
+    #[serde(skip)]
+    inward_home: Option<EntityDefFootprint>,
 }
 
 struct Anchor {
     region: MapRegion,
     centre2: Point,
+    yard: Option<Yard>,
 }
 
 impl Authored {
@@ -32,9 +41,11 @@ impl Authored {
         registry: &ContentRegistry,
         def: &MapSkeletonDef,
     ) -> Result<Option<Self>, String> {
-        let mut authored = crate::rules::limited_war_params(registry)
+        let params = crate::rules::limited_war_params(registry);
+        let entry = params
             .as_ref()
-            .and_then(|params| params.get("maps")?.get(&def.id))
+            .and_then(|params| params.get("maps")?.get(&def.id));
+        let mut authored = entry
             .map(Self::deserialize)
             .transpose()
             .map_err(|error| format!("invalid territory for {}: {error}", def.id))?;
@@ -45,6 +56,18 @@ impl Authored {
                     .regions
                     .insert(region.id.clone(), names.clone());
             }
+        }
+        // As in TerritoryConfig::load, a scenario's limitedWar block replaces
+        // (rather than extends) the generic rules. Old packs do not opt in.
+        let rules = entry.and_then(|m| m.get("limitedWar")).or(params.as_ref());
+        if let Some(layer) = &mut authored
+            && rules.is_some_and(|r| r["inwardMuster"] == true)
+            && let Some(tc) = registry.raw_entity("town_center")
+        {
+            layer.inward_home = Some(
+                EntityDefFootprint::deserialize(&tc["footprint"])
+                    .map_err(|e| format!("invalid town centre footprint: {e}"))?,
+            );
         }
         Ok(authored)
     }
@@ -106,6 +129,7 @@ impl Authored {
                     blockers: None,
                 },
                 centre2,
+                yard: None,
             });
         }
         if anchors.is_empty() || named_seats.len() != layout.starts.len() {
@@ -178,7 +202,27 @@ impl Authored {
                 }
             }
         }
-        assign_capture_tiles(registry, map, &tile_region_indices, &mut anchors)?;
+        let (walk, yards) = WalkMap::with_homes(map, registry, self.inward_home.as_ref());
+        for (s, yard) in map.player_starts.iter().zip(yards) {
+            anchors[region_at((s.tile_x, s.tile_y))].yard = Some(yard);
+        }
+        let first = &map.player_starts[0];
+        let reachable = walk.flood(&[(first.tile_x, first.tile_y + 3)], |_| true);
+        assign_capture_tiles(map, &tile_region_indices, &mut anchors, &reachable)?;
+        if !self.paired_lake_captures.is_empty()
+            && def.symmetry.kind == MapSkeletonDefSymmetryKind::Rotate
+            && layout.cells == 2
+        {
+            bays::pair(
+                &self.paired_lake_captures,
+                map,
+                layout,
+                walk,
+                reachable,
+                &tile_region_indices,
+                &mut anchors,
+            );
+        }
         let regions = anchors.into_iter().map(|anchor| anchor.region).collect();
         Ok(MapTerritory {
             regions,
@@ -210,22 +254,23 @@ fn add_blocker(region: &mut MapRegion, kind: RegionBlockerKind, index: i32) {
 }
 
 fn assign_capture_tiles(
-    registry: &ContentRegistry,
     map: &MapDocument,
     indices: &[i32],
     anchors: &mut [Anchor],
+    reachable: &[bool],
 ) -> Result<(), MapError> {
-    let walk = WalkMap::new(map, registry);
-    let first = &map.player_starts[0];
-    let reachable = walk.flood(&[(first.tile_x, first.tile_y + 3)], |_| true);
     let mut closest = vec![None; anchors.len()];
-    for (index, seen) in reachable.into_iter().enumerate() {
+    for (index, &seen) in reachable.iter().enumerate() {
         if !seen {
             continue;
         }
         let tile = (index as i32 % map.width, index as i32 / map.width);
         let region = indices[index] as usize;
-        let candidate = (anchors[region].distance(tile), index, tile);
+        let anchor = &anchors[region];
+        let order = anchor
+            .yard
+            .map_or((tile.1, tile.0), |yard| yard.order(tile.0, tile.1));
+        let candidate = (anchor.distance(tile), order, tile);
         if closest[region].is_none_or(|other| candidate < other) {
             closest[region] = Some(candidate);
         }

@@ -3,7 +3,7 @@ mod topology;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Mutex, PoisonError};
 
-use empire_contracts::generated::{EntityDefFootprintPlacementRule, Vec2i};
+use empire_contracts::generated::{EntityDefFootprintPlacementRule, RulesetId, Vec2i};
 use empire_contracts::map::MapDocument;
 
 use super::clearance_path::RepairCache;
@@ -43,6 +43,8 @@ pub struct NavGrid {
     pub water_frozen: bool,
     pub has_shallows: bool,
     bridge_routes: bool,
+    // Physical reassembly is a desktop rule, not a change to legacy pathfinding.
+    pub(super) street_traffic: bool,
     native: Vec<i32>,
     masks: Vec<i32>,
     elevation: Vec<i32>,
@@ -52,6 +54,8 @@ pub struct NavGrid {
     edges: Vec<u8>,
     railings: Vec<BoxBounds>,
     obstacles: Vec<i32>,
+    // A road below a roof is passable but not available as building land.
+    covered: std::collections::BTreeSet<usize>,
     gate_total: Vec<i32>,
     gate_count: BTreeMap<usize, BTreeMap<i32, i32>>,
     gate_access: BTreeMap<usize, GateAccess>,
@@ -79,6 +83,10 @@ impl NavGrid {
     }
 
     pub fn new(map: &MapDocument) -> Self {
+        Self::for_ruleset(map, None)
+    }
+
+    pub(crate) fn for_ruleset(map: &MapDocument, ruleset: Option<RulesetId>) -> Self {
         let (width, height) = (map.width, map.height);
         let total = (width * height) as usize;
         let chunk_columns = (width + CHUNK_SIZE - 1) / CHUNK_SIZE;
@@ -96,6 +104,7 @@ impl NavGrid {
             water_frozen: false,
             has_shallows: native.contains(&SHALLOW),
             bridge_routes: map.bridges.is_some(),
+            street_traffic: ruleset == Some(RulesetId::DesktopV1),
             masks: native.clone(),
             native,
             elevation: map.elevation.clone(),
@@ -105,6 +114,7 @@ impl NavGrid {
             edges: Vec::new(),
             railings: Vec::new(),
             obstacles: vec![0; total],
+            covered: std::collections::BTreeSet::new(),
             gate_total: vec![0; total],
             gate_count: BTreeMap::new(),
             gate_access: BTreeMap::new(),
@@ -244,7 +254,8 @@ impl NavGrid {
                     return false;
                 }
                 let index = self.index(tx, ty);
-                if self.bridge_routes && self.is_bridge_tile(index)
+                if self.covered.contains(&index)
+                    || self.bridge_routes && self.is_bridge_tile(index)
                     || !coastal && self.is_winter_ice(index)
                 {
                     return false;

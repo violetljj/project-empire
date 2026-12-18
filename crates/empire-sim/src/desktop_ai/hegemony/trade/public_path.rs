@@ -2,6 +2,7 @@
 //! unknown land or someone else's province. This is a survey, not a path
 //! order: the ordinary cart navigator and the actual crossing log still
 //! determine which districts have to be guarded.
+use super::super::survey::obstacles;
 use super::{PlayerView, SimCommand, VisibleEntityView, road};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeSet, VecDeque};
@@ -73,30 +74,30 @@ pub(super) fn survey(
 }
 
 /// Run once for a shortlisted building, never in the placement tile loop.
-pub(super) fn can_connect(
+pub(super) fn connection(
     view: &PlayerView,
     order: &SimCommand,
     remote: &VisibleEntityView,
-) -> bool {
+) -> Option<(u32, Vec<String>)> {
     let SimCommand::Build {
         building_def_id,
         tile_x,
         tile_y,
+        footprint_tiles_x,
+        footprint_tiles_y,
         ..
     } = order
     else {
-        return false;
+        return None;
     };
-    let Some(def) = view.resolved_defs.get(building_def_id) else {
-        return false;
-    };
+    let def = view.resolved_defs.get(building_def_id)?;
     let from = Site::new(
         *tile_x,
         *tile_y,
-        def.footprint.tiles_x.unwrap_or(1),
-        def.footprint.tiles_y.unwrap_or(1),
+        footprint_tiles_x.or(def.footprint.tiles_x).unwrap_or(1),
+        footprint_tiles_y.or(def.footprint.tiles_y).unwrap_or(1),
     );
-    Site::actor(view, remote).is_some_and(|to| cross(view, from, to).is_some())
+    cross(view, from, Site::actor(view, remote)?)
 }
 
 fn cross(view: &PlayerView, from: Site, to: Site) -> Option<(u32, Vec<String>)> {
@@ -123,16 +124,7 @@ fn cross(view: &PlayerView, from: Site, to: Site) -> Option<(u32, Vec<String>)> 
     };
     close(from);
     close(to);
-    for actor in view.visible_entities().filter(|e| e.hp > 0) {
-        if view
-            .resolved_defs
-            .get(&actor.def_id)
-            .is_some_and(|d| d.footprint.blocks_movement)
-            && let Some(site) = Site::actor(view, actor)
-        {
-            close(site);
-        }
-    }
+    obstacles(view, |_| true, |x, y, w, h| close(Site::new(x, y, w, h)));
 
     let held: Vec<_> = view
         .regions
@@ -190,12 +182,95 @@ fn cross(view: &PlayerView, from: Site, to: Site) -> Option<(u32, Vec<String>)> 
 
 #[cfg(test)]
 mod tests {
-    use super::super::super::{Profiles, objective_tests::district_scene};
+    use super::super::super::{Profiles, objective_tests::district_scene, road, scout, survey};
     use super::super::{Routes, SimCommand};
     use empire_contracts::{
         generated::{AgeId, EntityActionState},
         map::{MapEntityPlacement, TerrainType},
     };
+
+    #[test]
+    fn scouts_and_traders_can_use_an_intermediate_market_but_not_its_stalls() {
+        let mut engine = district_scene();
+        let map = std::sync::Arc::make_mut(&mut engine.world_mut().map);
+        // A narrow pass at the boundary; the market is the only way through.
+        map.terrain.fill(TerrainType::Grass);
+        for y in 0..map.height {
+            if !(9..=10).contains(&y) {
+                map.terrain[(y * map.width + 12) as usize] = TerrainType::Rock;
+            }
+        }
+        let hall = engine
+            .world_mut()
+            .spawn_entity_at_tile(
+                &MapEntityPlacement {
+                    def_id: "market".into(),
+                    owner_id: 0,
+                    tile_x: 11,
+                    tile_y: 8,
+                    facing_milli_deg: 0,
+                    footprint_tiles_x: Some(3),
+                    footprint_tiles_y: Some(4),
+                },
+                true,
+            )
+            .unwrap();
+        let mut view = engine.world().desktop_player_view(0).unwrap();
+        for r in view.regions.as_mut().unwrap() {
+            r.controller_player_id = Some(0);
+            r.occupied_value_permille = None;
+        }
+        let mut remote = view
+            .own_entities
+            .iter()
+            .find(|e| e.id == hall)
+            .unwrap()
+            .clone();
+        remote.x = 18500;
+        remote.y = 9500;
+        remote.footprint_tiles_x = None;
+        remote.footprint_tiles_y = None;
+        let order = |width| SimCommand::Build {
+            player_id: 0,
+            queued: None,
+            builder_ids: Vec::new(),
+            building_def_id: "market".into(),
+            tile_x: 3,
+            tile_y: 8,
+            footprint_tiles_x: Some(width),
+            footprint_tiles_y: Some(3),
+        };
+        for open in [true, false] {
+            if !open {
+                let m = view.own_entities.iter_mut().find(|e| e.id == hall).unwrap();
+                m.footprint_tiles_x = Some(4);
+                m.footprint_tiles_y = Some(3);
+                m.x = 13000;
+                m.y = 9500;
+            }
+            let mut reached = false;
+            survey::reachable(&view, (7, 9), |x, y, _, _| reached |= (x, y) == (16, 9));
+            assert_eq!(reached, open);
+            let mut scouting = view.clone();
+            let mut fog = scouting.fog.to_vec();
+            for row in fog.chunks_mut(view.map_width as usize) {
+                row[17..].fill(0);
+            }
+            scouting.fog = fog.into();
+            let next = scout::frontier(&scouting, (7, 9), (18, 9), &Default::default());
+            assert_eq!(next.is_some(), open);
+            let r = view.regions.as_deref().unwrap();
+            assert_eq!(road::survey(&view, &r[0], &r[1]).is_some(), open);
+            for width in [3, 4] {
+                // The eastern door moves out one tile in the wider plan.
+                let route = super::connection(&view, &order(width), &remote);
+                assert_eq!(
+                    route.map(|(steps, _)| steps),
+                    open.then_some((13 - width) as u32)
+                );
+            }
+        }
+    }
 
     #[test]
     fn public_cart_uses_a_scouted_ford_and_requires_its_district_even_between_reviews() {

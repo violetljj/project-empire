@@ -15,6 +15,7 @@ pub(super) struct ResidentRules {
     pub resident_def_id: String,
     pub militia_def_id: String,
     pub house_tag: String,
+    pub company_housing_tag: Option<String>,
     pub town_center_tag: String,
     pub market_tag: String,
     pub protection_tags: Vec<String>,
@@ -26,6 +27,7 @@ pub(super) struct ResidentRules {
     pub protection_radius_milli: i32,
     pub threat_radius_milli: i32,
     pub shelter_search_radius_milli: i32,
+    pub shelter_release_radius_milli: Option<i32>,
     pub shelter_scan_ticks: u32,
     pub shelter_calm_ticks: u32,
     pub settlement_scan_ticks: u32,
@@ -45,6 +47,8 @@ pub(super) struct ResidentRules {
 #[serde(rename_all = "camelCase")]
 pub(super) struct BirthPacingRule {
     pub reserve: i32,
+    // Absent on older/custom rules: only their original pacing applies.
+    pub jobs_per_helper: Option<i32>,
     pub calm_ticks: u32,
     pub slowdowns: Vec<BirthSlowdown>,
 }
@@ -96,6 +100,13 @@ pub(super) struct WorkplaceRule {
 }
 
 impl ResidentRules {
+    pub(super) fn release_radius(&self) -> i32 {
+        self.shelter_release_radius_milli
+            .map_or(self.shelter_search_radius_milli, |radius| {
+                radius.max(self.threat_radius_milli)
+            })
+    }
+
     pub fn from_registry(registry: &ContentRegistry) -> Result<Self, EngineError> {
         let bundled;
         let triggers = registry.table("triggers").unwrap_or_default();
@@ -144,6 +155,7 @@ impl ResidentRules {
             self.protection_radius_milli,
             self.threat_radius_milli,
             self.shelter_search_radius_milli,
+            self.shelter_release_radius_milli.unwrap_or_default(),
         ];
         if ranges.iter().any(|&radius| radius < 0)
             || self.food_threshold < 0
@@ -182,6 +194,7 @@ impl ResidentRules {
         }
         if let Some(pacing) = &self.birth_pacing
             && (pacing.reserve < 0
+                || pacing.jobs_per_helper.is_some_and(|n| n <= 0)
                 || pacing.calm_ticks == 0
                 || pacing
                     .slowdowns
@@ -223,4 +236,19 @@ fn resident_params(triggers: &[Value]) -> Option<&Value> {
         .flatten()
         .find(|action| action["type"] == "resident_economy")
         .map(|action| &action["params"])
+}
+
+#[test]
+fn older_resident_rules_still_use_the_search_radius_for_release() {
+    let pack: Value = serde_json::from_slice(BUNDLED_PACK).unwrap();
+    let mut params = resident_params(pack["triggers"].as_array().unwrap())
+        .unwrap()
+        .clone();
+    params
+        .as_object_mut()
+        .unwrap()
+        .remove("shelterReleaseRadiusMilli");
+    let rules = ResidentRules::deserialize(&params).unwrap();
+    assert!(rules.shelter_release_radius_milli.is_none());
+    assert_eq!(rules.release_radius(), rules.shelter_search_radius_milli);
 }

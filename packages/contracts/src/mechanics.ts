@@ -424,6 +424,14 @@ export const RefitMechanicSchema = z.object({
 
 /** Optional in legacy CivilizationDef rows. Desktop content enables individual modules. */
 export const CivMechanicsSchema = z.object({
+  /** Ground plans in the building's front-facing frame (local X, then depth). */
+  buildingPlots: z.array(z.object({
+    buildingDefId: definitionId,
+    tilesX: positive.max(16),
+    tilesY: positive.max(16),
+    /** For a compact square only: a larger street-spanning frontage. */
+    arcadeWidth: positive.min(3).max(16).optional(),
+  })).optional(),
   ageProgress: AgeProgressMechanicSchema.optional(),
   estate: EstateMechanicSchema.optional(),
   influence: InfluenceMechanicSchema.optional(),

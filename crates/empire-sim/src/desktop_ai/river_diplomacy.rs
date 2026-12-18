@@ -40,6 +40,7 @@ impl Campaign {
                 let seat = view.other_players.iter().find(|p| {
                     p.player_id == e.owner_id
                         && !p.defeated
+                        && !p.has_truce
                         && p.team != view.team
                         && p.overlord_id.is_none()
                         && p.our_stance != DiplomaticStance::Ally
@@ -78,10 +79,20 @@ impl Campaign {
         rival: &PublicSeat,
         commands: &mut Vec<SimCommand>,
     ) {
-        if !defer_conflicting_peace(rival.player_id, &view.incoming_offers, commands) {
+        if !defer_conflicting_peace(
+            rival.player_id,
+            rival.has_truce,
+            &view.incoming_offers,
+            commands,
+        ) {
             return;
         }
         if rival.our_stance != DiplomaticStance::Enemy
+            && !commands.iter().any(|order| {
+                matches!(order,
+                SimCommand::SetDiplomacy { target_player_id, stance: DiplomaticStance::Enemy, .. }
+                    if *target_player_id == rival.player_id)
+            })
             && self
                 .last_raid_declaration
                 .is_none_or(|last| view.tick - last >= 480)
@@ -101,10 +112,11 @@ impl Campaign {
 /// supersede an alliance chosen by the diplomatic deputy on the same beat.
 fn defer_conflicting_peace(
     rival: i32,
+    has_truce: bool,
     offers: &[DiplomaticOffer],
     commands: &mut Vec<SimCommand>,
 ) -> bool {
-    if offers.iter().any(|o|o.from_player_id==rival && o.kind!=TermsKind::Peace)
+    if has_truce || offers.iter().any(|o|o.from_player_id==rival && o.kind!=TermsKind::Peace)
         || commands.iter().any(|c|matches!(c,
             SimCommand::ProposeTerms{target_player_id,kind:SimCommandProposeTermsKind::Surrender|SimCommandProposeTermsKind::Vassalage,..}
             |SimCommand::SetDiplomacy{target_player_id,stance:DiplomaticStance::Ally,..} if *target_player_id==rival)){
@@ -157,7 +169,7 @@ mod tests {
                     proposal(SimCommandProposeTermsKind::Peace, 0),
                 ];
                 let original = commands.clone();
-                assert!(!defer_conflicting_peace(1, &[], &mut commands));
+                assert!(!defer_conflicting_peace(1, false, &[], &mut commands));
                 assert_eq!(commands, original);
                 let offer = DiplomaticOffer {
                     id: 17,
@@ -181,7 +193,7 @@ mod tests {
                     accept: true,
                 }];
                 let original = replies.clone();
-                assert!(!defer_conflicting_peace(1, &[offer], &mut replies));
+                assert!(!defer_conflicting_peace(1, false, &[offer], &mut replies));
                 assert_eq!(replies, original);
             }
         }
@@ -197,7 +209,13 @@ mod tests {
                 stance: DiplomaticStance::Neutral,
             },
         ];
-        assert!(defer_conflicting_peace(1, &[], &mut commands));
+        let original = commands.clone();
+        assert!(!defer_conflicting_peace(1, true, &[], &mut commands));
+        assert_eq!(
+            commands, original,
+            "a truce precludes a new raid or overriding diplomacy"
+        );
+        assert!(defer_conflicting_peace(1, false, &[], &mut commands));
         assert!(matches!(
             commands.as_slice(),
             [SimCommand::SetDiplomacy {

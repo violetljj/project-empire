@@ -291,6 +291,84 @@ const GRASS_SEA = MapSkeletonDefSchema.parse({
   ],
 });
 
+// 长川王畿 (MAPS.md §5.5). The board grows across the march, not along it:
+// a pair of seats at (36,48)/(108,96) keep a similar direct separation to Blackwood.
+// The broad loop through pasture, market bank and grange is also buildable land.
+const LONGWATER_DEMESNE = MapSkeletonDefSchema.parse({
+  id: 'longwater_demesne',
+  displayName: '长川王畿',
+  question: '沿河经营第二座城，还是把兵力都压在王桥？',
+  biome: 'riverlands',
+  lightPreset: 'golden',
+  sizes: [{ seats: 2, sizeTiles: 144 }],
+  symmetry: { kind: 'rotate', order: 2 },
+  minSpawnPathTiles: 80,
+  forestCover: 26,
+  regions: [
+    { id: 'capital', kind: 'home', territoryNames: ['西京畿', '东京畿'], centre: { x: 0.25, y: 0.333 }, radiusTiles: 17, seatSlot: 0, exits: 3 },
+    // Overlap the home belt instead of isolating each meadow behind an annulus of trees.
+    { id: 'weald', kind: 'clearing', centre: { x: 0.124, y: 0.27 }, radiusTiles: 10, jitterTiles: 1 },
+    { id: 'grange', kind: 'clearing', centre: { x: 0.204, y: 0.477 }, radiusTiles: 12, jitterTiles: 1 },
+    { id: 'strand', kind: 'clearing', centre: { x: 0.376, y: 0.367 }, radiusTiles: 11 },
+    { id: 'pasture', kind: 'clearing', territoryNames: ['鹿鸣原', '白草原'], centre: { x: 0.246, y: 0.14 }, radiusTiles: 13 },
+    { id: 'wharf', kind: 'clearing', territoryNames: ['白帆埠', '风铃埠'], centre: { x: 0.384, y: 0.538 }, radiusTiles: 13 },
+    { id: 'crown', kind: 'midfield', territoryNames: ['王桥'], centre: { x: 0.5, y: 0.5 }, radiusTiles: 14 },
+    { id: 'headland', kind: 'plateau', centre: { x: 0.139, y: 0.659 }, radiusTiles: 9 },
+    { id: 'backwater', kind: 'lake', centre: { x: 0.431, y: 0.294 }, radiusTiles: 6 },
+  ],
+  lines: [
+    {
+      id: 'longwater', kind: 'river', widthTiles: 7,
+      points: [
+        { x: 0.498, y: 0 }, { x: 0.43, y: 0.106 }, { x: 0.43, y: 0.239 }, { x: 0.46, y: 0.335 },
+        { x: 0.5, y: 0.434 }, { x: 0.5, y: 0.566 },
+        { x: 0.54, y: 0.665 }, { x: 0.57, y: 0.761 }, { x: 0.57, y: 0.894 }, { x: 0.502, y: 1 },
+      ],
+      gaps: [
+        { at: 0.18, kind: 'ford', widthTiles: 9 },
+        { at: 0.5, kind: 'bridge', widthTiles: 5 },
+        { at: 0.82, kind: 'ford', widthTiles: 9 },
+      ],
+    },
+    {
+      id: 'royal_way', kind: 'road', widthTiles: 3,
+      points: [{ x: 0.249, y: 0.356 }, { x: 0.348, y: 0.373 }, { x: 0.426, y: 0.50 }, { x: 0.50, y: 0.50 }],
+    },
+    {
+      id: 'county_loop', kind: 'trail', widthTiles: 2, swayTiles: 1,
+      points: [{ x: 0.244, y: 0.136 }, { x: 0.119, y: 0.278 }, { x: 0.202, y: 0.473 },
+        { x: 0.362, y: 0.538 }, { x: 0.426, y: 0.5 }],
+    },
+    {
+      id: 'drove', kind: 'trail', widthTiles: 2,
+      points: [{ x: 0.25, y: 0.32 }, { x: 0.244, y: 0.136 }, { x: 0.37, y: 0.175 },
+        { x: 0.517, y: 0.175 }, { x: 0.655, y: 0.316 }, { x: 0.648, y: 0.456 }],
+    },
+    { id: 'orchard_road', kind: 'trail', widthTiles: 2, points: [{ x: 0.249, y: 0.356 }, { x: 0.202, y: 0.473 }] },
+  ],
+  sites: [
+    { id: 'seat', kind: 'start', candidates: [{ x: 0.25, y: 0.333 }], seatSlot: 0 },
+    { id: 'drove_ford', kind: 'ford', candidates: [{ x: 0.43, y: 0.175 }], radiusTiles: 4, regionValue: 'trade_chokepoint' },
+    { id: 'crown_gate', kind: 'pass', candidates: [{ x: 0.50, y: 0.50 }], radiusTiles: 0, regionValue: 'trade_chokepoint' },
+    {
+      id: 'factor', kind: 'market', candidates: [{ x: 0.394, y: 0.566 }], radiusTiles: 4, regionValue: 'neutral_city',
+      contents: [{ defId: 'neutral_market', count: { min: 1, max: 1 } }],
+    },
+    {
+      id: 'river_gold', kind: 'extra_gold', candidates: [{ x: 0.338, y: 0.10 }, { x: 0.175, y: 0.14 }],
+      radiusTiles: 4, regionValue: 'rich_mine', contents: [{ defId: 'rich_gold_mine', count: { min: 1, max: 1 } }],
+    },
+    {
+      id: 'cattle', kind: 'pasture', candidates: [{ x: 0.117, y: 0.461 }, { x: 0.252, y: 0.564 }],
+      radiusTiles: 3, contents: [{ defId: 'sheep', count: { min: 2, max: 4 } }],
+    },
+    {
+      id: 'old_shrine', kind: 'sacred_site', candidates: [{ x: 0.446, y: 0.456 }], radiusTiles: 2,
+      regionValue: 'sacred_site', contents: [{ defId: 'sacred_site', count: { min: 1, max: 1 } }],
+    },
+  ],
+});
+
 export const BASE_MAP_SKELETONS: MapSkeletonDef[] = [
-  BLACKWOOD_PASS, TWIN_RIVER_CROSSINGS, GOLDEN_BASIN_HIGHLANDS, GRASS_SEA,
+  BLACKWOOD_PASS, TWIN_RIVER_CROSSINGS, GOLDEN_BASIN_HIGHLANDS, GRASS_SEA, LONGWATER_DEMESNE,
 ];

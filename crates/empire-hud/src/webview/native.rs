@@ -154,8 +154,18 @@ impl Pending {
                 }
                 Ok(())
             }));
+        // The HUD is transparent and mostly static. Under 3D load its GPU
+        // compositor can queue several frames *after* a click has reached JS.
+        // Isolate only this WebView's composition, not the game or the desktop.
+        let options: ICoreWebView2EnvironmentOptions =
+            webview2_com::CoreWebView2EnvironmentOptions::default().into();
         unsafe {
-            CreateCoreWebView2EnvironmentWithOptions(PCWSTR::null(), &profile, None, &callback)?;
+            if std::env::var("EMPIRE_WEBVIEW2_GPU").as_deref() != Ok("1") {
+                options.SetAdditionalBrowserArguments(windows::core::w!(
+                    "--disable-gpu-compositing"
+                ))?;
+            }
+            CreateCoreWebView2EnvironmentWithOptions(PCWSTR::null(), &profile, &options, &callback)?;
         }
         Ok(Self {
             done,

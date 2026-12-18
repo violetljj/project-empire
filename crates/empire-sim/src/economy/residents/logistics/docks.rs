@@ -11,7 +11,7 @@ use crate::{
     engine::{Entity, Roster, World, can_interact},
     math::{MILLI_TILE, StateHasher},
     nav::{
-        DockOccupant, NavGrid, TravelProfile, WorkSite, building_attack_path,
+        DockOccupant, NavGrid, TravelProfile, WorkSite, building_attack_path, frontage,
         in_building_strike_range, work_approach,
     },
 };
@@ -119,6 +119,11 @@ pub(super) fn arrived(w: &World, actor: &Entity, target: &Entity) -> bool {
         {
             return false;
         }
+        if let Some(sides) = frontage::wings(&from, &to, size, &def.footprint) {
+            return sides
+                .iter()
+                .any(|(at, size)| contact(&w.nav, &from, at, *size, travel));
+        }
         contact(&w.nav, &from, &to, size, travel)
     } else {
         in_building_strike_range(&from, &to, size, travel.radius + MILLI_TILE / 2)
@@ -203,6 +208,31 @@ pub(super) fn route(w: &World, actor: &Entity, target: &Entity, stalled: bool) -
     if site.farm {
         let bodies = occupants(w, actor, &site);
         return work_approach(&w.nav, (actor.id, &from), &site, travel, &bodies, rotation);
+    }
+    if crate::engine::plots::open(&def.footprint, site.size) {
+        // Reserve bodies for both stalls at once. The centre aisle isn't a
+        // workstation, even when the whole plot is staffed.
+        let mut bodies = occupants(w, actor, &site);
+        if stalled {
+            bodies.push(DockOccupant {
+                position: actor.waypoints.last().unwrap_or(&from).clone(),
+                radius: travel.radius,
+            });
+        }
+        return frontage::route(
+            &from,
+            &site.position,
+            site.size,
+            &def.footprint,
+            |at, size| {
+                let stall = WorkSite {
+                    position: at.clone(),
+                    size,
+                    ..site
+                };
+                work_approach(&w.nav, (actor.id, &from), &stall, travel, &bodies, rotation)
+            },
+        );
     }
     let direct = building_attack_path(&w.nav, &from, &site.position, site.size, travel);
     let Some(end) = direct.last() else {

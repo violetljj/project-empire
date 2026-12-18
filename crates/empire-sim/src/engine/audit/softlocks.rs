@@ -312,3 +312,26 @@ fn audit_i_p1_19_captives_never_revive_a_defeated_seat_or_appear_at_sea() {
         }
     }
 }
+
+#[test]
+fn mobile_bunks_count_once_and_do_not_create_seventeen_birth_slots() {
+    let mut engine = desktop(&["steppe_khanate"]);
+    let w = engine.world_mut();
+    let home = place(w, "house", 0, 6, 6);
+    let camp = place(w, "ovoo_pasture", 0, 13, 6);
+    engine.step(&[]);
+    let w = engine.world_mut();
+    w.recompute_populations();
+    let city = w.residents.as_ref().unwrap();
+    let supply =
+        |id, kind| city.house_support(id, w.definition(0, kind).unwrap(), &w.base_defs[kind]);
+    assert_eq!(city.entity_view(home).capacity, Some(3));
+    assert_eq!(city.entity_view(camp).capacity, Some(3));
+    assert_eq!(supply(home, "house"), Some(6));
+    assert_eq!(supply(camp, "ovoo_pasture"), Some(17));
+    let prior = w.players[&0].population_cap;
+    pack(&mut engine, &[home]);
+    engine.step(&[]);
+    engine.world_mut().recompute_populations();
+    assert_eq!(engine.world().players[&0].population_cap, prior - 6);
+}

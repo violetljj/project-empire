@@ -1,12 +1,15 @@
 //! A pasture, a producer, beds and a full batch of uncommitted mounts are
 //! one purchase. Use the same quote when planning construction and rations.
 use empire_contracts::generated::{
-    EntityDef, ResourceBundle, ResourceType, SIM_TPS, SimCommand, WorkplaceOutput,
+    AgeId, EntityDef, ResourceBundle, ResourceType, SIM_TPS, SimCommand, WorkplaceOutput,
 };
 
 use super::{Sites, VisibleEntityView, tile};
 use crate::{
-    desktop_ai::economy::settlement::{grazing, tagged_building},
+    desktop_ai::economy::{
+        expeditions::housing,
+        settlement::{grazing, tagged_building},
+    },
     economy::contains,
     regiments::regiment_cost,
 };
@@ -45,12 +48,123 @@ pub(super) fn reserve_animals(sites: &Sites, kind: &str) -> usize {
         .unwrap_or_default()
 }
 
+/// A spare animal can be useful even when the city cannot feed a whole
+/// formation. Use an *existing* range and its real single-rider price. Keep
+/// a full remount for the first company; do not turn this into another
+/// construction project or a permanent claim on the town's building timber.
+fn outriders(sites: &Sites) -> Option<SimCommand> {
+    let (v, city) = (sites.view, sites.city);
+    if !v.military_delegated || city.livestock_costs.is_empty() {
+        return None;
+    }
+    let archer = |d: &EntityDef| {
+        d.regiment.is_none()
+            && city.livestock_costs.contains_key(&d.id)
+            && d.tags.iter().any(|t| t == "cavalry")
+            && d.tags.iter().any(|t| t == "ranged")
+    };
+    let mut strength = 0;
+    for e in v.own_entities.iter().filter(|e| e.hp > 0) {
+        if e.production_queue
+            .iter()
+            .any(|q| v.resolved_defs.get(&q.id).is_some_and(archer))
+        {
+            return None;
+        }
+        if v.resolved_defs.get(&e.def_id).is_some_and(archer) {
+            strength += 1;
+        }
+    }
+    if strength >= 4 {
+        return None;
+    }
+    let mut best = None;
+    for producer in v
+        .own_entities
+        .iter()
+        .filter(|e| e.is_complete && e.hp > 0 && e.production_queue.is_empty())
+    {
+        let Some(line) = v
+            .resolved_defs
+            .get(&producer.def_id)
+            .and_then(|d| d.production.as_ref())
+        else {
+            continue;
+        };
+        for id in &line.trainable_ids {
+            let Some(unit) = v.resolved_defs.get(id).filter(|d| archer(d)) else {
+                continue;
+            };
+            let Some(cost) = &unit.cost else { continue };
+            if unit.age as u8 > v.age as u8
+                || city.blocked.contains(id)
+                || city.unavailable_recruits.contains(id)
+                || unit.population_cost > v.population_cap - v.population
+                || !contains(&v.resources, cost)
+            {
+                continue;
+            }
+            let mounts = &city.livestock_costs[id];
+            let kind = &mounts.livestock_def_id;
+            let needed = mounts.count as usize + reserve_animals(sites, kind);
+            if city
+                .reservable_livestock
+                .get(kind)
+                .copied()
+                .unwrap_or_default()
+                < needed
+            {
+                continue;
+            }
+            let offer = (
+                cost.food + cost.gold + cost.wood + cost.stone,
+                id,
+                producer.id,
+            );
+            if best.is_none_or(|b| offer < b) {
+                best = Some(offer);
+            }
+        }
+    }
+    best.map(|(_, id, building_id)| SimCommand::Train {
+        player_id: v.player_id,
+        queued: None,
+        building_id,
+        unit_def_id: id.clone(),
+        count: 1,
+    })
+}
+
 fn plan<'a>(sites: &'a Sites) -> Option<Quote<'a>> {
     let view = sites.view;
     let city = sites.city;
     if !view.military_delegated || city.livestock_costs.is_empty() {
         return None;
     }
+    // The ordinary muster cannot spend horses: only this beat knows which
+    // animals are uncommitted. Keep the first company affordable, but do not
+    // let a surviving formation veto all later reinforcements.
+    let can_expand = matches!(view.age, AgeId::Castle | AgeId::Imperial)
+        && view
+            .own_entities
+            .iter()
+            .filter(|actor| actor.hp > 0)
+            .map(|actor| {
+                usize::from(actor.regiment_id.is_some())
+                    + actor
+                        .production_queue
+                        .iter()
+                        .filter_map(|item| {
+                            view.resolved_defs
+                                .get(&item.id)?
+                                .regiment
+                                .as_ref()
+                                .map(|r| r.size as usize)
+                        })
+                        .sum::<usize>()
+            })
+            .sum::<usize>()
+            < city.recruit_limit;
     let mut best = None;
     for producer in city
         .available
@@ -72,21 +186,16 @@ fn plan<'a>(sites: &'a Sites) -> Option<Quote<'a>> {
                 continue;
             };
             let required = (livestock.count * regiment.size) as usize;
+            let free = city
+                .reservable_livestock
+                .get(&livestock.livestock_def_id)
+                .copied()
+                .unwrap_or_default();
             if unit.age as u8 > view.age as u8
+                || unit.population_cost * regiment.size > city.population_limit - view.population
                 || city.blocked.contains(id)
                 || city.unavailable_recruits.contains(id)
-                || city
-                    .reservable_livestock
-                    .get(&livestock.livestock_def_id)
-                    .copied()
-                    .unwrap_or_default()
-                    < required
-                || view
-                    .own_entities
-                    .iter()
-                    .filter(|e| e.hp > 0 && e.def_id == *id)
-                    .count()
-                    >= regiment.size as usize
+                || free < required
                 || view
                     .own_entities
                     .iter()
@@ -119,8 +228,30 @@ fn plan<'a>(sites: &'a Sites) -> Option<Quote<'a>> {
                 beds: unit.population_cost * regiment.size,
             };
             let cost = &quote.price;
+            let another = view
+                .own_entities
+                .iter()
+                .filter(|e| e.hp > 0 && e.def_id == *id)
+                .count()
+                >= regiment.size as usize;
+            let ready = quote.ready(sites);
+            // A second company must not trigger another building, consume
+            // the last remount or pre-empt the civilian stockpile.
+            let reserve = |amount| amount * city.recruit_reserve_percent / 100;
+            if another
+                && (!can_expand
+                    || !ready
+                    || free == required
+                    || view.resources.food < cost.food + reserve(110)
+                    || view.resources.wood < cost.wood + reserve(70)
+                    || view.resources.gold < cost.gold + reserve(60))
+            {
+                continue;
+            }
             let rank = (
-                !quote.ready(sites),
+                !ready,
+                another,
+                std::cmp::Reverse(if another { unit.age as u8 } else { 0 }),
                 site.is_none(),
                 cost.gold > view.resources.gold
                     || cost.wood > view.resources.wood
@@ -149,10 +280,9 @@ pub(super) fn food_target(sites: &Sites, reserve: i32) -> Option<i32> {
 }
 
 pub(in crate::desktop_ai::economy) fn mounted_training(sites: &Sites) -> Option<SimCommand> {
-    let quote = plan(sites)?;
-    if !quote.ready(sites) {
-        return None;
-    }
+    let Some(quote) = plan(sites).filter(|q| q.ready(sites)) else {
+        return outriders(sites);
+    };
     Some(SimCommand::Train {
         player_id: sites.view.player_id,
         queued: None,
@@ -178,11 +308,7 @@ pub(in crate::desktop_ai::economy) fn mounted_project(
     };
     if quote.beds > view.population_cap - view.population + extra_beds {
         let house = tagged_building(sites, "house")?;
-        if !view
-            .own_entities
-            .iter()
-            .any(|e| e.hp > 0 && !e.is_complete && e.def_id == house.id)
-        {
+        if housing::can_expand(sites) {
             return sites.build(house, tile(center), 3, 12).map(Some);
         }
         return None;

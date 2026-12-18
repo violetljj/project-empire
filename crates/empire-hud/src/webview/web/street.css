@@ -46,7 +46,7 @@
   &:not([aria-disabled]):active .frontage { transform: scale(.98); }
 }
 @media (prefers-reduced-motion: no-preference) {
-  .build-site .frontage { transition: transform .14s ease-out, opacity .14s; }
+  .build-site .frontage { transition: transform .07s ease-out, opacity .055s; }
 }
 
 /* Physical tabs do not slide as a page gains new buildings. */
@@ -86,6 +86,7 @@
   }
   & strong::after { transform: rotate(180deg); }
   &.estimate { white-space: nowrap; max-width: none; }
+  & .build-reach { font: 500 14px/1.25 var(--font-sans); letter-spacing: .03em; color: #b6ebdf; }
   & .tip-cost { margin: 0; padding: 0; border: none; align-items: center; gap: 12px; }
   & .tip-cost .cost-item { gap: 4px; color: var(--deck-paper); font: 500 15px/1.1 var(--figures); }
   & .age-short { margin: 0; color: var(--deck-debt); }

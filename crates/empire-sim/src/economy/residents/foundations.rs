@@ -14,7 +14,7 @@ use crate::{
     },
     engine::{Entity, Roster, World},
     math::{MILLI_TILE, StateHasher},
-    nav::building_attack_path,
+    nav::frontage,
 };
 
 const STALL_TICKS: u32 = 8 * SIM_TPS;
@@ -249,7 +249,14 @@ impl Residents {
             } else {
                 let from = point(actor);
                 let route = if def.footprint.blocks_movement {
-                    building_attack_path(&world.nav, &from, &to, footprint(target, def), travel)
+                    frontage::direct(
+                        &world.nav,
+                        &from,
+                        &to,
+                        footprint(target, def),
+                        &def.footprint,
+                        travel,
+                    )
                 } else {
                     basic_path(world, &from, &to, travel)
                 };

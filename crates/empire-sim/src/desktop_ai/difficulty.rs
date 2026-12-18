@@ -17,6 +17,9 @@ pub(super) struct Profile {
     pub recruit_reserve_percent: i32,
     pub mobilize_percent: u32,
     pub minimum_campaign_units: usize,
+    pub reserve_columns: usize,
+    pub review_peace: bool,
+    pub rally_crowd: Option<usize>,
     pub hegemony_lead_delta: i32,
     pub order_retry_ticks: u32,
     pub retarget_distance: i64,
@@ -36,6 +39,9 @@ impl Profile {
                 commands_per_minute: 48,
                 recruit_cycles: 20,
                 recruit_limit: 12,
+                reserve_columns: 0,
+                review_peace: false,
+                rally_crowd: None,
                 recruit_reserve_percent: 135,
                 mobilize_percent: 145,
                 minimum_campaign_units: 6,
@@ -52,6 +58,9 @@ impl Profile {
                 commands_per_minute: 150,
                 recruit_cycles: 20,
                 recruit_limit: 20,
+                reserve_columns: 1,
+                review_peace: true,
+                rally_crowd: None,
                 recruit_reserve_percent: 100,
                 mobilize_percent: 100,
                 minimum_campaign_units: 3,
@@ -68,6 +77,9 @@ impl Profile {
                 commands_per_minute: 270,
                 recruit_cycles: 26,
                 recruit_limit: 32,
+                reserve_columns: 2,
+                review_peace: true,
+                rally_crowd: Some(12),
                 recruit_reserve_percent: 85,
                 mobilize_percent: 85,
                 minimum_campaign_units: 3,
@@ -84,6 +96,9 @@ impl Profile {
                 commands_per_minute: 480,
                 recruit_cycles: 19,
                 recruit_limit: 56,
+                reserve_columns: 3,
+                review_peace: true,
+                rally_crowd: Some(6),
                 recruit_reserve_percent: 60,
                 mobilize_percent: 65,
                 minimum_campaign_units: 3,
@@ -97,16 +112,17 @@ impl Profile {
     }
 
     pub(super) fn for_seat(players: &[ReplayPlayer], owner: i32) -> Self {
-        let level = players
+        let cpu = players
             .iter()
-            .find(|seat| seat.player_id == owner && seat.is_ai)
-            .and_then(|seat| seat.ai_difficulty);
-        Self::for_level(match level {
+            .find(|seat| seat.player_id == owner && seat.is_ai);
+        let mut profile = Self::for_level(match cpu.and_then(|seat| seat.ai_difficulty) {
             Some(ReplayPlayerAiDifficulty::Casual) => AIDifficulty::Casual,
             Some(ReplayPlayerAiDifficulty::Hard) => AIDifficulty::Hard,
             Some(ReplayPlayerAiDifficulty::Grandmaster) => AIDifficulty::Grandmaster,
             Some(ReplayPlayerAiDifficulty::Standard) | None => AIDifficulty::Standard,
-        })
+        });
+        profile.review_peace &= cpu.is_some();
+        profile
     }
 
     pub(super) fn protect_home(self, tick: u32) -> bool {
@@ -115,8 +131,8 @@ impl Profile {
 
     pub(super) fn patrol_active(self, view: &PlayerView) -> bool {
         self.patrol_delay.is_some()
+            && view.military_delegated
             && view.age != empire_contracts::generated::AgeId::Dark
-            && view.visible_attackers.is_empty()
             && view.hegemony_countdowns.is_empty()
             && view.hegemony_progress.is_some()
     }
@@ -229,6 +245,7 @@ mod tests {
             assert!(!profile.protect_home(12 * 60 * SIM_TPS));
         }
         seat.is_ai = false;
+        assert!(!Profile::for_seat(std::slice::from_ref(&seat), 2).review_peace);
         assert_eq!(
             Profile::for_seat(&[seat], 2).military_ticks,
             military::DECISION_TICKS

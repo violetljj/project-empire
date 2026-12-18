@@ -33,6 +33,14 @@ pub use territory::HegemonyTargets;
 pub(crate) use territory::{SavedTerritory, Territory, limited_war_params};
 pub use weariness::{credit_harvest, note_war_contact, record_war_loss};
 
+/// Only regional games whose content opts in orient their openings and training exits.
+pub(crate) fn inward_muster(world: &World) -> bool {
+    world
+        .territory
+        .as_ref()
+        .is_some_and(|t| t.config.inward_muster)
+}
+
 pub struct RulesSystem;
 
 impl TickSystem for RulesSystem {

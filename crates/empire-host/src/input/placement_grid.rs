@@ -1,15 +1,19 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use empire_contracts::generated::{
     EntityDef, EntityDefFootprintPlacementRule as Rule, EntityDefFootprintShape, EntityKind,
     TerrainType,
 };
+use empire_sim::{economy::TileRect, mechanics::BuildInfluence};
 use glam::IVec2;
 
 use super::{
     frame::{Actor, Frame},
     placement::{BuildIssue, Site},
 };
+
+#[cfg(test)]
+mod tests;
 
 struct Stamp<'a> {
     site: Site,
@@ -18,14 +22,33 @@ struct Stamp<'a> {
 
 pub(super) struct PlacementGrid<'a> {
     frame: &'a Frame<'a>,
+    influence: Option<BuildInfluence<'a>>,
     stamps: Vec<Stamp<'a>>,
     cells: BTreeMap<(i32, i32), Vec<usize>>,
 }
 
 impl<'a> PlacementGrid<'a> {
     pub fn new(frame: &'a Frame<'a>) -> Self {
+        // Catalogs can include dormant mechanics on classic maps. Only use
+        // the active seat's current, fog-filtered publication.
+        let influence = frame
+            .view
+            .mechanics
+            .as_ref()
+            .and(frame.view.player_view.as_deref())
+            .filter(|player| player.tick == frame.view.tick && player.player_id == frame.local_id())
+            .and_then(|_| {
+                frame
+                    .local_civilization()?
+                    .mechanics
+                    .as_ref()?
+                    .influence
+                    .as_ref()
+            })
+            .map(BuildInfluence::new);
         let mut grid = Self {
             frame,
+            influence,
             stamps: Vec::new(),
             cells: BTreeMap::new(),
         };
@@ -33,8 +56,19 @@ impl<'a> PlacementGrid<'a> {
             let Some(def) = actor.def else {
                 continue;
             };
+            if let Some(influence) = &mut grid.influence
+                && actor.view.owner_id == frame.local_id()
+                && actor.kind() == EntityKind::Building
+                && actor.state.is_some()
+                && actor.live()
+                && actor.complete()
+            {
+                influence.add_anchor(actor.def_id, actor.view.x, actor.view.y);
+            }
+            // The simulation reserves the whole plot even when workers
+            // can cross it (notably farms). Wildlife is not a foundation.
             if actor.kind() == EntityKind::Unit
-                || !def.footprint.blocks_movement
+                || (!def.footprint.blocks_movement && actor.kind() != EntityKind::Building)
                 || def.footprint.shape != EntityDefFootprintShape::Grid
                 || (!actor.live()
                     && (actor.kind() == EntityKind::Building
@@ -101,6 +135,7 @@ impl<'a> PlacementGrid<'a> {
         let mut highest = i32::MIN;
         let mut touches_land = false;
         let mut covers_water = false;
+        let mut inspected = BTreeSet::new();
         for point in site.cells() {
             let Some((terrain, height)) = self.frame.tile(point.x, point.y) else {
                 return Some(BuildIssue::Blocked);
@@ -111,6 +146,12 @@ impl<'a> PlacementGrid<'a> {
             {
                 return Some(BuildIssue::Blocked);
             }
+            if terrain == TerrainType::Rock
+                && height >= 2
+                && known_cliff(self.frame, point, height, &mut inspected)
+            {
+                return Some(BuildIssue::Cliff);
+            }
             lowest = lowest.min(height);
             highest = highest.max(height);
             touches_land |= !water(terrain);
@@ -118,6 +159,22 @@ impl<'a> PlacementGrid<'a> {
         }
         if highest - lowest > 1 || (coastal && highest > 1) {
             return Some(BuildIssue::Cliff);
+        }
+        // Age advancement does not go through the Build command.
+        if let (Some(influence), Some(player)) = (&self.influence, &self.frame.view.player_view)
+            && !def.tags.iter().any(|tag| tag == "age_landmark")
+            && !influence.exempt(&def.id)
+            && !influence.covers(
+                TileRect {
+                    x: site.tile.x,
+                    y: site.tile.y,
+                    width: site.size.x,
+                    height: site.size.y,
+                },
+                |x, y| player.tile_terrain(x, y),
+            )
+        {
+            return Some(BuildIssue::OutsideInfluence);
         }
         if rule == Rule::Land {
             return None;
@@ -165,6 +222,36 @@ impl<'a> PlacementGrid<'a> {
             !replace
         })
     }
+}
+
+// Match skeleton::landscape::cliffs::cliff_tiles without consulting unseen
+// heights: only a connected, explored rock bed with a known drop is a cliff.
+// Ordinary land never needs a search. Visit each rock at most once per site.
+fn known_cliff(frame: &Frame<'_>, at: IVec2, height: i32, seen: &mut BTreeSet<(i32, i32)>) -> bool {
+    let id = frame
+        .view
+        .native_map
+        .as_ref()
+        .map(|map| map.id.as_str())
+        .or_else(|| frame.context.map.as_ref().map(|map| map.id.as_str()));
+    if !id.is_some_and(|id| id.starts_with("skeleton_")) || !seen.insert((at.x, at.y)) {
+        return false;
+    }
+    let mut pending = vec![at];
+    while let Some(p) = pending.pop() {
+        for q in [p - IVec2::X, p + IVec2::X, p - IVec2::Y, p + IVec2::Y] {
+            let Some((terrain, level)) = frame.tile(q.x, q.y) else {
+                continue;
+            };
+            if height - level >= 2 {
+                return true;
+            }
+            if terrain == TerrainType::Rock && level == height && seen.insert((q.x, q.y)) {
+                pending.push(q);
+            }
+        }
+    }
+    false
 }
 
 pub(super) fn actor_site(actor: Actor<'_>) -> Site {

@@ -79,7 +79,8 @@ impl Recovery<'_> {
             && state.attempts % 3 == 2
             && let Some(target) = state.job_id.and_then(|id| world.entities.get(id))
         {
-            if work_target(e) == Some(target.id) {
+            // Only repairs at a covered market register a movement job.
+            if work_target(e) == Some(target.id) || e.action == Action::Repairing {
                 replacement = work_path(
                     world,
                     &self.frame.spatial,

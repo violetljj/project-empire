@@ -48,7 +48,8 @@ impl Log {
         let goals = world.hegemony_targets().map(|g| {
             json!({
                 "guarded":g.guarded_trade_routes,"wealth":g.wealth,"economy":g.economy_hold_ticks,
-                "permille":g.region_permille, "diplomacy":g.diplomacy_hold_ticks
+                "permille":g.region_permille, "diplomacy":g.diplomacy_hold_ticks,
+                "councilTick":g.council_tick
             })
         });
         let mut log = Self {
@@ -240,7 +241,25 @@ impl Log {
                     live.insert(key);
                     if !self.clocks.contains(&key) {
                         changed = true;
-                        self.events.push(json!({"tick":w.tick,"type":"lead","seat":c.player_id,"route":route,"left":left}));
+                        // ETA may already include an upcoming council. Capture
+                        // the actual credit instead of deriving it from ETA.
+                        let resumed = if route == "diplomacy" {
+                            w.hegemony_progress(c.player_id)
+                                .and_then(|p| p.diplomacy.held_ticks)
+                                .map(|credit| {
+                                    // Observer runs after the simulation tick advances.
+                                    let fast = w
+                                        .hegemony_targets()
+                                        .and_then(|t| t.council_tick)
+                                        .is_some_and(|at| w.tick > at);
+                                    credit > 1 + i32::from(fast)
+                                })
+                        } else {
+                            None
+                        };
+                        self.events
+                            .push(json!({"tick":w.tick,"type":"lead","seat":c.player_id,
+                            "route":route,"left":left,"resumed":resumed}));
                     }
                 }
             }

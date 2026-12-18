@@ -35,7 +35,7 @@ pub fn clear_shortcut(nav: &NavGrid, a: &Vec2i, b: &Vec2i, profile: TravelProfil
     )
 }
 
-struct Sweep {
+pub(crate) struct Sweep {
     ax: i64,
     ay: i64,
     dx: i64,
@@ -45,7 +45,7 @@ struct Sweep {
 }
 
 impl Sweep {
-    fn new(a: &Vec2i, b: &Vec2i, radius: i32) -> Self {
+    pub(crate) fn new(a: &Vec2i, b: &Vec2i, radius: i32) -> Self {
         let (ax, ay) = (i64::from(a.x), i64::from(a.y));
         let (dx, dy) = (i64::from(b.x) - ax, i64::from(b.y) - ay);
         Self {
@@ -99,7 +99,7 @@ impl Sweep {
             || i128::from(cross).pow(2) >= i128::from(radius_sq) * i128::from(length_sq)
     }
 
-    fn clears_tile(&self, x: i32, y: i32) -> bool {
+    pub(crate) fn clears_tile(&self, x: i32, y: i32) -> bool {
         let (left, top) = (x * MILLI_TILE, y * MILLI_TILE);
         self.clears(BoxBounds {
             left,

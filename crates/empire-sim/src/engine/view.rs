@@ -42,8 +42,11 @@ impl fmt::Debug for ViewGeometry {
 
 #[derive(Clone, Debug)]
 pub struct PlayerView {
+    pub(crate) conquest: bool,
+    pub(crate) inward_muster: bool,
     pub(crate) desktop_city: Option<crate::desktop_ai::economy::CityView>,
     pub(crate) desktop_recruits: Vec<crate::desktop_ai::Recruit>,
+    pub(crate) refill_holds: BTreeSet<i32>,
     pub regiments: Vec<RegimentView>,
     pub regions: Option<Vec<RegionView>>,
     pub hegemony_progress: Option<HegemonyProgress>,
@@ -183,7 +186,7 @@ impl World {
     pub fn visible_region_blockers(&self, viewer: i32) -> impl Iterator<Item = u32> + '_ {
         self.territory
             .iter()
-            .flat_map(|territory| territory.blocker_ids())
+            .flat_map(|territory| territory.blocker_ids(self))
             .filter(move |&id| {
                 self.entities.get(id).is_some_and(|entity| {
                     entity.hp > 0
@@ -209,7 +212,7 @@ impl World {
     pub fn hegemony_countdowns(&self) -> impl Iterator<Item = HegemonyCountdown> + '_ {
         self.territory
             .iter()
-            .flat_map(|territory| territory.countdowns())
+            .flat_map(|territory| territory.countdowns(self.tick))
             .map(|(player_id, economy, diplomacy)| HegemonyCountdown {
                 player_id,
                 economy,
@@ -239,8 +242,12 @@ impl World {
     ) -> PlayerView {
         let fog = self.fog.snapshot(id);
         let mut view = PlayerView {
+            conquest: self.config.ruleset == Some(RulesetId::DesktopV1)
+                && self.config.victory_mode == Some(VictoryMode::Conquest),
+            inward_muster: crate::rules::inward_muster(self),
             desktop_city: None,
             desktop_recruits: Vec::new(),
+            refill_holds: BTreeSet::new(),
             regiments: Vec::new(),
             regions: self.region_views(id),
             hegemony_progress: self.hegemony_progress(id),
@@ -463,7 +470,17 @@ impl World {
             } else {
                 &mut view.neutral_entities
             };
-            let mut item = VisibleEntityView::observe(e, own);
+            // A visible street belongs to the building, not the observer's
+            // construction catalogue. Never refresh a fogged objective.
+            let open_passage = (own || visible)
+                && e.footprint_tiles_x
+                    .zip(e.footprint_tiles_y)
+                    .is_some_and(|size| super::plots::open(&d.footprint, size));
+            let mut item = VisibleEntityView::observe(e, own, open_passage);
+            if d.footprint.quarter_turn == Some(true) && item.footprint_tiles_x.is_none() {
+                item.footprint_tiles_x = d.footprint.tiles_x;
+                item.footprint_tiles_y = d.footprint.tiles_y;
+            }
             item.regiment_id = self.regiments.as_ref().and_then(|r| r.regiment_id(e.id));
             if d.tags.iter().any(|t| t == "trade") && (own || e.owner_id != -1) {
                 item.trade_cargo_resource = e.trade_cargo_resource.or(Some(ResourceType::Gold));
@@ -497,7 +514,7 @@ impl World {
                 .filter(|e| e.regiment_id.is_some())
                 .map(|e| e.id)
                 .collect();
-            view.regiments = regiments.views_for(self, &members);
+            (view.regiments, view.refill_holds) = regiments.views_for(self, id, &members);
         }
         view
     }

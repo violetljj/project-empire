@@ -3,8 +3,10 @@ mod civilization;
 pub(super) mod expeditions;
 pub(crate) mod garrison;
 mod network;
-mod placement;
+pub(super) mod placement;
+mod provisions;
 mod recovery;
+mod repair;
 mod settlement;
 #[cfg(test)]
 mod signature_tests;
@@ -39,7 +41,11 @@ pub struct Controller {
     #[serde(default)]
     recovery: Recovery,
     #[serde(default)]
+    repair: repair::Crew,
+    #[serde(default)]
     timber: timber::Relief,
+    #[serde(default)]
+    provisions: provisions::Provisions,
 }
 
 impl Controller {
@@ -83,6 +89,10 @@ impl Controller {
             .iter()
             .any(|order| matches!(order, SimCommand::AdvanceAge { .. }))
         {
+            return orders;
+        }
+        if let Some(bid) = self.provisions.order(&sites) {
+            orders.push(bid);
             return orders;
         }
         if let Some(order) = study::order(&sites) {
@@ -136,6 +146,11 @@ impl Controller {
         } else if let Some(order) = self.relocation.order(&sites, center) {
             orders.push(order);
         } else if let Some(order) = settlement::work_slots(&sites) {
+            orders.push(order);
+        }
+        if orders.is_empty()
+            && let Some(order) = self.repair.order(&sites)
+        {
             orders.push(order);
         }
         orders

@@ -6,6 +6,18 @@ import { realmAdvice } from './realm-advice.js';
 const GOODS = { food: '食物', wood: '木材', gold: '黄金', stone: '石材' };
 const AGE = { feudal: '封建', castle: '城堡', imperial: '帝王' };
 
+// The HUD knows today's capacity, not the match ceiling. A free bed and
+// room for another resident in the workforce are separate decisions.
+export function housingStatus(state) {
+  const c = state.residentCounts;
+  const people = c && c.working + c.hauling + c.idle + c.drafted + c.sheltered;
+  return {
+    people,
+    atTarget: state.workforceTarget != null && people != null && people >= state.workforceTarget,
+    full: state.populationCap > 0 && state.population >= state.populationCap,
+  };
+}
+
 function quote(action, stock) {
   const amount = resource => (action.cost?.[resource] ?? 0) - (action.enabled ? 0 : stock[resource]);
   return Object.keys(GOODS).filter(k => amount(k) > 0).map(k => `${amount(k)} ${GOODS[k]}`).join(' · ');
@@ -54,7 +66,7 @@ function ageAdvice(state, p) {
     text = cap != null && sources.find(s => s.kind === 'plunder').points >= cap
       ? '劫掠进度已满。保留食物，补足剩余晋升进度。'
       : '劫掠和食物分别计分。可派骑兵袭击敌方采集点，光囤粮不够。';
-  } else if (has('prosperity')) text = '靠近城镇中心建房，留足口粮。居民入住、房屋升级都会提高繁荣度。';
+  } else if (has('prosperity')) text = '住宅升级能提高繁荣度。选中住宅查看还缺什么。';
   else if (has('gold')) text = '晋升要花黄金。可在采矿营地增加工位，优先攒足金库。';
   else if (has('patent')) text = '完成科技研究可积累专利。选中能研发的建筑，查看可选科技。';
   else if (has('fame')) text = '袭掠或赢得战斗积累名望。晋升看累计值，召唤英雄不扣进度。';
@@ -93,7 +105,7 @@ export function cityAdvice(state) {
   const selectedFood = work && ['farm', 'terraced_vineyard'].includes(item.defId);
   if (work?.tone === 'alarm' || selectedFood) list.push(work);
   const food = gap('food'), market = gap('market'), protection = gap('protection');
-  const full = state.populationCap > 0 && state.population >= state.populationCap;
+  const { full, atTarget } = housingStatus(state);
   const farm = build('farm') ?? build('terraced_vineyard');
   const forage = state.civMechanics?.herd?.pastures[0];
   const pasture = forage && build(forage.pastureDefId);
@@ -112,9 +124,9 @@ export function cityAdvice(state) {
     const name = order.label.replace(/^建造/, '');
     const crop = source.label.replace(/^建造/, '');
     if (state.influenceAnchorState === 'building') {
-      plan('等待完工', `${name}正在建造。完工后，在周围 ${anchor.radiusTiles} 格内建${crop}。`);
+      plan(`${name}在建`, `等它完工，再在周围 ${anchor.radiusTiles} 格内建${crop}。`);
     } else {
-      plan('开辟建设区', `内陆先建${name}，再在周围 ${anchor.radiusTiles} 格内建${crop}。${water}`, order);
+      plan(order.enabled ? `先建${name}` : '开辟建设区', `内陆先建${name}，再在周围 ${anchor.radiusTiles} 格内建${crop}。${water}`, order);
     }
     if (p) list.push(ageAdvice(state, p));
     return list.slice(0, 2);
@@ -133,16 +145,21 @@ export function cityAdvice(state) {
   }
   if (work && !work.tone && !selectedFood) list.push(work);
   list.push(...realm.filter(a => a.tone === 'alarm'));
-  if (full) plan('人口已满', '在城镇中心附近补建房屋，给居民和新兵腾出名额。', build('house'));
+  if (full) plan('人口已满', '居民和军队共用名额。达到本局上限后，建房也不能扩容。');
+  else if (atTarget && item?.ownerId === state.playerId && item.houseTier != null && item.residents === 0)
+    plan('用工目标已达', '近处的工人可能搬来。要新增居民，先增开有效工位。');
   if (!food && c.idle > 0 && !c.working && !c.hauling && source) {
     const place = needsReach && state.influenceAnchorState === 'ready'
       ? `${build(anchor.buildingDefId).label.replace(/^建造/, '')}附近` : '城边';
-    plan('安排生产', `${c.idle} 名居民待命。先在${place}建${source.label.replace(/^建造/, '')}，居民会自动上工。`, source);
+    const crop = source.label.replace(/^建造/, '');
+    plan(source.enabled ? `先建${crop}` : '安排生产', `${c.idle} 名居民待命。在${place}建${crop}，居民会自动上工。`, source);
   }
   if (p && p.current >= p.threshold) list.push(ageAdvice(state, p));
   if (protection) plan('住宅缺防护', `${protection} 座住宅缺少防护。在住宅旁修建哨站、塔楼或城墙。`, build('outpost') ?? build('watch_tower'));
   // Some seats never unlock markets. Do not offer one just because homes request it.
-  if (market && build('market')) plan('改善住宅', `${market} 座住宅离市场太远。把市场放在住宅密集处，帮助房屋升级。`, build('market'));
+  if (market && build('market')) plan('改善住宅', `${market} 座住宅离市场太远。就近建市场，留出通路。商车回款可加快沿街住户的安置或扩建进度。`, build('market'));
+  if (item?.ownerId === state.playerId && item.defId === 'market' && reach?.anchors.some(a => a.buildingDefId === item.defId))
+    plan('沿市成街', '在市场附近设工场，给住宅留条通路。食物和防护齐备，远住的工人就能搬来。');
   list.push(...realm.filter(a => a.tone === 'need'));
   if (c.idle >= 3 && (c.working || c.hauling)) plan('安排生产', `${c.idle} 名居民待命。选中工场增开工位，或在林边建伐木场。`, build('lumber_camp'));
   if (p && p.current < p.threshold) list.push(ageAdvice(state, p));

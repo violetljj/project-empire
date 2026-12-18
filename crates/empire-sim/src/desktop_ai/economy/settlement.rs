@@ -5,6 +5,7 @@ use empire_contracts::generated::{
 use crate::engine::VisibleEntityView;
 
 use super::{
+    expeditions::housing,
     placement::{Sites, tile},
     view::tagged,
 };
@@ -92,6 +93,14 @@ pub(super) fn build(sites: &Sites, center: &VisibleEntityView) -> Option<SimComm
         return Some(order);
     }
 
+    // A timber reserve for a future ship must not prevent housing the
+    // lumber crew or deploying a company the player has already paid for.
+    let demand = housing::demand(sites);
+    if demand == Some(housing::Need::Current)
+        && let Some(order) = sites.quarter(center, home, 3, 14)
+    {
+        return Some(order);
+    }
     if let Some(order) = super::expeditions::first_voyage(sites, center) {
         return order;
     }
@@ -116,8 +125,18 @@ pub(super) fn build(sites: &Sites, center: &VisibleEntityView) -> Option<SimComm
             .slaughter_site_def_ids
             .iter()
             .find_map(|id| sites.view.resolved_defs.get(id))?;
-        if count(sites, &slaughter.id) == 0 {
-            return grazing::build(sites, center, slaughter, 2..=4);
+        let first_shop = count(sites, &slaughter.id) == 0;
+        // The opening kitchen is essential. Later, only revisit coverage on
+        // ration beats, and let other projects proceed if no useful site fits.
+        if first_shop && !sites.affords(slaughter) {
+            return None;
+        }
+        if (first_shop
+            || super::civilization::slaughter_due(sites.view.tick)
+                && sites.view.resources.food < super::civilization::food_reserve(sites.view.age))
+            && let Some(order) = grazing::build(sites, center, slaughter, 2..=4)
+        {
+            return Some(order);
         }
     } else if let Some((farm_id, farm)) = workplace(sites, ResourceType::Food) {
         if count(sites, farm_id) == 0 {
@@ -131,7 +150,9 @@ pub(super) fn build(sites: &Sites, center: &VisibleEntityView) -> Option<SimComm
                 .iter()
                 .find(|e| e.hp > 0 && e.def_id == farm_id)?;
             if count(sites, &manor.id) == 0
-                && let Some(order) = sites.build(manor, tile(farm_site), 2, 5)
+                && let Some(order) = sites
+                    .outer_estate(center, farm_site, manor, estate.radius_tiles)
+                    .or_else(|| sites.build(manor, tile(farm_site), 2, 5))
             {
                 return Some(order);
             }
@@ -151,6 +172,13 @@ pub(super) fn build(sites: &Sites, center: &VisibleEntityView) -> Option<SimComm
         }
     }
 
+    // Stay ahead of the *next* housing request. Waiting for every
+    // reinforcement to be bedded leaves only a remote, empty square.
+    if sites.view.resources.food >= super::civilization::food_reserve(sites.view.age)
+        && let Some(order) = sites.charter(center, count_homes)
+    {
+        return Some(order);
+    }
     if let Some(order) =
         super::arsenal::project(sites, center).or_else(|| super::garrison::project(sites, center))
     {
@@ -159,15 +187,11 @@ pub(super) fn build(sites: &Sites, center: &VisibleEntityView) -> Option<SimComm
     if let Some(order) = super::expeditions::project(sites, center) {
         return order;
     }
-    let recruits_need_beds = sites
-        .city
-        .rules
-        .as_ref()
-        .is_some_and(|r| r.refit.is_some() || r.district.is_some())
-        && sites.view.military_delegated
-        && sites.view.population + 5 >= sites.view.population_cap;
-    if (recruits_need_beds || super::water_market::army_needs_housing(sites))
-        && let Some(order) = sites.build(home, origin, 3, 12)
+    if (demand == Some(housing::Need::Reinforcement)
+        || sites.view.military_delegated
+            && super::water_market::army_needs_housing(sites)
+            && housing::can_expand(sites))
+        && let Some(order) = sites.quarter(center, home, 3, 14)
     {
         return Some(order);
     }
@@ -197,7 +221,7 @@ pub(super) fn build(sites: &Sites, center: &VisibleEntityView) -> Option<SimComm
         && shortage(sites, CityNeed::Market)
         && let Some(market) = tagged_building(sites, "market")
         && count(sites, &market.id) < 2
-        && let Some(order) = sites.build(market, origin, 3, 8)
+        && let Some(order) = sites.quarter(center, market, 3, 8)
     {
         return Some(order);
     }
@@ -217,7 +241,8 @@ pub(super) fn build(sites: &Sites, center: &VisibleEntityView) -> Option<SimComm
         .sum();
     if count_homes < 3
         && (count_homes < 2 || residents.idle <= 2 && population + 2 >= beds)
-        && let Some(order) = sites.build(home, origin, 3, 8)
+        && housing::can_expand(sites)
+        && let Some(order) = sites.quarter(center, home, 3, 8)
     {
         return Some(order);
     }
@@ -237,19 +262,32 @@ pub(super) fn build(sites: &Sites, center: &VisibleEntityView) -> Option<SimComm
             }
             && let Some(def) = sites.view.resolved_defs.get(id)
         {
-            let anchor = estate
-                .and_then(|estate| {
-                    sites
-                        .view
-                        .own_entities
-                        .iter()
-                        .find(|e| e.hp > 0 && e.def_id == estate.manor_def_id)
-                })
-                .map_or(origin, tile);
+            let manor = estate.and_then(|rule| {
+                let hub = sites
+                    .view
+                    .own_entities
+                    .iter()
+                    .find(|e| e.hp > 0 && e.def_id == rule.manor_def_id)?;
+                Some((hub, rule.radius_tiles))
+            });
             let project = if herd.is_some() {
                 grazing::build(sites, center, def, 3..=8)
+            } else if let Some((hub, radius)) = manor {
+                let at = tile(hub);
+                if hub.is_complete
+                    && sites.affords(def)
+                    && (def.age as u8) <= sites.view.age as u8
+                    && sites.city.available.contains(&def.id)
+                    && let Some(p) = sites.find_matching(def, at, 3..=radius, true, |p| {
+                        p.within(hub, radius) && !p.within(center, 9)
+                    })
+                {
+                    Some(sites.order(def, p))
+                } else {
+                    sites.build(def, at, 3, 8)
+                }
             } else {
-                sites.build(def, anchor, 3, 8)
+                sites.build(def, origin, 3, 8)
             };
             if let Some(order) = project {
                 return Some(order);
@@ -259,7 +297,7 @@ pub(super) fn build(sites: &Sites, center: &VisibleEntityView) -> Option<SimComm
     for resource in [ResourceType::Wood, ResourceType::Gold] {
         if let Some((id, def)) = workplace(sites, resource)
             && count(sites, id) < 6
-            && let Some(order) = sites.build(def, origin, 4, 9)
+            && let Some(order) = sites.quarter(center, def, 4, 9)
         {
             return Some(order);
         }

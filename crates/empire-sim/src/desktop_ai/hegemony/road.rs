@@ -7,6 +7,7 @@ use serde::{Deserialize, Serialize};
 use crate::engine::PlayerView;
 
 use super::objectives::{capture, distance, realm_holds};
+use super::survey::obstacles;
 
 const SURVEY_RADIUS: i32 = 13;
 
@@ -174,40 +175,25 @@ pub(super) fn guardable(view: &PlayerView, region: &RegionView) -> bool {
 
 pub(super) fn survey(view: &PlayerView, a: &RegionView, b: &RegionView) -> Option<Lane> {
     let midpoint = middle(a, b);
-    let max = SURVEY_RADIUS + 3;
-    let obstacles: Vec<_> = view
-        .visible_entities()
-        .filter_map(|entity| {
-            if entity.hp <= 0
-                || entity.garrisoned_in_id.is_some()
-                || (entity.x.div_euclid(1000) - midpoint.x).abs() > max
-                || (entity.y.div_euclid(1000) - midpoint.y).abs() > max
+    // Candidate edges and their neighbours extend two cells past the survey.
+    let max = SURVEY_RADIUS + 2;
+    let mut blocked = Vec::new();
+    obstacles(
+        view,
+        |_| true,
+        |x, y, w, h| {
+            if x <= midpoint.x + max
+                && x + w > midpoint.x - max
+                && y <= midpoint.y + max
+                && y + h > midpoint.y - max
             {
-                return None;
+                blocked.push((x, y, w, h));
             }
-            let def = view.resolved_defs.get(&entity.def_id)?;
-            if !def.footprint.blocks_movement {
-                return None;
-            }
-            let w = entity
-                .footprint_tiles_x
-                .or(def.footprint.tiles_x)
-                .unwrap_or(1);
-            let h = entity
-                .footprint_tiles_y
-                .or(def.footprint.tiles_y)
-                .unwrap_or(1);
-            Some((
-                (entity.x - 500 * w).div_euclid(1000),
-                (entity.y - 500 * h).div_euclid(1000),
-                w,
-                h,
-            ))
-        })
-        .collect();
+        },
+    );
     let open = |x, y| {
         traversable(view, x, y)
-            && !obstacles
+            && !blocked
                 .iter()
                 .any(|&(l, t, w, h)| l <= x && x < l + w && t <= y && y < t + h)
     };

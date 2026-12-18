@@ -113,7 +113,7 @@ pub(super) fn assemble(
         },
         tick: 0,
         building_topology_version: 0,
-        nav: NavGrid::new(&map),
+        nav: NavGrid::for_ruleset(&map, config.ruleset),
         rng: SeededRng::new(config.seed as u32),
         map,
         registry,
@@ -223,28 +223,44 @@ pub(super) fn assemble(
             continue;
         };
         let (x, y) = (slot.tile_x, slot.tile_y);
-        let tc = w.spawn_entity_at_tile(
-            &placement("town_center", s.player_id, 1.max(x - 2), 1.max(y - 2)),
-            true,
-        )?;
-        w.entities.get_mut(tc).expect("just spawned").rally_point = Some(Vec2i {
-            x: (x + 3) * 1000 + 500,
-            y: (y + 3) * 1000 + 500,
-        });
+        let yard = super::muster::Yard::opening(&w, s.player_id, (x, y));
+        let (tx, ty) = yard.map_or((1.max(x - 2), 1.max(y - 2)), |yard| yard.corner());
+        let tc = w.spawn_entity_at_tile(&placement("town_center", s.player_id, tx, ty), true)?;
+        let rally = match yard {
+            Some(yard) => yard.rally(&w, LAND, Some(s.team), true),
+            None => Some(Vec2i {
+                x: (x + 3) * 1000 + 500,
+                y: (y + 3) * 1000 + 500,
+            }),
+        };
+        w.entities.get_mut(tc).expect("just spawned").rally_point = rally;
         let civ = w
             .table_row("civilizations", &s.civ_id)
             .expect("civilization checked")
             .clone();
         let mut offset = 0;
+        let mut deployed = BTreeSet::new();
         for stack in civ["startingUnits"].as_array().into_iter().flatten() {
             let id = stack["defId"]
                 .as_str()
                 .ok_or_else(|| EngineError("starting unit missing defId".into()))?;
             for _ in 0..stack["count"].as_i64().unwrap_or(0) {
-                w.spawn_entity_at_tile(
-                    &placement(id, s.player_id, x + offset % 3 - 1, y + 3 + offset / 3),
-                    true,
-                )?;
+                let (sx, sy) = if let Some(yard) = yard {
+                    let mask = w
+                        .definition(s.player_id, id)
+                        .map_or(LAND, |d| d.footprint.passability_mask);
+                    let tile = yard
+                        .recruit(offset, |(sx, sy)| {
+                            !deployed.contains(&(sx, sy))
+                                && w.nav.is_walkable(sx, sy, mask, Some(s.team), None)
+                        })
+                        .ok_or_else(|| EngineError(format!("no starting tile for {id}")))?;
+                    deployed.insert(tile);
+                    tile
+                } else {
+                    (x + offset % 3 - 1, y + 3 + offset / 3)
+                };
+                w.spawn_entity_at_tile(&placement(id, s.player_id, sx, sy), true)?;
                 offset += 1;
             }
         }
@@ -275,9 +291,10 @@ pub(super) fn assemble(
                 .map(|e| (e.x / 1000, e.y / 1000))
                 .collect();
             'rings: for r in 1..=w.map.width.max(w.map.height) {
-                for sy in cy - r..=cy + r {
-                    for sx in cx - r..=cx + r {
-                        if (sx - cx).abs().max((sy - cy).abs()) == r
+                for dy in -r..=r {
+                    for dx in -r..=r {
+                        let (sx, sy) = yard.map_or((cx + dx, cy + dy), |yard| yard.at(dx, dy));
+                        if dx.abs().max(dy.abs()) == r
                             && !occupied.contains(&(sx, sy))
                             && w.nav.is_walkable(sx, sy, LAND, Some(s.team), None)
                         {

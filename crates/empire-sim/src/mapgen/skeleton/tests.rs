@@ -1,5 +1,5 @@
 use super::*;
-use empire_contracts::generated::{RegionBlockerKind, RegionValueKind};
+use empire_contracts::generated::{MapTerritory, RegionBlockerKind, RegionValueKind, TerrainType};
 use serde_json::json;
 
 fn open_map() -> (ContentRegistry, MapSkeletonDef) {
@@ -174,4 +174,116 @@ fn desktop_territory_keeps_named_anchors_and_final_neutral_placement_indices() {
         assert_eq!(placement.owner_id, -1);
         assert_eq!(region_at(placement.tile_x, placement.tile_y), centre);
     }
+}
+
+#[test]
+fn paired_lake_captures_use_opposite_harbours_even_if_one_shore_is_occupied() {
+    let (registry, mut def) = open_map();
+    // Exercise the desktop opt-in without loading the full launch map via Node.
+    def.id = "twin_river_crossings".into();
+    def.regions[0].territory_names = Some(vec!["North".into(), "South".into()]);
+    def.regions.push(
+        serde_json::from_value(json!({
+            "id": "upper_bay", "kind": "lake", "territoryNames": ["A", "B"],
+            "centre": {"x": 0.40, "y": 0.36}, "radiusTiles": 7
+        }))
+        .unwrap(),
+    );
+    def.sites.push(
+        serde_json::from_value(json!({
+            "id": "port", "kind": "harbour", "radiusTiles": 6,
+            "candidates": [{"x": 0.39, "y": 0.28}], "regionValue": "trade_chokepoint"
+        }))
+        .unwrap(),
+    );
+    let mut map = generate_desktop(&registry, &def, 1207, 2, false)
+        .unwrap()
+        .map;
+    let layer = map.territory.take().unwrap();
+    assert_eq!(map, generate(&registry, &def, 1207, 2, false).unwrap().map);
+    let check = |layer: &MapTerritory| {
+        let a = &layer.regions[2].capture_tile;
+        let b = &layer.regions[3].capture_tile;
+        assert_eq!((a.x + b.x, a.y + b.y), (95, 95));
+        assert!(a.y < 34 && b.y > 61);
+        for (region, p) in [(2, a), (3, b)] {
+            assert_eq!(layer.tile_region_indices[(96 * p.y + p.x) as usize], region);
+        }
+    };
+    check(&layer);
+
+    // Replay just the final territorial pass. A non-blocking shrine on the
+    // second harbour must force *both* markers to a different legal pair.
+    let blocked = &layer.regions[3].capture_tile;
+    map.placements.push(
+        serde_json::from_value(json!({
+            "defId": "sacred_site", "ownerId": -1, "tileX": blocked.x, "tileY": blocked.y
+        }))
+        .unwrap(),
+    );
+    let moved = markers(&registry, &def, &map);
+    check(&moved);
+    assert_ne!(moved.regions[3].capture_tile, *blocked);
+
+    def.id = "test_meadow".into();
+    let plain = markers(&registry, &def, &map);
+    assert_eq!(plain.regions[..2], moved.regions[..2]);
+    assert_eq!(plain.tile_region_indices, moved.tile_region_indices);
+    assert!(plain.regions[3].capture_tile.y < 61);
+}
+
+// Fixed, single-candidate two-seat fixtures, no site blockers or jitter.
+fn markers(registry: &ContentRegistry, def: &MapSkeletonDef, map: &MapDocument) -> MapTerritory {
+    let layout = layout::resolve(def, 2, map.width, false, &mut SeededRng::new(1)).unwrap();
+    let allocation = economy::Allocation {
+        homes: vec![(0..map.placements.len()).collect(); 2],
+        sites: vec![vec![]; layout.sites.len()],
+    };
+    let indices: Vec<_> = (0..map.placements.len() as i32).map(Some).collect();
+    territory::Authored::load(registry, def)
+        .unwrap()
+        .unwrap()
+        .layer(registry, def, map, &layout, &allocation, &indices)
+        .unwrap()
+}
+
+#[test]
+fn inward_home_flags_clear_the_actual_town_centre_and_its_obstructed_fallback() {
+    let (registry, mut def) = open_map();
+    def.regions[0].territory_names = Some(vec!["North".into(), "South".into()]);
+    let mut map = generate(&registry, &def, 42, 2, false).unwrap().map;
+    let check = |map: &MapDocument| {
+        let layer = markers(&registry, &def, map);
+        let raw = &registry.raw_entity("town_center").unwrap()["footprint"];
+        let fp = serde_json::from_value(raw.clone()).unwrap();
+        let nav = crate::nav::NavGrid::new(map);
+        for (s, region) in map.player_starts.iter().zip(&layer.regions) {
+            let yard =
+                crate::engine::muster::Yard::project_opening(&nav, &fp, (s.tile_x, s.tile_y));
+            let (x, y) = yard.corner();
+            let p = &region.capture_tile;
+            assert!(
+                !(x..x + fp.tiles_x.unwrap()).contains(&p.x)
+                    || !(y..y + fp.tiles_y.unwrap()).contains(&p.y)
+            );
+            assert!(nav.is_walkable(p.x, p.y, crate::nav::LAND, None, None));
+        }
+        layer
+    };
+    let inward = check(&map);
+    let (a, b) = (
+        &inward.regions[0].capture_tile,
+        &inward.regions[1].capture_tile,
+    );
+    assert_eq!((a.x + b.x, a.y + b.y), (map.width - 1, map.height - 1));
+
+    // This independent scenario overrides the global rules without inwardMuster.
+    let mut legacy = def.clone();
+    legacy.id = "hegemony_review".into();
+    let old = markers(&registry, &legacy, &map);
+    let old_flag = &old.regions[1].capture_tile;
+    assert_ne!(b, old_flag);
+    map.terrain[(old_flag.y * map.width + old_flag.x) as usize] = TerrainType::DeepWater;
+    let fallback = check(&map);
+    assert_ne!(&fallback.regions[1].capture_tile, b);
 }

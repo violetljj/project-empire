@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { options, reportHTML } from './run.mjs';
+import { options, reportHTML, validateSnapshot } from './run.mjs';
 import { duels, fixOrders, inputHash, sampleRate, sha, validateBase } from './cases.mjs';
 import { summarize, compare, series } from './audit.mjs';
 import { pool } from './native.mjs';
@@ -24,6 +24,51 @@ test('each opening runs twice with the same seed; difficulty follows the civiliz
     ['ford','--seed','2'],['custom'],['--shot','no.png']]) {
     assert.throws(() => options(args));
   }
+});
+
+test('resume validates one offline image; no accidental overwrite or second input', () => {
+  const run=['resume','--config','a.empire-lab'];
+  assert.equal(options(run).ticks,600);
+  assert.equal(options([...run,'--ticks','20']).ticks,20);
+  assert.ok(options([...run,'--snapshot','b.empire-lab']).snapshot.endsWith('b.empire-lab'));
+  assert.ok(options(['duel','--snapshot','c.empire-lab']).snapshot.endsWith('c.empire-lab'));
+  for(const args of [[...run,'--snapshot','a.empire-lab'],[...run,'--snapshot','b.empiresave'],
+    ['duel','--at','100','--snapshot','b.empire-lab'],['duel','--fixed','x','--snapshot','b.empire-lab'],['resume'],['resume','--config','p.empiresave'],[...run,'--ticks','1'],[...run,'--save','over']]) {
+    assert.throws(()=>options(args));
+  }
+});
+
+test('persistent images cannot strand scripted orders at or beyond the save boundary', () => {
+  const tape = [145, 180, 240, 3100].map(tick => ({tick, commands:[{type:'move'}]}));
+  const jobs = ticks => [{id:'recall', input:{ticks, tape}}];
+  const save = options(['ford','--case','recall','--snapshot','scene.empire-lab']);
+  assert.throws(() => validateSnapshot(save, jobs(179)), /tick 180.*--ticks 3101.*--at 179/);
+  assert.throws(() => validateSnapshot({...save, check:true}, jobs(3100)), /tick 3100.*--ticks 3101/);
+  validateSnapshot(save, jobs(3101));
+  validateSnapshot(save, [{id:'duel', input:{ticks:1, tape:[]}}]);
+  validateSnapshot(options(['ford','--case','recall','--at','179']), jobs(179));
+  assert.throws(() => validateSnapshot(save, [...jobs(3101), ...jobs(3101)]), /--case/);
+});
+
+test('a recovered territorial lead reports only its final leg', () => {
+  const log = { field:{ flags:[], goals:{ diplomacy:1200 } }, frames:[{stats:[]}],
+    events:[{tick:801,type:'lead',seat:0,route:'diplomacy',left:399}], commands:{}, rejections:{} };
+  const row = summarize({id:'x', title:'', input:{tape:[]}}, {
+    log, ticks:1200, tps:20, appliedBatches:0,
+    result:{reason:'diplomatic_hegemony',winnerTeam:42}, players:[{playerId:0,team:42}],
+  });
+  assert.match(row.diagnosis[0], /恢复.*20 秒/);
+});
+
+test('a shorter ETA due to the council is not a resumed lead', () => {
+  const log = { field:{ flags:[], goals:{ diplomacy:1200, councilTick:2000 } }, frames:[{stats:[]}],
+    events:[{tick:1601,type:'lead',seat:0,route:'diplomacy',left:799,resumed:false}], commands:{}, rejections:{} };
+  const row = summarize({id:'x',title:'',input:{tape:[]}}, {
+    log, ticks:2400, tps:20, appliedBatches:0,
+    result:{reason:'diplomatic_hegemony',winnerTeam:42}, players:[{playerId:0,team:42}],
+  });
+  assert.match(row.diagnosis[0], /控地本段用时 40 秒.*会盟/);
+  assert.doesNotMatch(row.diagnosis[0], /恢复|未计时/);
 });
 
 test('seat clocks do not leak into one another; a break discards the first lead and a queue is not scored', () => {

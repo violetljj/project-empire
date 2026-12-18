@@ -4,11 +4,13 @@ use empire_contracts::generated::{
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    economy::contains,
+    economy::{contains, is_trade_origin},
     engine::{PlayerView, VisibleEntityView},
 };
 
-use super::{Lane, TRADE_RANGE, distance, domestic, live, point, road::blocks_road, tagged};
+use super::{
+    Lane, TRADE_RANGE, distance, domestic, live, origin, point, road::blocks_road, tagged,
+};
 
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
 #[serde(default)]
@@ -17,6 +19,7 @@ pub(super) struct Construction {
     blocked: Vec<Vec2i>,
     stalled_departures: Vec<(Vec2i, u32)>,
     next_alternative: u32,
+    public_depot: Option<(Vec2i, u32)>,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -25,10 +28,33 @@ struct Foundation {
     def_id: String,
     work: i32,
     checked_at: u32,
+    #[serde(default)]
+    closest_crew: Option<i64>,
     tried: Vec<u32>,
 }
 
 impl Construction {
+    pub(super) fn can_expand_public(&self, view: &PlayerView) -> bool {
+        self.active.is_none()
+            && self.public_depot.as_ref().is_none_or(|(at, retry)| {
+                view.tick >= *retry
+                    && !view
+                        .own_entities
+                        .iter()
+                        .any(|e| e.hp > 0 && e.x == at.x && e.y == at.y && origin(view, e))
+            })
+    }
+
+    pub(super) fn start_public(&mut self, view: &PlayerView, order: &SimCommand) {
+        self.started(view, order);
+        // One optional frontier depot, not a row of markets. The cooldown
+        // outlives the foundation, e.g. when raiders burn a completed site.
+        self.public_depot = self
+            .active
+            .as_ref()
+            .map(|plan| (plan.at.clone(), view.tick.saturating_add(3 * 60 * SIM_TPS)));
+    }
+
     pub(super) fn started(&mut self, view: &PlayerView, order: &SimCommand) {
         let SimCommand::Build {
             building_def_id,
@@ -41,14 +67,22 @@ impl Construction {
             return;
         };
         let def = &view.resolved_defs[building_def_id];
+        let at = Vec2i {
+            x: *tile_x * 1000 + 500 * def.footprint.tiles_x.unwrap_or(1),
+            y: *tile_y * 1000 + 500 * def.footprint.tiles_y.unwrap_or(1),
+        };
+        let closest_crew = view
+            .own_entities
+            .iter()
+            .filter(|actor| builder_ids.contains(&actor.id))
+            .map(|actor| distance(&point(actor), &at))
+            .min();
         self.active = Some(Foundation {
-            at: Vec2i {
-                x: *tile_x * 1000 + 500 * def.footprint.tiles_x.unwrap_or(1),
-                y: *tile_y * 1000 + 500 * def.footprint.tiles_y.unwrap_or(1),
-            },
+            at,
             def_id: building_def_id.clone(),
             work: 0,
             checked_at: view.tick,
+            closest_crew,
             tried: builder_ids.clone(),
         });
     }
@@ -77,6 +111,27 @@ impl Construction {
         if view.tick.saturating_sub(plan.checked_at) < 24 * SIM_TPS {
             return Vec::new();
         }
+        let crew: Vec<_> = view
+            .own_entities
+            .iter()
+            .filter(|actor| {
+                actor.action == EntityActionState::Building
+                    && actor.target_entity_id == Some(site.id)
+            })
+            .collect();
+        // A walk to the border can take longer than a construction timeout.
+        // Zero work while the crew is closing in is not a blocked departure.
+        let closest = crew
+            .iter()
+            .map(|actor| distance(&point(actor), &plan.at))
+            .min();
+        if let Some(now) = closest
+            && plan.closest_crew.is_none_or(|old| now < old)
+        {
+            plan.closest_crew = Some(now);
+            plan.checked_at = view.tick;
+            return Vec::new();
+        }
         if plan.work == 0 && plan.tried.len() >= 3 {
             self.blocked.push(plan.at.clone());
             self.active = None;
@@ -86,14 +141,6 @@ impl Construction {
                 entity_ids: vec![site.id],
             }];
         }
-        let crew: Vec<_> = view
-            .own_entities
-            .iter()
-            .filter(|actor| {
-                actor.action == EntityActionState::Building
-                    && actor.target_entity_id == Some(site.id)
-            })
-            .collect();
         // Nearby residents can share the same blocked exit. Give a resident on
         // another side of town a chance to reach the site.
         for actor in &crew {
@@ -125,6 +172,7 @@ impl Construction {
             resource_entity_id: site.id,
         });
         plan.checked_at = view.tick;
+        plan.closest_crew = Some(distance(&point(worker), &plan.at));
         plan.tried.push(worker.id);
         orders
     }
@@ -146,7 +194,7 @@ pub(super) fn expand(
     for market in view
         .own_entities
         .iter()
-        .filter(|actor| actor.hp > 0 && tagged(view, &actor.def_id, "market"))
+        .filter(|actor| actor.hp > 0 && origin(view, actor))
     {
         if let Some(side) = lane.near_border(view, &point(market)) {
             sites[side].push(market);
@@ -217,7 +265,7 @@ pub(super) fn expand(
     let markets = view
         .own_entities
         .iter()
-        .filter(|market| live(market) && tagged(view, &market.def_id, "market"));
+        .filter(|market| live(market) && origin(view, market));
     if markets.clone().any(|market| {
         lane.side(view, &point(market)) == Some(source_side)
             && view.resolved_defs.get(&market.def_id).is_some_and(domestic)
@@ -353,7 +401,7 @@ fn place(
             if search.domestic {
                 domestic(def)
             } else {
-                tagged(view, &def.id, "market") && def.production.is_some()
+                is_trade_origin(def) && def.production.is_some()
             }
         })
         .min_by_key(|def| {
@@ -366,7 +414,7 @@ fn place(
     let neighboring_markets: Vec<_> = view
         .own_entities
         .iter()
-        .filter(|site| site.hp > 0 && tagged(view, &site.def_id, "market"))
+        .filter(|site| site.hp > 0 && origin(view, site))
         .map(|site| {
             let existing = &view.resolved_defs[&site.def_id].footprint;
             let width = site.footprint_tiles_x.or(existing.tiles_x).unwrap_or(1);
@@ -423,7 +471,15 @@ fn place(
                     {
                         return None;
                     }
-                    lane.route_cost(view, &at, &partner)
+                    let cost = lane.route_cost(view, &at, &partner);
+                    if !search.domestic && !search.near_border {
+                        // The outpost shortlist gets a real surveyed path
+                        // before ordering. Prefer a clear line, but don't
+                        // reject a ford just off that line on sight.
+                        cost.or(Some((24, 0, distance(&at, &partner))))
+                    } else {
+                        cost
+                    }
                 })
                 .map(|(edges, unseen, _)| edges + 2 * unseen)
                 .min()?;

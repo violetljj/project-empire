@@ -30,15 +30,18 @@ pub(super) fn default_rally(world: &World, building: &Entity, def: &EntityDef) -
         .footprint
         .passability_mask;
     let (w, h) = footprint(building, def);
-    let x = building.tile_x.unwrap_or(milli_to_tile(building.x)) + w / 2;
-    let y = building.tile_y.unwrap_or(milli_to_tile(building.y)) + h + 1;
+    let x = building.tile_x.unwrap_or(milli_to_tile(building.x));
+    let y = building.tile_y.unwrap_or(milli_to_tile(building.y));
     let team = world
         .players
         .get(&building.owner_id)
         .map(|owner| owner.team);
+    if let Some(yard) = crate::engine::muster::Yard::producer(world, building, (x, y), (w, h)) {
+        return yard.rally(world, mask, team, false);
+    }
     world
         .nav
-        .find_nearest_walkable_tile(x, y, mask, w.max(h) + 2, team)
+        .find_nearest_walkable_tile(x + w / 2, y + h + 1, mask, w.max(h) + 2, team)
         .map(|tile| tile_center(tile.x, tile.y))
 }
 

@@ -331,6 +331,10 @@ pub struct DesktopHudSelectionItem {
     pub resident_state: Option<ResidentState>,
     #[serde(rename = "draftGroupId", skip_serializing_if = "Option::is_none")]
     pub draft_group_id: Option<i32>,
+    #[serde(rename = "marketReceipt", skip_serializing_if = "Option::is_none")]
+    pub market_receipt: Option<MarketReceipt>,
+    #[serde(rename = "populationSupport", skip_serializing_if = "Option::is_none")]
+    pub population_support: Option<i32>,
     #[serde(rename = "regimentId", skip_serializing_if = "Option::is_none")]
     pub regiment_id: Option<i32>,
     #[serde(rename = "entityId")]
@@ -368,6 +372,8 @@ pub struct DesktopHudState {
     pub need_gaps: Option<Vec<NeedGap>>,
     #[serde(rename = "residentCounts", skip_serializing_if = "Option::is_none")]
     pub resident_counts: Option<ResidentCounts>,
+    #[serde(rename = "workforceTarget", skip_serializing_if = "Option::is_none")]
+    pub workforce_target: Option<i32>,
     #[serde(default)]
     pub regiments: Vec<RegimentView>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -701,6 +707,8 @@ pub struct HegemonyProgressEconomy {
 pub struct HegemonyProgressDiplomacy {
     #[serde(rename = "controlledRegionMilli", skip_serializing_if = "Option::is_none")]
     pub controlled_region_milli: Option<i32>,
+    #[serde(rename = "heldTicks", skip_serializing_if = "Option::is_none")]
+    pub held_ticks: Option<i32>,
     #[serde(rename = "controlledRegions")]
     pub controlled_regions: i32,
     #[serde(rename = "totalRegions")]
@@ -722,6 +730,26 @@ pub struct MarketPrices {
     pub food: i32,
     pub wood: i32,
     pub stone: i32,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub enum MarketReceiptBenefit {
+    #[serde(rename = "recovery")]
+    Recovery,
+    #[serde(rename = "upgrade")]
+    Upgrade,
+    #[serde(rename = "tax")]
+    Tax,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct MarketReceipt {
+    #[serde(rename = "buildingId")]
+    pub building_id: u32,
+    pub tick: u32,
+    #[serde(rename = "advancedTicks")]
+    pub advanced_ticks: i32,
+    pub benefit: MarketReceiptBenefit,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -968,6 +996,12 @@ pub enum RegimentState {
     Braced,
     #[serde(rename = "charge_blocked")]
     ChargeBlocked,
+    #[serde(rename = "wavering")]
+    Wavering,
+    #[serde(rename = "withdrawing")]
+    Withdrawing,
+    #[serde(rename = "routing")]
+    Routing,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

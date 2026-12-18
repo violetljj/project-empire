@@ -137,6 +137,45 @@ fn a_feudal_herd_uses_meat_for_the_food_gap_and_pays_for_every_rider() {
 }
 
 #[test]
+fn a_second_company_needs_a_mature_town_spare_horses_rations_and_muster_room() {
+    let mut engine = herd();
+    place_for(&mut engine, "stable", 0, 16, 8);
+    for x in 6..12 {
+        place_for(&mut engine, "scout_cavalry", 0, x, 18);
+    }
+    place_for(&mut engine, "steppe_herd_horse", 0, 13, 14);
+    let mut view = preview(&engine);
+    view.resources.food = 800;
+    view.resources.gold = 500;
+    view.desktop_city
+        .as_mut()
+        .unwrap()
+        .blocked
+        .insert("knight".into());
+    let order = |v: &PlayerView| mounted_training(&sites(v));
+    assert!(order(&view).is_none());
+    view.age = AgeId::Castle;
+    assert!(
+        matches!(order(&view), Some(SimCommand::Train { unit_def_id, .. })
+        if unit_def_id == "scout_cavalry")
+    );
+    view.resources.food = 480;
+    assert!(order(&view).is_none());
+    view.resources.food = 800;
+    view.desktop_city
+        .as_mut()
+        .unwrap()
+        .reservable_livestock
+        .insert("steppe_herd_horse".into(), 6);
+    assert!(order(&view).is_none());
+    let city = view.desktop_city.as_mut().unwrap();
+    city.reservable_livestock
+        .insert("steppe_herd_horse".into(), 7);
+    city.recruit_limit = 0;
+    assert!(order(&view).is_none());
+}
+
+#[test]
 fn a_flock_is_a_food_reserve_but_committed_mounts_are_not() {
     let mut engine = herd();
     let mut view = preview(&engine);
@@ -189,4 +228,48 @@ fn stopped_or_busy_butchers_do_not_receive_duplicate_orders() {
     assert!(engine.world().slaughter_choices(0)[&building_id].is_empty());
     // An assigned worker can return while the waiting batch is still busy.
     assert!(slaughter(&sites(&preview(&engine))).is_none());
+}
+
+#[test]
+fn hungry_town_can_field_single_riders_but_never_spend_the_company_remount() {
+    let mut engine = herd();
+    let paddock = place_for(&mut engine, "ovoo_pasture", 0, 16, 8);
+    let ready = |world: &Engine| {
+        let mut v = preview(world);
+        v.resources.food = 0;
+        v.resources.wood = 35;
+        v.resources.gold = 45;
+        v.population_cap = v.population + 1;
+        v
+    };
+    assert!(mounted_training(&sites(&ready(&engine))).is_none());
+    place_for(&mut engine, "steppe_herd_horse", 0, 13, 14);
+    let mut view = ready(&engine);
+    let order = mounted_training(&sites(&view)).unwrap();
+    assert!(
+        matches!(&order, SimCommand::Train { building_id, unit_def_id, count: 1, .. }
+        if *building_id == paddock && unit_def_id == "nomad_horse_archer")
+    );
+    view.resources.wood -= 1;
+    assert!(mounted_training(&sites(&view)).is_none());
+    view.resources.wood += 1;
+    view.military_delegated = false;
+    assert!(mounted_training(&sites(&view)).is_none());
+    let player = engine.world_mut().players.get_mut(&0).unwrap();
+    player.resources = view.resources;
+    player.population_cap = view.population_cap;
+    engine.step(&[order]);
+    let queue = &engine
+        .world()
+        .entities
+        .get(paddock)
+        .unwrap()
+        .production_queue;
+    assert_eq!(queue[0].id, "nomad_horse_archer");
+    let next = ready(&engine);
+    assert_eq!(
+        next.desktop_city.as_ref().unwrap().reservable_livestock["steppe_herd_horse"],
+        6
+    );
+    assert!(mounted_training(&sites(&next)).is_none());
 }

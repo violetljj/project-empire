@@ -6,7 +6,10 @@ use empire_sim::{
     rules::EXPLORED,
 };
 
-use super::{actor_view, runner::RememberedView};
+use super::{
+    actor_view,
+    runner::{ActorLook, RememberedView},
+};
 
 #[derive(Clone, serde::Deserialize, serde::Serialize)]
 struct Observation {
@@ -21,6 +24,19 @@ struct Observation {
 pub(super) struct LastSeen(BTreeMap<u32, Observation>);
 
 impl LastSeen {
+    /// Upgrade a pre-plot save from the recorded identity alone. Never read
+    /// the current occupant (or even whether that building still exists).
+    pub(super) fn restore_plots(&mut self, world: &World) {
+        for record in self.0.values_mut() {
+            let observed = &mut record.view;
+            if observed.look == ActorLook::Plain
+                && let Some(def) = world.definition(observed.owner_id, &observed.def_id)
+            {
+                observed.look = actor_view::court_look(world, def, None);
+            }
+        }
+    }
+
     pub(super) fn observe(&mut self, world: &World, viewer: i32, models: &BTreeMap<String, u32>) {
         if !world.players.contains_key(&viewer) || world.flags.reveal_mode == RevealMode::Visible {
             self.0.clear();

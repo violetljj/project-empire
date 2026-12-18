@@ -367,7 +367,7 @@ pub(super) fn spawn(commands: &mut Commands, field: &BattlefieldMap, assets: &As
     }
     let mut ground = Ground::new(field);
     let biome = field.document.template_id.as_str();
-    let authored = matches!(biome, "blackwood_pass" | "twin_river_crossings" | "golden_basin_highlands" | "grass_sea");
+    let authored = matches!(biome, "blackwood_pass" | "twin_river_crossings" | "longwater_demesne" | "golden_basin_highlands" | "grass_sea");
     match biome {
         "golden_basin_highlands" => ground.gold(),
         "grass_sea" => ground.grassland(),

@@ -144,14 +144,56 @@ impl<'a> Battle<'a> {
             .is_some_and(|id| self.view.mutually_allied(id))
     }
 
-    pub(super) fn safe_position(&self, from: &Vec2i) -> Option<Vec2i> {
+    fn refuge(&self, district: &District) -> bool {
+        self.friendly(district.region)
+            && !district
+                .region
+                .capture
+                .as_ref()
+                .is_some_and(|c| c.contested)
+    }
+
+    /// Check only disclosed formations. This is a bearing check, not a second
+    /// pathfinder: a flag beyond an enemy line is a poor withdrawal target.
+    pub(super) fn clear_retreat(&self, from: &Vec2i, to: &Vec2i) -> bool {
+        self.enemies.iter().all(|foe| {
+            distance(to, &foe.center) > 5000_i64.pow(2) && !crosses_contact(from, to, &foe.center)
+        })
+    }
+
+    pub(super) fn still_safe(&self, from: &Vec2i, target: &Vec2i) -> bool {
+        (self.town.is_some_and(|town| point(town) == *target)
+            || self
+                .districts
+                .iter()
+                .any(|d| d.center == *target && self.refuge(d)))
+            && self.clear_retreat(from, target)
+    }
+
+    pub(super) fn safe_post(&self, from: &Vec2i, threat: &Vec2i) -> Option<&District<'a>> {
         self.districts
             .iter()
-            .filter(|d| self.friendly(d.region))
+            .filter(|d| self.refuge(d))
+            .filter(|d| {
+                // Once on the post, allow the formation to settle on either
+                // side of its centre. Don't cycle through ever more distant flags.
+                (distance(from, &d.center) <= 4000_i64.pow(2)
+                    || distance(&d.center, threat) >= distance(from, threat))
+                    && self.clear_retreat(from, &d.center)
+            })
             .min_by_key(|d| (distance(from, &d.center), d.region.id.as_str()))
-            .map(|d| d.center.clone())
-            .or_else(|| self.town.map(point))
     }
+}
+
+fn crosses_contact(from: &Vec2i, to: &Vec2i, foe: &Vec2i) -> bool {
+    let (dx, dy) = (i64::from(to.x - from.x), i64::from(to.y - from.y));
+    let (ex, ey) = (i64::from(foe.x - from.x), i64::from(foe.y - from.y));
+    let along = ex * dx + ey * dy;
+    let length_sq = dx * dx + dy * dy;
+    // A pursuer behind us must not veto a route *away* from it.
+    along > 0
+        && along < length_sq
+        && i128::from(ex * dy - ey * dx).pow(2) < i128::from(length_sq) * 4000_i128.pow(2)
 }
 
 fn district_index(districts: &[District<'_>], at: &Vec2i) -> Option<usize> {

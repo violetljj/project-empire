@@ -1,0 +1,279 @@
+//! Deliver after native input and camera propagation, not while polling last frame's messages.
+use std::{
+    sync::{Arc, Weak},
+    time::{Duration, Instant},
+};
+
+use bevy::{prelude::*, window::PrimaryWindow};
+use empire_host::{SimSpeed, runner::WorldView};
+use empire_input::{BattlefieldInput, BattlefieldUiShortcut};
+
+use super::{Battlefield, HudTelemetry, Overlay, chart};
+
+const STATUS_INTERVAL: Duration = Duration::from_millis(100);
+const HOVER_INTERVAL: Duration = Duration::from_millis(50);
+
+#[derive(Default, Resource)]
+pub(super) struct Outbox {
+    chart: chart::Chart,
+    marquee: Option<[i32; 4]>,
+    cadence: Cadence,
+    echo: Option<u32>,
+}
+
+impl Outbox {
+    pub(super) fn reset(&mut self) {
+        self.chart.reset();
+        self.marquee = None;
+        self.cadence = Cadence::default();
+        self.echo = None;
+    }
+
+    pub(super) fn command(&mut self, tick: u32) {
+        self.cadence.pending = Some(tick);
+    }
+}
+
+#[derive(Default)]
+struct Cadence {
+    sent: Option<Instant>,
+    frame: Weak<WorldView>,
+    tick: u32,
+    paused: bool,
+    speed: SimSpeed,
+    selected: Vec<u32>,
+    forecast: Option<i32>,
+    pending: Option<u32>,
+}
+
+impl Cadence {
+    fn due(
+        &self,
+        frame: &Arc<WorldView>,
+        selected: &[u32],
+        forecast: Option<i32>,
+        now: Instant,
+    ) -> bool {
+        let Some(sent) = self.sent else { return true };
+        if self.selected.as_slice() != selected
+            || self.speed != frame.speed
+            || self.paused != frame.paused
+            || frame.tick < self.tick
+            || (frame.tick == self.tick && self.frame.as_ptr() != Arc::as_ptr(frame))
+            || self.pending.is_some_and(|tick| tick != frame.tick)
+        {
+            return true;
+        }
+        let elapsed = now.duration_since(sent);
+        if self.forecast != forecast && elapsed >= HOVER_INTERVAL {
+            return true;
+        }
+        // A save list is published through the same view, even during pause.
+        elapsed >= STATUS_INTERVAL
+            && (frame.tick != self.tick
+                || frame
+                    .pending_saves
+                    .as_ref()
+                    .is_some_and(|list| list.try_lock().is_ok_and(|entries| entries.is_some())))
+    }
+
+    fn delivered(
+        &mut self,
+        frame: &Arc<WorldView>,
+        selected: &[u32],
+        forecast: Option<i32>,
+        now: Instant,
+    ) {
+        self.sent = Some(now);
+        self.frame = Arc::downgrade(frame);
+        self.tick = frame.tick;
+        self.paused = frame.paused;
+        self.speed = frame.speed;
+        selected.clone_into(&mut self.selected);
+        self.forecast = forecast;
+        // A selection or clock push on the submission tick is not confirmation.
+        self.pending = self.pending.filter(|&tick| tick == frame.tick);
+    }
+}
+
+// Hover only changes the card for a regiment forecast. Moving between riders
+// in one enemy regiment should not rebuild the entire settlement ledger.
+fn forecast_target(frame: &WorldView, selected: &[u32], hovered: Option<u32>) -> Option<i32> {
+    let target = hovered?;
+    let own = *selected.first()?;
+    let regiment = |id| {
+        let index = frame.entities.binary_search_by_key(&id, |e| e.id).ok()?;
+        let actor = &frame.entities[index];
+        Some((actor.owner_id, actor.regiment_id?))
+    };
+    let (a, _) = regiment(own)?;
+    let (b, enemy) = regiment(target)?;
+    (a != b).then_some(enemy)
+}
+
+pub(super) fn send(
+    overlay: NonSend<Overlay>,
+    field: Battlefield,
+    window: Query<&Window, With<PrimaryWindow>>,
+    camera: Query<(&Camera, &GlobalTransform)>,
+    mut shortcuts: MessageReader<BattlefieldUiShortcut>,
+    mut telemetry: ResMut<HudTelemetry>,
+    mut outbox: ResMut<Outbox>,
+) {
+    let Overlay::Active(active) = &*overlay else {
+        return;
+    };
+    let Ok(window) = window.single() else { return };
+    // The page divides physical pixels by its own scale.
+    let scale = window.scale_factor();
+    let drawn = field
+        .input
+        .as_deref()
+        .and_then(|input| input.marquee)
+        .map(|rect| {
+            [rect.min.x, rect.min.y, rect.max.x, rect.max.y].map(|v| (v * scale).round() as i32)
+        });
+    if drawn != outbox.marquee {
+        let wire = serde_json::json!({"type": "marquee", "rect": drawn});
+        if active.push(&wire.to_string()).is_ok() {
+            outbox.marquee = drawn;
+        }
+    }
+    for &shortcut in shortcuts.read() {
+        let wire = serde_json::json!({"type": "ui", "action": shortcut.action()});
+        if active.push(&wire.to_string()).is_ok()
+            && shortcut == BattlefieldUiShortcut::Menu
+            && let Some(host) = field.host.as_deref()
+        {
+            let _ = host.set_paused(true);
+        }
+    }
+    let Some(host) = field.host.as_deref() else {
+        return;
+    };
+    if telemetry.regions.is_empty() || active.lobby() {
+        return;
+    }
+    let frame = host.sample_view().current;
+    let now = Instant::now();
+    let presentation = field.presentation.as_deref();
+    let selected = presentation.map_or(&[][..], |p| p.selected_ids());
+    let forecast = forecast_target(&frame, selected, presentation.and_then(|p| p.hovered_id()));
+    let echo = presentation
+        .and_then(|p| p.order_echoes().last())
+        .map(|e| e.seq);
+    if echo != outbox.echo {
+        outbox.echo = echo;
+        if echo.is_some() && outbox.cadence.sent.is_some() && outbox.cadence.pending.is_none() {
+            outbox.command(frame.tick);
+        }
+    }
+    if outbox.cadence.due(&frame, selected, forecast, now)
+        && let Some(state) = field.state(&frame)
+        && active.push(&state.wire()).is_ok()
+    {
+        telemetry.hud_pushes += 1;
+        telemetry.rally_applied = telemetry.command_count > 0 && state.rally_applied;
+        outbox.cadence.delivered(&frame, selected, forecast, now);
+    }
+    // Chart retains its independent marks / terrain update rates.
+    let view = field
+        .input
+        .as_deref()
+        .and_then(BattlefieldInput::camera)
+        .and_then(|entity| camera.get(entity).ok())
+        .and_then(|(camera, pose)| chart::footprint(camera, pose));
+    for message in outbox.chart.messages(&frame, view, now) {
+        let _ = active.push(&message);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn frame(tick: u32) -> Arc<WorldView> {
+        Arc::new(WorldView {
+            tick,
+            ..Default::default()
+        })
+    }
+
+    #[test]
+    fn unchanged_view_sleeps_but_select_and_clear_never_wait_for_a_tick() {
+        let now = Instant::now();
+        let frame = frame(50);
+        let mut c = Cadence::default();
+        assert!(c.due(&frame, &[], None, now));
+        c.delivered(&frame, &[], None, now);
+        assert!(!c.due(&frame, &[], None, now + STATUS_INTERVAL * 10));
+        assert!(c.due(&frame, &[2], None, now));
+        c.delivered(&frame, &[2], None, now);
+        assert!(c.due(&frame, &[], None, now));
+        assert!(c.due(&frame, &[3], None, now));
+    }
+
+    #[test]
+    fn rapid_hover_only_delivers_the_latest_forecast() {
+        let now = Instant::now();
+        let frame = frame(12);
+        let mut c = Cadence::default();
+        c.delivered(&frame, &[7], None, now);
+        for id in 1..50 {
+            assert!(!c.due(
+                &frame,
+                &[7],
+                Some(id),
+                now + Duration::from_millis(id as u64)
+            ));
+        }
+        let due = now + HOVER_INTERVAL;
+        assert!(c.due(&frame, &[7], Some(50), due));
+        c.delivered(&frame, &[7], Some(50), due);
+        assert!(!c.due(&frame, &[7], Some(50), due + HOVER_INTERVAL));
+        assert!(c.due(&frame, &[7], None, due + HOVER_INTERVAL));
+    }
+
+    #[test]
+    fn command_waits_for_new_boundary_even_across_same_tick_selection() {
+        let now = Instant::now();
+        let (before, after) = (frame(11), frame(12));
+        let mut c = Cadence::default();
+        c.delivered(&before, &[3], None, now);
+        assert!(!c.due(&after, &[3], None, now + HOVER_INTERVAL));
+        assert!(c.due(&after, &[3], None, now + STATUS_INTERVAL));
+        c.pending = Some(11);
+        assert!(!c.due(&before, &[3], None, now));
+        c.delivered(&before, &[4], None, now);
+        assert!(c.due(&after, &[4], None, now));
+        c.delivered(&after, &[4], None, now);
+        assert!(!c.due(&frame(13), &[4], None, now));
+    }
+
+    #[test]
+    fn pause_speed_saves_and_reload_are_not_hidden_by_a_stable_tick() {
+        let now = Instant::now();
+        let mut c = Cadence::default();
+        c.delivered(&frame(42), &[], None, now);
+        let paused = Arc::new(WorldView {
+            tick: 43,
+            paused: true,
+            pending_saves: Some(Default::default()),
+            ..Default::default()
+        });
+        assert!(c.due(&paused, &[], None, now));
+        c.delivered(&paused, &[], None, now);
+        assert!(!c.due(&paused, &[], None, now + STATUS_INTERVAL));
+        *paused.pending_saves.as_ref().unwrap().lock().unwrap() = Some(vec![]);
+        assert!(c.due(&paused, &[], None, now + STATUS_INTERVAL));
+        let restored = Arc::new((*paused).clone());
+        assert!(c.due(&restored, &[], None, now));
+        let faster = Arc::new(WorldView {
+            tick: 44,
+            paused: true,
+            speed: SimSpeed::Double,
+            ..Default::default()
+        });
+        assert!(c.due(&faster, &[], None, now));
+    }
+}

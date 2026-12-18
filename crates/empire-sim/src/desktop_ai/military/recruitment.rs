@@ -76,7 +76,7 @@ pub(in crate::desktop_ai) fn train(
     profile: Profile,
 ) -> Option<SimCommand> {
     let mut deployed = 0;
-    let mut enemy = None;
+    let gaps = Gaps::survey(view, rules);
     for regiment in &view.regiments {
         let Some(id) = regiment
             .members
@@ -91,23 +91,28 @@ pub(in crate::desktop_ai) fn train(
             .is_ok()
         {
             deployed += regiment.members.len();
-        } else if view
-            .visible_enemies
-            .binary_search_by_key(&id, |actor| actor.id)
-            .is_ok()
-        {
-            enemy.get_or_insert(regiment.archetype);
         }
     }
     if deployed >= profile.recruit_limit {
         return None;
     }
     let stock = &view.resources;
-    let reserve = |amount| amount * profile.recruit_reserve_percent / 100;
+
     let option = view
         .desktop_recruits
         .iter()
         .filter(|quote| {
+            // Under a direct attack, release the discretionary reserve only
+            // for the missing counter. The complete bill and beds still apply.
+            let relief =
+                !view.visible_attackers.is_empty() && gaps.priority(Some(quote.archetype)) > 0;
+            let reserve = |amount| {
+                if relief {
+                    0
+                } else {
+                    amount * profile.recruit_reserve_percent / 100
+                }
+            };
             view.population + quote.population <= view.population_cap
                 && stock.food >= quote.cost.food + reserve(110)
                 && stock.wood >= quote.cost.wood + reserve(70)
@@ -116,7 +121,7 @@ pub(in crate::desktop_ai) fn train(
         })
         .max_by_key(|quote| {
             (
-                enemy.map_or(1000, |enemy| rules.counter_permille(quote.archetype, enemy)),
+                gaps.priority(Some(quote.archetype)),
                 std::cmp::Reverse(quote.building),
                 std::cmp::Reverse(quote.unit.as_str()),
             )
@@ -128,4 +133,60 @@ pub(in crate::desktop_ai) fn train(
         unit_def_id: option.unit.clone(),
         count: 1,
     })
+}
+
+/// Count *visible soldiers*, not the first company in entity order. A single
+/// sighted scout should not consume the household budget every time a barracks
+/// goes idle. Deduct the screen already in the field or in the muster queue.
+#[derive(Default)]
+pub(in crate::desktop_ai) struct Gaps([i64; 4]);
+
+impl Gaps {
+    pub(in crate::desktop_ai) fn survey(view: &PlayerView, rules: &RegimentRules) -> Self {
+        use RegimentArchetype::*;
+        let roles = [Spear, Archer, LightCavalry, HeavyCavalry];
+        let mut enemies = [0_i64; 4];
+        for e in view.visible_enemies.iter().filter(|e| e.hp > 0) {
+            if let Some(role) = view.resolved_defs.get(&e.def_id).and_then(|d| d.archetype) {
+                enemies[role as usize] += 1;
+            }
+        }
+        if enemies == [0; 4] {
+            return Self::default();
+        }
+        let mut screen = [0_i64; 4];
+        for e in view.own_entities.iter().filter(|e| e.hp > 0) {
+            if let Some(role) = view.resolved_defs.get(&e.def_id).and_then(|d| d.archetype) {
+                screen[role as usize] += 1;
+            }
+            for order in &e.production_queue {
+                if let Some(def) = view.resolved_defs.get(&order.id)
+                    && let Some(role) = def.archetype
+                {
+                    screen[role as usize] += i64::from(def.regiment.as_ref().map_or(1, |r| r.size));
+                }
+            }
+        }
+        let mut gaps = Self::default();
+        for ours in roles {
+            let mut force = 0;
+            let mut weight = 0;
+            for theirs in roles {
+                let benefit = (i64::from(rules.counter_permille(ours, theirs)) - 1000).max(0);
+                if benefit != 0 {
+                    force += enemies[theirs as usize];
+                    weight += benefit * enemies[theirs as usize];
+                }
+            }
+            let unmet = (force - screen[ours as usize]).max(0);
+            if unmet > 0 {
+                gaps.0[ours as usize] = weight * unmet / force;
+            }
+        }
+        gaps
+    }
+
+    pub(in crate::desktop_ai) fn priority(&self, role: Option<RegimentArchetype>) -> i64 {
+        role.map_or(0, |r| self.0[r as usize])
+    }
 }

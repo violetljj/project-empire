@@ -3,7 +3,9 @@ import {
   ClientNetMessageSchema, LOCKSTEP_PROTOCOL_VERSION, NetRoomConfigSchema,
   type ClientNetMessage, type NetSeatState,
 } from '../../../packages/contracts/dist/index.js';
-import { BASE_CONTENT_PACK } from '../../../packages/data/dist/index.js';
+// This server runs from source via tsx. Match the desktop host's map
+// catalog even when the browser bundle was last built for an older map set.
+import { BASE_CONTENT_PACK } from '../../../packages/data/src/packs/base/index.js';
 import { RoomLockstep } from './room-lockstep.js';
 import {
   assignSeat, attach, broadcast, onlinePlayers, publishSeats, refreshSeat, resetGuestReadiness,

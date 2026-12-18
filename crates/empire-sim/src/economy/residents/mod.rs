@@ -27,6 +27,22 @@ use crate::{
 use super::{city::reject, gathering::has_tag};
 use config::ResidentRules;
 use logistics::Delivery;
+
+/// A household's beds bound its births. Its contribution to the *town* can
+/// additionally include non-resident places. Never replace an entire military
+/// dormitory with three beds, nor count a house's legacy ten places twice.
+fn support(beds: i32, def: &EntityDef, base: &EntityDef, company_tag: Option<&str>) -> i32 {
+    let Some(tag) = company_tag else { return beds };
+    if has_tag(def, tag) {
+        return beds.max(def.population_provided);
+    }
+    beds.saturating_add(
+        def.population_provided
+            .saturating_sub(base.population_provided),
+    )
+    .max(0)
+}
+
 pub use views::{CityEntityView, CityPlayerView};
 
 #[derive(Clone, serde::Deserialize, serde::Serialize)]
@@ -68,6 +84,8 @@ struct House {
     birth_ticks: u32,
     upgrade_ticks: u32,
     tax_ticks: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    receipt: Option<empire_contracts::generated::MarketReceipt>,
     last_update: u32,
 }
 
@@ -150,7 +168,10 @@ impl Residents {
     }
 
     pub(crate) fn workplace_kinds(&self) -> impl Iterator<Item = (&str, ResourceType)> {
-        self.rules.workplaces.iter().map(|(id, rule)| (id.as_str(), rule.resource))
+        self.rules
+            .workplaces
+            .iter()
+            .map(|(id, rule)| (id.as_str(), rule.resource))
     }
 
     pub(super) fn manages(&self, actor: &Entity) -> bool {
@@ -166,9 +187,14 @@ impl Residents {
             scan: self.rules.shelter_scan_ticks,
             calm: self.rules.shelter_calm_ticks,
             danger: self.rules.threat_radius_milli,
-            release: self.rules.shelter_search_radius_milli,
+            release: self.rules.release_radius(),
+            check_posts: self.rules.shelter_release_radius_milli.is_some(),
             search: self.rules.shelter_search_radius_milli,
         }
+    }
+
+    pub(crate) fn reserved_workplace(&self, worker: u32) -> Option<u32> {
+        self.people.get(&worker)?.job
     }
 
     pub(super) fn seeks_shelter(&self, id: u32) -> bool {
@@ -179,6 +205,11 @@ impl Residents {
 
     pub(super) fn is_threat(&self, def: &EntityDef) -> bool {
         has_tag(def, &self.rules.threat_tag)
+    }
+
+    pub fn house_support(&self, id: u32, def: &EntityDef, base: &EntityDef) -> Option<i32> {
+        self.house_capacity(id)
+            .map(|beds| support(beds, def, base, self.rules.company_housing_tag.as_deref()))
     }
 
     pub fn house_capacity(&self, id: u32) -> Option<i32> {
@@ -225,6 +256,11 @@ impl Residents {
                 person.state = ResidentState::Working;
                 person.working_elsewhere = true;
                 person.delivery.interrupt(world, id);
+            } else if person.job.is_some() && ordered_move(actor) {
+                // Pause the job, not the actor. interrupt() can clear the new
+                // route when the worker was already walking to a dock.
+                person.state = ResidentState::Working;
+                person.working_elsewhere = true;
             } else if let Some((site_id, job)) = person
                 .job
                 .and_then(|site| self.jobs.get(&site).map(|job| (site, job)))
@@ -238,9 +274,27 @@ impl Residents {
                 person.state = ResidentState::Idle;
             }
         }
+        // Decide after assignment and player orders, not from yesterday's
+        // workplace or the previous tick's stale Working status.
+        if scan && (world.tick / self.rules.settlement_scan_ticks).is_multiple_of(20) {
+            self.settle_workers(world);
+        }
         self.refresh_outputs();
         population_changed
     }
+}
+
+// The march planner sets the goal on dispatch, even when a clipped
+// starting hull delays the route. Delivery clears the goal before walking,
+// and a completed march switches to Idle even if it retains a formation slot.
+fn ordered_move(actor: &Entity) -> bool {
+    actor.action == Action::Moving
+        && actor.march_goal.is_some()
+        && actor.target_entity_id.is_none()
+        && actor.attack_move_target.is_none()
+        && actor.guard_target_id.is_none()
+        && actor.gather_target_id.is_none()
+        && actor.drop_off_target_id.is_none()
 }
 
 fn alive(entity: &Entity) -> bool {

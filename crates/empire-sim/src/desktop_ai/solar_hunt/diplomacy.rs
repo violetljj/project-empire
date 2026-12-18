@@ -1,6 +1,7 @@
 use super::{Campaign, distance, local_incursion, point, tagged_any};
 use crate::engine::PlayerView;
 use empire_contracts::generated::{CaptureMechanic, DiplomaticStance, EntityKind, SimCommand};
+use std::collections::BTreeSet;
 
 impl Campaign {
     /// The field deputy only sees opponents marked Enemy in visible_enemies. A repelled raid
@@ -10,6 +11,7 @@ impl Campaign {
         &mut self,
         view: &PlayerView,
         rule: &CaptureMechanic,
+        field: &BTreeSet<u32>,
         commands: &mut Vec<SimCommand>,
     ) {
         use empire_contracts::generated::DesktopHudCaptiveStatus;
@@ -52,6 +54,7 @@ impl Campaign {
                 h.hp > 0
                     && h.garrisoned_in_id.is_none()
                     && rule.captor_def_ids.contains(&h.def_id)
+                    && !field.contains(&h.id)
                     && !hud
                         .captives
                         .iter()
@@ -79,6 +82,7 @@ impl Campaign {
                 let seat = view.other_players.iter().find(|p| {
                     p.player_id == e.owner_id
                         && !p.defeated
+                        && !p.has_truce
                         && p.team != view.team
                         && p.overlord_id.is_none()
                         && p.our_stance != DiplomaticStance::Ally

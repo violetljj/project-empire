@@ -1,3 +1,7 @@
+mod exits;
+#[cfg(test)]
+mod tests;
+
 use empire_contracts::generated::{
     AgeId, EntityDef, MercenaryOffer, ResourceType, SimCommand, SimCommandMarketTradeAction,
 };
@@ -117,10 +121,6 @@ pub(super) fn hire(sites: &Sites) -> Option<SimCommand> {
     let rule = sites.city.rules.as_ref()?.mercenary.as_ref()?;
     let quotes = sites.city.mechanics.as_ref()?.mercenary.as_ref()?;
     let view = sites.view;
-    let market = view
-        .own_entities
-        .iter()
-        .find(|e| e.hp > 0 && e.is_complete && e.def_id == rule.market_def_id)?;
     if !need_troops(sites) {
         return None;
     }
@@ -133,10 +133,13 @@ pub(super) fn hire(sites: &Sites) -> Option<SimCommand> {
                 && company_population(sites, offer).is_some_and(|cost| cost <= available)
         })
         .min_by_key(|offer| (offer.gold_cost, &offer.id))?;
+    // A rotation is shared by all markets. Only inspect streets once an
+    // actual company has a buyer, beds and the gold to pay for it.
+    let building_id = exits::choose(sites, &rule.market_def_id, offer)?;
     Some(SimCommand::HireMercenaries {
         player_id: view.player_id,
         queued: None,
-        building_id: market.id,
+        building_id,
         offer_id: offer.id.clone(),
         round: quotes.round,
     })

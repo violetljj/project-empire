@@ -2,6 +2,8 @@ mod dispatch;
 mod market;
 mod public;
 mod public_path;
+#[cfg(test)]
+mod tests;
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -12,7 +14,7 @@ use empire_contracts::generated::{
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    economy::contains,
+    economy::{contains, is_trade_origin},
     engine::{PlayerView, VisibleEntityView},
 };
 
@@ -116,7 +118,7 @@ impl Routes {
         let home: Vec<_> = view
             .own_entities
             .iter()
-            .filter(|actor| live(actor) && tagged(view, &actor.def_id, "market"))
+            .filter(|actor| live(actor) && origin(view, actor))
             .collect();
         let regions = view.regions.as_deref().unwrap_or_default();
         if self
@@ -128,7 +130,7 @@ impl Routes {
             self.passage = None;
             self.carts.clear();
             self.next_survey = view.tick;
-            self.watch = Watch::default();
+            self.watch.clear_assignments();
             self.staging = None;
             self.failed_lookouts.clear();
         }
@@ -172,7 +174,7 @@ impl Routes {
             if let Some(alternative) = road::find(view, regions, Some(&previous.regions)) {
                 self.lane = Some(alternative);
                 self.carts.clear();
-                self.watch = Watch::default();
+                self.watch.clear_assignments();
                 self.staging = None;
             }
         }
@@ -204,9 +206,7 @@ impl Routes {
             })
         };
         let reachable = |source: &VisibleEntityView, remote: &VisibleEntityView| {
-            remote.owner_id != view.player_id
-                || view.resolved_defs.get(&remote.def_id).is_some_and(domestic)
-                || connected(source.id, remote.id)
+            public::partner(view, remote) || connected(source.id, remote.id)
         };
         let quality = |source: &VisibleEntityView, remote: &VisibleEntityView| {
             if !reachable(source, remote) {
@@ -245,20 +245,14 @@ impl Routes {
             .chain(&view.allied_entities)
             .chain(&view.visible_objectives)
             .filter(|actor| {
-                if !live(actor) {
-                    return false;
-                }
-                let Some(def) = view.resolved_defs.get(&actor.def_id) else {
-                    return false;
-                };
-                if actor.owner_id == view.player_id {
-                    domestic(def)
-                        || networks.iter().any(|group| {
-                            group.entity_ids.len() > 1 && group.entity_ids.contains(&actor.id)
-                        })
-                } else {
-                    public::partner(view, actor)
-                }
+                live(actor)
+                    && (public::partner(view, actor)
+                        || actor.owner_id == view.player_id
+                            && !networks.is_empty()
+                            && origin(view, actor)
+                            && networks.iter().any(|group| {
+                                group.entity_ids.len() > 1 && group.entity_ids.contains(&actor.id)
+                            }))
             })
             .collect();
         let cart = |actor: &VisibleEntityView| live(actor) && tagged(view, &actor.def_id, "trade");
@@ -275,6 +269,12 @@ impl Routes {
                 && remotes.iter().any(|actor| actor.id == b)
         });
         let stopped = self.watch.review(view, lane, &mut self.carts, commands);
+        if supplemental && !stopped.is_empty() {
+            // Let the fallback move land. On the next beat, resurvey for a
+            // different depot instead of hiring a second cart for a bad road.
+            self.next_survey = view.tick;
+            return;
+        }
         let available = |a, b| !self.watch.tracks_failed_route(a, b);
         let mut used: BTreeSet<_> = self.carts.values().map(|&(a, b)| pair(a, b)).collect();
         self.staging = self.staging.take().filter(|stage| {
@@ -416,22 +416,7 @@ impl Routes {
                 if !market.production_queue.is_empty() {
                     return None;
                 }
-                let producer = view
-                    .resolved_defs
-                    .get(&market.def_id)?
-                    .production
-                    .as_ref()?;
-                let caravan = producer.trainable_ids.iter().find_map(|id| {
-                    let def = view.resolved_defs.get(id)?;
-                    (tagged(view, id, "trade")
-                        && def.age as u8 <= view.age as u8
-                        && view.population + def.population_cost <= view.population_cap
-                        && def
-                            .cost
-                            .as_ref()
-                            .is_some_and(|cost| contains(&view.resources, cost)))
-                    .then_some(def)
-                })?;
+                let caravan = caravan_for(view, &market.def_id, &view.resources, true)?;
                 let score = remotes
                     .iter()
                     .filter(|remote| {
@@ -457,6 +442,27 @@ impl Routes {
             });
         }
     }
+}
+
+fn caravan_for<'a>(
+    view: &'a PlayerView,
+    market: &str,
+    funds: &ResourceBundle,
+    hiring: bool,
+) -> Option<&'a EntityDef> {
+    let producer = view.resolved_defs.get(market)?.production.as_ref()?;
+    producer.trainable_ids.iter().find_map(|id| {
+        let def = view.resolved_defs.get(id)?;
+        (tagged(view, id, "trade")
+            && def.age as u8 <= view.age as u8
+            && view
+                .desktop_city
+                .as_ref()
+                .is_none_or(|city| !city.blocked.contains(id))
+            && (!hiring || view.population + def.population_cost <= view.population_cap)
+            && def.cost.as_ref().is_some_and(|cost| contains(funds, cost)))
+        .then_some(def)
+    })
 }
 
 fn unlock_market(
@@ -502,6 +508,12 @@ fn unlock_market(
 
 fn live(actor: &VisibleEntityView) -> bool {
     actor.hp > 0 && actor.is_complete && actor.garrisoned_in_id.is_none()
+}
+
+fn origin(view: &PlayerView, actor: &VisibleEntityView) -> bool {
+    view.resolved_defs
+        .get(&actor.def_id)
+        .is_some_and(is_trade_origin)
 }
 
 fn commercial_networks(view: &PlayerView) -> &[empire_contracts::generated::DesktopHudNetwork] {

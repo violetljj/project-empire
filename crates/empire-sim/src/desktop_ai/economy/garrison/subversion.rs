@@ -115,12 +115,48 @@ impl Treasury {
         view: &PlayerView,
         offers: &DesktopHudSubvert,
         rule: &SubvertMechanic,
+        prior: &[SimCommand],
     ) -> Option<SimCommand> {
+        // Quotes precede this seat's diplomatic reply. Accepting terms ends
+        // hostilities before a purchase executes, including with vassals.
+        let settled: Vec<_> = prior
+            .iter()
+            .filter_map(|order| {
+                let SimCommand::RespondTerms {
+                    offer_id,
+                    accept: true,
+                    ..
+                } = order
+                else {
+                    return None;
+                };
+                view.incoming_offers
+                    .iter()
+                    .find(|o| o.id == *offer_id)
+                    .map(|o| o.from_player_id)
+            })
+            .collect();
+        let superseded = |q: &DesktopHudSubvertQuote| {
+            !settled.is_empty()
+                && matches!(q.mode, SubvertMode::Defect | SubvertMode::Truce)
+                && view
+                    .visible_enemies
+                    .iter()
+                    .chain(&view.neutral_entities)
+                    .find(|e| Some(e.id) == q.target_entity_id)
+                    .is_some_and(|e| {
+                        settled.contains(&e.owner_id)
+                            || view.other_players.iter().any(|p| {
+                                p.player_id == e.owner_id
+                                    && p.overlord_id.is_some_and(|lord| settled.contains(&lord))
+                            })
+                    })
+        };
         let affordable = || {
             offers
                 .quotes
                 .iter()
-                .filter(|q| q.gold_cost <= view.resources.gold)
+                .filter(|q| q.gold_cost <= view.resources.gold && !superseded(q))
         };
         // Each diplomacy beat may be the last chance to buy a surviving company.
         // Only the simulator's current legal offer can identify a remnant or a mercenary.
@@ -191,13 +227,54 @@ mod tests {
         let city = view.desktop_city.as_ref().unwrap();
         let offers = city.mechanics.as_ref().unwrap().subvert.as_ref().unwrap();
         let rule = city.rules.as_ref().unwrap().subvert.as_ref().unwrap();
-        match ai.order(&view, offers, rule)? {
+        match ai.order(&view, offers, rule, &[])? {
             SimCommand::Subvert {
                 mode,
                 target_entity_id: Some(id),
                 ..
             } => Some((mode, id)),
             other => panic!("unexpected purchase: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn accepting_terms_supersedes_a_hostile_purchase_but_rejecting_them_does_not() {
+        use empire_contracts::generated::{DiplomaticOffer, TermsKind};
+        let mut engine = opening_with_rival("subvert", true);
+        let merc = place_for(&mut engine, "militia", 1, 20, 19);
+        let w = engine.world_mut();
+        crate::mechanics::subvert::record_hires(w, &[merc]);
+        let p = w.players.get_mut(&0).unwrap();
+        p.diplomacy.insert(1, DiplomaticStance::Enemy);
+        p.resources.gold = 1_000;
+        w.update_fog();
+        let mut view = w.desktop_player_view(0).unwrap();
+        view.incoming_offers.push(DiplomaticOffer {
+            id: 7,
+            from_player_id: 1,
+            to_player_id: 0,
+            subject_id: 1,
+            kind: TermsKind::Peace,
+            tribute: None,
+            tribute_rate_pct: None,
+            regional_terms: None,
+            expires_tick: 600,
+        });
+        let mut defense = super::super::Defense::default();
+        for accept in [true, false] {
+            let mut orders = vec![SimCommand::RespondTerms {
+                player_id: 0,
+                queued: None,
+                offer_id: 7,
+                accept,
+            }];
+            defense.orders(&view, false, true, &mut orders);
+            let bought = orders.iter().any(|c| {
+                matches!(c, SimCommand::Subvert {
+                mode: SubvertMode::Defect, target_entity_id: Some(id), ..
+            } if *id == merc)
+            });
+            assert_eq!(bought, !accept);
         }
     }
 

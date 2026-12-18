@@ -164,6 +164,7 @@ impl EngineRunner {
         let engine = Engine::from_save(registry, saved.engine)?;
         let mut runner = Self::new(engine, saved.viewer);
         runner.last_seen = saved.last_seen;
+        runner.last_seen.restore_plots(runner.engine.world());
         runner.scheduled_commands = saved.scheduled_commands;
         runner
             .trained

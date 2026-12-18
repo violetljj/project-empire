@@ -10,11 +10,17 @@ use crate::desktop_ai::economy::placement::Plot;
 #[cfg(test)]
 mod tests;
 
-fn midpoint(plot: Plot) -> (i32, i32) {
-    (
-        plot.x * 1000 + plot.width * 500,
-        plot.y * 1000 + plot.height * 500,
-    )
+fn in_range(x: i32, y: i32, anchor: &VisibleEntityView, radius: i32) -> bool {
+    i64::from(x - anchor.x).pow(2) + i64::from(y - anchor.y).pow(2) <= i64::from(radius).pow(2)
+}
+
+// A narrow, winding lane is fine. A sealed pocket isn't: builders and
+// later the regular crew need at least one visible street edge.
+fn street(sites: &Sites, p: Plot) -> bool {
+    (p.x..p.x + p.width)
+        .any(|x| sites.open_street(x, p.y - 1) || sites.open_street(x, p.y + p.height))
+        || (p.y..p.y + p.height)
+            .any(|y| sites.open_street(p.x - 1, y) || sites.open_street(p.x + p.width, y))
 }
 
 fn near_lane(plot: Plot, town: &VisibleEntityView, workplace: &VisibleEntityView) -> bool {
@@ -91,21 +97,29 @@ pub(in crate::desktop_ai::economy) fn build(
         .pastures
         .iter()
         .find(|r| r.pasture_def_id == def.id || r.slaughter_site_def_ids.contains(&def.id));
-    let partner = recipe.and_then(|r| {
-        let butcher = r.slaughter_site_def_ids.contains(&def.id);
-        let anchor = own.iter().find(|e| {
-            e.hp > 0
-                && if butcher {
-                    e.def_id == r.pasture_def_id
-                } else {
-                    r.slaughter_site_def_ids.contains(&e.def_id)
-                }
-        })?;
-        Some((anchor, r.capture_radius_milli, butcher))
-    });
-    let origin = partner
-        .filter(|p| p.2)
-        .map_or_else(|| tile(center), |p| tile(p.0));
+    let mut partners = Vec::new();
+    if let Some(r) = recipe {
+        let shops = own
+            .iter()
+            .filter(|e| e.hp > 0 && r.slaughter_site_def_ids.contains(&e.def_id));
+        if r.slaughter_site_def_ids.contains(&def.id) {
+            // Include foundations in coverage. A stopped or unfinished post
+            // needs a worker, not another building on the same pasture.
+            partners.extend(own.iter().filter(|e| {
+                e.hp > 0
+                    && e.is_complete
+                    && e.def_id == r.pasture_def_id
+                    && !shops
+                        .clone()
+                        .any(|shop| in_range(e.x, e.y, shop, r.capture_radius_milli))
+            }));
+            if partners.is_empty() {
+                return None;
+            }
+        } else {
+            partners.extend(shops);
+        }
+    }
     let mut town = Plot::new(0, 0, sites.view.resolved_defs.get(&center.def_id)?);
     town.x = (center.x - town.width * 500).div_euclid(1000);
     town.y = (center.y - town.height * 500).div_euclid(1000);
@@ -124,16 +138,31 @@ pub(in crate::desktop_ai::economy) fn build(
             && !lanes.iter().any(|work| near_lane(p, center, work))
             && approach(sites, def, p, town)
     };
-    let paired = partner.and_then(|(anchor, radius, _)| {
-        sites.find_matching(def, origin, rings.clone(), true, |p| {
-            let (x, y) = midpoint(p);
-            i64::from(x - anchor.x).pow(2) + i64::from(y - anchor.y).pow(2)
-                <= i64::from(radius).pow(2)
-                && clear(p)
-        })
-    });
-    paired
-        .or_else(|| sites.find_matching(def, origin, rings.clone(), true, clear))
+    if let Some(r) = recipe.filter(|_| !partners.is_empty()) {
+        // Leave room for births on the far side of the yard. Relax the
+        // verge and straight route before using the outer capture ring.
+        let reach = r.capture_radius_milli;
+        let close = reach * 2 / 3;
+        for (radius, ideal) in [(close, true), (close, false), (reach, false)] {
+            for anchor in &partners {
+                let order = sites.build_within_matching(def, anchor, (radius + 999) / 1000, |p| {
+                    let (x, y) = (p.x * 1000 + p.width * 500, p.y * 1000 + p.height * 500);
+                    in_range(x, y, anchor, radius)
+                        && if ideal { clear(p) } else { street(sites, p) }
+                });
+                if order.is_some() {
+                    return order;
+                }
+            }
+        }
+        if r.slaughter_site_def_ids.contains(&def.id) {
+            // A remote butcher solves nothing and would be requested again.
+            return None;
+        }
+    }
+    let origin = tile(center);
+    sites
+        .find_matching(def, origin, rings.clone(), true, clear)
         .or_else(|| sites.find(def, origin, *rings.start(), *rings.end(), true))
         .map(|p| sites.order(def, p))
 }

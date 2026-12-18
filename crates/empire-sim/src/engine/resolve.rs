@@ -169,6 +169,7 @@ impl World {
             add(t)
         }
         let mut defs = self.base_defs.clone();
+        super::plots::resolve(self, pid, &mut defs)?;
         let mut build_power = std::collections::BTreeMap::new();
         for d in defs.values_mut() {
             if let Some(city) = &self.residents
@@ -197,7 +198,12 @@ impl World {
             for (&base_index, sizes) in variants {
                 let base = &defs[&self.indexed_definitions[base_index as usize].id];
                 for (&(x, y), &mut index) in sizes {
-                    if let Some(v) = super::span::variant(base, x, y) {
+                    if let Some(v) = super::plots::recorded_variant(
+                        base,
+                        &self.indexed_definitions[base_index as usize],
+                        x,
+                        y,
+                    ) {
                         self.indexed_definitions[index as usize] = v;
                     }
                 }

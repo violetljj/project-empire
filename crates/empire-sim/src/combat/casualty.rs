@@ -62,6 +62,7 @@ pub(super) fn finish_casualty(world: &mut World, frame: &mut CombatFrame, hit: &
     let victim = world.entities.get(hit.target_id).expect("victim exists");
     let def = world.get_def_for_entity(victim);
     let (victim_owner, kind) = (victim.owner_id, def.kind);
+    let livestock = super::targeting::herd_stock(world, def);
     let wildlife = def
         .wildlife_behavior
         .as_ref()
@@ -146,7 +147,7 @@ pub(super) fn finish_casualty(world: &mut World, frame: &mut CombatFrame, hit: &
             });
         }
     }
-    if hostile {
+    if hostile && !livestock {
         crate::mechanics::fame::kill(world, hit.owner_id, hit.source_id, kind);
         if kind == EntityKind::Unit {
             for id in crate::mechanics::veterancy::award(world, hit.target_id, victim_owner) {
@@ -156,6 +157,15 @@ pub(super) fn finish_casualty(world: &mut World, frame: &mut CombatFrame, hit: &
     }
     frame.died(world, hit.target_id);
     world.recompute_populations();
+    if livestock {
+        // Denying a mount is not defeating a soldier. Keep any explicit
+        // economic reward in the pack, but never count this as a battle kill.
+        crate::mechanics::veterancy::clear_assists(world, hit.target_id);
+        if hostile {
+            crate::mechanics::plunder::record_kill(world, hit.owner_id, hit.target_id);
+        }
+        return;
+    }
     on_civ_kill(world, hit.owner_id, hit.target_id);
     if world.players.contains_key(&victim_owner) {
         let victim = world

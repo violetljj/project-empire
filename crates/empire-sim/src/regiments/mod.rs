@@ -1,10 +1,12 @@
 //! Desktop regiments preserve their identity when their standard bearer's entity dies.
 pub(crate) mod battle;
+pub(crate) mod cohesion;
 pub mod config;
 mod contact;
 pub mod forecast;
 mod orders;
 mod outlets;
+pub(crate) use outlets::{ROOM as OUTLET_ROOM, prefer_room_by};
 #[cfg(test)]
 mod tests;
 mod training;
@@ -26,8 +28,8 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     sync::Arc,
 };
+pub(crate) use training::{refill_site, reinforce_price, spawn as spawn_recruits, spawn_tiles};
 pub use training::{regiment_cost, spawn_trained, training_cost, training_population};
-pub(crate) use training::{spawn as spawn_recruits, spawn_tiles};
 
 pub struct Regiments {
     pub rules: Arc<RegimentRules>,
@@ -47,6 +49,8 @@ pub(crate) struct Regiment {
     pub stance: CombatStance,
     pub state: RegimentState,
     pub blocked_until: u32,
+    #[serde(default, skip_serializing_if = "cohesion::Cohesion::clear")]
+    cohesion: cohesion::Cohesion,
     #[serde(default)]
     refill_after_refit: u32,
     contact: Option<u32>,
@@ -77,6 +81,10 @@ fn living(e: &Entity) -> bool {
 }
 
 impl Regiment {
+    fn refit_pending(&self, tick: u32) -> bool {
+        self.refill_after_refit > tick
+    }
+
     pub(crate) fn living<'a>(&'a self, w: &'a World) -> impl Iterator<Item = &'a Entity> {
         self.members
             .iter()
@@ -151,6 +159,7 @@ impl Regiments {
                 stance,
                 state: RegimentState::Idle,
                 blocked_until: 0,
+                cohesion: cohesion::Cohesion::default(),
                 refill_after_refit: 0,
                 contact: None,
             },
@@ -183,6 +192,11 @@ impl Regiments {
             if let Some(first) = group.members.first().and_then(|&id| w.entities.get(id)) {
                 group.formation = first.formation;
                 group.stance = first.stance;
+                if !group.cohesion.clear()
+                    && let Some(rule) = &self.rules.cohesion
+                {
+                    group.recover(w, rule);
+                }
                 group.state = view::state(group, w, group.living(w));
                 true
             } else {
@@ -203,6 +217,7 @@ impl Regiments {
             h.write_int(r.stance as i32);
             h.write_int(r.state as i32);
             h.write_int(r.blocked_until as i32);
+            r.cohesion.write_hash(h);
             h.write_int(r.contact.map_or(-1, |id| id as i32));
             h.write_int(r.members.len() as i32);
             for &member in &r.members {

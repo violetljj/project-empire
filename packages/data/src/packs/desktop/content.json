@@ -5,7 +5,7 @@
   "dependencies": ["base"],
   "ruleset": "desktop_v1",
   "entities": [
-    {"id":"estate_manor","name":"Estate Manor","displayName":"庄园宅邸","kind":"building","age":"dark","tags":["building","economic"],"cost":{"food":0,"wood":100,"gold":0,"stone":25},"trainTicks":0,"buildTicks":1000,"populationCost":0,"populationProvided":0,"formationRank":10,"footprint":{"shape":"grid","tilesX":2,"tilesY":2,"passabilityMask":3,"blocksMovement":true,"isGate":false},"health":{"maxHp":550,"armorByClass":{"melee":0,"pierce":7,"building":0,"fire":0},"regenPerMinute":0},"prosperityPoints":4,"visionRadiusTiles":3,"visualAssetKey":"house"},
+    {"id":"estate_manor","name":"Estate Manor","displayName":"庄园宅邸","kind":"building","age":"dark","tags":["building","economic"],"cost":{"food":0,"wood":100,"gold":0,"stone":25},"trainTicks":0,"buildTicks":1000,"populationCost":0,"populationProvided":0,"formationRank":10,"footprint":{"shape":"grid","tilesX":2,"tilesY":2,"passabilityMask":3,"blocksMovement":true,"isGate":false},"health":{"maxHp":550,"armorByClass":{"melee":0,"pierce":7,"building":0,"fire":0},"regenPerMinute":0},"prosperityPoints":4,"visionRadiusTiles":6,"visualAssetKey":"house"},
     {"id":"steppe_pasture","name":"Pasture","displayName":"牧场","kind":"building","age":"dark","tags":["building","economic","pasture"],"cost":{"food":0,"wood":60,"gold":0,"stone":0},"trainTicks":0,"buildTicks":800,"populationCost":0,"populationProvided":0,"formationRank":10,"footprint":{"shape":"grid","tilesX":2,"tilesY":2,"passabilityMask":3,"blocksMovement":true,"isGate":false},"health":{"maxHp":550,"armorByClass":{"melee":0,"pierce":7,"building":0,"fire":0},"regenPerMinute":0},"prosperityPoints":0,"visionRadiusTiles":3,"visualAssetKey":"farm"},
     {"id":"steppe_slaughter_site","name":"Slaughter Site","displayName":"宰杀点","kind":"building","age":"dark","tags":["building","economic","drop_off"],"cost":{"food":0,"wood":50,"gold":0,"stone":0},"trainTicks":0,"buildTicks":700,"populationCost":0,"populationProvided":0,"formationRank":10,"footprint":{"shape":"grid","tilesX":2,"tilesY":2,"passabilityMask":3,"blocksMovement":true,"isGate":false},"health":{"maxHp":600,"armorByClass":{"melee":0,"pierce":7,"building":0,"fire":0},"regenPerMinute":0},"dropOffResources":["food"],"prosperityPoints":0,"visionRadiusTiles":6,"visualAssetKey":"mill"},
     {"id":"aegis_hospital","name":"Order Hospital","displayName":"修道会医院","kind":"building","age":"castle","tags":["building","religious"],"cost":{"food":0,"wood":175,"gold":0,"stone":0},"trainTicks":0,"buildTicks":6800,"populationCost":0,"populationProvided":0,"formationRank":10,"footprint":{"shape":"grid","tilesX":3,"tilesY":3,"passabilityMask":3,"blocksMovement":true,"isGate":false},"health":{"maxHp":2100,"armorByClass":{"melee":2,"pierce":9,"building":0,"fire":0},"regenPerMinute":0},"production":{"trainableIds":["monk","hospitaller_standard","royal_longbowman"],"researchableIds":["m21_hospital_stations","herbal_medicine","illumination","theocracy_tithe"],"canAdvanceAge":false},"prosperityPoints":4,"visionRadiusTiles":6,"visualAssetKey":"monastery"},
@@ -63,6 +63,7 @@
         "residentDefId": "villager",
         "militiaDefId": "militia",
         "houseTag": "house",
+        "companyHousingTag": "military",
         "townCenterTag": "town_center",
         "marketTag": "market",
         "protectionTags": ["town_center", "outpost", "tower", "wall"],
@@ -74,6 +75,7 @@
         "protectionRadiusMilli": 11000,
         "threatRadiusMilli": 9000,
         "shelterSearchRadiusMilli": 18000,
+        "shelterReleaseRadiusMilli": 11000,
         "shelterScanTicks": 10,
         "shelterCalmTicks": 100,
         "settlementScanTicks": 10,
@@ -81,6 +83,7 @@
         "idleWalk": {"radiusTiles": 4, "restMinTicks": 50, "restMaxTicks": 150},
         "birthPacing": {
           "reserve": 3,
+          "jobsPerHelper": 8,
           "calmTicks": 400,
           "slowdowns": [{"surplus": 4, "factorPermille": 10250}, {"surplus": 7, "factorPermille": 12000}]
         },
@@ -117,6 +120,8 @@
         "reinforceTags": ["barracks"],
         "spawnSearchRadiusTiles": 6,
         "chargeBlockTicks": 50,
+        "cohesion": { "windowTicks": 120, "warningTicks": 48, "routTicks": 64,
+                      "fallbackMilli": 4600, "rallyMilli": 900 },
         "braceAngleMilliDeg": 60000,
         "braceReachMilli": 2400,
         "blockedStrengthPermille": 600,
@@ -201,6 +206,7 @@
       "params": {
         "captureTicks": 120,
         "captureRadiusTiles": 6,
+        "inwardMuster": true,
         "reclaimPermille": 333,
         "occupiedValuePermille": 500,
         "reinforceOwnedRegionOnly": true,
@@ -211,10 +217,19 @@
         "tributeGold": 30,
         "tributeIntervalTicks": 400,
         "hegemony": {
-          "_comment": "经济需守住一条跨区商路，四种库存合计一万四，并连续维持两分钟。外交需本国与藩属实控至少 42.8% 的地区（七个地区需实控三个），连续维持 22 分钟。每秒 20 tick。",
+          "_comment": "经济需守住一条跨区商路，四种库存合计一万四，并连续维持两分钟。外交需本国与藩属实控至少 42.8% 的地区并领先所有异队宗主十四分钟；扳平等速回退，落后或失去门槛双倍回退。42 分钟后仅领先方的积累加倍。每秒 20 tick。",
           "economy": { "minGuardedTradeRoutes": 1, "minWealth": 14000, "holdTicks": 2400 },
           "minRegionPermille": 428,
-          "diplomaticHoldTicks": 26400
+          "diplomaticHoldTicks": 16800,
+          "diplomaticLeadDecay": 2,
+          "diplomaticCouncilTick": 50400
+        },
+        "snapshotOverrides": {
+          "m24": {
+            "inwardMuster": false, "wildGuardRadiusTiles": null,
+            "hegemony": {"diplomaticHoldTicks": 26400, "diplomaticLeadDecay": null, "diplomaticCouncilTick": null}
+          },
+          "desktop-25": {"hegemony": {"diplomaticCouncilTick": null}}
         },
         "maps": {
           "hegemony_review": {
@@ -232,7 +247,16 @@
               }
             }
           },
+          "twin_river_crossings": {
+            "pairedLakeCaptures": ["upper_bay", "lower_bay"]
+          },
           "blackwood_pass": {
+            "sites": [{
+              "id": "timber_yard", "kind": "market",
+              "candidates": [{ "x": 0.13, "y": 0.515 }], "radiusTiles": 6,
+              "regionValue": "neutral_city",
+              "contents": [{ "defId": "neutral_market", "count": { "min": 1, "max": 1 } }]
+            }],
             "regions": {
               "home": ["西北林地", "东南林地"],
               "home_west": ["西杉林地", "东杉林地"],
@@ -246,6 +270,7 @@
               "sacred_centre": "sacred_site",
               "meadow_sheep": "core_resource"
             },
+            "wildGuardRadiusTiles": 8,
             "siteBlockers": {"trail_boar": "wild_beasts"}
           }
         }
@@ -266,9 +291,10 @@
           "aegis_kingdom": {
             "exclusiveEntities": ["estate_manor","aegis_hospital"],
             "mechanics": {
+              "buildingPlots": [{"buildingDefId":"barracks","tilesX":4,"tilesY":3},{"buildingDefId":"market","tilesX":3,"tilesY":3,"arcadeWidth":4}],
               "ageProgress": {"transitions":[{"targetAge":"feudal","threshold":300,"sources":[{"kind":"prosperity","maxPoints":1000}]},{"targetAge":"castle","threshold":520,"sources":[{"kind":"prosperity","maxPoints":1000}]},{"targetAge":"imperial","threshold":800,"sources":[{"kind":"prosperity","maxPoints":1000}]}]},
               "estate": {"manorDefId":"estate_manor","beneficiaryDefIds":["farm"],"radiusTiles":6,"gatherBonusBps":2500,"tithe":{"collectorDefId":"chapter_house","sourceResource":"food","targetResource":"gold","shareBps":800}},
-              "influence": {"anchors":[{"buildingDefId":"town_center","radiusTiles":13},{"buildingDefId":"estate_manor","radiusTiles":9},{"buildingDefId":"castle","radiusTiles":13}],"exemptBuildingDefIds":[]},
+              "influence": {"anchors":[{"buildingDefId":"town_center","radiusTiles":13},{"buildingDefId":"estate_manor","radiusTiles":9},{"buildingDefId":"market","radiusTiles":7},{"buildingDefId":"outpost","radiusTiles":6},{"buildingDefId":"castle","radiusTiles":13}],"exemptBuildingDefIds":[]},
               "ageBranch": {"transitions":[{"targetAge":"castle","choices":[{"id":"knightly_order","displayName":"骑士团","unlockEntityDefIds":["templar_paladin","jousting_arena"],"unlockTechIds":["chain_barding","ut_heavy_barding","ut_estate_lances"]},{"id":"monastic_order","displayName":"修道会","unlockEntityDefIds":["royal_longbowman","aegis_hospital"],"unlockTechIds":["sanctity","monastic_chronicles","sanctuary_alms"]}]}]}
             }
           },
@@ -277,6 +303,7 @@
             "disabledEntities": ["farm","mill","stone_wall","stone_gate","keep_tower"],
             "livestockCosts": {"scout_cavalry":{"livestockDefId":"steppe_herd_horse","count":1},"knight":{"livestockDefId":"steppe_herd_horse","count":1},"cavalry_archer":{"livestockDefId":"steppe_herd_horse","count":1},"templar_paladin":{"livestockDefId":"steppe_herd_horse","count":1},"steppe_mangudai":{"livestockDefId":"steppe_herd_horse","count":1},"cataphract":{"livestockDefId":"steppe_herd_horse","count":1},"nomad_horse_archer":{"livestockDefId":"steppe_herd_horse","count":1},"hussar_raider":{"livestockDefId":"steppe_herd_horse","count":1},"carbine_dragoon":{"livestockDefId":"steppe_herd_horse","count":1}},
             "mechanics": {
+              "buildingPlots": [{"buildingDefId":"barracks","tilesX":4,"tilesY":3},{"buildingDefId":"market","tilesX":3,"tilesY":3,"arcadeWidth":4}],
               "ageProgress": {"transitions":[{"targetAge":"feudal","threshold":120,"sources":[{"kind":"plunder","maxPoints":30},{"kind":"food","maxPoints":90}]},{"targetAge":"castle","threshold":210,"sources":[{"kind":"plunder","maxPoints":50},{"kind":"food","maxPoints":160}]},{"targetAge":"imperial","threshold":540,"sources":[{"kind":"plunder","maxPoints":140},{"kind":"food","maxPoints":400}]}]},
               "herd": {"pastures":[{"pastureDefId":"steppe_pasture","livestockDefId":"steppe_herd_sheep","capacity":5,"birthIntervalTicks":220,"slaughterSiteDefIds":["steppe_slaughter_site"],"slaughterTicks":100,"foodPerAnimal":60,"captureRadiusMilli":6000},{"pastureDefId":"steppe_pasture","livestockDefId":"steppe_herd_horse","capacity":8,"birthIntervalTicks":300,"slaughterSiteDefIds":["steppe_slaughter_site"],"slaughterTicks":100,"foodPerAnimal":45,"captureRadiusMilli":6000}]},
               "plunder": {"rewards":[{"trigger":"raid_resource","targetDefIds":["farm","lumber_camp","mining_camp","mill","steppe_pasture"],"amount":15,"perTargetCooldownTicks":160},{"trigger":"kill_unit","targetDefIds":["villager","militia","spearman","archer","scout_cavalry","knight"],"amount":12,"perTargetCooldownTicks":0},{"trigger":"destroy_building","targetDefIds":["house","farm","market","estate_manor","lumber_camp","mining_camp","barracks","town_center"],"amount":35,"perTargetCooldownTicks":0}],"ageCosts":[{"targetAge":"feudal","plunder":30,"resources":{"food":90,"wood":0,"gold":0,"stone":0}},{"targetAge":"castle","plunder":50,"resources":{"food":160,"wood":0,"gold":0,"stone":0}},{"targetAge":"imperial","plunder":140,"resources":{"food":400,"wood":0,"gold":0,"stone":0}}]},
@@ -286,6 +313,7 @@
           "xuanyao_dynasty": {
             "exclusiveEntities": ["ward_workshop","ward_drill","ward_arsenal","ward_official"],
             "mechanics": {
+              "buildingPlots": [{"buildingDefId":"barracks","tilesX":4,"tilesY":3},{"buildingDefId":"market","tilesX":3,"tilesY":3,"arcadeWidth":4}],
               "ward": {"gridSizeTiles":12,"snapStepTiles":2,"combinations":[{"id":"artisan_quarter","requiredTags":["house","ward_workshop","market"],"gatherBonusBps":2500,"productionBonusBps":0},{"id":"garrison_quarter","requiredTags":["barracks","ward_drill","ward_arsenal"],"gatherBonusBps":0,"productionBonusBps":2000}],"officialDefId":"ward_official","taxIntervalTicks":400,"taxPerBuilding":4,"taxPerCombination":12},
               "network": {"buildingTags":["outpost","tower"],"linkRadiusTiles":8,"sharedVision":true,"visionPerNodeTiles":1,"tradeBonusPerNodeBps":0},
               "ageProgress": {"transitions":[{"targetAge":"feudal","threshold":300,"sources":[{"kind":"prosperity","maxPoints":1000}]},{"targetAge":"castle","threshold":520,"sources":[{"kind":"prosperity","maxPoints":1000}]},{"targetAge":"imperial","threshold":780,"sources":[{"kind":"prosperity","maxPoints":1000}]}]},
@@ -296,6 +324,7 @@
             "exclusiveEntities": ["oasis_well"],
             "disabledEntities": ["militia","spearman","scout_cavalry","knight","cavalry_archer","battering_ram","mangonel","springald","bombard_cannon","trebuchet","hand_cannoneer","petard","shield_swordsman","halberdier","hussar_raider","organ_gun","pavise_warden","carbine_dragoon","field_pioneer"],
             "mechanics": {
+              "buildingPlots": [{"buildingDefId":"barracks","tilesX":4,"tilesY":3},{"buildingDefId":"market","tilesX":3,"tilesY":3,"arcadeWidth":4}],
               "influence": {"anchors":[{"buildingDefId":"oasis_well","radiusTiles":13}],"terrainAnchors":[{"terrain":"shallow_water","radiusTiles":9},{"terrain":"deep_water","radiusTiles":9}],"exemptBuildingDefIds":["oasis_well"]},
               "network": {"buildingTags":["market"],"linkRadiusTiles":18,"sharedVision":false,"visionPerNodeTiles":0,"tradeBonusPerNodeBps":800},
               "mercenary": {"marketDefId":"market","refreshTicks":1200,"offerCount":3,"pool":[{"id":"pike_screen","goldCost":135,"units":[{"unitDefId":"spearman","count":3}]},{"id":"caravan_escort","goldCost":155,"units":[{"unitDefId":"shield_swordsman","count":1},{"unitDefId":"skirmisher","count":2}]},{"id":"mounted_patrol","goldCost":170,"units":[{"unitDefId":"scout_cavalry","count":2}]},{"id":"crossbow_company","goldCost":185,"units":[{"unitDefId":"heavy_crossbowman","count":2},{"unitDefId":"spearman","count":1}]},{"id":"siege_escort","goldCost":260,"units":[{"unitDefId":"battering_ram","count":1},{"unitDefId":"shield_swordsman","count":1}]}]},
@@ -306,6 +335,7 @@
             "exclusiveEntities": ["saga_champion"],
             "disabledEntities": ["market","stable","scout_cavalry","hussar_raider","trade_cart"],
             "mechanics": {
+              "buildingPlots": [{"buildingDefId":"barracks","tilesX":3,"tilesY":4},{"buildingDefId":"market","tilesX":3,"tilesY":3,"arcadeWidth":4},{"buildingDefId":"mead_hall","tilesX":3,"tilesY":3,"arcadeWidth":4}],
               "influence": {"anchors":[{"buildingDefId":"town_center","radiusTiles":15},{"buildingDefId":"mead_hall","radiusTiles":12}],"exemptBuildingDefIds":["barracks","mead_hall","outpost","watch_tower","keep_tower","dock"]},
               "ageProgress": {"transitions":[{"targetAge":"feudal","threshold":12,"sources":[{"kind":"fame","maxPoints":12}]},{"targetAge":"castle","threshold":40,"sources":[{"kind":"fame","maxPoints":40}]},{"targetAge":"imperial","threshold":90,"sources":[{"kind":"fame","maxPoints":90}]}]},
               "fame": {"unitKillPoints":10,"buildingKillPoints":20,"raidPoints":8,"raidTargetTags":["economic","house","barracks"],"raidCooldownTicks":300,"heroDeedPoints":12,"heroDefId":"saga_champion","heroFameCost":22},
@@ -317,6 +347,7 @@
             "exclusiveEntities": ["solar_captive_laborer"],
             "disabledEntities": ["hussar_raider","cavalry_archer","scout_cavalry"],
             "mechanics": {
+              "buildingPlots": [{"buildingDefId":"barracks","tilesX":4,"tilesY":3},{"buildingDefId":"market","tilesX":3,"tilesY":3,"arcadeWidth":4}],
               "capture": {"captorDefIds":["eagle_scout","jaguar_warrior"],"immuneTags":["cavalry","camel","naval","siege","hero","animal","livestock","wildlife","ore_cart","wagon","trade","official"],"hpThresholdBps":2000,"altarDefIds":["sun_pyramid"],"rescueRadiusMilli":1500,"resourceReward":{"food":70,"wood":0,"gold":45,"stone":35},"laborerDefId":"solar_captive_laborer"},
               "solarCycle": {"phases":[{"id":"dawn","durationTicks":600,"tributeDurationBps":10000},{"id":"noon","durationTicks":600,"tributeDurationBps":7000},{"id":"dusk","durationTicks":600,"tributeDurationBps":11000},{"id":"night","durationTicks":600,"tributeDurationBps":14000}]},
               "terrace": {"buildingDefIds":["farm"],"slopeBonusBps":2500},
@@ -326,6 +357,7 @@
           "aurelian_empire": {
             "exclusiveEntities": ["theme_barracks","olive_estate","terraced_vineyard"],
             "mechanics": {
+              "buildingPlots": [{"buildingDefId":"barracks","tilesX":3,"tilesY":4},{"buildingDefId":"market","tilesX":3,"tilesY":3,"arcadeWidth":4}],
               "subvert": {"baseGold":50,"goldPerUnit":15,"valueBps":3500,"diplomaticGold":420,"truceTicks":600,"mercenaryTags":["mercenary"],"neutralBuildingTags":["neutral_market"]},
               "district": {"buildingDefIds":["theme_barracks"],"unitDefId":"militia","unitCount":4,"radiusTiles":8,"costBps":5000,"outsideAttackBps":5000},
               "fortification": {"buildingTags":["wall","gate","tower"],"hpPctPerAge":15,"armorPerAge":1},
@@ -336,6 +368,7 @@
           "ironforge_guild": {
             "exclusiveEntities": ["guild_armory","bellows_foundry","timber_rail_depot","horse_ore_cart"],
             "mechanics": {
+              "buildingPlots": [{"buildingDefId":"barracks","tilesX":4,"tilesY":3},{"buildingDefId":"market","tilesX":3,"tilesY":3,"arcadeWidth":4}],
               "chain": {"foundryDefId":"bellows_foundry","armoryDefId":"guild_armory","orePerBatch":2,"woodPerBatch":3,"armsPerBatch":2,"batchTicks":240,"adjacencyBonusBps":2500,"unitCosts":[{"id":"hand_cannoneer_guard","arms":3},{"id":"organ_gun","arms":5},{"id":"bombard_cannon","arms":6}],"techCosts":[{"id":"powder_grading","arms":2},{"id":"ut_steel_gears","arms":4},{"id":"ut_furnace_gauges","arms":5}]},
               "rail": {"trackDefId":"timber_rail_depot","cartDefId":"horse_ore_cart","mineDefIds":["stone_mine","rich_stone_mine","gold_mine","rich_gold_mine"],"cargoCapacity":6,"linkRadiusTiles":1},
               "patent": {"pointsPerTech":4,"bonusPerPriorTech":2},

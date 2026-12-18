@@ -43,7 +43,7 @@ const permille = z.number().int().min(0).max(1_000);
 const entityId = z.number().int().positive().max(0xffff_ffff);
 
 const regimentId = z.number().int().positive().max(0x7fff_ffff);
-export const RegimentStateSchema = z.enum(['idle', 'moving', 'engaged', 'charging', 'braced', 'charge_blocked']);
+export const RegimentStateSchema = z.enum(['idle', 'moving', 'engaged', 'charging', 'braced', 'charge_blocked', 'wavering', 'withdrawing', 'routing']);
 export type RegimentState = z.infer<typeof RegimentStateSchema>;
 export const RegimentViewSchema = z.object({
   id: regimentId,
@@ -131,8 +131,20 @@ export const DesktopEntityStateSchema = z.object({
 });
 export type DesktopEntityState = z.infer<typeof DesktopEntityStateSchema>;
 
+/** A receipt for work actually credited by a paid return, never a distance estimate. */
+export const MarketReceiptSchema = z.object({
+  buildingId: entityId,
+  tick: cityCount,
+  advancedTicks: cityCount.positive(),
+  benefit: z.enum(['recovery', 'upgrade', 'tax']),
+});
+export type MarketReceipt = z.infer<typeof MarketReceiptSchema>;
+
 export const DesktopHudSelectionItemSchema = z.object({
   ...cityEntityFields,
+  marketReceipt: MarketReceiptSchema.optional(),
+  /** A mixed-use camp can support more people than it houses as resident families. */
+  populationSupport: cityCount.optional(),
   regimentId: regimentId.optional(),
   entityId,
   ownerId: z.number().int(),
@@ -264,6 +276,8 @@ export const HegemonyProgressSchema = z.object({
     /** Aggregate control credit in thousandths of a region, including vassals.
      * Older snapshots carried only the floored count below. */
     controlledRegionMilli: z.number().int().nonnegative().optional(),
+    /** Only the viewing seat's banked territorial lead; a receding lead is not a public deadline. */
+    heldTicks: z.number().int().nonnegative().optional(),
     controlledRegions: z.number().int().nonnegative(),
     totalRegions: z.number().int().positive(),
     thresholdMet: z.boolean(),
@@ -293,6 +307,7 @@ export type DesktopHudSaveSlot = z.infer<typeof DesktopHudSaveSlotSchema>;
 
 export const DesktopHudStateSchema = z.object({
   ...cityPlayerFields,
+  workforceTarget: cityCount.optional(),
   regiments: z.array(RegimentViewSchema).default([]),
   regions: z.array(RegionViewSchema).optional(),
   hegemonyProgress: HegemonyProgressSchema.optional(),

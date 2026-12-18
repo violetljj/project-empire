@@ -1,6 +1,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
+mod relief;
+
 use empire_contracts::generated::{FormationType, Vec2i};
 
 use super::clearance::tile_center;
@@ -126,6 +128,7 @@ fn free_berth(
     reserved: &[Reservation],
     mut field: Option<&mut FlowField>,
     retreat: &[ChokePassage],
+    from_start: bool,
 ) -> Option<Vec2i> {
     for gate in retreat {
         let limit = gate.entrance - gate.sign * profile.radius;
@@ -134,12 +137,12 @@ fn free_berth(
         }
     }
     let resolved = nav.resolve_goal(&requested, profile.mask, profile.team)?;
-    let mut available = |p: &Vec2i| -> Option<Vec2i> {
+    let mut available = |p: &Vec2i| {
         let candidate = standing_point(nav, p, profile)?;
-        if field
+        let distance = field
             .as_deref_mut()
-            .is_some_and(|f| f.distance(nav, &candidate) < 0)
-        {
+            .map_or(0, |f| f.distance(nav, &candidate));
+        if distance < 0 {
             return None;
         }
         if retreat
@@ -154,22 +157,33 @@ fn free_berth(
         }) {
             return None;
         }
-        Some(candidate)
+        Some((candidate, distance))
     };
-    if let Some(direct) = available(&resolved) {
+    if let Some((direct, _)) = available(&resolved) {
         return Some(direct);
     }
     let (tx, ty) = (milli_to_tile(resolved.x), milli_to_tile(resolved.y));
     for r in 1..=nav.width.max(nav.height) {
+        // Only visit the perimeter. When diverting around an island, prefer
+        // the cheapest approach on the first reachable ring, not its NW corner.
+        let mut best: Option<(Vec2i, i32)> = None;
         for dy in -r..=r {
-            for dx in -r..=r {
-                if dx.abs().max(dy.abs()) == r
-                    && nav.is_walkable(tx + dx, ty + dy, profile.mask, profile.team, None)
-                    && let Some(berth) = available(&tile_center(tx + dx, ty + dy))
+            let stride = if dy.abs() == r { 1 } else { 2 * r };
+            for dx in (-r..=r).step_by(stride as usize) {
+                if nav.is_walkable(tx + dx, ty + dy, profile.mask, profile.team, None)
+                    && let Some((berth, steps)) = available(&tile_center(tx + dx, ty + dy))
                 {
-                    return Some(berth);
+                    if !from_start {
+                        return Some(berth);
+                    }
+                    if best.as_ref().is_none_or(|(_, d)| steps < *d) {
+                        best = Some((berth, steps));
+                    }
                 }
             }
+        }
+        if let Some((berth, _)) = best {
+            return Some(berth);
         }
     }
     None
@@ -302,15 +316,10 @@ impl MarchPlanner {
                 reserved,
                 field.as_deref_mut(),
                 retreat,
+                false,
             );
-            let goal = berth.clone().unwrap_or(requested);
-            if let Some(berth) = &berth {
-                reserved.push(Reservation {
-                    point: berth.clone(),
-                    radius: profile.radius,
-                });
-            }
-            let order = MarchOrder {
+            let mut goal = berth.clone().unwrap_or(requested);
+            let mut order = MarchOrder {
                 serial,
                 group: Arc::clone(&group),
                 profile,
@@ -333,11 +342,33 @@ impl MarchPlanner {
                 previous.after_passage = Some((gate, Box::new(order)));
                 None
             } else {
+                let mut path = berth.as_ref().map_or_else(Vec::new, |b| {
+                    plan_route(nav, &u.position, b, profile, field)
+                });
+                if nav.street_traffic
+                    && path.is_empty()
+                    && berth.is_some()
+                    && let Some(route) = relief::outside(
+                        nav,
+                        &mut self.fields,
+                        &mut order,
+                        &u.position,
+                        reserved,
+                        retreat,
+                    )
+                {
+                    goal = order.goal.clone();
+                    path = route;
+                }
                 self.orders.insert(u.id, order);
-                Some(berth.map_or_else(Vec::new, |b| {
-                    plan_route(nav, &u.position, &b, profile, field)
-                }))
+                Some(path)
             };
+            if berth.is_some() {
+                reserved.push(Reservation {
+                    point: goal.clone(),
+                    radius: profile.radius,
+                });
+            }
             issued.push(MarchIssue {
                 id: u.id,
                 goal,
@@ -366,12 +397,16 @@ impl MarchPlanner {
         if let Some((_, next)) = order.after_passage.take() {
             *order = *next;
         }
-        Some(refresh_order(nav, &mut self.fields, order, pos))
+        self.refresh(nav, id, pos)
     }
 
     pub fn refresh(&mut self, nav: &NavGrid, id: u32, position: &Vec2i) -> Option<Vec<Vec2i>> {
         let order = self.orders.get_mut(&id)?;
-        Some(refresh_order(nav, &mut self.fields, order, position))
+        let path = refresh_order(nav, &mut self.fields, order, position);
+        if nav.street_traffic && path.is_empty() {
+            return self.divert(nav, id, position).or(Some(path));
+        }
+        Some(path)
     }
 
     pub fn keep_orders(&mut self, live: impl Fn(u32) -> bool) {

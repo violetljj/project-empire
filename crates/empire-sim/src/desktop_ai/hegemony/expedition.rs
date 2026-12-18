@@ -5,11 +5,13 @@ mod frontier;
 use std::collections::{BTreeMap, BTreeSet};
 
 use empire_contracts::generated::{
-    AgeId, EntityActionState, FormationType, SIM_TPS, SimCommand, Vec2i,
+    AgeId, CombatStance, EntityActionState, FormationType, RegimentState, SIM_TPS, SimCommand,
+    Vec2i,
 };
 use serde::{Deserialize, Serialize};
 
 use super::{
+    army::keep_unclaimed,
     objectives::{capture, distance, land_near, point},
     soldier, survey,
 };
@@ -99,7 +101,17 @@ impl Expedition {
         reserved: &BTreeSet<u32>,
         blockers: &[u32],
     ) {
-        if (view.age != AgeId::Imperial && !settle_frontier) || view.treaty_remaining_ticks > 0 {
+        if !self.members.is_disjoint(reserved) {
+            // A field or home-defence order takes effect on this beat, even
+            // between patrol reviews. Never filter it out with a stale claim.
+            self.stand_down();
+        }
+        if !view.military_delegated
+            || (view.age != AgeId::Imperial && !settle_frontier)
+            || view.treaty_remaining_ticks > 0
+            || super::army::threatened_town(view).is_some()
+        {
+            self.stand_down();
             return;
         }
         let review = view.tick >= self.next_review;
@@ -118,7 +130,7 @@ impl Expedition {
             None
         };
         if !self.members.is_empty() {
-            commands.retain_mut(|command| keep_others(command, &self.members));
+            commands.retain_mut(|command| keep_unclaimed(command, &self.members));
             // Keep ownership between reviews without resetting the same attack
             // every military beat and exhausting the seat's command budget.
             if !review {
@@ -141,6 +153,13 @@ impl Expedition {
                 })
                 .flatten();
             if let Some((_, target_entity_id)) = contact {
+                if view.own_entities.iter().any(|e| {
+                    self.members.contains(&e.id)
+                        && e.action == EntityActionState::Attacking
+                        && e.target_entity_id == Some(target_entity_id)
+                }) {
+                    return;
+                }
                 commands.push(SimCommand::AttackTarget {
                     player_id: view.player_id,
                     queued: None,
@@ -268,7 +287,11 @@ impl Expedition {
         let mut soldiers: Vec<_> = view
             .own_entities
             .iter()
-            .filter(|e| soldier(view, e) && !reserved.contains(&e.id))
+            .filter(|e| {
+                soldier(view, e)
+                    && !reserved.contains(&e.id)
+                    && !super::tagged(view, &e.def_id, "siege")
+            })
             .collect();
         soldiers.sort_by_key(|actor| {
             let def = &view.resolved_defs[&actor.def_id];
@@ -306,7 +329,6 @@ impl Expedition {
         // A mobile scout can leave a defended town, even when it is the only
         // non-garrison unit. Never strip the last unit from an undefended seat.
         let defended_home = settle_frontier
-            && view.visible_attackers.is_empty()
             && view.own_entities.iter().any(|town| {
                 town.hp > 0
                     && town.is_complete
@@ -329,7 +351,10 @@ impl Expedition {
                 .filter(|member| same_group(actor, member))
                 .map(|member| member.id)
                 .collect();
-            if squad.len() == soldiers.len() && !(squad.len() == 1 && defended_home) {
+            if squad.len() == soldiers.len()
+                && !(squad.len() == 1 && defended_home)
+                && !(settle_frontier && mobile_reserve(view, &soldiers))
+            {
                 continue;
             }
             let region = frontier.iter().min_by_key(|region| {
@@ -372,6 +397,37 @@ impl Expedition {
     }
 }
 
+// A full, idle mounted company can reconnoitre from a self-defending town.
+// Waiting for another detachment here can strand the first company indefinitely:
+// the herd planner replaces casualties but does not duplicate a healthy regiment.
+fn mobile_reserve(view: &PlayerView, squad: &[&VisibleEntityView]) -> bool {
+    if squad.len() < 2 || !view.hegemony_countdowns.is_empty() {
+        return false;
+    }
+    let Some(id) = squad[0].regiment_id else {
+        return false;
+    };
+    view.regiments.iter().any(|r| {
+        r.id == id
+            && r.state == RegimentState::Idle
+            && r.size as usize == squad.len()
+            && (super::tagged(view, &r.def_id, "cavalry")
+                || super::tagged(view, &r.def_id, "scout"))
+    }) && squad.iter().all(|e| {
+        e.guard_target_id.is_none()
+            && !e.queued_waypoints
+            && !matches!(e.stance, CombatStance::NoAttack | CombatStance::StandGround)
+    }) && view.own_entities.iter().any(|town| {
+        town.hp > 0
+            && town.is_complete
+            && super::tagged(view, &town.def_id, "town_center")
+            && view.resolved_defs[&town.def_id]
+                .combat
+                .as_ref()
+                .is_some_and(|arms| !arms.weapons.is_empty())
+    })
+}
+
 fn same_group(leader: &VisibleEntityView, member: &VisibleEntityView) -> bool {
     member.id == leader.id
         || leader.regiment_id.is_some() && leader.regiment_id == member.regiment_id
@@ -389,61 +445,5 @@ fn movement(view: &PlayerView, squad: &BTreeSet<u32>, target: &Vec2i) -> SimComm
     }
 }
 
-fn keep_others(command: &mut SimCommand, squad: &BTreeSet<u32>) -> bool {
-    let ids = match command {
-        SimCommand::Move { entity_ids, .. }
-        | SimCommand::AttackMove { entity_ids, .. }
-        | SimCommand::AttackTarget { entity_ids, .. }
-        | SimCommand::Guard { entity_ids, .. }
-        | SimCommand::Stop { entity_ids, .. }
-        | SimCommand::SetStance { entity_ids, .. }
-        | SimCommand::SetFormation { entity_ids, .. } => entity_ids,
-        _ => return true,
-    };
-    ids.retain(|id| !squad.contains(id));
-    !ids.is_empty()
-}
-
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_repeatedly_lost_public_countdown_releases_a_flank_but_a_sustained_one_does_not() {
-        let mut race = Race::default();
-        assert!(!race.contested(100, Some((1, 300)), 100));
-        assert!(!race.contested(125, Some((1, 275)), 100));
-        assert!(!race.contested(150, Some((0, 300)), 100));
-        assert!(race.contested(175, Some((1, 300)), 100));
-        assert!(race.contested(220, Some((1, 255)), 100));
-        assert!(!race.contested(280, Some((1, 195)), 100));
-        // A brief lapse followed by the same realm is also a restart, not a new leader.
-        assert!(!race.contested(290, None, 100));
-        assert!(!race.contested(300, Some((1, 300)), 100));
-        assert!(race.contested(320, Some((1, 310)), 100));
-    }
-
-    #[test]
-    fn scouting_does_not_cancel_orders_for_the_rest_of_the_field_army() {
-        let squad = BTreeSet::from([8, 9]);
-        let mut move_army = SimCommand::AttackMove {
-            player_id: 0,
-            queued: None,
-            entity_ids: vec![4, 8, 9, 12],
-            target: Vec2i { x: 0, y: 0 },
-            formation: None,
-            line_end: None,
-            facing_milli_deg: None,
-        };
-        assert!(keep_others(&mut move_army, &squad));
-        assert!(
-            matches!(move_army, SimCommand::AttackMove { entity_ids, .. } if entity_ids == [4, 12])
-        );
-        let mut stop = SimCommand::Stop {
-            player_id: 0,
-            queued: None,
-            entity_ids: vec![8, 9],
-        };
-        assert!(!keep_others(&mut stop, &squad));
-    }
-}
+mod tests;

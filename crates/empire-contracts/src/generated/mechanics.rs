@@ -132,7 +132,21 @@ pub struct ChainMechanic {
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct CivMechanicsBuildingPlots {
+    #[serde(rename = "buildingDefId")]
+    pub building_def_id: String,
+    #[serde(rename = "tilesX")]
+    pub tiles_x: i32,
+    #[serde(rename = "tilesY")]
+    pub tiles_y: i32,
+    #[serde(rename = "arcadeWidth", skip_serializing_if = "Option::is_none")]
+    pub arcade_width: Option<i32>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct CivMechanics {
+    #[serde(rename = "buildingPlots", skip_serializing_if = "Option::is_none")]
+    pub building_plots: Option<Vec<CivMechanicsBuildingPlots>>,
     #[serde(rename = "ageProgress", skip_serializing_if = "Option::is_none")]
     pub age_progress: Option<AgeProgressMechanic>,
     #[serde(skip_serializing_if = "Option::is_none")]

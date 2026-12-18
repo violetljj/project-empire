@@ -1,6 +1,7 @@
 use std::collections::{BTreeSet, VecDeque};
 
 use empire_contracts::generated::{DiplomaticStance, EntityKind};
+use empire_sim::economy::is_trade_post;
 
 use super::frame::{Actor, Frame};
 
@@ -94,11 +95,14 @@ impl<'a> Target<'a> {
             return false;
         };
         match actor.view.owner_id {
-            GAIA => def.is_trade_waystation == Some(true) || actor.tags("neutral_market"),
-            owner if owner == self.local => def
-                .building_aura
-                .as_ref()
-                .is_some_and(|aura| aura.is_domestic_trade_hub == Some(true)),
+            GAIA => is_trade_post(def),
+            owner if owner == self.local => {
+                is_trade_post(def)
+                    || def
+                        .building_aura
+                        .as_ref()
+                        .is_some_and(|aura| aura.is_domestic_trade_hub == Some(true))
+            }
             _ => self.mutual && actor.tags("market"),
         }
     }

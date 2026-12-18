@@ -6,6 +6,7 @@ mod economy;
 mod fog;
 mod fourth_pair;
 mod hegemony;
+mod market_street;
 mod naval_review;
 pub mod regiment_clash;
 mod second_pair;
@@ -35,9 +36,14 @@ pub fn spawn(
         let runner = scene.showcase(registry)?;
         return match_files::spawn_runner(runner, speed, paused);
     }
-    if name == "regiment_clash" {
+    if matches!(name, "regiment_clash" | "regiment_recovery" | "market_street" | "oath_street") {
         let registry = ContentRegistry::from_json(registry).map_err(io::Error::other)?;
-        let runner = regiment_clash::showcase(std::sync::Arc::new(registry))?;
+        let registry = std::sync::Arc::new(registry);
+        let runner = match name {
+            "market_street" | "oath_street" => market_street::showcase(registry, name == "oath_street"),
+            "regiment_recovery" => regiment_clash::recovery(registry),
+            _ => regiment_clash::showcase(registry),
+        }?;
         return match_files::spawn_runner(runner, speed, paused);
     }
     if name == "slice_match" {
@@ -105,7 +111,7 @@ fn create_runner(
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
                 format!(
-                    "unknown desktop scenario {name:?}; expected opening, economy, battle, town, city_life, regiment_clash, border_war, naval_review, two_civs, two_civs_steppe, ward_city, mercenary_market, longship_raid, capture_altar, cistern_walls, forge_line, slice_match, fog, hegemony_economy or hegemony_diplomacy (also available with _loss)"
+                    "unknown desktop scenario {name:?}; expected opening, economy, battle, town, city_life, market_street, oath_street, regiment_clash, regiment_recovery, border_war, naval_review, two_civs, two_civs_steppe, ward_city, mercenary_market, longship_raid, capture_altar, cistern_walls, forge_line, slice_match, fog, hegemony_economy or hegemony_diplomacy (also available with _loss)"
                 ),
             ));
         }

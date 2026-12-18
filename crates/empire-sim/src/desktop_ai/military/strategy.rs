@@ -13,6 +13,9 @@ use super::{
     intel::{Battle, distance, point},
 };
 
+#[cfg(test)]
+mod tests;
+
 #[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
 pub(super) enum Mission {
     Retreat(Vec2i),
@@ -37,34 +40,14 @@ pub(super) fn choose(
     let previous = prior.map(|entry| &entry.mission);
     if let Some(Mission::Retreat(target)) = previous
         && !retreat_arrived(battle, &group.center, target)
+        && battle.still_safe(&group.center, target)
     {
         return Some(Mission::Retreat(target.clone()));
     }
     let aggression = i64::from(personality.aggression_permille.min(1000));
-    let enemy = battle
-        .enemies
-        .iter()
-        .copied()
-        .filter(|enemy| distance(&group.center, &enemy.center) <= (7000 + 5 * aggression).pow(2))
-        .min_by_key(|enemy| (distance(&group.center, &enemy.center), enemy.id));
-    if let Some(enemy) = enemy {
-        let mut ready = group.clone();
-        if ready.stance == CombatStance::NoAttack {
-            ready.stance = CombatStance::Aggressive;
-        }
-        let assessment = forecast(rules, &ready, enemy);
-        let intact = group.members.len() as u32 * 1000 / group.size.max(1) as u32;
-        if assessment.verdict == EngagementVerdict::Disadvantage
-            && intact <= u32::from(personality.retreat_threshold_permille)
-        {
-            if let Some(position) = battle.safe_position(&group.center)
-                && !retreat_arrived(battle, &group.center, &position)
-            {
-                return Some(Mission::Retreat(position));
-            }
-            if let Some(town) = battle.town {
-                return Some(Mission::Guard(town.id));
-            }
+    if let Some(enemy) = immediate_enemy(battle, group, personality) {
+        if outmatched(rules, group, enemy, personality) {
+            return Some(withdraw(battle, group, &enemy.center, previous));
         }
         if !home_guard
             || battle
@@ -75,6 +58,18 @@ pub(super) fn choose(
         }
     }
     if home_guard && let Some(town) = battle.town {
+        // A retreat can take the company just outside contact range. Do not
+        // send it straight back through the contact to fill a home slot.
+        if prior
+            .and_then(|a| a.regroup)
+            .is_some_and(|r| view.tick < r.until)
+            && let Some(Mission::Retreat(at) | Mission::Hold(_, at)) = previous
+            && distance(&group.center, at) <= 4000_i64.pow(2)
+            && battle.still_safe(&group.center, at)
+            && let Some(post) = battle.districts.iter().find(|d| d.center == *at)
+        {
+            return Some(Mission::Hold(post.region.id.clone(), at.clone()));
+        }
         return Some(Mission::Guard(town.id));
     }
     if let Some(Mission::Capture(id, target) | Mission::Hold(id, target)) = previous
@@ -138,6 +133,69 @@ pub(super) fn choose(
         return Some(Mission::Scout(target));
     }
     battle.town.map(|town| Mission::Guard(town.id))
+}
+
+pub(super) fn immediate_enemy<'a>(
+    battle: &Battle<'a>,
+    group: &RegimentView,
+    personality: Personality,
+) -> Option<&'a RegimentView> {
+    let aggression = i64::from(personality.aggression_permille.min(1000));
+    battle
+        .enemies
+        .iter()
+        .copied()
+        .filter(|enemy| distance(&group.center, &enemy.center) <= (7000 + 5 * aggression).pow(2))
+        .min_by_key(|enemy| (distance(&group.center, &enemy.center), enemy.id))
+}
+
+pub(super) fn outmatched(
+    rules: &RegimentRules,
+    group: &RegimentView,
+    enemy: &RegimentView,
+    personality: Personality,
+) -> bool {
+    let mut ready = group.clone();
+    if ready.stance == CombatStance::NoAttack {
+        ready.stance = CombatStance::Aggressive;
+    }
+    let intact = group.members.len() as u32 * 1000 / group.size.max(1) as u32;
+    intact <= u32::from(personality.retreat_threshold_permille)
+        && forecast(rules, &ready, enemy).verdict == EngagementVerdict::Disadvantage
+}
+
+fn withdraw(
+    battle: &Battle,
+    group: &RegimentView,
+    threat: &Vec2i,
+    previous: Option<&Mission>,
+) -> Mission {
+    let from = &group.center;
+    if let Some(town) = battle.town
+        && stationed(battle, &Mission::Guard(town.id), group)
+    {
+        return Mission::Guard(town.id);
+    }
+    if let Some(post) = battle.safe_post(from, threat) {
+        let at = &post.center;
+        // Do not turn straight back towards town on reaching a safe outer
+        // pennant. The wider holding radius absorbs movement inside the ranks.
+        if retreat_arrived(battle, from, at)
+            || matches!(previous, Some(mission @ Mission::Hold(id, _))
+                if id == &post.region.id && stationed(battle, mission, group))
+        {
+            return Mission::Hold(post.region.id.clone(), at.clone());
+        }
+        return Mission::Retreat(at.clone());
+    }
+    if let Some(town) = battle.town {
+        let home = point(town);
+        if battle.clear_retreat(from, &home) {
+            return Mission::Retreat(home);
+        }
+    }
+    // Surrounded: don't order an unarmed march through the contact.
+    Mission::Engage(threat.clone())
 }
 
 // The search rings move with the company. Re-centring them every beat

@@ -426,6 +426,10 @@ pub struct EntityDefFootprint {
     pub blocks_movement: bool,
     #[serde(rename = "isGate", default)]
     pub is_gate: bool,
+    #[serde(rename = "quarterTurn", skip_serializing_if = "Option::is_none")]
+    pub quarter_turn: Option<bool>,
+    #[serde(rename = "arcadeWidth", skip_serializing_if = "Option::is_none")]
+    pub arcade_width: Option<i32>,
     #[serde(rename = "placementRule", skip_serializing_if = "Option::is_none")]
     pub placement_rule: Option<EntityDefFootprintPlacementRule>,
     #[serde(rename = "variableSpan", skip_serializing_if = "Option::is_none")]
