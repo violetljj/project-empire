@@ -56,10 +56,10 @@ pub(crate) struct Coordinator {
 impl Coordinator {
     pub(crate) fn new(world: &World) -> Result<Self, EngineError> {
         let override_profiles = Profiles::registry_override(&world.registry)?;
-        let occupied_cession_cost = world
-            .territory
-            .as_ref()
-            .and_then(|t| t.occupation_rules().occupied_cession_cost_permille);
+        let occupation = world.territory.as_ref().map(|t| t.occupation_rules());
+        let occupied_cession_cost =
+            occupation.and_then(|rules| rules.occupied_cession_cost_permille);
+        let home_supply = occupation.is_some_and(|rules| rules.reinforce_owned_region_only);
         let hegemony_profiles = hegemony::Profiles::load(&world.registry)?;
         let profiles = match &override_profiles {
             Some(profiles) => profiles,
@@ -74,7 +74,8 @@ impl Coordinator {
                     player.player_id,
                     Seat {
                         economy: economy::Controller::default(),
-                        military: military::Controller::new(profile.military),
+                        military: military::Controller::new(profile.military)
+                            .with_home_supply(home_supply),
                         diplomacy: diplomacy::Controller::new(profile.diplomacy)
                             .with_occupation_cost(occupied_cession_cost),
                         military_orders: BTreeSet::new(),
@@ -399,6 +400,9 @@ impl Seat {
         if ready.military {
             let result = self.military.decide_at(view, rules, *profile);
             if !view.desktop_recruits.is_empty()
+                // Both deputies quote the same pre-order food, herd and beds.
+                // A committed training order has first claim on that budget.
+                && !commands.iter().any(|order| matches!(order, SimCommand::Train { .. }))
                 && !result
                     .commands
                     .iter()

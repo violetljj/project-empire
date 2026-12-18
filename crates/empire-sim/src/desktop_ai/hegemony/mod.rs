@@ -180,8 +180,8 @@ pub(super) fn decide(
         && view.treaty_remaining_ticks <= 0
         && view.military_delegated
         && (!intent.intercept || intent.route == Some(Route::Diplomacy))
-        && view.visible_attackers.is_empty()
-        && has_trade_territory;
+        && has_trade_territory
+        && (view.visible_attackers.is_empty() || army::threatened_town(view).is_none());
     let trade_priority = !hegemony.conquest_only
         && has_trade_territory
         && (policy.route == Route::Economy
@@ -252,7 +252,7 @@ pub(super) fn decide(
         policy.campaign_units
     };
     let safe_to_spend = view.visible_attackers.is_empty()
-        || (intent.is_stockpiling() || intent.stalled)
+        || (public_trade || intent.is_stockpiling() || intent.stalled)
             && view
                 .desktop_city
                 .as_ref()

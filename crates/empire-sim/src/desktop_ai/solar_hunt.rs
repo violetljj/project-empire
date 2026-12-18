@@ -102,13 +102,21 @@ fn screen(
             .iter()
             .filter(|unit| {
                 unit.hp > 0
+                    && unit.is_complete
                     && unit.garrisoned_in_id.is_none()
                     && !escorts.contains(&unit.id)
                     && !assigned.contains(&unit.id)
+                    && unit
+                        .guard_target_id
+                        .is_none_or(|id| id == escort.id || !escorts.contains(&id))
                     && view.resolved_defs.get(&unit.def_id).is_some_and(|d| {
                         d.kind == EntityKind::Unit
                             && d.gatherer.is_none()
-                            && d.combat.is_some()
+                            && d.locomotion
+                                .as_ref()
+                                .is_some_and(|m| m.speed_milli_per_tick > 0)
+                            && d.combat.as_ref().is_some_and(|c| !c.weapons.is_empty())
+                            && d.tags.iter().any(|tag| tag == "military")
                             && !d.tags.iter().any(|t| t == "naval")
                     })
                     && distance(&point(unit), &point(escort)) <= 16_000_i64.pow(2)
@@ -116,6 +124,7 @@ fn screen(
             .collect();
         helpers.sort_by_key(|e| {
             (
+                e.guard_target_id != Some(escort.id),
                 hunters.iter().any(|hunter| hunter.id == e.id),
                 distance(&point(e), &point(escort)),
                 e.id,
@@ -123,7 +132,7 @@ fn screen(
         });
         for guard in helpers.into_iter().take(2) {
             assigned.insert(guard.id);
-            if review && guard.target_entity_id != Some(escort.id) {
+            if review && guard.guard_target_id != Some(escort.id) {
                 orders.push(SimCommand::Guard {
                     player_id: view.player_id,
                     queued: None,
@@ -133,6 +142,62 @@ fn screen(
             }
         }
     }
+}
+
+#[test]
+fn a_returning_captive_keeps_its_screen_without_reissuing_guard_during_combat() {
+    use crate::{
+        content::ContentRegistry,
+        engine::{Engine, MatchConfig},
+    };
+    use empire_contracts::generated::RulesetId;
+    use serde_json::{Value, json};
+    use std::sync::Arc;
+
+    let mut fixture: Value =
+        serde_json::from_str(include_str!("../economy/fixtures/settlement.json")).unwrap();
+    let mut config: MatchConfig = serde_json::from_value(fixture["config"].take()).unwrap();
+    config.ruleset = Some(RulesetId::DesktopV1);
+    config.map.placements = serde_json::from_value(json!([
+        {"defId":"militia","ownerId":0,"tileX":7,"tileY":11},
+        {"defId":"spearman","ownerId":0,"tileX":8,"tileY":11},
+        {"defId":"spearman","ownerId":0,"tileX":9,"tileY":11},
+        {"defId":"spearman","ownerId":0,"tileX":13,"tileY":11}
+    ]))
+    .unwrap();
+    let registry = ContentRegistry::from_json(include_bytes!(
+        "../../../empire-client/src/host/registry.generated.json"
+    ))
+    .unwrap();
+    let mut engine = Engine::new(Arc::new(registry), config).unwrap();
+    let view = engine.player_view(0).unwrap();
+    let escort = view.own_entities[0].id;
+    let review = |view: &PlayerView| {
+        let mut assigned = BTreeSet::new();
+        let mut orders = Vec::new();
+        screen(
+            view,
+            &BTreeSet::from([escort]),
+            &[],
+            &mut assigned,
+            &mut orders,
+            true,
+        );
+        (assigned, orders)
+    };
+    let (guards, orders) = review(&view);
+    assert_eq!(orders.len(), 2);
+    engine.step(&orders);
+    let mut active = engine.player_view(0).unwrap();
+    // A closer passer-by and a guard's combat target are not new escorts.
+    active.own_entities[3].x = active.own_entities[0].x;
+    active.own_entities[1].target_entity_id = Some(999);
+    assert_eq!(review(&active), (guards, Vec::new()));
+    active.own_entities[1].guard_target_id = None;
+    let (_, replacements) = review(&active);
+    assert!(
+        matches!(replacements.as_slice(), [SimCommand::Guard { target_entity_id, .. }] if *target_entity_id == escort)
+    );
 }
 fn open_point(view: &PlayerView, desired: Vec2i) -> Vec2i {
     let (x, y) = (

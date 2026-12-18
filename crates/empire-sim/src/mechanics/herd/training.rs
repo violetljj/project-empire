@@ -13,7 +13,7 @@ fn reservable<'a>(
 ) -> impl Iterator<Item = u32> + 'a {
     world
         .entities
-        .iter()
+        .owned()
         .filter(move |e| e.owner_id == owner && e.hp > 0 && e.def_id == livestock_def_id)
         .map(|e| e.id)
         .filter(move |&id| {

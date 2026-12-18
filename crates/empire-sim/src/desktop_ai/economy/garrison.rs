@@ -4,8 +4,11 @@ use super::{
     expeditions::can_enlist,
     placement::{Sites, tile},
 };
-use crate::engine::{PlayerView, VisibleEntityView};
-use empire_contracts::generated::{EntityKind, SimCommand};
+use crate::{
+    desktop_ai::military::guard_post,
+    engine::{PlayerView, VisibleEntityView},
+};
+use empire_contracts::generated::{EntityActionState, EntityKind, SimCommand, Vec2i};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 mod equipment;
@@ -245,29 +248,78 @@ fn guard(
     if ids.is_empty() {
         return;
     }
-    let target = threat.unwrap_or(facility);
-    let selected: Vec<_> = view
+    let defenders = view
         .own_entities
         .iter()
-        .filter(|e| ids.contains(&e.id) && e.target_entity_id != Some(target.id))
-        .map(|e| e.id)
-        .collect();
-    if selected.is_empty() {
+        .filter(|e| ids.contains(&e.id) && live(e));
+    if let Some(target) = threat {
+        let selected: Vec<_> = defenders
+            .filter(|e| e.target_entity_id != Some(target.id))
+            .map(|e| e.id)
+            .collect();
+        if !selected.is_empty() {
+            orders.push(SimCommand::AttackTarget {
+                player_id: view.player_id,
+                queued: None,
+                entity_ids: selected,
+                target_entity_id: target.id,
+            });
+        }
         return;
     }
-    orders.push(if threat.is_some() {
-        SimCommand::AttackTarget {
+    let mut returning = defenders
+        .filter(|e| {
+            e.action != EntityActionState::Moving
+                && distance(e, facility) > guard_post::STATION_RADIUS.pow(2)
+        })
+        .peekable();
+    if let Some(lead) = returning.peek()
+        && let Some(target) = guard_post::approach(
+            view,
+            facility,
+            &Vec2i {
+                x: lead.x,
+                y: lead.y,
+            },
+        )
+    {
+        orders.push(SimCommand::Move {
             player_id: view.player_id,
             queued: None,
-            entity_ids: selected,
-            target_entity_id: target.id,
-        }
-    } else {
-        SimCommand::Guard {
-            player_id: view.player_id,
-            queued: None,
-            entity_ids: selected,
-            target_entity_id: target.id,
-        }
-    });
+            entity_ids: returning.map(|e| e.id).collect(),
+            target,
+            formation: None,
+            line_end: None,
+            facing_milli_deg: None,
+        });
+    }
+}
+
+#[test]
+fn a_quiet_district_recalls_only_stragglers_not_units_already_on_station() {
+    use super::signature_tests::{opening_with_rival, place_for};
+
+    let mut engine = opening_with_rival("district", false);
+    let at_post = place_for(&mut engine, "spearman", 0, 14, 10);
+    let out = place_for(&mut engine, "spearman", 0, 20, 10);
+    let en_route = place_for(&mut engine, "spearman", 0, 19, 10);
+    engine
+        .world_mut()
+        .entities
+        .get_mut(en_route)
+        .unwrap()
+        .action = EntityActionState::Moving;
+    engine.world_mut().update_fog();
+    let view = engine.player_view(0).unwrap();
+    let town = view
+        .own_entities
+        .iter()
+        .find(|e| e.def_id == "town_center")
+        .unwrap();
+    let mut orders = Vec::new();
+    guard(&view, town, &[at_post, out, en_route], None, &mut orders);
+    assert!(
+        matches!(orders.as_slice(), [SimCommand::Move { entity_ids, .. }] if entity_ids == &[out]),
+        "{orders:?}"
+    );
 }

@@ -49,7 +49,7 @@ pub(crate) fn slaughter_choices(world: &World, owner: i32) -> BTreeMap<u32, Vec<
         .collect();
     let livestock: Vec<_> = world
         .entities
-        .iter()
+        .owned()
         .filter(|animal| {
             animal.owner_id == owner
                 && animal.hp > 0
@@ -61,7 +61,7 @@ pub(crate) fn slaughter_choices(world: &World, owner: i32) -> BTreeMap<u32, Vec<
         .collect();
     world
         .entities
-        .iter()
+        .owned()
         .filter(|site| {
             site.owner_id == owner
                 && site.is_complete
@@ -116,7 +116,7 @@ fn staffed(world: &World, id: u32) -> bool {
 pub(super) fn hud(world: &World, owner: i32, state: &Mechanics) -> Vec<DesktopHudPasture> {
     world
         .entities
-        .iter()
+        .owned()
         .filter(|site| site.owner_id == owner && site.is_complete && site.hp > 0)
         .filter_map(|site| {
             let mut capacity = 0;
@@ -268,13 +268,18 @@ fn driven_off(world: &mut World, state: &mut Mechanics, military: &mut Vec<u32>)
         return;
     }
     military.clear();
-    military.extend(world.entities.iter().filter_map(|entity| {
-        let def = world.get_def_for_entity(entity);
-        (entity.is_complete
-            && def.kind == EntityKind::Unit
-            && def.tags.iter().any(|tag| tag == "military"))
-        .then_some(entity.id)
-    }));
+    military.extend(
+        world
+            .entities
+            .roster(crate::engine::Roster::UnitsAndBuildings)
+            .filter_map(|entity| {
+                let def = world.get_def_for_entity(entity);
+                (entity.is_complete
+                    && def.kind == EntityKind::Unit
+                    && def.tags.iter().any(|tag| tag == "military"))
+                .then_some(entity.id)
+            }),
+    );
     for (&(site_id, index), pasture) in &mut state.pastures {
         let Some(site) = world
             .entities

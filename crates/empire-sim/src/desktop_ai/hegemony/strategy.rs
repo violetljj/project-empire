@@ -60,13 +60,24 @@ impl Strategy {
         conquest_only: bool,
         deliberate: bool,
     ) -> Intent {
-        if let Some((_, rival, route)) = threat(view) {
-            return Intent {
-                route: Some(route),
-                rival: Some(rival),
-                intercept: true,
-                ..Intent::default()
-            };
+        // A slower rival cannot force us off our own winning road. Use the
+        // per-seat public clocks, not the shared HUD's fastest-per-route fields.
+        let lead = race(view);
+        if let Some((_, seat, route)) = lead {
+            if seat != view.player_id {
+                return Intent {
+                    route: Some(route),
+                    rival: Some(seat),
+                    intercept: true,
+                    ..Intent::default()
+                };
+            }
+            if route == Route::Economy && !conquest_only {
+                return Intent {
+                    route: Some(route),
+                    ..Intent::default()
+                };
+            }
         }
         if deliberate {
             self.observe(view);
@@ -102,7 +113,7 @@ impl Strategy {
             return Intent::default();
         }
         Intent {
-            route: self.pursuit,
+            route: self.pursuit.or_else(|| lead.map(|(_, _, route)| route)),
             rival: self.campaign,
             stalled: self.stalled(view),
             ..Intent::default()
@@ -226,23 +237,31 @@ impl Strategy {
     }
 }
 
-fn threat(view: &PlayerView) -> Option<(i32, i32, Route)> {
-    view.hegemony_countdowns
-        .iter()
-        .filter(|clock| {
-            view.other_players.iter().any(|seat| {
-                seat.player_id == clock.player_id
-                    && !seat.defeated
-                    && !view.mutually_allied(seat.player_id)
+fn race(view: &PlayerView) -> Option<(i32, i32, Route)> {
+    fastest(
+        view.hegemony_countdowns
+            .iter()
+            .filter(|clock| {
+                clock.player_id == view.player_id
+                    || view.other_players.iter().any(|seat| {
+                        seat.player_id == clock.player_id
+                            && !seat.defeated
+                            && !view.mutually_allied(seat.player_id)
+                    })
             })
-        })
-        .flat_map(|clock| {
-            [
-                (clock.economy, Route::Economy),
-                (clock.diplomacy, Route::Diplomacy),
-            ]
-            .into_iter()
-            .filter_map(move |(remaining, route)| Some((remaining?, clock.player_id, route)))
+            .map(|clock| (clock.player_id, clock.economy, clock.diplomacy)),
+    )
+}
+
+fn fastest(
+    clocks: impl Iterator<Item = (i32, Option<i32>, Option<i32>)>,
+) -> Option<(i32, i32, Route)> {
+    // The actual endgame resolves simultaneous finishes by seat then economy.
+    clocks
+        .flat_map(|(seat, economy, diplomacy)| {
+            [(economy, Route::Economy), (diplomacy, Route::Diplomacy)]
+                .into_iter()
+                .filter_map(move |(remaining, route)| Some((remaining?, seat, route)))
         })
         .min_by_key(|&(remaining, seat, route)| (remaining, seat, route == Route::Diplomacy))
 }
@@ -367,4 +386,20 @@ fn mobilized(view: &PlayerView, minimum_units: usize) -> bool {
         .take(minimum_units)
         .count()
         >= minimum_units
+}
+
+#[test]
+fn a_slower_enemy_clock_does_not_lure_guards_away_from_a_winning_route() {
+    assert_eq!(
+        fastest([(1, None, Some(25)), (0, Some(7), None)].into_iter()),
+        Some((7, 0, Route::Economy))
+    );
+    assert_eq!(
+        fastest([(1, Some(7), None), (0, None, Some(7))].into_iter()),
+        Some((7, 0, Route::Diplomacy))
+    );
+    assert_eq!(
+        fastest([(0, Some(9), None), (1, Some(6), Some(6))].into_iter()),
+        Some((6, 1, Route::Economy))
+    );
 }

@@ -1,3 +1,6 @@
+mod dispatch;
+#[cfg(test)]
+mod dispatch_tests;
 mod groups;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -34,6 +37,10 @@ pub(super) enum Task {
 struct Issued {
     task: Task,
     tick: u32,
+    #[serde(default)]
+    at: Option<Vec2i>,
+    #[serde(default)]
+    members: Vec<u32>,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -42,6 +49,8 @@ struct CaptureAttempt {
     at: Vec2i,
     started: u32,
     stalled_since: Option<u32>,
+    #[serde(default)]
+    best_gap: Option<i64>,
 }
 
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
@@ -175,11 +184,11 @@ impl Orders {
         {
             self.issue(view, siege, Task::Raid(fort), &mut result, &mut issued);
         }
-        self.review_capture(view, &groups);
+        self.review_capture(view, &groups, &issued);
         let previous_capture = self
             .capture
             .as_ref()
-            .filter(|_| stocks || intent.stalled)
+            .filter(|_| stocks || intent.stalled || intent.intercept)
             .map(|site| (site.region.as_str(), &site.at));
         let Some((task, at)) = target(
             view,
@@ -209,7 +218,14 @@ impl Orders {
             .iter()
             .filter(|group| !stationed(group))
             .filter(|group| intent.intercept || favorable(view, rules, group, &at));
-        let nearest = |group: &&Group| (distance(&group.at, &at), group.members[0]);
+        let resistance = super::objectives::pressure(view, &at) as usize;
+        let nearest = |group: &&Group| {
+            (
+                distance(&group.at, &at).isqrt()
+                    + resistance.saturating_sub(group.members.len()) as i64 * 3000,
+                group.members[0],
+            )
+        };
         let chosen = if intent.stalled
             && let Task::Take { region, .. } = &task
             && self
@@ -254,6 +270,7 @@ impl Orders {
                     at: at.clone(),
                     started: view.tick,
                     stalled_since: None,
+                    best_gap: None,
                 });
             }
             self.issue(view, group, task, &mut result, &mut issued);
@@ -262,7 +279,12 @@ impl Orders {
         result.commands
     }
 
-    fn review_capture(&mut self, view: &PlayerView, groups: &[Group]) {
+    fn review_capture(
+        &mut self,
+        view: &PlayerView,
+        groups: &[Group],
+        issued: &BTreeMap<u32, Issued>,
+    ) {
         self.resume_capture.retain(|_, ready| view.tick < *ready);
         let Some(attempt) = &mut self.capture else {
             return;
@@ -277,9 +299,9 @@ impl Orders {
             self.capture = None;
             return;
         }
-        let arrived = groups
-            .iter()
-            .any(|group| distance(&group.at, &attempt.at) < 4000_i64.pow(2));
+        let gap = groups.iter().filter(|group| issued.get(&group.members[0])
+            .is_some_and(|prior| matches!(&prior.task, Task::Take { region, .. } if *region == attempt.region)))
+            .map(|group| distance(&group.at, &attempt.at).isqrt()).min();
         let taking = region
             .and_then(|region| region.capture.as_ref())
             .is_some_and(|capture| {
@@ -288,14 +310,17 @@ impl Orders {
         if taking {
             attempt.started = view.tick;
             attempt.stalled_since = None;
-        } else if arrived {
+        } else if gap.is_some_and(|d| attempt.best_gap.is_none_or(|old| d + 500 < old)) {
+            attempt.best_gap = gap;
+            attempt.stalled_since = None;
+        } else {
             attempt.stalled_since.get_or_insert(view.tick);
         }
-        // A marker may be reached while a neutral blocker lives elsewhere in the region.
-        // Move on to scouting or another objective when presence yields no capture progress.
+        // No gain even after several retries: a blocker, an impassable
+        // approach or a repeatedly destroyed vanguard. Try another front.
         if attempt
             .stalled_since
-            .is_some_and(|tick| view.tick - tick >= 30 * SIM_TPS)
+            .is_some_and(|tick| view.tick - tick >= 20 * SIM_TPS)
             || view.tick - attempt.started >= 90 * SIM_TPS
         {
             self.resume_capture
@@ -343,112 +368,9 @@ impl Orders {
             }
         }
     }
-
-    fn issue(
-        &mut self,
-        view: &PlayerView,
-        group: &Group,
-        task: Task,
-        result: &mut Tactical,
-        previous: &mut BTreeMap<u32, Issued>,
-    ) {
-        let leader = group.members[0];
-        result.claimed.extend(&group.members);
-        let same = previous.remove(&leader).filter(|prior| prior.task == task);
-        let arrived = matches!(&task, Task::Guard(at) if distance(&group.at, at) < 1900_i64.pow(2));
-        let in_capture =
-            matches!(&task, Task::Take { at, .. } if distance(&group.at, at) < 2900_i64.pow(2));
-        let settling = (arrived || in_capture)
-            && group.members.iter().any(|id| {
-                view.own_entities
-                    .binary_search_by_key(id, |actor| actor.id)
-                    .ok()
-                    .is_some_and(|index| {
-                        view.own_entities[index].action == EntityActionState::Moving
-                    })
-            });
-        if let Some(prior) = same
-            && !settling
-            && (view.tick.saturating_sub(prior.tick) < RETRY || arrived || in_capture)
-        {
-            self.issued.insert(leader, prior);
-            return;
-        }
-        let stance = match task {
-            Task::Guard(_) => CombatStance::StandGround,
-            Task::Scout(_) => CombatStance::Defensive,
-            _ => CombatStance::Aggressive,
-        };
-        let player_id = view.player_id;
-        if group.regiment.is_none_or(|group| group.stance != stance) {
-            result.commands.push(SimCommand::SetStance {
-                player_id,
-                queued: None,
-                entity_ids: group.members.clone(),
-                stance,
-            });
-        }
-        let entity_ids = group.members.clone();
-        let formation = group.formation;
-        let command = match &task {
-            // A group still executing AttackMove near a flag need not stop by
-            // itself. Give the capture rule a stationary unit on the objective.
-            Task::Take { .. } if in_capture && settling => Some(SimCommand::Stop {
-                player_id,
-                queued: None,
-                entity_ids,
-            }),
-            Task::Take { at: target, .. } | Task::Advance(target) => Some(SimCommand::AttackMove {
-                player_id,
-                queued: None,
-                entity_ids,
-                target: target.clone(),
-                formation,
-                line_end: None,
-                facing_milli_deg: None,
-            }),
-            Task::Scout(target) => Some(SimCommand::Move {
-                player_id,
-                queued: None,
-                entity_ids,
-                target: target.clone(),
-                formation,
-                line_end: None,
-                facing_milli_deg: None,
-            }),
-            Task::Guard(target) if !arrived => Some(SimCommand::Move {
-                player_id,
-                queued: None,
-                entity_ids,
-                target: target.clone(),
-                formation,
-                line_end: None,
-                facing_milli_deg: None,
-            }),
-            Task::Guard(_) => Some(SimCommand::Stop {
-                player_id,
-                queued: None,
-                entity_ids,
-            }),
-            Task::Raid(target) => Some(SimCommand::AttackTarget {
-                player_id,
-                queued: None,
-                entity_ids,
-                target_entity_id: *target,
-            }),
-        };
-        result.commands.extend(command);
-        self.issued.insert(
-            leader,
-            Issued {
-                task,
-                tick: view.tick,
-            },
-        );
-    }
 }
 
-fn threatened_town(view: &PlayerView) -> Option<Vec2i> {
+pub(super) fn threatened_town(view: &PlayerView) -> Option<Vec2i> {
     view.own_entities
         .iter()
         .filter(|actor| tagged(view, &actor.def_id, "town_center"))

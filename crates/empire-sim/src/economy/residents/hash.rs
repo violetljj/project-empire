@@ -62,5 +62,13 @@ impl Residents {
                 pacing.write_hash(h);
             }
         }
+        if !self.crew_watches.is_empty() {
+            h.write_string("foundation_crew");
+            h.write_int(self.crew_watches.len() as i32);
+            for (&site, watch) in &self.crew_watches {
+                h.write_int(site as i32);
+                watch.write_hash(h);
+            }
+        }
     }
 }

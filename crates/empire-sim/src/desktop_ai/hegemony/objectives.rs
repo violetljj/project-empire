@@ -42,16 +42,13 @@ pub(super) fn target(
                 belongs_to(view, actor.owner_id, rival)
                     && actor.hp > 0
                     && actor.garrisoned_in_id.is_none()
-                    && (tagged(view, &actor.def_id, "trade")
-                        || tagged(view, &actor.def_id, "market"))
+                    && tagged(view, &actor.def_id, "trade")
+                    && view
+                        .resolved_defs
+                        .get(&actor.def_id)
+                        .is_some_and(|d| d.locomotion.is_some())
             })
-            .min_by_key(|actor| {
-                (
-                    !tagged(view, &actor.def_id, "trade"),
-                    nearest(&point(actor)),
-                    actor.id,
-                )
-            })
+            .min_by_key(|actor| (nearest(&point(actor)), actor.id))
     {
         return Some((Task::Raid(actor.id), point(actor)));
     }
@@ -69,7 +66,7 @@ pub(super) fn target(
     let region = regions
         .iter()
         .filter(|region| !realm_holds(view, region))
-        .filter(|region| intent.intercept || !delayed.contains_key(&region.id))
+        .filter(|region| !delayed.contains_key(&region.id))
         .filter(|region| {
             contested(region)
                 || !intent.intercept
@@ -83,11 +80,20 @@ pub(super) fn target(
                 } else {
                     !contested(region)
                 },
-                region
-                    .capture
-                    .as_ref()
-                    .is_some_and(|capture| capture.contested),
-                nearest(&capture(region)),
+                !region.capture.as_ref().is_some_and(|c| {
+                    c.player_id == Some(view.player_id) && c.progress_permille > 0
+                }),
+                !trade_interest(view, region, intent),
+                region.capture.as_ref().is_some_and(|c| c.contested),
+                // Cost in millitiles. Prefer a lightly held outlying flag
+                // over a shorter route into a visible fortified town.
+                nearest(&capture(region)).isqrt()
+                    + i64::from(pressure(view, &capture(region))) * 4_000
+                    - if ongoing.is_some_and(|(id, _)| id == region.id) {
+                        6_000
+                    } else {
+                        0
+                    },
                 region.id.as_str(),
             )
         });
@@ -151,6 +157,22 @@ pub(super) fn target(
         ));
     }
     if intent.intercept {
+        // A market is a fallback when neither the convoy nor a relevant
+        // district can be reached. A visible market alone need not be in use.
+        if intent.route == Some(Route::Economy)
+            && let Some(rival) = intent.rival
+            && let Some(actor) = view
+                .visible_enemies
+                .iter()
+                .filter(|e| {
+                    e.hp > 0
+                        && belongs_to(view, e.owner_id, rival)
+                        && tagged(view, &e.def_id, "market")
+                })
+                .min_by_key(|e| (nearest(&point(e)), e.id))
+        {
+            return Some((Task::Raid(actor.id), point(actor)));
+        }
         let (x, y) = (view.map_width / 2, view.map_height / 2);
         let centre = Vec2i {
             x: x * 1000 + 500,
@@ -192,6 +214,50 @@ pub(super) fn target(
         return Some((Task::Raid(actor.id), point(actor)));
     }
     None
+}
+
+// Only contacts supplied to this seat count. Empty fog is unknown, not a
+// license to look up the enemy's fortifications in World or on the map.
+pub(super) fn pressure(view: &PlayerView, at: &Vec2i) -> i32 {
+    view.visible_enemies
+        .iter()
+        .filter(|e| {
+            e.hp > 0 && e.garrisoned_in_id.is_none() && distance(&point(e), at) <= 7_500_i64.pow(2)
+        })
+        .filter_map(|e| {
+            let def = view.resolved_defs.get(&e.def_id)?;
+            if !def.combat.as_ref().is_some_and(|c| !c.weapons.is_empty()) {
+                return None;
+            }
+            Some(
+                if def.kind == empire_contracts::generated::EntityKind::Building {
+                    4
+                } else {
+                    1
+                },
+            )
+        })
+        .sum::<i32>()
+        .min(12)
+}
+
+fn trade_interest(view: &PlayerView, region: &RegionView, intent: Intent) -> bool {
+    if intent.intercept && intent.route != Some(Route::Economy) {
+        return false;
+    }
+    // Prioritise a discovered partner. Do not mistake a generic trade
+    // chokepoint for an actual station or infer an unseen cart's location.
+    view.visible_objectives.iter().any(|actor| {
+        actor.hp > 0
+            && actor.owner_id < 0
+            && (tagged(view, &actor.def_id, "neutral_market")
+                || view
+                    .resolved_defs
+                    .get(&actor.def_id)
+                    .is_some_and(|d| d.is_trade_waystation == Some(true)))
+            && view.known_region_id_at(actor.x.div_euclid(1000), actor.y.div_euclid(1000))
+                == Some(region.id.as_str())
+    })
 }
 
 pub(super) fn favorable(

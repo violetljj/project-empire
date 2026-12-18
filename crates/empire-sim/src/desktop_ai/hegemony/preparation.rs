@@ -335,6 +335,8 @@ pub(super) fn build_matching(
     let w = def.footprint.tiles_x.unwrap_or(1);
     let h = def.footprint.tiles_y.unwrap_or(1);
     let max = *radius.end();
+    let traffic =
+        crate::desktop_ai::site_traffic::Traffic::observe(view, view.desktop_city.as_ref());
     let obstacles: Vec<_> = view
         .visible_entities()
         .filter_map(|actor| {
@@ -404,9 +406,13 @@ pub(super) fn build_matching(
         if ward.is_some_and(|rule| crate::mechanics::ward::snap_tile(rule, def, x, y) != (x, y)) {
             return false;
         }
-        if obstacles
+        if traffic
+            .occupied
             .iter()
-            .any(|&(a, b, aw, bh)| x < a + aw && a < x + w && y < b + bh && b < y + h)
+            .any(|&(a, b)| (x..x + w).contains(&a) && (y..y + h).contains(&b))
+            || obstacles
+                .iter()
+                .any(|&(a, b, aw, bh)| x < a + aw && a < x + w && y < b + bh && b < y + h)
         {
             return false;
         }
@@ -440,12 +446,13 @@ pub(super) fn build_matching(
     let mut best = None;
     for (dx, dy) in offsets {
         let (x, y) = (at.x + dx, at.y + dy);
-        if let Some(cost) = candidate(x + w / 2, y + h / 2)
+        if let Some(cost) =
+            candidate(x + w / 2, y + h / 2).map(|cost| (traffic.penalty(x, y, w, h), cost))
             && best.is_none_or(|(old, _, _)| cost < old)
             && fits(x, y)
         {
             best = Some((cost, x, y));
-            if cost == 0 {
+            if cost == (0, 0) {
                 break;
             }
         }

@@ -4,6 +4,7 @@ pub mod config;
 mod contact;
 pub mod forecast;
 mod orders;
+mod outlets;
 #[cfg(test)]
 mod tests;
 mod training;

@@ -90,6 +90,7 @@ pub struct Residents {
     next_draft: i32,
     topology: Option<u64>,
     birth_pacing: BTreeMap<i32, birth_pacing::BirthPacing>,
+    crew_watches: BTreeMap<u32, foundations::CrewWatch>,
 }
 
 #[derive(serde::Deserialize, serde::Serialize)]
@@ -100,6 +101,8 @@ pub(crate) struct SavedResidents {
     next_draft: i32,
     topology: Option<u64>,
     birth_pacing: BTreeMap<i32, birth_pacing::BirthPacing>,
+    #[serde(default)]
+    crew_watches: BTreeMap<u32, foundations::CrewWatch>,
 }
 
 impl Residents {
@@ -111,6 +114,7 @@ impl Residents {
             next_draft: self.next_draft,
             topology: self.topology,
             birth_pacing: self.birth_pacing.clone(),
+            crew_watches: self.crew_watches.clone(),
         }
     }
 
@@ -121,6 +125,7 @@ impl Residents {
         self.next_draft = saved.next_draft;
         self.topology = saved.topology;
         self.birth_pacing = saved.birth_pacing;
+        self.crew_watches = saved.crew_watches;
     }
 
     pub fn new(registry: &ContentRegistry) -> Result<Self, EngineError> {
@@ -132,6 +137,7 @@ impl Residents {
             next_draft: 1,
             topology: None,
             birth_pacing: BTreeMap::new(),
+            crew_watches: BTreeMap::new(),
         })
     }
 

@@ -139,17 +139,58 @@ pub(crate) fn spawn_tiles(
             options.push((dist_sq_big_int(pos.x, pos.y, anchor.x, anchor.y), y, x, pos));
         }
     }
-    options.sort_unstable_by_key(|(dist, y, x, _)| (*dist, *y, *x));
-    let mut occupied: Vec<_> = w
+    super::outlets::prefer_room(&w.nav, profile, &mut exits);
+    if exits.is_empty() {
+        return Vec::new();
+    }
+    let mut occupied = Vec::new();
+    let mut guards = Vec::new();
+    for e in w
         .entities
-        .iter()
+        .roster(crate::engine::Roster::UnitsAndBuildings)
         .filter(|e| living(e) && e.garrisoned_in_id.is_none())
-        .filter_map(|e| {
-            let d = w.get_def_for_entity(e);
-            (d.kind == EntityKind::Unit)
-                .then(|| (e.x, e.y, d.footprint.radius_milli.unwrap_or(300)))
-        })
-        .collect();
+    {
+        let d = w.get_def_for_entity(e);
+        if d.kind != EntityKind::Unit {
+            continue;
+        }
+        occupied.push((e.x, e.y, d.footprint.radius_milli.unwrap_or(300)));
+        if w.treaty_remaining_ticks <= 0
+            && e.owner_id >= 0
+            && e.owner_id != owner
+            && (e.x - b.x).abs() < (width + search + 3) * MILLI_TILE
+            && (e.y - b.y).abs() < (height + search + 3) * MILLI_TILE
+            && d.combat.as_ref().is_some_and(|c| !c.weapons.is_empty())
+            && w.players
+                .get(&owner)
+                .zip(w.players.get(&e.owner_id))
+                .is_some_and(|(us, other)| {
+                    !other.defeated
+                        && crate::rules::hostile(other, us)
+                        && !crate::rules::has_truce(us, e.owner_id, w.tick)
+                        && !crate::rules::has_truce(other, owner, w.tick)
+                })
+            && w.is_visible(
+                owner,
+                e.x.div_euclid(MILLI_TILE),
+                e.y.div_euclid(MILLI_TILE),
+            )
+            && (!e.stealthed || crate::combat::is_entity_visible(w, owner, e))
+        {
+            guards.push((e.x, e.y));
+        }
+    }
+    // Don't feed one soldier at a time into a visible enemy on the doorstep.
+    // Prefer an alternative within three tiles, never bypass the footprint or walls.
+    for (dist, _, _, pos) in &mut options {
+        if guards
+            .iter()
+            .any(|&(x, y)| dist_sq_big_int(x, y, pos.x, pos.y) <= i128::from(2 * MILLI_TILE).pow(2))
+        {
+            *dist += i128::from(3 * MILLI_TILE).pow(2);
+        }
+    }
+    options.sort_unstable_by_key(|(dist, y, x, _)| (*dist, *y, *x));
     occupied.extend_from_slice(reserved);
     let mut taken = Vec::<Vec2i>::new();
     let mut tiles = Vec::new();

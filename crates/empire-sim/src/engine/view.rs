@@ -17,6 +17,7 @@ pub struct PublicSeat {
     pub war_weariness: i32,
     pub overlord_id: Option<i32>,
     pub our_stance: DiplomaticStance,
+    pub has_truce: bool,
     pub their_stance: DiplomaticStance,
     pub power: i32,
 }
@@ -386,6 +387,7 @@ impl World {
                 war_weariness: o.war_weariness,
                 overlord_id: o.overlord_id,
                 our_stance: p.stance(o.player_id),
+                has_truce: crate::rules::has_truce(p, o.player_id, self.tick),
                 their_stance: o.stance(id),
                 power: ratings[&o.player_id].total,
             })

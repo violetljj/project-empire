@@ -7,15 +7,18 @@ use crate::{
     economy::{
         TileRect,
         gathering::{carry_role, distance_sq},
-        world_helpers::{building_rect, footprint, point, profile},
+        world_helpers::{building_rect, point},
     },
-    engine::{Entity, World, can_interact},
-    math::{MILLI_TILE, StateHasher},
-    nav::{building_attack_path, in_building_strike_range},
+    engine::{Entity, Roster, World},
+    math::StateHasher,
     rules::credit_harvest,
 };
 
 use super::config::{ResidentRules, WorkplaceRule};
+
+#[cfg(test)]
+mod dock_tests;
+mod docks;
 
 /// The load itself is on the entity so movement, presentation and death use the same cargo.
 #[derive(Clone, Debug, Default, serde::Deserialize, serde::Serialize)]
@@ -24,6 +27,8 @@ pub(super) struct Delivery {
     destination: Option<u32>,
     nav_revision: u32,
     retry_at: u32,
+    #[serde(default)]
+    walk: Option<docks::Checkpoint>,
 }
 
 enum Approach {
@@ -49,9 +54,13 @@ impl Delivery {
         hasher.write_int(self.destination.unwrap_or_default() as i32);
         hasher.write_int(self.nav_revision as i32);
         hasher.write_int(self.retry_at as i32);
+        if let Some(walk) = &self.walk {
+            walk.write_hash(hasher);
+        }
     }
 
     pub(super) fn interrupt(&mut self, world: &mut World, id: u32) {
+        self.walk = None;
         if self.destination.take().is_some()
             && let Some(worker) = world.entities.get_mut(id)
             && worker.action == Action::Moving
@@ -111,6 +120,13 @@ impl Delivery {
             Approach::Arrived if hauling => {
                 unload(world, id, workplace, goal, rules.adjacent_bonus_permille);
                 self.destination = None;
+                let path = docks::release_lane(world, id, workplace);
+                if !path.is_empty() {
+                    self.start_walk(world, id, workplace, path);
+                    if let Some(walk) = &mut self.walk {
+                        walk.yielding = true;
+                    }
+                }
                 (ResidentState::Working, false)
             }
             Approach::Arrived => {
@@ -167,7 +183,7 @@ impl Delivery {
         let source = point(world.entities.get(id).expect("assigned resident"));
         let mut options: Vec<_> = world
             .entities
-            .iter()
+            .roster(Roster::UnitsAndBuildings)
             .filter(|e| {
                 e.id != workplace && Some(e.id) != previous && accepts(world, e, owner, rules)
             })
@@ -188,14 +204,20 @@ impl Delivery {
         else {
             return Approach::Blocked;
         };
-        let travel = profile(world, actor);
-        let size = footprint(target, world.get_def_for_entity(target));
-        let (from, to) = (point(actor), point(target));
-        // Both the walkable approach and the actual hull-to-footprint distance matter.
-        // A worker on the other side of a closed wall cannot load or unload through it.
-        if in_building_strike_range(&from, &to, size, travel.radius + MILLI_TILE / 2)
-            && can_interact(world, actor, target)
+        let walking = self.destination == Some(target_id)
+            && self.nav_revision == world.nav.revision
+            && actor.action == Action::Moving
+            && !actor.waypoints.is_empty();
+        if walking
+            && self
+                .walk
+                .as_ref()
+                .is_some_and(|walk| walk.releasing(world.tick))
         {
+            return Approach::Walking;
+        }
+        if docks::arrived(world, actor, target) {
+            self.walk = None;
             if !actor.waypoints.is_empty() || actor.action == Action::Moving {
                 let actor = world.entities.get_mut(id).expect("resident at dock");
                 actor.replace_waypoints(Vec::new());
@@ -204,14 +226,15 @@ impl Delivery {
             self.destination = Some(target_id);
             return Approach::Arrived;
         }
-        if self.destination == Some(target_id)
-            && self.nav_revision == world.nav.revision
-            && actor.action == Action::Moving
-            && !actor.waypoints.is_empty()
+        if walking
+            && !self
+                .walk
+                .get_or_insert_with(|| docks::Checkpoint::new(actor, world.tick))
+                .stalled(actor, world.tick)
         {
             return Approach::Walking;
         }
-        let route = building_attack_path(&world.nav, &from, &to, size, travel);
+        let route = docks::route(world, actor, target, walking);
         if route.is_empty() {
             return Approach::Blocked;
         }
@@ -227,6 +250,7 @@ impl Delivery {
             .entities
             .get_mut(id)
             .expect("resident starts delivery");
+        self.walk = Some(docks::Checkpoint::new(worker, world.tick));
         worker.cancel_march();
         worker.target_entity_id = None;
         worker.gather_target_id = None;
@@ -318,6 +342,7 @@ mod tests {
     use crate::{
         content::ContentRegistry,
         engine::{Engine, MatchConfig},
+        math::MILLI_TILE,
         nav::MovementSystem,
     };
 

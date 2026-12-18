@@ -9,6 +9,8 @@ use super::{
     view::tagged,
 };
 
+pub(super) mod grazing;
+
 fn count(sites: &Sites, id: &str) -> i32 {
     sites
         .view
@@ -108,20 +110,14 @@ pub(super) fn build(sites: &Sites, center: &VisibleEntityView) -> Option<SimComm
         let first = herd.pastures.first()?;
         let pasture = sites.view.resolved_defs.get(&first.pasture_def_id)?;
         if count(sites, &pasture.id) == 0 {
-            return sites.build(pasture, origin, 3, 6);
+            return grazing::build(sites, center, pasture, 3..=6);
         }
         let slaughter = first
             .slaughter_site_def_ids
             .iter()
             .find_map(|id| sites.view.resolved_defs.get(id))?;
         if count(sites, &slaughter.id) == 0 {
-            let near = sites
-                .view
-                .own_entities
-                .iter()
-                .find(|e| e.hp > 0 && e.def_id == pasture.id)
-                .map_or(origin, tile);
-            return sites.build(slaughter, near, 2, 4);
+            return grazing::build(sites, center, slaughter, 2..=4);
         }
     } else if let Some((farm_id, farm)) = workplace(sites, ResourceType::Food) {
         if count(sites, farm_id) == 0 {
@@ -179,6 +175,9 @@ pub(super) fn build(sites: &Sites, center: &VisibleEntityView) -> Option<SimComm
         return super::ward::complete_combination(sites, center);
     }
 
+    if let Some(order) = super::civilization::mounted_project(sites, center) {
+        return order;
+    }
     if let Some((gold_id, gold)) = workplace(sites, ResourceType::Gold)
         && needs_mine(sites, gold_id)
         && let Some(order) = sites.build(gold, origin, 3, 8)
@@ -206,7 +205,7 @@ pub(super) fn build(sites: &Sites, center: &VisibleEntityView) -> Option<SimComm
         && sites.view.age != AgeId::Dark
         && let Some(stable) = tagged_building(sites, "stable")
         && count(sites, &stable.id) == 0
-        && let Some(order) = sites.build(stable, origin, 3, 12)
+        && let Some(order) = grazing::build(sites, center, stable, 3..=12)
     {
         return Some(order);
     }
@@ -231,7 +230,11 @@ pub(super) fn build(sites: &Sites, center: &VisibleEntityView) -> Option<SimComm
             .map(|pasture| pasture.pasture_def_id.as_str())
             .or_else(|| workplace(sites, ResourceType::Food).map(|(id, _)| id));
         if let Some(id) = typed
-            && count(sites, id) < 7
+            && {
+                let existing = count(sites, id);
+                existing < 7
+                    && (herd.is_none() || super::civilization::needs_pasture(sites, id, existing))
+            }
             && let Some(def) = sites.view.resolved_defs.get(id)
         {
             let anchor = estate
@@ -243,7 +246,12 @@ pub(super) fn build(sites: &Sites, center: &VisibleEntityView) -> Option<SimComm
                         .find(|e| e.hp > 0 && e.def_id == estate.manor_def_id)
                 })
                 .map_or(origin, tile);
-            if let Some(order) = sites.build(def, anchor, 3, 8) {
+            let project = if herd.is_some() {
+                grazing::build(sites, center, def, 3..=8)
+            } else {
+                sites.build(def, anchor, 3, 8)
+            };
+            if let Some(order) = project {
                 return Some(order);
             }
         }

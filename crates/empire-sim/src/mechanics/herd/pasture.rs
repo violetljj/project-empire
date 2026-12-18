@@ -11,37 +11,71 @@ use super::{Mechanics, distance, staffed};
 
 fn birth_site(world: &World, site: &Entity) -> Option<(i32, i32)> {
     const RADIUS: i32 = 4;
-    const SIDE: usize = (2 * RADIUS + 1) as usize;
+    const PAD: i32 = RADIUS + 1;
+    const SIDE: usize = (2 * PAD + 1) as usize;
     let origin = (site.x.div_euclid(MILLI_TILE), site.y.div_euclid(MILLI_TILE));
-    // Build this for each birth attempt, so a later clutch sees animals born
-    // earlier in the same tick, including births at neighbouring pastures.
-    let mut occupied = [[false; SIDE]; SIDE];
+    let index = |x: i32, y: i32| {
+        let (u, v) = (x - origin.0 + PAD, y - origin.1 + PAD);
+        ((0..SIDE as i32).contains(&u) && (0..SIDE as i32).contains(&v))
+            .then_some((v as usize, u as usize))
+    };
+    // Re-evaluate per birth, so later clutches see earlier ones. The extra
+    // ring scores the surroundings, it never widens the original birth radius.
+    let mut open = [[true; SIDE]; SIDE];
+    let mut traffic = [[false; SIDE]; SIDE];
     for entity in world.entities.iter().filter(|entity| entity.hp > 0) {
-        let dx = entity.x.div_euclid(MILLI_TILE) - origin.0;
-        if !(-RADIUS..=RADIUS).contains(&dx) {
-            continue;
+        if let Some((v, u)) = index(
+            entity.x.div_euclid(MILLI_TILE),
+            entity.y.div_euclid(MILLI_TILE),
+        ) {
+            open[v][u] = false;
         }
-        let dy = entity.y.div_euclid(MILLI_TILE) - origin.1;
-        if (-RADIUS..=RADIUS).contains(&dy) {
-            occupied[(dy + RADIUS) as usize][(dx + RADIUS) as usize] = true;
+        if entity.owner_id == site.owner_id
+            && let Some(next) = entity.waypoints.first()
+            && let Some((v, u)) =
+                index(next.x.div_euclid(MILLI_TILE), next.y.div_euclid(MILLI_TILE))
+        {
+            traffic[v][u] = true;
         }
     }
-    for ring in 1..=RADIUS {
-        for dy in -ring..=ring {
-            for dx in -ring..=ring {
-                if dx.abs().max(dy.abs()) != ring
-                    || occupied[(dy + RADIUS) as usize][(dx + RADIUS) as usize]
-                {
-                    continue;
-                }
-                let (x, y) = (origin.0 + dx, origin.1 + dy);
-                if world.nav.can_place_building(x, y, 1, 1, None) {
-                    return Some((x, y));
-                }
+    for (v, row) in open.iter_mut().enumerate() {
+        for (u, free) in row.iter_mut().enumerate() {
+            *free = *free
+                && world.nav.can_place_building(
+                    origin.0 + u as i32 - PAD,
+                    origin.1 + v as i32 - PAD,
+                    1,
+                    1,
+                    None,
+                );
+        }
+    }
+    let mut best = None;
+    for dy in -RADIUS..=RADIUS {
+        for dx in -RADIUS..=RADIUS {
+            let ring = dx.abs().max(dy.abs());
+            let (u, v) = ((dx + PAD) as usize, (dy + PAD) as usize);
+            if ring == 0 || !open[v][u] {
+                continue;
+            }
+            // A new animal is stationary: prefer a clearing to the only
+            // door of a workshop or the next turn of a delivery route.
+            let blocked = [
+                open[v - 1][u],
+                open[v][u + 1],
+                open[v + 1][u],
+                open[v][u - 1],
+            ]
+            .into_iter()
+            .filter(|free| !free)
+            .count();
+            let key = (traffic[v][u], blocked, ring, dy, dx);
+            if best.is_none_or(|old| key < old) {
+                best = Some(key);
             }
         }
     }
-    None
+    best.map(|(_, _, _, dy, dx)| (origin.0 + dx, origin.1 + dy))
 }
 
 pub(super) fn pastures(world: &mut World, state: &mut Mechanics) {
@@ -49,7 +83,7 @@ pub(super) fn pastures(world: &mut World, state: &mut Mechanics) {
     let mut clutches = Vec::new();
     for site in world
         .entities
-        .iter()
+        .owned()
         .filter(|site| site.is_complete && site.hp > 0)
     {
         let Some(herd) = state
