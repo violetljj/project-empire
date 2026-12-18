@@ -1,0 +1,210 @@
+//! One deterministic desktop experiment, invoked by lab/run.mjs over stdin.
+//! Use the real seat coordinator. Only the report can see both sides.
+mod observe;
+mod signals;
+
+use crate::{cli::Job, game};
+use empire_contracts::generated::{RulesetId, SIM_TPS, TickCommandBundle};
+use empire_sim::{
+    content::ContentRegistry,
+    engine::{Engine, MatchConfig},
+};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use std::{
+    fs,
+    io::{self, BufWriter, Write},
+    path::PathBuf,
+    sync::Arc,
+    time::Instant,
+};
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct Duel {
+    seed: i32,
+    map: String,
+    civs: [String; 2],
+    levels: [String; 2],
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct Request {
+    duel: Option<Duel>,
+    config: Option<PathBuf>,
+    registry: Option<PathBuf>,
+    ticks: u32,
+    interval: u32,
+    #[serde(default)]
+    tape: Vec<TickCommandBundle>,
+    #[serde(default)]
+    fixed: bool,
+    #[serde(default)]
+    profile: bool,
+    #[serde(default)]
+    verify: bool,
+    #[serde(default)]
+    trace: bool,
+    image: Option<PathBuf>,
+}
+
+fn read(path: &PathBuf) -> Result<Vec<u8>, String> {
+    fs::read(path).map_err(|e| format!("{}: {e}", path.display()))
+}
+
+impl Request {
+    fn config(&self, registry: &ContentRegistry) -> Result<MatchConfig, String> {
+        let mut config = match (&self.config, &self.duel) {
+            (Some(path), None) => serde_json::from_slice::<MatchConfig>(&read(path)?)
+                .map_err(|e| format!("{}: {e}", path.display()))?,
+            (None, Some(duel)) => game::match_config(
+                &Job {
+                    desktop: true,
+                    endgame: true,
+                    index: 0,
+                    seed: duel.seed,
+                    map: duel.map.clone(),
+                    civ_a: duel.civs[0].clone(),
+                    civ_b: duel.civs[1].clone(),
+                    difficulties: duel.levels.clone(),
+                    ladder: false,
+                    max_ticks: self.ticks,
+                    size: 64,
+                },
+                registry,
+                None,
+            )?,
+            _ => return Err("Specify exactly one of duel or config".into()),
+        };
+        if config.ruleset != Some(RulesetId::DesktopV1) || config.players.is_empty() {
+            return Err("The lab requires a desktop_v1 match with at least one seat".into());
+        }
+        // Same recording policy as the desktop host; do not retain an event history.
+        config.retain_history = Some(true);
+        validate_tape(&self.tape, &config)?;
+        Ok(config)
+    }
+}
+
+fn validate_tape(tape: &[TickCommandBundle], config: &MatchConfig) -> Result<(), String> {
+    if !tape.windows(2).all(|w| w[0].tick < w[1].tick) {
+        return Err("Group commands by tick in strictly increasing order".into());
+    }
+    for bundle in tape {
+        for cmd in &bundle.commands {
+            if !config
+                .players
+                .iter()
+                .any(|s| s.player_id == cmd.player_id())
+                || cmd.wire_type().starts_with("debug_")
+            {
+                return Err(format!(
+                    "Invalid external order at {}: {}",
+                    bundle.tick,
+                    cmd.wire_type()
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
+pub(crate) fn run() -> Result<(), String> {
+    let request: Request =
+        serde_json::from_reader(io::stdin().lock()).map_err(|e| e.to_string())?;
+    let report = empire_sim::batch::single_threaded(|| play(request))?;
+    serde_json::to_writer(io::stdout().lock(), &report).map_err(|e| e.to_string())
+}
+
+fn play(request: Request) -> Result<Value, String> {
+    let registry = if let Some(path) = &request.registry {
+        Arc::new(ContentRegistry::from_json(&read(path)?).map_err(|e| e.to_string())?)
+    } else {
+        game::registry()?
+    };
+    let config = request.config(&registry)?;
+    // A captured order stream already includes every AI seat. Keep the
+    // original player flags for setup, but do not run a second set of brains.
+    let mut engine = if request.fixed {
+        let mut replay =
+            Engine::new(Arc::clone(&registry), config.clone()).map_err(|e| e.to_string())?;
+        replay.install_gameplay_systems();
+        replay
+    } else {
+        Engine::new_live(Arc::clone(&registry), config.clone()).map_err(|e| e.to_string())?
+    };
+    let start = engine.state_hash();
+    let mut log = observe::Log::new(engine.world(), request.interval, request.ticks == 0);
+    let mut cursor = 0;
+    let mut measurements = request.profile.then(crate::profile::Timings::default);
+    let mut monitor_ns = 0_u64;
+    let timer = Instant::now();
+    while engine.world().tick < request.ticks
+        && engine.world().game_over.is_none()
+        && !engine.world().all_players_defeated
+    {
+        let batch = request
+            .tape
+            .get(cursor)
+            .filter(|b| b.tick == engine.world().tick);
+        if batch.is_some() {
+            cursor += 1;
+        }
+        let inputs = batch.map_or(&[][..], |b| b.commands.as_slice());
+        if let Some(sample) = &mut measurements {
+            sample.step(&mut engine, inputs);
+        } else {
+            engine.step(inputs);
+        }
+        let monitor = request.profile.then(Instant::now);
+        let orders = engine.take_replay_commands();
+        log.observe(engine.world(), &orders);
+        engine.world_mut().events.clear();
+        if let Some(started) = monitor {
+            monitor_ns += started.elapsed().as_nanos() as u64;
+        }
+    }
+    let millis = timer.elapsed().as_millis();
+    log.finish(engine.world());
+    let ticks = engine.world().tick;
+    let profile = measurements.map(|raw| {
+        let (ns, stages, windows) = raw.report(ticks);
+        json!({"engineNs":ns,"observationNs":monitor_ns,"stages":stages,"windows":windows})
+    });
+    let hash = engine.state_hash();
+    let replay = engine.export_replay().map_err(|e| e.to_string())?;
+    if let Some(path) = request.image {
+        let save = engine.capture_save().map_err(|e| e.to_string())?;
+        let mut writer = BufWriter::new(fs::File::create_new(path).map_err(|e| e.to_string())?);
+        save.serialize(&mut rmp_serde::Serializer::new(&mut writer).with_struct_map())
+            .map_err(|e| e.to_string())?;
+        writer.flush().map_err(|e| e.to_string())?;
+    }
+    let result = engine.world().game_over.clone();
+    let draw = engine.world().all_players_defeated;
+    let mut summary = engine.match_analytics().players;
+    for player in &mut summary {
+        player.timeline.clear();
+    }
+    drop(engine);
+    let checked = if request.verify {
+        Some(game::verify_replay(
+            registry,
+            config.clone(),
+            &replay,
+            ticks,
+            hash,
+        )?)
+    } else {
+        None
+    };
+    Ok(json!({
+        "version":1, "tps":SIM_TPS, "seed":config.seed, "players":config.players,
+        "opening":start, "hash":hash, "ticks":ticks, "millis":millis, "appliedBatches":cursor,
+        "result":result,"draw":draw, "verification":checked, "log":log,
+        "orders":request.trace.then_some(replay.command_log),
+        "checksums": replay.checksums,
+        "totals":summary, "profile":profile,
+    }))
+}

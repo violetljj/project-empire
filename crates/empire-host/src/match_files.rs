@@ -40,8 +40,49 @@ pub fn spawn(
     paused: bool,
 ) -> io::Result<(HostRuntime, BattlefieldMap)> {
     let registry = read_json(registry_path, ContentRegistry::from_json)?;
+    if config_path
+        .extension()
+        .is_some_and(|ext| ext == "empire-lab")
+    {
+        // Reuse the same reader type as the normal save path. Instantiating
+        // the whole world decoder per I/O adapter is expensive to compile.
+        let bytes = fs::read(config_path)?;
+        let mut decoded = io::Cursor::new(bytes.as_slice());
+        let image = rmp_serde::from_read(&mut decoded).map_err(io::Error::other)?;
+        if decoded.position() != bytes.len() as u64 {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "Trailing lab data",
+            ));
+        }
+        return inspect_image(registry, image, speed);
+    }
     let config = read_json(config_path, |bytes| serde_json::from_slice(bytes))?;
     spawn_engine(registry, config, speed, paused)
+}
+
+/// Enter an opt-in offline experiment on the exact completed tick, paused.
+fn inspect_image(
+    registry: ContentRegistry,
+    image: empire_sim::engine::EngineSave,
+    speed: SimSpeed,
+) -> io::Result<(HostRuntime, BattlefieldMap)> {
+    let viewer = image
+        .config()
+        .players
+        .first()
+        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "No viewing seat in lab image"))?
+        .player_id;
+    let observing = image.config().players.iter().all(|seat| seat.is_ai);
+    let tick = image.tick();
+    let digest = image.state_hash();
+    let replay = image.replay().clone();
+    let saved = super::engine_runner::SavedMatch::lab_image(image, viewer);
+    let runner = EngineRunner::from_save(Arc::new(registry), saved).map_err(io::Error::other)?;
+    let map = BattlefieldMap::from_opening(runner.engine().world());
+    let runtime = HostRuntime::spawn_at(runner, replay, speed, true, None, observing, tick)?;
+    println!("EMPIRE_LAB_READY tick={tick} hash={digest}");
+    Ok((runtime, map))
 }
 
 pub(super) fn spawn_engine(
@@ -130,6 +171,37 @@ mod tests {
     };
 
     use super::*;
+
+    #[test]
+    fn lab_image_preserves_tick_and_tape_across_manual_step() {
+        let (registry, mut config) =
+            crate::blackwood::opening(crate::blackwood::TEST_REGISTRY).unwrap();
+        config.retain_history = Some(true);
+        config.ruleset = Some(empire_contracts::generated::RulesetId::DesktopV1);
+        let mut engine = Engine::new_live(Arc::new(registry), config).unwrap();
+        for _ in 0..101 {
+            engine.step(&[]);
+            engine.world_mut().events.clear();
+        }
+        let image = engine.capture_save().unwrap();
+        let before = image.replay().checksums.clone();
+        assert_eq!(before.len(), 2);
+        let (registry, _) = crate::blackwood::opening(crate::blackwood::TEST_REGISTRY).unwrap();
+        let (host, _) = inspect_image(registry, image, SimSpeed::Normal).unwrap();
+        let views = host.subscribe_views().unwrap();
+        let next = || views.recv_timeout(Duration::from_secs(2)).unwrap();
+        assert_eq!(next().tick, 101);
+        assert!(host.sample_view().current.paused);
+        host.step().unwrap();
+        assert_eq!(next().tick, 102);
+        let replay = host
+            .request_replay()
+            .unwrap()
+            .recv_timeout(Duration::from_secs(2))
+            .unwrap();
+        assert_eq!(replay.final_tick, Some(102));
+        assert_eq!(replay.checksums, before);
+    }
 
     #[test]
     #[ignore = "generate the match files with tools/sim-parity/engine-empty.mjs"]

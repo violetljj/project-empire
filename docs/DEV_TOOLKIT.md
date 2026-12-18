@@ -131,6 +131,33 @@ pnpm pack:scaffold --kind tech --id steel_stirrups --name 精钢马镫 --age cas
 
 ### C. 确定性录像诊断与多文明 AI 竞技场
 
+#### 桌面演武台：短测、换边、定位到实机
+
+双击 `tools/sim-arena-rs/lab/open.cmd` 或在根目录运行 `pnpm sim:lab`。不启动 Bevy 即可使用桌面原生规则和迷雾下的 AI。构建和对局自动排队，队列、编译、模拟与校验分别计时。无需另开一轮手动游戏。
+
+```powershell
+pnpm sim:lab                                              # 黑林、双河各换边；4 局 × 5 分钟
+pnpm sim:lab ford --verify --check                         # 护市守渡：7 种打法、独立重放、检查错令
+pnpm sim:lab duel --seeds 2 --workers 8 --profile          # 两张地图，1207 / 1304，每种开局正反两局
+pnpm sim:lab duel --civs aegis_kingdom,xuanyao_dynasty --levels standard,hard --map twin_river_crossings
+pnpm sim:lab ford --case escort --at 02:35                 # 实机暂停打开，按 P 继续
+pnpm sim:lab ford --case escort --at 3100 --focus 43,46 --zoom 16 --shot tmp/escort.png
+pnpm sim:lab custom --config match.json --registry registry.json --tape manual.json
+```
+
+- 默认输出 `tmp/sim-lab/latest.html`（本地独立战报）和 `latest.json`，下次滚动覆盖。终端区分本轮滚动文件和命名留存的写入量（不含共享编译缓存）。点「对局总览」的高亮数字或筛选事件可定位。点时间轴左侧的时钟复制本地链接（局次、时刻、筛选和视角），重开无需重跑；旧链接与新战报的局名或终局哈希不符时不会误跳。地图为抽样示意，单位位置量化到 ¼ 格，非录像。空格播放、方向键切事件，普通内置开局可复制实机命令。滞留指移动或返程中连续 20 秒采样未推进半格；点总览的「滞留」优先定位局部峰值（每 5 秒采样，同一方在同一片 3×3 格至少 3 个同时滞留）。停工、滞留、短时间往返改令和同格战损只是线索。`--check` 只把明确失效的非单位护卫目标和未走完的外部指令带判为失败。
+- `--at` 接受分:秒或整数 tick（20/s），从当前代码重算，按真实模拟存档交给调试版客户端，核对 tick 和哈希；不恢复历史特效或后续外部操作。`--shot` 在后台取景，不含独立 WebView，指定未使用的 PNG 文件名。临时存档用完自动释放。交互观察不占着编译队列。客户端缺失或版本不符时：`node tools/job-lock/cli.mjs run --exclusive --name lab-client -- node tools/build-cache/cargo.mjs build --jobs 8 -p empire-client`。
+- `quick`、`duel`、`ford` 默认分别到 6,000 / 72,000 / 9,400 tick；提前终局即停。换边时难度跟随文明；未决不算平局或胜场；达到 10 分钟的未决局可直接跳到最后 5 分钟检查地权变化和损失。可用 `--case` 选局、`--ticks` 缩短、`--interval` 调位置采样；`--no-html` 不做地图帧，仅滚动写 `batch.json`。`--profile` 列出模拟阶段成本和峰值所在时刻，不代表实机帧率。大规模断点续跑仍用下节联赛。
+- `ford` 读取 `dist/hearthford/LivingWard/convoy.json` 及相邻的 `convoy.registry.json`。没有本地小镇时自动使用内置 5.3 KiB 开局样本、当前桌面注册表及局部胜负配置。临时展开的地图和注册表用完即清，不改正式规则。自定义指令带是按 tick 递增的 `[{ "tick": 80, "commands": [...] }]`，相同 tick 合并一组，只填外部输入，不要重复录制 AI。
+
+```powershell
+pnpm sim:lab --save before --trace --verify                 # 明确留一份命名基线和压缩双方指令
+pnpm sim:lab --against before --repeat                      # 同开局，AI 自主重跑两次，再对照旧版
+pnpm sim:lab --fixed before --against before --strict       # 不跑第二套 AI，复用录到的双方指令
+```
+
+`--save` 保留命名摘要，不覆盖旧名；`--trace` 才另外保留 gzip 指令带。`--fixed` 只运行到录制实际末帧，须使用原模式、地图、种子、席位和外部操作。`--verify` 独立重放本次真实双方指令，核对录像里的每个校验点及末态；`--against` 显示最早不同的**校验点**，不冒充精确分叉 tick；`--strict` 要求校验点、终局时刻和哈希一致。需要逐 tick 检查冻结 TS 规则时，仍使用 `tools/sim-parity`。
+
 #### 桌面竞技场：从整轮联赛定位到一局
 
 ```powershell

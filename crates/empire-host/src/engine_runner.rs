@@ -53,6 +53,19 @@ pub(crate) struct SavedMatch {
     trained: u32,
 }
 
+impl SavedMatch {
+    // No invented visibility memory, training notices or pending commands.
+    pub(super) fn lab_image(engine: EngineSave, viewer: i32) -> Self {
+        Self {
+            engine,
+            viewer,
+            last_seen: LastSeen::default(),
+            scheduled_commands: BTreeMap::new(),
+            trained: 0,
+        }
+    }
+}
+
 impl EngineRunner {
     pub fn new(mut engine: Engine, viewer_player_id: i32) -> Self {
         let trained = training::attach(&mut engine, viewer_player_id);
