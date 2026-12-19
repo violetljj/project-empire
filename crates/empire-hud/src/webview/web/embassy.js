@@ -3,16 +3,15 @@
 import { seal } from './heraldry.js';
 import { engraving } from './engraving.js';
 import { civName } from './court.js';
-import { clock } from './realm-parts.js';
+import { clock, fmt } from './realm-parts.js';
 
-const relation = { war: '交战', peace: '和平', ally: '同盟', vassal: '我方藩属', overlord: '我方宗主' };
+const relation = { war: '交战中', peace: '和平共处', ally: '同盟', vassal: '我方藩属', overlord: '我方宗主' };
 const types = { core_resource: '核心资源', strategic_pass: '要冲', rich_mine: '富矿',
   trade_chokepoint: '商路关口', neutral_city: '中立名城', sacred_site: '圣地' };
 const terms = {
   peace: ['议和', 'laurel'], vassal: ['要求称臣', 'regent'], demand: ['劝降', 'scroll'],
-  yield: ['请降', 'lowerFlag'], declare: ['宣战', 'swords'],
+  yield: ['我方投降', 'lowerFlag'], declare: ['宣战', 'swords'],
 };
-const figure = n => Number(n ?? 0).toLocaleString('zh-CN');
 const icon = name => engraving('controls', name);
 const seat = id => id == null ? 'var(--dim)' : `var(--team-${id % 8})`;
 const leader = d => d.overlordId != null;
@@ -48,30 +47,39 @@ export function embassy({ sheet, esc, send, onLayout, truce, ticks }) {
       <ul></ul>
     </section>`;
   const nav = find('nav'), audience = find('.audience'), orders = find('.realm-terms');
-  const advice = find('#pact-advice'), lands = find('.region-list'), rows = find('.region-list ul');
+  const advice = find('#pact-advice');
+  const lands = find('.region-list'), rows = find('.region-list ul');
   const seatName = id => id === state.playerId ? '我方'
     : state.diplomacy.seats.find(c => c.playerId === id)?.civ ?? '无主';
 
-  function side(civ, name, side) {
-    return `<div class="party" data-side="${side}">${seal(civ, 58)}<h3>${esc(name)}</h3></div>`;
-  }
   function audienceFor(r) {
     const d = state.diplomacy;
-    const war = !r.defeated && r.relation === 'war';
     const status = r.defeated ? '已覆灭' : relation[r.relation] ?? '';
-    update(audience, `${side(state.civId, civName(state) || '我方', 'own')}
-      <div class="bond" data-war="${war}">${icon(war ? 'swords' : 'laurel')}<span>${status}</span></div>
-      ${side(r.civId, r.civ, 'rival')}
-      <b data-score="power"></b><span class="measure-name">国力</span><b data-score="power"></b>
-      <b data-score="weariness"></b><span class="measure-name">厌战</span><b data-score="weariness"></b>`);
-    for (const key of ['power','weariness']) {
-      const [us, them] = audience.querySelectorAll(`[data-score="${key}"]`);
-      text(us, figure(d[key]));
-      text(them, r.defeated ? '—' : figure(r[key]));
-      if (key === 'weariness') {
-        us.classList.toggle('worn', d[key] >= 80);
-        them.classList.toggle('worn', !r.defeated && r[key] >= 80);
-      }
+    const country = civName(state) || '我方';
+    update(audience, `<div class="delegation">${seal(r.civId, 58)}
+        <div><h3>${esc(r.civ)}</h3><span class="relation">${status}</span></div>
+      </div>
+      <p class="deadline" hidden><span></span> <time></time></p>
+      <div class="strength">
+        <div><span>国力</span><b data-score="power"></b>
+          <span aria-label="${esc(country)}">我方</span><strong data-score="power"></strong></div>
+        <div class="fatigue" tabindex="0" aria-describedby="weariness-rule">
+          <span>厌战度</span><b data-score="weariness"></b>
+          <span aria-label="${esc(country)}">我方</span><strong data-score="weariness"></strong></div>
+        <p id="weariness-rule" class="weariness-rule" role="tooltip">厌战度超过 60 点，采集速度降低 10%</p>
+      </div>`);
+    const [theirPower, ownPower] = audience.querySelectorAll('[data-score="power"]');
+    const [theirs, ours] = audience.querySelectorAll('[data-score="weariness"]');
+    text(ownPower, fmt(d.power));
+    text(theirPower, r.defeated ? '—' : fmt(r.power));
+    text(ours, `${d.weariness}/100`);
+    text(theirs, r.defeated ? '—' : `${r.weariness}/100`);
+    const race = danger(state, visit), left = deadline(race);
+    const warning = find('.deadline');
+    warning.hidden = r.defeated || !Number.isFinite(left);
+    if (!warning.hidden) {
+      text(warning.querySelector('span'), left === race.economy ? '距经济称霸' : '距外交称霸');
+      text(warning.querySelector('time'), clock(left));
     }
   }
 
@@ -87,12 +95,12 @@ export function embassy({ sheet, esc, send, onLayout, truce, ticks }) {
       const [label, mark] = terms[key];
       if (confirm === id && a.enabled) {
         return `<button type="button" class="grave" data-id="${id}" data-key="accept"
-            aria-describedby="pact-advice">${icon(mark)}确认${label}</button>
+            aria-describedby="pact-advice">${icon(mark)}${key === 'yield' ? '确认投降' : '确认宣战'}</button>
           <button type="button" data-withdraw data-key="${id}">${icon('close')}取消</button>`;
       }
       const grave = key === 'declare' || key === 'yield';
       return `<button type="button" data-verb="${key}" data-key="${id}" aria-describedby="pact-advice"
-        ${grave ? 'data-confirm' : 'data-id'}="${id}" aria-disabled="${!a.enabled}">${icon(mark)}${label}</button>`;
+        ${grave ? 'data-confirm' : 'data-id'}="${id}" aria-disabled="${!a.enabled}">${icon(mark)}<span>${label}</span></button>`;
     });
     update(orders, choices.join(''));
     orders.hidden = !choices.length;
@@ -104,28 +112,28 @@ export function embassy({ sheet, esc, send, onLayout, truce, ticks }) {
     if (!r || sheet.hidden) return;
     const sel = orders.querySelector('button:hover') ?? orders.querySelector('button:focus-visible');
     const key = confirm?.split('/').at(-1) ?? sel?.dataset.verb;
-    const risk = danger(state, visit)?.economy;
-    const truceRisk = risk != null && risk <= truce * ticks * 60 && action(`terms/${visit}/peace`)?.enabled;
+    const risk = deadline(danger(state, visit));
+    const truceRisk = risk <= truce * ticks * 60 && action(`terms/${visit}/peace`)?.enabled;
     const held = (owner, taker) => (state.regions ?? []).filter(g =>
       g.capture && g.ownerPlayerId === owner && g.controllerPlayerId === taker);
     const gains = held(visit, state.playerId), losses = held(state.playerId, visit);
     const names = list => list.length > 2 ? `${list[0].name}等 ${list.length} 地` : list.map(g => g.name).join('、');
     const lord = leader(d) ? `宗主　${seatName(d.overlordId)}` : '';
-    let line = '', warn = false;
+    let line = '', tone = '';
     if (sel?.getAttribute('aria-disabled') === 'true') {
-      line = d.locked ? '外交锁定，仅可劝降或请降' : leader(d) || leader(r) ? '藩属不能独立缔约' : '当前不可缔约';
+      line = d.locked ? '外交锁定，仅可劝降或投降' : leader(d) || leader(r) ? '藩属不能独立缔约' : '当前不可缔约';
     } else if (key === 'yield') {
-      line = '对方接受后，我方战败'; warn = true;
+      line = '向对方提出投降，对方接受后我方战败'; tone = 'grave';
     } else if (key === 'declare') {
-      line = '结束和平，立即交战'; warn = true;
+      line = '结束和平，立即交战'; tone = 'grave';
     } else if (key === 'demand') {
-      line = '对方投降后退出战局，库存归我方';
+      line = '对方退出战局，库存归我方';
     } else if (key === 'vassal') {
-      line = gains.length ? `对方称臣，${names(gains)}归我，恢复全额产出` : '对方成为藩属，随我方作战并纳贡';
+      line = gains.length ? `对方称臣，${names(gains)}归我，恢复全额产出` : '对方成为藩属，纳贡并随我方作战';
     } else if (key === 'peace' || (!key && truceRisk)) {
-      const cost = losses.length ? ` · 须让出${names(losses)}` : '';
-      line = `议和停战 ${truce} 分钟${cost}${truceRisk ? '　距对方经济称霸 ' + clock(risk) : ''}`;
-      warn = truceRisk || !!cost;
+      const cost = losses.length ? `须让出${names(losses)}` : '';
+      line = `议和后停战 ${truce} 分钟${cost ? '，' + cost : ''}`;
+      if (cost || (key && truceRisk)) tone = 'risk';
     } else if (d.offers.some(o => o.from === visit)) line = '有国书待复';
     else if (r.defeated) line = '';
     else if (d.locked) line = '外交锁定';
@@ -133,7 +141,8 @@ export function embassy({ sheet, esc, send, onLayout, truce, ticks }) {
     else if (losses.length && action(`terms/${visit}/peace`)?.enabled) line = `议和须让　${names(losses)}`;
     else line = lord || (leader(r) ? `宗主　${seatName(r.overlordId)}` : '');
     text(advice, line);
-    advice.classList.toggle('risk', warn);
+    advice.hidden = orders.hidden && !line;
+    if (advice.className !== tone) advice.className = tone;
   }
   for (const event of ['mouseover','focusin']) orders.addEventListener(event, preview);
   for (const event of ['mouseleave','focusout']) orders.addEventListener(event, () => queueMicrotask(preview));

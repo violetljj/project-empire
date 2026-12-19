@@ -86,7 +86,7 @@ const LIFT: f32 = 0.06;
 
 fn configure(mut store: ResMut<GizmoConfigStore>) {
     let (config, _) = store.config_mut::<contact::Footmarks>();
-    config.line.width = 1.5;
+    config.line.width = 1.85;
     config.depth_bias = -0.0015;
     let (config, _) = store.config_mut::<MarkGizmos>();
     config.line.width = 2.0;
@@ -265,6 +265,8 @@ fn draw_marks(
             placement.circle(ring, 0.12, colour.with_alpha((1.0 - t) * 0.8)).resolution(12);
         }
     }
+    let camera = camera.single().ok();
+    let rim = contact::Rim::new(camera);
     for (mark, transform, plot) in &actors {
         let extent = |pad: f32| {
             let half = plot.filter(|p| p.court()).map_or(Vec2::splat(mark.radius), |p| world_half(p.half, transform));
@@ -302,8 +304,8 @@ fn draw_marks(
             let entities = sample.as_ref().map(|v| v.current.entities.as_slice()).unwrap_or_default();
             let owner = entities.binary_search_by_key(&mark.id, |e| e.id).ok().map(|i| entities[i].owner_id);
             let tint = contact::tint(&field, owner, marks.selected.len(), open);
-            let radius = (mark.radius * 1.12).max(0.32) * (1.0 + 0.22 * open);
-            contact::ring(&mut feet, &field, at.xz(), radius, tint);
+            let radius = (mark.radius * 1.32).max(0.36) * (1.0 + 0.18 * open);
+            contact::ring(&mut feet, &mut placement, &field, at.xz(), radius, rim, tint);
         } else {
             let radius = (mark.radius * 1.15).max(0.32) * (1.0 + 0.35 * open);
             let centre = on_ground(&field, at.x, at.z);
@@ -311,7 +313,7 @@ fn draw_marks(
             gizmos.circle(ring, radius, colour).resolution(24);
         }
     }
-    if let Ok(view) = camera.single() {
+    if let Some((view, _, _)) = camera {
         for &(from, radius, point) in rallies.iter() {
             let strength = contact::trail(marks.rally_cue, point, now);
             if strength > 0.0 {

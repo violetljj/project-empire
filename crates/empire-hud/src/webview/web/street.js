@@ -28,7 +28,7 @@ export function reserveWarning(action, state, count = 1) {
     after += have - price;
   }
   if (after >= goal) return '';
-  return `<span class="reserve-risk">余 ${after.toLocaleString('zh-CN')} / ${goal.toLocaleString('zh-CN')} · 经济计时归零</span>`;
+  return `<span class="reserve-risk">余 ${after}/${goal} · 经济计时归零</span>`;
 }
 
 // Read the same per-civilization plan as placement. Do not offer a

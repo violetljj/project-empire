@@ -1,11 +1,11 @@
 /* The gilt minute arc, its speed controls and the contest immediately below it. */
 .time-group {
   grid-area: 1 / 4; position: relative; display: grid;
-  grid-template: 64px / 42px minmax(0, 1fr) 42px; align-items: center;
+  grid-template: 64px / 42px 90px 42px; justify-content: center; align-items: start;
 }
 .crown {
   position: relative; display: grid; grid-area: 1 / 2; justify-items: center;
-  grid-template-rows: 30px 22px; align-items: center; align-self: start;
+  grid-template: 30px 22px / 100%; align-items: center; align-self: start;
   margin-top: 3px; isolation: isolate;
 }
 .minute-scale {
@@ -15,8 +15,8 @@
   filter: drop-shadow(0 1px 1px rgb(var(--night-rgb) / .92));
 }
 #match-clock {
-  font: 500 var(--fs-xl)/1 var(--font-dial); color: var(--ink); letter-spacing: .09em;
-  font-variant-numeric: tabular-nums lining-nums; text-indent: .09em;
+  font: 600 var(--fs-xl)/1 var(--font-number); color: var(--ink); letter-spacing: .025em;
+  font-variant-numeric: tabular-nums lining-nums;
 }
 @media (prefers-reduced-motion: no-preference) {
   :root:not([data-motion="reduced"]) .minute-scale.step {
@@ -30,40 +30,50 @@
   content: ""; position: absolute; bottom: 0; left: 50%; translate: -50% 0;
   width: 52px; height: 2px; background: linear-gradient(to right, var(--gold) calc(100% * var(--age-progress)), var(--line) 0);
 }
-#age-line { height: 24px; padding-inline: 8px; }
+#age-line { height: 24px; padding-inline: 8px; white-space: nowrap; }
 #age-line:disabled { color: var(--ink); }
 #age-line:is([aria-expanded=true],.ready) { color: var(--gold); }
-#age-badge { line-height: 20px; letter-spacing: .12em; text-indent: .12em; font-weight: 500; }
+#age-badge { font-size: 15px; line-height: 20px; letter-spacing: .04em; font-weight: 500; }
 .speed-group { display: contents; }
-.speed-btn { height: 36px; width: 42px; color: var(--muted); font: 600 var(--fs-md)/1 var(--font-number); }
-.speed-btn.active { color: var(--ink); }
+.speed-btn {
+  position: relative; isolation: isolate; z-index: 1;
+  height: 36px; width: 42px; color: var(--ink); font: 600 var(--fs-md)/1 var(--font-number);
+}
 .speed-btn:is(:hover,:focus-visible) { color: var(--gold); }
 .speed-btn[data-speed="0"] { grid-area: 1 / 1; }
+.speed-btn[data-speed="0"], .speed-rates .active { color: var(--gold); }
+.speed-btn::before {
+  content: ""; position: absolute; inset: 5px; border: 1px solid rgb(var(--brass-rgb) / .45);
+  border-radius: 14px; background: rgb(var(--night-rgb) / .50); z-index: -1;
+}
+.speed-btn:is(:hover,:focus-visible)::before { border-color: var(--gold); background: var(--night); }
 .speed-btn[data-speed="0"] .hud-svg { width: 18px; height: 18px; }
-.speed-btn[data-speed="0"].active { color: var(--gold); }
+.speed-btn[data-speed="0"].active::before { border-color: var(--gold); }
 .speed-rates {
   position: relative; grid-area: 1 / 3; display: grid; width: 42px; height: 36px;
-  grid-template-columns: 42px 42px; align-self: start; margin-top: 14px;
+  grid-template-columns: 42px; align-self: start;
 }
 .speed-rates:not(:has([data-anchor])) .active, .speed-rates [data-anchor] {
-  order: -1; grid-column: 1 / -1;
+  order: -1; grid-area: 1 / 1;
 }
 .speed-rates:not(:hover,:has(:focus-visible)) .speed-btn:not(.active) {
   width: 0; height: 0; overflow: hidden; opacity: 0; pointer-events: none;
 }
 /* Open away from both the stock figures and the clock's victory notice. */
 .speed-rates:is(:hover,:has(:focus-visible)) {
-  grid-template-columns: repeat(3,42px); width: 126px; height: 108px;
+  grid-template: 42px 36px / repeat(5,42px); width: 210px; height: 78px;
   pointer-events: none; z-index: 5;
 }
 .speed-rates:is(:hover,:has(:focus-visible))::before {
-  content: ""; position: absolute; inset: 12px -58px -42px -25px; pointer-events: none;
+  content: ""; position: absolute; inset: 18px -48px -32px 4px; pointer-events: none;
   background: var(--falloff); z-index: -1;
 }
 .speed-rates:is(:hover,:has(:focus-visible))::after {
-  content: ""; grid-area: 2 / 1 / 4 / 2; height: 23px; pointer-events: auto;
+  content: ""; grid-area: 2 / 1; margin: -16px -168px 16px 0;
+  pointer-events: auto; z-index: -1;
 }
 .speed-rates:is(:hover,:has(:focus-visible)) > .speed-btn { pointer-events: auto; }
+.speed-rates:is(:hover,:has(:focus-visible)) > .speed-btn:not([data-anchor]) { grid-row: 2; }
 .speed-rates:is(:hover,:has(:focus-visible)) > .active { color: var(--gold); }
 
 #victory-countdown {
@@ -71,22 +81,44 @@
   display: flex; align-items: center; gap: 9px; height: 35px;
   white-space: nowrap; letter-spacing: .02em; padding-inline: 6px;
 }
-#victory-countdown:is(:hover,:focus-visible)::after {
-  content: ""; position: absolute; left: -24px; right: -24px; bottom: 0;
-  height: 1px; pointer-events: none; background: var(--hairline);
-}
 #victory-countdown .court-seal { display: block; width: 24px; height: 24px; filter: var(--shadow-icon); }
-#victory-objective { font-weight: 500; }
-#victory-countdown small { color: var(--muted); }
+#victory-objective, #victory-countdown small { font: 500 var(--fs-md)/1.25 var(--font-sans); }
+#victory-countdown:has(time) {
+  --signal: var(--gold);
+  height: 36px; gap: 8px; padding: 0 16px 0 8px;
+  color: var(--ink); border-radius: 20px;
+  border: 1px solid rgb(var(--brass-rgb) / .60);
+  background: linear-gradient(rgb(25 33 43 / .88), rgb(var(--night-rgb) / .93));
+  box-shadow: 0 2px 6px rgb(var(--night-rgb) / .36);
+}
+#victory-countdown[data-tone=enemy] { --signal: #ff9a86; }
+#victory-countdown[data-tone=enemy][data-urgent=true] {
+  --signal: #ff806e; border-color: rgb(253 128 103 / .68);
+}
+#victory-countdown:has(time):is(:hover,:focus-visible) { border-color: var(--signal); }
+#victory-countdown[data-urgent=true]::after {
+  content: ""; position: absolute; inset: auto 16px -1px; height: 2px; border-radius: 1px;
+  background: var(--signal); transform: scaleX(var(--remaining)); transform-origin: left;
+}
+#victory-countdown time {
+  font-size: 20px; color: var(--signal); font-weight: 700;
+  border-left: 1px solid var(--line); padding-left: 10px; line-height: 1;
+}
+@media (prefers-reduced-motion: no-preference) {
+  :root:not([data-motion="reduced"]) #victory-countdown[data-final=true] {
+    animation: last-watch 1.65s ease-in-out infinite alternate;
+  }
+}
+@keyframes last-watch {
+  to { box-shadow: 0 0 10px rgb(255 93 64 / .55), inset 0 0 14px rgb(255 86 48 / .30); }
+}
 #victory-countdown .also-running { display: none; }
 #victory-countdown:is(:hover,:focus-visible) .also-running {
-  display: inline; position: absolute; top: 100%; left: 50%; translate: -50% 0; line-height: 26px;
+  display: inline; position: absolute; top: 100%; left: 50%; translate: -50% 0;
+  line-height: 26px; background: rgb(var(--night-rgb) / .85); padding: 0 12px; border-radius: 14px;
 }
 #victory-countdown .missing-watch { color: var(--alert); }
 #victory-countdown:is(:hover,:focus-visible) small { color: inherit; }
-#victory-countdown time { font-size: var(--fs-lg); color: var(--gold); font-weight: 600; }
-#victory-countdown[data-tone=enemy] time { color: var(--alert); }
-#victory-countdown[data-urgent=true][data-tone=enemy] time { color: var(--danger); }
 #age-proclamation {
   position: absolute; top: 143px; left: 50%; translate: -50% 0; z-index: 10;
   display: flex; gap: 16px; align-items: center; pointer-events: none;

@@ -2,7 +2,6 @@
    All measurements are logical pixels at the reference field of 1600 × 900. */
 :root {
   --font-sans: "Microsoft YaHei UI", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif;
-  --font-dial: Cambria, Georgia, var(--font-number);
   --font-number: "Segoe UI", var(--font-sans);
   --fs-xs: 11px;
   --fs-sm: 13px;

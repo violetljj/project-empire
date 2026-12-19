@@ -26,20 +26,23 @@
   background: linear-gradient(90deg, transparent, var(--brass));
 }
 .map-caption::after { left: calc(100% + 8px); rotate: 180deg; }
+/* Centre the words on the north point. The home glyph occupies the left
+   margin; extend the brass rule through its counterpart on the right. */
+.map-caption:has(#map-name:not([hidden]))::after { left: calc(100% - 18px); width: 45px; }
 #map-name {
   display: flex; align-items: center; justify-content: center; gap: 7px;
-  padding-left: 26px; min-width: 84px; white-space: nowrap;
-  font: 500 var(--fs-sm)/1.55 var(--font-sans); letter-spacing: .12em;
+  padding-inline: 26px; min-width: 124px; white-space: nowrap;
+  font: 500 var(--fs-md)/1.55 var(--font-sans); letter-spacing: .12em; text-indent: .12em;
 }
 #btn-center-tc {
   position: absolute; inset: 0 -18px; display: flex; align-items: center;
   justify-content: start; padding-inline: 18px; gap: 8px; color: var(--ink);
 }
 #btn-center-tc .hud-svg { width: 18px; height: 18px; filter: var(--shadow-icon); }
-#btn-center-tc:is(:hover,:focus-visible) { color: var(--gold); justify-content: center; }
+#btn-center-tc:is(:hover,:focus-visible) { color: var(--gold); justify-content: center; padding-right: 44px; }
 #btn-center-tc:is(:hover,:focus-visible)::after {
   content: "回到主城"; white-space: nowrap;
-  font: 500 var(--fs-sm)/1.55 var(--font-sans); letter-spacing: .12em;
+  font: 500 var(--fs-md)/1.55 var(--font-sans); letter-spacing: .12em; text-indent: .12em;
 }
 .map-caption:has(#btn-center-tc:is(:hover,:focus-visible)) #map-name { visibility: hidden; }
 #map-name[hidden] ~ #btn-center-tc { display: none; }

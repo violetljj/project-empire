@@ -29,7 +29,7 @@
     display: block; height: 100%; background: currentColor;
   }
   & .sel-durability strong {
-    position: absolute; inset: 13px 0 auto; text-align: center; line-height: 26px;
+    position: absolute; inset: 3px 0 auto; text-align: center; line-height: var(--caption-height);
   }
   & :is(.sel-durability strong, .camp-progress strong, .queue-pct, .stat-chip > span:last-child) {
     font-family: var(--font-number); font-size: var(--fs-lg);
@@ -51,10 +51,11 @@
   & .stat-label { grid-row: 1; color: var(--muted); opacity: 0; }
   &:is(:hover, :focus-within) .stat-label { opacity: 1; }
   & .sel-unit-order {
-    grid-area: 2 / 2; align-self: stretch; display: flex; align-items: center; gap: 12px;
+    grid-area: 2 / 2; align-self: start; display: flex; align-items: center; gap: 12px;
+    min-height: var(--caption-height);
     white-space: nowrap; color: var(--muted);
   }
-  & .sel-unit-order .sel-status-line { font-size: var(--fs-sm); }
+  & .sel-unit-order .sel-status-line { font-size: var(--fs-md); }
   & .sel-unit-order strong { color: var(--ink); font: 500 var(--fs-md)/1.4 var(--font-sans); }
   & .sel-unit-order :is([data-task="attack"], [data-tone="idle"]) strong { color: var(--alert); }
   & [data-stat="carry"] {

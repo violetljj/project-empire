@@ -27,7 +27,7 @@
     & .legation > i, & .region-list header > i {
       transform-origin: left; animation: draw-rule .22s var(--settle);
     }
-    & :is(.party .court-seal, .bond > .hud-svg) { animation: set-type .19s var(--settle); }
+    & .delegation .court-seal { animation: set-type .19s var(--settle); }
     & .turning :is(.frontage, .shop-orders .cmd-icon-frame, .commodity),
     & .order-fan .cmd-icon-frame {
       animation: set-type .15s var(--settle) backwards;

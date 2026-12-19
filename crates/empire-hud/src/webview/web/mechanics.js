@@ -10,6 +10,7 @@
 //     state.delegation = { economy, military, diplomacy }, state.playerId.
 // Out: {type:'command', command: {type:'set_delegation', playerId, module, delegated}}.
 
+import { fmt } from './realm-parts.js';
 import { ageName, oathName } from './court.js';
 const SOURCE = {
   prosperity: ['繁荣度', 'var(--gold)'],
@@ -28,7 +29,6 @@ const MODULES = [
   ['diplomacy', '外交', '议和、结盟、条款与称臣'],
 ];
 
-const fmt = n => Number(n ?? 0).toLocaleString('zh-CN');
 
 export function createMechanics({ esc, send, icon, onLayout }) {
   const $ = id => document.getElementById(id);
@@ -50,7 +50,7 @@ export function createMechanics({ esc, send, icon, onLayout }) {
     const share = Math.min(1, p.current / Math.max(1, p.threshold));
     ageLine.style.setProperty('--age-progress', share.toFixed(3));
     ageLine.classList.toggle('ready', share >= 1);
-    ageLine.title = `迈向${ageName(state, p.targetAge)}：${fmt(p.current)} / ${fmt(p.threshold)}`;
+    ageLine.title = `迈向${ageName(state, p.targetAge)}：${fmt(p.current)}/${fmt(p.threshold)}`;
     if (!ledger.hidden) renderLedger();
   }
   function renderLedger() {
@@ -65,7 +65,7 @@ export function createMechanics({ esc, send, icon, onLayout }) {
     const branch = state.mechanics.pendingAgeBranch;
     const choice = branch?.choices?.length ? `<p class="age-ledger-branch">择一：${branch.choices.map(c => esc(oathName(state, c.id, c.displayName))).join(' ／ ')}</p>` : '';
     const html = `<header><h2>迈向${esc(ageName(state, p.targetAge))}</h2>
-        <p class="age-ledger-figure"><b>${fmt(p.current)}</b><span> / ${fmt(p.threshold)}</span></p></header>
+        <p class="age-ledger-figure"><b>${fmt(p.current)}</b><span>/${fmt(p.threshold)}</span></p></header>
       <div class="age-ledger-bar" style="--goal:${(p.threshold / total * 100).toFixed(2)}%">${bar}</div>
       <ul class="age-ledger-sources">${rows}</ul>${choice}
       <p class="age-ledger-foot${ready ? ' ready' : ''}">${ready ? '进度已满：选中城镇中心即可晋升。' : `还差 ${fmt(p.threshold - p.current)}，进度满后到城镇中心晋升。`}</p>`;
@@ -93,7 +93,7 @@ export function createMechanics({ esc, send, icon, onLayout }) {
     cell(herd).hidden = !pastures.length;
     if (pastures.length) {
       const count = pastures.reduce((n, p) => n + p.livestockCount, 0), room = pastures.reduce((n, p) => n + p.capacity, 0);
-      herd.innerHTML = `${count}<small> / ${room}</small>`;
+      herd.innerHTML = `${count}<small>/${room}</small>`;
       cell(herd).title = `畜群：${pastures.length} 处牧场，${count} 头，容量 ${room}`;
       cell(herd).classList.toggle('full', count >= room);
     }

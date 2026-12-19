@@ -46,7 +46,7 @@
 }
 .age-ledger-foot.ready { color: var(--gold); }
 
-.resource.measure strong small { margin-left: 2px; color: var(--muted); font-size: var(--fs-sm); }
+.resource.measure strong small { color: var(--muted); font-size: inherit; }
 .resource[data-res-cell="herd"].full strong small { color: var(--gold); }
 .plunder-gain {
   position: absolute; left: 50%; top: 100%; transform: translateX(-50%);
