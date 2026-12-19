@@ -25,7 +25,9 @@ def sections(kind, height, radius, interior):
     low = [(-.83, 1.09, 1.03), (-.09, 1.11, 1.01), (.092, 1.08, .86),
            (.33, 1.04, .69), (.78, .97, .41), (1.34, .94, .21)]
     if kind == "oak":
-        low[0:3] = [(-.52, 1.08, 1.21), (-.12, 1.14, 1.18), (.096, 1.11, 1.05)]
+        low[0:3] = [(-.52, 1.08, 1.14), (-.12, 1.09, 1.11), (.082, 1.07, 1.05)]
+        if not interior:
+            low.insert(3, (.192, 1.065, .91))
     elif kind == "birch":
         low = [(-1.38, 1.06, 1.04), (-.12, 1.11, 1.14), (.09, 1.11, .88),
                (.43, 1.05, .58), (.87, 1.01, .32), (1.42, .98, .15)]
@@ -133,9 +135,13 @@ def leader(species, variant, interior, spine, radius, surface):
                                      (2.52, .35, .91), (3.92, .26, .38), (4.91, .23, .63)]]
     rows, heights = [], []
     for j, (z, size, flare) in enumerate(layers):
-        count = 24 if j < (4 if species == "pine" else 3) else 12
-        if interior or species == "oak":
-            count = 8 if interior else 36
+        count = 24 if j < 3 else 12
+        if species == "pine":
+            count = 48 if j < 3 else 24 if j < 6 else 12
+        if species == "oak":
+            count = 48 if j < 7 else 24
+        if interior:
+            count = 8
         anchor = centreline(spine, z)
         row = []
         for i in range(count):
@@ -143,14 +149,23 @@ def leader(species, variant, interior, spine, radius, surface):
             # Every buttress terminates *below* the same contour. Widen and
             # drift each flute as it climbs into the bark instead of pushing
             # a detached tapered cylinder through the side of the stem.
-            climb = min(1., max(0., z/radius))
-            rib = 0.
+            lift = max(0., z/radius)
+            climb = min(1., lift)
+            rib = run = 0.
             for axis, spread, k, bend in ridges:
-                shoulder = .047 if species != "oak" else .018
-                u = (1.-cos(a-axis-bend*climb))/(spread+shoulder+.04*climb)**2
-                rib += k*exp(-u)*(.98+.41*u)
+                delta = a-axis-bend*climb
+                shoulder = .015 if species != "oak" else -.041
+                u = (1.-cos(delta))/(spread+shoulder+.088*climb)**2
+                rib += k*exp(-u)*(.89+.23*u)
+                # A handful of ribs sweep forward under the leaf litter. Shift
+                # the arc at the knee; the tips disappear back into the buried
+                # ring rather than hanging off the bole as separate cones.
+                toe = delta + bend*(.61 - 1.9*min(.32, lift))
+                knee = exp(-(1.-cos(toe))/(.172+.17*climb)**2)
+                run += k**2*knee*exp(-(lift/(.22+.15*k))**1.36)
             twist = .055*sin(3*a+1.6*z) + .034*sin(7*a-1.77*z) + .017*cos(11*a-1.2*z)
-            width = size*(1 + twist) + radius*flare*rib
+            reach = .58 if species == "oak" else (.68 if species == "pine" else .55)
+            width = size*(1 + twist) + radius*(flare*rib + reach*run)
             offset = Vector((cos(a)*width, sin(a)*width*.935, 0))
             if 0 < z < height*.88:
                 offset.z = min(size*.105, z*.22)*sin(3*a+1.85*z)

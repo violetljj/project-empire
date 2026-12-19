@@ -42,25 +42,41 @@ def plates(rng, x, y, cols, rows):
 
 def birch(rng, u, v, fleck):
     """Paper skin with torn horizontal edges and dark callused lenticels."""
-    warp = v + field(rng, u, v, 5, 7)*.016 + field(rng, u, v, 37, 31)*.004
+    warp = v + field(rng, u, v, 5, 7)*.026 + field(rng, u, v, 37, 31)*.005
+    peel = field(rng, u, v, 21, 42)
+    scar = np.zeros_like(u)
+    collar = np.zeros_like(u)
+    # Old lateral shoots leave a shallow crescent of torn paper over a
+    # dark pit. Bend the surrounding lenticels up and over the branch scar.
+    for x, y, r, lean in ((.22,.16,.071,.23), (.76,.54,.057,-.29), (.09,.71,.031,.07)):
+        dx = ((u-x+.5) % 1.-.5) / r
+        dy = ((warp-y+.5) % 1.-.5)*1.94 / r
+        t = dy + lean*dx + np.abs(dx)*.32 + .16*peel
+        d = np.hypot(dx, t)
+        scar += np.exp(-(d/.57)**3)+.8*np.exp(-((d-1.)/.22)**2)*np.clip(.6+t, 0., 1.)
+        collar += np.exp(-((d-.81)/.21)**2)
+        warp -= r*.42*np.exp(-.48*d*d)
     silver = (.49 + .16*field(rng, u, warp, 12, 8) + .14*field(rng, u, warp, 6, 106)
               + .09*field(rng, u, warp, 34, 140) + .047*fleck)
     score = np.zeros_like(u)
     lip = np.zeros_like(u)
-    for count, cols, rows in ((1, 3, 7), (2, 7, 18), (1, 14, 32)):
+    for count, cols, rows in ((1, 4, 8), (1, 7, 17), (2, 17, 33)):
         a = u*cols
         b = warp*rows
         for _ in range(count):
             seeds = rng.random((rows, cols, 5))
             x, y, spread, lean, amount = seeds[np.floor(b).astype(int) % rows,
                                                 np.floor(a).astype(int) % cols].transpose(2, 0, 1)
-            du = a % 1-(.43+x*.14)
-            dv = b % 1-(.24+y*.52) + (lean-.5)*du*.27 + fleck*.022
-            width = .13+.21*spread
+            du = a % 1-(.34+x*.32)
+            dv = b % 1-(.19+y*.62) + (lean-.5)*du*.27 + fleck*.031
+            width = .068+.23*spread
             edge = np.exp(-(du/width)**4)
             cut = np.exp(-(dv/(.025+.062*amount))**2)
             score = np.maximum(score, edge*cut*(.45+.55*amount))
             lip = np.maximum(lip, edge*np.exp(-((dv-.081)/.044)**2))
+    score *= np.clip(.72 + .81*field(rng,u,v,6,6) + .4*peel, .22, 1.)
+    score = np.clip(score + scar*(1.+.18*fleck), 0., 1.)
+    lip += .83*collar
     tone = (silver+.12*lip)*(1-.95*score)**2
     albedo = tone[:, :, None]*(1., .961, .862)
     return albedo, .42*silver - .61*score+.13*lip, score
@@ -81,17 +97,23 @@ def ridges(rng, x, y, fleck, pine):
         u -= .69*dx*np.exp(-.34*rr**2)
         knot += np.exp(-(rr/.54)**3)+.44*np.exp(-((rr-.96)/.16)**2)
         rim += np.exp(-((rr-.71)/.21)**2)+.52*np.exp(-((rr-1.21)/.18)**2)
-    opening, age = plates(rng, u, v, 19 if pine else 24, 7 if pine else 4)
+    opening, age = plates(rng, u, v, 19 if pine else 32, 7 if pine else 4)
     gaps, scales = plates(rng, u, v, 43 if pine else 56, 16 if pine else 11)
     grain = field(rng, u, y, 114, 29)
     split = field(rng, u, v, 22, 10)
-    crack = np.exp(-opening*(11 if pine else 8.))*(.82+.53*split)
+    crack = np.exp(-opening*(11 if pine else 6.))*(.77+.76*split)
+    if not pine:
+        # Short cross-cracks break up the grain; they aren't as deep as
+        # the old splits that run upward from the root plate.
+        horizontal = np.abs(np.roll(opening, 1, 0)-np.roll(opening, -1, 0))
+        vertical = np.abs(np.roll(opening, 1, 1)-np.roll(opening, -1, 1))
+        crack *= np.clip(.39 + vertical/(.045+horizontal*2.7), .44, 1.17)
     sliver = np.exp(-gaps*9.)*(.54+.52*split)
     cut = np.clip(.92*crack+.87*sliver+.83*knot, 0., 1.)
     value = 1. + .48*age + .42*scales + .39*bend + .58*grain + .28*fleck + .41*rim
     pigment = (.229,.138,.081) if pine else (.185,.137,.097)
     bark = (value*(1.-.83*cut))[:, :, None]*pigment
-    crust = np.clip(10*(field(rng, u, y, 10, 12) + .43*grain + .32*fleck - .351), 0., 1.)
+    crust = np.clip(9*(field(rng, u, v, 14, 9) + .32*grain + .26*fleck - .345), 0., 1.)
     bark += (crust*(1.-cut))[:, :, None]*(.138,.169,.117)
     relief = .21*age + .14*grain + .046*fleck + .05*crust - .87*crack-.48*sliver+.67*rim-.72*knot
     return bark, relief, cut
@@ -150,7 +172,7 @@ def root_patina(obj, kind):
     shade = .76 + variation*.29 - soil*(.49 if kind == "birch" else .62)
     north = np.clip((.204+y)*4, 0., 1.)
     moss = soil * north * variation
-    shade *= .47+.53*np.clip((z+.02)/.13, 0., 1.)
+    shade *= .32+.68*np.clip((z+.014)/.13, 0., 1.)
     tint = shade[:, None]*(1., .99, .985) + moss[:, None]*(-.05, .25, -.07)
     if kind == "birch":
         base = np.clip(1. - (z-.035)/(.21+.39*variation), 0., 1.)
