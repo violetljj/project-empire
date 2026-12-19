@@ -198,13 +198,17 @@ impl Ledger {
             let Some(progress) = world.hegemony_progress(id as i32) else {
                 continue;
             };
-            let claim = progress.diplomacy;
-            if let (Some(remaining), Some(hold)) =
-                (claim.countdown_ticks, self.report.thresholds.diplomacy_hold)
-            {
-                // The council shortens the ETA, but cannot grant territory
-                // credit before the actual lead. Legacy rules run at 1x.
-                let credit = claim.held_ticks.unwrap_or(hold - remaining);
+            // The HUD countdown is the earliest public ETA, not this seat's.
+            // Use actual credit (the council can change the rate). Only old
+            // 1x rules need the fallback to the seat's own public clock.
+            let credit = progress.diplomacy.held_ticks.or_else(|| {
+                let hold = self.report.thresholds.diplomacy_hold?;
+                let clock = world
+                    .hegemony_countdowns()
+                    .find(|c| c.player_id == id as i32)?;
+                Some(hold - clock.diplomacy?)
+            });
+            if let Some(credit) = credit.filter(|&ticks| ticks > 0) {
                 seat.first_diplomacy_tick.get_or_insert(world.tick);
                 seat.max_diplomacy_hold = seat.max_diplomacy_hold.max(credit);
             }
