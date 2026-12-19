@@ -32,13 +32,13 @@ function Invoke-LongMatchGates {
                 # A caller can explicitly isolate a benchmark. Never weaken its lease.
                 & $pwsh @argsForGate -PrepareDirectory $binaries
             } else {
-                node tools/job-lock/cli.mjs run --exclusive --name long-match-build -- $pwsh @argsForGate -PrepareDirectory $binaries
+                node tools/job-lock/cli.mjs run --resource compile --name long-match-build -- $pwsh @argsForGate -PrepareDirectory $binaries
             }
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
             if ($lease) {
                 & $pwsh @argsForGate -RunPrepared $binaries
             } else {
-                node tools/job-lock/cli.mjs run --name long-match-run -- $pwsh @argsForGate -RunPrepared $binaries
+                node tools/job-lock/cli.mjs run --resource sim --threads 8 --name long-match-run -- $pwsh @argsForGate -RunPrepared $binaries
             }
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
         } finally {
@@ -53,7 +53,7 @@ function Invoke-LongMatchGates {
     }
 
     if ($PrepareDirectory) {
-        node tools/clean-workspace/verify-lease.mjs
+        node tools/job-lock/cli.mjs require compile
         if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
         New-Item -Path $PrepareDirectory -ItemType Directory -Force | Out-Null
         $compile = [Diagnostics.Stopwatch]::StartNew()
@@ -64,7 +64,7 @@ function Invoke-LongMatchGates {
         } else {
             @('test', '--lib', '--test', 'desktop_ai_economy', '--no-run')
         }
-        $messages = @(cargo @targets --release --jobs $jobs -p empire-host -p empire-sim --message-format=json |
+        $messages = @(node tools/build-cache/cargo.mjs @targets --release --jobs $jobs -p empire-host -p empire-sim --message-format=json |
             Tee-Object -FilePath (Join-Path $output 'cargo.jsonl'))
         $code = $LASTEXITCODE
         $compile.Stop()
@@ -92,7 +92,7 @@ function Invoke-LongMatchGates {
         return
     }
 
-    node tools/clean-workspace/verify-lease.mjs --allow-shared
+    node tools/job-lock/cli.mjs require sim
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
     $economy = 'desktop_economy_blackwood_five_seeds'

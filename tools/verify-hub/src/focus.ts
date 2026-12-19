@@ -1,9 +1,10 @@
-import { existsSync, readdirSync } from 'node:fs';
+import { existsSync } from 'node:fs';
 import { dirname, isAbsolute, relative, resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { plan, quickTestConfig, rustPlan, type Step } from './planner.js';
+import { nodeTests, root } from './scripts.js';
+import { matching, shareFixture } from './node-tests.mjs';
 
-export const root = fileURLToPath(new URL('../../../', import.meta.url));
+export { root };
 const outputs = /(?:^|\/)(?:node_modules|target|dist|dist-types|out|__pycache__|\.cache|\.git|\.vite|\.pnpm-store)(?:\/|$)/;
 
 export function checkoutPath(input: string): string {
@@ -16,7 +17,9 @@ export function checkoutPath(input: string): string {
 
 export function sourcePath(path: string): boolean {
   return !outputs.test(path) && !/(?:^|\/)(?:emit-smoke-|cli-check-|\.task[^/]*-benchmark\/)/.test(path)
-    && /(?:\.(?:ts|tsx|js|mjs|rs|css|html|wgsl|wesl)|(?:^|\/)(?:package\.json|tsconfig[^/]*\.json|pnpm-lock\.yaml|Cargo\.(?:toml|lock)|\.cargo\/config\.toml))$/.test(path);
+    && (/(?:\.(?:ts|tsx|mts|js|mjs|rs|css|html|wgsl|wesl|py|ps1)|(?:^|\/)(?:package\.json|tsconfig[^/]*\.json|pnpm-lock\.yaml|Cargo\.(?:toml|lock)|\.cargo\/config\.toml))$/.test(path)
+      || path === 'packages/data/src/packs/desktop/content.json'
+      || /^crates\/[^/]+\/(?:tests\/fixtures\/|fonts\/|src\/host\/registry\.generated\.json$|assets\/audio\/)/.test(path));
 }
 
 // Cargo also builds examples and unrelated integration binaries on "test -p".
@@ -57,6 +60,7 @@ export function focusPlan(changed: string[]): Step[] {
   const tests = new Set<string>();
   const others: string[] = [];
   for (const path of paths) {
+    if (path === shareFixture) { others.push(path); continue; }
     if (path.endsWith('.test.mjs') && existsSync(resolve(root, path))) {
       tests.add('./' + path);
       continue;
@@ -64,25 +68,28 @@ export function focusPlan(changed: string[]): Step[] {
     if (path.startsWith('tools/') && path.endsWith('.mjs')) {
       // Collect the tool's sibling suites, including consumers of a renamed helper.
       const dir = dirname(path);
-      const absolute = resolve(root, dir);
-      const siblings = existsSync(absolute) ? readdirSync(absolute).filter(f => f.endsWith('.test.mjs')) : [];
+      const siblings = matching(dir);
       if (siblings.length) {
-        for (const name of siblings) tests.add('./' + dir + '/' + name);
+        for (const name of siblings) tests.add(name);
         continue;
       }
     }
-    if (/^tools\/(?:sim-profile|sim-parity)\/.*\.rs$/.test(path)) continue;
+    if (path.startsWith('crates/empire-sim/src/') || /^tools\/(?:sim-profile|sim-parity)\/.*\.rs$/.test(path)) continue;
     others.push(path);
   }
-  const selected = others.length ? plan('smart', others).filter(s => s.command !== 'cargo' && s.id !== 'sim:fixed-rules') : [];
+  const selected = others.length ? plan('smart', others).filter(s => s.command !== 'cargo'
+    && s.id !== 'sim:fixed-rules' && s.id !== 'sim:lab') : [];
   for (const step of selected) {
     if (step.command !== 'vitest' || !step.args.includes('vitest.fast.config.ts')) continue;
     for (const pool of ['threads', 'vmThreads']) {
       step.args.push(`--poolOptions.${pool}.minThreads=2`, `--poolOptions.${pool}.maxThreads=2`);
     }
   }
-  if (tests.size) selected.push({ id: 'test:node', command: 'node',
-    args: ['--test', '--test-concurrency=4', ...[...tests].sort()] });
+  if (tests.size) {
+    const existing = selected.findIndex(s => s.id === 'test:node');
+    if (existing !== -1) for (const file of selected.splice(existing, 1)[0]!.args.slice(2)) tests.add(file);
+    selected.push(nodeTests(tests));
+  }
   const steps = [...selected, ...rust];
   if (!steps.length) throw new Error('没有匹配的检查，未运行验收');
   return steps;

@@ -4,7 +4,35 @@ import { availableParallelism } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { describe, expect, it } from 'vitest';
-import { plan, type Step } from '../src/planner.js';
+import { coverage, plan, type Step } from '../src/planner.js';
+import { outcome } from '../src/report.js';
+import { cargoChain, chainJob, splitChain } from '../src/cargo-chain.js';
+
+describe('one admission for dependent Cargo checks', () => {
+  const gate = cargoChain(plan('gate', []));
+  it('only groups a linear chain without external dependencies', () => {
+    expect(gate).toHaveLength(6);
+    expect(chainJob(gate).args).toContain('compile');
+    expect(cargoChain([gate[0]!])).toEqual([]);
+    expect(cargoChain([gate[0]!, { ...gate[1]!, after: ['typecheck'] }])).toEqual([]);
+    expect(cargoChain([gate[0]!, { ...gate[1]!, after: [] }])).toEqual([]);
+  });
+  it('charges one wait and preserves all six results', () => {
+    const rows = splitChain(gate, { status: 'PASS', ms: 180, waitMs: 100,
+      tail: 'EMPIRE_CARGO_CHAIN 10,10,10,10,10,10\n' });
+    expect(rows.every(r => r.status === 'PASS')).toBe(true);
+    expect(rows.map(r => r.waitMs)).toEqual([100, 0, 0, 0, 0, 0]);
+    expect(rows.map(r => r.ms)).toEqual([130, 10, 10, 10, 10, 10]);
+  });
+  it('stops on the first failure and rejects truncated success', () => {
+    const result = { ms: 120, waitMs: 100, tail: 'error: E123\nEMPIRE_CARGO_CHAIN 10,10\r\n' };
+    const rows = splitChain(gate, { ...result, status: 'FAIL' });
+    expect(rows.map(row => row.status)).toEqual(['PASS', 'FAIL', 'SKIP', 'SKIP', 'SKIP', 'SKIP']);
+    expect(rows[1]?.tail).toContain('E123');
+    expect(splitChain(gate, { ...result, status: 'PASS' })[0]?.status).toBe('FAIL');
+    expect(splitChain(gate, { ...result, tail: '', status: 'PASS' })[0]?.status).toBe('FAIL');
+  });
+});
 
 function ids(steps: Step[]): string[] {
   return steps.map(step => step.id).sort();
@@ -52,11 +80,17 @@ describe('smart working tree coverage', () => {
     const preview = (...args: string[]) => promisify(execFile)(process.execPath,
       ['--import', 'tsx', 'tools/verify-hub/src/cli.ts', '--plan', ...args], { cwd });
     const web = ['--only', 'crates/empire-hud/src/webview/web'];
-    const { stdout } = await preview('--mode', 'fast', ...web);
+    const { stdout } = await preview('--mode', 'fast', '--explain', ...web);
     expect(stdout).toContain('hud:web');
+    expect(stdout).toContain('→ hud:web');
     expect(stdout).not.toMatch(/cargo|test:smoke/);
+    const runtime = await preview('--mode', 'smart', '--only', 'crates/empire-client/assets/audio');
+    expect(runtime.stdout).toContain('assets:audio');
+    expect(runtime.stdout).not.toMatch(/assets:validate|cargo/);
     await expect(preview('--mode', 'gate', ...web)).rejects.toMatchObject({ code: 1 });
+    await expect(preview('--mode', 'gate', '--with-build')).rejects.toMatchObject({ code: 1 });
     await expect(preview('--mode', 'fast', '--only', 'does-not-exist.rs')).rejects.toMatchObject({ code: 1 });
+    await expect(preview('--mode', 'smart', ...web, '--only', 'does-not-exist.rs')).rejects.toMatchObject({ code: 1 });
   }, 15_000);
 
   it('previews commands without executing them and rejects unknown revisions', async () => {
@@ -64,8 +98,7 @@ describe('smart working tree coverage', () => {
     const preview = (ref: string) => promisify(execFile)(process.execPath,
       ['--import', 'tsx', 'tools/verify-hub/src/cli.ts', '--mode', 'fast', '--since=' + ref, '--plan'], { cwd });
     const { stdout } = await preview('HEAD');
-    expect(stdout).toContain('test:smoke');
-    expect(stdout).toContain('tsc -b tsconfig.json');
+    expect(stdout).toContain('计划预览，未执行验收');
     expect(stdout).not.toMatch(/▶|PASS/);
     await expect(preview('--help')).rejects.toMatchObject({ code: 1 });
   }, 15_000);
@@ -86,8 +119,13 @@ describe('smart working tree coverage', () => {
 
   it('runs only the owning Rust crate and runs no Cargo for assets or documents', () => {
     const sim = plan('smart', ['crates/empire-sim/src/engine/mod.rs']);
-    expect(ids(sim)).toEqual(['cargo:clippy:empire-sim', 'cargo:test:empire-sim', 'sim:fixed-rules']);
+    expect(ids(sim)).toEqual(['cargo:clippy:empire-sim', 'cargo:test:empire-sim', 'data:lint:desktop', 'sim:fixed-rules', 'sim:lab']);
     expect(step(sim, 'sim:fixed-rules').after).toEqual(['cargo:test:empire-sim']);
+    expect(step(sim, 'sim:fixed-rules').args.slice(1)).toEqual(['--reuse-passed', '--suite', 'short']);
+    expect(step(sim, 'sim:lab').args).not.toContain('--repeat');
+    const ai = plan('smart', ['crates/empire-sim/src/ai/commander.rs'], { labOut: 'tmp/ai/lab' });
+    expect(step(ai, 'sim:lab').args).toEqual(['tools/sim-arena-rs/lab/run.mjs', '--verify', '--repeat', '--no-html', '--out', 'tmp/ai/lab']);
+    expect(step(plan('accept', ['crates/empire-sim/src/lib.rs']), 'sim:fixed-rules').args).toHaveLength(1);
     const host = plan('fast', ['crates/empire-host/src/input.rs']);
     expect(step(host, 'cargo:test:empire-host').args).toEqual(['test', '-p', 'empire-host', '--jobs', '8', ...dailyCodegen]);
     const client = plan('smart', ['crates/empire-client/src/host/mod.rs', 'Cargo.lock']);
@@ -105,6 +143,70 @@ describe('smart working tree coverage', () => {
       expect(plan(mode, art).some(item => item.command === 'cargo')).toBe(false);
     }
     expect(plan('fast', []).some(item => item.command === 'cargo')).toBe(false);
+  });
+
+  it('covers binary fixtures, fonts, runtime assets and docs without treating them all as TS', () => {
+    const sim = ['crates/empire-sim/tests/fixtures/math-vectors.bin', 'crates/empire-sim/tests/fixtures/task265-golden-basin.json'];
+    expect(ids(plan('smart', sim))).toEqual(['cargo:clippy:empire-sim', 'cargo:test:empire-sim']);
+    const replay = 'tools/sim-parity/fixtures/fixed-rules/endgame-216001.json.gz';
+    expect(ids(plan('fast', [replay]))).toEqual(['sim:fixtures']);
+    expect(step(plan('smart', [replay]), 'sim:fixed-rules').args.slice(-2)).toEqual(['--case', 'endgame-216001']);
+    expect(ids(plan('smart', ['crates/empire-render/fonts/survey.alpha']))).toEqual(['cargo:clippy:empire-render', 'cargo:test:empire-render']);
+    expect(step(plan('smart', ['crates/empire-host/README.md']), 'squad:status').args).toContain('--docs');
+    const audio = 'crates/empire-client/assets/audio/music/cues.json';
+    const model = 'crates/empire-client/assets/models/ward.glb';
+    for (const mode of ['fast', 'smart'] as const) {
+      expect(ids(plan(mode, [audio]))).toEqual(['assets:audio', 'data:lint:desktop']);
+      const combined = plan(mode, [audio, model]);
+      expect(ids(combined)).toEqual(['assets:validate', 'data:lint:desktop', 'desktop:package']);
+      expect(step(combined, 'assets:validate').args).toContain('packages/assets-gen/qa/validate-assets.mjs');
+    }
+    const data = ['packages/data/src/packs/desktop/content.json'];
+    expect(ids(plan('smart', data))).toEqual(['data:lint:desktop', 'sim:lab', 'test:smart', 'typecheck']);
+    expect(ids(plan('fast', data))).not.toContain('sim:lab');
+  });
+
+  it('never certifies an empty plan, interrupted run, or partial selection', () => {
+    const missing = ['crates/empire-sim/custom/text.bin', '.cargo/other.toml', 'crates/unmapped/src/lib.rs'];
+    expect(plan('smart', missing)).toEqual([]);
+    expect(outcome([], [], [], false).passed).toBe(false);
+    for (const mode of ['smart', 'fast', 'accept'] as const) {
+      const paths = [...missing, 'docs/DEV_TOOLKIT.md'];
+      const steps = plan(mode, paths);
+      const { uncovered } = coverage(mode, paths, steps);
+      expect(uncovered).toEqual(missing);
+      const pass = steps.map(() => ({ status: 'PASS' as const, ms: 42, waitMs: 7, tail: '' }));
+      expect(outcome(steps, pass, uncovered, false).passed).toBe(false);
+      expect(outcome(steps, pass, [], true).passed).toBe(false);
+      expect(outcome(steps, pass, [], false)).toMatchObject({
+        passed: true, steps: expect.arrayContaining([expect.objectContaining({ status: 'PASS', ms: 42, waitMs: 7, runMs: 35 })]),
+      });
+    }
+  });
+
+  it('runs explicitly edited slow suites in full, even in a mixed fast or smart selection', () => {
+    const file = 'packages/sim/tests/navigation.test.ts';
+    for (const mode of ['fast', 'smart'] as const) {
+      expect(ids(plan(mode, [file]))).toEqual(['test:focused']);
+      const mixed = plan(mode, [file, file, 'packages/sim/src/engine.ts', 'tools/squad-status/src/status.ts']);
+      expect(step(mixed, 'test:focused').args).toEqual(['run', '--minWorkers=1', '--maxWorkers=4', file]);
+    }
+    const ordinary = 'tools/verify-hub/tests/planner.test.ts';
+    expect(ids(plan('smart', [ordinary, 'tools/verify-hub/src/cli.ts']))).toEqual(['test:smart', 'typecheck:hub']);
+  });
+
+  it('checks scripts with their own harness without compiling a client or unrelated TS projects', () => {
+    const files = ['tools/qa-desktop/case.py', 'tools/desktop-probe/runtime.py', 'tools/desktop-playtest/test_playtest.py',
+      'tools/sim-parity/receipts.mjs', 'tools/sim-parity/receipts.test.mjs', 'tools/dev-dashboard/style.css',
+      'tools/release-check/cli.mjs', 'tools/desktop-package/package.py', 'tools/desktop-assets/share.test.mjs'];
+    for (const mode of ['fast', 'smart'] as const) {
+      const checks = plan(mode, files);
+      expect(ids(checks)).toEqual(['desktop:package', 'scripts:syntax', 'test:asset-sharing', 'test:node', 'test:playtest', 'test:qa-desktop']);
+      expect(step(checks, 'test:node').args.slice(2)).toEqual([
+        './tools/dev-dashboard/dashboard.test.mjs', './tools/release-check/release.test.mjs', './tools/sim-parity/receipts.test.mjs',
+      ]);
+      expect(step(checks, 'scripts:syntax').args).toContain('tools/qa-desktop/case.py');
+    }
   });
 
   it('batches workspace crates once per action and serializes independent Rust workspaces', () => {
@@ -130,6 +232,7 @@ describe('smart working tree coverage', () => {
       }
     }
     expect(plan('smart', ['tools/map-preview/cli.mjs']).some(s => s.command === 'cargo')).toBe(false);
+    expect(ids(plan('smart', ['tools/sim-profile/src/native.rs']))).toEqual(['cargo:clippy:empire-host', 'cargo:test:empire-host']);
   });
 
   it('keeps new crate and standalone tool manifests from slipping through fast checks', () => {
@@ -183,7 +286,7 @@ describe('smart working tree coverage', () => {
 
   it('covers consumers when contracts or shared workspace configuration changes', () => {
     const contracts = plan('smart', ['packages/contracts/src/index.ts']);
-    expect(ids(contracts)).toEqual(['assets:validate', 'contracts:check', 'data:lint', 'sim:arena', 'test:fast', 'typecheck']);
+    expect(ids(contracts)).toEqual(['assets:validate', 'contracts:check', 'data:lint', 'data:lint:desktop', 'sim:arena', 'test:fast', 'typecheck']);
     expect(step(contracts, 'typecheck').args).toEqual(['-b', 'tsconfig.json']);
     const root = plan('smart', ['pnpm-lock.yaml', 'tools/mp-server/src/cli.ts']);
     expect(step(root, 'typecheck').args).toContain('tools/mp-server/tsconfig.json');
@@ -207,7 +310,8 @@ describe('release and visual modes', () => {
       `--poolOptions.threads.minThreads=${perPool}`, `--poolOptions.threads.maxThreads=${perPool}`,
       `--poolOptions.vmThreads.minThreads=${perPool}`, `--poolOptions.vmThreads.maxThreads=${perPool}`]);
     expect(result.filter(row => !row.after?.length).map(row => row.id).sort()).toEqual([
-      'assets:input-index', 'assets:validate', 'cargo:clippy', 'contracts:check', 'data:lint', 'git:guard', 'hud:web', 'sim:arena', 'squad:status', 'test:fast', 'typecheck',
+      'assets:input-index', 'assets:validate', 'cargo:clippy', 'contracts:check', 'data:lint', 'data:lint:desktop', 'desktop:package',
+      'git:guard', 'hud:web', 'sim:arena', 'squad:status', 'test:fast', 'test:node', 'test:playtest', 'test:qa-desktop', 'typecheck', 'typecheck:hub',
     ]);
     expect(step(result, 'cargo:clippy')).toMatchObject({ command: 'cargo', args: ['clippy', '--workspace', '--jobs', '8', '--', '-D', 'warnings'] });
     expect(step(result, 'sim:fixed-rules')).toEqual({
@@ -220,6 +324,11 @@ describe('release and visual modes', () => {
     expect(step(result, 'build:vite')).toEqual({
       id: 'build:vite', command: 'vite', args: ['build'], cwd: 'packages/client', after: ['typecheck'],
     });
+    expect(step(result, 'test:node').args).not.toContain('./tools/desktop-assets/share.test.mjs');
+    expect(step(result, 'test:node').args).toContain('./tools/job-lock/queue.test.mjs');
+    expect(step(result, 'cargo:clippy:map-preview').after).toEqual(['cargo:test']);
+    expect(step(result, 'cargo:clippy:sim-arena-rs').after).toEqual(['cargo:test:map-preview']);
+    expect(step(result, 'sim:lab').args).toEqual(expect.arrayContaining(['--verify', '--repeat', '--out']));
   });
 
   it('replaces fast tests with unrestricted Vitest in full mode', () => {
@@ -228,6 +337,9 @@ describe('release and visual modes', () => {
     expect(step(full, 'sim:fixed-rules').after).toContain('test');
     const rest = (steps: Step[]) => steps.filter(s => s.command !== 'vitest' && s.id !== 'sim:fixed-rules');
     expect(rest(full)).toEqual(rest(plan('gate', [])));
+    const release = plan('full', [], { withBuild: true });
+    expect(step(release, 'build:workspace')).toMatchObject({ command: 'pnpm', args: ['build'], after: ['typecheck'] });
+    expect(ids(release)).not.toContain('build:vite');
     for (const mode of ['gate', 'full'] as const) {
       const replay = step(plan(mode, [], { retry: true }), 'sim:fixed-rules');
       expect(replay.args.includes('--reuse-passed')).toBe(mode === 'gate');
@@ -237,7 +349,7 @@ describe('release and visual modes', () => {
 
   it('merges accept audits once and follows up front-end changes with full visual QA', () => {
     const result = plan('accept', ['packages/client/public/assets/ui/map.webp', 'packages/data/src/index.ts']);
-    expect(ids(result)).toEqual(['assets:validate', 'data:lint', 'qa:visual', 'squad:status', 'test:smart', 'typecheck']);
+    expect(ids(result)).toEqual(['assets:validate', 'data:lint', 'data:lint:desktop', 'qa:visual', 'squad:status', 'test:smart', 'typecheck']);
     expect(step(result, 'qa:visual').args).toEqual(['tools/qa-visual/cli.mjs', '--no-overview', '--serial']);
     expect(step(result, 'qa:visual').after?.slice().sort()).toEqual(ids(result.filter(row => row.id !== 'qa:visual')));
     expect(ids(plan('accept', ['packages/math/src/index.ts']))).not.toContain('qa:visual');

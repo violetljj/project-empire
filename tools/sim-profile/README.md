@@ -1,11 +1,13 @@
 # 模拟核逐 tick 性能基线
 
+只想找出上次冻结带慢在哪一段，先跑 `pnpm sim:timing`（默认黑林 3v3，支持 `--case`、`--run`、`--json`），不重编、不重跑。[累计时间与分段口径](../sim-parity/README.md#冻结规则回归门禁)只描述旧规则的固定带；下面的原生实战计时才包含桌面 AI 与宿主。
+
 ## Windows 原生黑林 8 倍速
 
 在仓库根目录构建，并把下列可执行文件路径指向共享 target。默认选择桌面规则 `desktop_v1`、黑林隘道、种子 1000、4 席 AI 观战和标配阵容，前 1 分钟取基线，64–72 分钟精确采样；中间用同一个模拟快进。全程用优化构建，不带 Bevy。
 
 ~~~powershell
-node tools/job-lock/cli.mjs run --exclusive --name native-profile-build -- cargo build -p empire-host --example blackwood-phase-profile --profile profiling --jobs 8
+node tools/job-lock/cli.mjs run --resource compile --name native-profile-build -- cargo build -p empire-host --example blackwood-phase-profile --profile profiling --jobs 8
 node tools/job-lock/cli.mjs run --exclusive --name native-profile-quick -- node tools/sim-profile/native.mjs --engine E:/rtx/target/profiling/examples/blackwood-phase-profile.exe --quick
 node tools/job-lock/cli.mjs run --exclusive --name native-profile -- node tools/sim-profile/native.mjs --engine E:/rtx/target/profiling/examples/blackwood-phase-profile.exe
 ~~~

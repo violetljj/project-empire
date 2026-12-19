@@ -2,16 +2,16 @@ import { execFileSync, spawn } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { withPrepared } from '../../../../tools/job-lock/native.mjs';
 
 const root = fileURLToPath(new URL('../../../../', import.meta.url));
 const args = process.argv.slice(2);
 // The named browser sandbox scenarios and its LAN relay retain their explicit developer entry.
 // A normal launch (including EMPIRE_MAP_* overrides) always opens the native desktop client.
 const browserTool = args.some(arg => /^(--scenario|--port)(=|$)/.test(arg));
-let program;
 const env = { ...process.env };
 if (browserTool) {
-  program = ['--import', 'tsx', 'tools/desktop-launcher/src/launcher.ts', ...args];
+  process.exitCode = await launch(process.execPath, ['--import', 'tsx', 'tools/desktop-launcher/src/launcher.ts', ...args]);
 } else {
   let client = join(root, 'crates/empire-client');
   if (!env.BEVY_ASSET_ROOT && !existsSync(join(client, 'assets/manifest.json'))) {
@@ -23,9 +23,15 @@ if (browserTool) {
   }
   env.BEVY_ASSET_ROOT ??= client;
   env.EMPIRE_WEBVIEW2_HUD ??= '1';
-  program = ['tools/build-cache/cargo.mjs', 'run', '-p', 'empire-client', '--bin', 'empire-client'];
-  if (args.length) program.push('--', ...args);
+  // Only build + PE staging hold the shared compiler. The game itself runs
+  // outside the job object, with the same cwd, assets, HUD and arguments.
+  process.exitCode = await withPrepared('desktop', ({ binary }) => launch(binary, args));
 }
-const child = spawn(process.execPath, program, { cwd: root, env, stdio: 'inherit' });
-child.on('error', error => { console.error(error.message); process.exitCode = 1; });
-child.on('close', (code, signal) => { process.exitCode = code ?? (signal === 'SIGINT' ? 130 : 1); });
+
+function launch(program, argv) {
+  return new Promise((done, reject) => {
+    const child = spawn(program, argv, { cwd: root, env, stdio: 'inherit' });
+    child.once('error', reject);
+    child.once('close', (code, signal) => done(code ?? (signal === 'SIGINT' ? 130 : 1)));
+  });
+}

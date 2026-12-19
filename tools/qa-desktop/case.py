@@ -124,11 +124,23 @@ def check_viewport(scene, size, log_file, command, folder, min_fps, row, run_dea
     path = folder / f"{scene}-{width}x{height}.png"
     shutil.copyfile(shot["path"], path)
     row["screenshot"] = path.name
-    stable = command("stable", "--frames", "6", "--every", "60")
+    # A failure must retain the exact pair that produced it, not a later recapture.
+    at_capture = telemetry(log_file.read_text(encoding="utf8", errors="replace"))
+    failed = row["failures"] or at_capture["errors"]
+    stable = command("stable", "--frames", "6", "--every", "60",
+                     "--evidence-at", str(0 if failed else MAX_DIFF),
+                     "--hit-regions", json.dumps(at_capture["hitRegions"], separators=(",", ":")))
     row["maxDifference"] = {band: max(pair[band] for pair in stable["diff"])
                             for band in ("left", "mid", "right")}
     if any(value >= MAX_DIFF for value in row["maxDifference"].values()):
         row["failures"].append(f"frame difference >= {MAX_DIFF}")
+    if "evidence" in stable:
+        evidence = dict(stable["evidence"])
+        for name in ("before", "after", "heatmap"):
+            dest = folder / f"{scene}-{width}x{height}-{name}.png"
+            shutil.copyfile(evidence[name], dest)
+            evidence[name] = dest.name
+        row["evidence"] = evidence
     row.update(telemetry(log_file.read_text(encoding="utf8", errors="replace")))
     if not any(abs(rect[0]) <= 1 and abs(rect[2] - width) <= 1 for rect in row["hitRegions"]):
         row["failures"].append("HUD did not retain its physical hit regions at capture size")
@@ -172,9 +184,9 @@ def foreground_coverage(samples):
             "nonzeroObservations": nonzero}
 
 
-def run_scene(scene, folder, env, min_fps, foreground, run_deadline):
+def run_scene(scene, folder, env, min_fps, foreground, run_deadline, sizes=SIZES):
     transcript = []
-    rows = [{"scene": scene, "size": list(size), "failures": []} for size in SIZES]
+    rows = [{"scene": scene, "size": list(size), "failures": []} for size in sizes]
     session = {"scene": scene, "probe": transcript, "checks": rows}
     start = time.monotonic()
     start_sample = len(foreground)
@@ -189,9 +201,9 @@ def run_scene(scene, folder, env, min_fps, foreground, run_deadline):
         def command(*args):
             return probe(["--run", game["run"], *args], transcript, env, 15)
 
-        for index, (size, row) in enumerate(zip(SIZES, rows)):
+        for index, (size, row) in enumerate(zip(sizes, rows)):
             try:
-                if index:
+                if index or size != SIZES[0]:
                     command("resize", f"{size[0]}x{size[1]}")
                 check_viewport(scene, size, Path(game["log"]), command, folder, min_fps, row, run_deadline)
             except (OSError, RuntimeError, ValueError, subprocess.TimeoutExpired) as exc:

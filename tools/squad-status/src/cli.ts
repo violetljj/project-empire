@@ -1,4 +1,5 @@
 import { auditDocs } from './docs.js';
+import { formatDesktopStatus, readDesktopStatus } from '../../dev-dashboard/desktop.mjs';
 import { execFile, spawn } from 'node:child_process';
 import { readFile } from 'node:fs/promises';
 import { constants } from 'node:os';
@@ -95,7 +96,7 @@ async function main() {
   const fast = values.fast ? runFast(Boolean(values.json)) : undefined;
   const results = await Promise.allSettled([
     readChanges(includePaths, values.owner), readJson('packages/client/public/assets/manifest.json').then(manifestCounts),
-    visualStatus(), scanWorkspaceReport(root), auditDocs(root),
+    visualStatus(), scanWorkspaceReport(root), auditDocs(root), readDesktopStatus(root),
   ]);
   const errors: string[] = [];
   function section<T>(result: PromiseSettledResult<T>, label: string) {
@@ -111,9 +112,14 @@ async function main() {
   const visual = section(results[2], '视觉巡检');
   const hygiene = section(results[3], '源码与目录');
   const docs = section(results[4], '文档');
+  const desktop = section(results[5], '桌面巡检');
   if (!values.json) {
     if (docs) showDocs(docs);
     if (changes) showChanges(changes);
+    if (desktop) {
+      console.log('桌面全量巡检 · ' + formatDesktopStatus(desktop.full));
+      if (desktop.focused) console.log('桌面定向复测 · ' + formatDesktopStatus(desktop.focused));
+    }
     if (manifest) console.log(`浏览器资产清单 · 模型 ${manifest.models} · 贴图 ${manifest.textures} · 图标 ${manifest.icons}`);
     if (results[2].status === 'fulfilled') console.log('浏览器视觉巡检 · ' + (visual ? formatVisual(visual) : '尚无报告（首次运行 pnpm qa:visual 后生成）'));
     if (hygiene) {
@@ -129,7 +135,7 @@ async function main() {
     if (code) process.exitCode = code;
   }
   if (values.json) console.log(JSON.stringify({
-    changes, manifest, visual, docs, largeFiles: hygiene?.largeFiles ?? null, temporaryDirs: hygiene?.temporaryDirs ?? null,
+    changes, desktop, manifest, visual, docs, largeFiles: hygiene?.largeFiles ?? null, temporaryDirs: hygiene?.temporaryDirs ?? null,
     ...(includePaths && { hotspots: hygiene?.hotspots ?? null }), ...(errors.length && { errors }),
     elapsedMs: Math.round(performance.now() - start),
   }));

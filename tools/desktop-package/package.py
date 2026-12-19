@@ -360,7 +360,7 @@ def inputs(root):
     return files
 
 
-def archive(destination, files):
+def archive(destination, files, *, fresh=False):
     destination.parent.mkdir(exist_ok=True, parents=True)
     # Same-volume temporary file keeps an existing ZIP intact on disk-full, read errors, or cancellation.
     with NamedTemporaryFile(prefix=destination.stem+"-", suffix=".partial", dir=destination.parent, delete=False) as temp:
@@ -383,26 +383,34 @@ def archive(destination, files):
                 item.file_size != files[item.filename].stat().st_size for item in verify.infolist()
             ):
                 raise ValueError("ZIP central directory does not match the packaged files")
-        os.replace(candidate, destination)
+        if fresh:
+            # On Windows, rename refuses a late collision even after mkdir reserved the run.
+            os.rename(candidate, destination)
+        else:
+            os.replace(candidate, destination)
     finally:
         candidate.unlink(missing_ok=True)
 
 
-def main(root, build, target):
+def main(root, build, target, output=None):
     version = json_data(root / "package.json")["version"]
     if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+(?:[-+][a-zA-Z0-9.+-]+)?", version):
         raise ValueError(f"Invalid package version: {version}")
     files = inputs(root)
     size = sum(path.stat().st_size for path in files.values())
     print(f"[desktop-package] Verified {len(files):,} resource files / {size/2**30:.2f} GiB before Cargo", flush=True)
+    if output is not None:
+        output.mkdir(parents=True, exist_ok=False)
     work = root / "tmp/task-286"
     work.mkdir(parents=True, exist_ok=True)
     scratch = Path(mkdtemp(dir=work, prefix="portable-"))
-    destination = root / "dist/desktop" / f"ProjectEmpire-{version}-win64.zip"
+    destination = (output or root / "dist/desktop") / f"ProjectEmpire-{version}-win64.zip"
     try:
+        if output is not None:
+            (scratch / "fresh-output").touch()
         manifest = {name: str(path) for name, path in files.items()}
         (scratch / "inputs.json").write_text(json.dumps(manifest), encoding="utf-8")
-        subprocess.run(["powershell.exe", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass",
+        subprocess.run(["pwsh.exe", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass",
                         "-File", str(Path(__file__).with_name("build.ps1")), "-BuildCheckout", str(build),
                         "-SharedTarget", str(target), "-Scratch", str(scratch), "-Destination", str(destination),
                         "-Python", sys.executable], check=True)
@@ -411,7 +419,7 @@ def main(root, build, target):
             print(f"[desktop-package] Shared-cache restore did not finish. Saved output retained at {scratch}", file=sys.stderr)
             print('Recover without Cargo or ZIP from this checkout:\n'
                   '  node tools/job-lock/cli.mjs run --name portable-cleanup --exclusive -- '
-                  'powershell.exe -NoProfile -ExecutionPolicy Bypass -File tools/desktop-package/build.ps1 '
+                  'pwsh.exe -NoProfile -ExecutionPolicy Bypass -File tools/desktop-package/build.ps1 '
                   f'-RecoverOnly -Scratch "{scratch}"', file=sys.stderr)
         elif (scratch / "archive.pending").exists():
             print(f"[desktop-package] Archive failed. Kept built exe and manifest at {scratch}; retry the archive without Cargo:\n"
@@ -429,7 +437,8 @@ if __name__ == "__main__":
     elif sys.argv[1] == "--archive":
         scratch, destination = map(Path, sys.argv[2:])
         sources = {name: Path(path) for name, path in json_data(scratch / "inputs.json").items()}
-        archive(destination, {"empire-client.exe": scratch / "empire-client.exe", **sources})
+        archive(destination, {"empire-client.exe": scratch / "empire-client.exe", **sources},
+                fresh=(scratch / "fresh-output").exists())
     else:
-        root, build, target = map(Path, sys.argv[1:])
-        main(root.resolve(strict=True), build.resolve(strict=True), target.resolve())
+        root, build, target, *output = map(Path, sys.argv[1:])
+        main(root.resolve(strict=True), build.resolve(strict=True), target.resolve(), *output)

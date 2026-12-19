@@ -6,15 +6,15 @@ import { performance } from 'node:perf_hooks';
 import { createInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
-import { cargoEnvironment } from '../build-cache/env.mjs';
-import { queueJob } from '../job-lock/run.mjs';
+import { simulation } from '../job-lock/native.mjs';
 import { fixtureDirectory, readManifest, readPayload, sha256, traceSummary } from './fixed-rules-fixtures.mjs';
 
 import { receiptKey, readReceipt, saveReceipt } from './receipts.mjs';
 
-const repository = fileURLToPath(new URL('../../', import.meta.url));
-const cargoEnv = cargoEnvironment(repository);
-const target = cargoEnv.CARGO_TARGET_DIR;
+const output = fileURLToPath(new URL('./out/fixed-rules/', import.meta.url));
+const receipts = join(output, 'receipts');
+const receiptPath = (entry, everyTick) => join(receipts, entry.id + (everyTick ? '-every' : '') + '.json');
+
 const usage = `node tools/sim-parity/fixed-rules.mjs
   --engine <prebuilt economy-profile>  (defaults to building from the workspace)
   --suite all|short|long|maps|sandbox|endgame|blackwood  (defaults to all)
@@ -46,17 +46,23 @@ async function main(options) {
   const manifest = readManifest();
   const selected = manifest.cases.filter(entry => [entry.suite, isShort(entry) ? 'short' : 'long', 'all'].includes(options.suite)
     && (!options.case || entry.id === options.case));
-  if (Math.min(shortJobs, selected.filter(isShort).length) + Math.min(longJobs, selected.filter(entry => !isShort(entry)).length) > 8) {
+  const threads = Math.min(shortJobs, selected.filter(isShort).length)
+    + Math.min(longJobs, selected.filter(entry => !isShort(entry)).length);
+  if (threads > 8) {
     throw new Error('Use at most 8 simultaneous replays across long and short suites');
   }
   if (!selected.length) throw new Error('No frozen rule fixtures match the requested selection');
-  if (!process.env.EMPIRE_JOB_LOCK_LEASE) {
-    process.exitCode = await queueJob('固定规则回放', [process.execPath, ...process.argv.slice(1)], { cwd: repository, exclusive: !options.engine });
-    return;
-  }
-  const nativeName = process.platform === 'win32' ? 'economy-profile.exe' : 'economy-profile';
-  const engineSource = options.engine === undefined ? join(target, 'release', 'examples', nativeName) : resolve(options.engine);
-  const output = fileURLToPath(new URL('./out/fixed-rules/', import.meta.url));
+  if (options.engine === '') throw new Error('Missing --engine path');
+  // Logs/scratch are already per-run. Share the pool for disjoint cases, but
+  // serialize readers and publishers of the same successful-run receipt.
+  const outputs = selected.map(entry => receiptPath(entry, options['every-tick']));
+  const code = await simulation('固定规则回放', options.engine ? null : 'fixed', { threads, outputs },
+    built => check(options, manifest, selected, { shortJobs, longJobs, progressEvery }, built));
+  if (code) process.exitCode = code;
+}
+
+async function check(options, manifest, selected, { shortJobs, longJobs, progressEvery }, built) {
+  const engineSource = options.engine ? resolve(options.engine) : built.source;
   mkdirSync(output, { recursive: true });
   const logs = mkdtempSync(join(output, 'run-'));
   const scratch = join(logs, 'scratch');
@@ -73,21 +79,21 @@ async function main(options) {
     const registry = join(scratch, 'registry.json');
     writeFileSync(registry, readPayload(fixtureDirectory, manifest.registry));
     const jobs = selected;
-    const receipts = join(output, 'receipts');
     mkdirSync(receipts, { recursive: true });
-    const runner = ['fixed-rules.mjs', 'fixed-rules-fixtures.mjs', 'receipts.mjs']
+    const runner = ['fixed-rules.mjs', 'fixed-rules-fixtures.mjs', 'receipts.mjs', '../job-lock/native.mjs']
       .map(name => sha256(readFileSync(new URL(name, import.meta.url))));
-    if (options.engine === undefined) await buildEngine();
-    // Keep the verified executable stable and leave the Cargo target free for linking.
-    const executable = join(scratch, basename(engineSource));
-    copyFileSync(engineSource, executable);
-    const engineSha256 = sha256(readFileSync(executable));
+    runner.push(options.engine ? 'file' : 'pipe');
+    // Built-in engines were copied under the compile lock. Also pin explicit
+    // --engine paths before hashing or running a single case.
+    const executable = options.engine ? join(scratch, basename(engineSource)) : built.binary;
+    if (options.engine) copyFileSync(engineSource, executable);
+    const engineSha256 = options.engine ? sha256(readFileSync(executable)) : built.engine;
     console.log(`[fixed-rules] ${jobs.length} cases · short jobs ${shortJobs} · long jobs ${longJobs} · logs ${logs}`);
     console.log(`[fixed-rules] engine SHA-256 ${engineSha256}`);
     const run = async entry => {
       const everyTick = options['every-tick'];
       const key = receiptKey(engineSha256, manifest.registry, entry, everyTick, runner);
-      const receipt = join(receipts, entry.id + (everyTick ? '-every' : '') + '.json');
+      const receipt = receiptPath(entry, everyTick);
       const bytes = readPayload(fixtureDirectory, entry);
       const summary = traceSummary(entry, JSON.parse(bytes.toString('utf8')));
       for (const [field, value] of Object.entries(summary)) equal(value, entry[field], `${entry.id} manifest ${field}`);
@@ -121,10 +127,13 @@ async function main(options) {
     const fresh = matched.filter(result => !result.reused);
     const ticks = fresh.reduce((total, result) => total + result.ticks, 0);
     const hashChecks = fresh.reduce((total, result) => total + result.hashChecks, 0);
-    const elapsedMs = performance.now() - started;
+    const { buildMs, queueMs } = built;
+    const replayMs = performance.now() - started;
+    const elapsedMs = buildMs + replayMs;
     const passed = !interrupted && matched.length === selected.length;
     writeFileSync(join(logs, 'result.json'), JSON.stringify({ passed, engineSource, engineSha256,
-      registrySha256: manifest.registry.sha256, elapsedMs, hashChecks, reused, cases: results }, null, 2) + '\n');
+      registrySha256: manifest.registry.sha256, everyTick: options['every-tick'],
+      queueMs, buildMs, replayMs, elapsedMs, hashChecks, reused, cases: results }, null, 2) + '\n');
     console.log(`[fixed-rules] ${matched.length}/${selected.length} passed · ${reused} reused · ${ticks} fresh ticks · ${hashChecks} hash checks · ${(elapsedMs / 1000).toFixed(2)} s`);
     if (!passed) process.exitCode = interrupted ? 130 : 1;
   } finally {
@@ -133,24 +142,6 @@ async function main(options) {
     process.off('SIGINT', interrupt);
     process.off('SIGTERM', interrupt);
   }
-}
-
-function buildEngine() {
-  const args = ['build', '-p', 'empire-sim', '--example', 'economy-profile', '--profile', 'release', '--jobs', '8'];
-  console.log(`[fixed-rules] cargo ${args.join(' ')}`);
-  return new Promise((resolveBuild, rejectBuild) => {
-    const windows = process.platform === 'win32';
-    const command = windows ? (process.env.ComSpec ?? 'cmd.exe') : 'cargo';
-    const commandArgs = windows ? ['/d', '/c', 'cargo', ...args] : args;
-    const child = spawn(command, commandArgs, { cwd: repository, env: cargoEnv, stdio: 'inherit', windowsHide: true });
-    active.add(child);
-    child.once('error', rejectBuild);
-    child.once('close', (code, signal) => {
-      active.delete(child);
-      if (code === 0) resolveBuild();
-      else rejectBuild(new Error(`economy-profile build failed (${signal ?? code})`));
-    });
-  });
 }
 
 function isShort(entry) {

@@ -27,7 +27,7 @@ export function cargoProgress() {
 export function nativeLane(inheritedLease: boolean) {
   let free: Promise<unknown> = Promise.resolve();
   return function admit<T>(step: Pick<Step, 'id' | 'command'>, run: (waitMs?: number) => Promise<T>): Promise<T> {
-    if (!inheritedLease || (step.command !== 'cargo' && step.id !== 'sim:fixed-rules')) return run();
+    if (!inheritedLease || (step.command !== 'cargo' && !['sim:fixed-rules', 'sim:lab'].includes(step.id))) return run();
     const queued = performance.now();
     const result = free.then(() => run(performance.now() - queued));
     free = result.catch(() => undefined);
@@ -63,11 +63,11 @@ export class QueueTiming {
   private queued?: { job: string; at: number };
   waitMs?: number;
   observe(line: string, at: number) {
-    if (this.waitMs !== undefined) return;
     const job = /^\[job-lock\] queued (.+)$/.exec(line)?.[1];
     if (job) this.queued ??= { job, at };
     if (this.queued && line === '[job-lock] started ' + this.queued.job) {
-      this.waitMs = at - this.queued.at;
+      this.waitMs = (this.waitMs ?? 0) + at - this.queued.at;
+      this.queued = undefined;
     }
   }
 }

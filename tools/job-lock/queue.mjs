@@ -116,9 +116,13 @@ export async function requireLease(exclusive = false) {
     const running = jobs.filter(isRunning);
     const current = running.find(job => job.id === lease.id && job.ownerPid === lease.ownerPid);
     if (!current || !processExists(current.supervisorPid) ||
-        (exclusive && (running.length !== 1 || current.slots !== CAPACITY))) {
+        (lease.exclusive && (current.resource || current.slots !== CAPACITY)) ||
+        (current.resource && (current.resource !== lease.resource || current.threads !== lease.threads)) ||
+        (!current.resource && lease.resource && lease.resource !== (current.slots === CAPACITY ? 'exclusive' : 'shared')) ||
+        (exclusive && running.length !== 1)) {
       throw new Error('The inherited job-lock lease is no longer ' + (exclusive ? 'exclusive' : 'active'));
     }
+    if (current.startedAt && current.since) lease.waitMs = current.startedAt - current.since;
   });
   return lease;
 }

@@ -21,11 +21,12 @@ function fingerprint(path: string): string | undefined {
   }
 }
 
-function launch(edits: Edits, stop: AbortSignal, snapshot: Map<string, string>, exclusive: boolean): Promise<{ paths: string[]; ok: boolean }> {
+function launch(edits: Edits, stop: AbortSignal, snapshot: Map<string, string>, compile: boolean): Promise<{ paths: string[]; ok: boolean }> {
   const command = ['--import', 'tsx', 'tools/verify-hub/src/cli.ts', '--mode', 'focus'];
   // Only a fixed list of JS/TS files can never acquire a Rust edit while queued.
   const args = process.platform === 'win32' && !process.env.EMPIRE_JOB_LOCK_LEASE
-    ? ['tools/job-lock/cli.mjs', 'run', '--name', 'verify-watch', ...(exclusive ? ['--exclusive'] : []), '--', process.execPath, ...command]
+    ? ['tools/job-lock/cli.mjs', 'run', '--name', 'verify-watch', '--resource',
+      ...(compile ? ['compile'] : ['light', '--threads', '6']), '--', process.execPath, ...command]
     : command;
   return new Promise((accept, reject) => {
     const child = spawn(process.execPath, args, { cwd: root, stdio: ['pipe', 'pipe', 'inherit'], windowsHide: true });
@@ -91,7 +92,7 @@ function main() {
 
   const edits = new Edits();
   const snapshot = new Map<string, string>();
-  const exclusive = dirs.size > 0 || !files.size ||
+  const compile = dirs.size > 0 || !files.size ||
     [...files].some(path => !/^(packages|tools)\/.+\.[cm]?[jt]sx?$/.test(path));
   const stop = new AbortController();
   const handles: FSWatcher[] = [];
@@ -117,7 +118,7 @@ function main() {
   }
   async function run() {
     busy = true;
-    const { paths, ok } = await launch(edits, stop.signal, snapshot, exclusive);
+    const { paths, ok } = await launch(edits, stop.signal, snapshot, compile);
     busy = false;
     previous = paths;
     edits.complete(paths, ok);

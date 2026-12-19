@@ -2,26 +2,9 @@ import { spawn, spawnSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { existsSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
 import { delimiter, join, resolve } from 'node:path';
-import { cargoEnvironment } from '../../build-cache/env.mjs';
-import { sha } from './cases.mjs';
 
 const windows = process.platform === 'win32';
 const executable = name => windows ? name + '.exe' : name;
-
-export function build(root) {
-  // Cargo is the freshness check; never assume a binary left by another
-  // worktree or a previous game's successful result belongs to this one.
-  const start = performance.now();
-  const env = cargoEnvironment(root);
-  const build = spawnSync(process.execPath, ['tools/build-cache/cargo.mjs', 'build',
-    '--release', '--jobs', '8', '--locked', '--manifest-path', 'tools/sim-arena-rs/Cargo.toml'],
-    { cwd: root, stdio: 'inherit', windowsHide: true, env });
-  if (build.error) throw build.error;
-  if (build.status !== 0) throw Error('无头模拟器构建失败');
-  const target = env.CARGO_TARGET_DIR;
-  const binary = join(target, 'release', executable('empire-sim-arena'));
-  return { target, binary, engine: sha(readFileSync(binary)), buildMs: Math.round(performance.now() - start) };
-}
 
 export function runCase(binary, input) {
   return new Promise((resolveCase, reject) => {

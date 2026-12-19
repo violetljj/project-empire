@@ -85,6 +85,9 @@ describe('save-to-check loop', () => {
     expect(sourcePath('packages/client/tsconfig.tsbuildinfo')).toBe(false);
     expect(sourcePath('tools/sim-arena-rs/Cargo.lock')).toBe(true);
     expect(sourcePath('.cargo/config.toml')).toBe(true);
+    expect(sourcePath('crates/empire-render/fonts/survey.alpha')).toBe(true);
+    expect(sourcePath('tools/qa-desktop/case.py')).toBe(true);
+    expect(sourcePath('crates/empire-sim/tests/fixtures/math-vectors.bin')).toBe(true);
   });
 });
 
@@ -112,6 +115,9 @@ it('separates only matched job-lock waits from elapsed verification time', () =>
   queue.observe('[job-lock] started 固定规则回放', 1000);
   queue.observe('[job-lock] started 固定规则回放', 1250);
   expect(queue.waitMs).toBe(650);
+  queue.observe('[job-lock] queued 第二段', 1300);
+  queue.observe('[job-lock] started 第二段', 1430);
+  expect(queue.waitMs).toBe(780);
 });
 
 it('targets only explicitly edited Rust integration suites and widens on shared changes', () => {

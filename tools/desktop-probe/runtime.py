@@ -23,6 +23,12 @@ def primary_checkout():
     return Path(result.stdout.strip()).parent if result.returncode == 0 else ROOT
 
 
+def asset_root(primary, env):
+    local = ROOT / "crates/empire-client"
+    default = local if (local / "assets/manifest.json").is_file() else primary / "crates/empire-client"
+    return Path(env.get("BEVY_ASSET_ROOT", default)).resolve()
+
+
 def imports(path):
     # IMAGE_IMPORT_DESCRIPTOR.Name is an RVA, converted via the section table.
     with path.open("rb") as file, mmap.mmap(file.fileno(), 0, access=mmap.ACCESS_READ) as pe:
@@ -55,6 +61,11 @@ def imports(path):
         return names
 
 
+def file_identity(path):
+    stat = path.stat()
+    return stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns
+
+
 def stage(exe, run):
     system = Path(os.environ["SystemRoot"]) / "System32"
     paths = [exe.parent, exe.parent / "deps"]
@@ -66,13 +77,19 @@ def stage(exe, run):
             paths.append(Path(result.stdout.strip()))
     paths.extend(Path(p) for p in os.get_exec_path() if p)
     pending = [(exe, run / "empire-client.exe")]
+    inputs = {}
     while pending:
         source, dest = pending.pop()
         if dest.exists():
             continue
+        inputs[source] = file_identity(source)
         shutil.copy2(source, dest)
         remember_copy(dest)
-        for name in imports(dest):
+        try:
+            dependencies = imports(dest)
+        except struct.error as exc:
+            raise ValueError(f"Truncated Windows executable: {source}") from exc
+        for name in dependencies:
             if name != Path(name).name or ":" in name or not name.lower().endswith(".dll"):
                 raise ValueError(f"Invalid DLL import: {name!r}")
             if name.lower().startswith(("api-ms-", "ext-ms-")) or (system / name).is_file():
@@ -81,6 +98,11 @@ def stage(exe, run):
             if dependency is None:
                 raise FileNotFoundError(f"{source.name} requires {name}; check the Rust toolchain/PATH")
             pending.append((dependency, run / name))
+    # GPU work may overlap compilation. Never launch a mixture of files
+    # observed changing as we copied the executable and its local imports.
+    for source, identity in inputs.items():
+        if file_identity(source) != identity:
+            raise RuntimeError(f"Build output changed while staging: {source}; retry after linking")
     with (run / "empire-client.exe").open("rb") as f, mmap.mmap(f.fileno(), 0, access=mmap.ACCESS_READ) as pe:
         if pe.find(b"EMPIRE_READY") < 0 or pe.find(b"EMPIRE_WINDOW_BACKGROUND") < 0:
             raise RuntimeError("Rebuild the debug empire-client with desktop-probe support")
@@ -128,7 +150,7 @@ def close_game(data, win32):
         kernel.CloseHandle(handle)
 
 
-def launch(args, win32):
+def launch(args, win32, *, lobby=None):
     primary = primary_checkout()
     exe = Path(os.environ.get("EMPIRE_PROBE_EXE", primary / "target/debug/empire-client.exe")).resolve()
     if not exe.is_file():
@@ -145,9 +167,7 @@ def launch(args, win32):
         env["EMPIRE_PROBE_SIZE"] = "%dx%d" % args.size
     if args.scale:
         env["EMPIRE_PROBE_SCALE"] = env["EMPIRE_WEBVIEW2_SCALE"] = str(args.scale)
-    local_assets = ROOT / "crates/empire-client"
-    asset_root = local_assets if (local_assets / "assets/manifest.json").is_file() else primary / "crates/empire-client"
-    env.setdefault("BEVY_ASSET_ROOT", str(asset_root))
+    env["BEVY_ASSET_ROOT"] = str(asset_root(primary, env))
     run = RUNS / uuid4().hex
     run.mkdir(parents=True)
     log = run / "game.log"
@@ -156,6 +176,10 @@ def launch(args, win32):
     game = None
     try:
         stage(exe, run)
+        if lobby is not None:
+            profile = run / "webview"
+            profile.mkdir()
+            (profile / "skirmish-lobby.json").write_text(json.dumps(lobby), encoding="utf8")
         with log.open("wb") as out:
             game = subprocess.Popen([run / "empire-client.exe"], cwd=run, env=env,
                                     stdout=out, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,

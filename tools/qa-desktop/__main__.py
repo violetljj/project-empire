@@ -1,11 +1,9 @@
 """Run the ten desktop picture checks. All commands address their own background window."""
-import argparse
-import hashlib
+from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timezone
 import json
-import math
 import os
 from pathlib import Path
-import re
 import shutil
 import statistics
 import subprocess
@@ -15,40 +13,15 @@ import time
 from uuid import uuid4
 
 sys.dont_write_bytecode = True
-from case import FREEZE_AT, HERE, MAX_DIFF, PRESENT_WINDOWS, PROBE, SIZES, WARMUP_SECONDS, foreground_coverage, run_scene
+from case import FREEZE_AT, HERE, MAX_DIFF, PRESENT_WINDOWS, PROBE, WARMUP_SECONDS, foreground_coverage, run_scene
+from provenance import capture, reconcile, sha
+from selection import OUT, selection
 
-SCENES = ("opening", "economy", "battle", "town", "fog")
-OUT = HERE / "out"
 BUDGET_SECONDS = 120
 
 
 def write_json(path, data):
     path.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf8")
-
-
-def retire(previous):
-    # Only the last *published* batch is eligible. Leave in-progress batches,
-    # junctions and directories containing extra user files completely alone.
-    if not isinstance(previous, str) or not re.fullmatch(r"[0-9a-f]{32}", previous):
-        return
-    directory = OUT / previous
-    if not directory.is_dir() or directory.resolve() != OUT.resolve() / previous:
-        return
-    known = {"report.json", "overview.png"} | {
-        f"{scene}.log" for scene in SCENES
-    } | {f"{scene}-{w}x{h}.png" for scene in SCENES for w, h in SIZES}
-    files = list(directory.iterdir())
-    if any(not p.is_file() or p.name not in known or p.resolve() != directory.resolve() / p.name
-           for p in files):
-        return
-    try:
-        completed = json.loads((directory / "report.json").read_text(encoding="utf8"))
-    except (OSError, ValueError):
-        return
-    if completed.get("artifactsDirectory") == previous and "seconds" in completed:
-        for path in files:
-            path.unlink()
-        directory.rmdir()
 
 
 def publish(folder, report):
@@ -59,50 +32,59 @@ def publish(folder, report):
         lock.seek(0)
         msvcrt.locking(lock.fileno(), msvcrt.LK_LOCK, 1)
         try:
-            try:
-                previous = json.loads((OUT / "report.json").read_text(encoding="utf8")).get("artifactsDirectory")
-            except (OSError, ValueError):
-                previous = None
-            for name in ("overview.png", "report.json"):
+            focused = report["scope"] == "focused"
+            for name, alias in (("overview.png", "focused.png" if focused else "overview.png"),
+                                ("report.json", "focused.json" if focused else "report.json")):
                 source = folder / name
                 if source.is_file():
                     pending = OUT / f".{folder.name}-{name}"
                     shutil.copyfile(source, pending)
-                    os.replace(pending, OUT / name)
+                    os.replace(pending, OUT / alias)
                 elif name == "overview.png":
-                    (OUT / name).unlink(missing_ok=True)
-            if previous != folder.name:
-                retire(previous)
+                    (OUT / alias).unlink(missing_ok=True)
         finally:
             lock.seek(0)
             msvcrt.locking(lock.fileno(), msvcrt.LK_UNLCK, 1)
-    print(json.dumps({"ok": report["passed"], "seconds": report["seconds"],
+    print(json.dumps({"ok": report["passed"], "scope": report["scope"], "seconds": report["seconds"],
                       "passed": report["summary"]["passed"], "total": report["summary"]["total"],
                       "report": str(folder / "report.json"), "overview": str(folder / "overview.png")},
                      separators=(",", ":")), flush=True)
 
 
+def montage(log, report):
+    try:
+        subprocess.run(["pwsh.exe", "-NoLogo", "-NoProfile", "-NonInteractive",
+                        "-ExecutionPolicy", "RemoteSigned", "-File", str(HERE / "overview.ps1"), str(log)],
+                       check=True, capture_output=True, encoding="utf8", errors="replace",
+                       creationflags=subprocess.CREATE_NO_WINDOW, timeout=15)
+    except (OSError, subprocess.SubprocessError) as exc:
+        report["montageError"] = str(getattr(exc, "stderr", None) or exc)
+
+
 def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--min-fps", type=float, default=60, help="minimum FPS for each viewport (default 60)")
-    parser.add_argument("--exe", type=Path, help="use a particular compiled debug empire-client.exe")
-    args = parser.parse_args()
+    args, plan = selection()
+    if args.plan:
+        print(json.dumps({"scope": args.scope, "minimumFps": args.min_fps, "retryOf": args.retry_of,
+                          "cases": [{"scene": scene, "size": size} for scene in plan for size in plan[scene]]}))
+        return 0
     if os.name != "nt":
-        parser.error("desktop QA requires Windows")
-    if not math.isfinite(args.min_fps) or args.min_fps <= 0:
-        parser.error("--min-fps must be a finite positive number")
+        sys.exit("desktop QA requires Windows")
     sys.path.insert(0, str(PROBE))
     import win32
-    from runtime import RUNS, primary_checkout, release_binaries, stage
+    from runtime import RUNS, asset_root, primary_checkout, release_binaries, stage
 
     start = time.monotonic()
     folder = OUT / uuid4().hex
     folder.mkdir(parents=True)
     env = {k: v for k, v in os.environ.items() if not k.startswith("EMPIRE_") or k == "EMPIRE_PROBE_EXE"}
-    source = (args.exe or Path(env.get("EMPIRE_PROBE_EXE", primary_checkout() / "target/debug/empire-client.exe"))).resolve()
+    primary = primary_checkout()
+    source = (args.exe or Path(env.get("EMPIRE_PROBE_EXE", primary / "target/debug/empire-client.exe"))).resolve()
+    assets = asset_root(primary, env)
+    env["BEVY_ASSET_ROOT"] = str(assets)
     snapshot = RUNS / ("qa-input-" + folder.name)
     snapshot.mkdir(parents=True)
-    report = {"passed": False, "artifactsDirectory": folder.name, "freezeAt": FREEZE_AT, "ai": "off",
+    report = {"schemaVersion": 2, "scope": args.scope, "retryOf": args.retry_of,
+              "passed": False, "artifactsDirectory": folder.name, "freezeAt": FREEZE_AT, "ai": "off",
               "performanceSampling": {"warmupSeconds": WARMUP_SECONDS, "consecutivePresentWindows": PRESENT_WINDOWS},
               "limits": {"minimumFps": args.min_fps, "maximumDifferenceExclusive": MAX_DIFF,
                          "budgetSeconds": BUDGET_SECONDS}, "sessions": []}
@@ -121,31 +103,26 @@ def main():
             if not source.is_file():
                 raise FileNotFoundError(f"Build the debug empire-client first: {source}")
             stage(source, snapshot)
-            files = {}
-            for file in snapshot.iterdir():
-                with file.open("rb") as stream:
-                    digest = hashlib.sha256()
-                    for chunk in iter(lambda: stream.read(1024 * 1024), b""):
-                        digest.update(chunk)
-                files[file.name] = digest.hexdigest()
+            files = {file.name: sha(file) for file in snapshot.iterdir()}
             report["runtimeFilesSha256"] = files
             report["binarySha256"] = files["empire-client.exe"]
             env["EMPIRE_PROBE_EXE"] = str(snapshot / "empire-client.exe")
         except (OSError, ValueError, RuntimeError) as exc:
             stage_error = str(exc)
-        for scene in SCENES:
+        report["provenance"] = capture(assets, snapshot / "empire-client.exe")
+        for scene, sizes in plan.items():
             # On a stalled machine, record all remaining combinations as unmeasured.
             if stage_error or time.monotonic() - start >= BUDGET_SECONDS:
                 session = {"scene": scene, "probe": [], "checks": [
                     {"scene": scene, "size": list(size), "passed": False, "failures": [stage_error or "time budget exhausted"]}
-                    for size in SIZES]}
+                    for size in sizes]}
             else:
                 try:
-                    session = run_scene(scene, folder, env, args.min_fps, foreground, start + BUDGET_SECONDS)
+                    session = run_scene(scene, folder, env, args.min_fps, foreground, start + BUDGET_SECONDS, sizes)
                 except (OSError, ValueError, RuntimeError, subprocess.TimeoutExpired) as exc:
                     session = {"scene": scene, "probe": [], "checks": [
                         {"scene": scene, "size": list(size), "passed": False, "failures": [str(exc)]}
-                        for size in SIZES]}
+                        for size in sizes]}
             report["sessions"].append(session)
             print(f"{scene}: " + ", ".join("PASS" if r["passed"] else "FAIL " + " / ".join(r["failures"])
                                           for r in session["checks"]), flush=True)
@@ -164,14 +141,14 @@ def main():
                          "minFps": min(rates, default=None), "meanCaseFps": statistics.fmean(rates) if rates else None}
     log = folder / "report.json"
     write_json(log, report)
-    try:
-        subprocess.run(["powershell.exe", "-NoLogo", "-NoProfile", "-NonInteractive",
-                        "-ExecutionPolicy", "RemoteSigned", "-File", str(HERE / "overview.ps1"), str(log)],
-                       check=True, capture_output=True, encoding="utf8", errors="replace",
-                       creationflags=subprocess.CREATE_NO_WINDOW, timeout=15)
-    except (OSError, subprocess.SubprocessError) as exc:
-        report["montageError"] = str(getattr(exc, "stderr", None) or exc)
+    # Overlap the second inventory with overview encoding, not with FPS sampling.
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        end = pool.submit(capture, assets, source) if not stage_error else None
+        montage(log, report)
+        if end:
+            reconcile(report["provenance"], end.result())
     report["seconds"] = round(time.monotonic() - start, 3)
+    report["finishedAt"] = datetime.now(timezone.utc).isoformat()
     report["overBudget"] = report["seconds"] >= BUDGET_SECONDS
     report["passed"] = (all(r["passed"] for r in rows) and not report["overBudget"]
                         and "montageError" not in report and "runtimeCleanupError" not in report)

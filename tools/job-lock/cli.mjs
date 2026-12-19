@@ -5,16 +5,20 @@ import { win32 } from 'node:path';
 import { watch } from 'node:fs';
 import { parseArgs } from 'node:util';
 
-import { CAPACITY, inheritedLease, isRunning, JobQueue, processExists } from './queue.mjs';
+import { CAPACITY, inheritedLease, isRunning, JobQueue, processExists, requireLease } from './queue.mjs';
+import { admissible, describe, request, SIM_BUDGET, THREAD_BUDGET } from './resources.mjs';
 
-const USAGE = 'Usage: node tools/job-lock/cli.mjs run --name <label> [--exclusive] [--dir <path>] -- <program> [args...]';
+const USAGE = 'Usage: node tools/job-lock/cli.mjs run --name <label> [--exclusive | --resource compile|sim|gpu|light [--threads N] [--output path]] [--dir <path>] -- <program> [args...]';
 
 function parse(argv) {
   const separator = argv.indexOf('--');
   if (argv[0] !== 'run' || separator < 0 || separator + 1 === argv.length) throw new Error(USAGE);
   const { values } = parseArgs({
     args: argv.slice(1, separator),
-    options: { name: { type: 'string' }, exclusive: { type: 'boolean' }, dir: { type: 'string' } },
+    options: {
+      name: { type: 'string' }, exclusive: { type: 'boolean' }, dir: { type: 'string' },
+      resource: { type: 'string' }, threads: { type: 'string' }, output: { type: 'string', multiple: true },
+    },
   });
   if (!values.name?.trim() || /[\r\n]/.test(values.name)) throw new Error(USAGE);
   return { ...values, command: argv.slice(separator + 1) };
@@ -70,7 +74,8 @@ function send(worker, message) {
 }
 
 function labels(jobs) {
-  return jobs.map(job => `${job.name} (PID ${job.ownerPid})`).join(', ') || 'none';
+  const shown = jobs.slice(0, 3).map(job => `${job.name} (PID ${job.ownerPid})`).join(', ');
+  return jobs.length > 3 ? `${shown}, … (${jobs.length} total)` : shown || 'none';
 }
 
 // Arm while holding the mutex so a completion between unlock and await is
@@ -106,12 +111,29 @@ async function status(args) {
   const queue = await JobQueue.open(values.dir);
   const rows = await queue.update(jobs => jobs.map(job => ({
     name: job.name, state: isRunning(job) ? 'running' : 'waiting', slots: job.slots,
-    ownerPid: job.ownerPid, childPid: job.childPid ?? null,
+    ownerPid: job.ownerPid, childPid: job.childPid ?? null, ...describe(job),
     queuedSeconds: job.since ? Math.floor((Date.now() - job.since) / 1000) : null,
+    waitSeconds: job.since && (job.startedAt || !isRunning(job))
+      ? Math.floor(((job.startedAt ?? Date.now()) - job.since) / 1000) : null,
+    runningSeconds: job.startedAt ? Math.floor((Date.now() - job.startedAt) / 1000) : null,
   })));
-  if (values.json) console.log(JSON.stringify({ capacity: CAPACITY, jobs: rows }));
+  if (values.json) console.log(JSON.stringify({ capacity: CAPACITY, threadBudget: THREAD_BUDGET, simBudget: SIM_BUDGET, jobs: rows }));
   else if (rows.length) console.table(rows);
   else console.log('[job-lock] idle');
+}
+
+// Prepared long-match gates previously used clean-workspace's exclusive
+// verifier. Keep its shared-directory check without relaxing cleanup's policy.
+async function requireLane(resource) {
+  if (!['compile', 'sim'].includes(resource)) throw Error('Expected require compile|sim');
+  const lease = await requireLease(inheritedLease()?.exclusive);
+  const shared = await JobQueue.open('');
+  if (lease.directory.toLowerCase() !== shared.directory.toLowerCase()) {
+    throw Error('This operation requires the repository’s shared job queue');
+  }
+  if (lease.exclusive) return;
+  if (resource === 'sim' && (!lease.resource || lease.resource === 'shared')) return;
+  if (lease.resource !== resource || lease.threads !== 8) throw Error('Expected an 8-thread ' + resource + ' lease');
 }
 
 async function run(options) {
@@ -119,7 +141,7 @@ async function run(options) {
   const launch = launchArgs(options.command);
   const { name, exclusive = false } = options;
   const lease = { directory: queue.directory, id: randomUUID(), ownerPid: process.pid, exclusive };
-  const ticket = { id: lease.id, ownerPid: process.pid, name, since: Date.now(), slots: exclusive ? CAPACITY : 1 };
+  const ticket = { id: lease.id, ownerPid: process.pid, name, since: Date.now(), ...request(options) };
   const parentLease = inheritedLease();
   let worker;
   let stopping, changed;
@@ -152,15 +174,16 @@ async function run(options) {
         const current = jobs[index];
         const running = jobs.filter(isRunning);
         const ahead = jobs.slice(0, index).filter(job => !isRunning(job));
-        const activeSlots = running.reduce((total, job) => total + job.slots, 0);
         if (stopping || current === undefined) return null;
-        if (ahead.length || activeSlots + current.slots > CAPACITY) {
+        if (!admissible(current, running, ahead)) {
           changed = queueChange(queue.directory);
-          return `[job-lock] ${name} waiting for active jobs [${labels(running)}] and earlier tickets [${labels(ahead)}]`;
+          const hint = running.length > 3 || ahead.length > 3 ? '; full queue: pnpm jobs:status' : '';
+          return `[job-lock] ${name} waiting for active jobs [${labels(running)}] and earlier tickets [${labels(ahead)}]${hint}`;
         }
 
         worker = startWorker();
         current.guardianPid = worker.child.pid;
+        Object.assign(lease, describe(current));
         await save();
         send(worker, stopping ? { action: 'stop' } : { action: 'prepare', launch, lease });
         const supervisorPid = await worker.supervised;
@@ -172,6 +195,7 @@ async function run(options) {
         const pid = await worker.launched;
         if (pid !== undefined) {
           current.childPid = pid;
+          current.startedAt = Date.now();
           await save();
           launched = true;
           console.error(`[job-lock] started ${name}`);
@@ -213,6 +237,7 @@ async function run(options) {
 
 try {
   if (process.argv[2] === 'status') await status(process.argv.slice(3));
+  else if (process.argv[2] === 'require') await requireLane(process.argv[3]);
   else process.exitCode = await run(parse(process.argv.slice(2)));
 } catch (error) {
   console.error(`[job-lock] ${error.message}`);

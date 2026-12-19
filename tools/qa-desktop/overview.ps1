@@ -8,7 +8,9 @@ $tileH = 371
 $gap = 24
 $margin = 32
 $rowH = $tileH + 72
-$width = 2*$margin + 2*$tileW + $gap
+# Avoid the wrong Bitmap overload when Measure-Object returns a floating point value.
+[int]$columns = ($quality.sessions | ForEach-Object { $_.checks.Count } | Measure-Object -Maximum).Maximum
+$width = 2*$margin + $columns*$tileW + ($columns-1)*$gap
 $height = 126 + $quality.sessions.Count*$rowH + $margin
 $sheet = [Drawing.Bitmap]::new($width, $height)
 $gfx = [Drawing.Graphics]::FromImage($sheet)
@@ -38,7 +40,8 @@ try {
     $heading = Face 21 Bold
     $regular = Face 17 Regular
     $small = Face 15 Regular
-    $gfx.DrawString('Desktop picture checks', $title, $ivory, 30, 14)
+    $caption = if ($quality.scope -eq 'focused') { 'Desktop picture checks  /  Focused' } else { 'Desktop picture checks' }
+    $gfx.DrawString($caption, $title, $ivory, 30, 14)
     $info = '{0} / {1} passed     |     Tick {2}     |     Min {3} FPS     |     Frame difference < {4}' -f $quality.summary.passed, $quality.summary.total, $quality.freezeAt, $quality.limits.minimumFps, $quality.limits.maximumDifferenceExclusive
     $gfx.DrawString($info, $regular, $muted, 32, 68)
     $gfx.FillRectangle($rule, $margin, 103, $width - 2*$margin, 1)
@@ -64,6 +67,7 @@ try {
             if ($null -ne $row.performance -and $null -ne $row.maxDifference) {
                 $peak = [Math]::Max($row.maxDifference.left,[Math]::Max($row.maxDifference.mid,$row.maxDifference.right))
                 $detail = '{0:F1} FPS     |     Max difference {1:F3}     |     {2} HUD regions' -f $row.performance.fps,$peak,$row.hitRegions.Count
+                if ($row.evidence) { $detail += ('     |     Peak {0} #{1}-{2}' -f $row.evidence.band,$row.evidence.pair[0],$row.evidence.pair[1]) }
                 if ($row.errors.Count) { $detail += ('     |     {0} errors' -f $row.errors.Count) }
             } else { $detail = (@($row.failures) -join ', ') }
             $rect = [Drawing.RectangleF]::new($x, $viewY+$tileH+5, $tileW, 25)

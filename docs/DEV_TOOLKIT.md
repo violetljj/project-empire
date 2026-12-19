@@ -4,14 +4,22 @@
 
 | 目标 | 第一条命令或入口 | 结果的边界 |
 | --- | --- | --- |
-| 查工作区，不编译 | `pnpm squad:status --files --owner codex` | 分区、跨分工提醒、浏览器资产清单与上次浏览器巡检，**不是**桌面画质报告。`--fast` 会再跑验证 |
+| 查工作区，不编译 | `pnpm dev:dashboard --quick --open` 或 `pnpm squad:status --files --owner codex` | 快照查排队、历史耗时、验收和实机失败图；终端查分区、文档和资产。`squad:status --fast` 会额外启动验证 |
 | 改文档或归档 | `pnpm squad:status --docs` | 不运行游戏或 Cargo。发现清单过期再执行 `pnpm squad:status --sync-docs`，复核差异 |
-| 改原生画面或输入 | [Windows 桌面版](#windows-桌面版) · `pnpm desktop:probe --help` | 用独立窗口取证，先验证输入，再核模拟结果。批量巡检用 `pnpm qa:desktop` |
+| 改原生画面或输入 | [Windows 桌面版](#windows-桌面版) · `pnpm qa:desktop --failed --plan` · `pnpm qa:play` | 静帧、手势反馈和模拟结果是三种不同证据；自定义操作用 `pnpm desktop:probe --help` |
 | 改桌面规则、AI、内容 | [演武台与桌面回归](#桌面回归别把摆拍当实战) · `pnpm data:lint --desktop` | 桌面联赛用 `pnpm sim:arena:rs --desktop`。短局复现、长局统计与冻结规则回放分开 |
 | 改原生模型 | [作者源与增量管线](./ASSET_PIPELINE.md) · [桌面审片](../tools/desktop-review/README.md) | 审片卡检查单件，实机检查道路、选取、阵营色及动作 |
-| 选测试范围 | `pnpm verify:smart --plan --only <路径>` · [Rust 工具链](#g-rust-工具链) | 共享工作树按本轮路径选包。里程碑见[全仓门禁](#快测与慢测) |
+| 选测试范围 | `pnpm verify:smart --plan --explain --only <路径>` · [Rust 工具链](#g-rust-工具链) | 共享工作树按本轮路径选包。里程碑见[全仓门禁](#快测与慢测) |
 | 修浏览器版 | `pnpm dev` → F9 · `pnpm qa:visual` | 仅 Three.js；`--scenario` 或 `--port` 也让 desktop:run 走浏览器工具 |
 | 复查旧性能 | [历史实测](#h-性能复测) · [二轮提速](#i-二轮提速与复现) | 不把早期 wgpu 回放、浏览器或冻结帧速度写成当前原生对局指标 |
+
+### 工作台与迭代
+
+**少等一次包管理器。** 高频命令可直接 `node tools/dev.mjs <根脚本> [参数...]`，例如 `node tools/dev.mjs verify:smart --plan --explain --only tools/qa-desktop/case.py`。`--help` 列出支持项。直接读 package.json 中的 Node 入口和默认参数，仍使用相同的计划器、队列和报告，不模拟 shell、工作区递归或生命周期钩子。依赖安装和其他命令照旧用 pnpm。
+
+- `pnpm dev:dashboard --open` 从当前检出和本机记录生成 `tmp/dev-dashboard/index.html`。无需起服，不联网，不自动重跑失败项。快速查看加 `--quick` 跳过当前指纹核对；`--json` 只导出汇总，`--out <文件.html>` 自定位置，`--arena <目录>` 加载指定联赛。刷新快照须重新生成。
+- `pnpm jobs:status --json` 查实时队列。验收记录在 `tmp/verify-hub/<id>/report.json`，包括本轮选择、命令、版本、总耗时、可取得的等待与执行时间、失败摘要和跳过项。多个任务会重叠，不能把各步骤相加当墙钟。报告的提交号与脏树只描述检出，不证明二进制来自本次源码。
+- 赶时间先用 `--plan --explain --only <路径>` 核对范围，重复 `--only` 只取本轮改动，不做全树扫描。定向修复后再跑相关大门禁。显式点名的慢测不会被快测排除；未命中路径、空计划不能当通过。`--plan` 不执行检查、不发通过记录。
 
 ### 快测与慢测
 
@@ -20,18 +28,24 @@
 | 入口 | 实际覆盖 | 还要注意 |
 | --- | --- | --- |
 | `pnpm verify:fast --only <路径>` | 迭代反馈。按路径选 Rust 测试、HUD 静态检查或 TS 类型与冒烟测试 | 不含严格 Clippy；只改文档直接跑 `pnpm squad:status --docs` |
-| `pnpm verify:smart --only <路径>` | 按路径选严格检查。Rust 源码通常选 Clippy 和测试；`crates/empire-sim/src/` 还选固定回放 | 不推断所有下游，改装配要纳入接线文件。看计划补行为验证 |
-| `pnpm verify` | 里程碑：根工作区 Clippy 与测试、类型检查、[Vitest 快测](../vitest.fast.config.ts)、TS 竞技场、契约、内容、资产、HUD、仓库体检、Vite 构建与冻结规则回放 | `git:guard`、桌面输入索引查暂存树；源码检查仍读工作树。正式验收不用 `--retry` |
-| `pnpm verify:full` | 与 `verify` 同一组门禁，把快测换成完整 Vitest | 不额外包含递归包构建、独立 Rust 工作区、实机或联赛 |
+| `pnpm verify:smart --only <路径>` | 按路径选严格检查。Rust 选 Clippy 与测试；模拟源码另跑短冻结带（可复用）、桌面内容检查与演武台。工具脚本优先选邻近测试、语法及专用校验 | 不推断所有下游，装配改动纳入接线文件。长带和实机按改动补跑 |
+| `pnpm verify` | 根工作区与两个独立 Rust 工具 Clippy/测试、类型、[Vitest 快测](../vitest.fast.config.ts)、Node/Python 工具自测、TS 竞技场、契约、双内容、全资产、HUD、仓库体检、桌面打包清单、Vite、桌面演武台双验与全冻结回放 | `git:guard`、桌面输入索引查暂存树，其余仍读工作树。正式验收不用 `--retry` |
+| `pnpm verify:full` | 同组门禁，完整 Vitest 替换快测。加 `--with-build` 用递归 `pnpm build` 替换单独 Vite 构建 | 不自动开游戏、打包或跑联赛。发行另见[下节](#发行验收) |
 
-**里程碑合并**：跑 `pnpm verify`，再补 `pnpm test:slow`（快测排除的 `SLOW_TEST_FILES`）和 `pnpm build`。也可用 `pnpm verify:full` 一次覆盖门禁和完整 Vitest，再跑递归构建；不用重跑根工作区 Cargo、类型检查或快测。单独跑全部 Vitest 用 `pnpm test`。以下为需手动排队的补项：
+**里程碑合并**：优先 `pnpm verify:full --with-build`。已跑 `pnpm verify` 时，只需补下列两项；[慢测清单](../tools/verify-hub/src/slow-tests.ts)同时供 Vitest 与计划器使用。
 
 ```powershell
-node tools/job-lock/cli.mjs run --name ts-slow -- pnpm test:slow
-node tools/job-lock/cli.mjs run --name ts-build -- pnpm build
+node tools/job-lock/cli.mjs run --name ts-slow --resource light --threads 6 -- pnpm test:slow
+node tools/job-lock/cli.mjs run --name ts-build --resource light --threads 6 --output packages/sim/dist --output packages/client/dist -- pnpm build
 ```
 
-**同名不等于同范围。** 门禁中的 `assets:validate` 调用[模型校验器](../tools/asset-validator/src/cli.ts)。独立的 `pnpm assets:validate` 走[全套资产检查](../packages/assets-gen/qa/validate-assets.mjs)，还覆盖 VAT、建筑图集、地形摆件、街区资产和音频。门禁中的 `data:lint` 用 `--strict`，桌面内容仍要另查 `--desktop`。门禁里的 `sim:arena` 是 TS 版。
+**门禁覆盖。** `assets:validate` 与[独立入口](../packages/assets-gen/qa/validate-assets.mjs)同源，含模型、VAT、建筑图集、地形摆件、街区和音频。`data:lint` 对浏览器与桌面分别严格执行。`sim:arena` 是 TS 版；桌面另跑 `sim:lab --verify --repeat` 并在本轮目录独立落盘。全冻结回放在前置通过后启动，失败时看 SKIP，不能算缓存命中。
+
+### 发行验收
+
+- `pnpm verify:release --plan` 看计划；去掉 `--plan` 跑 `verify:full --with-build`、桌面构建、全矩阵、交互实测、新便携包和仓外启动检查。工序失败即停止，报告在 `tmp/release-check/<id>/report.json`，新 ZIP 在 `dist/desktop/<id>/` 下。单独 `pnpm desktop:package --out-dir <新目录>` 可避免覆盖同版本产物。
+- `pnpm verify:release --check` 只读源码部署清单；加 `--zip <包>` 或 `--dir <目录>` 只查已有包结构，不解压、不启动。`--smoke --zip <包>` 或 `--smoke --dir <目录>` 只对自有可信包执行仓外运行验收：需一份临时展开空间，可能短暂激活真实窗口。核对独立资源、WebView2、HUD 热区、冻结 tick 与哈希，保留启动日志和截图。
+- 结构预检、已有包启动、完整发行不能互相冒充；以上不发布到外部，不验证安装/卸载。
 
 复查 12 月 19 日的浏览器版模拟问题，可只跑以下五个文件：
 
@@ -59,7 +73,7 @@ node tools/job-lock/cli.mjs run --name browser-sim-recheck -- pnpm exec vitest r
 
 - `pnpm sim:lab resume --config tmp/<任务>/battle.empire-lab --ticks 600`：在演武台镜像上续打，半程在内存重存并读回，逐 tick 与未中断分支核对后半程的指令和状态哈希，列出第一批指令、拒单总数和前八条原因；不改输入，不写玩家存档槽。支持自定义 `--registry`。旧局可按原地区规则继续，不代表其指令带能跨模拟版本播放。
 - 复测中途故障：在单局（多局用 `--case` 选一局）后加 `--snapshot tmp/<任务>/before.empire-lab` 留下终点，再运行 `pnpm sim:lab resume --config tmp/<任务>/before.empire-lab --ticks 600 --snapshot tmp/<任务>/after.empire-lab`。验证续打后可从后一个镜像继续。显式指定新路径，父目录需存在；不与 `--at`、`--fixed` 合用，不覆盖文件。省略此项不保留镜像。镜像不带未来的外部指令，脚本局须跑完指令带（例如 `ford --case recall` 最早保存于 `--ticks 3101`，中途取景用 `--at 3000`）。续打若显示无后续 tick 可比对，只能确认存档可读。
-- 主机槽位兼容：将 `EMPIRE_ARCHIVE_CASES` 设为旧版内置内容包产生的 `.empire-lab` 路径列表（Windows 用分号），运行 `node tools/job-lock/cli.mjs run --name slots --exclusive -- cargo test --jobs 8 -p empire-host archive_versions_survive_quickslot_round_trip -- --ignored --nocapture`。使用测试槽验证列表、读取、覆盖、继续与清除，不碰玩家数据。
+- 主机槽位兼容：将 `EMPIRE_ARCHIVE_CASES` 设为旧版内置内容包产生的 `.empire-lab` 路径列表（Windows 用分号），运行 `node tools/job-lock/cli.mjs run --name slots --resource compile -- cargo test --jobs 8 -p empire-host archive_versions_survive_quickslot_round_trip -- --ignored --nocapture`。使用测试槽验证列表、读取、覆盖、继续与清除，不碰玩家数据。
 
 - 实机放置：用 `EMPIRE_PROBE_INPUT=1` 启动隔离的 `tools/desktop-probe` 窗口，依次用 `--run <id> click <x> <y>` 点建造按钮、`--run <id> hover <x> <y>` 看落点、`--run <id> key R` 轮换，再 `shot`、`click`、`stable`、`close`。坐标均为客户区实际像素。hover 不按键鼠、不移系统指针，后台时不会因真实鼠标停在别处而立刻清空预览。审片预选只用于看指令卡；落单要用真实选择或城建规划模式，核对扣费与地基。
 - `EMPIRE_SCENARIO=market_street`：40×40 双向穿街。镜头 `EMPIRE_LAB_FOCUS=18,18.5`、`EMPIRE_LAB_ZOOM=9.6`。换成 `oath_street` 可测霜狼英灵长厅。第 40 tick 起商车（霜狼为英雄）和敌骑各走一条道；看门柱、压旗、出廊、点选与脚下铺地。另在实战放置时按 R 检查两朝向及紧凑市场，Shift 连建应遵守实际资源。
@@ -70,7 +84,7 @@ node tools/job-lock/cli.mjs run --name browser-sim-recheck -- pnpm exec vitest r
 
 从仓库根目录运行。探针只需 Python 3 标准库，直接复用共享的 `target/debug/empire-client.exe`。改过客户端源码时运行一次 `pnpm desktop:build`。
 
-**桌面冷编译。** `pnpm desktop:build` 走独占队列、8 个 Cargo 作业，复用主树 target。需要定位耗时才加 `--timings`，读 `target/cargo-timings/cargo-timing.html`；无需清空 target。分开记录排队、Cargo 编译、收尾清扫；Cargo 的 Compiling 数不能当作 sccache 未命中数。对照前后用相同口径，不能把只编完 Bevy 的时间当作整个游戏构建时间。
+**桌面冷编译。** `pnpm desktop:build` 走单编译队列、8 个 Cargo 作业，复用主树 target。需要定位耗时才加 `--timings`，读 `target/cargo-timings/cargo-timing.html`；无需清空 target。分开记录排队、Cargo 编译、收尾清扫；Cargo 的 Compiling 数不能当作 sccache 未命中数。对照前后用相同口径，不能把只编完 Bevy 的时间当作整个游戏构建时间。
 
 桌面只启用实际需要的 Bevy 组件：WebView2 之外的建造标注仍用 Bevy 图像 UI。dev 的第三方运行库通常用优化 2，热路径保留 3，过程宏和构建脚本用 0；本仓各包的优化级别不变。不要给 `[profile.dev.package."*"]` 加统一优化等级，会覆盖构建脚本的设置；也不要把三方库都降到 1，Windows 下会使 bevy_dylib 超出导出上限。运行性能验收仍用 profiling。两棵树的 Cargo.toml 和 Cargo.lock 要同步，防止切换工作树后重建。
 
@@ -85,7 +99,7 @@ node tools/job-lock/cli.mjs run --name browser-sim-recheck -- pnpm exec vitest r
 
 用 `--check` 只核对开局与启动文件。要连同四个真实窗口一起回归，运行 `node tools/job-lock/cli.mjs run --exclusive --name hearthford-smoke -- python -B tools/desktop-assets/hearthford/living_ward.py --check --smoke`。脚本在后台静音启动，检查 HUD、横屏截图尺寸、模拟时钟、AI 席位与退出状态；不替代实际建造和胜负测试。
 
-**后期性能复测**：先编 `node tools/job-lock/cli.mjs run --name profiling --exclusive -- cargo build -p empire-client --profile profiling --jobs 8`，再设 `EMPIRE_PROBE_EXE=E:/rtx/target/profiling/empire-client.exe`，用 `--size 1920x1080 --env EMPIRE_OBSERVE=1 EMPIRE_MAP_SEATS=4 EMPIRE_SPEED=8 EMPIRE_FREEZE_AT=8000 EMPIRE_GPU_PASSES=1` 启动，冻结后取 60 秒的 `EMPIRE_GPU_PASSES`、`EMPIRE_RENDER_PHASES` 和 `EMPIRE_CPU_SPLIT` 的中位数。比较两个版本时只比 GPU 各通道：CPU 分段受后台编译影响，能差三倍。`prepare_views_acquire` 大，说明在等 GPU；小，说明 CPU 是瓶颈。`EMPIRE_GRAPHICS=high|medium|low` 会覆盖玩家存的画质档位，用来比较各档。
+**后期性能复测**：先编 `node tools/job-lock/cli.mjs run --name profiling --resource compile -- cargo build -p empire-client --profile profiling --jobs 8`，再设 `EMPIRE_PROBE_EXE=E:/rtx/target/profiling/empire-client.exe`，用 `--size 1920x1080 --env EMPIRE_OBSERVE=1 EMPIRE_MAP_SEATS=4 EMPIRE_SPEED=8 EMPIRE_FREEZE_AT=8000 EMPIRE_GPU_PASSES=1` 启动，冻结后取 60 秒的 `EMPIRE_GPU_PASSES`、`EMPIRE_RENDER_PHASES` 和 `EMPIRE_CPU_SPLIT` 的中位数。比较两个版本时只比 GPU 各通道：CPU 分段受后台编译影响，能差三倍。`prepare_views_acquire` 大，说明在等 GPU；小，说明 CPU 是瓶颈。`EMPIRE_GRAPHICS=high|medium|low` 会覆盖玩家存的画质档位，用来比较各档。
 
 ```powershell
 $r = (python -B tools/desktop-probe launch --size 1280x720 --env EMPIRE_SCENARIO=economy EMPIRE_AI=off EMPIRE_FREEZE_AT=20 | ConvertFrom-Json).run
@@ -109,7 +123,10 @@ try {
 - `EMPIRE_LAB_FOCUS=x,z` 将镜头对准地图坐标。`EMPIRE_HUD_REVIEW_SELECT=town_center`（或 `villager`）让 HUD 展示本地玩家该类型实体的指令卡。
 - `pnpm qa:desktop` 每局冻结后依次检查 1280×720 和 1920×1080，共十组。每组要求日志无 ERROR、三栏帧差均 < 0.3、HUD 已发布该尺寸的点击区域、帧率 ≥ 60 FPS。
 - `EMPIRE_PROBE_FPS=1` 每秒记录主窗口交换链呈现帧数。QA 在冻结和 HUD 就绪后统一预热 3 秒，再用两个连续区间的总帧数除以总时长。`pnpm qa:desktop --min-fps 90` 可指定其他门槛。
-- 十景拼图和逐场报告分别位于 `tools/qa-desktop/out/overview.png` 和 `tools/qa-desktop/out/report.json`。
+- `pnpm qa:desktop --scene battle --size 1280x720` 只查一格；`--failed [报告路径]` 复查失败项，默认读最近全量报告，可与场景及尺寸取交集。加 `--plan` 只列出实际集合，不占显卡。全量别名 `tools/qa-desktop/out/report.json`、`overview.png`，定向别名 `focused.json`、`focused.png`；每次有独立编号，抽验不覆盖全量。
+- 帧差超标保留峰值前后帧与热图。`pair` 从 0 编号；`share` 是全图抽样通道绝对差占比，`gateShare` 才指向超限栏原采样贡献。热点和 HUD 矩形提供位置线索，不证明原因。手工 `stable` 加 `--evidence-at 0.3`，或 `0` 强制留图。程序、检出输入和运行资产指纹用于提示过期，不是全资产内容哈希或构建证明。
+- `pnpm qa:play` 复用调试版，1280×720、缩放 1。`--scene lobby`：从黑林隘道 #1000 开战，核对村民框与含斥候的大框（军事优先）、右键移动与改令、房屋地基和木材扣减，再暂停快存、推进、暂停读档并复存核对 tick、状态哈希及检查点。`--scene market`：独立 `market_street` #813 点击市场买木材，核对订单、库存、报价和黄金净支出；期间可能有被动收入。加 `--plan` 不启动客户端。
+- 交互检查通过窗口定向消息操作，每轮独立 APPDATA 与 WebView2 配置，不使用玩家存档。优先使用带原生扩展的 Python `msgpack`（缺失时回退到 pip 随附版本）。`tmp/desktop-playtest/<id>/` 保存报告、截图和私有快存，报告链接探针日志。视口或 UI 变化须重核坐标；反馈时间是输入释放到发布帧，不是显示延时。
 - dev 配置只给本仓 crate 留行号表（panic 和回溯照样带文件与行号），依赖不带调试信息。客户端 PDB 从 527 MB 降到 129 MB，Bevy 动态库的 PDB 从 1.6 GB 降到 78 MB；改一个渲染文件后的增量编译从约 21 秒降到 10–15 秒。要用调试器逐变量查看时，临时在命令前加 `CARGO_PROFILE_DEV_DEBUG=full`，查完再去掉。这样做会让整个工作区重编一遍，要先和另一线程错开。
 - 独立工作树首次运行 `pnpm install --offline --frozen-lockfile --config.package-import-method=hardlink`，再运行 `pnpm verify:fast`。新机首次安装去掉 `--offline`。同一卷上的工作树共用 pnpm 存储中的包文件，各自保留 `node_modules` 和指向本树源码的链接。
 
@@ -231,7 +248,7 @@ pnpm sim:lab custom --config match.json --registry registry.json --tape manual.j
 ```
 
 - 默认输出 `tmp/sim-lab/latest.html`（本地独立战报）和 `latest.json`，下次滚动覆盖。终端区分本轮滚动文件和命名留存的写入量（不含共享编译缓存）。点「对局总览」的高亮数字或筛选事件可定位。点时间轴左侧的时钟复制本地链接（局次、时刻、筛选和视角），重开无需重跑；旧链接与新战报的局名或终局哈希不符时不会误跳。地图为抽样示意，单位位置量化到 ¼ 格，非录像。空格播放、方向键切事件，普通内置开局可复制实机命令。滞留指移动或返程中连续 20 秒采样未推进半格；点总览的「滞留」优先定位局部峰值（每 5 秒采样，同一方在同一片 3×3 格至少 3 个同时滞留）。停工、滞留、短时间往返改令和同格战损只是线索。`--check` 只把明确失效的非单位护卫目标和未走完的外部指令带判为失败。
-- `--at` 接受分:秒或整数 tick（20/s），从当前代码重算，按真实模拟存档交给调试版客户端，核对 tick 和哈希；不恢复历史特效或后续外部操作。`--shot` 在后台取景，不含独立 WebView，指定未使用的 PNG 文件名。临时存档用完自动释放。交互观察不占着编译队列。客户端缺失或版本不符时：`node tools/job-lock/cli.mjs run --exclusive --name lab-client -- node tools/build-cache/cargo.mjs build --jobs 8 -p empire-client`。
+- `--at` 接受分:秒或整数 tick（20/s），从当前代码重算，按真实模拟存档交给调试版客户端，核对 tick 和哈希；不恢复历史特效或后续外部操作。`--shot` 在后台取景，不含独立 WebView，指定未使用的 PNG 文件名。临时存档用完自动释放。交互观察不占着编译队列。客户端缺失或版本不符时：`node tools/job-lock/cli.mjs run --resource compile --name lab-client -- node tools/build-cache/cargo.mjs build --jobs 8 -p empire-client`。
 - `quick`、`duel`、`ford` 默认分别到 6,000 / 72,000 / 9,400 tick；提前终局即停。换边时难度跟随文明；未决不算平局或胜场；达到 10 分钟的未决局可直接跳到最后 5 分钟检查地权变化和损失。可用 `--case` 选局、`--ticks` 缩短、`--interval` 调位置采样；`--no-html` 不做地图帧，仅滚动写 `batch.json`。`--profile` 列出模拟阶段成本和峰值所在时刻，不代表实机帧率。大规模断点续跑仍用下节联赛。
 - `ford` 读取 `dist/hearthford/LivingWard/convoy.json` 及相邻的 `convoy.registry.json`。没有本地小镇时自动使用内置 5.3 KiB 开局样本、当前桌面注册表及局部胜负配置。临时展开的地图和注册表用完即清，不改正式规则。自定义指令带是按 tick 递增的 `[{ "tick": 80, "commands": [...] }]`，相同 tick 合并一组，只填外部输入，不要重复录制 AI。
 
@@ -470,7 +487,16 @@ Windows x64 需要 Rust stable（`x86_64-pc-windows-msvc`）、Visual Studio Bui
 
 **共用构建缓存。** 所有工作树共用 `E:\rtx\target`。不另设 `CARGO_TARGET_DIR`，不在命令行追加 `--features`。改 profile、`.cargo/config.toml`、依赖版本或默认特性可能使 Bevy 大范围重编。由主代理协调空档，推送后通知其他线程；临时分支先保全本地工作、同步主线配置和锁文件再编译，不在共享脏树上直接变基。
 
-**队列只进一次。** `verify` 系列、`desktop:build`、`sim:lab`、`sim:arena:rs`、固定回放等已有队列，直接运行。手动 Cargo 编译、测试和 Clippy 必须通过 `job-lock --exclusive`，把 `--jobs 8` 放在 Cargo 的 `--` 前。长局最多 8 路；自带分段排队的工具按其入口执行。没有队列的测试或批处理用 `node tools/job-lock/cli.mjs run --name <标签> -- <命令>`。
+**队列只进一次。** `verify` 系列、`desktop:build`、`desktop:run`、`qa:desktop`、`qa:play`、`test:tools`、`sim:lab`、`sim:arena:rs` 和固定回放均直接用入口。手工用 `node tools/job-lock/cli.mjs run --name <标签> --resource <类别> -- <命令>`。同一输出声明 `--output <路径>`（可重复）。队列按声明计预算，不是系统强制限核。
+
+| 类别 | 并发与预算 |
+| --- | --- |
+| `compile` | 全机一份编译；Cargo 的 `--jobs 8` 放在 Cargo 自己的 `--` 之前。构建并复制私有二进制后释放，不把共享 target 锁到对局结束 |
+| `sim` | `--threads 1..8`，长局合计 ≤8，命令实际线程池也要限额。默认联赛、演武台和回放可与下一次编译重叠 |
+| `gpu` / `light` | GPU 串行，轻量作业可并行；默认各计 2 线程。所有分类总预算 16 |
+| `--exclusive` | 隔离基准、打包和全局清理等仍独占。旧式未分类的普通票和独占票保持原语义，不跨越老票抢跑。精确计时不与其他任务并跑 |
+
+**连续 Cargo 步只排一次。** Windows 下直接用 `verify:smart` 选包，或用 `verify` / `verify:full`。当 Cargo 步只有一条无外部前置的依赖链，CLI 会用一张 `compile` 票依次执行，保留每条原命令、输出和状态。整仓是根工作区、地图预览、原生竞技场共六步。第一步计入等待和启动开销；任一步失败，后续标 SKIP。非连续依赖不合并，回放、演武台、实机与 Vite 不占这张票。只对新发起的命令生效。
 
 **按所属工作区选包。** 下方是替代示例，不是要求逐行全跑。优先用 `smart`，仅缺少相应步骤时手动补。`tools/sim-parity` 等工具下的 Rust 示例先查注册它的 Cargo.toml，不能仅凭目录名推断包名。
 
@@ -479,12 +505,12 @@ Windows x64 需要 Rust stable（`x86_64-pc-windows-msvc`）、Visual Studio Bui
 pnpm verify:smart --plan --only crates/empire-sim/src/nav/grid.rs --only tools/sim-arena-rs/src/cli.rs
 
 # 根工作区
-node tools/job-lock/cli.mjs run --name sim-lint --exclusive -- cargo clippy -p empire-sim --jobs 8 -- -D warnings
-node tools/job-lock/cli.mjs run --name sim-test --exclusive -- cargo test -p empire-sim --jobs 8
+node tools/job-lock/cli.mjs run --name sim-lint --resource compile -- cargo clippy -p empire-sim --jobs 8 -- -D warnings
+node tools/job-lock/cli.mjs run --name sim-test --resource compile -- cargo test -p empire-sim --jobs 8
 
 # 独立工具示例，不能从根目录用 -p empire-sim-arena 替代
-node tools/job-lock/cli.mjs run --name arena-lint --exclusive -- cargo clippy --manifest-path tools/sim-arena-rs/Cargo.toml --locked --jobs 8 -- -D warnings
-node tools/job-lock/cli.mjs run --name arena-test --exclusive -- cargo test --manifest-path tools/sim-arena-rs/Cargo.toml --locked --jobs 8
+node tools/job-lock/cli.mjs run --name arena-lint --resource compile -- cargo clippy --manifest-path tools/sim-arena-rs/Cargo.toml --locked --jobs 8 -- -D warnings
+node tools/job-lock/cli.mjs run --name arena-test --resource compile -- cargo test --manifest-path tools/sim-arena-rs/Cargo.toml --locked --jobs 8
 ```
 
 **缓存收尾。** 本机 `cargo.cmd` 将 build、test、check、clippy 交给[构建清扫器](../tools/clean-workspace/cargo-build.mjs)。共享 target 超过 35 GB 或盘上剩余不足 20 GB 时触发清扫。手动检查可先用 `pnpm clean:cache --preview` 和 `pnpm clean:tmp --preview`，不得按目录名删掉别人的产物。
@@ -492,8 +518,8 @@ node tools/job-lock/cli.mjs run --name arena-test --exclusive -- cargo test --ma
 **其他常用入口**
 
 ```powershell
-node tools/job-lock/cli.mjs run --name mapgen --exclusive -- cargo test -p empire-sim --jobs 8 --lib mapgen
-node tools/job-lock/cli.mjs run --name client-check --exclusive -- cargo check -p empire-client --jobs 8
+node tools/job-lock/cli.mjs run --name mapgen --resource compile -- cargo test -p empire-sim --jobs 8 --lib mapgen
+node tools/job-lock/cli.mjs run --name client-check --resource compile -- cargo check -p empire-client --jobs 8
 pnpm jobs:status                             # 运行者、等待顺序、PID 和入队时长；可加 --json
 pnpm verify:fast --plan                      # 查看整个工作树会触发哪些检查，不实际执行
 pnpm verify:fast --only crates/empire-hud/src/webview/web   # 只查桌面脚本和样式，不启动 Cargo
@@ -504,8 +530,9 @@ pnpm verify:smart --staged                   # 暂存路径选范围，实际读
 pnpm verify --retry                          # 仅本地复验，可复用一致的固定回放记录
 pnpm verify:smart --since HEAD~1 --plan      # 只看计划，包含已提交的变更和当前工作区
 pnpm verify:smart --since HEAD~1             # 实际运行所选门禁
-pnpm test:tools                              # 队列、回归凭据、战报对比与 VAT 的 Node 测试
+pnpm test:tools                              # 自动发现独立 Node 工具测试；嵌套夹具另用专用入口
 pnpm sim:regress                             # 日常快查：同一回放器和输入才复用通过记录
+pnpm sim:timing                              # 只读最近黑林实跑分段；可指定 --case、--run 或 --json
 pnpm verify                                  # 合并前全仓门禁，固定规则回放不读通过记录
 pnpm squad:status --files --owner codex       # 逐 crate 计数和桌面模块分工提醒
 ```
@@ -516,7 +543,7 @@ pnpm squad:status --files --owner codex       # 逐 crate 计数和桌面模块�
 
 **核心包日常快测。** 当这次 Cargo 选包只涉及 empire-contracts、empire-sim、empire-net、empire-host 时，`verify:fast` 和 `verify:watch` 只给这四个包的 test profile 传 `opt-level=0`，不改测试选择、第三方依赖或桌面游戏。只改集成测试时 watch 和整包快测复用此档。直接 `cargo test`、`verify:smart`、正式门禁和混合客户端选包仍用原优化档，性能基准不要用快测。一次宿主 `test --lib` 对照（第三方已缓存、四个本仓包均重编，不计排队）编译 265 → 81 秒，执行 0.76 → 1.89 秒，均通过 115 项、忽略 20 项；不是从空 target 编译 Bevy 的耗时。
 
-固定指令回归仍逐例验证压缩文件与解压数据、官方结局和指令带结构。普通门禁每 100 tick 和末尾比哈希；`--every-tick` 单独记录逐边界凭据。只有显式 `sim:regress` 或 `verify --retry` 才会读本地通过记录，回放器、注册表、指令带、检查密度、执行脚本或平台环境变化会触发实跑。日志分列 `reused` 与新跑 tick 数，详见[规则回归](../tools/sim-parity/README.md#冻结规则回归门禁)。
+固定指令回归仍逐例验证压缩文件与解压数据、官方结局和指令带结构。普通门禁每 100 tick 和末尾比哈希；`--every-tick` 单独记录逐边界凭据。日常 smart 的短带、`sim:regress` 或 `verify --retry` 才会读本地通过记录，回放器、注册表、指令带、检查密度、执行脚本或平台环境变化会触发实跑。日志分列 `reused` 与新跑 tick 数，详见[规则回归](../tools/sim-parity/README.md#冻结规则回归门禁)。
 
 ### H. 性能复测
 
@@ -599,6 +626,16 @@ pnpm assets:validate --stdin
 | 联机协商 v2 对 v1，1,200 回合 | 每回合下令双向 477,952 → 158,136 B（−66.9%），其中上行 −51.5%、下行 −73.4%；每 5 回合下令双向 151,552 → 72,696 B（−52.0%） | 上节同房探针，双端报哈希；计 WebSocket 帧头及掩码，不含握手、TCP/IP、TLS。未协商继续兼容 v1 或 JSON |
 | 36,000 回合回声重连 | 快照体 1,295,421 → 586,221 B；就绪 24.28 → 47.75 ms | 开发构建，3 轮中位，终局哈希均为 `56c358fd`。省带宽有解码代价；本机回声重连反而更慢 |
 
+#### 12 月 19 日：工具启动与定位
+
+| 对照 | Windows 本机结果 | 范围 |
+| --- | --- | --- |
+| `pnpm verify:smart` → `node tools/dev.mjs verify:smart` | 2.084 → 0.750 s（各 5 次中位） | 交替执行 `--plan --explain`，分别 `--only` 指定 `crates/empire-sim/src/nav/grid.rs`、`tools/qa-desktop/case.py`、`packages/sim/tests/ai.test.ts`，23 行计划一致。不含实际编译或测试 |
+| `verify:smart --only tools/qa-desktop/case.py` | 19.32 → 2.33 s（各一次，不计外层排队） | 旧路线误跑根类型检查与 184 个 Vitest 文件；新路线用脚本语法与 14 个 QA/探针测试。缩短来自纠正选测范围，不是同一套测试加速 |
+| 长局与编译调度 | 后到任务等待中位 3.119 → 0.211 s，整组 4.070 → 3.432 s | 三对独立队列实验：占位任务 3 s，另一编译类占位 250 ms；只改首票独占或模拟类。实际还观察到实机交互 2、快测 6、Clippy 8 同时运行。不代表编译器本身变快，旧独占任务仍会阻塞 |
+| 交互快存解码 | 765.2 → 89.9 ms（各 5 次中位） | 同一黑林 #1000、tick 1068、4,830 槽存档在内存中解码，MessagePack 1.2.4 纯 Python 与原生扩展全部字段相同。不是客户端读档或启动时间 |
+| 固定带分段 | 0–3,000 tick 为 0.612 ms/tick；39,000–42,000 为 6.100 ms/tick | 历史 `run-T2eGB0` 黑林 3v3，说明为何应单看后段；早期速度不能外推全局。短带、缓存和排队改善不代表规则引擎每 tick 变快 |
+
 ## 3. 验收与记录
 
 1. **复现条件**：注明提交或工作树差异、构建、规则集、场景或种子。按[桌面回归](#桌面回归别把摆拍当实战)分开记录实际操作、观察结果、抽样范围与未验证部分，结束后只关自己的探针。
@@ -621,16 +658,17 @@ pnpm assets:validate --stdin
 | data | `data:lint` |
 | demo | `demo:editions` |
 | desktop | `desktop:build` · `desktop:package` · `desktop:probe` · `desktop:review` · `desktop:run` |
+| dev | `dev:dashboard` |
 | git | `git:assets` · `git:guard` |
 | jobs | `jobs:status` |
 | map | `map:preview` |
 | mp | `mp:host` · `mp:server` |
 | pack | `pack:scaffold` |
-| qa | `qa:combat` · `qa:desktop` · `qa:visual` |
+| qa | `qa:combat` · `qa:desktop` · `qa:play` · `qa:visual` |
 | replay | `replay:doctor` |
-| sim | `sim:arena` · `sim:arena:rs` · `sim:batch` · `sim:bench` · `sim:diff` · `sim:lab` · `sim:quick` · `sim:regress` · `sim:sweep` |
+| sim | `sim:arena` · `sim:arena:rs` · `sim:batch` · `sim:bench` · `sim:diff` · `sim:lab` · `sim:quick` · `sim:regress` · `sim:sweep` · `sim:timing` |
 | squad | `squad:status` |
 | test | `test:fast` · `test:slow` · `test:tools` · `test:watch` |
-| verify | `verify:fast` · `verify:full` · `verify:smart` · `verify:watch` |
+| verify | `verify:fast` · `verify:full` · `verify:release` · `verify:smart` · `verify:watch` |
 | web | `web:package` |
 <!-- /auto:commands -->

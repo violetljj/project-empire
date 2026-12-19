@@ -22,7 +22,7 @@
 
 ## 从源码运行
 
-在 Windows x64 主工作树根目录使用 PowerShell。准备 Git、Node.js（推荐 24，需支持 `--experimental-strip-types`）、pnpm 11.3.0、支持 Rust 2024 的稳定版 MSVC 工具链、Visual Studio C++ 生成工具、Windows SDK 和 WebView2 Runtime。依赖版本见 [package.json](./package.json) 和 [Cargo.toml](./Cargo.toml)。
+在 Windows x64 主工作树根目录使用 PowerShell 7。准备 Git、Python 3（桌面启动与探针；交互验收需 `msgpack`，也可复用 pip 自带版本）、Node.js（推荐 24，需支持 `--experimental-strip-types`）、pnpm 11.3.0、支持 Rust 2024 的稳定版 MSVC 工具链、Visual Studio C++ 生成工具、Windows SDK 和 WebView2 Runtime。依赖版本见 [package.json](./package.json) 和 [Cargo.toml](./Cargo.toml)。
 
 ### 首次准备
 
@@ -45,7 +45,7 @@ $env:BEVY_ASSET_ROOT = (Resolve-Path .\crates\empire-client).Path
 
 - 无参数 `pnpm desktop:run` 也进入原生大厅；它会调用 Cargo。多人共用构建缓存时推荐上面的分步方式，避免玩一局占着编译队列。
 - 局域网：在中继机另开终端执行 `pnpm mp:server`（默认端口 8787），在大厅选「局域网」。共管同席与允许副官托管是两项不同的房规。
-- 发行：`pnpm desktop:package` 使用 Python 3 和独占队列，产物在 `dist/desktop/`。便携 ZIP 与安装、卸载验收分开记录。
+- 发行：`pnpm verify:release --plan` 预览[发行验收](./docs/DEV_TOOLKIT.md#发行验收)。仅打便携包用 `pnpm desktop:package`；打包、仓外运行、安装和卸载是不同证据。
 
 ## 开发入口
 
@@ -58,7 +58,9 @@ $env:BEVY_ASSET_ROOT = (Resolve-Path .\crates\empire-client).Path
 
 **先认版本。** 主线是 [Rust 模拟核](./crates/empire-sim/) + [Bevy 客户端](./crates/empire-client/) + [WebView2 HUD](./crates/empire-hud/)。`pnpm squad:status` 看工作区，`pnpm squad:status --docs` 单独检查文档，均不编译游戏。`--fast` 会额外跑按改动选择的验证。
 
-**多人共用工作树时**，按[本轮改动选验证](./AGENTS.md#3-按改动选验证)。例如 `pnpm verify:smart --plan --only crates/empire-input/src/keyboard.rs` 先看计划，去掉 `--plan` 才执行。桌面规则、冻结回放和浏览器模拟的[验证入口不同](./docs/DEV_TOOLKIT.md#桌面回归别把摆拍当实战)。
+**想先看到结果？** `node tools/dev.mjs dev:dashboard --quick --open` 跳过包管理器启动，打开本地快照，查看等待中的任务、各次验证、实机失败图和回放。去掉 `--quick` 对照当前输入指纹。只查失败场景用 `pnpm qa:desktop --failed --plan`；用 `pnpm qa:play` 实测大厅、框选、改令、建造、存读档与市场。两种实机检查都复用已编好的调试版，不自动构建。
+
+**多人共用工作树时**，按[本轮改动选验证](./AGENTS.md#3-按改动选验证)。例如 `pnpm verify:smart --plan --explain --only crates/empire-input/src/keyboard.rs` 先看计划，去掉 `--plan` 才执行。桌面规则、冻结回放和浏览器模拟的[验证入口不同](./docs/DEV_TOOLKIT.md#桌面回归别把摆拍当实战)。
 
 <details>
 <summary>浏览器版与历史画廊（维护、规则移植对照）</summary>

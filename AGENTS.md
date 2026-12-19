@@ -50,33 +50,33 @@
 
 ## 3. 按改动选验证
 
-**只改文档或资产，直接看表。** 改代码先按本轮文件选范围。以寻路为例：
+**只改文档或资产，直接看表。** 改代码先按本轮文件选范围。高频命令可把 `pnpm` 换成 `node tools/dev.mjs`，省去包管理器启动，脚本与排队规则不变（`--help` 列支持项）。例如：
 
 ```powershell
-pnpm verify:fast --plan --only crates/empire-sim/src/nav/grid.rs   # 预览，不执行
+node tools/dev.mjs verify:smart --plan --explain --only crates/empire-sim/src/nav/grid.rs  # 路径 → 检查及原因
 pnpm verify:fast --only crates/empire-sim/src/nav/grid.rs          # 迭代时快测
-pnpm verify:smart --only crates/empire-sim/src/nav/grid.rs         # 交付前：此例含 Clippy、测试与固定回放
+pnpm verify:smart --only crates/empire-sim/src/nav/grid.rs        # 严格检查、短带与桌面重放
 ```
 
-可重复 `--only` 覆盖多处改动，`smart` 也可先看 `--plan`。足以直接验收时跳过快测。**选路径不是隔离工作区**，仍会读到同树改动。涉及多类改动时合并下表要求，已通过的相同步骤不重复跑。
+可重复 `--only` 覆盖多处改动，指定路径必须命中；0 项、跳过或缓存复用都不算本轮实跑。足以直接验收时跳过快测。**选路径不是隔离工作区**，仍会读到同树改动。涉及多类改动时合并下表要求，已通过的相同步骤不重复跑。 用 `pnpm dev:dashboard --quick --open` 查队列、失败项和证据；核对版本时去掉 `--quick`。
 
 | 改动 | 验什么 |
 | --- | --- |
 | 仅文档、工单 | `pnpm squad:status --docs`；清单过期用 `pnpm squad:status --sync-docs`，复核差异再查。不跑 Cargo。 |
 | Rust 源码 | 所改包 `clippy -- -D warnings` 和 `test`，改接线同验 `empire-client`。独立工具用自己的 manifest。仅改核心包不编 Bevy。见 [Rust 示例](./docs/DEV_TOOLKIT.md#g-rust-工具链)。 |
-| 桌面模拟与内容 | `pnpm data:lint --desktop`、`pnpm sim:lab --verify`。模拟改动还验冻结规则；移植逐 tick 用 `node tools/sim-parity/fixed-rules.mjs --every-tick`。 |
+| 桌面模拟与内容 | `pnpm data:lint --desktop`、`pnpm sim:lab --verify`。smart 只跑短冻结带且可复用；涉及长局补对应用例，正式门禁全带实跑。移植逐 tick 加 `--every-tick`，见[回归](./tools/sim-parity/README.md)。 |
 | 桌面 AI | 演武台加 `--repeat` 检查自主复跑。用 `pnpm sim:arena:rs --desktop` 指定局长和独立输出目录，换边检查升代、终局、卡死和胜率。见[桌面回归](./docs/DEV_TOOLKIT.md#桌面回归别把摆拍当实战)。 |
-| 原生输入、渲染、HUD | `pnpm desktop:probe --help` → [独立窗口实测](./docs/DEV_TOOLKIT.md#windows-桌面版) → `pnpm qa:desktop`。仅改 WebView 的 `web/` 资源不重编；嵌入 HTML 或 Rust 变更须使用本轮构建。 |
+| 原生输入、渲染、HUD | 用本轮构建。迭代 `pnpm qa:desktop --failed` 或 `--scene battle`，交付跑全矩阵；交互跑 `pnpm qa:play`，未覆盖操作用[独立窗口](./docs/DEV_TOOLKIT.md#windows-桌面版)补验。仅改 WebView 的 `web/` 资源不重编。 |
 | 模型、Blender 脚本 | [按 ID 增量构建与检查](./docs/ASSET_PIPELINE.md)，新 GLB 跑 `pnpm assets:validate`。只换运行资产复用已编客户端，不编 Bevy。 |
 | 音频 | 核对[音频清单](./crates/empire-client/assets/audio/manifest.json)或[曲表](./crates/empire-client/assets/audio/music/cues.json)，触发对应事件并试听。改音频运行时同验 Rust。 |
 | 浏览器维护 | 模拟修复跑 `pnpm sim:arena --matches 2 --ticks 600`；UI / Three.js 跑 `pnpm qa:visual --extra-scenarios civ_parade,slope_march`。不代替桌面验证。 |
-| 里程碑合并 | [全仓门禁与覆盖范围](./docs/DEV_TOOLKIT.md#快测与慢测)：`pnpm verify`（不用 `--retry`）已含根工作区 Clippy、测试和固定回放。补慢测和递归构建；独立工具和实机验收按改动补齐。 |
+| 里程碑合并 | `pnpm verify`（不用 `--retry`）含根工作区、独立 Rust 工具、工具自测、双内容、全资产、演武台与全冻结回放。补慢测和递归构建；可改用 `pnpm verify:full --with-build` 一次覆盖。发行用 [`pnpm verify:release`](./docs/DEV_TOOLKIT.md#发行验收)，不叠跑。 |
 
 ### 编译与资源
 
-- 编译、测试、Clippy 和长局走 job-lock。自带队列的入口直接运行。手动 Cargo 用下面的形式，独占排队、8 jobs；长局线程池不超过 8。
+- 编译、测试、Clippy 和长局走 job-lock。自带队列的入口直接运行；优先用 `verify:smart` 让连续 Cargo 检查一次排队。手动 Cargo 用 `--resource compile` 单编译、8 jobs；独立长局 `--resource sim --threads N`（总计 ≤8），实机 `gpu`，轻量检查 `light`。共享输出声明 `--output`，隔离计时或需要全局独占才用 `--exclusive`。
   ```powershell
-  node tools/job-lock/cli.mjs run --name sim-lint --exclusive -- cargo clippy -p empire-sim --jobs 8 -- -D warnings
+  node tools/job-lock/cli.mjs run --name sim-lint --resource compile -- cargo clippy -p empire-sim --jobs 8 -- -D warnings
   ```
 - 只用 `E:\rtx\target`，不另设 `CARGO_TARGET_DIR` 或临时加 `--features`。改构建配置、依赖或默认特性先错开其他编译并同步版本，见[构建协作](./docs/DEV_TOOLKIT.md#g-rust-工具链)。
 

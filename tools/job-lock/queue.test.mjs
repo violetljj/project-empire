@@ -1,13 +1,13 @@
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
-import { closeSync, mkdtempSync, openSync, readFileSync, readdirSync, rmdirSync, unlinkSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { execFileSync, spawn } from 'node:child_process';
+import { closeSync, mkdirSync, mkdtempSync, openSync, readFileSync, readdirSync, rmdirSync, unlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 
-import { processExists } from './queue.mjs';
+import { JobQueue, processExists } from './queue.mjs';
+import { admissible, describe, request } from './resources.mjs';
 
 const cli = fileURLToPath(new URL('./cli.mjs', import.meta.url));
 const queueModule = new URL('./queue.mjs', import.meta.url).href;
@@ -19,6 +19,17 @@ import { setTimeout } from 'node:timers/promises';
 const [directory, name, gate, mode] = process.argv.slice(1);
 if (mode === 'exclusive') {
   await (await import(${JSON.stringify(queueModule)})).requireExclusiveLease();
+}
+if (mode === 'compile') {
+  const { requireLease, requireExclusiveLease, LEASE_ENV } = await import(${JSON.stringify(queueModule)});
+  const { default: assert } = await import('node:assert/strict');
+  const lease = await requireLease();
+  assert.equal(lease.resource, 'compile');
+  assert.equal(lease.threads, 8);
+  assert.ok(lease.waitMs >= 0);
+  // Two compatibility slots cannot promote a typed job into a cleanup.
+  process.env[LEASE_ENV] = JSON.stringify({ ...lease, exclusive: true });
+  await assert.rejects(requireExclusiveLease);
 }
 const report = kind => appendFileSync(join(directory, 'events'), kind + ' ' + name + ' ' + process.pid + '\\n');
 report('enter');
@@ -32,7 +43,9 @@ report('leave');
 `;
 
 function openSandbox() {
-  const directory = mkdtempSync(join(tmpdir(), 'empire-job-lock-'));
+  const tmp = fileURLToPath(new URL('../../tmp/', import.meta.url));
+  mkdirSync(tmp, { recursive: true });
+  const directory = mkdtempSync(join(tmp, 'empire-job-lock-'));
   const fd = openSync(join(directory, 'output'), 'a');
   const started = [];
 
@@ -45,9 +58,10 @@ function openSandbox() {
     }
   }
 
-  function run(name, program, exclusive = false) {
+  function run(name, program, mode) {
     const args = ['run', '--name', name, '--dir', directory];
-    if (exclusive) args.push('--exclusive');
+    if (mode === 'exclusive') args.push('--exclusive');
+    else if (mode && !['tree', 'shared'].includes(mode)) args.push('--resource', mode);
     const child = spawn(process.execPath, [cli, ...args, '--', process.execPath, ...program], {
       stdio: ['ignore', fd, fd],
       windowsHide: true,
@@ -61,11 +75,12 @@ function openSandbox() {
   }
 
   return {
+    directory,
     get,
     run,
     hold: (name, gate = 'gate', mode = 'shared') => run(name, [
       '--input-type=module', '-e', hold, directory, name, gate, mode,
-    ], mode === 'exclusive'),
+    ], mode),
     release: (gate = 'gate') => writeFileSync(join(directory, gate), ''),
     async close() {
       for (const { child } of started) {
@@ -91,6 +106,101 @@ async function eventually(predicate, diagnostics) {
 const namesIn = (log, action) => log.split(/\r?\n/)
   .filter(line => line.startsWith(`[job-lock] ${action} `))
   .map(line => line.slice(`[job-lock] ${action} `.length));
+
+test('legacy barriers, thread accounting and output claims', () => {
+  const shared = { slots: 1 }, exclusive = { slots: 2 };
+  const compile = request({ resource: 'compile' });
+  const sim = request({ resource: 'sim', threads: 6 });
+  const gpu = request({ resource: 'gpu' });
+  const light = request({ resource: 'light' });
+  assert.equal(compile.slots, 2); // old readers must wait
+  assert.deepEqual(describe(exclusive), { resource: 'exclusive', threads: 16 });
+  for (const legacy of [shared, exclusive]) {
+    assert.equal(admissible(sim, [legacy], []), false);
+    assert.equal(admissible(sim, [], [legacy]), false);
+    assert.equal(admissible(legacy, [sim], []), false);
+  }
+  assert.equal(admissible(gpu, [compile, sim], []), true);
+  assert.equal(admissible(gpu, [gpu], []), false);
+  assert.equal(admissible(light, [compile, sim, gpu], []), false);
+  assert.equal(admissible(light, [sim, gpu], [compile]), false);
+  assert.equal(admissible(sim, [compile], [compile]), true);
+  assert.equal(admissible(sim, [sim], []), false);
+  assert.equal(admissible(request({ resource: 'sim', threads: 2 }), [sim, compile], []), true);
+  const write = output => request({ resource: 'sim', threads: 1, output: [output] });
+  assert.equal(admissible(write('tmp/test'), [write('tmp/sub/../TEST')], []), false);
+  assert.equal(admissible(write('tmp/test'), [write('tmp/test2')], []), true);
+  const snapshot = write('tmp/test/logs/one.json');
+  assert.equal(admissible(write('tmp/TEST'), [snapshot], []), false);
+  assert.equal(admissible(snapshot, [write('tmp/test/')], []), false);
+  assert.equal(admissible(snapshot, [write('tmp/test/log')], []), true);
+  assert.equal(admissible(snapshot, [write('tmp/test/logs/one.json.gz')], []), true);
+  const sameOutput = request({ resource: 'gpu', output: ['tmp/result', 'tmp/test'] });
+  assert.equal(admissible(sameOutput, [write('tmp/test')], []), false);
+  assert.equal(admissible(sameOutput, [], [write('tmp/test')]), false);
+  assert.equal(admissible(sameOutput, [], [snapshot]), false);
+  const writer = request({ resource: 'light', output: ['tmp/test'] });
+  assert.equal(admissible(light, [sameOutput], [writer]), true);
+  assert.equal(admissible(writer, [sameOutput], [writer]), false);
+  for (const options of [{ resource: 'gpu', exclusive: true }, { resource: 'compile', threads: 1 },
+    { resource: 'sim', threads: 9 }, { resource: 'light', threads: 0 }, { resource: 'invalid' }]) {
+    assert.throws(() => request(options));
+  }
+});
+
+test('waiting messages stay short while status retains all legacy tickets', async () => {
+  const sandbox = openSandbox();
+  const output = () => sandbox.get('output');
+  try {
+    const queue = await JobQueue.open(sandbox.directory);
+    await queue.update(jobs => {
+      for (let i = 0; i < 20; i++) jobs.push({ id: String(i), ownerPid: process.pid, name: 'old-' + i, slots: 2 });
+    });
+    const job = sandbox.hold('later', 'gate', 'sim');
+    await eventually(() => output().includes('later waiting'), output);
+    assert.match(output(), /old-2 .*20 total.*pnpm jobs:status/);
+    assert.doesNotMatch(output(), /old-3 /);
+    const report = JSON.parse(execFileSync(process.execPath, [cli, 'status', '--dir', sandbox.directory, '--json'],
+      { encoding: 'utf8', windowsHide: true }));
+    assert.equal(report.jobs.length, 21);
+    assert.equal(report.jobs[19].resource, 'exclusive');
+    assert.equal(report.jobs[20].resource, 'sim');
+    assert.equal(report.threadBudget, 16);
+    assert.equal(report.simBudget, 8);
+    sandbox.release();
+    await queue.update(jobs => jobs.splice(0, 20));
+    assert.deepEqual(await job.done, { code: 0, signal: null }, output());
+  } finally {
+    await sandbox.close();
+  }
+});
+
+test('a compiler can start during a full simulation pool, but not a second compiler', async () => {
+  const sandbox = openSandbox();
+  const log = () => sandbox.get('output');
+  try {
+    const sim = sandbox.hold('league', 'sim-gate', 'sim');
+    await eventually(() => sandbox.get('events').includes('enter league'), log);
+    const next = sandbox.hold('replay', 'gate', 'sim');
+    await eventually(() => log().includes('replay waiting'), log);
+    const compiler = sandbox.hold('check', 'compile-gate', 'compile');
+    await eventually(() => sandbox.get('events').includes('enter check'), log);
+    const later = sandbox.hold('build', 'gate', 'compile');
+    await eventually(() => log().includes('build waiting'), log);
+    assert.deepEqual(namesIn(log(), 'started'), ['league', 'check']);
+    sandbox.release('compile-gate');
+    await eventually(() => sandbox.get('events').includes('enter build'), log);
+    assert.deepEqual(namesIn(log(), 'started'), ['league', 'check', 'build']);
+    sandbox.release('sim-gate');
+    sandbox.release();
+    for (const worker of [sim, next, compiler, later]) {
+      assert.deepEqual(await worker.done, { code: 0, signal: null }, log());
+    }
+    assert.deepEqual(JSON.parse(sandbox.get('queue.json')), []);
+  } finally {
+    await sandbox.close();
+  }
+});
 
 test('four processes run in ticket order with at most two simultaneous jobs', async () => {
   const sandbox = openSandbox();

@@ -43,6 +43,22 @@ def positive(value):
     return parsed
 
 
+def threshold(value):
+    number = float(value)
+    if not math.isfinite(number) or number < 0:
+        raise argparse.ArgumentTypeError("expected a finite non-negative threshold")
+    return number
+
+
+def hit_regions(value):
+    rects = json.loads(value)
+    if not isinstance(rects, list) or not all(
+            isinstance(rect, list) and len(rect) == 4 and all(type(v) is int for v in rect)
+            and rect[0] < rect[2] and rect[1] < rect[3] for rect in rects):
+        raise argparse.ArgumentTypeError("expected HUD rectangles [[left,top,right,bottom], ...]")
+    return rects
+
+
 def arguments():
     parser = Parser(description=__doc__)
     parser.add_argument("--run", default=os.environ.get("EMPIRE_PROBE_RUN"),
@@ -81,6 +97,10 @@ def arguments():
             cmd.add_argument("count", type=positive)
         else:
             cmd.add_argument("--frames", type=positive, default=8, dest="count")
+            cmd.add_argument("--evidence-at", type=threshold, metavar="DELTA",
+                             help="save the worst adjacent pair and heatmap at or above DELTA; 0 always saves")
+            cmd.add_argument("--hit-regions", type=hit_regions, default=[], metavar="JSON",
+                             help="optional HUD hit rectangles [[left,top,right,bottom], ...] for diagnostics")
         cmd.add_argument("--every", type=positive, default=60, metavar="MS")
     cmds.add_parser("close")
     return parser.parse_args()
@@ -123,7 +143,12 @@ def capture_series(args, run, hwnd, win32):
             paths.append(str(path))
         return {"paths": paths, "capture_ms": times}
     diffs = [difference(a, b) for a, b in zip(frames, frames[1:])]
-    return {"diff": diffs, "max": max(max(row.values()) for row in diffs), "capture_ms": times}
+    peak = max(max(row.values()) for row in diffs)
+    result = {"diff": diffs, "max": peak, "capture_ms": times}
+    if args.evidence_at is not None and peak >= args.evidence_at:
+        from evidence import save_worst
+        result["evidence"] = save_worst(run, frames, diffs, times, args.hit_regions)
+    return result
 
 
 def execute(args):

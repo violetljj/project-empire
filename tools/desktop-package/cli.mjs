@@ -1,5 +1,5 @@
 import { execFileSync, spawnSync } from 'node:child_process';
-import { readFileSync, realpathSync } from 'node:fs';
+import { existsSync, readFileSync, realpathSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
@@ -13,25 +13,32 @@ const gitPath = (cwd, flag) => realpathSync.native(execFileSync('git',
 const same = (a, b) => a.toLowerCase() === b.toLowerCase();
 
 async function main() {
-  const { values } = parseArgs({ options: { 'build-checkout': { type: 'string' }, 'check': { type: 'boolean' }, help: { type: 'boolean', short: 'h' } } });
+  const { values } = parseArgs({ options: {
+    'build-checkout': { type: 'string' }, 'out-dir': { type: 'string' },
+    check: { type: 'boolean' }, help: { type: 'boolean', short: 'h' },
+  } });
   if (values.help) {
-    console.log('pnpm desktop:package [--check] [--build-checkout <checkout>]\n--check checks the complete runtime inventory without compiling or writing an archive.\nBuild the Windows x64 release in an exclusive job and archive this checkout’s desktop assets.');
+    console.log('pnpm desktop:package [--check | --out-dir <new-directory>] [--build-checkout <checkout>]\n--check checks the complete runtime inventory without compiling or writing an archive.\n--out-dir reserves a new directory instead of replacing the default ZIP.\nBuild the Windows x64 release in an exclusive job and archive this checkout’s desktop assets.');
     return 0;
   }
   if (process.platform !== 'win32') throw new Error('The desktop release needs Windows x64.');
   if (values.check) {
+    if (values['out-dir'] !== undefined) throw new Error('--check does not create an --out-dir.');
     const result = spawnSync('python.exe', ['-B', join(dirname(entry), 'package.py'), '--check', source],
       { cwd: source, windowsHide: true, stdio: 'inherit', env: { ...process.env, PYTHONUTF8: '1' } });
     if (result.error) throw result.error;
     return result.status ?? 1;
   }
+  const output = values['out-dir'] === undefined ? [] : [resolve(values['out-dir'])];
+  if (output.length && existsSync(output[0])) throw new Error('--out-dir must be a new directory.');
   const build = realpathSync.native(resolve(values['build-checkout'] ?? source));
   const common = gitPath(source, '--git-common-dir');
   if (!same(common, gitPath(build, '--git-common-dir')) || !same(build, gitPath(build, '--show-toplevel'))) {
     throw new Error('--build-checkout must be the root of another worktree of the same repository.');
   }
   if (!inheritedLease()) {
-    return queueJob('desktop portable release', [process.execPath, entry, '--build-checkout', build], { cwd: source, exclusive: true });
+    return queueJob('desktop portable release', [process.execPath, entry, '--build-checkout', build,
+      ...(output.length ? ['--out-dir', ...output] : [])], { cwd: source, exclusive: true });
   }
   // A nested shared lease cannot upgrade in place or wait on itself.
   await requireLease(true);
@@ -40,7 +47,7 @@ async function main() {
     throw new Error('The build checkout has a different lab.rs; its asset_root would not represent this delivery.');
   }
   const target = join(dirname(common), 'target');
-  const child = spawnSync('python.exe', ['-B', join(dirname(entry), 'package.py'), source, build, target], {
+  const child = spawnSync('python.exe', ['-B', join(dirname(entry), 'package.py'), source, build, target, ...output], {
     cwd: source, windowsHide: true, stdio: 'inherit', env: { ...process.env, PYTHONUTF8: '1' },
   });
   if (child.error) throw child.error;

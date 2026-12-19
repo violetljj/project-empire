@@ -1,16 +1,16 @@
 import { execFile, spawn, type ChildProcess } from 'node:child_process';
-import { readFileSync } from 'node:fs';
+import { readFileSync, statSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { dirname, join, resolve } from 'node:path';
 import { createInterface } from 'node:readline';
-import { fileURLToPath } from 'node:url';
 import { parseArgs, promisify } from 'node:util';
 import { cargoEnvironment } from '../../build-cache/env.mjs';
-import { plan, type Mode, type Step } from './planner.js';
+import { coverage, plan, type Mode, type Step } from './planner.js';
 import { cargoProgress, failureSummary, nativeLane, QueueTiming } from './feedback.js';
-import { checkoutPath, focusPlan } from './focus.js';
+import { checkoutPath, focusPlan, root } from './focus.js';
+import { cargoChain, chainJob, splitChain } from './cargo-chain.js';
+import { outcome, publish, revision, runFolder, type Result } from './report.js';
 
-const root = fileURLToPath(new URL('../../../', import.meta.url));
 const exec = promisify(execFile);
 const seconds = (ms: number) => (ms / 1000).toFixed(2) + 's';
 const active = new Set<ChildProcess>();
@@ -29,11 +29,24 @@ async function changedPaths(since?: string, only?: string[], staged?: boolean): 
       for (const file of list.split('\0')) if (file) paths.add(file);
       if (!paths.size) throw new Error('暂存区没有改动');
     }
-    for (const input of only ?? []) {
-      const path = checkoutPath(input);
-      if (!path) throw new Error('--only 需要文件或子目录');
-      const list = await git('--literal-pathspecs', 'ls-files', '-z', '--cached', '--others', '--exclude-standard', '--', path);
-      if (!list) throw new Error('找不到检查路径：' + path);
+    if (only) {
+      // One Git process, even for many --only arguments. --error-unmatch also
+      // rejects a single miss among valid tracked and untracked paths.
+      const inputs = new Set(only.map(checkoutPath));
+      if (inputs.has('')) throw new Error('--only 需要文件或子目录');
+      // Runtime GLBs/VAT are deployed, not necessarily tracked. Respect an
+      // explicit existing asset path without walking GBs of ignored outputs.
+      for (const path of inputs) {
+        if (!/^(?:crates\/empire-client\/assets|(?:packages\/client\/)?public\/assets)(?:\/|$)/.test(path)) continue;
+        const stat = statSync(resolve(root, path), { throwIfNoEntry: false });
+        if (!stat) continue; // Deleted tracked entries can still be selected by Git.
+        paths.add(path + (stat.isDirectory() ? '/' : ''));
+        inputs.delete(path);
+      }
+      if (!inputs.size) return [...paths];
+      const list = await git('--literal-pathspecs', 'ls-files', '-z', '--cached', '--others',
+        '--exclude-standard', '--error-unmatch', '--', ...inputs);
+      if (!list) throw new Error('找不到检查路径：' + [...inputs].join(', '));
       for (const file of list.split('\0')) if (file) paths.add(file);
     }
     return [...paths];
@@ -101,7 +114,7 @@ async function guardTestInputs(steps: Step[]): Promise<void> {
   console.log('[verify] 共享包有待编译的改动，相关 Vitest 套件将在类型检查通过后启动。');
 }
 
-function invocation(step: Step) {
+function directCommand(step: Step) {
   const cwd = resolve(root, step.cwd ?? '.');
   const req = createRequire(join(cwd, 'package.json'));
   let args = step.args;
@@ -109,7 +122,7 @@ function invocation(step: Step) {
     // The standalone manifests are outside the root workspace. Set up the shared
     // target (including any first-run wrapper build) inside the compile lease.
     return { cwd, env: process.env, file: process.execPath, args: [
-      'tools/job-lock/cli.mjs', 'run', '--name', step.id, '--exclusive', '--',
+      'tools/job-lock/cli.mjs', 'run', '--name', step.id, '--resource', 'compile', '--',
       process.execPath, 'tools/build-cache/cargo.mjs', ...args,
     ] };
   }
@@ -125,6 +138,12 @@ function invocation(step: Step) {
       : { cwd, env, file: 'cargo', args };
   }
   const node = process.execPath;
+  if (step.command === 'pnpm' || step.command === 'python' || step.command === 'pwsh') {
+    if (step.command === 'python') env.PYTHONUTF8 = '1';
+    return step.command === 'pnpm' && process.platform === 'win32'
+      ? { cwd, env, file: env.ComSpec ?? 'cmd.exe', args: ['/d', '/c', 'pnpm', ...args] }
+      : { cwd, env, file: step.command, args };
+  }
   if (step.command === 'tsx') {
     if (args[0] === '--tsconfig') {
       env.TSX_TSCONFIG_PATH = resolve(cwd, args[1]!);
@@ -141,7 +160,25 @@ function invocation(step: Step) {
   return { cwd, env, file: node, args: [resolve(dirname(manifest), path), ...args] };
 }
 
-type Result = { status: 'PASS' | 'FAIL' | 'SKIP'; ms: number; waitMs?: number; tail: string };
+function invocation(step: Step) {
+  const cmd = directCommand(step);
+  if (process.platform !== 'win32' || process.env.EMPIRE_JOB_LOCK_LEASE) return cmd;
+  // Cargo, sim:lab and the fixed-rule runner already acquire their own leases.
+  const resources: string[] = [];
+  if (step.id === 'qa:visual') resources.push('gpu', '--output', join(root, 'tools/qa-visual/out'));
+  else if (step.command === 'vitest' || step.command === 'pnpm') resources.push('light', '--threads', '6');
+  else if (step.command === 'vite' || step.command === 'tsc' || ['sim:arena', 'assets:validate'].includes(step.id)) {
+    resources.push('light', '--threads', '2');
+  }
+  else if (step.id.startsWith('test:')) resources.push('light', '--threads', step.command === 'node' ? '4' : '1');
+  if (!resources.length) return cmd;
+  if (step.id === 'typecheck' || step.command === 'pnpm') resources.push('--output', join(root, 'packages/sim/dist'));
+  if (step.command === 'vite' || step.command === 'pnpm') resources.push('--output', join(root, 'packages/client/dist'));
+  return { ...cmd, file: process.execPath, args: [
+    join(root, 'tools/job-lock/cli.mjs'), 'run', '--name', step.id, '--resource', ...resources, '--', cmd.file, ...cmd.args,
+  ] };
+}
+
 const tailLimit = 16_384;
 
 function run(step: Step, laneWait?: number): Promise<Result> {
@@ -160,11 +197,12 @@ function run(step: Step, laneWait?: number): Promise<Result> {
       pipe.setEncoding('utf8');
       pipe.on('data', (chunk: string) => { tail = (tail + chunk).slice(-tailLimit); });
     }
-    if (step.id === 'sim:fixed-rules' || step.command === 'cargo') {
+    if (step.id === 'sim:fixed-rules' || step.id === 'sim:lab' || step.command === 'cargo' || args[1] === 'run') {
       const progress = cargoProgress();
       for (const stream of [child.stdout, child.stderr]) {
         createInterface({ input: stream }).on('line', line => {
           queue.observe(line, performance.now());
+          if (line.startsWith('[cargo-chain] ')) console.log(line);
           if (progress(line)) console.log('[' + step.id + '] ' + line);
           if (/^\[fixed-rules\] (?:START|PROGRESS|REUSE|\d+\/\d+ passed) |^\[job-lock\]/.test(line)) console.log(line);
         });
@@ -200,9 +238,10 @@ function stop(signal: NodeJS.Signals) {
 
 async function main() {
   const started = performance.now();
+  const runInfo = runFolder(new Date().toISOString());
   const { values } = parseArgs({ options: {
     mode: { type: 'string', default: 'smart' }, full: { type: 'boolean' },
-    since: { type: 'string' }, plan: { type: 'boolean' },
+    since: { type: 'string' }, plan: { type: 'boolean' }, explain: { type: 'boolean' }, 'with-build': { type: 'boolean' },
     only: { type: 'string', multiple: true }, staged: { type: 'boolean' },
     'check-tests': { type: 'boolean' }, retry: { type: 'boolean' },
     visual: { type: 'boolean' }, 'extra-scenarios': { type: 'string' }, help: { type: 'boolean', short: 'h' },
@@ -214,6 +253,8 @@ async function main() {
       + '--staged                按暂存路径选检查项，执行时仍读工作树（fast/smart）\n'
       + '--check-tests           Rust 只检查含测试的编译，不链接、不执行（fast）\n'
       + '--retry                 本地复验，固定回放可复用完全匹配的成功记录（gate）\n'
+      + '--with-build            用 pnpm build 代替单独的 Vite 构建（full）\n'
+      + '--explain               说明哪些路径触发检查，可与 --plan 组合\n'
       + '--plan                  只看步骤、命令和前置依赖，不执行验收');
     return;
   }
@@ -232,20 +273,39 @@ async function main() {
   }
   if (values['check-tests'] && mode !== 'fast') throw new Error('--check-tests 仅适用于 fast');
   if (values.retry && mode !== 'gate') throw new Error('--retry 仅适用于本地 gate 复验');
+  if (values['with-build'] && mode !== 'full') throw new Error('--with-build 仅适用于 full');
   const paths = mode === 'focus' ? await watchBatch() : scan ? await changedPaths(values.since, values.only, values.staged) : [];
-  const steps = mode === 'focus' ? focusPlan(paths) : plan(mode as Mode, paths, {
+  const options = {
     visual: values.visual, extraScenarios, scoped, checkTests: values['check-tests'], retry: values.retry,
-  });
-  const label = mode + (scoped ? ':scoped' : '') + (values['check-tests'] ? ':check-only' : '') + (values.retry ? ':retry' : '');
+    withBuild: values['with-build'], labOut: values.plan ? undefined : runInfo.folder + '/lab',
+  };
+  const steps = mode === 'focus' ? focusPlan(paths) : plan(mode as Mode, paths, options);
+  const { uncovered, groups } = coverage(mode === 'focus' ? 'fast' : mode as Mode, paths, steps, values.explain, options);
+  const label = mode + (scoped ? ':scoped' : '') + (values['check-tests'] ? ':check-only' : '')
+    + (values.retry ? ':retry' : '') + (values['with-build'] ? ':with-build' : '');
   console.log(`[verify] ${label}` + (scan ? ` · ${paths.length} 个${scoped ? '指定' : '变更'}路径` : ''));
   if (values.staged) console.log('[verify] 按暂存路径选择，执行时读取当前工作树。');
   if (values.retry) console.log('[verify] 本地复验，复用项不计为本次实跑；正式合并请执行 pnpm verify。');
   if (values['check-tests']) console.log('[verify] Rust 仅编译检查（含测试代码），不运行测试。');
   if (scan && !paths.length) console.log('[verify] 工作区干净，运行轻量快检。');
+  if (values.explain) {
+    if (!scan) console.log('[verify] 全仓门禁不按改动裁剪；固定规则等待前置检查通过。');
+    for (const [checks, files] of groups) {
+      console.log(`[verify] ${files.slice(0, 5).join(', ')}${files.length > 5 ? ' 等 ' + files.length + ' 项' : ''} → ${checks}`);
+    }
+    if (steps.some(s => s.id === 'scripts:syntax')) console.log('[verify] 脚本检查只解析语法；行为自测另列，不会启动客户端。');
+    if (steps.some(s => s.id === 'sim:fixed-rules' && s.args.includes('short'))) {
+      console.log('[verify] 日常仅跑短固定规则，可复用完全匹配的通过记录；完整冻结规则请运行 pnpm verify。');
+    }
+  }
+  if (uncovered.length) console.error('[verify] 以下路径未覆盖，不能判为通过：\n  ' + uncovered.join('\n  '));
+  if (!steps.length) console.error('[verify] 没有匹配的检查，未运行验收。');
   if (mode === 'smart' && paths.some(p => p.startsWith('packages/client/')) && !steps.some(s => s.id === 'qa:visual')) {
     console.log('[verify] 加 --visual 可检查 home、main、villager 三个界面。');
   }
   await guardTestInputs(steps);
+  const chain = process.platform === 'win32' && !process.env.EMPIRE_JOB_LOCK_LEASE ? cargoChain(steps) : [];
+  if (chain.length) console.log('[verify] Cargo ' + chain.length + ' 步共用一次编译排队，仍按顺序验收。');
   if (values.plan) {
     console.log('[verify] 计划预览，未执行验收');
     for (const step of steps) {
@@ -253,11 +313,29 @@ async function main() {
       const location = step.cwd ? ' (' + step.cwd + ')' : '';
       console.log(`${step.id}${prerequisites}\n  ${step.command} ${step.args.join(' ')}${location}`);
     }
+    if (!steps.length || uncovered.length) process.exitCode = 1;
     return;
   }
 
+  if (process.env.EMPIRE_JOB_LOCK_LEASE && steps.some(s => s.command === 'cargo')) {
+    const { requireLease } = await import('../../job-lock/queue.mjs');
+    const lease = await requireLease();
+    if (lease.exclusive) await requireLease(true);
+    else if (lease.resource !== 'compile') throw new Error('Cargo 需 compile 或独占租约，请直接运行 verify。');
+  }
+  const version = revision(root, scan && !scoped && !values.since ? Boolean(paths.length) : undefined);
   const admit = nativeLane(Boolean(process.env.EMPIRE_JOB_LOCK_LEASE));
   const jobs = new Map<string, Promise<Result>>();
+  if (chain.length) {
+    const batch = run(chainJob(chain))
+      .catch((error: unknown): Result => ({ status: 'FAIL', ms: 0, tail: String(error) }))
+      .then(result => splitChain(chain, result));
+    chain.forEach(({ id }, i) => jobs.set(id, batch.then(rows => {
+      const row = rows[i]!;
+      if (row.status === 'FAIL') console.error('[' + id + '] ' + failureSummary(row.tail));
+      return row;
+    })));
+  }
   const schedule = (step: Step): Promise<Result> => {
     const existing = jobs.get(step.id);
     if (existing) return existing;
@@ -282,7 +360,7 @@ async function main() {
     jobs.set(step.id, job);
     return job;
   };
-  const results = await Promise.all(steps.map(schedule));
+  const [results, source] = await Promise.all([Promise.all(steps.map(schedule)), version]);
   console.table(results.map((r, i) => ({ 检查: steps[i]!.id,
     状态: { PASS: '✅ PASS', FAIL: '❌ FAIL', SKIP: '— SKIP' }[r.status], 总耗时: seconds(r.ms),
     队列等待: r.waitMs === undefined ? '—' : seconds(r.waitMs),
@@ -300,10 +378,15 @@ async function main() {
       console.log('视觉截图 ' + join(root, 'tools/qa-visual/out'));
     }
   }
-  const failed = results.filter(r => r.status !== 'PASS').length;
-  console.log(`[verify] ${label} ${failed ? 'FAIL' : 'PASS'} · ${results.length - failed}/${results.length} · ${seconds(performance.now() - started)}`);
-  if (failed && !interrupted) process.exitCode = 1;
-  if (!failed && !interrupted && ['gate', 'full', 'accept'].includes(mode) && process.platform === 'win32'
+  const result = outcome(steps, results, uncovered, interrupted);
+  const elapsedMs = Math.round(performance.now() - started);
+  const receipt = await publish({ ...runInfo, folder: resolve(root, runInfo.folder) },
+    { ...source, mode, label, paths, elapsedMs, ...result });
+  const passed = results.filter(r => r.status === 'PASS').length;
+  console.log('[verify] 回执 ' + receipt);
+  console.log(`[verify] ${label} ${result.passed ? 'PASS' : 'FAIL'} · ${passed}/${results.length} · ${seconds(elapsedMs)}`);
+  if (!result.passed && !interrupted) process.exitCode = 1;
+  if (result.passed && ['gate', 'full', 'accept'].includes(mode) && process.platform === 'win32'
       && !process.env.EMPIRE_JOB_LOCK_DIR && process.env.EMPIRE_AUTO_CLEAN !== '0') {
     // The detached worker checks the daily cooldown and queue. No scan on fast/watch/build.
     const env = { ...process.env };

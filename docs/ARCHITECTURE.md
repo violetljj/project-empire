@@ -43,7 +43,7 @@
 
 根 [Cargo 工作区](../Cargo.toml) 包含 `crates/*`。下表从各 crate 的 Cargo.toml 读取直接本地依赖，分工例外见[开工与分工](../AGENTS.md#1-开工与分工)。刷新：`pnpm squad:status --sync-docs`。
 
-[原生竞技场](../tools/sim-arena-rs/Cargo.toml)和[地图预览](../tools/map-preview/Cargo.toml)各有独立工作区，根目录的 `--workspace` 不覆盖它们。修改工具 Rust 源码时按[所属 manifest 验证](./DEV_TOOLKIT.md#g-rust-工具链)。
+[原生竞技场](../tools/sim-arena-rs/Cargo.toml)和[地图预览](../tools/map-preview/Cargo.toml)各有独立工作区，根目录的 `--workspace` 不覆盖它们。修改工具 Rust 源码时按[所属 manifest 验证](./DEV_TOOLKIT.md#g-rust-工具链)。 `pnpm verify` 和 `verify:full` 已按两份 manifest 分别补上 Clippy 与测试，不是根工作区自动覆盖。
 
 <!-- auto:crates -->
 | 模块（清单） | 默认分工 | 直接依赖的本仓 crate |
@@ -127,7 +127,7 @@ AI 只读本席 `PlayerView`，输出标准 `SimCommand`。固定指令重放绕
 - 多种子长局一次全部排入池，线程数取局数、半数可用核心（至少 1）与 8 的最小值；重放作为独立任务进同一个池。
 - 结论一出就停：只判某个窗口的局跑到窗口结束为止，要整局结论的才跑满。
 - 确定性抽两局，各重放一次。
-- 直接执行 `./tools/long-match-gates.ps1 -Suites Raid,P1`：脚本先拿独占 job-lock，以 `--jobs 8` 一次编好、复制当次二进制，再释放独占；长局和回放只占一个普通槽。并行的报告用不同的 `-OutputDirectory`。要复用这一批可执行文件，可在独占槽用 `-PrepareDirectory <目录>`，随后在普通槽用 `-RunPrepared <同目录>`；只有明确需要隔离计时，才用外层独占包住整轮。
+- 直接执行 `./tools/long-match-gates.ps1 -Suites Raid,P1`：脚本按 `compile` → `sim` 两段排队。先以 `--jobs 8` 编译并复制当次二进制，释放共享 target 后再开长局。并行报告用不同的 `-OutputDirectory`。分步可用编译票 `-PrepareDirectory <目录>`，再用 8 线程模拟票 `-RunPrepared <同目录>`；隔离计时才用外层独占包住整轮。
 - 汇报写明每组门禁的编译与运行墙钟。整轮门禁超过 20 分钟的，主代理验收时先退回提速。
 
 ---
@@ -249,7 +249,7 @@ crates/empire-client     Bevy 渲染、输入与音频：模拟核在同进程�
 3. 只能改自己目录下的文件。需要改公共接口（实体存储、tick 管线、渲染视图）时，向 TASK-229 提出，由它统一修改。
 4. 发现 TS 版的 bug 先记在工单里，保持行为一致，等整局对照通过后再统一修。
 5. 每个工单都要报告该子系统在 4 倍速下的吞吐量和尾部耗时，对比 TASK-219 测出的 TS 基线。
-6. 验收统一要求 `cargo clippy --workspace -- -D warnings`、`cargo test --workspace`、`pnpm verify` 都通过，然后按工单格式提交并推送。
+6. [全仓验收](./DEV_TOOLKIT.md#快测与慢测)已含根工作区和独立工具的 Clippy 与测试，勿重复编译。按工单补齐实测后提交、推送。
 
 ### 3.4 退路
 

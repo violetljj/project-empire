@@ -16,7 +16,7 @@
 | --- | --- |
 | 修改生成器或指定拼件 | `pnpm assets:build --only <id1,id2> --skip-previews`，注意下方各类作者源的发布步骤 |
 | 仅更新已发布源件的桌面副本 | `pnpm assets:desktop --models-only --only <id1,id2>`；强制重新转码并回读加 `--force --validate` |
-| 快查与交付 | `pnpm assets:validate --only <id1,id2>` 定位问题；新 GLB 交付前跑完整 `pnpm assets:validate`，不能只看 `pnpm verify` 的同名步骤 |
+| 快查与交付 | `pnpm assets:validate --only <id1,id2>` 定位问题；新 GLB 交付前跑完整 `pnpm assets:validate`，`pnpm verify` 已调用同一全套入口，通过后不用重复跑；仍需桌面审片 |
 | 游戏内验收 | 用已编客户端对照默认机位、不同队色和实际行走路线。检查轮廓、邻接、选取、动作衔接与穿插；截图只证明该帧 |
 
 ### 阵营色按交付形态区分

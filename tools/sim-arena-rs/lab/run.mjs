@@ -4,8 +4,10 @@ import { fileURLToPath } from 'node:url';
 import { existsSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
 import { gunzipSync, gzipSync } from 'node:zlib';
 import { join, resolve } from 'node:path';
-import { build, inspect, queueInspection, pool, runCase } from './native.mjs';
-import { experiments, fixOrders, sampleRate, sha, validateBase } from './cases.mjs';
+import { inspect, queueInspection, pool, runCase } from './native.mjs';
+import { simulation } from '../../job-lock/native.mjs';
+import { queueJob } from '../../job-lock/run.mjs';
+import { duels, experiments, fixOrders, sampleRate, sha, validateBase } from './cases.mjs';
 import { summarize, time, compare, series, reason } from './audit.mjs';
 import { withFord } from './ford.mjs';
 
@@ -136,21 +138,20 @@ export function validateSnapshot(opts, jobs) {
     advice + '只看此刻的画面，请单独使用 --at ' + ticks + '。');
 }
 
-async function main(opts) {
+async function main(opts, tools) {
   const start = performance.now();
   if (opts.snapshot && existsSync(opts.snapshot)) throw Error('镜像已存在，不会覆盖：'+opts.snapshot);
-  const queueMs = process.env.EMPIRE_LAB_ENTERED ? Date.now() - +process.env.EMPIRE_LAB_ENTERED : 0;
+  const { queueMs } = tools;
   if (opts.mode === 'resume') {
     const input={resume:resolve(opts.config), ticks:opts.ticks, interval:0, image:opts.snapshot};
     if (opts.registry) input.registry=resolve(opts.registry);
     if (!existsSync(input.resume)) throw Error('找不到实验存档：'+input.resume);
-    const tools=build(root);
     const result=await runCase(tools.binary,input);
     console.log(JSON.stringify(result));
     console.log('恢复 '+result.initialTick+' → 重存 '+result.resavedTick+' → 终点 '+result.tick+
       (result.checkedTicks ? ' · 后半程逐 tick 核对指令和哈希 '+result.checkedTicks+' 次' : ' · 已重载，无后续 tick 可比对')+
       ' · 拒单 '+result.rejected+' 次'+(result.complete?'（对局结束）':'')+
-      ' · 排队 '+queueMs+' ms / 构建 '+tools.buildMs+' ms / 执行 '+Math.round(performance.now()-start-tools.buildMs)+' ms');
+      ' · 排队 '+queueMs+' ms / 构建 '+tools.buildMs+' ms / 执行 '+Math.round(performance.now()-start)+' ms');
     return;
   }
   const out = opts.out;
@@ -175,18 +176,16 @@ async function main(opts) {
     opts.ticks=positive(recordings[0].limit,1,2_000_000,'录制上限');
     if (!opts.explicitInterval) opts.interval=Math.max(50,Math.ceil(opts.ticks/180));
   }
-  let tools;
-  const run = input => runCase((tools??=build(root)).binary, input);
+  const run = input => runCase(tools.binary, input);
   const planned = await experiments(root, opts, run);
   const jobs = fixed ? fixOrders(planned, recordings, opts.at) : planned;
   if (opts.at != null) {
     if (jobs.length !== 1) throw Error('用 --case 选一局：' + jobs.map(j => j.id).join(', '));
-    return inspect(root, (tools??=build(root)).target, out, jobs[0], opts, run);
+    return inspect(root, tools.target, out, jobs[0], opts, run);
   }
   validateSnapshot(opts, jobs);
   if (base) for (const job of jobs) validateBase(job,base);
   const interval=sampleRate(opts,jobs);
-  tools??=build(root);
   const workers = Math.min(opts.workers, jobs.length);
   const batch = performance.now();
   console.log('演武台 · ' + (fixed?'固定双方指令 · ':'') + jobs.length + ' 局 / ' + workers + ' 线程 · ' + opts.ticks + ' tick 上限');
@@ -241,7 +240,7 @@ async function main(opts) {
   const total = report.rows.reduce((sum, row) => sum + row.ticks, 0);
   const checks = report.rows.reduce((sum, row) => sum + (row.verification?.checkpointCount ?? 0), 0);
   console.log('共 ' + total + ' tick · 排队及调度 ' + queueMs + ' ms / 构建 ' + tools.buildMs +
-    ' ms / 对局与校验 ' + simMs + ' ms / 执行合计 ' + Math.round(performance.now() - start) + ' ms' +
+    ' ms / 对局与校验 ' + simMs + ' ms / 执行合计 ' + Math.round(performance.now() - start + tools.buildMs) + ' ms' +
     (opts.verify ? ' · 回放通过 ' + checks + ' 个校验点及终局' : '') + (opts.repeat ? ' · 独立重跑一致' : ''));
   const size = n => n < 1048576 ? (n/1024).toFixed(1)+' KiB' : (n/1048576).toFixed(2)+' MiB';
   console.log('本轮写入 · 滚动覆盖 '+size(rolling)+(kept?' · 命名留存 '+size(kept):' · 无新增基线'));
@@ -257,13 +256,19 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
     const opts = options(process.argv.slice(2));
     if (opts.help) console.log(help);
     else await withFord(root,opts,async () => {
-      if (process.env.EMPIRE_JOB_LOCK_LEASE) return main(opts);
-      const { queueJob } = await import('../../job-lock/run.mjs');
-      process.env.EMPIRE_LAB_ENTERED = String(Date.now());
-      const queue=()=>queueJob('sim-lab', [process.execPath, ...process.argv.slice(1)], { cwd:root, exclusive:true });
-      // Keep the build and engine run exclusive, but never tie up the shared
-      // build lane while the developer inspects a paused game.
-      process.exitCode = opts.at!=null && !opts.shot ? await queueInspection(root,opts,queue) : await queue();
+      if (!process.env.EMPIRE_JOB_LOCK_LEASE && (opts.at != null || opts.profile)) {
+        // Profile on a quiet machine. --at also reads the existing client in
+        // target/debug; keep it stable until handoff, not while inspecting.
+        const queue = () => queueJob('sim-lab', [process.execPath, ...process.argv.slice(1)], { exclusive: true });
+        process.exitCode = opts.at != null && !opts.shot ? await queueInspection(root,opts,queue) : await queue();
+        return;
+      }
+      const games = ['custom', 'resume'].includes(opts.mode) ? 1 : opts.case ? opts.case.split(',').length
+        : opts.mode === 'ford' ? opts.workers : duels(opts).length;
+      const code = await simulation('sim-lab', 'arena', {
+        threads: Math.min(opts.workers ?? 1, games), outputs: [opts.out, opts.snapshot].filter(Boolean),
+      }, built => main(opts, built));
+      if (code) process.exitCode = code;
     });
   } catch (e) {
     console.error('演武台：' + e.message);
