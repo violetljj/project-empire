@@ -41,7 +41,9 @@
 
 ### 3.2 工作区清单
 
-从各 crate 的 Cargo.toml 中读取直接本地路径依赖。分工按默认模块列示，契约生成区、客户端宿主、平台和运行资产有例外，见 [AGENTS §1](../AGENTS.md)。刷新：`pnpm squad:status --sync-docs`。
+根 [Cargo 工作区](../Cargo.toml) 包含 `crates/*`。下表从各 crate 的 Cargo.toml 读取直接本地依赖，分工例外见[开工与分工](../AGENTS.md#1-开工与分工)。刷新：`pnpm squad:status --sync-docs`。
+
+[原生竞技场](../tools/sim-arena-rs/Cargo.toml)和[地图预览](../tools/map-preview/Cargo.toml)各有独立工作区，根目录的 `--workspace` 不覆盖它们。修改工具 Rust 源码时按[所属 manifest 验证](./DEV_TOOLKIT.md#g-rust-工具链)。
 
 <!-- auto:crates -->
 | 模块（清单） | 默认分工 | 直接依赖的本仓 crate |
@@ -60,7 +62,14 @@
 
 ### 3.3 契约、内容与地图不是一条生成链
 
-- **跨端协议**：先在 [TS 契约](../packages/contracts/src/) 定义类型与 Zod 校验，[contract-gen](../tools/contract-gen/README.md) 生成 Rust 绑定，手写适配在 [empire-contracts](../crates/empire-contracts/src/)。不能手改 `generated/` 作为最终修复。
+**跨端协议**（指令、快照、事件等）：
+
+1. 在 [TS 契约](../packages/contracts/src/) 同步修改类型和 Zod 校验，先明确字段缺省、取值范围与兼容性。
+2. 跑 `pnpm contracts:gen`。核对 [JSON Schema](../tools/contract-gen/contracts.schema.json) 和 [Rust 绑定](../crates/empire-contracts/src/generated/) 的差异。若生成结果不对，修源定义或生成器再生成，不手改输出。
+3. 更新 [Rust 手写适配](../crates/empire-contracts/src/)和收发两端。`pnpm contracts:gen --check` 只读检查生成物是否同步，不证明两端行为一致。改序列化形状、默认值等时补[往返验证](../tools/contract-gen/README.md)，检查实际读写结果。
+
+**内容与地图**走各自的构建链，不由 `contracts:gen` 发布：
+
 - **内容**：`@empire/data` 的 ContentPack 是源；[桌面内容](../packages/data/src/packs/desktop/content.json) 提供文明机制、经济与规则参数。[客户端宿主](../crates/empire-client/src/host/mod.rs) 嵌入 `registry.generated.json`。这份基础注册表不能独自说明桌面有哪些规则；例如[机制配置](../crates/empire-sim/src/mechanics/config.rs)另行嵌入桌面 JSON。修改数据时核对实际加载链和规则集，不直接在 Rust 分支判断文明 ID。
 - **地图**：宿主构建脚本调用 [skeletons.mjs](../tools/map-preview/skeletons.mjs)，从骨架生成构建产物。大厅选择地图、席位和种子，再创建会话。生成器输出权威地形；画面上的河岸、桥面和迷雾必须与选择和通行规则一致。
 - **资产**：原生运行时由 [desktop-assets](../tools/desktop-assets/) 处理共享旧模和桌面 v2 作者源件，角色动作使用 VAT。修改素材通常不需要重编客户端；改编译时嵌入的内容需重编。详情见[资产管线](./ASSET_PIPELINE.md)。
@@ -71,9 +80,15 @@
 
 ### 3.5 规则与 AI 的验收分开
 
-- 大厅、常规直启和局域网使用 `desktop_v1`；旧内容和固定指令带仍用于 [sim-parity](../tools/sim-parity/README.md)。旧规则逐 tick 核对哈希，桌面独有规则做定向行为和同版本确定性回归。
-- AI 只读本席 `PlayerView`，输出标准 `SimCommand`。同输入须可重放；不要求 Rust 与 TS 的 AI 作同一决策。文明胜率、难度阶梯、首轮出击、超时和拒单分开统计。
-- 位置、速度与距离为毫瓦片定点数，平方距离用宽整数。逻辑不读取系统时间，不依赖无序集合遍历。并行固定分块、按序归约；宿主墙钟只负责调度。
+大厅、常规直启和局域网使用 `desktop_v1`。先确定比较对象，再选[回归方法](./DEV_TOOLKIT.md#桌面回归别把摆拍当实战)：
+
+| 问题 | 固定什么 | 比较什么 |
+| --- | --- | --- |
+| 旧规则是否仍与 TS 基准一致 | [冻结内容、地图和指令带](../tools/sim-parity/README.md#冻结规则回归门禁) | 日常回归对初始、每 100 tick 和末态哈希及结算；移植验收另比地图字段，用 `--every-tick` 对每个边界 |
+| 桌面新规则能否重放 | 同一版本、内容、地图、种子、席位和实际指令 | 录像校验点与末态哈希；再对照预期行为，不能只看哈希 |
+| 桌面 AI 是否稳定、是否更强 | 复现时同版本同开局重跑 AI；评估强弱时固定赛程并换边 | 前者比较决策与结果；后者分列升代、出击、胜法、胜率、难度、超时和拒单。不与 TS AI 对齐 |
+
+AI 只读本席 `PlayerView`，输出标准 `SimCommand`。固定指令重放绕过自主决策，不能单独证明 AI 的确定性。位置、速度与距离为毫瓦片定点数，平方距离用宽整数；宿主墙钟只负责调度。详见[确定性与公平](../AGENTS.md#21-确定性与公平)。
 
 ### 3.6 预算与可观察性
 

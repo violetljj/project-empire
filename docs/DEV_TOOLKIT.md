@@ -7,15 +7,33 @@
 | 查工作区，不编译 | `pnpm squad:status --files --owner codex` | 分区、跨分工提醒、浏览器资产清单与上次浏览器巡检，**不是**桌面画质报告。`--fast` 会再跑验证 |
 | 改文档或归档 | `pnpm squad:status --docs` | 不运行游戏或 Cargo。发现清单过期再执行 `pnpm squad:status --sync-docs`，复核差异 |
 | 改原生画面或输入 | [Windows 桌面版](#windows-桌面版) · `pnpm desktop:probe --help` | 用独立窗口取证，先验证输入，再核模拟结果。批量巡检用 `pnpm qa:desktop` |
-| 改桌面规则、AI、内容 | [演武台与桌面回归](#桌面回归别把摆拍当实战) · `pnpm data:lint --desktop` | 短局复现、长局统计与旧规则固定指令带分开。桌面联赛用 `pnpm sim:arena:rs` |
+| 改桌面规则、AI、内容 | [演武台与桌面回归](#桌面回归别把摆拍当实战) · `pnpm data:lint --desktop` | 桌面联赛用 `pnpm sim:arena:rs --desktop`。短局复现、长局统计与冻结规则回放分开 |
 | 改原生模型 | [作者源与增量管线](./ASSET_PIPELINE.md) · [桌面审片](../tools/desktop-review/README.md) | 审片卡检查单件，实机检查道路、选取、阵营色及动作 |
-| 选测试范围 | `pnpm verify:smart --plan` · [Rust 工具链](#g-rust-工具链) | 先看计划；`pnpm verify` 是全仓门禁，包含 Rust 和固定规则回归 |
+| 选测试范围 | `pnpm verify:smart --plan --only <路径>` · [Rust 工具链](#g-rust-工具链) | 共享工作树按本轮路径选包。里程碑见[全仓门禁](#快测与慢测) |
 | 修浏览器版 | `pnpm dev` → F9 · `pnpm qa:visual` | 仅 Three.js；`--scenario` 或 `--port` 也让 desktop:run 走浏览器工具 |
 | 复查旧性能 | [历史实测](#h-性能复测) · [二轮提速](#i-二轮提速与复现) | 不把早期 wgpu 回放、浏览器或冻结帧速度写成当前原生对局指标 |
 
 ### 快测与慢测
 
-`pnpm verify` 会验 Rust 和固定指令回放，但 TypeScript 用的是[快测配置](../vitest.fast.config.ts)，不含 `SLOW_TEST_FILES`。单验这批用 `pnpm test:slow`，完整 Vitest 用 `pnpm test`。因此门禁通过不代表所有慢测通过。复查 12 月 19 日的浏览器版模拟问题，可只跑以下五个文件：
+先看 `--plan`，核对实际命令再执行。下面的范围来自[门禁计划](../tools/verify-hub/src/planner.ts)和[根命令](../package.json)，不是按步骤名称推测。
+
+| 入口 | 实际覆盖 | 还要注意 |
+| --- | --- | --- |
+| `pnpm verify:fast --only <路径>` | 迭代反馈。按路径选 Rust 测试、HUD 静态检查或 TS 类型与冒烟测试 | 不含严格 Clippy；只改文档直接跑 `pnpm squad:status --docs` |
+| `pnpm verify:smart --only <路径>` | 按路径选严格检查。Rust 源码通常选 Clippy 和测试；`crates/empire-sim/src/` 还选固定回放 | 不推断所有下游，改装配要纳入接线文件。看计划补行为验证 |
+| `pnpm verify` | 里程碑：根工作区 Clippy 与测试、类型检查、[Vitest 快测](../vitest.fast.config.ts)、TS 竞技场、契约、内容、资产、HUD、仓库体检、Vite 构建与冻结规则回放 | `git:guard`、桌面输入索引查暂存树；源码检查仍读工作树。正式验收不用 `--retry` |
+| `pnpm verify:full` | 与 `verify` 同一组门禁，把快测换成完整 Vitest | 不额外包含递归包构建、独立 Rust 工作区、实机或联赛 |
+
+**里程碑合并**：跑 `pnpm verify`，再补 `pnpm test:slow`（快测排除的 `SLOW_TEST_FILES`）和 `pnpm build`。也可用 `pnpm verify:full` 一次覆盖门禁和完整 Vitest，再跑递归构建；不用重跑根工作区 Cargo、类型检查或快测。单独跑全部 Vitest 用 `pnpm test`。以下为需手动排队的补项：
+
+```powershell
+node tools/job-lock/cli.mjs run --name ts-slow -- pnpm test:slow
+node tools/job-lock/cli.mjs run --name ts-build -- pnpm build
+```
+
+**同名不等于同范围。** 门禁中的 `assets:validate` 调用[模型校验器](../tools/asset-validator/src/cli.ts)。独立的 `pnpm assets:validate` 走[全套资产检查](../packages/assets-gen/qa/validate-assets.mjs)，还覆盖 VAT、建筑图集、地形摆件、街区资产和音频。门禁中的 `data:lint` 用 `--strict`，桌面内容仍要另查 `--desktop`。门禁里的 `sim:arena` 是 TS 版。
+
+复查 12 月 19 日的浏览器版模拟问题，可只跑以下五个文件：
 
 ```powershell
 node tools/job-lock/cli.mjs run --name browser-sim-recheck -- pnpm exec vitest run packages/sim/tests/ai.test.ts packages/sim/tests/ai-m11w3-roster.test.ts packages/sim/tests/ai-naval-and-wildlife.test.ts packages/sim/tests/m22-ai-m21-adoption.test.ts packages/sim/tests/m23-compute-explosion.test.ts
@@ -25,9 +43,23 @@ node tools/job-lock/cli.mjs run --name browser-sim-recheck -- pnpm exec vitest r
 
 ### 桌面回归：别把摆拍当实战
 
+| 要证明的结果 | 最短可用入口 | 证据边界 |
+| --- | --- | --- |
+| 桌面规则能重放 | `pnpm sim:lab --verify`；查 AI 自身是否确定再加 `--repeat` | 前者按本局指令重放，后者重跑自主决策。对局报告另查拒单和目标行为 |
+| 桌面 AI 能完成对局 | [原生竞技场](#桌面竞技场从整轮联赛定位到一局) `pnpm sim:arena:rs --desktop`，指定 `--max-ticks` 和 `--out` | 无 `--desktop` 的新赛程默认旧规则；默认 600 tick 不是完整长局。抽样重放不代表每局都重放 |
+| 旧规则未回退 | `pnpm sim:regress` 可复用相同输入的通过记录；正式门禁重新跑 | 默认对初始、每 100 tick、末态和结算。移植逐边界验收用 `node tools/sim-parity/fixed-rules.mjs --every-tick`，另按[移植说明](../tools/sim-parity/README.md)核地图字段 |
+| 浏览器模拟修复可重放 | `node tools/job-lock/cli.mjs run --name ts-arena -- pnpm sim:arena --matches 2 --ticks 600` | 只测 TS 版，不是桌面 AI 证据 |
+
+**实机取证**：写明构建版本、地图或场景、种子、窗口尺寸与关键操作。先确认输入到了哪一层，再核对操作对游戏的实际影响。例如：
+
+- **框选与改令**：在独立窗口框住混合兵种，核对入选名单，下移动令后中途改向。确认选中者改道、框外单位未跟随，不能用预选指令卡或选中光圈代替。
+- **动作与音效**：连续观察进入、循环和退出动作；触发对应命令或事件，试听应答的对象、时机和重叠。静音巡检只验运行，不证明听感。
+
+**存读档与续打**
+
 - `pnpm sim:lab resume --config tmp/<任务>/battle.empire-lab --ticks 600`：在演武台镜像上续打，半程在内存重存并读回，逐 tick 与未中断分支核对后半程的指令和状态哈希，列出第一批指令、拒单总数和前八条原因；不改输入，不写玩家存档槽。支持自定义 `--registry`。旧局可按原地区规则继续，不代表其指令带能跨模拟版本播放。
 - 复测中途故障：在单局（多局用 `--case` 选一局）后加 `--snapshot tmp/<任务>/before.empire-lab` 留下终点，再运行 `pnpm sim:lab resume --config tmp/<任务>/before.empire-lab --ticks 600 --snapshot tmp/<任务>/after.empire-lab`。验证续打后可从后一个镜像继续。显式指定新路径，父目录需存在；不与 `--at`、`--fixed` 合用，不覆盖文件。省略此项不保留镜像。镜像不带未来的外部指令，脚本局须跑完指令带（例如 `ford --case recall` 最早保存于 `--ticks 3101`，中途取景用 `--at 3000`）。续打若显示无后续 tick 可比对，只能确认存档可读。
-- 主机槽位兼容：将 `EMPIRE_ARCHIVE_CASES` 设为旧版内置内容包产生的 `.empire-lab` 路径列表（Windows 用分号），运行 `node tools/job-lock/cli.mjs run --name slots -- cargo test --jobs 8 -p empire-host archive_versions_survive_quickslot_round_trip -- --ignored --nocapture`。使用测试槽验证列表、读取、覆盖、继续与清除，不碰玩家数据。
+- 主机槽位兼容：将 `EMPIRE_ARCHIVE_CASES` 设为旧版内置内容包产生的 `.empire-lab` 路径列表（Windows 用分号），运行 `node tools/job-lock/cli.mjs run --name slots --exclusive -- cargo test --jobs 8 -p empire-host archive_versions_survive_quickslot_round_trip -- --ignored --nocapture`。使用测试槽验证列表、读取、覆盖、继续与清除，不碰玩家数据。
 
 - 实机放置：用 `EMPIRE_PROBE_INPUT=1` 启动隔离的 `tools/desktop-probe` 窗口，依次用 `--run <id> click <x> <y>` 点建造按钮、`--run <id> hover <x> <y>` 看落点、`--run <id> key R` 轮换，再 `shot`、`click`、`stable`、`close`。坐标均为客户区实际像素。hover 不按键鼠、不移系统指针，后台时不会因真实鼠标停在别处而立刻清空预览。审片预选只用于看指令卡；落单要用真实选择或城建规划模式，核对扣费与地基。
 - `EMPIRE_SCENARIO=market_street`：40×40 双向穿街。镜头 `EMPIRE_LAB_FOCUS=18,18.5`、`EMPIRE_LAB_ZOOM=9.6`。换成 `oath_street` 可测霜狼英灵长厅。第 40 tick 起商车（霜狼为英雄）和敌骑各走一条道；看门柱、压旗、出廊、点选与脚下铺地。另在实战放置时按 R 检查两朝向及紧凑市场，Shift 连建应遵守实际资源。
@@ -107,8 +139,9 @@ try {
 
 ### A. 日常快测与视觉巡检
 ```powershell
-# 1. 快测按改动选取，并非全仓门禁
-pnpm verify:fast
+# 1. 先预览再执行；在共享工作树只检查本轮路径
+pnpm verify:fast --only packages/client/src/ui --plan
+pnpm verify:fast --only packages/client/src/ui
 
 # 2. 多线工程体检；--fast 是附加验证，不是更快地列出状态
 pnpm squad:status
@@ -213,6 +246,8 @@ pnpm sim:lab --fixed before --against before --strict       # 不跑第二套 AI
 #### 桌面竞技场：从整轮联赛定位到一局
 
 **先分清你在量什么。** 默认 600 tick 仅 30 秒；下方 180 tick 的 A/B 示例只验证工具和输出，不判断胜负平衡。真正测难度时，按[赛程生成器](../tools/sim-arena-rs/src/cli/schedule.rs)把同文明镜像与八国换边分开。记录提交、内容、起始种子、局长、席位与重放抽样，使用未占用的输出目录。
+
+[原生竞技场](../tools/sim-arena-rs/src/cli.rs)正常多局新赛程只重放编号 0、1000、2000……的对局。要核对指定局，保留赛程参数，另加 `--fixture <从零开始的编号>` 并换新输出目录。只重放指令不等于复跑 AI。
 
 ```powershell
 # 相邻一组：3 轮 × 8 文明，黑林/双河交错，90 分钟上限。另两组换参数与输出目录。
@@ -325,6 +360,9 @@ pnpm sim:arena --round-robin --ticks 2400 --fast --workers 8 --profile --json "$
 竞技场 `--fast` 默认单次实跑，胜负已定时结束。`--verify-replay first` 可追加首场重放校验，`--dump-replay <目录>` 可保存录像。`--json` 写对局数据，配套的 `.timing.json` 记录性能；A/B 两次保持种子、文明席位、地图和测试参数一致。
 
 ### D. Blender 5.3.0 增量构建与批量审片
+
+桌面优先看[制作与发布](./ASSET_PIPELINE.md#桌面版增量出片2026-12-12)。查明 ID 和作者源，增量构建后先跑 `pnpm assets:validate --only <id>`，交付新 GLB 再跑全套。下方 `assets:sync` 和旧模型审片卡不代替桌面转换、实机审片或 VAT 验证。
+
 ```powershell
 # 1. 列出全部可定向构建的资产 ID 与生成器映射
 pnpm assets:build --list
@@ -341,8 +379,8 @@ pnpm assets:inspect --id mangonel
 pnpm assets:inspect --id farm,gold_mine          # 一次启动 Blender，每个模型单独出卡
 pnpm assets:inspect --id farm --id gold_mine     # 等价写法，重复 ID 只处理一次
 
-# 5. 全量重建、合同硬校验与资产防浪费审计
-pnpm assets:build
+# 5. 独立入口，按需选用。验证现有资产不需要先全量重建
+pnpm assets:build                                            # 仅明确需要全量重建时使用
 pnpm assets:validate
 pnpm assets:audit                                            # 只读：分清 Web、桌面源、部署副本、审片和缺件；--json 给出路径
 pnpm clean:assets                                            # 默认预览：本工作树的过期贴图及与 GLB 完全相同的缓存 PNG
@@ -428,13 +466,36 @@ node empire-native/bench/oracle-windows.mjs "$audit/reference.ndjson" empire-nat
 
 ### G. Rust 工具链
 
-Windows x64 需要 Rust stable（`x86_64-pc-windows-msvc`）、Visual Studio Build Tools 的 C++ 工具集和 Windows SDK。用 `rustup component add clippy rustfmt` 安装检查工具。本机所有工作树共用 `E:\rtx\target`；不要另设 target 目录或手改默认编译配置。编译任务通过队列串行运行，Cargo 统一 8 jobs。
+Windows x64 需要 Rust stable（`x86_64-pc-windows-msvc`）、Visual Studio Build Tools 的 C++ 工具集和 Windows SDK。用 `rustup component add clippy rustfmt` 安装检查工具。
+
+**共用构建缓存。** 所有工作树共用 `E:\rtx\target`。不另设 `CARGO_TARGET_DIR`，不在命令行追加 `--features`。改 profile、`.cargo/config.toml`、依赖版本或默认特性可能使 Bevy 大范围重编。由主代理协调空档，推送后通知其他线程；临时分支先保全本地工作、同步主线配置和锁文件再编译，不在共享脏树上直接变基。
+
+**队列只进一次。** `verify` 系列、`desktop:build`、`sim:lab`、`sim:arena:rs`、固定回放等已有队列，直接运行。手动 Cargo 编译、测试和 Clippy 必须通过 `job-lock --exclusive`，把 `--jobs 8` 放在 Cargo 的 `--` 前。长局最多 8 路；自带分段排队的工具按其入口执行。没有队列的测试或批处理用 `node tools/job-lock/cli.mjs run --name <标签> -- <命令>`。
+
+**按所属工作区选包。** 下方是替代示例，不是要求逐行全跑。优先用 `smart`，仅缺少相应步骤时手动补。`tools/sim-parity` 等工具下的 Rust 示例先查注册它的 Cargo.toml，不能仅凭目录名推断包名。
+
+```powershell
+# 预览：根工作区按包；独立工具按 manifest；模拟源码另有固定回放
+pnpm verify:smart --plan --only crates/empire-sim/src/nav/grid.rs --only tools/sim-arena-rs/src/cli.rs
+
+# 根工作区
+node tools/job-lock/cli.mjs run --name sim-lint --exclusive -- cargo clippy -p empire-sim --jobs 8 -- -D warnings
+node tools/job-lock/cli.mjs run --name sim-test --exclusive -- cargo test -p empire-sim --jobs 8
+
+# 独立工具示例，不能从根目录用 -p empire-sim-arena 替代
+node tools/job-lock/cli.mjs run --name arena-lint --exclusive -- cargo clippy --manifest-path tools/sim-arena-rs/Cargo.toml --locked --jobs 8 -- -D warnings
+node tools/job-lock/cli.mjs run --name arena-test --exclusive -- cargo test --manifest-path tools/sim-arena-rs/Cargo.toml --locked --jobs 8
+```
+
+**缓存收尾。** 本机 `cargo.cmd` 将 build、test、check、clippy 交给[构建清扫器](../tools/clean-workspace/cargo-build.mjs)。共享 target 超过 35 GB 或盘上剩余不足 20 GB 时触发清扫。手动检查可先用 `pnpm clean:cache --preview` 和 `pnpm clean:tmp --preview`，不得按目录名删掉别人的产物。
+
+**其他常用入口**
 
 ```powershell
 node tools/job-lock/cli.mjs run --name mapgen --exclusive -- cargo test -p empire-sim --jobs 8 --lib mapgen
 node tools/job-lock/cli.mjs run --name client-check --exclusive -- cargo check -p empire-client --jobs 8
 pnpm jobs:status                             # 运行者、等待顺序、PID 和入队时长；可加 --json
-pnpm verify:fast                             # 类型检查、冒烟与按改动选中的 Rust 测试
+pnpm verify:fast --plan                      # 查看整个工作树会触发哪些检查，不实际执行
 pnpm verify:fast --only crates/empire-hud/src/webview/web   # 只查桌面脚本和样式，不启动 Cargo
 pnpm verify:fast --only crates/empire-host/src/hud.rs  # 实跑宿主测试，自动用日常编译档
 pnpm verify:fast --only crates/empire-host/src/hud.rs --check-tests  # 连测试代码一起检查，不链接、不跑测试
@@ -451,7 +512,7 @@ pnpm squad:status --files --owner codex       # 逐 crate 计数和桌面模块�
 
 `squad:status --fast` 与体检并行启动快检。同工作区的 Rust crate 合并为一次多包调用，独立工具按自己的锁文件执行。等待队列优先监听文件变化，定时兜底回收失活票据；通知不可用时会提示并回退到轮询。取消构建时仅结束本次启动的进程及子进程。Windows x64 的开发构建使用 `rust-lld`，原生发行打包显式指定 MSVC `link.exe`。
 
-**多人工作树先选范围。** 日常只查本轮文件或目录，用 `--only`（也可配 `--plan`），不把同一工作树别的任务都交给 Cargo。原生 HUD 的 `web/` 运行时资源检查两页入口、重复 ID、模块链接和 CSS 语法，不能代替实机审片；上级目录内嵌的 HTML 仍须编译。Rust `--check-tests` 只用于快速发现包括 `#[cfg(test)]` 在内的编译错误，随后仍按范围跑实际测试。门禁先跑 Clippy 和工作区测试，其他步骤全过才排固定回放；正式合并用不带 `--retry` 的 `pnpm verify`。
+**容易误读的计划项。** 原生 HUD 的 `web/` 运行时资源只查两页入口、重复 ID、模块链接和 CSS 语法，不能代替实机审片；上级目录内嵌的 HTML 仍须编译。Rust `--check-tests` 只查包括 `#[cfg(test)]` 在内的编译错误，随后仍要实跑测试。全仓门禁等其他步骤都通过才排固定回放。
 
 **核心包日常快测。** 当这次 Cargo 选包只涉及 empire-contracts、empire-sim、empire-net、empire-host 时，`verify:fast` 和 `verify:watch` 只给这四个包的 test profile 传 `opt-level=0`，不改测试选择、第三方依赖或桌面游戏。只改集成测试时 watch 和整包快测复用此档。直接 `cargo test`、`verify:smart`、正式门禁和混合客户端选包仍用原优化档，性能基准不要用快测。一次宿主 `test --lib` 对照（第三方已缓存、四个本仓包均重编，不计排队）编译 265 → 81 秒，执行 0.76 → 1.89 秒，均通过 115 项、忽略 20 项；不是从空 target 编译 Bevy 的耗时。
 
@@ -540,8 +601,8 @@ pnpm assets:validate --stdin
 
 ## 3. 验收与记录
 
-1. **桌面逻辑**：先跑所改 crate 的测试与 clippy。改了模拟逻辑再做[固定指令回归](../tools/sim-parity/README.md)、TS 重放检查与新规则行为验证。演武台用于定位，不替代换边、重放和长局。
-2. **桌面界面**：区分原生输入、WebView2 按钮、宿主指令与模拟结果。报告使用的二进制、场景或地图种子、窗口尺寸、关键操作与反馈；结束后只关自己的探针。
+1. **复现条件**：注明提交或工作树差异、构建、规则集、场景或种子。按[桌面回归](#桌面回归别把摆拍当实战)分开记录实际操作、观察结果、抽样范围与未验证部分，结束后只关自己的探针。
+2. **暂存复核**：只暂存本轮文件，核对 `git diff --cached --stat` 和 `git diff --cached --check`。改资产输入时跑 `pnpm assets:desktop --check-index`，检查新增二进制用 `pnpm git:guard`。`*.meta` 统一 LF；先核实实际内容和暂存差异，不能因换行提示批量暂存。
 3. **归档**：先核验主线提交与未决项，移动工单后修复相对链接、同步看板。默认体检检查 README、AGENTS、docs 顶层和开放工单：相对链接、扫描范围内的标题锚点、显式桌面源码路径、带冒号的根命令、看板与清单。单独运行 `--docs` 还检查归档工单与美术记录的链接，发现问题返回非零。不会访问外网、执行示例、用今天的命令要求旧工单，或判断玩法正确性。
 4. **自动清单**：`--sync-docs` 只更新归档补表、架构依赖表、下方根命令表的标记区，不推断工单已验收、不改人工摘要。文档之外的编译和测试仍按 [AGENTS](../AGENTS.md) 执行。
 
@@ -553,12 +614,14 @@ pnpm assets:validate --stdin
 | 命令组 | 根目录下用 `pnpm <命令>` 调用 |
 | --- | --- |
 | 根命令 | `accept` · `build` · `dev` · `test` · `typecheck` · `verify` |
-| assets | `assets:audit` · `assets:build` · `assets:draco` · `assets:inspect` · `assets:share` · `assets:sync` · `assets:validate` |
+| assets | `assets:audit` · `assets:build` · `assets:desktop` · `assets:draco` · `assets:inspect` · `assets:share` · `assets:sync` · `assets:validate` |
 | balance | `balance:lab` |
 | clean | `clean:assets` · `clean:cache` · `clean:stale` · `clean:target` · `clean:tests` · `clean:tmp` |
 | contracts | `contracts:gen` |
 | data | `data:lint` |
+| demo | `demo:editions` |
 | desktop | `desktop:build` · `desktop:package` · `desktop:probe` · `desktop:review` · `desktop:run` |
+| git | `git:assets` · `git:guard` |
 | jobs | `jobs:status` |
 | map | `map:preview` |
 | mp | `mp:host` · `mp:server` |
