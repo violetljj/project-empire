@@ -15,7 +15,7 @@
 | 工作 | 从仓库根目录执行 |
 | --- | --- |
 | 修改生成器或指定拼件 | `pnpm assets:build --only <id1,id2> --skip-previews`，注意下方各类作者源的发布步骤 |
-| 仅更新已发布源件的桌面副本 | `pnpm assets:desktop --models-only --only <id1,id2>`；强制重新转码并回读加 `--force --validate` |
+| 仅更新已发布源件的桌面副本 | `pnpm assets:desktop --models-only --only <id1,id2>`；强制更新加 `--force`，随后再加 `--validate` 执行第二遍回读。已有运行副本时，`--force --validate` 校验它，不会先覆盖它 |
 | 快查与交付 | `pnpm assets:validate --only <id1,id2>` 定位问题；新 GLB 交付前跑完整 `pnpm assets:validate`，`pnpm verify` 已调用同一全套入口，通过后不用重复跑；仍需桌面审片 |
 | 游戏内验收 | 用已编客户端对照默认机位、不同队色和实际行走路线。检查轮廓、邻接、选取、动作衔接与穿插；截图只证明该帧 |
 
@@ -79,6 +79,25 @@ pnpm assets:validate --only v2_market_west_europe_through
 ```
 
 第一条写作者源（未设 `BLENDER_BIN` 时替换为 Blender 可执行文件路径）；第二条才更新游戏所读文件。桌面审片用 `EMPIRE_ARCH_REVIEW=market@through` 看八国轮廓，再用 `EMPIRE_SCENARIO=market_street` 看实地穿行。
+
+**城防、工坊、港口和公共建筑**也走 `boroughs/publish.py`。在模型 ID 前加 `--out tmp/<任务名>` 可隔离试烘；不加才写 `authoring/building-atlases`。以 `identifiers()` 的清单为准，别为禁建项补位，也别覆盖圣盾已有的定制工坊。节点尾缀 `__fitted` 表示院落、器具和屋架已经齐备；普通实例不再附加第二套门廊，旧模型和改作他用的别名仍按原路径装配。审片板按格缩放，比较体量要进同一张地图。
+
+- 城墙、城门沿本地 X 在 ±0.5 处拼接。墙只留小块阵营色，门在两面留真洞。按本席可见朝向和地块宽度拼 1–5 个刚性开间，同队同型同宽共用一个网格，不拉伸券石。用横、纵连排和两种队色核对接缝、选择框和搭架；不要用单件审片代替。船坞不铺整块地基或假水面，到 `town` 或 `naval_review` 看桩脚和真实水线。
+- 除圣盾、苍穹外，六国城堡和奇观先按整件计算遮蔽，再由 `castle_shell.py` 从上半球 88 个方向筛选外表面，保留阵营面和接地边，交付仍须 ≤6,000 三角。只适合不透明的静态地标，不用于独立运动件、植被或仰视开放的室内。改轮廓后要对照完整模型，复拍默认角、侧面与剪影。
+
+### 林木、矿脉与鱼群
+
+**根颈是地表，不是包围盒底面。** 树干跨过地平面，根肩与树身共用连续表皮，不按建筑的最低点抬高。主干只用 UV0，树皮有独立颜色、法线和 ORM，树冠沿用双面 `MASK`、阈值 0.52。两部分都导出切线，避免镜头首次进入另一树种时出现黑影。树种、姿态和根部位置在采伐前后保持一致。
+
+| 作者源 | 发布与复验 |
+| --- | --- |
+| 橡树、白桦、松树 | [主干](../packages/assets-gen/blender/v2/heartwood.py)与[树皮](../packages/assets-gen/blender/v2/tree_bark.py)服务共享源。每姿分别指定林缘 ID 和林内 `_lod1`；例如 `pnpm assets:build --only v2_birch_tree_v3,v2_birch_tree_v3_lod1 --skip-previews`。锁定输入时只更新对应 GLB 的 Git 对象 ID，复核桌面清单，林内件不另注册为浏览器树种。 |
+| 棕榈、绯樱、翠竹 | `python -B packages/assets-gen/blender/v2/groves/publish.py --out tmp/groves palm bamboo sakura` 试制，物种可单选。定稿写到 `packages/assets-gen/blender/v2/authoring/groves`，再按 ID 执行 `assets:build`。每类三姿（无后缀、`_v2`、`_v3`），各有林内件。只有通用阔叶林混用橡树和白桦；缺少某个地区树姿才回退。 |
+
+`pnpm assets:validate --only v2_sakura_tree_v2` 会[连同另一层一起检查](../packages/assets-gen/qa/groves.mjs)接地、材质、面数和冠幅。原生审片要看平地、斜坡、密林和采空后的林缘。坡地根部按周围半格地形下沉，主画面和阴影共用同一位移；地表只在可见或曾看见的树脚显示泥痕。增加树种时同步 [渲染查找](../crates/empire-render/src/canopy.rs)、[桌面数据检查](../tools/data-lint/src/desktop-models.ts)与[打包筛选](../tools/desktop-package/package.py)，不能只看开发目录里是否有文件。
+
+- 金矿与石矿由 `nature_ore.py` 塑形。替换冻结输入时连同各自的 `_ao_curve.png` 一起核对，更新 `legacy-inputs.json` 的对象 ID，再用 `pnpm assets:desktop --check-index --check-inputs` 确认可重建。单看俯视材质不足以判断矿脉是否被侧面的母岩挡住。
+- [鱼群](../packages/assets-gen/blender/v2/shoal.py)用 `pnpm assets:build --only v2_shore_fish,v2_deep_fish --skip-previews` 同步 GLB 与 VAT。网格局部最低点归零，节点承担从河床到水面的高度。分别在浅水和深水连续看过至少一个 4 秒周期，检查翻身、出水和接缝。船舷磨损用静止姿态的坐标；在 `naval_review` 里复核近岸和远岸的尾迹，并实际暂停、恢复，核对动作与投影。
 
 ### 共享旧资产与浏览器版制作参考
 
