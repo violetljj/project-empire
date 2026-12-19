@@ -3,8 +3,8 @@ import { street } from './street.js';
 import { tacticalShelf } from './tactics.js';
 
 const PAGES = [
-  ['eco', '经济', '经济建筑'], ['tech', '科技', '科技与信仰'], ['mil', '军事', '军事训练'],
-  ['def', '防御', '城防工事'], ['civ', '本国', '本国特色'],
+  ['eco', '经济', '经济建筑'], ['tech', '技艺', '工艺、学术与宗教建筑'], ['mil', '军事', '军事训练建筑'],
+  ['def', '城防', '城防工事'], ['civ', '特色', '本国特色建筑'],
 ];
 const GROUP = { train: 0, draft: 0, research: 1, advance_age: 2 };
 const field = {
@@ -67,8 +67,9 @@ export function createOrders({ $, esc, commandIcon, subjectIcon, hudIcon, resour
     if (next.length !== sections.length || next.some((p, i) => p !== sections[i]) ||
         !!tabs.querySelector('[data-return-desk]') !== inBuild) {
       sections = next;
-      const back = inBuild ? '<button type="button" class="return-desk" data-return-desk>返回</button>' : '';
-      tabs.innerHTML = back + sections.map(([id, label, tip]) => `<button type="button" class="cmd-seg-btn"
+      const lead = inBuild ? '<button type="button" class="return-desk" data-return-desk>返回</button>'
+        : '<span class="street-title" aria-hidden="true">建造</span>';
+      tabs.innerHTML = lead + sections.map(([id, label, tip]) => `<button type="button" class="cmd-seg-btn"
         data-build-page="${id}" title="${tip}（B 切换）">${label}</button>`).join('');
       tabs.dataset.active = '';
     }

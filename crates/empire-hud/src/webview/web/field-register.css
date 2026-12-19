@@ -2,7 +2,7 @@
    or shift another counter when a stock reaches five digits. */
 #top-bar {
   position: absolute; inset: 0 0 auto; height: 64px; z-index: 30;
-  display: grid; grid-template-columns: minmax(0,1fr) 132px 132px 312px 132px 132px minmax(0,1fr);
+  display: grid; grid-template-columns: minmax(0,1fr) repeat(2,128px) 368px repeat(2,128px) minmax(0,1fr);
   grid-template-rows: 64px; align-items: center; padding-inline: var(--gutter);
 }
 #top-bar::before {
@@ -13,7 +13,7 @@
    second baseline belongs to the city. Neither steals the other's hit. */
 .country-head {
   grid-area: 1 / 1; justify-self: start; position: relative;
-  display: grid; align-content: center; width: 178px; height: 64px;
+  display: grid; align-content: center; width: 158px; height: 64px;
 }
 #civ-crest-btn {
   display: grid; grid-template-columns: 44px 1fr; justify-items: start;
@@ -33,8 +33,12 @@
 [data-res-cell="gold"] { grid-area: 1 / 5; }
 [data-res-cell="stone"] { grid-area: 1 / 6; }
 .citizens {
-  grid-area: 1 / 1; justify-self: start; margin-left: 206px;
-  display: grid; justify-items: center; align-items: center; position: relative;
+  grid-area: 1 / 1; justify-self: start; margin-left: 178px;
+  display: grid; align-items: center; position: relative; height: 64px;
+}
+.citizens::before {
+  content: ""; position: absolute; inset: 12px auto 12px -19px; width: 1px;
+  background: linear-gradient(transparent, rgb(var(--brass-rgb) / .6), transparent);
 }
 .resource {
   display: flex; position: relative; align-items: center;
@@ -42,17 +46,17 @@
   white-space: nowrap; font-variant-numeric: tabular-nums;
 }
 .resource-art, .resource-art .hud-svg { display: block; width: 21px; height: 21px; }
-.resources-group > .resource {
-  display: grid; grid-template-columns: 22px 1fr; grid-template-rows: 26px 18px;
-  height: 64px; padding: 17px 0 3px; row-gap: 0; margin-left: 10px;
-}
+/* Centre the ink (icon + actual digits), not a left-aligned box padded
+   for the widest stock. Preview lines never change the main axis. */
+.resources-group > .resource { height: 64px; justify-content: center; }
 .resources-group > .resource > strong { color: var(--ink); letter-spacing: .025em; font-weight: 500; }
 [data-res-cell="gold"] > .resource-art { color: var(--gold); }
 /* Reserve the second line without filling it. Comparing stock reveals the
    four takings together; release the pointer and the skyline is visible again. */
 .income {
-  display: flex; visibility: hidden; align-items: center; grid-area: 2 / 1 / auto / -1;
-  column-gap: 8px; font: 400 var(--fs-sm)/18px var(--font-number); color: var(--muted);
+  position: absolute; left: 50%; top: 44px; translate: -50% 0;
+  display: flex; visibility: hidden; align-items: center;
+  column-gap: 7px; font: 400 var(--fs-md)/18px var(--font-number); color: var(--muted);
 }
 .income-workers { display: inline-flex; gap: 2px; align-items: center; color: var(--ink); }
 .resources-group:has(> .resource:is(:hover,:focus-visible)) > .resource:not([data-after]) .income {
@@ -69,7 +73,7 @@
 [data-res-cell=wood] .store-note { left: auto; right: 0; }
 .store-note :is(small,span) { display: block; }
 .store-note strong { color: var(--gold); }
-.store-note small { color: var(--muted); }
+.store-note small { color: var(--muted); font-size: var(--fs-md); }
 .resource:is(:hover,:focus-visible) > .store-note { display: block; }
 .resources-group > .resource:is(:hover,:focus-visible) > .store-note {
   display: grid; grid-template-columns: auto auto minmax(52px, auto);
@@ -87,12 +91,12 @@
   background: var(--falloff);
 }
 .resources-group > .resource[data-after]::after {
-  content: attr(data-after); position: absolute; top: 41px; left: 0; line-height: 18px;
-  color: var(--gold); font-size: var(--fs-sm); pointer-events: none;
+  content: attr(data-after); position: absolute; top: 44px; left: 50%; translate: -50% 0; line-height: 18px;
+  color: var(--gold); font-size: var(--fs-md); pointer-events: none;
 }
 .resources-group > .resource.deficit::after { color: var(--danger); }
-.population { position: relative; width: 119px; height: 36px; }
-.population strong { font: 500 var(--fs-md)/1.4 var(--font-number); }
+.population { position: relative; width: 102px; height: 36px; }
+.population strong { font-weight: 500; letter-spacing: .025em; font-variant-numeric: tabular-nums; }
 .population[tabindex="0"] { cursor: help; }
 .population.near-cap { color: var(--alert); }
 .population.capped, .prosperity[data-tone="low"] { color: var(--danger); }
@@ -102,19 +106,20 @@
 }
 .prosperity {
   justify-self: start; margin-left: 54px; height: 24px; gap: 8px;
-  font: 500 var(--fs-sm)/1.4 var(--font-sans); cursor: help;
+  font: 500 var(--fs-md)/1.4 var(--font-sans); cursor: help;
 }
-.prosperity > small { letter-spacing: .08em; color: var(--muted); }
+.prosperity > small { letter-spacing: .04em; color: var(--muted); font-size: 15px; }
+.prosperity::after {
+  content: ""; width: 6px; height: 6px; margin: -3px 0 0 1px;
+  border: solid var(--brass); border-width: 0 1.5px 1.5px 0; transform: rotate(45deg);
+}
 #res-prosperity { font: 500 var(--fs-md)/1.2 var(--font-number); }
-.prosperity .store-note { top: 100%; left: -54px; }
-.prosperity .store-note small { color: var(--muted); }
-#daily-basis { font-size: var(--fs-sm); }
+.prosperity .store-note { top: 100%; left: -54px; padding: 16px 0; }
+#daily-basis { font-size: var(--fs-md); }
 #daily-city { margin-top: 5px; font-weight: 600; }
 #hud:has(.prosperity:is(:hover,:focus-visible)) #advisor-guide { display: none; }
-#mechanic-measures { display: flex; grid-column: 1; gap: 10px; }
-.citizens:has(#mechanic-measures:not([hidden])) { margin-left: 184px; justify-items: start; }
-.citizens:has(#mechanic-measures:not([hidden])) .resource { height: 24px; }
-.measure { font-size: var(--fs-sm); gap: 4px; }
+#mechanic-measures { display: flex; position: absolute; top: 44px; left: 0; gap: 6px; }
+.measure { font-size: var(--fs-md); gap: 3px; height: 20px; }
 .measure.realm { cursor: pointer; }
 .measure.realm:is(:hover,:focus-visible) { color: var(--gold); }
 .measure .resource-art, .measure .hud-svg { width: 16px; height: 16px; }
@@ -123,6 +128,7 @@
   padding-top: 6px; z-index: 2; isolation: isolate;
 }
 .citizens:is(.inspect-idle,.tab-idle) #idle-rail { display: grid; }
+#hud:has(.citizens:is(.inspect-idle,.tab-idle) #idle-rail:not([hidden])) #advisor-guide { display: none; }
 .idle-units {
   display: grid; grid-template-columns: 20px auto 30px; gap: 8px; height: 36px;
   padding-inline: 10px; white-space: nowrap; text-align: left;
@@ -133,7 +139,7 @@
 
 /* Shared centre line at y=32. Markers live outside the one-cell icon grid,
    even when both crown gauges and all three deputy marks are present. */
-.session-controls { grid-area: 1 / 7; display: flex; justify-self: end; gap: 4px; margin-right: -10px; }
+.session-controls { grid-area: 1 / 7; display: flex; justify-self: end; gap: 12px; margin-right: -10px; }
 .bar-button {
   display: grid; place-items: center; grid-template: 100% / 100%;
   position: relative; width: var(--tool); height: var(--tool); isolation: isolate;
@@ -142,7 +148,7 @@
 .bar-button:is(:hover,:focus-visible,[aria-expanded="true"]) { color: var(--gold); }
 .bar-button:not([aria-expanded="true"]):is(:hover,:focus-visible)::before {
   content: attr(aria-label); position: absolute; top: calc(100% + 4px);
-  padding-block: 3px; font-size: var(--fs-sm); color: var(--ink); white-space: nowrap;
+  padding-block: 3px; font-size: var(--fs-md); color: var(--ink); white-space: nowrap;
   pointer-events: none;
 }
 .bar-button:not([aria-expanded="true"]):is(:hover,:focus-visible)::after { inset: 26px -110px -48px; }

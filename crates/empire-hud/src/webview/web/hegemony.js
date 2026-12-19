@@ -1,5 +1,5 @@
 import { seal } from './heraldry.js';
-import { clock as clockOf } from './realm-parts.js';
+import { clock as clockOf, fmt } from './realm-parts.js';
 
 // Hegemony (TASK-256/259 HUD, main agent): the race to an economic or a diplomatic hegemony, made visible.
 // A chip beside the crown fills two hairlines with this seat's standing; a banner under the bar names the
@@ -101,6 +101,10 @@ export function createHegemony({ esc, send, onLayout }) {
 
   function renderBanner(rows, { t, gap, noCaravan, convened }) {
     const first = rows[0];
+    const urgent = first?.relation === 'enemy' && first.left <= 60 * TPS;
+    banner.dataset.urgent = String(urgent);
+    banner.dataset.final = String(urgent && first.left <= 15 * TPS);
+    if (urgent) banner.style.setProperty('--remaining', String(Math.max(0, first.left) / (60 * TPS)));
     if (!first && gap) {
       banner.hidden = false;
       banner.dataset.tone = '';
@@ -129,7 +133,6 @@ export function createHegemony({ esc, send, onLayout }) {
     }
     banner.hidden = false;
     banner.dataset.tone = first.relation;
-    banner.dataset.urgent = String(first.left <= 60 * TPS);
     const realm = state.diplomacy?.seats?.find(c => c.playerId === first.playerId);
     const crest = realm?.civId ?? state.diplomacy?.rivals?.find(c => c.playerId === first.playerId)?.civId
       ?? (first.playerId === state.playerId ? state.civId : undefined);
@@ -144,7 +147,7 @@ export function createHegemony({ esc, send, onLayout }) {
 
   // One line of the ledger: a label, a figure against its target, and a hairline meter.
   const meter = (label, have, need, unit = '') => `<div class="heg-line">
-      <span>${label}</span><b>${have.toLocaleString('zh-CN')}<i> / ${need.toLocaleString('zh-CN')}${unit}</i></b>
+      <span>${label}</span><b>${fmt(have)}<i>/${fmt(need)}${unit}</i></b>
       <span class="heg-meter" style="--fill:${share(have, need).toFixed(3)}"></span></div>`;
   // Each segment is one region. The tick can lie *inside* a segment.
   const cells = (held, total, need) => `<div class="heg-line">
@@ -206,7 +209,7 @@ export function createHegemony({ esc, send, onLayout }) {
     const guidance = gap ? '商路缺守。派兵到旗下，按 D 坚守。'
       : queued ? '商车短停，计时暂停。超过一秒会重新计时。'
       : s.routes < t.routes ? '选商车，右键其他地区的商驿或盟友市场。沿途各区都要控旗并留兵。'
-      : s.wealth < t.wealth ? `四项资源合计还差 ${(t.wealth - s.wealth).toLocaleString('zh-CN')}，留足库存。`
+      : s.wealth < t.wealth ? `四项资源合计还差 ${fmt(t.wealth - s.wealth)}，留足库存。`
       : '保持通商，支出后库存也要达标。';
     const economy = s.noCaravan
       ? `<div class="heg-route-head"><h3>${ROUTE.economy}</h3><span>无商车</span></div>

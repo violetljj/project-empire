@@ -185,7 +185,7 @@ export function createIndex({ send, esc, subjectIcon, costHtml, ages, roman, tps
     nav.innerHTML = ages.map((age, i) => {
       const n = grouped[i].filter(t => completed.has(t.id)).length;
       return `<button type="button" data-chapter="${age}" aria-pressed="${chapter === age}"${grouped[i].length ? '' : ' disabled'}>
-        <b>${roman[age]}</b>${esc(ageName(state, age))} <small>${n} / ${grouped[i].length}</small></button>`;
+        <b>${roman[age]}</b>${esc(ageName(state, age))} <small>${n}/${grouped[i].length}</small></button>`;
     }).join('');
     list.innerHTML = (site ? `<div class="book-entries">${rows.map(entry).join('')}</div>` : register(rows))
       || '本时代没有可查阅的科技。';

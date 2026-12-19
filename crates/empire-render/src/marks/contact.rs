@@ -1,6 +1,6 @@
-//! Selected feet follow the ground and the bridge surface, not a screen-space
-//! overlay. The command flash remains independent of simulation and pathfinding.
-use super::{WARM, on_ground};
+//! Selected feet follow the ground and the bridge surface. Only a short
+//! near-side glint survives occlusion, never a whole hoop over a roof.
+use super::{PlacementGizmos, WARM, on_ground};
 use bevy::prelude::*;
 use empire_client_core::BattlefieldMap;
 use std::sync::LazyLock;
@@ -15,18 +15,42 @@ pub(super) fn tint(map: &BattlefieldMap, owner: Option<i32>, count: usize, open:
         TEAM_COLOURS[s.color_index.max(0) as usize % TEAM_COLOURS.len()]
     });
     let c = tint.to_srgba();
-    // Keep enough of the seat colour to identify the army on pale stone.
-    // A light wash of ivory keeps even dark standards visible in shade.
-    let opacity = if count > 5 { 0.76 } else { 0.88 };
-    Color::srgba(
-        c.red * 0.51 + 0.49,
-        c.green * 0.51 + 0.48,
-        c.blue * 0.51 + 0.47,
-        opacity * (1.0 - 0.42 * open),
-    )
+    // Keep the seat hue through the filmic curve. The headroom on acquisition
+    // is deliberate: highlights roll off well before display white.
+    let opacity = if count > 5 { 0.92 } else { 0.98 };
+    let channel = |v: f32| (0.22 + v * 1.48 + 0.65 * open) * (1.0 + open);
+    Color::linear_rgba(channel(c.red), channel(c.green), channel(c.blue), opacity)
 }
 
-pub(super) fn ring(ink: &mut Gizmos<Footmarks>, map: &BattlefieldMap, at: Vec2, radius: f32, tint: Color) {
+#[derive(Clone, Copy)]
+pub(super) struct Rim {
+    width: f32,
+    near: Vec2,
+}
+
+impl Rim {
+    pub(super) fn new(view: Option<(&GlobalTransform, &Camera, &Projection)>) -> Self {
+        // A dark keyline about one pixel outside the lit stroke, even at close zoom.
+        let mut rim = Self { width: 0.045, near: Vec2::Y };
+        if let Some((transform, camera, lens)) = view {
+            rim.near = transform.back().xz().normalize_or(Vec2::Y);
+            if let Projection::Orthographic(ortho) = lens && let Some(size) = camera.physical_viewport_size() {
+                rim.width = (1.38 * ortho.area.height() / size.y.max(1) as f32).min(0.10);
+            }
+        }
+        rim
+    }
+}
+
+pub(super) fn ring(
+    ink: &mut Gizmos<Footmarks>,
+    glints: &mut Gizmos<PlacementGizmos>,
+    map: &BattlefieldMap,
+    at: Vec2,
+    radius: f32,
+    rim: Rim,
+    tint: Color,
+) {
     // Use a tangent plane for the small footprint. Four terrain taps, not
     // one per segment. A river bank cannot tip the ring off a bridge deck.
     static RIM: LazyLock<[Vec2; 21]> =
@@ -39,17 +63,25 @@ pub(super) fn ring(ink: &mut Gizmos<Footmarks>, map: &BattlefieldMap, at: Vec2, 
         (0.5 * rise).clamp(-0.38 * radius, 0.38 * radius)
     };
     let tilt = Vec2::new(slope(Vec2::X), slope(Vec2::Y));
-    ink.linestrip(
-        RIM.iter()
-            .map(|&p| base + Vec3::new(p.x * radius, tilt.dot(p), p.y * radius)),
-        tint,
-    );
+    let point = |p: Vec2| base + Vec3::new(p.x * radius, tilt.dot(p), p.y * radius);
+    let outer = 1. + rim.width / radius;
+    ink.linestrip(RIM.iter().map(|&p| point(p * outer)), Color::srgba(0.025, 0.052, 0.081, 0.68));
+    ink.linestrip(RIM.iter().copied().map(point), tint);
+    // The five points of this crescent use the same footprint and slope.
+    // Fade the two ends into the depth-tested ring instead of two hard cuts.
+    let [r, g, b, _] = tint.to_linear().to_f32_array();
+    let light = Color::linear_rgba(r * 1.6, g * 1.8, b * 2., 0.95);
+    let tip = light.with_alpha(0.);
+    let arc = [18, 19, 0, 1, 2].map(|i| point(rim.near.rotate(RIM[i])));
+    glints.line_gradient(arc[0], arc[1], tip, light);
+    glints.linestrip([arc[1], arc[2], arc[3]], light);
+    glints.line_gradient(arc[3], arc[4], light, tip);
 }
 
 /// Origin, plot radius and flag, in tiles.
 pub(super) type Rally = (Vec2, f32, Vec2);
 pub(super) type RallyView<'w, 's> = (
-    Query<'w, 's, &'static GlobalTransform, With<Camera3d>>,
+    Query<'w, 's, (&'static GlobalTransform, &'static Camera, &'static Projection), With<Camera3d>>,
     Local<'s, Vec<Rally>>,
 );
 

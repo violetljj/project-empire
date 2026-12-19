@@ -4,7 +4,16 @@
   --street-span: clamp(420px, var(--street-lots, 11) * var(--site-width), var(--rank-width));
   left: calc(var(--gutter) + var(--street-span) / 2);
 }
-#command-panel.settlement { align-items: center; }
+/* The category strip belongs immediately above the roofs. Overlay the
+   heading and the grid on one track so a taller stack of extra orders can
+   grow above both without moving the roofline or intercepting a tab. */
+#command-panel.settlement {
+  --street-height: 66px; --tabs-height: 40px;
+  display: grid; place-items: end center; bottom: calc(var(--datum) - 6px);
+}
+.settlement > :is(.command-heading, #command-grid) { grid-area: 1 / 1; min-width: 0; }
+.settlement .command-heading { margin-bottom: var(--street-height); z-index: 1; }
+.settlement:has(#vil-build-tabs:not([hidden])) .command-ranks { margin-bottom: var(--tabs-height); }
 #command-panel.settlement.stacked .command-ranks {
   padding: 0 0 7px; max-height: 154px; gap: 8px 12px;
 }
@@ -23,7 +32,7 @@
 .stacked .cmd-btn[data-id*="/buy/"] + .cmd-btn[data-id*="/sell/"] { margin-left: 20px; }
 .cityline {
   display: flex; align-items: end;
-  max-width: 100%; width: max-content; height: 66px;
+  max-width: 100%; width: max-content; height: var(--street-height);
   position: relative; padding: 0 0 5px;
 }
 .cityline::after {
@@ -54,17 +63,21 @@
   color: var(--muted);
 }
 #vil-build-tabs {
-  display: flex; justify-content: center; gap: 10px;
-  height: 38px; margin-top: 2px;
+  display: flex; align-items: center; justify-content: center; gap: 6px;
+  height: var(--tabs-height);
+}
+.street-title {
+  color: var(--ink); font-weight: 600; letter-spacing: .12em;
+  padding-right: 14px; margin-right: 6px; border-right: 1px solid var(--brass);
+  line-height: 1.15; white-space: nowrap;
 }
 .cmd-seg-btn {
-  position: relative; height: 36px; padding-inline: 14px; min-width: 76px;
+  position: relative; height: 36px; min-width: 64px;
   color: var(--muted); font-size: var(--fs-md); font-weight: 500; letter-spacing: .12em; text-indent: .12em;
 }
 .cmd-seg-btn[aria-pressed=true] { font-weight: 600; color: var(--gold); }
-.cmd-seg-btn[aria-pressed=true]::before, .cmd-seg-btn[aria-pressed=true]::after {
-  content: ""; position: absolute; left: 8px; width: 4px; height: 4px;
-  rotate: 45deg; background: var(--gold); box-shadow: 0 1px 1px var(--night);
+.cmd-seg-btn[aria-pressed=true]::after {
+  content: ""; position: absolute; bottom: 2px; width: 28px; height: 2px;
+  background: var(--gold); box-shadow: 0 1px 1px var(--night);
 }
-.cmd-seg-btn[aria-pressed=true]::after { left: auto; right: 8px; }
 .cmd-seg-btn:is(:hover,:focus-visible) { color: var(--bright); }

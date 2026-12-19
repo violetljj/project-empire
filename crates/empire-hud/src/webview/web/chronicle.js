@@ -1,5 +1,6 @@
 // The last page of a campaign. The host owns the result and the totals; there
 // is no invented score, rank, comparison to hidden opponents or animated counter.
+import { fmt } from './realm-parts.js';
 import { civName } from './court.js';
 
 const REASON = {
@@ -26,7 +27,6 @@ const REASON = {
 };
 
 const RESOURCES = [['food', '食物'], ['wood', '木材'], ['gold', '黄金'], ['stone', '石材']];
-const figures = new Intl.NumberFormat('zh-CN');
 const pad = n => String(n).padStart(2, '0');
 function elapsed(ticks, tps) {
   const seconds = Math.floor(ticks / tps);
@@ -70,7 +70,7 @@ export function createChronicle({ put, putHtml, onOrder, tps, onLayout }) {
     lastTotals = key;
     const total = amounts.every(Number.isFinite) ? amounts.reduce((a, b) => a + b, 0) : null;
     const cell = (name, n, attrs = '') => !Number.isFinite(n) ? '' :
-      `<div${attrs}><dt>${name}</dt><dd>${figures.format(n)}</dd></div>`;
+      `<div${attrs}><dt>${name}</dt><dd>${fmt(n)}</dd></div>`;
     stats.classList.toggle('with-harvest', total !== null);
     putHtml(ledger, cell('采集总量', total, ' class="chronicle-amount" tabindex="0" aria-describedby="chronicle-stores"')
       + cell('训练单位', summary?.unitsTrained) + cell('阵亡单位', summary?.unitsLost)

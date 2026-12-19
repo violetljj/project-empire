@@ -24,7 +24,7 @@ impl Plugin for FogPlugin {
         if super::scene() == super::Scene::Battlefield {
             // The very last terrain vertices meet this low, cool ambient value.
             // No full-screen pass or geometry outside the playable board.
-            app.insert_resource(ClearColor(Color::linear_rgb(0.017, 0.022, 0.024)))
+            app.insert_resource(ClearColor(Color::linear_rgb(0.009, 0.014, 0.021)))
                 .add_systems(Update, ease_fog);
         }
     }

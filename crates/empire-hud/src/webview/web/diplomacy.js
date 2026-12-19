@@ -8,12 +8,11 @@
 // Out: {type:'action', actionId} and {type:'jump', x, y} in tiles.
 
 import { embassy } from './embassy.js';
-import { clock } from './realm-parts.js';
+import { clock, fmt } from './realm-parts.js';
 
 const TPS = 20;
 const TRUCE_MINUTES = 8;
 const OFFER_SECONDS = 30;   // GDD §1.1: terms lapse after 30 s
-const fmt = n => Number(n ?? 0).toLocaleString('zh-CN');
 /** Held by force: someone controls it, someone else holds the title. */
 export const occupied = g => g.ownerPlayerId != null && g.controllerPlayerId != null && g.ownerPlayerId !== g.controllerPlayerId;
 const share = g => Math.round((g.occupiedValuePermille ?? 1000) / 10);
@@ -65,7 +64,7 @@ export function createDiplomacy({ esc, send, crest, onLayout }) {
   }
   function body(o) {
     switch (o.kind) {
-      case 'peace': return `双方停战 ${TRUCE_MINUTES} 分钟，期内不能再次宣战。`;
+      case 'peace': return `议和后双方停战 ${TRUCE_MINUTES} 分钟，期间不能再次宣战。`;
       case 'vassalage': return o.theyYield ? `对方与我结盟、随我征伐，收入的 ${o.ratePct ?? 15}% 上缴我方。`
         : `我方成为对方藩属，随其征伐，收入的 ${o.ratePct ?? 15}% 上缴对方。`;
       default: return o.theyYield ? '对方势力就此灭亡，其库存归我。' : '我方势力就此灭亡，对局以失败结束。';
@@ -106,7 +105,7 @@ export function createDiplomacy({ esc, send, crest, onLayout }) {
       const who = dip().rivals.find(r => r.playerId === o.from)?.civ ?? '他国';
       card.dataset.tone = o.theyYield ? 'favour' : 'threat';
       // The lit answer is the one that keeps our standing: accept a yielding rival, refuse a threat.
-      const [yes, no] = o.theyYield ? ['接受', '拒绝'] : ['屈从', '断然拒绝'];
+      const [yes, no] = o.theyYield ? ['接受', '拒绝'] : [o.kind === 'surrender' ? '确认投降' : '屈从', '断然拒绝'];
       // Never put an answer button under the cursor as a new offer arrives.
       // Replacing the disclosure also seals a second offer after answering the first.
       card.innerHTML = `<details>

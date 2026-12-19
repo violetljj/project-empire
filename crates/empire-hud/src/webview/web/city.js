@@ -9,6 +9,7 @@
 //   workers/<buildingId>/priority/<low|normal|high>
 // Without them the rows are read-only.
 
+import { ageName } from './court.js';
 import { cityAdvice, housingStatus } from './city-advice.js';
 
 const NEED_ZH = { food: '缺粮', market: '离市场太远', protection: '没有防护' };
@@ -29,6 +30,14 @@ export function createCity({ hudIcon, esc, put, putHtml, send, chooseAdvancement
     const value = Math.round(state.prosperity / 10);
     put($('res-prosperity'), `${value}%`);
     cell.dataset.tone = value >= 70 ? 'high' : value >= 40 ? 'mid' : 'low';
+    const progress = state.mechanics?.ageProgress;
+    const credit = progress?.sources.find(source => source.kind === 'prosperity');
+    const usesProsperity = state.civMechanics?.ageProgress?.transitions.some(stage =>
+      stage.sources.some(source => source.kind === 'prosperity'));
+    put($('daily-effect'), credit
+      ? `晋升${ageName(state, progress.targetAge)}：繁荣贡献 ${credit.points} 点，总进度 ${progress.current}/${progress.threshold}。`
+      : usesProsperity && !progress ? '本国以繁荣度推进晋升，现已到达最高时代。'
+      : '改善供粮和住宅防护可提高繁荣度。本阶段晋升不按繁荣度计分。');
     const c = state.residentCounts;
     const housing = c && state.workforceTarget != null ? housingStatus(state) : null;
     const census = housing ? `居民 ${housing.people}　用工目标 ${state.workforceTarget}` : '';

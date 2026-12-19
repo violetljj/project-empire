@@ -1,6 +1,10 @@
 /* Multi-selection owns the two rows under the shared heading. Scrolling is
    confined to the names; a transient explanation never takes a sixth row. */
 #selection-panel:has(#sel-grid:not([hidden])) { overflow: visible; }
+#selection-panel:has(#sel-grid:not([hidden])) .selection-heading {
+  justify-content: flex-start; align-items: baseline; gap: 16px;
+}
+#sel-sub.roster-summary { font-size: var(--fs-md); }
 #selection-panel:has(#sel-grid:not([hidden])) > :is(#sel-inspector, #sel-queue) { display: none; }
 #sel-grid {
   grid-row: 2 / -1; min-width: 0; min-height: 0;
@@ -57,7 +61,7 @@
 .roster-fill { gap: 4px; font-size: var(--fs-sm); white-space: nowrap; }
 .roster-fill[aria-disabled="false"] { color: var(--brass); }
 .roster-fill[aria-disabled="true"] { color: var(--dim); cursor: help; }
-.roster-fill kbd { font-size: var(--fs-xs); }
+.roster-fill kbd { font-size: inherit; }
 .roster-fill kbd:empty { display: none; }
 .roster-locate { grid-column: 3; color: var(--muted); }
 .roster-locate .hud-svg { width: 16px; height: 16px; }
@@ -88,26 +92,32 @@
 
 /* A short rank: keep a column under the same cursor through injury, orders
    and reinforcement. Only the portrait and its caption narrow the selection. */
-#selection-panel:has(> #sel-grid.lineup:not([hidden])) { height: 144px; }
+#selection-panel:has(> #sel-grid.lineup:not([hidden])) {
+  /* 36 heading + 62 effigy and health. Preserve a separate 24px for
+     contextual reinforcement and locate below the common captions. */
+  height: calc(98px + var(--caption-height) + 24px);
+  bottom: calc(var(--datum) - var(--caption-height) - 24px);
+}
 #selection-panel:has(> #sel-grid.lineup:not([hidden])) #sel-title {
   min-width: 0; font-size: var(--fs-xl); overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
 .lineup #roster-rows { display: flex; }
 .lineup .roster-row {
   flex: 0 0 80px; height: 100%;
-  grid-template: "unit unit" 84px "fill locate" 24px / 52px 28px;
+  grid-template: "unit unit" 1fr "fill locate" 24px / 52px 28px;
 }
 .lineup .roster-identity {
-  grid-area: unit; grid-template: "face" 58px "hp" 4px "label" 22px / 100%;
+  grid-area: unit; grid-template: "face" 58px "hp" 4px "label" var(--caption-height) / 100%;
   justify-items: center;
 }
 .lineup .roster-face { width: 50px; height: 50px; align-self: end; }
 .lineup .roster-hp { position: relative; width: 46px; height: 4px; }
 .lineup .roster-hp:has(i:nth-child(9)) { gap: 1px; }
 .lineup .roster-label {
-  display: flex; grid-area: label; align-items: baseline; gap: 6px; align-self: end;
-  color: var(--muted); font-size: var(--fs-sm); line-height: 18px;
+  display: flex; grid-area: label; align-items: baseline; gap: 5px; align-self: center;
+  color: var(--ink); font-size: var(--fs-md); line-height: 1.3;
 }
+.lineup .roster-name { font-size: inherit; }
 .lineup :is(.roster-type, .roster-state, .roster-count:empty) { display: none; }
 .lineup .roster-row:is(:hover, :has(:focus-visible)) :is(.roster-face, .roster-label) { color: var(--gold); }
 .lineup .roster-row:has(.vacant) .roster-count, .lineup .roster-row.at-risk .roster-label { color: var(--alert); }

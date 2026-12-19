@@ -98,7 +98,7 @@ export function createRealm({ esc, send, icon, crest, onLayout }) {
     show(cells.arms, m?.chain, c => [fmt(c.arms), `甲械：库存 ${fmt(c.arms)}，已出炉 ${fmt(c.produced)}`]);
     show(cells.wards, m?.wards, w => {
       const done = w.filter(x => x.combinations.some(c => c.matchedTags.length === c.requiredTags.length)).length;
-      return [`${done}<small> / ${w.length}</small>`, `成坊 ${done} 个，共 ${w.length} 坊`];
+      return [`${done}<small>/${w.length}</small>`, `成坊 ${done} 个，共 ${w.length} 坊`];
     });
     show(cells.sun, m?.solarPhase, p => [`${PHASE_ZH[p.id] ?? esc(p.id)}<small> ${clock(p.remainingTicks)}</small>`, `日相：${PHASE_ZH[p.id] ?? p.id}，${clock(p.remainingTicks)} 后转相`]);
     if (m?.solarPhase) cells.sun.closest('.resource').dataset.phase = m.solarPhase.id;

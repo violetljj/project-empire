@@ -24,7 +24,9 @@ export function createStock({ resources, hudIcon, put }) {
       const known = deposits != null && elapsed > 0;
       const kind = !known ? 'pending' : full ? 'minute' : 'partial';
       if (cell.dataset.interval !== kind) cell.dataset.interval = kind;
-      put(rate, known ? `+${deposits}/${full ? '分' : elapsed + '秒'}` : '—/分');
+      // All four totals share the sampling interval printed in the open note.
+      // Repeating it under each stock crowds out the workers on short samples.
+      put(rate, known ? `+${deposits}` : '—');
       put(count, workers == null ? '—' : String(workers));
       put(crew, `${workers ?? '—'} 人`);
       put(total, known ? '+' + deposits : '—');

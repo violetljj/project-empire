@@ -148,7 +148,7 @@ function renderTopBar(previous) {
     if (!previous || previous.resources?.[k] !== r[k]) put($(`res-${k}`), String(r[k] ?? 0));
   }
   renderStock(state);
-  put($('res-pop'), `${state.population} / ${state.populationCap}`);
+  put($('res-pop'), `${state.population}/${state.populationCap}`);
   const remaining = state.populationCap - state.population;
   const pop = $('res-pop').closest('.population');
   pop.classList.toggle('capped', remaining <= 0);
@@ -400,7 +400,7 @@ function renderAgeChooser() {
   const progress = state.mechanics?.ageProgress;
   const measure = progress?.sources?.length === 1 && progress.sources[0].kind === 'prosperity' ? '繁荣度' : '晋升进度';
   const requirement = price ? `<span>晋升费用</span>${price}${shortfall(ages[0].cost)}`
-    : progress?.targetAge === target ? `<span>${measure}</span><b>${progress.current} / ${progress.threshold}</b>` : '';
+    : progress?.targetAge === target ? `<span>${measure}</span><b>${progress.current}/${progress.threshold}</b>` : '';
   const action = (a, text) => `<button type="button" class="age-act${a.id.endsWith('/landmark') ? ' landmark' : ''}" data-id="${esc(a.id)}"${a.enabled ? '' : ' aria-disabled="true"'}>${esc(text)}</button>`;
   const branches = ages.filter(a => !a.id.endsWith('/landmark')).map(a => {
     const landmark = ages.find(l => l.id === a.id + '/landmark');
@@ -465,7 +465,7 @@ function showTip(button) {
   const changed = putHtml(tooltip, content);
   if (!changed && !moved) return;
   tooltip.classList.remove('hidden');
-  // With a selection, the category row can sit below the street instead of above it.
+  // Clear the category row above the street and any taller stack of orders.
   placeAbove(tooltip, button, button.closest('.order-fan') ?? card, $('vil-build-tabs'));
 }
 function blockedOrder(action) {
@@ -474,7 +474,7 @@ function blockedOrder(action) {
   const note = state.orderNotes?.[action.id];
   const progress = action.id === 'age' && state.mechanics?.ageProgress;
   const reason = progress && progress.current < progress.threshold
-    ? `晋升进度 ${progress.current} / ${progress.threshold}` : note;
+    ? `晋升进度 ${progress.current}/${progress.threshold}` : note;
   const requirement = reason && `<span class="age-short">${esc(reason)}</span>`;
   return [requirement, shortfall(action.cost)].filter(Boolean).join('　') || '暂不可用';
 }

@@ -5,7 +5,7 @@
 //     places = state.places (entity id → [x, y] tiles). Rows that can jump carry data-jump="x,y".
 
 const TICKS = 20;
-export const fmt = n => Number(n ?? 0).toLocaleString('zh-CN');
+export const fmt = n => String(Number(n ?? 0));
 export const clock = ticks => { const s = Math.max(0, Math.ceil(ticks / TICKS)); return `${String(Math.floor(s / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`; };
 const pct = bps => `${bps > 0 ? '+' : ''}${Math.round(bps / 100)}%`;
 const RES = { food: '食', wood: '木', gold: '金', stone: '石' };
@@ -49,10 +49,10 @@ export function createParts({ esc, names }) {
     const officials = m.officials ?? [];
     const tax = officials.reduce((n, o) => n + o.taxCollected, 0);
     const levy = `每 ${clock(rule.taxIntervalTicks)} 收税 · 每座建筑 ${rule.taxPerBuilding} 金，每组另加 ${rule.taxPerCombination} 金`;
-    return `<section class="rl-sec${lead ? ' lead' : ''}">${head('坊区', `成坊 <b>${done}</b> / ${list.length}`)}
+    return `<section class="rl-sec${lead ? ' lead' : ''}">${head('坊区', `成坊 <b>${done}</b>/${list.length}`)}
       ${map || `<p class="rl-quiet">还没有坊。在同一个 ${size} 格方块内凑齐下面任一组建筑，即可成坊。</p>`}
       <ul class="rl-legend">${legend}</ul>
-      <p class="rl-line">官吏在岗 <b>${officials.filter(o => o.targetEntityId != null).length} / ${officials.length}</b>　累计收税 <b>${fmt(tax)}</b> 金${officials.length ? '' : ' · 先训练官吏'}</p>
+      <p class="rl-line">官吏在岗 <b>${officials.filter(o => o.targetEntityId != null).length}/${officials.length}</b>　累计收税 <b>${fmt(tax)}</b> 金${officials.length ? '' : ' · 先训练官吏'}</p>
       <p class="rl-foot">${levy}</p></section>`;
   }
 
@@ -188,8 +188,8 @@ export function createParts({ esc, names }) {
     const hot = c.foundries.filter(f => FOUNDRY[f.status]?.[1] === 'ok').length;
     const tone = (ok, all) => !all ? 'stop' : ok === all ? 'ok' : ok ? 'warn' : 'stop';
     const stations = [['矿场', `${fmt(rails.reduce((n, x) => n + x.cargo, 0))} 在途`, tone(running, rails.length)],
-      ['木轨', `${running} / ${rails.length} 在跑`, tone(running, rails.length)],
-      ['炉坊', `${hot} / ${c.foundries.length} 开炉`, tone(hot, c.foundries.length)],
+      ['木轨', `${running}/${rails.length} 在跑`, tone(running, rails.length)],
+      ['炉坊', `${hot}/${c.foundries.length} 开炉`, tone(hot, c.foundries.length)],
       ['军械坊', `${fmt(c.arms)} 甲械`, c.arms > 0 ? 'ok' : 'warn']];
     const line = stations.map(([label, figure, t]) => `<li data-tone="${t}"><i></i><span>${label}</span><b>${figure}</b></li>`).join('');
     const furnaces = c.foundries.map(f => `<li><button type="button"${jump(places, f.entityId)}><span>炉坊</span>

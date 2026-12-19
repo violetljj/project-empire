@@ -111,7 +111,7 @@ export function createRoster({ hudIcon, portrait, nameOf, esc, put, putHtml, sen
     const crit = items.filter(low).length;
     const progress = items.filter(e => e.buildPermille < 1000).length;
     const identity = row.querySelector('.roster-identity');
-    const quantity = regiment ? `${count} / ${size}` : `× ${count}`;
+    const quantity = regiment ? `${count}/${size}` : `× ${count}`;
     const lineup = grid.classList.contains('lineup');
     const index = lineup ? Number(row.dataset.index) + 1 : g.number;
     const number = index ? index + (regiment ? ' 队' : ' 组') : '';
