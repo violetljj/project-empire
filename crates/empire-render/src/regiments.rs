@@ -2,7 +2,7 @@
 //!
 //! A regiment reads as one body, in the same viewfinder language as the other marks:
 //! - **Colours**: one field standard on the back of a living, visible bearer, carried in the town breeze.
-//! - **Frame**: a selected regiment wears four corner brackets around its members, turned to its facing,
+//! - **Frame**: a singly selected regiment wears four corner brackets around its members, turned to its facing,
 //!   with a small notch on the front edge. Hover shows the same at half strength, red for the enemy.
 //! - **Line and colours**: broken rims follow visible ranks. The simulation, not a
 //!   local casualty estimate, commands the flag to waver, withdraw or fall low.
@@ -346,10 +346,12 @@ fn draw_one(
     let selected = regiment.members.iter().any(|&id| marks.selected.binary_search(&(id as u32)).is_ok());
     let hovered = marks.hovered.is_some_and(|id| regiment.members.contains(&(id as i32)));
     let notch = !matches!(regiment.state, RegimentState::Braced | RegimentState::Routing);
-    if selected {
-        brackets(gizmos, frame.field, &body, tint, notch);
-    } else if hovered {
-        brackets(gizmos, frame.field, &body, tint.with_alpha(0.5), notch);
+    // Overlapping company boxes read like a dashed route through the town.
+    // In a mass selection retain the bracket only on the inspected company.
+    let one = selected && marks.selected.len() <= regiment.members.len()
+        && marks.selected.iter().all(|&id| regiment.members.contains(&(id as i32)));
+    if one || hovered {
+        brackets(gizmos, frame.field, &body, tint.with_alpha(if one { 0.68 } else { 0.48 }), notch);
     }
     let strength = if selected || hovered { 0.92 } else { 0.67 };
     fronts::draw(gizmos, frame, regiment, ranks, &body, bearer, tint.with_alpha(strength));

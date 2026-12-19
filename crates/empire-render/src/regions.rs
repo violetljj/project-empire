@@ -1,40 +1,43 @@
-//! Region borders on the battlefield ground (TASK-249 segment 3).
-//!
-//! Each region of the map's territory wears a soft band along the inside of its border: a crisp line at
-//! the edge, fading over half a tile into the region. A held region's band takes its owner's team colour;
-//! an unheld one a faint warm white, so two realms meeting show both colours side by side and a contested
-//! frontier reads at a glance. The bands are ordinary scenery for the fog (`fog_material.rs`), so they
-//! dim and vanish with the ground under them. Owners come from the host's region views and are only
-//! re-tinted when they change.
-//!
-//! An occupation (control without title, GDD §0.6) shows as a border in two colours: the band is built
-//! as two halves of alternating tile-long dashes, one in the holder's colour and one in the title
-//! holder's, as the minimap hatches the region and the region panel stripes its edge. While control and
-//! title agree, both halves wear the same colour and the band reads as one.
-use std::sync::Arc;
-
-use bevy::asset::RenderAssetUsages;
-use bevy::mesh::{Indices, PrimitiveTopology};
+//! Shared, rounded boundaries. Each region owns the inward stroke on its
+//! side. Control is the spine; title tints the softer outer edge.
+//! The mesh is static; only a change in the seat's published intelligence
+//! can change its ink. An unknown realm is not an unheld realm.
+use bevy::light::NotShadowCaster;
 use bevy::prelude::*;
 use empire_client_core::{BattlefieldMap, HostRuntime};
-use empire_contracts::map::MapDocument;
+use empire_contracts::generated::RegionView;
 
-use super::battlefield::ground_height;
-use super::fog_material::FoggedMaterial;
+use super::fog::FogImage;
+use super::fog_material::{FogExtension, FogParams, FoggedMaterial};
 use super::lab::TEAM_COLOURS;
 
-/// The band: a bright edge, a short shoulder, then a fade to nothing half a tile in.
-const PROFILE: [(f32, f32); 3] = [(0.0, 0.85), (0.07, 0.45), (0.5, 0.0)];
-/// Bands ride just above the ground; the depth bias keeps the terrain from cutting them.
-const LIFT: f32 = 0.05;
-const UNHELD: Color = Color::srgba(0.953, 0.918, 0.835, 0.32);
+mod contour;
+
+const UNHELD: Color = Color::srgba(0.953, 0.918, 0.835, 0.35);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Ink {
+    seat: Option<i32>,
+    warning: bool,
+}
+
+fn ink(report: Option<&RegionView>, title: bool) -> Option<Ink> {
+    let region = report?;
+    let seat = if title {
+        region.owner_player_id.or(region.controller_player_id)
+    } else {
+        region.controller_player_id.or(region.owner_player_id)
+    };
+    // The capture report is withheld when a participant is out of sight.
+    let warning = title && region.capture.as_ref().is_some_and(|c| c.contested);
+    Some(Ink { seat, warning })
+}
 
 #[derive(Component)]
 struct RegionBand {
     index: usize,
-    /// Even tile edges carry the holder's colour, odd ones the title holder's.
     title: bool,
-    seat: Option<i32>,
+    shown: Option<Ink>,
 }
 
 pub struct RegionsPlugin;
@@ -47,147 +50,139 @@ impl Plugin for RegionsPlugin {
     }
 }
 
-/// Builds one band mesh per region whenever a new map arrives.
 fn spawn_bands(
     mut commands: Commands,
     field: Option<Res<BattlefieldMap>>,
+    fog: Option<Res<FogImage>>,
     previous: Query<Entity, With<RegionBand>>,
     mut meshes: ResMut<Assets<Mesh>>,
-    mut materials: ResMut<Assets<StandardMaterial>>,
-    mut built_for: Local<Option<usize>>,
+    mut materials: ResMut<Assets<FoggedMaterial>>,
 ) {
-    let Some(field) = field else { return };
-    let key = Arc::as_ptr(&field.document) as usize;
-    if *built_for == Some(key) {
+    let (Some(field), Some(fog)) = (field, fog) else {
+        return;
+    };
+    if !field.is_changed() && !fog.is_changed() {
         return;
     }
-    *built_for = Some(key);
     for entity in &previous {
         commands.entity(entity).despawn();
     }
     let map = &field.document;
-    let Some(territory) = map.territory.as_ref() else { return };
-    for (index, title) in (0..territory.regions.len()).flat_map(|index| [(index, false), (index, true)]) {
-        let Some(mesh) = band_mesh(map, &territory.tile_region_indices, index, title) else { continue };
+    let Some(territory) = map.territory.as_ref() else {
+        return;
+    };
+    let bands = contour::bands(map, &territory.tile_region_indices, territory.regions.len());
+    for (slot, mesh) in bands.into_iter().enumerate() {
+        let Some(mesh) = mesh else { continue };
         commands.spawn((
-            RegionBand { index, title, seat: None },
+            RegionBand {
+                index: slot / 2,
+                title: slot % 2 == 1,
+                shown: None,
+            },
             Mesh3d(meshes.add(mesh)),
-            MeshMaterial3d(materials.add(StandardMaterial {
-                base_color: UNHELD,
-                unlit: true,
-                alpha_mode: AlphaMode::Blend,
-                cull_mode: None,
-                depth_bias: 40.0,
-                ..default()
+            MeshMaterial3d(materials.add(FoggedMaterial {
+                base: StandardMaterial {
+                    base_color: UNHELD,
+                    unlit: true,
+                    alpha_mode: AlphaMode::Blend,
+                    cull_mode: None,
+                    depth_bias: 40.0,
+                    ..default()
+                },
+                extension: FogExtension {
+                    params: FogParams {
+                        map: Vec4::new(map.width as f32, map.height as f32, 2., 0.),
+                        cut: Vec4::ZERO,
+                    },
+                    fog: fog.0.clone(),
+                },
             })),
+            NotShadowCaster,
+            Visibility::Hidden,
             Transform::default(),
         ));
     }
 }
 
-/// Re-tints a band when its region changes hands. The fog swap may already have replaced the standard
-/// material with its fogged copy, so both are handled.
-type Bands<'w, 's> = Query<
-    'w,
-    's,
-    (&'static mut RegionBand, Option<&'static MeshMaterial3d<StandardMaterial>>, Option<&'static MeshMaterial3d<FoggedMaterial>>),
->;
-
 fn tint_bands(
     runtime: Option<Res<HostRuntime>>,
     field: Option<Res<BattlefieldMap>>,
-    mut bands: Bands,
-    mut standard: ResMut<Assets<StandardMaterial>>,
-    mut fogged: ResMut<Assets<FoggedMaterial>>,
+    mut bands: Query<(
+        &mut RegionBand,
+        &MeshMaterial3d<FoggedMaterial>,
+        &mut Visibility,
+    )>,
+    mut materials: ResMut<Assets<FoggedMaterial>>,
 ) {
-    let (Some(runtime), Some(field)) = (runtime, field) else { return };
-    let Some(territory) = field.document.territory.as_ref() else { return };
+    let (Some(runtime), Some(field)) = (runtime, field) else {
+        return;
+    };
+    let Some(territory) = field.document.territory.as_ref() else {
+        return;
+    };
     let sample = runtime.sample_view();
-    let Some(regions) = sample.current.regions.as_ref() else { return };
-    for (mut band, plain, fog) in &mut bands {
-        let Some(id) = territory.regions.get(band.index).map(|r| r.id.as_str()) else { continue };
-        let seat = regions.iter().find(|r| r.id == id).and_then(|r| {
-            let (holder, title) = (r.controller_player_id.or(r.owner_player_id), r.owner_player_id.or(r.controller_player_id));
-            if band.title { title } else { holder }
-        });
-        if seat == band.seat {
+    let regions = sample.current.regions.as_deref().unwrap_or_default();
+    for (mut band, handle, mut visible) in &mut bands {
+        let id = territory.regions[band.index].id.as_str();
+        let next = ink(regions.iter().find(|r| r.id == id), band.title);
+        if next == band.shown {
             continue;
         }
-        let colour = seat
-            .and_then(|owner| field.seats.iter().find(|s| s.player_id == owner))
-            .map_or(UNHELD, |seat| TEAM_COLOURS[seat.color_index.max(0) as usize % TEAM_COLOURS.len()]);
-        let tinted = match (plain, fog) {
-            (Some(material), _) => standard.get_mut(&material.0).map(|mut m| m.base_color = colour).is_some(),
-            (_, Some(material)) => fogged.get_mut(&material.0).map(|mut m| m.base.base_color = colour).is_some(),
-            _ => false,
+        let Some(value) = next else {
+            *visible = Visibility::Hidden;
+            band.shown = None;
+            continue;
         };
-        if tinted {
-            band.seat = seat;
-        }
+        let Some(mut material) = materials.get_mut(handle.id()) else {
+            continue;
+        };
+        material.base.base_color = value
+            .seat
+            .and_then(|owner| field.seats.iter().find(|s| s.player_id == owner))
+            .map_or(UNHELD, |s| {
+                TEAM_COLOURS[s.color_index.max(0) as usize % TEAM_COLOURS.len()]
+            });
+        material.extension.params.map.w = f32::from(value.warning);
+        *visible = Visibility::Inherited;
+        band.shown = next;
     }
 }
 
-/// Every tile edge between this region and another, as a band reaching into this region. Edges are cut
-/// at their midpoint so the band's vertices sit on the ground mesh's half-tile grid. `odd` picks the half
-/// of the edges whose tile has odd `x + y`, so neighbouring edges along a border fall in different halves.
-fn band_mesh(map: &MapDocument, regions: &[i32], index: usize, odd: bool) -> Option<Mesh> {
-    let (w, h) = (map.width, map.height);
-    let at = |x: i32, y: i32| {
-        if !(0..w).contains(&x) || !(0..h).contains(&y) {
-            return None;
-        }
-        regions.get((y * w + x) as usize).copied()
+#[test]
+fn missing_intelligence_does_not_paint_a_neutral_or_contested_border() {
+    use empire_contracts::generated::{RegionViewCapture, Vec2i};
+
+    assert_eq!(ink(None, false), None);
+    let mut report = RegionView {
+        id: "r".into(),
+        name: String::new(),
+        capture_tile: Vec2i { x: 0, y: 0 },
+        values: vec![],
+        owner_player_id: Some(1),
+        controller_player_id: Some(2),
+        occupied_value_permille: Some(500),
+        capture: None,
     };
-    let Ok(me) = i32::try_from(index) else { return None };
-    let mut positions: Vec<[f32; 3]> = Vec::new();
-    let mut colours: Vec<[f32; 4]> = Vec::new();
-    let mut indices: Vec<u32> = Vec::new();
-    for y in 0..h {
-        for x in 0..w {
-            if at(x, y) != Some(me) || ((x + y) & 1 == 1) != odd {
-                continue;
-            }
-            // Each side: the neighbour across it, the edge's start and end corners, and the inward normal.
-            let (fx, fy) = (x as f32, y as f32);
-            let sides = [
-                ((x - 1, y), Vec2::new(fx, fy), Vec2::new(fx, fy + 1.0), Vec2::X),
-                ((x + 1, y), Vec2::new(fx + 1.0, fy + 1.0), Vec2::new(fx + 1.0, fy), Vec2::NEG_X),
-                ((x, y - 1), Vec2::new(fx + 1.0, fy), Vec2::new(fx, fy), Vec2::Y),
-                ((x, y + 1), Vec2::new(fx, fy + 1.0), Vec2::new(fx + 1.0, fy + 1.0), Vec2::NEG_Y),
-            ];
-            for ((nx, ny), from, to, inward) in sides {
-                match at(nx, ny) {
-                    Some(other) if other != me => {}
-                    _ => continue,
-                }
-                let along = [from, from.lerp(to, 0.5), to];
-                let base = positions.len() as u32;
-                for (depth, alpha) in PROFILE {
-                    for point in along {
-                        let p = point + inward * depth;
-                        positions.push([p.x, ground_height(map, p.x, p.y) + LIFT, p.y]);
-                        colours.push([1.0, 1.0, 1.0, alpha]);
-                    }
-                }
-                for row in 0..PROFILE.len() as u32 - 1 {
-                    for col in 0..2 {
-                        let a = base + row * 3 + col;
-                        let (b, c, d) = (a + 1, a + 3, a + 4);
-                        indices.extend_from_slice(&[a, c, b, b, c, d]);
-                    }
-                }
-            }
-        }
-    }
-    if indices.is_empty() {
-        return None;
-    }
-    let normals = vec![[0.0, 1.0, 0.0]; positions.len()];
-    Some(
-        Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::RENDER_WORLD)
-            .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, positions)
-            .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, normals)
-            .with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, colours)
-            .with_inserted_indices(Indices::U32(indices)),
-    )
+    assert_eq!(
+        ink(Some(&report), false),
+        Some(Ink {
+            seat: Some(2),
+            warning: false
+        })
+    );
+    assert_eq!(
+        ink(Some(&report), true),
+        Some(Ink {
+            seat: Some(1),
+            warning: false
+        })
+    );
+    report.capture = Some(RegionViewCapture {
+        player_id: None,
+        progress_permille: 0,
+        contested: true,
+    });
+    assert!(ink(Some(&report), true).unwrap().warning);
+    assert!(!ink(Some(&report), false).unwrap().warning);
 }
