@@ -163,11 +163,12 @@ function inventory(root: string) {
 
 type Files = ReturnType<typeof inventory>;
 const glb = (name: string) => 'models/v2/' + name + '.glb';
-const treeMix = ['oak_tree', 'palm_tree', 'sakura_tree', 'bamboo_grove'];
+const regionalTrees = ['palm_tree', 'sakura_tree', 'bamboo_grove'];
+const treeMix = ['oak_tree', ...regionalTrees];
 
 function sceneName(key: string, style: string | undefined, actorId: number, files: Files): string {
   const variant = (base: string) => 'v2_' + base + (actorId % 3 ? '_v' + (actorId % 3 + 1) : '');
-  if (key === 'pine_tree') return variant(key);
+  if (key === 'pine_tree' || (regionalTrees.includes(key) && files.model(glb(variant(key))))) return variant(key);
   if (treeMix.includes(key)) return variant(actorId % 4 === 0 ? 'birch_tree' : 'oak_tree');
   if (['gold_mine', 'stone_mine', 'berry_bush', 'rich_gold_mine', 'rich_stone_mine'].includes(key)) {
     return 'v2_' + key.replace(/^rich_/, '');
@@ -207,6 +208,9 @@ function resolveActor(def: EntityDef, style: string | undefined, actorId: number
   if (files.vat(neutral)) return baked(files, neutral);
   const scene = sceneName(key, style, actorId, files);
   if (files.model(glb(scene))) {
+    if (regionalTrees.includes(key) && !scene.startsWith('v2_' + key)) {
+      return { warning: '地区树种缺件，阔叶树兜底 → ' + glb(scene) };
+    }
     return scene === 'v2_cart' ? { warning: '通用推车 → ' + glb(scene) } : {};
   }
   const nature = `models/nature/${key}.glb`;

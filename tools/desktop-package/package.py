@@ -91,7 +91,9 @@ def runtime_model_paths(root, mappings):
                 vat(name)
                 return
         if key in {"pine_tree", "oak_tree", "palm_tree", "sakura_tree", "bamboo_grove"}:
-            trees = ["pine_tree"] if key == "pine_tree" else ["birch_tree", "oak_tree"]
+            # Match canopy::tree_model. The generic broadleaf resource supplies
+            # the oak/birch fallback; the other stands have their own poses.
+            trees = ("birch_tree", "oak_tree") if key == "oak_tree" else (key,)
             for tree in trees:
                 for name in variants(tree):
                     if name in catalog:
