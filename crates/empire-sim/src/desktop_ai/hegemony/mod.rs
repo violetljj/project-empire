@@ -168,10 +168,20 @@ pub(super) fn decide(
     policy.stalemate_ticks = policy.stalemate_ticks * profile.mobilize_percent / 100;
     policy.lead_permille += profile.hegemony_lead_delta;
     policy.war_lead_permille += profile.hegemony_lead_delta;
-    let mut intent =
+    let mut intent = if profile.field_council
+        && !hegemony.conquest_only
+        && view.military_delegated
+        && view.hegemony_progress.is_some()
+    {
+        hegemony.strategy.council(view, policy, ready.diplomacy)
+    } else {
         hegemony
             .strategy
-            .intent(view, policy, hegemony.conquest_only, ready.diplomacy);
+            .intent(view, policy, hegemony.conquest_only, ready.diplomacy)
+    };
+    if intent.operation == Some(strategy::Operation::Bank) {
+        policy.route = Route::Economy;
+    }
     if ready.diplomacy
         && intent.stalled
         && view.military_delegated
@@ -313,7 +323,12 @@ pub(super) fn decide(
                 .desktop_city
                 .as_ref()
                 .is_some_and(|city| city.city.resident_counts.sheltered == 0);
-    if intent.is_stockpiling() && safe_to_spend {
+    // A distant scout taking fire is not a reason to release the treasury
+    // on a military-only beat. Keep emergency production for attacks at home.
+    let banking = intent.operation == Some(strategy::Operation::Bank)
+        && hegemony.home_alert_until <= view.tick
+        && army::threatened_town(view).is_none();
+    if intent.is_stockpiling() && (safe_to_spend || banking) {
         trade::protect_stock(view, reserve, &mut commands);
     }
     if ready.economy

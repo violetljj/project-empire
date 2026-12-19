@@ -1,4 +1,6 @@
+mod council;
 mod negotiation;
+pub(super) use council::Operation;
 pub(super) use negotiation::intercept_terms;
 
 use negotiation::Proposal;
@@ -18,6 +20,8 @@ const BREAK_STALEMATE: u32 = 20 * 60 * SIM_TPS;
 
 #[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
 pub(super) struct Intent {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub operation: Option<Operation>,
     pub route: Option<Route>,
     pub rival: Option<i32>,
     pub intercept: bool,

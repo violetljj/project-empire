@@ -1,3 +1,4 @@
+mod campaign;
 mod conquest;
 mod dispatch;
 #[cfg(test)]
@@ -215,11 +216,24 @@ impl Orders {
         }
         if view.conquest || view.hegemony_progress.is_none() {
             self.breach(view, &groups, intent, &mut result, &mut issued);
-        } else {
+        } else if intent.operation.is_none()
+            || matches!(
+                intent.operation,
+                Some(super::strategy::Operation::Breach | super::strategy::Operation::Interrupt)
+            )
+        {
             self.standard_front(view, &groups, intent, &mut result, &mut issued);
         }
         groups.retain(|group| !result.claimed.contains(&group.members[0]));
         self.review_capture(view, &groups, &issued);
+        if intent.operation.is_some()
+            && !(intent.intercept && intent.route == Some(super::Route::Economy))
+            && (self.campaign(view, &groups, intent, &field, &mut result, &mut issued)
+                || intent.operation == Some(super::strategy::Operation::Bank))
+        {
+            self.claimed = result.claimed;
+            return result.commands;
+        }
         let previous_capture = self
             .capture
             .as_ref()

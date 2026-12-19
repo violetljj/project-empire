@@ -8,6 +8,7 @@ use crate::engine::PlayerView;
 
 #[derive(Clone, Copy)]
 pub(super) struct Profile {
+    pub field_council: bool,
     pub economy_ticks: u32,
     pub military_ticks: u32,
     pub diplomacy_ticks: u32,
@@ -33,6 +34,7 @@ impl Profile {
 
         match level {
             Casual => Self {
+                field_council: false,
                 economy_ticks: 48,
                 military_ticks: 16,
                 diplomacy_ticks: 96,
@@ -52,6 +54,7 @@ impl Profile {
                 patrol_delay: None,
             },
             Standard => Self {
+                field_council: false,
                 economy_ticks: economy::DECISION_TICKS,
                 military_ticks: military::DECISION_TICKS,
                 diplomacy_ticks: diplomacy::DECISION_TICKS,
@@ -71,6 +74,7 @@ impl Profile {
                 patrol_delay: Some(90 * SIM_TPS),
             },
             Hard => Self {
+                field_council: false,
                 economy_ticks: 16,
                 military_ticks: 4,
                 diplomacy_ticks: 48,
@@ -90,6 +94,7 @@ impl Profile {
                 patrol_delay: Some(30 * SIM_TPS),
             },
             Grandmaster => Self {
+                field_council: true,
                 economy_ticks: 12,
                 military_ticks: 4,
                 diplomacy_ticks: 32,

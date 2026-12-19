@@ -70,59 +70,13 @@ pub(super) fn target(
     }
     let region = territorial::select(view, intent, delayed, ongoing.map(|(id, _)| id), nearest);
     if let Some(region) = region {
-        let at = capture(region);
-        if let Some(blockers) = visible_blockers
-            && !blockers.is_empty()
-            && let Some(blocker) = view
-                .visible_entities()
-                .filter(|actor| {
-                    blockers.contains(&actor.id)
-                        && view
-                            .known_region_id_at(actor.x.div_euclid(1000), actor.y.div_euclid(1000))
-                            == Some(region.id.as_str())
-                })
-                .min_by_key(|actor| (nearest(&point(actor)), actor.id))
-        {
-            // Only visible guards still protecting this district matter.
-            return Some((Task::Raid(blocker.id), point(blocker)));
-        }
-        if !intent.intercept
-            && visible_blockers.is_none()
-            && let Some(camp) = view
-                .neutral_entities
-                .iter()
-                .chain(&view.visible_enemies)
-                .filter(|actor| {
-                    actor.owner_id < 0
-                        && actor.hp > 0
-                        && distance(&point(actor), &at) <= 6500_i64.pow(2)
-                        && (tagged(view, &actor.def_id, "neutral_camp")
-                            || tagged(view, &actor.def_id, "outpost")
-                            || view
-                                .resolved_defs
-                                .get(&actor.def_id)
-                                .and_then(|def| def.wildlife_behavior.as_ref())
-                                .is_some_and(|wildlife| {
-                                    matches!(
-                                        wildlife.temperament,
-                                        WildlifeBehaviorDefTemperament::Aggressive
-                                            | WildlifeBehaviorDefTemperament::Retaliatory
-                                    )
-                                }))
-                })
-                .min_by_key(|actor| (distance(&point(actor), &at), actor.id))
-        {
-            return Some((Task::Raid(camp.id), point(camp)));
-        }
-        let at = ongoing
-            .filter(|(id, _)| *id == region.id.as_str())
-            .map_or_else(|| land_near(view, &at, true), |(_, at)| at.clone());
-        return Some((
-            Task::Take {
-                region: region.id.clone(),
-                at: at.clone(),
-            },
-            at,
+        return Some(district_order(
+            view,
+            region,
+            ongoing,
+            visible_blockers,
+            intent.intercept,
+            nearest,
         ));
     }
     if intent.intercept {
@@ -194,6 +148,69 @@ pub(super) fn target(
     None
 }
 
+pub(super) fn district_order(
+    view: &PlayerView,
+    region: &RegionView,
+    ongoing: Option<(&str, &Vec2i)>,
+    visible_blockers: Option<&[u32]>,
+    intercept: bool,
+    nearest: impl Fn(&Vec2i) -> i64,
+) -> (Task, Vec2i) {
+    let at = capture(region);
+    if let Some(blockers) = visible_blockers
+        && !blockers.is_empty()
+        && let Some(blocker) = view
+            .visible_entities()
+            .filter(|actor| {
+                blockers.contains(&actor.id)
+                    && view.known_region_id_at(actor.x.div_euclid(1000), actor.y.div_euclid(1000))
+                        == Some(region.id.as_str())
+            })
+            .min_by_key(|actor| (nearest(&point(actor)), actor.id))
+    {
+        // Only visible guards still protecting this district matter.
+        return (Task::Raid(blocker.id), point(blocker));
+    }
+    if !intercept
+        && visible_blockers.is_none()
+        && let Some(camp) = view
+            .neutral_entities
+            .iter()
+            .chain(&view.visible_enemies)
+            .filter(|actor| {
+                actor.owner_id < 0
+                    && actor.hp > 0
+                    && distance(&point(actor), &at) <= 6500_i64.pow(2)
+                    && (tagged(view, &actor.def_id, "neutral_camp")
+                        || tagged(view, &actor.def_id, "outpost")
+                        || view
+                            .resolved_defs
+                            .get(&actor.def_id)
+                            .and_then(|def| def.wildlife_behavior.as_ref())
+                            .is_some_and(|wildlife| {
+                                matches!(
+                                    wildlife.temperament,
+                                    WildlifeBehaviorDefTemperament::Aggressive
+                                        | WildlifeBehaviorDefTemperament::Retaliatory
+                                )
+                            }))
+            })
+            .min_by_key(|actor| (distance(&point(actor), &at), actor.id))
+    {
+        return (Task::Raid(camp.id), point(camp));
+    }
+    let at = ongoing
+        .filter(|(id, _)| *id == region.id.as_str())
+        .map_or_else(|| land_near(view, &at, true), |(_, at)| at.clone());
+    (
+        Task::Take {
+            region: region.id.clone(),
+            at: at.clone(),
+        },
+        at,
+    )
+}
+
 // Only contacts supplied to this seat count. Empty fog is unknown, not a
 // license to look up the enemy's fortifications in World or on the map.
 pub(super) fn pressure(view: &PlayerView, at: &Vec2i) -> i32 {
@@ -219,7 +236,7 @@ pub(super) fn pressure(view: &PlayerView, at: &Vec2i) -> i32 {
         .min(12)
 }
 
-fn trade_interest(view: &PlayerView, region: &RegionView) -> bool {
+pub(super) fn trade_interest(view: &PlayerView, region: &RegionView) -> bool {
     // Prioritise a discovered partner. Do not mistake a generic trade
     // chokepoint for an actual station or infer an unseen cart's location.
     view.visible_objectives.iter().any(|actor| {
