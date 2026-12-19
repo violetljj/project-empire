@@ -160,6 +160,8 @@ pub struct WorldView {
     /// City details for this seat's homes, workplaces and residents, including its sheltered residents.
     pub city_entities: BTreeMap<u32, CityEntityView>,
     pub city_player: Option<CityPlayerView>,
+    /// Local seat only. Never inferred from wallet changes.
+    pub harvest: Option<crate::hud::Harvest>,
     /// Visible camp state. Only the local seat receives usable unpack coordinates.
     pub camps: BTreeMap<u32, DesktopCampState>,
     pub unpack_sites: BTreeMap<u32, Vec<Vec2i>>,

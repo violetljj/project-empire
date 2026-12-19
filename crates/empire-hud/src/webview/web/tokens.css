@@ -1,0 +1,92 @@
+/* One set of inks, type and optical measures for the battle and the hall.
+   All measurements are logical pixels at the reference field of 1600 × 900. */
+:root {
+  --font-sans: "Microsoft YaHei UI", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif;
+  --font-dial: Cambria, Georgia, var(--font-number);
+  --font-number: "Segoe UI", var(--font-sans);
+  --fs-xs: 11px;
+  --fs-sm: 13px;
+  --fs-md: 15px;
+  --fs-lg: 18px;
+  --fs-xl: 24px;
+
+  --ink-rgb: 250 248 238;
+  --muted-rgb: 229 229 219;
+  --dim-rgb: 170 180 181;
+  --brass-rgb: 205 172 115;
+  --gold-rgb: 255 224 164;
+  --alert-rgb: 255 204 147;
+  --danger-rgb: 255 161 140;
+  --cool-rgb: 173 212 233;
+  --night-rgb: 9 17 26;
+  --line-rgb: 215 203 173;
+  --ink: rgb(var(--ink-rgb));
+  --muted: rgb(var(--muted-rgb));
+  --dim: rgb(var(--dim-rgb));
+  --brass: rgb(var(--brass-rgb));
+  --gold: rgb(var(--gold-rgb));
+  --alert: rgb(var(--alert-rgb));
+  --danger: rgb(var(--danger-rgb));
+  --success: var(--gold);
+  --cool: rgb(var(--cool-rgb));
+  --night: rgb(var(--night-rgb));
+  --line: rgb(var(--line-rgb) / .26);
+  --bright: rgb(255 255 255);
+  /* The illustrated backdrop in the civilisation picker. */
+  --dawn-birds: rgb(38 29 43);
+  --dawn-haze: rgb(103 75 88);
+  --dawn-range: rgb(51 45 66);
+  --dawn-ridge: rgb(39 34 53);
+  --dawn-tower: rgb(23 23 36);
+  --dawn-gate: rgb(14 18 33);
+
+  /* Tiny map marks double as seat identifiers on the standards. */
+  --team-0-rgb: 105 189 255;
+  --team-1-rgb: 255 85 76;
+  --team-2-rgb: 91 230 174;
+  --team-3-rgb: 255 219 102;
+  --team-4-rgb: 73 239 255;
+  --team-5-rgb: 182 135 255;
+  --team-6-rgb: 238 238 250;
+  --team-7-rgb: 255 150 67;
+  --team-0: rgb(var(--team-0-rgb));
+  --team-1: rgb(var(--team-1-rgb));
+  --team-2: rgb(var(--team-2-rgb));
+  --team-3: rgb(var(--team-3-rgb));
+  --team-4: rgb(var(--team-4-rgb));
+  --team-5: rgb(var(--team-5-rgb));
+  --team-6: rgb(var(--team-6-rgb));
+  --team-7: rgb(var(--team-7-rgb));
+  --map-gold: rgb(244 203 102);
+  --map-stone: rgb(215 213 194);
+  --map-berry: rgb(162 85 76);
+  --map-relic: rgb(255 226 164);
+  --map-sheep: rgb(238 226 183);
+  --map-deer: rgb(158 106 66);
+  --map-neutral: rgb(53 73 80);
+
+  /* Chart.rs TERRAIN, in order. Seat inks are reserved for marks and flags. */
+  --map-ground-0-rgb: 211 202 180;
+  --map-ground-1-rgb: 223 214 191;
+  --map-ground-2-rgb: 197 182 159;
+  --map-ground-3-rgb: 235 221 196;
+  --map-ground-4-rgb: 171 163 150;
+  --map-ground-5-rgb: 244 238 219;
+  --map-ground-6-rgb: 166 173 164;
+  --map-ground-7-rgb: 123 138 137;
+  --map-umber-rgb: 61 51 40;
+  --map-unseen-rgb: 92 86 77;
+
+  /* The daylight field shows through. Put the dark contour on the mark,
+     never across the unoccupied space between marks. */
+  --shadow-text: 0 1px 1px var(--night), 0 0 2px var(--night), 0 1px 5px rgb(var(--night-rgb) / .88);
+  --shadow-icon: drop-shadow(0 1px 1px var(--night)) drop-shadow(0 1px 2px rgb(var(--night-rgb) / .74));
+  --falloff: radial-gradient(ellipse closest-side, rgb(var(--night-rgb) / .42) 12%, transparent);
+  --hairline: linear-gradient(90deg, transparent, var(--line) 16% 84%, transparent);
+  --panel-width: 436px;
+  --panel-top: 88px;
+  --panel-bottom: 255px;
+  --gutter: 32px;
+  --tool: 44px;
+  --datum: 70px;
+}

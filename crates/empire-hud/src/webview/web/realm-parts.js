@@ -6,14 +6,14 @@
 
 const TICKS = 20;
 export const fmt = n => Number(n ?? 0).toLocaleString('zh-CN');
-export const clock = ticks => { const s = Math.max(0, Math.ceil(ticks / TICKS)); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; };
+export const clock = ticks => { const s = Math.max(0, Math.ceil(ticks / TICKS)); return `${String(Math.floor(s / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`; };
 const pct = bps => `${bps > 0 ? '+' : ''}${Math.round(bps / 100)}%`;
 const RES = { food: '食', wood: '木', gold: '金', stone: '石' };
 const bundle = b => Object.entries(b ?? {}).filter(([, v]) => v > 0).map(([k, v]) => `${RES[k] ?? k} ${fmt(v)}`).join(' · ');
 
 export const TAG = { house: '房屋', market: '市场', barracks: '兵营', ward_workshop: '坊区作坊', ward_drill: '校场', ward_arsenal: '坊区武库' };
 export const COMBO = { artisan_quarter: '匠作坊', garrison_quarter: '营坊' };
-const PHASE = { dawn: ['黎明', '#e2a27c'], noon: ['正午', '#f2dca6'], dusk: ['黄昏', '#d07a52'], night: ['长夜', '#5b6b9c'] };
+const PHASE = { dawn: ['黎明', 'var(--brass)'], noon: ['正午', 'var(--gold)'], dusk: ['黄昏', 'var(--alert)'], night: ['长夜', 'var(--cool)'] };
 const FOUNDRY = { waiting_ore: ['等矿', 'warn'], waiting_charcoal: ['缺木材', 'warn'], smelting: ['熔炼', 'ok'], ready: ['出炉', 'ok'] };
 const RAIL = { no_track: ['未接轨', 'stop'], to_mine: ['回矿', 'ok'], to_foundry: ['运矿', 'ok'], depleted: ['矿竭', 'stop'], no_cart: ['等待配车', 'warn'] };
 const SUBVERT = { truce: '买停战', defect: '收买倒戈', recruit_building: '收编据点', buy_ally: '买通盟友', free_vassal: '赎回藩属' };
@@ -121,7 +121,7 @@ export function createParts({ esc, names }) {
     }).join('');
     const angle = from / total * 360;
     const current = phases.find(p => p.id === now.id);
-    const list = phases.map(p => `<li class="${p.id === now.id ? 'now' : ''}" style="--ink:${PHASE[p.id]?.[1] ?? 'var(--gold)'}"><span>${PHASE[p.id]?.[0] ?? esc(p.id)}</span><b>献祭 ×${(p.tributeDurationBps / 10000).toFixed(1)}</b></li>`).join('');
+    const list = phases.map(p => `<li class="${p.id === now.id ? 'now' : ''}" style="--phase:${PHASE[p.id]?.[1] ?? 'var(--gold)'}"><span>${PHASE[p.id]?.[0] ?? esc(p.id)}</span><b>献祭 ×${(p.tributeDurationBps / 10000).toFixed(1)}</b></li>`).join('');
     return `<section class="rl-sec${lead ? ' lead' : ''}">${head('日相', `${clock(now.remainingTicks)} 后入${PHASE[next(phases, now.id)]?.[0] ?? '下一相'}`)}
       <div class="rl-sun"><svg viewBox="-60 -60 120 120" aria-hidden="true">${arcs}
         <line class="needle" x1="0" y1="0" x2="${(Math.sin(angle * Math.PI / 180) * 46).toFixed(2)}" y2="${(-Math.cos(angle * Math.PI / 180) * 46).toFixed(2)}"/><circle class="hub" r="3.5"/></svg>
@@ -131,7 +131,7 @@ export function createParts({ esc, names }) {
   const next = (phases, id) => phases[(phases.findIndex(p => p.id === id) + 1) % phases.length]?.id;
   function arc(a0, a1, ink, on) {
     const p = a => [Math.sin(a * Math.PI / 180) * 50, -Math.cos(a * Math.PI / 180) * 50].map(v => v.toFixed(2)).join(' ');
-    return `<path class="${on ? 'on' : ''}" style="--ink:${ink}" d="M ${p(a0)} A 50 50 0 ${a1 - a0 > 180 ? 1 : 0} 1 ${p(a1)}"/>`;
+    return `<path class="${on ? 'on' : ''}" style="--phase:${ink}" d="M ${p(a0)} A 50 50 0 ${a1 - a0 > 180 ? 1 : 0} 1 ${p(a1)}"/>`;
   }
 
   function captives(m, r, places) {

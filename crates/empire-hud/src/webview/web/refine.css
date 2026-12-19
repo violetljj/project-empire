@@ -1,116 +1,44 @@
-/* Refinements on top of the ported browser HUD. Each rule
- * here answers something the port showed on the desktop battlefield. */
-
-/* ---------- Command card: kinds of order read as groups ---------- */
-/* One row of tiles with a hairline between kinds (production, research, age, field orders) instead of a
- * fixed column count that strands the last order on a row of its own. */
-#command-grid { display: flex; flex-wrap: wrap; align-items: center; align-content: start; }
-#command-grid .cmd-btn { flex: none; width: var(--tile-size); height: var(--tile-size); }
-#command-grid .cmd-sep { flex: none; width: 1px; height: 30px; margin: 0 calc(8px - var(--tile-gap) / 2); background: rgb(239 231 214 / .14); }
-
-/* ---------- A producer's desk keeps its height ---------- */
-/* The browser desk grew with its queue, lifting the command tiles 27 px the moment the first job was
- * queued, so a second quick click on the same order landed below it. The desk is now sized for a queue
- * from the start. */
-@media (min-width: 821px) {
-  #orders-dock.production-orders:has(> #selection-panel:not([hidden])):has(> #command-panel:not([hidden])) {
-    height: min(200px, 42dvh); min-height: 0;
-  }
+/* Anchored contextual writing. Neither a quote nor its falloff moves its source. */
+#cmd-tooltip, #age-chooser {
+  position: absolute; z-index: 40; width: max-content; max-width: 340px;
+  text-align: center; text-wrap: pretty; line-height: 1.6;
 }
-
-/* Fine grain only above the top row. No grade over the battlefield. */
-@media (min-width: 821px) {
-  :root {
-    --hud-grain: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='180' height='180'><filter id='g'><feTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='2' stitchTiles='stitch'/><feColorMatrix values='0 0 0 0 .62  0 0 0 0 .55  0 0 0 0 .44  0 0 0 .5 0'/></filter><rect width='100%25' height='100%25' filter='url(%23g)'/></svg>");
-  }
-  #top-bar::after {
-    content: ""; position: absolute; z-index: -1; pointer-events: none; mix-blend-mode: soft-light;
-    background: var(--hud-grain);
-    inset: 0 0 auto; height: 96px; opacity: .4;
-    -webkit-mask-image: linear-gradient(180deg, #000 30%, transparent); mask-image: linear-gradient(180deg, #000 30%, transparent);
-  }
-
-  /* ---------- Tiles: a bevel, not a tint ---------- */
-  /* The browser tile is a 4.5 % white wash; on the desktop it vanished into the shade. A top-lit face and a
-   * one-pixel catch light make each order an object to press. */
-  #command-grid .cmd-btn {
-    background: linear-gradient(180deg, rgb(255 246 228 / .075), rgb(255 246 228 / .025));
-    box-shadow: inset 0 1px 0 rgb(255 246 228 / .08), inset 0 -1px 0 rgb(0 0 0 / .35);
-  }
-  #command-grid .cmd-btn:is(:not([aria-disabled="true"]):hover, :focus-visible) {
-    background: linear-gradient(180deg, rgb(255 236 200 / .13), rgb(255 236 200 / .045));
-    box-shadow: inset 0 1px 0 rgb(255 236 200 / .16), inset 0 -1px 0 rgb(0 0 0 / .35), 0 0 0 1px rgb(220 184 115 / .28);
-  }
-  #command-grid .cmd-btn.active { box-shadow: inset 0 1px 0 rgb(255 236 200 / .16), 0 0 0 1px rgb(220 184 115 / .55); }
-  #command-grid .cmd-btn[aria-disabled="true"] { background: rgb(255 246 228 / .02); box-shadow: inset 0 0 0 1px rgb(255 246 228 / .07); }
-
-  /* ---------- Ink: icons at full strength, set into the tile ---------- */
-  #command-grid .cmd-icon-frame > .hud-svg { width: 28px; height: 28px; color: var(--ui-ink); filter: drop-shadow(0 1px 0 rgb(0 0 0 / .7)); }
-  #command-grid .cmd-btn:not([aria-disabled="true"]):hover .cmd-icon-frame > .hud-svg { color: #f6e6c4; }
-
-  /* ---------- Figures: the name leads, numbers are quiet and even ---------- */
-  #orders-dock .sel-durability > strong { font-weight: 300; font-variant-numeric: tabular-nums; letter-spacing: .01em; }
-  #top-bar .resource strong { font-variant-numeric: tabular-nums; }
+#cmd-tooltip { padding: 3px 9px; pointer-events: none; }
+#cmd-tooltip::before, #age-chooser::before {
+  content: ""; position: absolute; inset: -48px -124px -50px;
+  background: var(--falloff); z-index: -1; pointer-events: none;
 }
-
-/* ---------- Response: every order is answered where the eye already is ---------- */
-/* Spending drops the amount away beneath the counter that paid it; a job joining the queue settles into
- * place; a new selection rises into the dossier; the queue's progress glides instead of stepping with
- * each state push. One gesture each, nothing looping. */
-#top-bar [data-res-cell] { position: relative; }
-.tick-debit {
-  position: absolute; right: 0; top: calc(100% - 4px); pointer-events: none;
-  color: var(--ui-danger-text); font: 600 12px/1 var(--figures); font-variant-numeric: tabular-nums; text-shadow: var(--float-text);
-  animation: debit-fall .9s var(--ease-out) forwards;
+#cmd-tooltip::before {
+  background: radial-gradient(ellipse closest-side, rgb(var(--night-rgb) / .58) 22%, transparent);
 }
-@keyframes debit-fall { 0% { opacity: 0; transform: translateY(-6px); } 18% { opacity: 1; } 100% { opacity: 0; transform: translateY(8px); } }
-#sel-queue .queue-track > i { transition: width .12s linear; }
-#sel-queue .fresh { animation: queue-join .34s var(--ease-spring); }
-@keyframes queue-join { from { opacity: 0; transform: translateY(-10px) scale(.7); } to { opacity: 1; transform: none; } }
-#orders-dock.swap > section:not([hidden]) { animation: dossier-in .22s var(--ease-out); }
-@keyframes dossier-in { from { opacity: .35; transform: translateY(4px); } to { opacity: 1; transform: none; } }
-@media (prefers-reduced-motion: reduce) {
-  .tick-debit, #sel-queue .fresh, #orders-dock.swap > section { animation: none; }
-  .tick-debit { display: none; }
+#cmd-tooltip strong { color: var(--ink); font-size: var(--fs-lg); font-weight: 600; }
+#cmd-tooltip kbd {
+  margin-left: 10px; color: var(--gold);
+  font: 600 var(--fs-md)/1 var(--font-number);
 }
-
-/* ---------- Age chooser ---------- */
-/* The browser version's age-branch book, condensed to what the desktop state carries: the price once,
- * then one card per branch with its two ways in. Same warm glass as the command tooltip. */
-#age-chooser {
-  position: fixed; z-index: 11; width: 300px; padding: 14px 16px 14px;
-  border-radius: var(--ui-r-panel); background: var(--ui-preview-glass); box-shadow: var(--ui-shadow);
-  backdrop-filter: var(--ui-battle-blur); -webkit-backdrop-filter: var(--ui-battle-blur);
-  color: var(--ui-ink-2); font-size: var(--ui-fs-label); animation: tip-in .16s var(--ease-out);
+.tip-desc, .build-reach, .reserve-risk { display: block; font-size: var(--fs-sm); font-weight: 400; color: var(--muted); }
+.tip-cost, .quote-cost, .age-price {
+  display: flex; justify-content: center; align-items: center; gap: 10px;
+  white-space: nowrap; font: 500 var(--fs-md)/1.7 var(--font-number);
 }
-#age-chooser[hidden] { display: none; }
-.age-head { display: flex; align-items: center; gap: 10px; }
-.age-head h3 { flex: 1; margin: 0; color: var(--ui-ink); font: 500 17px/1.3 var(--font-display); letter-spacing: .06em; }
-.age-mark { display: grid; place-items: center; width: 30px; height: 30px; }
-.age-mark > .hud-svg { width: 26px; height: 26px; color: var(--ui-on-ink); }
-.age-close { display: grid; place-items: center; width: 26px; height: 26px; padding: 0; border: 0; border-radius: 50%; background: none; color: var(--ui-ink-3); cursor: pointer; }
-.age-close .hud-svg { width: 12px; height: 12px; }
-.age-close:hover { color: var(--ui-ink); background: var(--ui-hover); }
-.age-price { display: flex; gap: 10px; align-items: baseline; margin: 10px 0 12px; padding-bottom: 10px; border-bottom: 1px solid var(--ui-hair); color: var(--ui-ink-3); font-size: var(--ui-fs-meta); }
-#age-chooser .cmd-cost { display: inline-flex; flex-wrap: wrap; gap: 4px 6px; }
-#age-chooser .cost-item { display: inline-flex; align-items: center; gap: 3px; color: var(--cost-ink, var(--ui-ink)); font: 600 var(--ui-fs-label)/1.45 var(--figures); white-space: nowrap; }
-#age-chooser .cost-item .cost-glyph { width: 12px; height: 12px; color: inherit; }
-#age-chooser .cost-item.lack { color: var(--ui-danger-text); }
-.age-short { margin-left: auto; color: var(--ui-danger-text); font-size: var(--ui-fs-meta); }
-.age-branches { display: grid; gap: 8px; }
-.age-branch { display: grid; gap: 8px; padding: 10px 12px 12px; border-radius: var(--ui-r-tile); background: var(--ui-tile); }
-.age-branch-name { color: var(--ui-ink); font: 500 15px/1.3 var(--font-display); letter-spacing: .08em; }
-.age-acts { display: flex; flex-wrap: wrap; gap: 6px; }
-.age-act {
-  height: 28px; padding: 0 12px; border: 0; border-radius: 14px; background: none; cursor: pointer;
-  box-shadow: inset 0 0 0 1px var(--ui-rim-strong); color: var(--ui-ink-2); font: 500 var(--ui-fs-meta)/1 var(--font-sans); letter-spacing: .06em;
-  transition: color .14s, background .14s, box-shadow .14s;
-}
-.age-act:not([aria-disabled="true"]):hover { color: var(--ui-ink); background: var(--ui-tile-hover); box-shadow: inset 0 0 0 1px var(--ui-on-ink); }
-.age-act.landmark:not([aria-disabled="true"]) { color: var(--ui-on-ink); }
-.age-act[aria-disabled="true"] { opacity: .45; cursor: help; }
-
-/* Match speed: the pause sits clear of the crown's left hairline, the speed just past its right one. */
-#speed-group[hidden] { display: none; }
-#top-bar .speed-btn[data-speed="0"] { margin-right: 18px; }
-#top-bar .speed-btn[data-speed="0"].active { color: rgb(var(--ember-rgb)); }
+.cost-item, .quote-cost > span { display: inline-flex; gap: 5px; align-items: center; }
+.cost-item :is(.hud-svg,.resource-art), .quote-cost .hud-svg { width: 18px; height: 18px; }
+.cmd-cost { display: inline-flex; gap: 12px; align-items: center; }
+.age-short, .cost-item.lack, .reserve-risk { color: var(--alert); }
+#age-chooser { width: 510px; max-width: none; text-align: left; padding: 16px; }
+#age-chooser::before { inset: -76px -208px -98px; }
+.age-head { display: flex; gap: 12px; align-items: center; }
+.age-head h3 { font-size: var(--fs-lg); }
+.age-mark .hud-svg, .age-close { width: 32px; height: 32px; }
+.age-close { margin-left: auto; }
+.age-close .hud-svg { width: 19px; height: 19px; }
+.age-price { justify-content: start; color: var(--muted); margin-top: 9px; }
+.age-price b { color: var(--gold); }
+.age-branches { display: flex; gap: 18px; }
+.age-branch { flex: 1; margin-top: 14px; border-top: 1px solid var(--line); padding-top: 12px; }
+.age-branch-name { font-size: var(--fs-lg); }
+.age-unlocks { display: block; color: var(--muted); margin-top: 6px; }
+.age-acts { display: grid; justify-items: start; margin-top: 6px; }
+.age-act { text-align: start; min-height: 34px; color: var(--gold); }
+.age-act:not([aria-disabled=true]):is(:hover,:focus-visible) { color: var(--bright); }
+.age-act[aria-disabled=true] { color: var(--dim); }

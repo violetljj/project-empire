@@ -1,20 +1,12 @@
-.engraving {
-  display: inline-flex; flex: none; vertical-align: middle;
-  width: 1em; height: 1em; pointer-events: none;
+/* All marks are measured by their artboard, never by the inline text baseline. */
+.engraving, .ui-ink-image {
+  display: inline-grid; place-items: center; flex: none;
+  vertical-align: middle; width: 1em; height: 1em; pointer-events: none;
 }
-.engraving > svg {
-  display: block; width: 100%; height: 100%;
-  --sigil-mid: color-mix(in srgb, currentColor 61%, transparent);
-}
-.engraving svg { color: var(--ivory, #fff); }
-#command-grid .cmd-btn:is(:hover,:focus-visible):not([aria-disabled=true]) .engraving svg { color: var(--bright, white); }
-#orders-dock .engraving { filter: drop-shadow(0 2px 2px #0009); }
-#command-grid .cmd-btn[aria-disabled=true] .engraving svg { color: #ddd; }
-#command-grid .cmd-btn:is(:hover,:focus-visible):not([aria-disabled=true]) .engraving {
-  filter: drop-shadow(0 0 8px #fff7) drop-shadow(0 2px 2px #0009);
-}
-@container orders (min-width: 400px) {
-  #command-grid:not(:has(:nth-child(13 of .cmd-btn), .cmd-break)) .cmd-icon-frame > .engraving {
-    width: 30px; height: 30px;
-  }
-}
+.engraving > svg { display: block; width: 100%; height: 100%; }
+.engraving > svg, .frontage, .elevation { --sigil-mid: color-mix(in srgb, currentColor 62%, transparent); }
+.ui-ink-image { background: currentColor; mask: var(--ui-art-image) center / contain no-repeat; }
+.hud-svg, #civ-crest-slot, .seat-seal { filter: var(--shadow-icon); }
+.hud-svg > svg { color: inherit; }
+.hud-svg .hud-svg { filter: none; }
+.engraving svg, .ui-ink-image { transition: color .12s ease; }

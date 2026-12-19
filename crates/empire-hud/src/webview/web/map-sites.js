@@ -2,12 +2,12 @@
 // Only chart what the local RegionView has identified, never the skeleton's sites.
 const site = (name, use, ink, path) => ({ name, use, ink, glyph: new Path2D(path) });
 const SITES = {
-  core_resource: site('采集地', '生产建筑紧邻市场，交货有加成', '#dfd7af', 'M-3 2V-1L0-3L3-1V2Z'),
-  rich_mine: site('富矿', '护住矿区，派村民采金', '#ffda80', 'M-4 0L-2-3H2L4 0L0 4Z'),
-  strategic_pass: site('山口', '扼守狭道，截断增援', '#dfdad0', 'M-5 3L-2-3L0 1L2-3L5 3Z'),
-  trade_chokepoint: site('商道', '跨区商道 · 守旗或截车', '#abdfed', 'M-5 0L-1-3V-1H1V-3L5 0L1 3V1H-1V3Z'),
-  neutral_city: site('商驿', '商车往返赚金 · 可截击', '#edbea0', 'M-5 0L-3-3H3L5 0H3V3H1V0H-1V3H-3V0Z'),
-  sacred_site: site('圣地', '僧侣占领后持续获得黄金', '#f6efda', 'M0-5L1-1L4 0L1 1L0 5L-1 1L-4 0L-1-1Z'),
+  core_resource: site('采集地', '生产建筑紧邻市场，交货有加成', 'brass', 'M-3 2V-1L0-3L3-1V2Z'),
+  rich_mine: site('富矿', '护住矿区，派村民采金', 'gold', 'M-4 0L-2-3H2L4 0L0 4Z'),
+  strategic_pass: site('山口', '扼守狭道，截断增援', 'ink', 'M-5 3L-2-3L0 1L2-3L5 3Z'),
+  trade_chokepoint: site('商道', '跨区商道 · 守旗或截车', 'cool', 'M-5 0L-1-3V-1H1V-3L5 0L1 3V1H-1V3Z'),
+  neutral_city: site('商驿', '商车往返赚金 · 可截击', 'alert', 'M-5 0L-3-3H3L5 0H3V3H1V0H-1V3H-3V0Z'),
+  sacred_site: site('圣地', '僧侣占领后持续获得黄金', 'ink', 'M0-5L1-1L4 0L1 1L0 5L-1 1L-4 0L-1-1Z'),
 };
 
 function advice(point, me) {
@@ -33,31 +33,29 @@ function advice(point, me) {
 }
 
 // Invert the map's pitch for the marks, but never for their locations.
-function badge(ctx, x, y, value, live) {
+function badge(ctx, x, y, value, live, ink) {
   ctx.save();
   ctx.translate(x, y);
   ctx.rotate(-Math.PI / 4);
   ctx.scale(1, 5 / 3);
   if (!live) ctx.globalAlpha = .65;
   ctx.lineJoin = 'round';
-  ctx.strokeStyle = '#12161df2';
+  ctx.strokeStyle = ink('night', .95);
   ctx.lineWidth = 2.4;
   ctx.stroke(value.glyph);
-  ctx.fillStyle = value.ink;
+  ctx.fillStyle = ink(value.ink);
   ctx.fill(value.glyph);
   ctx.restore();
 }
 
-export function createSiteGuide(canvas) {
+export function createSiteGuide(canvas, ink) {
   // Reuse the title's footprint. Keep the original node intact: the end-of-match
   // chronicle observes its text, and a reading must not rename the battlefield.
   const title = canvas.closest('#minimap-panel').querySelector('#map-name');
   const report = document.createElement('h3');
   report.className = 'map-site';
   report.hidden = true;
-  report.style.cssText = 'font:500 15px/16px var(--font-sans);letter-spacing:0;color:#ffe2ab;pointer-events:none';
   const line = document.createElement('span');
-  line.style.color = '#f6f4eb';
   const name = document.createElement('span');
   report.append(name, document.createElement('br'), line);
   title.after(report);
@@ -76,7 +74,7 @@ export function createSiteGuide(canvas) {
         const x = (tile.x + .5) * scale, y = (tile.y + .5) * scale;
         const point = { x, y, region, value, flag, live: state === '2' };
         points.push(point);
-        if (value) badge(ctx, x, y, value, point.live);
+        if (value) badge(ctx, x, y, value, point.live, ink);
         return point;
       };
       const flag = pin(region.captureTile);
@@ -110,10 +108,10 @@ export function createSiteGuide(canvas) {
       ctx.setLineDash([2, 2]);
       ctx.moveTo(hit.x, hit.y);
       ctx.lineTo(flag.x, flag.y);
-      ctx.strokeStyle = '#fff2c4cb';
+      ctx.strokeStyle = ink('gold', .86);
       ctx.lineWidth = 1;
       ctx.stroke();
-      badge(ctx, hit.x, hit.y, value, hit.live);
+      badge(ctx, hit.x, hit.y, value, hit.live, ink);
     }
   }
   return { plot, read, clear };

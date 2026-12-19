@@ -21,8 +21,6 @@ const CIVS = {
   ironforge_guild: ['把战争做成流水线的工匠联盟', '流水线'],
 };
 const LEVELS = [['casual', '休闲'], ['standard', '标准'], ['hard', '困难'], ['grandmaster', '宗师']];
-// Seat dyes: the minimap's team colours (minimap.js), so a banner here is the same colour on the field.
-const DYES = ['#2b6cb0', '#c53030', '#2f855a', '#d69e2e', '#00a3c4', '#805ad5', '#718096', '#dd6b20'];
 const NUMERALS = ['一', '二', '三', '四', '五', '六', '七', '八'];
 const SEED_MAX = 999999;
 
@@ -190,7 +188,7 @@ function banner(i) {
   const mark = CIVS[id]?.[1] ?? '';
   const who = i ? `电脑 ${NUMERALS[i - 1]}` : '你';
   return `
-    <article class="banner${i ? '' : ' own'}" style="--dye:${DYES[i % DYES.length]}; --i:${i}" data-seat="${i}">
+    <article class="banner${i ? '' : ' own'}" style="--dye:var(--team-${i % 8}); --i:${i}" data-seat="${i}">
       <div class="standard">
         <button type="button" class="banner-civ" data-pick="${i}" aria-haspopup="dialog" aria-label="${who}的文明：${esc(c?.displayName ?? '随机')}，点击选择">
           <span class="crest">${seal(id ?? 'random', 58)}</span>

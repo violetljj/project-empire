@@ -1,0 +1,81 @@
+/* The lower line stays on the same baseline when changing the task.
+   Commands on the selected page occupy the open space above it. */
+.workbench {
+  display: flex; flex-direction: column; align-items: center;
+  width: max-content; max-width: 100%; gap: 6px;
+}
+.duty-strip, .work-pages, .work-direct, .open-street, .return-desk {
+  display: flex; align-items: center; justify-content: center;
+}
+.duty-strip {
+  min-height: 40px; max-width: 100%; flex-wrap: wrap; gap: 0 16px;
+}
+.duty-strip > * + *, .return-desk { position: relative; }
+.duty-strip > * + *::before, .return-desk::after {
+  content: ""; position: absolute; left: -9px; width: 1px; height: 18px;
+  background: var(--line); box-shadow: 0 0 1px var(--night);
+}
+.return-desk::after { left: auto; right: -8px; }
+.work-pages { gap: 4px; }
+.work-direct { gap: 5px; }
+.work-direct .cmd-btn, .open-street, .return-desk {
+  display: flex; width: auto; height: 38px; padding-inline: 10px; gap: 7px;
+  font: 500 var(--fs-md)/1.4 var(--font-sans); white-space: nowrap;
+}
+.open-street, .return-desk { color: var(--muted); }
+.return-desk { margin-right: 8px; }
+.return-desk::before {
+  content: ""; width: 7px; height: 7px; border: solid currentColor; border-width: 0 0 2px 2px;
+  rotate: 45deg;
+}
+.work-direct .cmd-icon-frame > .hud-svg, .open-street .hud-svg { width: 21px; height: 21px; }
+.open-street kbd { font: 600 var(--fs-sm)/1 var(--font-number); color: var(--gold); }
+.shop-orders {
+  display: flex; align-items: end; justify-content: center; gap: 6px 8px; flex-wrap: wrap;
+  max-width: 100%; max-height: 168px; overflow-y: auto; padding: 3px 0;
+  scrollbar-width: thin; scrollbar-color: var(--brass) transparent;
+}
+.shop-orders .cmd-btn {
+  width: max-content; min-width: 88px; max-width: 204px; padding: 0 9px; height: 74px;
+  grid-template-rows: 44px 30px; font-size: var(--fs-md);
+}
+.shop-orders .cmd-btn-title { min-width: 0; }
+.workbench .cmd-btn.active::after { inset: auto 24% 0; width: auto; }
+
+/* One heading per lot, one comparable quote per side. Prices can change at
+   any tick, so all six targets have stable widths and tabular figures. */
+.market-counter {
+  display: flex; justify-content: center; align-items: end;
+  width: max-content; max-width: 100%; gap: 30px;
+}
+.market-lot {
+  position: relative; display: grid; grid-template-columns: repeat(2, 100px);
+  align-items: center; gap: 2px 6px;
+}
+.market-lot + .market-lot::before {
+  position: absolute; content: ""; width: 1px; left: -15px; inset-block: 4px;
+  background: linear-gradient(transparent, var(--line) 25% 75%, transparent);
+}
+.commodity {
+  grid-column: 1 / -1; display: flex; justify-content: center; align-items: center;
+  gap: 9px; height: 42px; font-size: var(--fs-lg); font-weight: 600;
+  background: linear-gradient(to right, transparent, var(--brass), transparent) center bottom / 90% 1px no-repeat;
+}
+.commodity .hud-svg { height: 26px; width: 26px; }
+.commodity small { font-size: var(--fs-sm); color: var(--muted); font-weight: 500; }
+.market-lot .quote {
+  height: 38px; width: 100%; grid-template: 38px / auto 3ch auto;
+  align-items: center; justify-content: center; gap: 5px; padding-inline: 4px;
+  font: 500 var(--fs-md)/1 var(--font-sans); white-space: nowrap;
+}
+.quote .quote-gold {
+  justify-self: end; font-family: var(--font-number); color: var(--gold);
+  font-weight: 600; font-variant-numeric: tabular-nums;
+}
+.quote small { font-size: var(--fs-sm); }
+.quote[aria-disabled=true] .quote-gold { color: inherit; }
+.quote:not([aria-disabled=true]):is(:hover, :focus-visible)::after,
+.shop-orders .cmd-btn:not([aria-disabled=true]):is(:hover, :focus-visible)::after {
+  position: absolute; content: ""; height: 2px; inset: auto 22% 0;
+  background: var(--gold); box-shadow: 0 1px 1px var(--night);
+}

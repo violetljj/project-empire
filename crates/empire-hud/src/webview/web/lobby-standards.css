@@ -1,194 +1,171 @@
-/* One alignment axis for player, realm and difficulty. No separate card per seat. */
+/* A roll of standards. The crown and every rank share an axis; changing a
+   realm or a difficulty must not move the controls under the pointer. */
 .roster {
-  grid-area: 2/2; align-self: end; margin-bottom: clamp(18px,4vh,70px);
-  --seat-h: clamp(76px,min(10.8vh,7vw),148px);
-  --crest: calc(var(--seat-h) * .67);
-  --name: clamp(19px,1.47vw,30px);
-  --side: clamp(14px,1.05vw,20px);
-  text-shadow: 0 1px 6px #0009;
+  --seat-height: clamp(78px, 12.5vh, 140px);
+  --crest: clamp(46px, min(5vw, 7.6vh), 80px);
+  grid-area: 2 / 2; align-self: end; margin-bottom: clamp(40px, 8.5vh, 120px);
 }
-.banner { position: relative; }
-.banner + .banner { border-top: 1px solid var(--line); }
-.standard { display: flex; align-items: center; height: var(--seat-h); }
-.lobby .banner-civ {
-  position: relative; display: grid; align-content: center; text-align: left;
-  flex: 1; min-width: 0; height: 100%; grid-template-columns: var(--crest) 1fr;
-  gap: 4px clamp(9px,1.1vw,18px); padding-inline-start: clamp(9px,1vw,18px);
-  text-shadow: inherit;
+.roster.teams {
+  --seat-height: clamp(54px, 9.2vh, 110px);
+  --crest: clamp(36px, min(4.2vw, 6.5vh), 68px);
 }
+.team + .team { margin-top: 2.2vh; }
+.team-name {
+  display: flex; align-items: center; gap: 12px; min-height: 24px; color: var(--muted);
+  font-size: var(--fs-sm); letter-spacing: .16em;
+}
+.team-name::before { content: ""; width: 5px; height: 5px; transform: rotate(45deg); background: var(--brass); }
+.team-name::after, .roster > .banner + .banner::before {
+  content: ""; height: 1px; background: linear-gradient(to right, var(--line) 60%, transparent);
+}
+.team-name::after { flex: 1; }
+.roster > .banner + .banner::before { display: block; }
+.banner.hung { animation: arrive .24s ease-out backwards; animation-delay: calc(var(--i) * 40ms); }
+.standard {
+  display: grid; grid-template-columns: minmax(0, 1fr) 104px;
+  height: var(--seat-height); align-items: center;
+}
+.banner-civ {
+  position: relative; height: 100%; display: grid; align-content: center; text-align: left;
+  grid-template-columns: var(--crest) auto 1fr; grid-template-rows: auto auto;
+  gap: 3px clamp(10px, 1vw, 18px); padding-left: 14px; line-height: 1.3; white-space: nowrap;
+}
+/* The small pennant uses the seat's actual minimap dye, not a UI status colour. */
 .banner-civ::before {
-  position: absolute; left: 0; top: 23%; bottom: 23%; width: 3px; content: "";
-  background: color-mix(in srgb,var(--dye) 74%, white);
+  content: ""; position: absolute; left: 0; top: calc(50% - var(--crest) * .34);
+  width: 6px; height: calc(var(--crest) * .68); clip-path: polygon(0 0, 100% 0, 100% 100%, 50% 87%, 0 100%);
+  background: color-mix(in srgb, var(--dye) 76%, var(--ink));
 }
-.crest { grid-area: 1/1/3/2; align-self: center; width: var(--crest); transition: transform .18s; }
-.crest .court-seal { display: block; width: 100%; height: auto; }
-.banner-who { color: var(--muted); font-size: var(--side); line-height: 1.2; }
-.banner-name { color: white; font-size: var(--name); letter-spacing: .06em; line-height: 1.26; }
-.banner-mark { position: absolute; left: calc(var(--crest) + 6.4em); top: calc(50% - 1.7em); color: var(--focus); font-size: var(--side); }
-.banner-civ:is(:hover,:focus-visible) .banner-name { color: var(--focus); }
-.banner-civ:is(:hover,:focus-visible) .crest { transform: scale(1.075); }
-.banner-civ:is(:hover,:focus-visible) .court-seal { filter: none; }
-.own-hand { width: 1.55em; color: var(--focus); margin-inline-end: 2em; font-size: var(--side); }
-.level-controls { display: flex; align-items: center; font-size: var(--side); }
-.level-controls button { color: var(--ice); display: grid; place-items: center; height: 40px; }
-.level-controls button:hover { color: var(--focus); background: #ffffff0d; }
-.level-arrow { width: 1.65em; }
-.level-arrow svg { width: .85em; stroke: currentColor; stroke-width: 1.6; fill: none; }
+.crest { display: block; width: var(--crest); }
+.court-seal { width: 100%; height: auto; }
+.court-seal > :first-child { stroke: currentColor; fill: var(--night); fill-opacity: .18; }
+.court-seal > [fill-rule="evenodd"] { fill: currentColor; }
+.banner-civ .crest { grid-area: 1 / 1 / 3 / 2; align-self: center; }
+.banner-who, .banner-mark { font-size: var(--fs-sm); letter-spacing: .06em; }
+.banner-who { grid-area: 1 / 2; color: var(--muted); }
+.banner-mark { grid-area: 1 / 3; color: var(--gold); }
+.banner-name { grid-area: 2 / 2 / 3 / -1; font-size: var(--fs-lg); letter-spacing: .08em; }
+.banner-civ:is(:hover, :focus-visible), .level-controls button:is(:hover, :focus-visible) { color: var(--gold); }
+.own-hand { justify-self: center; width: 24px; color: var(--gold); }
+.level-controls { display: grid; grid-template-columns: 30px 1fr 30px; }
+.level-controls button { display: grid; place-items: center; height: 44px; }
+.level-arrow { color: var(--muted); }
+.level-arrow svg { width: 12px; stroke: currentColor; stroke-width: 1.6; fill: none; }
 .level-arrow:first-child svg { transform: scaleX(-1); }
-.banner-level { position: relative; width: 3.1em; }
-.rank { line-height: 1.2; }
-.pips { display: flex; position: absolute; top: calc(50% + 1em); gap: 3px; }
-.pips i { width: .49em; height: 2px; background: #82859066; }
-.pips .lit { background: #dfc69b; }
-.roster.teams { --seat-h: clamp(58px,8.8vh,105px); }
-.team-name { display: flex; gap: 12px; align-items: center; color: var(--muted); font-size: var(--side); }
-.team-name::after { content: ""; height: 1px; background: var(--line); flex: 1; }
-.team + .team { margin-top: 2vh; }
-.teams .banner { border-top: none; }
-.banner.hung { animation: seat-in .32s ease-out backwards; animation-delay: calc(var(--i) * 50ms); }
-@keyframes seat-in { from { opacity: 0; transform: translateY(7px); } }
+.banner-level { align-content: center; gap: 6px; }
+.rank { line-height: 1.2; letter-spacing: .08em; }
+.pips { display: flex; gap: 3px; transform: skew(-24deg); }
+.pips i { width: 6px; height: 3px; background: var(--line); }
+.pips .lit { background: var(--gold); }
 
-/* A stage, not a window. The sky, distant fort and near roof share one
-   horizon. Leave the shadows under the building open for the selection row. */
-.picker:not([hidden]) {
-  position: fixed; inset: 0; z-index: 3; isolation: isolate; overflow: hidden;
-  background: #090d18;
-}
+/* Full-bleed civilisation stage. Keep the horizon through all the rooflines;
+   the darkened foothills only carry the choice strip. */
+.picker { position: fixed; inset: 0; z-index: 1; isolation: isolate; overflow: hidden; background: var(--night); }
 .theatre, .horizon, .theatre > svg, .skyline, .theatre::after {
   position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none;
 }
 .theatre {
-  overflow: hidden; z-index: -1;
-  background: linear-gradient(#111d37 0%, #555c79 26%, #c48269 48%, #1d1d2a 73%);
+  z-index: -1;
+  background: linear-gradient(var(--night), rgb(var(--cool-rgb) / .48) 26%, rgb(var(--brass-rgb) / .85) 49%, var(--night) 75%);
 }
 .horizon {
-  background:
-    radial-gradient(ellipse 36% 54% at 58% 36%, #ffcc86 5%, #ea8c5745 49%,transparent 96%),
-    linear-gradient(182deg, transparent 20%, #e5af8533 24%,transparent 28%, #ffd7a12e 32%,transparent 35%);
+  background: radial-gradient(ellipse 38% 51% at 57% 37%, var(--gold), rgb(var(--alert-rgb) / .28) 48%, transparent);
 }
 .orb {
-  width: min(14vw,24vh); aspect-ratio: 1; position: absolute; left: 57%; top: 37%;
-  transform: translate(-50%,-50%); border-radius: 50%;
-  background: linear-gradient(#fff8d8 30%,#fed096bb); box-shadow: 0 0 5vw #ffbd65bd;
+  position: absolute; left: 57%; top: 37%; transform: translate(-50%, -50%);
+  width: min(28vw, 48vh); aspect-ratio: 1;
+  background: radial-gradient(closest-side, var(--ink) 34%, rgb(var(--ink-rgb) / .86) 49%, rgb(var(--gold-rgb) / .48) 50%, transparent);
 }
-/* Static procedural cloud cover, pre-rendered to keep the first opening smooth. */
 .vapour {
-  position: absolute; inset: 0 0 38%; background: url("lobby/cirrus.webp") center/100% 100%;
-  mask-image: linear-gradient(#0005,#000 60%,transparent);
+  position: absolute; inset: 0 0 38%; background: url("lobby/cirrus.webp") center / 100% 100%;
+  mask-image: linear-gradient(rgb(var(--night-rgb) / .31), var(--night) 60%, transparent);
 }
-.skyline { opacity: 0; transition: opacity .32s ease-in-out; }
+.skyline { opacity: 0; transition: opacity .25s ease-in-out; }
 .skyline.revealed { opacity: 1; }
 .skyline img { position: absolute; height: auto; transform: translateX(-50%); }
 .skyline .keep {
-  left: 49%; bottom: 32%; width: min(26vw,42vh); opacity: .78;
-  filter: saturate(.4) sepia(.3) brightness(.57) blur(1px);
-  mask-image: linear-gradient(black 45%,transparent 82%);
+  left: 49%; bottom: 32%; width: min(26vw, 42vh); opacity: .78; filter: saturate(.5) brightness(.62);
+  mask-image: linear-gradient(var(--night) 45%, transparent 82%);
 }
 .skyline .hall {
-  left: 73%; bottom: 16%; width: min(64vw,104vh);
-  mask-image: linear-gradient(black 66%,transparent 92%);
-  filter: saturate(.85) contrast(1.07);
+  left: 73%; bottom: 16%; width: min(64vw, 104vh);
+  mask-image: linear-gradient(var(--night) 66%, transparent 92%);
 }
-.unknown .keep { opacity: .98; mask-image: linear-gradient(black 59%,transparent 98%); }
-.unknown .keep:nth-child(1) { left: 49%; bottom: 30%; width: min(32vw,49vh); }
-.unknown .keep:nth-child(2) { left: 89%; bottom: 28%; width: min(36vw,63vh); }
-.unknown .keep:nth-child(3) {
-  left: 70%; bottom: 19%; width: min(48vw,83vh); filter: saturate(.64) brightness(.84);
-}
+.unknown .keep { opacity: .98; mask-image: linear-gradient(var(--night) 59%, transparent 98%); }
+.unknown .keep:nth-child(1) { left: 49%; bottom: 30%; width: min(32vw, 49vh); }
+.unknown .keep:nth-child(2) { left: 89%; bottom: 28%; width: min(36vw, 63vh); }
+.unknown .keep:nth-child(3) { left: 70%; bottom: 19%; width: min(48vw, 83vh); filter: saturate(.7) brightness(.84); }
 .theatre .headland { z-index: 1; }
 .theatre::after {
   content: ""; z-index: 2;
   background:
-    linear-gradient(0deg,#060911 1%,#090d17f2 17%,#090d17dc 26%,transparent 43%),
-    linear-gradient(90deg,#080d19dc 4%,#0a1021b0 23%,#0a11212a 50%,transparent 59%),
-    radial-gradient(ellipse 71% 85% at 66% 44%,transparent 28%,#080f21a6 77%,#070a15);
+    linear-gradient(to top, var(--night), rgb(var(--night-rgb) / .52) 21%, transparent 42%),
+    linear-gradient(to right, rgb(var(--night-rgb) / .53), rgb(var(--night-rgb) / .39) 21%, transparent 57%),
+    radial-gradient(ellipse 72% 80% at 63% 43%, transparent 34%, rgb(var(--night-rgb) / .46));
 }
+
+/* The sheet, not a button, anchors the preview caption. Click-through gaps
+   belong to #picker for dismissal; only the close control and choices capture. */
 .picker-sheet {
-  position: absolute; inset: 6vh var(--edge) 5vh; animation: seat-in .25s ease-out;
-  pointer-events: none;
+  position: absolute; inset: 4vh var(--edge) 5.6vh; display: grid;
+  grid-template-rows: 42px 1fr auto; pointer-events: none; animation: arrive .18s ease-out;
 }
 .picker-title {
-  display: flex; align-items: center; gap: 1em; margin: 0; height: 40px;
-  color: #fff6e3; font: 500 clamp(17px,1.52vw,32px)/1.25 var(--font-sans);
-  letter-spacing: .18em;
+  grid-area: 1 / 1; display: flex; align-items: center; gap: 1em; letter-spacing: .16em;
+  font-size: var(--fs-lg); font-weight: 500;
 }
-.picker-title::before {
-  content: ""; display: block; width: .48em; aspect-ratio: 1;
-  background: #ffdb9c; transform: rotate(45deg);
+.picker-title::before { content: ""; width: 8px; height: 8px; background: var(--gold); transform: rotate(45deg); }
+#close-picker {
+  grid-area: 1 / 1; width: 42px; justify-self: end; display: grid; place-items: center; pointer-events: auto;
 }
-.lobby #close-picker {
-  position: absolute; top: 0; right: 0; padding: 7px; color: #f8efe0; pointer-events: auto;
-}
-#close-picker svg { width: 26px; display: block; }
-#close-picker:hover { color: var(--focus); }
+#close-picker svg { width: 26px; }
 .picker-grid {
-  display: flex; margin-inline: auto; max-width: 1780px; pointer-events: auto;
-  margin-top: calc(89vh - 40px - var(--row));
-  --row: clamp(96px,16vh,200px);
+  grid-area: 3 / 1; display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr);
+  --crest: clamp(44px, min(5.4vw, 8vh), 96px); --tick-gap: clamp(14px, 2.3vh, 38px);
+  border-top: 1px solid var(--line); pointer-events: auto;
 }
-.lobby .pick {
-  position: static; flex: 1 1 0; height: var(--row); min-width: 0;
-  display: flex; align-items: center; justify-content: center; flex-direction: column;
-  --crest: clamp(38px,min(5vw,8vh),104px);
-  gap: clamp(8px,1.35vh,21px);
+.pick {
+  display: flex; align-items: center; flex-direction: column; gap: clamp(8px, 1.4vh, 20px);
+  padding-block: var(--tick-gap) 4px; color: var(--muted);
 }
-.pick .crest { display: block; position: relative; align-self: center; }
-.pick .crest .court-seal { opacity: .82; }
-.pick-name {
-  font-size: clamp(13px,1.24vw,25px); letter-spacing: .06em; color: #dfe2eb;
-  white-space: nowrap; text-shadow: 0 2px 10px #000;
+.pick .crest { position: relative; }
+.pick .crest::before {
+  content: ""; position: absolute; left: 50%; top: calc(-1 * var(--tick-gap));
+  width: 1px; height: 7px; transform: translate(-50%, -4px); background: var(--brass);
 }
+.pick.chosen .crest::before { width: 7px; background: var(--gold); transform: translate(-50%, -4px) rotate(45deg); }
+.pick-name { white-space: nowrap; letter-spacing: .06em; }
+.pick.previewing { color: var(--ink); }
+.pick.chosen .pick-name, .pick.previewing .crest { color: var(--gold); }
 .pick-note {
-  display: none; pointer-events: none; position: absolute; left: 3%; top: 42%; translate: 0 -50%;
-  font: 400 clamp(15px,1.45vw,34px)/1.5 var(--font-sans); letter-spacing: .13em;
-  color: #f0e7df; text-align: left;
+  display: none; position: absolute; left: 0; top: 42%; transform: translateY(-50%); pointer-events: none;
+  text-align: left; letter-spacing: .08em; color: var(--ink); font-size: var(--fs-lg);
 }
-.pick.previewing .pick-note { display: grid; animation: arrive .23s ease-out; }
+.pick.previewing .pick-note { display: grid; gap: 14px; animation: arrive .18s ease-out; }
 .realm-display {
-  font: 500 clamp(38px,min(5vw,9vh),116px)/1.24 var(--font-sans);
-  color: #fff9ed; letter-spacing: .13em; margin: .18em 0 .28em -.05em;
+  font-size: clamp(calc(var(--fs-xl) * 1.7), min(4.6vw, 7.5vh), calc(var(--fs-xl) * 4));
+  font-weight: 500; line-height: 1.24; letter-spacing: .12em; margin-left: -.05em;
 }
 .pick-mark {
-  grid-row: 1; display: flex; align-items: center; gap: .8em; color: #ffd595;
-  font-size: .93em; letter-spacing: .24em;
+  grid-row: 1; display: flex; align-items: center; gap: 1em; color: var(--gold);
+  font-size: var(--fs-md); letter-spacing: .24em;
 }
 .pick-mark::after {
-  content: ""; width: 5em; height: 1px; background: linear-gradient(90deg,#ffd692,transparent);
+  content: ""; width: 6em; height: 1px; background: linear-gradient(to right, var(--brass), transparent);
 }
-.pick-mark:empty { display: none; }
-.pick.previewing .crest { transform: translateY(-5%) scale(1.1); }
-.pick.previewing .court-seal { opacity: 1; filter: drop-shadow(0 0 16px #ffffff44); }
-.pick.previewing .pick-name, .pick.chosen .pick-name { color: #ffdc9e; }
-.pick.chosen .crest::after {
-  content: ""; position: absolute; left: 50%; bottom: calc(100% + .7em);
-  width: 7px; height: 7px; background: #ffda95; transform: translateX(-50%) rotate(45deg);
+.pick-mark:empty, .pick-line:empty { display: none; }
+
+@media (min-width: 1350px) {
+  .team-name, .banner-who, .banner-mark { font-size: var(--fs-md); }
+  .banner-name { font-size: var(--fs-xl); }
+  .pick-name { font-size: var(--fs-lg); }
 }
-.lobby .pick:focus-visible {
-  outline: none; background: radial-gradient(ellipse closest-side,#e6bb8333,transparent);
+@media (max-height: 680px) {
+  .roster { margin-bottom: 36px; }
+  .team + .team { margin-top: 8px; }
+  .team-name { min-height: 20px; }
 }
-@media (max-height: 620px) {
-  .picker-sheet { inset-block: 4vh 3vh; }
-  .picker-grid { --row: max(73px,17vh); margin-top: calc(93vh - 40px - var(--row)); }
-  .lobby .pick { --crest: clamp(32px,7vh,44px); gap: 6px; }
-  .pick.chosen .crest::after { width: 4px; height: 4px; bottom: calc(100% + 3px); }
-}
-@media (max-width: 850px) {
-  .pick-name { font-size: 12px; letter-spacing: 0; }
-  .pick-note { left: 1.5%; font-size: 14px; }
-  .realm-display { font-size: 5vw; }
-}
-@media (max-width:1150px), (max-height:660px) {
-  .roster { --name: 18px; --seat-h: 72px; --crest: 44px; }
-  .roster.teams { --seat-h: 8.6vh; --crest: min(6.6vh,47px); }
-}
-@media (max-width:850px), (max-height:520px) {
-  .roster { --name: 16px; --side: 13px; --seat-h: 57px; --crest: 37px; }
-  .roster.teams { --seat-h: max(9vh,34px); --crest: min(7vh,39px); margin-bottom: 2.8vh; }
-  .teams .banner-civ { row-gap: 1px; }
-  .teams .banner-name { font-size: 14px; }
-  .teams .banner-who { font-size: 12px; }
-  .teams .level-controls button { height: 32px; }
-  .team + .team { margin-top: 1vh; }
-  .level-arrow { width: 1.4em; }
-  .own-hand { margin-inline-end: 1.5em; }
+@media (max-width: 920px) {
+  .pick-name { font-size: var(--fs-sm); letter-spacing: 0; }
+  .pick-note { font-size: var(--fs-md); }
 }

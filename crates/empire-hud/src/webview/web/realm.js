@@ -88,7 +88,7 @@ export function createRealm({ esc, send, icon, crest, onLayout }) {
     send({ type: 'jump', x, y });
   });
   document.addEventListener('pointerdown', e => {
-    if (!sheet.hidden && !e.target.closest('#realm-sheet, #realm-chip, .measure.realm')) toggle(false);
+    if (!sheet.hidden && !e.target.closest('#realm-sheet, #realm-chip, .measure.realm, #hud-alert-stack')) toggle(false);
   });
 
   // ── The bar's figures ─────────────────────────────────────────────────────────────────────────────

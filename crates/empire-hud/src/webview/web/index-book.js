@@ -1,6 +1,6 @@
 // A local, read-only projection. The book and command glances share this seat’s research index.
 // Preview prices are base costs; only command-card orders carry the current effective price.
-import { civName } from './court.js';
+import { civName, ageName } from './court.js';
 
 // Marks along two interrupted arcs frame only the inspected technology.
 const study = `<svg class="book-gauge" viewBox="-160 -60 320 120" fill="none" stroke="currentColor" aria-hidden="true">
@@ -22,7 +22,7 @@ const marks = {
   '本国专属': 'M2 5l3 2 3-4 3 4 3-2-2 7H4z',
 };
 
-export function createIndex({ send, esc, subjectIcon, costHtml, ages, names, roman, tps, live, onLayout }) {
+export function createIndex({ send, esc, subjectIcon, costHtml, ages, roman, tps, live, onLayout }) {
   const sheet = document.getElementById('tech-index');
 
   const crest = document.getElementById('civ-crest-btn');
@@ -185,7 +185,7 @@ export function createIndex({ send, esc, subjectIcon, costHtml, ages, names, rom
     nav.innerHTML = ages.map((age, i) => {
       const n = grouped[i].filter(t => completed.has(t.id)).length;
       return `<button type="button" data-chapter="${age}" aria-pressed="${chapter === age}"${grouped[i].length ? '' : ' disabled'}>
-        <b>${roman[age]}</b>${names[age]} <small>${n} / ${grouped[i].length}</small></button>`;
+        <b>${roman[age]}</b>${esc(ageName(state, age))} <small>${n} / ${grouped[i].length}</small></button>`;
     }).join('');
     list.innerHTML = (site ? `<div class="book-entries">${rows.map(entry).join('')}</div>` : register(rows))
       || '本时代没有可查阅的科技。';

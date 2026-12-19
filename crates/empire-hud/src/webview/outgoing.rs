@@ -17,6 +17,7 @@ const HOVER_INTERVAL: Duration = Duration::from_millis(50);
 pub(super) struct Outbox {
     chart: chart::Chart,
     marquee: Option<[i32; 4]>,
+    placing: Option<String>,
     cadence: Cadence,
     echo: Option<u32>,
 }
@@ -25,6 +26,7 @@ impl Outbox {
     pub(super) fn reset(&mut self) {
         self.chart.reset();
         self.marquee = None;
+        self.placing = None;
         self.cadence = Cadence::default();
         self.echo = None;
     }
@@ -137,6 +139,18 @@ pub(super) fn send(
         let wire = serde_json::json!({"type": "marquee", "rect": drawn});
         if active.push(&wire.to_string()).is_ok() {
             outbox.marquee = drawn;
+        }
+    }
+    // A build tool can also be selected by hotkey and cancelled in the field,
+    // even while paused. Report the native tool, not the last WebView click.
+    let placing = field
+        .input
+        .as_deref()
+        .and_then(BattlefieldInput::pending_build);
+    if placing != outbox.placing.as_deref() {
+        let wire = serde_json::json!({"type": "placement", "building": placing});
+        if active.push(&wire.to_string()).is_ok() {
+            outbox.placing = placing.map(str::to_owned);
         }
     }
     for &shortcut in shortcuts.read() {

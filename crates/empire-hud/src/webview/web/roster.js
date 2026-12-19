@@ -6,7 +6,7 @@ const RALLY = {
   routing: '溃退 · 暂时无法进攻，仍可指定撤离方向',
 };
 const STATUS = { idle: '待命', moving: '行军', engaged: '交战', charging: '冲锋', braced: '架枪', charge_blocked: '冲锋受阻', wavering: '动摇', withdrawing: '整队后撤', routing: '溃退' };
-const SHAPE = { box: '方阵', staggered: '错列', line: '横列', flank: '两翼' };
+const SHAPE = { box: '方阵', staggered: '散阵', line: '横队', flank: '包抄阵' };
 const hp = unit => Math.round(unit.hpPermille / 10);
 const low = unit => hp(unit) <= 28;
 
@@ -48,7 +48,6 @@ function marks(items, size, average) {
 export function createRoster({ hudIcon, portrait, nameOf, esc, put, putHtml, send, resources }) {
   const grid = document.getElementById('sel-grid');
   const list = document.getElementById('roster-rows');
-  const dock = document.getElementById('orders-dock');
   const hint = document.getElementById('roster-hint');
   const title = document.getElementById('sel-title');
   const sub = document.getElementById('sel-sub');
@@ -78,21 +77,24 @@ export function createRoster({ hudIcon, portrait, nameOf, esc, put, putHtml, sen
     explain();
   });
   list.addEventListener('mouseleave', () => { hovered = null; explain(); });
-  list.addEventListener('focusin', explain);
-  list.addEventListener('focusout', () => put(hint, guide));
+  list.addEventListener('focusin', () => { hovered = null; explain(); });
+  list.addEventListener('focusout', explain);
 
   function layout(g, i) {
     const first = g.items[0];
     const tag = g.narrow ? 'button' : 'div';
-    const badge = first.camp ? portrait(first.camp.buildingDefId, 'building') : portrait(first.defId, first.kind);
+    const badge = portrait(first);
     const locate = g.regiment ? `<button type="button" class="roster-locate" data-locate="${g.id}">${hudIcon('signalPin')}</button>` : '';
     const slot = g.id != null ? '<span class="roster-slot"></span>' : '';
     return `<div class="roster-row" role="listitem" data-index="${i}" data-def="${esc(first.defId)}"${g.id != null ? ' data-regiment="' + g.id + '"' : ''}>
       <${tag} class="roster-identity"${g.narrow ? ' type="button"' : ' tabindex="0" aria-describedby="roster-hint"'}>
         <span class="roster-face">${badge}</span>
-        <span class="roster-name"></span><span class="roster-count"></span>
+        <span class="roster-label">
+          <span class="roster-name"><span class="roster-type"></span><span class="roster-number"></span></span>
+          <span class="roster-count"></span>
+        </span>
         <span class="roster-hp" aria-hidden="true"></span><span class="roster-state"></span>
-      </${tag}>${locate}${slot}</div>`;
+      </${tag}>${slot}${locate}</div>`;
   }
 
   function detail(el, label, tip) {
@@ -100,7 +102,7 @@ export function createRoster({ hudIcon, portrait, nameOf, esc, put, putHtml, sen
     el.setAttribute('aria-label', label + '，' + tip);
   }
 
-  function updateRow(row, g) {
+  function updateRow(row, g, shared) {
     const { items, regiment, order } = g, first = items[0];
     const name = nameOf(first.camp?.buildingDefId ?? first.defId);
     const count = items.length;
@@ -110,27 +112,42 @@ export function createRoster({ hudIcon, portrait, nameOf, esc, put, putHtml, sen
     const progress = items.filter(e => e.buildPermille < 1000).length;
     const identity = row.querySelector('.roster-identity');
     const quantity = regiment ? `${count} / ${size}` : `× ${count}`;
-    const tag = g.number ? `${name}·${g.number}` : name;
+    const lineup = grid.classList.contains('lineup');
+    const index = lineup ? Number(row.dataset.index) + 1 : g.number;
+    const number = index ? index + (regiment ? ' 队' : ' 组') : '';
+    const tag = number ? `${name} ${number}` : name;
     const summary = `${tag} ${quantity}`;
     const injured = crit ? `重伤 ${crit}` : '';
     const formation = regiment ? SHAPE[regiment.formation] : '';
     const status = !g.own ? '非己方' : regiment ? STATUS[regiment.state]
       : progress ? `在建 ${progress}` : g.unit ? injured : '';
     const life = `生命 ${health}%`;
-    identity.classList.toggle('long-name', tag.length > 4);
+    identity.classList.toggle('long-name', number ? name.length > 3 : name.length > 4);
     identity.toggleAttribute('data-full', items.every(item => item.hpPermille === 1000) && !status);
-    put(row.querySelector('.roster-name'), tag);
-    const lineup = grid.classList.contains('lineup');
-    put(row.querySelector('.roster-count'), lineup ? String(count) : quantity);
+    put(row.querySelector('.roster-type'), name);
+    put(row.querySelector('.roster-number'), number);
+    // Full squads already show one mark per member. Always give a number
+    // for vacancies, loose groups and the unsegmented meter above 16.
+    let strength = quantity;
+    if (lineup && regiment) {
+      strength = count < size ? `${count}/${size}` : size > 16 ? `× ${count}` : '';
+    }
+    put(row.querySelector('.roster-count'), strength);
     putHtml(row.querySelector('.roster-hp'), marks(items, size, health));
-    const reading = grid.classList.contains('one-type') ? health + '%' : life;
-    put(row.querySelector('.roster-state'), [formation, status].filter(Boolean).join(' · ') || reading);
+    // Share either half independently. Each accessible label still
+    // includes the complete formation and state.
+    const local = [formation !== shared.formation && formation, status !== shared.status && status]
+      .filter(Boolean).join(' · ');
+    const reading = grid.classList.contains('one-type') ? health + '%' : health < 100 ? life : '';
+    put(row.querySelector('.roster-state'), local || (regiment ? injured : reading));
     row.classList.toggle('at-risk', crit > 0 || !!(g.own && RALLY[regiment?.state]));
     if (g.narrow) identity.dataset.narrow = first.entityId;
-    const action = g.narrow ? '只选' + tag : tag;
     if (lineup) {
-      detail(identity, '只选' + summary, [tag, health + '%', injured].filter(Boolean).join(' · '));
+      const condition = regiment && (RALLY[regiment.state] || status);
+      const stats = [summary, life, injured, formation, condition].filter(Boolean);
+      detail(identity, g.narrow ? '只选此组' : '查看分组', stats.join(' · '));
     } else {
+      const action = g.narrow ? '只选' + tag : tag;
       const rally = g.own && RALLY[regiment?.state];
       const stats = rally ? [rally] : [action, '平均' + life, g.unit ? injured : ''].filter(Boolean);
       detail(identity, [summary, status, formation].filter(Boolean).join('，'), stats.join(' · '));
@@ -140,7 +157,7 @@ export function createRoster({ hudIcon, portrait, nameOf, esc, put, putHtml, sen
     // replace other rows or pull the player's scrollbar back up.
     if (g.id != null) putHtml(row.querySelector('.roster-slot'), order
       ? `<button type="button" class="roster-fill" data-id="${esc(order.id)}">补员<kbd></kbd></button>`
-      : regiment && count === size ? '<span class="roster-complete">满编</span>' : '');
+      : '');
     if (order) {
       const button = row.querySelector('.roster-fill');
       const cost = Object.entries(resources).filter(([k]) => order.cost?.[k] > 0)
@@ -158,7 +175,6 @@ export function createRoster({ hudIcon, portrait, nameOf, esc, put, putHtml, sen
   function clear() {
     if (grid.hidden) return;
     grid.hidden = true;
-    dock.style.removeProperty('--roster-lines');
     orders.clear();
     groups = [];
     hovered = null;
@@ -183,20 +199,30 @@ export function createRoster({ hudIcon, portrait, nameOf, esc, put, putHtml, sen
       if (group.order) orders.add(group.order.id);
     }
     grid.classList.toggle('one-type', groups.length === 1 && ours && units && groups[0].id == null);
-    // Only replace the short list when every group has exactly one action.
-    // Regiments keep their locate/reinforce controls and formation status.
-    grid.classList.toggle('lineup', groups.length >= 2 && groups.length <= 5
-      && groups.every(g => g.narrow && g.id == null && !g.items[0].camp));
+    // Injuries, a reinforcement quote or a command lock never change the rank.
+    const lineup = units && groups.length >= 2 && groups.length <= 5
+      && selected.every(e => e.ownerId === state.playerId && !e.camp);
+    grid.classList.toggle('lineup', lineup);
     grid.hidden = false;
-    dock.style.setProperty('--roster-lines', Math.min(4, groups.length));
+    grid.classList.toggle('has-fill', orders.size > 0);
     const squads = units && groups.every(g => g.regiment);
+    const common = key => {
+      if (!squads || groups.length < 2) return;
+      const value = groups[0].regiment[key];
+      return groups.every(g => g.regiment[key] === value) ? value : undefined;
+    };
+    const sharedState = common('state');
+    const shared = { formation: SHAPE[common('formation')], status: STATUS[sharedState] };
     const noun = buildings ? '座建筑' : squads ? '人' : units ? '个单位' : '个目标';
-    put(title, `已选 ${selected.length} ${noun}`);
+    title.parentElement.classList.remove('long-name');
+    const sameType = lineup && selected.every(e => e.defId === selected[0].defId);
+    put(title, sameType ? `${nameOf(selected[0].defId)} ${selected.length} 人` : `已选 ${selected.length} ${noun}`);
     const count = `${groups.length} ${squads ? '队' : '组'}`;
     const lowCount = critical ? `${units ? '重伤' : '危急'} ${critical}` : '';
-    list.setAttribute('aria-label', [title.textContent, count, lowCount].filter(Boolean).join('，'));
-    put(sub, [ours ? count : '非己方', lowCount].filter(Boolean).join(' · '));
-    sub.className = 'faction-badge roster-summary' + (critical ? ' at-risk' : '');
+    const summary = [ours ? count : '非己方', shared.formation, shared.status, lowCount].filter(Boolean);
+    list.setAttribute('aria-label', [title.textContent, ...summary].join('，'));
+    put(sub, summary.join(' · '));
+    sub.className = 'faction-badge roster-summary' + (critical || RALLY[sharedState] ? ' at-risk' : '');
     guide = groups.some(g => g.narrow) ? '点击只选该组  ·  Ctrl + 1–9 编组'
       : ours && canNarrow ? 'Ctrl + 1–9 编组  ·  双击数字定位' : '仅显示视野内的目标';
     if (ours && canNarrow) {
@@ -210,7 +236,7 @@ export function createRoster({ hudIcon, portrait, nameOf, esc, put, putHtml, sen
       hovered = null;
       list.scrollTop = 0;
     }
-    groups.forEach((g, i) => updateRow(list.children[i], g));
+    groups.forEach((g, i) => updateRow(list.children[i], g, shared));
     explain();
     return changed;
   }

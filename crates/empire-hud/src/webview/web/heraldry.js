@@ -1,22 +1,4 @@
 // The same die at every size. Never interpolate a wire id as markup.
-const enamels = {
-  empire:            ['#21232a', '#d3aa6e', '#ffdf9f'],
-  aegis_kingdom:     ['#112942', '#84b2dc', '#ffe4a9'],
-  steppe_khanate:    ['#39241b', '#e3a46e', '#ffe5b1'],
-  xuanyao_dynasty:   ['#183934', '#8acbb4', '#ffe5ac'],
-  frostwolf_jarldom: ['#172e40', '#91c7df', '#e8f5ff'],
-  solaris_dominion:  ['#113b3d', '#61cdbf', '#ffda81'],
-  crescent_sultanate:['#142c4a', '#70bfd3', '#ffe3a2'],
-  aurelian_empire:   ['#38213f', '#cf9ac9', '#fbd799'],
-  ironforge_guild:   ['#3c2425', '#e99772', '#ffdfb5'],
-  random:            ['#262630', '#d7b574', '#fff0c5'],
-};
-
-export function palette(id) {
-  const [ink, accent, light] = Object.hasOwn(enamels, id) ? enamels[id] : enamels.random;
-  return { ink, accent, light };
-}
-
 const dies = {
   empire: {
     rim:'M50 2L74 11L90 27V69L75 85L50 98L25 85L10 69V27L26 11Z',
@@ -86,9 +68,9 @@ export function seal(id, size = 48) {
   const { rim, relief, cut, jewels } = dies[key];
   const side = Number.isFinite(size) ? Math.max(1, size) : 48;
   return `<svg class="court-seal" xmlns="http://www.w3.org/2000/svg" width="${side}" height="${side}" viewBox="0 0 100 100" aria-hidden="true" focusable="false">
-    <path d="${rim}" fill="#000" fill-opacity=".32" stroke="#fff" stroke-opacity=".7" stroke-width="2"/>
-    <path d="${relief}" fill="#fff" fill-rule="evenodd"/>
-    ${cut ? `<path d="${cut}" fill="#080808"/>` : ''}
-    ${jewels ? `<path d="${jewels}" fill="#fff"/>` : ''}
+    <path d="${rim}" fill="var(--night)" fill-opacity=".32" stroke="var(--bright)" stroke-opacity=".7" stroke-width="2"/>
+    <path d="${relief}" fill="var(--bright)" fill-rule="evenodd"/>
+    ${cut ? `<path d="${cut}" fill="var(--night)"/>` : ''}
+    ${jewels ? `<path d="${jewels}" fill="var(--bright)"/>` : ''}
   </svg>`;
 }

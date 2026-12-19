@@ -419,3 +419,138 @@ fn blackwood_hud_executes_a_local_queue_command_and_rejects_a_stale_cancel() {
         (Some(45), true)
     );
 }
+
+#[test]
+fn a_tech_explains_its_live_prerequisite_and_removes_the_hint_when_ready() {
+    let (host, _) = crate::blackwood::spawn(
+        crate::blackwood::TEST_REGISTRY,
+        crate::SimSpeed::Normal,
+        true,
+    )
+    .expect("Blackwood host");
+    let mut frame = (*host.sample_view().current).clone();
+    let idle = HudState::for_frame(&frame, &[], None).expect("local seat");
+    let town = idle.town_center.expect("town center") as u32;
+    let action = format!("research/{town}/loom");
+    let wire = |hud: &HudState| serde_json::from_str::<serde_json::Value>(&hud.wire()).unwrap();
+    assert!(wire(&idle).get("orderNotes").is_none());
+    let view = Arc::make_mut(frame.player_view.as_mut().unwrap());
+    view.resources.gold = 500;
+    view.age = AgeId::Feudal;
+    let techs = Arc::make_mut(&mut frame.tech_defs);
+    let required = techs
+        .iter()
+        .find(|t| t.id == "wheelbarrow")
+        .expect("prerequisite")
+        .clone();
+    techs
+        .iter_mut()
+        .find(|t| t.id == "loom")
+        .expect("loom")
+        .requires_tech_ids = vec![required.id.clone()];
+    let card = |f: &WorldView| HudState::for_frame(f, &[town], None).expect("town orders");
+    let offered = |h: &HudState| {
+        h.state
+            .actions
+            .iter()
+            .find(|a| a.id == action)
+            .unwrap()
+            .enabled
+    };
+    let blocked = card(&frame);
+    assert!(!offered(&blocked));
+    assert_eq!(
+        wire(&blocked)["orderNotes"][&action],
+        format!("先研究「{}」", required.display_name)
+    );
+    Arc::make_mut(frame.player_view.as_mut().unwrap())
+        .researched_tech_ids
+        .insert(required.id);
+    let ready = card(&frame);
+    assert!(offered(&ready));
+    assert!(wire(&ready)["orderNotes"].get(&action).is_none());
+}
+
+#[test]
+fn branch_buildings_share_the_civilization_page_without_moving_common_buildings() {
+    let rule: AgeBranchMechanic = serde_json::from_value(serde_json::json!({
+        "transitions": [{"targetAge": "castle", "choices": [
+            {"id":"riders", "displayName":"Riders", "unlockEntityDefIds":["arena"], "unlockTechIds":[]},
+            {"id":"healers", "displayName":"Healers", "unlockEntityDefIds":["hospice"], "unlockTechIds":[]}
+        ]}]
+    }))
+    .unwrap();
+    let faith = ["religious".to_owned()];
+    let stable = ["military".to_owned()];
+    assert_eq!(build_page("arena", &stable, Some(&rule)), "civ");
+    assert_eq!(build_page("hospice", &faith, Some(&rule)), "civ");
+    assert_eq!(build_page("shrine", &faith, Some(&rule)), "tech");
+    assert_eq!(build_page("barracks", &stable, Some(&rule)), "mil");
+    assert_eq!(build_page("hospice", &faith, None), "tech");
+}
+
+#[test]
+fn guard_order_is_local_military_only_and_the_click_matches_the_key() {
+    use empire_contracts::generated::CombatStance::{Aggressive, StandGround};
+
+    let (host, _) = crate::blackwood::spawn(
+        crate::blackwood::TEST_REGISTRY,
+        crate::SimSpeed::Normal,
+        true,
+    )
+    .unwrap();
+    let opening = host.sample_view().current;
+    let mut frame = WorldView {
+        tick: opening.tick,
+        player_view: opening.player_view.clone(),
+        ..WorldView::default()
+    };
+    let view = frame.player_view.as_deref().unwrap();
+    let soldier = view
+        .own_entities
+        .iter()
+        .find(|e| {
+            view.resolved_defs[&e.def_id]
+                .tags
+                .iter()
+                .any(|tag| tag == "military")
+        })
+        .unwrap()
+        .id;
+    let worker = view
+        .own_entities
+        .iter()
+        .find(|e| e.def_id == "villager")
+        .unwrap()
+        .id;
+    let read = |f: &WorldView| HudState::for_frame(f, &[worker, soldier], None).unwrap();
+    let first = read(&frame);
+    let request = DesktopHudActionRequest {
+        action_id: "stance/stand_ground".into(),
+        slot: None,
+        name: None,
+    };
+    let mut gate = CancelGate::default();
+    let button = first.resolve(&request, &mut gate).unwrap();
+    assert!(std::ptr::eq(button, first.resolve_hotkey("D").unwrap()));
+    assert!(matches!(button,
+        HudAction::Command(SimCommand::SetStance { player_id: 0, stance: StandGround, entity_ids, .. })
+        if entity_ids == &[soldier]));
+    let view = Arc::make_mut(frame.player_view.as_mut().unwrap());
+    view.own_entities
+        .iter_mut()
+        .find(|e| e.id == soldier)
+        .unwrap()
+        .stance = StandGround;
+    let holding = read(&frame);
+    assert!(holding.resolve(&request, &mut gate).is_none());
+    assert!(matches!(
+        holding.resolve_hotkey("D"),
+        Some(HudAction::Command(SimCommand::SetStance {
+            stance: Aggressive,
+            ..
+        }))
+    ));
+    frame.observing = true;
+    assert!(read(&frame).resolve_hotkey("D").is_none());
+}

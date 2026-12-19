@@ -1,6 +1,6 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
-  "$comment": "Source SHA-256 ceeaee12f81781ead8a1ed248bbf509ee3363d5d4fcb66bec2b1a1fa9abc09b7",
+  "$comment": "Source SHA-256 a0079df44609d8712365f616eb8c7ab887fb7fcf415d0d98f6942c8275be9ffa",
   "definitions": {
     "AgeId": {
       "type": "string",
@@ -8158,7 +8158,8 @@
         "target",
         "terms",
         "workplace",
-        "draft"
+        "draft",
+        "stance"
       ]
     },
     "DesktopHudActionRequest": {
@@ -8700,6 +8701,16 @@
             "missing",
             "building",
             "ready"
+          ],
+          "x-zod-optional": true
+        },
+        "firstHome": {
+          "type": "string",
+          "enum": [
+            "no_farm",
+            "farm_building",
+            "farm_ready",
+            "house_building"
           ],
           "x-zod-optional": true
         },

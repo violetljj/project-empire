@@ -1,7 +1,50 @@
-/* Desktop overlay adjustments to the ported browser HUD (hud.css). The page is a transparent layer over
- * the Bevy battlefield. No page background, band or full-screen colour grade. */
-html, body { background: transparent !important; }
-/* A dark color-scheme makes a browser paint an opaque canvas behind an embedded page; the overlay must
- * stay see-through. */
-:root, :root[data-theme] { color-scheme: normal; }
-#hud { display: grid; position: absolute; inset: 0; z-index: 2; }
+/* Composition of independent layers. Decorative falloffs never capture a click. */
+#hud:has(> :is(#realm-sheet,#realms-sheet,#deputy-sheet,#hegemony-ledger):not([hidden])) > #hud-alert-stack {
+  right: calc(var(--panel-width) + 66px); top: 150px;
+}
+/* A modal also withdraws the underlying native hit rectangles. */
+#hud:has(> :is(#tech-index,#game-menu,#hotkey-help,#archive,#match-end):not([hidden])) >
+  :is(#bottom-dock,#advisor-guide,#hud-alert-stack,#forecast-slip,#cmd-tooltip,
+      #victory-countdown,#age-proclamation,#age-ledger,#terms-card,#hegemony-ledger,
+      #realm-sheet,#deputy-sheet,#realms-sheet,#age-chooser) { display: none; }
+#hud:has(#tech-index:not([hidden])) #top-bar .citizens #idle-rail { display: none; }
+#hud:has(> :is(#hotkey-help,#archive,#match-end):not([hidden])) > #game-menu,
+#hud:has(> :is(#hotkey-help,#archive,#game-menu,#match-end):not([hidden])) > :is(#top-bar,#tech-index) { display: none; }
+
+#hud-alert-stack {
+  position: absolute; z-index: 9; top: 97px; right: var(--gutter);
+  width: 324px; max-height: calc(100% - 400px); display: grid;
+  grid-template-columns: 100%; justify-items: end; align-items: start;
+  row-gap: 8px;
+}
+#btn-under-attack {
+  grid-row: 1; display: flex; gap: 9px; padding-block: 3px;
+  font-size: var(--fs-lg); color: var(--danger); font-weight: 600;
+}
+#btn-under-attack kbd { color: var(--muted); }
+#btn-under-attack:is(:hover,:focus-visible) { color: var(--gold); }
+#btn-under-attack .hud-svg { width: 23px; height: 23px; }
+#capture-strips { grid-row: 3; display: grid; gap: 5px; }
+.capture-strip {
+  position: relative; padding: 6px 2px; justify-content: space-between;
+  gap: 22px; text-align: left;
+}
+.capture-strip::after {
+  content: ""; position: absolute; inset: auto 0 0; height: 2px;
+  background: linear-gradient(to right, currentColor calc(100% * var(--fill)), var(--line) 0);
+}
+.capture-strip[data-tone=loss] { color: var(--danger); }
+.capture-strip[data-tone=gain] { color: var(--gold); }
+.capture-strip:is(:hover,:focus-visible) { color: var(--bright); }
+#toast-banner {
+  position: absolute; left: 50%; bottom: 271px; translate: -50% 0;
+  max-width: 560px; color: var(--ink); z-index: 65; pointer-events: none;
+  font-size: var(--fs-md); text-align: center; text-wrap: pretty;
+}
+#toast-banner::before, #btn-under-attack::before, .capture-strip::before {
+  content: ""; position: absolute; inset: -22px -110px; z-index: -1;
+  background: var(--falloff); opacity: .82; pointer-events: none;
+}
+#btn-under-attack, .capture-strip { position: relative; isolation: isolate; }
+#toast-banner[data-tone=warn] { color: var(--alert); }
+#toast-banner[data-tone=error] { color: var(--danger); }

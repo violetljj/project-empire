@@ -1,12 +1,12 @@
 use std::{
-    collections::BTreeSet,
+    collections::{BTreeMap, BTreeSet},
     hash::{DefaultHasher, Hash, Hasher},
 };
 
 use empire_contracts::generated::{
-    AgeId, DesktopHudAction, DesktopHudActionKind as Kind, DesktopHudIdle, DesktopHudQueueItem,
-    EntityActionState, EntityKind, ProductionQueueItemViewKind as QueueKind, ResourceBundle,
-    SimCommand,
+    AgeId, CombatStance, DesktopHudAction, DesktopHudActionKind as Kind, DesktopHudIdle,
+    DesktopHudQueueItem, EntityActionState, EntityKind, ProductionQueueItemViewKind as QueueKind,
+    ResourceBundle, SimCommand,
 };
 use empire_sim::engine::{PlayerView, VisibleEntityView};
 
@@ -17,6 +17,7 @@ use super::{HudAction, HudTarget, IdleSelection};
 mod draft;
 mod fourth_pair;
 mod mechanics;
+mod orders;
 mod rules;
 mod shortcuts;
 mod third_pair;
@@ -28,6 +29,7 @@ use rules::{
 pub(super) struct Card {
     pub queue: Vec<DesktopHudQueueItem>,
     pub actions: Vec<DesktopHudAction>,
+    pub order_notes: BTreeMap<String, String>,
     pub effects: Vec<HudAction>,
 }
 
@@ -43,6 +45,7 @@ pub(super) fn command_card(
         frame,
         view,
         buttons: Vec::new(),
+        order_notes: BTreeMap::new(),
     };
     card.mechanics(selected);
     card.fourth_pair(selected, foreign);
@@ -63,12 +66,14 @@ pub(super) fn command_card(
         .unzip();
     shortcuts::assign_hotkeys(
         &mut actions,
+        frame.city_player.is_some(),
         selected
             .iter()
             .filter_map(|entity| view.resolved_defs.get(&entity.def_id)),
     );
     Card {
         queue,
+        order_notes: card.order_notes,
         actions,
         effects,
     }
@@ -78,6 +83,7 @@ struct CommandCard<'a> {
     frame: &'a WorldView,
     view: &'a PlayerView,
     buttons: Vec<(DesktopHudAction, HudAction)>,
+    order_notes: BTreeMap<String, String>,
 }
 
 impl CommandCard<'_> {
@@ -272,13 +278,22 @@ impl CommandCard<'_> {
                     format!("{}（{} 名望）", unit.display_name, price)
                 });
                 let (label, stocked) = self.arms_price(id, false, label);
+                let action = format!("train/{building_id}/{id}");
+                let room = building.production_queue.len() < 15;
+                let renowned = hero.is_none_or(|(price, balance)| balance >= price);
+                if !room {
+                    self.order_notes
+                        .insert(action.clone(), "训练队列已满".into());
+                } else if !stocked {
+                    self.order_notes.insert(action.clone(), "甲械不足".into());
+                } else if !renowned {
+                    self.order_notes.insert(action.clone(), "名望不足".into());
+                }
                 self.offer(
-                    format!("train/{building_id}/{id}"),
+                    action,
                     Kind::Train,
                     label,
-                    building.production_queue.len() < 15 && affordable(&self.view.resources, cost)
-                        && stocked
-                        && hero.is_none_or(|(price, balance)| balance >= price),
+                    room && affordable(&self.view.resources, cost) && stocked && renowned,
                     cost,
                     HudAction::Command(SimCommand::Train {
                         player_id,
@@ -309,8 +324,8 @@ impl CommandCard<'_> {
                 {
                     continue;
                 }
-                let no_conflict = tech.exclusive_group.as_ref().is_none_or(|group| {
-                    !self.frame.tech_defs.iter().any(|other| {
+                let conflict = tech.exclusive_group.as_ref().and_then(|group| {
+                    self.frame.tech_defs.iter().find(|other| {
                         other.exclusive_group.as_ref() == Some(group)
                             && pending_techs.contains(other.id.as_str())
                     })
@@ -319,15 +334,36 @@ impl CommandCard<'_> {
                     .get_or_insert_with(|| research_factor(self.frame, self.view));
                 let cost = adjusted_research_cost(&tech.cost, factor);
                 let (label, stocked) = self.arms_price(&tech.id, true, tech.display_name.clone());
+                let missing = tech
+                    .requires_tech_ids
+                    .iter()
+                    .find(|id| !self.view.researched_tech_ids.contains(*id));
+                let action = format!("research/{building_id}/{}", tech.id);
+                // Explain the current gate, not a possibly stale copy of the tech index.
+                if let Some(other) = conflict {
+                    self.order_notes
+                        .insert(action.clone(), format!("与「{}」互斥", other.display_name));
+                } else if let Some(id) = missing {
+                    let message = self
+                        .frame
+                        .tech_defs
+                        .iter()
+                        .find(|t| t.id == *id)
+                        .map_or_else(
+                            || "缺少前置研究".into(),
+                            |t| format!("先研究「{}」", t.display_name),
+                        );
+                    self.order_notes.insert(action.clone(), message);
+                } else if !stocked {
+                    self.order_notes.insert(action.clone(), "甲械不足".into());
+                }
                 self.offer(
-                    format!("research/{building_id}/{}", tech.id),
+                    action,
                     Kind::Research,
                     label,
-                    stocked && no_conflict
-                        && tech
-                            .requires_tech_ids
-                            .iter()
-                            .all(|id| self.view.researched_tech_ids.contains(id))
+                    stocked
+                        && conflict.is_none()
+                        && missing.is_none()
                         && affordable(&self.view.resources, Some(&cost)),
                     Some(&cost),
                     HudAction::Command(SimCommand::Research {
@@ -524,19 +560,7 @@ impl CommandCard<'_> {
             .filter_map(|e| view.resolved_defs.get(&e.def_id))
             .filter(|def| def.kind == EntityKind::Unit)
             .collect();
-        if units
-            .iter()
-            .any(|unit| unit.combat.as_ref().is_some_and(|c| !c.weapons.is_empty()))
-        {
-            self.offer(
-                "target/attack_move".into(),
-                Kind::Target,
-                "攻击移动",
-                true,
-                None,
-                HudAction::Target(TargetOrder::AttackMove.into()),
-            );
-        }
+        self.field_orders(selected);
         let planning = self.frame.city_player.is_some()
             && selected.iter().all(|entity| {
                 entity.owner_id == view.player_id

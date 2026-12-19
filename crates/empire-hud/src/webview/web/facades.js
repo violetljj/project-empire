@@ -1,93 +1,283 @@
 import { roofline } from './rooflines.js';
 import { buildings } from './sigils-buildings.js';
 
-// Elevations share the 56 mark; use negative space for openings, not strokes.
-const inkPath = (d, opacity = 1) => '<path fill-rule="evenodd" d="' + d + '" opacity="' + opacity + '"/>';
-const strokes = (d, w = 1.7) => '<path fill="none" stroke="currentColor" stroke-width="' + w + '" d="' + d + '"/>';
-const copies = (n, fn) => Array.from({ length: n }, (_, i) => fn(i)).join('');
-const moveMark = (x, y, s, mark) => '<g transform="translate(' + x + ' ' + y + ') scale(' + s + ')">' + mark + '</g>';
-const pennant = (x, y) => moveMark(x, y, 1, inkPath('M0 0H1.7V15H0ZM1 1C7 -2 10 4 17 1L13 5L17 7C10 10 8 4 1 8Z'));
-const spruce = (x, h, y = 56) => moveMark(x, y, h / 42, inkPath('M-1 0V-6H-12L-6-16H-10L-4-26H-7L0-42L7-26H4L10-16H6L12-6H1V0Z'));
-const stem = inkPath('M-1.4 0V-24Q-8-32 0-42Q8-33 1.4-24V0Z' + copies(3, i => 'M-2 ' + (-9 - i * 7) + 'q-9-1 -9-9q9 1 9 9 M2 ' + (-9 - i * 7) + 'q9-1 9-9q-9 1 -9 9'));
-const post = inkPath('M8 56V23H6V14H11V18H15V14H20V18H24V14H29V23H27V56ZM16 26V33H19V26ZM16 38V43H19V38Z');
-const cabin = inkPath('M6 37L26 18H45V11H50V24L59 37H41L25 22L10 37Z') +
-  inkPath('M12 56V38L25 26L38 38V56H30V46Q25 41 20 46V56ZM23 35H27V40H23Z') +
-  inkPath('M40 39H54V56H40ZM45 43V49H49V43Z', .72);
-const temple = inkPath('M4 29L32 12L60 29ZM18 25H46L32 17Z M7 31H57V34H7Z M6 51H58V53H6Z M3 54H61V56H3Z' + copies(5, i => 'M' + (10 + 10 * i) + ' 36h5v13h-5Z'));
-const clockLoft = inkPath('M19 31H45V56H36V47Q32 42 28 47V56H19ZM25 34V41H28V34ZM36 34V41H39V34Z M15 29L32 12L49 29Z');
-const portico = inkPath('M4 56V36H60V56H54V46Q49 40 44 46V56H38V44Q32 35 26 44V56H20V46Q15 40 10 46V56Z');
-// The first row in the field follows the native command order.
+// Cut on a common 64 × 60 plate, sill at 56. Sun from upper left:
+// limestone, oblique roof, recessed return. The fourth tone is the map
+// itself; cut apertures out of the plate, never paint a dark fill.
+const cut = (d, tone = 1) => d ? '<path opacity="' + tone + '" d="' + d + '"/>' : '';
+const plate = (face, roof, side) => cut(face) + cut(roof, .74) + cut(side, .49);
+const beam = (d, width = 2.5) => '<path fill="none" stroke="currentColor" stroke-width="' + width + '" d="' + d + '"/>';
+const at = (x, y, art, scale = 1) => '<g transform="translate(' + x + ' ' + y + ') scale(' + scale + ')">' + art + '</g>';
+const repeat = (n, draw) => Array.from({ length: n }, (_, i) => draw(i)).join('');
+const pennon = cut('M0 16V0C6-2 10 4 17 1L13 5L16 8C11 11 7 6 2.5 8V16Z');
+const step = plate('M5 53H59L61 56H3Z', 'M8 49H56V51H8Z');
+const surf = cut('M2 52Q7 48 14 51T26 51T38 51T50 51T62 51V55Q56 53 50 55T38 55T26 55T14 55T2 55Z');
+const wheel = cut('M0-15A15 15 0 1 1 0 15A15 15 0 1 1 0-15M0-11A11 11 0 1 0 0 11A11 11 0 1 0 0-11') +
+  beam('M0-12V12M-12 0H12M-8-8L8 8M-8 8L8-8', 2.3);
+
+// Chimney behind a single street gable. Keep the arch in the same place
+// as the jetty, shuttered loft and merchant pennon come to the household.
+const cottage = plate(
+  'M3 38Q16 27 23 12L27 12Q31 23 44 36L39 35L25 19L9 38Z' +
+  'M10 56V40L25 24L37 38V56H26V46Q21 39 16 46V56ZM23 33V39H27V33ZM30 44V50H34V44Z' +
+  'M40 10V5H50V10H49V21L43 17V10Z',
+  'M28 12L40 14Q46 25 61 33L45 35Q33 24 28 12Z',
+  'M40 38L56 36V53L40 56ZM44 42V49L48 48V41Z');
+const thatch = plate(
+  'M3 42Q16 31 25 17L29 18Q34 29 47 41L42 41L26 24L10 43Z' +
+  'M12 56V44L26 29L39 43V56H29V46Q24 40 19 46V56ZM31 45V51H35V45Z',
+  'M30 18L42 21Q50 33 61 38L48 40Q36 31 30 18Z',
+  'M42 44L55 41V53L42 56ZM39 12H47V16H46V23L41 21V16H39Z');
+const jetty = plate(
+  'M4 36Q16 26 23 11L27 11Q31 22 44 34L39 33L25 18L10 36Z' +
+  'M8 38L25 23L38 37V41H8ZM18 34L21 31V38H18ZM26 30L30 34V38H26Z' +
+  'M11 56V44H35V56H26V49Q21 43 16 49V56ZM42 14V8H51V14H50V22L44 18V14Z',
+  'M28 11L41 15Q47 25 61 31L45 33Q34 23 28 11Z M38 44L56 41L60 46L40 49Z',
+  'M41 36L57 34V39L41 41ZM39 51L56 49V53L39 56Z');
+
+// Bell over the council arcade; its wings and public passages grow by age.
+const belfry = plate(
+  'M16 18Q26 13 30 5H33L43 18ZM19 34V20H42V34H38V23H23V34Z' +
+  'M25 33Q27 31 27 28Q30 22 34 28Q34 31 36 33H32V35H29V33Z',
+  'M33 5Q39 13 48 17L43 18Z',
+  'M42 20L46 19V33L42 34Z');
+const arcade = cut('M5 56V37H55V56H51V48Q46 40 41 48V56H37V47Q30 36 23 47V56H19V48Q14 40 9 48V56Z');
+const wings = plate('M3 30L16 29V34H2ZM48 29L61 30L62 34H48Z',
+  'M3 28L9 19L16 23V27ZM48 27V23L55 19L61 28Z', 'M55 37L60 35V53L55 56Z');
+const council = belfry + wings + arcade;
+const pennantHall = at(30, 1, pennon, .83);
+const sapling = plate(
+  'M0 0Q-3 9-10 16L-5 15Q-8 22-14 26L-7 25Q-10 32-14.25 35L-3 34L-4 40H0Z',
+  'M0 0Q4 10 10 16L5 15Q8 21 13 24L7 23Q9 28 14 31L3 34L4 40H0Z');
+const barley = cut('M0-44Q6-37 0-30Q-6-37 0-44ZM-1.5 0L-2-11Q-9-12-10-21Q-4-20 0-14Q3-20 9-21Q8-12 2-11L1.5 0Z' +
+  'M-1-18Q-10-21-10-30Q-2-28-1-18ZM1-18Q10-21 10-30Q2-28 1-18ZM-1-28Q-7-29-8-37Q-1-34-1-28ZM1-28Q7-29 8-37Q1-34 1-28Z');
+const sail = plate('M-1.7-1V-28H1.7V-1Z',
+  'M2-28L11-29Q8-21 8-9L2-7ZM4-26V-23H7V-26ZM4-20V-17H6.5V-20Z');
+const sails = repeat(4, i => '<g transform="translate(32 28) rotate(' + (38 + i * 90) + ')">' + sail + '</g>') +
+  cut('M27 28A5 5 0 1 0 37 28A5 5 0 1 0 27 28');
 
 const elevation = {
-  farm: moveMark(17, 56, .71, '<g transform="rotate(-23)">' + stem + '</g>') + moveMark(32, 56, 1, stem) + moveMark(46, 56, .7, '<g transform="rotate(23)">' + stem + '</g>') + strokes('M5 48Q32 53 59 48M2 53Q32 57 62 53', 2),
-  lumber_camp: spruce(29, 49) + spruce(13, 30) + spruce(49, 37) + inkPath('M3 53H26V56H3ZM37 50H62V56H37Z M37 45H48V48H37Z'),
-  house: cabin,
-  mining_camp: inkPath('M3 56L13 29L30 23L49 27L61 56H50L42 34H24L15 56ZM14 21L27 11L39 17L51 13L57 27L41 21L28 19ZM24 56L29 46L37 44L45 56Z') + strokes('M19 33L9 56M47 33L56 56M13 42H20M11 49H17', 2),
-  market: inkPath('M5 35L14 21H50L59 35Z M10 42H14V56H10ZM50 42H54V56H50Z M16 48H48V56H16Z M18 45H25V41H18ZM28 46V42H38V46Z') + copies(6, i => inkPath('M' + (5 + i * 9) + ' 36h8q0 8 -8 0', i % 2 ? .7 : 1)) + pennant(31, 7),
-  mill: inkPath('M21 56L25 31L32 24L39 31L43 56H35V49Q32 45 29 49V56Z M16 56V44H21L19 56Z M43 44H50V56H45Z', .75) +
-    copies(4, i => '<g transform="translate(32 25) rotate(' + (32 + i * 90) + ')">' + inkPath('M-1.5 0V-26H7V-8H1.5V0ZM1-24V-22H4V-24ZM1-20V-18H4V-20ZM1-16V-14H4V-16Z') + '</g>') + '<circle cx="32" cy="25" r="3"/>',
-  granary: inkPath('M3 31L19 17H46L61 31H36L19 20L6 31ZM8 56V33L19 24L31 33V56H26V41H13V56ZM17 31H21V37H17ZM33 33H56V56H33ZM37 37V47H40V37ZM43 37V47H46V37ZM49 37V47H52V37ZM30 15L37 8L44 15Z') + strokes('M14 43L25 55M14 55L25 43', 2),
-  town_center: portico + inkPath('M2 34L11 22H21V34ZM43 34V22H53L62 34Z M23 34V18H41V34Z M30 22V29H34V22ZM20 16L32 4L44 16Z') + strokes('M32 1V8'),
-  treasury_vault: temple + inkPath('M28 23L32 19L36 23Z'),
-  wonder: inkPath('M11 36Q10 18 28 14L32 3L36 14Q54 18 53 36H47Q46 22 36 17Q44 25 44 36H20Q20 25 28 17Q18 21 17 36Z M5 38H59V41H5Z M3 54H61V56H3Z' + copies(6, i => 'M' + (7 + 9 * i) + ' 43h5v9h-5Z')),
-  // Institutions
-  university: temple + pennant(31, 0),
-  monastery: inkPath('M9 56V30L18 8L27 30V56H22V43Q18 36 14 43V56ZM16 25V32H20V25Z M29 56V31H46L60 41H29ZM29 43H56V56H29ZM35 46V52H38V46ZM45 46V52H48V46Z') + strokes('M18 3V14M14 7H22'),
-  blacksmith: moveMark(1, 10, .82, cabin) + inkPath('M42 26L44 13H42V10H54V13H52L54 26V56H47V29Z M45 7Q42 4 47 0Q44 4 49 7Z'),
-  guild_hall: portico + inkPath('M1 34L13 19H51L63 34ZM23 31H41L32 22ZM23 17V12H29V17ZM35 17V12H41V17Z') + strokes('M20 14H44', 2),
-  // Training and defences
-  war_camp: inkPath('M2 56Q23 40 31 17L25 56ZM62 56Q41 40 33 17L39 56Z') + pennant(31, 4),
-  barracks: portico + inkPath('M4 34L16 21H48L60 34Z') + pennant(15, 7) + pennant(45, 7),
-  archery_range: '<circle cx="32" cy="29" r="18" fill="none" stroke="currentColor" stroke-width="5"/><circle cx="32" cy="29" r="10" fill="none" stroke="currentColor" stroke-width="3"/><circle cx="32" cy="29" r="4"/>' + strokes('M22 46L16 56M42 46L48 56', 4),
-  stable: moveMark(-1, 13, .77, cabin) + inkPath('M40 56V47L45 42L47 36L52 34L51 28L55 32L59 40L55 43L51 39L52 49L49 56Z'),
-  dock: inkPath('M3 43H61L50 54H14ZM30 9L6 40H30ZM34 17L55 40H34Z') + pennant(31, 4),
-  siege_workshop: moveMark(2, 11, .8, cabin) + '<circle cx="47" cy="44" r="10" fill="none" stroke="currentColor" stroke-width="4"/>' + strokes('M37 44H57M47 34V54M41 38L53 50M41 50L53 38', 1.8),
-  outpost: inkPath('M13 28L32 13L51 28ZM17 30H47V34H17ZM21 35H25L22 56H18ZM39 35H43L46 56H42Z') + strokes('M22 36L42 56M42 36L22 56', 3) + pennant(31, 1),
-  watch_tower: moveMark(11, -11, 1.2, post) + pennant(31, 3),
-  keep_tower: moveMark(10, -12, 1.22, post) + inkPath("M6 56V39H13V56ZM49 56V39H56V56Z") + pennant(30, 2),
-  palisade_gate: inkPath("M5 56V30L12 19L19 30V56H14V43H10V56ZM45 56V30L52 19L59 30V56H54V43H50V56ZM19 32L32 18L45 32ZM20 34H44V40H20Z"),
-  palisade_wall: copies(6, i => inkPath('M' + (6 + 9 * i) + ' 56v-19l3.5-7l3.5 7v19Z')) + strokes('M2 42H62M2 51H62'),
-  stone_wall: inkPath('M3 56V31H11V36H18V31H27V36H37V31H46V36H53V31H61V56Z M7 41H24V43H7ZM28 41H45V43H28ZM16 48H33V50H16ZM37 48H54V50H37Z'),
-  stone_gate: moveMark(0, 17, .7, post) + moveMark(39, 17, .7, post) + inkPath('M21 56V32H43V56H40V45Q32 31 24 45V56Z'),
-  castle: moveMark(-2, 16, .72, post) + moveMark(41, 16, .72, post) + clockLoft + pennant(31, 1),
-  chapter_house: portico + inkPath('M7 34L32 13L57 34H35V28H41V25H35V20H30V25H24V28H30V34Z') + pennant(31, 1),
-  jousting_arena: portico + pennant(8, 14) + pennant(31, 7) + pennant(54, 14) + strokes('M9 22V39M32 19V39M55 22V39', 2)
+  // The manor's projecting dovecote stands to the right of the rent house.
+  estate_manor: plate(
+    'M2 35L14 18H18L30 34H25L16 24L8 35ZM7 56V39L16 28L25 39V56H20V46Q16 41 12 46V56Z' +
+    'M6 16V12H13V16H12V18L8 24V16ZM15 34H18V39H15ZM35 20Q43 16 46 5H49L51 20ZM35 22H51V25H35Z' +
+    'M37 27H50V37H37ZM40 31Q41 28 43 31V34H40ZM45 31Q47 28 48 31V34H45Z' +
+    'M36 39H51V42L49 44V56H39V44ZM42 46H46V52H42Z',
+    'M19 18L34 20L33 32L30 34ZM49 5Q52 14 62 19L51 20ZM51 22L60 21V24L51 25Z',
+    'M28 37L34 35V55L28 56ZM50 27L59 26V35L50 37ZM53 30V34L56 33V29ZM51 39L60 37V40L57 43V54L49 56V44Z'),
+  farm: at(32, 49, barley) + at(23, 45, '<g transform="rotate(-26)">' + barley + '</g>', .73) +
+    at(41, 45, '<g transform="rotate(26)">' + barley + '</g>', .73) +
+    plate('M2 44Q22 44 42 56H29Q21 51 2 48ZM7 51L21 56H5Z',
+      'M31 48Q49 42 62 42V46Q49 46 37 51ZM42 53L62 49L59 55L47 56Z',
+      'M3 36Q11 37 15 43Q7 43 3 36ZM61 33Q57 40 49 40Q53 34 61 33Z'),
+  granary: plate(
+    'M2 35L9 21L21 14L33 21L41 35H36L30 24L21 19L13 24L7 35Z' +
+    'M8 56V38L15 27L21 23L28 27L34 38V56H29V39H13V56ZM18 30H24V35H18Z' +
+    'M28 12L35 6L42 11V15L29 14ZM40 38L59 35V39L40 42Z',
+    'M24 14L45 16L54 22L36 21ZM36 23L54 24L62 33L43 35Z',
+    'M37 38L40 38V53L44 53V43L48 42V52L52 51V41L56 40V53L37 56Z') +
+    beam('M15 41L27 55M27 41L15 55', 3),
+  house: jetty,
+  lumber_camp: at(19, 3, sapling, 1.19) + at(45, 11, sapling, .61) +
+    plate('M3 52L22 50V56H3ZM27 47L42 45L40 54L25 56Z' +
+      'M42 51A5 5 0 1 0 52 51A5 5 0 1 0 42 51M45 51A2 2 0 1 0 49 51A2 2 0 1 0 45 51',
+      'M30 44L38 39L48 38L47 43Z M54 50A4 4 0 1 0 62 50A4 4 0 1 0 54 50M56.5 50A1.5 1.5 0 1 0 59.5 50A1.5 1.5 0 1 0 56.5 50Z',
+      'M49 40A4 4 0 1 0 57 40A4 4 0 1 0 49 40Z'),
+  market: plate(
+    'M10 20V11H13V17ZM46 11V6H49V11ZM2 30Q8 26 13 17L21 18L12 31Q7 37 2 30Z' +
+    'M22 32L27 18L35 16L34 32Q28 39 22 32ZM44 31L41 14L48 11Q51 23 55 28Q51 36 44 31Z' +
+    'M8 56V37H12V56ZM50 56V36H54V56ZM15 47H47V51H15ZM18 44L16 40H27L25 44ZM36 39V37H41V39Q47 45 38 45Q31 45 36 39Z',
+    'M12 31L21 18L27 18L22 32Q17 37 12 31ZM34 32L35 16L41 14L44 31Q39 37 34 32Z M17 53H45V56H17Z',
+    'M49 12L62 26Q60 32 55 28Q51 23 49 12ZM54 35L59 32V51L54 56Z'),
+  mill: plate(
+    'M21 56L29 36L33 34L37 56H34V50Q30 43 26 50V56Z',
+    'M33 34L36 35L45 55L37 56Z M4 54L15 51L13 56H4Z',
+    'M49 55L55 54L60 56H49ZM25 23L31 16L38 23Z') + sails,
+  mining_camp: plate(
+    'M3 56L10 36L18 35L12 56ZM8 27L42 25L47 32L6 34ZM34 35H41L48 56H41Z' +
+    'M18 42H34L32 49H20ZM20 53.5A2.5 2.5 0 1 0 25 53.5A2.5 2.5 0 1 0 20 53.5ZM28 53.5A2.5 2.5 0 1 0 33 53.5A2.5 2.5 0 1 0 28 53.5Z' +
+    'M25 24L37 10L26 8Q38 3 49 12L53 7L57 11L53 15Q59 20 59 28L43 14L33 24Z',
+    'M3 25L10 15L17 10L21 16L29 15L22 24ZM44 36L52 30L61 43L59 51L62 55L51 55Z',
+    'M21 40L23 36L29 35L32 40ZM47 20L50 25L46 27Z'),
+  town_center: council + pennantHall,
+  treasury_vault: plate(
+    'M5 47V32A20 20 0 0 1 45 32V47H40V32A15 15 0 1 0 10 32V47Z' +
+    'M13 47V32A12 12 0 0 1 37 32V47ZM23 35A5 5 0 1 1 27 35L29 42H21Z' +
+    'M2 50H46V56H2ZM47 31L52 30V45L47 47ZM55 30L59 29V43L55 45Z',
+    'M24 10L38 7Q56 6 61 26L46 30Q44 15 24 10ZM45 12Q53 17 55 25L52 26Q50 18 45 12Z',
+    'M46 50L61 45V51L46 56Z'),
+  wonder: plate(
+    'M29 7L32 1L35 7L34 11H30ZM10 34Q10 17 29 13Q19 20 18 34ZM21 34Q22 20 32 13Q36 24 35 34Z' +
+    'M5 36H59L56 40H8ZM9 49V42H14V49ZM18 49V42H23V49ZM27 49V42H37V49H35V46Q32 42 29 46V49ZM41 49V42H46V49ZM50 49V42H55V49Z',
+    'M35 13Q45 19 45 34H38Q39 22 35 13Z',
+    'M39 14Q54 19 54 34H48Q47 22 39 14Z') + step,
+
+  // Trades and institutions: open forge, wheel crane, pierced belfry,
+  // then an armillary on the high observing platform of the college.
+  blacksmith: plate(
+    'M3 32Q14 28 23 17L28 17L40 31H34L25 23L12 33ZM8 35H13V56H8Z' +
+    'M14 37H36V41L31 44V47L36 51V53H20V51L24 47V44Q17 44 14 37Z' +
+    'M43 17H55V21H43ZM45 23H51V34L53 39V56H39V41L44 34ZM44 50H49V44Q47 40 44 44Z',
+    'M29 17L38 19L42 29L40 31ZM47 14C38 6 52 7 48 1Q59 6 50 10Q47 11 50 14Z',
+    'M51 23L54 22V33L59 39V53L53 56V39L51 34ZM18 56V53H37V56Z'),
+  guild_hall: plate(
+    'M3 34V29H8V23H13V17H18V11H24V17H29V23H34V29H39V34ZM16 30V25L21 21L26 25V30Z' +
+    'M7 56V37H34V56H29V48Q21 37 13 48V56ZM37 37L44 35V53L37 56Z' +
+    'M36 19L61 14V19L36 24ZM49 42L59 40L62 50L51 53Z',
+    'M26 11L37 9L41 15L32 17ZM37 27L45 25L41 32H37Z',
+    'M45 25L50 21H55L45 31ZM53 21L56 20V40L53 41Z') +
+    beam('M54 9L45 15M51 5L58 14', 3),
+  monastery: plate(
+    'M7 26L18 9L25 26ZM10 56V29H25V56H21V45Q17 38 14 45V56ZM15 33Q17 28 20 33V38H15Z' +
+    'M28 56V41H54V56ZM32 51V46Q34 42 36 46V51ZM40 51V46Q42 42 44 46V51ZM48 51V46Q50 42 52 46V51Z' +
+    'M16 11V8H12V5H16V1H19V5H23V8H19V11Z',
+    'M18 9Q23 18 31 25L25 26ZM31 38L34 27L49 25L60 37Z',
+    'M25 29L29 28V38L25 40ZM54 41L59 39V54L54 56ZM33 24L39 17L49 23Z'),
+  university: plate(
+    'M2 35L19 16H23L36 35H30L21 23L8 35ZM7 56V38L21 27L32 39V56H27V46Q21 38 15 46V56ZM19 34H23V39H19Z' +
+    'M36 26Q46 29 60 25V30Q49 34 36 31ZM39 34L50 35V50L39 50ZM43 40V47H46V40Z',
+    'M24 16L31 15L34 24L31 25ZM36 52H59L61 56H34Z',
+    'M50 35L57 33V50L50 50Z') +
+    beam('M37 13A10 10 0 1 0 57 13A10 10 0 1 0 37 13ZM34 19L60 7M43 5Q43 17 53 21', 2.8),
+
+  // Training yards. Reserve a clean sky around each implement.
+  archery_range: plate(
+    'M7 27A21 21 0 0 1 43 12L39 16A16 16 0 1 0 43 23L48 19A21 21 0 1 1 7 27Z' +
+    'M16 27A12 12 0 0 1 36 18L33 21A8 8 0 1 0 36 26L40 23A12 12 0 1 1 16 27Z' +
+    'M23 31L27 21L30 24L48 11L50 5L60 1L57 7L62 9L53 15L50 14L33 27L36 30Z',
+    'M14 45L19 48L14 56H7ZM35 48L40 45L46 56H39Z',
+    'M44 42L47 37L55 55H50Z'),
+  arsenal: plate(
+    'M3 56V27H8V32H13V27H17V38L21 53V56ZM8 39H12V47H8Z' +
+    'M19 22Q25 22 32 17Q39 22 45 22Q45 46 32 54Q19 46 19 22Z' +
+    'M30 25L32 23L34 25V31H39V34H34L32 46L30 34H25V31H30Z' +
+    'M27 17L16 6L9 4L11 11L20 20ZM37 17L48 6L55 4L53 11L44 20Z',
+    'M47 27H51V32H56V27H61V56H43V53L47 38ZM52 39H56V47H52Z',
+    'M17 44L24 52H20ZM47 44L40 52H44Z'),
+  barracks: at(10, 6, pennon, .92) + at(42, 3, pennon) +
+    plate('M2 37L12 21H45L53 35ZM9 32L13 27H19L16 32ZM20 32L25 26H32L36 32ZM40 32L37 27H43L46 32Z' +
+      'M6 56V39H50V56H43V45H35V56H31V45H23V56H19V45H11V56Z',
+      'M45 21L55 24L62 34L53 35ZM43 45V54L38 48V45ZM31 45V54L26 48V45ZM19 45V54L14 48V45Z',
+      'M50 39L58 37V53L50 56Z'),
+  dock: at(28, 2, pennon, .8) + plate(
+    'M27 14Q13 20 6 38L26 35Q23 25 27 14ZM29 14H32V36H29Z' +
+    'M34 10Q40 15 51 17Q48 27 57 33L35 31Q39 21 34 10Z' +
+    'M2 39Q34 43 62 35L58 42Q36 47 8 45Z',
+    'M33 33L54 35L34 37Z',
+    'M12 47Q32 49 53 45L49 48H16Z') + surf,
+  siege_workshop: plate(
+    'M3 26L25 8L58 14L57 19L26 15L10 30ZM7 56V32L13 29V56ZM28 47L17 28L22 23L32 39Z' +
+    'M18 50H28V56H18Z',
+    'M24 23L31 17L48 27L39 28ZM16 32L20 39L15 42Z',
+    'M53 21H56V25L53 26Z') + at(46, 42, wheel, .93),
+  stable: plate(
+    'M2 35L11 19L28 15L35 23L26 33ZM7 56V38L26 36V56H21V46Q17 41 12 46V56ZM6 30L10 24L23 21L19 27Z' +
+    'M31 56Q36 47 32 41L28 43Q30 25 45 18L46 10L51 16L55 11L54 22L62 33L57 39L53 38L50 33L45 32Q45 41 52 46L50 56Z' +
+    'M49 23H52V26H49ZM33 37Q36 25 44 24Q38 28 33 37Z',
+    'M11 48H22V51H11ZM11 53H22V56H11Z',
+    'M27 56L31 47L29 56Z'),
+  war_camp: at(27, 1, pennon) + plate(
+    'M2 51Q18 40 28 15Q28 33 19 54L6 56ZM22 55Q29 36 30 21L36 32L31 30Z' +
+    'M34 34Q39 42 43 55H38L31 39Z',
+    'M31 16Q45 38 61 47L56 55L46 54Q39 39 31 16Z',
+    'M31 16L43 20L61 47Q44 37 31 16Z'),
+
+  // The defences share masonry but not outlines: pointed timber, angular
+  // salients, an open crossing, and finally the three high castle roofs.
+  castle: at(27, 1, pennon, .88) + plate(
+    'M15 26Q23 20 28 10L38 26ZM18 29H36V42H18ZM22 32V38H25V32ZM29 32V38H32V32Z' +
+    'M3 31L10 16L16 31ZM5 56V34H15V56ZM9 38H12V46H9Z' +
+    'M40 24L47 10L53 24ZM41 27H53V40H41ZM45 30H49V37H45Z' +
+    'M18 56V45H43V56H36V52Q31 43 26 52V56Z',
+    'M28 10L32 12L39 23L38 26ZM47 10L53 14L60 24H53ZM46 56V43H54V56Z',
+    'M36 29L39 28V40L36 42ZM53 27L58 26V38L53 40ZM54 43L59 41V54L54 56Z'),
+  field_stakes: plate(
+    'M3 56L15 26L24 17L20 30L10 56ZM20 56L34 21L44 9L39 26L29 56ZM39 56L52 24L61 14L57 28L48 56Z',
+    'M24 17L24 28L13 56H10L20 30ZM44 9L43 25L32 56H29L39 26ZM61 14L61 26L51 56H48L57 28Z',
+    'M3 25L12 31L10 39L5 32ZM22 30L28 36L25 44L19 38ZM41 31L46 37L44 44L38 38ZM53 45L61 53L57 55L51 50ZM16 46H23L21 50H14ZM36 46H42L40 50H34Z'),
+  harbor_fort: plate(
+    'M4 21L14 10H17L24 21ZM8 23H23V32H8ZM12 26H19V30H12ZM9 34H21L23 47H5Z' +
+    'M25 47V32H32V36H37V32H44V36H49V32H55L57 47ZM32 40H36V44H32ZM43 40H47V44H43Z' +
+    'M32 29L29 24L55 14L58 20L42 27V32H35V29ZM55 12L59 11L62 19L59 20Z',
+    'M17 10L27 16L29 21H24ZM23 23L27 22V30L23 32ZM13 5H18V10H13Z',
+    'M21 34L23 33L25 47H23Z') + surf,
+  keep_tower: plate(
+    'M16 20Q24 15 30 4Q34 14 43 20ZM18 23H41V30H18ZM23 24V28H26V24ZM32 24V28H35V24Z' +
+    'M4 25H10V31H15V33H22V31H28V35H34V31H40V40H4Z' +
+    'M8 42H39L42 56H4ZM13 45V51H17V45ZM23 45V51H27V45ZM33 45V51H36V45Z',
+    'M30 4L40 9L52 18L43 20ZM40 31L46 30V34L51 33V28L58 26V36L40 40Z',
+    'M41 23L48 21V28L41 30ZM39 42L57 39L61 53L42 56ZM46 45V50L50 49V44Z'),
+  outpost: at(27, 1, pennon, .85) + plate(
+    'M8 25Q18 21 28 12Q36 20 46 25ZM13 28H18V35H35V28H40V39H13ZM22 28H26V33H22Z' +
+    'M17 41H22L18 56H12ZM32 41H37L42 56H36Z',
+    'M28 12L39 15L56 24L46 25ZM40 28L50 26V36L40 39ZM43 30V35L47 34V29Z',
+    'M43 40L47 39L52 54L47 55Z') + beam('M20 41L36 54M17 54L34 41', 2.8),
+  palisade_gate: plate(
+    'M3 56V31L7 21V56ZM13 56V26L18 14V56ZM42 56V26L47 14V56ZM53 56V31L57 21V56Z' +
+    'M21 19L32 8L43 19L40 23L32 15L24 23ZM25 26H39V30H25Z',
+    'M7 21L11 31V56H7ZM18 14L23 26V56H18ZM47 14L51 26V56H47ZM57 21L61 31V56H57Z',
+    'M23 32H41V36H23ZM23 36L30 36L23 43ZM42 43L35 36L42 36Z'),
+  palisade_wall: repeat(6, i => at(2.3 + i * 10, 56,
+    plate('M0 0V-28L4-38V0Z',
+      '', 'M4-38L8-28V0H4Z'), [.86, .92, 1, 1.08, 1.14, 1.2][i])) +
+    cut('M2 35L62 26V30L2 39ZM2 48L62 43V47L2 52Z'),
+  stone_bastion: plate(
+    'M3 20L11 18V23L17 22V17L23 15V20L30 19V13L37 12V25L4 32Z' +
+    'M7 34L37 28L40 56L2 52ZM13 37V43L17 42V36ZM25 35V41L29 40V34Z',
+    'M37 12L44 15V21L49 23V18L55 21V26L61 29V35L37 25Z',
+    'M37 28L58 37L62 50L40 56ZM46 36L50 38V44L46 42Z'),
+  stone_gate: plate(
+    'M3 17H8V22H14V17H19V29H3ZM5 32H18V56H2L6 48ZM9 36H13V44H9Z' +
+    'M43 17H48V22H54V17H59V29H43ZM44 32H56L55 48L58 56H44ZM48 36H52V44H48Z' +
+    'M21 56V32H41V56H38V46Q31 34 24 46V56Z',
+    'M21 29V23H27V16H35V23H41V29ZM21 21V18H24V21ZM38 21V18H41V21Z',
+    'M56 32L60 30V47L62 54L58 56L55 48ZM59 17L62 15V27L59 29Z'),
+  stone_wall: plate(
+    'M3 23H10V28H16V23H24V28H30V23H38V28H44V23H51V35H3Z' +
+    'M5 38H16V45H5ZM19 38H34V45H19ZM37 38H49V45H37Z' +
+    'M3 48H25V56H3ZM28 48H40V56H28ZM43 48H51V56H43Z',
+    'M51 23L55 21V26L58 24V20L62 18V30L51 35Z',
+    'M49 38L60 33V40L49 45ZM51 48L60 43L62 51L51 56Z'),
+  watch_tower: at(26, 2, pennon) + plate(
+    'M13 16H19V22H24V16H31V22H36V16H42V28H13Z' +
+    'M15 31H40L36 36V46L39 56H15L19 46V36ZM25 36V45H29V36Z',
+    'M42 16L47 14V20L51 18V12L56 10V24L42 28Z',
+    'M40 31L54 27L50 33V43L53 53L39 56L36 46V36ZM42 36V43L45 42V35Z'),
+
+  // The Winged Spur and the King's Lists.
+  chapter_house: plate(
+    'M2 35L12 22L17 31ZM5 56V38L17 35V56H14V46Q11 41 9 46V56Z' +
+    'M16 16Q23 15 31 9Q39 15 46 16Q46 35 31 44Q16 35 16 16Z' +
+    'M28 17H34V22H40V27H34V36H28V27H22V22H28Z' +
+    'M20 56V40L28 46L25 50V56ZM42 56V40L34 46L37 50V56Z',
+    'M47 31L52 22L62 35ZM45 35L57 38V56H53V46Q51 41 48 46V56H45Z',
+    'M10 19Q24 9 31 1Q39 10 54 19L48 19L48 14L31 7L14 14V19Z'),
+  jousting_arena: at(4, 7, pennon, .84) + at(26, 1, pennon) + at(47, 7, pennon, .84) +
+    plate('M2 24Q27 14 59 20L54 24Q27 20 8 29L7 36L2 38Z' +
+      'M2 41Q25 51 61 37V42Q31 56 2 46ZM5 49L12 51V55L5 53ZM16 52L24 53V56H16Z',
+      'M10 30Q22 25 42 25V29Q21 29 10 35ZM28 53L36 52V56H28ZM40 51L47 50V54L40 55ZM51 48L58 46V50L51 53Z',
+      'M56 24L61 20V34L56 36ZM12 39L22 33L33 32L22 41Z') +
+    beam('M24 43L53 27M42 40L30 29', 3),
+
 };
 
-const thicket = inkPath('M-1 0V-5Q-8-6 -3-16L0-25L3-16Q8-6 1-5V0Z');
-const fenceMark = strokes('M-10-6H10M-8 0V-9M8 0V-9M0 0V-8', 1.7);
-
-const scenery = {
-  farm: moveMark(2, 0, .82, fenceMark),
-  lumber_camp: moveMark(-1, 0, .48, spruce(0, 36, 0)),
-  house: moveMark(-3, 0, .92, thicket) + moveMark(4, 0, .6, thicket),
-  mining_camp: moveMark(-3, 0, .7, thicket),
-  market: moveMark(0, 0, .72, fenceMark),
-  mill: moveMark(-2, 0, .59, thicket) + moveMark(4, 0, .88, thicket),
-  granary: moveMark(0, 0, .95, fenceMark),
-  town_center: moveMark(0, 0, 1.15, thicket),
-  treasury_vault: moveMark(-4, 0, .78, thicket) + moveMark(3, 0, .98, thicket),
-};
-
-// Keep the opening and the position of the windmill hub constant across ages.
-// Only the silhouette over the door, the wings of the hall and the street grow.
-const thatch = inkPath('M3 44L27 19H40L61 44H52L28 25L10 44Z M12 56V45L28 30L45 45V56H34V46H23V56Z') +
-  inkPath('M47 45H54V56H47Z', .68);
-const porch = inkPath('M5 56V38H12V56ZM52 56V38H59V56Z M1 36L13 23H22V36ZM42 23H51L63 36H42Z', .76);
-const steeple = inkPath('M18 56V28H46V56H38V42Q32 34 26 42V56ZM14 26L32 12L50 26Z') + pennant(31, 1);
-const belfry = inkPath('M19 25L12 10L5 25Z M59 25L52 10L45 25Z M7 27H17V34H7ZM47 27H57V34H47Z');
 const western = {
-  dark: { house: thatch, town_center: steeple },
-  feudal: { house: moveMark(3.2, 5.6, .9, cabin), town_center: porch + steeple },
-  imperial: { town_center: belfry + elevation.town_center, house: cabin + pennant(30, 4) },
+  dark: {
+    house: thatch,
+    town_center: belfry + cut('M14 56V37H50V56H39V47Q32 36 25 47V56ZM19 42V48H22V42ZM42 42V48H45V42Z'),
+  },
+  feudal: { house: cottage, town_center: council },
+  imperial: {
+    house: jetty + at(23, 1, pennon, .72),
+    town_center: council + pennantHall +
+      plate('M3 20L9 6L15 20L9 16Z', 'M49 20L55 6L61 20L55 16Z'),
+  },
 };
 
-export function facade(id, civ, age) {
+export function facade(id, civ, age, cls = 'frontage') {
   const art = roofline(civ, id, age) ?? western[age]?.[id] ?? elevation[id];
   // Smaller regional buildings already have individual 32-unit engravings.
-  const die = Object.hasOwn(buildings, id) ? buildings[id] : buildings.house;
-  const face = art ?? moveMark(5, 7, 1.7, die);
-  const verge = scenery[id];
-  return `<svg class="frontage" viewBox="0 0 64 60" fill="currentColor" fill-rule="evenodd" aria-hidden="true">${face}</svg>` +
-    (verge ? `<svg class="verge" viewBox="-12 -28 24 30" fill="currentColor" aria-hidden="true">${verge}</svg>` : '');
+  if (!art && !Object.hasOwn(buildings, id)) return;
+  const face = art ?? at(5, 7, buildings[id], 1.7);
+  return `<svg class="${cls}" viewBox="0 0 64 60" fill="currentColor" fill-rule="evenodd" aria-hidden="true">${face}</svg>`;
 }
