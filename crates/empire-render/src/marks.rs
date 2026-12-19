@@ -1,16 +1,16 @@
 //! Selection, hover and build-placement marks on the battlefield (TASK-242).
 //!
-//! The marks speak the HUD's viewfinder language: a thin warm-white ring under a selected unit, the four
+//! The marks speak the HUD's viewfinder language: a fine seat-coloured ring under a selected unit, the four
 //! corner marks of a viewfinder around a selected building, the same shapes at half strength for hover,
 //! and the footprint grid of a building being placed (warm white when legal, red when not). An order
 //! just given is acknowledged by a ring closing on its point, or a flash of its target's mark, and
 //! anything hurt and in focus wears a thin health bar. A selected building of the player's that has a
-//! rally point shows it: a dashed trail over the ground to a small flag, drawn over trees and roofs.
-//! Render owns only `Marks`; `from_input` fills it from the input module's `InputPresentation`, and
-//! `rallies_from_view` the rally points from the player's view.
+//! rally point keeps a pennant. Only a newly issued rally order briefly draws a line to it.
+//! `from_input` reads `InputPresentation`. Seat tints and flags share one player-view sample.
 //! `EMPIRE_MARKS_DEMO=1` instead marks the local town and its people, for look review without a mouse;
 //! `EMPIRE_MARKS_DEMO=rally` selects its buildings too, to show their rally points.
 mod arcade;
+mod contact;
 mod frontier;
 
 use std::f32::consts::{FRAC_PI_2, TAU};
@@ -35,8 +35,8 @@ pub struct Marks {
     pub placement: Vec<(IVec2, IVec2, bool)>,
     /// Orders just given, acknowledged on the ground: (point, target, hostile, app seconds given).
     pub pings: Vec<(Vec2, Option<u32>, bool, f32)>,
-    /// Rally points of selected buildings: (building centre, its radius, the point), in tiles.
-    pub rallies: Vec<(Vec2, f32, Vec2)>,
+    /// Screen time, not simulation ticks: an acknowledgement fades even while paused.
+    rally_cue: Option<(Vec2, f32)>,
     /// Look review only: show every focused actor hurt by a different amount.
     pub demo_hurt: bool,
 }
@@ -66,11 +66,11 @@ impl Plugin for MarksPlugin {
         }
         app.init_resource::<Marks>()
             .init_gizmo_group::<MarkGizmos>()
+            .init_gizmo_group::<contact::Footmarks>()
             .init_gizmo_group::<PlacementGizmos>()
             .init_gizmo_group::<BarGizmos>()
             .add_systems(Startup, configure)
-            .add_systems(Update, (draw_marks, draw_bars.after(super::feedback::sink_corpses), draw_unpacking))
-            .add_systems(Update, rallies_from_view.before(draw_marks));
+            .add_systems(Update, (draw_marks, draw_bars.after(super::feedback::sink_corpses), draw_unpacking));
         if std::env::var("EMPIRE_MARKS_DEMO").is_ok_and(|v| v == "1" || v == "rally") {
             app.add_systems(Update, demo_marks.before(draw_marks));
         } else {
@@ -85,6 +85,9 @@ const ILLEGAL: Color = Color::srgb(0.90, 0.33, 0.25);
 const LIFT: f32 = 0.06;
 
 fn configure(mut store: ResMut<GizmoConfigStore>) {
+    let (config, _) = store.config_mut::<contact::Footmarks>();
+    config.line.width = 1.5;
+    config.depth_bias = -0.0015;
     let (config, _) = store.config_mut::<MarkGizmos>();
     config.line.width = 2.0;
     // A hair toward the camera: terrain never cuts the marks, buildings and trees still cover them.
@@ -208,7 +211,9 @@ fn draw_bars(
 }
 
 fn on_ground(map: &BattlefieldMap, x: f32, z: f32) -> Vec3 {
-    Vec3::new(x, ground_height(&map.document, x, z) + LIFT, z)
+    let y = super::battlefield::deck_height(&map.document, x, z)
+        .unwrap_or_else(|| ground_height(&map.document, x, z));
+    Vec3::new(x, y + LIFT, z)
 }
 
 /// The actor has the quarter turn; the plot is already in model coordinates.
@@ -229,15 +234,13 @@ fn corners(gizmos: &mut Gizmos<MarkGizmos>, map: &BattlefieldMap, centre: Vec3, 
     }
 }
 
-type Exchanges<'w, 's> = Query<'w, 's, (&'static Plot, &'static GlobalTransform), With<super::actors::FittedExchange>>;
-
 fn draw_marks(
     marks: Res<Marks>,
     field: Option<Res<BattlefieldMap>>,
     time: Res<Time>,
     actors: Query<(&ActorMark, &GlobalTransform, Option<&Plot>)>,
-    (camera, exchanges): (Query<&GlobalTransform, With<Camera3d>>, Exchanges),
-    (mut gizmos, mut placement): (Gizmos<MarkGizmos>, Gizmos<PlacementGizmos>),
+    (camera, mut rallies): contact::RallyView,
+    (mut gizmos, mut placement, mut feet): (Gizmos<MarkGizmos>, Gizmos<PlacementGizmos>, Gizmos<contact::Footmarks>),
     (runtime, input, mut frontier): frontier::Preview,
 ) {
     let Some(field) = field else { return };
@@ -248,11 +251,8 @@ fn draw_marks(
         frontier.draw(&mut gizmos, &field, host, input);
     }
     let now = time.elapsed_secs();
-    if let Ok(view) = camera.single() {
-        for &(from, radius, point) in &marks.rallies {
-            rally(&mut placement, &field, from, radius, point, view.right().as_vec3(), now);
-        }
-    }
+    let sample = runtime.as_ref().filter(|_| !marks.selected.is_empty()).map(|host| host.sample_view());
+    rallies.clear();
     // An order focuses like a lens: a ring closes on the point and fades (red for an attack).
     for &(point, target, hostile, given) in &marks.pings {
         let t = ((now - given) / PING).clamp(0.0, 1.0);
@@ -273,8 +273,8 @@ fn draw_marks(
         let selected = marks.selected.binary_search(&mark.id).is_ok();
         let hovered = marks.hovered == Some(mark.id) && !selected;
         // The target of an order just given flashes its own mark.
-        let flash = marks.pings.iter().filter(|p| p.1 == Some(mark.id)).map(|p| (p.2, 1.0 - ((now - p.3) / PING).clamp(0.0, 1.0))).next();
-        if let Some((hostile, strength)) = flash.filter(|f| f.1 > 0.0) {
+        let flash = marks.pings.iter().rev().filter(|p| p.1 == Some(mark.id)).map(|p| (p.2, 1.0 - ((now - p.3) / PING).clamp(0.0, 1.0))).next();
+        if let Some((hostile, strength)) = flash.filter(|f| f.1 > 0.0 && !selected) {
             let colour = if hostile { ILLEGAL } else { WARM }.with_alpha(strength);
             let at = transform.translation();
             if mark.building {
@@ -283,6 +283,7 @@ fn draw_marks(
                 let ring = Isometry3d::new(on_ground(&field, at.x, at.z), Quat::from_rotation_x(FRAC_PI_2));
                 placement.circle(ring, (mark.radius * 1.15).max(0.32) + 0.25 * strength, colour).resolution(32);
             }
+            continue;
         }
         if !selected && !hovered {
             continue;
@@ -294,41 +295,36 @@ fn draw_marks(
         let at = transform.translation();
         if mark.building {
             corners(&mut gizmos, &field, at, extent(0.15 + 0.4 * open), colour);
+            if selected && let Some(view) = &sample {
+                contact::collect_flag(&view.current, mark.id, &mut rallies);
+            }
+        } else if selected && mark.unit {
+            let entities = sample.as_ref().map(|v| v.current.entities.as_slice()).unwrap_or_default();
+            let owner = entities.binary_search_by_key(&mark.id, |e| e.id).ok().map(|i| entities[i].owner_id);
+            let tint = contact::tint(&field, owner, marks.selected.len(), open);
+            let radius = (mark.radius * 1.12).max(0.32) * (1.0 + 0.22 * open);
+            contact::ring(&mut feet, &field, at.xz(), radius, tint);
         } else {
             let radius = (mark.radius * 1.15).max(0.32) * (1.0 + 0.35 * open);
             let centre = on_ground(&field, at.x, at.z);
-            let feet = Isometry3d::new(centre, Quat::from_rotation_x(FRAC_PI_2));
-            // Keep a selected traveller locatable beneath a roof, but never
-            // advertise unselected units or project a hover through a wall.
-            if selected && mark.unit && exchanges.iter().any(|(market, site)| {
-                market.through() && (at.xz() - site.translation().xz()).abs().cmple(world_half(market.half, site)).all()
-            }) {
-                placement.circle(feet, radius, colour).resolution(32);
-            } else {
-                gizmos.circle(feet, radius, colour).resolution(32);
+            let ring = Isometry3d::new(centre, Quat::from_rotation_x(FRAC_PI_2));
+            gizmos.circle(ring, radius, colour).resolution(24);
+        }
+    }
+    if let Ok(view) = camera.single() {
+        for &(from, radius, point) in rallies.iter() {
+            let strength = contact::trail(marks.rally_cue, point, now);
+            if strength > 0.0 {
+                contact::leader(&mut feet, &field, from, radius, point, strength);
             }
+            pennant(&mut placement, &field, point, view.right().as_vec3(), now);
         }
     }
     arcade::footprints(&mut placement, &field, &marks.placement, runtime.as_deref(), input.as_deref());
 }
 
-/// A rally point: a dashed trail over the ground from the building's edge, a small ring where the units
-/// gather, and a pennant on a pole, turned to the camera so it always reads as a flag, stirring a little.
-fn rally(gizmos: &mut Gizmos<PlacementGizmos>, map: &BattlefieldMap, from: Vec2, radius: f32, point: Vec2, right: Vec3, now: f32) {
-    let trail = point - from;
-    let length = trail.length();
-    let start = radius + 0.5;
-    if length > start + 0.4 {
-        let dir = trail / length;
-        let (dash, gap) = (0.32, 0.22);
-        let mut at = start;
-        while at < length - 0.3 {
-            let end = (at + dash).min(length - 0.3);
-            let (a, b) = (from + dir * at, from + dir * end);
-            gizmos.line(on_ground(map, a.x, a.y), on_ground(map, b.x, b.y), WARM.with_alpha(0.5));
-            at = end + gap;
-        }
-    }
+/// Retain the destination, not a permanent line across the streets.
+fn pennant(gizmos: &mut Gizmos<PlacementGizmos>, map: &BattlefieldMap, point: Vec2, right: Vec3, now: f32) {
     let base = on_ground(map, point.x, point.y);
     gizmos.circle(Isometry3d::new(base, Quat::from_rotation_x(FRAC_PI_2)), 0.22, WARM.with_alpha(0.8)).resolution(24);
     let top = base + Vec3::Y * 1.3;
@@ -362,8 +358,12 @@ fn from_input(
 ) {
     let now = time.elapsed_secs();
     if field.is_some_and(|map| map.is_changed()) {
-        *last_order = None;
+        // A new sheet can inherit input history. Do not replay the last
+        // eight orders from the previous view as fresh movement.
+        *last_order = presentation.as_ref().and_then(|p| p.order_echoes().last()).map(|e| e.seq);
         marks.pings.clear();
+        marks.rally_cue = None;
+        marks.selected_at.clear();
     }
     marks.pings.retain(|ping| now - ping.3 < PING);
     let Some(input) = presentation else { return };
@@ -375,6 +375,10 @@ fn from_input(
             continue;
         }
         *last_order = Some(echo.seq);
+        if echo.kind == empire_client_core::OrderEchoKind::Rally {
+            marks.rally_cue = Some((echo.point, now));
+            continue;
+        }
         let hostile = echo.kind == empire_client_core::OrderEchoKind::Attack;
         marks.pings.push((echo.point, echo.target, hostile, now));
     }
@@ -391,30 +395,6 @@ fn from_input(
         let (tile, size) = (preview.site.tile, preview.site.size);
         (IVec2::new(tile.x, tile.y), IVec2::new(size.x, size.y), preview.issue.is_none())
     }));
-}
-
-/// Rally points of the selected buildings, from the local player's view (positions in milli-tiles).
-fn rallies_from_view(runtime: Option<Res<empire_client_core::HostRuntime>>, mut marks: ResMut<Marks>) {
-    let Some(runtime) = runtime else { return };
-    let rallies = if marks.selected.is_empty() {
-        Vec::new()
-    } else {
-        let sample = runtime.sample_view();
-        let Some(view) = sample.current.player_view.as_ref() else { return };
-        let tiles = |x: i32, y: i32| Vec2::new(x as f32, y as f32) / 1000.0;
-        view.own_entities
-            .iter()
-            .filter(|e| marks.selected.binary_search(&e.id).is_ok())
-            .filter_map(|e| {
-                let point = e.rally_point.as_ref()?;
-                let radius = e.footprint_tiles_x.unwrap_or(1).max(e.footprint_tiles_y.unwrap_or(1)) as f32 / 2.0;
-                Some((tiles(e.x, e.y), radius, tiles(point.x, point.y)))
-            })
-            .collect()
-    };
-    if marks.rallies != rallies {
-        marks.rallies = rallies;
-    }
 }
 
 /// Look review: select the first seat's units, hover its town centre, preview a legal and a blocked house.

@@ -1,6 +1,7 @@
 // Fog of war on scenery (ART_DIRECTION §9): buildings, trees, rocks and props shade exactly like the ground
 // under them (terrain.wesl): in view as lit; explored but out of view dimmed, desaturated and a little
 // cool; never explored sinks into the table, keeping a faint relief.
+import package::veil::{DUSK, memory_light, veil};
 import bevy_pbr::render::{
     pbr_fragment::pbr_input_from_standard_material,
     pbr_functions::{alpha_discard, apply_pbr_lighting, main_pass_post_lighting_processing},
@@ -9,7 +10,7 @@ import bevy_pbr::render::{
 };
 
 struct FogParams {
-    // x, y map size in tiles, z 1 for the surface of water
+    // xy map size, z water 1 / streets -1 / borders 2, w harvest or contested dash
     map: vec4<f32>,
     // a building under construction: x the height reached (world y), y 1 to cut above it, z its base
     cut: vec4<f32>,
@@ -18,8 +19,6 @@ struct FogParams {
 @group(constants::MATERIAL_BIND_GROUP) @binding(120) var<uniform> fog: FogParams;
 @group(constants::MATERIAL_BIND_GROUP) @binding(121) var fog_map: texture_2d<f32>;
 @group(constants::MATERIAL_BIND_GROUP) @binding(122) var fog_sampler: sampler;
-
-const TABLE_LINEAR: vec3<f32> = vec3<f32>(0.0080, 0.0063, 0.0050);
 
 fn hash(p: vec2<f32>) -> f32 {
     // Hash lattice points in integers. The same corner must have identical bits from
@@ -38,18 +37,13 @@ fn value_noise(p: vec2<f32>) -> f32 {
     return mix(mix(hash(i), hash(i + vec2(1.0, 0.0)), u.x), mix(hash(i + vec2(0.0, 1.0)), hash(i + vec2(1.0, 1.0)), u.x), u.y);
 }
 
-// Same edge jitter as the ground (two octaves are enough at the scale of a building).
-fn jitter(p: vec2<f32>) -> vec2<f32> {
-    let a = value_noise(p * 0.32 + 3.0) * 0.65 + value_noise(p * 0.65 + 7.0) * 0.35;
-    let b = value_noise(p * 0.32 + 19.0) * 0.65 + value_noise(p * 0.65 + 23.0) * 0.35;
-    return (vec2<f32>(a, b) - 0.5) * 2.2;
-}
-
 @fragment
 fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> FragmentOutput {
     // A building under construction stands only as high as it has been built.
     let building = fog.cut.y > 0.5;
-    if building && in.world_position.y > fog.cut.x {
+    // A cut through the model exposes the undersides of stored goods and
+    // floors. Keep wall interiors, but not those opaque caps above the soil.
+    if building && (in.world_position.y > fog.cut.x || (!is_front && in.world_normal.y < -0.65)) {
         discard;
     }
     var pbr_input = pbr_input_from_standard_material(in, is_front);
@@ -58,9 +52,43 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         pbr_input.material.alpha_cutoff,
         pbr_input.material.base_color,
     );
+    let xz = in.world_position.xz;
+    let field = textureSampleLevel(fog_map, fog_sampler, xz / fog.map.xy, 0.0).rg;
+    let shade = veil(field, xz, fog.map.xy);
+    let known = shade.x;
+    let seen = shade.y;
+@if(VERTEX_COLORS)
+    if fog.map.z > 1.5 {
+        // A curve can skim the corner of an unexplored tile. Suppress its
+        // ink from the point sample, not the softened field across the seam.
+        let cell = vec2<i32>(clamp(floor(xz), vec2<f32>(0.0), fog.map.xy - 1.0));
+        let charted = step(0.5, textureLoad(fog_map, cell, 0).r);
+        let ink = pbr_input.material.base_color;
+        let brass = vec3<f32>(0.93, 0.43, 0.073);
+        let crest = fog.map.w * smoothstep(0.10, 0.40, in.color.a);
+        let pale = mix(ink.rgb, vec3<f32>(0.31, 0.25, 0.18), 0.21);
+        let pigment = mix(pale, brass, crest * 0.84);
+        let alpha = max(ink.a, crest * 0.80) * charted * smoothstep(0.42, 0.86, field.r)
+                  * mix(0.44, 1.0, seen) * shade.z;
+        var band: FragmentOutput;
+        band.color = main_pass_post_lighting_processing(pbr_input, vec4<f32>(pigment, alpha));
+        return band;
+    }
     // A shallow blue-green edge, dark channels, and two crossing trains of small ripples.
     // r/g are interpolated depth and bank proximity, shared on both sides of a tile edge.
     var reflection = vec3<f32>(0.0);
+@if(VERTEX_COLORS)
+    if fog.map.z < -0.5 {
+        // Embedded limestone should read like its neighbours, not a decal.
+        // World coordinates keep the grain still as frontage batches rebuild.
+        let p = in.world_position.xz;
+        let close = 1.0 - smoothstep(0.026, 0.084, length(fwidth(p)));
+        let vein = value_noise(p * 10.0) - 0.5;
+        let pit = value_noise(p * 34.0) - 0.5;
+        let patina = 1.0 + 0.43 * vein + 0.51 * pit * close;
+        let base = pbr_input.material.base_color;
+        pbr_input.material.base_color = vec4<f32>(base.rgb * patina, base.a);
+    }
 @if(VERTEX_COLORS)
     if fog.map.z > 0.5 {
         let pos = in.world_position.xz;
@@ -80,18 +108,37 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         // convexity. The last pixels must reach zero coverage even at an inside corner.
         let edge = in.color.b;
         let bank = smoothstep(0.02, 0.67, edge * 0.76 + in.color.g * 0.48 + 0.14 * (ripple - 0.5));
-        let body = mix(vec3<f32>(0.036, 0.161, 0.145), vec3<f32>(0.006, 0.052, 0.071), deep);
+        let body = mix(vec3<f32>(0.052, 0.113, 0.081), vec3<f32>(0.008, 0.034, 0.042), deep);
         let wash = edge + (shoal - 0.5) * 0.45 + (crest - 0.5) * 0.28;
         let lip = 1.0 - smoothstep(0.02, 0.20, abs(wash - 0.46));
         let foam = lip * smoothstep(0.42, 0.91, crest + (swell - 0.5) * 0.39);
-        let light = smoothstep(0.71, 0.96, crest + (swell - 0.5) * 0.19);
+        // Small, broken reflections instead of white blotches on every wave.
+        // The long axis lies a little off the camera; the slow ebb determines
+        // which of the shorter capillary waves can pick up a point of light.
+        let wind = vec2<f32>(bend.x - 0.92 * bend.y, bend.x * 0.92 + bend.y);
+        let glint = value_noise(wind * vec2<f32>(2.8, 14.5) + vec2<f32>(0.17*t, 0.81*t));
+        let sparkle = smoothstep(0.752, 0.925, 0.61 * glint + 0.25 * crest + 0.14 * swell);
         let shore = smoothstep(0.18, 1.0, mix(wash, edge, smoothstep(0.67, 1.0, edge)));
-        let shallows = mix(body, vec3<f32>(0.154, 0.221, 0.128), bank * (0.36 + 0.54 * shoal));
+        let shallows = mix(body, vec3<f32>(0.12, 0.165, 0.091), bank * (0.28 + 0.53 * shoal));
         pbr_input.N = normalize(vec3<f32>(0.13 * (cross_wave - 0.5), 1.0, 0.18 * (ripple - 0.5)));
-        pbr_input.material.base_color = vec4<f32>(shallows * (0.55 + swell * 0.42 + crest * 0.42) + foam * 0.23,
+        pbr_input.material.base_color = vec4<f32>(shallows * (0.43 + swell * 0.40 + crest * 0.28 + glint * 0.24) + foam * 0.083,
             (0.74 + 0.19 * deep - 0.19 * bank) * (1.0 - shore));
-        reflection = (vec3<f32>(0.009, 0.052, 0.057) * (0.22 + 0.58 * swell + 0.61 * crest) + vec3<f32>(0.32, 0.31, 0.24) * light)
+        let haze = mix(vec3<f32>(0.015, 0.047, 0.054), vec3<f32>(0.078, 0.075, 0.046), 0.76 * shoal);
+        reflection = (haze * (0.23 + 0.50 * swell + 0.56 * glint)
+            + vec3<f32>(0.75, 0.54, 0.27) * sparkle) * (1.0 - bank * 0.79)
             * lights.ambient_color.rgb * view.exposure;
+        if fog.map.w > 0.5 {
+            // The reflected sky is broken into narrow, wind-stretched bands.
+            // Shadowed margins pick up silt and reed colour instead of white foam.
+            let sky = mix(vec3<f32>(0.019, 0.067, 0.079), vec3<f32>(0.079, 0.075, 0.045), shoal);
+            let channel = mix(vec3<f32>(0.070, 0.106, 0.064), vec3<f32>(0.006, 0.032, 0.037), deep);
+            pbr_input.material.base_color = vec4<f32>(
+                channel * (0.48 + 0.40*swell + 0.26*glint) + foam*0.105,
+                (0.65 + 0.29 * deep - 0.12 * bank) * (1.0 - shore));
+            reflection = (sky * (0.19 + 0.55 * swell + 0.27 * glint)
+                + vec3<f32>(0.77, 0.51, 0.24) * sparkle) * (1.0 - bank * 0.76)
+                * lights.ambient_color.rgb * view.exposure;
+        }
     }
     // Keep bounced skylight on timber, even where the baked crevice map and SSAO overlap.
     pbr_input.diffuse_occlusion = max(pbr_input.diffuse_occlusion, vec3<f32>(0.38));
@@ -113,17 +160,13 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         out.color = vec4<f32>(mix(out.color.rgb, out.color.rgb * 1.3 + vec3<f32>(0.012, 0.009, 0.006), fresh * 0.7), out.color.a);
     }
 
-    let p = vec2<f32>(in.world_position.x, -in.world_position.z);
-    let xz = vec2<f32>(in.world_position.x, in.world_position.z) + jitter(p);
-    let f = textureSampleLevel(fog_map, fog_sampler, xz / fog.map.xy, 0.0).r;
-    let known = smoothstep(0.02, 0.48, f);
-    let seen = smoothstep(0.58, 0.95, f);
     let lit = out.color.rgb;
-    let grey = vec3<f32>(dot(lit, vec3<f32>(0.2126, 0.7152, 0.0722)));
-    let remembered = mix(grey, lit, 0.35) * vec3<f32>(0.42, 0.44, 0.50);
+    let remembered = memory_light(lit, shade.w);
     let shown = mix(remembered, lit, seen);
-    let unlit = mix(TABLE_LINEAR, grey * 0.10, 0.6);
-    out.color = vec4<f32>(mix(unlit, shown, known), out.color.a);
+    // At the edge an unseen canopy or glint cannot sketch itself against
+    // the background. Terrain and the translucent river meet the same dusk.
+    let unlit = DUSK * (1.01 + 0.055 * clamp(in.world_position.y, 0.0, 3.0));
+    out.color = vec4<f32>(mix(DUSK, mix(unlit, shown, known), shade.z), out.color.a);
 
     out.color = main_pass_post_lighting_processing(pbr_input, out.color);
     return out;
