@@ -14,7 +14,7 @@ from fontTools import subset
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 SRC = pathlib.Path(sys.argv[1] if len(sys.argv) > 1 else r"C:\Windows\Fonts\NotoSerifSC-VF.ttf")
-OUT = ROOT / "packages/client/public/fonts/empire-serif.woff2"
+OUT = ROOT / "packages/assets-gen/interface/fonts/empire-serif.woff2"
 SCAN = ["packages/client/src", "packages/client/index.html", "packages/data/src", "packages/contracts/src",
         "crates/empire-hud/src/webview/web"]
 

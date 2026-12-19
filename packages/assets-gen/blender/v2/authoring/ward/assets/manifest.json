@@ -1,0 +1,777 @@
+{
+  "formatVersion": 1,
+  "generatedAt": "2026-12-17T04:10:20.463762+00:00",
+  "blenderVersion": "5.3.0",
+  "models": [
+    {
+      "id": "clothline",
+      "url": "/assets/models/clothline.glb",
+      "logicalKey": "detail",
+      "archStyle": "west_europe",
+      "category": "building_standard",
+      "footprintTiles": [
+        7,
+        5
+      ],
+      "expectsTeamColor": false,
+      "expectedAnimations": [],
+      "scale": 1
+    },
+    {
+      "id": "fish-row",
+      "url": "/assets/models/fish-row.glb",
+      "logicalKey": "fair",
+      "archStyle": "west_europe",
+      "category": "building_standard",
+      "footprintTiles": [
+        4,
+        2
+      ],
+      "expectsTeamColor": false,
+      "expectedAnimations": [],
+      "scale": 1
+    },
+    {
+      "id": "oven-row",
+      "url": "/assets/models/oven-row.glb",
+      "logicalKey": "fair",
+      "archStyle": "west_europe",
+      "category": "building_standard",
+      "footprintTiles": [
+        4,
+        2
+      ],
+      "expectsTeamColor": false,
+      "expectedAnimations": [],
+      "scale": 1
+    },
+    {
+      "id": "fair-row",
+      "url": "/assets/models/fair-row.glb",
+      "logicalKey": "fair",
+      "archStyle": "west_europe",
+      "category": "building_standard",
+      "footprintTiles": [
+        4,
+        2
+      ],
+      "expectsTeamColor": false,
+      "expectedAnimations": [],
+      "scale": 1
+    },
+    {
+      "id": "lot-potter",
+      "url": "/assets/models/lot-potter.glb",
+      "logicalKey": "residence",
+      "archStyle": "west_europe",
+      "category": "building_standard",
+      "footprintTiles": [
+        2,
+        2
+      ],
+      "expectsTeamColor": true,
+      "expectedAnimations": [],
+      "scale": 1
+    },
+    {
+      "id": "lot-thatcher",
+      "url": "/assets/models/lot-thatcher.glb",
+      "logicalKey": "residence",
+      "archStyle": "west_europe",
+      "category": "building_standard",
+      "footprintTiles": [
+        2,
+        2
+      ],
+      "expectsTeamColor": true,
+      "expectedAnimations": [],
+      "scale": 1
+    },
+    {
+      "id": "lot-grower",
+      "url": "/assets/models/lot-grower.glb",
+      "logicalKey": "residence",
+      "archStyle": "west_europe",
+      "category": "building_standard",
+      "footprintTiles": [
+        2,
+        2
+      ],
+      "expectsTeamColor": true,
+      "expectedAnimations": [],
+      "scale": 1
+    },
+    {
+      "id": "lot-weaver",
+      "url": "/assets/models/lot-weaver.glb",
+      "logicalKey": "residence",
+      "archStyle": "west_europe",
+      "category": "building_standard",
+      "footprintTiles": [
+        2,
+        2
+      ],
+      "expectsTeamColor": true,
+      "expectedAnimations": [],
+      "scale": 1
+    },
+    {
+      "id": "lot-inn",
+      "url": "/assets/models/lot-inn.glb",
+      "logicalKey": "residence",
+      "archStyle": "west_europe",
+      "category": "building_standard",
+      "footprintTiles": [
+        2,
+        2
+      ],
+      "expectsTeamColor": true,
+      "expectedAnimations": [],
+      "scale": 1
+    },
+    {
+      "id": "lot-baker",
+      "url": "/assets/models/lot-baker.glb",
+      "logicalKey": "residence",
+      "archStyle": "west_europe",
+      "category": "building_standard",
+      "footprintTiles": [
+        2,
+        2
+      ],
+      "expectsTeamColor": true,
+      "expectedAnimations": [],
+      "scale": 1
+    },
+    {
+      "id": "lot-granary",
+      "url": "/assets/models/lot-granary.glb",
+      "logicalKey": "residence",
+      "archStyle": "west_europe",
+      "category": "building_standard",
+      "footprintTiles": [
+        2,
+        2
+      ],
+      "expectsTeamColor": true,
+      "expectedAnimations": [],
+      "scale": 1
+    },
+    {
+      "id": "lot-market",
+      "url": "/assets/models/lot-market.glb",
+      "logicalKey": "exchange",
+      "archStyle": "west_europe",
+      "category": "building_standard",
+      "footprintTiles": [
+        4,
+        3
+      ],
+      "expectsTeamColor": true,
+      "expectedAnimations": [],
+      "scale": 1
+    },
+    {
+      "id": "cross-1",
+      "url": "/assets/models/cross-1.glb",
+      "logicalKey": "exchange",
+      "archStyle": "west_europe",
+      "category": "building_standard",
+      "footprintTiles": [
+        4,
+        3
+      ],
+      "expectsTeamColor": false,
+      "expectedAnimations": [],
+      "scale": 1
+    },
+    {
+      "id": "cross-2",
+      "url": "/assets/models/cross-2.glb",
+      "logicalKey": "exchange",
+      "archStyle": "west_europe",
+      "category": "building_standard",
+      "footprintTiles": [
+        4,
+        3
+      ],
+      "expectsTeamColor": false,
+      "expectedAnimations": [],
+      "scale": 1
+    },
+    {
+      "id": "cross-3",
+      "url": "/assets/models/cross-3.glb",
+      "logicalKey": "exchange",
+      "archStyle": "west_europe",
+      "category": "building_standard",
+      "footprintTiles": [
+        4,
+        3
+      ],
+      "expectsTeamColor": false,
+      "expectedAnimations": [],
+      "scale": 1
+    },
+    {
+      "id": "lot-farm",
+      "url": "/assets/models/lot-farm.glb",
+      "logicalKey": "arable",
+      "archStyle": "west_europe",
+      "category": "building_standard",
+      "footprintTiles": [
+        3,
+        3
+      ],
+      "expectsTeamColor": true,
+      "expectedAnimations": [],
+      "scale": 1
+    },
+    {
+      "id": "lot-malt",
+      "url": "/assets/models/lot-malt.glb",
+      "logicalKey": "residence",
+      "archStyle": "west_europe",
+      "category": "building_standard",
+      "footprintTiles": [
+        2,
+        2
+      ],
+      "expectsTeamColor": true,
+      "expectedAnimations": [],
+      "scale": 1
+    },
+    {
+      "id": "lot-flax",
+      "url": "/assets/models/lot-flax.glb",
+      "logicalKey": "residence",
+      "archStyle": "west_europe",
+      "category": "building_standard",
+      "footprintTiles": [
+        2,
+        2
+      ],
+      "expectsTeamColor": true,
+      "expectedAnimations": [],
+      "scale": 1
+    },
+    {
+      "id": "lot-sheaf",
+      "url": "/assets/models/lot-sheaf.glb",
+      "logicalKey": "residence",
+      "archStyle": "west_europe",
+      "category": "building_standard",
+      "footprintTiles": [
+        2,
+        2
+      ],
+      "expectsTeamColor": true,
+      "expectedAnimations": [],
+      "scale": 1
+    },
+    {
+      "id": "lot-linen",
+      "url": "/assets/models/lot-linen.glb",
+      "logicalKey": "residence",
+      "archStyle": "west_europe",
+      "category": "building_standard",
+      "footprintTiles": [
+        2,
+        2
+      ],
+      "expectsTeamColor": true,
+      "expectedAnimations": [],
+      "scale": 1
+    },
+    {
+      "id": "landing",
+      "url": "/assets/models/landing.glb",
+      "logicalKey": "landing",
+      "archStyle": "west_europe",
+      "category": "building_standard",
+      "footprintTiles": [
+        4,
+        3
+      ],
+      "expectsTeamColor": false,
+      "expectedAnimations": [],
+      "scale": 1
+    },
+    {
+      "id": "prop_stone_arch_bridge",
+      "url": "/assets/models/props/prop_stone_arch_bridge.glb",
+      "logicalKey": "prop_stone_arch_bridge",
+      "archStyle": "generic",
+      "category": "resource",
+      "footprintTiles": [
+        2.6,
+        1.65
+      ],
+      "expectsTeamColor": false,
+      "expectedAnimations": [],
+      "scale": 1
+    },
+    {
+      "id": "cross-bell-1",
+      "url": "/assets/models/cross-bell-1.glb",
+      "logicalKey": "exchange",
+      "archStyle": "west_europe",
+      "category": "building_standard",
+      "footprintTiles": [
+        4,
+        3
+      ],
+      "expectsTeamColor": false,
+      "expectedAnimations": [],
+      "scale": 1
+    },
+    {
+      "id": "cross-bell-2",
+      "url": "/assets/models/cross-bell-2.glb",
+      "logicalKey": "exchange",
+      "archStyle": "west_europe",
+      "category": "building_standard",
+      "footprintTiles": [
+        4,
+        3
+      ],
+      "expectsTeamColor": false,
+      "expectedAnimations": [],
+      "scale": 1
+    },
+    {
+      "id": "cross-bell-3",
+      "url": "/assets/models/cross-bell-3.glb",
+      "logicalKey": "exchange",
+      "archStyle": "west_europe",
+      "category": "building_standard",
+      "footprintTiles": [
+        4,
+        3
+      ],
+      "expectsTeamColor": false,
+      "expectedAnimations": [],
+      "scale": 1
+    },
+    {
+      "id": "cross-arbor-1",
+      "url": "/assets/models/cross-arbor-1.glb",
+      "logicalKey": "exchange",
+      "archStyle": "west_europe",
+      "category": "building_standard",
+      "footprintTiles": [
+        4,
+        3
+      ],
+      "expectsTeamColor": false,
+      "expectedAnimations": [],
+      "scale": 1
+    },
+    {
+      "id": "cross-arbor-2",
+      "url": "/assets/models/cross-arbor-2.glb",
+      "logicalKey": "exchange",
+      "archStyle": "west_europe",
+      "category": "building_standard",
+      "footprintTiles": [
+        4,
+        3
+      ],
+      "expectsTeamColor": false,
+      "expectedAnimations": [],
+      "scale": 1
+    },
+    {
+      "id": "cross-arbor-3",
+      "url": "/assets/models/cross-arbor-3.glb",
+      "logicalKey": "exchange",
+      "archStyle": "west_europe",
+      "category": "building_standard",
+      "footprintTiles": [
+        4,
+        3
+      ],
+      "expectsTeamColor": false,
+      "expectedAnimations": [],
+      "scale": 1
+    },
+    {
+      "id": "lot-herbal",
+      "url": "/assets/models/lot-herbal.glb",
+      "logicalKey": "residence",
+      "archStyle": "west_europe",
+      "category": "building_standard",
+      "footprintTiles": [
+        2,
+        2
+      ],
+      "expectsTeamColor": true,
+      "expectedAnimations": [],
+      "scale": 1
+    },
+    {
+      "id": "lot-tally",
+      "url": "/assets/models/lot-tally.glb",
+      "logicalKey": "residence",
+      "archStyle": "west_europe",
+      "category": "building_standard",
+      "footprintTiles": [
+        2,
+        2
+      ],
+      "expectsTeamColor": true,
+      "expectedAnimations": [],
+      "scale": 1
+    },
+    {
+      "id": "barley-ferry",
+      "url": "/assets/models/barley-ferry.glb",
+      "logicalKey": "landing",
+      "archStyle": "west_europe",
+      "category": "building_standard",
+      "footprintTiles": [
+        4,
+        3
+      ],
+      "expectsTeamColor": false,
+      "expectedAnimations": [],
+      "scale": 1
+    },
+    {
+      "id": "lot-weigh",
+      "url": "/assets/models/lot-weigh.glb",
+      "logicalKey": "exchange",
+      "archStyle": "west_europe",
+      "category": "building_standard",
+      "footprintTiles": [
+        4,
+        3
+      ],
+      "expectsTeamColor": true,
+      "expectedAnimations": [],
+      "scale": 1
+    },
+    {
+      "id": "lot-oriel",
+      "url": "/assets/models/lot-oriel.glb",
+      "logicalKey": "residence",
+      "archStyle": "west_europe",
+      "category": "building_standard",
+      "footprintTiles": [
+        2,
+        2
+      ],
+      "expectsTeamColor": true,
+      "expectedAnimations": [],
+      "scale": 1
+    },
+    {
+      "id": "lot-vintner",
+      "url": "/assets/models/lot-vintner.glb",
+      "logicalKey": "residence",
+      "archStyle": "west_europe",
+      "category": "building_standard",
+      "footprintTiles": [
+        2,
+        2
+      ],
+      "expectsTeamColor": true,
+      "expectedAnimations": [],
+      "scale": 1
+    },
+    {
+      "id": "lot-hall-hamlet",
+      "url": "/assets/models/lot-hall-hamlet.glb",
+      "logicalKey": "council",
+      "archStyle": "west_europe",
+      "category": "building_landmark",
+      "footprintTiles": [
+        4,
+        4
+      ],
+      "expectsTeamColor": true,
+      "expectedAnimations": [],
+      "scale": 1
+    },
+    {
+      "id": "lot-hall-league",
+      "url": "/assets/models/lot-hall-league.glb",
+      "logicalKey": "council",
+      "archStyle": "west_europe",
+      "category": "building_landmark",
+      "footprintTiles": [
+        4,
+        4
+      ],
+      "expectsTeamColor": true,
+      "expectedAnimations": [],
+      "scale": 1
+    },
+    {
+      "id": "lot-hall-elm",
+      "url": "/assets/models/lot-hall-elm.glb",
+      "logicalKey": "council",
+      "archStyle": "west_europe",
+      "category": "building_landmark",
+      "footprintTiles": [
+        4,
+        4
+      ],
+      "expectsTeamColor": true,
+      "expectedAnimations": [],
+      "scale": 1
+    },
+    {
+      "id": "lot-hall-spur",
+      "url": "/assets/models/lot-hall-spur.glb",
+      "logicalKey": "council",
+      "archStyle": "west_europe",
+      "category": "building_landmark",
+      "footprintTiles": [
+        4,
+        4
+      ],
+      "expectsTeamColor": true,
+      "expectedAnimations": [],
+      "scale": 1
+    },
+    {
+      "id": "lot-hall-elm-royal",
+      "url": "/assets/models/lot-hall-elm-royal.glb",
+      "logicalKey": "council",
+      "archStyle": "west_europe",
+      "category": "building_landmark",
+      "footprintTiles": [
+        4,
+        4
+      ],
+      "expectsTeamColor": true,
+      "expectedAnimations": [],
+      "scale": 1
+    },
+    {
+      "id": "lot-hall-spur-royal",
+      "url": "/assets/models/lot-hall-spur-royal.glb",
+      "logicalKey": "council",
+      "archStyle": "west_europe",
+      "category": "building_landmark",
+      "footprintTiles": [
+        4,
+        4
+      ],
+      "expectsTeamColor": true,
+      "expectedAnimations": [],
+      "scale": 1
+    },
+    {
+      "id": "lot-barracks",
+      "url": "/assets/models/lot-barracks.glb",
+      "logicalKey": "workyard",
+      "archStyle": "west_europe",
+      "category": "building_standard",
+      "footprintTiles": [
+        3,
+        3
+      ],
+      "expectsTeamColor": true,
+      "expectedAnimations": [],
+      "scale": 1
+    },
+    {
+      "id": "lot-blacksmith",
+      "url": "/assets/models/lot-blacksmith.glb",
+      "logicalKey": "workyard",
+      "archStyle": "west_europe",
+      "category": "building_standard",
+      "footprintTiles": [
+        3,
+        3
+      ],
+      "expectsTeamColor": true,
+      "expectedAnimations": [],
+      "scale": 1
+    },
+    {
+      "id": "lot-stable",
+      "url": "/assets/models/lot-stable.glb",
+      "logicalKey": "workyard",
+      "archStyle": "west_europe",
+      "category": "building_standard",
+      "footprintTiles": [
+        3,
+        3
+      ],
+      "expectsTeamColor": true,
+      "expectedAnimations": [],
+      "scale": 1
+    },
+    {
+      "id": "lot-archery_range",
+      "url": "/assets/models/lot-archery_range.glb",
+      "logicalKey": "workyard",
+      "archStyle": "west_europe",
+      "category": "building_standard",
+      "footprintTiles": [
+        3,
+        3
+      ],
+      "expectsTeamColor": true,
+      "expectedAnimations": [],
+      "scale": 1
+    },
+    {
+      "id": "lot-siege_workshop",
+      "url": "/assets/models/lot-siege_workshop.glb",
+      "logicalKey": "workyard",
+      "archStyle": "west_europe",
+      "category": "building_standard",
+      "footprintTiles": [
+        3,
+        3
+      ],
+      "expectsTeamColor": true,
+      "expectedAnimations": [],
+      "scale": 1
+    },
+    {
+      "id": "lot-mill",
+      "url": "/assets/models/lot-mill.glb",
+      "logicalKey": "windmill",
+      "archStyle": "west_europe",
+      "category": "building_standard",
+      "footprintTiles": [
+        2,
+        2
+      ],
+      "expectsTeamColor": true,
+      "expectedAnimations": [],
+      "scale": 1
+    },
+    {
+      "id": "lot-estate_manor",
+      "url": "/assets/models/lot-estate_manor.glb",
+      "logicalKey": "residence",
+      "archStyle": "west_europe",
+      "category": "building_standard",
+      "footprintTiles": [
+        2,
+        2
+      ],
+      "expectsTeamColor": true,
+      "expectedAnimations": [],
+      "scale": 1
+    },
+    {
+      "id": "lot-lumber_camp",
+      "url": "/assets/models/lot-lumber_camp.glb",
+      "logicalKey": "residence",
+      "archStyle": "west_europe",
+      "category": "building_standard",
+      "footprintTiles": [
+        2,
+        2
+      ],
+      "expectsTeamColor": true,
+      "expectedAnimations": [],
+      "scale": 1
+    },
+    {
+      "id": "lot-mining_camp",
+      "url": "/assets/models/lot-mining_camp.glb",
+      "logicalKey": "residence",
+      "archStyle": "west_europe",
+      "category": "building_standard",
+      "footprintTiles": [
+        2,
+        2
+      ],
+      "expectsTeamColor": true,
+      "expectedAnimations": [],
+      "scale": 1
+    },
+    {
+      "id": "lot-chapter_house",
+      "url": "/assets/models/lot-chapter_house.glb",
+      "logicalKey": "workyard",
+      "archStyle": "west_europe",
+      "category": "building_standard",
+      "footprintTiles": [
+        3,
+        3
+      ],
+      "expectsTeamColor": true,
+      "expectedAnimations": [],
+      "scale": 1
+    },
+    {
+      "id": "lot-aegis_hospital",
+      "url": "/assets/models/lot-aegis_hospital.glb",
+      "logicalKey": "workyard",
+      "archStyle": "west_europe",
+      "category": "building_standard",
+      "footprintTiles": [
+        3,
+        3
+      ],
+      "expectsTeamColor": true,
+      "expectedAnimations": [],
+      "scale": 1
+    },
+    {
+      "id": "lot-barley",
+      "url": "/assets/models/lot-barley.glb",
+      "logicalKey": "arable",
+      "archStyle": "west_europe",
+      "category": "building_standard",
+      "footprintTiles": [
+        3,
+        3
+      ],
+      "expectsTeamColor": true,
+      "expectedAnimations": [],
+      "scale": 1
+    },
+    {
+      "id": "lot-glean",
+      "url": "/assets/models/lot-glean.glb",
+      "logicalKey": "arable",
+      "archStyle": "west_europe",
+      "category": "building_standard",
+      "footprintTiles": [
+        3,
+        3
+      ],
+      "expectsTeamColor": true,
+      "expectedAnimations": [],
+      "scale": 1
+    },
+    {
+      "id": "lot-jousting_arena",
+      "url": "/assets/models/lot-jousting_arena.glb",
+      "logicalKey": "workyard",
+      "archStyle": "west_europe",
+      "category": "building_standard",
+      "footprintTiles": [
+        3,
+        3
+      ],
+      "expectsTeamColor": true,
+      "expectedAnimations": [],
+      "scale": 1
+    },
+    {
+      "id": "lot-neutral_market",
+      "url": "/assets/models/lot-neutral_market.glb",
+      "logicalKey": "residence",
+      "archStyle": "west_europe",
+      "category": "building_standard",
+      "footprintTiles": [
+        2,
+        2
+      ],
+      "expectsTeamColor": false,
+      "expectedAnimations": [],
+      "scale": 1
+    }
+  ]
+}

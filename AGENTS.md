@@ -122,8 +122,7 @@ Bevy 编译又重又贵，而且 `check`、`clippy`、`build`、`test`、`releas
 - **`.meta` 固定为 LF**：`.gitattributes` 已为 `*.meta` 指定 `eol=lf`。如果 `git status` 又列出大批 `.meta`，而 `git diff` 为空，那只是索引里记的文件状态过期了：运行 `git add -- <这些文件>` 刷新即可，暂存区不会产生改动。不要提交只改了换行符的 `.meta`。
 - **cargo 收尾清扫**：本机的 `cargo.cmd` 会把 build、test、check、clippy 转交给 `tools/clean-workspace/cargo-build.mjs`，结束后清扫共享缓存，删除已不再引用的编译单元。清扫阈值为：共享 target 超过 35 GB，或 E 盘剩余不足 20 GB 时，立即清扫。
 - 在引擎里审资产，直接运行共享缓存里已编好的客户端；资产在运行时加载，换模型不需要重编。
-- 未编译验证的代码不放进 `E:\rtx` 工作区；主代理在 `E:\rtx-art` 工作树开发，验证后再合入。
-- 常驻工作树只保留 `E:\rtx` 和 `E:\rtx-art`。临时工作树合并当天由创建者移除，并清理该树独有的 target 产物。
+- 常驻开发只用 E:\rtx；按文件边界协作。需要隔离验证再开临时工作树，共用同一 target，不预复制部署资产。合并当天核对独有改动、忽略文件与占用后，由创建者回收临时树，保留未合入的工作与验收材料。
 - 临时产物统一放在 `tmp/<任务名>/`，由产生方在交付后清理。大于 2 GB 的中间产物用完立即删除。
 - 日常运行 `pnpm clean:cache` 和 `pnpm clean:tmp`，也可用 `--preview` 查看将清理的目录。
 

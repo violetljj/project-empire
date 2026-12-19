@@ -8,7 +8,7 @@ import { parseArgs } from 'node:util';
 import { Worker } from 'node:worker_threads';
 
 const root = fileURLToPath(new URL('../../../', import.meta.url));
-const authoring = join(root, 'packages/assets-gen/blender/v2/authoring/desktop');
+const authoring = resolve(process.env.EMPIRE_AUTHORING_ROOT || join(root, 'packages/assets-gen/blender/v2/authoring'), 'desktop');
 const legacy = join(root, 'packages/assets-gen/vat/results');
 const sharp = createRequire(new URL('../../../tools/desktop-assets/package.json', import.meta.url))('sharp');
 

@@ -10,12 +10,14 @@ export const desktopHumanIds = [
   'v2_spearman_west_europe', 'v2_shield_swordsman_west_europe', 'v2_archer_west_europe', 'v2_knight_west_europe',
   'v2_spearman_steppe_nomad', 'v2_shield_swordsman_steppe_nomad', 'v2_archer_steppe_nomad', 'v2_steppe_mangudai_steppe_nomad',
 ] as const;
-export const desktopAuthoring = fileURLToPath(new URL('../blender/v2/authoring/desktop/', import.meta.url));
+// Validate a candidate and its own VAT together, without replacing the shipped originals.
+const authoringRoot = process.env.EMPIRE_AUTHORING_ROOT || fileURLToPath(new URL('../blender/v2/authoring/', import.meta.url));
+export const desktopAuthoring = resolve(authoringRoot, 'desktop');
 export const desktopAnimalModels = AssetManifestSchema.shape.models.parse(
   JSON.parse(readFileSync(resolve(desktopAuthoring, 'animals.json'), 'utf8')),
 );
 export const desktopAnimalIds = desktopAnimalModels.map(entry => entry.id);
-export const desktopBuildingAtlases = fileURLToPath(new URL('../blender/v2/authoring/building-atlases/', import.meta.url));
+export const desktopBuildingAtlases = resolve(authoringRoot, 'building-atlases');
 export const desktopBuildingModels = AssetManifestSchema.shape.models.parse(
   JSON.parse(readFileSync(resolve(desktopBuildingAtlases, 'manifest.json'), 'utf8')),
 );

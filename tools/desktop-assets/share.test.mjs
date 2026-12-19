@@ -1,0 +1,30 @@
+// Runs inside the two private checkouts created and retired by share-policy.tests.ps1.
+import assert from 'node:assert/strict';
+import { readFile, rename, stat } from 'node:fs/promises';
+import { join } from 'node:path';
+import { exportLinker } from './src/share.ts';
+import { publish } from './src/files.ts';
+
+const [, , primary, art] = process.argv;
+assert.ok(primary && art === primary + '-art' && /test-export-sharing-[a-f0-9]{32}/.test(primary));
+const link = exportLinker(art);
+const model = 'crates/empire-client/assets/models/v2/v2_demo.glb';
+const src = join(primary, model), dst = join(art, model);
+const ino = async path => (await stat(path, { bigint: true })).ino;
+const original = await readFile(src);
+const updated = Buffer.from(original);
+updated[0] ^= 127;
+assert.equal(await ino(src), await ino(dst));
+await publish(dst, updated);
+assert.notEqual(await ino(src), await ino(dst));
+assert.deepEqual(await readFile(src), original);
+assert.equal(await link(dst, updated, dst + '.tmp'), false);
+assert.equal(await link(dst, original, dst + '.tmp'), true);
+await rename(dst + '.tmp', dst);
+assert.equal(await ino(src), await ino(dst));
+await publish(src, updated);
+assert.deepEqual(await readFile(dst), original);
+assert.equal(await link(join(art, 'crates/empire-client/assets/vat/v2_unit/normals.png'), original, dst + '.tmp'), false);
+assert.equal(await link(join(art, 'crates/empire-client/assets/audio/test.ogg'), original, dst + '.tmp'), false);
+process.env.EMPIRE_DESKTOP_ASSET_ROOT = art;
+assert.equal(await link(dst, updated, dst + '.tmp'), false);

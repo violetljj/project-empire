@@ -7,6 +7,7 @@ import { buildBrowserAssets } from '../../../packages/assets-gen/src/build-asset
 import { desktopAdditionalModels } from '../../../packages/assets-gen/src/desktop-models.js';
 import { readDesktopVerticalModels } from '../../../packages/assets-gen/src/model-manifests.js';
 import { repo } from './paths.js';
+import { wardModels } from './ward.js';
 
 const argv = process.argv.slice(2);
 const { values } = parseArgs({
@@ -17,7 +18,8 @@ const { values } = parseArgs({
 const terms = [...new Set((values.only ?? []).flatMap(list => list.split(',').map(term => term.trim())))];
 if (terms.includes('')) throw new Error('--only expects a nonempty comma-separated list of asset IDs');
 const vertical = terms.filter(term => term.startsWith('v2_'));
-const legacy = terms.filter(term => !term.startsWith('v2_'));
+const wardIds = new Set(wardModels.map(model => model.id));
+const legacy = terms.filter(term => !term.startsWith('v2_') && !wardIds.has(term));
 const buildAll = terms.length === 0;
 const standaloneAtlases = new Set(desktopAdditionalModels.map(model => model.id));
 const legacyArgs = [
@@ -44,6 +46,7 @@ async function generateSources() {
 
 async function build() {
   if (values.list) {
+    for (const { id } of wardModels) if (buildAll || terms.includes(id)) console.log(`${id} · Hearthford`);
     if (buildAll || legacy.length) await buildBrowserAssets(legacyArgs);
     if (buildAll || vertical.length) {
       const { v2BuildingSpecs } = await import('./build-v2.js');
@@ -63,7 +66,8 @@ async function build() {
   }
   if (generation.status === 'rejected') throw generation.reason;
   if (pipeline.status === 'rejected') throw pipeline.reason;
-  const verticalModels = readDesktopVerticalModels(assetsDir)
+  const standaloneOnly = !buildAll && terms.every(id => standaloneAtlases.has(id) || wardIds.has(id));
+  const verticalModels = standaloneOnly && values['skip-previews'] ? [] : readDesktopVerticalModels(assetsDir)
     .filter(entry => buildAll || vertical.includes(entry.id));
   const files = [
     ...(buildAll || legacy.length ? selectAssets(legacy).recipes.map(recipe => recipe.model.url) : []),
@@ -71,8 +75,12 @@ async function build() {
   ].map(url => url.slice('/assets/'.length));
   files.push(...desktopAdditionalModels.filter(entry => buildAll || vertical.includes(entry.id)).map(entry => entry.file));
   // These packed assets already carry all of their materials.
-  const standaloneOnly = !buildAll && terms.every(id => standaloneAtlases.has(id));
-  const result = await pipeline.value.syncDesktopAssets({ files, materials: standaloneOnly ? false : undefined });
+  files.push(...wardModels.filter(entry => buildAll || terms.includes(entry.id)).map(entry => entry.file));
+  // Blender is the explicit editable-source workflow. Do not replace this run's
+  // freshly generated files with the desktop converter's pinned inputs.
+  const result = await pipeline.value.syncDesktopAssets({
+    source: standaloneOnly ? undefined : assetsDir, files, materials: standaloneOnly ? false : undefined,
+  });
   if (result.failures.length) process.exitCode = 1;
   if (!values['skip-previews'] && verticalModels.length) {
     runScript('packages/assets-gen/src/inspect-asset.ts', [

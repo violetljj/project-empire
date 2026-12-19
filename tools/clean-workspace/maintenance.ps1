@@ -21,9 +21,11 @@ if (-not $AfterBuild) {
     & node (Join-Path $PSScriptRoot 'verify-lease.mjs')
     if ($LASTEXITCODE -ne 0) { throw 'Could not verify the exclusive repository job lock.' }
 }
-$drive = [IO.DriveInfo]::new([IO.Path]::GetPathRoot($primary))
+# Cargo artifacts are shared; desktop-probe stages each run in the invoking checkout.
+$workspace = if ($Mode -eq 'tmp') { $checkout } else { $primary }
+$drive = [IO.DriveInfo]::new([IO.Path]::GetPathRoot($workspace))
 $before = $drive.AvailableFreeSpace
-Write-Host ("{0} ({1}) | volume free before {2:N0} bytes" -f $Mode, $primary, $before)
+Write-Host ("{0} ({1}) | volume free before {2:N0} bytes" -f $Mode, $workspace, $before)
 try {
     if ($Mode -eq 'cache') {
         # A live sweep also settles older deferred requests. Requests registered
@@ -42,7 +44,7 @@ try {
         $result = Invoke-CachePolicy -Workspace $primary -Preview:$Preview -BuildTrace $BuildTrace
     } else {
         . (Join-Path $PSScriptRoot 'tmp-policy.ps1')
-        $result = Invoke-TmpPolicy -Workspace $primary -Preview:$Preview
+        $result = Invoke-TmpPolicy -Workspace $workspace -Preview:$Preview
     }
     $action = if ($Preview) { 'Candidates' } else { 'Removed' }
     Write-Host ("{0}: {1} groups, {2} files, {3:N0} logical bytes; skipped {4}" -f

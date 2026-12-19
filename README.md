@@ -29,10 +29,10 @@
 ```powershell
 pnpm install --frozen-lockfile
 node tools/job-lock/cli.mjs run --name contracts -- pnpm --filter @empire/contracts build
-node tools/job-lock/cli.mjs run --name desktop-assets -- pnpm --filter @empire/desktop-assets convert
+node tools/job-lock/cli.mjs run --name desktop-assets -- pnpm assets:desktop
 ```
 
-转换器使用入库的模型和贴图生成桌面副本，不需要全量跑 Blender。首次准备纹理工具需要联网和 `tar.exe`。检查 `crates/empire-client/assets/manifest.json` 和 `texture-formats.json`；资源来源与单件更新见[资产管线](./docs/ASSET_PIPELINE.md)。
+转换器读取桌面创作源与已锁定的本地 Git 对象，不用检出浏览器旧模型，也不需要全量跑 Blender。无 Git 的源包需提供 EMPIRE_DESKTOP_SOURCE_ROOT，详见下方管线文档。首次准备纹理工具需要联网和 `tar.exe`。检查 `crates/empire-client/assets/manifest.json` 和 `texture-formats.json`；资源来源与单件更新见[资产管线](./docs/ASSET_PIPELINE.md)。
 
 ### 编译与游玩
 

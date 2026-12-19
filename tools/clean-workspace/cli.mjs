@@ -8,8 +8,10 @@ const usage = `node tools/clean-workspace/cli.mjs cache [--preview] [--build-tra
   cache protects the promoted native desktop debug build and its dependency closure from the successful Cargo trace.
 node tools/clean-workspace/cli.mjs assets [--preview|--apply]
   Preview this checkout's obsolete and redundant desktop texture cache. Only --apply removes verified files.
+node tools/clean-workspace/cli.mjs share [--preview|--apply]
+  Share identical generated desktop exports across the primary and -art worktrees (preview by default).
 node tools/clean-workspace/cli.mjs tmp [--preview]
-  tmp cleans known WebView caches of closed desktop probes older than 48 hours, not task evidence.
+  tmp cleans this checkout’s known WebView caches of closed desktop probes older than 48 hours, not task evidence.
 node tools/clean-workspace/cli.mjs target|stale|stamp
   --evidence <Cargo reference JSON>  (optional for target)
   --plan <file>                     (create a new preview plan)
@@ -41,13 +43,13 @@ const { positionals, values } = parseArgs({ allowPositionals: true, options: {
 } });
 if (values.help) {
   console.log(usage);
-} else if (positionals.length === 1 && positionals[0] === 'assets') {
+} else if (positionals.length === 1 && ['assets', 'share'].includes(positionals[0])) {
   if (process.platform !== 'win32' || (values.preview && values.apply) || values.evidence || values.plan || values['build-trace']) {
     throw new Error(usage);
   }
-  const script = fileURLToPath(new URL('./textures.ps1', import.meta.url));
+  const script = fileURLToPath(new URL(positionals[0] === 'share' ? './share.ps1' : './textures.ps1', import.meta.url));
   const args = ['pwsh', '-NoProfile', '-NonInteractive', '-File', script, ...(values.apply ? ['-Apply'] : [])];
-  process.exitCode = await queueJob('clean:assets', args, { exclusive: true });
+  process.exitCode = await queueJob(positionals[0] === 'share' ? 'assets:share' : 'clean:assets', args, { exclusive: true });
 } else if (positionals.length === 1 && ['cache', 'tmp'].includes(positionals[0])) {
   try {
     if (process.platform !== 'win32' || values.apply || values.evidence || values.plan) throw new Error(usage);

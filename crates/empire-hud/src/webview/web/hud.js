@@ -23,9 +23,9 @@ import { createRealm } from './realm.js';
 import { createStock } from './stock.js';
 
 const host = window.chrome?.webview;
-// In the game the browser client's art is served as https://ui.empire/; reviewed in a plain browser
-// from the repository checkout, the same files are read from /packages/client/public/.
-const PREVIEW_ROOT = '/packages/client/public/';
+// In the game shared interface art is served as https://ui.empire/; reviewed in a plain browser
+// from the repository checkout, the same files are read from /packages/assets-gen/interface/.
+const PREVIEW_ROOT = '/packages/assets-gen/interface/';
 const UI = host ? 'https://ui.empire/assets' : PREVIEW_ROOT + 'assets';
 
 const send = message => host?.postMessage(message);

@@ -115,7 +115,7 @@ function Get-DesktopBuildFamilies([string]$Profile, [string]$BuildTrace, [hashta
     return ,$families
 }
 
-# Only the two permanent checkouts keep a previous workspace build. Cargo's
+# Only the primary and a checked out art tree keep a previous workspace build. Cargo's
 # path package_id distinguishes their own crates; registry crates do not enter
 # these receipts. Both writers serialize under the native debug profile lock.
 function Merge-CheckoutFamilies([string]$Workspace, [string]$Profile, $Keep, [hashtable]$Checkout, [switch]$Preview) {
@@ -124,6 +124,7 @@ function Merge-CheckoutFamilies([string]$Workspace, [string]$Profile, $Keep, [ha
     $state = @{}
     if (Get-PlainItem $Workspace $statePath) { $state = ConvertFrom-Json -AsHashtable -InputObject ([IO.File]::ReadAllText($statePath)) }
     foreach ($tree in $Workspace,($Workspace + '-art')) {
+        if ($tree -ne $Workspace -and !(Test-Path -LiteralPath (Join-Path $tree '.git') -PathType Leaf)) { continue }
         $prefix = 'path+' + ([uri]([IO.Path]::Combine($tree,'crates') + '\')).AbsoluteUri
         $key = [IO.Path]::GetFileName($tree)
         $found = $Checkout.clientId -and $Checkout.clientId.StartsWith($prefix,[StringComparison]::OrdinalIgnoreCase)

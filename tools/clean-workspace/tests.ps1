@@ -147,7 +147,10 @@ try {
     Set-Content -LiteralPath $retired -Stream 'test-side-data' -Value 'keep'
     Expect-Error { Read-TreeSnapshot $target $retired } 'Alternate data stream'
     Remove-Item -LiteralPath $retired -Stream 'test-side-data'
-    Remove-ApprovedSnapshot $workspace $stale[0].items
+    $preview = Invoke-FinishedScratch $workspace -Preview
+    Assert-True ($preview.groups -eq 1 -and (Test-Path -LiteralPath $scratch)) 'preview should retain finished scratch'
+    Assert-True ((Invoke-FinishedScratch $workspace).groups -eq 1) 'daily sweep must retire finished scratch'
+    Assert-True ((Invoke-FinishedScratch $workspace).groups -eq 0) 'second sweep must be empty'
     Assert-True (-not (Test-Path -LiteralPath $scratch) -and (Test-Path -LiteralPath $badData)) 'only the exact disposable fixture was removed'
     Write-Host 'PASS Cargo graph closure, held locks, incremental finalization, stale receipts, reparse safety, content and open-file revalidation.'
 } finally {

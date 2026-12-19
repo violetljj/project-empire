@@ -10,6 +10,7 @@ import {
   type ModelAssetEntry,
 } from '@empire/contracts';
 import { readGlbHeader } from './glb.js';
+import { placements, type Node } from './placement.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -19,6 +20,7 @@ const DESKTOP_AUTHORING = path.resolve(REPO_ROOT, 'packages/assets-gen/blender/v
 const CONCURRENCY = 16;
 
 interface GltfJson {
+  nodes?: Node[];
   meshes?: Array<{
     primitives?: Array<{
       attributes?: Record<string, number>;
@@ -59,7 +61,12 @@ export async function inspectGlbHeader(filePath: string) {
   let hasVertexColor = false;
   let validUvs = true;
 
-  for (const mesh of gltf.meshes ?? []) {
+  // Animated actors use mesh bind space here. Their root can deliberately
+  // float above the origin (e.g. a shoal at its authored waterline); the
+  // VAT bounds check measures the clip itself. Buildings are rigid assemblies.
+  const instances = placements(gltf.animations?.length ? undefined : gltf.nodes);
+  for (const [meshId, mesh] of (gltf.meshes ?? []).entries()) {
+    const copies = instances(meshId);
     for (const prim of mesh.primitives ?? []) {
       const attributes = Object.keys(prim.attributes ?? {});
       const uvs = attributes.filter(name => name.startsWith('TEXCOORD_')).sort();
@@ -70,21 +77,27 @@ export async function inspectGlbHeader(filePath: string) {
       if (mode === 4) {
         if (prim.indices !== undefined) {
           const acc = gltf.accessors?.[prim.indices];
-          if (acc?.count) triangles += Math.floor(acc.count / 3);
+          if (acc?.count) triangles += copies.length * Math.floor(acc.count / 3);
         } else if (prim.attributes?.POSITION !== undefined) {
           const acc = gltf.accessors?.[prim.attributes.POSITION];
-          if (acc?.count) triangles += Math.floor(acc.count / 3);
+          if (acc?.count) triangles += copies.length * Math.floor(acc.count / 3);
         }
       }
       if (prim.attributes?.POSITION !== undefined) {
         const posAcc = gltf.accessors?.[prim.attributes.POSITION];
         if (posAcc?.min && posAcc.max && posAcc.min.length >= 3 && posAcc.max.length >= 3) {
-          minX = Math.min(minX, posAcc.min[0]!);
-          minY = Math.min(minY, posAcc.min[1]!);
-          minZ = Math.min(minZ, posAcc.min[2]!);
-          maxX = Math.max(maxX, posAcc.max[0]!);
-          maxY = Math.max(maxY, posAcc.max[1]!);
-          maxZ = Math.max(maxZ, posAcc.max[2]!);
+          for (const project of copies) {
+            for (let i = 0; i < 8; i++) {
+              const [x, y, z] = project([(i & 1 ? posAcc.max : posAcc.min)[0]!,
+                (i & 2 ? posAcc.max : posAcc.min)[1]!, (i & 4 ? posAcc.max : posAcc.min)[2]!]);
+              minX = Math.min(minX, x);
+              minY = Math.min(minY, y);
+              minZ = Math.min(minZ, z);
+              maxX = Math.max(maxX, x);
+              maxY = Math.max(maxY, y);
+              maxZ = Math.max(maxZ, z);
+            }
+          }
         }
       }
     }

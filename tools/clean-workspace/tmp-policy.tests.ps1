@@ -37,6 +37,15 @@ try {
     $foreign = New-ProbeFixture 6
     $unknown = New-ProbeFixture 7
     $linked = New-ProbeFixture 8
+    $streamed = New-ProbeFixture 9
+    $shared = New-ProbeFixture 10
+    $failed = New-ProbeFixture 11
+    $metrics = 'webview/EBWebView/BrowserMetrics/BrowserMetrics-ACDF-0073.pma'
+    Write-TmpFixture (Join-Path $closed $metrics)
+    Write-TmpFixture (Join-Path $failed $metrics)
+    Write-TmpFixture (Join-Path $failed 'run.failed')
+    Set-Content -LiteralPath (Join-Path $streamed "$cache/data_1") -Stream note -Value 'not a cache'
+    $null = New-Item -ItemType HardLink -Path (Join-Path $shared "$cache/data_2") -Target (Join-Path $shared "$cache/data_1")
     $proof = @(
         (Join-Path $workspace 'tmp/worktree-salvage/changes.patch'),
         (Join-Path $workspace 'tmp/unknown/asset.blend'),
@@ -50,6 +59,12 @@ try {
     Write-TmpFixture (Join-Path $locked "$cache/index")
     $link = Join-Path $linked "$cache/js"
     $null = New-Item -Path $link -ItemType Junction -Target (Join-Path $workspace 'tmp/unknown')
+    # The junction is an ancestor here, not just the final directory entry.
+    $rejected = $false
+    try { $null = Get-PlainItem $workspace (Join-Path $link 'asset.blend') }
+    catch { if ($_.Exception.Message -notlike 'Reparse point:*') { throw }; $rejected = $true }
+    Assert-Tmp $rejected 'A nested junction escaped the ancestor walk.'
+    Assert-Tmp ($null -eq (Get-PlainItem $workspace (Join-Path $workspace 'absent/parent/file'))) 'Missing parent not recognized.'
     $old = [datetime]::UtcNow.AddHours(-72)
     foreach ($item in Get-ChildItem -LiteralPath $workspace -Recurse -Force) {
         if (-not $item.Attributes.HasFlag([IO.FileAttributes]::ReparsePoint)) { $item.LastWriteTimeUtc = $old }
@@ -57,11 +72,13 @@ try {
     [IO.File]::SetLastWriteTimeUtc((Join-Path $recent "$cache/data_1"), [datetime]::UtcNow)
     $held = [IO.File]::Open((Join-Path $locked "$cache/index"), 'Open', 'Read', 'None')
     $plan = Invoke-TmpPolicy $workspace -Preview
-    Assert-Tmp ($plan.groups -eq 2 -and $plan.files -eq 2 -and (Test-Path -LiteralPath (Join-Path $closed $cache))) 'Preview selected unexpected caches.'
+    Assert-Tmp ($plan.groups -eq 3 -and $plan.files -eq 3 -and (Test-Path -LiteralPath (Join-Path $closed $cache))) 'Preview selected unexpected caches.'
     $done = Invoke-TmpPolicy $workspace
     Assert-Tmp ($done.groups -eq $plan.groups -and $done.bytes -eq $plan.bytes) 'Apply differs from preview.'
     Assert-Tmp (-not (Test-Path -LiteralPath (Join-Path $closed $cache))) 'Cache still exists.'
-    foreach ($run in $alive,$referenced,$recent,$locked,$foreign,$unknown,$linked) {
+    Assert-Tmp (!(Test-Path -LiteralPath (Join-Path $closed $metrics))) 'BrowserMetrics left behind'
+    Assert-Tmp (Test-Path -LiteralPath (Join-Path $failed $metrics)) 'Failed run lost BrowserMetrics'
+    foreach ($run in $alive,$referenced,$recent,$locked,$foreign,$unknown,$linked,$streamed,$shared,$failed) {
         Assert-Tmp (Test-Path -LiteralPath (Join-Path $run "$cache/data_1")) "Unproven cache was changed: $run"
     }
     foreach ($path in $proof + @((Join-Path $closed 'run.json'), (Join-Path $closed 'game.log'))) {

@@ -17,6 +17,48 @@ function step(steps: Step[], id: string): Step {
 }
 
 describe('smart working tree coverage', () => {
+  const dailyCodegen = ['contracts', 'sim', 'net', 'host']
+    .flatMap(name => ['--config', `profile.test.package.empire-${name}.opt-level=0`]);
+
+  it('only changes test codegen for core-only daily work, not checks, mixed desktop runs or gates', () => {
+    const paths = ['crates/empire-host/src/input.rs'];
+    const args = (steps: Step[]) => steps.filter(s => s.command === 'cargo').flatMap(s => s.args);
+    expect(args(plan('fast', paths, { scoped: true }))).toEqual(['test', '-p', 'empire-host', '--jobs', '8', ...dailyCodegen]);
+    for (const mode of ['smart', 'accept', 'full'] as const) {
+      expect(args(plan(mode, paths))).not.toContain('--config');
+    }
+    expect(args(plan('fast', [...paths, 'crates/empire-client/src/main.rs']))).not.toContain('--config');
+    expect(args(plan('fast', paths, { checkTests: true }))).not.toContain('--config');
+  });
+
+  it('checks runtime HUD pages without compiling Bevy, but keeps embedded and mixed Rust inputs', () => {
+    const web = 'crates/empire-hud/src/webview/';
+    const pages = [web + 'web/hud.css', web + 'web/hud.js', web + 'web/index.html'];
+    for (const mode of ['fast', 'smart'] as const) {
+      expect(ids(plan(mode, pages))).toEqual(['hud:web']);
+      expect(ids(plan(mode, [...pages, web + 'native.rs']))).toContain('cargo:test:empire-hud');
+      expect(ids(plan(mode, [web + 'stress.html']))).toContain('cargo:test:empire-hud');
+    }
+    const host = 'crates/empire-host/src/hud.rs';
+    const quick = plan('fast', [...pages, host], { scoped: true, checkTests: true });
+    expect(ids(quick)).toEqual(['cargo:check:empire-host', 'hud:web']);
+    expect(quick[1]?.args).toEqual(['check', '-p', 'empire-host', '--jobs', '8', '--tests']);
+    expect(ids(plan('fast', [host], { scoped: true }))).toEqual(['cargo:test:empire-host']);
+    expect(ids(plan('fast', [host, 'packages/sim/src/nav.ts'], { scoped: true }))).toContain('test:smoke');
+  });
+
+  it('scopes the CLI to named inputs and refuses an empty or weakened gate', async () => {
+    const cwd = fileURLToPath(new URL('../../../', import.meta.url));
+    const preview = (...args: string[]) => promisify(execFile)(process.execPath,
+      ['--import', 'tsx', 'tools/verify-hub/src/cli.ts', '--plan', ...args], { cwd });
+    const web = ['--only', 'crates/empire-hud/src/webview/web'];
+    const { stdout } = await preview('--mode', 'fast', ...web);
+    expect(stdout).toContain('hud:web');
+    expect(stdout).not.toMatch(/cargo|test:smoke/);
+    await expect(preview('--mode', 'gate', ...web)).rejects.toMatchObject({ code: 1 });
+    await expect(preview('--mode', 'fast', '--only', 'does-not-exist.rs')).rejects.toMatchObject({ code: 1 });
+  }, 15_000);
+
   it('previews commands without executing them and rejects unknown revisions', async () => {
     const cwd = fileURLToPath(new URL('../../../', import.meta.url));
     const preview = (ref: string) => promisify(execFile)(process.execPath,
@@ -47,7 +89,7 @@ describe('smart working tree coverage', () => {
     expect(ids(sim)).toEqual(['cargo:clippy:empire-sim', 'cargo:test:empire-sim', 'sim:fixed-rules']);
     expect(step(sim, 'sim:fixed-rules').after).toEqual(['cargo:test:empire-sim']);
     const host = plan('fast', ['crates/empire-host/src/input.rs']);
-    expect(step(host, 'cargo:test:empire-host').args).toEqual(['test', '-p', 'empire-host', '--jobs', '8']);
+    expect(step(host, 'cargo:test:empire-host').args).toEqual(['test', '-p', 'empire-host', '--jobs', '8', ...dailyCodegen]);
     const client = plan('smart', ['crates/empire-client/src/host/mod.rs', 'Cargo.lock']);
     expect(ids(client)).toEqual(['cargo:clippy:empire-client', 'cargo:test:empire-client']);
     expect(step(client, 'cargo:test:empire-client').args).toContain('--locked');
@@ -73,7 +115,7 @@ describe('smart working tree coverage', () => {
       const rust = result.filter(s => s.command === 'cargo');
       const tests = rust.filter(s => s.args[0] === 'test');
       expect(tests.map(s => s.args)).toEqual([
-        ['test', '-p', 'empire-sim', '-p', 'empire-net', '--jobs', '8'],
+        ['test', '-p', 'empire-sim', '-p', 'empire-net', '--jobs', '8', ...(mode === 'fast' ? dailyCodegen : [])],
         ['test', '--manifest-path', 'tools/map-preview/Cargo.toml', '--locked', '--jobs', '8'],
         ['test', '--manifest-path', 'tools/sim-arena-rs/Cargo.toml', '--locked', '--jobs', '8'],
       ]);
@@ -165,11 +207,12 @@ describe('release and visual modes', () => {
       `--poolOptions.threads.minThreads=${perPool}`, `--poolOptions.threads.maxThreads=${perPool}`,
       `--poolOptions.vmThreads.minThreads=${perPool}`, `--poolOptions.vmThreads.maxThreads=${perPool}`]);
     expect(result.filter(row => !row.after?.length).map(row => row.id).sort()).toEqual([
-      'assets:validate', 'cargo:clippy', 'contracts:check', 'data:lint', 'sim:arena', 'sim:fixed-rules', 'squad:status', 'test:fast', 'typecheck',
+      'assets:input-index', 'assets:validate', 'cargo:clippy', 'contracts:check', 'data:lint', 'git:guard', 'hud:web', 'sim:arena', 'squad:status', 'test:fast', 'typecheck',
     ]);
     expect(step(result, 'cargo:clippy')).toMatchObject({ command: 'cargo', args: ['clippy', '--workspace', '--jobs', '8', '--', '-D', 'warnings'] });
     expect(step(result, 'sim:fixed-rules')).toEqual({
       id: 'sim:fixed-rules', command: 'node', args: ['tools/sim-parity/fixed-rules.mjs'],
+      after: result.filter(s => s.id !== 'sim:fixed-rules').map(s => s.id),
     });
     expect(step(result, 'cargo:test')).toEqual({
       id: 'cargo:test', command: 'cargo', args: ['test', '--workspace', '--jobs', '8'], after: ['cargo:clippy'],
@@ -182,7 +225,14 @@ describe('release and visual modes', () => {
   it('replaces fast tests with unrestricted Vitest in full mode', () => {
     const full = plan('full', []);
     expect(step(full, 'test').args).toEqual(['run']);
-    expect(full.filter(row => row.id !== 'test')).toEqual(plan('gate', []).filter(row => row.id !== 'test:fast'));
+    expect(step(full, 'sim:fixed-rules').after).toContain('test');
+    const rest = (steps: Step[]) => steps.filter(s => s.command !== 'vitest' && s.id !== 'sim:fixed-rules');
+    expect(rest(full)).toEqual(rest(plan('gate', [])));
+    for (const mode of ['gate', 'full'] as const) {
+      const replay = step(plan(mode, [], { retry: true }), 'sim:fixed-rules');
+      expect(replay.args.includes('--reuse-passed')).toBe(mode === 'gate');
+      expect(replay.after).toContain('cargo:test');
+    }
   });
 
   it('merges accept audits once and follows up front-end changes with full visual QA', () => {

@@ -12,8 +12,7 @@ import subprocess
 import time
 from uuid import uuid4
 
-ROOT = Path(__file__).resolve().parents[2]
-RUNS = ROOT / "tmp" / "desktop-runs"
+from retire import RUNS, ROOT, remember_copy, release_binaries, stage_receipt
 
 
 def primary_checkout():
@@ -72,7 +71,10 @@ def stage(exe, run):
         if dest.exists():
             continue
         shutil.copy2(source, dest)
+        remember_copy(dest)
         for name in imports(dest):
+            if name != Path(name).name or ":" in name or not name.lower().endswith(".dll"):
+                raise ValueError(f"Invalid DLL import: {name!r}")
             if name.lower().startswith(("api-ms-", "ext-ms-")) or (system / name).is_file():
                 continue
             dependency = next((d / name for d in paths if (d / name).is_file()), None)
@@ -104,32 +106,24 @@ def process_path(pid):
     return None
 
 
-def release_binaries(run):
-    for file in [run / "empire-client.exe", *run.glob("*.dll")]:
-        deadline = time.monotonic() + 3
-        while True:
-            try:
-                file.unlink(missing_ok=True)
-                break
-            except PermissionError:
-                if time.monotonic() >= deadline:
-                    raise
-                time.sleep(.05)
-
-
 def close_game(data, win32):
     kernel = ctypes.WinDLL("kernel32", use_last_error=True)
     kernel.OpenProcess.argtypes = (wintypes.DWORD, wintypes.BOOL, wintypes.DWORD)
     kernel.OpenProcess.restype = wintypes.HANDLE
     kernel.WaitForSingleObject.argtypes = (wintypes.HANDLE, wintypes.DWORD)
+    kernel.GetExitCodeProcess.argtypes = (wintypes.HANDLE, ctypes.POINTER(wintypes.DWORD))
     kernel.CloseHandle.argtypes = (wintypes.HANDLE,)
-    handle = kernel.OpenProcess(0x100000, False, data["pid"])  # SYNCHRONIZE
+    handle = kernel.OpenProcess(0x100000 | 0x1000, False, data["pid"])  # SYNCHRONIZE | QUERY_LIMITED_INFORMATION
     if not handle:
         raise ctypes.WinError(ctypes.get_last_error())
     try:
         win32.close(data["hwnd"])
         if kernel.WaitForSingleObject(handle, 10000) != 0:
             raise TimeoutError("Client did not exit after WM_CLOSE")
+        code = wintypes.DWORD()
+        if not kernel.GetExitCodeProcess(handle, ctypes.byref(code)):
+            raise ctypes.WinError(ctypes.get_last_error())
+        return code.value
     finally:
         kernel.CloseHandle(handle)
 
@@ -182,7 +176,7 @@ def launch(args, win32):
                         win32.resize(hwnd, *args.size)
                     data = {"run": run.name, "pid": game.pid, "hwnd": hwnd, "log": str(log)}
                     temp = run / "run.tmp"
-                    temp.write_text(json.dumps(data), encoding="utf8")
+                    temp.write_text(json.dumps({**data, "staged": stage_receipt(run)}), encoding="utf8")
                     temp.replace(run / "run.json")
                     return data
                 time.sleep(.05)

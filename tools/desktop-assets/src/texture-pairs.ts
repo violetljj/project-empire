@@ -17,6 +17,9 @@ export interface TextureSource {
   // A buffer comes from the GLB itself. Its PNG name is a content key, not
   // another runtime file. Only standalone materials and sidecars need a copy.
   input: string | Buffer;
+  // A pinned auxiliary map can also arrive as bytes. Unlike a GLB's
+  // embedded image, its PNG must remain independently loadable.
+  external?: boolean;
 }
 
 interface TextureReceipt {
@@ -50,7 +53,7 @@ async function cachedPair(target: string, receiptBytes: Buffer, pngHash: string,
     || receipt.pair.alphaCutoff !== source.alphaCutoff) return;
   const [ktx, png] = await Promise.all([
     optionalRead(join(target, receipt.pair.ktx2)),
-    typeof source.input === 'string' ? optionalRead(join(target, receipt.pair.png)) : sourcePng,
+    typeof source.input === 'string' || source.external ? optionalRead(join(target, receipt.pair.png)) : sourcePng,
   ]);
   if (!ktx || !png || !png.equals(sourcePng) || sha(ktx) !== receipt.ktxHash) return;
   assertKtx(ktx, receipt.pair, source.colorSpace);
@@ -95,7 +98,8 @@ export async function syncTexturePairs(target: string, sources: TextureSource[],
           const name = String(pending.length);
           const path = join(batchScratch, name + '.png');
           await writeFile(path, png);
-          pending.push({ input: path, png, external: typeof source.input === 'string', pngHash, pair, cachePath, name, colorSpace, alphaCutoff, shape });
+          pending.push({ input: path, png, external: typeof source.input === 'string' || !!source.external,
+            pngHash, pair, cachePath, name, colorSpace, alphaCutoff, shape });
         }
       }
       if (!pending.length) continue;

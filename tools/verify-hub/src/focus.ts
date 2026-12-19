@@ -1,7 +1,7 @@
 import { existsSync, readdirSync } from 'node:fs';
 import { dirname, isAbsolute, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { plan, rustPlan, type Step } from './planner.js';
+import { plan, quickTestConfig, rustPlan, type Step } from './planner.js';
 
 export const root = fileURLToPath(new URL('../../../', import.meta.url));
 const outputs = /(?:^|\/)(?:node_modules|target|dist|dist-types|out|__pycache__|\.cache|\.git|\.vite|\.pnpm-store)(?:\/|$)/;
@@ -16,7 +16,7 @@ export function checkoutPath(input: string): string {
 
 export function sourcePath(path: string): boolean {
   return !outputs.test(path) && !/(?:^|\/)(?:emit-smoke-|cli-check-|\.task[^/]*-benchmark\/)/.test(path)
-    && /(?:\.(?:ts|tsx|js|mjs|rs|css|html|wgsl)|(?:^|\/)(?:package\.json|tsconfig[^/]*\.json|pnpm-lock\.yaml|Cargo\.(?:toml|lock)|\.cargo\/config\.toml))$/.test(path);
+    && /(?:\.(?:ts|tsx|js|mjs|rs|css|html|wgsl|wesl)|(?:^|\/)(?:package\.json|tsconfig[^/]*\.json|pnpm-lock\.yaml|Cargo\.(?:toml|lock)|\.cargo\/config\.toml))$/.test(path);
 }
 
 // Cargo also builds examples and unrelated integration binaries on "test -p".
@@ -36,7 +36,8 @@ function integrationTests(paths: string[]): Step[] | undefined {
   const checks: Step[] = [];
   for (const [name, args] of suites) {
     const previous = checks.at(-1);
-    checks.push({ id: 'cargo:integration:' + name, command: 'cargo', args: ['test', '-p', name, '--jobs', '8', ...args],
+    checks.push({ id: 'cargo:integration:' + name, command: 'cargo',
+      args: ['test', '-p', name, '--jobs', '8', ...quickTestConfig([name]), ...args],
       ...(previous ? { after: [previous.id] } : {}) });
   }
   return checks;

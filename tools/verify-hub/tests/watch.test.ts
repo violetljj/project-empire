@@ -1,6 +1,16 @@
-import { failureSummary, nativeLane, QueueTiming } from '../src/feedback.js';
+import { cargoProgress, failureSummary, nativeLane, QueueTiming } from '../src/feedback.js';
 import { describe, expect, it } from 'vitest';
 import { Edits, focusPlan, sourcePath } from '../src/focus.js';
+
+it('streams the first compiler error before the rest of the build completes', () => {
+  const emit = cargoProgress();
+  expect(emit('    Checking empire-host')).toBe(false);
+  expect(emit('error[E0599]: no method named host_player_view')).toBe(true);
+  expect(emit('  --> hud/harvest.rs:309:41')).toBe(true);
+  expect(emit('')).toBe(false);
+  expect(emit('error: could not compile')).toBe(false);
+  expect(emit('    Finished `test` profile in 1.5s')).toBe(true);
+});
 
 it('shares an inherited compiler lease without blocking JS or losing an independent replay on failure', async () => {
   const lane = nativeLane(true);
@@ -55,6 +65,8 @@ describe('save-to-check loop', () => {
   });
 
   it('runs Node suites for Node helpers and only the selected Rust packages', () => {
+    expect(focusPlan(['crates/empire-hud/src/webview/web/hud.js']).map(s => s.id)).toEqual(['hud:web']);
+    expect(focusPlan(['crates/empire-render/src/terrain.wesl']).map(s => s.id)).toEqual(['cargo:test:empire-render']);
     const result = focusPlan(['tools/qa-visual/probes.mjs', 'tools/qa-visual/probes.test.mjs',
       'tools/sim-parity/receipts.mjs', 'crates/empire-sim/src/lib.rs', 'crates/empire-net/src/lib.rs']);
     expect(result.map(s => s.id)).toEqual(['test:node', 'cargo:test:empire-sim+empire-net']);
@@ -105,7 +117,9 @@ it('separates only matched job-lock waits from elapsed verification time', () =>
 it('targets only explicitly edited Rust integration suites and widens on shared changes', () => {
   const test = 'crates/empire-sim/tests/math_vectors.rs';
   const [step] = focusPlan([test]);
-  expect(step?.args).toEqual(['test', '-p', 'empire-sim', '--jobs', '8', '--test', 'math_vectors']);
+  const [fullCrate] = focusPlan(['crates/empire-sim/src/lib.rs']);
+  expect(fullCrate?.args).toContain('profile.test.package.empire-sim.opt-level=0');
+  expect(step?.args).toEqual([...fullCrate!.args, '--test', 'math_vectors']);
   for (const extra of ['src/lib.rs', 'tests/support/mod.rs', 'tests/deleted.rs']) {
     expect(focusPlan([test, 'crates/empire-sim/' + extra])[0]?.args).not.toContain('--test');
   }

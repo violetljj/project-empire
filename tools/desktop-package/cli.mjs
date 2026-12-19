@@ -13,12 +13,18 @@ const gitPath = (cwd, flag) => realpathSync.native(execFileSync('git',
 const same = (a, b) => a.toLowerCase() === b.toLowerCase();
 
 async function main() {
-  const { values } = parseArgs({ options: { 'build-checkout': { type: 'string' }, help: { type: 'boolean', short: 'h' } } });
+  const { values } = parseArgs({ options: { 'build-checkout': { type: 'string' }, 'check': { type: 'boolean' }, help: { type: 'boolean', short: 'h' } } });
   if (values.help) {
-    console.log('pnpm desktop:package [--build-checkout <checkout>]\nBuild the Windows x64 release in an exclusive job and archive this checkout’s desktop assets.');
+    console.log('pnpm desktop:package [--check] [--build-checkout <checkout>]\n--check checks the complete runtime inventory without compiling or writing an archive.\nBuild the Windows x64 release in an exclusive job and archive this checkout’s desktop assets.');
     return 0;
   }
   if (process.platform !== 'win32') throw new Error('The desktop release needs Windows x64.');
+  if (values.check) {
+    const result = spawnSync('python.exe', ['-B', join(dirname(entry), 'package.py'), '--check', source],
+      { cwd: source, windowsHide: true, stdio: 'inherit', env: { ...process.env, PYTHONUTF8: '1' } });
+    if (result.error) throw result.error;
+    return result.status ?? 1;
+  }
   const build = realpathSync.native(resolve(values['build-checkout'] ?? source));
   const common = gitPath(source, '--git-common-dir');
   if (!same(common, gitPath(build, '--git-common-dir')) || !same(build, gitPath(build, '--show-toplevel'))) {

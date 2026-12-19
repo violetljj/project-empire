@@ -14,7 +14,7 @@ export async function lintDesktopIcons(
 ): Promise<string[]> {
   const catalogue = pathToFileURL(join(root, 'crates/empire-hud/src/webview/web/icon-data.js'));
   const { ICONS, SELECTION_ART }: HudIconData = await import(catalogue.href);
-  const publicAssets = join(root, 'packages/client/public/assets');
+  const publicAssets = join(root, 'packages/assets-gen/interface/assets');
   const errors: string[] = [];
   for (const { id, kind } of entities) {
     if (kind !== 'unit' && kind !== 'building') continue;

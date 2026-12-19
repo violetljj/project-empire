@@ -12,7 +12,7 @@ const authoring = 'packages/assets-gen/blender/v2/authoring';
 export const previews = ['packages/assets-gen/previews', 'packages/assets-gen/blender/v2/previews'];
 const roots = [
   'packages/client/public', desktop, 'crates/empire-hud/src/webview/web', authoring,
-  ...['materials', 'textures', 'concepts', 'glyphs', 'audio', 'vat'].map(name => 'packages/assets-gen/' + name),
+  ...['materials', 'textures', 'concepts', 'glyphs', 'audio', 'vat', 'interface'].map(name => 'packages/assets-gen/' + name),
   ...previews, 'tools/qa-visual/out', 'tools/qa-desktop/out',
 ];
 

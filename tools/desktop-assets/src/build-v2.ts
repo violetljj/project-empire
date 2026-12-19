@@ -48,8 +48,9 @@ export async function buildVerticalSlice(ids: readonly string[]) {
   // legacy Blender generator. Don't dispatch them to the scan pipeline.
   const bundles = new Set<string>(desktopBuildingFiles.map(({ id }) => id));
   const remaining = ids.filter(id => {
+    if (bundles.has(id)) return false;
     const file = `models/v2/${id}.glb`;
-    return !bundles.has(id) && !authoredDesktopSource(file) && !buildingAtlasModel(file);
+    return !authoredDesktopSource(file) && !buildingAtlasModel(file);
   });
   if (!ids.length || remaining.length) {
     await fetchBlackwoodScans(scans, remaining);

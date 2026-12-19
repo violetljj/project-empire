@@ -152,8 +152,8 @@ for (const checkout of [tree, art]) {
   await mkdir(join(checkout, 'crates'), { recursive: true });
   await writeFile(join(checkout, 'Cargo.lock'), 'original');
 }
-async function unit(checkout, pkg, ids, success = true) {
-  const publish = await beginCheckTrace('check',['check','--jobs','8'],target,checkout);
+async function unit(checkout, pkg, ids, success = true, tests = false) {
+  const publish = await beginCheckTrace('check',['check','--jobs','8','-p',pkg,...(tests?['--tests']:[])],target,checkout);
   assert.equal((await retainedCheckFamilies(tree)).publishing, true);
   const trace = [];
   for (const id of [ids].flat()) {
@@ -161,7 +161,7 @@ async function unit(checkout, pkg, ids, success = true) {
     await mkdir(folder, { recursive: true });
     const file = join(folder, pkg+'.rmeta');
     await writeFile(file, 'metadata');
-    trace.push(JSON.stringify({reason:'compiler-artifact',profile:{test:false},target:{name:pkg,kind:[pkg===roots[0]?'bin':'lib']},
+    trace.push(JSON.stringify({reason:'compiler-artifact',profile:{test:tests},target:{name:pkg,kind:[pkg===roots[0]?'bin':'lib']},
       executable:null,manifest_path:join(checkout,'crates',pkg,'Cargo.toml'),filenames:[file]}));
   }
   await publish(trace,success,writeFile);
@@ -178,7 +178,10 @@ await unit(art,roots[1],'7'.repeat(16));
 const mainExpected = await currentUnits(tree,mainIds);
 const artExpected = await currentUnits(art,artIds);
 await unit(tree,roots[0],'5555555555555555',false);
-for(const args of [['check','--release'],['check','--target','wasm32-unknown-unknown'],['check','--tests'],['check','--no-default-features']]) {
+await unit(art,roots[1],'8'.repeat(16),true,true);
+artExpected.push(roots[1]+'/'+'8'.repeat(16));
+artExpected.sort();
+for(const args of [['check','--release'],['check','--target','wasm32-unknown-unknown'],['check','--test','suite'],['check','--no-default-features']]) {
   assert.equal(await beginCheckTrace('check',args,target,tree),undefined);
 }
 const chosen = async () => (await retainedCheckFamilies(tree)).families.sort();
@@ -197,6 +200,7 @@ await writeFile(join(target,'debug','.cargo-lock'),'');
     if ($LASTEXITCODE) { throw 'Check receipt fixture failed.' }
     $checkClean = Invoke-CachePolicy -Workspace $pair
     Assert-Cache ($checkClean.groups -eq 3) 'Retain both trees and all fresh families for A after checking unrelated B.'
+    Assert-Cache (Test-Path -LiteralPath (Join-Path $pair 'target/debug/build/focus-a/8888888888888888')) 'A --tests metadata check survives beside ordinary check outputs.'
     foreach ($oldFamily in 'empire-client/5555555555555555','focus-a/6666666666666666','focus-a/7777777777777777') {
         Assert-Cache (-not (Test-Path -LiteralPath (Join-Path $pair "target/debug/build/$oldFamily"))) 'The failed target and replaced versions of A must expire.'
     }

@@ -11,6 +11,7 @@ import time
 # Keep transient bytecode out of the tools tree even on standalone invocations.
 sys.dont_write_bytecode = True
 from runtime import RUNS, close_game, launch, process_path, release_binaries
+from retire import mark_failed
 
 
 class Parser(argparse.ArgumentParser):
@@ -135,12 +136,20 @@ def execute(args):
         args.env = [item for group in args.env for item in group]
         return launch(args, win32)
     run, data = live_run(args.run, win32)
+    try:
+        return operate(args, win32, run, data)
+    except BaseException:
+        mark_failed(run)
+        raise
+
+
+def operate(args, win32, run, data):
     hwnd = data["hwnd"]
     out = {"run": run.name}
     if args.command == "close":
-        close_game(data, win32)
-        release_binaries(run)
-        out["closed"] = True
+        code = close_game(data, win32)
+        cleanup = release_binaries(run, closed=(code == 0))
+        out.update(closed=True, exitCode=code, cleanupPid=cleanup)
     elif args.command == "shot":
         if not re.fullmatch(r"[\w-]+(?:\.png)?", args.name):
             raise ValueError("use a shot name without directory components")

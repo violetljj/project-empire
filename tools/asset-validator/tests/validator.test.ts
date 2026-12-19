@@ -5,15 +5,17 @@ import { ASSET_TRI_BUDGETS, TEAM_COLOR_MATERIAL_NAME } from '@empire/contracts';
 import { expect, it, vi } from 'vitest';
 import { inspectGlbHeader, parseGlbJsonHeader, runValidator } from '../src/cli.js';
 import { readBuildingAtlas } from '../src/glb.js';
+import type { Node } from '../src/placement.js';
 
-function triangleGlb({ triangles = 1, minY = 0, material = TEAM_COLOR_MATERIAL_NAME, padding = 0 } = {}) {
+function triangleGlb({ triangles = 1, minY = 0, material = TEAM_COLOR_MATERIAL_NAME, padding = 0,
+  nodes = [{ mesh: 0 }] as Node[] } = {}) {
   const indexCount = 3 * triangles;
   const bin = Buffer.alloc(36 + Math.ceil(indexCount * 2 / 4) * 4 + padding);
   const positions = [0, minY, 0, 1, minY, 0, 0, 1, 1];
   positions.forEach((value, i) => bin.writeFloatLE(value, i * 4));
   for (let i = 0; i < indexCount; i++) bin.writeUInt16LE(i % 3, 36 + i * 2);
   const json = Buffer.from(JSON.stringify({
-    asset: { version: '2.0' }, scene: 0, scenes: [{ nodes: [0] }], nodes: [{ mesh: 0 }],
+    asset: { version: '2.0' }, scene: 0, scenes: [{ nodes: [0] }], nodes,
     meshes: [{ primitives: [{ attributes: { POSITION: 0 }, indices: 1, material: 0 }] }],
     buffers: [{ byteLength: bin.length }],
     bufferViews: [{ buffer: 0, byteLength: 36 }, { buffer: 0, byteOffset: 36, byteLength: indexCount * 2 }],
@@ -88,6 +90,23 @@ it('inspects a valid model while reading only the GLB header and JSON', async ()
     } finally {
       read.mockRestore();
     }
+  });
+});
+
+it('checks the full mounted envelope without forgiving displaced or repeated meshes', async () => {
+  const hub = triangleGlb({ minY: -1, nodes: [
+    { translation: [0, 0.5, 0], children: [1] }, { mesh: 0, translation: [0, 0.5, 0] },
+  ] });
+  const raised = triangleGlb({ nodes: [{ mesh: 0, translation: [0, 0.6, 0] }] });
+  const pair = triangleGlb({ nodes: [{ mesh: 0, children: [1] },
+    { mesh: 0, rotation: [0, 1, 0, 0], scale: [2, 1, 1] }] });
+  await withModels([{ id: 'hub', bytes: hub }, { id: 'raised', bytes: raised },
+    { id: 'pair', bytes: pair }], async root => {
+    expect((await checkCli(root, ['--only', 'hub'])).code).toBe(0);
+    expect((await checkCli(root, ['--only', 'raised'])).output).toContain('Pivot not grounded');
+    expect(await inspectGlbHeader(path.join(root, 'assets', 'pair.glb'))).toMatchObject({
+      triangles: 2, bounds: { sizeX: 3, sizeZ: 2, minY: 0 },
+    });
   });
 });
 
