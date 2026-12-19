@@ -162,7 +162,8 @@ def main():
         # Write legacy effects first: the encoded unit.hit pair supplies the
         # energy reference for both full and incremental feedback runs.
         for event, spec in events.items():
-            if event in selected:
+            # Authored speech is not part of the procedural effect recipes.
+            if event in selected or spec["category"] == "speech":
                 continue
             for filename in spec["variants"]:
                 seed = zlib.crc32(filename.encode("utf-8"))
