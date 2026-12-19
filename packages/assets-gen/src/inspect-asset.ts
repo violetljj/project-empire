@@ -8,12 +8,13 @@ import { modelBudget } from './check-output.js';
 import { authoredDesktopModel, desktopBuildingAtlases } from './desktop-models.js';
 import { readModelEntriesForInspection } from './model-manifests.js';
 
-function modelPath(url: string): string {
+function modelPath(url: string, base = assetsDir): string {
   const prefix = '/assets/models/';
   if (!url.startsWith(prefix) || path.extname(url).toLowerCase() !== '.glb') {
     throw new Error(`Expected a local model URL under ${prefix}, received ${url}`);
   }
-  const desktop = process.env.EMPIRE_ASSET_ROOT ? undefined : authoredDesktopModel(url.slice('/assets/'.length));
+  const desktop = base === assetsDir && !process.env.EMPIRE_ASSET_ROOT
+    ? authoredDesktopModel(url.slice('/assets/'.length)) : undefined;
   if (desktop) return desktop.source;
   // Use the same atlas source as the desktop converter. Some v2 plate IDs
   // also exist in the legacy browser set but describe a different model.
@@ -21,7 +22,7 @@ function modelPath(url: string): string {
     const source = path.join(desktopBuildingAtlases, path.basename(url));
     if (fs.existsSync(source)) return source;
   }
-  const root = fs.realpathSync(path.join(assetsDir, 'models'));
+  const root = fs.realpathSync(path.join(base, 'models'));
   const filename = fs.realpathSync(path.resolve(root, decodeURIComponent(url.slice(prefix.length))));
   const relative = path.relative(root, filename);
   if (relative === '..' || relative.startsWith('..' + path.sep) || path.isAbsolute(relative)) {
@@ -49,15 +50,19 @@ function requestedIds(args: string[]) {
   return { ids: [...new Set(ids)], threads };
 }
 
-function inspect(args: string[]) {
+async function inspect(args: string[]) {
   const { ids, threads } = requestedIds(args);
+  // The desktop ward is a separate authoring tree with its own relative textures.
+  // An explicit root is a standalone inspection, not an overlay on the project.
+  const ward = process.env.EMPIRE_ASSET_ROOT ? undefined : await import('./ward-models.js');
   const models = readModelEntriesForInspection(assetsDir);
+  if (ward) models.push(...ward.wardEntries);
   const jobs = ids.map(id => {
     const [entry, duplicate] = models.filter(model => model.id === id);
     if (!entry) throw new Error(`Unknown model ID: ${id}. Use pnpm assets:build --list to see all IDs.`);
     if (duplicate) throw new Error(`Duplicate model ID in manifest: ${id}`);
     return {
-      source: modelPath(entry.url),
+      source: modelPath(entry.url, ward?.wardEntries.includes(entry) ? path.join(ward.wardRoot, 'assets') : assetsDir),
       entry: { ...entry, ...modelBudget(entry),
         teamColors: TEAM_COLORS.slice(0, 2), teamMaterial: TEAM_COLOR_MATERIAL_NAME },
     };
@@ -110,7 +115,7 @@ function inspect(args: string[]) {
 }
 
 try {
-  process.exitCode = inspect(process.argv.slice(2));
+  process.exitCode = await inspect(process.argv.slice(2));
 } catch (error) {
   console.error('[asset-inspect]', error instanceof Error ? error.message : String(error));
   process.exitCode = 1;

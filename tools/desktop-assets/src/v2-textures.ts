@@ -6,6 +6,7 @@ import sharp from 'sharp';
 import { type ColorSpace } from './bc7.js';
 import { readableCanopyPair } from './canopy-textures.js';
 import { optionalRead, publish, sha } from './files.js';
+import { legacyPaths, legacyReader } from './legacy-inputs.js';
 import { type TextureSource, syncTexturePairs } from './texture-pairs.js';
 
 interface Use {
@@ -129,24 +130,29 @@ async function readModelTextures(io: NodeIO, file: string, sources: Map<string, 
 }
 
 export async function syncV2Textures(
-  source: string, target: string, files: string[], complete: boolean, force?: boolean,
+  source: string | undefined, target: string, files: string[], complete: boolean, force?: boolean,
   desktopModels: readonly ModelAssetEntry[] = [],
 ) {
   const selected = files.filter(isV2Model);
   if (!selected.length) return;
   const sources = new Map<string, TextureSource>();
   const models = new Map<string, ModelTextures>();
-  const sidecars = (await readdir(join(source, v2Dir), { withFileTypes: true }))
-    .filter(entry => entry.isFile() && /^v2_[\w-]*\.png$/u.test(entry.name))
-    .map(entry => entry.name).sort();
+  const sidecars = source === undefined
+    ? legacyPaths.filter(path => path.endsWith('.png')).map(path => basename(path))
+    : (await readdir(join(source, v2Dir), { withFileTypes: true }))
+      .filter(entry => entry.isFile() && /^v2_[\w-]*\.png$/u.test(entry.name))
+      .map(entry => entry.name).sort();
+  const prefixes = selected.map(file => basename(file, '.glb') + '_');
+  const legacy = legacyReader(sidecars.filter(name => prefixes.some(prefix => name.startsWith(prefix)))
+    .map(name => v2Dir + '/' + name));
   const io = new NodeIO();
   for (const file of selected) {
     const modelId = basename(file, '.glb');
-    const auxiliary = sidecars.filter(name => name.startsWith(modelId + '_')).map(name => {
-      const png = v2Dir + '/' + name;
-      sources.set(png, { input: join(source, png), png, colorSpace: 'linear' });
-      return png;
-    });
+    const auxiliary = sidecars.filter(name => name.startsWith(modelId + '_')).map(name => v2Dir + '/' + name);
+    for (const png of auxiliary) {
+      const input = source === undefined ? await legacy(png) : join(source, png);
+      sources.set(png, { input, png, external: true, colorSpace: 'linear' });
+    }
     models.set(file, { images: await readModelTextures(io, join(target, file), sources), auxiliary });
   }
   const report = await syncTexturePairs(target, [...sources.values()], force);
@@ -178,7 +184,7 @@ export async function syncV2Textures(
   const formats = { schemaVersion: 1, models: Object.fromEntries(entries) };
   await publish(manifestPath, JSON.stringify(formats, null, 2) + '\n');
   for (const file of selected) await publish(join(target, file + '.meta'), loaderMeta);
-  const manifest = await optionalRead(join(source, v2Dir, 'manifest.json'));
+  const manifest = source === undefined ? await legacy(v2Dir + '/manifest.json') : await optionalRead(join(source, v2Dir, 'manifest.json'));
   if (manifest) {
     const v2 = JSON.parse(manifest.toString('utf8')) as AssetManifest;
     const existingIds = new Set(v2.models.map(model => model.id));

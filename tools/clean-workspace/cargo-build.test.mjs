@@ -241,6 +241,16 @@ test('only the proven missing client graph is coalesced, until its inputs or sto
     assert.equal((await last()).request, missingRoot.request);
     await writeFile(fp, '0100000000000000'); await writeFile(binary, 'rebuilt native fixture client');
     const liveClock = { freeBytes: headroom.freeBytes, targetBytes: headroom.targetBytes };
+    // A due non-test build invalidated the old hint. Refresh it for the
+    // successful sweep, not for the duplicate caller or the next hot edit.
+    await writeFile(join(store, 'target-size-generation'), 'new-output');
+    let scans = 0;
+    const refresh = { ...liveClock, targetBytes: () => { scans++; return 123n; } };
+    await clean(refresh);
+    assert.equal(scans, 1);
+    assert.equal(JSON.parse(await readFile(join(store, 'target-size.json'), 'utf8')).generation, 'new-output');
+    await clean(refresh, false, 1);
+    assert.equal(scans, 1);
     const recovered = await Promise.all([clean(liveClock), clean(liveClock)]);
     assert.equal(recovered.filter(status => status === 'completed').length, 1, 'one successful sweep also settles a concurrent caller');
     assert.equal((await last()).status, 'completed');

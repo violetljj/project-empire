@@ -1,6 +1,26 @@
 import { stripVTControlCharacters } from 'node:util';
 import type { Step } from './planner.js';
 
+// An error in one crate need not wait for unrelated linkers, rustdoc or
+// cleanup. Keep the full failure summary at exit, but stream the first fault.
+export function cargoProgress() {
+  let first = true;
+  let context = 0;
+  return (raw: string): boolean => {
+    const line = stripVTControlCharacters(raw);
+    if (/^\s*Finished `.+` profile|^\[desktop-cache\] cleanup /.test(line)) return true;
+    if (first && /^(?:error(?:\[E\d+\])?:|test .+ \.\.\. FAILED|thread .+ panicked at )/.test(line)) {
+      first = false;
+      context = 6;
+      return true;
+    }
+    if (!line.trim()) context = 0;
+    if (!context) return false;
+    context--;
+    return true;
+  };
+}
+
 // With an outer job-lock lease the Cargo wrapper and the fixed-rule runner both
 // skip the shared queue. Keep those compilers in one lane inside this process;
 // a prior failure frees the lane but is not a dependency of an unrelated test.

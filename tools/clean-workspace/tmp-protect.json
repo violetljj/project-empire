@@ -5,6 +5,7 @@
     "Default/GPUCache",
     "Default/DawnGraphiteCache",
     "Default/DawnWebGPUCache",
+    "BrowserMetrics",
     "GPUPersistentCache",
     "ShaderCache"
   ]

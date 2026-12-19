@@ -314,6 +314,11 @@ async function runCleanup(checkout, target, trace, nativeDebug, env, action, cod
     await mkdir(pending, { recursive: true });
     if (nativeDebug) await atomicFile(canonical, trace.join('\n') + '\n');
     await writeFile(request, JSON.stringify({ ...result, status: 'pending' }) + '\n', { flag: 'wx' });
+    // A scheduled non-test sweep outlives the 10 min size hint. Refresh only
+    // once cleanup is certain, so it can keep hot sessions when space permits.
+    // A failed probe must never cancel a required sweep.
+    try { pressure ??= await sweepWindow(target, false, true, limits); }
+    catch (error) { console.error('[desktop-cache] no headroom proof, using conservative retention:', error.message); }
     const args = ['-NoProfile', '-NonInteractive', '-File', maintenance, '-Mode', 'cache', '-AfterBuild'];
     if (nativeDebug) args.push('-BuildTrace', canonical);
     const cleaner = spawn('pwsh', args, { cwd: checkout, env, windowsHide: true, stdio: ['ignore', 'pipe', process.stderr] });
@@ -327,8 +332,7 @@ async function runCleanup(checkout, target, trace, nativeDebug, env, action, cod
     }
     result.cleanExit = await exit;
     result.status = result.cleanExit === 0 ? 'completed' : result.cleanExit === 75 ? 'deferred' : 'failed';
-    if (result.cleanExit === 76 && missing && inputs && !nativeDebug) {
-      pressure ??= await sweepWindow(target, false, true, limits);
+    if (result.cleanExit === 76 && missing && inputs && !nativeDebug && pressure) {
       Object.assign(result, { status: 'missing-client', missing, inputs, pressure, retry: 'desktop rebuild, changed trace or clean:cache' });
     }
     if (result.status === 'deferred') result.retry = 'next managed build or clean:cache';

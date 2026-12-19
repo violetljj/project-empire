@@ -5,9 +5,9 @@ import { fileURLToPath } from 'node:url';
 import { launchBrowser } from '../../tools/qa-visual/browser.mjs';
 
 const sources = new URL('./glyphs/', import.meta.url);
-const assets = new URL('../client/public/assets/', import.meta.url);
+const assets = new URL('./interface/assets/', import.meta.url);
 const jobs = [];
-// 160px HUD art (public/assets/hud/<path>.png) rendered from the same glyph sources.
+// 160px HUD art (interface/assets/hud/<path>.png) rendered from the same glyph sources.
 const hudArt = {
   ...Object.fromEntries(['archery_range', 'barracks', 'castle', 'dock', 'farm', 'house', 'lumber_camp', 'mill',
     'mining_camp', 'outpost', 'stable', 'stone_gate'].map(id => [`buildings/${id}`, [`command/${id}`]])),

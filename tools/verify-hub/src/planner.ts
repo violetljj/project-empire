@@ -13,6 +13,9 @@ export interface Step {
 export interface PlanOptions {
   visual?: boolean;
   extraScenarios?: string[];
+  scoped?: boolean;
+  checkTests?: boolean;
+  retry?: boolean;
 }
 
 const fastConfig = 'vitest.fast.config.ts';
@@ -50,26 +53,41 @@ const lint = () => tool('data:lint', 'data-lint', '--strict');
 const assets = () => tool('assets:validate', 'asset-validator');
 const status = () => tool('squad:status', 'squad-status');
 const arena = () => tool('sim:arena', 'sim-arena', '--matches', '2', '--ticks', '600', '--workers', '1');
-const fixedRules = (): Step => ({
-  id: 'sim:fixed-rules', command: 'node', args: ['tools/sim-parity/fixed-rules.mjs'],
+const fixedRules = (reuse = false): Step => ({
+  id: 'sim:fixed-rules', command: 'node', args: ['tools/sim-parity/fixed-rules.mjs', ...(reuse ? ['--reuse-passed'] : [])],
 });
+// WebView serves these at runtime. hud.html and stress.html one directory up
+// are include_str! inputs and still go through Cargo.
+export const isHudWeb = (path: string) => path.startsWith('crates/empire-hud/src/webview/web/');
+const hudWeb = (): Step => ({ id: 'hud:web', command: 'tsx', args: ['tools/verify-hub/src/hud-check.ts'] });
 const contracts = () => tool('contracts:check', 'contract-gen', '--check');
 const smoke = () => vitest('test:smoke', smokeConfig);
 const cargo = (action: 'check' | 'clippy' | 'test', ...args: string[]): Step => ({
   id: 'cargo:' + action, command: 'cargo', args: [action, '--workspace', '--jobs', '8', ...args],
 });
+const corePackages = ['empire-contracts', 'empire-sim', 'empire-net', 'empire-host'];
 const rustPackages = [
-  'empire-contracts', 'empire-sim', 'empire-net', 'empire-host',
+  ...corePackages,
   'empire-client-core', 'empire-render', 'empire-input', 'empire-hud', 'empire-audio', 'empire-client',
 ];
 const rustTools = ['map-preview', 'sim-arena-rs'];
+
+// Pay LLVM's optimization cost for the game and acceptance runs, not on
+// every edit. Scope overrides to first-party test code: dependencies keep
+// their existing cache keys. Do not create a second Bevy or tools graph.
+export function quickTestConfig(packages: string[]): string[] {
+  return packages.length && packages.every(name => corePackages.includes(name))
+    ? corePackages.flatMap(name => ['--config', `profile.test.package.${name}.opt-level=0`]) : [];
+}
+
 const ownsRustTool = (path: string, name: string) => rustTools.includes(name)
   && (path.endsWith('.rs') || path === `tools/${name}/Cargo.toml` || path === `tools/${name}/Cargo.lock`);
 
-export function rustPlan(paths: string[], strict: boolean): Step[] {
+export function rustPlan(paths: string[], strict: boolean, checkTests = false): Step[] {
   const crates = new Set<string>();
   const tools = new Set<string>();
   for (const path of paths) {
+    if (isHudWeb(path)) continue;
     const [area, name, folder] = path.split('/');
     if (area === 'crates' && name && rustPackages.includes(name)
       && (path.endsWith('.rs') || folder === 'Cargo.toml' || folder === 'src')) {
@@ -83,10 +101,12 @@ export function rustPlan(paths: string[], strict: boolean): Step[] {
   }
 
   const steps: Step[] = [];
-  function check(name: string, selection: string[]) {
-    for (const action of strict ? ['clippy', 'test'] : ['test']) {
+  function check(name: string, selection: string[], packages: string[] = []) {
+    for (const action of strict ? ['clippy', 'test'] : [checkTests ? 'check' : 'test']) {
       const previous = steps.at(-1);
       const args = [action, ...selection, '--jobs', '8'];
+      if (action === 'test' && !strict) args.push(...quickTestConfig(packages));
+      if (action === 'check') args.push('--tests');
       if (action === 'clippy') args.push('--', '-D', 'warnings');
       steps.push({ id: `cargo:${action}:${name}`, command: 'cargo', args,
         ...(previous ? { after: [previous.id] } : {}) });
@@ -98,7 +118,7 @@ export function rustPlan(paths: string[], strict: boolean): Step[] {
   if (selected.length) {
     const args = selected.flatMap(crate => ['-p', crate]);
     if (configChanged) args.push('--locked');
-    check(selected.join('+'), args);
+    check(selected.join('+'), args, selected);
   } else if (configChanged) {
     // Fail on an invalid workspace graph/lock without pulling Bevy into a config-only quick check.
     steps.push({ id: 'cargo:check:workspace-config', command: 'cargo',
@@ -117,9 +137,15 @@ export function rustPlan(paths: string[], strict: boolean): Step[] {
 
 // Hot tsc -b is cheaper than loading TypeScript a second time just to predict its work.
 // Only the smoke suite needs its emitted JS; Cargo stays independent.
-const fastPlan = (paths: string[]) => [
-  typecheck([rootProject]), { ...smoke(), after: ['typecheck'] }, ...rustPlan(paths, false),
-];
+function fastPlan(paths: string[], options: PlanOptions = {}): Step[] {
+  const checks: Step[] = paths.some(isHudWeb) ? [hudWeb()] : [];
+  const rust = rustPlan(paths, false, options.checkTests);
+  const nativeOnly = options.scoped && rust.length && paths.every(p => isHudWeb(p) || rustPlan([p], false).length);
+  if (!nativeOnly && !(paths.length && paths.every(isHudWeb))) {
+    checks.push(typecheck([rootProject]), { ...smoke(), after: ['typecheck'] });
+  }
+  return [...checks, ...rust];
+}
 
 // A single solution build owns the shared project references (no concurrent
 // tsbuildinfo writers). One filtered Vitest invocation also shares one worker pool.
@@ -135,7 +161,9 @@ function smartPlan(paths: string[]): Step[] {
 
   for (const path of paths) {
     const [area, name] = path.split('/');
-    if (area === 'docs' || !path.includes('/') && /\.md$/i.test(path)) {
+    if (isHudWeb(path)) {
+      add(hudWeb());
+    } else if (area === 'docs' || !path.includes('/') && /\.md$/i.test(path)) {
       add(status());
     } else if ((area === 'public' && name === 'assets') || path.startsWith('packages/client/public/assets/')
       || path.startsWith('crates/empire-client/assets/')) {
@@ -175,7 +203,7 @@ function smartPlan(paths: string[]): Step[] {
         case 'verify-hub':
           add({ id: 'typecheck:hub', command: 'tsc', args: [
             '--noEmit', '--strict', '--noUncheckedIndexedAccess', '--skipLibCheck', '--target', 'ES2023',
-            '--module', 'ESNext', '--moduleResolution', 'Bundler', dir + '/src/cli.ts', dir + '/src/watch.ts',
+            '--module', 'ESNext', '--moduleResolution', 'Bundler', dir + '/src/cli.ts', dir + '/src/watch.ts', dir + '/src/hud-check.ts',
             dir + '/tests/planner.test.ts', dir + '/tests/watch.test.ts',
           ] });
           suites(dir); break;
@@ -225,14 +253,19 @@ function smartPlan(paths: string[]): Step[] {
 
 export function plan(mode: Mode, changed: readonly string[], options: PlanOptions = {}): Step[] {
   const paths = [...new Set(changed.map(path => path.replaceAll('\\', '/').replace(/^\.\//, '')).filter(Boolean))].sort();
-  if (mode === 'fast') return fastPlan(paths);
+  if (mode === 'fast') return fastPlan(paths, options);
   if (mode === 'gate' || mode === 'full') {
-    return [
+    const checks: Step[] = [
+      { id: 'assets:input-index', command: 'tsx', args: ['tools/desktop-assets/src/convert.ts', '--check-index'] },
+      { id: 'git:guard', command: 'node', args: ['tools/clean-workspace/git-binaries.mjs', '--staged'] },
       typecheck([rootProject]), mode === 'full' ? vitest('test') : gateTests(),
-      arena(), fixedRules(), assets(), lint(), status(), contracts(), cargo('clippy', '--', '-D', 'warnings'),
+      arena(), assets(), lint(), status(), contracts(), hudWeb(), cargo('clippy', '--', '-D', 'warnings'),
       { ...cargo('test'), after: ['cargo:clippy'] },
       { id: 'build:vite', command: 'vite', args: ['build'], cwd: 'packages/client', after: ['typecheck'] },
     ];
+    // Both jobs take the exclusive lane. Do not queue a long replay in front
+    // of the tests, or pay for it when a cheaper check has already failed.
+    return [...checks, { ...fixedRules(mode === 'gate' && options.retry), after: checks.map(s => s.id) }];
   }
   const steps = new Map(smartPlan(paths).map(step => [step.id, step]));
   const clientChanged = paths.some(path => path.startsWith('packages/client/'));

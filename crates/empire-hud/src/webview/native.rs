@@ -50,7 +50,7 @@ fn page(lobby: bool) -> Page {
     }
 }
 
-/// Virtual hosts the HUD reads from: its own page, styles and script; the browser client's UI art,
+/// Virtual hosts the HUD reads from: its own page, styles and script; the shared interface art,
 /// textures and fonts (reused as they are); and the client's assets, for rendered portraits.
 /// A packaged build keeps them beside the executable (`hud/`, `ui/`, `assets/`); a development build
 /// reads them from the source tree.
@@ -66,7 +66,7 @@ fn hosts() -> [(&'static str, PathBuf); 3] {
     );
     [
         ("hud.empire", pick("hud", crate_dir.join("src/webview/web"))),
-        ("ui.empire", pick("ui", crate_dir.join("../../packages/client/public"))),
+        ("ui.empire", pick("ui", crate_dir.join("../../packages/assets-gen/interface"))),
         ("assets.empire", assets),
     ]
 }

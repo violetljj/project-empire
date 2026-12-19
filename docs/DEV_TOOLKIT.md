@@ -38,6 +38,21 @@ node tools/job-lock/cli.mjs run --name browser-sim-recheck -- pnpm exec vitest r
 
 从仓库根目录运行。探针只需 Python 3 标准库，直接复用共享的 `target/debug/empire-client.exe`。改过客户端源码时运行一次 `pnpm desktop:build`。
 
+**桌面冷编译。** `pnpm desktop:build` 走独占队列、8 个 Cargo 作业，复用主树 target。需要定位耗时才加 `--timings`，读 `target/cargo-timings/cargo-timing.html`；无需清空 target。分开记录排队、Cargo 编译、收尾清扫；Cargo 的 Compiling 数不能当作 sccache 未命中数。对照前后用相同口径，不能把只编完 Bevy 的时间当作整个游戏构建时间。
+
+桌面只启用实际需要的 Bevy 组件：WebView2 之外的建造标注仍用 Bevy 图像 UI。dev 的第三方运行库通常用优化 2，热路径保留 3，过程宏和构建脚本用 0；本仓各包的优化级别不变。不要给 `[profile.dev.package."*"]` 加统一优化等级，会覆盖构建脚本的设置；也不要把三方库都降到 1，Windows 下会使 bevy_dylib 超出导出上限。运行性能验收仍用 profiling。两棵树的 Cargo.toml 和 Cargo.lock 要同步，防止切换工作树后重建。
+
+2026-12-19 Windows 实测：从首个依赖的 Cargo 指纹起点到 bevy 库生成，12-12 历史记录 687.6 秒，本次 327.9 秒。成功这轮完整客户端 Cargo 用时 8 分 44 秒，475 个编译单元均非 fresh，期间观察到 sccache 命中 40 次；不是完全空缓存 A/B。清扫后两次无改动构建分别为 7.84 秒、1.44 秒（均不含排队）。两次提权 WizTree 扫描中共享 target 分配空间 29.19 → 20.67 GB，含清退历史产物，不能推断每次新编译都能省这么多。
+
+**历史试玩按需装载**：当前 LivingWard 直接读现役资产。旧版 game、casting 和 harbour 沿用 tools/desktop-assets/hearthford 下的启动脚本，按需生成单次视图，退出即回收。保留 dist/hearthford 下的场景配置、验收材料及**整个 .editions**（生成件硬链接、可变音频与清单独立快照、差异包、索引与校验）；单独备份 ZIP 无法还原。源文件只能按资产管线原子替换，不能原地改写共享内容。
+
+- 老安装迁移：`pnpm demo:editions` 预览，`pnpm demo:editions -Action Archive` 新建并验证存档，不覆盖原件。`-Action Verify` 检查全部，`-Action Probe -Edition harbour` 试还原后清扫。
+- `-Action Retire` 只预览，加 `-Apply` 才清退已封存且未变动的常驻版本。需重做旧版时，`-Action Restore -Edition harbour` 生成一份独立可写副本，不覆盖已有目录。
+
+**圣盾 · 风磨渡试玩**：运行 `python -B tools/desktop-assets/hearthford/living_ward.py`，在 `dist/hearthford/LivingWard/` 双击 `Convoy.cmd`（护市守渡）、`Wharf.cmd`（沿街补仓）、`Oaths.cmd`（从二阶选誓约）或 `Crossing.cmd`（与标准 AI 争夺南桥头）。它们复用桌面客户端和正式资产，不是独立安装包。南桥头的三地争夺、控二守两分钟仅用于该入口。护市守渡从二阶开局，对手会先抢南岸。派兵守西驿与镇内旗位，按 D 坚守（再按恢复追击）。选商车右键西侧商驿，保住 1 条受护商路和 4,900 库存 100 秒；也可反攻，实控五区中的三区 390 秒。缺守时点右上王冠，再点账簿内的地区名定位。两套短局门槛均不写入正式地图。
+
+用 `--check` 只核对开局与启动文件。要连同四个真实窗口一起回归，运行 `node tools/job-lock/cli.mjs run --exclusive --name hearthford-smoke -- python -B tools/desktop-assets/hearthford/living_ward.py --check --smoke`。脚本在后台静音启动，检查 HUD、横屏截图尺寸、模拟时钟、AI 席位与退出状态；不替代实际建造和胜负测试。
+
 **后期性能复测**：先编 `node tools/job-lock/cli.mjs run --name profiling --exclusive -- cargo build -p empire-client --profile profiling --jobs 8`，再设 `EMPIRE_PROBE_EXE=E:/rtx/target/profiling/empire-client.exe`，用 `--size 1920x1080 --env EMPIRE_OBSERVE=1 EMPIRE_MAP_SEATS=4 EMPIRE_SPEED=8 EMPIRE_FREEZE_AT=8000 EMPIRE_GPU_PASSES=1` 启动，冻结后取 60 秒的 `EMPIRE_GPU_PASSES`、`EMPIRE_RENDER_PHASES` 和 `EMPIRE_CPU_SPLIT` 的中位数。比较两个版本时只比 GPU 各通道：CPU 分段受后台编译影响，能差三倍。`prepare_views_acquire` 大，说明在等 GPU；小，说明 CPU 是瓶颈。`EMPIRE_GRAPHICS=high|medium|low` 会覆盖玩家存的画质档位，用来比较各档。
 
 ```powershell
@@ -332,8 +347,18 @@ pnpm assets:validate
 pnpm assets:audit                                            # 只读：分清 Web、桌面源、部署副本、审片和缺件；--json 给出路径
 pnpm clean:assets                                            # 默认预览：本工作树的过期贴图及与 GLB 完全相同的缓存 PNG
 pnpm clean:assets --apply                                    # 独占队列内重新核验再清理；不删除模型、原稿、VAT 或审片
-pnpm clean:tmp --preview                                     # 主工作树：仅预览已关闭且冷却 48h 的探针 WebView 缓存
+pnpm clean:tmp --preview                                     # 当前工作树：只预览已关闭且冷却 48h 的探针 WebView 缓存；去掉 --preview 清理。各树单独执行，Cargo 缓存仍共用主树
+pnpm assets:share                                            # 单树无需操作；有临时美术树时预览重复部署资产，--apply 归并
+pnpm clean:tests                                             # 预览本树过期的测试缓存和有完成凭证的临时件；加 --apply 执行
 ```
+
+**工作树与版本库体积。** 常驻主树，确需隔离时再开临时工作树；复用主树 target。`pnpm git:assets` 按唯一 blob 区分当前版与历史独有内容，数字不是删档可回收空间。`pnpm git:guard` 查暂存增量，`node tools/clean-workspace/git-binaries.mjs --range BASE..TIP` 逐提交查新增，包括中途加入又删除的大文件。大于 1 MB 的归档、生成品和非美术文件不入库；超过 50 MB 的美术件或超过 1 MB 的原始媒体需逐路径复核（--allow）。不改历史，不自动迁移 LFS。完整门禁同时检查暂存树的桌面输入引用。
+
+**资产只存一份，改动仍分开。** 同卷的主树与同仓登记的 `-art` 树可共享被 Git 忽略、相同路径且内容相同的桌面生成文件（≥64 KiB 的 V2 GLB、VAT 位置/法线图、按内容命名的编码贴图）。首次归并独占排队，核对 SHA-256 后只原子替换美术树副本。后续桌面 `publish` 比较本次写入与另一树的同名生成品，匹配就链接，否则正常写入。不支持硬链接时仍可构建。不会自动合并创作源、Git 跟踪文件、音频、清单或自定义输出目录。文件长度相加会重复计算硬链接。
+
+共享文件不是可编辑的源稿。通过资产管线修改，始终写临时文件再改名替换，**禁止就地覆盖或截断共享文件**。临时设 `EMPIRE_ASSET_SHARE=0` 可关闭发布时的新链接（不拆现有链接）。日常 Cargo、测试和热加载不扫描资产。
+
+**测试回收。** 探针正常关闭后，隐藏进程只核对本次暂存程序与 DLL 的凭证，并等待 WebView 退出后清理缓存白名单。失败现场、日志、截图、回放、存档及不认识的文件不作普通缓存清理。成功的 `verify` / `verify:full` / accept 在 Windows 后台尝试本树清扫，队列繁忙则推迟，每 24 小时最多成功一次。只回收已关闭 48 小时的探针缓存和闲置 24 小时、清单及哈希吻合的已完成测试临时件。最近结果见 `tmp/clean-workspace/last-tests.json`。设 `EMPIRE_AUTO_CLEAN=0` 可关闭低频清扫，不影响探针自身收尾。快检、watch 和编译不启动清扫。
 
 ---
 
@@ -410,6 +435,12 @@ node tools/job-lock/cli.mjs run --name mapgen --exclusive -- cargo test -p empir
 node tools/job-lock/cli.mjs run --name client-check --exclusive -- cargo check -p empire-client --jobs 8
 pnpm jobs:status                             # 运行者、等待顺序、PID 和入队时长；可加 --json
 pnpm verify:fast                             # 类型检查、冒烟与按改动选中的 Rust 测试
+pnpm verify:fast --only crates/empire-hud/src/webview/web   # 只查桌面脚本和样式，不启动 Cargo
+pnpm verify:fast --only crates/empire-host/src/hud.rs  # 实跑宿主测试，自动用日常编译档
+pnpm verify:fast --only crates/empire-host/src/hud.rs --check-tests  # 连测试代码一起检查，不链接、不跑测试
+pnpm verify:smart --only tools/verify-hub    # 只验这个工具；多处改动可重复 --only
+pnpm verify:smart --staged                   # 暂存路径选范围，实际读工作树，不是隔离的暂存快照
+pnpm verify --retry                          # 仅本地复验，可复用一致的固定回放记录
 pnpm verify:smart --since HEAD~1 --plan      # 只看计划，包含已提交的变更和当前工作区
 pnpm verify:smart --since HEAD~1             # 实际运行所选门禁
 pnpm test:tools                              # 队列、回归凭据、战报对比与 VAT 的 Node 测试
@@ -420,7 +451,11 @@ pnpm squad:status --files --owner codex       # 逐 crate 计数和桌面模块�
 
 `squad:status --fast` 与体检并行启动快检。同工作区的 Rust crate 合并为一次多包调用，独立工具按自己的锁文件执行。等待队列优先监听文件变化，定时兜底回收失活票据；通知不可用时会提示并回退到轮询。取消构建时仅结束本次启动的进程及子进程。Windows x64 的开发构建使用 `rust-lld`，原生发行打包显式指定 MSVC `link.exe`。
 
-固定指令回归仍逐例验证压缩文件与解压数据、官方结局和指令带结构。普通门禁每 100 tick 和末尾比哈希；`--every-tick` 单独记录逐边界凭据。只有显式 `sim:regress` 才会读本地通过记录，回放器、注册表、指令带、检查密度、执行脚本或平台环境变化会触发实跑。日志分列 `reused` 与新跑 tick 数，详见[规则回归](../tools/sim-parity/README.md#冻结规则回归门禁)。
+**多人工作树先选范围。** 日常只查本轮文件或目录，用 `--only`（也可配 `--plan`），不把同一工作树别的任务都交给 Cargo。原生 HUD 的 `web/` 运行时资源检查两页入口、重复 ID、模块链接和 CSS 语法，不能代替实机审片；上级目录内嵌的 HTML 仍须编译。Rust `--check-tests` 只用于快速发现包括 `#[cfg(test)]` 在内的编译错误，随后仍按范围跑实际测试。门禁先跑 Clippy 和工作区测试，其他步骤全过才排固定回放；正式合并用不带 `--retry` 的 `pnpm verify`。
+
+**核心包日常快测。** 当这次 Cargo 选包只涉及 empire-contracts、empire-sim、empire-net、empire-host 时，`verify:fast` 和 `verify:watch` 只给这四个包的 test profile 传 `opt-level=0`，不改测试选择、第三方依赖或桌面游戏。只改集成测试时 watch 和整包快测复用此档。直接 `cargo test`、`verify:smart`、正式门禁和混合客户端选包仍用原优化档，性能基准不要用快测。一次宿主 `test --lib` 对照（第三方已缓存、四个本仓包均重编，不计排队）编译 265 → 81 秒，执行 0.76 → 1.89 秒，均通过 115 项、忽略 20 项；不是从空 target 编译 Bevy 的耗时。
+
+固定指令回归仍逐例验证压缩文件与解压数据、官方结局和指令带结构。普通门禁每 100 tick 和末尾比哈希；`--every-tick` 单独记录逐边界凭据。只有显式 `sim:regress` 或 `verify --retry` 才会读本地通过记录，回放器、注册表、指令带、检查密度、执行脚本或平台环境变化会触发实跑。日志分列 `reused` 与新跑 tick 数，详见[规则回归](../tools/sim-parity/README.md#冻结规则回归门禁)。
 
 ### H. 性能复测
 
@@ -482,7 +517,7 @@ pnpm assets:validate --stdin
 - `verify:watch` 前台监听。指定文件先检查一次，目录从下次保存开始。排队期间合并保存，失败路径连同新改动一起复检。只有刚通过的上一批才按文件 SHA-256 过滤重复通知；有失败、运行中再写、手动回车或文件超过 1 MiB 时不复用。只改 Rust 集成测试入口时按 Cargo 目标执行，涉及共享代码仍回到整包。回车重跑，q 退出；`--once` 检查指定文件后退出。常规 `verify` 失败立即展示原因，其他独立门禁继续。汇总表分开显示总耗时、共享队列等待和扣除排队后的耗时（仍含编译）；无配对入队/启动记录时显示 —，不把等锁算作测试性能。局部检查不能代替合并验收。
 - 资产监听只查后续变动的源 GLB 和 VAT 文件，250 ms 内的写入合并。每轮重读文件，不把相同大小或时间戳当成内容不变。注册表变化会提示改用新进程；会话遇错继续，退出码保留历史失败。全量仍跑 `pnpm assets:validate`。
 
-- 共享编译缓存：同名 crate 不一定共用编译产物，两棵工作树、lib、单测和 Clippy 可能各有独立增量目录。清理仍保底留两份安全会话；仅在已有且新鲜的尺寸凭据及磁盘余量允许时，对近 6 小时活跃的 empire_* 不同构建身份最多留 6 份。低空间、超限或凭据失效回到原策略。目的是减少下一次编辑后的冷编，代价是可能多留增量文件；不据此宣称节省存储或已测出编译加速。
+- 共享编译缓存：同名 crate 的工作树、lib、单测与 Clippy 可能有不同编译产物。成功的 `check --tests`、日常核心快测与常规测试按工作树及选包分别记录，失败不替换；增加的测试变体会占用磁盘。实际进入自动清扫时复用或更新容量凭据，低空间、超限或凭据无效时每个 crate 只保底留两份安全增量会话。仅余量允许时，对近 6 小时活跃的 empire_* 不同构建身份最多留 6 份，仍执行 35 GB / 20 GB 清扫门槛。
 
 **2026-12-13 本机抽测**：以下只比上一轮 `6120ff50`（扩样另列），不相乘，不代表渲染帧率。CPU 是进程累计时间，存储是指定产物的逻辑字节。
 
@@ -518,9 +553,9 @@ pnpm assets:validate --stdin
 | 命令组 | 根目录下用 `pnpm <命令>` 调用 |
 | --- | --- |
 | 根命令 | `accept` · `build` · `dev` · `test` · `typecheck` · `verify` |
-| assets | `assets:audit` · `assets:build` · `assets:draco` · `assets:inspect` · `assets:sync` · `assets:validate` |
+| assets | `assets:audit` · `assets:build` · `assets:draco` · `assets:inspect` · `assets:share` · `assets:sync` · `assets:validate` |
 | balance | `balance:lab` |
-| clean | `clean:assets` · `clean:cache` · `clean:stale` · `clean:target` · `clean:tmp` |
+| clean | `clean:assets` · `clean:cache` · `clean:stale` · `clean:target` · `clean:tests` · `clean:tmp` |
 | contracts | `contracts:gen` |
 | data | `data:lint` |
 | desktop | `desktop:build` · `desktop:package` · `desktop:probe` · `desktop:review` · `desktop:run` |

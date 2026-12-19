@@ -10,6 +10,23 @@
 
 ## 桌面版增量出片（2026-12-12）
 
+**圣盾街区**：正式母版位于 `packages/assets-gen/blender/v2/authoring/ward/assets`。其 manifest 只登记实战拼件；没有预摆场景、相机或展厅依赖。普通桌面启动无需设置 `EMPIRE_WARDS`。例如 `pnpm assets:build --only lot-baker,lot-granary,cross-2 --skip-previews` 后运行 `pnpm assets:validate --only lot-baker,lot-granary,cross-2`。全套 ID 可用 PowerShell 读取：
+
+```powershell
+$kit = Get-Content -Raw packages/assets-gen/blender/v2/authoring/ward/assets/manifest.json | ConvertFrom-Json
+$ids = $kit.models.id -join ','
+pnpm assets:build --only $ids --skip-previews
+pnpm assets:validate --only $ids
+```
+
+拼件保留相对 URI，共用四张材质图；石拱桥仍走 `models/props`。打包按同一份实战清单及 GLB 的依赖收集。民居回退图集和人物仍从 `building-atlases`、`desktop` 读取，替换村民或骑士时同步更新同 ID 的 VAT 三件套。只更新展示目录不会更新正式客户端。
+
+**仓廊与水岸**：`ford_bake.py` 的 `--` 后可传空格分隔的单件 ID，例如 `-- cross-bell-2 cross-arbor-2 lot-linen lot-tally lot-herbal barley-ferry`。输出在 `dist/hearthford/harbour/assets/patina/assets`，审片后仅将选定 GLB 与相应 manifest 条目同步至上述正式母版，再按逗号分隔的 ID 执行构建与验证。不要用展厅清单覆盖实战清单。
+
+仓廊拼件后缀 1～3 是净跨格数，不是时代；同跨的铜顶、挂钟与藤架共用承托线，不得在可通行的拱下增设落地构件。钟跨跟随桥头通路或市集，河岸泊位按可用水面和邻近建筑选择。验收时连续点建两座、拆除一座，检查断开的跨段与对应摊位是否撤回，未改变的河岸是否复用。
+
+**切石与石桥**：`ford_masonry.py` 的柱脚与拱券直接使用切石纹理，不在一块石头上再绘一层小砖。若复用旧展厅，首次烘焙带上 `-- atlas lot-granary cross-2` 以填充 6×6 图集第 31–33 格（从 0 计数）；更新母版时同步 `oak-and-stone.png`、`relief.png`、`weather.png`，不重排旧 UV。石桥用 `aegis_bridge.py` 独立烘焙，三张图内嵌在 `models/props/prop_stone_arch_bridge.glb`。审片对比桥面、桥头地表、柱脚三处的石材尺度与接缝，不以单体模型代替默认桌面实机。
+
 以下入口在 `packages/assets-gen/blender/v2/`。用 Blender 5.3.0 后台运行 `-b --factory-startup -t 2 --python-exit-code 1 -P <脚本> -- <参数>`，先看单件，勿用全库重烘代替增量转码。
 
 * 民居和城镇中心：`artisan_civic.py -- v2_house_west_europe` 生成单件样稿；`--all` 发布这一族。以 Git 版本 `63efc820` 的原始图集为底，不叠加雕饰。重复制作需要该版本的历史对象。
@@ -156,9 +173,11 @@ pnpm assets:validate --only v2_market_west_europe_through
 | 用途 | 唯一来源及去向 |
 | --- | --- |
 | 浏览器运行 | `packages/client/public/assets/manifest.json`、直接加载的城墙连接件及 UI、字体、声音等。Vite 生产构建及 `web:package` 排除 `assets/models/v2/` 和私有构建暂存区。开发服仍可审片。 |
-| 桌面源件 | 旧竖切片源件仍在 `public/assets/models/v2/`（含独立清单、树木 LOD 和审片样件）。新件在 `packages/assets-gen/blender/v2/authoring/`，按 `src/desktop-models.ts` 注册；动画件与同源 VAT 成套，场景摆件不带 VAT。 |
+| 桌面源件 | 历史输入由 [冻结清单](../tools/desktop-assets/src/legacy-inputs.json) 按对象 ID 分批读取并逐项校验，不扫描浏览器目录、不依赖旧提交。新件在 `packages/assets-gen/blender/v2/authoring/`，按 `src/desktop-models.ts` 注册；动画件与同源 VAT 成套，场景摆件不带 VAT。 |
 | 桌面部署 | `crates/empire-client/assets/` 是转码目标；音频和光标是受版本管理的输入。已有入库的少量 GLB、VAT 和 .meta 不可整目录清空。发行清单按 `tools/desktop-package/package.py` 解析，不以开发目录总量估算。 |
 | 审片与恢复 | `previews`、概念稿、旧批次报告和 `tmp` 里的补丁不属贴图缓存。`clean:tmp` 只处理有关闭证据、至少 48 小时未写的探针 WebView 缓存，保留日志、截图和本地存储。 |
+
+**独立桌面构建**：图标与字体的唯一源为 packages/assets-gen/interface，桌面 HUD 和打包直接使用，Vite 兼容原 URL。pnpm assets:desktop --check-inputs 只校验源，不生成副本；--check-index 检查暂存树能否供浅克隆使用（加 --tree HEAD 查已提交版本）。改动浏览器资源不自动替换桌面定稿；删除最后一份受跟踪的冻结输入前，先将原件移入创作源或显式更新锁定清单并验证。无 Git 交付：源端执行 pnpm assets:desktop --export-inputs <新目录>，接收端将 EMPIRE_DESKTOP_SOURCE_ROOT 指向该目录，同时保留桌面创作源。pnpm desktop:package --check 只检查运行清单，不编译、不打包。
 
 **桌面贴图**：`texture-formats.json` 里模型 `images[].png` 是内嵌 PNG 的内容键；回退图一直在 GLB 内。编码器从内存生成 BC7 和树冠 RGBA8，不再额外落一份 PNG；独立地表、材质和辅助图仍双格式发布。`pnpm clean:assets` 默认只预览，`--apply` 才在独占队列里重读本工作树的映射、GLB 和编码回执。仅处理 `textures/v2/` 中可核对 SHA-256 的过期输出和已证实逐字节相同的内嵌副本；保留现用 KTX2、树冠 BC7 配对、来源不明或改动过的文件。若有外部 URI、缺失映射所指模型或自定义输出根，先排查再清理。
 

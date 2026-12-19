@@ -18,7 +18,7 @@ export async function ensureClientBuild(root: string, force = false, output = pa
   const client = path.join(root, 'packages/client');
   const index = await stat(path.join(output, 'index.html')).catch(() => undefined);
   if (index?.isFile() && !force) {
-    const inputs = ['packages/client/public', 'packages/client/index.html', 'packages/client/vite.config.ts',
+    const inputs = ['packages/client/public', 'packages/assets-gen/interface', 'packages/client/index.html', 'packages/client/vite.config.ts',
       'packages/client/web-public-assets.ts',
       'pnpm-lock.yaml', ...['client', 'sim', 'math', 'data', 'contracts'].map(name => `packages/${name}/src`)];
     const changed = await Promise.all(inputs.map(input => modifiedSince(path.join(root, input), index.mtimeMs)));

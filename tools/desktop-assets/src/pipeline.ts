@@ -7,17 +7,19 @@ import { ALL_EXTENSIONS } from '@gltf-transform/extensions';
 import { dequantize } from '@gltf-transform/functions';
 import draco3d from 'draco3dgltf';
 import sharp from 'sharp';
-import { authoredDesktopSource, desktopAdditionalModels, desktopAnimalModels,
+import { desktopAdditionalModels, desktopAnimalModels,
   desktopBuildingModels } from '../../../packages/assets-gen/src/desktop-models.js';
 import { desktopShipModels, desktopSliceUnitModels } from '../../../packages/assets-gen/src/v2/slice-units.js';
 import { syncAuthoredVat } from './authored-vat.js';
-import { buildingAtlasModel, foldBuildingGrime } from './building-atlas.js';
+import { foldBuildingGrime } from './building-atlas.js';
 import { optionalRead, publish, sha } from './files.js';
 import { boundsOf, fingerprint, matchBounds } from './fingerprint.js';
+import { desktopModelSource, legacyPaths, legacyReader } from './legacy-inputs.js';
 import { syncDesktopMaterials } from './materials.js';
 import { isMineModel, prepareMineSurfaces } from './mine-surfaces.js';
 import { browserAssets, desktopAssets } from './paths.js';
 import { syncV2Textures } from './v2-textures.js';
+import { syncWard, wardModels } from './ward.js';
 import { checkSliceUnitContract } from './slice-unit-contract.js';
 
 export { repo, browserAssets, desktopAssets } from './paths.js';
@@ -45,7 +47,7 @@ interface Receipt {
 }
 
 export interface ModelBatch {
-  source: string;
+  source?: string;
   target: string;
   files: string[];
   validate?: boolean;
@@ -121,6 +123,9 @@ async function verify(io: NodeIO, file: string, input: Buffer, existing: Buffer 
 
 export async function convertModels({ source, target, files, validate, force }: ModelBatch): Promise<ConversionReport> {
   const failures: string[] = [];
+  const authoredPaths = new Map(files.map(file => [file, source === undefined || source === browserAssets
+    ? desktopModelSource(file) : undefined]));
+  const legacy = legacyReader(files.filter(file => !authoredPaths.get(file)));
   let bytes = 0, pixels = 0, converted = 0, cached = 0, checked = 0;
   let decoder: Promise<NodeIO> | undefined;
   const readIO = () => decoder ??= draco3d.createDecoderModule().then(draco =>
@@ -131,14 +136,15 @@ export async function convertModels({ source, target, files, validate, force }: 
       return;
     }
     const out = join(target, file);
-    const authored = source === browserAssets ? authoredDesktopSource(file) ?? buildingAtlasModel(file) : undefined;
+    const authored = authoredPaths.get(file);
     const receiptPath = authored
       ? join(target, 'models', 'v2', '.desktop-cache', basename(file) + '.json')
       : join(target, '.desktop-cache', file + '.json');
     try {
       const skipReadback = force && !validate;
       const [input, existing, receiptBytes] = await Promise.all([
-        readFile(authored?.source ?? join(source, file)), skipReadback ? undefined : optionalRead(out),
+        authored ? readFile(authored.source) : source === undefined ? legacy(file) : readFile(join(source, file)),
+        skipReadback ? undefined : optionalRead(out),
         force ? undefined : optionalRead(receiptPath),
       ]);
       const inputHash = sha(input);
@@ -188,12 +194,16 @@ function convertInWorker(batch: ModelBatch): Promise<ConversionReport> {
 }
 
 export async function syncDesktopAssets(options: Options = {}) {
-  const source = options.source ?? browserAssets;
+  const source = options.source;
+  const native = source === undefined || source === browserAssets;
   const target = options.target ?? desktopAssets;
   const files = options.files ?? [
-    ...(await glbs(join(source, 'models'))).map(path => relative(source, path).replaceAll('\\', '/')),
-    ...(source === browserAssets
-      ? [...desktopAnimalModels.map(entry => entry.url.slice('/assets/'.length)), ...desktopAdditionalModels.map(entry => entry.file)]
+    ...(source === undefined
+      ? legacyPaths.filter(file => file.endsWith('.glb'))
+      : (await glbs(join(source, 'models'))).map(path => relative(source, path).replaceAll('\\', '/'))),
+    ...(native
+      ? [...desktopAnimalModels.map(entry => entry.url.slice('/assets/'.length)), ...desktopAdditionalModels.map(entry => entry.file),
+        ...wardModels.map(entry => entry.file)]
       : []),
   ];
   const fileId = (file: string) => file.split('/').at(-1)!.slice(0, -4);
@@ -203,33 +213,36 @@ export async function syncDesktopAssets(options: Options = {}) {
     const unknown = [...options.only].filter(id => !found.has(id));
     if (unknown.length) throw new Error('No GLB matched: ' + unknown.join(', '));
   }
-  const batch = { source, target, validate: options.validate, force: options.force, files: selected };
+  const ward = new Set(native ? wardModels.map(entry => entry.file).filter(file => selected.includes(file)) : []);
+  const batch = { source, target, validate: options.validate, force: options.force, files: selected.filter(file => !ward.has(file)) };
   const workers = Math.max(1, Math.min(4, availableParallelism(), Math.ceil(selected.length / 32)));
   const reports = workers === 1 || options.validate
     ? [await convertModels(batch)]
     : (await Promise.allSettled(Array.from({ length: workers }, (_, worker) => convertInWorker({
-      ...batch, files: selected.filter((_, index) => index % workers === worker),
+      ...batch, files: batch.files.filter((_, index) => index % workers === worker),
     })))).map(result => {
       if (result.status === 'rejected') throw result.reason;
       return result.value;
     });
+  if (ward.size) reports.push(await syncWard(ward, target, options.validate ?? false));
   const sum = (metric: Exclude<keyof ConversionReport, 'failures'>) => reports.reduce((total, report) => total + report[metric], 0);
   const failures = reports.flatMap(report => report.failures);
-  if (!failures.length && source === browserAssets) {
+  if (!failures.length && native) {
     try {
       await syncAuthoredVat(selected, target, options.validate ?? false);
     } catch (error) {
       failures.push(error instanceof Error ? error.message : String(error));
     }
   }
-  if (!failures.length && !options.validate && selected.length) {
+  if (!failures.length && !options.validate && batch.files.length) {
     try {
-      if (options.materials ?? (source === browserAssets)) {
+      if (options.materials ?? native) {
         await syncDesktopMaterials({ target, force: options.force });
       }
       await syncV2Textures(source, target, selected, !options.files && !options.only, options.force,
-        source === browserAssets ? [...desktopBuildingModels, ...desktopSliceUnitModels] : []);
-      await publish(join(target, 'manifest.json'), await readFile(join(source, 'manifest.json')));
+        native ? [...desktopBuildingModels, ...desktopSliceUnitModels] : []);
+      const manifest = source === undefined ? await legacyReader()('manifest.json') : await readFile(join(source, 'manifest.json'));
+      await publish(join(target, 'manifest.json'), manifest);
     } catch (error) {
       failures.push(error instanceof Error ? error.message : String(error));
     }

@@ -19,6 +19,8 @@ function Read-ManagedScratch([string]$Workspace, [string]$Container, [object[]]$
 
 function Read-FixedRulesScratch([string]$Workspace, [string]$Container, [object[]]$Processes, [long]$Cutoff, $Manifest) {
     if ([IO.Path]::GetFileName($Container) -notmatch '^run-[a-zA-Z0-9]{6}$') { return }
+    # Nearly all completed runs have already retired scratch in finally.
+    if (![IO.Directory]::Exists([IO.Path]::Combine($Container,'scratch'))) { return }
     $resultPath = Join-Path $Container 'result.json'
     $resultFile = Get-PlainItem $Workspace $resultPath
     if (-not $resultFile -or $resultFile.LastWriteTimeUtc.Ticks -gt $Cutoff -or (Test-ProcessReferences $Processes $Container)) { return }
@@ -65,4 +67,23 @@ function Get-StaleGroups([string]$Workspace, [object[]]$Processes, [DateTime]$No
         }
     }
     return @{ groups = @($groups | Sort-Object { $_.items[0].path }); proof = 'positive scratch receipts with complete inventory'; busy = $false }
+}
+
+# Only finished, matching receipts. Revalidate before applying, including process liveness.
+function Invoke-FinishedScratch([string]$Workspace, [switch]$Preview) {
+    $result = [ordered]@{ groups=0; files=0; bytes=0L }
+    $groups = (Get-StaleGroups $Workspace @(Get-RunningProcesses)).groups
+    if (!$groups.Count) { return $result }
+    if (!$Preview) {
+        $fresh = (Get-StaleGroups $Workspace @(Get-RunningProcesses)).groups
+        if ((Get-CompactJson $groups) -cne (Get-CompactJson $fresh)) { throw 'Scratch was modified during cleanup.' }
+    }
+    foreach ($group in $groups) {
+        if (!$Preview) { Remove-ApprovedSnapshot $Workspace $group.items }
+        $result.groups++
+        foreach ($entry in $group.items) {
+            if (!$entry.directory) { $result.files++; $result.bytes += $entry.bytes }
+        }
+    }
+    return $result
 }

@@ -13,14 +13,17 @@ function Test-Within([string]$Root, [string]$Path) {
 function Get-PlainItem([string]$Root, [string]$Path) {
     $full = Get-AbsolutePath $Path
     if ($full -ne $Root -and -not (Test-Within $Root $full)) { throw "Path escapes scope: $full" }
+    # No ancestor cache: a junction may appear between snapshot, lease and removal.
+    # Only the leaf needs provider metadata (PSIsContainer, LinkType and streams).
     $components = [Collections.Generic.Stack[string]]::new()
-    for ($part = $full; $part; $part = [IO.Path]::GetDirectoryName($part)) { $components.Push($part) }
-    $item = $null
-    foreach ($part in $components) {
-        try { $item = Get-Item -LiteralPath $part -Force -ErrorAction Stop }
-        catch [System.Management.Automation.ItemNotFoundException] { return $null }
-        if ($item.Attributes.HasFlag([IO.FileAttributes]::ReparsePoint)) { throw "Reparse point: $part" }
-    }
+    for ($part = [IO.Path]::GetDirectoryName($full); $part; $part = [IO.Path]::GetDirectoryName($part)) { $components.Push($part) }
+    try {
+        foreach ($part in $components) {
+            if ([IO.File]::GetAttributes($part).HasFlag([IO.FileAttributes]::ReparsePoint)) { throw "Reparse point: $part" }
+        }
+        $item = Get-Item -LiteralPath $full -Force -ErrorAction Stop
+    } catch [IO.FileNotFoundException], [IO.DirectoryNotFoundException], [System.Management.Automation.ItemNotFoundException] { return $null }
+    if ($item.Attributes.HasFlag([IO.FileAttributes]::ReparsePoint)) { throw "Reparse point: $full" }
     return $item
 }
 

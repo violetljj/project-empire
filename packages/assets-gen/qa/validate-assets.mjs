@@ -1,14 +1,13 @@
 import { runValidator } from '../../../tools/asset-validator/src/cli.ts';
 import { readBuildingAtlas } from '../../../tools/asset-validator/src/glb.ts';
 import { readdir } from 'node:fs/promises';
+import { join } from 'node:path';
 import { parseArgs } from 'node:util';
 import { modelBudget } from '../src/check-output.ts';
 import { canopyPlan, checkSection } from './ground-plan.mjs';
 import { validateVats } from './vat-bounds.mjs';
 import { audioRegistry, validateAudio } from './validate-audio.mjs';
 import { reviewSession } from './review-session.mjs';
-
-const buildings = new URL('../blender/v2/authoring/building-atlases/', import.meta.url);
 
 function inspectBuilding({ doc, bytes, headers }, entry) {
   const mat = doc.materials[0];
@@ -132,7 +131,7 @@ function inspectBuilding({ doc, bytes, headers }, entry) {
 }
 
 async function validateBuildingAtlases(ids, quiet, stats) {
-  const { desktopBuildingModels } = await import('../src/desktop-models.ts');
+  const { desktopBuildingModels, desktopBuildingAtlases: buildings } = await import('../src/desktop-models.ts');
   const registeredBuildings = new Map(desktopBuildingModels.map(entry => [entry.id, entry]));
   const files = await readdir(buildings);
   if (stats) { stats.readBytes = 0; stats.inputBytes = 0; }
@@ -142,7 +141,7 @@ async function validateBuildingAtlases(ids, quiet, stats) {
     if (!file.endsWith('.glb') || (ids.size && !ids.has(id))) continue;
     count++;
     try {
-      const atlas = await readBuildingAtlas(new URL(file, buildings));
+      const atlas = await readBuildingAtlas(join(buildings, file));
       if (stats) {
         stats.readBytes += atlas.readBytes;
         stats.inputBytes += atlas.totalLength;
@@ -178,8 +177,8 @@ async function profileStage(stage, quiet) {
 // Same pipeline and validate flag as convert.ts, without a second JS runtime
 // (or a Windows command line limit) per incremental review. No result cache.
 async function checkDesktop(files) {
-  const { syncDesktopAssets } = await import('../../../tools/desktop-assets/src/pipeline.ts');
-  const { failures } = await syncDesktopAssets({ validate: true, files });
+  const { browserAssets, syncDesktopAssets } = await import('../../../tools/desktop-assets/src/pipeline.ts');
+  const { failures } = await syncDesktopAssets({ validate: true, files, source: browserAssets });
   if (failures.length) throw new Error(`Desktop model check: ${failures.length} failure(s)`);
 }
 
@@ -188,7 +187,9 @@ async function validateSelection(values) {
   if (ids.has('')) throw new Error('--only expects a nonempty comma-separated list of asset IDs.');
   const registry = await audioRegistry();
   const audioIds = values.only ? [...ids].filter(id => registry.has(id)) : [...registry.keys()];
-  const modelIds = new Set([...ids].filter(id => !registry.has(id)));
+  const { wardModels, wardRoot } = await import('../../../tools/desktop-assets/src/ward.ts');
+  const ward = wardModels.filter(entry => !values.only || ids.has(entry.id));
+  const modelIds = new Set([...ids].filter(id => !registry.has(id) && !ward.some(entry => entry.id === id)));
   let result = 0;
   // An empty model filter means "all" to the original validators.
   if (!values.only || modelIds.size) {
@@ -200,6 +201,13 @@ async function validateSelection(values) {
       await validateVats(modelIds, values.quiet), await validateBuildingAtlases(modelIds, values.quiet),
       await validateTerrainProps(modelIds, values.quiet));
   }
+  if (ward.length) {
+    const args = ['--only', ward.map(entry => entry.id).join(',')];
+    if (values.quiet) args.push('--quiet');
+    const status = await runValidator(args, wardRoot);
+    if (!status) await checkDesktop(ward.map(entry => entry.file));
+    result = Math.max(result, status);
+  }
   if (audioIds.length) result = Math.max(result, await validateAudio(registry, audioIds, values.quiet));
   return result;
 }
@@ -208,11 +216,18 @@ try {
   const { values } = parseArgs({ options: {
     only: { type: 'string', multiple: true }, quiet: { type: 'boolean', short: 'q', default: false },
     profile: { type: 'string' }, stdin: { type: 'boolean' }, watch: { type: 'boolean' },
+    'public-dir': { type: 'string' },
   } });
   if ([values.only, values.profile, values.stdin, values.watch].filter(v => v !== undefined).length > 1) {
     throw new Error('Choose one of --only, --profile, --stdin or --watch');
   }
-  if (values.profile !== undefined) process.exitCode = await profileStage(values.profile, values.quiet);
+  if (values['public-dir']) {
+    // Standalone Blender review sets have their own manifest and no content registry.
+    if (values.profile || values.watch || values.stdin) throw new Error('--public-dir expects a model selection');
+    const args = values.only?.flatMap(id => ['--only', id]) ?? [];
+    if (values.quiet) args.push('--quiet');
+    process.exitCode = await runValidator(args, values['public-dir']);
+  } else if (values.profile !== undefined) process.exitCode = await profileStage(values.profile, values.quiet);
   else if (values.stdin || values.watch) {
     process.exitCode = await reviewSession(values, only => validateSelection({ only, quiet: values.quiet }));
   } else process.exitCode = await validateSelection(values);

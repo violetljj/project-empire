@@ -17,10 +17,10 @@ from zipfile import ZIP_DEFLATED, ZIP_STORED, ZipFile
 TREES = {
     "assets": "crates/empire-client/assets",
     "hud": "crates/empire-hud/src/webview/web",
-    "ui/assets/ui": "packages/client/public/assets/ui",
-    "ui/fonts": "packages/client/public/fonts",
-    "ui/assets/hud/selection": "packages/client/public/assets/hud/selection",
-    "ui/assets/hud/era": "packages/client/public/assets/hud/era",
+    "ui/assets/ui": "packages/assets-gen/interface/assets/ui",
+    "ui/fonts": "packages/assets-gen/interface/fonts",
+    "ui/assets/hud/selection": "packages/assets-gen/interface/assets/hud/selection",
+    "ui/assets/hud/era": "packages/assets-gen/interface/assets/hud/era",
 }
 RUNTIME_TYPES = {".glb", ".bin", ".ktx2", ".png", ".ogg", ".meta", ".json", ".jpg", ".webp"}
 WEB_TYPES = {".css", ".js", ".mjs", ".html", ".woff2", ".webp", ".jpg", ".png", ".svg", ".json"}
@@ -201,6 +201,12 @@ def runtime_model_paths(root, mappings):
     results.add("models/props/prop_waystone_milestone.glb")
     # Bridges can enter in four-map/lobby, via another seeded map, or from an existing map/save.
     results.update(f"models/props/{p}.glb" for p in ("prop_stone_arch_bridge", "prop_bridge_wood", "prop_bamboo_bridge"))
+    # This dedicated kit lists only pieces picked by the in-game street and lot
+    # generators. Shared PNGs follow the GLBs through glb_dependencies below.
+    kit = json_data(root / "packages/assets-gen/blender/v2/authoring/ward/assets/manifest.json")
+    for piece in kit["models"]:
+        path = piece["url"].removeprefix("/assets/")
+        results.add(path if path.startswith("models/props/") else "patina/assets/" + path)
     for prop in ("reed_clump", "pebble_shore", "layered_cliff_straight", "gold_vein_outcrop", "tall_grass_clump", "island_edge_shrub"):
         for name in variants(prop):
             model(name if name in catalog else "v2_" + prop)
@@ -334,10 +340,11 @@ def inputs(root):
         for dependency in glb_dependencies(path, relative, mapped["images"] if mapped else []):
             asset(dependency)
 
-    # terrain.rs reads PNGs directly (not these materials' KTX2/authoring copies).
+    # Terrain uses pre-mipped BC7 on supported adapters and PNG elsewhere.
     for layer in ("terrain_grass", "terrain_dirt_road", "terrain_forest_floor", "terrain_gravel"):
         for channel in ("basecolor", "normal", "orm"):
             asset(f"materials/{layer}/{channel}.png")
+            asset(f"materials/{layer}/{channel}.ktx2")
     for cursor in json_data(asset("ui/cursors/cursors.json")).values():
         for size in ("file32", "file48"):
             asset("ui/cursors/" + cursor[size])
@@ -363,7 +370,11 @@ def archive(destination, files):
             for name, path in files.items():
                 original = path.stat()
                 method = ZIP_DEFLATED if path.suffix.lower() in DEFLATE else ZIP_STORED
-                output.write(path, name, compress_type=method, compresslevel=1 if method == ZIP_DEFLATED else None)
+                # zlib-ng's level 1 can expand the already-compressed PNG payloads
+                # in GLBs. Change only ZIP compression, not the GLB or its PNG CRCs:
+                # the host checks those before substituting BC7 textures.
+                level = 4 if path.suffix.lower() == ".glb" else 1
+                output.write(path, name, compress_type=method, compresslevel=level if method == ZIP_DEFLATED else None)
                 current = path.stat()
                 if (current.st_size, current.st_mtime_ns) != (original.st_size, original.st_mtime_ns):
                     raise ValueError(f"Input changed while archiving: {path}")
@@ -412,7 +423,10 @@ def main(root, build, target):
 
 
 if __name__ == "__main__":
-    if sys.argv[1] == "--archive":
+    if sys.argv[1] == "--check":
+        verified = inputs(Path(sys.argv[2]).resolve(strict=True))
+        print(f"[desktop-package] Verified {len(verified):,} runtime files; no Cargo or ZIP")
+    elif sys.argv[1] == "--archive":
         scratch, destination = map(Path, sys.argv[2:])
         sources = {name: Path(path) for name, path in json_data(scratch / "inputs.json").items()}
         archive(destination, {"empire-client.exe": scratch / "empire-client.exe", **sources})

@@ -178,7 +178,7 @@ describe('battlefield cursors', () => {
       const url = `/assets/ui/generated/cursors/${key}.png`;
       const hotspot = centered.has(key) ? '16 16' : '2 2';
       expect(style).toBe(`url("${url}") ${hotspot}, ${fallbacks[key as BattlefieldCursorKey] ?? 'pointer'}`);
-      const png = readFileSync(new URL(`../public${url}`, import.meta.url));
+      const png = readFileSync(new URL(`../../assets-gen/interface${url}`, import.meta.url));
       expect(png.subarray(0, 8).toString('hex')).toBe('89504e470d0a1a0a');
       expect([png.readUInt32BE(16), png.readUInt32BE(20), png[25]]).toEqual([32, 32, 6]);
     }

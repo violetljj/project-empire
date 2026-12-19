@@ -1,7 +1,17 @@
 import { cpSync, readFileSync } from 'node:fs';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { AssetManifestSchema, type AssetManifest } from '@empire/contracts';
 import type { Plugin } from 'vite';
+
+const shared = fileURLToPath(new URL('../assets-gen/interface/', import.meta.url));
+
+// Keep the same public URLs in dev and dist. Restrict rewrites to the shared, flat
+// glyph families; arbitrary request paths must not become filesystem paths.
+export function sharedInterfaceFile(url: string): string | undefined {
+  const match = /^\/(fonts\/[\w-]+\.woff2|assets\/(?:hud|ui\/generated)\/[\w-]+\/[\w-]+\.png)(?:\?.*)?$/.exec(url);
+  return match ? path.join(shared, match[1]!) : undefined;
+}
 
 // Keep dynamic HUD/audio paths and directly loaded stone_wall_joints.glb.
 // Only the desktop source tree and private Blender staging directories stay behind.
@@ -21,7 +31,13 @@ export function checkWebManifest(manifest: AssetManifest): void {
 export function webPublicAssets(): Plugin {
   return {
     name: 'empire-web-public-assets',
-    apply: 'build',
+    configureServer(server) {
+      server.middlewares.use((req, _res, next) => {
+        const file = sharedInterfaceFile(req.url ?? '');
+        if (file) req.url = '/@fs/' + file.replaceAll('\\', '/');
+        next();
+      });
+    },
     config: () => ({ build: { copyPublicDir: false } }),
     generateBundle({ dir }, _bundle, isWrite) {
       const { publicDir } = this.environment.config;
@@ -32,6 +48,7 @@ export function webPublicAssets(): Plugin {
         recursive: true,
         filter: file => isWebPublicAsset(path.relative(publicDir, file)),
       });
+      cpSync(shared, dir, { recursive: true });
       // Check the exact manifest that shipped, even when Blender is publishing concurrently.
       const manifest = readFileSync(path.join(dir, 'assets/manifest.json'), 'utf8');
       checkWebManifest(AssetManifestSchema.parse(JSON.parse(manifest)));

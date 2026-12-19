@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { inheritedLease, JobQueue } from '../job-lock/queue.mjs';
 
 const familyId = /^[a-zA-Z0-9_][a-zA-Z0-9_-]*\/[0-9a-f]{16}$/;
-const nonstandard = /^--(?:release|profile|target|tests?|all-targets|benches?|examples?|bench|doc|features|all-features|no-default-features)(?:=|$)|^-r$|^-F/;
+const nonstandard = /^--(?:release|profile|target|test|all-targets|benches?|examples?|bench|doc|features|all-features|no-default-features)(?:=|$)|^-r$|^-F/;
 const otherProfile = /^--(?:release|profile|target)(?:=|$)|^-r$/;
 const targetSelection = /^--(?:lib|bins?|tests?|all-targets|bench(?:es)?|examples?|doc|features|all-features|no-default-features|exclude)(?:=|$)|^-F/;
 
@@ -65,10 +65,14 @@ function workloadSlot(action, args, tree, members) {
   if (args.includes('--workspace') || args.includes('--all')) root = '@workspace';
   // A combined package selection can unify different features than either package alone.
   if (packages.length) root = packages.length === 1 && members.has(packages[0]) ? packages[0] : '@selection';
-  return action + ':' + root + (args.some(arg => targetSelection.test(arg)) ? ':selected' : '');
+  // The daily core tests and the optimized gate must not evict each other.
+  // One bounded variant, not a cache slot for every possible --config string.
+  const quick = action === 'test' && args.includes('profile.test.package.empire-sim.opt-level=0');
+  return action + ':' + root + (args.some(arg => targetSelection.test(arg)) ? ':selected' : '') + (quick ? ':quick' : '');
 }
 
 async function checkGraph(action, args, tree, target, trace) {
+  const testCheck = action === 'check' && args.includes('--tests');
   const families = new Set();
   const profile = join(target, 'debug');
   const members = new Set(), promotions = [], buckets = new Map();
@@ -77,7 +81,7 @@ async function checkGraph(action, args, tree, target, trace) {
     const event = JSON.parse(line);
     let files;
     if (event.reason === 'compiler-artifact') {
-      if (action === 'check' && event.profile.test) return;
+      if (action === 'check' && event.profile.test && !testCheck) return;
       files = event.filenames;
       const member = /^crates\/([^/]+)\/Cargo\.toml$/i.exec(relative(tree, event.manifest_path).replaceAll('\\', '/'));
       if (member && (action !== 'check' || (!event.executable && files.some(file => file.endsWith('.rmeta'))))) {
@@ -104,7 +108,10 @@ async function checkGraph(action, args, tree, target, trace) {
   if (!members.size) return;
   const promoted = await Promise.all(promotions.map(([event, path]) => promotedFamily(profile, event, path, buckets)));
   for (const id of promoted) families.add(id);
-  const slot = action === 'check' ? (desktop ? 'desktop' : 'focused') : workloadSlot(action, args, tree, members);
+  // --tests may contain *only* test metadata. Keep it beside, not instead
+  // of, normal check metadata and executable tests for this package.
+  const slot = action === 'check' && !testCheck
+    ? (desktop ? 'desktop' : 'focused') : workloadSlot(action, args, tree, members);
   return { slot, families: [...families].sort() };
 }
 
@@ -168,7 +175,7 @@ export async function beginCheckTrace(action, args, target, tree) {
           const receipt = current?.inputs === inputs ? current : { tree, inputs, desktop: [], focused: [], workloads: {} };
           // Test/Clippy graphs belong to the requesting root, not each dependency:
           // testing host and testing sim can need different variants of the same sim library.
-          const store = kind === 'check' ? receipt : receipt.workloads;
+          const store = ['desktop', 'focused'].includes(graph.slot) ? receipt : receipt.workloads;
           const units = graph.slot === 'focused' ? mergeFocused(receipt.focused, graph.families) : graph.families;
           if (store[graph.slot]?.join('\n') === units.join('\n')) return;
           store[graph.slot] = units;

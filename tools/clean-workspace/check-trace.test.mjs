@@ -64,4 +64,26 @@ test('test and Clippy retain the latest complete graph per worktree and requeste
   const { tree: owner, inputs } = JSON.parse(await readFile(receiptPath, 'utf8'));
   await writeFile(receiptPath, JSON.stringify({ tree: owner, inputs, desktop: [shared], focused: [] }));
   assert.deepEqual(await selected(), new Set([shared, artSim]));
+
+  const testMeta = n => {
+    const event = artifact(tree, unit('sim', n));
+    event.profile.test = true;
+    return event;
+  };
+  await publish(tree, 'check', 'sim', [testMeta(12)], true, ['--tests']);
+  await publish(tree, 'check', 'sim', [testMeta(13)], false, ['--tests']);
+  assert.deepEqual(await selected(), new Set([shared, artSim, unit('sim', 12)]));
+  await publish(tree, 'check', 'sim', [testMeta(14)], true, ['--tests']);
+  const next = JSON.parse(await readFile(receiptPath, 'utf8'));
+  assert.deepEqual(next.workloads['check:sim:selected'], [unit('sim', 14)]);
+  assert.deepEqual(await selected(), new Set([shared, artSim, unit('sim', 14)]));
+  const quick = ['--config', 'profile.test.package.empire-sim.opt-level=0'];
+  await publish(tree, 'test', 'sim', [artifact(tree, unit('sim', 15), 'lib', true)]);
+  for (const id of [16, 17]) {
+    await publish(tree, 'test', 'sim', [artifact(tree, unit('sim', id), 'lib', true)], true, quick);
+  }
+  assert.deepEqual(await selected(), new Set([shared, artSim, unit('sim', 14), unit('sim', 15), unit('sim', 17)]));
+  for (const flag of ['--test', '--target', '--release', '--all-targets']) {
+    assert.equal(await beginCheckTrace('check', ['check', '--tests', flag], target, tree), undefined);
+  }
 });

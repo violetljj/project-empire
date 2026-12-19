@@ -154,7 +154,7 @@ def previous_frames(reference, vertices, fps, bindings, clip_lengths):
     return meta, decode_positions(unpack("positions.png", 3), low, high - low), unpack("normals.png", 2)
 
 
-def run(source_path, destination, fps, make_preview, *, reference=None):
+def run(source_path, destination, fps, make_preview, *, reference=None, source_factory=BlenderSource):
     model = source_path.stem
     with tempfile.TemporaryDirectory(prefix="empire-vat-") as tmp:
         tmp = Path(tmp)
@@ -162,7 +162,7 @@ def run(source_path, destination, fps, make_preview, *, reference=None):
         vertices, clip_lengths, bindings, fingerprint = annotate_glb(source_path, marked)
         order = [name for name in ACTIONS if name in clip_lengths]
         order.extend(sorted(name for name in clip_lengths if name not in ACTIONS))
-        source = BlenderSource(marked, vertices, fps)
+        source = source_factory(marked, vertices, fps)
         history = None
         if reference is not None:
             if make_preview:
@@ -242,8 +242,13 @@ def run(source_path, destination, fps, make_preview, *, reference=None):
         metadata = tmp / "vat.json"
         metadata.write_text(json.dumps(report, indent=2, allow_nan=False) + "\n", encoding="utf-8")
         destination.mkdir(parents=True, exist_ok=True)
-        for artifact in [*outputs, metadata]:
-            shutil.copy2(artifact, destination / artifact.name)
+        # A generated payload can share its NTFS file with another checkout.
+        # Replace this directory entry; never truncate the other's image.
+        with tempfile.TemporaryDirectory(dir=destination, prefix=".publish-") as stage:
+            for artifact in [*outputs, metadata]:
+                fresh = Path(stage) / artifact.name
+                shutil.copy2(artifact, fresh)
+                fresh.replace(destination / artifact.name)
     print(json.dumps({key: report[key] for key in (
         "assetId", "vertices", "frames", "textureBytes", "maxBakedPositionErrorMm",
         "maxMidpointPositionErrorMm", "maxBakedNormalErrorDegrees", "maxMidpointNormalErrorDegrees",
