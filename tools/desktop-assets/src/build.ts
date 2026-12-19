@@ -4,10 +4,11 @@ import { queueJob } from '../../job-lock/run.mjs';
 import { selectAssets } from '../../../packages/assets-gen/src/asset-catalogue.js';
 import { assetsDir } from '../../../packages/assets-gen/src/blender-runtime.js';
 import { buildBrowserAssets } from '../../../packages/assets-gen/src/build-assets.js';
-import { desktopAdditionalModels } from '../../../packages/assets-gen/src/desktop-models.js';
+import { blackwoodInteriors, desktopAdditionalModels } from '../../../packages/assets-gen/src/desktop-models.js';
 import { readDesktopVerticalModels } from '../../../packages/assets-gen/src/model-manifests.js';
 import { repo } from './paths.js';
 import { wardModels } from './ward.js';
+import { desktopModelSource } from './legacy-inputs.js';
 
 const argv = process.argv.slice(2);
 const { values } = parseArgs({
@@ -21,7 +22,7 @@ const vertical = terms.filter(term => term.startsWith('v2_'));
 const wardIds = new Set(wardModels.map(model => model.id));
 const legacy = terms.filter(term => !term.startsWith('v2_') && !wardIds.has(term));
 const buildAll = terms.length === 0;
-const standaloneAtlases = new Set(desktopAdditionalModels.map(model => model.id));
+const nativeModels = new Set(desktopAdditionalModels.map(model => model.id));
 const legacyArgs = [
   ...(values.list ? ['--list'] : []),
   ...(values['skip-previews'] ? ['--skip-previews'] : []),
@@ -52,7 +53,7 @@ async function build() {
       const { v2BuildingSpecs } = await import('./build-v2.js');
       const known = new Set([
         ...[...v2BuildingSpecs(), ...readDesktopVerticalModels(assetsDir)].map(entry => entry.id),
-        ...desktopAdditionalModels.map(entry => entry.id),
+        ...desktopAdditionalModels.map(entry => entry.id), ...blackwoodInteriors.map(entry => entry.id),
       ]);
       for (const id of [...known].sort()) if (buildAll || vertical.includes(id)) console.log(`${id} · Blackwood v2`);
     }
@@ -66,14 +67,24 @@ async function build() {
   }
   if (generation.status === 'rejected') throw generation.reason;
   if (pipeline.status === 'rejected') throw pipeline.reason;
-  const standaloneOnly = !buildAll && terms.every(id => standaloneAtlases.has(id) || wardIds.has(id));
+  // Wildlife and early towers can retain a browser manifest ID after a
+  // desktop GLB supersedes it. Use the converter's actual source lookup
+  // so a targeted bake does not republish a different root manifest.
+  const standaloneOnly = !buildAll && !legacy.length &&
+    vertical.every(id => nativeModels.has(id) || desktopModelSource(`models/v2/${id}.glb`));
   const verticalModels = standaloneOnly && values['skip-previews'] ? [] : readDesktopVerticalModels(assetsDir)
     .filter(entry => buildAll || vertical.includes(entry.id));
   const files = [
     ...(buildAll || legacy.length ? selectAssets(legacy).recipes.map(recipe => recipe.model.url) : []),
     ...verticalModels.map(entry => entry.url),
   ].map(url => url.slice('/assets/'.length));
-  files.push(...desktopAdditionalModels.filter(entry => buildAll || vertical.includes(entry.id)).map(entry => entry.file));
+  // Interior meshes are generated alongside the browser trees but must not
+  // appear as extra species/variants in the browser manifest.
+  files.push(...[...desktopAdditionalModels, ...blackwoodInteriors]
+    .filter(entry => buildAll || vertical.includes(entry.id)).map(entry => entry.file));
+  if (standaloneOnly && values['skip-previews']) {
+    files.push(...vertical.filter(id => !nativeModels.has(id)).map(id => `models/v2/${id}.glb`));
+  }
   // These packed assets already carry all of their materials.
   files.push(...wardModels.filter(entry => buildAll || terms.includes(entry.id)).map(entry => entry.file));
   // Blender is the explicit editable-source workflow. Do not replace this run's

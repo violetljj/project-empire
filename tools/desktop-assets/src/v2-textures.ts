@@ -156,7 +156,7 @@ export async function syncV2Textures(
     models.set(file, { images: await readModelTextures(io, join(target, file), sources), auxiliary });
   }
   const report = await syncTexturePairs(target, [...sources.values()], force);
-  const tree = /^models\/v2\/v2_(pine|oak|birch)_tree(?:_v[23])?(?:_lod1)?\.glb$/;
+  const tree = /^models\/v2\/v2_(?:(?:pine|oak|birch|palm|sakura)_tree|bamboo_grove)(?:_v[23])?(?:_lod1)?\.glb$/;
   const canopyPairs = new Map<string, Awaited<ReturnType<typeof readableCanopyPair>>>();
   for (const [file, model] of models) {
     if (!tree.test(file)) continue;

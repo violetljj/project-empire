@@ -239,9 +239,24 @@ const staticSource = (id: string) => ({
 export const desktopObjectiveModels = ['v2_sacred_site', 'v2_relic'].map(staticSource);
 // These are scenery, not units with VAT or inputs to the objective generator.
 export const desktopCargoModels = ['v2_cargo_logs', 'v2_cargo_stone', 'v2_cargo_wheat'].map(staticSource);
+// Harvestable trees, not decorative ground props. The native canopy switches
+// a particular pose between two meshes when a woodcutter opens the stand.
+function treePairs(speciesNames: readonly string[], folder: string) {
+  return speciesNames.flatMap(species =>
+    ['', '_v2', '_v3'].flatMap(pose => ['', '_lod1'].map(level => {
+      const id = `v2_${species}${pose}${level}`;
+      return { id, species, file: `models/v2/${id}.glb`, source: resolve(folder, `${id}.glb`) };
+    })));
+}
+// Both levels of the original three species remain pinned inputs. Don't add
+// them to desktopAdditionalModels: ordinary deployments should read the OIDs.
+const sharedAssets = process.env.EMPIRE_ASSET_ROOT || fileURLToPath(new URL('../../client/public/assets/', import.meta.url));
+export const blackwoodTrees = treePairs(['oak_tree', 'birch_tree', 'pine_tree'], resolve(sharedAssets, 'models/v2'));
+export const blackwoodInteriors = blackwoodTrees.filter(model => model.id.endsWith('_lod1'));
+export const desktopGroves = treePairs(['palm_tree', 'bamboo_grove', 'sakura_tree'], resolve(authoringRoot, 'groves'));
 export const desktopAdditionalModels = [
   ...desktopRegimentModels, ...desktopArmyModels, ...secondPairUnitModels, ...thirdPairPilotUnits, ...fourthPairUnitModels,
-  ...desktopBuildingFiles, ...desktopTerrainModels, ...desktopObjectiveModels, ...desktopCargoModels, ...desktopShipFiles,
+  ...desktopBuildingFiles, ...desktopTerrainModels, ...desktopObjectiveModels, ...desktopCargoModels, ...desktopGroves, ...desktopShipFiles,
 ];
 
 export function authoredDesktopModel(file: string) {
@@ -252,5 +267,6 @@ export function authoredDesktopModel(file: string) {
 export function authoredDesktopSource(file: string) {
   return authoredDesktopModel(file) ?? desktopTerrainModels.find(entry => entry.file === file)
     ?? desktopObjectiveModels.find(entry => entry.file === file)
+    ?? desktopGroves.find(entry => entry.file === file)
     ?? desktopCargoModels.find(entry => entry.file === file);
 }

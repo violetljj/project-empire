@@ -193,13 +193,14 @@ async function validateSelection(values) {
   let result = 0;
   // An empty model filter means "all" to the original validators.
   if (!values.only || modelIds.size) {
-    const { desktopAdditionalModels } = await import('../src/desktop-models.ts');
+    const { blackwoodInteriors, desktopAdditionalModels } = await import('../src/desktop-models.ts');
     const { validateTerrainProps } = await import('./terrain-props.mjs');
+    const { validateGroves } = await import('./groves.mjs');
     const modelArgs = values.only ? ['--only', [...modelIds].join(',')] : [];
     if (values.quiet) modelArgs.push('--quiet');
-    result = Math.max(await runValidator(modelArgs, undefined, desktopAdditionalModels, values.only ? checkDesktop : undefined),
+    result = Math.max(await runValidator(modelArgs, undefined, [...desktopAdditionalModels, ...blackwoodInteriors], values.only ? checkDesktop : undefined),
       await validateVats(modelIds, values.quiet), await validateBuildingAtlases(modelIds, values.quiet),
-      await validateTerrainProps(modelIds, values.quiet));
+      await validateTerrainProps(modelIds, values.quiet), await validateGroves(modelIds, values.quiet));
   }
   if (ward.length) {
     const args = ['--only', ward.map(entry => entry.id).join(',')];

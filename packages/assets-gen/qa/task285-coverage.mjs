@@ -62,7 +62,7 @@ const registered = new Set([...desktopAdditionalModels.map(x => x.id), ...deskto
 const author = 'packages/assets-gen/blender/v2/authoring';
 function sourceInventory(tree) {
   const modelFiles = new Map();
-  for (const dir of [author + '/building-atlases', author + '/desktop', author + '/terrain-props', 'packages/client/public/assets/models/v2']) {
+  for (const dir of [author + '/building-atlases', author + '/desktop', author + '/terrain-props', author + '/groves', 'packages/client/public/assets/models/v2']) {
     for (const entry of list(join(tree, dir))) if (entry.name.endsWith('.glb') && entry.isFile()) {
       const id = basename(entry.name, '.glb');
       if (!modelFiles.has(id)) modelFiles.set(id, dir + '/' + entry.name);
@@ -131,7 +131,7 @@ function look(def, style, files, entityId = 0) {
   if (files.has(vat(stem(key)))) return baked('neutral-vat', stem(key));
   let id = stem(key, style), category = key === def.id ? 'own-static' : 'content-static';
   const variant = base => stem(base) + (entityId % 3 ? '_v' + (entityId % 3 + 1) : '');
-  if (key === 'pine_tree') id = variant(key);
+  if (key === 'pine_tree' || (['palm_tree', 'sakura_tree', 'bamboo_grove'].includes(key) && files.has(glb(variant(key))))) id = variant(key);
   else if (['oak_tree', 'palm_tree', 'sakura_tree', 'bamboo_grove'].includes(key)) id = variant(entityId % 4 === 0 ? 'birch_tree' : 'oak_tree');
   else if (['gold_mine', 'stone_mine', 'berry_bush', 'rich_gold_mine', 'rich_stone_mine'].includes(key)) id = stem(key.replace(/^rich_/, ''));
   else if (['trade_cart', 'steppe_camp_wagon'].includes(key)) {
@@ -255,8 +255,26 @@ const standard = read('crates/empire-sim/src/mapgen/resources.rs').match(/const 
 const startResources = sorted([...standard.matchAll(/patch\("([^"]+)"/g)].flatMap(m => m[1] === 'wood' ? ['oak_tree', 'pine_tree'] : [m[1]]));
 const propSource = read('crates/empire-render/src/battlefield/terrain_props.rs');
 const propKeys = new Map([...propSource.matchAll(/Prop::(\w+) => "([^"]+)"/g)].map(m => m.slice(1, 3)));
-function propsForMap(id) {
-  const match = propSource.split('match field.document.template_id.as_str()')[1].split('_ => return')[0];
+function propsForMap({ id, regions, lines }) {
+  const legacy = propSource.split('match field.document.template_id.as_str()')[1];
+  if (!legacy) {
+    // The current renderer also dispatches on landforms, not just the
+    // biome's name. These are candidates, not proof of a spawn at any seed.
+    const shapes = new Set([...regions, ...lines].map(part => part.kind));
+    const props = new Set();
+    const authored = propSource.match(/let authored = matches!\(biome,([^;]+)\);/)?.[1];
+    if (!authored) throw new Error('Unrecognized terrain_props::spawn dispatch');
+    if (authored.includes('"' + id + '"')) {
+      props.add('EdgeShrub').add('TallGrass');
+      if (shapes.has('plateau') || shapes.has('ridge')) props.add('Rock').add('Cliff');
+    }
+    if (shapes.has('lake') || shapes.has('river')) {
+      props.add('Reed').add('Pebbles').add('Rock').add('Cliff').add('EdgeShrub').add('TallGrass');
+    }
+    if (id === 'golden_basin_highlands') props.add('GoldVein');
+    return sorted([...props].map(key => propKeys.get(key)));
+  }
+  const match = legacy.split('_ => return')[0];
   const arms = [...match.matchAll(/"(\w+)" => (?:\{([^}]+)\}|([^,]+)),?/g)];
   const arm = arms.find(m => m[1] === id);
   const groups = [...(arm?.[2] ?? arm?.[3] ?? '').matchAll(/ground\.(\w+)\(\)/g)].map(m => m[1]);
@@ -271,7 +289,7 @@ for (const map of BASE_MAP_SKELETONS) {
     if (!routes.has(item.defId)) routes.set(item.defId, []);
     routes.get(item.defId).push('site:' + site.id);
   }
-  const props = propsForMap(map.id).flatMap(key => ['', '_v2', '_v3'].map(suffix => {
+  const props = propsForMap(map).flatMap(key => ['', '_v2', '_v3'].map(suffix => {
     const id = stem(key) + suffix;
     const target = asset(id);
     return { id, target, live: live.has(glb(id)) ? glb(id) : glb(stem(key)), fallbackAvailable: live.has(glb(stem(key))) };
