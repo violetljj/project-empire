@@ -5,6 +5,7 @@ use super::super::{army::threatened_town, road::guardable, tagged};
 use super::{
     Intent, Personality, PlayerView, Route, Strategy, hostile, own_power, race, rival_seat,
 };
+use empire_contracts::generated::AgeId;
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -14,6 +15,25 @@ pub(in super::super) enum Operation {
     Interrupt,
     Bank,
     Breach,
+}
+
+impl Intent {
+    /// Claim flags with the starting force, not the town's first supply of
+    /// timber. The economy and local defence still run their normal queues.
+    /// A slow age-up must not lock the army out of recruiting indefinitely.
+    pub(in super::super) fn can_fund_campaign(
+        self,
+        view: &PlayerView,
+        policy: Personality,
+    ) -> bool {
+        self.operation.is_none()
+            || view.tick >= policy.mobilize_ticks
+            || matches!(view.age, AgeId::Castle | AgeId::Imperial)
+            || self.intercept
+                && race(view).is_some_and(|(left, id, _)| {
+                    id != view.player_id && left <= (2 * 60 * super::SIM_TPS) as i32
+                })
+    }
 }
 
 impl Strategy {
@@ -135,6 +155,23 @@ impl Strategy {
 mod tests {
     use super::super::super::{Profiles, objective_tests::district_scene};
     use super::*;
+
+    #[test]
+    fn taking_an_early_flag_does_not_unlock_a_second_recruitment_queue() {
+        let mut view = district_scene().world().desktop_player_view(0).unwrap();
+        let policy = Profiles::default().for_civilization(&view.civ_id);
+        view.age = AgeId::Feudal;
+        view.tick = policy.mobilize_ticks - 1;
+        let mut order = Intent::default();
+        assert!(order.can_fund_campaign(&view, policy));
+        order.operation = Some(Operation::Secure);
+        assert!(!order.can_fund_campaign(&view, policy));
+        view.tick += 1;
+        assert!(order.can_fund_campaign(&view, policy));
+        view.tick = 0;
+        view.age = AgeId::Castle;
+        assert!(order.can_fund_campaign(&view, policy));
+    }
 
     #[test]
     fn a_real_road_changes_the_plan_but_a_half_occupation_does_not() {

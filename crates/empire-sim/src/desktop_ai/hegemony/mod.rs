@@ -334,6 +334,7 @@ pub(super) fn decide(
     if ready.economy
         && (safe_to_spend || intent.intercept)
         && view.tick >= hegemony.next_economic_order
+        && intent.can_fund_campaign(view, policy)
     {
         hegemony.next_economic_order = view.tick.saturating_add(120);
         if intent.is_stockpiling() || trade_priority || public_trade {
