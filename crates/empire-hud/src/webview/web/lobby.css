@@ -4,8 +4,10 @@
 *::after { box-sizing: border-box; }
 html, body { width: 100%; height: 100%; margin: 0; overflow: hidden; color-scheme: dark; }
 body {
-  background: var(--night); color: var(--ink); font: 400 var(--fs-md)/1.45 var(--font-sans);
-  font-variant-numeric: lining-nums tabular-nums; text-shadow: var(--shadow-text);
+  --font-sans: "Noto Sans SC", var(--system-sans);
+  --font-number: "Segoe UI", var(--font-sans);
+  background: var(--night); color: var(--ink); font: 500 var(--fs-md)/1.45 var(--font-sans);
+  font-variant-numeric: lining-nums tabular-nums; text-shadow: var(--sheet-shadow);
 }
 h1, h2, p { margin: 0; }
 body, button { user-select: none; }
@@ -21,7 +23,7 @@ svg { display: block; }
 
 #table {
   --edge: clamp(30px, 4.6vw, 120px);
-  --roll: clamp(326px, 28vw, 504px);
+  --roll: clamp(340px, 28.5vw, 516px);
   --gutter: clamp(32px, 6vw, 200px);
   position: fixed; inset: 0; isolation: isolate;
   display: grid; grid-template-columns: minmax(0, 1fr) var(--roll); column-gap: var(--gutter);
@@ -35,10 +37,10 @@ svg { display: block; }
 .plates::after {
   content: "";
   background:
-    linear-gradient(to bottom, rgb(var(--night-rgb) / .42), transparent 23%),
-    linear-gradient(to top, rgb(var(--night-rgb) / .56), rgb(var(--night-rgb) / .45) 15%, transparent 43%),
-    linear-gradient(to left, rgb(var(--night-rgb) / .54), rgb(var(--night-rgb) / .39) 24%, transparent 49%),
-    radial-gradient(ellipse 49% 60% at 0 75%, rgb(var(--night-rgb) / .46), transparent);
+    linear-gradient(to bottom, rgb(var(--night-rgb) / .49), transparent 22%),
+    linear-gradient(to top, var(--sheet-wash), rgb(from var(--sheet-wash) r g b / .83) 16%, transparent 52%),
+    linear-gradient(to left, rgb(from var(--sheet-wash) r g b / .89), rgb(from var(--sheet-wash) r g b / .69) 26%, transparent 48%),
+    radial-gradient(ellipse 49% 52% at 0 70%, rgb(var(--night-rgb) / .66), transparent);
 }
 
 /* A high, quiet horizon with a single active mode. */
@@ -61,19 +63,28 @@ svg { display: block; }
 /* The map, not the buttons, changes under inspection. Leave room for its scale. */
 .field { grid-area: 2 / 1; align-self: end; position: relative; margin-bottom: clamp(36px, 6.5vh, 98px); }
 #map-name {
-  font-size: clamp(calc(var(--fs-xl) * 2), min(5.2vw, 8.2vh), calc(var(--fs-xl) * 4));
-  font-weight: 500; letter-spacing: .13em; line-height: 1.25; margin-left: -.055em;
+  font-size: clamp(calc(var(--fs-xl) * 2), min(4.3vw, 7.3vh), calc(var(--fs-xl) * 4));
+  font-weight: 600; letter-spacing: .11em; line-height: 1.25; margin-left: -.055em;
 }
 #map-name.arrive { animation: arrive .2s ease-out; }
 @keyframes arrive { from { opacity: .35; } }
 #map-question {
-  position: absolute; left: 0; bottom: calc(100% + 1em); width: min(100%, 29em);
-  text-wrap: balance; line-height: 1.65; letter-spacing: .05em;
+  position: absolute; top: 100%; pointer-events: none; color: var(--muted); font-size: var(--fs-md);
+  letter-spacing: .04em; text-wrap: balance;
 }
-.meridian {
-  width: clamp(232px, 21vw, 400px); margin: .45em 0 .25em;
-  color: var(--brass); mask-image: linear-gradient(to right, var(--night) 52%, transparent);
+.map-scale, #forecast { display: flex; align-items: center; gap: 15px; }
+.map-scale {
+  font: 600 var(--fs-lg)/1.3 var(--font-number); letter-spacing: .06em;
+  color: var(--gold); margin-bottom: .65em;
 }
+.map-scale::before {
+  content: ""; order: 1; width: 6em; height: 1px;
+  background: linear-gradient(90deg, var(--brass), transparent);
+}
+#map-preview { display: none; font-size: var(--fs-md); }
+.surveying #map-preview { display: block; }
+.field-note { margin-top: 1.1vh; }
+#forecast { min-height: 40px; letter-spacing: .08em; }
 .sizes { display: flex; gap: clamp(24px, 2.3vw, 40px); }
 .size {
   position: relative; min-height: 40px; display: flex; align-items: center; gap: .8em;
@@ -86,13 +97,7 @@ svg { display: block; }
 .size[aria-checked="true"] { color: var(--ink); }
 .size[aria-checked="true"]::before { color: var(--gold); background-color: currentColor; }
 .size:is(:hover, :focus-visible) { color: var(--gold); }
-.size-note {
-  position: absolute; top: 100%; left: 0; width: 100%; white-space: nowrap;
-  font: 500 var(--fs-sm)/1.4 var(--font-number); letter-spacing: .04em; color: var(--muted);
-}
-#map-question, .size-note, .toggle-note, .banner-mark { pointer-events: none; opacity: 0; transition: opacity .14s; }
-.surveying :is(#map-question, .size-note),
-.size:is(:hover, :focus-visible) .size-note,
+.toggle-note, .banner-mark { pointer-events: none; opacity: 0; transition: opacity .14s; }
 .toggle:is(:hover, :focus-visible) .toggle-note,
 .banner-civ:is(:hover, :focus-visible) .banner-mark { opacity: 1; }
 
@@ -110,12 +115,12 @@ svg { display: block; }
 }
 .atlas-map { display: grid; align-items: end; position: relative; color: var(--muted); }
 .map-frame {
-  position: absolute; inset: 0 0 35px; opacity: .62; transition: opacity .15s;
-  mask-image: linear-gradient(to right, transparent, var(--night) 12% 88%, transparent),
-    linear-gradient(transparent, var(--night) 22% 72%, transparent);
-  mask-composite: intersect;
+  position: absolute; inset: -6px 4px 35px; opacity: .68; transition: opacity .15s;
+  mask-image: linear-gradient(transparent 0%, var(--night) 23% 70%, transparent 100%);
+  overflow: hidden;
 }
-.map-frame img { width: 100%; height: 100%; display: block; object-fit: cover; }
+.map-frame img { width: 100%; height: 100%; display: block; object-fit: cover; transition: transform .3s ease; }
+.atlas-map:is(:hover, :focus-visible) img { transform: scale(1.07); }
 .map-label { line-height: 1.3; letter-spacing: .08em; white-space: nowrap; }
 .atlas-map::before, .atlas-map::after { content: ""; position: absolute; bottom: 35px; left: 50%; }
 .atlas-map::before { width: 1px; height: 7px; transform: translate(-50%, 3px); background: currentColor; }
@@ -132,26 +137,19 @@ svg { display: block; }
 /* Seed and match rules occupy the same baseline above the order to march. */
 .terms, .seed, .toggle { display: flex; align-items: center; white-space: nowrap; }
 .terms { grid-area: 1 / 2; justify-content: space-between; font-size: var(--fs-sm); }
-.seed { gap: 6px; color: var(--muted); }
+.seed { position: relative; gap: 6px; color: var(--muted); }
+#seed-note { position: absolute; bottom: calc(100% + 7px); color: var(--gold); }
+#seed[aria-invalid=true] { border-color: var(--alert); }
 #seed {
   width: 10.25ch; border-bottom: 1px solid var(--line); color: var(--ink);
-  font: 500 var(--fs-md)/1.8 var(--font-number); text-align: center;
+  font: 600 var(--fs-md)/1.8 var(--font-number); text-align: center;
 }
 #seed:focus { border-color: var(--gold); }
 #reroll { display: grid; place-items: center; width: 32px; height: 34px; color: var(--ink); }
 #reroll svg { width: 22px; transform: rotate(-12deg); transition: transform .28s ease-out; }
 #reroll.rolled svg { transform: rotate(78deg); }
 .toggle { gap: .7em; position: relative; height: 100%; }
-.toggle-track {
-  position: relative; width: 32px; height: 7px; color: var(--muted);
-  border-inline: 1px solid currentColor; background: linear-gradient(currentColor, currentColor) center / 100% 1px no-repeat;
-}
-.toggle-track::before {
-  content: ""; position: absolute; top: -1px; left: 3px; width: 9px; height: 9px;
-  background: currentColor; transform: rotate(45deg); transition: transform .18s ease-out;
-}
-.toggle[aria-checked="true"] .toggle-track, .toggle:is(:hover, :focus-visible) { color: var(--gold); }
-.toggle[aria-checked="true"] .toggle-track::before { transform: translateX(15px) rotate(45deg); }
+.toggle:is(:hover, :focus-visible) { color: var(--gold); }
 .toggle-note {
   position: absolute; right: 0; bottom: calc(100% + 5px); color: var(--ink);
   font-size: var(--fs-sm); letter-spacing: .04em;
@@ -159,7 +157,8 @@ svg { display: block; }
 .go { grid-area: 2 / 2; }
 .start {
   position: relative; display: flex; align-items: center; justify-content: space-between;
-  width: 100%; height: 100%; padding-right: 8px; color: var(--ink);
+  width: 100%; height: 100%; padding: 0 18px; color: var(--gold);
+  background: linear-gradient(to right, rgb(var(--brass-rgb) / .14), transparent);
   font-size: var(--fs-xl); font-weight: 600; letter-spacing: .36em;
 }
 .start::before {
@@ -167,7 +166,7 @@ svg { display: block; }
   background: linear-gradient(to right, var(--brass), var(--line) 67%, transparent);
 }
 .start svg { width: 42%; color: var(--gold); transition: transform .18s ease-out; }
-.start:enabled:is(:hover, :focus-visible) { color: var(--gold); }
+.start:enabled:is(:hover, :focus-visible) { color: var(--ink); background-color: rgb(var(--brass-rgb) / .12); }
 .start:enabled:is(:hover, :focus-visible) svg { transform: translateX(7px); }
 .start:disabled { color: var(--muted); cursor: wait; }
 #pending-notice {
@@ -175,12 +174,15 @@ svg { display: block; }
 }
 
 @media (min-width: 1350px) {
-  .size, .map-label, #map-question { font-size: var(--fs-lg); }
-  .terms, .size-note { font-size: var(--fs-md); }
+  .size, .map-label, #forecast { font-size: var(--fs-lg); }
 }
 @media (max-width: 1100px), (max-height: 680px) {
   #table { --edge: 3.8vw; --gutter: 4.2vw; }
   .modes { gap: 24px; }
+}
+@media (min-width: 1140px) {
+  .terms { font-size: var(--fs-md); }
+  #seed { font-size: var(--fs-lg); width: 8.4ch; }
 }
 @media (max-width: 920px) {
   #table { --edge: 3vw; --roll: 307px; --gutter: 3vw; }

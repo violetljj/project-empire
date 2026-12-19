@@ -13,7 +13,7 @@
   background: radial-gradient(circle at 64% 32%, transparent 46%, var(--cool) 49%);
 }
 
-#realm-sheet .rl-intro {
+.rl-intro {
   display: flex; align-items: center; gap: 12px; margin: 8px 4px 0;
   padding: 10px 0 16px; color: var(--muted); line-height: 1.65; text-wrap: balance;
   background: var(--rule) bottom / 100% 1px no-repeat;
@@ -27,15 +27,20 @@
 #realm-sheet .rl-single, .rl-levy {
   display: flex; align-items: center; justify-content: space-between; width: 100%; min-height: 37px;
 }
-#realm-sheet .rl-single { color: var(--muted); }
-.rl-levy { margin-top: 11px; padding-top: 9px; background: var(--hairline) top / 100% 1px no-repeat; }
+#realm-sheet .sheet-scroll .rl-single { color: var(--muted); margin-bottom: 12px; }
+.rl-single span:first-child { font-size: var(--fs-lg); font-weight: 550; color: var(--ink); }
+.rl-single:is(:hover,:focus-visible) span:first-child, .rl-single span + span b { color: var(--gold); }
+.rl-levy { margin-top: 5px; padding-top: 14px; background: var(--hairline) top / 100% 1px no-repeat; }
+.rl-levy > span, .rl-head h3:has(.hud-svg) { display: inline-flex; align-items: center; gap: 9px; }
+.rl-levy .hud-svg, .rl-head h3 .hud-svg { width: 23px; height: 23px; color: var(--ink); }
+.rl-levy b { color: var(--ink); font-size: var(--fs-lg); }
 .rl-sec { padding-block: 16px; }
 .rl-sec + .rl-sec { border-top: 1px solid var(--line); }
 .rl-sec:last-child { padding-bottom: 0; }
 .rl-head { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; margin-bottom: 9px; }
 .rl-head h3 { flex: none; margin: 0; font-size: var(--fs-lg); font-weight: 550; letter-spacing: .08em; }
-.rl-head span, .rl-quiet, .rl-foot, .rl-figure span { color: var(--muted); font-size: var(--fs-md); }
-.rl-head span { text-align: end; }
+.rl-head > span, .rl-quiet, .rl-foot, .rl-figure span { color: var(--muted); font-size: var(--fs-md); }
+.rl-head > span { text-align: end; }
 .rl-head b, .rl-chip b, .rl-quotes b, .rl-contracts b {
   color: var(--gold); font: 600 var(--fs-md)/1.4 var(--font-number);
 }
@@ -93,12 +98,26 @@
 .rl-pips i { width: 5px; height: 3px; background: var(--line); }
 .rl-pips i.on { background: currentColor; }
 .rl-legend li {
-  display: grid; grid-template-columns: 58px minmax(0, 1fr) auto; gap: 6px;
-  align-items: baseline; margin-top: 10px; font-size: var(--fs-md);
+  display: grid; grid-template-columns: 58px minmax(0, 1fr) 88px; gap: 6px;
+  align-items: center; padding-block: 9px 24px; font-size: var(--fs-md);
 }
-.rl-legend b { font-weight: 500; }
-.rl-legend span { color: var(--muted); }
-.rl-legend em { color: var(--ink); text-align: right; }
+.rl-legend b { font-weight: 520; }
+.rl-legend em { color: var(--gold); text-align: right; }
+.rl-recipe { display: flex; }
+.rl-recipe [data-piece] {
+  flex: 1; position: relative; display: grid; place-items: center; height: 40px;
+  color: var(--ink); cursor: help;
+}
+.rl-recipe [data-piece] + [data-piece]::before {
+  content: "+"; position: absolute; left: 0; translate: -50% 0; color: var(--silver);
+}
+.rl-recipe .hud-svg { width: 40px; height: 38px; }
+.rl-recipe small {
+  position: absolute; top: 100%; color: var(--muted); font-size: var(--fs-md);
+  white-space: nowrap; pointer-events: none;
+}
+#realm-sheet:has([data-disclose][aria-expanded=false]) .rl-recipe:not(:hover, :focus-within) small { visibility: hidden; }
+.rl-recipe [data-piece]:is(:hover,:focus-visible), .rl-recipe [data-piece]:is(:hover,:focus-visible) small { color: var(--gold); }
 .rl-chips { display: flex; flex-wrap: wrap; column-gap: 23px; }
 #realm-sheet .rl-chip { display: inline-flex; align-items: baseline; gap: 8px; min-height: 30px; padding: 4px 0; }
 

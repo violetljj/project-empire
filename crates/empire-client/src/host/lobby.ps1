@@ -16,93 +16,250 @@ try {
 
     $dialog = [Windows.Forms.Form]::new()
     $dialog.Text = '代号：帝国 · 局域网联机'
-    $dialog.Font = [Drawing.Font]::new('Microsoft YaHei UI', 10)
+    $dialog.Font = [Drawing.Font]::new('Microsoft YaHei UI', 11)
     $dialog.AutoScaleMode = 'Font'
     $dialog.FormBorderStyle = 'FixedDialog'
     $dialog.StartPosition = 'CenterScreen'
     $dialog.MaximizeBox = $false
     $dialog.MinimizeBox = $false
-    $dialog.ClientSize = [Drawing.Size]::new(480, 647)
+    $dialog.ShowIcon = $false
+    $dialog.ClientSize = [Drawing.Size]::new(644, 548)
 
-    function Add-Control($control, $x, $y, $w, $h, $name) {
+    function Get-Ink($hex) { [Drawing.ColorTranslator]::FromHtml("#$hex") }
+    $night = Get-Ink '17252E'
+    $paper = Get-Ink 'FAF8EE'
+    $silver = Get-Ink 'CAD4D3'
+    $gold = Get-Ink 'FFE0A4'
+    $brass = Get-Ink 'CDAC73'
+    $line = Get-Ink '506065'
+    $fieldInk = Get-Ink '0F1D26'
+    $alert = Get-Ink 'FFA18C'
+    $dialog.BackColor = $night
+    $dialog.ForeColor = $paper
+    $headFont = [Drawing.Font]::new($dialog.Font.FontFamily, 16, [Drawing.FontStyle]::Bold)
+    $groupFont = [Drawing.Font]::new($dialog.Font, [Drawing.FontStyle]::Bold)
+
+    function Add-Control($parent, $control, $x, $y, $w, $h, $caption) {
         $control.SetBounds($x, $y, $w, $h)
-        $control.AccessibleName = $name
-        $dialog.Controls.Add($control)
+        $control.AccessibleName = $caption
+        $parent.Controls.Add($control)
         return $control
     }
-    function Add-Label($text, $x, $y, $w, $h) {
-        $label = Add-Control ([Windows.Forms.Label]::new()) $x $y $w $h $text
+    function Add-Label($parent, $text, $x, $y, $w, $h, $color = $silver) {
+        $label = Add-Control $parent ([Windows.Forms.Label]::new()) $x $y $w $h $text
         $label.Text = $text
+        $label.UseMnemonic = $false
+        $label.AutoEllipsis = $true
+        $label.TextAlign = 'MiddleLeft'
+        $label.ForeColor = $color
         return $label
     }
-    $null = Add-Label '地图' 24 20 415 24
-    $list = Add-Control ([Windows.Forms.ComboBox]::new()) 24 47 432 32 '地图'
-    $list.DropDownStyle = 'DropDownList'
-    foreach ($map in $maps) { $null = $list.Items.Add($map.displayName) }
-    $description = Add-Label '' 24 92 432 46
-    $null = Add-Label '对局席位' 24 146 220 24
-    $null = Add-Label '地图种子' 278 146 178 24
-    $seats = Add-Control ([Windows.Forms.ComboBox]::new()) 24 174 230 32 '对局席位'
-    $seats.DropDownStyle = 'DropDownList'
-    $seed = Add-Control ([Windows.Forms.NumericUpDown]::new()) 278 174 178 32 '地图种子'
-    $seed.Minimum = [long]::MinValue
-    $seed.Maximum = [long]::MaxValue
-    $seed.Value = Get-Random -Maximum ([int]::MaxValue)
-    $close = Add-Control ([Windows.Forms.Button]::new()) 354 589 102 36 '取消'
-    $close.Text = '取消'
-    $close.DialogResult = 'Cancel'
-    $dialog.CancelButton = $close
+    function Add-Group($parent, $text, $y) {
+        $label = Add-Label $parent $text 0 $y 94 28 $gold
+        $label.Font = $groupFont
+        $rule = Add-Control $parent ([Windows.Forms.Panel]::new()) 96 ($y + 14) 476 1 ''
+        $rule.BackColor = $line
+    }
+    function Add-Field($parent, $control, $x, $y, $w, $caption) {
+        $frame = Add-Control $parent ([Windows.Forms.Panel]::new()) $x $y $w 36 $caption
+        $frame.BackColor = $fieldInk
+        $frame.add_Paint({
+            $ink = if ($this.ContainsFocus) { $gold } else { $line }
+            $pen = [Drawing.Pen]::new($ink)
+            try { $_.Graphics.DrawLine($pen, 0, 35, $this.Width, 35) } finally { $pen.Dispose() }
+        })
+        $control.BackColor = $fieldInk
+        $control.ForeColor = $paper
+        $top = 7
+        if ($control -is [Windows.Forms.ComboBox]) {
+            $control.DropDownStyle = 'DropDownList'
+            $control.FlatStyle = 'Popup'
+            $top = 4
+        } else { $control.BorderStyle = 'None' }
+        $control.add_GotFocus({ $this.Parent.Invalidate() })
+        $control.add_LostFocus({ $this.Parent.Invalidate() })
+        $frame.add_Click({ $this.Controls[0].Select() })
+        Add-Control $frame $control 9 $top ($w - 16) 26 $caption
+    }
+    function Add-Action($parent, $text, $x, $y, $primary = $false) {
+        $button = Add-Control $parent ([Windows.Forms.Button]::new()) $x $y 130 38 $text
+        $button.Text = $text
+        $button.FlatStyle = 'Flat'
+        $button.FlatAppearance.BorderColor = $brass
+        $button.ForeColor = $gold
+        $button.FlatAppearance.MouseOverBackColor = Get-Ink '30414A'
+        $button.FlatAppearance.MouseDownBackColor = $line
+        if ($primary) {
+            $button.ForeColor = $night
+            $button.BackColor = $gold
+            $button.FlatAppearance.BorderSize = 0
+            $button.FlatAppearance.MouseOverBackColor = $paper
+            $button.FlatAppearance.MouseDownBackColor = $brass
+            $button.Font = $groupFont
+        }
+        return $button
+    }
 
-    $null = Add-Label '中继地址' 24 228 268 23
-    $null = Add-Label '玩家名' 310 228 146 23
-    $null = Add-Label '房间号' 24 297 160 23
-    $null = Add-Label '选择席位' 200 297 132 23
-    $relay = Add-Control ([Windows.Forms.TextBox]::new()) 24 253 265 30 '中继地址'
-    $relay.Text = 'ws://127.0.0.1:8787/'
-    $name = Add-Control ([Windows.Forms.TextBox]::new()) 310 253 146 30 '玩家名'
+    # Draw the two gilded branches of the field clock at native resolution.
+    $heading = Add-Label $dialog '局域网联机' 0 0 644 76 $paper
+    $heading.Font = $headFont
+    $heading.TextAlign = 'MiddleCenter'
+    $heading.add_Paint({
+        $g = $_.Graphics
+        $g.SmoothingMode = 'AntiAlias'
+        $pen = [Drawing.Pen]::new($brass, 1.2)
+        $brush = [Drawing.SolidBrush]::new($gold)
+        try {
+            foreach ($side in -1,1) {
+                $g.ResetTransform()
+                $g.TranslateTransform(322, 38)
+                $g.ScaleTransform($side, 1)
+                $g.DrawLine($pen, 115, 0, 286, 0)
+                $g.DrawBezier($pen, 67, 13, 83, 6, 91, -2, 94, -16)
+                foreach ($p in @(@(82,1,-65), @(88,-5,-70), @(85,-1,-22), @(78,6,-4))) {
+                    $save = $g.Save()
+                    $g.TranslateTransform($p[0], $p[1])
+                    $g.RotateTransform($p[2])
+                    $g.FillEllipse($brush, 0, -2, 11, 4)
+                    $g.Restore($save)
+                }
+            }
+        } finally { $g.ResetTransform(); $brush.Dispose(); $pen.Dispose() }
+    })
+
+    # Only show the roster after a room exists. Both pages share a status and exit rail.
+    $setup = Add-Control $dialog ([Windows.Forms.Panel]::new()) 36 78 572 388 '联机设置'
+    $room = Add-Control $dialog ([Windows.Forms.Panel]::new()) 36 78 572 388 '房间'
+    $room.Visible = $false
+    $null = Add-Label $setup '玩家名' 0 0 160 24
+    $null = Add-Label $setup '我的席位' 176 0 96 24
+    $null = Add-Label $setup '中继地址' 288 0 284 24
+    $name = Add-Field $setup ([Windows.Forms.TextBox]::new()) 0 30 160 '玩家名'
     $nickname = [Environment]::UserName
     $name.Text = $nickname.Substring(0, [Math]::Min(24, $nickname.Length))
     $name.MaxLength = 24
-    $code = Add-Control ([Windows.Forms.TextBox]::new()) 24 321 152 30 '房间号'
-    $code.CharacterCasing = 'Upper'
-    $code.MaxLength = 12
-    $seat = Add-Control ([Windows.Forms.NumericUpDown]::new()) 200 321 115 30 '选择席位'
+    $seat = Add-Field $setup ([Windows.Forms.NumericUpDown]::new()) 176 30 96 '我的席位'
     $seat.Minimum = 1
     $seat.Maximum = 8
-    $coRule = Add-Control ([Windows.Forms.CheckBox]::new()) 333 317 124 32 '允许共管'
-    $coRule.Text = '允许共管'
+    $relay = Add-Field $setup ([Windows.Forms.TextBox]::new()) 288 30 284 '中继地址'
+    $relay.Text = 'ws://127.0.0.1:8787/'
+
+    Add-Group $setup '新建对局' 92
+    $null = Add-Label $setup '地图' 0 132 160 24
+    $null = Add-Label $setup '对局席位' 176 132 180 24
+    $null = Add-Label $setup '地图种子' 372 132 200 24
+    $list = Add-Field $setup ([Windows.Forms.ComboBox]::new()) 0 162 160 '地图'
+    foreach ($map in $maps) { $null = $list.Items.Add($map.displayName) }
+    $seats = Add-Field $setup ([Windows.Forms.ComboBox]::new()) 176 162 180 '对局席位'
+    $seed = Add-Field $setup ([Windows.Forms.NumericUpDown]::new()) 372 162 200 '地图种子'
+    $seed.Minimum = [long]::MinValue
+    $seed.Maximum = [long]::MaxValue
+    $seed.Value = Get-Random -Maximum ([int]::MaxValue)
+    $description = Add-Label $setup '' 0 203 572 28
+    $coRule = Add-Control $setup ([Windows.Forms.CheckBox]::new()) 2 244 284 32 '允许共管'
+    $coRule.Text = '允许多人共管同一席位'
     $coRule.Checked = $true
-    $create = Add-Control ([Windows.Forms.Button]::new()) 24 369 106 35 '建房'
-    $create.Text = '建房'
-    $join = Add-Control ([Windows.Forms.Button]::new()) 142 369 106 35 '加入'
-    $join.Text = '加入'
-    $advance = Add-Control ([Windows.Forms.Button]::new()) 328 369 128 35 '房间操作'
+    $coRule.FlatStyle = 'Flat'
+    $coRule.ForeColor = $gold
+    $coRule.FlatAppearance.CheckedBackColor = $fieldInk
+    $create = Add-Action $setup '创建房间' 442 241 $true
+
+    Add-Group $setup '已有房间' 304
+    $null = Add-Label $setup '房间号' 0 347 76 36
+    $code = Add-Field $setup ([Windows.Forms.TextBox]::new()) 88 347 326 '房间号'
+    $code.CharacterCasing = 'Upper'
+    $code.MaxLength = 12
+    $join = Add-Action $setup '加入房间' 442 346
+
+    $null = Add-Label $room '房间号' 0 2 76 36
+    $roomCode = Add-Field $room ([Windows.Forms.TextBox]::new()) 88 2 208 '房间号'
+    $roomCode.ReadOnly = $true
+    $roomCode.ForeColor = $gold
+    $roomCode.Font = $groupFont
+    $identity = Add-Label $room '' 310 2 262 36 $paper
+    $identity.TextAlign = 'MiddleRight'
+    $summary = Add-Label $room '' 0 46 572 32
+    Add-Group $room '对局席位' 94
+    $roster = Add-Control $room ([Windows.Forms.ListBox]::new()) 0 136 572 194 '房间席位与就绪状态'
+    $roster.ForeColor = $paper
+    $roster.BackColor = $night
+    $roster.BorderStyle = 'None'
+    $roster.IntegralHeight = $false
+    $roster.DrawMode = 'OwnerDrawFixed'
+    $roster.ItemHeight = 46
+    $roster.add_DrawItem({
+        if ($_.Index -lt 0) { return }
+        $bounds = $_.Bounds
+        $selected = $_.State.HasFlag([Windows.Forms.DrawItemState]::Selected)
+        $g = $_.Graphics
+        $index = $lan.entries[$_.Index].seatIndex
+        $mine = $index -eq $lan.seat
+        $tint = if ($mine) { $gold } else { $silver }
+        $bg = if ($selected) { $line } elseif ($mine) { $fieldInk } else { $night }
+        $flags = [Windows.Forms.TextFormatFlags]'VerticalCenter,SingleLine,NoPrefix,EndEllipsis'
+        $brush = [Drawing.SolidBrush]::new($bg)
+        try { $g.FillRectangle($brush, $bounds) } finally { $brush.Dispose() }
+        $number = [Drawing.Rectangle]::new(10, $bounds.Y, 90, $bounds.Height)
+        $names = [Drawing.Rectangle]::new(108, $bounds.Y, ($bounds.Width - 112), $bounds.Height)
+        [Windows.Forms.TextRenderer]::DrawText($g, ('第 {0} 席' -f ($index + 1)), $groupFont, $number, $tint, $flags)
+        [Windows.Forms.TextRenderer]::DrawText($g, $this.Items[$_.Index], $this.Font, $names, $paper, $flags)
+        $_.DrawFocusRectangle()
+    })
+    $playerTip = [Windows.Forms.ToolTip]::new()
+    $roster.add_MouseMove({
+        $i = $this.IndexFromPoint($_.Location)
+        if ($i -ne $lan.tipIndex) {
+            $lan.tipIndex = $i
+            $text = if ($i -ge 0) { $this.Items[$i] } else { '' }
+            $playerTip.SetToolTip($this, $text)
+        }
+    })
+    $advance = Add-Action $room '准备' 442 346 $true
     $advance.Enabled = $false
-    $roster = Add-Control ([Windows.Forms.ListBox]::new()) 24 419 432 105 '房间席位与就绪状态'
-    $roomStatus = Add-Label '建房使用上方地图与种子。请先启动局域网中继。' 24 531 432 48
+    $rule = Add-Control $dialog ([Windows.Forms.Panel]::new()) 36 488 572 1 ''
+    $rule.BackColor = $line
+    $roomStatus = Add-Label $dialog '联机前请先启动中继服务。' 36 493 468 50
+    $close = Add-Action $dialog '取消' 516 499
+    $close.Width = 92
+    $close.FlatAppearance.BorderSize = 0
+    $close.ForeColor = $silver
+    $close.DialogResult = 'Cancel'
+    $dialog.CancelButton = $close
+
     function Send-Request($request) {
         [Console]::Out.WriteLine(($request | ConvertTo-Json -Depth 8 -Compress))
         [Console]::Out.Flush()
     }
 
     function Update-RoomButtons {
+        $switching = $room.Visible -ne $lan.joined
+        $setup.Visible = !$lan.joined
+        $room.Visible = $lan.joined
         $create.Enabled = !$lan.joined
         $join.Enabled = !$lan.joined
         $advance.Enabled = $lan.joined
-        foreach ($field in @($relay, $name, $seat, $coRule, $list, $seed, $seats)) { $field.Enabled = !$lan.joined }
-        $code.ReadOnly = $lan.joined
+        $close.Text = if ($lan.joined) { '离开房间' } else { '取消' }
+        $close.AccessibleName = $close.Text
+        if ($switching) {
+            if ($lan.joined) { $roomCode.Select() } else { $name.Select() }
+        }
     }
 
     function Enter-Room([string]$action) {
+        $roomStatus.ForeColor = $alert
+        if (!$name.Text.Trim()) { $name.Select(); $roomStatus.Text = '请填写玩家名。'; return }
+        if (!$relay.Text.Trim()) { $relay.Select(); $roomStatus.Text = '请填写中继地址。'; return }
+        if ($action -eq 'join' -and !$code.Text.Trim()) { $code.Select(); $roomStatus.Text = '请输入房间号。'; return }
         $request = @{ action = $action; relay = $relay.Text; name = $name.Text; code = $code.Text; seat = [int]$seat.Value - 1 }
         if ($action -eq 'create') {
             $chosen = $maps[$list.SelectedIndex]
             $size = $chosen.sizes[$seats.SelectedIndex]
-            if ($seat.Value -gt $size.seats) { $roomStatus.Text = '请选择这张地图可用的席位。'; return }
-            if ([Math]::Abs($seed.Value) -gt 9007199254740991) { $roomStatus.Text = '联机地图种子需在 ±9007199254740991 以内。'; return }
+            if ($seat.Value -gt $size.seats) { $seat.Select(); $roomStatus.Text = "请选择第 1 至 $($size.seats) 席。"; return }
+            if ([Math]::Abs($seed.Value) -gt 9007199254740991) { $seed.Select(); $roomStatus.Text = '联机地图种子需在 ±9007199254740991 以内。'; return }
             $request.seats = $size.seats
             $request.config = @{ templateId = $chosen.id; seed = [long]$seed.Value; mapSize = $size.sizeTiles; allowCoRule = $coRule.Checked }
         }
+        $roomStatus.ForeColor = $silver
         $roomStatus.Text = '正在连接中继…'
         $create.Enabled = $false
         $join.Enabled = $false
@@ -111,6 +268,9 @@ try {
 
     $create.add_Click({ Enter-Room 'create' })
     $join.add_Click({ Enter-Room 'join' })
+    $code.add_KeyDown({
+        if ($_.KeyCode -eq 'Enter') { $_.SuppressKeyPress = $true; $join.PerformClick() }
+    })
     $advance.add_Click({
         $advance.Enabled = $false
         if ($lan.host) { Send-Request @{ action = 'start' } }
@@ -130,6 +290,7 @@ try {
         if ($reply.type -eq 'error') {
             if ($reply.disconnected) { $lan.joined = $false; $roster.Items.Clear() }
             Update-RoomButtons
+            $roomStatus.ForeColor = $alert
             $roomStatus.Text = $reply.message
             return
         }
@@ -138,6 +299,7 @@ try {
         $lan.joined = $true
         $lan.host = $status.room.hostClientId -eq $status.you
         $code.Text = $status.room.roomCode
+        $roomCode.Text = $code.Text
         $seat.Value = [int]$status.yourSeat + 1
         for ($i = 0; $i -lt $maps.Count; $i++) {
             if ($maps[$i].id -eq $status.room.config.templateId) { $list.SelectedIndex = $i; break }
@@ -146,17 +308,23 @@ try {
             if ($maps[$list.SelectedIndex].sizes[$i].seats -eq $status.room.seats.Count) { $seats.SelectedIndex = $i; break }
         }
         $seed.Value = [decimal]$status.room.config.seed
+        $identity.Text = '{0}   ·   第 {1} 席' -f $name.Text, $seat.Value
+        $ruleText = if ($status.room.config.allowCoRule) { '允许共管' } else { '独立席位' }
+        $summary.Text = '{0}     {1}     种子 {2}     {3}' -f $list.Text, $seats.Text, $seed.Value, $ruleText
         $roster.BeginUpdate()
         try {
             $roster.Items.Clear()
-            foreach ($entry in $status.room.seats) {
-                $index = $entry.seatIndex + 1
+            $lan.seat = [int]$status.yourSeat
+            $lan.tipIndex = -1
+            $playerTip.RemoveAll()
+            $lan.entries = $status.room.seats
+            foreach ($entry in $lan.entries) {
                 $players = @($entry.coRulerMembers | Where-Object { $_ } | ForEach-Object {
                     $mark = if ($_.clientId -eq $status.room.hostClientId) { '房主' } elseif ($_.ready) { '已就绪' } else { '未就绪' }
                     '{0}（{1}）' -f $_.name, $mark
                 })
                 if (!$players.Count -or $entry.occupant -ne 'human') { $players = @($entry.name) }
-                $null = $roster.Items.Add(('{0} 席 · {1}' -f $index, ($players -join '、')))
+                $null = $roster.Items.Add(($players -join '、'))
                 if ($entry.seatIndex -eq $status.yourSeat) {
                     $me = @($entry.coRulerMembers | Where-Object clientId -EQ $status.you)
                     $lan.ready = if ($me.Count) { [bool]$me[0].ready } else { [bool]$entry.ready }
@@ -165,7 +333,9 @@ try {
         } finally { $roster.EndUpdate() }
         Update-RoomButtons
         $advance.Text = if ($lan.host) { '开始联机对局' } elseif ($lan.ready) { '取消准备' } else { '准备' }
-        $roomStatus.Text = if ($lan.host) { '房间号可复制给队友。开局后空席由电脑接管。' } else { '准备后由房主开局。' }
+        $advance.AccessibleName = $advance.Text
+        $roomStatus.ForeColor = $silver
+        $roomStatus.Text = if ($lan.host) { '复制房间号邀请队友。空席由电脑接管。' } else { '准备后由房主开局。' }
         if ($fixture -and !$lan.fixtureAdvanced) {
             $shared = @($status.room.seats | Where-Object { $_.seatIndex -eq $status.yourSeat })[0]
             if ((!$lan.host -and !$lan.ready) -or ($lan.host -and $shared.ready -and $shared.coRulers.Count -ge 2)) {
@@ -218,5 +388,8 @@ try {
     exit 1
 } finally {
     if ($timer) { $timer.Dispose() }
+    if ($playerTip) { $playerTip.Dispose() }
     if ($dialog) { $dialog.Dispose() }
+    if ($headFont) { $headFont.Dispose() }
+    if ($groupFont) { $groupFont.Dispose() }
 }

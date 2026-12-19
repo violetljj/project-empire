@@ -60,6 +60,10 @@
 .sheet-heading button { position: relative; width: 36px; height: 36px; }
 .sheet-heading button .hud-svg { width: 19px; height: 19px; }
 .sheet-heading button[data-close] { margin-right: -8px; color: var(--muted); }
+.sheet-heading button[data-disclose] { position: absolute; left: -8px; color: var(--muted); }
+.sheet-heading button[data-disclose]:is(:hover, :focus-visible, [aria-expanded=true]) { color: var(--gold); }
+.sheet-heading button[data-disclose][aria-expanded=true] svg { opacity: 1; }
+.sheet-heading:has([data-disclose][aria-expanded=false]) ~ .sheet-scroll .sheet-rule { display: none; }
 .sheet-heading button[data-close]:is(:hover,:focus-visible) { color: var(--gold); }
 .sheet-heading button svg { opacity: .72; }
 .sheet-heading button:is(:hover,:focus-visible,[aria-pressed=true]) svg { opacity: 1; }

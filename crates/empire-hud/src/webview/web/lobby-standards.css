@@ -1,14 +1,16 @@
 /* A roll of standards. The crown and every rank share an axis; changing a
    realm or a difficulty must not move the controls under the pointer. */
 .roster {
-  --seat-height: clamp(78px, 12.5vh, 140px);
-  --crest: clamp(46px, min(5vw, 7.6vh), 80px);
-  grid-area: 2 / 2; align-self: end; margin-bottom: clamp(40px, 8.5vh, 120px);
+  --seat-height: clamp(76px, 11.6vh, 120px);
+  --crest: clamp(46px, min(4.5vw, 7vh), 74px);
+  grid-area: 2 / 2; align-self: end; margin-bottom: clamp(36px, 6.5vh, 98px);
 }
 .roster.teams {
-  --seat-height: clamp(54px, 9.2vh, 110px);
+  --seat-height: clamp(54px, 9vh, 108px);
   --crest: clamp(36px, min(4.2vw, 6.5vh), 68px);
 }
+.roster .sheet-heading { margin-bottom: 1.7vh; }
+.roster .sheet-heading h2 { font-size: clamp(20px, 1.52vw, 25px); }
 .team + .team { margin-top: 2.2vh; }
 .team-name {
   display: flex; align-items: center; gap: 12px; min-height: 24px; color: var(--muted);
@@ -22,13 +24,13 @@
 .roster > .banner + .banner::before { display: block; }
 .banner.hung { animation: arrive .24s ease-out backwards; animation-delay: calc(var(--i) * 40ms); }
 .standard {
-  display: grid; grid-template-columns: minmax(0, 1fr) 104px;
+  display: grid; grid-template-columns: minmax(0, 1fr) clamp(96px, 8.2vw, 132px);
   height: var(--seat-height); align-items: center;
 }
 .banner-civ {
   position: relative; height: 100%; display: grid; align-content: center; text-align: left;
   grid-template-columns: var(--crest) auto 1fr; grid-template-rows: auto auto;
-  gap: 3px clamp(10px, 1vw, 18px); padding-left: 14px; line-height: 1.3; white-space: nowrap;
+  gap: 3px clamp(10px, 1vw, 18px); padding-left: 18px; line-height: 1.3; white-space: nowrap;
 }
 /* The small pennant uses the seat's actual minimap dye, not a UI status colour. */
 .banner-civ::before {
@@ -36,7 +38,7 @@
   width: 6px; height: calc(var(--crest) * .68); clip-path: polygon(0 0, 100% 0, 100% 100%, 50% 87%, 0 100%);
   background: color-mix(in srgb, var(--dye) 76%, var(--ink));
 }
-.crest { display: block; width: var(--crest); }
+.crest { display: block; width: var(--crest); color: var(--ink); filter: var(--shadow-icon); }
 .court-seal { width: 100%; height: auto; }
 .court-seal > :first-child { stroke: currentColor; fill: var(--night); fill-opacity: .18; }
 .court-seal > [fill-rule="evenodd"] { fill: currentColor; }
@@ -44,64 +46,41 @@
 .banner-who, .banner-mark { font-size: var(--fs-sm); letter-spacing: .06em; }
 .banner-who { grid-area: 1 / 2; color: var(--muted); }
 .banner-mark { grid-area: 1 / 3; color: var(--gold); }
-.banner-name { grid-area: 2 / 2 / 3 / -1; font-size: var(--fs-lg); letter-spacing: .08em; }
+.banner-name { grid-area: 2 / 2 / 3 / -1; font-size: var(--fs-lg); letter-spacing: .05em;
+  display: flex; align-items: center; gap: .58em; font-weight: 600;
+}
+.banner-name svg { width: .65em; fill: none; stroke: currentColor; stroke-width: 1.7; opacity: .84; }
+.banner-civ:is(:hover, :focus-visible) .banner-name svg { opacity: 1; }
 .banner-civ:is(:hover, :focus-visible), .level-controls button:is(:hover, :focus-visible) { color: var(--gold); }
-.own-hand { justify-self: center; width: 24px; color: var(--gold); }
-.level-controls { display: grid; grid-template-columns: 30px 1fr 30px; }
+.own-hand { justify-self: center; width: 28px; color: var(--gold); }
+.level-controls { display: grid; grid-template-columns: 1fr 2fr 1fr; }
 .level-controls button { display: grid; place-items: center; height: 44px; }
 .level-arrow { color: var(--muted); }
-.level-arrow svg { width: 12px; stroke: currentColor; stroke-width: 1.6; fill: none; }
+.level-arrow svg { width: 13px; stroke: currentColor; stroke-width: 1.6; fill: none; }
 .level-arrow:first-child svg { transform: scaleX(-1); }
-.banner-level { align-content: center; gap: 6px; }
+.banner-level { align-content: center; gap: 7px; }
 .rank { line-height: 1.2; letter-spacing: .08em; }
 .pips { display: flex; gap: 3px; transform: skew(-24deg); }
-.pips i { width: 6px; height: 3px; background: var(--line); }
+.pips i { width: 7px; height: 3px; background: var(--line); }
 .pips .lit { background: var(--gold); }
 
 /* Full-bleed civilisation stage. Keep the horizon through all the rooflines;
    the darkened foothills only carry the choice strip. */
 .picker { position: fixed; inset: 0; z-index: 1; isolation: isolate; overflow: hidden; background: var(--night); }
-.theatre, .horizon, .theatre > svg, .skyline, .theatre::after {
+.theatre, .theatre canvas, .theatre::after {
   position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none;
 }
-.theatre {
-  z-index: -1;
-  background: linear-gradient(var(--night), rgb(var(--cool-rgb) / .48) 26%, rgb(var(--brass-rgb) / .85) 49%, var(--night) 75%);
-}
-.horizon {
-  background: radial-gradient(ellipse 38% 51% at 57% 37%, var(--gold), rgb(var(--alert-rgb) / .28) 48%, transparent);
-}
-.orb {
-  position: absolute; left: 57%; top: 37%; transform: translate(-50%, -50%);
-  width: min(28vw, 48vh); aspect-ratio: 1;
-  background: radial-gradient(closest-side, var(--ink) 34%, rgb(var(--ink-rgb) / .86) 49%, rgb(var(--gold-rgb) / .48) 50%, transparent);
-}
-.vapour {
-  position: absolute; inset: 0 0 38%; background: url("lobby/cirrus.webp") center / 100% 100%;
-  mask-image: linear-gradient(rgb(var(--night-rgb) / .31), var(--night) 60%, transparent);
-}
-.skyline { opacity: 0; transition: opacity .25s ease-in-out; }
-.skyline.revealed { opacity: 1; }
-.skyline img { position: absolute; height: auto; transform: translateX(-50%); }
-.skyline .keep {
-  left: 49%; bottom: 32%; width: min(26vw, 42vh); opacity: .78; filter: saturate(.5) brightness(.62);
-  mask-image: linear-gradient(var(--night) 45%, transparent 82%);
-}
-.skyline .hall {
-  left: 73%; bottom: 16%; width: min(64vw, 104vh);
-  mask-image: linear-gradient(var(--night) 66%, transparent 92%);
-}
-.unknown .keep { opacity: .98; mask-image: linear-gradient(var(--night) 59%, transparent 98%); }
-.unknown .keep:nth-child(1) { left: 49%; bottom: 30%; width: min(32vw, 49vh); }
-.unknown .keep:nth-child(2) { left: 89%; bottom: 28%; width: min(36vw, 63vh); }
-.unknown .keep:nth-child(3) { left: 70%; bottom: 19%; width: min(48vw, 83vh); filter: saturate(.7) brightness(.84); }
-.theatre .headland { z-index: 1; }
+.theatre { z-index: -1; background: var(--night); }
+.theatre canvas { object-fit: cover; object-position: 64% 50%; opacity: 0; transition: opacity .26s ease; }
+.theatre canvas.revealed { opacity: 1; z-index: 1; }
+.theatre canvas:not(.revealed) { transition: opacity 0s .26s; }
 .theatre::after {
-  content: ""; z-index: 2;
+  z-index: 2;
+  content: "";
   background:
-    linear-gradient(to top, var(--night), rgb(var(--night-rgb) / .52) 21%, transparent 42%),
-    linear-gradient(to right, rgb(var(--night-rgb) / .53), rgb(var(--night-rgb) / .39) 21%, transparent 57%),
-    radial-gradient(ellipse 72% 80% at 63% 43%, transparent 34%, rgb(var(--night-rgb) / .46));
+    linear-gradient(to right, rgb(var(--night-rgb) / .68), rgb(var(--night-rgb) / .39) 23%, transparent 53%),
+    linear-gradient(0deg, #09162190, transparent 24%),
+    linear-gradient(180deg, #0a152455, transparent 19%);
 }
 
 /* The sheet, not a button, anchors the preview caption. Click-through gaps
@@ -121,7 +100,7 @@
 #close-picker svg { width: 26px; }
 .picker-grid {
   grid-area: 3 / 1; display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr);
-  --crest: clamp(44px, min(5.4vw, 8vh), 96px); --tick-gap: clamp(14px, 2.3vh, 38px);
+  --crest: clamp(42px, min(4.85vw, 7.25vh), 88px); --tick-gap: clamp(14px, 2.3vh, 38px);
   border-top: 1px solid var(--line); pointer-events: auto;
 }
 .pick {
@@ -136,15 +115,22 @@
 .pick.chosen .crest::before { width: 7px; background: var(--gold); transform: translate(-50%, -4px) rotate(45deg); }
 .pick-name { white-space: nowrap; letter-spacing: .06em; }
 .pick.previewing { color: var(--ink); }
-.pick.chosen .pick-name, .pick.previewing .crest { color: var(--gold); }
+.pick:not(.previewing, .chosen) .court-seal { opacity: .82; }
+.pick.previewing .court-seal { translate: 0 -4px; }
+.pick .court-seal { transition: translate .18s ease-out, opacity .18s; }
+.pick.chosen .pick-name { color: var(--gold); }
+.pick.previewing .crest::after {
+  content: ""; position: absolute; top: calc(-1 * var(--tick-gap) - 1px); left: -40%; width: 180%; height: 2px;
+  background: linear-gradient(to right, transparent, var(--gold), transparent);
+}
 .pick-note {
   display: none; position: absolute; left: 0; top: 42%; transform: translateY(-50%); pointer-events: none;
   text-align: left; letter-spacing: .08em; color: var(--ink); font-size: var(--fs-lg);
 }
-.pick.previewing .pick-note { display: grid; gap: 14px; animation: arrive .18s ease-out; }
+.pick.previewing .pick-note { display: grid; gap: clamp(12px, 2vh, 24px); animation: arrive .18s ease-out; }
 .realm-display {
-  font-size: clamp(calc(var(--fs-xl) * 1.7), min(4.6vw, 7.5vh), calc(var(--fs-xl) * 4));
-  font-weight: 500; line-height: 1.24; letter-spacing: .12em; margin-left: -.05em;
+  font-size: clamp(calc(var(--fs-xl) * 1.7), min(4.45vw, 7.4vh), calc(var(--fs-xl) * 4));
+  font-weight: 600; line-height: 1.24; letter-spacing: .105em; margin-left: -.05em;
 }
 .pick-mark {
   grid-row: 1; display: flex; align-items: center; gap: 1em; color: var(--gold);
@@ -153,11 +139,13 @@
 .pick-mark::after {
   content: ""; width: 6em; height: 1px; background: linear-gradient(to right, var(--brass), transparent);
 }
+.pick-line { font-weight: 400; color: var(--muted); }
 .pick-mark:empty, .pick-line:empty { display: none; }
 
 @media (min-width: 1350px) {
   .team-name, .banner-who, .banner-mark { font-size: var(--fs-md); }
-  .banner-name { font-size: var(--fs-xl); }
+  .banner-name { font-size: clamp(19px, 1.35vw, 24px); }
+  .rank { font-size: var(--fs-lg); }
   .pick-name { font-size: var(--fs-lg); }
 }
 @media (max-height: 680px) {
@@ -166,6 +154,7 @@
   .team-name { min-height: 20px; }
 }
 @media (max-width: 920px) {
+  .banner-name { font-size: var(--fs-md); }
   .pick-name { font-size: var(--fs-sm); letter-spacing: 0; }
   .pick-note { font-size: var(--fs-md); }
 }

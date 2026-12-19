@@ -32,13 +32,6 @@
   --night: rgb(var(--night-rgb));
   --line: rgb(var(--line-rgb) / .26);
   --bright: rgb(255 255 255);
-  /* The illustrated backdrop in the civilisation picker. */
-  --dawn-birds: rgb(38 29 43);
-  --dawn-haze: rgb(103 75 88);
-  --dawn-range: rgb(51 45 66);
-  --dawn-ridge: rgb(39 34 53);
-  --dawn-tower: rgb(23 23 36);
-  --dawn-gate: rgb(14 18 33);
 
   /* Tiny map marks double as seat identifiers on the standards. */
   --team-0-rgb: 105 189 255;

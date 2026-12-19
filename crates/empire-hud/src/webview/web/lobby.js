@@ -1,28 +1,20 @@
 // The skirmish lobby (lobby.html): pick a map, a size, a civilisation and difficulty for every seat, and
 // send the same settings the WinForms picker sends (lobby.rs). Opened in a plain browser it runs on the
 // launch maps and the eight civilisations, and remembers its choices in localStorage.
+import { mountLaurel } from './astrolabe.js';
+import { sprig } from './sheets.js';
 import { seal } from './heraldry.js';
-import { stageRealms } from './skyline.js';
+import { CIVS, stageRealms } from './skyline.js';
 
 const host = window.chrome?.webview;
 const send = message => (host ? host.postMessage(message) : console.info('lobby →', message));
 const $ = selector => document.querySelector(selector);
 const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
 
-// Civilisation identity and signature.
-const CIVS = {
-  aegis_kingdom: ['以土地养骑士的封建王国', '烽火'],
-  steppe_khanate: ['整个国家骑在马背上', '迁营'],
-  xuanyao_dynasty: ['一座按图纸生长的城', '坊区'],
-  frostwolf_jarldom: ['靠名望与劫掠立国的海寇', '长船登陆'],
-  solaris_dominion: ['太阳历驱动的祭祀之国', '俘获'],
-  crescent_sultanate: ['用金子买一切的商路之城', '雇佣'],
-  aurelian_empire: ['城墙与金币守护的老帝国', '收买'],
-  ironforge_guild: ['把战争做成流水线的工匠联盟', '流水线'],
-};
 const LEVELS = [['casual', '休闲'], ['standard', '标准'], ['hard', '困难'], ['grandmaster', '宗师']];
 const NUMERALS = ['一', '二', '三', '四', '五', '六', '七', '八'];
 const SEED_MAX = 999999;
+const SEED_INPUT_MAX = 9999990;
 
 const DEMO = {
   maps: [
@@ -41,6 +33,15 @@ const DEMO = {
 let catalog = null;
 let state = null;
 let picking = -1;
+// Keep temporarily absent seats when switching to a smaller map and back.
+// Only the visible seats ever go into the launch message.
+let reserve;
+function reconfigure(skeleton, seats) {
+  reserve.civs.splice(0, state.civs.length, ...state.civs);
+  reserve.difficulties.splice(0, state.difficulties.length, ...state.difficulties);
+  state = settle({ ...state, ...reserve, skeleton, seats });
+  render();
+}
 
 // Campaign views reuse the art-direction studies; these are not seed-specific maps.
 const plate = id => `lobby/views/${encodeURIComponent(id)}.jpg`;
@@ -115,19 +116,26 @@ let previewTimer;
 function previewField(m) {
   clearTimeout(previewTimer);
   if (!catalog) return;
-  const inspecting = !!m;
+  $('#map-question').hidden = !m;
   m ??= map();
+  const inspecting = m.id !== state.skeleton;
   $('#table').classList.toggle('surveying', inspecting);
   showField(m);
-  for (const button of document.querySelectorAll('.size')) {
-    const s = m.sizes.find(it => it.seats === Number(button.dataset.seats));
-    button.querySelector('.size-note').textContent = s ? scaleOf(s) : '';
-  }
+  // Preview the available formats too. A two-seat battlefield must never
+  // advertise the four seats of the pinned map or change its roster.
+  const sizes = $('.sizes');
+  sizes.hidden = inspecting;
+  const forecast = $('#forecast');
+  forecast.hidden = !inspecting;
+  if (inspecting) forecast.textContent = m.sizes.map(sizeName).join('　·　');
 }
 
+const sizeName = s => s.teamSize > 1 ? `${s.seats / s.teamSize} 对 ${s.seats / s.teamSize}`
+  : s.seats === 2 ? '双人对决' : `${NUMERALS[s.seats - 1]}人混战`;
 const scaleOf = size => size.sizeTiles + ' × ' + size.sizeTiles;
 function showField(m) {
   showPlate(m.id);
+  $('#map-tile-count').textContent = scaleOf(m.sizes.find(s => s.seats === state.seats) ?? m.sizes[0]);
   const name = $('#map-name');
   if (name.textContent !== m.displayName) {
     const turningPage = !!name.textContent;
@@ -143,14 +151,11 @@ function showField(m) {
 }
 
 function renderField() {
-  clearTimeout(previewTimer);
-  $('#table').classList.remove('surveying');
+  previewField();
   const m = map();
-  showField(m);
   $('.sizes').innerHTML = m.sizes.map(s => `
     <button type="button" class="size" role="radio" aria-checked="${s.seats === state.seats}" data-seats="${s.seats}">
-      <span class="size-name">${s.teamSize > 1 ? `${s.seats / s.teamSize} 对 ${s.seats / s.teamSize}` : s.seats === 2 ? '双人对决' : `${NUMERALS[s.seats - 1]}人混战`}</span>
-      <span class="size-note">${scaleOf(s)}</span>
+      <span class="size-name">${sizeName(s)}</span>
     </button>`).join('');
 }
 
@@ -186,14 +191,14 @@ function banner(i) {
   const id = state.civs[i];
   const c = civ(id);
   const mark = CIVS[id]?.[1] ?? '';
-  const who = i ? `电脑 ${NUMERALS[i - 1]}` : '你';
+  const who = i ? `电脑 ${NUMERALS[i - 1]}` : '玩家';
   return `
     <article class="banner${i ? '' : ' own'}" style="--dye:var(--team-${i % 8}); --i:${i}" data-seat="${i}">
       <div class="standard">
         <button type="button" class="banner-civ" data-pick="${i}" aria-haspopup="dialog" aria-label="${who}的文明：${esc(c?.displayName ?? '随机')}，点击选择">
           <span class="crest">${seal(id ?? 'random', 58)}</span>
           <span class="banner-who">${who}</span>
-          <span class="banner-name">${esc(c?.displayName ?? '随机文明')}</span>
+          <span class="banner-name">${esc(c?.displayName ?? '随机文明')}<svg viewBox="0 0 16 10" aria-hidden="true"><path d="m2 2 6 6 6-6"/></svg></span>
           <span class="banner-mark">${esc(mark)}</span>
         </button>
         ${levelStrip(i)}
@@ -212,15 +217,17 @@ function renderRoster() {
   const roster = $('.roster');
   roster.dataset.seats = String(state.seats);
   roster.classList.toggle('teams', !!team);
-  roster.innerHTML = groups.join('');
+  const title = team ? '' : `<header class="sheet-heading"><h2>${sprig}对阵${sprig}</h2></header>`;
+  roster.innerHTML = title + groups.join('');
 }
 
 // ── The muster: the map strip, the seed, the rules and the start ─────────────────────────────────────
 function renderMuster() {
-  $('.atlas').innerHTML = catalog.maps.map(m => `
+  if (!$('.atlas-map')) $('.atlas').innerHTML = catalog.maps.map(m => `
     <button type="button" class="atlas-map" role="radio" aria-checked="${m.id === state.skeleton}" data-map="${esc(m.id)}">
       <span class="map-frame" aria-hidden="true"><img src="${esc(plate(m.id))}" alt=""></span><span class="map-label">${esc(m.displayName)}</span>
     </button>`).join('');
+  for (const tile of document.querySelectorAll('.atlas-map')) tile.setAttribute('aria-checked', String(tile.dataset.map === state.skeleton));
   const seed = $('#seed');
   if (document.activeElement !== seed) seed.value = String(state.seed);
   $('#competitive').setAttribute('aria-checked', String(state.competitive));
@@ -235,20 +242,20 @@ function render() {
 
 // ── The civilisation sheet ───────────────────────────────────────────────────────────────────────────
 let setScene;
-function inspectRealm(button) {
+function inspectRealm(button, opening = false) {
   if (!button || button.classList.contains('previewing')) return;
   $('.pick.previewing')?.classList.remove('previewing');
   button.classList.add('previewing');
-  setScene(button.dataset.civ);
+  setScene(button.dataset.civ, opening);
 }
 function openPicker(seat) {
-  setScene ??= stageRealms($('.theatre'), Object.keys(CIVS));
+  setScene ??= stageRealms($('.theatre'));
   picking = seat;
   const current = state.civs[seat];
   const choices = [{ id: null, displayName: '随机文明' }, ...catalog.civilizations];
-  $('.picker-title').textContent = seat ? `电脑 ${NUMERALS[seat - 1]} 的文明` : '你的文明';
+  $('.picker-title').textContent = seat ? `电脑${NUMERALS[seat - 1]} · 选择文明` : '选择文明';
   $('.picker-grid').innerHTML = choices.map(c => {
-    const [line, mark] = Object.hasOwn(CIVS, c.id) ? CIVS[c.id] : ['', ''];
+    const [line, mark] = Object.hasOwn(CIVS, c.id ?? 'random') ? CIVS[c.id ?? 'random'] : ['', ''];
     return `
       <button type="button" class="pick${c.id === current ? ' chosen' : ''}" data-civ="${esc(c.id ?? '')}"
           aria-pressed="${c.id === current}">
@@ -265,7 +272,7 @@ function openPicker(seat) {
   for (const el of document.querySelectorAll('#table > :not(#picker)')) el.inert = true;
   picker.hidden = false;
   const first = picker.querySelector('.pick.chosen') ?? picker.querySelector('.pick');
-  inspectRealm(first);
+  inspectRealm(first, true);
   first.focus();
 }
 
@@ -279,6 +286,7 @@ function closePicker() {
 
 // ── Wiring ───────────────────────────────────────────────────────────────────────────────────────────
 function bind() {
+  mountLaurel();
   const grid = $('.picker-grid');
   grid.addEventListener('pointerover', e => inspectRealm(e.target.closest('.pick')));
   grid.addEventListener('focusin', e => inspectRealm(e.target.closest('.pick')));
@@ -317,13 +325,10 @@ function bind() {
     const t = e.target.closest('button');
     if (!t) return;
     if (t.dataset.map) {
-      state = settle({ ...state, skeleton: t.dataset.map });
-      render();
+      reconfigure(t.dataset.map, state.seats);
       $('.atlas [aria-checked="true"]').focus();
     } else if (t.dataset.seats) {
-      state.seats = Number(t.dataset.seats);
-      fit(state, { ...state });
-      render();
+      reconfigure(state.skeleton, Number(t.dataset.seats));
       $('.sizes [aria-checked="true"]').focus();
     } else if (t.dataset.pick) openPicker(Number(t.dataset.pick));
     else if (t.dataset.level) tuneLevel(+t.dataset.level, 1);
@@ -370,18 +375,32 @@ function bind() {
     } else if (e.target.matches('[role=radio]')) {
       e.preventDefault();
       const group = [...e.target.parentElement.children];
-      group[(group.indexOf(e.target) + Math.sign(delta) + group.length) % group.length].click();
+      const next = group[(group.indexOf(e.target) + delta + group.length) % group.length];
+      if (next.dataset.map) next.focus();
+      else next.click();
     } else if (e.target.matches('[data-level]')) {
       e.preventDefault();
       tuneLevel(+e.target.dataset.level, Math.sign(delta));
     }
   });
   const seed = $('#seed');
-  seed.addEventListener('input', () => { seed.value = seed.value.replace(/\D/g, ''); });
-  seed.addEventListener('change', () => {
-    const value = Number(seed.value);
-    state.seed = seed.value && value >= 0 && value <= SEED_MAX * 10 ? value : state.seed;
+  const hint = $('#seed-note');
+  hint.textContent = `种子范围 0 – ${SEED_INPUT_MAX}`;
+  const valid = () => seed.value !== '' && Number(seed.value) <= SEED_INPUT_MAX;
+  seed.addEventListener('input', () => {
+    seed.value = seed.value.replace(/\D/g, '');
+    hint.hidden = valid();
+    seed.setAttribute('aria-invalid', String(!hint.hidden));
+  });
+  seed.addEventListener('keydown', e => {
+    if (e.key === 'Escape') seed.value = String(state.seed);
+    if (e.key === 'Escape' || (e.key === 'Enter' && valid())) seed.blur();
+  });
+  seed.addEventListener('blur', () => {
+    if (valid()) state.seed = Number(seed.value);
     seed.value = String(state.seed);
+    seed.removeAttribute('aria-invalid');
+    hint.hidden = true;
     save();
   });
 }
@@ -409,6 +428,7 @@ function load(data) {
   let saved = data.saved;
   if (!host) try { saved = JSON.parse(localStorage.getItem('empire.lobby') ?? 'null'); } catch { saved = null; }
   state = settle(saved);
+  reserve = { civs: [...state.civs], difficulties: [...state.difficulties] };
   render();
   // Only stagger the initial entrance. Changing the setup must not move a target.
   document.querySelectorAll('.banner').forEach(banner => banner.classList.add('hung'));

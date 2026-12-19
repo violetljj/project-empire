@@ -18,7 +18,7 @@ const FOUNDRY = { waiting_ore: ['等矿', 'warn'], waiting_charcoal: ['缺木材
 const RAIL = { no_track: ['未接轨', 'stop'], to_mine: ['回矿', 'ok'], to_foundry: ['运矿', 'ok'], depleted: ['矿竭', 'stop'], no_cart: ['等待配车', 'warn'] };
 const SUBVERT = { truce: '买停战', defect: '收买倒戈', recruit_building: '收编据点', buy_ally: '买通盟友', free_vassal: '赎回藩属' };
 
-export function createParts({ esc, names }) {
+export function createParts({ esc, icon, names, frontage }) {
   const name = id => esc(names()[id] ?? id);
   const jump = (places, id) => { const p = places?.[id]; return p ? ` data-jump="${p[0].toFixed(1)},${p[1].toFixed(1)}"` : ''; };
   const head = (title, aside = '') => `<header class="rl-head"><h3>${title}</h3>${aside ? `<span>${aside}</span>` : ''}</header>`;
@@ -36,7 +36,7 @@ export function createParts({ esc, names }) {
       const ward = list[0];
       const centre = `${ward.tileX + size / 2},${ward.tileY + size / 2}`;
       map = `<button type="button" class="rl-single" data-jump="${centre}">
-        <span>本坊建筑　<b>${ward.buildingCount}</b> 座</span><span>定位坊区 ↗</span></button>`;
+        <span>坊区　<b>${ward.buildingCount}</b> 座建筑 ↗</span><span>成坊 <b>${done}</b>/1</span></button>`;
     } else if (list.length) {
       const xs = list.map(w => w.tileX / size), ys = list.map(w => w.tileY / size);
       const x0 = Math.min(...xs), y0 = Math.min(...ys);
@@ -49,16 +49,25 @@ export function createParts({ esc, names }) {
       }).join('');
       map = `<div class="rl-wardmap" style="--cols:${cols};--rows:${rows}">${cells}</div>`;
     }
-    const legend = rule.combinations.map(c => `<li><b>${esc(COMBO[c.id] ?? c.id)}</b><span>${c.requiredTags.map(t => esc(TAG[t] ?? names()[t] ?? t)).join(' · ')}</span>
+    const piece = (tag, key) => {
+      const label = esc(names()[tag] ?? TAG[tag] ?? tag);
+      return `<span role="img" aria-label="${label}" tabindex="0" data-piece="${key}">
+        ${frontage(tag)}<small aria-hidden="true">${label}</small></span>`;
+    };
+    const legend = rule.combinations.map((c, i) => `<li><b>${esc(COMBO[c.id] ?? c.id)}</b>
+      <span class="rl-recipe">${c.requiredTags.map((t,j) => piece(t, i + '-' + j)).join('')}</span>
       <em>${[c.gatherBonusBps && `采集 ${pct(c.gatherBonusBps)}`, c.productionBonusBps && `生产 ${pct(c.productionBonusBps)}`].filter(Boolean).join('，')}</em></li>`).join('');
     const officials = m.officials ?? [];
     const tax = officials.reduce((n, o) => n + o.taxCollected, 0);
-    const levy = `每 ${clock(rule.taxIntervalTicks)} 收税，每座 ${rule.taxPerBuilding} 金，每组另加 ${rule.taxPerCombination} 金`;
-    return `<section class="rl-sec${lead ? ' lead' : ''}">${head('坊区', `已成坊 <b>${done}</b>/${list.length}`)}
-      ${map || `<p class="rl-quiet">还没有坊。在同一个 ${size} 格方块内凑齐下面任一组建筑，即可成坊。</p>`}
+    const levy = `官吏每 ${clock(rule.taxIntervalTicks)} 收税，每座 ${rule.taxPerBuilding} 金，每组另加 ${rule.taxPerCombination} 金`;
+    const onDuty = officials.filter(o => o.targetEntityId != null).length;
+    return `<section class="rl-sec${lead ? ' lead' : ''}">${list.length === 1 ? '' : head('坊区', `成坊 <b>${done}</b>/${list.length}`)}
+      ${map || '<p class="rl-quiet">尚无坊区</p>'}
+      <p class="rl-quiet sheet-rule">在同一 ${size}×${size} 格坊区内建齐一组，即可获得加成。</p>
       <ul class="rl-legend">${legend}</ul>
-      <p class="rl-levy"><span>${officials.length ? `官吏在岗 <b>${officials.filter(o => o.targetEntityId != null).length}/${officials.length}</b>` : '训练官吏后可收税'}</span><span>累计 <b>${fmt(tax)}</b> 金</span></p>
-      <p class="rl-foot">${levy}</p></section>`;
+      <p class="rl-levy"><span>${icon('units','ward_official')}${officials.length ? `官吏在岗 <b>${onDuty}/${officials.length}</b>` : '未训练官吏'}</span>
+        <span>累计税收 ${icon('controls','gold')}<b>${fmt(tax)}</b></span></p>
+      <p class="rl-foot sheet-rule">${levy}。</p></section>`;
   }
 
   // ── Linked buildings: walls, markets or cisterns ─────────────────────────────────────────────────
@@ -70,9 +79,13 @@ export function createParts({ esc, names }) {
       rule.sharedVision && '网内共享视野', rule.serviceRadiusTiles && `${rule.serviceRadiusTiles} 格内每秒修复 ${rule.repairHpPerSecond ?? 0} 点，训练返还 ${pct(rule.trainingRefundBps ?? 0)}`]
       .filter(Boolean).join('；');
     const chips = list.map((g, i) => `<button type="button" class="rl-chip"${jump(places, g.entityIds[0])}>网 ${i + 1}<b>${g.entityIds.length}</b></button>`).join('');
-    return `<section class="rl-sec">${head('建筑联网', list.length ? `${list.length} 张网 · ${nodes} 个节点` : '尚未联网')}
-      ${chips ? `<div class="rl-chips">${chips}</div>` : `<p class="rl-quiet">同类建筑相距不超过 ${rule.linkRadiusTiles} 格即可自动联网。</p>`}
-      ${gifts ? `<p class="rl-foot">${gifts}。</p>` : ''}</section>`;
+    const compact = m.wards != null;
+    const network = list.length ? `${list.length} 张网 · ${nodes} 个节点` : '未连接';
+    const title = compact ? icon('controls','techTree') + '建筑联网' : '建筑联网';
+    return `<section class="rl-sec">${head(title, network)}
+      ${chips ? `<div class="rl-chips">${chips}</div>` : ''}
+      ${compact || !chips ? `<p class="rl-quiet sheet-rule">同类建筑相距不超过 ${rule.linkRadiusTiles} 格即可自动联网。</p>` : ''}
+      ${gifts ? `<p class="rl-foot sheet-rule">${gifts}。</p>` : ''}</section>`;
   }
 
   // ── 新月: the mercenary contracts on the market table ────────────────────────────────────────────

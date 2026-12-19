@@ -37,7 +37,7 @@ function plate() {
   </svg>`;
 }
 
-export function mountDial(clock) {
+export function mountLaurel() {
   // The archive and key reference borrow the dial's sprigs while the top
   // bar is display:none. Its paint server must live outside that subtree.
   document.body.insertAdjacentHTML('afterbegin', `<svg width="0" height="0" style="position:absolute" aria-hidden="true">
@@ -55,6 +55,10 @@ export function mountDial(clock) {
       </g>
     </defs>
   </svg>`);
+}
+
+export function mountDial(clock) {
+  mountLaurel();
   clock.insertAdjacentHTML('beforebegin', plate());
   const dial = clock.previousElementSibling;
   const sweep = dial.querySelector('.sweep'), needle = dial.querySelector('.needle');

@@ -1,4 +1,4 @@
-import { closeSheet, openSheet, sheetHeading } from './sheets.js';
+import { closeSheet, openSheet, rulesHeading, sheetHeading, toggleRules } from './sheets.js';
 // The civilisation ledger (main agent, after TASK-270/272/273): every civilisation's own engine in one
 // sheet under the bar, opened from a chip named for that engine (坊市, 商路, 名望, 神殿, 权谋, 工坊).
 // It reads only what the state carries: a section appears when its mechanic has data, so no
@@ -8,11 +8,12 @@ import { closeSheet, openSheet, sheetHeading } from './sheets.js';
 // In: state.mechanics (DesktopHudMechanics), state.civMechanics (the local civilisation's rules),
 //     state.places ({ entityId: [x, y] } in tiles), state.names, state.civId.
 // Out: {type:'jump', x, y} in tiles.
+import { facade } from './facades.js';
 import { createParts, fmt, clock } from './realm-parts.js';
 
 // The lead mechanic names the chip and sets the sheet's opening line; the first one present wins.
 const LEADS = [
-  ['wards', '坊市', '同坊集齐一组建筑可获加成，官吏按坊收税。'],
+  ['wards', '坊市', '同坊集齐一组建筑，即可获得加成。'],
   ['chain', '工坊', '用木轨连接矿脉与炉坊，消耗木材和矿石炼制甲械。'],
   ['solarPhase', '神殿', '献祭俘虏以加高神殿、晋升时代。日相影响献祭速度。'],
   ['mercenary', '商路', '市场相连成网，雇佣契约每轮更新。'],
@@ -31,7 +32,10 @@ export function createRealm({ esc, send, icon, crest, onLayout }) {
   $('ico-arms').innerHTML = icon('controls', 'shield');
   $('ico-wards').innerHTML = icon('buildings', 'house');
   let state = null;
-  const parts = createParts({ esc, names: () => state?.names ?? {} });
+  const parts = createParts({
+    esc, icon, names: () => state?.names ?? {},
+    frontage: tag => facade(tag, state.civId, state.age, 'hud-svg') ?? icon('buildings', tag),
+  });
 
   const lead = () => {
     const m = state?.mechanics;
@@ -61,21 +65,26 @@ export function createRealm({ esc, send, icon, crest, onLayout }) {
     const m = state.mechanics, r = state.civMechanics, places = state.places ?? {};
     const [key, title, line] = lead();
     const first = LEAD_PART[key];
-    const body = [first, ...ORDER.filter(k => k !== first)].map(k => parts[k](m, r, places, k === first)).join('');
+    const compact = first === 'wards';
+    const intro = `<div class="rl-intro">${crest(state.civId)}<p>${line}</p></div>`;
+    const body = [first, ...ORDER.filter(k => k !== first)]
+      .map(k => parts[k](m, r, places, k === first)).join('');
     if (sheet.dataset.title !== title) {
       sheet.dataset.title = title;
-      sheet.innerHTML = `${sheetHeading(title)}
-        <div class="rl-intro">${crest(state.civId)}<p>${line}</p></div>
+      sheet.innerHTML = `${compact ? rulesHeading(title) : sheetHeading(title) + intro}
         <div class="sheet-scroll"></div>`;
     }
     const scroll = sheet.querySelector('.sheet-scroll');
     if (scroll.dataset.html === body || scroll.querySelector('button:active')) return;
-    const focused = scroll.querySelector('button:focus')?.dataset.jump;
+    const focus = scroll.querySelector(':focus');
+    const target = focus?.dataset.jump;
+    const piece = focus?.dataset.piece;
     const offset = scroll.scrollTop;
     scroll.dataset.html = body;
     scroll.innerHTML = body;
     scroll.scrollTop = offset;
-    if (focused) scroll.querySelector(`[data-jump="${focused}"]`)?.focus({ preventScroll: true });
+    if (target) scroll.querySelector(`[data-jump="${target}"]`)?.focus({ preventScroll: true });
+    if (piece) scroll.querySelector(`[data-piece="${piece}"]`)?.focus({ preventScroll: true });
   }
 
   function toggle(open = sheet.hidden) {
@@ -87,6 +96,7 @@ export function createRealm({ esc, send, icon, crest, onLayout }) {
   chip.addEventListener('click', () => toggle());
   for (const cell of Object.values(cells)) cell.closest('.resource').addEventListener('click', () => { if (lead()) toggle(true); });
   sheet.addEventListener('click', e => {
+    if (e.target.closest('[data-disclose]')) return toggleRules(sheet, onLayout);
     if (e.target.closest('[data-close]')) return closeSheet(sheet, chip, toggle);
     const to = e.target.closest('[data-jump]');
     if (!to) return;
