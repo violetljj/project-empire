@@ -6,7 +6,7 @@
   - 严禁修改：`packages/data/**`、`packages/contracts/**`、`packages/client/**`、`packages/assets-gen/**`、`tools/**`、`packages/sim/src/ai/**`、`packages/sim/src/systems/**`、`packages/sim/src/scenarios/**`。
 
 ## 1. 目标与原则
-遵守 [AGENTS.md](../../AGENTS.md) 第 6 节单文件复杂度红线，将当前 `1,213` 行的 `packages/sim/src/engine.ts` 干净拆解为职责单一、每个文件 **`≤ 450` 行** 的模块化结构，同时保持：
+遵守 [AGENTS.md](../../../AGENTS.md) 第 6 节单文件复杂度红线，将当前 `1,213` 行的 `packages/sim/src/engine.ts` 干净拆解为职责单一、每个文件 **`≤ 450` 行** 的模块化结构，同时保持：
 1. **对外公开 API 100% 不变**（`SimEngine` 类签名、导出方法、字段、构造函数不变）；
 2. **确定性与行为 100% 字节级一致**（所有现有单测、`sim:arena`、`replay:doctor --self-test` 全部绿灯，不破坏任何既有检查点与哈希）。
 

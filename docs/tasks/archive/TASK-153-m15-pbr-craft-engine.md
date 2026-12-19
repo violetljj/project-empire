@@ -1,7 +1,7 @@
 # TASK-153: M15-PBR 核心贴图引擎升级（`pbr_craft.py` 接入真实材质母库 + `common_utils.py` WebP 瘦身）
 
 ## 目标
-把整个仓库 195 个 3D 资产的底层贴图引擎 [pbr_craft.py](../../packages/assets-gen/blender/pbr_craft.py) 从「模糊正弦波数学噪点」全面升级为 **「真实 1024×1024 PBR 材质母库驱动 + 多尺度高精法线/深腔 AO/强反差粗糙度与金属度提取」**，同时在 [common_utils.py](../../packages/assets-gen/blender/common_utils.py) 启用 Blender 5.3.0 原生 WebP 贴图压缩，把奇观/城堡 GLB 体积从 10–24 MB 压缩至 ~2–4 MB 并保持更高画质！
+把整个仓库 195 个 3D 资产的底层贴图引擎 [pbr_craft.py](../../../packages/assets-gen/blender/pbr_craft.py) 从「模糊正弦波数学噪点」全面升级为 **「真实 1024×1024 PBR 材质母库驱动 + 多尺度高精法线/深腔 AO/强反差粗糙度与金属度提取」**，同时在 [common_utils.py](../../../packages/assets-gen/blender/common_utils.py) 启用 Blender 5.3.0 原生 WebP 贴图压缩，把奇观/城堡 GLB 体积从 10–24 MB 压缩至 ~2–4 MB 并保持更高画质！
 
 ## 独占文件边界（严禁修改范围外文件）
 - 仅允许编辑：

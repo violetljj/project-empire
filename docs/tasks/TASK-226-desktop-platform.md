@@ -1,5 +1,9 @@
 # TASK-226 · 桌面平台服务与打包
 
+> **2026-12-19 核对**：当前 [打包入口](../../tools/desktop-package/package.py) 输出 Windows 便携 ZIP。[286](./TASK-286-desktop-lint-sounds-and-package.md) 的离树启动不覆盖安装、卸载和干净账户复验；先核对安装器交付，再验其生命周期。历史目标里的启动参数不等同于现有启动器：`pnpm desktop:run --scenario …` 会选择浏览器工具。
+>
+> 以下保留原派发与阶段记录。
+
 状态：本机验收通过，待在新建的 Windows 本地账户上复验安装与卸载。负责人：Codex。
 
 ## 目标

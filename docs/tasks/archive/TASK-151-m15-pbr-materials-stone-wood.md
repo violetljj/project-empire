@@ -1,7 +1,7 @@
 # TASK-151: M15-PBR 真实材质母库 A（8 张 1024×1024 无缝建筑石木瓦泥原图）
 
 ## 目标
-彻底终结 [pbr_craft.py](../../packages/assets-gen/blender/pbr_craft.py) 里「数学正弦波糊状白噪点」导致的建筑塑料感！由你使用 **Codex 内置文生图** 制作 **8 张真正电影级、写实手绘风（AoE IV / Manor Lords 质感）的 `1024×1024` 无缝平铺（Seamless Tileable）PBR 材质母图**，让全仓建筑与奇观一键获得真实石砖色差、凿痕风化、木纹与瓦片层次。
+彻底终结 [pbr_craft.py](../../../packages/assets-gen/blender/pbr_craft.py) 里「数学正弦波糊状白噪点」导致的建筑塑料感！由你使用 **Codex 内置文生图** 制作 **8 张真正电影级、写实手绘风（AoE IV / Manor Lords 质感）的 `1024×1024` 无缝平铺（Seamless Tileable）PBR 材质母图**，让全仓建筑与奇观一键获得真实石砖色差、凿痕风化、木纹与瓦片层次。
 
 ## 独占文件边界（严禁修改范围外文件）
 - 仅新增：

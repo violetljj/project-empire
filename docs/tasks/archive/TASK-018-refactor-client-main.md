@@ -6,7 +6,7 @@
   - 严禁修改：`packages/sim/**`、`packages/data/**`、`packages/contracts/**`、`packages/assets-gen/**`、`packages/client/public/assets/**`、`tools/**`（亦尽量不改动刚通过 7/7 视觉巡检的 `styles.css` / `render/**` / `ui/**`，纯做架构拆解！）。
 
 ## 1. 目标与原则
-遵守 [AGENTS.md](../../AGENTS.md) 第 6 节单文件复杂度红线，将当前 `1,559` 行的 `packages/client/src/main.ts` 拆解为清晰、低耦合、职责单一的控制器模块（每个文件 **`≤ 450` 行**），**视觉呈现与全部交互行为 100% 保持原样零回归**：
+遵守 [AGENTS.md](../../../AGENTS.md) 第 6 节单文件复杂度红线，将当前 `1,559` 行的 `packages/client/src/main.ts` 拆解为清晰、低耦合、职责单一的控制器模块（每个文件 **`≤ 450` 行**），**视觉呈现与全部交互行为 100% 保持原样零回归**：
 - 完整保留 `F9` / `?dev=1` 神模式调试抽屉与全部 5 大 URL 沙盒场景 (`?scenario=civ_parade / slope_march / siege_battle / eco_stress / ai_watch`)；
 - 完整保留左键选兵/框选/双击同类/Alt框选村民、右键智能采集/建造/攻击/集结点、Shift连续摆放建造虚影、编队 `Ctrl+1~9`、全部热键（`H/. /T/B/A/S/Q..V/Space/Esc/F9`）、音效、漂浮飘字与 3D 调试叠加层。
 
