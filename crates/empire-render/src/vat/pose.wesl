@@ -14,6 +14,7 @@ struct VatParams {
     clips: array<vec4<f32>, 8>,
     teams: array<vec4<f32>, 8>,
     playback: vec2<f32>,
+    hull: vec2<f32>,
 }
 
 @group(constants::MATERIAL_BIND_GROUP) @binding(100) var<uniform> vat: VatParams;

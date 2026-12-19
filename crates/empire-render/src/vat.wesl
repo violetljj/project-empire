@@ -9,7 +9,7 @@ import package::vat::pose::{Vertex, sample_pose};
 @if(VERTEX_TANGENTS)
 import package::vat::pose::pose_tangent;
 @if(VERTEX_COLORS)
-import package::vat::pose::team_colour;
+import package::vat::pose::{team_colour, vat};
 
 @vertex
 fn vertex(vertex: Vertex) -> VertexOutput {
@@ -27,8 +27,14 @@ fn vertex(vertex: Vertex) -> VertexOutput {
 @if(VERTEX_TANGENTS)
     out.world_tangent = mesh_functions::mesh_tangent_local_to_world(
         world_from_local, pose_tangent(vertex, pose.normal), vertex.instance_index);
-@if(VERTEX_COLORS)
+@if(VERTEX_COLORS) {
     out.color = team_colour(vertex, tag);
+    // On unmasked boat triangles the colour varying is free. Pass rest
+    // coordinates there without adding another interpolator to every unit.
+    if vat.hull.x > 0.0 && vertex.color.r < 0.5 {
+        out.color = vec4<f32>(vertex.position, 0.0);
+    }
+}
 @if(VERTEX_OUTPUT_INSTANCE_INDEX)
     out.instance_index = vertex.instance_index;
 @if(VISIBILITY_RANGE_DITHER)

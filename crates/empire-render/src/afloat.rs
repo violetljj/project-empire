@@ -3,7 +3,7 @@
 //! heaves, pitches and rolls a little (small boats more than galleons), lifts its bow under way and
 //! heels into a turn.
 //!
-//! The wake is drawn as ribbons over the water sheet, one mesh per hull rebuilt each frame from the
+//! The wake is drawn as ribbons over the water sheet, one mesh per active trail rebuilt from the
 //! path it has sailed: a churned wash from the stern that widens and fades, and two thin arms from the
 //! bow that run outward into the V a hull draws on still water. The foam texture is laid by distance
 //! sailed, so it stays put on the water while the hull moves on.
@@ -59,6 +59,8 @@ pub(super) struct Wake {
     marks: VecDeque<Mark>,
     sailed: f32,
     surface: f32,
+    phase: f32,
+    life: f32,
 }
 
 #[derive(Resource)]
@@ -66,8 +68,26 @@ pub(super) struct WakeKit {
     material: Handle<StandardMaterial>,
 }
 
-/// How long foam lasts on the water.
-const LIFE: f32 = 1.8;
+impl Hull {
+    /// The bake covers every pose, including the span of an oar and the
+    /// falling rigging. Only the timber at the waterline displaces water.
+    fn beam_at_water(&self) -> f32 {
+        self.half_beam.min(self.half_length * 0.32).max(0.08)
+    }
+}
+
+impl Wake {
+    fn new(owner: Entity, hull: &Hull, at: Vec3) -> Self {
+        // Offset the tile in water space once: two vessels sailing abreast
+        // shouldn't tow identical patches of white water.
+        let phase = hash((at.x * 32.) as u32, (at.z * 32.) as u32);
+        Self {
+            owner, phase, surface: at.y, marks: VecDeque::new(), sailed: 0.,
+            life: (0.4 + hull.half_length).clamp(0.8, 1.8),
+        }
+    }
+}
+
 /// Foam sits a hair above the water sheet so the two never fight.
 const LIFT: f32 = 0.012;
 /// How far apart, in tiles sailed, the path is marked.
@@ -90,17 +110,21 @@ pub(super) fn make_kit(mut commands: Commands, mut images: ResMut<Assets<Image>>
 
 /// Streaky foam that tiles along the wake (u) and thins to nothing at its sides (v).
 fn foam_image() -> Image {
-    const W: u32 = 128;
-    const H: u32 = 64;
+    const W: u32 = 512;
+    const H: u32 = 96;
     let mut data = Vec::with_capacity((W * H * 4) as usize);
     for y in 0..H {
         for x in 0..W {
             let v = (y as f32 + 0.5) / H as f32;
             let across = (1.0 - (2.0 * v - 1.0).abs()).powf(0.7);
-            // Value noise stretched along the wake: streaks and clots of foam with open water between.
-            let streak = smooth_noise(x as f32 / 16.0, y as f32 / 4.0, W / 16);
-            let fleck = hash(x, y);
-            let foam = ((streak - 0.35) * 2.2).clamp(0.0, 1.0) * (0.75 + 0.25 * fleck);
+            // Wind long strands around the eddies; finer bubbles break up
+            // their edges. All three octaves wrap at the same four tiles.
+            let (s, t) = (x as f32, y as f32);
+            let eddy = smooth_noise(s / 32., t / 18., W / 32);
+            let streak = smooth_noise(s / 16., t / 5. + 3.2 * eddy, W / 16);
+            let fleck = smooth_noise(s / 4., t / 2. + 2. * streak, W / 4);
+            let crest = eddy * 0.25 + streak * 0.50 + fleck * 0.25;
+            let foam = ((crest - 0.36) * 3.0).clamp(0., 1.) * (0.68 + 0.32 * hash(x, y));
             let alpha = (foam * across).clamp(0.0, 1.0);
             data.extend_from_slice(&[255, 255, 255, (alpha * 255.0) as u8]);
         }
@@ -143,15 +167,14 @@ pub(super) fn float_hulls(
     mut commands: Commands,
     field: Option<Res<BattlefieldMap>>,
     time: Res<Time>,
-    kit: Option<Res<WakeKit>>,
-    mut meshes: ResMut<Assets<Mesh>>,
+    playback: Res<super::vat::Playback>,
     mut hulls: Query<(Entity, &Hull, &mut Transform, &Children, Option<&mut Afloat>)>,
     // Only the VAT mesh parts sway; a carried load keeps its own place on the unit.
     mut parts: Query<&mut Transform, (With<MeshTag>, Without<Hull>)>,
     mut wakes: Query<&mut Wake>,
 ) {
-    let (Some(field), Some(kit)) = (field, kit) else { return };
-    let (dt, now) = (time.delta_secs().max(0.0001), time.elapsed_secs());
+    let Some(field) = field else { return };
+    let (dt, now) = (time.delta_secs().max(0.0001), playback.elapsed(time.elapsed()).as_secs_f32());
     for (entity, hull, mut root, children, afloat) in &mut hulls {
         let Some(surface) = water_surface(&field.document, root.translation.x, root.translation.z) else {
             if afloat.is_some() {
@@ -171,19 +194,12 @@ pub(super) fn float_hulls(
         let at = root.translation;
         let yaw = root.rotation.to_euler(EulerRot::YXZ).0;
         let Some(mut state) = afloat else {
-            let mesh = meshes.add(Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default()));
-            let wake = commands.spawn((
-                Mesh3d(mesh),
-                MeshMaterial3d(kit.material.clone()),
-                Transform::IDENTITY,
-                NoFrustumCulling,
-                Wake { owner: entity, marks: VecDeque::new(), sailed: 0.0, surface },
-            )).id();
+            let wake = commands.spawn((Transform::IDENTITY, NoFrustumCulling, Wake::new(entity, hull, at))).id();
             let phase = hash(entity.to_bits() as u32, 7) * 40.0;
             commands.entity(entity).insert(Afloat { last: at, last_yaw: yaw, speed: 0.0, turn: 0.0, phase, wake });
             continue;
         };
-        let ease = 1.0 - (-5.0 * dt).exp();
+        let ease = if playback.paused() { 0. } else { 1.0 - (-5.0 * dt).exp() };
         let moved = (at - state.last).with_y(0.0).length();
         let turn = (yaw - state.last_yaw + std::f32::consts::PI).rem_euclid(std::f32::consts::TAU) - std::f32::consts::PI;
         state.speed += ((moved / dt).min(4.0) - state.speed) * ease;
@@ -213,14 +229,15 @@ pub(super) fn float_hulls(
         if state.speed > 0.15 && spaced {
             let (forward, right) = (root.rotation * Vec3::Z, root.rotation * Vec3::X);
             let sailed = wake.sailed;
+            let beam = hull.beam_at_water();
             wake.marks.push_back(Mark {
-                stern: at - forward * hull.half_length * 0.85,
-                bow: at + forward * hull.half_length * 0.8,
+                stern: at - forward * hull.half_length * 0.67,
+                bow: at + forward * hull.half_length * 0.74,
                 right,
                 sailed,
                 at: now,
-                beam: hull.half_beam.max(0.08),
-                strength: (state.speed / 1.2).clamp(0.3, 1.0),
+                beam,
+                strength: (state.speed / 1.2).clamp(0.3, 1.0) * (0.25 + 1.8 * beam).min(1.),
             });
         }
     }
@@ -231,39 +248,58 @@ pub(super) fn float_hulls(
 pub(super) fn draw_wakes(
     mut commands: Commands,
     time: Res<Time>,
+    playback: Res<super::vat::Playback>,
+    kit: Res<WakeKit>,
     mut meshes: ResMut<Assets<Mesh>>,
     hulls: Query<(), With<Afloat>>,
-    mut wakes: Query<(Entity, &mut Wake, &Mesh3d)>,
+    mut wakes: Query<(Entity, &mut Wake, Option<&Mesh3d>)>,
 ) {
-    let now = time.elapsed_secs();
+    let now = playback.elapsed(time.elapsed()).as_secs_f32();
     for (entity, mut wake, mesh) in &mut wakes {
-        while wake.marks.front().is_some_and(|m| now - m.at > LIFE) {
+        while wake.marks.front().is_some_and(|m| now - m.at > wake.life) {
             wake.marks.pop_front();
         }
-        if wake.marks.is_empty() && hulls.get(wake.owner).is_err() {
+        let retired = !hulls.contains(wake.owner);
+        if retired && (wake.marks.len() < 2 || playback.paused()) {
             commands.entity(entity).despawn();
             continue;
         }
-        let Some(mut mesh) = meshes.get_mut(&mesh.0) else { continue };
+        // Two stations make the first strip. Never upload an empty mesh
+        // for a moored boat, or rebuild a frozen trail during a pause.
+        if wake.marks.len() < 2 {
+            if mesh.is_some() {
+                commands.entity(entity).remove::<(Mesh3d, MeshMaterial3d<StandardMaterial>)>();
+            }
+            continue;
+        }
+        if playback.paused() && mesh.is_some() { continue; }
         let mut ribbons = Ribbons::default();
         let y = wake.surface + LIFT;
         // The wash: churned water off the stern, widening and settling.
         ribbons.strip(wake.marks.iter().map(|m| {
-            let age = (now - m.at) / LIFE;
-            let half = m.beam * (0.55 + 1.1 * age);
-            let alpha = m.strength * 0.5 * (1.0 - age).powf(1.8) * (age / 0.06).min(1.0);
-            (m.stern.with_y(y), m.right, half, m.sailed, alpha)
+            let age = (now - m.at) / wake.life;
+            let half = m.beam * (0.88 + 1.55 * age.sqrt());
+            let alpha = m.strength * 0.62 * (1.0 - age).powf(1.8) * (age / 0.06).min(1.0);
+            (m.stern.with_y(y), m.right, half, m.sailed * 0.25 + wake.phase, alpha)
         }));
         // The two arms of the V, running outward from the bow as they age.
         for side in [-1.0f32, 1.0] {
             ribbons.strip(wake.marks.iter().map(|m| {
-                let (age, seconds) = ((now - m.at) / LIFE, now - m.at);
-                let out = m.beam * 0.9 + seconds * 0.55 * m.strength;
-                let alpha = m.strength * 0.75 * (1.0 - age).powi(2) * (age / 0.04).min(1.0);
-                (m.bow.with_y(y) + m.right * side * out, m.right, 0.06 + 0.08 * age, m.sailed * 1.7 + side, alpha)
+                let seconds = now - m.at;
+                let age = seconds / wake.life;
+                let out = m.beam * (0.40 + 1.58 * age.sqrt()) + seconds * 0.40 * m.strength;
+                let alpha = m.strength * 0.83 * (1.0 - age).powi(2) * (age / 0.04).min(1.0);
+                let along = m.sailed * 0.44 + wake.phase + side * 0.31;
+                (m.bow.with_y(y) + m.right * side * out, m.right, 0.065 + 0.14 * age, along, alpha)
             }));
         }
-        ribbons.write(&mut mesh);
+        if let Some(mut mesh) = mesh.and_then(|handle| meshes.get_mut(&handle.0)) {
+            ribbons.write(&mut mesh);
+        } else {
+            let mut mesh = Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default());
+            ribbons.write(&mut mesh);
+            commands.entity(entity).insert((Mesh3d(meshes.add(mesh)), MeshMaterial3d(kit.material.clone())));
+        }
     }
 }
 
@@ -284,7 +320,7 @@ impl Ribbons {
             for (side, v) in [(-1.0, 0.0), (1.0, 1.0)] {
                 self.positions.push((centre + across * side * half).to_array());
                 self.normals.push([0.0, 1.0, 0.0]);
-                self.uvs.push([along * 0.9, v]);
+                self.uvs.push([along, v]);
                 self.colours.push([1.0, 1.0, 1.0, alpha.clamp(0.0, 1.0)]);
             }
             if count > 0 {
@@ -302,3 +338,6 @@ impl Ribbons {
         mesh.insert_indices(Indices::U32(self.indices));
     }
 }
+
+#[cfg(test)]
+mod tests;

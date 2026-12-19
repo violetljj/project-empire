@@ -9,6 +9,8 @@ import bevy_pbr::render::{
 };
 @if(VERTEX_COLORS)
 import package::vat::pose::vat;
+@if(VERTEX_COLORS)
+import package::vat::carvel::careen;
 
 const RIM_STRENGTH: f32 = 0.55;
 const RIM_POWER: f32 = 3.0;
@@ -19,13 +21,25 @@ const RIM_FLOOR: f32 = 0.35;
 fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> FragmentOutput {
     var surface = in;
 @if(VERTEX_COLORS)
-    surface.color.r = min(in.color.r, 1.0);
+    let timber = vat.hull.x > 0.0 && in.color.a < 0.5;
+@if(VERTEX_COLORS)
+    let plank_pixel = fwidth(in.color.xyz);
+@if(VERTEX_COLORS)
+    surface.color = select(vec4<f32>(min(in.color.r, 1.0), in.color.gba), vec4<f32>(1.0), timber);
     var pbr_input = pbr_input_from_standard_material(surface, is_front);
     // The vertex colour has already multiplied the atlas. Recover its value,
     // not its hue: some cloth tiles have a warm underpaint, others neutral linen.
     // Bound the range so a dark fold cannot erase the team's identifying dye.
 @if(VERTEX_COLORS) {
-    if in.color.r > 1.0 {
+    if timber {
+        let atlas = pbr_input.material.base_color;
+        let patina = careen(in.color.xyz, plank_pixel, normalize(in.world_normal).y,
+            vat.hull, atlas.rgb, pbr_input.material.metallic, pbr_input.diffuse_occlusion.r);
+        pbr_input.material.base_color = vec4<f32>(patina.albedo, atlas.a);
+        pbr_input.material.perceptual_roughness =
+            mix(pbr_input.material.perceptual_roughness, 0.70, patina.wear * 0.36) - patina.wet * 0.20;
+        pbr_input.material.metallic = mix(pbr_input.material.metallic, 0.34, patina.brass);
+    } else if in.color.r > 1.0 {
         // Keep the atlas weave, seam shading and normal map under the new
         // pigment. The leather belt, skin, buttons and blue panels stay intact.
         let atlas = pbr_input.material.base_color;
@@ -56,7 +70,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
 @if(VERTEX_COLORS) {
     // A soft floor for the diffuse cloth return. Preserve lit folds and leave
     // faces, leather, mounts and the rest of the atlas entirely untouched.
-    if any(in.color.rgb < vec3<f32>(0.999)) {
+    if !timber && any(in.color.rgb < vec3<f32>(0.999)) {
         let floor_rgb = pbr_input.material.base_color.rgb * 0.29;
         out.color = vec4<f32>(out.color.rgb + max(floor_rgb - out.color.rgb, vec3<f32>(0.0)) * 0.65, out.color.a);
     }

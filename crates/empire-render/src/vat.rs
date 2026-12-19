@@ -53,6 +53,8 @@ pub struct VatParams {
     pub teams: [Vec4; MAX_TEAMS],
     /// x holds the pose; y is its position or the running clock's phase shift.
     pub playback: Vec2,
+    /// Waterline rig: half length and midships freeboard in bind space. Zero off boats.
+    pub hull: Vec2,
 }
 
 #[derive(Asset, AsBindGroup, Reflect, Debug, Clone)]
@@ -146,6 +148,7 @@ impl VatBake {
                 clips,
                 teams: [Vec4::ZERO; MAX_TEAMS],
                 playback: Vec2::ZERO,
+                hull: Vec2::ZERO,
             },
             clip_names,
             primitives,
@@ -168,6 +171,7 @@ pub struct VatPlugin;
 impl Plugin for VatPlugin {
     fn build(&self, app: &mut App) {
         load_shader_library!(app, "vat/pose.wesl");
+        load_shader_library!(app, "vat/carvel.wesl");
         embedded_asset!(app, "vat.wesl");
         embedded_asset!(app, "vat_prepass.wesl");
         embedded_asset!(app, "rim.wesl");
@@ -332,6 +336,12 @@ pub fn build_unit_kind(
         1.22
     };
     let mut params = bake.params;
+    if gltf.named_nodes.contains_key("Waterline rig") && gltf.named_nodes.contains_key("Hull") {
+        let half = (bake.bounds.1.z - bake.bounds.0.z) * 0.5;
+        // On the six rigs the midships deck lies at 0.12–0.25 tiles
+        // for animated half-lengths of 0.65–1.35 tiles.
+        params.hull = Vec2::new(half, half * 0.185);
+    }
     for (slot, colour) in params.teams.iter_mut().zip(team_colours) {
         *slot = colour.to_linear().to_vec4();
     }

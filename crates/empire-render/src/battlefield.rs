@@ -272,6 +272,10 @@ fn build_battlefield(
                     perceptual_roughness: 0.33,
                     reflectance: 0.28,
                     alpha_mode: AlphaMode::Blend,
+                    // One translucent sheet spans all channels. Without a sort bias
+                    // a wake crossing the centre sorts *behind* 93% opaque water on
+                    // the far half of the map, regardless of its height above it.
+                    depth_bias: -Vec2::new(map.width as f32, map.height as f32).length(),
                     ..default()
                 },
                 extension: FogExtension {
