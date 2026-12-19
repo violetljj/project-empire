@@ -42,7 +42,9 @@ impl Plot {
     }
 
     pub(crate) fn court(&self) -> bool {
-        self.passage || (self.role == "barracks" && self.half.x != self.half.y)
+        self.passage
+            || (self.half.x != self.half.y
+                && matches!(self.role.as_str(), "barracks" | "palisade_gate" | "stone_gate"))
     }
 
     pub(crate) fn through(&self) -> bool {

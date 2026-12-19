@@ -83,12 +83,12 @@ pub(super) fn enable(app: &mut App) {
         app.add_systems(PostUpdate, ink);
     } else {
         // Use the exact in-match AO floor and indirect lighting. Unmodified lab PBR
-        // crushes the original felt bakes to black in shadow. A white 1px map leaves
-        // every studio model fully visible, with no host or game attached.
+        // crushes the original felt bakes to black in shadow. Bind a dummy image,
+        // but skip map-edge clipping: the studio has no battlefield coordinates.
         app.add_systems(Startup, |mut commands: Commands, assets: Res<AssetServer>| {
             commands.insert_resource(crate::fog::FogImage(assets.add(Image::default())));
         })
-        .add_systems(PostUpdate, crate::fog_material::fog_scenery);
+        .add_systems(PostUpdate, crate::fog_material::fog_scenery::<true>);
     }
 }
 

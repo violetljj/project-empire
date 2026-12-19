@@ -10,7 +10,7 @@ import bevy_pbr::render::{
 };
 
 struct FogParams {
-    // xy map size, z water 1 / streets -1 / borders 2, w harvest or contested dash
+    // xy map size, z water 1 / streets -1 / borders 2, w harvest or contested dash (-1 on the studio plate)
     map: vec4<f32>,
     // a building under construction: x the height reached (world y), y 1 to cut above it, z its base
     cut: vec4<f32>,
@@ -54,7 +54,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     );
     let xz = in.world_position.xz;
     let field = textureSampleLevel(fog_map, fog_sampler, xz / fog.map.xy, 0.0).rg;
-    let shade = veil(field, xz, fog.map.xy);
+    let shade = select(veil(field, xz, fog.map.xy), vec4<f32>(1.0), fog.map.w < 0.0);
     let known = shade.x;
     let seen = shade.y;
 @if(VERTEX_COLORS)

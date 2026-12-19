@@ -55,7 +55,7 @@ impl Plugin for FogMaterialPlugin {
         embedded_asset!(app, "fog_scene.wesl");
         app.add_plugins((MaterialPlugin::<FoggedMaterial>::default(), MaterialPlugin::<SiteMaterial>::default()));
         if super::scene() == super::Scene::Battlefield {
-            app.add_systems(PostUpdate, fog_scenery);
+            app.add_systems(PostUpdate, fog_scenery::<false>);
         }
     }
 }
@@ -63,7 +63,7 @@ impl Plugin for FogMaterialPlugin {
 type Scenery<'a> = (Entity, &'a MeshMaterial3d<StandardMaterial>, Option<(&'a GltfMaterialName, &'a Mesh3d)>);
 
 /// Runs after scene spawning and the team-colour swap. A material still loading is retried next frame.
-pub(crate) fn fog_scenery(
+pub(crate) fn fog_scenery<const STUDIO: bool>(
     mut commands: Commands,
     fog: Option<Res<FogImage>>,
     field: Option<Res<BattlefieldMap>>,
@@ -78,10 +78,13 @@ pub(crate) fn fog_scenery(
     if fog.is_changed() {
         cache.clear();
     }
-    let map = match field {
-        Some(field) => Vec4::new(field.document.width as f32, field.document.height as f32, 0.0, 0.0),
-        None if super::scene() == super::Scene::Lab => Vec4::new(1.0, 1.0, 0.0, 0.0),
-        None => return,
+    let map = if STUDIO {
+        // The review plate straddles the world origin. Its white texel removes
+        // fog but not the physical board edge, even when a host map is present.
+        Vec4::new(1.0, 1.0, 0.0, -1.0)
+    } else {
+        let Some(field) = field else { return };
+        Vec4::new(field.document.width as f32, field.document.height as f32, 0.0, 0.0)
     };
     for (entity, material, primitive) in &unswapped {
         let id = material.id();

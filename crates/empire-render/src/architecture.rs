@@ -16,6 +16,7 @@ mod kit;
 mod meso_sun;
 mod mills;
 mod nordic_viking;
+mod ramparts;
 mod review;
 mod specialties;
 mod steppe_nomad;
@@ -108,7 +109,10 @@ fn design(stem: &str) -> Option<(Builder, &str, &str)> {
 pub(super) struct ArchitecturePlugin;
 impl Plugin for ArchitecturePlugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<Joinery>().add_observer(install).add_systems(Update, mills::turn);
+        app.init_resource::<Joinery>()
+            .add_observer(install)
+            .add_systems(Update, mills::turn)
+            .add_systems(PostUpdate, ramparts::align.before(TransformSystems::Propagate));
         if review_requested() {
             review::enable(app);
         }
@@ -161,15 +165,21 @@ fn install(
             break;
         }
     }
-    // Older packs still need their porch. A purpose-built atlas includes it.
+    // The authoring node, not a second roster of roles, owns this contract.
+    // A fitted tower already has its gallery. Legacy assets still need joinery
+    // and specialty aliases still need the details of their new profession.
     let fitted = specialty.is_none()
-        && matches!(
-            role,
-            "town_center" | "house" | "farm" | "steppe_pasture" | "steppe_slaughter_site"
-                | "mill" | "lumber_camp" | "mining_camp" | "market" | "granary" | "stable" | "barracks"
-        )
         && children.iter_descendants(root).any(|e| nodes.get(e).is_ok_and(|n| n.ends_with("__fitted")));
     if fitted && review.is_none() {
+        if let Ok(parent) = parents.get(root)
+            && let Some(section) = ramparts::Section::from_role(role, || {
+                children.iter_descendants(root).find(|&piece| {
+                    parts.get(piece).is_ok_and(|(_, slot)| slot.0 == "MAT_BUILDING_ATLAS")
+                })
+            })
+        {
+            commands.entity(parent.parent()).try_insert(section);
+        }
         return;
     }
     let key = (stem.to_owned(), specialty.copied());
