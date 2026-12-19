@@ -39,7 +39,7 @@ struct TerrainParams {
 // One texel per tile: R meadow / worn earth, G forest floor, B rock, A damp soil / sand / bed.
 @group(constants::MATERIAL_BIND_GROUP) @binding(114) var splat_map: texture_2d<f32>;
 @group(constants::MATERIAL_BIND_GROUP) @binding(115) var splat_sampler: sampler;
-// Fog of war, one texel per tile: R explored, G live sight.
+// R explored, G live sight. Unfiltered B root radius, A litter class (canopy/soil.rs).
 @group(constants::MATERIAL_BIND_GROUP) @binding(116) var fog_map: texture_2d<f32>;
 @group(constants::MATERIAL_BIND_GROUP) @binding(117) var fog_sampler: sampler;
 @group(constants::MATERIAL_BIND_GROUP) @binding(118) var street_map: texture_2d<f32>;
@@ -60,6 +60,46 @@ fn value_noise(p: vec2<f32>) -> f32 {
     let f = fract(p);
     let u = f * f * (3.0 - 2.0 * f);
     return mix(mix(hash(i), hash(i + vec2(1.0, 0.0)), u.x), mix(hash(i + vec2(0.0, 1.0)), hash(i + vec2(1.0, 1.0)), u.x), u.y);
+}
+
+// A little pocket of exposed soil connects the fluted base to the wider
+// woodland splat. Break up the edge with tufts and scatter a few fallen
+// needles, sheaths or petals. No extra draw under each tree.
+fn wood_floor(ground: vec2<f32>, light: vec3<f32>, frost: f32, rough: f32, detail: f32, spread: f32) -> vec3<f32> {
+    // Reuse the filtered footprint for the wider penumbra. Long oak ribs
+    // extend beyond the half-tile rim, especially on a cut bank.
+    let shade = smoothstep(0.016, 0.159, spread * (0.89 + 0.27 * rough));
+    let colour = light * (1.0 - 0.34 * shade);
+    let cell = floor(ground);
+    let bed = textureLoad(fog_map, vec2<i32>(cell), 0).ba;
+    if bed.x == 0.0 { return colour; }
+    let kind = u32(round(bed.y * 255.0));
+    let local = fract(ground) - 0.5;
+    let edge = 1.0 - smoothstep(0.397, 0.5, max(abs(local.x), abs(local.y)));
+    let grain = value_noise(ground * 19.0);
+    let r = length(local) + (grain - 0.5) * 0.095 + (rough - 0.5) * 0.17;
+    let dirt = edge * (1.0 - smoothstep(bed.x * 0.63, bed.x + 0.24, r));
+    let contact = edge * (1.0 - smoothstep(bed.x * 0.72, bed.x + 0.127, r));
+    let culms = kind == 5u;
+    let earth = mix(vec3<f32>(0.74, 0.48, 0.37), vec3<f32>(0.94, 0.69, 0.45), grain);
+    let loam = mix(vec3<f32>(1.0), earth, dirt * (1.0 - 0.48 * frost));
+    var floor_colour = colour * loam * (1.0 - contact * select(0.57, 0.25, culms));
+    if detail > 0.0 {
+        let uv = ground * 19.0;
+        let seed = hash(floor(uv));
+        let q = fract(uv) - vec2<f32>(0.30 + 0.40 * seed, 0.55 - 0.24 * fract(seed * 7.8));
+        let a = seed * 31.4;
+        let axis = vec2<f32>(cos(a), sin(a));
+        let leaf = vec2<f32>(dot(q, axis), dot(q, vec2<f32>(-axis.y, axis.x)));
+        let cherry = kind == 6u;
+        let width = select(select(0.45, 0.20, kind == 3u || culms), 0.69, cherry);
+        let spot = 1.0 - smoothstep(0.13, 0.34, length(vec2<f32>(leaf.x, leaf.y / width)));
+        let tint = select(vec3<f32>(0.31, 0.17, 0.055), vec3<f32>(0.44, 0.29, 0.085), culms);
+        let dry = select(tint, vec3<f32>(0.80, 0.38, 0.37), cherry);
+        let scatter = step(0.68 + 0.31 * (rough - 0.5), seed) * edge * (0.26 + 0.74 * dirt);
+        floor_colour = mix(floor_colour, dry, 0.62 * scatter * spot * detail * (1.0 - frost));
+    }
+    return floor_colour;
 }
 
 fn lattice_noise(p: vec2<f32>) -> f32 {
@@ -326,6 +366,14 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         let dry_rock = clamp(0.48 * gravel.rough + 0.52 + 0.06 * joint, 0.84, 0.98);
         rough = mix(rough, mix(dirt.rough - 0.13 * rut, dry_rock, court), road);
     }
+    let close_detail = 1.0 - smoothstep(0.009, 0.033, length(fwidth(p)));
+    var field = vec4<f32>(1.0, 1.0, 0.0, 0.0);
+    if terrain.map.w > 0.5 {
+        field = textureSampleLevel(fog_map, fog_sampler, in.world_position.xz / terrain.map.xy, 0.0);
+    }
+    if terrain.map.z > 0.5 && field.b > 0.001 {
+        colour = wood_floor(in.world_position.xz, colour, frost, rough_edge, close_detail, field.b);
+    }
     let n_ts = normalize(surface_n);
 
     // Macro variation (sun-bleached and lush areas) and the environment's restrained saturation.
@@ -350,8 +398,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     // little cool like an old survey; never explored sinks into the table. Noise breaks the tile edges.
     if terrain.map.w > 0.5 {
         let fog_xz = in.world_position.xz;
-        let field = textureSampleLevel(fog_map, fog_sampler, fog_xz / terrain.map.xy, 0.0).rg;
-        let shade = veil(field, fog_xz, terrain.map.xy);
+        let shade = veil(field.rg, fog_xz, terrain.map.xy);
         let known = shade.x;
         let seen = shade.y;
         let lit = out.color.rgb;

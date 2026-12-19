@@ -8,15 +8,16 @@ use bevy::asset::embedded_asset;
 use bevy::pbr::{ExtendedMaterial, MaterialExtension};
 use bevy::prelude::*;
 use bevy::render::render_resource::AsBindGroup;
-use bevy::shader::ShaderRef;
+use bevy::shader::{ShaderRef, load_shader_library};
 
+use super::canopy::soil;
 use super::fog::FogImage;
 use super::fog_material::FogParams;
 use empire_client_core::BattlefieldMap;
 
 pub type WindMaterial = ExtendedMaterial<StandardMaterial, WindExtension>;
 
-/// On a scenery prop whose mesh carries wind weights in UV1.
+/// Vegetation vertex pass: UV1 wind weights on grass, a packed slope on tree stems.
 #[derive(Component)]
 pub(crate) struct Sway;
 
@@ -46,11 +47,16 @@ pub struct WindPlugin;
 
 impl Plugin for WindPlugin {
     fn build(&self, app: &mut App) {
+        load_shader_library!(app, "canopy/roots.wesl");
         embedded_asset!(app, "wind.wesl");
         embedded_asset!(app, "wind_prepass.wesl");
         app.add_plugins(MaterialPlugin::<WindMaterial>::default());
         if super::scene() == super::Scene::Battlefield {
-            app.add_systems(PostUpdate, sway_props);
+            app.add_systems(PostUpdate, (
+                soil::impressions,
+                soil::settle.before(super::fog_material::fog_scenery::<false>).before(sway_props),
+                sway_props,
+            ));
         }
     }
 }

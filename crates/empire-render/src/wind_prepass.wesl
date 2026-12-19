@@ -1,5 +1,6 @@
 // Wind: prepass vertex stage (depth, normals, motion vectors and shadow maps), so shadows and depth follow
 // the swaying mesh. Mirrors wind.wesl; keep `sway` in step.
+import package::canopy::roots::plant;
 import bevy_pbr::{
     render::{mesh_functions, view_transformations::position_world_to_clip},
     prepass::io::{Vertex, VertexOutput, decompress_vertex},
@@ -36,6 +37,8 @@ fn vertex(vertex_in: Vertex) -> VertexOutput {
     var world = mesh_functions::mesh_position_local_to_world(world_from_local, vec4<f32>(vertex.position, 1.0));
 @if(VERTEX_UVS_B)
     world = world + vec4<f32>(sway(vertex.uv_b.x, world_from_local[3].xyz, length(world_from_local[1].xyz), globals.time), 0.0);
+@if(!VERTEX_UVS_B)
+    world = plant(world, world_from_local[3].xyz, vertex.position.y, mesh_functions::get_tag(vertex_in.instance_index));
     out.world_position = world;
     out.position = position_world_to_clip(world.xyz);
 @if(UNCLIPPED_DEPTH_ORTHO_EMULATION) {
@@ -45,12 +48,21 @@ fn vertex(vertex_in: Vertex) -> VertexOutput {
 
 @if(VERTEX_UVS_A)
     out.uv = vertex.uv;
+@if(VERTEX_UVS_A && !VERTEX_UVS_B) {
+    // Pay out bark along a descending bank instead of stretching a few
+    // texels at the foot into a smooth patch. UV0 runs down the stem.
+    let standing_y = world_from_local[3].y + world_from_local[1].y * vertex.position.y;
+    out.uv.y += 0.82 * (standing_y - world.y);
+}
 @if(VERTEX_UVS_B)
     out.uv_b = vertex.uv_b;
 
 @if(NORMAL_PREPASS_OR_DEFERRED_PREPASS) {
-@if(VERTEX_NORMALS)
-    out.world_normal = foliage_normal(mesh_functions::mesh_normal_local_to_world(vertex.normal, vertex_in.instance_index));
+@if(VERTEX_NORMALS) {
+    out.world_normal = mesh_functions::mesh_normal_local_to_world(vertex.normal, vertex_in.instance_index);
+@if(VERTEX_UVS_B)
+    out.world_normal = foliage_normal(out.world_normal);
+}
 @if(VERTEX_TANGENTS)
     out.world_tangent = mesh_functions::mesh_tangent_local_to_world(world_from_local, vertex.tangent, vertex_in.instance_index);
 }
@@ -63,6 +75,8 @@ fn vertex(vertex_in: Vertex) -> VertexOutput {
     var previous = mesh_functions::mesh_position_local_to_world(previous_from_local, vec4<f32>(vertex.position, 1.0));
 @if(VERTEX_UVS_B)
     previous = previous + vec4<f32>(sway(vertex.uv_b.x, previous_from_local[3].xyz, length(previous_from_local[1].xyz), globals.time - globals.delta_time), 0.0);
+@if(!VERTEX_UVS_B)
+    previous = plant(previous, previous_from_local[3].xyz, vertex.position.y, mesh_functions::get_tag(vertex_in.instance_index));
     out.previous_world_position = previous;
 }
 

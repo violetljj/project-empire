@@ -2,8 +2,8 @@
 //!
 //! The local player's view carries one fog byte per tile (0 unexplored, 1 explored, 2 in view). Each frame
 //! the tiles ease toward their target so vision opens and closes over a fifth of a second instead of
-//! snapping, and the result goes into a small RG8 texture that `terrain.wesl` reads. Entities are already
-//! filtered by the host's visibility rules; this only shades the ground.
+//! snapping. The first two channels are shared by scenery and the ground; BA carry the filtered
+//! viewer's tree imprints (canopy/soil.rs). Neither writer disturbs the other's channels.
 use bevy::asset::RenderAssetUsages;
 use bevy::image::{ImageAddressMode, ImageFilterMode, ImageSampler, ImageSamplerDescriptor};
 use bevy::prelude::*;
@@ -35,8 +35,8 @@ pub fn fog_image(width: u32, height: u32) -> Image {
     let mut image = Image::new(
         Extent3d { width, height, depth_or_array_layers: 1 },
         TextureDimension::D2,
-        vec![0; (width * height * 2) as usize],
-        TextureFormat::Rg8Unorm,
+        vec![0; (width * height * 4) as usize],
+        TextureFormat::Rgba8Unorm,
         RenderAssetUsages::RENDER_WORLD | RenderAssetUsages::MAIN_WORLD,
     );
     image.sampler = ImageSampler::Descriptor(ImageSamplerDescriptor {
@@ -90,7 +90,7 @@ fn ease_fog(
     }
     let Some(mut image) = images.get_mut(&fog.0) else { return };
     let width = image.width() as usize;
-    if let Some(data) = image.data.as_mut() && data.len() == level.len() * 2 {
+    if let Some(data) = image.data.as_mut() && data.len() == level.len() * 4 {
         pack(data, width, &level);
     }
 }
@@ -115,7 +115,7 @@ fn pack(data: &mut [u8], width: usize, level: &[f32]) {
             let along = channels(row + l) + channels(row + r) + channels(up + x) + channels(down + x);
             let across = channels(up + l) + channels(up + r) + channels(down + l) + channels(down + r);
             let c = channels(row + x) * 0.54 + along * 0.085 + across * 0.03;
-            let offset = 2 * (row + x);
+            let offset = 4 * (row + x);
             data[offset] = (255. * c.x).round() as u8;
             data[offset + 1] = (255. * c.y).round() as u8;
         }
@@ -124,23 +124,23 @@ fn pack(data: &mut [u8], width: usize, level: &[f32]) {
 
 #[test]
 fn fog_filters_keep_unknown_cells_unmarked_and_sight_inside_exploration() {
-    let mut pixels = [0; 50];
+    let mut pixels = [71; 100];
     let mut level = [1.; 25];
     pack(&mut pixels, 5, &level);
-    assert!(pixels.iter().all(|&b| b == 255));
+    assert!(pixels.chunks_exact(4).all(|p| p == [255, 255, 71, 71]));
     level[12] = 0.;
     pack(&mut pixels, 5, &level);
-    assert!(pixels[24] < 128);
-    assert!(pixels[22] > 128 && pixels[22] < 255);
+    assert!(pixels[48] < 128);
+    assert!(pixels[44] > 128 && pixels[44] < 255);
     assert_eq!(&pixels[..2], &[255, 255]);
     level.fill(0.);
     level[12] = 0.5;
     pack(&mut pixels, 5, &level);
-    assert!(pixels[24] >= 128);
-    assert!(pixels.chunks_exact(2).all(|p| p[1] == 0));
+    assert!(pixels[48] >= 128);
+    assert!(pixels.chunks_exact(4).all(|p| p[1] == 0));
     level[11] = 1.;
     level[13] = 0.72;
     pack(&mut pixels, 5, &level);
-    assert!(pixels.chunks_exact(2).all(|p| p[0] >= p[1]));
-    assert!(pixels[27] > 0 && pixels[27] < pixels[23]);
+    assert!(pixels.chunks_exact(4).all(|p| p[0] >= p[1] && p[2..] == [71, 71]));
+    assert!(pixels[53] > 0 && pixels[53] < pixels[45]);
 }

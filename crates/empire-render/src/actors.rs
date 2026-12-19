@@ -275,17 +275,12 @@ fn unit_model(key: &str, style: &str) -> Option<String> {
 /// steppe's packed camp (the content gives `steppe_camp_wagon` the `trade_cart` key).
 const ROLLING: [&str; 2] = ["trade_cart", "steppe_camp_wagon"];
 
-/// Nature maps onto the Blackwood set; buildings use their owner's architecture.
+/// Trees follow the map's species; buildings use their owner's architecture.
 fn scene_model(key: &str, id: u32, style: Option<&str>) -> Option<(String, f32)> {
-    let variant = |base: &str| match id % 3 {
-        0 => base.to_owned(),
-        k => format!("{base}_v{}", k + 1),
-    };
-    let tree = 0.85 + hash01(id, 2) * 0.35;
+    if let Some(path) = canopy::tree_model(key, id, v2_exists) {
+        return Some((path, 0.85 + hash01(id, 2) * 0.35));
+    }
     let (name, scale) = match key {
-        "pine_tree" => (variant("pine_tree"), tree),
-        "oak_tree" | "palm_tree" | "sakura_tree" | "bamboo_grove" if id.is_multiple_of(4) => (variant("birch_tree"), tree),
-        "oak_tree" | "palm_tree" | "sakura_tree" | "bamboo_grove" => (variant("oak_tree"), tree),
         "gold_mine" | "stone_mine" | "berry_bush" => (key.to_owned(), 1.0),
         "rich_gold_mine" => ("gold_mine".to_owned(), 1.45),
         "rich_stone_mine" => ("stone_mine".to_owned(), 1.45),
@@ -728,6 +723,9 @@ fn sync_actors(
                     ActorMark::new(e, building, rolling, feedback::estimated_height(half)),
                 ));
                 root.add_child(model);
+                if let Some(foot) = canopy::soil::Root::planted(&path, scale, now, &field.document) {
+                    root.insert(foot);
+                }
                 if rolling {
                     root.insert(Cart::new(at, e.id));
                 }

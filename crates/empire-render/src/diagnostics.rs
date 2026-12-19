@@ -160,8 +160,8 @@ fn lap(world: &str, watch: &mut Stopwatch) {
 
 /// Assets changed per frame by kind, every two seconds: a material or image modified each frame is
 /// prepared again and dirties its whole bind-group slab.
-/// A drawn mesh: a VAT unit part (tagged), shadowless, seen by any view this frame.
-type DrawnMesh = (Has<bevy::mesh::MeshTag>, Has<bevy::light::NotShadowCaster>, &'static ViewVisibility);
+/// A mesh tag also carries slopes on trees and the clock on cloth. Count the actual VAT material.
+type DrawnMesh = (Has<MeshMaterial3d<super::vat::VatMaterial>>, Has<bevy::light::NotShadowCaster>, &'static ViewVisibility);
 
 #[allow(clippy::too_many_arguments)] // one reader per asset kind
 fn asset_churn_report(

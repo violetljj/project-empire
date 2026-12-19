@@ -15,12 +15,34 @@ use bevy::prelude::*;
 use bevy::world_serialization::WorldAssetRoot;
 use empire_client_core::BattlefieldMap;
 
+pub(crate) mod soil;
+
+/// Only generic broadleaf stands mix oak and birch. Keep their existing
+/// silhouette as a fallback on installations without the regional pack.
+pub(crate) fn tree_model(key: &str, id: u32, exists: impl Fn(&str) -> bool) -> Option<String> {
+    let broadleaf = if id.is_multiple_of(4) { "birch_tree" } else { "oak_tree" };
+    let pose = ["", "_v2", "_v3"][(id % 3) as usize];
+    let pick = |species| {
+        let path = format!("models/v2/v2_{species}{pose}.glb");
+        exists(&path).then_some(path)
+    };
+    match key {
+        "pine_tree" => pick(key),
+        "oak_tree" => pick(broadleaf),
+        "palm_tree" | "sakura_tree" | "bamboo_grove" => pick(key).or_else(|| pick(broadleaf)),
+        _ => None,
+    }
+}
+
 /// A cutout is a spray of leaves, not a flat surface. Shade it as part of a
 /// crown: turning an individual card over must not turn a sunlit branch black.
 pub(crate) enum Crown {
     Oak,
     Birch,
     Pine,
+    Palm,
+    Bamboo,
+    Sakura,
 }
 
 impl Crown {
@@ -29,6 +51,9 @@ impl Crown {
             "Oak alpha-cut foliage" => Some(Self::Oak),
             "Birch alpha-cut foliage" => Some(Self::Birch),
             "Pine alpha-cut foliage" => Some(Self::Pine),
+            "Palm alpha-cut foliage" => Some(Self::Palm),
+            "Bamboo alpha-cut foliage" => Some(Self::Bamboo),
+            "Sakura alpha-cut foliage" => Some(Self::Sakura),
             _ => None,
         }
     }
@@ -52,6 +77,9 @@ impl Crown {
             // Needles have a much brighter source scan; reserve the warmest
             // yellow-green for deciduous crowns rather than a whole stand of pines.
             Self::Pine => (Vec3::new(0.31, 0.45, 0.61), Vec3::new(0.74, 0.88, 1.02), 0.53),
+            Self::Palm => (Vec3::new(0.39, 0.51, 0.56), Vec3::new(1.14, 1.10, 0.94), 0.49),
+            Self::Bamboo => (Vec3::new(0.39, 0.52, 0.63), Vec3::new(1.17, 1.08, 0.91), 0.31),
+            Self::Sakura => (Vec3::new(0.57, 0.44, 0.59), Vec3::new(1.01, 0.97, 1.02), 0.36),
         };
         let mut normals = Vec::with_capacity(points.len());
         let mut colours = Vec::with_capacity(points.len());
@@ -178,6 +206,21 @@ mod tests {
     use bevy::world_serialization::WorldSerializationPlugin;
 
     use super::*;
+
+    #[test]
+    fn regional_timber_keeps_its_species_and_pose_at_both_levels() {
+        for key in ["palm_tree", "bamboo_grove", "sakura_tree"] {
+            // Multiples of four used to force a birch even on a palm island.
+            for (id, pose) in [(12, ""), (4, "_v2"), (8, "_v3")] {
+                let path = tree_model(key, id, |_| true).unwrap();
+                assert_eq!(path, format!("models/v2/v2_{key}{pose}.glb"));
+                assert_eq!(interior_model(&path), format!("models/v2/v2_{key}{pose}_lod1.glb"));
+                assert_eq!(tree_model(key, id, |p| p.contains("birch")), tree_model("oak_tree", id, |_| true));
+            }
+        }
+        assert_eq!(tree_model("oak_tree", 3, |_| true).as_deref(), Some("models/v2/v2_oak_tree.glb"));
+        assert!(tree_model("berry_bush", 4, |_| true).is_none());
+    }
 
     #[test]
     fn two_sides_of_a_leaf_share_light_without_filling_the_cutout() {
