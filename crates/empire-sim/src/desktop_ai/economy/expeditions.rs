@@ -159,7 +159,7 @@ pub(super) fn stone(sites: &Sites) -> Option<SimCommand> {
                 && view
                     .resolved_defs
                     .get(&e.def_id)
-                    .is_some_and(|def| tagged(def, "market"))
+                    .is_some_and(crate::economy::is_trade_origin)
         })
         .then_some(SimCommand::MarketTrade {
             player_id: view.player_id,

@@ -389,6 +389,16 @@ impl SimRunner for EngineRunner {
                 out.unpack_sites.insert(id, tiles);
             }
         }
+        out.truce_ends.clear();
+        if let Some(viewer) = w.players.get(&self.viewer) {
+            out.truce_ends.extend(
+                viewer
+                    .truces
+                    .iter()
+                    .filter(|&(_, &until)| until > w.tick as i32),
+            );
+        }
+        out.market_quotes = empire_sim::economy::market_quotes(w, self.viewer);
         out.slaughter_choices = w.slaughter_choices(self.viewer);
         let added_captives = actor_view::append_captives(w, &self.model_index, &mut out.entities);
         if added_captives || !self.corpses.is_empty() {

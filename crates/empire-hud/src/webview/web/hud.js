@@ -111,7 +111,8 @@ const DRAFT_ICONS = { militia: 'sword', repair: 'rebuild' };
 // since no one has learned these from another game. A refit shows the unit it becomes.
 const MECHANIC_ICONS = { hire: 'gold', district: 'home', subvert: 'trade', reinforce: 'formationBox' };
 function mechanicCaption(action) {
-  const [verb, , , mode] = action.id.split('/');
+  const [verb, , side, mode] = action.id.split('/');
+  if (verb === 'exchange') return (side === 'buy' ? '买' : '卖') + ({ food: '粮', wood: '木', stone: '石' })[mode];
   if (verb === 'redeem') return mode === 'labor' ? '劳役' : '换物资';
   return { hire: '雇佣', district: '征召', refit: '改装', subvert: '收买', reinforce: '补员' }[verb];
 }
@@ -119,6 +120,7 @@ function commandIcon(action) {
   const subject = commandSubject(action);
   if (subject) return subjectIcon(subject.kind, subject.id);
   const [verb, order] = action.id.split('/');
+  if (verb === 'exchange') return hudIcon(action.id.split('/')[3], CARD);
   if (verb === 'refit') return subjectIcon('unit', action.id.split('/')[3]);
   if (verb === 'redeem') return hudIcon(action.id.endsWith('/labor') ? 'rebuild' : 'carry', CARD);
   if (MECHANIC_ICONS[verb]) return hudIcon(MECHANIC_ICONS[verb], CARD);
@@ -399,6 +401,10 @@ $('vil-build-tabs').addEventListener('click', e => {
 // age (each branch, each landmark) folds into one age tile whose chooser opens above the card, as the
 // browser version's age-branch book did.
 const GROUP = { train: 0, build: 0, draft: 0, research: 1, advance_age: 2, target: 3 };
+// Market quotes belong together, after the normal orders (including rally).
+function orderGroup(action) {
+  return action.id?.startsWith('exchange/') ? 4 : (GROUP[action.kind] ?? 3);
+}
 function renderCommands() {
   // Workplace and squad-specific orders already live on their dossier rows.
   const actions = (state.actions ?? []).filter(a => a.kind !== 'terms' && a.kind !== 'cancel_train' && a.kind !== 'workplace'
@@ -408,7 +414,7 @@ function renderCommands() {
   const sites = actions.filter(a => a.kind === 'build' && buildPageOf(a) === page);
   const tiles = actions.filter(a => a.kind !== 'advance_age' && a.kind !== 'build');
   if (ages.length) tiles.push({ age: true, kind: 'advance_age', ...ageTile(ages) });
-  tiles.sort((a, b) => (GROUP[a.kind] ?? 3) - (GROUP[b.kind] ?? 3));
+  tiles.sort((a, b) => orderGroup(a) - orderGroup(b));
   const replaced = updateDeck(sites, tiles);
   if (tipButton && replaced) {
     const next = card.querySelector('.build-site:hover');
@@ -434,10 +440,15 @@ function updateDeck(sites, tiles) {
   if (deck && deck.civ === state.civId && deck.age === state.age && deck.items.length === items.length &&
       items.every((a, i) => {
         const old = deck.items[i];
-        return old.id === a.id && old.kind === a.kind && old.label === a.label && old.target === a.target && old.age === a.age;
+        return old.id === a.id && old.kind === a.kind && (old.label === a.label || a.id.startsWith('exchange/')) && old.target === a.target && old.age === a.age;
       })) {
     items.forEach((a, i) => {
       const old = deck.items[i], button = deck.buttons[i];
+      // Reprice the same sell order without losing focus or moving the pointer.
+      if (old.label !== a.label) {
+        button.setAttribute('aria-label', a.label);
+        button.querySelector('.cmd-btn-title').textContent = a.label;
+      }
       if (old.enabled !== a.enabled || old.hotkey !== a.hotkey) {
         if (a.enabled) button.removeAttribute('aria-disabled');
         else button.setAttribute('aria-disabled', 'true');
@@ -461,12 +472,16 @@ function updateDeck(sites, tiles) {
   const COLS = 7, KIND_GAP = 0.24;
   let group, used = 0;
   const orders = tiles.map(a => {
-    const kind = GROUP[a.kind] ?? 3;
+    const kind = orderGroup(a);
     let lead = '';
     if (group !== undefined && kind !== group) {
-      const size = tiles.filter(t => (GROUP[t.kind] ?? 3) === kind).length;
+      const size = tiles.filter(t => orderGroup(t) === kind).length;
       // The deck is two kind gaps wider than seven caps (deck.css), room for a short kind to share the row.
       if (used + KIND_GAP + Math.min(size, COLS) > COLS + 2 * KIND_GAP) { lead = '<i class="cmd-break" aria-hidden="true"></i>'; used = 0; }
+    }
+    if (kind === 4 && group !== undefined && kind !== group) {
+      lead = '<i class="market-break" aria-hidden="true"></i>';
+      used = 0;
     }
     const opens = group !== undefined && kind !== group && !lead;
     group = kind;
@@ -553,7 +568,8 @@ function showTip(button) {
   placeAbove(tooltip, button, card, $('vil-build-tabs'));
 }
 function orderTip(action) {
-  const effect = action.kind === 'research' && book.description(commandSubject(action)?.id);
+  const effect = action.id.startsWith('exchange/') ? '按成交时市价结算'
+    : action.kind === 'research' && book.description(commandSubject(action)?.id);
   const key = action.hotkey && action.enabled ? `<kbd class="cmd-tip-key">${esc(action.hotkey)}</kbd>` : '';
   const price = costHtml(action.cost, state.resources);
   const cost = price ? `<div class="tip-cost">${price}${key}</div>` : '';
@@ -602,6 +618,9 @@ const onOrder = e => {
   const button = e.target.closest('[data-id]');
   if (!button || button.getAttribute('aria-disabled') === 'true') return;
   if (button.matches('.build-site')) hideTip();
+  // A click can move focus off the previous quote after pointerover.
+  // Keep the current lot under inspection while its price changes.
+  if (button.dataset.id.startsWith('exchange/') && button.matches(':hover, :focus-visible')) showTip(button);
   send({ type: 'action', actionId: button.dataset.id });
   if (button.matches('.cmd-btn, .build-site')) pulse(button, [
     { transform: 'scale(.97)', boxShadow: 'inset 0 0 0 1px var(--gold-hi)' }, { transform: 'none' },

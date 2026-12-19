@@ -1,8 +1,8 @@
 use std::collections::BTreeMap;
 
 use empire_contracts::generated::{
-    EntityActionState as Action, EntityDef, EntityKind, ResourceType, RulesetId, SimCommand,
-    SimCommandMarketTradeAction,
+    EntityActionState as Action, EntityDef, EntityKind, MarketPrices, ResourceBundle, ResourceType,
+    RulesetId, SimCommand, SimCommandMarketTradeAction,
 };
 
 use crate::{
@@ -33,7 +33,7 @@ pub fn is_trade_post(def: &EntityDef) -> bool {
 
 /// Some waystations also carry the market tag, but only a regular market
 /// can originate a desktop route.
-pub(crate) fn is_trade_origin(def: &EntityDef) -> bool {
+pub fn is_trade_origin(def: &EntityDef) -> bool {
     def.kind == EntityKind::Building && has_tag(def, "market") && !is_trade_post(def)
 }
 
@@ -97,6 +97,64 @@ fn protects_market(world: &World, player: &Player) -> bool {
         .is_some_and(|row| row["marketNoPricePenalty"].as_bool() == Some(true))
 }
 
+fn market_terms(world: &World, owner: &Player) -> Option<MarketFee> {
+    let fee = if world.config.ruleset == Some(RulesetId::DesktopV1) {
+        if !world
+            .entities
+            .owned()
+            .any(|e| e.owner_id == owner.player_id && home_market(world, e))
+        {
+            return None;
+        }
+        crate::rules::market_fee_percent(world, owner)
+    } else {
+        market_fee(world, owner)?
+    };
+    let fee = fee.min(owner.market_fee_percent.unwrap_or(fee));
+    let policy = owner
+        .economic_policy_id
+        .as_deref()
+        .and_then(|id| world.table_row("economicPolicies", id));
+    Some(MarketFee {
+        basis_points: fee * (100 - table_number(policy, "marketFeeDiscountPct")).max(0),
+        guild: protects_market(world, owner),
+        guild_buyback: world
+            .players
+            .values()
+            .any(|p| !p.defeated && protects_market(world, p)),
+    })
+}
+
+/// Current gold paid or received for one 100-unit lot. Preview each sale on
+/// its own copies, including policy discounts and the guild buyback limit.
+pub fn market_quotes(world: &World, owner: i32) -> Option<(MarketPrices, MarketPrices)> {
+    let fee = market_terms(world, world.players.get(&owner)?)?;
+    let sell = |resource| {
+        let mut stock = ResourceBundle {
+            food: 100,
+            wood: 100,
+            stone: 100,
+            gold: 0,
+        };
+        exchange_market(
+            &mut stock,
+            &mut world.market_prices.clone(),
+            resource,
+            SimCommandMarketTradeAction::Sell,
+            100,
+            fee,
+        );
+        stock.gold
+    };
+    let ask = super::effective_market_prices(&world.market_prices, fee.guild);
+    let bid = MarketPrices {
+        food: sell(ResourceType::Food),
+        wood: sell(ResourceType::Wood),
+        stone: sell(ResourceType::Stone),
+    };
+    Some((ask, bid))
+}
+
 pub(super) fn market_trade(
     world: &mut World,
     owner_id: i32,
@@ -104,22 +162,8 @@ pub(super) fn market_trade(
     action: SimCommandMarketTradeAction,
     amount: i32,
 ) {
-    let owner = &world.players[&owner_id];
-    let Some(fee) = market_fee(world, owner) else {
+    let Some(quoted) = market_terms(world, &world.players[&owner_id]) else {
         return;
-    };
-    let fee = fee.min(owner.market_fee_percent.unwrap_or(fee));
-    let policy = owner
-        .economic_policy_id
-        .as_deref()
-        .and_then(|id| world.table_row("economicPolicies", id));
-    let quoted = MarketFee {
-        basis_points: fee * (100 - table_number(policy, "marketFeeDiscountPct")).max(0),
-        guild: protects_market(world, owner),
-        guild_buyback: world
-            .players
-            .values()
-            .any(|p| !p.defeated && protects_market(world, p)),
     };
     let resources = &mut world
         .players

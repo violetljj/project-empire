@@ -1438,6 +1438,11 @@ body.multiplayer #field-rail #btn-autopilot { display: none; }
   display: grid; grid-template-rows: 0 auto; justify-items: end; row-gap: 0;
   width: min(clamp(232px, 25vw, 310px), calc(100% - 2 * var(--edge))); pointer-events: none; zoom: var(--game-ui-scale, 1);
 }
+/* The live battle log and the 426px diplomacy sheet share the same corner.
+   Keep both accessible, including when a new offer arrives mid-battle. */
+#hud:has(> #realms-sheet:not([hidden])) > #hud-alert-stack {
+  margin-inline-end: calc(var(--edge) + 436px);
+}
 #hud-alert-stack:has(> #btn-under-attack:not([hidden])) { grid-template-rows: 28px auto; row-gap: 6px; }
 #hud-alert-stack > #event-ticker { grid-row: 2; display: grid; justify-items: end; gap: 5px; width: 100%; zoom: 1; }
 #battle-report-list { display: grid; justify-items: end; width: 100%; }

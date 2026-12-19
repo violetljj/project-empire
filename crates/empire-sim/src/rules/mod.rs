@@ -26,7 +26,7 @@ pub use civ::{
     on_civ_unit_spawn, player_has_ballistics, research_cost,
 };
 pub use diplomacy::{allowed_gate_teams, has_truce, market_fee, received_tributes};
-pub(crate) use diplomacy::{hostile, release_vassal, set_realm_stance};
+pub(crate) use diplomacy::{hostile, market_fee_percent, release_vassal, set_realm_stance};
 pub use fog::{EXPLORED, FogOfWar, FogSnapshot, SightSeat, SightSource, UNEXPLORED, VISIBLE};
 pub use territory::HegemonyStatus;
 pub use territory::HegemonyTargets;

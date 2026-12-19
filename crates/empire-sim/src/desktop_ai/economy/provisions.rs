@@ -4,7 +4,7 @@
 use empire_contracts::generated::{ResourceType, SIM_TPS, SimCommand, SimCommandMarketTradeAction};
 use serde::{Deserialize, Serialize};
 
-use super::{CityView, Sites, tagged};
+use super::{CityView, Sites};
 
 const RECHECK: u32 = 18 * SIM_TPS;
 const RELIEF: i32 = 200;
@@ -79,11 +79,11 @@ impl Provisions {
         if quote > high || view.resources.gold < gold.max(300) + quote {
             return None;
         }
-        if !view
-            .own_entities
-            .iter()
-            .any(|e| e.is_complete && e.hp > 0 && tagged(&view.resolved_defs[&e.def_id], "market"))
-        {
+        if !view.own_entities.iter().any(|e| {
+            e.is_complete
+                && e.hp > 0
+                && crate::economy::is_trade_origin(&view.resolved_defs[&e.def_id])
+        }) {
             return None;
         }
         self.next_bid = Some(view.tick.saturating_add(RECHECK));

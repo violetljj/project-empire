@@ -50,6 +50,8 @@
   }
   #command-grid .cmd-kind { margin-inline-start: var(--kind-gap); }
   #command-grid .cmd-break { flex: 0 0 100%; height: 0; margin-block: -2px; }
+  /* The six quotes occupy the same line even after a technology leaves the deck. */
+  #command-grid .market-break { flex: 0 0 100%; height: 0; margin-block: -3px; pointer-events: none; }
   #command-grid .cmd-sep { display: none; }
   #command-grid .cmd-btn:is(.cmd-kind,.cant-afford)::before {
     content: ''; position: absolute;

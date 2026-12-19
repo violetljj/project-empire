@@ -14,7 +14,7 @@
 //       tribute?: [{ regionId, gold, seconds }], ratePct?, expiresTick }] },
 //     state.regions = [{ id, name, captureTile: {x, y}, values: [{ kind }], ownerPlayerId?, controllerPlayerId?,
 //       occupiedValuePermille?, capture?: { playerId?, progressPermille, contested } }],
-//     state.actions with ids terms/{offerId}/{true|false} and terms/{playerId}/{peace|vassal|demand|yield}.
+//     state.actions with ids terms/{offerId}/{true|false} and terms/{playerId}/{peace|vassal|demand|yield|declare}.
 // Out: {type:'action', actionId} and {type:'jump', x, y} in tiles.
 
 const TPS = 20;
@@ -59,17 +59,32 @@ export function createDiplomacy({ esc, send, crest, onLayout }) {
   const balance = (ours, theirs) => `<div class="realm-line"><span>国力</span><span class="realm-scale"
       style="--ours:${(ours / Math.max(1, ours + theirs)).toFixed(3)}"><b>${fmt(ours)}</b><i></i><b>${fmt(theirs)}</b></span></div>`;
 
+  // First click opens a choice. Keep "cancel" under the pointer so an
+  // accidental double-click cannot restart a war. Prices and power can
+  // refresh the roster while the player is deciding.
+  let declaring = null;
+  function declaration(r) {
+    const a = action(`terms/${r.playerId}/declare`);
+    if (!a) return '';
+    if (!a.enabled) return `<button type="button" disabled>${esc(a.label)}</button>`;
+    if (declaring !== a.id) {
+      return `<button type="button" data-declare="${esc(a.id)}" aria-label="${esc(a.label)}">宣战</button>`;
+    }
+    return `<button type="button" data-withdraw>取消</button>
+      <button type="button" class="grave" data-id="${esc(a.id)}" aria-label="确认${esc(a.label)}">确认宣战</button>`;
+  }
+
   function rivalRow(r) {
     const ink = TEAM[r.playerId % TEAM.length];
     const buttons = r.relation === 'war' && !r.defeated ? PROPOSALS.map(([key, label, tip]) => {
       const a = action(`terms/${r.playerId}/${key}`);
       return a ? `<button type="button" data-id="${esc(a.id)}"${a.enabled ? '' : ' disabled'} title="${esc(tip)}"${key === 'yield' ? ' class="grave"' : ''}>${label}</button>` : '';
-    }).join('') : '';
+    }).join('') : r.relation === 'peace' && !r.defeated ? declaration(r) : '';
     return `<li data-relation="${r.relation}"${r.defeated ? ' data-defeated=""' : ''} style="--ink:${ink}">
       <span class="realm-crest">${crest(r.civId)}</span>
       <div class="realm-head"><h3>${esc(r.civ)}</h3><span class="realm-tag">${r.defeated ? '已覆灭' : RELATION[r.relation] ?? ''}</span></div>
       ${r.defeated ? '' : weariness(r.weariness) + balance(dip().power, r.power)}
-      ${buttons ? realmStakes(r.playerId) + `<div class="realm-terms">${buttons}</div>` : ''}</li>`;
+      ${buttons ? (r.relation === 'war' ? realmStakes(r.playerId) : '') + `<div class="realm-terms">${buttons}</div>` : ''}</li>`;
   }
 
   // What terms with this realm would move: its regions our troops hold go to us under fealty (or
@@ -122,6 +137,7 @@ export function createDiplomacy({ esc, send, crest, onLayout }) {
   }
 
   function toggle(open = sheet.hidden) {
+    declaring = null;
     sheet.hidden = !open;
     chip.setAttribute('aria-expanded', String(open));
     if (open) renderSheet();
@@ -129,13 +145,25 @@ export function createDiplomacy({ esc, send, crest, onLayout }) {
   }
   chip.addEventListener('click', () => toggle());
   document.addEventListener('pointerdown', e => {
-    if (!sheet.hidden && !e.target.closest('#realms-sheet, #realms-chip')) toggle(false);
+    // Closing on pointerdown would move the report away before its click.
+    if (sheet.hidden || e.target.closest('#hud-alert-stack')) return;
+    if (!e.target.closest('#realms-sheet, #realms-chip')) toggle(false);
   });
   sheet.addEventListener('click', e => {
     const jump = e.target.closest('[data-jump]');
     if (jump) { const [x, y] = jump.dataset.jump.split(',').map(Number); send({ type: 'jump', x: x + .5, y: y + .5 }); return; }
-    const button = e.target.closest('button[data-id]');
-    if (button && !button.disabled) send({ type: 'action', actionId: button.dataset.id });
+    const button = e.target.closest('button');
+    if (!button || button.disabled) return;
+    const { declare, id } = button.dataset;
+    if (declare || button.hasAttribute('data-withdraw')) {
+      declaring = declare || null;
+      renderSheet();
+      return;
+    }
+    if (!id || !action(id)?.enabled || (id.endsWith('/declare') && declaring !== id)) return;
+    declaring = null;
+    send({ type: 'action', actionId: id });
+    renderSheet();
   });
 
   // ── Terms sent to us ─────────────────────────────────────────────────────────────────────────────────
@@ -238,7 +266,9 @@ export function createDiplomacy({ esc, send, crest, onLayout }) {
 
   return {
     render(next) {
+      if (state?.playerId !== next?.playerId) declaring = null;
       state = next;
+      if (declaring && !action(declaring)?.enabled) declaring = null;
       chip.hidden = !dip();
       if (!dip()) { card.hidden = true; if (!sheet.hidden) toggle(false); return; }
       const live = new Set(dip().offers.map(o => o.id));

@@ -270,3 +270,119 @@ fn market_card_buys_an_advertised_group_and_retires_its_quote() {
         assert_eq!(count(updated), count(view) + group.count as usize);
     }
 }
+
+#[test]
+fn exchange_buttons_settle_the_selected_markets_net_prices_and_block_invalid_orders() {
+    use empire_contracts::generated::{ResourceType, SimCommandMarketTradeAction as Side};
+    use std::sync::Arc;
+
+    let (host, _) =
+        scenarios::spawn("mercenary_market", TEST_REGISTRY, SimSpeed::Normal, true).unwrap();
+    let frames = host.subscribe_views().unwrap();
+    let next = || frames.recv_timeout(Duration::from_secs(2)).unwrap();
+    let first = next();
+    let seat = first.player_view.as_ref().unwrap();
+    let id = seat
+        .own_entities
+        .iter()
+        .find(|e| e.def_id == "market")
+        .unwrap()
+        .id;
+    let card = |frame| HudState::for_frame(frame, &[id], None).unwrap();
+    let request = |verb| DesktopHudActionRequest {
+        action_id: format!("exchange/{id}/{verb}/stone"),
+        slot: None,
+        name: None,
+    };
+    let mut gate = CancelGate::default();
+    let opening = card(&first);
+    let orders: Vec<_> = opening
+        .payload()
+        .actions
+        .iter()
+        .filter(|b| b.id.starts_with("exchange/"))
+        .collect();
+    assert_eq!(orders.len(), 6);
+    assert!(orders.iter().all(|b| b.hotkey.is_none()));
+    let buy = request("buy");
+    let sell = request("sell");
+    let price = orders
+        .iter()
+        .find(|b| b.id == buy.action_id)
+        .unwrap()
+        .cost
+        .as_ref()
+        .unwrap()
+        .gold;
+    let mut empty = (*first).clone();
+    let wallet = &mut Arc::make_mut(empty.player_view.as_mut().unwrap()).resources;
+    wallet.gold = price - 1;
+    wallet.stone = 99;
+    let poor = card(&empty);
+    assert!(poor.resolve(&buy, &mut gate).is_none());
+    assert!(poor.resolve(&sell, &mut gate).is_none());
+    let mut site = (*first).clone();
+    Arc::make_mut(site.player_view.as_mut().unwrap())
+        .own_entities
+        .iter_mut()
+        .find(|e| e.id == id)
+        .unwrap()
+        .is_complete = false;
+    assert!(card(&site).resolve(&buy, &mut gate).is_none());
+    let spectator = HudState::for_frame(
+        &first,
+        &[id],
+        Some(HudContext {
+            read_only: true,
+            local_player_id: None,
+        }),
+    )
+    .unwrap();
+    assert!(spectator.resolve(&buy, &mut gate).is_none());
+
+    let Some(HudAction::Command(
+        command @ SimCommand::MarketTrade {
+            resource: ResourceType::Stone,
+            action: Side::Buy,
+            amount: 100,
+            ..
+        },
+    )) = opening.resolve(&buy, &mut gate)
+    else {
+        panic!("buy stone")
+    };
+    host.submit(command.clone()).unwrap();
+    host.step().unwrap();
+    let second = next();
+    let current = &second.player_view.as_ref().unwrap().resources;
+    assert_eq!(current.gold, seat.resources.gold - price);
+    assert_eq!(current.stone, seat.resources.stone + 100);
+    let (ask, bid) = second.market_quotes.as_ref().unwrap();
+    assert!(ask.stone > price && bid.stone < ask.stone);
+    let repriced = card(&second);
+    let offered = repriced
+        .payload()
+        .actions
+        .iter()
+        .find(|b| b.id == sell.action_id)
+        .unwrap();
+    assert_eq!(offered.cost.as_ref().unwrap().stone, 100);
+    assert!(offered.label.contains(&format!("{} 金", bid.stone)));
+    let Some(HudAction::Command(
+        command @ SimCommand::MarketTrade {
+            resource: ResourceType::Stone,
+            action: Side::Sell,
+            amount: 100,
+            ..
+        },
+    )) = repriced.resolve(&sell, &mut gate)
+    else {
+        panic!("sell stone")
+    };
+    host.submit(command.clone()).unwrap();
+    host.step().unwrap();
+    let last = next();
+    let settled = &last.player_view.as_ref().unwrap().resources;
+    assert_eq!(settled.gold, current.gold + bid.stone);
+    assert_eq!(settled.stone, seat.resources.stone);
+}

@@ -1,5 +1,6 @@
 use empire_contracts::generated::{
-    DesktopCampStatePhase, DesktopHudActionKind, ResourceBundle, SimCommand,
+    DesktopCampStatePhase, DesktopHudActionKind, ResourceBundle, ResourceType, SimCommand,
+    SimCommandMarketTradeAction,
 };
 use empire_sim::engine::VisibleEntityView;
 
@@ -43,6 +44,7 @@ impl CommandCard<'_> {
             return;
         }
         if entity.is_complete {
+            self.exchange_offers(entity);
             self.mercenary_offers(entity);
             self.tribute_actions(entity);
         }
@@ -73,6 +75,55 @@ impl CommandCard<'_> {
                         player_id,
                         building_id: entity.id,
                         livestock_ids: choices.iter().take(count).copied().collect(),
+                        queued: None,
+                    }),
+                );
+            }
+        }
+    }
+
+    fn exchange_offers(&mut self, building: &VisibleEntityView) {
+        let Some((ask, bid)) = self.frame.market_quotes.as_ref() else {
+            return;
+        };
+        let Some(def) = self.view.resolved_defs.get(&building.def_id) else {
+            return;
+        };
+        if !empire_sim::economy::is_trade_origin(def) {
+            return;
+        }
+        use SimCommandMarketTradeAction::{Buy, Sell};
+        let goods = [
+            (ResourceType::Food, "food", "粮食", ask.food, bid.food),
+            (ResourceType::Wood, "wood", "木材", ask.wood, bid.wood),
+            (ResourceType::Stone, "stone", "石材", ask.stone, bid.stone),
+        ];
+        for action in [Buy, Sell] {
+            for (resource, key, name, buy, sell) in goods {
+                let (verb, label, cost) = match action {
+                    Buy => ("buy", format!("买入 100 {name}"), gold_price(buy)),
+                    Sell => {
+                        let mut cost = gold_price(0);
+                        match resource {
+                            ResourceType::Food => cost.food = 100,
+                            ResourceType::Wood => cost.wood = 100,
+                            ResourceType::Stone => cost.stone = 100,
+                            ResourceType::Gold => continue,
+                        }
+                        ("sell", format!("卖出 100 {name} · 净得 {sell} 金"), cost)
+                    }
+                };
+                self.offer(
+                    format!("exchange/{}/{verb}/{key}", building.id),
+                    DesktopHudActionKind::Target,
+                    label,
+                    super::affordable(&self.view.resources, Some(&cost)),
+                    Some(&cost),
+                    HudAction::Command(SimCommand::MarketTrade {
+                        player_id: self.view.player_id,
+                        action,
+                        resource,
+                        amount: 100,
                         queued: None,
                     }),
                 );
