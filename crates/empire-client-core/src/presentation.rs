@@ -39,6 +39,7 @@ pub struct InputPresentation {
     placement_def_id: Option<String>,
     placement_sites: Vec<BuildPreview>,
     order_echoes: Vec<OrderEcho>,
+    latest_recipients: Vec<u32>,
     formation_line: Option<(Vec2, Vec2)>,
 }
 
@@ -72,6 +73,11 @@ impl InputPresentation {
         &self.order_echoes
     }
 
+    /// Units addressed by the newest local order echo, if it supports a spoken reply.
+    pub fn latest_order_recipients(&self) -> &[u32] {
+        &self.latest_recipients
+    }
+
     /// Publishes the dragged formation line, only when it changed.
     pub fn set_formation_line(mut presentation: Mut<'_, Self>, line: Option<(Vec2, Vec2)>) {
         if presentation.formation_line != line {
@@ -90,7 +96,8 @@ impl InputPresentation {
     ) {
         if let Some(host) = host {
             for echo in host.take_order_echoes() {
-                echo.publish(&mut presentation.order_echoes);
+                let state = &mut *presentation;
+                echo.publish(&mut state.order_echoes, &mut state.latest_recipients);
             }
         }
         if !presentation.selected_ids.iter().eq(selected_ids) {

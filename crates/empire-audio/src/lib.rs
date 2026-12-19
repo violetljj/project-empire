@@ -7,6 +7,7 @@ mod feedback;
 mod probe;
 mod scene;
 mod spatial;
+mod speech;
 mod terrain;
 mod voices;
 
@@ -146,11 +147,13 @@ fn sample(
             input.feedback.reset(presentation);
         }
     }
+    let mut reply = None;
     if let Some(presentation) = &presentation {
-        let sounds = input.feedback.sample(presentation, &view.current, start);
+        let [selection, order, speech] = input.feedback.sample(presentation, &view.current, start);
+        reply = speech;
         input
             .pending
-            .extend(sounds.into_iter().flatten().map(str::to_owned));
+            .extend([selection, order].into_iter().flatten().map(str::to_owned));
     }
     input.pending.extend(hud.read().map(|cue| cue.0.clone()));
     let tick = view.current.tick;
@@ -172,6 +175,7 @@ fn sample(
         listener,
         session,
         input_sounds: std::mem::take(&mut input.pending),
+        reply,
         now: start,
         measure: control.window.is_some(),
         settings,

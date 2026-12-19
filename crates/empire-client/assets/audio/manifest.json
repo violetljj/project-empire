@@ -14,9 +14,10 @@
     "city": 3,
     "alert": 3,
     "ui": 3,
-    "music": 2,
+    "music": 3,
     "ambience": 4,
-    "voice": 2
+    "voice": 2,
+    "speech": 1
   },
   "events": {
     "unit.hit": {
@@ -434,6 +435,340 @@
       "maxInstances": 1,
       "cooldownMs": 290,
       "category": "ui"
+    },
+    "say.select.artisan": {
+      "variants": [
+        "voices/zh/artisan/select_01.ogg",
+        "voices/zh/artisan/select_03.ogg"
+      ],
+      "volume": 0.62,
+      "pitchJitter": 0,
+      "bus": "voice",
+      "loop": false,
+      "maxInstances": 1,
+      "cooldownMs": 4400,
+      "category": "speech"
+    },
+    "say.select.farmer": {
+      "variants": [
+        "voices/zh/farmer_f/select_02.ogg",
+        "voices/zh/farmer_f/select_01.ogg"
+      ],
+      "volume": 0.62,
+      "pitchJitter": 0,
+      "bus": "voice",
+      "loop": false,
+      "maxInstances": 1,
+      "cooldownMs": 4400,
+      "category": "speech"
+    },
+    "say.select.foot": {
+      "variants": [
+        "voices/zh/captain/select_01.ogg",
+        "voices/zh/captain/select_02.ogg"
+      ],
+      "volume": 0.62,
+      "pitchJitter": 0,
+      "bus": "voice",
+      "loop": false,
+      "maxInstances": 1,
+      "cooldownMs": 4400,
+      "category": "speech"
+    },
+    "say.select.horse": {
+      "variants": [
+        "voices/zh/knight/select_02.ogg",
+        "voices/zh/knight/select_01.ogg",
+        "voices/zh/knight/select_03.ogg"
+      ],
+      "volume": 0.62,
+      "pitchJitter": 0,
+      "bus": "voice",
+      "loop": false,
+      "maxInstances": 1,
+      "cooldownMs": 3000,
+      "category": "speech"
+    },
+    "say.select.bow": {
+      "variants": [
+        "voices/zh/ranger/select_02.ogg",
+        "voices/zh/ranger/select_03.ogg"
+      ],
+      "volume": 0.62,
+      "pitchJitter": 0,
+      "bus": "voice",
+      "loop": false,
+      "maxInstances": 1,
+      "cooldownMs": 4400,
+      "category": "speech"
+    },
+    "say.select.siege": {
+      "variants": [
+        "voices/zh/siege/select_01.ogg",
+        "voices/zh/siege/select_02.ogg"
+      ],
+      "volume": 0.62,
+      "pitchJitter": 0,
+      "bus": "voice",
+      "loop": false,
+      "maxInstances": 1,
+      "cooldownMs": 4400,
+      "category": "speech"
+    },
+    "say.build.artisan": {
+      "variants": [
+        "voices/zh/artisan/build_02.ogg",
+        "voices/zh/artisan/build_03.ogg"
+      ],
+      "volume": 0.72,
+      "pitchJitter": 0,
+      "bus": "voice",
+      "loop": false,
+      "maxInstances": 1,
+      "cooldownMs": 4400,
+      "category": "speech"
+    },
+    "say.build.farmer": {
+      "variants": [
+        "voices/zh/farmer_f/build_03.ogg",
+        "voices/zh/farmer_f/build_02.ogg"
+      ],
+      "volume": 0.72,
+      "pitchJitter": 0,
+      "bus": "voice",
+      "loop": false,
+      "maxInstances": 1,
+      "cooldownMs": 4400,
+      "category": "speech"
+    },
+    "say.work.artisan": {
+      "variants": [
+        "voices/zh/artisan/work_02.ogg",
+        "voices/zh/artisan/work_01.ogg"
+      ],
+      "volume": 0.72,
+      "pitchJitter": 0,
+      "bus": "voice",
+      "loop": false,
+      "maxInstances": 1,
+      "cooldownMs": 4400,
+      "category": "speech"
+    },
+    "say.work.farmer": {
+      "variants": [
+        "voices/zh/farmer_f/work_03.ogg",
+        "voices/zh/farmer_f/work_02.ogg"
+      ],
+      "volume": 0.72,
+      "pitchJitter": 0,
+      "bus": "voice",
+      "loop": false,
+      "maxInstances": 1,
+      "cooldownMs": 4400,
+      "category": "speech"
+    },
+    "say.chop.farmer": {
+      "variants": [
+        "voices/zh/farmer_f/chop_02.ogg",
+        "voices/zh/farmer_f/chop_01.ogg",
+        "voices/zh/farmer_f/chop_03.ogg"
+      ],
+      "volume": 0.72,
+      "pitchJitter": 0,
+      "bus": "voice",
+      "loop": false,
+      "maxInstances": 1,
+      "cooldownMs": 3000,
+      "category": "speech"
+    },
+    "say.move.foot": {
+      "variants": [
+        "voices/zh/captain/move_01.ogg",
+        "voices/zh/captain/move_03.ogg",
+        "voices/zh/captain/move_02.ogg"
+      ],
+      "volume": 0.72,
+      "pitchJitter": 0,
+      "bus": "voice",
+      "loop": false,
+      "maxInstances": 1,
+      "cooldownMs": 3000,
+      "category": "speech"
+    },
+    "say.move.horse": {
+      "variants": [
+        "voices/zh/knight/move_02.ogg",
+        "voices/zh/knight/move_01.ogg"
+      ],
+      "volume": 0.72,
+      "pitchJitter": 0,
+      "bus": "voice",
+      "loop": false,
+      "maxInstances": 1,
+      "cooldownMs": 4400,
+      "category": "speech"
+    },
+    "say.move.bow": {
+      "variants": [
+        "voices/zh/ranger/move_01.ogg",
+        "voices/zh/ranger/move_03.ogg",
+        "voices/zh/ranger/move_02.ogg"
+      ],
+      "volume": 0.72,
+      "pitchJitter": 0,
+      "bus": "voice",
+      "loop": false,
+      "maxInstances": 1,
+      "cooldownMs": 3000,
+      "category": "speech"
+    },
+    "say.move.siege": {
+      "variants": [
+        "voices/zh/siege/move_03.ogg"
+      ],
+      "volume": 0.72,
+      "pitchJitter": 0,
+      "bus": "voice",
+      "loop": false,
+      "maxInstances": 1,
+      "cooldownMs": 9000,
+      "category": "speech"
+    },
+    "say.move.ship": {
+      "variants": [
+        "voices/zh/boat/move_02.ogg"
+      ],
+      "volume": 0.72,
+      "pitchJitter": 0,
+      "bus": "voice",
+      "loop": false,
+      "maxInstances": 1,
+      "cooldownMs": 9000,
+      "category": "speech"
+    },
+    "say.advance.foot": {
+      "variants": [
+        "voices/zh/captain/attack_move_02.ogg"
+      ],
+      "volume": 0.72,
+      "pitchJitter": 0,
+      "bus": "voice",
+      "loop": false,
+      "maxInstances": 1,
+      "cooldownMs": 9000,
+      "category": "speech"
+    },
+    "say.attack.foot": {
+      "variants": [
+        "voices/zh/captain/attack_01.ogg",
+        "voices/zh/captain/attack_02.ogg"
+      ],
+      "volume": 0.72,
+      "pitchJitter": 0,
+      "bus": "voice",
+      "loop": false,
+      "maxInstances": 1,
+      "cooldownMs": 4400,
+      "category": "speech"
+    },
+    "say.attack.horse": {
+      "variants": [
+        "voices/zh/knight/attack_03.ogg"
+      ],
+      "volume": 0.72,
+      "pitchJitter": 0,
+      "bus": "voice",
+      "loop": false,
+      "maxInstances": 1,
+      "cooldownMs": 9000,
+      "category": "speech"
+    },
+    "say.attack.bow": {
+      "variants": [
+        "voices/zh/ranger/attack_02.ogg"
+      ],
+      "volume": 0.72,
+      "pitchJitter": 0,
+      "bus": "voice",
+      "loop": false,
+      "maxInstances": 1,
+      "cooldownMs": 9000,
+      "category": "speech"
+    },
+    "say.attack.siege": {
+      "variants": [
+        "voices/zh/siege/attack_02.ogg"
+      ],
+      "volume": 0.72,
+      "pitchJitter": 0,
+      "bus": "voice",
+      "loop": false,
+      "maxInstances": 1,
+      "cooldownMs": 9000,
+      "category": "speech"
+    },
+    "say.patrol.foot": {
+      "variants": [
+        "voices/zh/captain/patrol_01.ogg"
+      ],
+      "volume": 0.72,
+      "pitchJitter": 0,
+      "bus": "voice",
+      "loop": false,
+      "maxInstances": 1,
+      "cooldownMs": 9000,
+      "category": "speech"
+    },
+    "say.patrol.horse": {
+      "variants": [
+        "voices/zh/knight/patrol_03.ogg",
+        "voices/zh/knight/patrol_02.ogg"
+      ],
+      "volume": 0.72,
+      "pitchJitter": 0,
+      "bus": "voice",
+      "loop": false,
+      "maxInstances": 1,
+      "cooldownMs": 4400,
+      "category": "speech"
+    },
+    "say.warn.workers": {
+      "variants": [
+        "voices/zh/herald/workers_attacked_02.ogg",
+        "voices/zh/herald/workers_attacked_03.ogg"
+      ],
+      "volume": 0.84,
+      "pitchJitter": 0,
+      "bus": "voice",
+      "loop": false,
+      "maxInstances": 1,
+      "cooldownMs": 24000,
+      "category": "speech"
+    },
+    "say.warn.trade": {
+      "variants": [
+        "voices/zh/herald/enemy_trade_clock_01.ogg"
+      ],
+      "volume": 0.84,
+      "pitchJitter": 0,
+      "bus": "voice",
+      "loop": false,
+      "maxInstances": 1,
+      "cooldownMs": 24000,
+      "category": "speech"
+    },
+    "say.warn.diplomacy": {
+      "variants": [
+        "voices/zh/herald/enemy_diplomacy_clock_02.ogg",
+        "voices/zh/herald/enemy_diplomacy_clock_01.ogg"
+      ],
+      "volume": 0.84,
+      "pitchJitter": 0,
+      "bus": "voice",
+      "loop": false,
+      "maxInstances": 1,
+      "cooldownMs": 24000,
+      "category": "speech"
     }
   }
 }

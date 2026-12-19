@@ -17,6 +17,7 @@ pub(crate) struct Frame {
     pub listener: Option<Listener>,
     pub session: u64,
     pub input_sounds: Vec<String>,
+    pub reply: Option<&'static str>,
     pub now: Instant,
     pub measure: bool,
     /// The player's levels from the settings page, applied on top of the manifest's bus mix.
@@ -34,6 +35,7 @@ pub(crate) struct Scene {
     session: Option<u64>,
     last: Option<Arc<WorldView>>,
     events: EventFrame,
+    speech: crate::speech::Speech,
     work: BTreeSet<(&'static str, u32)>,
     intensity: f32,
     beds: [bool; 3],
@@ -117,6 +119,13 @@ impl Scene {
             }
         }
 
+        let shots = if changed { &self.events.shots[..] } else { &[] };
+        if let Some(line) = self.speech.choose(view, shots, frame.reply, now) {
+            if let Some(stats) = &mut stats {
+                stats.event(line);
+            }
+            voices.shot(line, 1.0, 0.0);
+        }
         if let Some(listener) = listener {
             self.battlefield(listener, voices, view.paused, dt, stats);
             if score.has_ambience() && now >= self.next_terrain {

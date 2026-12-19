@@ -16,6 +16,8 @@ pub(super) struct Feedback {
     last_echo: Option<u32>,
     next_selection: Option<Instant>,
     next_order: Option<Instant>,
+    // A click followed immediately by an order needs one answer, not a conversation.
+    waiting: Option<(Instant, &'static str)>,
 }
 
 impl Feedback {
@@ -25,6 +27,7 @@ impl Feedback {
         self.last_echo = presentation.order_echoes().last().map(|echo| echo.seq);
         self.next_selection = None;
         self.next_order = None;
+        self.waiting = None;
     }
 
     pub(super) fn sample(
@@ -32,11 +35,29 @@ impl Feedback {
         presentation: &InputPresentation,
         world: &WorldView,
         now: Instant,
-    ) -> [Option<&'static str>; 2] {
-        [
-            self.selection(presentation.selected_ids(), world, now),
-            self.order(presentation.order_echoes().last(), now),
-        ]
+    ) -> [Option<&'static str>; 3] {
+        let ids = presentation.selected_ids();
+        let latest = presentation.order_echoes().last();
+        let issued = latest.is_some_and(|echo| self.last_echo != Some(echo.seq));
+        if self.selected != ids || issued {
+            self.waiting = None;
+        }
+        let select = self.selection(ids, world, now);
+        let order = self.order(latest, now);
+        let spoken = if issued {
+            order.and_then(|_| {
+                crate::speech::reply(world, presentation.latest_order_recipients(), latest)
+            })
+        } else if select.is_some() {
+            self.waiting = crate::speech::reply(world, ids, None)
+                .map(|id| (now + Duration::from_millis(180), id));
+            None
+        } else if self.waiting.is_some_and(|(when, _)| when <= now) {
+            self.waiting.take().map(|(_, id)| id)
+        } else {
+            None
+        };
+        [select, order, spoken]
     }
 
     fn selection(

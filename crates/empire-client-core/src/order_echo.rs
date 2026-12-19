@@ -20,6 +20,7 @@ pub(crate) struct PendingOrderEcho {
     kind: OrderEchoKind,
     point: Vec2,
     target: Option<u32>,
+    recipients: Vec<u32>,
 }
 
 enum Destination {
@@ -96,10 +97,21 @@ impl PendingOrderEcho {
             kind,
             point,
             target,
+            // Keep the actual addressees, not whatever the player selects by the next frame.
+            // Repair, landmark placement and rally points have no matching spoken build order.
+            recipients: match command {
+                SimCommand::Move { entity_ids, .. }
+                | SimCommand::AttackMove { entity_ids, .. }
+                | SimCommand::AttackTarget { entity_ids, .. }
+                | SimCommand::AttackGround { entity_ids, .. }
+                | SimCommand::Gather { entity_ids, .. } => entity_ids.clone(),
+                SimCommand::Build { builder_ids, .. } => builder_ids.clone(),
+                _ => Vec::new(),
+            },
         })
     }
 
-    pub(super) fn publish(self, echoes: &mut Vec<OrderEcho>) {
+    pub(super) fn publish(self, echoes: &mut Vec<OrderEcho>, recipients: &mut Vec<u32>) {
         let sequence = echoes.last().map_or(0, |echo| echo.seq);
         let Some(seq) = sequence.checked_add(1) else {
             return;
@@ -107,6 +119,7 @@ impl PendingOrderEcho {
         if echoes.len() == ORDER_ECHO_LIMIT {
             echoes.remove(0);
         }
+        *recipients = self.recipients;
         echoes.push(OrderEcho {
             seq,
             kind: self.kind,
