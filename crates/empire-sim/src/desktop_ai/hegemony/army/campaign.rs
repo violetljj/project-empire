@@ -18,12 +18,35 @@ struct Objective<'a> {
     defend: bool,
 }
 
+// A flag in the fog is a last sighting. Our score tells us that the map
+// overstates our control, never which outpost fell. Revisit candidates
+// through normal capture orders; a new sighting retires a false alarm.
+fn missing_control(view: &PlayerView) -> bool {
+    let Some(actual) = view
+        .hegemony_progress
+        .as_ref()
+        .and_then(|progress| progress.diplomacy.controlled_region_milli)
+    else {
+        return false;
+    };
+    view.overlord_id.is_none()
+        && view
+            .regions
+            .iter()
+            .flatten()
+            .filter(|r| realm_holds(view, r))
+            .map(|r| r.occupied_value_permille.unwrap_or(1000))
+            .sum::<i32>()
+            > actual
+}
+
 fn objectives<'a>(
     view: &'a PlayerView,
     intent: Intent,
     delayed: &BTreeMap<String, u32>,
 ) -> Vec<Objective<'a>> {
     let mut result = Vec::new();
+    let missing = missing_control(view);
     for site in view.regions.iter().flatten() {
         if delayed.contains_key(&site.id) {
             continue;
@@ -52,7 +75,13 @@ fn objectives<'a>(
         let reclaim = site.owner_player_id == Some(view.player_id);
         // Expected swing in control, in tile-equivalent costs. Break a rival
         // clock by denying its known lead, not by attacking its distant base.
-        let mut value = if defend {
+        let verify = defend
+            && missing
+            && view.is_explored(tile.x, tile.y)
+            && !view.is_visible(tile.x, tile.y);
+        let mut value = if verify {
+            54
+        } else if defend {
             if !danger && opposition == 0 {
                 continue;
             }
@@ -80,7 +109,7 @@ fn objectives<'a>(
             site,
             value: value * 1000,
             pressure: opposition,
-            defend,
+            defend: defend && !verify,
         });
     }
     result
@@ -196,7 +225,91 @@ impl Orders {
 #[cfg(test)]
 mod tests {
     use super::super::super::objective_tests::district_scene;
+    use super::super::Vec2i;
     use super::*;
+
+    #[test]
+    fn a_missing_half_district_triggers_a_visit_not_a_free_sighting() {
+        let mut view = district_scene().world().desktop_player_view(0).unwrap();
+        let regions = view.regions.as_mut().unwrap();
+        for r in &mut *regions {
+            r.controller_player_id = Some(0);
+            r.capture = None;
+        }
+        regions[1].occupied_value_permille = Some(500);
+        let marker = &regions[1].capture_tile;
+        let tile = (marker.y * view.map_width + marker.x) as usize;
+        let mut fog = view.fog.to_vec();
+        fog[tile] = 1;
+        view.fog = fog.clone().into();
+        let intent = Intent {
+            operation: Some(Operation::Interrupt),
+            ..Intent::default()
+        };
+        let check = |v: &PlayerView| {
+            objectives(v, intent, &BTreeMap::new())
+                .into_iter()
+                .any(|o| o.site.id == "frontier" && !o.defend)
+        };
+        view.hegemony_progress
+            .as_mut()
+            .unwrap()
+            .diplomacy
+            .controlled_region_milli = Some(1500);
+        assert!(!check(&view));
+        view.hegemony_progress
+            .as_mut()
+            .unwrap()
+            .diplomacy
+            .controlled_region_milli = Some(1000);
+        assert!(check(&view));
+        // Exercise the allocator too: an explored, missing flag receives a
+        // normal capture order, not a command against a hidden enemy.
+        let militia = view
+            .own_entities
+            .iter_mut()
+            .find(|e| e.def_id == "militia")
+            .unwrap();
+        militia.x = 3500;
+        militia.y = 4500;
+        let id = militia.id;
+        let group = Group {
+            members: vec![id],
+            at: Vec2i {
+                x: militia.x,
+                y: militia.y,
+            },
+            formation: None,
+            regiment: None,
+        };
+        let field = Field {
+            blockers: Some(&[]),
+            reserved: &Default::default(),
+            reserve_columns: 1,
+            trade_priority: false,
+        };
+        let mut orders = Orders::default();
+        let mut result = Tactical::default();
+        assert!(orders.campaign(
+            &view,
+            &[group],
+            intent,
+            &field,
+            &mut result,
+            &mut BTreeMap::new()
+        ));
+        assert!(matches!(&orders.issued[&id].task, Task::Take {region,..} if region == "frontier"));
+        assert!(result.commands.iter().any(|c| matches!(c,
+            super::super::SimCommand::AttackMove {entity_ids, ..} if entity_ids == &[id]
+        )));
+
+        fog[tile] = 2;
+        view.fog = fog.clone().into();
+        assert!(!check(&view));
+        fog[tile] = 0;
+        view.fog = fog.into();
+        assert!(!check(&view));
+    }
 
     #[test]
     fn a_spare_column_takes_a_different_flag_and_respects_failed_approaches() {
