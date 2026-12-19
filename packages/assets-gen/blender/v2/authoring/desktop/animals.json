@@ -4,7 +4,7 @@
     "url": "/assets/models/v2/v2_shore_fish.glb",
     "logicalKey": "shore_fish",
     "category": "resource",
-    "footprintTiles": [1.126, 0.498],
+    "footprintTiles": [1.079, 0.456],
     "expectsTeamColor": false,
     "expectedAnimations": ["idle"]
   },
@@ -13,7 +13,7 @@
     "url": "/assets/models/v2/v2_deep_fish.glb",
     "logicalKey": "deep_fish",
     "category": "resource",
-    "footprintTiles": [0.943, 0.871],
+    "footprintTiles": [0.930, 0.618],
     "expectsTeamColor": false,
     "expectedAnimations": ["idle"]
   },

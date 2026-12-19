@@ -191,16 +191,13 @@ def build(identity,output=AUTHORING,model_only=False):
         sacred()
     elif key=="relic":
         body=reliquary()
-    else:
+    elif key=="desert_lion":
         body=legacy(key)
-        if key=="desert_lion":
-            reduce_lion(body)
-            bake_lion_coat(body)
-        else:
-            # Map actors sit on the river bed (-.12 shallow, -.42 deep).
-            # Their school swims at the waterline (+.29), with the dorsal
-            # fins breaking the sheet rather than disappearing below it.
-            body.location.z=.365 if key=="shore_fish" else .665
+        reduce_lion(body)
+        bake_lion_coat(body)
+    else:
+        from shoal import school
+        body=school(key=="deep_fish")
     animated=identity in ANIMALS
     objects=[o for o in bpy.context.scene.objects if o.type in {"MESH","ARMATURE"}]
     activate(*objects)
