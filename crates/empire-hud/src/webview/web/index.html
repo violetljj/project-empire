@@ -14,6 +14,7 @@
 <link rel="stylesheet" href="city.css">
 <link rel="stylesheet" href="session.css">
 <link rel="stylesheet" href="forecast.css">
+<link rel="stylesheet" href="sheets.css">
 <link rel="stylesheet" href="hegemony.css">
 <link rel="stylesheet" href="diplomacy.css">
 <link rel="stylesheet" href="mechanics.css">
@@ -38,14 +39,15 @@
     <div id="toast-banner" class="hidden" role="status"></div>
     <aside id="age-proclamation" role="status" aria-live="polite" hidden></aside>
     <button type="button" id="victory-countdown" class="hit" aria-label="称霸倒计时" aria-controls="hegemony-ledger" hidden></button>
-    <section id="hegemony-ledger" class="hit" role="dialog" aria-label="霸业" hidden>
-      <header><h2>霸业</h2><p>任选一条路线，达标后守到倒计时结束即可获胜。</p></header>
-      <section class="heg-route" data-route="economy">
-        <div class="heg-budget"></div>
-        <div class="heg-watch"></div>
-      </section>
-      <section class="heg-route" data-route="diplomacy"></section>
-      <section class="heg-clocks"></section>
+    <section id="hegemony-ledger" class="hit field-sheet" role="dialog" aria-label="霸业" hidden>
+      <div class="sheet-scroll">
+        <section class="heg-route" data-route="economy">
+          <div class="heg-budget"></div>
+          <div class="heg-watch"></div>
+        </section>
+        <section class="heg-route" data-route="diplomacy"></section>
+        <section class="heg-clocks"></section>
+      </div>
     </section>
     <section id="age-ledger" class="hit" role="dialog" aria-label="时代进度" hidden></section>
     <section id="tech-index" class="hit" role="dialog" aria-labelledby="tech-title" hidden>
@@ -58,9 +60,9 @@
       <nav aria-label="按时代翻阅"></nav>
       <div class="book-leaves"><div class="book-list"></div><article></article></div>
     </section>
-    <section id="realm-sheet" class="hit" role="dialog" aria-label="本国机制" hidden></section>
-    <section id="deputy-sheet" class="hit" role="dialog" aria-label="副官" hidden></section>
-    <section id="realms-sheet" class="hit" role="dialog" aria-label="列国" hidden></section>
+    <section id="realm-sheet" class="hit field-sheet" role="dialog" aria-label="本国机制" hidden></section>
+    <section id="deputy-sheet" class="hit field-sheet" role="dialog" aria-label="副官" hidden></section>
+    <section id="realms-sheet" class="hit field-sheet" role="dialog" aria-label="列国" hidden></section>
     <section id="terms-card" class="hit" role="region" aria-labelledby="terms-card-title" hidden></section>
     <section id="archive" class="hit" role="dialog" aria-modal="true" aria-labelledby="archive-title" hidden></section>
     <div id="cmd-tooltip" class="hidden" role="tooltip"></div>
@@ -86,8 +88,6 @@
     </section>
     <section id="hotkey-help" class="hit" role="dialog" aria-modal="true" aria-labelledby="hotkey-help-title" hidden>
       <div class="help-sheet">
-        <header class="help-head"><h2 id="hotkey-help-title">快捷键</h2><kbd>F1</kbd>
-          <button type="button" class="help-close" aria-label="关闭速查表"></button></header>
         <div class="help-columns"></div>
       </div>
     </section>

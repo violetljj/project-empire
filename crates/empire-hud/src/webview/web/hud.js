@@ -1,3 +1,4 @@
+import { dismissSheet } from './sheets.js';
 // Desktop overlay mounted in the native WebView. One host snapshot drives all readouts.
 import { observeHitRegions } from './hit-regions.js';
 import { createChronicle } from './chronicle.js';
@@ -535,7 +536,7 @@ function dismissOrderChoice() {
     if (returnFocus) card.querySelector('[data-age-open]')?.focus({ preventScroll: true });
     return true;
   }
-  return diplomacy.dismiss() || orders.dismissFan();
+  return diplomacy.dismiss() || dismissSheet() || orders.dismissFan();
 }
 document.addEventListener('keydown', e => {
   if (e.key !== 'Escape') return;

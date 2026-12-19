@@ -10,7 +10,8 @@
 // The archive (archive.js) opens from the menu or Ctrl S / Ctrl L and pauses like the menu does.
 
 import { createArchive } from './archive.js';
-import { seal } from './heraldry.js';
+import { createPausePages } from './pause.js';
+import { sheetHeading } from './sheets.js';
 import { ageName } from './court.js';
 
 const FRONT_RADIUS = 4;          // tiles: hits closer than this are one front
@@ -21,8 +22,8 @@ const REPORT_KEEP = 24;
 // What the desktop keys do today. Mirrors crates/empire-input/src/hotkeys.generated.rs.
 const HELP = [
   ['选择与编队', [
-    ['左键 / 拖框', '点选目标，拖框优先选军队'],
-    ['Alt / Ctrl + 拖框', '优先选居民 / 居民军队混选'],
+    ['左键 / 拖框', '点选目标，框选优先选军队'],
+    ['Alt / Ctrl + 拖框', '优先选居民 / 混选军民'],
     ['Ctrl + Alt + 拖框', '只选军队'],
     ['双击', '选中屏幕内同类目标'],
     ['Ctrl + 1–9', '建立编队'],
@@ -31,11 +32,11 @@ const HELP = [
     ['. / ,', '定位待命居民 / 军队'],
     ['Shift + .', '全选待命居民'],
     ['Ctrl + Shift + A', '全选己方军队'],
-    ['Tab', '轮选兵种，未混编时定位遇袭处'],
+    ['Tab', '轮选兵种，未混编则定位遇袭处'],
   ]],
   ['指挥与建造', [
-    ['右键', '移动、攻击、采集，Shift 排队'],
-    ['右键拖线', '沿线展开部队'],
+    ['右键', '移动、攻击、采集；Shift 排队'],
+    ['按住右键拖动', '沿线展开部队'],
     ['A / D', '攻击移动 / 坚守或恢复追击'],
     ['Q / W / E', '方阵 / 散阵 / 包抄阵'],
     ['J / S', '巡逻 / 停止'],
@@ -54,27 +55,9 @@ const HELP = [
     ['[ / ]', '减速 / 加速'],
     ['Ctrl + S / Ctrl + L', '存档 / 读档'],
     ['Esc / F10', '逐级取消 / 打开菜单'],
-    ['F1', '开关快捷键速查表'],
+    ['F1', '显示或收起快捷键'],
   ]],
 ];
-
-// Thin, open line cuts, not more full-colour crests. The legend and command
-// text stay readable without them. Paths are local constants only.
-const MARKS = {
-  resume: 'M6 4l13 8L6 20Z M9 10v4',
-  save: 'M4 15v5h16v-5 M12 3v12m-5-5 5 5 5-5',
-  load: 'M4 15v5h16v-5 M12 15V3M7 8l5-5 5 5',
-  help: 'M3 5h18v14H3Z M7 9h.5m4 0h.5m4 0h.5M7 12h.5m4 0h.5m4 0h.5M9 15h6',
-  settings: 'M4 6h4m4 0h8M8 4h4v4H8ZM4 13h10m4 0h2m-6-2h4v4h-4ZM4 19h2m4 0h10M6 17h4v4H6Z',
-  'ask-surrender': 'M6 21V3m0 2c6-5 6 3 13-1v9c-7 4-7-4-13 1',
-  'ask-quit': 'M12 20H4V4h8m-2 8h11m-5-5 5 5-5 5',
-};
-function menuRow(action, name, key = '') {
-  return `<button type="button" class="menu-row${action.startsWith('ask-') ? ' quiet' : ''}" data-menu="${action}">
-    <svg aria-hidden="true" width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor"
-      stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="${MARKS[action]}"/></svg>
-    <span>${name}</span>${key ? `<kbd>${key}</kbd>` : ''}</button>`;
-}
 
 const PENDING = {
   power_scoreboard: '国力榜', toggle_autopilot: 'AI 托管', chat: '局内聊天',
@@ -224,56 +207,15 @@ export function createSession({ hudIcon, esc, send, live, onLayout }) {
     return `${String(Math.floor(s / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`;
   };
 
-  const menuDie = document.createElement('div');
-  menuDie.className = 'menu-die';
-  menu.querySelector('.menu-title').before(menuDie);
-  const MENU_ROWS = [
-    menuRow('resume', '继续游戏', 'Esc'),
-    menuRow('save', '存档', 'Ctrl + S'),
-    menuRow('load', '读档', 'Ctrl + L'),
-    menuRow('help', '快捷键', 'F1'),
-    menuRow('settings', '设置'),
-    '<i class="menu-rule" aria-hidden="true"></i>',
-    menuRow('ask-surrender', '投降'),
-    menuRow('ask-quit', '返回大厅'),
-  ].join('');
-  const CONFIRM = {
-    surrender: ['投降后本局判负，对手获胜。', '确认投降'],
-    quit: ['离开后本局结束，不会保存。', '离开对局'],
-  };
-  // Graphics quality: applied by the renderer at once (quality.rs) and kept between sessions. The host
-  // tells the page the current setting when the page loads ({type:'graphics', quality}).
-  const QUALITY = [
-    ['high', '高', '保留低空薄雾、光束、环境遮蔽和两级阴影。'],
-    ['medium', '中', '降低薄雾和环境遮蔽的精度，减轻显卡负担。'],
-    ['low', '低', '关闭薄雾、光束和环境遮蔽，只保留一级阴影。'],
-  ];
-  let quality = 'high';
-  // Sound levels and window mode (audit 4 P1-12): the host keeps them in player-settings.json and tells
-  // the page on load ({type:'settings', master, music, effects, fullscreen}); levels run 0..1.
-  let settings = { master: 1, music: 1, effects: 1, fullscreen: false };
-  const LEVELS = [['master', '总音量'], ['music', '音乐'], ['effects', '音效']];
-  const percent = v => `${Math.round(v * 100)}%`;
-  const settingsRows = () => `
-    <p class="menu-section">画质</p>
-    <div class="menu-segments" role="group" aria-label="画质">${QUALITY.map(([id, name]) => `
-      <button type="button" class="menu-segment${id === quality ? ' chosen' : ''}" data-menu="quality-${id}" aria-pressed="${id === quality}">${name}</button>`).join('')}
-    </div>
-    <p class="menu-note">${QUALITY.find(([id]) => id === quality)?.[2] ?? ''}</p>
-    <p class="menu-section">显示</p>
-    <button type="button" class="menu-row menu-switch" data-menu="fullscreen" role="switch" aria-checked="${settings.fullscreen}">
-      <span>全屏</span><span class="switch-state">${settings.fullscreen ? '开' : '关'}</span></button>
-    <p class="menu-section">声音</p>
-    ${LEVELS.map(([key, name]) => `
-    <label class="menu-level"><span>${name}</span>
-      <input type="range" min="0" max="100" step="5" value="${Math.round(settings[key] * 100)}" data-level="${key}" style="--fill: ${Math.round(settings[key] * 100)}%">
-      <output>${percent(settings[key])}</output></label>`).join('')}
-    <i class="menu-rule" aria-hidden="true"></i>
-    <button type="button" class="menu-row quiet" data-menu="back"><span>返回</span></button>`;
-  function menuBody(html) {
-    // No focus moves here: the keyboard stays with the game, which hands Esc and F1 to the page.
-    menu.querySelector('.menu-body').innerHTML = html;
-  }
+  const pages = createPausePages(menu, {
+    send, closeMenu, openArchive, openHelp,
+    finish(action) {
+      menu.hidden = true;
+      resumeOnClose = false;
+      send({ type: 'menu', action });
+      onLayout();
+    },
+  });
   function openMenu() {
     if (!menu.hidden) return;
     closeHelp();
@@ -281,11 +223,8 @@ export function createSession({ hudIcon, esc, send, live, onLayout }) {
     // The host pauses on its own for Esc; a click on the bar's button asks it to.
     resumeOnClose = !state?.paused;
     send({ type: 'menu', action: 'open' });
-    menuDie.innerHTML = seal(state?.civId ?? 'random', 54);
-    menu.querySelector('.menu-clock').textContent = clock();
-    menuBody(MENU_ROWS);
     menu.hidden = false;
-    menu.querySelector('.menu-body').scrollTop = 0;
+    pages.show(state?.civId ?? 'random', clock());
     onLayout();
   }
   function closeMenu() {
@@ -295,48 +234,6 @@ export function createSession({ hudIcon, esc, send, live, onLayout }) {
     if (resumeOnClose) send({ type: 'menu', action: 'resume' });
     onLayout();
   }
-  menu.addEventListener('click', e => {
-    const row = e.target.closest('[data-menu]');
-    if (!row) { if (e.target === menu) closeMenu(); return; }
-    const act = row.dataset.menu;
-    if (act === 'resume') closeMenu();
-    else if (act === 'save' || act === 'load') openArchive(act);
-    else if (act === 'help') { closeMenu(); openHelp(); }
-    else if (act === 'back') menuBody(MENU_ROWS);
-    else if (act === 'settings') menuBody(settingsRows());
-    else if (act.startsWith('quality-')) {
-      quality = act.slice(8);
-      send({ type: 'graphics', quality });
-      menuBody(settingsRows());
-    }
-    else if (act === 'fullscreen') {
-      settings.fullscreen = !settings.fullscreen;
-      send({ type: 'settings', fullscreen: settings.fullscreen });
-      menuBody(settingsRows());
-    }
-    else if (act.startsWith('ask-')) {
-      const [line, verb] = CONFIRM[act.slice(4)];
-      menuBody(`<p class="menu-confirm">${line}</p>
-        <button type="button" class="menu-row grave" data-menu="${act.slice(4)}"><span>${verb}</span></button>
-        <button type="button" class="menu-row" data-menu="back"><span>返回</span></button>`);
-    } else {
-      menu.hidden = true;
-      resumeOnClose = false;
-      send({ type: 'menu', action: act });
-      onLayout();
-    }
-  });
-
-  // A level follows the slider as it moves; the host saves each change.
-  menu.addEventListener('input', e => {
-    const key = e.target.dataset?.level;
-    if (!key) return;
-    settings[key] = Number(e.target.value) / 100;
-    e.target.style.setProperty('--fill', `${e.target.value}%`);
-    e.target.nextElementSibling.textContent = percent(settings[key]);
-    send({ type: 'settings', [key]: settings[key] });
-  });
-
   // ── Archive: from the menu it takes over the menu's pause; from a hotkey it pauses on its own ───────
   // While a sheet covers the battlefield only dismissal shortcuts pass through.
   let modal = false;
@@ -353,13 +250,21 @@ export function createSession({ hudIcon, esc, send, live, onLayout }) {
     syncModal();
   });
 
-  const archive = createArchive({ esc, send, onLayout, onClose: ({ keepPaused }) => {
+  let archiveReturn = null;
+  const archive = createArchive({ esc, send, onLayout, onClose: ({ keepPaused, loading }) => {
+    const from = archiveReturn;
+    archiveReturn = null;
+    if (from && !keepPaused && !loading) {
+      menu.hidden = false;
+      pages.focus(from);
+      return;
+    }
     if (resumeOnClose && !keepPaused) send({ type: 'menu', action: 'resume' });
     if (!keepPaused) resumeOnClose = false;
   } });
   function openArchive(mode) {
     closeHelp();
-    if (!menu.hidden) { menu.hidden = true; document.activeElement?.blur(); }
+    if (!menu.hidden) { archiveReturn = mode; menu.hidden = true; document.activeElement?.blur(); }
     else if (!archive.isOpen()) {
       resumeOnClose = !state?.paused;
       send({ type: 'menu', action: 'open' });
@@ -370,14 +275,21 @@ export function createSession({ hudIcon, esc, send, live, onLayout }) {
   help.querySelector('.help-columns').innerHTML = HELP.map(([title, items]) => `<section>
       <h3>${title}</h3><dl>${items.map(([keys, what]) => `<div><dt>${keys.split(' / ').map(k =>
         `<kbd>${esc(k)}</kbd>`).join('<span class="help-or">/</span>')}</dt><dd>${esc(what)}</dd></div>`).join('')}</dl></section>`).join('');
-  help.querySelector('.help-close').innerHTML = hudIcon('close');
+  help.querySelector('.help-sheet').insertAdjacentHTML('afterbegin', sheetHeading('快捷键'));
+  const closeKey = help.querySelector('[data-close]');
+  closeKey.classList.add('help-close');
+  closeKey.setAttribute('aria-label', '关闭快捷键（F1）');
+  help.querySelector('h2').id = 'hotkey-help-title';
+  let helpReturn;
   function toggleHelp() {
     if (!help.hidden) closeHelp();
-    else if (menu.hidden && !archive.isOpen()) openHelp();
+    else if (!archive.isOpen()) openHelp();
   }
   function openHelp() {
     if (!help.hidden) return;
+    helpReturn = menu.contains(document.activeElement) ? document.activeElement : null;
     help.hidden = false;
+    closeKey.focus({ preventScroll: true });
     help.querySelector('.help-columns').scrollTop = 0;
     $('btn-hotkey-help').setAttribute('aria-expanded', 'true');
     onLayout();
@@ -385,7 +297,10 @@ export function createSession({ hudIcon, esc, send, live, onLayout }) {
   function closeHelp() {
     if (help.hidden) return;
     help.hidden = true;
-    document.activeElement?.blur();
+    if (helpReturn?.isConnected) helpReturn.focus({ preventScroll: true });
+    else if (!menu.hidden) pages.focus('help');
+    else document.activeElement?.blur();
+    helpReturn = null;
     $('btn-hotkey-help').setAttribute('aria-expanded', 'false');
     onLayout();
   }
@@ -398,9 +313,13 @@ export function createSession({ hudIcon, esc, send, live, onLayout }) {
 
   // Esc is the game's key: it reaches the page only while the page holds focus.
   document.addEventListener('keydown', e => {
-    if (e.key === 'Escape') {
+    if (e.repeat && (e.key === 'Escape' || e.key === 'F1')) return;
+    if (!help.hidden && e.key === 'Tab') {
       e.preventDefault();
-      if (!help.hidden) closeHelp(); else if (archive.isOpen()) archive.close(); else if (!menu.hidden) closeMenu(); else openMenu();
+      closeKey.focus();
+    } else if (e.key === 'Escape') {
+      e.preventDefault();
+      if (!help.hidden) closeHelp(); else if (archive.isOpen()) archive.close(); else if (!menu.hidden) pages.back(); else openMenu();
     } else if (e.key === 'F1') {
       e.preventDefault();
       toggleHelp();
@@ -415,7 +334,7 @@ export function createSession({ hudIcon, esc, send, live, onLayout }) {
         closeHelp();
         if (menu.hidden && !archive.isOpen() && !state?.paused) send({ type: 'menu', action: 'resume' });
       } else if (archive.isOpen()) archive.close();
-      else if (!menu.hidden) closeMenu();
+      else if (!menu.hidden) pages.back();
       else { openMenu(); }
     } else if (action === 'help') toggleHelp();
     else if (action === 'save_menu') openArchive('save');
@@ -444,11 +363,7 @@ export function createSession({ hudIcon, esc, send, live, onLayout }) {
     },
     receive(message) {
       if (message.type === 'ui') shortcut(message.action);
-      else if (message.type === 'graphics' && QUALITY.some(([id]) => id === message.quality)) quality = message.quality;
-      else if (message.type === 'settings') {
-        for (const key of ['master', 'music', 'effects']) if (typeof message[key] === 'number') settings[key] = message[key];
-        if (typeof message.fullscreen === 'boolean') settings.fullscreen = message.fullscreen;
-      }
+      else pages.receive(message);
     },
     shortcut,
     open: { menu: openMenu, help: openHelp, archive: openArchive },

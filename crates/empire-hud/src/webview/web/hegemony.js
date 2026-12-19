@@ -1,3 +1,4 @@
+import { closeSheet, openSheet, sheetHeading } from './sheets.js';
 import { seal } from './heraldry.js';
 import { clock as clockOf, fmt } from './realm-parts.js';
 
@@ -45,15 +46,19 @@ export function hegemonyClocks(state) {
 export function createHegemony({ esc, send, onLayout }) {
   const $ = id => document.getElementById(id);
   const chip = $('hegemony-chip'), banner = $('victory-countdown'), ledger = $('hegemony-ledger');
+  ledger.insertAdjacentHTML('afterbegin', sheetHeading('霸业'));
+  const content = ledger.querySelector('.sheet-scroll');
   // Keep a pressed map link alive as the treasury and clock tick independently.
   const section = selector => {
     const node = ledger.querySelector(selector);
     let previous;
     return html => {
       if (html === previous) return;
+      const focus = node.querySelector('button:focus')?.dataset.region;
       node.hidden = !html;
       node.innerHTML = html;
       previous = html;
+      if (focus != null) node.querySelector(`[data-region="${focus}"]`)?.focus({ preventScroll: true });
       return true;
     };
   };
@@ -150,8 +155,8 @@ export function createHegemony({ esc, send, onLayout }) {
       <span>${label}</span><b>${fmt(have)}<i>/${fmt(need)}${unit}</i></b>
       <span class="heg-meter" style="--fill:${share(have, need).toFixed(3)}"></span></div>`;
   // Each segment is one region. The tick can lie *inside* a segment.
-  const cells = (held, total, need) => `<div class="heg-line">
-      <span>实控折算 <strong>${units(held)} 区</strong></span><b><i>目标</i> ${units(need)} 区</b>
+  const cells = (held, total, need, quota) => `<div class="heg-line">
+      <span>折算后实控 <b>${units(held)}<i>/${total} 区</i></b></span><span>需达 <b>${quota / 10}%</b></span>
       <span class="heg-cells">${Array.from({ length: total }, (_, i) =>
         `<i style="--fill:${share(held - i * 1000, 1000)}">${need > i * 1000 && need <= (i + 1) * 1000
           ? `<em style="left:${(need - i * 1000) / 10}%"></em>` : ''}</i>`).join('')}</span></div>`;
@@ -196,20 +201,20 @@ export function createHegemony({ esc, send, onLayout }) {
     if (!best) return '';
     const { i, r, market } = best;
     linked.add(r);
-    const search = r.capture ? '查探' : '旧报 · 复探';
-    return `<button type="button" data-region="${i}" title="查看旗位，寻找过往商车。不是已确认的商路。">${esc(r.name)}<span>${search}${market ? '商驿' : '关口'} ↗</span></button>`;
+    const search = market ? '侦察商驿' : '侦察关口';
+    return `<button type="button" data-region="${i}" title="查看旗位，寻找过往商车。不是已确认的商路。">${esc(r.name)}<span>${search}${r.capture ? '' : '（旧报）'} ↗</span></button>`;
   }
 
   function renderLedger(s, rows) {
-    if (ledger.hidden) return;
+    if (ledger.hidden || ledger.querySelector('button:active')) return;
     const { t, gap } = s;
-    const route = (key, body, hold, action = '连续维持') => `<div class="heg-route-head"><h3>${ROUTE[key]}</h3><span>${action} ${clockOf(hold)}</span></div>${body}`;
+    const route = (key, body, hold, action = '维持') => `<div class="heg-route-head"><h3>${ROUTE[key]}</h3><span>${action} ${clockOf(hold)}</span></div>${body}`;
     const queued = s.routes < t.routes && rows.some(r => r.relation === 'own' && r.route === 'economy');
     const repair = gap ? `<button type="button" data-region="${state.regions.indexOf(gap)}">${esc(gap.name)}<span>${gap.controllerPlayerId === state.playerId ? '驻军守旗' : '控旗留兵'} ↗</span></button>` : '';
     const guidance = gap ? '商路缺守。派兵到旗下，按 D 坚守。'
       : queued ? '商车短停，计时暂停。超过一秒会重新计时。'
-      : s.routes < t.routes ? '选商车，右键其他地区的商驿或盟友市场。沿途各区都要控旗并留兵。'
-      : s.wealth < t.wealth ? `四项资源合计还差 ${fmt(t.wealth - s.wealth)}，留足库存。`
+      : s.routes < t.routes ? '选商车，右键外地商驿或盟友市场，沿途驻军守旗。'
+      : s.wealth < t.wealth ? `库存还差 ${fmt(t.wealth - s.wealth)}，留足资源。`
       : '保持通商，支出后库存也要达标。';
     const economy = s.noCaravan
       ? `<div class="heg-route-head"><h3>${ROUTE.economy}</h3><span>无商车</span></div>
@@ -222,23 +227,29 @@ export function createHegemony({ esc, send, onLayout }) {
       ? '占领地折算，签约割让后计全额。'
       : '排除敌军，留兵在旗下。只经过不算占领。';
     const active = rows.some(r => r.route === 'diplomacy' && r.relation === 'own');
-    const council = !t.councilTick ? '' : s.convened ? '会盟中 · 领先 1 秒计 2 秒'
-      : clockOf(t.councilTick) + ' 会盟后，领先 1 秒计 2 秒';
+    const council = !t.councilTick ? '' : s.convened ? '会盟中，领先时进度翻倍'
+      : clockOf(t.councilTick) + ' 会盟后，领先时进度翻倍';
     const claim = s.bank && !active && !state.outcome ? '进度回落中，夺旗重获领先。'
       : s.held >= s.needRegions && !active && !state.outcome ? '已达门槛，继续夺旗争取领先。'
-      : `追平回退 ×1，落后或不足 ×${t.leadDecay}。`;
-    const control = t.leadDecay ? `实控达 ${t.regionPermille / 10}% 且领先敌国。<br>${claim}`
-      : `全图 ${s.total} 区，本国与藩属合计需达 ${t.regionPermille / 10}%。<br>${advice}`;
+      : `持平回退，落后或未达标回退 ×${t.leadDecay}。`;
+    const control = t.leadDecay ? `达标且领先才计时。${claim}`
+      : `本国与藩属合计。${advice}`;
     const adviceFor = r => r.route === 'diplomacy' && t.leadDecay
       ? '夺旗追平，让对手进度回落。' : HINT.enemy[r.route];
     const linked = new Set(gap ? [gap] : []);
-    const running = rows.length ? `<h3>倒计时</h3><ul>${rows.map(r => `<li data-tone="${r.relation}">
-        <span>${esc(r.relation === 'own' ? WHO.own : r.civ)}<small>${ROUTE[r.route]}</small></span><time></time>
-        <p>${r.relation === 'enemy' ? adviceFor(r) : HINT[r.relation]}</p>${tradeLead(r, linked)}</li>`).join('')}</ul>`
-      : '<p class="heg-quiet">目前没有国家进入称霸倒计时。</p>';
-    const diplomacy = t.regionPermille ? route('diplomacy', cells(s.held, s.total, s.needRegions) +
+    const running = rows.length ? `<ul>${rows.map(r => {
+      const seat = state.diplomacy?.seats?.find(c => c.playerId === r.playerId);
+      const civ = r.playerId === state.playerId ? state.civId : seat?.civId
+        ?? state.diplomacy?.rivals?.find(c => c.playerId === r.playerId)?.civId;
+      const name = seat?.civ || r.civ || WHO[r.relation];
+      const hint = r.relation === 'enemy' ? adviceFor(r) : HINT[r.relation];
+      return `<li data-tone="${r.relation}">
+        <div class="heg-runner">${seal(civ, 34)}<b>${esc(name)}</b><span>${ROUTE[r.route]}</span><time></time></div>
+        ${r.relation !== 'own' ? `<p>${hint}</p>` : ''}${tradeLead(r, linked)}</li>`;
+    }).join('')}</ul>` : '<p class="heg-quiet">达成任一路线并守到倒计时结束，即可称霸。</p>';
+    const diplomacy = t.regionPermille ? route('diplomacy', cells(s.held, s.total, s.needRegions, t.regionPermille) +
       `<p class="heg-guide">${control}${council ? '<br>' + council : ''}</p>` +
-      frontier(rows, linked), t.diplomacyHold, t.leadDecay ? `进度 ${progress(s.diplomacy)}% · 目标` : '连续维持') : '';
+      frontier(rows, linked), t.diplomacyHold, t.leadDecay ? `进度 ${progress(s.diplomacy)}% · 目标` : '维持') : '';
     economyRoute.hidden = !economy;
     updateBudget(economy);
     // A deposit between mouse-down and mouse-up must not remove the map link.
@@ -260,15 +271,17 @@ export function createHegemony({ esc, send, onLayout }) {
       // The alarm should open on the deadline, not below a scroll fold.
       // Don't move controls under a pressed pointer when new clocks start.
       const deadlines = ledger.querySelector('.heg-clocks');
-      if (timers.length) ledger.querySelector('header').after(deadlines);
-      else ledger.append(deadlines);
-      ledger.scrollTop = 0;
+      if (timers.length) content.prepend(deadlines);
+      else content.append(deadlines);
+      content.scrollTop = 0;
+      openSheet(ledger, chip);
     }
     onLayout();
   }
   chip.addEventListener('click', () => toggle());
   banner.addEventListener('click', () => toggle(true));
   ledger.addEventListener('click', e => {
+    if (e.target.closest('[data-close]')) return closeSheet(ledger, chip, toggle);
     const button = e.target.closest('button[data-region]');
     if (!button) return;
     const r = state.regions[Number(button.dataset.region)];

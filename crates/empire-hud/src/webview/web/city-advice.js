@@ -163,12 +163,12 @@ export function cityAdvice(state) {
     const place = needsReach && state.influenceAnchorState === 'ready'
       ? `${build(anchor.buildingDefId).label.replace(/^建造/, '')}附近` : '城边';
     const crop = source.label.replace(/^建造/, '');
-    plan(source.enabled ? `先建${crop}` : '安排生产', `${c.idle} 名居民待命。在${place}建${crop}，居民会自动上工。`, source);
+    plan(source.enabled ? `先建${crop}` : '安排生产', `${c.idle} 名居民待命。${place}建好${crop}后自动上工。`, source);
   }
   if (p && p.current >= p.threshold) list.push(ageAdvice(state, p));
-  if (protection) plan('为住宅补建防御设施', `${protection} 座住宅缺少防护。在住宅旁修建哨站、塔楼或城墙。`, build('outpost') ?? build('watch_tower'));
+  if (protection) plan('为住宅补建防御设施', `${protection} 座住宅缺少防护。可在附近建哨站、塔楼或城墙。`, build('outpost') ?? build('watch_tower'));
   // Some seats never unlock markets. Do not offer one just because homes request it.
-  if (market && build('market')) plan('在住宅旁建市场', `${market} 座住宅离市场太远。就近建市场，留出通路。商车回款可加快沿街住户的安置或扩建进度。`, build('market'));
+  if (market && build('market')) plan('在住宅旁建市场', `${market} 座住宅离市场太远。就近建市场，留出通路。商车回款能加快沿街住户安置和住宅扩建。`, build('market'));
   if (item?.ownerId === state.playerId && item.defId === 'market' && reach?.anchors.some(a => a.buildingDefId === item.defId))
     plan('在市场旁设工场', '在市场附近设工场，给住宅留条通路。食物和防护齐备，远住的工人就能搬来。');
   list.push(...realm.filter(a => a.tone === 'need'));

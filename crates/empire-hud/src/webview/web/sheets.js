@@ -1,0 +1,32 @@
+// One caption and one dismissal path for the field's margin sheets.
+import { engraving } from './engraving.js';
+
+export const sprig = '<svg class="twig" viewBox="77 1 44 50" aria-hidden="true"><use href="#dial-wing"/></svg>';
+export function sheetHeading(title, switcher = '') {
+  return `<header class="sheet-heading"><h2>${sprig}${title}${sprig}</h2>${switcher}
+    <button type="button" data-close aria-label="收起${title}">${engraving('controls', 'close')}</button></header>`;
+}
+
+// Keyboard activation doesn't send the outside pointerdown that usually
+// folds the previous sheet. Do not leave two hit areas on top of each other.
+export function openSheet(sheet, chip) {
+  for (const other of document.querySelectorAll('.field-sheet:not([hidden]), #age-ledger:not([hidden])')) {
+    if (other !== sheet) other.querySelector('[data-close]')?.click();
+  }
+  if (chip.matches(':focus-visible')) {
+    sheet.querySelector('nav:not([hidden]) [aria-pressed=true], [data-close]')?.focus({ preventScroll: true });
+  }
+}
+
+export function closeSheet(sheet, chip, toggle) {
+  const restore = sheet.contains(document.activeElement);
+  toggle(false);
+  if (restore) chip.focus({ preventScroll: true });
+}
+
+export function dismissSheet() {
+  const close = document.querySelector('.field-sheet:not([hidden]) [data-close], #age-ledger:not([hidden]) [data-close]');
+  if (!close) return false;
+  close.click();
+  return true;
+}

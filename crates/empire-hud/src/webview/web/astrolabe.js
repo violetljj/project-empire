@@ -22,19 +22,6 @@ function plate() {
     return `<path transform="${transform}" d="${notch}" stroke="var(--brass)" fill="var(--gold)"/>`;
   }).join('');
   return `<svg class="minute-scale" aria-hidden="true" viewBox="-120 0 240 77" fill="none">
-    <defs>
-      <linearGradient id="sun-gilt" x2="0" y2="1">
-        <stop stop-color="var(--ink)"/><stop offset=".38" stop-color="var(--gold)"/>
-        <stop offset="1" stop-color="var(--brass)"/>
-      </linearGradient>
-      <g id="dial-wing" fill="url(#sun-gilt)">
-        <path d="M80 47Q104 33 111 11Q106 34 80 47Z"/>
-        <path d="M104 27Q106 19 117 15Q114 23 104 27Z"/>
-        <path d="M104 24Q102 15 93 12Q96 21 104 24Z"/>
-        <path d="M107 19Q105 8 113 4Q114 10 107 19Z"/>
-        <path d="M92 39Q99 31 110 29Q103 36 92 39Z"/>
-      </g>
-    </defs>
     <path d="M-88 41C-40 77 40 77 88 41" stroke="var(--brass)" stroke-width=".8" opacity=".66"/>
     <path d="${rail}" stroke="var(--brass)" stroke-width="1.25"/>
     ${ticks}
@@ -51,6 +38,23 @@ function plate() {
 }
 
 export function mountDial(clock) {
+  // The archive and key reference borrow the dial's sprigs while the top
+  // bar is display:none. Its paint server must live outside that subtree.
+  document.body.insertAdjacentHTML('afterbegin', `<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+    <defs>
+      <linearGradient id="sun-gilt" x2="0" y2="1">
+        <stop stop-color="var(--ink)"/><stop offset=".38" stop-color="var(--gold)"/>
+        <stop offset="1" stop-color="var(--brass)"/>
+      </linearGradient>
+      <g id="dial-wing" fill="url(#sun-gilt)">
+        <path d="M80 47Q104 33 111 11Q106 34 80 47Z"/>
+        <path d="M104 27Q106 19 117 15Q114 23 104 27Z"/>
+        <path d="M104 24Q102 15 93 12Q96 21 104 24Z"/>
+        <path d="M107 19Q105 8 113 4Q114 10 107 19Z"/>
+        <path d="M92 39Q99 31 110 29Q103 36 92 39Z"/>
+      </g>
+    </defs>
+  </svg>`);
   clock.insertAdjacentHTML('beforebegin', plate());
   const dial = clock.previousElementSibling;
   const sweep = dial.querySelector('.sweep'), needle = dial.querySelector('.needle');

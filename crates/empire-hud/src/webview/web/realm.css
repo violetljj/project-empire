@@ -13,51 +13,34 @@
   background: radial-gradient(circle at 64% 32%, transparent 46%, var(--cool) 49%);
 }
 
-#realm-sheet {
-  position: absolute; right: 16px; top: var(--panel-top); z-index: 30; pointer-events: auto;
-  width: var(--panel-width); max-height: calc(100% - var(--panel-top) - var(--panel-bottom));
-  overflow-y: auto; scrollbar-gutter: stable; overscroll-behavior: contain;
-  padding: 16px 18px 22px 26px; color: var(--ink); text-shadow: var(--shadow-text);
-  font: 400 var(--fs-md)/1.5 var(--font-sans); font-variant-numeric: tabular-nums;
+#realm-sheet .rl-intro {
+  display: flex; align-items: center; gap: 12px; margin: 8px 4px 0;
+  padding: 10px 0 16px; color: var(--muted); line-height: 1.65; text-wrap: balance;
+  background: var(--rule) bottom / 100% 1px no-repeat;
 }
+.rl-intro .court-seal { flex: none; width: 38px; height: 38px; filter: var(--shadow-icon); }
 #realm-sheet :is(ul, ol) { margin: 0; padding: 0; list-style: none; }
 #realm-sheet :is(i, em) { font-style: normal; }
-#realm-sheet button { cursor: default; text-align: start; font: inherit; color: inherit; }
-#realm-sheet button[data-jump] { cursor: pointer; }
-#realm-sheet button[data-jump]:is(:hover, :focus-visible) { color: var(--gold); }
-#realm-sheet > header {
-  position: relative; display: flex; align-items: center; gap: 12px;
-  padding-bottom: 14px; border-bottom: 1px solid var(--line);
+#realm-sheet .sheet-scroll button { cursor: default; text-align: start; font: inherit; color: inherit; }
+#realm-sheet .sheet-scroll button[data-jump] { cursor: pointer; }
+#realm-sheet .sheet-scroll button[data-jump]:is(:hover, :focus-visible) { color: var(--gold); }
+#realm-sheet .rl-single, .rl-levy {
+  display: flex; align-items: center; justify-content: space-between; width: 100%; min-height: 37px;
 }
-#realm-sheet .realm-crest { display: grid; place-items: center; width: 34px; height: 34px; color: var(--gold); }
-#realm-sheet .realm-crest :is(svg, .court-seal) { width: 100%; height: 100%; }
-#realm-sheet h2 { margin: 0; font-size: var(--fs-xl); font-weight: 600; letter-spacing: .08em; }
-.rl-gloss {
-  margin-left: auto; padding: 6px 0 6px 10px;
-  color: var(--muted); font-size: var(--fs-sm); letter-spacing: .08em; cursor: help;
-}
-.rl-gloss:is(:hover, :focus) { color: var(--gold); }
-#realm-rule {
-  position: absolute; z-index: 2; inset-inline: -14px; top: calc(100% - 7px); padding: 14px 18px;
-  visibility: hidden; pointer-events: none;
-  color: var(--ink); font-size: var(--fs-md); line-height: 1.6; letter-spacing: 0;
-  background: linear-gradient(90deg, transparent, var(--night) 5% 95%, transparent);
-  mask-image: linear-gradient(transparent, currentColor 12px, currentColor calc(100% - 12px), transparent);
-}
-.rl-gloss:is(:hover, :focus) #realm-rule { visibility: visible; }
-
+#realm-sheet .rl-single { color: var(--muted); }
+.rl-levy { margin-top: 11px; padding-top: 9px; background: var(--hairline) top / 100% 1px no-repeat; }
 .rl-sec { padding-block: 16px; }
 .rl-sec + .rl-sec { border-top: 1px solid var(--line); }
 .rl-sec:last-child { padding-bottom: 0; }
 .rl-head { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; margin-bottom: 9px; }
-.rl-head h3 { flex: none; margin: 0; font-size: var(--fs-md); font-weight: 600; letter-spacing: .08em; }
-.rl-sec.lead h3 { font-size: var(--fs-lg); }
-.rl-head span, .rl-quiet, .rl-foot, .rl-figure span { color: var(--muted); font-size: var(--fs-sm); }
+.rl-head h3 { flex: none; margin: 0; font-size: var(--fs-lg); font-weight: 550; letter-spacing: .08em; }
+.rl-head span, .rl-quiet, .rl-foot, .rl-figure span { color: var(--muted); font-size: var(--fs-md); }
 .rl-head span { text-align: end; }
 .rl-head b, .rl-chip b, .rl-quotes b, .rl-contracts b {
   color: var(--gold); font: 600 var(--fs-md)/1.4 var(--font-number);
 }
-.rl-line, .rl-foot { margin: 8px 0 0; }
+.rl-line, .rl-foot { margin: 7px 0 0; text-wrap: pretty; line-height: 1.6; }
+.rl-sec p.rl-foot, .rl-sec p.rl-quiet { color: var(--silver); }
 .rl-quiet { margin: 0; }
 .rl-line b { color: var(--ink); font-family: var(--font-number); font-weight: 600; }
 .rl-figure { display: flex; align-items: baseline; gap: 12px; margin: 0; }
@@ -67,15 +50,15 @@
   gap: 8px; margin: 12px 0 0;
 }
 .rl-stats.wide { margin: 0 0 8px; }
-.rl-stats dt { color: var(--muted); font-size: var(--fs-sm); }
+.rl-stats dt { color: var(--muted); font-size: var(--fs-md); }
 .rl-stats dd { margin: 2px 0 0; font: 600 var(--fs-lg)/1.25 var(--font-number); }
 #realm-sheet .rl-rows { margin-top: 8px; }
 #realm-sheet .rl-rows button {
   display: flex; align-items: center; justify-content: flex-start; gap: 12px; width: 100%; min-height: 32px; padding: 4px 0;
 }
 .rl-rows button > span { flex: none; }
-.rl-rows em { min-width: 0; color: var(--muted); font-size: var(--fs-sm); overflow-wrap: anywhere; }
-.rl-rows b { margin-left: auto; font-size: var(--fs-sm); font-weight: 500; text-align: end; }
+.rl-rows em { min-width: 0; color: var(--muted); font-size: var(--fs-md); overflow-wrap: anywhere; }
+.rl-rows b { margin-left: auto; font-size: var(--fs-md); font-weight: 500; text-align: end; }
 .rl-rows [data-jump]:is(:hover, :focus-visible) > span:not(.rl-tiers) {
   text-decoration: underline; text-decoration-color: var(--brass); text-underline-offset: 4px;
 }
@@ -110,12 +93,12 @@
 .rl-pips i { width: 5px; height: 3px; background: var(--line); }
 .rl-pips i.on { background: currentColor; }
 .rl-legend li {
-  display: grid; grid-template-columns: 52px minmax(0, 1fr) auto; gap: 6px;
-  align-items: baseline; margin-top: 7px; font-size: var(--fs-sm);
+  display: grid; grid-template-columns: 58px minmax(0, 1fr) auto; gap: 6px;
+  align-items: baseline; margin-top: 10px; font-size: var(--fs-md);
 }
 .rl-legend b { font-weight: 500; }
 .rl-legend span { color: var(--muted); }
-.rl-legend em { color: var(--gold); text-align: right; }
+.rl-legend em { color: var(--ink); text-align: right; }
 .rl-chips { display: flex; flex-wrap: wrap; column-gap: 23px; }
 #realm-sheet .rl-chip { display: inline-flex; align-items: baseline; gap: 8px; min-height: 30px; padding: 4px 0; }
 
@@ -141,8 +124,8 @@
 .rl-ladder li { display: grid; justify-items: center; grid-template-rows: 38px auto auto auto; row-gap: 2px; }
 .rl-ladder i { align-self: end; width: 13px; height: calc(var(--h) * 100%); background: var(--brass); }
 .rl-ladder b { font: 600 var(--fs-lg)/1.4 var(--font-number); }
-.rl-ladder span { font-size: var(--fs-sm); }
-.rl-ladder small { font-size: var(--fs-xs); color: var(--muted); }
+.rl-ladder span { font-size: var(--fs-md); }
+.rl-ladder small { font-size: var(--fs-md); color: var(--muted); }
 
 /* The active arc is carried by line weight as well as colour. */
 .rl-sun { display: grid; grid-template-columns: 110px minmax(0, 1fr); align-items: center; gap: 18px; }
@@ -153,7 +136,7 @@
 .rl-sun .hub { fill: var(--ink); }
 .rl-sun .rl-figure b { font-family: var(--font-sans); }
 #realm-sheet .rl-phases { margin-top: 5px; }
-.rl-phases li { display: flex; align-items: baseline; gap: 10px; color: var(--muted); font-size: var(--fs-sm); }
+.rl-phases li { display: flex; align-items: baseline; gap: 10px; color: var(--muted); font-size: var(--fs-md); }
 .rl-phases b { font-weight: 400; margin-left: auto; }
 .rl-phases li.now { color: var(--gold); }
 .rl-phases li.now b { font-weight: 600; }
@@ -177,4 +160,4 @@
 }
 .rl-line-diagram i { transform: rotate(45deg); width: 7px; height: 7px; background: currentColor; }
 .rl-line-diagram span { color: var(--ink); margin-top: 4px; }
-.rl-line-diagram b { font-size: var(--fs-sm); font-weight: 500; }
+.rl-line-diagram b { font-size: var(--fs-md); font-weight: 500; }

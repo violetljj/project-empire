@@ -83,6 +83,8 @@
   --shadow-icon: drop-shadow(0 1px 1px var(--night)) drop-shadow(0 1px 2px rgb(var(--night-rgb) / .74));
   --falloff: radial-gradient(ellipse closest-side, rgb(var(--night-rgb) / .42) 12%, transparent);
   --hairline: linear-gradient(90deg, transparent, var(--line) 16% 84%, transparent);
+  --sheet-wash: color-mix(in oklab, var(--night) 76%, var(--dim));
+  --sheet-shadow: 0 1px 2px rgb(var(--night-rgb) / .85), 0 0 5px rgb(var(--night-rgb) / .45);
   --panel-width: 436px;
   --panel-top: 88px;
   --panel-bottom: 255px;

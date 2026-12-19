@@ -1,0 +1,83 @@
+/* The edge wash stays still when the content scrolls. */
+.field-sheet {
+  position: absolute; right: var(--gutter); top: var(--panel-top); z-index: 12;
+  width: calc(var(--panel-width) - 14px); max-height: calc(100% - var(--panel-top) - var(--panel-bottom));
+  padding-bottom: 4px;
+  overscroll-behavior: contain;
+  --rule: linear-gradient(90deg, transparent, rgb(var(--brass-rgb) / .4) 23% 77%, transparent);
+  --ivory: color-mix(in oklab, var(--ink) 86%, var(--brass));
+  --silver: color-mix(in oklab, var(--muted) 72%, var(--dim));
+  display: flex; flex-direction: column; overflow: visible;
+  font: 450 var(--fs-md)/1.4 var(--font-number); font-variant-numeric: tabular-nums lining-nums;
+  padding-inline: 16px 4px; pointer-events: auto;
+  color: var(--ivory); text-shadow: var(--sheet-shadow);
+}
+/* Feather into the map on three sides. Keep the edge out of hit testing. */
+.field-sheet::before {
+  content: ""; position: absolute; inset: -54px calc(-1 * var(--gutter)) -76px -158px;
+  z-index: -1; pointer-events: none;
+  background: linear-gradient(to left, rgb(from var(--sheet-wash) r g b / .75),
+    rgb(from var(--sheet-wash) r g b / .66) 52%, rgb(from var(--sheet-wash) r g b / .55) 65%, transparent);
+  mask-image: linear-gradient(transparent, black 72px, black calc(100% - 84px), transparent);
+}
+.sheet-scroll {
+  min-height: 0; overflow: hidden auto; overscroll-behavior: contain;
+  padding: 0 8px 0 4px; margin-right: -4px; scrollbar-width: thin;
+  scrollbar-color: rgb(var(--line-rgb) / .38) transparent;
+}
+.sheet-scroll :focus-visible { outline-offset: -2px; }
+.sheet-heading, .region-list header { display: flex; gap: 14px; align-items: center; }
+.sheet-heading { position: relative; height: 41px; flex: none; }
+.sheet-heading h2 {
+  display: flex; align-items: center; gap: 3px;
+  font-size: var(--fs-xl); letter-spacing: .18em; line-height: 1.25; white-space: nowrap;
+}
+/* A single audience can borrow the clock's laurel. With more seats the
+   same space belongs to the switcher, even with seven opponents. */
+:is(.sheet-heading, .archive-title) .twig { width: 39px; height: 36px; filter: var(--shadow-icon); }
+:is(.sheet-heading, .archive-title) .twig:first-child { scale: -1 1; margin-right: .18em; }
+.sheet-heading { justify-content: center; }
+.sheet-heading > i { display: none; }
+.sheet-heading:not(:has(nav:not([hidden]))) button[data-close] { position: absolute; right: 0; }
+.sheet-heading::before, .sheet-heading::after {
+  content: ""; width: 76px; height: 1px; opacity: .65;
+  background: linear-gradient(90deg, transparent, var(--brass));
+}
+.sheet-heading::after { scale: -1 1; }
+.sheet-heading:has(nav:not([hidden])) {
+  & .twig, &::before, &::after { display: none; }
+  & > i { display: block; }
+}
+.sheet-heading > i, .region-list i {
+  position: relative; flex: 1; height: 1px;
+  background: linear-gradient(90deg, var(--brass), var(--line) 58%, transparent);
+}
+.sheet-heading > i::before, .region-list i::before {
+  content: ""; position: absolute; width: 5px; height: 5px;
+  background: var(--brass); left: 0; top: -2px; rotate: 45deg;
+}
+.sheet-heading nav { display: flex; }
+.sheet-heading button { position: relative; width: 36px; height: 36px; }
+.sheet-heading button .hud-svg { width: 19px; height: 19px; }
+.sheet-heading button[data-close] { margin-right: -8px; color: var(--muted); }
+.sheet-heading button[data-close]:is(:hover,:focus-visible) { color: var(--gold); }
+.sheet-heading button svg { opacity: .72; }
+.sheet-heading button:is(:hover,:focus-visible,[aria-pressed=true]) svg { opacity: 1; }
+.sheet-heading button[aria-pressed=true]::after {
+  content: ""; position: absolute; inset: auto 8px 0; height: 2px; background: var(--gold);
+}
+
+.field-switch {
+  width: 40px; position: relative; height: 18px; border-radius: 14px;
+  box-shadow: inset 0 0 0 1px rgb(var(--muted-rgb) / .53); background: rgb(var(--night-rgb) / .3);
+}
+.field-switch::after {
+  content: ""; position: absolute; width: 10px; height: 10px; rotate: 45deg; top: 4px; left: 5px;
+  background: var(--muted); translate: 0;
+}
+[aria-checked=true] .field-switch { background: rgb(var(--brass-rgb) / .32); box-shadow: inset 0 0 0 1px var(--brass); }
+[aria-checked=true] .field-switch::after { background: var(--gold); translate: 20px; }
+[role=switch]:is(:hover,:focus-visible) .field-switch { box-shadow: inset 0 0 0 1px var(--gold); }
+@media (prefers-reduced-motion: no-preference) {
+  :root:not([data-motion="reduced"]) .field-switch::after { transition: translate .16s ease-out; }
+}

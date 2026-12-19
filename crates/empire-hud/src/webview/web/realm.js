@@ -1,3 +1,4 @@
+import { closeSheet, openSheet, sheetHeading } from './sheets.js';
 // The civilisation ledger (main agent, after TASK-270/272/273): every civilisation's own engine in one
 // sheet under the bar, opened from a chip named for that engine (坊市, 商路, 名望, 神殿, 权谋, 工坊).
 // It reads only what the state carries: a section appears when its mechanic has data, so no
@@ -61,27 +62,32 @@ export function createRealm({ esc, send, icon, crest, onLayout }) {
     const [key, title, line] = lead();
     const first = LEAD_PART[key];
     const body = [first, ...ORDER.filter(k => k !== first)].map(k => parts[k](m, r, places, k === first)).join('');
-    const html = `<header><span class="realm-crest">${crest(state.civId)}</span><h2>${title}</h2>
-      <span class="rl-gloss" tabindex="0" aria-describedby="realm-rule">要诀<span id="realm-rule" role="tooltip">${line}</span></span></header>${body}`;
-    if (sheet.dataset.html !== html) {
-      const scroll = sheet.scrollTop;
-      const reading = sheet.querySelector('.rl-gloss:focus');
-      sheet.dataset.html = html;
-      sheet.innerHTML = html;
-      sheet.scrollTop = scroll;
-      if (reading) sheet.querySelector('.rl-gloss').focus({ preventScroll: true });
+    if (sheet.dataset.title !== title) {
+      sheet.dataset.title = title;
+      sheet.innerHTML = `${sheetHeading(title)}
+        <div class="rl-intro">${crest(state.civId)}<p>${line}</p></div>
+        <div class="sheet-scroll"></div>`;
     }
+    const scroll = sheet.querySelector('.sheet-scroll');
+    if (scroll.dataset.html === body || scroll.querySelector('button:active')) return;
+    const focused = scroll.querySelector('button:focus')?.dataset.jump;
+    const offset = scroll.scrollTop;
+    scroll.dataset.html = body;
+    scroll.innerHTML = body;
+    scroll.scrollTop = offset;
+    if (focused) scroll.querySelector(`[data-jump="${focused}"]`)?.focus({ preventScroll: true });
   }
 
   function toggle(open = sheet.hidden) {
     sheet.hidden = !open;
     chip.setAttribute('aria-expanded', String(open));
-    if (open) renderSheet();
+    if (open) { renderSheet(); openSheet(sheet, chip); }
     onLayout();
   }
   chip.addEventListener('click', () => toggle());
   for (const cell of Object.values(cells)) cell.closest('.resource').addEventListener('click', () => { if (lead()) toggle(true); });
   sheet.addEventListener('click', e => {
+    if (e.target.closest('[data-close]')) return closeSheet(sheet, chip, toggle);
     const to = e.target.closest('[data-jump]');
     if (!to) return;
     const [x, y] = to.dataset.jump.split(',').map(Number);

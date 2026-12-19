@@ -1,82 +1,107 @@
-/* A single page of ruled entries. Only the register scrolls. */
+/* The register, not the whole battlefield, receives the wash. */
 #archive:not([hidden]) {
   position: absolute; inset: 0; z-index: 60; pointer-events: auto;
   display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr); place-items: center;
-  color: var(--ink); text-shadow: var(--shadow-text);
-  background: radial-gradient(ellipse 64% 84% at 50% 49%, rgb(var(--night-rgb) / .51),
-    rgb(var(--night-rgb) / .42) 51%, rgb(var(--night-rgb) / .28) 68%,
-    rgb(var(--night-rgb) / .10) 87%, transparent);
+  color: var(--ink); text-shadow: var(--sheet-shadow);
+  background: radial-gradient(ellipse 70% 80%, rgb(var(--night-rgb) / .36) 25%, transparent);
 }
 .archive-scroll {
-  display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr);
-  width: min(816px, calc(100% - 128px)); height: min(684px, calc(100% - 112px));
+  position: relative; isolation: isolate; display: flex; flex-direction: column;
+  width: min(872px, calc(100% - 128px)); max-height: min(712px, calc(100% - 112px));
+}
+.archive-scroll::before {
+  content: ""; position: absolute; z-index: -1; inset: -114px -206px -104px; pointer-events: none;
+  background: linear-gradient(90deg, transparent, rgb(from var(--sheet-wash) r g b / .71) 17%,
+    rgb(from var(--sheet-wash) r g b / .79) 50%, rgb(from var(--sheet-wash) r g b / .71) 83%, transparent);
+  mask-image: linear-gradient(transparent, black 116px, black calc(100% - 112px), transparent);
 }
 .archive-sheet {
   display: flex; flex-direction: column; min-width: 0; min-height: 0;
-  font: 400 var(--fs-md)/1.45 var(--font-sans);
+  font: 450 var(--fs-md)/1.45 var(--font-number); font-variant-numeric: tabular-nums lining-nums;
 }
 .archive-title {
-  display: flex; align-items: center; gap: 24px; margin: 0 0 18px;
-  font-size: var(--fs-xl); font-weight: 600; line-height: 1.4; letter-spacing: .14em;
+  display: flex; align-items: center; justify-content: center; gap: 5px; margin-bottom: 20px;
+  font-size: var(--fs-xl); font-weight: 600; line-height: 1.4; letter-spacing: .18em;
+  outline: none;
 }
-.archive-title::after {
-  content: ""; flex: 1; height: 1px;
-  background: linear-gradient(to right, var(--brass), var(--line) 40%, transparent);
+.archive-title::before, .archive-title::after {
+  content: ""; flex: 1; height: 1px; margin-right: 10px;
+  background: linear-gradient(90deg, transparent, var(--brass)); opacity: .72;
 }
-.archive-save:not([hidden]) { display: flex; align-items: center; gap: 24px; padding-bottom: 14px; }
+.archive-title::after { scale: -1 1; margin: 0 0 0 10px; }
+.archive-save:not([hidden]) {
+  display: flex; align-items: center; gap: 22px; padding: 0 14px 18px 0;
+}
+.archive-save label, .archive-group h3 { font-size: var(--fs-lg); letter-spacing: .06em; font-weight: 550; }
 .archive-name {
-  flex: 1; min-width: 0; padding: 9px 0; border: 0; border-bottom: 1px solid var(--line);
-  background: transparent; color: var(--ink); font: inherit; text-shadow: inherit; caret-color: var(--gold);
+  flex: 1; min-width: 0; padding: 8px 10px; border-bottom: 1px solid rgb(var(--line-rgb) / .56);
+  color: var(--ink); font-size: var(--fs-lg); caret-color: var(--gold);
+  background: linear-gradient(transparent, rgb(var(--night-rgb) / .22));
 }
-.archive-name::placeholder { color: var(--dim); }
-.archive-name:focus { outline: none; border-color: var(--brass); }
+.archive-name::placeholder { color: var(--muted); }
+.archive-name:is(:hover,:focus) { outline: none; border-color: var(--gold); }
 .archive-scroll button {
-  flex: none; min-height: 36px; padding: 6px 10px;
-  font: 500 var(--fs-md)/1.4 var(--font-sans); color: var(--muted);
+  flex: none; min-height: 40px; padding-inline: 8px; font-weight: 550; color: var(--ink);
+  position: relative; letter-spacing: .055em;
 }
-.archive-scroll .archive-primary { padding-inline: 22px; font-weight: 600; letter-spacing: .12em; }
-.archive-scroll :is(.archive-go, .archive-primary) { color: var(--gold); }
-.archive-scroll button:is(:hover, :focus-visible) {
-  color: var(--ink); text-decoration: underline; text-decoration-color: var(--brass); text-underline-offset: 6px;
+.archive-scroll .archive-primary { font-size: var(--fs-lg); letter-spacing: .1em; }
+.archive-scroll :is(.archive-go, .archive-primary, button:hover, button:focus-visible) { color: var(--gold); }
+.archive-scroll button:is(:hover, :focus-visible)::after {
+  content: ""; height: 2px; position: absolute; inset: auto 15% 0; background: currentColor;
 }
-.archive-scroll :is(.grave, [data-ask="delete"]:is(:hover, :focus-visible)) { color: var(--danger); }
-.archive-scroll button.grave:is(:hover, :focus-visible) { color: var(--danger); text-decoration-color: currentColor; }
-.archive-status { margin: auto; padding-block: 14px; text-align: center; color: var(--muted); }
-.archive-status:empty { display: none; }
+.archive-scroll [data-ask="delete"] { color: var(--muted); }
+.archive-scroll :is(button.grave, [data-ask="delete"]:is(:hover, :focus-visible)) { color: var(--danger); }
+.archive-status { padding-block: 56px; text-align: center; color: var(--muted); }
 
 .archive-list {
-  flex: 1; min-height: 0; margin: 0; padding: 0 8px 0 0; list-style: none;
-  overflow-y: auto; overscroll-behavior: contain; scrollbar-gutter: stable;
+  min-height: 0; padding-right: 8px; overflow-y: auto; overscroll-behavior: contain; scrollbar-gutter: stable;
 }
-.archive-list:empty { flex: none; }
-.archive-group { padding: 22px 0 7px; border-bottom: 1px solid var(--line); }
-.archive-group:first-child { padding-top: 6px; }
-.archive-group h3 { margin: 0; font-size: var(--fs-md); letter-spacing: .08em; font-weight: 500; color: var(--brass); }
-.archive-list li:not(.archive-group) {
-  display: grid; grid-template-columns: minmax(0, 1fr) 126px 182px;
-  position: relative; gap: 18px; align-items: center; padding: 12px 0;
+.archive-list:empty, .archive-status:empty { display: none; }
+.archive-list li {
+  display: grid; grid-template-columns: minmax(0, 1fr) 98px 132px 244px;
+  column-gap: 18px; align-items: center; text-align: center;
 }
-.archive-list li:not(.archive-group):is(:hover, :focus-within, [data-asking]) {
-  background: linear-gradient(90deg, transparent, rgb(var(--brass-rgb) / .09) 34% 85%, transparent);
+.archive-list li > :first-child { text-align: left; }
+.archive-group { padding: 19px 0 9px; color: var(--muted); letter-spacing: .08em; }
+.archive-group:first-child { padding-top: 0; }
+.archive-group h3 { display: flex; align-items: center; gap: 14px; color: var(--gold); }
+.archive-group h3::after {
+  content: ""; flex: 1; height: 1px; background: linear-gradient(90deg, var(--brass), transparent);
+}
+.archive-list [data-kind] {
+  min-height: 82px; padding-block: 12px;
+  background: var(--hairline) top / 100% 1px no-repeat;
+}
+.archive-list [data-kind]:is(:hover, :focus-within, [data-asking]) {
+  background-image: var(--hairline), linear-gradient(90deg, transparent, rgb(var(--brass-rgb) / .1) 18% 86%, transparent);
+  background-size: 100% 1px, 100% 100%;
 }
 .archive-what, .archive-when { display: grid; min-width: 0; row-gap: 4px; }
-.archive-what :is(b, span) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.archive-what b { color: var(--ink); font-weight: 500; }
-.archive-what span, .archive-when span { color: var(--muted); font-size: var(--fs-sm); }
-.archive-what i { margin-inline-start: 1em; font-style: normal; }
-.archive-when { justify-items: end; font-family: var(--font-number); font-variant-numeric: tabular-nums; }
-.archive-when time { font-weight: 600; }
-.archive-actions { display: flex; justify-content: end; align-items: center; gap: 4px; }
-
-/* Substitute a warning on the metadata baseline instead of shifting the next target. */
-.archive-list [data-asking] .archive-what span { visibility: hidden; }
-.archive-ask {
-  position: absolute; left: 0; bottom: 12px; color: var(--alert);
-  font-size: var(--fs-sm); white-space: nowrap;
+.archive-what > div { display: flex; gap: 14px; align-items: baseline; min-width: 0; }
+.archive-what :is(b, span, small) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.archive-what b { font-size: var(--fs-lg); font-weight: 560; letter-spacing: .04em; }
+.archive-what small { flex: none; max-width: 42%; color: var(--muted); font-size: var(--fs-md); }
+.archive-what span, .archive-when span { color: color-mix(in oklab, var(--muted) 78%, var(--dim)); }
+.archive-what span { line-height: 24px; }
+.archive-what .court-seal { margin-right: 6px; vertical-align: -5px; filter: var(--shadow-icon); }
+.archive-played { font-size: 20px; font-weight: 600; }
+.archive-when time { font-size: var(--fs-lg); font-weight: 500; }
+.archive-when span { line-height: 24px; }
+.archive-actions { display: flex; justify-content: center; align-items: center; gap: 12px; }
+.archive-actions button { width: 60px; }
+.archive-actions [data-ask="delete"] { margin-left: 14px; }
+.archive-actions [data-ask="delete"]::before {
+  content: ""; position: absolute; inset: 10px auto 10px -13px; width: 1px; background: var(--line);
 }
+/* Save the same space in every row. Confirm at the opposite end from
+   the original button so a double click can only cancel, never commit. */
+.archive-what .archive-ask { color: var(--alert); font-weight: 550; }
+[data-asking] .archive-actions { justify-content: space-between; }
+.archive-actions [data-do].archive-go { width: 82px; padding: 0; }
+.archive-actions [data-do="load"] { order: 1; }
 .archive-foot {
-  display: flex; justify-content: space-between; align-items: center; padding-top: 10px; margin-top: 12px;
-  border-top: 1px solid var(--line); font-size: var(--fs-sm); color: var(--muted);
+  display: flex; justify-content: space-between; align-items: center; padding: 12px 14px 0 0; margin-top: 10px;
+  color: var(--muted); background: var(--hairline) top / 100% 1px no-repeat;
 }
-.archive-close { display: inline-flex; align-items: baseline; gap: 10px; }
-.archive-close kbd { color: var(--brass); font: 500 var(--fs-sm)/1 var(--font-number); }
+.archive-close { gap: 12px; }
+.archive-close kbd { color: var(--gold); font: 550 var(--fs-md)/1 var(--font-number); }

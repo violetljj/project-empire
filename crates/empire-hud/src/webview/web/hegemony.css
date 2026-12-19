@@ -1,31 +1,40 @@
-/* The ledger uses the same measure and edge wash as the foreign office. */
-.heg-route, .heg-clocks { padding: 16px 0; }
-.heg-route + .heg-route, .heg-clocks + .heg-route, .heg-route + .heg-clocks { border-top: 1px solid var(--line); }
-.heg-route-head, .heg-line, .heg-clocks li { display: grid; grid-template-columns: 1fr auto; align-items: baseline; }
-.heg-route-head, .heg-clocks h3 { margin-bottom: 8px; }
-#hegemony-ledger h3 { font: 600 var(--fs-lg)/1.5 var(--font-sans); letter-spacing: .05em; }
-.heg-route-head > span, .heg-line i, .heg-quiet, .heg-guide, .heg-clocks li p, .heg-clocks small {
-  color: var(--muted); font: 400 var(--fs-sm)/1.6 var(--font-sans);
+/* The active races open above the goals. The three gauges use the same scale and ink. */
+.heg-route, .heg-clocks { padding: 8px 0; }
+.heg-route + .heg-route, .heg-clocks + .heg-route, .heg-route + .heg-clocks {
+  background: var(--rule) top / 100% 1px no-repeat;
 }
-.heg-line { padding-block: 5px; gap: 5px; }
-.heg-line strong { color: var(--gold); }
-.heg-meter, .heg-cells {
-  display: flex; gap: 3px; position: relative; grid-column: 1/-1; height: 4px;
+.heg-route-head, .heg-line, .heg-runner {
+  display: flex; gap: 10px; align-items: baseline; justify-content: space-between;
 }
-.heg-meter, .heg-cells > i { flex: 1; position: relative; background: var(--line); }
+.heg-route-head { margin-bottom: 6px; }
+.heg-route-head h3 { font-size: var(--fs-lg); font-weight: 550; letter-spacing: .06em; }
+.heg-route-head > span, .heg-line i, .heg-quiet, .heg-guide, .heg-clocks li p, .heg-runner span {
+  color: var(--silver); font-weight: 420; font-style: normal; text-wrap: pretty;
+}
+.heg-line { flex-wrap: wrap; gap: 4px; padding-block: 4px; }
+.heg-line b { font-weight: 550; font-size: 16px; color: var(--ink); }
+.heg-line i { margin-left: 2px; font-size: var(--fs-md); }
+.heg-meter, .heg-cells { display: flex; width: 100%; gap: 3px; height: 3px; }
+.heg-meter, .heg-cells > i { position: relative; background: var(--line); }
+.heg-cells > i { flex: 1; margin: 0; }
 .heg-meter::before, .heg-cells > i::before {
   content: ""; position: absolute; inset: 0; transform-origin: left; transform: scaleX(var(--fill)); background: var(--brass);
 }
 .heg-cells em { position: absolute; width: 2px; top: -3px; bottom: -3px; background: var(--ink); }
-.heg-guide { margin: 7px 0 0; text-wrap: pretty; }
+#hegemony-ledger .heg-guide { text-wrap: balance; margin-top: 5px; line-height: 1.45; }
 #hegemony-ledger button[data-region] {
-  display: flex; justify-content: space-between; width: 100%; min-height: 34px;
-  grid-column: 1/-1; gap: 20px; color: var(--gold);
+  width: 100%; min-height: 32px; justify-content: space-between; gap: 12px; color: var(--ink);
 }
-#hegemony-ledger button[data-region]:is(:hover,:focus-visible) { color: var(--bright); }
-#hegemony-ledger button[data-region] span { font-size: var(--fs-sm); }
-.heg-clocks li p { grid-column: 1/-1; }
-.heg-clocks li + li { margin-top: 9px; }
-.heg-clocks li small { margin-left: 12px; }
-.heg-clocks time { font-size: var(--fs-lg); color: var(--gold); font-weight: 600; }
-.heg-clocks [data-tone=enemy] time { color: var(--alert); }
+#hegemony-ledger button[data-region] span { color: var(--muted); }
+#hegemony-ledger button[data-region]:is(:hover,:focus-visible) {
+  color: var(--gold); background: linear-gradient(90deg, transparent, rgb(var(--line-rgb) / .10), transparent);
+}
+#hegemony-ledger button[data-region]:is(:hover,:focus-visible) span { color: inherit; }
+.heg-runner { justify-content: flex-start; align-items: center; gap: 12px; }
+.heg-runner .court-seal { filter: var(--shadow-icon); }
+.heg-runner b { font-size: var(--fs-lg); font-weight: 540; letter-spacing: .035em; }
+.heg-runner time { margin-left: auto; font-size: 20px; font-weight: 600; }
+.heg-clocks [data-tone=enemy] time { color: var(--danger); }
+.heg-clocks [data-tone=own] time { color: var(--gold); }
+.heg-clocks li p, .heg-clocks [data-region] { padding-left: 46px; }
+.heg-clocks li + li { margin-top: 5px; }

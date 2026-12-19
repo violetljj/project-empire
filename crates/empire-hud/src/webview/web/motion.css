@@ -24,7 +24,7 @@
     & :is(#realms-sheet, #hegemony-ledger, #deputy-sheet, #realm-sheet, #age-chooser) {
       animation: unfurl .155s ease-out;
     }
-    & .legation > i, & .region-list header > i {
+    & .sheet-heading > i, & .region-list header > i {
       transform-origin: left; animation: draw-rule .22s var(--settle);
     }
     & .delegation .court-seal { animation: set-type .19s var(--settle); }

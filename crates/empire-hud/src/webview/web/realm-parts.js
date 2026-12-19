@@ -32,7 +32,12 @@ export function createParts({ esc, names }) {
     const complete = w => w.combinations.some(c => c.matchedTags.length === c.requiredTags.length);
     const done = list.filter(complete).length;
     let map = '';
-    if (list.length) {
+    if (list.length === 1) {
+      const ward = list[0];
+      const centre = `${ward.tileX + size / 2},${ward.tileY + size / 2}`;
+      map = `<button type="button" class="rl-single" data-jump="${centre}">
+        <span>本坊建筑　<b>${ward.buildingCount}</b> 座</span><span>定位坊区 ↗</span></button>`;
+    } else if (list.length) {
       const xs = list.map(w => w.tileX / size), ys = list.map(w => w.tileY / size);
       const x0 = Math.min(...xs), y0 = Math.min(...ys);
       const cols = Math.min(7, Math.max(...xs) - x0 + 1), rows = Math.min(5, Math.max(...ys) - y0 + 1);
@@ -48,11 +53,11 @@ export function createParts({ esc, names }) {
       <em>${[c.gatherBonusBps && `采集 ${pct(c.gatherBonusBps)}`, c.productionBonusBps && `生产 ${pct(c.productionBonusBps)}`].filter(Boolean).join('，')}</em></li>`).join('');
     const officials = m.officials ?? [];
     const tax = officials.reduce((n, o) => n + o.taxCollected, 0);
-    const levy = `每 ${clock(rule.taxIntervalTicks)} 收税 · 每座建筑 ${rule.taxPerBuilding} 金，每组另加 ${rule.taxPerCombination} 金`;
-    return `<section class="rl-sec${lead ? ' lead' : ''}">${head('坊区', `成坊 <b>${done}</b>/${list.length}`)}
+    const levy = `每 ${clock(rule.taxIntervalTicks)} 收税，每座 ${rule.taxPerBuilding} 金，每组另加 ${rule.taxPerCombination} 金`;
+    return `<section class="rl-sec${lead ? ' lead' : ''}">${head('坊区', `已成坊 <b>${done}</b>/${list.length}`)}
       ${map || `<p class="rl-quiet">还没有坊。在同一个 ${size} 格方块内凑齐下面任一组建筑，即可成坊。</p>`}
       <ul class="rl-legend">${legend}</ul>
-      <p class="rl-line">官吏在岗 <b>${officials.filter(o => o.targetEntityId != null).length}/${officials.length}</b>　累计收税 <b>${fmt(tax)}</b> 金${officials.length ? '' : ' · 先训练官吏'}</p>
+      <p class="rl-levy"><span>${officials.length ? `官吏在岗 <b>${officials.filter(o => o.targetEntityId != null).length}/${officials.length}</b>` : '训练官吏后可收税'}</span><span>累计 <b>${fmt(tax)}</b> 金</span></p>
       <p class="rl-foot">${levy}</p></section>`;
   }
 
@@ -65,8 +70,8 @@ export function createParts({ esc, names }) {
       rule.sharedVision && '网内共享视野', rule.serviceRadiusTiles && `${rule.serviceRadiusTiles} 格内每秒修复 ${rule.repairHpPerSecond ?? 0} 点，训练返还 ${pct(rule.trainingRefundBps ?? 0)}`]
       .filter(Boolean).join('；');
     const chips = list.map((g, i) => `<button type="button" class="rl-chip"${jump(places, g.entityIds[0])}>网 ${i + 1}<b>${g.entityIds.length}</b></button>`).join('');
-    return `<section class="rl-sec">${head('联网', `${list.length} 张网 · ${nodes} 个节点`)}
-      ${chips ? `<div class="rl-chips">${chips}</div>` : `<p class="rl-quiet">相距 ${rule.linkRadiusTiles} 格以内的同类建筑会自动连成一张网。</p>`}
+    return `<section class="rl-sec">${head('建筑联网', list.length ? `${list.length} 张网 · ${nodes} 个节点` : '尚未联网')}
+      ${chips ? `<div class="rl-chips">${chips}</div>` : `<p class="rl-quiet">同类建筑相距不超过 ${rule.linkRadiusTiles} 格即可自动联网。</p>`}
       ${gifts ? `<p class="rl-foot">${gifts}。</p>` : ''}</section>`;
   }
 

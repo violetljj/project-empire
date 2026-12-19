@@ -1,3 +1,4 @@
+import { sheetHeading } from './sheets.js';
 // One bilateral audience. Numbers and preview text change independently;
 // a simulation tick cannot take an order out from under a pressed pointer.
 import { seal } from './heraldry.js';
@@ -16,7 +17,6 @@ const terms = {
 const icon = name => engraving('controls', name);
 const seat = id => id == null ? 'var(--dim)' : `var(--team-${id % 8})`;
 const leader = d => d.overlordId != null;
-const sprig = '<svg class="twig" viewBox="77 1 44 50" aria-hidden="true"><use href="#dial-wing"/></svg>';
 const wearinessRule = '厌战度超过 60 点，采集速度降低 10%';
 const active = g => g.capture && (g.capture.contested || g.capture.progressPermille > 0);
 const occupied = g => g.ownerPlayerId != null && g.controllerPlayerId != null && g.ownerPlayerId !== g.controllerPlayerId;
@@ -38,8 +38,7 @@ export function embassy({ sheet, esc, send, onLayout, truce, ticks }) {
     if (key) node.querySelector(`[data-key="${CSS.escape(key)}"]`)?.focus({ preventScroll: true });
   }
   const text = (node, value) => { if (node.textContent !== value) node.textContent = value; };
-  sheet.innerHTML = `<header class="legation"><h2>${sprig}列国${sprig}</h2><i></i><nav aria-label="选择国家"></nav>
-      <button type="button" data-close aria-label="收起列国">${icon('close')}</button></header>
+  sheet.innerHTML = `${sheetHeading('列国', '<i></i><nav aria-label="选择国家"></nav>')}
     <section class="audience"></section>
     <section class="pact">
       <div class="realm-terms"></div>

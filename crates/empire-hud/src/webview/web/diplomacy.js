@@ -1,3 +1,4 @@
+import { openSheet } from './sheets.js';
 // In: state.diplomacy = { weariness, power, overlordId?, locked, seats: [{ playerId, civ }], rivals: [{ playerId,
 //       civId, civ, relation: war|peace|ally|vassal|overlord, weariness, power, defeated, overlordId? }],
 //       offers: [{ id, from, civId, kind: peace|vassalage|surrender, theyYield, cede?: [regionId],
@@ -48,9 +49,7 @@ export function createDiplomacy({ esc, send, crest, onLayout }) {
     chip.setAttribute('aria-expanded', String(open));
     if (open) {
       audience.open(state);
-      if (chip.matches(':focus-visible')) {
-        sheet.querySelector('nav:not([hidden]) [aria-pressed=true], [data-close]').focus({ preventScroll: true });
-      }
+      openSheet(sheet, chip);
     }
     onLayout();
   }

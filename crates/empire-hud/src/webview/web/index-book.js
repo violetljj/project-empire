@@ -22,13 +22,15 @@ const marks = {
   '本国专属': 'M2 5l3 2 3-4 3 4 3-2-2 7H4z',
 };
 
-export function createIndex({ send, esc, subjectIcon, costHtml, ages, roman, tps, live, onLayout }) {
+export function createIndex({ send, esc, hudIcon, subjectIcon, costHtml, ages, roman, tps, live, onLayout }) {
   const sheet = document.getElementById('tech-index');
 
   const crest = document.getElementById('civ-crest-btn');
   const nav = sheet.querySelector('nav'), list = sheet.querySelector('.book-list');
   const page = sheet.querySelector('article'), seat = sheet.querySelector('.book-seat');
   const filter = sheet.querySelector('[data-book-site]'), menu = sheet.querySelector('#book-facilities');
+  sheet.querySelector('h2').insertAdjacentHTML('afterbegin', hudIcon('techTab'));
+  sheet.querySelector('[data-book-close]').innerHTML = hudIcon('close');
   // A floating preview does not replace the pinned detail. Its links
   // cannot take focus. Leaving the register restores the original controls,
   // focus order and scroll position without rebuilding either column.
@@ -38,6 +40,7 @@ export function createIndex({ send, esc, subjectIcon, costHtml, ages, roman, tps
   let hovering, previewFrame;
   function unpeek() {
     cancelAnimationFrame(previewFrame);
+    hovering?.removeAttribute('data-preview');
     hovering = null;
     preview.remove();
   }
@@ -47,6 +50,7 @@ export function createIndex({ send, esc, subjectIcon, costHtml, ages, roman, tps
     if (!button || !menu.hidden || button.dataset.leaf === selected) return;
     hovering = button;
     const open = () => {
+      button.setAttribute('data-preview', '');
       detail(records.get(button.dataset.leaf), preview);
       page.before(preview);
     };
@@ -69,14 +73,20 @@ export function createIndex({ send, esc, subjectIcon, costHtml, ages, roman, tps
     menu.hidden = !open;
     filter.setAttribute('aria-expanded', String(open));
   };
+  function dismissFilter() {
+    facilities();
+    filter.focus({ preventScroll: true });
+  }
   const modal = () => document.querySelector('#hud [aria-modal=true]:not([hidden])');
   let state, chapter, selected, data, records, pending, completed, timer, requested;
   const close = () => {
+    const restore = sheet.contains(document.activeElement) && document.activeElement.matches(':focus-visible');
     unpeek();
     facilities();
     clearTimeout(timer);
     sheet.hidden = true;
     crest.setAttribute('aria-expanded', 'false');
+    if (restore) crest.focus({ preventScroll: true });
     onLayout();
   };
   // WebView focus can stay on a tabbed button. In that case the key comes
@@ -86,9 +96,19 @@ export function createIndex({ send, esc, subjectIcon, costHtml, ages, roman, tps
     if (e.key === 'Escape') {
       e.preventDefault();
       e.stopPropagation();
-      close();
+      if (menu.hidden) close();
+      else dismissFilter();
     } else if (e.key === 'F1') close();
   }, true);
+  nav.addEventListener('keydown', e => {
+    if (e.key !== 'ArrowRight' && e.key !== 'ArrowLeft') return;
+    const buttons = Array.from(nav.querySelectorAll('button:enabled'));
+    const i = buttons.indexOf(e.target);
+    if (i === -1) return;
+    e.preventDefault();
+    e.stopPropagation();
+    buttons[(i + (e.key === 'ArrowRight' ? 1 : -1) + buttons.length) % buttons.length].focus();
+  });
   const note = message => {
     unpeek();
     facilities();
@@ -136,17 +156,18 @@ export function createIndex({ send, esc, subjectIcon, costHtml, ages, roman, tps
     const group = data.techs.filter(o => o !== t && t.exclusiveGroup && o.exclusiveGroup === t.exclusiveGroup);
     const leads = data.techs.filter(o => o.requiresTechIds.includes(t.id));
     const links = (title, ids) => ids.length ? `<div class="book-links"><small>${title}</small>${ids.map(reference).join('')}</div>` : '';
-    const sites = t.sites.length === 1 && site ? '' : t.sites.map(esc).join('、');
-    const tags = [sites, t.unique && '本国专属', status(t)].filter(Boolean);
+    const condition = status(t);
+    const stamp = condition && `<span data-status="${condition}">${condition === '缺前置' ? '尚需前置科技' : condition}</span>`;
+    const tags = [t.sites.map(esc).join('、'), t.unique && '本国专属', stamp].filter(Boolean);
     leaf.innerHTML = `<div class="book-front">
       <div class="book-figure">${study}${subjectIcon('tech', t.id)}</div><div>
         <h3>${esc(t.displayName)}</h3>${tags.length ? '<small>' + tags.join(' · ') + '</small>' : ''}
       </div></div>
       <p>${esc(t.description)}</p>
-      <div class="book-price"><small>基础花费</small>${costHtml(t.cost, t.cost)}<span>${time} 秒</span></div>
-      ${links('前置', t.requiresTechIds)}
-      ${links('后续', leads.map(o => o.id))}
-      ${links('互斥', group.map(o => o.id))}`;
+      <div class="book-price"><small>基础花费</small>${costHtml(t.cost, t.cost) || '无需资源'}<span>用时 ${time} 秒</span></div>
+      ${links('前置科技', t.requiresTechIds)}
+      ${links('后续科技', leads.map(o => o.id))}
+      ${links('互斥科技', group.map(o => o.id))}`;
     leaf.scrollTop = 0;
   }
   function entry(t) {
@@ -184,8 +205,9 @@ export function createIndex({ send, esc, subjectIcon, costHtml, ages, roman, tps
     selected = current?.id;
     nav.innerHTML = ages.map((age, i) => {
       const n = grouped[i].filter(t => completed.has(t.id)).length;
+      const progress = grouped[i].length ? `已掌握 ${n}/${grouped[i].length}` : '暂无科技';
       return `<button type="button" data-chapter="${age}" aria-pressed="${chapter === age}"${grouped[i].length ? '' : ' disabled'}>
-        <b>${roman[age]}</b>${esc(ageName(state, age))} <small>${n}/${grouped[i].length}</small></button>`;
+        <b>${roman[age]}</b>${esc(ageName(state, age))} <small>${progress}</small></button>`;
     }).join('');
     list.innerHTML = (site ? `<div class="book-entries">${rows.map(entry).join('')}</div>` : register(rows))
       || '本时代没有可查阅的科技。';
@@ -200,18 +222,30 @@ export function createIndex({ send, esc, subjectIcon, costHtml, ages, roman, tps
   crest.addEventListener('click', toggle);
   sheet.addEventListener('click', e => {
     const b = e.target.closest('button');
-    if (!b) return;
+    if (!b) return facilities();
     unpeek();
     if (b.hasAttribute('data-book-close')) return close();
-    if (b === filter) return facilities(menu.hidden);
+    if (b === filter) {
+      facilities(menu.hidden);
+      if (!menu.hidden && !e.detail) menu.querySelector('[aria-pressed=true]').focus();
+      return;
+    }
     facilities();
     if (b.hasAttribute('data-site')) {
       site = b.dataset.site;
       selected = null;
-      return show(true);
+      show(true);
+      if (!e.detail) filter.focus({ preventScroll: true });
+      return;
     }
     if (b.hasAttribute('data-book-refresh')) return request();
-    if (b.dataset.chapter) { chapter = b.dataset.chapter; selected = null; show(true); }
+    if (b.dataset.chapter) {
+      if (chapter === b.dataset.chapter) return;
+      chapter = b.dataset.chapter;
+      selected = null;
+      show(true);
+      if (!e.detail) nav.querySelector('[aria-pressed=true]').focus({ preventScroll: true });
+    }
     if (b.dataset.leaf) {
       selected = b.dataset.leaf;
       const t = records.get(selected);
@@ -219,6 +253,7 @@ export function createIndex({ send, esc, subjectIcon, costHtml, ages, roman, tps
         chapter = t.age;
         if (!t.sites.includes(site)) site = '';
         show(true);
+        if (!e.detail) list.querySelector('[aria-pressed=true]').focus({ preventScroll: true });
       }
       else {
         list.querySelector('[aria-pressed=true]')?.setAttribute('aria-pressed', 'false');
@@ -266,7 +301,8 @@ export function createIndex({ send, esc, subjectIcon, costHtml, ages, roman, tps
     shortcut(action) {
       if (action === 'tech_tree') { toggle(); return true; }
       if (!sheet.hidden && ['menu','help','archive','save_menu'].includes(action)) {
-        close();
+        if (action === 'menu' && !menu.hidden) dismissFilter();
+        else close();
         if (action === 'menu') {
           if (!state.paused) send({ type: 'menu', action: 'resume' });
           return true;

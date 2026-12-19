@@ -10,23 +10,25 @@
 //     state.delegation = { economy, military, diplomacy }, state.playerId.
 // Out: {type:'command', command: {type:'set_delegation', playerId, module, delegated}}.
 
+import { engraving } from './engraving.js';
+import { closeSheet, openSheet, sheetHeading } from './sheets.js';
 import { fmt } from './realm-parts.js';
 import { ageName, oathName } from './court.js';
 const SOURCE = {
   prosperity: ['繁荣度', 'var(--gold)'],
-  plunder: ['劫掠', 'var(--danger)'],
+  plunder: ['劫掠', 'var(--brass)'],
   food: ['食物', 'var(--success)'],
   gold: ['黄金', 'var(--gold)'],
   // The simulation scores lifetime fame, unspent patents and prestige separately.
   fame: ['累计名望', 'var(--gold)'],
-  patent: ['可用专利', 'var(--cool)'],
+  patent: ['可用专利', 'var(--ink)'],
   renown: ['威望', 'var(--gold)'],
   trade_scale: ['商贸规模', 'var(--success)'],
 };
 const MODULES = [
-  ['economy', '经营', '建造、上工、采集和生产'],
-  ['military', '军事', '训练、编队、出击和防守'],
-  ['diplomacy', '外交', '议和、结盟、条款与称臣'],
+  ['economy', '经营', '建造、分工、采集与生产', 'ecoTab'],
+  ['military', '军事', '训练、编队、出击与防守', 'swords'],
+  ['diplomacy', '外交', '议和、结盟、条款与称臣', 'scroll'],
 ];
 
 
@@ -53,6 +55,9 @@ export function createMechanics({ esc, send, icon, onLayout }) {
     ageLine.title = `迈向${ageName(state, p.targetAge)}：${fmt(p.current)}/${fmt(p.threshold)}`;
     if (!ledger.hidden) renderLedger();
   }
+  ledger.innerHTML = `<button type="button" data-close aria-label="收起时代进度">${engraving('controls','close')}</button><div></div>`;
+  const readings = ledger.querySelector('div');
+  ledger.querySelector('[data-close]').addEventListener('click', () => closeSheet(ledger, ageLine, toggleLedger));
   function renderLedger() {
     const p = progress();
     if (!p) return;
@@ -68,13 +73,13 @@ export function createMechanics({ esc, send, icon, onLayout }) {
         <p class="age-ledger-figure"><b>${fmt(p.current)}</b><span>/${fmt(p.threshold)}</span></p></header>
       <div class="age-ledger-bar" style="--goal:${(p.threshold / total * 100).toFixed(2)}%">${bar}</div>
       <ul class="age-ledger-sources">${rows}</ul>${choice}
-      <p class="age-ledger-foot${ready ? ' ready' : ''}">${ready ? '进度已满：选中城镇中心即可晋升。' : `还差 ${fmt(p.threshold - p.current)}，进度满后到城镇中心晋升。`}</p>`;
-    if (ledger.dataset.html !== html) { ledger.dataset.html = html; ledger.innerHTML = html; }
+      <p class="age-ledger-foot${ready ? ' ready' : ''}">${ready ? '已可晋升，选中城镇中心选择方向。' : `还差 ${fmt(p.threshold - p.current)} 点，达标后在城镇中心晋升。`}</p>`;
+    if (ledger.dataset.html !== html) { ledger.dataset.html = html; readings.innerHTML = html; }
   }
   function toggleLedger(open = ledger.hidden) {
     ledger.hidden = !open;
     ageLine.setAttribute('aria-expanded', String(open));
-    if (open) renderLedger();
+    if (open) { renderLedger(); openSheet(ledger, ageLine); }
     onLayout();
   }
   ageLine.addEventListener('click', () => { if (progress()) toggleLedger(); });
@@ -123,30 +128,40 @@ export function createMechanics({ esc, send, icon, onLayout }) {
     chip.setAttribute('aria-description', any.length ? `代管：${any.map(([, label]) => label).join('、')}` : '可把经营、军事或外交交给 AI 代管');
     if (!deputy.hidden) renderSheet();
   }
+  // Build once: a host update must not interrupt a click or reset keyboard focus.
+  deputy.innerHTML = `${sheetHeading('副官')}
+    <ul>${MODULES.map(([key, label, scope, symbol]) => `<li>
+      <button type="button" role="switch" data-module="${key}" aria-label="副官代管${label}" aria-describedby="scope-${key}">
+        ${engraving('controls', symbol)}
+        <span class="deputy-name">${label}</span>
+        <span class="deputy-scope" id="scope-${key}">${scope}</span>
+        <span class="deputy-role"></span><i class="field-switch" aria-hidden="true"></i>
+      </button></li>`).join('')}</ul>
+    <p class="deputy-note">开启代管后，随时可切回手动。</p>`;
+  const switches = [...deputy.querySelectorAll('[role="switch"]')];
   function renderSheet() {
-    const d = state.delegation;
-    const html = `<header><h2>副官</h2></header>
-      <ul>${MODULES.map(([key, label, scope]) => `<li><button type="button" role="switch" aria-checked="${!!d[key]}" data-module="${key}"
-          aria-label="${label}" aria-describedby="scope-${key}">
-        <span class="deputy-name">${label}</span><span class="deputy-role">${d[key] ? '副官代管' : '亲自指挥'}</span>
-        <i class="deputy-switch" aria-hidden="true"></i>
-        <span class="deputy-scope" id="scope-${key}">${label} · ${scope}</span></button></li>`).join('')}</ul>
-      <p class="deputy-note">交给 AI 代管后，随时可收回。</p>`;
-    if (deputy.dataset.html !== html) {
-      const focused = deputy.querySelector('button:focus')?.dataset.module;
-      deputy.dataset.html = html;
-      deputy.innerHTML = html;
-      if (focused) deputy.querySelector(`button[data-module="${focused}"]`).focus({ preventScroll: true });
+    for (const button of switches) {
+      const active = !!state.delegation[button.dataset.module];
+      if (button.getAttribute('aria-checked') === String(active)) continue;
+      button.setAttribute('aria-checked', String(active));
+      button.querySelector('.deputy-role').textContent = active ? '代管' : '手动';
     }
   }
+  deputy.addEventListener('keydown', e => {
+    const index = switches.indexOf(e.target);
+    if (index < 0 || !['ArrowDown', 'ArrowUp'].includes(e.key)) return;
+    e.preventDefault();
+    switches[index + (e.key === 'ArrowDown' ? 1 : -1)]?.focus({ preventScroll: true });
+  });
   function toggleDeputy(open = deputy.hidden) {
     deputy.hidden = !open;
     chip.setAttribute('aria-expanded', String(open));
-    if (open) renderSheet();
+    if (open) { renderSheet(); openSheet(deputy, chip); }
     onLayout();
   }
   chip.addEventListener('click', () => toggleDeputy());
   deputy.addEventListener('click', e => {
+    if (e.target.closest('[data-close]')) return closeSheet(deputy, chip, toggleDeputy);
     const button = e.target.closest('button[data-module]');
     if (!button || !state?.delegation) return;
     const module = button.dataset.module;

@@ -6,30 +6,37 @@
 //      answer each request.
 // Out: {type:'action', actionId: list_saves | save_game {slot, name} | load_game {slot} | delete_save {slot}}.
 
+import { seal } from './heraldry.js';
+import { sprig } from './sheets.js';
+
 const TPS = 20;
 const QUICK = 'quick';
 const pad = n => String(n).padStart(2, '0');
-const when = ms => { const d = new Date(ms); return `${d.getMonth() + 1}月${d.getDate()}日 ${pad(d.getHours())}:${pad(d.getMinutes())}`; };
 const MODE = {
   save: { title: '存档', label: '存档与读档' },
   load: { title: '读档', label: '读取存档' },
 };
-// The list is grouped, so the kind reads from the heading, not a badge on every row.
 const GROUPS = [['manual', '我的存档'], ['kept', '快速与自动存档']];
 const kindOf = save => (save.autosave ? 'auto' : save.slot === QUICK ? 'quick' : 'manual');
 const gameTime = ticks => {
   const s = Math.floor(ticks / TPS), h = Math.floor(s / 3600), m = Math.floor(s / 60) % 60;
-  return (h ? `${h}:${String(m).padStart(2, '0')}` : String(m)) + `:${String(s % 60).padStart(2, '0')}`;
+  return `${h ? h + ':' : ''}${pad(m)}:${pad(s % 60)}`;
+};
+const prompts = {
+  load: ['确认读取', '读取后，当前未保存的进度将丢失'],
+  overwrite: ['确认覆盖', '用当前进度覆盖此存档，原进度无法恢复'],
+  delete: ['确认删除', '删除后无法恢复'],
 };
 
 export function createArchive({ esc, send, onLayout, onClose }) {
   const root = document.getElementById('archive');
   root.innerHTML = `<div class="archive-scroll">
       <div class="archive-sheet">
-        <h2 id="archive-title" class="archive-title"></h2>
+        <h2 id="archive-title" class="archive-title" tabindex="-1">${sprig}<span></span>${sprig}</h2>
         <form class="archive-save">
-          <input class="archive-name" required maxlength="40" autocomplete="off" spellcheck="false" aria-label="存档名称">
-          <button type="submit" class="archive-primary">保存</button>
+          <label for="archive-name">存档名称</label>
+          <input id="archive-name" class="archive-name" required maxlength="40" autocomplete="off" spellcheck="false" placeholder="输入存档名称">
+          <button type="submit" class="archive-primary">新建存档</button>
         </form>
         <p class="archive-status" role="status"></p>
         <ul class="archive-list" aria-label="存档"></ul>
@@ -38,7 +45,7 @@ export function createArchive({ esc, send, onLayout, onClose }) {
     </div>`;
   const $ = sel => root.querySelector(sel);
   const form = $('.archive-save'), nameInput = $('.archive-name'), list = $('.archive-list');
-  const status = $('.archive-status'), count = $('.archive-count');
+  const status = $('.archive-status'), count = $('.archive-count'), title = $('.archive-title');
   nameInput.pattern = '.*\\S.*';
 
   let mode = 'save', saves = null, civNames = {}, state = null;
@@ -62,27 +69,34 @@ export function createArchive({ esc, send, onLayout, onClose }) {
   function row(save) {
     const kind = kindOf(save), slot = esc(save.slot);
     const confirm = asking?.slot === save.slot ? asking.verb : null;
-    const actions = confirm === 'load' ? `<span class="archive-ask">当前未保存的进度会丢失</span>
-          <button type="button" class="archive-go" data-do="load" data-slot="${slot}">确认读取</button>
-          <button type="button" data-do="cancel">取消</button>`
-      : confirm === 'overwrite' ? `<span class="archive-ask">覆盖为当前进度</span>
-          <button type="button" class="archive-go" data-do="overwrite" data-slot="${slot}">确认覆盖</button>
-          <button type="button" data-do="cancel">取消</button>`
-      : confirm === 'delete' ? `<span class="archive-ask">删除后无法恢复</span>
-          <button type="button" class="archive-go grave" data-do="delete" data-slot="${slot}">确认删除</button>
+    const actions = confirm ? `<button type="button" class="archive-go${confirm === 'load' ? '' : ' grave'}"
+            data-do="${confirm}" data-slot="${slot}" aria-describedby="archive-question">${prompts[confirm][0]}</button>
           <button type="button" data-do="cancel">取消</button>`
       : `<button type="button" class="archive-go" data-ask="load" data-slot="${slot}">读取</button>`
         + (mode === 'save' && kind === 'manual' ? `<button type="button" data-ask="overwrite" data-slot="${slot}">覆盖</button>` : '')
         + `<button type="button" class="quiet" data-ask="delete" data-slot="${slot}">删除</button>`;
-    return `<li data-kind="${kind}"${confirm ? ' data-asking=""' : ''}>
-        <div class="archive-what"><b>${esc(save.name)}</b>
-          <span>${esc(save.mapName)}${save.civs?.length ? `<i>${esc(civs(save.civs))}</i>` : ''}</span></div>
-        <div class="archive-when"><time>${gameTime(save.tick)}</time><span>${when(save.savedAt)}</span></div>
-        <div class="archive-actions">${actions}</div></li>`;
+    // Automatic slots share a name. Lead with the map so the matches can be told apart.
+    const manual = kind === 'manual', date = new Date(save.savedAt);
+    const name = esc(manual ? save.name : save.mapName);
+    const ids = save.civs ?? [];
+    const parties = esc(civs(ids));
+    const details = [manual && esc(save.mapName), parties].filter(Boolean).join('　');
+    const marks = !manual && ids.length === 2 && ids[0] !== ids[1];
+    const line = marks ? ids.map(id => `${seal(id, 22)}${esc(civNames[id] ?? id)}`).join('　') : details;
+    return `<li data-kind="${kind}"${confirm ? ` data-asking="${confirm}"` : ''}>
+        <div class="archive-what">
+          <div><b title="${name}">${name}</b>${manual ? '' : `<small>${esc(save.name)}</small>`}</div>
+          ${confirm ? `<span class="archive-ask" id="archive-question" role="alert">${prompts[confirm][1]}</span>`
+            : `<span title="${details}">${line}</span>`}
+        </div>
+        <time class="archive-played">${gameTime(save.tick)}</time>
+        <div class="archive-when"><time>${pad(date.getHours())}:${pad(date.getMinutes())}</time>
+          <span>${date.getFullYear()}.${pad(date.getMonth() + 1)}.${pad(date.getDate())}</span></div>
+        <div class="archive-actions" role="group" aria-label="${name}，对局 ${gameTime(save.tick)}">${actions}</div></li>`;
   }
 
   function draw() {
-    $('.archive-title').textContent = MODE[mode].title;
+    title.querySelector('span').textContent = MODE[mode].title;
     root.setAttribute('aria-label', MODE[mode].label);
     form.hidden = mode !== 'save';
     if (!saves) { status.textContent = '正在读取存档…'; list.innerHTML = ''; count.textContent = ''; return; }
@@ -90,35 +104,60 @@ export function createArchive({ esc, send, onLayout, onClose }) {
     status.textContent = rows.length ? '' : mode === 'save' ? '还没有存档。起个名字，保存当前进度。' : '还没有存档。对局中按 F5 快速存档，或在菜单里新建存档。';
     list.innerHTML = GROUPS.map(([group, title]) => {
       const mine = rows.filter(save => (kindOf(save) === 'manual') === (group === 'manual'));
-      return mine.length ? `<li class="archive-group"><h3>${title}</h3></li>${mine.map(row).join('')}` : '';
+      return mine.length ? `<li class="archive-group"><h3>${title}</h3>
+        <span>对局时长</span><span>保存时间</span><span>操作</span></li>${mine.map(row).join('')}` : '';
     }).join('');
     count.textContent = rows.length ? `共 ${rows.length} 个存档` : '';
+  }
+
+  // Restoring focus to Cancel (never Confirm) makes a held Enter harmless.
+  function question(next) {
+    const previous = asking, scroll = list.scrollTop;
+    asking = next;
+    draw();
+    list.scrollTop = scroll;
+    const target = next ? '[data-do="cancel"]'
+      : `[data-ask="${previous.verb}"][data-slot="${CSS.escape(previous.slot)}"]`;
+    ($(target) ?? title).focus({ preventScroll: true });
   }
 
   form.addEventListener('submit', e => {
     e.preventDefault();
     const name = nameInput.value.trim();
-    if (!name) return;
+    if (!name || waiting) return;
+    if (asking) question(null);
     request('save_game', { slot: `manual-${Date.now().toString(36)}`, name });
-    nameInput.blur();
+    title.focus();
   });
   root.addEventListener('click', e => {
     if (e.target === root || e.target.closest('.archive-close')) { close(); return; }
+    if (waiting) return;
     const ask = e.target.closest('[data-ask]');
-    if (ask) { asking = { slot: ask.dataset.slot, verb: ask.dataset.ask }; draw(); return; }
+    if (ask) { question({ slot: ask.dataset.slot, verb: ask.dataset.ask }); return; }
     const act = e.target.closest('[data-do]');
-    if (!act) return;
+    if (!act || !asking) return;
+    if (act.dataset.do === 'cancel') { question(null); return; }
     const slot = act.dataset.slot, save = saves?.find(s => s.slot === slot);
+    if (!save || asking.slot !== slot || asking.verb !== act.dataset.do) return;
     asking = null;
-    if (act.dataset.do === 'load') { request('load_game', { slot }); close(); return; }
-    if (act.dataset.do === 'overwrite' && save) request('save_game', { slot, name: save.name });
+    if (act.dataset.do === 'load') { request('load_game', { slot }); close({ loading: true }); return; }
+    if (act.dataset.do === 'overwrite') request('save_game', { slot, name: save.name });
     if (act.dataset.do === 'delete') request('delete_save', { slot });
     draw();
+    title.focus();
   });
   // Keys typed into the name stay with the page; Esc first backs out of a question.
   root.addEventListener('keydown', e => {
     e.stopPropagation();
-    if (e.key === 'Escape') { e.preventDefault(); if (asking) { asking = null; draw(); } else close(); }
+    if (e.isComposing) return;
+    if (e.key === 'Escape') { e.preventDefault(); if (!e.repeat) close(); }
+    if (e.key === 'Tab') {
+      const first = form.hidden ? list.querySelector('button') ?? $('.archive-close') : nameInput;
+      const last = $('.archive-close');
+      if (e.shiftKey ? e.target === first || e.target === title : e.target === last) {
+        e.preventDefault(); (e.shiftKey ? last : first).focus();
+      }
+    }
   });
 
   function open(next = 'save') {
@@ -132,17 +171,19 @@ export function createArchive({ esc, send, onLayout, onClose }) {
       request('list_saves');
     }
     draw();
+    title.focus();
     onLayout();
   }
 
   // keepPaused: the menu is taking over, so the match stays paused.
-  function close({ keepPaused = false } = {}) {
+  function close({ keepPaused = false, loading = false } = {}) {
     if (root.hidden) return;
+    if (asking && !keepPaused) { question(null); return; }
     root.hidden = true;
     asking = null;
     waiting = false;
     document.activeElement?.blur();
-    onClose({ keepPaused });
+    onClose({ keepPaused, loading });
     onLayout();
   }
 
