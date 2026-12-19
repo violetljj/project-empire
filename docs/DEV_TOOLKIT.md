@@ -1,10 +1,72 @@
-# 《代号：帝国 (Project Empire)》极速开发、测试与调试工具手册
+# 开发手册 · 按要验证的结果选工具
 
-> 本手册面向开发者与所有协作 AI（**Antigravity** + **Codex**），汇总仓库内置的全部可复用提效工具、URL 沙盒直达入口与标准调试工作流。
+[首次准备和启动](../README.md) · [架构与源码入口](./ARCHITECTURE.md) · [分工与验收](../AGENTS.md) · [命令索引](#根命令索引)
 
----
+| 目标 | 第一条命令或入口 | 结果的边界 |
+| --- | --- | --- |
+| 查工作区，不编译 | `pnpm squad:status --files --owner codex` | 分区、跨分工提醒、浏览器资产清单与上次浏览器巡检，**不是**桌面画质报告。`--fast` 会再跑验证 |
+| 改文档或归档 | `pnpm squad:status --docs` | 不运行游戏或 Cargo。发现清单过期再执行 `pnpm squad:status --sync-docs`，复核差异 |
+| 改原生画面或输入 | [Windows 桌面版](#windows-桌面版) · `pnpm desktop:probe --help` | 用独立窗口取证，先验证输入，再核模拟结果。批量巡检用 `pnpm qa:desktop` |
+| 改桌面规则、AI、内容 | [演武台与桌面回归](#桌面回归别把摆拍当实战) · `pnpm data:lint --desktop` | 短局复现、长局统计与旧规则固定指令带分开。桌面联赛用 `pnpm sim:arena:rs` |
+| 改原生模型 | [作者源与增量管线](./ASSET_PIPELINE.md) · [桌面审片](../tools/desktop-review/README.md) | 审片卡检查单件，实机检查道路、选取、阵营色及动作 |
+| 选测试范围 | `pnpm verify:smart --plan` · [Rust 工具链](#g-rust-工具链) | 先看计划；`pnpm verify` 是全仓门禁，包含 Rust 和固定规则回归 |
+| 修浏览器版 | `pnpm dev` → F9 · `pnpm qa:visual` | 仅 Three.js；`--scenario` 或 `--port` 也让 desktop:run 走浏览器工具 |
+| 复查旧性能 | [历史实测](#h-性能复测) · [二轮提速](#i-二轮提速与复现) | 不把早期 wgpu 回放、浏览器或冻结帧速度写成当前原生对局指标 |
 
-## 1. 游戏内神模式调试台（`F9`）与 5 大一键沙盒场景
+### 快测与慢测
+
+`pnpm verify` 会验 Rust 和固定指令回放，但 TypeScript 用的是[快测配置](../vitest.fast.config.ts)，不含 `SLOW_TEST_FILES`。单验这批用 `pnpm test:slow`，完整 Vitest 用 `pnpm test`。因此门禁通过不代表所有慢测通过。复查 12 月 19 日的浏览器版模拟问题，可只跑以下五个文件：
+
+```powershell
+node tools/job-lock/cli.mjs run --name browser-sim-recheck -- pnpm exec vitest run packages/sim/tests/ai.test.ts packages/sim/tests/ai-m11w3-roster.test.ts packages/sim/tests/ai-naval-and-wildlife.test.ts packages/sim/tests/m22-ai-m21-adoption.test.ts packages/sim/tests/m23-compute-explosion.test.ts
+```
+
+## 桌面原生 · 操作与回归
+
+### 桌面回归：别把摆拍当实战
+
+- `pnpm sim:lab resume --config tmp/<任务>/battle.empire-lab --ticks 600`：在演武台镜像上续打，半程在内存重存并读回，逐 tick 与未中断分支核对后半程的指令和状态哈希，列出第一批指令、拒单总数和前八条原因；不改输入，不写玩家存档槽。支持自定义 `--registry`。旧局可按原地区规则继续，不代表其指令带能跨模拟版本播放。
+- 复测中途故障：在单局（多局用 `--case` 选一局）后加 `--snapshot tmp/<任务>/before.empire-lab` 留下终点，再运行 `pnpm sim:lab resume --config tmp/<任务>/before.empire-lab --ticks 600 --snapshot tmp/<任务>/after.empire-lab`。验证续打后可从后一个镜像继续。显式指定新路径，父目录需存在；不与 `--at`、`--fixed` 合用，不覆盖文件。省略此项不保留镜像。镜像不带未来的外部指令，脚本局须跑完指令带（例如 `ford --case recall` 最早保存于 `--ticks 3101`，中途取景用 `--at 3000`）。续打若显示无后续 tick 可比对，只能确认存档可读。
+- 主机槽位兼容：将 `EMPIRE_ARCHIVE_CASES` 设为旧版内置内容包产生的 `.empire-lab` 路径列表（Windows 用分号），运行 `node tools/job-lock/cli.mjs run --name slots -- cargo test --jobs 8 -p empire-host archive_versions_survive_quickslot_round_trip -- --ignored --nocapture`。使用测试槽验证列表、读取、覆盖、继续与清除，不碰玩家数据。
+
+- 实机放置：用 `EMPIRE_PROBE_INPUT=1` 启动隔离的 `tools/desktop-probe` 窗口，依次用 `--run <id> click <x> <y>` 点建造按钮、`--run <id> hover <x> <y>` 看落点、`--run <id> key R` 轮换，再 `shot`、`click`、`stable`、`close`。坐标均为客户区实际像素。hover 不按键鼠、不移系统指针，后台时不会因真实鼠标停在别处而立刻清空预览。审片预选只用于看指令卡；落单要用真实选择或城建规划模式，核对扣费与地基。
+- `EMPIRE_SCENARIO=market_street`：40×40 双向穿街。镜头 `EMPIRE_LAB_FOCUS=18,18.5`、`EMPIRE_LAB_ZOOM=9.6`。换成 `oath_street` 可测霜狼英灵长厅。第 40 tick 起商车（霜狼为英雄）和敌骑各走一条道；看门柱、压旗、出廊、点选与脚下铺地。另在实战放置时按 R 检查两朝向及紧凑市场，Shift 连建应遵守实际资源。
+- `regiment_clash` 与 `regiment_recovery`：前者展示枪阵迎冲与无掩护弓手承伤，后者在河两岸复现相同的弓手、后置枪阵和轻骑，只在南岸多发一次移动命令（第 86 步，推荐镜头 `EMPIRE_LAB_FOCUS=23.3,25.6`、`EMPIRE_LAB_ZOOM=13.5`）。宿主测试另测第 102 步才撤、无掩护时才撤两组对照。以上场景验证表现和因果，不计入对局胜率。
+- 比较 AI 时，固定地图、难度、版本和种子，每一对都换边。报告不同胜法、席位、未决与首个异常，别拿 8 局冒烟结果当八国平衡。重放用固定指令带查检查点和终局；自主决策换版后胜负改变不等于确定性失败。
+
+### Windows 桌面版
+
+从仓库根目录运行。探针只需 Python 3 标准库，直接复用共享的 `target/debug/empire-client.exe`。改过客户端源码时运行一次 `pnpm desktop:build`。
+
+**后期性能复测**：先编 `node tools/job-lock/cli.mjs run --name profiling --exclusive -- cargo build -p empire-client --profile profiling --jobs 8`，再设 `EMPIRE_PROBE_EXE=E:/rtx/target/profiling/empire-client.exe`，用 `--size 1920x1080 --env EMPIRE_OBSERVE=1 EMPIRE_MAP_SEATS=4 EMPIRE_SPEED=8 EMPIRE_FREEZE_AT=8000 EMPIRE_GPU_PASSES=1` 启动，冻结后取 60 秒的 `EMPIRE_GPU_PASSES`、`EMPIRE_RENDER_PHASES` 和 `EMPIRE_CPU_SPLIT` 的中位数。比较两个版本时只比 GPU 各通道：CPU 分段受后台编译影响，能差三倍。`prepare_views_acquire` 大，说明在等 GPU；小，说明 CPU 是瓶颈。`EMPIRE_GRAPHICS=high|medium|low` 会覆盖玩家存的画质档位，用来比较各档。
+
+```powershell
+$r = (python -B tools/desktop-probe launch --size 1280x720 --env EMPIRE_SCENARIO=economy EMPIRE_AI=off EMPIRE_FREEZE_AT=20 | ConvertFrom-Json).run
+if (-not $r) { throw '未获得本次探针编号' }
+try {
+    python -B tools/desktop-probe --run $r shot economy
+    python -B tools/desktop-probe --run $r stable --frames 8 --every 60
+} finally {
+    python -B tools/desktop-probe --run $r close
+}
+```
+
+- 每局把 exe / DLL 复制到 `tmp/desktop-runs/<id>/`。探针用 `EMPIRE_WINDOW_BACKGROUND=1` 启动 debug 窗口，等 HUD 挂载和第一帧呈现后返回 `run`、`pid`、`hwnd`。两人同时操作时各传自己的 `--run`。
+- `shot 名称 [--crop x,y,w,h] [--zoom N]` 和 `burst N --every 毫秒` 都用 PrintWindow。`stable` 返回左、中、右的连续帧差，`max` 是所有栏和帧对的最大值。
+- `click x y`、`drag x1 y1 x2 y2`、`key H`、`resize 1920x1080` 均作用于指定窗口。点击和拖拽默认左键，可追加 `--button right` 测右键改令、取消和列阵。坐标从客户区左上角起算，单位是物理像素。`launch --scale 1.25` 设置界面缩放。
+- 交互排查：调试版 `launch --env EMPIRE_PROBE_INPUT=1 EMPIRE_PROBE_TRACE=1`，操作后 `--run <id> feedback --last 8` 读取选中、框选、建筑预览、列阵线和末次订单回显。有变化才记录。按操作语义匹配（如右键用新增的 `echo.seq`），`(publishedUs - sentUs) / 1000` 是从投递松键或悬停到桌面渲染层拿到状态的毫秒数，两者取本机 Unix 微秒。不是模拟确认，也不含屏幕显示延迟。
+- 大厅实测：调试版 `launch --env EMPIRE_PROBE_INPUT=1 EMPIRE_PROBE_LOBBY=1` 可在后台从选图进入对局。不要同时指定直达场景、地图、内容表或 `EMPIRE_LAB_SECONDS`；读写的是本次 WebView2 临时目录内的开局设置。
+- 画面响应对照：默认只让透明 WebView2 界面使用软件合成，3D 仍用显卡。若要对比帧率与交互延迟，启动前设置 `EMPIRE_WEBVIEW2_GPU=1` 可恢复 WebView2 默认合成；不同模式并测请使用各自的 `EMPIRE_WEBVIEW2_DATA_DIR`。
+- `EMPIRE_SCENARIO` 支持 `opening` 开局、`economy` 采集施工、`battle` 双方交战、`town` 城堡时代城镇、`fog` 已探索地形与记忆建筑。场景使用固定种子和开局镜头。
+- `EMPIRE_AI=off` 停用 AI 决策。`EMPIRE_FREEZE_AT=N` 发布第 N tick 后暂停模拟，渲染继续更新，可在日志中查 `EMPIRE_FROZEN tick=N`。
+- `EMPIRE_LAB_FOCUS=x,z` 将镜头对准地图坐标。`EMPIRE_HUD_REVIEW_SELECT=town_center`（或 `villager`）让 HUD 展示本地玩家该类型实体的指令卡。
+- `pnpm qa:desktop` 每局冻结后依次检查 1280×720 和 1920×1080，共十组。每组要求日志无 ERROR、三栏帧差均 < 0.3、HUD 已发布该尺寸的点击区域、帧率 ≥ 60 FPS。
+- `EMPIRE_PROBE_FPS=1` 每秒记录主窗口交换链呈现帧数。QA 在冻结和 HUD 就绪后统一预热 3 秒，再用两个连续区间的总帧数除以总时长。`pnpm qa:desktop --min-fps 90` 可指定其他门槛。
+- 十景拼图和逐场报告分别位于 `tools/qa-desktop/out/overview.png` 和 `tools/qa-desktop/out/report.json`。
+- dev 配置只给本仓 crate 留行号表（panic 和回溯照样带文件与行号），依赖不带调试信息。客户端 PDB 从 527 MB 降到 129 MB，Bevy 动态库的 PDB 从 1.6 GB 降到 78 MB；改一个渲染文件后的增量编译从约 21 秒降到 10–15 秒。要用调试器逐变量查看时，临时在命令前加 `CARGO_PROFILE_DEV_DEBUG=full`，查完再去掉。这样做会让整个工作区重编一遍，要先和另一线程错开。
+- 独立工作树首次运行 `pnpm install --offline --frozen-lockfile --config.package-import-method=hardlink`，再运行 `pnpm verify:fast`。新机首次安装去掉 `--offline`。同一卷上的工作树共用 pnpm 存储中的包文件，各自保留 `node_modules` 和指向本树源码的链接。
+
+## 1. 浏览器版 · 游戏内神模式调试台（`F9`）与 5 大一键沙盒场景
 
 在开发服 `http://127.0.0.1:5173/` 中，**平时界面 100% 保持纯净**；按键盘 **`F9`** 或在 URL 添加 **`?dev=1`** 即可展开右上角「神模式极速调试台」：
 
@@ -26,53 +88,14 @@
 
 ---
 
-## 2. 命令行极速工具大全
-
-### 桌面回归：别把摆拍当实战
-
-- `pnpm sim:lab resume --config tmp/<任务>/battle.empire-lab --ticks 600`：在演武台镜像上续打，半程在内存重存并读回，逐 tick 与未中断分支核对后半程的指令和状态哈希，列出第一批指令、拒单总数和前八条原因；不改输入，不写玩家存档槽。支持自定义 `--registry`。旧局可按原地区规则继续，不代表其指令带能跨模拟版本播放。
-- 复测中途故障：在单局（多局用 `--case` 选一局）后加 `--snapshot tmp/<任务>/before.empire-lab` 留下终点，再运行 `pnpm sim:lab resume --config tmp/<任务>/before.empire-lab --ticks 600 --snapshot tmp/<任务>/after.empire-lab`。验证续打后可从后一个镜像继续。显式指定新路径，父目录需存在；不与 `--at`、`--fixed` 合用，不覆盖文件。省略此项不保留镜像。镜像不带未来的外部指令，脚本局须跑完指令带（例如 `ford --case recall` 最早保存于 `--ticks 3101`，中途取景用 `--at 3000`）。续打若显示无后续 tick 可比对，只能确认存档可读。
-- 主机槽位兼容：将 `EMPIRE_ARCHIVE_CASES` 设为旧版内置内容包产生的 `.empire-lab` 路径列表（Windows 用分号），运行 `node tools/job-lock/cli.mjs run --name slots -- cargo test --jobs 8 -p empire-host archive_versions_survive_quickslot_round_trip -- --ignored --nocapture`。使用测试槽验证列表、读取、覆盖、继续与清除，不碰玩家数据。
-
-- 实机放置：用 `EMPIRE_PROBE_INPUT=1` 启动隔离的 `tools/desktop-probe` 窗口，依次用 `--run <id> click <x> <y>` 点建造按钮、`--run <id> hover <x> <y>` 看落点、`--run <id> key R` 轮换，再 `shot`、`click`、`stable`、`close`。坐标均为客户区实际像素。hover 不按键鼠、不移系统指针，后台时不会因真实鼠标停在别处而立刻清空预览。审片预选只用于看指令卡；落单要用真实选择或城建规划模式，核对扣费与地基。
-- `EMPIRE_SCENARIO=market_street`：40×40 双向穿街。镜头 `EMPIRE_LAB_FOCUS=18,18.5`、`EMPIRE_LAB_ZOOM=9.6`。换成 `oath_street` 可测霜狼英灵长厅。第 40 tick 起商车（霜狼为英雄）和敌骑各走一条道；看门柱、压旗、出廊、点选与脚下铺地。另在实战放置时按 R 检查两朝向及紧凑市场，Shift 连建应遵守实际资源。
-- `regiment_clash` 与 `regiment_recovery`：前者展示枪阵迎冲与无掩护弓手承伤，后者在河两岸复现相同的弓手、后置枪阵和轻骑，只在南岸多发一次移动命令（第 86 步，推荐镜头 `EMPIRE_LAB_FOCUS=23.3,25.6`、`EMPIRE_LAB_ZOOM=13.5`）。宿主测试另测第 102 步才撤、无掩护时才撤两组对照。以上场景验证表现和因果，不计入对局胜率。
-- 比较 AI 时，固定地图、难度、版本和种子，每一对都换边。报告不同胜法、席位、未决与首个异常，别拿 8 局冒烟结果当八国平衡。重放用固定指令带查检查点和终局；自主决策换版后胜负改变不等于确定性失败。
-
-### Windows 桌面版
-
-从仓库根目录运行。探针只需 Python 3 标准库，直接复用共享的 `target/debug/empire-client.exe`。改过客户端源码时运行一次 `pnpm desktop:build`。
-
-**后期性能复测**：先编 `cargo build -p empire-client --profile profiling`，再设 `EMPIRE_PROBE_EXE=E:/rtx/target/profiling/empire-client.exe`，用 `--size 1920x1080 --env EMPIRE_OBSERVE=1 EMPIRE_MAP_SEATS=4 EMPIRE_SPEED=8 EMPIRE_FREEZE_AT=8000 EMPIRE_GPU_PASSES=1` 启动，冻结后取 60 秒的 `EMPIRE_GPU_PASSES`、`EMPIRE_RENDER_PHASES` 和 `EMPIRE_CPU_SPLIT` 的中位数。比较两个版本时只比 GPU 各通道：CPU 分段受后台编译影响，能差三倍。`prepare_views_acquire` 大，说明在等 GPU；小，说明 CPU 是瓶颈。`EMPIRE_GRAPHICS=high|medium|low` 会覆盖玩家存的画质档位，用来比较各档。
-
-```powershell
-$r = (python tools/desktop-probe launch --size 1280x720 --env EMPIRE_SCENARIO=economy EMPIRE_AI=off EMPIRE_FREEZE_AT=20 | ConvertFrom-Json).run
-python tools/desktop-probe --run $r shot economy
-python tools/desktop-probe --run $r stable --frames 8 --every 60
-python tools/desktop-probe --run $r close
-```
-
-- 每局把 exe / DLL 复制到 `tmp/desktop-runs/<id>/`。探针用 `EMPIRE_WINDOW_BACKGROUND=1` 启动 debug 窗口，等 HUD 挂载和第一帧呈现后返回 `run`、`pid`、`hwnd`。两人同时操作时各传自己的 `--run`。
-- `shot 名称 [--crop x,y,w,h] [--zoom N]` 和 `burst N --every 毫秒` 都用 PrintWindow。`stable` 返回左、中、右的连续帧差，`max` 是所有栏和帧对的最大值。
-- `click x y`、`drag x1 y1 x2 y2`、`key H`、`resize 1920x1080` 均作用于指定窗口。点击和拖拽默认左键，可追加 `--button right` 测右键改令、取消和列阵。坐标从客户区左上角起算，单位是物理像素。`launch --scale 1.25` 设置界面缩放。
-- 交互排查：调试版 `launch --env EMPIRE_PROBE_INPUT=1 EMPIRE_PROBE_TRACE=1`，操作后 `--run <id> feedback --last 8` 读取选中、框选、建筑预览、列阵线和末次订单回显。有变化才记录。按操作语义匹配（如右键用新增的 `echo.seq`），`(publishedUs - sentUs) / 1000` 是从投递松键或悬停到桌面渲染层拿到状态的毫秒数，两者取本机 Unix 微秒。不是模拟确认，也不含屏幕显示延迟。
-- 大厅实测：调试版 `launch --env EMPIRE_PROBE_INPUT=1 EMPIRE_PROBE_LOBBY=1` 可在后台从选图进入对局。不要同时指定直达场景、地图、内容表或 `EMPIRE_LAB_SECONDS`；读写的是本次 WebView2 临时目录内的开局设置。
-- 画面响应对照：默认只让透明 WebView2 界面使用软件合成，3D 仍用显卡。若要对比帧率与交互延迟，启动前设置 `EMPIRE_WEBVIEW2_GPU=1` 可恢复 WebView2 默认合成；不同模式并测请使用各自的 `EMPIRE_WEBVIEW2_DATA_DIR`。
-- `EMPIRE_SCENARIO` 支持 `opening` 开局、`economy` 采集施工、`battle` 双方交战、`town` 城堡时代城镇、`fog` 已探索地形与记忆建筑。场景使用固定种子和开局镜头。
-- `EMPIRE_AI=off` 停用 AI 决策。`EMPIRE_FREEZE_AT=N` 发布第 N tick 后暂停模拟，渲染继续更新，可在日志中查 `EMPIRE_FROZEN tick=N`。
-- `EMPIRE_LAB_FOCUS=x,z` 将镜头对准地图坐标。`EMPIRE_HUD_REVIEW_SELECT=town_center`（或 `villager`）让 HUD 展示本地玩家该类型实体的指令卡。
-- `pnpm qa:desktop` 每局冻结后依次检查 1280×720 和 1920×1080，共十组。每组要求日志无 ERROR、三栏帧差均 < 0.3、HUD 已发布该尺寸的点击区域、帧率 ≥ 60 FPS。
-- `EMPIRE_PROBE_FPS=1` 每秒记录主窗口交换链呈现帧数。QA 在冻结和 HUD 就绪后统一预热 3 秒，再用两个连续区间的总帧数除以总时长。`pnpm qa:desktop --min-fps 90` 可指定其他门槛。
-- 十景拼图和逐场报告分别位于 `tools/qa-desktop/out/overview.png` 和 `tools/qa-desktop/out/report.json`。
-- dev 配置只给本仓 crate 留行号表（panic 和回溯照样带文件与行号），依赖不带调试信息。客户端 PDB 从 527 MB 降到 129 MB，Bevy 动态库的 PDB 从 1.6 GB 降到 78 MB；改一个渲染文件后的增量编译从约 21 秒降到 10–15 秒。要用调试器逐变量查看时，临时在命令前加 `CARGO_PROFILE_DEV_DEBUG=full`，查完再去掉。这样做会让整个工作区重编一遍，要先和另一线程错开。
-- 独立工作树首次运行 `pnpm install --offline --frozen-lockfile --config.package-import-method=hardlink`，再运行 `pnpm verify:fast`。新机首次安装去掉 `--offline`。同一卷上的工作树共用 pnpm 存储中的包文件，各自保留 `node_modules` 和指向本树源码的链接。
+## 2. 分项工具
 
 ### A. 日常快测与视觉巡检
 ```powershell
-# 1. 日常快测：全仓类型检查、核心回归，以及完整 M8B 文明与 M9 AI 测试
+# 1. 快测按改动选取，并非全仓门禁
 pnpm verify:fast
 
-# 2. 多线工程体检（0.2 秒：分区文件改动、冲突检测、资产计数、最近视觉巡检得分）
+# 2. 多线工程体检；--fast 是附加验证，不是更快地列出状态
 pnpm squad:status
 pnpm squad:status --fast
 
@@ -102,16 +125,16 @@ node tools/qa-visual/golden-audit.mjs --rounds 3 --scenes epic_late_war --requir
 - **看 `cpuBusyMs`，别只看 FPS**：帧间隔会对齐到显示器刷新周期（如 4.17ms 的整数倍），FPS 很粗。`cpuBusySpread` 超过 15% 的场景记为 `noisy`；少于 3 轮时，25% 以内的差异都在噪声范围内。
 - **比较两个版本**：分别用干净检出（`git worktree add --detach <dir> <commit>`，`pnpm install` 并构建四个库）在同一时段交替跑，不要拿历史报告直接对比。
 
-#### 城堡攻防实机快验
+#### 浏览器城堡攻防快验
 
 ```powershell
-pnpm desktop:run --scenario siege_battle           # 桌面版直接进入已列阵的城堡攻防
+pnpm desktop:run --scenario siege_battle           # 浏览器沙盒：城堡攻防，不是 Bevy 场景
 pnpm qa:combat                                    # 实机下令并批进 240 tick
-pnpm qa:combat --url http://127.0.0.1:18787/       # 用正在运行的桌面服验同一场
+pnpm qa:combat --url http://127.0.0.1:18787/       # 用正在运行的浏览器版静态服验同一场
 pnpm qa:combat --realtime                         # 以 1× 速度复验，对照最终哈希
 ```
 
-快验按需构建并复用桌面客户端。Chrome 使用独立测试配置，从固定种子进入沙盒，关闭背景音乐并保留战斗音效。工具用键鼠给开场选中的单位下达攻击移动指令。每推进 20 tick，等战场画面接收新状态后再推进下一批。报告记录双方可见战损、局面哈希和耗时。双方均出现战损且页面、WebGL 和战场画面检查通过才返回成功。默认 240 tick 相当于 12 秒游戏时间。
+快验按需构建并复用浏览器版客户端。Chrome 使用独立测试配置，从固定种子进入沙盒，关闭背景音乐并保留战斗音效。工具用键鼠给开场选中的单位下达攻击移动指令。每推进 20 tick，等战场画面接收新状态后再推进下一批。报告记录双方可见战损、局面哈希和耗时。双方均出现战损且页面、WebGL 和战场画面检查通过才返回成功。默认 240 tick 相当于 12 秒游戏时间。
 
 `--only` 可选 `home`、`main`、`villager`、`narrow`（1024×768）、`lobby`、`techtree` 和 `--help` 列出的沙盒 ID。每次运行的截图清单、FPS、溢出和错误数见 `tools/qa-visual/out/report.json`。其中 `drawCallsPerFrame` 与 `peakDrawCalls` 是游戏画布在采样窗口内每个完整显示帧的 WebGL 绘制调用均值和峰值，缺少样本时为 `null`。默认另生成 `overview.png`。
 
@@ -173,6 +196,17 @@ pnpm sim:lab --fixed before --against before --strict       # 不跑第二套 AI
 `--save` 保留命名摘要，不覆盖旧名；`--trace` 才另外保留 gzip 指令带。`--fixed` 只运行到录制实际末帧，须使用原模式、地图、种子、席位和外部操作。`--verify` 独立重放本次真实双方指令，核对录像里的每个校验点及末态；`--against` 显示最早不同的**校验点**，不冒充精确分叉 tick；`--strict` 要求校验点、终局时刻和哈希一致。需要逐 tick 检查冻结 TS 规则时，仍使用 `tools/sim-parity`。
 
 #### 桌面竞技场：从整轮联赛定位到一局
+
+**先分清你在量什么。** 默认 600 tick 仅 30 秒；下方 180 tick 的 A/B 示例只验证工具和输出，不判断胜负平衡。真正测难度时，按[赛程生成器](../tools/sim-arena-rs/src/cli/schedule.rs)把同文明镜像与八国换边分开。记录提交、内容、起始种子、局长、席位与重放抽样，使用未占用的输出目录。
+
+```powershell
+# 相邻一组：3 轮 × 8 文明，黑林/双河交错，90 分钟上限。另两组换参数与输出目录。
+pnpm sim:arena:rs --desktop --ladder casual,standard --mixed-ladder --matches 3 --max-ticks 108000 --workers 8 --out tmp/ladder/casual-standard
+# 八国对位：28 对 × 2 个席位方向 × 6 轮。局长、地图、种子应与所复测的联赛记录对齐。
+pnpm sim:arena:rs --desktop --round-robin --matches 6 --max-ticks 108000 --workers 8 --out tmp/league/round-six
+```
+
+**以下只做短测**：
 
 ```powershell
 # 8 文明 × 7 个对手 × 3 轮，含换边。输出目录要新建；中断后用 --resume。
@@ -303,7 +337,7 @@ pnpm clean:tmp --preview                                     # 主工作树：�
 
 ---
 
-### E. Windows 原生黑林隘道回放
+### E. 历史工具 · wgpu 黑林隘道回放（非 Bevy）
 
 在仓库根目录使用 PowerShell。开发环境需要 Rust stable MSVC、Windows SDK、Node.js 24、仓库的 pnpm 依赖和带 Pillow 的 Python。历史地表离线烘焙使用 Chromium。发行目录内的 EXE 只需配套的 `scene/`。
 
@@ -337,7 +371,7 @@ python empire-native/qa/dashboard.py --old-game "$runs/old-game" --three-replay 
 
 首次实测使用 RTX 5060 Laptop、240 Hz、1913×1005。每端三轮，每轮 8 秒。按三轮中位数计，历史完整游戏为 70.23 FPS、应用帧间隔 P99 为 25.10 ms，发行版 DX12 为 239.52 FPS / 5.07 ms，Vulkan 为 237.79 FPS / 6.76 ms。完整游戏累计 3 次超过 50 ms，两种发行后端各 0 次。冻结模型并使用相同简化地表后，Three.js 为 238.13 FPS / 4.40 ms，原生 DX12 为 240.00 FPS / 5.09 ms。上表中的原生回放版播放采样轨迹；接入实时模拟的版本见下一节。
 
-### F. 黑林隘道实时 3v3
+### F. 历史工具 · wgpu 黑林隘道实时 3v3（非当前大厅）
 
 实时版使用 Rust/wgpu 窗口和独立的 20 TPS 时钟，随包的 Node/V8 进程执行历史版本的整张地图、经济、寻路、战斗和 AI。原生窗口按玩家 0 的视野接收实体增删、姿态和迷雾。双击默认从 tick 7180 接着打，`--start-tick 0` 从开局开始，空格暂停或继续，R 重置镜头。运行发行包无需安装开发工具。
 
@@ -469,13 +503,36 @@ pnpm assets:validate --stdin
 | 联机协商 v2 对 v1，1,200 回合 | 每回合下令双向 477,952 → 158,136 B（−66.9%），其中上行 −51.5%、下行 −73.4%；每 5 回合下令双向 151,552 → 72,696 B（−52.0%） | 上节同房探针，双端报哈希；计 WebSocket 帧头及掩码，不含握手、TCP/IP、TLS。未协商继续兼容 v1 或 JSON |
 | 36,000 回合回声重连 | 快照体 1,295,421 → 586,221 B；就绪 24.28 → 47.75 ms | 开发构建，3 轮中位，终局哈希均为 `56c358fd`。省带宽有解码代价；本机回声重连反而更慢 |
 
-## 3. 推荐标准工作流（AI 与人通用）
+## 3. 验收与记录
 
-1. **改仿真/玩法逻辑**：
-   - `pnpm verify:fast` → 涉及数值变动跑 `pnpm data:lint` + `pnpm balance:lab` → 提交前跑 `pnpm verify`。
-2. **改前端 UI / Three.js 光影 / 移动动画**：
-   - 浏览器打开 `?scenario=slope_march&dev=1` 或 `?scenario=civ_parade&dev=1` 实时热更新调试 → 跑 `pnpm qa:visual --extra-scenarios civ_parade,slope_march` 看 `overview.png` 确认 0 报错/0 溢出/高 FPS。
-3. **改或新增 3D 资产**：
-   - 概念参考图 → Blender 5.3 脚本 → `pnpm assets:build --only <id> --skip-previews` → `pnpm assets:inspect --id <id>` 读图自检 → `pnpm assets:validate`。
-4. **定位诡异战斗/寻路/同步 Bug**：
-   - 浏览器 `F9` 点「导录像」保存 `replay.json` → `pnpm replay:doctor --file ... --emit-test ...` 秒级锁定根因并固化永久回归测试！
+1. **桌面逻辑**：先跑所改 crate 的测试与 clippy。改了模拟逻辑再做[固定指令回归](../tools/sim-parity/README.md)、TS 重放检查与新规则行为验证。演武台用于定位，不替代换边、重放和长局。
+2. **桌面界面**：区分原生输入、WebView2 按钮、宿主指令与模拟结果。报告使用的二进制、场景或地图种子、窗口尺寸、关键操作与反馈；结束后只关自己的探针。
+3. **归档**：先核验主线提交与未决项，移动工单后修复相对链接、同步看板。默认体检检查 README、AGENTS、docs 顶层和开放工单：相对链接、扫描范围内的标题锚点、显式桌面源码路径、带冒号的根命令、看板与清单。单独运行 `--docs` 还检查归档工单与美术记录的链接，发现问题返回非零。不会访问外网、执行示例、用今天的命令要求旧工单，或判断玩法正确性。
+4. **自动清单**：`--sync-docs` 只更新归档补表、架构依赖表、下方根命令表的标记区，不推断工单已验收、不改人工摘要。文档之外的编译和测试仍按 [AGENTS](../AGENTS.md) 执行。
+
+## 根命令索引
+
+依据 [package.json](../package.json) 的 scripts 生成；这里列入口，不代表所有命令都适用于桌面。
+
+<!-- auto:commands -->
+| 命令组 | 根目录下用 `pnpm <命令>` 调用 |
+| --- | --- |
+| 根命令 | `accept` · `build` · `dev` · `test` · `typecheck` · `verify` |
+| assets | `assets:audit` · `assets:build` · `assets:draco` · `assets:inspect` · `assets:sync` · `assets:validate` |
+| balance | `balance:lab` |
+| clean | `clean:assets` · `clean:cache` · `clean:stale` · `clean:target` · `clean:tmp` |
+| contracts | `contracts:gen` |
+| data | `data:lint` |
+| desktop | `desktop:build` · `desktop:package` · `desktop:probe` · `desktop:review` · `desktop:run` |
+| jobs | `jobs:status` |
+| map | `map:preview` |
+| mp | `mp:host` · `mp:server` |
+| pack | `pack:scaffold` |
+| qa | `qa:combat` · `qa:desktop` · `qa:visual` |
+| replay | `replay:doctor` |
+| sim | `sim:arena` · `sim:arena:rs` · `sim:batch` · `sim:bench` · `sim:diff` · `sim:lab` · `sim:quick` · `sim:regress` · `sim:sweep` |
+| squad | `squad:status` |
+| test | `test:fast` · `test:slow` · `test:tools` · `test:watch` |
+| verify | `verify:fast` · `verify:full` · `verify:smart` · `verify:watch` |
+| web | `web:package` |
+<!-- /auto:commands -->

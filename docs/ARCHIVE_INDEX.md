@@ -1,6 +1,79 @@
-# 《代号：帝国 (Project Empire)》已归档工单总索引（TASK-001 – TASK-212、TASK-214、TASK-216）
+# 工单归档索引
 
-> 全部历史工单正文位于 [docs/tasks/archive/](./tasks/archive/)；实时里程碑进度与活跃工单请返回 [docs/PROJECT_BOARD.md](./PROJECT_BOARD.md)。
+[当前看板](./PROJECT_BOARD.md) · [未归档工单](./tasks/) · [归档原文](./tasks/archive/) · [阶段记录](./MILESTONES.md)
+
+归档表示工单已退出当前队列，可能是完成、被取代或停止试验；以工单验收记录为准。保留早期人工提炼的摘要和当时状态，其他条目取归档标题。查找时用完整编号（例如 TASK-215）。
+
+## 桌面主线及早期索引补遗
+
+用 `pnpm squad:status --sync-docs` 更新下表。空缺编号先查当前看板；不根据编号推断工单状态。
+
+<!-- auto:archive -->
+| 工单 | 主题（取自归档标题） |
+| --- | --- |
+| [TASK-213](./tasks/archive/TASK-213-visual-renaissance.md) | 视觉复兴专项 |
+| [TASK-217](./tasks/archive/TASK-217-rust-sim-foundation.md) | Rust 模拟核地基：契约、数学库与地图生成 |
+| [TASK-219](./tasks/archive/TASK-219-sim-tick-profile.md) | 模拟核每 tick 开销拆分 |
+| [TASK-220](./tasks/archive/TASK-220-contract-codegen.md) | 契约自动生成：Zod 到 Rust |
+| [TASK-221](./tasks/archive/TASK-221-desktop-assets.md) | 桌面资产流水线 |
+| [TASK-223](./tasks/archive/TASK-223-sim-host.md) | 桌面模拟宿主 |
+| [TASK-224](./tasks/archive/TASK-224-input-commands.md) | 输入与指令系统 |
+| [TASK-225](./tasks/archive/TASK-225-desktop-netplay.md) | 桌面版联机：帧同步客户端 |
+| [TASK-227](./tasks/archive/TASK-227-rust-toolchain-gates.md) | 把 Rust 接入验收门禁与工具链 |
+| [TASK-228](./tasks/archive/TASK-228-vertex-animation-bake.md) | 单位顶点动画贴图烘焙（技术预研） |
+| [TASK-229](./tasks/archive/TASK-229-port-engine-core.md) | 模拟核移植：引擎核心 |
+| [TASK-230](./tasks/archive/TASK-230-port-navigation.md) | 模拟核移植：寻路与移动 |
+| [TASK-231](./tasks/archive/TASK-231-port-economy-systems.md) | 模拟核移植：经济与城建 |
+| [TASK-232](./tasks/archive/TASK-232-port-combat-systems.md) | 模拟核移植：战斗、攻城与野生动物 |
+| [TASK-233](./tasks/archive/TASK-233-port-statecraft-systems.md) | 模拟核移植：外交、终局、胜利与文明机制 |
+| [TASK-234](./tasks/archive/TASK-234-port-ai.md) | Rust AI 自主对局 |
+| [TASK-235](./tasks/archive/TASK-235-fixed-rule-regression.md) | 旧规则的固定指令回归 |
+| [TASK-240](./tasks/archive/TASK-240-civ-mechanics.md) | 文明通用机制模块（首批：圣盾 × 苍穹） |
+| [TASK-242](./tasks/archive/TASK-242-playable-match.md) | M1 桌面版可玩一局（黑林隘道 1v1） |
+| [TASK-243](./tasks/archive/TASK-243-build-efficiency.md) | 构建与协作效率工具 |
+| [TASK-244](./tasks/archive/TASK-244-residents-and-workplaces.md) | 居民与工位：经济底盘 |
+| [TASK-245](./tasks/archive/TASK-245-regiments.md) | 编队与看得见的克制 |
+| [TASK-246](./tasks/archive/TASK-246-regions-and-limited-war.md) | 地区与有限战争 |
+| [TASK-247](./tasks/archive/TASK-247-age-progress-and-first-civs.md) | 时代进度与圣盾 × 苍穹机制 |
+| [TASK-248](./tasks/archive/TASK-248-modular-ai.md) | 模块化 AI 与副官托管 |
+| [TASK-249](./tasks/archive/TASK-249-slice-presentation.md) | 竖切片的画面与 HUD |
+| [TASK-250](./tasks/archive/TASK-250-slice-assets.md) | 竖切片补充资产 |
+| [TASK-251](./tasks/archive/TASK-251-vertical-slice-closeout.md) | 竖切片收尾（247 余下部分 + 248 全部 + 竖切片验收） |
+| [TASK-252](./tasks/archive/TASK-252-save-load.md) | 存档与读档 |
+| [TASK-253](./tasks/archive/TASK-253-audio-foundation.md) | 音频起步：运行时、事件表与占位音 |
+| [TASK-254](./tasks/archive/TASK-254-music-and-ambience.md) | 竖切片音乐与环境声 |
+| [TASK-255](./tasks/archive/TASK-255-launch-maps.md) | 首发三张图：双河渡口、金盆高地、草海 |
+| [TASK-256](./tasks/archive/TASK-256-hegemony-victories.md) | 胜利路线：经济称霸与外交称霸 |
+| [TASK-257](./tasks/archive/TASK-257-co-rule-netplay.md) | 多人共管一个帝国（局域网联机） |
+| [TASK-258](./tasks/archive/TASK-258-terrain-props.md) | 首发地图的地貌道具 |
+| [TASK-259](./tasks/archive/TASK-259-ai-hegemony.md) | AI 争称霸、防称霸 |
+| [TASK-260](./tasks/archive/TASK-260-long-match-speed.md) | 长局验收提速 |
+| [TASK-261](./tasks/archive/TASK-261-sim-speed.md) | 模拟核单局提速 |
+| [TASK-262](./tasks/archive/TASK-262-orca-speed.md) | ORCA 避障提速 |
+| [TASK-263](./tasks/archive/TASK-263-slice-building-gaps.md) | 竖切片缺失建筑补模 |
+| [TASK-264](./tasks/archive/TASK-264-slice-unit-gaps.md) | 竖切片缺失单位补模 |
+| [TASK-265](./tasks/archive/TASK-265-endgame-audit.md) | 桌面终局审计与调参 |
+| [TASK-266](./tasks/archive/TASK-266-steppe-mechanic-controls.md) | 苍穹机制的玩家操作 |
+| [TASK-267](./tasks/archive/TASK-267-efficiency-sweep.md) | 效率专项：自主找瓶颈、自主优化 |
+| [TASK-268](./tasks/archive/TASK-268-input-feel.md) | 操作手感：指针与应答音 |
+| [TASK-269](./tasks/archive/TASK-269-army-on-authored-bases.md) | 军队换到底模上 |
+| [TASK-270](./tasks/archive/TASK-270-second-civ-pair-mechanics.md) | 第二批文明的通用机制：玄曜 × 新月 |
+| [TASK-271](./tasks/archive/TASK-271-second-pair-assets.md) | 玄曜 × 新月的桌面资产 |
+| [TASK-272](./tasks/archive/TASK-272-third-civ-pair-mechanics.md) | 第三批文明的通用机制：霜狼 × 曦阳 |
+| [TASK-273](./tasks/archive/TASK-273-fourth-civ-pair-and-endgame.md) | 终局方式诊断与第四批文明机制：紫宸 × 赤铁 |
+| [TASK-274](./tasks/archive/TASK-274-civ-unit-liveries-and-next-pairs.md) | 玄曜与新月单位换装，第三、四批文明的资产 |
+| [TASK-275](./tasks/archive/TASK-275-endgame-ai-and-eight-civ-balance.md) | 终局 AI 补课与八国平衡 |
+| [TASK-277](./tasks/archive/TASK-277-skirmish-lobby-and-difficulty.md) | 遭遇战大厅：选文明、选对手、选难度 |
+| [TASK-278](./tasks/archive/TASK-278-mechanic-looks-in-actor-view.md) | 机制外观进实体视图：俘虏可见，神殿与高炉对所有人生效 |
+| [TASK-279](./tasks/archive/TASK-279-lobby-in-the-game-window.md) | 遭遇战大厅搬进游戏窗口 |
+| [TASK-280](./tasks/archive/TASK-280-ironforge-identity-pass.md) | 赤铁工坊邦的身份返修 |
+| [TASK-281](./tasks/archive/TASK-281-late-game-eight-times-speed.md) | 后期 8 倍速：把每 tick 工作压进 6.25 ms |
+| [TASK-283](./tasks/archive/TASK-283-audit-exploits-and-softlocks.md) | 外部审计：刷资源、软锁与联机存档加固 |
+| [TASK-284](./tasks/archive/TASK-284-audit-hud-and-render-fixes.md) | 外部审计：HUD、输入、渲染与音频修复（主代理） |
+| [TASK-285](./tasks/archive/TASK-285-missing-models-and-music.md) | 补齐隐身实体、缺模建筑与六国音乐 |
+<!-- /auto:archive -->
+
+## 历史人工摘要
 
 | 工单 | 主题 | 负责线 | 状态 |
 | :--- | :--- | :--- | :---: |

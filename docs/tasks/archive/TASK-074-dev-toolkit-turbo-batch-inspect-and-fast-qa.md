@@ -25,7 +25,7 @@
 ### 3. `verify:fast` 覆盖最新核心回归测试且保持 `< 5s`
 - 检查 `tools/qa-visual/fast-vitest.config.mjs`：把新建的轻量高频单测（`m8b-civ-buildings-and-units.test.ts` 与 `m9-lively-ai.test.ts`）纳入 `verify:fast`（确保总耗时仍控制在 ~3–5 秒内，快且准！）。
 
-### 4. 更新手册 [docs/DEV_TOOLKIT.md](../../docs/DEV_TOOLKIT.md)
+### 4. 更新手册 [docs/DEV_TOOLKIT.md](../../DEV_TOOLKIT.md)
 - 简洁补充 `pnpm assets:sync`、批量 `pnpm assets:inspect --id a,b,c` 与定向 `pnpm qa:visual --only main,siege_battle` 用法示例。
 
 ## 验收命令

@@ -1,4 +1,12 @@
-# 《代号：帝国 (Project Empire)》美术与 Blender 5.3.0 资产管线合同（M15 版）
+# 桌面资产管线 · Blender 5.3.0、glTF 与 VAT
+
+**先分清在改哪一份。** 方向以[美术圣经](./ART_DIRECTION.md)为准。下面的桌面增量入口和街区合同优先；文中 WebGL、Draco、旧 PBR 库等描述的是共享旧资产或浏览器管线，不能拿浏览器的模型数量或帧率验收桌面。
+
+| 层 | 入口 | 检查 |
+| --- | --- | --- |
+| 作者源 | [v2 制作说明](../packages/assets-gen/blender/v2/README.md) · [作者目录](../packages/assets-gen/blender/v2/authoring/) | 同步模型、贴图和动作源，区分样稿与正式发布；先核引用再动文件 |
+| 运行副本 | [转码](../tools/desktop-assets/src/convert.ts) → `crates/empire-client/assets/` | 新克隆见[首次准备](../README.md#首次准备)；日常只更新目标 ID。检查阵营槽、包围盒、纹理格式和 VAT |
+| 实机与发行 | [原生审片](../tools/desktop-review/README.md) · [发行清单](../tools/desktop-package/package.py) | 用实际机位核对轮廓、通道、邻接与动作；打包再从源码树外启动，不能用审片目录代替游戏资源 |
 
 ## 桌面版增量出片（2026-12-12）
 
@@ -32,6 +40,9 @@ pnpm assets:validate --only v2_market_west_europe_through
 ```
 
 第一条写作者源（未设 `BLENDER_BIN` 时替换为 Blender 可执行文件路径）；第二条才更新游戏所读文件。桌面审片用 `EMPIRE_ARCH_REVIEW=market@through` 看八国轮廓，再用 `EMPIRE_SCENARIO=market_street` 看实地穿行。
+
+### 共享旧资产与浏览器版制作参考
+
 * **风格定位**：**写实历史微缩史诗 PBR**（Realistic Historical Diorama PBR — *帝国时代 IV × 纪元 1800* 风格锚点）。
 * **核心特征**：
   * **拒绝廉价塑料感**：所有金属、砌石、砖瓦、橡木、毛皮、织锦、锁子甲与札甲均通过 **22 种 1024×1024 实拍级无缝 PBR 材质库**（`packages/assets-gen/textures/materials/*.png`）经由 `pbr_craft.py` 自动派生多尺度切线法线（Scharr）、深层腔体 AO（`0.38–1.0`）与微粗糙度/金属度分层；
@@ -53,7 +64,7 @@ pnpm assets:validate --only v2_market_west_europe_through
 | **动画剪辑名** | 常规单位：`idle`, `walk`, `attack`, `death`；村民加 `gather`, `build`；投石车/巨型投石机加 `pack`, `unpack`, `fire`；风车磨坊：`idle` | `asset-validator` 动画轨检查 |
 | **桌面建筑单网格** | 桌面版建筑一律出单网格图集版：一个 primitive、一个 `MAT_BUILDING_ATLAS` 材质，阵营色区域写在 `COLOR_0.r`，放 `blender/v2/authoring/building-atlases/`。2026-12-04 在 `town` 场景实测，34 种主体建筑从拆材质版换成图集版，帧率从约 57 fps 升到约 87 fps，每帧省约 6 ms | `assets:validate` 图集检查 + 实机帧时 |
 
-### 分级多边形预算金字塔（M15 现行标准，与 `@empire/contracts` `ASSET_TRI_BUDGETS` 严格同步）
+### 分级多边形预算金字塔（浏览器 M15 口径，与 `@empire/contracts` `ASSET_TRI_BUDGETS` 严格同步）
 
 | 资产分级（`AssetBudgetCategory`） | 典型资产范围 | 目标面数（Tris） | 上限硬红线 | 贴图分辨率建议 |
 | :--- | :--- | :---: | :---: | :---: |
@@ -102,8 +113,9 @@ pnpm assets:validate --only v2_market_west_europe_through
 * **地表无缝贴图**：6 张 `1024×1024`（`grass`、`dirt_path`、`cliff_rock`、`shallow_sand`、`meadow_flowers`、`snow`），配合连续旋转反平铺与三平面岩壁着色器。
 * **启动页 & 加载幕布主视觉**：16:9 黄金时刻帝国全景油画 `packages/client/public/assets/ui/boot-backdrop.jpg`。
 * **HUD 图标与文明纹章**：全量 `195` 张 Blender 统一打光透明 PNG 头像 + 多色鎏金珐琅矢量图标（`svg-icons.ts`）。
-* **音频资产库**：**27 首** Flow Music `Lyria 3.5` `-16 LUFS` 交响原声（`public/assets/music/manifest.json`，8 文明各 3 首 + 主页/交战/决战）与 **330 条**中/英/日男女分轨古装正剧语音（`public/assets/voices/manifest.json`）。
-* **桌面版音乐与环境声（TASK-254，2026-12-03）**：19 首音乐（圣盾、苍穹各 9 首，加共用主菜单 1 首）与 4 段环境声（森林、河流、草原风、城镇），由 Google Flow Music `Lyria 3.5` 纯器乐模式生成，FFmpeg 8.1.2 做双遍 EBU R128 响度校准、等功率交叉淡化无缝循环，编码为 48 kHz 双声道 Ogg Vorbis。音乐 `-18 LUFS`，环境声 `-24 LUFS`。曲表 `crates/empire-client/assets/audio/music/cues.json`，由 `empire-audio` 读取。项目暂不商用，未设授权门槛。WAV 母带不入库。
+* **浏览器版音频资产库**：**27 首** Flow Music `Lyria 3.5` `-16 LUFS` 交响原声（`public/assets/music/manifest.json`，8 文明各 3 首 + 主页/交战/决战）与 **330 条**中/英/日男女分轨古装正剧语音（`public/assets/voices/manifest.json`）。
+* **桌面版现行清单**（`233f8d42`）：[曲表](../crates/empire-client/assets/audio/music/cues.json) 72 项，含菜单 1、和平 23、紧张 10、作战 10、升代 / 胜利 / 失败各 8、环境声 4。另有[事件表](../crates/empire-client/assets/audio/manifest.json)中的 26 个中文语音事件，对应 48 个不同的录音文件。命令应答按[实际收令者](../crates/empire-audio/src/speech.rs)选择。不要把浏览器三语库计入桌面，也不要用合成音效覆盖录音。
+* **桌面版首批音乐与环境声（TASK-254，2026-12-03，历史批次）**：19 首音乐（圣盾、苍穹各 9 首，加共用主菜单 1 首）与 4 段环境声（森林、河流、草原风、城镇），由 Google Flow Music `Lyria 3.5` 纯器乐模式生成，FFmpeg 8.1.2 做双遍 EBU R128 响度校准、等功率交叉淡化无缝循环，编码为 48 kHz 双声道 Ogg Vorbis。音乐 `-18 LUFS`，环境声 `-24 LUFS`。曲表 `crates/empire-client/assets/audio/music/cues.json`，由 `empire-audio` 读取。项目暂不商用，未设授权门槛。WAV 母带不入库。
 
 ---
 

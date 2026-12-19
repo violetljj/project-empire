@@ -5,9 +5,9 @@
 
 ## 覆盖资产（5 件）
 1. `villager`（村民，`units/villager.glb`，≤ 3,000 tris，动画 `idle, walk, attack, death, gather, build`）
-   - **已就绪 2D 概念基准**：直接打开并严格对照 [packages/assets-gen/concepts/villager_turnaround.jpg](../../packages/assets-gen/concepts/villager_turnaround.jpg)！
+   - **已就绪 2D 概念基准**：直接打开并严格对照 [packages/assets-gen/concepts/villager_turnaround.jpg](../../../packages/assets-gen/concepts/villager_turnaround.jpg)！
 2. `sheep`（绵羊，`nature/sheep.glb`，≤ 2,400 tris，动画 `idle, walk`）
-   - **已就绪 2D 概念基准**：直接打开并严格对照 [packages/assets-gen/concepts/sheep_turnaround.jpg](../../packages/assets-gen/concepts/sheep_turnaround.jpg)！
+   - **已就绪 2D 概念基准**：直接打开并严格对照 [packages/assets-gen/concepts/sheep_turnaround.jpg](../../../packages/assets-gen/concepts/sheep_turnaround.jpg)！
 3. `deer`（梅花鹿/林地雄鹿，`nature/deer.glb`，≤ 2,400 tris，动画 `idle, walk`）
    - **必须先用 Codex 内置文生图**生成统一画风 16:9 四视角概念三视图存至 `packages/assets-gen/concepts/deer_concept.png`！
 4. `archer`（弓箭手，`units/archer.glb`，≤ 3,000 tris，动画 `idle, walk, attack, death`）

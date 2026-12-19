@@ -4,7 +4,7 @@
 严格执行 `docs/ASSET_PIPELINE.md` 第 3 节新规——**「Codex 内置文生图 2D 概念三视图先行 → Blender 5.3.0 旗舰英雄雕塑重制 → `pnpm assets:inspect` 双图自检」**，将 **8 大文明最具代表性的城堡专属王牌兵种** 雕琢到“在战场上一眼就能惊叹其文明魅力”的 3A 级英雄品质！
 
 ## 覆盖资产（8 件文明招牌专属兵）
-先用 Codex 内置文生图，以 [packages/assets-gen/concepts/villager_turnaround.jpg](../../packages/assets-gen/concepts/villager_turnaround.jpg) 为统一画风与 1:6 英雄写实比例锚点，为以下 8 件文明王牌各生成 16:9 四视角概念三视图存至 `packages/assets-gen/concepts/<id>_concept.png`，再照图精雕并覆盖导出 `.glb`（均含 `idle, walk, attack, death` 动画 + 高辨识 `MAT_TEAM_COLOR`）：
+先用 Codex 内置文生图，以 [packages/assets-gen/concepts/villager_turnaround.jpg](../../../packages/assets-gen/concepts/villager_turnaround.jpg) 为统一画风与 1:6 英雄写实比例锚点，为以下 8 件文明王牌各生成 16:9 四视角概念三视图存至 `packages/assets-gen/concepts/<id>_concept.png`，再照图精雕并覆盖导出 `.glb`（均含 `idle, walk, attack, death` 动画 + 高辨识 `MAT_TEAM_COLOR`）：
 1. `templar_paladin`（圣盾王国 · 圣殿圣骑士，骑乘 ≤ 5,800 tris）：鎏金十字重板甲、宽大飘扬圣殿披风与绣纹马衣、翼饰巨盔与重型长枪/大剑；
 2. `steppe_mangudai`（苍穹汗国 · 蒙古突骑，骑乘 ≤ 5,800 tris）：披甲草原名驹、缨穗尖顶铁盔、札甲战袍与金色反曲强弓；
 3. `repeater_crossbowman`（玄曜皇朝 · 神机连弩手，步兵 ≤ 3,000 tris）：大明/唐风山文甲、朱漆护肩与斗笠/凤翅盔、精雕木铜连发诸葛弩匣；

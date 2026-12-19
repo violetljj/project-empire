@@ -2,7 +2,7 @@
 
 本文件是 **Antigravity** 与 **Codex** 在本仓库协作开发时的最高工程准则。任何新功能、算法、建模脚本或修复都必须严格遵守本文件规定的模块边界、确定性红线与验证流程。
 
-> **2026-12 技术路线决议**：项目全力迁往 Windows 桌面原生，采用 **Rust 确定性模拟核 + Bevy 渲染 + WebView2 叠加 HUD**，详见 [docs/ARCHITECTURE.md §3](./docs/ARCHITECTURE.md)。迁移期间新旧两套栈并存：`crates/` 是主线，`packages/` 是可玩的浏览器版，同时充当移植对照基准。**`packages/sim` 冻结新功能，只修 bug。** `empire-native/` 的手写 wgpu 渲染器停止开发，只保留工具。
+> **2026-12 技术路线决议**：产品主线为 Windows 桌面原生，采用 **Rust 确定性模拟核 + Bevy 渲染 + WebView2 叠加 HUD**，详见 [docs/ARCHITECTURE.md §3](./docs/ARCHITECTURE.md)。`crates/` 是主线，`packages/` 中的内容、契约和资产工具仍供桌面使用；Three.js 浏览器版可玩，同时充当移植对照基准。**`packages/sim` 冻结新功能，只修 bug。** `empire-native/` 的手写 wgpu 渲染器停止开发，只保留工具。
 
 ---
 
@@ -10,21 +10,19 @@
 
 | 角色 | 主导模块 | 核心职责 |
 | :--- | :--- | :--- |
-| **Antigravity** | **美术方向与视觉表现**：`docs/ART_DIRECTION.md`（风格圣经）、`crates/empire-client` 的渲染外观（`src/render/**`、`src/look/**`）与 HUD 层（`src/hud/**`）、`packages/client/src/ui/**`；**架构与集成**：`crates/empire-contracts` 手写部分、`packages/contracts`、`packages/data`、`docs/`、全局集成 | 画风、配色、材质、光影、后处理、地形与植被外观、界面与 HUD 设计、全部美术资产的审片定稿；Bevy 客户端骨架与渲染管线；契约维护；编写任务工单；统一集成与验收 |
-| **Codex** | **模拟与工程**：`crates/empire-sim`、`crates/empire-net`、`crates/empire-host`、`crates/empire-client` 中的 `src/host/**`、`src/input/**`、`src/platform/**`，`tools/sim-parity`、`tools/sim-profile`、`tools/contract-gen`、`tools/desktop-package`，`packages/sim`（冻结，只修 bug）；**美术生产**：`packages/assets-gen`、`tools/desktop-assets` | Rust 模拟核移植与逐位对照、HPA*/流场/ORCA 避障与阵型、RMS 地图生成、四层智能 AI；模拟宿主、输入与指令、联机、打包；契约自动生成；**按风格圣经生产资产：概念设计稿（内置文生图）→ Blender 5.3.0 建模、贴图、蒙皮与动作全闭环**、顶点动画贴图烘焙、风格化贴图与 2D 美术 |
+| **Antigravity** | **美术方向与视觉表现**：`docs/ART_DIRECTION.md`（风格圣经）、`crates/empire-render`（含 look）、`crates/empire-hud`（含 WebView2 脚本）、`crates/empire-client-core`、`empire-client/src/main.rs`、配乐与环境声方向、`packages/client/src/ui/**`；**架构与集成**：`crates/empire-contracts` 手写部分、`packages/contracts`、`packages/data`、`docs/`、全局集成 | 画风、配色、材质、光影、后处理、地形与植被外观、界面与 HUD 设计、全部美术资产的审片定稿；Bevy 客户端骨架与渲染管线；契约维护；编写任务工单；统一集成与验收 |
+| **Codex** | **模拟与工程**：`crates/empire-sim`、`crates/empire-net`、`crates/empire-host`、`crates/empire-client` 中的 `src/host/**` 与 `src/platform/**`，`crates/empire-input`、`crates/empire-audio`（音频运行时与音效），`tools/sim-parity`、`tools/sim-profile`、`tools/contract-gen`、`tools/desktop-package`，`packages/sim`（冻结，只修 bug）；**美术生产**：`packages/assets-gen`、`tools/desktop-assets` | Rust 模拟核移植与逐位对照、HPA*/流场/ORCA 避障与阵型、RMS 地图生成、四层智能 AI；模拟宿主、输入与指令、联机、打包；契约自动生成；**按风格圣经生产资产：概念设计稿（内置文生图）→ Blender 5.3.0 建模、贴图、蒙皮与动作全闭环**、顶点动画贴图烘焙、风格化贴图与 2D 美术 |
+
+**分工检查**：`pnpm squad:status --files --owner codex` 或 `--owner antigravity`。工具对桌面 crate 做路径提醒，不是编辑锁，也不替代工单的 Allowed/Forbidden。例外：`empire-contracts/src/generated/` 由生成工具维护；`empire-client` 的 host/platform 归工程，运行资产由资产线维护，其中 `assets/audio/music/`、`assets/audio/ambience/` 归主代理。新 crate 同步 [分工映射](./tools/squad-status/src/status.ts) 和[架构清单](./docs/ARCHITECTURE.md)。
 
 ### 模块依赖红线（严格 DAG，禁止反向或循环依赖）
 
-**主线：Rust crates**
-```text
-empire-contracts   (零内部依赖：serde 类型；用 ts-rs 生成 HUD 需要的 TS 类型)
-        ▲
-empire-sim         (依赖 contracts；100% 无头确定性模拟核，禁止依赖 Bevy、wgpu、窗口和系统时间)
-        ▲
-empire-host        (依赖 contracts, sim；宿主线程、视图交换、选择与指令规则、HUD 数据组装；禁止依赖 Bevy，单测秒级)
-        ▲
-empire-client      (依赖 contracts, sim, host；Bevy 渲染、输入与窗口接线、音频、WebView2 HUD 宿主)
-```
+**主线：Rust crates**（“→”表示依赖，完整清单以各 Cargo.toml 为准）
+
+- `empire-contracts` 无内部依赖；`empire-sim`、`empire-net` 各自只依赖 contracts。sim 不依赖 Bevy、wgpu、窗口或系统时间。
+- `empire-host` → contracts、sim、net；负责模拟线程、视图交换、选择与指令规则、HUD 数据组装，不依赖 Bevy。
+- `empire-client-core` 共享 Bevy 资源。render、input、audio、hud 各自是独立 crate；HUD 还用 input 的接口。最外层 `empire-client` 负责装配，不把表现层反向带入宿主。
+
 内容仍以 `@empire/data` 的 `ContentPack` 为唯一真相源，编译成 JSON 后供 Rust 加载。
 
 **浏览器版（维护模式，同时是移植对照基准）**
@@ -85,20 +83,23 @@ empire-client      (依赖 contracts, sim, host；Bevy 渲染、输入与窗口�
 
 ## 4. 极速调试、复用工具链与标准验收命令
 
-**强制协作规范**：任何 AI（Antigravity / Codex）在日常迭代中**必须优先使用极速工具链**缩短反馈环，严禁动辄全量重烘 67 个 Blender 模型或靠肉眼盲调数值。完整参数见 [docs/DEV_TOOLKIT.md](./docs/DEV_TOOLKIT.md)。
+**强制协作规范**：任何 AI（Antigravity / Codex）在日常迭代中**必须优先使用极速工具链**缩短反馈环，严禁动辄全量重烘 Blender 模型或靠肉眼盲调数值。完整参数见 [docs/DEV_TOOLKIT.md](./docs/DEV_TOOLKIT.md)。
 
 ### 4.1 场景 → 必用工具速查矩阵
 
 | 你正在做什么 | 立刻调用的极速工具 | 典型耗时 |
 | :--- | :--- | :---: |
-| **改完代码日常快检** | `pnpm verify:fast` | ~2–4s |
-| **改完前端 UI / Three.js 渲染** | `pnpm qa:visual --extra-scenarios civ_parade,slope_march` | ~15s |
+| **只改文档、工单归档** | `pnpm squad:status --docs`；清单过期用 `pnpm squad:status --sync-docs` 后复查 | 无 Cargo |
+| **改完代码日常快检** | `pnpm verify:fast`（含按改动选取的 Rust 测试；先看 `--plan`） | 视编译缓存 |
+| **原生窗口、渲染与 HUD** | `pnpm desktop:probe --help` → 独立窗口实测 → `pnpm qa:desktop`；检查本轮二进制 | 视场景 |
+| **桌面规则与 AI** | `pnpm data:lint --desktop`、`pnpm sim:lab`、`pnpm sim:arena:rs`，旧规则固定带另验 | 视局长 |
+| **浏览器版 UI / Three.js 渲染** | `pnpm qa:visual --extra-scenarios civ_parade,slope_march` | ~15s |
 | **改完 1~3 个 Blender 3D 模型** | `pnpm assets:build --only <id1,id2> --skip-previews` + `pnpm assets:inspect --id <id>` | ~5–8s |
 | **新增实体 / 科技 / 文明被动** | `pnpm pack:scaffold ...` → `pnpm data:lint` → `pnpm balance:lab --mode matchups` | ~2–5s |
 | **排查确定性哈希分叉 / 复现录像 Bug** | `F9` 调试台导录像 → `pnpm replay:doctor --file <replay.json>` | ~2s |
-| **实机秒测高低坡 / 8 文明 / 攻城 / 采集** | 浏览器按 **`F9`**（或直达 `?scenario=civ_parade&dev=1`、`?scenario=slope_march&dev=1`、`?scenario=siege_battle&dev=1`） | 1s |
-| **多线并行检查工作区状态与边界** | `pnpm squad:status`（或 `pnpm squad:status --fast`） | ~0.2s |
-| **里程碑提交 / 合并前最终门禁** | `pnpm verify` | ~25s |
+| **浏览器版秒测高低坡 / 8 文明 / 攻城 / 采集** | 浏览器按 **`F9`**（或直达 `?scenario=civ_parade&dev=1`、`?scenario=slope_march&dev=1`、`?scenario=siege_battle&dev=1`） | 1s |
+| **多线并行检查工作区状态与边界** | `pnpm squad:status`（只读；`--fast` 会额外执行 verify:fast，可能启动编译） | 不含编译 |
+| **里程碑提交 / 合并前最终门禁** | `pnpm verify`（包含工作区 clippy、测试、固定规则回归） | 视队列与缓存 |
 | **改完 Rust 代码日常快检** | `cargo test -p <所改 crate>`（模拟核只编自己，不碰 Bevy） | 秒级 |
 | **Rust 模拟核移植验收** | `tools/sim-parity`（TASK-217 建立，用法见其 README） | — |
 | **Rust 提交前门禁** | 按改动范围执行，见 §4.1.1 | — |
@@ -109,13 +110,13 @@ Bevy 编译又重又贵，而且 `check`、`clippy`、`build`、`test`、`releas
 
 | 本次改动 | 必跑门禁 | 编 Bevy |
 | :--- | :--- | :---: |
-| 只改 `empire-sim`、`empire-contracts`、`empire-net`、`tools/*` 的 Rust | `cargo test -p <crate>` + `cargo clippy -p <crate> -- -D warnings`；改了模拟逻辑再加 `tools/sim-parity` 固定指令回归 | 否 |
+| 只改 `empire-sim`、`empire-contracts`、`empire-net`、`empire-host`、`tools/*` 的 Rust | `cargo test -p <crate>` + `cargo clippy -p <crate> -- -D warnings`；改了模拟逻辑再加 `tools/sim-parity` 固定指令回归 | 否 |
 | 只改资产、Blender 脚本、文档 | 各自的资产或文档命令，不跑 cargo | 否 |
-| 改了 `empire-client`（宿主、输入、渲染、HUD） | `cargo clippy -p empire-client -- -D warnings` + `cargo test -p empire-client` | 增量 |
+| 改了客户端层（`empire-client`、`empire-client-core`、`empire-render`、`empire-input`、`empire-audio`、`empire-hud`） | 对实际改动的 crate 跑 `cargo clippy -p <crate> -- -D warnings` + `cargo test -p <crate>`；改接线同验 client | 增量 |
 | 里程碑合并 | `cargo clippy --workspace -- -D warnings` + `cargo test --workspace` + `pnpm verify` | 是 |
 
 - 所有 cargo 命令只用一份共享缓存 `E:\rtx\target`，不另设 `CARGO_TARGET_DIR`，不在命令行另加 `--features`（开发特性固定在 Cargo.toml 的默认值里，见 TASK-243）。
-- **编译排队与限核**：凡是编译、测试、clippy 或长局，一律经 `node tools/job-lock/cli.mjs run --name <标签> -- cargo ...` 排队，两条线程不能同时编译。cargo 统一加 `--jobs 8`，长局线程池不超过 8，避免把本机（18 核）吃满。
+- **编译排队与限核**：凡是编译、测试、clippy 或长局，一律经 `node tools/job-lock/cli.mjs run --name <标签> --exclusive -- cargo ...` 排队，两条线程不能同时编译。cargo 统一加 `--jobs 8`，长局线程池不超过 8，避免把本机（18 核）吃满。
 - **编译配置一改就全量重编**：`Cargo.toml` 的 `[profile.*]`、`.cargo/config.toml`、依赖版本和默认特性，只要改了任何一项，Bevy 就要整体重编（约 15 分钟）。这类改动由主代理趁另一条线程空闲时做，推送后在转发里通知对方。收到通知后，另一条线程必须先把分支 rebase 到 `origin/main` 再编译；用旧配置编一次，双方都得再全量重编一遍。
 - **dev 只留行号表**（2026-12-05 起）：本仓 crate 的 `debug = "line-tables-only"`，依赖不带调试信息。panic 和回溯照常带文件与行号。需要调试器逐变量查看时，临时设 `CARGO_PROFILE_DEV_DEBUG=full`；这同样会触发全量重编，先和另一条线程错开，用完即撤。
 - **`.meta` 固定为 LF**：`.gitattributes` 已为 `*.meta` 指定 `eol=lf`。如果 `git status` 又列出大批 `.meta`，而 `git diff` 为空，那只是索引里记的文件状态过期了：运行 `git add -- <这些文件>` 刷新即可，暂存区不会产生改动。不要提交只改了换行符的 `.meta`。
@@ -128,16 +129,18 @@ Bevy 编译又重又贵，而且 `check`、`clippy`、`build`、`test`、`releas
 
 ### 4.2 常用命令一览
 
+完整的首次准备与原生启动见 [README](./README.md)，跨工作树共用 target 的排队规则见上节。工具自带队列时直接使用入口。
+
 ```bash
 # === Rust 主线（crates/） ===
-cargo test -p empire-sim                                     # 模拟核单测（不编 Bevy）
-cargo clippy -p empire-sim -- -D warnings                    # 模拟核严格检查（不编 Bevy）
-cargo test --workspace && cargo clippy --workspace -- -D warnings   # 只在里程碑合并时跑
-cargo run -p empire-client --release                         # 启动桌面客户端
+node tools/job-lock/cli.mjs run --name sim-test --exclusive -- cargo test -p empire-sim --jobs 8
+node tools/job-lock/cli.mjs run --name sim-lint --exclusive -- cargo clippy -p empire-sim --jobs 8 -- -D warnings
+pnpm desktop:probe --help                                    # 原生实机排查
+pnpm squad:status --docs                                    # 只读文档体检；不触发 verify:fast
 
 # === 日常极速反馈 ===
-pnpm verify:fast                                             # 秒级类型检查 + 核心快测（日常必跑）
-pnpm squad:status                                            # 0.2s 多线分区改动、资产数与最新视觉巡检汇总
+pnpm verify:fast                                             # 按改动选快测（可能编译 Rust）
+pnpm squad:status                                            # 多线分区、文档、浏览器资产与最近巡检
 pnpm data:lint                                               # <1s 声明式数据引用/循环前置/资产缺口静态体检
 
 # === 视觉与浏览器沙盒调试 ===
@@ -160,7 +163,9 @@ pnpm assets:build                                            # 全量构建全�
 pnpm assets:validate                                         # 校验全部 .glb 合同（面数/原点/尺度/MAT_TEAM_COLOR/动画轨）
 
 # === 全量构建与最终验收（提交/合并前必跑） ===
-pnpm typecheck && pnpm test && pnpm build
+node tools/job-lock/cli.mjs run --name ts-types -- pnpm typecheck
+node tools/job-lock/cli.mjs run --name ts-tests -- pnpm test
+node tools/job-lock/cli.mjs run --name ts-build -- pnpm build
 pnpm verify
 ```
 
@@ -172,12 +177,12 @@ pnpm verify
 * 玩法与数值总设：[docs/GDD.md](./docs/GDD.md)
 * **美术方向与风格圣经**：[docs/ART_DIRECTION.md](./docs/ART_DIRECTION.md)（电影感微缩写实；新画风的一切资产、着色、光照与界面以它为准）
 * **文明设计圣经（八文明的玩法与视觉身份，桌面版）**：[docs/CIVS.md](./docs/CIVS.md)
-* **地图设计圣经（骨架加填充、设计出来的运气与底线、首发四张图，桌面版）**：[docs/MAPS.md](./docs/MAPS.md)
-* 玩法创新与 M4–M7 蓝图：[docs/INNOVATION_GAMEPLAY_BLUEPRINT.md](./docs/INNOVATION_GAMEPLAY_BLUEPRINT.md)
+* **地图设计圣经（骨架加填充、设计出来的运气与底线、大厅五图与各席位，桌面版）**：[docs/MAPS.md](./docs/MAPS.md)
+* 浏览器版历史灵感与 M4–M7 蓝图：[docs/INNOVATION_GAMEPLAY_BLUEPRINT.md](./docs/INNOVATION_GAMEPLAY_BLUEPRINT.md)
 * **极速开发、测试与调试工具手册**：[docs/DEV_TOOLKIT.md](./docs/DEV_TOOLKIT.md)
 * 技术架构与拓展规范：[docs/ARCHITECTURE.md](./docs/ARCHITECTURE.md)
 * 美术与 Blender 5.3 资产合同：[docs/ASSET_PIPELINE.md](./docs/ASSET_PIPELINE.md)
-* 里程碑与验收标准：[docs/MILESTONES.md](./docs/MILESTONES.md)
+* 桌面阶段证据与建议验收：[docs/MILESTONES.md](./docs/MILESTONES.md)
 * 当前进行中工单：[docs/tasks/](./docs/tasks/)（已完成工单统一归档于 [docs/tasks/archive/](./docs/tasks/archive/)）
 
 ---
@@ -192,7 +197,7 @@ pnpm verify
    * 任何测试、基准压测、审片脚本生成的临时目录必须在测试 `finally` 中自动清理，且禁止落盘到源码目录中；所有工具输出目录必须纳入 `.gitignore`（如 `tools/qa-visual/out/`、`.task*-benchmark/`）。
    * 排查材料存入已忽略的 `tmp/<任务名>/`。仓库只留结论文字和最终审片图，每批最多 5 张。单个提交新增的非资产文件合计不得超过 1 MB。
 3. **工单生命周期闭环**：
-   * `docs/tasks/` **只保留当前进行中或待派发的工单**；工单验收通过并合并提交后，立即移入 `docs/tasks/archive/` 并同步更新 [docs/PROJECT_BOARD.md](./docs/PROJECT_BOARD.md)。
+   * `docs/tasks/` **只保留当前进行中或待派发的工单**；工单验收通过并合并提交后，立即移入 `docs/tasks/archive/` 并同步更新 [docs/PROJECT_BOARD.md](./docs/PROJECT_BOARD.md)。核对相对链接并用 `pnpm squad:status --sync-docs` 刷新清单，不能用自动归档代替验收。
 4. **文档单一真相源（Single Source of Truth）**：
    * 禁止随意在根目录或子包乱建零散 `.md` 笔记；所有设计、工具、架构、里程碑更新必须落入第 5 节指定的对应权威文档。
 5. **多 AI 并发文件边界、Codex 桌面端派单与小步提交**：

@@ -1,5 +1,7 @@
 # M29 战略闭环与破局调优 · 配对实证报告（M28 vs M29）
 
+> **浏览器版历史档案** · 保留当时的规划、约束或实测；不作为 Windows 桌面版验收标准。当前见[项目看板](./PROJECT_BOARD.md)、[桌面规则](./GDD.md)和[美术方向](./ART_DIRECTION.md)。
+
 本报告使用与 `docs/M28_PLAYABILITY_AUDIT.md` **完全相同的 11 场无头配对实验**（`pnpm build` 同步编译全部产物后运行 `pnpm exec tsx tools/balance-lab/src/sandbox-audit.ts`，总耗时 `102.8s`），用于直接量化 M29 四大上游根因修复带来的真实战局演进变化。
 
 ## 1. M28 vs M29 核心指标前后对照

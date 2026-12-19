@@ -1,3 +1,4 @@
+import { auditDocs } from './docs.js';
 import { execFile, spawn } from 'node:child_process';
 import { readFile } from 'node:fs/promises';
 import { constants } from 'node:os';
@@ -63,12 +64,28 @@ async function runFast(json: boolean): Promise<number> {
 async function main() {
   const start = performance.now();
   const { values } = parseArgs({ options: {
-    fast: { type: 'boolean' }, json: { type: 'boolean' }, files: { type: 'boolean' },
+    docs: { type: 'boolean' }, 'sync-docs': { type: 'boolean' }, fast: { type: 'boolean' }, json: { type: 'boolean' }, files: { type: 'boolean' },
     owner: { type: 'string', default: 'codex' },
     'changed-areas': { type: 'boolean' }, help: { type: 'boolean', short: 'h' },
   } });
   if (values.help) {
-    console.log('pnpm squad:status [--fast] [--json] [--files | --changed-areas] [--owner codex|antigravity]\n显示工作区改动、资产清单、视觉报告与源码告警。--files 列出分区文件及 750–800 行观察项。--owner 对照桌面模块分工。--fast 同时运行 pnpm verify:fast。');
+    console.log('pnpm squad:status [--fast] [--json] [--files | --changed-areas] [--owner codex|antigravity]\n显示工作区改动、资产清单、视觉报告与源码告警。--files 列出分区文件及 750–800 行观察项。--owner 对照桌面模块分工。--fast 同时运行 pnpm verify:fast。\n--docs 单独校验导航、工单和清单；--sync-docs 只刷新清单并复检。');
+    return;
+  }
+  const standalone = values.docs || values['sync-docs'];
+  function showDocs(report: Awaited<ReturnType<typeof auditDocs>>) {
+    console.log('文档 · ' + report.guides + ' 篇已检查 · ' + report.crates + ' 个 crate · '
+      + report.commands + ' 个命令 · 活跃 ' + report.active + ' / 归档 ' + report.archived
+      + ' · 问题 ' + report.issues.length);
+    for (const file of report.changed) console.log('已更新 · ' + file);
+    for (const message of report.issues) console.log('  ' + message);
+  }
+  if (standalone) {
+    if (values.fast) throw new Error('文档专用模式不启动 --fast');
+    const report = await auditDocs(root, values['sync-docs'], true);
+    if (values.json) console.log(JSON.stringify(report));
+    else showDocs(report);
+    if (report.issues.length) process.exitCode = 1;
     return;
   }
   const includePaths = Boolean(values.files || values['changed-areas']);
@@ -78,7 +95,7 @@ async function main() {
   const fast = values.fast ? runFast(Boolean(values.json)) : undefined;
   const results = await Promise.allSettled([
     readChanges(includePaths, values.owner), readJson('packages/client/public/assets/manifest.json').then(manifestCounts),
-    visualStatus(), scanWorkspaceReport(root),
+    visualStatus(), scanWorkspaceReport(root), auditDocs(root),
   ]);
   const errors: string[] = [];
   function section<T>(result: PromiseSettledResult<T>, label: string) {
@@ -93,10 +110,12 @@ async function main() {
   const manifest = section(results[1], '资产清单');
   const visual = section(results[2], '视觉巡检');
   const hygiene = section(results[3], '源码与目录');
+  const docs = section(results[4], '文档');
   if (!values.json) {
+    if (docs) showDocs(docs);
     if (changes) showChanges(changes);
-    if (manifest) console.log(`资产清单 · 模型 ${manifest.models} · 贴图 ${manifest.textures} · 图标 ${manifest.icons}`);
-    if (results[2].status === 'fulfilled') console.log('视觉巡检 · ' + (visual ? formatVisual(visual) : '尚无报告（首次运行 pnpm qa:visual 后生成）'));
+    if (manifest) console.log(`浏览器资产清单 · 模型 ${manifest.models} · 贴图 ${manifest.textures} · 图标 ${manifest.icons}`);
+    if (results[2].status === 'fulfilled') console.log('浏览器视觉巡检 · ' + (visual ? formatVisual(visual) : '尚无报告（首次运行 pnpm qa:visual 后生成）'));
     if (hygiene) {
       console.log('源码与目录 · ' + formatWorkspace(hygiene));
       if (includePaths) {
@@ -110,7 +129,7 @@ async function main() {
     if (code) process.exitCode = code;
   }
   if (values.json) console.log(JSON.stringify({
-    changes, manifest, visual, largeFiles: hygiene?.largeFiles ?? null, temporaryDirs: hygiene?.temporaryDirs ?? null,
+    changes, manifest, visual, docs, largeFiles: hygiene?.largeFiles ?? null, temporaryDirs: hygiene?.temporaryDirs ?? null,
     ...(includePaths && { hotspots: hygiene?.hotspots ?? null }), ...(errors.length && { errors }),
     elapsedMs: Math.round(performance.now() - start),
   }));

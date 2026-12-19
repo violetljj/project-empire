@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
+import { auditLinks, replaceCatalog } from '../src/docs.js';
 import { describe, expect, it } from 'vitest';
 import { scanWorkspace, scanWorkspaceReport, summarizeChanges, summarizeVisual } from '../src/status.js';
 
@@ -45,16 +46,36 @@ describe('squad status', () => {
 
   it('counts desktop crates and flags paths owned by the other side', () => {
     const host = 'crates/empire-client/src/host/clock.rs';
-    const render = 'crates/empire-client/src/render/mod.rs';
+    const render = 'crates/empire-render/src/lib.rs';
     const sim = 'crates/empire-sim/src/lib.rs';
     const status = [` M ${host}`, ` M ${render}`, `?? ${sim}`].join('\0');
     const codex = summarizeChanges(status, true);
     expect(codex.groups).toEqual(expect.arrayContaining([
-      expect.objectContaining({ area: 'crates/empire-client', files: 2, paths: [host, render] }),
+      expect.objectContaining({ area: 'crates/empire-client', files: 1, paths: [host] }),
       expect.objectContaining({ area: 'crates/empire-sim', files: 1, paths: [sim] }),
     ]));
     expect(codex.outsideOwner).toEqual([{ path: render, owner: 'antigravity' }]);
     expect(summarizeChanges(status, false, 'antigravity').outsideOwner.map(row => row.path)).toEqual([host, sim]);
+  });
+
+  it('checks split modules and narrower exceptions on both sides', () => {
+    const engineering = ['empire-input/src/lib.rs', 'empire-audio/src/lib.rs', 'empire-host/src/input.rs',
+      'empire-contracts/src/generated/mod.rs', 'empire-client/src/platform/mod.rs', 'empire-client/assets/audio/sfx/x.ogg'];
+    const presentation = ['empire-hud/src/lib.rs', 'empire-client-core/src/lib.rs', 'empire-contracts/src/lib.rs',
+      'empire-client/src/main.rs', 'empire-client/assets/audio/music/cues.json'];
+    const changes = [...engineering, ...presentation].map(f => ' M crates/' + f).join('\0');
+    expect(summarizeChanges(changes).outsideOwner.map(r => r.path)).toEqual(presentation.map(f => 'crates/' + f));
+    expect(summarizeChanges(changes, false, 'antigravity').outsideOwner.map(r => r.path))
+      .toEqual(engineering.map(f => 'crates/' + f));
+  });
+
+  it('does not rewrite prose or ambiguous markers, and reports broken handbook references', () => {
+    const before = '前\r\n<!-- auto:demo -->\r\n<!-- /auto:demo -->\r\n后';
+    expect(replaceCatalog(before, 'demo', ['new'])).toBe(before.replace('-->\r\n<!--', '-->\r\nnew\r\n<!--'));
+    expect(() => replaceCatalog(before + before, 'demo', [])).toThrow();
+    const docs = new Map([['README.md', '# 首页\n[好](#首页) [坏](#消失) [文件](./missing-handbook.md)\npnpm wrong:name'],
+      ['docs/tasks/archive/TASK-000.md', 'pnpm old:removed [入口](../../../README.md#首页) [坏](./missing-task.md)']]);
+    expect(auditLinks(process.cwd(), docs, [])).toHaveLength(4);
   });
 
   it('counts physical lines in packages and tools, with a strict 800-line threshold', async () => {

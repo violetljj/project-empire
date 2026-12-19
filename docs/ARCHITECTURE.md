@@ -1,6 +1,126 @@
-# 《代号：帝国 (Project Empire)》系统架构与高拓展性规范（M15 版）
+# 系统架构 · Windows 桌面主线
 
-## 1. 核心架构原则与模块 DAG
+[从源码运行](../README.md) · [分工与门禁](../AGENTS.md) · [开发手册](./DEV_TOOLKIT.md) · [桌面玩法](./GDD.md)
+
+## 1. 三套目录，只有一条产品主线
+
+| 目录 | 角色 | 边界 |
+| --- | --- | --- |
+| [crates/](../crates/) | 原生游戏：Rust 权威模拟、宿主、联机、Bevy 与 WebView2 | 新玩法和桌面表现落在这里；不是在浏览器外面套窗口 |
+| [packages/](../packages/) | 共享的契约、内容及资产制作；另有可玩浏览器版 | `contracts`、`data`、`assets-gen` 仍在演进。旧 `sim` 冻结新功能，只修 bug，保留移植对照 |
+| [empire-native/](../empire-native/) | 早期 wgpu 原型与回放测量工具 | 不作为新客户端；其 FPS、启动参数与当前客户端不通用 |
+
+浏览器版的 Worker、Three.js、IndexedDB 和 F9 沙盒只适用于旧版。早期架构、迁移决议、移植分工及历史基准保留在文末，不能据此另建 Tauri 客户端或切换 WASM 主线。
+
+## 2. 从改动找到入口
+
+| 现象 | 首查 | 再查 |
+| --- | --- | --- |
+| 大厅选图或席位不符 | [地图骨架](../packages/data/src/packs/base/map-skeletons.ts) → [导出](../crates/empire-host/build.rs) | [大厅接线](../crates/empire-client/src/host/lobby.rs)、[新局装配](../crates/empire-host/src/skeleton_match.rs) |
+| 点到了但命令没生效 | [原生输入](../crates/empire-input/src/) 或 [WebView2 消息](../crates/empire-hud/src/webview/bridge.rs) | [宿主选取与指令](../crates/empire-host/src/input/) → [模拟核](../crates/empire-sim/src/)；输入回显不等于模拟已接受 |
+| 地图、人物或 HUD 与对局不符 | [发布视图](../crates/empire-host/src/runner.rs)、[HUD 组装](../crates/empire-host/src/hud/) | [场景与材质](../crates/empire-render/src/) 或 [HUD 脚本与样式](../crates/empire-hud/src/webview/web/) |
+| AI 的选择不合理 | [桌面 AI](../crates/empire-sim/src/desktop_ai/) 与对应席位视野 | 先按种子复打、看拒单与胜因，再用演武台排查；不能读取未探索敌情 |
+| 联机或存档分叉 | [联机宿主](../crates/empire-host/src/network/) / [录像](../crates/empire-host/src/replay.rs) | [Rust 对端](../crates/empire-net/src/) ↔ [中继](../tools/mp-server/src/)；先核版本、规则集与完整指令批次 |
+| 静音或资产缺失 | [音频事件和混音](../crates/empire-audio/src/) / [桌面转码](../tools/desktop-assets/src/) | 区分作者源件、运行时副本和[发行清单](../tools/desktop-package/package.py) |
+
+## 3. 原生数据流与依赖
+
+### 3.1 权威状态只在模拟核
+
+```text
+内容包 / 地图骨架 ─→ 对局配置 ─→ empire-sim（固定 20 TPS，独占 World）
+                                     ↑ 标准指令批次        ↓ 视图 / 事件 / 哈希
+本机输入 / HUD / 联机 / 录像 ─────→ empire-host（选取、会话、视野与发布）
+                                     ↓ 不可变的相邻视图
+                             empire-client-core（Bevy 共享资源）
+                                     ↓
+                   渲染、输入反馈、WebView2 HUD、声音
+```
+
+上图是**数据流**，不是 crate 引用方向。[main.rs](../crates/empire-client/src/main.rs) 装配平台、Host、Render、Audio、Input、HUD 六个插件。`empire-host` 不依赖 Bevy；窗口、后台探针、资源热载与系统接线不能进入权威模拟。HUD 不是另一套规则引擎。
+
+### 3.2 工作区清单
+
+从各 crate 的 Cargo.toml 中读取直接本地路径依赖。分工按默认模块列示，契约生成区、客户端宿主、平台和运行资产有例外，见 [AGENTS §1](../AGENTS.md)。刷新：`pnpm squad:status --sync-docs`。
+
+<!-- auto:crates -->
+| 模块（清单） | 默认分工 | 直接依赖的本仓 crate |
+| --- | --- | --- |
+| [empire-audio](../crates/empire-audio/Cargo.toml) | codex | empire-client-core、empire-contracts、empire-host |
+| [empire-client](../crates/empire-client/Cargo.toml) | antigravity | empire-audio、empire-client-core、empire-host、empire-hud、empire-input、empire-render |
+| [empire-client-core](../crates/empire-client-core/Cargo.toml) | antigravity | empire-contracts、empire-host |
+| [empire-contracts](../crates/empire-contracts/Cargo.toml) | antigravity | — |
+| [empire-host](../crates/empire-host/Cargo.toml) | codex | empire-contracts、empire-net、empire-sim |
+| [empire-hud](../crates/empire-hud/Cargo.toml) | antigravity | empire-client-core、empire-contracts、empire-host、empire-input |
+| [empire-input](../crates/empire-input/Cargo.toml) | codex | empire-client-core、empire-contracts、empire-host |
+| [empire-net](../crates/empire-net/Cargo.toml) | codex | empire-contracts |
+| [empire-render](../crates/empire-render/Cargo.toml) | antigravity | empire-client-core、empire-contracts、empire-host |
+| [empire-sim](../crates/empire-sim/Cargo.toml) | codex | empire-contracts |
+<!-- /auto:crates -->
+
+### 3.3 契约、内容与地图不是一条生成链
+
+- **跨端协议**：先在 [TS 契约](../packages/contracts/src/) 定义类型与 Zod 校验，[contract-gen](../tools/contract-gen/README.md) 生成 Rust 绑定，手写适配在 [empire-contracts](../crates/empire-contracts/src/)。不能手改 `generated/` 作为最终修复。
+- **内容**：`@empire/data` 的 ContentPack 是源；[桌面内容](../packages/data/src/packs/desktop/content.json) 提供文明机制、经济与规则参数。[客户端宿主](../crates/empire-client/src/host/mod.rs) 嵌入 `registry.generated.json`。这份基础注册表不能独自说明桌面有哪些规则；例如[机制配置](../crates/empire-sim/src/mechanics/config.rs)另行嵌入桌面 JSON。修改数据时核对实际加载链和规则集，不直接在 Rust 分支判断文明 ID。
+- **地图**：宿主构建脚本调用 [skeletons.mjs](../tools/map-preview/skeletons.mjs)，从骨架生成构建产物。大厅选择地图、席位和种子，再创建会话。生成器输出权威地形；画面上的河岸、桥面和迷雾必须与选择和通行规则一致。
+- **资产**：原生运行时由 [desktop-assets](../tools/desktop-assets/) 处理共享旧模和桌面 v2 作者源件，角色动作使用 VAT。修改素材通常不需要重编客户端；改编译时嵌入的内容需重编。详情见[资产管线](./ASSET_PIPELINE.md)。
+
+### 3.4 入口与运行模式
+
+常规启动经 [launch.mjs](../crates/empire-client/src/host/launch.mjs) 打开原生大厅；显式 `--scenario` 或 `--port` 切换旧浏览器工具。调原生场景用 `EMPIRE_SCENARIO`，名称见[场景派发](../crates/empire-host/src/scenarios.rs)。指定 `EMPIRE_CONTENT_REGISTRY` 与 `EMPIRE_MATCH_CONFIG` 可加载文件会话；`EMPIRE_FAKE_UNITS` 是压力测试，不是常规开局。
+
+### 3.5 规则与 AI 的验收分开
+
+- 大厅、常规直启和局域网使用 `desktop_v1`；旧内容和固定指令带仍用于 [sim-parity](../tools/sim-parity/README.md)。旧规则逐 tick 核对哈希，桌面独有规则做定向行为和同版本确定性回归。
+- AI 只读本席 `PlayerView`，输出标准 `SimCommand`。同输入须可重放；不要求 Rust 与 TS 的 AI 作同一决策。文明胜率、难度阶梯、首轮出击、超时和拒单分开统计。
+- 位置、速度与距离为毫瓦片定点数，平方距离用宽整数。逻辑不读取系统时间，不依赖无序集合遍历。并行固定分块、按序归约；宿主墙钟只负责调度。
+
+### 3.6 预算与可观察性
+
+20 TPS 对应 50 ms/tick；4×、8× 的理论工作预算分别为 12.5、6.25 ms/tick。记录均值和尾部延迟之外，还要报告实际墙钟倍率与运行环境。帧率、冻结画面、模拟步耗时是三种测量。参见[里程碑证据](./MILESTONES.md)和[实测工具](./DEV_TOOLKIT.md)。
+
+### 3.7 桌面 `SimRunner` 约定
+
+* `SimRunner: Send + 'static` 由模拟线程独占。`tick(&[SimCommand])` 处理当前开放 tick 的完整指令批次，顺序与接收顺序一致。
+* `write_view(&self, &mut WorldView)` 写入可复用的渲染缓冲。视图按实体 ID 升序排列，x/y 为战场平面，z 为高程，距离单位为毫瓦片。宿主负责填入发布边界的 `tick` 和录像哈希。
+* `WorldView.player_view` 随同一发布边界提供本席迷雾过滤后的实体和地形，供选取、指令和 HUD 使用。假模拟器发布实体坐标视图，`player_view` 为空。
+* 原生会话在相邻视图间共享 `native_map` 和 `local_civilization`。渲染实体来自同一发布边界，模型键由 `model_ids[model_index]` 取得。模拟的 x、y 对应 Bevy 的 X、Z，高程 z 对应 Bevy 的 Y。
+* `take_events(&mut Vec<SimEvent>)` 按事件产生次序交出本 tick 事件。`state_hash()` 给出最近一次引擎录像校验点的哈希，首 tick 前给出开局哈希。录像校验点标记处理该批命令时的 tick 编号。
+* `take_replay_commands(external)` 默认交回外部命令，普通 AI 席位可以把当 tick 录入录像的 AI 指令一并交回。托管席位按录像中的交接指令重生成决策。
+* `HostRuntime::sample_view()` 提供前后两个不可变视图以及宿主时钟给出的插值系数。实体配对使用 ID，出生和死亡按 tick 边界交接。
+* 固定 20 TPS，支持 0.5×、1×、2×、4×、8×、暂停与单步。一次最多补四个 tick，超额积压重置墙钟，逻辑 tick 连续推进。假模拟默认 2,000 单位，`EMPIRE_FAKE_UNITS` 可设 10–10,000。
+* 录像每 100 tick 记一个校验和，`finalTick` 是右开边界。`FileSaves` 读写录像 JSON 与不透明存档，存档兼容以现行宿主和对应模拟版本为准。
+
+### 3.8 桌面战场地图资源 `BattlefieldMap`
+
+常规开局来自大厅选择或显式启动配置，不固定为某张 96×96 的测试地图。宿主侧的 [BattlefieldMap](../crates/empire-host/src/battlefield.rs) 由 [client-core](../crates/empire-client-core/src/battlefield.rs) 包装为 Bevy 资源。
+
+`empire_client_core::BattlefieldMap` 在真实会话开局发布一次。`document` 与每帧的 `WorldView.native_map` 共享同一份 `MapDocument`。`width`、`height` 是瓦片数，`terrain` 和 `elevation` 都按 `y × width + x` 索引。高程为整数层，每层 750 毫瓦片。模拟的 `x, y, z` 换算到 Bevy 世界坐标为 `(x, z, y) ÷ 1000`。
+
+| 字段 | 内容 |
+| --- | --- |
+| `document` | 地形类型、高度场、出生槽和桥面定位。浅水、深水仍取原始地表格。 |
+| `water_areas` | 按四邻相连归组的水面格索引，记录北、东、南、西外边界接触。河道由同一水面格表达，桥梁过水位置取 `document.bridges`。没有独立的水流方向或中心线。 |
+| `cliffs`、`rock_cells` | 高差大于一层的相邻格按低、高顺序成对列出。岩面的格索引由 `rock` 地表给出。 |
+| `seats`、`initial_entities` | 开局席的文明、建筑风格和颜色，以及引擎开局实际生成的实体 ID、定义 ID、资源键、归属、位置、朝向和占地。 |
+| `forest_entities`、`resource_points` | 按内容的 `tree` 标签和采集结点归类，索引指向 `initial_entities`。资源点同时给出资源类型和开局储量。 |
+
+渲染静态地表可直接使用此资源。运行后的位置、存亡、可见性和归属由本席过滤后的 `WorldView` 驱动。
+
+### 3.9 长局执行
+
+- 多种子长局一次全部排入池，线程数取局数、半数可用核心（至少 1）与 8 的最小值；重放作为独立任务进同一个池。
+- 结论一出就停：只判某个窗口的局跑到窗口结束为止，要整局结论的才跑满。
+- 确定性抽两局，各重放一次。
+- 直接执行 `./tools/long-match-gates.ps1 -Suites Raid,P1`：脚本先拿独占 job-lock，以 `--jobs 8` 一次编好、复制当次二进制，再释放独占；长局和回放只占一个普通槽。并行的报告用不同的 `-OutputDirectory`。要复用这一批可执行文件，可在独占槽用 `-PrepareDirectory <目录>`，随后在普通槽用 `-RunPrepared <同目录>`；只有明确需要隔离计时，才用外层独占包住整轮。
+- 汇报写明每组门禁的编译与运行墙钟。整轮门禁超过 20 分钟的，主代理验收时先退回提速。
+
+---
+
+<details>
+<summary>历史原文 · 浏览器 M15、早期迁移方案与 12 月 1 日基准（含已替代的路径、计划与门禁）</summary>
+
+### 1. 核心架构原则与模块 DAG
 
 ```text
 @empire/contracts   (零内部依赖：纯 TypeScript 类型 + Zod Schema + 预算合同)
@@ -23,7 +143,7 @@
 
 ---
 
-## 2. 七大核心子系统与原生拓展机制
+### 2. 七大核心子系统与原生拓展机制
 
 ### 2.1 内容包注册表（`ContentRegistry`）与声明式引擎
 * 所有实体（121）、科技（91）、文明（8）、地图模板（16）、政策/国策/敕令/战技均声明于 `ContentPack`（`packages/data/src/packs/base`），支持多包依赖拓扑合并。
@@ -62,7 +182,7 @@
 
 ---
 
-## 3. 技术路线：全力迁往桌面原生（2026-12 决议）
+### 3. 技术路线：全力迁往桌面原生（2026-12 决议）
 
 第 1、2 节描述的是现行浏览器架构，迁移完成前它仍是可玩版本；本节是迁移的目标与执行方式。决议是全力投入，不再做方案对比，Rust 加 Bevy 就是最终技术栈。
 
@@ -163,34 +283,6 @@ Windows Core Ultra 7 251HX、Node 24.16。固定 4 个 P 核与 AboveNormal 优�
 
 黑林按存档原配置用当前 TS 重跑。存档和现版同标 `m24`，普通播放和续档均在 tick 100 校验点分叉。
 
-### 3.7 桌面 `SimRunner` 约定
-
-* `SimRunner: Send + 'static` 由模拟线程独占。`tick(&[SimCommand])` 处理当前开放 tick 的完整指令批次，顺序与接收顺序一致。
-* `write_view(&self, &mut WorldView)` 写入可复用的渲染缓冲。视图按实体 ID 升序排列，x/y 为战场平面，z 为高程，距离单位为毫瓦片。宿主负责填入发布边界的 `tick` 和录像哈希。
-* `WorldView.player_view` 随同一发布边界提供本席迷雾过滤后的实体和地形，供选取、指令和 HUD 使用。假模拟器发布实体坐标视图，`player_view` 为空。
-* 原生会话在相邻视图间共享 `native_map` 和 `local_civilization`。渲染实体来自同一发布边界，模型键由 `model_ids[model_index]` 取得。模拟的 x、y 对应 Bevy 的 X、Z，高程 z 对应 Bevy 的 Y。
-* `take_events(&mut Vec<SimEvent>)` 按事件产生次序交出本 tick 事件。`state_hash()` 给出最近一次引擎录像校验点的哈希，首 tick 前给出开局哈希。录像校验点标记处理该批命令时的 tick 编号。
-* `take_replay_commands(external)` 默认交回外部命令，普通 AI 席位可以把当 tick 录入录像的 AI 指令一并交回。托管席位按录像中的交接指令重生成决策。
-* `HostRuntime::sample_view()` 提供前后两个不可变视图以及宿主时钟给出的插值系数。实体配对使用 ID，出生和死亡按 tick 边界交接。
-* 固定 20 TPS，支持 0.5×、1×、2×、4×、8×、暂停与单步。一次最多补四个 tick，超额积压重置墙钟，逻辑 tick 连续推进。假模拟默认 2,000 单位，`EMPIRE_FAKE_UNITS` 可设 10–10,000。
-* 录像每 100 tick 记一个校验和，`finalTick` 是右开边界。`FileSaves` 读写录像 JSON 与不透明存档，存档内容由 TASK-229 定义。
-
-### 3.8 桌面战场地图资源 `BattlefieldMap`
-
-桌面宿主在 `Startup` 使用 Rust `generate_blackwood_pass` 生成 96 × 96 格的黑林隘道。场景种子为 `1000`，开局是圣盾王国和苍穹汗国各一席。阵营、起始单位、资源量和地图尺寸使用 `@empire/data` 编译出的注册表。用 `node tools/sim-parity/content.mjs crates/empire-client/src/host/registry.generated.json` 更新注册表，运行前先构建 `packages/data`。`EMPIRE_CONTENT_REGISTRY` 与 `EMPIRE_MATCH_CONFIG` 可共同指定文件会话。显式设置 `EMPIRE_FAKE_UNITS` 启用无地图的压力测试宿主。
-
-`crate::host::BattlefieldMap` 在真实会话开局发布一次。`document` 与每帧的 `WorldView.native_map` 共享同一份 `MapDocument`。`width`、`height` 是瓦片数，`terrain` 和 `elevation` 都按 `y × width + x` 索引。高程为整数层，每层 750 毫瓦片。模拟的 `x, y, z` 换算到 Bevy 世界坐标为 `(x, z, y) ÷ 1000`。
-
-| 字段 | 内容 |
-| --- | --- |
-| `document` | 地形类型、高度场、出生槽和桥面定位。浅水、深水仍取原始地表格。 |
-| `water_areas` | 按四邻相连归组的水面格索引，记录北、东、南、西外边界接触。河道由同一水面格表达，桥梁过水位置取 `document.bridges`。没有独立的水流方向或中心线。 |
-| `cliffs`、`rock_cells` | 高差大于一层的相邻格按低、高顺序成对列出。岩面的格索引由 `rock` 地表给出。 |
-| `seats`、`initial_entities` | 开局席的文明、建筑风格和颜色，以及引擎开局实际生成的实体 ID、定义 ID、资源键、归属、位置、朝向和占地。 |
-| `forest_entities`、`resource_points` | 按内容的 `tree` 标签和采集结点归类，索引指向 `initial_entities`。资源点同时给出资源类型和开局储量。 |
-
-渲染静态地表可直接使用此资源。运行后的位置、存亡、可见性和归属由本席过滤后的 `WorldView` 驱动。
-
 ### 3.9 竖切片工单通用规则（TASK-244 至 TASK-250）
 
 依据 [GDD §0](./GDD.md#0-桌面版核心玩法-v12026-12-03-定)，在 Rust 模拟核上搭桌面版的新底盘。
@@ -202,10 +294,5 @@ Windows Core Ultra 7 251HX、Node 24.16。固定 4 个 P 核与 AboveNormal 优�
 5. **看得见再交付**：每张模拟工单附一个宿主场景（`EMPIRE_SCENARIO=<名字>`），主代理能在桌面客户端里直接看到新规则在运转。单测只测核心不变量，日常测试 < 2 秒。
 6. **分工**：新状态由 Codex 经宿主视图暴露（`empire-host`），画面与 HUD 由主代理在 TASK-249 里做。
 7. **小步提交**：每一步编过、门禁全绿就提交；门禁按 AGENTS.md §4.1.1。需要改引擎公共文件（`engine/entity.rs`、`engine/commands.rs` 等）时单独提交，并在汇报里写明。
-8. **长局测试的写法（2026-12-04 起，见 TASK-260）**：
-   - 多种子长局一次全部排入池，线程数取局数、半数可用核心（至少 1）与 8 的最小值；重放作为独立任务进同一个池。
-   - 结论一出就停：只判某个窗口的局跑到窗口结束为止，要整局结论的才跑满。
-   - 确定性抽两局，各重放一次。
-   - 直接执行 `./tools/long-match-gates.ps1 -Suites Raid,P1`：脚本先拿独占 job-lock，以 `--jobs 8` 一次编好、复制当次二进制，再释放独占；长局和回放只占一个普通槽。并行的报告用不同的 `-OutputDirectory`。要复用这一批可执行文件，可在独占槽用 `-PrepareDirectory <目录>`，随后在普通槽用 `-RunPrepared <同目录>`；只有明确需要隔离计时，才用外层独占包住整轮。
-   - 本机只有 15.4 GB 内存，跑满 CPU 会让桌面卡死（2026-12-04 用户反馈）：编译和长局都只用一半核心。内存不设硬线，避免明显的大内存浪费即可。
-   - 汇报写明每组门禁的编译与运行墙钟。整轮门禁超过 20 分钟的，主代理验收时先退回提速。
+
+</details>

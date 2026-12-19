@@ -4,7 +4,7 @@
 严格执行 `docs/ASSET_PIPELINE.md` 第 3 节新规——**「Codex 内置文生图 2D 概念三视图先行 → Blender 5.3.0 雕塑级重制 → `pnpm assets:inspect` 双图自检」**，将战场上最常成群出动的 **6 大主力步兵与骑兵** 全面重制为 1:6 英雄写实比例、盔甲切面与战马肌肉流线极具质感的旗舰 PBR 资产！
 
 ## 覆盖资产（6 件）
-先用 Codex 内置文生图，以 [packages/assets-gen/concepts/villager_turnaround.jpg](../../packages/assets-gen/concepts/villager_turnaround.jpg) 为统一画风锚点，为以下 6 个兵种各生成一张 16:9 四视角概念三视图保存至 `packages/assets-gen/concepts/<id>_concept.png`，再照图精雕并覆盖导出 `.glb`（均含 `idle, walk, attack, death` 动画 + `MAT_TEAM_COLOR`）：
+先用 Codex 内置文生图，以 [packages/assets-gen/concepts/villager_turnaround.jpg](../../../packages/assets-gen/concepts/villager_turnaround.jpg) 为统一画风锚点，为以下 6 个兵种各生成一张 16:9 四视角概念三视图保存至 `packages/assets-gen/concepts/<id>_concept.png`，再照图精雕并覆盖导出 `.glb`（均含 `idle, walk, attack, death` 动画 + `MAT_TEAM_COLOR`）：
 1. `militia`（民兵/长剑士，≤ 3,000 tris）：锁子甲+纹章战袍、圆顶钢盔、鸢盾与阔剑；
 2. `spearman`（长枪兵，≤ 3,000 tris）：宽檐铁盔（Kettle Hat）、厚棉甲护肩、长杆白蜡木枪与轻盾；
 3. `skirmisher`（掷矛手，≤ 3,000 tris）：轻便皮甲披风、圆盾背面插备矛、蓄力投掷姿态；

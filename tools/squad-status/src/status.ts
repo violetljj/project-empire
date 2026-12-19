@@ -18,12 +18,22 @@ function areaOf(file: string): Area {
   return 'repo/other';
 }
 
+// Default integration owners; narrower paths below cross crate boundaries.
+export const crateOwners: Record<string, DesktopOwner> = {
+  'empire-sim': 'codex', 'empire-host': 'codex', 'empire-net': 'codex',
+  'empire-input': 'codex', 'empire-audio': 'codex',
+  'empire-contracts': 'antigravity', 'empire-client-core': 'antigravity',
+  'empire-client': 'antigravity', 'empire-render': 'antigravity', 'empire-hud': 'antigravity',
+};
+
 function desktopOwner(path: string): DesktopOwner | undefined {
-  if (/^crates\/(?:empire-sim|empire-net)\//.test(path)
-    || path.startsWith('crates/empire-contracts/src/generated/')
-    || /^crates\/empire-client\/src\/(?:host|input|platform)\//.test(path)) return 'codex';
-  if (path.startsWith('crates/empire-contracts/src/')
-    || /^crates\/empire-client\/src\/(?:main\.rs$|(?:render|look|hud)\/)/.test(path)) return 'antigravity';
+  if (path.startsWith('crates/empire-contracts/src/generated/')
+    || /^crates\/empire-client\/src\/(?:host|platform)\//.test(path)) return 'codex';
+  if (path.startsWith('crates/empire-client/assets/')) {
+    return /^crates\/empire-client\/assets\/audio\/(?:music|ambience)\//.test(path) ? 'antigravity' : 'codex';
+  }
+  const name = /^crates\/([^/]+)\//.exec(path)?.[1];
+  return name ? crateOwners[name] : undefined;
 }
 
 export function summarizeChanges(porcelain: string, includePaths = false, owner: DesktopOwner = 'codex') {
