@@ -20,6 +20,7 @@ COLOURS = {
     'wine':'792e41', 'felt':'dfc69d', 'coal':'454751', 'terra':'b75d41',
     'porcelain':'e3e1d1', 'turquoise':'358782', 'smoke':'657a83', 'spice':'d86e2b',
     'amber':'ffb343', 'rose':'c74c61', 'snow':'e3d8bf',
+    'chestnut':'aa5737', 'grey_mare':'e6d6be', 'dun':'bb8450', 'mane':'302326',
 }
 TIMBER = {'tar', 'oak', 'cut', 'shade', 'oxblood'}
 MASONRY = {'stone', 'brick', 'lime', 'sand', 'snow'}
@@ -94,6 +95,14 @@ def swatch(name):
         split = np.maximum(0., np.sin(y*2.6+np.sin(x*.14)+tide*2.5)-.80)
         value += .41*scar - .60*split
         relief += .34*scar
+    elif name in ('chestnut', 'grey_mare', 'dun', 'mane'):
+        # Soft directional coat. Stone flecks or the grooves of the timber
+        # swatches read as cracks across a pony's muzzle at game scale.
+        nap = noise(x*.24, y*.94+tide)
+        value = .13*tide+.11*nap+.043*grain
+        relief = .042*nap+.023*grain
+        hue = .29*tide
+        rough = 185
     elif name == 'reed':
         straw = noise(x*.79, y*.09+seed)
         value += .47*straw

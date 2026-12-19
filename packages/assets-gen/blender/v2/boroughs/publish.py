@@ -30,7 +30,22 @@ WORKS = {'west_europe': 'iron', 'steppe_nomad': 'felt', 'east_asia': 'sun', 'des
          'nordic_viking': 'felt', 'meso_sun': 'sun', 'byzantine_med': 'silk', 'ironforge_guild': 'iron'}
 SIZES = {'house': 2, 'market': 3, 'town_center': 4, 'lumber_camp': 2, 'mining_camp': 2,
          'barracks': 3, 'granary': 2, 'farm': 3, 'mill': 2, 'steppe_pasture': 2,
-         'steppe_slaughter_site': 2}
+         'steppe_slaughter_site': 2, 'outpost': 1, 'watch_tower': 1,
+         'keep_tower': 2, 'stone_bastion': 3, 'theodosian_bastion': 3, 'castle': 5,
+         'archery_range': 3, 'blacksmith': 3, 'siege_workshop': 3,
+         'stable': 3, 'arsenal': 3, 'war_camp': 2, 'university': 3, 'dock': 3, 'harbor_fort': 2,
+         'treasury_vault': 3, 'monastery': 3, 'guild_hall': 3, 'wonder': 7,
+         'palisade_wall': 1, 'palisade_gate': 1, 'stone_wall': 1, 'stone_gate': 1}
+CURTAINS = {'palisade_wall': 'picket_defenses', 'palisade_gate': 'picket_defenses',
+            'stone_wall': 'rampart_stone', 'stone_gate': 'rampart_stone'}
+YARDS = {'archery_range': 'range_yards', 'blacksmith': 'smith_forges',
+         'siege_workshop': 'siege_yards', 'stable': 'stable_courts',
+         'arsenal': 'arsenal_works', 'war_camp': 'camp_standards',
+         'university': 'college_courts', 'dock': 'dock_ports', 'harbor_fort': 'harbor_batteries',
+         'treasury_vault': 'vault_treasuries', 'monastery': 'abbey_cloisters', 'guild_hall': 'guild_halls'}
+WONDERS = {'east_asia': 'wonder_orbits', 'meso_sun': 'wonder_orbits',
+           'desert_oasis': 'summit_mirrors', 'byzantine_med': 'summit_mirrors',
+           'nordic_viking': 'marvel_crowns', 'ironforge_guild': 'marvel_crowns'}
 
 
 # Ground lots are a production constraint. Only the part above a person's head
@@ -42,6 +57,29 @@ LOTS = {m['id']: tuple(m['footprintTiles']) for m in json.loads(MANIFEST.read_by
 
 def identifiers():
     for style in STYLES:
+        if style in WONDERS:
+            yield f'v2_wonder_{style}', (style, 'wonder', '')
+        for role in CURTAINS:
+            # The old steppe stone run belongs to the historic slice only.
+            if (style == 'steppe_nomad' and role.startswith('stone_')) or (
+                    style == 'nordic_viking' and role == 'stone_wall'):
+                continue
+            yield f'v2_{role}_{style}', (style, role, '')
+        # Keep the two original slice watch towers: their footprints come from
+        # the frozen base manifest. The khanate cannot build a fortified keep.
+        for role in ('outpost', 'watch_tower', 'keep_tower', 'stone_bastion', 'theodosian_bastion', 'castle'):
+            if role == 'keep_tower' and style == 'steppe_nomad':
+                continue
+            if role == 'theodosian_bastion' and style != 'byzantine_med':
+                continue
+            yield f'v2_{role}_{style}', (style, role, '')
+        for role in YARDS:
+            # The four western workshops already have hand-built patina lots.
+            if style == 'west_europe' and role in ('archery_range', 'blacksmith', 'siege_workshop', 'stable'):
+                continue
+            if style == 'meso_sun' and role == 'stable':
+                continue
+            yield f'v2_{role}_{style}', (style, role, '')
         yield f'v2_market_{style}_through', (style, 'market', 'through')
         for role in ('lumber_camp', 'mining_camp'):
             for variant in (('', 'v2') if role == 'lumber_camp' else ('',)):
@@ -130,14 +168,14 @@ def ground(v, triangles, half, canopy):
         raise ValueError(('street blocked', feet.min(0), feet.max(0)))
 
 
-def streams(k, side, centres, dims, canopy):
+def streams(k, side, centres, dims, canopy, budget=6000):
     v = np.asarray(k.verts, dtype=float)
     half = np.asarray(side)*.5
     limit = half+(PROJECTION if canopy else .006)
     if not np.isfinite(v).all() or np.min(v[:, 2]) < -.06 or (np.abs(v[:, :2]) > limit).any():
         raise ValueError(('off lot', v.min(0), v.max(0)))
-    if 'team' not in k.mats or k.tris() > 6000:
-        raise ValueError(('budget', k.tris(), 'team' in k.mats))
+    if 'team' not in k.mats or k.tris() > budget:
+        raise ValueError(('budget', k.tris(), budget, 'team' in k.mats))
     # The ground rim, not a projecting eave or stray stake, owns the plot bounds.
     if not canopy:
         v[:, :2] = np.clip(v[:, :2], -half, half)
@@ -306,6 +344,28 @@ def publish(dest, name, style, role, variant):
             for i, tone in enumerate(('sill','stone','quarry','sill','quarry')):
                 k.box((1.50*sign,-1.36+.683*i,.038),
                       (.956,.251,.018+.006*math.sin(i*2.)),tone)
+    elif role in CURTAINS:
+        # Unit bays meet flush along X. A single unbroken sill, not an island
+        # with a separate front path or stones under each metre of a wall.
+        k.box((0, 0, .011), (1., 1., .022), 'loam' if role.startswith('palisade') else 'sill')
+        importlib.import_module(CURTAINS[role]).build(k, style, role)
+    elif role == 'castle':
+        module = 'citadel_crowns' if style in ('west_europe', 'nordic_viking', 'steppe_nomad',
+                                               'ironforge_guild') else 'fortress_crowns'
+        importlib.import_module(module).build(k, style)
+    elif role == 'wonder':
+        importlib.import_module(WONDERS[style]).build(k, style)
+    elif role in YARDS:
+        importlib.import_module(YARDS[role]).build(k, style)
+    elif role in ('outpost', 'watch_tower'):
+        import watch_frontier
+        watch_frontier.build(k, style, role)
+    elif role == 'keep_tower':
+        import keep_arrow
+        keep_arrow.build(k, style)
+    elif role in ('stone_bastion', 'theodosian_bastion'):
+        import bastion_forts
+        bastion_forts.build(k, style, role)
     elif role in ('lumber_camp', 'mining_camp'):
         importlib.import_module('works_'+WORKS[style]).build(k, style, role, variant)
     elif role in ('barracks', 'granary'):
@@ -320,10 +380,16 @@ def publish(dest, name, style, role, variant):
         acres.build(k, style, role)
     else:
         importlib.import_module(style).build(k, role, variant)
-    if role != 'mill' and variant != 'through':
+    if role not in ('mill', 'dock') and role not in CURTAINS and variant != 'through':
         footing(k, style, side, role in ('farm', 'steppe_pasture'))
     pngs, centres, dims = maps(k.mats)
-    buffers = streams(k, side, centres, dims, canopy)
+    landmark = role in ('castle', 'wonder')
+    buffers = streams(k, side, centres, dims, canopy, budget=13000 if landmark else 6000)
+    if landmark and style not in ('west_europe', 'steppe_nomad'):
+        from castle_shell import exterior
+        buffers = exterior(*buffers)
+        if len(buffers[-1]) > 6000:
+            raise ValueError(('regional landmark exceeds 6000 drawn triangles', name, len(buffers[-1])))
     blob = encode(name, pngs, *buffers, drive=drive, canopy=canopy, cutout=bool(set(k.mats) & HERBS))
     out = dest/(name+'.glb')
     if not out.exists() or out.read_bytes() != blob:
