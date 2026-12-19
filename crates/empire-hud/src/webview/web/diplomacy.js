@@ -46,7 +46,12 @@ export function createDiplomacy({ esc, send, crest, onLayout }) {
   function toggle(open = sheet.hidden) {
     sheet.hidden = !open;
     chip.setAttribute('aria-expanded', String(open));
-    if (open) audience.open(state);
+    if (open) {
+      audience.open(state);
+      if (chip.matches(':focus-visible')) {
+        sheet.querySelector('nav:not([hidden]) [aria-pressed=true], [data-close]').focus({ preventScroll: true });
+      }
+    }
     onLayout();
   }
   chip.addEventListener('click', () => toggle());
@@ -169,6 +174,7 @@ export function createDiplomacy({ esc, send, crest, onLayout }) {
       renderCard();
       renderStrips();
     },
+    dismiss: audience.dismiss,
     close: () => { if (!sheet.hidden) toggle(false); },
     isOpen: () => !sheet.hidden,
   };

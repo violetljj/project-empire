@@ -40,11 +40,12 @@
       .shop-orders .cmd-btn:nth-child(n+3) .cmd-icon-frame, .market-lot:nth-child(n+3) .commodity) {
       animation-delay: 24ms;
     }
-    & :is(.frontage, .cmd-icon-frame, .bar-button > .hud-svg) {
+    & :is(.frontage, .cmd-icon-frame, .bar-button > .hud-svg, .realm-terms .hud-svg, .region-list .hud-svg:last-child) {
       transition: transform .125s var(--settle);
     }
-    & :is(.build-site, .cmd-btn, .order-pick, .bar-button):not([aria-disabled=true]):is(:hover,:focus-visible)
+    & :is(.build-site, .cmd-btn, .order-pick, .bar-button, .realm-terms button):not([aria-disabled=true]):is(:hover,:focus-visible)
       > :is(.frontage, .cmd-icon-frame, .hud-svg) { transform: translateY(-2px); }
+    & .region-list [data-jump]:is(:hover,:focus-visible) > .hud-svg:last-child { transform: translate(2px, -2px); }
     & .queue-track > i { transition: transform .1s linear; }
   }
 }

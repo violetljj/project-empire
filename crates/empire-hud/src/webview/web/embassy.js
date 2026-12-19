@@ -3,6 +3,7 @@
 import { seal } from './heraldry.js';
 import { engraving } from './engraving.js';
 import { civName } from './court.js';
+import { hegemonyClocks } from './hegemony.js';
 import { clock, fmt } from './realm-parts.js';
 
 const relation = { war: '交战中', peace: '和平共处', ally: '同盟', vassal: '我方藩属', overlord: '我方宗主' };
@@ -15,14 +16,17 @@ const terms = {
 const icon = name => engraving('controls', name);
 const seat = id => id == null ? 'var(--dim)' : `var(--team-${id % 8})`;
 const leader = d => d.overlordId != null;
-const danger = (s, id) => s.hegemony?.clocks?.find(c => c.playerId === id && c.relation === 'enemy');
-const deadline = c => Math.min(c?.economy ?? Infinity, c?.diplomacy ?? Infinity);
+const sprig = '<svg class="twig" viewBox="77 1 44 50" aria-hidden="true"><use href="#dial-wing"/></svg>';
+const wearinessRule = '厌战度超过 60 点，采集速度降低 10%';
 const active = g => g.capture && (g.capture.contested || g.capture.progressPermille > 0);
 const occupied = g => g.ownerPlayerId != null && g.controllerPlayerId != null && g.ownerPlayerId !== g.controllerPlayerId;
 const share = g => Math.round((g.occupiedValuePermille ?? 1000) / 10);
 
 export function embassy({ sheet, esc, send, onLayout, truce, ticks }) {
-  let state, visit, confirm, filter = 'focus';
+  let state, visit, confirm, filter = 'focus', keyboard = false;
+  let races = [];
+  const danger = id => races.find(c => c.playerId === id && c.relation === 'enemy');
+  const deadline = id => danger(id)?.left ?? Infinity;
   const find = q => sheet.querySelector(q);
   const action = id => state.actions?.find(a => a.id === id);
   const cache = new WeakMap();
@@ -34,7 +38,7 @@ export function embassy({ sheet, esc, send, onLayout, truce, ticks }) {
     if (key) node.querySelector(`[data-key="${CSS.escape(key)}"]`)?.focus({ preventScroll: true });
   }
   const text = (node, value) => { if (node.textContent !== value) node.textContent = value; };
-  sheet.innerHTML = `<header class="legation"><h2>列国</h2><i></i><nav aria-label="选择国家"></nav>
+  sheet.innerHTML = `<header class="legation"><h2>${sprig}列国${sprig}</h2><i></i><nav aria-label="选择国家"></nav>
       <button type="button" data-close aria-label="收起列国">${icon('close')}</button></header>
     <section class="audience"></section>
     <section class="pact">
@@ -49,37 +53,49 @@ export function embassy({ sheet, esc, send, onLayout, truce, ticks }) {
   const nav = find('nav'), audience = find('.audience'), orders = find('.realm-terms');
   const advice = find('#pact-advice');
   const lands = find('.region-list'), rows = find('.region-list ul');
-  const seatName = id => id === state.playerId ? '我方'
+  const seatName = id => id === state.playerId ? '本国'
     : state.diplomacy.seats.find(c => c.playerId === id)?.civ ?? '无主';
 
+  function delegation({ playerId, civId, civ, defeated }, mirror) {
+    const home = playerId === state.playerId;
+    const side = home ? '本国' : '对方';
+    return `<tr>
+      <th scope="row" aria-label="${side}：${esc(civ)}">
+        <span>${seal(civId, 52)}${esc(civ)}${mirror ? `<small>${side}</small>` : ''}</span>
+      </th>
+      <td data-score="power"></td>
+      <td data-score="weariness"><span></span>${defeated ? '' : '<small>/100</small>'}</td>
+    </tr>`;
+  }
   function audienceFor(r) {
     const d = state.diplomacy;
     const status = r.defeated ? '已覆灭' : relation[r.relation] ?? '';
-    const country = civName(state) || '我方';
-    update(audience, `<div class="delegation">${seal(r.civId, 58)}
-        <div><h3>${esc(r.civ)}</h3><span class="relation">${status}</span></div>
-      </div>
-      <p class="deadline" hidden><span></span> <time></time></p>
-      <div class="strength">
-        <div><span>国力</span><b data-score="power"></b>
-          <span aria-label="${esc(country)}">我方</span><strong data-score="power"></strong></div>
-        <div class="fatigue" tabindex="0" aria-describedby="weariness-rule">
-          <span>厌战度</span><b data-score="weariness"></b>
-          <span aria-label="${esc(country)}">我方</span><strong data-score="weariness"></strong></div>
-        <p id="weariness-rule" class="weariness-rule" role="tooltip">厌战度超过 60 点，采集速度降低 10%</p>
-      </div>`);
-    const [theirPower, ownPower] = audience.querySelectorAll('[data-score="power"]');
-    const [theirs, ours] = audience.querySelectorAll('[data-score="weariness"]');
+    const mark = r.defeated ? '' : icon(r.relation === 'war' ? 'swords' : 'laurel');
+    const home = { playerId: state.playerId, civId: state.civId, civ: civName(state) || '本国' };
+    const mirror = home.civ === r.civ;
+    update(audience, `<table class="delegation" aria-label="两国对照">
+        <thead><tr><th scope="col" aria-label="国家，${status}"><span class="relation">${mark}${status}</span></th><th scope="col">国力</th>
+          <th scope="col" class="fatigue" tabindex="0" data-key="fatigue" aria-description="${wearinessRule}">厌战度</th>
+        </tr></thead>
+        <tbody>
+          ${delegation(home, mirror)}
+          ${delegation(r, mirror)}
+        </tbody>
+      </table>
+      <p class="deadline" hidden><span></span> <time></time></p>`);
+    const [ownPower, theirPower] = audience.querySelectorAll('[data-score="power"]');
+    const [ours, theirs] = audience.querySelectorAll('[data-score="weariness"] span');
     text(ownPower, fmt(d.power));
     text(theirPower, r.defeated ? '—' : fmt(r.power));
-    text(ours, `${d.weariness}/100`);
-    text(theirs, r.defeated ? '—' : `${r.weariness}/100`);
-    const race = danger(state, visit), left = deadline(race);
+    text(ours, fmt(d.weariness));
+    text(theirs, r.defeated ? '—' : fmt(r.weariness));
+    // The first race already has the central alarm. Only surface a different opponent's here.
+    const race = danger(visit);
     const warning = find('.deadline');
-    warning.hidden = r.defeated || !Number.isFinite(left);
+    warning.hidden = r.defeated || !race || (race === races[0] && !!state.hegemony.targets);
     if (!warning.hidden) {
-      text(warning.querySelector('span'), left === race.economy ? '距经济称霸' : '距外交称霸');
-      text(warning.querySelector('time'), clock(left));
+      text(warning.querySelector('span'), race.route === 'economy' ? '距对方经济称霸' : '距对方外交称霸');
+      text(warning.querySelector('time'), clock(race.left));
     }
   }
 
@@ -110,9 +126,13 @@ export function embassy({ sheet, esc, send, onLayout, truce, ticks }) {
     const d = state?.diplomacy;
     const r = d?.rivals.find(c => c.playerId === visit);
     if (!r || sheet.hidden) return;
-    const sel = orders.querySelector('button:hover') ?? orders.querySelector('button:focus-visible');
+    // Use the same, fixed line for pointers and keys. A stationary mouse
+    // over a different order must not override a keyboard preview.
+    const target = keyboard ? find(':focus-visible') : find('button:hover, .fatigue:hover, [data-score="weariness"]:hover');
+    const sel = orders.contains(target) ? target : null;
+    const other = target?.dataset.visit && d.rivals.find(c => c.playerId === Number(target.dataset.visit));
     const key = confirm?.split('/').at(-1) ?? sel?.dataset.verb;
-    const risk = deadline(danger(state, visit));
+    const risk = deadline(visit);
     const truceRisk = risk <= truce * ticks * 60 && action(`terms/${visit}/peace`)?.enabled;
     const held = (owner, taker) => (state.regions ?? []).filter(g =>
       g.capture && g.ownerPlayerId === owner && g.controllerPlayerId === taker);
@@ -120,19 +140,24 @@ export function embassy({ sheet, esc, send, onLayout, truce, ticks }) {
     const names = list => list.length > 2 ? `${list[0].name}等 ${list.length} 地` : list.map(g => g.name).join('、');
     const lord = leader(d) ? `宗主　${seatName(d.overlordId)}` : '';
     let line = '', tone = '';
-    if (sel?.getAttribute('aria-disabled') === 'true') {
+    if (!confirm && target?.matches('.fatigue, [data-score="weariness"]')) {
+      line = wearinessRule;
+    } else if (!confirm && other) {
+      line = `${other.civ} · ${other.defeated ? '已覆灭' : relation[other.relation]}`;
+    } else if (sel?.getAttribute('aria-disabled') === 'true') {
       line = d.locked ? '外交锁定，仅可劝降或投降' : leader(d) || leader(r) ? '藩属不能独立缔约' : '当前不可缔约';
     } else if (key === 'yield') {
-      line = '向对方提出投降，对方接受后我方战败'; tone = 'grave';
+      line = `若${r.civ}接受投降，本局战败`; tone = 'grave';
     } else if (key === 'declare') {
       line = '结束和平，立即交战'; tone = 'grave';
     } else if (key === 'demand') {
-      line = '对方退出战局，库存归我方';
+      line = '对方接受后退出战局，库存归我方';
     } else if (key === 'vassal') {
-      line = gains.length ? `对方称臣，${names(gains)}归我，恢复全额产出` : '对方成为藩属，纳贡并随我方作战';
+      line = gains.length ? `${names(gains)}归我，恢复全额产出` : '对方成为藩属，纳贡并随我方作战';
     } else if (key === 'peace' || (!key && truceRisk)) {
       const cost = losses.length ? `须让出${names(losses)}` : '';
-      line = `议和后停战 ${truce} 分钟${cost ? '，' + cost : ''}`;
+      const effect = cost || (truceRisk ? '对方可能称霸' : '');
+      line = `议和后停战 ${truce} 分钟${effect ? '，' + effect : ''}`;
       if (cost || (key && truceRisk)) tone = 'risk';
     } else if (d.offers.some(o => o.from === visit)) line = '有国书待复';
     else if (r.defeated) line = '';
@@ -141,11 +166,11 @@ export function embassy({ sheet, esc, send, onLayout, truce, ticks }) {
     else if (losses.length && action(`terms/${visit}/peace`)?.enabled) line = `议和须让　${names(losses)}`;
     else line = lord || (leader(r) ? `宗主　${seatName(r.overlordId)}` : '');
     text(advice, line);
-    advice.hidden = orders.hidden && !line;
     if (advice.className !== tone) advice.className = tone;
   }
-  for (const event of ['mouseover','focusin']) orders.addEventListener(event, preview);
-  for (const event of ['mouseleave','focusout']) orders.addEventListener(event, () => queueMicrotask(preview));
+  sheet.addEventListener('mouseover', () => { keyboard = false; preview(); });
+  sheet.addEventListener('focusin', e => { keyboard = e.target.matches(':focus-visible'); preview(); });
+  for (const event of ['mouseleave','focusout']) sheet.addEventListener(event, () => queueMicrotask(preview));
 
   function priority(g) {
     if (!g.capture) return 4;
@@ -191,10 +216,11 @@ export function embassy({ sheet, esc, send, onLayout, truce, ticks }) {
     if (sheet.hidden) return;
     if (state?.playerId !== next.playerId) { visit = null; confirm = null; }
     state = next;
+    races = hegemonyClocks(state);
     const rivals = state.diplomacy.rivals;
     const rank = r => r.defeated ? 3 : r.relation === 'war' ? 0 : 1;
     const first = rivals.slice().sort((a,b) => rank(a) - rank(b)
-      || deadline(danger(state, a.playerId)) - deadline(danger(state, b.playerId)))[0];
+      || deadline(a.playerId) - deadline(b.playerId))[0];
     const r = rivals.find(c => c.playerId === visit) ?? first;
     if (confirm && (!action(confirm)?.enabled || r?.defeated)) confirm = null;
     if (visit !== r?.playerId) { visit = r?.playerId; confirm = null; }
@@ -211,13 +237,14 @@ export function embassy({ sheet, esc, send, onLayout, truce, ticks }) {
     if (!b || b.getAttribute('aria-disabled') === 'true') return;
     const d = b.dataset;
     if (d.jump) {
+      if (confirm) dismiss();
       const [x,y] = d.jump.split(',').map(Number);
       send({ type: 'jump', x: x + .5, y: y + .5 });
       return;
     }
     if ('close' in d) { close(); return; }
     if (d.visit) { visit = Number(d.visit); confirm = null; }
-    if (d.filter) { filter = d.filter; rows.scrollTop = 0; }
+    if (d.filter) { filter = d.filter; rows.scrollTop = 0; confirm = null; }
     if (d.confirm) confirm = d.confirm;
     if ('withdraw' in d) confirm = null;
     if (d.id && action(d.id)?.enabled && Number(d.id.split('/')[1]) === visit) {
@@ -228,10 +255,35 @@ export function embassy({ sheet, esc, send, onLayout, truce, ticks }) {
     render(state);
     onLayout();
   });
+  sheet.addEventListener('keydown', e => {
+    const b = e.target.closest('button');
+    if (!b || e.altKey || e.ctrlKey || e.metaKey) return;
+    const list = b.hasAttribute('data-jump');
+    const step = (list ? { ArrowUp: -1, ArrowDown: 1 } : { ArrowLeft: -1, ArrowRight: 1 })[e.key];
+    if (!step) return;
+    const group = b.closest('nav, .realm-terms, .region-list header, ul');
+    if (!group) return;
+    const items = [...group.querySelectorAll('button:not([hidden])')];
+    const next = items[items.indexOf(b) + step];
+    e.preventDefault();
+    next?.focus();
+  });
   function close() {
+    const chip = document.getElementById('realms-chip');
+    const restore = sheet.contains(document.activeElement);
     sheet.hidden = true;
-    document.getElementById('realms-chip').setAttribute('aria-expanded', 'false');
+    chip.setAttribute('aria-expanded', 'false');
+    if (restore) chip.focus({ preventScroll: true });
     onLayout();
   }
-  return { render, open(next) { visit = null; confirm = null; filter = 'focus'; rows.scrollTop = 0; render(next); } };
+  function dismiss() {
+    if (sheet.hidden) return false;
+    if (confirm) {
+      confirm = null;
+      treaty(state.diplomacy.rivals.find(c => c.playerId === visit));
+      onLayout();
+    } else close();
+    return true;
+  }
+  return { render, dismiss, open(next) { visit = null; confirm = null; filter = 'focus'; rows.scrollTop = 0; render(next); } };
 }

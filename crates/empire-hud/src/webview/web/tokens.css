@@ -1,7 +1,8 @@
 /* One set of inks, type and optical measures for the battle and the hall.
    All measurements are logical pixels at the reference field of 1600 × 900. */
 :root {
-  --font-sans: "Microsoft YaHei UI", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif;
+  --system-sans: "Microsoft YaHei UI", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif;
+  --font-sans: var(--system-sans);
   --font-number: "Segoe UI", var(--font-sans);
   --fs-xs: 11px;
   --fs-sm: 13px;
@@ -89,3 +90,7 @@
   --tool: 44px;
   --datum: 70px;
 }
+
+/* Prefer continuous weights at field sizes. Keep the hall's display
+   lettering on its original metrics, including single-line map titles. */
+:root[data-surface="field"] { --font-sans: "Noto Sans SC", var(--system-sans); }

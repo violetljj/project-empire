@@ -30,6 +30,18 @@ const controlRace = t => t.regionPermille && t.diplomacyHold && !t.routes && !t.
 const openPoint = r => r.capture && r.controllerPlayerId == null && r.ownerPlayerId == null;
 const openTradePost = r => openPoint(r) && r.values.some(v => v.kind === 'trade_chokepoint');
 
+// The banner and the embassy must agree on the leading clock, including ties.
+export function hegemonyClocks(state) {
+  const rows = [];
+  if (state?.outcome) return rows;
+  for (const c of state?.hegemony?.clocks ?? []) {
+    for (const route of ['economy', 'diplomacy']) {
+      if (Number.isFinite(c[route])) rows.push({ ...c, route, left: c[route] });
+    }
+  }
+  return rows.sort((a, b) => a.left - b.left || a.playerId - b.playerId || Number(a.route === 'diplomacy') - Number(b.route === 'diplomacy'));
+}
+
 export function createHegemony({ esc, send, onLayout }) {
   const $ = id => document.getElementById(id);
   const chip = $('hegemony-chip'), banner = $('victory-countdown'), ledger = $('hegemony-ledger');
@@ -52,18 +64,6 @@ export function createHegemony({ esc, send, onLayout }) {
   const updateClocks = section('.heg-clocks');
   let timers = [];
   let state = null;
-
-  // Every running clock, one row per seat and route, the nearest deadline first. Same-tick ties resolve in seat order, economy first.
-  function clocks() {
-    const rows = [];
-    if (state?.outcome) return rows;   // the match is decided; the clocks stopped meaning anything
-    for (const c of state?.hegemony?.clocks ?? []) {
-      for (const route of ['economy', 'diplomacy']) {
-        if (Number.isFinite(c[route])) rows.push({ ...c, route, left: c[route] });
-      }
-    }
-    return rows.sort((a, b) => a.left - b.left || a.playerId - b.playerId || Number(a.route === 'diplomacy') - Number(b.route === 'diplomacy'));
-  }
 
   function standing() {
     const t = state.hegemony.targets ?? {}, p = state.hegemonyProgress;
@@ -284,7 +284,7 @@ export function createHegemony({ esc, send, onLayout }) {
     const on = !!state?.hegemony?.targets;
     chip.hidden = !on;
     if (!on) { banner.hidden = true; if (!ledger.hidden) toggle(false); return; }
-    const s = standing(), rows = clocks();
+    const s = standing(), rows = hegemonyClocks(state);
     renderChip(s, rows);
     renderBanner(rows, s);
     renderLedger(s, rows);

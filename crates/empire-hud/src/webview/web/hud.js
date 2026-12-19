@@ -535,7 +535,7 @@ function dismissOrderChoice() {
     if (returnFocus) card.querySelector('[data-age-open]')?.focus({ preventScroll: true });
     return true;
   }
-  return orders.dismissFan();
+  return diplomacy.dismiss() || orders.dismissFan();
 }
 document.addEventListener('keydown', e => {
   if (e.key !== 'Escape') return;
