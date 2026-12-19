@@ -12,7 +12,7 @@ from mesh import UV_BAKE, UV_SURFACE, activate
 from material_library import channels, gltf_occlusion, image_node, texture_coordinate
 
 
-def join_architecture(name):
+def join_architecture(name, *, keep_origin=False):
     parts = [obj for obj in bpy.context.scene.objects if obj.type == "MESH"]
     activate(*parts)
     bpy.ops.object.join()
@@ -22,7 +22,9 @@ def join_architecture(name):
     bpy.ops.object.modifier_apply(modifier=triangulate.name)
     low = [min(v.co[axis] for v in obj.data.vertices) for axis in range(3)]
     high = [max(v.co[axis] for v in obj.data.vertices) for axis in range(3)]
-    pivot = Vector(((low[0]+high[0])/2,(low[1]+high[1])/2,low[2]))
+    # A rooted tree is authored at its collar. Centring the crown would
+    # move a leaning trunk sideways and lift buried roots into the air.
+    pivot = Vector() if keep_origin else Vector(((low[0]+high[0])/2,(low[1]+high[1])/2,low[2]))
     wear = obj.data.color_attributes.new(name="SurfaceWear", type="FLOAT_COLOR", domain="POINT")
     height = high[2]-low[2]
     for vertex, color in zip(obj.data.vertices, wear.data, strict=True):

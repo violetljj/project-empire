@@ -10,7 +10,7 @@ from random import Random
 from mathutils import Vector
 
 from artisan_nature_sprays import BentCrown
-from mesh import UV_SURFACE, mesh
+from heartwood import branch as bough, interpolate, leader as fluted_leader
 from nature_tree import limb
 
 
@@ -29,41 +29,8 @@ def leader(variant, interior):
                (.074,-.031,.43,.95), (.49*lean,.063,.72,.81),
                (.96*lean,.09,1.08,.69), (.73*lean,-.024,1.42,.51),
                (1.20*lean,-.065,1.76,.33), (1.14*lean,.025,2.20,.078)]
-    levels = [0,2,4,5,7] if interior else range(len(samples))
-    width = 8 if interior else 16
-    points, faces = [], []
-    for j, level in enumerate(levels):
-        x,y,z,size = samples[level]
-        for i in range(width):
-            angle = tau*i/width + z*.28
-            flute = .16*sin(angle*6-z*2.3) + .09*sin(angle*3)
-            r = radius*size*(1+flute/(1+z*1.6))
-            points.append((x+r*cos(angle), y+r*sin(angle)*.89, z))
-            if j:
-                p = (j-1)*width
-                a,b = p+i,p+(i+1)%width
-                faces.append((a,b,b+width,a+width))
-    faces.extend((tuple(range(width))[::-1],tuple(range(len(points)-width,len(points)))))
-    trunk = mesh("Fluted oak leader", points, faces, "wood_bark", smooth=True, auto_uv=False)
-    # Keep the bark grooves continuous as the trunk twists, with one hidden seam.
-    uv = trunk.data.uv_layers.new(name=UV_SURFACE)
-    for face in trunk.data.polygons:
-        seam = {0,width-1}.issubset(i%width for i in face.vertices)
-        for loop in face.loop_indices:
-            index = trunk.data.loops[loop].vertex_index
-            side = index%width
-            if seam and side == 0:
-                side = width
-            x,y,z = points[index]
-            uv.data[loop].uv = (x,y) if len(face.vertices)>4 else (side/width*1.45,z)
-    if not interior:
-        for i in range(6):
-            angle = tau*i/6 + .22
-            direction = Vector((cos(angle),sin(angle),0))
-            reach = .49+.083*sin(angle*5.2)
-            mid = direction*reach*.61 + UP*.088
-            limb("Spreading buttress", [direction*.10+UP*.39,mid,direction*reach+UP*.014],
-                 [radius*.55,.092,.013], "wood_bark", sides=6)
+    fluted_leader("oak", variant, interior, [Vector(p[:3]) for p in samples],
+                  radius*.86, "wood_bark")
     return [Vector(p[:3]) for p in samples], radius
 
 
@@ -99,9 +66,9 @@ def oak(variant, interior=False):
         side = UP.cross(out)
         # Low broad crowns, a higher fork, and a wind-pruned side for the three silhouettes.
         source = (2,3,3,4,4,5,5,6)[branch]
-        base = spine[source]
+        base = interpolate(spine, spine[source].z + max(.0, .26-.042*branch))
         reach = (1.69,1.44,1.53)[variant]*(1-.35*t)*rng.uniform(.83,1.09)
-        lift = rng.uniform(.60,.88)-.21*t
+        lift = rng.uniform(.60,.88)-.21*t + .13*(1-t)
         wind = (-.24-.19*t if variant==2 else .025)*Vector((1,0,0))
         knee = base + out*reach*.37 + side*rng.uniform(-.23,.19) + UP*lift*.48
         elbow = base + out*reach*.71 + UP*lift*.64 + side*rng.uniform(-.12,.22) + wind*.37
@@ -111,8 +78,11 @@ def oak(variant, interior=False):
             limb("Crown support", [base,elbow,tip], [thickness,thickness*.52,.012],
                  "wood_bark", sides=4)
         else:
-            limb("Rising limb", [base,knee,elbow,tip],
-                 [thickness,thickness*.76,thickness*.46,.011], "wood_bark", sides=7)
+            heel = base.lerp(knee, .29) - UP*thickness*.22
+            collar = base.lerp(knee, .54) + UP*thickness*.31
+            bough("Rising limb", [base,heel,collar,knee,elbow,tip],
+                  [thickness*.78,thickness*1.27,thickness*.91,thickness*.76,thickness*.46,.011],
+                  "wood_bark", sides=8)
         fan(tip, rng.uniform(1.04,1.28), 21, 7, .11)
         fan(knee.lerp(elbow,.46)+UP*.12,1.19,14,5,.30)
         for sign in (-1,1):

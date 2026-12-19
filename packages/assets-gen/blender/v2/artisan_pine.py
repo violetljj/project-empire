@@ -6,6 +6,7 @@ from random import Random
 from mathutils import Vector
 
 from artisan_pine_needles import Sprays
+from heartwood import leader
 from mesh import UV_SURFACE, material, mesh
 
 
@@ -90,14 +91,8 @@ def pine(variant, *, interior=False):
     def trunk(t):
         return Vector((lean*t**1.69+.032*sin(7*t),.052*sin(5*t),height*t))
 
-    wood.limb([trunk(t) for t in (0,.061,.171,.342,.523,.735,.904,1)],
-              [.183,.136,.118,.098,.071,.046,.023], 6 if interior else 13)
-    if not interior:
-        for k in range(5):
-            a = k*tau/5+.30
-            out = Vector((cos(a),sin(a),0))
-            wood.limb([UP*.21,out*.179+UP*.071,out*(.29+.058*cos(a*2))+UP*.009],
-                      [.072,.05],5)
+    spine = [trunk(i/24) for i in range(25)]
+    leader("pine", variant, interior, spine, .133, "wood_bark")
     # Draw the same growth sequence for both models. Reduction only affects
     # radial tessellation, branch bends, and selected secondary needle sprays.
     phase = (.46,.12,1.14)[variant]
@@ -107,7 +102,7 @@ def pine(variant, *, interior=False):
             angle = phase+tau*i/count+rng.uniform(-.302,.302)
             out = Vector((cos(angle),sin(angle),0))
             side = UP.cross(out)
-            t = h+rng.uniform(-.050,.048)
+            t = h+rng.uniform(-.050,.048)+max(0., .10-.19*h)
             root = trunk(t)
             span = reach*rng.uniform(.79,1.15)*(1+(.05,.06,.15)[variant]*out.x)
             sweep = rng.uniform(-.19,.21)*span

@@ -80,34 +80,6 @@ def leaf_surface(species):
     return leaf
 
 
-def birch_bark():
-    rng=Random(3609)
-    size=386
-    x,y=np.meshgrid(np.arange(size),np.arange(size))
-    bands=.61+.029*np.sin(1.51*y+np.sin(x*.07))+.053*np.cos(.285*y-.27*np.cos(x*.041))
-    bands += .022*np.sin(.51*x+.69*y)
-    for i in range(72):
-        cx,cy=rng.randrange(size),rng.randrange(size)
-        length,thickness=rng.uniform(3,32),rng.uniform(.59,3.4)
-        dx=(x-cx+size/2)%size-size/2
-        dy=(y-cy+size/2)%size-size/2
-        bands-=rng.uniform(.21,.54)*np.exp(-(dx/length)**4-((dy+dx*.05)/thickness)**2)
-    levels=np.clip(bands,.065,.87)
-    pixels=np.stack((levels,levels*.964,levels*.89,np.ones_like(levels)),axis=-1)
-    bark=material("wood_bark").copy()
-    bark.name="Silver birch bark with horizontal lenticels"
-    tree=bark.node_tree
-    # Bevy only honours one UV transform per material. The generic bark
-    # normal/roughness come from a 1.7 m mapping, the lenticels from UV0.
-    # Use UV0 consistently instead of exporting ignored auxiliary transforms.
-    for node in tree.nodes:
-        if node.type == "TEX_IMAGE":
-            for link in list(node.inputs["Vector"].links):
-                tree.links.remove(link)
-    base=tree.nodes.new("ShaderNodeTexImage")
-    base.image=image_texture("silver_birch_bark",pixels)
-    tree.links.new(base.outputs["Color"],tree.nodes.get("Principled BSDF").inputs["Base Color"])
-    return bark
 
 
 class Crown:

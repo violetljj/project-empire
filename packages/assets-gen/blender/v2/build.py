@@ -104,7 +104,11 @@ def static_model(identity, logical, variant, output, threads, scan_root, *, is_p
         props.build(logical,review)
     else:
         nature.build(logical,variant,scan_root)
-    model = join_architecture(identity)
+    tree = next((s for s in nature.TREE_SPECIES if logical in (s+"_tree", s+"_tree_lod1")), None)
+    model = join_architecture(identity, keep_origin=tree is not None)
+    if tree:
+        from tree_bark import root_patina
+        root_patina(model, tree)
     dimensions = tuple(max(v.co[axis] for v in model.data.vertices) - min(v.co[axis] for v in model.data.vertices)
                        for axis in (0,1))
     if is_prop or logical in {"gold_mine", "stone_mine"}:
@@ -166,8 +170,9 @@ def main():
     args = parser.parse_args(sys.argv[sys.argv.index("--")+1:] if "--" in sys.argv else [])
     buildings = {row["id"]:row for row in args.building_specs}
     proof = {heraldry_id(style):style for style in CIVS}
-    statics = {f"v2_{kind}_tree{suffix}":(f"{kind}_tree", variant, False)
-               for kind in nature.TREE_SPECIES for variant,suffix in enumerate(("","_v2","_v3"))}
+    statics = {f"v2_{kind}_tree{suffix}{level}":(f"{kind}_tree{level}", variant, False)
+               for kind in nature.TREE_SPECIES for variant,suffix in enumerate(("","_v2","_v3"))
+               for level in ("", "_lod1")}
     statics.update({f"v2_{key}":(key,0,False) for key in nature.NATURE_KEYS})
     statics.update({f"v2_{key}":(key,0,True) for key in props.PROP_KEYS})
     names = tuple(buildings) + tuple(proof) + tuple(statics) + units_build.UNIT_IDS
@@ -196,7 +201,8 @@ def main():
             elif identity in statics:
                 logical,variant,is_prop = statics[identity]
                 entry, info = static_model(identity,logical,variant,temp,args.threads,args.scan_root,is_prop=is_prop)
-                models[entry["id"]] = entry
+                if not logical.endswith("_lod1"):
+                    models[entry["id"]] = entry
             elif identity in units_build.UNIT_IDS:
                 entry, info = units_build.build_unit(identity,temp,args.threads)
                 models[entry["id"]] = entry
