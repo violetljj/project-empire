@@ -37,7 +37,7 @@ node tools/job-lock/cli.mjs run --name desktop-assets -- pnpm assets:desktop
 ### 编译与游玩
 
 ```powershell
-node tools/job-lock/cli.mjs run --name desktop-build --exclusive -- node tools/build-cache/cargo.mjs build -p empire-client --jobs 8
+pnpm desktop:build
 # 编译成功后，在主工作树启动。只改运行时资源时可复用此二进制。
 $env:BEVY_ASSET_ROOT = (Resolve-Path .\crates\empire-client).Path
 & .\target\debug\empire-client.exe
@@ -57,6 +57,8 @@ $env:BEVY_ASSET_ROOT = (Resolve-Path .\crates\empire-client).Path
 | 制作与验收资产 | [美术方向](./docs/ART_DIRECTION.md) · [资产管线](./docs/ASSET_PIPELINE.md) · [桌面审片](./tools/desktop-review/README.md) |
 
 **先认版本。** 主线是 [Rust 模拟核](./crates/empire-sim/) + [Bevy 客户端](./crates/empire-client/) + [WebView2 HUD](./crates/empire-hud/)。`pnpm squad:status` 看工作区，`pnpm squad:status --docs` 单独检查文档，均不编译游戏。`--fast` 会额外跑按改动选择的验证。
+
+**多人共用工作树时**，按[本轮改动选验证](./AGENTS.md#3-按改动选验证)。例如 `pnpm verify:smart --plan --only crates/empire-input/src/keyboard.rs` 先看计划，去掉 `--plan` 才执行。桌面规则、冻结回放和浏览器模拟的[验证入口不同](./docs/DEV_TOOLKIT.md#桌面回归别把摆拍当实战)。
 
 <details>
 <summary>浏览器版与历史画廊（维护、规则移植对照）</summary>

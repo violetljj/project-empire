@@ -5,10 +5,32 @@
 | 层 | 入口 | 检查 |
 | --- | --- | --- |
 | 作者源 | [v2 制作说明](../packages/assets-gen/blender/v2/README.md) · [作者目录](../packages/assets-gen/blender/v2/authoring/) | 同步模型、贴图和动作源，区分样稿与正式发布；先核引用再动文件 |
-| 运行副本 | [转码](../tools/desktop-assets/src/convert.ts) → `crates/empire-client/assets/` | 新克隆见[首次准备](../README.md#首次准备)；日常只更新目标 ID。检查阵营槽、包围盒、纹理格式和 VAT |
+| 运行副本 | [转码](../tools/desktop-assets/src/convert.ts) → `crates/empire-client/assets/` | 新克隆见[首次准备](../README.md#首次准备)；日常只更新目标 ID。检查阵营色、包围盒、纹理格式和 VAT |
 | 实机与发行 | [原生审片](../tools/desktop-review/README.md) · [发行清单](../tools/desktop-package/package.py) | 用实际机位核对轮廓、通道、邻接与动作；打包再从源码树外启动，不能用审片目录代替游戏资源 |
 
 ## 桌面版增量出片（2026-12-12）
+
+**先选制作路径。** `pnpm assets:build --list` 查 ID。生成器有改动才重烘对应源件；已发布源件只需转码。验证已有模型不用先重建全库。
+
+| 工作 | 从仓库根目录执行 |
+| --- | --- |
+| 修改生成器或指定拼件 | `pnpm assets:build --only <id1,id2> --skip-previews`，注意下方各类作者源的发布步骤 |
+| 仅更新已发布源件的桌面副本 | `pnpm assets:desktop --models-only --only <id1,id2>`；强制重新转码并回读加 `--force --validate` |
+| 快查与交付 | `pnpm assets:validate --only <id1,id2>` 定位问题；新 GLB 交付前跑完整 `pnpm assets:validate`，不能只看 `pnpm verify` 的同名步骤 |
+| 游戏内验收 | 用已编客户端对照默认机位、不同队色和实际行走路线。检查轮廓、邻接、选取、动作衔接与穿插；截图只证明该帧 |
+
+### 阵营色按交付形态区分
+
+旧工单中的“阵营色区域”首先指设计中允许染色的部分。**检查交付物实际使用的材质和绑定**，不要为了让名称一致而拆开已经合批的图集。
+
+| 交付形态 | 阵营色合同 | 核对位置 |
+| --- | --- | --- |
+| 分材质模型 | 可染部件用精确槽名 `MAT_TEAM_COLOR`，不把全身或整片屋顶染成纯色 | [旧模型校验](../tools/asset-validator/src/cli.ts) |
+| 桌面建筑图集 | `MAT_BUILDING_ATLAS`，每个建筑网格一个 primitive，`COLOR_0.r` 是阵营遮罩；不要再加独立槽 | [建筑校验](../packages/assets-gen/qa/validate-assets.mjs) · [桌面材质](../crates/empire-render/src/building_atlas.rs) |
+| 单网格 VAT 图集单位 | 一个 `MAT_VAT_ATLAS` primitive，GLB 和 `vat.json` 的绑定均指向 `COLOR_0.r`。GLB、位置图、法线图和元数据同源发布 | [单位合同](../tools/desktop-assets/src/slice-unit-contract.ts) · [VAT 检查](../packages/assets-gen/qa/vat-bounds.mjs) |
+| 风磨渡街区拼件 | 保留 `MAT_FORD` 系列材质与共享贴图，按件区分队色槽。例如 `lot-baker` 有独立队色槽，`cross-2` 没有。不要套用建筑图集的通道 | [实战清单](../packages/assets-gen/blender/v2/authoring/ward/assets/manifest.json) · [拼件同步](../tools/desktop-assets/src/ward.ts) |
+
+### 街区、建筑与人物
 
 **圣盾街区**：正式母版位于 `packages/assets-gen/blender/v2/authoring/ward/assets`。其 manifest 只登记实战拼件；没有预摆场景、相机或展厅依赖。普通桌面启动无需设置 `EMPIRE_WARDS`。例如 `pnpm assets:build --only lot-baker,lot-granary,cross-2 --skip-previews` 后运行 `pnpm assets:validate --only lot-baker,lot-granary,cross-2`。全套 ID 可用 PowerShell 读取：
 
@@ -39,7 +61,7 @@ pnpm assets:validate --only $ids
 * 骑士和侦骑改用 `artisan_rider.py -- v2_knight_east_asia --proof comparison`（基线 `fa1c93b8`），检查转头、跑动、倒地时马裙与缰带，复核所有动作后再传 `--publish <ID...>`。源 GLB 与三份 VAT 文件必须同批更新；不得跳过退化法线检查。
 * 松树及林内 LOD：`artisan_nature.py -- --out tmp/pine pine_tree pine_tree_v2 pine_tree_v3`，主干高度、针叶覆盖和投影轮廓均需对照。岩石使用同一入口加 `--scan-root <原扫描目录或 fa1c93b8 的 v2_rock.glb> rock`；不要在新石块上重复取样。
 * 自然物：`artisan_nature.py -- --out tmp/nature gold_mine stone_mine berry_bush shrub oak_tree oak_tree_v2 oak_tree_v3 birch_tree birch_tree_v2 birch_tree_v3`。两类树按同一主干和枝位生成林缘、林内版本，校验高低模冠幅和树高。白桦树皮各通道共用 UV0，避免桌面引擎忽略独立的法线与粗糙度变换。
-* 已发布的模型无需重新建模：`pnpm --filter @empire/desktop-assets exec tsx src/convert.ts --models-only --only <逗号分隔的ID>`。再加 `--validate --force` 回读几何、材质和 VAT，另跑 `pnpm assets:validate`。脚本中的 `--` 为 Blender 与脚本参数的分隔符，只传一次。
+* Blender 的 `--` 分隔程序和脚本参数，只传一次。仅转码已有模型用上表的 `assets:desktop`，不必调用 Blender。
 
 ## 1. 整体美术基调
 
@@ -70,6 +92,15 @@ pnpm assets:validate --only v2_market_west_europe_through
 
 ## 2. 3D 资产刚性技术合同（Blender 5.3.0 → glTF 2.0 `.glb` + WebP）
 
+### Blender 脚本与导出
+
+- 本机基准 Blender 5.3.0。[探测器](../packages/assets-gen/src/blender-runtime.ts)接受 5.3.x，依次检查 `BLENDER_BIN`、`F:\SteamLibrary\steamapps\common\Blender\blender.exe`、Program Files 下的 Blender 5.3 和 PATH。
+- Principled BSDF 用 `Base Color`、`Metallic`、`Roughness`、`IOR`、`Specular IOR Level`、`Coat Weight`、`Emission Color`、`Emission Strength`、`Alpha` 等现行端口；不要用旧名 `Specular`、`Subsurface Color`、`Transmission`。
+- 平滑按面设置 `polygon.use_smooth`，硬边按法线角分割或倒角；不调用 `mesh.use_auto_smooth`。动画优先 `keyframe_insert(...)`，直接操作曲线时兼容 4.4+ Slotted Actions。
+- 普通静态网格先应用变换，导出 `export_yup=True`；带蒙皮、枢轴或关键帧的部件保留局部变换，别逐件重置。参考[归一化与导出实现](../packages/assets-gen/blender/common_utils.py)。
+
+### 尺度与模型检查
+
 | 规范项 | 强制标准 | 校验方式 |
 | :--- | :--- | :--- |
 | **世界尺度** | `1.0 Blender Meter = 1.0 逻辑瓦片` | `asset-validator` 包围盒校验 |
@@ -77,9 +108,9 @@ pnpm assets:validate --only v2_market_west_europe_through
 | **原点 Pivot** | 严格位于模型**底面中心 `(0, 0, 0)`**，最小 `Y` 容差 `[-0.08, +0.05]` | `asset-validator` 检查 |
 | **贴图格式与体积** | `common_utils.py` 启用 Blender 5.3 内置 **WebP 贴图压缩**导出 GLB（单奇观 `10–17 MB`、城堡 `4.7–8.5 MB`、单位 `1.8–4.8 MB`） | `assets:build` + 体积抽检 |
 | **建筑占位贴合** | 占 `W×H` 瓦片的建筑实体墙脚紧贴占格边界（内收 `0.08 ~ 0.18 m`），兼顾相邻摆放防穿模与近战贴墙攻城视觉真实感 | `asset-validator` + 实机检查 |
-| **阵营色材质槽** | 所有可随玩家阵营染色部件统一使用精确材质名 **`MAT_TEAM_COLOR`**（禁止 `flatShading`） | `asset-validator` 材质名扫描 |
+| **阵营色** | 按[交付形态](#阵营色按交付形态区分)使用独立槽或图集遮罩，禁止 `flatShading` | 对应合同检查 + 实机换色 |
 | **动画剪辑名** | 常规单位：`idle`, `walk`, `attack`, `death`；村民加 `gather`, `build`；投石车/巨型投石机加 `pack`, `unpack`, `fire`；风车磨坊：`idle` | `asset-validator` 动画轨检查 |
-| **桌面建筑单网格** | 桌面版建筑一律出单网格图集版：一个 primitive、一个 `MAT_BUILDING_ATLAS` 材质，阵营色区域写在 `COLOR_0.r`，放 `blender/v2/authoring/building-atlases/`。2026-12-04 在 `town` 场景实测，34 种主体建筑从拆材质版换成图集版，帧率从约 57 fps 升到约 87 fps，每帧省约 6 ms | `assets:validate` 图集检查 + 实机帧时 |
+| **桌面建筑图集** | 正式源件放 `blender/v2/authoring/building-atlases/`。2026-12-04 在 `town` 场景实测，34 种主体建筑从拆材质版换成图集版，帧率从约 57 fps 升到约 87 fps，每帧省约 6 ms | `assets:validate` 图集检查 + 实机帧时 |
 
 ### 分级多边形预算金字塔（浏览器 M15 口径，与 `@empire/contracts` `ASSET_TRI_BUDGETS` 严格同步）
 
@@ -106,23 +137,18 @@ pnpm assets:validate --only v2_market_west_europe_through
 
 ---
 
-## 4. Codex 全自主「制作级 2D 三视图 → Blender 5.3.0 高精建模 → 双图自检」闭环（强制）
+## 4. 从设计稿到游戏内验收
 
-所有新增或重制 3D 资产均由 **Codex 全闭环独立完成**，同时充分释放其建筑结构与文明纹样想象力：
+Codex 负责新增或重制 3D 资产的设计、制作和自检，主代理负责美术定稿。遵循[文明设定与美术方向](./ART_DIRECTION.md)，先解决默认镜头下的轮廓、材质和动作，再决定制作方式。
 
-1. **Step 1 · 制作级 2D 标准三视图/四视图先行（Codex 内置文生图）**：
-   * 存入 `packages/assets-gen/concepts/<wave>/<asset_id>.*`；
+1. **制作级设计参考**：优先复用已审定的文明设定，可用手绘、程序草模或生成图补足视角。新增概念稿放在 `packages/assets-gen/concepts/<wave>/<asset_id>.*`。
    * 必须为**纯色干净底、无强透视畸变、无氛围厚涂插画笔触**的制作级正交参考图：单位包含正/侧/背 + 3/4 视图，建筑包含正立面 + 侧立面 + 等轴 3/4 鸟瞰。
-2. **Step 2 · 成年英雄比例与面部扬长避短铁律（严防大头娃娃）**：
+2. **成年人物比例与面部表现**：
    * 所有写实历史人形单位必须严格采用 **`1:6.8 – 1:7.4` 真实成年英雄头身比**（**严禁**旧版 `1:4.5–1:5.5` Q 版大头骨架）；
    * 作战兵种优先采用**闭面盔 / 护面鼻甲 / 护颊锁甲领 / 深阴影兜帽 / 沙漠面巾 / 浓须**扬长避短，平民单位采用干净柔和的面部块面 + 帽檐/头巾投影，**严禁**堆出突兀几何眼球与僵硬五官；
    * 单位关节必须采用柔和蒙皮（Smooth Skinning）与 Blender 5.x Slotted Actions 兼容关键帧（参考 `m15_humanoid_craft.py` / `m15_humanoid_motion.py`）。
-3. **Step 3 · 审片卡肉眼双图对照验收**：
-   * 使用 `pnpm assets:build --only <ids> --skip-previews` 增量构建（内置文件锁与 `manifest.json` 原子合并，多线并行安全）；
-   * 使用 `pnpm assets:inspect --id <id>` 输出三视图 + 轮廓 + 蓝红阵营色 + 实机等距镜头审片卡，肉眼对照 2D 设计稿迭代至达标。
-4. **Step 4 · 合同门禁与源码洁净**：
-   * 运行 `pnpm assets:validate` 保证全库 **100% PASS**；
-   * 新增 Blender 脚本原则上控制单文件 `≤ 750` 行（触达 `800` 行红线须拆分共享部件库模块）。
+3. **对照审片**：按 ID 增量构建。支持审片卡的模型可用 `pnpm assets:inspect --id <id>` 对照设计稿、轮廓和蓝红队色。再按[桌面增量流程](#桌面版增量出片2026-12-12)核对实际运行副本和连续动作。
+4. **交付**：跑完整资产校验，检查发布清单与受跟踪文件。脚本按[仓库源码规范](../AGENTS.md#23-资产与可维护性)组织，重复构件优先复用。
 
 ---
 
