@@ -221,8 +221,16 @@ pub(super) struct Corpse {
 const LIE: f32 = 8.0;
 const SINK: f32 = 3.0;
 
-pub(super) fn sink_corpses(mut commands: Commands, time: Res<Time>, mut corpses: Query<(Entity, &Corpse, &mut Transform)>) {
-    let now = time.elapsed_secs();
+pub(super) fn sink_corpses(
+    mut commands: Commands,
+    time: Res<Time>,
+    playback: Res<crate::vat::Playback>,
+    mut corpses: Query<(Entity, &Corpse, &mut Transform)>,
+) {
+    if playback.paused() {
+        return;
+    }
+    let now = playback.elapsed(time.elapsed()).as_secs_f32();
     for (entity, corpse, mut transform) in &mut corpses {
         let t = (now - corpse.since - LIE) / SINK;
         if t >= 1.0 {

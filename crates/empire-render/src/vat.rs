@@ -18,7 +18,9 @@ use bevy::render::render_resource::{AsBindGroup, RenderPipelineDescriptor, Shade
 use bevy::shader::{ShaderRef, load_shader_library};
 
 mod clock;
+mod playback;
 pub use clock::{retag, vat_tag};
+pub(crate) use playback::Playback;
 
 pub type VatMaterial = ExtendedMaterial<StandardMaterial, VatExtension>;
 
@@ -49,6 +51,8 @@ pub struct VatParams {
     pub clips: [Vec4; MAX_CLIPS],
     /// Linear team colours, picked by the tag's team bits where `COLOR_0.r` marks a team triangle.
     pub teams: [Vec4; MAX_TEAMS],
+    /// x holds the pose; y is its position or the running clock's phase shift.
+    pub playback: Vec2,
 }
 
 #[derive(Asset, AsBindGroup, Reflect, Debug, Clone)]
@@ -141,6 +145,7 @@ impl VatBake {
                 dress: Vec4::ZERO,
                 clips,
                 teams: [Vec4::ZERO; MAX_TEAMS],
+                playback: Vec2::ZERO,
             },
             clip_names,
             primitives,
@@ -166,9 +171,11 @@ impl Plugin for VatPlugin {
         embedded_asset!(app, "vat.wesl");
         embedded_asset!(app, "vat_prepass.wesl");
         embedded_asset!(app, "rim.wesl");
-        // Animation time is read from Bevy's globals in the shaders. Never write it into the material:
-        // a modified material re-specializes every mesh using it (~5 us per unit per frame at 2000 units).
-        app.add_plugins(MaterialPlugin::<VatMaterial>::default());
+        // Keep the per-frame clock in Bevy globals. A material edit re-specializes
+        // every mesh using it, so only pause/resume edges change the clock mapping.
+        app.add_plugins(MaterialPlugin::<VatMaterial>::default())
+            .init_resource::<Playback>()
+            .add_systems(PostUpdate, playback::synchronize);
     }
 }
 

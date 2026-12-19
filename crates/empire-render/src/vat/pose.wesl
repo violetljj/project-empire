@@ -13,6 +13,7 @@ struct VatParams {
     // First frame, frame count, seconds, 0 for one-shots or 1 + cadence range.
     clips: array<vec4<f32>, 8>,
     teams: array<vec4<f32>, 8>,
+    playback: vec2<f32>,
 }
 
 @group(constants::MATERIAL_BIND_GROUP) @binding(100) var<uniform> vat: VatParams;
@@ -122,7 +123,10 @@ fn clip_pose(id: u32, rest: vec3<f32>, index: u32, phase: f32) -> Pose {
     return pose;
 }
 
-fn sample_pose(vertex: Vertex, tag: u32, time: f32) -> Pose {
+fn sample_pose(vertex: Vertex, tag: u32, wall: f32) -> Pose {
+    // CPU clip transitions and both drawing passes share one action clock.
+    let raw = select(wall, 0.0, vat.playback.x > 0.5) + vat.playback.y;
+    let time = select(raw, raw + WRAP, raw < 0.0);
     let index = min(tag & 7u, vat.clip_count - 1u);
     let clip = vat.clips[index];
     let duration = max(clip.z, 0.0001);

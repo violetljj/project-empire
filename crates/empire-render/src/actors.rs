@@ -484,15 +484,20 @@ fn sync_actors(
     mut tags: Query<&mut MeshTag>,
     mut bundles: Query<&mut Transform, (With<BundleMotion>, Without<Actor>)>,
     time: Res<Time>,
+    mut playback: ResMut<vat::Playback>,
     mut canopy: Option<ResMut<Canopy>>,
     interiors: Query<&CanopyInterior>,
     placeholders: Option<Res<PlaceholderKit>>,
 ) {
-    let clock = time.elapsed_secs_wrapped();
-    let now_s = time.elapsed_secs();
     let (Some(runtime), Some(field), Some(kit)) = (runtime, field, kit) else { return };
     let sample = runtime.sample_view();
     let (previous, current) = (&sample.previous, &sample.current);
+    if playback.paused() != current.paused {
+        playback.switch(time.elapsed());
+    }
+    let action = playback.elapsed(time.elapsed());
+    let clock = action.as_secs_f64().rem_euclid(time.wrap_period().as_secs_f64()) as f32;
+    let now_s = action.as_secs_f32();
     let models = &current.model_ids;
     let context = empire_host::input::BattlefieldContext::default();
     let frame = empire_host::input::frame::Frame::new(current, &context);
@@ -557,7 +562,7 @@ fn sync_actors(
                 continue;
             }
             if e.hp_permille < mark.hp {
-                mark.hurt_at = now_s;
+                mark.hurt_at = time.elapsed_secs();
             }
             mark.hp = e.hp_permille;
             if !actor.unit {
