@@ -10,7 +10,7 @@ pub use empire_contracts::generated::{
 use empire_contracts::{
     generated::{
         AgeDef, CivilizationDef, DesktopCampState, DesktopDelegation, DesktopEntityActivity,
-        DesktopHudMechanics, DesktopHudNotice, DesktopHudSaveSlot, HegemonyProgress,
+        DesktopHudMechanics, DesktopHudNotice, DesktopHudSaveSlot, HegemonyProgress, MarketPrices,
         ProjectileRenderState, RegionView, ResourceBundle, ResourceType, SimCommand, SimEvent,
         TechDef, Vec2i,
     },
@@ -164,6 +164,10 @@ pub struct WorldView {
     pub camps: BTreeMap<u32, DesktopCampState>,
     pub unpack_sites: BTreeMap<u32, Vec<Vec2i>>,
     pub packable_building_ids: Arc<[String]>,
+    /// Gold per 100 units: ask and net bid for this seat, when a market is open.
+    pub market_quotes: Option<(MarketPrices, MarketPrices)>,
+    /// Only this seat's own agreements, never the truces between other rulers.
+    pub truce_ends: BTreeMap<i32, i32>,
     pub slaughter_choices: BTreeMap<u32, Vec<i32>>,
     pub mechanics: Option<DesktopHudMechanics>,
     pub delegation: Option<DesktopDelegation>,

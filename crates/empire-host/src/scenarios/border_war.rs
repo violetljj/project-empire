@@ -211,6 +211,100 @@ mod tests {
     };
 
     #[test]
+    fn truce_expiry_allows_but_does_not_order_a_new_war() {
+        use crate::hud::{CancelGate, HudAction};
+        use empire_contracts::generated::DesktopHudActionRequest;
+        let (registry, mut config) = blackwood::opening(blackwood::TEST_REGISTRY).unwrap();
+        config.diplomacy_locked = Some(false);
+        config.ruleset = Some(RulesetId::DesktopV1);
+        config.map = field(config.seed);
+        for seat in &mut config.players {
+            seat.is_ai = false;
+            seat.ai_difficulty = None;
+        }
+        let mut engine = Engine::new_live(Arc::new(registry), config).unwrap();
+        for (us, them) in [(0, 1), (1, 0)] {
+            let p = engine.world_mut().players.get_mut(&us).unwrap();
+            p.diplomacy.insert(them, DiplomaticStance::Neutral);
+            p.truces.insert(them, 2);
+        }
+        let mut runner = EngineRunner::new(engine, 0);
+        let mut frame = WorldView::default();
+        let request = DesktopHudActionRequest {
+            action_id: "terms/1/declare".into(),
+            slot: None,
+            name: None,
+        };
+        let read = |f: &WorldView| HudState::for_frame(f, &[], None).unwrap();
+        let mut gate = CancelGate::default();
+        runner.tick(&[]);
+        frame.tick = runner.engine().world().tick;
+        runner.write_view(&mut frame);
+        let protected = read(&frame);
+        assert!(
+            protected
+                .payload()
+                .actions
+                .iter()
+                .any(|a| a.id == request.action_id && !a.enabled && a.label == "停战至 00:01")
+        );
+        assert!(protected.resolve(&request, &mut gate).is_none());
+        runner.tick(&[]);
+        frame.tick = runner.engine().world().tick;
+        runner.write_view(&mut frame);
+        assert!(frame.truce_ends.is_empty());
+        assert_eq!(
+            runner.engine().world().players[&0].stance(1),
+            DiplomaticStance::Neutral
+        );
+        for scenario in 0..5 {
+            let mut denied = frame.clone();
+            let p = Arc::make_mut(denied.player_view.as_mut().unwrap());
+            let seat = p
+                .other_players
+                .iter_mut()
+                .find(|r| r.player_id == 1)
+                .unwrap();
+            match scenario {
+                0 => p.diplomacy_locked = true,
+                1 => p.overlord_id = Some(1),
+                2 => seat.overlord_id = Some(0),
+                3 => seat.our_stance = DiplomaticStance::Ally,
+                _ => p.treaty_remaining_ticks = 8,
+            }
+            assert!(read(&denied).resolve(&request, &mut gate).is_none());
+        }
+        let ready = read(&frame);
+        let Some(HudAction::Command(
+            order @ SimCommand::SetDiplomacy {
+                player_id: 0,
+                target_player_id: 1,
+                stance: DiplomaticStance::Enemy,
+                ..
+            },
+        )) = ready.resolve(&request, &mut gate)
+        else {
+            panic!("missing war order")
+        };
+        runner.tick(std::slice::from_ref(order));
+        frame.tick = runner.engine().world().tick;
+        runner.write_view(&mut frame);
+        assert_eq!(
+            runner.engine().world().players[&0].stance(1),
+            DiplomaticStance::Enemy
+        );
+        let battle = read(&frame);
+        assert!(battle.resolve(&request, &mut gate).is_none());
+        assert!(
+            battle
+                .payload()
+                .actions
+                .iter()
+                .any(|a| a.id == "terms/1/peace")
+        );
+    }
+
+    #[test]
     fn border_war_cedes_named_region_and_replays_twice() {
         fn crossing(world: &empire_sim::engine::World) -> (Option<i32>, Option<i32>) {
             let region = world

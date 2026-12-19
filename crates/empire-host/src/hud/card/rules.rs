@@ -44,6 +44,9 @@ impl CommandCard<'_> {
                 );
             }
         }
+        if !view.diplomacy_locked && view.overlord_id.is_none() {
+            self.declarations();
+        }
         for rival in view.other_players.iter().filter(|r| {
             !r.defeated
                 && r.player_id != player_id
@@ -83,6 +86,51 @@ impl CommandCard<'_> {
                     }),
                 );
             }
+        }
+    }
+
+    /// Expiry removes the protection; it does not itself start another war.
+    /// Only offer war against an independent, peaceful rival, never an ally.
+    fn declarations(&mut self) {
+        use empire_contracts::generated::SIM_TPS;
+
+        let view = self.view;
+        for rival in view.other_players.iter().filter(|r| {
+            r.player_id != view.player_id
+                && !r.defeated
+                && r.overlord_id.is_none()
+                && r.our_stance == DiplomaticStance::Neutral
+                && r.their_stance != DiplomaticStance::Enemy
+                && !view.allied_player_ids.contains(&r.player_id)
+        }) {
+            let target = rival.player_id;
+            let active = rival.has_truce || view.treaty_remaining_ticks > 0;
+            let label = if active {
+                let until = self
+                    .frame
+                    .truce_ends
+                    .get(&target)
+                    .copied()
+                    .unwrap_or(0)
+                    .max(view.tick as i32 + view.treaty_remaining_ticks);
+                let seconds = (until as u32).div_ceil(SIM_TPS);
+                format!("停战至 {:02}:{:02}", seconds / 60, seconds % 60)
+            } else {
+                format!("向{}宣战", self.seat_label(target))
+            };
+            self.offer(
+                format!("terms/{target}/declare"),
+                Kind::Terms,
+                label,
+                !active,
+                None,
+                HudAction::Command(SimCommand::SetDiplomacy {
+                    player_id: view.player_id,
+                    target_player_id: target,
+                    stance: DiplomaticStance::Enemy,
+                    queued: None,
+                }),
+            );
         }
     }
 

@@ -41,8 +41,7 @@ pub use season_world::seasonal_movement_pct;
 pub use seasons::{SeasonClock, SeasonTransition};
 pub use shelter::{ShelterWatch, hash_auto_shelter, note_shelter_hit};
 pub use system::EconomySystem;
-pub(crate) use trade::is_trade_origin;
-pub use trade::is_trade_post;
+pub use trade::{is_trade_origin, is_trade_post, market_quotes};
 pub use walls::{
     Battlement, BattlementUnit, assign_battlements, has_battlements, is_inside_garrison,
 };

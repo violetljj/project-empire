@@ -266,23 +266,22 @@ pub fn market_fee(world: &World, player: &Player) -> Option<i32> {
                 .iter()
                 .any(|tag| tag == "market")
     });
-    if !has_market {
-        return None;
-    }
+    has_market.then(|| market_fee_percent(world, player))
+}
+
+pub(crate) fn market_fee_percent(world: &World, player: &Player) -> i32 {
     let civ = world.table_row("civilizations", &player.civ_id);
     let techs = player
         .researched_tech_ids
         .iter()
         .filter_map(|id| world.table_row("techs", id));
-    Some(
-        civ.into_iter()
-            .chain(techs)
-            .filter_map(|def| def["hooks"].as_array())
-            .flatten()
-            .filter_map(|hook| hook["params"]["marketFeePercent"].as_i64())
-            .filter(|&fee| fee >= 0)
-            .fold(20, |fee, discount| fee.min(discount)) as i32,
-    )
+    civ.into_iter()
+        .chain(techs)
+        .filter_map(|def| def["hooks"].as_array())
+        .flatten()
+        .filter_map(|hook| hook["params"]["marketFeePercent"].as_i64())
+        .filter(|&fee| fee >= 0)
+        .fold(20, |fee, discount| fee.min(discount)) as i32
 }
 
 pub(super) fn expire_flares(world: &mut World) {

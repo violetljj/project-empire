@@ -124,3 +124,33 @@ fn a_waystation_is_not_an_origin_and_short_routes_stay_illegal() {
         .collect();
     assert_eq!(destinations, [market]);
 }
+
+#[test]
+fn a_captured_waystation_does_not_unlock_direct_resource_exchange() {
+    let mut engine = scene();
+    let w = engine.world_mut();
+    add(w, "trade_waystation", 0, 17, 6);
+    add(w, "market", 1, 3, 13);
+    w.players.get_mut(&0).unwrap().resources.gold = 1_000;
+    let buy = |w: &mut World| {
+        market_trade(
+            w,
+            0,
+            ResourceType::Stone,
+            SimCommandMarketTradeAction::Buy,
+            100,
+        )
+    };
+    let initial = w.players[&0].resources.clone();
+    let prices = w.market_prices.clone();
+    assert!(market_quotes(w, 0).is_none());
+    buy(w);
+    assert_eq!(w.players[&0].resources, initial);
+    assert_eq!(w.market_prices, prices);
+    add(w, "market", 0, 2, 3);
+    let (ask, _) = market_quotes(w, 0).unwrap();
+    assert_eq!(w.market_prices, prices);
+    buy(w);
+    assert_eq!(w.players[&0].resources.stone, initial.stone + 100);
+    assert_eq!(w.players[&0].resources.gold, initial.gold - ask.stone);
+}
