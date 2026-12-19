@@ -1,231 +1,300 @@
-"""Blackwood: staggered limestone beds and a sheared, gold-bearing outcrop.
-
-The lode cuts through the host mesh, folds over both exposed ends and pinches
-out along strike. The smallest inclusions are facets, never loose gold balls.
+"""Blackwood resources. Read the dark broken reef and the pale stepped
+quarry from any yaw. The ore is part of the host mesh, not an overlay.
 """
-
 from math import cos, sin, tau
 from random import Random
 
 import numpy as np
 
-from foliage import image_texture
 from mesh import UV_SURFACE, material, mesh, plain
+from foliage import image_texture
+from material_library import channels
 
 
-def lode_material(name, pigment, rough, metal):
-    # Small, continuous changes in the metallic matrix. The pattern is periodic
-    # across UV boundaries and the grains are broad enough to survive mipmapping.
-    a, b = np.meshgrid(np.arange(192)*tau/192, np.arange(192)*tau/192)
-    fold = a + .22*np.sin(4*b + 3*a) + .06*np.cos(7*b - 9*a)
-    chips = np.cos(25*fold + 6*b) + .6*np.sin(46*b - 31*fold)
-    vein = np.sin(6*fold + 12*b) + .54*np.cos(14*a - 6*b) + .24*chips
-    light = np.clip(.83 + .13*chips + .16*vein, .49, 1.24)
-    feldspar = np.clip((vein + 1.55)*5,0,1)[...,None]
-    pixels = np.ones((192,192,4),np.float32)
-    pixels[...,:3] = (light[...,None]*np.array(pigment)*feldspar
-                       + (1-feldspar)*np.array((.285,.171,.058)))
-    surface = plain(name, pigment, rough, metal)
+def country_rock(gold):
+    # The former limestone scan contains ashlar mortar lines. Use only raw
+    # rock scans here: crushed dark slate and sun-bleached fractured stone.
+    stone = material("terrain_north_rock" if gold else "terrain_mediterranean_rock")
+    for node in stone.node_tree.nodes:
+        if node.type != "TEX_IMAGE":
+            continue
+        image = node.image
+        image.scale(640, 640)
+        if image.colorspace_settings.name == "sRGB":
+            pixels = np.empty((640, 640, 4), np.float32)
+            image.pixels.foreach_get(pixels.ravel())
+            # Keep the stone distinct from warm soil even in late sunlight.
+            pixels[:, :, :3] *= (.73, .76, .81) if gold else (.78, .85, .95)
+            node.image = image_texture("Country rock" if gold else "Limestone faces", pixels)
+    return stone
+
+
+def mineral(bright):
+    # The oxidised selvage and clean breaks share a continuous inclusion
+    # pattern. A broad fracture follows the bed, smaller flaws cross it.
+    rng = np.random.default_rng(932)
+    a, b = np.meshgrid(*(np.fft.fftfreq(160)*160,)*2)
+
+    def grain(scale, shear):
+        profile = np.exp(-(a*a+(b+shear*a)**2)/scale**2)
+        g = np.fft.ifft2(np.fft.fft2(rng.normal(size=a.shape))*profile).real
+        return (g-g.mean())/g.std()
+
+    chips = grain(46, -.66)
+    veins = grain(7, 1.18)+.67*grain(19, -.57)+.43*chips
+    light = np.clip(.98 + .093*chips + .075*veins, .48, 1.21)
+    matrix = np.clip((veins+(1.18 if bright else .16))*3, 0, 1)[..., None]
+    pigment = (1., .765, .26) if bright else (.79, .515, .161)
+    pixels = np.ones((160, 160, 4), np.float32)
+    pixels[..., :3] = light[..., None]*(np.array(pigment)*matrix + (1-matrix)*(.286, .261, .235))
+    name = "Native gold in quartz" if bright else "Iron-stained selvage"
+    surface = plain(name, pigment)
     tree = surface.node_tree
-    source = tree.nodes.new("ShaderNodeTexImage")
-    source.image = image_texture(name + " mineral grain", np.clip(pixels,0,1))
-    tree.links.new(source.outputs["Color"], tree.nodes["Principled BSDF"].inputs["Base Color"])
+    inputs = tree.nodes["Principled BSDF"].inputs
+
+    def source(label, rgba, colour):
+        texture = tree.nodes.new("ShaderNodeTexImage")
+        texture.image = image_texture(name+label, np.clip(rgba, 0, 1), color=colour)
+        return texture.outputs["Color"]
+
+    tree.links.new(source(" grain", pixels, True), inputs["Base Color"])
+    # Clean broken faces, dull oxidised margins, nonmetallic inclusions.
+    orm = np.ones_like(pixels)
+    orm[..., 1] = .78-(.33 if bright else .15)*matrix[..., 0]-.046*chips
+    orm[..., 2] = (.54 if bright else .24)*matrix[..., 0]
+    _, rough, metal = channels(tree, source(" finish", orm, False))
+    tree.links.new(rough, inputs["Roughness"])
+    tree.links.new(metal, inputs["Metallic"])
+    relief = .075*chips+.214*matrix[..., 0]
+    normal = np.ones_like(pixels)
+    for axis in range(2):
+        normal[..., 1-axis] = .5+.5*(np.roll(relief, 1, axis)-np.roll(relief, -1, axis))
+    unpack = tree.nodes.new("ShaderNodeNormalMap")
+    tree.links.new(source(" fracture", normal, False), unpack.inputs["Color"])
+    tree.links.new(unpack.outputs["Normal"], inputs["Normal"])
     return surface
 
 
 class Bed:
-    def __init__(self, rng, limestone):
-        self.rng = rng
+    def __init__(self, seed):
+        self.rng = Random(seed)
         self.points, self.faces, self.strata = [], [], []
-        self.stone = material("stone_limestone" if limestone else "terrain_cliff")
+
+    def add(self, xyz):
+        self.points.append(xyz)
+        return len(self.points)-1
 
     def face(self, vertices, layer=0):
-        self.faces.append(vertices)
+        self.faces.append(tuple(vertices))
         self.strata.append(layer)
 
-    def bands(self, lower, upper, exposed=False, open_ends=False):
-        for i in range(len(lower)):
-            if open_ends and i in (len(lower)//2 - 1, len(lower) - 1):
-                continue
-            j = (i + 1) % len(lower)
-            a, b, c, d = lower[i], lower[j], upper[j], upper[i]
-            if exposed and self.rng.random() < .18:
-                self.face((a, b, c), 2)
-                self.face((a, c, d))
-            else:
-                self.face((a, b, c, d))
+    def bands(self, bottom, top):
+        for i, a in enumerate(bottom):
+            self.face((bottom[i-1], a, top[i], top[i-1]))
 
-    def outcrop(self, center, half_size, bearing, slope, lean, vein=0):
-        """Strike-aligned, chipped blocks. Both flanks share the same tilted bedding planes."""
+    def seam(self, start, field):
+        """Cut a pinching lode into the fractured faces of one mass.
+
+        Split each edge just once, including on the return faces. This gives
+        a continuous stone / oxide / metal boundary with no floating decals.
+        """
+        cuts = {}
+        bands = ((-1., 0), (-.69, 2), (.73, 1), (1., 2))
+        # Keep the cut away from existing corners. Sliver triangles can
+        # collapse when the exported positions are rounded to float32.
+        for i, value in field.items():
+            for d, _ in bands:
+                if abs(value-d) < .06:
+                    field[i] = d+(.06 if value > d else -.06)
+
+        def crossing(i, j, d):
+            key = (min(i, j), max(i, j), d)
+            if key not in cuts:
+                t = (d-field[i])/(field[j]-field[i])
+                a, b = self.points[i], self.points[j]
+                v = self.add(tuple(x+(y-x)*t for x, y in zip(a, b)))
+                field[v] = d
+                cuts[key] = v
+            return cuts[key]
+
+        def split(poly, d):
+            lo, hi = [], []
+            for p, j in enumerate(poly):
+                i = poly[p-1]
+                if (field[i] < d) != (field[j] < d):
+                    cut = crossing(i, j, d)
+                    lo.append(cut)
+                    hi.append(cut)
+                (lo if field[j] < d else hi).append(j)
+            return lo, hi
+
+        faces = self.faces[start:]
+        del self.faces[start:], self.strata[start:]
+        for poly in faces:
+            for i in range(2, len(poly)):
+                part = [poly[0], poly[i-1], poly[i]]
+                for d, layer in bands:
+                    if not part:
+                        break
+                    inside, part = split(part, d)
+                    if inside:
+                        self.face(inside, layer)
+                if part:
+                    self.face(part)
+
+    def reef(self, at, size, bearing, crest, lean, width=0, offset=-.026):
+        """Broad foot, sheared flank, undulating spine with one broken lip."""
         jitter = self.rng.uniform
-        cx, cy = center
-        rx, ry, height = half_size
+        start = len(self.faces)
+        rx, ry, height = size
         c, s = cos(bearing), sin(bearing)
+        field = {}
+        skew = jitter(-.35, .35)
+        phase = jitter(-2., 2.)
 
-        def point(x, y, z):
-            u = rx * (x + lean * z)
-            v = ry * (y - .12 * z)
-            self.points.append((cx + c*u - s*v, cy + s*u + c*v, height * z))
-            return len(self.points)-1
+        def vertex(x, y, h):
+            u, v = rx*(x+lean*h), ry*(y-.13*h)
+            a, b = at[0]+c*u-s*v, at[1]+s*u+c*v
+            i = self.add((a, b, height*h))
+            if width:
+                fault = .21*sin(5*x+2*h+phase) + .15*sin(14*h+x+phase)
+                span = width*(1+.59*cos(7*x+phase-6*h)+jitter(-.22, .22))
+                field[i] = (y+skew*x-offset+fault+jitter(-.16, .16))/span
+            return i
 
-        # Vary the outer contour independently of the lode's kinks and breadth.
-        profile = [(-1., .53), (-.73, .87), (-.23, 1.), (.16, .98), (.68, .86), (1., .49)]
-        outline = []
-        for sign in (-1, 1):
-            for x, width in (profile if sign == -1 else reversed(profile)):
-                u, v = x + jitter(-.08, .08), sign * width * jitter(.78, 1.10)
-                outline.append((u, v, 1 + slope * u + .09 * v + jitter(-.08, .08)))
-        # Lower ledge, chipped fissure, upper ledge and narrow bevel at the summit.
-        rings = []
-        for r, t in ((.96, 0), (1.08, .22), (1., .49), (.94, .54), (.98, .59),
-                     (.87, .89), (.76, 1.)):
-            ring = []
-            for x, y, z in outline:
-                flare = r + jitter(-.033, .033)
-                ring.append(point(x * flare, y * flare, z * (t + jitter(-.014, .014) if t else 0)))
-            if not rings:
-                self.face(tuple(reversed(ring)))
-            else:
-                self.bands(rings[-1], ring, exposed=bool(vein) and t == .54,
-                           open_ends=bool(vein) and len(rings) >= 4)
-            rings.append(ring)
-
-        top = rings[-1]
-        if not vein:
-            for i in range(5):
-                self.face((top[i], top[i+1], top[-2-i], top[-1-i]))
-            return
-
-        # Replace the two terminal walls by split faces, leaving a continuous
-        # manifold between the end grain and the opening across the top.
-        split = [(-.09, .07), (.17, .21), (-.12, .065), (-.16, .17), (.15, .15), (.02, .06)]
-        crown = []
-        bend = self.rng.choice((-1, 1))
-        for i, (center_y, width) in enumerate(split):
-            x, _, h0 = outline[i]
-            x1, _, h1 = outline[-1-i]
-            u = (x + x1) * .38
-            z = (h0 + h1) * .5 + jitter(-.022, .067)
-            center_y = center_y*bend + jitter(-.1,.11)
-            lower = center_y - width * vein * jitter(.6,1.25)
-            upper = center_y + width * vein * jitter(.7,1.24)
-            crown.append((top[i], point(u, lower, z), point(u, center_y, z + jitter(.008, .036)),
-                          point(u, upper, z + jitter(-.016, .016)), top[-1-i]))
-        for i, (left, right) in enumerate(zip(crown, crown[1:])):
-            for edge in range(4):
-                a,b,d,e = left[edge], right[edge], left[edge+1], right[edge+1]
-                if edge in (1, 2):
-                    self.face((a,b,e), 1 if (i + edge) % 4 else 0)
-                    self.face((a,e,d), 1 if (i + edge) % 3 else 2)
-                else:
-                    if (i,edge) in ((1,0),(3,3)):
-                        # A thin splinter branches out into the adjacent stone.
-                        def blend(p,q,t):
-                            return tuple(x + (y-x)*t for x,y in zip(p,q))
-                        if edge == 3:
-                            a,b,d,e = d,e,a,b
-                        near = blend(self.points[d],self.points[e],.34)
-                        far = blend(self.points[a],self.points[b],.67)
-                        tip = len(self.points)
-                        self.points.append(blend(near,far,.71))
-                        self.face((a,b,tip))
-                        self.face((b,e,tip))
-                        self.face((e,d,tip), 2)
-                        self.face((d,a,tip))
-                    else:
-                        self.face((a,b,e,d))
-
-        for i, sign in ((0, -1), (5, 1)):
-            last = crown[i]
-            for k in (5, 4, 3):
-                ring = rings[k]
-                if k == 3:
-                    self.face((ring[i], ring[-1-i], *reversed(last)))
-                    continue
-                a,b = self.points[ring[i]], self.points[ring[-1-i]]
-                center = jitter(.36, .62)
-                width = (.19 if k == 5 else .056) * vein
-                row = [ring[i]]
-                for t in (center-width, center, center+width):
-                    self.points.append(tuple(lo + (hi-lo)*t for lo, hi in zip(a,b)))
-                    row.append(len(self.points)-1)
-                row.append(ring[-1-i])
-                for edge in range(4):
-                    color = (1 if (k+edge+sign)%3 else 2) if edge in (1,2) else 0
-                    self.face((row[edge], row[edge+1], last[edge+1], last[edge]), color)
-                last = row
-
-    def chip(self, center, radius, height, glitter=False):
-        """Three irregular fracture planes, set into the ground at the base."""
-        cx, cy = center
-        jitter = self.rng.uniform
-        n = self.rng.randint(4, 6)
-        turn = jitter(0, tau)
-        corners = []
-        for i in range(n):
-            a = tau*i/n + turn + jitter(-.18, .18)
-            corners.append((cos(a)*radius*jitter(.7, 1.3), sin(a)*radius*jitter(.45, .95)))
-        ring = None
-        for r,z in ((1,0),(.90,.62),(.54,1)):
+        stations = ((-.99, .48), (-.74, .90), (-.23, 1.), (.12, .87), (.53, .96), (1., .50))
+        profile = []
+        for side in (-1, 1):
+            for i in (range(6) if side < 0 else reversed(range(6))):
+                u, v = stations[i]
+                profile.append((u+jitter(-.054, .054), side*v*jitter(.83, 1.13),
+                                crest[i]*jitter(.79, .99)))
+        last = None
+        for radial, t in ((1.08, 0), (1.01, .34), (.87, .59), (.90, .67), (.78, .93), (.64, 1.)):
             row = []
-            for u,v in corners:
-                row.append(len(self.points))
-                self.points.append((cx+u*r+z*radius*.21,cy+v*r,z*height*jitter(.84,1.12)))
-            if ring is not None:
-                self.bands(ring, row)
+            for u, v, h in profile:
+                r = radial+jitter(-.043, .043)
+                row.append(vertex(u*r, v*r, h*(t+jitter(-.024, .024)) if t else 0.))
+            if last:
+                self.bands(last, row)
             else:
-                self.face(tuple(reversed(row)))
-            ring = row
-        self.face(tuple(ring), 2 if glitter else 0)
+                base = vertex(0., 0., 0.)
+            last = row
+        ridge = [vertex(.532*u, jitter(-.18, .15), h) for (u, _), h in zip(stations, crest)]
+        for i, p in enumerate(ridge):
+            if i:
+                self.face((last[i-1], last[i], p, ridge[i-1]))
+                self.face((ridge[i-1], p, last[-1-i], last[-i]))
+        self.face((last[-1], last[0], ridge[0]))
+        self.face((last[5], last[6], ridge[5]))
+        if width:
+            self.seam(start, field)
+        # Close the sole using the actual subdivided boundary of the flank.
+        # Running the four ore cuts under the rock wastes hundreds of faces.
+        for poly in self.faces[start:]:
+            for i, p in enumerate(poly):
+                q = poly[i-1]
+                if self.points[p][2] == self.points[q][2] == 0.:
+                    self.face((p, q, base))
+
+    def bench(self, at, size, height, bearing):
+        """Fractured limestone bench. All ledges share a shallow bedding dip."""
+        jitter = self.rng.uniform
+        c, s = cos(bearing), sin(bearing)
+        outline = ((-.91, -.54), (-.71, -.9), (.06, -1.), (.47, -.82), (.87, -.83), (1., -.22),
+                   (.89, .55), (.53, .97), (-.21, .87), (-.63, 1.), (-.96, .42), (-1., -.12))
+        corners = [(x*size[0]*jitter(.87, 1.07), y*size[1]*jitter(.87, 1.09),
+                    jitter(-.032, .021)) for x, y in outline]
+        last = None
+        cut = jitter(.45, .7)
+        for radial, t in ((1.13, 0), (1.11, cut-.12), (1.04, cut-.05), (.78, cut),
+                          (.86, cut+.065), (.82, .89), (.69, 1.)):
+            row = []
+            for u, v, chip in corners:
+                r = radial+jitter(-.042, .042)
+                x = at[0]+(c*u-s*v)*r
+                y = at[1]+(s*u+c*v)*r
+                z = (height+.104*x-.083*y+chip+jitter(-.009, .009))*t
+                row.append(self.add((x, y, z)))
+            if last:
+                self.bands(last, row)
+            else:
+                self.face(reversed(row))
+            last = row
+        center = self.add((*at, height+.104*at[0]-.083*at[1]+.012))
+        for i, p in enumerate(last):
+            self.face((last[i-1], p, center))
+
+    def scree(self, count, radius, gold):
+        jitter = self.rng.uniform
+        for i in range(count):
+            a = 2.39996*i
+            r = jitter(.75, 1.)
+            cx, cy = radius[0]*cos(a)*r, radius[1]*sin(a)*r
+            size = jitter(.053, .143)*(1.84-r)
+            height = size*(jitter(.57, 1.1) if gold else jitter(.32, .77))
+            sides = self.rng.randint(4, 6)
+            phase = jitter(0, tau)
+            corners = []
+            for j in range(sides):
+                theta = tau*j/sides+phase+jitter(-.16, .16)
+                corners.append((size*cos(theta)*jitter(.75, 1.24), size*sin(theta)*jitter(.49, .98)))
+            bottom = [self.add((cx+u, cy+v, 0.)) for u, v in corners]
+            # Pick one profile per chip even when a small spall can skip
+            # the intermediate ring. The other stones keep the same seed.
+            shoulder = [(cx+.84*u, cy+.82*v, height*jitter(.42, .74)) for u, v in corners]
+            cap = [self.add((cx+.49*u+.21*size, cy+.51*v, height*jitter(.86, 1.11))) for u, v in corners]
+            self.face(reversed(bottom))
+            if size > .082:
+                edge = [self.add(p) for p in shoulder]
+                self.bands(bottom, edge)
+                self.bands(edge, cap)
+            else:
+                self.bands(bottom, cap)
+            self.face(cap, 2 if gold and i in (3, 11, 17) else 0)
 
     def finish(self, name, gold):
-        obj = mesh(name, self.points, self.faces, self.stone, auto_uv=False)
+        obj = mesh(name, self.points, self.faces, country_rock(gold), auto_uv=False)
         if gold:
-            obj.data.materials.append(lode_material("Native gold lode faces", (1,.625,.127), .35, .56))
-            obj.data.materials.append(lode_material("Tarnished gold lode in contact rock", (.61,.327,.049), .58, .33))
-        # Keep seams out of flat bed faces and let erosion follow the grain.
+            obj.data.materials.append(mineral(True))
+            obj.data.materials.append(mineral(False))
+        # Box projection keeps the rock grain tied to the strata across facets.
         uv = obj.data.uv_layers.new(name=UV_SURFACE)
+        scale = 1.91 if gold else 1.15
         for face, layer in zip(obj.data.polygons, self.strata, strict=True):
             face.material_index = layer
             n = face.normal
             for index in face.loop_indices:
-                x,y,z = obj.data.vertices[obj.data.loops[index].vertex_index].co
+                x, y, z = obj.data.vertices[obj.data.loops[index].vertex_index].co
                 if abs(n.z) > .59:
-                    a,b = x,y
+                    a, b = x, y
                 else:
-                    a,b = (x if abs(n.y) > abs(n.x) else y),z
-                uv.data[index].uv = (a*.82 + .36, b*.82 + .16)
+                    a, b = (x if abs(n.y) > abs(n.x) else y), z
+                uv.data[index].uv = (a*scale+.36, b*scale+.16)
         obj.data.update()
 
 
 def gold_deposit():
-    bed = Bed(Random(8857), False)
-    bed.outcrop((-.14,.19), (.62,.285,.856), -.28, -.115, .09, 1.05)
-    bed.outcrop((-.45,-.065), (.315,.245,.69), -.52, .16, -.09, .77)
-    bed.outcrop((.414,.088), (.342,.281,.59), -.51, -.24, .07, .94)
-    bed.outcrop((.021,-.247), (.438,.266,.414), -.24, -.16, .08, 1.24)
-    bed.outcrop((.188,.436), (.365,.182,.328), -.07, -.25, .12)
-    bed.outcrop((-.52,-.33), (.213,.14,.23), -.54, .2, .28)
-    for i in range(29):
-        theta = i * 2.39996
-        length = bed.rng.uniform(.72,1)
-        a, b = cos(theta)*.817*length, sin(theta)*.628*length
-        size = bed.rng.uniform(.045, .15)*(1.92-length)
-        bed.chip((a,b),size,size*bed.rng.uniform(.56,1.53),i in (5,13,18))
-    bed.finish("Sheared reef • crooked gold lodes", True)
+    bed = Bed(8857)
+    bed.reef((-.11, .19), (.61, .34, .91), -.25, (.62, .95, .986, 1., .78, .54), .12, .253)
+    bed.reef((-.43, -.092), (.395, .24, .67), -.53, (.64, .84, .98, .84, .69, .45), -.08, .203)
+    bed.reef((.404, .074), (.374, .339, .60), -.43, (.75, .88, .99, .94, .79, .42), .06, .271)
+    bed.reef((.063, -.258), (.441, .231, .43), -.29, (.53, .66, .64, .93, 1., .91), -.08, .246)
+    # A low return shelf exposes a much narrower vein on the reverse slope.
+    bed.reef((-.013, .478), (.427, .214, .451), -.084, (.56, .61, .91, 1., .73, .49), -.16, .212, .27)
+    bed.reef((-.434, -.348), (.231, .162, .20), -.43, (.71, .83, 1., .89, .72, .51), .21)
+    bed.scree(36, (.92, .71), True)
+    bed.finish("Broken slate reef and native gold", True)
 
 
 def stone_deposit():
-    bed = Bed(Random(7753), True)
-    bed.outcrop((-.228,.171), (.321,.198,.61), .56, .16, -.028)
-    bed.outcrop((.134,.192), (.253,.196,.55), .69, -.22, -.15)
-    bed.outcrop((-.340,-.123), (.207,.172,.299), .26, .18, -.06)
-    bed.outcrop((.008,-.109), (.324,.179,.382), .53, .11, .045)
-    bed.outcrop((.353,-.014), (.194,.152,.31), .44, -.14, .17)
-    bed.outcrop((-.106,-.313), (.206,.125,.18), .71, .18, -.125)
-    for i in range(24):
-        angle = i * 2.39996
-        scale = bed.rng.uniform(.74, 1.0)
-        size = bed.rng.uniform(.038,.118)*(1.9-scale)
-        bed.chip((.59*scale*cos(angle),.528*scale*sin(angle)),size,size*bed.rng.uniform(.63,1.48))
-    bed.finish("Stratified pale limestone with loose spalls", False)
+    bed = Bed(7753)
+    bed.bench((-.158, .18), (.402, .229), .65, .341)
+    bed.bench((.236, .236), (.237, .236), .452, -.21)
+    bed.bench((-.293, -.09), (.267, .161), .448, .326)
+    bed.bench((.146, -.096), (.316, .162), .32, .157)
+    bed.bench((.43, .065), (.126, .251), .163, .245)
+    bed.bench((-.071, -.311), (.357, .136), .234, .198)
+    bed.bench((-.391, -.293), (.153, .119), .189, -.149)
+    bed.scree(30, (.659, .566), False)
+    bed.finish("Light limestone benches and fallen spalls", False)
