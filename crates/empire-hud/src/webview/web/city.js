@@ -18,11 +18,10 @@ const PRIORITY_ZH = { low: '靠后', normal: '普通', high: '优先' };
 const TIER_ZH = ['', '一级住宅', '二级住宅', '三级住宅'];
 const MAX_PIPS = 8;
 
-export function createCity({ hudIcon, esc, put, putHtml, send }) {
+export function createCity({ hudIcon, esc, put, putHtml, send, chooseAdvancement }) {
   const $ = id => document.getElementById(id);
 
   // ── Top bar: prosperity, with the residents' day in its tooltip ─────────────────────────────────
-  $('ico-prosperity').innerHTML = hudIcon('home');
   function renderProsperity(state) {
     const cell = $('res-prosperity').closest('.resource');
     cell.hidden = typeof state.prosperity !== 'number';
@@ -31,16 +30,16 @@ export function createCity({ hudIcon, esc, put, putHtml, send }) {
     put($('res-prosperity'), `${value}%`);
     cell.dataset.tone = value >= 70 ? 'high' : value >= 40 ? 'mid' : 'low';
     const c = state.residentCounts;
-    cell.title = c
-      ? `繁荣度 ${value}%：上工 ${c.working} · 搬运 ${c.hauling} · 待命 ${c.idle} · 征召 ${c.drafted} · 避难 ${c.sheltered}`
-      : `繁荣度 ${value}%`;
-    if (c && state.workforceTarget != null) {
-      const { people, full, atTarget } = housingStatus(state);
-      const hint = full ? '人口已满，暂停新增居民'
-        : atTarget ? '暂停新增居民，增开有效工位可提高目标'
-        : '迁入还需粮食、空床和可用人口名额';
-      cell.title += `\n居民 ${people} · 当前用工目标 ${state.workforceTarget} · ${hint}`;
-    }
+    const housing = c && state.workforceTarget != null ? housingStatus(state) : null;
+    const census = housing ? `居民 ${housing.people}　用工目标 ${state.workforceTarget}` : '';
+    put($('daily-city'), census);
+    const work = c ? [`上工 ${c.working}`, `搬运 ${c.hauling}`, `待命 ${c.idle}`] : [];
+    if (c?.drafted) work.push(`征召 ${c.drafted}`);
+    if (c?.sheltered) work.push(`避难 ${c.sheltered}`);
+    put($('daily-work'), work.join('　'));
+    put($('daily-needs'), !housing ? '' : housing.full ? '人口已满，暂停迁入'
+      : housing.atTarget ? '用工已满，增开工位可吸引居民'
+      : '迁入需要余粮、空床和人口名额');
   }
 
   // ── Advisor (browser advisor-guide.ts): what the city lacks, said as the next thing to do ──────
@@ -78,7 +77,7 @@ export function createCity({ hudIcon, esc, put, putHtml, send }) {
 
   // No blind purchases: a build order only starts placement. The age choice
   // and deputy sheet stay on the normal UI path, including their confirmations.
-  const openers = { chooser: '#command-grid [data-age-open]', ledger: '#age-line', deputy: '#deputy-chip' };
+  const openers = { ledger: '#age-line', deputy: '#deputy-chip' };
   let current;
   detail.addEventListener('click', e => {
     if (guide.hidden || detail.hidden) return;
@@ -88,6 +87,7 @@ export function createCity({ hudIcon, esc, put, putHtml, send }) {
     const { action, point, open } = current;
     if (action?.enabled && button.dataset.order === action.id) send({ type: 'action', actionId: action.id });
     else if (point) send({ type: 'jump', x: point[0], y: point[1] });
+    else if (open === 'chooser') chooseAdvancement();
     else if (open) document.querySelector(openers[open]).click();
   });
 

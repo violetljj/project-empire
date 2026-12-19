@@ -1,84 +1,102 @@
-/* Keep faction pigments on the insignia, not on the instruments. */
-:root {
-  --court-ink: #21232a; --court-accent: #d3aa6e; --court-light: #ffdf9f; --court-rgb: 211 170 110;
-  --edge-warm: #dce6f12b;
-  --satin: url("satin.svg");
-  --court-panel: radial-gradient(ellipse at 8% 0%,#92b3db14,transparent 65%),
-    linear-gradient(127deg,#111927d9,#060b15cd 68%,#050911b3);
-  --court-shadow: 0 12px 45px #04060a5c, inset 0 1px 0 #ecf3ff16;
+/* The gilt minute arc, its speed controls and the contest immediately below it. */
+.time-group {
+  grid-area: 1 / 4; position: relative; display: grid;
+  grid-template: 64px / 42px minmax(0, 1fr) 42px; align-items: center;
 }
-.court-seal { display: block; flex: none; pointer-events: none; }
-#viewport-root {
-  --font-sans: "Microsoft YaHei UI", "Microsoft YaHei", "PingFang SC", "Noto Sans SC", system-ui, sans-serif;
-  --font-display: var(--font-sans);
-  --figures: "Segoe UI", var(--font-sans);
-  --ui-ink: #f0f1f4; --ui-ink-2: #cdd0d6; --ui-ink-3: #b4bac4;
-  --ui-glass: var(--court-panel); --ui-preview-glass: var(--court-panel);
-  --ui-battle-glass: #191b21e8; --ui-page: var(--court-panel);
+.crown {
+  position: relative; display: grid; grid-area: 1 / 2; justify-items: center;
+  grid-template-rows: 30px 22px; align-items: center; align-self: start;
+  margin-top: 3px; isolation: isolate;
 }
-#top-bar #civ-crest-btn { position: relative; isolation: isolate; cursor: pointer; }
-#civ-crest-btn:disabled { cursor: default; }
-#civ-crest-btn::before {
-  content: ""; position: absolute; z-index: -1; inset: 0 4px 0 0;
-  background: radial-gradient(ellipse at left,#d9e6ff0d,transparent 75%);
+.minute-scale {
+  display: block; position: absolute; top: -3px; left: 50%; translate: -50% 0;
+  width: 240px; height: 77px; pointer-events: none; z-index: -1;
+  background: radial-gradient(ellipse 54% 83% at 50% 3%, rgb(var(--night-rgb) / .44) 32%, transparent);
+  filter: drop-shadow(0 1px 1px rgb(var(--night-rgb) / .92));
 }
-#civ-crest-slot { width: 34px; height: 34px; }
-#civ-crest-slot .court-seal {
-  width: 100%; height: 100%; filter: drop-shadow(0 2px 1px #0009);
+#match-clock {
+  font: 500 var(--fs-xl)/1 var(--font-dial); color: var(--ink); letter-spacing: .09em;
+  font-variant-numeric: tabular-nums lining-nums; text-indent: .09em;
 }
-#top-bar #civ-crest-btn:is(:hover, [aria-expanded=true]) #civ-crest-slot {
-  filter: brightness(1.16); transform: translateY(-1px);
-}
-#top-bar .realm-name strong { color: #f3f4f5; white-space: nowrap; letter-spacing: .12em; }
-#age-badge { color: #d0d4da; }
-#top-bar .speed-btn { font-size: 14px; color: #c9cdd4; }
-#top-bar .speed-btn.active { color: #fff; }
-#top-bar .bar-button[aria-expanded=true] { box-shadow: inset 0 -1px 0 white; }
-#hud :is(button, [role=button]):focus-visible { outline: 2px solid var(--court-accent); outline-offset: -2px; }
 @media (prefers-reduced-motion: no-preference) {
-  #civ-crest-slot { transition: transform .15s ease, filter .15s ease; }
+  :root:not([data-motion="reduced"]) .minute-scale.step {
+    & .needle { transition: transform .115s ease-out; }
+    & .sweep { transition: stroke-dashoffset .115s ease-out; }
+  }
 }
+#age-pips { display: none; }
+#age-line.has-progress { position: relative; }
+#age-line.has-progress::after {
+  content: ""; position: absolute; bottom: 0; left: 50%; translate: -50% 0;
+  width: 52px; height: 2px; background: linear-gradient(to right, var(--gold) calc(100% * var(--age-progress)), var(--line) 0);
+}
+#age-line { height: 24px; padding-inline: 8px; }
+#age-line:disabled { color: var(--ink); }
+#age-line:is([aria-expanded=true],.ready) { color: var(--gold); }
+#age-badge { line-height: 20px; letter-spacing: .12em; text-indent: .12em; font-weight: 500; }
+.speed-group { display: contents; }
+.speed-btn { height: 36px; width: 42px; color: var(--muted); font: 600 var(--fs-md)/1 var(--font-number); }
+.speed-btn.active { color: var(--ink); }
+.speed-btn:is(:hover,:focus-visible) { color: var(--gold); }
+.speed-btn[data-speed="0"] { grid-area: 1 / 1; }
+.speed-btn[data-speed="0"] .hud-svg { width: 18px; height: 18px; }
+.speed-btn[data-speed="0"].active { color: var(--gold); }
+.speed-rates {
+  position: relative; grid-area: 1 / 3; display: grid; width: 42px; height: 36px;
+  grid-template-columns: 42px 42px; align-self: start; margin-top: 14px;
+}
+.speed-rates:not(:has([data-anchor])) .active, .speed-rates [data-anchor] {
+  order: -1; grid-column: 1 / -1;
+}
+.speed-rates:not(:hover,:has(:focus-visible)) .speed-btn:not(.active) {
+  width: 0; height: 0; overflow: hidden; opacity: 0; pointer-events: none;
+}
+/* Open away from both the stock figures and the clock's victory notice. */
+.speed-rates:is(:hover,:has(:focus-visible)) {
+  grid-template-columns: repeat(3,42px); width: 126px; height: 108px;
+  pointer-events: none; z-index: 5;
+}
+.speed-rates:is(:hover,:has(:focus-visible))::before {
+  content: ""; position: absolute; inset: 12px -58px -42px -25px; pointer-events: none;
+  background: var(--falloff); z-index: -1;
+}
+.speed-rates:is(:hover,:has(:focus-visible))::after {
+  content: ""; grid-area: 2 / 1 / 4 / 2; height: 23px; pointer-events: auto;
+}
+.speed-rates:is(:hover,:has(:focus-visible)) > .speed-btn { pointer-events: auto; }
+.speed-rates:is(:hover,:has(:focus-visible)) > .active { color: var(--gold); }
 
-/* Brief, click-through / no modal, no second live report, no repeat on the same age. */
+#victory-countdown {
+  position: absolute; top: 78px; left: 50%; translate: -50% 0; z-index: 15;
+  display: flex; align-items: center; gap: 9px; height: 35px;
+  white-space: nowrap; letter-spacing: .02em; padding-inline: 6px;
+}
+#victory-countdown:is(:hover,:focus-visible)::after {
+  content: ""; position: absolute; left: -24px; right: -24px; bottom: 0;
+  height: 1px; pointer-events: none; background: var(--hairline);
+}
+#victory-countdown .court-seal { display: block; width: 24px; height: 24px; filter: var(--shadow-icon); }
+#victory-objective { font-weight: 500; }
+#victory-countdown small { color: var(--muted); }
+#victory-countdown .also-running { display: none; }
+#victory-countdown:is(:hover,:focus-visible) .also-running {
+  display: inline; position: absolute; top: 100%; left: 50%; translate: -50% 0; line-height: 26px;
+}
+#victory-countdown .missing-watch { color: var(--alert); }
+#victory-countdown:is(:hover,:focus-visible) small { color: inherit; }
+#victory-countdown time { font-size: var(--fs-lg); color: var(--gold); font-weight: 600; }
+#victory-countdown[data-tone=enemy] time { color: var(--alert); }
+#victory-countdown[data-urgent=true][data-tone=enemy] time { color: var(--danger); }
 #age-proclamation {
-  position: absolute; inset: calc(var(--bar-h) + 14px) auto auto 50%; translate: -50%;
-  z-index: 8; pointer-events: none; isolation: isolate; display: flex; align-items: center;
-  justify-content: center; gap: 17px; width: min(432px, 70vw); height: 78px;
-  background: linear-gradient(90deg, transparent, #0b0c10eb 23%, #151417f0 50%, #0b0c10eb 77%, transparent);
-  text-shadow: 0 2px 4px #0009; animation: decree-fade 2.56s both;
+  position: absolute; top: 143px; left: 50%; translate: -50% 0; z-index: 10;
+  display: flex; gap: 16px; align-items: center; pointer-events: none;
+  animation: proclaim 2.6s both;
 }
-#age-proclamation[hidden] { display: none; }
-#hud:has(#victory-countdown:not([hidden])) #age-proclamation { top: var(--autopilot-top); }
-#hud:has(#toast-banner:not(.hidden)) #age-proclamation { margin-top: 38px; }
-#age-proclamation :is(div,span) { pointer-events: none; }
-#age-proclamation::before, #age-proclamation::after {
-  content: ""; position: absolute; inset: 0 0 auto; height: 1px;
-  background: linear-gradient(90deg, transparent, #c69d61 28%, var(--court-light), #c69d61 72%, transparent);
-}
-#age-proclamation::after { top: auto; bottom: 0; }
-#age-proclamation div { display: grid; gap: 5px; text-align: center; }
-#age-proclamation strong { font: 600 26px/1.1 var(--font-display); color: var(--court-light); letter-spacing: .17em; }
-#age-proclamation small { font: 500 12px/1.3 var(--font-sans); color: #f5e8d0; letter-spacing: .24em; }
-#age-proclamation .court-seal { filter: drop-shadow(0 3px 3px #0008); }
-@keyframes decree-fade { 0%, 100% { opacity: 0; } 11%, 82% { opacity: 1; } }
-@media (prefers-reduced-motion: no-preference) {
-  :root:not([data-motion=reduced]) #age-proclamation :is(div,span) { animation: decree-set .42s cubic-bezier(.17,.68,.32,1) both; }
-  :root:not([data-motion=reduced]) #age-proclamation::before,
-  :root:not([data-motion=reduced]) #age-proclamation::after { animation: decree-rule .56s ease-out both; }
-}
-@keyframes decree-set { from { transform: translateY(-6px); } to { transform: translateY(0); } }
-@keyframes decree-rule { from { transform: scaleX(.28); } to { transform: scaleX(1); } }
-
-/* Keep the rotated canvas and its local hit space together. */
-@media (min-width: 821px) {
-  #minimap-panel .map-caption { justify-content: center; gap: 10px; margin-bottom: 6px; }
-  .map-caption #map-name {
-    flex: 0 1 auto; color: #f0f1f4; font: 500 14px/1.3 var(--font-sans); letter-spacing: .1em;
-    margin: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis;
-  }
-  #minimap-canvas {
-    border-radius: 0; box-shadow: 0 0 0 1px #c2c8d240, 0 6px 30px #070a10a6;
-  }
-  #btn-center-tc { width: 30px; height: 30px; background: #14161d99; border: none; }
-  #btn-center-tc:hover { background: var(--court-ink); border-color: var(--court-light); }
+#age-proclamation::before { content: ""; position: absolute; inset: -35px -130px; z-index: -1; background: var(--falloff); }
+#age-proclamation strong { display: block; font-size: var(--fs-xl); letter-spacing: .08em; }
+#age-proclamation small { color: var(--gold); }
+@keyframes proclaim {
+  from { opacity: 0; transform: translateY(-6px); }
+  12%,82% { opacity: 1; transform: none; }
+  to { opacity: 0; }
 }

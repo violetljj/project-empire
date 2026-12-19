@@ -8,9 +8,27 @@ export function street(sites, state, esc) {
     const disabled = !action.enabled ? ' aria-disabled="true"' : '';
     const key = action.enabled && action.hotkey ? ` aria-keyshortcuts="${esc(action.hotkey)}"` : '';
     return `<button type="button" class="build-site" data-id="${esc(action.id)}" aria-label="${esc(action.label)}"${key}${disabled}>` +
-      facade(action.id.slice(6), state.civId, state.age) + '</button>';
+      (facade(action.id.slice(6), state.civId, state.age) ?? facade('house', state.civId, state.age)) + '</button>';
   };
   return `<div class="cityline" data-age="${esc(state.age)}" style="--sites:${sites.length}">${sites.map(lot).join('')}</div>`;
+}
+
+// Quote against the same four stores and the same public threshold as
+// the ledger. An ally's race, a disabled action or a price we can't pay
+// must not make a harmless hover look like an imminent loss of progress.
+export function reserveWarning(action, state, count = 1) {
+  const goal = state.hegemony?.targets?.wealth;
+  if (!goal || !action.enabled || !action.cost || state.matchEnded ||
+      !state.hegemony.clocks?.some(c => c.relation === 'own' && c.economy > 0)) return '';
+  let after = 0;
+  for (const key of ['food', 'wood', 'gold', 'stone']) {
+    const have = Math.max(0, state.resources[key]);
+    const price = (action.cost[key] ?? 0) * count;
+    if (price > have) return '';
+    after += have - price;
+  }
+  if (after >= goal) return '';
+  return `<span class="reserve-risk">余 ${after.toLocaleString('zh-CN')} / ${goal.toLocaleString('zh-CN')} · 经济计时归零</span>`;
 }
 
 // Read the same per-civilization plan as placement. Do not offer a
@@ -50,9 +68,12 @@ export function createEstimate({ card, hudIcon, esc, refresh }) {
       const total = unit * count;
       costs.push({ total, icon: hudIcon(key, 'hud-svg cost-glyph'), label: cell.getAttribute('aria-label') });
       const remaining = resources[key] - total;
-      const label = remaining < 0 ? '差 ' + -remaining : '余 ' + remaining;
+      // A single preview only calls out a shortfall. Show projected
+      // balances when the player deliberately rolls up a larger order.
+      const label = remaining < 0 ? '差 ' + -remaining : count > 1 ? '余 ' + remaining : '';
       short ||= unit > resources[key];
-      if (cell.dataset.after !== label) cell.dataset.after = label;
+      if (!label) delete cell.dataset.after;
+      else if (cell.dataset.after !== label) cell.dataset.after = label;
       cell.classList.toggle('deficit', remaining < 0);
     }
     // Equal prices share one number, e.g. the three resources for a wonder.
@@ -70,7 +91,8 @@ export function createEstimate({ card, hudIcon, esc, refresh }) {
     const reach = grant ? `<span class="build-reach">完工后周围 ${grant.radiusTiles} 格可建</span>` : '';
     return `<strong>${esc(action.label.replace(/^建造/, ''))}${reach}</strong>` +
       `<div class="quote-cost" aria-label="${esc(spoken)}">${price}${status}</div>` +
-      (plan ? `<div class="tip-desc">${esc(plan)}</div>` : '');
+      (plan ? `<div class="tip-desc">${esc(plan)}</div>` : '') +
+      reserveWarning(action, state, count);
   }
   card.addEventListener('wheel', e => {
     const site = e.target.closest('.build-site');

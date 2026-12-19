@@ -1,160 +1,93 @@
-/* A bank of engraved orders. The group, not every individual command, has
- * a visible edge. Preserve the host's seven positions and shortcut order. */
-@media (min-width: 761px) {
-  #bottom-dock {
-    --tile-size: clamp(48px, 5.2vw, 59px);
-    --tile-gap: 3px;
-    --kind-gap: 10px;
-    --deck-cols: 7;
-    --deck-grid: calc(var(--tile-size) * var(--deck-cols) + var(--tile-gap) * 6 + var(--kind-gap) * 2);
-    --cap-h: 54px;
-  }
-  #orders-dock.production-orders:has(> #selection-panel:not([hidden])):has(> #command-panel:not([hidden])) {
-    --orders-width: calc(var(--dossier-width) + var(--deck-grid) + 30px);
-    height: min(226px, 44dvh);
-  }
-  #orders-dock:has(> #selection-panel:not([hidden])) > #command-panel:not([hidden]) {
-    justify-content: flex-start; padding: 8px 10px 8px 20px;
-  }
-  #orders-dock:has(> #selection-panel[hidden]) > #command-panel:not([hidden]) {
-    flex: none; width: min(100%, calc(var(--deck-grid) + 20px)); padding: 7px 10px;
-    &:has(#vil-build-tabs:not([hidden])) { min-height: min(205px, 44dvh); }
-  }
-  #command-panel { container: orders / inline-size; }
-  #command-panel .command-heading:has(> #vil-build-tabs[hidden]),
-  #command-panel .command-heading:has(> #vil-build-tabs:not([hidden])) #command-title { display: none; }
-  #command-panel .command-heading { min-height: 30px; margin-bottom: 7px; }
-  #vil-build-tabs:not([hidden]) {
-    display: flex; justify-content: flex-start; gap: min(2%, 10px);
-    width: 100%; height: 30px; border-bottom: 1px solid var(--deck-rule);
-  }
-  #vil-build-tabs .cmd-seg-btn {
-    height: 30px; gap: 6px; padding: 0 4px 5px; border-radius: 0;
-    color: var(--deck-secondary); font: 500 14px/1 var(--font-sans); letter-spacing: .08em;
-  }
-  #vil-build-tabs .cmd-seg-btn .hud-svg { width: 16px; height: 16px; opacity: .8; }
-  #vil-build-tabs .cmd-seg-btn:is(:hover,:focus-visible,.active) { background: none; color: var(--deck-brass); }
-  #vil-build-tabs .cmd-seg-btn.active::after {
-    content: ''; position: absolute; inset: auto 0 -1px; width: auto; height: 2px; transform: none; translate: none;
-    border-radius: 0; background: var(--deck-brass); box-shadow: none;
-  }
-
-  #command-grid {
-    display: flex; flex-wrap: wrap; align-content: flex-start; gap: 4px var(--tile-gap);
-    width: var(--deck-grid); max-width: 100%; max-height: min(3 * var(--cap-h) + 8px, 35dvh);
-    overflow: auto; overscroll-behavior: contain; scrollbar-width: thin;
-  }
-  #command-grid .cmd-btn {
-    width: var(--tile-size); height: var(--cap-h); flex: none;
-    background: none; box-shadow: none; border-radius: 2px; color: var(--deck-paper);
-  }
-  #command-grid .cmd-kind { margin-inline-start: var(--kind-gap); }
-  #command-grid .cmd-break { flex: 0 0 100%; height: 0; margin-block: -2px; }
-  /* The six quotes occupy the same line even after a technology leaves the deck. */
-  #command-grid .market-break { flex: 0 0 100%; height: 0; margin-block: -3px; pointer-events: none; }
-  #command-grid .cmd-sep { display: none; }
-  #command-grid .cmd-btn:is(.cmd-kind,.cant-afford)::before {
-    content: ''; position: absolute;
-  }
-  #command-grid .cmd-btn.cmd-kind::before {
-    inset: 4px auto 5px 0; width: 1px; height: auto;
-    background: linear-gradient(transparent, var(--deck-rule) 20% 80%, transparent);
-  }
-
-  /* The short name makes otherwise similar silhouettes legible even on a
-   * first visit; the original label and price remain in the tooltip. */
-  #command-grid .cmd-icon-frame {
-    width: 34px; height: 34px; margin: -13px 0 0; outline: none;
-  }
-  #command-grid .cmd-icon-frame > .hud-svg { width: 30px; height: 30px; color: var(--deck-paper); }
-  #command-grid .cmd-btn:has(.cmd-caption) .cmd-icon-frame { translate: none; }
-  #command-grid .cmd-btn :is(.cmd-caption, .cmd-btn-title) {
-    position: absolute; inset: auto 2px 4px; width: auto; height: auto; clip-path: none;
-    text-align: center; font: 500 12px/1.15 var(--font-sans); letter-spacing: .015em;
-    color: var(--deck-secondary); text-shadow: var(--float-text); white-space: nowrap;
-    overflow: hidden; text-overflow: ellipsis; pointer-events: none;
-  }
-  #command-grid .cmd-btn:has(.cmd-caption) .cmd-btn-title { display: none; }
-  #command-grid .cmd-btn[aria-keyshortcuts]::after {
-    inset: 2px 1px auto auto; color: var(--deck-key); font: 500 11px/1 var(--figures);
-    letter-spacing: 0; text-shadow: 0 1px 2px #090805;
-  }
-
-  #command-grid .cmd-btn:is(:not([aria-disabled="true"]):hover, :focus-visible),
-  #command-grid .cmd-btn.active {
-    background: linear-gradient(rgb(var(--deck-rgb) / .05), rgb(var(--deck-rgb) / .17));
-    box-shadow: inset 0 -2px 0 var(--deck-brass);
-  }
-  #command-grid .cmd-btn:is(:hover,:focus-visible,.active):not([aria-disabled="true"]) :is(.cmd-caption,.cmd-btn-title),
-  #command-grid .cmd-btn[aria-keyshortcuts]:is(:hover,:focus-visible)::after { color: var(--deck-paper); }
-  #command-grid .cmd-btn:not([aria-disabled="true"]):active {
-    background: rgb(0 0 0 / .22); box-shadow: inset 0 1px 3px rgb(0 0 0 / .4), inset 0 -1px 0 var(--deck-brass);
-  }
-  #command-grid .cmd-btn[aria-disabled="true"] { background: none; box-shadow: none; }
-  #command-grid .cmd-btn[aria-disabled="true"] .cmd-btn-title { color: var(--deck-faint); }
-  #command-grid .cmd-btn.cant-afford::before {
-    inset: auto 18% 0; width: auto; height: 2px; background: var(--deck-debt);
-  }
-  #command-grid .cmd-btn.cant-afford .cmd-icon-frame { outline: none; }
-  #command-grid .cmd-btn.cant-afford .cmd-btn-title { color: var(--deck-debt); }
-  #command-grid .cmd-unique:not([aria-disabled="true"]) {
-    background: linear-gradient(180deg, rgb(219 173 93 / .15), transparent);
-    box-shadow: inset 0 1px 0 var(--deck-brass);
-  }
-  #command-grid .cmd-unique:not([aria-disabled="true"]) :is(.cmd-icon-frame > .hud-svg,.cmd-btn-title) {
-    color: var(--deck-brass);
-  }
-
-  /* Idle counts share one narrow strip, with a divided hit area. */
-  #idle-rail:not([hidden]) {
-    gap: 0; bottom: calc(100% + 7px); padding: 0 3px;
-    background: linear-gradient(90deg, rgb(17 17 15 / .73), rgb(17 17 15 / .38));
-    border-inline-start: 2px solid var(--deck-brass); border-radius: 0;
-  }
-  #idle-rail .idle-units {
-    display: inline-flex; align-items: center; gap: 7px; width: auto; height: 30px; padding: 0 12px 0 9px;
-    border-radius: 0; background: none; box-shadow: none; backdrop-filter: none;
-  }
-  #idle-rail .idle-units + .idle-units { box-shadow: inset 1px 0 0 var(--deck-rule); }
-  #idle-rail .idle-units:enabled:is(:hover,:focus-visible) { background: rgb(var(--deck-rgb) / .18); }
-  #idle-rail .idle-units .resource-art .hud-svg { width: 18px; height: 18px; }
-  #idle-rail .idle-units strong {
-    position: static; min-width: 0; margin: 0; padding: 0; border-radius: 0; background: none;
-    color: var(--deck-secondary); font: 500 15px/1 var(--figures); font-variant-numeric: tabular-nums;
-  }
-  #idle-rail .idle-units.has-idle strong { background: none; color: var(--deck-brass); }
+/* Baseline at y=830. Panels themselves are only as wide as the instruments:
+   the space between them stays playable. */
+#bottom-dock, #orders-dock { position: absolute; inset: 0; pointer-events: none; }
+#selection-panel, #command-panel { position: absolute; bottom: 24px; z-index: 4; }
+#selection-panel {
+  display: grid; grid-template-rows: 36px minmax(0,1fr) auto;
+  width: 404px; height: 214px; left: var(--gutter);
 }
-/* Larger engravings on a two-row table. Use the available space beside
- * the actual selection, not the viewport: mixed armies have wider books.
- * The tabs and the first command stay put even on a one-row page. */
-@container orders (min-width: 400px) {
-  #command-grid:not(:has(:nth-child(13 of .cmd-btn), .cmd-break)) {
-    --cap-h: 66px;
-    margin-top: 9px; row-gap: 11px;
-    & .cmd-icon-frame { width: 39px; height: 39px; margin-top: -15px; }
-    & .cmd-icon-frame > .hud-svg { width: 36px; height: 36px; }
-    & .cmd-btn :is(.cmd-caption, .cmd-btn-title) { bottom: 7px; font-size: clamp(12px, 1.13vw, 13px); }
-    & .cmd-btn[aria-keyshortcuts]::after { top: 4px; right: 1px; font-size: 12px; }
-  }
+.selection-heading {
+  display: flex; align-items: center; justify-content: space-between;
+  gap: 10px; position: relative;
 }
-@media (min-width: 761px) and (max-width: 1000px) {
-  #bottom-dock { --kind-gap: 6px; --tile-gap: 2px; --tile-size: 48px; --cap-h: 49px; }
-  #command-grid .cmd-icon-frame > .hud-svg { width: 26px; height: 26px; }
-  #command-grid .cmd-btn :is(.cmd-caption,.cmd-btn-title) { font-size: 11px; letter-spacing: 0; }
-  #command-grid .cmd-btn[aria-keyshortcuts]::after { right: 0; }
-  #vil-build-tabs:not([hidden]) { justify-content: space-between; gap: 0; }
-  #vil-build-tabs .cmd-seg-btn { gap: 4px; font-size: 13px; }
+.selection-heading::after {
+  content: ""; position: absolute; inset: auto 0 0; height: 1px;
+  background: linear-gradient(to right, var(--brass),var(--line) 28%,transparent);
 }
-@media (min-width: 581px) and (max-width: 930px) {
-  #vil-build-tabs .cmd-seg-btn .hud-svg { display: none; }
-  #vil-build-tabs .cmd-seg-btn { padding-inline: 3px; }
+#sel-title { font: 600 var(--fs-lg)/1.4 var(--font-sans); letter-spacing: .045em; }
+#sel-sub { color: var(--muted); font-size: var(--fs-sm); white-space: nowrap; }
+#sel-sub.at-risk { color: var(--alert); }
+
+#command-panel {
+  --rank-width: 704px; --order-width: 76px;
+  display: flex; flex-direction: column-reverse; max-width: var(--rank-width); width: max-content;
+  left: 50%; translate: -50% 0;
 }
-@media (min-width: 761px) and (max-width: 920px) {
-  /* A full late-game card has room for four compact rows on smaller screens. */
-  #command-grid:has(> :nth-child(16 of .cmd-btn)) {
-    --cap-h: 39px; --tile-size: 43px;
-    max-height: none;
-    & .cmd-icon-frame > .hud-svg { width: 21px; height: 21px; }
-    & .cmd-btn :is(.cmd-caption,.cmd-btn-title) { bottom: 2px; inset-inline: 0; font-size: 10.5px; }
-  }
+#command-title { display: none; }
+#command-grid { display: flex; flex-direction: column-reverse; align-items: center; max-width: 100%; }
+.command-ranks {
+  display: flex; flex-wrap: wrap; align-items: end; justify-content: center;
+  gap: 12px 18px; max-width: 100%; max-height: 220px; overflow-y: auto;
+  scrollbar-width: thin; scrollbar-color: var(--brass) transparent; padding: 4px 0;
+}
+.order-band { display: flex; flex-wrap: wrap; justify-content: center; align-items: end; max-width: 100%; }
+.order-band[data-group="6"] { flex-basis: 100%; }
+.cmd-btn {
+  position: relative; display: grid; grid-template-rows: 42px 36px;
+  align-items: center; justify-items: center; width: var(--order-width); height: 78px;
+  font-weight: 500;
+}
+.cmd-btn:focus-visible { outline-offset: -2px; }
+.cmd-icon-frame { display: grid; place-items: center; }
+.cmd-icon-frame > .hud-svg { display: block; width: 36px; height: 36px; }
+.cmd-btn-title { display: block; min-width: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cmd-btn[aria-disabled=true] { color: var(--dim); }
+.cmd-btn[aria-pressed=true], .cmd-btn.active { color: var(--gold); }
+.cmd-btn[aria-pressed=true]::after, .cmd-btn.active::after {
+  content: ""; position: absolute; top: 43px; left: 50%; translate: -50% 0;
+  width: 20px; height: 2px; background: var(--gold); box-shadow: 0 1px 2px var(--night);
+}
+.cmd-btn:not([aria-disabled=true]):is(:hover,:focus-visible) { color: var(--bright); }
+.cmd-btn:not([aria-disabled=true]):is(:hover,:focus-visible) .hud-svg { color: var(--gold); }
+/* Four steady landings. Only the opened register owns the space above. */
+#command-panel.fielded { --order-width: 78px; --beat: 14px; }
+.fielded .command-ranks {
+  overflow: visible; padding: 0; gap: var(--beat); position: relative; isolation: isolate;
+}
+/* A verb acts immediately; the chevron belongs to the current choice. */
+.fielded .order-band { position: relative; column-gap: var(--beat); }
+.fielded .order-band:not(.tactics) + .tactics::before {
+  content: ""; position: absolute; left: calc(var(--beat) / -2); inset-block: 6px;
+  width: 1px; background: linear-gradient(transparent, var(--brass) 50%, transparent);
+}
+.fielded .cmd-btn, .order-pick {
+  display: grid; grid-template-rows: 45px 29px; align-items: center; justify-items: center;
+  width: var(--order-width); height: 74px; font-weight: 500; position: relative;
+}
+.order-pick .cmd-btn-title { position: relative; overflow: visible; }
+.order-pick .cmd-btn-title::after {
+  content: ""; position: absolute; left: calc(100% + 6px); top: 50%;
+  width: 6px; height: 6px; border: solid var(--gold); border-width: 1.5px 1.5px 0 0;
+  rotate: -45deg; translate: 0 -1px; filter: var(--shadow-icon);
+}
+.order-pick[aria-expanded=true] .cmd-btn-title::after { rotate: 135deg; translate: 0 -4px; }
+.order-pick[aria-expanded=true] { color: var(--gold); }
+.fielded .cmd-icon-frame > .hud-svg { width: 32px; height: 32px; }
+.fielded .cmd-btn-title { font-size: var(--fs-md); font-weight: 500; }
+.order-fan {
+  position: absolute; bottom: calc(100% - 1px); left: 50%; translate: -50% 0;
+  display: flex; align-items: end; width: max-content; padding: 0 5px 12px; isolation: isolate;
+  background: var(--hairline) center calc(100% - 7px) / 100% 1px no-repeat;
+}
+.order-fan::before {
+  content: ""; position: absolute; inset: -38px -84px -27px; z-index: -1;
+  background: var(--falloff); pointer-events: none;
+}
+.order-fan .cmd-btn { width: 74px; }
+.order-fan .cmd-btn[aria-pressed=true] { cursor: default; }
+.order-fan .cmd-btn[aria-pressed=true]::after { top: 44px; }
+/* A narrow penumbra at the very foot, not a tray behind the orders. */
+#bottom-dock::before {
+  content: ""; position: absolute; pointer-events: none; inset: auto 0 0;
+  height: 114px; background: linear-gradient(transparent, rgb(var(--night-rgb) / .09) 55%, rgb(var(--night-rgb) / .21));
 }

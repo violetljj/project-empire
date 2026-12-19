@@ -1,24 +1,24 @@
-/* Engagement forecast slip (forecast.js): warm glass, a three-step scale, the verdict in the display
- * serif, who meets whom and why in the sans. Colour carries the verdict only on the lit step and the word. */
-#forecast-slip {
+/* JS tracks the height of the command dock. The wash must not intercept a command. */
+#forecast-slip:not([hidden]) {
   position: fixed; left: 50%; transform: translateX(-50%); z-index: 11; pointer-events: none;
-  display: flex; align-items: center; gap: 10px; padding: 6px 14px 6px 10px;
-  border-radius: var(--ui-r-chip); background: var(--ui-battle-glass); box-shadow: var(--ui-shadow);
-  backdrop-filter: var(--ui-battle-blur); -webkit-backdrop-filter: var(--ui-battle-blur);
-  color: var(--ui-ink); text-shadow: 0 1px 1px rgb(0 0 0 / .35);
-  --fc-tone: var(--ui-ink);
+  display: flex; align-items: center; gap: 12px; padding: 8px 0;
+  color: var(--ink); font: 500 var(--fs-md)/1.4 var(--font-sans); text-shadow: var(--shadow-text);
 }
-#forecast-slip[data-verdict="advantage"] { --fc-tone: var(--ui-success); }
-#forecast-slip[data-verdict="disadvantage"] { --fc-tone: var(--ui-danger-text); }
-#forecast-slip.rise { animation: fc-rise .16s var(--ease-out); }
+#forecast-slip::before {
+  content: ""; position: absolute; inset: -13px -78px; z-index: -1;
+  background: var(--falloff);
+}
+#forecast-slip[data-verdict="advantage"] { color: var(--success); }
+#forecast-slip[data-verdict="disadvantage"] { color: var(--danger); }
+.fc-scale { display: flex; gap: 5px; align-items: center; }
+.fc-scale i { width: 5px; height: 5px; transform: rotate(45deg); background: rgb(var(--muted-rgb) / .54); }
+.fc-scale i.on { transform: rotate(45deg) scale(1.35); background: currentColor; }
+.fc-verdict { font-size: var(--fs-lg); font-weight: 600; letter-spacing: .07em; white-space: nowrap; }
+.fc-line { display: inline-flex; gap: 13px; align-items: baseline; color: var(--ink); }
+.fc-why { color: var(--muted); font-size: var(--fs-sm); padding-left: 13px; border-left: 1px solid var(--line); }
+.fc-why:empty { display: none; }
 
-.fc-scale { display: inline-flex; gap: 3px; }
-.fc-scale i { width: 10px; height: 4px; border-radius: 2px; background: rgb(255 255 255 / .16); }
-.fc-scale i.on { background: var(--fc-tone); box-shadow: 0 0 6px color-mix(in srgb, var(--fc-tone) 60%, transparent); }
-.fc-verdict { color: var(--fc-tone); font: 500 17px/1.2 var(--font-display); letter-spacing: .08em; }
-.fc-line { display: inline-flex; gap: 8px; align-items: baseline; font: 500 var(--ui-fs-label)/1.3 var(--font-sans); }
-.fc-meet { color: var(--ui-ink); }
-.fc-why { color: var(--ui-ink-2); }
-
-@keyframes fc-rise { from { opacity: 0; transform: translate(-50%, 4px); } to { opacity: 1; transform: translateX(-50%); } }
-@media (prefers-reduced-motion: reduce) { #forecast-slip.rise { animation: none; } }
+@media (prefers-reduced-motion: no-preference) {
+  :root:not([data-motion="reduced"]) #forecast-slip.rise { animation: fc-rise .15s ease-out; }
+}
+@keyframes fc-rise { from { opacity: 0; transform: translate(-50%, 3px); } }

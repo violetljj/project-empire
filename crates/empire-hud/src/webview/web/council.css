@@ -1,246 +1,29 @@
-/* Side sheets keep the scene visible. Faction colours stay on emblems. */
-#hud :is(#realm-sheet, #deputy-sheet, #realms-sheet, #age-ledger, #hegemony-ledger,
-  #age-chooser, #terms-card, #advisor-guide) {
-  background: var(--court-panel); border: 0;
-  border-radius: 2px; box-shadow: var(--court-shadow);
-  scrollbar-width: thin; scrollbar-color: #bac1cd61 transparent;
+/* The advisor reads like a margin note, not a disabled notification. */
+#advisor-guide {
+  position: absolute; left: var(--gutter); top: 76px; max-width: 332px;
+  z-index: 13; isolation: isolate;
 }
-#hud :is(#realm-sheet, #deputy-sheet, #realms-sheet, #age-ledger, #hegemony-ledger, #age-chooser, #terms-card) h2 {
-  color: #f2f3f5; letter-spacing: .05em; font-family: var(--font-sans); font-weight: 500;
+#advisor-guide:has(#advisor-detail:not([hidden]))::before {
+  content: ""; position: absolute; z-index: -1; pointer-events: none;
+  inset: -32px -122px -70px -260px; background: var(--falloff);
 }
-#hud :is(#realm-sheet, #realms-sheet, #terms-card) .realm-crest {
-  flex-shrink: 0; background: transparent; border: 0; box-shadow: none;
+.advisor-toggle { gap: 9px; min-height: 32px; color: var(--gold); }
+.advisor-toggle small { font-size: var(--fs-md); font-weight: 500; letter-spacing: .045em; }
+.advisor-toggle .hud-svg { width: 18px; height: 18px; }
+.advisor-toggle i { width: 7px; height: 7px; margin: -4px 4px 0; rotate: 45deg; border: solid currentColor; border-width: 0 1px 1px 0; }
+.advisor-toggle[aria-expanded=true] i { rotate: -135deg; margin-top: 4px; }
+#advisor-guide[data-tone=alarm] .advisor-toggle, #advisor-detail li[data-tone=alarm] { color: var(--danger); }
+#advisor-guide .advisor-toggle:is(:hover,:focus-visible) { color: var(--bright); }
+#advisor-detail { margin-top: 6px; max-height: 370px; overflow-y: auto; padding: 2px 16px 6px 0; }
+#advisor-detail li { line-height: 1.7; text-wrap: pretty; }
+#advisor-detail li + li { margin-top: 13px; padding-top: 12px; border-top: 1px solid var(--line); color: var(--muted); }
+.advisor-act, .advisor-goal {
+  position: relative; display: flex; width: 100%; gap: 12px; justify-content: space-between;
+  min-height: 36px; text-align: start; padding: 3px 2px; margin-top: 4px; color: var(--gold);
 }
-.realm-crest .court-seal { width: 100%; height: 100%; max-width: 44px; max-height: 44px; }
-#hud #advisor-guide:has(#advisor-detail[hidden]) {
-  background: linear-gradient(90deg,#10141cdb,#131720a1 74%,transparent); box-shadow: none; backdrop-filter: none;
+.advisor-act span, .advisor-goal span + span { font-size: var(--fs-sm); color: var(--muted); }
+.advisor-goal::after {
+  content: ""; position: absolute; inset: auto 0 0; height: 2px;
+  background: linear-gradient(to right, var(--brass) var(--progress), var(--line) 0);
 }
-#advisor-guide .advisor-toggle { color: #f2f3f5; letter-spacing: .035em; }
-#advisor-guide .advisor-toggle small { color: #c5cad2; letter-spacing: 0; }
-#advisor-detail { scrollbar-width: thin; scrollbar-color: #bac1cd61 transparent; }
-#advisor-detail li + li { color: #ced3db; }
-#advisor-detail li, #realm-sheet .rl-sec p { line-height: 1.65; text-wrap: pretty; }
-#realm-sheet > header p, #realms-sheet > header p { font-size: 13px; line-height: 1.65; text-wrap: pretty; }
-#realm-sheet :is(.rl-foot, .rl-quiet, .rl-legend), #realms-sheet .realm-list dt {
-  color: #b1b9c3; line-height: 1.65;
-}
-#realm-sheet .rl-sec .rl-legend li { padding-block: 2px; }
-#realm-sheet .rl-sec .rl-foot { margin-top: 8px; }
-#realm-sheet .rl-sec .rl-line { margin-top: 10px; }
-#hud #advisor-guide .advisor-act { border-radius: 3px; }
-#hud #age-ledger .age-ledger-bar { height: 5px; border-radius: 1px; }
-#hud #age-chooser .age-branch { border-radius: 3px; }
-#hud #age-chooser .age-act { border-radius: 2px; }
-#hud #age-chooser .age-branch-name { color: #f2f3f5; font-family: var(--font-sans); }
-#hud #age-chooser .age-act[aria-disabled=true] { opacity: .72; }
-/* Side reports fall off towards the field. Leave the lower right clear
-   for the atlas and keep the fade outside the input regions. */
-#hud:has(> :is(#realm-sheet,#realms-sheet,#deputy-sheet,#hegemony-ledger):not([hidden])) {
-  &::after {
-    content: ""; position: absolute; inset: 0 0 auto auto; width: 670px; height: 680px;
-    pointer-events: none; z-index: 5;
-    background: linear-gradient(90deg, transparent, #050b16c9 31%, #060e1bea 72%, #07101bf5);
-    mask-image: linear-gradient(black 17%,#000e 87%,transparent);
-  }
-  & .map-lens { display: none; }
-}
-#hud :is(#realm-sheet,#realms-sheet,#deputy-sheet,#hegemony-ledger) {
-  max-height: 520px; background: none; box-shadow: none; padding: 20px 22px 18px;
-  text-shadow: 0 1px 3px #0009;
-}
-#hud :is(#realm-sheet,#realms-sheet) { width: 426px; }
-#hud :is(#realm-sheet,#realms-sheet,#deputy-sheet,#hegemony-ledger) > header {
-  border-bottom: 0; padding-bottom: 16px;
-}
-
-/* A readable foreground needs an empty UI layer behind it. display:none also
-   withdraws the underlying WebView hit regions; closing restores live state. */
-#hud:has(> :is(#tech-index,#game-menu,#hotkey-help,#archive,#match-end):not([hidden])) >
-  :is(#bottom-dock,#advisor-guide,#hud-alert-stack,#forecast-slip,#cmd-tooltip,#toast-banner,
-    #victory-countdown,#age-proclamation,#age-ledger,#hegemony-ledger,#realm-sheet,#deputy-sheet,
-    #realms-sheet,#age-chooser) { display: none; }
-#hud:has(#tech-index:not([hidden])) #top-bar .citizens #idle-rail { display: none; }
-#hud:has(> :is(#hotkey-help,#archive,#match-end):not([hidden])) > :is(#game-menu,#top-bar),
-#hud:has(> :is(#hotkey-help,#archive,#game-menu,#match-end):not([hidden])) > #tech-index { display: none; }
-
-/* A full-field wash behind the index, not a rectangular window. Only
-   the contents participate in hit testing, so outside clicks still close it. */
-#hud:has(> #tech-index:not([hidden]))::before {
-  content: ""; position: absolute; inset: 0; z-index: 6; pointer-events: none;
-  background: radial-gradient(ellipse at 72% 41%, #20355842, transparent 48%),
-    linear-gradient(110deg,#060c18e8, #070e1bd1 54%,#040916ed);
-}
-#tech-index {
-  --bright: #f2f3f5;
-  --muted: #bac2ce;
-  --accent: #dfc69b;
-  --rule: rgb(212 223 239 / .14);
-  --edge: 32px;
-  position: absolute; inset: calc(var(--bar-h) + 34px) auto auto 50%; transform: translateX(-50%);
-  width: min(1360px, 94%); height: min(750px, 100% - var(--bar-h) - 66px);
-  box-sizing: border-box; padding: 0 var(--edge) var(--edge);
-  display: grid; grid-template-rows: auto auto minmax(0,1fr);
-  z-index: 36; pointer-events: auto; color: var(--bright); text-shadow: none;
-  font: 400 14px/1.6 var(--font-sans); font-variant-numeric: tabular-nums;
-  background: none; box-shadow: none; border: 0;
-  text-shadow: 0 1px 3px #030715ad;
-}
-#tech-index[hidden], #tech-index #book-facilities[hidden] { display: none; }
-#tech-index button {
-  appearance: none; border: 0; background: transparent; cursor: pointer; font: inherit;
-  color: inherit; border-radius: 0; padding: 0; text-shadow: none;
-}
-#tech-index button:hover { color: white; background-color: #ecf0f710; }
-#tech-index button:focus-visible { outline: 1px solid #e9edf3; outline-offset: -2px; }
-#tech-index :is(h2,h3,p) { margin: 0; }
-#tech-index header {
-  display: flex; align-items: center; gap: 16px;
-  padding: clamp(16px, 3.2vh, 34px) 0 clamp(13px, 2.1vh, 22px);
-}
-#tech-index h2 { font: 500 27px/1.35 var(--font-sans); letter-spacing: .05em; }
-#tech-index .book-seat { margin-right: auto; color: var(--muted); font-size: 14px; }
-#tech-index header button { font: 400 14px/34px var(--font-sans); color: #d7dde4; padding: 0 10px; }
-#tech-index [data-book-close] { font: 300 26px/34px var(--figures); }
-#tech-index [data-book-site] { color: var(--bright); }
-#tech-index [data-book-site]::after {
-  content: ''; display: inline-block; margin: 0 0 4px 14px;
-  width: 6px; height: 6px; border: solid currentColor; border-width: 0 1px 1px 0; rotate: 45deg;
-}
-#tech-index [data-book-site][aria-expanded=true]::after { rotate: 225deg; margin-bottom: 0; }
-#tech-index #book-facilities {
-  position: absolute; inset: 60px var(--edge) auto auto; z-index: 2; display: grid;
-  grid-template-columns: repeat(4, minmax(0,1fr)); width: min(540px,90%); max-height: calc(100% - 80px);
-  background: linear-gradient(#d3e3ff0c,#d3e3ff0c), var(--court-panel); box-shadow: 0 12px 42px #020307bd;
-  background-color: #191b20;
-  padding: 12px; overflow-y: auto; gap: 4px;
-}
-#tech-index #book-facilities button { font-size: 14px; padding: 8px 2px; }
-#tech-index #book-facilities [aria-pressed=true] { background: #dfc69b21; color: var(--accent); }
-#tech-index :is(nav,header) button:disabled { color: #8e95a0; cursor: default; background: transparent; }
-#tech-index nav {
-  display: grid; grid-template-columns: repeat(4, 1fr); align-items: stretch;
-  border-bottom: 1px solid var(--rule);
-}
-#tech-index nav:empty { display: none; }
-#tech-index nav button {
-  position: relative; padding: 10px 3px 14px; color: #c1c7d0;
-  font: 400 16px/1.6 var(--font-sans); letter-spacing: .045em;
-}
-#tech-index nav b { margin-right: 12px; font: 400 17px var(--figures); }
-#tech-index nav small { padding-left: 10px; font: 13px var(--figures); color: var(--muted); }
-#tech-index nav [aria-pressed=true] {
-  color: var(--accent); box-shadow: 0 2px 0 var(--accent);
-}
-.book-leaves {
-  display: grid; grid-template-columns: minmax(0, 1fr) minmax(280px, 33%);
-  grid-row: 3; min-height: 0; padding-top: clamp(14px, 2.3vh, 24px); gap: 16px;
-}
-#tech-index :is(.book-list, article, #book-facilities) {
-  overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; scrollbar-color: #bac1cd61 transparent;
-}
-#tech-index .book-list {
-  grid-area: 1 / 1; padding: 0 10px 14px 0;
-  mask-image: linear-gradient(black calc(100% - 14px), transparent);
-}
-#tech-index .book-group {
-  display: grid; grid-template-columns: 6.7em minmax(0,1fr); gap: 12px;
-  align-items: start; padding-block: 9px;
-}
-#tech-index .book-site {
-  display: flex; align-items: center; min-height: 48px;
-  font: 400 14px/1.6 var(--font-sans); color: var(--muted); letter-spacing: .03em;
-}
-#tech-index .book-entries {
-  display: grid; grid-template-columns: repeat(3, minmax(0,1fr)); gap: 6px;
-}
-#tech-index .book-list button {
-  display: flex; align-items: center; gap: 12px; padding: 7px 10px;
-  font: 400 17px/1.5 var(--font-sans); color: #e3e6eb; text-align: left;
-  scroll-margin-block: 16px;
-}
-#tech-index .book-list button:hover { color: white; background: radial-gradient(ellipse closest-side,#e5edff18,transparent); }
-#tech-index .book-list button[aria-pressed=true] {
-  color: #ffe5b4; background: radial-gradient(ellipse 50% 48% at 47% 50%,#f3b96126,transparent);
-}
-#tech-index .hud-svg { display: inline-flex; width: 34px; height: 34px; flex: none; }
-#tech-index .book-list button > span { position: relative; display: flex; flex: none; }
-#tech-index .book-list button:not(:hover,[aria-pressed=true],:focus-visible) .engraving { color: #cdd3da; }
-#tech-index [data-mark] {
-  position: absolute; right: -5px; bottom: -3px; width: 16px; height: 16px;
-  border-radius: 50%; background: #191b20; color: #c2c9d1; box-shadow: 0 0 0 1px #191b20;
-}
-#tech-index [data-mark="已掌握"] { color: #99d4bd; }
-#tech-index [data-mark="本国专属"], #tech-index [data-mark="队列中"] { color: var(--accent); }
-#tech-index [data-mark="互斥"] { color: #efa89c; }
-#tech-index article {
-  grid-area: 1 / 2; padding: 10px 10px 18px var(--edge);
-  background: radial-gradient(ellipse 46% 24% at 50% 21%, #bbdeff15, transparent);
-}
-#tech-index article:empty { visibility: hidden; }
-#tech-index .book-preview { z-index: 1; pointer-events: none; }
-#tech-index .book-preview + article { opacity: 0; }
-#tech-index .book-preview .book-figure { position: relative; }
-#tech-index .book-preview .book-figure::before {
-  content: '单击固定'; position: absolute; inset: -3px auto auto 0;
-  color: var(--accent); font: 400 13px/1.3 var(--font-sans);
-}
-#tech-index:has(.book-entries :focus-visible) .book-preview .book-figure::before { content: '回车固定'; }
-#tech-index .book-front { text-align: center; }
-#tech-index .book-figure {
-  display: grid; place-items: center; margin: 0 0 12px;
-  height: clamp(82px, 15.2vh, 124px);
-}
-.book-figure > * { grid-area: 1 / 1; }
-.book-gauge { color: #fff; opacity: .69; width: 100%; height: 100%; min-height: 0; }
-#tech-index .book-figure .hud-svg { color: #fff; width: clamp(38px, 8vh, 61px); height: auto; aspect-ratio: 1; }
-#tech-index .book-front h3 {
-  color: var(--bright); font: 500 24px/1.5 var(--font-sans); letter-spacing: .055em;
-}
-#tech-index article small { font: 400 14px/1.6 var(--font-sans); color: var(--muted); }
-#tech-index .book-front small { display: block; margin-top: 4px; letter-spacing: .03em; }
-#tech-index article p { padding: 20px 0; font-size: 16px; line-height: 1.8; text-wrap: balance; color: #e8edf1; }
-#tech-index article :is(.book-price, .book-links) {
-  display: flex; align-items: center; flex-wrap: wrap; gap: 7px; padding-block: 8px;
-  font-size: 15px;
-}
-#tech-index article .book-price { border-top: 1px solid var(--rule); padding-block: 13px; margin-bottom: 6px; }
-#tech-index article :is(.book-price,.book-links) small { min-width: 4.2em; }
-#tech-index .book-price > span:last-child { margin-left: auto; color: #cdd4dd; }
-#tech-index .book-links button { color: var(--accent); padding: 2px 4px; text-align: left; }
-#tech-index .book-links button:hover { color: white; text-decoration: underline; background: transparent; }
-#tech-index .book-price .hud-svg { width: 19px; height: 19px; }
-#tech-index :is(.cost-item,.cmd-cost) { display: inline-flex; gap: 5px; align-items: center; flex-wrap: wrap; color: var(--bright); }
-@media (max-width: 1040px) {
-  #tech-index .book-entries { grid-template-columns: repeat(2, minmax(0,1fr)); }
-  #tech-index { --edge: 16px; }
-}
-@media (max-width: 880px) {
-  #tech-index nav small { display: block; padding-left: 0; }
-  #tech-index .book-group { grid-template-columns: 5.5em minmax(0, 1fr); gap: 6px; }
-  #tech-index .book-list button { padding: 8px 5px; gap: 7px; }
-  #tech-index .book-site { min-height: 46px; }
-  #tech-index .book-list .hud-svg { width: 30px; height: 30px; }
-}
-@media (max-width: 730px) {
-  #tech-index { --edge: 12px; width: calc(100vw - 16px); }
-  #tech-index .book-entries, #tech-index .book-group { grid-template-columns: minmax(0,1fr); }
-  #tech-index .book-site { min-height: 0; }
-  #tech-index nav b { display: none; }
-  #tech-index h2 { font-size: 18px; }
-  #tech-index header { gap: 4px; }
-  #tech-index header button { padding: 0 5px; font-size: 13px; }
-  #tech-index .book-seat { padding-left: 8px; font-size: 12px; }
-  .book-leaves { grid-template-columns: 40% minmax(0, 1fr); gap: 6px; }
-  #tech-index nav button { font-size: 14px; }
-  #tech-index .book-figure { height: 76px; }
-  #tech-index .book-figure .hud-svg { width: 39px; }
-  #tech-index .book-front h3 { font-size: 19px; }
-  #tech-index article p { font-size: 14px; }
-}
-@media (max-height: 650px) {
-  #tech-index .book-figure { height: 72px; }
-  #tech-index .book-figure .hud-svg { width: 40px; }
-
-  #tech-index header { padding-block: 9px 5px; }
-  #tech-index nav button { padding: 5px 0; }
-}
+.advisor-act:is(:hover,:focus-visible), .advisor-goal:is(:hover,:focus-visible) { color: var(--bright); }

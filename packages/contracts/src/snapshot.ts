@@ -164,7 +164,7 @@ export const DesktopHudQueueItemSchema = z.object({
 export type DesktopHudQueueItem = z.infer<typeof DesktopHudQueueItemSchema>;
 
 export const DesktopHudActionKindSchema = z.enum([
-  'train', 'research', 'advance_age', 'cancel_train', 'build', 'target', 'terms', 'workplace', 'draft',
+  'train', 'research', 'advance_age', 'cancel_train', 'build', 'target', 'terms', 'workplace', 'draft', 'stance',
 ]);
 export type DesktopHudActionKind = z.infer<typeof DesktopHudActionKindSchema>;
 
@@ -332,6 +332,8 @@ export const DesktopHudStateSchema = z.object({
   mechanics: DesktopHudMechanicsSchema.optional(),
   /** Local construction anchors only; nearby terrain may also grant building rights. */
   influenceAnchorState: z.enum(['missing', 'building', 'ready']).optional(),
+  /** Local prosperity opening. Omitted once a home is complete, or without that age goal. */
+  firstHome: z.enum(['no_farm', 'farm_building', 'farm_ready', 'house_building']).optional(),
   delegation: DesktopDelegationSchema.optional(),
   saves: z.array(DesktopHudSaveSlotSchema).optional(),
   inspect: DesktopHudInspectSchema.optional(),

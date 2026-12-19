@@ -6,8 +6,17 @@ use super::rules::tagged;
 
 const SHORTCUT_POOL: [&str; 12] = ["Q", "W", "E", "R", "A", "D", "F", "G", "Z", "X", "C", "V"];
 
+// Keep the bottom row tied to the same tools while the city's build strip is open.
+// These are bindings, not unlocks: availability is still decided by the command card.
+const CITY_TOOLS: [(&str, &str); 3] = [
+    ("build/house", "Z"),
+    ("build/farm", "X"),
+    ("build/granary", "C"),
+];
+
 pub(super) fn assign_hotkeys<'a>(
     actions: &mut [DesktopHudAction],
+    city: bool,
     selected: impl Iterator<Item = &'a EntityDef>,
 ) {
     // Some native shortcuts are active for this selection even when the card has no button for them.
@@ -24,7 +33,22 @@ pub(super) fn assign_hotkeys<'a>(
             _ => {}
         }
     }
+    let planning = city && actions.iter().any(|a| a.kind == Kind::Build);
+    if planning {
+        for action in actions
+            .iter_mut()
+            .filter(|a| a.kind == Kind::Build && a.enabled)
+        {
+            if let Some((_, key)) = CITY_TOOLS.iter().find(|(id, _)| action.id == *id) {
+                action.hotkey = Some((*key).to_owned());
+            }
+        }
+    }
     let slots = SHORTCUT_POOL.map(|key| {
+        // Never recycle a locked or unaffordable tool's key for another building or purchase.
+        if planning && CITY_TOOLS.iter().any(|(_, tool)| *tool == key) {
+            return None;
+        }
         let native = match key {
             "F" => true,
             "Q" | "W" | "E" => formation,
@@ -42,7 +66,10 @@ pub(super) fn assign_hotkeys<'a>(
     for action in actions.iter_mut().filter(|action| {
         action.enabled
             && action.hotkey.is_none()
-            && matches!(action.kind, Kind::Train | Kind::Build | Kind::Research | Kind::Draft)
+            && matches!(
+                action.kind,
+                Kind::Train | Kind::Build | Kind::Research | Kind::Draft
+            )
     }) {
         action.hotkey = remaining.next().map(str::to_owned);
     }
@@ -71,7 +98,7 @@ fn shortcuts_follow_card_order_and_skip_reserved_keys_and_disabled_actions() {
         action(Kind::Target, true, Some("A")),
         action(Kind::Target, true, Some("G")),
     ];
-    assign_hotkeys(&mut actions, std::iter::empty());
+    assign_hotkeys(&mut actions, false, std::iter::empty());
     assert_eq!(
         actions.each_ref().map(|action| action.hotkey.as_deref()),
         [

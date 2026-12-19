@@ -1,0 +1,57 @@
+/* Activate only the ink, not the native hit rectangles. In particular an
+   order is never delayed until a transition or CSS event has finished. */
+@keyframes unfurl {
+  from { opacity: .42; }
+}
+@keyframes set-type {
+  from { translate: 0 3px; opacity: .52; }
+}
+@keyframes margin-note {
+  from { translate: 0 -2px; opacity: .4; }
+}
+@keyframes draw-rule {
+  from { scale: .25 1; opacity: .35; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  :root:not([data-motion="reduced"]) #hud {
+    --settle: cubic-bezier(.18,.78,.28,1);
+    & :is(.store-note, #roster-hint, #cmd-tooltip) {
+      animation: margin-note .115s var(--settle);
+    }
+    & :is(#idle-rail, #advisor-detail) { animation: unfurl .12s ease-out; }
+    & .income { opacity: 0; transition: opacity .105s ease-out; }
+    & .resources-group:has(> .resource:is(:hover,:focus-visible)) .income { opacity: 1; }
+    & :is(#realms-sheet, #hegemony-ledger, #deputy-sheet, #realm-sheet, #age-chooser) {
+      animation: unfurl .155s ease-out;
+    }
+    & .legation > i, & .region-list header > i {
+      transform-origin: left; animation: draw-rule .22s var(--settle);
+    }
+    & :is(.party .court-seal, .bond > .hud-svg) { animation: set-type .19s var(--settle); }
+    & .turning :is(.frontage, .shop-orders .cmd-icon-frame, .commodity),
+    & .order-fan .cmd-icon-frame {
+      animation: set-type .15s var(--settle) backwards;
+    }
+    & .turning :is(.build-site:nth-child(2) .frontage,
+      .shop-orders .cmd-btn:nth-child(2) .cmd-icon-frame, .market-lot:nth-child(2) .commodity) {
+      animation-delay: 12ms;
+    }
+    & .turning :is(.build-site:nth-child(n+3) .frontage,
+      .shop-orders .cmd-btn:nth-child(n+3) .cmd-icon-frame, .market-lot:nth-child(n+3) .commodity) {
+      animation-delay: 24ms;
+    }
+    & :is(.frontage, .cmd-icon-frame, .bar-button > .hud-svg) {
+      transition: transform .125s var(--settle);
+    }
+    & :is(.build-site, .cmd-btn, .order-pick, .bar-button):not([aria-disabled=true]):is(:hover,:focus-visible)
+      > :is(.frontage, .cmd-icon-frame, .hud-svg) { transform: translateY(-2px); }
+    & .queue-track > i { transition: transform .1s linear; }
+  }
+}
+/* The proclamation's lifetime is owned by court.js. A zero-duration
+   fade with fill-mode: both would hide the announcement itself. */
+@media (prefers-reduced-motion: reduce) {
+  #age-proclamation { animation: none; }
+}
+:root[data-motion="reduced"] #age-proclamation { animation: none; }
+:root[data-motion="reduced"] #hud :is(.engraving svg, .ui-ink-image) { transition: none; }

@@ -45,21 +45,106 @@ const camel = cut('M2 11L8 6H14L16 3L19 5L17 9Q15 20 21 20Q23 11 28 15L30 29H18Q
 const barded = cut('M3 10L12 6L14 2L18 6L24 4L22 10L28 17L18 16L14 11L5 16L2 14ZM8 10L12 8L11 11Z') +
   mid('M13 14L17 18L10 23L3 21ZM3 24L10 25L16 22L15 30H3ZM19 18L28 19L29 29H18Z');
 
-// Civilian and siege transport. Axles read as punched holes, even at toolbar size.
-const wheels = cut('M4 26A4 4 0 1 1 12 26A4 4 0 1 1 4 26M6.5 26A1.5 1.5 0 1 1 9.5 26A1.5 1.5 0 1 1 6.5 26M20 26A4 4 0 1 1 28 26A4 4 0 1 1 20 26M22.5 26A1.5 1.5 0 1 1 25.5 26A1.5 1.5 0 1 1 22.5 26');
-const cart = cut('M2 13H30L27 20H5Z') + wheels;
-const cannon = cut('M3 6L8 5L10 13L5 15ZM10 6L25 10L28 15L25 18L12 14Z') +
-  mid('M2 22L10 17Q16 15 19 22L30 26V29H18Q12 32 8 24H2ZM11 23A2.5 2.5 0 1 0 16 23A2.5 2.5 0 1 0 11 23');
-const springald = cut('M2 11L10 4V8.5H30V13.5H10V16ZM12 7L19 2L25 3L19 7ZM12 15H19L26 21H19Z') +
-  mid('M3 17H11L16 21H3ZM24 17H29V21H27Z') + fit(wheels, 3.2, 5.8, .8);
-const tower = mid('M4 18H10V21H14V18H18V21H22V18H28V24L25 26V30H7V26L4 24Z');
-const flame = cut('M16 2C23 8 14 11 16 16Q20 14 21 8Q31 17 19 22L16 19L12 22Q1 17 8 9Q8 13 11 14Q10 7 16 2Z');
+// The vehicles follow the game models in profile: the merchant has a
+// canvas tilt, the ore cart a high hopper, the steppe wagon a felt dome.
+// A pierced axle remains open when the same cart is shown in a queue.
+const hub = cut('M0 4A4 4 0 1 0 0 -4A4 4 0 1 0 0 4ZM0 1.6A1.6 1.6 0 1 0 0 -1.6A1.6 1.6 0 1 0 0 1.6Z');
+const axle = (x, r = 4) => fit(hub, x, 30-r, r/4);
+const spoked = cut('M0 8A8 8 0 1 0 0 -8A8 8 0 1 0 0 8Z' +
+  'M-1 5.5Q-5 5 -5.5 1H-1ZM1 5.5Q5 5 5.5 1H1ZM-1 -5.5Q-5 -5 -5.5 -1H-1ZM1 -5.5Q5 -5 5.5 -1H1Z');
+const merchant = cut('M2 14C2 4 6 4 11 4L22 3Q29 3 30 12Q26 14 23 12Q19 15 16 13Q16 7 10 6Q14 8 13 14H10Q10 9 7.5 9T5 14Z' +
+  'M3 16H29V18Q22 16 18 20H10L4 22L1 19L5 18ZM16 4Q20 6 21 12L19 12Q19 7 16 4Z') +
+  mid('M12 22H16L15 25H13Z') + axle(8, 3.8) + fit(spoked, 23, 24, .75);
+const hopper = cut('M2 13H30V16H28L26 21H6L4 16H2ZM6 16L8 19H10L9 16ZM26 16H23L22 19H24Z' +
+  'M4 11L8 6L12 5L14 7L11 11ZM13 11L17 3L22 2L25 7L21 6L19 11Z') +
+  mid('M3 9L5 5L8 4ZM21 11L23 8L27 8L29 11ZM12 23H20V25H12Z') + axle(8, 3.6) + axle(24, 3.6);
+const campWagon = cut('M2 12Q4 9 12 5V2H20V5Q27 8 30 12ZM8 11L12 7L15 6L12 11Z' +
+  'M4 14H28V19H22V18C22 13.5 10 13.5 10 18V19H4ZM2 19H30V21H2Z') +
+  mid('M14 18Q16 15 18 18V21H14ZM11 23H21V26H11Z') + axle(7, 3.6) + axle(25, 3.6);
+const herdHorse = cut('M2 14L10 7L10 2L15 5L19 2L18 7Q25 10 24 30H8C10 23 20 21 16 14' +
+  'Q14 17 10 16L6 20Q2 20 2 14ZM9 11L13 9L12 12Z') +
+  mid('M20 5Q28 8 30 16L26 14Q31 19 30 25L27 22L29 30H26Q27 11 20 5Z');
+const herdSheep = cut('M5 11Q4 4 11 5Q15 0 20 5Q27 3 28 10Q33 13 29 18L30 22L26 21Q26 24 22 24' +
+  'L23 30H19L18 24L13 23L11 30H7L8 24Q16 10 5 11Z') +
+  mid('M5 12Q13 12 7 22Q2 25 1 20ZM23 24L26 23L28 30H25Z') +
+  cut('M6 15A1.25 1.25 0 1 0 8.5 15A1.25 1.25 0 1 0 6 15Z');
 
-// Hull, rigging and cargo stay separate. No waterline or decorative border.
-const hull = mid('M2 20Q14 24 30 19L25 30H8Z');
-const sail = cut('M13 2Q18 11 12 19L27 16Q26 7 13 2ZM12 6L3 16L10 18Z');
-const galley = cut('M2 20L11 22H20L30 18L26 27L19 30H8ZM9 24H12V26H9ZM15 24H18V26H15ZM21 23H24V25H21Z');
-const fish = cut('M2 11Q11 1 22 10L29 5L28 17L22 13Q11 21 2 11ZM7 10H10V13H7Z');
+// Break the shared undercarriage with the weapon itself. A horn projects
+// from the ram, the mangonel cups a boulder and the taller engine has a
+// hanging counterweight. The bombard and organ show side and end views.
+const ram = cut('M5 11L11 3H25L31 11H18L12 5L15 11Z' +
+  'M1 17L5 13Q12 10 12 17Q12 22 7 22Q4 21 5 17L2 21L1 20ZM6 17A2 2 0 1 0 10 17A2 2 0 1 0 6 17Z' +
+  'M14 15L30 15V19H14Z') +
+  mid('M17 11H20V15H17ZM25 11H28V15H25ZM11 21H28V23H26L23 21L19 24H11Z') + axle(9, 3.4) + axle(24, 3.4);
+const catapult = cut('M22 2A3.65 3.65 0 1 0 22 9.3A3.65 3.65 0 1 0 22 2Z' +
+  'M14 3Q18 15 29 8Q27 15 19 13L10 21H3L16 11Q12 8 14 3Z' +
+  'M2 17L9 8L12 11L6 17ZM13 21L17 17H29V21Z') +
+  mid('M18 15L24 14L27 17H21ZM12 23H19V25H12Z') + axle(7, 3.7) + axle(24, 3.7);
+const trebuchet = cut('M1 13L29 1L30 4L2 17Z' +
+  'M14 14L18 12L26 26H21L16 18L11 26H6ZM3 27H28V30H3Z') +
+  mid('M2 18L10 15L9 21L4 24L2 23ZM26 7L28 6V17Q33 20 27 24Q21 22 26 17Z');
+const barrel = cut('M1 6L7 3L8 7L10 13L5 16Q6 10 1 6ZM9 6L21 9L22 15L13 14ZM23 9Q31 10 29 16L25 16Z') +
+  mid('M7 5L9 6L13 14L10 13ZM21 9H23L25 16L22 15Z');
+const cannon = barrel + fit(spoked, 11, 23, .875) +
+  mid('M17 16L24 17Q22 22 30 24L31 29H27L20 24Q20 19 17 16Z');
+const ballista = cut('M1 11L11 5L10 9H26L30 7L29 11L30 15L26 13H10L11 17Z' +
+  'M12 7Q17 1 28 2Q21 3 18 7ZM12 15H18Q21 19 28 20Q17 21 12 15Z');
+const springald = ballista + mid('M3 19H13L17 22H3ZM24 16H29V19ZM12 24H19V26H12Z') +
+  axle(7, 3.2) + axle(24, 3.2);
+const organ = cut('M3 6L9 4L12 16H8ZM13 2H19L18 16H14ZM23 4L29 6L24 16H20Z' +
+  'M3 18H29V22H19V24H13V22H3ZM3 22H8V30H3ZM24 22H29V30H24Z' +
+  'M6 7L7 9L9 8L8 6ZM15 4H17V7H15ZM23 8L25 9L26 7L24 6Z') +
+  mid('M8 23H13V26H8ZM19 23H24V26H19Z');
+const powder = cut('M4 14Q15 11 26 14V17Q15 15 4 17ZM4 24Q15 26 26 24V28Q15 31 4 28ZM8 18H13V23H8ZM15 18H22V23H15Z' +
+  'M21 7L24 4V1L26 4L30 3L28 6L31 8H27L25 11L24 8Z') +
+  mid('M11 11C11 6 14 3 20 5Q16 6 15 11ZM4 19H6V22H4ZM24 19H26V22H24Z');
+
+// A common crenellated footing links all three rampart upgrades.
+const tower = mid('M4 19H9V22H13V19H19V22H23V19H28V24L26 26V30H6V26L4 24ZM11 26H14V29H11ZM18 26H21V29H18Z');
+const cauldron = cut('M2 3L5 1L24 8L26 12L20 10ZM5 6L20 12Q9 23 5 6Z' +
+  'M27 10Q33 15 29 18Q25 19 27 10ZM14 2Q16 0 19 2L18 4ZM21 5Q24 2 27 4L25 6Z') +
+  mid('M4 3Q0 9 5 11L7 9Q3 8 6 4Z');
+
+// Each rig has a distinct cut. Sail and cargo stay clear of the gunwale;
+// the galley is the only hull with long sweeps crossing the waterline.
+const fishing = cut('M1 12Q5 6 11 6L17 3L16 7L22 11Q26 7 30 6L28 12L30 17Q25 16 22 14' +
+  'Q16 19 11 17Q8 12 13 8Q8 9 9 16Q3 15 1 12ZM4.5 11A1.4 1.4 0 1 0 7.3 11A1.4 1.4 0 1 0 4.5 11Z' +
+  'M1 19Q15 24 30 18L28 22Q19 26 5 23Z') +
+  mid('M7 25Q17 28 27 24L23 29H12Z');
+const warGalley = cut('M5 16L21 2Q18 8 21 18Q15 14 5 16ZM23 6L30 8L25 10V18H23Z' +
+  'M1 18Q13 22 30 18L27 24H23L25 21H22L20 24H17L19 21H16L14 24H11L13 21H10L8 24H4Z') +
+  mid('M9 23L6 30H3ZM15 23L12 30H9ZM21 23L18 30H15Z');
+const carrier = cut('M5 4Q14 6 22 3Q19 9 22 17Q14 14 5 17Q2 11 5 4ZM7 7Q15 9 20 6L18 9Q13 10 6 9Z' +
+  'M23 11H30V14H23ZM24 16H29V18H24Z' +
+  'M1 18Q13 22 31 19L27 27L22 30H10ZM8 22L10 26H12V22ZM15 22V26H18V22ZM21 22V26H23L25 22Z') +
+  mid('M12 3V1H15V3Z');
+const junk = cut('M1 19Q19 23 30 18L28 26L24 29H7ZM10 23H13V26H10ZM16 23H19V26H16ZM22 22H25V25H22Z' +
+  'M2 14L4 11L12 10V13ZM3 16L12 15V19L5 18ZM5 9Q7 5 12 4V8Z' +
+  'M14 7V3L21 1L25 5ZM14 9L26 7L27 11L14 13ZM14 15L27 13L24 17L14 19Z') +
+  mid('M4 12L6 8H9L8 12ZM17 7L22 6L23 8H17ZM19 12H24L23 14L18 15Z');
+const longboat = cut('M1 9L5 6L8 2L9 7Q13 9 9 16Q6 21 18 22Q27 23 28 16L24 18Q26 11 31 14' +
+  'Q31 29 17 29Q3 29 4 17L7 12L6 10L2 13Z' +
+  'M10 25A1.5 1.5 0 1 0 13 25A1.5 1.5 0 1 0 10 25Z' +
+  'M16 26A1.5 1.5 0 1 0 19 26A1.5 1.5 0 1 0 16 26Z' +
+  'M22 25A1.5 1.5 0 1 0 25 25A1.5 1.5 0 1 0 22 25Z') +
+  mid('M13 4H17Q13 11 17 19L13 18Q11 11 13 4Z') + cut('M19 4H24Q20 9 24 18L19 19Q15 10 19 4Z');
+const fireShip = cut('M12 19Q4 16 10 6Q10 11 13 10Q17 8 14 1Q24 5 20 13Q23 12 24 8' +
+  'Q29 16 17 19Q20 16 16 12Q11 15 12 19ZM2 14L5 15L7 20Q19 23 31 17L27 25L23 29H10L4 24Z') +
+  mid('M7 6L7 12Q4 13 4 9ZM26 4Q30 11 27 12Z');
+const dromon = cut('M1 5Q5 9 8 8Q6 6 7 3C16 6 11 14 19 16L15 19Q12 16 5 17L8 15Q1 14 1 5ZM5 10Q9 10 12 15Z' +
+  'M17 2L30 6Q27 8 30 16L18 13Q14 7 17 2Z' +
+  'M4 21L15 21L30 18L27 26L22 29H11ZM12 23V26H15V23ZM19 22V25H22V22Z') +
+  mid('M1 18L9 19L10 22L5 21Z');
+const demolition = cut('M3 11L11 12L9 4L16 10L20 1L21 10L30 6L25 13L31 16L24 18L22 15L15 14L10 16L6 14Z' +
+  'M2 24H30L27 27H4ZM5 29L28 28L26 30H7Z') +
+  mid('M3 22Q1 19 4 16L9 17V22ZM11 22V17L19 16V22ZM21 22V18Q28 18 28 22Z');
+const galleon = cut('M1 19L8 19V21H21V17H24V13H31V25L26 30H12L6 26Z' +
+  'M10 24H13V27H10ZM16 24H19V27H16ZM22 23H25V26H22Z' +
+  'M5 9L7 6H12V9ZM5 11H12L11 18L4 17ZM14 7L15 2H22L23 7ZM14 9H22L20 17L13 19Z') +
+  mid('M25 6L30 8L25 11Z');
+const dhow = cut('M3 19L29 1Q21 10 23 18Q13 14 3 19ZM27 10L30 18L25 19Z' +
+  'M1 20Q13 26 31 20L25 27L12 30Q5 28 1 20Z') +
+  mid('M10 18Q18 15 23 20L19 21Z');
 
 export const units = {
   villager: worker, villager_female: gatherer,
@@ -90,27 +175,15 @@ export const units = {
   steppe_mangudai: fit(archer, 0, 5, .84) + mid('M2 11L15 2L25 9L16 7Z') + mid('M24 11L29 6V20L26 25Z'),
   cataphract: barded, camel_rider: camel,
   imperial_camel: camel + fit(crown, 18.5, 2, .38),
-  trade_cart: cart + mid('M3 11L6 4L15 3V11ZM17 11V5L25 6L28 11Z'),
-  horse_ore_cart: cart + mid('M3 11L8 5L15 2L17 7L13 11ZM16 11L21 4L28 11Z'),
-  steppe_camp_wagon: wheels + cut('M3 20V11Q4 2 16 2Q28 2 29 11V20H22V13Q22 7 16 7Q10 7 10 13V20Z') + mid('M12.5 20V13Q16 6 19.5 13V20Z'),
-  steppe_herd_horse: horse,
-  steppe_herd_sheep: cut('M7 19Q1 15 4 10Q3 5 10 5Q16 0 22 5Q29 5 29 12Q30 18 24 20L22 12L16 9L10 12ZM10 15L16 12L22 15L19.5 24L16 30L12.5 24Z') + mid('M2 18L8 21L10 27L4 24ZM30 18L24 21L22 27L28 24Z'),
-  battering_ram: cart + mid('M2 11L8 4H24L30 11Z'),
-  mangonel: wheels + cut('M2 20L9 11L13 13L10 16H24L29 20ZM2 5L5 2L26 15L19 15Z') + mid('M20 2H29L26 8L20 9Z'),
-  trebuchet: wheels + cut('M2 13L22 2H30L5 17ZM15 13L19 11L27 20H20ZM10 16H15L12 20H6Z') + mid('M24 7H30V13H24Z'),
-  bombard_cannon: cannon, springald,
-  organ_gun: mid('M3 4H8L11 14H6ZM11 3H16L19 14H14ZM19 2H24L27 14H22Z') + cut('M3 16H29L25 20H7Z') + wheels,
-  petard: cut('M11 9H21V13Q28 17 26 24Q24 30 16 30Q8 30 6 24Q4 17 11 13ZM10 23L15 27L11 26Z') + mid('M14 7L19 2H27L23 7Z'),
-  'turret-boiling_oil': tower + fit(flame, 6, .8, .67),
-  'turret-cannon': tower + cut('M2 2H7L10 11L5 13ZM10 4L25 8L29 14H12Z'),
-  'turret-springald': tower + fit(bolt, 7, 1, .54),
-  fishing_boat: fish + hull, war_galley: sail + galley,
-  transport_ship: hull + cut('M4 17L16 3V19ZM18 5L29 16L18 19Z'),
-  treasure_junk: hull + cut('M3 17L4 12H13V19ZM5 10L6 5L13 2V10ZM15 3L22 5L24 8L15 9ZM15 11L25 10L28 16L15 19Z'),
-  viking_longboat: galley + mid('M2 16L9 9L10 16ZM11 3H25L22 10L25 17L12 19L14 10Z'),
-  fire_ship: hull + fit(flame, 2, .5, .84),
-  dromon_fire_ship: galley + fit(flame, -1.5, .7, .68) + fit(flame, 13.6, 2, .635),
-  demolition_raft: fit(flare, 4.6, .6, .71) + mid('M2 22H30L28 25.5H4ZM3 27H29V30H3Z'),
-  cannon_galleon: hull + fit(flare, 13.8, 1, .54) + cut('M3 17L12 3L15 19Z'),
-  mamluk_dhow: hull + cut('M2 18L28 2Q24 10 27 17L14 20Z'),
+  trade_cart: merchant, horse_ore_cart: hopper, steppe_camp_wagon: campWagon,
+  steppe_herd_horse: herdHorse, steppe_herd_sheep: herdSheep,
+  battering_ram: ram, mangonel: catapult, trebuchet,
+  bombard_cannon: cannon, springald, organ_gun: organ, petard: powder,
+  'turret-boiling_oil': tower + cauldron,
+  'turret-cannon': tower + barrel,
+  'turret-springald': tower + fit(ballista, 2.75, 0, .84),
+  fishing_boat: fishing, war_galley: warGalley, transport_ship: carrier,
+  treasure_junk: junk, viking_longboat: longboat, fire_ship: fireShip,
+  dromon_fire_ship: dromon, demolition_raft: demolition,
+  cannon_galleon: galleon, mamluk_dhow: dhow,
 };

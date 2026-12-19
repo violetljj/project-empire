@@ -1,0 +1,201 @@
+/* 科技图志 · a field register and a single illustrated leaf. Only the
+   register is a hit region. The wash extends into the open map margins. */
+#tech-index {
+  position: absolute; inset: 106px 6% 52px; z-index: 36; isolation: isolate;
+  display: grid; grid-template: auto auto minmax(0, 1fr) / minmax(0, 1fr);
+  pointer-events: auto; color: var(--ink); text-shadow: var(--shadow-text);
+  font: var(--fs-md)/1.6 var(--font-sans); font-variant-numeric: tabular-nums;
+}
+#tech-index::before {
+  content: ""; position: absolute; inset: -106px -7% -52px; z-index: -1; pointer-events: none;
+  background:
+    linear-gradient(90deg, rgb(var(--night-rgb) / .48), rgb(var(--night-rgb) / .41) 30%,
+      rgb(var(--night-rgb) / .33) 56%, rgb(var(--night-rgb) / .20) 63%,
+      rgb(var(--night-rgb) / .43) 73%, rgb(var(--night-rgb) / .51)),
+    linear-gradient(180deg, rgb(var(--night-rgb) / .27), rgb(var(--night-rgb) / .14) 23%,
+      transparent 45% 70%, rgb(var(--night-rgb) / .21));
+  mask-image: linear-gradient(transparent, var(--ink) 104px);
+}
+#tech-index[hidden], #tech-index #book-facilities[hidden], #tech-index nav:empty { display: none; }
+#tech-index :is(h2, h3, p) { margin: 0; }
+#tech-index button {
+  position: relative; padding: 0; color: inherit; font: inherit; text-shadow: inherit;
+  cursor: pointer; text-align: start;
+}
+#tech-index button:disabled { color: var(--dim); cursor: default; }
+#tech-index button:focus-visible { outline: 1px solid var(--gold); outline-offset: -2px; }
+#tech-index button:enabled:is(:hover, :focus-visible) { color: var(--gold); }
+#tech-index :is(.book-list, article, #book-facilities) {
+  min-height: 0; min-width: 0; overflow: hidden auto; overscroll-behavior: contain;
+  scrollbar-gutter: stable; scrollbar-width: thin; scrollbar-color: var(--dim) transparent;
+}
+
+/* The date sits beside the title; the filter and close targets never move. */
+#tech-index header {
+  display: flex; align-items: center; gap: 18px; padding-bottom: 15px;
+}
+#tech-index h2 {
+  font: 600 var(--fs-xl)/1.35 var(--font-sans); letter-spacing: .12em;
+}
+#tech-index .book-seat {
+  margin-right: auto; color: var(--muted);
+  font: var(--fs-sm)/1.5 var(--font-number), var(--font-sans); font-variant-numeric: tabular-nums;
+}
+#tech-index header button {
+  display: inline-flex; align-items: center; justify-content: center;
+  min-width: 40px; min-height: 40px; padding: 0 10px;
+}
+#tech-index [data-book-close] { padding: 0; font: var(--fs-xl)/1 var(--font-number), var(--font-sans); }
+#tech-index [data-book-refresh] { color: var(--muted); }
+#tech-index [data-book-site] { gap: 14px; }
+#tech-index [data-book-site]::after {
+  content: ""; width: 7px; height: 7px; margin-bottom: 4px;
+  border: solid currentColor; border-width: 0 1px 1px 0; transform: rotate(45deg);
+}
+#tech-index [data-book-site][aria-expanded=true] { color: var(--gold); }
+#tech-index [data-book-site][aria-expanded=true]::after { transform: translateY(4px) rotate(225deg); }
+#tech-index #book-facilities {
+  position: absolute; inset: 45px 58px auto auto; z-index: 3;
+  display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 3px 20px;
+  width: min(546px, 90%); max-height: calc(100% - 60px); padding: 16px 22px;
+  background: linear-gradient(110deg, rgb(var(--brass-rgb) / .13), transparent 70%), var(--night);
+  border-block: 1px solid var(--line); box-shadow: 0 14px 32px rgb(var(--night-rgb) / .32);
+}
+#tech-index #book-facilities button { padding: 8px 14px; color: var(--muted); }
+#tech-index #book-facilities button:is(:hover, :focus-visible, [aria-pressed=true]) { color: var(--gold); }
+#tech-index #book-facilities [aria-pressed=true]::before {
+  content: ""; position: absolute; left: 1px; top: calc(50% - 3px);
+  width: 6px; height: 6px; background: var(--brass); transform: rotate(45deg);
+}
+
+/* One continuous ruler for the four eras, not four tabs with individual borders. */
+#tech-index nav {
+  display: grid; grid-template-columns: repeat(4, minmax(0, 1fr));
+  background:
+    linear-gradient(90deg, transparent, var(--line) 6% 94%, transparent) bottom / 100% 1px no-repeat,
+    repeating-linear-gradient(90deg, rgb(var(--brass-rgb) / .45) 0 1px, transparent 1px 16px)
+      center bottom / 100% 4px no-repeat;
+}
+#tech-index nav button {
+  display: flex; justify-content: center; align-items: baseline; gap: 14px;
+  padding: 10px 8px 20px; color: var(--muted);
+  font: 500 var(--fs-lg)/1.5 var(--font-sans); letter-spacing: .06em;
+}
+#tech-index nav :is(b, small) {
+  font-family: var(--font-number), var(--font-sans); font-weight: 400;
+  letter-spacing: 0; font-variant-numeric: tabular-nums;
+}
+#tech-index nav b { min-width: 1.6em; text-align: right; }
+#tech-index nav small { min-width: 6ch; font-size: var(--fs-sm); }
+#tech-index nav [aria-pressed=true]:enabled { color: var(--gold); }
+#tech-index nav [aria-pressed=true]:enabled::before {
+  content: ""; position: absolute; inset: auto 5% 0; height: 2px;
+  background: linear-gradient(90deg, transparent, var(--brass) 32%, var(--gold), var(--brass) 68%, transparent);
+}
+#tech-index nav [aria-pressed=true]:enabled::after {
+  content: ""; position: absolute; left: calc(50% - 4px); bottom: -3px;
+  width: 8px; height: 8px; background: var(--gold); transform: rotate(45deg);
+}
+
+/* The building is the row heading. A selected entry has a small marginal
+   stroke; reserved status marks sit on the icon, never in the text column. */
+#tech-index .book-leaves {
+  grid-row: 3; display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr) 32%;
+  gap: 4%; min-height: 0; padding-top: 24px;
+}
+#tech-index .book-list { grid-area: 1 / 1; padding: 0 12px 12px 0; }
+#tech-index .book-group {
+  display: grid; grid-template-columns: 7em minmax(0, 1fr); column-gap: 20px;
+  align-items: start; padding-block: 6px;
+}
+#tech-index .book-site {
+  display: flex; align-items: center; gap: 10px; min-height: 54px;
+  color: var(--muted); letter-spacing: .06em;
+}
+#tech-index .book-site::after {
+  content: ""; flex: 1; height: 1px; background: linear-gradient(90deg, var(--brass), transparent);
+}
+#tech-index .book-entries {
+  display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 2px 14px;
+}
+#tech-index .book-entries button {
+  display: grid; grid-template-columns: 36px minmax(0, 1fr); align-items: center;
+  gap: 14px; min-height: 54px; padding: 6px 10px 6px 14px; scroll-margin-block: 12px;
+  line-height: 1.5; letter-spacing: .03em; overflow-wrap: anywhere;
+}
+#tech-index .book-entries button > span { position: relative; display: flex; }
+#tech-index .hud-svg { display: inline-flex; width: 36px; height: 36px; pointer-events: none; }
+#tech-index .hud-svg > svg { display: block; width: 100%; height: 100%; color: inherit; }
+#tech-index .book-entries button[aria-pressed=true] {
+  color: var(--gold); background: linear-gradient(90deg, rgb(var(--brass-rgb) / .16), transparent 87%);
+}
+#tech-index .book-entries button[aria-pressed=true]::before {
+  content: ""; position: absolute; left: 0; top: 25%; bottom: 25%; width: 2px; background: var(--gold);
+}
+#tech-index .book-entries button:is(:hover, :focus-visible) .hud-svg {
+  filter: drop-shadow(0 0 6px rgb(var(--gold-rgb) / .35));
+}
+#tech-index [data-mark] {
+  position: absolute; right: -5px; bottom: -3px; width: 17px; height: 17px;
+  color: var(--muted); border-radius: 50%; background: var(--night); pointer-events: none;
+}
+#tech-index [data-mark="已掌握"] { color: var(--success); }
+#tech-index [data-mark="队列中"] { color: var(--cool); }
+#tech-index [data-mark="本国专属"] { color: var(--gold); }
+#tech-index :is([data-mark="条件未满足"], [data-mark="缺前置"]) { color: var(--alert); }
+#tech-index [data-mark="互斥"] { color: var(--danger); }
+
+/* Hover/focus and pinned detail share exactly one grid cell, with two
+   independent scroll positions. The pinned links stay in the tab order. */
+#tech-index article {
+  grid-area: 1 / 2; padding: 6px 18px 16px;
+}
+#tech-index article:empty { visibility: hidden; }
+#tech-index .book-preview { z-index: 1; pointer-events: none; }
+#tech-index .book-preview + article { opacity: 0; pointer-events: none; }
+#tech-index .book-preview .book-figure::before {
+  content: "单击固定"; position: absolute; left: 0; top: 0;
+  color: var(--gold); font-size: var(--fs-sm);
+}
+#tech-index:has(.book-list :focus-visible) .book-preview .book-figure::before { content: "回车固定"; }
+#tech-index .book-front { text-align: center; }
+#tech-index .book-figure {
+  position: relative; display: grid; place-items: center; height: 134px; margin-bottom: 14px;
+  background: radial-gradient(ellipse closest-side, rgb(var(--brass-rgb) / .12), transparent);
+}
+#tech-index .book-figure > * { grid-area: 1 / 1; }
+#tech-index .book-gauge { width: 100%; height: 134px; color: var(--brass); }
+#tech-index .book-figure .hud-svg { width: 66px; height: 66px; }
+#tech-index .book-front h3 {
+  font: 500 var(--fs-xl)/1.4 var(--font-sans); letter-spacing: .055em;
+}
+#tech-index article small { color: var(--muted); font-size: var(--fs-sm); }
+#tech-index .book-front small { display: block; margin-top: 6px; letter-spacing: .04em; }
+#tech-index article p {
+  padding-block: 22px; line-height: 1.85; text-wrap: pretty; overflow-wrap: anywhere;
+  font-family: var(--font-number), var(--font-sans);
+}
+#tech-index .book-price {
+  display: grid; grid-template-columns: 72px minmax(0, 1fr) auto; gap: 12px; align-items: center;
+  border-block: 1px solid var(--line); padding-block: 13px; margin-bottom: 14px;
+}
+#tech-index .book-price > span:last-child {
+  grid-column: 3; color: var(--muted); white-space: nowrap;
+  font-family: var(--font-number), var(--font-sans);
+}
+#tech-index .cmd-cost { display: flex; flex-wrap: wrap; gap: 6px 14px; }
+#tech-index .cost-item {
+  display: inline-flex; align-items: center; gap: 5px; white-space: nowrap;
+  font: 500 var(--fs-md)/1.5 var(--font-number), var(--font-sans); font-variant-numeric: tabular-nums;
+}
+#tech-index .cost-item.lack { color: var(--danger); }
+#tech-index .cost-item .hud-svg { width: 19px; height: 19px; }
+#tech-index .book-links {
+  position: relative; padding-left: 84px; min-height: 34px;
+  display: flex; align-items: baseline; flex-wrap: wrap; gap: 0 16px;
+}
+#tech-index .book-links small { position: absolute; left: 0; top: 0; line-height: 34px; }
+#tech-index .book-links button { color: var(--gold); min-height: 34px; }
+#tech-index .book-links button:is(:hover, :focus-visible) {
+  color: var(--ink); text-decoration: underline; text-underline-offset: 4px;
+}

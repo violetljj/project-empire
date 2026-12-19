@@ -296,6 +296,9 @@ fn exchange_buttons_settle_the_selected_markets_net_prices_and_block_invalid_ord
     };
     let mut gate = CancelGate::default();
     let opening = card(&first);
+    let wire = |hud: &HudState| serde_json::from_str::<serde_json::Value>(&hud.wire()).unwrap();
+    let idle = HudState::for_frame(&first, &[], None).unwrap();
+    assert!(wire(&idle).get("marketBid").is_none());
     let orders: Vec<_> = opening
         .payload()
         .actions
@@ -368,6 +371,7 @@ fn exchange_buttons_settle_the_selected_markets_net_prices_and_block_invalid_ord
         .unwrap();
     assert_eq!(offered.cost.as_ref().unwrap().stone, 100);
     assert!(offered.label.contains(&format!("{} 金", bid.stone)));
+    assert_eq!(wire(&repriced)["marketBid"]["stone"], bid.stone);
     let Some(HudAction::Command(
         command @ SimCommand::MarketTrade {
             resource: ResourceType::Stone,

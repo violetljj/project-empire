@@ -1,42 +1,37 @@
 // A new die is struck once per seat, not once per presentation frame.
-import { seal, palette } from './heraldry.js';
+import { seal } from './heraldry.js';
 
 export const civName = s => s.diplomacy?.seats?.find(r => r.playerId === s.playerId)?.civ
   || s.names?.[s.civId] || '';
 
-function enamel(id) {
-  const root = document.documentElement;
-  const shades = palette(id);
-  for (const [key, value] of Object.entries(shades)) root.style.setProperty('--court-' + key, value);
-  const channels = shades.accent.slice(1).match(/../g).map(s => parseInt(s, 16));
-  root.style.setProperty('--court-rgb', channels.join(' '));
-  document.getElementById('civ-crest-slot').innerHTML = seal(id, 36);
-}
-// The simulated clock drives the arc. Pause, speed changes and loading a
-// save need no separate animation loop or wall time.
-export function mountDial(clock) {
-  const angle = i => 68 - i * 136 / 60;
-  const arc = 'M-72.32 9.22A78 78 0 0 0 72.32 9.22';
-  const strokes = Array.from({ length: 61 }, (_, i) =>
-    `<path transform="rotate(${angle(i)} 0 -20)" d="M0 60v${i % 5 ? 2 : 5}" opacity="${i % 5 ? .29 : .7}"/>`
-  ).join('');
-  clock.insertAdjacentHTML('beforebegin', `<svg class="minute-scale" aria-hidden="true" viewBox="-80 0 160 68" fill="none">
-    <g stroke="#d6e1ef">${strokes}<path d="${arc}" opacity=".35"/></g>
-    <path class="sweep" d="${arc}" pathLength="60" stroke="#fff" stroke-width="1.25"/>
-    <path class="needle" d="M0 53l3 5-3 5-3-5Z" fill="#fff"/>
-  </svg>`);
-  const dial = clock.previousElementSibling;
-  const sweep = dial.querySelector('.sweep'), needle = dial.querySelector('.needle');
-  let second;
-  return elapsed => {
-    if (second === elapsed % 60) return;
-    second = elapsed % 60;
-    sweep.setAttribute('stroke-dasharray', `${second} 60`);
-    needle.setAttribute('transform', `rotate(${angle(second)} 0 -20)`);
-  };
+// These are seat-local headings, never substitutions in the entity name
+// table: "castle" is also a building. Starting at III doesn't imply an oath.
+const agesZh = { dark: '黑暗时代', feudal: '封建时代', castle: '城堡时代', imperial: '帝王时代' };
+const courts = {
+  aegis_kingdom: {
+    ages: { dark: '钟下乡约', feudal: '诸庄联契', castle: '修会誓约', imperial: '王冠共誓' },
+    oaths: { knightly_order: '马刺誓约', monastic_order: '白榆誓约' },
+  },
+};
+export const ageName = (s, age) => courts[s?.civId]?.ages?.[age] ?? agesZh[age] ?? age;
+export const oathName = (s, id, fallback) => {
+  const oath = courts[s?.civId]?.oaths?.[id];
+  return oath && fallback ? `${oath} · ${fallback}` : oath ?? fallback;
+};
+export const ageOrder = (s, item) => oathName(s, item.branchId) ?? ageName(s, item.id);
+
+export function unlockNames(s, target, branch) {
+  const stage = s.civMechanics?.ageBranch?.transitions.find(t => t.targetAge === target);
+  const choice = stage?.choices.find(c => c.id === branch);
+  return (choice?.unlockEntityDefIds ?? []).map(id => s.names?.[id]).filter(Boolean);
 }
 
-export function createCourt({ ages, roman, names }) {
+function updateSeal(id) {
+  document.getElementById('civ-crest-slot').innerHTML = seal(id, 36);
+}
+export { mountDial } from './astrolabe.js';
+
+export function createCourt({ ages, roman }) {
   const notice = document.getElementById('age-proclamation');
   let expiry;
   function close() {
@@ -51,7 +46,7 @@ export function createCourt({ ages, roman, names }) {
     const copy = document.createElement('div');
     const title = document.createElement('strong'), line = document.createElement('small');
     line.textContent = [civName(s), '晋升'].filter(Boolean).join('  ·  ');
-    title.textContent = roman[s.age] + ' ' + names[s.age];
+    title.textContent = roman[s.age] + ' ' + ageName(s, s.age);
     copy.append(line, title);
     notice.append(medal, copy);
     notice.hidden = false;
@@ -59,7 +54,7 @@ export function createCourt({ ages, roman, names }) {
   }
   return {
     render(next, previous) {
-      if (!previous || next.civId !== previous.civId) enamel(next.civId || 'empire');
+      if (!previous || next.civId !== previous.civId) updateSeal(next.civId || 'empire');
       // A save load, spectator switch, late attachment or end of play must never award an age.
       const elapsed = next.tick - previous?.tick;
       if (!previous || next.playerId !== previous.playerId || next.civId !== previous.civId

@@ -175,6 +175,8 @@ pub enum DesktopHudActionKind {
     Workplace,
     #[serde(rename = "draft")]
     Draft,
+    #[serde(rename = "stance")]
+    Stance,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -364,6 +366,18 @@ pub enum DesktopHudStateInfluenceAnchorState {
     Ready,
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub enum DesktopHudStateFirstHome {
+    #[serde(rename = "no_farm")]
+    NoFarm,
+    #[serde(rename = "farm_building")]
+    FarmBuilding,
+    #[serde(rename = "farm_ready")]
+    FarmReady,
+    #[serde(rename = "house_building")]
+    HouseBuilding,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct DesktopHudState {
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -409,6 +423,8 @@ pub struct DesktopHudState {
     pub mechanics: Option<DesktopHudMechanics>,
     #[serde(rename = "influenceAnchorState", skip_serializing_if = "Option::is_none")]
     pub influence_anchor_state: Option<DesktopHudStateInfluenceAnchorState>,
+    #[serde(rename = "firstHome", skip_serializing_if = "Option::is_none")]
+    pub first_home: Option<DesktopHudStateFirstHome>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub delegation: Option<DesktopDelegation>,
     #[serde(skip_serializing_if = "Option::is_none")]

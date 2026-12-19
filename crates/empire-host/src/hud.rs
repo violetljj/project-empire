@@ -3,16 +3,18 @@
 mod card;
 mod details;
 mod diplomacy;
+mod harvest;
 mod hegemony;
+mod opening;
 mod realm;
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use empire_contracts::generated::{
-    AgeId, DesktopHudAction, DesktopHudActionKind, DesktopHudActionRequest, DesktopHudSaveSlot,
-    DesktopHudSelectionItem, DesktopHudState, DiplomaticStance, EntityActionState, EntityKind,
-    ProductionQueueItemViewKind as QueueKind, SimCommand, SimCommandProposeTermsKind, TermsKind,
-    Vec2i,
+    AgeBranchMechanic, AgeId, DesktopHudAction, DesktopHudActionKind, DesktopHudActionRequest,
+    DesktopHudSaveSlot, DesktopHudSelectionItem, DesktopHudState, DiplomaticStance,
+    EntityActionState, EntityKind, MarketPrices, ProductionQueueItemViewKind as QueueKind, SimCommand,
+    SimCommandProposeTermsKind, TermsKind, Vec2i,
 };
 use serde::Serialize;
 use serde_json::Value;
@@ -23,6 +25,8 @@ use crate::{
 };
 
 use card::command_card;
+pub use harvest::Harvest;
+pub(crate) use harvest::HarvestWindow;
 
 #[derive(Clone, Copy, Debug, Default)]
 pub struct HudContext {
@@ -139,6 +143,12 @@ pub struct HudState {
     names: BTreeMap<String, String>,
     /// Which page of the build card each offered building sits on (`build_page`).
     build_pages: BTreeMap<String, &'static str>,
+    harvest: Option<Harvest>,
+    // A sale's cost is the goods tendered. Its proceeds come from the same
+    // viewer-specific quote as the action, not from parsing the localized label.
+    market_bid: Option<MarketPrices>,
+    // Only selected orders with a non-wallet blocker. Never used to resolve an action.
+    order_notes: BTreeMap<String, String>,
     hegemony: Option<hegemony::Ledger>,
     diplomacy: diplomacy::Roster,
     realm: realm::Realm,
@@ -293,6 +303,12 @@ impl HudState {
             .filter(|e| e.owner_id == view.player_id && alive(e))
             .collect::<Vec<_>>();
         let card = command_card(frame, view, &selected, &foreign, &idle, enabled);
+        let market_bid = frame.market_quotes.as_ref().and_then(|(_, bid)| {
+            card.effects
+                .iter()
+                .any(|effect| matches!(effect, HudAction::Command(SimCommand::MarketTrade { .. })))
+                .then(|| bid.clone())
+        });
         for queued in &card.queue {
             let item = &queued.item;
             if names.contains_key(&item.id) {
@@ -337,12 +353,13 @@ impl HudState {
             .city_player
             .as_ref()
             .filter(|_| details::has_town_center(view));
+        let branches = realm.rules().and_then(|rules| rules.age_branch.as_ref());
         let build_pages = card
             .actions
             .iter()
             .filter_map(|action| action.id.strip_prefix("build/"))
             .filter_map(|id| view.resolved_defs.get(id))
-            .map(|def| (def.id.clone(), build_page(&def.tags)))
+            .map(|def| (def.id.clone(), build_page(&def.id, &def.tags, branches)))
             .collect();
         Some(Self {
             tick: view.tick,
@@ -378,6 +395,7 @@ impl HudState {
                 notices: frame.notices.clone(),
                 mechanics: frame.mechanics.clone(),
                 influence_anchor_state: realm.anchor_state(view),
+                first_home: city.and_then(|_| opening::first_home(view, frame.mechanics.as_ref())),
                 delegation: frame.delegation.clone(),
                 saves: None,
                 inspect,
@@ -387,6 +405,9 @@ impl HudState {
             pending_saves: frame.pending_saves.clone(),
             build_pages,
             names,
+            harvest: frame.harvest.clone(),
+            market_bid,
+            order_notes: card.order_notes,
             hegemony: hegemony::ledger(
                 frame.hegemony_targets,
                 view,
@@ -415,6 +436,12 @@ impl HudState {
             names: &'a BTreeMap<String, String>,
             #[serde(skip_serializing_if = "BTreeMap::is_empty")]
             build_pages: &'a BTreeMap<String, &'static str>,
+            #[serde(skip_serializing_if = "Option::is_none")]
+            harvest: Option<&'a Harvest>,
+            #[serde(skip_serializing_if = "Option::is_none")]
+            market_bid: Option<&'a MarketPrices>,
+            #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+            order_notes: &'a BTreeMap<String, String>,
             #[serde(skip_serializing_if = "Option::is_none")]
             hegemony: Option<&'a hegemony::Ledger>,
             diplomacy: &'a diplomacy::Roster,
@@ -445,6 +472,9 @@ impl HudState {
             civ_names,
             names: &self.names,
             build_pages: &self.build_pages,
+            harvest: self.harvest.as_ref(),
+            market_bid: self.market_bid.as_ref(),
+            order_notes: &self.order_notes,
             hegemony: self.hegemony.as_ref(),
             diplomacy: &self.diplomacy,
             civ_mechanics: self.realm.rules(),
@@ -499,6 +529,7 @@ impl HudState {
                     | DesktopHudActionKind::Build
                     | DesktopHudActionKind::Research
                     | DesktopHudActionKind::Draft
+                    | DesktopHudActionKind::Stance
             ) && button.hotkey.as_deref() == Some(hotkey)
         })
     }
@@ -536,9 +567,16 @@ fn age_key(age: AgeId) -> &'static str {
 mod tests;
 
 /// The build card's pages, as the browser HUD had them (eco, tech, mil, def) plus the civilization's own.
-fn build_page(tags: &[String]) -> &'static str {
+fn build_page(id: &str, tags: &[String], branches: Option<&AgeBranchMechanic>) -> &'static str {
     let has = |tag: &str| tags.iter().any(|t| t == tag);
-    if has("unique_building") {
+    // The card has already filtered locked rewards. Give both sides of an
+    // oath the same destination, even when a reward only has a role tag.
+    let oath_reward = branches
+        .into_iter()
+        .flat_map(|rule| &rule.transitions)
+        .flat_map(|stage| &stage.choices)
+        .any(|choice| choice.unlock_entity_def_ids.iter().any(|key| key == id));
+    if has("unique_building") || oath_reward {
         "civ"
     } else if ["defense", "wall", "gate", "tower"].into_iter().any(has) {
         "def"

@@ -42,6 +42,7 @@ pub struct EngineRunner {
     flights: projectiles::Flights,
     scheduled_commands: BTreeMap<u32, Vec<SimCommand>>,
     endgame: endgame::SeatEndgame,
+    harvest: crate::hud::HarvestWindow,
     notices: notices::Notices,
     trained: Arc<std::sync::atomic::AtomicU32>,
 }
@@ -109,6 +110,7 @@ impl EngineRunner {
             });
         let mut runner = Self {
             notices: notices::Notices::new(world, viewer_player_id),
+            harvest: crate::hud::HarvestWindow::new(world, viewer_player_id),
             engine,
             viewer: viewer_player_id,
             models,
@@ -198,6 +200,7 @@ impl EngineRunner {
     }
 
     fn observe_world(&mut self) {
+        self.harvest.observe(self.engine.world());
         self.flights.observe(self.engine.world(), self.viewer);
         self.last_seen
             .observe(self.engine.world(), self.viewer, &self.model_index);
@@ -339,6 +342,7 @@ impl SimRunner for EngineRunner {
         out.region_blockers
             .extend(w.visible_region_blockers(self.viewer));
         out.project_city(w);
+        out.harvest = self.harvest.project(out);
         out.mechanics = empire_sim::mechanics::hud(w, self.viewer);
         out.delegation = w.desktop_delegation(self.viewer);
         (

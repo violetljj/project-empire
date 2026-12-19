@@ -1,0 +1,265 @@
+import { workbench, productionDesk, paintQuote } from './duties.js';
+import { street } from './street.js';
+import { tacticalShelf } from './tactics.js';
+
+const PAGES = [
+  ['eco', '经济', '经济建筑'], ['tech', '科技', '科技与信仰'], ['mil', '军事', '军事训练'],
+  ['def', '防御', '城防工事'], ['civ', '本国', '本国特色'],
+];
+const GROUP = { train: 0, draft: 0, research: 1, advance_age: 2 };
+const field = {
+  'target/attack_move': ['attackMove', '攻击移动', '向目标地点推进，沿途接敌。'],
+  'order/stop': ['stop', '停止', '停止当前行动。'],
+  'stance/aggressive': ['pursue', '追击', '主动追击敌人。'],
+  'stance/defensive': ['shield', '防御', '迎战身边的敌人，不随全队追击。'],
+  'stance/stand_ground': ['guard', '坚守', '原地交战，仍可手动调动。'],
+  'stance/no_attack': ['cease', '停火', '不主动攻击。'],
+  'formation/box': ['formationBox', '方阵', '护甲更厚，行军稍慢。'],
+  'formation/staggered': ['formationStaggered', '散阵', '疏开间距，减轻溅射伤害。'],
+  'formation/flank': ['formationFlank', '包抄阵', '行军更快，适合从侧后切入。'],
+  'formation/line': ['formationLine', '横队', '横向展开，拉宽接敌正面。'],
+};
+export const orderGlyph = id => field[id]?.[0];
+export const orderEffect = id => field[id]?.[2];
+function group(a) {
+  if (a.id.startsWith('exchange/')) return 6;
+  if (a.id.startsWith('formation/')) return 5;
+  if (a.kind === 'stance') return 4;
+  return GROUP[a.kind] ?? 3;
+}
+function title(a) {
+  const [verb, , side, mode] = a.id.split('/');
+  if (field[a.id]) return field[a.id][1];
+  if (verb === 'exchange') return (side === 'buy' ? '买' : '卖') + ({ food: '粮', wood: '木', stone: '石' }[mode] ?? mode);
+  if (verb === 'redeem') return mode === 'labor' ? '劳役' : '换物资';
+  const short = { hire: '雇佣', district: '征召', refit: '改装', subvert: '收买', reinforce: '补员' };
+  return short[verb] ?? a.label.replace(/^(建造|训练|研究|晋升)(?=.)/, '').replace(/^设置集结点$/, '集结点');
+}
+
+// Button order belongs to the host. The DOM stays keyed by action; a price
+// tick, a new stance or a shortcut change must not eat a pointer-up.
+export function createOrders({ $, esc, commandIcon, subjectIcon, hudIcon, resources, pulse, refresh, layout }) {
+  const panel = $('command-panel'), tabs = $('vil-build-tabs'), card = $('command-grid');
+  const shelf = tacticalShelf(card, layout);
+  let page = 'eco', sections = [], last, placing;
+  let subject = '', duty = '', inBuild = false, autoBack = false;
+  let buildPages, widestStreet;
+  const pageOf = id => buildPages?.[id] ?? 'eco';
+  function pages(actions, state) {
+    buildPages = state.buildPages;
+    const available = new Map();
+    for (const a of actions) {
+      if (a.kind !== 'build') continue;
+      const key = pageOf(a.id.slice(6));
+      available.set(key, (available.get(key) ?? 0) + 1);
+    }
+    // All categories share a centre. A shorter street must not slide the tab
+    // out from under the pointer or leave a dead rectangle over the field.
+    const widest = Math.max(0, ...available.values());
+    if (widest && widestStreet !== widest) {
+      widestStreet = widest;
+      panel.style.setProperty('--street-lots', String(widest));
+    }
+    if (!available.size) inBuild = autoBack = false;
+    if (available.size && !available.has(page)) page = available.keys().next().value;
+    const next = PAGES.filter(([id]) => available.has(id));
+    tabs.hidden = subject ? !inBuild : next.length < 2;
+    if (next.length !== sections.length || next.some((p, i) => p !== sections[i]) ||
+        !!tabs.querySelector('[data-return-desk]') !== inBuild) {
+      sections = next;
+      const back = inBuild ? '<button type="button" class="return-desk" data-return-desk>返回</button>' : '';
+      tabs.innerHTML = back + sections.map(([id, label, tip]) => `<button type="button" class="cmd-seg-btn"
+        data-build-page="${id}" title="${tip}（B 切换）">${label}</button>`).join('');
+      tabs.dataset.active = '';
+    }
+    if (tabs.dataset.active === page) return;
+    tabs.dataset.active = page;
+    for (const btn of tabs.querySelectorAll('[data-build-page]')) {
+      btn.setAttribute('aria-pressed', String(btn.dataset.buildPage === page));
+    }
+  }
+  function switchPage(next) {
+    if (next && next !== page) { page = next; refresh(); }
+  }
+  function showBuild(open, keyboard) {
+    inBuild = open;
+    autoBack = false;
+    refresh();
+    if (keyboard) {
+      const target = open ? tabs.querySelector('[aria-pressed=true]') : card.querySelector('[data-duty="build"]');
+      target?.focus({ preventScroll: true });
+    }
+  }
+  tabs.addEventListener('click', e => {
+    if (e.target.closest('[data-return-desk]')) showBuild(false, e.detail === 0);
+    else switchPage(e.target.closest('[data-build-page]')?.dataset.buildPage);
+  });
+  card.addEventListener('click', e => {
+    const next = e.target.closest('[data-duty]')?.dataset.duty;
+    if (!next || duty === next) return;
+    if (next === 'build') return showBuild(true, e.detail === 0);
+    duty = next;
+    refresh();
+    if (!e.detail) card.querySelector('.work-pages [aria-pressed=true]')?.focus({ preventScroll: true });
+  });
+  function cycle() {
+    if (subject && !inBuild && sections.length) return showBuild(true, false);
+    if (sections.length < 2) return;
+    switchPage(sections[(sections.findIndex(([id]) => id === page) + 1) % sections.length][0]);
+  }
+  function paintPlacement() {
+    for (const btn of card.querySelectorAll('.build-site')) {
+      btn.setAttribute('aria-pressed', String(btn.dataset.id === 'build/' + placing));
+    }
+  }
+  function placement(id) {
+    placing = id;
+    // A building shortcut can start a placement without opening the street.
+    // Only return automatically if it was the shortcut that opened it.
+    if (id && sections.some(([key]) => key === pageOf(id))) {
+      if (subject && !inBuild) inBuild = autoBack = true;
+      page = pageOf(id);
+      refresh();
+    } else if (!id && autoBack) showBuild(false, false);
+    paintPlacement();
+  }
+
+  function tile(a) {
+    const key = a.age ? 'data-age-open aria-controls="age-chooser"' : `data-id="${esc(a.id)}"`;
+    const icon = a.age ? subjectIcon('age', a.target) : commandIcon(a);
+    return `<button type="button" class="cmd-btn${a.age && !$('age-chooser').hidden ? ' active' : ''}"
+      ${key} aria-label="${esc(a.label)}"><span class="cmd-icon-frame">${icon}</span>
+      <span class="cmd-btn-title">${esc(title(a))}</span></button>`;
+  }
+  function switcher(id, label, actions) {
+    const key = id === 4 ? 'stances' : 'formations';
+    return `<div class="order-band tactics" data-group="${id}">
+      <button type="button" class="order-pick" aria-controls="${key}" aria-expanded="false">
+        <span class="cmd-icon-frame"></span>
+        <span class="cmd-btn-title"></span>
+      </button>
+      <div class="order-fan hit" id="${key}" role="group" aria-label="${label}" hidden>
+        ${actions.map(tile).join('')}
+      </div>
+    </div>`;
+  }
+  function readSwitch(band) {
+    const pick = band.querySelector('.order-pick');
+    const selected = band.querySelector('[aria-pressed=true]');
+    const mixed = !selected && band.querySelector('.cmd-btn:not([aria-disabled=true])');
+    const kind = selected?.dataset.id ?? (mixed ? 'mixed' : 'locked');
+    if (pick.dataset.current === kind) return;
+    pick.dataset.current = kind;
+    // Reuse the same engraving at both sizes. Do not invent a current
+    // stance when the selected regiments have different orders.
+    const holder = pick.querySelector('.cmd-icon-frame');
+    if (selected) holder.replaceChildren(selected.querySelector('.cmd-icon-frame').firstElementChild.cloneNode(true));
+    else holder.textContent = mixed ? '⋯' : '—';
+    const group = band.querySelector('.order-fan').getAttribute('aria-label');
+    const label = selected?.querySelector('.cmd-btn-title').textContent ?? (mixed ? `${group}不一` : group);
+    pick.querySelector('.cmd-btn-title').textContent = label;
+    pick.setAttribute('aria-label', `${group}：${label}，展开选项`);
+  }
+  function deck(sites, tiles, state, plan) {
+    shelf.close();
+    panel.hidden = !(sites.length || tiles.length || plan?.canBuild);
+    panel.classList.toggle('settlement', !!sites.length);
+    const fielded = tiles.some(a => group(a) === 4);
+    panel.classList.toggle('fielded', fielded);
+    panel.classList.toggle('stacked', !!sites.length && !!tiles.length);
+    if (plan) {
+      card.innerHTML = productionDesk(plan, { tile, hudIcon, resources, esc });
+      layout();
+      return;
+    }
+    const bands = [];
+    for (const a of tiles) {
+      const id = group(a);
+      if (bands.at(-1)?.id !== id) bands.push({ id, actions: [] });
+      bands.at(-1).actions.push(a);
+    }
+    const orders = bands.map(({ id, actions }) => {
+      const heading = { 0: '征募', 1: '研究', 2: '晋升', 3: '指令', 4: '交战姿态', 5: '阵型', 6: '交易' }[id];
+      if (id === 4 || id === 5) return switcher(id, id === 4 ? '姿态' : heading, actions);
+      return `<div role="group" class="order-band" aria-label="${heading}" data-group="${id}">${actions.map(tile).join('')}</div>`;
+    }).join('');
+    card.innerHTML = street(sites, state, esc) + (orders ? `<div class="command-ranks">${orders}</div>` : '');
+    if (sites.length) paintPlacement();
+    layout();
+  }
+  function update(actions, age, state) {
+    const selected = state.selection ?? [];
+    const next = selected.length && selected.every(item => item.kind === 'building')
+      ? selected.map(item => item.entityId).join('/') : '';
+    if (next !== subject) {
+      subject = next;
+      duty = '';
+      inBuild = autoBack = false;
+    }
+    pages(actions, state);
+    const working = subject && !inBuild;
+    const sites = [], tiles = [];
+    for (const a of actions) {
+      if (a.kind === 'build') {
+        if (!working && pageOf(a.id.slice(6)) === page) sites.push(a);
+      } else if (!inBuild && a.kind !== 'advance_age') tiles.push(a);
+    }
+    if (age && !inBuild) tiles.push({ age: true, kind: 'advance_age', ...age });
+    tiles.sort((a, b) => group(a) - group(b));
+    const plan = working ? workbench(tiles, duty, sections.length > 0) : null;
+    if (plan) duty = plan.key;
+    const items = plan ? plan.items : sites.concat(tiles);
+    const replaced = !last || last.subject !== subject || last.layout !== plan?.layout ||
+      last.civ !== state.civId || last.age !== state.age || last.items.length !== items.length
+      || items.some((a, i) => {
+        const old = last.items[i];
+        return old.id !== a.id || old.kind !== a.kind || old.target !== a.target || old.age !== a.age;
+      });
+    if (replaced) {
+      // Layout is immediate. Only the drawn symbols settle on a page change,
+      // never on a live reprice, cooldown or queue edit within the same page.
+      const leaf = plan?.key ?? (sites.length ? 'build/' + page : 'orders');
+      panel.classList.toggle('turning', !!last && last.leaf !== leaf);
+      deck(sites, tiles, state, plan);
+      last = { subject, leaf, layout: plan?.layout, items: [], civ: state.civId, age: state.age, buttons: card.querySelectorAll('.build-site, .cmd-btn'),
+        switches: card.querySelectorAll('.tactics') };
+    }
+    // A whole read-only group is disabled. A single disabled choice among
+    // active siblings is what this entire selection is already doing.
+    const choices = new Set(tiles.filter(a => a.enabled).map(group));
+    let changed = replaced;
+    items.forEach((a, i) => {
+      const old = last.items[i], button = last.buttons[i];
+      if (button.matches('.quote')) paintQuote(button, a, state.marketBid, pulse);
+      else if (old && old.label !== a.label) {
+        button.setAttribute('aria-label', a.label);
+        if (i >= sites.length) button.querySelector('.cmd-btn-title').textContent = title(a);
+      }
+      if (!old || old.enabled !== a.enabled || old.hotkey !== a.hotkey) {
+        if (a.enabled) button.removeAttribute('aria-disabled');
+        else button.setAttribute('aria-disabled', 'true');
+        if (a.enabled && a.hotkey) button.setAttribute('aria-keyshortcuts', a.hotkey);
+        else button.removeAttribute('aria-keyshortcuts');
+      }
+      const g = group(a);
+      if (g === 4 || g === 5) {
+        const pressed = String(!a.enabled && choices.has(g));
+        if (button.getAttribute('aria-pressed') !== pressed) {
+          changed = true;
+          button.setAttribute('aria-pressed', pressed);
+        }
+      }
+    });
+    if (changed) last.switches.forEach(readSwitch);
+    last.items = items;
+    return replaced;
+  }
+  function reset() {
+    shelf.close();
+    subject = duty = '';
+    last = placing = undefined;
+    inBuild = autoBack = false;
+  }
+  return { update, cycle, placement, reset, dismissFan: shelf.dismiss,
+    revealSubject() { if (inBuild) showBuild(false, false); } };
+}

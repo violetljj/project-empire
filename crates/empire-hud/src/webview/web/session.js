@@ -11,6 +11,7 @@
 
 import { createArchive } from './archive.js';
 import { seal } from './heraldry.js';
+import { ageName } from './court.js';
 
 const FRONT_RADIUS = 4;          // tiles: hits closer than this are one front
 const FRONT_LIFETIME = 12_000;   // ms a front stays on the alert after its last hit
@@ -20,7 +21,9 @@ const REPORT_KEEP = 24;
 // What the desktop keys do today. Mirrors crates/empire-input/src/hotkeys.generated.rs.
 const HELP = [
   ['选择与编队', [
-    ['左键 / 拖框', '选择单位或建筑'],
+    ['左键 / 拖框', '点选目标，拖框优先选军队'],
+    ['Alt / Ctrl + 拖框', '优先选居民 / 居民军队混选'],
+    ['Ctrl + Alt + 拖框', '只选军队'],
     ['双击', '选中屏幕内同类目标'],
     ['Ctrl + 1–9', '建立编队'],
     ['Shift + 1–9', '加入编队'],
@@ -33,10 +36,11 @@ const HELP = [
   ['指挥与建造', [
     ['右键', '移动、攻击、采集，Shift 排队'],
     ['右键拖线', '沿线展开部队'],
-    ['A', '攻击移动'],
+    ['A / D', '攻击移动 / 坚守或恢复追击'],
     ['Q / W / E', '方阵 / 散阵 / 包抄阵'],
     ['J / S', '巡逻 / 停止'],
     ['G / V / U', '避难或集结 / 敲钟 / 卸下驻军'],
+    ['Z / X / C', '城建：房屋、农田、粮仓'],
     ['R', '转向建筑 / 切换跨街式'],
     ['Delete', '遣散或拆除，再按确认'],
     ['国徽 / T', '科技图志；T 优先对地攻击'],
@@ -173,9 +177,11 @@ export function createSession({ hudIcon, esc, send, live, onLayout }) {
     const row = document.createElement(tile ? 'button' : 'div');
     if (tile) row.type = 'button';
     const proclaimed = notice.kind === 'age_up' && $('age-proclamation')?.hidden === false;
+    const text = notice.kind === 'age_up' && state.age && notice.text === `已进入${ageName(null, state.age)}`
+      ? `已进入${ageName(state, state.age)}` : notice.text;
     row.className = proclaimed ? 'battle-report' : 'battle-report live';
     row.dataset.tone = REPORT_TONE[notice.kind] ?? 'economy';
-    row.innerHTML = `${hudIcon(REPORT_ICON[notice.kind] ?? 'check', 'hud-svg report-kind')}<span class="report-copy">${esc(notice.text)}</span>`
+    row.innerHTML = `${hudIcon(REPORT_ICON[notice.kind] ?? 'check', 'hud-svg report-kind')}<span class="report-copy">${esc(text)}</span>`
       + (tile ? hudIcon('signalPin', 'hud-svg report-locate') : '');
     if (tile) {
       row.title = '移至此处';
@@ -332,7 +338,7 @@ export function createSession({ hudIcon, esc, send, live, onLayout }) {
   });
 
   // ── Archive: from the menu it takes over the menu's pause; from a hotkey it pauses on its own ───────
-  // While a sheet covers the battlefield the host holds back every battlefield key but Esc.
+  // While a sheet covers the battlefield only dismissal shortcuts pass through.
   let modal = false;
   const syncModal = () => {
     const open = !menu.hidden || !help.hidden || archive.isOpen();
@@ -365,6 +371,10 @@ export function createSession({ hudIcon, esc, send, live, onLayout }) {
       <h3>${title}</h3><dl>${items.map(([keys, what]) => `<div><dt>${keys.split(' / ').map(k =>
         `<kbd>${esc(k)}</kbd>`).join('<span class="help-or">/</span>')}</dt><dd>${esc(what)}</dd></div>`).join('')}</dl></section>`).join('');
   help.querySelector('.help-close').innerHTML = hudIcon('close');
+  function toggleHelp() {
+    if (!help.hidden) closeHelp();
+    else if (menu.hidden && !archive.isOpen()) openHelp();
+  }
   function openHelp() {
     if (!help.hidden) return;
     help.hidden = false;
@@ -383,7 +393,7 @@ export function createSession({ hudIcon, esc, send, live, onLayout }) {
 
   $('btn-hotkey-help').innerHTML = hudIcon('helpBar');
   $('btn-game-menu').innerHTML = hudIcon('gear');
-  $('btn-hotkey-help').addEventListener('click', () => (help.hidden ? openHelp() : closeHelp()));
+  $('btn-hotkey-help').addEventListener('click', toggleHelp);
   $('btn-game-menu').addEventListener('click', () => (menu.hidden ? openMenu() : closeMenu()));
 
   // Esc is the game's key: it reaches the page only while the page holds focus.
@@ -393,7 +403,7 @@ export function createSession({ hudIcon, esc, send, live, onLayout }) {
       if (!help.hidden) closeHelp(); else if (archive.isOpen()) archive.close(); else if (!menu.hidden) closeMenu(); else openMenu();
     } else if (e.key === 'F1') {
       e.preventDefault();
-      help.hidden ? openHelp() : closeHelp();
+      toggleHelp();
     }
   });
 
@@ -407,7 +417,7 @@ export function createSession({ hudIcon, esc, send, live, onLayout }) {
       } else if (archive.isOpen()) archive.close();
       else if (!menu.hidden) closeMenu();
       else { openMenu(); }
-    } else if (action === 'help') help.hidden ? openHelp() : closeHelp();
+    } else if (action === 'help') toggleHelp();
     else if (action === 'save_menu') openArchive('save');
     else if (action === 'archive') openArchive('load');
     else if (action === 'confirm_removal') toast('再按一次 Delete 确认', 'warn');

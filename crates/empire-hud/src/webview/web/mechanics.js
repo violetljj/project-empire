@@ -10,17 +10,17 @@
 //     state.delegation = { economy, military, diplomacy }, state.playerId.
 // Out: {type:'command', command: {type:'set_delegation', playerId, module, delegated}}.
 
-const AGE_ZH = { feudal: '封建时代', castle: '城堡时代', imperial: '帝王时代' };
+import { ageName, oathName } from './court.js';
 const SOURCE = {
   prosperity: ['繁荣度', 'var(--gold)'],
-  plunder: ['劫掠', '#b83c34'],
-  food: ['食物', 'var(--res-food)'],
-  gold: ['黄金', 'var(--res-gold)'],
+  plunder: ['劫掠', 'var(--danger)'],
+  food: ['食物', 'var(--success)'],
+  gold: ['黄金', 'var(--gold)'],
   // The simulation scores lifetime fame, unspent patents and prestige separately.
-  fame: ['累计名望', 'var(--gold-hi)'],
-  patent: ['可用专利', '#94b5cf'],
-  renown: ['威望', 'var(--gold-hi)'],
-  trade_scale: ['商贸规模', '#6fae9f'],
+  fame: ['累计名望', 'var(--gold)'],
+  patent: ['可用专利', 'var(--cool)'],
+  renown: ['威望', 'var(--gold)'],
+  trade_scale: ['商贸规模', 'var(--success)'],
 };
 const MODULES = [
   ['economy', '经营', '建造、上工、采集和生产'],
@@ -50,7 +50,7 @@ export function createMechanics({ esc, send, icon, onLayout }) {
     const share = Math.min(1, p.current / Math.max(1, p.threshold));
     ageLine.style.setProperty('--age-progress', share.toFixed(3));
     ageLine.classList.toggle('ready', share >= 1);
-    ageLine.title = `迈向${AGE_ZH[p.targetAge] ?? ''}：${fmt(p.current)} / ${fmt(p.threshold)}`;
+    ageLine.title = `迈向${ageName(state, p.targetAge)}：${fmt(p.current)} / ${fmt(p.threshold)}`;
     if (!ledger.hidden) renderLedger();
   }
   function renderLedger() {
@@ -59,12 +59,12 @@ export function createMechanics({ esc, send, icon, onLayout }) {
     const ready = p.current >= p.threshold;
     const total = Math.max(p.threshold, p.current, 1);
     const sources = p.sources.filter(s => s.points > 0);
-    const bar = sources.map(s => `<i style="--w:${(s.points / total * 100).toFixed(2)}%;--ink:${SOURCE[s.kind]?.[1] ?? 'var(--ui-ink-2)'}"></i>`).join('');
-    const rows = p.sources.map(s => `<li style="--ink:${SOURCE[s.kind]?.[1] ?? 'var(--ui-ink-2)'}">
+    const bar = sources.map(s => `<i style="--w:${(s.points / total * 100).toFixed(2)}%;--source:${SOURCE[s.kind]?.[1] ?? 'var(--muted)'}"></i>`).join('');
+    const rows = p.sources.map(s => `<li style="--source:${SOURCE[s.kind]?.[1] ?? 'var(--muted)'}">
       <span>${SOURCE[s.kind]?.[0] ?? esc(s.kind)}</span><b>${fmt(s.points)}</b></li>`).join('');
     const branch = state.mechanics.pendingAgeBranch;
-    const choice = branch?.choices?.length ? `<p class="age-ledger-branch">这次晋升要在${branch.choices.map(c => `「${esc(c.displayName)}」`).join('和')}之间择一。</p>` : '';
-    const html = `<header><h2>迈向${AGE_ZH[p.targetAge] ?? ''}</h2>
+    const choice = branch?.choices?.length ? `<p class="age-ledger-branch">择一：${branch.choices.map(c => esc(oathName(state, c.id, c.displayName))).join(' ／ ')}</p>` : '';
+    const html = `<header><h2>迈向${esc(ageName(state, p.targetAge))}</h2>
         <p class="age-ledger-figure"><b>${fmt(p.current)}</b><span> / ${fmt(p.threshold)}</span></p></header>
       <div class="age-ledger-bar" style="--goal:${(p.threshold / total * 100).toFixed(2)}%">${bar}</div>
       <ul class="age-ledger-sources">${rows}</ul>${choice}
@@ -155,7 +155,7 @@ export function createMechanics({ esc, send, icon, onLayout }) {
 
   document.addEventListener('pointerdown', e => {
     if (!ledger.hidden && !e.target.closest('#age-ledger, #age-line')) toggleLedger(false);
-    if (!deputy.hidden && !e.target.closest('#deputy-sheet, #deputy-chip')) toggleDeputy(false);
+    if (!deputy.hidden && !e.target.closest('#deputy-sheet, #deputy-chip, #hud-alert-stack')) toggleDeputy(false);
   });
 
   return {

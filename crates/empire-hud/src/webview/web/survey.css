@@ -1,28 +1,67 @@
-/* A translucent survey in map space. The webview rotates it; do not change
-   the atlas bounds or add another hit target above the battlefield. */
-#bottom-dock #minimap-panel,
-#bottom-dock #minimap-panel .minimap-bezel {
-  background: none; border: none; border-radius: 0; box-shadow: none;
-  filter: none; backdrop-filter: none;
+/* One measured diamond. The viewport hit rect, the four compass points
+   and minimap.position() all refer to this same 300 × 180 projection. */
+#minimap-panel {
+  position: absolute; right: 32px; bottom: 30px; width: 300px; height: 180px;
+  isolation: isolate; pointer-events: auto;
+  color: var(--ink); text-shadow: var(--shadow-text);
 }
-#bottom-dock #minimap-panel .minimap-bezel::before,
-#bottom-dock #minimap-panel .minimap-bezel::after { content: none; }
-#bottom-dock #minimap-panel #minimap-canvas {
-  box-shadow: none; border-radius: 0;
+.minimap-bezel {
+  position: absolute; inset: 0; display: grid;
+  grid-template: minmax(0,1fr) / minmax(0,1fr); place-items: center;
 }
-/* Match the outside shoulder margin. The bottom vertex lines up with the
-   foot of the category names. Keep the chart and its hit space together. */
-@media (min-width: 821px) {
-  #bottom-dock #minimap-panel { right: 14px; bottom: 15px; }
-  #bottom-dock #minimap-panel .minimap-bezel { grid-template: minmax(0,1fr) / minmax(0,1fr); }
+#minimap-canvas {
+  display: block; width: 70.710678%; height: auto; aspect-ratio: 1;
+  transform: scaleY(.6) rotate(45deg); cursor: crosshair; touch-action: none;
 }
+
+/* Bind the home action to the atlas title, not a second pin on
+   the map. The measured caption is also its native click target. */
+.map-caption {
+  position: absolute; bottom: 100%; left: 50%; translate: -50% 0;
+  display: grid; align-items: center; min-height: 40px;
+  width: max-content; max-width: 330px; pointer-events: none; text-align: center;
+}
+.map-caption::before, .map-caption::after {
+  content: ""; position: absolute; width: 19px; height: 1px; right: calc(100% + 8px);
+  background: linear-gradient(90deg, transparent, var(--brass));
+}
+.map-caption::after { left: calc(100% + 8px); rotate: 180deg; }
+#map-name {
+  display: flex; align-items: center; justify-content: center; gap: 7px;
+  padding-left: 26px; min-width: 84px; white-space: nowrap;
+  font: 500 var(--fs-sm)/1.55 var(--font-sans); letter-spacing: .12em;
+}
+#btn-center-tc {
+  position: absolute; inset: 0 -18px; display: flex; align-items: center;
+  justify-content: start; padding-inline: 18px; gap: 8px; color: var(--ink);
+}
+#btn-center-tc .hud-svg { width: 18px; height: 18px; filter: var(--shadow-icon); }
+#btn-center-tc:is(:hover,:focus-visible) { color: var(--gold); justify-content: center; }
+#btn-center-tc:is(:hover,:focus-visible)::after {
+  content: "回到主城"; white-space: nowrap;
+  font: 500 var(--fs-sm)/1.55 var(--font-sans); letter-spacing: .12em;
+}
+.map-caption:has(#btn-center-tc:is(:hover,:focus-visible)) #map-name { visibility: hidden; }
+#map-name[hidden] ~ #btn-center-tc { display: none; }
+#map-name span {
+  display: none; font: 400 var(--fs-sm)/1.5 var(--font-number);
+  letter-spacing: 0; font-variant-numeric: tabular-nums; color: var(--muted);
+}
+#minimap-panel:has(#minimap-canvas:hover) #map-name span { display: inline; }
+.map-site { color: var(--gold); font: 500 var(--fs-md)/1.4 var(--font-sans); }
+.map-site span:last-child { color: var(--ink); font-size: var(--fs-sm); }
+
+/* Only a readout: hovering must never shift or cover a pointer target.
+   Keep the lens clear of an open sidebar and off its hit regions. */
 #minimap-panel .map-lens {
-  mask-image: radial-gradient(closest-side,#000 88%,#0009 92%,transparent 99%);
+  position: absolute; left: 50%; translate: -50% 0; bottom: calc(100% + 54px);
+  width: 166px; height: 166px; opacity: 0; pointer-events: none;
+  mask-image: radial-gradient(closest-side, var(--ink) 89%, transparent 99%);
 }
-#minimap-panel .map-caption #map-name {
-  color: var(--ivory, white); text-shadow: 0 1px 2px #08090bf2,0 0 4px #08090bea;
+#minimap-panel .map-lens.reading { opacity: 1; }
+#hud:has(> :is(#realm-sheet,#realms-sheet,#deputy-sheet,#hegemony-ledger):not([hidden])) .map-lens {
+  left: auto; right: 100%; translate: 0; bottom: 7px;
 }
-#bottom-dock #minimap-panel #btn-center-tc {
-  color: #f6f6f2; background: none; filter: drop-shadow(0 1px 2px #080a0e);
+@media (prefers-reduced-motion: no-preference) {
+  :root:not([data-motion="reduced"]) .map-lens { transition: opacity .09s; }
 }
-#bottom-dock #minimap-panel #btn-center-tc:is(:hover,:focus-visible) { color: #ffe2ac; }

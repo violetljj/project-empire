@@ -1,180 +1,155 @@
-/* Realms, terms and regions changing hands (diplomacy.js). Same family as the hegemony ledger: glass sheet
- * under the bar's right end, tabular figures, hairline meters. Each realm carries its seat ink as a
- * left edge, so a row, a region owner and a minimap tint read as the same realm. */
-
-/* ---------- Bar chip: the word, and a dot while terms wait for an answer ---------- */
-#top-bar #realms-chip {
-  position: relative; display: inline-flex; align-items: center; height: 30px; padding: 0 12px; margin-inline-end: 2px;
-  border: 0; border-radius: 2px; background: none; cursor: pointer;
-  color: var(--ui-on-ink); font: 500 14px/1 var(--font-display); letter-spacing: .04em;
+/* Paired seals, a single set of measures, and a short row of orders.
+   The letter and province list can both be read without losing the battle. */
+#realms-sheet, #hegemony-ledger {
+  position: absolute; right: var(--gutter); top: var(--panel-top); z-index: 12;
+  width: calc(var(--panel-width) - 14px); max-height: calc(100% - var(--panel-top) - var(--panel-bottom));
+  padding: 0 0 4px 10px; overflow-y: auto;
+  overscroll-behavior: contain;
 }
-#top-bar #realms-chip[hidden] { display: none; }
-#realms-chip:is(:hover, :focus-visible, [aria-expanded="true"]) { outline: 0; background: var(--ui-hover); }
-#realms-chip[data-pending]::after {
-  content: ""; position: absolute; top: 6px; right: 5px; width: 6px; height: 6px; border-radius: 50%;
-  background: var(--gold-hi); box-shadow: 0 0 0 2px rgb(var(--glass-bot-rgb) / .9);
+#hegemony-ledger > header {
+  display: flex; justify-content: space-between; align-items: baseline; flex-wrap: wrap;
+  gap: 6px; padding-bottom: 15px; position: relative;
 }
+#hegemony-ledger > header::after {
+  content: ""; position: absolute; inset: auto 0 0; height: 1px;
+  background: linear-gradient(90deg, var(--brass), var(--line) 35%, transparent);
+}
+#hegemony-ledger > header h2 { font-size: var(--fs-xl); letter-spacing: .12em; }
+#hegemony-ledger > header p { color: var(--muted); font-size: var(--fs-sm); }
 
-/* ---------- The sheet ---------- */
+#hegemony-ledger { padding-right: 13px; }
 #realms-sheet {
-  position: absolute; z-index: 30; top: calc(var(--bar-h) + 8px); right: 12px;
-  box-sizing: border-box; width: min(398px, calc(100% - 24px)); max-height: calc(100dvh - var(--bar-h) - 24px); overflow: auto;
-  padding: 16px 18px 14px;
-  color: var(--ui-ink);
-  font: 400 14px/1.45 var(--font-sans); letter-spacing: 0; scrollbar-width: thin; animation: heg-drop .18s var(--ease-out) both;
+  --shade: rgb(var(--night-rgb) / .74);
+  text-shadow: var(--shadow-text), 0 1px 10px var(--shade);
+  display: flex; flex-direction: column; overflow: visible;
+  padding-inline: 18px 0; pointer-events: auto;
 }
-#realms-sheet[hidden] { display: none; }
-#realms-sheet > header { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 6px 14px; align-items: baseline; padding-bottom: 10px; border-bottom: 1px solid var(--ui-hair); }
-#realms-sheet h2 { margin: 0; color: var(--ui-ink); font: 500 22px/1.1 var(--font-display); letter-spacing: .035em; }
-#realms-sheet > header p { margin: 0; color: var(--ui-ink-2); font-size: var(--ui-fs-meta); font-variant-numeric: tabular-nums; }
-#realms-sheet h3 { margin: 0; color: var(--ui-ink); font: 500 16px/1.3 var(--font-display); letter-spacing: .025em; }
-#realms-sheet ul { display: grid; gap: 6px; margin: 0; padding: 0; list-style: none; }
-
-/* A realm: crest, name and stance, then two measured lines, then the terms we may put to it. */
-#realms-sheet .realm-list { gap: 10px; padding: 10px 0; }
-.realm-list > li {
-  display: grid; grid-template-columns: 34px 1fr; column-gap: 12px; padding: 10px 12px 10px 12px;
-  box-shadow: inset 2px 0 0 var(--ink);
+#realms-chip[data-pending] > .hud-svg { color: var(--gold); }
+.legation, .region-list header { display: flex; gap: 13px; align-items: center; }
+.legation { height: 36px; flex: none; }
+.legation h2 { font: 600 var(--fs-xl)/1.35 var(--font-sans); letter-spacing: .18em; }
+.legation > i, .region-list i {
+  position: relative; flex: 1; height: 1px;
+  background: linear-gradient(90deg, rgb(var(--brass-rgb) / .7), var(--line) 48%, transparent);
 }
-.realm-list > li[data-defeated] { opacity: .45; filter: grayscale(.8); }
-.realm-list > li > :not(.realm-crest) { grid-column: 2; }
-.realm-crest {
-  grid-row: 1 / 3; display: grid; place-items: center; width: 34px; height: 34px; border-radius: 50%;
-  background: radial-gradient(circle at 50% 38%, rgb(255 255 255 / .1), rgb(255 255 255 / .02) 70%);
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ink) 70%, transparent);
+.legation > i::before, .region-list i::before {
+  content: ""; position: absolute; width: 5px; height: 5px;
+  background: var(--brass); left: 0; top: -2px; rotate: 45deg;
 }
-.realm-crest .civ-crest-svg { width: 24px; height: 24px; }
-.realm-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; min-height: 22px; }
-.realm-tag { color: var(--ui-ink-2); font-size: var(--ui-fs-meta); letter-spacing: .05em; white-space: nowrap; }
-li[data-relation="war"] .realm-tag { color: var(--ui-danger-text); }
-li:is([data-relation="ally"], [data-relation="vassal"]) .realm-tag { color: var(--gold-hi); }
-
-.realm-line { display: grid; grid-template-columns: 2.4em 1fr auto; align-items: center; gap: 10px; padding-top: 7px; }
-.realm-line > span:first-child { color: var(--ui-ink-3); font-size: var(--ui-fs-meta); }
-.realm-line > b { min-width: 2ch; color: var(--ui-ink); font: 600 var(--ui-fs-label)/1 var(--figures); font-variant-numeric: tabular-nums; text-align: end; }
-.realm-cells { display: flex; gap: 3px; }
-.realm-cells i { flex: 1; height: 5px; border-radius: 1px; background: rgb(255 255 255 / .08); }
-.realm-cells i.on { background: var(--gold-mid); }
-.realm-cells.high i.on { background: rgb(var(--ui-danger-rgb) / .85); }
-/* Tug of war: our figure, the rope, theirs. */
-.realm-scale { grid-column: 2 / -1; display: grid; grid-template-columns: auto 1fr auto; align-items: center; gap: 8px; }
-.realm-scale b { color: var(--ui-ink-2); font: 600 var(--ui-fs-meta)/1 var(--figures); font-variant-numeric: tabular-nums; }
-.realm-scale b:first-child { color: var(--gold-hi); }
-.realm-scale i {
-  position: relative; height: 3px; border-radius: 2px;
-  background: linear-gradient(90deg, var(--gold) 0 calc(var(--ours) * 100%), var(--ink) 0);
+.legation nav { display: flex; gap: 4px; }
+.legation button { position: relative; width: 36px; height: 36px; }
+.legation button .hud-svg { width: 19px; height: 19px; }
+.legation button[data-close] { margin-right: -8px; color: var(--muted); }
+.legation button[data-close]:is(:hover,:focus-visible) { color: var(--gold); }
+.legation button svg { opacity: .72; }
+.legation button:is(:hover,:focus-visible,[aria-pressed=true]) svg { opacity: 1; }
+.legation button[aria-pressed=true]::after {
+  content: ""; position: absolute; inset: auto 8px 0; height: 2px; background: var(--gold);
 }
-.realm-scale i::after {
-  content: ""; position: absolute; top: -3px; left: calc(var(--ours) * 100%); width: 1px; height: 9px;
-  background: var(--ui-ink); box-shadow: 0 0 0 1px rgb(var(--glass-bot-rgb) / .9);
+.audience {
+  display: grid; grid-template-columns: 1fr 94px 1fr;
+  grid-template-rows: auto 28px 26px; justify-items: center; align-items: center;
+  margin: 10px 4px 0; text-align: center;
 }
-
-/* Terms as a ruled footer of quiet words; the grave one stands apart at the end. */
-.realm-list > li > .realm-terms { grid-column: 1 / -1; }
-.realm-terms { display: flex; align-items: center; margin-top: 10px; padding-top: 4px; border-top: 1px solid var(--ui-hair); }
+.party, .bond { display: grid; grid-template-rows: 62px 32px; justify-items: center; align-items: center; margin-bottom: 7px; }
+.party .court-seal { filter: var(--shadow-icon); }
+.party h3 { font-size: var(--fs-lg); font-weight: 500; letter-spacing: .06em; }
+.bond { width: 100%; color: var(--muted); font-size: var(--fs-sm); letter-spacing: .18em; }
+.bond[data-war=true] { color: var(--danger); }
+.bond .hud-svg { width: 28px; height: 28px; }
+.bond span { position: relative; }
+.bond span::before, .bond span::after {
+  content: ""; position: absolute; height: 1px; width: 25px; top: 50%; right: calc(100% + 7px);
+  background: linear-gradient(90deg,transparent,currentColor); opacity: .55;
+}
+.bond span::after { left: calc(100% + 6px); rotate: 180deg; }
+.measure-name { font-size: var(--fs-sm); letter-spacing: .15em; color: var(--muted); }
+.audience b { font: 500 var(--fs-md)/1 var(--font-number); color: var(--ink); }
+.audience .worn { color: var(--alert); }
+.pact { margin-top: 14px; }
+.realm-terms {
+  display: flex; align-items: center; justify-content: space-evenly; gap: 4px;
+  position: relative; padding: 10px 0 4px;
+  background: var(--hairline) center top / 100% 1px no-repeat;
+}
 .realm-terms button {
-  position: relative; padding: 6px 12px 2px; border: 0; background: none; cursor: pointer;
-  color: var(--ui-ink); font: 500 14px/1.2 var(--font-display); letter-spacing: .025em;
+  position: relative; display: grid; flex: 1; justify-items: center;
+  grid-template-rows: 32px 32px; min-width: 0; max-width: 104px;
+  white-space: nowrap; font-size: var(--fs-md); letter-spacing: .05em;
 }
-.realm-terms button:first-child { padding-inline-start: 0; }
-.realm-terms button + button:not(.grave)::before { content: ""; position: absolute; left: 0; top: 9px; bottom: 3px; width: 1px; background: var(--ui-hair); }
-.realm-terms button:not(:disabled):is(:hover, :focus-visible) { outline: 0; color: var(--gold-hi); }
-.realm-terms button.grave { margin-inline-start: auto; padding-inline-end: 0; color: var(--ui-ink-3); }
-.realm-terms button.grave:not(:disabled):is(:hover, :focus-visible) { color: var(--ui-danger-text); }
-.realm-terms button:disabled { color: var(--ui-ink-3); opacity: .5; cursor: default; }
+.realm-terms .hud-svg { width: 27px; height: 27px; }
+.realm-terms [data-verb="yield"] { color: var(--muted); }
+.realm-terms:has(.grave) { justify-content: center; gap: 24px; }
+.realm-terms .grave, .realm-terms [data-verb="yield"]:is(:hover,:focus-visible) { color: var(--danger); }
+.realm-terms [aria-disabled="true"] { color: var(--dim); opacity: .64; }
+.realm-terms button:is(:hover,:focus-visible):not([aria-disabled=true])::after {
+  content: ""; position: absolute; inset: auto 35% 0; height: 1px; background: currentColor;
+}
+#pact-advice {
+  display: flex; align-items: center; justify-content: center; color: var(--muted);
+  height: 42px; line-height: 20px; font-size: var(--fs-sm); text-align: center; text-wrap: balance;
+}
+#pact-advice.risk { color: var(--gold); font-weight: 600; }
 
-.region-list { padding-top: 9px; border-top: 1px solid var(--ui-hair); }
-#realms-sheet .region-list h3 { margin-bottom: 8px; }
-#realms-sheet .region-list ul { gap: 2px; }
-.region-list button {
-  display: grid; grid-template-columns: minmax(5em, max-content) minmax(0, 1fr) auto; align-items: baseline; gap: 3px 10px; width: 100%; padding: 6px 10px 6px 12px;
-  border: 0; border-radius: 1px; cursor: pointer; text-align: start;
-  background: none; box-shadow: inset 2px 0 0 var(--ink); color: var(--ui-ink); font: inherit;
+.region-list { min-height: 0; display: flex; flex-direction: column; margin-top: 9px; }
+.region-list header { height: 36px; flex: none; margin-bottom: 3px; }
+.region-list h3 { font-size: var(--fs-md); font-weight: 500; letter-spacing: .14em; }
+.region-list [data-filter] {
+  height: 34px; padding-inline: 3px; font-size: var(--fs-sm);
+  color: var(--muted); line-height: 1.4;
 }
-.region-list button:is(:hover, :focus-visible) { outline: 0; background: var(--ui-hover); }
-.region-name { font: 500 14px/1.3 var(--font-display); letter-spacing: .025em; }
-.region-values { color: var(--ui-ink-2); font-size: var(--ui-fs-meta); text-wrap: pretty; }
-.region-owner { grid-column: 3; color: var(--ui-ink-2); font-size: var(--ui-fs-meta); white-space: nowrap; }
-.region-owner[data-ours] { color: var(--gold-hi); }
-/* An occupation: the holder's ink and the title's alternate down the edge, the minimap's hatch and the
- * ground's border in the same two colours. */
-.region-list button[data-occupied] { position: relative; box-shadow: none; }
-.region-list button[data-occupied]::before {
-  content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 3px; border-radius: 2px 0 0 2px;
-  background: repeating-linear-gradient(180deg, var(--ink) 0 6px, var(--title) 6px 12px);
+.region-list [data-filter]:is(:hover,:focus-visible,[aria-pressed=true]) { color: var(--gold); }
+.region-list ul { overflow: hidden auto; overscroll-behavior: contain; }
+.region-list [data-jump] {
+  display: grid; width: 100%; grid-template-columns: 26px 78px 1fr max-content 17px;
+  height: 38px; column-gap: 6px; align-items: center; text-align: left; position: relative;
 }
-.region-occupied { grid-column: 1 / -1; color: var(--ui-ink-3); font-size: var(--ui-fs-meta); line-height: 1.4; }
-.region-take { grid-column: 1 / -1; color: var(--ui-danger-text); font-size: var(--ui-fs-meta); font-variant-numeric: tabular-nums; }
-.region-take[data-ours] { color: var(--gold-hi); }
-.region-meter {
-  grid-column: 1 / -1; height: 2px; border-radius: 1px; background: rgb(255 255 255 / .09);
-  background-image: linear-gradient(90deg, var(--take) 0 100%); background-size: calc(var(--fill) * 100%) 100%; background-repeat: no-repeat;
+.region-list [data-jump]:focus-visible { outline-offset: -2px; }
+.region-list [data-jump] .hud-svg { width: 20px; height: 20px; }
+.region-list [data-jump] .hud-svg:last-child { width: 15px; height: 15px; color: var(--muted); }
+.region-list [data-jump]:is(:hover,:focus-visible) .hud-svg:last-child { color: var(--gold); }
+.region-list [data-kind="old"] .hud-svg { opacity: .68; }
+.region-note, .region-reading, .region-owner { font-size: var(--fs-sm); color: var(--muted); }
+.region-note { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+[data-kind="own"] .region-owner { color: var(--gold); }
+[data-kind="taking"] .region-owner { color: var(--alert); }
+.region-reading { display: none; }
+.region-list [data-jump]:is(:hover,:focus-visible) .region-reading { display: block; grid-column: 3/5; }
+.region-list [data-jump]:has(.region-reading):is(:hover,:focus-visible) :is(.region-note,.region-owner) { display: none; }
+.realm-crest, .realm-crest svg { width: 38px; height: 38px; flex: none; display: block; }
+.peace-risk {
+  display: block; color: var(--alert); margin-block: 6px; text-wrap: pretty;
+  font-variant-numeric: tabular-nums;
 }
-
-/* A slim timer sits below the sender's crest, never over its artwork. */
-#terms-card {
-  position: absolute; z-index: 25; left: 50%; top: calc(var(--bar-h) + 52px); transform: translateX(-50%);
-  box-sizing: border-box; display: grid; grid-template-columns: 54px minmax(0, 1fr); column-gap: 18px;
-  width: min(496px, calc(100% - 24px)); padding: 18px 22px 16px 18px;
-  color: var(--ui-ink); font: 400 14px/1.5 var(--font-sans);
-  animation: terms-in .32s var(--ease-out) both;
-}
-#terms-card[hidden] { display: none; }
-@keyframes terms-in { from { opacity: 0; transform: translate(-50%, -10px); } }
-
-.terms-seal { display: grid; justify-items: center; align-content: start; gap: 8px; }
-.terms-seal .realm-crest { width: 44px; height: 44px; grid-row: auto; }
-.terms-seal time {
-  color: var(--ui-ink); font: 600 14px/1 var(--figures); font-variant-numeric: tabular-nums;
-}
-.terms-seal::after {
-  content: ""; width: 100%; height: 2px;
-  background: linear-gradient(90deg, var(--ink) calc(var(--left) * 100%), #d3deef38 0);
-}
-
-#terms-card h2 { margin: 2px 0 0; color: var(--gold-hi); font: 500 19px/1.35 var(--font-display); letter-spacing: .03em; }
-#hud #terms-card[data-tone="threat"] h2 { color: var(--ui-danger-text); }
-.terms-text { margin: 6px 0 0; color: var(--ui-ink-2); line-height: 1.6; text-wrap: pretty; }
-.terms-stakes { display: grid; gap: 7px; margin: 12px 0 0; padding: 11px 0 0; border-top: 1px solid var(--ui-hair); }
-.terms-stakes > div { display: grid; grid-template-columns: 4.2em 1fr; align-items: baseline; gap: 10px; }
-.terms-stakes dt { color: var(--ui-ink-3); font-size: var(--ui-fs-meta); letter-spacing: .025em; }
-.terms-stakes dd { display: flex; flex-wrap: wrap; gap: 6px 14px; margin: 0; }
-.stake { display: inline-flex; align-items: baseline; gap: 8px; color: var(--ui-ink); font: 500 15px/1.3 var(--font-display); letter-spacing: .025em; }
-.stake i { color: var(--ui-ink-2); font: 400 var(--ui-fs-meta)/1 var(--font-sans); font-style: normal; letter-spacing: 0; font-variant-numeric: tabular-nums; }
-/* The signature's gain, as one plain sentence under the stakes. */
-.stakes-gain { margin: 1px 0 0; color: var(--gold-hi); font-size: var(--ui-fs-meta); line-height: 1.45; }
-/* The same ledger inside a realm row, before its terms. */
-.realm-list > li > .realm-stakes { grid-column: 1 / -1; margin-top: 10px; padding-top: 9px; }
-.realm-stakes > div { grid-template-columns: 4.6em 1fr; }
-.realm-stakes .stake { font-size: 14px; }
-.terms-foot { display: flex; align-items: center; gap: 8px; margin-top: 14px; }
+.terms-stakes { padding-block: 5px; }
+.terms-stakes > div { display: grid; grid-template-columns: 74px 1fr; align-items: baseline; gap: 8px; }
+.terms-stakes dt { font-size: var(--fs-sm); color: var(--muted); }
+.terms-stakes dd { display: flex; gap: 0 17px; flex-wrap: wrap; }
+.stake { white-space: nowrap; line-height: 1.8; }
+.stake i { color: var(--muted); font-style: normal; font-size: var(--fs-sm); margin-left: 6px; }
+.stakes-gain { margin-top: 3px; color: var(--gold); font-size: var(--fs-sm); }
+.terms-foot { display: flex; align-items: center; gap: 14px; margin-top: 6px; }
 .terms-foot button {
-  min-height: 34px; padding: 0 18px; border: 0; border-radius: 2px; cursor: pointer;
-  background: none; color: var(--ui-ink-2);
-  font: 500 var(--ui-fs-label)/1 var(--font-sans); letter-spacing: .04em;
+  position: relative; height: 36px; min-width: 48px; padding-inline: 5px;
+  letter-spacing: .05em; font-weight: 600;
 }
-.terms-foot button:is(:hover, :focus-visible) { outline: 0; color: var(--ui-ink); background: var(--ui-hover); }
-.terms-foot button.lit { background: none; color: #dfc69b; box-shadow: inset 0 -2px #dfc69b; font-weight: 600; }
-.terms-foot button.lit:is(:hover, :focus-visible) { background: #dfc69b1a; }
-.terms-more { margin-inline-start: auto; color: var(--ui-ink-3); font-size: var(--ui-fs-meta); }
-
-/* ---------- Capture strips in the alert stack ---------- */
-#hud-alert-stack > #capture-strips { grid-row: 3; display: grid; justify-items: end; gap: 5px; width: 100%; margin-top: 6px; pointer-events: none; }
-#capture-strips:empty { display: none; }
-.capture-strip {
-  position: relative; display: flex; align-items: center; justify-content: space-between; gap: 12px;
-  width: min(100%, 250px); min-height: 30px; padding: 0 12px; overflow: hidden; pointer-events: auto; cursor: pointer;
-  border: 0; border-radius: 2px; background: var(--court-panel); box-shadow: var(--court-shadow);
-  backdrop-filter: var(--ui-glass-blur); -webkit-backdrop-filter: var(--ui-glass-blur);
-  color: var(--ui-ink); font: 600 var(--ui-fs-label)/1 var(--font-sans);
+/* An incoming seal opens in neutral space. It never places a live answer
+   under the cursor before the player has opened the letter. */
+#terms-card {
+  position: absolute; top: 152px; left: 50%; translate: -50% 0;
+  z-index: 24; width: 404px; isolation: isolate; padding: 6px 18px;
 }
-.capture-strip b { font: 650 var(--ui-fs-label)/1 var(--figures); font-variant-numeric: tabular-nums; }
-.capture-strip::after {
-  content: ""; position: absolute; left: 0; bottom: 0; height: 2px; width: calc(var(--fill) * 100%); background: var(--gold);
+#terms-card::before {
+  content: ""; position: absolute; pointer-events: none; inset: -60px -180px -86px;
+  background: var(--falloff); z-index: -1;
 }
-.capture-strip[data-tone="loss"] { color: var(--ui-danger-text); box-shadow: var(--ui-shadow), inset 3px 0 0 var(--ui-lack); }
-.capture-strip[data-tone="loss"]::after { background: var(--ui-lack); }
-.capture-strip[data-tone="gain"] { box-shadow: var(--ui-shadow), inset 3px 0 0 rgb(var(--gold-rgb) / .8); }
-.capture-strip:is(:hover, :focus-visible) { outline: 0; filter: brightness(1.12); }
-
-@media (prefers-reduced-motion: reduce) { #realms-sheet, #terms-card { animation: none; } }
+.terms-seal { display: flex; align-items: center; gap: 12px; position: relative; padding-bottom: 8px; cursor: pointer; }
+.terms-seal::after {
+  content: ""; position: absolute; inset: auto 0 0; height: 2px;
+  background: linear-gradient(90deg, var(--brass) calc(var(--left)*100%), var(--line) 0);
+}
+.terms-seal time { margin-left: auto; color: var(--gold); }
+#terms-card-title { font-size: var(--fs-lg); }
+.terms-letter { max-height: 342px; overflow-y: auto; padding-block: 10px; }
+.terms-foot .lit { color: var(--gold); }
+.terms-more { color: var(--muted); margin-left: auto; }

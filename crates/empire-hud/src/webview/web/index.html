@@ -1,23 +1,12 @@
 <!doctype html>
-<html lang="zh-CN" data-theme="indigo">
+<html lang="zh-CN" data-surface="field">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self' 'unsafe-inline'; script-src 'self'; img-src 'self' https://ui.empire https://assets.empire data:; font-src 'self' https://ui.empire; connect-src 'self'">
 <title>代号：帝国</title>
-<!--
-  Desktop battlefield HUD (TASK-242, main agent): the browser client's battlefield HUD, ported.
-  Markup, ids and classes follow packages/client/index.html so hud.css (its styles, ported once) applies
-  unchanged; hud.js binds them to DesktopHudState instead of the browser snapshot. Desktop-only rules
-  live in the desktop sheets below; the minimap draws in minimap.js. The reference book and research order preview share an
-  on-demand research_index from the current seat's filtered view (research.rs).
-  In: {type:'state', ...DesktopHudState, names?} and {type:'blur'}. Out: {type:'action', actionId},
-  {type:'regions', rects}, {type:'jump', x, y}, {type:'order', x, y, queue} (minimap right click),
-  {type:'menu', action}. Also in: {type:'ui', action} hotkeys and state.notices, handled in session.js. Opened in a plain browser it runs on demo data (#demo-one, #demo-many,
-  #demo-victory, #demo-defeat). The match end reads state.outcome = { result: victory|defeat,
-  reason: conquest|surrender|wonder|relic, tick, summary: { gathered: {food,wood,gold,stone},
-  unitsTrained, unitsLost, buildingsBuilt, buildingsLost } }; "返回大厅" sends action match/exit.
--->
+<!-- Desktop only. Geometry is shared with the native pointer router via hit-regions.js. -->
+<link rel="stylesheet" href="tokens.css">
 <link rel="stylesheet" href="hud.css">
 <link rel="stylesheet" href="desktop.css">
 <link rel="stylesheet" href="refine.css">
@@ -33,22 +22,28 @@
 <link rel="stylesheet" href="roster.css">
 <link rel="stylesheet" href="court.css">
 <link rel="stylesheet" href="council.css">
+<link rel="stylesheet" href="research.css">
 <link rel="stylesheet" href="engraving.css">
 <link rel="stylesheet" href="lower-deck.css">
 <link rel="stylesheet" href="chronicle.css">
 <link rel="stylesheet" href="field-register.css">
 <link rel="stylesheet" href="street.css">
+<link rel="stylesheet" href="duties.css">
 <link rel="stylesheet" href="survey.css">
+<link rel="stylesheet" href="motion.css">
 </head>
 <body>
 <main id="viewport-root" aria-label="帝国战场">
   <div id="hud">
     <div id="toast-banner" class="hidden" role="status"></div>
     <aside id="age-proclamation" role="status" aria-live="polite" hidden></aside>
-    <button type="button" id="victory-countdown" class="glass hit" role="timer" aria-label="称霸倒计时" aria-controls="hegemony-ledger" hidden></button>
+    <button type="button" id="victory-countdown" class="hit" aria-label="称霸倒计时" aria-controls="hegemony-ledger" hidden></button>
     <section id="hegemony-ledger" class="hit" role="dialog" aria-label="霸业" hidden>
       <header><h2>霸业</h2><p>任选一条路线，达标后守到倒计时结束即可获胜。</p></header>
-      <section class="heg-route" data-route="economy"></section>
+      <section class="heg-route" data-route="economy">
+        <div class="heg-budget"></div>
+        <div class="heg-watch"></div>
+      </section>
       <section class="heg-route" data-route="diplomacy"></section>
       <section class="heg-clocks"></section>
     </section>
@@ -66,7 +61,7 @@
     <section id="realm-sheet" class="hit" role="dialog" aria-label="本国机制" hidden></section>
     <section id="deputy-sheet" class="hit" role="dialog" aria-label="副官" hidden></section>
     <section id="realms-sheet" class="hit" role="dialog" aria-label="列国" hidden></section>
-    <section id="terms-card" class="hit" role="alertdialog" aria-labelledby="terms-card-title" hidden></section>
+    <section id="terms-card" class="hit" role="region" aria-labelledby="terms-card-title" hidden></section>
     <section id="archive" class="hit" role="dialog" aria-modal="true" aria-labelledby="archive-title" hidden></section>
     <div id="cmd-tooltip" class="hidden" role="tooltip"></div>
     <div id="age-chooser" class="hit" role="dialog" aria-label="选择晋升方向" hidden></div>
@@ -98,10 +93,19 @@
     </section>
 
     <header id="top-bar" class="hit" aria-label="帝国状态">
-      <button id="civ-crest-btn" type="button" title="本国科技图志（T）" aria-label="本国科技图志（T）" aria-controls="tech-index" aria-expanded="false" disabled>
-        <span id="civ-crest-slot"></span>
-        <span class="realm-name"><strong id="civ-badge"></strong></span>
-      </button>
+      <div class="country-head">
+        <button id="civ-crest-btn" type="button" title="本国科技图志（T）" aria-label="本国科技图志（T）" aria-controls="tech-index" aria-expanded="false" disabled>
+          <span id="civ-crest-slot"></span>
+          <span class="realm-name"><strong id="civ-badge"></strong></span>
+        </button>
+        <div tabindex="0" class="resource prosperity" data-res-cell="prosperity" aria-label="繁荣度" aria-describedby="res-prosperity prosperity-note" hidden>
+          <small>繁荣</small><strong id="res-prosperity">—</strong>
+          <span class="store-note" role="tooltip" id="prosperity-note">
+            <strong id="daily-basis">繁荣度取决于住宅等级、需求满足和居民人数</strong>
+            <span id="daily-city"></span><span id="daily-work"></span><small id="daily-needs"></small>
+          </span>
+        </div>
+      </div>
       <div class="resources-group" aria-label="资源储备">
         <div class="resource" data-res-cell="food" aria-label="食物"><span id="ico-food" class="resource-art"></span><strong id="res-food">—</strong></div>
         <div class="resource" data-res-cell="wood" aria-label="木材"><span id="ico-wood" class="resource-art"></span><strong id="res-wood">—</strong></div>
@@ -113,7 +117,6 @@
             <button type="button" id="btn-idle-vil" class="idle-units" data-id="select/idle_villager" aria-label="闲置村民"><span id="ico-idle" class="resource-art"></span>闲置村民<strong id="idle-vil-count">0</strong></button>
             <button type="button" id="btn-idle-mil" class="idle-units" data-id="select/idle_military" aria-label="闲置军队"><span id="ico-idle-mil" class="resource-art"></span>闲置军队<strong id="idle-mil-count">0</strong></button>
           </nav>
-          <div class="resource prosperity" data-res-cell="prosperity" aria-label="繁荣度" hidden><span id="ico-prosperity" class="resource-art"></span><strong id="res-prosperity">—</strong></div>
           <div id="mechanic-measures" hidden>
             <div class="resource measure" data-res-cell="plunder" aria-label="劫掠值" title="劫掠值：拆毁、击杀和袭击采集点获得，召开忽里勒台晋升时代要用" hidden><span id="ico-plunder" class="resource-art"></span><strong id="res-plunder">—</strong></div>
             <div class="resource measure" data-res-cell="herd" aria-label="畜群" hidden><span id="ico-herd" class="resource-art"></span><strong id="res-herd">—</strong></div>
@@ -185,9 +188,12 @@
         </section>
       </div>
       <aside id="minimap-panel" class="dock-card hit" aria-label="战场小地图">
-        <div class="map-caption"><h3 id="map-name">战场舆图</h3></div>
-        <div class="minimap-bezel"><canvas id="minimap-canvas" width="200" height="200" aria-label="战场舆图，点击或拖动定位"></canvas>
-          <div class="map-footer"><button type="button" id="btn-center-tc" aria-label="回到城镇中心" title="回到城镇中心"></button></div></div>
+        <div class="map-caption"><h3 id="map-name">战场舆图</h3>
+          <button type="button" id="btn-center-tc" class="hit" aria-label="回到城镇中心"></button>
+        </div>
+        <div class="minimap-bezel">
+          <canvas id="minimap-canvas" width="200" height="200" aria-label="战场舆图，点击或拖动定位"></canvas>
+        </div>
       </aside>
     </footer>
   </div>

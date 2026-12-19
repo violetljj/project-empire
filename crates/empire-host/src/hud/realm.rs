@@ -79,7 +79,14 @@ impl Realm {
         }
         if let Some(rules) = self.rules() {
             let recipes = rules.refit.iter().flat_map(|r| &r.recipes).flat_map(|r| [&r.from_def_id, &r.to_def_id]);
-            for id in recipes.chain(rules.fame.as_ref().map(|f| &f.hero_def_id)) {
+            // Describe the live alternatives, not every possible age or
+            // guessed rewards. Once the choice is made no extra names travel.
+            let pending = mechanics.and_then(|m| m.pending_age_branch.as_ref());
+            let unlocks = rules.age_branch.iter().flat_map(|r| &r.transitions)
+                .filter(|stage| pending.is_some_and(|p| p.target_age == stage.target_age))
+                .flat_map(|stage| &stage.choices)
+                .flat_map(|choice| &choice.unlock_entity_def_ids);
+            for id in recipes.chain(rules.fame.as_ref().map(|f| &f.hero_def_id)).chain(unlocks) {
                 if let Some(def) = view.resolved_defs.get(id) {
                     names.entry(id.clone()).or_insert_with(|| def.display_name.clone());
                 }

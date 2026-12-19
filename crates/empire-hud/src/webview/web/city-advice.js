@@ -2,9 +2,9 @@
 // command present on this seat's current card; selecting a soldier, watching a
 // replay, or playing a different civilisation can change the catalogue entirely.
 import { realmAdvice } from './realm-advice.js';
+import { ageName } from './court.js';
 
 const GOODS = { food: '食物', wood: '木材', gold: '黄金', stone: '石材' };
-const AGE = { feudal: '封建', castle: '城堡', imperial: '帝王' };
 
 // The HUD knows today's capacity, not the match ceiling. A free bed and
 // room for another resident in the workforce are separate decisions.
@@ -50,7 +50,7 @@ function jobAdvice(state, item, idle) {
 }
 
 function ageAdvice(state, p) {
-  const title = `迈向${AGE[p.targetAge]}时代`;
+  const title = `迈向${ageName(state, p.targetAge)}`;
   if (p.current >= p.threshold) {
     const canOpen = state.actions.some(a => a.kind === 'advance_age' && a.enabled);
     return { title, text: canOpen ? '晋升条件已满足。查看可选路线，再决定如何晋升。'
@@ -66,7 +66,9 @@ function ageAdvice(state, p) {
     text = cap != null && sources.find(s => s.kind === 'plunder').points >= cap
       ? '劫掠进度已满。保留食物，补足剩余晋升进度。'
       : '劫掠和食物分别计分。可派骑兵袭击敌方采集点，光囤粮不够。';
-  } else if (has('prosperity')) text = '住宅升级能提高繁荣度。选中住宅查看还缺什么。';
+  } else if (has('prosperity')) text = state.firstHome
+    ? '房屋有粮、有防护，就能提高繁荣度。'
+    : '住宅升级能提高繁荣度。选中住宅查看还缺什么。';
   else if (has('gold')) text = '晋升要花黄金。可在采矿营地增加工位，优先攒足金库。';
   else if (has('patent')) text = '完成科技研究可积累专利。选中能研发的建筑，查看可选科技。';
   else if (has('fame')) text = '袭掠或赢得战斗积累名望。晋升看累计值，召唤英雄不扣进度。';
@@ -148,7 +150,16 @@ export function cityAdvice(state) {
   if (full) plan('人口已满', '居民和军队共用名额。达到本局上限后，建房也不能扩容。');
   else if (atTarget && item?.ownerId === state.playerId && item.houseTier != null && item.residents === 0)
     plan('用工目标已达', '近处的工人可能搬来。要新增居民，先增开有效工位。');
-  if (!food && c.idle > 0 && !c.working && !c.hauling && source) {
+  // Construction workers already count as working. Show the next site
+  // rather than a second farm, or a home that cannot yet be selected.
+  const home = build('house');
+  if (state.firstHome === 'house_building') {
+    plan('首户在建', '房屋落成后，供应食物、保障防护就能提高繁荣度。');
+  } else if (state.firstHome === 'farm_building' || state.firstHome === 'farm_ready') {
+    plan('在镇心旁安家', home
+      ? '把房屋建在城镇中心的保护范围内。供粮和防护都能提高繁荣度。'
+      : '取消选择，回到建造盘。在城镇中心旁建一座房屋。', home);
+  } else if (!food && c.idle > 0 && !c.working && !c.hauling && source) {
     const place = needsReach && state.influenceAnchorState === 'ready'
       ? `${build(anchor.buildingDefId).label.replace(/^建造/, '')}附近` : '城边';
     const crop = source.label.replace(/^建造/, '');
