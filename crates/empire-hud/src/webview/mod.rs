@@ -173,9 +173,11 @@ fn pump(
     mut mailbox: Option<ResMut<LobbyMailbox>>,
     mut lobby_ready: Local<bool>,
 ) {
-    // The host offers the lobby until a match runs; the overlay then switches to the battlefield page.
-    let want_lobby = lobby.is_some() && field.host.is_none();
+    // A live host under the map painting is warming up, not accepting orders.
+    let want_lobby = lobby.is_some();
+    let mut deploying = want_lobby && field.host.as_ref().is_some_and(|host| host.is_added());
     if let Some(focus) = field.focus.as_deref_mut() {
+        focus.keyboard = mailbox.is_some();
         focus.pointer = false;
         focus.cursor_pixels = None;
     }
@@ -361,6 +363,7 @@ fn pump(
                     let mut wire = catalog.0.clone();
                     wire["type"] = "lobby".into();
                     *lobby_ready = active.push(&wire.to_string()).is_ok();
+                    deploying = field.host.is_some();
                     let _ = active.focus_editor();
                     if let Some(messages) = mailbox.as_deref_mut() {
                         messages.page_ready();
@@ -378,8 +381,13 @@ fn pump(
                     let _ = active.push(&wire.to_string());
                 }
             }
+            HudMessage::FieldReady => {
+                if !want_lobby && let Some(messages) = mailbox.as_deref_mut() {
+                    messages.battlefield_ready = true;
+                }
+            }
             HudMessage::Lobby(choice) => {
-                if want_lobby && let Some(messages) = mailbox.as_deref_mut() {
+                if want_lobby && field.host.is_none() && let Some(messages) = mailbox.as_deref_mut() {
                     messages.submit(LobbyChoice(choice));
                 }
             }
@@ -439,6 +447,9 @@ fn pump(
             }
         }
     }
+    if deploying {
+        let _ = active.push(r#"{"type":"deploying"}"#);
+    }
     if want_lobby
         && *lobby_ready
         && let Some(mut messages) = mailbox
@@ -451,6 +462,10 @@ fn pump(
         let _ = active.push(r#"{"type":"blur"}"#);
     }
     let field_gesture = active.pointer.take_field_gesture();
+    if let Some(focus) = field.focus.as_deref_mut() && focus.keyboard {
+        focus.pointer = true;
+        return;
+    }
     if let Some(focus) = field.focus.as_deref_mut()
         && let Some(point) = field_gesture.or_else(|| active.pointer.cursor_in_client())
     {

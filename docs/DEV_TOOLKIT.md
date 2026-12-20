@@ -156,7 +156,7 @@ try {
 - `EMPIRE_PROBE_FPS=1` 每秒记录主窗口交换链呈现帧数。QA 在冻结和 HUD 就绪后统一预热 3 秒，再用两个连续区间的总帧数除以总时长。`pnpm qa:desktop --min-fps 90` 可指定其他门槛。
 - `pnpm qa:desktop --scene battle --size 1280x720` 只查一格；`--failed [报告路径]` 复查失败项，默认读最近全量报告，可与场景及尺寸取交集。加 `--plan` 只列出实际集合，不占显卡。全量别名 `tools/qa-desktop/out/report.json`、`overview.png`，定向别名 `focused.json`、`focused.png`；每次有独立编号，抽验不覆盖全量。
 - 帧差超标保留峰值前后帧与热图。`pair` 从 0 编号；`share` 是全图抽样通道绝对差占比，`gateShare` 才指向超限栏原采样贡献。热点和 HUD 矩形提供位置线索，不证明原因。手工 `stable` 加 `--evidence-at 0.3`，或 `0` 强制留图。程序、检出输入和运行资产指纹用于提示过期，不是全资产内容哈希或构建证明。
-- `pnpm qa:play` 复用调试版，1280×720、缩放 1。`--scene lobby`：从黑林隘道 #1000 开战，核对村民框与含斥候的大框（军事优先）、右键移动与改令、房屋地基和木材扣减，再暂停快存、推进、暂停读档并复存核对 tick、状态哈希及检查点。`--scene market`：独立 `market_street` #813 点击市场买木材，核对订单、库存、报价和黄金净支出；期间可能有被动收入。加 `--plan` 不启动客户端。
+- `pnpm qa:play` 复用调试版，1280×720、缩放 1。`--scene lobby`：从黑林隘道 #1000 开战，先验整备期间停在 tick 0、放行时出生地已有地面（`opening.png` 和报告的 `opening`），再验时钟推进、村民框与含斥候的大框（军事优先）、右键移动与改令、房屋地基和木材扣减，最后暂停快存、推进、暂停读档并复存核对 tick、状态哈希及检查点。`--scene market`：独立 `market_street` #813 点击市场买木材，核对订单、库存、报价和黄金净支出；期间可能有被动收入。加 `--plan` 不启动客户端。
 - 交互检查通过窗口定向消息操作，每轮独立 APPDATA 与 WebView2 配置，不使用玩家存档。优先使用带原生扩展的 Python `msgpack`（缺失时回退到 pip 随附版本）。`tmp/desktop-playtest/<id>/` 保存报告、截图和私有快存，报告链接探针日志。视口或 UI 变化须重核坐标；反馈时间是输入释放到发布帧，不是显示延时。
 - dev 配置只给本仓 crate 留行号表（panic 和回溯照样带文件与行号），依赖不带调试信息。客户端 PDB 从 527 MB 降到 129 MB，Bevy 动态库的 PDB 从 1.6 GB 降到 78 MB；改一个渲染文件后的增量编译从约 21 秒降到 10–15 秒。要用调试器逐变量查看时，临时在命令前加 `CARGO_PROFILE_DEV_DEBUG=full`，查完再去掉。这样做会让整个工作区重编一遍，要先和另一线程错开。
 - 独立工作树首次运行 `pnpm install --offline --frozen-lockfile --config.package-import-method=hardlink`，再运行 `pnpm verify:fast`。新机首次安装去掉 `--offline`。同一卷上的工作树共用 pnpm 存储中的包文件，各自保留 `node_modules` 和指向本树源码的链接。

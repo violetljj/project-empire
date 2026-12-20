@@ -177,6 +177,31 @@ svg { display: block; }
   #table { --edge: 3.4vw; --roll: 322px; --gutter: 3.5vw; }
   .map-label { font-size: var(--small); }
 }
+/* The map name stays pinned to the painting. The glint indicates activity,
+   not an invented percentage or countdown to a fixed reveal time. */
+#table.deploying > :not(.field, .plates) { display: none; }
+#table.deploying .field {
+  display: block; grid-area: 2 / 1 / -1 / 2; margin-bottom: 10vh;
+  animation: depart .38s ease-out;
+}
+#table.deploying :is(#map-question, #net-map, #forecast) { display: none; }
+#table.deploying .plates::after {
+  background: linear-gradient(0deg, #0d1c2a 0%, rgb(14 31 45 / .8) 13%, transparent 46%);
+}
+#departure {
+  position: fixed; right: 5.4vw; bottom: 11vh; color: var(--cream);
+  font: 500 var(--text)/2.2 var(--font-display); letter-spacing: .2em;
+  text-align: right; min-width: 13em; animation: arrive .22s ease-out;
+}
+#departure::after {
+  content: ""; display: block; height: 2px;
+  background: linear-gradient(90deg, transparent 30%, var(--gold) 50%, transparent 70%)
+    100% 0 / 240% 100% no-repeat, linear-gradient(90deg, transparent, var(--brass));
+  animation: dispatch 1.65s ease-in-out infinite;
+}
+@keyframes dispatch { to { background-position: 0 0, 0 0; } }
+@keyframes depart { from { transform: translateY(-6vh); } }
+
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; }
 }

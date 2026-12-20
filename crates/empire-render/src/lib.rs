@@ -29,6 +29,7 @@ mod marks;
 mod survey;
 mod mechanic_marks;
 mod mips;
+pub mod opening;
 mod placeholder;
 mod plumes;
 mod quality;

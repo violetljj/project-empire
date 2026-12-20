@@ -118,6 +118,8 @@ AI 只读本席 `PlayerView`，输出标准 `SimCommand`。固定指令重放绕
 
 常规开局来自大厅选择或显式启动配置，不固定为某张 96×96 的测试地图。宿主侧的 [BattlefieldMap](../crates/empire-host/src/battlefield.rs) 由 [client-core](../crates/empire-client-core/src/battlefield.rs) 包装为 Bevy 资源。
 
+**从大厅开战**：[客户端](../crates/empire-client/src/host/lobby/opening.rs)先发布地图和会话，保留大厅画幅。[渲染端](../crates/empire-render/src/opening.rs)检查本席开局实体、建筑网格、地表绘制管线与连续两次呈现后，才切换到战场 HUD。单人局从 tick 0 暂停创建，收到首份状态已绘制的 `field_ready` 后按原设置放行；联机仅等待本机画面，不改房间时钟。渲染或 HUD 异常时分别有 45 秒、5 秒的超时退路并记录警告。直启场景、无窗口测试和进程级 `EMPIRE_READY` 不使用这套交接。
+
 `empire_client_core::BattlefieldMap` 在真实会话开局发布一次。`document` 与每帧的 `WorldView.native_map` 共享同一份 `MapDocument`。`width`、`height` 是瓦片数，`terrain` 和 `elevation` 都按 `y × width + x` 索引。高程为整数层，每层 750 毫瓦片。模拟的 `x, y, z` 换算到 Bevy 世界坐标为 `(x, z, y) ÷ 1000`。
 
 | 字段 | 内容 |

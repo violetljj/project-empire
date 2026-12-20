@@ -3,8 +3,7 @@ use bevy::prelude::{Resource, SystemSet};
 use serde_json::{Value, json};
 use std::collections::VecDeque;
 
-/// Inserted by the host while no match is running: `lobby.rs::picker_data`, plus `saved` (the last
-/// settings). The HUD shows the lobby page while this exists and no `HostRuntime` does.
+/// The lobby remains on screen while the first battlefield frame is being rendered.
 #[derive(Resource)]
 pub struct LobbyCatalog(pub Value);
 
@@ -23,6 +22,8 @@ pub struct LobbyMailbox {
     choices: Vec<LobbyChoice>,
     outgoing: VecDeque<Value>,
     room: Option<Value>,
+    /// The battlefield page has taken over from the full-window lobby.
+    pub battlefield_ready: bool,
 }
 
 impl LobbyMailbox {

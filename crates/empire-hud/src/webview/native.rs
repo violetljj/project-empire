@@ -31,7 +31,7 @@ const PROTOTYPE_PAGE: &str = include_str!("hud.html");
 const STRESS_PAGE: &str = include_str!("stress.html");
 /// The battlefield HUD, a page in `web/` served from the `hud.empire` host.
 const BATTLEFIELD_URL: &str = "https://hud.empire/index.html";
-/// The skirmish lobby, shown while the host offers a `LobbyCatalog` and no match runs.
+/// The skirmish lobby, including the map painting during battlefield preparation.
 const LOBBY_URL: &str = "https://hud.empire/lobby.html";
 
 enum Page {

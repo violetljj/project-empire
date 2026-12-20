@@ -114,13 +114,38 @@ class Session:
         win32.capture(self.owned()).save(self.folder / (label + ".png"))
 
     def start(self, name, seed):
+        held = False
+
+        def running(value):
+            nonlocal held
+            if self.scenario == "lobby":
+                if value["paused"]:
+                    require(value["tick"] == 0, "Skirmish advanced behind the lobby")
+                    held = True
+                    return False
+                require(held, "Skirmish did not start held at tick zero")
+                return True
+            return value["tick"] > 0
+
         if self.scenario == "lobby":
             self.wait("Lobby never mounted", lambda: any(
                 "physical hit regions: [[0, 0, 1280, 720]]" in line for line in self.lines()))
             self.send("click", 1100, 651)
-        sample = self.sample(lambda v: v["tick"] > 0, "No live match", timeout=20)
+        sample = self.sample(running, "No live match", timeout=30)
         require((sample["map"], sample["seed"], sample["viewPlayerId"]) == (name, seed, 0)
                 and not sample["paused"] and not sample["observing"], f"Unexpected match: {sample}")
+        if self.scenario == "lobby":
+            import win32
+            # Blackwood #1000 at 1280×720. The central clearing should be lit
+            # when play starts, not just the floating trees, town and soldiers.
+            frame = win32.capture(self.owned())
+            frame.save(self.folder / "opening.png")
+            greens = [frame.bgra[(y * frame.width + x) * 4 + 1]
+                      for y in range(150, 470, 10) for x in range(390, 880, 10)]
+            lit = sum(value > 62 for value in greens) / len(greens)
+            self.report["opening"] = {"heldTick": 0, "releasedTick": sample["tick"], "lit": lit}
+            require(lit > .7, f"Opening clearing missing at release ({lit:.1%} lit)")
+            sample = self.sample(lambda v: not v["paused"] and v["tick"] > 0, "Clock did not advance")
         return sample
 
     def drag(self, corners):

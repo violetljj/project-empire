@@ -404,6 +404,19 @@ function retry(message) {
   $('#pending-notice').hidden = !message;
 }
 
+// Only the native host confirms a match exists. Leave the selected painting
+// in place while its terrain, settlement and units reach the swap chain.
+function deploy() {
+  clearTimeout(timer);
+  clearTimeout(previewTimer);
+  const table = $('#table');
+  table.inert = true;
+  table.classList.remove('surveying');
+  table.classList.add('deploying');
+  if (!network.inRoom) showField(map());
+  $('#departure').hidden = false;
+}
+
 function load(data) {
   catalog = { maps: data.maps, civilizations: data.civilizations };
   let saved = data.saved;
@@ -422,6 +435,7 @@ if (host) {
   new ResizeObserver(cover).observe(document.body);
   host.addEventListener('message', e => {
     if (e.data?.type === 'lobby') load(e.data);
+    if (e.data?.type === 'deploying') deploy();
     if (e.data?.type === 'lan') network.receive(e.data.reply);
     if (e.data?.type === 'lobby_error' && !network.active) retry(e.data.message);
   });

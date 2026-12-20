@@ -656,6 +656,11 @@ function render(next) {
   realm.render(state);
   minimap.setRegions(state.regions);
   if (reset) refreshRegions();
+  if (!previous) {
+    $('viewport-root').style.removeProperty('opacity');
+    // The page listening for messages isn't the same as a usable command bar.
+    requestAnimationFrame(() => send({ type: 'field_ready' }));
+  }
 }
 
 for (const k of ['food', 'wood', 'gold', 'stone', 'pop']) $(`ico-${k}`).innerHTML = hudIcon(k);

@@ -1,5 +1,6 @@
 //! Starts skirmishes and LAN matches requested by the in-window lobby.
 mod lan;
+mod opening;
 use std::{
     borrow::Cow,
     env, fs,
@@ -15,11 +16,14 @@ use std::{
 };
 
 use bevy::prelude::*;
-use empire_client_core::{HostSettings, LobbyCatalog, LobbyChoice, LobbyInputReady, LobbyMailbox};
+use empire_client_core::{
+    HostRuntime, HostSettings, LobbyCatalog, LobbyChoice, LobbyInputReady, LobbyMailbox,
+};
 use empire_host::{
     replay::FileSaves,
     skeleton_match::{self, SkeletonMatch},
 };
+use empire_render::opening::OpeningFrame;
 use serde_json::{Value, json};
 
 const DIRECT_LAUNCH: &[&str] = &[
@@ -119,7 +123,13 @@ pub(super) fn install(app: &mut App) -> io::Result<()> {
         .insert_resource(LobbyCatalog(data));
     // Publish before Update, like loading a save. Otherwise PostUpdate can paint
     // the new town while terrain still has the lobby's 1×1 placeholder texture.
-    app.add_systems(PreUpdate, receive_choice.after(LobbyInputReady));
+    opening::install(app);
+    app.add_systems(
+        PreUpdate,
+        receive_choice
+            .after(LobbyInputReady)
+            .run_if(not(resource_exists::<HostRuntime>)),
+    );
     Ok(())
 }
 
@@ -129,7 +139,7 @@ fn receive_choice(
     choice: Option<Res<LobbyChoice>>,
     mut mailbox: ResMut<LobbyMailbox>,
     mut lan: NonSendMut<lan::Lan>,
-    settings: Res<HostSettings>,
+    (settings, frame): (Res<HostSettings>, Option<Res<OpeningFrame>>),
     mut exit: MessageWriter<AppExit>,
 ) {
     let Some(catalog) = catalog else { return };
@@ -149,17 +159,23 @@ fn receive_choice(
                     mailbox.start_error("请先离开联机房间。");
                     continue;
                 }
+                // Spawn already held. Pausing a running thread after publication
+                // would still give fast machines a few hidden simulation ticks.
+                let initial = HostSettings {
+                    paused: frame.is_some() || settings.paused,
+                    ..*settings
+                };
                 let result = serde_json::from_value::<SkeletonMatch>(choice["settings"].clone())
                     .map_err(io::Error::other)
                     .and_then(|parameters| {
-                        super::spawn_skeleton(&mut commands, &settings, parameters)
+                        super::spawn_skeleton(&mut commands, &initial, parameters)
                     });
                 match result {
                     Ok(session) => {
                         if let Err(error) = save_selection(&catalog.0, &choice["settings"]) {
                             warn!("对局已开始，但未能保存遭遇战设置：{error}");
                         }
-                        enter_match(&mut commands, session);
+                        opening::enter(&mut commands, session, frame.is_some(), !settings.paused);
                         return;
                     }
                     Err(error) => {
@@ -172,13 +188,9 @@ fn receive_choice(
         }
     }
     if let Some(session) = lan.update(&mut mailbox) {
-        enter_match(&mut commands, session);
+        // Lockstep clocks belong to the room, never to the local renderer.
+        opening::enter(&mut commands, session, frame.is_some(), false);
     }
-}
-
-fn enter_match(commands: &mut Commands, session: super::Session) {
-    super::publish(commands, session);
-    commands.remove_resource::<LobbyCatalog>();
 }
 
 fn settings_path() -> io::Result<PathBuf> {

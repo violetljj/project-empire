@@ -41,6 +41,8 @@ pub(super) enum HudMessage {
     Graphics(GraphicsQuality),
     /// A freshly loaded page is listening: the map and state go to it from scratch.
     Ready,
+    /// The first battlefield snapshot has populated the controls.
+    FieldReady,
     /// A read-only reference for the current seat. The page never supplies a player id.
     ResearchIndex,
     /// The WebView's render process failed (sent by `native.rs`, never by a page).
@@ -74,6 +76,7 @@ impl HudMessage {
                 Some(Self::Cue(name.to_owned()))
             }
             "ready" => Some(Self::Ready),
+            "field_ready" => Some(Self::FieldReady),
             "narrow" => Some(Self::Narrow(u32::try_from(data["entityId"].as_u64()?).ok()?)),
             "jump" => {
                 let x = data["x"].as_f64()? as f32;

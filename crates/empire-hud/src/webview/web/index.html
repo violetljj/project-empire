@@ -35,7 +35,8 @@
 <link rel="stylesheet" href="motion.css">
 </head>
 <body>
-<main id="viewport-root" aria-label="帝国战场">
+<!-- Keep layout measurable for hit regions without flashing the empty resource bar. -->
+<main id="viewport-root" aria-label="帝国战场" style="opacity: 0">
   <div id="hud">
     <div id="toast-banner" class="hidden" role="status"></div>
     <aside id="age-proclamation" role="status" aria-live="polite" hidden></aside>
