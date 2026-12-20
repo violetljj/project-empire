@@ -6,7 +6,7 @@ import { assetsDir } from '../../../packages/assets-gen/src/blender-runtime.js';
 import { buildBrowserAssets } from '../../../packages/assets-gen/src/build-assets.js';
 import { blackwoodInteriors, desktopAdditionalModels } from '../../../packages/assets-gen/src/desktop-models.js';
 import { readDesktopVerticalModels } from '../../../packages/assets-gen/src/model-manifests.js';
-import { repo } from './paths.js';
+import { browserAssets, repo } from './paths.js';
 import { wardModels } from './ward.js';
 import { desktopModelSource } from './legacy-inputs.js';
 
@@ -89,8 +89,18 @@ async function build() {
   files.push(...wardModels.filter(entry => buildAll || terms.includes(entry.id)).map(entry => entry.file));
   // Blender is the explicit editable-source workflow. Do not replace this run's
   // freshly generated files with the desktop converter's pinned inputs.
+  // A mixed isolated bake (e.g. ordinary and rich mines) writes to two
+  // different roots. Do not look for a native GLB in the browser stage, or
+  // replace the newly generated common models with the frozen Git inputs.
+  const split = !standaloneOnly && assetsDir !== browserAssets && process.env.EMPIRE_AUTHORING_ROOT;
+  const authored = new Set(split ? files.filter(file => desktopModelSource(file)) : []);
+  if (authored.size) {
+    const native = await pipeline.value.syncDesktopAssets({ files: [...authored], materials: false });
+    if (native.failures.length) process.exitCode = 1;
+  }
   const result = await pipeline.value.syncDesktopAssets({
-    source: standaloneOnly ? undefined : assetsDir, files, materials: standaloneOnly ? false : undefined,
+    source: standaloneOnly ? undefined : assetsDir, files: files.filter(file => !authored.has(file)),
+    materials: standaloneOnly ? false : undefined,
   });
   if (result.failures.length) process.exitCode = 1;
   if (!values['skip-previews'] && verticalModels.length) {

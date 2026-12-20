@@ -282,8 +282,13 @@ fn scene_model(key: &str, id: u32, style: Option<&str>) -> Option<(String, f32)>
     }
     let (name, scale) = match key {
         "gold_mine" | "stone_mine" | "berry_bush" => (key.to_owned(), 1.0),
-        "rich_gold_mine" => ("gold_mine".to_owned(), 1.45),
-        "rich_stone_mine" => ("stone_mine".to_owned(), 1.45),
+        "rich_gold_mine" | "rich_stone_mine" => {
+            let path = format!("models/v2/v2_{key}.glb");
+            if v2_exists(&path) {
+                return Some((path, 1.45));
+            }
+            (key.trim_start_matches("rich_").to_owned(), 1.45)
+        }
         // A packed steppe camp rolls as its civilisation's ox cart (CIVS §4.2: the packed state must read at
         // a glance); a set without one borrows the plain cart.
         key if ROLLING.contains(&key) => {

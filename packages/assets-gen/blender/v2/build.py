@@ -111,13 +111,14 @@ def static_model(identity, logical, variant, output, threads, scan_root, *, is_p
         root_patina(model, tree)
     dimensions = tuple(max(v.co[axis] for v in model.data.vertices) - min(v.co[axis] for v in model.data.vertices)
                        for axis in (0,1))
-    if is_prop or logical in {"gold_mine", "stone_mine"}:
+    baked = is_prop or logical.removeprefix("rich_") in nature.DEPOSITS
+    if baked:
         ao = output / f"{identity}_ao_curve.png"
         bake_scene_geometry(model,ao,resolution=512)
         attach_geometry_ao(model,ao)
     filename = output/f"{identity}.glb"
     export_glb(filename, max_resolution=768)
-    glb, report = verify_glb(filename,4500,has_baked_geometry=is_prop or logical in {"gold_mine", "stone_mine"})
+    glb, report = verify_glb(filename, 4500, has_baked_geometry=baked)
     manifest = {
         "id":identity, "logicalKey":logical, "archStyle":"generic", "category":"resource",
         "url":f"/assets/models/v2/{identity}.glb", "footprintTiles":[round(size,4) for size in dimensions],

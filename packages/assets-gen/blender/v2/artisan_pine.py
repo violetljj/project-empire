@@ -113,9 +113,11 @@ def pine(variant, *, interior=False):
             if interior:
                 wood.limb([root,bend,end],[size,.53*size],3)
             else:
+                # Only the first whorl is seen from underneath. Spend the
+                # upper boughs' fifth side on the exposed root shoulders.
                 wood.limb([root, root.lerp(bend,.47)+UP*.039, bend,
                            bend.lerp(end,.72)-UP*.038,end],
-                          [size,size*.82,size*.55,size*.27],5)
+                          [size,size*.82,size*.55,size*.27],5 if h < .31 else 4)
 
             for j in range(8):
                 advance = .136+j*.104

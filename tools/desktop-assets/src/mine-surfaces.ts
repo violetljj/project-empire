@@ -1,7 +1,7 @@
 import type { Document, Primitive, vec3, vec4 } from '@gltf-transform/core';
 import type { Transform } from '@gltf-transform/extensions';
 
-export const isMineModel = (file: string) => /^models\/v2\/v2_(gold|stone)_mine\.glb$/.test(file);
+export const isMineModel = (file: string) => /^models\/v2\/v2_(?:rich_)?(?:gold|stone)_mine\.glb$/.test(file);
 
 const dot = (a: vec3, b: vec3) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 const subtract = (a: vec3, b: vec3): vec3 => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];

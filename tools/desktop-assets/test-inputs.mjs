@@ -25,7 +25,18 @@ for (const [api, methods] of [[fs, ['readFileSync', 'existsSync', 'readdirSync']
   }
 }
 syncBuiltinESMExports();
-const { legacyReader } = await import('./src/legacy-inputs.ts');
+const { desktopModelSource, legacyReader } = await import('./src/legacy-inputs.ts');
+const { isMineModel } = await import('./src/mine-surfaces.ts');
+for (const ore of ['gold', 'stone']) {
+  const common = `models/v2/v2_${ore}_mine.glb`;
+  const rich = `models/v2/v2_rich_${ore}_mine.glb`;
+  assert(isMineModel(common) && isMineModel(rich), 'both grades must bake UV0 without moving the AO map');
+  assert.equal(desktopModelSource(common), undefined, 'ordinary deposits must still read the pinned inputs');
+  const model = desktopModelSource(rich);
+  assert.equal(model?.id, `v2_rich_${ore}_mine`);
+  assert(fs.existsSync(model.source));
+}
+assert(!isMineModel('models/v2/v2_mining_camp_east_asia.glb'));
 const { checkInputIndex } = await import('./src/input-kit.ts');
 checkInputIndex();
 checkInputIndex('HEAD');

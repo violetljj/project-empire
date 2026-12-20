@@ -15,13 +15,15 @@ from artisan_nature import BIRCH_KEYS, PINE_KEYS, fit
 from artisan_pine import pine
 from artisan_rock import seat_boulder
 from artisan_nature_oak import oak, oak_key
-from nature_ore import gold_deposit, stone_deposit
+from gold_reef import gold_deposit
+from stone_quarry import stone_deposit
 from nature_tree import limb
 from mesh import activate, beam, material
 
 SCAN_IDS = {"rock":"boulder_01", "cliff_block":"rock_face_02"}
 TREE_SPECIES = ("oak", "pine", "birch")
 NATURE_KEYS = ("shrub", "berry_bush", "rock", "cliff_block", "gold_mine", "stone_mine")
+DEPOSITS = {"gold_mine": gold_deposit, "stone_mine": stone_deposit}
 
 
 def birch(variant, *, interior=False):
@@ -153,9 +155,7 @@ def build(key, variant, source):
         scanned_rock(key,source)
     elif key in ("shrub", "berry_bush"):
         build_thicket(berry=key=="berry_bush")
-    elif key=="gold_mine":
-        gold_deposit()
-    elif key=="stone_mine":
-        stone_deposit()
-    if key in ("gold_mine", "stone_mine", "shrub", "berry_bush"):
+        fit(key)
+    elif key.removeprefix("rich_") in DEPOSITS:
+        DEPOSITS[key.removeprefix("rich_")](rich=key.startswith("rich_"))
         fit(key)

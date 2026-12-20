@@ -105,7 +105,7 @@ def runtime_model_paths(root, mappings):
             ox = f"v2_ox_cart_{style}"
             name = ox if style and ox in catalog else "v2_cart"
         elif key in {"rich_stone_mine", "rich_gold_mine", "stone_mine", "gold_mine", "berry_bush"}:
-            name = "v2_" + key.removeprefix("rich_")
+            name = neutral if neutral in catalog else "v2_" + key.removeprefix("rich_")
         else:
             name = region if style else neutral
             if style and key == "town_center":

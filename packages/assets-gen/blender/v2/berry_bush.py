@@ -4,13 +4,35 @@ from math import cos, sin, tau
 from random import Random
 
 from mathutils import Vector
+import numpy as np
 
 from artisan_nature_sprays import BentCrown
-from mesh import mesh, plain, tube
+from foliage import image_texture
+from mesh import UV_SURFACE, mesh, plain, tube
 from nature_tree import limb
 
 
-def currant(position, radius, skin, calyx):
+def ripening():
+    """From dark garnet to a warm, still ripening pink. One draw for the lot."""
+    pigments = np.array([[.50, .045, .102], [.63, .086, .088],
+                         [.72, .123, .094], [.78, .229, .111]], np.float32)
+    u, v = np.meshgrid(np.arange(128)/128, np.arange(512)/128)
+    t = v % 1.
+    mottling = np.random.default_rng(772).normal(size=u.shape)
+    fine = np.sin(t*24. + u*tau*5.) + np.sin(v*37. - u*tau*7.)
+    bloom = .82 + .24*np.sin(t*tau*.5) + .062*mottling + .038*fine
+    bloom -= .31*np.exp(-((t-.85)/.09)**2)
+    fruit = pigments[v.astype(int)]*bloom[..., None]
+    fruit[mottling > 2.12] += (.10,.085,.037)
+    surface = plain("Redcurrant bloom", (1,1,1), .51)
+    graph = surface.node_tree
+    colour = graph.nodes.new("ShaderNodeTexImage")
+    colour.image = image_texture("Redcurrant skin", np.dstack((np.clip(fruit, 0, 1), np.ones_like(t))))
+    graph.links.new(colour.outputs["Color"], graph.nodes["Principled BSDF"].inputs["Base Color"])
+    return surface
+
+
+def currant(position, radius, skin, calyx, dye):
     # Rounded skin with a flattened distal end. The last ring carries the dried calyx.
     rings = ((.77,.63), (0,1), (-.74,.68))
     vertices = [position + Vector((0,0,radius))]
@@ -29,7 +51,21 @@ def currant(position, radius, skin, calyx):
     for i in range(6):
         faces.append((13+i,len(vertices),13+(i+1)%6))
     vertices.append(bottom)
-    mesh("Glossy currant", vertices, faces, skin, smooth=True)
+    data = mesh("Waxed currant", vertices, faces, skin, smooth=True, auto_uv=False).data
+    uv = data.uv_layers.new(name=UV_SURFACE)
+    for poly in data.polygons:
+        # The two poles share the U midpoint of their triangle, not its seam.
+        spokes = [(i-1)%6 for i in poly.vertices if 0 < i < 19]
+        seam = 5 in spokes and 0 in spokes
+        for loop in poly.loop_indices:
+            index = data.loops[loop].vertex_index
+            u = (index-1)%6
+            if index in (0,19):
+                u = 5.5 if seam else min(spokes)+.5
+            elif u == 0 and seam:
+                u = 6
+            z = (vertices[index].z-position.z)/radius
+            uv.data[loop].uv = (u/6, (dye+.5+.446*z)*.25)
     calyx_points = [bottom-Vector((0,0,.143*radius))]
     for i in range(4):
         a = tau*i/4
@@ -38,30 +74,39 @@ def currant(position, radius, skin, calyx):
          [(0,1+(i+1)%4,1+i) for i in range(4)], calyx)
 
 
-def truss(tip, out, across, rng, pigments, count):
-    twig, garnet, red = pigments
-    # Fruit weighs down the unsupported tip: each pedicel meets the same arching cane.
-    shoulder = tip + out*.097 + Vector((0,0,.102))
-    joint = shoulder + out*.053 - Vector((0,0,.013))
-    lower = joint + out*.036 - Vector((0,0,.122))
-    tube("Crooked fruiting shoot", [tip, shoulder, joint, lower], .006, twig, sides=4)
+def truss(tip, out, across, rng, pigments, crown, count):
+    twig, skin = pigments
+    up = Vector((0,0,1))
+    # Carry the fruit on the outside of the bush, not beyond its silhouette.
+    # A fresh pair of sprays rises from the knuckle over the drooping raceme.
+    drift = rng.uniform(-.079, .079)
+    shoulder = tip + out*.074 + up*rng.uniform(.082,.141)
+    joint = shoulder + out*.073 + across*drift*.55 + up*.014
+    lower = joint + out*rng.uniform(.025,.078) + across*drift - up*(.037*(count-1))
+    limb("Crooked fruiting shoot", [tip, shoulder, joint, lower],
+         [.013, .010, .008, .004], twig, sides=5)
+    for side in (-1, 1):
+        path = across*(side*rng.uniform(.109,.158)) + out*.055 + up*rng.uniform(.036,.097)
+        crown.blade(shoulder, path, .171, .32*side, variant=3)
+    # Stagger the fruit around the axis; the berries at the tip ripen last.
+    phase = rng.uniform(-.8,.8)
     for i in range(count):
-        sign = 1 if i%2 else -1
-        start = joint.lerp(lower, i/max(count-1,1))
-        center = start + across*(sign*.041) + out*(.023 if i<2 else -.007)
-        center.z -= .03
-        size = rng.uniform(.037,.044) * (1-.038*i)
-        tube("Fruit pedicel", [start,center], .004, twig, sides=3)
-        currant(center, size, garnet if rng.random()<.38 else red, twig)
+        t = i/(count-1)
+        start = joint.lerp(lower, t)
+        angle = phase + i*2.41 + rng.uniform(-.13,.13)
+        radial = (across*cos(angle) + out*sin(angle))*(.054-.019*t)
+        center = start + radial - up*(.038+.025*t)
+        size = rng.uniform(.038,.047)*(1-.26*t)
+        tube("Fruit pedicel", [start,center], .0055, twig, sides=3)
+        dye = min(3, int(1.84*t+2.02*rng.random()))
+        currant(center, size, skin, twig, dye)
 
 
 def build_thicket(berry):
     rng = Random(87 if berry else 47)
     crown = BentCrown()
     if berry:
-        pigments = (plain("Warm brown currant stem", (.115,.062,.022), .85),
-                    plain("Ripe dark currant skin", (.254,.009,.011), .38),
-                    plain("Sun-ripened currant skin", (.379,.017,.012), .39))
+        pigments = (plain("Warm brown currant stem", (.151,.084,.018), .78), ripening())
     up = Vector((0,0,1))
     # Three tiers: young vertical shoots, bent outer canes and lower lateral sprays.
     fruiting = []
@@ -85,8 +130,13 @@ def build_thicket(berry):
                     up*rng.uniform(-.87,1.10)).normalized()
             length = rng.uniform(.188,.335) * (1 if berry else 1.11)
             crown.blade(branch, path*length, length*rng.uniform(.68,.94), rng.uniform(-1.23,1.23))
-        if berry and i in (0,1,4,6,10,13):
+        if berry and i in (0,1,4,6,8,10,13):
             fruiting.append((tip,out,across))
+        if berry and tier == 2:
+            # The old wood shades a second, ankle-high fan of larger leaves.
+            for side in (-1, 1):
+                crown.blade(base, out*.26 + across*(.19*side) - up*.034,
+                            .28, .42*side, variant=0)
     for i, (tip, out, across) in enumerate(fruiting):
-        truss(tip, out, across, rng, pigments, 3 if i%3==2 else 4)
+        truss(tip, out, across, rng, pigments, crown, (5, 7, 6, 5, 5, 7, 6)[i])
     crown.finish("berry" if berry else "shrub")

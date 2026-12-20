@@ -33,6 +33,10 @@ SPAN = {
     "pine_tree_v3": (3.9449, 3.3754, 3.8890),
     "rock": (1.1800, 1.0200, .8400),
 }
+# Rich seams have their own silhouette. The additional 1.45 scale is in the
+# client so the authored envelopes match the ordinary resources exactly.
+for _mine in ("gold_mine", "stone_mine"):
+    SPAN["rich_" + _mine] = SPAN[_mine]
 
 
 def fit(key):
@@ -86,7 +90,7 @@ if __name__ == "__main__":
                 raise ValueError(f"{identity}: exceeded interior budget")
             if key == "rock" and report["triangles"] > 3350:
                 raise ValueError(f"{identity}: exceeded boulder budget")
-            if key in variants or key == "rock":
+            if key in variants or key == "rock" or key.endswith("_mine"):
                 doc = glb_document(args.out / (identity + ".glb"))
                 bounds = [doc["accessors"][p["attributes"]["POSITION"]]
                           for mesh in doc["meshes"] for p in mesh["primitives"]]

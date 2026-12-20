@@ -13,7 +13,7 @@ from mesh import UV_SURFACE, mesh, plain
 def spray_map(species):
     # Linear pigments, from cool overlapping foliage to the youngest outer leaves.
     low, high, seed = {
-        "berry": ((.038, .095, .019), (.181, .289, .049), 173),
+        "berry": ((.009, .041, .019), (.093, .211, .038), 173),
         "shrub": ((.032, .056, .012), (.109, .169, .045), 139),
         "oak": ((.017, .035, .006), (.071, .137, .019), 281),
     }[species]
@@ -36,8 +36,9 @@ def spray_map(species):
         t = np.clip(u, 0, 1)
         v = (-dx*sin(theta)+dy*cos(theta)) / width - .12*np.sin(t*pi)
         if species == "berry":
-            shape = (np.sin(pi*t)**2)**.26 * (1.24-.55*t)
-            shape *= .85+.19*np.sin(t*6*pi-.92)+.045*np.sin(t*34*pi)
+            # Three palmate lobes with smaller serrations along their edges.
+            shape = (np.sin(pi*t)**2)**.31 * (1.33-.62*t)
+            shape *= .85+.19*np.sin(t*6*pi-.92)+.058*np.sin(t*34*pi+v)
         elif species == "oak":
             shape = (np.sin(pi*t)**2)**.28 * (.72+.46*t)
             shape *= .86+.18*np.cos(8*pi*t+v*.54)
@@ -48,12 +49,17 @@ def spray_map(species):
         secondary = t*5 - .95*np.abs(v)**1.27
         detail = .22*np.exp(-(v/.055)**2) + .10*np.exp(-(np.sin(secondary*pi)/.23)**2)
         fold = .97+.093*np.sign(v) + .08*t - .15*np.abs(v) + detail
+        if species == "berry":
+            rays = np.arctan2(np.abs(v)*width, .004+t*length)
+            veins = np.exp(-((rays-.65)/.047)**2) + np.exp(-((rays-1.12)/.064)**2)
+            fold += .29*veins + .11*np.exp(-np.abs(v)*18) - .08*(1-t)
         light = np.clip(.26 + .51*origin[1] + .29*t + rng.uniform(-.17,.07), 0, 1)
         pigment = (low + (high-low)*light[..., None]) * fold[..., None]
         image[mask,:3] = pigment[mask]*grade
         image[mask,3] = 1
 
-    for variant, grade in enumerate((.84, .98, 1.04, 1.16)):
+    grades = (.48, .79, 1.08, 1.34) if species == "berry" else (.84, .98, 1.04, 1.16)
+    for variant, grade in enumerate(grades):
         row, column = divmod(variant, 2)
         image = atlas[row*size:(row+1)*size, column*size:(column+1)*size]
         image[...,:3] = (low+high)*.48

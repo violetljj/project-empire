@@ -133,7 +133,7 @@ function look(def, style, files, entityId = 0) {
   const variant = base => stem(base) + (entityId % 3 ? '_v' + (entityId % 3 + 1) : '');
   if (key === 'pine_tree' || (['palm_tree', 'sakura_tree', 'bamboo_grove'].includes(key) && files.has(glb(variant(key))))) id = variant(key);
   else if (['oak_tree', 'palm_tree', 'sakura_tree', 'bamboo_grove'].includes(key)) id = variant(entityId % 4 === 0 ? 'birch_tree' : 'oak_tree');
-  else if (['gold_mine', 'stone_mine', 'berry_bush', 'rich_gold_mine', 'rich_stone_mine'].includes(key)) id = stem(key.replace(/^rich_/, ''));
+  else if (['gold_mine', 'stone_mine', 'berry_bush', 'rich_gold_mine', 'rich_stone_mine'].includes(key)) id = stem(key);
   else if (['trade_cart', 'steppe_camp_wagon'].includes(key)) {
     const cart = stem('ox_cart', style);
     id = style && files.has(glb(cart)) ? cart : 'v2_cart'; category = 'rolling-cart';

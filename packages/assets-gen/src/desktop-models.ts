@@ -237,6 +237,7 @@ const staticSource = (id: string) => ({
   id, file: `models/v2/${id}.glb`, source: resolve(desktopAuthoring, `${id}.glb`),
 });
 export const desktopObjectiveModels = ['v2_sacred_site', 'v2_relic'].map(staticSource);
+export const desktopRichDeposits = ['v2_rich_gold_mine', 'v2_rich_stone_mine'].map(staticSource);
 // These are scenery, not units with VAT or inputs to the objective generator.
 export const desktopCargoModels = ['v2_cargo_logs', 'v2_cargo_stone', 'v2_cargo_wheat'].map(staticSource);
 // Harvestable trees, not decorative ground props. The native canopy switches
@@ -256,7 +257,8 @@ export const blackwoodInteriors = blackwoodTrees.filter(model => model.id.endsWi
 export const desktopGroves = treePairs(['palm_tree', 'bamboo_grove', 'sakura_tree'], resolve(authoringRoot, 'groves'));
 export const desktopAdditionalModels = [
   ...desktopRegimentModels, ...desktopArmyModels, ...secondPairUnitModels, ...thirdPairPilotUnits, ...fourthPairUnitModels,
-  ...desktopBuildingFiles, ...desktopTerrainModels, ...desktopObjectiveModels, ...desktopCargoModels, ...desktopGroves, ...desktopShipFiles,
+  ...desktopBuildingFiles, ...desktopTerrainModels, ...desktopObjectiveModels, ...desktopRichDeposits,
+  ...desktopCargoModels, ...desktopGroves, ...desktopShipFiles,
 ];
 
 export function authoredDesktopModel(file: string) {
@@ -267,6 +269,7 @@ export function authoredDesktopModel(file: string) {
 export function authoredDesktopSource(file: string) {
   return authoredDesktopModel(file) ?? desktopTerrainModels.find(entry => entry.file === file)
     ?? desktopObjectiveModels.find(entry => entry.file === file)
+    ?? desktopRichDeposits.find(entry => entry.file === file)
     ?? desktopGroves.find(entry => entry.file === file)
     ?? desktopCargoModels.find(entry => entry.file === file);
 }
