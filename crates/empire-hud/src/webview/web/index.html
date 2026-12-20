@@ -33,6 +33,7 @@
 <link rel="stylesheet" href="survey.css">
 <link rel="stylesheet" href="network.css">
 <link rel="stylesheet" href="motion.css">
+<link rel="stylesheet" href="guidance.css">
 </head>
 <body>
 <!-- Keep layout measurable for hit regions without flashing the empty resource bar. -->
@@ -183,7 +184,27 @@
     </header>
 
     <aside id="advisor-guide" class="hit" aria-label="城市顾问" hidden>
+      <section id="field-guide" aria-label="局内引导" hidden>
+        <header>
+          <button type="button" id="guide-fold" aria-expanded="true" aria-controls="guide-body">
+            <span id="guide-caption"></span><i></i>
+          </button>
+        </header>
+        <div id="guide-body">
+          <div id="guide-track" aria-hidden="true"></div>
+          <div class="guide-heading"><span id="guide-mark"></span><h3 id="guide-title" aria-live="polite"></h3></div>
+          <p id="guide-direction"></p>
+          <p id="guide-why"></p>
+          <div class="guide-links">
+            <button type="button" id="guide-focus"></button>
+            <button type="button" id="guide-age">晋升</button>
+            <button type="button" id="guide-victory">霸业</button>
+          </div>
+        </div>
+      </section>
       <div class="advisor-bar"><button class="advisor-toggle" type="button" aria-controls="advisor-detail" aria-expanded="false"></button></div>
+      <button type="button" id="guide-switch" role="switch" aria-checked="false" aria-controls="field-guide"
+        aria-label="局内引导" title="根据选中目标和战况提示下一步（F1）" hidden>引导<i></i></button>
       <section id="advisor-detail" hidden><ul aria-label="当下建议" aria-live="polite"></ul></section>
     </aside>
 

@@ -63,11 +63,12 @@ export function createCity({ hudIcon, esc, put, putHtml, send, chooseAdvancement
   try { opened = localStorage.getItem('empire.advisor.open') === '1'; } catch { /* storage may be denied */ }
   toggle.innerHTML = `${hudIcon('advisor')}<small></small><i aria-hidden="true"></i>`;
   function peek(show) {
+    if (show && guide.classList.contains('coaching')) return;
     if (peeking === show || opened) return;
     peeking = show;
     draw();
   }
-  guide.addEventListener('pointerenter', e => {
+  toggle.addEventListener('pointerenter', e => {
     if (!opened && e.pointerType === 'mouse') peek(true);
   });
   guide.addEventListener('pointerleave', () => {
@@ -119,7 +120,7 @@ export function createCity({ hudIcon, esc, put, putHtml, send, chooseAdvancement
 
   function draw() {
     const state = last;
-    guide.toggleAttribute('hidden', !state || typeof state.prosperity !== 'number' || state.matchEnded || !!state.defeated);
+    guide.toggleAttribute('hidden', !state || typeof state.prosperity !== 'number' || state.matchEnded || !!state.defeated || !!state.observing);
     if (guide.hidden) {
       peeking = false;
       return;
@@ -217,6 +218,8 @@ export function createCity({ hudIcon, esc, put, putHtml, send, chooseAdvancement
   }
 
   return {
+    get advice() { return current; },
+    endPeek() { peek(false); },
     render(state) {
       if (!last || state.playerId !== last.playerId || state.civId !== last.civId || state.tick < last.tick) opening = null;
       last = state;

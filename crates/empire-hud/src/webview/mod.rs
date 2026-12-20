@@ -4,6 +4,7 @@ mod bench;
 mod bridge;
 mod chart;
 mod keeper;
+mod lesson;
 mod native;
 mod outgoing;
 mod pointer;
@@ -112,6 +113,7 @@ fn apply_display(
 /// What the HUD reads from the host and the input module, and hands back to them.
 #[derive(SystemParam)]
 struct Battlefield<'w> {
+    guided: Option<Res<'w, crate::GuidedOpening>>,
     host: Option<Res<'w, HostRuntime>>,
     presentation: Option<Res<'w, InputPresentation>>,
     context: Option<Res<'w, BattlefieldContext>>,

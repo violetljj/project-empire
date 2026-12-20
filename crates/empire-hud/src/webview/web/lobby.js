@@ -7,6 +7,7 @@ import { blades, compass, sortie } from './lobby-insignia.js';
 import { seal } from './heraldry.js';
 import { CIVS } from './skyline.js';
 import { regalia } from './lobby-regalia.js';
+import { openingLesson } from './lobby-lesson.js';
 
 const host = window.chrome?.webview;
 const send = message => (host ? host.postMessage(message) : console.info('lobby →', message));
@@ -46,6 +47,7 @@ function reconfigure(skeleton, seats) {
 }
 
 const showPlate = stageMaps(document.querySelector('.plates'));
+const lesson = openingLesson();
 const map = () => catalog.maps.find(m => m.id === state.skeleton) ?? catalog.maps[0];
 const size = () => map().sizes.find(s => s.seats === state.seats) ?? map().sizes[0];
 const civ = id => catalog.civilizations.find(c => c.id === id);
@@ -83,7 +85,7 @@ function save() {
 let previewTimer;
 function previewField(m) {
   clearTimeout(previewTimer);
-  if (!catalog || network.inRoom) return;
+  if (!catalog || network.inRoom || lesson.active) return;
   $('#map-question').hidden = !m;
   m ??= map();
   const inspecting = m.id !== state.skeleton;
@@ -101,7 +103,8 @@ const sizeName = s => s.teamSize === 2 && s.seats === 4 ? '组队对决'
 const scaleOf = size => size.sizeTiles + ' × ' + size.sizeTiles;
 function showField(m) {
   showPlate(m.id);
-  $('#map-tile-count').textContent = scaleOf(m.sizes.find(s => s.seats === state.seats) ?? m.sizes[0]);
+  const seats = lesson.active ? lesson.settings.seats : state.seats;
+  $('#map-tile-count').textContent = scaleOf(m.sizes.find(s => s.seats === seats) ?? m.sizes[0]);
   const name = $('#map-name');
   if (name.textContent !== m.displayName) {
     const turningPage = !!name.textContent;
@@ -252,6 +255,7 @@ const network = createNetwork({
 });
 function connect(scope) {
   if (!catalog) return;
+  if (lesson.active) switchLesson(false);
   if (network.active) return network.open(scope);
   previewField();
   const seed = $('#seed');
@@ -266,6 +270,15 @@ function connect(scope) {
 }
 
 // ── Wiring ───────────────────────────────────────────────────────────────────────────────────────────
+function switchLesson(active) {
+  clearTimeout(previewTimer);
+  $('#table').classList.remove('surveying');
+  $('#pending-notice').hidden = $('#forecast').hidden = $('#map-question').hidden = true;
+  lesson.show(active);
+  if (active) showField(catalog.maps.find(m => m.id === lesson.settings.skeleton));
+  else previewField();
+}
+
 function bind() {
   $('#start').insertAdjacentHTML('beforeend', sortie);
   for (const mark of document.querySelectorAll('.meridian')) mark.innerHTML = compass;
@@ -321,6 +334,8 @@ function bind() {
       t.setAttribute('aria-checked', String(state.competitive));
       save();
     } else if (t.id === 'lan' || t.id === 'public') connect(t.id);
+    else if (t.id === 'guided' && !network.active) switchLesson(true);
+    else if (t.id === 'solo' && lesson.active) switchLesson(false);
     else if (t.id === 'solo' && network.active) network.back();
     else if (t.id === 'start') network.active ? network.begin() : start();
     else if (t.id === 'leave') network.active ? network.back(true) : send({ action: 'cancel' });
@@ -328,7 +343,10 @@ function bind() {
   document.addEventListener('keydown', e => {
     if (e.defaultPrevented || e.isComposing || e.target instanceof HTMLInputElement) return;
     if (e.key === 'Escape' && !e.repeat) {
-      if ($('#table').classList.contains('surveying')) {
+      if (lesson.active) {
+        switchLesson(false);
+        $('#solo').focus();
+      } else if ($('#table').classList.contains('surveying')) {
         previewField();
         if (atlas.contains(e.target)) atlas.querySelector('[aria-checked=true]')?.focus();
       } else if (network.active) network.back();
@@ -381,7 +399,7 @@ function bind() {
 function start() {
   const button = $('#start');
   if (button.disabled) return;
-  if ($('#seed').getAttribute('aria-invalid') === 'true') {
+  if (!lesson.active && $('#seed').getAttribute('aria-invalid') === 'true') {
     $('#seed').focus();
     return;
   }
@@ -391,7 +409,8 @@ function start() {
   $('#table').inert = true;
   button.querySelector('span').textContent = '出征';
   const { skeleton, seed, seats, competitive, civs, difficulties } = state;
-  send({ action: 'skirmish', settings: { skeleton, seed, seats, competitive, civs, difficulties } });
+  send(lesson.active ? { action: 'skirmish', guided: true, settings: lesson.settings }
+    : { action: 'skirmish', settings: { skeleton, seed, seats, competitive, civs, difficulties } });
   // A failed native launch reports back. Never auto-resend a launch.
   timer = setTimeout(() => retry(host ? '尚未进入对局，请重试。' : ''), host ? 12000 : 1600);
 }
@@ -399,7 +418,7 @@ function retry(message) {
   clearTimeout(timer);
   $('#table').inert = false;
   $('#start').disabled = $('#lan').disabled = $('#public').disabled = false;
-  $('#start span').textContent = '开战';
+  $('#start span').textContent = lesson.active ? '开始引导' : '开战';
   $('#pending-notice').textContent = message;
   $('#pending-notice').hidden = !message;
 }
@@ -413,12 +432,13 @@ function deploy() {
   table.inert = true;
   table.classList.remove('surveying');
   table.classList.add('deploying');
-  if (!network.inRoom) showField(map());
+  if (!network.inRoom && !lesson.active) showField(map());
   $('#departure').hidden = false;
 }
 
 function load(data) {
   catalog = { maps: data.maps, civilizations: data.civilizations };
+  lesson.load(catalog);
   let saved = data.saved;
   if (!host) try { saved = JSON.parse(localStorage.getItem('empire.lobby') ?? 'null'); } catch { saved = null; }
   state = settle(saved);

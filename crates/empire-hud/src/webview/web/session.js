@@ -305,7 +305,9 @@ export function createSession({ hudIcon, esc, send, live, onLayout }) {
     if (['F5', 'F8', 'Ctrl + S / Ctrl + L'].includes(key)) return false;
     return network.host || !['P', '[ / ]'].includes(key);
   }
-  help.querySelector('.help-sheet').insertAdjacentHTML('afterbegin', sheetHeading('快捷键'));
+  help.querySelector('.help-sheet').insertAdjacentHTML('afterbegin', sheetHeading('快捷键',
+    '<button type="button" id="help-guide" aria-controls="field-guide" hidden></button>'));
+  const guide = $('help-guide');
   const closeKey = help.querySelector('[data-close]');
   closeKey.classList.add('help-close');
   closeKey.setAttribute('aria-label', '关闭快捷键（F1）');
@@ -377,7 +379,7 @@ export function createSession({ hudIcon, esc, send, live, onLayout }) {
     }
     if (!help.hidden && e.key === 'Tab') {
       e.preventDefault();
-      closeKey.focus();
+      (guide.hidden || document.activeElement === guide ? closeKey : guide).focus();
     } else if (escape) {
       e.preventDefault();
       if (!help.hidden) closeHelp(); else if (archive.isOpen()) archive.close(); else if (!menu.hidden) pages.back(); else openMenu();

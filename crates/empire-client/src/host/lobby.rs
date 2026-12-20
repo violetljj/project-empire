@@ -172,7 +172,11 @@ fn receive_choice(
                     });
                 match result {
                     Ok(session) => {
-                        if let Err(error) = save_selection(&catalog.0, &choice["settings"]) {
+                        // Training is a normal single-player match. Its fixed roster is
+                        // temporary; never replace the player's custom skirmish settings.
+                        if choice["guided"] == true {
+                            commands.insert_resource(empire_hud::GuidedOpening);
+                        } else if let Err(error) = save_selection(&catalog.0, &choice["settings"]) {
                             warn!("对局已开始，但未能保存遭遇战设置：{error}");
                         }
                         opening::enter(&mut commands, session, frame.is_some(), !settings.paused);

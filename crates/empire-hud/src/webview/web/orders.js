@@ -174,6 +174,8 @@ export function createOrders({ $, esc, commandIcon, subjectIcon, hudIcon, resour
     }
   }
   function placement(id) {
+    // Moving the same footprint across a boundary only changes its warning.
+    if (placing === id) return;
     placing = id;
     // A building shortcut can start a placement without opening the street.
     // Only return automatically if it was the shortcut that opened it.

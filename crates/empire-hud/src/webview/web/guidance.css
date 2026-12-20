@@ -1,0 +1,80 @@
+/* The field guide occupies the advisor's existing margin, never a modal.
+   Only the ink wash reaches into the map; its outer falloff takes no input. */
+#advisor-guide.coaching > :is(.advisor-bar, #advisor-detail) { display: none; }
+#advisor-guide {
+  display: grid; width: 304px; grid-template-columns: 1fr 86px; align-items: start; column-gap: 18px;
+}
+#advisor-detail, #field-guide { grid-column: 1 / -1; }
+#field-guide { grid-row: 1; }
+#guide-switch {
+  grid-area: 1 / 2; justify-self: end; position: relative;
+  gap: 9px; min-height: 32px; color: var(--muted); font-size: var(--fs-md);
+}
+#guide-switch i {
+  width: 33px; height: 16px; border: 1px solid currentColor; border-radius: 14px;
+  background: rgb(var(--night-rgb) / .7); display: flex; align-items: center; padding: 3px;
+}
+#guide-switch i::after {
+  content: ""; width: 9px; height: 9px; background: currentColor;
+  border-radius: 50%; transition: translate .15s;
+}
+#guide-switch[aria-checked=true] { color: var(--gold); }
+#guide-switch[aria-checked=true] i::after { translate: 16px 0; }
+#guide-switch:is(:hover,:focus-visible) { color: var(--bright); }
+#advisor-guide.coaching:has(#guide-body[hidden])::before { content: none; }
+#advisor-guide.coaching:has(#guide-body:not([hidden]))::before {
+  content: ""; position: absolute; z-index: -1; pointer-events: none;
+  inset: -34px -84px -62px calc(-1 * var(--gutter));
+  background: linear-gradient(90deg, rgb(9 19 29 / .94), rgb(12 26 38 / .88) 59%, rgb(13 25 37 / .73) 79%, transparent);
+  mask-image: linear-gradient(transparent, black 34px, black calc(100% - 60px), transparent);
+}
+#guide-caption, .advisor-toggle small {
+  max-width: 168px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+#field-guide header, .guide-heading, .guide-links { display: flex; align-items: center; gap: 14px; }
+#field-guide header { justify-content: space-between; color: var(--gold); }
+#guide-fold {
+  gap: 12px; min-height: 32px; letter-spacing: .1em;
+  font: 550 var(--fs-md)/1.35 var(--font-number);
+}
+#guide-fold i { width: 7px; height: 7px; border: solid; border-width: 1px 1px 0 0; rotate: -45deg; margin: 4px 4px 0 0; }
+#guide-fold[aria-expanded=false] i { rotate: 135deg; margin-top: -4px; }
+#guide-track { display: flex; gap: 6px; margin-block: 4px 12px; }
+#guide-track i { height: 2px; flex: 1; background: var(--line); }
+#guide-track .done { background: var(--brass); }
+#guide-track .now { background: var(--gold); box-shadow: 0 0 6px rgb(var(--gold-rgb) / .58); }
+#guide-mark { display: grid; place-items: center; color: var(--gold); width: 42px; height: 46px; flex: none; }
+#guide-mark .frontage { width: 100%; height: auto; }
+#guide-mark .hud-svg { width: 30px; height: 30px; }
+#guide-title { font-size: 22px; letter-spacing: .06em; text-wrap: balance; }
+#guide-direction { margin-block: 9px; font-size: max(17px, var(--fs-md)); line-height: 1.66; text-wrap: pretty; }
+#guide-why { color: var(--cool); font-size: var(--fs-md); line-height: 1.6; }
+.guide-links { margin-top: 10px; color: var(--gold); gap: 24px; }
+.guide-links button { min-height: 36px; gap: 9px; font-weight: 550; }
+#guide-focus::after { content: ""; width: 7px; height: 7px; rotate: 45deg; border: solid; border-width: 1px 1px 0 0; }
+#field-guide button:is(:hover,:focus-visible), #hotkey-help #help-guide:is(:hover,:focus-visible) { color: var(--bright); }
+#hotkey-help #help-guide {
+  position: absolute; left: 0; width: auto; height: 42px;
+  font-size: var(--fs-lg); color: var(--gold); letter-spacing: .06em;
+  border-block-end: 1px solid var(--brass);
+}
+
+/* Keep the real control and its hit box. No overlay controls imitate real orders. */
+#hud .guide-target {
+  color: var(--gold); outline: 2px solid var(--gold); outline-offset: 2px;
+  background-image: linear-gradient(transparent, rgb(var(--brass-rgb) / .25));
+  box-shadow: 0 0 12px rgb(8 15 24 / .78);
+}
+#hud #orders-dock .guide-target { position: relative; }
+#hud .shop-orders .guide-target { outline-offset: -2px; }
+#orders-dock .guide-target:not(.cmd-btn)::before {
+  content: ""; pointer-events: none; position: absolute; left: 50%; top: calc(100% + 10px); rotate: 180deg;
+  transform: translateX(50%); width: 16px; height: 10px; background: var(--gold);
+  clip-path: polygon(0 0, 50% 30%, 100% 0, 50% 100%);
+}
+@media (prefers-reduced-motion: no-preference) {
+  :root:not([data-motion="reduced"]) #orders-dock .guide-target:not(.cmd-btn)::before {
+    animation: guide-point .8s ease-in-out alternate 4;
+  }
+}
+@keyframes guide-point { to { translate: 0 4px; } }

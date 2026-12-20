@@ -45,7 +45,11 @@ export function realmAdvice(state) {
     const bps = r.capture?.hpThresholdBps;
     if (bps) say('俘获受伤的敌兵', `让擅长俘获的部队对付生命低于 ${Math.round(bps / 100)}% 的敌兵。俘虏可用于神殿加层。`);
   }
-  if (m.solarPhase && !m.temples?.length && r.stagedBuilding) say('建太阳神金字塔', '建太阳神金字塔，献上俘虏加高神殿就能晋升时代。', 'need');
+  if (m.solarPhase && !m.temples?.length && r.stagedBuilding) {
+    const site = r.stagedBuilding.buildingDefId;
+    out.push({ title: '建太阳神金字塔', text: '神殿建好后，献上俘虏加高神殿就能晋升时代。',
+      tone: 'need', open: 'realm', label: '查看详情', site });
+  }
 
   // 霜狼: fame to spend, or how to earn it.
   const fame = m.fame, heroCost = r.fame?.heroFameCost;

@@ -5,7 +5,7 @@ use std::{
 };
 
 use bevy::{prelude::*, window::PrimaryWindow};
-use empire_host::{SimSpeed, network::LanStatus, runner::WorldView};
+use empire_host::{SimSpeed, input::placement::BuildIssue, network::LanStatus, runner::WorldView};
 use empire_input::{BattlefieldInput, BattlefieldUiShortcut};
 
 use super::{Battlefield, HudTelemetry, Overlay, chart};
@@ -18,6 +18,7 @@ pub(super) struct Outbox {
     chart: chart::Chart,
     marquee: Option<[i32; 4]>,
     placing: Option<String>,
+    issue: Option<BuildIssue>,
     cadence: Cadence,
     echo: Option<u32>,
     room_check: Option<Instant>,
@@ -29,6 +30,7 @@ impl Outbox {
         self.chart.reset();
         self.marquee = None;
         self.placing = None;
+        self.issue = None;
         self.cadence = Cadence::default();
         self.echo = None;
         self.room_check = None;
@@ -151,10 +153,22 @@ pub(super) fn send(
         .input
         .as_deref()
         .and_then(BattlefieldInput::pending_build);
-    if placing != outbox.placing.as_deref() {
-        let wire = serde_json::json!({"type": "placement", "building": placing});
+    let issue = field
+        .presentation
+        .as_deref()
+        .filter(|p| placing.is_some() && placing == p.placement_def_id())
+        .and_then(|p| p.placement_sites().first()?.issue);
+    if placing != outbox.placing.as_deref() || issue != outbox.issue {
+        let wire = serde_json::json!({"type": "placement", "building": placing,
+        "issue": issue.map(|why| match why {
+            BuildIssue::Blocked => "blocked",
+            BuildIssue::Cliff => "cliff",
+            BuildIssue::OutsideInfluence => "outside",
+            BuildIssue::Funds => "funds",
+        })});
         if active.push(&wire.to_string()).is_ok() {
             outbox.placing = placing.map(str::to_owned);
+            outbox.issue = issue;
         }
     }
     for &shortcut in shortcuts.read() {
@@ -207,6 +221,20 @@ pub(super) fn send(
     if outbox.cadence.due(&frame, selected, forecast, now)
         && let Some(state) = field.state(&frame)
     {
+        // A spectator can have a city and all its controls, just like a player
+        // with insufficient funds. Do not infer order rights from disabled tiles.
+        if outbox.cadence.sent.is_none() {
+            let read_only =
+                frame.observing || field.context.as_deref().is_some_and(|c| c.read_only);
+            let _ = active
+                .push(&serde_json::json!({"type": "seat", "observing": read_only}).to_string());
+        }
+        // This optional companion is sampled with the card, before the page renders it.
+        if field.guided.is_some()
+            && let Some(data) = super::lesson::snapshot(&frame, presentation)
+        {
+            let _ = active.push(&data.to_string());
+        }
         let wire = state.wire();
         if active.push(&wire).is_ok() {
             outbox.chart.status(wire.len());

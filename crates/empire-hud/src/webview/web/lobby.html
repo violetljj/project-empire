@@ -13,6 +13,7 @@
 <link rel="stylesheet" href="lobby-standards.css">
 <link rel="stylesheet" href="lobby-choices.css">
 <link rel="stylesheet" href="lobby-lan.css">
+<link rel="stylesheet" href="lobby-lesson.css">
 </head>
 <body class="lobby">
 <main id="table" aria-label="对局大厅">
@@ -26,6 +27,7 @@
       </svg>
     </span>
     <button type="button" class="mode" id="solo" aria-pressed="true">遭遇战</button>
+    <button type="button" class="mode" id="guided" aria-pressed="false" aria-controls="lesson-brief" hidden>新手入门</button>
     <button type="button" class="mode" id="lan" aria-pressed="false">局域网</button>
     <button type="button" class="mode" id="public" aria-pressed="false">公网联机</button>
     <button type="button" id="leave" class="quiet">
@@ -50,8 +52,16 @@
     <p id="net-caption"></p>
   </section>
   <div class="atlas" role="radiogroup" aria-label="地图"></div>
+  <ol id="lesson-route" aria-label="入门目标" hidden></ol>
 
   <aside class="muster" aria-label="开局设置">
+    <section id="lesson-brief" aria-labelledby="lesson-title" hidden>
+      <div class="lesson-arms" aria-hidden="true"></div>
+      <p>圣盾王国　·　单人对战　·　休闲</p>
+      <h2 id="lesson-title">隘口立城</h2>
+      <p>从一片农田起家，建起兵营，带第一支守军走上林间大道。</p>
+      <small>左上角会提示下一步。你可以随时关闭引导，继续打完这场对局。</small>
+    </section>
     <div class="sizes" role="radiogroup" aria-label="对战人数"></div>
     <section class="roster" aria-label="席位"></section>
 

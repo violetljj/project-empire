@@ -13,6 +13,7 @@ import { createCourt, civName, mountDial, ageName, era, ageOrder, oathName, unlo
 import { createIndex } from './index-book.js';
 import { createMinimap } from './minimap.js';
 import { createCity } from './city.js';
+import { createGuidance } from './guidance.js';
 import { createRoster } from './roster.js';
 import { createSession } from './session.js';
 import { createNetworkStatus } from './network.js';
@@ -373,7 +374,8 @@ let queueSize = 0;
 let queueOwner = null;
 
 // Both keyboard paging and the native pointer use the same current deck.
-const orders = createOrders({ $, esc, commandIcon, subjectIcon, hudIcon, resources: RESOURCE_ZH, pulse, refresh: renderCommands,
+const orders = createOrders({ $, esc, commandIcon, subjectIcon, hudIcon, resources: RESOURCE_ZH, pulse,
+  refresh() { renderCommands(); guidance.refresh(); },
   layout: () => scheduleRegions() });
 function renderCommands() {
   // Workplace and squad-specific orders already live on their dossier rows.
@@ -654,6 +656,7 @@ function render(next) {
   diplomacy.render(state);
   mechanics.render(state);
   realm.render(state);
+  guidance.render(state, reset);
   minimap.setRegions(state.regions);
   if (reset) refreshRegions();
   if (!previous) {
@@ -675,6 +678,7 @@ const diplomacy = createDiplomacy({ esc, send, onLayout: scheduleRegions,
 const realm = createRealm({ esc, send, onLayout: scheduleRegions,
   icon: glyph });
 const session = createSession({ hudIcon, esc, send, live: !!host, onLayout: scheduleRegions });
+const guidance = createGuidance({ $, put, putHtml, send, session, city, hudIcon, chooseAdvancement });
 $('ico-idle').innerHTML = hudIcon('idle');
 $('ico-idle-mil').innerHTML = hudIcon('sword');
 
@@ -687,6 +691,7 @@ $('btn-center-tc').addEventListener('click', () => {
 });
 
 if (host) {
+  let observing = false;
   host.addEventListener('message', e => {
     if (e.data?.type === 'map' || e.data?.type === 'chart') {
       minimap.receive(e.data);
@@ -696,9 +701,14 @@ if (host) {
         const name = /[一-鿿]/.test(e.data.name ?? '') ? e.data.name : '战场舆图';
         putHtml($('map-name'), esc(name).replace(/(\s+#\d+)$/, '<span>$1</span>'));
       }
-    } else if (e.data?.type === 'state') { minimap.setPlayer(e.data.playerId); render(e.data); }
+    } else if (e.data?.type === 'seat') observing = e.data.observing;
+    else if (e.data?.type === 'state') { minimap.setPlayer(e.data.playerId); render({ ...e.data, observing }); }
     else if (e.data?.type === 'marquee') drawMarquee(e.data.rect);
-    else if (e.data?.type === 'placement') orders.placement(e.data.building);
+    else if (e.data?.type === 'lesson') guidance.sample(e.data);
+    else if (e.data?.type === 'placement') {
+      guidance.tool(e.data);
+      orders.placement(e.data.building);
+    }
     else if (e.data?.type === 'research_index') {
       book.receive(e.data);
       if (tipButton) showTip(tipButton);
