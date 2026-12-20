@@ -60,6 +60,9 @@ LOTS = {m['id']: tuple(m['footprintTiles']) for m in json.loads(MANIFEST.read_by
 LIMITS = json.loads((HERE.parents[2]/'desktop-building-limits.json').read_bytes())
 
 
+NEIGHBOURS = ('v4', 'tier1b', 'tier1c', 'tier1d', 'tier3b', 'tier3c', 'tier3d')
+
+
 def identifiers():
     for style in STYLES:
         for role in services(style):
@@ -114,6 +117,7 @@ def identifiers():
             if role == 'house':
                 variants += ['tier1', 'tier3']
                 variants += ['v2', 'v3']
+                variants.extend(NEIGHBOURS)
             for variant in variants:
                 tail = '_'+variant if variant else ''
                 yield f'v2_{role}_{style}{tail}', (style, role, variant)
@@ -317,6 +321,8 @@ def layout(name, style, role, variant):
             for i, tone in enumerate(('sill','stone','quarry','sill','quarry')):
                 k.box((1.50*sign,-1.36+.683*i,.038),
                       (.956,.251,.018+.006*math.sin(i*2.)),tone)
+    elif role == 'house' and variant in NEIGHBOURS:
+        importlib.import_module('neighbours_'+style).build(k, variant)
     elif role == 'bellows_foundry':
         import furnace_yards
         furnace_yards.build(k, style, role, variant)
