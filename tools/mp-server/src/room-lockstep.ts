@@ -1,5 +1,5 @@
 import {
-  LOCKSTEP_PIPELINE_DEPTH,
+  LOCKSTEP_PIPELINE_DEPTH, SIM_TICK_MS,
   type LockstepCommand, type LockstepTurnBundle, type NetRoomState, type NetSeatState, type ServerNetMessage, type SimCommand,
 } from '../../../packages/contracts/dist/index.js';
 import type { Player } from './room-members.js';
@@ -9,6 +9,7 @@ type GracePeriod = { expiresAt: number; timer: NodeJS.Timeout };
 type Submission = { seatIndex: number; commands: LockstepCommand[] };
 type DelegationModule = Extract<SimCommand, { type: 'set_delegation' }>['module'];
 const DELEGATION_MODULES = ['economy', 'military', 'diplomacy'] satisfies DelegationModule[];
+const DESKTOP_DEPTH = 4;
 
 export class RoomLockstep {
   initialSeats: NetSeatState[] = [];
@@ -44,6 +45,12 @@ export class RoomLockstep {
     this.initialSeats = structuredClone(this.state.seats);
     const { turnTicks, adaptiveSync } = this.state.config;
     this.ticks = adaptiveSync ? Math.max(2, Math.min(5, turnTicks)) : turnTicks;
+    if (this.desktop && adaptiveSync) {
+      const initial = this.ticks;
+      this.adaptTicks(this.connectedHumans());
+      // A high reported RTT must never create more command-free game time.
+      this.ticks = Math.min(initial, this.ticks);
+    }
   }
 
   start(): void {
@@ -70,7 +77,8 @@ export class RoomLockstep {
       || (command.type === 'set_delegation' && (!this.desktop || !mayDelegate)))) {
       return { code: 'forbidden', message: '联机席位不能提交系统指令。' };
     }
-    if (turn < this.nextTurn || turn >= this.nextTurn + LOCKSTEP_PIPELINE_DEPTH) {
+    const depth = this.state.pipelineDepth ?? LOCKSTEP_PIPELINE_DEPTH;
+    if (turn < this.nextTurn || turn >= this.nextTurn + depth) {
       return { code: 'wrong_turn', message: '指令回合过期或超前。' };
     }
     const inputs = this.submissions.get(turn) ?? new Map<string, Submission>();
@@ -268,11 +276,22 @@ export class RoomLockstep {
   }
 
   private adaptTicks(humans: Player[]): void {
-    if (!this.state.config.adaptiveSync || this.nextTurn - this.lastTickChange < 10) return;
+    if (!this.state.config.adaptiveSync) return;
     let maxRtt = -1;
     for (const seat of humans) maxRtt = Math.max(maxRtt, seat.rttMs ?? -1);
     if (maxRtt < 0) return;
-    const target = maxRtt < 45 ? 2 : maxRtt <= 110 ? 3 : maxRtt <= 180 ? 4 : 5;
+    let target: number;
+    if (this.desktop) {
+      // Fit an RTT plus jitter into four paced submissions. Increase immediately;
+      // reductions respect a cooldown and wait for every active peer to report.
+      const coverage = (maxRtt * 1.25 + 18) * (this.state.speed ?? 1);
+      target = Math.min(10, Math.ceil(coverage / (DESKTOP_DEPTH * SIM_TICK_MS)));
+      if (target < this.ticks && (this.nextTurn - this.lastTickChange < 10
+        || humans.some(player => player.rttMs === undefined))) return;
+    } else {
+      if (this.nextTurn - this.lastTickChange < 10) return;
+      target = maxRtt < 45 ? 2 : maxRtt <= 110 ? 3 : maxRtt <= 180 ? 4 : 5;
+    }
     if (target !== this.ticks) {
       this.ticks = target;
       this.lastTickChange = this.nextTurn;
@@ -293,6 +312,13 @@ export class RoomLockstep {
       this.submissions.delete(this.nextTurn);
       this.clearDeadline();
       this.emitBundle(commands);
+      // Grow admission, not the bootstrap tape: still require every human input
+      // for every turn after the original two. Even a reconnect right here has
+      // enough history to rebuild the larger window without skipping a turn.
+      if (this.desktop && this.state.config.adaptiveSync && this.nextTurn === DESKTOP_DEPTH) {
+        this.state.pipelineDepth = DESKTOP_DEPTH;
+        this.publishSeats();
+      }
     }
     this.armDeadline();
   }

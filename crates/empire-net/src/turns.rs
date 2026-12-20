@@ -22,6 +22,7 @@ pub(crate) struct TurnWindow {
     next_tick: u32,
     next_submission: u32,
     depth: u32,
+    last_ticks: u32,
     slots: VecDeque<u32>,
     pending: Vec<SimCommand>,
     default_ticks: u32,
@@ -81,6 +82,7 @@ impl TurnWindow {
             next_tick: 0,
             next_submission: depth,
             depth,
+            last_ticks: default_ticks,
             slots: VecDeque::with_capacity(depth as usize),
             pending: Vec::new(),
             default_ticks,
@@ -137,6 +139,22 @@ impl TurnWindow {
         self.anchor = now;
     }
 
+    /// A wider live admission window grants *send* slots, not simulation steps. The
+    /// relay announces it after enough real turns to reconstruct it on reconnect.
+    pub fn widen(&mut self, depth: u32) -> Result<(), NetError> {
+        if depth == self.depth {
+            return Ok(());
+        }
+        if depth < self.depth || depth > 4 || depth > self.next_turn {
+            return Err(NetError::Protocol("invalid live turn horizon"));
+        }
+        let additional = (depth - self.depth) as usize;
+        self.slots
+            .resize(self.slots.len() + additional, self.last_ticks);
+        self.depth = depth;
+        Ok(())
+    }
+
     pub fn submission_due(&self) -> Option<Instant> {
         if self.paused {
             return None;
@@ -147,13 +165,22 @@ impl TurnWindow {
     }
 
     pub fn take_submission(&mut self, now: Instant) -> Option<ClientNetMessage> {
-        if now < self.submission_due()? {
+        let due = self.submission_due()?;
+        if now < due {
             return None;
         }
         let turn = self.next_submission;
         self.slots.pop_front();
         self.next_submission += 1;
-        self.anchor = now;
+        // Keep the negotiated clock instead of adding OS wake-up delays to every
+        // turn. After a stall, catch up by at most one current in-flight window.
+        self.anchor = if self.depth > LOCKSTEP_PIPELINE_DEPTH {
+            let interval = due.duration_since(self.anchor);
+            let debt = now.duration_since(due).min(interval * (self.depth - 1));
+            now - debt
+        } else {
+            now
+        };
         Some(ClientNetMessage::TurnCommands {
             turn,
             commands: mem::take(&mut self.pending),
@@ -244,6 +271,7 @@ impl TurnWindow {
             self.next_submission += 1;
         }
         debug_assert_eq!(self.next_submission + self.slots.len() as u32, future_turn);
+        self.last_ticks = ticks;
         self.slots.push_back(ticks);
         sink.committed(bundle);
         Ok(Some(reports))
@@ -258,171 +286,4 @@ fn is_delegation(command: &SimCommand) -> bool {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use std::convert::Infallible;
-
-    #[derive(Default)]
-    struct Clock {
-        steps: Vec<(u32, usize)>,
-    }
-
-    impl TurnSink for Clock {
-        type Error = Infallible;
-
-        fn reset(
-            &mut self,
-            _: &NetRoomState,
-            _: &[NetSeatState],
-            _: i32,
-        ) -> Result<(), Self::Error> {
-            Ok(())
-        }
-
-        fn step(&mut self, tick: u32, commands: &[SimCommand]) -> Result<u32, Self::Error> {
-            self.steps.push((tick, commands.len()));
-            Ok(tick + 100)
-        }
-    }
-
-    fn start(now: Instant) -> TurnWindow {
-        let room: NetRoomState = serde_json::from_value(serde_json::json!({
-            "roomCode": "TEST22", "hostClientId": "host", "phase": "playing",
-            "config": { "seed": 225 },
-            "seats": [
-                { "seatIndex": 0, "occupant": "human", "clientId": "peer-a", "name": "Host", "civId": "aegis_kingdom", "team": 0 },
-                { "seatIndex": 1, "occupant": "human", "clientId": "peer-b", "name": "Peer", "civId": "aurelian_empire", "team": 1 },
-            ]
-        })).expect("room wire fixture");
-        TurnWindow::new(&room, &room.seats, 0, false, now).expect("turn window")
-    }
-
-    fn bundle(turn: u32, start_tick: u32, ticks: u32) -> LockstepTurnBundle {
-        LockstepTurnBundle {
-            turn,
-            start_tick,
-            ticks: Some(ticks),
-            commands: Vec::new(),
-        }
-    }
-
-    fn marker(player_id: i32) -> SimCommand {
-        SimCommand::ToggleAutoShelter {
-            player_id,
-            queued: None,
-            enabled: true,
-        }
-    }
-
-    #[test]
-    fn bootstrap_buffer_uses_three_ticks_and_preserves_input_until_the_next_slot() {
-        let now = Instant::now();
-        let mut window = start(now);
-        let mut world = Clock::default();
-        assert!(window.queue(marker(1)).is_err());
-        window.queue(marker(0)).expect("local input");
-        assert!(window.take_submission(now).is_none());
-        window
-            .apply(&bundle(0, 0, 3), 0, &mut world, true)
-            .expect("bootstrap turn");
-        assert!(
-            window
-                .take_submission(now + Duration::from_millis(149))
-                .is_none()
-        );
-        assert!(
-            matches!(window.take_submission(now + Duration::from_millis(150)), Some(ClientNetMessage::TurnCommands { turn: 2, commands }) if commands == [marker(0)])
-        );
-        assert_eq!(world.steps, [(0, 0), (1, 0), (2, 0)]);
-    }
-
-    #[test]
-    fn adaptive_turns_check_order_and_report_inside_browser_checkpoints() {
-        let mut window = start(Instant::now());
-        let mut world = Clock::default();
-        for turn in 0..7 {
-            // A reconnect replays history locally and does not send old hashes.
-            let reports = window
-                .apply(&bundle(turn, 4 * turn, 4), 0, &mut world, false)
-                .expect("replay");
-            assert!(matches!(reports, Some(reports) if reports.is_empty()));
-        }
-        assert!(matches!(
-            window.apply(&bundle(8, 28, 5), 0, &mut world, true),
-            Err(NetError::TurnGap { .. })
-        ));
-        assert!(
-            window
-                .apply(&bundle(6, 24, 4), 0, &mut world, true)
-                .expect("past turn")
-                .is_none()
-        );
-        let mut current = bundle(7, 28, 5);
-        current
-            .commands
-            .push(empire_contracts::generated::LockstepCommand {
-                command: marker(0),
-                client_id: Some("peer-a".into()),
-            });
-        let reports = window
-            .apply(&current, 0, &mut world, true)
-            .expect("next turn")
-            .expect("committed");
-        assert_eq!(
-            reports,
-            [
-                ClientNetMessage::HashReport {
-                    tick: 30,
-                    state_hash: 129
-                },
-                ClientNetMessage::HashReport {
-                    tick: 33,
-                    state_hash: 132
-                }
-            ]
-        );
-        assert_eq!(
-            &world.steps[28..],
-            &[(28, 1), (29, 0), (30, 0), (31, 0), (32, 0)]
-        );
-        assert_eq!(window.next_submission, 8);
-        assert_eq!(window.slots, [4, 5]);
-    }
-
-    #[test]
-    fn pause_and_speed_changes_preserve_pending_commands() {
-        let now = Instant::now();
-        let mut window = start(now);
-        window
-            .apply(&bundle(0, 0, 3), 0, &mut Clock::default(), true)
-            .expect("bootstrap turn");
-        window
-            .control(true, 1.0, now + Duration::from_millis(30))
-            .expect("pause");
-        window.queue(marker(0)).expect("local input");
-        let resumed = now + Duration::from_secs(1);
-        assert!(window.take_submission(resumed).is_none());
-        window.control(false, 2.0, resumed).expect("resume");
-        assert!(
-            window
-                .take_submission(resumed + Duration::from_millis(74))
-                .is_none()
-        );
-        assert!(
-            matches!(window.take_submission(resumed + Duration::from_millis(75)), Some(ClientNetMessage::TurnCommands { turn: 2, commands }) if commands == [marker(0)])
-        );
-    }
-    #[test]
-    fn audit_ii_p1_4_competitive_turn_does_not_queue_local_delegation() {
-        let mut window = start(Instant::now());
-        window.queue(marker(0)).expect("ordinary local order");
-        let order = SimCommand::SetDelegation {
-            player_id: 0,
-            queued: None,
-            module: empire_contracts::generated::SimCommandSetDelegationModule::Military,
-            delegated: true,
-        };
-        assert!(window.queue(order).is_err());
-        assert_eq!(window.pending.len(), 1);
-    }
-}
+mod tests;

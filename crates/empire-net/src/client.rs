@@ -351,6 +351,11 @@ impl LockstepClient {
             }
             ServerNetMessage::Pong { sent_at } => {
                 let elapsed = (self.stamp(Instant::now()) - sent_at).round();
+                // A quick-start lobby need not wait a full heartbeat to learn the
+                // remote seat's first RTT. Following reports use normal cadence.
+                if self.last_rtt_ms.is_none() && self.simulation_build.starts_with("desktop-v1-") {
+                    self.next_ping = Instant::now();
+                }
                 self.last_rtt_ms = Some(elapsed.clamp(0.0, 60_000.0) as u32);
             }
             ServerNetMessage::Error { code, .. } if code == "turn_timeout" => {
@@ -387,6 +392,12 @@ impl LockstepClient {
             self.window = None;
             self.restore_deadline = None;
         } else if let Some(window) = self.window.as_mut() {
+            if room.config.adaptive_sync
+                && self.simulation_build.starts_with("desktop-v1-")
+                && let Some(depth) = room.pipeline_depth
+            {
+                window.widen(depth)?;
+            }
             window.control(
                 room.paused.unwrap_or(false),
                 room.speed.unwrap_or(1.0),
