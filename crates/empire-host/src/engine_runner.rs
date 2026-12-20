@@ -22,6 +22,8 @@ mod events;
 mod notices;
 mod projectiles;
 #[cfg(test)]
+mod projection_tests;
+#[cfg(test)]
 mod tests;
 mod training;
 
@@ -39,6 +41,9 @@ pub struct EngineRunner {
     packable_building_ids: Arc<[String]>,
     corpses: BTreeMap<u32, EntityView>,
     last_seen: LastSeen,
+    /// Sorted by the same observation pass as last_seen. Not part of a save:
+    /// new() observes the loaded engine before restoring its hidden records.
+    live_ids: Vec<u32>,
     flights: projectiles::Flights,
     scheduled_commands: BTreeMap<u32, Vec<SimCommand>>,
     endgame: endgame::SeatEndgame,
@@ -123,6 +128,7 @@ impl EngineRunner {
             packable_building_ids,
             corpses: BTreeMap::new(),
             last_seen: LastSeen::default(),
+            live_ids: Vec::new(),
             flights: projectiles::Flights::default(),
             scheduled_commands: BTreeMap::new(),
             endgame: endgame::SeatEndgame::default(),
@@ -202,8 +208,12 @@ impl EngineRunner {
     fn observe_world(&mut self) {
         self.harvest.observe(self.engine.world());
         self.flights.observe(self.engine.world(), self.viewer);
-        self.last_seen
-            .observe(self.engine.world(), self.viewer, &self.model_index);
+        self.last_seen.observe(
+            self.engine.world(),
+            self.viewer,
+            &self.model_index,
+            &mut self.live_ids,
+        );
     }
 }
 
@@ -366,12 +376,10 @@ impl SimRunner for EngineRunner {
         }
         self.last_seen.publish(&mut out.remembered);
         self.flights.publish(out);
-        for e in w
-            .entities
-            .iter()
-            .filter(|e| last_seen::live_actor(w, self.viewer, e))
-            .filter(|e| !(e.garrisoned_in_id.is_some() && w.is_registered_captive(e.id)))
-        {
+        let project = |e: &empire_sim::engine::Entity| {
+            if e.garrisoned_in_id.is_some() && w.is_registered_captive(e.id) {
+                return;
+            }
             let definition = w.get_def_for_entity(e);
             let mut actor = actor_view::project(e, definition, self.model_index[&e.def_id]);
             actor.look = actor_view::building_look(w, e, definition);
@@ -380,6 +388,19 @@ impl SimRunner for EngineRunner {
                 .as_ref()
                 .and_then(|regiments| regiments.regiment_id(e.id));
             out.entities.push(actor);
+        };
+        if last_seen::tracks_sight(w, self.viewer) {
+            self.live_ids
+                .iter()
+                .filter_map(|&id| w.entities.get(id))
+                .for_each(project);
+        } else {
+            // No fog observations for omniscient viewers. Pay for their full
+            // projection only on ticks actually requested by a reader.
+            w.entities
+                .iter()
+                .filter(|e| last_seen::live_actor(w, self.viewer, e))
+                .for_each(project);
         }
         out.camps.clear();
         out.unpack_sites.clear();

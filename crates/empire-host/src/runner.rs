@@ -151,7 +151,8 @@ pub struct WorldView {
     /// in milli-tiles; IDs are local to this observer, not simulation sequence numbers.
     pub projectiles: Vec<ProjectileRenderState>,
     /// Last observations on explored tiles that are no longer visible, sorted by ID.
-    pub remembered: Vec<RememberedView>,
+    /// Consecutive views share the immutable slice until a memory enters or leaves it.
+    pub remembered: Arc<[RememberedView]>,
     pub player_view: Option<Arc<empire_sim::engine::PlayerView>>,
     pub regions: Option<Vec<RegionView>>,
     pub hegemony_progress: Option<HegemonyProgress>,

@@ -152,10 +152,32 @@ export function createDiplomacy({ esc, send, crest, onLayout }) {
       return mine && !ours ? { g, tone: 'loss', text: verb(g) === '收回' ? `${g.name} 正被收回` : `${g.name} 告急` }
         : ours ? { g, tone: 'gain', text: `${verb(g)} ${g.name}` } : null;
     }).filter(Boolean).sort((a, b) => (a.tone === 'loss' ? -1 : 1) - (b.tone === 'loss' ? -1 : 1)).slice(0, 2);
-    const html = live.map(({ g, tone, text }) => `<button type="button" class="capture-strip hit" data-tone="${tone}"
-        data-jump="${g.captureTile.x},${g.captureTile.y}" style="--fill:${(g.capture.progressPermille / 1000).toFixed(3)}">
-        <span>${esc(text)}</span><b>${g.capture.contested ? '争夺中' : `${Math.round(g.capture.progressPermille / 10)}%`}</b></button>`).join('');
-    if (strips.dataset.html !== html) { strips.dataset.html = html; strips.innerHTML = html; onLayout(); }
+    // Hold a live jump target through a moving progress bar. Only a
+    // different destination gets a different button between down and up.
+    let resized = strips.childElementCount !== live.length;
+    while (strips.childElementCount > live.length) strips.lastElementChild.remove();
+    live.forEach(({ g, tone, text }, i) => {
+      const jump = `${g.captureTile.x},${g.captureTile.y}`;
+      let button = strips.children[i];
+      if (button?.dataset.jump !== jump) {
+        const fresh = document.createElement('button');
+        fresh.type = 'button';
+        fresh.className = 'capture-strip hit';
+        fresh.dataset.jump = jump;
+        fresh.innerHTML = '\n        <span></span><b></b>';
+        if (button) button.replaceWith(fresh);
+        else strips.append(fresh);
+        button = fresh;
+        resized = true;
+      }
+      if (button.dataset.tone !== tone) button.dataset.tone = tone;
+      button.style.setProperty('--fill', (g.capture.progressPermille / 1000).toFixed(3));
+      const status = g.capture.contested ? '争夺中' : `${Math.round(g.capture.progressPermille / 10)}%`;
+      const [label, value] = button.children;
+      if (label.textContent !== text) { label.textContent = text; resized = true; }
+      if (value.textContent !== status) { value.textContent = status; resized = true; }
+    });
+    if (resized) onLayout();
   }
   strips.addEventListener('click', e => {
     const b = e.target.closest('[data-jump]');
@@ -165,8 +187,8 @@ export function createDiplomacy({ esc, send, crest, onLayout }) {
   return {
     render(next) {
       state = next;
-      chip.hidden = !dip();
-      if (!dip()) { card.hidden = true; shownOffer = 0; if (!sheet.hidden) toggle(false); return; }
+      chip.toggleAttribute('hidden', !dip());
+      if (!dip()) { card.toggleAttribute('hidden', true); shownOffer = 0; if (!sheet.hidden) toggle(false); return; }
       const live = new Set(dip().offers.map(o => o.id));
       answered = new Set([...answered].filter(id => live.has(id)));
       audience.render(state);

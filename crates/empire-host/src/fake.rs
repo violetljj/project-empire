@@ -213,7 +213,9 @@ impl SimRunner for FakeSim {
         out.model_ids = Arc::clone(&self.model_ids);
         out.entities.clear();
         out.entities.extend(self.units.iter().map(|unit| unit.view));
-        out.remembered.clear();
+        if !out.remembered.is_empty() {
+            out.remembered = Arc::default();
+        }
         out.city_entities.clear();
         out.city_player = None;
         out.regions = None;

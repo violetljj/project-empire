@@ -123,7 +123,7 @@ export function createOrders({ $, esc, commandIcon, subjectIcon, hudIcon, resour
     if (!available.size) inBuild = autoBack = false;
     if (available.size && !available.has(page)) page = available.keys().next().value;
     const next = PAGES.filter(([id]) => available.has(id));
-    tabs.hidden = subject ? !inBuild : next.length < 2;
+    tabs.toggleAttribute('hidden', subject ? !inBuild : next.length < 2);
     if (next.length !== sections.length || next.some((p, i) => p !== sections[i]) ||
         !!tabs.querySelector('[data-return-desk]') !== inBuild) {
       sections = next;

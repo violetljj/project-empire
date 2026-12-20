@@ -68,7 +68,7 @@ export function createHegemony({ esc, send, onLayout }) {
   const updateWatch = section('.heg-watch');
   const updateDiplomacy = section('[data-route="diplomacy"]');
   const updateClocks = section('.heg-clocks');
-  let timers = [];
+  let timers = [], bannerFace, bannerClock;
   let state = null;
 
   function standing() {
@@ -100,22 +100,25 @@ export function createHegemony({ esc, send, onLayout }) {
   function renderChip(s, rows) {
     chip.style.setProperty('--economy', String(s.economy));
     chip.style.setProperty('--diplomacy', String(s.diplomacy));
-    chip.dataset.tone = rows[0]?.relation ?? '';
+    const tone = rows[0]?.relation ?? '';
+    if (chip.dataset.tone !== tone) chip.dataset.tone = tone;
     const economy = s.noCaravan ? '无商车' : `经济 ${progress(s.economy)}%`;
-    chip.setAttribute('aria-label', `霸业 · ${economy} · 外交 ${progress(s.diplomacy)}%`);
+    const label = `霸业 · ${economy} · 外交 ${progress(s.diplomacy)}%`;
+    if (chip.getAttribute('aria-label') !== label) chip.setAttribute('aria-label', label);
   }
 
   function renderBanner(rows, { t, gap, noCaravan, convened }) {
     const first = rows[0];
     const urgent = first?.relation === 'enemy' && first.left <= 60 * TPS;
-    banner.dataset.urgent = String(urgent);
-    banner.dataset.final = String(urgent && first.left <= 15 * TPS);
+    const final = String(urgent && first.left <= 15 * TPS);
+    if (banner.dataset.urgent !== String(urgent)) banner.dataset.urgent = String(urgent);
+    if (banner.dataset.final !== final) banner.dataset.final = final;
     if (urgent) banner.style.setProperty('--remaining', String(Math.max(0, first.left) / (60 * TPS)));
     if (!first && gap) {
       banner.hidden = false;
-      banner.dataset.tone = '';
+      if (banner.dataset.tone !== '') banner.dataset.tone = '';
       const html = `<span id="victory-objective">护商 · ${esc(gap.name)}</span><small class="missing-watch">旗下缺守军</small>`;
-      if (banner.dataset.html !== html) { banner.dataset.html = html; banner.innerHTML = html; }
+      if (bannerFace !== html) { bannerFace = html; banner.innerHTML = html; bannerClock = null; }
       return;
     }
     if (!first) {
@@ -126,19 +129,19 @@ export function createHegemony({ esc, send, onLayout }) {
       const control = controlRace(t) || (noCaravan && t.regionPermille && t.diplomacyHold);
       const open = playing && (trade || control)
         ? (state.regions ?? []).filter(trade ? openTradePost : openPoint) : [];
-      banner.hidden = open.length !== 1;
+      banner.toggleAttribute('hidden', open.length !== 1);
       if (!banner.hidden) {
-        banner.dataset.tone = '';
+        if (banner.dataset.tone !== '') banner.dataset.tone = '';
         const goal = t.leadDecay ? (convened ? '领先进度 ×2' : '争取领先') : `守住 ${t.regionPermille / 10}% 地区`;
         const html = trade
           ? `<span id="victory-objective">护商 · ${esc(open[0].name)}</span><small>旗下驻军 · 商车跨区贸易</small>`
           : `<span id="victory-objective">争夺${esc(open[0].name)}</span><small>停兵夺旗 · ${goal}</small>`;
-        if (banner.dataset.html !== html) { banner.dataset.html = html; banner.innerHTML = html; }
+        if (bannerFace !== html) { bannerFace = html; banner.innerHTML = html; bannerClock = null; }
       }
       return;
     }
     banner.hidden = false;
-    banner.dataset.tone = first.relation;
+    if (banner.dataset.tone !== first.relation) banner.dataset.tone = first.relation;
     const realm = state.diplomacy?.seats?.find(c => c.playerId === first.playerId);
     const crest = realm?.civId ?? state.diplomacy?.rivals?.find(c => c.playerId === first.playerId)?.civId
       ?? (first.playerId === state.playerId ? state.civId : undefined);
@@ -146,9 +149,17 @@ export function createHegemony({ esc, send, onLayout }) {
     const more = gap ? `<small class="missing-watch">${esc(gap.name)}缺守</small>` : rows.length > 1 ? `<small class="also-running">另有 ${rows.length - 1} 项</small>` : '';
     const task = controlRace(t) && first.route === 'diplomacy'
       ? (first.relation === 'enemy' ? '夺地打断' : '守住领地') : ROUTE[first.route];
-    const html = `${crest ? seal(crest, 24) : ''}<span id="victory-objective">${esc(who)}</span>
-      <small>${task}</small><time id="victory-clock">${clockOf(first.left)}</time>${more}`;
-    if (banner.dataset.html !== html) { banner.dataset.html = html; banner.innerHTML = html; }
+    // At 8x the seconds change eight times a second. Keep the SVG seal,
+    // shadows and labels mounted until the actual leading clock changes.
+    const face = JSON.stringify([crest, who, task, more]);
+    if (face !== bannerFace) {
+      bannerFace = face;
+      banner.innerHTML = `${crest ? seal(crest, 24) : ''}<span id="victory-objective">${esc(who)}</span>
+      <small>${task}</small><time id="victory-clock"></time>${more}`;
+      bannerClock = banner.querySelector('time');
+    }
+    const text = clockOf(first.left);
+    if (bannerClock.textContent !== text) bannerClock.textContent = text;
   }
 
   const caravan = engraving('units', 'trade_cart'), treasury = engraving('buildings', 'treasury_vault');
@@ -309,8 +320,8 @@ export function createHegemony({ esc, send, onLayout }) {
   function render(next) {
     state = next;
     const on = !!state?.hegemony?.targets;
-    chip.hidden = !on;
-    if (!on) { banner.hidden = true; if (!ledger.hidden) toggle(false); return; }
+    chip.toggleAttribute('hidden', !on);
+    if (!on) { banner.toggleAttribute('hidden', true); if (!ledger.hidden) toggle(false); return; }
     const s = standing(), rows = hegemonyClocks(state);
     renderChip(s, rows);
     renderBanner(rows, s);

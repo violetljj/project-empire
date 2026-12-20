@@ -27,6 +27,7 @@ use empire_host::runner::{ActorLook, EntityView, RememberedView};
 use empire_client_core::{BattlefieldMap, HostRuntime};
 use empire_contracts::generated::{DesktopCampStatePhase, DesktopEntityActivity, RegimentState, ResourceType};
 
+mod epoch;
 mod identity;
 pub(crate) const ARCADE: &str = "models/v2/v2_market_west_europe_arcade.glb";
 
@@ -80,6 +81,12 @@ enum Look {
 #[derive(Resource, Default)]
 struct Actors {
     by_id: BTreeMap<u32, Entity>,
+    epoch: epoch::Epoch,
+    // The host shares the same slice until a remembered actor changes.
+    // Keep only the smaller live roster to reconcile it against on stable frames.
+    last_memory: Option<std::sync::Arc<[RememberedView]>>,
+    pending_memory: Vec<usize>,
+    live_roster: Vec<u32>,
     /// The definition each actor was built for. A steppe camp packs into a wagon and back under the same
     /// id, so a changed definition rebuilds the actor.
     /// The look each actor was built with; a new model or a new owner (a converted unit) rebuilds it.
@@ -501,20 +508,14 @@ fn sync_actors(
     let models = &current.model_ids;
     let context = empire_host::input::BattlefieldContext::default();
     let frame = empire_host::input::frame::Frame::new(current, &context);
-    let regiments: BTreeMap<i32, RegimentState> = current.player_view.as_deref()
-        .map(|view| view.regiments.iter().map(|r| (r.id, r.state)).collect())
-        .unwrap_or_default();
+    let actors = &mut *actors;
+    let published = actors.epoch.begin(previous, current);
 
     // Buildings and resources out of sight stand as last seen (`remembered`), frozen. Actors in neither
     // list are removed (both lists are sorted by id); the fallen stay a while.
-    for e in &current.entities {
-        actors.radius.insert(e.model_index, e.radius_milli);
-    }
-    let remembered: Vec<EntityView> = current.remembered.iter().map(|r| remembered_entity(r, &actors.radius)).collect();
-    let carried = |id: &u32| {
-        current.entities.binary_search_by_key(id, |e| e.id).is_ok() || remembered.binary_search_by_key(id, |e| e.id).is_ok()
-    };
-    let gone: Vec<u32> = actors.by_id.keys().copied().filter(|id| !carried(id)).collect();
+    let stable = actors.last_memory.as_ref()
+        .is_some_and(|last| std::sync::Arc::ptr_eq(last, &current.remembered));
+    let gone = if published { actors.refresh_roster(current, stable) } else { Vec::new() };
     for id in gone {
         for tree in canopy.as_mut().map_or_else(Vec::new, |c| c.fell(id)) {
             if let Some(&root) = actors.by_id.get(&tree)
@@ -542,11 +543,31 @@ fn sync_actors(
         Some(camp) if camp.phase == DesktopCampStatePhase::Packing => Some(1000 - camp.permille.clamp(0, 999)),
         _ => e.build_permille,
     };
-    let live = current.entities.iter().map(|e| (e, false));
-    for (e, memory) in live.chain(remembered.iter().map(|e| (e, true))) {
-        let before = previous.entities.binary_search_by_key(&e.id, |p| p.id).ok().map(|i| &previous.entities[i]);
-        let now = world_position(&field, e);
-        let at = before.filter(|_| !memory).map_or(now, |p| world_position(&field, p).lerp(now, sample.alpha));
+    actors.refresh_pending_memory(current, stable);
+    // Look up the previous pose only for movers. Reuse both endpoints, never
+    // the interpolated result. Remembered actors have no live motion.
+    let interpolate = |epoch: &mut epoch::Epoch, e: &EntityView, memory: bool, at: Option<Vec3>| {
+        let position = || at.unwrap_or_else(|| world_position(&field, e));
+        if memory { return position(); }
+        epoch.position(e.id, sample.alpha, || {
+            let now = position();
+            let from = previous.entities.binary_search_by_key(&e.id, |p| p.id).ok()
+                .map(|i| world_position(&field, &previous.entities[i]));
+            (from, now)
+        })
+    };
+    let live = actors.epoch.count(current);
+    let turn = 1.0 - (-TURN_RATE * time.delta_secs()).exp();
+    for row in 0..live + actors.pending_memory.len() {
+        let remembered;
+        let (e, observed) = if row < live {
+            (&current.entities[actors.epoch.index(row)], None)
+        } else {
+            let r = &current.remembered[actors.pending_memory[row - live]];
+            remembered = remembered_entity(r, &actors.radius);
+            (&remembered, Some(r.def_id.as_ref()))
+        };
+        let memory = observed.is_some();
         if !memory && actors.model_of.get(&e.id).is_some_and(|&(built, old)| {
             built != look_key(e) || old.is_some_and(|last| last != e.look)
         }) {
@@ -556,17 +577,29 @@ fn sync_actors(
             }
         }
         if let Some(&entity) = actors.by_id.get(&e.id) {
-            let Ok((mut actor, mut mark, mut transform, children, construction)) = spawned.get_mut(entity) else { continue };
             if memory {
                 // As last seen: no health news from out of sight.
                 continue;
             }
-            if e.hp_permille < mark.hp {
-                mark.hurt_at = time.elapsed_secs();
+            let Ok((mut actor, mut mark, mut transform, children, construction)) = spawned.get_mut(entity) else {
+                actors.epoch.revisit(row);
+                continue;
+            };
+            if e.hp_permille != mark.hp {
+                if e.hp_permille < mark.hp {
+                    mark.hurt_at = time.elapsed_secs();
+                }
+                mark.hp = e.hp_permille;
             }
-            mark.hp = e.hp_permille;
             if !actor.unit {
-                match (construction, site_progress(e)) {
+                // A settled building or resource needs no more work until the
+                // next publication. Scaffolds and packing camps still advance.
+                let progress = site_progress(e);
+                if construction.is_none() && progress.is_none_or(|p| p >= 1000) {
+                    continue;
+                }
+                actors.epoch.revisit(row);
+                match (construction, progress) {
                     (Some(mut site), progress) => site.permille = progress.unwrap_or(1000),
                     (None, Some(progress)) if progress < 1000 => {
                         commands.entity(entity).insert(Construction::new(progress));
@@ -575,8 +608,11 @@ fn sync_actors(
                 }
                 continue;
             }
-            transform.translation = at;
-            transform.rotation = transform.rotation.slerp(facing(e), 1.0 - (-TURN_RATE * time.delta_secs()).exp());
+            actors.epoch.revisit(row);
+            let translation = interpolate(&mut actors.epoch, e, false, None);
+            let rotation = transform.rotation.slerp(facing(e), turn);
+            let next = Transform { translation, rotation, ..*transform };
+            transform.set_if_neq(next);
             actor.dying = e.activity == DesktopEntityActivity::Death;
             if actor.load.map(|(kind, _)| kind) != e.carrying {
                 if let Some((_, load)) = actor.load.take() {
@@ -584,9 +620,9 @@ fn sync_actors(
                 }
                 actor.load = e.carrying.map(|kind| (kind, feedback::spawn_load(&mut commands, &kit, entity, kind)));
             }
-            let Some((KindState::Ready(kind), grazer)) = actors_kind(&actors, &library, e) else { continue };
+            let Some((KindState::Ready(kind), grazer)) = actors_kind(actors, &library, e) else { continue };
             // A stopped charge rears the horse once; kinds without the clips keep their ordinary one.
-            let state = e.regiment_id.and_then(|id| regiments.get(&id).copied());
+            let state = e.regiment_id.and_then(|id| actors.epoch.regiments.get(&id).copied());
             let blocked = state == Some(RegimentState::ChargeBlocked);
             let recoil = kind.bake.find("recoil");
             if let (true, false, Some(recoil)) = (blocked, actor.blocked, recoil) {
@@ -630,11 +666,13 @@ fn sync_actors(
             }
             continue;
         }
+        // A missing root can still be loading, even without another tick.
+        if !memory {
+            actors.epoch.revisit(row);
+        }
         let Some(def_id) = models.get(e.model_index as usize) else { continue };
         let content = current.player_view.as_deref().and_then(|view| view.resolved_defs.get(def_id.as_str())).map(|def| def.visual_asset_key.as_str());
         let key = look_key(e);
-        let observed = memory.then(|| current.remembered.binary_search_by_key(&e.id, |r| r.id).ok()
-            .map(|i| current.remembered[i].def_id.as_ref())).flatten();
         let look = actors.looks.get(&key).cloned().unwrap_or_else(|| {
             let look = if key.0 == CAPTIVE {
                 unit_look("v2_captive".to_owned(), false, &mut library, &assets)
@@ -722,6 +760,7 @@ fn sync_actors(
                 if let Some(team) = team {
                     commands.entity(model).insert(Team(team));
                 }
+                let now = world_position(&field, e);
                 let mut root = commands.spawn((
                     Transform::from_translation(now).with_rotation(yaw),
                     Visibility::default(),
@@ -733,7 +772,7 @@ fn sync_actors(
                     root.insert(foot);
                 }
                 if rolling {
-                    root.insert(Cart::new(at, e.id));
+                    root.insert(Cart::new(interpolate(&mut actors.epoch, e, memory, Some(now)), e.id));
                 }
                 if interior {
                     root.insert(CanopyInterior { model, full: path, scale });
@@ -768,6 +807,7 @@ fn sync_actors(
                 let clip_name = unit_clip(activity_of(e), grazer, e.id);
                 let clip = kind.bake.clip(clip_name);
                 let start = clip_start(kind.bake.clip_timing(clip).1, e.id, clock);
+                let at = interpolate(&mut actors.epoch, e, memory, None);
                 let unit = vat::spawn_actor(&mut commands, kind, Transform::from_translation(at).with_rotation(facing(e)), team.unwrap_or(0), clip_name, start, e.id);
                 if actors.first_seen.insert(name.clone()) {
                     // For review shots: where to point the camera to find each kind.
@@ -815,7 +855,7 @@ fn sync_actors(
                     info!(target: "empire_client::render::actors", "actors: placeholder for {def_id} ({style:?})");
                 }
                 let mut root = commands.spawn((
-                    Transform::from_translation(now).with_rotation(yaw),
+                    Transform::from_translation(world_position(&field, e)).with_rotation(yaw),
                     Visibility::default(),
                     Actor::scenery(),
                     ActorMark::new(e, true, false, feedback::estimated_height(half)),
@@ -839,6 +879,7 @@ fn sync_actors(
         let observed = (memory && matches!(e.look, ActorLook::Court { .. })).then_some(e.look);
         actors.model_of.insert(e.id, (key, observed));
     }
+    actors.epoch.finish();
 }
 
 /// The VAT kind behind an entity, if it is a loaded unit, and whether it grazes.

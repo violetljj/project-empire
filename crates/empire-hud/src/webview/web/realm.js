@@ -42,17 +42,19 @@ export function createRealm({ esc, send, icon, onLayout }) {
 
   function renderChip() {
     const found = lead();
-    chip.hidden = !found;
+    chip.toggleAttribute('hidden', !found);
     if (!found) { if (!sheet.hidden) toggle(false); return; }
     const title = chip.querySelector('.realm-title');
     if (title.textContent !== found[1]) title.textContent = found[1];
     const measure = chip.querySelector('.measure:not([hidden])')?.dataset.tip ?? '';
-    chip.setAttribute('aria-label', [found[1], measure].filter(Boolean).join('，'));
-    chip.setAttribute('aria-describedby', 'realm-note');
+    const label = [found[1], measure].filter(Boolean).join('，');
+    if (chip.getAttribute('aria-label') !== label) chip.setAttribute('aria-label', label);
+    if (!chip.hasAttribute('aria-describedby')) chip.setAttribute('aria-describedby', 'realm-note');
     const note = $('realm-note');
     const html = (measure ? `<strong>${esc(measure)}</strong>` : '') + `<span>${esc(found[2])}</span>`;
     if (note.innerHTML !== html) note.innerHTML = html;
-    chip.dataset.alert = String(alerts() > 0);
+    const alert = String(alerts() > 0);
+    if (chip.dataset.alert !== alert) chip.dataset.alert = alert;
     if (!sheet.hidden) renderSheet();
   }
 
@@ -145,11 +147,11 @@ export function createRealm({ esc, send, icon, onLayout }) {
   }
   function show(el, data, view) {
     const cell = el.closest('.resource');
-    cell.hidden = data == null;
+    cell.toggleAttribute('hidden', data == null);
     if (data == null) return;
     const [html, title] = view(data);
     if (el.innerHTML !== html) el.innerHTML = html;
-    cell.dataset.tip = title;
+    if (cell.dataset.tip !== title) cell.dataset.tip = title;
   }
 
   return {
@@ -158,7 +160,7 @@ export function createRealm({ esc, send, icon, onLayout }) {
       renderMeasures();
       renderChip();
       const bar = $('mechanic-measures');
-      bar.hidden = !bar.querySelector(':scope > :not([hidden])');
+      bar.toggleAttribute('hidden', !bar.querySelector(':scope > :not([hidden])'));
     },
     open: () => toggle(true),
   };

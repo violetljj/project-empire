@@ -150,14 +150,29 @@ export function createSurvey({ w, h, terrain, elevation, regions, regionIds }, i
       changed = true;
     }
     if (changed) reveal(fog);
+    return changed;
   }
-  function reveal(nextFog) {
+  function reveal(nextFog, runs) {
     fog = nextFog;
     for (let i = 0; i < flags.length; i++) {
       const state = fog[flags[i]];
-      reported[i] = Number(state === '1' || state === '2');
+      const knownFlag = Number(state === '1' || state === '2');
+      // First sight or loss of a flag affects its entire border, including
+      // tiles outside the fog patch. Recompute the whole plate in that case.
+      if (knownFlag !== reported[i]) runs = null;
+      reported[i] = knownFlag;
     }
-    for (let i = 0; i < n; i++) {
+    if (!runs?.length) {
+      shade(0, n);
+      ground.putImageData(image, 0, 0);
+      return;
+    }
+    for (const [start, digits] of runs) shade(start, start + digits.length);
+    const top = Math.floor(runs[0][0] / w), [last, tail] = runs[runs.length - 1];
+    ground.putImageData(image, 0, 0, 0, top, w, Math.ceil((last + tail.length) / w) - top);
+  }
+  function shade(start, end) {
+    for (let i = start; i < end; i++) {
       const state = fog[i];
       const explored = state === '1' || state === '2';
       pixels[i] = state === '2' ? lit[i] : explored ? seen[i] : blank[i];
@@ -168,7 +183,6 @@ export function createSurvey({ w, h, terrain, elevation, regions, regionIds }, i
         bakedScale = 0;
       }
     }
-    ground.putImageData(image, 0, 0);
   }
   // Only new exploration or a resize can change this plate. Require every
   // contributing sample to be known: clipping a complete map afterwards

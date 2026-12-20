@@ -77,7 +77,9 @@ fn draw(
     field: Option<Res<BattlefieldMap>>,
     marks: Option<Res<Marks>>,
     time: Res<Time>,
-    actors: Query<(&ActorMark, &GlobalTransform)>,
+    // A standing tree (including remembered forest) is never a veteran, workshop,
+    // depot, captive or temple. Omit the whole archetype before building the lookup.
+    actors: Query<(&ActorMark, &GlobalTransform), Without<super::canopy::soil::Root>>,
     camera: Query<&GlobalTransform, With<Camera3d>>,
     mut gizmos: Gizmos<MechanicGizmos>,
     mut status: Gizmos<StatusGizmos>,

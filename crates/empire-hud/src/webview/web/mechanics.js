@@ -46,17 +46,20 @@ export function createMechanics({ esc, send, icon, onLayout }) {
   function renderAge() {
     const p = progress();
     ageLine.classList.toggle('has-progress', !!p);
-    ageLine.disabled = !p;
-    ageLine.setAttribute('aria-label', `${era(state.age)} · ${ageName(state, state.age)}${p ? '，查看晋升进度' : ''}`);
+    ageLine.toggleAttribute('disabled', !p);
+    const label = `${era(state.age)} · ${ageName(state, state.age)}${p ? '，查看晋升进度' : ''}`;
+    if (ageLine.getAttribute('aria-label') !== label) ageLine.setAttribute('aria-label', label);
     if (!p) {
-      ageLine.classList.remove('ready');
-      ageLine.title = era(state.age);
+      ageLine.classList.toggle('ready', false);
+      if (ageLine.title !== era(state.age)) ageLine.title = era(state.age);
+      if (!ledger.hidden) toggleLedger(false);
+      return;
     }
-    if (!p) { if (!ledger.hidden) toggleLedger(false); return; }
     const share = Math.min(1, p.current / Math.max(1, p.threshold));
     ageLine.style.setProperty('--age-progress', share.toFixed(3));
     ageLine.classList.toggle('ready', share >= 1);
-    ageLine.title = `${era(state.age)} · 迈向${ageName(state, p.targetAge)}：${fmt(p.current)}/${fmt(p.threshold)}`;
+    const title = `${era(state.age)} · 迈向${ageName(state, p.targetAge)}：${fmt(p.current)}/${fmt(p.threshold)}`;
+    if (ageLine.title !== title) ageLine.title = title;
     if (!ledger.hidden) renderLedger();
   }
   ledger.innerHTML = `<button type="button" data-close aria-label="收起时代进度">${engraving('controls','close')}</button><div></div>`;
@@ -92,24 +95,26 @@ export function createMechanics({ esc, send, icon, onLayout }) {
   function renderMeasures() {
     const m = state?.mechanics;
     const plunders = !!m && (m.plunderBalance > 0 || !!progress()?.sources.some(s => s.kind === 'plunder'));
-    cell(plunder).hidden = !plunders;
+    cell(plunder).toggleAttribute('hidden', !plunders);
     if (plunders) {
       if (lastPlunder != null && m.plunderBalance > lastPlunder) gain(cell(plunder), m.plunderBalance - lastPlunder);
-      plunder.textContent = fmt(m.plunderBalance);
+      if (plunder.textContent !== fmt(m.plunderBalance)) plunder.textContent = fmt(m.plunderBalance);
     }
     lastPlunder = plunders ? m.plunderBalance : null;
     const pastures = m?.pastures ?? [];
-    cell(herd).hidden = !pastures.length;
+    cell(herd).toggleAttribute('hidden', !pastures.length);
     if (pastures.length) {
       const count = pastures.reduce((n, p) => n + p.livestockCount, 0), room = pastures.reduce((n, p) => n + p.capacity, 0);
-      herd.innerHTML = `${count}<small>/${room}</small>`;
-      $('herd-note').textContent = `畜群 · ${pastures.length} 处牧场，共 ${count} 头，上限 ${room} 头`;
+      if (herd.textContent !== `${count}/${room}`) herd.innerHTML = `${count}<small>/${room}</small>`;
+      const note = `畜群 · ${pastures.length} 处牧场，共 ${count} 头，上限 ${room} 头`;
+      if ($('herd-note').textContent !== note) $('herd-note').textContent = note;
       cell(herd).classList.toggle('full', count >= room);
     }
     const packed = m?.packedBuildingCount ?? 0;
-    cell(camps).hidden = packed <= 0;
-    if (packed > 0) camps.textContent = String(packed);
-    $('mechanic-measures').hidden = [...$('mechanic-measures').querySelectorAll('.measure:not(.realm), #realm-chip')].every(c => c.hidden);
+    cell(camps).toggleAttribute('hidden', packed <= 0);
+    if (packed > 0 && camps.textContent !== String(packed)) camps.textContent = String(packed);
+    const bar = $('mechanic-measures');
+    bar.toggleAttribute('hidden', !bar.querySelector('.measure:not(.realm,[hidden]), #realm-chip:not([hidden])'));
   }
   const cell = el => el.closest('.resource');
   function gain(at, amount) {
@@ -125,11 +130,12 @@ export function createMechanics({ esc, send, icon, onLayout }) {
   // ── Deputies ──────────────────────────────────────────────────────────────────────────────────────
   function renderDeputy() {
     const d = state?.delegation;
-    chip.hidden = !d;
+    chip.toggleAttribute('hidden', !d);
     if (!d) { if (!deputy.hidden) toggleDeputy(false); return; }
     for (const [key] of MODULES) chip.querySelector(`[data-module="${key}"]`).classList.toggle('on', !!d[key]);
     const any = MODULES.filter(([key]) => d[key]);
-    chip.setAttribute('aria-description', any.length ? `代管：${any.map(([, label]) => label).join('、')}` : '可把经营、军事或外交交给 AI 代管');
+    const note = any.length ? `代管：${any.map(([, label]) => label).join('、')}` : '可把经营、军事或外交交给 AI 代管';
+    if (chip.getAttribute('aria-description') !== note) chip.setAttribute('aria-description', note);
     if (!deputy.hidden) renderSheet();
   }
   // Build once: a host update must not interrupt a click or reset keyboard focus.

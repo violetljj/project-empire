@@ -202,22 +202,26 @@ pub(super) fn send(
     }
     if outbox.cadence.due(&frame, selected, forecast, now)
         && let Some(state) = field.state(&frame)
-        && active.push(&state.wire()).is_ok()
     {
-        telemetry.hud_pushes += 1;
-        telemetry.rally_applied = telemetry.command_count > 0 && state.rally_applied;
-        outbox.cadence.delivered(&frame, selected, forecast, now);
+        let wire = state.wire();
+        if active.push(&wire).is_ok() {
+            outbox.chart.status(wire.len());
+            telemetry.hud_pushes += 1;
+            telemetry.rally_applied = telemetry.command_count > 0 && state.rally_applied;
+            outbox.cadence.delivered(&frame, selected, forecast, now);
+        }
     }
     // Chart retains its independent marks / terrain update rates.
+    if !outbox.chart.due(now) {
+        return;
+    }
     let view = field
         .input
         .as_deref()
         .and_then(BattlefieldInput::camera)
         .and_then(|entity| camera.get(entity).ok())
         .and_then(|(camera, pose)| chart::footprint(camera, pose));
-    for message in outbox.chart.messages(&frame, view, now) {
-        let _ = active.push(&message);
-    }
+    outbox.chart.send(&frame, view, now, |message| active.push(message).is_ok());
 }
 
 #[cfg(test)]

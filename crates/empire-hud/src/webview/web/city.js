@@ -25,11 +25,12 @@ export function createCity({ hudIcon, esc, put, putHtml, send, chooseAdvancement
   // ── Top bar: prosperity, with the residents' day in its tooltip ─────────────────────────────────
   function renderProsperity(state) {
     const cell = $('res-prosperity').closest('.resource');
-    cell.hidden = typeof state.prosperity !== 'number';
+    cell.toggleAttribute('hidden', typeof state.prosperity !== 'number');
     if (cell.hidden) return;
     const value = Math.round(state.prosperity / 10);
     put($('res-prosperity'), `${value}%`);
-    cell.dataset.tone = value >= 70 ? 'high' : 'normal';
+    const tone = value >= 70 ? 'high' : 'normal';
+    if (cell.dataset.tone !== tone) cell.dataset.tone = tone;
     const progress = state.mechanics?.ageProgress;
     const credit = progress?.sources.find(source => source.kind === 'prosperity');
     const usesProsperity = state.civMechanics?.ageProgress?.transitions.some(stage =>
@@ -118,24 +119,26 @@ export function createCity({ hudIcon, esc, put, putHtml, send, chooseAdvancement
 
   function draw() {
     const state = last;
-    guide.hidden = !state || typeof state.prosperity !== 'number' || state.matchEnded || state.defeated;
+    guide.toggleAttribute('hidden', !state || typeof state.prosperity !== 'number' || state.matchEnded || !!state.defeated);
     if (guide.hidden) {
       peeking = false;
       return;
     }
-    toggle.setAttribute('aria-pressed', String(opened));
-    toggle.setAttribute('aria-expanded', String(opened || peeking));
-    detail.hidden = !opened && !peeking;
+    if (toggle.getAttribute('aria-pressed') !== String(opened)) toggle.setAttribute('aria-pressed', String(opened));
+    const expanded = String(opened || peeking);
+    if (toggle.getAttribute('aria-expanded') !== expanded) toggle.setAttribute('aria-expanded', expanded);
+    detail.toggleAttribute('hidden', !opened && !peeking);
     const list = cityAdvice(state, opening);
     current = list[0];
     opening = current.opening;
     put(toggle.querySelector('small'), current.title);
-    guide.dataset.tone = current.tone ?? 'need';
+    const tone = current.tone ?? 'need';
+    if (guide.dataset.tone !== tone) guide.dataset.tone = tone;
     if (detail.hidden) return;
     // A changing age score must not replace a primary button between press and release.
     main.dataset.tone = guide.dataset.tone;
     putHtml(main, esc(current.text) + primary(current));
-    extra.hidden = !list[1];
+    extra.toggleAttribute('hidden', !list[1]);
     if (list[1]) {
       extra.dataset.tone = list[1].tone ?? 'need';
       putHtml(extra, followUp(list[1]));

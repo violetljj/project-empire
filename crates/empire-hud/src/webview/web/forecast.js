@@ -31,7 +31,7 @@ export function createForecast({ esc, putHtml }) {
   return {
     render(state) {
       const f = state?.engagementForecast;
-      if (!f) { slip.hidden = true; shown = ''; return; }
+      if (!f) { slip.toggleAttribute('hidden', true); shown = ''; return; }
       const us = ARCHETYPE_ZH[f.ourArchetype], them = ARCHETYPE_ZH[f.theirArchetype];
       const meet = us && them ? `${esc(us)} 对 ${esc(them)}` : '对阵';
       const steps = [0, 1, 2].map(i => `<i${i === STEP[f.verdict] ? ' class="on"' : ''}></i>`).join('');

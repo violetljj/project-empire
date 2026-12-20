@@ -11,8 +11,32 @@ import { createSiteGuide } from './map-sites.js';
 
 const keep = new Path2D('M-5 -4h2v2h2v-3h2v3h2v-2h2v4l-1 1v3h-3v-3h-2v3h-3v-3l-1-1Z');
 
+// The native chart sends either a complete layer or one replacement of
+// consecutive scalars. Slice, rather than spreading thousands of arguments.
+function layer(message, name, previous) {
+  const splice = message.splice?.[name];
+  if (!splice) return message[name] ?? previous;
+  const [start, drop, insert] = splice;
+  return previous.slice(0, start).concat(insert, previous.slice(start + drop));
+}
+
+function patchFog(previous, runs) {
+  let result = '', from = 0;
+  for (const [start, digits] of runs) {
+    result += previous.slice(from, start) + digits;
+    from = start + digits.length;
+  }
+  return result + previous.slice(from);
+}
+
 export function createMinimap(canvas, send) {
   const ctx = canvas.getContext('2d');
+  // Keep terrain, trees and last sightings on one native-resolution plate.
+  // Bake against the actual ground, never a transparent sprite: overlapping
+  // half-opacity marks must be composited in the same order and precision.
+  const base = document.createElement('canvas').getContext('2d');
+  let dirty = true, overlayDirty = true, shown = true;
+  let lastDirty = false, baseReady = false;
   const { ink, team, atlas, paint } = surveyInk(canvas);
   const colours = team.map(rgb => `rgb(${rgb.join(' ')})`);
   const resources = {
@@ -31,13 +55,17 @@ export function createMinimap(canvas, send) {
 
   function resize() {
     // Retain the last projection while a reference sheet hides the dock.
-    if (!canvas.clientWidth || !canvas.clientHeight) return;
+    shown = !!canvas.clientWidth && !!canvas.clientHeight;
+    if (!shown) return;
     width = canvas.clientWidth;
     height = canvas.clientHeight;
     // Supersample the tiny projected marks even at 100% desktop scaling.
     const dpr = 2;
     canvas.width = Math.round(width * dpr);
     canvas.height = Math.round(height * dpr);
+    base.canvas.width = canvas.width;
+    base.canvas.height = canvas.height;
+    dirty = true;
     if (map) {
       scale = Math.min(width / map.w, height / map.h);
       offsetX = (width - map.w * scale) / 2;
@@ -47,20 +75,53 @@ export function createMinimap(canvas, send) {
   }
   new ResizeObserver(resize).observe(canvas);
 
+  function chartSpace(target) {
+    target.setTransform(canvas.width / width, 0, 0, canvas.height / height, 0, 0);
+    target.translate(offsetX, offsetY);
+    target.save();
+    target.beginPath();
+    target.rect(0, 0, map.w * scale, map.h * scale);
+    target.clip();
+    target.imageSmoothingEnabled = true;
+    target.imageSmoothingQuality = 'high';
+  }
+
   function draw() {
-    ctx.setTransform(canvas.width / width, 0, 0, canvas.height / height, 0, 0);
-    ctx.clearRect(0, 0, width, height);
+    // A hidden chart still consumes every delta. ResizeObserver paints the
+    // complete current projection before the dock becomes visible again.
+    if (!shown) return;
+    // drawView leaves a bevel join and square cap for subsequent marks.
+    // Preserve that initial style change after a resize, even on a heartbeat.
+    overlayDirty = !!view && ctx.lineJoin !== 'bevel';
+    ctx.resetTransform();
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
     if (!map) return;
-    ctx.translate(offsetX, offsetY);
-    ctx.save();
-    ctx.beginPath();
-    ctx.rect(0, 0, map.w * scale, map.h * scale);
-    ctx.clip();
-    ctx.imageSmoothingEnabled = true;
-    ctx.imageSmoothingQuality = 'high';
-    survey.draw(ctx, scale);
-    drawNeutral();
-    drawMemory();
+    if (dirty && lastDirty) {
+      // During discovery the ground may change every sample. Draw straight
+      // into the chart instead of forcing a second canvas to raster and copy.
+      chartSpace(ctx);
+      survey.draw(ctx, scale);
+      drawNeutral(ctx);
+      drawMemory(ctx);
+      baseReady = false;
+    } else {
+      // Keep the plate on isolated changes; rebuild after a burst only
+      // once there is an overlay-only draw that can reuse the same ground.
+      if (dirty || !baseReady) {
+        base.resetTransform();
+        base.clearRect(0, 0, canvas.width, canvas.height);
+        chartSpace(base);
+        survey.draw(base, scale);
+        drawNeutral(base);
+        drawMemory(base);
+        base.restore();
+        baseReady = true;
+      }
+      ctx.drawImage(base.canvas, 0, 0);
+      chartSpace(ctx);
+    }
+    lastDirty = dirty;
+    dirty = false;
     if (focus) sites.plot(ctx, regions, scale, fog, map.w);
     drawSeats();
     drawCaptures();
@@ -117,7 +178,7 @@ export function createMinimap(canvas, send) {
   }
 
   // Resources and wildlife (minimap-ink.ts chartNeutralInk): small squares in their own inks.
-  function drawNeutral() {
+  function drawNeutral(ctx) {
     for (let i = 0; i < neutral.length; i += 5) {
       const [ink, size] = resources[map.models[neutral[i + 4]]] ?? neutralMark;
       ctx.fillStyle = ink;
@@ -125,7 +186,7 @@ export function createMinimap(canvas, send) {
     }
   }
   // Sites last seen in fog: their owner's ink, faded.
-  function drawMemory() {
+  function drawMemory(ctx) {
     ctx.globalAlpha = .5;
     for (let i = 0; i < memory.length; i += 4) {
       const owner = memory[i + 2];
@@ -344,26 +405,48 @@ export function createMinimap(canvas, send) {
         view = null;
         fog = '';
         survey = createSurvey(message, ink, atlas);
+        dirty = true;
         survey.reveal(fog);
         survey.setRegions(regions);
         resize();
         return;
       }
       if (!map) return;
-      marks = message.marks ?? marks;
-      view = message.view ?? null;
-      if (message.neutral) neutral = message.neutral;
-      if (message.memory) memory = message.memory;
-      if (message.fog) {
-        fog = message.fog;
-        survey.reveal(fog);
+      // A status heartbeat may contain only the already painted camera.
+      // Don't dirty a large transparent window for a no-op canvas update.
+      const footprint = message.view ?? null;
+      const moved = footprint == null ? view != null : footprint.some((v, i) => v !== view?.[i]);
+      const next = layer(message, 'marks', marks);
+      const changed = next !== marks || moved || overlayDirty || focus || pings.length;
+      marks = next;
+      view = footprint;
+      if (message.neutral || message.memory || message.splice?.neutral || message.splice?.memory) dirty = true;
+      neutral = layer(message, 'neutral', neutral);
+      memory = layer(message, 'memory', memory);
+      if (message.fog != null || message.fogRuns) {
+        fog = message.fog ?? patchFog(fog, message.fogRuns);
+        dirty = true;
+        survey.reveal(fog, message.fog == null && message.fogRuns);
       }
-      draw();
+      if (dirty || changed) draw();
     },
-    setPlayer(id) { playerId = id; },
+    setPlayer(id) {
+      if (playerId !== id) overlayDirty = true;
+      playerId = id;
+    },
     setRegions(next) {
-      regions = (next ?? []).filter(g => g.captureTile);
-      survey?.setRegions(regions);
+      // Compare only inputs read by drawCaptures. The site lens receives
+      // the complete current rows regardless of changes in this key.
+      const pins = (next ?? []).filter(g => g.captureTile);
+      if (pins.length !== regions.length || pins.some((p, i) => {
+        const old = regions[i];
+        return p.captureTile.x !== old.captureTile.x || p.captureTile.y !== old.captureTile.y
+          || p.ownerPlayerId !== old.ownerPlayerId || p.controllerPlayerId !== old.controllerPlayerId
+          || p.capture?.progressPermille !== old.capture?.progressPermille
+          || p.capture?.contested !== old.capture?.contested || p.capture?.playerId !== old.capture?.playerId;
+      })) overlayDirty = true;
+      regions = pins;
+      if (survey?.setRegions(regions)) dirty = true;
     },
     // The local town centre's tile position, for the back-home button.
     home,
