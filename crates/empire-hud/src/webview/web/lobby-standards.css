@@ -1,160 +1,205 @@
-/* A roll of standards. The crown and every rank share an axis; changing a
-   realm or a difficulty must not move the controls under the pointer. */
-.roster {
-  --seat-height: clamp(76px, 11.6vh, 120px);
-  --crest: clamp(46px, min(4.5vw, 7vh), 74px);
-  grid-area: 2 / 2; align-self: end; margin-bottom: clamp(36px, 6.5vh, 98px);
+/* A free-standing muster on the lee of the landscape. */
+.muster {
+  --row: clamp(39px,6.15vh,82px);
+  --value: max(8.9ch, 4.95em);
+  --step: 40px;
+  --rule: linear-gradient(90deg, transparent, rgb(var(--line-rgb) / .36) 10% 90%, transparent);
+  grid-area: 2 / 2 / -1 / -1; position: relative; isolation: isolate; min-height: 0;
+  padding: 3vh 2% var(--baseline); margin-top: 7.8vh;
+  display: flex; flex-direction: column; align-items: stretch;
+  font-size: var(--text); letter-spacing: .06em;
 }
-.roster.teams {
-  --seat-height: clamp(54px, 9vh, 108px);
-  --crest: clamp(36px, min(4.2vw, 6.5vh), 68px);
+.sizes {
+  display: flex; justify-content: center; gap: clamp(22px,2.7vw,72px);
+  height: clamp(43px,7.2vh,88px); flex: none; position: relative;
+  background: var(--rule) bottom / 100% 1px no-repeat;
 }
-.roster .sheet-heading { margin-bottom: 1.7vh; }
-.roster .sheet-heading h2 { font-size: clamp(20px, 1.52vw, 25px); }
-.team + .team { margin-top: 2.2vh; }
-.team-name {
-  display: flex; align-items: center; gap: 12px; min-height: 24px; color: var(--muted);
-  font-size: var(--fs-sm); letter-spacing: .16em;
+.size {
+  position: relative; display: flex; align-items: center; justify-content: center;
+  color: var(--muted); padding: 0 3px .3em; letter-spacing: .12em; white-space: nowrap;
+  font: 580 clamp(16px,min(1.36vw,2.5vh),28px)/1.2 var(--font-display);
 }
-.team-name::before { content: ""; width: 5px; height: 5px; transform: rotate(45deg); background: var(--brass); }
-.team-name::after, .roster > .banner + .banner::before {
-  content: ""; height: 1px; background: linear-gradient(to right, var(--line) 60%, transparent);
+.size[aria-checked=true] { color: var(--gold); font-weight: 740; }
+.size:not(:only-child)[aria-checked=true]::before {
+  content: ""; position: absolute; bottom: 0; left: 0; right: .12em;
+  height: 2px; background: linear-gradient(90deg, transparent, currentColor 20% 80%, transparent);
 }
-.team-name::after { flex: 1; }
-.roster > .banner + .banner::before { display: block; }
-.banner.hung { animation: arrive .24s ease-out backwards; animation-delay: calc(var(--i) * 40ms); }
-.standard {
-  display: grid; grid-template-columns: minmax(0, 1fr) clamp(96px, 8.2vw, 132px);
-  height: var(--seat-height); align-items: center;
+.size[aria-checked=true]::after {
+  content: ""; position: absolute; bottom: -4px; left: 50%;
+  width: 8px; height: 8px; background: var(--gold); transform: translateX(-50%) rotate(45deg);
 }
+.sizes:has(> :only-child) { background: none; align-items: center; }
+.sizes:has(> :only-child)::before, .sizes:has(> :only-child)::after {
+  content: ""; height: 1px; flex: 1; background: linear-gradient(90deg, transparent, var(--brass));
+}
+.sizes:has(> :only-child)::after { scale: -1 1; }
+.size:only-child { letter-spacing: .22em; padding: 0 0 0 .22em; font-size: 1.48em; color: var(--cream); }
+.size:only-child::after { display: none; }
+.size:enabled:is(:hover,:focus-visible) { color: var(--cream); }
+.size:focus-visible { outline-offset: -2px; }
+
+.roster, .duel {
+  display: grid; position: relative; min-height: 0;
+  --crest: clamp(46px,min(3.7vw,6.6vh),90px);
+  --name: clamp(16px,min(1.38vw,2.45vh),30px);
+}
+.roster { flex: 1; grid-template-rows: minmax(0,1fr) var(--row); }
+.duel { grid-template-columns: repeat(2,minmax(0,1fr)); align-items: center; margin-inline: -4%; }
+.duel .crest {
+  display: grid; place-items: center; width: 100%; min-height: calc(var(--crest) * 1.98);
+}
+.duel .crest > .mantle {
+  color: #d1ba93; grid-area: 1 / 1; width: 75%; transition: color .22s;
+  filter: drop-shadow(0 2px 3px rgb(5 16 31 / .36));
+}
+.duel .crest > .court-seal { width: 24%; grid-area: 1 / 1; }
+.duel .crest > .court-seal > :first-child { stroke: var(--gold); }
+.clash {
+  align-self: center; position: absolute; left: 50%; translate: -50% 0;
+  color: var(--cream); width: 7.3%; pointer-events: none;
+  filter: drop-shadow(0 2px 3px rgb(2 10 20 / .36));
+}
+.banner { min-width: 0; position: relative; }
+.banner.hung { animation: arrive .24s ease-out backwards; animation-delay: calc(var(--i) * 42ms); }
 .banner-civ {
-  position: relative; height: 100%; display: grid; align-content: center; text-align: left;
-  grid-template-columns: var(--crest) auto 1fr; grid-template-rows: auto auto;
-  gap: 3px clamp(10px, 1vw, 18px); padding-left: 18px; line-height: 1.3; white-space: nowrap;
+  position: relative; width: 100%; display: grid; grid-template-columns: minmax(0,1fr); justify-items: center; align-content: center;
+  row-gap: clamp(5px,1.05vh,16px); padding-block: 1.6vh;
 }
-/* The small pennant uses the seat's actual minimap dye, not a UI status colour. */
-.banner-civ::before {
-  content: ""; position: absolute; left: 0; top: calc(50% - var(--crest) * .34);
-  width: 6px; height: calc(var(--crest) * .68); clip-path: polygon(0 0, 100% 0, 100% 100%, 50% 87%, 0 100%);
-  background: color-mix(in srgb, var(--dye) 76%, var(--ink));
+.banner-who {
+  display: flex; align-items: center; gap: .55em; letter-spacing: .12em;
+  color: var(--muted); font-size: var(--small); line-height: 1.4;
 }
-.crest { display: block; width: var(--crest); color: var(--ink); filter: var(--shadow-icon); }
+.banner-who::before, .seat::before {
+  content: ""; width: .64em; height: .97em;
+  clip-path: polygon(0 0, 100% 0, 100% 100%, 50% 74%, 0 100%);
+  background: color-mix(in srgb, var(--dye) 75%, var(--ink));
+}
+.crest { display: block; position: relative; width: var(--crest); color: var(--ink); }
 .court-seal { width: 100%; height: auto; }
-.court-seal > :first-child { stroke: currentColor; fill: var(--night); fill-opacity: .18; }
+.court-seal > :first-child { stroke: currentColor; fill: var(--night); fill-opacity: .16; }
 .court-seal > [fill-rule="evenodd"] { fill: currentColor; }
-.banner-civ .crest { grid-area: 1 / 1 / 3 / 2; align-self: center; }
-.banner-who, .banner-mark { font-size: var(--fs-sm); letter-spacing: .06em; }
-.banner-who { grid-area: 1 / 2; color: var(--muted); }
-.banner-mark { grid-area: 1 / 3; color: var(--gold); }
-.banner-name { grid-area: 2 / 2 / 3 / -1; font-size: var(--fs-lg); letter-spacing: .05em;
-  display: flex; align-items: center; gap: .58em; font-weight: 600;
+.crest .court-seal { filter: drop-shadow(0 3px 3px rgb(6 15 27 / .56)); transition: scale .18s; }
+.banner-name {
+  position: relative; display: flex; align-items: center; gap: .44em; color: var(--ink);
+  font-size: var(--name); font-weight: 560; letter-spacing: .08em; line-height: 1.4; white-space: nowrap;
 }
-.banner-name svg { width: .65em; fill: none; stroke: currentColor; stroke-width: 1.7; opacity: .84; }
-.banner-civ:is(:hover, :focus-visible) .banner-name svg { opacity: 1; }
-.banner-civ:is(:hover, :focus-visible), .level-controls button:is(:hover, :focus-visible) { color: var(--gold); }
-.own-hand { justify-self: center; width: 28px; color: var(--gold); }
-.level-controls { display: grid; grid-template-columns: 1fr 2fr 1fr; }
-.level-controls button { display: grid; place-items: center; height: 44px; }
+.banner-name svg { position: absolute; left: calc(100% + .3em); width: .72em; stroke: var(--gold); stroke-width: 2; fill: none; transition: translate .18s; }
+.banner-mark {
+  position: absolute; left: 0; right: 0; top: 100%; color: var(--gold);
+  pointer-events: none; opacity: 0; letter-spacing: .14em; font-size: var(--small);
+  transition: opacity .15s;
+}
+.banner-civ:is(:hover,:focus-visible) .banner-mark { opacity: 1; }
+.banner-civ:is(:hover,:focus-visible) .crest .court-seal { scale: 1.05; }
+.duel .banner-civ:is(:hover,:focus-visible) .mantle { color: var(--gold); }
+.duel .banner-civ:active .crest .court-seal { scale: .96; }
+.banner-civ:is(:hover,:focus-visible) .banner-name, .level-controls button:is(:hover,:focus-visible) { color: var(--gold); }
+.banner-civ:is(:hover,:focus-visible) .banner-name svg { translate: 0 2px; }
+.banner-civ:focus-visible { outline-offset: -3px; }
+.level-controls { display: grid; grid-template-columns: 1fr 1.7fr 1fr; width: clamp(112px,9.4vw,186px); }
+.level-controls button { display: grid; place-items: center; height: min(44px,5.6vh); }
 .level-arrow { color: var(--muted); }
-.level-arrow svg { width: 13px; stroke: currentColor; stroke-width: 1.6; fill: none; }
+.level-arrow svg { width: 15px; stroke: currentColor; stroke-width: 2; fill: none; }
 .level-arrow:first-child svg { transform: scaleX(-1); }
-.banner-level { align-content: center; gap: 7px; }
-.rank { line-height: 1.2; letter-spacing: .08em; }
-.pips { display: flex; gap: 3px; transform: skew(-24deg); }
-.pips i { width: 7px; height: 3px; background: var(--line); }
+.difficulty .level-controls {
+  width: auto; grid-template-columns: var(--step) var(--value) var(--step);
+}
+.difficulty .level-arrow:last-child { justify-items: end; }
+.difficulty .level-arrow:first-child { justify-items: start; }
+.banner-level { align-content: center; gap: 6px; }
+.rank { line-height: 1.2; letter-spacing: .08em; color: var(--ink); }
+.banner-level:is(:hover,:focus-visible) .rank { color: inherit; }
+.pips { display: flex; gap: 3px; }
+.pips i { width: .47em; height: 2px; background: var(--line); }
 .pips .lit { background: var(--gold); }
 
-/* Full-bleed civilisation stage. Keep the horizon through all the rooflines;
-   the darkened foothills only carry the choice strip. */
-.picker { position: fixed; inset: 0; z-index: 1; isolation: isolate; overflow: hidden; background: var(--night); }
-.theatre, .theatre canvas, .theatre::after {
-  position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none;
+/* A team is a column, not a second list below the first side. */
+.teams {
+  --crest: clamp(40px,min(4.1vw,7vh),91px);
+  --name: clamp(14px,min(1.2vw,2vh),23px);
+  grid-template-columns: repeat(2,minmax(0,1fr)); grid-template-rows: 1fr;
+  margin-inline: -3%; padding-block: 1.4vh;
 }
-.theatre { z-index: -1; background: var(--night); }
-.theatre canvas { object-fit: cover; object-position: 64% 50%; opacity: 0; transition: opacity .26s ease; }
-.theatre canvas.revealed { opacity: 1; z-index: 1; }
-.theatre canvas:not(.revealed) { transition: opacity 0s .26s; }
-.theatre::after {
-  z-index: 2;
-  content: "";
-  background:
-    linear-gradient(to right, rgb(var(--night-rgb) / .68), rgb(var(--night-rgb) / .39) 23%, transparent 53%),
-    linear-gradient(0deg, #09162190, transparent 24%),
-    linear-gradient(180deg, #0a152455, transparent 19%);
+.team { display: grid; grid-template-rows: auto 1fr 1fr; align-items: center; min-height: 0; }
+.team-name {
+  font-size: var(--small); color: var(--muted); text-align: center;
+  letter-spacing: .2em; margin-bottom: .55vh;
 }
+.team + .team {
+  background: linear-gradient(transparent, var(--line) 22% 40%, transparent 40% 60%, var(--line) 60% 78%, transparent)
+    left center / 1px 100% no-repeat;
+}
+.team .banner { display: grid; justify-items: center; }
+.team .banner-civ { gap: .42vh; padding: .36vh 0; }
+.team .banner-mark { display: none; }
+.team .banner-who { position: absolute; top: 15%; left: calc(50% - var(--crest) / 2); font-size: 0; }
+.team .banner-who::before { font-size: var(--small); translate: -1.4em; }
+.team .level-controls { font-size: var(--small); }
+.team .level-arrow svg { width: .78em; }
+.team .level-controls button { height: clamp(22px,3.58vh,40px); justify-items: center; }
+.team .pips { display: none; }
+.team .own::after { content: "玩家"; font-size: var(--small); color: var(--gold); padding-block: .42vh; }
+.teams .clash { width: 7.6%; top: 52%; translate: -50% -50%; }
 
-/* The sheet, not a button, anchors the preview caption. Click-through gaps
-   belong to #picker for dismissal; only the close control and choices capture. */
-.picker-sheet {
-  position: absolute; inset: 4vh var(--edge) 5.6vh; display: grid;
-  grid-template-rows: 42px 1fr auto; pointer-events: none; animation: arrive .18s ease-out;
+/* Match particulars. The names form a single left axis and the values a
+   single right axis, regardless of the active format or the seed length. */
+.terms, .difficulty { flex: none; }
+.difficulty, .seed, #competitive {
+  display: flex; align-items: center; height: var(--row); justify-content: space-between;
 }
-.picker-title {
-  grid-area: 1 / 1; display: flex; align-items: center; gap: 1em; letter-spacing: .16em;
-  font-size: var(--fs-lg); font-weight: 500;
+.difficulty, .roster.teams ~ .terms { background: var(--rule) top / 100% 1px no-repeat; }
+.difficulty > span, .seed label, .toggle-name { color: var(--muted); }
+.seed, .toggle { white-space: nowrap; position: relative; }
+.seed { display: grid; grid-template-columns: 1fr var(--value) var(--step); }
+.seed label { margin-right: auto; }
+#seed-note, .toggle-note {
+  position: absolute; right: 0; bottom: calc(100% - 4px); color: var(--gold);
+  font-size: var(--small); letter-spacing: .035em; line-height: 1.5; padding: .22em .7em;
+  background: var(--silk); box-shadow: 0 0 14px 5px var(--silk); pointer-events: none;
 }
-.picker-title::before { content: ""; width: 8px; height: 8px; background: var(--gold); transform: rotate(45deg); }
-#close-picker {
-  grid-area: 1 / 1; width: 42px; justify-self: end; display: grid; place-items: center; pointer-events: auto;
+#seed {
+  min-width: 0; width: 100%; color: var(--ink); text-align: center; letter-spacing: .035em;
+  font: 550 1.12em/1.65 var(--font-number); border-bottom: 1px solid var(--line);
 }
-#close-picker svg { width: 26px; }
-.picker-grid {
-  grid-area: 3 / 1; display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr);
-  --crest: clamp(42px, min(4.85vw, 7.25vh), 88px); --tick-gap: clamp(14px, 2.3vh, 38px);
-  border-top: 1px solid var(--line); pointer-events: auto;
-}
-.pick {
-  display: flex; align-items: center; flex-direction: column; gap: clamp(8px, 1.4vh, 20px);
-  padding-block: var(--tick-gap) 4px; color: var(--muted);
-}
-.pick .crest { position: relative; }
-.pick .crest::before {
-  content: ""; position: absolute; left: 50%; top: calc(-1 * var(--tick-gap));
-  width: 1px; height: 7px; transform: translate(-50%, -4px); background: var(--brass);
-}
-.pick.chosen .crest::before { width: 7px; background: var(--gold); transform: translate(-50%, -4px) rotate(45deg); }
-.pick-name { white-space: nowrap; letter-spacing: .06em; }
-.pick.previewing { color: var(--ink); }
-.pick:not(.previewing, .chosen) .court-seal { opacity: .82; }
-.pick.previewing .court-seal { translate: 0 -4px; }
-.pick .court-seal { transition: translate .18s ease-out, opacity .18s; }
-.pick.chosen .pick-name { color: var(--gold); }
-.pick.previewing .crest::after {
-  content: ""; position: absolute; top: calc(-1 * var(--tick-gap) - 1px); left: -40%; width: 180%; height: 2px;
-  background: linear-gradient(to right, transparent, var(--gold), transparent);
-}
-.pick-note {
-  display: none; position: absolute; left: 0; top: 42%; transform: translateY(-50%); pointer-events: none;
-  text-align: left; letter-spacing: .08em; color: var(--ink); font-size: var(--fs-lg);
-}
-.pick.previewing .pick-note { display: grid; gap: clamp(12px, 2vh, 24px); animation: arrive .18s ease-out; }
-.realm-display {
-  font-size: clamp(calc(var(--fs-xl) * 1.7), min(4.45vw, 7.4vh), calc(var(--fs-xl) * 4));
-  font-weight: 600; line-height: 1.24; letter-spacing: .105em; margin-left: -.05em;
-}
-.pick-mark {
-  grid-row: 1; display: flex; align-items: center; gap: 1em; color: var(--gold);
-  font-size: var(--fs-md); letter-spacing: .24em;
-}
-.pick-mark::after {
-  content: ""; width: 6em; height: 1px; background: linear-gradient(to right, var(--brass), transparent);
-}
-.pick-line { font-weight: 400; color: var(--muted); }
-.pick-mark:empty, .pick-line:empty { display: none; }
+#seed:focus { border-color: var(--gold); outline: none; }
+#seed[aria-invalid=true] { border-color: var(--alert); }
+#reroll { display: grid; place-items: center end; width: var(--step); height: 2.35em; color: var(--ink); }
+#reroll svg { width: 1.36em; transform: rotate(-12deg); transition: transform .28s ease-out; }
+#reroll.rolled svg { transform: rotate(78deg); }
+.toggle { display: flex; align-items: center; gap: .7em; }
+#competitive { flex-direction: row-reverse; width: 100%; letter-spacing: inherit; }
+.toggle-note { display: none; color: var(--ink); }
+.toggle:is(:hover,:focus-visible) .toggle-note { display: block; }
+.toggle:is(:hover,:focus-visible) .toggle-name { color: var(--gold); }
 
-@media (min-width: 1350px) {
-  .team-name, .banner-who, .banner-mark { font-size: var(--fs-md); }
-  .banner-name { font-size: clamp(19px, 1.35vw, 24px); }
-  .rank { font-size: var(--fs-lg); }
-  .pick-name { font-size: var(--fs-lg); }
+/* A single strip of light, with a woodcut printed directly into it. */
+.go { height: max(49px,8vh); margin-top: 2.5vh; flex: none; position: relative; }
+.start {
+  position: relative; display: flex; align-items: center; padding: 0 8%;
+  height: 100%; width: 100%; font: 760 clamp(20px,min(1.68vw,3.06vh),36px)/1.2 var(--font-display);
+  color: #182f3c; text-shadow: none; letter-spacing: .26em; overflow: hidden;
+  background: linear-gradient(102deg,#f6dba3,#f0d299 53%,#dab378);
+  transition: filter .18s, translate .16s;
 }
-@media (max-height: 680px) {
-  .roster { margin-bottom: 36px; }
-  .team + .team { margin-top: 8px; }
-  .team-name { min-height: 20px; }
+.vanguard {
+  position: absolute; bottom: 0; right: 0; height: 100%; max-width: 59%;
+  color: #213643; transition: translate .28s ease-out, color .24s;
 }
-@media (max-width: 920px) {
-  .banner-name { font-size: var(--fs-md); }
-  .pick-name { font-size: var(--fs-sm); letter-spacing: 0; }
-  .pick-note { font-size: var(--fs-md); }
+.start:enabled:is(:hover,:focus-visible) { filter: brightness(1.11); }
+.start:enabled:is(:hover,:focus-visible) .vanguard { translate: 4px 0; color: #132331; }
+.go:has(:focus-visible) { outline: 1px solid var(--gold); outline-offset: 4px; }
+.start:enabled:active { translate: 0 2px; }
+.start:disabled { background: rgb(var(--line-rgb) / .14); color: var(--muted); }
+.start:disabled .vanguard, #table[data-session] .vanguard { display: none; }
+#table[data-session] .start { justify-content: center; }
+#pending-notice {
+  position: absolute; bottom: 14.8vh; z-index: 1; right: 8%;
+  color: var(--alert); font-size: var(--small); background: var(--silk);
+}
+@media (max-height: 760px) {
+  .muster { margin-top: 3.4vh; }
+}
+@media (max-height: 700px) {
+  .teams { --crest: 6vh; }
+  .banner-civ { padding-block: .8vh; }
 }

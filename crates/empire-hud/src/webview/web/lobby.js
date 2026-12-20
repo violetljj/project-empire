@@ -1,10 +1,12 @@
-// The skirmish lobby (lobby.html): pick a map, a size, a civilisation and difficulty for every seat, and
-// send the same settings the WinForms picker sends (lobby.rs). Opened in a plain browser it runs on the
-// launch maps and the eight civilisations, and remembers its choices in localStorage.
-import { mountLaurel } from './astrolabe.js';
-import { sprig } from './sheets.js';
+// The same map survey and launch rail serve both kinds of match.
+import { stageMaps } from './atlas.js';
+import { mapPrint } from './map-prints.js';
+import { createNetwork } from './lobby-lan.js';
+import { createPicker } from './lobby-picker.js';
+import { blades, compass, sortie } from './lobby-insignia.js';
 import { seal } from './heraldry.js';
-import { CIVS, stageRealms } from './skyline.js';
+import { CIVS } from './skyline.js';
+import { regalia } from './lobby-regalia.js';
 
 const host = window.chrome?.webview;
 const send = message => (host ? host.postMessage(message) : console.info('lobby →', message));
@@ -32,7 +34,7 @@ const DEMO = {
 
 let catalog = null;
 let state = null;
-let picking = -1;
+let single, timer;
 // Keep temporarily absent seats when switching to a smaller map and back.
 // Only the visible seats ever go into the launch message.
 let reserve;
@@ -43,9 +45,7 @@ function reconfigure(skeleton, seats) {
   render();
 }
 
-// Campaign views reuse the art-direction studies; these are not seed-specific maps.
-const plate = id => `lobby/views/${encodeURIComponent(id)}.jpg`;
-const survey = id => `lobby/${encodeURIComponent(id)}.jpg`;
+const showPlate = stageMaps(document.querySelector('.plates'));
 const map = () => catalog.maps.find(m => m.id === state.skeleton) ?? catalog.maps[0];
 const size = () => map().sizes.find(s => s.seats === state.seats) ?? map().sizes[0];
 const civ = id => catalog.civilizations.find(c => c.id === id);
@@ -75,39 +75,7 @@ function fit(next, from = next) {
 }
 
 function save() {
-  if (!host) localStorage.setItem('empire.lobby', JSON.stringify(state));
-}
-
-// Crossfade only decoded views. Rapid inspections must not change the settled choice.
-let wantedPlate = null;
-function showPlate(id) {
-  if (wantedPlate === id) return;
-  wantedPlate = id;
-  const plates = [...document.querySelectorAll('.plate')];
-  if (plates.some(p => p.classList.contains('shown') && p.getAttribute('src') === plate(id))) return;
-  const next = plates.find(p => !p.classList.contains('shown')) ?? plates[0];
-  const reveal = async () => {
-    for (const src of [plate(id), survey(id)]) {
-      next.src = src;
-      try {
-        await next.decode();
-      } catch (error) {
-        if (wantedPlate !== id || next.getAttribute('src') !== src) return;
-        if (!next.naturalWidth) {
-          console.warn('大厅地图背景加载失败：', src, error);
-          continue;
-        }
-      }
-      if (wantedPlate !== id || next.getAttribute('src') !== src) return;
-      next.classList.toggle('survey', src === survey(id));
-      for (const p of plates) p.classList.toggle('shown', p === next);
-      return;
-    }
-    // Never leave a different map's landmark under the new title.
-    for (const p of plates) p.classList.remove('shown');
-    wantedPlate = null;
-  };
-  void reveal();
+  if (!host && !network.active) localStorage.setItem('empire.lobby', JSON.stringify(state));
 }
 
 // A map can be inspected without changing the seat list, the saved setup
@@ -115,22 +83,20 @@ function showPlate(id) {
 let previewTimer;
 function previewField(m) {
   clearTimeout(previewTimer);
-  if (!catalog) return;
+  if (!catalog || network.inRoom) return;
   $('#map-question').hidden = !m;
   m ??= map();
   const inspecting = m.id !== state.skeleton;
   $('#table').classList.toggle('surveying', inspecting);
   showField(m);
-  // Preview the available formats too. A two-seat battlefield must never
-  // advertise the four seats of the pinned map or change its roster.
-  const sizes = $('.sizes');
-  sizes.hidden = inspecting;
+  // The forecast belongs to the plate, not to the still-pinned muster.
   const forecast = $('#forecast');
   forecast.hidden = !inspecting;
   if (inspecting) forecast.textContent = m.sizes.map(sizeName).join('　·　');
 }
 
-const sizeName = s => s.teamSize > 1 ? `${s.seats / s.teamSize} 对 ${s.seats / s.teamSize}`
+const sizeName = s => s.teamSize === 2 && s.seats === 4 ? '组队对决'
+  : s.teamSize > 1 ? `${s.seats / s.teamSize} 对 ${s.seats / s.teamSize}`
   : s.seats === 2 ? '双人对决' : `${NUMERALS[s.seats - 1]}人混战`;
 const scaleOf = size => size.sizeTiles + ' × ' + size.sizeTiles;
 function showField(m) {
@@ -154,25 +120,27 @@ function renderField() {
   previewField();
   const m = map();
   $('.sizes').innerHTML = m.sizes.map(s => `
-    <button type="button" class="size" role="radio" aria-checked="${s.seats === state.seats}" data-seats="${s.seats}">
+    <button type="button" class="size" role="radio" aria-checked="${s.seats === state.seats}" data-seats="${s.seats}"
+        ${m.sizes.length === 1 ? 'disabled' : ''} aria-label="${sizeName(s)}，${s.seats} 人">
       <span class="size-name">${sizeName(s)}</span>
     </button>`).join('');
 }
 
-// ── The roster: one line per seat ──────────────────────────────────────────────────────────
+// The solo duel has one shared difficulty line. In teams each computer
+// gets its own controls beneath its crest.
 function levelOf(i) {
   return LEVELS.findIndex(([key]) => key === state.difficulties[i - 1]);
 }
 
 function levelStrip(i) {
-  if (!i) return '<svg viewBox="0 0 28 28" class="own-hand" aria-hidden="true" stroke="currentColor" fill="none" stroke-width="1.5"><path d="m4 7 5 6 5-9 5 9 5-6-3 12H7ZM8 23h12"/></svg>';
+  if (!i) return '';
   const level = levelOf(i);
   const arrow = step => `<button type="button" class="level-arrow" data-tune="${step}" data-for="${i}"
       aria-label="电脑${NUMERALS[i - 1]}：${step < 0 ? '上一档' : '下一档'}难度">
       <svg viewBox="0 0 16 24" aria-hidden="true"><path d="M5 4l7 8-7 8"/></svg>
     </button>`;
   return `<div class="level-controls">${arrow(-1)}
-    <button type="button" class="banner-level" data-level="${i}" title="切换难度">
+    <button type="button" class="banner-level" data-level="${i}" aria-label="电脑${NUMERALS[i - 1]}难度：${LEVELS[level][1]}">
       <span class="rank" aria-live="polite">${LEVELS[level][1]}</span>
       <span class="pips" aria-hidden="true">${LEVELS.map((_, k) => `<i class="${k <= level ? 'lit' : ''}"></i>`).join('')}</span>
     </button>${arrow(1)}</div>`;
@@ -182,6 +150,7 @@ function tuneLevel(i, step) {
   const level = (levelOf(i) + step + LEVELS.length) % LEVELS.length;
   state.difficulties[i - 1] = LEVELS[level][0];
   const strip = $(`[data-level="${i}"]`);
+  strip.setAttribute('aria-label', `电脑${NUMERALS[i - 1]}难度：${LEVELS[level][1]}`);
   strip.querySelector('.rank').textContent = LEVELS[level][1];
   strip.querySelectorAll('.pips i').forEach((pip, k) => pip.classList.toggle('lit', k <= level));
   save();
@@ -191,106 +160,98 @@ function banner(i) {
   const id = state.civs[i];
   const c = civ(id);
   const mark = CIVS[id]?.[1] ?? '';
-  const who = i ? `电脑 ${NUMERALS[i - 1]}` : '玩家';
+  const who = !i ? '玩家' : state.seats === 2 ? '电脑' : '电脑' + NUMERALS[i - 1];
   return `
     <article class="banner${i ? '' : ' own'}" style="--dye:var(--team-${i % 8}); --i:${i}" data-seat="${i}">
-      <div class="standard">
-        <button type="button" class="banner-civ" data-pick="${i}" aria-haspopup="dialog" aria-label="${who}的文明：${esc(c?.displayName ?? '随机')}，点击选择">
-          <span class="crest">${seal(id ?? 'random', 58)}</span>
-          <span class="banner-who">${who}</span>
-          <span class="banner-name">${esc(c?.displayName ?? '随机文明')}<svg viewBox="0 0 16 10" aria-hidden="true"><path d="m2 2 6 6 6-6"/></svg></span>
-          <span class="banner-mark">${esc(mark)}</span>
-        </button>
-        ${levelStrip(i)}
-      </div>
+      <button type="button" class="banner-civ" data-pick="${i}" aria-haspopup="dialog"
+          aria-label="${who}的文明：${esc(c?.displayName ?? '随机文明')}，点击选择">
+        <span class="banner-who">${who}</span>
+        <span class="crest">${state.seats === 2 ? regalia(id) : ''}${seal(id ?? 'random', 82)}</span>
+        <span class="banner-name">${esc(c?.displayName ?? '随机文明')}<svg viewBox="0 0 16 10" aria-hidden="true"><path d="m2 2 6 6 6-6"/></svg></span>
+        <span class="banner-mark">${esc(mark)}</span>
+      </button>
+      ${state.seats === 2 ? '' : levelStrip(i)}
     </article>`;
 }
 
 function renderRoster() {
   const team = size().teamSize > 1 ? size().teamSize : 0;
   const seats = state.civs.map((_, i) => banner(i));
-  const groups = team
-    ? Array.from({ length: seats.length / team }, (_, t) => `
-        <div class="team"><div class="team-name">第${NUMERALS[t]}队</div>
-        <div class="team-banners">${seats.slice(t * team, (t + 1) * team).join('')}</div></div>`)
-    : seats;
   const roster = $('.roster');
   roster.dataset.seats = String(state.seats);
   roster.classList.toggle('teams', !!team);
-  const title = team ? '' : `<header class="sheet-heading"><h2>${sprig}对阵${sprig}</h2></header>`;
-  roster.innerHTML = title + groups.join('');
+  if (team) {
+    roster.innerHTML = Array.from({ length: seats.length / team }, (_, t) => `
+      <div class="team"><div class="team-name">${t ? '对手' : '本队'}</div>
+        ${seats.slice(t * team, (t + 1) * team).join('')}</div>`).join('') + blades;
+  } else {
+    roster.innerHTML = `<div class="duel">${seats.join('')}${blades}</div>
+      <div class="difficulty"><span>电脑难度</span>${levelStrip(1)}</div>`;
+  }
 }
 
 // ── The muster: the map strip, the seed, the rules and the start ─────────────────────────────────────
 function renderMuster() {
   if (!$('.atlas-map')) $('.atlas').innerHTML = catalog.maps.map(m => `
     <button type="button" class="atlas-map" role="radio" aria-checked="${m.id === state.skeleton}" data-map="${esc(m.id)}">
-      <span class="map-frame" aria-hidden="true"><img src="${esc(plate(m.id))}" alt=""></span><span class="map-label">${esc(m.displayName)}</span>
+      <span class="map-frame" aria-hidden="true">${mapPrint(m.id)}</span><span class="map-label">${esc(m.displayName)}</span>
     </button>`).join('');
   for (const tile of document.querySelectorAll('.atlas-map')) tile.setAttribute('aria-checked', String(tile.dataset.map === state.skeleton));
   const seed = $('#seed');
-  if (document.activeElement !== seed) seed.value = String(state.seed);
+  if (document.activeElement !== seed && seed.getAttribute('aria-invalid') !== 'true') seed.value = String(state.seed);
   $('#competitive').setAttribute('aria-checked', String(state.competitive));
 }
 
 function render() {
   renderField();
-  renderRoster();
+  if (network.active) network.drawSeats();
+  else renderRoster();
   renderMuster();
   save();
 }
 
-// ── The civilisation sheet ───────────────────────────────────────────────────────────────────────────
-let setScene;
-function inspectRealm(button, opening = false) {
-  if (!button || button.classList.contains('previewing')) return;
-  $('.pick.previewing')?.classList.remove('previewing');
-  button.classList.add('previewing');
-  setScene(button.dataset.civ, opening);
-}
-function openPicker(seat) {
-  setScene ??= stageRealms($('.theatre'));
-  picking = seat;
-  const current = state.civs[seat];
-  const choices = [{ id: null, displayName: '随机文明' }, ...catalog.civilizations];
-  $('.picker-title').textContent = seat ? `电脑${NUMERALS[seat - 1]} · 选择文明` : '选择文明';
-  $('.picker-grid').innerHTML = choices.map(c => {
-    const [line, mark] = Object.hasOwn(CIVS, c.id ?? 'random') ? CIVS[c.id ?? 'random'] : ['', ''];
-    return `
-      <button type="button" class="pick${c.id === current ? ' chosen' : ''}" data-civ="${esc(c.id ?? '')}"
-          aria-pressed="${c.id === current}">
-        <span class="crest">${seal(c.id ?? 'random', 76)}</span>
-        <span class="pick-name">${esc(c.displayName)}</span>
-        <span class="pick-note">
-          <span class="realm-display" aria-hidden="true">${esc(c.displayName)}</span>
-          <span class="pick-mark">${esc(mark ?? '')}</span>
-          <span class="pick-line">${esc(line)}</span>
-        </span>
-      </button>`;
-  }).join('');
-  const picker = $('#picker');
-  for (const el of document.querySelectorAll('#table > :not(#picker)')) el.inert = true;
-  picker.hidden = false;
-  const first = picker.querySelector('.pick.chosen') ?? picker.querySelector('.pick');
-  inspectRealm(first, true);
-  first.focus();
-}
+const picker = createPicker({ esc, choose(i, id) {
+  state.civs[i] = id;
+  $(`.banner[data-seat="${i}"]`).outerHTML = banner(i);
+  save();
+} });
 
-function closePicker() {
-  if (picking < 0) return;
-  $('#picker').hidden = true;
-  for (const el of document.querySelectorAll('#table > :not(#picker)')) el.inert = false;
-  document.querySelector(`[data-pick="${picking}"]`)?.focus();
-  picking = -1;
+const network = createNetwork({
+  submit: send, live: !!host, esc,
+  config: () => ({ templateId: map().id, mapSize: size().sizeTiles, seats: state.seats, seed: state.seed }),
+  names: id => civ(id)?.displayName ?? '随机文明',
+  crest: id => seal(id, 44),
+  restore() {
+    if (single) ({ state, reserve } = single);
+    single = null;
+    render();
+  },
+  present(room) {
+    clearTimeout(previewTimer);
+    const { templateId, mapSize, seed, allowCoRule } = room.config;
+    const m = catalog.maps.find(it => it.id === templateId);
+    if (m) showField(m);
+    else { showPlate(templateId || 'unknown'); $('#map-name').textContent = '联机对局'; }
+    $('#table').classList.remove('surveying');
+    $('#map-tile-count').textContent = scaleOf({ sizeTiles: mapSize });
+    const share = allowCoRule ? '允许共管' : '独立席位';
+    $('#net-map').textContent = `${room.seats.length} 席　·　种子 ${seed}　·　${share}`;
+  },
+});
+function connect() {
+  if (network.active || !catalog) return;
+  previewField();
+  single = { state, reserve };
+  state = settle(state);
+  reserve = { civs: [...reserve.civs], difficulties: [...reserve.difficulties] };
+  $('#pending-notice').hidden = true;
+  network.open();
 }
 
 // ── Wiring ───────────────────────────────────────────────────────────────────────────────────────────
 function bind() {
-  mountLaurel();
-  const grid = $('.picker-grid');
-  grid.addEventListener('pointerover', e => inspectRealm(e.target.closest('.pick')));
-  grid.addEventListener('focusin', e => inspectRealm(e.target.closest('.pick')));
-  grid.addEventListener('pointerleave', () => inspectRealm(grid.querySelector('.pick:focus-visible') ?? grid.querySelector('.chosen')));
+  $('#start').insertAdjacentHTML('beforeend', sortie);
+  $('.meridian').innerHTML = compass;
   const atlas = $('.atlas');
   const inspect = (target, delay) => {
     const button = target.closest('[data-map]');
@@ -310,69 +271,60 @@ function bind() {
     clearTimeout(previewTimer);
     previewTimer = setTimeout(() => previewField(), 100);
   });
-  atlas.addEventListener('pointerleave', () => previewField());
-  atlas.addEventListener('error', e => {
-    const img = e.target, tile = img.closest('[data-map]');
-    if (!tile || img.tagName !== 'IMG') return;
-    const fallback = survey(tile.dataset.map);
-    if (img.getAttribute('src') !== fallback) img.src = fallback;
-    else img.hidden = true;
-  }, true);
+  atlas.addEventListener('pointerleave', () => {
+    const pinned = atlas.querySelector(':focus-visible');
+    if (pinned) inspect(pinned); else previewField();
+  });
   atlas.addEventListener('focusin', e => { if (e.target.matches(':focus-visible')) inspect(e.target); });
   atlas.addEventListener('focusout', e => { if (!atlas.contains(e.relatedTarget)) previewField(); });
   window.addEventListener('blur', () => { if (catalog) previewField(); });
   document.addEventListener('click', e => {
     const t = e.target.closest('button');
-    if (!t) return;
+    if (!t || !catalog || t.closest('#picker, #network')) return;
     if (t.dataset.map) {
       reconfigure(t.dataset.map, state.seats);
       $('.atlas [aria-checked="true"]').focus();
     } else if (t.dataset.seats) {
       reconfigure(state.skeleton, Number(t.dataset.seats));
       $('.sizes [aria-checked="true"]').focus();
-    } else if (t.dataset.pick) openPicker(Number(t.dataset.pick));
-    else if (t.dataset.level) tuneLevel(+t.dataset.level, 1);
+    } else if (t.dataset.pick) {
+      const i = Number(t.dataset.pick);
+      picker.open(i, t.querySelector('.banner-who').textContent, state.civs[i], catalog.civilizations);
+    } else if (t.dataset.level) tuneLevel(+t.dataset.level, 1);
     else if (t.dataset.tune) tuneLevel(+t.dataset.for, +t.dataset.tune);
-    else if (t.id === 'close-picker') closePicker();
-    else if (t.classList.contains('pick')) {
-      state.civs[picking] = t.dataset.civ || null;
-      $(`.banner[data-seat="${picking}"]`).outerHTML = banner(picking);
-      closePicker();
-      save();
-    } else if (t.id === 'reroll') {
+    else if (t.id === 'reroll') {
       state.seed = rollSeed();
-      $('#seed').value = String(state.seed);
+      seed.value = String(state.seed);
+      seed.removeAttribute('aria-invalid');
+      hint.hidden = true;
       t.classList.toggle('rolled');
       save();
     } else if (t.id === 'competitive') {
       state.competitive = !state.competitive;
       t.setAttribute('aria-checked', String(state.competitive));
       save();
-    } else if (t.id === 'lan') send({ action: 'lan' });
-    else if (t.id === 'start') start();
-    else if (t.id === 'leave') send({ action: 'cancel' });
+    } else if (t.id === 'lan') connect();
+    else if (t.id === 'solo' && network.active) network.back();
+    else if (t.id === 'start') network.active ? network.begin() : start();
+    else if (t.id === 'leave') network.active ? network.back(true) : send({ action: 'cancel' });
   });
-  $('#picker').addEventListener('click', e => { if (e.target.id === 'picker') closePicker(); });
   document.addEventListener('keydown', e => {
-    if (e.key === 'Escape') {
-      if (picking >= 0) closePicker();
+    if (e.defaultPrevented || e.isComposing || e.target instanceof HTMLInputElement) return;
+    if (e.key === 'Escape' && !e.repeat) {
+      if ($('#table').classList.contains('surveying')) {
+        previewField();
+        if (atlas.contains(e.target)) atlas.querySelector('[aria-checked=true]')?.focus();
+      } else if (network.active) network.back();
       else if (catalog) previewField();
     }
-    if (e.key === 'Tab' && picking >= 0) {
-      const controls = [...$('#picker').querySelectorAll('button')];
-      const i = controls.indexOf(e.target) + (e.shiftKey ? -1 : 1);
-      if (i < 0 || i >= controls.length) {
-        e.preventDefault();
-        controls.at(i < 0 ? -1 : 0).focus();
-      }
-    }
     const delta = { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -1, ArrowDown: 1 }[e.key];
-    if (!delta || e.altKey || e.ctrlKey || e.metaKey) return;
-    if (e.target.matches('.pick')) {
-      e.preventDefault();
-      const choices = [...$('.picker-grid').children];
-      choices[(choices.indexOf(e.target) + delta + choices.length) % choices.length].focus();
-    } else if (e.target.matches('[role=radio]')) {
+    if (e.altKey || e.ctrlKey || e.metaKey) return;
+    if (e.target.matches('[data-map]')) {
+      const ends = { Home: atlas.firstElementChild, End: atlas.lastElementChild };
+      if (Object.hasOwn(ends, e.key)) { e.preventDefault(); ends[e.key].focus(); return; }
+    }
+    if (!delta) return;
+    if (e.target.matches('[role=radio]')) {
       e.preventDefault();
       const group = [...e.target.parentElement.children];
       const next = group[(group.indexOf(e.target) + delta + group.length) % group.length];
@@ -393,11 +345,15 @@ function bind() {
     seed.setAttribute('aria-invalid', String(!hint.hidden));
   });
   seed.addEventListener('keydown', e => {
-    if (e.key === 'Escape') seed.value = String(state.seed);
+    if (e.isComposing) return;
+    if (e.key === 'Escape') { e.stopPropagation(); seed.value = String(state.seed); }
     if (e.key === 'Escape' || (e.key === 'Enter' && valid())) seed.blur();
   });
   seed.addEventListener('blur', () => {
-    if (valid()) state.seed = Number(seed.value);
+    // Keep the invalid draft visible until corrected, rerolled, or
+    // explicitly reverted. Never launch with a silently different seed.
+    if (!valid()) return;
+    state.seed = Number(seed.value);
     seed.value = String(state.seed);
     seed.removeAttribute('aria-invalid');
     hint.hidden = true;
@@ -408,19 +364,27 @@ function bind() {
 function start() {
   const button = $('#start');
   if (button.disabled) return;
+  if ($('#seed').getAttribute('aria-invalid') === 'true') {
+    $('#seed').focus();
+    return;
+  }
   const notice = $('#pending-notice');
   notice.hidden = true;
-  button.disabled = true;
+  button.disabled = $('#lan').disabled = true;
+  $('#table').inert = true;
   button.querySelector('span').textContent = '出征';
   const { skeleton, seed, seats, competitive, civs, difficulties } = state;
   send({ action: 'skirmish', settings: { skeleton, seed, seats, competitive, civs, difficulties } });
-  // Success navigates away. The host sends no reply if the LAN picker is
-  // still open or the launch fails; allow a manual retry, never auto-resend.
-  setTimeout(() => {
-    button.disabled = false;
-    button.querySelector('span').textContent = '开战';
-    notice.hidden = !host;
-  }, host ? 12000 : 1600);
+  // A failed native launch reports back. Never auto-resend a launch.
+  timer = setTimeout(() => retry(host ? '尚未进入对局，请重试。' : ''), host ? 12000 : 1600);
+}
+function retry(message) {
+  clearTimeout(timer);
+  $('#table').inert = false;
+  $('#start').disabled = $('#lan').disabled = false;
+  $('#start span').textContent = '开战';
+  $('#pending-notice').textContent = message;
+  $('#pending-notice').hidden = !message;
 }
 
 function load(data) {
@@ -439,9 +403,10 @@ if (host) {
   // In the game window the lobby covers the whole client area, so every click and key is the page's.
   const cover = () => send({ type: 'regions', rects: [[0, 0, innerWidth, innerHeight].map(v => Math.round(v * devicePixelRatio))] });
   new ResizeObserver(cover).observe(document.body);
-  const typing = el => el?.matches?.('input:not([type=button], [type=checkbox], [type=radio])');
-  document.addEventListener('focusin', e => { if (typing(e.target)) send({ type: 'editing', active: true }); });
-  document.addEventListener('focusout', e => { if (typing(e.target) && !typing(e.relatedTarget)) send({ type: 'editing', active: false }); });
-  host.addEventListener('message', e => { if (e.data?.type === 'lobby') load(e.data); });
+  host.addEventListener('message', e => {
+    if (e.data?.type === 'lobby') load(e.data);
+    if (e.data?.type === 'lan') network.receive(e.data.reply);
+    if (e.data?.type === 'lobby_error') retry(e.data.message);
+  });
   send({ type: 'ready' });
 } else load(DEMO);

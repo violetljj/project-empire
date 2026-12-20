@@ -1,192 +1,181 @@
-/* Full-bleed map study. The centre is the landscape; only its edges carry type. */
-*,
-*::before,
-*::after { box-sizing: border-box; }
+/* The battlefield continues into the margin. There is no card behind the
+   controls: keep the point of light and map landmarks in front of the wash. */
+*, *::before, *::after { box-sizing: border-box; }
 html, body { width: 100%; height: 100%; margin: 0; overflow: hidden; color-scheme: dark; }
 body {
   --font-sans: "Noto Sans SC", var(--system-sans);
+  --font-display: "Noto Serif SC", "Source Han Serif SC", STSong, SimSun, serif;
   --font-number: "Segoe UI", var(--font-sans);
-  background: var(--night); color: var(--ink); font: 500 var(--fs-md)/1.45 var(--font-sans);
+  --text: clamp(14px, min(1.16vw, 1.93vh), 22px);
+  --small: clamp(13px, min(1vw, 1.74vh), 19px);
+  --cream: #fff1d4;
+  --silk: #162c40;
+  background: var(--night); color: var(--ink); font: 450 var(--text)/1.45 var(--font-sans);
   font-variant-numeric: lining-nums tabular-nums; text-shadow: var(--sheet-shadow);
 }
-h1, h2, p { margin: 0; }
+h1, h2, h3, p { margin: 0; }
 body, button { user-select: none; }
 button, input {
   margin: 0; padding: 0; appearance: none; border: 0; background: none;
   color: inherit; font: inherit; text-shadow: inherit;
 }
 button { cursor: pointer; transition: color .14s; }
+button:disabled { cursor: default; }
 input { user-select: text; }
+input::selection { background: var(--gold); color: var(--night); text-shadow: none; }
 :is(button, input):focus-visible { outline: 1px solid var(--gold); outline-offset: 2px; }
 svg { display: block; }
 [hidden] { display: none !important; }
 
 #table {
-  --edge: clamp(30px, 4.6vw, 120px);
-  --roll: clamp(340px, 28.5vw, 516px);
-  --gutter: clamp(32px, 6vw, 200px);
+  --edge: clamp(30px, 5.4vw, 145px);
+  --roll: clamp(324px, min(27.6vw, 57vh), 680px);
+  --gutter: clamp(30px, 5.3vw, 200px);
+  --baseline: 5.4vh;
   position: fixed; inset: 0; isolation: isolate;
   display: grid; grid-template-columns: minmax(0, 1fr) var(--roll); column-gap: var(--gutter);
-  grid-template-rows: auto minmax(0, 1fr) auto;
-  padding: 4vh var(--edge) 5.6vh;
+  grid-template-rows: max(72px, 12vh) minmax(0, 1fr) clamp(110px, 18.5vh, 250px);
+  padding: 0 var(--edge) 1.4vh;
 }
-.plates, .plate, .plates::after { position: absolute; inset: 0; width: 100%; height: 100%; }
+.plates, .plates canvas, .plates::after { position: absolute; inset: 0; width: 100%; height: 100%; }
 .plates { z-index: -1; pointer-events: none; }
-.plate { object-fit: cover; opacity: 0; transition: opacity .35s ease; }
-.plate.shown { opacity: 1; }
+.plates canvas { object-fit: cover; object-position: 50% 23%; }
+.plates canvas.revealed { z-index: 1; }
 .plates::after {
-  content: "";
+  content: ""; z-index: 2;
   background:
-    linear-gradient(to bottom, rgb(var(--night-rgb) / .49), transparent 22%),
-    linear-gradient(to top, var(--sheet-wash), rgb(from var(--sheet-wash) r g b / .83) 16%, transparent 52%),
-    linear-gradient(to left, rgb(from var(--sheet-wash) r g b / .89), rgb(from var(--sheet-wash) r g b / .69) 26%, transparent 48%),
-    radial-gradient(ellipse 49% 52% at 0 70%, rgb(var(--night-rgb) / .66), transparent);
+    linear-gradient(180deg, rgb(var(--night-rgb) / .7), transparent 19%),
+    radial-gradient(ellipse calc(var(--roll) * 1.1) 71% at calc(100% - var(--edge) - var(--roll) * .44) 48%,
+      rgb(18 36 51 / .84) 15%, rgb(18 36 51 / .65) 45%, transparent 100%),
+    linear-gradient(90deg, transparent calc(100% - var(--roll) - var(--edge) - 10vw), rgb(16 32 45 / .62) calc(100% - var(--roll) * .5), rgb(18 35 48 / .76)),
+    radial-gradient(ellipse 31% 19% at 6% 0%, rgb(var(--night-rgb) / .52), transparent),
+    linear-gradient(0deg, #0d1c2a 2%, rgb(14 31 45 / .89) 12%, transparent 36%),
+    radial-gradient(ellipse 44% 48% at 0 72%, rgb(9 22 34 / .82), transparent);
 }
 
-/* A high, quiet horizon with a single active mode. */
-.modes { grid-area: 1 / 1 / 2 / -1; display: flex; align-items: center; gap: clamp(24px, 2.5vw, 52px); }
-.brand { width: clamp(34px, 2.8vw, 60px); }
-.mode, .quiet {
+/* A matching house mark on every route in. */
+.modes { grid-area: 1 / 1 / 2 / -1; display: flex; align-items: center; gap: clamp(24px,2.5vw,54px); }
+.ensign { width: clamp(31px,4.8vh,62px); color: var(--cream); }
+.brand { width: 100%; }
+.mode, .quiet, #close-picker {
   display: flex; gap: .55em; align-items: center; position: relative; min-height: 42px;
-  font-size: var(--fs-lg); letter-spacing: .12em; color: var(--muted);
+  font-size: clamp(16px,min(1.26vw,2.33vh),25px); letter-spacing: .13em; color: var(--muted);
 }
-.mode svg { width: .75em; stroke: currentColor; stroke-width: 1.6; fill: none; }
-.quiet { margin-left: auto; font-size: var(--fs-md); }
-.quiet svg { width: 1.3em; }
-.mode[aria-current] { font-weight: 600; color: var(--ink); }
-.mode[aria-current]::after {
-  content: ""; position: absolute; inset: auto .12em 0 0; height: 1px;
-  background: linear-gradient(to right, var(--gold), var(--brass));
+.quiet, #close-picker { margin-left: auto; font-size: var(--text); }
+.quiet svg, #close-picker svg { width: 1.28em; }
+.mode[aria-pressed=true] { font-weight: 600; color: var(--cream); }
+.mode[aria-pressed=true]::after {
+  content: ""; position: absolute; inset: auto .1em -.1em 0; height: 2px;
+  background: linear-gradient(to right, var(--brass), var(--gold) 24% 76%, var(--brass));
 }
-:is(.mode, .quiet, #reroll, #close-picker):is(:hover, :focus-visible) { color: var(--gold); }
+:is(.mode, .quiet, #reroll, #close-picker):enabled:is(:hover,:focus-visible) { color: var(--gold); }
 
-/* The map, not the buttons, changes under inspection. Leave room for its scale. */
-.field { grid-area: 2 / 1; align-self: end; position: relative; margin-bottom: clamp(36px, 6.5vh, 98px); }
-#map-name {
-  font-size: clamp(calc(var(--fs-xl) * 2), min(4.3vw, 7.3vh), calc(var(--fs-xl) * 4));
-  font-weight: 600; letter-spacing: .11em; line-height: 1.25; margin-left: -.055em;
+/* Map identity and pencil notes. Nothing moves while surveying a map. */
+.field { grid-area: 2 / 1; align-self: end; position: relative; margin-bottom: 6.6vh; }
+#map-name, .realm-display {
+  font: 680 clamp(44px,min(4.7vw,8.4vh),112px)/1.32 var(--font-display);
+  letter-spacing: .12em; margin-left: -.045em; color: #fff5dc;
+  text-shadow: 0 2px 2px rgb(8 19 28 / .66), 0 4px 22px rgb(8 19 28 / .62);
 }
-#map-name.arrive { animation: arrive .2s ease-out; }
-@keyframes arrive { from { opacity: .35; } }
-#map-question {
-  position: absolute; top: 100%; pointer-events: none; color: var(--muted); font-size: var(--fs-md);
-  letter-spacing: .04em; text-wrap: balance;
+#map-name.arrive { animation: arrive .22s ease-out; }
+@keyframes arrive { from { opacity: .25; transform: translateY(4px); } }
+#map-question, #net-map {
+  position: absolute; top: calc(100% + .6em); pointer-events: none; color: var(--muted);
+  font-size: var(--text); letter-spacing: .04em; text-wrap: balance;
 }
-.map-scale, #forecast { display: flex; align-items: center; gap: 15px; }
 .map-scale {
-  font: 600 var(--fs-lg)/1.3 var(--font-number); letter-spacing: .06em;
-  color: var(--gold); margin-bottom: .65em;
+  display: flex; align-items: center; gap: .86em; color: var(--gold);
+  font: 500 clamp(16px,min(1.25vw,2.26vh),25px)/1.32 var(--font-number);
+  letter-spacing: .09em; margin-bottom: .36em;
 }
-.map-scale::before {
-  content: ""; order: 1; width: 6em; height: 1px;
+.map-scale::after {
+  content: ""; width: 6.8em; height: 1px;
   background: linear-gradient(90deg, var(--brass), transparent);
 }
-#map-preview { display: none; font-size: var(--fs-md); }
+.meridian { display: block; width: 2.25em; margin-left: -.1em; }
+#map-preview { display: none; }
 .surveying #map-preview { display: block; }
-.field-note { margin-top: 1.1vh; }
-#forecast { min-height: 40px; letter-spacing: .08em; }
-.sizes { display: flex; gap: clamp(24px, 2.3vw, 40px); }
-.size {
-  position: relative; min-height: 40px; display: flex; align-items: center; gap: .8em;
-  letter-spacing: .08em; color: var(--muted); padding-inline: 3px;
-}
-.size::before {
-  content: ""; width: 11px; height: 11px; transform: rotate(45deg);
-  border: 1px solid currentColor; padding: 2px; background-clip: content-box;
-}
-.size[aria-checked="true"] { color: var(--ink); }
-.size[aria-checked="true"]::before { color: var(--gold); background-color: currentColor; }
-.size:is(:hover, :focus-visible) { color: var(--gold); }
-.toggle-note, .banner-mark { pointer-events: none; opacity: 0; transition: opacity .14s; }
-.toggle:is(:hover, :focus-visible) .toggle-note,
-.banner-civ:is(:hover, :focus-visible) .banner-mark { opacity: 1; }
+#map-preview, #forecast { font: 450 var(--small)/1.3 var(--font-sans); }
+#forecast { color: var(--ink); }
 
-/* One continuous survey scale. A diamond pins the saved map while another is previewed. */
-.muster {
-  grid-area: 3 / 1 / 4 / -1; display: grid; grid-template-columns: minmax(0, 1fr) var(--roll);
-  column-gap: var(--gutter); grid-template-rows: 36px clamp(58px, 8vh, 100px); row-gap: clamp(10px, 1.8vh, 28px);
-}
+/* Each panorama is an independently drawn vignette. Only the committed
+   location has the brass pin; a passing highlight does not unpin it. */
 .atlas {
-  grid-area: 1 / 1 / 3 / 2; position: relative; display: grid;
+  grid-area: 3 / 1; position: relative; display: grid; align-self: stretch;
   grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr);
+  margin: 0 -1.5vw calc(var(--baseline) - 4px);
+  --axis: clamp(29px,4.4vh,54px);
 }
 .atlas::before {
-  content: ""; position: absolute; inset: auto 0 35px; height: 1px; background: var(--line);
+  content: ""; position: absolute; inset: auto 2% var(--axis); height: 1px;
+  background: linear-gradient(to right, transparent, var(--line) 6% 94%, transparent);
 }
 .atlas-map { display: grid; align-items: end; position: relative; color: var(--muted); }
 .map-frame {
-  position: absolute; inset: -6px 4px 35px; opacity: .68; transition: opacity .15s;
-  mask-image: linear-gradient(transparent 0%, var(--night) 23% 70%, transparent 100%);
-  overflow: hidden;
+  position: absolute; inset: -1.7vh 6% calc(var(--axis) + 8px); display: grid;
+  place-items: end center; opacity: .81; filter: saturate(.47);
+  transition: opacity .18s, translate .18s, filter .18s;
 }
-.map-frame img { width: 100%; height: 100%; display: block; object-fit: cover; transition: transform .3s ease; }
-.atlas-map:is(:hover, :focus-visible) img { transform: scale(1.07); }
-.map-label { line-height: 1.3; letter-spacing: .08em; white-space: nowrap; }
-.atlas-map::before, .atlas-map::after { content: ""; position: absolute; bottom: 35px; left: 50%; }
-.atlas-map::before { width: 1px; height: 7px; transform: translate(-50%, 3px); background: currentColor; }
+.map-frame .print { display: block; width: 100%; height: 100%; min-height: 0; }
+.atlas-map:is(:hover, :focus-visible) .map-frame { translate: 0 -4px; }
+.atlas-map:is([aria-checked=true], :hover, :focus-visible) .map-frame { opacity: 1; filter: none; }
+.atlas-map:focus-visible { outline: none; }
+.atlas-map:focus-visible .map-label { text-decoration: underline; text-underline-offset: 5px; }
+.map-label { font-size: var(--text); line-height: 1.42; letter-spacing: .08em; white-space: nowrap; }
+.atlas-map::before, .atlas-map::after { content: ""; position: absolute; bottom: var(--axis); left: 50%; }
+.atlas-map::before { width: 1px; height: 7px; transform: translate(-50%, 3px); background: var(--brass); }
 .atlas-map::after {
-  width: 100%; height: 1px; transform: translateX(-50%); opacity: 0;
-  background: linear-gradient(to right, transparent, currentColor 35% 65%, transparent);
+  width: 100%; height: 2px; transform: translate(-50%, .5px); opacity: 0;
+  background: linear-gradient(to right, transparent, currentColor 36% 64%, transparent);
 }
-.atlas-map:is([aria-checked="true"], :hover, :focus-visible) .map-frame,
-.atlas-map:is([aria-checked="true"], :hover, :focus-visible)::after { opacity: 1; }
+.atlas-map:is([aria-checked=true], :hover, :focus-visible)::after { opacity: .9; }
 .atlas-map:is(:hover, :focus-visible) { color: var(--ink); }
-.atlas-map[aria-checked="true"] { color: var(--gold); font-weight: 600; }
-.atlas-map[aria-checked="true"]::before { width: 7px; transform: translate(-50%, 3px) rotate(45deg); }
-
-/* Seed and match rules occupy the same baseline above the order to march. */
-.terms, .seed, .toggle { display: flex; align-items: center; white-space: nowrap; }
-.terms { grid-area: 1 / 2; justify-content: space-between; font-size: var(--fs-sm); }
-.seed { position: relative; gap: 6px; color: var(--muted); }
-#seed-note { position: absolute; bottom: calc(100% + 7px); color: var(--gold); }
-#seed[aria-invalid=true] { border-color: var(--alert); }
-#seed {
-  width: 10.25ch; border-bottom: 1px solid var(--line); color: var(--ink);
-  font: 600 var(--fs-md)/1.8 var(--font-number); text-align: center;
+.atlas-map[aria-checked=true] { color: var(--gold); font-weight: 600; }
+.atlas-map[aria-checked=true]::before {
+  width: 10px; height: 10px; transform: translate(-50%, 4.5px) rotate(45deg);
+  background: var(--gold); box-shadow: 0 0 0 3px var(--silk); z-index: 1;
 }
-#seed:focus { border-color: var(--gold); }
-#reroll { display: grid; place-items: center; width: 32px; height: 34px; color: var(--ink); }
-#reroll svg { width: 22px; transform: rotate(-12deg); transition: transform .28s ease-out; }
-#reroll.rolled svg { transform: rotate(78deg); }
-.toggle { gap: .7em; position: relative; height: 100%; }
-.toggle:is(:hover, :focus-visible) { color: var(--gold); }
-.toggle-note {
-  position: absolute; right: 0; bottom: calc(100% + 5px); color: var(--ink);
-  font-size: var(--fs-sm); letter-spacing: .04em;
+/* Only the selected or inspected engraving comes to life. */
+@media (prefers-reduced-motion: no-preference) {
+  .atlas:not([inert]) .atlas-map:is([aria-checked=true], :hover, :focus-visible) .print-flag {
+    transform-box: fill-box; transform-origin: left center;
+    animation: atlas-breeze 3.6s ease-in-out infinite;
+  }
+  .atlas:not([inert]) .atlas-map:is([aria-checked=true], :hover, :focus-visible) .print-ripple {
+    animation: atlas-wake 3.8s ease-in-out infinite;
+  }
+  .atlas:not([inert]) .atlas-map:is([aria-checked=true], :hover, :focus-visible) .print-boat {
+    animation: atlas-tide 4.2s ease-in-out infinite;
+  }
+  .atlas:not([inert]) .atlas-map:is([aria-checked=true], :hover, :focus-visible) .print-lamp {
+    animation: atlas-kindle 2.8s ease-in-out infinite;
+  }
+  .atlas:not([inert]) .atlas-map:is([aria-checked=true], :hover, :focus-visible) .print-glint {
+    transform-box: fill-box; transform-origin: center;
+    animation: atlas-ore 4s ease-in-out infinite;
+  }
 }
-.go { grid-area: 2 / 2; }
-.start {
-  position: relative; display: flex; align-items: center; justify-content: space-between;
-  width: 100%; height: 100%; padding: 0 18px; color: var(--gold);
-  background: linear-gradient(to right, rgb(var(--brass-rgb) / .14), transparent);
-  font-size: var(--fs-xl); font-weight: 600; letter-spacing: .36em;
+@keyframes atlas-breeze {
+  25% { transform: skewY(-3deg) scaleX(.92); }
+  46% { transform: skewY(1.5deg) scaleX(.99); }
+  70% { transform: skewY(-1.6deg) scaleX(.95); }
 }
-.start::before {
-  content: ""; position: absolute; inset: 0 0 auto; height: 1px;
-  background: linear-gradient(to right, var(--brass), var(--line) 67%, transparent);
-}
-.start svg { width: 42%; color: var(--gold); transition: transform .18s ease-out; }
-.start:enabled:is(:hover, :focus-visible) { color: var(--ink); background-color: rgb(var(--brass-rgb) / .12); }
-.start:enabled:is(:hover, :focus-visible) svg { transform: translateX(7px); }
-.start:disabled { color: var(--muted); cursor: wait; }
-#pending-notice {
-  position: absolute; right: var(--edge); bottom: 1.7vh; color: var(--alert); font-size: var(--fs-sm);
+@keyframes atlas-wake { 50% { transform: translateX(3px); opacity: .53; } }
+@keyframes atlas-tide { 50% { transform: translate(1px,-1.25px); } }
+@keyframes atlas-kindle { 50% { opacity: .55; } }
+@keyframes atlas-ore {
+  0%, 28%, 100% { transform: scale(.55); opacity: .6; }
+  13% { transform: scale(1.12); opacity: 1; }
 }
 
-@media (min-width: 1350px) {
-  .size, .map-label, #forecast { font-size: var(--fs-lg); }
-}
-@media (max-width: 1100px), (max-height: 680px) {
-  #table { --edge: 3.8vw; --gutter: 4.2vw; }
+@media (max-width: 1180px), (max-height: 680px) {
+  #table { --edge: 4vw; --gutter: 4vw; }
   .modes { gap: 24px; }
+  .atlas { margin-inline: -1.1vw; }
 }
-@media (min-width: 1140px) {
-  .terms { font-size: var(--fs-md); }
-  #seed { font-size: var(--fs-lg); width: 8.4ch; }
-}
-@media (max-width: 920px) {
-  #table { --edge: 3vw; --roll: 307px; --gutter: 3vw; }
-  .map-label { font-size: var(--fs-sm); letter-spacing: 0; }
+@media (max-width: 970px) {
+  #table { --edge: 3.4vw; --roll: 322px; --gutter: 3.5vw; }
+  .map-label { font-size: var(--small); }
 }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; }

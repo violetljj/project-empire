@@ -12,7 +12,7 @@ use empire_host::SimSpeed;
 
 pub use battlefield::BattlefieldMap;
 pub use graphics::GraphicsQuality;
-pub use lobby::{LobbyCatalog, LobbyChoice};
+pub use lobby::{LobbyCatalog, LobbyChoice, LobbyInputReady, LobbyMailbox};
 pub use order_echo::OrderEchoMode;
 pub use presentation::{BuildPreview, InputPresentation, InputPresentationReady, OrderEcho, OrderEchoKind};
 pub use runtime::HostRuntime;

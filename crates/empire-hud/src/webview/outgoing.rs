@@ -20,6 +20,8 @@ pub(super) struct Outbox {
     placing: Option<String>,
     cadence: Cadence,
     echo: Option<u32>,
+    room_check: Option<Instant>,
+    room_host: Option<bool>,
 }
 
 impl Outbox {
@@ -29,6 +31,8 @@ impl Outbox {
         self.placing = None;
         self.cadence = Cadence::default();
         self.echo = None;
+        self.room_check = None;
+        self.room_host = None;
     }
 
     pub(super) fn command(&mut self, tick: u32) {
@@ -170,6 +174,20 @@ pub(super) fn send(
     }
     let frame = host.sample_view().current;
     let now = Instant::now();
+    // The relay can transfer the host role while paused. Publish only the
+    // permission bit, and never clone a room on every presentation frame.
+    if outbox.room_check.is_none_or(|at| now.duration_since(at) >= Duration::from_millis(500)) {
+        outbox.room_check = Some(now);
+        if let Some(status) = host.lan_status() {
+            let leader = status.you == status.room.host_client_id;
+            if outbox.room_host != Some(leader) {
+                let wire = serde_json::json!({"type":"network", "host":leader});
+                if active.push(&wire.to_string()).is_ok() {
+                    outbox.room_host = Some(leader);
+                }
+            }
+        }
+    }
     let presentation = field.presentation.as_deref();
     let selected = presentation.map_or(&[][..], |p| p.selected_ids());
     let forecast = forecast_target(&frame, selected, presentation.and_then(|p| p.hovered_id()));

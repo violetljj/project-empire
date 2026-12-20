@@ -1,10 +1,35 @@
 // A print on a 1600 × 900 plate. All variation is local to a painting, not
 // the simulation seed. The same skyline is drawn after every inspection.
-export function brush(c, seed) {
-  function rand(a = 0, b = 1) {
+function sequence(seed) {
+  return (a = 0, b = 1) => {
     seed = seed * 48271 % 2147483647;
     return a + (b - a) * seed / 2147483647;
+  };
+}
+
+// Cut the foliage plates once instead of drawing hundreds of individual
+// leaves on every switch. Small trees only use the broad silhouette.
+let foliage;
+function leafPlate(i) {
+  const rand = sequence(16981 + i * 5221);
+  const face = new Path2D(), fine = new Path2D();
+  for (let j = 0; j < 23; j++) {
+    const radius = rand(.71, 1.17);
+    const x = Math.cos(j * .273) * radius, y = Math.sin(j * .273) * radius;
+    face.lineTo(x, y);
+    for (let k = 0; k < 13; k++) {
+      const w = rand(.07, .23);
+      const u = x + w * Math.cos(k * .483), v = y + w * Math.sin(k * .483);
+      if (k) fine.lineTo(u, v); else fine.moveTo(u, v);
+    }
+    fine.closePath();
   }
+  fine.addPath(face);
+  return { face, fine };
+}
+
+export function brush(c, seed) {
+  const rand = sequence(seed);
   function at(x, y, scale, draw, alpha = 1) {
     c.save(); c.translate(x, y); c.scale(scale, scale); c.globalAlpha *= alpha; draw(); c.restore();
   }
@@ -51,103 +76,176 @@ export function brush(c, seed) {
   }
   function tree(x, y, h, ink) {
     const taper = rand(.16, .26), tip = x + rand(-.05, .05) * h;
-    const pts = [tip, y - h];
-    for (let i = 1; i <= 7; i++) {
-      const w = taper * h * (.2 + i / 10) * rand(.64, 1.2), yy = y - h * (1 - i * .13);
-      pts.unshift(x - w, yy, x - w * .38, yy - h * .03);
-      pts.push(x + w, yy + rand(-.06, .04) * h, x + w * .33, yy);
+    poly([tip, y - h, x - h * .024, y + h * .04, x + h * .024, y + h * .04], ink);
+    for (const dir of [-1, 1]) {
+      const pts = [tip, y - h], count = h > 60 ? 21 : 6;
+      for (let i = 1; i <= count; i++) {
+        const t = .88 * i / count;
+        const mid = x * t + tip * (1 - t), w = dir * taper * h * (.06 + t) * rand(.43, 1);
+        const yy = y - h * (1 - t - rand(-.02, .02));
+        pts.push(mid + w * .61, yy - h * .04, mid + w, yy, mid + w * .64, yy - h * .01);
+        if (count > 10) pts.push(mid + w * .79, yy + h * .013, mid + w * .4, yy + h * .004);
+      }
+      pts.push(x, y - h * .26);
+      poly(pts, ink);
     }
-    box(x - h * .024, y - h * .69, h * .048, h * .73, ink);
-    poly(pts, ink);
   }
   function grove(x, y, h, ink) {
-    line(x, y, x + 1, y - h * .65, ink, h * .055);
-    for (let i = 0; i < 12; i++) {
-      const a = i * 2.4, d = rand(.06, .35) * h;
-      oval(x + Math.cos(a) * d, y - h * .62 + Math.sin(a) * d, h * rand(.09, .23), h * rand(.14, .27), ink);
+    foliage ??= Array.from({ length: 24 }, (_, i) => leafPlate(i));
+    poly([x - h * .066,y, x + h * .033,y, x - 1,y - h * .59, x - h * .051,y - h * .23], ink);
+    for (let i = 0; i < 9; i++) {
+      const a = i * 2.4, d = rand(.08, .34) * h;
+      const u = x + Math.cos(a) * d, v = y - h * .59 + Math.sin(a) * d, r = h * rand(.12, .25);
+      if (i > 0 && h > 44) line(x - h * .019, y - h * .233, u, v, ink, h * .013);
+      const plate = foliage[Math.floor(rand(0, foliage.length))];
+      c.save(); c.translate(u, v); c.scale(r, r);
+      c.fill(r > 14 ? plate.fine : plate.face);
+      c.restore();
     }
   }
-  return { c, rand, at, box, oval, line, poly, path, wash, glow, contour, tree, grove };
+  function clip(shape, draw) {
+    c.save(); c.clip(new Path2D(shape)); draw(); c.restore();
+  }
+  function sun(x, y, radius, ink = '#ffefc2') {
+    glow(x, y, radius * 3, radius * 3, ink + 'd0', ink + '3b', ink + '00');
+    oval(x, y, radius, radius, ink);
+  }
+  return { c, rand, at, box, oval, line, poly, path, wash, glow, contour, tree, grove, clip, sun };
 }
 
-export function sky(b, p) {
-  const { at, box, oval, line, path, poly, glow, wash, rand, contour } = b;
-  const [x, y, r] = p.sun;
-  box(0, 0, 1600, 900, wash(0, 590, p.sky, p.mid, p.light, p.rim));
-  glow(x, y, 770, 570, p.rim + 'fa', p.light + '80', p.light + '00');
-  for (let i = 0; i < 86; i++) {
-    const a = rand(-520, 1600), top = rand(2, 475);
-    const length = rand(60, 840) * (1 - top / 740), h = rand(4, 45);
-    const bottom = top + h, dir = rand(-9, 12);
-    const points = contour([a, top, a + length * .26, top - h * .36, a + length * .54, top - h, a + length, top + dir], .34);
-    poly([...points, a + length * .58, bottom + dir, a + length * .32, bottom], wash(top - h, top + h, p.sky + '33', p.mid + '08'));
-  }
-  glow(x, y, r * 3.8, r * 3.8, '#fffbd9bf', '#ffe4b735', '#ffdfad00');
-  oval(x, y, r, r, '#fff7d7');
-  // High wisps cross the low sun.
-  for (let i = 0; i < 220; i++) {
-    const a = rand(-300, 1600), top = rand(82, 515), len = rand(40, 390);
-    const t = rand(1, 6);
-    poly([a, top, a + len * .43, top - t, a + len, top + rand(-6, 3), a + len * .6, top + 1], p.rim + '44');
-  }
-  for (let i = 0; i < 10; i++) {
-    const u = rand(-142, 122), v = Math.abs(u) * .26 + rand(-22, 35);
-    at(x - 170 + u, y - 51 + v, rand(.23, .84), () => {
-      path('M-13 -4Q-5 -6 0 0Q3 -7 13 -8Q4 -5 1 3L-1 4Q-3 -2 -13 -4Z', p.ink);
-    }, rand(.52, .87));
-  }
-  for (let i = 0; i < 80; i++) {
-    const a = rand(0, 1600), v = rand(30, 240);
-    line(a, v, a + rand(3, 66), v - .4, '#fff8db29', rand(.35, .9));
+// Tonal plates. A bank of cloud grows out of a few large connected lobes.
+// Short broken strokes follow that silhouette instead of a uniform noise filter.
+export function bank(b, x, y, w, h, body, light, angle = 0) {
+  const { c, rand, poly, line, wash, at, contour } = b;
+  at(x, y, 1, () => {
+    c.rotate(angle);
+    const top = [0, 0], base = [w, 0];
+    for (let j = 1; j < 16; j++) {
+      const t = j / 16;
+      top.push(t * w, -Math.sin(t * Math.PI) * Math.pow(t, .32) * h * rand(.5, 1.17));
+      base.push(w - t * w, Math.sin(t * Math.PI) * h * rand(.05, .28));
+    }
+    top.push(w, 0);
+    const crest = contour(top, Math.min(.68, h / 80), 2);
+    poly([...crest, ...base], wash(-h, h * .28, body, body, light + '22'));
+    for (let i = 2; i < crest.length; i += 2) {
+      const u = crest[i], v = crest[i + 1], before = crest[i - 1];
+      if (v > before || rand() < .23) continue;
+      const d = rand(2, Math.min(w * .16, h * .55));
+      poly([crest[i - 2], before, u, v - 1, u + d, v + d * .08, u + d * .26, v + d * .12], light + '33');
+    }
+    for (let i = 0; i < 43; i++) {
+      const u = rand(0, w * .85), v = rand(-.18, .19) * h;
+      line(u, v, u + w * rand(.04, .22), v - h * rand(.01, .13), light + '1d', rand(.6, 3));
+    }
+  });
+}
+
+export function cirrus(b, y, spread, ink, angle = 0) {
+  const { c, rand, at, poly, contour } = b;
+  for (let i = 0; i < 48; i++) {
+    const w = rand(65, 640), h = rand(5, 42);
+    at(rand(-450, 1550), y + spread * rand(-1, 1), 1, () => {
+      c.rotate(rand(-.025, .025) + angle);
+      const arc = contour([0, 0, w * .55, -h, w * .81, -h * .7, w, -h * .83], .15);
+      poly([...arc, w * .68, -h * .25, w * .21, -h * .08], ink);
+    }, rand(.03, .17));
   }
 }
 
-export function ridge(b, keys, ink, rough, haze, forest = 0, snow = false) {
-  const { rand, poly, wash, line, contour, tree } = b;
+export function ridge(b, keys, ink, rough, haze, woods = 0, facet = '') {
+  const { c, rand, poly, wash, contour, tree, grove } = b;
   const heights = keys.filter((_, i) => i % 2), top = Math.min(...heights);
-  const points = contour(keys, rough);
-  poly([...points, 1680, 935, -50, 935], haze ? wash(top, Math.max(...heights) + 82, ink, haze) : ink);
-  for (let i = 0; i < points.length - 2; i += 2) {
-    const x = points[i], y = points[i + 1], dy = points[i + 3] - y;
-    if (rough > .5 && dy < 0) {
-      const d = rand(6, 105), w = rand(4, 18);
-      poly([x, y, x + 2, y + dy, x - d * .38, y + d * .42, x - d * .65 - w, y + d], snow && y < top + 80 ? '#fff4da92' : '#ffe6bf21');
-      line(x, y, x - d * .5, y + d * .72, '#ffe6bf26', .7);
+  const points = contour(keys, rough, 2);
+  poly([...points, points.at(-2), 925, points[0], 925], haze ? wash(top, Math.max(...heights) + 60, ink, haze) : ink);
+  if (facet) {
+    c.save(); c.clip();
+    const span = Math.max(...heights) - top;
+    for (let i = points.length - 2; i >= 4; i -= 2) {
+      const x = points[i], y = points[i + 1];
+      if (points[i - 3] < y || rand() < .42) continue;
+      const len = rand(.11, .68) * (top + span - y + 15), dx = len * rand(.24, 1.1);
+      const foot = x - dx;
+      const rib = contour([foot, y + len, foot + dx * .57, y + len * rand(.23, .62), x, y], .37);
+      c.globalAlpha = rand(.07, .29);
+      poly([...rib, x - rand(2, 15), y + rand(-5, 7), foot + dx * .34, y + len * .54], facet);
     }
-    if (forest && rand() > .26) tree(x, y + 2, rand(.19, 1.09) * forest, ink);
+    c.restore();
+  }
+  if (woods) {
+    const plant = woods > 0 ? tree : grove;
+    for (let i = 0; i < points.length - 2; i += 2) {
+      if (rand() < (woods > 0 ? .18 : .46)) continue;
+      const size = Math.abs(woods) * rand(.26, 1);
+      if (woods < 0 && i % 4) continue;
+      plant(points[i], points[i + 1] + size * .18 + 1, size, ink);
+    }
   }
 }
 
-export function lake(b, p, y) {
+// One reflection pass. The different waterlines and tints belong to the
+// places themselves; their glints always track the light on that shore.
+export function lake(b, y, x, tint, ink, light, scale = .54) {
   const { c, box, line, glow, rand, wash } = b;
-  const [sun] = p.sun;
   c.save(); c.beginPath(); c.rect(0, y, 1600, 900 - y); c.clip();
-  c.translate(0, y); c.scale(1, -.53);
+  c.translate(0, y); c.scale(1, -scale);
   c.drawImage(c.canvas, 0, -y, 1600, 900);
   c.restore();
-  box(0, y, 1600, 900 - y, wash(y, y + 204, p.mid + '88', p.far + 'c5', p.ink));
-  glow(sun, y + 54, 265, 144, p.light + 'ca', p.light + '00');
-  for (let i = 0; i < 1700; i++) {
-    const x = rand(-30, 1600), h = rand() ** 2 * 185;
-    line(x, y + h, x + rand(2, 28) * (1 + h / 124), y + h, rand() > .52 ? p.light + '44' : p.ink + '33', rand(.5, 1.7));
+  box(0, y, 1600, 900 - y, wash(y, y + 250, tint + '65', tint + 'bb', ink));
+  glow(x, y + 52, 236, 154, light + '9f', light + '00');
+  for (let i = 0; i < 1950; i++) {
+    const u = rand(-30, 1600), h = rand() ** 2 * 230;
+    line(u, y + h, u + rand(3, 30) * (1 + h / 121), y + h, rand() > .52 ? light + '45' : ink + '38', rand(.6, 1.9));
   }
-  for (let i = 0; i < 184; i++) {
-    const h = rand(0, 155), x = sun + rand(-1, 1) * (48 + h * .58) * rand();
-    line(x, y + h, x + rand(2, 38), y + h, '#fff6cea8', rand(.4, 2.1));
+  for (let i = 0; i < 165; i++) {
+    const h = rand(0, 184), u = x + rand(-1, 1) * (40 + h * .72) * rand();
+    line(u, y + h, u + rand(2, 34), y + h, light + 'c4', rand(.5, 2));
   }
 }
 
+export function birds(b, x, y, n, size, color) {
+  for (let i = 0; i < n; i++) {
+    b.at(x, y + b.rand(-16, 16) * size, size * b.rand(.47, 1.12), () => {
+      b.c.rotate(b.rand(-.42, .39));
+      b.path('M-19 -8 Q-7 -7 0 -1 Q5 -8 18 -7 Q6 -5 0 4 Q-5 -3 -19 -8', color);
+    }, b.rand(.55, .95));
+    x += b.rand(15, 48) * size;
+    y += b.rand(-15, 6) * size;
+  }
+}
+
+export function stars(b, x, y, count, ink) {
+  const { rand, at, oval, line } = b;
+  for (let i = 0; i < count; i++) {
+    at(rand(0, x), rand(0, y), rand(.32, 1.6), () => {
+      oval(0, 0, .8, .8, ink);
+      if (i % 21 === 1) {
+        line(-4, 0, 4, 0, ink, .65);
+        line(0, -5, 0, 5, ink, .8);
+      }
+    }, rand(.16, .88));
+  }
+}
+
+let grain;
 export function paper(b) {
   // A small dither tile breaks the smooth gradients without applying a
-  // full-screen SVG filter every time the WebView composites the page.
+  // full-screen SVG filter. Use the same paper beneath every illustration:
+  // no new speckle or noise allocation while dissolving between plates.
+  grain ??= paperTile();
+  b.box(0, 0, 1600, 900, b.c.createPattern(grain, 'repeat'));
+}
+
+function paperTile() {
+  const rand = sequence(97027);
   const tile = document.createElement('canvas');
   tile.width = 251; tile.height = 227;
   const pen = tile.getContext('2d'), dots = pen.createImageData(tile.width, tile.height);
   for (let i = 0; i < dots.data.length; i += 4) {
-    const v = b.rand() > .46 ? 255 : 0;
+    const v = rand() > .46 ? 255 : 0;
     dots.data[i] = dots.data[i + 1] = dots.data[i + 2] = v;
-    dots.data[i + 3] = b.rand(0, 17);
+    dots.data[i + 3] = rand(0, 17);
   }
   pen.putImageData(dots, 0, 0);
-  b.box(0, 0, 1600, 900, b.c.createPattern(tile, 'repeat'));
+  return tile;
 }

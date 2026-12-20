@@ -5,34 +5,28 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self' 'unsafe-inline'; script-src 'self'; img-src 'self' https://ui.empire https://hud.empire data:; font-src 'self' https://ui.empire; connect-src 'self'">
 <title>代号：帝国 · 遭遇战</title>
-<!--
-  The skirmish lobby: a full-bleed landscape and a separate civilisation stage,
-  and the standards on the right group seats by team. It speaks the WinForms picker's protocol (lobby.rs),
-  so it can replace it without touching the host:
-  In:  {type:'lobby', maps:[{id, displayName, question, sizes:[{seats, sizeTiles, teamSize?}]}],
-        civilizations:[{id, displayName}], saved?:{skeleton, seed, seats, competitive, civs, difficulties}}
-  Out: {action:'skirmish', settings:{skeleton, seed, seats, competitive, civs:[id|null], difficulties:[...]}}
-       {action:'lan'} (the host opens its native LAN window), {action:'cancel'}
-  Opened in a plain browser it runs on the launch maps and the eight civilisations.
--->
+<!-- Skirmishes and relay rooms share the native lobby mailbox. Only the
+     desktop host opens sockets; the web page is a view of confirmed seats. -->
 <link rel="stylesheet" href="tokens.css">
 <link rel="stylesheet" href="sheets.css">
 <link rel="stylesheet" href="lobby.css">
 <link rel="stylesheet" href="lobby-standards.css">
+<link rel="stylesheet" href="lobby-choices.css">
+<link rel="stylesheet" href="lobby-lan.css">
 </head>
 <body class="lobby">
-<main id="table" aria-label="遭遇战">
-  <div class="plates" aria-hidden="true"><img class="plate" alt=""><img class="plate" alt=""></div>
+<main id="table" aria-label="对局大厅">
+  <div class="plates" aria-hidden="true"></div>
 
   <nav class="modes" aria-label="模式">
-    <svg aria-hidden="true" class="brand" viewBox="0 0 48 48" fill="currentColor">
+    <span class="ensign" aria-hidden="true">
+      <svg class="brand" viewBox="0 0 48 48" fill="currentColor">
       <path d="M24 1 28 8 24 12 20 8ZM4 11 16 19V34L10 30V22L4 18Zm40 0L32 19V34L38 30V22L44 18ZM24 15 28 19V37L24 41 20 37V19Z"/>
       <path stroke="currentColor" stroke-width="1.4" fill="none" d="M4 24v8l20 14 20-14v-8"/>
-    </svg>
-    <span class="mode" aria-current="page">遭遇战</span>
-    <button type="button" class="mode" id="lan" title="建房或加入局域网对局">局域网
-      <svg viewBox="0 0 18 18" aria-hidden="true"><path d="M3 15 14 4M5 4h9v9"/></svg>
-    </button>
+      </svg>
+    </span>
+    <button type="button" class="mode" id="solo" aria-pressed="true">遭遇战</button>
+    <button type="button" class="mode" id="lan" aria-pressed="false">局域网</button>
     <button type="button" id="leave" class="quiet">
       <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5">
         <path d="M14 7V3H4v18h10v-4M9 12h13m-5-5 5 5-5 5"/>
@@ -40,20 +34,65 @@
   </nav>
 
   <section class="field" aria-live="polite">
-    <div class="map-scale"><span id="map-tile-count"></span><span id="map-preview">预览</span></div>
-    <h1 id="map-name"></h1>
-    <div class="field-note">
-      <span id="forecast" hidden></span>
-      <div class="sizes" role="radiogroup" aria-label="人数"></div>
+    <div class="map-scale">
+      <span class="meridian" aria-hidden="true"></span>
+      <span id="map-tile-count"></span>
+      <span id="map-preview">预览</span><span id="forecast" hidden></span>
     </div>
-    <p id="map-question"></p>
+    <h1 id="map-name"></h1>
+    <p id="map-question" hidden></p>
+    <p id="net-map" hidden></p>
   </section>
+  <div class="atlas" role="radiogroup" aria-label="地图"></div>
 
-  <section class="roster" aria-label="席位"></section>
+  <aside class="muster" aria-label="开局设置">
+    <div class="sizes" role="radiogroup" aria-label="对战人数"></div>
+    <section class="roster" aria-label="席位"></section>
 
-  <footer class="muster">
-    <p id="pending-notice" role="status" hidden>尚未进入对局，请检查局域网窗口后重试。</p>
-    <div class="atlas" role="radiogroup" aria-label="地图"></div>
+    <section id="network" aria-label="局域网" hidden>
+      <form id="enlist" novalidate autocomplete="off">
+        <div class="net-tabs" role="group" aria-label="联机方式">
+          <button type="button" data-network="create" aria-pressed="true">创建房间</button>
+          <button type="button" data-network="join" aria-pressed="false">加入房间</button>
+        </div>
+        <label class="net-line"><span>玩家名</span>
+          <input id="net-name" type="text" maxlength="24" value="玩家" spellcheck="false" aria-describedby="net-note">
+        </label>
+        <label id="admit" class="net-line" hidden><span>房间码</span>
+          <input id="net-code" type="text" maxlength="8" placeholder="6 位房间码" spellcheck="false" aria-describedby="net-note">
+        </label>
+        <div class="net-line"><span>我的席位</span><div id="net-seats" role="radiogroup" aria-label="我的席位"></div></div>
+        <div class="net-line" id="sharing">
+          <span>允许共管</span>
+          <button type="button" class="toggle" role="switch" id="share-rule" aria-label="允许共管" aria-checked="false">
+            <span>多人共用一个席位</span><span class="field-switch" aria-hidden="true"></span>
+          </button>
+        </div>
+        <button type="button" id="net-more" class="net-line" aria-controls="net-address" aria-expanded="false">
+          <span>中继地址</span><span id="net-host"></span>
+        </button>
+        <div id="net-address" hidden>
+          <input id="net-relay" type="text" aria-label="中继地址" value="ws://127.0.0.1:8787/" spellcheck="false" aria-describedby="net-note">
+          <p>请与房主使用同一个中继服务。</p>
+        </div>
+        <button type="submit" hidden></button>
+      </form>
+      <section id="assembly" aria-label="房间席位" hidden>
+        <button id="net-copy" type="button" aria-label="复制房间码">
+          <span>房间码</span><strong id="net-key"></strong>
+          <span id="net-copy-hint" aria-live="polite">复制</span>
+        </button>
+        <ol id="net-roll"></ol>
+      </section>
+      <section id="leave-room" role="alertdialog" aria-labelledby="leave-title" aria-describedby="leave-note" hidden>
+        <h2 id="leave-title">离开房间？</h2>
+        <p id="leave-note"></p>
+        <div><button type="button" id="leave-no">留在房间</button><button type="button" id="leave-yes">离开房间</button></div>
+      </section>
+      <p id="net-note" role="status" hidden></p>
+      <button type="button" id="net-disconnect" hidden>取消连接</button>
+    </section>
+    <p id="pending-notice" role="status" hidden>尚未进入对局，请重试。</p>
     <div class="terms">
       <div class="seed">
         <label for="seed">地图种子</label>
@@ -72,25 +111,27 @@
         <span class="toggle-note">各方资源点位与数量相同</span>
       </button>
     </div>
+    <div id="net-controls" hidden><span id="net-bench"></span><button type="button" id="net-leave">离开房间</button></div>
     <div class="go">
       <button type="button" id="start" class="start">
         <span>开战</span>
-        <svg aria-hidden="true" viewBox="0 0 152 24" stroke="currentColor" fill="none" stroke-width="1.25">
-          <path d="M1 12h143M7 7l6 5-6 5m7-10 6 5-6 5m7-10 6 5-6 5M126 8l6 4-6 4"/>
-          <path d="m134 4 16 8-16 8 6-8Z"/>
-          <path d="m134 4 16 8h-10Z" fill="currentColor" stroke="none"/>
-        </svg>
       </button>
     </div>
-  </footer>
+  </aside>
 
   <div id="picker" class="picker" role="dialog" aria-modal="true" aria-labelledby="picker-title" hidden>
     <div class="theatre" aria-hidden="true"></div>
     <div class="picker-sheet">
-      <h2 class="picker-title" id="picker-title"></h2>
+      <h2 class="picker-title" id="picker-title"><span class="seat"></span>选择文明</h2>
       <button type="button" id="close-picker" aria-label="关闭文明选择" title="关闭（Esc）">
-        <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M5 5l14 14M19 5 5 19" stroke="currentColor" stroke-width="1.8"/></svg>
+        <svg aria-hidden="true" viewBox="0 0 24 24" fill="none"><path d="m10 5-7 7 7 7M4 12h16" stroke="currentColor" stroke-width="1.7"/></svg>返回
       </button>
+      <div class="portrait" aria-live="polite" aria-atomic="true">
+        <div class="investiture" aria-hidden="true"></div>
+        <h3 class="realm-display"></h3>
+        <div class="pick-mark"></div>
+        <div class="pick-line"></div>
+      </div>
       <div class="picker-grid"></div>
     </div>
   </div>

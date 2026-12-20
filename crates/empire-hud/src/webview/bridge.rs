@@ -18,7 +18,7 @@ pub(super) enum HudMessage {
         note: Rect,
     },
     /// Every interactive region of the page, in physical client pixels.
-    Regions(Vec<Rect>),
+    Regions { rects: Vec<Rect>, dismiss: bool },
     Editing(bool),
     /// A sheet opened over the battlefield, or the last one closed.
     Modal(bool),
@@ -52,7 +52,7 @@ pub(super) enum HudMessage {
 impl HudMessage {
     pub(super) fn decode(message: &str) -> Option<Self> {
         let mut data: Value = serde_json::from_str(message).ok()?;
-        // The lobby speaks the WinForms picker's protocol: an `action` and no `type`.
+        // Lobby messages have an action but no type. Keep the inner LAN request intact.
         if data.get("type").is_none() {
             return matches!(data["action"].as_str()?, "skirmish" | "lan" | "cancel").then_some(Self::Lobby(data));
         }
@@ -63,7 +63,10 @@ impl HudMessage {
                 rally: serde_json::from_value(data["rally"].take()).ok()?,
                 note: serde_json::from_value(data["note"].take()).ok()?,
             }),
-            "regions" => Some(Self::Regions(serde_json::from_value(data["rects"].take()).ok()?)),
+            "regions" => Some(Self::Regions {
+                rects: serde_json::from_value(data["rects"].take()).ok()?,
+                dismiss: data["dismiss"].as_bool().unwrap_or(false),
+            }),
             "probe" => Some(Self::Probe(data)),
             "cue" => {
                 let name = data["name"].as_str()?;
@@ -106,7 +109,7 @@ impl HudMessage {
     pub(super) fn regions(&self) -> Option<Vec<Rect>> {
         match self {
             Self::Region { panel, .. } => Some(vec![*panel]),
-            Self::Regions(rects) => Some(rects.clone()),
+            Self::Regions { rects, .. } => Some(rects.clone()),
             _ => None,
         }
     }
@@ -125,6 +128,8 @@ fn page_cues_are_limited_to_named_ui_events() {
 #[cfg(test)]
 #[test]
 fn menu_and_minimap_messages_use_the_local_wire_shape() {
+    assert!(matches!(HudMessage::decode(r#"{"type":"regions","rects":[],"dismiss":true}"#), Some(HudMessage::Regions { dismiss: true, .. })));
+    assert!(matches!(HudMessage::decode(r#"{"type":"regions","rects":[]}"#), Some(HudMessage::Regions { dismiss: false, .. })));
     assert!(matches!(HudMessage::decode(r#"{"type":"narrow","entityId":9}"#), Some(HudMessage::Narrow(9))));
     for id in ["-1", "4.2", "4294967296", "null", "[]"] {
         assert!(HudMessage::decode(&format!(r#"{{"type":"narrow","entityId":{id}}}"#)).is_none());
@@ -137,7 +142,10 @@ fn menu_and_minimap_messages_use_the_local_wire_shape() {
     assert!(matches!(HudMessage::decode(r#"{"type":"graphics","quality":"low"}"#), Some(HudMessage::Graphics(GraphicsQuality::Low))));
     assert!(HudMessage::decode(r#"{"type":"graphics","quality":"ultra"}"#).is_none());
     assert!(HudMessage::decode(r#"{"type":"order","x":1e100,"y":4}"#).is_none());
-    assert!(matches!(HudMessage::decode(r#"{"action":"lan"}"#), Some(HudMessage::Lobby(_))));
+    let join = r#"{"action":"lan","request":{"action":"join","seat":1}}"#;
+    assert!(
+        matches!(HudMessage::decode(join), Some(HudMessage::Lobby(data)) if data["request"]["seat"] == 1)
+    );
     assert!(HudMessage::decode(r#"{"action":"resume"}"#).is_none());
 }
 

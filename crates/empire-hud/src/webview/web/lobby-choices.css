@@ -1,0 +1,120 @@
+/* The field of arms. The seal above the name belongs to the *preview*.
+   A lit notch above the rail always marks the saved choice. */
+.picker { position: fixed; inset: 0; z-index: 1; isolation: isolate; overflow: hidden; background: var(--night); }
+.theatre, .theatre canvas, .theatre::after {
+  position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none;
+}
+.theatre { z-index: -1; background: var(--night); }
+.theatre canvas { object-fit: cover; object-position: 40% 16%; }
+@media (max-aspect-ratio: 3/2) {
+  .theatre canvas { object-position: 53% 50%; }
+}
+.theatre canvas.revealed { z-index: 1; }
+.theatre::after {
+  z-index: 2;
+  content: "";
+  background:
+    radial-gradient(ellipse 36% 63% at 15% 45%, rgb(10 25 39 / .68) 3%, rgb(10 25 39 / .33) 55%, transparent 100%),
+    linear-gradient(to right, rgb(var(--night-rgb) / .44), transparent 53%),
+    linear-gradient(0deg, #0b1824cc, transparent 29%),
+    linear-gradient(180deg, #07132290, transparent 18%);
+}
+.picker-sheet {
+  position: absolute; inset: 0 var(--edge); display: grid;
+  grid-template-rows: max(72px,12vh) minmax(0,1fr) 21vh;
+  pointer-events: none; animation: arrive .2s ease-out;
+}
+.picker-title {
+  grid-area: 1 / 1; display: flex; align-items: center; gap: 1.1em; letter-spacing: .14em;
+  font-size: clamp(16px,min(1.28vw,2.24vh),25px); font-weight: 540;
+}
+.seat { display: inline-flex; align-items: center; gap: .6em; color: var(--cream); }
+.seat::after { content: ""; height: 1.1em; width: 1px; background: var(--brass); margin-left: .5em; }
+#close-picker { grid-area: 1 / 1; pointer-events: auto; align-self: center; }
+.portrait {
+  grid-area: 2 / 1; align-self: center; width: max(33vw,380px); margin: 0 0 4vh -2.8vw;
+  display: grid; justify-items: center; text-align: center;
+}
+.investiture { display: grid; width: min(20.7vw,37vh); color: var(--gold); align-items: center; }
+.investiture > svg { width: 100%; height: auto; grid-area: 1/1; justify-self: center; }
+.investiture .mantle { filter: drop-shadow(0 1px 2px rgb(var(--night-rgb) / .32)); animation: emblazon .34s ease-out; }
+@keyframes emblazon {
+  from { clip-path: inset(0 35%); opacity: .35; }
+  to { clip-path: inset(0); opacity: 1; }
+}
+.investiture > .court-seal { width: 27%; color: var(--ink); filter: drop-shadow(0 3px 4px var(--night)); }
+.investiture > .court-seal > :first-child { stroke: var(--gold); fill: var(--silk); fill-opacity: .65; }
+.realm-display {
+  font-size: clamp(38px,min(4.1vw,7.9vh),104px);
+  margin: .06em -.11em .3em 0; line-height: 1.38;
+}
+.pick-mark {
+  display: flex; align-items: center; justify-content: center; gap: 1em;
+  color: var(--gold); font-weight: 560; font-size: var(--text); letter-spacing: .25em;
+  padding-left: .25em; margin-bottom: .58em;
+}
+.pick-mark::before, .pick-mark::after {
+  content: ""; width: 4.7em; height: 1px; background: linear-gradient(to right,transparent,var(--brass));
+}
+.pick-mark::after { scale: -1 1; }
+.pick-mark:empty { display: none; }
+.pick-line {
+  color: var(--muted); letter-spacing: .09em; font-weight: 440; text-shadow: var(--sheet-shadow);
+  font-size: clamp(15px,min(1.22vw,2.2vh),26px);
+}
+
+.picker-grid {
+  grid-area: 3 / 1; display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0,1fr);
+  --crest: clamp(41px,min(4.5vw,7.7vh),102px);
+  position: relative; pointer-events: auto; border-top: 1px solid rgb(var(--brass-rgb) / .5);
+}
+.pick {
+  display: grid; grid-template-rows: 10.8vh auto; gap: .75vh;
+  align-content: start; justify-items: center; align-items: center;
+  color: var(--muted); position: relative; padding-top: 1.55vh; padding-bottom: 4.2vh;
+  isolation: isolate;
+}
+.pick::before, .pick::after {
+  content: ""; position: absolute; height: 100%; inset: -1px 3% auto; z-index: -1;
+  opacity: 0; transition: opacity .18s;
+}
+.pick::before {
+  background: linear-gradient(to right, transparent, var(--gold) 25% 75%, transparent);
+  height: 2px;
+}
+.pick::after {
+  background: radial-gradient(ellipse 53% 89% at 50% 0%, rgb(var(--gold-rgb) / .19), transparent);
+}
+.pick.chosen::before, .pick.chosen::after { opacity: 1; }
+.pick .pin { position: absolute; top: -10px; width: 20px; color: var(--gold); display: none; }
+.pick.chosen .pin { display: block; width: 14px; top: -7px; }
+.pick.chosen .pin path:last-child { display: none; }
+.picker.inspecting .pick.chosen .pin { top: -10px; width: 20px; }
+.picker.inspecting .pick.chosen .pin path:last-child { display: block; }
+.pick .crest::before {
+  content: ""; position: absolute; inset: -45%;
+  background: radial-gradient(ellipse closest-side, rgb(var(--gold-rgb) / .18),transparent);
+  opacity: 0; transition: opacity .16s;
+}
+.pick-name { white-space: nowrap; letter-spacing: .045em; font-size: var(--text); }
+.pick.previewing .crest::before { opacity: 1; }
+.pick:not(.previewing,.chosen) .court-seal { opacity: .77; }
+.pick.previewing .court-seal { scale: 1.1; }
+.pick:active .court-seal { scale: .96; }
+/* The saved nation owns the gold seal. Browsing borrows a band of light. */
+.pick.previewing:not(.chosen)::before {
+  opacity: .72;
+  background: linear-gradient(to right, transparent, var(--ink) 25% 75%, transparent);
+}
+.pick.previewing:not(.chosen) .crest::before {
+  background: radial-gradient(ellipse closest-side, rgb(var(--ink-rgb) / .14), transparent);
+}
+.pick.previewing .pick-name { color: var(--ink); }
+.pick.chosen .pick-name { color: var(--gold); font-weight: 580; }
+.pick.chosen .court-seal > :first-child { stroke: var(--gold); stroke-width: 2; }
+.pick:focus-visible { outline: none; }
+.pick:focus-visible .pick-name { text-decoration: underline; text-underline-offset: 5px; }
+@media (max-width: 1050px) {
+  .pick-name { font-size: var(--small); letter-spacing: .02em; }
+  .portrait { width: 38vw; }
+}

@@ -23,8 +23,8 @@ use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use windows::Win32::Foundation::HWND;
 
 use empire_client_core::{
-    GraphicsQuality, HostRuntime, InputPresentation, LobbyCatalog, LobbyChoice, PlayerSettings,
-    presentation::HudAudioCue,
+    GraphicsQuality, HostRuntime, InputPresentation, LobbyCatalog, LobbyChoice, LobbyInputReady,
+    LobbyMailbox, PlayerSettings, presentation::HudAudioCue,
 };
 use empire_host::runner::WorldView;
 use empire_input::{BattlefieldContext, BattlefieldFocus, BattlefieldInput};
@@ -48,7 +48,7 @@ pub(super) fn install(app: &mut App) {
         app.add_message::<HudAudioCue>()
             .insert_non_send(Overlay::Waiting)
             .init_resource::<Outbox>()
-            .add_systems(PreUpdate, pump)
+            .add_systems(PreUpdate, pump.in_set(LobbyInputReady))
             .add_systems(
                 PostUpdate,
                 outgoing::send
@@ -170,7 +170,8 @@ fn pump(
     mut audio: MessageWriter<HudAudioCue>,
     mut prefs: Preferences,
     lobby: Option<Res<LobbyCatalog>>,
-    mut commands: Commands,
+    mut mailbox: Option<ResMut<LobbyMailbox>>,
+    mut lobby_ready: Local<bool>,
 ) {
     // The host offers the lobby until a match runs; the overlay then switches to the battlefield page.
     let want_lobby = lobby.is_some() && field.host.is_none();
@@ -183,6 +184,7 @@ fn pump(
         *cancellations = CancelGate::default();
     }
     let Ok((window, handle)) = window.single() else {
+        *lobby_ready = false;
         *telemetry = HudTelemetry::default();
         *overlay = Overlay::Waiting;
         return;
@@ -222,6 +224,12 @@ fn pump(
     };
     active.keeper.beat();
     if active.lobby() != want_lobby {
+        *lobby_ready = false;
+        // In the lobby the entire window is a keyboard target, including
+        // the country strip and network seats, not only the text fields.
+        if !want_lobby {
+            active.pointer.focus_battlefield();
+        }
         if let Err(error) = active.show_lobby(want_lobby) {
             disable(&mut overlay, &error);
             return;
@@ -239,6 +247,7 @@ fn pump(
     }
     // A page edit reloads it; the fresh page publishes its regions again before state flows to it.
     if page.changed(Instant::now()) && active.reload().is_ok() {
+        *lobby_ready = false;
         info!(target: "empire_client::hud::webview", "WebView2 HUD page reloaded after an edit");
         telemetry.regions.clear();
         outbox.reset();
@@ -268,7 +277,10 @@ fn pump(
                 audio.write(HudAudioCue(name));
             }
             // The web-message handler has already applied the regions to the mouse hook.
-            HudMessage::Regions(rects) => {
+            HudMessage::Regions { rects, dismiss } => {
+                if let Some(focus) = field.focus.as_deref_mut() {
+                    focus.dismiss_layer = dismiss;
+                }
                 if telemetry.regions != rects {
                     debug!(target: "empire_client::hud::webview", "WebView2 HUD physical hit regions: {rects:?}");
                 }
@@ -332,6 +344,7 @@ fn pump(
             // After a reload the old page may have taken the map before it unloaded.
             // The page's renderer died: its old hit regions would swallow every click, so start it again.
             HudMessage::Crashed => {
+                *lobby_ready = false;
                 telemetry.regions.clear();
                 let _ = active.show_lobby(active.lobby());
             }
@@ -339,6 +352,7 @@ fn pump(
                 // A fresh page has no sheet open; it reports its own when one opens.
                 if let Some(focus) = field.focus.as_deref_mut() {
                     focus.modal = false;
+                    focus.dismiss_layer = false;
                 }
                 outbox.reset();
                 if active.lobby()
@@ -346,7 +360,11 @@ fn pump(
                 {
                     let mut wire = catalog.0.clone();
                     wire["type"] = "lobby".into();
-                    let _ = active.push(&wire.to_string());
+                    *lobby_ready = active.push(&wire.to_string()).is_ok();
+                    let _ = active.focus_editor();
+                    if let Some(messages) = mailbox.as_deref_mut() {
+                        messages.page_ready();
+                    }
                 }
                 if let Some(quality) = prefs.graphics.as_deref() {
                     let _ = active.push(
@@ -361,8 +379,8 @@ fn pump(
                 }
             }
             HudMessage::Lobby(choice) => {
-                if active.lobby() && lobby.is_some() {
-                    commands.insert_resource(LobbyChoice(choice));
+                if want_lobby && let Some(messages) = mailbox.as_deref_mut() {
+                    messages.submit(LobbyChoice(choice));
                 }
             }
             HudMessage::Graphics(quality) => {
@@ -420,6 +438,12 @@ fn pump(
                 }
             }
         }
+    }
+    if want_lobby
+        && *lobby_ready
+        && let Some(mut messages) = mailbox
+    {
+        messages.flush(|wire| active.push(wire).is_ok());
     }
     // After this frame's messages, so a text field the page just focused is already marked as editing.
     if active.pointer.reclaim_focus() {
