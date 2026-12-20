@@ -253,6 +253,16 @@ fn native_hit_survives_a_missing_winit_cursor_but_never_clicks_through_a_modal()
 
 #[test]
 fn fast_marquee_keeps_both_corners_even_when_one_update_receives_the_entire_drag() {
+    fast_marquee(false, true);
+    fast_marquee(false, false);
+}
+
+#[test]
+fn leaving_the_window_after_release_does_not_lose_the_marquee() {
+    fast_marquee(true, true);
+}
+
+fn fast_marquee(leave_after_release: bool, mixed: bool) {
     use bevy::{
         input::{ButtonState, mouse::MouseButtonInput},
         window::WindowEvent,
@@ -271,6 +281,9 @@ fn fast_marquee_keeps_both_corners_even_when_one_update_receives_the_entire_drag
         .project(super::picking::positions(&sample).next().unwrap().1)
         .unwrap();
     // The first four actors (alternating owners) fit in this box, not the fifth.
+    if mixed {
+        world.resource_mut::<ButtonInput<KeyCode>>().press(KeyCode::ControlLeft);
+    }
     let end = center + Vec2::splat(23.0);
     for (position, state) in [
         (center - Vec2::splat(36.0), ButtonState::Pressed),
@@ -296,11 +309,57 @@ fn fast_marquee_keeps_both_corners_even_when_one_update_receives_the_entire_drag
         position: after,
         delta: None,
     }));
-    set_cursor(&mut app, after);
+    if leave_after_release {
+        world.write_message(WindowEvent::CursorLeft(bevy::window::CursorLeft { window }));
+        world.get_mut::<Window>(window).unwrap().set_cursor_position(None);
+    } else {
+        set_cursor(&mut app, after);
+    }
     app.update();
     let selected = &app.world().resource::<Selection>().ids;
-    assert_eq!(selected, &[1, 3].into());
+    if mixed {
+        assert_eq!(selected, &[1, 3].into());
+    } else {
+        assert_eq!(selected, &[3].into());
+    }
     assert!(app.world().resource::<BattlefieldInput>().marquee.is_none());
+}
+
+#[test]
+fn paused_clock_update_keeps_selection_and_order_but_same_tick_reset_does_not() {
+    let mut app = fake_app(4);
+    app.world_mut()
+        .resource_mut::<Selection>()
+        .ids
+        .extend([1, 3]);
+    let target = Vec2::new(20.25, 60.0);
+    app.world_mut()
+        .resource_mut::<BattlefieldInput>()
+        .move_from_minimap(target, None);
+
+    // Exercise the same clock-only publication as pause/resume without a live clock race.
+    let host = app.world().resource::<HostRuntime>();
+    host.set_speed(SimSpeed::Double).unwrap();
+    let view = host
+        .subscribe_views()
+        .unwrap()
+        .recv_timeout(Duration::from_secs(2))
+        .unwrap();
+    assert_eq!(
+        (view.tick, view.paused, view.speed),
+        (0, true, SimSpeed::Double)
+    );
+    app.update();
+    assert_eq!(app.world().resource::<Selection>().ids, [1, 3].into());
+    let echoes = app.world().resource::<InputPresentation>().order_echoes();
+    assert_eq!(echoes.len(), 1);
+    assert_eq!(echoes[0].point, target);
+
+    // A fresh sample pair at tick zero has the same shape as a save load.
+    let replacement = empire_host::fake::spawn(4, SimSpeed::Double, true).unwrap();
+    app.insert_resource(HostRuntime::from(replacement));
+    app.update();
+    assert!(app.world().resource::<Selection>().ids.is_empty());
 }
 
 #[test]
@@ -472,5 +531,28 @@ fn focus_routes_keys_away_from_the_battlefield_until_released() {
     assert_eq!(
         app.world().resource::<BattlefieldInput>().target_order,
         TargetOrder::AttackMove
+    );
+}
+
+#[test]
+fn modal_allows_help_dismissal_but_blocks_orders() {
+    use super::BattlefieldUiShortcut;
+
+    let mut app = fake_app(2_000);
+    app.world_mut().resource_mut::<Selection>().ids.insert(3);
+    app.world_mut().resource_mut::<BattlefieldFocus>().modal = true;
+    let mut keys = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
+    keys.press(KeyCode::KeyA);
+    keys.press(KeyCode::F1);
+    app.update();
+    let shortcuts = app
+        .world_mut()
+        .resource_mut::<Messages<BattlefieldUiShortcut>>()
+        .drain()
+        .collect::<Vec<_>>();
+    assert_eq!(shortcuts, [BattlefieldUiShortcut::Help]);
+    assert_eq!(
+        app.world().resource::<BattlefieldInput>().target_order,
+        TargetOrder::Context
     );
 }

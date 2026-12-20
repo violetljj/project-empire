@@ -1,16 +1,10 @@
-use std::{
-    collections::BTreeMap,
-    sync::{Arc, Weak},
-};
+use std::collections::BTreeMap;
 
-use empire_contracts::generated::{EntityKind, Vec2i};
+use empire_contracts::generated::{DiplomaticStance, EntityKind, Vec2i};
 use glam::{IVec2, Mat4, Vec2, Vec3};
 
 use super::frame::Frame;
-use crate::{
-    runner::{EntityView, WorldView},
-    view::ViewSample,
-};
+use crate::{runner::EntityView, view::ViewSample};
 
 mod arcade;
 
@@ -160,6 +154,7 @@ impl PickShape {
 
 struct PickItem {
     id: u32,
+    owner: i32,
     current: Vec3,
     previous: Vec3,
     shape: PickShape,
@@ -187,13 +182,19 @@ impl PickItem {
     }
 }
 
+/// Selection can see a friendly unit through a building's box. Commands
+/// still target the original surface (e.g. depositing food at a granary).
+#[derive(Clone, Copy)]
+pub struct PickHit {
+    pub target: u32,
+    pub selection: u32,
+}
+
 #[derive(Default)]
 pub struct PickGrid {
     items: Vec<PickItem>,
     buckets: BTreeMap<(i32, i32), Vec<usize>>,
     bounds: Option<Bounds>,
-    // Do not pin the publication: the host recycles its entity buffers.
-    street_view: Option<Weak<WorldView>>,
 }
 
 impl PickGrid {
@@ -205,7 +206,6 @@ impl PickGrid {
         self.items.clear();
         self.buckets.clear();
         self.bounds = None;
-        self.street_view = None;
         let mut previous = sample.previous.entities.iter().peekable();
         for entity in &sample.current.entities {
             while previous.peek().is_some_and(|prior| prior.id < entity.id) {
@@ -221,6 +221,7 @@ impl PickGrid {
                 .map_or(current, |prior| world_position(prior));
             let item = PickItem {
                 id: entity.id,
+                owner: entity.owner_id,
                 current,
                 previous: prior,
                 shape,
@@ -232,9 +233,6 @@ impl PickGrid {
                 },
             };
             let swept = item.bounds(prior).union(item.bounds(current));
-            if item.arcade && self.street_view.is_none() {
-                self.street_view = Some(Arc::downgrade(&sample.current));
-            }
             self.bounds = Some(self.bounds.map_or(swept, |bounds| bounds.union(swept)));
             let (min, max) = (cell(swept.min), cell(swept.max));
             for z in min.y..=max.y {
@@ -250,6 +248,30 @@ impl PickGrid {
     }
 
     pub fn cast(&self, ray: ViewRay, alpha: f32) -> Option<u32> {
+        self.trace(ray, alpha, None).map(|(target, _)| target.id)
+    }
+
+    pub fn pick(&self, ray: ViewRay, alpha: f32, frame: &Frame<'_>) -> Option<PickHit> {
+        let (target, body) = self.trace(ray, alpha, Some(frame))?;
+        let local = frame.local_id();
+        let selection = body.filter(|unit| {
+            target.shape.kind == EntityKind::Building
+                && unit.owner == local
+                && frame.stance(local, target.owner) == DiplomaticStance::Ally
+                && frame.stance(target.owner, local) == DiplomaticStance::Ally
+        });
+        Some(PickHit {
+            target: target.id,
+            selection: selection.unwrap_or(target).id,
+        })
+    }
+
+    fn trace(
+        &self,
+        ray: ViewRay,
+        alpha: f32,
+        frame: Option<&Frame<'_>>,
+    ) -> Option<(&PickItem, Option<&PickItem>)> {
         let (first, last) = self.bounds?.hit(ray)?;
         let a = cell(ray.get_point(first));
         let b = cell(ray.get_point(last));
@@ -257,6 +279,7 @@ impl PickGrid {
         let max = a.max(b);
         let mut nearest = None;
         let mut gate = None;
+        let mut body = None;
         let mut ground = None;
         for z in min.y..=max.y {
             for (_, indices) in self.buckets.range((z, min.x)..=(z, max.x)) {
@@ -268,16 +291,24 @@ impl PickGrid {
                         continue;
                     };
                     if item.arcade {
-                        // Resolve terrain once only for rays entering a gallery.
-                        let at = *ground.get_or_insert_with(|| {
-                            let view = self.street_view.as_ref()?.upgrade()?;
-                            Frame::new(&view, &super::BattlefieldContext::default())
-                                .terrain_hit(ray)
-                        });
+                        let at =
+                            *ground.get_or_insert_with(|| frame.and_then(|f| f.terrain_hit(ray)));
                         let Some(contact) = arcade::contact(bounds, ray, at) else {
                             continue;
                         };
                         distance = contact;
+                    }
+                    // Ignore grazing box corners. Prefer the torso nearest the
+                    // cursor when two units overlap in the angled projection.
+                    if item.shape.kind == EntityKind::Unit {
+                        let centre = (bounds.min + bounds.max) * 0.5;
+                        let radius = (bounds.max.x - centre.x).min(0.25);
+                        let offset = (centre - ray.origin).cross(ray.direction);
+                        let miss = offset.length_squared();
+                        let candidate = (miss, distance, item.id, index);
+                        if miss <= radius * radius && body.is_none_or(|prior| candidate < prior) {
+                            body = Some(candidate);
+                        }
                     }
                     let hit = if item.shape.gate {
                         &mut gate
@@ -292,47 +323,21 @@ impl PickGrid {
             }
         }
         // A wide gate under a unit does not steal the click from the unit.
-        let (_, id, index) = nearest.or(gate)?;
-        let hit = &self.items[index];
-        if hit.arcade {
-            let lot = hit.bounds(hit.previous.lerp(hit.current, alpha));
-            if let Some(traveller) = self.traveller(lot, ray, alpha) {
-                return Some(traveller);
-            }
+        let (_, _, index) = nearest.or(gate)?;
+        let target = &self.items[index];
+        let body = body.map(|(_, _, _, i)| &self.items[i]);
+        // Near a portal the cursor can be on a cart while the continuation
+        // of the ray meets the ground beyond the lot.
+        if target.arcade
+            && let Some(unit) = body
+            && arcade::passage(
+                target.bounds(target.previous.lerp(target.current, alpha)),
+                unit.previous.lerp(unit.current, alpha),
+            )
+        {
+            return Some((unit, body));
         }
-        Some(id)
-    }
-
-    // An angled ray can meet the upper floor before it meets the cart and
-    // land beyond the road. Revisit just the few buckets inside this hall;
-    // nothing behind a solid building is eligible for this exception.
-    fn traveller(&self, lot: Bounds, ray: ViewRay, alpha: f32) -> Option<u32> {
-        let (lo, hi) = (cell(lot.min), cell(lot.max));
-        let mut best = None;
-        for z in lo.y..=hi.y {
-            for (_, occupants) in self.buckets.range((z, lo.x)..=(z, hi.x)) {
-                for &index in occupants {
-                    let actor = &self.items[index];
-                    if actor.shape.kind != EntityKind::Unit {
-                        continue;
-                    }
-                    let feet = actor.previous.lerp(actor.current, alpha);
-                    if !arcade::passage(lot, feet) {
-                        continue;
-                    }
-                    let bounds = actor.bounds(feet);
-                    let centre = (bounds.min + bounds.max) * 0.5;
-                    let depth = (centre - ray.origin).dot(ray.direction);
-                    let miss = ray.get_point(depth).distance_squared(centre);
-                    let reach = (bounds.max.x - feet.x).min(0.25);
-                    let candidate = (miss, depth, actor.id);
-                    if depth >= 0. && miss <= reach * reach && best.is_none_or(|b| candidate < b) {
-                        best = Some(candidate);
-                    }
-                }
-            }
-        }
-        best.map(|(_, _, id)| id)
+        Some((target, body))
     }
 }
 

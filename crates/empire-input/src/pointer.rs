@@ -17,6 +17,7 @@ pub(super) struct Pointer {
     cursor: Option<Vec2>,
     left_down: Option<Vec2>,
     left_up: Option<Vec2>,
+    right_up: Option<Vec2>,
 }
 
 impl Pointer {
@@ -29,6 +30,7 @@ impl Pointer {
     ) {
         self.left_down = None;
         self.left_up = None;
+        self.right_up = None;
         for event in events {
             match event {
                 WindowEvent::CursorMoved(e) if Some(e.window) == window => {
@@ -37,6 +39,13 @@ impl Pointer {
                 WindowEvent::CursorLeft(e) if Some(e.window) == window => self.cursor = None,
                 WindowEvent::WindowFocused(e) if Some(e.window) == window && !e.focused => {
                     self.clear();
+                }
+                WindowEvent::MouseButtonInput(e)
+                    if Some(e.window) == window
+                        && e.button == MouseButton::Right
+                        && e.state == ButtonState::Released =>
+                {
+                    self.right_up = self.cursor;
                 }
                 WindowEvent::MouseButtonInput(e)
                     if Some(e.window) == window && e.button == MouseButton::Left =>
@@ -49,6 +58,18 @@ impl Pointer {
                 }
                 _ => {}
             }
+        }
+    }
+
+    // A release followed by CursorLeft in the same update is still a valid
+    // command. Leaving before release (or losing focus) records no endpoint.
+    pub fn released_at(&self, buttons: &ButtonInput<MouseButton>) -> Option<Vec2> {
+        if buttons.just_released(MouseButton::Right) {
+            self.right_up
+        } else if buttons.just_released(MouseButton::Left) {
+            self.left_up
+        } else {
+            None
         }
     }
 
@@ -90,11 +111,20 @@ pub(super) fn handle(
     buttons: &ButtonInput<MouseButton>,
     screen: Vec2,
 ) {
-    let ray = view.ray(screen);
-    input.hovered = ray.and_then(|ray| input.pick_grid.cast(ray, view.sample.alpha));
-    let ground = view.ground(screen);
     let frame = &view.frame;
-    let ship_or_actor = input.hovered.and_then(|id| frame.by_id(id));
+    let hit = view
+        .ray(screen)
+        .and_then(|ray| input.pick_grid.pick(ray, view.sample.alpha, frame));
+    let target = hit.map(|h| h.target);
+    // The highlight previews left selection; the action cursor previews right click.
+    input.hovered =
+        if input.target_order == TargetOrder::Context && input.placement.request.is_none() {
+            hit.map(|h| h.selection)
+        } else {
+            target
+        };
+    let ground = view.ground(screen);
+    let ship_or_actor = target.and_then(|id| frame.by_id(id));
     input.formation_line = None;
 
     if buttons.just_pressed(MouseButton::Middle) {
@@ -115,7 +145,7 @@ pub(super) fn handle(
     }
 
     if buttons.just_pressed(MouseButton::Right) {
-        begin_right(input, selection, view, screen, ground);
+        begin_right(input, selection, view, screen, ground, target);
         input.pointer.primary = None;
         input.marquee = None;
     }
@@ -287,7 +317,8 @@ fn pick_at(
         input.hovered
     } else {
         view.ray(point)
-            .and_then(|ray| input.pick_grid.cast(ray, view.sample.alpha))
+            .and_then(|ray| input.pick_grid.pick(ray, view.sample.alpha, &view.frame))
+            .map(|hit| hit.selection)
     }
 }
 
@@ -297,6 +328,7 @@ fn begin_right(
     view: &InputView<'_>,
     screen: Vec2,
     ground: Option<Vec3>,
+    hit: Option<u32>,
 ) {
     let frame = &view.frame;
     let attack = input.target_order == TargetOrder::AttackMove;
@@ -322,7 +354,7 @@ fn begin_right(
         start: screen,
         last: screen,
         ground,
-        hit: input.hovered,
+        hit,
         shift: view.modifiers.shift,
         cancelled,
         moved: false,

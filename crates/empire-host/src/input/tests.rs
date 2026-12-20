@@ -41,7 +41,11 @@ fn marquee_benchmark_on_published_fake_units() {
                 &sample,
                 &projection,
                 projection.viewport,
-                Modifiers::default(),
+                // Measure the full roster, not just the military subset.
+                Modifiers {
+                    ctrl: true,
+                    ..Default::default()
+                },
             );
             if round >= 20 {
                 samples.push(start.elapsed());
@@ -93,6 +97,45 @@ fn entity(id: u32, owner_id: i32, model_index: u32, x: i32, y: i32) -> EntityVie
         facing_milli_deg: 0,
         ..EntityView::default()
     }
+}
+
+#[test]
+fn a_fight_across_a_work_site_does_not_conscript_the_workers() {
+    let current = Arc::new(WorldView {
+        model_ids: vec!["villager".into(), "spearman".into()].into(),
+        entities: vec![
+            entity(1, 1, 0, -500, 0),
+            entity(2, 1, 1, 500, 0),
+            entity(3, 2, 1, -500, 0),
+        ],
+        ..WorldView::default()
+    });
+    let sample = ViewSample {
+        previous: current.clone(),
+        current,
+        alpha: 1.0,
+    };
+    let context = BattlefieldContext::default();
+    let frame = Frame::new(&sample.current, &context);
+    let full = ScreenRect::from_corners(Vec2::ZERO, Vec2::splat(100.));
+    let workers = ScreenRect::from_corners(Vec2::ZERO, Vec2::new(49., 100.));
+    let projection = ScreenProjection::new(glam::Mat4::IDENTITY, full);
+    let drag = |rect, ctrl, alt| {
+        let mut selection = Selection::default();
+        let keys = Modifiers {
+            ctrl,
+            alt,
+            ..Default::default()
+        };
+        selection.marquee(&frame, &sample, &projection, rect, keys);
+        selection.ids
+    };
+    assert_eq!(drag(full, false, false), [2].into());
+    assert_eq!(drag(full, false, true), [1].into());
+    assert_eq!(drag(full, true, false), [1, 2].into());
+    assert_eq!(drag(full, true, true), [2].into());
+    assert_eq!(drag(workers, false, false), [1].into());
+    assert!(drag(workers, true, true).is_empty());
 }
 
 #[test]
@@ -158,6 +201,99 @@ fn picking_follows_interpolation_and_preserves_unit_priority_over_a_gate() {
     let ray = ViewRay::new(Vec3::new(5.0, 10.0, 5.0), Vec3::NEG_Y);
     assert_eq!(grid.cast(ray, 0.5), Some(1));
     assert_eq!(grid.cast(ray, 1.0), Some(2));
+}
+
+#[test]
+fn angled_pick_selects_the_worker_in_a_one_tile_lane_but_still_deposits_at_the_granary() {
+    let current = Arc::new(WorldView {
+        entities: vec![
+            entity(1, 1, 0, 5_500, 6_000),
+            entity(2, 1, 0, 5_720, 6_520),
+            entity(3, 1, 1, 4_000, 6_000),
+            entity(4, 1, 1, 7_000, 6_000),
+            entity(5, 2, 0, 5_500, 5_280),
+            entity(6, 1, 0, 8_500, 6_000),
+            entity(7, 2, 1, 10_000, 6_000),
+        ],
+        ..WorldView::default()
+    });
+    let sample = ViewSample {
+        previous: current.clone(),
+        current,
+        alpha: 1.0,
+    };
+    let mut context = BattlefieldContext::default();
+    context.set_definitions(
+        [
+            def("worker", "unit", &["villager"], json!({})),
+            def(
+                "granary",
+                "building",
+                &[],
+                json!({
+                    "footprint":{"shape":"grid","tilesX":2,"tilesY":2,"passabilityMask":1},
+                    "dropOffResources":["food"]
+                }),
+            ),
+        ],
+        [],
+    );
+    context.publish_snapshot(
+        serde_json::from_value(json!({
+            "tick":0, "stateHash":0, "mapWidth":12, "mapHeight":10, "viewerPlayerId":1,
+            "players":[], "projectiles":[], "fogGrid":{}, "events":[], "entities":[
+                entity_state(1,1,"worker","unit",100,json!({"carryType":"food","carryAmount":5})),
+                entity_state(2,1,"worker","unit",100,json!({})),
+                entity_state(3,1,"granary","building",100,json!({})),
+                entity_state(4,1,"granary","building",100,json!({})),
+                entity_state(5,2,"worker","unit",100,json!({})),
+                entity_state(6,1,"worker","unit",100,json!({})),
+                entity_state(7,2,"granary","building",100,json!({})),
+            ]
+        }))
+        .expect("wire snapshot"),
+    );
+    let frame = Frame::new(&sample.current, &context);
+    let mut grid = PickGrid::default();
+    grid.rebuild(&sample, |e| Some(frame.entity(e).shape()));
+    let ray = |x, z| {
+        ViewRay::new(
+            Vec3::new(x, 0.475, z) + Vec3::splat(10.),
+            -Vec3::ONE.normalize(),
+        )
+    };
+    let pick = |x, z| grid.pick(ray(x, z), sample.alpha, &frame).expect("hit");
+    let hit = pick(5.5, 6.0);
+    assert_eq!((hit.selection, hit.target), (1, 4));
+    assert_eq!(grid.cast(ray(5.5, 6.0), sample.alpha), Some(4));
+    assert_eq!(pick(5.72, 6.52).selection, 2);
+    assert_eq!(pick(5.32, 6.18).selection, 4); // grazing the worker's box
+    assert_eq!(pick(7.0, 6.0).selection, 4);
+    assert_eq!(pick(5.5, 5.28).selection, 4); // other player's unit
+    assert_eq!(pick(8.5, 6.0).selection, 7); // other player's granary
+    assert!(grid.pick(ray(1.0, 1.0), sample.alpha, &frame).is_none());
+
+    let worker = [frame.by_id(1).expect("worker")];
+    let target = frame.by_id(hit.target);
+    let ground = || Some(Vec2i { x: 5025, y: 5525 });
+    assert_eq!(
+        cursor(
+            &frame,
+            &worker,
+            target,
+            ground(),
+            TargetOrder::Context,
+            false
+        ),
+        BattlefieldCursor::Deposit
+    );
+    assert!(matches!(
+        &context_orders(&frame, &worker, target, ground(), false)[..],
+        [SimCommand::Gather {
+            resource_entity_id: 4,
+            ..
+        }]
+    ));
 }
 
 fn def(id: &str, kind: &str, tags: &[&str], attach: Value) -> EntityDef {

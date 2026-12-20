@@ -111,7 +111,7 @@ impl Plugin for InputPlugin {
 pub struct BattlefieldFocus {
     pub keyboard: bool,
     pub pointer: bool,
-    /// A sheet (menu, help, archive) covers the battlefield: only `Esc` gets through, to close it.
+    /// A sheet (menu, help, archive) covers the battlefield: only dismissal shortcuts get through.
     pub modal: bool,
     /// A non-modal HUD layer should consume Cancel before a battlefield order or selection.
     pub dismiss_layer: bool,
@@ -371,10 +371,16 @@ fn read_battlefield(
             actor.live().then(|| actor.shape())
         });
         if new_view {
+            // Pause, speed and notices can replace only the current view.
+            // A load replaces both views, even when restoring the same tick.
             if input
                 .sample_identity
                 .as_ref()
-                .is_some_and(|(_, _, tick)| *tick >= sample.current.tick)
+                .is_some_and(|(previous, _, tick)| {
+                    *tick > sample.current.tick
+                        || (*tick == sample.current.tick
+                            && previous.as_ptr() != Arc::as_ptr(&sample.previous))
+                })
             {
                 *state.selection = Selection::default();
                 input.wall_crews.clear();
@@ -464,7 +470,7 @@ fn read_battlefield(
                     )
                 })
         };
-        pan_camera(input, view.pose, keys + edges, device.time.delta_secs());
+        pan_camera(input, &view, keys + edges, device.time.delta_secs());
     }
     if window_focused && !device.focus.pointer && !device.focus.modal {
         // Use the native release/drag sample for picking, too. Winit's last cursor may
@@ -477,6 +483,7 @@ fn read_battlefield(
         if let Some(point) = cursor.filter(|&point| projection.viewport.contains(point)) {
             input.camera_motion.zoom.request(wheel_steps, Some(point));
         }
+        let cursor = cursor.or_else(|| input.pointer.released_at(&device.buttons));
         if let Some(point) = cursor {
             if projection.viewport.contains(point) || input.pointer.active() {
                 pointer::handle(
@@ -510,14 +517,14 @@ fn edge_pan_axes(cursor: Vec2, size: Vec2) -> Vec2 {
     Vec2::new(edge(cursor.x, size.x), edge(cursor.y, size.y))
 }
 
-fn pan_camera(input: &mut BattlefieldInput, pose: &GlobalTransform, axes: Vec2, dt: f32) {
+fn pan_camera(input: &mut BattlefieldInput, view: &InputView<'_>, axes: Vec2, dt: f32) {
     if axes != Vec2::ZERO {
         let axes = axes.clamp(-Vec2::ONE, Vec2::ONE);
-        let forward = *pose.forward();
-        let right = *pose.right();
+        let forward = *view.pose.forward();
+        let right = *view.pose.right();
         let pan = Vec3::new(right.x, 0.0, right.z).normalize_or_zero() * axes.x
             - Vec3::new(forward.x, 0.0, forward.z).normalize_or_zero() * axes.y;
-        input.camera_motion.translate += pan.normalize_or_zero() * 24.0 * dt;
+        input.camera_motion.translate += pan.normalize_or_zero() * zoom::pan_speed(view.camera) * dt;
     }
 }
 

@@ -14,7 +14,6 @@ use super::actor::ActorState;
 use super::picking::ViewRay;
 
 /// Session data for the local seat. A real session publishes only the viewer's visible snapshot.
-#[derive(Default)]
 pub struct BattlefieldContext {
     pub local_player_id: Option<i32>,
     pub read_only: bool,
@@ -24,6 +23,23 @@ pub struct BattlefieldContext {
     definitions: BTreeMap<String, EntityDef>,
     civilizations: BTreeMap<String, CivilizationDef>,
     snapshot: Option<RenderSnapshot>,
+}
+
+impl Default for BattlefieldContext {
+    fn default() -> Self {
+        Self {
+            local_player_id: None,
+            read_only: false,
+            // A box over a town often crosses work sites. Match the normal
+            // military priority instead of marching the haulers into battle.
+            prefer_military: true,
+            prefer_formation_drag: false,
+            map: None,
+            definitions: BTreeMap::new(),
+            civilizations: BTreeMap::new(),
+            snapshot: None,
+        }
+    }
 }
 
 impl BattlefieldContext {

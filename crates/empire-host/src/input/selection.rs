@@ -206,6 +206,9 @@ impl Selection {
         } else if modifiers.alt && boxed.iter().any(|actor| actor.tags("villager")) {
             boxed.retain(|actor| actor.tags("villager"));
         } else if !modifiers.alt
+            // Ctrl-drag explicitly takes the whole group (e.g. an escort
+            // and its builders). Shift still adds to the current selection.
+            && !modifiers.ctrl
             && frame.context.prefer_military
             && boxed.iter().any(|actor| actor.tags("military"))
         {

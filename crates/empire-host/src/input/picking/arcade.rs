@@ -128,9 +128,7 @@ mod tests {
             };
             let frame = Frame::new(&sample.current, &context);
             let mut grid = PickGrid::default();
-            let readers = Arc::strong_count(&sample.current);
             grid.rebuild(&sample, |e| Some(frame.entity(e).shape()));
-            assert_eq!(Arc::strong_count(&sample.current), readers);
             (sample, grid)
         };
         let scene = |def: &str, look, cart| scene_at(def, look, cart, None);
@@ -142,9 +140,10 @@ mod tests {
                 model: [4, 3],
             };
             let look = court(true);
-            let (_lot_view, grid) = scene("market", look, None);
+            let (sample, grid) = scene("market", look, None);
+            let frame = Frame::new(&sample.current, &context);
             let floor = through(root, along + across + Vec3::Y);
-            assert_eq!(grid.cast(floor, 1.), None);
+            assert!(grid.pick(floor, 1., &frame).is_none());
             assert_eq!(grid.cast(through(root, Vec3::Y), 1.), None);
             assert_eq!(grid.cast(through(root + along * 1.75, Vec3::Y), 1.), None);
             assert_eq!(grid.cast(through(root + Vec3::Y, along), 1.), None);
@@ -175,9 +174,11 @@ mod tests {
             let (_view, raised) = scene_at("market", look, None, Some(800));
             assert_eq!(raised.cast(high, 1.), Some(1));
             let cart = root - along * 1.25;
-            let (_traffic, grid) = scene("market", look, Some(cart));
+            let (sample, grid) = scene("market", look, Some(cart));
+            let frame = Frame::new(&sample.current, &context);
             let torso = through(cart + Vec3::Y * 0.475, along + Vec3::Y);
-            assert_eq!(grid.cast(torso, 1.), Some(2));
+            let pick = grid.pick(torso, 1., &frame).unwrap();
+            assert_eq!((pick.selection, pick.target), (2, 2));
             assert_eq!(
                 scene("barracks", court(false), None).1.cast(floor, 1.),
                 Some(1)

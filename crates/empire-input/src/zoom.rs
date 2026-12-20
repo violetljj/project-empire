@@ -2,10 +2,18 @@ use bevy::{camera::ScalingMode, prelude::*};
 
 use super::{picking::plane_hit, view_ray};
 
-const MIN_HEIGHT: f32 = 16.0;
+// Inspect the shop floor or pull back to see the whole valley.
+const MIN_HEIGHT: f32 = 8.0;
 const MAX_HEIGHT: f32 = 64.0;
 const WHEEL_FACTOR: f32 = 0.88;
 const RESPONSE: f32 = 12.0;
+
+/// Orthographic y-scale = 2 / visible height. At street level, scale
+/// keyboard and edge travel by the view, not by the speed of a dragged map.
+pub(super) fn pan_speed(camera: &Camera) -> f32 {
+    let height = 2.0 / camera.clip_from_view().y_axis.y.abs();
+    (height * 1.15).min(24.0)
+}
 
 #[derive(Default)]
 pub(super) struct Zoom {
@@ -54,6 +62,19 @@ mod tests {
             },
             _ => panic!("expected orthographic projection"),
         }
+    }
+
+    #[test]
+    fn fine_panning_at_street_level_does_not_slow_strategic_travel() {
+        let mut p = projection();
+        assert_eq!(pan_speed(&camera(&mut p)), 24.);
+        let Projection::Orthographic(o) = &mut p else {
+            unreachable!()
+        };
+        o.scaling_mode = ScalingMode::FixedVertical {
+            viewport_height: MIN_HEIGHT,
+        };
+        assert!((pan_speed(&camera(&mut p)) - 9.2).abs() < 0.001);
     }
 
     #[test]

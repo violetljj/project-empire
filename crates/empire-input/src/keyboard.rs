@@ -13,16 +13,19 @@ use super::{
     picking::positions,
 };
 
-/// With a sheet open over the battlefield, `Esc` asks the page to close the topmost sheet and every
-/// other battlefield key is held back: no camera, no orders, no deletes (audit 4 P1-6).
+/// A modal may be dismissed via Esc or the help binding. No gameplay bindings
+/// (including purchases, deletes and camera movement) reach the battlefield.
 pub(super) fn handle_modal(view: &InputView<'_>, device: &DeviceInput<'_>, ui: &mut MessageWriter<Ui>) {
-    let cancel = device
-        .bindings
-        .0
-        .iter()
-        .any(|binding| binding.action == S::Cancel && binding.matches(&device.keys, view.modifiers));
-    if cancel {
-        ui.write(Ui::Menu);
+    for binding in &device.bindings.0 {
+        let action = match binding.action {
+            S::Cancel => Ui::Menu,
+            S::Ui(Ui::Help) => Ui::Help,
+            _ => continue,
+        };
+        if binding.matches(&device.keys, view.modifiers) {
+            ui.write(action);
+            break;
+        }
     }
 }
 

@@ -162,6 +162,19 @@ fn unselected_house_plan_is_built_by_residents_in_city_life() {
     assert_eq!(catalogue(&empty), catalogue(&card(&[find("villager")])));
     assert_eq!(catalogue(&empty), catalogue(&card(&[find("town_center")])));
 
+    // An empty selection, a worker and the town centre all show the same city strip.
+    for selection in [vec![], vec![find("town_center")], vec![find("villager")]] {
+        let hud = card(&selection);
+        for (key, id) in [("Z", "house"), ("X", "farm"), ("C", "granary")] {
+            let available = hud.payload().actions.iter().any(|a| a.id == format!("build/{id}") && a.enabled);
+            match hud.resolve_hotkey(key) {
+                Some(HudAction::Build(actual)) if available => assert_eq!(actual, id),
+                None if !available => {}
+                _ => panic!("city key {key} must not change with selection {selection:?}"),
+            }
+        }
+    }
+
     let request = DesktopHudActionRequest {
         action_id: "build/house".into(),
         slot: None,
@@ -171,6 +184,8 @@ fn unselected_house_plan_is_built_by_residents_in_city_life() {
     Arc::make_mut(poor_view.player_view.as_mut().unwrap()).resources.wood = 0;
     let poor = HudState::for_frame(&poor_view, &[], None).unwrap();
     assert!(poor.payload().actions.iter().any(|a| a.id == "build/house" && !a.enabled));
+    assert!(matches!(empty.resolve_hotkey("Z"), Some(HudAction::Build(id)) if id == "house"));
+    assert!(poor.resolve_hotkey("Z").is_none());
     let Some(HudAction::Build(def)) = empty.resolve(&request, &mut CancelGate::default()) else {
         panic!("unselected house action must be affordable");
     };
