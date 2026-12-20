@@ -33,6 +33,8 @@ pub struct LanStatus {
     pub your_seat: i32,
     pub connected: bool,
     pub issue: Option<String>,
+    #[serde(skip)]
+    pub live: session::LiveStatus,
 }
 
 impl LanStatus {
@@ -43,6 +45,7 @@ impl LanStatus {
             your_seat: client.your_seat()?,
             connected: client.connected(),
             issue: None,
+            live: session::LiveStatus::default(),
         })
     }
 
@@ -98,7 +101,8 @@ impl SharedLanStatus {
 
     fn update(&self, client: &LockstepClient, issue: Option<String>) {
         let mut status = self.0.write().unwrap_or_else(PoisonError::into_inner);
-        if let Some(next) = LanStatus::from_client(client) {
+        if let Some(mut next) = LanStatus::from_client(client) {
+            next.live = std::mem::take(&mut status.live);
             *status = next;
         } else {
             status.connected = false;
@@ -186,9 +190,32 @@ impl LanLobby {
             .map_err(io::Error::other)
     }
 
-    pub fn join(&mut self, room: String, name: String, seat: i32) -> io::Result<()> {
+    /// With no explicit seat let the relay choose from the current roster atomically.
+    pub fn join(
+        &mut self,
+        room: String,
+        name: String,
+        seat: impl Into<Option<i32>>,
+    ) -> io::Result<()> {
         self.io
-            .block_on(self.client.join_room_at(room, name, Some(seat)))
+            .block_on(self.client.join_room_at(room, name, seat.into()))
+            .map_err(io::Error::other)
+    }
+
+    /// Edits are requests, not local mutations. The authoritative room state arrives via poll.
+    pub fn edit(&mut self, change: ClientNetMessage) -> io::Result<()> {
+        if !matches!(
+            change,
+            ClientNetMessage::UpdateSeat { ready: None, .. }
+                | ClientNetMessage::UpdateRoomConfig { .. }
+        ) {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "expected a lobby seat or rules change",
+            ));
+        }
+        self.io
+            .block_on(self.client.send_control(&change))
             .map_err(io::Error::other)
     }
 

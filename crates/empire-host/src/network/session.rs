@@ -1,11 +1,12 @@
 use std::{
+    collections::VecDeque,
     io,
-    sync::{Arc, mpsc::Receiver},
-    time::Duration,
+    sync::{Arc, PoisonError, mpsc::Receiver},
+    time::{Duration, Instant},
 };
 
-use empire_contracts::generated::{ClientNetMessage, ServerNetMessage};
-use empire_net::{ClientEvent, LockstepClient};
+use empire_contracts::generated::{ClientNetMessage, LockstepTurnBundle, ServerNetMessage};
+use empire_net::{ClientEvent, LockstepClient, NetError};
 use tokio::runtime::Runtime;
 
 use crate::{
@@ -15,6 +16,102 @@ use crate::{
 };
 
 use super::{LanStatus, SharedLanStatus, simulation::LanSimulation};
+
+/// Presentation only. Never include reconnect tokens, transport errors or
+/// commands from another empire in the WebView message.
+#[derive(Clone, Debug, Default, PartialEq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LiveStatus {
+    rtt_ms: Option<u32>,
+    retry: Option<usize>,
+    replay: Option<[u32; 2]>,
+    failure: Option<&'static str>,
+    desync_tick: Option<u32>,
+    orders: VecDeque<SharedOrder>,
+    #[serde(skip)]
+    until: Option<Instant>,
+}
+
+#[derive(Clone, Debug, PartialEq, serde::Serialize)]
+struct SharedOrder {
+    tick: u32,
+    by: String,
+    kind: &'static str,
+    count: u32,
+}
+
+impl LiveStatus {
+    pub fn remaining_seconds(&self) -> Option<u64> {
+        self.until.map(|until| {
+            let remaining = until.saturating_duration_since(Instant::now());
+            remaining.as_secs() + u64::from(remaining.subsec_nanos() != 0)
+        })
+    }
+
+    fn record(&mut self, seat: i32, bundle: &LockstepTurnBundle) {
+        for entry in &bundle.commands {
+            let Some(id) = &entry.client_id else { continue };
+            if entry.command.player_id() != seat {
+                continue;
+            }
+            let kind = entry.command.wire_type();
+            if let Some(last) = self.orders.back_mut()
+                && last.tick == bundle.start_tick
+                && &last.by == id
+                && last.kind == kind
+            {
+                last.count += 1;
+                continue;
+            }
+            if self.orders.len() == 6 {
+                self.orders.pop_front();
+            }
+            self.orders.push_back(SharedOrder {
+                tick: bundle.start_tick,
+                by: id.clone(),
+                kind,
+                count: 1,
+            });
+        }
+    }
+}
+
+impl SharedLanStatus {
+    pub(crate) fn online(&self) -> bool {
+        self.0
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .connected
+    }
+
+    fn change(&self, update: impl FnOnce(&mut LanStatus)) {
+        let mut status = self.0.write().unwrap_or_else(PoisonError::into_inner);
+        update(&mut status);
+    }
+
+    pub(super) fn progress(&self, completed: u32, total: Option<u32>) {
+        self.change(|status| {
+            if let Some(target) = total {
+                status.live.replay = Some([0, target]);
+            } else if let Some([done, _]) = &mut status.live.replay {
+                *done = completed;
+            }
+        });
+    }
+}
+
+fn disconnect_message(error: &NetError) -> &'static str {
+    match error {
+        NetError::Rejected { code, .. } if code == "match_ended" => "对局已经结束",
+        NetError::Rejected { code, .. } if code == "room_not_found" => "房间已关闭",
+        NetError::Rejected { code, .. } if code == "invalid_token" => "该席位已释放",
+        NetError::Rejected { code, .. } if code == "kicked" => "已离开该席位",
+        NetError::Rejected { code, .. } if code == "version_mismatch" => "游戏版本不一致",
+        NetError::Rejected { .. } => "中继拒绝重连",
+        NetError::Protocol(_) | NetError::Json(_) | NetError::Sink(_) => "无法恢复对局数据",
+        _ => "无法重新连接中继",
+    }
+}
 
 pub(super) struct LanSession {
     io: Runtime,
@@ -51,7 +148,7 @@ impl LanSession {
             initial,
             Some(status.clone()),
             move |channels| {
-                simulation.attach(channels.views, channels.emit);
+                simulation.attach(channels.views, channels.emit, status.clone());
                 Self {
                     io,
                     client,
@@ -136,26 +233,68 @@ impl LanSession {
 
     fn event(&mut self, event: ClientEvent) {
         match event {
-            ClientEvent::ReconnectScheduled { attempt, cause, .. } => {
+            ClientEvent::ReconnectScheduled {
+                attempt,
+                delay,
+                cause,
+            } => {
                 tracing::warn!(attempt, %cause, "Reconnecting to LAN match");
-                self.status.update(&self.client, Some(cause.to_string()));
+                self.status.change(|status| {
+                    // Keep the established seat and identity while a new socket
+                    // still has its temporary pre-reclaim client ID.
+                    status.connected = false;
+                    status.issue = Some(cause.to_string());
+                    status.live.retry = Some(attempt);
+                    status.live.until = Some(Instant::now() + delay);
+                    status.live.rtt_ms = None;
+                    status.live.replay = None;
+                });
                 self.update_clock();
             }
             ClientEvent::Message(message) => match *message {
-                ServerNetMessage::ReconnectSnapshot { .. } => {
+                ServerNetMessage::ReconnectSnapshot { room, .. } => {
                     self.finished = false;
                     self.status.update(&self.client, None);
+                    self.status.change(|status| {
+                        status.live.retry = None;
+                        status.live.replay = None;
+                        status.live.orders.clear();
+                        status.live.until = deadline(room.pause_remaining_ms);
+                    });
                     self.update_clock();
                     self.simulation.caught_up();
                 }
-                ServerNetMessage::RoomState { .. } | ServerNetMessage::MatchControl { .. } => {
+                ServerNetMessage::RoomState { .. } => {
                     self.status.update(&self.client, None);
                     self.update_clock();
                 }
+                ServerNetMessage::MatchControl {
+                    pause_remaining_ms, ..
+                } => {
+                    self.status.update(&self.client, None);
+                    // Repeated roster/latency updates can carry an old remaining
+                    // time; only a new match control starts a new deadline.
+                    self.status
+                        .change(|status| status.live.until = deadline(pause_remaining_ms));
+                    self.update_clock();
+                }
+                ServerNetMessage::Pong { .. } => {
+                    self.status
+                        .change(|status| status.live.rtt_ms = self.client.last_rtt_ms());
+                }
+                ServerNetMessage::TurnBundle { bundle }
+                    if !bundle.commands.is_empty()
+                        && self.client.room().is_some_and(|r| r.config.allow_co_rule) =>
+                {
+                    self.status
+                        .change(|status| status.live.record(status.your_seat, &bundle));
+                }
                 ServerNetMessage::DesyncDetected { tick, hashes } => {
                     tracing::error!(tick, ?hashes, "LAN simulation diverged");
-                    self.status
-                        .update(&self.client, Some(format!("第 {tick} 刻联机校验不一致")));
+                    self.status.change(|status| {
+                        status.issue = Some(format!("第 {tick} 刻联机校验不一致"));
+                        status.live.desync_tick.get_or_insert(tick);
+                    });
                 }
                 ServerNetMessage::Error { code, message } => {
                     tracing::warn!(%code, %message, "Relay rejected LAN request")
@@ -183,7 +322,15 @@ impl SessionDriver for LanSession {
                 Ok(None) => {}
                 Err(error) => {
                     tracing::error!(%error, "LAN session disconnected");
-                    self.status.update(&self.client, Some(error.to_string()));
+                    self.status.change(|status| {
+                        status.connected = false;
+                        status.issue = Some(error.to_string());
+                        status.live.failure = Some(disconnect_message(&error));
+                        status.live.retry = None;
+                        status.live.replay = None;
+                        status.live.until = None;
+                        status.live.rtt_ms = None;
+                    });
                     self.update_clock();
                     // Keep the last view and the replay available after the transport gives up.
                     while let Ok(request) = inbox.recv() {
@@ -203,5 +350,52 @@ impl SessionDriver for LanSession {
             }
         }
         self.io.block_on(self.client.close());
+    }
+}
+
+fn deadline(ms: Option<i32>) -> Option<Instant> {
+    ms.map(|ms| Instant::now() + Duration::from_millis(ms.max(0) as u64))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use empire_contracts::generated::{LockstepCommand, SimCommand};
+
+    #[test]
+    fn order_markers_only_disclose_our_seat_and_never_include_targets() {
+        let order = |player_id, author: Option<&str>| LockstepCommand {
+            client_id: author.map(String::from),
+            command: SimCommand::Stop {
+                player_id,
+                queued: None,
+                entity_ids: vec![41],
+            },
+        };
+        let mut live = LiveStatus::default();
+        let mut turn = LockstepTurnBundle {
+            turn: 2,
+            start_tick: 6,
+            ticks: Some(3),
+            commands: vec![
+                order(0, Some("a")),
+                order(0, Some("a")),
+                order(1, Some("enemy")),
+                order(0, None),
+                order(0, Some("b")),
+            ],
+        };
+        live.record(0, &turn);
+        assert_eq!(live.orders.len(), 2);
+        assert_eq!(live.orders[0].count, 2);
+        assert_eq!(live.orders[1].by, "b");
+        let wire = serde_json::to_string(&live).unwrap();
+        assert!(!wire.contains("enemy") && !wire.contains("41"));
+        for tick in 7..55 {
+            turn.start_tick = tick;
+            live.record(0, &turn);
+        }
+        assert_eq!(live.orders.len(), 6);
+        assert_eq!(live.orders[5].tick, 54);
     }
 }

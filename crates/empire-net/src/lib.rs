@@ -55,6 +55,10 @@ pub trait TurnSink {
     /// Commands belong to the first tick of each turn, in relay order.
     fn step(&mut self, tick: u32, commands: &[SimCommand]) -> Result<u32, Self::Error>;
 
+    /// Called once before replaying a reconnect snapshot. Report progress via
+    /// `committed`, not wall time: the cost of a turn varies over the match.
+    fn restoring(&mut self, _total_turns: u32) {}
+
     /// Invoked after every accepted bundle, including history during reconnect.
     fn committed(&mut self, _bundle: &LockstepTurnBundle) {}
 }

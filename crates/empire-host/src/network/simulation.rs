@@ -17,7 +17,7 @@ use crate::{
     view::ViewWriter,
 };
 
-use super::{LanReplay, opening};
+use super::{LanReplay, SharedLanStatus, opening};
 
 pub(super) struct LanSimulation {
     registry: &'static [u8],
@@ -36,6 +36,7 @@ struct Match {
 }
 
 struct Output {
+    status: SharedLanStatus,
     views: ViewWriter,
     subscriber: Option<SyncSender<Arc<WorldView>>>,
     emit: EventWriter,
@@ -90,8 +91,9 @@ impl LanSimulation {
         ))
     }
 
-    pub(super) fn attach(&mut self, views: ViewWriter, emit: EventWriter) {
+    pub(super) fn attach(&mut self, views: ViewWriter, emit: EventWriter, status: SharedLanStatus) {
         self.output = Some(Output {
+            status,
             views,
             subscriber: None,
             emit,
@@ -246,10 +248,21 @@ impl TurnSink for LanSimulation {
         Ok(game.hash)
     }
 
+    fn restoring(&mut self, total: u32) {
+        if let Some(output) = &self.output {
+            output.status.progress(0, Some(total));
+        }
+    }
+
     fn committed(&mut self, bundle: &LockstepTurnBundle) {
         if let Some(game) = &mut self.game {
             game.turns.push(bundle.clone());
             game.turn_hashes.push(game.hash);
+        }
+        if self.restoring
+            && let Some(output) = &self.output
+        {
+            output.status.progress(bundle.turn + 1, None);
         }
     }
 }

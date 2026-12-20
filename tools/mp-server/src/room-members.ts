@@ -8,14 +8,21 @@ export type Player = { id: string; seat: NetSeatState; name: string; ready: bool
 export type Room = {
   state: NetRoomState;
   simulationBuild: string;
+  desktop: boolean;
   players: Map<string, Player>;
   match?: RoomLockstep;
   hashes: Map<number, { values: Map<string, number>; warned: boolean }>;
   emptyDeadline?: NodeJS.Timeout;
+  lastLatencyAt?: number;
 };
 
 export function onlinePlayers(room: Room): Player[] {
   return [...room.players.values()].filter(player => player.session).sort((a, b) => a.seat.seatIndex - b.seat.seatIndex);
+}
+
+function seatLatency(members: Player[]): number | undefined {
+  const maximum = Math.max(-1, ...members.map(player => player.rttMs ?? -1));
+  return maximum < 0 ? undefined : maximum;
 }
 
 export function refreshSeat(room: Room, seat: NetSeatState): void {
@@ -30,8 +37,8 @@ export function refreshSeat(room: Room, seat: NetSeatState): void {
   seat.ready = room.state.config.allowCoRule
     ? seat.connected && online.every(player => player.ready || player.id === room.state.hostClientId)
     : !!primary?.ready;
-  const rtt = Math.max(-1, ...online.map(player => player.rttMs ?? -1));
-  if (rtt < 0) delete seat.rttMs;
+  const rtt = seatLatency(online);
+  if (rtt === undefined) delete seat.rttMs;
   else seat.rttMs = rtt;
   if (room.state.config.allowCoRule) {
     seat.coRulers = players.map(player => player.id);
@@ -63,10 +70,31 @@ export function publishSeats(room: Room, type: 'room_state' | 'match_started' = 
   for (const seat of room.state.seats) refreshSeat(room, seat);
   const state = structuredClone(room.state);
   for (const player of onlinePlayers(room)) {
-    const yourClientId = room.state.config.allowCoRule ? player.id : undefined;
+    const yourClientId = room.desktop || room.state.config.allowCoRule ? player.id : undefined;
     player.session?.send({ type, room: state, yourSeatIndex: player.seat.seatIndex, yourClientId, reconnectToken: player.token,
       ...(type === 'match_started' && { initialSeats: room.match!.initialSeats }) });
   }
+}
+
+// Only heartbeats drive these updates. No extra room timers and no per-frame roster traffic.
+export function recordLatency(room: Room, player: Player, rtt: number): void {
+  const band = (ms: number) => ms > 220 ? 2 : ms > 120 ? 1 : 0;
+  const previous = player.rttMs;
+  if (room.state.phase === 'lobby') {
+    if (previous !== undefined && band(previous) === band(rtt) && Math.abs(previous - rtt) < 20) return;
+    player.rttMs = rtt;
+    publishSeats(room);
+    return;
+  }
+  player.rttMs = rtt;
+  if (!room.desktop || room.state.phase !== 'playing') return;
+  const now = performance.now();
+  if (now - (room.lastLatencyAt ?? -Infinity) < 3_000) return;
+  const online = onlinePlayers(room);
+  if (!room.state.seats.some(seat => seat.rttMs !== seatLatency(online.filter(peer => peer.seat === seat)))) return;
+  room.lastLatencyAt = now;
+  room.match?.refreshPauseRemaining();
+  publishSeats(room);
 }
 
 export function resetGuestReadiness(room: Room): void {

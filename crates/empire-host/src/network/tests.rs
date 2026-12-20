@@ -1,4 +1,7 @@
-//! Run the ignored socket tests with a local `pnpm mp:server` and a dedicated relay proxy.
+//! `node tools/lan-check/cli.mjs` runs real clients against a disposable loopback relay.
+
+mod delegation;
+mod teams;
 
 use std::{
     env, fs, io,
@@ -8,17 +11,13 @@ use std::{
     time::{Duration, Instant},
 };
 
-use empire_contracts::generated::{
-    ClientNetMessage, DesktopDelegation, NetSeatOccupant, SIM_TPS, SimCommand,
-    SimCommandSetDelegationModule, Vec2i,
-};
+use empire_contracts::generated::{NetSeatOccupant, SIM_TPS, SimCommand, Vec2i};
 use serde_json::json;
 
 use super::{LanLobby, LanReplay, LobbyUpdate};
 use crate::{
     battlefield::{BattlefieldMap, OpeningEntity},
     blackwood::TEST_REGISTRY,
-    hud::HudState,
     runtime::HostRuntime,
 };
 
@@ -26,6 +25,7 @@ fn env_value(name: &str, default: &str) -> String {
     env::var(name).unwrap_or_else(|_| default.into())
 }
 
+#[track_caller]
 fn wait(timeout: Duration, mut sample: impl FnMut() -> bool) {
     let deadline = Instant::now() + timeout;
     while !sample() {
@@ -49,17 +49,21 @@ fn lobby_event(lobby: &mut LanLobby, started: bool) {
     }
 }
 
-fn co_rule(
-    a: &str,
-    b: &str,
-    turn_ticks: Option<u32>,
-    start_paused: bool,
-) -> (HostRuntime, HostRuntime, BattlefieldMap) {
+#[derive(PartialEq)]
+enum Shared {
+    Default,
+    Deputy,
+    Conflict,
+}
+
+fn co_rule(a: &str, b: &str, mode: Shared) -> (HostRuntime, HostRuntime, BattlefieldMap) {
     let mut a = LanLobby::connect(a.into(), TEST_REGISTRY).unwrap();
     let mut b = LanLobby::connect(b.into(), TEST_REGISTRY).unwrap();
     let config = serde_json::from_value(json!({
         "templateId": "blackwood_pass", "mapSize": 88, "seed": 1000, "allowCoRule": true,
-        "turnTicks": turn_ticks, "adaptiveSync": turn_ticks.is_none(),
+        "allowAutopilot": mode == Shared::Deputy,
+        "turnTicks": if mode == Shared::Conflict { 10 } else { 3 },
+        "adaptiveSync": mode != Shared::Conflict,
     }))
     .unwrap();
     a.create("A".into(), 2, 0, config).unwrap();
@@ -79,16 +83,25 @@ fn co_rule(
                 == 2
     });
     a.start().unwrap();
-    if start_paused {
-        // The pause follows start on the same connection, before either client pumps its turns.
-        a.io.block_on(
-            a.client
-                .send_control(&ClientNetMessage::SetMatchPause { paused: true }),
-        )
-        .unwrap();
-    }
     lobby_event(&mut a, true);
     lobby_event(&mut b, true);
+    assert_eq!(
+        a.status().unwrap().room.config.allow_autopilot,
+        mode == Shared::Deputy
+    );
+    if mode == Shared::Conflict {
+        // Both peers have processed match_started, neither has yet pumped the
+        // bootstrap turns. A pause round-trip can instead race a first submission.
+        let (_, map) = a.simulation.opening().unwrap();
+        let unit = scout(&map);
+        let [x, y, _] = unit.position;
+        for (lobby, dx) in [(&mut a, -2_200), (&mut b, 2_200)] {
+            lobby
+                .client
+                .queue_command(move_to(unit, Vec2i { x: x + dx, y }))
+                .unwrap();
+        }
+    }
     let (a, map) = a.launch().unwrap();
     let (b, _) = b.launch().unwrap();
     assert_eq!(a.lan_status().unwrap().your_seat, 0);
@@ -105,8 +118,16 @@ fn tape(host: &HostRuntime) -> LanReplay {
         .unwrap()
 }
 
+fn live(host: &HostRuntime) -> serde_json::Value {
+    serde_json::to_value(host.lan_status().unwrap().live).unwrap()
+}
+
 fn compare(a: &LanReplay, b: &LanReplay) -> usize {
     let len = a.lockstep_turns.len().min(b.lockstep_turns.len());
+    assert_ne!(
+        len, 0,
+        "neither an empty replay nor an absent peer proves lockstep"
+    );
     assert_eq!(a.lockstep_turns.len(), a.turn_hashes.len());
     assert_eq!(b.lockstep_turns.len(), b.turn_hashes.len());
     for turn in 0..len {
@@ -139,7 +160,7 @@ fn scout(map: &BattlefieldMap) -> &OpeningEntity {
 
 fn move_to(unit: &OpeningEntity, target: Vec2i) -> SimCommand {
     SimCommand::Move {
-        player_id: 0,
+        player_id: unit.owner_id,
         queued: None,
         entity_ids: vec![unit.id],
         target,
@@ -150,103 +171,10 @@ fn move_to(unit: &OpeningEntity, target: Vec2i) -> SimCommand {
 }
 
 #[test]
-#[ignore = "requires the LAN relay on the configured loopback port"]
-fn shared_military_delegation() {
-    let endpoint = env_value("EMPIRE_257_RELAY", "ws://127.0.0.1:8787/");
-    let (a, b, _) = co_rule(&endpoint, &endpoint, None, false);
-    let delegation = |host: &HostRuntime| {
-        let frame = host.sample_view().current;
-        HudState::for_frame(&frame, &[], None)
-            .expect("local seat HUD")
-            .payload()
-            .delegation
-            .clone()
-            .expect("desktop rules active")
-    };
-    let military = |enabled| DesktopDelegation {
-        military: enabled,
-        economy: false,
-        diplomacy: false,
-    };
-    assert_eq!(delegation(&a), military(false));
-    assert_eq!(delegation(&b), military(false));
-    let toggle = |delegated| SimCommand::SetDelegation {
-        player_id: 0,
-        queued: None,
-        module: SimCommandSetDelegationModule::Military,
-        delegated,
-    };
-    a.submit(toggle(true)).unwrap();
-    wait(Duration::from_secs(8), || {
-        delegation(&a) == military(true) && delegation(&b) == military(true)
-    });
-    b.submit(toggle(false)).unwrap();
-    wait(Duration::from_secs(8), || {
-        delegation(&a) == military(false) && delegation(&b) == military(false)
-    });
-    let returned = b
-        .sample_view()
-        .current
-        .tick
-        .max(a.sample_view().current.tick);
-    wait(Duration::from_secs(8), || {
-        a.sample_view()
-            .current
-            .tick
-            .min(b.sample_view().current.tick)
-            >= returned + 32
-    });
-
-    let (left, right) = (tape(&a), tape(&b));
-    let turns = compare(&left, &right);
-    let authors: Vec<_> = left
-        .lockstep_turns
-        .iter()
-        .flat_map(|turn| &turn.commands)
-        .filter_map(|order| order.client_id.clone())
-        .collect();
-    assert_eq!(
-        authors,
-        [a.lan_status().unwrap().you, b.lan_status().unwrap().you]
-    );
-    let seat_orders: Vec<_> = left
-        .replay
-        .command_log
-        .iter()
-        .flat_map(|batch| {
-            batch
-                .commands
-                .iter()
-                .filter(|command| command.player_id() == 0)
-                .map(|command| (batch.tick, command))
-        })
-        .collect();
-    assert!(seat_orders.iter().any(|(_, command)| matches!(
-        command,
-        SimCommand::Guard { .. }
-            | SimCommand::Move { .. }
-            | SimCommand::AttackMove { .. }
-            | SimCommand::AttackTarget { .. }
-    )));
-    assert!(
-        seat_orders
-            .iter()
-            .any(|(_, command)| matches!(command, SimCommand::Stop { .. }))
-    );
-    assert!(
-        seat_orders.iter().all(|(tick, _)| *tick < returned),
-        "no seat orders after the handback"
-    );
-    println!(
-        "TASK257 PASS delegation both HUDs toggled, standing orders released by tick {returned}, {turns} matching turns"
-    );
-}
-
-#[test]
 #[ignore = "two real LAN host sessions for twenty simulated minutes"]
 fn blackwood_20_minutes() -> io::Result<()> {
     let endpoint = env_value("EMPIRE_257_RELAY", "ws://127.0.0.1:8787/");
-    let (a, b, map) = co_rule(&endpoint, &endpoint, None, false);
+    let (a, b, map) = co_rule(&endpoint, &endpoint, Shared::Default);
     let unit = scout(&map);
     let [x, y, _] = unit.position;
     let target_tick = SIM_TPS * 60 * 20;
@@ -311,7 +239,7 @@ fn blackwood_20_minutes() -> io::Result<()> {
 fn reconnect_one_co_ruler() -> io::Result<()> {
     let endpoint = env_value("EMPIRE_257_RELAY", "ws://127.0.0.1:8787/");
     let proxy = env_value("EMPIRE_257_CUT_PROXY", "ws://127.0.0.1:8788/");
-    let (a, b, map) = co_rule(&endpoint, &proxy, None, false);
+    let (a, b, map) = co_rule(&endpoint, &proxy, Shared::Default);
     let member = b.lan_status().unwrap().you;
     wait(Duration::from_secs(15), || {
         b.sample_view().current.tick >= 90
@@ -326,6 +254,7 @@ fn reconnect_one_co_ruler() -> io::Result<()> {
             .members
             .iter()
             .any(|peer| peer.client_id == member && !peer.online)
+            && live(&b)["retry"].is_number()
     });
     let unit = scout(&map);
     a.submit(move_to(
@@ -351,6 +280,12 @@ fn reconnect_one_co_ruler() -> io::Result<()> {
     });
     assert!(started.elapsed() < Duration::from_secs(30));
     assert_eq!(b.lan_status().unwrap().you, member);
+    assert!(live(&b)["retry"].is_null());
+    assert_eq!(
+        live(&b)["orders"],
+        json!([]),
+        "do not re-announce historical orders"
+    );
     let (left, right) = (tape(&a), tape(&b));
     let turns = compare(&left, &right);
     assert!(
@@ -380,15 +315,9 @@ fn reconnect_one_co_ruler() -> io::Result<()> {
 #[ignore = "requires a bidirectional 200ms +/-100ms jitter proxy"]
 fn conflicting_orders_under_jitter() -> io::Result<()> {
     let proxy = env_value("EMPIRE_257_JITTER_PROXY", "ws://127.0.0.1:8789/");
-    let (a, b, map) = co_rule(&proxy, &proxy, Some(10), true);
+    let (a, b, map) = co_rule(&proxy, &proxy, Shared::Conflict);
     let unit = scout(&map);
-    let [x, y, _] = unit.position;
-    wait(Duration::from_secs(10), || {
-        a.sample_view().current.paused && b.sample_view().current.paused
-    });
-    a.submit(move_to(unit, Vec2i { x: x - 2_200, y })).unwrap();
-    b.submit(move_to(unit, Vec2i { x: x + 2_200, y })).unwrap();
-    a.set_paused(false).unwrap();
+    let x = unit.position[0];
     wait(Duration::from_secs(25), || {
         a.sample_view().current.tick >= 80 && b.sample_view().current.tick >= 80
     });
@@ -404,6 +333,15 @@ fn conflicting_orders_under_jitter() -> io::Result<()> {
         .expect("both orders must be included in the same authoritative turn");
     let commands = &bundle.commands;
     assert_ne!(commands[0].client_id, commands[1].client_id);
+    for peer in [&a, &b] {
+        let status = live(peer);
+        assert!(status["rttMs"].is_number());
+        assert_eq!(status["orders"].as_array().unwrap().len(), 2);
+        for (i, command) in commands.iter().enumerate() {
+            assert_eq!(status["orders"][i]["by"], json!(command.client_id));
+            assert_eq!(status["orders"][i]["kind"], "move");
+        }
+    }
     let SimCommand::Move { target, .. } = &commands[1].command else {
         panic!("expected move order");
     };

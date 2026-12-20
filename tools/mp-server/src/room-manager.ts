@@ -8,7 +8,7 @@ import {
 import { BASE_CONTENT_PACK } from '../../../packages/data/src/packs/base/index.js';
 import { RoomLockstep } from './room-lockstep.js';
 import {
-  assignSeat, attach, broadcast, onlinePlayers, publishSeats, refreshSeat, resetGuestReadiness,
+  assignSeat, attach, broadcast, onlinePlayers, publishSeats, recordLatency, refreshSeat, resetGuestReadiness,
   type Player, type Room, type Send, type Session,
 } from './room-members.js';
 
@@ -21,11 +21,22 @@ const maps = new Set(BASE_CONTENT_PACK.mapTemplates.map((template) => template.i
 const skeletons = BASE_CONTENT_PACK.mapSkeletons ?? [];
 
 function validMap(build: string, id: string, seats: number): boolean {
-  return maps.has(id) || (build.startsWith('desktop-') && playableSkeleton(id, seats));
+  if (!build.startsWith('desktop-v1-') && maps.has(id)) return true;
+  return build.startsWith('desktop-') && skeletons.some(map => map.id === id && map.sizes.some(size => size.seats === seats));
 }
 
-function playableSkeleton(id: string, seats: number): boolean {
-  return skeletons.some(map => map.id === id && map.sizes.some(size => size.seats === seats));
+// Match skeleton_match::team_size: one authored cell per side. Only a layout change
+// resets manual team edits; a change to the seed or any other rule must preserve them.
+function desktopLayout(room: Room, resetTeams: boolean): void {
+  if (!room.desktop) return;
+  const { config, seats } = room.state;
+  const map = skeletons.find(map => map.id === config.templateId)!;
+  config.mapSize = map.sizes.find(size => size.seats === seats.length)!.sizeTiles;
+  if (!resetTeams) return;
+  const { kind, order } = map.symmetry;
+  const cells = kind === 'free' ? 1 : kind === 'rotate' ? order : 2;
+  const perTeam = cells === 1 ? 1 : seats.length / cells;
+  for (const seat of seats) seat.team = Math.floor(seat.seatIndex / perTeam);
 }
 
 function error(session: Session, code: string, message: string): void {
@@ -58,6 +69,11 @@ function changeSeat(
   if (message.civId !== undefined && !civIds.includes(message.civId)) {
     return error(member, 'invalid_civ', '文明不存在。');
   }
+  if (room.desktop && message.team !== undefined && message.team >= room.state.seats.length) {
+    return error(member, 'invalid_team', '队伍编号超出当前席位数。');
+  }
+  if (room.desktop && (['civId', 'team', 'aiDifficulty', 'occupant'] as const)
+    .some(key => message[key] !== undefined && message[key] !== target[key])) resetGuestReadiness(room);
   if (message.civId !== undefined) target.civId = message.civId;
   if (message.team !== undefined && target.team !== message.team) {
     target.team = message.team;
@@ -96,6 +112,16 @@ export class RoomManager {
   private readonly rooms = new Map<string, Room>();
 
   constructor(private readonly turnTimeoutMs = 15_000) {}
+
+  /** Public LAN advertisements never contain player or reconnect credentials. */
+  lobbyRooms() {
+    return [...this.rooms.values()].filter(room => room.desktop && room.state.phase === 'lobby').map(room => {
+      const { roomCode, hostClientId, seats, config } = room.state;
+      const host = onlinePlayers(room).find(player => player.id === hostClientId);
+      return { code: roomCode, hostName: host?.name ?? '房主', templateId: config.templateId,
+        seats: seats.length, occupied: seats.filter(seat => seat.occupant !== 'open').length, allowCoRule: config.allowCoRule };
+    });
+  }
 
   connect(send: Send, decode: (text: string) => unknown = JSON.parse) {
     const session: Session = { id: randomUUID(), send, chatTimes: [] };
@@ -151,9 +177,10 @@ export class RoomManager {
     const seats = Array.from({ length: message.seatCount }, (_, index) => openSeat(index));
     const room: Room = {
       state: { roomCode, hostClientId: member.id, phase: 'lobby', seats, config },
-      simulationBuild,
+      simulationBuild, desktop: simulationBuild.startsWith('desktop-v1-'),
       players: new Map(), hashes: new Map(),
     };
+    desktopLayout(room, true);
     this.rooms.set(roomCode, room);
     assignSeat(room, seats[seatIndex]!, member, message.playerName);
     publishSeats(room);
@@ -165,13 +192,19 @@ export class RoomManager {
     if (!room) return error(member, 'room_not_found', '房间不存在。');
     if (message.simulationBuild !== room.simulationBuild) return error(member, 'version_mismatch', '你的模拟版本与房间不一致，请同步游戏版本。');
     if (room.state.phase !== 'lobby') return error(member, 'wrong_phase', '对局已开始。');
-    const seat = message.seatIndex === undefined ? room.state.seats.find(candidate => candidate.occupant === 'open')
+    const seat = message.seatIndex === undefined
+      ? room.state.seats.find(candidate => candidate.occupant === 'open')
+        ?? (room.desktop && room.state.config.allowCoRule
+          ? onlinePlayers(room).find(player => player.id === room.state.hostClientId)?.seat : undefined)
       : room.state.seats[message.seatIndex];
     if (message.seatIndex !== undefined && !seat) return error(member, 'invalid_seat', '席位不存在。');
     if (!seat) return error(member, 'room_full', '房间已满。');
     if (seat.occupant !== 'open' && !(room.state.config.allowCoRule && seat.occupant === 'human')) {
       return error(member, 'seat_occupied', '该席位不可加入。');
     }
+    // The bundle schema reserves 32 batches of up to 256 orders plus relay commands.
+    if (room.players.size >= 32) return error(member, 'room_full', '房间已满。');
+    if (room.desktop) resetGuestReadiness(room);
     assignSeat(room, seat, member, message.playerName);
     publishSeats(room);
   }
@@ -196,7 +229,10 @@ export class RoomManager {
     }
     const takeHost = !onlinePlayers(room).length || player.id === room.state.hostClientId;
     const previousId = player.id;
-    if (!room.state.config.allowCoRule) player.id = member.id;
+    // Desktop commands are attributed even without co-rule. Their author must still be
+    // in the opening roster when clients validate the next live turn or replay history.
+    const keepAuthor = room.desktop || room.state.config.allowCoRule;
+    if (!keepAuthor) player.id = member.id;
     if (takeHost) room.state.hostClientId = player.id;
     clearTimeout(room.emptyDeadline);
     delete player.rttMs;
@@ -206,7 +242,7 @@ export class RoomManager {
       match.reclaim(player, previousId, wasConnected, waitForOpening);
       member.send({ type: 'reconnect_snapshot', room: structuredClone(room.state),
         initialSeats: match.initialSeats, yourSeatIndex: seat.seatIndex, reconnectToken: player.token,
-        yourClientId: room.state.config.allowCoRule ? player.id : undefined,
+        yourClientId: keepAuthor ? player.id : undefined,
         bundles: [...match.bundles], currentTurn: match.nextTurn });
       match.sendOutstandingGrace(member.send);
     }
@@ -247,11 +283,15 @@ export class RoomManager {
         seat.occupant = 'open';
         seat.name = '空位';
       }
+      if (room.desktop) resetGuestReadiness(room);
       publishSeats(room);
     }
   }
 
   private start(room: Room, member: Session): void {
+    if (room.desktop && new Set(room.state.seats.map(seat => seat.team)).size < 2) {
+      return error(member, 'invalid_team', '请至少分成两支队伍再开战。');
+    }
     if (onlinePlayers(room).some(player => player.id !== room.state.hostClientId && !player.ready)) {
       return error(member, 'not_ready', '请等待所有队员重新确认准备。');
     }
@@ -267,8 +307,7 @@ export class RoomManager {
         error(silent, 'turn_timeout', '回合超时，请重新连接房间。');
         this.leave(silent);
       }
-    }, () => publishSeats(room), this.turnTimeoutMs,
-    room.simulationBuild.startsWith('desktop-v1-') && playableSkeleton(room.state.config.templateId, room.state.seats.length));
+    }, () => publishSeats(room), this.turnTimeoutMs, room.desktop);
     room.match = match;
     match.prepareStart();
     publishSeats(room, 'match_started');
@@ -280,12 +319,7 @@ export class RoomManager {
       member.send({ type: 'pong', sentAt: message.sentAt });
       if (member.membership && message.rttMs !== undefined) {
         const { room, player } = member.membership;
-        const previous = player.rttMs;
-        const rtt = message.rttMs;
-        const band = (ms: number) => ms > 220 ? 2 : ms > 120 ? 1 : 0;
-        const changed = previous === undefined || band(previous) !== band(rtt) || Math.abs(previous - rtt) >= 20;
-        if (room.state.phase !== 'lobby' || changed) player.rttMs = rtt;
-        if (room.state.phase === 'lobby' && changed) publishSeats(room);
+        recordLatency(room, player, message.rttMs);
       }
       return;
     }
@@ -350,8 +384,13 @@ export class RoomManager {
       if (!validMap(room.simulationBuild, room.state.config.templateId, message.seatCount)) {
         return error(member, 'invalid_map', '地图不支持所选席位数。');
       }
+      const resized = seats.length !== message.seatCount;
       seats.splice(message.seatCount);
       while (seats.length < message.seatCount) seats.push(openSeat(seats.length));
+      if (room.desktop && resized) {
+        desktopLayout(room, true);
+        resetGuestReadiness(room);
+      }
     } else {
       if (message.config.templateId !== undefined && !validMap(room.simulationBuild, message.config.templateId, room.state.seats.length)) {
         return error(member, 'invalid_map', '地图模板不存在。');
@@ -359,7 +398,9 @@ export class RoomManager {
       if (message.config.allowCoRule === false && onlinePlayers(room).length > room.state.seats.filter(s => s.occupant === 'human').length) {
         return error(member, 'seat_occupied', '同一席位仍有多位玩家。');
       }
+      const newMap = message.config.templateId !== undefined && message.config.templateId !== room.state.config.templateId;
       Object.assign(room.state.config, message.config);
+      desktopLayout(room, newMap);
       resetGuestReadiness(room);
     }
     publishSeats(room);

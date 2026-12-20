@@ -300,6 +300,7 @@ impl LockstepClient {
                         "reconnect snapshot does not cover the current turn",
                     ));
                 }
+                sink.restoring(*current_turn);
                 for (bundle, system_prefix) in bundles.iter().zip(system_prefixes) {
                     window.apply(bundle, system_prefix, sink, false)?;
                 }

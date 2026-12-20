@@ -199,6 +199,12 @@ mod tests {
     use super::*;
 
     #[test]
+    fn wss_can_construct_the_default_client_config() {
+        // Same provider selection as tokio-tungstenite, without contacting the Internet.
+        let _builder = rustls::ClientConfig::builder();
+    }
+
+    #[test]
     fn reads_the_system_command_prefix_outside_the_shared_schema() {
         let wire = r#"{"type":"turn_bundle","bundle":{"turn":1,"startTick":3,"ticks":3,
             "systemCommandCount":1,"commands":[{"type":"toggle_auto_shelter","playerId":0,"enabled":true}]}}"#;

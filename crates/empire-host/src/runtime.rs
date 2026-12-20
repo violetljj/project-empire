@@ -336,6 +336,21 @@ impl HostRuntime {
     }
 
     fn send(&self, request: Request) -> Result<(), HostStopped> {
+        // A reconnect may spend seconds replaying history inside a single pump.
+        // Do not enqueue input against the stale view for execution after recovery.
+        if let Some(status) = &self.lan
+            && matches!(
+                request,
+                Request::Command(_)
+                    | Request::Pause(_)
+                    | Request::TogglePause
+                    | Request::Speed(_)
+                    | Request::AdjustSpeed(_)
+            )
+            && !status.online()
+        {
+            return Err(HostStopped);
+        }
         self.requests.send(request).map_err(|_| HostStopped)
     }
 }
