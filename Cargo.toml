@@ -11,22 +11,46 @@ edition = "2024"
 publish = false
 
 [workspace.dependencies]
-bevy = "0.20"
+# Windows desktop uses our own orders/hit testing and a WebView2 HUD. Keep
+# Bevy's image UI for the anchored survey caption, not the widget stack,
+# stock font, gamepad or mesh/sprite picking backends.
+bevy = { version = "0.20", default-features = false, features = [
+    "std", "multi_threaded", "bevy_winit", "custom_cursor", "x11", "wayland",
+    "3d_bevy_render", "scene", "audio", "ui_bevy_render", "ui_picking",
+] }
 
+# Windows bevy_dylib has a 65,535 export limit. Level 1 for the entire
+# dependency graph produced 193,649 exports; use 2 for runtime libraries.
 [profile.dev]
-opt-level = 1
+opt-level = 2
 # Line tables keep file:line in panics and backtraces. Full debuginfo made every client link write a
 # 0.5 GB PDB (1.6 GB for the Bevy dylib), which dominated incremental builds.
 debug = "line-tables-only"
 
-[profile.dev.package."*"]
-opt-level = 3
-debug = false
+# Assign only debug info via "*": a wildcard opt-level also overrides the
+# cheap host build-script and proc-macro settings below.
+[profile.dev.build-override]
+opt-level = 0
 
-# Load-time texture work (mip chains for glTF images) runs every time the client starts; at level 1
-# it stalls a town's first frames for seconds.
-[profile.dev.package.empire-render]
-opt-level = 3
+[profile.dev.package]
+"*" = { debug = false }
+# Local edits keep their original codegen and backtrace policy.
+empire-contracts = { opt-level = 1 }
+empire-sim = { opt-level = 1 }
+empire-net = { opt-level = 1 }
+empire-host = { opt-level = 1 }
+empire-client-core = { opt-level = 1 }
+empire-client = { opt-level = 1 }
+empire-input = { opt-level = 1 }
+empire-hud = { opt-level = 1 }
+empire-audio = { opt-level = 1 }
+# Hot ECS, transforms and texture conversion retain full optimization.
+bevy_ecs = { opt-level = 3 }
+bevy_transform = { opt-level = 3 }
+glam = { opt-level = 3 }
+image = { opt-level = 3 }
+# Loading a town depends on the CPU glTF mip-chain builder.
+empire-render = { opt-level = 3 }
 
 # Release code generation that keeps the client's development hooks (background window, scenarios,
 # frame sampling), so desktop-probe measures what players get: `--profile profiling`.
