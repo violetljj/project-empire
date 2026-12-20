@@ -195,11 +195,19 @@ def runtime_model_paths(root, mappings):
         if name in catalog:
             model(name)
     for style in styles:
+        # The street layout and a yard's address choose these *after* the
+        # ordinary actor lookup (actors/identity.rs). A compact shop is solid
+        # across the two walkable centre tiles of a through market.
+        for name in (f"v2_market_{style}_through", f"v2_lumber_camp_{style}_v2"):
+            if name in catalog:
+                model(name)
         for hall in ("treasury_vault", "monastery", "guild_hall", "arsenal", "university",
                      "barracks", "stone_gate", "watch_tower", "market", "keep_tower"):
             name = f"v2_{hall}_{style}"
             if name in catalog:
                 model(name)
+    if "v2_market_west_europe_arcade" in catalog:
+        model("v2_market_west_europe_arcade")
     results.add("models/props/prop_waystone_milestone.glb")
     # Bridges can enter in four-map/lobby, via another seeded map, or from an existing map/save.
     results.update(f"models/props/{p}.glb" for p in ("prop_stone_arch_bridge", "prop_bridge_wood", "prop_bamboo_bridge"))
