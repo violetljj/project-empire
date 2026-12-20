@@ -181,6 +181,43 @@ fn idle_neighbours_take_distinct_walks_and_give_way_to_orders_and_work() {
 }
 
 #[test]
+fn a_posted_resident_finishes_a_manual_march_before_returning_to_work() {
+    use crate::nav::MovementSystem;
+    let mut engine = town();
+    engine.add_system(MovementSystem::default());
+    let farm = place(&mut engine, "farm", 8, 8);
+    let worker = place(&mut engine, "villager", 7, 8);
+    engine.step(&[]);
+    let food = engine.world().players[&0].resources.food;
+    let goal = Vec2i { x: 4500, y: 4500 };
+    engine.step(&[SimCommand::Move {
+        player_id: 0,
+        queued: None,
+        entity_ids: vec![worker],
+        target: goal.clone(),
+        formation: None,
+        line_end: None,
+        facing_milli_deg: None,
+    }]);
+    let mut visited = false;
+    for _ in 0..500 {
+        let world = engine.world();
+        let actor = world.entities.get(worker).unwrap();
+        assert_eq!(
+            world.residents.as_ref().unwrap().people[&worker].job,
+            Some(farm)
+        );
+        visited |= (actor.x - goal.x).abs() < 300 && (actor.y - goal.y).abs() < 300;
+        if actor.carry_amount > 0 || world.players[&0].resources.food > food {
+            assert!(visited, "work resumed before the ordered destination");
+            return;
+        }
+        engine.step(&[]);
+    }
+    panic!("worker did not resume the reserved job");
+}
+
+#[test]
 fn a_house_waits_for_food_and_a_full_birth_interval() {
     let mut engine = town();
     let house = place(&mut engine, "house", 6, 6);

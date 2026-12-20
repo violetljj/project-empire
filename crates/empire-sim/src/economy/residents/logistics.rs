@@ -64,6 +64,7 @@ impl Delivery {
         if self.destination.take().is_some()
             && let Some(worker) = world.entities.get_mut(id)
             && worker.action == Action::Moving
+            && worker.march_goal.is_none()
             && worker.garrison_order.is_none()
             && worker.garrisoned_in_id.is_none()
         {

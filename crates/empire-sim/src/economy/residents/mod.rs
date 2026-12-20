@@ -251,8 +251,10 @@ impl Residents {
                 person.state = ResidentState::Drafted;
             } else if sheltering(actor) {
                 person.state = ResidentState::Sheltered;
-            } else if matches!(actor.action, Action::Building | Action::Repairing) {
-                // A player-issued construction order takes precedence until its builder is released.
+            } else if matches!(actor.action, Action::Building | Action::Repairing)
+                || (person.job.is_some() && ordered_elsewhere(actor))
+            {
+                // Reserve the post, but never restart delivery before the player's order finishes.
                 person.state = ResidentState::Working;
                 person.working_elsewhere = true;
                 person.delivery.interrupt(world, id);
@@ -303,6 +305,12 @@ fn alive(entity: &Entity) -> bool {
 
 fn sheltering(entity: &Entity) -> bool {
     entity.garrison_order.is_some() || entity.garrisoned_in_id.is_some()
+}
+
+fn ordered_elsewhere(actor: &Entity) -> bool {
+    // March goals survive arrival for formation facing; only the live route owns movement.
+    (actor.action == Action::Moving && actor.march_goal.is_some() && !actor.waypoints.is_empty())
+        || !actor.command_queue.is_empty()
 }
 
 pub(super) fn step(world: &mut World) {

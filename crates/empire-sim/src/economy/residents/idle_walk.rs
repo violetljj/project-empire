@@ -22,6 +22,7 @@ pub(super) struct Stroll {
 impl Stroll {
     fn owns_route(&self, actor: &Entity) -> bool {
         actor.action == Action::Moving
+            && actor.march_goal.is_none()
             && self.goal.is_some()
             && actor.waypoints.last() == self.goal.as_ref()
     }

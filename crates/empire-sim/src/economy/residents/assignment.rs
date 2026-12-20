@@ -53,7 +53,7 @@ impl Residents {
                         let actor = world.entities.get(id).expect("resident exists");
                         if sheltering(actor)
                             || matches!(actor.action, Action::Building | Action::Repairing)
-                            || !actor.command_queue.is_empty()
+                            || super::ordered_elsewhere(actor)
                             || (person.job.is_none() && !person.stroll.available(actor))
                         {
                             continue;
