@@ -277,8 +277,8 @@
       "civ": "east_asia",
       "loop": true,
       "loopStartSample": 0,
-      "loopEndSample": 5984416,
-      "lufs": -17.9
+      "loopEndSample": 7105920,
+      "lufs": -18
     },
     {
       "id": "east_asia.peace.2",
@@ -287,8 +287,8 @@
       "civ": "east_asia",
       "loop": true,
       "loopStartSample": 0,
-      "loopEndSample": 6236391,
-      "lufs": -17.9
+      "loopEndSample": 7579680,
+      "lufs": -18
     },
     {
       "id": "east_asia.tension.1",
@@ -357,8 +357,8 @@
       "civ": "desert_oasis",
       "loop": true,
       "loopStartSample": 0,
-      "loopEndSample": 5960089,
-      "lufs": -17.9
+      "loopEndSample": 7355362,
+      "lufs": -18
     },
     {
       "id": "desert_oasis.peace.2",
@@ -367,8 +367,8 @@
       "civ": "desert_oasis",
       "loop": true,
       "loopStartSample": 0,
-      "loopEndSample": 6211040,
-      "lufs": -17.9
+      "loopEndSample": 7510176,
+      "lufs": -18
     },
     {
       "id": "desert_oasis.tension.1",
@@ -427,8 +427,8 @@
       "civ": "nordic_viking",
       "loop": true,
       "loopStartSample": 0,
-      "loopEndSample": 6005865,
-      "lufs": -17.9
+      "loopEndSample": 7358174,
+      "lufs": -18
     },
     {
       "id": "nordic_viking.peace.2",
@@ -437,8 +437,8 @@
       "civ": "nordic_viking",
       "loop": true,
       "loopStartSample": 0,
-      "loopEndSample": 6160951,
-      "lufs": -17.9
+      "loopEndSample": 7453440,
+      "lufs": -18
     },
     {
       "id": "nordic_viking.tension.1",
@@ -497,8 +497,8 @@
       "civ": "byzantine_med",
       "loop": true,
       "loopStartSample": 0,
-      "loopEndSample": 6160428,
-      "lufs": -17.9
+      "loopEndSample": 7749120,
+      "lufs": -18
     },
     {
       "id": "byzantine_med.peace.2",
@@ -507,8 +507,8 @@
       "civ": "byzantine_med",
       "loop": true,
       "loopStartSample": 0,
-      "loopEndSample": 6152322,
-      "lufs": -18.0
+      "loopEndSample": 7463650,
+      "lufs": -18
     },
     {
       "id": "byzantine_med.peace.4",
@@ -577,8 +577,8 @@
       "civ": "meso_sun",
       "loop": true,
       "loopStartSample": 0,
-      "loopEndSample": 6082645,
-      "lufs": -18.0
+      "loopEndSample": 7339680,
+      "lufs": -18
     },
     {
       "id": "meso_sun.peace.2",
@@ -587,8 +587,8 @@
       "civ": "meso_sun",
       "loop": true,
       "loopStartSample": 0,
-      "loopEndSample": 6200957,
-      "lufs": -18.0
+      "loopEndSample": 7442750,
+      "lufs": -18
     },
     {
       "id": "meso_sun.tension.1",
@@ -647,8 +647,8 @@
       "civ": "ironforge_guild",
       "loop": true,
       "loopStartSample": 0,
-      "loopEndSample": 5941973,
-      "lufs": -18.0
+      "loopEndSample": 7181534,
+      "lufs": -18
     },
     {
       "id": "ironforge_guild.peace.2",
@@ -657,8 +657,8 @@
       "civ": "ironforge_guild",
       "loop": true,
       "loopStartSample": 0,
-      "loopEndSample": 6192161,
-      "lufs": -18.0
+      "loopEndSample": 7407168,
+      "lufs": -18
     },
     {
       "id": "ironforge_guild.peace.4",
