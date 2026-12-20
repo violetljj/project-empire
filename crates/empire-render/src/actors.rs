@@ -699,6 +699,7 @@ fn sync_actors(
                 let half = court.as_ref().map_or(e.radius_milli as f32 / 1000., |c| c.half.max_element());
                 // Inside a closed stand a tree stands as its card-reduced model, when it has one.
                 let interior = canopy.as_ref().is_some_and(|c| c.is_interior(e.id));
+                let scale = scale * canopy.as_ref().map_or(1., |c| c.growth(e.id));
                 let lod = interior.then(|| canopy::interior_model(&path)).filter(|lod| v2_exists(lod));
                 // The model is a child, so a building can rise out of the ground under fixed marks.
                 let shown = lod.unwrap_or_else(|| path.clone());

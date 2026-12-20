@@ -14,10 +14,14 @@ fn plant(pos: vec4<f32>, base: vec3<f32>, h: f32, bits: u32) -> vec4<f32> {
     let edge_x = drop(bits, i);
     let edge_z = drop(bits, j + 2u);
     let corner = drop(bits, 4u + i + j * 2u);
-    // Same diagonal as the half-tile terrain mesh ([a,c,b], [b,c,d]).
-    // The longest oak roots may reach just beyond the first half-cell.
+    // Same diagonal as ground_mesh ([a,c,b], [b,c,d]). An oak buttress
+    // can cross into the next triangle pair. Restart the diagonal there
+    // while carrying the slope from the preceding half-tile.
     let uv = abs(d) * 2.0;
-    let t = select(min(uv.x, uv.y), max(uv.x + uv.y - 1.0, 0.0), i == j);
+    let cell = floor(uv);
+    let f = uv - cell;
+    let t = cell.x * uv.y + cell.y * f.x
+        + select(min(f.x, f.y), max(f.x + f.y - 1.0, 0.0), i == j);
     let depth = max(0.0, dot(vec2<f32>(edge_x, edge_z), uv) + t * (corner - edge_x - edge_z));
     let pull = depth * (1.0 - smoothstep(0.04, 0.68, h));
     return pos - vec4<f32>(0.0, pull, 0.0, 0.0);

@@ -79,7 +79,7 @@ impl Crown {
             Self::Pine => (Vec3::new(0.31, 0.45, 0.61), Vec3::new(0.74, 0.88, 1.02), 0.53),
             Self::Palm => (Vec3::new(0.39, 0.51, 0.56), Vec3::new(1.14, 1.10, 0.94), 0.49),
             Self::Bamboo => (Vec3::new(0.39, 0.52, 0.63), Vec3::new(1.17, 1.08, 0.91), 0.31),
-            Self::Sakura => (Vec3::new(0.57, 0.44, 0.59), Vec3::new(1.01, 0.97, 1.02), 0.36),
+            Self::Sakura => (Vec3::new(0.37, 0.22, 0.36), Vec3::new(1.03, 0.94, 0.96), 0.46),
         };
         let mut normals = Vec::with_capacity(points.len());
         let mut colours = Vec::with_capacity(points.len());
@@ -102,8 +102,13 @@ impl Crown {
 #[derive(Resource, Default)]
 pub(crate) struct Canopy {
     tiles: BTreeMap<(i32, i32), u32>,
-    standing: BTreeMap<u32, (i32, i32)>,
+    standing: BTreeMap<u32, Tree>,
     interior: BTreeSet<u32>,
+}
+
+struct Tree {
+    at: (i32, i32),
+    growth: f32,
 }
 
 /// On an actor root: its tree stands inside a closed stand and casts no shadow. `model` is the child that
@@ -130,28 +135,55 @@ fn neighbours((x, y): (i32, i32)) -> impl Iterator<Item = (i32, i32)> {
 
 impl Canopy {
     fn from_map(field: &BattlefieldMap) -> Self {
-        if std::env::var("EMPIRE_TREE_SHADOWS").is_ok_and(|v| v == "all") {
-            return Self::default();
-        }
-        Self::from_trees(field.forest_entities.iter().map(|&i| {
+        let mut canopy = Self::from_trees(field.forest_entities.iter().map(|&i| {
             let e = &field.initial_entities[i];
             (tile(&e.position), e.id)
-        }))
+        }));
+        if std::env::var("EMPIRE_TREE_SHADOWS").is_ok_and(|v| v == "all") {
+            canopy.interior.clear();
+        }
+        canopy
     }
 
     fn from_trees(trees: impl Iterator<Item = ((i32, i32), u32)>) -> Self {
-        let mut canopy = Self::default();
-        for (at, id) in trees {
-            canopy.tiles.insert(at, id);
-            canopy.standing.insert(id, at);
+        let tiles: BTreeMap<_, _> = trees.collect();
+        let mut standing = BTreeMap::new();
+        let mut interior = BTreeSet::new();
+        for (&at, &id) in &tiles {
+            let (x, y) = at;
+            let mut adjacent = 0;
+            let mut behind = 0;
+            for n @ (i, j) in neighbours(at) {
+                if tiles.contains_key(&n) {
+                    adjacent += 1;
+                    if i <= x && j <= y {
+                        behind += 1;
+                    }
+                }
+            }
+            if adjacent == 8 {
+                interior.insert(id);
+            }
+            // The camera looks from +X,+Z. Put the young tier on the near
+            // lip of a clearing, so the crowns don't bury the open ground
+            // beyond it. Only the initial trees matter, not what the clearing
+            // contains. Keep the same height through harvest and rediscovery.
+            let growth = if adjacent <= 2 {
+                1.0
+            } else if behind < 3 {
+                0.57 + 0.05 * behind as f32
+            } else if !tiles.contains_key(&(x - 2, y - 2)) {
+                0.71
+            } else {
+                0.84 + 0.09 * (0.69 * x as f32 + 0.43 * y as f32).sin() * (0.51 * y as f32).cos()
+            };
+            standing.insert(id, Tree { at, growth });
         }
-        canopy.interior = canopy
-            .tiles
-            .iter()
-            .filter(|(at, _)| neighbours(**at).all(|n| canopy.tiles.contains_key(&n)))
-            .map(|(_, &id)| id)
-            .collect();
-        canopy
+        Self { tiles, standing, interior }
+    }
+
+    pub(crate) fn growth(&self, id: u32) -> f32 {
+        self.standing.get(&id).map_or(1., |tree| tree.growth)
     }
 
     pub(crate) fn is_interior(&self, id: u32) -> bool {
@@ -160,7 +192,7 @@ impl Canopy {
 
     /// A tree left the world: the interior trees around it now stand on an edge.
     pub(crate) fn fell(&mut self, id: u32) -> Vec<u32> {
-        let Some(at) = self.standing.remove(&id) else { return vec![] };
+        let Some(Tree { at, .. }) = self.standing.remove(&id) else { return vec![] };
         self.tiles.remove(&at);
         self.interior.remove(&id);
         neighbours(at)
@@ -250,6 +282,20 @@ mod tests {
         let canopy = stand();
         let interior: Vec<u32> = canopy.interior.iter().copied().collect();
         assert_eq!(interior, [6, 7, 8, 11, 12, 13, 16, 17, 18]);
+    }
+
+    #[test]
+    fn clearings_show_through_the_fringe_without_resizing_survivors() {
+        let mut grove = stand();
+        let inside = grove.growth(6);
+        assert!(grove.growth(0) < inside && inside < grove.growth(12));
+        assert!(grove.is_interior(6));
+        grove.fell(0);
+        assert!(!grove.is_interior(6));
+        assert_eq!(grove.growth(6), inside);
+        let pair = Canopy::from_trees([((0, 0), 5), ((1, 0), 6)].into_iter());
+        assert_eq!(pair.growth(6), 1.);
+        assert_eq!(pair.growth(42), 1.);
     }
 
     #[test]
