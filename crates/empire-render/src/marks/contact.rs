@@ -8,7 +8,12 @@ use std::sync::LazyLock;
 #[derive(Default, Reflect, GizmoConfigGroup)]
 pub(super) struct Footmarks;
 
-pub(super) fn tint(map: &BattlefieldMap, owner: Option<i32>, count: usize, open: f32) -> Color {
+pub(super) struct Selection {
+    colour: Color,
+    single: bool,
+}
+
+pub(super) fn tint(map: &BattlefieldMap, owner: Option<i32>, count: usize, open: f32) -> Selection {
     use crate::lab::TEAM_COLOURS;
     let seat = map.seats.iter().find(|s| Some(s.player_id) == owner);
     let tint = seat.map_or(WARM, |s| {
@@ -17,9 +22,12 @@ pub(super) fn tint(map: &BattlefieldMap, owner: Option<i32>, count: usize, open:
     let c = tint.to_srgba();
     // Keep the seat hue through the filmic curve. The headroom on acquisition
     // is deliberate: highlights roll off well before display white.
-    let opacity = if count > 5 { 0.92 } else { 0.98 };
-    let channel = |v: f32| (0.22 + v * 1.48 + 0.65 * open) * (1.0 + open);
-    Color::linear_rgba(channel(c.red), channel(c.green), channel(c.blue), opacity)
+    let opacity = if count > 5 { 0.92 } else { 1. };
+    let channel = |v: f32| (0.10 + v.powi(2) * 4.2 + 0.48 * open) * (1.0 + open);
+    Selection {
+        colour: Color::linear_rgba(channel(c.red), channel(c.green), channel(c.blue), opacity),
+        single: count == 1,
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -49,8 +57,14 @@ pub(super) fn ring(
     at: Vec2,
     radius: f32,
     rim: Rim,
-    tint: Color,
+    selection: Selection,
 ) {
+    // A lone rider needs a clear margin outside its hooves even at distance.
+    // Keep a formation's original footprints so adjacent rings stay distinct.
+    let pixel = rim.width / 1.38;
+    let single = selection.single;
+    let radius = if single { (radius * 1.16).max((15. * pixel).min(0.87)) } else { radius };
+    let tint = selection.colour;
     // Use a tangent plane for the small footprint. Four terrain taps, not
     // one per segment. A river bank cannot tip the ring off a bridge deck.
     static RIM: LazyLock<[Vec2; 21]> =
@@ -64,18 +78,31 @@ pub(super) fn ring(
     };
     let tilt = Vec2::new(slope(Vec2::X), slope(Vec2::Y));
     let point = |p: Vec2| base + Vec3::new(p.x * radius, tilt.dot(p), p.y * radius);
-    let outer = 1. + rim.width / radius;
-    ink.linestrip(RIM.iter().map(|&p| point(p * outer)), Color::srgba(0.025, 0.052, 0.081, 0.68));
+    // Separate the edge from bright dirt as well as dark grass. A small inward
+    // stroke gives the single-unit mark more weight without widening every line.
+    let outer = 1. + pixel * if single { 1.9 } else { 1.45 } / radius;
+    let shadow = Color::srgba(0.022, 0.048, 0.092, if single { 0.93 } else { 0.81 });
+    ink.linestrip(RIM.iter().map(|&p| point(p * outer)), shadow);
     ink.linestrip(RIM.iter().copied().map(point), tint);
-    // The five points of this crescent use the same footprint and slope.
-    // Fade the two ends into the depth-tested ring instead of two hard cuts.
+    if single {
+        let inner = 1. - pixel / radius;
+        ink.linestrip(RIM.iter().map(|&p| point(p * inner)), tint);
+    }
+
+    // Keep the front crescent legible through a tree canopy. Only this arc,
+    // never a full X-ray circle, can cross the silhouette of a building.
     let [r, g, b, _] = tint.to_linear().to_f32_array();
-    let light = Color::linear_rgba(r * 1.6, g * 1.8, b * 2., 0.95);
-    let tip = light.with_alpha(0.);
-    let arc = [18, 19, 0, 1, 2].map(|i| point(rim.near.rotate(RIM[i])));
-    glints.line_gradient(arc[0], arc[1], tip, light);
-    glints.linestrip([arc[1], arc[2], arc[3]], light);
-    glints.line_gradient(arc[3], arc[4], light, tip);
+    let lift = if single { 1.35 } else { 0.28 };
+    let light = Color::linear_rgba(r + lift, g + lift, b + lift, 1.);
+    let span = if single { 4 } else { 3 };
+    for (scale, colour) in [(outer, shadow), (1., light)] {
+        let arc = |i: usize| point(rim.near.rotate(RIM[i % 20]) * scale);
+        let tip = colour.with_alpha(0.);
+        let (a, b) = (20 - span, 20 + span);
+        glints.line_gradient(arc(a), arc(a + 1), tip, colour);
+        glints.linestrip((a + 1..b).map(arc), colour);
+        glints.line_gradient(arc(b - 1), arc(b), colour, tip);
+    }
 }
 
 /// Origin, plot radius and flag, in tiles.

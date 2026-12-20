@@ -12,6 +12,7 @@
 mod arcade;
 mod contact;
 mod frontier;
+mod sightline;
 
 use std::f32::consts::{FRAC_PI_2, TAU};
 
@@ -64,6 +65,7 @@ impl Plugin for MarksPlugin {
         if super::scene() != super::Scene::Battlefield {
             return;
         }
+        sightline::install(app);
         app.init_resource::<Marks>()
             .init_gizmo_group::<MarkGizmos>()
             .init_gizmo_group::<contact::Footmarks>()
@@ -168,10 +170,19 @@ fn draw_bars(
             continue;
         }
         let hit = wounds.entry(id).or_insert_with(|| Impact::initial(mark.hp));
-        let at = transform.translation + Vec3::Y * (mark.height * 0.52).min(0.78);
+        let at = transform.translation + Vec3::Y * (mark.height * 0.67).min(1.06);
         hit.observe(mark.hp, mark.hurt_at, at);
         if mark.unit && !mark.building {
-            hit.glints(mark.id, now, |a, b, c, d| contacts.line_gradient(a, b, c, d));
+            hit.glints(mark.id, now, view, |a, b, c, d| {
+                // A moving unit can leave a fleck behind on a newly fogged
+                // tile. Clip both ends against the player's current sight.
+                if sample.as_ref().and_then(|s| s.current.player_view.as_deref()).is_some_and(|v| {
+                    let visible = |p: Vec3| v.is_visible(p.x.floor() as i32, p.z.floor() as i32);
+                    visible(a) && visible(b)
+                }) {
+                    contacts.line_gradient(a, b, c, d);
+                }
+            });
         }
         let focused = marks.selected.binary_search(&mark.id).is_ok() || marks.hovered == Some(mark.id);
         let hp = if marks.demo_hurt && focused { 150 + (mark.id * 211) as i32 % 800 } else { mark.hp };
