@@ -1,6 +1,9 @@
 //! The WebView sends the same LAN requests as the native regression fixture. One worker owns
 //! the socket from connection through launch. Each attempt gets its own channels, so leaving
 //! invalidates every in-flight reply (including an opening) without blocking Bevy on the network.
+mod discovery;
+mod relay;
+
 use std::{
     io,
     sync::{
@@ -18,8 +21,15 @@ use serde_json::{Value, json};
 
 use super::super::{REGISTRY, Session};
 
+type Running = (Session, Option<relay::Relay>);
+
 #[derive(Default)]
-pub(super) struct Lan(Option<Worker>);
+pub(super) struct Lan {
+    worker: Option<Worker>,
+    discovery: Option<JoinHandle<Value>>,
+    // This non-send resource lives through the match, not just the lobby UI.
+    relay: Option<relay::Relay>,
+}
 
 struct Channels {
     requests: Sender<io::Result<Value>>,
@@ -29,14 +39,14 @@ struct Channels {
 struct Worker {
     cancelled: Arc<AtomicBool>,
     web: Option<Channels>,
-    thread: Option<JoinHandle<io::Result<Option<Session>>>>,
+    thread: Option<JoinHandle<io::Result<Option<Running>>>>,
 }
 
 impl Drop for Worker {
     fn drop(&mut self) {
         self.cancelled.store(true, Ordering::Relaxed);
-        // The fixture owns a child process and must reap it. An abandoned web connection
-        // has no subprocess; it ends on the next poll or bounded connect timeout.
+        // The fixture must reap its picker. The web worker releases any owned relay
+        // on its next poll, including when it is cancelled during setup.
         if self.web.is_none()
             && let Some(worker) = self.thread.take()
         {
@@ -48,7 +58,7 @@ impl Drop for Worker {
 impl Worker {
     fn spawn(
         web: Option<Channels>,
-        run: impl FnOnce(&AtomicBool) -> io::Result<Option<Session>> + Send + 'static,
+        run: impl FnOnce(&AtomicBool) -> io::Result<Option<Running>> + Send + 'static,
     ) -> io::Result<Self> {
         let cancelled = Arc::new(AtomicBool::new(false));
         let flag = Arc::clone(&cancelled);
@@ -62,17 +72,39 @@ impl Worker {
         })
     }
 
-    fn web(request: Value) -> io::Result<Self> {
+    fn web(mut request: Value) -> io::Result<Self> {
         let (requests, receive) = mpsc::channel();
         let (send, replies) = mpsc::channel();
-        requests.send(Ok(request)).map_err(io::Error::other)?;
+        let first = requests.clone();
         Self::spawn(Some(Channels { requests, replies }), move |cancelled| {
-            picker(
+            let scope = request["scope"].as_str().unwrap_or("manual").to_owned();
+            let relay = match relay::prepare(&mut request, cancelled, |progress| {
+                let _ = send.send(progress);
+            }) {
+                Ok(relay) => relay,
+                Err(message) => {
+                    let _ = send.send(failure(message, true));
+                    return Ok(None);
+                }
+            };
+            first.send(Ok(request)).map_err(io::Error::other)?;
+            drop(first);
+            let session = picker(
                 &receive,
-                |reply| send.send(reply).map_err(io::Error::other),
+                |mut reply| {
+                    if reply["type"] == "room" {
+                        reply["scope"] = scope.clone().into();
+                        reply["localOwner"] = relay.is_some().into();
+                    }
+                    if let Some(owned) = &relay {
+                        owned.enrich(&mut reply);
+                    }
+                    send.send(reply).map_err(io::Error::other)
+                },
                 false,
                 cancelled,
-            )
+            )?;
+            Ok(session.map(|session| (session, relay)))
         })
     }
 }
@@ -98,30 +130,51 @@ fn rejection(message: &str) -> &str {
 
 impl Lan {
     pub(super) fn fixture(launch: Value) -> io::Result<Self> {
-        Worker::spawn(None, move |flag| super::choose_lan(launch, flag))
-            .map(|worker| Self(Some(worker)))
+        let worker = Worker::spawn(None, move |flag| {
+            Ok(super::choose_lan(launch, flag)?.map(|session| (session, None)))
+        })?;
+        Ok(Self {
+            worker: Some(worker),
+            ..Self::default()
+        })
     }
 
     pub(super) fn active(&self) -> bool {
-        self.0.is_some()
+        self.worker.is_some()
     }
 
     pub(super) fn request(&mut self, request: Value, mailbox: &mut LobbyMailbox) {
-        if self.0.as_ref().is_some_and(|worker| worker.web.is_none()) {
+        if self
+            .worker
+            .as_ref()
+            .is_some_and(|worker| worker.web.is_none())
+        {
             return; // Only the fixture controls its native window.
         }
         match request["action"].as_str() {
+            Some("discover") => {
+                if !self.active() && self.discovery.is_none() {
+                    let public = request["scope"] == "public";
+                    self.discovery = thread::Builder::new()
+                        .name("empire-discovery".into())
+                        .spawn(move || discovery::list(public))
+                        .ok();
+                    if self.discovery.is_none() {
+                        mailbox.reply(discovery::list(true));
+                    }
+                }
+            }
             Some("leave") => {
-                self.0 = None;
+                self.worker = None;
                 mailbox.reply(json!({"type":"left"}));
             }
             Some("create" | "join") if !self.active() => match Worker::web(request) {
-                Ok(worker) => self.0 = Some(worker),
+                Ok(worker) => self.worker = Some(worker),
                 Err(_) => mailbox.reply(failure("无法启动联机，请重试。", true)),
             },
             Some("create" | "join") => mailbox.reply(failure("请先离开当前房间。", false)),
-            Some("start" | "ready") => {
-                let Some(web) = self.0.as_ref().and_then(|worker| worker.web.as_ref()) else {
+            Some("start" | "ready" | "seat" | "rules") => {
+                let Some(web) = self.worker.as_ref().and_then(|worker| worker.web.as_ref()) else {
                     mailbox.reply(failure("请先加入房间。", true));
                     return;
                 };
@@ -134,7 +187,14 @@ impl Lan {
     }
 
     pub(super) fn update(&mut self, mailbox: &mut LobbyMailbox) -> Option<Session> {
-        let worker = self.0.as_mut()?;
+        if self.discovery.as_ref().is_some_and(JoinHandle::is_finished)
+            && let Some(scan) = self.discovery.take()
+            && let Ok(reply) = scan.join()
+            && !self.active()
+        {
+            mailbox.reply(reply);
+        }
+        let worker = self.worker.as_mut()?;
         let done = worker.thread.as_ref()?.is_finished();
         let mut disconnected = false;
         if let Some(web) = &worker.web {
@@ -146,14 +206,18 @@ impl Lan {
         if !done {
             // A failed connect may still be dropping its runtime when the player retries.
             if disconnected {
-                self.0 = None;
+                self.worker = None;
             }
             return None;
         }
         let result = worker.thread.take()?.join();
-        self.0 = None;
+        self.worker = None;
         match result {
-            Ok(Ok(session)) => session,
+            Ok(Ok(Some((session, relay)))) => {
+                self.relay = relay;
+                Some(session)
+            }
+            Ok(Ok(None)) => None,
             _ => {
                 let message = "无法启动联机对局，请重新连接。";
                 mailbox.reply(failure(message, true));
@@ -162,6 +226,20 @@ impl Lan {
             }
         }
     }
+}
+
+fn edit_room(room: &mut LanLobby, request: &Value) -> io::Result<()> {
+    // Whitelist the fields this page may change; in particular, readiness is its own action.
+    let change = if request["action"] == "seat" {
+        json!({
+            "type":"update_seat", "seatIndex":request["seat"], "civId":request["civId"],
+            "team":request["team"], "occupant":request["occupant"],
+            "aiDifficulty":request["aiDifficulty"],
+        })
+    } else {
+        json!({"type":"update_room_config", "config":request["config"]})
+    };
+    room.edit(serde_json::from_value(change)?)
 }
 
 /// Only the fixture needs the final "started" notification. The live HUD navigates
@@ -186,6 +264,7 @@ pub(super) fn picker(
                         let sent = match request["action"].as_str() {
                             Some("ready") => room.set_ready(request["ready"] == true),
                             Some("start") => room.start(),
+                            Some("seat" | "rules") => edit_room(room, &request),
                             _ => return Err(io::Error::other("未知的联机请求")),
                         };
                         if sent.is_err() {
@@ -265,7 +344,8 @@ fn connect(request: &Value, cancelled: &AtomicBool) -> Result<LanLobby, &'static
     };
     let endpoint = field("relay").ok_or("请填写中继地址。")?;
     let player = field("name").ok_or("请填写玩家名。")?.to_owned();
-    let seat = serde_json::from_value(request["seat"].clone()).map_err(|_| "请选择席位。")?;
+    let seat: Option<i32> =
+        serde_json::from_value(request["seat"].clone()).map_err(|_| "请选择席位。")?;
     let open = || {
         let lobby = LanLobby::connect(endpoint.to_owned(), REGISTRY)
             .map_err(|_| "无法连接中继，请检查地址。")?;
@@ -281,7 +361,7 @@ fn connect(request: &Value, cancelled: &AtomicBool) -> Result<LanLobby, &'static
             serde_json::from_value(request["config"].clone()).map_err(|_| "请检查地图设置。")?;
         let mut lobby = open()?;
         lobby
-            .create(player, seats, seat, config)
+            .create(player, seats, seat.unwrap_or(0), config)
             .map_err(|_| "无法创建房间。")?;
         Ok(lobby)
     } else {
@@ -295,33 +375,4 @@ fn connect(request: &Value, cancelled: &AtomicBool) -> Result<LanLobby, &'static
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn invalid_join_can_retry_without_echoing_the_relay() -> io::Result<()> {
-        let (sender, requests) = mpsc::channel();
-        let endpoint = "ws://127.0.0.1/?secret=private";
-        sender
-            .send(Ok(json!({
-                "action":"join", "name":"测试", "seat":1, "relay":endpoint, "code":" "
-            })))
-            .map_err(io::Error::other)?;
-        drop(sender);
-        let mut replies = Vec::new();
-        let session = picker(
-            &requests,
-            |reply| {
-                replies.push(reply);
-                Ok(())
-            },
-            false,
-            &AtomicBool::new(false),
-        )?;
-        assert!(session.is_none());
-        assert_eq!(replies, [failure("请填写房间号。", true)]);
-        assert!(!rejection(endpoint).contains("private"));
-        assert_eq!(rejection("房间不存在。"), "房间不存在。");
-        Ok(())
-    }
-}
+mod tests;

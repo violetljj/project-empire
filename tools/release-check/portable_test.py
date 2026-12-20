@@ -26,18 +26,19 @@ class PortableTest(unittest.TestCase):
                      "c:/assets", "a:b", "HUD/HUD.JS", linked):
             with self.subTest(name=name), self.assertRaises(ValueError):
                 self.check_names([*portable.REQUIRED, name])
-        with self.assertRaisesRegex(ValueError, "hud/index.html"):
-            self.check_names(portable.REQUIRED - {"hud/index.html"})
+        for name in ["hud/index.html", *portable.RELAY_FILES]:
+            with self.subTest(name=name), self.assertRaisesRegex(ValueError, name):
+                self.check_names(portable.REQUIRED - {name})
 
     def test_profile(self):
         profile = Path("scratch/profile").resolve()
-        with patch.dict(os.environ, APPDATA="user", EMPIRE_SAVE_FILE="user",
+        with patch.dict(os.environ, APPDATA="user", EMPIRE_SAVE_FILE="user", NODE_OPTIONS="--require=local",
                         BEVY_ASSET_ROOT="checkout", WEBVIEW2_USER_DATA_FOLDER="user",
                         CARGO_MANIFEST_DIR="checkout", SYSTEMROOT="system"):
             env = portable.environment(profile)
         for name in ("APPDATA", "LOCALAPPDATA", "TEMP", "EMPIRE_WEBVIEW2_DATA_DIR", "USERPROFILE"):
             self.assertTrue(Path(env[name]).is_relative_to(profile))
-        for key in ("BEVY_ASSET_ROOT", "CARGO_MANIFEST_DIR", "EMPIRE_SAVE_FILE", "WEBVIEW2_USER_DATA_FOLDER"):
+        for key in ("BEVY_ASSET_ROOT", "CARGO_MANIFEST_DIR", "EMPIRE_SAVE_FILE", "WEBVIEW2_USER_DATA_FOLDER", "NODE_OPTIONS"):
             self.assertNotIn(key, env)
 
     def test_release_signals_not_debug_ready(self):

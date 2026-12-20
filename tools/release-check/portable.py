@@ -14,10 +14,10 @@ from zipfile import BadZipFile, ZipFile
 
 TOOLS = Path(__file__).resolve().parent.parent
 sys.path[:0] = [str(TOOLS / subdir) for subdir in ("desktop-package", "desktop-probe", "qa-desktop")]
-from package import reject_link
+from package import RELAY_FILES, reject_link
 from case import telemetry
 
-REQUIRED = {"empire-client.exe", "assets/texture-formats.json", "assets/audio/manifest.json",
+REQUIRED = RELAY_FILES | {"empire-client.exe", "assets/texture-formats.json", "assets/audio/manifest.json",
             "assets/audio/music/cues.json", "hud/index.html", "hud/hud.js", "hud/lobby.html",
             "ui/fonts/empire-serif.woff2"}
 RESERVED = re.compile(r"(?:con|prn|aux|nul|com[1-9¹²³]|lpt[1-9¹²³])(?:\.|$)", re.I)
@@ -94,7 +94,7 @@ def environment(profile):
     # Do not inherit source-tree asset resolution, match overrides, a user's
     # WebView session, or Cargo PATH entries that could mask a missing runtime.
     env = {k: v for k, v in os.environ.items()
-           if not k.upper().startswith(("EMPIRE_", "CARGO_", "BEVY_", "WGPU_", "WEBVIEW2_"))}
+           if not k.upper().startswith(("EMPIRE_", "CARGO_", "BEVY_", "WGPU_", "WEBVIEW2_", "NODE_"))}
     system = Path(env["SYSTEMROOT"])
     env.update(PATH=os.pathsep.join(map(str, (system / "System32", system))),
                USERPROFILE=str(profile), HOME=str(profile), HOMEDRIVE=profile.drive,
@@ -148,9 +148,14 @@ def launch(scratch, run):
     for name in ("roaming", "local", "temp", "webview", "cwd"):
         (profile / name).mkdir(parents=True)
     install = scratch / "app"
+    relay = install / "relay"
     log = run / "game.log"
-    start = time.monotonic()
     with log.open("xb") as out:
+        subprocess.run([relay / "node.exe", "--no-global-search-paths", Path(__file__).resolve().with_name("relay-smoke.mjs"),
+                        relay / "server.cjs"], env=environment(profile), cwd=profile / "cwd", timeout=20,
+                       stdout=out, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, check=True,
+                       creationflags=subprocess.CREATE_NO_WINDOW)
+        start = time.monotonic()
         game = subprocess.Popen([install / "empire-client.exe"], cwd=profile / "cwd",
                                 env=environment(profile), stdout=out, stderr=subprocess.STDOUT,
                                 stdin=subprocess.DEVNULL, creationflags=subprocess.CREATE_NO_WINDOW)
@@ -170,6 +175,7 @@ def launch(scratch, run):
                     with (install / "empire-client.exe").open("rb") as exe:
                         digest = hashlib.file_digest(exe, "sha256").hexdigest()
                     receipt = {"pid": game.pid, "assetRoot": str(install / "assets"), "exeSha256": digest,
+                               "loopbackRelay": "host + guest vs 2 AI",
                                "map": "twin_river_crossings", "seed": 1388, "tick": 20, "checkpointHash": checkpoint,
                                "startupMs": startup, "viewport": [frame.width, frame.height]}
                     with (run / "launch.json").open("x", encoding="utf8") as file:

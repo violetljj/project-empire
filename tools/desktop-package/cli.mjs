@@ -25,7 +25,8 @@ async function main() {
   if (process.platform !== 'win32') throw new Error('The desktop release needs Windows x64.');
   const profile = values.bc ? ['--bc'] : [];
   const python = ['-B', join(dirname(entry), 'package.py'), ...profile];
-  const options = { cwd: source, windowsHide: true, stdio: 'inherit', env: { ...process.env, PYTHONUTF8: '1' } };
+  const options = { cwd: source, windowsHide: true, stdio: 'inherit',
+    env: { ...process.env, PYTHONUTF8: '1', EMPIRE_PACKAGE_NODE: process.execPath } };
   if (values['assets-dir'] !== undefined) {
     if (!values.bc || values.check || values['out-dir'] !== undefined || values['build-checkout'] !== undefined) {
       throw new Error('--assets-dir requires --bc and no other options.');

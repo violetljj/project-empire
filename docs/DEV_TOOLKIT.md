@@ -80,6 +80,20 @@ node tools/job-lock/cli.mjs run --name browser-sim-recheck -- pnpm exec vitest r
 - `regiment_clash` 与 `regiment_recovery`：前者展示枪阵迎冲与无掩护弓手承伤，后者在河两岸复现相同的弓手、后置枪阵和轻骑，只在南岸多发一次移动命令（第 86 步，推荐镜头 `EMPIRE_LAB_FOCUS=23.3,25.6`、`EMPIRE_LAB_ZOOM=13.5`）。宿主测试另测第 102 步才撤、无掩护时才撤两组对照。以上场景验证表现和因果，不计入对局胜率。
 - 比较 AI 时，固定地图、难度、版本和种子，每一对都换边。报告不同胜法、席位、未决与首个异常，别拿 8 局冒烟结果当八国平衡。重放用固定指令带查检查点和终局；自主决策换版后胜负改变不等于确定性失败。
 
+### 联机与中继
+
+玩家操作见[和朋友联机](../README.md#和朋友联机)。桌面大厅启动的中继只服务本机房间，不提供静态文件。开发版从仓库运行 `node.exe --import tsx tools/mp-server/src/embedded.ts`；发行版随包携带 `relay/node.exe`、`server.cjs` 及许可。保留整个目录。退出或取消时由 stdin EOF 收尾；房主进程退出不是房主权限转移。
+
+| 方式 | 解析与排查 |
+| --- | --- |
+| 局域网 | UDP 37877 查询，响应只含大厅摘要。客户端按响应源 IPv4 和动态 TCP 端口连接。检查专用网络入站权限、同一子网及无线客户端隔离。只在自己电脑使用 127.0.0.1。 |
+| 临时公网邀请 | 本地中继只监听回环。EM2 通过 [localhost.run](https://localhost.run/docs/security) 匿名 SSH，隔离用户配置和密钥，固定主机公钥；若已有指向回环地址且无凭据的 HTTP 代理（优先 `HTTPS_PROXY`，未设置时查 Windows 已启用的静态代理），仅把该 SSH 连接经它转发。EM1 通过 [Quick Tunnel](https://developers.cloudflare.com/tunnel/get-started/quick-tunnels/)，按需校验并缓存固定版 cloudflared 到 `%LOCALAPPDATA%\ProjectEmpire\relay`，可用 `EMPIRE_CLOUDFLARED` 复用同一校验值的本机文件。两者均仅在房主主动创建时启动。邀请码含访客路径，不能进日志或截图。 |
+| 固定公网服务 | 在单个常驻中继前做 WSS 反向代理并保留 WebSocket Upgrade；同房连接及重连必须回到同一进程。对局在内存中，重启中继不能续局。开发或打包前设 `EMPIRE_PUBLIC_RELAY=wss://你的域名/mp`（或根路径），包内 `relay/public.txt` 仅含公开地址，不放密钥。双方使用同一预设才可只填 6 位码。没有预设则不展示该选项。 |
+
+**复验**：`node tools/lan-check/cli.mjs` 自带编译与模拟队列，实跑黑林 #1000 双端分队、下令与重连、同席冲突、托管并收回。加 `--long` 跑共管 20 分钟。两台电脑分别设置 `EMPIRE_LAN_RELAY` 后各跑同一命令，房主加 `--host`，朋友加 `--join 六位房间码`，比对同 tick 哈希。独立中继用 `pnpm mp:server`，勿把回环测试报成两台电脑。
+
+真实大厅后端（不启窗口）：设置 `EMPIRE_LAN_TEST_LOOPBACK=1`，运行 `node tools/job-lock/cli.mjs run --name lan-room --resource compile -- cargo test -p empire-client --jobs 8 embedded_room_discovery_to_match -- --ignored --nocapture`。公网测试仅在获准对外开放临时测试房时单独运行，把过滤名换成 `temporary_public_invitation_to_match`，并显式设置 `EMPIRE_TEST_TUNNEL=localhost.run` 或 `cloudflare`；不要在日常验证里开启。两项检查都要确认实跑 1 项。
+
 ### Windows 桌面版
 
 从仓库根目录运行。探针只需 Python 3 标准库，直接复用共享的 `target/debug/empire-client.exe`。改过客户端源码时运行一次 `pnpm desktop:build`。

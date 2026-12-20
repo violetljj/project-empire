@@ -27,6 +27,7 @@
     </span>
     <button type="button" class="mode" id="solo" aria-pressed="true">遭遇战</button>
     <button type="button" class="mode" id="lan" aria-pressed="false">局域网</button>
+    <button type="button" class="mode" id="public" aria-pressed="false">公网联机</button>
     <button type="button" id="leave" class="quiet">
       <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5">
         <path d="M14 7V3H4v18h10v-4M9 12h13m-5-5 5 5-5 5"/>
@@ -43,46 +44,82 @@
     <p id="map-question" hidden></p>
     <p id="net-map" hidden></p>
   </section>
+  <section id="rendezvous" hidden>
+    <div class="map-scale"><span class="meridian" aria-hidden="true"></span><span id="net-destination"></span></div>
+    <h1 id="net-title"></h1>
+    <p id="net-caption"></p>
+  </section>
   <div class="atlas" role="radiogroup" aria-label="地图"></div>
 
   <aside class="muster" aria-label="开局设置">
     <div class="sizes" role="radiogroup" aria-label="对战人数"></div>
     <section class="roster" aria-label="席位"></section>
 
-    <section id="network" aria-label="局域网" hidden>
+    <section id="network" aria-label="联机对战" hidden>
       <form id="enlist" novalidate autocomplete="off">
         <div class="net-tabs" role="group" aria-label="联机方式">
           <button type="button" data-network="create" aria-pressed="true">创建房间</button>
           <button type="button" data-network="join" aria-pressed="false">加入房间</button>
         </div>
+        <div class="net-line"><span>连接方式</span><div id="net-routes" role="radiogroup" aria-label="连接方式"></div></div>
+        <div class="net-line" id="net-tunnel" hidden>
+          <span>临时转发</span>
+          <div id="net-providers" role="radiogroup" aria-label="临时转发服务">
+            <button type="button" role="radio" aria-checked="true" data-provider="localhost.run">localhost.run</button>
+            <button type="button" role="radio" aria-checked="false" data-provider="cloudflare" tabindex="-1">Cloudflare</button>
+          </div>
+        </div>
         <label class="net-line"><span>玩家名</span>
           <input id="net-name" type="text" maxlength="24" value="玩家" spellcheck="false" aria-describedby="net-note">
         </label>
-        <label id="admit" class="net-line" hidden><span>房间码</span>
-          <input id="net-code" type="text" maxlength="8" placeholder="6 位房间码" spellcheck="false" aria-describedby="net-note">
-        </label>
+        <div id="admit" hidden>
+          <label class="net-line"><span id="net-code-label">房间码</span>
+            <input id="net-code" type="text" maxlength="256" placeholder="6 位房间码" spellcheck="false" aria-describedby="net-note">
+          </label>
+        </div>
         <div class="net-line"><span>我的席位</span><div id="net-seats" role="radiogroup" aria-label="我的席位"></div></div>
-        <div class="net-line" id="sharing">
-          <span>允许共管</span>
-          <button type="button" class="toggle" role="switch" id="share-rule" aria-label="允许共管" aria-checked="false">
-            <span>多人共用一个席位</span><span class="field-switch" aria-hidden="true"></span>
+        <div id="sharing">
+          <button type="button" class="net-line toggle" role="switch" id="share-rule" aria-label="允许共管" aria-checked="false">
+            <span>允许共管</span><small>多人共用一个席位</small><span class="field-switch" aria-hidden="true"></span>
+          </button>
+          <button type="button" class="net-line toggle" role="switch" id="deputy-rule" aria-label="允许副官" aria-checked="false">
+            <span>允许副官</span><small>可将事务交给电脑</small><span class="field-switch" aria-hidden="true"></span>
           </button>
         </div>
-        <button type="button" id="net-more" class="net-line" aria-controls="net-address" aria-expanded="false">
-          <span>中继地址</span><span id="net-host"></span>
-        </button>
         <div id="net-address" hidden>
-          <input id="net-relay" type="text" aria-label="中继地址" value="ws://127.0.0.1:8787/" spellcheck="false" aria-describedby="net-note">
-          <p>请与房主使用同一个中继服务。</p>
+          <input id="net-relay" type="text" aria-label="自定义中继地址" placeholder="ws:// 或 wss:// 地址" spellcheck="false" aria-describedby="net-note">
+          <p>请与朋友使用同一中继地址。</p>
+        </div>
+        <p id="net-service" hidden></p>
+        <div id="nearby" hidden>
+          <div class="net-line">
+            <span>附近的房间</span>
+            <button type="button" id="net-refresh"><svg aria-hidden="true" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.7" fill="none">
+              <path d="M20 9A8.5 8.5 0 1 0 20 15M20 3V9H14"/>
+            </svg>刷新</button>
+          </div>
+          <p id="net-search" role="status"></p>
+          <div id="net-results"></div>
         </div>
         <button type="submit" hidden></button>
       </form>
       <section id="assembly" aria-label="房间席位" hidden>
         <button id="net-copy" type="button" aria-label="复制房间码">
-          <span>房间码</span><strong id="net-key"></strong>
+          <span id="net-key-label">房间码</span><strong id="net-key"></strong>
           <span id="net-copy-hint" aria-live="polite">复制</span>
         </button>
-        <ol id="net-roll"></ol>
+        <div id="net-contact" hidden>
+          <span id="net-contact-note"></span>
+          <span class="net-select" id="net-interfaces" hidden><select id="net-interface" aria-label="选择本机中继地址"></select></span>
+          <button id="net-address-copy" type="button" hidden>复制地址</button>
+        </div>
+        <input id="net-clipboard" type="text" aria-label="选中后按 Ctrl+C 复制" readonly hidden>
+        <div class="net-tabs" role="group" aria-label="房间设置">
+          <button type="button" aria-controls="net-roll" id="show-seats" aria-pressed="true">席位</button>
+          <button type="button" aria-controls="net-rules" id="show-rules" aria-pressed="false">房规</button>
+        </div>
+        <ol id="net-roll" aria-label="席位配置"></ol>
+        <section id="net-rules" aria-label="房规" hidden></section>
       </section>
       <section id="leave-room" role="alertdialog" aria-labelledby="leave-title" aria-describedby="leave-note" hidden>
         <h2 id="leave-title">离开房间？</h2>

@@ -1,0 +1,63 @@
+/* Stay inside the right wing, even with all five tools and a four-digit RTT. */
+.session-controls:has(#network-chip:not([hidden])) { gap: 6px; }
+#network-chip {
+  position: relative; width: 82px; height: var(--tool); gap: 6px;
+  color: var(--cool); font: 550 var(--fs-md)/1 var(--font-number);
+  font-variant-numeric: tabular-nums; white-space: nowrap;
+}
+#network-chip svg { width: 16px; height: 16px; filter: var(--shadow-icon); }
+#network-chip:is(:hover,:focus-visible,[aria-expanded=true]) { color: var(--gold); }
+#network-chip[aria-expanded=false]:is(:hover,:focus-visible)::after {
+  content: "联机状态"; position: absolute; top: calc(100% + 5px);
+  color: var(--ink); text-shadow: var(--shadow-text); pointer-events: none;
+}
+#network-chip[aria-expanded=true]::after {
+  content: ""; position: absolute; bottom: 1px; inset-inline: 0;
+  height: 1px; background: linear-gradient(90deg, transparent, var(--brass), transparent);
+}
+:is(#network-chip,#network-flash,#network-sheet [data-tone])[data-tone=slow] { color: var(--alert); }
+:is(#network-chip,#network-flash,#network-sheet [data-tone])[data-tone=bad] { color: var(--danger); }
+#deputy-chip[aria-disabled=true] > svg { opacity: .62; }
+
+#network-flash {
+  grid-row: 4; pointer-events: none; position: relative; isolation: isolate;
+  font-size: var(--fs-md); color: var(--cool); text-align: right;
+  line-height: 1.55; overflow-wrap: anywhere; max-width: 100%;
+}
+#network-flash::before {
+  content: ""; position: absolute; z-index: -1; inset: -32px -96px;
+  background: var(--falloff); pointer-events: none;
+}
+#network-sheet .sheet-scroll { padding-block: 12px; }
+#network-sheet ul, #network-sheet ol { margin: 0; padding: 0; list-style: none; }
+.net-line, .net-recent h3 {
+  display: flex; align-items: center; gap: 12px; letter-spacing: .08em;
+  font: 550 var(--fs-lg)/1.5 var(--font-sans);
+}
+.net-line b { letter-spacing: normal; color: var(--cool); }
+.net-line::after, .net-recent h3::after { content: ""; flex: 1; height: 1px; background: var(--rule); }
+.net-summary, .net-legend { color: var(--silver); margin-block: 6px 12px; }
+.net-seats li {
+  display: grid; grid-template-columns: 26px minmax(0, 1fr) auto; align-items: baseline;
+  gap: 10px; padding-block: 11px; background: var(--hairline) top / 100% 1px no-repeat;
+}
+.net-seat { color: var(--seat); font-size: var(--fs-lg); text-align: center; }
+.net-seats li > span { color: var(--muted); }
+.net-member, .net-order { display: flex; align-items: baseline; gap: 12px; }
+.net-member + .net-member { margin-top: 6px; }
+.net-member small { color: var(--gold); font-size: var(--fs-md); white-space: nowrap; }
+.net-member.absent, .net-member.absent small { color: var(--dim); }
+.net-member:first-child:last-child small:empty { display: none; }
+.net-member bdi, .net-order bdi { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.net-legend { padding-top: 13px; background: var(--hairline) top / 100% 1px no-repeat; }
+.net-recent h3 { margin-block: 23px 8px; }
+.net-recent li {
+  display: grid; grid-template-columns: 48px minmax(0, 1fr); gap: 16px;
+  padding-block: 5px; color: var(--silver); align-items: baseline;
+}
+.net-recent li:only-child:not(:has(time)) { display: block; }
+.net-order { justify-content: end; color: var(--ink); }
+.net-order bdi { color: var(--cool); }
+.net-order.self bdi { color: var(--gold); }
+.net-order span { white-space: nowrap; }
+.net-recent .net-order { justify-content: space-between; }

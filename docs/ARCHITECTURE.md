@@ -39,6 +39,10 @@
 
 上图是**数据流**，不是 crate 引用方向。[main.rs](../crates/empire-client/src/main.rs) 装配平台、Host、Render、Audio、Input、HUD 六个插件。`empire-host` 不依赖 Bevy；窗口、后台探针、资源热载与系统接线不能进入权威模拟。HUD 不是另一套规则引擎。
 
+**联机也只有一套模拟。** [原生大厅](../crates/empire-client/src/host/lobby/lan.rs)按连接方式选择地址，托管[内置中继](../tools/mp-server/src/embedded.ts)的子进程只随本机开房者存活。UDP 发现不传邀请路径、重连凭据或指令；临时公网房只转发回环端口。固定中继独立运行。三者共用同一个房间、指令、回放协议，见[联机与中继](./DEV_TOOLKIT.md#联机与中继)。
+
+[房间管理](../tools/mp-server/src/room-manager.ts)按地图对称单元初始化桌面分队，四席默认前二对后二；改席位与房规时重置其他玩家准备状态。开战后 [LanSimulation](../crates/empire-host/src/network/simulation.rs) 使用中继确认的开局名单；断线重连保留开局作者身份，重建初始局并按序补回合。同席还有人在线时该席不停，末人断线才进入等候和 AI 接管流程。延迟、补帧进度和同席操作摘要是展示数据，不参加权威哈希。发现哈希分歧会提示，不承诺自动修正。
+
 ### 3.2 工作区清单
 
 根 [Cargo 工作区](../Cargo.toml) 包含 `crates/*`。下表从各 crate 的 Cargo.toml 读取直接本地依赖，分工例外见[开工与分工](../AGENTS.md#1-开工与分工)。刷新：`pnpm squad:status --sync-docs`。

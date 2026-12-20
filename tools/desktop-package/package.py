@@ -21,7 +21,23 @@ TREES = {
 }
 RUNTIME_TYPES = {".glb", ".bin", ".ktx2", ".png", ".ogg", ".meta", ".json", ".jpg", ".webp"}
 WEB_TYPES = {".css", ".js", ".mjs", ".html", ".woff2", ".webp", ".jpg", ".png", ".svg", ".json"}
-DEFLATE = {".glb", ".exe", ".json", ".meta", ".css", ".js", ".html", ".svg"}
+DEFLATE = {".glb", ".exe", ".json", ".meta", ".css", ".js", ".cjs", ".html", ".svg", ".txt"}
+RELAY_FILES = {"relay/node.exe", "relay/server.cjs", "relay/NODE-LICENSE.txt", "relay/THIRD-PARTY-NOTICES.txt"}
+
+
+def relay_inputs(scratch=None):
+    """Check in memory, or stage in the same recovery area as the game EXE."""
+    command = [os.environ["EMPIRE_PACKAGE_NODE"], str(Path(__file__).with_name("relay.mjs"))]
+    if scratch is None:
+        subprocess.run(command, check=True)
+        return
+    subprocess.run([*command, str(scratch / "relay")], check=True)
+    names = RELAY_FILES | ({"relay/public.txt"} if "EMPIRE_PUBLIC_RELAY" in os.environ else set())
+    for name in names:
+        reject_link(scratch / name)
+        if not (scratch / name).stat().st_size:
+            raise ValueError(f"Empty LAN relay file: {name}")
+    return {name: scratch / name for name in sorted(names)}
 
 
 def json_data(path):
@@ -378,7 +394,7 @@ def archive(destination, files, *, fresh=False):
                 # zlib-ng's level 1 can expand the already-compressed PNG payloads
                 # in GLBs. Change only ZIP compression, not the GLB or its PNG CRCs:
                 # the host checks those before substituting BC7 textures.
-                level = 4 if path.suffix.lower() == ".glb" else 1
+                level = 9 if name.startswith("relay/") else 4 if path.suffix.lower() == ".glb" else 1
                 output.write(path, name, compress_type=method, compresslevel=level if method == ZIP_DEFLATED else None)
                 current = path.stat()
                 if (current.st_size, current.st_mtime_ns) != (original.st_size, original.st_mtime_ns):
@@ -404,14 +420,15 @@ def main(root, build, target, output=None, *, bc=False):
     files = inputs(root)
     size = sum(path.stat().st_size for path in files.values())
     print(f"[desktop-package] Verified {len(files):,} resource files / {size/2**30:.2f} GiB before Cargo", flush=True)
-    if output is not None:
-        output.mkdir(parents=True, exist_ok=False)
     work = root / "tmp/task-286"
     work.mkdir(parents=True, exist_ok=True)
     scratch = Path(mkdtemp(dir=work, prefix="portable-"))
     suffix = "-bc" if bc else ""
     destination = (output or root / "dist/desktop") / f"ProjectEmpire-{version}-win64{suffix}.zip"
     try:
+        files.update(relay_inputs(scratch))
+        if output is not None:
+            output.mkdir(parents=True, exist_ok=False)
         if bc:
             from compact import prepare
             files = prepare(files, png_signature, scratch / "bc")
@@ -447,6 +464,7 @@ if __name__ == "__main__":
     if bc and sys.argv[1] == "--assets-dir":
         prepare(inputs(Path(sys.argv[2]).resolve(strict=True)), png_signature, Path(sys.argv[3]), deploy=True)
     elif sys.argv[1] == "--check":
+        relay_inputs()
         verified = inputs(Path(sys.argv[2]).resolve(strict=True))
         if bc:
             prepare(verified, png_signature)

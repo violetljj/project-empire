@@ -33,12 +33,12 @@ export function createPicker({ esc, choose }) {
     setScene(button.dataset.civ, opening);
   }
 
-  function open(index, who, current, nations) {
+  function open(index, who, current, nations, random = true) {
     seat = index;
     setScene ??= stageRealms(panel.querySelector('.theatre'));
     title.textContent = who;
     title.style.setProperty('--dye', `var(--team-${seat % 8})`);
-    const choices = [{ id: null, displayName: '随机文明' }, ...nations];
+    const choices = random ? [{ id: null, displayName: '随机文明' }, ...nations] : nations;
     grid.innerHTML = choices.map(c => {
       const [line] = Object.hasOwn(CIVS, c.id ?? 'random') ? CIVS[c.id ?? 'random'] : ['', ''];
       return `<button type="button" class="pick${c.id === current ? ' chosen' : ''}" data-civ="${esc(c.id ?? '')}"
@@ -63,7 +63,8 @@ export function createPicker({ esc, choose }) {
     clearTimeout(timer);
     panel.hidden = true;
     for (const el of panel.parentElement.children) el.inert = false;
-    document.querySelector(`[data-pick="${seat}"]`)?.focus({ preventScroll: true });
+    const attr = panel.parentElement.dataset.session === 'room' ? 'data-net-civ' : 'data-pick';
+    document.querySelector(`[${attr}="${seat}"]`)?.focus({ preventScroll: true });
   }
 
   // Delay only a sweep, never a click or a keyboard step. Moving from a
@@ -114,5 +115,5 @@ export function createPicker({ esc, choose }) {
     preview(next);
     e.preventDefault();
   });
-  return { open };
+  return { open, close };
 }

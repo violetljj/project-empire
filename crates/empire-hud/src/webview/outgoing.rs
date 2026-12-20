@@ -5,7 +5,7 @@ use std::{
 };
 
 use bevy::{prelude::*, window::PrimaryWindow};
-use empire_host::{SimSpeed, runner::WorldView};
+use empire_host::{SimSpeed, network::LanStatus, runner::WorldView};
 use empire_input::{BattlefieldInput, BattlefieldUiShortcut};
 
 use super::{Battlefield, HudTelemetry, Overlay, chart};
@@ -21,7 +21,7 @@ pub(super) struct Outbox {
     cadence: Cadence,
     echo: Option<u32>,
     room_check: Option<Instant>,
-    room_host: Option<bool>,
+    room: Option<(LanStatus, Option<u64>)>,
 }
 
 impl Outbox {
@@ -32,7 +32,7 @@ impl Outbox {
         self.cadence = Cadence::default();
         self.echo = None;
         self.room_check = None;
-        self.room_host = None;
+        self.room = None;
     }
 
     pub(super) fn command(&mut self, tick: u32) {
@@ -174,17 +174,21 @@ pub(super) fn send(
     }
     let frame = host.sample_view().current;
     let now = Instant::now();
-    // The relay can transfer the host role while paused. Publish only the
-    // permission bit, and never clone a room on every presentation frame.
-    if outbox.room_check.is_none_or(|at| now.duration_since(at) >= Duration::from_millis(500)) {
+    // Relay controls and recovery may change without a single simulation tick.
+    if outbox
+        .room_check
+        .is_none_or(|at| now.duration_since(at) >= Duration::from_millis(200))
+    {
         outbox.room_check = Some(now);
         if let Some(status) = host.lan_status() {
-            let leader = status.you == status.room.host_client_id;
-            if outbox.room_host != Some(leader) {
-                let wire = serde_json::json!({"type":"network", "host":leader});
-                if active.push(&wire.to_string()).is_ok() {
-                    outbox.room_host = Some(leader);
-                }
+            let seconds = status.live.remaining_seconds();
+            if outbox
+                .room
+                .as_ref()
+                .is_none_or(|(last, countdown)| last != &status || seconds != *countdown)
+                && active.push(&network_wire(&status, seconds)).is_ok()
+            {
+                outbox.room = Some((status, seconds));
             }
         }
     }
@@ -221,12 +225,53 @@ pub(super) fn send(
         .and_then(BattlefieldInput::camera)
         .and_then(|entity| camera.get(entity).ok())
         .and_then(|(camera, pose)| chart::footprint(camera, pose));
-    outbox.chart.send(&frame, view, now, |message| active.push(message).is_ok());
+    outbox
+        .chart
+        .send(&frame, view, now, |message| active.push(message).is_ok());
+}
+
+fn network_wire(status: &LanStatus, seconds: Option<u64>) -> String {
+    let room = &status.room;
+    // 'issue' can contain a private URL. Send only typed presentation data.
+    serde_json::json!({
+        "type": "network", "host": status.you == room.host_client_id,
+        "you": status.you, "yourSeat": status.your_seat, "connected": status.connected,
+        "leader": room.host_client_id, "seats": room.seats, "phase": room.phase,
+        "allowAutopilot": room.config.allow_autopilot, "pauseReason": room.pause_reason,
+        "seconds": seconds, "live": status.live,
+    })
+    .to_string()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn room_control_is_live_but_diagnostics_and_secrets_stay_native() {
+        let mut status = LanStatus {
+            room: serde_json::from_value(serde_json::json!({
+                "roomCode":"SECRET", "hostClientId":"b", "phase":"playing",
+                "config": {"seed":42, "allowAutopilot":true}, "seats":[]
+            }))
+            .unwrap(),
+            you: "a".into(),
+            your_seat: 0,
+            connected: true,
+            issue: Some("ws://server/?token=private".into()),
+            live: Default::default(),
+        };
+        let wire = network_wire(&status, None);
+        assert!(!wire.contains("SECRET") && !wire.contains("private"));
+        let first: serde_json::Value = serde_json::from_str(&wire).unwrap();
+        assert_eq!(first["host"], false);
+        assert_eq!(first["allowAutopilot"], true);
+        status.room.host_client_id = "a".into();
+        let next: serde_json::Value =
+            serde_json::from_str(&network_wire(&status, Some(3))).unwrap();
+        assert_eq!(next["host"], true);
+        assert_eq!(next["seconds"], 3);
+    }
 
     fn frame(tick: u32) -> Arc<WorldView> {
         Arc::new(WorldView {

@@ -211,47 +211,64 @@ function render() {
 }
 
 const picker = createPicker({ esc, choose(i, id) {
+  if (network.inRoom) return network.choose(i, id);
   state.civs[i] = id;
   $(`.banner[data-seat="${i}"]`).outerHTML = banner(i);
   save();
 } });
 
 const network = createNetwork({
-  submit: send, live: !!host, esc,
+  submit: send, live: !!host, esc, levels: LEVELS, picker, mapPrint,
+  maps: id => catalog.maps.find(m => m.id === id)?.displayName,
+  nations: () => catalog.civilizations,
   config: () => ({ templateId: map().id, mapSize: size().sizeTiles, seats: state.seats, seed: state.seed }),
   names: id => civ(id)?.displayName ?? '随机文明',
   crest: id => seal(id, 44),
+  resetMap: render,
   restore() {
-    if (single) ({ state, reserve } = single);
+    if (single) {
+      ({ state, reserve } = single);
+      $('#seed').value = single.seedDraft;
+      $('#seed').setAttribute('aria-invalid', String(single.invalid));
+      $('#seed-note').hidden = !single.invalid;
+    }
     single = null;
     render();
   },
   present(room) {
     clearTimeout(previewTimer);
-    const { templateId, mapSize, seed, allowCoRule } = room.config;
+    const { templateId, mapSize, seed, allowCoRule, allowAutopilot } = room.config;
     const m = catalog.maps.find(it => it.id === templateId);
     if (m) showField(m);
     else { showPlate(templateId || 'unknown'); $('#map-name').textContent = '联机对局'; }
     $('#table').classList.remove('surveying');
     $('#map-tile-count').textContent = scaleOf({ sizeTiles: mapSize });
-    const share = allowCoRule ? '允许共管' : '独立席位';
-    $('#net-map').textContent = `${room.seats.length} 席　·　种子 ${seed}　·　${share}`;
+    const sizes = new Map();
+    for (const { team } of room.seats) sizes.set(team, (sizes.get(team) ?? 0) + 1);
+    const formation = [...sizes.values()].join(' 对 ');
+    $('#net-map').textContent = [formation, `种子 ${seed}`, allowCoRule ? '允许共管' : '独立席位',
+      allowAutopilot ? '允许副官' : '禁用副官'].join('　·　');
   },
 });
-function connect() {
-  if (network.active || !catalog) return;
+function connect(scope) {
+  if (!catalog) return;
+  if (network.active) return network.open(scope);
   previewField();
-  single = { state, reserve };
+  const seed = $('#seed');
+  single = { state, reserve, seedDraft: seed.value, invalid: seed.getAttribute('aria-invalid') === 'true' };
+  seed.value = String(state.seed);
+  seed.removeAttribute('aria-invalid');
+  $('#seed-note').hidden = true;
   state = settle(state);
   reserve = { civs: [...reserve.civs], difficulties: [...reserve.difficulties] };
   $('#pending-notice').hidden = true;
-  network.open();
+  network.open(scope);
 }
 
 // ── Wiring ───────────────────────────────────────────────────────────────────────────────────────────
 function bind() {
   $('#start').insertAdjacentHTML('beforeend', sortie);
-  $('.meridian').innerHTML = compass;
+  for (const mark of document.querySelectorAll('.meridian')) mark.innerHTML = compass;
   const atlas = $('.atlas');
   const inspect = (target, delay) => {
     const button = target.closest('[data-map]');
@@ -303,7 +320,7 @@ function bind() {
       state.competitive = !state.competitive;
       t.setAttribute('aria-checked', String(state.competitive));
       save();
-    } else if (t.id === 'lan') connect();
+    } else if (t.id === 'lan' || t.id === 'public') connect(t.id);
     else if (t.id === 'solo' && network.active) network.back();
     else if (t.id === 'start') network.active ? network.begin() : start();
     else if (t.id === 'leave') network.active ? network.back(true) : send({ action: 'cancel' });
@@ -370,7 +387,7 @@ function start() {
   }
   const notice = $('#pending-notice');
   notice.hidden = true;
-  button.disabled = $('#lan').disabled = true;
+  button.disabled = $('#lan').disabled = $('#public').disabled = true;
   $('#table').inert = true;
   button.querySelector('span').textContent = '出征';
   const { skeleton, seed, seats, competitive, civs, difficulties } = state;
@@ -381,7 +398,7 @@ function start() {
 function retry(message) {
   clearTimeout(timer);
   $('#table').inert = false;
-  $('#start').disabled = $('#lan').disabled = false;
+  $('#start').disabled = $('#lan').disabled = $('#public').disabled = false;
   $('#start span').textContent = '开战';
   $('#pending-notice').textContent = message;
   $('#pending-notice').hidden = !message;
@@ -406,7 +423,7 @@ if (host) {
   host.addEventListener('message', e => {
     if (e.data?.type === 'lobby') load(e.data);
     if (e.data?.type === 'lan') network.receive(e.data.reply);
-    if (e.data?.type === 'lobby_error') retry(e.data.message);
+    if (e.data?.type === 'lobby_error' && !network.active) retry(e.data.message);
   });
   send({ type: 'ready' });
 } else load(DEMO);

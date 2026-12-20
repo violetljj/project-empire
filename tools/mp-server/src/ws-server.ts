@@ -94,8 +94,8 @@ async function serveStatic(root: string, req: IncomingMessage, res: ServerRespon
   }
 }
 
-export function createWebSocketServer(onConnection: (peer: WebSocketPeer) => PeerHandlers,
-  options: { staticDir?: string; heartbeatMs?: number } = {}) {
+export function createWebSocketServer(onConnection: (peer: WebSocketPeer, path: string) => PeerHandlers,
+  options: { staticDir?: string; heartbeatMs?: number; admit?: (req: IncomingMessage) => boolean } = {}) {
   const peers = new Set<WebSocketPeer>();
   const staticRoot = options.staticDir ? realpathSync(options.staticDir) : undefined;
   const httpServer = createServer((req, res) => {
@@ -111,6 +111,10 @@ export function createWebSocketServer(onConnection: (peer: WebSocketPeer) => Pee
   httpServer.on('upgrade', (req, socket, head) => {
     socket.on('error', () => socket.destroy());
     if (shuttingDown) return socket.destroy();
+    if (options.admit && (peers.size >= 40 || !options.admit(req))) {
+      socket.end('HTTP/1.1 403 Forbidden\r\nConnection: close\r\nContent-Length: 0\r\n\r\n');
+      return;
+    }
     if (!acceptUpgrade(req, socket)) return;
 
     let closing = false;
@@ -176,7 +180,7 @@ export function createWebSocketServer(onConnection: (peer: WebSocketPeer) => Pee
       try { reader.receive(chunk); }
       catch (error) { closeWithCode(error instanceof FrameError ? error.closeCode : 1011, false); }
     }
-    try { handlers = onConnection(peer); }
+    try { handlers = onConnection(peer, req.url ?? '/'); }
     catch { peer.close(1011); return; }
     socket.on('data', receive);
     if (head.length > 0) receive(head);

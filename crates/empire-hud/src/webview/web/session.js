@@ -439,11 +439,16 @@ export function createSession({ hudIcon, esc, send, live, onLayout }) {
       if (!menu.hidden) pages.time(clock(), state.paused);
     },
     receive(message) {
-      if (message.type === 'network') { network = message; renderHelp(); }
+      if (message.type === 'network') {
+        const changed = !network || network.host !== message.host;
+        network = message;
+        if (changed) renderHelp();
+        if (!menu.hidden) pages.receive(message);
+      }
       else if (message.type === 'ui') shortcut(message.action);
       else pages.receive(message);
     },
-    shortcut,
+    shortcut, toast,
     open: { menu: openMenu, help: openHelp, archive: openArchive },
   };
 }

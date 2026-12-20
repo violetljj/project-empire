@@ -15,6 +15,7 @@ import { createMinimap } from './minimap.js';
 import { createCity } from './city.js';
 import { createRoster } from './roster.js';
 import { createSession } from './session.js';
+import { createNetworkStatus } from './network.js';
 import { createForecast } from './forecast.js';
 import { createHegemony } from './hegemony.js';
 import { createDiplomacy } from './diplomacy.js';
@@ -662,7 +663,8 @@ const city = createCity({ hudIcon, esc, put, putHtml, send, chooseAdvancement })
 const roster = createRoster({ hudIcon, portrait, nameOf, esc, put, putHtml, send, resources: RESOURCE_ZH });
 const forecast = createForecast({ esc, putHtml });
 const hegemony = createHegemony({ esc, send, onLayout: scheduleRegions });
-const mechanics = createMechanics({ esc, send, onLayout: scheduleRegions, icon: glyph });
+const mechanics = createMechanics({ esc, send, onLayout: scheduleRegions, icon: glyph, toast: (...args) => session.toast(...args) });
+const network = createNetworkStatus({ esc, onLayout: scheduleRegions });
 const diplomacy = createDiplomacy({ esc, send, onLayout: scheduleRegions,
   crest: civ => seal(civ, 32) });
 const realm = createRealm({ esc, send, onLayout: scheduleRegions,
@@ -708,8 +710,10 @@ if (host) {
     }
     else if (e.data?.type === 'ui' && e.data.action === 'build_category') orders.cycle();
     else if (e.data?.type === 'network') {
-      roomControls(e.data);
-      session.receive(e.data);
+      const next = network.receive(e.data);
+      if (next.controlsChanged) roomControls({ host: next.host && next.connected !== false });
+      session.receive(next);
+      mechanics.network(next);
     }
     else if (e.data?.type === 'ui' || e.data?.type === 'graphics' || e.data?.type === 'settings') {
       if (e.data.type === 'ui') hideTip();

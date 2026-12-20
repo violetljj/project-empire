@@ -2,11 +2,18 @@ import { RoomManager } from './room-manager.js';
 import { createWebSocketServer } from './ws-server.js';
 import { decodeClient, encodeServer } from './turn-codec.js';
 import { TurnTokens } from './turn-tokens.js';
+import type { IncomingMessage } from 'node:http';
 
-export function createMpServer(options: number | { turnTimeoutMs?: number; staticDir?: string } = {}) {
-  const { turnTimeoutMs, staticDir } = typeof options === 'number' ? { turnTimeoutMs: options } : options;
+interface ServerOptions {
+  turnTimeoutMs?: number;
+  staticDir?: string;
+  embedded?: { ownerPath: string; admit(req: IncomingMessage): boolean };
+}
+
+export function createMpServer(options: number | ServerOptions = {}) {
+  const { turnTimeoutMs, staticDir, embedded } = typeof options === 'number' ? { turnTimeoutMs: options } : options;
   const rooms = new RoomManager(turnTimeoutMs);
-  const transport = createWebSocketServer(peer => {
+  const transport = createWebSocketServer((peer, path) => {
     let version = 0;
     let tokens: TurnTokens | undefined;
     const client = rooms.connect(message => {
@@ -15,7 +22,14 @@ export function createMpServer(options: number | { turnTimeoutMs?: number; stati
       }
       peer.send(version ? encodeServer(message, tokens) : JSON.stringify(message),
         { replaySnapshot: message.type === 'reconnect_snapshot' });
-    }, text => version ? decodeClient(text, version === 2) : JSON.parse(text));
+    }, text => {
+      const message: unknown = version ? decodeClient(text, version === 2) : JSON.parse(text);
+      if (embedded && path !== embedded.ownerPath && message && typeof message === 'object'
+          && 'type' in message && message.type === 'create_room') {
+        throw new Error('Only the local owner can create this room');
+      }
+      return message;
+    });
     return {
       onText(text) {
         if (!version && text === '@turns:1') version = 1;
@@ -24,8 +38,9 @@ export function createMpServer(options: number | { turnTimeoutMs?: number; stati
       },
       onClose: client.disconnect,
     };
-  }, { staticDir });
+  }, { staticDir, admit: embedded?.admit });
   return {
+    lobbyRooms: () => rooms.lobbyRooms(),
     listen(port = 8787, host = '0.0.0.0'): Promise<number> {
       const http = transport.httpServer;
       return new Promise((resolve, reject) => {

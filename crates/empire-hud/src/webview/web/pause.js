@@ -103,7 +103,8 @@ export function createPausePages(menu, { send, closeMenu, openArchive, openHelp,
   function onlineStatus() {
     if (menu.dataset.page !== 'main') return;
     const who = network.host ? '你是房主' : '由房主控制暂停';
-    body.querySelector('.menu-online').textContent = (paused ? '对局已暂停' : '对局进行中') + ' · ' + who;
+    const note = body.querySelector('.menu-online');
+    if (note) note.textContent = (network.note || (paused ? '对局已暂停' : '对局进行中')) + ' · ' + who;
   }
   function time(clock, stopped) {
     const label = menu.querySelector('.menu-clock');
@@ -195,6 +196,7 @@ export function createPausePages(menu, { send, closeMenu, openArchive, openHelp,
       main();
     },
     receive(message) {
+      if (message.type === 'network') { network = message; onlineStatus(); return; }
       if (message.type === 'graphics' && QUALITY.some(([id]) => id === message.quality)) quality = message.quality;
       else if (message.type === 'settings') {
         for (const key of ['master', 'music', 'effects']) if (typeof message[key] === 'number') settings[key] = message[key];

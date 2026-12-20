@@ -1,12 +1,12 @@
 /* Composition of independent layers. Decorative falloffs never capture a click. */
-#hud:has(> :is(#realm-sheet,#realms-sheet,#deputy-sheet,#hegemony-ledger):not([hidden])) > #hud-alert-stack {
+#hud:has(> .field-sheet:not([hidden])) > #hud-alert-stack {
   right: calc(var(--panel-width) + 66px); top: 150px;
 }
 /* A modal also withdraws the underlying native hit rectangles. */
 #hud:has(> :is(#tech-index,#game-menu,#hotkey-help,#archive,#match-end):not([hidden])) >
   :is(#bottom-dock,#advisor-guide,#hud-alert-stack,#forecast-slip,#cmd-tooltip,
       #victory-countdown,#age-proclamation,#age-ledger,#terms-card,#hegemony-ledger,
-      #realm-sheet,#deputy-sheet,#realms-sheet,#age-chooser) { display: none; }
+      #realm-sheet,#deputy-sheet,#realms-sheet,#network-sheet,#age-chooser) { display: none; }
 #hud:has(#tech-index:not([hidden])) #top-bar .citizens #idle-rail { display: none; }
 #hud:has(> :is(#hotkey-help,#archive,#match-end):not([hidden])) > #game-menu,
 #hud:has(> :is(#hotkey-help,#archive,#game-menu,#match-end):not([hidden])) > :is(#top-bar,#tech-index) { display: none; }

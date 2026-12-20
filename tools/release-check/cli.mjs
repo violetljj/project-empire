@@ -80,12 +80,12 @@ export function plan(v, id, folder) {
     await python('stage', v.kind, source, scratch);
     if (v.kind === 'zip') return `${statSync(source).size} compressed bytes`;
   });
-  add('launch', 'GPU queue: isolated app data, window + local assets + WebView2 + tick 20', async () => {
+  add('launch', 'GPU queue: isolated app data, LAN relay pair + window + local assets + WebView2 + tick 20', async () => {
     const code = await queueJob('portable smoke', ['python.exe', '-B', script, 'launch', scratch, folder],
       { cwd: root, resource: 'gpu', env: { ...process.env, PYTHONUTF8: '1' } });
     if (code) throw Error(`exit ${code}; see ${join(folder, 'game.log')}`);
     const result = JSON.parse(readFileSync(join(folder, 'launch.json')));
-    return `${result.startupMs} ms, seed ${result.seed}, checkpoint ${result.checkpointHash}`;
+    return `LAN: ${result.loopbackRelay}, ${result.startupMs} ms, seed ${result.seed}, checkpoint ${result.checkpointHash}`;
   });
   add('cleanup', 'remove only this external copy and private profile', async () => {
     if (scratch) await invoke('pwsh.exe', ['-NoProfile', '-NonInteractive', '-File', join(here, 'cleanup.ps1'), scratch, id]);

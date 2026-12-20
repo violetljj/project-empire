@@ -32,7 +32,7 @@ const MODULES = [
 ];
 
 
-export function createMechanics({ esc, send, icon, onLayout }) {
+export function createMechanics({ esc, send, icon, onLayout, toast }) {
   const $ = id => document.getElementById(id);
   const ageLine = $('age-line'), ledger = $('age-ledger');
   const chip = $('deputy-chip'), deputy = $('deputy-sheet');
@@ -128,14 +128,41 @@ export function createMechanics({ esc, send, icon, onLayout }) {
   }
 
   // ── Deputies ──────────────────────────────────────────────────────────────────────────────────────
+  let online = false, blocked = '';
+  const pending = new Map();
+  function network(room) {
+    online = true;
+    const reason = room.connected === false ? '联机中断，暂不可操作副官'
+      : !room.allowAutopilot ? '房规未开放副官托管' : '';
+    if (reason === blocked) return;
+    blocked = reason;
+    chip.setAttribute('aria-disabled', String(!!blocked));
+    chip.setAttribute('aria-label', blocked || '副官');
+    if (blocked) {
+      pending.clear();
+      if (!deputy.hidden) toggleDeputy(false);
+    }
+    renderDeputy();
+  }
   function renderDeputy() {
     const d = state?.delegation;
     chip.toggleAttribute('hidden', !d);
     if (!d) { if (!deputy.hidden) toggleDeputy(false); return; }
-    for (const [key] of MODULES) chip.querySelector(`[data-module="${key}"]`).classList.toggle('on', !!d[key]);
+    for (const [key, label] of MODULES) {
+      chip.querySelector(`[data-module="${key}"]`).classList.toggle('on', !!d[key]);
+      const request = pending.get(key);
+      if (!request) continue;
+      if (request.target === !!d[key]) {
+        pending.delete(key);
+        toast(`${label}已${d[key] ? '交由副官代管' : '切回手动'}`);
+      } else if (state.tick > request.tick + 120) {
+        pending.delete(key);
+        toast(`${label}托管未获确认，请核对当前状态`, 'warn');
+      }
+    }
     const any = MODULES.filter(([key]) => d[key]);
     const note = any.length ? `代管：${any.map(([, label]) => label).join('、')}` : '可把经营、军事或外交交给 AI 代管';
-    if (chip.getAttribute('aria-description') !== note) chip.setAttribute('aria-description', note);
+    if (chip.getAttribute('aria-description') !== (blocked || note)) chip.setAttribute('aria-description', blocked || note);
     if (!deputy.hidden) renderSheet();
   }
   // Build once: a host update must not interrupt a click or reset keyboard focus.
@@ -152,9 +179,13 @@ export function createMechanics({ esc, send, icon, onLayout }) {
   function renderSheet() {
     for (const button of switches) {
       const active = !!state.delegation[button.dataset.module];
-      if (button.getAttribute('aria-checked') === String(active)) continue;
+      const waiting = pending.has(button.dataset.module);
+      const role = waiting ? state.paused ? '待继续' : '待同步' : active ? '代管' : '手动';
+      const text = button.querySelector('.deputy-role');
+      if (button.getAttribute('aria-checked') === String(active) && text.textContent === role) continue;
+      button.disabled = waiting;
       button.setAttribute('aria-checked', String(active));
-      button.querySelector('.deputy-role').textContent = active ? '代管' : '手动';
+      text.textContent = role;
     }
   }
   deputy.addEventListener('keydown', e => {
@@ -164,6 +195,7 @@ export function createMechanics({ esc, send, icon, onLayout }) {
     switches[index + (e.key === 'ArrowDown' ? 1 : -1)]?.focus({ preventScroll: true });
   });
   function toggleDeputy(open = deputy.hidden) {
+    if (open && blocked) return toast(blocked, 'warn');
     deputy.hidden = !open;
     chip.setAttribute('aria-expanded', String(open));
     if (open) { renderSheet(); openSheet(deputy, chip); }
@@ -173,9 +205,17 @@ export function createMechanics({ esc, send, icon, onLayout }) {
   deputy.addEventListener('click', e => {
     if (e.target.closest('[data-close]')) return closeSheet(deputy, chip, toggleDeputy);
     const button = e.target.closest('button[data-module]');
-    if (!button || !state?.delegation) return;
+    if (!button || !state?.delegation || blocked) return;
     const module = button.dataset.module;
-    send({ type: 'command', command: { type: 'set_delegation', playerId: state.playerId, module, delegated: !state.delegation[module] } });
+    if (pending.has(module)) return;
+    const target = !state.delegation[module];
+    if (online) {
+      // While paused, orders wait for the next turn; time out in simulation
+      // ticks rather than expiring a perfectly good request on the wall clock.
+      pending.set(module, { target, tick: state.tick });
+      renderSheet();
+    }
+    send({ type: 'command', command: { type: 'set_delegation', playerId: state.playerId, module, delegated: target } });
   });
 
   document.addEventListener('pointerdown', e => {
@@ -184,6 +224,7 @@ export function createMechanics({ esc, send, icon, onLayout }) {
   });
 
   return {
+    network,
     render(next) {
       state = next;
       renderAge();

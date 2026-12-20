@@ -1,0 +1,110 @@
+use super::*;
+use std::time::Instant;
+
+#[test]
+#[ignore = "starts a real embedded server; run with EMPIRE_LAN_TEST_LOOPBACK=1"]
+fn embedded_room_discovery_to_match() -> io::Result<()> {
+    assert_eq!(
+        std::env::var("EMPIRE_LAN_TEST_LOOPBACK").as_deref(),
+        Ok("1")
+    );
+    two_workers("lan", "")
+}
+
+#[test]
+#[ignore = "explicit opt-in: opens a public test relay until this test finishes"]
+fn temporary_public_invitation_to_match() -> io::Result<()> {
+    let provider = std::env::var("EMPIRE_TEST_TUNNEL").expect("choose localhost.run or cloudflare");
+    assert!(matches!(provider.as_str(), "localhost.run" | "cloudflare"));
+    two_workers("quick", &provider)
+}
+
+fn two_workers(scope: &str, provider: &str) -> io::Result<()> {
+    let mut a = Worker::web(json!({
+        "action":"create","scope":scope,"provider":provider,"name":"甲","seats":4,"seat":0,
+        "config":{"templateId":"blackwood_pass","mapSize":112,"seed":1000}
+    }))?;
+    let deadline = Instant::now() + Duration::from_secs(90);
+    let recv = |w: &Worker| loop {
+        let reply = w
+            .web
+            .as_ref()
+            .unwrap()
+            .replies
+            .recv_timeout(deadline.saturating_duration_since(Instant::now()))
+            .unwrap();
+        if reply["type"] == "progress" {
+            continue;
+        }
+        assert_eq!(reply["type"], "room", "{}", reply["message"]);
+        assert_eq!(reply["scope"], scope);
+        break reply;
+    };
+    let room = recv(&a);
+    let code = if scope == "quick" {
+        &room["invite"]
+    } else {
+        &room["status"]["room"]["roomCode"]
+    };
+    assert!(code.is_string());
+    let mut b = Worker::web(json!({
+        "action":"join","scope":scope,"name":"乙","code":code
+    }))?;
+    let joined = recv(&b);
+    assert_eq!(joined["status"]["room"]["seats"][1]["name"], "乙");
+    assert!(joined.get("invite").is_none());
+    let send = |w: &Worker, msg| w.web.as_ref().unwrap().requests.send(Ok(msg)).unwrap();
+    send(
+        &a,
+        json!({"action":"rules","config":{"allowAutopilot":true}}),
+    );
+    while recv(&b)["status"]["room"]["config"]["allowAutopilot"] != true {}
+    send(&b, json!({"action":"ready","ready":true}));
+    while recv(&a)["status"]["room"]["seats"][1]["ready"] != true {}
+    send(&a, json!({"action":"start"}));
+    while [&a, &b]
+        .iter()
+        .any(|w| !w.thread.as_ref().unwrap().is_finished())
+    {
+        assert!(Instant::now() < deadline, "match start timed out");
+        thread::sleep(Duration::from_millis(25));
+    }
+    let ((first, _), _guard) = a.thread.take().unwrap().join().unwrap()?.unwrap();
+    let ((second, _), _) = b.thread.take().unwrap().join().unwrap()?.unwrap();
+    for runtime in [&first, &second] {
+        let status = runtime.lan_status().unwrap();
+        assert!(status.room.config.allow_autopilot);
+        assert_eq!(
+            status.room.seats.iter().map(|s| s.team).collect::<Vec<_>>(),
+            [0, 0, 1, 1]
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn invalid_join_can_retry_without_echoing_the_relay() -> io::Result<()> {
+    let (sender, requests) = mpsc::channel();
+    let endpoint = "ws://127.0.0.1/?secret=private";
+    sender
+        .send(Ok(json!({
+            "action":"join", "name":"测试", "seat":1, "relay":endpoint, "code":" "
+        })))
+        .map_err(io::Error::other)?;
+    drop(sender);
+    let mut replies = Vec::new();
+    let session = picker(
+        &requests,
+        |reply| {
+            replies.push(reply);
+            Ok(())
+        },
+        false,
+        &AtomicBool::new(false),
+    )?;
+    assert!(session.is_none());
+    assert_eq!(replies, [failure("请填写房间号。", true)]);
+    assert!(!rejection(endpoint).contains("private"));
+    assert_eq!(rejection("房间不存在。"), "房间不存在。");
+    Ok(())
+}

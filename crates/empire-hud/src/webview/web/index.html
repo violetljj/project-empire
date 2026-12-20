@@ -31,6 +31,7 @@
 <link rel="stylesheet" href="street.css">
 <link rel="stylesheet" href="duties.css">
 <link rel="stylesheet" href="survey.css">
+<link rel="stylesheet" href="network.css">
 <link rel="stylesheet" href="motion.css">
 </head>
 <body>
@@ -69,6 +70,7 @@
     </section>
     <section id="realm-sheet" class="hit field-sheet" role="dialog" aria-label="本国机制" hidden></section>
     <section id="deputy-sheet" class="hit field-sheet" role="dialog" aria-label="副官" hidden></section>
+    <section id="network-sheet" class="hit field-sheet" role="dialog" aria-label="联机状态" hidden></section>
     <section id="realms-sheet" class="hit field-sheet" role="dialog" aria-label="列国" hidden></section>
     <section id="terms-card" class="hit" role="region" aria-labelledby="terms-card-title" hidden></section>
     <section id="archive" class="hit" role="dialog" aria-modal="true" aria-labelledby="archive-title" hidden></section>
@@ -167,6 +169,10 @@
         </div>
       </div>
       <nav class="session-controls" aria-label="对局菜单">
+        <button type="button" id="network-chip" aria-label="联机状态" aria-controls="network-sheet" aria-expanded="false" hidden>
+          <svg viewBox="0 0 18 18" aria-hidden="true"><path d="M2 16v-4m5 4V8m5 8V4m5 12V0" stroke="currentColor" stroke-width="2"/></svg>
+          <span></span>
+        </button>
         <button type="button" id="deputy-chip" class="bar-button" aria-label="副官" aria-controls="deputy-sheet" aria-expanded="false" hidden><span class="deputy-marks" aria-hidden="true"><i data-module="economy"></i><i data-module="military"></i><i data-module="diplomacy"></i></span></button>
         <button type="button" id="realms-chip" class="bar-button" aria-label="列国" aria-controls="realms-sheet" aria-expanded="false" hidden></button>
         <button type="button" id="hegemony-chip" class="bar-button" aria-label="霸业" aria-controls="hegemony-ledger" aria-expanded="false" hidden><i class="heg-bar" data-route="economy"></i><i class="heg-bar" data-route="diplomacy"></i></button>
@@ -181,6 +187,7 @@
     </aside>
 
     <div id="hud-alert-stack" aria-label="战况与警报">
+      <div id="network-flash" role="status" hidden></div>
       <aside id="event-ticker" aria-label="战况播报" role="log" aria-live="polite"></aside>
       <div id="capture-strips" aria-label="地区争夺"></div>
     </div>
