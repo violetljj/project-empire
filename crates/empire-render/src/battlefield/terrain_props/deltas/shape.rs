@@ -1,6 +1,6 @@
 //! The dark, riven side of a rapid and the longer, sun-bleached tiers
 //! on the slow river. Cap and base share the actual shoreline envelope.
-use super::{Rng, Sounding};
+use super::Rng;
 use bevy::asset::RenderAssetUsages;
 use bevy::mesh::PrimitiveTopology;
 use bevy::prelude::*;
@@ -62,74 +62,72 @@ impl Sheet {
 pub(super) struct Rock {
     pub at: Vec3,
     pub along: Vec2,
+    pub inward: Vec2,
     pub radii: Vec2,
     pub height: f32,
     pub basalt: bool,
 }
 
-// Height, section breadth and reflectance. A dark wet heel, a worn ledge
-// at the old high-water mark and the chipped lip catch separate highlights.
+// From drowned apron to crest: height relative to the water, width and
+// albedo. The upper lip retreats toward the bank as it rises, never
+// standing vertically on the submerged perimeter.
 const BASALT: &[[f32; 3]] = &[
-    [0., 1., 0.28],
-    [0.21, 1., 0.45],
-    [0.32, 0.83, 0.63],
-    [0.79, 0.71, 0.84],
-    [0.94, 0.64, 1.02],
-    [1., 0.49, 1.25],
+    [0., 1., 0.57],
+    [0.09, 0.92, 0.69],
+    [0.36, 0.77, 0.84],
+    [0.73, 0.52, 1.01],
+    [0.94, 0.34, 1.18],
 ];
 const SHALE: &[[f32; 3]] = &[
-    [0., 1., 0.32],
-    [0.30, 0.97, 0.44],
-    [0.36, 0.91, 0.76],
-    [0.45, 0.72, 0.81],
-    [0.49, 0.69, 0.41],
-    [0.71, 0.67, 0.68],
-    [0.74, 0.72, 0.98],
-    [0.84, 0.55, 0.85],
-    [0.91, 0.52, 0.67],
-    [1., 0.49, 1.06],
+    [0., 1., 0.57],
+    [0.14, 0.96, 0.71],
+    [0.32, 0.79, 0.95],
+    [0.41, 0.62, 0.86],
+    [0.56, 0.59, 0.73],
+    [0.85, 0.47, 1.03],
+    [0.94, 0.35, 1.13],
 ];
+
+impl Rock {
+    fn point(&self, along: f32, across: f32, rise: f32) -> Vec3 {
+        let offset = self.along * along + self.inward * across;
+        self.at + Vec3::new(offset.x, rise, offset.y)
+    }
+}
 
 impl Carving {
     pub(super) fn bluff(&mut self, rock: Rock, rng: &mut Rng) {
-        let Rock {
-            at,
-            along,
-            radii,
-            height,
-            basalt,
-        } = rock;
-        let beds = if basalt { BASALT } else { SHALE };
-        let base = if basalt {
-            Vec3::new(0.29, 0.43, 0.53)
+        let beds = if rock.basalt { BASALT } else { SHALE };
+        let base = if rock.basalt {
+            Vec3::new(0.66, 0.76, 0.81)
         } else {
-            Vec3::new(0.96, 0.67, 0.39)
+            Vec3::new(0.96, 0.85, 0.68)
         };
-        let shade = base * rng.range(0.58, 1.18);
-        let slope = if basalt {
-            rng.range(-0.22, 0.23)
-        } else {
-            rng.range(-0.08, 0.09)
-        };
+        let shade = base * rng.range(0.82, 1.21);
+        let hand = rock.along.perp().dot(rock.inward);
+        let tilt = if rng.float() < 0.5 { -1. } else { 1. };
+        // Keep the crest inside the innermost possible rim, even on a chipped edge.
+        let summit = Vec2::new(tilt * rng.range(0.09, 0.25) - 0.14, -rng.range(0.41, 0.58));
         let turn = rng.range(0., TAU);
         let mut sections = [Vec2::ZERO; 9];
         let mut old = [Vertex::default(); 9];
         for (j, node) in sections.iter_mut().enumerate() {
-            let (s, c) = (turn + TAU * (j as f32 + rng.range(-0.26, 0.26)) / 9.).sin_cos();
-            *node = Vec2::new(c, s) * rng.range(0.83, 1.);
+            let (s, c) = (turn + TAU * (j as f32 + rng.range(-0.25, 0.25)) / 9.).sin_cos();
+            // An oblique strike in plan view. The ledge widens toward
+            // the water, but remains inside its surveyed half-tile.
+            *node = Vec2::new(c * 0.94 + hand * s * 0.28, hand * s * 0.98) * rng.range(0.79, 1.);
         }
-        for &[u, width, tone] in beds {
+        for (layer, &[u, width, tone]) in beds.iter().enumerate() {
             let mut row = [Vertex::default(); 9];
             for (p, &dir) in row.iter_mut().zip(&sections) {
-                let offset = dir * width + Vec2::new((1. - width) * 0.6, 0.);
-                let a = offset * radii;
-                let horizontal = along * a.x + along.perp() * a.y;
-                let y = (height + 0.25) * u - 0.25 + height * (dir.x * slope + 0.045 * dir.y) * u;
-                p.p = at + Vec3::new(horizontal.x, y, horizontal.y);
-                let tint = shade * (tone * rng.range(0.81, 1.12));
+                let a = summit.lerp(dir, width) * rock.radii;
+                let heel = (0.44 * dir.y - 0.21 * dir.x * tilt) * (1. - u);
+                let y = rock.height * (u - heel).max(-0.06);
+                p.p = rock.point(a.x, a.y, if layer == 0 { -0.15 } else { y });
+                let tint = shade * (tone * rng.range(0.90, 1.07));
                 p.c = tint.extend(1.);
             }
-            if u > 0. {
+            if layer > 0 {
                 for j in 0..row.len() {
                     let k = (j + 1) % row.len();
                     self.rock.face(old[j], row[j], row[k]);
@@ -138,144 +136,98 @@ impl Carving {
             }
             old = row;
         }
+        let crest = summit * rock.radii;
         let apex = Vertex {
-            p: at + Vec3::Y * (height + 0.025),
-            c: (shade * 1.43).extend(1.),
+            p: rock.point(crest.x, crest.y, rock.height),
+            c: (shade * 1.21).extend(1.),
         };
         for i in 0..old.len() {
             self.rock.face(apex, old[(i + 1) % old.len()], old[i]);
         }
     }
 
-    pub(super) fn traces(
-        &mut self,
-        rows: &[Sounding],
-        along: Vec2,
-        inward: Vec2,
-        level: f32,
-        twin: bool,
-        rng: &mut Rng,
-    ) {
-        let count = rows.len() as f32;
-        let phase = rng.range(0., TAU);
-        let cool = Vec3::new(0.045, 0.34, 0.31);
-        let silt = Vec3::new(0.35, 0.38, 0.22);
-        let foam = Vec3::new(0.78, 0.91, 0.78);
-        let amount = if twin { 1. } else { 0.75 };
-        // All bands belong to one arcing bar. The long pale outside edge
-        // narrows to a filament while fragments turn into the counterflow.
-        let bend = |t: f32| {
-            let loopback = (PI * t).sin().max(0.);
-            let tail = 0.89 + 0.31 * (TAU * t + phase).sin();
-            0.68 + 1.72 * loopback * tail + 0.18 * (TAU * 1.64 * t + phase).sin()
-        };
-        let strokes = if twin { 51 } else { 29 };
-        for j in 0..strokes {
-            let (from, to, offset, size, tint, alpha) = match j {
-                0 => (0., 1., -0.34, 1.12, if twin { cool } else { silt }, 0.38),
-                1 => (0.07, 0.98, 0.66, 0.52, cool, 0.27),
-                2 => (0.01, 0.94, -0.74, 0.56, Vec3::new(0.026, 0.058, 0.055), 0.63),
-                3 => (0.04, 0.96, -0.12, 0.17, if twin { cool } else { silt }, 0.39),
-                _ => {
-                    let start = rng.range(0.02, 0.92);
-                    let end = (start + rng.range(0.045, 0.27)).min(0.99);
-                    let off = if j % 3 == 0 {
-                        rng.range(0.25, 0.83)
-                    } else {
-                        rng.range(-0.32, 0.17)
-                    };
-                    (
-                        start,
-                        end,
-                        off,
-                        rng.range(0.018, 0.091),
-                        foam,
-                        amount * rng.range(0.16, 0.63),
-                    )
-                }
+    // A handful of broken, wind-stretched whitecaps per exposed shoulder.
+    // Everything is local to the slab that sheds it. No continuous stroke,
+    // parallel bank contour or colour pass across the river.
+    pub(super) fn breakers(&mut self, rock: &Rock, rng: &mut Rng) {
+        let hand = rock.along.perp().dot(rock.inward);
+        let push = if rock.basalt { 1. } else { 0.65 };
+        let scatter = if rock.basalt { 12 } else { 7 };
+        let eddy = rng.range(-0.39, 0.34);
+        for j in 0..scatter {
+            let froth = j > 1;
+            let centre = (eddy + rng.range(-0.46, 0.46)).clamp(-0.6, 0.6);
+            let half = if froth { rng.range(0.04, 0.31) } else { 0.38 };
+            let width = if froth { rng.range(0.012, 0.056) } else { 0.19 };
+            let drift = rng.range(0.02, 0.33) * push;
+            let lead = if froth { rng.range(0.13, 0.4) } else { 0.21 };
+            let tint = if froth {
+                Vec3::new(0.70, 0.81, 0.79)
+            } else {
+                Vec3::new(0.19, 0.32, 0.32)
             };
-            let n = ((to - from) * count * 4.).ceil().max(4.) as usize;
-            let mut last: Option<([Vertex; 3], usize)> = None;
-            for i in 0..=n {
-                let k = i as f32 / n as f32;
-                let t = from + (to - from) * k;
-                let u = t * (count - 0.002) + 0.001;
-                let id = u as usize;
-                let row = rows[id];
-                let mut centre = row.lip + along * (u.fract() - 0.5);
-                let (mut shifts, mut weight) = (0., 0.);
-                for (q, v) in rows.iter().enumerate() {
-                    let s = (1. - (q as f32 + 0.5 - u).abs() / 3.4).max(0.);
-                    shifts += (v.lip - row.lip).dot(inward) * s;
-                    weight += s;
-                }
-                let target = bend(t) + offset + 0.051 * (u * 3.2 + phase).sin() + shifts / weight;
-                let radius = (row.width * 0.48).min(4.5);
-                let d = target.clamp(0.25, radius);
-                centre += inward * d;
-                let envelope = (k * PI).sin().max(0.).sqrt();
-                let w = (size * envelope * rng.range(0.61, 1.23))
-                    .min(d - 0.11)
-                    .min(row.width * 0.49 - d);
-                let points = [-1., 0., 1.].map(|s| {
-                    let p = centre + inward * (s * w);
-                    Vertex {
-                        p: Vec3::new(p.x, level + 0.009, p.y),
-                        c: tint.extend(if s == 0. { alpha * envelope } else { 0. }),
-                    }
+            let opacity = push * if froth { rng.range(0.14, 0.49) } else { 0.16 };
+            let mut prev = [Vertex::default(); 3];
+            for k in 0..=6 {
+                let t = k as f32 / 6.;
+                let taper = (PI * t).sin().max(0.);
+                let x = rock.radii.x * (centre + (t * 2. - 1.) * half);
+                let y = lead + drift * (0.69 * t + 0.44 * taper) + rng.range(-0.02, 0.02);
+                let w = width * taper * rng.range(0.60, 1.20);
+                let alpha = opacity * taper * rng.range(0.66, 1.15);
+                let next = [-1., 0., 1.].map(|s| Vertex {
+                    p: rock.point(x, y + s * w * hand, 0.009),
+                    c: tint.extend(if s == 0. { alpha } else { 0. }),
                 });
-                if let Some((prev, before)) = last {
-                    // Leave a break at a steep reach rather than dragging
-                    // a foam line over a protruding headland.
-                    let over_water = |slice: &[Vertex; 3], row: Sounding| {
-                        slice.iter().all(|v| {
-                            let d = (v.p.xz() - row.lip).dot(inward);
-                            (0.0..row.width).contains(&d)
-                        })
-                    };
-                    if (points[1].p - prev[1].p).length_squared() < 0.79
-                        && (before == id || over_water(&prev, row) && over_water(&points, rows[before]))
-                    {
-                        for m in 0..2 {
-                            let (a, b) = if along.perp().dot(inward) > 0. {
-                                (m, m + 1)
-                            } else {
-                                (m + 1, m)
-                            };
-                            self.spray.face(prev[a], prev[b], points[b]);
-                            self.spray.face(prev[a], points[b], points[a]);
-                        }
+                if k > 0 {
+                    for i in 0..2 {
+                        self.spray.face(prev[i], prev[i + 1], next[i + 1]);
+                        self.spray.face(prev[i], next[i + 1], next[i]);
                     }
                 }
-                last = Some((points, id));
+                prev = next;
             }
         }
     }
 }
 
 #[test]
-fn rocky_lip_cannot_reach_the_first_shipping_lane() {
+fn rocky_lip_leans_back_from_the_lane_and_foam_stays_in_its_reach() {
     for along in [Vec2::X, -Vec2::X, Vec2::Y, -Vec2::Y] {
         let mut rng = Rng::new(2439, 0, 0, 342);
-        for basalt in [true, false] {
-            let mut art = Carving::default();
-            let axis = along.perp();
-            art.bluff(
-                Rock {
-                    at: Vec3::new(0.246 * axis.x, 0., 0.246 * axis.y),
+        for inward in [along.perp(), -along.perp()] {
+            for basalt in [true, false] {
+                let mut art = Carving::default();
+                let rock = Rock {
+                    at: Vec3::new(0.246 * inward.x, 0., 0.246 * inward.y),
                     along,
+                    inward,
                     radii: Vec2::new(0.49, 0.231),
-                    height: 1.,
+                    height: 0.38,
                     basalt,
-                },
-                &mut rng,
-            );
-            let points = &art.rock.points;
-            assert!(points.iter().any(|p| p[1] < 0.) && points.iter().any(|p| p[1] > 0.));
-            assert!(points.iter().all(|&[x, _, z]| {
-                let p = Vec2::new(x, z);
-                (0.0..0.5).contains(&p.dot(axis)) && p.dot(along).abs() < 0.5
-            }));
+                };
+                art.breakers(&rock, &mut rng);
+                art.bluff(rock, &mut rng);
+                let points = &art.rock.points;
+                assert!(points.iter().any(|p| p[1] < 0.));
+                assert!(points.iter().any(|p| p[1] > 0.36));
+                assert!(points.iter().all(|&[x, y, z]| {
+                    let p = Vec2::new(x, z);
+                    let d = p.dot(inward);
+                    (0.0..0.5).contains(&d) && p.dot(along).abs() < 0.5 && (y <= 0.36 || d < 0.26)
+                }));
+                assert!(!art.spray.points.is_empty());
+                assert!(art.spray.points.iter().all(|&[x, _, z]| {
+                    let p = Vec2::new(x, z);
+                    (0.0..1.2).contains(&p.dot(inward)) && p.dot(along).abs() < 0.5
+                }));
+                for t in art.spray.points.chunks_exact(3) {
+                    let a = Vec3::from_array(t[0]);
+                    let b = Vec3::from_array(t[1]);
+                    let c = Vec3::from_array(t[2]);
+                    assert!((b - a).cross(c - a).y > 0.);
+                }
+            }
         }
     }
 }

@@ -7,7 +7,7 @@ use std::f32::consts::TAU;
 #[derive(Default)]
 pub(super) struct Thicket(Quarry);
 
-fn ledge(out: &Quarry, p: Vec2) -> Option<f32> {
+pub(super) fn ledge(out: &Quarry, p: Vec2) -> Option<f32> {
     let mut y = None;
     for &[a, b, c] in out.xyz.as_chunks::<3>().0 {
         let a = Vec3::from_array(a);
@@ -47,19 +47,19 @@ impl Thicket {
             if aspect < -0.3 && cluster < 0.33 {
                 continue;
             }
-            if rng.float() > 0.67 + 0.56 * cluster {
+            if rng.float() > 0.61 + 0.84 * cluster {
                 continue;
             }
             let mut group = point;
             if let Some(dir) = edge.try_normalize() {
-                group += r.limit(point, dir * 0.51) * 0.78;
+                group += r.limit(point, dir * 0.62) * 0.93;
             }
             let mut size = if pine {
-                rng.range(0.94, 2.24)
+                rng.range(0.95, 1.98)
             } else {
                 rng.range(0.40, 0.71)
             };
-            let steps = if pine { 5 } else { 2 };
+            let steps = if pine { 7 } else { 2 };
             for _ in 0..steps {
                 let p = group + Vec2::new(rng.range(-0.46, 0.46), rng.range(-0.46, 0.46));
                 if !r.tile(p) {
@@ -73,7 +73,7 @@ impl Thicket {
                 }
                 let root = Vec3::new(p.x, y - 0.08, p.y);
                 self.tree(rng, root, size, pine);
-                size *= 0.79;
+                size *= 0.86;
             }
         }
     }
@@ -86,7 +86,7 @@ impl Thicket {
             Vec3::new(0.119, 0.137, 0.052)
         };
         let top = |at: Vec3, tint: Vec3| Corner { at, tint };
-        let tiers = if pine { 5 } else { 3 };
+        let tiers = if pine { 8 } else { 3 };
         let wood = Vec3::new(0.098, 0.059, 0.039);
         for i in 0..5 {
             let angle = |i: i32| {
@@ -102,16 +102,16 @@ impl Thicket {
         for k in 0..tiers {
             let t = k as f32 / tiers as f32;
             let mid = root + axis * (0.21 + 0.67 * t);
-            let span = height * (1. - 0.75 * t) * if pine { 0.254 } else { 0.59 };
-            let tip = mid + axis * if pine { 0.38 - 0.13 * t } else { 0.19 };
-            let lit = colour * (0.5 + 1.06 * t);
+            let span = height * (1. - 0.75 * t) * if pine { 0.229 } else { 0.59 };
+            let tip = mid + axis * if pine { 0.23 - 0.068 * t } else { 0.19 };
+            let lit = colour * (0.31 + 0.78 * t);
             let mut rim = [top(mid, lit); 14];
             let yaw = rng.range(0., TAU);
             for (i, pt) in rim.iter_mut().enumerate() {
                 let a = yaw + i as f32 * TAU / 14.;
-                let radius = span * rng.range(0.81, 1.18) * if i % 2 == 0 { 1. } else { 0.52 };
+                let radius = span * rng.range(0.60, 1.23) * if i % 2 == 0 { 1. } else { 0.52 };
                 let h = if pine {
-                    rng.range(-0.084, 0.058)
+                    rng.range(-0.078, 0.016)
                 } else {
                     rng.range(-0.03, 0.19)
                 };
@@ -122,7 +122,7 @@ impl Thicket {
             }
             for i in 0..14 {
                 let j = (i + 1) % 14;
-                self.0.face(top(tip, lit * 1.37), rim[j], rim[i], 1.);
+                self.0.face(top(tip, lit * 1.19), rim[j], rim[i], 1.);
                 self.0
                     .face(top(mid - axis * 0.062, lit * 0.32), rim[i], rim[j], 0.53);
             }

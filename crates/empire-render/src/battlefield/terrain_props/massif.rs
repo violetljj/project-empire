@@ -8,6 +8,7 @@ use empire_contracts::map::{MapDocument, TerrainType};
 
 mod cut;
 mod highlands;
+mod mantle;
 mod scrub;
 mod window;
 use cut::{Bed, Quarry};
@@ -36,15 +37,24 @@ impl Ridge<'_> {
 
     // Clip the base radii to a rock tile, never span the break in a pass.
     fn limit(&self, p: Vec2, delta: Vec2) -> Vec2 {
+        // Leave room for the chords between the broad sandstone ribs:
+        // their ends alone can lie on rock while the span cuts a corner.
+        let clear = |q: Vec2| {
+            self.tile(q)
+                && (self.kind == Kind::Slate
+                    || [Vec2::new(0.43, 0.43), Vec2::new(0.43, -0.43)]
+                        .into_iter()
+                        .all(|pad| self.tile(q - pad) && self.tile(q + pad)))
+        };
         let steps = (delta.length() * 4.).ceil() as usize;
         for j in 1..=steps {
             let u = j as f32 / steps as f32;
-            if !self.tile(p + delta * u) {
+            if !clear(p + delta * u) {
                 let mut inside = (j - 1) as f32 / steps as f32;
                 let mut outside = u;
                 for _ in 0..4 {
                     let test = (inside + outside) * 0.5;
-                    if self.tile(p + delta * test) {
+                    if clear(p + delta * test) {
                         inside = test;
                     } else {
                         outside = test;
@@ -153,7 +163,7 @@ pub(super) fn spawn(commands: &mut Commands, ground: &Ground) -> Vec<bool> {
             continue;
         }
         let spine = Spine::new(&cells, w);
-        let mut mesh = Quarry::default();
+        let mut mesh = Quarry::ridge(kind);
         let mut rng = Rng::new(ground.seed, i as i32, cells.len() as i32, 540);
         let ridge = Ridge { map, level, kind };
         spine.carve(&ridge, &mut rng, &mut mesh);
@@ -165,21 +175,9 @@ pub(super) fn spawn(commands: &mut Commands, ground: &Ground) -> Vec<bool> {
             }
         }
     }
-    let mut talus = Quarry::default();
-    for edge in &ground.field.cliffs {
-        if covered[edge.upper] {
-            let ridge = Ridge {
-                map,
-                level: map.elevation[edge.upper],
-                kind,
-            };
-            let mut rng = Rng::new(ground.seed, edge.upper as i32, edge.lower as i32, 773);
-            talus.talus(&ridge, edge.upper, edge.lower, &mut rng);
-        }
-    }
     if !quarries.is_empty() {
         info!(target: "empire_client::render::battlefield", "battlefield: {} rock massifs", quarries.len());
-        quarries.extend(talus.finish());
+        quarries.extend(mantle::debris(map, kind).finish());
         brush.place(commands);
         // The map system binds its local stone scan after props are placed.
         // Borrow that exact image (BC or fallback) once the commands flush.

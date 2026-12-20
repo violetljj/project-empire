@@ -42,91 +42,8 @@ impl Spine {
     pub(super) fn carve(&self, ridge: &Ridge, rng: &mut Rng, out: &mut Quarry) {
         let profile = self.profile(ridge, rng);
         let cold = ridge.kind == Kind::Slate;
-        let base = ridge.level as f32 * ELEVATION_STEP;
         let arch = profile.arch.then(|| window::choose(self, ridge)).flatten();
-        // Unequal exposures of bedrock. Don't force the upper shelves
-        // through the breach between separate pinnacles.
-        let mut s = 0.32;
-        while s < self.span + 0.4 {
-            let u = s.min(self.span);
-            let p = self.sample(u);
-            let spacing = rng.range(1.18, 2.63);
-            s += spacing;
-            if !ridge.tile(p) {
-                continue;
-            }
-            let t = u / self.span;
-            let dir = self.tangent(u);
-            let facing = if dir.perp().element_sum() > 0. { 1. } else { -1. };
-            let flank = dir.perp() * facing;
-            let shoe = (1. - (t - profile.focus).abs() * 2.1).max(0.);
-            let notch = (1. - (t - profile.echo).abs() * 3.92).max(0.);
-            let prominence = shoe.max(notch * 0.52);
-            let opening = arch.is_some_and(|a| (a - u).abs() < 4.95);
-            let exposure = if opening {
-                0.07
-            } else if cold {
-                0.11 + 0.93 * prominence
-            } else {
-                0.23 + 0.71 * (2.38 * prominence).floor()
-            };
-            let y = base + exposure;
-            let lean = dir * rng.range(-0.43, 0.43);
-            let width = spacing * rng.range(1.13, 1.89);
-            out.sculpt(
-                ridge,
-                rng,
-                Bed {
-                    origin: p,
-                    dir,
-                    size: Vec2::new(width, 3.73),
-                    height: y,
-                    lean,
-                    form: Kind::Sandstone,
-                    bench: true,
-                },
-            );
-
-            // Each fan shares a strike; each broken flake has its own dip.
-            // Let some of the shelf remain exposed beneath the tree line.
-            let count = if opening {
-                0
-            } else if rng.float() < 0.39 {
-                1
-            } else {
-                3
-            };
-            let yaw = Vec2::from_angle(rng.range(-0.77, 0.4));
-            let axis = dir.rotate(yaw);
-            for i in 0..count {
-                let along = dir * rng.range(-1.23, 1.38);
-                let cross = flank * if i == 2 { -3.1 } else { 3.1 };
-                let origin = p + ridge.limit(p, cross + along) * rng.range(0.49, 0.90);
-                if !ridge.tile(origin) {
-                    continue;
-                }
-                let scale = rng.range(0.44, 1.37);
-                let h = y + rng.range(-0.46, 1.05) * (1. + prominence * 0.4);
-                let lean = if cold {
-                    axis * rng.range(-0.73, -0.13)
-                } else {
-                    flank * 0.06
-                };
-                out.sculpt(
-                    ridge,
-                    rng,
-                    Bed {
-                        origin,
-                        dir: axis,
-                        size: Vec2::new(scale * 1.29, scale * 0.87),
-                        height: h,
-                        lean,
-                        form: ridge.kind,
-                        bench: false,
-                    },
-                );
-            }
-        }
+        self.mantle(ridge, out, profile.focus, arch);
         if let Some(a) = arch {
             window::open(self, ridge, rng, out, a);
             return;
@@ -202,8 +119,6 @@ impl Spine {
                     size: breadth,
                     height: h,
                     lean: dir * 0.09,
-                    form: Kind::Sandstone,
-                    bench: false,
                 },
             );
             if i == 0 || i == 3 {
@@ -231,13 +146,17 @@ fn horn(out: &mut Quarry, ridge: &Ridge, rng: &mut Rng, spire: Horn) {
     let foot = ridge.level as f32 * ELEVATION_STEP;
     let peak = p + ridge.limit(p, dir * -radius * 0.27 + dir.perp() * rng.range(-0.26, 0.53)) * 0.95;
     let mut rays = Vec::new();
-    const N: usize = 29;
+    const N: usize = 41;
     let phi = rng.range(0., TAU);
     for i in 0..N {
         let angle = phi + (i as f32 + rng.range(-0.25, 0.25)) * TAU / N as f32;
         let (s, c) = angle.sin_cos();
-        let reach = dir * radius * (c + c.abs() * 0.29) + dir.perp() * (s * radius * 0.91);
-        let spur = rng.range(0.51, 1.16) * if i % 3 == 0 { 1.39 } else { 0.93 };
+        let mut reach = dir * radius * (c + c.abs() * 0.29) + dir.perp() * (s * radius * 0.91);
+        // A rib pointed away from the camera is foreshortened. Let it
+        // fall behind the summit instead of growing an inverted tooth.
+        let away = (-reach.element_sum() / radius).clamp(0., 1.);
+        reach *= 1. - away * 0.56;
+        let spur = rng.range(0.62, 1.22) * if i % 4 == 0 { 1.39 } else { 0.84 };
         let col = rng.range(0.74, 1.09);
         let ore =
             Vec3::new(0.115, 0.225, 0.35).lerp(Vec3::new(0.52, 0.69, 0.81), ((spur - 0.29) * 0.77).min(1.));
@@ -269,13 +188,20 @@ fn horn(out: &mut Quarry, ridge: &Ridge, rng: &mut Rng, spire: Horn) {
         for (i, (reach, spur, ore, wind)) in rays.iter().copied().enumerate() {
             let chisel = rng.range(0.91, 1.09);
             let axis = p.lerp(peak, v);
-            let at = p + ridge.limit(p, axis - p + reach * (width * spur * chisel));
+            // Shorten a rib as it runs out of room instead of sawing
+            // every course off at the exact same vertical plane.
+            let ray = axis - p + reach * (width * spur * chisel);
+            let room = ridge.limit(p, ray);
+            let rake = (ray.length() - room.length()).clamp(0., 1.);
+            let at = p + room * (1. - rake * (0.09 + 0.55 * v));
             let relief = if j == 0 {
                 -0.71
             } else {
                 (v * std::f32::consts::PI).sin() * rng.range(-0.194, 0.28)
             };
-            let h = height * v + relief;
+            let rift = (3. * v + i as f32 * 0.68).sin() * 0.18 + wind;
+            let lee = (-reach.element_sum() / radius).clamp(0., 1.);
+            let h = height * v + relief + (1. - v) * v * height * (rift - lee * 0.74);
             let snow = ((h - 3.39 + wind * 4.2 + 0.39 * (i as f32 * 3.71).sin()) / 1.75).clamp(0., 1.);
             let ice = Vec3::new(1.68, 2.16, 2.67);
             let ink = if j == 4 || j == 7 { 0.69 } else { 1. };
@@ -291,9 +217,9 @@ fn horn(out: &mut Quarry, ridge: &Ridge, rng: &mut Rng, spire: Horn) {
                 let mut plane = |a: Corner, b: Corner, c: Corner| {
                     let n = (b.at - a.at).cross(c.at - a.at).normalize_or_zero();
                     let high = (a.at.y + b.at.y + c.at.y) / 3. - foot;
-                    let frost = ((high - 3.6) / 2.8 + n.y * 1.5 + rays[i].3 * 2.7 - 0.62).clamp(0., 1.);
+                    let frost = ((high - 3.88) / 2.46 + n.y * 1.42 + rays[i].3 * 2.84 - 0.78).clamp(0., 1.);
                     let dress = |mut point: Corner| {
-                        point.tint = point.tint.lerp(Vec3::new(1.96, 2.17, 2.31), frost);
+                        point.tint = point.tint.lerp(Vec3::new(1.64, 1.94, 2.23), frost);
                         point
                     };
                     out.face(dress(a), dress(b), dress(c), 1.);

@@ -247,6 +247,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> GroundOu
     var street = vec4<f32>(0.0);
     var land = quiet_ground();
     var way = vec4<f32>(0.0);
+    var alluvium = vec4<f32>(0.0);
     let rough_edge = value_noise(p * 4.7 + 14.0);
     let tuft = fbm(p * 0.71 + 8.0);
     let streak = value_noise(p * vec2<f32>(0.28, 0.42) + 2.2);
@@ -270,9 +271,10 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> GroundOu
         // ground's close grain and let streets, rock and water win as usual.
         let wash = textureSampleLevel(splat_map, splat_sampler, (ground + jitter * 0.44) / terrain.map.xy, 3, 0.0);
         land.turf = mix(land.turf, wash.rgb * 1.6, wash.a);
+        alluvium = textureSampleLevel(splat_map, splat_sampler, (ground + jitter * 0.8) / terrain.map.xy, 4, 0.0);
         way = carriage(track, splat.r, vec3<f32>(tuft, rough_edge, streak));
         // Steep banks and cliffs are rock whatever the surface type says.
-        scarp = 1.0 - smoothstep(0.78, 0.92, geo_n.y);
+        scarp = 1.0 - smoothstep(0.64, 0.80, geo_n.y);
         let worn = land.exposure * (1.0 - 0.7 * splat.g);
         // Keep the wet seam on the real bank while letting the wider beach follow the noisy lookup.
         let bed = textureSampleLevel(splat_map, splat_sampler, ground / terrain.map.xy, 0, 0.0).a;
@@ -316,7 +318,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> GroundOu
     let cutoff = max(max(w.x, w.y), max(w.z, w.w)) - 0.781;
     let dirt = sample_layer(dirt_c, dirt_n, dirt_orm, p, terrain.repeat.y, p * 0.05 + 3.0, surface && (street_surface || w.y >= cutoff));
     let forest = sample_layer(forest_c, forest_n, forest_orm, p, terrain.repeat.z, p * 0.04 + 8.0, surface && w.z >= cutoff);
-    let gravel = sample_layer(gravel_c, gravel_n, gravel_orm, p, terrain.repeat.w, p * 0.06 + 5.0, surface && (street_surface || w.w >= cutoff));
+    let gravel = sample_layer(gravel_c, gravel_n, gravel_orm, p, terrain.repeat.w, p * 0.06 + 5.0, surface && (street_surface || alluvium.g > 0.0 || w.w >= cutoff));
 
     // Every lane has now evaluated both fwidths and all four layers' UV
     // derivatives. Unknown terrain depends only on relief and the map edge,
@@ -450,6 +452,20 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> GroundOu
         let apron = mix(earth, vec3<f32>(0.29, 0.25, 0.19), 0.63) * (1.0 - 0.31 * block.z + 0.25 * block.w);
         colour = mix(colour, apron, show * (1.0 - frost));
     }
+    // From the same runout lines as the physical rockfall. Gully mouths
+    // expose fresh rock. Ochre or moss carries further than the last chip.
+    if alluvium.g > 0.0 && !street_surface {
+        let red = i32(terrain.landscape.z) == 3;
+        let grit = (tuft - 0.50) * 0.48 + (rough_edge - 0.50) * 0.34;
+        let scree_bed = smoothstep(0.09, 0.79, alluvium.r + grit);
+        let under = smoothstep(0.025, 0.58, alluvium.g + grit * 0.63);
+        let rim = select(vec3<f32>(0.35, 0.55, 0.40), vec3<f32>(0.97, 0.72, 0.495), red);
+        let seam = select(vec3<f32>(0.184, 0.29, 0.391), vec3<f32>(0.54, 0.315, 0.20), red);
+        let tone = mix(colour * rim, gravel.colour * seam, scree_bed * 0.87);
+        let strength = under * (1.0 - max(way.x, damp)) * (1.0 - frost);
+        colour = mix(colour, tone * (1.0 - alluvium.b * 0.62), strength);
+        surface_n = mix(surface_n, gravel.normal, strength * scree_bed);
+    }
     let n_ts = normalize(vec3<f32>(surface_n.xy * (1.0 - way.x * 0.27), surface_n.z));
 
     // Macro variation (sun-bleached and lush areas) and the environment's restrained saturation.
@@ -458,9 +474,10 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> GroundOu
     // wet colour. Continuous height and slope, never a per-level stripe.
     if terrain.landscape.z > 0.5 {
         let summit = smoothstep(0.78, 2.87, in.world_position.y + (tuft - 0.5) * 0.28);
-        let aspect = clamp(dot(geo_n.xz, vec2<f32>(0.95, 0.31)), -0.55, 0.55);
-        let upland = mix(vec3<f32>(0.91, 0.97, 1.01), vec3<f32>(1.28, 1.125, 0.88), summit);
-        let exposure = upland * (1.0 + aspect * 0.51);
+        let aspect = clamp(dot(geo_n.xz, vec2<f32>(0.95, 0.31)), -0.47, 0.47);
+        let upland = mix(vec3<f32>(0.86, 0.94, 1.03), vec3<f32>(1.30, 1.15, 0.90), summit);
+        let sky = mix(vec3<f32>(1.0), vec3<f32>(0.52, 0.66, 0.84), alluvium.a);
+        let exposure = upland * sky * (1.0 + aspect * 0.41);
         colour *= mix(vec3<f32>(1.0), exposure, (1.0 - damp) * (1.0 - 0.42 * way.x));
     }
     colour = mix(vec3<f32>(luminance(colour)), colour, terrain.look.x);

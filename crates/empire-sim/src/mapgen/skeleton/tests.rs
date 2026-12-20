@@ -32,7 +32,13 @@ fn rolling_ground_keeps_both_homes_and_the_oasis_level() {
     let map = generate(&registry, &def, 1000, 2, true).unwrap().map;
     let h = &map.elevation;
     let w = map.width as usize;
-    assert!(h.contains(&4));
+    assert_eq!(h.iter().max(), Some(&5));
+    // Enough unbroken ground for two ranks to manoeuvre, not merely
+    // lots of disconnected flat cells at the perimeter.
+    for y in w / 2 - 5..w / 2 + 5 {
+        let row = &h[y * w + w / 2 - 8..y * w + w / 2 + 8];
+        assert!(row.iter().all(|&v| v == 1));
+    }
     assert!(h.iter().eq(h.iter().rev()));
     for (i, &level) in h.iter().enumerate() {
         if i % w > 0 {
@@ -40,14 +46,27 @@ fn rolling_ground_keeps_both_homes_and_the_oasis_level() {
         }
         if i >= w {
             assert!(h[i - w].abs_diff(level) <= 1);
+            if i % w > 0 {
+                assert!(h[i - w - 1].abs_diff(level) <= 1);
+                assert!(h[i - w].abs_diff(h[i - 1]) <= 1);
+            }
         }
     }
     for start in &map.player_starts {
-        for x in start.tile_x - 7..=start.tile_x + 7 {
-            for y in start.tile_y - 7..=start.tile_y + 7 {
-                assert_eq!(h[(y * map.width + x) as usize], 1);
+        // The opening has a buildable core but not a flat horizon. An
+        // isolated summit at the far map edge would not exercise this.
+        let mut shoulders = 0;
+        for (i, &level) in h.iter().enumerate() {
+            let dx = (i % w) as i32 - start.tile_x;
+            let dy = (i / w) as i32 - start.tile_y;
+            let distance2 = dx * dx + dy * dy;
+            if distance2 <= 14 * 14 {
+                assert_eq!(level, 1);
+            } else if distance2 <= 18 * 18 && level >= 3 {
+                shoulders += 1;
             }
         }
+        assert!(shoulders >= 20);
     }
     for p in map.placements.iter().filter(|p| p.def_id == "berry_bush") {
         let i = (p.tile_y * map.width + p.tile_x) as usize;
@@ -55,6 +74,64 @@ fn rolling_ground_keeps_both_homes_and_the_oasis_level() {
             assert_eq!(h[i], h[j]);
         }
     }
+}
+
+#[test]
+fn forest_gate_has_two_projecting_walls_per_side_and_an_open_pass() {
+    use crate::nav::{LAND, NavGrid};
+    use std::collections::BTreeSet;
+
+    let (registry, mut def) = open_map();
+    def.biome = MapSkeletonDefBiome::Forest;
+    def.sizes[0].size_tiles = 88;
+    let start = empire_contracts::generated::SkeletonPoint { x: 0.17, y: 0.17 };
+    def.regions[0].centre = Some(start.clone());
+    def.sites[0].candidates[0] = start;
+    def.lines = serde_json::from_value(json!([
+        {"id":"ridge","kind":"ridge","widthTiles":4,
+         "points":[{"x":0.27,"y":0.52},{"x":0.39,"y":0.39},{"x":0.52,"y":0.27}],
+         "gaps":[{"at":0.5,"kind":"pass","widthTiles":4}]},
+        {"id":"road","kind":"road","widthTiles":3,
+         "points":[{"x":0.21,"y":0.21},{"x":0.50,"y":0.50}]}
+    ]))
+    .unwrap();
+    let map = generate(&registry, &def, 1000, 2, true).unwrap().map;
+    // Check actual movement blockers, not the ground material (also
+    // used by walkable ore beds). No detached rocks or joined passes.
+    let grid = NavGrid::new(&map);
+    let mut walls = BTreeSet::new();
+    for y in 0..map.height {
+        for x in 0..map.width {
+            if !grid.is_walkable(x, y, LAND, None, None) {
+                assert!((x - y).abs() >= 3);
+                walls.insert((x, y));
+            }
+        }
+    }
+    for &(x, y) in &walls {
+        assert!(walls.contains(&(map.width - 1 - x, map.height - 1 - y)));
+    }
+    // The old straight front ended at x+y=70. Both flanks need a
+    // substantial toe extending into the central meadow.
+    for left in [false, true] {
+        let toe = walls
+            .iter()
+            .filter(|&&(x, y)| (x < y) == left && (73..=76).contains(&(x + y)));
+        assert!(toe.count() >= 3);
+    }
+    let mut components = 0;
+    while let Some(first) = walls.pop_first() {
+        components += 1;
+        let mut stack = vec![first];
+        while let Some((x, y)) = stack.pop() {
+            for p in [(x - 1, y), (x + 1, y), (x, y - 1), (x, y + 1)] {
+                if walls.remove(&p) {
+                    stack.push(p);
+                }
+            }
+        }
+    }
+    assert_eq!(components, 4);
 }
 
 #[test]

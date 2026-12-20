@@ -241,6 +241,11 @@ impl<'a> Ground<'a> {
                     continue;
                 }
                 let (sum, most) = fall(x, y);
+                // A passable contour is pasture, not an exposed fault.
+                // Repeated miniature cliff models give away every level.
+                if most == 1 && field.document.id.starts_with("skeleton_") {
+                    continue;
+                }
                 let Some(dir) = sum.try_normalize() else { continue };
                 let i = (y * w + x) as usize;
                 let mut rng = Rng::new(self.seed, x, y, 4);

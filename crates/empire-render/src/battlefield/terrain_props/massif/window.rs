@@ -1,6 +1,6 @@
 //! A natural arch eroded through the back mesa. The air beneath the
 //! lintel is actual empty space. It never crosses a pass or changes nav.
-use super::{Bed, ELEVATION_STEP, Kind, Quarry, Ridge, Rng, Spine, cut::Corner};
+use super::{Bed, ELEVATION_STEP, Quarry, Ridge, Rng, Spine, cut::Corner};
 use bevy::prelude::*;
 use std::f32::consts::{PI, TAU};
 
@@ -24,8 +24,8 @@ pub(super) fn choose(s: &Spine, r: &Ridge) -> Option<f32> {
 }
 
 fn oxide(y: f32, shift: f32) -> Vec3 {
-    let rust = Vec3::new(0.56, 0.134, 0.059);
-    let buff = Vec3::new(1.48, 0.912, 0.41);
+    let rust = Vec3::new(0.45, 0.125, 0.074);
+    let buff = Vec3::new(1.07, 0.766, 0.37);
     let layer = y + 0.42 * shift;
     let burn = (0.51 + 0.28 * (layer * 2.2).cos() + 0.16 * (layer * 11.).sin()).clamp(0., 1.);
     rust.lerp(buff, burn)
@@ -67,9 +67,11 @@ pub(super) fn open(s: &Spine, r: &Ridge, rng: &mut Rng, out: &mut Quarry, statio
             let crown = base + 6.36 + 0.68 * offset + split + 0.23 * (t * 39.).sin();
             let carved = h + up * bump + rng.range(-0.095, 0.095);
             let y = carved + (crown - carved) * up.powi(2) * v.max(0.).sqrt();
-            let sky = (0.5 + 0.5 * v).powi(2);
-            let pigment = oxide(y, t) * (0.48 + 0.48 * sky);
-            let tint = pigment.lerp(Vec3::new(1.47, 1.01, 0.61), sky * 0.48);
+            // On the descending leg these faces are almost vertical:
+            // the cap weathers away to the same red as the pier.
+            let sky = (0.5 + 0.5 * v).powi(2) * (0.15 + 0.85 * up.powi(3));
+            let pigment = oxide(y, t) * (0.53 + 0.45 * sky);
+            let tint = pigment.lerp(Vec3::new(1.22, 0.97, 0.72), sky * 0.41);
             *point = Corner {
                 at: Vec3::new(p.x, y, p.y),
                 tint,
@@ -78,7 +80,7 @@ pub(super) fn open(s: &Spine, r: &Ridge, rng: &mut Rng, out: &mut Quarry, statio
         if k != 0 {
             for i in 0..N {
                 let j = (i + 1) % N;
-                let shade = if k % 6 == 0 { 0.81 } else { 1. };
+                let shade = if matches!(k, 9 | 17 | 23) { 0.89 } else { 1. };
                 out.face(prev[i], ring[i], ring[j], shade);
                 out.face(prev[i], ring[j], prev[j], shade);
             }
@@ -100,8 +102,6 @@ pub(super) fn open(s: &Spine, r: &Ridge, rng: &mut Rng, out: &mut Quarry, statio
                 size,
                 height: h,
                 lean: 0.1 * axis,
-                form: Kind::Sandstone,
-                bench: false,
             },
         );
         if side > 0. {
@@ -122,8 +122,6 @@ pub(super) fn open(s: &Spine, r: &Ridge, rng: &mut Rng, out: &mut Quarry, statio
                     size: Vec2::new(1.3, 1.06),
                     height: h,
                     lean: axis * -0.24,
-                    form: Kind::Sandstone,
-                    bench: false,
                 },
             );
         }

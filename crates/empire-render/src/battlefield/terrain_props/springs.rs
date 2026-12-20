@@ -48,26 +48,33 @@ struct Fan {
     xyz: Vec<[f32; 3]>,
     rgb: Vec<[f32; 4]>,
     uv: Vec<[f32; 2]>,
+    tangents: Vec<[f32; 4]>,
 }
 
 impl Fan {
     fn face(&mut self, corners: [Vec3; 3], pigment: Vec3, light: [f32; 3]) {
         let [a, b, c] = corners;
-        let n = (b - a).cross(c - a).abs();
+        let normal = (b - a).cross(c - a);
+        let n = normal.abs();
         if n.max_element() < 0.000001 {
             return;
         }
-        for (p, v) in corners.into_iter().zip(light) {
+        // World-aligned gravel. On scarps compress the scan vertically
+        // into fine bedding; the top faces retain its natural grain.
+        let (u, v) = if n.y >= n.x.max(n.z) {
+            (Vec3::X, Vec3::Z)
+        } else if n.x > n.z {
+            (Vec3::Z, Vec3::Y * 2.24)
+        } else {
+            (Vec3::X, Vec3::Y * 2.24)
+        };
+        let handedness = u.cross(v).dot(normal).signum();
+        let tangent = (v.cross(normal).normalize() * handedness).extend(handedness);
+        for (p, value) in corners.into_iter().zip(light) {
             self.xyz.push(p.to_array());
-            self.rgb.push((pigment * v).extend(1.).to_array());
-            let uv = if n.y >= n.x.max(n.z) {
-                p.xz()
-            } else if n.x > n.z {
-                p.zy()
-            } else {
-                p.xy()
-            };
-            self.uv.push((uv * 0.68).to_array());
+            self.rgb.push((pigment * value).extend(1.).to_array());
+            self.uv.push([p.dot(u) * 0.68, p.dot(v) * 0.68]);
+            self.tangents.push(tangent.to_array());
         }
     }
 
@@ -80,6 +87,8 @@ impl Fan {
                 .map(|p| [(p[1] * 1.1).clamp(0., 0.86), 0.])
                 .collect();
             m.insert_attribute(Mesh::ATTRIBUTE_UV_1, weights);
+        } else {
+            m.insert_attribute(Mesh::ATTRIBUTE_TANGENT, self.tangents);
         }
         // The shared wind vertex shader reads both streams even for
         // untextured rushes: UV1 carries bend, UV0 remains the projection.
@@ -92,31 +101,37 @@ impl Fan {
 }
 
 // Local mesh coordinates keep the spring itself as the wind origin.
-fn rushes(pool: &Spring, rng: &mut Rng, side: f32, stone: &mut Fan) -> Fan {
+fn rushes(pool: &Spring, rng: &mut Rng, district: usize, stone: &mut Fan) -> Fan {
     let mut reeds = Fan::default();
     // A broad windward reedbed and one thin spit across the pool. Leave
     // at least half the bank entirely open and never trace a closed ring.
-    for (start, count) in [(0.0, 21), (2.94, 11)] {
-        let run = rng.range(0.81, 1.39);
+    let coves = [
+        [(0.42, 17), (2.64, 6)],
+        [(2.88, 13), (1.96, 7)],
+        [(0.05, 12), (0.91, 6)],
+        [(2.73, 18), (0.46, 4)],
+    ];
+    for (start, count) in coves[district] {
+        let run = count as f32 * rng.range(0.042, 0.068);
         for j in 0..count {
             let t = j as f32 / count as f32;
             let fade = (t * std::f32::consts::PI).sin();
             let (s, c) = (start + run * (t - 0.52)).sin_cos();
-            let dir = ACROSS * c * side + DOWN * s;
-            let p = pool.centre + dir * rng.range(2.91, 3.55);
+            let dir = ACROSS * c + DOWN * s;
+            let p = pool.centre + dir * rng.range(2.81, 3.75);
             if !pool.wet(p) {
                 continue;
             }
             // A handful of pale, broken mineral shelves. Unlike foam they
             // cast shadows and show a dark mossy line where they meet water.
             windstone::ledge(pool, stone, rng, p, fade);
-            let tone = Vec3::new(0.046, 0.13, 0.073).lerp(Vec3::new(0.29, 0.37, 0.072), rng.float());
+            let tone = Vec3::new(0.021, 0.082, 0.043).lerp(Vec3::new(0.16, 0.21, 0.046), rng.float());
             for _ in 0..3 {
                 let centre = p + dir.perp() * rng.range(-0.31, 0.31) + dir * rng.range(-0.36, 0.45);
                 if !pool.wet(centre) {
                     continue;
                 }
-                let scale = fade * rng.range(0.3, 0.72) + 0.23;
+                let scale = fade * rng.range(0.24, 0.64) + 0.17;
                 for leaf in 0..9 {
                     let radial = Vec2::from_angle(2.40 * leaf as f32);
                     let foot = plane(centre - pool.centre + radial * 0.041, -0.079);
@@ -132,7 +147,7 @@ fn rushes(pool: &Spring, rng: &mut Rng, side: f32, stone: &mut Fan) -> Fan {
                         let flank = plane(ACROSS, 0.);
                         let pad = stem + Vec3::Y * 0.07;
                         let end = pad + plane(DOWN * 0.09, scale * 0.14);
-                        let bloom = Vec3::new(0.72, 0.59, 0.30);
+                        let bloom = Vec3::new(0.47, 0.39, 0.17);
                         reeds.face(
                             [foot, stem - flank * 0.017, stem + flank * 0.017],
                             tone,
@@ -188,8 +203,9 @@ pub(super) fn spawn(commands: &mut Commands, field: &BattlefieldMap) {
         };
         let mut rng = Rng::new(map.seed as u64, c.x as i32, c.y as i32, 725);
         let mut stone = windstone::outcrop(&pool, &mut rng, district);
-        let side = if matches!(district, 0 | 2) { 1. } else { -1. };
-        let leaves = rushes(&pool, &mut rng, side, &mut stone);
+        let leaves = rushes(&pool, &mut rng, district, &mut stone);
+        windstone::wash(&pool, &mut stone, &mut rng, district);
+        windstone::weather(&mut stone);
         if !stone.xyz.is_empty() {
             let bed = (!leaves.xyz.is_empty()).then(|| leaves.finish(true));
             groups.push((plane(c, surface), stone.finish(false), bed));
@@ -204,10 +220,11 @@ pub(super) fn spawn(commands: &mut Commands, field: &BattlefieldMap) {
         let scan = world
             .resource::<Assets<TerrainMaterial>>()
             .get(kit.material.id())
-            .map(|m| m.extension.gravel_c.clone());
+            .map(|m| (m.extension.gravel_c.clone(), m.extension.gravel_n.clone()));
         let mut materials = world.resource_mut::<Assets<StandardMaterial>>();
         let stone = materials.add(StandardMaterial {
-            base_color_texture: scan,
+            base_color_texture: scan.as_ref().map(|s| s.0.clone()),
+            normal_map_texture: scan.map(|s| s.1),
             perceptual_roughness: 0.93,
             reflectance: 0.21,
             ..default()
@@ -275,17 +292,30 @@ fn the_four_silhouettes_keep_their_stone_inside_the_pool_and_the_near_shore_clea
     for district in 0..4 {
         let mut rng = Rng::new(1000, 6, 6, 725);
         let mut stone = windstone::outcrop(&pool, &mut rng, district);
-        let reeds = rushes(&pool, &mut rng, 1., &mut stone);
+        let reeds = rushes(&pool, &mut rng, district, &mut stone);
         assert!(!reeds.xyz.is_empty() && reeds.xyz.len() < 7500);
         let blades = reeds.finish(true);
         assert!(blades.contains_attribute(Mesh::ATTRIBUTE_UV_0));
         assert!(blades.contains_attribute(Mesh::ATTRIBUTE_UV_1));
         assert!(stone.xyz.iter().any(|p| p[1] > 1.9));
-        for point in stone.xyz {
+        for &point in &stone.xyz {
             let p = Vec3::from_array(point);
             assert!(pool.wet(p.xz() + pool.centre));
             if p.y > 1.0 {
                 assert!(p.xz().dot(DOWN) < 0.6);
+            }
+        }
+
+        let first = stone.xyz.len();
+        windstone::wash(&pool, &mut stone, &mut rng, district);
+        windstone::weather(&mut stone);
+        assert!(stone.xyz.len() > first);
+        for &point in &stone.xyz[first..] {
+            let p = Vec3::from_array(point);
+            let q = p.xz() + pool.centre;
+            if !pool.wet(q) {
+                let ground = crate::battlefield::ground_height(&map, q.x, q.y);
+                assert!(p.y + pool.surface <= ground + 0.033);
             }
         }
     }

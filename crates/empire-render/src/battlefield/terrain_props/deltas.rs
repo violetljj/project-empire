@@ -1,7 +1,7 @@
 //! River bends, from public bank geometry. Seek into each reach from a
 //! surveyed crossing. Only the waterline can carry mass: ships can pass
-//! through every deep tile centre. Long overlapping water colours give
-//! those thin shelves broad, tapering wakes without closing the channel.
+//! through every deep tile centre. Short broken wakes hug
+//! the shoulders of individual skerries, not the entire shoreline.
 use super::{BattlefieldSurface, Rng};
 use crate::battlefield::water_surface;
 use crate::terrain::{TerrainKit, TerrainMaterial};
@@ -94,9 +94,9 @@ impl Channel<'_> {
         let count = rows.len() as f32;
         let t0 = rng.range(0.25, 0.66);
         let scale = if self.twin {
-            rng.range(1.32, 1.96)
+            rng.range(0.43, 0.59)
         } else {
-            rng.range(0.65, 1.05)
+            rng.range(0.30, 0.42)
         };
         let lip = |row: Sounding| Vec3::new(row.lip.x, level, row.lip.y);
         let mut i = 0;
@@ -115,42 +115,45 @@ impl Channel<'_> {
             let mut u = 0.;
             while u < length - 0.08 {
                 let len = (length - u).min(if self.twin {
-                    rng.range(0.56, 1.53)
+                    rng.range(1.05, 2.36)
                 } else {
-                    rng.range(1.07, 2.05)
+                    rng.range(1.45, 2.88)
                 });
                 let t = (i as f32 + u + 0.5 * len) / count;
                 let swell = (1. - (t - t0).abs() * 3.52).max(0.);
                 let echo = (1. - (t - t0 - 0.31).abs() * 6.).max(0.);
-                let height = (0.09 + swell + 0.34 * echo) * scale * rng.range(0.71, 1.12);
+                let height = (0.22 + 0.84 * swell + 0.48 * echo) * scale * rng.range(0.68, 1.06);
                 let at = |offset: f32, d: f32| {
                     let p = along * (offset - 0.5) + inward * d;
                     ledge + Vec3::new(p.x, 0., p.y)
                 };
-                if swell > 0.01 || echo > 0.06 {
-                    art.bluff(
-                        Rock {
-                            at: at(u + 0.5 * len, 0.246),
-                            along,
-                            radii: Vec2::new(len * 0.49, 0.231),
-                            height,
-                            basalt: self.twin,
-                        },
-                        rng,
-                    );
-                }
-                // Short windward skerries only at the shoulders. Avoid
-                // filling the whole shore with evenly spaced stones.
-                if swell > 0.1 || rng.float() < 0.26 {
-                    let slot = len / 3.;
-                    for j in 0..3 {
-                        let p = at(u + (j as f32 + 0.5) * slot, 0.39);
+                // The shoulder with the most exposed stone takes the foam.
+                // The other fragments sit lower in its lee, never in a row.
+                if len > 0.35 && (swell > 0.18 || echo > 0.30) {
+                    let rock = Rock {
+                        at: at(u + 0.5 * len, 0.246),
+                        along,
+                        inward,
+                        radii: Vec2::new(len * rng.range(0.36, 0.49), 0.231),
+                        height: height.min(len * 0.38),
+                        basalt: self.twin,
+                    };
+                    if swell > 0.52 || rng.float() < 0.49 {
+                        art.breakers(&rock, rng);
+                    }
+                    art.bluff(rock, rng);
+                    let shoulder = rng.range(0.18, 0.82);
+                    for _ in 0..rng.range(1., 5.) as usize {
+                        let offset = (shoulder + rng.range(-0.31, 0.31)).clamp(0.14, 0.86);
+                        let d = rng.range(0.24, 0.435);
+                        let width = rng.range(0.055, 0.16).min(0.49 - d);
                         art.bluff(
                             Rock {
-                                at: p,
+                                at: at(u + offset * len, d),
                                 along,
-                                radii: Vec2::new(slot * 0.48, 0.088),
-                                height: rng.range(0.06, 0.24) + 0.17 * height,
+                                inward,
+                                radii: Vec2::new(len * rng.range(0.045, 0.136), width),
+                                height: width * rng.range(0.43, 1.28),
                                 basalt: self.twin,
                             },
                             rng,
@@ -161,7 +164,7 @@ impl Channel<'_> {
             }
             i += span;
         }
-        art.traces(&rows, along, inward, level, self.twin, rng);
+
         true
     }
 }
