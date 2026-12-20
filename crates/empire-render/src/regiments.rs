@@ -27,6 +27,7 @@ use super::marks::Marks;
 mod fronts;
 mod hoofbeats;
 mod impacts;
+mod kinetics;
 mod projectiles;
 mod standards;
 mod underpass;
@@ -81,6 +82,7 @@ impl Plugin for RegimentsPlugin {
         if super::scene() != super::Scene::Battlefield {
             return;
         }
+        kinetics::install(app);
         app.init_resource::<Cues>()
             .init_resource::<BattleReports>()
             .add_systems(PreUpdate, read_reports)
@@ -88,7 +90,7 @@ impl Plugin for RegimentsPlugin {
             .init_gizmo_group::<PreviewGizmos>()
             .add_systems(Startup, configure)
             .add_systems(Update, (draw_regiments, draw_preview).after(InputPresentationReady).after(super::feedback::sink_corpses))
-            .add_systems(Update, (standards::carry, hoofbeats::draw).after(draw_regiments));
+            .add_systems(Update, (standards::carry, hoofbeats::draw, impacts::submit).after(draw_regiments));
     }
 }
 
@@ -263,8 +265,8 @@ fn draw_regiments(
     let Cues { companies, standards, trails, impacts, .. } = &mut *cues;
     standards.clear();
     if !reset {
-        let previous = (new_tick && !player.regiments.is_empty()).then_some(sample.previous.as_ref());
-        impacts.advance(&frame, &reports.0, previous, &mut gizmos);
+        let previous = new_tick.then_some(sample.previous.as_ref());
+        impacts.advance(&frame, &reports.0, previous);
     }
     if player.regiments.is_empty() {
         companies.clear();

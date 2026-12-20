@@ -14,6 +14,7 @@ struct Print {
     at: Vec3,
     birth: f32,
     side: f32,
+    along: Vec3,
     charge: bool,
 }
 
@@ -70,7 +71,7 @@ impl Trails {
             if rider.prints.len() >= 8 {
                 rider.prints.pop_front();
             }
-            rider.prints.push_back(Print { at: foot, birth, side, charge });
+            rider.prints.push_back(Print { at: foot, birth, side, charge, along: dir });
         }
     }
 
@@ -109,10 +110,20 @@ pub(super) fn draw(
                     }
                 } else {
                     let base = p.at.with_y(deck.unwrap_or_else(|| ground_height(&field.document, x, z)) + 0.065);
-                    let drift = Vec3::new(0.16 + 0.11 * p.side, 0.29 + 0.08 * p.side, 0.096);
-                    let w = (0.18 + 0.35 * t) * (0.65 + 0.35 * power);
-                    let alpha = power * 0.43 * (1. - t).powi(2);
-                    batch.puff(base + drift * t, w, w * (0.67 + 0.12 * p.side), [0.51, 0.38, 0.23, alpha]);
+                    // Directly under the hoof the crushed turf is dark. Behind it
+                    // the sun catches the upper edge of each rolling dust pocket.
+                    // Alternating puffs coalesce into a wake only at a gallop.
+                    let surge = 1. - (1. - t).powi(3);
+                    let falloff = power * (1. - t).powi(2);
+                    let offset = Vec3::new(p.along.z, 0., -p.along.x) * (p.side * 0.16);
+                    let drift = (offset - p.along * 0.31) * surge;
+                    let width = (0.17 + 0.52 * surge) * (0.52 + 0.48 * power);
+                    if t < 0.44 {
+                        batch.puff(base, width*0.83, width*0.42, [0.078,0.051,0.024,falloff * 0.76]);
+                    }
+                    let light = base + drift + Vec3::new(0.15,0.38 + 0.13*p.side,0.12) * t;
+                    let pigment = if deck.is_some() { [0.79,0.68,0.49] } else { [0.65,0.48,0.28] };
+                    batch.puff(light, width, width*(0.68+0.17*p.side), [pigment[0],pigment[1],pigment[2],falloff*0.91]);
                 }
             }
         }

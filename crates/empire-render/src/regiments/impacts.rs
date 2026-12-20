@@ -1,18 +1,24 @@
 //! The host has already censored the mailbox to the viewing seat. Recheck
 //! *current* fog every frame: a contact cannot outlive sight of its tile.
-use super::{Frame, RegimentGizmos, facing_dir, on_ground};
+mod steel;
+use super::{Frame, facing_dir, on_ground};
 use crate::battlefield::{deck_height, water_surface};
 use crate::plumes::Plumes;
 use bevy::prelude::*;
 use empire_contracts::generated::{SIM_TPS, SimEvent, SimEventTacticalCalloutKind as Call};
-use empire_host::{runner::WorldView, runtime::TickEvents};
+use empire_host::{
+    runner::{EntityView, WorldView},
+    runtime::TickEvents,
+};
 
 const BUDGET: usize = 20;
 
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
 enum Weight {
     Footing,
+    Blow,
     Counter,
+    Fall,
     Charge,
     Brace,
     Stop,
@@ -21,8 +27,9 @@ enum Weight {
 impl Weight {
     fn life(self) -> f32 {
         match self {
-            Self::Footing => 0.38,
-            Self::Counter => 0.46,
+            Self::Footing => 0.48,
+            Self::Blow | Self::Counter => 0.64,
+            Self::Fall => 0.94,
             Self::Charge | Self::Brace => 0.72,
             Self::Stop => 0.93,
         }
@@ -30,12 +37,35 @@ impl Weight {
 
     fn strength(self) -> f32 {
         match self {
-            Self::Footing => 0.38,
-            Self::Counter => 0.56,
+            Self::Footing => 0.43,
+            Self::Blow => 0.74,
+            Self::Fall => 0.97,
+            Self::Counter => 0.68,
             Self::Charge | Self::Brace => 0.82,
             Self::Stop => 1.,
         }
     }
+}
+
+fn injury(old: &EntityView, now: &EntityView) -> Option<Weight> {
+    // Model and allegiance are part of the observation. Regiment membership
+    // alone can disappear on the killing blow, when the company disbands.
+    if old.id != now.id
+        || old.owner_id != now.owner_id
+        || old.model_index != now.model_index
+        || old.death_tick.is_some()
+        || old.hp_permille <= now.hp_permille
+        || (old.regiment_id != now.regiment_id && now.death_tick.is_none())
+    {
+        return None;
+    }
+    Some(if now.hp_permille == 0 {
+        Weight::Fall
+    } else if old.hp_permille - now.hp_permille >= 88 {
+        Weight::Blow
+    } else {
+        Weight::Footing
+    })
 }
 
 fn contact(event: &SimEvent) -> Option<(Weight, Vec2)> {
@@ -74,6 +104,7 @@ struct Dust {
 pub(super) struct Impacts {
     hits: Vec<Hit>,
     dust: Vec<Dust>,
+    filings: steel::Filings,
 }
 
 impl Impacts {
@@ -85,9 +116,11 @@ impl Impacts {
     /// One contact may produce a block, a brace callout *and* visible HP loss.
     /// Keep the strongest beat in that patch instead of tripling the effect.
     fn insert(&mut self, hit: Hit) {
-        if let Some(prior) = self.hits.iter_mut().find(|h| {
-            (h.born - hit.born).abs() < 0.19 && h.at.xz().distance_squared(hit.at.xz()) < 0.70
-        }) {
+        if let Some(prior) = self
+            .hits
+            .iter_mut()
+            .find(|h| (h.born - hit.born).abs() < 0.19 && h.at.xz().distance_squared(hit.at.xz()) < 0.70)
+        {
             if prior.weight < hit.weight {
                 *prior = hit;
             }
@@ -115,33 +148,40 @@ impl Impacts {
         if let Some(y) = water {
             at.y = y + 0.04;
         }
-        self.insert(Hit { at, born, weight, across, wet: water.is_some() });
+        self.insert(Hit {
+            at,
+            born,
+            weight,
+            across,
+            wet: water.is_some(),
+        });
     }
 
     fn expire(&mut self, now: f32, seen: impl Fn(Vec3) -> bool) {
         self.hits.retain(|h| now - h.born < h.weight.life() && seen(h.at));
     }
 
-    pub(super) fn advance(
-        &mut self,
-        frame: &Frame,
-        reports: &[TickEvents],
-        previous: Option<&WorldView>,
-        ink: &mut Gizmos<RegimentGizmos>,
-    ) {
+    pub(super) fn advance(&mut self, frame: &Frame, reports: &[TickEvents], previous: Option<&WorldView>) {
         self.dust.clear();
         self.expire(frame.now, |p| frame.visible(p.xz()) && frame.in_shot(p, 1.6));
         for batch in reports {
             let born = batch.tick as f32 / SIM_TPS as f32;
             for event in &batch.events {
-                let Some((weight, p)) = contact(event) else { continue };
+                let Some((weight, p)) = contact(event) else {
+                    continue;
+                };
                 // Use the riders' observed facing only for the true intercept.
                 // Other reports carry no attacker direction; spray symmetrically.
                 let across = match event {
                     SimEvent::ChargeBlocked { regiment_id, .. } => {
-                        let Some(group) = frame.view.player_view.as_deref()
+                        let Some(group) = frame
+                            .view
+                            .player_view
+                            .as_deref()
                             .and_then(|v| v.regiments.iter().find(|r| r.id == *regiment_id))
-                        else { continue };
+                        else {
+                            continue;
+                        };
                         facing_dir(group.facing).perp()
                     }
                     _ => Vec2::new(0.8, -0.6),
@@ -149,30 +189,45 @@ impl Impacts {
                 self.record(frame, born, p, weight, across);
             }
         }
-        // The ordinary glint already lives in marks. Give it weight at the feet
-        // only on a witnessed loss, without inferring who hit or from where.
+        // Only a loss between consecutive observed samples releases steel.
+        // This includes the first frame of a visible death, not a despawn.
         if let Some(prev) = previous
             && (1..=4).contains(&frame.view.tick.saturating_sub(prev.tick))
         {
             for unit in &frame.view.entities {
-                if unit.regiment_id.is_none() || unit.hp_permille >= 1000 {
+                if unit.hp_permille >= 1000 || unit.build_permille.is_some() {
                     continue;
                 }
-                let Ok(i) = prev.entities.binary_search_by_key(&unit.id, |e| e.id) else { continue };
-                let old = &prev.entities[i];
-                if old.regiment_id != unit.regiment_id || old.owner_id != unit.owner_id
-                    || old.model_index != unit.model_index || old.hp_permille <= unit.hp_permille
+                let Ok(i) = prev.entities.binary_search_by_key(&unit.id, |e| e.id) else {
+                    continue;
+                };
+                let Some(weight) = injury(&prev.entities[i], unit) else {
+                    continue;
+                };
+                if unit.regiment_id.is_none()
+                    && frame
+                        .view
+                        .model_ids
+                        .get(unit.model_index as usize)
+                        .and_then(|name| crate::placeholder::definition(name.as_str()))
+                        .is_some_and(|def| def.building)
                 {
                     continue;
                 }
                 let p = Vec2::new(unit.x as f32, unit.y as f32) / 1000.;
-                self.record(frame, frame.now, p, Weight::Footing, facing_dir(unit.facing_milli_deg).perp());
+                self.record(
+                    frame,
+                    frame.now,
+                    p,
+                    weight,
+                    facing_dir(unit.facing_milli_deg).perp(),
+                );
             }
         }
         for hit in &self.hits {
             let age = frame.now - hit.born;
             if age >= 0. {
-                hit.paint(frame, age, ink, &mut self.dust);
+                hit.paint(frame, age, &mut self.filings, &mut self.dust);
             }
         }
     }
@@ -185,55 +240,68 @@ impl Impacts {
     }
 }
 
+// Keep the dusty wake in the lit hoof batch and the hot, sharp edge in
+// one unlit draw for the whole army. The order of the two draws is immaterial.
+pub(super) fn submit(
+    mut cues: ResMut<super::Cues>,
+    mut batch: Local<steel::Batch>,
+    mut commands: Commands,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+) {
+    batch.upload(
+        &mut cues.impacts.filings,
+        &mut commands,
+        &mut meshes,
+        &mut materials,
+    );
+}
+
 impl Hit {
-    fn paint(&self, frame: &Frame, age: f32, ink: &mut Gizmos<RegimentGizmos>, dust: &mut Vec<Dust>) {
+    /// Rolling shoulders break away at boot height. The core hangs in the lee
+    /// for a beat, rather than all the dust growing and disappearing in lockstep.
+    fn paint(&self, frame: &Frame, age: f32, filings: &mut steel::Filings, dust: &mut Vec<Dust>) {
         let power = self.weight.strength();
         let side = Vec3::new(self.across.x, 0., self.across.y);
-        let lift = Vec3::Y;
-        if self.weight != Weight::Footing && age < 0.34 {
-            let anchor = self.at + lift * (0.28 + 0.30 * power);
-            let steel = matches!(self.weight, Weight::Brace | Weight::Stop);
-            let edge = if steel { Color::srgb(0.88, 0.95, 1.) } else { Color::srgb(1., 0.82, 0.46) };
-            // A shearing white edge, then fragments that lose height under gravity.
-            let t = age / 0.34;
-            let v = side * power;
-            let cut = (v + lift * 0.46) * (0.24 + 0.29 * t);
-            if age < 0.14 && frame.visible((anchor - cut).xz()) && frame.visible((anchor + cut).xz()) {
-                ink.line(anchor - cut, anchor + cut, edge.with_alpha(1. - age / 0.14));
-            }
-            let count = if self.weight == Weight::Stop { 6 } else { 4 };
-            for i in 0..count {
-                let sign = if i % 2 == 0 { -1. } else { 1. };
-                let k = (i * 5 % 7) as f32 / 7.;
-                let velocity = v * (sign * (0.48 + 0.71 * k))
-                    + lift * (0.37 + 0.52 * (1. - k))
-                    + v.cross(lift) * (0.33 * (k - 0.5));
-                let path = |u: f32| anchor + velocity * u - lift * (0.77 * u * u);
-                let tip = path(0.12 + t);
-                let tail = path((t - 0.10).max(0.));
-                if frame.visible(tip.xz()) && frame.visible(tail.xz()) {
-                    let fade = (1. - t * t) * power;
-                    ink.line_gradient(tail, tip, Color::srgba(0.96, 0.54, 0.20, fade * 0.23), edge.with_alpha(fade));
-                }
-            }
-        }
-        // The shoulders of the cloud take longer to develop than the steel.
+        filings.cut(frame, self, age);
         let t = age / self.weight.life();
-        for sign in [-1., 1.] {
-            let spread = sign * power * (0.14 + 0.69 * t * (2. - t));
-            let rise = if self.wet { 1.38 * t * (1. - t) } else { 0.07 + 0.37 * t };
-            let at = self.at + side * spread + lift * (rise * power);
+        let base = self.at;
+        let on_stone = deck_height(&frame.field.document, base.x, base.z).is_some();
+        let toe = Vec3::new(0.33, 0., 0.12) * t;
+        let energy = (1. - (1. - t).powi(3)) * power;
+        let count = if power > 0.65 { 7 } else { 4 };
+        for i in 0..count {
+            let n = i as f32;
+            let (a, b) = (n * 2.4 + base.x * 5.7 + base.z * 0.37).sin_cos();
+            let spread = if on_stone { 0.83 } else { 1.12 };
+            let away = (side * a + side.cross(Vec3::Y) * b * 0.62) * (0.19 + spread * energy);
+            let height = if self.wet {
+                t * (1. - t) * 1.77
+            } else {
+                0.06 + (0.23 + 0.32 * (a * b + 0.45)) * energy
+            };
+            let at = base + away + Vec3::Y * height + toe;
             if !frame.visible(at.xz()) {
                 continue;
             }
-            let alpha = (0.42 + 0.58 * (t * 6.).min(1.)) * (1. - t).powi(2) * power;
-            let width = power * (0.34 + 0.48 * t);
-            let (tint, height) = if self.wet {
-                ([0.56, 0.75, 0.83, alpha], width * 0.85)
+            if on_stone && deck_height(&frame.field.document, at.x, at.z).is_none() {
+                continue;
+            }
+            let fade = (1. - t).powf(1.32) * power * (0.18 + (7. * t).min(1.));
+            let width = (0.26 + 0.61 * t.sqrt()) * (0.49 + 0.70 * power) * (1. + 0.34 * b);
+            let tint = if self.wet {
+                [0.56, 0.75, 0.83, 0.84 * fade]
+            } else if on_stone {
+                [0.62, 0.46, 0.33, 0.44 * fade]
             } else {
-                ([0.56, 0.40, 0.24, alpha * 0.91], width * 0.59)
+                [0.55, 0.36, 0.17, 0.69 * fade]
             };
-            dust.push(Dust { at, width, height, tint });
+            dust.push(Dust {
+                at,
+                width,
+                height: width * (0.62 + 0.19 * a),
+                tint,
+            });
         }
     }
 }
@@ -243,14 +311,45 @@ mod tests {
     use super::*;
     use empire_contracts::generated::Vec2i;
 
+    #[test]
+    fn a_witnessed_last_blow_can_disband_a_company_but_never_replays_on_a_corpse() {
+        let old = EntityView {
+            regiment_id: Some(1),
+            ..default()
+        };
+        let mut now = old;
+        assert_eq!(injury(&old, &now), None);
+        now.hp_permille -= 20;
+        assert_eq!(injury(&old, &now), Some(Weight::Footing));
+        now.hp_permille -= 150;
+        assert_eq!(injury(&old, &now), Some(Weight::Blow));
+        now.regiment_id = None;
+        assert_eq!(injury(&old, &now), None);
+        now.hp_permille = 0;
+        now.death_tick = Some(10);
+        assert_eq!(injury(&old, &now), Some(Weight::Fall));
+        assert_eq!(injury(&now, &now), None);
+        now.owner_id += 1;
+        assert_eq!(injury(&old, &now), None);
+    }
+
     fn hit(x: f32, weight: Weight) -> Hit {
-        Hit { at: Vec3::X * x, born: 3., weight, across: Vec2::Y, wet: false }
+        Hit {
+            at: Vec3::X * x,
+            born: 3.,
+            weight,
+            across: Vec2::Y,
+            wet: false,
+        }
     }
 
     #[test]
     fn intercept_is_at_the_rider_not_the_centre_and_has_priority_over_coincident_calls() {
         let block = SimEvent::ChargeBlocked {
-            tick: 60, regiment_id: 1, by_regiment_id: 2, at: Vec2i { x: 6750, y: 1250 },
+            tick: 60,
+            regiment_id: 1,
+            by_regiment_id: 2,
+            at: Vec2i { x: 6750, y: 1250 },
         };
         assert_eq!(contact(&block), Some((Weight::Stop, Vec2::new(6.75, 1.25))));
         let mut fx = Impacts::default();
