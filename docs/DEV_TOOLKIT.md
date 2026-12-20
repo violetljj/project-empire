@@ -94,6 +94,17 @@ node tools/job-lock/cli.mjs run --name browser-sim-recheck -- pnpm exec vitest r
 
 真实大厅后端（不启窗口）：设置 `EMPIRE_LAN_TEST_LOOPBACK=1`，运行 `node tools/job-lock/cli.mjs run --name lan-room --resource compile -- cargo test -p empire-client --jobs 8 embedded_room_discovery_to_match -- --ignored --nocapture`。公网测试仅在获准对外开放临时测试房时单独运行，把过滤名换成 `temporary_public_invitation_to_match`，并显式设置 `EMPIRE_TEST_TUNNEL=localhost.run` 或 `cloudflare`；不要在日常验证里开启。两项检查都要确认实跑 1 项。
 
+**P2P 与延迟**：便携包还包含 `relay/node_modules/` 中的 [node-datachannel](https://github.com/murat-dogan/node-datachannel) 运行依赖；开发版拉取后先执行 `pnpm install --frozen-lockfile`。双方仅在临时邀请且启用「优先直连」时尝试 ICE。上面公网大厅测试加 `EMPIRE_TEST_DIRECT=1` 会断言访客实际直连，不接受静默回退。
+
+`node tools/lan-check/timing.mjs <模式>` 自动排队编译并运行黑林 #1000。复用本轮二进制加 `--built`。可选 `--warm 7500 --duration 42000`（毫秒），结果在 `tmp/lan-latency/`。不主动打开公网的模式：
+
+- `local` 回环 WS；`direct` 两个本机助手走真实 RTC；`cut` 中途断开直连，验证切换回本机中继、补帧和恢复发令。
+- `nat --delay 25` 在同一私网适配器模拟两个端口受限映射，单向附加 25 ms，只交换映射候选，验证两向转包计数；`jitter` 走双向独立注入 100–300 ms 延迟的 TCP 代理。
+
+外部测试单独选用：`mapped` 只通过 Cloudflare STUN 获取真实映射后尝试本机回流（出口可能不支持），`public-direct` 用 localhost.run 信令后强制真实直连，`public-relay` 强制对战经该服务中转。后两项会临时开放独立测试房，探针结束时关闭。同机直连可能选中本地路径，不能当异地双机网速。
+
+读数：RTT 采样保留首次及变化值；`ackMs` 是提交到本端在同步回合中看到该指令的时间，不含渲染或单位走到目标的时间。结尾比对双方录像共同前缀和逐回合哈希。速度是样本首末两次模拟更新间游戏时间与实耗之比，短时间追帧可能超过 1；还要看更新间隔、尾部停顿和延迟。
+
 ### Windows 桌面版
 
 从仓库根目录运行。探针只需 Python 3 标准库，直接复用共享的 `target/debug/empire-client.exe`。改过客户端源码时运行一次 `pnpm desktop:build`。

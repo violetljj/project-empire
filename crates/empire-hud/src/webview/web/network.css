@@ -6,6 +6,16 @@
   font-variant-numeric: tabular-nums; white-space: nowrap;
 }
 #network-chip svg { width: 16px; height: 16px; filter: var(--shadow-icon); }
+#network-chip small:empty, .net-line small:empty { display: none; }
+#network-chip:has(small:not(:empty)) {
+  display: grid; grid-template-columns: 16px auto; grid-template-rows: 18px 18px;
+  align-content: center; gap: 2px 5px;
+}
+#network-chip small {
+  grid-column: 1 / -1; font: 500 var(--fs-sm)/1.15 var(--font-number);
+  letter-spacing: .04em;
+}
+.net-line small { color: var(--muted); font-size: var(--fs-md); }
 #network-chip:is(:hover,:focus-visible,[aria-expanded=true]) { color: var(--gold); }
 #network-chip[aria-expanded=false]:is(:hover,:focus-visible)::after {
   content: "联机状态"; position: absolute; top: calc(100% + 5px);

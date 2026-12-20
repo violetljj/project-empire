@@ -4,5 +4,6 @@
   "private": true,
   "type": "module",
   "scripts": { "build": "tsc -p tsconfig.json" },
-  "engines": { "node": ">=22" }
+  "engines": { "node": ">=22" },
+  "dependencies": { "node-datachannel": "0.33.7" }
 }

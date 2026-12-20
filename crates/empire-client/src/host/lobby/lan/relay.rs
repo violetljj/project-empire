@@ -3,7 +3,7 @@
 use serde_json::{Value, json};
 use std::{
     env, fs,
-    io::{self, BufRead, BufReader},
+    io::{self, BufRead, BufReader, Write},
     os::windows::process::CommandExt,
     path::PathBuf,
     process::{Child, Command, Stdio},
@@ -115,16 +115,27 @@ fn command() -> io::Result<Command> {
     ))
 }
 
+enum Mode<'a> {
+    Lan,
+    Public { ssh: bool, direct: bool },
+    Peer(&'a str),
+}
+
 impl Relay {
     fn start(
-        quick: bool,
-        ssh: bool,
+        mode: Mode<'_>,
         cancelled: &AtomicBool,
         emit: &impl Fn(Value),
     ) -> Result<Self, &'static str> {
         let mut cmd = command().map_err(|_| "游戏缺少内置中继，请检查安装包。")?;
-        if quick {
+        let quick = matches!(mode, Mode::Public { .. });
+        if let Mode::Public { ssh, direct } = mode {
             cmd.arg(if ssh { "--localhost-run" } else { "--quick" });
+            if direct {
+                cmd.arg("--direct");
+            }
+        } else if matches!(mode, Mode::Peer(_)) {
+            cmd.arg("--join-peer");
         }
         let mut child = cmd
             .creation_flags(0x0800_0000)
@@ -140,6 +151,11 @@ impl Relay {
             child,
             ready: Value::Null,
         };
+        if let Mode::Peer(endpoint) = mode {
+            // Only this pipe carries the invitation. Never put it in argv or a log.
+            let stdin = relay.child.stdin.as_mut().expect("piped relay stdin");
+            writeln!(stdin, "{}", json!({"url":endpoint})).map_err(|_| "直连助手已关闭。")?;
+        }
         let (tx, rx) = mpsc::sync_channel(8);
         thread::Builder::new()
             .name("empire-relay-pipe".into())
@@ -154,7 +170,7 @@ impl Relay {
                 }
             })
             .map_err(|_| "无法读取内置中继状态。")?;
-        let deadline = Instant::now() + Duration::from_secs(if quick { 210 } else { 16 });
+        let deadline = Instant::now() + Duration::from_secs(if quick { 210 } else { 20 });
         while !cancelled.load(Ordering::Relaxed) && Instant::now() < deadline {
             let msg = match rx.recv_timeout(Duration::from_millis(80)) {
                 Ok(value) => value,
@@ -200,7 +216,7 @@ impl Relay {
     }
 
     pub(super) fn enrich(&self, reply: &mut Value) {
-        if reply["type"] != "room" {
+        if reply["type"] != "room" || reply["localOwner"] != true {
             return;
         }
         if let Some(label) = self.ready["label"].as_str() {
@@ -219,6 +235,14 @@ impl Relay {
             reply["discoverable"] = self.ready["discoverable"].clone();
         }
     }
+
+    fn endpoint(&self) -> String {
+        format!(
+            "ws://127.0.0.1:{}{}",
+            self.ready["port"],
+            self.ready["ownerPath"].as_str().unwrap_or_default()
+        )
+    }
 }
 
 pub(super) fn prepare(
@@ -227,27 +251,41 @@ pub(super) fn prepare(
     emit: impl Fn(Value),
 ) -> Result<Option<Relay>, &'static str> {
     let create = request["action"] == "create";
+    request["fallback"] = Value::Null;
+    let direct = request["direct"] == true;
     let scope = request["scope"].as_str().unwrap_or("manual");
     let code = request["code"].as_str().unwrap_or_default().trim();
     let endpoint = match scope {
         "lan" | "quick" if create => {
-            let relay = Relay::start(
-                scope == "quick",
-                request["provider"] == "localhost.run",
-                cancelled,
-                &emit,
-            )?;
-            request["relay"] = format!(
-                "ws://127.0.0.1:{}{}",
-                relay.ready["port"],
-                relay.ready["ownerPath"].as_str().unwrap_or_default()
-            )
-            .into();
+            let mode = if scope == "quick" {
+                Mode::Public {
+                    ssh: request["provider"] == "localhost.run",
+                    direct,
+                }
+            } else {
+                Mode::Lan
+            };
+            let relay = Relay::start(mode, cancelled, &emit)?;
+            request["relay"] = relay.endpoint().into();
             return Ok(Some(relay));
         }
         "quick" => {
             let (code, address) = parse_invite(code).ok_or("请粘贴完整的临时公网邀请码。")?;
             request["code"] = code.into();
+            if direct {
+                emit(
+                    json!({"type":"progress","message":"正在尝试 P2P 直连，未连通将自动改用公网转发…"}),
+                );
+                if let Ok(helper) = Relay::start(Mode::Peer(&address), cancelled, &emit) {
+                    request["relay"] = helper.endpoint().into();
+                    request["fallback"] = address.into();
+                    return Ok(Some(helper));
+                }
+                if cancelled.load(Ordering::Relaxed) {
+                    return Err("已取消连接。");
+                }
+                emit(json!({"type":"progress","message":"直连未成功，正在使用公网转发…"}));
+            }
             address
         }
         "lan" => super::discovery::resolve(request)?,

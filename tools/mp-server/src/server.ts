@@ -1,5 +1,5 @@
 import { RoomManager } from './room-manager.js';
-import { createWebSocketServer } from './ws-server.js';
+import { createWebSocketServer, type PeerHandlers, type WebSocketPeer } from './ws-server.js';
 import { decodeClient, encodeServer } from './turn-codec.js';
 import { TurnTokens } from './turn-tokens.js';
 import type { IncomingMessage } from 'node:http';
@@ -7,13 +7,20 @@ import type { IncomingMessage } from 'node:http';
 interface ServerOptions {
   turnTimeoutMs?: number;
   staticDir?: string;
-  embedded?: { ownerPath: string; admit(req: IncomingMessage): boolean };
+  embedded?: {
+    ownerPath: string;
+    admit(req: IncomingMessage): boolean;
+    signal?: {
+      path: string;
+      accept(signal: WebSocketPeer, attach: (peer: WebSocketPeer) => PeerHandlers): PeerHandlers;
+    };
+  };
 }
 
 export function createMpServer(options: number | ServerOptions = {}) {
   const { turnTimeoutMs, staticDir, embedded } = typeof options === 'number' ? { turnTimeoutMs: options } : options;
   const rooms = new RoomManager(turnTimeoutMs);
-  const transport = createWebSocketServer((peer, path) => {
+  function attach(peer: WebSocketPeer, path: string): PeerHandlers {
     let version = 0;
     let tokens: TurnTokens | undefined;
     const client = rooms.connect(message => {
@@ -38,6 +45,12 @@ export function createMpServer(options: number | ServerOptions = {}) {
       },
       onClose: client.disconnect,
     };
+  }
+  const transport = createWebSocketServer((peer, path) => {
+    if (embedded?.signal?.path === path) {
+      return embedded.signal.accept(peer, direct => attach(direct, '/'));
+    }
+    return attach(peer, path);
   }, { staticDir, admit: embedded?.admit });
   return {
     lobbyRooms: () => rooms.lobbyRooms(),

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { publicEndpoint } from './relay.mjs';
+import { nativeRuntime, publicEndpoint } from './relay.mjs';
 
 test('portable builds are offline by default and can preconfigure a clean public endpoint', () => {
   assert.equal(publicEndpoint(undefined), undefined);
@@ -17,3 +17,14 @@ test('a public setting never copies credentials into a release or its build logs
     assert.throws(() => publicEndpoint(raw), error => !error.message.includes('PRIVATE'));
   }
 });
+
+test('portable P2P helper contains only the runtime for Windows x64, no build trees or other platforms',
+  { skip: process.platform !== 'win32' || process.arch !== 'x64' }, () => {
+    const files = nativeRuntime();
+    const names = Object.keys(files);
+    assert.deepEqual(names.filter(name => name.endsWith('.node')),
+      ['node_modules/@node-datachannel/win32-x64-msvc/node_datachannel.node']);
+    assert.ok(files['node_modules/node-datachannel/LICENSE'].includes('Mozilla Public License'));
+    assert.ok(files['node_modules/detect-libc/LICENSE'].includes('Apache License'));
+    assert.ok(!names.some(name => /(?:^|\/)(?:src|build|polyfill)\/|\.(?:map|ts|cpp)$/.test(name)));
+  });

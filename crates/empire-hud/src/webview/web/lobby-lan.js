@@ -201,7 +201,7 @@ export function createNetwork(options) {
     const lostReady = !first && ready(status) && pending !== 'ready';
     if (pending !== 'start') pending = '';
     status = reply.status;
-    if (first) link.entered(reply);
+    link.updateRoom(reply, first);
     present(status.room);
     draw();
     if (first) {

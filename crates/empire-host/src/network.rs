@@ -25,6 +25,15 @@ use crate::{battlefield::BattlefieldMap, runtime::HostRuntime, skeleton_match::P
 use session::LanSession;
 use simulation::LanSimulation;
 
+/// Set explicitly for guests using a negotiated public route. A plain WebSocket
+/// alone cannot tell us whether it is a direct connection or a relay.
+#[derive(Clone, Copy, Debug, PartialEq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+enum GuestRoute {
+    Direct,
+    Relay,
+}
+
 #[derive(Clone, Debug, PartialEq, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct LanStatus {
@@ -99,15 +108,15 @@ impl SharedLanStatus {
             .clone()
     }
 
-    fn update(&self, client: &LockstepClient, issue: Option<String>) {
+    fn update(&self, client: &LockstepClient, apply: impl FnOnce(&mut session::LiveStatus)) {
         let mut status = self.0.write().unwrap_or_else(PoisonError::into_inner);
         if let Some(mut next) = LanStatus::from_client(client) {
             next.live = std::mem::take(&mut status.live);
+            apply(&mut next.live);
             *status = next;
         } else {
             status.connected = false;
         }
-        status.issue = issue;
     }
 }
 
@@ -147,6 +156,7 @@ pub struct LanLobby {
     io: Runtime,
     client: LockstepClient,
     simulation: LanSimulation,
+    route: Option<GuestRoute>,
 }
 
 impl LanLobby {
@@ -172,7 +182,20 @@ impl LanLobby {
             io,
             client,
             simulation: LanSimulation::new(registry),
+            route: None,
         })
+    }
+
+    /// The guest already has an open direct socket. A dropped socket must
+    /// reclaim this same seat via the original public forwarder, not redial
+    /// the ephemeral local tunnel. The URL stays inside the transport.
+    pub fn prefer_direct(&mut self, fallback: String) {
+        self.client.set_reconnect_endpoint(fallback);
+        self.route = Some(GuestRoute::Direct);
+    }
+
+    pub fn mark_relay(&mut self) {
+        self.route = Some(GuestRoute::Relay);
     }
 
     pub fn create(
@@ -232,7 +255,9 @@ impl LanLobby {
     }
 
     pub fn status(&self) -> Option<LanStatus> {
-        LanStatus::from_client(&self.client)
+        let mut status = LanStatus::from_client(&self.client)?;
+        status.live.route = self.route;
+        Some(status)
     }
 
     pub fn poll(&mut self, wait: Duration) -> io::Result<LobbyUpdate> {

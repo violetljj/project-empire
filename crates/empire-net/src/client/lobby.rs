@@ -7,6 +7,12 @@ use super::{LockstepClient, ReconnectCredential};
 use crate::NetError;
 
 impl LockstepClient {
+    /// Change only the target of future reconnects. The current connection,
+    /// seat credentials, pacing and outstanding turns remain untouched.
+    pub fn set_reconnect_endpoint(&mut self, endpoint: String) {
+        self.endpoint = endpoint;
+    }
+
     pub fn client_id(&self) -> &str {
         &self.client_id
     }

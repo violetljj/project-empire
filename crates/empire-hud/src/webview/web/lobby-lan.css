@@ -66,7 +66,13 @@
 #network input::placeholder { color: var(--muted); opacity: .75; font-weight: 400; font-size: var(--text); }
 .net-line input { flex: 1; }
 #net-code:not(.long) { letter-spacing: .18em; text-transform: uppercase; }
-#net-code.long:not(:placeholder-shown) { -webkit-text-security: disc; }
+#net-code.long:not(:placeholder-shown), #net-clipboard.long { -webkit-text-security: disc; }
+#net-direct[aria-checked=true] small { color: var(--gold); }
+/* The invitation notice must be readable before committing to a public room. */
+#enlist:has(#net-tunnel:not([hidden])) {
+  --row: clamp(30px, 5.2vh, 78px);
+  & #net-service { line-height: 1.42; margin-block: 1vh; letter-spacing: 0; }
+}
 #net-seats, #net-routes, #net-providers { display: flex; align-items: center; gap: clamp(10px, 1vw, 18px); }
 #net-seats { gap: 4px; }
 #net-routes button, #net-seats button, #net-providers button {
@@ -184,6 +190,7 @@ button.net-civ strong::after { margin-left: .45em; }
 #leave-yes { color: var(--danger); }
 @media (max-height: 700px) {
   #table[data-session] .muster { --row: max(32px,5.4vh); --baseline: 3.2vh; }
+  #enlist:has(#net-tunnel:not([hidden])) .net-tabs button { padding-block: .32em; }
   .net-tabs { margin-bottom: 0; }
   #net-roll li { padding-block: .48vh; }
   #table[data-session] .go { margin-top: 1vh; }

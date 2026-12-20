@@ -15,13 +15,15 @@ use crate::{
     runtime::{HostRuntime, Request, SessionDriver},
 };
 
-use super::{LanStatus, SharedLanStatus, simulation::LanSimulation};
+use super::{GuestRoute, LanStatus, SharedLanStatus, simulation::LanSimulation};
 
 /// Presentation only. Never include reconnect tokens, transport errors or
 /// commands from another empire in the WebView message.
 #[derive(Clone, Debug, Default, PartialEq, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct LiveStatus {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) route: Option<GuestRoute>,
     rtt_ms: Option<u32>,
     retry: Option<usize>,
     replay: Option<[u32; 2]>,
@@ -41,6 +43,18 @@ struct SharedOrder {
 }
 
 impl LiveStatus {
+    fn resumed(&mut self, pause_ms: Option<i32>) {
+        // The relay snapshot and replay are complete. This is the first
+        // point at which a fallback can be reported as actually connected.
+        if self.route == Some(GuestRoute::Direct) {
+            self.route = Some(GuestRoute::Relay);
+        }
+        self.retry = None;
+        self.replay = None;
+        self.orders.clear();
+        self.until = deadline(pause_ms);
+    }
+
     pub fn remaining_seconds(&self) -> Option<u64> {
         self.until.map(|until| {
             let remaining = until.saturating_duration_since(Instant::now());
@@ -214,7 +228,10 @@ impl LanSession {
             && let Some(message) = control
             && let Err(error) = self.io.block_on(self.client.send_control(&message))
         {
-            tracing::debug!(%error, "LAN match control unavailable");
+            tracing::debug!(
+                reason = disconnect_message(&error),
+                "LAN match control unavailable"
+            );
         }
         true
     }
@@ -238,7 +255,7 @@ impl LanSession {
                 delay,
                 cause,
             } => {
-                tracing::warn!(attempt, %cause, "Reconnecting to LAN match");
+                tracing::warn!(attempt, "Reconnecting to LAN match");
                 self.status.change(|status| {
                     // Keep the established seat and identity while a new socket
                     // still has its temporary pre-reclaim client ID.
@@ -254,28 +271,23 @@ impl LanSession {
             ClientEvent::Message(message) => match *message {
                 ServerNetMessage::ReconnectSnapshot { room, .. } => {
                     self.finished = false;
-                    self.status.update(&self.client, None);
-                    self.status.change(|status| {
-                        status.live.retry = None;
-                        status.live.replay = None;
-                        status.live.orders.clear();
-                        status.live.until = deadline(room.pause_remaining_ms);
-                    });
+                    self.status
+                        .update(&self.client, |live| live.resumed(room.pause_remaining_ms));
                     self.update_clock();
                     self.simulation.caught_up();
                 }
                 ServerNetMessage::RoomState { .. } => {
-                    self.status.update(&self.client, None);
+                    self.status.update(&self.client, |_| {});
                     self.update_clock();
                 }
                 ServerNetMessage::MatchControl {
                     pause_remaining_ms, ..
                 } => {
-                    self.status.update(&self.client, None);
                     // Repeated roster/latency updates can carry an old remaining
                     // time; only a new match control starts a new deadline.
-                    self.status
-                        .change(|status| status.live.until = deadline(pause_remaining_ms));
+                    self.status.update(&self.client, |live| {
+                        live.until = deadline(pause_remaining_ms)
+                    });
                     self.update_clock();
                 }
                 ServerNetMessage::Pong { .. } => {
@@ -321,7 +333,10 @@ impl SessionDriver for LanSession {
                 Ok(Some(event)) => self.event(event),
                 Ok(None) => {}
                 Err(error) => {
-                    tracing::error!(%error, "LAN session disconnected");
+                    tracing::error!(
+                        reason = disconnect_message(&error),
+                        "LAN session disconnected"
+                    );
                     self.status.change(|status| {
                         status.connected = false;
                         status.issue = Some(error.to_string());
@@ -345,7 +360,10 @@ impl SessionDriver for LanSession {
                 self.update_clock();
                 match self.io.block_on(self.client.finish_match()) {
                     Ok(()) => self.finished = true,
-                    Err(error) => tracing::debug!(%error, "LAN finish acknowledgement failed"),
+                    Err(error) => tracing::debug!(
+                        reason = disconnect_message(&error),
+                        "LAN finish acknowledgement failed"
+                    ),
                 }
             }
         }
@@ -361,6 +379,22 @@ fn deadline(ms: Option<i32>) -> Option<Instant> {
 mod tests {
     use super::*;
     use empire_contracts::generated::{LockstepCommand, SimCommand};
+
+    #[test]
+    fn only_negotiated_guests_become_relayed_after_a_completed_restore() {
+        let mut live = LiveStatus::default();
+        live.resumed(None);
+        assert!(serde_json::to_value(&live).unwrap().get("route").is_none());
+        live.route = Some(GuestRoute::Direct);
+        live.retry = Some(1);
+        live.replay = Some([2, 9]);
+        assert_eq!(serde_json::to_value(&live).unwrap()["route"], "direct");
+        for _ in 0..2 {
+            live.resumed(None);
+            assert_eq!(serde_json::to_value(&live).unwrap()["route"], "relay");
+            assert_eq!((live.retry, live.replay), (None, None));
+        }
+    }
 
     #[test]
     fn order_markers_only_disclose_our_seat_and_never_include_targets() {

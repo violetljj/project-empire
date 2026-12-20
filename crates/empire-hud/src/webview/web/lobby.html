@@ -62,6 +62,10 @@
           <button type="button" data-network="join" aria-pressed="false">加入房间</button>
         </div>
         <div class="net-line"><span>连接方式</span><div id="net-routes" role="radiogroup" aria-label="连接方式"></div></div>
+        <button type="button" class="net-line toggle" role="switch" id="net-direct" aria-label="优先直连"
+                aria-checked="true" aria-describedby="net-direct-note net-service" hidden>
+          <span>优先直连</span><small id="net-direct-note"></small><span class="field-switch" aria-hidden="true"></span>
+        </button>
         <div class="net-line" id="net-tunnel" hidden>
           <span>临时转发</span>
           <div id="net-providers" role="radiogroup" aria-label="临时转发服务">
@@ -104,7 +108,7 @@
         <button type="submit" hidden></button>
       </form>
       <section id="assembly" aria-label="房间席位" hidden>
-        <button id="net-copy" type="button" aria-label="复制房间码">
+        <button id="net-copy" type="button" aria-label="复制房间码" aria-describedby="net-key-label">
           <span id="net-key-label">房间码</span><strong id="net-key"></strong>
           <span id="net-copy-hint" aria-live="polite">复制</span>
         </button>

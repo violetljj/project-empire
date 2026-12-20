@@ -29,6 +29,15 @@ const members = seat => seat.coRulerMembers?.length ? seat.coRulerMembers
 const own = room => room.seats.find(seat => seat.seatIndex === room.yourSeat);
 const shared = room => own(room)?.coRulerMembers?.length > 1;
 
+// Only the native transport knows how this guest entered the room. Never infer
+// a route from the room code, latency, or the (transferable) host permission.
+function routeName({ connected, live }) {
+  if (live.failure) return '';
+  if (live.route === 'direct') return connected ? 'P2P 直连' : '转接公网';
+  if (live.route === 'relay') return connected ? '公网转发' : '公网重连';
+  return '';
+}
+
 function signal({ live, connected, phase, seconds, pauseReason }) {
   if (live.failure) return ['离线', live.failure + ' · 请按 Esc 退出本局', 'bad'];
   if (!connected) {
@@ -40,7 +49,8 @@ function signal({ live, connected, phase, seconds, pauseReason }) {
       return ['重连', '补帧完成 · 等待中继确认', 'slow'];
     }
     const delay = seconds > 0 ? `${seconds} 秒后重试` : '连接中';
-    return ['重连', `网络中断 · 第 ${live.retry ?? 1} 次重连 · ${delay}`, 'bad'];
+    const reason = live.route === 'direct' ? '直连中断' : '网络中断';
+    return ['重连', `${reason} · 第 ${live.retry ?? 1} 次重连 · ${delay}`, 'bad'];
   }
   if (live.desyncTick != null) return ['失步', `第 ${live.desyncTick} 刻校验不一致 · 对局可能不同步`, 'bad'];
   const delay = lag(live.rttMs);
@@ -57,10 +67,12 @@ export function createNetworkStatus({ esc, onLayout }) {
   const $ = id => document.getElementById(id);
   const chip = $('network-chip'), sheet = $('network-sheet'), flash = $('network-flash');
   const meter = chip.querySelector('span');
+  const route = document.createElement('small');
+  chip.append(route);
   let room, timer;
   sheet.innerHTML = `${sheetHeading('联机状态')}
     <div class="sheet-scroll">
-      <div class="net-line"><span>我的延迟</span><b></b></div>
+      <div class="net-line"><span>我的延迟</span><b></b><small></small></div>
       <div class="net-summary"></div>
       <ul class="net-seats"></ul>
       <p class="net-legend"></p>
@@ -100,6 +112,7 @@ export function createNetworkStatus({ esc, onLayout }) {
   function draw() {
     const summary = sheet.querySelector('.net-summary');
     sheet.querySelector('.net-line b').textContent = room.connected ? lag(room.live.rttMs) : '—';
+    sheet.querySelector('.net-line small').textContent = route.textContent;
     summary.textContent = room.note || (room.host ? '你是房主 · 可暂停或调速' : '房主控制暂停和流速');
     summary.dataset.tone = room.note ? chip.dataset.tone : '';
     list.innerHTML = room.seats.map(row).join('');
@@ -138,6 +151,9 @@ export function createNetworkStatus({ esc, onLayout }) {
       if (previous?.note !== room.note) announce(esc(room.note), true, level);
       return;
     }
+    if (previous?.live.route === 'direct' && room.live.route === 'relay') {
+      return announce('已重连 · 已切换至公网转发');
+    }
     if (previous?.connected === false) return announce('已重连 · 对局恢复');
     if (previous?.note) announce('');
     if (!shared(room)) return;
@@ -161,11 +177,12 @@ export function createNetworkStatus({ esc, onLayout }) {
     room.controlsChanged = !previous || previous.host !== room.host || previous.connected !== room.connected;
     const [value, note, level] = signal(room);
     room.note = note;
+    route.textContent = routeName(room);
     meter.textContent = value.length > 7 && Number.isFinite(room.live.rttMs)
       ? (room.live.rttMs / 1000).toFixed(1) + ' s' : value;
     chip.dataset.tone = level;
     chip.hidden = false;
-    chip.setAttribute('aria-label', '联机状态 · ' + (note || value));
+    chip.setAttribute('aria-label', ['联机状态', route.textContent, note || value].filter(Boolean).join(' · '));
     if (!sheet.hidden) draw();
     notices(previous, level);
     return room;

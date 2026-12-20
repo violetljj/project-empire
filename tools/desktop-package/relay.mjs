@@ -1,11 +1,39 @@
 // Build the native launcher's LAN helper without shipping a workspace, tsx, or npm.
 import { build } from 'esbuild';
 import { constants, copyFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { isBuiltin } from 'node:module';
+import { createRequire, isBuiltin } from 'node:module';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const root = fileURLToPath(new URL('../../', import.meta.url));
+const modules = JSON.parse(readFileSync(new URL('./relay-runtime.json', import.meta.url)));
+
+// Keep the original CommonJS wrapper and its platform loader intact. Resolve
+// through the same package as the source relay, never a hoisted global module.
+export function nativeRuntime() {
+  const source = createRequire(join(root, 'tools/mp-server/package.json'));
+  const version = source('./package.json').dependencies['node-datachannel'];
+  const entry = source.resolve('node-datachannel');
+  const fromWrapper = createRequire(entry);
+  const roots = {
+    'node-datachannel': resolve(dirname(entry), '../../..'),
+    '@node-datachannel/win32-x64-msvc': dirname(fromWrapper.resolve('@node-datachannel/win32-x64-msvc')),
+    'detect-libc': resolve(dirname(fromWrapper.resolve('detect-libc')), '..'),
+  };
+  const files = {};
+  for (const [name, paths] of Object.entries(modules)) {
+    for (const path of paths) {
+      const bytes = readFileSync(join(roots[name], path));
+      if (!bytes.length) throw new Error('Empty portable module file: ' + name + '/' + path);
+      files['node_modules/' + name + '/' + path] = bytes;
+    }
+    const info = JSON.parse(files['node_modules/' + name + '/package.json']);
+    if (info.name !== name || (name !== 'detect-libc' && info.version !== version)) {
+      throw new Error('Unexpected portable dependency version: ' + name);
+    }
+  }
+  return files;
+}
 
 export function publicEndpoint(raw) {
   if (raw === undefined) return;
@@ -31,6 +59,10 @@ function notices(inputs) {
     licenses.add(resolve(root, file.slice(0, -suffix.length) + 'zod'));
   }
   return ['Node.js ' + process.version + ': see NODE-LICENSE.txt (including bundled dependencies).',
+    'node-datachannel and @node-datachannel/win32-x64-msvc (MPL 2.0): see node_modules/node-datachannel/LICENSE.\n' +
+    'Sources: https://github.com/murat-dogan/node-datachannel/tree/ebaa2ac6d42ac6054022902ce07b3e6323fd808c\n' +
+    'libdatachannel: https://github.com/paullouisageneau/libdatachannel/tree/v0.24.6',
+    'detect-libc (Apache-2.0): see node_modules/detect-libc/LICENSE.',
     ...Array.from(licenses, dir => {
       const { name, version } = JSON.parse(readFileSync(join(dir, 'package.json'), 'utf8'));
       return name + ' ' + version + '\n' + readFileSync(join(dir, 'LICENSE'), 'utf8');
@@ -56,9 +88,10 @@ export async function prepareRelay(folder) {
   });
   if (outputFiles.length !== 1 || Object.values(metafile.outputs).some(
     item => item.imports.some(dep => !isBuiltin(dep.path)))) {
-    throw new Error('The relay must be a single file with only Node built-ins.');
+    throw new Error('Unexpected external dependency in the relay JS bundle.');
   }
   const files = {
+    ...nativeRuntime(),
     'server.cjs': outputFiles[0].contents,
     'NODE-LICENSE.txt': license,
     'THIRD-PARTY-NOTICES.txt': notices(metafile.inputs),
@@ -67,10 +100,14 @@ export async function prepareRelay(folder) {
   if (folder) {
     mkdirSync(folder);
     copyFileSync(process.execPath, join(folder, 'node.exe'), constants.COPYFILE_EXCL);
-    for (const [name, data] of Object.entries(files)) writeFileSync(join(folder, name), data, { flag: 'wx' });
+    for (const [name, data] of Object.entries(files)) {
+      const target = join(folder, name);
+      mkdirSync(dirname(target), { recursive: true });
+      writeFileSync(target, data, { flag: 'wx' });
+    }
   }
-  console.log('[desktop-package] Embedded LAN relay, Node.js ' + process.version +
-    (endpoint ? ', public relay configured' : ', LAN only by default'));
+  console.log('[desktop-package] Embedded relay + Windows P2P module, Node.js ' + process.version +
+    (endpoint ? ', public relay configured' : ', no preset relay'));
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {

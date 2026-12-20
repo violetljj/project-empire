@@ -3,11 +3,14 @@
 const $ = id => document.getElementById(id);
 const shortCode = /^[A-Z0-9]{6}$/;
 const invitation = /^EM[12]:[A-Z0-9]{6}:[a-z0-9.-]{1,67}:[0-9a-fA-F]{32}$/;
+const transports = { prefer: '优先直连', direct: 'P2P 直连', relay: '中继转发' };
 
 export function createLink({ live, submit, esc, maps, mapPrint, join, invalid, message }) {
   const code = $('net-code'), relay = $('net-relay'), service = $('net-service');
   const routes = $('net-routes'), results = $('net-results'), nearby = $('nearby');
   const contact = $('net-contact'), fallback = $('net-clipboard');
+  const direct = $('net-direct');
+  const preferDirect = () => direct.getAttribute('aria-checked') === 'true';
   let channel, route, mode, active, pending, poll, publicAvailable, rooms;
   let key, localOwner, copyTimer, originalLabel;
   let provider = 'localhost.run';
@@ -29,6 +32,8 @@ export function createLink({ live, submit, esc, maps, mapPrint, join, invalid, m
       routes.dataset.content = html;
     }
     $('net-address').hidden = route !== 'manual';
+    direct.hidden = !quick;
+    $('net-direct-note').textContent = preferDirect() ? '会向对方共享 IP' : '只用转发，不交换 IP';
     $('net-tunnel').hidden = joining || !quick;
     $('net-code-label').textContent = quick ? '邀请码' : '房间码';
     code.placeholder = quick ? '粘贴完整邀请码' : '6 位房间码';
@@ -57,13 +62,14 @@ export function createLink({ live, submit, esc, maps, mapPrint, join, invalid, m
   }
 
   function tunnelNote(joining) {
+    const connection = preferDirect() ? '直连使用 Cloudflare STUN，失败自动转发。' : '';
     if (joining) {
       const via = code.value.startsWith('EM2:') ? 'localhost.run' : code.value.startsWith('EM1:') ? 'Cloudflare' : '第三方服务';
-      return `仅接受朋友的邀请。对局通过 ${via} 临时转发，房主离开即结束。`;
+      return connection + `临时转发由 ${via} 提供。房主离开即结束，仅接受朋友的邀请。`;
     }
-    const setup = provider === 'cloudflare' ? '经 Cloudflare 转发，首次下载约 56 MB。'
-      : '通过 Windows OpenSSH 连接 localhost.run 转发；如有本地 HTTP 代理则使用。';
-    return setup + '房主离开即结束，请只把邀请码发给朋友。';
+    const setup = provider === 'cloudflare' ? 'Cloudflare 转发首次下载约 56 MB。'
+      : '转发使用 Windows OpenSSH，沿用已有的本地 HTTP 代理。';
+    return connection + setup + '房主离开即结束，邀请码只发给朋友。';
   }
 
   function choose(next) {
@@ -101,7 +107,10 @@ export function createLink({ live, submit, esc, maps, mapPrint, join, invalid, m
 
   function details(selected) {
     const data = { scope: route };
-    if (route === 'quick' && mode === 'create') data.provider = provider;
+    if (route === 'quick') {
+      data.direct = preferDirect();
+      if (mode === 'create') data.provider = provider;
+    }
     if (route === 'manual') {
       try {
         const url = new URL(relay.value.trim());
@@ -127,13 +136,19 @@ export function createLink({ live, submit, esc, maps, mapPrint, join, invalid, m
     return data;
   }
 
-  function entered(reply) {
+  function updateRoom(reply, first) {
     const quick = route === 'quick';
+    // A transport update can arrive while already seated. Never reset the copy action or focus.
+    if (first || (quick && reply.transport)) {
+      const label = $('net-key-label');
+      const text = quick ? transports[reply.transport] ?? '公网房间' : '房间码';
+      if (label.textContent !== text) label.textContent = text;
+    }
+    if (!first) return;
     const roomCode = reply.status.room.roomCode;
     key = quick ? (reply.invite || (mode === 'join' ? code.value.trim() : '')) : roomCode;
     localOwner = reply.localOwner ?? (mode === 'create' && (quick || route === 'lan'));
     const addresses = reply.addresses ?? [];
-    $('net-key-label').textContent = quick ? '公网房间' : '房间码';
     $('net-copy-hint').textContent = !key ? '请联系房主' : quick ? '复制邀请码' : '复制';
     $('net-copy').setAttribute('aria-label', quick ? '复制完整邀请码' : '复制房间码');
     $('net-copy').disabled = !key;
@@ -157,6 +172,7 @@ export function createLink({ live, submit, esc, maps, mapPrint, join, invalid, m
       label.textContent = '已复制';
     } catch {
       if (!active) return;
+      fallback.classList.toggle('long', route === 'quick');
       fallback.hidden = false;
       fallback.value = value;
       fallback.focus();
@@ -172,6 +188,10 @@ export function createLink({ live, submit, esc, maps, mapPrint, join, invalid, m
     if (!button) return;
     choose(button.dataset.route);
     routes.querySelector('[aria-checked=true]').focus();
+  });
+  direct.addEventListener('click', () => {
+    direct.setAttribute('aria-checked', String(!preferDirect()));
+    draw();
   });
   $('net-providers').addEventListener('click', e => {
     const button = e.target.closest('[data-provider]');
@@ -237,7 +257,7 @@ export function createLink({ live, submit, esc, maps, mapPrint, join, invalid, m
       pending = waiting;
       draw();
     },
-    close, receive, details, entered,
+    close, receive, details, updateRoom,
     get owner() { return localOwner; },
   };
 }

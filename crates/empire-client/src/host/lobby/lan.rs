@@ -78,6 +78,7 @@ impl Worker {
         let first = requests.clone();
         Self::spawn(Some(Channels { requests, replies }), move |cancelled| {
             let scope = request["scope"].as_str().unwrap_or("manual").to_owned();
+            let owner = request["action"] == "create";
             let relay = match relay::prepare(&mut request, cancelled, |progress| {
                 let _ = send.send(progress);
             }) {
@@ -94,7 +95,7 @@ impl Worker {
                 |mut reply| {
                     if reply["type"] == "room" {
                         reply["scope"] = scope.clone().into();
-                        reply["localOwner"] = relay.is_some().into();
+                        reply["localOwner"] = (owner && relay.is_some()).into();
                     }
                     if let Some(owned) = &relay {
                         owned.enrich(&mut reply);
@@ -252,6 +253,7 @@ pub(super) fn picker(
     cancelled: &AtomicBool,
 ) -> io::Result<Option<Session>> {
     let mut lobby: Option<LanLobby> = None;
+    let mut transport = "";
     let mut awaiting_room = false;
     while !cancelled.load(Ordering::Relaxed) {
         // Commands following a join in this batch need the assigned seat first.
@@ -272,7 +274,8 @@ pub(super) fn picker(
                         }
                     } else {
                         match connect(&request, cancelled) {
-                            Ok(connected) => {
+                            Ok((connected, route)) => {
+                                transport = route;
                                 lobby = Some(connected);
                                 awaiting_room = true;
                             }
@@ -301,7 +304,7 @@ pub(super) fn picker(
                             status.room.room_code, status.your_seat
                         );
                     }
-                    emit(json!({"type":"room", "status":status}))?;
+                    emit(json!({"type":"room", "status":status, "transport":transport}))?;
                 }
             }
             Ok(LobbyUpdate::Started) => {
@@ -335,7 +338,10 @@ pub(super) fn picker(
     Ok(None)
 }
 
-fn connect(request: &Value, cancelled: &AtomicBool) -> Result<LanLobby, &'static str> {
+fn connect(
+    request: &Value,
+    cancelled: &AtomicBool,
+) -> Result<(LanLobby, &'static str), &'static str> {
     let field = |key: &str| {
         request[key]
             .as_str()
@@ -346,7 +352,10 @@ fn connect(request: &Value, cancelled: &AtomicBool) -> Result<LanLobby, &'static
     let player = field("name").ok_or("请填写玩家名。")?.to_owned();
     let seat: Option<i32> =
         serde_json::from_value(request["seat"].clone()).map_err(|_| "请选择席位。")?;
-    let open = || {
+    let open = |endpoint: &str| {
+        if cancelled.load(Ordering::Relaxed) {
+            return Err("已取消连接。");
+        }
         let lobby = LanLobby::connect(endpoint.to_owned(), REGISTRY)
             .map_err(|_| "无法连接中继，请检查地址。")?;
         if cancelled.load(Ordering::Relaxed) {
@@ -359,18 +368,43 @@ fn connect(request: &Value, cancelled: &AtomicBool) -> Result<LanLobby, &'static
             serde_json::from_value(request["seats"].clone()).map_err(|_| "请选择席位数。")?;
         let config: NetRoomConfigPatch =
             serde_json::from_value(request["config"].clone()).map_err(|_| "请检查地图设置。")?;
-        let mut lobby = open()?;
+        let mut lobby = open(endpoint)?;
         lobby
             .create(player, seats, seat.unwrap_or(0), config)
             .map_err(|_| "无法创建房间。")?;
-        Ok(lobby)
+        let route = if request["scope"] != "quick" {
+            ""
+        } else if request["direct"] == true {
+            "prefer"
+        } else {
+            "relay"
+        };
+        Ok((lobby, route))
     } else {
         let code = field("code").ok_or("请填写房间号。")?.to_owned();
-        let mut lobby = open()?;
+        let (mut lobby, route) = if request["scope"] == "quick" {
+            let fallback = field("fallback");
+            match (fallback, open(endpoint)) {
+                (Some(url), Ok(mut direct)) => {
+                    direct.prefer_direct(url.to_owned());
+                    (direct, "direct")
+                }
+                (fallback, result) => {
+                    let mut remote = match fallback {
+                        Some(url) => open(url)?,
+                        None => result?,
+                    };
+                    remote.mark_relay();
+                    (remote, "relay")
+                }
+            }
+        } else {
+            (open(endpoint)?, "")
+        };
         lobby
             .join(code, player, seat)
             .map_err(|_| "无法加入房间。")?;
-        Ok(lobby)
+        Ok((lobby, route))
     }
 }
 

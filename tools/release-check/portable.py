@@ -152,7 +152,7 @@ def launch(scratch, run):
     log = run / "game.log"
     with log.open("xb") as out:
         subprocess.run([relay / "node.exe", "--no-global-search-paths", Path(__file__).resolve().with_name("relay-smoke.mjs"),
-                        relay / "server.cjs"], env=environment(profile), cwd=profile / "cwd", timeout=20,
+                        relay / "server.cjs"], env=environment(profile), cwd=profile / "cwd", timeout=50,
                        stdout=out, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, check=True,
                        creationflags=subprocess.CREATE_NO_WINDOW)
         start = time.monotonic()
@@ -176,6 +176,7 @@ def launch(scratch, run):
                         digest = hashlib.file_digest(exe, "sha256").hexdigest()
                     receipt = {"pid": game.pid, "assetRoot": str(install / "assets"), "exeSha256": digest,
                                "loopbackRelay": "host + guest vs 2 AI",
+                               "p2pRuntime": "local direct RTC + matching order",
                                "map": "twin_river_crossings", "seed": 1388, "tick": 20, "checkpointHash": checkpoint,
                                "startupMs": startup, "viewport": [frame.width, frame.height]}
                     with (run / "launch.json").open("x", encoding="utf8") as file:

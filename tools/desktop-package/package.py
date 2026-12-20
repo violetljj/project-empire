@@ -21,8 +21,10 @@ TREES = {
 }
 RUNTIME_TYPES = {".glb", ".bin", ".ktx2", ".png", ".ogg", ".meta", ".json", ".jpg", ".webp"}
 WEB_TYPES = {".css", ".js", ".mjs", ".html", ".woff2", ".webp", ".jpg", ".png", ".svg", ".json"}
-DEFLATE = {".glb", ".exe", ".json", ".meta", ".css", ".js", ".cjs", ".html", ".svg", ".txt"}
+DEFLATE = {".glb", ".exe", ".json", ".meta", ".css", ".js", ".html", ".svg"}
 RELAY_FILES = {"relay/node.exe", "relay/server.cjs", "relay/NODE-LICENSE.txt", "relay/THIRD-PARTY-NOTICES.txt"}
+RELAY_MODULES = json.loads(Path(__file__).with_name("relay-runtime.json").read_bytes())
+RELAY_FILES.update(f"relay/node_modules/{module}/{file}" for module, paths in RELAY_MODULES.items() for file in paths)
 
 
 def relay_inputs(scratch=None):
@@ -390,7 +392,7 @@ def archive(destination, files, *, fresh=False):
         with ZipFile(candidate, "w", compression=ZIP_STORED, allowZip64=True) as output:
             for name, path in files.items():
                 original = path.stat()
-                method = ZIP_DEFLATED if path.suffix.lower() in DEFLATE else ZIP_STORED
+                method = ZIP_DEFLATED if name.startswith("relay/") or path.suffix.lower() in DEFLATE else ZIP_STORED
                 # zlib-ng's level 1 can expand the already-compressed PNG payloads
                 # in GLBs. Change only ZIP compression, not the GLB or its PNG CRCs:
                 # the host checks those before substituting BC7 textures.

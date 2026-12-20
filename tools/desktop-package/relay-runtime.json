@@ -1,0 +1,23 @@
+{
+  "node-datachannel": [
+    "package.json",
+    "LICENSE",
+    "dist/cjs/lib/index.cjs",
+    "dist/cjs/lib/node-datachannel.cjs",
+    "dist/cjs/lib/datachannel-stream.cjs",
+    "dist/cjs/lib/websocket.cjs",
+    "dist/cjs/lib/websocket-server.cjs"
+  ],
+  "@node-datachannel/win32-x64-msvc": [
+    "package.json",
+    "node_datachannel.node"
+  ],
+  "detect-libc": [
+    "package.json",
+    "LICENSE",
+    "lib/detect-libc.js",
+    "lib/elf.js",
+    "lib/filesystem.js",
+    "lib/process.js"
+  ]
+}

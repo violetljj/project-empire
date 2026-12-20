@@ -43,6 +43,10 @@
 
 [房间管理](../tools/mp-server/src/room-manager.ts)按地图对称单元初始化桌面分队，四席默认前二对后二；改席位与房规时重置其他玩家准备状态。开战后 [LanSimulation](../crates/empire-host/src/network/simulation.rs) 使用中继确认的开局名单；断线重连保留开局作者身份，重建初始局并按序补回合。同席还有人在线时该席不停，末人断线才进入等候和 AI 接管流程。延迟、补帧进度和同席操作摘要是展示数据，不参加权威哈希。发现哈希分歧会提示，不承诺自动修正。
 
+**公网房不是全员互连。** 访客的[本地桥](../tools/mp-server/src/p2p/guest.ts)通过一次性回环 WS 连接原生客户端，另一端经 [WebRTC DataChannel](../tools/mp-server/src/p2p/peer.ts) 直接接入房主的房间管理器。每名访客独立选路，直连与转发玩家可以同场。信令通过临时 WSS 交换，使用邀请密钥保护 SDP 和 ICE 候选；直连握手成功即关闭该信令连接。临时隧道保留用于其他人进房和掉线时回退。只有普通访客权限，不开放任意端口转发。重连复用原 WSS 和席位凭据，补帧成功才切换状态。
+
+**自适应锁步**：[中继](../tools/mp-server/src/room-lockstep.ts)仍只发两个引导回合。桌面自适应局到第 4 个已确认回合才把提交窗口扩大到 4，按最大 RTT、速度和抖动余量取 1–10 tick；[客户端](../crates/empire-net/src/turns.rs)按截止时间发令，停顿后有限追赶。预留的是提交机会，不是预演未来帧。每个正常回合仍等所有有效真人提交，重放记录实际回合长度和指令顺序；固定同步与旧浏览器保持原策略。
+
 ### 3.2 工作区清单
 
 根 [Cargo 工作区](../Cargo.toml) 包含 `crates/*`。下表从各 crate 的 Cargo.toml 读取直接本地依赖，分工例外见[开工与分工](../AGENTS.md#1-开工与分工)。刷新：`pnpm squad:status --sync-docs`。
