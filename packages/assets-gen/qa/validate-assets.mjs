@@ -8,8 +8,9 @@ import { canopyPlan, checkSection } from './ground-plan.mjs';
 import { validateVats } from './vat-bounds.mjs';
 import { audioRegistry, validateAudio } from './validate-audio.mjs';
 import { reviewSession } from './review-session.mjs';
+import buildingLimits from '../desktop-building-limits.json' with { type: 'json' };
 
-function inspectBuilding({ doc, bytes, headers }, entry) {
+function inspectBuilding({ doc, bytes, headers }, entry, id) {
   const mat = doc.materials[0];
   // Most atlases have three maps. A constant source glow gets an isolated
   // UV0 emission mask; legacy texture-authored glow reuses the base map on UV2.
@@ -102,12 +103,17 @@ function inspectBuilding({ doc, bytes, headers }, entry) {
     drawnTriangles += indices.count / 3;
   }
   if (totalFronts !== audit.frontTriangles) throw new Error('Source triangle count differs');
-  if (entry) {
-    if (['east_asia', 'desert_oasis', 'nordic_viking', 'meso_sun', 'ironforge_guild', 'byzantine_med'].includes(entry.archStyle)) {
-      if (drawnTriangles > 6000 || Math.max(...dims[0]) > 2048) {
-        throw new Error(`Regional atlas budget: ${drawnTriangles}/6000 drawn triangles, ${dims[0].join('脳')} atlas (max 2048)`);
-      }
+  // The original two cultures also have slice-only entries. The role precedes
+  // the culture in the asset ID, including on staged, cold and age variants.
+  if (doc.asset.generator?.startsWith('Boroughs / ') ||
+      ['east_asia', 'desert_oasis', 'nordic_viking', 'meso_sun', 'ironforge_guild', 'byzantine_med'].includes(entry?.archStyle)) {
+    const role = Object.keys(buildingLimits.byRole).find(key => id.startsWith(`v2_${key}_`));
+    const limit = buildingLimits.byRole[role] ?? buildingLimits.default;
+    if (drawnTriangles > limit || Math.max(...dims[0]) > 2048) {
+      throw new Error(`Regional atlas budget: ${drawnTriangles}/${limit} drawn triangles, ${dims[0].join('×')} atlas (max 2048)`);
     }
+  }
+  if (entry) {
     if (totalFronts > modelBudget(entry).hardLimit || (entry.expectsTeamColor && !hasTeamColor)) {
       throw new Error('Registered building triangle budget or team mask differs');
     }
@@ -146,7 +152,7 @@ async function validateBuildingAtlases(ids, quiet, stats) {
         stats.readBytes += atlas.readBytes;
         stats.inputBytes += atlas.totalLength;
       }
-      const info = inspectBuilding(atlas, registeredBuildings.get(id));
+      const info = inspectBuilding(atlas, registeredBuildings.get(id), id);
       if (!quiet) console.log(`[building-atlas] ${id}: ${info.primitives} primitive(s), ${info.triangles} original triangles`);
     } catch (error) {
       console.error(`[building-atlas] ${id}: ${error.message}`);

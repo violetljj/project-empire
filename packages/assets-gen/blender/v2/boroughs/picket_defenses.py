@@ -7,6 +7,9 @@ No end flags: these stakes, and sometimes the gates, repeat several abreast.
 from math import sin
 from typing import NamedTuple
 
+from picket_joinery import pin, timber
+from picket_ties import binding, brace, footing
+
 
 class Stock(NamedTuple):
     # Unequal stave widths in millimetres, apex heights and wood treatments.
@@ -20,7 +23,7 @@ class Stock(NamedTuple):
 
 STOCK = {
     'west_europe': Stock((163,141,179,158,184,175), (1.137,1.09,1.21,1.138,1.176,1.115),
-                         ('oak','oak','tar','oak'), 'cut','iron','stone'),
+                         ('oak','oak','tar','oak'), 'oak','iron','stone'),
     'steppe_nomad': Stock((126,151,123,143,113,162,182), (1.065,1.12,1.083,1.157,1.06,1.137,1.098),
                           ('oak','cut','oak','oak'), 'tar','reed','tar'),
     'east_asia': Stock((144,123,161,146,151,119,156), (1.109,1.095,1.156,1.138,1.162,1.081,1.123),
@@ -39,39 +42,64 @@ STOCK = {
 
 
 def stave(k, left, right, height, i, style, stock):
-    """Split logs cut flat at the joints. The arrises keep a deep shadow
-    between stakes even without gaps through the wall at eye height.
+    """A split trunk driven into the soil with a roughly hewn axe point.
+
+    Hold the two cuts true, even on a bowed stave. An offset growth ring
+    leaves a broad cheek on one flank and short chopped facets on the other.
     """
     x, w = (left+right)/2, (right-left)/2
-    d = .083+.009*sin(i*4.1)
+    d = .082+.011*sin(i*4.1)
     cy = .009*sin(i*7.37)
     squared = style in ('ironforge_guild','east_asia')
-    cut = .174 if squared else .348+.065*sin(i*4.5+2.)
-    ends = [(-1.,cut-1), (cut-1,-1.), (1-cut,-1.), (1.,cut-1),
-            (1.,1-cut), (1-cut,1.), (cut-1,1.), (-1.,1-cut)]
-    # At a free end trim the exposed cheeks back from the ledger tenons.
-    # Their end grains can otherwise fight for the same strip of pixels.
-    def cheek(a,b):
-        if (a==-1. and left==-.5) or (a==1. and right==.5):
-            return .046 if b>0 else -.046
-        return cy+b*d
-    low = [(x+a*w,cheek(a,b),.022) for a,b in ends]
-    neck = max(.909, height-.184-.034*sin(7*i+1.))
-    high = [(u,v,neck+.018*sin(3*i)*a+.013*b) for (a,b),(u,v,_) in zip(ends,low)]
+    cut = .174 if squared else .383+.089*sin(i*4.5+2.)
+    crown = 1.04 if squared else 1.146
+    ends = [(-1.,cut-1), (cut-1,-.959), (-.128,-crown), (1-cut,-.946),
+            (1.,cut-1), (1.,1-cut), (1-cut,.955), (.124,crown), (cut-1,.964), (-1.,1-cut)]
+
+    def level(z, swell, bend, lean=0.):
+        ring=[]
+        for j,(a,b) in enumerate(ends):
+            if (a==-1. and left==-.5) or (a==1. and right==.5):
+                y = .046 if b>0 else -.046
+            else:
+                y = cy+b*d*swell+bend
+            u = x+a*w+.009*(1.-a*a)*sin(i*3.1+j+z)
+            h = z+lean*(.022*sin(3*i+1.)*a+.031*b*sin(i+1.)+.014*sin(i*9.+j*1.3))
+            ring.append((u,y,h))
+        return ring
+    low = level(.022,1.221,0.)
+    root = level(.163+.035*sin(i*1.8),1.125,-.009*sin(i*3.),.52)
+    shoulder = level(max(.955,height-.164-.043*sin(7*i+1.)),.976,.008*sin(i*5.),1.)
     k.panel(low[::-1], 'tar')
-    k.join(low,high,stock.wood[i % len(stock.wood)])
-    # A flattened axe edge rather than a tidy cone or an infinitely sharp
-    # point. Light sapwood is exposed at alternating pitches of the chop.
-    tx = x+w*.279*sin(i*5.+.31)
-    ty = cy+.022*sin(i*3.9)
-    blunt = .416 if squared else .166+.096*sin(7*i+.31)
-    top = [(tx+a*w*blunt,ty+b*.008,height-.006*b+.007*a*sin(i*9.)) for a,b in ends]
-    for j,p in enumerate(high):
-        shadow = j in (2,3,5,6) if i%2 else j in (1,3,4,7)
-        m = 'oak' if shadow else 'cut'
-        if style == 'ironforge_guild' and i%2==0:
-            m = 'iron' if shadow else 'smoke'
-        k.panel([high[j-1],p,top[j],top[j-1]],m)
+    k.join(low,root,'tar' if i%3 else 'oak')
+    for j,p in enumerate(root):
+        dark = j in (1,6) and i%3!=2
+        m = stock.wood[i%len(stock.wood)]
+        if dark:
+            m = 'tar' if m=='oak' else 'oak'
+        k.panel([root[j-1],p,shoulder[j],shoulder[j-1]],m)
+    # A broken bevel with two facets catches a broader sheen than a pencil
+    # point. The darker facets face inwards on alternate axe strokes.
+    wedge = i%3==1
+    tx = x+w*(.21 if wedge else .552)*sin(i*5.+.62)
+    ty = cy+.033*sin(i*3.9)
+    blunt = .625 if wedge else .403 if squared else .209+.077*sin(7*i+.31)
+    pitch = .037*sin(i*3.7) if wedge else .011*sin(i*9.+.54)
+    high = height-(.027 if wedge else 0.)
+    top = [(tx+a*w*blunt,ty+b*.01,high-.005*b+a*pitch) for a,b in ends]
+    shorn=[]
+    for j,(p,q) in enumerate(zip(shoulder,top)):
+        t = .435+.17*sin(1.48*j+2.*i)
+        u,v,z = (a+(b-a)*t for a,b in zip(p,q))
+        shorn.append((u+.21*(p[0]-u),v+.065*(p[1]-v),z))
+    for j,p in enumerate(shorn):
+        shadow = j in (1,2,6,7) if i%2 else j in (3,4,8,9)
+        fresh = 'oak' if shadow else 'cut'
+        bark = fresh if (i+j)%3==1 else 'oak'
+        if style=='ironforge_guild' and i%2==0:
+            fresh,bark = ('iron' if shadow else 'smoke'),'iron'
+        k.panel([shoulder[j-1],shoulder[j],p,shorn[j-1]],bark)
+        k.panel([shorn[j-1],p,top[j],top[j-1]],fresh)
     k.panel(top,'cut')
 
 
@@ -82,43 +110,36 @@ def wall(k, style, stock):
         left += width
     # Both ledgers run through the end posts; their ends butt against the
     # next ledger or the solid edge of the neighbouring gate jamb.
-    for side in (-1,1):
-        for z,thick in ((.274,.102), (.796,.117)):
-            k.box((0.,side*.099,z),(1.,.081,thick),stock.rails)
-        # Heel and angled strut on alternate sides, not a square stone slab.
-        u=side*(.175 if style=='nordic_viking' else .221)
-        k.beam((u,side*.315,.029),(u,side*.099,.779),.077,.076,'tar' if stock.rails=='oak' else 'oak')
-        k.box((u,side*.314,.068),(.105,.127,.112),stock.shoe)
-    for x in (-.327,.252):
-        k.box((x,0.,.796),(.074,.299,.132),'team')
-        k.box((x,0.,.274),(.051,.295,.116),stock.clasp)
+    cord = style in ('steppe_nomad','desert_oasis','meso_sun')
+    for s in (-1,1):
+        footing(k, len(stock.widths), s)
+        for z,h in ((.274,.102), (.796,.117)):
+            timber(k,(-.5,s*.099,z),(.5,s*.099,z),.081,h,stock.rails)
+        u=s*(.166 if style=='nordic_viking' else .211)
+        brace(k,u,s,stock)
+        for x in (-.346,.323):
+            metal = 'iron' if stock.clasp=='gold' else stock.clasp
+            binding(k,x,s,.796,.064,.135,'team' if s*x<0 else metal,cord)
+            binding(k,x,s,.274,.054,.114,metal,cord)
 
-    if style in ('steppe_nomad','desert_oasis','meso_sun'):
-        for side in (-1,1):
-            for u in (-.111,.101):
-                for s in (-1,1):
-                    k.beam((u+.045*s,side*.148,.732),(u-.045*s,side*.144,.862),
-                           .019,.018,stock.clasp)
-        if style=='meso_sun':
-            k.box((0.,0.,.583),(.979,.213,.051),'turquoise')
-        elif style=='desert_oasis':
-            k.box((0.,0.,.637),(.982,.206,.039),'reed')
-    elif style=='east_asia':
-        k.box((0.,0.,.713),(.986,.221,.042),'tar')
-        for x in (-.122,.117):
-            k.box((x,0.,.789),(.042,.292,.059),'gold')
-    elif style=='nordic_viking':
-        for s in (-1,1):
-            k.beam((-.401,.149*s,.318),(.359,.141*s,.748),.034,.066,'oak')
-    elif style=='ironforge_guild':
-        for x in (-.132,.159):
-            k.box((x,0.,.787),(.106,.307,.194),'iron')
-            k.box((x,0.,.796),(.052,.325,.048),'gold')
-    else:
-        for x in (-.107,.138):
-            k.box((x,0.,.796),(.045,.301,.047),stock.clasp)
-        if style=='byzantine_med':
-            k.box((0.,0.,.707),(.987,.206,.056),'oxblood')
+        if cord:
+            for t in (-1,1):
+                k.beam((.049*t,s*.149,.736),(-.049*t,s*.144,.856),.021,.018,stock.clasp)
+            if style in ('meso_sun','desert_oasis'):
+                mat = 'turquoise' if style=='meso_sun' else 'reed'
+                timber(k,(-.5,s*.091,.583),(.5,s*.091,.583),.038,.049,mat)
+        elif style=='east_asia':
+            timber(k,(-.5,s*.094,.712),(.5,s*.094,.712),.042,.044,'tar')
+            for x in (-.122,.117):
+                pin(k,(x,s*.138,.793),s,.024,.012,'gold')
+        elif style=='nordic_viking':
+            timber(k,(-.414,.146*s,.318),(.384,.139*s,.748),.039,.061,'oak')
+        elif style=='ironforge_guild':
+            for x in (-.091,.082):
+                timber(k,(x,s*.118,.694),(x,s*.118,.877),.082,.068,'iron')
+                pin(k,(x,s*.149,.786),s,.023,.012,'gold')
+        elif style=='byzantine_med':
+            timber(k,(-.5,s*.091,.704),(.5,s*.091,.704),.046,.056,'oxblood')
 
 
 def build(k, style, role):

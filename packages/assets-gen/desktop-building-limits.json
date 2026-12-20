@@ -1,0 +1,27 @@
+{
+  "default": 6000,
+  "byRole": {
+    "keep_tower": 10000,
+    "stone_bastion": 10000,
+    "theodosian_bastion": 10000,
+    "monastery": 10000,
+    "university": 10000,
+    "khan_ger_fort": 10000,
+    "imperial_academy": 10000,
+    "madrasa_dome": 10000,
+    "caravanserai_palace": 10000,
+    "mead_hall": 10000,
+    "guild_armory": 10000,
+    "bellows_foundry": 10000,
+    "landmark_feudal_mil": 8000,
+    "landmark_feudal_eco": 8000,
+    "landmark_castle_mil": 10000,
+    "landmark_castle_eco": 10000,
+    "landmark_imperial_mil": 12000,
+    "landmark_imperial_eco": 12000,
+    "town_center": 12000,
+    "sun_pyramid": 12000,
+    "castle": 16000,
+    "wonder": 16000
+  }
+}

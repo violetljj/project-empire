@@ -6,6 +6,7 @@ import struct
 import zlib
 import numpy as np
 from botany import HERBS, herb
+from surfaces import cinders, surface
 
 COLOURS = {
     'shade':'312527', 'tar':'4e3429', 'oak':'885639', 'cut':'bb8956',
@@ -21,117 +22,22 @@ COLOURS = {
     'porcelain':'e3e1d1', 'turquoise':'358782', 'smoke':'657a83', 'spice':'d86e2b',
     'amber':'ffb343', 'rose':'c74c61', 'snow':'e3d8bf',
     'chestnut':'aa5737', 'grey_mare':'e6d6be', 'dun':'bb8450', 'mane':'302326',
+    'peacock':'326f71',
+    'obsidian':'171b26', 'pool':'388882',
+    'potsherd':'99452a', 'unglazed':'ad573c', 'slip':'d9b376', 'celadon':'427668',
+    'soot':'564438',
+    'mist':'95c7b4',
+    'live_coal':'ae431b', 'banked_coal':'682715',
+    'porphyry':'874548', 'smalt':'234879', 'bronze':'b4783f', 'purple':'743051',
+    'olive_bark':'706052',
 }
-TIMBER = {'tar', 'oak', 'cut', 'shade', 'oxblood'}
-MASONRY = {'stone', 'brick', 'lime', 'sand', 'snow'}
-TILES = {'slate', 'jade', 'moss_tile', 'umber_tile', 'terra', 'coal'}
-WOVEN = {'linen', 'felt', 'madder', 'indigo', 'bluecloth', 'team', 'wine', 'smoke', 'honey'}
-CELL = 108
-
-
-def hash2(x, y):
-    a = np.sin(x*127.83+y*311.23)*47123.763
-    return (a-np.floor(a))-.5
-
-
-def noise(x, y):
-    a, b = np.floor(x), np.floor(y)
-    u, v = x-a, y-b
-    u, v = u*u*(3-2*u), v*v*(3-2*v)
-    return (1-v)*((1-u)*hash2(a, b)+u*hash2(a+1, b)) + v*((1-u)*hash2(a, b+1)+u*hash2(a+1, b+1))
-
-
-def wall(x, y, material, grain):
-    tile = material in TILES
-    narrow = material in ('jade', 'terra')
-    h, w = (5.2, 4.7 if narrow else 6.5) if tile else ((4.85, 9.5) if material == 'brick' else (6.6, 11.6))
-    v = (y+grain*.48+noise(x*.12, y*.08)*.81)/h
-    b, dy = np.floor(v), v % 1
-    u = (x+grain*.41+np.sin(y*.42)*.32)/w + b*(.08 if narrow else .473)
-    a, dx = np.floor(u), u % 1
-    warm = hash2(a, b)
-    rough_cut = noise(x*.34+2.5, y*.32)
-    horizontal = np.minimum(dx, 1-dx)*w
-    vertical = np.minimum(dy, 1-dy)*h
-    groove = np.clip(1-(np.minimum(horizontal*.91, vertical)+rough_cut*.62)/1.26, 0., 1.)
-    if tile:
-        ridge = np.cos(dx*2*np.pi)
-        value = .40*warm + .32*(dy-.5) - .34*groove + (.13*ridge if narrow else 0.)
-        height = (.68*ridge if narrow else 0.) + dy*.39 - groove*.38
-    else:
-        # Lighter mortar, rounded worn beds and scattered pinholes. Black channels
-        # between unnaturally perfect blocks read as moulded ABS at play zoom.
-        pore = np.clip((-grain-rough_cut-.49)*2.1, 0, 1)
-        value = .235*warm-.143*groove + .12*rough_cut - .10*pore
-        height = warm*.17-groove*.273-.17*pore
-    return value, height, warm
+EMBERS = {'live_coal', 'banked_coal'}
 
 
 @lru_cache(None)
-def swatch(name):
-    y, x = np.mgrid[:CELL, :CELL].astype(float)
-    seed = list(COLOURS).index(name)
-    grain = hash2(x+seed, y)
-    rock = noise(x*.46+seed, y*.43)
-    tide = noise(x*.047+seed, y*.067)
+def swatch(name, cell):
     base = np.array(list(bytes.fromhex(COLOURS[name])), dtype=float)
-    value = .19*tide+.16*grain+.147*rock
-    relief = .125*grain+.19*rock
-    metal, rough = 0, 219
-    hue = tide
-    if name in TILES | MASONRY:
-        shade, height, block = wall(x, y, name, grain)
-        value += shade
-        relief += height
-        bloom = np.maximum(0., noise(.16*x, .072*y+5.)+tide-.33)
-        hue = .96*hue+.84*block
-        value += bloom*(.17 if name in MASONRY else .25)
-        if name in TILES:
-            base *= .86
-            base[1] += 9.*bloom.mean()
-        rough = 202 if name in TILES else 231
-    elif name in TIMBER:
-        scar = noise(x*.075, y*.72+noise(x*.05, y*.05)*2.)
-        split = np.maximum(0., np.sin(y*2.6+np.sin(x*.14)+tide*2.5)-.80)
-        value += .41*scar - .60*split
-        relief += .34*scar
-    elif name in ('chestnut', 'grey_mare', 'dun', 'mane'):
-        # Soft directional coat. Stone flecks or the grooves of the timber
-        # swatches read as cracks across a pony's muzzle at game scale.
-        nap = noise(x*.24, y*.94+tide)
-        value = .13*tide+.11*nap+.043*grain
-        relief = .042*nap+.023*grain
-        hue = .29*tide
-        rough = 185
-    elif name == 'reed':
-        straw = noise(x*.79, y*.09+seed)
-        value += .47*straw
-        relief += .40*straw
-    elif name in WOVEN:
-        nap = np.cos(x*2.14)*np.cos(y*2.67)
-        value += nap*.10+.077*np.sin(x*.47+np.sin(y*.1))
-        relief = .085*nap+.14*rock
-        rough = 236
-    elif name in ('gold','iron','copper','turquoise','porcelain'):
-        metal = {'gold':121, 'iron':106, 'copper':74}.get(name, 8)
-        rough = 154 if metal else 148
-        hue = 2.8*noise(x*.13, y*.12)
-        relief *= .67
-    if name in MASONRY or name in {'chalk', 'plaster', 'quarry', 'sill', 'fossil'}:
-        # Mineral streaks, lime bloom and dark mineral inclusions across the bed.
-        value += .26*noise(x*.093, y*.24) - .11*np.clip(3*(-grain-tide-.45), 0., 1.)
-        base *= .943
-    elif name in TIMBER:
-        base *= .84
-    colour = base*(1.+value[..., None]) + hue[..., None]*[19., 2., -22.]
-    # Mild microrelief; avoid the hard specular of embossed plastic.
-    gy, gx = np.gradient(relief)
-    n = np.stack([-gx, gy, np.full_like(gx, 1.73)], axis=2)
-    n = 127.5+127.5*n/np.linalg.norm(n, axis=2, keepdims=True)
-    orm = np.stack([245+np.minimum(relief, 0.)*63, rough+12*tide-8*grain,
-                    np.full_like(x, metal)], axis=2)
-    return tuple(np.clip(np.rint(a/q)*q, 0, 255).astype(np.uint8) for a, q in
-                 [(colour, 3), (n, 5), (orm, 5)])
+    return surface(name, base, cell, list(COLOURS).index(name))
 
 
 def png(a):
@@ -147,28 +53,42 @@ def png(a):
             chunk(b'IDAT', zlib.compress(scan, 7))+chunk(b'IEND', b''))
 
 
-def maps(names):
+def maps(names, *, cold=False):
     plants = sorted(set(names) & HERBS)
     unique = sorted(set(names)-HERBS)
+    coals = sorted(set(unique) & EMBERS)
     width = max(2*len(plants), int(np.ceil(len(unique)**.5)))
     tiles = (len(unique)+width-1)//width
     height = tiles+(2 if plants else 0)
     dims = (width, height)
-    out = np.zeros((3, height*CELL, width*CELL, 3), np.uint8)
+    cell = min(144, (2048//max(dims))//4*4)
+    out = np.zeros((3, height*cell, width*cell, 3), np.uint8)
+    # The ironworks swaps state while visible. Preserve the packing of all
+    # swatches, including the clinkers, even when the heat goes out.
+    fire = np.zeros_like(out[0]) if coals and not cold else None
     centres = {}
     for i, key in enumerate(unique):
         r, c = divmod(i, width)
-        out[:, r*CELL:(r+1)*CELL, c*CELL:(c+1)*CELL, :] = swatch(key)
+        box = np.s_[r*cell:(r+1)*cell, c*cell:(c+1)*cell]
+        out[(slice(None), *box)] = swatch(key, cell)
+        if key in EMBERS:
+            albedo, glow = cinders(cell, key == 'live_coal', cold)
+            out[0][box] = albedo
+            if fire is not None:
+                fire[box] = glow
         centres[key] = c+.5, r+.5
     if not plants:
-        return [png(m) for m in out], centres, dims
-    coverage = np.full((height*CELL,width*CELL,1),255,np.uint8)
+        return [png(m) for m in out]+([png(fire)] if fire is not None else []), centres, dims
+    coverage = np.full((height*cell,width*cell,1),255,np.uint8)
     for i, key in enumerate(plants):
-        box = np.s_[tiles*CELL:,(2*i)*CELL:(2*i+2)*CELL]
-        pigment, alpha = herb(key, 2*CELL)
+        box = np.s_[tiles*cell:,(2*i)*cell:(2*i+2)*cell]
+        pigment, alpha = herb(key, 2*cell)
         out[0][box], coverage[box][...,0] = pigment, alpha
         dy, dx = np.gradient(pigment[:,:,1].astype(float))
         out[1][box] = np.clip(np.dstack((128-dx*.52,128-dy*.52,253+0.*dx)),53,253)
         out[2][box] = (245,237,0)
         centres[key] = i*2+1, tiles+1
-    return [png(np.concatenate((out[0],coverage),axis=2)), png(out[1]), png(out[2])], centres, dims
+    maps_png = [png(np.concatenate((out[0],coverage),axis=2)), png(out[1]), png(out[2])]
+    if fire is not None:
+        maps_png.append(png(fire))
+    return maps_png, centres, dims

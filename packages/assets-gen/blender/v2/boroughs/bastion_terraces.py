@@ -2,7 +2,6 @@
 from math import sin, cos, tau
 from bastion_armory import rack, scorpion
 from bastion_battery import Front, battery, belt, hinged, parapet, stair, teeth
-from bastion_standards import standard
 
 
 def _command(k, deck):
@@ -124,75 +123,6 @@ def wind_court(k):
     scorpion(k,.178,-.695,deck,-.1,.677)
 
 
-def _sun_disk(k, x, y, z, r):
-    """Concentric boss between four hewn rays. It is part of the lintel."""
-    def ring(a, d):
-        return [(x+r*a*cos(tau*i/12),y-d,z+r*a*sin(tau*i/12)) for i in range(12)]
-    row = ring(.86,0.)
-    for a,b,m in [(.854,.036,'oxblood'),(.716,.055,'gold'),(.518,.046,'turquoise')]:
-        high = ring(a,b)
-        k.join(row,high,m)
-        row = high
-    k.panel(row,'gold')
-    for dx,dz in [(1,0),(0,1),(-1,0),(0,-1)]:
-        k.box((x+dx*r*1.095,y-.019,z+dz*r*1.095),
-              (r*(.49 if dx else .58),.051,r*(.49 if dz else .58)),'gold')
-
-
-def _solar_gate(k, deck):
-    from meso_sun_stone import taper, pier
-    # The paired gate leaves are set in a deep socket under a stone lintel.
-    taper(k,0.,.784,deck-.012,1.949,.764,.751,'lime',.046)
-    k.box((0.,.397,deck+.341),(.786,.091,.702),'shade')
-    for s in (-1,1):
-        k.box((s*.181,.345,deck+.342),(.312,.056,.671),'tar')
-        for i in range(3):
-            k.box((s*(.08+.089*i),.309,deck+.335),(.077,.028,.629),'oak')
-        pier(k,s*.491,.323,deck,.697,.189,'turquoise')
-        for h in (.194,.507):
-            k.box((s*.181,.293,deck+h),(.337,.027,.056),'cut')
-    taper(k,0.,.679,deck+.679,2.021,1.041,.237,'stone',-.091)
-    k.box((0.,.684,deck+.933),(2.262,1.243,.071),'fossil')
-    taper(k,0.,.699,deck+.963,2.157,1.116,.218,'lime',.084)
-    for x in (-.781,.781):
-        k.box((x,.151,deck+.803),(.491,.105,.086),'turquoise')
-    k.box((0.,.127,deck+.826),(.502,.174,.435),'oxblood')
-    _sun_disk(k,0.,.039,deck+.834,.166)
-    # The high end stops are not another continuous temple ridge.
-    for s in (-1,1):
-        for j,w in enumerate((.326,.224)):
-            k.box((s*(.786-.048*j),.334,deck+1.215+j*.103),(w,.385,.103),
-                  'clay' if not j else 'chalk')
-
-
 def sun_steps(k):
-    from meso_sun_stone import stairs
-    # Two forward batteries enfilade the exposed stair; do not close the top
-    # of the stair with a parapet or cap this notch with a full square block.
-    plan = [(-1.427,-1.398),(-.527,-1.398),(-.527,-.269),(.527,-.269),
-            (.527,-1.398),(1.427,-1.398),(1.427,-.47),(1.257,-.47),
-            (1.257,.29),(1.461,.29),(1.461,1.342),(-1.461,1.342),
-            (-1.461,.29),(-1.257,.29),(-1.257,-.47),(-1.427,-.47)]
-    deck,r = .94,.923
-    faces = battery(k,plan,[
-        (.024,1.,None),(.156,.988,'iron'),(.238,.94,'stone'),(.315,.961,'sill'),
-        (.408,.908,'lime'),(.773,.908,':lime'),(.821,.941,'fossil'),
-        (.873,.936,'jade'),(deck,r,'chalk')
-    ],[1,0,0,0,1,1,0,0,0,1,3,1,0,0,0,1],reveal='stone')
-    stairs(k,0.,-1.421,.042,.712,1.193,.9,9,.104)
-    for i in (0,4,5,7,9,10,11,13,15):
-        f = faces[i]
-        # Return the long capstones up to the end faces of their neighbours.
-        stop = .098 if i in (5,11) else -.098 if i in (9,15) else 0.
-        f.bar(k,stop,-.092,deck+.071,f.length-2*abs(stop),.208,.151,'lime')
-        teeth(k,f,deck+.147,5 if i == 10 else 2,'chalk','stone',rise=.176,fill=.652)
-    for i in (7,13):
-        faces[i].hang(k,'meso_sun',deck+.104,.406,.634)
-    _solar_gate(k,deck)
-    for s in (-1,1):
-        # Paired defence platforms with bundles of projectiles and two
-        # smaller mantlets, leaving a clear approach to the gate.
-        rack(k,.716*s,-.161,deck,4)
-        k.drum((.849*s,-.73,deck-.006),.246,.214,.116,8,'sill')
-        scorpion(k,.849*s,-.73,deck+.11,s*.182,.558)
-    standard(k,'meso_sun',(-.776,.019,deck+.766),.378,.511)
+    from meso_sun_battery import ramparts
+    ramparts(k)

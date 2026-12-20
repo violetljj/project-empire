@@ -63,72 +63,128 @@ def ingot_hall(k):
     chest(k,-.934,-1.036,angle=-.425,wood='oxblood')
 
 
-def inlay(k,x,y,z,scale,side=1):
-    """Layered diamonds are laid into a recessed stone border on the vault."""
-    for s,d,m in ((1.,0.,'sand'),(.78,.009,'turquoise'),(.419,.017,'gold')):
-        pts=[(x+u*s*scale,y-side*d,z+v*s*scale) for u,v in
-             ((0.,-.724),(1.,0.),(0.,.724),(-1.,0.))]
-        k.panel(pts[::side],m)
+def inlay(k, x, y, z, scale):
+    """A continuous bevel set into the splayed face of the central lintel."""
+    def diamond(s, d):
+        return [(x+u*s, y-d-.632*v*s, z+v*s) for u, v in
+                ((0., -.724), (1., 0.), (0., .724), (-1., 0.))]
+
+    a, b, c = diamond(scale, -.009), diamond(.78*scale, .016), diamond(.419*scale, .025)
+    k.join(a, b, 'sand')
+    k.join(b, c, 'peacock')
+    k.panel(c, 'gold')
+
+
+def grating(k, x, y, z, sign):
+    """A lintelled slit, cut through the side of a thick battered wall."""
+    def p(a, d, h):
+        return x+sign*d, y+sign*a, z+h
+
+    # Counterclockwise as seen from outside the chamber.
+    def frame(w, h, d):
+        return [p(u*w, d, v*h) for u, v in ((-1, -1), (1, -1), (1, 1), (-1, 1))]
+
+    outside = frame(.185, .405, 0.)
+    inside = frame(.123, .312, .074)
+    cut = frame(.083, .259, .052)
+    root = frame(.059, .207, -.075)
+    k.join(frame(.184, .397, -.136), outside, 'quarry')
+    k.join(outside, inside, 'chalk')
+    k.join(inside, cut, 'sill')
+    k.join(cut, root, 'quarry')
+    # Narrow bars behind the splay and a drip groove over the opening.
+    for u in (-.037, .037):
+        k.beam(p(u, -.047, -.25), p(u, -.047, .25), .019, .022, 'copper')
+    k.beam(p(-.181, .02, .391), p(.181, .02, .391), .114, .069, 'fossil')
+
+
+def openwork(k, y, z):
+    """A pierced, bevelled jade countermark, braced between the two ears.
+
+    The bright inner lip and dark soffit surround open sky. The shape on a
+    foreshortened roof is legible without a decal or a closed coloured disc.
+    """
+    contour = [(0., -.466), (.397, -.102), (.391, .086), (.0, .489),
+               (-.391, .086), (-.397, -.102)]
+    def rim(scale, v):
+        return [(scale*u, y+v, z+scale*h) for u, h in contour]
+
+    layers = [(.40, .096), (.83, .096), (1., .057), (1., -.057), (.868, -.139),
+              (.660, -.141), (.607, -.152), (.443, -.151), (.395, -.091), (.40, .096)]
+    for a, b, tone in zip(layers, layers[1:],
+                          ('gold', 'fossil', 'quarry', 'sand', 'peacock', 'cut', 'gold', 'cut', 'sill')):
+        k.join(rim(*a), rim(*b), tone)
+    for s in (-1, 1):
+        # The bending ribs lean IN, away from the skyline of a step pyramid.
+        for i in range(3):
+            x = .39+.217*i
+            w = .237-.023*i
+            h = .705-.119*i+.055*(i == 2)
+            low = z-.404
+            curve = ((x, .0), (x+w, .0), (x+w-.016, h*.53), (x+.095, h*.948),
+                     (x-.052, h), (x-.181, h*.841), (x-.072, h*.587))
+            points = [(s*u, y+.134, low+v) for u, v in curve]
+            k.extrude(points[::s], (.0, -.252, .0), ('chalk', 'lime', 'quarry')[i])
+            for side in (-1, 1):
+                at = y+side*.113+.008
+                facing = -s*side
+                prev = None
+                for size, tone in ((.79, None), (.63, 'peacock'), (.34, 'copper')):
+                    edge = [(s*(x+.02+(u-x-.02)*size), at, low+h*.57+(v-h*.57)*size)
+                            for u, v in curve][::facing]
+                    if prev:
+                        k.join(prev, edge, tone)
+                    at += side*.027
+                    prev = edge
+                k.panel(prev, 'gold')
+        k.beam((s*.177, y, z-.322), (s*.378, y, z-.296), .158, .111, 'sill')
+        k.drum((s*.229, y, z-.404), .119, .085, .139, 7, 'copper')
 
 
 def sun_steps(k):
-    # Long low terraces wear away to a narrow, painted ridge over the chamber.
-    for i in range(3):
-        z=.016+.204*i
-        w,d=2.831-.189*i,1.927-.094*i
-        sun.taper(k,0.,.376,z,w,d,.179,'lime',.061,.09)
-        sun.taper(k,0.,.376,z+.159,w-.036,d-.041,.059,'fossil',.007,.092)
-    body=oblong(0.,.418,1.091,.711,.113)
-    courses(k,body,[(.629,.031,None),(.763,.0,'madder'),(.839,.0,'fossil')])
-    loopholes(k,body,0.,.839,1.525,[0,0,3,0,5,0,3,0],.119,.421,'lime','sand')
-    courses(k,body,[(1.525,.0,None),(1.637,.045,'turquoise'),
-                    (1.756,.107,'lime')],top=True)
-    for s in (-1,1):
-        sun.pier(k,s*.577,-.351,.609,1.18,.211)
-        sun.taper(k,s*.942,-.36,.511,.372,.438,1.214,'lime',.041,.033)
-        k.box((s*.947,-.37,1.681),(.392,.413,.093),'turquoise')
-        standard(k,'meso_sun',(s*.939,-.663,1.625),.371,.756)
-        for j in (-1,0,1):
-            a=.386+j*.391
-            k.box((s*1.099,a,1.137),(.149,.141,.813),'fossil')
-            for h in (.814,1.477):
-                k.box((s*1.094,a,h),(.164,.173,.062),'sand')
-            k.box((s*1.093,a,1.154),(.183,.148,.188),'copper')
-    # Terraced entablature and roof comb. The deep notches are part of the skyline.
-    sun.taper(k,0.,.376,1.743,2.531,1.706,.101,'sand',.019,.147)
-    sun.taper(k,0.,.383,1.844,2.314,1.394,.258,'lime',.14,.096)
-    sun.taper(k,0.,.372,2.091,2.097,1.197,.086,'turquoise',.01,.096)
-    sun.taper(k,0.,.388,2.176,1.991,1.078,.094,'fossil',.037,.118)
-    for i in range(3):
-        w,h=1.572-i*.456,2.258+i*.235
-        sun.taper(k,.0,.441,h,w,.539,.215,'sand',.02,.051)
-        sun.taper(k,.0,.441,h+.193,w+.044,.576,.069,'madder',.013,.031)
-    sun.taper(k,.0,.438,2.986,.485,.36,.134,'turquoise',.021,.067)
-    for s in (-1,1):
-        k.box((.0,.441-s*.283,2.618),(.575,.137,.558),'lime')
-        k.box((.0,.441-s*.352,2.62),(.447,.064,.43),'stone')
-        inlay(k,0.,.441-s*.399,2.627,.208,s)
+    """The assay house. A low, dark strongroom under a hollow stone comb."""
+    # A single sloped course, split where the flight meets the old platform.
+    sun.taper(k, .0, .38, .014, 2.785, 1.936, .167, 'sill', .043, .152)
+    sun.taper(k, .0, .38, .160, 2.69, 1.821, .321, 'quarry', .114, .152)
+    sun.taper(k, .0, .38, .455, 2.553, 1.704, .113, 'fossil', .014, .128)
+    sun.stairs(k, .0, -1.376, .032, .867, .969, .538, 6, .066)
+    # Door set back at the end of a shaded landing. Keep the scale behind
+    # the right jamb low enough to see the latch from the game camera.
+    sun.taper(k, .0, .611, .563, 2.16, 1.165, 1.154, 'sill', .028, .123)
+    k.box((.0, -.017, 1.05), (1.126, .231, 1.017), 'shade')
+    seal(k, 0., -.118, .583, .858, .934, wood='tar', plate='copper')
+    for s in (-1, 1):
+        sun.taper(k, s*.82, -.151, .553, .661, .591, 1.015, 'lime', .065, .083)
+        # Sloped shoulders, interrupted by the portal instead of a stack
+        # across the whole façade. The fabric sits off the stone face.
+        sun.taper(k, s*.842, -.217, .551, .669, .528, .178, 'quarry', .057, .063)
+        sun.taper(k, s*.793, -.217, 1.388, .586, .481, .236, 'chalk', -.077, .055)
+        sun.taper(k, s*.777, -.197, 1.592, .717, .676, .109, 'peacock', -.019, .063)
+        standard(k, 'meso_sun', (s*.82, -.581, 1.569), .388, .699)
         for j in range(3):
-            t=.313+j*.213
-            k.box((t*s,.172,2.379),(.128,.065,.163),'copper')
-            k.box((t*s,.141,2.364),(.069,.037,.099),'gold')
-        for j in range(3):
-            t=.376+(j-1)*.449
-            k.box((s*1.102,t,1.894),(.103,.251,.139),'sand')
-            k.box((s*1.151,t,1.907),(.053,.161,.085),'copper')
-        # Narrow stepped drain in the rear face of the foundation.
-        for j in range(3):
-            k.box((s*.761,1.299-.048*j,.118+j*.203),(.189,.136,.207),'sand')
-            k.box((s*.761,1.367-.048*j,.154+j*.203),(.091,.037,.117),'sill')
-    sun.taper(k,0.,-.15,1.604,1.487,.931,.202,'fossil',-.023,.073)
-    for j in range(-2,3):
-        inlay(k,.266*j,-.623,1.701,.121)
-        inlay(k,.358*j,1.183,1.587,.136,-1)
-    k.box((0.,-.299,1.098),(1.069,.172,1.017),'sill')
-    seal(k,0.,-.349,.638,.879,.876,wood='tar',plate='copper')
-    sun.stairs(k,0.,-1.384,.037,.846,.914,.601,7,.078)
-    standard(k,'meso_sun',(-1.274,.406,1.683),.469,.744,(0.,-1.))
-    standard(k,'meso_sun',(0.,1.284,1.482),.539,.702,(-1.,0.))
-    weigh(k,.942,-1.038,arm=.367,angle=-.671,h=1.791,stone='lime')
-    chest(k,-.901,-1.085,angle=-.291,wood='tar')
-    sun.agave(k,-1.22,-.516,.264,r=.174)
+            grating(k, s*1.094, .19+j*.371, 1.094, s)
+        for a in (.062, 1.009):
+            sun.taper(k, s*1.109, a, .555, .235, .252, .246, 'sand', .051, .063)
+            k.box((s*1.1, a, 1.53), (.146, .195, .092), 'copper')
+        # The scuppers are grooved channels with two cheeks and a lip.
+        for x in (s*.644, s*.798):
+            k.beam((x, 1.137, .748), (x, 1.326, .136), .074, .083, 'chalk')
+        k.beam((s*.721, 1.107, .675), (s*.721, 1.296, .131), .147, .069, 'stone')
+    sun.taper(k, .0, -.094, 1.516, 1.119, .588, .239, 'sill', -.151, .073)
+    for i in range(-2, 3):
+        inlay(k, .242*i, -.494, 1.684, .105)
+    standard(k, 'meso_sun', (.0, 1.263, 1.566), .468, .684, (-1., 0.))
+    # Wide sun-break overhang with a shadow underneath. Water leaves to
+    # either side of the crest where the low roof turns down to the eaves.
+    sun.taper(k, .0, .341, 1.69, 2.379, 1.741, .178, 'quarry', -.125, .142)
+    sun.taper(k, .0, .34, 1.853, 2.689, 2.025, .089, 'fossil', .013, .168)
+    sun.taper(k, .0, .337, 1.927, 2.419, 1.823, .277, 'clay', .34, .132)
+    sun.taper(k, .0, .489, 2.084, 2.163, .637, .179, 'sill', .043, .113)
+    for s in (-1, 1):
+        for i in range(6):
+            x = s*(.074+.171*i)
+            k.beam((x, .251, 2.217), (1.161*x, -.513, 1.928), .059, .068, 'terra', bevel=True)
+        sun.agave(k, s*1.187, -.369, .49, r=.173)
+    openwork(k, .476, 2.649)
+    weigh(k, .974, -1.017, arm=.349, angle=-.629, h=1.609, stone='sill')
+    chest(k, -.907, -1.048, angle=-.291, wood='tar')

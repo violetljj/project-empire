@@ -5,7 +5,7 @@ from abbey_cloisters import bell, herb
 from east_asia_roofs import lamp, post, screen, tiles
 from fortress_relief import standard
 from keep_stone import courses, oblong
-from meso_sun_stone import agave, pier, stairs, taper
+from meso_sun_stone import stairs
 
 
 def _lantern(k,x,y):
@@ -95,89 +95,6 @@ def bronze(k):
     herb(k,1.136,-.977,.025,.216)
 
 
-def _jade_chimes(k):
-    """Two broken steps in silhouette, three separately hung mineral pendants."""
-    for s in (-1,1):
-        for i in range(4):
-            x=s*(.911-i*.149)
-            h=3.009+i*.211
-            taper(k,x,.359,2.478,.187,.484,h-2.478,'lime',.012)
-            k.box((x,.359,h+.023),(.192,.544,.101),'fossil')
-            k.box((x,.087,h-.104),(.143,.058,.137),'turquoise')
-            k.box((x,.632,h-.104),(.143,.057,.137),'clay')
-        k.box((s*.467,.362,3.764),(.226,.576,.134),'turquoise')
-        k.box((s*.467,.362,3.847),(.152,.46,.068),'gold')
-        for v,h in ((.613,3.08),(.464,3.299)):
-            k.box((v*s,.103,h-.123),(.091,.09,.213),'clay')
-            k.box((v*s,.051,h-.081),(.066,.047,.079),'gold')
-    k.box((0.,.23,3.549),(.907,.266,.108),'tar')
-    k.box((0.,.089,3.539),(.73,.044,.057),'gold')
-    for i in (-1,0,1):
-        x=i*.207
-        top=3.104+abs(i)*.17
-        k.beam((x,.125,3.541),(x,.112,top),.029,.028,'gold')
-        k.drum((x,.112,top-.034),.095,.068,.087,7,'gold')
-        k.drum((x,.112,top-.227),.069,.079,.207,7,'turquoise')
-        k.drum((x,.112,top-.302),.018,.069,.101,7,'jade')
-
-
-def _spill(k,s):
-    """A pair of small spillways below the stair, not an extension of the lot."""
-    x=.958*s
-    taper(k,x,-.827,.028,.567,.907,.271,'stone',.034)
-    k.box((x,-.831,.31),(.551,.898,.047),'lime')
-    k.box((x,-.813,.345),(.412,.741,.038),'turquoise')
-    for t in (-1,1):
-        k.box((x+t*.228,-.866,.412),(.081,.786,.183),'fossil')
-    k.box((x,-1.227,.412),(.53,.085,.188),'fossil')
-    k.box((x,-.496,.827),(.377,.332,1.008),'stone')
-    for j in range(3):
-        k.box((x,-.609+.013*j,1.348-.113*j),(.478-j*.066,.287,.122),
-              ('turquoise','fossil','clay')[j])
-    for t in (-1,1):
-        k.box((x+t*.137,-.733,1.204),(.097,.072,.091),'gold')
-        k.box((x+t*.135,-.727,1.103),(.061,.089,.124),'fossil')
-    k.box((x,-.707,1.182),(.177,.204,.164),'shade')
-    k.sheet([(x-.061,-.813,1.171),(x+.061,-.813,1.171),
-             (x+.053,-.946,.352),(x-.048,-.946,.352)],'turquoise')
-    k.box((x,-.986,.373),(.232,.092,.032),'porcelain')
-    k.box((x,-1.264,.265),(.211,.058,.201),'clay')
-    k.box((x,-1.289,.262),(.122,.054,.116),'turquoise')
-
-
 def jade(k):
-    for z,w,d,h,m in [(.013,2.721,1.902,.17,'sill'),(.177,2.68,1.875,.366,'stone'),
-                      (.533,2.574,1.768,.072,'turquoise'),(.599,2.556,1.753,.345,'lime'),
-                      (.932,2.446,1.647,.115,'clay'),(1.035,2.54,1.782,.137,'fossil')]:
-        taper(k,.0,.387,z,w,d,h,m,min(.092,h*.313),.077)
-    stairs(k,0.,-1.431,.05,1.006,1.168,1.124,10,.123)
-    for s in (-1,1):
-        _spill(k,s)
-        for t in (-1,1):
-            pier(k,s*.817,.322+t*.517,1.165,1.056,.251,'turquoise')
-        k.box((s*.989,.831,1.69),(.135,.355,.986),'quarry')
-        k.box((s*.683,1.018,1.715),(.441,.183,1.123),'lime')
-        k.box((s*.693,1.097,1.862),(.257,.071,.362),'turquoise')
-        k.box((s*.688,1.155,1.862),(.118,.062,.184),'gold')
-    # The inner stone altar is in shadow behind the column pair.
-    k.box((0.,.443,1.373),(.926,.586,.417),'stone')
-    k.box((0.,.429,1.604),(1.063,.664,.117),'fossil')
-    k.box((0.,.366,1.732),(.427,.314,.163),'gold')
-    for s in (-1,1):
-        k.pot(s*.392,.323,1.661,.089,.189,'jade')
-        k.box((.792*s,.319,2.085),(.258,1.406,.114),'cut')
-        for j in range(4):
-            k.box((s*1.143,-.267+.383*j,2.335),(.061,.203,.099),'turquoise')
-        for j in range(3):
-            k.box((s*1.246,-.143+.511*j,.687),(.092,.132,.402),'quarry')
-            k.box((s*1.248,-.143+.511*j,.866),(.105,.164,.098),'fossil')
-    taper(k,0.,.368,2.177,2.308,1.441,.096,'fossil',-.041)
-    k.box((0.,.356,2.332),(2.316,1.431,.136),'madder')
-    for i in range(-4,5):
-        k.box((i*.221,-.367,2.328),(.112,.046,.081),'gold')
-    taper(k,0.,.368,2.387,2.541,1.619,.144,'fossil',.045)
-    _jade_chimes(k)
-    for s in (-1,1):
-        standard(k,'meso_sun',(s*.813,-.392,2.334),.426,.697)
-        standard(k,'meso_sun',(s*1.209,.419,2.296),.463,.699,(0.,s))
-        agave(k,s*1.267,-.781,.027,.18)
+    from meso_sun_spillways import rain_house
+    rain_house(k)

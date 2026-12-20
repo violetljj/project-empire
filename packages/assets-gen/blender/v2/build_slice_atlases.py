@@ -39,12 +39,9 @@ WORKSHOPS.update({
     "v2_neutral_market": ("task285_markets", "neutral_market"),
     "v2_trade_waystation": ("task286_waystation", "build"),
     "v2_mead_hall_nordic_viking": ("task274_pilot_buildings", "mead_hall"),
-    "v2_sun_pyramid_meso_sun_stage1": ("task274_state_buildings", "pyramid_base"),
     "v2_bellows_foundry_ironforge_guild": ("task280_hot_foundry", "build"),
     "v2_bellows_foundry_ironforge_guild_cold": ("task280_hot_foundry", "build_cold"),
     "v2_farm_meso_sun": ("task274_pilot_buildings", "farm"),
-    **{f"v2_sun_pyramid_meso_sun{suffix}": ("task274_pilot_buildings", f"pyramid_{stage}")
-       for stage, suffix in enumerate(("", "_stage2", "_stage3", "_stage4"), start=1)},
 })
 for style, module, keys in (
     ("west_europe", "task263_west_military",
@@ -78,18 +75,34 @@ artisan_exchange.install(sys.modules[__name__])
 FITTED = artisan_production.RECIPES.keys() | artisan_exchange.RECIPES.keys()
 
 
+def native_assemblies():
+    # Do not let this legacy entry point overwrite the newer, packed source
+    # with one of the old silhouette studies. Keep other workshops intact.
+    from boroughs.publish import identifiers
+    return dict(identifiers())
+
+
 def registered_buildings():
+    assemblies = native_assemblies()
     entries = {entry["id"]: entry for entry in json.loads((ATLAS / "manifest.json").read_text("utf8"))}
     # The first two cultures use the slice registry, not the expansion list.
     base = HERE.parents[2] / "client/public/assets/models/v2/manifest.json"
     for entry in json.loads(base.read_text("utf8"))["models"]:
-        if entry["id"] in FITTED:
+        if entry["id"] in FITTED or entry["id"] in assemblies:
             entries.setdefault(entry["id"], entry)
     return entries
 
 
 def build(entry, root, work, *, density=.20):
     identity = entry["id"]
+    assembly = native_assemblies().get(identity)
+    if assembly:
+        from boroughs.publish import publish
+        publish(root, identity, *assembly)
+        name = identity + ".glb"
+        if root.resolve() != ATLAS.resolve():
+            (ATLAS / name).write_bytes((root / name).read_bytes())
+        return
     footprint = entry["footprintTiles"]
     limit = 25_000 if entry["category"] == "building_landmark" else 8_000
     bounded_atlas = identity == "v2_trade_waystation" or entry["archStyle"] in (
@@ -187,8 +200,9 @@ def main():
         WORKSHOPS[identity] = (module, key + variant)
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--source-root", type=Path, required=True)
-    parser.add_argument("ids", nargs="+", choices=sorted(k for k,e in entries.items() if k in WORKSHOPS
-                                         or e["archStyle"] in {"nordic_viking","meso_sun","byzantine_med","ironforge_guild"}))
+    assemblies = native_assemblies()
+    parser.add_argument("ids", nargs="+", choices=sorted(k for k, e in entries.items()
+        if k in WORKSHOPS or k in assemblies or e["archStyle"] in {"nordic_viking", "meso_sun", "byzantine_med", "ironforge_guild"}))
     args = parser.parse_args(sys.argv[sys.argv.index("--") + 1:])
     root = args.source_root.resolve()
     models = root / "models/v2"

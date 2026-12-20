@@ -1,14 +1,16 @@
 """The felt head, souk arch, reed comb and Roman wooden gate."""
 from math import pi, sin, cos
 
+from picket_joinery import timber
+from picket_ties import lash
 from works import spindle
 
 
 def felt(k):
     """A shallow tent of sewn hide, with a pair of small horsehair ties."""
     def point(u,t):
-        return (u*(.388+.074*abs(t)), t*.253,
-                1.251+.189*(1.-abs(t))**1.72+.044*u*u)
+        return (u*(.388+.074*abs(t)), t*(.257+.017*u*u),
+                1.245+.201*(1.-abs(t))**1.72+.054*u*u)
     for i in range(4):
         a,b=i*.5-1,i*.5-.5
         k.beam(point(a,0.),point(b,0.),.042,.048,'tar')
@@ -16,6 +18,9 @@ def felt(k):
             for p,q,m in ((0.,.517,'felt'),(.517,.78,'linen'),(.78,.948,'madder'),(.948,1.,'felt')):
                 k.sheet([point(a,s*p),point(b,s*p),point(b,s*q),point(a,s*q)],m)
             k.beam(point(a,s),point(b,s),.022,.027,'reed')
+            if i:
+                k.beam(point(a,0.),point(a,s*.517),.014,.019,'reed')
+                k.beam(point(a,s*.517),point(a,s),.011,.017,'reed')
     for s in (-1,1):
         k.drum((.407*s,0.,1.227),.045,.039,.287,5,'tar')
         k.drum((.407*s,0.,1.493),.059,.021,.073,5,'gold')
@@ -26,19 +31,37 @@ def felt(k):
 
 
 def sun(k):
-    # A stepped board below three lapped courses of bound cane.
-    k.box((0.,0.,1.277),(.944,.422,.07),'madder')
-    k.box((0.,0.,1.318),(.829,.376,.071),'reed')
-    k.box((0.,0.,1.366),(.702,.298,.067),'straw')
-    k.box((0.,0.,1.428),(.591,.22,.076),'reed')
-    k.box((0.,0.,1.474),(.475,.14,.069),'cut')
+    """Reed canopy: the tied rolls sit in a slatted cradle, not a ziggurat."""
+    timber(k,(-.471,0.,1.252),(.471,0.,1.252),.426,.065,'madder')
     for s in (-1,1):
-        k.box((.186*s,0.,1.487),(.047,.161,.076),'tar')
-        k.beam((.186*s,-.208,1.304),(.186*s,0.,1.496),.028,.03,'tar')
-        k.beam((.186*s,.208,1.304),(.186*s,0.,1.496),.029,.031,'tar')
-        for j in range(7):
-            k.box(((j-3)*.123,.208*s,1.278),(.072,.033,.057),'gold' if j%2 else 'turquoise')
+        timber(k,(.401*s,-.252,1.267),(.401*s,.252,1.267),.086,.067,'oak')
         spindle(k,(0.,.193*s,1.149),.053,.049,'gold','y','gold',8)
+        for t in (-1,1):
+            timber(k,(.401*s,.234*t,1.272),(.337*s,0.,1.481),.052,.062,'cut')
+    def roll(y,z,length,r,tone):
+        def ring(x,scale=1.):
+            return [(x,y+scale*r*cos(i*pi/4),z+scale*r*sin(i*pi/4)) for i in range(8)]
+        left,right=ring(-length,.938),ring(length)
+        k.join(left,right,tone)
+        for end,s in ((left,-1),(right,1)):
+            small=ring(s*(length+.009),.78)
+            k.join(end[::s],small[::s],'reed')
+            k.panel(small[::s],'cut')
+    for s in (-1,1):
+        roll(.197*s,1.316,.467,.061,'reed')
+        roll(.096*s,1.387,.408,.069,'straw')
+        for j in range(-3,4):
+            k.box((j*.113,.217*s,1.24),(.047,.031,.062),'gold' if j%2 else 'turquoise')
+    roll(0.,1.468,.379,.071,'reed')
+    for x in (-.239,.239):
+        # A two-part lashing follows the bulge of the upper rolls.
+        for i in (0.,.033):
+            u=x+i
+            for s in (-1,1):
+                pts=[(u,.189*s,1.24),(u,.262*s,1.322),(u,.127*s,1.451),
+                     (u,.047*s,1.531),(u,0.,1.539)]
+                for a,b in zip(pts,pts[1:]):
+                    lash(k,a,b,.013,'tar')
 
 
 def arch(k, stock, roman):
@@ -65,7 +88,7 @@ def arch(k, stock, roman):
         for s in (-1,1):
             k.extrude([lip(i,.139*s),trim(i,.139*s),trim(i+1,.139*s),
                        lip(i+1,.139*s)][::-s],(0.,.046*s,0.),'cut' if i%2 else 'oak')
-    k.box((0.,0.,1.325),(.989,.389,.085),'oak')
+    timber(k,(-.494,0.,1.325),(.494,0.,1.325),.389,.085,'oak')
     for s in (-1,1):
         k.box((s*.351,0.,1.327),(.097,.438,.114),'team')
         k.box((0.,.191*s,1.327),(.461,.031,.086),'team')
@@ -91,16 +114,22 @@ def arch(k, stock, roman):
     else:
         # Indigo edging over a shallow roll of linen, not a rigid slab.
         def hood(u,t):
-            return (.477*u,.253*t,1.359+.161*(1.-abs(t))+.044*u*u)
+            return (.477*u,t*(.263+.019*u*u),1.368+.181*(1.-abs(t))**1.57+.034*u*u)
         for i in range(7):
             a,b=2*i/7-1,2*(i+1)/7-1
             for s in (-1,1):
-                k.sheet([hood(a,0.),hood(b,0.),hood(b,s),hood(a,s)],
-                        'indigo' if i in (1,5) else 'linen')
+                for j in range(3):
+                    v,w=j*s/3,(j+1)*s/3
+                    k.sheet([hood(a,v),hood(b,v),hood(b,w),hood(a,w)],
+                            'indigo' if i in (1,5) else 'linen')
+                    if i:
+                        k.beam(hood(a,v),hood(a,w),.013,.014,'reed')
                 p,q=hood(a,s),hood(b,s)
-                k.sheet([p,q,(*q[:2],q[2]-.049),(*p[:2],p[2]-.049)],'turquoise')
+                x,y,z=hood(.5*(a+b),s)
+                bottom=[(*q[:2],q[2]-.035),(x,y,z-.076),(*p[:2],p[2]-.035)]
+                k.sheet([p,q]+bottom,'turquoise')
         for s in (-1,1):
             k.box((.411*s,0.,1.368),(.083,.491,.101),'tar')
-            k.beam(hood(-1,s),hood(1,s),.029,.039,'tar')
-            k.beam(hood(s,0.),hood(s,-1),.031,.033,'cut')
-            k.beam(hood(s,0.),hood(s,1),.033,.033,'cut')
+            for t in (-1,1):
+                for j in range(3):
+                    k.beam(hood(s,j*t/3),hood(s,(j+1)*t/3),.033,.036,'cut')

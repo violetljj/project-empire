@@ -6,9 +6,11 @@ from functools import lru_cache
 from math import sin, cos, pi
 from random import Random
 import numpy as np
+from olive_sprays import OLIVES, paint
 
-HERBS = {'rice_gold', 'rice_sun', 'rice_green', 'rye_gold', 'rye_sun', 'rye_green',
-         'vine_ochre', 'vine_green', 'wreath_pearl', 'wreath_violet', 'wreath_wine', 'wreath_zinnia'}
+GARDEN = {'rice_gold', 'rice_sun', 'rice_green', 'rye_gold', 'rye_sun', 'rye_green',
+          'vine_ochre', 'vine_green', 'wreath_pearl', 'wreath_violet', 'wreath_wine', 'wreath_zinnia'}
+HERBS = GARDEN.union(OLIVES)
 
 
 class Brush:
@@ -196,8 +198,10 @@ class Brush:
 
 @lru_cache(None)
 def herb(name, size):
+    if name in OLIVES:
+        return paint(Brush(size, (140, 154, 91), (79, 92, 51)), name)
     crop, tint = name.split('_')
-    rng = Random(126+sorted(HERBS).index(name))
+    rng = Random(126+sorted(GARDEN).index(name))
     brush = Brush(size, (153,153,59) if tint=='green' or crop=='vine' else (224,170,78),
                   (83,72,34))
     if crop=='wreath':

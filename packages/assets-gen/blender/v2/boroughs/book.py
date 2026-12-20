@@ -30,6 +30,7 @@ def cross(a, b):
 class Kit:
     def __init__(self):
         self.verts, self.faces, self.mats = [], [], []
+        self.stones, self.pots = [], []
 
     def panel(self, points, mat):
         idx = len(self.verts)
@@ -52,6 +53,7 @@ class Kit:
         self.join(points, top, mat)
 
     def box(self, at, size, mat):
+        self.stones.append(len(self.faces))
         x, y, z = at
         w, d, h = (a*.5 for a in size)
         self.extrude([(x-w, y-d, z-h), (x+w, y-d, z-h),
@@ -191,9 +193,11 @@ class Kit:
             self.box((x, y-d*.518, z+h*(.5+u*.39)), (w, .016, h*.145), 'cut')
 
     def pot(self, x, y, z, r=.12, h=.22, mat='clay'):
+        start = len(self.faces)
         self.drum((x, y, z), r*.58, r, h*.57, 7, mat)
         self.drum((x, y, z+.57*h), r, r*.53, h*.43, 7, mat)
         self.drum((x, y, z+h), r*.34, r*.34, .004, 5, 'shade')
+        self.pots.append((start, len(self.faces)))
 
     def shrub(self, x, y, z, r=.20, flower='blossom'):
         # Flat colour would turn the spray into a hedge block. Offset rounded clusters,

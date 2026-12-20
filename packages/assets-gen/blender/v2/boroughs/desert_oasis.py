@@ -3,7 +3,9 @@ Tall, porous wind scoops and low, dark shade cloth bracket the water supply.
 """
 from math import cos, sin, pi, tau
 
-from desert_oasis_court import guild_turret, stepped_water
+from desert_oasis_court import guild
+from desert_oasis_lanes import drying_line, jar, oriel, portal, sail, trailing_vine
+from desert_oasis_masons import corners, hood, wall, wind_scoop
 from desert_oasis_silks import bougainvillea, silk_shop
 
 
@@ -213,183 +215,155 @@ def _tiles(k,x,y,z):
 
 
 def _oven(k,x,y):
-    k.drum((x,y,.048),.294,.275,.31,9,'loam')
-    k.dome((x,y,.35),.279,.332,10,'clay')
-    k.drum((x,y,.58),.102,.079,.343,7,'sand')
-    k.drum((x,y,.883),.099,.103,.069,7,'clay')
-    k.drum((x,y,.954),.068,.068,.006,7,'shade')
-    k.box((x,y-.277,.212),(.243,.048,.21),'shade')
-    k.arch((x,y-.263,.306),.116,.043,.109,'lime',6,.078)
-    k.box((x,y-.334,.104),(.418,.211,.082),'stone')
+    """A soot-stained oven with a flared lip around a hollow chimney."""
+    k.drum((x,y,.035),.303,.283,.315,14,'loam')
+    k.dome((x,y,.348),.285,.327,16,'clay',6)
+    k.drum((x,y+.053,.566),.137,.074,.308,10,'terra')
+    k.drum((x,y+.053,.837),.081,.093,.077,10,'clay')
+    k.drum((x,y+.053,.911),.066,.068,.009,10,'shade')
+    k.box((x,y-.279,.203),(.237,.062,.203),'shade')
+    k.arch((x,y-.286,.299),.116,.043,.122,'lime',8,.083)
+    fan = [(x+.118*cos(j*pi/8),y-.299,.297+.083*sin(j*pi/8)) for j in range(9)]
+    k.panel(fan,'shade')
+    k.box((x,y-.337,.098),(.374,.202,.082),'stone')
+    for i in (-1,0,1):
+        u = x+.051*i
+        k.beam((u,y-.384,.159),(u+.024*i,y-.246,.175),.049,.047,'tar',True)
+
+
+def _bakehouse(k):
+    # The cooling room lies at the far end of the oven wall. The barrel
+    # vault itself carries a lower awning than the larger tenements do.
+    _vault(k,-.226,-.432,.843,.948,1.12)
+    wall(k,.59,.467,.566,.829,.895,'loam',parapet=True)
+    _oven(k,.591,-.384)
+    oriel(k,.858,.475,.346,.418,.276,axis=(0,1),projection=.096)
+    oriel(k,-.778,.217,.419,.668,.397,axis=(0,-1),projection=.133)
+    sail(k,(-.709,-.853,.863),(.234,-.883,.847),
+         (-.719,-.429,1.08),(.229,-.429,1.087),.078,'honey','wine')
+    k.window(.582,.066,.273,.259,.368)
+    _ensign(k,-.616,-.856,.856,.218)
+    k.crate(-.681,-.635,.048,.251,.222,.271)
+    jar(k,.137,-.644,.048,.132,.297,'reed')
+    _tiles(k,.596,.463,.896)
+    _screen(k,-.157,.843,.533,.461,.364)
+    _screen(k,.565,.861,.469,.281,.277)
+    for i in range(5):
+        x = .275+.073*(i//3)
+        k.beam((x,-.515+i%3*.068,.093),(x+.033,-.43+i%3*.068,.409),
+               .064,.061,'oak' if i%2 else 'cut',True)
 
 
 def _dyer(k):
-    # Fabrics are pegged to a line above the dye jars, with an unbroken
-    # space left between the two batches for the door.
-    for s in (-1,1):
-        k.box((s*.812,-.70,.621),(.051,.044,1.156),'oak')
-        k.beam((s*.812,-.7,1.06),(s*.76,-.236,.949),.039,.045,'cut')
-    k.beam((-.88,-.701,1.123),(.879,-.701,1.093),.036,.046,'cut')
-    for x,drop,mat in [(-.68,.48,'madder'),(-.445,.66,'bluecloth'),(.588,.549,'honey')]:
-        def pt(j,t):
-            return x+(j-1.5)*.075+.032*t,-.701-.041*t+.038*(j%2),1.114-.016*x-drop*t+.024*(j%2)
-        for i in range(3):
-            for a,b,m in [(0,.88,mat),(.88,1,'linen')]:
-                k.sheet([pt(i,a),pt(i+1,a),pt(i+1,b),pt(i,b)],m)
-    for x,m in [(-.621,'jade'),(.453,'clay')]:
-        k.pot(x,-.76,.048,.156,.302,m)
+    wall(k,-.317,.276,1.101,1.093,1.199,'plaster',parapet=True)
+    portal(k,-.094,-.267,.398,.951)
+    oriel(k,-.605,-.255,.462,.379,.401)
+    wind_scoop(k,-.535,.414,1.17,.379,1.857)
+    _vault(k,.567,-.485,.79,.942,.653,mat='lime',stall=True)
+    oriel(k,-.847,.237,.505,.567,.457,axis=(0,-1),projection=.109,paint='oak')
+    oriel(k,.883,.31,.396,.483,.344,axis=(0,1),projection=.084)
+    drying_line(k)
+    _screen(k,-.276,.807,.703,.552,.452)
+    _screen(k,.541,.79,.424,.345,.301)
+    _ensign(k,-.644,-.334,1.299,.255)
+    k.pot(-.106,.271,1.197,.128,.269,'clay')
+    k.pot(.046,.56,1.197,.103,.217,'jade')
+    trailing_vine(k,.079,-.225,1.227,.199)
+
+
+def _guest_room(k):
+    # A draped hostel. Rolls of spare sleeping mats are stored on the roof.
+    wall(k,.371,.436,1.058,.83,1.296,'sand',parapet=True)
+    wind_scoop(k,.495,.431,1.282,.489,2.182,True)
+    _screen(k,.351,.839,.711,.494,.447)
+    _screen(k,-.509,.751,.578,.315,.297)
+    _vault(k,-.508,-.57,.751,.911,.723,stall=True)
+    oriel(k,-.861,.039,.328,.705,.441,axis=(0,-1),projection=.098)
+    portal(k,.141,.027,.372,.876,.159)
+    oriel(k,.623,.037,.549,.322,.418,paint='oak')
+    sail(k,(-.227,-.806,.914),(.765,-.741,1.003),
+         (-.269,-.169,1.142),(.746,.023,1.29),.152,'madder','linen')
+    _ensign(k,.727,-.783,1.054,.242)
+    k.crate(.571,-.47,.048,.396,.379,.304)
+    k.crate(.603,-.451,.348,.303,.291,.229)
+    jar(k,-.459,-.766,.048,.153,.366)
+    trailing_vine(k,-.235,-.439,1.119,.213)
+    for i in range(3):
+        u = .008+(i%2)*.119+.06*(i//2)
+        z = 1.351+.097*(i//2)
+        k.beam((u,.178,z),(u,.625,z),.109,.118,'reed',True)
+        for y in (.228,.57):
+            k.beam((u,y,z),(u,y+.025,z),.119,.124,'oak',True)
+
+
+def _cistern(k):
+    # The landing and the water jars share one small terrace; broad treads
+    # and a swept parapet replace the old handrail on freestanding blocks.
+    wall(k,.278,.324,1.113,1.092,1.176,'lime')
+    k.drum((.273,.329,1.152),.552,.545,.105,14,'turquoise')
+    hood(k,.273,.329,1.249,.529,.513)
+    k.drum((.273,.329,1.749),.062,.029,.112,8,'gold')
+    wall(k,-.581,.543,.676,.679,.901,'sand')
+    portal(k,.073,-.218,.395,.837,.165)
+    oriel(k,.592,-.204,.439,.353,.391)
+    _well(k,.571,-.614,.233)
+    _screen(k,.389,.853,.684,.391,.451)
+    _screen(k,-.582,.868,.527,.34,.268)
+    k.pot(.684,-.298,.048,.107,.245,'jade')
+    k.pot(.383,-.303,.048,.116,.276,'clay')
+    wall(k,.854,-.481,.121,.826,.319,'sand')
+    for i in range(8):
+        y = -.819+.134*i
+        top = .145+i*.108
+        lo = corners(-.574,y,.544,.155,.029,.025)
+        hi = corners(-.574,y,.539,.146,top,.024)
+        k.join(lo,hi,'lime')
+        k.panel(hi,'chalk')
+    line = [(-.883,-.868,.263),(-.883,-.441,.571),(-.883,.051,.989),(-.883,.366,.989)]
+    for a,b in zip(line,line[1:]):
+        u,v = a[1],b[1]
+        k.extrude([(-.939,u,.029),(-.939,v,.029),(-.939,v,b[2]),(-.939,u,a[2])],
+                  (.117,0,0),'sand')
+        k.beam(a,b,.154,.097,'plaster',True)
+    oriel(k,-.908,-.137,.267,.342,.287,axis=(0,-1),projection=.058)
+    sail(k,(-.247,-.791,.877),(.32,-.742,.913),
+         (-.247,-.223,1.171),(.342,-.232,1.173),.091,'indigo','linen')
+    _ensign(k,-.238,-.804,.908,.212)
+    k.pot(-.603,.449,.897,.182,.229,'jade')
+    _fronds(k,-.603,.449,1.122,.315)
+    _vents(k,-.911,[.461,.678],.521)
+
+
+def _townhouse(k):
+    # A shallow screened loggia over the entrance. It bridges the cooler
+    # wind shaft and the family shop, leaving deep shade in the passage.
+    wall(k,.081,.497,1.578,.761,1.642,'plaster',parapet=True)
+    wall(k,-.598,-.169,.666,.843,1.25,'sand')
+    wind_scoop(k,-.599,-.164,1.221,.551,2.261,True)
+    _vault(k,.577,-.597,.138,.819,.65,mat='lime',stall=True)
+    for x in (.344,.806):
+        k.box((x,-.036,.596),(.038,.046,.638),'oak')
+    oriel(k,.858,.512,.614,.422,.513,axis=(0,1),projection=.099)
+    hood(k,.328,.483,1.633,.372,.454,thin=True)
+    portal(k,-.005,.128,.408,.942,.218)
+    oriel(k,-.018,.122,1.112,.549,.351,projection=.306)
+    oriel(k,.571,.129,1.158,.357,.309,paint='oak')
+    oriel(k,-.602,-.577,.449,.411,.499)
+    _vents(k,-.916,[-.362,-.101,.109],.698)
+    _screen(k,-.348,.862,1.167,.441,.343)
+    _screen(k,.398,.862,1.164,.441,.343)
+    sail(k,(-.315,-.853,1.005),(.21,-.839,.948),
+         (-.32,-.181,1.171),(.263,-.174,1.165),.137,'bluecloth','honey')
+    _ensign(k,-.646,-.65,1.238,.274)
+    trailing_vine(k,.718,-.299,1.083,.222)
+    trailing_vine(k,.639,-.468,1.17,.157)
+    jar(k,-.616,-.776,.048,.142,.354,'turquoise')
+    jar(k,.653,-.794,.048,.152,.295)
 
 
 def _house(k,v):
-    if v=='tier1':
-        # Oven and flour store built against the cooler side of a single vault.
-        _vault(k,-.226,-.432,.843,.948,1.12)
-        _room(k,.596,.467,.541,.829,.895,'loam')
-        _oven(k,.591,-.384)
-        _vents(k,-.782,[-.12,.382,.673],.59)
-        _shade(k,(-.709,-.853,.822),(.234,-.883,.801),
-               (-.719,-.459,1.08),(.229,-.459,1.087),.064,'honey')
-        k.window(.582,.048,.273,.259,.368)
-        _ensign(k,-.616,-.856,.856,.218)
-        k.crate(-.681,-.635,.048,.251,.222,.271)
-        k.pot(.137,-.644,.048,.132,.297,'reed')
-        _tiles(k,.596,.463,.899)
-        _screen(k,-.157,.843,.533,.461,.364)
-        _screen(k,.565,.881,.469,.281,.277)
-        for i in range(5):
-            x = .275+.073*(i//3)
-            k.beam((x,-.515+i%3*.068,.093),(x+.033,-.43+i%3*.068,.409),
-                   .064,.061,'oak' if i%2 else 'cut',True)
-    elif not v:
-        _room(k,-.323,.276,1.123,1.093,1.199,'plaster')
-        k.door(-.102,-.271,.048,.403,.792)
-        k.window(-.611,-.286,.504,.292,.372,'cut')
-        _wind(k,-.576,.414,1.17,.337,1.817)
-        _vault(k,.567,-.485,.79,.942,.653,mat='lime',stall=True)
-        _vents(k,-.881,[.051,.408,.649],.731)
-        _dyer(k)
-        _screen(k,-.276,.821,.703,.552,.452)
-        _screen(k,.541,.79,.424,.345,.301)
-        _ensign(k,-.189,-.332,1.33,.235)
-        k.pot(-.106,.271,1.201,.128,.269,'clay')
-        k.pot(.046,.56,1.201,.103,.217,'jade')
-    elif v=='v2':
-        # Wayfarer's shop with a wind-cooled guest chamber.
-        _room(k,.371,.436,1.031,.83,1.296)
-        _wind(k,.521,.421,1.27,.467,2.091)
-        _screen(k,.351,.851,.711,.494,.447)
-        _screen(k,-.509,.751,.578,.315,.297)
-        _vault(k,-.508,-.57,.751,.911,.723,stall=True)
-        _vents(k,-.87,[-.292,.139,.523],.528)
-        k.door(.164,.021,.048,.376,.82)
-        k.window(.659,.009,.627,.25,.356)
-        _shade(k,(-.227,-.806,.86),(.765,-.741,.978),
-               (-.218,-.169,1.181),(.746,.012,1.29),.118,'madder')
-        _ensign(k,.71,-.783,1.05,.242)
-        k.crate(.571,-.47,.048,.396,.379,.304)
-        k.crate(.603,-.451,.348,.303,.291,.229)
-        k.pot(-.459,-.766,.048,.153,.366)
-        k.shrub(-.18,-.103,1.043,.213,'blossom')
-        for i in range(3):
-            k.beam((-.02+i*.083,.178,1.36),(-.02+i*.083,.598,1.36),.08,.101,'reed',True)
-    elif v=='v3':
-        # The water carrier's roof is reached by a stair from the street.
-        _room(k,.278,.324,1.09,1.092,1.176,'lime',terrace=False)
-        k.dome((.273,.329,1.176),.529,.538,14,'snow')
-        _room(k,-.581,.543,.622,.679,.901)
-        k.door(.074,-.226,.048,.406,.855)
-        k.window(.596,-.246,.461,.266,.351)
-        _well(k,.571,-.614,.233)
-        _screen(k,.389,.868,.684,.391,.451)
-        _screen(k,-.582,.883,.527,.34,.268)
-        k.pot(.684,-.26,.048,.107,.245,'jade')
-        k.pot(.383,-.301,.048,.116,.276,'clay')
-        k.box((.854,-.481,.174),(.103,.826,.282),'sand')
-        k.box((.854,-.485,.314),(.133,.854,.051),'lime')
-        for i in range(4):
-            k.box((-.872,-.762+i*.259,.142+i*.21),(.099,.112,.161+i*.413),'sand')
-        k.drum((.273,.329,1.171),.538,.538,.068,14,'plaster')
-        k.drum((.273,.329,1.241),.551,.551,.038,14,'turquoise')
-        for i in range(8):
-            k.box((-.64,-.819+.135*i,.095+i*.053),(.423,.14,.1+i*.106),'lime')
-        k.beam((-.867,-.86,.242),(-.867,.26,1.118),.098,.141,'plaster')
-        _shade(k,(-.267,-.791,.784),(.32,-.742,.847),
-               (-.291,-.223,1.128),(.342,-.232,1.126),.072,'indigo')
-        _ensign(k,-.279,-.804,.864,.212)
-        k.pot(-.603,.449,.908,.182,.229,'jade')
-        _fronds(k,-.603,.449,1.132,.315)
-        _vents(k,-.89,[.408,.678],.521)
-    else:
-        _room(k,.081,.497,1.578,.729,1.642,'plaster')
-        _room(k,-.598,-.169,.666,.843,1.25,'sand',terrace=False)
-        _wind(k,-.599,-.164,1.221,.51,2.259)
-        _vault(k,.577,-.597,.138,.819,.65,mat='lime',stall=True)
-        k.dome((.299,.487,1.641),.377,.409,12,'snow')
-        k.door(-.005,.125,.048,.433,.83)
-        for x in [-.026,.48]:
-            k.window(x,.103,1.051,.278,.372,'oak')
-        k.window(-.601,-.598,.554,.325,.442)
-        _vents(k,-.918,[-.362,-.101,.109],.698)
-        _screen(k,-.348,.862,1.167,.441,.343)
-        _screen(k,.398,.862,1.164,.441,.343)
-        _shade(k,(-.315,-.853,1.005),(.21,-.839,.948),
-               (-.32,.122,1.197),(.31,.117,1.21),.091,'bluecloth')
-        _ensign(k,-.646,-.65,1.238,.274)
-        k.shrub(.718,-.299,1.083,.222,'rose')
-        k.pot(-.616,-.776,.048,.142,.354,'turquoise')
-        k.pot(.653,-.794,.048,.152,.295)
-
-
-def _hall(k,v):
-    # Even the founding council shares its water with the street.
-    rank = ['dark','feudal','castle'].index(v)
-    h = [1.687,1.994,2.387][rank]
-    _room(k,.0,1.083,1.957,1.435,h,'sand')
-    stepped_water(k,rank)
-    k.door(0,.364,.533,.712,.824)
-    k.arch((0,.103,1.064),.604,.174,.481,'plaster',10,.461)
-    for s in [-1,1]:
-        k.box((s*.692,.112,.571),(.215,.468,1.061),'lime')
-        k.box((s*.692,.118,1.045),(.251,.512,.101),'turquoise')
-        k.box((s*.694,.102,.566),(.296,.533,.204),'chalk')
-        _ensign(k,s*.707,-.184,1.246,.315)
-        a = s*1.391
-        terrace = 1.278+rank*.189+(.203 if s<0 else 0)
-        _room(k,a,.892,.924,1.811,terrace,'sand',terrace=False)
-        _screen(k,a,1.798,terrace-.536,.439,.422)
-        k.window(a,-.027,.592+.036*rank,.458,.498,'cut')
-        k.arch((a,-.037,1.087+.036*rank),.229,.09,.105,'plaster',8,.12)
-        k.pot(a,-1.302,.198,.192,.352,'jade')
-        _fronds(k,a,-1.302,.546,.422)
-        if s<0:
-            _wind(k,a,1.131,terrace-.021,.797,[2.851,3.581,4.351][rank])
-            k.dome((a,.307,terrace-.012),.322,.353,10,'snow')
-        else:
-            guild_turret(k,a,.404,terrace,rank)
-            if rank:
-                k.dome((a,1.371,terrace-.02),.394,.336,12,'snow')
-    _vents(k,-1.855,[.254,.582,1.164,1.493],.843+rank*.16)
-    k.box((-1.86,.872,.481),(.061,1.819,.064),'turquoise')
-    for t in [.056,.882,1.722]:
-        k.box((-1.87,t,.762+rank*.09),(.129,.147,1.459+rank*.18),'lime')
-    if not rank:
-        k.dome((0,1.073,h-.023),.73,.573,14,'snow')
-    else:
-        k.drum((0,1.054,h-.025),.801,.75,.248,12,'lime')
-        k.drum((0,1.054,h+.192),.777,.779,.074,12,'turquoise')
-        k.dome((0,1.054,h+.255),.782,.675+rank*.039,16,'snow')
-        for x in (-.685,-.241,.241,.685):
-            k.window(x,.332,h-.548,.239,.297,'cut')
-        bougainvillea(k,-1.076,-.072,1.376+rank*.216,.297)
-    if rank==2:
-        k.box((0,.096,1.694),(1.982,.577,.144),'oak')
-        for x in (-.821,-.42,0,.42,.821):
-            k.box((x,-.142,2.027),(.068,.076,.573),'cut')
-        for x in [-.62,-.21,.21,.62]:
-            k.arch((x,-.129,2.158),.167,.058,.165,'lime',6,.126)
-        k.box((0,.115,2.376),(1.955,.73,.128),'plaster')
-        k.box((0,-.107,1.805),(1.833,.085,.195),'sand')
-        k.shrub(.724,-.232,1.816,.234,'rose')
+    homes = {'tier1':_bakehouse,'':_dyer,'v2':_guest_room,'v3':_cistern,'tier3':_townhouse}
+    homes[v or ''](k)
 
 
 def build(k, role, variant):
@@ -398,4 +372,4 @@ def build(k, role, variant):
     elif role == 'house':
         _house(k,variant)
     else:
-        _hall(k,variant)
+        guild(k, ('dark', 'feudal', 'castle').index(variant), _screen)

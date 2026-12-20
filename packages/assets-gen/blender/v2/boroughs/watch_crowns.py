@@ -169,41 +169,8 @@ def palace(k, z):
 
 
 def terrace(k):
-    # Battered basalt shoulder, perforated stone comb and a jade lintel.
-    for j in range(3):
-        r=.454-.047*j
-        z=.031+.426*j
-        course(k,r,r-.087,z,.331,'stone' if j < 2 else 'lime',.159)
-        course(k,r-.039,r-.039,z+.331,.077,'quarry',.14)
-        course(k,r-.048,r-.048,z+.408,.028,'copper',.14)
-        for i in range(4):
-            if i==0 and j==0:
-                continue
-            for s in (-1,1):
-                x=s*(r-.114)
-                beam(k,i,(x,r-.014,z+.019),(x,r-.083,z+.321),.047,.047,'sill')
-            block(k,i,0,r-.039,z+.38,.126,.047,.102,'gold')
-    k.door(0,-.416,.046,.21,.311)
-    course(k,.393,.393,1.309,.246,'oxblood',.07)
-    course(k,.432,.432,1.539,.085,'lime',.07)
-    for i in range(4):
-        for u in (0, .307):
-            block(k,i,u,.307,1.821,.117,.117,.427,'lime')
-            block(k,i,u,.307,2.005,.152,.152,.079,'copper')
-        for u in (-.242, 0, .242):
-            block(k,i,u,.381,1.455,.169,.053,.158,'gold')
-            block(k,i,u,.416,1.455,.087,.025,.106,'jade')
-    for z,r,h,mat in [(2.013,.419,.117,'lime'),(2.13,.473,.057,'copper'),(2.187,.402,.094,'oxblood')]:
-        course(k,r,r-.024,z,h,mat,.077)
-    for u in range(-2,3):
-        x=u*.158
-        k.box((x,0,2.443),(.081,.206,.39-.045*abs(u)),'lime')
-        k.box((x,0,2.631-.0225*abs(u)),(.116,.269,.063),'gold')
-    for s in (-1,1):
-        k.box((0,s*.133,2.511),(.701,.089,.071),'jade')
-    k.box((0,0,2.687),(.317,.268,.101),'lime')
-    for i in (0,3):
-        cloth(k,i,1.591,.445,.321,.554,'step','honey',crest='meso_sun')
+    from meso_sun_lookout import solar_watch
+    solar_watch(k)
 
 
 def foundry(k):
