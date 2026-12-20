@@ -5,6 +5,7 @@
 //! colour, so each kind gets one mesh per team with the final colour written in: the team colour on the
 //! marked triangles (their atlas tile is a flat light grey, divided back out), the grime everywhere else.
 //! Buildings with the older per-material models keep `lab::dress_instance`'s team-material swap.
+mod cutout;
 mod eaves;
 
 use crate::battlefield::settlement::Plot;
@@ -33,6 +34,9 @@ impl Plugin for BuildingAtlasPlugin {
         app.init_resource::<Dressed>()
             .add_observer(dress)
             .add_systems(PostUpdate, eaves::fit);
+        if crate::scene() == crate::Scene::Battlefield {
+            app.add_systems(Update, cutout::prepare);
+        }
     }
 }
 
