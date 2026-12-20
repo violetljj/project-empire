@@ -9,7 +9,7 @@ use bevy::asset::RenderAssetUsages;
 use bevy::image::{ImageAddressMode, ImageFilterMode, ImageSampler, ImageSamplerDescriptor};
 use bevy::mesh::{Indices, PrimitiveTopology};
 use bevy::prelude::*;
-use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
+use bevy::render::render_resource::{TextureDimension, TextureFormat};
 use empire_contracts::map::{MapDocument, TerrainType};
 
 use super::fog_material::{FogExtension, FogParams, FoggedMaterial};
@@ -19,6 +19,8 @@ use empire_client_core::BattlefieldMap;
 
 mod bridges;
 mod dressing;
+mod ecotones;
+mod landforms;
 pub(crate) mod settlement;
 mod shore;
 mod terrain_props;
@@ -39,6 +41,9 @@ impl Plugin for BattlefieldPlugin {
     fn build(&self, app: &mut App) {
         if super::scene() == super::Scene::Battlefield {
             app.add_systems(Update, build_battlefield.run_if(resource_exists_and_changed::<BattlefieldMap>))
+                .add_systems(Update, ecotones::spawn.after(build_battlefield).run_if(resource_exists_and_changed::<BattlefieldMap>))
+                .add_systems(PostUpdate, ecotones::mow.after(bevy::asset::AssetEventSystems))
+                .add_systems(Update, terrain_props::weather)
                 // Retire displaced props before SpawnScene and the PostUpdate wind/fog
                 // swaps can queue material writes to a child that is being despawned.
                 .add_systems(
@@ -146,7 +151,8 @@ fn ground_mesh(map: &MapDocument) -> Mesh {
         .with_inserted_indices(Indices::U32(indices))
 }
 
-/// One texel per tile: R meadow / worn earth, G forest floor, B rock, A damp soil / sand / bed.
+/// Cover, hydrology, tracks. Author the first sheet at tile centres:
+/// R meadow / worn earth, G forest floor, B rock, A damp soil / sand / bed.
 fn splat_image(field: &BattlefieldMap) -> Image {
     let map = &field.document;
     let (w, h) = (map.width as usize, map.height as usize);
@@ -207,8 +213,9 @@ fn splat_image(field: &BattlefieldMap) -> Image {
             }
         }
     }
+    let (size, data) = landforms::engrave(map, &data);
     let mut image = Image::new(
-        Extent3d { width: w as u32, height: h as u32, depth_or_array_layers: 1 },
+        size,
         TextureDimension::D2,
         data,
         TextureFormat::Rgba8Unorm,
@@ -252,18 +259,19 @@ fn build_battlefield(
         material.extension.streets = images.add(settlement::blank(map));
         material.extension.fog = fog.clone();
         material.extension.params.map = Vec4::new(map.width as f32, map.height as f32, 1.0, 1.0);
-        let turf = match map.template_id.as_str() {
-            "blackwood_pass" => Vec3::new(0.78, 0.96, 1.05),
-            "twin_river_crossings" => Vec3::new(0.84, 1.06, 1.10),
-            "longwater_demesne" => Vec3::new(0.95, 1.05, 0.98),
-            "golden_basin_highlands" => Vec3::new(1.06, 0.94, 0.85),
-            "grass_sea" => Vec3::new(1.10, 1.03, 0.89),
-            _ => Vec3::ONE,
-        };
-        material.extension.params.landscape = turf.extend(CAMERA_OFFSET.length());
+        material.extension.params.landscape = Vec4::new(
+            map.seed.rem_euclid(139) as f32,
+            map.seed.rem_euclid(271) as f32,
+            0.,
+            CAMERA_OFFSET.length(),
+        );
+        kit.dress(&mut commands, &assets, &mut material.extension, &map.template_id);
     }
     commands.spawn((BattlefieldSurface, Mesh3d(meshes.add(ground_mesh(map))), MeshMaterial3d(kit.material.clone())));
     if let Some(water) = shore::mesh(map) {
+        // Water has no construction cut. Carry the landscape key there,
+        // leaving y and w zero so no building or foliage branch can fire.
+        let province = terrain.get(&kit.material).map_or(0., |m| m.extension.params.landscape.z);
         commands.spawn((
             BattlefieldSurface,
             Mesh3d(meshes.add(water)),
@@ -279,7 +287,7 @@ fn build_battlefield(
                     ..default()
                 },
                 extension: FogExtension {
-                    params: FogParams { map: Vec4::new(map.width as f32, map.height as f32, 1.0, 0.0), cut: Vec4::ZERO },
+                    params: FogParams { map: Vec4::new(map.width as f32, map.height as f32, 1.0, 0.0), cut: Vec4::X * province },
                     fog,
                 },
             })),

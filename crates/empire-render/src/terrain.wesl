@@ -4,6 +4,7 @@
 // follow the texture detail instead of a soft cross-fade. The environment is kept slightly desaturated
 // so units and buildings carry the colour.
 import package::veil::{DUSK, memory_light, veil};
+import package::terrain::landforms::{quiet_ground, province, carriage, worn_road};
 import bevy_pbr::render::{
     pbr_fragment::pbr_input_from_standard_material,
     pbr_functions::{apply_pbr_lighting, main_pass_post_lighting_processing},
@@ -18,7 +19,7 @@ struct TerrainParams {
     look: vec4<f32>,
     // x, y map size; z 1 for a map splat; w 0 studio / 1 battlefield / 2 harvest
     map: vec4<f32>,
-    // RGB living-ground tint, w orthographic focus distance in tiles.
+    // xy drawing phase, z province, w orthographic focus distance in tiles.
     landscape: vec4<f32>,
 }
 
@@ -37,7 +38,7 @@ struct TerrainParams {
 @group(constants::MATERIAL_BIND_GROUP) @binding(112) var gravel_n: texture_2d<f32>;
 @group(constants::MATERIAL_BIND_GROUP) @binding(113) var gravel_orm: texture_2d<f32>;
 // One texel per tile: R meadow / worn earth, G forest floor, B rock, A damp soil / sand / bed.
-@group(constants::MATERIAL_BIND_GROUP) @binding(114) var splat_map: texture_2d<f32>;
+@group(constants::MATERIAL_BIND_GROUP) @binding(114) var splat_map: texture_2d_array<f32>;
 @group(constants::MATERIAL_BIND_GROUP) @binding(115) var splat_sampler: sampler;
 // R explored, G live sight. Unfiltered B root radius, A litter class (canopy/soil.rs).
 @group(constants::MATERIAL_BIND_GROUP) @binding(116) var fog_map: texture_2d<f32>;
@@ -222,6 +223,8 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     var meadow = 0.0;
     var scarp = 0.0;
     var street = vec4<f32>(0.0);
+    var land = quiet_ground();
+    var way = vec4<f32>(0.0);
     let rough_edge = value_noise(p * 4.7 + 14.0);
     let tuft = fbm(p * 0.71 + 8.0);
     let streak = value_noise(p * vec2<f32>(0.28, 0.42) + 2.2);
@@ -229,14 +232,20 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         // Jitter the lookup by up to ~0.6 tile so the tile grid never shows in the transitions.
         let jitter = vec2<f32>(fbm(p * 0.9 + 11.0), fbm(p * 0.9 + 27.0)) - 0.5;
         let ground = in.world_position.xz;
-        let world_xz = ground + jitter * 1.6;
+        let world_xz = ground + jitter * 1.04;
         street = textureSampleLevel(street_map, splat_sampler, (ground + jitter * 0.32) / terrain.map.xy, 0.0);
-        let splat = textureSampleLevel(splat_map, splat_sampler, world_xz / terrain.map.xy, 0.0);
+        let splat = textureSampleLevel(splat_map, splat_sampler, world_xz / terrain.map.xy, 0, 0.0);
+        let detail_uv = (ground + 0.14 * jitter) / terrain.map.xy;
+        let drainage = textureSampleLevel(splat_map, splat_sampler, detail_uv, 1, 0.0) * 20.0;
+        let track = textureSampleLevel(splat_map, splat_sampler, detail_uv, 2, 0.0);
+        land = province(in.world_position.xyz, terrain.landscape.xyz, drainage,
+            vec4<f32>(macro_mask, streak, tuft, rough_edge));
+        way = carriage(track, splat.r, vec3<f32>(tuft, rough_edge, streak));
         // Steep banks and cliffs are rock whatever the surface type says.
         scarp = 1.0 - smoothstep(0.78, 0.92, normalize(in.world_normal).y);
-        let worn = smoothstep(0.53, 0.8, tuft * 0.48 + streak * 0.34 + rough_edge * 0.18) * 0.51;
+        let worn = land.exposure * (1.0 - 0.7 * splat.g);
         // Keep the wet seam on the real bank while letting the wider beach follow the noisy lookup.
-        let bed = textureSampleLevel(splat_map, splat_sampler, ground / terrain.map.xy, 0.0).a;
+        let bed = textureSampleLevel(splat_map, splat_sampler, ground / terrain.map.xy, 0, 0.0).a;
         let waterline = mix(bed, splat.a, 0.30) + (rough_edge - 0.5) * 0.09;
         let eddies = streak * 0.44 + tuft * 0.37 + rough_edge * 0.19;
         damp = smoothstep(0.19, 0.72, waterline);
@@ -245,10 +254,14 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         sandiness = smoothstep(0.20, 0.57, mix(splat.a, bed, 0.27) + (eddies - 0.48) * 0.39);
         meadow = smoothstep(0.01, 0.12, splat.r) * (1.0 - smoothstep(0.14, 0.36, splat.r));
         moss = smoothstep(0.02, 0.39, splat.g) * (1.0 - smoothstep(0.44, 0.96, splat.g));
-        let earth_weight = max(smoothstep(0.16, 0.94, splat.r) * 0.88, sandiness);
+        // Raw dirt still fills gaps, junctions and very wide squares. Its
+        // scalloped tile edge never paints over the smoother road shoulders.
+        let soil = smoothstep(0.25, 0.98, splat.r);
+        let earth_weight = max(max(soil * (0.48 + 0.15 * tuft), way.x), sandiness);
         let litter = smoothstep(0.16, 0.88, splat.g + (tuft - 0.5) * 0.15);
         let shingle = smoothstep(0.39, 0.70, eddies) * smoothstep(0.24, 0.53, waterline);
-        let rock_weight = max(max(splat.b, shingle), scarp * (1.0 - damp * 0.46));
+        let scree = land.scree * (1.0 - max(way.x, splat.g));
+        let rock_weight = max(max(splat.b, shingle), max(scree, scarp * (1.0 - damp * 0.46)));
         let others = vec3<f32>(max(earth_weight, worn), litter, rock_weight);
         // Grass is whatever the other layers leave, so a fully earthen tile shows no turf.
         w = vec4<f32>(1.0 - max(max(others.x, others.y), others.z) * 0.85, others);
@@ -295,16 +308,27 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     let pasture = smoothstep(0.41, 0.69, 0.46 * streak + 0.34 * tuft + 0.20 * rough_edge);
     let oats = pasture * (1.0 - max(moss, damp)) * terrain.map.z;
     let thatch = mix(blades, vec3<f32>(0.92, 0.77, 0.44), oats * 0.46);
-    let grass_colour = grass.colour * thatch * terrain.landscape.rgb * meadow_light;
+    let cover = select(thatch, land.turf, terrain.landscape.z > 0.5);
+    let shoulder = way.z * (1.0 - damp) * (0.08 + 0.19 * rough_edge);
+    // A wide cool shadow and a narrow broken hem where the turf
+    // overhangs the bank. It ends at dry rock and the road, not the tile.
+    let drift = smoothstep(0.19, 0.73, 0.61 * lush + 0.39 * streak);
+    let velvet = mix(vec3<f32>(0.71, 0.81, 0.91), vec3<f32>(1.12, 1.085, 0.98), drift);
+    let grass_colour = grass.colour * cover * meadow_light * (1.0 - shoulder) * velvet;
     // Sand and river beds reuse the earth layer, bleached and warmed.
-    let earth = dirt.colour * mix(vec3<f32>(0.76, 0.62, 0.48), vec3<f32>(1.08, 0.98, 0.74), sandiness);
+    let dye = mix(land.clay, vec3<f32>(1.08, 0.98, 0.74), sandiness);
+    let silt = mix(dirt.colour * dye, vec3<f32>(0.245, 0.191, 0.136),
+        clamp(0.45 * sandiness + 0.43 * sedge, 0.0, 0.77));
+    let earth = worn_road(silt, dye, way, vec3<f32>(tuft, rough_edge, streak));
     // The gravel scan is pale; as rock and cliff faces it reads as sand. Darken and cool it into stone.
     let course = in.world_position.y * 13.5 + 3.0 * streak + 1.3 * tuft + rough_edge * 0.59;
     let bedding = sin(course) * (1.0 - smoothstep(1.1, 3.6, fwidth(course)));
-    let stone = gravel.colour * vec3<f32>(0.58, 0.60, 0.64)
+    let shelf = smoothstep(0.28, 0.62, tuft * 0.7 + 0.3 * rough_edge);
+    let mud = mix(vec3<f32>(0.29, 0.32, 0.31), vec3<f32>(0.86, 0.85, 0.73), shelf);
+    let stone = gravel.colour * land.rock * mix(vec3<f32>(1.), mud, max(sedge, damp))
         * (1.0 + scarp * (0.16 * bedding + 0.25 * (macro_mask - 0.5) - 0.08));
     // Under woods the ground is dark humus, not pale litter; hidden (fogged) woods must still read as woods.
-    let humus = forest.colour * vec3<f32>(0.50, 0.56, 0.42);
+    let humus = forest.colour * land.loam * mix(0.77, 1.05, drift);
     var colour = grass_colour * w.x + earth * w.y + humus * w.z + stone * w.w;
     if harvest {
         // Connected pools of sage in hollows, sun-bleached ochre on the crests.
@@ -374,7 +398,14 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     if terrain.map.z > 0.5 && field.b > 0.001 {
         colour = wood_floor(in.world_position.xz, colour, frost, rough_edge, close_detail, field.b);
     }
-    let n_ts = normalize(surface_n);
+    if way.w > 0.01 && !street_surface {
+        // At bridge ends the last few courses sink into the rutted approach.
+        let block = paving(p + 0.056 * vec2<f32>(tuft, rough_edge), rough_edge, 0.9);
+        let show = smoothstep(0.13, 0.73, way.w + 0.37 * (block.w - 0.3) + 0.24 * (rough_edge - 0.5));
+        let apron = mix(earth, vec3<f32>(0.29, 0.25, 0.19), 0.63) * (1.0 - 0.31 * block.z + 0.25 * block.w);
+        colour = mix(colour, apron, show * (1.0 - frost));
+    }
+    let n_ts = normalize(vec3<f32>(surface_n.xy * (1.0 - way.x * 0.27), surface_n.z));
 
     // Macro variation (sun-bleached and lush areas) and the environment's restrained saturation.
     let variation = (macro_fbm(p * 0.078 + 60.0) - 0.47) * terrain.look.y + (tuft - 0.47) * 0.22;
@@ -382,7 +413,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     colour = mix(vec3<f32>(luminance(colour)), colour, terrain.look.x);
 
     pbr_input.material.base_color = vec4<f32>(colour, 1.0);
-    pbr_input.material.perceptual_roughness = mix(clamp(rough, 0.74, 1.0), 0.49, damp * (1.0 - frost));
+    pbr_input.material.perceptual_roughness = mix(clamp(rough, 0.84, 1.0), 0.65, damp * (1.0 - frost));
     pbr_input.material.metallic = 0.0;
     pbr_input.diffuse_occlusion = vec3<f32>(ao);
     // Tangent frame around the mesh normal: tangent along +x, bitangent towards -z (flat ground gives

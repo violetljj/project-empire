@@ -9,32 +9,48 @@ use bevy::image::{
 use bevy::pbr::{ExtendedMaterial, MaterialExtension};
 use bevy::prelude::*;
 use bevy::render::render_resource::{AsBindGroup, Extent3d, ShaderType, TextureDimension, TextureFormat};
-use bevy::shader::ShaderRef;
+use bevy::shader::{ShaderRef, load_shader_library};
 
 use super::look::{CurrentPreset, Preset};
 
 pub type TerrainMaterial = ExtendedMaterial<StandardMaterial, TerrainExtension>;
 
-/// Layers in shader order with their real-world repeat (tiles per texture), from `catalogue.json`.
-const LAYERS: [(&str, f32); 4] = [
+/// One quartet is resident per battlefield. Repeat lengths come from
+/// catalogue.json. Keep the matching delivery list in desktop-package.
+type Layers = [(&'static str, f32); 4];
+const TEMPERATE: Layers = [
     ("terrain_grass", 2.51),
     ("terrain_dirt_road", 2.17),
     ("terrain_forest_floor", 2.14),
     ("terrain_gravel", 2.46),
 ];
 
-#[derive(Clone, Copy, Debug, ShaderType, Reflect)]
+fn palette(template: &str) -> (f32, Layers) {
+    let [turf, track, litter, gravel] = TEMPERATE;
+    let steppe = ("terrain_steppe_turf", 2.0);
+    let dry = ("terrain_dry_track", 2.07);
+    match template {
+        "blackwood_pass" => (1., [turf, track, ("terrain_frost_litter", 3.15), ("terrain_north_rock", 2.4212)]),
+        "twin_river_crossings" => (2., [turf, track, litter, ("terrain_tropical_gravel", 1.3)]),
+        "golden_basin_highlands" => (3., [steppe, dry, litter, ("terrain_dry_rock", 2.38)]),
+        "grass_sea" => (4., [steppe, dry, litter, gravel]),
+        "longwater_demesne" => (5., TEMPERATE),
+        _ => (0., TEMPERATE),
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, ShaderType, Reflect)]
 pub struct TerrainParams {
     pub repeat: Vec4,
     /// x environment saturation, y macro variation, z road half-width (tiles), w snow cover.
     pub look: Vec4,
     /// x, y map size; z 1 for a map splat; w 0 studio / 1 battlefield / 2 harvest (both with fog).
     pub map: Vec4,
-    /// RGB tints living ground only; w is the orthographic camera's focus distance in tiles.
+    /// XY map phase, Z province, W camera focus distance in tiles.
     pub landscape: Vec4,
 }
 
-#[derive(Asset, AsBindGroup, Reflect, Debug, Clone)]
+#[derive(Asset, AsBindGroup, Reflect, Debug, Clone, Default)]
 pub struct TerrainExtension {
     #[uniform(100)]
     pub params: TerrainParams,
@@ -63,8 +79,8 @@ pub struct TerrainExtension {
     pub gravel_n: Handle<Image>,
     #[texture(113)]
     pub gravel_orm: Handle<Image>,
-    /// One texel per tile: R meadow / worn earth, G forest floor, B rock, A damp soil / sand / bed.
-    #[texture(114)]
+    /// Base cover, distance to natural features and a surveyed carriageway.
+    #[texture(114, dimension = "2d_array")]
     #[sampler(115)]
     pub splat: Handle<Image>,
     /// One texel per tile: 0 unexplored, ~0.5 explored, 1 in view, eased over time (`fog.rs`).
@@ -83,6 +99,7 @@ pub struct TerrainExtension {
 #[derive(Resource)]
 pub struct TerrainKit {
     pub material: Handle<TerrainMaterial>,
+    bc: bool,
 }
 
 impl MaterialExtension for TerrainExtension {
@@ -99,6 +116,7 @@ pub struct TerrainPlugin;
 
 impl Plugin for TerrainPlugin {
     fn build(&self, app: &mut App) {
+        load_shader_library!(app, "terrain/landforms.wesl");
         embedded_asset!(app, "terrain.wesl");
         app.add_plugins(MaterialPlugin::<TerrainMaterial>::default())
             .add_systems(Startup, spawn_ground)
@@ -143,6 +161,53 @@ fn noise_lattice() -> Image {
     )
 }
 
+impl TerrainKit {
+    pub(super) fn dress(
+        &self,
+        commands: &mut Commands,
+        assets: &AssetServer,
+        ext: &mut TerrainExtension,
+        template: &str,
+    ) {
+        let (province, layers) = palette(template);
+        let bc = self.bc;
+        let root = super::lab::asset_root();
+        let mut pngs = Vec::new();
+        let mut load = |layer: &str, map: &str, srgb: bool| -> Handle<Image> {
+            let stem = format!("materials/{layer}/{map}");
+            let ktx = format!("{stem}.ktx2");
+            let compressed = bc && root.join(&ktx).is_file();
+            let handle: Handle<Image> = assets.load_builder()
+                .with_settings(move |s: &mut ImageLoaderSettings| {
+                    s.is_srgb = srgb;
+                    s.sampler = repeat_sampler();
+                    // These immutable BC7 layers already contain all mip levels.
+                    // Unlike the splat and street masks, they are never read back.
+                    if compressed {
+                        s.asset_usage = RenderAssetUsages::RENDER_WORLD;
+                    }
+                })
+                .load(if compressed { ktx } else { format!("{stem}.png") });
+            if !compressed {
+                pngs.push(handle.id());
+            }
+            handle
+        };
+        ext.params.repeat = Vec4::from_array(layers.map(|(_, repeat)| repeat));
+        ext.params.landscape.z = province;
+        [ext.grass_c, ext.grass_n, ext.grass_orm,
+         ext.dirt_c, ext.dirt_n, ext.dirt_orm,
+         ext.forest_c, ext.forest_n, ext.forest_orm,
+         ext.gravel_c, ext.gravel_n, ext.gravel_orm] = std::array::from_fn::<_, 12, _>(|i| {
+            let channel = ["basecolor", "normal", "orm"][i % 3];
+            load(layers[i / 3].0, channel, i % 3 == 0)
+        });
+        info!(target: "empire_client::render::terrain",
+            "ground: {template} {} BC7, {} PNG, {:?}", 12 - pngs.len(), pngs.len(), layers.map(|l| l.0));
+        commands.insert_resource(TerrainImages(pngs));
+    }
+}
+
 fn spawn_ground(
     mut commands: Commands,
     preset: Res<CurrentPreset>,
@@ -156,57 +221,39 @@ fn spawn_ground(
         return;
     }
     let bc = formats.is_some_and(|f| f.0.contains(CompressedImageFormats::BC));
-    let root = super::lab::asset_root();
-    let mut pngs = Vec::new();
-    let mut load = |layer: &str, map: &str, srgb: bool| -> Handle<Image> {
-        let stem = format!("materials/{layer}/{map}");
-        let ktx = format!("{stem}.ktx2");
-        let compressed = bc && root.join(&ktx).is_file();
-        let handle: Handle<Image> = assets.load_builder()
-            .with_settings(move |s: &mut ImageLoaderSettings| {
-                s.is_srgb = srgb;
-                s.sampler = repeat_sampler();
-                // These immutable BC7 layers already contain all mip levels.
-                // Unlike the splat and street masks, they are never read back.
-                if compressed {
-                    s.asset_usage = RenderAssetUsages::RENDER_WORLD;
-                }
-            })
-            .load(if compressed { ktx } else { format!("{stem}.png") });
-        if !compressed {
-            pngs.push(handle.id());
-        }
-        handle
-    };
-    let mut maps = LAYERS.iter().flat_map(|(layer, _)| {
-        [load(layer, "basecolor", true), load(layer, "normal", false), load(layer, "orm", false)]
-    }).collect::<Vec<_>>().into_iter();
-    info!(target: "empire_client::render::terrain", "ground: {} BC7, {} PNG", maps.len() - pngs.len(), pngs.len());
-    if !pngs.is_empty() {
-        commands.insert_resource(TerrainImages(pngs));
-    }
-    let mut next = || maps.next().expect("three maps per layer");
+    // Do not request every terrain set (or even the temperate one) while
+    // the battlefield is still assembling. Studio planes get a dummy array.
+    let blank = Image::new(
+        Extent3d { width: 1, height: 1, depth_or_array_layers: 3 },
+        TextureDimension::D2,
+        vec![0; 12],
+        TextureFormat::Rgba8Unorm,
+        RenderAssetUsages::RENDER_WORLD,
+    );
     let extension = TerrainExtension {
         params: TerrainParams {
-            repeat: Vec4::new(LAYERS[0].1, LAYERS[1].1, LAYERS[2].1, LAYERS[3].1),
             look: Vec4::new(1.0, 0.30, 1.9, f32::from(preset.0 == Preset::WinterNight)),
-            map: Vec4::ZERO,
-            landscape: Vec4::ONE,
+            ..default()
         },
-        grass_c: next(), grass_n: next(), grass_orm: next(),
-        dirt_c: next(), dirt_n: next(), dirt_orm: next(),
-        forest_c: next(), forest_n: next(), forest_orm: next(),
-        gravel_c: next(), gravel_n: next(), gravel_orm: next(),
-        splat: images.add(Image::default()),
+        splat: images.add(blank),
         fog: images.add(Image::default()),
         streets: images.add(Image::default()),
         lattice: images.add(noise_lattice()),
+        ..default()
     };
-    let material = materials.add(TerrainMaterial { base: StandardMaterial::default(), extension });
+    let mut surface = TerrainMaterial {
+        base: StandardMaterial { reflectance: 0.26, ..default() },
+        extension,
+    };
+    let mut kit = TerrainKit { material: Handle::default(), bc };
     if super::scene() != super::Scene::Battlefield {
-        commands.spawn((Mesh3d(meshes.add(Plane3d::default().mesh().size(240.0, 240.0))), MeshMaterial3d(material.clone())));
+        kit.dress(&mut commands, &assets, &mut surface.extension, "studio");
     }
-    commands.insert_resource(TerrainKit { material });
+    kit.material = materials.add(surface);
+    if super::scene() != super::Scene::Battlefield {
+        commands.spawn((Mesh3d(meshes.add(Plane3d::default().mesh().size(240.0, 240.0))), MeshMaterial3d(kit.material.clone())));
+    }
+    commands.insert_resource(kit);
 }
 
 /// PNGs arrive without mips; distant ground would shimmer. Build a box-filtered chain once per image.

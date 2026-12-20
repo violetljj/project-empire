@@ -13,6 +13,7 @@ struct FogParams {
     // xy map size, z water 1 / streets -1 / borders 2, w harvest or contested dash (-1 on the studio plate)
     map: vec4<f32>,
     // a building under construction: x the height reached (world y), y 1 to cut above it, z its base
+    // or, if w < 0, the selected unit centre in xyz and negative opening radius in w
     cut: vec4<f32>,
 }
 
@@ -40,7 +41,8 @@ fn value_noise(p: vec2<f32>) -> f32 {
 @fragment
 fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> FragmentOutput {
     // A building under construction stands only as high as it has been built.
-    let building = fog.cut.y > 0.5;
+    let tree = fog.cut.w < 0.0;
+    let building = !tree && fog.cut.y > 0.5;
     // A cut through the model exposes the undersides of stored goods and
     // floors. Keep wall interiors, but not those opaque caps above the soil.
     if building && (in.world_position.y > fog.cut.x || (!is_front && in.world_normal.y < -0.65)) {
@@ -52,6 +54,17 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         pbr_input.material.alpha_cutoff,
         pbr_input.material.base_color,
     );
+    if tree {
+        // A soft aperture in the view plane, not a hole in the forest at ground level.
+        // Keep the original alpha cutout on all unaffected sprays.
+        let base = pbr_input.material.base_color;
+        if base.a < 0.47 { discard; }
+        let ray = in.world_position.xyz - fog.cut.xyz;
+        let offset = vec2<f32>(dot(ray, view.world_from_view[0].xyz), dot(ray, view.world_from_view[1].xyz));
+        let edge = smoothstep(0.49, 1.0, length(offset) / -fog.cut.w);
+        let intact = select(1.0, edge, dot(ray, view.world_from_view[2].xyz) > 0.0);
+        pbr_input.material.base_color = vec4<f32>(base.rgb, mix(0.014, 1.0, intact));
+    }
     let xz = in.world_position.xz;
     let field = textureSampleLevel(fog_map, fog_sampler, xz / fog.map.xy, 0.0).rg;
     let shade = select(veil(field, xz, fog.map.xy), vec4<f32>(1.0), fog.map.w < 0.0);
@@ -64,12 +77,33 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         let cell = vec2<i32>(clamp(floor(xz), vec2<f32>(0.0), fog.map.xy - 1.0));
         let charted = step(0.5, textureLoad(fog_map, cell, 0).r);
         let ink = pbr_input.material.base_color;
-        let brass = vec3<f32>(0.93, 0.43, 0.073);
-        let crest = fog.map.w * smoothstep(0.10, 0.40, in.color.a);
-        let pale = mix(ink.rgb, vec3<f32>(0.31, 0.25, 0.18), 0.21);
-        let pigment = mix(pale, brass, crest * 0.84);
-        let alpha = max(ink.a, crest * 0.80) * charted * smoothstep(0.42, 0.86, field.r)
-                  * mix(0.44, 1.0, seen) * shade.z;
+        // A narrow cut with worn edges. The two banks have the same
+        // arclength, even when one of the reports has not arrived.
+        var chain = vec2<f32>(0.0);
+        @if(VERTEX_UVS_A)
+        { chain = in.uv; }
+        let paper = value_noise(xz * 0.95);
+        let tooth = value_noise(xz * 7.1);
+        let grain = 0.59 * paper + 0.41 * tooth;
+        let t = chain.y;
+        let edge = t + 0.047 * (0.49 - grain);
+        let cut = 1.0 - smoothstep(0.012, 0.049, edge);
+        let shadow = 1.0 - smoothstep(0.045, 0.098, edge);
+        let wash = smoothstep(0.18, 0.62, grain) * 0.28;
+        let dye = mix(ink.rgb, vec3<f32>(0.19, 0.16, 0.12), 0.12);
+        let crest = fog.map.w * smoothstep(0.076, 0.103, t);
+        let base = mix(dye, vec3<f32>(0.94, 0.53, 0.17), crest * 0.80);
+        let line = mix(base, vec3<f32>(0.023, 0.025, 0.031), (1.0 - cut) * shadow * 0.85);
+        // An inlaid kite, not a sequence of dots. Short runs and junctions
+        // retain just their continuous brush stroke.
+        let kite = t + abs(fract(chain.x) - 0.5) * 3.8;
+        let nib = 1.0 - smoothstep(0.118, 0.163, kite);
+        let leaf = 1.0 - smoothstep(0.064, 0.104, kite);
+        let gilt = mix(vec3<f32>(0.024, 0.028, 0.035), vec3<f32>(0.97, 0.77, 0.42), leaf);
+        let pigment = mix(line, gilt, nib);
+        let strength = max(mix(0.38 * shadow + wash, 0.62 + 0.36 * tooth, cut), crest * 0.58);
+        let alpha = ink.a * mix(strength, 1.0, nib) * charted * smoothstep(0.42, 0.86, field.r)
+                  * mix(0.39, 1.0, seen) * shade.z;
         var band: FragmentOutput;
         band.color = main_pass_post_lighting_processing(pbr_input, vec4<f32>(pigment, alpha));
         return band;
@@ -103,7 +137,13 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         let cross_wave = value_noise(vec2<f32>(flow.x + flow.y * 0.87, flow.y - flow.x * 0.87)
             * vec2<f32>(4.9, 1.7) + vec2<f32>(t * 0.77, -t * 0.15));
         let crest = ripple * 0.57 + cross_wave * 0.43;
-        let deep = smoothstep(0.12, 0.96, in.color.r + 0.31 * (shoal - 0.5));
+        // A reflected bank runs into the river; it doesn't tint the entire
+        // tile. The same footprint is used at any zoom, with small surface
+        // ripples breaking up the edge of larger, slower shelves of silt.
+        let sky_view = smoothstep(0.30, 0.985, in.color.a + 0.18 * (crest - 0.51));
+        let reach = value_noise(pos * 0.179 + vec2<f32>(0.0, t * 0.009));
+        let deep = smoothstep(0.20, 1.04, in.color.r + 0.31 * (shoal - 0.5)
+            + 0.39 * (reach - 0.48) - 0.54 * (1.0 - sky_view));
         // Blue marks only the rim that touches land, independently of the bank's
         // convexity. The last pixels must reach zero coverage even at an inside corner.
         let edge = in.color.b;
@@ -117,7 +157,12 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         // which of the shorter capillary waves can pick up a point of light.
         let wind = vec2<f32>(bend.x - 0.92 * bend.y, bend.x * 0.92 + bend.y);
         let glint = value_noise(wind * vec2<f32>(2.8, 14.5) + vec2<f32>(0.17*t, 0.81*t));
-        let sparkle = smoothstep(0.752, 0.925, 0.61 * glint + 0.25 * crest + 0.14 * swell);
+        // Wind paths leave long interrupted pen strokes, often in pairs.
+        // Cluster the glints; sky_view, quiet pools are just as important.
+        let gust = smoothstep(0.34, 0.72, reach + 0.38 * (swell - 0.5));
+        let stroke = value_noise(wind * vec2<f32>(0.69, 8.8) + vec2<f32>(0.12*t, 0.43*t));
+        let shine = smoothstep(0.69, 0.88, 0.65 * stroke + 0.19 * glint + 0.16 * ripple);
+        let sparkle = (0.35 + 1.34 * gust) * smoothstep(0.76, 0.925, 0.61 * glint + 0.25 * crest + 0.14 * swell);
         let shore = smoothstep(0.18, 1.0, mix(wash, edge, smoothstep(0.67, 1.0, edge)));
         let shallows = mix(body, vec3<f32>(0.12, 0.165, 0.091), bank * (0.28 + 0.53 * shoal));
         pbr_input.N = normalize(vec3<f32>(0.13 * (cross_wave - 0.5), 1.0, 0.18 * (ripple - 0.5)));
@@ -139,6 +184,29 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
                 + vec3<f32>(0.77, 0.51, 0.24) * sparkle) * (1.0 - bank * 0.76)
                 * lights.ambient_color.rgb * view.exposure;
         }
+        // On water, cut.x carries the province instead of a construction
+        // height. Blue-green crossings, olive grass ponds and jade longwater.
+        let province = i32(fog.cut.x);
+        var mineral = vec3<f32>(1.0);
+        if province == 2 {
+            mineral = vec3<f32>(0.67, 1.03, 1.22);
+        } else if province == 4 {
+            mineral = vec3<f32>(1.14, 1.03, 0.78);
+        } else if province == 5 {
+            mineral = vec3<f32>(0.83, 1.06, 0.94);
+        }
+        let bank_shadow = 0.61 + 0.39 * sky_view;
+        let water = pbr_input.material.base_color;
+        let across = mix(vec3<f32>(0.022, 0.049, 0.024), water.rgb, 0.48 + 0.52 * sky_view);
+        pbr_input.material.base_color = vec4<f32>(across * mineral * bank_shadow, water.a);
+        // Short foam arcs catch only the projecting bar, skipping the
+        // calmer dark pools. Keep the reeds legible in front of them.
+        let rim = (1.0 - smoothstep(0.0, 0.165, abs(wash - 0.22)))
+            * smoothstep(0.40, 0.79, 0.58 * shoal + 0.42 * crest);
+        reflection = reflection * mineral * (0.28 + (0.51 + 0.30 * reach) * sky_view)
+            + vec3<f32>(0.081, 0.11, 0.097) * rim * lights.ambient_color.rgb * view.exposure
+            + vec3<f32>(0.40, 0.35, 0.23) * shine * gust * sky_view
+            * lights.ambient_color.rgb * view.exposure;
     }
     // Keep bounced skylight on timber, even where the baked crevice map and SSAO overlap.
     pbr_input.diffuse_occlusion = max(pbr_input.diffuse_occlusion, vec3<f32>(0.38));

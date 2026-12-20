@@ -16,6 +16,8 @@ use super::{BattlefieldSurface, ELEVATION_STEP, ground_height, is_water, tile_he
 use crate::wind::Sway;
 
 mod fringe;
+mod strata;
+pub(super) use strata::weather;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Prop { Reed, Pebbles, Cliff, GoldVein, TallGrass, EdgeShrub, Rock }
@@ -260,7 +262,10 @@ impl<'a> Ground<'a> {
                         } else {
                             rng.range(1.04, 1.29)
                         };
-                        let height = (rise + 0.10) * (0.76 + 0.48 * crest + rng.range(-0.11, 0.20));
+                        let cap = if field.document.terrain[i] == TerrainType::Rock {
+                            strata::cap(&field.document.template_id, crest, weathering)
+                        } else { 1. };
+                        let height = (rise + 0.10) * (0.83 + 0.39 * crest + rng.range(-0.11, 0.20)) * cap;
                         let scale = Vec3::new(sx, height / 1.18, 0.87 + 0.69 * weathering);
                         let c = Vec2::new(x as f32 + 0.5, y as f32 + 0.5) + face * rng.range(0.36, 0.58);
                         let at = Vec3::new(c.x, low - 0.13, c.y);
@@ -281,7 +286,8 @@ impl<'a> Ground<'a> {
                                 && field.document.terrain[j] == TerrainType::Rock && elevation[j] == elevation[i]
                                 && !self.taken[j] && !self.town[j]
                             {
-                                let bulk = 0.63 + crest * 1.32;
+                                let bulk = (0.63 + crest * 1.32)
+                                    * strata::cap(&field.document.template_id, crest, weathering);
                                 let scale = Vec3::new(s * 1.49, bulk * rng.range(0.48, 1.21), s * 1.08);
                                 self.put(Prop::Rock, 0, spur.x, spur.y, yaw + rng.range(0.31, 2.69), scale);
                                 if weathering > 0.45 {
@@ -409,6 +415,9 @@ pub(super) fn spawn(commands: &mut Commands, field: &BattlefieldMap, assets: &As
         let transform =
             Transform::from_translation(place.at).with_rotation(Quat::from_rotation_y(place.yaw)).with_scale(place.scale);
         let mut prop = commands.spawn((BattlefieldSurface, Mesh3d(mesh.clone()), MeshMaterial3d(material.clone()), transform));
+        if let Some(stone) = strata::bedrock(biome, place) {
+            prop.insert(stone);
+        }
         if place.prop.sways() {
             prop.insert(Sway);
         }

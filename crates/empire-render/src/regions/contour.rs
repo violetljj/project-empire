@@ -14,8 +14,8 @@ use crate::battlefield::{ground_height, water_surface};
 const LIMIT: f32 = 0.405;
 // The narrow core reads as one continuous contour even under occupation.
 // The feather carries the legal owner's second colour, never alternating dashes.
-const CONTROL: [(f32, f32); 3] = [(0., 0.78), (0.042, 0.64), (0.094, 0.42)];
-const TITLE: [(f32, f32); 3] = [CONTROL[2], (0.146, 0.26), (0.29, 0.)];
+const CONTROL: [(f32, f32); 3] = [(0., 1.), (0.036, 0.95), (0.081, 0.87)];
+const TITLE: [(f32, f32); 4] = [CONTROL[2], (0.13, 0.84), (0.22, 0.40), (0.39, 0.)];
 
 #[derive(Clone, Copy)]
 struct Edge {
@@ -143,6 +143,7 @@ fn drape(map: &MapDocument, p: Vec2) -> (f32, f32) {
 struct Stroke {
     positions: Vec<[f32; 3]>,
     colours: Vec<[f32; 4]>,
+    stations: Vec<[f32; 2]>,
     indices: Vec<u32>,
 }
 
@@ -150,17 +151,18 @@ impl Stroke {
     fn section(
         &mut self,
         map: &MapDocument,
-        samples: &[(Vec2, Vec2); 3],
+        samples: &[(Vec2, Vec2, f32); 3],
         side: f32,
         profile: &[(f32, f32)],
     ) {
         let start = self.positions.len() as u32;
         for &(depth, alpha) in profile {
-            for &(at, normal) in samples {
+            for &(at, normal, station) in samples {
                 let p = at + normal * (depth * side);
                 let (height, strength) = drape(map, p);
                 self.positions.push([p.x, height, p.y]);
                 self.colours.push([1., 1., 1., alpha * strength]);
+                self.stations.push([station, depth]);
             }
         }
         for row in 0..profile.len() as u32 - 1 {
@@ -185,6 +187,7 @@ impl Stroke {
             .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, self.positions)
             .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, normals)
             .with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, self.colours)
+            .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, self.stations)
             .with_inserted_indices(Indices::U32(self.indices)),
         )
     }
@@ -205,6 +208,11 @@ pub(super) fn bands(map: &MapDocument, cells: &[i32], count: usize) -> Vec<Optio
             }
             let p = smooth(raw, closed);
             let n = p.len() - 1;
+            // One shared survey chain for both inks. Place the lozenges by
+            // arc length, never on a joint or twice on a closed seam.
+            let span: f32 = p.windows(2).map(|s| s[0].distance(s[1])).sum();
+            let rate = if span >= 5. { (span / 7.6).round() / span } else { 0. };
+            let mut station = 0.;
             let tangent = |i| {
                 let (a, b) = neighbours(i, n, closed);
                 (p[b] - p[a]).normalize_or_zero()
@@ -216,11 +224,13 @@ pub(super) fn bands(map: &MapDocument, cells: &[i32], count: usize) -> Vec<Optio
                 let arc = (a + b) * 0.5 + (u - v) * (a.distance(b) * 0.10);
                 let mid = (raw[i] + raw[i + 1]) * 0.5;
                 let centre = mid + (arc - mid).clamp_length_max(LIMIT);
+                let next = station + a.distance(b) * rate;
                 let samples = [
-                    (a, u.perp()),
-                    (centre, (b - a).normalize_or_zero().perp()),
-                    (b, v.perp()),
+                    (a, u.perp(), station),
+                    (centre, (b - a).normalize_or_zero().perp(), (station + next) * 0.5),
+                    (b, v.perp(), next),
                 ];
+                station = next;
                 for (side, sign) in [(left, 1.), (right, -1.)] {
                     strokes[side * 2].section(map, &samples, sign, &CONTROL);
                     strokes[side * 2 + 1].section(map, &samples, sign, &TITLE);

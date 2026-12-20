@@ -30,7 +30,7 @@ pub(super) fn bed(map: &MapDocument, tile: usize, deep: bool) -> f32 {
     }
     let phase = (map.seed as u32 % 997) as f32;
     let bar = (x as f32 * 0.67 + z as f32 * 0.82 + phase).sin();
-    let shoal = 0.105 + 0.10 * bar + 0.038 * (x as f32 * 2.14 - z as f32 * 1.51).cos();
+    let shoal = 0.1 + 0.134 * bar + 0.046 * (x as f32 * 2.14 - z as f32 * 1.51).cos();
     floor + (shoal - floor) * weight.min(1.0)
 }
 
@@ -77,6 +77,28 @@ fn sample(map: &MapDocument, x: i32, z: i32) -> (Vec2, [f32; 4]) {
     (p, [depth * 0.25, dry as f32 * 0.25, f32::from(dry > 0), 1.0])
 }
 
+/// How much sky is reflected at this point? A broad footprint in the
+/// direction opposite the camera favours the far bank. Integrate dry land,
+/// not objects: no extra shadow draw or undiscovered settlements in the water.
+/// Renormalise at the outer edge so a river can run off the board.
+fn open_sky(map: &MapDocument, p: Vec2) -> f32 {
+    let centre = p - Vec2::splat(0.76);
+    let base = centre.floor().as_ivec2();
+    let mut total = 0.;
+    let mut wet = 0.;
+    for z in (base.y - 4).max(0)..=(base.y + 4).min(map.height - 1) {
+        for x in (base.x - 4).max(0)..=(base.x + 4).min(map.width - 1) {
+            let offset = Vec2::new(x as f32 + 0.5, z as f32 + 0.5) - centre;
+            let k = (1. - offset.length_squared() / 14.).max(0.);
+            total += k * k;
+            if is_water(map.terrain[(z * map.width + x) as usize]) {
+                wet += k * k;
+            }
+        }
+    }
+    wet / total.max(0.001)
+}
+
 pub(super) fn mesh(map: &MapDocument) -> Option<Mesh> {
     let cols = (2 * map.width + 1) as usize;
     let mut grid = vec![u32::MAX; cols * (2 * map.height + 1) as usize];
@@ -96,7 +118,10 @@ pub(super) fn mesh(map: &MapDocument) -> Option<Mesh> {
             let (i, j) = (x + dx, z + dz);
             let id = &mut grid[j as usize * cols + i as usize];
             if *id == u32::MAX || positions[*id as usize][1] != level {
-                let (p, colour) = sample(map, i, j);
+                let (p, mut colour) = sample(map, i, j);
+                // The water shader writes its own coverage. Use the free alpha
+                // lane for a broad, continuous reflection across tile seams.
+                colour[3] = open_sky(map, p);
                 *id = positions.len() as u32;
                 positions.push([p.x, level, p.y]);
                 colours.push(colour);
@@ -126,25 +151,30 @@ pub(super) fn mesh(map: &MapDocument) -> Option<Mesh> {
 mod tests {
     use super::*;
 
-    #[test]
-    fn a_narrow_ford_keeps_a_wet_spine_and_two_feathered_banks() {
-        use TerrainType::{Grass as G, ShallowWater as W};
-        let mut map = MapDocument {
+    fn inlet(width: i32, height: i32) -> MapDocument {
+        MapDocument {
             format_version: 1,
-            id: "ford".into(),
+            id: "inlet".into(),
             name: String::new(),
             template_id: String::new(),
-            seed: 1000,
-            width: 3,
-            height: 2,
-            elevation: vec![0; 6],
-            terrain: vec![G, W, G, G, W, G],
+            seed: 1,
+            width,
+            height,
+            elevation: vec![0; (width * height) as usize],
+            terrain: vec![TerrainType::DeepWater; (width * height) as usize],
             player_starts: vec![],
             placements: vec![],
             bridges: None,
             territory: None,
             triggers: vec![],
-        };
+        }
+    }
+
+    #[test]
+    fn a_narrow_ford_keeps_a_wet_spine_and_two_feathered_banks() {
+        use TerrainType::{Grass as G, ShallowWater as W};
+        let mut map = inlet(3, 2);
+        map.terrain = vec![G, W, G, G, W, G];
         assert_eq!(mesh(&map).unwrap().count_vertices(), 15);
         assert_eq!(sample(&map, 0, 0).1, [0.0, 1.0, 1.0, 1.0]);
         for z in 0..=4 {
@@ -168,5 +198,19 @@ mod tests {
         assert!(sample(&map, 3, 1).1[0] < 0.75);
         map.elevation = vec![2, 0, 2, 2, 0, 2];
         assert_eq!(bed(&map, 1, true), -0.42);
+    }
+
+    #[test]
+    fn sky_opens_towards_midstream_without_a_false_shore_at_the_map_edge() {
+        let mut map = inlet(12, 9);
+        assert_eq!(open_sky(&map, Vec2::ZERO), 1.);
+        for row in map.terrain.chunks_mut(12) {
+            row[..2].fill(TerrainType::Grass);
+            row[10..].fill(TerrainType::Grass);
+        }
+        let at = |x| open_sky(&map, Vec2::new(x, 5.));
+        assert!(at(2.) < at(3.) && at(3.) < at(4.));
+        assert!(at(2.) < at(10.) && at(10.) < at(6.));
+        assert!(at(6.) > 0.98);
     }
 }
