@@ -5,6 +5,7 @@ mod dispatch;
 mod dispatch_tests;
 mod groups;
 mod relief;
+mod reserve;
 mod stations;
 mod strike;
 mod window;
@@ -258,6 +259,7 @@ impl Orders {
                 &groups,
                 &result.claimed,
                 stocks || intent.intercept || view.conquest,
+                intent.operation.is_some(),
             ) {
                 self.issue(
                     view,

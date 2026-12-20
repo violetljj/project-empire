@@ -218,7 +218,8 @@ impl Orders {
         if engaged && !primary {
             self.capture = None;
         }
-        engaged
+        let supporting = self.reinforce(view, groups, intent, result, issued);
+        engaged || supporting
     }
 }
 

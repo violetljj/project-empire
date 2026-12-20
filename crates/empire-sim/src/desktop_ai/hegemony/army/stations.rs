@@ -121,6 +121,11 @@ impl Orders {
                 .hegemony_countdowns
                 .iter()
                 .any(|c| c.player_id == view.player_id && c.diplomacy.is_some());
+        // A lone explorer can leave a safe, fully annexed flag. This only
+        // waives the fresh-capture post, never a road, occupation or alarm.
+        let exploring = intent.operation.is_some()
+            && matches!(groups, [only] if only.members.len() == 1)
+            && super::super::scout::missing_districts(view);
         for region in view
             .regions
             .iter()
@@ -136,6 +141,7 @@ impl Orders {
                     c.contested || c.player_id.is_some_and(|id| id != view.player_id)
                 }) || pressure(view, &marker) > 0;
             let just_taken = holding_lead
+                && !exploring
                 && issued.values().any(|order| match &order.task {
                     Task::Take { region: id, .. } => id == &region.id,
                     Task::Guard(at) => distance(at, &marker) <= 5500_i64.pow(2),
