@@ -1,149 +1,10 @@
 """Xuanyao · streets inside the walls. +Y is the far end of each plot."""
-from east_asia_roofs import badge, lamp, plinth, post, screen, stairs, tiles
+from math import pi, sin, cos
 
-
-def _gallery(k, x, y, base, top, w, d, *, tall=False):
-    """Bookkeepers' screened upper room. A solid sill rises through the lower roof."""
-    front = y-d/2
-    k.box((x, y, (base+top)/2), (w, d, top-base), 'oxblood')
-    panel = .25 if tall else .20
-    z = top-panel-.16
-    k.box((x, y, z-.052), (w+.06, d+.058, .08), 'tar')
-    screen(k, x, front, z, w*.78, panel, wood='oxblood', paper='felt')
-    for side in (-1, 1):
-        screen(k, x+side*w/2, y, z, d*.74, panel, side=side, wood='oxblood')
-        k.box((x+side*(w*.5-.036), front, (top+base)/2),
-              (.077, .076, top-base), 'oxblood')
-    k.box((x, front-.02, top-.12), (w+.07, .09, .078), 'oak')
-    for t in (-.39, 0., .39):
-        k.box((x+t*w, front-.034, top-.086), (.076, .235, .075), 'cut')
-    if tall:
-        k.box((x, y, z-.14), (w+.084, d+.076, .058), 'gold')
-
-
-def _silk(k, x, y, top, n, spacing=.126):
-    k.box((x, y, top), (n*spacing+.085, .061, .056), 'cut')
-    for i in range(n):
-        u = x + (i-(n-1)/2)*spacing
-        colour = ('indigo', 'linen', 'madder', 'honey', 'smoke')[i % 5]
-        end = top-.341+.046*(i*3 % 4)
-        a, b = u-.45*spacing, u+.45*spacing
-        k.sheet([(a, y-.035, top+.026), (b, y-.035, top+.026),
-                 (b, y+.049, top+.026), (a, y+.049, top+.026)], colour)
-        k.sheet([(a, y-.061, end), (b, y-.061, end),
-                 (b, y-.035, top+.026), (a, y-.035, top+.026)], colour)
-        k.sheet([(a, y-.065, end-.025), (b, y-.065, end-.025),
-                 (b, y-.061, end), (a, y-.061, end)], 'linen')
-
-
-def _vessel(k, x, y, base, r, h, mat):
-    # Lathed as one shell, rather than several closed drums. Leave the mouth
-    # dark so that even a six-sided bottle reads from above.
-    from math import sin, cos, tau
-    last = None
-    for f, width in ((0, .69), (.59, 1.), (.83, .47), (1., .52)):
-        hoop = [(x + cos(i*tau/6)*r*width, y + sin(i*tau/6)*r*width, base+h*f)
-                for i in range(6)]
-        if last:
-            k.join(last, hoop, mat if f < 1 else 'cut')
-        last = hoop
-    k.panel(last, 'shade')
-
-
-def _market(k):
-    # A narrow inspection court framed by two shops. The ledger desk closes
-    # the back of the court: the light slit is not a traversable map shortcut.
-    k.box((0, .99, .636), (2.55, .43, 1.208), 'plaster')
-    k.box((0, .746, .69), (1.1, .07, .96), 'shade')
-    k.box((0, .554, .217), (.94, .34, .34), 'oxblood')
-    k.box((0, .537, .398), (1., .4, .066), 'cut')
-    k.box((-.19, .52, .466), (.35, .22, .07), 'linen')
-    screen(k, 0, .695, .666, .72, .36)
-    tiles(k, (0, .94, 1.27), 1.43, .87, .29, .073, 'slate', detail=0)
-    for i in range(6):
-        k.box((0, -1.289+i*.30, .052), (.813, .284, .013), ('quarry', 'stone', 'lime')[i % 3])
-
-    # A cooper's shelf in the shadow of the smaller shutter.
-    k.box((-1.372, -.531, .107), (.213, .697, .125), 'oak')
-    for y, r, h, mat in ((-.31, .084, .191, 'jade'), (-.521, .096, .326, 'clay'),
-                          (-.749, .091, .261, 'oak')):
-        _vessel(k, -1.391, y, .17, r, h, mat)
-    for side in (-1, 1):
-        high = side == 1
-        x = side*.914
-        k.box((side*1.218, .048, .655), (.113, 2.21, 1.246), 'plaster')
-        k.box((side*1.218, .048, .156), (.158, 2.258, .248), 'stone')
-        screen(k, side*1.271, -.487, .661, .421, .293, side=side, wood='oxblood')
-        screen(k, side*1.271, .536, .493, .706, .461, side=side, wood='oxblood')
-        for y in (.026, 1.106):
-            k.box((side*1.253, y, .732), (.175, .109, 1.15), 'oxblood')
-        # The stalls are recessed beneath the first floor; the customer sees
-        # porcelain on the left, a hanging fan of folded silks on the right.
-        k.box((x, -.223, .611), (.745, .098, 1.126), 'shade')
-        k.box((x, -.812, .185), (.657, .987, .274), 'oak')
-        k.box((x, -.819, .331), (.719, 1.028, .043), 'cut')
-        for v in (-.292, 0., .292):
-            k.box((x+v, -1.312, .191), (.035, .03, .257), 'cut')
-        if high:
-            _silk(k, x, -1.292, .747, 5)
-            for u in (-.32, .32):
-                k.box((x+u, -1.207, .754), (.055, .294, .045), 'oak')
-                k.box((x+u, -1.268, .548), (.036, .046, .426), 'cut')
-        else:
-            for dx, y, r, h, mat in [(-.211, -1.209, .094, .226, 'jade'),
-                                      (.007, -1.176, .119, .318, 'porcelain'),
-                                      (.207, -1.223, .083, .191, 'porcelain'),
-                                      (.196, -.994, .102, .159, 'jade')]:
-                _vessel(k, x+dx, y, .353, r, h, mat)
-        k.cloth((x, -.693, 1.039), .715, .85, .174, .052, 'linen', 'honey')
-        k.box((x, -1.1, .859), (.777, .047, .045), 'cut')
-        k.box((x, -.285, 1.029), (.766, .081, .059), 'oak')
-        for u in (.49, 1.281):
-            post(k, side*u, -1.111, .032, 1.301, .106, ornate=True)
-            lamp(k, side*(u-.018), -1.309, 1.268, .387)
-        k.box((x, -1.114, 1.225), (1.053, .142, .115), 'oxblood')
-        k.box((x, -1.234, 1.302), (1.084, .203, .091), 'tar')
-        tiles(k, (x, -.012, 1.357), 1.05, 2.747, .349, .106, 'coal', axis='y')
-        top = 2.257 if high else 2.012
-        _gallery(k, x, -.663, 1.371, top, .732, .822, tall=high)
-        tiles(k, (x, -.663, top), 1.079, 1.21, .429 if high else .349, .122,
-              'coal', detail=2 if high else 1, axis='y', gilt=True)
-
-    # The jade saddle is deliberately lower than either tower.
-    k.box((0, -1.093, 1.211), (1.15, .18, .192), 'oxblood')
-    k.box((0, -1.189, 1.238), (.87, .053, .053), 'gold')
-    k.box((0, -.664, 1.331), (1.08, 1.146, .19), 'oak')
-    tiles(k, (0, -.657, 1.47), 1.179, 1.305, .278, .068, 'jade', hip=.16)
-    badge(k, 0, -1.251, 1.305, .462, .293)
-
-
-def _hall(k, x, y, w, d, eave, door_x, timber='oxblood', face='plaster'):
-    """Solid side elevations matter on the turn into a lane."""
-    front, floor = y-d/2, .171
-    plinth(k, x, y, w+.049, d+.046, floor)
-    k.box((x, y, (floor+eave)/2), (w, d, eave-floor), face)
-    k.box((x, y, floor+.047), (w+.051, d+.044, .087), timber)
-    k.box((x, y, eave-.097), (w+.089, d+.083, .119), timber)
-    for side in (-1, 1):
-        edge = x+side*w/2
-        for v in (-1, 1):
-            k.box((edge, y+v*d/2, (floor+eave)/2), (.083, .086, eave-floor), timber)
-        if d > 1.19:
-            k.box((edge, y, (floor+eave)/2), (.081, .067, eave-floor), timber)
-            for t in (-.25, .25):
-                screen(k, edge, y+t*d, .523, d*.311, .28, side=side)
-        else:
-            screen(k, edge, y, .424, d*.519, .284, side=side)
-        if door_x is not None:
-            space = side*(edge-door_x)-.255
-            if space > .277:
-                screen(k, edge-side*(space*.53), front, .445,
-                       space-.139, min(.329, eave-.671), wood=timber)
-    if door_x is not None:
-        k.door(door_x, front-.019, floor, .381, min(eave-.376, .706))
-        stairs(k, door_x, front-.266, .446, .254, floor, 3)
-    else:
-        screen(k, x, front, .442, w*.666, .351, paper='felt', wood=timber)
+from beacon_jade_ceramic import hall_tiles
+from east_asia_lane import balcony, bay, fire_wall, flowering_branch, rail, tea_set
+from east_asia_roofs import badge, lamp, post, screen, tiles
+from jade_lanes_joinery import street_roof, upright
 
 
 def _flue(k, x, y, foot, top):
@@ -154,153 +15,213 @@ def _flue(k, x, y, foot, top):
 
 def _bench(k, x, y, w, d, h):
     for side in (-1, 1):
-        k.box((x+side*w*.352, y, .048+(h-.048)/2), (.051, d*.819, h-.048), 'oak')
+        k.box((x+side*w*.352, y, .038+(h-.038)/2), (.051, d*.819, h-.038), 'oak')
     k.box((x, y, h-.023), (w, d, .046), 'cut')
 
 
-def _jars(k, x, y, top, pale=False):
-    for i, (u, v, r, h) in enumerate([(-.159, .012, .072, .159), (-.012, .043, .082, .234),
-                                      (.142, -.025, .068, .119)]):
-        mat = ('jade', 'porcelain', 'slate')[i] if pale else ('clay', 'reed', 'loam')[i]
-        k.pot(x+u, y+v, top, r, h, mat)
-
-
 def _cookhouse(k):
-    # A low annex, a smoking brick stove, a broken reed screen and winter jars.
-    _hall(k, 0, .322, 1.441, .861, .932, .015, 'oak', 'lime')
-    tiles(k, (0, .312, .938), 1.788, 1.207, .433, .077, 'slate', hip=.181)
-    for x in (-.199, .288):
-        post(k, x, -.203, .034, .886, .067, wood='oak')
-    k.box((.224, -.186, .881), (1.026, .189, .068), 'oak')
-    badge(k, .508, -.264, .865, .242, .324)
-    k.box((-.573, -.537, .213), (.483, .448, .336), 'brick')
-    k.box((-.573, -.537, .377), (.53, .487, .056), 'sill')
-    k.box((-.523, -.771, .184), (.238, .041, .178), 'shade')
-    k.box((-.53, -.793, .132), (.177, .016, .029), 'spice')
-    k.drum((-.511, -.582, .399), .14, .111, .134, 8, 'iron')
-    k.drum((-.511, -.582, .531), .119, .029, .041, 8, 'tar')
-    _flue(k, -.704, -.393, .302, 1.191)
-    for x in (-.808, -.328):
-        k.box((x, -.807, .421), (.047, .048, .762), 'oak')
-        k.beam((x, -.809, .584), (x, -.592, .8), .038, .037, 'cut')
-    tiles(k, (-.568, -.555, .811), .709, .722, .221, .031, 'reed', detail=0)
-    _jars(k, .548, -.369, .048)
+    # The old kitchen predates the tiled shops. A sunken iron wok and a bamboo
+    # steamer share a fire; a low drying screen borrows the warmer outer wall.
+    bay(k, -.772, .698, -.133, .767, .932, .015, 'oak')
+    hall_tiles(k, (0, .312, .938), 1.788, 1.207, .433, .077, 'slate', 1, .181)
+    badge(k, .508, -.198, .865, .242, .324)
+    x, y = -.567, -.536
+    upright(k, x, y, [(.031, .23, 'brick'), (.119, .248, 'brick'), (.333, .23, 'brick'),
+                        (.349, .266, 'sill'), (.391, .269, 'sill')], 10)
+    k.box((x, -.766, .12), (.176, .041, .156), 'shade')
+    k.arch((x, -.778, .19), .091, .037, .038, 'brick', n=7)
+    k.box((x, -.794, .108), (.141, .021, .028), 'spice')
+    upright(k, x, y, [(.385, .116, 'iron'), (.444, .187, 'iron'), (.46, .179, 'tar'),
+                        (.471, .132, 'reed'), (.542, .141, 'reed'), (.556, .144, 'cut'),
+                        (.579, .067, 'straw')])
+    k.beam((x+.108, y, .432), (x+.269, y-.119, .507), .029, .033, 'oak')
+    _flue(k, -.712, -.351, .274, 1.191)
+    for u in (-.826, -.32):
+        k.box((u, -.807, .414), (.047, .048, .762), 'oak')
+        k.beam((u, -.809, .584), (u, -.592, .8), .038, .037, 'cut')
+    k.box((-.836, -.47, .406), (.069, .655, .743), 'lime')
+    k.box((-.821, -.47, .105), (.114, .662, .139), 'brick')
+    tiles(k, (-.568, -.535, .811), .709, .738, .221, .031, 'reed', detail=0)
+    for x, y, r, h, mat in ((.388, -.369, .082, .143, 'clay'), (.565, -.389, .092, .238, 'reed'),
+                            (.711, -.401, .064, .15, 'loam')):
+        k.pot(x, y, .036, r, h, mat)
     for i in range(8):
-        k.box((.858, -.756+i*.112, .24), (.045, .083, .309+.038*(i%3)), 'cut')
+        k.box((.858, -.756+i*.112, .235), (.045, .083, .343+.038*(i%3)), 'cut')
     k.box((.837, -.351, .263), (.054, .944, .049), 'oak')
-    k.crate(.543, -.688, .048, .374, .223, .161)
-    for i in range(5):
-        for j in range(2):
-            x, y = .416+i*.061, -.651-j*.081
-            k.drum((x, y, .201), .041, .022, .06+.012*((j+i)%3), 5, 'straw' if i % 3 else 'spice')
-    # The stove is sheltered on three sides; the open front shows the fire.
-    k.box((-.814, -.49, .436), (.089, .606, .783), 'lime')
-    k.box((-.823, -.491, .105), (.114, .612, .139), 'brick')
-    for i in range(3):
-        k.box((-.865, -.299-i*.179, .499), (.042, .06, .633), 'oak')
-    for i in range(3):
-        h = .086 + .092*i
-        k.beam((-.343, -.167, h), (-.318, -.676, h+.033), .061, .069, 'cut', bevel=True)
+    _bench(k, .543, -.689, .394, .269, .175)
+    upright(k, .533, -.692, [(.175, .119, 'reed'), (.236, .161, 'reed'),
+                                (.244, .145, 'cut'), (.193, .123, 'oak')], 10)
+    for i in range(7):
+        a = i*2*pi/7
+        k.drum((.533+.095*cos(a), -.692+.095*sin(a), .195),
+               .045, .023, .068+.015*(i%3), 6, 'straw' if i % 3 else 'spice')
 
 
 def _potter(k):
-    # A covered potter's stall turns the street corner; the kiln is behind it.
-    _hall(k, -.086, .286, 1.462, .912, 1.062, .046)
-    tiles(k, (-.086, .294, 1.059), 1.713, 1.215, .491, .097, 'coal', hip=.174, detail=2)
-    _flue(k, .396, .463, 1.022, 1.672)
-    for x in (-.818, -.344):
-        post(k, x, -.752, .032, .814, .07)
-    k.box((-.588, -.744, .795), (.56, .1, .089), 'tar')
-    tiles(k, (-.581, -.488, .842), .687, .862, .238, .051, 'slate', axis='y', hip=.208)
-    _bench(k, -.589, -.639, .516, .349, .287)
-    _jars(k, -.589, -.633, .289, pale=True)
-    k.box((.763, -.495, .239), (.126, .788, .411), 'plaster')
-    tiles(k, (.763, -.491, .47), .232, .841, .11, .017, detail=0, axis='y')
-    k.pot(.422, -.736, .048, .128, .265, 'clay')
-    k.pot(.555, -.47, .048, .093, .218, 'porcelain')
-    k.box((.173, -.236, .962), (.882, .147, .086), 'oak')
-    badge(k, .421, -.303, .913, .271, .391)
-    lamp(k, -.167, -.252, .97, .256)
+    # A stepped white gable shields the kiln. The potter throws a vessel in
+    # the open bay, with bisque below the shelf and glazed ware above.
+    bay(k, -.804, .724, -.159, .738, 1.036, .046, wall=1)
+    street_roof(k, (-.076, .297, 1.077), 1.636, 1.21, .459)
+    # Close the kiln gable behind the overhanging bargeboard.
+    k.extrude([(-.846, -.213, 1.012), (-.846, .788, 1.012),
+               (-.846, .297, 1.566)], (.086, 0, 0), 'snow')
+    for sign in (-1, 1):
+        k.beam((-.857, .298, 1.476), (-.857, .298+sign*.323, 1.036), .05, .056, 'oak')
+    k.box((-.847, .298, 1.285), (.061, .067, .456), 'oxblood')
+    fire_wall(k, .724, .296, 1.064, 1.073, .5304, 1)
+    _flue(k, .422, .449, 1.076, 1.614)
+    for x in (-.826, -.331):
+        post(k, x, -.778, .032, .843, .066)
+    k.box((-.58, -.774, .811), (.62, .1, .085), 'tar')
+    tiles(k, (-.581, -.502, .852), .687, .862, .228, .051, 'slate', axis='y', hip=.208)
+    k.box((-.798, -.472, .298), (.071, .639, .551), 'plaster')
+    k.box((-.579, -.311, .441), (.502, .189, .043), 'cut')
+    for x in (-.791, -.379):
+        k.box((x, -.285, .26), (.041, .059, .438), 'oak')
+    for x, h, mat in ((-.721, .143, 'jade'), (-.567, .223, 'porcelain'), (-.418, .134, 'slate')):
+        k.pot(x, -.324, .462, .065, h, mat)
+    upright(k, -.583, -.653, [(.033, .179, 'sill'), (.079, .166, 'quarry'),
+                                (.108, .067, 'oak'), (.232, .047, 'oak'),
+                                (.248, .167, 'oak'), (.283, .173, 'cut')], 12)
+    k.pot(-.583, -.653, .283, .105, .204, 'clay')
+    k.box((.777, -.532, .212), (.123, .651, .352), 'snow')
+    tiles(k, (.777, -.531, .413), .231, .728, .11, .017, detail=0, axis='y')
+    k.pot(.451, -.719, .034, .136, .295, 'clay')
+    k.pot(.58, -.478, .036, .102, .222, 'porcelain')
+    badge(k, .432, -.224, .956, .263, .365)
+    lamp(k, -.167, -.216, .96, .252)
 
 
 def _dyers(k):
-    # Narrow north–south wing, plying yard and weighted bolts of indigo cloth.
-    _hall(k, -.391, .453, .914, .704, 1.037, -.192, 'oak')
-    tiles(k, (-.36, .447, 1.051), 1.18, .947, .322, .073, 'slate')
-    _hall(k, .482, .022, .688, 1.432, 1.153, None)
-    tiles(k, (.459, .002, 1.181), .972, 1.838, .442, .143,
-          'coal', detail=2, axis='y', hip=.209)
-    for x in (-.841, -.378):
-        k.box((x, -.488, .494), (.054, .061, .892), 'tar')
-        k.beam((x, -.487, .549), (x, -.722, .048), .039, .05, 'oak')
-    _silk(k, -.608, -.49, .876, 4, .119)
-    for i, x in enumerate((-.756, -.478)):
-        k.drum((x, -.436, .048), .112, .131, .224, 9, 'cut')
-        k.drum((x, -.436, .262), .139, .129, .044, 9, 'tar')
-        k.drum((x, -.436, .305), .104, .106, .005, 9, ['bluecloth', 'wine'][i])
-    k.box((.524, -.788, 1.048), (.431, .192, .066), 'oak')
-    badge(k, .511, -.866, 1.045, .283, .371)
-    k.crate(.336, -.834, .048, .264, .211, .235)
-    k.shrub(.759, -.803, .044, .123, 'herb')
+    # A through-lit working bay in the long wing; the closed room starts
+    # beyond the dye bath. Leave the left approach clear of the drying rack.
+    bay(k, -.806, .079, -.035, .765, 1.037, -.192, 'oak', deep=.192)
+    tiles(k, (-.36, .418, 1.051), 1.18, 1.019, .322, .073, 'slate')
+    k.box((.477, .372, .112), (.796, .855, .167), 'sill')
+    k.box((.478, .726, .648), (.708, .097, .998), 'snow')
+    k.box((.797, .34, .628), (.093, .811, 1.054), 'snow')
+    k.box((.474, .154, .614), (.67, .094, 1.007), 'shade')
+    screen(k, .843, .373, .466, .453, .393, side=1)
+    screen(k, .473, .101, .522, .465, .352, paper='felt')
+    k.box((.476, .767, .222), (.721, .067, .131), 'oxblood')
+    k.box((.476, .767, 1.072), (.721, .067, .115), 'oxblood')
+    for x in (.138, .811):
+        k.box((x, .031, 1.103), (.091, 1.523, .095), 'oxblood')
+        for y in (-.691, .038, .72):
+            if y == -.691:
+                post(k, x, y, .033, 1.097, .079)
+            else:
+                k.box((x, y, .581), (.112, .097, 1.102), 'oxblood')
+        k.beam((x, -.69, .81), (x, -.429, 1.082), .054, .051, 'oak', bevel=True)
+    k.box((.47, -.697, 1.062), (.816, .126, .124), 'tar')
+    hall_tiles(k, (.459, .002, 1.181), .972, 1.838, .442, .143, 'coal', 2, .209, axis='y')
+    badge(k, .329, -.751, 1.045, .247, .332)
+    k.box((.508, -.347, .977), (.66, .056, .052), 'cut')
+    for i, (x, y) in enumerate(((.476, -.501), (-.661, -.441))):
+        upright(k, x, y, [(.034, .129, 'oak'), (.272, .164, 'cut'), (.279, .171, 'tar'),
+                           (.31, .171, 'tar'), (.319, .15, 'cut'), (.281, .14, 'bluecloth')], 12)
+        k.beam((x+.08, y, .261), (x+.173, y-.118, .574), .021, .026, 'reed')
+    # Wet lengths drape from the beam into the bath; on the opposite rack
+    # a folded selvage and a pale reverse distinguish dried bolts.
+    for x in (-.857, -.439):
+        k.box((x, -.414, .448), (.054, .061, .834), 'tar')
+        k.beam((x, -.414, .55), (x, -.726, .035), .039, .05, 'oak')
+    k.box((-.648, -.414, .853), (.548, .053, .056), 'cut')
+    for x, y, top, width, drop, cloth in [(-.739, -.414, .86, .179, .439, 'indigo'),
+                                     (-.558, -.414, .86, .14, .367, 'linen'),
+                                     (.47, -.347, .985, .178, .713, 'bluecloth')]:
+        _bolt(k, x, y, top, width, drop, cloth)
+    k.crate(.656, -.808, .035, .245, .193, .166)
+    k.pot(.271, -.783, .036, .097, .186, 'jade')
+
+
+def _bolt(k, x, y, z, w, drop, mat):
+    def point(u, t):
+        return (x+w*(u-.5)+.031*t*t, y-.033-.142*t*t+.028*sin(7.7*u+2*t),
+                z+.018-drop*t+.026*t*cos(6*u))
+    for i in range(4):
+        a, b = i/4, (i+1)/4
+        for start, end in ((0., .42), (.42, .86), (.86, .925), (.925, 1.)):
+            k.sheet([point(a, start), point(a, end), point(b, end), point(b, start)],
+                    'honey' if start == .86 else mat)
 
 
 def _teahouse(k):
-    # Upper lookout on the west, a woven sunshade and two seats to the east.
-    _hall(k, -.024, .232, 1.539, 1.016, 1.036, -.059)
-    tiles(k, (-.024, .24, 1.053), 1.807, 1.326, .314, .086, 'slate')
-    _gallery(k, -.314, .195, 1.088, 1.713, .864, .811, tall=True)
+    # A deep tea balcony replaces the little closed roof lantern. Customers
+    # sit at street height under the striped outdoor shade.
+    bay(k, -.783, .727, -.274, .724, 1.036, -.059)
+    balcony(k, -.314, .118, 1.271, 1.713, .864, .886, (-.024, .24, 1.807, 1.326, 1.053))
     tiles(k, (-.314, .195, 1.713), 1.205, 1.25, .389, .116, 'coal', detail=2, gilt=True)
+    # A second tray and low seats occupy the sheltered upstairs room.
+    k.box((-.328, -.018, 1.353), (.35, .182, .114), 'oak')
+    k.box((-.328, -.018, 1.409), (.393, .207, .029), 'cut')
+    tea_set(k, -.328, -.005, 1.424)
+    for x in (-.601, -.064):
+        k.box((x, -.015, 1.326), (.117, .187, .067), 'wine')
     for x in (.245, .854):
-        k.box((x, -.846, .43), (.056, .053, .792), 'oak')
-        k.beam((x, -.869, .788), (x, -.281, .965), .042, .053, 'oak')
-    k.cloth((.553, -.573, .994), .68, .61, .172, .042, 'honey', 'linen')
-    _bench(k, .554, -.6, .433, .201, .331)
-    for y in (-.819, -.393):
-        _bench(k, .543, y, .348, .119, .184)
-    k.pot(.549, -.601, .334, .062, .121, 'jade')
-    k.box((-.472, -.331, .998), (.827, .165, .074), 'oak')
-    lamp(k, -.759, -.393, .987, .302)
-    badge(k, -.461, -.39, .974, .283, .385)
-    k.box((-.598, -.655, .153), (.496, .308, .212), 'sill')
-    k.shrub(-.577, -.668, .253, .212, 'blossom')
+        k.box((x, -.854, .425), (.056, .053, .789), 'oak')
+        k.beam((x, -.861, .809), (x, -.268, .969), .042, .053, 'oak')
+    k.box((.554, -.849, .807), (.688, .062, .059), 'cut')
+    for i in range(3):
+        k.cloth((.323+i*.226, -.567, .994), .226, .61, .172, .042,
+                'linen' if i == 1 else 'honey', 'reed')
+    _bench(k, .554, -.603, .433, .223, .331)
+    for y in (-.816, -.414):
+        _bench(k, .543, y, .348, .112, .184)
+    tea_set(k, .554, -.587, .331)
+    lamp(k, -.748, -.328, .988, .31)
+    badge(k, -.456, -.341, .974, .251, .372)
+    upright(k, -.612, -.662, [(.034, .157, 'sill'), (.22, .197, 'jade'), (.243, .207, 'stone'),
+                               (.258, .174, 'chalk'), (.226, .15, 'loam')])
+    flowering_branch(k, -.612, -.662, .234)
 
 
 def _manor(k):
-    # A second threshold and a cloister define a pocket forecourt.
-    _hall(k, 0, .431, 1.537, .724, 1.037, 0.)
-    tiles(k, (0, .364, 1.043), 1.793, 1.116, .368, .109, 'coal')
-    _gallery(k, .024, .479, 1.12, 1.691, 1.123, .617)
+    # The garden gate is an actual circular opening, not a roundel on a door.
+    bay(k, -.768, .768, .038, .788, 1.037, 0.)
+    balcony(k, .024, .396, 1.243, 1.691, 1.123, .681, (0, .364, 1.793, 1.116, 1.043))
     tiles(k, (.024, .451, 1.691), 1.537, .921, .419, .125, 'slate',
           detail=2, gilt=True, hip=.218)
-    for y in (-.711, -.217):
-        for x in (-.807, -.489):
+    for y in (-.683, -.242):
+        for x in (-.807, -.491):
             post(k, x, y, .032, .783, .061)
+    k.box((-.646, -.405, .069), (.388, .618, .064), 'sill')
+    rail(k, (-.806, -.69), (-.806, -.193), .064, 5)
     tiles(k, (-.644, -.413, .796), .552, 1.024, .248, .046, 'moss_tile', axis='y', detail=0)
-    for v in (-1, 1):
-        x = v*.353
-        post(k, x, -.726, .032, .916, .087, ornate=True)
-        lamp(k, x, -.87, .877, .267)
-        k.box((v*.655, -.699, .221), (.462, .091, .378), 'snow')
-        k.box((v*.659, -.699, .428), (.479, .169, .059), 'coal')
-    k.box((0, -.775, .875), (.894, .258, .117), 'oxblood')
-    tiles(k, (0, -.733, .941), 1.086, .442, .216, .061, 'jade', hip=.184, detail=0)
-    badge(k, .663, -.791, .424, .23, .262)
+    for side in (-1, 1):
+        lamp(k, side*.39, .037, 1.653, .248)
+        lamp(k, side*.489, -.852, .886, .285)
+        x = side*.735
+        k.box((x, -.699, .240), (.339, .098, .418), 'snow')
+        k.box((x, -.699, .456), (.366, .172, .065), 'coal')
+        for j in range(10):
+            # Half-round voussoirs cut directly from the plaster face.
+            def edge(i, r):
+                a = (-.324+.824*i/10)*pi
+                return side*r*cos(a), -.636, .39+r*sin(a)
+            p, q = edge(j, .403), edge(j+1, .403)
+            out = side*.569
+            face = [p, (out, p[1], p[2]), (out, q[1], q[2]), q]
+            k.extrude(face if side > 0 else face[::-1], (0, -.157, 0), 'snow')
+            trim = [edge(j, .381), edge(j, .454), edge(j+1, .454), edge(j+1, .381)]
+            k.extrude(trim if side > 0 else trim[::-1], (0, -.186, 0), 'sill')
+    k.box((0, -.705, .847), (1.146, .188, .126), 'snow')
+    k.box((0, -.746, .903), (1.207, .223, .076), 'oxblood')
+    tiles(k, (0, -.733, .941), 1.224, .442, .216, .061, 'jade', hip=.184, detail=0)
+    badge(k, .698, -.798, .454, .23, .262)
     k.box((.84, -.307, .246), (.119, .794, .422), 'snow')
     k.box((.845, -.304, .46), (.157, .819, .058), 'coal')
-    k.shrub(.596, -.335, .048, .218, 'blossom')
+    flowering_branch(k, .549, -.369, .056)
     for i in range(3):
-        k.box((0, -.881 + i*.253, .055), (.475, .224, .023), 'quarry')
-
-
-def _house(k, variant):
-    {'tier1': _cookhouse, '': _potter, 'v2': _dyers, 'v3': _teahouse, 'tier3': _manor}[variant](k)
+        k.box((0, -.881 + i*.253, .059), (.475, .224, .024), 'quarry')
 
 
 def build(k, role, variant):
     if role == 'market':
-        _market(k)
+        from east_asia_lane_market import market
+        market(k)
     elif role == 'house':
-        _house(k, variant)
+        {'tier1': _cookhouse, '': _potter, 'v2': _dyers, 'v3': _teahouse, 'tier3': _manor}[variant](k)
     elif role == 'town_center':
         from east_asia_civic import town
         town(k, variant)

@@ -102,128 +102,6 @@ def exchange(k):
     pennant(k, -.887, -1.336, .867, .247, .381)
 
 
-def collier(k):
-    """Low charcoal burner's cottage and a roofed stack of split logs."""
-    bank(k, .183, .191, 1.189, 1.111, .799, "oak")
-    hood(k, .18, .166, .792, 1.449, 1.392, .572, lean=.138, face="plaster")
-    flue(k, .549, .315, .871, 1.549, .19, False)
-    entry(k, .043, -.371, .362, .57)
-    lamp(k, .321, -.521, .72)
-    k.window(.524, -.38, .342, .284, .229, "cut")
-    shed(k, -.602, -.044, .608, .634, 1.287, .367)
-    lintel(k, -.617, -.627, .588, .611, .551)
-    k.beam((-.872, .51, .046), (-.872, .51, .937), .059, .071, "tar")
-    k.beam((-.872, .51, .421), (-.872, .044, .765), .049, .067, "oak")
-    for h in (.173, .359):
-        k.box((-.863, -.049, h), (.047, 1.147, .071), "oak")
-    implement_rack(k, -.855, -.487, .573, .233)
-    for i in range(3):
-        for j in range(3-i):
-            px = -.617+(j-1+.5*i)*.127
-            k.beam((px, -.671-.016*(j%2), .116+i*.122),
-                   (px, .481, .116+i*.122), .123, .124, "cut" if i != j else "oak", True)
-    tub(k, .636, -.617, .166)
-    k.pot(.41, -.697, .049, .085, .153, "sill")
-    # The yard holds a sooted charcoal clamp with a little central smoke hole.
-    k.drum((-.635, .705, .047), .233, .214, .153, 9, "stone")
-    k.drum((-.635, .705, .20), .211, .116, .215, 9, "loam")
-    k.drum((-.635, .705, .412), .132, .099, .053, 9, "sill")
-    k.drum((-.635, .705, .465), .071, .071, .002, 7, "shade")
-    for i in range(6):
-        a = i*pi/3+.19
-        k.beam((-.635+.21*cos(a), .705+.21*sin(a), .182),
-               (-.635+.109*cos(a), .705+.109*sin(a), .421), .035, .023, "tar")
-    k.shrub(.776, .721, .048, .19, None)
-    pennant(k, -.305, -.69, .63, .188, .276)
-
-
-def locksmith(k):
-    """The tall end house: upper garret above a goldsmith's tiny bench."""
-    bank(k, .209, .113, 1.086, 1.241, 1.037, "plaster", .377)
-    hood(k, .203, .103, 1.031, 1.41, 1.533, .677, True, lean=-.073)
-    entry(k, .083, -.522, .394, .674)
-    k.window(.511, -.519, .505, .244, .308)
-    k.window(.266, -.647, 1.092, .227, .248, "cut")
-    shed(k, -.583, .069, .799, .645, 1.386, .403)
-    bank(k, -.575, .295, .546, .794, .951, "brick")
-    flue(k, -.34, .31, .953, 1.78, .223)
-    lintel(k, -.57, -.578, .79, .635, .749)
-    implement_rack(k, -.579, -.141, .737, .427)
-    lamp(k, -.23, -.621, .867)
-    oriel(k, -.841, .214, .563, .331, .294, True)
-    counter(k, -.584, -.514, .395)
-    for i in range(3):
-        k.drum((-.732+i*.109, -.61, .37), .046, .039, .043, 6, "gold")
-    k.crate(.672, -.699, .047, .281, .25, .217)
-    k.pot(.707, -.681, .266, .089, .182, "clay")
-    k.shrub(.757, .713, .047, .18, None)
-    pennant(k, .519, -.637, 1.013, .233, .347)
-
-
-def grinder(k):
-    """A low ridge with a working grindwheel, and a forward return on the east."""
-    bank(k, -.054, .31, 1.527, .955, .94, "plaster", .379)
-    hood(k, -.031, .309, .929, 1.818, 1.274, .578, tile="slate", lean=.054)
-    flue(k, -.49, .31, .932, 1.76, .221)
-    entry(k, .061, -.178, .357, .674)
-    oriel(k, -.817, .251, .567, .366, .283)
-    lamp(k, .236, -.334, .856)
-    bank(k, .563, -.246, .512, .737, .705, "oak")
-    hood(k, .571, -.276, .703, .683, .995, .374, True, lean=.052, face="plaster")
-    k.window(.568, -.632, .347, .227, .201, "cut")
-    wheel(k, -.484, -.35, .423, .339, True)
-    k.box((-.484, -.351, .115), (.817, .28, .129), "sill")
-    shed(k, -.463, -.319, .81, .872, .737, .255, "coal")
-    tub(k, -.733, -.748, .119)
-    k.crate(.648, -.812, .048, .311, .211, .21)
-    pennant(k, .335, -.742, .721, .213, .292)
-
-
-def caster(k):
-    """Two roof lines meet above the pot-caster's orange street shade."""
-    bank(k, .201, .318, 1.213, .918, .986, "plaster")
-    hood(k, .211, .323, .971, 1.421, 1.196, .529, tile="coal")
-    bank(k, -.496, .064, .699, 1.321, 1.119, "brick", .428)
-    hood(k, -.482, .064, 1.111, .914, 1.554, .521, True, "slate", .043)
-    flue(k, -.49, .31, 1.153, 2., .237)
-    k.window(-.493, -.62, .789, .321, .202, "cut")
-    hearth(k, -.501, -.601, .622)
-    entry(k, .116, -.151, .408, .684)
-    oriel(k, -.833, .035, .727, .463, .31, True)
-    k.window(.546, -.151, .508, .241, .284)
-    canopy(k, .42, -.142, .823, .919, .56)
-    k.crate(.66, -.459, .047, .285, .317, .235)
-    k.pot(.667, -.459, .282, .129, .206, "clay")
-    k.pot(.454, -.668, .047, .147, .281, "sill")
-    k.pot(.759, -.791, .047, .095, .192, "clay")
-    pennant(k, -.038, -.727, .723, .215, .333)
-
-
-def master(k):
-    """Jettied master's lodging, enclosed gallery and double flues."""
-    bank(k, .014, .339, 1.571, .941, 1.326, "plaster", .726)
-    hood(k, .011, .321, 1.314, 1.848, 1.207, .613, tile="slate")
-    bank(k, -.486, -.141, .702, 1.041, 1.415, "plaster", .749)
-    hood(k, -.48, -.125, 1.404, .931, 1.381, .597, True, lean=.053)
-    flue(k, -.34, .31, 1.328, 2.24, .233)
-    flue(k, -.654, .364, 1.313, 2.059, .158, False)
-    k.window(-.494, -.69, .904, .334, .317)
-    k.window(-.493, -.685, .304, .295, .272, "cut")
-    k.window(.364, -.156, .921, .404, .316)
-    entry(k, .137, -.143, .419, .643)
-    oriel(k, -.837, -.206, 1.095, .41, .361, True)
-    oriel(k, -.784, .584, 1.002, .282, .263)
-    lamp(k, .816, -.727, .851)
-    lintel(k, .366, -.574, .86, .96, .821)
-    shed(k, .384, -.411, .857, 1.043, .653, .131, "coal")
-    k.box((.376, -.427, .094), (.863, .598, .12), "stone")
-    k.box((.168, -.811, .073), (.501, .181, .076), "sill")
-    k.crate(.631, -.36, .155, .24, .294, .192)
-    tub(k, .699, -.742, .161, ore="clay")
-    k.shrub(-.622, -.812, .048, .192, "straw")
-    pennant(k, -.113, -.76, 1.438, .24, .455)
-
-
 def passage(k, stage):
     """The ore carriers pass under a real vault, not a painted gate."""
     radius, head = .552, .747
@@ -353,7 +231,7 @@ def build(k, role, variant):
     if role == "market":
         exchange(k)
     elif role == "house":
-        {"tier1": collier, "": locksmith, "v2": grinder,
-         "v3": caster, "tier3": master}[variant](k)
+        import ironforge_lane
+        ironforge_lane.build(k, variant)
     else:
         town(k, ("dark", "feudal", "castle").index(variant))

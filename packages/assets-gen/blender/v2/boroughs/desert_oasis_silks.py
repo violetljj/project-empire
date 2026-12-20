@@ -57,6 +57,6 @@ def silk_shop(k):
         k.beam((-1.433,u,z),(-1.201,u,z),.147,.148,mat,True)
         k.beam((-1.441,u,z),(-1.417,u,z),.091,.094,'honey',True)
         k.beam((-1.445,u,z),(-1.432,u,z),.044,.047,'tar',True)
-    _jar(k,-.264,.164,.381,'jade')
-    _jar(k,-.044,.096,.239,'clay')
+    _jar(k,-.181,.155,.381,'jade')
+    _jar(k,.093,.096,.239,'clay')
     _jar(k,1.291,.136,.341,'turquoise')

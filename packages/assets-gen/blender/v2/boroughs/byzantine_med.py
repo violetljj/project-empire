@@ -3,7 +3,7 @@ drawn curtains and tiled shells over the reservoir city's crowded roofs.
 """
 from math import cos, sin, pi, tau
 
-from byzantine_med_water import apse, high_drum, residential_lane, shoulder
+from byzantine_med_water import apse, high_drum, shoulder
 
 
 def _turn(k, start, s, x, y):
@@ -110,75 +110,91 @@ def _hanging(k, x,y,z,w):
                  (x,y-.075,z-w*1.5)],'team')
 
 
-def _jewellers(k):
-    # A ceramic mosaic under the west arches. The panel is set behind the
-    # columns, its bright central stone repeated in the jeweller's open coffer.
-    for y in [.299, .972]:
-        k.box((-1.273,y,.696),(.043,.485,.641),'jade')
-        for s in [-1,1]:
-            k.box((-1.304,y+.224*s,.696),(.041,.041,.652),'gold')
-            k.box((-1.304,y,.696+s*.292),(.043,.461,.039),'gold')
-        for i,mat in enumerate(['porcelain','gold','turquoise','honey']):
-            w,h = .214-.046*i,.293-.063*i
-            x = -1.303-i*.006
-            k.panel([(x,y,.696+h),(x,y+w,.696),(x,y,.696-h),(x,y-w,.696)],mat)
-    for y in [-.985,-.202,.581]:
-        k.box((-1.312,y,.846),(.236,.22,.094),'chalk')
-        k.box((-1.312,y,.802),(.189,.188,.033),'gold')
-    for x in (-.563,.563,1.318):
-        k.box((x,-.985,.846),(.236,.22,.094),'chalk')
-        k.box((x,-.985,.802),(.189,.188,.033),'gold')
-    k.box((-1.316,.58,.447),(.178,.173,.827),'snow')
-    for i in range(5):
-        k.box((-1.319,-.827+.121*i,.253),(.053,.047,.352),'oak')
-    k.box((-1.319,-.577,.431),(.086,.749,.053),'cut')
-    k.shrub(-1.321,-.451,.421,.157,'herb')
-    k.shrub(-1.278,.269,1.596,.201,'rose')
-    k.shrub(-1.326,.321,1.415,.149,'herb')
-    k.box((-.941,-1.222,.219),(.471,.335,.267),'oak')
-    k.box((-.941,-1.222,.352),(.495,.341,.031),'gold')
-    k.box((-.941,-1.222,.369),(.451,.303,.027),'wine')
-    k.beam((-.941,-1.075,.357),(-.941,-.984,.632),.452,.042,'cut')
-    for i,gem in enumerate(['jade','gold','turquoise','gold','amber','jade']):
-        k.drum((-.953+.121*(i%3-1),-1.289+.116*(i//3),.38),.058,.039,.064,6,gem)
-
-
 def _market(k):
-    # A deep three-bay weighing hall with two open returns. A separate
-    # narrow loggia goes in front of the drum; the roofline climbs inwards.
-    _block(k,0,.719,.032,2.54,1.311,1.655)
-    k.door(0,.065,.048,.683,1.039)
-    k.arch((0,.014,1.066),.338,.085,.121,'chalk',8,.25)
-    _walk(k,[-1.318,-.563,.563,1.318],-.985,.048,.92,1.482,.093,.205)
-    _walk(k,[-1.288+i*.4293 for i in range(7)],-.927,1.531,1.751,1.987,.051,.148,True)
+    from byzantine_lane import bolt, fan
+    from meso_sun_stone import taper
+    from porphyry_courses import mosaic
+    from vault_balance import balance, bullion
+
+    # The covered money-changer's hall is offset from a low jeweller's
+    # court. Its outer gallery turns the corner to meet the back rooms.
+    taper(k,.018,.768,.032,2.446,1.151,1.397,'snow',.014,.198)
+    taper(k,.018,.768,.032,2.491,1.196,.179,'chalk',.008,.197)
+    taper(k,.018,.768,1.204,2.488,1.193,.093,'brick',.019,.205)
+    taper(k,.018,.768,1.379,2.535,1.24,.098,'lime',-.021,.209)
+    k.door(0,.191,.037,.586,.88)
+    fan(k,0,.177,.923,.299,.197)
     for s in (-1,1):
+        k.window(s*.798,.191,.488,.318,.353,'oxblood')
+    start = len(k.verts)
+    for x in [-.746,0,.746]:
+        k.window(x,0,.537,.298,.411,'oxblood')
+        fan(k,x,-.02,.963,.153,.122)
+    for i in range(start,len(k.verts)):
+        x,y,z = k.verts[i]
+        k.verts[i] = -x,1.351-y,z
+    # A tiled counting room and two shaded service windows face the alley.
+    k.roof((-.845,.724,1.467),.889,1.257,.308,'terra','oxblood',hip=.194,axis='y')
+    for x,y in [(-1.196,.736),(1.235,.837)]:
         start = len(k.verts)
-        _walk(k,[-.783,0,.783],0,.048,.92,1.482,.093,.205,columns=[0])
-        _turn(k,start,s,1.318*s,-.202)
-        k.window(s*.903,.06,.468,.392,.40,'oxblood')
-        _curtains(k,s*.94,-1.09,.92,.286,.312)
-        _block(k,s*1.06,.178,1.466,.515,1.878,1.934,'plaster')
-        k.arch((s*1.058,.136,1.918),.036,.245,1.914,'terra',9,.022)
-        for x in [.921,1.185]:
-            k.box((s*x,-.772,1.712),(.131,.051,.248),'shade')
-        k.box((s*.907,-.791,.057),(.612,1.331,.024),'wine')
-        k.box((s*.907,-.844,.074),(.511,1.108,.016),'honey')
-        k.box((s*.907,-.844,.086),(.442,1.047,.017),'oxblood')
-        k.box((s*1.055,.897,1.59),(.626,.916,.11),'brick')
-    _curtains(k,0,-1.107,.92,.47,.438)
-    _jewellers(k)
-    k.drum((0,.117,1.627),.838,.828,.369,16,'chalk')
-    _cupola(k,0,.117,1.976,.929,.589)
-    _hanging(k,-1.318,-1.138,1.597,.252)
-    for x,y,h,mat in [(-.971,-.591,.366,'clay'),(-.751,-.83,.304,'turquoise'),
-                      (-1.235,-.75,.541,'clay'),(.586,-1.142,.299,'jade')]:
-        k.pot(x,y,.095,h*.39,h,mat)
-    k.crate(.947,-.748,.091,.572,.379,.348)
-    for i,mat in enumerate(['clay','gold','jade']):
-        k.pot(.742+i*.192,-.791,.438,.101,.204+.093*(i%2),mat)
-    k.shrub(-1.166,-.86,1.578,.31,'herb')
-    k.shrub(-1.311,-.522,1.298,.186,'herb')
-    k.shrub(1.12,-.588,1.433,.27,'rose')
+        k.window(0,0,.449,.318,.412,'oxblood')
+        _turn(k,start,-1 if x < 0 else 1,x,y)
+    _walk(k,[-.483,.422,1.263],-.922,.037,.883,1.343,.081,.164)
+    start = len(k.verts)
+    _walk(k,[-.693,0,.693],0,.037,.883,1.343,.081,.164,columns=[0,.693])
+    _turn(k,start,1,1.263,-.229)
+    taper(k,.398,-.268,1.371,2.001,1.639,.108,'fossil',-.018,.104)
+    _walk(k,[-.48,.083,.682,1.265],-.895,1.473,1.687,1.982,.053,.113,True)
+    start = len(k.verts)
+    _walk(k,[-.71,0,.71],0,1.473,1.687,1.982,.053,.113,True,columns=[0,.71])
+    _turn(k,start,1,1.265,-.185)
+    k.box((.391,-.888,2.041),(1.954,.266,.071),'terra')
+    k.box((1.265,-.134,2.042),(.261,1.537,.074),'terra')
+    k.box((-.489,-.262,2.028),(.164,1.372,.077),'terra')
+    k.box((-.489,.346,1.737),(.113,.119,.542),'chalk')
+    _lantern(k,.336,.139,1.451,.851,.555,12)
+    _cupola(k,.336,.139,1.986,.952,.62,flutes=10)
+    # Balance hung clear of the goods and of the entrance. Small tilted
+    # scales and cast ingots, not a second row of closed stalls.
+    k.beam((.477,-.868,1.361),(.477,-1.206,1.267),.073,.114,'tar')
+    # The cloth seller stands beside, not behind, the pans at (.954, -1.145).
+    balance(k,.477,-1.236,1.097,angle=0.,arm=.211,depth=.524,r=.085)
+    k.box((.444,-1.237,.228),(.596,.346,.377),'oak')
+    k.box((.444,-1.237,.418),(.649,.376,.062),'cut')
+    for j in range(3):
+        bullion(k,.258+j*.182,-1.342,.451,.133)
+    k.box((.444,-1.421,.266),(.539,.035,.169),'porphyry')
+    k.box((.954,-1.158,.061),(.365,.36,.068),'chalk')
+    mosaic(k,-.017,-.59,.039,.342,petals=8)
+    for x,y in [(1.104,-.244),(.779,-.338)]:
+        k.pot(x,y,.037,.154,.457,'clay')
+    # A lower vault over the jeweller's court. Its two returns are open to air;
+    # the terrace above is used for drying silks from the eastern stalls.
+    _walk(k,[-1.306,-.731],-.652,.037,.667,1.001,.073,.148)
+    start = len(k.verts)
+    _walk(k,[-.459,.459],0,.037,.667,1.001,.073,.148,columns=[-.459])
+    _turn(k,start,-1,-1.306,-.193)
+    taper(k,-.964,-.137,1.037,.969,1.293,.101,'chalk',-.016,.073)
+    taper(k,-.964,-.137,1.127,.976,1.311,.061,'terra',.015,.07)
+    for x in (-1.327,-.598):
+        k.box((x,-.255,1.289),(.081,.816,.216),'fossil')
+        k.box((x,-.668,1.289),(.126,.117,.267),'brick')
+    k.box((-.94,-.696,1.389),(.806,.072,.058),'oak')
+    bolt(k,-1.063,-.739,1.425,.231,.391,'purple')
+    bolt(k,-.761,-.739,1.425,.184,.304,'linen')
+    k.box((-.217,-1.102,1.473),(.439,.096,.066),'gold')
+    bolt(k,-.217,-1.156,1.511,.315,.434,'team')
+    k.shrub(-1.29,.011,1.351,.203,'herb')
+    k.shrub(-1.239,-.322,1.351,.255,'rose')
+    k.shrub(-1.273,-.469,1.257,.149,'leaf')
+    k.box((-.932,-.864,.235),(.562,.45,.392),'oak')
+    k.box((-.932,-.864,.411),(.611,.486,.058),'gold')
+    k.box((-.932,-.864,.448),(.569,.436,.036),'wine')
+    k.beam((-.932,-.657,.416),(-.932,-.512,.712),.554,.042,'cut')
+    for i,gem in enumerate(['jade','gold','turquoise','gold','amber','jade']):
+        k.drum((-.931+.144*(i%3-1),-.957+.164*(i//3),.466),.075,.046,.083,6,gem)
+    k.pot(-1.276,-1.086,.037,.173,.438,'turquoise')
+    k.pot(-1.129,-1.266,.037,.107,.316,'clay')
 
 
 def _hip(k,x,y,z,w,d,h,axis='x'):
@@ -214,18 +230,6 @@ def _side(k,x,y,z,w=.267,h=.313):
     _turn(k,first,-1,x,y)
 
 
-def _vine(k,x,y,z,w,d):
-    for s in [-1,1]:
-        k.box((x+s*w*.455,y-.421*d,z*.51),(.059,.063,z-.049),'oak')
-        k.box((x,y+s*d*.411,z-.021),(w,.067,.073),'cut')
-    for i in range(5):
-        k.box((x+w*.212*(i-2),y,z+.022),(.047,d,.053),'oak')
-    for j in range(5):
-        u = x+w*(.177*j-.352)
-        k.shrub(u,y+.115*cos(3*j),z+.04,.143+.019*(j%3),'herb' if j%3 else 'blossom')
-    k.beam((x-.45*w,y-.41*d,.057),(x-.422*w,y-.36*d,z+.065),.03,.031,'leaf')
-
-
 def _olive(k,x,y,r=.155):
     k.pot(x,y,.048,r,.292,'jade')
     k.beam((x,y,.284),(x-.049,y,.751),.052,.041,'oak')
@@ -235,102 +239,6 @@ def _olive(k,x,y,r=.155):
         k.drum((u,v,h-.101),.01,r*.604,.11,5,'leaf')
         k.drum((u,v,h+.009),r*.604,r*.297,.125,5,'sage' if i%2 else 'turf')
     k.drum((x-.039,y,.727),r*.71,.031,.163,7,'sage')
-
-
-def _house(k,v):
-    residential_lane(k,v)
-    if v=='tier1':
-        # The wine press shares one wall with a vine-covered family kitchen.
-        _block(k,-.114,.205,.032,1.271,1.153,1.013)
-        _hip(k,-.114,.206,1.013,1.479,1.316,.431)
-        _block(k,.641,.062,.032,.448,1.076,.781,'plaster')
-        k.arch((.656,.061,.773),.032,.238,1.271,'terra',8,.013)
-        k.door(-.049,-.374,.048,.426,.692)
-        k.window(-.528,-.386,.394,.244,.291)
-        k.window(.659,-.485,.32,.196,.25)
-        for y in [.021,.522]:
-            _side(k,-.754,y,.437)
-        _vine(k,-.176,-.622,.867,1.28,.55)
-        _hanging(k,-.645,-.889,.882,.218)
-        for x,y,r in [(.421,-.583,.124),(.671,-.753,.17),(-.557,-.654,.124)]:
-            k.pot(x,y,.048,r,r*2.49)
-    elif not v:
-        # Two distinct entrances: direct to the workshop and by stair to the
-        # upper residence over it. The stair follows the west edge of the plot.
-        _block(k,-.162,.436,.032,1.269,.781,1.437)
-        _hip(k,-.162,.423,1.431,1.479,.967,.364)
-        _block(k,.593,.093,.032,.543,1.329,.913,'plaster')
-        _hip(k,.592,.093,.912,.706,1.528,.324,'y')
-        k.door(.02,.043,.048,.431,.806)
-        k.door(-.546,.045,.714,.302,.501)
-        k.window(.593,-.582,.316,.248,.325)
-        k.window(.024,.045,1.017,.251,.214)
-        _side(k,-.804,.439,.796)
-        for i in range(7):
-            k.box((-.581,-.803+i*.134,.094+.047*i),(.448,.143,.114+.094*i),'chalk')
-        k.beam((-.792,-.874,.225),(-.792,.055,.893),.103,.139,'snow')
-        k.cloth((.016,-.232,.962),.741,.612,.168,.049,'wine','honey')
-        for s in [-1,1]:
-            k.box((.016+s*.322,-.539,.43),(.041,.044,.76),'oak')
-        _hanging(k,.221,-.572,.785,.213)
-        _olive(k,.614,-.782)
-        k.pot(-.28,-.712,.048,.095,.185,'clay')
-    elif v=='v2':
-        # Potters' row: low transverse gallery under a pair of terra-cotta shells.
-        _block(k,.287,.314,.032,1.024,1.068,1.227)
-        k.arch((.295,.317,1.219),.023,.562,1.249,'terra',10,.011)
-        _block(k,-.484,.279,.032,.668,.813,1.029,'plaster')
-        k.arch((-.525,.03,1.019),.029,.352,1.518,'terra',9,.036)
-        k.door(.079,-.228,.048,.415,.812)
-        k.window(.572,-.226,.481,.309,.429)
-        k.window(-.529,-.129,.469,.248,.278)
-        _side(k,-.816,.288,.437)
-        _walk(k,[-.834,-.234],-.646,.044,.688,1.009,.071,.121)
-        k.box((-.529,-.673,.196),(.438,.317,.282),'oak')
-        k.box((-.529,-.687,.344),(.514,.363,.044),'cut')
-        for i,m in enumerate(['jade','clay','amber']):
-            k.pot(-.697+i*.162,-.715,.366,.087,.162+.062*(i%2),m)
-        k.pot(.617,-.653,.048,.189,.457)
-        k.pot(.373,-.733,.048,.096,.237,'copper')
-        _hanging(k,.525,-.36,1.219,.286)
-        for i in [-1,1]:
-            k.box((.303+i*.418,-.31,1.189),(.058,.246,.076),'oak')
-        k.shrub(-.206,-.218,1.119,.203,'rose')
-    elif v=='v3':
-        _block(k,-.538,.234,.032,.619,1.109,1.491,'plaster')
-        _hip(k,-.538,.248,1.491,.798,1.334,.421,'y')
-        _block(k,.347,.371,.032,1.036,.843,1.056)
-        _hip(k,.348,.363,1.056,1.169,1.039,.325)
-        _side(k,-.852,.026,.482,.216,.323)
-        _side(k,-.852,.501,.92,.269,.339)
-        k.door(.058,-.057,.048,.338,.715)
-        k.window(-.547,-.326,.787,.315,.389)
-        k.window(.656,-.056,.424,.257,.318)
-        _vine(k,.369,-.398,.941,1.061,.764)
-        _hanging(k,.732,-.765,.912,.22)
-        k.drum((.541,-.434,.049),.235,.251,.221,9,'clay')
-        k.drum((.541,-.434,.269),.218,.218,.012,9,'wine')
-        _olive(k,-.684,-.71)
-        k.crate(-.327,-.569,.048,.232,.208,.242)
-    else:
-        # A merchant's vestibule between the tiled side returns, and a raised
-        # receiving room whose drum peers over the roofs.
-        _block(k,-.015,.394,.032,1.515,.841,1.338)
-        _lantern(k,-.061,.314,1.307,.495,.258,10)
-        _cupola(k,-.061,.314,1.561,.538,.421,'terra',8)
-        for s in [-1,1]:
-            _block(k,s*.674,-.074,.032,.344,1.016,.985,'plaster')
-            _hip(k,s*.674,-.077,.983,.508,1.252,.269,'y')
-            k.window(s*.672,-.592,.373,.178,.277)
-        k.door(0,-.038,.048,.447,.838)
-        _side(k,-.855,-.056,.429)
-        _walk(k,[-.471,.471],-.639,.048,.782,1.242,.087,.174)
-        _curtains(k,0,-.669,.782,.384,.332)
-        _hanging(k,.636,-.708,1.006,.235)
-        _olive(k,-.686,-.802,.124)
-        k.shrub(-.34,-.541,1.256,.212,'herb')
-        k.box((0,-.311,1.229),(.976,.657,.118),'chalk')
-        k.box((0,-.331,1.31),(.914,.637,.058),'terra')
 
 
 def _bastion(k,s,rank):
@@ -408,6 +316,7 @@ def build(k,role,variant):
     if role=='market':
         _market(k)
     elif role=='house':
-        _house(k,variant)
+        from byzantine_lane import house
+        house(k,variant)
     else:
         _hall(k,variant)

@@ -3,37 +3,15 @@ from math import cos, sin, tau
 
 from meso_sun_gardens import cascade, tuft
 from meso_sun_masons import cornice, staircase as stairs, talud
-from meso_sun_reeds import blind, canopy, grain_cap, hearth, palapa
+from meso_sun_lane import casa, hanging, palm
+from meso_sun_reeds import blind, canopy, grain_cap, hearth
 from meso_sun_stone import agave, banner, basket, coping, pier, taper
 
 
-def _landing(k, top=.192, width=1.8):
+def _landing(k, top=.192, width=1.8, entry=0.):
     talud(k, 0, .095, .032, width, 1.568, top-.081, .025, bands=1, pitch=.34)
     taper(k, 0, .095, top-.049, width-.019, 1.546, .049, 'chalk', .002, .046)
-    stairs(k, 0, -.953, .044, .427, .282, top-.044, 3, .069)
-
-
-def _room(k, x, y, z, w, d, h, paint='jade', face='plaster'):
-    taper(k, x, y, z, w, d, .137, 'stone', .018, .069)
-    # The walls return to either side of a pair of actual slits. The clay
-    # core stops behind the shutters. Light strikes the cheek of each jamb.
-    sill = z+h*.48
-    head = z+h-.16
-    taper(k, x, y, z+.135, w-.033, d-.033, .48*h-.135, face, .009, .038)
-    taper(k, x, y, head, w-.051, d-.051, .052, face, .004, .032)
-    k.box((x, y, (sill+head)*.5), (w-.257, d-.055, head-sill), 'shade')
-    for sign in (-1, 1):
-        dy = y+sign*.337*d
-        taper(k, x, dy, sill, w-.051, .326*d-.051, head-sill, face, .001, .023)
-        # Close the front and back above the sill without a seam.
-        k.box((x, dy-sign*.041, (sill+head)*.5), (w-.157, .326*d, head-sill), face)
-        a = x+sign*(w/2-.073)
-        k.box((a,y,(sill+head)*.5), (.094, .058, head-sill), 'oak')
-        k.box((a,y,head), (.159, .398*d, .054), 'cut')
-        taper(k, a, y, sill-.032, .173, .431*d, .056, 'sill', -.009, .021)
-        for j in (-1, 1):
-            taper(k, a, y+j*(d*.5-.085), z+.046, .151, .156, .159, 'quarry', .017, .03)
-    cornice(k, x, y, z+h-.109, w+.051, d+.051, .109, 'chalk', 'stone', paint)
+    stairs(k, entry, -.953, .044, .427, .282, top-.044, 3, .069)
 
 
 def _porch(k, x, y, z, w, h, mat='oak'):
@@ -48,15 +26,14 @@ def _porch(k, x, y, z, w, h, mat='oak'):
 
 
 def _cookhouse(k):
-    _landing(k, .161, 1.666)
-    _room(k, -.028, .259, .161, 1.406, 1.081, .705, 'oxblood', 'sand')
-    k.door(.006, -.261, .161, .33, .481)
+    _landing(k, .161, 1.666, .006)
+    casa(k, -.028, .261, .161, 1.431, 1.098, .706, .006, .361)
     blind(k, -.43, -.264, .393, .225, .183)
-    _porch(k, -.002, -.546, .161, 1.523, .663)
-    palapa(k, -.019, .046, .868, 1.785, 1.629, .582, .769)
-    banner(k, -.691, -.596, .828, .207, .316)
-    for x in [-.762, -.387, .002, .391, .76]:
-        k.box((x, -.526, .842), (.066, .568, .072), 'cut')
+    _porch(k, -.002, -.412, .161, 1.397, .643)
+    palm(k, -.019, .068, .867, 1.873, 1.574, .576, .876)
+    banner(k, -.679, -.459, .803, .207, .316)
+    for x in [-.643, -.342, .012, .352, .631]:
+        k.box((x, -.372, .832), (.066, .385, .069), 'cut')
     # The smoke curls up through a louvred break in the thatch.
     for x in [.102, .296]:
         k.box((x, .043, 1.523), (.069, .154, .126), 'clay')
@@ -70,9 +47,21 @@ def _cookhouse(k):
         k.drum((x, y, .418), .071, .062, .015, 7, 'straw')
     k.pot(.69, -.827, .046, .111, .196, 'sand')
     basket(k, -.444, -.508, .161, .155)
-    for i in range(5):
-        k.beam((-.88+.098*(i % 2), -.881, .089+.073*(i//2)),
-               (-.468, -.858+.113*(i % 2), .09+.073*(i//2)), .075, .066, 'cut' if i % 2 else 'oak')
+    for i in range(6):
+        base = -.829+.103*(i%3)+.025*(i//3)
+        end = (base+.137, -.902+.023*sin(i*31), .102+.088*(i//3))
+        k.beam((base, -.673, .201+.091*(i//3)),end,.089,.081,'oak',bevel=True)
+        k.beam(end,(end[0]+.008,end[1]-.013,end[2]-.006),.081,.071,'cut')
+    # A slatted drying rack in the warm pocket under the eastern hip.
+    for a in (.713,.823):
+        k.beam((a,.414,.042),(a,.414,.381),.047,.057,'oak')
+        k.beam((a,-.11,.161),(a,.444,.402),.054,.046,'oak')
+    for j in range(6):
+        y = -.037+j*.087
+        k.box((.761,y,.217+.039*j),(.211,.065,.026),'reed')
+    for i in range(4):
+        k.beam((.713,.019+i*.096,.278+i*.043),(.84,.048+i*.096,.287+i*.043),
+               .052,.042,'spice' if i%2 else 'madder')
     agave(k, .776, .666, .163, .183)
     tuft(k, -.798, .488, .153, .18, 'straw')
     k.pot(-.826, .138, .161, .116, .213, 'clay')
@@ -80,78 +69,87 @@ def _cookhouse(k):
 
 
 def _potter(k):
-    _landing(k)
-    _room(k, -.314, .328, .192, 1.031, 1.014, .915, 'oxblood')
-    k.door(-.064, -.158, .192, .325, .566)
-    blind(k, -.549, -.16, .387, .267, .214)
+    _landing(k, entry=-.064)
+    casa(k, -.325, .34, .192, 1.057, .997, .824, -.064, .309)
+    palm(k, -.342, .303, 1.016, 1.204, 1.213, .46, .47)
+    blind(k, -.569, -.133, .395, .233, .204)
     _porch(k, -.227, -.569, .192, 1.07, .562)
-    canopy(k, -.217, -.432, 1.017, 1.316, .62, .182, edge='honey')
-    k.beam((-.899,-.741,.778),(.456,-.741,.778),.044,.047,'cut',bevel=True)
-    for u in [-.763, .309]:
-        k.beam((u, -.154, .963), (u, -.425, .843), .042, .043, 'cut')
-        k.beam((u, -.425, .843), (u, -.738, .785), .042, .043, 'cut')
-        k.box((u, -.569, .791), (.06, .063, .064), 'oak')
-    banner(k, -.759, -.613, .753, .208, .313)
+    canopy(k, -.263, -.405, 1.015, 1.278, .631, .184, edge='linen')
+    k.beam((-.928,-.716,.769),(.402,-.716,.769),.044,.047,'cut',bevel=True)
+    for u in (-.763,.309):
+        k.beam((u,-.127,.894),(u,-.569,.734),.038,.044,'cut')
+        k.beam((u,-.554,.768),(u,-.725,.777),.048,.048,'oak')
+    banner(k, -.756, -.608, .758, .202, .304)
+    # The smoke socket is fixed at the kiln mouth. Stock curves around its
+    # apron instead of piling up on a second floor.
     hearth(k, .547, .307, .192, .357, 1.48)
-    # Air dry the pots on the roof; the best vessels are for sale under the shade.
-    coping(k, -.289, .799, 1.107, 1.087, .104, .116, 5)
-    k.box((-.796, .335, 1.155), (.114, .859, .098), 'lime')
-    for i, mat in enumerate(['clay', 'sand', 'terra', 'clay']):
-        k.pot(-.597+.219*i, .508+.035*sin(i*6), 1.107, .112-.011*(i % 2), .21+.038*cos(i), mat)
-    k.pot(-.392, .151, 1.107, .142, .224, 'sand')
+    for y in (-.63, -.408):
+        for u in (.438, .774):
+            k.beam((u,y,.191),(u+.022,y+.025,.433),.055,.051,'oak')
+        k.beam((.366,y,.345),(.858,y,.345),.036,.033,'cut')
     for i in range(3):
-        k.drum((-.058, .113, 1.107+i*.041), .081, .134, .045, 8, ('clay','sand','clay')[i])
-    k.drum((-.058, .113, 1.235), .114, .114, .004, 8, 'loam')
-    k.box((.575, -.518, .286), (.501, .224, .191), 'oak')
+        k.box((.611,-.647+.122*i,.42),(.524,.116,.043),'cut' if i else 'oak')
+    k.pot(.716, -.466, .442, .124, .259, 'jade')
+    k.pot(.466, -.48, .442, .095, .213, 'clay')
     for i in range(3):
-        k.pot(.41+.164*i, -.509, .382, .08, .151+.03*(i % 2), ('jade', 'clay', 'jade')[i])
-    k.pot(-.518, -.557, .192, .144, .286, 'jade')
-    k.pot(-.441, -.77, .047, .111, .192)
-    agave(k, -.862, .014, .132, .128)
+        k.drum((.612, -.639, .442+.043*i), .082, .128, .047, 8, ('clay','sand','clay')[i])
+    k.drum((.612, -.639, .575), .109, .109, .004, 8, 'loam')
+    k.pot(-.524, -.422, .192, .159, .316, 'jade')
+    k.pot(-.408, -.588, .192, .114, .205, 'sand')
+    k.pot(-.522, -.791, .045, .122, .227)
+    agave(k, -.84, .003, .132, .148)
     tuft(k, .799, .728, .192, .178, 'rose')
 
 
 def _dyer(k):
-    _landing(k)
-    _room(k, .318, .176, .192, 1.049, 1.277, .776, 'jade')
-    k.door(.108, -.444, .192, .284, .525)
-    k.window(.573, -.447, .393, .205, .218)
-    _room(k, .397, .366, .968, .797, .895, .625, 'oxblood', 'sand')
-    k.window(.381, -.062, 1.12, .343, .234)
-    palapa(k, .374, .309, 1.594, 1.038, 1.181, .421, .365)
-    # Beam rack at right angles to the loom. Textiles hang free on both sides.
-    for y in [-.438, .628]:
-        _porch(k, -.544, y, .192, .602, 1.105)
-    for x in [-.845, -.544, -.244]:
-        k.box((x, .097, 1.362), (.057, 1.33, .079), 'cut')
-    for x, y, w, h, mat in [
-        (-.697, -.461, .283, .726, 'indigo'), (-.392, -.457, .24, .51, 'honey'),
-        (-.538, .641, .543, .585, 'wine')
+    _landing(k, entry=.108)
+    # A raised loft straddles the washing porch. The door and plaster are
+    # well back in its shade; the two baths catch the light at the street.
+    casa(k, .314,.454,.192,1.087,.784,.792,.108,.316,'jade')
+    _porch(k,.343,-.321,.192,.898,.733)
+    for u in (-.109,.334,.79):
+        k.beam((u,-.417,.943),(u,.26,.943),.076,.086,'oak')
+    taper(k,.318,.247,.973,1.132,1.198,.063,'cut',.018,.185)
+    casa(k,.337,.267,1.036,.979,1.076,.655,.345,.351,window=True)
+    palm(k,.334,.262,1.687,1.286,1.268,.426,.558,along=True)
+    banner(k, .762,-.391,.962,.203,.371)
+    # Three separately dyed lengths roll off the edge of a lean-to. Their
+    # other ends are pegged to the raised side beam of the house.
+    for y in (-.448,.616):
+        _porch(k,-.552,y,.192,.574,1.008)
+    for x in (-.843,-.561,-.266):
+        k.beam((x,-.536,1.221),(x,.683,1.414),.047,.057,'cut')
+        k.beam((x,.601,1.168),(x,.624,1.433),.044,.046,'oak')
+    for y in (-.501,.657):
+        h = 1.246 if y < 0 else 1.438
+        k.box((-.543,y,h),(.764,.057,.061),'cut')
+    for x,mat,edge,length in [
+        (-.788,'turquoise','honey',.725),
+        (-.536,'madder','linen',.886),
+        (-.295,'indigo','honey',.548),
     ]:
-        banner(k, x, y, 1.317, w, h, mat)
-    banner(k, .747, -.512, .915, .213, .304)
-    for i, mat in enumerate(['smoke', 'madder', 'linen']):
-        k.cloth((-.558+.021*i, .482-.316*i, 1.425), .593, .291, .023, .061, mat, mat)
-    for x, y, mat in [(-.58, .229, 'wine'), (-.564, -.19, 'indigo'), (.527, -.652, 'turquoise')]:
-        k.drum((x, y, .192), .128, .165, .214, 9, 'clay')
-        k.drum((x, y, .407), .126, .132, .009, 9, mat)
-    tuft(k, -.714, -.766, .051, .178, 'herb')
-    tuft(k, .75, -.724, .051, .154, 'blossom')
-    # Warp stretched along the street-facing return of the drying frame.
-    for i in range(11):
-        y = -.265+i*.067
-        k.beam((-.855, y, .51), (-.836, y, 1.356), .022, .019,
-               'linen' if i % 4 else 'madder')
-    for z in [.495, .735, 1.166]:
-        k.box((-.852, .064, z), (.058, 1.088, .05), 'cut')
-    tuft(k, .037, -.294, .971, .136, 'herb')
-    cascade(k,-.035,-.478,.978,.122)
+        k.cloth((x,.082,1.474),.241,1.161,.184,.076,mat,edge)
+        hanging(k,x,-.526,1.288,.236,length,mat,edge)
+    for x,y,mat in [(-.58,.206,'wine'),(-.564,-.178,'indigo'),(.488,-.507,'turquoise')]:
+        k.drum((x,y,.192),.112,.16,.204,10,'terra')
+        k.drum((x,y,.391),.17,.172,.04,10,'potsherd')
+        k.drum((x,y,.43),.139,.142,.006,10,mat)
+        k.beam((x-.114,y+.104,.671),(x+.067,y-.073,.421),.025,.034,'cut')
+    k.pot(.771,-.547,.192,.093,.218,'sand')
+    tuft(k,-.714,-.766,.051,.178,'herb')
+    tuft(k,.75,-.744,.051,.154,'blossom')
+    for i in range(9):
+        y = -.242+i*.084
+        k.beam((-.859,y,.526),(-.836,y,1.303+.158*y),.022,.019,
+               'linen' if i%4 else 'madder')
+    for z in (.495,.735):
+        k.box((-.852,.064,z),(.058,1.088,.05),'cut')
 
 
 def _grainhouse(k):
-    _landing(k, .215)
-    _room(k, -.404, .143, .215, .822, 1.201, .728, 'jade', 'sand')
-    k.door(-.264, -.434, .215, .294, .483)
+    _landing(k, .215, entry=-.264)
+    casa(k,-.432,.159,.215,.884,1.143,.736,-.264,.282,'jade')
+    palm(k,-.494,.117,.952,1.512,.932,.569,.758,along=True)
     # Slatted round granary; stones keep the raised floor dry in the rainy season.
     x, y = .361, .301
     for i in range(6):
@@ -176,18 +174,19 @@ def _grainhouse(k):
         for s in [-1, 1]:
             k.box((x+s*.122, -.511+.094*i, .274+i*.116), (.029, .051, .055), 'reed')
     banner(k, -.659, -.504, .911, .224, .342)
-    cascade(k,-.791,-.459,.943,.136)
-    coping(k, -.435, .682, .943, .761, .115, .126, 3)
-    taper(k, -.78, .133, .943, .122, 1.135, .121, 'stone', .017)
-    # A little tied shade keeps the ears dry without enclosing the drying slab.
-    for u in (-.769,-.218):
-        k.beam((u,.636,.946),(u,.543,1.527),.047,.061,'oak')
-        k.beam((u,.591,1.314),(u,.104,1.294),.033,.039,'cut')
-        k.beam((u,.54,1.528),(u,.116,1.299),.031,.037,'oak')
-    canopy(k, -.491, .319, 1.523, .725, .516, .183, 'reed', 'madder', widths=3)
-    basket(k, -.515, .299, .943, .169)
-    basket(k, -.47, -.122, .943, .148, 'spice')
-    k.pot(.71, -.436, .215, .146, .239, 'sand')
+    # Pegs beneath the deep side eave carry braided bundles of ripe maize.
+    for y in (-.271,.623):
+        k.beam((-.892,y,.183),(-.896,y,.944),.051,.061,'oak')
+    k.beam((-.904,-.361,.83),(-.904,.718,.83),.049,.055,'cut')
+    for j in range(5):
+        y = -.183+j*.147
+        top = .732+.039*cos(8*j)
+        k.beam((-.91,y,.846),(-.913,y,top),.022,.027,'reed')
+        for i in (-1,0,1):
+            u,v = -.922-.026*(i==0), y+.037*i
+            k.drum((u,v,top-.19),.014,.039,.125,5,'spice' if i==0 else 'straw')
+            k.drum((u,v,top-.065),.039,.018,.073,5,'cut')
+    basket(k,.727,-.474,.215,.159,'spice')
     k.pot(.771, -.194, .215, .083, .203, 'clay')
     tuft(k, .702, -.772, .051, .174, 'straw')
     agave(k, -.693, -.631, .215, .182)
@@ -199,17 +198,17 @@ def _grainhouse(k):
 
 
 def _jade_carver(k):
-    _landing(k, .237)
-    _room(k, -.047, .497, .237, 1.574, .702, .806, 'sill', 'chalk')
-    k.door(-.046, .171, .237, .356, .556)
+    _landing(k, .237, entry=-.046)
+    casa(k,-.047,.497,.237,1.574,.702,.806,-.046,.356,'sill','chalk')
     for x in [-.733, -.244, .685]:
         pier(k, x, -.464, .237, .72, .124)
     taper(k, -.018, -.146, .953, 1.672, .907, .093, 'fossil', .006)
     k.beam((-.845, -.566, .95), (.801, -.566, .95), .137, .081, 'oak', bevel=True)
     coping(k, -.024, -.57, .997, 1.709, .128, .076, 7)
-    _room(k, -.301, .303, 1.043, .985, .992, .752, 'turquoise', 'lime')
-    k.window(-.283, -.174, 1.239, .428, .29)
-    # Freestanding stepped roof comb, pierced below the jade lintel.
+    casa(k,-.301,.364,1.043,.985,.859,.752,-.283,.428,'turquoise','plaster',window=True)
+    # The artisan punches a deep slot in the facade for a gallery. The
+    # jade comb is a screen above the flat garden, not a second stone box.
+    taper(k,-.301,.353,1.793,1.082,.979,.058,'plaster',.017,.158)
     for x in [-.613, .016]:
         taper(k, x, .449, 1.795, .296, .29, .192, 'lime', .051)
         k.box((x, .449, 2.029), (.157, .169, .097), 'jade')
@@ -228,27 +227,50 @@ def _jade_carver(k):
         k.box((-.827, y, 1.275), (.065, .124, .184), 'sill')
         k.box((-.857, y, 1.362), (.049, .142, .057), 'jade')
     # Frayed cloth protects the master carver from the low afternoon sun.
-    canopy(k, -.312, -.31, 1.707, .994, .402, .136, 'smoke', 'linen', widths=4)
-    for u in (-.713, .079):
-        k.beam((u,-.131,1.392),(u,-.494,1.512),.035,.038,'cut')
-        k.beam((u,-.131,1.664),(u,-.494,1.512),.035,.038,'oak')
-    k.beam((-.835,-.489,1.51),(.207,-.489,1.51),.042,.043,'oak')
-    coping(k, -.29, -.179, 1.795, .92, .11, .108, 4)
-    tuft(k, -.577, .024, 1.799, .147, 'blossom')
-    stairs(k, .458, -.39, 1.043, .348, .881, .322, 5, .061)
+    canopy(k,-.312,-.274,1.747,1.103,.557,.174,'turquoise','linen',widths=4)
+    for u in (-.786,.147):
+        k.beam((u,.074,1.311),(u,-.542,1.512),.038,.039,'cut')
+        k.beam((u,.074,1.609),(u,-.542,1.49),.038,.038,'oak')
+    k.beam((-.876,-.542,1.514),(.242,-.542,1.514),.042,.043,'oak')
+    coping(k,-.29,-.073,1.851,.893,.115,.083,4)
+    tuft(k,-.577,.074,1.853,.162,'blossom')
+    cascade(k,-.622,-.127,1.911,.132)
+    # A wood stair floats above the sales arcade. The stone landing behind
+    # it is a garden, not a second square room.
+    for x in (.31,.641):
+        k.beam((x,-.434,1.054),(x,.527,1.334),.059,.069,'oak')
+        k.beam((x,-.404,1.054),(x,-.394,1.234),.046,.057,'oak')
+        k.beam((x,.436,1.297),(x,.436,1.554),.046,.048,'oak')
+        k.beam((x,-.427,1.24),(x,.485,1.568),.045,.046,'cut')
+    for j in range(6):
+        k.box((.475,-.33+j*.148,1.099+j*.05),(.402,.159,.042),'cut' if j%3 else 'oak')
     taper(k, .47, .625, 1.043, .58, .301, .321, 'lime', .023)
     agave(k, .458, .592, 1.365, .198)
     tuft(k, -.619, -.358, 1.042, .182, 'straw')
     cascade(k, -.676, -.642, 1.047, .158)
     banner(k, .683, -.634, 1.057, .215, .391)
     # Unfinished greenstone tablets lie beside the trimming bench.
-    k.box((-.514, -.187, .383), (.41, .299, .291), 'sill')
+    for u in (-.682,-.363):
+        k.beam((u,-.354,.234),(u,-.088,.479),.062,.061,'oak')
+        k.beam((u,-.082,.234),(u,-.362,.479),.059,.059,'cut')
+    k.box((-.514,-.208,.494),(.44,.36,.063),'sill')
     for i in range(3):
         taper(k, -.526, -.172+.021*i, .526+i*.069, .345-.034*i, .279, .07, 'jade', .012)
+    # A sample hangs from the lintel beside two polished beads. A disk of
+    # dark volcanic glass makes their true silhouettes legible at the curb.
+    k.beam((.247,-.531,.916),(.571,-.531,.916),.032,.031,'cut')
+    for i in range(3):
+        a,b = .283+.119*i,.706-.095*(i%2)
+        k.beam((a,-.531,.923),(a,-.531,b),.013,.013,'gold')
+        edge = [(a+.069*cos(t*tau/8),-.531,b+.069*sin(t*tau/8)) for t in range(8)]
+        k.extrude(edge,(0.,-.031,0.),'turquoise' if i!=1 else 'obsidian')
+        k.extrude([(a,-.565,b-.04),(a+.034,-.565,b),(a,-.565,b+.04),(a-.034,-.565,b)],
+                  (0.,-.012,0.),'gold')
     k.pot(.472, -.324, .237, .13, .243, 'turquoise')
     k.pot(.348, -.519, .237, .075, .114, 'sand')
     for j in range(3):
-        k.box((.272, -.785-.052*j, .076), (.193, .051, .057), 'stone')
+        a = .36+.134*j
+        k.drum((a,-.826,.043),.072,.066,.043+.034*(j%2),7,'jade')
     tuft(k, -.655, -.769, .051, .191, 'blossom')
 
 
