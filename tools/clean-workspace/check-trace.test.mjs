@@ -3,9 +3,17 @@ import { link, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import test from 'node:test';
+import { LEASE_ENV } from '../job-lock/queue.mjs';
 import { beginCheckTrace, retainedCheckFamilies } from './check-trace.mjs';
 
 test('test and Clippy retain the latest complete graph per worktree and requested package', async t => {
+  // This fixture has its own target and queue. A real parallel Cargo job may
+  // be publishing in the checkout, which must not defer this fixture's reads.
+  const lease = process.env[LEASE_ENV];
+  if (lease !== undefined) {
+    delete process.env[LEASE_ENV];
+    t.after(() => { process.env[LEASE_ENV] = lease; });
+  }
   const fixture = await mkdtemp(join(tmpdir(), 'empire-unit-graphs-'));
   t.after(() => rm(fixture, { recursive: true }));
   const tree = join(fixture, 'main'), art = tree + '-art', target = join(tree, 'target');
