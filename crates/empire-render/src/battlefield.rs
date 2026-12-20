@@ -75,10 +75,21 @@ pub fn water_surface(map: &MapDocument, x: f32, z: f32) -> Option<f32> {
 /// Ground height of one tile: its level, with river beds sunk below the water sheet.
 fn tile_height(map: &MapDocument, tile: usize) -> f32 {
     let level = map.elevation.get(tile).copied().unwrap_or(0) as f32 * ELEVATION_STEP;
-    level + match map.terrain.get(tile) {
-        Some(TerrainType::ShallowWater) => shore::bed(map, tile, false),
-        Some(TerrainType::DeepWater) => shore::bed(map, tile, true),
-        _ => 0.0,
+    match map.terrain.get(tile) {
+        Some(TerrainType::ShallowWater) => level + shore::bed(map, tile, false),
+        Some(TerrainType::DeepWater) => level + shore::bed(map, tile, true),
+        Some(TerrainType::Rock) | None => level,
+        _ => {
+            let (x, z) = (tile as i32 % map.width, tile as i32 / map.width);
+            empire_host::input::graded_elevation(map.elevation[tile], |dx, dz| {
+                let (u, v) = (x + dx, z + dz);
+                if !(0..map.width).contains(&u) || !(0..map.height).contains(&v) {
+                    return None;
+                }
+                let i = (v * map.width + u) as usize;
+                (!is_water(map.terrain[i]) && map.terrain[i] != TerrainType::Rock).then(|| map.elevation[i])
+            }) * ELEVATION_STEP
+        }
     }
 }
 

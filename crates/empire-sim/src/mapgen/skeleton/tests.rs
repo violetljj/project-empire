@@ -18,6 +18,46 @@ fn open_map() -> (ContentRegistry, MapSkeletonDef) {
 }
 
 #[test]
+fn rolling_ground_keeps_both_homes_and_the_oasis_level() {
+    let (registry, mut def) = open_map();
+    def.biome = MapSkeletonDefBiome::Steppe;
+    def.sites.push(
+        serde_json::from_value(json!({
+            "id":"oasis","kind":"oasis","radiusTiles":3,
+            "candidates":[{"x":0.29,"y":0.55}],
+            "contents":[{"defId":"berry_bush","count":{"min":6,"max":6}}]
+        }))
+        .unwrap(),
+    );
+    let map = generate(&registry, &def, 1000, 2, true).unwrap().map;
+    let h = &map.elevation;
+    let w = map.width as usize;
+    assert!(h.contains(&4));
+    assert!(h.iter().eq(h.iter().rev()));
+    for (i, &level) in h.iter().enumerate() {
+        if i % w > 0 {
+            assert!(h[i - 1].abs_diff(level) <= 1);
+        }
+        if i >= w {
+            assert!(h[i - w].abs_diff(level) <= 1);
+        }
+    }
+    for start in &map.player_starts {
+        for x in start.tile_x - 7..=start.tile_x + 7 {
+            for y in start.tile_y - 7..=start.tile_y + 7 {
+                assert_eq!(h[(y * map.width + x) as usize], 1);
+            }
+        }
+    }
+    for p in map.placements.iter().filter(|p| p.def_id == "berry_bush") {
+        let i = (p.tile_y * map.width + p.tile_x) as usize;
+        for j in [i - 1, i + 1, i - w, i + w] {
+            assert_eq!(h[i], h[j]);
+        }
+    }
+}
+
+#[test]
 fn document_is_byte_stable_and_uses_the_requested_seed() {
     let (registry, def) = open_map();
     for competitive in [false, true] {

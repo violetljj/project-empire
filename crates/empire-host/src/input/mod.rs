@@ -18,6 +18,7 @@ mod wall_crews;
 mod tests;
 
 pub use frame::BattlefieldContext;
+pub use ground::graded_elevation;
 pub use orders::{BattlefieldCursor, TargetOrder};
 pub use placement::{BuildPreview, BuildRequest, Placement};
 pub use selection::{Modifiers, Selection};

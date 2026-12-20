@@ -43,7 +43,9 @@ fn drainage(map: &MapDocument, surface: &[u8]) -> Vec<u8> {
     let dry = |i: usize| !super::is_water(map.terrain[i]);
     let distance = |hit| if hit { 0. } else { LIMIT };
     for (i, &terrain) in map.terrain.iter().enumerate() {
-        let rise = |j: usize| dry(j) && map.elevation[i].abs_diff(map.elevation[j]) != 0;
+        // The rock scan belongs to exposed escarpments, not to
+        // every single playable contour on a grassy hillside.
+        let rise = |j: usize| dry(j) && map.elevation[i].abs_diff(map.elevation[j]) >= 2;
         let edge = dry(i)
             && ((i % w > 0 && rise(i - 1))
                 || (i % w + 1 < w && rise(i + 1))

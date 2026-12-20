@@ -3,6 +3,7 @@
 mod cliffs;
 mod dressing;
 mod raster;
+mod relief;
 mod routes;
 mod terrain;
 #[cfg(test)]
@@ -53,6 +54,7 @@ pub(super) fn prepare(
     }
     terrain.paint_regions(b, layout);
     terrain.paint_lines(b, layout)?;
+    relief::raise(b, def.biome, layout, &terrain.orbit);
     terrain.ridge = cliffs::cliff_tiles(b.w, b.h, &b.terrain.0, &b.elevation.0);
     for i in 0..n {
         if terrain.ridge[i] {

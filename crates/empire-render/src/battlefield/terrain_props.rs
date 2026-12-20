@@ -15,7 +15,9 @@ use empire_contracts::map::TerrainType;
 use super::{BattlefieldSurface, ELEVATION_STEP, ground_height, is_water, tile_height};
 use crate::wind::Sway;
 
+mod deltas;
 mod fringe;
+mod springs;
 mod massif;
 mod strata;
 pub(super) use strata::weather;
@@ -387,6 +389,8 @@ pub(super) fn spawn(commands: &mut Commands, field: &BattlefieldMap, assets: &As
     // metadata. Follow the same actual wet cells as the water mesh in that case.
     if !field.water_areas.is_empty() || field.document.terrain.iter().copied().any(super::is_water) {
         ground.shores();
+        deltas::spawn(commands, field);
+        springs::spawn(commands, field);
     }
     if authored {
         if !field.cliffs.is_empty() {

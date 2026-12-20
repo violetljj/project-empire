@@ -157,7 +157,7 @@ fn stroke(out: &mut [u8], width: usize, a: Knot, b: Knot) {
 
 // The two bridge roads are stamped from opposite banks. On the alluvial
 // plain their squared-off ends stop a few tiles apart. Continue the worn
-// centre between them only over open, level turf; not a new movement lane.
+// centre between them over open traversable turf; not a new movement lane.
 pub(super) fn floodplain(map: &MapDocument, surface: &[u8]) -> Option<Vec<u8>> {
     if map.template_id != "twin_river_crossings" {
         return None;
@@ -202,7 +202,8 @@ pub(super) fn floodplain(map: &MapDocument, surface: &[u8]) -> Option<Vec<u8>> {
                 continue;
             }
             if !matches!(map.terrain[i], TerrainType::Grass | TerrainType::Meadow)
-                || map.elevation[i] != map.elevation[at(x, head)]
+                || map.elevation[i].abs_diff(map.elevation[i - map.width as usize]) > 1
+                || map.elevation[i].abs_diff(map.elevation[i + map.width as usize]) > 1
                 || surface[i * 4 + 1] >= 145
             {
                 if distance <= 0.52 {
@@ -329,6 +330,11 @@ fn facing_roads_fade_across_the_plain_but_never_draw_an_extra_ford() {
     assert!((5..11).all(|y| (4..=5).any(|x| plate[(y * 10 + x) * 4] >= 196)));
     assert_eq!(map.terrain[74], TerrainType::Grass);
     assert_eq!(surface[74 * 4], 0);
+    map.elevation[74] = 2;
+    assert!(floodplain(&map, &surface).is_some());
+    map.elevation[74] = 3;
+    assert!(floodplain(&map, &surface).is_none());
+    map.elevation[74] = 1;
     map.terrain[74] = TerrainType::DeepWater;
     assert!(floodplain(&map, &surface).is_none());
 }

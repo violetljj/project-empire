@@ -447,6 +447,15 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> GroundOu
 
     // Macro variation (sun-bleached and lush areas) and the environment's restrained saturation.
     colour = colour * (1.0 + variation) * vec3<f32>(1.0 + variation * 0.25, 1.0, 1.0 - variation * 0.3);
+    // Exposed crests catch warm light; low ground retains the cooler
+    // wet colour. Continuous height and slope, never a per-level stripe.
+    if terrain.landscape.z > 0.5 {
+        let summit = smoothstep(0.78, 2.87, in.world_position.y + (tuft - 0.5) * 0.28);
+        let aspect = clamp(dot(geo_n.xz, vec2<f32>(0.95, 0.31)), -0.55, 0.55);
+        let upland = mix(vec3<f32>(0.91, 0.97, 1.01), vec3<f32>(1.28, 1.125, 0.88), summit);
+        let exposure = upland * (1.0 + aspect * 0.51);
+        colour *= mix(vec3<f32>(1.0), exposure, (1.0 - damp) * (1.0 - 0.42 * way.x));
+    }
     colour = mix(vec3<f32>(luminance(colour)), colour, terrain.look.x);
 
     pbr_input.material.base_color = vec4<f32>(colour, 1.0);

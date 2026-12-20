@@ -59,16 +59,16 @@ const KNIFE: &[[f32; 3]] = &[
 
 #[derive(Default)]
 pub(super) struct Quarry {
-    xyz: Vec<[f32; 3]>,
+    pub(super) xyz: Vec<[f32; 3]>,
     uv: Vec<[f32; 2]>,
     colour: Vec<[f32; 4]>,
     tangents: Vec<[f32; 4]>,
 }
 
 #[derive(Clone, Copy)]
-struct Corner {
-    at: Vec3,
-    tint: Vec3,
+pub(super) struct Corner {
+    pub(super) at: Vec3,
+    pub(super) tint: Vec3,
 }
 
 struct Joint {
@@ -82,14 +82,14 @@ fn mineral(kind: Kind, at: Vec2, shade: f32) -> Vec3 {
     // Correlate neighbouring slabs. Beds continue across fractures.
     let u = (0.56 * at.x + 0.23 * at.y).sin() * 0.36 + (0.89 * at.y - 0.28 * at.x).cos() * 0.14 + 0.5;
     let pigment = match kind {
-        Kind::Slate => Vec3::new(0.14, 0.28, 0.45).lerp(Vec3::new(0.53, 0.69, 0.87), u),
-        Kind::Sandstone => Vec3::new(0.68, 0.22, 0.14).lerp(Vec3::new(1.19, 0.66, 0.32), u),
+        Kind::Slate => Vec3::new(0.102, 0.204, 0.286).lerp(Vec3::new(0.36, 0.563, 0.696), u),
+        Kind::Sandstone => Vec3::new(0.58, 0.158, 0.074).lerp(Vec3::new(1.10, 0.57, 0.32), u),
     };
     pigment * shade
 }
 
 impl Quarry {
-    fn face(&mut self, a: Corner, b: Corner, c: Corner, light: f32) {
+    pub(super) fn face(&mut self, a: Corner, b: Corner, c: Corner, light: f32) {
         let normal = (b.at - a.at).cross(c.at - a.at);
         let plane = normal.abs();
         if plane.max_element() < 0.00001 {
@@ -197,7 +197,14 @@ impl Quarry {
                 };
                 ring.push(Corner {
                     at,
-                    tint: band * value,
+                    tint: band
+                        * value
+                        * if ridge.kind == Kind::Slate {
+                            0.48 + 0.52 * h
+                        } else {
+                            let r = z + 0.13 * (p.x * 0.67).sin() + 0.045 * p.y;
+                            0.78 + 0.19 * h + 0.066 * (r * 8.4).sin() + 0.09 * (r * 3.1).sin()
+                        },
                 });
             }
             if !previous.is_empty() {
@@ -234,9 +241,18 @@ impl Quarry {
         let map = ridge.map;
         let w = map.width as usize;
         let centre = |i: usize| Vec2::new((i % w) as f32, (i / w) as f32) + 0.5;
-        let dir = centre(low) - centre(high);
-        let edge = centre(high) + dir * 0.5;
+        let axis = centre(low) - centre(high);
+        let edge = centre(high) + axis * 0.5;
+        // At a stair in a diagonal ridge each exposed half-cell is a
+        // section of the same fault. Turn the bedding along the fault
+        // instead of protruding two square teeth at every corner.
+        let flank = axis.perp();
+        let falls =
+            |d: Vec2| i32::from(!ridge.tile(centre(high) + d)) + i32::from(!ridge.tile(centre(low) + d));
+        let tilt = (falls(flank) - falls(-flank)) as f32 * 0.5;
+        let dir = (axis + flank * tilt).normalize();
         let side = dir.perp();
+        let stride = axis.dot(dir);
         let foot = map.elevation[low] as f32 * super::ELEVATION_STEP;
         let rise = (ridge.level - map.elevation[low]) as f32 * super::ELEVATION_STEP;
         let slate = ridge.kind == Kind::Slate;
@@ -256,11 +272,13 @@ impl Quarry {
             // of equal-width faces leaves a sawtooth hole at every stair.
             let sign = t * 2. - 1.;
             let bend = sign * sign.abs();
-            let col = edge + side * (0.57 * sign);
+            let col = edge + side * (0.57 * stride * sign);
             let rock = mineral(ridge.kind, col, 0.65 + 0.36 * chip);
             let cut = |reach: f32, h: f32, shade: f32| {
                 let overlap = (0.17 + 0.78 * reach).clamp(0., 0.42);
-                let p = col + dir * reach + side * (cast * h + overlap * bend);
+                let wear = 0.84 + 0.13 * sweep + 0.08 * chip;
+                let width = overlap * (1. - 0.82 * tilt.abs());
+                let p = col + dir * (reach * stride * wear) + side * (cast * h + width * bend);
                 Corner {
                     at: Vec3::new(p.x, foot + rise * h, p.y),
                     tint: rock * shade,
@@ -285,10 +303,10 @@ impl Quarry {
 
         // Flakes broken off the fault gather in uneven fans. They follow
         // the low end of the actual slope, never forming a second wall.
-        if sweep < -0.51 {
+        if sweep < -0.71 {
             return;
         }
-        let radius = rng.range(0.17, 0.39);
+        let radius = rng.range(0.19, 0.47);
         let centre = edge + side * rng.range(-0.25, 0.25);
         let tint = mineral(ridge.kind, edge, rng.range(0.74, 1.24));
         for i in 0..5 {
@@ -297,7 +315,7 @@ impl Quarry {
             } else {
                 radius * rng.range(0.24, 0.68)
             };
-            let origin = centre + dir * (0.495 - scale * 0.37) + side * rng.range(-0.59, 0.59);
+            let origin = centre + dir * (0.46 * stride - scale * 0.26) + side * rng.range(-0.59, 0.59);
             let h = foot + scale * rise.min(2.6) * 0.65;
             let top = Corner {
                 at: Vec3::new(origin.x, h, origin.y),
