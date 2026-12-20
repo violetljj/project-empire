@@ -334,9 +334,9 @@ impl SimRunner for EngineRunner {
         out.packable_building_ids
             .clone_from(&self.packable_building_ids);
         out.entities.clear();
-        out.player_view = self.engine.player_view(self.viewer).map(|mut player| {
+        out.player_view = w.host_player_view(self.viewer).map(|mut player| {
             player.match_ended = self.match_ended();
-            last_seen::hide_live_details(w, &mut player);
+            last_seen::hide_unseen_objectives(w, &mut player);
             Arc::new(player)
         });
         out.regions = match out.player_view.as_deref() {

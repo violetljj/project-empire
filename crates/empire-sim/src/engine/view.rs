@@ -222,7 +222,15 @@ impl World {
 
     pub fn player_view(&self, id: i32) -> Option<PlayerView> {
         let player = self.players.get(&id)?;
-        Some(self.build_player_view(id, player, &self.power_ratings()))
+        Some(self.build_player_view(id, player, &self.power_ratings(), false))
+    }
+
+    /// Desktop rendering uses last-seen records for resources outside current sight.
+    /// The general and AI views still include surveyed resources for issuing orders.
+    pub fn host_player_view(&self, id: i32) -> Option<PlayerView> {
+        let player = self.players.get(&id)?;
+        let live_resources_only = self.flags.reveal_mode != RevealMode::Visible;
+        Some(self.build_player_view(id, player, &self.power_ratings(), live_resources_only))
     }
 
     pub(crate) fn player_view_with_ratings(
@@ -231,7 +239,7 @@ impl World {
         ratings: &BTreeMap<i32, PlayerPowerBreakdown>,
     ) -> Option<PlayerView> {
         let player = self.players.get(&id)?;
-        Some(self.build_player_view(id, player, ratings))
+        Some(self.build_player_view(id, player, ratings, false))
     }
 
     fn build_player_view(
@@ -239,6 +247,7 @@ impl World {
         id: i32,
         p: &Player,
         ratings: &BTreeMap<i32, PlayerPowerBreakdown>,
+        live_resources_only: bool,
     ) -> PlayerView {
         let fog = self.fog.snapshot(id);
         let mut view = PlayerView {
@@ -399,6 +408,7 @@ impl World {
                 power: ratings[&o.player_id].total,
             })
             .collect();
+        let mut surveyed_members = Vec::new();
         for e in self.entities.history() {
             let d = self.get_def_for_entity(e);
             let objective = e.owner_id == -1
@@ -453,6 +463,15 @@ impl World {
                 } else if e.resource_remaining.unwrap_or(0) > 0
                     || (visible && d.tags.iter().any(|t| t == "relic"))
                 {
+                    if live_resources_only && !visible {
+                        // Regiment projection used to run before the host removed these rows.
+                        if let Some(groups) = &self.regiments
+                            && groups.regiment_id(e.id).is_some()
+                        {
+                            surveyed_members.push(e.id);
+                        }
+                        continue;
+                    }
                     &mut view.discovered_resources
                 } else if visible {
                     &mut view.neutral_entities
@@ -513,6 +532,7 @@ impl World {
                 .visible_entities()
                 .filter(|e| e.regiment_id.is_some())
                 .map(|e| e.id)
+                .chain(surveyed_members)
                 .collect();
             (view.regiments, view.refill_holds) = regiments.views_for(self, id, &members);
         }

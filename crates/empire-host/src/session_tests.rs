@@ -57,6 +57,31 @@ fn clock_caps_catch_up_and_rebases_wall_time() {
 }
 
 #[test]
+fn octuple_yields_after_four_ticks_and_bounds_the_next_burst() {
+    let start = Instant::now();
+    let period = SimSpeed::Octuple.period();
+    let burst = period * u32::from(MAX_CATCH_UP_TICKS);
+    for (late_by, due, remaining) in [
+        (Duration::ZERO, 1, period),
+        (period / 2, 1, period / 2),
+        (burst, 2, period),
+        (burst + Duration::from_nanos(1), 0, period),
+    ] {
+        let mut clock = TickClock::new(start, SimSpeed::Octuple, false);
+        let now = start + burst + period + late_by;
+        for tick in 0..MAX_CATCH_UP_TICKS {
+            assert!(clock.claim_tick(now, tick));
+        }
+        assert!(!clock.claim_tick(now, MAX_CATCH_UP_TICKS));
+        for tick in 0..due {
+            assert!(clock.claim_tick(now, tick));
+        }
+        assert!(!clock.claim_tick(now, due));
+        assert_eq!(clock.wait(now), Some(remaining));
+    }
+}
+
+#[test]
 fn pause_discards_debt_and_speed_changes_reset_the_deadline() {
     let now = Instant::now();
     let mut clock = TickClock::new(now, SimSpeed::Normal, false);

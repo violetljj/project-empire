@@ -109,7 +109,16 @@ impl TickClock {
             return false;
         }
         if ticks_in_burst >= MAX_CATCH_UP_TICKS {
-            self.deadline = now + self.speed.period();
+            let period = self.speed.period();
+            let debt = now.duration_since(self.deadline);
+            if self.speed == SimSpeed::Octuple && debt <= period * u32::from(MAX_CATCH_UP_TICKS) {
+                // Yield between bursts without sleeping a full extra tick for a small overrun.
+                // Keep at most one period of debt; a longer stall still starts a fresh clock.
+                self.deadline += debt.saturating_sub(period);
+                std::thread::yield_now();
+            } else {
+                self.deadline = now + period;
+            }
             return false;
         }
         self.deadline += self.speed.period();

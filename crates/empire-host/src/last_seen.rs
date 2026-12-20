@@ -190,9 +190,9 @@ pub(super) fn live_actor(world: &World, viewer: i32, actor: &Entity) -> bool {
     world.render_visible(viewer, actor)
 }
 
-// The simulation's player view allows orders to surveyed resources. The
-// desktop projection keeps those hidden models exclusively in `remembered`.
-pub(super) fn hide_live_details(world: &World, player: &mut PlayerView) {
+// The desktop view already omits surveyed resources. Only objectives need
+// the host's distinction between remembered structures and public indicators.
+pub(super) fn hide_unseen_objectives(world: &World, player: &mut PlayerView) {
     if world.flags.reveal_mode == RevealMode::Visible {
         return;
     }
@@ -201,7 +201,6 @@ pub(super) fn hide_live_details(world: &World, player: &mut PlayerView) {
         let [x, z] = tile_of(actor.x, actor.y);
         world.is_visible(viewer, x, z)
     };
-    player.discovered_resources.retain(visible);
     player.visible_objectives.retain(|actor| {
         // Public Gaia objectives have their own indicator and visibility rules.
         world

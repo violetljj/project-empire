@@ -326,6 +326,42 @@ fn remembered(frame: &WorldView, id: u32) -> Option<&RememberedView> {
 }
 
 #[test]
+fn desktop_resources_match_the_previous_post_filter_without_changing_order_targets() {
+    use empire_contracts::generated::RevealMode;
+
+    for mode in [RevealMode::Explored, RevealMode::Visible] {
+        let (registry, mut config) = blackwood::opening(blackwood::TEST_REGISTRY).unwrap();
+        config.reveal_mode = Some(mode);
+        let engine = Engine::new_live(Arc::new(registry), config).unwrap();
+        let mut runner = EngineRunner::new(engine, 0);
+        let world = runner.engine.world();
+        let mine = world
+            .entities
+            .iter()
+            .find(|e| e.def_id == "gold_mine")
+            .unwrap();
+        let tile = [mine.x.div_euclid(1000), mine.y.div_euclid(1000)];
+        let frame = observe(&mut runner, &[tile]);
+        let actual = frame.player_view.as_ref().unwrap();
+        let world = runner.engine.world();
+        let mut expected = world.player_view(0).unwrap();
+        if mode != RevealMode::Visible {
+            let surveyed = expected.discovered_resources.len();
+            expected.discovered_resources.retain(|actor| {
+                world.is_visible(0, actor.x.div_euclid(1000), actor.y.div_euclid(1000))
+            });
+            assert!(surveyed > expected.discovered_resources.len());
+        }
+        assert!(!expected.discovered_resources.is_empty());
+        assert_eq!(
+            serde_json::to_value(&actual.discovered_resources).unwrap(),
+            serde_json::to_value(&expected.discovered_resources).unwrap()
+        );
+        assert_eq!(actual.regiments, expected.regiments);
+    }
+}
+
+#[test]
 fn last_seen_freezes_hidden_buildings_and_resources_until_the_tile_is_seen_again() {
     let (registry, config) = blackwood::opening(blackwood::TEST_REGISTRY).unwrap();
     let engine = Engine::new_live(Arc::new(registry), config).unwrap();
