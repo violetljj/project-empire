@@ -14,6 +14,7 @@ use super::feedback::BuildingModel;
 use super::lab::Team;
 
 mod borough;
+pub(super) use borough::neighbour;
 
 /// What a house actor currently shows: its owner's architecture, the tier, and the model path.
 #[derive(Component)]
@@ -52,6 +53,10 @@ pub(super) fn address(x: i32, z: i32) -> u32 {
 pub(super) fn model(style: &str, tier: Option<i32>, id: u32, lot: u32) -> Option<String> {
     let path = |name: String| format!("models/v2/v2_{name}.glb");
     let base = path(format!("house_{style}"));
+    // A partial install must still try the original household at this tier.
+    if let Some(extra) = borough::alternate(style, tier, lot).filter(|p| v2_exists(p)) {
+        return Some(extra);
+    }
     let tiered = match tier {
         Some(1) => Some(path(format!("house_{style}_tier1"))),
         Some(3) => Some(path(format!("house_{style}_tier3"))),

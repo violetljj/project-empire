@@ -14,6 +14,8 @@ use super::actors::v2_exists;
 use super::battlefield::ground_height;
 use super::lab::{Team, TEAM_COLOURS};
 
+mod fitting;
+
 /// A ward needs this many buildings before its boundary is worth drawing.
 const MIN_BUILDINGS: i32 = 2;
 
@@ -21,6 +23,7 @@ const MIN_BUILDINGS: i32 = 2;
 struct WardShell {
     origin: (i32, i32),
     complete: bool,
+    mount: fitting::Mount,
 }
 
 pub struct WardsPlugin;
@@ -28,7 +31,8 @@ pub struct WardsPlugin;
 impl Plugin for WardsPlugin {
     fn build(&self, app: &mut App) {
         if super::scene() == super::Scene::Battlefield {
-            app.add_systems(Update, sync_wards);
+            app.add_systems(Update, sync_wards)
+                .add_systems(PostUpdate, fitting::fit.before(TransformSystems::Propagate));
         }
     }
 }
@@ -72,7 +76,7 @@ fn sync_wards(
         let centre = Vec2::new(origin.0 as f32, origin.1 as f32) + Vec2::splat(size as f32 / 2.0);
         let at = Vec3::new(centre.x, ground_height(&field.document, centre.x, centre.y), centre.y);
         commands
-            .spawn((Transform::from_translation(at), Visibility::default(), WardShell { origin, complete }))
+            .spawn((Transform::from_translation(at), Visibility::default(), WardShell { origin, complete, mount: default() }))
             .with_children(|root| {
                 root.spawn((WorldAssetRoot(assets.load(GltfAssetLabel::Scene(0).from_asset(path))), Transform::IDENTITY, Team(team)));
             });

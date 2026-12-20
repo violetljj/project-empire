@@ -1,5 +1,33 @@
-//! The three inhabited bays and the two shared end tiers of a borough street.
+//! Four street addresses per tier. Model choices depend only on the lot,
+//! never on construction order, visibility or the neighbours still standing.
 use super::HouseLook;
+mod households;
+
+const EXTRA: [&str; 7] = [
+    "v4", "tier1b", "tier1c", "tier1d", "tier3b", "tier3c", "tier3d",
+];
+
+pub(super) fn alternate(style: &str, tier: Option<i32>, lot: u32) -> Option<String> {
+    let bay = (lot % 4) as usize;
+    let index = match tier {
+        Some(1) if bay != 0 => bay,
+        Some(3) if bay != 0 => bay + 3,
+        None | Some(2) if bay == 3 => 0,
+        _ => return None,
+    };
+    households::details(style)?;
+    Some(format!("models/v2/v2_house_{style}_{}.glb", EXTRA[index]))
+}
+
+pub(crate) fn neighbour(style: &str, path: &str) -> Option<households::Household> {
+    let tail = path
+        .strip_prefix("models/v2/v2_house_")?
+        .strip_prefix(style)?
+        .strip_prefix('_')?
+        .strip_suffix(".glb")?;
+    let i = EXTRA.iter().position(|&key| key == tail)?;
+    Some(households::details(style)?[i])
+}
 
 // X of the lowest Kit.door in each house plan (book.py, in milli-tiles).
 // publish.streams keeps X. The Byzantine stair door at -546 is upstairs.
@@ -21,10 +49,10 @@ pub(super) fn middle(style: &str, id: u32, lot: u32) -> u32 {
     if jambs(style).is_none() {
         return id % 3;
     }
-    // One of each trade per four bays. The end bay varies with the course
-    // rather than repeating the same pair of shops on every cross street.
+    // Old installs still have three trades. If the fourth is unavailable,
+    // repeat the second rather than the first house on the next block.
     match lot % 4 {
-        3 => (lot / 4) % 2,
+        3 => 1,
         bay => bay,
     }
 }
@@ -38,6 +66,9 @@ fn suffix(home: &HouseLook) -> Option<&str> {
 }
 
 pub(super) fn door_milli(home: &HouseLook) -> i16 {
+    if let Some(plan) = neighbour(&home.style, &home.path) {
+        return plan.door;
+    }
     let Some(row) = jambs(&home.style) else {
         return 0;
     };
@@ -52,7 +83,9 @@ pub(super) fn door_milli(home: &HouseLook) -> i16 {
 }
 
 pub(super) fn height_scale(home: &HouseLook) -> f32 {
-    if !matches!(suffix(home), Some("_tier1.glb" | "_tier3.glb")) || jambs(&home.style).is_none() {
+    if !suffix(home).is_some_and(|s| s.starts_with("_tier1") || s.starts_with("_tier3"))
+        || jambs(&home.style).is_none()
+    {
         return 1.;
     }
     // V3 owns the tallest bay: at the eastern house its spire clears
@@ -88,6 +121,45 @@ mod tests {
             assert!(seen.into_iter().all(|b| b));
         }
         assert_eq!(middle("west_europe", 5, 0), 2);
+    }
+
+    #[test]
+    fn the_fourth_address_is_distinct_at_every_tier_and_on_both_axes() {
+        const STYLE: &str = "east_asia";
+        for tier in [Some(1), None, Some(2), Some(3)] {
+            let pick = |x, z| {
+                let lot = house_address(x, z);
+                alternate(STYLE, tier, lot).unwrap_or_else(|| {
+                    if matches!(tier, Some(1 | 3)) {
+                        return "original".into();
+                    }
+                    format!("trade-{}", middle(STYLE, 1, lot))
+                })
+            };
+            for i in -8..8 {
+                let x = 1000 * i;
+                for j in -8..8 {
+                    let z = 1000 * j;
+                    let here = pick(x, z);
+                    for delta in [2000, 3000, 4000, 5000] {
+                        assert_ne!(here, pick(x + delta, z));
+                        assert_ne!(here, pick(x, z + delta));
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn only_a_loaded_alternate_can_change_the_door_and_smoke() {
+        assert!(alternate("west_europe", Some(1), 1).is_none());
+        assert!(alternate("east_asia", None, 1).is_none());
+        let mut guest = home("east_asia", 1, "_tier1b");
+        assert_eq!(guest.door_milli(), 202);
+        assert!(neighbour(&guest.style, &guest.path).unwrap().flue.is_some());
+        guest.path = "models/v2/v2_house_east_asia_tier1.glb".into();
+        assert_eq!(guest.door_milli(), 15);
+        assert!(neighbour(&guest.style, &guest.path).is_none());
     }
 
     #[test]

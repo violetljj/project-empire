@@ -15,6 +15,7 @@ use crate::look::{CurrentPreset, Preset};
 use crate::placeholder;
 
 mod paving;
+mod doorstep;
 mod verges;
 use paving::Paving;
 
@@ -164,6 +165,7 @@ impl Paint<'_> {
         let wall = lot.plot.role.ends_with("_wall");
         let field = lot.plot.field();
         let apron = if civic { 2.35 } else if wall || field { 0.74 } else { 1.38 };
+        let landing = doorstep::Landing::survey(self.map, lot);
         let half = lot.plot.half;
         self.brush(lot.centre - lot.half, lot.centre + lot.half, apron + 0.85, |p| {
             // Work is concentrated at the front. Behind a shed turf grows right up
@@ -186,6 +188,9 @@ impl Paint<'_> {
             let earth = (skirt * (0.46 + 0.27 * front)).max(walk * 1.56);
             let stone = if civic { (skirt * front * 0.64).max(walk * 1.45) } else { 0.0 };
             let contact = (1.0 - (d + 0.08).max(0.0) / 0.56).max(0.0);
+            if let Some(landing) = landing {
+                return landing.ink(p, q.y - half.y, skirt, contact);
+            }
             Vec4::new(earth, stone, contact * contact, 0.0)
         });
     }

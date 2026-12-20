@@ -5,6 +5,10 @@ use bevy::prelude::*;
 use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
 
 pub(super) fn home(style: &str, path: &str) -> Option<Vec3> {
+    // Some shops have no flue; never borrow the default house's chimney.
+    if let Some(extra) = crate::houses::neighbour(style, path) {
+        return extra.flue;
+    }
     let first = path.ends_with("_tier1.glb");
     let rich = path.ends_with("_tier3.glb");
     let second = path.ends_with("_v2.glb");

@@ -399,12 +399,19 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> GroundOu
         // Weed tufts interrupt the dirt at the verge. Chips of the gravel scan
         // catch the sun along it, not over the entire street or the turf beyond.
         let broken = (tuft - 0.47) * 0.57 + (rough_edge - 0.5) * 0.43 + (h.y - h.x) * 0.29;
-        let road = smoothstep(0.04, 0.85, street.r + broken * min(1.0, street.r * 5.0));
-        let rim = 4.0 * road * (1.0 - road);
-        let court = smoothstep(0.17, 0.85, street.g + broken * min(0.49, street.g * 3.0));
-        let rut = street.a * (1.0 - court) * (0.60 + 0.58 * rough_edge);
-        let chip = smoothstep(0.33, 0.68, h.w + 0.24 * rough_edge) * rim * detail;
+        // Let the last stones of a doorstep wear through individually. A
+        // dirt road already has a scanned shoulder and wheel grooves; the two
+        // surfaces should share that shoulder instead of drawing a second rim.
         let setts = paving(p + 0.048 * vec2<f32>(tuft, rough_edge), rough_edge, detail);
+        let meet = max(way.x, way.z * 0.65);
+        let skirt = min(1.0, 4.0 * street.r) * (1.0 - street.r);
+        let road = smoothstep(0.025, 0.88, street.r + skirt * (0.67 * broken + 0.32 * meet));
+        let rim = 4.0 * road * (1.0 - road) * (1.0 - 0.84 * meet);
+        let fringe = min(1.0, 3.0 * street.g) * (1.0 - street.g);
+        let scuff = (setts.w * 0.74 + broken * 0.41 - way.y * 0.46) * fringe;
+        let court = smoothstep(0.14, 0.84, street.g + scuff);
+        let rut = street.a * (1.0 - court) * (0.60 + 0.58 * rough_edge) * (1.0 - way.x);
+        let chip = smoothstep(0.33, 0.68, h.w + 0.24 * rough_edge) * rim * detail;
         // Dust beds into the joints on busy paving. Keep their darker edges
         // at the verge, not a black grid across the full width of the street.
         let joint = setts.z * (1.0 - 0.43 * court);
@@ -424,7 +431,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> GroundOu
         }
         let path = mix(lane, snow, terrain.look.w * (0.23 + 0.20 * rough_edge - 0.16 * rut));
         let root = street.b * (1.0 - 0.24 * street.g);
-        let weeds = rim * (1.0 - rough_edge) * (1.0 - frost) * (1.0 - court);
+        let weeds = rim * (1.0 - rough_edge) * (1.0 - frost) * (1.0 - court) * (1.0 - street.a);
         colour = mix(colour, path, road) * (1.0 - root * 0.46 - weeds * 0.22);
         let paved_n = vec3<f32>(gravel.normal.xy * 0.68 + setts.xy * 0.14, 1.0);
         surface_n = mix(surface_n, mix(dirt.normal, paved_n, court), road);
