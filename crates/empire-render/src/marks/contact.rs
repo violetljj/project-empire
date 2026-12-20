@@ -32,8 +32,8 @@ pub(super) fn tint(map: &BattlefieldMap, owner: Option<i32>, count: usize, open:
 
 #[derive(Clone, Copy)]
 pub(super) struct Rim {
-    width: f32,
-    near: Vec2,
+    pub(super) width: f32,
+    pub(super) near: Vec2,
 }
 
 impl Rim {

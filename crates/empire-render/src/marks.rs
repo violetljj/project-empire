@@ -10,9 +10,11 @@
 //! `EMPIRE_MARKS_DEMO=1` instead marks the local town and its people, for look review without a mouse;
 //! `EMPIRE_MARKS_DEMO=rally` selects its buildings too, to show their rally points.
 mod arcade;
+pub(crate) mod colours;
 mod contact;
 mod frontier;
 mod sightline;
+mod orders;
 
 use std::f32::consts::{FRAC_PI_2, TAU};
 
@@ -65,6 +67,7 @@ impl Plugin for MarksPlugin {
         if super::scene() != super::Scene::Battlefield {
             return;
         }
+        colours::install(app);
         sightline::install(app);
         app.init_resource::<Marks>()
             .init_gizmo_group::<MarkGizmos>()
@@ -221,7 +224,7 @@ fn draw_bars(
     }
 }
 
-fn on_ground(map: &BattlefieldMap, x: f32, z: f32) -> Vec3 {
+pub(crate) fn on_ground(map: &BattlefieldMap, x: f32, z: f32) -> Vec3 {
     let y = super::battlefield::deck_height(&map.document, x, z)
         .unwrap_or_else(|| ground_height(&map.document, x, z));
     Vec3::new(x, y + LIFT, z)
@@ -237,11 +240,11 @@ fn corners(gizmos: &mut Gizmos<MarkGizmos>, map: &BattlefieldMap, centre: Vec3, 
     let arm = (half.min_element() * 0.38).clamp(0.25, 0.9);
     for (sx, sz) in [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)] {
         let corner = centre.xz() + Vec2::new(sx, sz) * half;
-        let along_x = Vec2::new(corner.x - sx * arm, corner.y);
-        let along_z = Vec2::new(corner.x, corner.y - sz * arm);
-        let c = on_ground(map, corner.x, corner.y);
-        gizmos.line(c, on_ground(map, along_x.x, along_x.y), colour);
-        gizmos.line(c, on_ground(map, along_z.x, along_z.y), colour);
+        let at = |x: f32, z: f32| on_ground(map, corner.x - sx * arm * x, corner.y - sz * arm * z);
+        let faint = colour.with_alpha(0.);
+        gizmos.line_gradient(at(1.32, 0.), at(0.75, 0.), faint, colour);
+        gizmos.linestrip([at(0.75, 0.), at(0.19, 0.), at(0., 0.19), at(0., 0.75)], colour);
+        gizmos.line_gradient(at(0., 0.75), at(0., 1.32), colour, faint);
     }
 }
 
@@ -250,7 +253,7 @@ fn draw_marks(
     field: Option<Res<BattlefieldMap>>,
     time: Res<Time>,
     actors: Query<(&ActorMark, &GlobalTransform, Option<&Plot>)>,
-    (camera, mut rallies): contact::RallyView,
+    ((camera, mut rallies), mut flags): (contact::RallyView, ResMut<colours::Requests>),
     (mut gizmos, mut placement, mut feet): (Gizmos<MarkGizmos>, Gizmos<PlacementGizmos>, Gizmos<contact::Footmarks>),
     (runtime, input, mut frontier): frontier::Preview,
 ) {
@@ -264,20 +267,14 @@ fn draw_marks(
     let now = time.elapsed_secs();
     let sample = runtime.as_ref().filter(|_| !marks.selected.is_empty()).map(|host| host.sample_view());
     rallies.clear();
-    // An order focuses like a lens: a ring closes on the point and fades (red for an attack).
-    for &(point, target, hostile, given) in &marks.pings {
-        let t = ((now - given) / PING).clamp(0.0, 1.0);
-        let ease = 1.0 - (1.0 - t) * (1.0 - t);
-        let colour = if hostile { ILLEGAL } else { WARM }.with_alpha(1.0 - t * t);
-        if target.is_none() {
-            let centre = on_ground(&field, point.x, point.y);
-            let ring = Isometry3d::new(centre, Quat::from_rotation_x(FRAC_PI_2));
-            placement.circle(ring, 0.75 - 0.45 * ease, colour).resolution(32);
-            placement.circle(ring, 0.12, colour.with_alpha((1.0 - t) * 0.8)).resolution(12);
-        }
-    }
     let camera = camera.single().ok();
     let rim = contact::Rim::new(camera);
+    for &(point, target, hostile, given) in &marks.pings {
+        if target.is_none() {
+            let t = ((now - given) / PING).clamp(0.0, 1.0);
+            orders::acknowledge(&mut placement, &field, point, hostile, t, rim);
+        }
+    }
     for (mark, transform, plot) in &actors {
         let extent = |pad: f32| {
             let half = plot.filter(|p| p.court()).map_or(Vec2::splat(mark.radius), |p| world_half(p.half, transform));
@@ -324,31 +321,15 @@ fn draw_marks(
             gizmos.circle(ring, radius, colour).resolution(24);
         }
     }
-    if let Some((view, _, _)) = camera {
-        for &(from, radius, point) in rallies.iter() {
-            let strength = contact::trail(marks.rally_cue, point, now);
-            if strength > 0.0 {
-                contact::leader(&mut feet, &field, from, radius, point, strength);
-            }
-            pennant(&mut placement, &field, point, view.right().as_vec3(), now);
+    for &(from, radius, point) in rallies.iter() {
+        let strength = contact::trail(marks.rally_cue, point, now);
+        if strength > 0.0 {
+            contact::leader(&mut feet, &field, from, radius, point, strength);
         }
+        flags.plant(&field, point, colours::Silk::Rally, 0.69);
+        orders::socket(&mut placement, &field, point, rim);
     }
-    arcade::footprints(&mut placement, &field, &marks.placement, runtime.as_deref(), input.as_deref());
-}
-
-/// Retain the destination, not a permanent line across the streets.
-fn pennant(gizmos: &mut Gizmos<PlacementGizmos>, map: &BattlefieldMap, point: Vec2, right: Vec3, now: f32) {
-    let base = on_ground(map, point.x, point.y);
-    gizmos.circle(Isometry3d::new(base, Quat::from_rotation_x(FRAC_PI_2)), 0.22, WARM.with_alpha(0.8)).resolution(24);
-    let top = base + Vec3::Y * 1.3;
-    gizmos.line(base, top, WARM);
-    // The pennant: from the pole's top down a third of a tile, out to a tip that rises and falls slowly.
-    let drop = Vec3::Y * 0.38;
-    let tip = top - drop * 0.5 + right * (0.6 + 0.03 * (now * 1.7).sin()) + Vec3::Y * 0.05 * (now * 2.3).sin();
-    for i in 0..=6 {
-        let t = i as f32 / 6.0;
-        gizmos.line(top - drop * t, tip, WARM.with_alpha(if i == 0 || i == 6 { 1.0 } else { 0.7 }));
-    }
+    arcade::footprints(&mut placement, &field, &marks.placement, runtime.as_deref(), input.as_deref(), rim);
 }
 
 /// A straight edge laid over the ground in short steps, so it follows slopes instead of cutting through them.

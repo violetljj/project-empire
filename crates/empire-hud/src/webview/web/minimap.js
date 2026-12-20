@@ -10,6 +10,8 @@ import { createSurvey, surveyInk } from './survey.js';
 import { createSiteGuide } from './map-sites.js';
 
 const keep = new Path2D('M-5 -4h2v2h2v-3h2v3h2v-2h2v4l-1 1v3h-3v-3h-2v3h-3v-3l-1-1Z');
+// At chart scale keep the forked silhouette, not two illegible blades.
+const battleFlag = new Path2D('M0 -4V-15M0 -14H10L7 -11L10 -8H0Z');
 
 // The native chart sends either a complete layer or one replacement of
 // consecutive scalars. Slice, rather than spreading thousands of arguments.
@@ -39,8 +41,9 @@ export function createMinimap(canvas, send) {
   let lastDirty = false, baseReady = false;
   const { ink, team, atlas, paint } = surveyInk(canvas);
   const colours = team.map(rgb => `rgb(${rgb.join(' ')})`);
+  const madder = paint('berry');
   const resources = {
-    gold_mine: [paint('gold'), 2.7], stone_mine: [paint('stone'), 2.5], berry_bush: [paint('berry'), 1.7],
+    gold_mine: [paint('gold'), 2.7], stone_mine: [paint('stone'), 2.5], berry_bush: [madder, 1.7],
     relic: [paint('relic'), 2.5], sheep: [paint('sheep'), 1.4], deer: [paint('deer'), 1.4],
   };
   const neutralMark = [paint('neutral'), 1.25];
@@ -162,14 +165,26 @@ export function createMinimap(canvas, send) {
         ctx.fill();
       }
       const p = g.capture?.progressPermille;
-      if (state === '2' && p > 0) {
+      if (state === '2' && g.capture?.contested) {
+        // A standoff can begin at zero and freeze old progress. Preserve
+        // the holder's seal below it; no live flag on a remembered tile.
+        ctx.lineJoin = 'round';
+        ctx.strokeStyle = outline;
+        ctx.lineWidth = 3.2;
+        ctx.stroke(battleFlag);
+        ctx.fillStyle = madder;
+        ctx.fill(battleFlag);
+        ctx.strokeStyle = ink('gold');
+        ctx.lineWidth = 1.1;
+        ctx.stroke(battleFlag);
+      } else if (state === '2' && p > 0) {
         ctx.beginPath();
         ctx.arc(0, 0, 7.5, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * p / 1000);
         ctx.lineWidth = 3.6;
         ctx.strokeStyle = outline;
         ctx.stroke();
         ctx.lineWidth = 2;
-        ctx.strokeStyle = g.capture.contested || g.capture.playerId == null
+        ctx.strokeStyle = g.capture.playerId == null
           ? ink('gold') : colours[g.capture.playerId % colours.length];
         ctx.stroke();
       }

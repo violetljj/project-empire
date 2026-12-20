@@ -12,6 +12,7 @@ use super::fog_material::{FogExtension, FogParams, FoggedMaterial};
 use super::lab::TEAM_COLOURS;
 
 mod contour;
+mod standards;
 
 const UNHELD: Color = Color::srgba(0.953, 0.918, 0.835, 0.35);
 
@@ -45,6 +46,7 @@ pub struct RegionsPlugin;
 impl Plugin for RegionsPlugin {
     fn build(&self, app: &mut App) {
         if super::scene() == super::Scene::Battlefield {
+            standards::install(app);
             app.add_systems(Update, (spawn_bands, tint_bands).chain());
         }
     }

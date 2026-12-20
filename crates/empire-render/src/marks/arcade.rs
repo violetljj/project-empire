@@ -1,6 +1,6 @@
 //! The same warm grid for every foundation. Open markets draw grids only
 //! on the two stalls; opposing, unjoined chevrons leave the road readable.
-use super::{ILLEGAL, PlacementGizmos, WARM, edge};
+use super::{ILLEGAL, PlacementGizmos, WARM, contact::Rim, edge, orders};
 use bevy::prelude::*;
 use empire_client_core::{BattlefieldMap, HostRuntime, InputPresentation};
 use empire_host::input::placement::{Arcade, Site};
@@ -28,6 +28,7 @@ pub(super) fn footprints(
     sites: &[(IVec2, IVec2, bool)],
     runtime: Option<&HostRuntime>,
     input: Option<&InputPresentation>,
+    rim: Rim,
 ) {
     let arcade = street(sites, runtime, input);
     for &(tile, size, legal) in sites {
@@ -36,9 +37,10 @@ pub(super) fn footprints(
         } else {
             ILLEGAL
         };
+        let blocked = !legal && sites.len() == 1;
         if let Some(arcade) = arcade {
             for side in arcade.stalls {
-                grid(ink, field, side, colour);
+                grid(ink, field, side, colour, false);
             }
             if legal {
                 let centre = tile.as_vec2() + size.as_vec2() * 0.5;
@@ -61,25 +63,17 @@ pub(super) fn footprints(
                 }
             }
         } else {
-            grid(ink, field, Site::new(tile, size), colour);
+            grid(ink, field, Site::new(tile, size), colour, blocked);
         }
-        if !legal && sites.len() == 1 {
+        if blocked {
             // Colour alone is a poor warning against red roofs or dry earth.
             let centre = tile.as_vec2() + size.as_vec2() * 0.5;
-            for dz in [-0.32, 0.32] {
-                edge(
-                    ink,
-                    field,
-                    (centre.x - 0.32, centre.y - dz),
-                    (centre.x + 0.32, centre.y + dz),
-                    ILLEGAL,
-                );
-            }
+            orders::blocked(ink, field, centre, rim);
         }
     }
 }
 
-fn grid(ink: &mut Gizmos<PlacementGizmos>, field: &BattlefieldMap, site: Site, colour: Color) {
+fn grid(ink: &mut Gizmos<PlacementGizmos>, field: &BattlefieldMap, site: Site, colour: Color, blocked: bool) {
     let Site { tile, size } = site;
     let (x0, z0) = (tile.x as f32, tile.y as f32);
     let (x1, z1) = (x0 + size.x as f32, z0 + size.y as f32);
@@ -91,11 +85,23 @@ fn grid(ink: &mut Gizmos<PlacementGizmos>, field: &BattlefieldMap, site: Site, c
     ] {
         edge(ink, field, a, b, colour);
     }
-    let faint = colour.with_alpha(0.3);
+    let faint = colour.with_alpha(0.26);
+    let mut rule = |a: Vec2, b: Vec2, central: bool| {
+        if blocked && central {
+            let gap = (b - a).normalize() * 0.47;
+            let mid = (a + b) * 0.5;
+            edge(ink, field, a.into(), (mid - gap).into(), faint);
+            edge(ink, field, (mid + gap).into(), b.into(), faint);
+        } else {
+            edge(ink, field, a.into(), b.into(), faint);
+        }
+    };
     for i in 1..size.x {
-        edge(ink, field, (x0 + i as f32, z0), (x0 + i as f32, z1), faint);
+        let x = x0 + i as f32;
+        rule(Vec2::new(x, z0), Vec2::new(x, z1), i * 2 == size.x);
     }
     for j in 1..size.y {
-        edge(ink, field, (x0, z0 + j as f32), (x1, z0 + j as f32), faint);
+        let z = z0 + j as f32;
+        rule(Vec2::new(x0, z), Vec2::new(x1, z), j * 2 == size.y);
     }
 }
