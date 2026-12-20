@@ -1,9 +1,11 @@
 mod campaign;
 mod conquest;
+mod defense;
 mod dispatch;
 #[cfg(test)]
 mod dispatch_tests;
 mod groups;
+mod interdict;
 mod relief;
 mod reserve;
 mod stations;
@@ -81,6 +83,7 @@ pub(super) struct Orders {
 
 #[derive(Default)]
 struct Tactical {
+    coordinated: bool,
     claimed: BTreeSet<u32>,
     commands: Vec<SimCommand>,
 }
@@ -97,6 +100,7 @@ pub(super) struct Field<'a> {
     pub reserved: &'a BTreeSet<u32>,
     pub trade_priority: bool,
     pub reserve_columns: usize,
+    pub coordinated: bool,
 }
 
 impl Orders {
@@ -119,7 +123,10 @@ impl Orders {
     ) -> Vec<SimCommand> {
         let stocks = intent.is_stockpiling();
         if view.treaty_remaining_ticks > 0
-            || intent.route.is_none() && intent.rival.is_none() && !field.trade_priority
+            || intent.route.is_none()
+                && intent.rival.is_none()
+                && !field.trade_priority
+                && !field.coordinated
             || !stocks && !intent.intercept && threatened_town(view).is_some()
         {
             self.issued.clear();
@@ -158,9 +165,20 @@ impl Orders {
                     .any(|actor| actor.action == EntityActionState::Trading));
         let mut groups = groups::collect(
             view,
-            guarding_routes || intent.route.is_some() || intent.settle_frontier || intent.stalled,
+            field.coordinated
+                || guarding_routes
+                || intent.route.is_some()
+                || intent.settle_frontier
+                || intent.stalled,
             field.reserved,
         );
+        let mut result = Tactical {
+            coordinated: field.coordinated,
+            ..Tactical::default()
+        };
+        if field.coordinated {
+            groups.retain(|g| reserve::free_for_battle(view, &result, g));
+        }
         if stocks
             && let Some(town) = threatened_town(view)
             && let Some((index, _)) = groups
@@ -175,7 +193,6 @@ impl Orders {
             self.bridgehead = None;
             return Vec::new();
         }
-        let mut result = Tactical::default();
         let mut issued = std::mem::take(&mut self.issued);
         let posts = if guarding_routes {
             self.guard_posts
@@ -227,8 +244,17 @@ impl Orders {
         }
         groups.retain(|group| !result.claimed.contains(&group.members[0]));
         self.review_capture(view, &groups, &issued);
-        if intent.operation.is_some()
-            && !(intent.intercept && intent.route == Some(super::Route::Economy))
+        let cutting_trade = intent.intercept && intent.route == Some(super::Route::Economy);
+        if field.coordinated && cutting_trade {
+            if self.interdict(view, &mut groups, intent, &mut result, &mut issued)
+                || groups.is_empty()
+            {
+                self.claimed = result.claimed;
+                self.capture = None;
+                return result.commands;
+            }
+        } else if intent.operation.is_some()
+            && !cutting_trade
             && (self.campaign(view, &groups, intent, &field, &mut result, &mut issued)
                 || intent.operation == Some(super::strategy::Operation::Bank))
         {

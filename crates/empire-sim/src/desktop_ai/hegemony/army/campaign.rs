@@ -127,6 +127,16 @@ impl Orders {
     ) -> bool {
         let mut free: Vec<_> = groups.iter().filter(|g| !g.siege(view)).collect();
         let mut targets = objectives(view, intent, &self.resume_capture);
+        if field.coordinated {
+            // The sentry and its relief have first claim on these companies.
+            // Do not send another full wave to an already covered district.
+            for target in targets.iter_mut().filter(|o| o.defend) {
+                target.pressure = target
+                    .pressure
+                    .saturating_sub(self.posted(&capture(target.site)));
+            }
+            targets.retain(|o| !o.defend || o.pressure > 0 || self.posted(&capture(o.site)) == 0);
+        }
         let mut engaged = false;
         let mut primary = false;
         let mut columns = field.reserve_columns;
@@ -287,6 +297,7 @@ mod tests {
             blockers: Some(&[]),
             reserved: &Default::default(),
             reserve_columns: 1,
+            coordinated: false,
             trade_priority: false,
         };
         let mut orders = Orders::default();
@@ -341,6 +352,7 @@ mod tests {
             blockers: Some(&[]),
             reserved: &Default::default(),
             reserve_columns: 3,
+            coordinated: false,
             trade_priority: false,
         };
         let intent = Intent {

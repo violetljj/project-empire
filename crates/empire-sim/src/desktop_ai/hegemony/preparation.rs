@@ -271,17 +271,43 @@ fn wall_effect(unit: &EntityDef) -> (bool, i64) {
     (sustained && effect > 0, effect)
 }
 
-pub(super) fn muster_siege(view: &PlayerView, orders: &[SimCommand]) -> Option<SimCommand> {
+pub(super) fn muster_siege(
+    view: &PlayerView,
+    orders: &[SimCommand],
+    siege_rival: Option<i32>,
+) -> Option<SimCommand> {
     let city = view.desktop_city.as_ref()?;
-    if committing_resources(orders)
-        || view.own_entities.iter().any(|actor| {
-            actor.hp > 0
-                && (soldier(view, actor) && tagged(view, &actor.def_id, "siege")
-                    || actor
-                        .production_queue
+    if committing_resources(orders) {
+        return None;
+    }
+    // Fund a second engine only for an actual fortification and a field
+    // force ready to escort it. Never double-book a queued machine.
+    let mut deployed = 0;
+    let mut escort = 0;
+    for actor in view.own_entities.iter().filter(|a| a.hp > 0) {
+        if actor
+            .production_queue
+            .iter()
+            .any(|item| tagged(view, &item.id, "siege"))
+        {
+            return None;
+        }
+        if soldier(view, actor) {
+            if tagged(view, &actor.def_id, "siege") {
+                deployed += 1;
+            } else {
+                escort += 1;
+            }
+        }
+    }
+    if deployed >= 2
+        || deployed == 1
+            && (escort < 8
+                || !siege_rival.is_some_and(|rival| {
+                    view.visible_enemies
                         .iter()
-                        .any(|item| tagged(view, &item.id, "siege")))
-        })
+                        .any(|e| e.owner_id == rival && super::objectives::stronghold(view, e))
+                }))
     {
         return None;
     }
@@ -321,7 +347,7 @@ pub(super) fn muster_siege(view: &PlayerView, orders: &[SimCommand]) -> Option<S
             }
         }
     }
-    if building_started {
+    if building_started || deployed > 0 {
         return purchase.map(|(_, building_id, unit)| SimCommand::Train {
             player_id: view.player_id,
             queued: None,

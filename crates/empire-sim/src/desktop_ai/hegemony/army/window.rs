@@ -2,12 +2,14 @@
 //! diverting the guards or the main force racing for a district.
 use super::super::objectives::{opposition, pressure};
 use super::{
-    BTreeMap, Group, Intent, Issued, Orders, PlayerView, SIM_TPS, Tactical, Task,
+    BTreeMap, Group, Intent, Issued, Orders, PlayerView, SIM_TPS, Tactical, Task, Vec2i,
     conquest::{Sighting, at_wall},
     distance, land_near, point, tagged, threatened_town,
 };
+use crate::engine::VisibleEntityView;
 use empire_contracts::generated::DiplomaticStance;
 
+mod siege;
 #[cfg(test)]
 mod tests;
 
@@ -35,12 +37,16 @@ impl Orders {
             .min();
         // A breach of the opponent's exchange is part of the interception,
         // not permission to start an unrelated siege of their town.
-        if intent.rival.is_some() && intent.route == Some(super::super::Route::Economy) {
+        let commercial =
+            intent.rival.is_some() && intent.route == Some(super::super::Route::Economy);
+        if commercial {
             self.sighting = None;
-            self.breach(view, groups, intent, result, issued);
-            return;
+            if !result.coordinated {
+                self.breach(view, groups, intent, result, issued);
+                return;
+            }
         }
-        if stand_down(view, remaining) {
+        if stand_down(view, if commercial { None } else { remaining }) {
             self.sighting = None;
             return;
         }
@@ -59,21 +65,27 @@ impl Orders {
             self.sighting = None;
             return;
         }
+        let town = if commercial {
+            None
+        } else {
+            self.town_target(view, rival)
+        };
+        if result.coordinated {
+            self.concentrate(view, groups, intent, town, result, issued);
+            return;
+        }
         // Don't let a failed strength check fall through to an unescorted
         // raid on that very same town. Other fort/market breaches stay valid.
-        if !self.screen_town(view, groups, rival, result, issued) {
+        if !town.is_some_and(|target| self.screen_town(view, groups, target, result, issued)) {
             self.breach(view, groups, intent, result, issued);
         }
     }
 
-    fn screen_town(
+    fn town_target<'a>(
         &mut self,
-        view: &PlayerView,
-        groups: &[Group],
+        view: &'a PlayerView,
         rival: i32,
-        result: &mut Tactical,
-        issued: &mut BTreeMap<u32, Issued>,
-    ) -> bool {
+    ) -> Option<(Vec2i, Option<&'a VisibleEntityView>)> {
         let visible = view
             .visible_enemies
             .iter()
@@ -100,33 +112,42 @@ impl Orders {
                 seen: view.tick,
             });
         }
-        let Some(last) = self.sighting.as_ref() else {
-            return false;
-        };
+        let last = self.sighting.as_ref()?;
         if last.owner != rival
             || view.tick.saturating_sub(last.seen) >= MEMORY
             || visible.is_none()
                 && view.is_visible(last.at.x.div_euclid(1000), last.at.y.div_euclid(1000))
         {
             self.sighting = None;
-            return false;
+            return None;
         }
+        Some((last.at.clone(), visible))
+    }
+
+    fn screen_town(
+        &mut self,
+        view: &PlayerView,
+        groups: &[Group],
+        (at, visible): (Vec2i, Option<&VisibleEntityView>),
+        result: &mut Tactical,
+        issued: &mut BTreeMap<u32, Issued>,
+    ) -> bool {
         let free = groups
             .iter()
             .filter(|g| !result.claimed.contains(&g.members[0]));
         let Some(engine) = free
             .clone()
             .filter(|g| g.siege(view))
-            .min_by_key(|g| (distance(&g.at, &last.at), g.members[0]))
+            .min_by_key(|g| (distance(&g.at, &at), g.members[0]))
         else {
             return false;
         };
         let field = free.filter(|g| !g.siege(view));
         let available = field.clone().map(|g| g.members.len()).sum::<usize>();
-        if available <= pressure(view, &last.at) as usize || available < 4 {
+        if available <= pressure(view, &at) as usize || available < 4 {
             return false;
         }
-        let approach = Task::Advance(land_near(view, &last.at, false));
+        let approach = Task::Advance(land_near(view, &at, false));
         let order = visible.map_or_else(|| approach.clone(), |e| Task::Raid(e.id));
         // All guard / trade / withdrawal reservations have already run. Leave
         // at least half the line and every active capture to the flag planner.
@@ -143,7 +164,7 @@ impl Orders {
                     && !prior.is_some_and(|p| matches!(p.task, Task::Take { .. } | Task::Guard(_)))
                     && (distance(&g.at, &engine.at) <= 12_000_i64.pow(2) || continuing(g))
             })
-            .min_by_key(|g| (!continuing(g), distance(&g.at, &last.at), g.members[0]))
+            .min_by_key(|g| (!continuing(g), distance(&g.at, &at), g.members[0]))
         else {
             return false;
         };

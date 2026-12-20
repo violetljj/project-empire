@@ -98,6 +98,7 @@ fn the_capture_party_keeps_its_orders_when_its_screen_arrives() {
         reserved: &Default::default(),
         trade_priority: false,
         reserve_columns: 1,
+        coordinated: false,
     };
     let groups = groups::collect(&view, true, field.reserved);
     let mut result = Tactical::default();

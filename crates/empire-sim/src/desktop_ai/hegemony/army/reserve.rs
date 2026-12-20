@@ -25,14 +25,17 @@ fn march_gap(order: &Issued, at: &Vec2i) -> i64 {
     }
 }
 
-fn free_for_battle(view: &PlayerView, result: &Tactical, group: &Group) -> bool {
-    group.members.iter().all(|id| {
-        !result.claimed.contains(id)
-            && view
-                .own_entities
-                .binary_search_by_key(id, |e| e.id)
-                .is_ok_and(|i| view.own_entities[i].stance != CombatStance::NoAttack)
-    })
+pub(super) fn free_for_battle(view: &PlayerView, result: &Tactical, group: &Group) -> bool {
+    !group
+        .regiment
+        .is_some_and(|r| r.stance == CombatStance::NoAttack)
+        && group.members.iter().all(|id| {
+            !result.claimed.contains(id)
+                && view
+                    .own_entities
+                    .binary_search_by_key(id, |e| e.id)
+                    .is_ok_and(|i| view.own_entities[i].stance != CombatStance::NoAttack)
+        })
 }
 
 fn nearest(companies: &[&Group], at: &Vec2i) -> i64 {
@@ -164,7 +167,29 @@ impl Orders {
         if spare.iter().map(|g| g.members.len()).sum::<usize>() < MIN_WAVE {
             return false;
         }
-        let breach = strongpoint(view, rival, &spare);
+        // Follow the battery rather than opening a second siege. With an
+        // opposing flag clock and no battery the reserve joins the flag fight.
+        let focus = result
+            .coordinated
+            .then(|| {
+                self.issued.values().find_map(|order| {
+                    let Task::Raid(id) = order.task else {
+                        return None;
+                    };
+                    view.visible_enemies.iter().find(|e| {
+                        e.id == id
+                            && stronghold(view, e)
+                            && opposition(view, e.owner_id, rival)
+                            && view.diplomacy.get(&e.owner_id) == Some(&DiplomaticStance::Enemy)
+                    })
+                })
+            })
+            .flatten();
+        let breach = if result.coordinated && intent.intercept {
+            focus
+        } else {
+            focus.or_else(|| strongpoint(view, rival, &spare))
+        };
         let Some(at) = breach
             .map(point)
             .or_else(|| self.relief_point(view, rival, &spare, previous))

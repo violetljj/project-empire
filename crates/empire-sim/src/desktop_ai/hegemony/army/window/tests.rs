@@ -35,12 +35,128 @@ fn scene() -> PlayerView {
 }
 
 fn plan(orders: &mut Orders, view: &PlayerView, intent: Intent) -> Tactical {
+    run_front(orders, view, intent, false)
+}
+
+fn run_front(
+    orders: &mut Orders,
+    view: &PlayerView,
+    intent: Intent,
+    coordinated: bool,
+) -> Tactical {
     let groups = groups::collect(view, true, &BTreeSet::new());
-    let mut result = Tactical::default();
+    let mut result = Tactical {
+        coordinated,
+        ..Tactical::default()
+    };
     result.claimed.extend(110..=113); // caravan guards
     let mut previous = std::mem::take(&mut orders.issued);
     orders.standard_front(view, &groups, intent, &mut result, &mut previous);
     result
+}
+
+fn battery_scene() -> PlayerView {
+    let mut view = scene();
+    let mut ram = view.own_entities[0].clone();
+    ram.id = 114;
+    ram.x = 7500; // outside the first engine's loose band
+    view.own_entities.push(ram);
+    for id in 115..=122 {
+        let mut troop = view.own_entities[1].clone();
+        troop.id = id;
+        view.own_entities.push(troop);
+    }
+    view
+}
+
+#[test]
+fn separate_batteries_share_the_wall_and_keep_half_the_line_free() {
+    let mut view = battery_scene();
+    let mut orders = Orders::default();
+    let campaign = Intent {
+        rival: Some(1),
+        ..Intent::default()
+    };
+    let result = run_front(&mut orders, &view, campaign, true);
+    assert_eq!(result.claimed, (101..=114).collect());
+    assert_eq!(result.commands.len(), 4);
+    for id in [101, 114] {
+        assert!(result.commands.iter().any(|c| matches!(c,
+            SimCommand::AttackTarget { entity_ids, target_entity_id: 70100, .. }
+            if entity_ids == &[id]
+        )));
+    }
+    for id in [102, 106] {
+        assert!(matches!(orders.issued[&id].task, Task::Advance(_)));
+    }
+    view.tick += 1;
+    assert!(
+        run_front(&mut orders, &view, campaign, true)
+            .commands
+            .is_empty()
+    );
+    let last_seen = point(&view.visible_enemies[0]);
+    view.visible_enemies.clear();
+    view.fog = vec![1; view.fog.len()].into();
+    let march = run_front(&mut orders, &view, campaign, true);
+    // The town no longer contributes a visible blocking footprint. Both
+    // escorts adjust their approach along with the two retargeted engines.
+    let approach = land_near(&view, &last_seen, false);
+    assert_eq!(march.commands.len(), 4);
+    assert!(
+        march
+            .commands
+            .iter()
+            .all(|c| matches!(c, SimCommand::AttackMove { target, .. } if target == &approach))
+    );
+    for id in [101, 102, 106, 114] {
+        assert_eq!(orders.issued[&id].task, Task::Advance(approach.clone()));
+    }
+    view.tick += 1;
+    assert!(
+        run_front(&mut orders, &view, campaign, true)
+            .commands
+            .is_empty()
+    );
+    view.tick += MEMORY;
+    run_front(&mut orders, &view, campaign, true);
+    assert!(orders.issued.is_empty());
+}
+
+#[test]
+fn market_breach_keeps_mobile_columns_free_and_does_not_split_between_markets() {
+    let mut view = battery_scene();
+    for (id, x) in [(71000, 6500), (72000, 14500)] {
+        let mut market = view.visible_enemies[0].clone();
+        market.id = id;
+        market.def_id = "market".into();
+        market.x = x;
+        view.visible_enemies.push(market);
+    }
+    let mut orders = Orders::default();
+    let intercept = Intent {
+        rival: Some(1),
+        intercept: true,
+        route: Some(Route::Economy),
+        ..Intent::default()
+    };
+    let result = run_front(&mut orders, &view, intercept, true);
+    assert_eq!(
+        result.claimed,
+        BTreeSet::from([101, 110, 111, 112, 113, 114])
+    );
+    assert_eq!(result.commands.len(), 2);
+    assert!(result.commands.iter().all(|c| matches!(
+        c,
+        SimCommand::AttackTarget {
+            target_entity_id: 71000,
+            ..
+        }
+    )));
+    view.own_entities[0].stance = CombatStance::NoAttack;
+    run_front(&mut orders, &view, intercept, true);
+    assert!(!orders.issued.contains_key(&101));
+    assert_eq!(orders.issued[&114].task, Task::Raid(71000));
 }
 
 #[test]

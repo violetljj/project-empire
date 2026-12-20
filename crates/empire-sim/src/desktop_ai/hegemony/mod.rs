@@ -168,11 +168,13 @@ pub(super) fn decide(
     policy.stalemate_ticks = policy.stalemate_ticks * profile.mobilize_percent / 100;
     policy.lead_permille += profile.hegemony_lead_delta;
     policy.war_lead_permille += profile.hegemony_lead_delta;
-    let mut intent = if profile.convene_council(view.tick, policy.mobilize_ticks)
-        && !hegemony.conquest_only
-        && view.military_delegated
-        && view.hegemony_progress.is_some()
-    {
+    let field_command =
+        !hegemony.conquest_only && view.military_delegated && view.hegemony_progress.is_some();
+    // Coordinating multiple detachments is a post-mobilization skill. Hard
+    // retains its ordinary strategic planner, not the full council.
+    let coordinated =
+        field_command && profile.reserve_columns > 1 && view.tick >= policy.mobilize_ticks;
+    let mut intent = if field_command && profile.convene_council(view.tick, policy.mobilize_ticks) {
         hegemony.strategy.council(view, policy, ready.diplomacy)
     } else {
         hegemony
@@ -272,6 +274,7 @@ pub(super) fn decide(
                 army::Field {
                     blockers: visible_blockers,
                     reserved: &unavailable,
+                    coordinated,
                     reserve_columns: profile.reserve_columns,
                     trade_priority,
                 },
@@ -346,15 +349,21 @@ pub(super) fn decide(
             );
         }
         if view.military_delegated && (intent.route.is_some() || intent.rival.is_some()) {
+            let breach = hegemony.strategy.breach_due(view, intent, policy);
             if intent.intercept
                 && view.tick >= hegemony.next_call_up
                 && let Some(order) = preparation::emergency_militia(view, &commands)
             {
                 hegemony.next_call_up = view.tick.saturating_add(30 * SIM_TPS);
                 commands.push(order);
-            } else if ((intent.stalled && intent.rival.is_some() && !trade_priority)
-                || hegemony.strategy.breach_due(view, intent, policy))
-                && let Some(order) = preparation::muster_siege(view, &commands)
+            } else if ((intent.stalled && intent.rival.is_some() && !trade_priority) || breach)
+                && let Some(order) = preparation::muster_siege(
+                    view,
+                    &commands,
+                    intent
+                        .rival
+                        .filter(|_| coordinated && breach && !intent.intercept && !trade_priority),
+                )
             {
                 commands.push(order);
             } else {

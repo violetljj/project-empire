@@ -242,7 +242,14 @@ impl Orders {
                     (moving, g.members.len(), previous(g).is_none(), g.members[0])
                 });
             if let Some(group) = local {
-                let anchor = previous(group).unwrap_or_else(|| group.at.clone());
+                let anchor = if result.coordinated
+                    && i >= trade_posts
+                    && distance(&group.at, &station.marker) > 2900_i64.pow(2)
+                {
+                    land_near(view, &station.marker, true)
+                } else {
+                    previous(group).unwrap_or_else(|| group.at.clone())
+                };
                 self.issue(view, group, Task::Guard(anchor), result, issued);
                 budget -= 1;
             } else if i < trade_posts || holding_lead {
@@ -269,13 +276,16 @@ impl Orders {
             else { break; };
             // A vacant commercial post needs a sentry; a threatened flag
             // needs a force able to engage the enemy before settling down.
-            let task = if i < trade_posts {
+            let task = if i < trade_posts || result.coordinated {
                 Task::Guard(at)
             } else {
                 Task::Advance(at)
             };
             self.issue(view, group, task, result, issued);
             budget -= 1;
+        }
+        if result.coordinated && budget > 0 && threatened_town(view).is_none() {
+            self.reinforce_posts(view, &mobile, budget, result, issued);
         }
     }
 }

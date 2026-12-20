@@ -129,6 +129,7 @@ mod tests {
                     reserved: &reserved,
                     trade_priority: false,
                     reserve_columns: 2,
+                    coordinated: false,
                 },
             );
             orders

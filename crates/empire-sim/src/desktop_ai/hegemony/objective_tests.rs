@@ -225,6 +225,7 @@ fn diplomatic_seat_trades_only_across_two_secure_discovered_districts() {
                 blockers: None,
                 reserved: &Default::default(),
                 reserve_columns: 1,
+                coordinated: false,
                 trade_priority: false,
             },
         );

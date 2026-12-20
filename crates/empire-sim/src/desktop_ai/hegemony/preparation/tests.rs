@@ -154,20 +154,64 @@ fn a_spent_saga_uses_an_affordable_fighter_instead_of_repeating_a_rejected_hero(
 fn a_funded_siege_prefers_a_ranged_engine_over_a_single_blast() {
     let mut view = muster_view("aegis_kingdom", "castle");
     assert!(matches!(
-        muster_siege(&view, &[]),
+        muster_siege(&view, &[], None),
         Some(SimCommand::Train { unit_def_id, .. }) if unit_def_id == "trebuchet"
     ));
     view.resources.wood = 0;
     assert!(matches!(
-        muster_siege(&view, &[]),
+        muster_siege(&view, &[], None),
         Some(SimCommand::Train { unit_def_id, .. }) if unit_def_id == "petard"
     ));
 }
 
 #[test]
+fn a_second_engine_requires_a_visible_fort_and_an_escort_and_respects_the_queue() {
+    use empire_contracts::generated::{ProductionQueueItemView, ProductionQueueItemViewKind};
+    let mut view = muster_view("aegis_kingdom", "castle");
+    let mut actor = view.own_entities[0].clone();
+    actor.owner_id = 1;
+    actor.id = 901;
+    view.visible_enemies = vec![actor.clone()];
+    actor.owner_id = 0;
+    actor.id = 902;
+    actor.def_id = "trebuchet".into();
+    view.own_entities.push(actor.clone());
+    assert!(muster_siege(&view, &[], Some(1)).is_none());
+    for id in 903..911 {
+        let mut escort = actor.clone();
+        escort.id = id;
+        escort.def_id = "militia".into();
+        view.own_entities.push(escort);
+    }
+    assert!(muster_siege(&view, &[], None).is_none());
+    assert!(muster_siege(&view, &[], Some(1)).is_some());
+    view.visible_enemies.clear();
+    assert!(muster_siege(&view, &[], Some(1)).is_none());
+    let mut fort = view.own_entities[0].clone();
+    fort.owner_id = 1;
+    fort.id = 901;
+    view.visible_enemies.push(fort);
+    actor.id = 911;
+    actor.def_id = "siege_workshop".into();
+    actor.production_queue.push(ProductionQueueItemView {
+        kind: ProductionQueueItemViewKind::Unit,
+        id: "battering_ram".into(),
+        branch_id: None,
+        progress_ticks: 1,
+        total_ticks: 20,
+    });
+    view.own_entities.push(actor);
+    assert!(muster_siege(&view, &[], Some(1)).is_none());
+    let last = view.own_entities.last_mut().unwrap();
+    last.production_queue.clear();
+    last.def_id = "battering_ram".into();
+    assert!(muster_siege(&view, &[], Some(1)).is_none());
+}
+
+#[test]
 fn the_siege_quote_checks_delivered_armaments_not_just_wood_and_gold() {
     let mut view = muster_view("ironforge_guild", "guild_armory");
-    assert!(muster_siege(&view, &[]).is_none());
+    assert!(muster_siege(&view, &[], None).is_none());
     let city = view.desktop_city.as_mut().unwrap();
     let chain = city.rules.as_ref().unwrap().chain.as_ref().unwrap();
     let cost = chain
@@ -183,7 +227,7 @@ fn the_siege_quote_checks_delivered_armaments_not_just_wood_and_gold() {
         .unwrap()
         .arms = cost.arms;
     assert!(matches!(
-        muster_siege(&view, &[]),
+        muster_siege(&view, &[], None),
         Some(SimCommand::Train { unit_def_id, .. }) if unit_def_id == "organ_gun"
     ));
 }
