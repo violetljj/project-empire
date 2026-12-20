@@ -41,7 +41,15 @@ pub(super) fn install(app: &mut App) {
         .add_systems(RenderStartup, draw::install)
         .add_systems(ExtractSchedule, extract)
         .add_systems(Render, prepare.in_set(RenderSystems::PrepareBindGroups))
-        .add_systems(Core3d, draw::capture.before(Core3dSystems::Prepass));
+        // A camera cut can reorder the visible instance buffers. Capture
+        // after this view's transforms are written, or the cache keeps the
+        // previous view's crowns over unrelated buildings until the next cut.
+        .add_systems(
+            Core3d,
+            draw::capture
+                .after(bevy::pbr::early_gpu_preprocess)
+                .before(Core3dSystems::Prepass),
+        );
 }
 
 // Compare inputs, not a clock, tick or approximate camera tolerance.
