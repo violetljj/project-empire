@@ -95,9 +95,9 @@ def foliage():
     texture.image = needle_atlas()
     texture.extension = "CLIP"
     shader = tree.nodes["Principled BSDF"]
+    # Match deciduous crowns: one sunlit cutout, not a separate emissive
+    # variant that can draw black when panning into a stand for the first time.
     tree.links.new(texture.outputs["Color"], shader.inputs["Base Color"])
-    tree.links.new(texture.outputs["Color"], shader.inputs["Emission Color"])
-    shader.inputs["Emission Strength"].default_value = .038
     cutoff = tree.nodes.new("ShaderNodeMath")
     cutoff.operation = "GREATER_THAN"
     cutoff.inputs[1].default_value = .52
