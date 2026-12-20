@@ -9,6 +9,17 @@ import bevy_pbr::render::{
     mesh_view_bindings::{globals, lights, view},
 };
 
+@if(EMPIRE_LEAVES)
+import bevy_pbr::render::{
+    pbr_fragment::pbr_input_from_vertex_output, pbr_bindings,
+    pbr_types::{PbrInput, STANDARD_MATERIAL_FLAGS_EMISSIVE_TEXTURE_BIT},
+};
+@if(EMPIRE_LEAVES && SCREEN_SPACE_AMBIENT_OCCLUSION)
+import bevy_pbr::{
+    render::{mesh_view_bindings::screen_space_ambient_occlusion_texture, pbr_lighting::perceptualRoughnessToRoughness},
+    ssao::utils::ssao_multibounce,
+};
+
 struct FogParams {
     // xy map size, z water 1 / streets -1 / borders 2, w harvest or contested dash (-1 on the studio plate)
     map: vec4<f32>,
@@ -38,17 +49,54 @@ fn value_noise(p: vec2<f32>) -> f32 {
     return mix(mix(hash(i), hash(i + vec2(1.0, 0.0)), u.x), mix(hash(i + vec2(0.0, 1.0)), hash(i + vec2(1.0, 1.0)), u.x), u.y);
 }
 
+// Same inputs as Bevy's StandardMaterial for the single-texture leaf cards.
+// Reject gaps before fetching normals and SSAO. Pine needles share their
+// base and emission map, including the same UVs, mip bias and sampler.
+@if(EMPIRE_LEAVES)
+fn leaf_input(in: VertexOutput, is_front: bool) -> PbrInput {
+    let m = pbr_bindings::material;
+    let uv = (m.uv_transform * vec3(in.uv, 1.0)).xy;
+    let texel = textureSampleBias(pbr_bindings::base_color_texture, pbr_bindings::base_color_sampler, uv, view.mip_bias);
+    let colour = alpha_discard(m.flags, m.alpha_cutoff, in.color * m.base_color * texel);
+    var p = pbr_input_from_vertex_output(in, is_front, false);
+    p.material = m;
+    p.material.base_color = colour;
+    if (m.flags & STANDARD_MATERIAL_FLAGS_EMISSIVE_TEXTURE_BIT) != 0u {
+        p.material.emissive = vec4(m.emissive.rgb * texel.rgb, m.emissive.a);
+    }
+@if(SCREEN_SPACE_AMBIENT_OCCLUSION) {
+    // Match Bevy 0.20 pbr_fragment: multibounce diffuse and specular occlusion.
+    let xy = vec2<i32>(in.position.xy - view.viewport.xy);
+    let ao = textureLoad(screen_space_ambient_occlusion_texture, xy, 0i).r;
+    p.diffuse_occlusion = min(vec3(1.0), ssao_multibounce(ao, colour.rgb));
+    let roughness = perceptualRoughnessToRoughness(m.perceptual_roughness);
+    let nv = max(dot(p.N, p.V), 0.0001);
+    p.specular_occlusion = saturate(pow(nv + ao, exp2(-16.0 * roughness - 1.0)) - 1.0 + ao);
+}
+    return p;
+}
+
 @fragment
 fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> FragmentOutput {
     // A building under construction stands only as high as it has been built.
+@if(EMPIRE_LEAVES)
+    let tree = false;
+@else
     let tree = fog.cut.w < 0.0;
+@if(EMPIRE_LEAVES)
+    let building = false;
+@else
     let building = !tree && fog.cut.y > 0.5;
     // A cut through the model exposes the undersides of stored goods and
     // floors. Keep wall interiors, but not those opaque caps above the soil.
     if building && (in.world_position.y > fog.cut.x || (!is_front && in.world_normal.y < -0.65)) {
         discard;
     }
+@if(EMPIRE_LEAVES)
+    var pbr_input = leaf_input(in, is_front);
+@else
     var pbr_input = pbr_input_from_standard_material(in, is_front);
+@if(!EMPIRE_LEAVES)
     pbr_input.material.base_color = alpha_discard(
         pbr_input.material.flags,
         pbr_input.material.alpha_cutoff,
@@ -70,7 +118,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     let shade = select(veil(field, xz, fog.map.xy), vec4<f32>(1.0), fog.map.w < 0.0);
     let known = shade.x;
     let seen = shade.y;
-@if(VERTEX_COLORS)
+@if(VERTEX_COLORS && !EMPIRE_LEAVES)
     if fog.map.z > 1.5 {
         // A curve can skim the corner of an unexplored tile. Suppress its
         // ink from the point sample, not the softened field across the seam.
@@ -111,7 +159,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     // A shallow blue-green edge, dark channels, and two crossing trains of small ripples.
     // r/g are interpolated depth and bank proximity, shared on both sides of a tile edge.
     var reflection = vec3<f32>(0.0);
-@if(VERTEX_COLORS)
+@if(VERTEX_COLORS && !EMPIRE_LEAVES)
     if fog.map.z < -0.5 {
         // Embedded limestone should read like its neighbours, not a decal.
         // World coordinates keep the grain still as frontage batches rebuild.
@@ -123,7 +171,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         let base = pbr_input.material.base_color;
         pbr_input.material.base_color = vec4<f32>(base.rgb * patina, base.a);
     }
-@if(VERTEX_COLORS)
+@if(VERTEX_COLORS && !EMPIRE_LEAVES)
     if fog.map.z > 0.5 {
         let pos = in.world_position.xz;
         let t = globals.time;

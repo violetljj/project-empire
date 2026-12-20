@@ -99,6 +99,12 @@ node tools/job-lock/cli.mjs run --name browser-sim-recheck -- pnpm exec vitest r
 
 用 `--check` 只核对开局与启动文件。要连同四个真实窗口一起回归，运行 `node tools/job-lock/cli.mjs run --exclusive --name hearthford-smoke -- python -B tools/desktop-assets/hearthford/living_ward.py --check --smoke`。脚本在后台静音启动，检查 HUD、横屏截图尺寸、模拟时钟、AI 席位与退出状态；不替代实际建造和胜负测试。
 
+**战争迷雾与地表缓存复测**：在相同构建、资源和画质下比较，不把暂停截图当实战。启动参数用 `EMPIRE_GRAPHICS=high EMPIRE_MAP_SEED=1000 EMPIRE_SCENARIO=fog EMPIRE_AI=on EMPIRE_SPEED=1 EMPIRE_PROBE_INPUT=1 EMPIRE_PROBE_FPS=1 EMPIRE_GPU_PASSES=1`，各向平移约 1.28 秒；另测 `battle` 与上述四 AI 直到冻结前。取实际呈现总帧数 / 总时间。CPU 用进程树 CPU 秒 / 墙钟秒，另算每帧 CPU 毫秒。恢复种子并核对检查点。用 `EMPIRE_AI=off EMPIRE_FREEZE_AT=20` 看画面，检查树叶间隙、土路、施工、脚下阴影和视野边缘。不要手动清空用户配置或改变缩放。
+
+- 默认缓存整冠最前层和静止镜头的地表材质，不缓存光照或玩家视野。镜头移动时地表走原路径；树木变动、路网变化或资产替换后重建相关层。每层附件按当前像素数 × 24 字节估算，另计驱动对齐。用 `RUST_LOG=info,empire_render::grove=debug` 看 `reuse` 和 `raster`。
+- `EMPIRE_GROVE=0` 对照关闭两层；`EMPIRE_GROUND_CACHE=0` 只关地表。另可分开切换 `EMPIRE_FOREST_PACKING=0`、`EMPIRE_PREV_MIST=1`、`EMPIRE_PREV_CASTERS=1`。这些切换不是旧版二进制。低画质缺少预通道或布局不兼容时自动走原绘制。
+- `EMPIRE_COMPUTE_THREADS` 控制 ECS 计算池上限，默认 4，0 用引擎默认。小地图 `EMPIRE_CHART_SAMPLE` 只量原生到 WebView 的消息字节，非联网流量。支持 BC7 的目标机可选 `pnpm desktop:package --bc --check` 和 `pnpm desktop:package --bc`，默认通用包不变。
+
 **后期性能复测**：先编 `node tools/job-lock/cli.mjs run --name profiling --resource compile -- cargo build -p empire-client --profile profiling --jobs 8`，再设 `EMPIRE_PROBE_EXE=E:/rtx/target/profiling/empire-client.exe`，用 `--size 1920x1080 --env EMPIRE_OBSERVE=1 EMPIRE_MAP_SEATS=4 EMPIRE_SPEED=8 EMPIRE_FREEZE_AT=8000 EMPIRE_GPU_PASSES=1` 启动，冻结后取 60 秒的 `EMPIRE_GPU_PASSES`、`EMPIRE_RENDER_PHASES` 和 `EMPIRE_CPU_SPLIT` 的中位数。比较两个版本时只比 GPU 各通道：CPU 分段受后台编译影响，能差三倍。`prepare_views_acquire` 大，说明在等 GPU；小，说明 CPU 是瓶颈。`EMPIRE_GRAPHICS=high|medium|low` 会覆盖玩家存的画质档位，用来比较各档。
 
 ```powershell

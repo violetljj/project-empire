@@ -7,10 +7,11 @@ use std::collections::HashMap;
 
 use bevy::asset::embedded_asset;
 use bevy::gltf::GltfMaterialName;
-use bevy::pbr::{ExtendedMaterial, MaterialExtension};
+use bevy::mesh::{MeshVertexBufferLayoutRef, UvChannel};
+use bevy::pbr::{ExtendedMaterial, MaterialExtension, MaterialExtensionKey, MaterialExtensionPipeline, MeshPipelineKey};
 use bevy::prelude::*;
-use bevy::render::render_resource::{AsBindGroup, ShaderType};
-use bevy::shader::ShaderRef;
+use bevy::render::render_resource::{AsBindGroup, CompareFunction, RenderPipelineDescriptor, ShaderType, SpecializedMeshPipelineError};
+use bevy::shader::{Shader, ShaderRef};
 
 use super::fog::FogImage;
 use super::wind::Sway;
@@ -24,11 +25,12 @@ pub struct FogParams {
     /// x, y map size in tiles; z identifies the water surface.
     pub map: Vec4,
     /// A building under construction (`feedback.rs`): x the world height it has reached, y 1 to cut
-    /// everything above it, z its base height. Zero for all other scenery.
+    /// everything above it, z its base height. Intact leaf cards use -Y; other scenery uses zero.
     pub cut: Vec4,
 }
 
 #[derive(Asset, AsBindGroup, Reflect, Debug, Clone)]
+#[bind_group_data(FogKey)]
 pub struct FogExtension<const SITE: bool = false> {
     #[uniform(120)]
     pub params: FogParams,
@@ -37,11 +39,82 @@ pub struct FogExtension<const SITE: bool = false> {
     pub fog: Handle<Image>,
 }
 
+/// Only the intact, single-texture leaf cards get the narrower fragment pipeline.
+#[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
+pub struct FogKey {
+    leaf: bool,
+}
+
+impl<const SITE: bool> From<&FogExtension<SITE>> for FogKey {
+    fn from(ext: &FogExtension<SITE>) -> Self {
+        Self { leaf: !SITE && ext.params.cut == Vec4::NEG_Y }
+    }
+}
+
+fn single_leaf_texture(base: &StandardMaterial) -> bool {
+    !base.unlit && !base.double_sided && matches!(base.alpha_mode, AlphaMode::Mask(_))
+        && base.base_color_texture.is_some() && base.base_color_channel == UvChannel::Uv0
+        && (base.emissive_texture.is_none()
+            || (base.emissive_texture == base.base_color_texture && base.emissive_channel == UvChannel::Uv0))
+        && base.normal_map_texture.is_none() && base.depth_map.is_none()
+        && base.occlusion_texture.is_none() && base.metallic_roughness_texture.is_none()
+}
+
+pub(super) const LEAF_DEPTH: Handle<Shader> = bevy::asset::uuid_handle!("0c313216-76cd-4cf5-a462-34f3b92594fc");
+
+/// Only an opaque, unanimated crown with the identical depth + alpha test
+/// in both passes qualifies. A shadow view, an aperture, a skinned mesh or
+/// a camera with no normal/depth prepass must use the stock pipeline.
+fn reuse_coverage(key: MeshPipelineKey, layout: &MeshVertexBufferLayoutRef) -> bool {
+    key.contains(MeshPipelineKey::NORMAL_PREPASS | MeshPipelineKey::DEPTH_PREPASS)
+        && !key.intersects(
+            MeshPipelineKey::UNCLIPPED_DEPTH_ORTHO | MeshPipelineKey::MOTION_VECTOR_PREPASS
+                | MeshPipelineKey::DEFERRED_PREPASS | MeshPipelineKey::VISIBILITY_RANGE_DITHER
+                | MeshPipelineKey::MORPH_TARGETS,
+        )
+        && key.msaa_samples() == 1
+        && layout.0.contains(Mesh::ATTRIBUTE_NORMAL)
+        && !layout.0.contains(Mesh::ATTRIBUTE_TANGENT)
+        && !layout.0.contains(Mesh::ATTRIBUTE_UV_1)
+        && !layout.0.contains(Mesh::ATTRIBUTE_JOINT_INDEX)
+        && std::env::var("EMPIRE_LEAF_DEPTH").as_deref() != Ok("relaxed")
+}
+
 impl<const SITE: bool> MaterialExtension for FogExtension<SITE> {
     // The ordinary prepass knows nothing of the moving cut plane. If it writes the entire
     // roof into depth, discarded fragments leave a black silhouette over the yard.
     fn enable_prepass() -> bool { !SITE }
     fn enable_shadows() -> bool { !SITE }
+
+    fn specialize(
+        _pipeline: &MaterialExtensionPipeline,
+        descriptor: &mut RenderPipelineDescriptor,
+        layout: &MeshVertexBufferLayoutRef,
+        key: MaterialExtensionKey<Self>,
+    ) -> Result<(), SpecializedMeshPipelineError> {
+        if key.bind_group_data.leaf
+            && key.mesh_key.contains(MeshPipelineKey::MAY_DISCARD)
+            && layout.0.contains(Mesh::ATTRIBUTE_UV_0) && layout.0.contains(Mesh::ATTRIBUTE_COLOR)
+            && let Some(fragment) = &mut descriptor.fragment
+            && !fragment.shader_defs.contains(&"BINDLESS".into())
+        {
+            let prepass = descriptor.vertex.shader_defs.contains(&"PREPASS_PIPELINE".into());
+            if !prepass {
+                fragment.shader_defs.push("EMPIRE_LEAVES".into());
+            }
+            if reuse_coverage(key.mesh_key, layout) {
+                descriptor.vertex.shader = LEAF_DEPTH;
+                // The prepass has resolved all layers of cutout foliage. Reject
+                // holes as well as hidden layers *before* the PBR fragment stage.
+                // Keep the shader alpha cutoff for coplanar fragments.
+                if !prepass && let Some(depth) = &mut descriptor.depth_stencil {
+                    depth.depth_compare = Some(CompareFunction::Equal);
+                    depth.depth_write_enabled = Some(false);
+                }
+            }
+        }
+        Ok(())
+    }
 
     fn fragment_shader() -> ShaderRef {
         "embedded://empire_render/fog_scene.wesl".into()
@@ -53,6 +126,10 @@ pub struct FogMaterialPlugin;
 impl Plugin for FogMaterialPlugin {
     fn build(&self, app: &mut App) {
         embedded_asset!(app, "fog_scene.wesl");
+        app.world_mut().resource_mut::<Assets<Shader>>().insert(
+            LEAF_DEPTH.id(),
+            Shader::from_wesl(include_str!("leaf_depth.wesl"), "embedded://empire_render/leaf_depth.wesl"),
+        ).expect("UUID shader handles are not generational");
         app.add_plugins((MaterialPlugin::<FoggedMaterial>::default(), MaterialPlugin::<SiteMaterial>::default()));
         if super::scene() == super::Scene::Battlefield {
             app.add_systems(PostUpdate, fog_scenery::<false>);
@@ -94,20 +171,69 @@ pub(crate) fn fog_scenery<const STUDIO: bool>(
                 let Some(mut base) = standard.get(id).cloned() else { continue };
                 // Each crown GLB has a single leaf primitive and its own material. Derive
                 // the volume shading once here, not once per tree or once per frame.
+                let mut cut = Vec4::ZERO;
                 if let Some((slot, mesh)) = primitive
                     && let Some(crown) = super::canopy::Crown::from_slot(&slot.0)
                 {
                     let Some(mut mesh) = meshes.get_mut(mesh.id()) else { continue };
                     crown.finish(&mut mesh, &mut base);
+                    if single_leaf_texture(&base) && !super::canopy::generic_foliage() {
+                        cut = Vec4::NEG_Y;
+                    }
                 }
                 let handle = fogged.add(FoggedMaterial {
                     base,
-                    extension: FogExtension { params: FogParams { map, cut: Vec4::ZERO }, fog: fog.0.clone() },
+                    extension: FogExtension { params: FogParams { map, cut }, fog: fog.0.clone() },
                 });
                 cache.insert(id, handle.clone());
                 handle
             }
         };
         commands.entity(entity).remove::<MeshMaterial3d<StandardMaterial>>().insert(MeshMaterial3d(handle));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_single_texture_leaf_cards_can_share_the_emission_sample() {
+        let mut images = Assets::<Image>::default();
+        let leaf = images.add(Image::default());
+        let mut base = StandardMaterial {
+            base_color_texture: Some(leaf.clone()),
+            alpha_mode: AlphaMode::Mask(0.47),
+            ..default()
+        };
+        assert!(single_leaf_texture(&base));
+        base.emissive_texture = Some(leaf);
+        assert!(single_leaf_texture(&base));
+        base.emissive_channel = UvChannel::Uv1;
+        assert!(!single_leaf_texture(&base));
+        base.emissive_channel = UvChannel::Uv0;
+        base.emissive_texture = Some(images.add(Image::default()));
+        assert!(!single_leaf_texture(&base));
+        base.emissive_texture = None;
+        base.normal_map_texture = Some(images.add(Image::default()));
+        assert!(!single_leaf_texture(&base));
+        base.normal_map_texture = None;
+        base.alpha_mode = AlphaMode::Blend;
+        assert!(!single_leaf_texture(&base));
+    }
+
+    #[test]
+    fn sightline_and_site_materials_never_take_the_leaf_path() {
+        let mut ext = FogExtension::<false> {
+            params: FogParams { map: Vec4::ONE, cut: Vec4::NEG_Y },
+            fog: Handle::default(),
+        };
+        assert!(FogKey::from(&ext).leaf);
+        let site = FogExtension::<true> { params: ext.params, fog: Handle::default() };
+        assert!(!FogKey::from(&site).leaf);
+        for cut in [Vec4::ZERO, Vec4::new(0., -1., 0., -0.4), Vec4::new(3., 1., 1., 0.)] {
+            ext.params.cut = cut;
+            assert!(!FogKey::from(&ext).leaf);
+        }
     }
 }

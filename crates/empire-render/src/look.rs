@@ -106,10 +106,19 @@ fn look(preset: Preset) -> Look {
     }
 }
 
+mod casters;
+mod mist;
+
 pub struct LookPlugin;
 
 impl Plugin for LookPlugin {
     fn build(&self, app: &mut App) {
+        if super::scene() == super::Scene::Battlefield {
+            mist::install(app);
+            if std::env::var("EMPIRE_FULL_SHADOW_BOX").as_deref() != Ok("1") {
+                casters::install(app);
+            }
+        }
         let preset = Preset::from_env();
         let l = look(preset);
         app.insert_resource(GlobalAmbientLight { color: l.ambient, brightness: l.ambient_brightness, ..default() })
@@ -185,6 +194,11 @@ fn stage(
         // Half Bevy's default march: 2.3 ms less at 1080p, and the low mist shows no banding at 32 steps.
         volumetric_fog(32),
     )).id();
+    // The static canopy pass uses the same direct instanced batches as
+    // the main camera. Labs and the shadow-map resolution are unchanged.
+    if super::scene() == super::Scene::Battlefield {
+        commands.entity(camera).insert(bevy::render::view::NoIndirectDrawing);
+    }
     // Depth of field does nothing under an orthographic camera; the miniature look is screen-space.
     if let Some(tilt) = TiltShift::from_env() {
         commands.entity(camera).insert(tilt);

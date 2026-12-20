@@ -184,25 +184,37 @@ impl Plugin for VatPlugin {
 }
 
 
+fn bake_texture_settings(s: &mut ImageLoaderSettings) {
+    s.is_srgb = false;
+    s.expand_grayscale = false;
+    s.sampler = ImageSampler::nearest();
+    // Readiness checks need the image handle, not a second copy of every frame of every pose.
+    s.asset_usage = RenderAssetUsages::RENDER_WORLD;
+}
+
 /// Load the two bake textures as raw 16-bit unorm data: no sRGB, no grayscale expansion, nearest.
 pub fn load_bake_textures(assets: &AssetServer, unit: &str) -> (Handle<Image>, Handle<Image>) {
-    let raw = |s: &mut ImageLoaderSettings| {
-        s.is_srgb = false;
-        s.expand_grayscale = false;
-        s.sampler = ImageSampler::nearest();
-    };
     (
-        assets.load_builder().with_settings(raw).load(format!("vat/{unit}/positions.png")),
-        assets.load_builder().with_settings(raw).load(format!("vat/{unit}/normals.png")),
+        assets.load_builder().with_settings(bake_texture_settings).load(format!("vat/{unit}/positions.png")),
+        assets.load_builder().with_settings(bake_texture_settings).load(format!("vat/{unit}/normals.png")),
     )
+}
+
+#[test]
+fn bake_textures_keep_raw_sampling_without_retaining_cpu_frames() {
+    let mut settings = ImageLoaderSettings::default();
+    bake_texture_settings(&mut settings);
+    assert_eq!(settings.asset_usage, RenderAssetUsages::RENDER_WORLD);
+    assert!(!settings.is_srgb && !settings.expand_grayscale);
+    assert_eq!(settings.sampler, ImageSampler::nearest());
 }
 
 /// Copy only the inputs consumed by the VAT shader. The bake already includes skinning and shape
 /// keys: cloning a fish's morph targets would ask Bevy for a morph bind group without MorphWeights.
 pub fn vat_mesh(source: &Mesh, vertex_offset: u32, team_mask: bool) -> Option<Mesh> {
     let count = source.count_vertices() as u32;
-    let usage = RenderAssetUsages::RENDER_WORLD | RenderAssetUsages::MAIN_WORLD;
-    let mut mesh = Mesh::new(source.primitive_topology(), usage);
+    // Only the derived mesh is render-only. Spawns use the bake's all-pose AABB, not its vertices.
+    let mut mesh = Mesh::new(source.primitive_topology(), RenderAssetUsages::RENDER_WORLD);
     for attribute in [Mesh::ATTRIBUTE_POSITION, Mesh::ATTRIBUTE_NORMAL, Mesh::ATTRIBUTE_UV_0] {
         mesh.insert_attribute(attribute, source.attribute(attribute)?.clone());
     }
@@ -237,6 +249,7 @@ fn baked_shape_keys_do_not_require_a_morph_bind_group() {
         .with_inserted_indices(Indices::U16(vec![0, 1, 2]))
         .with_morph_targets(vec![MorphAttributes::default(); 3]);
     let vat = vat_mesh(&source, 7, false).expect("valid VAT primitive");
+    assert_eq!(vat.asset_usage, RenderAssetUsages::RENDER_WORLD);
     assert!(!vat.has_morph_targets());
     assert_eq!(vat.indices(), source.indices());
     assert_eq!(vat.attribute(Mesh::ATTRIBUTE_UV_1), source.attribute(Mesh::ATTRIBUTE_UV_1));

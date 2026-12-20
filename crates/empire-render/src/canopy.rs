@@ -10,12 +10,17 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use bevy::light::NotShadowCaster;
-use bevy::mesh::VertexAttributeValues;
+use bevy::mesh::{AttributeQuantization, VertexAttributeValues};
 use bevy::prelude::*;
 use bevy::world_serialization::WorldAssetRoot;
 use empire_client_core::BattlefieldMap;
 
 pub(crate) mod soil;
+
+/// A/B reference: keep the imported tangent data and the full scenery shader.
+pub(crate) fn generic_foliage() -> bool {
+    std::env::var("EMPIRE_GENERIC_FOLIAGE").as_deref() == Ok("1")
+}
 
 /// Only generic broadleaf stands mix oak and birch. Keep their existing
 /// silhouette as a fallback on installations without the regional pack.
@@ -96,7 +101,28 @@ impl Crown {
         }
         mesh.insert_attribute(Mesh::ATTRIBUTE_NORMAL, normals);
         mesh.insert_attribute(Mesh::ATTRIBUTE_COLOR, colours);
+        // The leaf normals come from the crown, not tangent space. Keep the glTF
+        // tangent frame if a future species actually uses a normal or height map.
+        if material.normal_map_texture.is_none() && material.depth_map.is_none() && !generic_foliage() {
+            mesh.remove_attribute(Mesh::ATTRIBUTE_TANGENT);
+            if mesh.contains_attribute(Mesh::ATTRIBUTE_UV_0)
+                && !mesh.contains_attribute(Mesh::ATTRIBUTE_UV_1)
+                && !mesh.contains_attribute(Mesh::ATTRIBUTE_JOINT_INDEX)
+                && !mesh.has_morph_targets()
+                && std::env::var("EMPIRE_FOREST_PACKING").as_deref() != Ok("0")
+            {
+                pack_crown(mesh);
+            }
+        }
     }
+}
+
+/// Keep positions, alpha coverage and texture coordinates identical in the main, depth and shadow
+/// passes. Bevy decodes octahedral normals in both vertex paths. Half-float colour preserves the
+/// highlights above 1.0 and the exact 1.0 alpha, taking a static crown from 48 to 32 bytes per vertex.
+fn pack_crown(mesh: &mut Mesh) {
+    mesh.compress_normals().expect("crown shading just wrote float3 normals");
+    mesh.quantize_colors(AttributeQuantization::Float16).expect("crown shading just wrote float4 colours");
 }
 
 #[derive(Resource, Default)]
@@ -261,15 +287,59 @@ mod tests {
 
         let mut mesh = Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default())
             .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, vec![[0., 1., 0.], [0., 1., 0.], [0., 2., 0.]])
+            .with_inserted_attribute(Mesh::ATTRIBUTE_TANGENT, vec![[1., 0., 0., 1.]; 3])
             .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, vec![Vec3::Y.to_array(), Vec3::NEG_Y.to_array(), Vec3::Y.to_array()]);
         let mut material = StandardMaterial { double_sided: true, ..default() };
         Crown::Oak.finish(&mut mesh, &mut material);
         let Some(VertexAttributeValues::Float32x3(normals)) = mesh.attribute(Mesh::ATTRIBUTE_NORMAL) else { panic!("missing normals") };
+        assert_eq!(mesh.contains_attribute(Mesh::ATTRIBUTE_TANGENT), generic_foliage());
         assert_eq!(normals[0], normals[1]);
         assert!(normals.iter().all(|n| n[1] > 0.0 && Vec3::from_array(*n).is_normalized()));
         assert!(matches!(material.alpha_mode, AlphaMode::Mask(_)));
         assert!(!material.double_sided && material.cull_mode.is_none());
         assert!(Crown::from_slot("Berry alpha-cut foliage").is_none());
+    }
+
+    #[test]
+    fn packed_leaf_keeps_depth_inputs_and_hdr_tips_in_both_layouts() {
+        use bevy::mesh::{
+            Indices, MeshAttributeCompressionFlags, MeshVertexBufferLayouts, PrimitiveTopology, VertexFormat, octahedral_decode_signed,
+        };
+
+        let normal = Vec3::new(0.37, 0.89, -0.26).normalize();
+        let colour = [1.29, 0.93, 1.04, 1.0];
+        let source = Mesh::new(PrimitiveTopology::TriangleList, default())
+            .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, vec![[0., 1., 0.], [1., 1., 0.], [0., 2., 0.]])
+            .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, vec![[0., 0.], [1., 0.], [0.33333334, 1.]])
+            .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, vec![normal.to_array(); 3])
+            .with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, vec![colour; 3])
+            .with_inserted_indices(Indices::U16(vec![0, 1, 2]));
+        let mut mesh = source.clone();
+        pack_crown(&mut mesh);
+        assert_eq!(mesh.indices(), source.indices());
+        for attribute in [Mesh::ATTRIBUTE_POSITION, Mesh::ATTRIBUTE_UV_0] {
+            assert_eq!(mesh.attribute(attribute), source.attribute(attribute));
+        }
+        let layout = mesh.get_mesh_vertex_buffer_layout(&mut MeshVertexBufferLayouts::default());
+        assert_eq!(layout.0.get_attribute_compression(), MeshAttributeCompressionFlags::COMPRESS_NORMAL);
+        for (n, uv, c) in [(1, 2, 5), (3, 1, 7)] {
+            let pass = layout.0.get_layout(&[
+                Mesh::ATTRIBUTE_POSITION.at_shader_location(0),
+                Mesh::ATTRIBUTE_NORMAL.at_shader_location(n),
+                Mesh::ATTRIBUTE_UV_0.at_shader_location(uv),
+                Mesh::ATTRIBUTE_COLOR.at_shader_location(c),
+            ]).unwrap();
+            assert_eq!(pass.array_stride, 32);
+            assert_eq!(pass.attributes[1].format, VertexFormat::Snorm16x2);
+            assert_eq!(pass.attributes[3].format, VertexFormat::Float16x4);
+        }
+        let Some(VertexAttributeValues::Snorm16x2(normals)) = mesh.attribute(Mesh::ATTRIBUTE_NORMAL) else { panic!("missing normal") };
+        let oct = Vec2::from_array(normals[0].map(f32::from)) / f32::from(i16::MAX);
+        assert!(octahedral_decode_signed(oct).distance(normal) < 0.0001);
+        let Some(VertexAttributeValues::Float16x4(colours)) = mesh.attribute(Mesh::ATTRIBUTE_COLOR) else { panic!("missing colour") };
+        let tip = colours[0].map(|v| v.to_f32());
+        assert_eq!(tip[3], 1.);
+        assert!(tip.into_iter().zip(colour).all(|(a, b)| (a - b).abs() < 0.0005));
     }
 
     /// A five-by-five stand, ids row by row.

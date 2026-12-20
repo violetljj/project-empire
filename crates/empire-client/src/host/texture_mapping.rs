@@ -78,7 +78,7 @@ fn keep_trilinear_anisotropy(
         };
         if !image.texture_descriptor.format.is_compressed() {
             if path.label().is_some() && path.path().extension().is_some_and(|ext| ext == "glb") {
-                debug!(target: "empire_client::textures", "CPU-readable glTF image {path} {:?} {} mip levels",
+                debug!(target: "empire_client::textures", "Uncompressed glTF image {path} {:?} {} mip levels",
                     image.texture_descriptor.format, image.texture_descriptor.mip_level_count);
             }
             if image.texture_descriptor.mip_level_count == 1 {
@@ -96,7 +96,9 @@ fn keep_trilinear_anisotropy(
             && sampler.min_filter == ImageFilterMode::Linear
             && sampler.mag_filter == ImageFilterMode::Linear
             && sampler.mipmap_filter == ImageFilterMode::Linear
-            && let Some(mut image) = images.get_mut(*id)
+            // The current event already schedules extraction. Don't queue another upload for the
+            // following frame, when render-only images no longer have CPU pixels.
+            && let Some(image) = images.get_mut_untracked(*id)
             && let ImageSampler::Descriptor(sampler) = &mut image.sampler
         {
             sampler.anisotropy_clamp = 4;
