@@ -43,11 +43,11 @@ pnpm assets:validate --only $ids
 
 拼件保留相对 URI，共用四张材质图；石拱桥仍走 `models/props`。打包按同一份实战清单及 GLB 的依赖收集。民居回退图集和人物仍从 `building-atlases`、`desktop` 读取，替换村民或骑士时同步更新同 ID 的 VAT 三件套。只更新展示目录不会更新正式客户端。
 
-**仓廊与水岸**：`ford_bake.py` 的 `--` 后可传空格分隔的单件 ID，例如 `-- cross-bell-2 cross-arbor-2 lot-linen lot-tally lot-herbal barley-ferry`。输出在 `dist/hearthford/harbour/assets/patina/assets`，审片后仅将选定 GLB 与相应 manifest 条目同步至上述正式母版，再按逗号分隔的 ID 执行构建与验证。不要用展厅清单覆盖实战清单。
+**仓廊与水岸**：`ford_bake.py` 的 `--` 后可传空格分隔的单件 ID，例如 `-- cross-bell-2 cross-arbor-2 lot-linen lot-tally lot-herbal barley-ferry`。默认输出在 `tmp/saint/candidate/ward/assets`（`EMPIRE_HEARTHFORD_STAGE` 可替换 `tmp/saint/candidate`）。烘焙不会更新展厅或正式母版，审片后仅将选定 GLB 与相应 manifest 条目同步至上述正式母版，再按逗号分隔的 ID 执行构建与验证。不要用展厅清单覆盖实战清单。
 
 仓廊拼件后缀 1～3 是净跨格数，不是时代；同跨的铜顶、挂钟与藤架共用承托线，不得在可通行的拱下增设落地构件。钟跨跟随桥头通路或市集，河岸泊位按可用水面和邻近建筑选择。验收时连续点建两座、拆除一座，检查断开的跨段与对应摊位是否撤回，未改变的河岸是否复用。
 
-**切石与石桥**：`ford_masonry.py` 的柱脚与拱券直接使用切石纹理，不在一块石头上再绘一层小砖。若复用旧展厅，首次烘焙带上 `-- atlas lot-granary cross-2` 以填充 6×6 图集第 31–33 格（从 0 计数）；更新母版时同步 `oak-and-stone.png`、`relief.png`、`weather.png`，不重排旧 UV。石桥用 `aegis_bridge.py` 独立烘焙，三张图内嵌在 `models/props/prop_stone_arch_bridge.glb`。审片对比桥面、桥头地表、柱脚三处的石材尺度与接缝，不以单体模型代替默认桌面实机。
+**切石与石桥**：`ford_masonry.py` 的柱脚与拱券直接使用切石纹理，不在一块石头上再绘一层小砖。若复用旧展厅，首次烘焙带上 `-- atlas lot-granary cross-2` 以填充 6×6 图集第 31–33 格（从 0 计数）；更新母版时同步 `oak-and-stone.png`、`relief.png`、`weather.png`，不重排旧 UV。石桥用 `aegis_bridge.py` 独立烘焙，默认暂存为 `tmp/saint/candidate/bridge/prop_stone_arch_bridge.glb`，正式部署后三张图内嵌在 `models/props/prop_stone_arch_bridge.glb`。审片对比桥面、桥头地表、柱脚三处的石材尺度与接缝，不以单体模型代替默认桌面实机。
 
 以下入口在 `packages/assets-gen/blender/v2/`。用 Blender 5.3.0 后台运行 `-b --factory-startup -t 2 --python-exit-code 1 -P <脚本> -- <参数>`，先看单件，勿用全库重烘代替增量转码。
 
