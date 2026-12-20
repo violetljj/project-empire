@@ -145,6 +145,7 @@ class SelectionTest(unittest.TestCase):
     def test_retry_at_large_size_resizes_before_capture(self):
         def probe(args, *rest):
             if args[0] == "launch":
+                self.assertIn("EMPIRE_PROBE_INPUT=1", args[args.index("--env") + 1:])
                 return {"run": "session", "log": "game.log", "hwnd": 1}
             calls.append(args[2:])
 

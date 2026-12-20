@@ -194,9 +194,11 @@ def run_scene(scene, folder, env, min_fps, foreground, run_deadline, sizes=SIZES
     game = None
     try:
         ready_timeout = max(1, min(22, int(run_deadline - start)))
+        # Only consume messages posted to this probe. The desktop cursor can
+        # otherwise edge-pan a frozen scene between consecutive samples.
         game = probe(["launch", "--size", "1280x720", "--timeout", str(ready_timeout), "--env",
                       f"EMPIRE_SCENARIO={scene}", "EMPIRE_AI=off", f"EMPIRE_FREEZE_AT={FREEZE_AT}",
-                      "EMPIRE_PROBE_FPS=1"], transcript, env, 40)
+                      "EMPIRE_PROBE_FPS=1", "EMPIRE_PROBE_INPUT=1"], transcript, env, 40)
 
         def command(*args):
             return probe(["--run", game["run"], *args], transcript, env, 15)
