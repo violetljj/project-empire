@@ -22,8 +22,10 @@ from book import Kit
 from botany import HERBS
 from civic_register import services
 from pigments import maps
+from forecourt import footing
 from course_uv import register
 from stone_edges import weather_edges
+from wildings import settle
 
 STYLES = ['west_europe', 'steppe_nomad', 'east_asia', 'desert_oasis',
           'nordic_viking', 'meso_sun', 'byzantine_med', 'ironforge_guild']
@@ -115,32 +117,6 @@ def identifiers():
             for variant in variants:
                 tail = '_'+variant if variant else ''
                 yield f'v2_{role}_{style}{tail}', (style, role, variant)
-
-
-def footing(k, style, side, field=False):
-    # A rubbed apron with broken corner returns, not a raised square pedestal.
-    # The extrema are also the canonical centred gameplay footprint.
-    width, depth = side
-    px, py = width*.5, depth*.5
-    rim = []
-    for i in range(4):
-        a, b = (1, 0, -1, 0)[i], (0, 1, 0, -1)[i]
-        for x, y in [(-.78, -.93), (-.53, -.91), (-.25, -.97), (.06, -1),
-                     (.23, -.996), (.36, -.92), (.67, -.94), (.83, -.87)]:
-            rim.append((px*(a*x-b*y), py*(b*x+a*y), .037))
-    mat = 'loam' if style == 'steppe_nomad' else 'lime' if style in (
-        'desert_oasis', 'meso_sun', 'byzantine_med') else 'stone'
-    if field:
-        mat = 'loam'
-    low = [(x, y, 0.) for x, y, z in rim]
-    k.join(low, rim, 'loam')
-    for i, p in enumerate(rim):
-        k.panel([rim[i-1], p, (0, 0, .037)], mat)
-    if style == 'steppe_nomad' or field:
-        return
-    for i in range(-2, 3):
-        x, y = width*i*.09, -.438*depth+.016*math.cos(i*3.2)
-        k.box((x, y, .039), (width*.084, depth*.066, .014), ['sill', 'quarry','stone'][i % 3])
 
 
 def ao(verts, normals, centers, faces, flags):
@@ -328,7 +304,7 @@ def layout(name, style, role, variant):
     k = Kit()
     side = LOTS.get(name) or (SIZES[role],)*2
     canopy = side if side[0] != side[1] else None
-    drive = None
+    drive = court = None
     if variant == 'through':
         group = {'steppe_nomad':'silk','byzantine_med':'silk',
                  'desert_oasis':'sun','meso_sun':'sun',
@@ -375,7 +351,7 @@ def layout(name, style, role, variant):
         importlib.import_module(module).build(k, style, role)
     elif role == 'mill':
         group = {'nordic_viking': 'north', 'ironforge_guild': 'north'}.get(style, WORKS[style])
-        footing(k, style, side)
+        court = footing(k, name, style, side, role)
         drive = importlib.import_module('wheels_'+group).build(k, style)
     elif role in ('farm', 'steppe_pasture', 'steppe_slaughter_site'):
         import acres
@@ -383,21 +359,23 @@ def layout(name, style, role, variant):
     else:
         importlib.import_module(style).build(k, role, variant)
     # The court of the great tent has its own irregular stepped stone plinth.
-    court = role == 'wonder' and style == 'steppe_nomad'
-    if role not in ('mill', 'dock', 'field_stakes') and role not in CURTAINS and variant != 'through' and not court:
-        footing(k, style, side, role in ('farm', 'steppe_pasture'))
+    tent = role == 'wonder' and style == 'steppe_nomad'
+    if role not in ('mill', 'dock', 'field_stakes') and role not in CURTAINS and variant != 'through' and not tent:
+        court = footing(k, name, style, side, role)
     limit = LIMITS['byRole'].get(role, LIMITS['default'])
     shell = role in ('castle', 'wonder') and style not in ('west_europe', 'steppe_nomad')
     author_limit = 26000 if shell else limit
+    settle(k, court, author_limit-k.tris())
     if not drive and role not in CURTAINS and role != 'field_stakes' and variant != 'through':
         extras = min(1560, k.tris()//3) if k.pots else min(1160, k.tris()//7)
         k = weather_edges(k, min(author_limit-k.tris(), extras))
+    k.court = court
     return k, side, drive, canopy, limit, shell, author_limit
 
 
 def publish(dest, name, style, role, variant):
     k, side, drive, canopy, limit, shell, author_limit = layout(name, style, role, variant)
-    pngs, centres, dims = maps(k.mats, cold=variant == 'cold')
+    pngs, centres, dims = maps(k.mats, cold=variant == 'cold', apron=lambda cell: k.court.bake(k, cell))
     buffers = streams(k, side, centres, dims, canopy, budget=author_limit)
     if shell:
         from castle_shell import exterior

@@ -32,7 +32,7 @@ def block(k, x0, x1, z0, z1, d0, d1, tone, *, wear=.011, y=0., seed=0, bridge=Fa
         v = x1 if x1 >= .5 else x1-.56*recede*r
         front = y-depth+recede*l
         rear = y+depth-recede*r
-        q = 1+.24*recede
+        q = (1+.24*recede)*(.61+.19*sin(angle+z*4.) if seated else 1.)
         # Alternate beds span the bay boundary. Leave the survey cut
         # square on these stones, not an unbroken vertical groove every metre.
         # On a deep jamb a central bearing meets the next bay at full
@@ -75,7 +75,8 @@ def bed(k, order, low, high, d0, d1, cuts, *, left=-.5, right=.5, wear=.009, foo
         # Stop in the two end stones: the end face remains a whole stone,
         # never a coplanar strip over another panel.
         k.box(((left+right)/2, 0, (high+low)/2),
-              (width-.08, depth-4*wear, high-low-.005), 'sill')
+              (width-.08, depth-max(.014, 2.2*wear), high-low-.005),
+              'sill' if foot else order.wall)
     principal = order.foot if foot else order.wall
     split = {
         'stone':'sill', 'sill':'stone', 'snow':'fossil',

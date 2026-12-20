@@ -1,7 +1,9 @@
 """Object-space texture registration and tangent frames for the building kit."""
 import numpy as np
+import wildings
 from botany import HERBS
-from surfaces import FIRED, MASONRY, TILES, TIMBER, WOVEN, pitch as row_pitch
+from forecourt import SCALE
+from surfaces import FIELDSTONE, FIRED, MASONRY, TILES, TIMBER, WOVEN, pitch as row_pitch
 
 
 def frames(positions, face_normals, face_ids, labels, u, v):
@@ -50,11 +52,12 @@ def register(kit, v, face, normals, centres, dims, origins, land, rng):
     axis[longest] = other[longest]
     flat = np.cross([0., 0., 1.], normals)
     # A fluted cupola has meridians, but its tile courses are horizontal.
-    outfits = TILES | MASONRY | WOVEN | {'reed', 'plaster', 'quarry', 'sill', 'chalk', 'fossil'}
+    rock = np.isin(labels, list(MASONRY | FIELDSTONE))
+    outfits = TILES | MASONRY | FIELDSTONE | WOVEN | {'reed'}
     courses = np.isin(labels, list(outfits)) & (np.linalg.norm(flat, axis=1) > .08)
     axis[courses] = flat[courses]
     # Do not spin the pattern at the central fan of an apron.
-    apron = (normals[:, 2] > .99999) & (np.abs(origins[:, 2]-.037) < .00001)
+    apron = labels == 'apron'
     axis[apron] = [1., 0., 0.]
     axis -= normals*np.sum(normals*axis, axis=1)[:, None]
     axis /= np.linalg.norm(axis, axis=1)[:, None]
@@ -65,6 +68,11 @@ def register(kit, v, face, normals, centres, dims, origins, land, rng):
     np.maximum.at(reach, face, np.abs(uv))
     pitch = np.where(courses, .535, np.where(timber, .615, .48))
     zoom = np.minimum(.453/np.maximum(.001, reach), pitch[:, None])
+    # The lower fifth of each masonry swatch holds the capillary front.
+    # Only a wall actually reaching the ground may sample this band.
+    foot = rock & (down[:, 2] < -.86) & (origins[:, 2]+reach[:, 1]*down[:, 2] < .36)
+    dry = rock & ~foot
+    zoom[dry, 1] = np.minimum(zoom[dry, 1], .355/np.maximum(.001, reach[dry, 1]))
     zoom = np.minimum(zoom, zoom.min(1)[:, None]*1.37)
     origin = np.array([centres[name] for name in labels])
     jitter = rng.uniform(-.96, .96, origin.shape)*(.453-reach*zoom)
@@ -73,11 +81,17 @@ def register(kit, v, face, normals, centres, dims, origins, land, rng):
     align = courses & (periods > 0.)
     stride = periods[align]
     step = zoom[align, 1]/np.maximum(.54, -down[align, 2])
-    phase = ((.5-origins[align, 2]*step+.5*stride) % stride)-.5*stride
+    anchor = np.where(rock[align], .446, .5)
+    phase = ((anchor-origins[align, 2]*step+.5*stride) % stride)-.5*stride
     room = .453-reach[align, 1]*zoom[align, 1]
     jitter[align, 1] = np.clip(phase, -room, room)
+    room = .453-reach[:, 1]*zoom[:, 1]
+    at_grade = .446+origins[foot, 2]*zoom[foot, 1]/down[foot, 2]
+    jitter[foot, 1] = np.clip(at_grade, -room[foot], room[foot])
+    jitter[dry, 1] = np.minimum(jitter[dry, 1], room[dry]-.195)
     tex = (origin[face]+jitter[face]+uv*zoom[face])/dims
-    tex[apron[face]] = (origin[face[apron[face]]]+v[apron[face], :2]*[.892, -.892]/land)/dims
+    tex[apron[face]] = (origin[face[apron[face]]]+v[apron[face], :2]*[SCALE, -SCALE]/land)/dims
+    wildings.register(labels, face, origin, tex, dims)
 
     foliage = np.isin(labels, list(HERBS))
     vegetation = foliage[face]

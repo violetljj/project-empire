@@ -92,24 +92,6 @@ def dressing(name, x, y, grain):
     return face, depth, unit
 
 
-def shingles(name, x, y, grain):
-    glazed = name in ('peacock', 'jade')
-    pantile = name in ('terra', 'jade', 'peacock')
-    h, w = pitch(name), (6.8 if glazed else 8.5 if pantile else 12.1)
-    v = (y+.25*grain+.67*noise(x*.084, y*.118))/h
-    row = np.floor(v)
-    u = (x+.23*grain+.53*noise(x*.07, y*.04))/w+row*(.045 if pantile else .47)
-    tile = hash2(np.floor(u), row)
-    across, down = u % 1, v % 1
-    crown = -np.cos(across*2*np.pi) if pantile else .2*np.sin(2*np.pi*across)
-    side = sat(1.12-(.5-np.abs(across-.5))*w)
-    lap = sat(1.05-down*h*.48)
-    rim = sat(1.05-(1.-down)*h*.91)
-    value = .29*tile-.135*side-.255*lap+.085*rim+.061*crown+.071*(down-.5)
-    height = .30*crown+.52*down-.25*side-.33*lap
-    return value, height, tile, side+lap
-
-
 def grainline(x, y, seed, tide):
     """A long split follows the fibres around a knot, not across the post."""
     a = x-47.-hash2(seed, 20.)*54.
@@ -158,15 +140,10 @@ def surface(name, base, size, seed):
     hue = .71*tide
     scan, weight = None, 1.
     if name in TILES:
-        value, relief, block, seams = shingles(name, x, y, grain)
-        height += relief
-        shade += value
         if name == 'peacock':
             base *= [.81, .914, .927]
         else:
             base *= .84
-        rough = (133. if name in ('peacock', 'jade') else 188.)+seams*36-23.*block
-        hue = tide+.89*block
         scan, weight = ('tile_terracotta' if name in ('terra', 'umber_tile') else 'tile_slate'), .26
     elif name in MASONRY | FIELDSTONE:
         base *= .945
@@ -201,7 +178,8 @@ def surface(name, base, size, seed):
         hue += tide
         rough = 223.+17.*crack
     elif name in TIMBER:
-        scan, weight = ('wood_planed' if name == 'cut' else 'wood_old_planks'), .98
+        scan = 'wood_planed' if name == 'cut' else 'wood_old_planks'
+        weight = .72 if name == 'cut' else .98 if name == 'shade' else .84
         fibre, relief, checks = grainline(x, y, seed, tide)
         shade += fibre
         height += relief
@@ -209,13 +187,6 @@ def surface(name, base, size, seed):
         base *= .837
         rough = 192.+checks*29.-26.*tide
     elif name == 'reed':
-        stalk = noise(.78*x+tide, .068*y)
-        tuft = noise(.24*x+.36*tide, .044*y)
-        fringe = (y+3.*noise(x*.33, y*.19)+tuft*4.) % 26
-        hang = sat(1.-fringe/5.)
-        shade += .43*stalk+.22*tuft-.19*hang
-        height += .48*stalk+.31*tuft-.37*hang
-        hue += tuft
         scan, weight = 'thatch_straw', .50
     elif name in WOVEN:
         weave = np.cos(x*2.14)*np.cos(y*2.67)
@@ -224,6 +195,22 @@ def surface(name, base, size, seed):
         height = .029*weave+.085*drape+.022*pocks
         rough = 236.
         scan, weight = ('cloth_felt' if name == 'felt' else 'cloth_linen'), .48
+    elif name == 'wilding':
+        blade = 1.-y/144.
+        straw = sat((x-95.+tide*18.)*.039)
+        shade += .86*(blade-.29)+.37*noise(x*.18, y*.054+seed)
+        height *= .42
+        hue += 1.14*straw
+        base = base+straw[..., None]*[31., 9., 11.]
+    elif name == 'loam':
+        # Rutted earth along a fence or in a corral. No border: adjacent
+        # palisade bays meet flush, with no individual patch around each.
+        dust = noise(.053*x, .15*y+seed)
+        stones = sat(5.1*(pocks+.32*grain-.28))
+        shade += .31*dust+.17*stones+.084*grain
+        height += .16*dust+.32*stones
+        rough = 217.+31.*dust+15.*stones
+        scan, weight = 'terrain_dirt_road', .84
     elif name == 'pool':
         # A shallow reflecting basin. Tarnished brass is kept out of the water.
         ripple = noise(.053*x, .29*y+.55*tide)+.56*noise(.128*x, .61*y)
@@ -281,21 +268,31 @@ def surface(name, base, size, seed):
         if name == 'clay':
             scan, weight = 'plaster_clay', .52
     elif name in ('gold', 'iron', 'copper', 'bronze', 'turquoise', 'porcelain'):
-        # Oxide is a dielectric, not a uniformly glossy blue metal.
-        tarnish = sat((.19+tide+.42*pocks)*2.55)
+        # Planishing leaves shallow dishes. Oxide gets caught in hollows;
+        # only the newly exposed material can reflect like a metal.
+        hammer = noise(.16*x+seed, .19*y)
+        pits = sat(4.2*(.28*grain-hammer-.24))
+        tarnish = sat(.34+1.75*tide+.78*pocks+.52*rain+.56*pits)
         if name in ('gold', 'iron', 'copper', 'bronze'):
-            clean = 1.-tarnish
             if name == 'gold':
-                clean = .59+.41*clean
-            if name == 'copper':
-                clean *= .45
-            if name == 'bronze':
-                base = base+tarnish[..., None]*[-87., -5., 39.]
-            metal = 220.*clean
-            rough = 100.+105.*tarnish
-            shade += .12*clean-.092*tarnish
-            hue += 1.34*clean
-            scan, weight = ('metal_iron' if name == 'iron' else 'metal_copper'), .39
+                # The leaf is intact except at scratches through the bole.
+                tarnish = .11*tarnish+.72*sat((tarnish+pits-1.38)*2.4)
+                oxide = [116., 58., 28.]
+            elif name == 'iron':
+                oxide = [111., 67., 42.]
+                tarnish = sat(tarnish*1.49-.46)
+            elif name == 'copper':
+                # Domes arrive already verdigrised; reveal narrow copper flecks.
+                base, oxide = np.array([177., 97., 50.]), base
+                tarnish = sat(.45+1.29*tarnish+.18*rain)
+            else:
+                oxide = [68., 123., 108.]
+            base = base+(oxide-base)*tarnish[..., None]
+            metal = 231.*(1.-tarnish)
+            rough = (99. if name == 'gold' else 128.)+88.*tarnish+34.*hammer+11.*pits
+            shade += .09-.12*tarnish+.14*hammer-.13*pits
+            height += .33*hammer-.082*pits+.064*tarnish
+            scan, weight = ('metal_iron' if name == 'iron' else 'metal_copper'), .34
         else:
             rough = 126.+35.*tarnish
             hue += .82*rain
@@ -306,13 +303,54 @@ def surface(name, base, size, seed):
         height = .042*nap+.023*grain
         hue = .29*tide
         rough = 185.
+    if name in MASONRY | FIELDSTONE:
+        import stone_finish
+        shade, height, hue, rough, metal = stone_finish.finish(
+            name, x, y, seed, shade, height, hue, rough, metal, scan)
+    elif name in TILES or name == 'reed':
+        import roof_finish
+        shade, height, hue, rough, metal = roof_finish.finish(
+            name, x, y, seed, shade, height, hue, rough, metal)
+    elif name in TIMBER | WOVEN:
+        import joinery_finish
+        shade, height, hue, rough, metal = joinery_finish.finish(
+            name, x, y, seed, shade, height, hue, rough, metal)
     colour = base*(1.+shade[..., None])+hue[..., None]*[19., 2., -22.]
+    if name in MASONRY | FIELDSTONE:
+        # Salts collect just above the rising damp. course_uv keeps the
+        # stained band off lintels, flat roofs and the upper storeys.
+        front = y-125.+15.*tide+8.*rain+4.*pocks
+        wet = sat((front+6.)/14.)
+        leach = sat(1.-abs(front+5.)*.25)*sat(.37+tide+.64*grain)
+        mineral = sat(.76+1.7*tide+.46*pocks)
+        colour *= 1.-wet[..., None]*[.24, .19, .14]
+        colour += leach[..., None]*[41., 37., 29.]
+        colour += (wet*mineral)[..., None]*[-24., 3., -13.]
+        height += .16*leach+.18*wet*pocks
+        rough += 12.*leach-31.*wet
+    elif name in TILES:
+        # Sun-bleached fields cross multiple courses. Slate can host lichen;
+        # smooth glazed tile takes only a thin chalky film.
+        bloom = noise(.032*x+seed, .024*y)
+        patch = sat((.94*bloom+.58*rain+.31*pocks-.139)*4.)
+        lichen = name in ('slate', 'moss_tile', 'coal')
+        stain = [33., 29., -6.] if lichen else [27., 19., 9.]
+        colour += patch[..., None]*stain
+        colour *= (1.+.31*bloom-.13*rain)[..., None]
+        rough += (35. if lichen else 14.)*patch
+    elif name in TIMBER and name != 'shade':
+        # Bare fibres bleach in long strokes, rather than bright centre-lines.
+        sap = noise(.024*x, .092*y+seed)
+        colour *= (1.+.37*sap+.16*tide)[..., None]
+        colour += sat(5.*(sap+.53*pocks-.29))[..., None]*[12., 14., 15.]
     gy, gx = np.gradient(height)
     slope = -np.stack([gx, gy], axis=2)*(.88*size/144.)
     ao = 247.+np.minimum(height, 0.)*64.
     rough = rough+12.*tide-7.*grain
     if scan:
         dye, detail, orm = sample(scan, size)
+        if name in MASONRY | FIELDSTONE:
+            dye, detail, orm = stone_finish.orient(name, dye, detail, orm)
         colour += weight*dye
         slope += .82*weight*detail
         ao -= (255.-orm[:, :, 0])*.46*weight
@@ -324,8 +362,12 @@ def surface(name, base, size, seed):
         light = colour.mean(axis=2)
         neutral = (232.+.72*(light-light.mean())).clip(191., 255.)
         colour = np.repeat(neutral[..., None], 3, axis=2)
-    normal = np.dstack([slope, np.ones_like(x)])
+    return channels(colour, slope, ao, rough, metal)
+
+
+def channels(colour, slope, ao, rough, metal):
+    normal = np.dstack([slope, np.ones_like(ao)])
     normal = 127.5+127.5*normal/np.linalg.norm(normal, axis=2, keepdims=True)
-    orm = np.stack([ao, np.clip(rough, 78., 251.), np.broadcast_to(metal, x.shape)], axis=2)
+    orm = np.stack([ao, np.clip(rough, 78., 251.), np.broadcast_to(metal, ao.shape)], axis=2)
     return tuple(np.clip(np.rint(a/q)*q, 0, 255).astype(np.uint8)
                  for a, q in [(colour, 3), (normal, 4), (orm, 5)])

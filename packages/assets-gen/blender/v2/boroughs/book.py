@@ -31,6 +31,8 @@ class Kit:
     def __init__(self):
         self.verts, self.faces, self.mats = [], [], []
         self.stones, self.pots = [], []
+        self.doors = []
+        self.court = None
 
     def panel(self, points, mat):
         idx = len(self.verts)
@@ -174,6 +176,7 @@ class Kit:
 
     def door(self, x, y, z, w, h):
         self.box((x, y, z+h*.5), (w, .044, h), 'shade')
+        self.doors.append(self.faces[-6])
         self.box((x, y-.022, z+h*.45), (w*.8, .026, h*.9), 'oak')
         for t in [.18, .7]:
             self.box((x, y-.041, z+h*t), (w*.77, .017, .032), 'tar')

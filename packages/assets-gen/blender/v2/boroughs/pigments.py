@@ -29,7 +29,7 @@ COLOURS = {
     'mist':'95c7b4',
     'live_coal':'ae431b', 'banked_coal':'682715',
     'porphyry':'874548', 'smalt':'234879', 'bronze':'b4783f', 'purple':'743051',
-    'olive_bark':'706052',
+    'olive_bark':'706052', 'wilding':'697532',
 }
 EMBERS = {'live_coal', 'banked_coal'}
 
@@ -53,7 +53,7 @@ def png(a):
             chunk(b'IDAT', zlib.compress(scan, 7))+chunk(b'IEND', b''))
 
 
-def maps(names, *, cold=False):
+def maps(names, *, cold=False, apron=None):
     plants = sorted(set(names) & HERBS)
     unique = sorted(set(names)-HERBS)
     coals = sorted(set(unique) & EMBERS)
@@ -70,7 +70,7 @@ def maps(names, *, cold=False):
     for i, key in enumerate(unique):
         r, c = divmod(i, width)
         box = np.s_[r*cell:(r+1)*cell, c*cell:(c+1)*cell]
-        out[(slice(None), *box)] = swatch(key, cell)
+        out[(slice(None), *box)] = apron(cell) if key == 'apron' else swatch(key, cell)
         if key in EMBERS:
             albedo, glow = cinders(cell, key == 'live_coal', cold)
             out[0][box] = albedo
