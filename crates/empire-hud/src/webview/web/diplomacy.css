@@ -36,7 +36,7 @@
 .realm-terms button {
   flex-direction: column; gap: 6px; position: relative;
   height: 86px; min-width: 108px; white-space: nowrap;
-  font-size: 16px; font-weight: 500; letter-spacing: .08em;
+  font-size: max(16px, var(--fs-md)); font-weight: 500; letter-spacing: .08em;
 }
 .realm-terms .hud-svg { width: 30px; height: 30px; }
 .realm-terms button:not([data-confirm]):is(:hover,:focus-visible):not([aria-disabled=true])::after {
@@ -73,7 +73,7 @@
   display: grid; width: 100%; grid-template-columns: 26px 82px minmax(0, 1fr) max-content 17px;
   height: 46px; column-gap: 6px; align-items: center; text-align: left; position: relative;
 }
-.region-list .region-name { font-size: 17px; font-weight: 520; letter-spacing: .04em; }
+.region-list .region-name { font-size: max(17px, var(--fs-md)); font-weight: 520; letter-spacing: .04em; }
 .region-list [data-jump]:focus-visible { outline-offset: -2px; }
 .region-list [data-jump]:is(:hover,:focus-visible) {
   background: linear-gradient(90deg, transparent, rgb(var(--line-rgb) / .10) 15% 85%, transparent);

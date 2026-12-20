@@ -9,9 +9,8 @@ import { createEstimate, reserveWarning } from './street.js';
 import { tradeReceipt } from './duties.js';
 import { createOrders, orderGlyph, orderEffect } from './orders.js';
 import { seal } from './heraldry.js';
-import { createCourt, civName, mountDial, ageName, ageOrder, oathName, unlockNames } from './court.js';
+import { createCourt, civName, mountDial, ageName, era, ageOrder, oathName, unlockNames } from './court.js';
 import { createIndex } from './index-book.js';
-import { ICONS, SELECTION_ART } from './icon-data.js';
 import { createMinimap } from './minimap.js';
 import { createCity } from './city.js';
 import { createRoster } from './roster.js';
@@ -24,11 +23,6 @@ import { createRealm } from './realm.js';
 import { createStock } from './stock.js';
 
 const host = window.chrome?.webview;
-// In the game shared interface art is served as https://ui.empire/; reviewed in a plain browser
-// from the repository checkout, the same files are read from /packages/assets-gen/interface/.
-const PREVIEW_ROOT = '/packages/assets-gen/interface/';
-const UI = host ? 'https://ui.empire/assets' : PREVIEW_ROOT + 'assets';
-
 const send = message => host?.postMessage(message);
 const $ = id => document.getElementById(id);
 
@@ -54,16 +48,16 @@ const putHtml = (el, html) => {
 };
 
 const AGE_ORDER = ['dark', 'feudal', 'castle', 'imperial'];
-const AGE_ROMAN = { dark: 'Ⅰ', feudal: 'Ⅱ', castle: 'Ⅲ', imperial: 'Ⅳ' };
+
 const COST_GLYPHS = [['food', '食'], ['wood', '木'], ['gold', '金'], ['stone', '石']];
 
-// ── Icons (generated-ui-art.ts, svg-icons.ts, command-icon-art.ts) ──────────────────────────────────
-const ink = (path, cls = 'hud-svg') => `<span class="${cls} ui-ink-image" aria-hidden="true" style="--ui-art-image:url('${UI}${path}')"></span>`;
-const has = (set, name) => ICONS[set]?.includes(name);
-const generated = (set, name, cls) => engraving(set, name, cls) ?? ink(`/ui/generated/${set}/${name}.png`, cls);
+// Always fall back within the same family of high-contrast vector marks.
+const alternatives = { controls: 'helpBar', units: 'militia', buildings: 'house' };
+const glyph = (set, id, cls) => engraving(set, id, cls) ??
+  engraving(set, alternatives[set], cls) ?? engraving('controls', 'research', cls);
 const CONTROL_ALIASES = { statAtk: 'sword', stopTab: 'stop' };
-const hudIcon = (key, cls = 'hud-svg') => generated('controls', CONTROL_ALIASES[key] ?? key, cls);
-for (const [id, glyph] of [['realm','ministry'], ['deputy','steward'], ['realms','realms'], ['hegemony','councilCrown']]) {
+const hudIcon = (key, cls = 'hud-svg') => glyph('controls', CONTROL_ALIASES[key] ?? key, cls);
+for (const [id, glyph] of [['deputy','steward'], ['realms','realms'], ['hegemony','councilCrown']]) {
   $(id + '-chip').insertAdjacentHTML('afterbegin', hudIcon(glyph));
 }
 const CARD = 'hud-svg field-command-icon';
@@ -75,17 +69,14 @@ function subjectIcon(kind, id, owner = state?.playerId) {
     const ours = owner === state?.playerId;
     const civ = ours ? state?.civId : state?.diplomacy?.rivals?.find(r => r.playerId === owner)?.civId;
     return facade(id, civ, ours ? state?.age : undefined, CARD + ' elevation')
-      ?? (has('buildings', id) ? ink(`/ui/generated/buildings/${id}.png`, CARD) : generated('buildings', 'house', CARD));
+      ?? glyph('buildings', id, CARD);
   }
   if (kind === 'unit') {
     // Keep the profile from the train action through the queue to selection.
-    const art = effigy(id) ?? engraving('units', id, CARD);
-    if (art) return art;
-    if (SELECTION_ART[id]) return ink(`/hud/selection/${SELECTION_ART[id]}.png`, CARD);
-    return has('units', id) ? generated('units', id, CARD) : ink('/hud/selection/infantry.png', CARD);
+    return effigy(id) ?? engraving('units', id, CARD) ?? engraving('buildings', id, CARD) ?? glyph('units', 'militia', CARD);
   }
-  if (kind === 'tech') return has('technology', id) ? generated('technology', id, CARD) : hudIcon('research', CARD);
-  if (kind === 'age') return engraving('technology', 'age-' + id, CARD) ?? ink(`/hud/era/${id}.png`, CARD);
+  if (kind === 'tech') return glyph('technology', id, CARD);
+  if (kind === 'age') return glyph('technology', 'age-' + id, CARD);
   return hudIcon('research', CARD);
 }
 
@@ -154,11 +145,7 @@ function renderTopBar(previous) {
   const pop = $('res-pop').closest('.population');
   pop.classList.toggle('capped', remaining <= 0);
   pop.classList.toggle('near-cap', remaining > 0 && remaining <= 2);
-  put($('age-badge'), `${AGE_ROMAN[state.age] ?? 'Ⅰ'} ${ageName(state, state.age)}`);
-  if (!previous || previous.age !== state.age) {
-    const ageIndex = AGE_ORDER.indexOf(state.age);
-    document.querySelectorAll('#age-pips > i').forEach((pip, i) => pip.classList.toggle('on', i <= ageIndex));
-  }
+  put($('age-badge'), ageName(state, state.age));
   put($('civ-badge'), civName(state));
   const s = Math.floor((state.tick ?? 0) / SIM_TPS);
   if (!previous || Math.floor((previous.tick ?? 0) / SIM_TPS) !== s) {
@@ -184,6 +171,19 @@ rates.addEventListener('pointerenter', pinRate);
 rates.addEventListener('pointerleave', releaseRate);
 rates.addEventListener('focusin', e => { if (e.target.matches(':focus-visible')) pinRate(); });
 rates.addEventListener('focusout', () => queueMicrotask(releaseRate));
+function roomControls({ host: leader }) {
+  const group = $('speed-group');
+  group.dataset.room = leader ? 'host' : 'guest';
+  group.setAttribute('aria-label', leader ? '房主控制对局流速' : '当前流速，由房主控制');
+  for (const button of group.querySelectorAll('.speed-btn')) {
+    const value = Number(button.dataset.speed);
+    button.hidden = ![0, 1, 2].includes(value);
+    button.disabled = !leader;
+    button.removeAttribute('data-anchor');
+  }
+  if (state) renderSpeed();
+}
+
 function renderSpeed() {
   const group = $('speed-group');
   // A host that publishes no speed cannot change it: no control rather than a dead one.
@@ -219,17 +219,20 @@ function revealSelection() {
 // melee/pierce, speed in tiles per second; then its current task and load.
 const SIM_TPS = 20;
 const tiles = milli => (milli / 1000).toFixed(1).replace(/\.0$/, '');
-const chip = (icon, label, value, tip) => `<span class="stat-chip" title="${esc(tip)}">${hudIcon(icon)}<small class="stat-label">${label}</small><span>${value}</span></span>`;
+const chip = (icon, label, value, note, detail = '') => `<span class="stat-chip" data-stat="${icon}" tabindex="0" role="group"
+  aria-label="${label} ${value}" data-note="${esc(note)}" data-detail="${esc(detail)}">
+  ${hudIcon(icon)}<small class="stat-label">${label}</small><span>${value}</span></span>`;
 function statChips(inspect, wagon = false) {
   if (!inspect) return '';
   const chips = [];
-  if (inspect.attack != null) chips.push(chip('statAtk', '攻击', inspect.attack, '攻击力'));
-  if (inspect.range > 1500) chips.push(chip('statRange', '射程', tiles(inspect.range), `攻击射程 ${tiles(inspect.range)} 格`));
+  if (inspect.attack != null) chips.push(chip('statAtk', '攻击', inspect.attack, `主武器攻击力 ${inspect.attack}`, '不含兵种克制加成'));
+  if (inspect.range > 1500) chips.push(chip('statRange', '射程', tiles(inspect.range), `最远射程 ${tiles(inspect.range)} 格`));
   // A packed camp is a cart with the camp's health: armour figures would only say 0/0.
-  if (!wagon) chips.push(chip('shield', '护甲', `${inspect.meleeArmor}/${inspect.pierceArmor}`, `近战护甲 ${inspect.meleeArmor} · 远程护甲 ${inspect.pierceArmor}`));
+  if (!wagon) chips.push(chip('shield', '护甲', `${inspect.meleeArmor}/${inspect.pierceArmor}`,
+    `近战护甲 ${inspect.meleeArmor}　/　远程护甲 ${inspect.pierceArmor}`, '分别抵减近战和穿刺伤害'));
   if (inspect.speedMilli) {
     const speed = tiles(inspect.speedMilli * SIM_TPS);
-    chips.push(chip('speed', '移速', speed, `${speed} 格 / 秒`));
+    chips.push(chip('speed', '移速', speed, `每秒移动 ${speed} 格`));
   }
   return chips.join('');
 }
@@ -246,7 +249,7 @@ const CAMP_STAGE = { packing: '收拢中', packed: '车队', unpacking: '展开�
 const TASK_ZH = { idle: '待命', gather: '采集中', build: '建造中', repair: '修理中', attack: '交战中', move: '行军中', garrison: '驻守中' };
 function unitOrder(inspect, resident) {
   const load = inspect?.carry;
-  const carry = load ? `<span data-stat="carry" title="单趟最多携带 ${load.capacity}">
+  const carry = load ? `<span data-stat="carry" tabindex="0" role="group" aria-label="携带${RESOURCE_ZH[load.resource] ?? '资源'} ${load.amount}" data-note="单趟最多携带 ${load.capacity}">
     ${hudIcon(RESOURCE_ZH[load.resource] ? load.resource : 'carry')}${RESOURCE_ZH[load.resource] ?? ''}<b>${load.amount}<small>/${load.capacity}</small></b></span>` : '';
   const task = inspect?.task && !(resident && inspect.task === 'idle')
     ? `<div class="sel-status-line" data-task="${inspect.task}"><strong>${esc(TASK_ZH[inspect.task] ?? inspect.task)}</strong></div>` : '';
@@ -292,10 +295,17 @@ function renderSelection() {
       : first.buildPermille != null && first.buildPermille < 1000 ? workLine('建造中', first.buildPermille) : '';
     const cityInfo = city.dossier(first, state);
     const stats = statChips(state.inspect, camp && camp.phase !== 'packing');
-    putHtml($('sel-inspector'), `
+    const inspector = $('sel-inspector');
+    const keepStat = singleId === previous && document.activeElement?.dataset.stat;
+    const changed = putHtml(inspector, `
       <div class="sel-portrait-frame">${portrait(first)}</div>
       <div class="sel-detail-col">${health}${stats ? '<div class="sel-stat-grid">' + stats + '</div>' : ''}${work}${unit ? '' : cityInfo}</div>
       ${unit ? unitOrder(state.inspect, cityInfo) : ''}`);
+    // HP and load can change under the reader's fingers. Restore only a
+    // passive stat on that same unit, never a queue cancellation button.
+    if (changed && keepStat) {
+      inspector.querySelector(`[data-stat="${keepStat}"]`)?.focus({ preventScroll: true });
+    }
     if (state.productionQueue?.length || queueOwner !== null) renderQueue();
   } else {
     delete $('sel-inspector').dataset.kind;
@@ -321,11 +331,12 @@ function renderQueue() {
     : cancels.get(`cancel/${q.buildingId}/${q.index}`);
   const jobName = item => item.kind === 'age' ? `晋升 · ${ageOrder(state, item)}` : nameOf(item.id);
   const kindOf = item => item.kind === 'tech' ? 'tech' : item.kind === 'age' ? 'age' : 'unit';
-  const attrs = q => {
+  const attrs = (q, position = 0) => {
     const id = cancelId(q);
     const name = esc(jobName(q.item));
-    return id ? `type="button" data-id="${esc(id)}" data-cancel-queue-index="${q.index}" data-building-id="${q.buildingId}" data-queue-item="${esc(q.item.id)}" data-queue-kind="${q.item.kind}" aria-label="取消${name}" title="取消 · ${name}" data-tip-title="${name}" data-tip="点击取消"`
-      : `title="${name}"`;
+    const note = position ? `等候 ${position}/${queue.length - 1} · ${name}` : name;
+    return id ? `type="button" data-id="${esc(id)}" data-cancel-queue-index="${q.index}" data-building-id="${q.buildingId}" data-queue-item="${esc(q.item.id)}" data-queue-kind="${q.item.kind}" aria-label="取消${name}" data-note="${note}" data-detail="点击取消此项"`
+      : `tabindex="0" role="group" aria-label="${name}" data-note="${note}"`;
   };
   const head = queue[0];
   const tag = q => (cancelId(q) ? 'button' : 'div');
@@ -335,9 +346,9 @@ function renderQueue() {
       <span class="queue-track"><i></i></span></span>
     </${tag(head)}>` : '';
   const waiting = queue.length > 1 ? `<div class="queue-rest"><small>等候 <b>${queue.length - 1}</b></small>
-    <div class="queue-rank">${queue.slice(1).map(q => {
+    <div class="queue-rank">${queue.slice(1).map((q, i) => {
       const element = cancelId(q) ? 'button' : 'span';
-      return `<${element} class="queue-chip" ${attrs(q)}>${subjectIcon(kindOf(q.item), q.item.id)}</${element}>`;
+      return `<${element} class="queue-chip" ${attrs(q, i + 1)}>${subjectIcon(kindOf(q.item), q.item.id)}</${element}>`;
     }).join('')}</div></div>` : '';
   // The structure re-renders only when the queue itself changes; progress is written in place, so a job
   // that has just joined keeps its arrival animation while the head advances.
@@ -413,7 +424,7 @@ function renderAgeChooser() {
       <div class="age-acts">${action(a, '就地晋升')}${landmark ? action(landmark, landmark.label) : ''}</div></section>`;
   }).join('');
   putHtml($('age-chooser'), `<header class="age-head"><span class="age-mark">${subjectIcon('age', target)}</span>
-      <h3>${AGE_ROMAN[target] ?? ''} · 晋升至${esc(ageName(state, target))}</h3>
+      <h3>晋升至${esc(ageName(state, target))} · ${era(target)}</h3>
       <button type="button" class="age-close" aria-label="收起" data-age-close>${hudIcon('close')}</button></header>
     ${requirement ? `<div class="age-price">${requirement}</div>` : ''}
     <div class="age-branches">${branches}</div>`);
@@ -536,7 +547,7 @@ function dismissOrderChoice() {
     if (returnFocus) card.querySelector('[data-age-open]')?.focus({ preventScroll: true });
     return true;
   }
-  return diplomacy.dismiss() || dismissSheet() || orders.dismissFan();
+  return diplomacy.dismiss() || orders.dismissFan() || dismissSheet();
 }
 document.addEventListener('keydown', e => {
   if (e.key !== 'Escape') return;
@@ -614,9 +625,9 @@ function drawMarquee(rect) {
 
 const { scheduleRegions, refreshRegions } = observeHitRegions(send);
 const chronicle = createChronicle({ put, putHtml, onOrder, tps: SIM_TPS, onLayout: scheduleRegions });
-const court = createCourt({ ages: AGE_ORDER, roman: AGE_ROMAN });
+const court = createCourt({ ages: AGE_ORDER });
 const book = createIndex({ send, esc, hudIcon, subjectIcon, costHtml, ages: AGE_ORDER,
-  roman: AGE_ROMAN, tps: SIM_TPS, live: !!host, onLayout: scheduleRegions });
+  tps: SIM_TPS, live: !!host, onLayout: scheduleRegions });
 
 function render(next) {
   const previous = state;
@@ -651,11 +662,11 @@ const city = createCity({ hudIcon, esc, put, putHtml, send, chooseAdvancement })
 const roster = createRoster({ hudIcon, portrait, nameOf, esc, put, putHtml, send, resources: RESOURCE_ZH });
 const forecast = createForecast({ esc, putHtml });
 const hegemony = createHegemony({ esc, send, onLayout: scheduleRegions });
-const mechanics = createMechanics({ esc, send, onLayout: scheduleRegions, icon: (set, name) => generated(set, name, 'hud-svg') });
+const mechanics = createMechanics({ esc, send, onLayout: scheduleRegions, icon: glyph });
 const diplomacy = createDiplomacy({ esc, send, onLayout: scheduleRegions,
   crest: civ => seal(civ, 32) });
-const realm = createRealm({ esc, send, onLayout: scheduleRegions, icon: (set, name) => generated(set, name, 'hud-svg'),
-  crest: civ => seal(civ, 32) });
+const realm = createRealm({ esc, send, onLayout: scheduleRegions,
+  icon: glyph });
 const session = createSession({ hudIcon, esc, send, live: !!host, onLayout: scheduleRegions });
 $('ico-idle').innerHTML = hudIcon('idle');
 $('ico-idle-mil').innerHTML = hudIcon('sword');
@@ -686,12 +697,20 @@ if (host) {
       if (tipButton) showTip(tipButton);
     }
     else if (e.data?.type === 'ui' && book.shortcut(e.data.action)) { hideTip(); return; }
+    else if (e.data?.type === 'ui' && e.data.action === 'dismiss_layer') {
+      hideTip();
+      dismissOrderChoice();
+    }
     else if (e.data?.type === 'ui' && e.data.action === 'menu' && dismissOrderChoice()) {
       hideTip();
       // As with the atlas, undo only the pause the host just requested.
       if (!state?.paused) send({ type: 'menu', action: 'resume' });
     }
     else if (e.data?.type === 'ui' && e.data.action === 'build_category') orders.cycle();
+    else if (e.data?.type === 'network') {
+      roomControls(e.data);
+      session.receive(e.data);
+    }
     else if (e.data?.type === 'ui' || e.data?.type === 'graphics' || e.data?.type === 'settings') {
       if (e.data.type === 'ui') hideTip();
       session.receive(e.data);
@@ -701,9 +720,8 @@ if (host) {
     // that closes on one (realms, hegemony, ages, deputies).
     else if (e.data?.type === 'field') document.body.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }));
   });
-  // The host hands keyboard focus back to the game after every HUD click, except while a text field
-  // (the save name) is being typed into: say when that starts and ends.
-  const typing = el => el?.matches?.('input:not([type=button], [type=checkbox], [type=radio]), textarea');
+  // Modal sheets own their entire focus session, including their text fields.
+  const typing = el => !el?.closest?.('[aria-modal="true"]') && el?.matches?.('input:not([type=button], [type=checkbox], [type=radio]), textarea');
   document.addEventListener('focusin', e => { if (typing(e.target)) send({ type: 'editing', active: true }); });
   document.addEventListener('focusout', e => { if (typing(e.target) && !typing(e.relatedTarget)) send({ type: 'editing', active: false }); });
   // Tell the host this page is listening (a hot reload replaces the page mid-session).

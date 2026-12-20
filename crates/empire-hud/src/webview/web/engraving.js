@@ -109,6 +109,11 @@ const controls = {
   prestige: crown + facet('M10 29H22V31H10Z'), pause: solid('M7 5H13V27H7ZM19 5H25V27H19Z'),
   speed: solid('M3 5L16 16L3 27ZM16 5L30 16L16 27Z'), boltSmall: bolt,
   follow: point(22,9,6) + solid('M3 22L15 12L18 28L12 24L6 30L2 26L9 21Z'),
+  // A split advance and staggered ranks represent different orders, not a chosen one.
+  mixedStances: solid('M14 29V20L5 11L1 15V2H14L10 6L17 13L15 15L20 19V29Z') +
+    facet('M17 13L23 7L19 3H31V15L27 11L21 17Z'),
+  mixedRanks: formation([[6,6],[6,16],[6,26],[16,6],[16,16],[16,26]]) +
+    facet('M26 7L30 11 26 15 22 11ZM26 17L30 21 26 25 22 21Z'),
   formationLine: detachment([4], 7.8, 0) + facet('M1 23H31V26H1Z'),
   formationBox: detachment([3,3,3], 9.4, 9.4),
   formationStaggered: detachment([2,1,2], 19, 10), formationFlank: pincer,

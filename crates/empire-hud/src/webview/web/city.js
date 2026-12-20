@@ -29,7 +29,7 @@ export function createCity({ hudIcon, esc, put, putHtml, send, chooseAdvancement
     if (cell.hidden) return;
     const value = Math.round(state.prosperity / 10);
     put($('res-prosperity'), `${value}%`);
-    cell.dataset.tone = value >= 70 ? 'high' : value >= 40 ? 'mid' : 'low';
+    cell.dataset.tone = value >= 70 ? 'high' : 'normal';
     const progress = state.mechanics?.ageProgress;
     const credit = progress?.sources.find(source => source.kind === 'prosperity');
     const usesProsperity = state.civMechanics?.ageProgress?.transitions.some(stage =>
@@ -82,11 +82,11 @@ export function createCity({ hudIcon, esc, put, putHtml, send, chooseAdvancement
     try { localStorage.setItem('empire.advisor.open', opened ? '1' : '0'); } catch { /* not kept */ }
     draw();
   });
-  let last = null;
+  let last = null, opening;
 
   // No blind purchases: a build order only starts placement. The age choice
   // and deputy sheet stay on the normal UI path, including their confirmations.
-  const openers = { ledger: '#age-line', deputy: '#deputy-chip' };
+  const openers = { ledger: '#age-line', deputy: '#deputy-chip', realm: '#realm-chip' };
   let current;
   detail.addEventListener('click', e => {
     if (guide.hidden || detail.hidden) return;
@@ -126,8 +126,9 @@ export function createCity({ hudIcon, esc, put, putHtml, send, chooseAdvancement
     toggle.setAttribute('aria-pressed', String(opened));
     toggle.setAttribute('aria-expanded', String(opened || peeking));
     detail.hidden = !opened && !peeking;
-    const list = cityAdvice(state);
+    const list = cityAdvice(state, opening);
     current = list[0];
+    opening = current.opening;
     put(toggle.querySelector('small'), current.title);
     guide.dataset.tone = current.tone ?? 'need';
     if (detail.hidden) return;
@@ -213,7 +214,12 @@ export function createCity({ hudIcon, esc, put, putHtml, send, chooseAdvancement
   }
 
   return {
-    render(state) { last = state; renderProsperity(state); draw(); },
+    render(state) {
+      if (!last || state.playerId !== last.playerId || state.civId !== last.civId || state.tick < last.tick) opening = null;
+      last = state;
+      renderProsperity(state);
+      draw();
+    },
     dossier,
   };
 }

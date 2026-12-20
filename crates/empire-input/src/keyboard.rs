@@ -49,6 +49,9 @@ pub(super) fn handle(
             continue;
         }
         match binding.action {
+            S::Cancel if device.focus.dismiss_layer => {
+                ui.write(Ui::DismissLayer);
+            }
             S::Cancel => {
                 input.pending_removal.clear();
                 if !input.cancel_order() {

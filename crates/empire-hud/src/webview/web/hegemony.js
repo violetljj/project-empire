@@ -1,7 +1,7 @@
 import { closeSheet, openSheet, rulesHeading, toggleRules } from './sheets.js';
 import { engraving } from './engraving.js';
 import { seal } from './heraldry.js';
-import { clock as clockOf, fmt } from './realm-parts.js';
+import { clock as clockOf, elapsed, fmt } from './realm-parts.js';
 
 // Hegemony (TASK-256/259 HUD, main agent): the race to an economic or a diplomatic hegemony, made visible.
 // A chip beside the crown fills two hairlines with this seat's standing; a banner under the bar names the
@@ -211,7 +211,10 @@ export function createHegemony({ esc, send, onLayout }) {
   function renderLedger(s, rows) {
     if (ledger.hidden || ledger.querySelector('button:active')) return;
     const { t, gap } = s;
-    const route = (key, body, hold, action = '维持') => `<div class="heg-route-head"><h3>${ROUTE[key]}</h3><span>${action} ${clockOf(hold)}</span></div>${body}`;
+    const route = (key, body, hold) => {
+      const counter = key === 'diplomacy' && t.leadDecay ? '累计 <time class="heg-credit"></time>/' : '维持 ';
+      return `<div class="heg-route-head"><h3>${ROUTE[key]}</h3><span>${counter}${clockOf(hold)}</span></div>${body}`;
+    };
     const queued = s.routes < t.routes && rows.some(r => r.relation === 'own' && r.route === 'economy');
     const repair = gap ? `<button type="button" data-region="${state.regions.indexOf(gap)}">${esc(gap.name)}<span>${gap.controllerPlayerId === state.playerId ? '驻军守旗' : '控旗留兵'} ↗</span></button>` : '';
     const guidance = gap ? '商路缺守。派兵到旗下，按 D 坚守。'
@@ -257,12 +260,14 @@ export function createHegemony({ esc, send, onLayout }) {
     const diplomacy = t.regionPermille ? route('diplomacy', cells(s.held, s.total, s.needRegions, t.regionPermille) +
       (setback ? `<p class="heg-warning">${setback}</p>` : '') +
       `<p class="heg-guide sheet-rule">${control}${council ? '<br>' + council : ''}</p>` +
-      frontier(rows, linked), t.diplomacyHold, t.leadDecay ? `${progress(s.diplomacy)}% · 目标` : '维持') : '';
+      frontier(rows, linked), t.diplomacyHold) : '';
     economyRoute.hidden = !economy;
     updateBudget(economy);
     // A deposit between mouse-down and mouse-up must not remove the map link.
     updateWatch(repair);
     updateDiplomacy(diplomacy);
+    const credit = ledger.querySelector('.heg-credit');
+    if (credit && credit.textContent !== elapsed(s.bank)) credit.textContent = elapsed(s.bank);
     // A ticking clock must not replace the reconnaissance button mid-click.
     if (updateClocks(running)) timers = ledger.querySelectorAll('.heg-clocks time');
     timers.forEach((node, i) => {

@@ -5,7 +5,7 @@ export const civName = s => s.diplomacy?.seats?.find(r => r.playerId === s.playe
   || s.names?.[s.civId] || '';
 
 // These are seat-local headings, never substitutions in the entity name
-// table: "castle" is also a building. Starting at III doesn't imply an oath.
+// table: "castle" is also a building. Starting in the third age doesn't imply an oath.
 const agesZh = { dark: '黑暗时代', feudal: '封建时代', castle: '城堡时代', imperial: '帝王时代' };
 const courts = {
   aegis_kingdom: {
@@ -13,6 +13,8 @@ const courts = {
     oaths: { knightly_order: '马刺誓约', monastic_order: '白榆誓约' },
   },
 };
+const ranks = { dark: '一', feudal: '二', castle: '三', imperial: '四' };
+export const era = age => '第' + ranks[age] + '时代';
 export const ageName = (s, age) => courts[s?.civId]?.ages?.[age] ?? agesZh[age] ?? age;
 export const oathName = (s, id, fallback) => {
   const oath = courts[s?.civId]?.oaths?.[id];
@@ -31,7 +33,7 @@ function updateSeal(id) {
 }
 export { mountDial } from './astrolabe.js';
 
-export function createCourt({ ages, roman }) {
+export function createCourt({ ages }) {
   const notice = document.getElementById('age-proclamation');
   let expiry;
   function close() {
@@ -45,8 +47,8 @@ export function createCourt({ ages, roman }) {
     medal.innerHTML = seal(s.civId, 54);
     const copy = document.createElement('div');
     const title = document.createElement('strong'), line = document.createElement('small');
-    line.textContent = [civName(s), '晋升'].filter(Boolean).join('  ·  ');
-    title.textContent = roman[s.age] + ' ' + ageName(s, s.age);
+    line.textContent = [civName(s), '晋升' + era(s.age)].filter(Boolean).join('  ·  ');
+    title.textContent = ageName(s, s.age);
     copy.append(line, title);
     notice.append(medal, copy);
     notice.hidden = false;

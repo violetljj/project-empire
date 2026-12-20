@@ -113,6 +113,8 @@ pub struct BattlefieldFocus {
     pub pointer: bool,
     /// A sheet (menu, help, archive) covers the battlefield: only `Esc` gets through, to close it.
     pub modal: bool,
+    /// A non-modal HUD layer should consume Cancel before a battlefield order or selection.
+    pub dismiss_layer: bool,
     /// Physical client coordinates from a platform that intercepts pointer messages.
     pub cursor_pixels: Option<Vec2>,
 }

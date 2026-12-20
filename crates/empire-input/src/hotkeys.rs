@@ -16,6 +16,7 @@ pub(super) fn pressed_modifiers(keys: &ButtonInput<KeyCode>) -> Modifiers {
 pub enum BattlefieldUiShortcut {
     Help,
     Menu,
+    DismissLayer,
     Debug,
     PowerScoreboard,
     ToggleAutopilot,
@@ -35,6 +36,7 @@ impl BattlefieldUiShortcut {
         match self {
             Self::Help => "help",
             Self::Menu => "menu",
+            Self::DismissLayer => "dismiss_layer",
             Self::Debug => "debug",
             Self::PowerScoreboard => "power_scoreboard",
             Self::ToggleAutopilot => "toggle_autopilot",

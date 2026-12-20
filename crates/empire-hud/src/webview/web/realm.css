@@ -1,24 +1,6 @@
 /* The side wash belongs to the HUD. Only one instrument per lead mechanic. */
-#realm-chip[data-alert="true"] {
-  background: radial-gradient(circle at calc(100% - 7px) 7px, var(--alert) 3px, transparent 3.6px);
-}
-.resource-art.sun-disc { display: inline-grid; place-items: center; color: var(--gold); }
-.sun-disc::before {
-  content: ""; width: 13px; height: 13px; border-radius: 50%;
-  background: radial-gradient(circle at 40% 35%, var(--ink), currentColor 72%);
-}
-.resource[data-phase="dawn"] .sun-disc { color: var(--brass); }
-.resource[data-phase="dusk"] .sun-disc { color: var(--alert); }
-.resource[data-phase="night"] .sun-disc::before {
-  background: radial-gradient(circle at 64% 32%, transparent 46%, var(--cool) 49%);
-}
+#realm-chip[data-alert="true"] .realm-title { color: var(--alert); }
 
-.rl-intro {
-  display: flex; align-items: center; gap: 12px; margin: 8px 4px 0;
-  padding: 10px 0 16px; color: var(--muted); line-height: 1.65; text-wrap: balance;
-  background: var(--rule) bottom / 100% 1px no-repeat;
-}
-.rl-intro .court-seal { flex: none; width: 38px; height: 38px; filter: var(--shadow-icon); }
 #realm-sheet :is(ul, ol) { margin: 0; padding: 0; list-style: none; }
 #realm-sheet :is(i, em) { font-style: normal; }
 #realm-sheet .sheet-scroll button { cursor: default; text-align: start; font: inherit; color: inherit; }
@@ -34,10 +16,11 @@
 .rl-levy > span, .rl-head h3:has(.hud-svg) { display: inline-flex; align-items: center; gap: 9px; }
 .rl-levy .hud-svg, .rl-head h3 .hud-svg { width: 23px; height: 23px; color: var(--ink); }
 .rl-levy b { color: var(--ink); font-size: var(--fs-lg); }
-.rl-sec { padding-block: 16px; }
+.rl-sec { padding-block: 14px; }
+.rl-sec:has(> .rl-head:first-child + .sheet-rule:last-child) .rl-head { margin-bottom: 0; }
 .rl-sec + .rl-sec { border-top: 1px solid var(--line); }
 .rl-sec:last-child { padding-bottom: 0; }
-.rl-head { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; margin-bottom: 9px; }
+.rl-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-bottom: 9px; }
 .rl-head h3 { flex: none; margin: 0; font-size: var(--fs-lg); font-weight: 550; letter-spacing: .08em; }
 .rl-head > span, .rl-quiet, .rl-foot, .rl-figure span { color: var(--muted); font-size: var(--fs-md); }
 .rl-head > span { text-align: end; }
@@ -54,7 +37,6 @@
   display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr);
   gap: 8px; margin: 12px 0 0;
 }
-.rl-stats.wide { margin: 0 0 8px; }
 .rl-stats dt { color: var(--muted); font-size: var(--fs-md); }
 .rl-stats dd { margin: 2px 0 0; font: 600 var(--fs-lg)/1.25 var(--font-number); }
 #realm-sheet .rl-rows { margin-top: 8px; }
@@ -67,14 +49,22 @@
 .rl-rows [data-jump]:is(:hover, :focus-visible) > span:not(.rl-tiers) {
   text-decoration: underline; text-decoration-color: var(--brass); text-underline-offset: 4px;
 }
-#realm-sheet [data-tone="ok"] { color: var(--success); }
-#realm-sheet [data-tone="warn"] { color: var(--alert); }
-#realm-sheet [data-tone="stop"] { color: var(--danger); }
+#realm-sheet [data-tone="ok"] { color: var(--ink); }
+#realm-sheet [data-tone="idle"] { color: var(--silver); }
+#realm-sheet [data-tone="warn"], #realm-sheet [data-tone="stop"] { color: var(--gold); }
+#realm-sheet button[data-jump] { transition: color .12s ease, background-color .12s ease; }
+#realm-sheet .rl-rows [data-jump]::after, #realm-sheet .rl-chip[data-jump]::after {
+  content: "↗"; margin-left: auto; color: currentColor; font-size: var(--fs-sm);
+}
+#realm-sheet .rl-rows [data-jump]:has(b)::after { margin-left: 0; }
+#realm-sheet .rl-rows [data-jump]:is(:hover, :focus-visible) { background: rgb(var(--ink-rgb) / .055); }
+#realm-sheet .rl-rows [data-jump]:is(:hover, :focus-visible) em { color: inherit; }
 
 /* The map is spatial: empty lots must stay in the grid, not collapse into a list. */
 .rl-wardmap {
-  display: grid; justify-content: center; gap: 5px; margin-block: 12px 14px;
-  grid-template-columns: repeat(var(--cols), minmax(0, 46px)); grid-template-rows: repeat(var(--rows), 46px);
+  display: grid; justify-content: safe center; gap: 5px; margin-block: 12px 14px;
+  overflow: auto; max-height: 254px; padding: 2px; scrollbar-width: thin;
+  grid-template-columns: repeat(var(--cols), minmax(36px, 46px)); grid-template-rows: repeat(var(--rows), 46px);
 }
 #realm-sheet .rl-ward {
   position: relative; display: grid; align-content: center; justify-items: center; gap: 4px;
@@ -98,9 +88,10 @@
 .rl-pips i { width: 5px; height: 3px; background: var(--line); }
 .rl-pips i.on { background: currentColor; }
 .rl-legend li {
-  display: grid; grid-template-columns: 58px minmax(0, 1fr) 88px; gap: 6px;
+  display: grid; grid-template-columns: 3.25em minmax(0, 1fr) 5.1em; gap: 6px;
   align-items: center; padding-block: 9px 24px; font-size: var(--fs-md);
 }
+.rl-legend :is(b, em) { white-space: nowrap; }
 .rl-legend b { font-weight: 520; }
 .rl-legend em { color: var(--gold); text-align: right; }
 .rl-recipe { display: flex; }
@@ -116,7 +107,13 @@
   position: absolute; top: 100%; color: var(--muted); font-size: var(--fs-md);
   white-space: nowrap; pointer-events: none;
 }
-#realm-sheet:has([data-disclose][aria-expanded=false]) .rl-recipe:not(:hover, :focus-within) small { visibility: hidden; }
+#realm-sheet:has([data-disclose][aria-expanded=false]) .rl-recipe:not(:hover, :focus-within) [data-piece]:not([data-stock]) small { visibility: hidden; }
+.rl-recipe [data-stock="built"], .rl-recipe [data-stock="built"] small { color: var(--gold); }
+.rl-recipe [data-stock="missing"] .hud-svg { opacity: .46; }
+.rl-recipe [data-stock="missing"] small::before { content: "缺"; margin-right: .18em; }
+.rl-recipe [data-stock] small { font-size: var(--fs-sm); }
+.rl-recipe [data-stock] .rl-prefix { display: none; }
+.rl-recipe [data-stock] { transition: color .12s; }
 .rl-recipe [data-piece]:is(:hover,:focus-visible), .rl-recipe [data-piece]:is(:hover,:focus-visible) small { color: var(--gold); }
 .rl-chips { display: flex; flex-wrap: wrap; column-gap: 23px; }
 #realm-sheet .rl-chip { display: inline-flex; align-items: baseline; gap: 8px; min-height: 30px; padding: 4px 0; }
@@ -124,15 +121,29 @@
 /* The bazaar lists the price against the complete contract, not a grid of offers. */
 .rl-refresh { height: 2px; margin-bottom: 6px; background: var(--line); }
 .rl-refresh::before { content: ""; display: block; width: calc(var(--left) * 100%); height: 100%; background: var(--brass); }
-.rl-contracts li { display: grid; grid-template-columns: 84px 1fr; align-items: baseline; gap: 24px; padding-block: 7px; }
-.rl-contracts b { text-align: right; font-size: var(--fs-lg); }
-.rl-contracts i { margin-left: 8px; color: var(--muted); font-family: var(--font-number); }
-.rl-contracts small, .rl-quotes small { font: 400 var(--fs-sm)/1.4 var(--font-sans); }
-.rl-quotes li { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; padding-block: 4px; }
-.rl-quotes b { max-width: 58%; text-align: end; }
+.rl-contracts li, .rl-quotes li {
+  display: flex; justify-content: space-between; align-items: center; gap: 10px;
+  min-height: 35px; padding-block: 6px;
+}
+.rl-contracts li + li { border-top: 1px solid var(--line); }
+.rl-hire { display: flex; flex-wrap: wrap; gap: 7px 16px; }
+.rl-hire > span, .rl-cost { display: inline-flex; align-items: center; gap: 6px; }
+.rl-hire .hud-svg { width: 24px; height: 24px; }
+.rl-contracts i { color: var(--muted); font-family: var(--font-number); }
+.rl-cost .hud-svg { width: 18px; height: 18px; color: var(--ink); }
+.rl-quotes b, .rl-contracts b { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 12px; justify-content: flex-end; }
+.rl-quotes b { max-width: 58%; text-align: end; color: var(--ink); }
 .rl-quotes span { min-width: 0; }
+.rl-quotes.refits { font-size: var(--fs-md); }
+.rl-quotes.refits b { font-weight: 500; }
+.rl-quotes.refits .rl-cost:first-child { color: var(--gold); }
 
 /* Fame, the price of a summons and the relative size of each rank. */
+.rl-hero { display: flex; align-items: center; gap: 20px; }
+.rl-hero > div { flex: 1; }
+.rl-hero > .hud-svg { width: 68px; height: 68px; }
+.rl-hero .rl-head { margin-bottom: 0; }
+.rl-hero h3 b { font-size: var(--fs-xl); }
 .rl-meter { display: flex; justify-content: space-between; position: relative; padding-block: 10px 9px; }
 .rl-meter::after {
   content: ""; position: absolute; bottom: 0; left: 0; right: 0; height: 2px;
@@ -140,23 +151,27 @@
 }
 .rl-meter b { font-weight: 500; color: var(--gold); }
 .rl-ladder { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); }
-.rl-ladder li { display: grid; justify-items: center; grid-template-rows: 38px auto auto auto; row-gap: 2px; }
-.rl-ladder i { align-self: end; width: 13px; height: calc(var(--h) * 100%); background: var(--brass); }
+.rl-ladder li { display: grid; justify-items: center; gap: 4px; font-size: var(--fs-md); color: var(--muted); }
+.rl-ladder svg { fill: currentColor; width: 31px; height: 30px; margin: 7px 0 4px; opacity: .76; }
+.rl-ladder .present svg { opacity: 1; color: var(--gold); }
+.rl-ladder .present { color: var(--ink); }
 .rl-ladder b { font: 600 var(--fs-lg)/1.4 var(--font-number); }
 .rl-ladder span { font-size: var(--fs-md); }
 .rl-ladder small { font-size: var(--fs-md); color: var(--muted); }
 
 /* The active arc is carried by line weight as well as colour. */
-.rl-sun { display: grid; grid-template-columns: 110px minmax(0, 1fr); align-items: center; gap: 18px; }
-.rl-sun svg { display: block; width: 100%; height: auto; fill: none; }
-.rl-sun path { stroke: var(--phase); stroke-width: 4px; }
-.rl-sun path.on { stroke: var(--gold); stroke-width: 8px; }
-.rl-sun .needle { stroke: var(--ink); stroke-width: 2px; }
-.rl-sun .hub { fill: var(--ink); }
-.rl-sun .rl-figure b { font-family: var(--font-sans); }
-#realm-sheet .rl-phases { margin-top: 5px; }
-.rl-phases li { display: flex; align-items: baseline; gap: 10px; color: var(--muted); font-size: var(--fs-md); }
-.rl-phases b { font-weight: 400; margin-left: auto; }
+.rl-sun { display: grid; grid-template-columns: minmax(80px, 27%) minmax(0, 1fr); align-items: center; gap: 6%; }
+.rl-sun svg { display: block; width: 100%; height: auto; fill: none; overflow: visible; filter: var(--shadow-icon); }
+.rl-sun .phase { stroke: var(--silver); opacity: .76; stroke-width: 1.5px; }
+.rl-sun .phase.on { stroke: var(--gold); stroke-width: 4px; opacity: 1; }
+.rl-sun .hours { stroke: var(--muted); opacity: .7; }
+.rl-sun .needle, .rl-sun .hub { fill: var(--ink); }
+.rl-sun .jewel { fill: var(--gold); }
+.rl-sun .rl-figure b { font-size: var(--fs-lg); }
+.rl-sun .rl-head h3 { font-size: var(--fs-xl); }
+#realm-sheet .rl-phases { margin-top: 12px; display: flex; justify-content: space-between; }
+.rl-phases li { display: grid; gap: 3px; color: var(--muted); font-size: var(--fs-md); }
+.rl-phases b { font-weight: 450; }
 .rl-phases li.now { color: var(--gold); }
 .rl-phases li.now b { font-weight: 600; }
 .rl-tiers { display: inline-flex; flex-direction: column-reverse; align-items: center; gap: 2px; width: 28px; }
@@ -174,9 +189,13 @@
   gap: 4px; padding-top: 6px; text-align: center;
 }
 .rl-line-diagram li:not(:last-child)::before {
-  content: ""; position: absolute; top: 9px; height: 1px;
-  left: calc(50% + 8px); width: calc(100% - 16px); background: var(--line);
+  content: ""; position: absolute; top: 25px; height: 1px;
+  left: calc(50% + 25px); width: calc(100% - 50px); background: var(--line);
 }
-.rl-line-diagram i { transform: rotate(45deg); width: 7px; height: 7px; background: currentColor; }
+.rl-line-diagram li:not(:last-child)::after {
+  content: ""; position: absolute; top: 23px; right: -3px; width: 5px; height: 5px;
+  background: var(--brass); transform: rotate(45deg);
+}
+.rl-line-diagram .hud-svg { width: 40px; height: 38px; color: var(--ink); }
 .rl-line-diagram span { color: var(--ink); margin-top: 4px; }
 .rl-line-diagram b { font-size: var(--fs-md); font-weight: 500; }

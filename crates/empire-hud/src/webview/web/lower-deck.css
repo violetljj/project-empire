@@ -46,10 +46,24 @@
     flex: 0 1 62px; min-width: 0; display: grid; grid-template-rows: 24px 26px 30px;
     justify-items: center; align-items: center;
   }
-  & .stat-chip .hud-svg { grid-row: 2; width: 22px; height: 22px; }
+  & [data-stat] { cursor: help; }
+  & [data-stat]:focus-visible { outline: none; }
+  & .stat-chip .hud-svg { grid-row: 2; width: 24px; height: 24px; }
   & .stat-chip > span:last-child { grid-row: 3; }
-  & .stat-label { grid-row: 1; color: var(--muted); opacity: 0; }
+  & .stat-label { grid-row: 1; color: var(--muted); opacity: 0; font-weight: 500; }
   &:is(:hover, :focus-within) .stat-label { opacity: 1; }
+  & [data-stat]:is([aria-describedby="deck-note"], :focus-visible) {
+    color: var(--gold);
+    background: linear-gradient(var(--gold), var(--gold)) center bottom / 26px 2px no-repeat;
+    & :is(.stat-label, b, small) { color: inherit; }
+  }
+  /* The 45px between the name and the stat labels are always available,
+     except while a caravan is packing or unpacking. */
+  &:has([data-stat][aria-describedby="deck-note"]):not(:has(.camp-progress)) #deck-note {
+    inset: 38px 0 auto 122px; height: 43px; justify-content: center;
+    flex-direction: column; align-items: center; line-height: 1.3; gap: 1px;
+  }
+  & #deck-note strong { font-family: var(--font-number); font-variant-numeric: tabular-nums; }
   & .sel-unit-order {
     grid-area: 2 / 2; align-self: start; display: flex; align-items: center; gap: 12px;
     min-height: var(--caption-height);
@@ -62,8 +76,8 @@
     margin-left: auto; display: inline-flex; align-items: center; gap: 5px; font-size: var(--fs-sm);
   }
   & [data-stat="carry"] .hud-svg { width: 18px; height: 18px; }
-  & [data-stat="carry"] b { color: var(--ink); font-size: var(--fs-md); }
-  & [data-stat="carry"] small { color: var(--muted); font-weight: 400; }
+  & [data-stat="carry"] b { color: var(--ink); font-size: var(--fs-md); font-variant-numeric: tabular-nums; }
+  & [data-stat="carry"] small { color: var(--muted); font-size: inherit; font-weight: 500; }
 
   /* The blueprint's progress and the structure's health are distinct.
      The full-width last row belongs to workplace and household controls. */

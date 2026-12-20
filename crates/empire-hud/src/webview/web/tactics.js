@@ -42,7 +42,10 @@ export function tacticalShelf(card, layout) {
     const pick = event.target.closest('.order-pick');
     if (pick) {
       open(pick.parentElement);
-      if (!event.detail) choices(current).querySelector('[aria-pressed=true],button:not([aria-disabled=true])')?.focus();
+      if (!event.detail) {
+        const fan = choices(current);
+        (fan.querySelector('[aria-pressed=true]') ?? fan.querySelector('button:not([aria-disabled=true])'))?.focus({ preventScroll: true });
+      }
     } else if (event.target.closest('.order-fan button')) {
       // Do not intercept the order: the existing command router sends it.
       close(!event.detail);

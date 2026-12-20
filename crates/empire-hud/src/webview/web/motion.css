@@ -55,4 +55,4 @@
   #age-proclamation { animation: none; }
 }
 :root[data-motion="reduced"] #age-proclamation { animation: none; }
-:root[data-motion="reduced"] #hud :is(.engraving svg, .ui-ink-image) { transition: none; }
+:root[data-motion="reduced"] #hud .engraving svg { transition: none; }

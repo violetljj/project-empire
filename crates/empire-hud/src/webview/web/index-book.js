@@ -1,6 +1,6 @@
 // A local, read-only projection. The book and command glances share this seat’s research index.
 // Preview prices are base costs; only command-card orders carry the current effective price.
-import { civName, ageName } from './court.js';
+import { civName, ageName, era } from './court.js';
 
 // Marks along two interrupted arcs frame only the inspected technology.
 const study = `<svg class="book-gauge" viewBox="-160 -60 320 120" fill="none" stroke="currentColor" aria-hidden="true">
@@ -22,7 +22,7 @@ const marks = {
   '本国专属': 'M2 5l3 2 3-4 3 4 3-2-2 7H4z',
 };
 
-export function createIndex({ send, esc, hudIcon, subjectIcon, costHtml, ages, roman, tps, live, onLayout }) {
+export function createIndex({ send, esc, hudIcon, subjectIcon, costHtml, ages, tps, live, onLayout }) {
   const sheet = document.getElementById('tech-index');
 
   const crest = document.getElementById('civ-crest-btn');
@@ -31,6 +31,39 @@ export function createIndex({ send, esc, hudIcon, subjectIcon, costHtml, ages, r
   const filter = sheet.querySelector('[data-book-site]'), menu = sheet.querySelector('#book-facilities');
   sheet.querySelector('h2').insertAdjacentHTML('afterbegin', hudIcon('techTab'));
   sheet.querySelector('[data-book-close]').innerHTML = hudIcon('close');
+  const query = sheet.querySelector('#book-query'), clear = sheet.querySelector('[data-book-clear]');
+  clear.innerHTML = hudIcon('close');
+  let original;
+  // Narrow the same catalogue as the facility filter. Clearing a glance
+  // restores the pinned item, chapter and scroll; following a link commits it.
+  const terms = () => query.value.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  function search() {
+    facilities();
+    if (!original && terms().length) original = { chapter, selected, top: list.scrollTop };
+    const restore = !terms().length && original;
+    if (restore) ({ chapter, selected } = restore);
+    clear.hidden = !query.value;
+    show(true);
+    if (restore) {
+      list.scrollTop = restore.top;
+      original = null;
+    }
+  }
+  function clearSearch() {
+    if (!query.value) return false;
+    query.value = '';
+    search();
+    return true;
+  }
+  query.addEventListener('input', e => { if (!e.isComposing) search(); });
+  query.addEventListener('compositionend', search);
+  query.addEventListener('focus', () => { facilities(); unpeek(); });
+  query.addEventListener('keydown', e => {
+    if (!e.isComposing && (e.key === 'Enter' || e.key === 'ArrowDown')) {
+      e.preventDefault();
+      list.querySelector('button[aria-pressed=true]')?.focus();
+    }
+  });
   // A floating preview does not replace the pinned detail. Its links
   // cannot take focus. Leaving the register restores the original controls,
   // focus order and scroll position without rebuilding either column.
@@ -92,12 +125,18 @@ export function createIndex({ send, esc, hudIcon, subjectIcon, costHtml, ages, r
   // WebView focus can stay on a tabbed button. In that case the key comes
   // here rather than through the host's menu shortcut. Don't also open pause.
   document.addEventListener('keydown', e => {
-    if (sheet.hidden || modal()) return;
+    if (sheet.hidden || modal() || e.isComposing) return;
+    if ((e.ctrlKey && e.key.toLowerCase() === 'f') || (e.key === '/' && e.target !== query)) {
+      e.preventDefault();
+      query.focus(); query.select();
+      return;
+    }
     if (e.key === 'Escape') {
       e.preventDefault();
       e.stopPropagation();
-      if (menu.hidden) close();
-      else dismissFilter();
+      if (!menu.hidden) dismissFilter();
+      else if (clearSearch()) query.focus();
+      else close();
     } else if (e.key === 'F1') close();
   }, true);
   nav.addEventListener('keydown', e => {
@@ -109,10 +148,40 @@ export function createIndex({ send, esc, hudIcon, subjectIcon, costHtml, ages, r
     e.stopPropagation();
     buttons[(i + (e.key === 'ArrowRight' ? 1 : -1) + buttons.length) % buttons.length].focus();
   });
+  // Gaps between facilities are real row breaks. Use the painted positions
+  // so vertical navigation stays in the nearest column across short rows.
+  function browse(e) {
+    if (e.isComposing || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+    if (!['Home', 'End', 'ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(e.key)) return;
+    const buttons = [...e.currentTarget.querySelectorAll('button:enabled')];
+    const index = buttons.indexOf(e.target);
+    if (index < 0) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const direction = e.key === 'ArrowUp' || e.key === 'ArrowLeft' ? -1 : 1;
+    if (e.key === 'Home' || e.key === 'End') return buttons.at(e.key === 'Home' ? 0 : -1).focus();
+    if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
+      return buttons[index + direction]?.focus();
+    }
+    const origin = e.target.getBoundingClientRect();
+    let next, row = Infinity, column = Infinity;
+    for (const entry of buttons) {
+      const cell = entry.getBoundingClientRect();
+      const dy = (cell.top - origin.top) * direction, dx = Math.abs(cell.left - origin.left);
+      if (dy > 1 && (dy < row || (dy === row && dx < column))) {
+        row = dy; column = dx; next = entry;
+      }
+    }
+    if (next) next.focus();
+    else if (direction < 0) (e.currentTarget === list ? query : filter).focus();
+  }
+  list.addEventListener('keydown', browse);
+  menu.addEventListener('keydown', browse);
   const note = message => {
     unpeek();
     facilities();
-    filter.disabled = true;
+    filter.disabled = query.disabled = true;
+    clear.hidden = true;
     filter.textContent = '全部建筑';
     nav.replaceChildren();
     page.replaceChildren();
@@ -129,6 +198,8 @@ export function createIndex({ send, esc, hudIcon, subjectIcon, costHtml, ages, r
     if (!sheet.hidden) { close(); return; }
     if (!state || modal() || !live) return;
     chapter = state.age;
+    query.value = '';
+    original = null;
     site = '';
     selected = null;
     sheet.hidden = false;
@@ -192,12 +263,16 @@ export function createIndex({ send, esc, hudIcon, subjectIcon, costHtml, ages, r
   }
   function show(scroll = false) {
     unpeek();
-    const grouped = ages.map(age => data.techs.filter(t => t.age === age && (!site || t.sites.includes(site))));
+    const words = terms();
+    const accept = t => words.every(w => [t.displayName, ...t.sites].some(s => s.toLowerCase().includes(w)));
+    const grouped = ages.map(age => data.techs.filter(t => t.age === age &&
+      (!site || t.sites.includes(site)) && accept(t)));
     if (!grouped[ages.indexOf(chapter)]?.length && grouped.some(set => set.length)) {
       chapter = ages[grouped.findIndex(set => set.length)];
     }
     filter.textContent = site || '全部建筑';
-    filter.disabled = false;
+    filter.disabled = query.disabled = false;
+    clear.hidden = !query.value;
     const sites = [...new Set(data.techs.flatMap(t => t.sites))].sort((a,b) => a.localeCompare(b,'zh-CN'));
     menu.innerHTML = ['', ...sites].map(s => `<button type="button" data-site="${esc(s)}" aria-pressed="${s === site}">${esc(s || '全部建筑')}</button>`).join('');
     const rows = grouped[ages.indexOf(chapter)] ?? [];
@@ -205,12 +280,16 @@ export function createIndex({ send, esc, hudIcon, subjectIcon, costHtml, ages, r
     selected = current?.id;
     nav.innerHTML = ages.map((age, i) => {
       const n = grouped[i].filter(t => completed.has(t.id)).length;
-      const progress = grouped[i].length ? `已掌握 ${n}/${grouped[i].length}` : '暂无科技';
-      return `<button type="button" data-chapter="${age}" aria-pressed="${chapter === age}"${grouped[i].length ? '' : ' disabled'}>
-        <b>${roman[age]}</b>${esc(ageName(state, age))} <small>${progress}</small></button>`;
+      const count = grouped[i].length;
+      const title = ageName(state, age);
+      const caption = count ? `已掌握 ${n}/${count}` : words.length ? '无匹配' : '暂无科技';
+      const label = `${era(age)} · ${title} · ${caption}`;
+      return `<button type="button" data-chapter="${age}" aria-label="${esc(label)}" aria-pressed="${chapter === age}"${count ? '' : ' disabled'}>
+        ${esc(title)} <small>${count ? `${n}/${count}` : '—'}</small>
+        <span class="book-note">${esc(era(age))} · ${caption}</span></button>`;
     }).join('');
     list.innerHTML = (site ? `<div class="book-entries">${rows.map(entry).join('')}</div>` : register(rows))
-      || '本时代没有可查阅的科技。';
+      || (words.length ? '<p class="book-missing" role="status">找不到匹配的科技。</p>' : '本时代没有可查阅的科技。');
     detail(current);
     if (scroll) {
       list.scrollTop = 0;
@@ -225,6 +304,7 @@ export function createIndex({ send, esc, hudIcon, subjectIcon, costHtml, ages, r
     if (!b) return facilities();
     unpeek();
     if (b.hasAttribute('data-book-close')) return close();
+    if (b === clear) { clearSearch(); query.focus(); return; }
     if (b === filter) {
       facilities(menu.hidden);
       if (!menu.hidden && !e.detail) menu.querySelector('[aria-pressed=true]').focus();
@@ -233,6 +313,7 @@ export function createIndex({ send, esc, hudIcon, subjectIcon, costHtml, ages, r
     facilities();
     if (b.hasAttribute('data-site')) {
       site = b.dataset.site;
+      original = null;
       selected = null;
       show(true);
       if (!e.detail) filter.focus({ preventScroll: true });
@@ -250,6 +331,8 @@ export function createIndex({ send, esc, hudIcon, subjectIcon, costHtml, ages, r
       selected = b.dataset.leaf;
       const t = records.get(selected);
       if (!list.contains(b)) {
+        query.value = '';
+        original = null;
         chapter = t.age;
         if (!t.sites.includes(site)) site = '';
         show(true);
@@ -295,14 +378,20 @@ export function createIndex({ send, esc, hudIcon, subjectIcon, costHtml, ages, r
       completed = new Set(data.researchedTechIds);
       pending = new Set(data.queued);
       const seconds = Math.floor(msg.tick / tps);
-      seat.textContent = [civName(state), '记录于 ' + Math.floor(seconds / 60) + ':' + String(seconds % 60).padStart(2, '0')].filter(Boolean).join('  ·  ');
+      seat.textContent = [civName(state), '记录于 ' + String(Math.floor(seconds / 60)).padStart(2, '0') + ':' + String(seconds % 60).padStart(2, '0')].filter(Boolean).join('  ·  ');
       show();
     },
     shortcut(action) {
+      if (action === 'dismiss_layer' && !sheet.hidden) {
+        if (!menu.hidden) dismissFilter();
+        else if (clearSearch()) query.focus();
+        else close();
+        return true;
+      }
       if (action === 'tech_tree') { toggle(); return true; }
       if (!sheet.hidden && ['menu','help','archive','save_menu'].includes(action)) {
         if (action === 'menu' && !menu.hidden) dismissFilter();
-        else close();
+        else if (action !== 'menu' || !clearSearch()) close();
         if (action === 'menu') {
           if (!state.paused) send({ type: 'menu', action: 'resume' });
           return true;

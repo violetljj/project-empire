@@ -14,7 +14,7 @@
 #roster-hint {
   display: none; position: absolute; bottom: calc(100% + 6px); left: 0;
   width: max-content; max-width: 404px; color: var(--ink); pointer-events: none;
-  font-size: var(--fs-sm); line-height: 1.5;
+  isolation: isolate; font-size: var(--fs-md); line-height: 1.5; text-wrap: pretty;
 }
 #sel-grid:has([data-tip]:is(:hover, :focus-visible)) #roster-hint:not(:empty) { display: block; }
 #sel-grid :focus-visible { outline-offset: -1px; }
@@ -59,7 +59,7 @@
 }
 .roster-slot { grid-column: 2; display: grid; }
 .roster-fill { gap: 4px; font-size: var(--fs-sm); white-space: nowrap; }
-.roster-fill[aria-disabled="false"] { color: var(--brass); }
+.roster-fill[aria-disabled="false"] { color: var(--ink); }
 .roster-fill[aria-disabled="true"] { color: var(--dim); cursor: help; }
 .roster-fill kbd { font-size: inherit; }
 .roster-fill kbd:empty { display: none; }

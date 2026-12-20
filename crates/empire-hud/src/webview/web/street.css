@@ -18,7 +18,7 @@
   padding: 0 0 7px; max-height: 154px; gap: 8px 12px;
 }
 .stacked:not(.fielded) .cmd-btn {
-  width: 96px; height: 64px; grid-template-rows: 40px 24px; padding-inline: 5px;
+  width: max(96px, 6em); height: 64px; grid-template-rows: 40px 24px; padding-inline: 5px;
   font-size: var(--fs-sm);
 }
 .stacked:not(.fielded) .cmd-icon-frame .hud-svg { height: 31px; width: 31px; }
@@ -76,8 +76,11 @@
   color: var(--muted); font-size: var(--fs-md); font-weight: 500; letter-spacing: .12em; text-indent: .12em;
 }
 .cmd-seg-btn[aria-pressed=true] { font-weight: 600; color: var(--gold); }
-.cmd-seg-btn[aria-pressed=true]::after {
+.cmd-seg-btn:is([aria-pressed=true],:hover,:focus-visible)::after {
   content: ""; position: absolute; bottom: 2px; width: 28px; height: 2px;
   background: var(--gold); box-shadow: 0 1px 1px var(--night);
 }
-.cmd-seg-btn:is(:hover,:focus-visible) { color: var(--bright); }
+.cmd-seg-btn:not([aria-pressed=true]):is(:hover,:focus-visible) { color: var(--bright); }
+.cmd-seg-btn:not([aria-pressed=true]):is(:hover,:focus-visible)::after {
+  height: 1px; width: 18px; background: currentColor;
+}

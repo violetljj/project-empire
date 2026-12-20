@@ -16,8 +16,8 @@
 .field-sheet::before {
   content: ""; position: absolute; inset: -54px calc(-1 * var(--gutter)) -76px -158px;
   z-index: -1; pointer-events: none;
-  background: linear-gradient(to left, rgb(from var(--sheet-wash) r g b / .75),
-    rgb(from var(--sheet-wash) r g b / .66) 52%, rgb(from var(--sheet-wash) r g b / .55) 65%, transparent);
+  background: linear-gradient(to left, rgb(from var(--sheet-wash) r g b / .76),
+    rgb(from var(--sheet-wash) r g b / .70) 54%, rgb(from var(--sheet-wash) r g b / .62) 71%, transparent);
   mask-image: linear-gradient(transparent, black 72px, black calc(100% - 84px), transparent);
 }
 .sheet-scroll {

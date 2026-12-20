@@ -259,11 +259,14 @@ export function embassy({ sheet, esc, send, onLayout, truce, ticks }) {
     if (!b || e.altKey || e.ctrlKey || e.metaKey) return;
     const list = b.hasAttribute('data-jump');
     const step = (list ? { ArrowUp: -1, ArrowDown: 1 } : { ArrowLeft: -1, ArrowRight: 1 })[e.key];
-    if (!step) return;
+    const edge = list && (e.key === 'Home' || e.key === 'End');
+    if (!step && !edge) return;
     const group = b.closest('nav, .realm-terms, .region-list header, ul');
     if (!group) return;
     const items = [...group.querySelectorAll('button:not([hidden])')];
-    const next = items[items.indexOf(b) + step];
+    const index = items.indexOf(b) + step;
+    const next = edge ? items.at(e.key === 'Home' ? 0 : -1)
+      : items[list ? (index + items.length) % items.length : index];
     e.preventDefault();
     next?.focus();
   });

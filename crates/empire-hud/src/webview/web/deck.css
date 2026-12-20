@@ -2,10 +2,6 @@
    the space between them stays playable. */
 #bottom-dock, #orders-dock { position: absolute; inset: 0; pointer-events: none; }
 #bottom-dock { --caption-height: 30px; }
-@media (max-width: 1340px) {
-  /* The desktop field is scaled to 80% at 1280. */
-  #bottom-dock { --fs-sm: 15px; }
-}
 #selection-panel, #command-panel { position: absolute; bottom: 24px; z-index: 4; }
 #selection-panel {
   display: grid; grid-template-rows: 36px minmax(0,1fr) auto;
@@ -59,11 +55,26 @@
 .cmd-btn:not([aria-disabled=true]):is(:hover,:focus-visible) { color: var(--bright); }
 .cmd-btn:not([aria-disabled=true]):is(:hover,:focus-visible) .hud-svg { color: var(--gold); }
 /* Four steady landings. Only the opened register owns the space above. */
-#command-panel.fielded { --order-width: 78px; --beat: 14px; }
+#command-panel.fielded { --order-width: 90px; --beat: 12px; }
 .fielded .command-ranks {
   overflow: visible; padding: 0; gap: var(--beat); position: relative; isolation: isolate;
 }
+/* Feather the ground only under the orders, including stacked rows. */
+.fielded .command-ranks::before {
+  content: ""; position: absolute; inset: -34px -66px -42px;
+  pointer-events: none; z-index: -1;
+  background: radial-gradient(ellipse at center, rgb(var(--night-rgb) / .49) 0 30%, transparent 72%);
+}
+.fieldwork .build-site {
+  width: var(--order-width); height: auto; grid-template-rows: 42px var(--caption-height);
+}
+.fieldwork .frontage { width: 35px; height: 32px; }
+.fieldwork .cmd-btn-title { align-self: center; }
+.fieldwork .build-site:is(:hover,:focus-visible,[aria-pressed=true])::after { bottom: -1px; width: 24px; }
 /* A verb acts immediately; the chevron belongs to the current choice. */
+@media (max-width: 1160px), (max-height: 660px) {
+  #command-panel.fielded { --order-width: 102px; --beat: 9px; }
+}
 .fielded .order-band { position: relative; column-gap: var(--beat); }
 .fielded .order-band:not(.tactics) + .tactics::before {
   content: ""; position: absolute; left: calc(var(--beat) / -2); inset-block: 6px;
@@ -73,15 +84,13 @@
   display: grid; grid-template-rows: 42px var(--caption-height); align-items: center; justify-items: center;
   width: var(--order-width); font-weight: 500; position: relative;
 }
-.order-pick .cmd-btn-title {
-  display: inline-flex; align-items: center; gap: 6px; overflow: visible; padding-inline: 3px;
+.pick-label {
+  display: flex; align-items: center; gap: 6px; max-width: 100%; pointer-events: none;
 }
-.order-pick .cmd-btn-title::after {
-  content: ""; flex: none; width: 8px; height: 8px;
-  border: solid var(--gold); border-width: 2px 2px 0 0;
-  rotate: -45deg; translate: 0 2px; filter: var(--shadow-icon);
+.order-cue {
+  flex: none; width: 19px; height: 12px; color: var(--gold); filter: var(--shadow-icon);
 }
-.order-pick[aria-expanded=true] .cmd-btn-title::after { rotate: 135deg; translate: 0 -2px; }
+.order-pick[aria-expanded=true] .order-cue { rotate: 180deg; }
 .order-pick[aria-expanded=true] { color: var(--gold); }
 .fielded .cmd-icon-frame > .hud-svg { width: 32px; height: 32px; }
 .fielded .cmd-btn-title { font-size: var(--fs-md); font-weight: 500; }
@@ -92,10 +101,28 @@
 }
 .order-fan::before {
   content: ""; position: absolute; inset: -38px -84px -27px; z-index: -1;
-  background: var(--falloff); pointer-events: none;
+  background: radial-gradient(ellipse closest-side, rgb(var(--night-rgb) / .68) 25%, rgb(var(--night-rgb) / .43) 57%, transparent); pointer-events: none;
 }
 .order-fan .cmd-btn { width: 74px; }
 .order-fan .cmd-btn[aria-pressed=true] { cursor: default; }
+
+/* These notes stay on the panel's axis, clear of the interactive rank.
+   Their edges feather out before reaching the surrounding field. */
+#deck-note {
+  position: absolute; bottom: calc(100% + 7px); left: 0; isolation: isolate;
+  display: flex; align-items: baseline; gap: 14px; max-width: 100%;
+  line-height: 1.4; pointer-events: none; white-space: nowrap;
+}
+#deck-note::before, #roster-hint::before {
+  content: ""; position: absolute; inset: -32px -90px; z-index: -1; pointer-events: none;
+  background: radial-gradient(ellipse closest-side, rgb(var(--night-rgb) / .58) 20%, transparent);
+}
+#deck-note strong { font-size: var(--fs-md); color: var(--ink); }
+#deck-note small { font-weight: 500; color: var(--muted); }
+#deck-note small:empty { display: none; }
+#command-panel #deck-note { left: 50%; translate: -50% 0; width: max-content; }
+#command-panel #deck-note small { color: var(--gold); }
+#selection-panel:has(#sel-queue button[aria-describedby="deck-note"]) #deck-note small { color: var(--alert); }
 /* A narrow penumbra at the very foot, not a tray behind the orders. */
 #bottom-dock::before {
   content: ""; position: absolute; pointer-events: none; inset: auto 0 0;

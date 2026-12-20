@@ -22,8 +22,9 @@ const REPORT_KEEP = 24;
 // What the desktop keys do today. Mirrors crates/empire-input/src/hotkeys.generated.rs.
 const HELP = [
   ['选择与编队', [
-    ['左键 / 拖框', '点选目标，框选优先选军队'],
-    ['Alt / Ctrl + 拖框', '优先选居民 / 混选军民'],
+    ['左键 / 拖框', '点选目标 / 框选优先选军队'],
+    ['Alt + 拖框', '优先选居民'],
+    ['Ctrl + 拖框', '混选军队与居民'],
     ['Ctrl + Alt + 拖框', '只选军队'],
     ['双击', '选中屏幕内同类目标'],
     ['Ctrl + 1–9', '建立编队'],
@@ -32,16 +33,18 @@ const HELP = [
     ['. / ,', '定位待命居民 / 军队'],
     ['Shift + .', '全选待命居民'],
     ['Ctrl + Shift + A', '全选己方军队'],
-    ['Tab', '轮选兵种，未混编则定位遇袭处'],
+    ['Tab', '混编时轮选兵种，否则定位遇袭处'],
   ]],
   ['指挥与建造', [
-    ['右键', '移动、攻击、采集；Shift 排队'],
-    ['按住右键拖动', '沿线展开部队'],
+    ['右键', '移动、攻击或采集'],
+    ['Shift + 右键', '追加下一道指令'],
+    ['右键拖动', '沿线展开部队'],
     ['A / D', '攻击移动 / 坚守或恢复追击'],
     ['Q / W / E', '方阵 / 散阵 / 包抄阵'],
     ['J / S', '巡逻 / 停止'],
     ['G / V / U', '避难或集结 / 敲钟 / 卸下驻军'],
-    ['Z / X / C', '城建：房屋、农田、粮仓'],
+    ['B', '切换建造分类'],
+    ['Z / X / C', '城建：房屋 / 农田 / 粮仓'],
     ['R', '转向建筑 / 切换跨街式'],
     ['Delete', '遣散或拆除，再按确认'],
     ['国徽 / T', '科技图志；T 优先对地攻击'],
@@ -50,12 +53,15 @@ const HELP = [
     ['方向键 / 中键', '平移镜头'],
     ['滚轮 / PgUp / PgDn', '缩放镜头'],
     ['空格 / H', '定位所选目标 / 城镇中心'],
-    ['舆图左键 / 右键', '移动镜头 / 调动部队'],
+    ['舆图左键', '移动镜头'],
+    ['舆图右键', '调动部队'],
     ['P', '暂停或继续'],
     ['[ / ]', '减速 / 加速'],
-    ['Ctrl + S / Ctrl + L', '存档 / 读档'],
+    ['Ctrl + S / Ctrl + L', '打开存档 / 读档'],
+    ['F5', '快速存档'],
+    ['F8', '直接读取快速存档'],
     ['Esc / F10', '逐级取消 / 打开菜单'],
-    ['F1', '显示或收起快捷键'],
+    ['F1 / ?', '显示或收起快捷键'],
   ]],
 ];
 
@@ -67,7 +73,7 @@ const REPORT_TONE = { age_up: 'milestone', research_done: 'milestone', built: 'e
 
 export function createSession({ hudIcon, esc, send, live, onLayout }) {
   const $ = id => document.getElementById(id);
-  let state = null;
+  let state = null, network = null;
 
   // ── Toast: one line under the bar for a refusal or a reminder ────────────────────────────────────
   const toastEl = $('toast-banner');
@@ -191,7 +197,10 @@ export function createSession({ hudIcon, esc, send, live, onLayout }) {
     if (seen === null || top < seen) { seen = top; return; }   // first sight, or a new match
     for (const notice of items) {
       if (notice.id <= seen) continue;
-      if (notice.kind === 'rejected') toast(notice.text, 'warn');
+      if (notice.kind === 'rejected') {
+        // Save errors go beside the name and controls, not across a row.
+        if (!archive.isWaiting()) toast(notice.text, 'warn');
+      }
       else if (notice.kind === 'under_attack' && notice.at) hit(notice.at.x / 1000, notice.at.y / 1000);
       else report(notice);
     }
@@ -201,7 +210,13 @@ export function createSession({ hudIcon, esc, send, live, onLayout }) {
   // ── Overlays: the pause menu and the hotkey sheet; both cover the field so it takes no clicks ──────
   const menu = $('game-menu');
   const help = $('hotkey-help');
-  let resumeOnClose = false;
+  const end = $('match-end');
+  let resumeOnClose = false, returnFocus = null;
+  function rememberFocus() {
+    const el = document.activeElement;
+    if (el !== document.body && !el?.closest('[aria-modal="true"]')) returnFocus = el;
+  }
+  const canPause = () => !network || network.host;
   const clock = () => {
     const s = Math.floor((state?.tick ?? 0) / 20);
     return `${String(Math.floor(s / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`;
@@ -217,14 +232,16 @@ export function createSession({ hudIcon, esc, send, live, onLayout }) {
     },
   });
   function openMenu() {
-    if (!menu.hidden) return;
+    if (!menu.hidden || !end.hidden) return;
+    rememberFocus();
     closeHelp();
     archive.close({ keepPaused: true });
     // The host pauses on its own for Esc; a click on the bar's button asks it to.
-    resumeOnClose = !state?.paused;
-    send({ type: 'menu', action: 'open' });
+    resumeOnClose = canPause() && !state?.paused;
+    if (canPause()) send({ type: 'menu', action: 'open' });
     menu.hidden = false;
-    pages.show(state?.civId ?? 'random', clock());
+    pages.show(state?.civId ?? 'random', clock(), state?.paused,
+      !(state?.observing || state?.outcome || state?.matchEnded || state?.defeated), resumeOnClose, network);
     onLayout();
   }
   function closeMenu() {
@@ -232,20 +249,29 @@ export function createSession({ hudIcon, esc, send, live, onLayout }) {
     menu.hidden = true;
     document.activeElement?.blur();
     if (resumeOnClose) send({ type: 'menu', action: 'resume' });
+    resumeOnClose = false;
     onLayout();
   }
   // ── Archive: from the menu it takes over the menu's pause; from a hotkey it pauses on its own ───────
-  // While a sheet covers the battlefield only dismissal shortcuts pass through.
+  // The native window normally reclaims keyboard focus on every frame.
+  // Keep it in the WebView across nested pages, not just during text entry.
   let modal = false;
   const syncModal = () => {
-    const open = !menu.hidden || !help.hidden || archive.isOpen();
-    if (open !== modal) send({ type: 'modal', open: modal = open });
+    const open = !menu.hidden || !help.hidden || archive.isOpen() || !end.hidden;
+    $('btn-game-menu').setAttribute('aria-expanded', String(!menu.hidden));
+    if (open === modal) return;
+    modal = open;
+    if (!open) {
+      if (returnFocus?.isConnected) returnFocus.focus({ preventScroll: true });
+      returnFocus = null;
+    }
+    send({ type: 'modal', open });
+    send({ type: 'editing', active: open });
   };
   queueMicrotask(() => {
     const watch = new MutationObserver(syncModal);
-    for (const id of ['game-menu', 'hotkey-help', 'archive']) {
-      const el = document.getElementById(id);
-      if (el) watch.observe(el, { attributes: true, attributeFilter: ['hidden'] });
+    for (const el of [menu, help, $('archive'), end]) {
+      watch.observe(el, { attributes: true, attributeFilter: ['hidden'] });
     }
     syncModal();
   });
@@ -263,6 +289,8 @@ export function createSession({ hudIcon, esc, send, live, onLayout }) {
     if (!keepPaused) resumeOnClose = false;
   } });
   function openArchive(mode) {
+    if (!end.hidden || network) return;
+    rememberFocus();
     closeHelp();
     if (!menu.hidden) { archiveReturn = mode; menu.hidden = true; document.activeElement?.blur(); }
     else if (!archive.isOpen()) {
@@ -272,21 +300,30 @@ export function createSession({ hudIcon, esc, send, live, onLayout }) {
     archive.open(mode);
   }
 
-  help.querySelector('.help-columns').innerHTML = HELP.map(([title, items]) => `<section>
-      <h3>${title}</h3><dl>${items.map(([keys, what]) => `<div><dt>${keys.split(' / ').map(k =>
-        `<kbd>${esc(k)}</kbd>`).join('<span class="help-or">/</span>')}</dt><dd>${esc(what)}</dd></div>`).join('')}</dl></section>`).join('');
+  function showBinding([key]) {
+    if (!network) return true;
+    if (['F5', 'F8', 'Ctrl + S / Ctrl + L'].includes(key)) return false;
+    return network.host || !['P', '[ / ]'].includes(key);
+  }
   help.querySelector('.help-sheet').insertAdjacentHTML('afterbegin', sheetHeading('快捷键'));
   const closeKey = help.querySelector('[data-close]');
   closeKey.classList.add('help-close');
   closeKey.setAttribute('aria-label', '关闭快捷键（F1）');
   help.querySelector('h2').id = 'hotkey-help-title';
+  function renderHelp() {
+    help.querySelector('.help-columns').innerHTML = HELP.map(([title, items], i) => `<section>
+      <h3>${hudIcon(['formationBox', 'swords', 'compass'][i])}${title}</h3><dl>${items.filter(showBinding).map(([keys, what]) => `<div><dt>${keys.split(' / ').map(k =>
+        `<kbd>${esc(k)}</kbd>`).join('<span class="help-or">/</span>')}</dt><dd>${esc(what)}</dd></div>`).join('')}</dl></section>`).join('');
+  }
+  renderHelp();
   let helpReturn;
   function toggleHelp() {
     if (!help.hidden) closeHelp();
     else if (!archive.isOpen()) openHelp();
   }
   function openHelp() {
-    if (!help.hidden) return;
+    if (!help.hidden || !end.hidden) return;
+    rememberFocus();
     helpReturn = menu.contains(document.activeElement) ? document.activeElement : null;
     help.hidden = false;
     closeKey.focus({ preventScroll: true });
@@ -311,16 +348,40 @@ export function createSession({ hudIcon, esc, send, live, onLayout }) {
   $('btn-hotkey-help').addEventListener('click', toggleHelp);
   $('btn-game-menu').addEventListener('click', () => (menu.hidden ? openMenu() : closeMenu()));
 
-  // Esc is the game's key: it reaches the page only while the page holds focus.
+  // The same dismissal works with DOM focus or via the native shortcut.
   document.addEventListener('keydown', e => {
-    if (e.repeat && (e.key === 'Escape' || e.key === 'F1')) return;
+    if (e.defaultPrevented || e.isComposing) return;
+    const helpKey = e.key === 'F1' || e.key === '?';
+    const escape = e.key === 'Escape' || e.key === 'F10';
+    if ((e.repeat && (escape || helpKey)) || (modal && ['F5','F8'].includes(e.key))) { e.preventDefault(); return; }
+    if (modal && e.key === 'Tab' && !e.target.closest?.('[aria-modal=true]')) {
+      // A click on the artwork or a native focus handoff can leave focus
+      // on body. Re-enter the foremost page, never a destructive action.
+      const front = [end, help, $('archive'), menu].find(el => !el.hidden);
+      const safe = front?.querySelector('[data-do="cancel"], [data-menu="back"], .archive-close');
+      (safe ?? front?.querySelector('button:enabled:not([data-do])'))?.focus();
+      e.preventDefault();
+      return;
+    }
+    if (!end.hidden) {
+      if (escape) { e.preventDefault(); $('match-end-watch').click(); }
+      else if (helpKey || (e.ctrlKey && ['KeyL', 'KeyS'].includes(e.code))) e.preventDefault();
+      return;
+    }
+    if (modal && e.ctrlKey && ['KeyS', 'KeyL'].includes(e.code)) {
+      e.preventDefault();
+      if (!e.repeat && help.hidden && !menu.hidden && menu.dataset.page === 'main') {
+        openArchive(e.code === 'KeyS' ? 'save' : 'load');
+      }
+      return;
+    }
     if (!help.hidden && e.key === 'Tab') {
       e.preventDefault();
       closeKey.focus();
-    } else if (e.key === 'Escape') {
+    } else if (escape) {
       e.preventDefault();
       if (!help.hidden) closeHelp(); else if (archive.isOpen()) archive.close(); else if (!menu.hidden) pages.back(); else openMenu();
-    } else if (e.key === 'F1') {
+    } else if (helpKey) {
       e.preventDefault();
       toggleHelp();
     }
@@ -328,11 +389,18 @@ export function createSession({ hudIcon, esc, send, live, onLayout }) {
 
   // ── Hotkeys the game hands to the page ───────────────────────────────────────────────────────────
   function shortcut(action) {
+    if (network && ['save_menu', 'archive', 'quick_save', 'quick_load'].includes(action)) {
+      toast('联机对局不支持存档或读档');
+      return;
+    }
     if (action === 'menu') {
       // Esc over an open sheet closes it; the host has just paused, so undo that unless the menu was up.
-      if (!help.hidden) {
+      if (!end.hidden) {
+        $('match-end-watch').click();
+        if (canPause() && !state?.paused) send({ type: 'menu', action: 'resume' });
+      } else if (!help.hidden) {
         closeHelp();
-        if (menu.hidden && !archive.isOpen() && !state?.paused) send({ type: 'menu', action: 'resume' });
+        if (canPause() && menu.hidden && !archive.isOpen() && !state?.paused) send({ type: 'menu', action: 'resume' });
       } else if (archive.isOpen()) archive.close();
       else if (!menu.hidden) pages.back();
       else { openMenu(); }
@@ -357,12 +425,22 @@ export function createSession({ hudIcon, esc, send, live, onLayout }) {
   return {
     render(next) {
       state = next;
+      if (!end.hidden && (!menu.hidden || !help.hidden || archive.isOpen())) {
+        // A network game can finish while a local page is still open.
+        menu.hidden = true;
+        help.hidden = true;
+        $('btn-hotkey-help').setAttribute('aria-expanded', 'false');
+        helpReturn = returnFocus = null;
+        resumeOnClose = false;
+        archive.close({ keepPaused: true });
+      }
       notices(next.notices);
       archive.render(next);
-      if (!menu.hidden) menu.querySelector('.menu-clock').textContent = clock();
+      if (!menu.hidden) pages.time(clock(), state.paused);
     },
     receive(message) {
-      if (message.type === 'ui') shortcut(message.action);
+      if (message.type === 'network') { network = message; renderHelp(); }
+      else if (message.type === 'ui') shortcut(message.action);
       else pages.receive(message);
     },
     shortcut,

@@ -432,6 +432,29 @@ fn order_echoes_keep_eight_local_destinations_and_skip_automatic_return_legs() {
 }
 
 #[test]
+fn cancel_dismisses_the_front_layer_before_the_selection() {
+    use super::BattlefieldUiShortcut;
+
+    let mut app = fake_app(2_000);
+    app.world_mut().resource_mut::<Selection>().ids.insert(3);
+    app.world_mut().resource_mut::<BattlefieldFocus>().dismiss_layer = true;
+    app.world_mut().resource_mut::<ButtonInput<KeyCode>>().press(KeyCode::Escape);
+    app.update();
+    assert!(app.world().resource::<Selection>().ids.contains(&3));
+    let shortcuts = app.world_mut().resource_mut::<Messages<BattlefieldUiShortcut>>()
+        .drain()
+        .collect::<Vec<_>>();
+    assert_eq!(shortcuts, [BattlefieldUiShortcut::DismissLayer]);
+
+    app.world_mut().resource_mut::<BattlefieldFocus>().dismiss_layer = false;
+    app.world_mut().resource_mut::<ButtonInput<KeyCode>>().release(KeyCode::Escape);
+    app.update();
+    app.world_mut().resource_mut::<ButtonInput<KeyCode>>().press(KeyCode::Escape);
+    app.update();
+    assert!(app.world().resource::<Selection>().ids.is_empty());
+}
+
+#[test]
 fn focus_routes_keys_away_from_the_battlefield_until_released() {
     let mut app = fake_app(2_000);
     app.world_mut().resource_mut::<Selection>().ids.insert(3);

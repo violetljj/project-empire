@@ -13,7 +13,7 @@
 import { engraving } from './engraving.js';
 import { closeSheet, openSheet, sheetHeading } from './sheets.js';
 import { fmt } from './realm-parts.js';
-import { ageName, oathName } from './court.js';
+import { ageName, oathName, era } from './court.js';
 const SOURCE = {
   prosperity: ['繁荣度', 'var(--gold)'],
   plunder: ['劫掠', 'var(--brass)'],
@@ -37,7 +37,6 @@ export function createMechanics({ esc, send, icon, onLayout }) {
   const ageLine = $('age-line'), ledger = $('age-ledger');
   const chip = $('deputy-chip'), deputy = $('deputy-sheet');
   const plunder = $('res-plunder'), herd = $('res-herd'), camps = $('res-camps');
-  $('ico-plunder').innerHTML = icon('controls', 'sword');
   $('ico-herd').innerHTML = icon('buildings', 'ovoo_pasture');
   $('ico-camps').innerHTML = icon('units', 'trade_cart');
   let state = null, lastPlunder = null;
@@ -48,11 +47,16 @@ export function createMechanics({ esc, send, icon, onLayout }) {
     const p = progress();
     ageLine.classList.toggle('has-progress', !!p);
     ageLine.disabled = !p;
+    ageLine.setAttribute('aria-label', `${era(state.age)} · ${ageName(state, state.age)}${p ? '，查看晋升进度' : ''}`);
+    if (!p) {
+      ageLine.classList.remove('ready');
+      ageLine.title = era(state.age);
+    }
     if (!p) { if (!ledger.hidden) toggleLedger(false); return; }
     const share = Math.min(1, p.current / Math.max(1, p.threshold));
     ageLine.style.setProperty('--age-progress', share.toFixed(3));
     ageLine.classList.toggle('ready', share >= 1);
-    ageLine.title = `迈向${ageName(state, p.targetAge)}：${fmt(p.current)}/${fmt(p.threshold)}`;
+    ageLine.title = `${era(state.age)} · 迈向${ageName(state, p.targetAge)}：${fmt(p.current)}/${fmt(p.threshold)}`;
     if (!ledger.hidden) renderLedger();
   }
   ledger.innerHTML = `<button type="button" data-close aria-label="收起时代进度">${engraving('controls','close')}</button><div></div>`;
@@ -99,13 +103,13 @@ export function createMechanics({ esc, send, icon, onLayout }) {
     if (pastures.length) {
       const count = pastures.reduce((n, p) => n + p.livestockCount, 0), room = pastures.reduce((n, p) => n + p.capacity, 0);
       herd.innerHTML = `${count}<small>/${room}</small>`;
-      cell(herd).title = `畜群：${pastures.length} 处牧场，${count} 头，容量 ${room}`;
+      $('herd-note').textContent = `畜群 · ${pastures.length} 处牧场，共 ${count} 头，上限 ${room} 头`;
       cell(herd).classList.toggle('full', count >= room);
     }
     const packed = m?.packedBuildingCount ?? 0;
     cell(camps).hidden = packed <= 0;
     if (packed > 0) camps.textContent = String(packed);
-    $('mechanic-measures').hidden = [...$('mechanic-measures').querySelectorAll('.measure')].every(c => c.hidden);
+    $('mechanic-measures').hidden = [...$('mechanic-measures').querySelectorAll('.measure:not(.realm), #realm-chip')].every(c => c.hidden);
   }
   const cell = el => el.closest('.resource');
   function gain(at, amount) {

@@ -52,6 +52,13 @@
     <section id="age-ledger" class="hit" role="dialog" aria-label="时代进度" hidden></section>
     <section id="tech-index" class="hit" role="dialog" aria-labelledby="tech-title" hidden>
       <header><h2 id="tech-title">科技图志</h2><span class="book-seat"></span>
+        <div class="book-find">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+            <circle cx="10" cy="10" r="6.5"/><path d="M15 15l6 6"/>
+          </svg>
+          <input id="book-query" type="text" placeholder="查找科技" aria-label="按科技或建筑名称查找" autocomplete="off" spellcheck="false" maxlength="48">
+          <button type="button" data-book-clear aria-label="清空查找" hidden></button>
+        </div>
         <button type="button" data-book-site aria-expanded="false" aria-controls="book-facilities">全部建筑</button>
         <button type="button" data-book-refresh title="更新研究记录">更新</button>
         <button type="button" data-book-close aria-label="收起科技图志">×</button>
@@ -101,7 +108,7 @@
         <div tabindex="0" class="resource prosperity" data-res-cell="prosperity" aria-label="繁荣度" aria-describedby="res-prosperity prosperity-note" hidden>
           <small>繁荣</small><strong id="res-prosperity">—</strong>
           <span class="store-note" role="tooltip" id="prosperity-note">
-            <strong id="daily-basis">繁荣度反映住宅等级、住户需求满足程度和居民人数。</strong>
+            <strong id="daily-basis">繁荣度取决于住宅等级、住户需求和居民人数。</strong>
             <span id="daily-effect"></span>
             <span id="daily-city"></span><span id="daily-work"></span><small id="daily-needs"></small>
           </span>
@@ -119,13 +126,26 @@
             <button type="button" id="btn-idle-mil" class="idle-units" data-id="select/idle_military" aria-label="闲置军队"><span id="ico-idle-mil" class="resource-art"></span>闲置军队<strong id="idle-mil-count">0</strong></button>
           </nav>
           <div id="mechanic-measures" hidden>
-            <div class="resource measure" data-res-cell="plunder" aria-label="劫掠值" title="劫掠值：拆毁、击杀和袭击采集点获得，召开忽里勒台晋升时代要用" hidden><span id="ico-plunder" class="resource-art"></span><strong id="res-plunder">—</strong></div>
-            <div class="resource measure" data-res-cell="herd" aria-label="畜群" hidden><span id="ico-herd" class="resource-art"></span><strong id="res-herd">—</strong></div>
-            <div class="resource measure realm" data-res-cell="fame" aria-label="名望" role="button" hidden><span id="ico-fame" class="resource-art"></span><strong id="res-fame">—</strong></div>
-            <div class="resource measure realm" data-res-cell="arms" aria-label="甲械" role="button" hidden><span id="ico-arms" class="resource-art"></span><strong id="res-arms">—</strong></div>
-            <div class="resource measure realm" data-res-cell="wards" aria-label="成坊" role="button" hidden><span id="ico-wards" class="resource-art"></span><strong id="res-wards">—</strong></div>
-            <div class="resource measure realm" data-res-cell="sun" aria-label="日相" role="button" hidden><span class="resource-art sun-disc" aria-hidden="true"></span><strong id="res-sun">—</strong></div>
-            <div class="resource measure" data-res-cell="camps" aria-label="行进中的营帐" title="收拢成车队、正在迁营的建筑" hidden><span id="ico-camps" class="resource-art"></span><strong id="res-camps">—</strong></div>
+            <div class="resource measure" data-res-cell="plunder" tabindex="0" aria-label="劫掠值" aria-describedby="plunder-note" hidden>
+              <span class="measure-label">劫掠</span><strong id="res-plunder">—</strong>
+              <span class="store-note" id="plunder-note" role="tooltip">击杀、拆毁建筑或袭击采集点可获得劫掠值。<small>召开忽里勒台晋升时代时使用。</small></span>
+            </div>
+            <div class="resource measure" data-res-cell="herd" tabindex="0" aria-label="畜群" aria-describedby="herd-note" hidden>
+              <span id="ico-herd" class="resource-art"></span><strong id="res-herd">—</strong>
+              <span class="store-note" id="herd-note" role="tooltip"></span>
+            </div>
+            <button type="button" id="realm-chip" aria-controls="realm-sheet" aria-expanded="false" hidden>
+              <span class="realm-title"></span>
+              <span class="resource measure realm" data-res-cell="fame" aria-label="名望" hidden><strong id="res-fame">—</strong></span>
+              <span class="resource measure realm" data-res-cell="arms" aria-label="甲械" hidden><strong id="res-arms">—</strong></span>
+              <span class="resource measure realm" data-res-cell="wards" aria-label="成坊" hidden><strong id="res-wards">—</strong></span>
+              <span class="resource measure realm" data-res-cell="sun" aria-label="日相" hidden><strong id="res-sun">—</strong></span>
+              <span class="store-note" role="tooltip" id="realm-note"></span>
+            </button>
+            <div class="resource measure" data-res-cell="camps" tabindex="0" aria-label="迁营" aria-describedby="camps-note" hidden>
+              <span id="ico-camps" class="resource-art"></span><strong id="res-camps">—</strong>
+              <span class="store-note" id="camps-note" role="tooltip">迁营中的建筑，展开车队可重新落地。</span>
+            </div>
           </div>
         </div>
       </div>
@@ -142,12 +162,11 @@
         </div>
         <div class="crown">
           <time id="match-clock">00:00</time>
-          <button type="button" id="age-line" class="age-line" aria-controls="age-ledger" aria-expanded="false" disabled><span id="age-pips" class="age-pips" aria-hidden="true"><i></i><i></i><i></i><i></i></span><small id="age-badge">Ⅰ 黑暗时代</small></button>
+          <button type="button" id="age-line" class="age-line" aria-controls="age-ledger" aria-expanded="false" disabled><small id="age-badge">黑暗时代</small></button>
           <button type="button" id="match-end-chip" class="hit" hidden></button>
         </div>
       </div>
       <nav class="session-controls" aria-label="对局菜单">
-        <button type="button" id="realm-chip" class="bar-button" aria-label="国务" aria-controls="realm-sheet" aria-expanded="false" hidden></button>
         <button type="button" id="deputy-chip" class="bar-button" aria-label="副官" aria-controls="deputy-sheet" aria-expanded="false" hidden><span class="deputy-marks" aria-hidden="true"><i data-module="economy"></i><i data-module="military"></i><i data-module="diplomacy"></i></span></button>
         <button type="button" id="realms-chip" class="bar-button" aria-label="列国" aria-controls="realms-sheet" aria-expanded="false" hidden></button>
         <button type="button" id="hegemony-chip" class="bar-button" aria-label="霸业" aria-controls="hegemony-ledger" aria-expanded="false" hidden><i class="heg-bar" data-route="economy"></i><i class="heg-bar" data-route="diplomacy"></i></button>

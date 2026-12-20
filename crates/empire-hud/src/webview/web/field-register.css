@@ -99,7 +99,7 @@
 .population strong { font-weight: 500; letter-spacing: .025em; font-variant-numeric: tabular-nums; }
 .population[tabindex="0"] { cursor: help; }
 .population.near-cap { color: var(--alert); }
-.population.capped, .prosperity[data-tone="low"] { color: var(--danger); }
+.population.capped { color: var(--danger); }
 .citizens:has(.has-idle) .population::after {
   content: ""; position: absolute; left: 21px; top: 6px;
   width: 5px; height: 5px; border-radius: 50%; background: var(--gold); box-shadow: 0 0 3px var(--night);
@@ -108,7 +108,7 @@
   justify-self: start; margin-left: 54px; height: 24px; gap: 8px;
   font: 500 var(--fs-md)/1.4 var(--font-sans); cursor: help;
 }
-.prosperity > small { letter-spacing: .04em; color: var(--muted); font-size: 15px; }
+.prosperity > small { letter-spacing: .04em; color: var(--muted); font-size: inherit; }
 .prosperity::after {
   content: ""; width: 6px; height: 6px; margin: -3px 0 0 1px;
   border: solid var(--brass); border-width: 0 1.5px 1.5px 0; transform: rotate(45deg);
@@ -118,16 +118,42 @@
 #daily-basis { font-size: var(--fs-md); }
 #daily-city { margin-top: 5px; font-weight: 600; }
 #hud:has(.prosperity:is(:hover,:focus-visible)) #advisor-guide { display: none; }
-#mechanic-measures { display: flex; position: absolute; top: 44px; left: 0; gap: 6px; }
+.citizens:has(#mechanic-measures:not([hidden])) .population { align-self: start; height: 30px; margin-top: 5px; }
+#mechanic-measures { display: flex; align-items: center; position: absolute; top: 33px; height: 25px; left: 0; gap: 6px; }
 .measure { font-size: var(--fs-md); gap: 3px; height: 20px; }
-.measure.realm { cursor: pointer; }
-.measure.realm:is(:hover,:focus-visible) { color: var(--gold); }
+/* A named, single hit for the national mechanism and its live figure.
+   The five general commands never move when a seat changes. */
+#realm-chip {
+  display: flex; align-items: center; gap: 7px; height: 25px;
+  position: relative; font: 500 var(--fs-md)/1 var(--font-sans); white-space: nowrap;
+}
+#realm-chip .realm-title { color: var(--muted); letter-spacing: .04em; }
+#realm-chip::after {
+  content: ""; width: 7px; height: 7px; border: solid var(--brass);
+  border-width: 0 1.5px 1.5px 0; transform: translateY(-2px) rotate(45deg);
+}
+#realm-chip[aria-expanded=true]::after { transform: translateY(2px) rotate(225deg); }
+#realm-chip:is(:hover,:focus-visible,[aria-expanded=true]),
+#realm-chip:is(:hover,:focus-visible,[aria-expanded=true]) .realm-title { color: var(--gold); }
+#realm-chip .store-note { top: 94%; white-space: normal; width: 276px; }
+.citizens:not(.inspect-idle) #realm-chip[aria-expanded=false]:is(:hover,:focus-visible) .store-note { display: block; }
+#hud:has(#realm-chip:is(:hover,:focus-visible)) #advisor-guide { display: none; }
+#realm-chip .measure strong { font-weight: 500; }
 .measure .resource-art, .measure .hud-svg { width: 16px; height: 16px; }
+.measure-label { color: var(--muted); margin-right: 2px; }
+.measure[tabindex] { cursor: help; }
+.measure[tabindex] strong { font-weight: 500; }
+.measure[tabindex]:is(:hover,:focus-visible) .measure-label { color: var(--gold); }
+.citizens:is(.inspect-idle,.tab-idle) .measure .store-note,
+#hud:has(.measure[tabindex]:is(:hover,:focus-visible)) #advisor-guide { display: none; }
+#mechanic-measures:has([data-res-cell=herd]:not([hidden])):has([data-res-cell=camps]:not([hidden])) {
+  & [data-res-cell=herd] small { display: none; }
+}
 #idle-rail {
   display: none; position: absolute; inset: 100% auto auto -9px;
   padding-top: 6px; z-index: 2; isolation: isolate;
 }
-.citizens:is(.inspect-idle,.tab-idle) #idle-rail { display: grid; }
+.citizens:is(.inspect-idle,.tab-idle):not(:has(#realm-chip[aria-expanded=true])) #idle-rail { display: grid; }
 #hud:has(.citizens:is(.inspect-idle,.tab-idle) #idle-rail:not([hidden])) #advisor-guide { display: none; }
 .idle-units {
   display: grid; grid-template-columns: 20px auto 30px; gap: 8px; height: 36px;

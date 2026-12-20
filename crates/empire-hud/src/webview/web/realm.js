@@ -1,4 +1,4 @@
-import { closeSheet, openSheet, rulesHeading, sheetHeading, toggleRules } from './sheets.js';
+import { closeSheet, openSheet, rulesHeading, toggleRules } from './sheets.js';
 // The civilisation ledger (main agent, after TASK-270/272/273): every civilisation's own engine in one
 // sheet under the bar, opened from a chip named for that engine (坊市, 商路, 名望, 神殿, 权谋, 工坊).
 // It reads only what the state carries: a section appears when its mechanic has data, so no
@@ -24,13 +24,10 @@ const ORDER = ['wards', 'networks', 'chain', 'workshop', 'solar', 'temples', 'ca
 const LEAD_PART = { wards: 'wards', chain: 'chain', solarPhase: 'solar', mercenary: 'mercenary', fame: 'fame', subvert: 'subvert' };
 const PHASE_ZH = { dawn: '黎明', noon: '正午', dusk: '黄昏', night: '长夜' };
 
-export function createRealm({ esc, send, icon, crest, onLayout }) {
+export function createRealm({ esc, send, icon, onLayout }) {
   const $ = id => document.getElementById(id);
   const chip = $('realm-chip'), sheet = $('realm-sheet');
   const cells = { fame: $('res-fame'), arms: $('res-arms'), wards: $('res-wards'), sun: $('res-sun') };
-  $('ico-fame').innerHTML = icon('controls', 'prestige');
-  $('ico-arms').innerHTML = icon('controls', 'shield');
-  $('ico-wards').innerHTML = icon('buildings', 'house');
   let state = null;
   const parts = createParts({
     esc, icon, names: () => state?.names ?? {},
@@ -39,15 +36,22 @@ export function createRealm({ esc, send, icon, crest, onLayout }) {
 
   const lead = () => {
     const m = state?.mechanics;
-    return m && LEADS.find(([key]) => m[key] != null);
+    return m && LEADS.find(([key]) => m[key] != null ||
+      (key === 'mercenary' && state.civMechanics?.mercenary));
   };
 
   function renderChip() {
     const found = lead();
     chip.hidden = !found;
     if (!found) { if (!sheet.hidden) toggle(false); return; }
-    chip.setAttribute('aria-label', found[1]);
-    chip.setAttribute('aria-description', found[2]);
+    const title = chip.querySelector('.realm-title');
+    if (title.textContent !== found[1]) title.textContent = found[1];
+    const measure = chip.querySelector('.measure:not([hidden])')?.dataset.tip ?? '';
+    chip.setAttribute('aria-label', [found[1], measure].filter(Boolean).join('，'));
+    chip.setAttribute('aria-describedby', 'realm-note');
+    const note = $('realm-note');
+    const html = (measure ? `<strong>${esc(measure)}</strong>` : '') + `<span>${esc(found[2])}</span>`;
+    if (note.innerHTML !== html) note.innerHTML = html;
     chip.dataset.alert = String(alerts() > 0);
     if (!sheet.hidden) renderSheet();
   }
@@ -61,40 +65,61 @@ export function createRealm({ esc, send, icon, crest, onLayout }) {
     return stalled + held;
   }
 
+  // Read the selected block against the recipes in place. Only the icons
+  // and their existing captions change, so the target cannot slip away.
+  function inspectWard(button) {
+    const ward = state?.mechanics?.wards?.[button?.dataset.ward];
+    for (const tile of sheet.querySelectorAll('[data-piece]')) {
+      if (!ward) { delete tile.dataset.stock; continue; }
+      const present = ward.combinations.some(c => c.matchedTags.includes(tile.dataset.tag));
+      tile.dataset.stock = present ? 'built' : 'missing';
+    }
+  }
+  for (const event of ['pointerover', 'focusin']) sheet.addEventListener(event, e => {
+    const button = e.target.closest('[data-ward]');
+    if (button && !button.contains(e.relatedTarget)) inspectWard(button);
+  });
+  for (const event of ['pointerout', 'focusout']) sheet.addEventListener(event, e => {
+    const button = e.target.closest('[data-ward]');
+    if (button && !button.contains(e.relatedTarget)) inspectWard(sheet.querySelector(
+      event === 'pointerout' ? '[data-ward]:focus-visible' : '[data-ward]:hover'));
+  });
+
   function renderSheet() {
     const m = state.mechanics, r = state.civMechanics, places = state.places ?? {};
-    const [key, title, line] = lead();
+    const [key, title] = lead();
     const first = LEAD_PART[key];
-    const compact = first === 'wards';
-    const intro = `<div class="rl-intro">${crest(state.civId)}<p>${line}</p></div>`;
     const body = [first, ...ORDER.filter(k => k !== first)]
       .map(k => parts[k](m, r, places, k === first)).join('');
     if (sheet.dataset.title !== title) {
       sheet.dataset.title = title;
-      sheet.innerHTML = `${compact ? rulesHeading(title) : sheetHeading(title) + intro}
+      sheet.innerHTML = `${rulesHeading(title)}
         <div class="sheet-scroll"></div>`;
     }
     const scroll = sheet.querySelector('.sheet-scroll');
     if (scroll.dataset.html === body || scroll.querySelector('button:active')) return;
     const focus = scroll.querySelector(':focus');
     const target = focus?.dataset.jump;
+    const ward = scroll.querySelector('.rl-wardmap');
+    const corner = ward && [ward.scrollLeft, ward.scrollTop];
     const piece = focus?.dataset.piece;
     const offset = scroll.scrollTop;
     scroll.dataset.html = body;
     scroll.innerHTML = body;
     scroll.scrollTop = offset;
+    if (corner) scroll.querySelector('.rl-wardmap')?.scrollTo(...corner);
     if (target) scroll.querySelector(`[data-jump="${target}"]`)?.focus({ preventScroll: true });
+    if (ward || scroll.querySelector('[data-ward]')) inspectWard(scroll.querySelector('[data-ward]:is(:hover,:focus-visible)'));
     if (piece) scroll.querySelector(`[data-piece="${piece}"]`)?.focus({ preventScroll: true });
   }
 
   function toggle(open = sheet.hidden) {
     sheet.hidden = !open;
     chip.setAttribute('aria-expanded', String(open));
-    if (open) { renderSheet(); openSheet(sheet, chip); }
+    if (open) { renderSheet(); openSheet(sheet, chip); sheet.querySelector('.sheet-scroll').scrollTop = 0; }
     onLayout();
   }
   chip.addEventListener('click', () => toggle());
-  for (const cell of Object.values(cells)) cell.closest('.resource').addEventListener('click', () => { if (lead()) toggle(true); });
   sheet.addEventListener('click', e => {
     if (e.target.closest('[data-disclose]')) return toggleRules(sheet, onLayout);
     if (e.target.closest('[data-close]')) return closeSheet(sheet, chip, toggle);
@@ -104,7 +129,7 @@ export function createRealm({ esc, send, icon, crest, onLayout }) {
     send({ type: 'jump', x, y });
   });
   document.addEventListener('pointerdown', e => {
-    if (!sheet.hidden && !e.target.closest('#realm-sheet, #realm-chip, .measure.realm, #hud-alert-stack')) toggle(false);
+    if (!sheet.hidden && !e.target.closest('#realm-sheet, #realm-chip, #hud-alert-stack')) toggle(false);
   });
 
   // ── The bar's figures ─────────────────────────────────────────────────────────────────────────────
@@ -117,9 +142,6 @@ export function createRealm({ esc, send, icon, crest, onLayout }) {
       return [`${done}<small>/${w.length}</small>`, `成坊 ${done} 个，共 ${w.length} 坊`];
     });
     show(cells.sun, m?.solarPhase, p => [`${PHASE_ZH[p.id] ?? esc(p.id)}<small> ${clock(p.remainingTicks)}</small>`, `日相：${PHASE_ZH[p.id] ?? p.id}，${clock(p.remainingTicks)} 后转相`]);
-    if (m?.solarPhase) cells.sun.closest('.resource').dataset.phase = m.solarPhase.id;
-    const bar = $('mechanic-measures');
-    bar.hidden = [...bar.querySelectorAll('.measure')].every(c => c.hidden);
   }
   function show(el, data, view) {
     const cell = el.closest('.resource');
@@ -127,7 +149,7 @@ export function createRealm({ esc, send, icon, crest, onLayout }) {
     if (data == null) return;
     const [html, title] = view(data);
     if (el.innerHTML !== html) el.innerHTML = html;
-    cell.title = title;
+    cell.dataset.tip = title;
   }
 
   return {
@@ -135,6 +157,8 @@ export function createRealm({ esc, send, icon, crest, onLayout }) {
       state = next;
       renderMeasures();
       renderChip();
+      const bar = $('mechanic-measures');
+      bar.hidden = !bar.querySelector(':scope > :not([hidden])');
     },
     open: () => toggle(true),
   };

@@ -3,7 +3,9 @@ export function observeHitRegions(send) {
   // Capture strips are created and removed during play. Keep a live collection,
   // not a snapshot of the controls present before the session UI was mounted.
   const hitAreas = document.getElementsByClassName('hit');
-  let regionFrame = null, lastRegions;
+  let regionFrame = null, lastRegions, lastDismiss;
+  const layer = ['#tech-index', '#age-chooser', '#age-ledger', '.field-sheet', '.order-fan']
+    .map(selector => selector + ':not([hidden])').join(',');
   function publish() {
     const rects = [], scale = devicePixelRatio;
     for (const element of hitAreas) {
@@ -13,10 +15,14 @@ export function observeHitRegions(send) {
         Math.round(r.right * scale), Math.round(r.bottom * scale),
       ]);
     }
-    if (lastRegions?.length === rects.length &&
+    // Claim Cancel separately from modal focus. A tactical fan must not
+    // freeze the camera, swallow orders or clear the selection on Escape.
+    const dismiss = !!document.querySelector(layer);
+    if (lastDismiss === dismiss && lastRegions?.length === rects.length &&
         rects.every((rect, i) => rect.every((edge, j) => edge === lastRegions[i][j]))) return;
     lastRegions = rects;
-    send({ type: 'regions', rects });
+    lastDismiss = dismiss;
+    send({ type: 'regions', rects, dismiss });
   }
   function scheduleRegions() {
     if (regionFrame !== null) return;

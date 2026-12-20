@@ -24,7 +24,6 @@
     & .sweep { transition: stroke-dashoffset .115s ease-out; }
   }
 }
-#age-pips { display: none; }
 #age-line.has-progress { position: relative; }
 #age-line.has-progress::after {
   content: ""; position: absolute; bottom: 0; left: 50%; translate: -50% 0;
@@ -33,7 +32,7 @@
 #age-line { height: 24px; padding-inline: 8px; white-space: nowrap; }
 #age-line:disabled { color: var(--ink); }
 #age-line:is([aria-expanded=true],.ready) { color: var(--gold); }
-#age-badge { font-size: 15px; line-height: 20px; letter-spacing: .04em; font-weight: 500; }
+#age-badge { font-size: var(--fs-md); line-height: 20px; letter-spacing: .1em; padding-left: .1em; font-weight: 500; }
 .speed-group { display: contents; }
 .speed-btn {
   position: relative; isolation: isolate; z-index: 1;
@@ -75,6 +74,20 @@
 .speed-rates:is(:hover,:has(:focus-visible)) > .speed-btn { pointer-events: auto; }
 .speed-rates:is(:hover,:has(:focus-visible)) > .speed-btn:not([data-anchor]) { grid-row: 2; }
 .speed-rates:is(:hover,:has(:focus-visible)) > .active { color: var(--gold); }
+
+/* The relay supports two speeds. A guest sees the current one as
+   a reading, not a row of commands the server would silently ignore. */
+#speed-group[data-room=host] .speed-rates:is(:hover,:has(:focus-visible)) {
+  grid-template-columns: repeat(2,42px); width: 84px;
+}
+#speed-group[data-room=host] .speed-rates::after { margin-right: -42px; }
+#speed-group[data-room=guest] .speed-rates {
+  pointer-events: none; grid-template: 36px / 42px; width: 42px; height: 36px;
+}
+#speed-group[data-room=guest] .speed-btn { color: var(--muted); pointer-events: none; }
+#speed-group[data-room=guest] .speed-btn:not(.active),
+#speed-group[data-room=guest] .speed-btn::before { display: none; }
+#speed-group[data-room=guest] [data-speed="0"].active { color: var(--gold); }
 
 #victory-countdown {
   position: absolute; top: 78px; left: 50%; translate: -50% 0; z-index: 15;

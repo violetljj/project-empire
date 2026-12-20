@@ -8,6 +8,7 @@
   display: flex; gap: 10px; align-items: baseline; justify-content: space-between;
 }
 .heg-route-head { margin-bottom: 10px; }
+.heg-credit { color: var(--ink); font-weight: 550; margin-right: 2px; }
 .heg-route-head h3 { font-size: var(--fs-lg); font-weight: 550; letter-spacing: .06em; }
 .heg-route-head > span, .heg-line i, .heg-quiet, .heg-guide, .heg-clocks li p, .heg-runner span {
   color: var(--silver); font-weight: 420; font-style: normal; text-wrap: pretty;

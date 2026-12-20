@@ -2,14 +2,15 @@ import { facade } from './facades.js';
 
 // Preserve the host's bindings, prices and order. The street is a row of
 // native actions, not a second list of definitions or a build queue.
-export function street(sites, state, esc) {
+export function street(sites, state, esc, caption = '') {
   if (!sites.length) return '';
   const lot = action => {
     const disabled = !action.enabled ? ' aria-disabled="true"' : '';
     const key = action.enabled && action.hotkey ? ` aria-keyshortcuts="${esc(action.hotkey)}"` : '';
     return `<button type="button" class="build-site" data-id="${esc(action.id)}" aria-label="${esc(action.label)}"${key}${disabled}>` +
-      (facade(action.id.slice(6), state.civId, state.age) ?? facade('house', state.civId, state.age)) + '</button>';
+      (facade(action.id.slice(6), state.civId, state.age) ?? facade('house', state.civId, state.age)) + (caption ? `<span class="cmd-btn-title">${esc(caption)}</span>` : '') + '</button>';
   };
+  if (caption) return `<div class="order-band fieldwork">${sites.map(lot).join('')}</div>`;
   return `<div class="cityline" data-age="${esc(state.age)}" style="--sites:${sites.length}">${sites.map(lot).join('')}</div>`;
 }
 

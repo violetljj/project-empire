@@ -143,9 +143,12 @@ export function createRoster({ hudIcon, portrait, nameOf, esc, put, putHtml, sen
     row.classList.toggle('at-risk', crit > 0 || !!(g.own && RALLY[regiment?.state]));
     if (g.narrow) identity.dataset.narrow = first.entityId;
     if (lineup) {
-      const condition = regiment && (RALLY[regiment.state] || status);
-      const stats = [summary, life, injured, formation, condition].filter(Boolean);
-      detail(identity, g.narrow ? '只选此组' : '查看分组', stats.join(' · '));
+      // The shared formation and order are already beside the title. Let
+      // the focus line answer who belongs to this mark and who is hurt.
+      const condition = regiment && (RALLY[regiment.state] || (status !== shared.status && status));
+      const stats = [summary, '平均' + life, injured, formation !== shared.formation && formation, condition].filter(Boolean);
+      const action = g.narrow ? '只选此组' : '查看分组';
+      detail(identity, [action, shared.formation, shared.status].filter(Boolean).join('，'), stats.join(' · '));
     } else {
       const action = g.narrow ? '只选' + tag : tag;
       const rally = g.own && RALLY[regiment?.state];

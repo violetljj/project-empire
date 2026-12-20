@@ -50,6 +50,11 @@ pub(super) fn route_shortcuts(
     {
         return;
     }
+    // A relay match has no local slots. Leave these keys for the same HUD
+    // explanation as the save/load menu shortcuts, rather than eating them.
+    if host.lan_status().is_some() {
+        return;
+    }
     let current: Vec<_> = shortcuts.iter_current_update_messages().copied().collect();
     shortcuts.clear();
     for shortcut in current {

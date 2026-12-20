@@ -1,6 +1,7 @@
 /* 科技图志 · a field register and a single illustrated leaf. Only the
    register is a hit region. The wash extends into the open map margins. */
 #tech-index {
+  --label-width: max(72px, 4.25em);
   --silver: color-mix(in oklab, var(--muted) 72%, var(--dim));
   position: absolute; inset: 106px 6% 52px; z-index: 36; isolation: isolate;
   display: grid; grid-template: auto auto minmax(0, 1fr) / minmax(0, 1fr);
@@ -11,10 +12,10 @@
 #tech-index::before {
   content: ""; position: absolute; inset: -106px -7% -52px; z-index: -1; pointer-events: none;
   background:
-    linear-gradient(90deg, rgb(from var(--sheet-wash) r g b / .75),
-      rgb(from var(--sheet-wash) r g b / .72) 29%, rgb(from var(--sheet-wash) r g b / .7) 58%,
-      rgb(from var(--sheet-wash) r g b / .78) 75%, rgb(from var(--sheet-wash) r g b / .63)),
-    linear-gradient(180deg, rgb(var(--night-rgb) / .28) 12%, transparent 33% 74%, rgb(var(--night-rgb) / .17));
+    radial-gradient(ellipse at 74% 49%, rgb(from var(--sheet-wash) r g b / .26), transparent 55%),
+    linear-gradient(90deg, rgb(from var(--sheet-wash) r g b / .76),
+      rgb(from var(--sheet-wash) r g b / .84) 18% 54%, rgb(from var(--sheet-wash) r g b / .88) 76%, rgb(from var(--sheet-wash) r g b / .72)),
+    linear-gradient(180deg, rgb(var(--night-rgb) / .36) 12%, transparent 33% 74%, rgb(var(--night-rgb) / .21));
   mask-image: linear-gradient(transparent, var(--ink) 104px);
 }
 #tech-index[hidden], #tech-index #book-facilities[hidden], #tech-index nav:empty { display: none; }
@@ -51,6 +52,23 @@
   display: inline-flex; align-items: center; justify-content: center;
   min-width: 40px; min-height: 40px; padding: 0 10px;
 }
+#tech-index .book-find {
+  display: grid; grid-template-columns: 20px minmax(0,1fr) 28px; align-items: center;
+  width: clamp(174px, 14vw, 260px); min-height: 38px;
+  box-shadow: inset 0 -1px var(--line); color: var(--muted);
+}
+#tech-index .book-find:focus-within { box-shadow: inset 0 -2px var(--brass); color: var(--gold); }
+#tech-index .book-find > svg { width: 20px; height: 20px; pointer-events: none; }
+#tech-index #book-query {
+  width: 100%; height: 38px; color: var(--ink); font: inherit; text-shadow: inherit;
+  padding: 0 8px; border: none; outline: none; background: transparent;
+  user-select: text; caret-color: var(--gold);
+}
+#tech-index #book-query::placeholder { color: var(--silver); }
+#tech-index [data-book-clear] { padding: 0; min-width: 28px; min-height: 32px; }
+#tech-index [data-book-clear][hidden] { display: none; }
+#tech-index [data-book-clear] .hud-svg { width: 15px; height: 15px; }
+#tech-index .book-missing { color: var(--muted); padding-top: 1.5em; }
 #tech-index [data-book-close] { padding: 0; color: var(--muted); }
 #tech-index [data-book-close] .hud-svg { width: 19px; height: 19px; }
 #tech-index [data-book-refresh] { color: var(--muted); }
@@ -92,12 +110,19 @@
   padding: 10px 8px 20px; color: var(--muted);
   font: 500 var(--fs-lg)/1.5 var(--font-sans); letter-spacing: .06em;
 }
-#tech-index nav :is(b, small) {
+#tech-index nav small, #tech-index .book-note {
   font-family: var(--font-number); font-weight: 450;
   letter-spacing: 0; font-variant-numeric: tabular-nums;
 }
-#tech-index nav b { min-width: 1.3em; text-align: right; }
+#tech-index .book-note {
+  position: absolute; left: 50%; top: calc(100% + 1px); z-index: 1;
+  transform: translateX(-50%); pointer-events: none; visibility: hidden;
+  color: var(--ink); font-size: var(--fs-md); padding: 4px 16px; white-space: nowrap;
+  background: linear-gradient(90deg, transparent, var(--sheet-wash) 10% 90%, transparent);
+}
+#tech-index nav button:is(:hover,:focus-visible) .book-note { visibility: visible; }
 #tech-index nav small { font-size: var(--fs-md); color: var(--silver); }
+#tech-index nav button[aria-pressed=true] small { color: var(--ink); }
 #tech-index nav [aria-pressed=true]:enabled { color: var(--gold); font-weight: 600; }
 #tech-index nav [aria-pressed=true]:enabled::before {
   content: ""; position: absolute; inset: auto 5% 0; height: 2px;
@@ -132,7 +157,7 @@
 #tech-index .book-entries button {
   display: grid; grid-template-columns: 34px minmax(0, 1fr); align-items: center;
   gap: 14px; min-height: 50px; padding: 6px 8px 6px 14px; scroll-margin-block: 12px;
-  font: 500 16px/1.5 var(--font-sans); letter-spacing: .03em; overflow-wrap: anywhere;
+  font: 500 max(16px, var(--fs-md))/1.5 var(--font-sans); letter-spacing: .03em; overflow-wrap: anywhere;
 }
 #tech-index .book-entries button > span { position: relative; display: flex; }
 #tech-index .hud-svg { display: inline-flex; width: 34px; height: 34px; pointer-events: none; }
@@ -163,6 +188,12 @@
 #tech-index article {
   grid-area: 1 / 2; padding: 6px 18px 16px;
 }
+#tech-index .book-leaves { position: relative; }
+#tech-index .book-leaves::before {
+  content: ""; position: absolute; right: 33.75%; top: 20px; bottom: 0; width: 1px;
+  background: linear-gradient(transparent, var(--line) 13% 73%, transparent);
+  pointer-events: none;
+}
 #tech-index article:empty { visibility: hidden; }
 #tech-index .book-preview { z-index: 1; pointer-events: none; }
 #tech-index .book-preview + article { opacity: 0; pointer-events: none; }
@@ -182,10 +213,10 @@
 #tech-index article small { color: var(--silver); font-size: var(--fs-md); }
 #tech-index .book-front small { display: block; margin-top: 6px; letter-spacing: .04em; }
 #tech-index article p {
-  padding-block: 22px; font-size: 16px; line-height: 1.85; text-wrap: pretty; overflow-wrap: anywhere;
+  padding-block: 22px; font-size: max(16px, var(--fs-md)); line-height: 1.85; text-wrap: pretty; overflow-wrap: anywhere;
 }
 #tech-index .book-price {
-  display: grid; grid-template-columns: 72px minmax(0, 1fr) auto; gap: 12px; align-items: center;
+  display: grid; grid-template-columns: var(--label-width) minmax(0, 1fr) auto; gap: 12px; align-items: center;
   padding-block: 14px; margin-bottom: 12px;
   background: var(--hairline) top / 100% 1px no-repeat, var(--hairline) bottom / 100% 1px no-repeat;
 }
@@ -195,14 +226,15 @@
 #tech-index .cmd-cost { display: flex; flex-wrap: wrap; gap: 6px 14px; }
 #tech-index .cost-item {
   display: inline-flex; align-items: center; gap: 5px; white-space: nowrap;
-  font: 600 16px/1.5 var(--font-number); font-variant-numeric: tabular-nums;
+  font: 600 max(16px, var(--fs-md))/1.5 var(--font-number); font-variant-numeric: tabular-nums;
 }
 #tech-index .cost-item.lack { color: var(--danger); }
 #tech-index .cost-item .hud-svg { width: 19px; height: 19px; }
 #tech-index .book-links {
-  position: relative; padding-left: 84px; min-height: 34px;
+  position: relative; padding-left: calc(var(--label-width) + 12px); min-height: 34px;
   display: flex; align-items: baseline; flex-wrap: wrap; gap: 0 16px;
 }
+#tech-index :is(.book-price, .book-links) small { white-space: nowrap; }
 #tech-index .book-links small { position: absolute; left: 0; top: 0; line-height: 34px; }
 #tech-index .book-links button { color: var(--gold); min-height: 34px; }
 #tech-index .book-links button:is(:hover, :focus-visible) {

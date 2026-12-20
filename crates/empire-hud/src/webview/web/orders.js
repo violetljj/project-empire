@@ -36,11 +36,71 @@ function title(a) {
   return short[verb] ?? a.label.replace(/^(建造|训练|研究|晋升)(?=.)/, '').replace(/^设置集结点$/, '集结点');
 }
 
+// Keep one passive explanation inside the current native panel. Neither
+// scrollable queue entries nor transient notes publish a new hit rectangle.
+function deckNotes(dock) {
+  const note = document.createElement('div');
+  note.id = 'deck-note';
+  note.setAttribute('role', 'tooltip');
+  const line = document.createElement('strong'), detail = document.createElement('small');
+  note.append(line, detail);
+  let source, quietStat, owner;
+  function clear() {
+    if (!source) return false;
+    source.removeAttribute('aria-describedby');
+    source = null;
+    note.remove();
+    return true;
+  }
+  function read(target) {
+    // HP updates replace the inspector and cause a synthetic pointerover
+    // at the same pixel. Esc stays in effect until the reader moves on.
+    if (quietStat && target?.dataset.stat === quietStat) return;
+    quietStat = null;
+    if (source === target) return;
+    clear();
+    if (!target) return;
+    source = target;
+    line.textContent = source.dataset.note;
+    detail.textContent = source.dataset.detail ?? '';
+    source.closest('.dock-card').append(note);
+    source.setAttribute('aria-describedby', note.id);
+  }
+  dock.addEventListener('pointerover', event => {
+    const target = event.target.closest('[data-note]');
+    if (!event.buttons && !target?.contains(event.relatedTarget)) read(target);
+  });
+  dock.addEventListener('pointerout', event => {
+    if (source?.contains(event.target) && !source.contains(event.relatedTarget)) clear();
+  });
+  dock.addEventListener('pointerleave', () => { quietStat = null; });
+  dock.addEventListener('focusin', event => {
+    if (event.target.matches(':focus-visible')) read(event.target.closest('[data-note]'));
+  });
+  dock.addEventListener('focusout', event => {
+    if (event.relatedTarget) quietStat = null;
+    if (source === event.target) clear();
+  });
+  addEventListener('blur', clear);
+  return {
+    dismiss() {
+      if (source) quietStat = source.dataset.stat;
+      return clear();
+    },
+    sync(id) {
+      if (owner !== id) { owner = id; quietStat = null; }
+      if (source && (!source.isConnected || source.closest('[hidden]'))) clear();
+    },
+    clear,
+  };
+}
+
 // Button order belongs to the host. The DOM stays keyed by action; a price
 // tick, a new stance or a shortcut change must not eat a pointer-up.
 export function createOrders({ $, esc, commandIcon, subjectIcon, hudIcon, resources, pulse, refresh, layout }) {
   const panel = $('command-panel'), tabs = $('vil-build-tabs'), card = $('command-grid');
   const shelf = tacticalShelf(card, layout);
+  const notes = deckNotes($('orders-dock'));
   let page = 'eco', sections = [], last, placing;
   let subject = '', duty = '', inBuild = false, autoBack = false;
   let buildPages, widestStreet;
@@ -70,7 +130,7 @@ export function createOrders({ $, esc, commandIcon, subjectIcon, hudIcon, resour
       const lead = inBuild ? '<button type="button" class="return-desk" data-return-desk>返回</button>'
         : '<span class="street-title" aria-hidden="true">建造</span>';
       tabs.innerHTML = lead + sections.map(([id, label, tip]) => `<button type="button" class="cmd-seg-btn"
-        data-build-page="${id}" title="${tip}（B 切换）">${label}</button>`).join('');
+        data-build-page="${id}" data-note="${tip}" data-detail="B 切换分类">${label}</button>`).join('');
       tabs.dataset.active = '';
     }
     if (tabs.dataset.active === page) return;
@@ -137,7 +197,11 @@ export function createOrders({ $, esc, commandIcon, subjectIcon, hudIcon, resour
     return `<div class="order-band tactics" data-group="${id}">
       <button type="button" class="order-pick" aria-controls="${key}" aria-expanded="false">
         <span class="cmd-icon-frame"></span>
-        <span class="cmd-btn-title"></span>
+        <span class="pick-label"><span class="cmd-btn-title"></span>
+          <svg class="order-cue" aria-hidden="true" viewBox="0 0 20 12">
+            <path d="M2 10 10 2 18 10" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+          </svg>
+        </span>
       </button>
       <div class="order-fan hit" id="${key}" role="group" aria-label="${label}" hidden>
         ${actions.map(tile).join('')}
@@ -155,19 +219,22 @@ export function createOrders({ $, esc, commandIcon, subjectIcon, hudIcon, resour
     // stance when the selected regiments have different orders.
     const holder = pick.querySelector('.cmd-icon-frame');
     if (selected) holder.replaceChildren(selected.querySelector('.cmd-icon-frame').firstElementChild.cloneNode(true));
-    else holder.textContent = mixed ? '⋯' : '—';
+    else if (mixed) holder.innerHTML = hudIcon(band.dataset.group === '4' ? 'mixedStances' : 'mixedRanks');
+    else holder.textContent = '—';
     const group = band.querySelector('.order-fan').getAttribute('aria-label');
     const label = selected?.querySelector('.cmd-btn-title').textContent ?? (mixed ? `${group}不一` : group);
     pick.querySelector('.cmd-btn-title').textContent = label;
-    pick.setAttribute('aria-label', `${group}：${label}，展开选项`);
+    pick.setAttribute('aria-label', `${group}：${label}`);
   }
   function deck(sites, tiles, state, plan) {
     shelf.close();
     panel.hidden = !(sites.length || tiles.length || plan?.canBuild);
-    panel.classList.toggle('settlement', !!sites.length);
     const fielded = tiles.some(a => group(a) === 4);
+    // A single fieldwork belongs with the orders, not on its own street.
+    const inline = fielded && sites.length === 1 && tabs.hidden;
+    panel.classList.toggle('settlement', !!sites.length && !inline);
     panel.classList.toggle('fielded', fielded);
-    panel.classList.toggle('stacked', !!sites.length && !!tiles.length);
+    panel.classList.toggle('stacked', !!sites.length && !!tiles.length && !inline);
     if (plan) {
       card.innerHTML = productionDesk(plan, { tile, hudIcon, resources, esc });
       layout();
@@ -184,7 +251,8 @@ export function createOrders({ $, esc, commandIcon, subjectIcon, hudIcon, resour
       if (id === 4 || id === 5) return switcher(id, id === 4 ? '姿态' : heading, actions);
       return `<div role="group" class="order-band" aria-label="${heading}" data-group="${id}">${actions.map(tile).join('')}</div>`;
     }).join('');
-    card.innerHTML = street(sites, state, esc) + (orders ? `<div class="command-ranks">${orders}</div>` : '');
+    const works = street(sites, state, esc, inline ? title(sites[0]) : '');
+    card.innerHTML = (inline ? '' : works) + (orders ? `<div class="command-ranks">${inline ? works : ''}${orders}</div>` : '');
     if (sites.length) paintPlacement();
     layout();
   }
@@ -234,7 +302,8 @@ export function createOrders({ $, esc, commandIcon, subjectIcon, hudIcon, resour
       if (button.matches('.quote')) paintQuote(button, a, state.marketBid, pulse);
       else if (old && old.label !== a.label) {
         button.setAttribute('aria-label', a.label);
-        if (i >= sites.length) button.querySelector('.cmd-btn-title').textContent = title(a);
+        const caption = button.querySelector('.cmd-btn-title');
+        if (caption) caption.textContent = title(a);
       }
       if (!old || old.enabled !== a.enabled || old.hotkey !== a.hotkey) {
         if (a.enabled) button.removeAttribute('aria-disabled');
@@ -252,15 +321,17 @@ export function createOrders({ $, esc, commandIcon, subjectIcon, hudIcon, resour
       }
     });
     if (changed) last.switches.forEach(readSwitch);
+    notes.sync(selected.length === 1 ? selected[0].entityId : null);
     last.items = items;
     return replaced;
   }
   function reset() {
     shelf.close();
+    notes.clear();
     subject = duty = '';
     last = placing = undefined;
     inBuild = autoBack = false;
   }
-  return { update, cycle, placement, reset, dismissFan: shelf.dismiss,
+  return { update, cycle, placement, reset, dismissFan: () => shelf.dismiss() || notes.dismiss(),
     revealSubject() { if (inBuild) showBuild(false, false); } };
 }

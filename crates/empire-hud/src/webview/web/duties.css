@@ -1,5 +1,10 @@
 /* The lower line stays on the same baseline when changing the task.
    Commands on the selected page occupy the open space above it. */
+#command-panel:has(.workbench) {
+  /* 30px captions end at 860; the shop's scroll area adds 3px. */
+  bottom: calc(var(--datum) - var(--caption-height) - 3px);
+}
+#command-panel:has(.duty-strip) { bottom: calc(var(--datum) - var(--caption-height) - 5px); }
 .workbench {
   display: flex; flex-direction: column; align-items: center;
   width: max-content; max-width: 100%; gap: 6px;

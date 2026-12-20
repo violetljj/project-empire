@@ -1,12 +1,11 @@
 /* All marks are measured by their artboard, never by the inline text baseline. */
-.engraving, .ui-ink-image {
+.engraving {
   display: inline-grid; place-items: center; flex: none;
   vertical-align: middle; width: 1em; height: 1em; pointer-events: none;
 }
 .engraving > svg { display: block; width: 100%; height: 100%; }
 .engraving > svg, .frontage, .elevation { --sigil-mid: color-mix(in srgb, currentColor 62%, transparent); }
-.ui-ink-image { background: currentColor; mask: var(--ui-art-image) center / contain no-repeat; }
 .hud-svg, #civ-crest-slot, .seat-seal { filter: var(--shadow-icon); }
 .hud-svg > svg { color: inherit; }
 .hud-svg .hud-svg { filter: none; }
-.engraving svg, .ui-ink-image { transition: color .12s ease; }
+.engraving svg { transition: color .12s ease; }

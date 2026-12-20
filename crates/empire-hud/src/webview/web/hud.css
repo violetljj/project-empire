@@ -39,13 +39,17 @@ button:where(:not(:disabled,[aria-disabled="true"])):is(:hover,:focus-visible) {
   border: 1px solid var(--ink); background: rgb(var(--gold-rgb) / .08);
   box-shadow: 0 0 3px var(--night), inset 0 0 2px var(--night);
 }
-/* At 0.8 zoom keep the small Chinese captions above ten physical pixels.
-   Only the measuring scale changes; the same five roles apply. */
-@media (max-width: 1340px) {
-  #hud { --fs-xs: 12px; --fs-sm: 14px; --fs-md: 16px; }
+/* Screen-space legibility without moving the resources or command rail.
+   The smaller field has more vertical room for the open reading panels. */
+@media (max-width: 1340px), (max-height: 749px) {
+  #hud { --fs-xs: 14px; --fs-sm: 15px; --fs-md: 16px; }
 }
-@media (max-width: 1100px) {
-  #hud { --fs-xs: 13px; --fs-sm: 15px; }
+@media (max-width: 1160px), (max-height: 660px) {
+  #hud { --fs-xs: 16px; --fs-sm: 18px; --fs-md: 19px; --fs-lg: 20px; font-size: var(--fs-md); }
+  #hud :is(#orders-dock, #deck-note) { --fs-sm: var(--fs-md); }
+  #hud :is(.field-sheet, #tech-index, #hotkey-help, #game-menu, #archive) {
+    --panel-width: 496px; --fs-lg: 21px;
+  }
 }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: .001ms !important; transition-duration: 0s !important; }
