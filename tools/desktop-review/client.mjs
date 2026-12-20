@@ -4,6 +4,7 @@ import { existsSync } from 'node:fs';
 import { open, stat } from 'node:fs/promises';
 import { basename, delimiter, dirname, join } from 'node:path';
 import { promisify } from 'node:util';
+import { configureCompiler } from '../../crates/empire-client/src/host/dx12.mjs';
 
 const exec = promisify(execFile);
 
@@ -31,8 +32,9 @@ export async function prepareClient({ executable, assets, libraryDir, backend, r
   const libraries = await dynamicLibraryPath(exeDir, libraryDir, repo);
   const cwd = dirname(assets);
   const env = Object.fromEntries(Object.entries(process.env)
+    .filter(([key]) => key.toUpperCase() !== 'WGPU_BACKEND')
     .filter(([key]) => !/^EMPIRE_(?:LAB_|SLICE_|REVIEW_|SHOT_|CAMERA_|WEBVIEW2_|STARTUP_|SCENE$|LOOK$|FAKE_UNITS$|MATCH_CONFIG$|CONTENT_REGISTRY$)/iu.test(key)));
-  return {
+  const client = {
     executable, cwd, backend,
     env: {
       ...env,
@@ -43,6 +45,8 @@ export async function prepareClient({ executable, assets, libraryDir, backend, r
       NO_COLOR: '1',
     },
   };
+  configureCompiler(client.env, exeDir, cwd);
+  return client;
 }
 
 export async function runClient(client, settings, log, timeoutMs) {

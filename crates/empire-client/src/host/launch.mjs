@@ -2,6 +2,7 @@ import { execFileSync, spawn } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { configureCompiler } from './dx12.mjs';
 import { withPrepared } from '../../../../tools/job-lock/native.mjs';
 
 const root = fileURLToPath(new URL('../../../../', import.meta.url));
@@ -25,7 +26,10 @@ if (browserTool) {
   env.EMPIRE_WEBVIEW2_HUD ??= '1';
   // Only build + PE staging hold the shared compiler. The game itself runs
   // outside the job object, with the same cwd, assets, HUD and arguments.
-  process.exitCode = await withPrepared('desktop', ({ binary }) => launch(binary, args));
+  process.exitCode = await withPrepared('desktop', ({ binary }) => {
+    configureCompiler(env, dirname(binary), root);
+    return launch(binary, args);
+  });
 }
 
 function launch(program, argv) {
