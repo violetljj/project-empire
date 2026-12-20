@@ -5,7 +5,7 @@
 //! glTF scenes placed once. Construction, carried loads and the fallen are shown by `feedback.rs`.
 //! Buildings and resources out of sight stay as last seen (the host's `remembered` list) and the fog
 //! dims them; anything in neither list is removed, except units that died, which lie a while.
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, btree_map::Entry};
 
 use bevy::gltf::{Gltf, GltfMaterial, GltfMesh};
 use bevy::mesh::MeshTag;
@@ -28,6 +28,7 @@ use empire_client_core::{BattlefieldMap, HostRuntime};
 use empire_contracts::generated::{DesktopCampStatePhase, DesktopEntityActivity, RegimentState, ResourceType};
 
 mod epoch;
+mod ford;
 mod identity;
 pub(crate) const ARCADE: &str = "models/v2/v2_market_west_europe_arcade.glb";
 
@@ -37,14 +38,17 @@ pub(crate) const ARCADE: &str = "models/v2/v2_market_west_europe_arcade.glb";
 pub(crate) struct FittedExchange;
 
 mod remembered;
-use remembered::Court;
+use remembered::{Built, Court};
 
 pub struct ActorsPlugin;
 
 impl Plugin for ActorsPlugin {
     fn build(&self, app: &mut App) {
         if super::scene() == super::Scene::Battlefield {
-            app.init_resource::<Actors>()
+            ford::install(app);
+            app.add_systems(Update, afloat::rock_lighters);
+            app.add_message::<ResourceChange>()
+                .init_resource::<Actors>()
                 .init_resource::<UnitLibrary>()
                 .add_systems(Startup, (feedback::make_kit, placeholder::make_kit, afloat::make_kit))
                 .add_systems(
@@ -78,19 +82,23 @@ enum Look {
     Missing,
 }
 
+struct Instance {
+    root: Entity,
+    /// The model and owner used at spawn, plus any pending first-sighting check.
+    built: Built,
+    /// Set only after observing a non-unit without a construction component.
+    settled_hp: Option<i32>,
+}
+
 #[derive(Resource, Default)]
 struct Actors {
-    by_id: BTreeMap<u32, Entity>,
+    by_id: BTreeMap<u32, Instance>,
     epoch: epoch::Epoch,
     // The host shares the same slice until a remembered actor changes.
     // Keep only the smaller live roster to reconcile it against on stable frames.
     last_memory: Option<std::sync::Arc<[RememberedView]>>,
     pending_memory: Vec<usize>,
     live_roster: Vec<u32>,
-    /// The definition each actor was built for. A steppe camp packs into a wagon and back under the same
-    /// id, so a changed definition rebuilds the actor.
-    /// The look each actor was built with; a new model or a new owner (a converted unit) rebuilds it.
-    model_of: BTreeMap<u32, ((u32, i32), Option<ActorLook>)>,
     looks: BTreeMap<(u32, i32), Look>,
     missing: std::collections::BTreeSet<String>,
     first_seen: std::collections::BTreeSet<String>,
@@ -136,6 +144,10 @@ fn activity_of(e: &EntityView) -> DesktopEntityActivity {
         _ => e.activity,
     }
 }
+
+/// Static resource appeared or disappeared in the viewer's world. No per-unit traffic.
+#[derive(Message)]
+pub(crate) struct ResourceChange(pub Vec2, pub f32);
 
 /// What the selection and hover marks need to know about an actor (`marks.rs`).
 #[derive(Component)]
@@ -240,6 +252,15 @@ pub(super) fn v2_exists(path: &str) -> bool {
         for entry in std::fs::read_dir(root.join("models/nature")).into_iter().flatten().flatten() {
             if entry.path().extension().is_some_and(|ext| ext == "glb") {
                 files.insert(format!("models/nature/{}", entry.file_name().to_string_lossy()));
+            }
+        }
+        // Optional modular pack. The exhibition loads its own set directly;
+        // live matches still run without it, including a same-map A/B check.
+        if std::env::var("EMPIRE_WARDS").as_deref() != Ok("0") {
+            for entry in std::fs::read_dir(root.join("patina/assets/models")).into_iter().flatten().flatten() {
+                if entry.path().extension().is_some_and(|ext| ext == "glb") || entry.file_name() == "botany.png" {
+                    files.insert(format!("patina/assets/models/{}", entry.file_name().to_string_lossy()));
+                }
             }
         }
         for entry in std::fs::read_dir(root.join("vat")).into_iter().flatten().flatten() {
@@ -469,6 +490,16 @@ fn facing(e: &EntityView) -> Quat {
     Quat::from_rotation_y(std::f32::consts::FRAC_PI_2 - (e.facing_milli_deg as f32 / 1000.0).to_radians())
 }
 
+/// Both the index and host views are sorted by unique ID. Each caller
+/// requests an increasing subsequence (possibly skipping most of the rows).
+fn sorted_lookup<T>(rows: impl Iterator<Item = T>, id: impl Fn(&T) -> u32) -> impl FnMut(u32) -> Option<T> {
+    let mut rows = rows.peekable();
+    move |wanted| {
+        while rows.next_if(|row| id(row) < wanted).is_some() {}
+        rows.next_if(|row| id(row) == wanted)
+    }
+}
+
 /// What the per-frame sync reads and writes on each spawned actor.
 type Spawned = (
     &'static mut Actor,
@@ -495,6 +526,7 @@ fn sync_actors(
     mut canopy: Option<ResMut<Canopy>>,
     interiors: Query<&CanopyInterior>,
     placeholders: Option<Res<PlaceholderKit>>,
+    mut changes: MessageWriter<ResourceChange>,
 ) {
     let (Some(runtime), Some(field), Some(kit)) = (runtime, field, kit) else { return };
     let sample = runtime.sample_view();
@@ -518,20 +550,23 @@ fn sync_actors(
     let gone = if published { actors.refresh_roster(current, stable) } else { Vec::new() };
     for id in gone {
         for tree in canopy.as_mut().map_or_else(Vec::new, |c| c.fell(id)) {
-            if let Some(&root) = actors.by_id.get(&tree)
+            if let Some(&Instance { root, .. }) = actors.by_id.get(&tree)
                 && let Ok(interior) = interiors.get(root)
             {
                 canopy::open_edge(&mut commands, &assets, root, interior);
             }
         }
-        actors.model_of.remove(&id);
-        let Some(entity) = actors.by_id.remove(&id) else { continue };
+        let Some(Instance { root: entity, .. }) = actors.by_id.remove(&id) else { continue };
         match spawned.get_mut(entity) {
             Ok((mut actor, ..)) if actor.dying => {
                 if let Some((_, load)) = actor.load.take() {
                     commands.entity(load).despawn();
                 }
                 commands.entity(entity).remove::<ActorMark>().insert(Corpse { since: now_s });
+            }
+            Ok((_, mark, pose, ..)) if !mark.building && !mark.unit => {
+                changes.write(ResourceChange(pose.translation.xz(), mark.radius));
+                commands.entity(entity).despawn();
             }
             _ => commands.entity(entity).despawn(),
         }
@@ -544,15 +579,17 @@ fn sync_actors(
         _ => e.build_permille,
     };
     actors.refresh_pending_memory(current, stable);
-    // Look up the previous pose only for movers. Reuse both endpoints, never
-    // the interpolated result. Remembered actors have no live motion.
-    let interpolate = |epoch: &mut epoch::Epoch, e: &EntityView, memory: bool, at: Option<Vec3>| {
+    // Only moving roots and newly spawned units need a previous pose. The
+    // remembered tail can start at a lower ID and must never use this cursor.
+    let mut before = sorted_lookup(previous.entities.iter(), |p| p.id);
+    let mut interpolate = |epoch: &mut epoch::Epoch, e: &EntityView, memory: bool, at: Option<Vec3>| {
         let position = || at.unwrap_or_else(|| world_position(&field, e));
         if memory { return position(); }
         epoch.position(e.id, sample.alpha, || {
             let now = position();
-            let from = previous.entities.binary_search_by_key(&e.id, |p| p.id).ok()
-                .map(|i| world_position(&field, &previous.entities[i]));
+            let from = before(e.id).map(|p| {
+                if (p.x, p.y) == (e.x, e.y) { now } else { world_position(&field, p) }
+            });
             (from, now)
         })
     };
@@ -563,28 +600,37 @@ fn sync_actors(
         let (e, observed) = if row < live {
             (&current.entities[actors.epoch.index(row)], None)
         } else {
+            // Keep the last observed definition, not just its shared visual key.
             let r = &current.remembered[actors.pending_memory[row - live]];
             remembered = remembered_entity(r, &actors.radius);
-            (&remembered, Some(r.def_id.as_ref()))
+            (&remembered, Some(&r.def_id))
         };
         let memory = observed.is_some();
-        if !memory && actors.model_of.get(&e.id).is_some_and(|&(built, old)| {
-            built != look_key(e) || old.is_some_and(|last| last != e.look)
-        }) {
-            actors.model_of.remove(&e.id);
-            if let Some(entity) = actors.by_id.remove(&e.id) {
-                commands.entity(entity).despawn();
+        let existing = match actors.by_id.entry(e.id) {
+            Entry::Occupied(mut slot) => {
+                let built = &mut slot.get_mut().built;
+                if !memory && (built.refit_on_reveal(e.look) || built.stale(look_key(e), || frame.entity(e).def_id)) {
+                    commands.entity(slot.remove().root).despawn();
+                    None
+                } else {
+                    Some(slot.into_mut())
+                }
             }
+            Entry::Vacant(_) => None,
+        };
+        // Check the first reveal and packing before letting scenery sleep.
+        // Everything else (including a pending spawn) is retried every frame.
+        if existing.as_ref().is_some_and(|i| i.settled_hp == Some(e.hp_permille))
+            && site_progress(e).is_none_or(|p| p >= 1000)
+        {
+            continue;
         }
-        if let Some(&entity) = actors.by_id.get(&e.id) {
-            if memory {
-                // As last seen: no health news from out of sight.
-                continue;
-            }
-            let Ok((mut actor, mut mark, mut transform, children, construction)) = spawned.get_mut(entity) else {
-                actors.epoch.revisit(row);
-                continue;
-            };
+        if !memory {
+            actors.epoch.revisit(row);
+        }
+        if let Some(instance) = existing {
+            let entity = instance.root;
+            let Ok((mut actor, mut mark, mut transform, children, construction)) = spawned.get_mut(entity) else { continue };
             if e.hp_permille != mark.hp {
                 if e.hp_permille < mark.hp {
                     mark.hurt_at = time.elapsed_secs();
@@ -592,13 +638,9 @@ fn sync_actors(
                 mark.hp = e.hp_permille;
             }
             if !actor.unit {
-                // A settled building or resource needs no more work until the
-                // next publication. Scaffolds and packing camps still advance.
                 let progress = site_progress(e);
-                if construction.is_none() && progress.is_none_or(|p| p >= 1000) {
-                    continue;
-                }
-                actors.epoch.revisit(row);
+                instance.settled_hp = (construction.is_none() && progress.is_none_or(|p| p >= 1000))
+                    .then_some(e.hp_permille);
                 match (construction, progress) {
                     (Some(mut site), progress) => site.permille = progress.unwrap_or(1000),
                     (None, Some(progress)) if progress < 1000 => {
@@ -608,8 +650,7 @@ fn sync_actors(
                 }
                 continue;
             }
-            actors.epoch.revisit(row);
-            let translation = interpolate(&mut actors.epoch, e, false, None);
+            let translation = interpolate(&mut actors.epoch, e, memory, None);
             let rotation = transform.rotation.slerp(facing(e), turn);
             let next = Transform { translation, rotation, ..*transform };
             transform.set_if_neq(next);
@@ -666,10 +707,6 @@ fn sync_actors(
             }
             continue;
         }
-        // A missing root can still be loading, even without another tick.
-        if !memory {
-            actors.epoch.revisit(row);
-        }
         let Some(def_id) = models.get(e.model_index as usize) else { continue };
         let content = current.player_view.as_deref().and_then(|view| view.resolved_defs.get(def_id.as_str())).map(|def| def.visual_asset_key.as_str());
         let key = look_key(e);
@@ -678,13 +715,17 @@ fn sync_actors(
                 unit_look("v2_captive".to_owned(), false, &mut library, &assets)
             } else {
                 let style = seat(&field, e.owner_id).and_then(|s| s.0);
-                identity::dedicated(&frame, e, observed, def_id, style, &mut library, &assets)
+                identity::dedicated(&frame, e, observed.map(|id| id.as_ref()), def_id, style, &mut library, &assets)
                     .unwrap_or_else(|| decide_look(&field, def_id, content, e.owner_id, e.id, &mut library, &assets))
             };
             actors.looks.insert(key, look.clone());
             look
         });
         let team = seat(&field, key.1).map(|(_, colour)| colour);
+        let mut built = Built::new(key);
+        if memory {
+            built.remember_court(e.look);
+        }
         // A leased street is not the solid shop behind the shared model key.
         // Select it per placement, even if this installation lacks a compact shop.
         let street = e.look.passage();
@@ -702,8 +743,12 @@ fn sync_actors(
                 let style = seat(&field, e.owner_id).and_then(|s| s.0);
                 let key = scene_key.as_str();
                 let Some((path, scale)) = gallery.map(|p| (p, 1.0)).or_else(|| scene_model(key, e.id, style)) else { continue };
+                // model_ids holds visual fallbacks, not definition IDs. Only
+                // resolve aliases on spawn, from the same fog-filtered view
+                // that the selection panel uses. A manor must not level as a
+                // house, nor a hospice borrow a generic monastery courtyard.
                 let role = if team.is_some() && matches!(key, "house" | "monastery" | "farm" | "mill") {
-                    observed.unwrap_or_else(|| frame.entity(e).def_id)
+                    built.role(observed, || frame.entity(e).def_id)
                 } else {
                     key
                 };
@@ -715,7 +760,8 @@ fn sync_actors(
                 // Only real houses follow the city's residential tier.
                 let house = style.filter(|_| key == "house" && specialty.is_none()).map(|style| (style, current.city_entities.get(&e.id).and_then(|c| c.house_tier)));
                 let hall = style.filter(|_| key == "town_center").map(|style| {
-                    houses::TownHall::new(style, e.owner_id, current.player_view.as_deref().map(|v| (v.player_id, v.age)))
+                    houses::TownHall::new(style, e.owner_id, current.player_view.as_deref()
+                        .map(|v| (v.player_id, v.age, &v.chosen_age_branches)))
                 });
                 let lot = if let Some((style, _)) = house {
                     houses::residential_lot(style, field.document.seed, e.x, e.y)
@@ -730,7 +776,7 @@ fn sync_actors(
                         .or_else(|| (role == "market" && style == Some("west_europe") && matches!(lot % 5, 1 | 3 | 4)
                             && v2_exists(ARCADE)).then(|| ARCADE.to_owned()))
                         .or_else(|| identity::work_yard(role, style, e.x, e.y))
-                        .unwrap_or(path)
+                        .or_else(|| houses::public_lot(style, role, lot)).unwrap_or(path)
                 };
                 let fitted_exchange = if street {
                     style.is_some_and(|s| path.strip_prefix("models/v2/v2_market_")
@@ -739,7 +785,11 @@ fn sync_actors(
                     role == "market" && (path == ARCADE
                         || (style != Some("west_europe") && path.starts_with("models/v2/v2_market_")))
                 };
-                let yaw = if team.is_none() { Quat::from_rotation_y(hash01(e.id, 3) * std::f32::consts::TAU) } else { facing(e) };
+                let yaw = if team.is_some() || placeholder::definition(def_id).is_some_and(|d| d.building) {
+                    facing(e)
+                } else {
+                    Quat::from_rotation_y(hash01(e.id, 3) * std::f32::consts::TAU)
+                };
                 let rolling = ROLLING.contains(&key);
                 let building = team.is_some() && !rolling;
                 let court = Court::from_look(e.look, yaw);
@@ -794,15 +844,26 @@ fn sync_actors(
                         root.insert(FittedExchange);
                     }
                     let mut plot = Plot::new(role, e.owner_id, e.id, half);
+                    plot.ward = style == Some("west_europe") && houses::has_ward()
+                        && (def_id != "granary" || v2_exists("patina/assets/models/lot-granary.glb"));
                     plot.fit_street(style, fitted_exchange || street);
                     if let Some(court) = court {
                         plot.half = court.half;
                         plot.passage = street;
                     }
+                    // Newly built square lots have no rotate command. Keep authored
+                    // frontages (including zero yaw) and don't direct unseen homes.
+                    // Rebuilding on a cleared plot creates a new id, even at
+                    // identical coordinates. The old authored yaw is gone.
+                    plot.auto_front = !memory && ((plot.ward && role == "granary") || (plot.street() && role == "house"))
+                        && e.facing_milli_deg == 0
+                        && !field.is_map_placement(e.id);
                     root.insert(plot);
                     if let Some(progress) = site_progress(e).filter(|&p| p < 1000) {
                         root.insert(Construction::new(progress));
                     }
+                } else if !rolling {
+                    changes.write(ResourceChange(now.xz(), half));
                 }
                 root.id()
             }
@@ -879,9 +940,7 @@ fn sync_actors(
                 continue;
             }
         };
-        actors.by_id.insert(e.id, entity);
-        let observed = (memory && matches!(e.look, ActorLook::Court { .. })).then_some(e.look);
-        actors.model_of.insert(e.id, (key, observed));
+        actors.by_id.insert(e.id, Instance { root: entity, built, settled_hp: None });
     }
     actors.epoch.finish();
 }

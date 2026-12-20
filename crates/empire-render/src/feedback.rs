@@ -14,6 +14,7 @@ use super::battlefield::settlement::Plot;
 use super::fog_material::{FogExtension, FoggedMaterial, SiteMaterial};
 
 pub(super) mod impact;
+mod clearance;
 mod scaffold;
 use scaffold::Lift;
 
@@ -48,6 +49,7 @@ pub(super) struct BuildingModel {
 pub(super) struct Construction {
     pub permille: i32,
     pub shown: f32,
+    clearance: clearance::Clearance,
     scaffold: Option<(Entity, Lift)>,
     /// (shared material, this site's cut copy)
     copies: Vec<(Handle<FoggedMaterial>, Handle<SiteMaterial>)>,
@@ -56,7 +58,11 @@ pub(super) struct Construction {
 
 impl Construction {
     pub fn new(permille: i32) -> Self {
-        Self { permille, shown: permille as f32 / 1000.0, scaffold: None, copies: Vec::new(), cut: f32::NAN }
+        Self {
+            permille, shown: permille as f32 / 1000.0,
+            clearance: clearance::Clearance::new(permille),
+            scaffold: None, copies: Vec::new(), cut: f32::NAN,
+        }
     }
 }
 
@@ -104,7 +110,8 @@ pub(super) fn raise_buildings(
     mut commands: Commands,
     kit: Option<Res<FeedbackKit>>,
     time: Res<Time>,
-    mut sites: Query<(Entity, &BuildingModel, &mut Construction, &GlobalTransform, &Plot)>,
+    mut sites: Query<(Entity, &BuildingModel, &mut Construction, &Transform, &Plot)>,
+    actors: Query<(Entity, &ActorMark, &Transform)>,
     children: Query<&Children>,
     worn: Query<&MeshMaterial3d<FoggedMaterial>>,
     cut_parts: Query<&MeshMaterial3d<SiteMaterial>>,
@@ -115,10 +122,22 @@ pub(super) fn raise_buildings(
 ) {
     let Some(kit) = kit else { return };
     let k = 1.0 - (-6.0 * time.delta_secs()).exp();
+    // Actor and building roots are in world space. Their local transforms are
+    // current immediately after sync_actors; GlobalTransform is one frame late.
+    let survey = std::cell::OnceCell::new();
     for (root, building, mut site, at, plot) in &mut sites {
         let height = building.height.unwrap_or_else(|| estimated_height(building.half));
         let target = site.permille as f32 / 1000.0;
-        site.shown += (target - site.shown) * k;
+        let local = if plot.court() { plot.half } else { Vec2::splat(building.half) };
+        let lot = clearance::Foundation::new(local, (at.rotation * Vec3::Z).xz(), plot.through());
+        let waiting = !plot.field() && site.clearance.hold(
+            at.translation.xz(), lot, time.delta_secs(), &survey, &actors,
+        );
+        if waiting {
+            site.shown = 0.;
+        } else {
+            site.shown += (target - site.shown) * k;
+        }
         let complete = site.permille >= 1000 && site.shown > 0.995;
         // Every mesh wears this site's cut copy of its material (scenes load over several frames, and
         // the fog swap lands a frame late), and gets its shared material back once the building stands.
@@ -140,7 +159,7 @@ pub(super) fn raise_buildings(
                     // Open walls show their inside, which the shader shades.
                     cut.base.double_sided = true;
                     cut.base.cull_mode = None;
-                    let base = at.translation().y;
+                    let base = at.translation.y;
                     cut.extension.params.cut = Vec4::new(base + FIRST_COURSE, 1.0, base, 0.0);
                     let copy = cut_materials.add(SiteMaterial {
                         base: cut.base,
@@ -161,7 +180,7 @@ pub(super) fn raise_buildings(
             commands.entity(root).remove::<Construction>();
             continue;
         }
-        let cut = at.translation().y + FIRST_COURSE + site.shown * (height - FIRST_COURSE);
+        let cut = at.translation.y + FIRST_COURSE + site.shown * (height - FIRST_COURSE);
         // The first pass always writes (the stored cut starts as NaN).
         if site.cut.is_nan() || (cut - site.cut).abs() >= 0.002 {
             site.cut = cut;
@@ -171,6 +190,10 @@ pub(super) fn raise_buildings(
                 }
             }
         }
+        // While the original occupants are leaving only the low foundation is visible.
+        if waiting {
+            continue;
+        }
         // Leave the continuously rising masonry to the cut above. Scaffold work occurs
         // only when another lift is needed, including the reverse order for packing camps.
         let Some(measured) = building.height else { continue };
@@ -179,9 +202,6 @@ pub(super) fn raise_buildings(
             continue;
         }
         let frame = frames.entry(lift).or_insert_with(|| meshes.add(lift.mesh()));
-        // A court shares the frame of its longest side. Its plot is already
-        // in model space: the parent supplies the quarter turn exactly once.
-        let scale = if plot.court() { plot.half / building.half } else { Vec2::ONE };
         let entity = match site.scaffold {
             Some((id, _)) => {
                 commands.entity(id).insert(Mesh3d(frame.clone()));
@@ -190,7 +210,7 @@ pub(super) fn raise_buildings(
             None => commands.spawn((
                 Mesh3d(frame.clone()),
                 MeshMaterial3d(kit.scaffold.clone()),
-                Transform::from_scale(Vec3::new(scale.x, 1., scale.y)),
+                Transform::from_scale(Vec3::new(local.x / building.half, 1., local.y / building.half)),
                 ChildOf(root),
             )).id(),
         };

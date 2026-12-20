@@ -32,7 +32,7 @@ struct Setting {
 
 fn setting(quality: GraphicsQuality) -> Setting {
     match quality {
-        GraphicsQuality::High => Setting { mist_steps: Some(32), ssao: Some(ScreenSpaceAmbientOcclusionQualityLevel::High), shadow_map: 2048, cascades: 2 },
+        GraphicsQuality::High => Setting { mist_steps: Some(24), ssao: Some(ScreenSpaceAmbientOcclusionQualityLevel::High), shadow_map: 2048, cascades: 2 },
         GraphicsQuality::Medium => Setting { mist_steps: Some(16), ssao: Some(ScreenSpaceAmbientOcclusionQualityLevel::Low), shadow_map: 2048, cascades: 2 },
         GraphicsQuality::Low => Setting { mist_steps: None, ssao: None, shadow_map: 1024, cascades: 1 },
     }

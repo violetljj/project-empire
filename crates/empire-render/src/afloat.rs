@@ -22,6 +22,51 @@ use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
 use super::battlefield::water_surface;
 use empire_client_core::BattlefieldMap;
 
+/// The only movable primitive of a landing. The glTF centres its root on
+/// both parts; the gunwale lies 0.76 tiles beyond that centre on local +Z.
+#[derive(Component)]
+pub(super) struct Moored;
+
+fn mooring(time: f32, at: Vec3) -> Transform {
+    let t = time + at.x * 0.27 + at.z * 0.41;
+    let heave = 0.014 * (2.62 * t).sin() + 0.009 * (1.38 * t).sin();
+    let roll = 0.042 * (2.21 * t + 1.1).sin();
+    let pitch = 0.012 * (1.74 * t).cos();
+    // The lines slide a little on the bollards; never move the planks.
+    let q = Quat::from_rotation_x(roll) * Quat::from_rotation_z(pitch);
+    let pivot = Vec3::new(0.283, 0.11, 0.76);
+    Transform::from_translation(Vec3::Y * heave + pivot - q * pivot).with_rotation(q)
+}
+
+pub(super) fn rock_lighters(
+    runtime: Option<Res<empire_client_core::HostRuntime>>,
+    parents: Query<&GlobalTransform>,
+    mut lighters: Query<(&ChildOf, &mut Transform), With<Moored>>,
+) {
+    if lighters.is_empty() { return; }
+    let Some(host) = runtime else { return };
+    let sample = host.sample_view();
+    let tick = (sample.previous.tick as f32).lerp(sample.current.tick as f32, sample.alpha);
+    let time = tick / empire_contracts::generated::SIM_TPS as f32;
+    for (parent, mut transform) in &mut lighters {
+        if let Ok(pier) = parents.get(parent.parent()) {
+            transform.set_if_neq(mooring(time, pier.translation()));
+        }
+    }
+}
+
+#[test]
+fn moorings_stay_within_their_bank_and_clear_the_jetty() {
+    let at = Vec3::new(1.5, 0., 7.5);
+    let stern = Vec3::new(-1., 0.23, 0.57);
+    assert_ne!(mooring(0., at), mooring(0., at + 5. * Vec3::X));
+    for n in 0..400 {
+        let pose = mooring(n as f32 * 0.1, at);
+        let travel = pose.transform_point(stern) - stern;
+        assert!(travel.y.abs() < 0.05 && travel.xz().length() < 0.012);
+    }
+}
+
 /// A unit's model extent in tiles, from its bake bounds: half its length (along +Z) and half its beam.
 #[derive(Component)]
 pub(super) struct Hull {

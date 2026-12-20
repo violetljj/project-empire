@@ -22,10 +22,11 @@ pub type SiteMaterial = ExtendedMaterial<StandardMaterial, FogExtension<true>>;
 
 #[derive(Clone, Copy, Debug, ShaderType, Reflect)]
 pub struct FogParams {
-    /// x, y map size in tiles; z identifies the water surface.
+    /// x, y map size in tiles; z: 1 water, -1 untextured street batches, 0 ordinary scenery.
     pub map: Vec4,
     /// A building under construction (`feedback.rs`): x the world height it has reached, y 1 to cut
-    /// everything above it, z its base height. Intact leaf cards use -Y; other scenery uses zero.
+    /// everything above it, z its base height. Intact leaf cards use -Y; an aperture
+    /// overwrites all four channels and has w < 0. Other scenery has zero.
     pub cut: Vec4,
 }
 
@@ -169,6 +170,11 @@ pub(crate) fn fog_scenery<const STUDIO: bool>(
             Some(handle) => handle.clone(),
             None => {
                 let Some(mut base) = standard.get(id).cloned() else { continue };
+                // A porous lime wash and sawn timber scatter the hard white
+                // grazing highlight. Metal fittings retain the atlas' metal map.
+                if primitive.is_some_and(|(slot, _)| matches!(slot.0.as_str(), "MAT_FORD" | "MAT_FORD_MOORED")) {
+                    base.reflectance = 0.32;
+                }
                 // Each crown GLB has a single leaf primitive and its own material. Derive
                 // the volume shading once here, not once per tree or once per frame.
                 let mut cut = Vec4::ZERO;
@@ -189,7 +195,11 @@ pub(crate) fn fog_scenery<const STUDIO: bool>(
                 handle
             }
         };
-        commands.entity(entity).remove::<MeshMaterial3d<StandardMaterial>>().insert(MeshMaterial3d(handle));
+        let mut part = commands.entity(entity);
+        if primitive.is_some_and(|(slot, _)| slot.0 == "MAT_FORD_MOORED") {
+            part.insert(super::afloat::Moored);
+        }
+        part.remove::<MeshMaterial3d<StandardMaterial>>().insert(MeshMaterial3d(handle));
     }
 }
 

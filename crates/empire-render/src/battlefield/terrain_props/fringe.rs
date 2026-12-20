@@ -200,6 +200,7 @@ mod tests {
             decorations: vec![],
             seats: vec![],
             resource_points: vec![],
+            placed_count: 0,
             initial_entities: vec![entity(1, EntityKind::Resource), entity(6, EntityKind::Building)],
             forest_entities: vec![0],
         });

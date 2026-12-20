@@ -3,11 +3,13 @@
 //! continuous motion; a frame with unchanged fixtures never rebuilds either mesh.
 use bevy::asset::embedded_asset;
 use bevy::camera::visibility::NoFrustumCulling;
+use bevy::mesh::MeshTag;
 use bevy::pbr::{ExtendedMaterial, MaterialExtension};
 use bevy::prelude::*;
 use bevy::render::render_resource::AsBindGroup;
 use bevy::shader::ShaderRef;
 use empire_client_core::{BattlefieldMap, HostRuntime};
+use empire_contracts::generated::SIM_TPS;
 use empire_host::runner::{ActorLook, EntityView};
 
 use super::actors::ActorMark;
@@ -20,36 +22,9 @@ use super::lab::TEAM_COLOURS;
 mod craft;
 mod hearth;
 mod signals;
+mod traders;
 use craft::Batch;
-
-// One attendant per active exchange before any extra hands, independent of
-// query order. These are scenery inside measured sockets, not simulated units.
-mod traders {
-    use super::{Fixture, Piece, Street, Transform};
-
-    #[derive(Clone, Copy, PartialEq)]
-    pub(super) enum Trade {
-        Cloth,
-        Fruit,
-        Porter,
-        Herbalist,
-    }
-
-    #[derive(Default)]
-    pub(super) struct Roster(Vec<(bool, u32, Fixture)>);
-
-    impl Roster {
-        pub(super) fn at(&mut self, id: u32, frame: Transform, job: Trade, extra: bool) {
-            self.0.push((extra, id, Fixture { frame, piece: Piece::Attendant(job) }));
-        }
-
-        pub(super) fn fill(&mut self, street: &mut Street, available: i32) {
-            self.0.sort_unstable_by_key(|&(extra, id, _)| (extra, id));
-            let people = self.0.drain(..).take(available.clamp(0, 24) as usize);
-            street.next.extend(people.map(|(_, _, fixture)| fixture));
-        }
-    }
-}
+use traders::Trade;
 
 pub(crate) struct LifePlugin;
 
@@ -146,9 +121,11 @@ impl Fly {
 enum Piece {
     Standard { height: f32, team: usize, fly: Fly },
     Brazier,
-    Attendant(traders::Trade),
-    Sign(signals::Sign),
     Stall { team: usize, stock: Stock, covered: bool },
+    Drapery { market: bool, lot: u32, abundant: bool },
+    Merchant(Trade),
+    Sign(signals::Sign),
+    DryingRack { lot: u32, linen: bool },
     Plume { size: f32, forge: bool },
 }
 
@@ -213,12 +190,12 @@ impl Street {
 struct Streets {
     fittings: Street,
     smoke: Street,
-    day: signals::Day,
     traders: traders::Roster,
+    day: signals::Day,
     sampled: Option<(u32, f32)>,
 }
 
-type Building<'a> = (&'a ActorMark, &'a Transform, &'a BuildingModel, Option<&'a HouseLook>, Option<&'a TownHall>, Has<super::actors::FittedExchange>);
+type Building<'a> = (&'a ActorMark, &'a Transform, &'a BuildingModel, Option<&'a HouseLook>, Option<&'a TownHall>, Option<&'a crate::battlefield::settlement::Plot>, Has<super::actors::FittedExchange>);
 
 fn present(entity: &EntityView) -> bool {
     entity.death_tick.is_none() && entity.hp_permille > 0 && entity.build_permille.is_none_or(|p| p >= 1000)
@@ -230,7 +207,7 @@ fn dress_streets(
     runtime: Option<Res<HostRuntime>>,
     (field, fog): (Option<Res<BattlefieldMap>>, Option<Res<FogImage>>),
     buildings: Query<Building, Without<Construction>>,
-    time: Res<Time>,
+    (time, mut tags): (Res<Time>, Query<&mut MeshTag, With<MeshMaterial3d<StreetMaterial>>>),
     mut streets: Local<Streets>,
 ) {
     let streets = &mut *streets;
@@ -240,11 +217,20 @@ fn dress_streets(
     {
         streets.fittings.clear(&mut commands);
         streets.smoke.clear(&mut commands);
+        streets.traders = traders::Roster::default();
         streets.sampled = None;
     }
     let (Some(runtime), Some(field), Some(fog)) = (runtime, field, fog) else { return };
     let sample = runtime.sample_view();
     let view = &sample.current;
+    // One interpolated clock for the entire opaque batch, not an entity per
+    // assistant. A frozen tick also freezes a raised hand and its parcel.
+    let tick = (sample.previous.tick as f32).lerp(view.tick as f32, sample.alpha);
+    let clock = (tick * (256. / SIM_TPS as f32)) as u32;
+    let existing = streets.fittings.entity.filter(|_| streets.traders.active > 0);
+    if let Some(id) = existing && let Ok(mut tag) = tags.get_mut(id) && tag.value != clock {
+        *tag = MeshTag::new(clock);
+    }
     // GLBs can finish loading even while the simulation is paused.
     let now = time.elapsed_secs();
     if streets.sampled.is_some_and(|(tick, when)| tick == view.tick && now - when < 0.18) {
@@ -255,7 +241,8 @@ fn dress_streets(
     day.observe(view);
     fittings.next.clear();
     smoke.next.clear();
-    for (mark, root, building, house, hall, fitted) in &buildings {
+    traders.begin(view.city_player.as_ref().map(|city| &city.resident_counts));
+    for (mark, root, building, house, hall, plot, fitted) in &buildings {
         if building.height.is_none() {
             continue;
         }
@@ -264,7 +251,7 @@ fn dress_streets(
         if !present(e) {
             continue;
         }
-        let role = view.model_ids[e.model_index as usize].as_str();
+        let role = plot.map_or_else(|| view.model_ids[e.model_index as usize].as_str(), |p| p.role());
         let Some(seat) = field.seats.iter().find(|s| s.player_id == e.owner_id) else { continue };
         let Some(style) = seat.architecture_style.as_deref() else { continue };
         let team = seat.color_index.max(0) as usize % TEAM_COLOURS.len();
@@ -299,13 +286,16 @@ fn dress_streets(
             // Open long halls use their own heraldry, never street vendors.
             continue;
         }
-        if market {
+        let arcade = plot.is_some_and(|p| p.ward)
+            && (role == "granary" || (market && super::actors::v2_exists("patina/assets/models/lot-market.glb")));
+        if market || arcade {
             // Only this seat's own prosperity can influence its display. No fabricated
             // information for another player: their visible market has the basic stock.
             let ours = view.player_view.as_ref().filter(|p| p.player_id == e.owner_id);
             let shop = ours.and_then(|p| {
-                let i = p.own_entities.binary_search_by_key(&e.id, |a| a.id).ok()?;
-                p.own_entities.get(i)
+                p.own_entities
+                    .binary_search_by_key(&e.id, |a| a.id)
+                    .ok().map(|i| &p.own_entities[i])
             });
             let dispatching = shop.is_some_and(|e| !e.production_queue.is_empty());
             let local = view.city_player.as_ref().filter(|_| ours.is_some());
@@ -347,6 +337,19 @@ fn dress_streets(
                 }
                 continue;
             }
+            if arcade {
+                // Counters already fill these arches. Hang samples from the cornice
+                // instead of spawning another shop on the pedestrian approach.
+                if stock != Stock::Closed {
+                    let lot = super::houses::address(e.x, e.y);
+                    let piece = Piece::Drapery { market, lot, abundant: stock == Stock::Abundant };
+                    fittings.put(root, Vec3::ZERO, piece);
+                    if shop.is_some() {
+                        traders.offer(e.id, root, market, lot, stock);
+                    }
+                }
+                continue;
+            }
             // Aegis' weigh house already has a built-in scalloped roof. Slide just
             // the counter under it. The tent market and souk have a narrow apron.
             let (x, depth) = match style {
@@ -375,20 +378,29 @@ fn dress_streets(
             continue;
         }
         let flue = if let Some(home) = house {
+            if let Some(kind) = home.path.strip_prefix("patina/assets/models/lot-") {
+                // The tall houses keep the right-hand strip for a ground-floor
+                // stall. Dry the dyer's pieces above it, on occupied houses only.
+                let linen = kind == "weaver.glb";
+                if linen || (kind == "inn.glb" && (home.lot / 4).is_multiple_of(2)) {
+                    fittings.put(root, Vec3::Y * (1.89 * home.height_scale()),
+                        Piece::DryingRack { lot: home.lot, linen });
+                }
+            }
             hearth::home(style, &home.path).map(|p| p.with_y(p.y * home.height_scale()))
         } else if let Some(hall) = hall {
             hearth::hall(style, &hall.path)
         } else {
             hearth::workshop(role, style)
         };
-        let forge = house.is_none() && hall.is_none();
+        let forge = house.is_none() && hall.is_none() && role != "estate_manor";
         if let Some(anchor) = flue {
-            let size = if forge {
+            let size = if let Some(home) = house {
+                hearth::fire(&home.path, city.and_then(|c| c.residents))
+            } else if forge {
                 1.28
-            } else if hall.is_some() {
-                1.12
             } else {
-                0.83
+                1.12
             };
             smoke.put(root, anchor, Piece::Plume { size, forge });
         } else if style == "west_europe" && (hall.is_some() || (house.is_some() && mark.id.is_multiple_of(3))) {
@@ -400,12 +412,11 @@ fn dress_streets(
             smoke.put(root, anchor + Vec3::Y * 0.36, Piece::Plume { size, forge: false });
         }
     }
-    let available = view.city_player.as_ref().map_or(0, |p| {
-        let n = &p.resident_counts;
-        n.idle + n.hauling + n.working
-    });
-    traders.fill(fittings, available);
+    traders.fill(fittings);
     fittings.refresh(&mut commands, &assets, || cloth_material(&field, &fog));
+    if existing.is_none() && traders.active > 0 && let Some(id) = fittings.entity {
+        commands.entity(id).insert(MeshTag::new(clock));
+    }
     smoke.refresh(&mut commands, &assets, || {
         let mut smoke = cloth_material(&field, &fog);
         smoke.base.base_color_texture = Some(assets.add(hearth::brush()));
@@ -424,23 +435,6 @@ mod tests {
         assert_eq!(stock(false, Some(810), false), Stock::Abundant);
         assert_eq!(stock(false, Some(220), true), Stock::Abundant);
         assert_eq!(stock(true, Some(810), true), Stock::Closed);
-    }
-
-    #[test]
-    fn assistants_fill_the_first_counter_before_extras_and_clear_on_evacuation() {
-        let mut street = Street::default();
-        let mut roster = traders::Roster::default();
-        let frame = Transform::IDENTITY;
-        roster.at(1, frame, traders::Trade::Cloth, true);
-        roster.at(2, frame, traders::Trade::Porter, false);
-        roster.fill(&mut street, 1);
-        assert_eq!(street.next.len(), 1);
-        assert!(matches!(street.next[0].piece, Piece::Attendant(traders::Trade::Porter)));
-        street.next.clear();
-        roster.at(2, frame, traders::Trade::Porter, false);
-        roster.fill(&mut street, 0);
-        roster.fill(&mut street, 1);
-        assert!(street.next.is_empty());
     }
 
     #[test]

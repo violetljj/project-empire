@@ -26,6 +26,7 @@ mod fog_material;
 mod grove;
 mod lab;
 mod marks;
+mod survey;
 mod mechanic_marks;
 mod mips;
 mod placeholder;

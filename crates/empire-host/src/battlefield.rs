@@ -19,6 +19,9 @@ pub struct BattlefieldMap {
     pub decorations: Vec<Decoration>,
     pub seats: Vec<OpeningSeat>,
     pub initial_entities: Vec<OpeningEntity>,
+    /// The map's placed actors form a prefix of the non-recycled entity IDs.
+    /// `initial_entities` also contains later construction after loading a save.
+    pub placed_count: usize,
     /// Indices into `initial_entities` for entities with the content's `tree` tag.
     pub forest_entities: Vec<usize>,
     pub resource_points: Vec<ResourcePoint>,
@@ -67,6 +70,12 @@ pub struct ResourcePoint {
 }
 
 impl BattlefieldMap {
+    /// A map author can deliberately choose a zero rotation. A player rebuilding
+    /// on that exact spot gets a new ID and should not inherit the old bearing.
+    pub fn is_map_placement(&self, id: u32) -> bool {
+        id != 0 && (id as usize) <= self.placed_count
+    }
+
     pub(super) fn from_opening(world: &World) -> Self {
         let document = Arc::clone(&world.map);
         let mut initial_entities = Vec::new();
@@ -120,6 +129,13 @@ impl BattlefieldMap {
         let width = document.width as usize;
         let height = document.height as usize;
         Self {
+            // As in engine::setup, placements precede all starting kits.
+            // Bridge markers without a definition stamp navigation only.
+            placed_count: document
+                .placements
+                .iter()
+                .filter(|p| world.base_defs.contains_key(&p.def_id))
+                .count(),
             decorations: decorations(&document),
             water_areas: water_areas(&document.terrain, width, height),
             cliffs: cliffs(&document.elevation, width, height),
@@ -200,6 +216,45 @@ fn cliffs(elevation: &[i32], width: usize, height: usize) -> Vec<CliffEdge> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn loading_a_save_keeps_authored_and_player_frontages_distinct()
+    -> Result<(), Box<dyn std::error::Error>> {
+        use crate::{EngineRunner, blackwood};
+        use empire_contracts::map::MapEntityPlacement;
+        use empire_sim::engine::Engine;
+
+        let (registry, mut config) = blackwood::opening(blackwood::TEST_REGISTRY)?;
+        let registry = Arc::new(registry);
+        let house = MapEntityPlacement {
+            def_id: "house".to_owned(),
+            tile_x: 7,
+            tile_y: 7,
+            owner_id: 0,
+            facing_milli_deg: 0,
+            footprint_tiles_x: None,
+            footprint_tiles_y: None,
+        };
+        config.map.placements = vec![house.clone()];
+        let mut engine = Engine::new_live(Arc::clone(&registry), config)?;
+        let placed = engine.world().entities.iter().next().expect("placed house");
+        assert_eq!(placed.def_id, "house");
+        let placed_id = placed.id;
+        let built_id = engine.world_mut().spawn_entity_at_tile(
+            &MapEntityPlacement {
+                tile_x: 11,
+                ..house
+            },
+            true,
+        )?;
+        let save = EngineRunner::new(engine, 0).capture_save()?;
+        let resumed = EngineRunner::from_save(registry, save)?;
+        let field = BattlefieldMap::from_opening(resumed.engine().world());
+        assert!(field.initial_entities.iter().any(|e| e.id == built_id));
+        assert!(field.is_map_placement(placed_id));
+        assert!(!field.is_map_placement(built_id));
+        Ok(())
+    }
 
     #[test]
     fn water_connects_orthogonally_and_never_wraps_rows() {

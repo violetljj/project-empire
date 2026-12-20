@@ -56,18 +56,25 @@ pub(super) struct Plate {
 pub(super) fn enable(app: &mut App) {
     let group = std::env::var("EMPIRE_ARCH_REVIEW").expect("review name");
     let stem = |id: &str, style: &str| {
-        // Use the same dedicated working plots the player sees. Missing files
-        // leave the original catalogue bay in place for older content packs.
-        let alternate = match (style, id) {
-            ("steppe_nomad", "farm") => Some("models/v2/v2_steppe_pasture_steppe_nomad.glb"),
-            ("steppe_nomad", "mill") => Some("models/v2/v2_steppe_slaughter_site_steppe_nomad.glb"),
-            ("west_europe", "market") => Some(crate::actors::ARCADE),
-            _ => None,
-        };
-        if let Some(path) = alternate.filter(|path| asset_root().join(path).is_file())
-            && let Some(name) = std::path::Path::new(path).file_stem().and_then(|s| s.to_str())
+        if style == "steppe_nomad" {
+            let source = match id {
+                "farm" => Some("v2_steppe_pasture_steppe_nomad"),
+                "mill" => Some("v2_steppe_slaughter_site_steppe_nomad"),
+                _ => None,
+            };
+            if let Some(plate) = source.filter(|name| asset_root().join(format!("models/v2/{name}.glb")).is_file()) {
+                return plate.to_owned();
+            }
+        }
+        if style == "west_europe" && matches!(id, "mill" | "farm" | "granary")
+            && asset_root().join(format!("patina/assets/models/lot-{id}.glb")).is_file()
         {
-            return name.to_owned();
+            return format!("lot-{id}");
+        }
+        if id == "market" && style == "west_europe"
+            && asset_root().join(crate::actors::ARCADE).is_file()
+        {
+            return "v2_market_west_europe_arcade".to_owned();
         }
         let (key, var) = id.split_once('@').unwrap_or((id, if id == "town_center" { "castle" } else { "" }));
         if var.is_empty() { format!("v2_{key}_{style}") } else { format!("v2_{key}_{style}_{var}") }
@@ -95,7 +102,11 @@ pub(super) fn enable(app: &mut App) {
 fn place(mut commands: Commands, assets: Res<AssetServer>, plate: Res<Plate>) {
     let root = asset_root();
     for name in &plate.models {
-        let path = format!("models/v2/{name}.glb");
+        let path = if name.starts_with("lot-") {
+            format!("patina/assets/models/{name}.glb")
+        } else {
+            format!("models/v2/{name}.glb")
+        };
         if !root.join(&path).is_file() {
             info!("studio: empty bay {name}");
             continue;

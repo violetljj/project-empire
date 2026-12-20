@@ -1,7 +1,7 @@
 //! Look development (docs/ART_DIRECTION.md): camera, sun, sky, fog and post for each lighting preset.
 //!
 //! The north star is the golden-hour bridge frame (TASK-236 ②); the night benchmark is the winter camp (③).
-//! `EMPIRE_LOOK` picks the preset (`golden` default, `winter`); `EMPIRE_LAB_ZOOM` sets the ortho height
+//! `EMPIRE_LOOK` picks the preset (`golden` default, `harvest`, `winter`); `EMPIRE_LAB_ZOOM` sets the ortho height
 //! (34 ≈ default play zoom, 16 ≈ the close framing of the reference frames).
 use bevy::anti_alias::smaa::Smaa;
 use bevy::camera::{Exposure, Hdr, ScalingMode};
@@ -23,6 +23,7 @@ pub(crate) const CAMERA_OFFSET: Vec3 = Vec3::new(40.0, 40.0, 40.0);
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Preset {
     GoldenHour,
+    Harvest,
     WinterNight,
 }
 
@@ -30,6 +31,7 @@ impl Preset {
     pub fn from_env() -> Self {
         match std::env::var("EMPIRE_LOOK").as_deref() {
             Ok("winter") => Self::WinterNight,
+            Ok("harvest") => Self::Harvest,
             _ => Self::GoldenHour,
         }
     }
@@ -55,31 +57,49 @@ struct Look {
 }
 
 fn look(preset: Preset) -> Look {
-    match preset {
-        // Low warm sun from screen right, a touch behind: the camera sees one sunlit face and one shaded
-        // face on every building (the reference frame's form reading) and shadows fall to the left. A sun
-        // behind the scene left every camera-facing wall in sky fill and turned the towns grey-blue.
-        // Cool sky fill keeps a blue cast in the shade; thin lit dust; restrained bloom.
+    let mut palette = match preset {
+        // Rake the near shopfronts (+Z) at a grazing angle. East-facing gables
+        // still get the stronger light, while deep porches pick up the sky.
         Preset::GoldenHour => Look {
-            sun_dir_from: Vec3::new(52.0, 39.0, -33.0),
-            sun_colour: Color::srgb(1.0, 0.77, 0.52),
-            sun_lux: 18_800.0,
-            ambient: Color::srgb(0.59, 0.69, 0.88),
-            ambient_brightness: 3200.0,
+            sun_dir_from: Vec3::new(55.0, 39.0, 7.5),
+            sun_colour: Color::srgb(1.0, 0.825, 0.616),
+            sun_lux: 25_350.0,
+            ambient: Color::srgb(0.66, 0.747, 0.92),
+            ambient_brightness: 2680.0,
             ground: Color::srgb(0.30, 0.36, 0.18),
             ground_roughness: 0.95,
             ev100: 10.4,
-            mist_density: 0.008,
+            mist_density: 0.0054,
             mist_colour: Color::srgb(1.0, 0.86, 0.68),
-            bloom: 0.085,
-            vignette: 0.17,
+            bloom: 0.059,
+            vignette: 0.146,
             grading: ColorGrading {
-                global: ColorGradingGlobal { post_saturation: 1.10, ..default() },
-                shadows: ColorGradingSection { saturation: 0.92, lift: 0.0, ..default() },
-                midtones: ColorGradingSection { contrast: 1.035, ..default() },
+                global: ColorGradingGlobal { post_saturation: 1.105, ..default() },
+                shadows: ColorGradingSection { saturation: 0.88, ..default() },
+                midtones: ColorGradingSection { contrast: 1.108, ..default() },
                 highlights: ColorGradingSection { gain: 1.04, ..default() },
             },
             practicals: false,
+        },
+        // Low raking light across the ford. Keep the lit plaster warm but the
+        // shadow side of timber, foliage and blue livery in cooler open sky.
+        Preset::Harvest => Look {
+            sun_dir_from: Vec3::new(51.0, 30.0, -36.0),
+            sun_colour: Color::srgb(1.0, 0.785, 0.55),
+            sun_lux: 29_600.0,
+            ambient: Color::srgb(0.62, 0.735, 0.95),
+            ambient_brightness: 2490.0,
+            mist_density: 0.0043,
+            mist_colour: Color::srgb(1.0, 0.87, 0.70),
+            bloom: 0.058,
+            vignette: 0.22,
+            grading: ColorGrading {
+                global: ColorGradingGlobal { post_saturation: 1.055, ..default() },
+                shadows: ColorGradingSection { saturation: 0.82, ..default() },
+                midtones: ColorGradingSection { contrast: 1.092, ..default() },
+                highlights: ColorGradingSection { gain: 1.05, ..default() },
+            },
+            ..look(Preset::GoldenHour)
         },
         // Cold moonlight over snow, warm windows and a fire; darker exposure, stronger bloom on the lights.
         Preset::WinterNight => Look {
@@ -103,7 +123,24 @@ fn look(preset: Preset) -> Look {
             },
             practicals: true,
         },
+    };
+    // Keep the same afternoon light for the model town and its playable lots.
+    let ward = std::env::var("EMPIRE_WARDS").as_deref() == Ok("1");
+    if preset == Preset::Harvest && (ward || std::env::var_os("EMPIRE_FORD_MARKET").is_some()) {
+        palette.sun_dir_from = Vec3::new(56., 39., -25.);
+        palette.sun_colour = Color::srgb(1., 0.806, 0.578);
+        palette.sun_lux = 31_450.;
+        palette.ambient = Color::srgb(0.71, 0.773, 0.924);
+        palette.ambient_brightness = 2370.;
+        palette.grading.global.post_saturation = 1.134;
+        palette.grading.midtones.contrast = 1.145;
+        palette.vignette = 0.165;
+        if ward {
+            palette.sun_dir_from = Vec3::new(50., 43., 8.);
+            palette.ev100 -= 0.07;
+        }
     }
+    palette
 }
 
 mod casters;
@@ -191,11 +228,12 @@ fn stage(
         // No distance fog: under an orthographic RTS camera every point is about the same distance away,
         // so distance fog becomes a flat veil over the whole frame. Depth comes from the low mist volume,
         // light and the depth of field instead.
-        // Half Bevy's default march: 2.3 ms less at 1080p, and the low mist shows no banding at 32 steps.
-        volumetric_fog(32),
+        // Thin low-lying mist, not a full atmospheric volume.
+        volumetric_fog(24),
     )).id();
-    // The static canopy pass uses the same direct instanced batches as
-    // the main camera. Labs and the shadow-map resolution are unchanged.
+    // The RTS camera sees most of each visible block. Direct instanced draws
+    // keep CPU frustum culling and avoid generating indirect commands for
+    // both the view and its shadow cascades. Leave the model labs alone.
     if super::scene() == super::Scene::Battlefield {
         commands.entity(camera).insert(bevy::render::view::NoIndirectDrawing);
     }

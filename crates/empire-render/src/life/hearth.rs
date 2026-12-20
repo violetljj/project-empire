@@ -5,6 +5,23 @@ use bevy::prelude::*;
 use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
 
 pub(super) fn home(style: &str, path: &str) -> Option<Vec3> {
+    if let Some(kind) = path.strip_prefix("patina/assets/models/lot-") {
+        // Centres of the exported dark flue caps, after both fit() and
+        // shop_plinth() in ford_lots.py. The shop strip pushes the house west.
+        return Some(match kind {
+            "malt.glb" => Vec3::new(-0.691, 2.088, -0.100),
+            "flax.glb" => Vec3::new(0.214, 1.714, -0.091),
+            "baker.glb" => Vec3::new(0.109, 2.418, -0.242),
+            "potter.glb" => Vec3::new(0.225, 1.852, -0.032),
+            "thatcher.glb" => Vec3::new(0.225, 1.589, -0.031),
+            "grower.glb" => Vec3::new(-0.673, 2.321, -0.389),
+            "weaver.glb" => Vec3::new(-0.682, 2.428, -0.302),
+            "inn.glb" => Vec3::new(-0.709, 2.875, -0.391),
+            "oriel.glb" => Vec3::new(-0.633, 2.364, -0.397),
+            "vintner.glb" => Vec3::new(-0.361, 2.174, -0.451),
+            _ => return None,
+        });
+    }
     // Some shops have no flue; never borrow the default house's chimney.
     if let Some(extra) = crate::houses::neighbour(style, path) {
         return extra.flue;
@@ -39,7 +56,29 @@ pub(super) fn home(style: &str, path: &str) -> Option<Vec3> {
     })
 }
 
+/// A bake oven or kiln burns higher than a cottage hearth. Keep changes
+/// stepwise so people moving between jobs don't dirty the whole smoke batch.
+pub(super) fn fire(path: &str, residents: Option<i32>) -> f32 {
+    let Some(kind) = path.strip_prefix("patina/assets/models/lot-") else { return 0.83 };
+    let size = match kind {
+        "baker.glb" | "potter.glb" => 1.27,
+        "inn.glb" | "malt.glb" => 1.08,
+        _ => 0.80,
+    };
+    if residents == Some(1) { size * 0.8 } else { size }
+}
+
 pub(super) fn hall(style: &str, path: &str) -> Option<Vec3> {
+    if let Some(kind) = path.strip_prefix("patina/assets/models/lot-hall-") {
+        let mouth = match kind {
+            "hamlet.glb" => 2.846,
+            "league.glb" => 3.206,
+            "elm.glb" | "spur.glb" => 3.856,
+            "elm-royal.glb" | "spur-royal.glb" => 4.041,
+            _ => return None,
+        };
+        return Some(Vec3::new(-1.178, mouth, -1.236));
+    }
     let feudal = path.ends_with("_feudal.glb");
     let castle = path.ends_with("_castle.glb");
     Some(match style {
@@ -51,11 +90,17 @@ pub(super) fn hall(style: &str, path: &str) -> Option<Vec3> {
 
 pub(super) fn workshop(role: &str, style: &str) -> Option<Vec3> {
     Some(match (role, style) {
+        ("estate_manor", "west_europe") if crate::actors::v2_exists("patina/assets/models/lot-estate_manor.glb") => {
+            Vec3::new(-0.651, 2.064, -0.472)
+        }
         ("mining_camp", "nordic_viking") => Vec3::new(0.148, 1.874, -0.327),
         ("barracks", "ironforge_guild") => Vec3::new(0.714, 3.334, -0.687),
         ("blacksmith", "ironforge_guild") => Vec3::new(-0.827, 2.79, 0.01),
         ("blacksmith", "east_asia") => Vec3::new(0.74, 1.455, -0.23),
         ("blacksmith", "desert_oasis") => Vec3::new(0.65, 2.19, -0.48),
+        ("blacksmith", "west_europe") if crate::actors::v2_exists("patina/assets/models/lot-blacksmith.glb") => {
+            Vec3::new(-0.77, 3.38, 0.54)
+        }
         ("blacksmith", "steppe_nomad" | "west_europe") => Vec3::new(0.647, 2.08, -0.53),
         ("blacksmith" | "steam_foundry", "byzantine_med") => Vec3::new(0.699, 1., -0.45),
         ("blacksmith" | "steam_foundry", "nordic_viking" | "meso_sun") => Vec3::new(0.84, 0.77, -0.42),

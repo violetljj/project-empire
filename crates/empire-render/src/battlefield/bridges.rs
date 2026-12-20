@@ -37,6 +37,18 @@ fn span(b: &MapBridge) -> Span {
     }
 }
 
+/// First row of tiles off either end. The far shoulder of an even-width
+/// bridge is offset by one, so use the same inclusive bounds as its deck.
+pub(super) fn mouths(b: &MapBridge) -> impl Iterator<Item = (IVec2, IVec2)> {
+    let s = span(b);
+    let along = if s.across_x { IVec2::X } else { IVec2::Y };
+    let across = IVec2::ONE - along;
+    (0..b.width_tiles).flat_map(move |i| [
+        (s.min - along + across * i, -along),
+        (s.max + along - across * i, along),
+    ])
+}
+
 /// The deck: level with the higher bank plus the bridge's own rise.
 fn deck(map: &MapDocument, b: &MapBridge, s: &Span) -> f32 {
     let cross = if s.across_x { (s.min.y + s.max.y + 1) as f32 / 2.0 } else { (s.min.x + s.max.x + 1) as f32 / 2.0 };

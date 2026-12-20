@@ -84,6 +84,7 @@ impl Crown {
             Self::Pine => (Vec3::new(0.31, 0.45, 0.61), Vec3::new(0.74, 0.88, 1.02), 0.53),
             Self::Palm => (Vec3::new(0.39, 0.51, 0.56), Vec3::new(1.14, 1.10, 0.94), 0.49),
             Self::Bamboo => (Vec3::new(0.39, 0.52, 0.63), Vec3::new(1.17, 1.08, 0.91), 0.31),
+            // A dark rose core separates adjoining sprays in a mass of blossom.
             Self::Sakura => (Vec3::new(0.37, 0.22, 0.36), Vec3::new(1.03, 0.94, 0.96), 0.46),
         };
         let mut normals = Vec::with_capacity(points.len());

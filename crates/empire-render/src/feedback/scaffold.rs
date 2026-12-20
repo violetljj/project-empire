@@ -45,7 +45,9 @@ impl Lift {
 
     pub(super) fn mesh(self) -> Mesh {
         let mut yard = Yard::default();
-        let r = self.eighths as f32 / 8.0 + 0.045;
+        // Plant the uprights on the foundation, not in the builder's standing
+        // strip. A first-lift platform faces in; only high staging can project.
+        let r = self.eighths as f32 / 8.0 - 0.055;
         if self.layout == Layout::Arcade {
             yard.arcade(self.levels, self.finishing);
             return yard.finish();
@@ -56,6 +58,7 @@ impl Lift {
         }
         let bays = (1.58 * r).round().clamp(1.0, 5.0) as usize;
         let deck = RISE * self.levels as f32;
+        let cantilever = if self.levels >= 3 { 1.0 } else { -1.0 };
         // Rotate the same joinery round the footprint. Two adjacent work fronts
         // carry decks; the others are open so the house still reads from above.
         for (face, outward) in [Vec3::Z, Vec3::X, Vec3::NEG_Z, Vec3::NEG_X].into_iter().enumerate() {
@@ -81,8 +84,8 @@ impl Lift {
                     yard.beam(at(a - 0.036, high, -0.015), at(b + 0.036, high, -0.015), 0.065, BOARD * 0.76);
                 }
                 if gallery {
-                    yard.beam(at(a, deck - 0.32, 0.0), at(a, deck - 0.05, 0.25), 0.048, OAK);
-                    yard.beam(at(a, deck - 0.045, -0.1), at(a, deck - 0.045, 0.30), 0.071, OAK);
+                    yard.beam(at(a, deck - 0.32, 0.0), at(a, deck - 0.05, 0.25 * cantilever), 0.048, OAK);
+                    yard.beam(at(a, deck - 0.045, -0.07 * cantilever), at(a, deck - 0.045, 0.30 * cantilever), 0.071, OAK);
                     // A pair of rope lashings with exposed timber between them.
                     for y in [deck - 0.13, deck - 0.092] {
                         yard.block(at(a, y, 0.0), 0.112, 0.026, 0.112, ROPE);
@@ -91,7 +94,7 @@ impl Lift {
             }
             if gallery {
                 for j in 0..3 {
-                    let d = 0.011 + 0.108 * j as f32;
+                    let d = (0.011 + 0.108 * j as f32) * cantilever;
                     let trim = 0.028 * j as f32;
                     let join = 1 + (bays - 1) * (j % 2);
                     let seam = -r + join as f32 * width;
@@ -105,7 +108,7 @@ impl Lift {
                     }
                 }
                 yard.beam(at(-r, deck + 0.24, 0.0), at(r, deck + 0.24, 0.0), 0.038, BOARD);
-                yard.beam(at(r, deck - 0.045, -0.1), at(r, deck - 0.045, 0.30), 0.071, OAK);
+                yard.beam(at(r, deck - 0.045, -0.07 * cantilever), at(r, deck - 0.045, 0.30 * cantilever), 0.071, OAK);
             } else if self.levels == 0 {
                 // Low marking rails and the first staggered courses, broken at the entrance.
                 yard.beam(at(-r, 0.135, 0.0), at(r, 0.135, 0.0), 0.046, BOARD);
@@ -139,11 +142,10 @@ impl Lift {
         if self.levels > 0 {
             yard.ladder(r, deck);
         }
-        if !self.finishing {
-            yard.stores(r, self.levels);
-            if r >= 1.0 && self.levels > 0 {
-                yard.hoist(r, deck);
-            }
+        if self.levels == 0 {
+            yard.stores(r);
+        } else if !self.finishing && r >= 0.9 && self.levels >= 2 {
+            yard.hoist(r, deck);
         }
         yard.finish()
     }
@@ -223,7 +225,7 @@ impl Yard {
             return;
         }
         // Seed boxes and a rake on the headland. Its teeth rest on the soil.
-        let edge = Vec3::new(-0.45 * r, 0., r + 0.16);
+        let edge = Vec3::new(-0.45 * r, 0., r - 0.25);
         for i in 0..2 {
             let c = edge + Vec3::X * (0.39 * i as f32);
             for sign in [-1., 1.] {
@@ -240,14 +242,14 @@ impl Yard {
         self.beam(head, head + Vec3::new(0.89, 0.37, -0.24), 0.035, OAK * 1.38);
     }
 
-    fn stores(&mut self, r: f32, levels: u8) {
+    fn stores(&mut self, r: f32) {
         // Two bearers keep the split planks off the soil; shorter offcuts sit on top.
-        let centre = Vec3::new(r * 0.43, 0.0, r + 0.176);
+        let centre = Vec3::new(r * 0.43, 0.0, r - 0.19);
         let length = (0.87 * r).min(1.28);
         for side in [-1.0, 1.0] {
             self.block(centre + Vec3::new(side * length * 0.30, 0.032, 0.0), 0.08, 0.064, 0.35, OAK);
         }
-        for layer in 0..(4 - levels.min(2)) {
+        for layer in 0..4 {
             let d = layer as f32;
             let at = centre + Vec3::new(0.016 * d, 0.104 + 0.078 * d, 0.0);
             self.block(at, length * (1.0 - 0.061 * d), 0.072, 0.226, BOARD * (0.73 + 0.113 * d));
@@ -256,15 +258,16 @@ impl Yard {
         for layer in 0..3 {
             for item in 0..(3 - layer) {
                 let z = (item as f32 + 0.5 * layer as f32 - 1.0) * 0.237;
-                let at = Vec3::new(r + 0.18, 0.065 + 0.13 * layer as f32, z + 0.25 * r);
+                let at = Vec3::new(r - 0.15, 0.065 + 0.13 * layer as f32, z - 0.25 * r);
                 self.block(at, 0.278, 0.13, 0.22, STONE * (0.72 + 0.11 * (layer + item) as f32));
             }
         }
     }
 
     fn ladder(&mut self, r: f32, deck: f32) {
-        let foot = Vec3::new(-0.42 * r, 0.018, r + 0.43 + 0.052 * deck);
-        let top = Vec3::new(foot.x, deck + 0.165, r + 0.211);
+        // Lash the ladder to the front posts instead of leaning it across the lane.
+        let foot = Vec3::new(-0.42 * r, 0.018, r + 0.063);
+        let top = Vec3::new(foot.x, deck + 0.165, r + 0.035);
         let side = Vec3::X * 0.132;
         for dx in [-side, side] {
             self.beam(foot + dx, top + dx, 0.041, BOARD);
@@ -388,6 +391,24 @@ impl Yard {
 mod tests {
     use super::*;
     use bevy::camera::primitives::MeshAabb;
+
+    #[test]
+    fn staging_leaves_the_builders_standing_strip_open() {
+        use bevy::mesh::VertexAttributeValues;
+        for half in [0.5, 1., 1.5, 2.] {
+            for progress in [0., 0.2, 0.4, 0.59, 0.85, 0.94] {
+                let mesh = Lift::at(half, 4.0, progress, &Plot::new("house", 0, 1, half)).mesh();
+                let Some(VertexAttributeValues::Float32x3(points)) = mesh.attribute(Mesh::ATTRIBUTE_POSITION) else {
+                    panic!("missing scaffold positions");
+                };
+                for &[x, y, z] in points {
+                    if y <= 1.4 {
+                        assert!(x.abs().max(z.abs()) <= half + 0.03, "{half} {progress}: {x} {y} {z}");
+                    }
+                }
+            }
+        }
+    }
 
     #[test]
     fn staging_rises_in_lifts_then_loses_the_derrick() {

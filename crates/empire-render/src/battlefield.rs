@@ -18,6 +18,7 @@ use super::terrain::{TerrainKit, TerrainMaterial};
 use empire_client_core::BattlefieldMap;
 
 mod bridges;
+mod framing;
 mod dressing;
 mod ecotones;
 mod landforms;
@@ -40,7 +41,8 @@ pub struct BattlefieldPlugin;
 impl Plugin for BattlefieldPlugin {
     fn build(&self, app: &mut App) {
         if super::scene() == super::Scene::Battlefield {
-            app.add_systems(Update, build_battlefield.run_if(resource_exists_and_changed::<BattlefieldMap>))
+            app.init_resource::<settlement::Fronts>()
+                .add_systems(Update, build_battlefield.run_if(resource_exists_and_changed::<BattlefieldMap>))
                 .add_systems(Update, ecotones::spawn.after(build_battlefield).run_if(resource_exists_and_changed::<BattlefieldMap>))
                 .add_systems(PostUpdate, ecotones::mow.after(bevy::asset::AssetEventSystems))
                 .add_systems(Update, terrain_props::weather)
@@ -51,6 +53,12 @@ impl Plugin for BattlefieldPlugin {
                     settlement::refresh
                         .after(build_battlefield)
                         .after(super::feedback::raise_buildings),
+                )
+                .add_systems(
+                    Update,
+                    settlement::draw_guides
+                        .after(empire_client_core::InputPresentationReady)
+                        .after(settlement::refresh),
                 );
         }
     }
@@ -245,7 +253,9 @@ fn splat_image(field: &BattlefieldMap) -> Image {
 #[allow(clippy::too_many_arguments)] // one-off scene construction; each argument is a distinct store
 fn build_battlefield(
     mut commands: Commands,
+    preset: Res<super::look::CurrentPreset>,
     field: Res<BattlefieldMap>,
+    runtime: Option<Res<empire_client_core::HostRuntime>>,
     kit: Res<TerrainKit>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut images: ResMut<Assets<Image>>,
@@ -253,10 +263,11 @@ fn build_battlefield(
     mut standard: ResMut<Assets<StandardMaterial>>,
     mut fogged: ResMut<Assets<FoggedMaterial>>,
     assets: Res<AssetServer>,
-    mut cameras: Query<&mut Transform, With<Camera3d>>,
+    mut cameras: Query<(&mut Transform, &mut Projection), With<Camera3d>>,
     previous_surfaces: Query<Entity, With<BattlefieldSurface>>,
 ) {
     let map = &field.document;
+    let harvest = f32::from(preset.0 == super::look::Preset::Harvest);
     let fog = images.add(super::fog::fog_image(map.width as u32, map.height as u32));
     commands.insert_resource(super::fog::FogImage(fog.clone()));
     for entity in &previous_surfaces {
@@ -269,7 +280,7 @@ fn build_battlefield(
         material.extension.splat = images.add(splat_image(&field));
         material.extension.streets = images.add(settlement::blank(map));
         material.extension.fog = fog.clone();
-        material.extension.params.map = Vec4::new(map.width as f32, map.height as f32, 1.0, 1.0);
+        material.extension.params.map = Vec4::new(map.width as f32, map.height as f32, 1.0, 1.0 + harvest);
         material.extension.params.landscape = Vec4::new(
             map.seed.rem_euclid(139) as f32,
             map.seed.rem_euclid(271) as f32,
@@ -298,16 +309,18 @@ fn build_battlefield(
                     ..default()
                 },
                 extension: FogExtension {
-                    params: FogParams { map: Vec4::new(map.width as f32, map.height as f32, 1.0, 0.0), cut: Vec4::X * province },
+                    params: FogParams { map: Vec4::new(map.width as f32, map.height as f32, 1.0, harvest), cut: Vec4::X * province },
                     fog,
                 },
             })),
         ));
     }
-    // Open on the first seat's town, unless a review shot asked for a spot.
+    // Frame the local opening once, not whenever another house goes up.
     if std::env::var_os("EMPIRE_LAB_FOCUS").is_none() {
         let centre = Vec2::new(map.width as f32, map.height as f32) * 0.5;
-        let focus = if let Some(start) = map.player_starts.first() {
+        let seat = runtime.as_ref().and_then(|host| host.sample_view().current.player_view.as_ref().map(|p| p.player_id));
+        let preferred = seat.and_then(|id| map.player_starts.iter().find(|s| s.player_index == id));
+        let focus = if let Some(start) = preferred.or_else(|| map.player_starts.first()) {
             let town = Vec2::new(start.tile_x as f32 + 0.5, start.tile_y as f32 + 0.5);
             town + (centre - town).clamp_length_max(3.0)
         } else if map.template_id == "regiment_clash" {
@@ -319,8 +332,15 @@ fn build_battlefield(
         let (x, z) = (focus.x, focus.y);
         let target = Vec3::new(x, ground_height(map, x, z), z);
         info!(target: "empire_client::render::battlefield", "battlefield: camera on {x:.1}, {z:.1}");
-        for mut transform in &mut cameras {
+        let height = if std::env::var_os("EMPIRE_LAB_ZOOM").is_none() {
+            preferred.map(|start| framing::height(&field, start.player_index, focus))
+        } else { None };
+        for (mut transform, mut projection) in &mut cameras {
             *transform = Transform::from_translation(target + CAMERA_OFFSET).looking_at(target, Vec3::Y);
+            if let Some(h) = height && let Projection::Orthographic(ortho) = &mut *projection {
+                ortho.scaling_mode = bevy::camera::ScalingMode::FixedVertical { viewport_height: h };
+                debug!(target: "empire_client::render::battlefield", "opening: camera height {h:.2}");
+            }
         }
     }
     let mut surfaces = std::collections::BTreeMap::<String, usize>::new();

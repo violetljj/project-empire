@@ -145,17 +145,18 @@ fn install(
     let Ok((world, specialty)) = roots.get(root) else { return };
     let Some(path) = world.0.path() else { return };
     let Some(stem) = path.path().file_stem().and_then(|s| s.to_str()) else { return };
-    let Some((build, role, variant)) = design(stem) else { return };
-    // Even a fully furnished mill has a moving child. Register its drive before
-    // skipping the procedural trim, without turning the foundations or flag.
-    if role == "mill" && specialty.is_none() {
+    let ford = review.is_some() && stem.starts_with("lot-");
+    let shape = design(stem).or_else(|| {
+        ford.then(|| (TRADITIONS[0].1, stem.trim_start_matches("lot-"), ""))
+    });
+    if specialty.is_none() && (stem == "lot-mill" || shape.is_some_and(|(_, role, _)| role == "mill")) {
         for node in children.iter_descendants(root) {
             let Ok(name) = nodes.get(node) else { continue };
             let owner = if review.is_some() { None } else { parents.get(root).ok().map(ChildOf::parent) };
             let Some(drive) = mills::Drive::from_node(name.as_str(), owner) else {
                 continue;
             };
-            if drive.needs_sails() {
+            if drive.needs_lattice() {
                 let frame = cache.sails.get_or_insert_with(|| meshes.add(mills::lattice())).clone();
                 let surface = cache.material.get_or_insert_with(|| materials.add(surfaces::material(&mut images)));
                 commands.entity(node).with_child((Mesh3d(frame), MeshMaterial3d(surface.clone())));
@@ -165,10 +166,11 @@ fn install(
             break;
         }
     }
+    let Some((build, role, variant)) = shape else { return };
     // The authoring node, not a second roster of roles, owns this contract.
     // A fitted tower already has its gallery. Legacy assets still need joinery
     // and specialty aliases still need the details of their new profession.
-    let fitted = specialty.is_none()
+    let fitted = ford || specialty.is_none()
         && children.iter_descendants(root).any(|e| nodes.get(e).is_ok_and(|n| n.ends_with("__fitted")));
     if fitted && review.is_none() {
         if let Ok(parent) = parents.get(root)
@@ -191,7 +193,7 @@ fn install(
         let mut bodies = children
             .iter_descendants(root)
             .filter_map(|e| parts.get(e).ok())
-            .filter(|(_, slot)| slot.0 == "MAT_BUILDING_ATLAS")
+            .filter(|(_, slot)| slot.0 == "MAT_BUILDING_ATLAS" || ford && slot.0 == "MAT_FORD")
             .peekable();
         if bodies.peek().is_none() {
             return;

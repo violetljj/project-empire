@@ -31,9 +31,16 @@ fn furnishing(role: &str) -> (&'static str, f32) {
     }
 }
 
-fn free(paint: &Paint, lots: &[Lot], here: Lot, p: Vec2, extent: f32, gap: f32) -> bool {
+pub(super) fn free(paint: &Paint, lots: &[Lot], here: Lot, p: Vec2, extent: f32) -> bool {
+    free_with_gap(paint, lots, here, p, extent, 0.12)
+}
+
+fn free_with_gap(paint: &Paint, lots: &[Lot], here: Lot, p: Vec2, extent: f32, gap: f32) -> bool {
     let map = paint.map;
-    if p.min_element() < extent || p.x + extent >= map.width as f32 || p.y + extent >= map.height as f32 {
+    if p.min_element() < extent
+        || p.x + extent >= map.width as f32
+        || p.y + extent >= map.height as f32
+    {
         return false;
     }
     let index = p.y as usize * map.width as usize + p.x as usize;
@@ -44,11 +51,15 @@ fn free(paint: &Paint, lots: &[Lot], here: Lot, p: Vec2, extent: f32, gap: f32) 
     if street[0] > 176 || street[3] > 24 {
         return false;
     }
-    if lots.iter().any(|lot| lot.plot.id != here.plot.id && lot.distance(p) < extent + gap) {
+    if lots
+        .iter()
+        .any(|lot| lot.plot.id != here.plot.id && lot.touches(p, extent + gap))
+    {
         return false;
     }
     (ground_height(map, p.x + extent, p.y) - ground_height(map, p.x - extent, p.y)).abs() < 0.17
-        && (ground_height(map, p.x, p.y + extent) - ground_height(map, p.x, p.y - extent)).abs() < 0.17
+        && (ground_height(map, p.x, p.y + extent) - ground_height(map, p.x, p.y - extent)).abs()
+            < 0.17
 }
 
 impl Scenery {
@@ -68,7 +79,12 @@ impl Scenery {
             let across = lot.front.perp() * side;
             let half = lot.plot.half;
             let angle = lot.front.x.atan2(lot.front.y);
-            if winter && matches!(role, "town_center" | "market" | "guild_hall" | "house" | "inn") {
+            if winter
+                && matches!(
+                    role,
+                    "town_center" | "market" | "guild_hall" | "house" | "inn"
+                )
+            {
                 let key = (lot.root, 10);
                 let lamp = old.remove(&key).unwrap_or_else(|| {
                     let p = lot.door() + lot.front * 0.31;
@@ -90,11 +106,11 @@ impl Scenery {
                 self.placed.insert(key, lamp);
             }
             let mut put = |slot, name: &str, p: Vec2, scale: f32, yaw: f32, radius: f32| {
-                // Keep freestanding carts, barrels and rails off fitted streets.
-                // Soft verges and winter lamps can still dress their edges.
+                // Rigid freestanding props would occupy a walkable tile.
+                // The ward instead builds its counters into recessed bays.
                 // Leave a full tile between rigid scenery and the opposite wall, even on unpainted alleys.
                 let gap = if slot < 5 { 1.0 } else { 0.12 };
-                let fits = |at| free(paint, lots, lot, at, radius, gap);
+                let fits = |at| free_with_gap(paint, lots, lot, at, radius, gap);
                 if (lot.plot.street() && slot < 5) || !fits(p) {
                     return;
                 }
@@ -125,14 +141,36 @@ impl Scenery {
                         .with_rotation(Quat::from_rotation_y(yaw))
                         .with_scale(Vec3::splat(scale));
                     if name.starts_with("tall_grass_clump") {
-                        let mesh =
-                            assets.load(GltfAssetLabel::Primitive { mesh: 0, primitive: 0 }.from_asset(path.clone()));
-                        let label = GltfAssetLabel::Material { index: 0, is_scale_inverted: false };
-                        let mat: Handle<StandardMaterial> = assets.load(format!("{path}#{label}/std"));
-                        commands.spawn((frame, Mesh3d(mesh), MeshMaterial3d(mat), NotShadowCaster, Sway)).id()
+                        let mesh = assets.load(
+                            GltfAssetLabel::Primitive {
+                                mesh: 0,
+                                primitive: 0,
+                            }
+                            .from_asset(path.clone()),
+                        );
+                        let label = GltfAssetLabel::Material {
+                            index: 0,
+                            is_scale_inverted: false,
+                        };
+                        let mat: Handle<StandardMaterial> =
+                            assets.load(format!("{path}#{label}/std"));
+                        commands
+                            .spawn((
+                                frame,
+                                Mesh3d(mesh),
+                                MeshMaterial3d(mat),
+                                NotShadowCaster,
+                                Sway,
+                            ))
+                            .id()
                     } else {
                         commands
-                            .spawn((frame, WorldAssetRoot(assets.load(GltfAssetLabel::Scene(0).from_asset(path)))))
+                            .spawn((
+                                frame,
+                                WorldAssetRoot(
+                                    assets.load(GltfAssetLabel::Scene(0).from_asset(path)),
+                                ),
+                            ))
                             .id()
                     }
                 };
@@ -142,8 +180,10 @@ impl Scenery {
                 if slot < 5 {
                     let falloff = radius + 0.16;
                     paint.brush(p - axis, p + axis, falloff, |q| {
-                        let t = ((q - p).dot(axis) / axis.length_squared().max(0.001)).clamp(-1.0, 1.0);
-                        let weight = (1.0 - q.distance_squared(p + axis * t) / (falloff * falloff)).max(0.0);
+                        let t =
+                            ((q - p).dot(axis) / axis.length_squared().max(0.001)).clamp(-1.0, 1.0);
+                        let weight =
+                            (1.0 - q.distance_squared(p + axis * t) / (falloff * falloff)).max(0.0);
                         Vec4::new(weight * 0.46, 0.0, weight * 0.87, 0.0)
                     });
                 }
@@ -152,27 +192,74 @@ impl Scenery {
             let (name, scale) = furnishing(role);
             let setback = if name == "cart" { 0.53 } else { 0.44 };
             let store = lot.centre + across * (half.x + setback) + lot.front * (half.y * 0.48);
-            put(0, name, store, scale, angle + (rand(id, 77) - 0.5) * 0.67, 0.36);
+            put(
+                0,
+                name,
+                store,
+                scale,
+                angle + (rand(id, 77) - 0.5) * 0.67,
+                0.36,
+            );
             if lot.plot.civic() || role == "mill" {
-                put(1, "barrel", store - lot.front * 0.74, 0.53, angle + 0.7, 0.2);
-                put(2, "barrel", store - lot.front * 1.08 + across * 0.12, 0.44, angle, 0.17);
+                put(
+                    1,
+                    "barrel",
+                    store - lot.front * 0.74,
+                    0.53,
+                    angle + 0.7,
+                    0.2,
+                );
+                put(
+                    2,
+                    "barrel",
+                    store - lot.front * 1.08 + across * 0.12,
+                    0.44,
+                    angle,
+                    0.17,
+                );
             }
             if matches!(role, "farm" | "stable" | "mill" | "house") {
                 let back = lot.centre - lot.front * (half.y + 0.19);
-                put(3, "fence", back + across * (half.x - 0.63), 0.77, angle, 0.10);
+                put(
+                    3,
+                    "fence",
+                    back + across * (half.x - 0.63),
+                    0.77,
+                    angle,
+                    0.10,
+                );
                 if half.x > 1.2 {
-                    put(4, "fence", back + across * (half.x - 1.85), 0.77, angle, 0.10);
+                    put(
+                        4,
+                        "fence",
+                        back + across * (half.x - 1.85),
+                        0.77,
+                        angle,
+                        0.10,
+                    );
                 }
             }
             // A loose wedge, not the same border traced around every foundation.
-            let corner = lot.centre - across * (half.x + 0.11) + lot.front * (half.y * (rand(id, 30) - 0.63));
+            let corner = lot.centre - across * (half.x + 0.11)
+                + lot.front * (half.y * (rand(id, 30) - 0.63));
             if rand(id, 13) > 0.28 {
-                put(5, "shrub", corner - lot.front * 0.26 - across * 0.12, 0.32 + 0.22 * rand(id, 8), angle, 0.23);
+                put(
+                    5,
+                    "shrub",
+                    corner - lot.front * 0.26 - across * 0.12,
+                    0.32 + 0.22 * rand(id, 8),
+                    angle,
+                    0.23,
+                );
             }
             for slot in 6..10 {
-                let p = corner + lot.front * (rand(id, slot) * 1.22 - 0.26) - across * (rand(id, slot + 39) * 0.53);
-                let grass = ["tall_grass_clump", "tall_grass_clump_v2", "tall_grass_clump_v3"]
-                    [(id.wrapping_add(slot) % 3) as usize];
+                let p = corner + lot.front * (rand(id, slot) * 1.22 - 0.26)
+                    - across * (rand(id, slot + 39) * 0.53);
+                let grass = [
+                    "tall_grass_clump",
+                    "tall_grass_clump_v2",
+                    "tall_grass_clump_v3",
+                ][(id.wrapping_add(slot) % 3) as usize];
                 put(
                     slot,
                     grass,

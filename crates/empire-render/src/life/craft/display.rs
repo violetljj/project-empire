@@ -1,0 +1,96 @@
+//! Colour at the scale of a street. The continuous folds are shaded in the
+//! same wind as the flags, not separate actors or animated materials.
+use super::{ASH, Batch, CLAY, FLAX, Vec3};
+
+const WELD: Vec3 = Vec3::new(0.56, 0.315, 0.072);
+const WOAD: Vec3 = Vec3::new(0.09, 0.217, 0.276);
+const SAGE: Vec3 = Vec3::new(0.169, 0.292, 0.195);
+
+impl Batch {
+    // Two tie points on the warehouse fascia. A pinned corner holds fast
+    // while the hem breathes. Leave the arch's stock and the heraldry clear.
+    pub(super) fn swag(&mut self, lot: u32, abundant: bool) {
+        let side = if crate::houses::store_kind(lot) == "linen" { 1. } else { -1. };
+        let dye = [WOAD, SAGE, CLAY, WELD][(lot / 5 % 4) as usize];
+        let width = if abundant { 1.185 } else { 0.931 };
+        let drop = if abundant { 0.338 } else { 0.229 };
+        let point = |u: f32, v: f32| {
+            let bow = u * (1. - u) * 4.;
+            let ridge = (u * std::f32::consts::TAU * 3.).sin();
+            Vec3::new(
+                side * (0.598 - width * 0.5) + (u - 0.5) * width,
+                2.21 - 0.134 * bow - v * (drop + 0.055 * bow + 0.016 * ridge),
+                0.961 + v * (0.005 + 0.012 * ridge),
+            )
+        };
+        for i in 0..10 {
+            let (u, v) = (i as f32 * 0.1, (i + 1) as f32 * 0.1);
+            let shade = if i == 1 || i == 8 {
+                dye.lerp(FLAX, 0.6)
+            } else {
+                dye
+            };
+            for (a, b, tint) in [(0., 0.71, shade), (0.71, 0.83, FLAX), (0.83, 1., shade)] {
+                self.panel(
+                    [point(u, a), point(u, b), point(v, b), point(v, a)],
+                    tint,
+                    [a * 0.09, b * 0.09, b * 0.09, a * 0.09],
+                );
+            }
+        }
+    }
+
+    // The right-hand apron of these two house types is empty above the stall.
+    // A projecting drying arm sits above it, not on the street. All dimensions
+    // are relative to the socket on the scaled upper floor.
+    pub(super) fn rack(&mut self, lot: u32, linen: bool) {
+        for z in [-0.60, 0.60] {
+            self.block(Vec3::new(0.425, 0., z), Vec3::new(0.922, 0.055, 0.055), ASH);
+        }
+        self.block(
+            Vec3::new(0.816, 0., 0.),
+            Vec3::new(0.047, 0.049, 1.328),
+            ASH,
+        );
+        let dye = [WOAD, CLAY, SAGE, WELD][(lot / 3 % 4) as usize];
+        let fabrics = if linen {
+            [dye, FLAX, dye]
+        } else {
+            [FLAX, dye, FLAX]
+        };
+        for (i, colour) in fabrics.into_iter().enumerate() {
+            let z = (i as f32 - 1.) * 0.384;
+            let drop = [0.336, 0.410, 0.267][(i + lot as usize) % 3];
+            let point = |u: f32, v: f32| {
+                let dip = u * (1. - u);
+                Vec3::new(
+                    0.823 + v * (0.013 + 0.143 * dip),
+                    -v * (drop + 0.11 * dip),
+                    z + (0.5 - u) * 0.326,
+                )
+            };
+            for (a, b, tint) in [(0., 0.78, colour), (0.78, 1., colour.lerp(FLAX, 0.73))] {
+                for (u, v) in [(0., 0.5), (0.5, 1.)] {
+                    self.panel(
+                        [point(u, a), point(u, b), point(v, b), point(v, a)],
+                        tint,
+                        [a * 0.33, b * 0.33, b * 0.33, a * 0.33],
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn rack_clears_the_stall_even_on_the_lowest_house() {
+    for lot in 0..36 {
+        let mut batch = Batch::default();
+        batch.rack(lot, lot % 2 == 0);
+        assert!(batch.indices.len() <= 3 * 60);
+        for ([x, y, z], [weight, _]) in batch.positions.iter().zip(batch.motion) {
+            assert!(x.abs().max(z.abs()) + 0.18 * weight < 1.);
+            assert!(1.89 * 0.94 + y - 0.09 * weight > 1.25);
+        }
+    }
+}

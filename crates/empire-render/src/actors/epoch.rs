@@ -7,33 +7,33 @@ use bevy::prelude::Vec3;
 use empire_contracts::generated::RegimentState;
 use empire_host::runner::WorldView;
 
-use super::Actors;
+use super::{Actors, sorted_lookup};
 
 impl Actors {
     pub(super) fn refresh_roster(&mut self, current: &WorldView, stable: bool) -> Vec<u32> {
-        for e in &current.entities {
+        // Forests often contain long runs of one model. The last radius wins.
+        for run in current
+            .entities
+            .chunk_by(|a, b| a.model_index == b.model_index)
+        {
+            let e = &run[run.len() - 1];
             self.radius.insert(e.model_index, e.radius_milli);
         }
-        let absent = |id: &u32| current.entities.binary_search_by_key(id, |e| e.id).is_err();
+        let mut visible = sorted_lookup(current.entities.iter(), |e| e.id);
         let gone = if stable {
             // No hidden id could have left. An id which never finished loading
             // has no root to despawn or fell, just as in the full scan below.
             self.live_roster
                 .iter()
                 .copied()
-                .filter(|id| absent(id) && self.by_id.contains_key(id))
+                .filter(|&id| visible(id).is_none() && self.by_id.contains_key(&id))
                 .collect()
         } else {
+            let mut hidden = sorted_lookup(current.remembered.iter(), |r| r.id);
             self.by_id
                 .keys()
                 .copied()
-                .filter(|id| {
-                    absent(id)
-                        && current
-                            .remembered
-                            .binary_search_by_key(id, |e| e.id)
-                            .is_err()
-                })
+                .filter(|&id| visible(id).is_none() && hidden(id).is_none())
                 .collect()
         };
         self.live_roster.clear();
@@ -50,13 +50,14 @@ impl Actors {
             self.pending_memory
                 .retain(|&i| !self.by_id.contains_key(&current.remembered[i].id));
         } else {
+            let mut existing = sorted_lookup(self.by_id.keys().copied(), |id| *id);
             self.pending_memory.clear();
             self.pending_memory.extend(
                 current
                     .remembered
                     .iter()
                     .enumerate()
-                    .filter_map(|(i, r)| (!self.by_id.contains_key(&r.id)).then_some(i)),
+                    .filter_map(|(i, r)| existing(r.id).is_none().then_some(i)),
             );
             self.last_memory = Some(Arc::clone(&current.remembered));
         }
@@ -114,7 +115,7 @@ impl Epoch {
         if self.full { row } else { self.active[row] }
     }
 
-    // Keep rows in host order for the path cache. On repeated frames
+    // Keep rows in host order for the previous-pose merge. On repeated frames
     // compact in place: the write cursor never overtakes the input row.
     pub fn revisit(&mut self, row: usize) {
         if self.full {
@@ -218,6 +219,7 @@ fn interpolation_keeps_running_and_a_late_spawn_cannot_borrow_another_path() {
 
 #[test]
 fn pending_models_retry_only_while_still_remembered() {
+    use super::{Built, Instance};
     use bevy::prelude::Entity;
     use empire_host::runner::{ActorLook, RememberedView};
 
@@ -237,10 +239,15 @@ fn pending_models_retry_only_while_still_remembered() {
         ..Default::default()
     };
     let mut actors = Actors::default();
-    actors.by_id.insert(4, Entity::PLACEHOLDER);
+    let spawn = || Instance {
+        root: Entity::PLACEHOLDER,
+        built: Built::new((0, 1)),
+        settled_hp: None,
+    };
+    actors.by_id.insert(4, spawn());
     actors.refresh_pending_memory(&view, false);
     assert_eq!(actors.pending_memory, [0, 2]);
-    actors.by_id.insert(2, Entity::PLACEHOLDER);
+    actors.by_id.insert(2, spawn());
     actors.refresh_pending_memory(&view, true);
     assert_eq!(actors.pending_memory, [2]);
     view.remembered = vec![memory(4), memory(8)].into();

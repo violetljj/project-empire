@@ -54,7 +54,7 @@ struct MarkGizmos;
 
 /// The placement footprint draws over trees and roofs: the player must see it while choosing a site.
 #[derive(Default, Reflect, GizmoConfigGroup)]
-struct PlacementGizmos;
+pub(crate) struct PlacementGizmos;
 
 /// Health bars float over everything, like the placement footprint.
 #[derive(Default, Reflect, GizmoConfigGroup)]
@@ -67,6 +67,7 @@ impl Plugin for MarksPlugin {
         if super::scene() != super::Scene::Battlefield {
             return;
         }
+        super::survey::install(app);
         colours::install(app);
         sightline::install(app);
         app.init_resource::<Marks>()

@@ -4,8 +4,10 @@ use bevy::asset::RenderAssetUsages;
 use bevy::mesh::{Indices, PrimitiveTopology};
 use bevy::prelude::*;
 
-use super::{Fixture, Fly, Piece, Stock, TEAM_COLOURS, traders::Trade};
+use super::{Fixture, Fly, Piece, Stock, TEAM_COLOURS};
 
+mod display;
+mod merchant;
 mod signs;
 
 const TIMBER: Vec3 = Vec3::new(0.18, 0.075, 0.029);
@@ -38,8 +40,10 @@ impl Batch {
             Piece::Standard { height, team, fly } => self.standard(height, dye(team), fly),
             Piece::Brazier => self.brazier(),
             Piece::Sign(sign) => self.sign(sign),
-            Piece::Attendant(job) => self.attendant(job),
             Piece::Stall { team, stock, covered } => self.stall(dye(team), stock, covered),
+            Piece::Drapery { market, lot, abundant } => self.drapery(market, lot, abundant),
+            Piece::Merchant(job) => self.merchant(job),
+            Piece::DryingRack { lot, linen } => self.rack(lot, linen),
             Piece::Plume { size, forge } => self.plume(size, forge),
         }
     }
@@ -126,57 +130,6 @@ impl Batch {
                     _ => colour,
                 };
                 self.panel([cloth(u, a), cloth(u, b), cloth(v, b), cloth(v, a)], tint, [u, u, v, v]);
-            }
-        }
-    }
-
-    // Reuse the faceted sections for boots, smock and cap. The apron hangs
-    // loose underneath the goods and takes the same breeze as the banners.
-    fn attendant(&mut self, job: Trade) {
-        let skin = Vec3::new(0.57, 0.297, 0.151);
-        let (smock, lift) = match job {
-            Trade::Porter => (ASH, 0.41),
-            Trade::Cloth => (Vec3::new(0.067, 0.143, 0.216), 0.51),
-            Trade::Fruit => (CLAY, 0.45),
-            Trade::Herbalist => (Vec3::new(0.085, 0.192, 0.113), 0.47),
-        };
-        for side in [-1., 1.] {
-            let boot = Vec3::new(side * 0.046, 0., side * 0.027);
-            self.pot(boot, &[(0.034, 0.), (0.027, 0.13), (0.043, 0.29)], TIMBER, TIMBER);
-        }
-        self.pot(Vec3::ZERO, &[(0.105, 0.18), (0.074, 0.392), (0.093, 0.533), (0.046, 0.594)], smock, skin);
-        self.pot(Vec3::ZERO, &[(0.082, 0.375), (0.08, 0.409)], TIMBER, TIMBER);
-        self.panel([
-            Vec3::new(-0.053, 0.378, 0.078), Vec3::new(-0.066, 0.167, 0.126),
-            Vec3::new(0.071, 0.188, 0.134), Vec3::new(0.052, 0.378, 0.078),
-        ], FLAX * 0.68, [0., 0.116, 0.082, 0.]);
-        let head = Vec3::new(0., 0.57, 0.026);
-        self.pot(head, &[(0.037, 0.), (0.071, 0.076), (0.065, 0.109)], skin, TIMBER);
-        self.pot(head, &[(0.082, 0.094), (0.074, 0.14), (0.033, 0.169)], FLAX, smock);
-        let frame = self.frame;
-        for side in [-1., 1.] {
-            let shoulder = Vec3::new(side * 0.077, 0.529, 0.);
-            let elbow = Vec3::new(side * 0.121, 0.405, 0.041);
-            let hand = Vec3::new(side * 0.086, lift, 0.158);
-            for (from, to, tint) in [(shoulder, elbow, smock), (elbow, hand, FLAX * 0.74)] {
-                let axis = to - from;
-                let arm = Transform::from_translation(from)
-                    .with_rotation(Quat::from_rotation_arc(Vec3::Y, axis.normalize()));
-                self.frame = frame.mul_transform(arm);
-                self.pot(Vec3::ZERO, &[(0.037, -0.014), (0.026, axis.length())], tint, skin);
-            }
-            self.frame = frame;
-        }
-        let load = Vec3::new(0., lift, 0.151);
-        match job {
-            Trade::Porter | Trade::Cloth => {
-                let tint = if job == Trade::Porter { ASH } else { CLAY };
-                self.block(load, Vec3::new(0.158, 0.113, 0.108), tint);
-                self.block(load, Vec3::new(0.023, 0.121, 0.115), FLAX);
-            }
-            Trade::Herbalist | Trade::Fruit => {
-                let tint = if job == Trade::Herbalist { smock * 1.75 } else { BRASS };
-                self.pot(load, &[(0.047, -0.029), (0.09, 0.047), (0.084, 0.058)], ASH, tint);
             }
         }
     }
@@ -290,6 +243,63 @@ impl Batch {
         }
     }
 
+    fn drapery(&mut self, market: bool, lot: u32, abundant: bool) {
+        // Madder, woad, sage and unbleached flax. Merchants retain their
+        // first bolts when more arrive; the address never depends on build order.
+        let dyes = [CLAY, Vec3::new(0.084, 0.172, 0.235), Vec3::new(0.16, 0.32, 0.245), FLAX];
+        let colour = |i: u32| dyes[((lot + i) % 4) as usize];
+        if market {
+            // Midpoints of the twelve straight cornice faces in ford_square.py.
+            // Keep the rear bolts shorter, above the solid square podium.
+            let mirror = if lot.is_multiple_of(2) { 1. } else { -1. };
+            let bays = [0., -2., 2., -4., 4.];
+            for (i, bay) in bays.iter().take(if abundant { 5 } else { 3 }).enumerate() {
+                let angle = (bay + 0.5) * mirror * std::f32::consts::TAU / 12.;
+                let (s, c) = angle.sin_cos();
+                let normal = Vec3::new(s, 0., c);
+                let top = Vec3::new(0., 2.10, -0.016) + normal * 1.387;
+                let length = if c < 0. { 0.41 } else { 0.56 + 0.055 * ((lot + i as u32) % 3) as f32 };
+                self.bolt(top, normal, length, colour(i as u32), true);
+            }
+        } else {
+            let sheaf = crate::houses::store_kind(lot) == "sheaf";
+            if sheaf {
+                // Keep the carved sheaf sign visible; shade the loading wicket instead.
+                self.bolt(Vec3::new(-0.29, 2.211, -0.966), -Vec3::Z, 0.41, colour(0), false);
+            } else {
+                self.swag(lot, abundant);
+            }
+            if abundant {
+                self.bolt(Vec3::new(0.24, 2.211, -0.966), -Vec3::Z, 0.34, colour(1), false);
+            }
+        }
+    }
+
+    // Pin the selvedge to the beam. The middle hangs lower between pins;
+    // the lighter woven border follows the same folds and wind as the body.
+    fn bolt(&mut self, top: Vec3, normal: Vec3, length: f32, colour: Vec3, market: bool) {
+        let (width, wind, flare) = if market { (0.51, 0.19, 0.039) } else { (0.41, 0.095, 0.005) };
+        let across = Vec3::Y.cross(normal) * width;
+        let point = |u: f32, v: f32| {
+            let fold = (u * std::f32::consts::TAU * 1.5).sin();
+            let sag = 0.038 * (1. - (2. * u - 1.).powi(2));
+            top + across * (u - 0.5) + normal * (v * (flare + 0.009 * fold))
+                - Vec3::Y * (v * (length + sag + 0.016 * u))
+        };
+        let trim = if colour == FLAX { CLAY } else { FLAX };
+        for (a, b, tint) in [(0., 0.77, colour), (0.77, 0.88, trim), (0.88, 1., colour)] {
+            for i in 0..4 {
+                let u = i as f32 * 0.25;
+                let v = u + 0.25;
+                self.panel(
+                    [point(u, a), point(u, b), point(v, b), point(v, a)],
+                    tint,
+                    [a * wind, b * wind, b * wind, a * wind],
+                );
+            }
+        }
+    }
+
     fn plume(&mut self, size: f32, forge: bool) {
         let p = self.frame.translation;
         let start = (p.x * 0.784 + p.z * 0.336).rem_euclid(1.);
@@ -347,6 +357,25 @@ mod tests {
         };
         assert!(vertices(Stock::Closed) < vertices(Stock::Trading));
         assert!(vertices(Stock::Trading) < vertices(Stock::Abundant));
+    }
+
+    #[test]
+    fn market_and_store_samples_stay_high_and_inside_the_lot_even_in_a_gust() {
+        for market in [false, true] {
+            let half = if market { 1.5 } else { 1. };
+            for lot in 0..60 {
+                let mut batch = Batch::default();
+                batch.drapery(market, lot, true);
+                assert!(batch.indices.len() <= 3 * 120);
+                assert!(batch.normals.iter().all(|n| Vec3::from(*n).is_normalized()));
+                assert!(batch.motion.iter().any(|m| m[0] == 0.));
+                assert!(batch.motion.iter().any(|m| m[0] > 0.));
+                for ([x, y, z], [wind, _]) in batch.positions.iter().zip(&batch.motion) {
+                    assert!(x.abs().max(z.abs()) + wind * 0.18 < half);
+                    assert!(y - wind * 0.09 > 1.35);
+                }
+            }
+        }
     }
 
     #[test]
