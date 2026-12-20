@@ -1,18 +1,19 @@
-//! Four street addresses per tier. Model choices depend only on the lot,
+//! Six household families per tier. Model choices depend only on the lot,
 //! never on construction order, visibility or the neighbours still standing.
 use super::HouseLook;
 mod households;
 
-const EXTRA: [&str; 7] = [
-    "v4", "tier1b", "tier1c", "tier1d", "tier3b", "tier3c", "tier3d",
+const EXTRA: [&str; 13] = [
+    "v4", "v5", "v6", "tier1b", "tier1c", "tier1d", "tier1e", "tier1f", "tier3b", "tier3c",
+    "tier3d", "tier3e", "tier3f",
 ];
 
 pub(super) fn alternate(style: &str, tier: Option<i32>, lot: u32) -> Option<String> {
-    let bay = (lot % 4) as usize;
+    let bay = (lot % 6) as usize;
     let index = match tier {
-        Some(1) if bay != 0 => bay,
-        Some(3) if bay != 0 => bay + 3,
-        None | Some(2) if bay == 3 => 0,
+        Some(1) if bay != 0 => bay + 2,
+        Some(3) if bay != 0 => bay + 7,
+        None | Some(2) if bay >= 3 => bay - 3,
         _ => return None,
     };
     households::details(style)?;
@@ -49,12 +50,8 @@ pub(super) fn middle(style: &str, id: u32, lot: u32) -> u32 {
     if jambs(style).is_none() {
         return id % 3;
     }
-    // Old installs still have three trades. If the fourth is unavailable,
-    // repeat the second rather than the first house on the next block.
-    match lot % 4 {
-        3 => 1,
-        bay => bay,
-    }
+    // Only reached for the three original trades or a partial install.
+    [0, 1, 2, 1, 0, 2][lot as usize % 6]
 }
 
 // Use the resolved mesh, not the requested tier: a missing tier can show
@@ -83,21 +80,25 @@ pub(super) fn door_milli(home: &HouseLook) -> i16 {
 }
 
 pub(super) fn height_scale(home: &HouseLook) -> f32 {
-    if !suffix(home).is_some_and(|s| s.starts_with("_tier1") || s.starts_with("_tier3"))
-        || jambs(&home.style).is_none()
-    {
+    let Some(tail) = suffix(home) else { return 1. };
+    let tiered = tail.starts_with("_tier1") || tail.starts_with("_tier3");
+    if jambs(&home.style).is_none() || (!tiered && matches!(home.tier, Some(1 | 3))) {
         return 1.;
     }
-    // V3 owns the tallest bay: at the eastern house its spire clears
-    // 2.261 tiles already, just below the 2.271 tile final roof.
-    let sill = [967, 989, 1000, 978][home.lot as usize % 4];
-    (sill + home.lot / 4) as f32 * 0.001
+    // Carry the same modest variation through all three stages. V3 in the
+    // east already reaches 2.261 tiles, just below the upgraded 2.281.
+    let rise = (940 + (home.lot / 6) * 15) as f32 * 0.001;
+    if !tiered {
+        return rise;
+    }
+    let sill = [967, 989, 1000, 978, 990, 980][home.lot as usize % 6];
+    sill as f32 * 0.001 * rise
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::houses::house_address;
+    use crate::houses::residential_lot;
 
     fn home(style: &str, lot: u32, tail: &str) -> HouseLook {
         HouseLook {
@@ -112,8 +113,8 @@ mod tests {
     fn a_street_keeps_all_three_trades_after_rebuilding_in_another_order() {
         for z in [-2000, 0, 2000, 4000] {
             let mut seen = [false; 3];
-            for x in [0, 2000, 4000, 6000] {
-                let lot = house_address(x, z);
+            for x in (0..16000).step_by(2000) {
+                let lot = residential_lot("meso_sun", 17, x, z);
                 let trade = middle("meso_sun", 3, lot);
                 assert_eq!(trade, middle("meso_sun", 4, lot));
                 seen[trade as usize] = true;
@@ -124,11 +125,11 @@ mod tests {
     }
 
     #[test]
-    fn the_fourth_address_is_distinct_at_every_tier_and_on_both_axes() {
+    fn nearby_addresses_are_distinct_at_every_tier_and_on_both_axes() {
         const STYLE: &str = "east_asia";
         for tier in [Some(1), None, Some(2), Some(3)] {
             let pick = |x, z| {
-                let lot = house_address(x, z);
+                let lot = residential_lot(STYLE, 107, x, z);
                 alternate(STYLE, tier, lot).unwrap_or_else(|| {
                     if matches!(tier, Some(1 | 3)) {
                         return "original".into();
@@ -147,6 +148,44 @@ mod tests {
                     }
                 }
             }
+        }
+    }
+
+    #[test]
+    fn a_long_row_uses_six_distinct_models_at_each_tier() {
+        // Check the selected names, not just the numeric lots: two trades
+        // resolving to a single suffix would still look like clones.
+        const STYLE: &str = "east_asia";
+        for tier in [Some(1), None, Some(2), Some(3)] {
+            let pick = |i| {
+                let lot = residential_lot(STYLE, 2137, 13000 + 2000 * i, 47000);
+                if let Some(path) = alternate(STYLE, tier, lot) {
+                    let prefix = match tier {
+                        Some(1) => "_tier1",
+                        Some(3) => "_tier3",
+                        _ => "_v",
+                    };
+                    assert!(path.contains(prefix));
+                    assert!(neighbour(STYLE, &path).is_some());
+                    path
+                } else if matches!(tier, Some(1 | 3)) {
+                    "original".into()
+                } else {
+                    format!("trade-{}", middle(STYLE, 1, lot))
+                }
+            };
+            let row: Vec<_> = (0..24).map(pick).collect();
+            assert!(row.windows(5).all(|w| w[0] != w[4]));
+            for segment in row.windows(8) {
+                assert_eq!(
+                    segment
+                        .iter()
+                        .collect::<std::collections::BTreeSet<_>>()
+                        .len(),
+                    6
+                );
+            }
+            assert!(row.windows(12).all(|w| w[..6] != w[6..]));
         }
     }
 
@@ -178,11 +217,12 @@ mod tests {
 
     #[test]
     fn staggered_shared_roofs_do_not_shrink_on_the_closest_upgrades() {
-        for lot in 0..20 {
+        for lot in 0..30 {
             let small = home("meso_sun", lot, "_tier1").height_scale();
             let tall = home("east_asia", lot, "_tier3").height_scale();
-            assert!(1.637 * small < 1.682);
-            let roof = [1.675, 1.745, 2.261][middle("east_asia", 1, lot) as usize];
+            assert!(1.637 * small < 1.682 * home("meso_sun", lot, "").height_scale());
+            let roof = [1.675, 1.745, 2.261, 1.834, 1.881, 1.845][lot as usize % 6]
+                * home("east_asia", lot, "").height_scale();
             assert!(roof < 2.271 * tall);
             assert!(2.285 * tall < 2.3);
         }

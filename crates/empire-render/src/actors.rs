@@ -717,7 +717,11 @@ fn sync_actors(
                 let hall = style.filter(|_| key == "town_center").map(|style| {
                     houses::TownHall::new(style, e.owner_id, current.player_view.as_deref().map(|v| (v.player_id, v.age)))
                 });
-                let lot = if house.is_some() { houses::house_address(e.x, e.y) } else { houses::address(e.x, e.y) };
+                let lot = if let Some((style, _)) = house {
+                    houses::residential_lot(style, field.document.seed, e.x, e.y)
+                } else {
+                    houses::address(e.x, e.y)
+                };
                 let path = if street {
                     path
                 } else {

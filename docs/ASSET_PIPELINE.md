@@ -89,6 +89,7 @@ pnpm assets:validate --only v2_market_west_europe_through
 - **材质跟着构造走。** [表面](../packages/assets-gen/blender/v2/boroughs/surfaces.py)从共享库读取木纹、石灰、布料和瓦面，叠加粗尺度接缝、磨损与起伏；[纹理坐标](../packages/assets-gen/blender/v2/boroughs/course_uv.py)让木纹顺梁、砖缝和瓦行贴合坡向。每栋按需打成一份图集（最长边 ≤2,048），底色、法线与 ORM 分开；有火再附发光图。风箱炉坊冷热两态几何和贴图坐标不动，查发光要按材质 → 纹理 → 图像追踪，不固定转码前的纹理序号。
 - **檐下到路边。** 石灰、夯土和切石的色块下部留给返潮与泛碱；由物体高度配准，不把水线画上窗楣。瓦片按搭接、木料按纤维、织物按张力分别组合三张贴图。新增色板键追加在 `COLOURS` 末尾，已有种子按键序取得。换扫描方向也要同步翻转法线的对应分量。
 - [院坪](../packages/assets-gen/blender/v2/boroughs/forecourt.py)的坡边和扇面共用图集一格，从实际低边烘柱脚沉积，住宅从最低门扇取入户位置。城市路网仍由地表绘制，不另铺满格底板。两侧小株只在有余量的院落落位，不增透明通道。复验要同光同镜看门槛和道路、回访密集街区核对树冠仍在树干上；切镜比较不能只看第一帧。
+- **住宅要看一整条街。** 除圣盾外，七种建筑风格各有六户、每户三阶。初阶 `tier1`、`tier1b…f` 对应常规的无后缀、`v2…v6`，高阶同序用 `tier3`、`tier3b…f`。第五、六户在 `boroughs/lanes_<风格>.py` 制作，门槛和烟口按[实际加载的款式](../crates/empire-render/src/houses/borough/households.rs)配准。横竖各排 24 户，按 2×2 地块贴边，固定地图种子看[选房顺序](../crates/empire-render/src/houses/rhythm.rs)：第 1、5、9 户不应每四户轮回，也不能改成整组六户照搬。再看同址升级、拆建和缺件回退。圣盾的四列升级关系单独看，不按六户计。
 - 田园图集的叶片保留 `MASK`，阈值 0.5。战场[用开局建筑预热镂空材质](../crates/empire-render/src/building_atlas/cutout.rs)，不改变原建筑的材质。验收要从其他街区第一次切入橄榄庄园和葡萄园，比较刚切入、约一秒和停稳后的画面；只看审片台不能排除深度先写、颜色迟到的黑影。
 - 同时检查街道分支：八国穿街市场 `_through`、伐木场 `_v2` 和圣盾拱廊市场 `_arcade` 都可能绕过默认查找。发布后再用 `pnpm desktop:package --check` 核对模型、加载器旁文件和 KTX2，不把开发目录的完整性当作打包结果。
 

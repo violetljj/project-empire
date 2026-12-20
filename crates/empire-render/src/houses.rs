@@ -14,6 +14,8 @@ use super::feedback::BuildingModel;
 use super::lab::Team;
 
 mod borough;
+mod rhythm;
+pub(super) use rhythm::residential_lot;
 pub(super) use borough::neighbour;
 
 /// What a house actor currently shows: its owner's architecture, the tier, and the model path.
