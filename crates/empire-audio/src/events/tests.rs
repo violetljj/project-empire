@@ -171,3 +171,87 @@ fn a_blocked_charge_a_stopped_farm_and_a_rejected_offer_have_distinct_edges() {
             .contains(&Signal::global("treaty.completed", 42))
     );
 }
+
+#[test]
+fn local_weapon_cycles_and_witnessed_impacts_are_separate_edges() {
+    use empire_contracts::generated::{ProjectileRenderState, ProjectileRenderStateKind as Kind};
+    let (host, _) = empire_host::scenarios::spawn(
+        "battle",
+        include_bytes!("../../../empire-client/src/host/registry.generated.json"),
+        empire_host::SimSpeed::Normal,
+        true,
+    )
+    .unwrap();
+    let mut before = host.sample_view().current.as_ref().clone();
+    drop(host);
+    before.paused = false;
+    let seat = before.player_view.as_ref().unwrap();
+    let id = |name| {
+        seat.own_entities
+            .iter()
+            .find(|e| e.def_id == name)
+            .unwrap()
+            .id
+    };
+    let archer = id("archer");
+    let pike = id("spearman");
+    let target = seat
+        .visible_enemies
+        .iter()
+        .find(|e| e.def_id == "spearman")
+        .unwrap()
+        .id;
+    let mut now = before.clone();
+    now.tick += 1;
+    let current = Arc::make_mut(now.player_view.as_mut().unwrap());
+    for unit in &mut current.own_entities {
+        if unit.id == archer || unit.id == pike {
+            unit.attack_cooldown_ticks = 20;
+            unit.target_entity_id = Some(target);
+        }
+    }
+    let mut frame = EventFrame::default();
+    derive(&before, &now, &mut frame);
+    let count = |f: &EventFrame, id| f.shots.iter().filter(|s| s.id == id).count();
+    assert_eq!(count(&frame, "weapon.bow"), 1);
+    assert_eq!(count(&frame, "impact.blade"), 0);
+    now.entities
+        .iter_mut()
+        .find(|e| e.id == target)
+        .unwrap()
+        .hp_permille -= 100;
+    derive(&before, &now, &mut frame);
+    assert_eq!(count(&frame, "impact.blade"), 1);
+    assert_eq!(count(&frame, "unit.hit"), 0);
+    let victim = now.entities.iter().find(|e| e.id == pike).unwrap();
+    now.projectiles.push(ProjectileRenderState {
+        id: 22,
+        kind: Kind::Arrow,
+        owner_id: seat.player_id + 1,
+        x: victim.x - 400,
+        y: victim.y,
+        z: 400,
+        vx: 400,
+        vy: 0,
+        vz: -20,
+    });
+    let mut next = now.clone();
+    next.tick += 1;
+    next.projectiles.clear();
+    derive(&now, &next, &mut frame);
+    assert_eq!(count(&frame, "weapon.bow"), 0);
+    assert_eq!(count(&frame, "impact.arrow"), 0);
+    next.entities
+        .iter_mut()
+        .find(|e| e.id == pike)
+        .unwrap()
+        .hp_permille -= 50;
+    derive(&now, &next, &mut frame);
+    assert_eq!(count(&frame, "impact.arrow"), 1);
+    next.tick += 1;
+    derive(&now, &next, &mut frame);
+    assert_eq!(count(&frame, "impact.arrow"), 0);
+    assert_eq!(count(&frame, "unit.hit"), 1);
+    derive(&next, &next, &mut frame);
+    assert!(frame.shots.is_empty());
+}

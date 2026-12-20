@@ -1,0 +1,529 @@
+{
+  "note": "Edited field recordings and original synthesis. Keys are relative to crates/empire-client/assets/audio. Additional sounds: Joseph SARDIN - BigSoundBank.com. Freesound clips via the Openverse CC0 audio catalogue use the linked HQ MP3, not the upload master.",
+  "license": "https://creativecommons.org/publicdomain/zero/1.0/",
+  "files": {
+    "ambience/forest.ogg": [
+      "f0",
+      "f3",
+      "f4",
+      "f9",
+      "g16",
+      "j0137"
+    ],
+    "ambience/river.ogg": [
+      "j1354",
+      "r11",
+      "r2",
+      "w0"
+    ],
+    "ambience/steppe.ogg": [
+      "g1",
+      "g15",
+      "g6",
+      "j0908"
+    ],
+    "ambience/town.ogg": [
+      "g16",
+      "h4",
+      "j0005",
+      "j0165",
+      "j1633",
+      "j2516",
+      "j2969",
+      "j3216",
+      "t14"
+    ],
+    "sfx/arrow_release_01.ogg": [
+      "a4",
+      "b10"
+    ],
+    "sfx/arrow_release_02.ogg": [
+      "a6",
+      "b11"
+    ],
+    "sfx/arrow_release_03.ogg": [
+      "a15",
+      "j0549"
+    ],
+    "sfx/cannon_fire_01.ogg": [
+      "j0518",
+      "j1022",
+      "j1808",
+      "w0"
+    ],
+    "sfx/cannon_fire_02.ogg": [
+      "j0518",
+      "j1022",
+      "j1807",
+      "w0"
+    ],
+    "sfx/cannon_fire_03.ogg": [
+      "j0518",
+      "j1022",
+      "j1808",
+      "w0"
+    ],
+    "sfx/formation_charge_1.ogg": [
+      "h8",
+      "h9",
+      "j0194",
+      "j0518"
+    ],
+    "sfx/formation_charge_2.ogg": [
+      "h8",
+      "h9",
+      "j0194",
+      "j0518"
+    ],
+    "sfx/formation_charge_3.ogg": [
+      "h8",
+      "h9",
+      "j0194",
+      "j0518"
+    ],
+    "sfx/hit_arrow_wood_01.ogg": [
+      "a8",
+      "j0548",
+      "w6"
+    ],
+    "sfx/hit_arrow_wood_02.ogg": [
+      "a11",
+      "j0548",
+      "w6"
+    ],
+    "sfx/hit_arrow_wood_03.ogg": [
+      "a12",
+      "j0548",
+      "w6"
+    ],
+    "sfx/hit_arrow_wood_04.ogg": [
+      "a13",
+      "j0548",
+      "w6"
+    ],
+    "sfx/hit_blade_shield_01.ogg": [
+      "s1",
+      "s2",
+      "w0",
+      "w1"
+    ],
+    "sfx/hit_blade_shield_02.ogg": [
+      "s1",
+      "s2",
+      "w0",
+      "w3"
+    ],
+    "sfx/hit_blade_shield_03.ogg": [
+      "s1",
+      "s2",
+      "w0",
+      "w17"
+    ],
+    "sfx/mason_finish_01.ogg": [
+      "j0005",
+      "j1022",
+      "j1589"
+    ],
+    "sfx/mason_finish_02.ogg": [
+      "j0005",
+      "j1022",
+      "j1589"
+    ],
+    "sfx/mason_finish_03.ogg": [
+      "j0005",
+      "j1022",
+      "j1589"
+    ],
+    "sfx/siege_stone_01.ogg": [
+      "j1022",
+      "j3216",
+      "w17"
+    ],
+    "sfx/siege_stone_02.ogg": [
+      "j1022",
+      "j3216",
+      "w17"
+    ],
+    "sfx/siege_stone_03.ogg": [
+      "j1022",
+      "j3216",
+      "w17"
+    ],
+    "sfx/work_farm_1.ogg": [
+      "j0013",
+      "j0137",
+      "j0908",
+      "j1024"
+    ],
+    "sfx/work_farm_2.ogg": [
+      "j0013",
+      "j0137",
+      "j0908",
+      "j1024"
+    ],
+    "sfx/work_mine_1.ogg": [
+      "j0005",
+      "j1022",
+      "j3216",
+      "j3589"
+    ],
+    "sfx/work_mine_2.ogg": [
+      "j0005",
+      "j1022",
+      "j3216",
+      "j3589"
+    ]
+  },
+  "recordings": {
+    "a11": {
+      "title": "ARROW_TARGET_IMPACT_SINGLE_ARCHERY_04.wav",
+      "creator": "JoeDinesSound",
+      "foreign_landing_url": "https://freesound.org/people/JoeDinesSound/sounds/534943",
+      "url": "https://cdn.freesound.org/previews/534/534943_579267-hq.mp3",
+      "downloadSha256": "77705cf683911ca1ad92849e3b15b851d53079ea40a2e943ef6a5288ee332886"
+    },
+    "a12": {
+      "title": "ARROW_TARGET_IMPACT_SINGLE_ARCHERY_09.wav",
+      "creator": "JoeDinesSound",
+      "foreign_landing_url": "https://freesound.org/people/JoeDinesSound/sounds/534952",
+      "url": "https://cdn.freesound.org/previews/534/534952_579267-hq.mp3",
+      "downloadSha256": "399772f8a35aa1703b6581ec6927efa8522f82d1a3a7e5fb40617ac7f3265167"
+    },
+    "a13": {
+      "title": "ARROW_TARGET_IMPACT_SINGLE_ARCHERY_06.wav",
+      "creator": "JoeDinesSound",
+      "foreign_landing_url": "https://freesound.org/people/JoeDinesSound/sounds/534947",
+      "url": "https://cdn.freesound.org/previews/534/534947_579267-hq.mp3",
+      "downloadSha256": "c0db53478ef67e36f881be6622e0e0c1a5653c49972406e9764e2b1a6a50bb59"
+    },
+    "a15": {
+      "title": "ARROW_SHOOT_SINGLE_01_BRIGHT.WAV",
+      "creator": "JoeDinesSound",
+      "foreign_landing_url": "https://freesound.org/people/JoeDinesSound/sounds/534942",
+      "url": "https://cdn.freesound.org/previews/534/534942_579267-hq.mp3",
+      "downloadSha256": "5a1ccc63685e9032805fe70d7359fd5ac39ddc1532ddf1e8c01b03bc1ed6cc53"
+    },
+    "a4": {
+      "title": "ARROW_SHOOT_SINGLE_03.wav",
+      "creator": "JoeDinesSound",
+      "foreign_landing_url": "https://freesound.org/people/JoeDinesSound/sounds/534940",
+      "url": "https://cdn.freesound.org/previews/534/534940_579267-hq.mp3",
+      "downloadSha256": "fc7cbf090880e1db2089271e9e27b84c2fc0a8b654f335b0d1f5488621c75e67"
+    },
+    "a6": {
+      "title": "ARROW_SHOOT_SINGLE_02.wav",
+      "creator": "JoeDinesSound",
+      "foreign_landing_url": "https://freesound.org/people/JoeDinesSound/sounds/534941",
+      "url": "https://cdn.freesound.org/previews/534/534941_579267-hq.mp3",
+      "downloadSha256": "71b804d88bb110a8c9dc650ec0803f491aa2186bb83dbda17301035718eae5fb"
+    },
+    "a8": {
+      "title": "ARROW_WOOD_IMPACT_SINGLE_ARCHERY_01.wav",
+      "creator": "JoeDinesSound",
+      "foreign_landing_url": "https://freesound.org/people/JoeDinesSound/sounds/534956",
+      "url": "https://cdn.freesound.org/previews/534/534956_579267-hq.mp3",
+      "downloadSha256": "a7b42f31b88718f504ad5f06f17f29f0886112f3455b5a7928820d4f0cdcb152"
+    },
+    "b10": {
+      "title": "Bow Release (Bow and Arrow) 3",
+      "creator": "Ali_6868",
+      "foreign_landing_url": "https://freesound.org/people/Ali_6868/sounds/384918",
+      "url": "https://cdn.freesound.org/previews/384/384918_984733-hq.mp3",
+      "downloadSha256": "f3f0a008f52be6858aa94f0bb046c2e7796baba1a1011cdadf7213edd2a94a08"
+    },
+    "b11": {
+      "title": "Bow Release (Bow and Arrow) 4",
+      "creator": "Ali_6868",
+      "foreign_landing_url": "https://freesound.org/people/Ali_6868/sounds/384917",
+      "url": "https://cdn.freesound.org/previews/384/384917_984733-hq.mp3",
+      "downloadSha256": "bae9816d62cae9005ed02d917ee57e00772a93bac9b98fe83dc0ad0410d7cec9"
+    },
+    "f0": {
+      "title": "Forest wind and birds",
+      "creator": "Dr. Macak",
+      "foreign_landing_url": "https://freesound.org/people/Dr.%20Macak/sounds/544889",
+      "url": "https://cdn.freesound.org/previews/544/544889_1848520-hq.mp3",
+      "downloadSha256": "c70cddf5ac54fdd0ab82243c44e478484f76206efb53ca8771adfd8a9ee96a31"
+    },
+    "f3": {
+      "title": "Forest Wind 04.wav",
+      "creator": "FilmmakersManual",
+      "foreign_landing_url": "https://freesound.org/people/FilmmakersManual/sounds/524203",
+      "url": "https://cdn.freesound.org/previews/524/524203_11355600-hq.mp3",
+      "downloadSha256": "88e8fcf6fd9e6b5d8a8f9c5b8329fbcd0d128a129f3a12062bf2e9969bc8fbbe"
+    },
+    "f4": {
+      "title": "Nolde Forest - Wind Through Trees.wav",
+      "creator": "movingplaid",
+      "foreign_landing_url": "https://freesound.org/people/movingplaid/sounds/165288",
+      "url": "https://cdn.freesound.org/previews/165/165288_593444-hq.mp3",
+      "downloadSha256": "4b32d0470a329354b557842fc83ae926433a4e16acf7ff125d2ad855f503b818"
+    },
+    "f9": {
+      "title": "Forest wind bird woodpecker",
+      "creator": "Zerono1",
+      "foreign_landing_url": "https://freesound.org/people/Zerono1/sounds/567371",
+      "url": "https://cdn.freesound.org/previews/567/567371_12723680-hq.mp3",
+      "downloadSha256": "3a68b77d8468920c37bff5fff5c35fe07d9e382cf5c9168f1028eca467889acc"
+    },
+    "g1": {
+      "title": "Strong wind blowing in the plain in Anatolia (Turkey)",
+      "creator": "felix.blume",
+      "foreign_landing_url": "https://freesound.org/people/felix.blume/sounds/167684",
+      "url": "https://cdn.freesound.org/previews/167/167684_1661766-hq.mp3",
+      "downloadSha256": "4b42f0f37de6e6d4ae199edef24fc10e34c15dfaf3bff80214a07b30aa101eac"
+    },
+    "g15": {
+      "title": "Grass Blowing in Wind",
+      "creator": "floft",
+      "foreign_landing_url": "https://freesound.org/people/floft/sounds/205109",
+      "url": "https://cdn.freesound.org/previews/205/205109_1172045-hq.mp3",
+      "downloadSha256": "0751e33892ecf8104e85b5ea327d70274f7bfb3325dc529ee0b66b68a7c1b809"
+    },
+    "g16": {
+      "title": "Wind through the grass",
+      "creator": "strangy",
+      "foreign_landing_url": "https://freesound.org/people/strangy/sounds/176249",
+      "url": "https://cdn.freesound.org/previews/176/176249_1222472-hq.mp3",
+      "downloadSha256": "6d585685815f4fe1094d6304b751e29b35c4e7b7cef25d344e19154acefd7047"
+    },
+    "g6": {
+      "title": "Wind blowing in the grass in the Land of Fire (Argentina)",
+      "creator": "felix.blume",
+      "foreign_landing_url": "https://freesound.org/people/felix.blume/sounds/187243",
+      "url": "https://cdn.freesound.org/previews/187/187243_1661766-hq.mp3",
+      "downloadSha256": "3065ea38fc1898f58204d0ec159ee2a9f085b288e7f12a99089f266fd757bfa0"
+    },
+    "h4": {
+      "title": "G38-14-Horse Wagon Gallop In.wav",
+      "creator": "craigsmith",
+      "foreign_landing_url": "https://freesound.org/people/craigsmith/sounds/437112",
+      "url": "https://cdn.freesound.org/previews/437/437112_2524442-hq.mp3",
+      "downloadSha256": "ded0aa5b22c9f3ecca34f1539b0b070cccaab4d65ef32b357ef6077a8de59874"
+    },
+    "h8": {
+      "title": "S01-02_Foley horse gallops by; dirt.wav",
+      "creator": "craigsmith",
+      "foreign_landing_url": "https://freesound.org/people/craigsmith/sounds/675420",
+      "url": "https://cdn.freesound.org/previews/675/675420_2524442-hq.mp3",
+      "downloadSha256": "055ee5c0104dd3126225f6ba66890a928375e45a0d430038a1c394d0ea668f94"
+    },
+    "h9": {
+      "title": "G38-02-Horse gallops In Out.wav",
+      "creator": "craigsmith",
+      "foreign_landing_url": "https://freesound.org/people/craigsmith/sounds/437097",
+      "url": "https://cdn.freesound.org/previews/437/437097_2524442-hq.mp3",
+      "downloadSha256": "f34c7751ff336ce149d2fd90ac311c2ee17bb244163573ecfc8d1f469ebc2af6"
+    },
+    "j0005": {
+      "title": "Nail and Hammer #1",
+      "creator": "Joseph Sardin",
+      "foreign_landing_url": "https://bigsoundbank.com/nail-and-hammer-1-s0005.html",
+      "url": "https://bigsoundbank.com/UPLOAD/bwf-en/0005.wav",
+      "downloadSha256": "50b65b95663a4a0bd29e8baf27df24fd88fc29f856d4e4f750eca98204b21038"
+    },
+    "j0013": {
+      "title": "Cloth",
+      "creator": "Joseph Sardin",
+      "foreign_landing_url": "https://bigsoundbank.com/cloth-s0013.html",
+      "url": "https://bigsoundbank.com/UPLOAD/bwf-en/0013.wav",
+      "downloadSha256": "7427de6e911d52a966c8a1106c160358f8703e71689637b7e86add909a8ff91e"
+    },
+    "j0137": {
+      "title": "Feet in Leaves #1",
+      "creator": "Joseph Sardin",
+      "foreign_landing_url": "https://bigsoundbank.com/feet-in-leaves-s0137.html",
+      "url": "https://bigsoundbank.com/UPLOAD/bwf-en/0137.wav",
+      "downloadSha256": "80e56e24128744538e5c5ab2b9365d517e3a9c916f8ae8475276d35248334dff"
+    },
+    "j0165": {
+      "title": "Man Footsteps on the Wooden Floor",
+      "creator": "Joseph Sardin",
+      "foreign_landing_url": "https://bigsoundbank.com/man-footsteps-on-the-wooden-floor-s0165.html",
+      "url": "https://bigsoundbank.com/UPLOAD/bwf-en/0165.wav",
+      "downloadSha256": "ed4009d9d94b0aa8d87b2ec6209c72edbe8d1ae45b667f2e9a723d3096addad8"
+    },
+    "j0194": {
+      "title": "Coins #2",
+      "creator": "Joseph Sardin",
+      "foreign_landing_url": "https://bigsoundbank.com/coins-2-s0194.html",
+      "url": "https://bigsoundbank.com/UPLOAD/bwf-en/0194.wav",
+      "downloadSha256": "2cdd171882e2079729ef3096eede848f6d254c1a9b21b7653dd86a24c65b313d"
+    },
+    "j0518": {
+      "title": "Floating Floor Squeaks",
+      "creator": "Joseph Sardin",
+      "foreign_landing_url": "https://bigsoundbank.com/floating-floor-squeaks-s0518.html",
+      "url": "https://bigsoundbank.com/UPLOAD/bwf-en/0518.wav",
+      "downloadSha256": "a19a55c06ba888603c210eebff8dbc5c3efa606a897b67303cf720c767f777fb"
+    },
+    "j0548": {
+      "title": "An arrow on a target",
+      "creator": "Joseph Sardin",
+      "foreign_landing_url": "https://bigsoundbank.com/an-arrow-on-a-target-s0548.html",
+      "url": "https://bigsoundbank.com/UPLOAD/bwf-en/0548.wav",
+      "downloadSha256": "fe7c1596c4c5763a75f7b3faa6cf8f7b2b28cfa65af7ed41e6ea7d503436d865"
+    },
+    "j0549": {
+      "title": "Archery",
+      "creator": "Joseph Sardin",
+      "foreign_landing_url": "https://bigsoundbank.com/archery-s0549.html",
+      "url": "https://bigsoundbank.com/UPLOAD/bwf-en/0549.wav",
+      "downloadSha256": "ff529bedf49025d21e48f06007e67a0cfc46acc4345abff32c7adad3806ca126"
+    },
+    "j0908": {
+      "title": "Wind in Tall Grass",
+      "creator": "Joseph Sardin",
+      "foreign_landing_url": "https://bigsoundbank.com/wind-in-tall-grass-s0908.html",
+      "url": "https://bigsoundbank.com/UPLOAD/bwf-en/0908.wav",
+      "downloadSha256": "e45986e15436ea41af289fb929524df889c1f3204e263fd6b1231d4140b11da1"
+    },
+    "j1022": {
+      "title": "Fall of Stone",
+      "creator": "Joseph Sardin",
+      "foreign_landing_url": "https://bigsoundbank.com/fall-of-stone-s1022.html",
+      "url": "https://bigsoundbank.com/UPLOAD/bwf-en/1022.wav",
+      "downloadSha256": "f27b9cc4d8bfd2417eb474a508ae8623ddc6cb0e43f03badecf738d7bfeb3203"
+    },
+    "j1024": {
+      "title": "Steps in the tall grass",
+      "creator": "Joseph Sardin",
+      "foreign_landing_url": "https://bigsoundbank.com/steps-in-the-tall-grass-s1024.html",
+      "url": "https://bigsoundbank.com/UPLOAD/bwf-en/1024.wav",
+      "downloadSha256": "2ea58f10354d869b292d2b01f137b7ad653527cc10e03c244423d1b86b0345aa"
+    },
+    "j1354": {
+      "title": "Small Stream #4",
+      "creator": "Joseph Sardin",
+      "foreign_landing_url": "https://bigsoundbank.com/small-stream-4-s1354.html",
+      "url": "https://bigsoundbank.com/UPLOAD/bwf-en/1354.wav",
+      "downloadSha256": "6f1a83ee0d199dd70e8b06c4026a22433ca02e46307d5f514e68619933e40419"
+    },
+    "j1589": {
+      "title": "Gavel, 2 blows",
+      "creator": "Joseph Sardin",
+      "foreign_landing_url": "https://bigsoundbank.com/gavel-2-blows-s1589.html",
+      "url": "https://bigsoundbank.com/UPLOAD/bwf-en/1589.wav",
+      "downloadSha256": "e926af3b18a688640caf9e322b442aa13f9649038889df98897513d987ecef47"
+    },
+    "j1633": {
+      "title": "Flag in the Wind #2",
+      "creator": "Joseph Sardin",
+      "foreign_landing_url": "https://bigsoundbank.com/flag-in-the-wind-2-s1633.html",
+      "url": "https://bigsoundbank.com/UPLOAD/bwf-en/1633.wav",
+      "downloadSha256": "59fc00590ba36f94f88b8d11283362907be7a399db5120dd57594526fbf30398"
+    },
+    "j1807": {
+      "title": "Explosion #1",
+      "creator": "Joseph Sardin",
+      "foreign_landing_url": "https://bigsoundbank.com/explosion-1-s1807.html",
+      "url": "https://bigsoundbank.com/UPLOAD/bwf-en/1807.wav",
+      "downloadSha256": "d9e569e5d75bfdd1b48a0d15e81cd9cd63855e356a8964b34ec44caa5ed98433"
+    },
+    "j1808": {
+      "title": "Explosion #2",
+      "creator": "Joseph Sardin",
+      "foreign_landing_url": "https://bigsoundbank.com/explosion-2-s1808.html",
+      "url": "https://bigsoundbank.com/UPLOAD/bwf-en/1808.wav",
+      "downloadSha256": "d0c74f7c01ab4bebc45f346696be1167af9b6e6c932528215aa0df9932a639bb"
+    },
+    "j2516": {
+      "title": "Squeaky wheelbarrow #1",
+      "creator": "Joseph Sardin",
+      "foreign_landing_url": "https://bigsoundbank.com/squeaky-wheelbarrow-1-s2516.html",
+      "url": "https://bigsoundbank.com/UPLOAD/bwf-en/2516.wav",
+      "downloadSha256": "ec24fd38b48b0927a9475123530fd569a0c8fbfbd93d50781ffc4ccca450ef75"
+    },
+    "j2969": {
+      "title": "Outside Talks #2",
+      "creator": "Joseph Sardin",
+      "foreign_landing_url": "https://bigsoundbank.com/outside-talks-2-s2969.html",
+      "url": "https://bigsoundbank.com/UPLOAD/bwf-en/2969.wav",
+      "downloadSha256": "6c171f711cfef9102686cfe39a2bc86f94ebeeeb9f9a1237161820c1e82a25af"
+    },
+    "j3216": {
+      "title": "Footsteps on Gravels #4",
+      "creator": "Joseph Sardin",
+      "foreign_landing_url": "https://bigsoundbank.com/footsteps-on-gravels-4-s3216.html",
+      "url": "https://bigsoundbank.com/UPLOAD/bwf-en/3216.wav",
+      "downloadSha256": "8e7f5bdecf9729c32e040a08027dcb9735d3eab34b49535bcd2852d8bd6daf18"
+    },
+    "j3589": {
+      "title": "Anvil #1",
+      "creator": "Joseph Sardin",
+      "foreign_landing_url": "https://bigsoundbank.com/anvil-1-s3589.html",
+      "url": "https://bigsoundbank.com/UPLOAD/bwf-en/3589.wav",
+      "downloadSha256": "ebc51af2da517a3b3a2e21a7f7be1ce0c5942f3583a0a8702506af87d4ca10c0"
+    },
+    "r11": {
+      "title": "Murmuring Stream",
+      "creator": "borralbi",
+      "foreign_landing_url": "https://freesound.org/people/borralbi/sounds/337614",
+      "url": "https://cdn.freesound.org/previews/337/337614_2774517-hq.mp3",
+      "downloadSha256": "308bf95c02dec0e2dab3864c46e04974487d58857e3787ed89af4893276e79d2"
+    },
+    "r2": {
+      "title": "Stream River Water Up Close",
+      "creator": "jackthemurray",
+      "foreign_landing_url": "https://freesound.org/people/jackthemurray/sounds/433589",
+      "url": "https://cdn.freesound.org/previews/433/433589_5618682-hq.mp3",
+      "downloadSha256": "0b608023db20e6d0c13d065ab62282b6464d6cbdf91837d582837a5fcbea1d02"
+    },
+    "s1": {
+      "title": "Swords Clash and Slide 2",
+      "creator": "Christopherderp",
+      "foreign_landing_url": "https://freesound.org/people/Christopherderp/sounds/342393",
+      "url": "https://cdn.freesound.org/previews/342/342393_3908740-hq.mp3",
+      "downloadSha256": "d5e9232195c898203735754b96423ee2d9f41a80a096d1e6bf80ea1ebc437f40"
+    },
+    "s2": {
+      "title": "Swords Clashing",
+      "creator": "Sam300Productions",
+      "foreign_landing_url": "https://freesound.org/people/Sam300Productions/sounds/611765",
+      "url": "https://cdn.freesound.org/previews/611/611765_13131817-hq.mp3",
+      "downloadSha256": "4a5f8323de8566c15b287cc6b1224e07a0c5a05895b184fec3081cc1bf274eb0"
+    },
+    "t14": {
+      "title": "Crowd talking / murmur",
+      "creator": "trezz77",
+      "foreign_landing_url": "https://freesound.org/people/trezz77/sounds/546676",
+      "url": "https://cdn.freesound.org/previews/546/546676_5637404-hq.mp3",
+      "downloadSha256": "314108ecca45259fc9f8a3eadaa203396676d0c3d21850e14bcd4b0efc00bf33"
+    },
+    "w0": {
+      "title": "Wood Hitting wood.wav",
+      "creator": "worthahep88",
+      "foreign_landing_url": "https://freesound.org/people/worthahep88/sounds/319213",
+      "url": "https://cdn.freesound.org/previews/319/319213_3443504-hq.mp3",
+      "downloadSha256": "5907bbe6eae332f012bd2e86f8a8a5f76923f129c2489202bc9261d04271febe"
+    },
+    "w1": {
+      "title": "wood hit",
+      "creator": "Ian_G",
+      "foreign_landing_url": "https://freesound.org/people/Ian_G/sounds/547414",
+      "url": "https://cdn.freesound.org/previews/547/547414_7593167-hq.mp3",
+      "downloadSha256": "d880ffeb4a76e797b28da4b2b508c783df433942c82d17a7c9d088796fddf995"
+    },
+    "w17": {
+      "title": "Fist hitting wood table",
+      "creator": "aminut",
+      "foreign_landing_url": "https://freesound.org/people/aminut/sounds/177611",
+      "url": "https://cdn.freesound.org/previews/177/177611_3297296-hq.mp3",
+      "downloadSha256": "7e19e82d565b08f5d3cf4c6573944c63f182650515d588f628e8c19b993f32d9"
+    },
+    "w3": {
+      "title": "Wood Hit",
+      "creator": "alegemaate",
+      "foreign_landing_url": "https://freesound.org/people/alegemaate/sounds/364691",
+      "url": "https://cdn.freesound.org/previews/364/364691_2531187-hq.mp3",
+      "downloadSha256": "0bb0b9c09dce9acdaa8b0b07b9950437a7c4d0781915ce24253623feedaed8cd"
+    },
+    "w6": {
+      "title": "Knife throw wood hits",
+      "creator": "shtran",
+      "foreign_landing_url": "https://freesound.org/people/shtran/sounds/531877",
+      "url": "https://cdn.freesound.org/previews/531/531877_5259687-hq.mp3",
+      "downloadSha256": "5641e1c9594150d83bb125b86804fb46dccc64a8a600d4c0eb588c861faef623"
+    }
+  }
+}

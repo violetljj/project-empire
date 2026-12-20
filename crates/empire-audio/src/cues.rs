@@ -127,6 +127,8 @@ pub(crate) struct CueDeck {
     battle_hold: f32,
     tension_hold: f32,
     music_duck: f32,
+    focus: f32,
+    focus_hold: f32,
     ambience: [Option<Play>; 4],
     weights: [f32; 4],
     has_ambience: bool,
@@ -238,20 +240,36 @@ impl CueDeck {
         }
     }
 
+    // One envelope for both halves of a crossfade. Bridge short gaps in rapid orders,
+    // and let an age-up stinger take priority instead of multiplying two reductions.
+    fn score_gain(&mut self, dt: f32, foreground: bool) -> f32 {
+        const FOCUSED: f32 = 0.630_957_37; // -4 dB
+        if foreground {
+            self.focus_hold = 0.08;
+            self.focus = (self.focus + dt / 0.10).min(1.);
+        } else {
+            let release = (dt - self.focus_hold).max(0.);
+            self.focus_hold = (self.focus_hold - dt).max(0.);
+            self.focus = (self.focus - release / 0.55).max(0.);
+        }
+        self.music_duck.min(1. - self.focus * (1. - FOCUSED))
+    }
+
     fn score(&mut self, voices: &mut Voices, dt: f32, civ: &str, state: &str) {
+        let gain = self.score_gain(dt, voices.foreground_active());
         if let Some((handle, start_gain, remaining)) = &mut self.release {
             *remaining -= dt;
             if *remaining <= 0.0 || !voices.cue_alive(*handle) {
                 voices.stop_cue(*handle);
                 self.release = None;
             } else {
-                voices.cue_gain(*handle, *start_gain * (*remaining / FADE) * self.music_duck);
+                voices.cue_gain(*handle, *start_gain * (*remaining / FADE) * gain);
             }
         }
         if let Some(song) = &mut self.song {
             song.age += dt;
             if voices.cue_alive(song.handle) {
-                voices.cue_gain(song.handle, (song.age / FADE).min(1.0) * self.music_duck);
+                voices.cue_gain(song.handle, (song.age / FADE).min(1.0) * gain);
             } else {
                 self.song = None;
             }
@@ -401,6 +419,25 @@ impl CueDeck {
             self.ambience(voices, dt, civ, terrain);
         }
     }
+}
+
+#[test]
+fn orders_share_a_single_music_dip_and_leave_stingers_in_charge() {
+    let mut deck = CueDeck::default();
+    deck.reset();
+    let attack = deck.score_gain(0.05, true);
+    let low = deck.score_gain(0.05, true);
+    assert!(low < attack && attack < 1.);
+    assert!((20. * low.log10() + 4.).abs() < 0.001);
+    assert_eq!(deck.score_gain(0.06, false), low);
+    assert_eq!(deck.score_gain(0.10, true), low);
+    let rising = deck.score_gain(0.3, false);
+    assert!(low < rising && rising < 1.);
+    assert_eq!(deck.score_gain(0.34, false), 1.);
+    deck.music_duck = 0.25;
+    assert_eq!(deck.score_gain(0.2, true), 0.25);
+    deck.reset();
+    assert_eq!(deck.score_gain(0., false), 1.);
 }
 
 fn biome_of(id: &str) -> Option<usize> {

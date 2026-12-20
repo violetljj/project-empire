@@ -99,6 +99,12 @@ struct Voice {
     level: Arc<Level>,
 }
 
+impl Voice {
+    fn foreground(&self) -> bool {
+        self.bus == "voice" || self.event.starts_with("order.") || self.category == "alert"
+    }
+}
+
 impl Drop for Voice {
     fn drop(&mut self) {
         self.level.done.store(true, Relaxed);
@@ -332,12 +338,23 @@ impl Voices {
 
     fn gain(&self, v: &Voice) -> f32 {
         let buses = &self.manifest.buses;
-        let duck = if v.category == "alert" { 1. } else { self.duck };
+        // CueDeck owns the score envelope. Alerts only suppress background effects here.
+        let duck = if v.bus == "music" || v.foreground() {
+            1.
+        } else {
+            self.duck
+        };
         v.gain
             * duck
             * buses.get("master").copied().unwrap_or(1.)
             * buses.get(&v.bus).copied().unwrap_or(1.)
             * self.settings.gain(&v.bus)
+    }
+
+    pub(crate) fn foreground_active(&self) -> bool {
+        self.active
+            .iter()
+            .any(|v| v.foreground() && self.gain(v) > 0.)
     }
 
     pub(crate) fn prepare_cue(&mut self, file: &str) {
@@ -384,7 +401,7 @@ impl Voices {
             Voice {
                 handle,
                 source: None,
-                event: String::new(),
+                event: file.into(),
                 touched: true,
                 category: bus.into(),
                 bus: bus.into(),
@@ -415,7 +432,10 @@ impl Voices {
 
     pub(crate) fn end(&mut self) {
         self.active.retain(|v| v.source.is_none() || v.touched);
-        let alarm = self.active.iter().any(|v| v.category == "alert");
+        let alarm = self
+            .active
+            .iter()
+            .any(|v| v.category == "alert" && self.gain(v) > 0.);
         let (target, seconds) = if alarm { (0.4, 0.035) } else { (1.0, 0.45) };
         let dt = (self.now - self.last_mix).max(0.) as f32;
         self.last_mix = self.now;

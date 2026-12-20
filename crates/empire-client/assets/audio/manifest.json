@@ -49,15 +49,17 @@
     "formation.charge": {
       "variants": [
         "sfx/formation_charge_1.ogg",
-        "sfx/formation_charge_2.ogg"
+        "sfx/formation_charge_2.ogg",
+        "sfx/formation_charge_3.ogg"
       ],
-      "volume": 0.6,
-      "pitchJitter": 0.05,
+      "volume": 0.53,
+      "pitchJitter": 0,
       "bus": "sfx",
       "loop": false,
-      "maxInstances": 2,
-      "cooldownMs": 700,
-      "category": "combat"
+      "maxInstances": 1,
+      "cooldownMs": 1160,
+      "category": "combat",
+      "authored": true
     },
     "formation.charge_blocked": {
       "variants": [
@@ -116,26 +118,28 @@
         "sfx/work_mine_1.ogg",
         "sfx/work_mine_2.ogg"
       ],
-      "volume": 0.35,
-      "pitchJitter": 0.06,
+      "volume": 0.31,
+      "pitchJitter": 0,
       "bus": "sfx",
       "loop": true,
       "maxInstances": 2,
       "cooldownMs": 300,
-      "category": "work"
+      "category": "work",
+      "authored": true
     },
     "work.farm": {
       "variants": [
         "sfx/work_farm_1.ogg",
         "sfx/work_farm_2.ogg"
       ],
-      "volume": 0.34,
-      "pitchJitter": 0.08,
+      "volume": 0.245,
+      "pitchJitter": 0,
       "bus": "sfx",
       "loop": true,
       "maxInstances": 2,
       "cooldownMs": 300,
-      "category": "work"
+      "category": "work",
+      "authored": true
     },
     "work.slaughter": {
       "variants": [
@@ -233,7 +237,7 @@
         "sfx/battle_light_1.ogg",
         "sfx/battle_light_2.ogg"
       ],
-      "volume": 0.28,
+      "volume": 0.185,
       "pitchJitter": 0.018,
       "bus": "sfx",
       "loop": true,
@@ -246,7 +250,7 @@
         "sfx/battle_medium_1.ogg",
         "sfx/battle_medium_2.ogg"
       ],
-      "volume": 0.32,
+      "volume": 0.215,
       "pitchJitter": 0.016,
       "bus": "sfx",
       "loop": true,
@@ -259,7 +263,7 @@
         "sfx/battle_heavy_1.ogg",
         "sfx/battle_heavy_2.ogg"
       ],
-      "volume": 0.37,
+      "volume": 0.26,
       "pitchJitter": 0.016,
       "bus": "sfx",
       "loop": true,
@@ -769,6 +773,97 @@
       "maxInstances": 1,
       "cooldownMs": 24000,
       "category": "speech"
+    },
+    "weapon.bow": {
+      "variants": [
+        "sfx/arrow_release_01.ogg",
+        "sfx/arrow_release_02.ogg",
+        "sfx/arrow_release_03.ogg"
+      ],
+      "volume": 0.43,
+      "pitchJitter": 0,
+      "bus": "sfx",
+      "loop": false,
+      "maxInstances": 2,
+      "cooldownMs": 305,
+      "category": "combat",
+      "authored": true
+    },
+    "impact.arrow": {
+      "variants": [
+        "sfx/hit_arrow_wood_01.ogg",
+        "sfx/hit_arrow_wood_02.ogg",
+        "sfx/hit_arrow_wood_03.ogg",
+        "sfx/hit_arrow_wood_04.ogg"
+      ],
+      "volume": 0.51,
+      "pitchJitter": 0,
+      "bus": "sfx",
+      "loop": false,
+      "maxInstances": 2,
+      "cooldownMs": 211,
+      "category": "combat",
+      "authored": true
+    },
+    "impact.blade": {
+      "variants": [
+        "sfx/hit_blade_shield_01.ogg",
+        "sfx/hit_blade_shield_02.ogg",
+        "sfx/hit_blade_shield_03.ogg"
+      ],
+      "volume": 0.41,
+      "pitchJitter": 0,
+      "bus": "sfx",
+      "loop": false,
+      "maxInstances": 2,
+      "cooldownMs": 235,
+      "category": "combat",
+      "authored": true
+    },
+    "weapon.cannon": {
+      "variants": [
+        "sfx/cannon_fire_01.ogg",
+        "sfx/cannon_fire_02.ogg",
+        "sfx/cannon_fire_03.ogg"
+      ],
+      "volume": 0.63,
+      "pitchJitter": 0,
+      "bus": "sfx",
+      "loop": false,
+      "maxInstances": 2,
+      "cooldownMs": 820,
+      "category": "combat",
+      "authored": true
+    },
+    "impact.stone": {
+      "variants": [
+        "sfx/siege_stone_01.ogg",
+        "sfx/siege_stone_02.ogg",
+        "sfx/siege_stone_03.ogg"
+      ],
+      "volume": 0.59,
+      "pitchJitter": 0,
+      "bus": "sfx",
+      "loop": false,
+      "maxInstances": 2,
+      "cooldownMs": 643,
+      "category": "combat",
+      "authored": true
+    },
+    "building.masonry": {
+      "variants": [
+        "sfx/mason_finish_01.ogg",
+        "sfx/mason_finish_02.ogg",
+        "sfx/mason_finish_03.ogg"
+      ],
+      "volume": 0.51,
+      "pitchJitter": 0,
+      "bus": "sfx",
+      "loop": false,
+      "maxInstances": 2,
+      "cooldownMs": 510,
+      "category": "city",
+      "authored": true
     }
   }
 }

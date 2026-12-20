@@ -1,5 +1,7 @@
 //! Audio observations from the local seat's published views. The simulation event queue is
 //! deliberately left to its existing consumers.
+mod foley;
+
 use bevy::prelude::Vec2;
 use empire_contracts::generated::{
     DesktopEntityActivity as Activity, DesktopHudNoticeKind as Notice, DiplomaticStance,
@@ -55,8 +57,10 @@ pub(crate) fn derive(previous: &WorldView, current: &WorldView, frame: &mut Even
     frame.seat_tension = false;
     let advanced = current.tick > previous.tick;
     let seat = current.player_view.as_deref().map(|p| p.player_id);
+    let mut contacts = foley::Contacts::default();
     if advanced {
         global_events(previous, current, frame);
+        contacts.observe(previous, current, &mut frame.shots);
     }
     // Both arrays are sorted by entity ID. A merge avoids rebuilding an index for moving armies.
     let mut old = previous.entities.iter().peekable();
@@ -72,7 +76,7 @@ pub(crate) fn derive(previous: &WorldView, current: &WorldView, frame: &mut Even
             frame.seat_battle |= seat == Some(actor.owner_id);
         }
         if advanced {
-            actor_change(current, before, actor, seat, frame);
+            actor_change(current, before, actor, seat, frame, &mut contacts);
         }
     }
     if advanced {
@@ -101,6 +105,7 @@ fn actor_change(
     actor: &EntityView,
     seat: Option<i32>,
     frame: &mut EventFrame,
+    contacts: &mut foley::Contacts,
 ) {
     let signal = |id| Signal::world(id, actor.id, actor.x, actor.y);
     // Only witnessed unit deaths have a death tick. A retreat into fog or a garrison has none.
@@ -113,12 +118,14 @@ fn actor_change(
     }
     let Some(before) = before else { return };
     if before.build_permille.is_some() && actor.build_permille.is_none() {
-        frame.shots.push(signal("building.complete"));
+        frame
+            .shots
+            .push(signal(foley::completion(definition(view, actor.id))));
     }
     if before.hp_permille > actor.hp_permille {
         frame.seat_battle |= seat == Some(actor.owner_id);
-        if definition(view, actor.id).is_some_and(|d| d.kind == EntityKind::Unit) {
-            frame.shots.push(signal("unit.hit"));
+        if let Some(sound) = contacts.damage(view, actor) {
+            frame.shots.push(signal(sound));
         }
     }
 }
