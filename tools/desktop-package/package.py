@@ -17,10 +17,7 @@ from zipfile import ZIP_DEFLATED, ZIP_STORED, ZipFile
 TREES = {
     "assets": "crates/empire-client/assets",
     "hud": "crates/empire-hud/src/webview/web",
-    "ui/assets/ui": "packages/assets-gen/interface/assets/ui",
     "ui/fonts": "packages/assets-gen/interface/fonts",
-    "ui/assets/hud/selection": "packages/assets-gen/interface/assets/hud/selection",
-    "ui/assets/hud/era": "packages/assets-gen/interface/assets/hud/era",
 }
 RUNTIME_TYPES = {".glb", ".bin", ".ktx2", ".png", ".ogg", ".meta", ".json", ".jpg", ".webp"}
 WEB_TYPES = {".css", ".js", ".mjs", ".html", ".woff2", ".webp", ".jpg", ".png", ".svg", ".json"}
@@ -303,30 +300,23 @@ def inputs(root):
     def asset(relative):
         return require("assets/" + relative)
 
-    # The desktop pages refer to icons by content ID. The browser's own lobby and its
-    # cursor sheets aren't used: WebView2 has its own lobby; Bevy reads ui/cursors.
-    for name in inventory:
-        if name.startswith("hud/"):
-            require(name)
-    for name in ("hud/index.html", "hud/hud.js", "hud/lobby.html", "ui/fonts/empire-serif.woff2"):
-        require(name)
-    # icon-data.js is generated from the shared UI atlas: these exports are JSON literals.
-    icon_source = require("hud/icon-data.js").read_text(encoding="utf-8")
-
-    def exported(name):
-        literal = icon_source.split(f"export const {name} = ", 1)[1]
-        return json.JSONDecoder().raw_decode(literal)[0]
-
-    icons = exported("ICONS")
-    for group in ("controls", "identity", "technology", "units", "buildings"):
-        for stencil in icons[group]:
-            require(f"ui/assets/ui/generated/{group}/{stencil}.png")
-    require("ui/assets/ui/generated/identity/dice.png")
-    for portrait in set(exported("SELECTION_ART").values()) | {"infantry"}:
-        require(f"ui/assets/hud/selection/{portrait}.png")
-    for age in ("dark", "feudal", "castle", "imperial"):
-        if "age-" + age not in icons["technology"]:
-            require(f"ui/assets/hud/era/{age}.png")
+    # The lobby and the battle HUD are self-contained modules. Follow their
+    # literal links, including the optional field review, not the retired
+    # gallery or the browser client's generated PNG and portrait inventories.
+    require("ui/fonts/empire-serif.woff2")
+    pending = ["hud/index.html", "hud/lobby.html"]
+    references = {
+        ".html": r'''(?:src|href)=["'](?:\./)?([\w./-]+\.(?:js|css))["']''',
+        ".js": r'''(?:\bfrom\s*|\bimport\s*\(?\s*)["']\./([\w./-]+\.js)["']''',
+    }
+    while pending:
+        name = pending.pop()
+        if name in files:
+            continue
+        page = require(name)
+        if page.suffix in references:
+            links = re.findall(references[page.suffix], page.read_text(encoding="utf-8"))
+            pending.extend(posixpath.join(posixpath.dirname(name), link) for link in links)
     stylesheets = [path for name, path in files.items() if name.startswith("hud/") and name.endswith(".css")]
     for css in stylesheets:
         for relative in re.findall(r"https://ui\.empire/([\w./-]+)", css.read_text(encoding="utf-8")):
@@ -351,7 +341,12 @@ def inputs(root):
             asset(dependency)
 
     # Terrain uses pre-mipped BC7 on supported adapters and PNG elsewhere.
-    for layer in ("terrain_grass", "terrain_dirt_road", "terrain_forest_floor", "terrain_gravel"):
+    # Match empire_render::terrain::palette. Only four are bound on any map.
+    for layer in (
+        "terrain_grass", "terrain_dirt_road", "terrain_forest_floor", "terrain_gravel",
+        "terrain_steppe_turf", "terrain_dry_track", "terrain_dry_rock",
+        "terrain_frost_litter", "terrain_north_rock", "terrain_tropical_gravel",
+    ):
         for channel in ("basecolor", "normal", "orm"):
             asset(f"materials/{layer}/{channel}.png")
             asset(f"materials/{layer}/{channel}.ktx2")

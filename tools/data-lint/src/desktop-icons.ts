@@ -1,33 +1,30 @@
-import { statSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
-interface HudIconData {
-  ICONS: { units: string[]; buildings: string[] };
-  SELECTION_ART: Record<string, string | undefined>;
-}
+type Vector = string | null | undefined;
+interface Engraver { engraving(set: string, name: string): Vector }
+interface Portraits { effigy(id: string): Vector }
+interface Elevations { facade(id: string): Vector }
 
-/** Match web/hud.js subjectIcon, including its registry checks and selection-art precedence. */
+/** Resolve actual desktop drawings, without the field's generic safety fallback. */
 export async function lintDesktopIcons(
   entities: readonly { id: string; kind: string }[],
   root: string,
+  technologies: readonly { id: string }[] = [],
 ): Promise<string[]> {
-  const catalogue = pathToFileURL(join(root, 'crates/empire-hud/src/webview/web/icon-data.js'));
-  const { ICONS, SELECTION_ART }: HudIconData = await import(catalogue.href);
-  const publicAssets = join(root, 'packages/assets-gen/interface/assets');
+  const moduleUrl = (name: string) =>
+    pathToFileURL(join(root, 'crates/empire-hud/src/webview/web', name + '.js')).href;
+  const { engraving }: Engraver = await import(moduleUrl('engraving'));
+  const { effigy }: Portraits = await import(moduleUrl('portraits'));
+  const { facade }: Elevations = await import(moduleUrl('facades'));
   const errors: string[] = [];
-  for (const { id, kind } of entities) {
-    if (kind !== 'unit' && kind !== 'building') continue;
-    const selection = kind === 'unit' && SELECTION_ART[id];
-    const set = kind === 'unit' ? 'units' : 'buildings';
-    const dedicated = Boolean(selection) || ICONS[set].includes(id);
-    let path: string;
-    if (selection) path = 'hud/selection/' + selection + '.png';
-    else if (dedicated) path = 'ui/generated/' + set + '/' + id + '.png';
-    else path = kind === 'unit' ? 'hud/selection/infantry.png' : 'ui/generated/buildings/house.png';
-    const exists = statSync(join(publicAssets, path), { throwIfNoEntry: false })?.isFile();
-    if (!dedicated) errors.push(id + '：回退到 ' + path + (exists ? '' : '（回退文件也缺失）'));
-    else if (!exists) errors.push(id + '：专属图标已登记但文件缺失 ' + path);
+  function check(id: string, drawing: Vector) {
+    if (!drawing?.includes('<svg')) errors.push(id + '：缺少专属矢量图标');
   }
+  for (const { id, kind } of entities) {
+    if (kind === 'unit') check(id, effigy(id) ?? engraving('units', id) ?? engraving('buildings', id));
+    if (kind === 'building') check(id, facade(id) ?? engraving('buildings', id));
+  }
+  for (const { id } of technologies) check(id, engraving('technology', id));
   return errors.sort();
 }

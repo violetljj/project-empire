@@ -60,7 +60,7 @@ export async function lintDesktop(strict: boolean): Promise<void> {
   // BEVY_ASSET_ROOT, when set, is the parent of the runtime assets directory.
   const assets = join(process.env.BEVY_ASSET_ROOT || join(ROOT, 'crates/empire-client'), 'assets');
   const models = lintDesktopModels(assets, data);
-  const icons = await lintDesktopIcons(pack.entities, ROOT);
+  const icons = await lintDesktopIcons(pack.entities, ROOT, pack.techs);
   const styles = new Set(ArchStyleIdSchema.options.filter(style => style !== 'generic'));
   const music = lintMusic(join(assets, 'audio'), styles);
   const rules = lintDesktopRules(pack, data.seatRules, data.rosters);

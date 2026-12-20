@@ -243,7 +243,18 @@ const obsidian = stamp('M2 27L9 18L5 15L9 10L18 9L22 4L30 1L29 9L24 13L23 22L18 
   'M11 14L19 12L26 6L19 17L19 21Z');
 const scriptorium = place(book,0,12,1,.6) + place(spark,8,0,.5,.56);
 
+// Guild technologies: waterwheel, balanced hoist, sieve and timber rails.
+const waterwheel = stamp(ring(16,12,11,8) + disc(16,12,3)) +
+  stamp('M15 3H17V21H15ZM7 11H25V13H7Z', 'M9 7L11 5L23 17L21 19ZM9 17L21 5L23 7L11 19Z') + waves;
+const hoist = stamp('M2 4H30V8H2ZM11 10H15V26H19V30H6V26H10ZM16 10H21L16 16ZM3 9H8V16H3Z',
+  'M23 9H26V18H23Z') + stamp('M18 21L24.5 16L31 21V28H18ZM22 21H27L24.5 19Z');
+const sieve = stamp('M2 8H30V11H2ZM4 13H28L25 18H7Z' + disc(11,22,2) +
+  disc(21,22,2) + disc(16,28,2.5), 'M5 6L12 2L17 4L22 1L28 6Z' + disc(6,27,1.5) + disc(26,27,1.5));
+const rails = stamp('M1 30L9 21H13L7 30ZM31 30L23 21H19L25 30Z', 'M9 24H23V27H9Z');
+
 export const technology = {
+  bellows_timing: waterwheel, counterweight_jigs: hoist,
+  powder_grading: sieve, horse_rail_haulage: above(horse,rails),
   'age-dark': belfry, 'age-feudal': halls, 'age-castle': citadel, 'age-imperial': crown,
   loom, wheelbarrow: barrow, hand_cart: cart, harvest_baskets: basket, horse_collar: collar,
   hearth_kinship: hearth, village_militia_levy: helm,

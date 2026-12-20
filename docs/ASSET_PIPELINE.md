@@ -174,7 +174,7 @@ Codex 负责新增或重制 3D 资产的设计、制作和自检，主代理负�
 ## 5. 2D 视觉、原声音乐与三语配音资产规范
 * **地表无缝贴图**：6 张 `1024×1024`（`grass`、`dirt_path`、`cliff_rock`、`shallow_sand`、`meadow_flowers`、`snow`），配合连续旋转反平铺与三平面岩壁着色器。
 * **启动页 & 加载幕布主视觉**：16:9 黄金时刻帝国全景油画 `packages/client/public/assets/ui/boot-backdrop.jpg`。
-* **HUD 图标与文明纹章**：全量 `195` 张 Blender 统一打光透明 PNG 头像 + 多色鎏金珐琅矢量图标（`svg-icons.ts`）。
+* **浏览器版 HUD 图标与文明纹章**：全量 `195` 张 Blender 统一打光透明 PNG 头像 + 多色鎏金珐琅矢量图标（`svg-icons.ts`）。
 * **浏览器版音频资产库**：**27 首** Flow Music `Lyria 3.5` `-16 LUFS` 交响原声（`public/assets/music/manifest.json`，8 文明各 3 首 + 主页/交战/决战）与 **330 条**中/英/日男女分轨古装正剧语音（`public/assets/voices/manifest.json`）。
 * **桌面版现行清单**（`233f8d42`）：[曲表](../crates/empire-client/assets/audio/music/cues.json) 72 项，含菜单 1、和平 23、紧张 10、作战 10、升代 / 胜利 / 失败各 8、环境声 4。另有[事件表](../crates/empire-client/assets/audio/manifest.json)中的 26 个中文语音事件，对应 48 个不同的录音文件。命令应答按[实际收令者](../crates/empire-audio/src/speech.rs)选择。不要把浏览器三语库计入桌面，也不要用合成音效覆盖录音。
 * **桌面版首批音乐与环境声（TASK-254，2026-12-03，历史批次）**：19 首音乐（圣盾、苍穹各 9 首，加共用主菜单 1 首）与 4 段环境声（森林、河流、草原风、城镇），由 Google Flow Music `Lyria 3.5` 纯器乐模式生成，FFmpeg 8.1.2 做双遍 EBU R128 响度校准、等功率交叉淡化无缝循环，编码为 48 kHz 双声道 Ogg Vorbis。音乐 `-18 LUFS`，环境声 `-24 LUFS`。曲表 `crates/empire-client/assets/audio/music/cues.json`，由 `empire-audio` 读取。项目暂不商用，未设授权门槛。WAV 母带不入库。
@@ -183,7 +183,9 @@ Codex 负责新增或重制 3D 资产的设计、制作和自检，主代理负�
 
 ## 6. HUD 图标规范（Glyph v2 · 实心剪影）
 
-适用于所有 HUD 蒙版图标：`ui/generated/{buildings,units,controls,technology}` 与 `hud/{command,selection}`。风格以 `tools/icon-review/reference/` 的六个样板（民居、兵营、城堡、靶场、村民、弓手）为准，本节与样板冲突时以样板为准。
+桌面版直接在 [WebView](../crates/empire-hud/src/webview/web/) 中绘制 SVG 图标与纹章，用 Canvas 绘制大厅地图和文明风景。`pnpm data:lint --desktop` 核对实体和科技实际使用的图形；`pnpm desktop:package --check` 从大厅和对局入口检查运行依赖，不把[历史插画和模型抠图](./art/exploration/lobby-legacy/)或旧图集当作回退。
+
+以下规范适用于浏览器版 HUD 蒙版图标：`ui/generated/{buildings,units,controls,technology}` 与 `hud/{command,selection}`。风格以 `tools/icon-review/reference/` 的六个样板（民居、兵营、城堡、靶场、村民、弓手）为准，本节与样板冲突时以样板为准。
 
 ### 6.1 渲染事实（一切设计从这里出发）
 * HUD **只读 alpha 通道**：图标作为 CSS mask，被填成象牙墨 `#efe7d6`、选中金 `#dcb873` 或资源色。RGB、渐变、高光、描边光晕全部会丢失，画了等于没画。
@@ -222,7 +224,7 @@ Codex 负责新增或重制 3D 资产的设计、制作和自检，主代理负�
 | 桌面部署 | `crates/empire-client/assets/` 是转码目标；音频和光标是受版本管理的输入。已有入库的少量 GLB、VAT 和 .meta 不可整目录清空。发行清单按 `tools/desktop-package/package.py` 解析，不以开发目录总量估算。 |
 | 审片与恢复 | `previews`、概念稿、旧批次报告和 `tmp` 里的补丁不属贴图缓存。`clean:tmp` 只处理有关闭证据、至少 48 小时未写的探针 WebView 缓存，保留日志、截图和本地存储。 |
 
-**独立桌面构建**：图标与字体的唯一源为 packages/assets-gen/interface，桌面 HUD 和打包直接使用，Vite 兼容原 URL。pnpm assets:desktop --check-inputs 只校验源，不生成副本；--check-index 检查暂存树能否供浅克隆使用（加 --tree HEAD 查已提交版本）。改动浏览器资源不自动替换桌面定稿；删除最后一份受跟踪的冻结输入前，先将原件移入创作源或显式更新锁定清单并验证。无 Git 交付：源端执行 pnpm assets:desktop --export-inputs <新目录>，接收端将 EMPIRE_DESKTOP_SOURCE_ROOT 指向该目录，同时保留桌面创作源。pnpm desktop:package --check 只检查运行清单，不编译、不打包。
+**独立桌面构建**：桌面字体来自 `packages/assets-gen/interface/fonts`，HUD 图形见第 6 节。Vite 兼容原 URL。pnpm assets:desktop --check-inputs 只校验源，不生成副本；--check-index 检查暂存树能否供浅克隆使用（加 --tree HEAD 查已提交版本）。改动浏览器资源不自动替换桌面定稿；删除最后一份受跟踪的冻结输入前，先将原件移入创作源或显式更新锁定清单并验证。无 Git 交付：源端执行 pnpm assets:desktop --export-inputs <新目录>，接收端将 EMPIRE_DESKTOP_SOURCE_ROOT 指向该目录，同时保留桌面创作源。pnpm desktop:package --check 只检查运行清单，不编译、不打包。
 
 **桌面贴图**：`texture-formats.json` 里模型 `images[].png` 是内嵌 PNG 的内容键；回退图一直在 GLB 内。编码器从内存生成 BC7 和树冠 RGBA8，不再额外落一份 PNG；独立地表、材质和辅助图仍双格式发布。`pnpm clean:assets` 默认只预览，`--apply` 才在独占队列里重读本工作树的映射、GLB 和编码回执。仅处理 `textures/v2/` 中可核对 SHA-256 的过期输出和已证实逐字节相同的内嵌副本；保留现用 KTX2、树冠 BC7 配对、来源不明或改动过的文件。若有外部 URI、缺失映射所指模型或自定义输出根，先排查再清理。
 
