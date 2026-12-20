@@ -61,6 +61,7 @@ LIMITS = json.loads((HERE.parents[2]/'desktop-building-limits.json').read_bytes(
 
 
 NEIGHBOURS = ('v4', 'tier1b', 'tier1c', 'tier1d', 'tier3b', 'tier3c', 'tier3d')
+LANES = ('v5', 'v6', 'tier1e', 'tier1f', 'tier3e', 'tier3f')
 
 
 def identifiers():
@@ -118,6 +119,7 @@ def identifiers():
                 variants += ['tier1', 'tier3']
                 variants += ['v2', 'v3']
                 variants.extend(NEIGHBOURS)
+                variants.extend(LANES)
             for variant in variants:
                 tail = '_'+variant if variant else ''
                 yield f'v2_{role}_{style}{tail}', (style, role, variant)
@@ -323,6 +325,8 @@ def layout(name, style, role, variant):
                       (.956,.251,.018+.006*math.sin(i*2.)),tone)
     elif role == 'house' and variant in NEIGHBOURS:
         importlib.import_module('neighbours_'+style).build(k, variant)
+    elif role == 'house' and variant in LANES:
+        importlib.import_module('lanes_'+style).build(k, variant)
     elif role == 'bellows_foundry':
         import furnace_yards
         furnace_yards.build(k, style, role, variant)
