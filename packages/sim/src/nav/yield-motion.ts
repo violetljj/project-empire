@@ -114,20 +114,23 @@ export function yieldToTraffic(
     const threshold = 4 * walker.speed * length;
     if (v && 5 * (v.x * dx + v.y * dy) >= threshold &&
         5 * (walker.vx * dx + walker.vy * dy) >= threshold) continue;
-    const group = orders.get(walker.id)?.group;
+    const order = orders.get(walker.id);
+    const group = order?.group;
     const team = profiles.get(walker.id)!.team;
     const lookahead = 4 * walker.speed;
     for (const id of spatial.queryRadius(walker.x, walker.y, walker.radius + largest + lookahead)) {
       const parked = agents.get(id);
       if (!parked || parked.moving || !parked.speed || parked.layer !== walker.layer || velocities.has(id)) continue;
       const other = entities.get(id)!;
+      const teammate = group && group === orders.get(id)?.group;
       if (other.action !== 'idle' || other.targetEntityId !== undefined || unit.targetEntityId === id ||
           (unit.ownerId !== other.ownerId && (team === undefined || profiles.get(id)!.team !== team)) ||
-          (group && group === orders.get(id)?.group)) continue;
+          (teammate && !(nav.streetTraffic && order?.shared))) continue;
       const px = parked.x - walker.x, py = parked.y - walker.y;
       const along = px * dx + py * dy, cross = dx * py - dy * px;
       const clearance = walker.radius + parked.radius + 30;
-      if (along <= 0 || along >= sq || Math.abs(cross) >= clearance * length) continue;
+      const covers = teammate && (dx - px) ** 2 + (dy - py) ** 2 < clearance ** 2;
+      if (along <= 0 || (along >= sq && !covers) || Math.abs(cross) >= clearance * length) continue;
       const distanceSq = px * px + py * py;
       if (distanceSq > (clearance + lookahead) ** 2) continue;
       let r = requests.get(id);

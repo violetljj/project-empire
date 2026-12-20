@@ -340,6 +340,15 @@ impl ParkedArea<'_> {
                 });
             }
         }
+        // The broad search spans twelve tiles to find obstructions, not
+        // shortcuts via a distant crowd. Fall back to the local lattice.
+        if self.nav.street_traffic {
+            let pad = 2 * MILLI_TILE;
+            portals.retain(|p| {
+                (start.x.min(goal.x) - pad..=start.x.max(goal.x) + pad).contains(&p.x)
+                    && (start.y.min(goal.y) - pad..=start.y.max(goal.y) + pad).contains(&p.y)
+            });
+        }
         let mut nearest = |origin: &Vec2i| {
             portals.sort_by_key(|p| (sq(p.x - origin.x, p.y - origin.y), p.y, p.x));
             portals

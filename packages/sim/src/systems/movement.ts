@@ -158,6 +158,21 @@ export class MovementSystem {
   private readonly contactNeighbors = (id: number) => this.agents.get(id)?.contacts;
   private trafficQuery?: { grid: SpatialHashGrid; queryRadius(x: number, y: number, radius: number): number[] };
 
+  // Predict the new heading for reciprocal avoidance on the command tick.
+  // The solver still bounds the actual step against bodies and terrain.
+  redirectMarch(units: readonly SimEntity[], march: MarchPlanner): void {
+    for (const unit of units) {
+      const m = this.memory.get(unit.id)?.motion;
+      const order = march.orders.get(unit.id);
+      if (!m || !order || order.afterPassage || !unit.waypoints.length) continue;
+      const dx = order.goal.x - unit.x, dy = order.goal.y - unit.y;
+      if (dx * m.vx + dy * m.vy >= 0) continue;
+      const v = toward(unit, order.goal, distMilli(0, 0, m.vx, m.vy));
+      m.vx = v.x;
+      m.vy = v.y;
+    }
+  }
+
   previousVelocity(id: EntityId): Readonly<Pick<Motion, 'vx' | 'vy'>> | undefined {
     return this.memory.get(id)?.motion;
   }

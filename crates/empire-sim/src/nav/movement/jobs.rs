@@ -11,7 +11,7 @@ use crate::math::milli_to_tile;
 use crate::nav::clearance::tile_center;
 use crate::nav::work::sq;
 use crate::nav::{
-    DockOccupant, SiegeBerthRequest, SiegeBody, SpatialHashGrid, TravelProfile, WorkSite,
+    DockOccupant, MotionGrid, SiegeBerthRequest, SiegeBody, TravelProfile, WorkSite,
     building_strike_reach, frontage, hull_separation_radius, plan_route, siege_approach,
     standing_point, work_approach,
 };
@@ -113,7 +113,7 @@ pub(super) type Crews = BTreeMap<u32, Vec<u32>>;
 
 pub(super) fn work_path(
     world: &World,
-    spatial: &SpatialHashGrid,
+    spatial: &MotionGrid,
     crews: &Crews,
     e: &Entity,
     target: &Entity,
@@ -176,7 +176,7 @@ pub(super) fn work_path(
 
 pub(super) fn siege_path(
     world: &World,
-    spatial: &SpatialHashGrid,
+    spatial: &MotionGrid,
     crews: &Crews,
     e: &Entity,
     target: &Entity,
@@ -274,7 +274,7 @@ pub(super) fn siege_path(
 
 pub(super) fn job_path(
     world: &World,
-    spatial: &SpatialHashGrid,
+    spatial: &MotionGrid,
     crews: &Crews,
     e: &Entity,
     job: &Entity,

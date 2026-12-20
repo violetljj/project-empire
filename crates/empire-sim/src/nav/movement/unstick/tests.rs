@@ -241,7 +241,7 @@ fn a_missed_bend_needs_the_next_whole_leg_clear_and_is_not_an_arrival() {
         route.push(end.clone());
         w.entities.get_mut(id).unwrap().replace_waypoints(route);
         w.tick = elapsed;
-        super::super::finish(w, &mut movement.march, m, body, &movement.spatial.grid);
+        super::super::finish(w, &mut movement.march, m, body, &movement.spatial);
         let e = w.entities.get(id).unwrap();
         assert_eq!(e.waypoints.first(), Some(if turn { &end } else { &bend }));
         assert_eq!(e.waypoints.last(), Some(&end));

@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 
 use empire_contracts::generated::Vec2i;
 
-use super::SpatialHashGrid;
+use super::MotionGrid;
 
 pub use contact::{ContactSolver, resting_push};
 pub use orca::OrcaSolver;
@@ -49,7 +49,7 @@ pub struct AgentFrame {
     agents: Vec<OrcaAgent>,
     indices: Vec<Option<usize>>,
     sparse: BTreeMap<i32, usize>,
-    pub spatial: SpatialHashGrid,
+    pub spatial: MotionGrid,
     pub max_radius: i32,
     pub max_speed: i32,
 }
@@ -59,7 +59,7 @@ impl AgentFrame {
         self.agents.clear();
         self.indices.fill(None);
         self.sparse.clear();
-        self.spatial.begin_frame();
+        self.spatial.begin();
         self.max_radius = 0;
         self.max_speed = 0;
         for a in agents {
@@ -73,12 +73,12 @@ impl AgentFrame {
             } else {
                 self.sparse.insert(a.id, entry);
             }
-            self.spatial.insert_or_update(a.id, a.x, a.y);
+            self.spatial.record(a.id, a.x, a.y);
             self.max_radius = self.max_radius.max(a.radius);
             self.max_speed = self.max_speed.max(a.speed);
             self.agents.push(a);
         }
-        self.spatial.end_frame();
+        self.spatial.finish();
     }
 
     pub(super) fn rebuild_ordered(
@@ -95,17 +95,17 @@ impl AgentFrame {
             self.rebuild(agents);
             return;
         }
-        // Indices and membership are unchanged. Update only centers that moved.
+        // Indices are unchanged. Rebuild the cell runs only if a center crossed a cell.
+        self.spatial.begin();
         self.max_radius = 0;
         self.max_speed = 0;
         for (old, new) in self.agents.iter_mut().zip(agents) {
-            if old.x != new.x || old.y != new.y {
-                self.spatial.insert_or_update(new.id, new.x, new.y);
-            }
+            self.spatial.record(new.id, new.x, new.y);
             *old = new;
             self.max_radius = self.max_radius.max(new.radius);
             self.max_speed = self.max_speed.max(new.speed);
         }
+        self.spatial.finish();
     }
 
     pub fn get(&self, id: i32) -> Option<&OrcaAgent> {

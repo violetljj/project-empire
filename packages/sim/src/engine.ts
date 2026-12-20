@@ -195,7 +195,7 @@ export class SimEngine {
     this.entities = new EntityStore(registry);
     this.map = config.map;
     this.rng = new SeededRng(config.seed);
-    this.nav = new NavGrid(config.map);
+    this.nav = new NavGrid(config.map, config.ruleset);
     this.state = new EngineState(this.nav, registry, config);
 
     // Initialize players from declarative CivilizationDefs

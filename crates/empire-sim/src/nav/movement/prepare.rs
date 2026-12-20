@@ -10,7 +10,7 @@ use crate::engine::{Entity, World};
 use crate::math::milli_to_tile;
 use crate::nav::work::sq;
 use crate::nav::{
-    AIR, LAND, MarchPlanner, NavGrid, OrcaAgent, SpatialHashGrid, TravelProfile, clear_sweep,
+    AIR, LAND, MarchPlanner, MotionGrid, NavGrid, OrcaAgent, TravelProfile, clear_sweep,
     exit_point, hull_separation_radius,
 };
 use crate::rules::{ability_effects, edict_effects};
@@ -38,7 +38,7 @@ pub(super) fn prepare_body(
     world: &mut World,
     march: &mut MarchPlanner,
     m: &mut Motion,
-    spatial: &SpatialHashGrid,
+    spatial: &MotionGrid,
     crews: &Crews,
     id: u32,
 ) -> Option<AgentSetup> {
@@ -191,7 +191,7 @@ fn prepare_route(
     world: &mut World,
     march: &mut MarchPlanner,
     m: &mut Motion,
-    spatial: &SpatialHashGrid,
+    spatial: &MotionGrid,
     crews: &Crews,
     id: u32,
     p: TravelProfile<'_>,

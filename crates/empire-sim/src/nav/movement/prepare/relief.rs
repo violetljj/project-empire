@@ -1,9 +1,7 @@
 //! A foundation can be placed beneath several units. Its own solid part
 //! may be crossed on the way out; adjacent buildings remain solid. Do not
 //! assign the same nearest tile to everyone and wait for another map edit.
-use super::{
-    Entity, EntityKind, NavGrid, SpatialHashGrid, TravelProfile, Vec2i, World, position, sq,
-};
+use super::{Entity, EntityKind, MotionGrid, NavGrid, TravelProfile, Vec2i, World, position, sq};
 use crate::{
     engine::{Roster, plots},
     math::{MILLI_TILE, milli_to_tile},
@@ -122,7 +120,7 @@ fn misses(from: &Vec2i, to: &Vec2i, other: &Vec2i, gap: i32) -> bool {
 /// returns the current point: hold the exit intent until a side opens up.
 pub(super) fn exit(
     world: &World,
-    spatial: &SpatialHashGrid,
+    spatial: &MotionGrid,
     actor: &Entity,
     from: &Vec2i,
     p: TravelProfile<'_>,

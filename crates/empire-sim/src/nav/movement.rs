@@ -1,4 +1,5 @@
 mod command;
+mod crossing;
 mod deployment;
 mod finish;
 mod jobs;
@@ -21,7 +22,7 @@ use self::linked_routes::{RouteFollowers, refresh_targets};
 use self::prepare::{AgentSetup, prepare_body};
 use self::recovery::{ParkedRadii, Recovery};
 use self::resting::ContactActivity;
-use self::spatial::MovementSpace;
+pub use self::spatial::MotionGrid;
 use self::state::Motion;
 use crate::engine::{NavigationStage, Phase, TickStage, TickSystem, World};
 use crate::math::dist_milli;
@@ -39,7 +40,7 @@ pub struct MovementSystem {
     deployment: DeploymentPlanner,
     parked: ParkedPath,
     parked_radii: ParkedRadii,
-    spatial: MovementSpace,
+    spatial: MotionGrid,
     frame: AgentFrame,
     docking_frame: AgentFrame,
     movers: Vec<AgentSetup>,
@@ -155,7 +156,7 @@ impl MovementSystem {
                 world,
                 &mut self.march,
                 motion,
-                &self.spatial.grid,
+                &self.spatial,
                 &self.crews,
                 id,
             ) {
@@ -375,6 +376,7 @@ impl MovementSystem {
                         target_id: e.target_entity_id.map(|id| id as i32),
                         goal: e.waypoints.first(),
                         group: self.march.orders.get(&e.id).map(|o| o.group.id),
+                        shared: self.march.orders.get(&e.id).is_some_and(|o| o.shared),
                     })
                 },
                 &mut self.velocities,
@@ -418,7 +420,7 @@ impl MovementSystem {
                 }
             }
             if body.a.moving {
-                finish(world, &mut self.march, m, body, &self.spatial.grid);
+                finish(world, &mut self.march, m, body, &self.spatial);
             }
             if let Some(e) = world.entities.get_mut(id) {
                 e.previous_velocity = Some(m.velocity.clone());

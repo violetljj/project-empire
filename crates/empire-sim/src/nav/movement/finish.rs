@@ -7,7 +7,7 @@ use super::state::Motion;
 use crate::combat::update_after_movement;
 use crate::engine::World;
 use crate::math::{atan2_milli_deg, dist_milli, milli_to_tile};
-use crate::nav::{MarchPlanner, OrcaAgent, SpatialHashGrid, clear_sweep};
+use crate::nav::{MarchPlanner, MotionGrid, OrcaAgent, clear_sweep};
 
 pub(super) fn apply(world: &mut World, a: &OrcaAgent, v: &Vec2i) -> Vec<u32> {
     let Some(e) = world.entities.get_mut(a.id as u32) else {
@@ -37,7 +37,7 @@ pub(super) fn finish(
     march: &mut MarchPlanner,
     m: &mut Motion,
     body: &AgentSetup,
-    spatial: &SpatialHashGrid,
+    spatial: &MotionGrid,
 ) {
     let id = body.a.id as u32;
     let Some(e) = world.entities.get(id) else {

@@ -161,6 +161,16 @@ class ParkedSearch extends ParkedWorkspace {
       }
     }
     this.collectPortals();
+    // A local docking fix must not drag the walker back across a whole district.
+    if (nav.streetTraffic) {
+      const pad = 2 * MILLI_TILE;
+      let kept = 0;
+      for (const p of this.portals) {
+        if (p.x >= Math.min(start.x, goal.x) - pad && p.x <= Math.max(start.x, goal.x) + pad &&
+            p.y >= Math.min(start.y, goal.y) - pad && p.y <= Math.max(start.y, goal.y) + pad) this.portals[kept++] = p;
+      }
+      this.portals.length = kept;
+    }
     if (this.portals.length) {
       this.nearestPortals(start, profile, this.entrances);
       if (this.entrances.length) {

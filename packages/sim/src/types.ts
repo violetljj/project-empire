@@ -17,6 +17,7 @@ import type {
   ResourceBundle,
   ResourceType,
   RevealMode,
+  RulesetId,
   SimEvent,
   StartingResourcesMode,
   StrategicIntent,
@@ -306,6 +307,7 @@ export interface MatchPlayerConfig {
 }
 
 export interface SimInitConfig {
+  ruleset?: RulesetId;
   seed: number;
   map: MapDocument;
   players: MatchPlayerConfig[];

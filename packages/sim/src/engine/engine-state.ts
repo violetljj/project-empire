@@ -62,7 +62,7 @@ export class EngineState {
   readonly initSeed: number;
   readonly victoryMode: VictoryMode;
   readonly diplomacyLocked: boolean;
-  readonly replayRules: Pick<ReplayDocument, 'victoryMode' | 'maxPopulationCap' | 'diplomacyLocked' |
+  readonly replayRules: Pick<ReplayDocument, 'ruleset' | 'victoryMode' | 'maxPopulationCap' | 'diplomacyLocked' |
     'startingAge' | 'startingResourcesMode' | 'revealMode' | 'treatyMinutes' | 'seasonsEnabled'>;
   readonly seasons?: SeasonSystem;
   treatyRemainingTicks: number;
@@ -90,6 +90,7 @@ export class EngineState {
     this.victoryMode = config.victoryMode ?? 'standard';
     this.diplomacyLocked = config.diplomacyLocked ?? false;
     this.replayRules = {
+      ...(config.ruleset ? { ruleset: config.ruleset } : {}),
       victoryMode: config.victoryMode, maxPopulationCap: config.maxPopulationCap,
       diplomacyLocked: config.diplomacyLocked, startingAge: config.startingAge,
       startingResourcesMode: config.startingResourcesMode, revealMode: config.revealMode,

@@ -229,6 +229,7 @@ function executeImmediateCommand(engine: SimEngine, state: EngineState, cmd: Sim
         state.march.issue(units, cmd.target, formation, cmd.type === 'attack_move',
           player.team, e => engine.getDefForEntity(e), undefined,
           facing === undefined ? undefined : { facingMilliDeg: facing, lineEnd: cmd.lineEnd });
+        if (engine.nav.streetTraffic && units.length > 1) state.motion.redirectMarch(units, state.march);
       }
       break;
     }

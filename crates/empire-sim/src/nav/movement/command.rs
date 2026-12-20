@@ -6,7 +6,8 @@ use super::MovementSystem;
 use super::jobs::position;
 use crate::combat::move_herdables;
 use crate::engine::{Entity, World};
-use crate::nav::{MarchRequest, MarchUnit, line_facing};
+use crate::math::dist_milli;
+use crate::nav::{MarchRequest, MarchUnit, line_facing, toward};
 
 fn selected(world: &World, owner: i32, ids: &[u32]) -> Vec<MarchUnit> {
     ids.iter()
@@ -109,6 +110,7 @@ impl MovementSystem {
                         facing: None,
                         deployment: facing.map(|angle| (angle, line_end.clone())),
                     },
+                    true,
                 );
                 true
             }
@@ -154,7 +156,13 @@ impl MovementSystem {
         }
     }
 
-    fn issue(&mut self, world: &mut World, units: &[MarchUnit], request: MarchRequest) {
+    fn issue(
+        &mut self,
+        world: &mut World,
+        units: &[MarchUnit],
+        request: MarchRequest,
+        redirect: bool,
+    ) {
         let attack = request.attack_move;
         let formation = request.formation;
         let spacing = world
@@ -168,11 +176,29 @@ impl MovementSystem {
             e.formation = formation;
             e.gather_target_id = None;
             e.target_entity_id = None;
-            e.attack_move_target = attack.then_some(update.goal);
             e.action = Action::Moving;
             if let Some(route) = update.route {
+                // ORCA predicts each neighbour from its previous velocity. On a
+                // reversal that would make the whole group brake against itself.
+                // Rotate only the prediction, never the actual displacement.
+                if redirect
+                    && world.nav.street_traffic
+                    && units.len() > 1
+                    && !route.is_empty()
+                    && let Some(m) = self.memory.get_mut(&update.id)
+                {
+                    let v = &m.velocity;
+                    let goal = &update.goal;
+                    if i64::from(goal.x - e.x) * i64::from(v.x)
+                        + i64::from(goal.y - e.y) * i64::from(v.y)
+                        < 0
+                    {
+                        m.velocity = toward(&position(e), goal, dist_milli(0, 0, v.x, v.y) as i32);
+                    }
+                }
                 e.replace_waypoints(route);
             }
+            e.attack_move_target = attack.then_some(update.goal);
             self.refresh_hash(world, update.id);
         }
     }
@@ -250,6 +276,7 @@ impl MovementSystem {
                     facing,
                     deployment: None,
                 },
+                false,
             );
         }
     }

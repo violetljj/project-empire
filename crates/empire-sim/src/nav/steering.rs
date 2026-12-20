@@ -97,6 +97,7 @@ pub struct YieldBody<'a> {
     pub target_id: Option<i32>,
     pub goal: Option<&'a Vec2i>,
     pub group: Option<u64>,
+    pub shared: bool,
 }
 
 struct Request {
@@ -192,12 +193,13 @@ pub fn yield_to_traffic<'a>(
                 continue;
             }
             let Some(other) = body(id) else { continue };
+            let teammate = unit.group.is_some() && unit.group == other.group;
             if !other.idle
                 || other.target_id.is_some()
                 || unit.target_id == Some(id)
                 || unit.owner != other.owner
                     && (unit.profile.team.is_none() || unit.profile.team != other.profile.team)
-                || unit.group.is_some() && unit.group == other.group
+                || teammate && !(nav.street_traffic && unit.shared)
             {
                 continue;
             }
@@ -207,7 +209,10 @@ pub fn yield_to_traffic<'a>(
             );
             let (along, cross) = (px * dx + py * dy, dx * py - dy * px);
             let clearance = i64::from(walker.radius + parked.radius + 30);
-            if along <= 0 || along >= sq || cross.abs() >= clearance * length {
+            // A parked rank can cover the end of a short docking step even
+            // when its centre projects just past that waypoint.
+            let covers = teammate && (dx - px).pow(2) + (dy - py).pow(2) < clearance.pow(2);
+            if along <= 0 || along >= sq && !covers || cross.abs() >= clearance * length {
                 continue;
             }
             let distance_sq = px * px + py * py;

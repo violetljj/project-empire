@@ -42,9 +42,10 @@ pub struct NavGrid {
     pub revision: u32,
     pub water_frozen: bool,
     pub has_shallows: bool,
-    bridge_routes: bool,
-    // Physical reassembly is a desktop rule, not a change to legacy pathfinding.
+    /// Street manoeuvres alter authoritative velocities and paths. A legacy
+    /// match must retain its own rules even on a map with modern bridges.
     pub(super) street_traffic: bool,
+    bridge_routes: bool,
     native: Vec<i32>,
     masks: Vec<i32>,
     elevation: Vec<i32>,
@@ -101,10 +102,10 @@ impl NavGrid {
             width,
             height,
             revision: 0,
+            street_traffic: ruleset == Some(RulesetId::DesktopV1),
             water_frozen: false,
             has_shallows: native.contains(&SHALLOW),
             bridge_routes: map.bridges.is_some(),
-            street_traffic: ruleset == Some(RulesetId::DesktopV1),
             masks: native.clone(),
             native,
             elevation: map.elevation.clone(),

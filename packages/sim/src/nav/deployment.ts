@@ -3,6 +3,7 @@ import type { StateHasher } from '@empire/math';
 import type { SimEntity } from '../types.js';
 import type { ChokePassage } from './choke.js';
 import { clearShortcut, clearSweep } from './clearance.js';
+import { distribute } from './crossing.js';
 import { planRoute, type MarchOrder, type MarchPlanner } from './march.js';
 
 interface Context {
@@ -95,6 +96,15 @@ export class DeploymentPlanner {
     }
 
     for (const [group, members] of batches) {
+      if (ctx.march.nav.streetTraffic && !this.groups.has(group) && members.length >= 12 && members.every(m => !m.passage)) {
+        const incoming = distribute(ctx.march.nav, members.map(m => m.entity), ctx.march.orders, ctx.entities);
+        const peers = incoming && batches.get(incoming);
+        if (incoming && peers && this.groups.has(incoming) && peers.length >= 12 && peers.every(m => !m.passage)) {
+          distribute(ctx.march.nav, peers.map(m => m.entity), ctx.march.orders, ctx.entities, true);
+        }
+      }
+    }
+    for (const [group, members] of batches) {
       let state = this.groups.get(group);
       if (state === undefined) {
         state = deploymentFor(members);
@@ -137,9 +147,27 @@ export class DeploymentPlanner {
       if (arriving.entity.waypoints.length !== 1 ||
           !clearSweep(march.nav, arriving.entity, arriving.order.goal, arriving.order.profile)) continue;
       const available = free.filter(m => !state.claimed.has(m.order));
-      // Fill far radial shells first. A late unit then has no parked units
-      // between its entrance and a closer empty slot on the same ray.
-      available.sort((a, b) => distanceSq(b.order.goal, state.entry) - distanceSq(a.order.goal, state.entry)
+      // Translate the arriving unit's own exit by the mean final leg of
+      // unassigned members. Project one more entry-to-target vector ahead
+      // to fill deep rows first without sending both wings to the same corner.
+      let aim = state.entry;
+      if (march.nav.streetTraffic) {
+        let sx = 0, sy = 0;
+        for (const { entity, order, passage } of available) {
+          const exit = entity.waypoints.at(-2) ?? entity;
+          const x = passage ? (passage.axis === 'x' ? passage.exit : passage.middle) : exit.x;
+          const y = passage ? (passage.axis === 'y' ? passage.exit : passage.middle) : exit.y;
+          sx += order.goal.x - x;
+          sy += order.goal.y - y;
+        }
+        aim = {
+          x: arriving.entity.x + axisX + Math.trunc(sx / available.length),
+          y: arriving.entity.y + axisY + Math.trunc(sy / available.length),
+        };
+      }
+      // Legacy columns filled the farthest radial shell first.
+      const direction = march.nav.streetTraffic ? 1 : -1;
+      available.sort((a, b) => direction * (distanceSq(a.order.goal, aim) - distanceSq(b.order.goal, aim))
         || distanceSq(a.order.goal, arriving.entity) - distanceSq(b.order.goal, arriving.entity)
         || a.entity.id - b.entity.id);
       for (const donor of available) {

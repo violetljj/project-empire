@@ -96,6 +96,28 @@ impl DeploymentPlanner {
             }
         }
         self.groups.retain(|id, _| live_groups.contains(id));
+        // A newly ordered column also alerts the one already approaching.
+        // Do this before claiming berths; never turn back a unit in the door.
+        let eligible =
+            |members: &[Member]| members.len() >= 12 && members.iter().all(|m| m.future.is_none());
+        for (group, members) in &batches {
+            if world.nav.street_traffic
+                && !self.groups.contains_key(group)
+                && eligible(members)
+                && let Some(incoming) =
+                    super::crossing::distribute(world, march, members.iter().map(|m| m.id), false)
+                && self.groups.contains_key(&incoming)
+                && let Some(&peer) = indices.get(&incoming)
+                && eligible(&batches[peer].1)
+            {
+                super::crossing::distribute(
+                    world,
+                    march,
+                    batches[peer].1.iter().map(|m| m.id),
+                    true,
+                );
+            }
+        }
         for (group, members) in batches {
             let Some(deploy) = self
                 .groups
@@ -245,22 +267,52 @@ fn fill(world: &mut World, march: &mut MarchPlanner, pool: &[Member], state: &mu
             continue;
         }
         let serial = o.serial;
-        let mut donors: Vec<_> = free
-            .iter()
-            .copied()
-            .filter(|m| !state.claimed.contains(&m.order(march).serial))
-            .collect();
-        donors.sort_by_key(|m| {
-            let q = &m.order(march).goal;
-            (-sq(q, &state.entry), sq(q, &p), m.id)
-        });
-        for donor in donors {
+        // The mean remaining final leg maps this exit onto the open slots.
+        // Project one more entry-to-target vector ahead so the front ranks
+        // fill deep slots without taking the opposite wing's landing space.
+        let (mut sx, mut sy) = (0i64, 0i64);
+        let mut donors = Vec::with_capacity(free.len());
+        for &member in &free {
+            let order = member.order(march);
+            if state.claimed.contains(&order.serial) {
+                continue;
+            }
+            donors.push((member, order.goal.clone()));
+            if !world.nav.street_traffic {
+                continue;
+            }
+            let Some(body) = world.entities.get(member.id) else {
+                continue;
+            };
+            let exit = if let Some(gate) = member.future {
+                gate.axis.point(gate.exit, gate.middle)
+            } else {
+                let path = &body.waypoints;
+                path.len()
+                    .checked_sub(2)
+                    .map_or_else(|| position(body), |i| path[i].clone())
+            };
+            sx += i64::from(order.goal.x - exit.x);
+            sy += i64::from(order.goal.y - exit.y);
+        }
+        if world.nav.street_traffic {
+            // The unclaimed arriving member is itself always an eligible donor.
+            let n = donors.len() as i64;
+            let aim = Vec2i {
+                x: p.x + (ax + sx / n) as i32,
+                y: p.y + (ay + sy / n) as i32,
+            };
+            donors.sort_unstable_by_key(|(m, q)| (sq(q, &aim), sq(q, &p), m.id));
+        } else {
+            // Legacy columns filled the farthest radial shell first.
+            donors.sort_by_key(|(m, q)| (-sq(q, &state.entry), sq(q, &p), m.id));
+        }
+        for (donor, far) in donors {
             if arriving.id == donor.id && arriving.future == donor.future {
                 state.claimed.insert(serial);
                 break;
             }
             let d = donor.order(march);
-            let far = d.goal.clone();
             if !clear_shortcut(&world.nav, &p, &far, profile) {
                 continue;
             }

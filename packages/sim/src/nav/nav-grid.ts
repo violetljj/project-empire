@@ -1,4 +1,4 @@
-import { bridgeTileBounds, MILLI_TILE, PassabilityDomain, type EntityDef, type MapDocument, type TerrainType, type Vec2i } from '@empire/contracts';
+import { bridgeTileBounds, MILLI_TILE, PassabilityDomain, type EntityDef, type MapDocument, type RulesetId, type TerrainType, type Vec2i } from '@empire/contracts';
 import { clampInt, milliToTile, tileToMilliCenter } from '@empire/math';
 import { HpaPathfinder, CHUNK_SIZE } from './hpa-pathfinder.js';
 import { terrainPassability, winterCrossings } from './winter-crossings.js';
@@ -10,6 +10,7 @@ export class NavGrid {
   readonly height: number;
   readonly pathfinder: HpaPathfinder;
   readonly hasShallows: boolean;
+  readonly streetTraffic: boolean;
   revision = 0;
   waterFrozen = false;
 
@@ -38,7 +39,9 @@ export class NavGrid {
   private readonly chunkTerrain: Uint8Array;
   private readonly chunkBlocked: Uint16Array;
 
-  constructor(map: MapDocument) {
+  constructor(map: MapDocument, ruleset?: RulesetId) {
+    // Street manoeuvres change authoritative movement; unversioned replays are legacy.
+    this.streetTraffic = ruleset === 'desktop_v1';
     this.width = map.width;
     this.height = map.height;
     this.elevation = map.elevation;

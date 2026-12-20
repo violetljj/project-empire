@@ -233,7 +233,7 @@ pub(super) fn reached_slot(
     world: &World,
     e: &Entity,
     march: &MarchPlanner,
-    spatial: &crate::nav::SpatialHashGrid,
+    spatial: &crate::nav::MotionGrid,
     p: TravelProfile<'_>,
     state: &Motion,
     distance: i64,
