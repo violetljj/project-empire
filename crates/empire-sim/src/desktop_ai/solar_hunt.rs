@@ -289,11 +289,6 @@ impl Campaign {
                 return;
             }
         }
-        // A capture is not income until it reaches the altar. During the first
-        // rites, intercept along our own road instead of feeding isolated
-        // prisoners to the enemy. A quiet border must not freeze advancement.
-        let short_sortie =
-            altar.is_some() && view.age != AgeId::Imperial && view.tick < 7 * 60 * SIM_TPS;
         let center = medoid(&hunters);
         let captives: BTreeSet<_> = view
             .desktop_city
@@ -303,6 +298,14 @@ impl Campaign {
             .flat_map(|h| h.captives.iter().flatten())
             .map(|c| c.entity_id)
             .collect();
+        // A quiet border or a mounted raid may offer no eligible prey. Once
+        // a party can cover the return journey, look for the first captive
+        // on the far flank. Fall back to the short patrol while escorting.
+        let first_hunt = view.age == AgeId::Dark && captives.is_empty() && hunters.len() >= 3;
+        let short_sortie = altar.is_some()
+            && !first_hunt
+            && view.age != AgeId::Imperial
+            && view.tick < 7 * 60 * SIM_TPS;
         let target = view
             .visible_enemies
             .iter()
@@ -406,7 +409,7 @@ impl Campaign {
         }) {
             open_point(view, known)
         } else {
-            patrol(87)
+            patrol(if first_hunt { 95 } else { 87 })
         };
         let ids: Vec<_> = hunters
             .iter()

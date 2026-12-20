@@ -136,6 +136,59 @@ fn a_cart_intercept_and_quiet_post_survive_hunting_then_release_the_hunters() {
 }
 
 #[test]
+fn the_first_hunt_can_reach_beyond_the_local_patrol_only_with_a_free_party() {
+    let (mut view, [a, b, c], altar) = scene("capture", "eagle_scout", "sun_pyramid");
+    let shrine = view
+        .own_entities
+        .iter_mut()
+        .find(|e| e.id == altar)
+        .unwrap();
+    shrine.x = 2_500;
+    shrine.y = 2_500;
+    let mut prey = view
+        .own_entities
+        .iter()
+        .find(|e| e.id == a)
+        .unwrap()
+        .clone();
+    prey.id = 901;
+    prey.owner_id = 1;
+    prey.x = 21_500;
+    prey.y = 21_500;
+    view.visible_enemies = vec![prey];
+    let raid = |view: &PlayerView, reserved: BTreeSet<u32>| {
+        let mut commands = vec![];
+        Campaign::default().orders(view, &mut commands, &mut BTreeSet::new(), false, &reserved);
+        commands.into_iter().find_map(|order| match order {
+            SimCommand::AttackTarget {
+                entity_ids,
+                target_entity_id: 901,
+                ..
+            } => Some(entity_ids),
+            _ => None,
+        })
+    };
+    assert_eq!(raid(&view, BTreeSet::from([b])), None);
+    assert_eq!(raid(&view, BTreeSet::new()), Some(vec![a, b, c]));
+
+    let hud = view
+        .desktop_city
+        .as_mut()
+        .unwrap()
+        .mechanics
+        .as_mut()
+        .unwrap();
+    hud.captives = Some(vec![DesktopHudCaptive {
+        entity_id: 900,
+        former_owner_id: 1,
+        target_entity_id: None,
+        building_id: Some(altar),
+        status: DesktopHudCaptiveStatus::Held,
+    }]);
+    assert_eq!(raid(&view, BTreeSet::new()), None);
+}
+
+#[test]
 fn an_actual_captive_travels_but_its_screen_cannot_strip_the_flag() {
     let (mut view, [escort, flag, free], _) = scene("capture", "eagle_scout", "sun_pyramid");
     let hud = view

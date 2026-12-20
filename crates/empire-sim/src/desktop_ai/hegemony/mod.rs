@@ -168,7 +168,7 @@ pub(super) fn decide(
     policy.stalemate_ticks = policy.stalemate_ticks * profile.mobilize_percent / 100;
     policy.lead_permille += profile.hegemony_lead_delta;
     policy.war_lead_permille += profile.hegemony_lead_delta;
-    let mut intent = if profile.field_council
+    let mut intent = if profile.convene_council(view.tick, policy.mobilize_ticks)
         && !hegemony.conquest_only
         && view.military_delegated
         && view.hegemony_progress.is_some()

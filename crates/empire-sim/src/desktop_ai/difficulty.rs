@@ -7,8 +7,15 @@ use super::{diplomacy, economy, military};
 use crate::engine::PlayerView;
 
 #[derive(Clone, Copy)]
+enum FieldCouncil {
+    Off,
+    Opening,
+    Full,
+}
+
+#[derive(Clone, Copy)]
 pub(super) struct Profile {
-    pub field_council: bool,
+    field_council: FieldCouncil,
     pub economy_ticks: u32,
     pub military_ticks: u32,
     pub diplomacy_ticks: u32,
@@ -34,7 +41,7 @@ impl Profile {
 
         match level {
             Casual => Self {
-                field_council: false,
+                field_council: FieldCouncil::Off,
                 economy_ticks: 48,
                 military_ticks: 16,
                 diplomacy_ticks: 96,
@@ -54,7 +61,7 @@ impl Profile {
                 patrol_delay: None,
             },
             Standard => Self {
-                field_council: false,
+                field_council: FieldCouncil::Off,
                 economy_ticks: economy::DECISION_TICKS,
                 military_ticks: military::DECISION_TICKS,
                 diplomacy_ticks: diplomacy::DECISION_TICKS,
@@ -74,7 +81,7 @@ impl Profile {
                 patrol_delay: Some(90 * SIM_TPS),
             },
             Hard => Self {
-                field_council: false,
+                field_council: FieldCouncil::Opening,
                 economy_ticks: 16,
                 military_ticks: 4,
                 diplomacy_ticks: 48,
@@ -94,7 +101,7 @@ impl Profile {
                 patrol_delay: Some(30 * SIM_TPS),
             },
             Grandmaster => Self {
-                field_council: true,
+                field_council: FieldCouncil::Full,
                 economy_ticks: 12,
                 military_ticks: 4,
                 diplomacy_ticks: 32,
@@ -132,6 +139,16 @@ impl Profile {
 
     pub(super) fn protect_home(self, tick: u32) -> bool {
         tick < self.main_force_at
+    }
+
+    /// Hard coordinates its starting columns until normal mobilization.
+    /// Only Grandmaster keeps replanning the entire campaign after that.
+    pub(super) fn convene_council(self, tick: u32, mobilize_ticks: u32) -> bool {
+        match self.field_council {
+            FieldCouncil::Off => false,
+            FieldCouncil::Opening => tick < mobilize_ticks,
+            FieldCouncil::Full => true,
+        }
     }
 
     pub(super) fn patrol_active(self, view: &PlayerView) -> bool {
@@ -248,6 +265,14 @@ mod tests {
             );
             assert_eq!(profile.protect_home(12 * 60 * SIM_TPS - 1), grace);
             assert!(!profile.protect_home(12 * 60 * SIM_TPS));
+            assert_eq!(
+                profile.convene_council(999, 1000),
+                matches!(expected, AIDifficulty::Hard | AIDifficulty::Grandmaster)
+            );
+            assert_eq!(
+                profile.convene_council(1000, 1000),
+                expected == AIDifficulty::Grandmaster
+            );
         }
         seat.is_ai = false;
         assert!(!Profile::for_seat(std::slice::from_ref(&seat), 2).review_peace);
