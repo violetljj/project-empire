@@ -1,6 +1,6 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
-  "$comment": "Source SHA-256 a0079df44609d8712365f616eb8c7ab887fb7fcf415d0d98f6942c8275be9ffa",
+  "$comment": "Source SHA-256 d14a7d35f26f887010c2ef1c87921307ccdbdbf482299cef46f027110be230b7",
   "definitions": {
     "AgeId": {
       "type": "string",
@@ -10138,6 +10138,10 @@
             },
             "contested": {
               "type": "boolean"
+            },
+            "tradeGuarded": {
+              "type": "boolean",
+              "x-zod-optional": true
             }
           },
           "required": [

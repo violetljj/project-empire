@@ -75,7 +75,7 @@ fn draw(
             Claim::Open => (Silk::Open, 0.81),
             Claim::Held => {
                 let Some(dye) = owner.and_then(team) else { continue };
-                held_standard(dye, None)
+                held_standard(dye, report.and_then(|c| c.trade_guarded))
             }
             Claim::Advancing(id, progress) => {
                 let Some(dye) = team(id) else { continue };
@@ -123,7 +123,7 @@ mod tests {
         assert_eq!(state(true, None), None);
         assert_eq!(state(false, None), None);
         let mut report =
-            RegionViewCapture { player_id: None, progress_permille: 0, contested: false };
+            RegionViewCapture { player_id: None, progress_permille: 0, contested: false, trade_guarded: None };
         assert_eq!(state(false, Some(&report)), Some(Claim::Open));
         assert_eq!(state(true, Some(&report)), Some(Claim::Held));
         report.player_id = Some(2);

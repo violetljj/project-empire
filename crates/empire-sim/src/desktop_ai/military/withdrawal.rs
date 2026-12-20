@@ -298,6 +298,60 @@ mod tests {
     }
 
     #[test]
+    fn a_reformed_company_at_a_safe_flag_can_fight_again_without_visiting_its_exact_center() {
+        let (mut view, rules) = riders(false);
+        let flag = |id: &str, x, y, owner| RegionView {
+            id: id.into(),
+            name: id.into(),
+            capture_tile: Vec2i { x, y },
+            owner_player_id: owner,
+            controller_player_id: owner,
+            values: Vec::new(),
+            occupied_value_permille: None,
+            capture: None,
+        };
+        view.regions = Some(vec![
+            flag("home", 17, 15, Some(0)),
+            flag("front", 4, 3, None),
+        ]);
+        let group = &mut view.regiments[0];
+        group.center = Vec2i { x: 19008, y: 16775 };
+        group.stance = CombatStance::NoAttack;
+        group.state = RegimentState::Moving;
+        let key = group.id;
+        let mut ai = Controller::new(Personality {
+            guard_fraction_permille: 0,
+            ..Personality::default()
+        });
+        ai.assignments.insert(
+            key,
+            Assignment {
+                mission: Mission::Retreat(Vec2i { x: 17500, y: 15500 }),
+                last_order: 7744,
+                regroup: Some(Regroup {
+                    foe: 4890,
+                    until: 7744 + REGROUP,
+                }),
+            },
+        );
+        view.tick = 7744 + REGROUP - 1;
+        assert!(ai.decide(&view, &rules).commands.is_empty());
+        view.tick += 1;
+        let mut far = view.clone();
+        far.regiments[0].center.x += 6000;
+        assert!(ai.clone().decide(&far, &rules).commands.is_empty());
+        let commands = ai.decide(&view, &rules).commands;
+        assert!(commands.iter().any(|c| matches!(
+            c,
+            SimCommand::SetStance {
+                stance: CombatStance::Aggressive,
+                ..
+            }
+        )));
+        assert!(matches!(&ai.assignments[&key].mission, Mission::Capture(id, _) if id == "front"));
+    }
+
+    #[test]
     fn a_post_is_not_a_revolving_door_back_into_the_same_spears() {
         let (mut view, rules) = riders(true);
         view.tick = 80;

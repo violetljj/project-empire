@@ -260,6 +260,9 @@ export const RegionViewSchema = z.object({
     playerId: z.number().int().nonnegative().optional(),
     progressPermille: z.number().int().min(0).max(1000),
     contested: z.boolean(),
+    /** Only on this viewer's completed cross-region trade legs. False means
+     *  our realm lacks control or a stationary guard here. Never report through fog. */
+    tradeGuarded: z.boolean().optional(),
   }).optional(),
 });
 export type RegionView = z.infer<typeof RegionViewSchema>;

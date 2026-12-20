@@ -87,7 +87,8 @@ impl Posts {
             })
             .collect();
         // Bind units already sitting on pennants before a distant gap can
-        // borrow them. Resident flags win the tie.
+        // borrow them. A missing guard on the actual completed leg takes
+        // precedence over a flag that was only on the surveyed path.
         sites.sort_by_key(|region| {
             let marker = capture(region);
             let staffed = view.own_entities.iter().any(|actor| {
@@ -97,8 +98,10 @@ impl Posts {
                     && view.known_region_id_at(actor.x.div_euclid(1000), actor.y.div_euclid(1000))
                         == Some(region.id.as_str())
             });
+            let guarded = region.capture.as_ref().and_then(|c| c.trade_guarded);
             (
                 !staffed,
+                guarded != Some(false),
                 region.owner_player_id != Some(view.player_id),
                 &region.id,
             )

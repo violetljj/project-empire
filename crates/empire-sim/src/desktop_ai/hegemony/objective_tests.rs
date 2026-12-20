@@ -262,6 +262,9 @@ fn commercial_alarm_only_chases_live_trade_not_idle_carts_or_arbitrary_flags() {
     let frontier = &mut view.regions.as_mut().unwrap()[1];
     frontier.controller_player_id = Some(3);
     frontier.owner_player_id = Some(3);
+    if let Some(capture) = &mut frontier.capture {
+        capture.trade_guarded = Some(true); // Own route information, not the rival's.
+    }
     let mut cart = view.own_entities[0].clone();
     cart.id = 80000;
     cart.def_id = "trade_cart".into();

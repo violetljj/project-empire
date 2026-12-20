@@ -184,6 +184,7 @@ fn missing_intelligence_does_not_paint_a_neutral_or_contested_border() {
         player_id: None,
         progress_permille: 0,
         contested: true,
+        trade_guarded: None,
     });
     assert!(ink(Some(&report), true).unwrap().warning);
     assert!(!ink(Some(&report), false).unwrap().warning);

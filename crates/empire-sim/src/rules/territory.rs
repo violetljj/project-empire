@@ -16,7 +16,7 @@ use crate::{
 };
 
 use super::{
-    diplomacy::{has_truce, hostile},
+    diplomacy::{has_truce, hostile, sovereign},
     regional_terms::{RegionalTreaties, hash_offer},
     weariness::add_loss,
 };
@@ -364,6 +364,7 @@ impl Territory {
     pub(crate) fn views(&self, world: &World, viewer: i32) -> Vec<RegionView> {
         let data = &world.map.territory.as_ref().expect("territory map").regions;
         let fog = world.fog.grid(viewer);
+        let stops = self.trade_stops(world, viewer);
         self.regions
             .iter()
             .zip(data)
@@ -412,6 +413,9 @@ impl Territory {
                             / u64::from(self.config.capture_ticks))
                             as i32,
                         contested: region.contested,
+                        trade_guarded: stops.contains(&index).then(|| {
+                            region.guarding_realm(world) == Some(sovereign(world, viewer))
+                        }),
                     }),
                 })
             })

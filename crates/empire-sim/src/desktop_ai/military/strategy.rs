@@ -1,7 +1,9 @@
 use std::collections::BTreeSet;
 
 use empire_contracts::{
-    generated::{CombatStance, DiplomaticStance, EngagementVerdict, RegimentView, Vec2i},
+    generated::{
+        CombatStance, DiplomaticStance, EngagementVerdict, RegimentState, RegimentView, Vec2i,
+    },
     map::TerrainType,
 };
 use serde::{Deserialize, Serialize};
@@ -15,6 +17,8 @@ use super::{
 
 #[cfg(test)]
 mod tests;
+
+const POST_RADIUS: i64 = 4_000;
 
 #[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
 pub(super) enum Mission {
@@ -38,11 +42,22 @@ pub(super) fn choose(
 ) -> Option<Mission> {
     let view = battle.view;
     let previous = prior.map(|entry| &entry.mission);
-    if let Some(Mission::Retreat(target)) = previous
+    if let Some(assignment) = prior
+        && let Mission::Retreat(target) = &assignment.mission
         && !retreat_arrived(battle, &group.center, target)
         && battle.still_safe(&group.center, target)
     {
-        return Some(Mission::Retreat(target.clone()));
+        // A spread company can already guard the pennant while its centre
+        // never reaches the 1.8-tile point. Do not keep NoAttack forever
+        // after regrouping in a safe post with no pursuer in contact.
+        let reformed = matches!(group.state, RegimentState::Moving | RegimentState::Idle)
+            && assignment.regroup.is_none_or(|r| view.tick >= r.until)
+            && distance(&group.center, target) <= POST_RADIUS.pow(2)
+            && battle.districts.iter().any(|d| d.center == *target)
+            && immediate_enemy(battle, group, personality).is_none();
+        if !reformed {
+            return Some(Mission::Retreat(target.clone()));
+        }
     }
     let aggression = i64::from(personality.aggression_permille.min(1000));
     if let Some(enemy) = immediate_enemy(battle, group, personality) {
@@ -64,7 +79,7 @@ pub(super) fn choose(
             .and_then(|a| a.regroup)
             .is_some_and(|r| view.tick < r.until)
             && let Some(Mission::Retreat(at) | Mission::Hold(_, at)) = previous
-            && distance(&group.center, at) <= 4000_i64.pow(2)
+            && distance(&group.center, at) <= POST_RADIUS.pow(2)
             && battle.still_safe(&group.center, at)
             && let Some(post) = battle.districts.iter().find(|d| d.center == *at)
         {
@@ -293,7 +308,7 @@ pub(super) fn stationed(battle: &Battle, mission: &Mission, group: &RegimentView
                 })
         }
         Mission::Hold(_, target) | Mission::Capture(_, target) => {
-            distance(&group.center, target) <= 4000_i64.pow(2)
+            distance(&group.center, target) <= POST_RADIUS.pow(2)
         }
         _ => false,
     }

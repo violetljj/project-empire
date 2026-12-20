@@ -1042,6 +1042,8 @@ pub struct RegionViewCapture {
     #[serde(rename = "progressPermille")]
     pub progress_permille: i32,
     pub contested: bool,
+    #[serde(rename = "tradeGuarded", skip_serializing_if = "Option::is_none")]
+    pub trade_guarded: Option<bool>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

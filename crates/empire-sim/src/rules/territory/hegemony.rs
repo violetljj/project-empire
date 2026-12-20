@@ -2,7 +2,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use empire_contracts::generated::{
     EntityActionState, HegemonyProgress, HegemonyProgressDiplomacy, HegemonyProgressEconomy,
-    VictoryMode,
+    SIM_TPS, VictoryMode,
 };
 
 use crate::{engine::World, math::StateHasher};
@@ -87,6 +87,17 @@ struct SeatProgress {
     diplomatic_ticks: i32,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     receding: bool,
+    #[serde(default)]
+    queue_ticks: u32,
+}
+
+// Two carts sharing a pair of districts cannot double the value of the road.
+// Only a moving cart earns time. A cart yielding in traffic may keep time
+// already earned, provided its route, guards and next waypoint are intact.
+#[derive(Default)]
+struct Corridor {
+    working: i32,
+    staffed: i32,
 }
 
 impl SeatProgress {
@@ -137,23 +148,17 @@ impl Hegemony {
         world: &World,
         regions: &[Region],
         occupied_permille: i32,
-    ) -> BTreeMap<(i32, usize, usize), i32> {
+    ) -> BTreeMap<(i32, usize, usize), Corridor> {
         let guarded_regions: BTreeMap<_, _> = regions
             .iter()
             .enumerate()
             .filter_map(|(index, region)| {
-                let controller = sovereign(world, region.controller?);
-                let guarded = region.participants.iter().any(|&id| {
-                    world.entities.get(id).is_some_and(|e| {
-                        sovereign(world, e.owner_id) == controller
-                            && e.action != EntityActionState::Moving
-                    })
-                });
-                guarded.then_some(((controller, index), region.control_value(occupied_permille)))
+                let controller = region.guarding_realm(world)?;
+                Some(((controller, index), region.control_value(occupied_permille)))
             })
             .collect();
         let mut old_routes = std::mem::take(&mut self.routes);
-        let mut guarded_routes = BTreeMap::new();
+        let mut guarded_routes = BTreeMap::<_, Corridor>::new();
         for cart in world
             .entities
             .roster(crate::engine::Roster::Owned)
@@ -195,7 +200,7 @@ impl Hegemony {
             let realm = sovereign(world, cart.owner_id);
             // An assigned trade command alone cannot keep the clock running:
             // pathfinding can leave a Trading cart stationary before its next exchange.
-            if working && route.last_leg.len() >= 2 {
+            if (working || !cart.waypoints.is_empty()) && route.last_leg.len() >= 2 {
                 // A complete guarded route is worth its weakest stretch. Neither
                 // multiple occupied districts nor extra markets on the same
                 // pair of districts stack partial routes.
@@ -207,8 +212,11 @@ impl Hegemony {
                     .unwrap_or(0);
                 if weight > 0 {
                     let key = (cart.owner_id, home.min(remote), home.max(remote));
-                    let best = guarded_routes.entry(key).or_insert(0);
-                    *best = (*best).max(weight);
+                    let credit = guarded_routes.entry(key).or_default();
+                    credit.staffed = credit.staffed.max(weight);
+                    if working {
+                        credit.working = credit.working.max(weight);
+                    }
                 }
             }
             self.routes.insert(cart.id, route);
@@ -245,18 +253,33 @@ impl Hegemony {
                 continue;
             }
             let progress = self.seats.entry(seat).or_default();
-            let route_weight: i64 = guarded_routes
-                .range((seat, 0, 0)..=(seat, usize::MAX, usize::MAX))
-                .map(|(_, &weight)| i64::from(weight))
-                .sum();
-            progress.guarded_routes = (route_weight / 1000) as i32;
-            let economic_hold = economic
-                .filter(|target| {
-                    progress.guarded_routes >= target.min_guarded_trade_routes
-                        && wealth(world, seat) >= target.min_wealth
-                })
-                .map(|target| target.hold_ticks);
-            progress.economic_ticks = advance(progress.economic_ticks, economic_hold);
+            let (mut working, mut staffed) = (0_i64, 0_i64);
+            for (_, credit) in guarded_routes.range((seat, 0, 0)..=(seat, usize::MAX, usize::MAX)) {
+                working += i64::from(credit.working);
+                staffed += i64::from(credit.staffed);
+            }
+            progress.guarded_routes = (working / 1000) as i32;
+            // A one-tick stop at a busy delivery apron must not erase minutes
+            // of trade. Freeze (never award) up to one second of traffic.
+            // Losing stock, a guard, a cart or the route itself is not traffic.
+            let supplied = economic.filter(|e| {
+                staffed / 1000 >= i64::from(e.min_guarded_trade_routes)
+                    && wealth(world, seat) >= e.min_wealth
+            });
+            if let Some(goal) = supplied
+                && progress.guarded_routes >= goal.min_guarded_trade_routes
+            {
+                progress.economic_ticks = advance(progress.economic_ticks, Some(goal.hold_ticks));
+                progress.queue_ticks = 0;
+            } else if supplied.is_some()
+                && progress.economic_ticks > 0
+                && progress.queue_ticks < SIM_TPS
+            {
+                progress.queue_ticks += 1;
+            } else {
+                progress.queue_ticks = 0;
+                progress.economic_ticks = 0;
+            }
             let credit = controlled.get(&seat).copied().unwrap_or(0);
             let rival = leadership
                 .and_then(|_| {
@@ -312,7 +335,50 @@ impl Hegemony {
     }
 }
 
+impl Region {
+    // A moving unit on the same tile is not a guard. Use precisely the
+    // same test for the victory clock and the player's visible pennants.
+    pub(super) fn guarding_realm(&self, world: &World) -> Option<i32> {
+        let realm = sovereign(world, self.controller?);
+        self.participants
+            .iter()
+            .any(|&id| {
+                world.entities.get(id).is_some_and(|e| {
+                    sovereign(world, e.owner_id) == realm && e.action != EntityActionState::Moving
+                })
+            })
+            .then_some(realm)
+    }
+}
+
 impl Territory {
+    /// Only a cart's completed leg establishes a route. Never derive a
+    /// player's supply line from an enemy's or even an ally's carts.
+    pub(super) fn trade_stops(&self, world: &World, viewer: i32) -> BTreeSet<usize> {
+        if viewer < 0
+            || self
+                .config
+                .hegemony
+                .as_ref()
+                .and_then(|h| h.economy.as_ref())
+                .is_none()
+        {
+            return BTreeSet::new();
+        }
+        self.hegemony
+            .routes
+            .iter()
+            .filter(|(id, route)| {
+                route.last_leg.len() >= 2
+                    && world
+                        .entities
+                        .get(**id)
+                        .is_some_and(|cart| cart.owner_id == viewer)
+            })
+            .flat_map(|(_, route)| route.last_leg.iter().copied())
+            .collect()
+    }
+
     pub(super) fn step_hegemony(&mut self, world: &mut World) {
         if let Some((seat, reason)) = self.hegemony.step(
             world,
@@ -456,6 +522,10 @@ impl Hegemony {
             hash.write_int(progress.diplomatic_ticks);
             if progress.receding {
                 hash.write_string("receding_claim");
+            }
+            if progress.queue_ticks != 0 {
+                hash.write_string("guarded_trade_queue");
+                hash.write_int(progress.queue_ticks as i32);
             }
         }
     }

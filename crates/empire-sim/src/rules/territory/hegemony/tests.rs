@@ -205,3 +205,106 @@ fn audit_i_p1_19_same_occupied_corridor_is_not_two_half_routes() {
     first.x -= 100;
     assert_eq!(fixture.step(), (0, 0));
 }
+
+fn queued() -> Fixture {
+    let mut fixture = Fixture::working_route();
+    let cart = fixture
+        .engine
+        .world_mut()
+        .entities
+        .get_mut(fixture.cart)
+        .unwrap();
+    cart.replace_waypoints(vec![empire_contracts::generated::Vec2i {
+        x: 3500,
+        y: 3500,
+    }]);
+    fixture
+}
+
+#[test]
+fn guarded_queue_freezes_without_earning_time_and_expires() {
+    let mut f = queued();
+    for _ in 0..SIM_TPS {
+        assert_eq!(f.step(), (0, 1));
+    }
+    let bytes = serde_json::to_vec(&f.ledger).unwrap();
+    f.ledger = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(f.step(), (0, 0));
+    f.engine.world_mut().entities.get_mut(f.cart).unwrap().x -= 100;
+    assert_eq!(f.step(), (1, 1));
+    assert_eq!(f.step(), (0, 1));
+    f.engine.world_mut().entities.get_mut(f.cart).unwrap().x -= 100;
+    assert_eq!(f.step(), (1, 2));
+}
+
+#[test]
+fn only_traffic_can_pause_a_live_economic_clock() {
+    for disruption in 0..4 {
+        let mut f = queued();
+        assert_eq!(f.step(), (0, 1));
+        let world = f.engine.world_mut();
+        match disruption {
+            0 => f.regions[1].participants.clear(),
+            1 => world.players.get_mut(&0).unwrap().resources.gold = 0,
+            2 => {
+                world.kill_entity(f.cart);
+            }
+            _ => world
+                .entities
+                .get_mut(f.cart)
+                .unwrap()
+                .replace_waypoints(Vec::new()),
+        }
+        assert_eq!(f.step(), (0, 0));
+    }
+}
+
+#[test]
+fn a_visible_trade_gap_is_private_and_disappears_in_fog() {
+    use crate::rules::fog::{FogOfWar, SightSeat};
+    use empire_contracts::generated::RevealMode;
+
+    let mut f = Fixture::working_route();
+    let world = f.engine.world_mut();
+    let mut territory = world.territory.take().unwrap();
+    territory.regions = f.regions;
+    territory.hegemony = f.ledger;
+    territory.config.hegemony = Some(HegemonyThresholds {
+        economy: Some(EconomicThreshold {
+            min_guarded_trade_routes: 1,
+            min_wealth: 14000,
+            hold_ticks: 2400,
+        }),
+        min_region_permille: None,
+        diplomatic_hold_ticks: None,
+        diplomatic_lead_decay: None,
+        diplomatic_council_tick: None,
+    });
+    let seats = [0, 1].map(|id| SightSeat {
+        id,
+        team: id,
+        defeated: false,
+        mutual_allies: Vec::new(),
+    });
+    world.fog = FogOfWar::new(world.map.width, world.map.height, RevealMode::Visible);
+    world.fog.update(&seats, &[]);
+    territory.observe(world);
+    let read = |t: &Territory, w: &World, viewer| {
+        t.views(w, viewer)
+            .into_iter()
+            .map(|r| r.capture.and_then(|c| c.trade_guarded))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(read(&territory, world, 0), [Some(true), Some(true)]);
+    assert_eq!(read(&territory, world, 1), [None, None]);
+    let guard = territory.regions[0].participants[0];
+    world.entities.get_mut(guard).unwrap().action = EntityActionState::Moving;
+    assert_eq!(read(&territory, world, 0), [Some(false), Some(true)]);
+    world.entities.get_mut(guard).unwrap().action = EntityActionState::Idle;
+    assert_eq!(read(&territory, world, 0), [Some(true), Some(true)]);
+    territory.regions[0].controller = None;
+    assert_eq!(read(&territory, world, 0), [Some(false), Some(true)]);
+    world.fog = FogOfWar::new(world.map.width, world.map.height, RevealMode::Explored);
+    world.fog.update(&seats, &[]);
+    assert_eq!(read(&territory, world, 0), [None, None]);
+}
