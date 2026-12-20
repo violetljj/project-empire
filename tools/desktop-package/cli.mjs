@@ -15,17 +15,35 @@ const same = (a, b) => a.toLowerCase() === b.toLowerCase();
 async function main() {
   const { values } = parseArgs({ options: {
     'build-checkout': { type: 'string' }, 'out-dir': { type: 'string' },
+    bc: { type: 'boolean' }, 'assets-dir': { type: 'string' },
     check: { type: 'boolean' }, help: { type: 'boolean', short: 'h' },
   } });
   if (values.help) {
-    console.log('pnpm desktop:package [--check | --out-dir <new-directory>] [--build-checkout <checkout>]\n--check checks the complete runtime inventory without compiling or writing an archive.\n--out-dir reserves a new directory instead of replacing the default ZIP.\nBuild the Windows x64 release in an exclusive job and archive this checkout’s desktop assets.');
+    console.log('pnpm desktop:package [--bc] [--check | --out-dir <new-directory> | --assets-dir <new-directory>] [--build-checkout <checkout>]\n--check checks the complete runtime inventory without compiling or writing an archive.\n--out-dir reserves a new directory instead of replacing the default ZIP.\n--bc writes a distinct -bc ZIP requiring BC7 hardware. Default: universal PNG fallback.\n--bc --assets-dir prepares only the BC runtime files for BEVY_ASSET_ROOT (no Cargo or ZIP).\nBuild the Windows x64 release in an exclusive job and archive this checkout’s desktop assets.');
     return 0;
   }
   if (process.platform !== 'win32') throw new Error('The desktop release needs Windows x64.');
+  const profile = values.bc ? ['--bc'] : [];
+  const python = ['-B', join(dirname(entry), 'package.py'), ...profile];
+  const options = { cwd: source, windowsHide: true, stdio: 'inherit', env: { ...process.env, PYTHONUTF8: '1' } };
+  if (values['assets-dir'] !== undefined) {
+    if (!values.bc || values.check || values['out-dir'] !== undefined || values['build-checkout'] !== undefined) {
+      throw new Error('--assets-dir requires --bc and no other options.');
+    }
+    const folder = resolve(values['assets-dir']);
+    if (existsSync(folder)) throw new Error('--assets-dir must be a new directory.');
+    if (!inheritedLease()) {
+      return queueJob('BC runtime assets', [process.execPath, entry, '--bc', '--assets-dir', folder],
+        { cwd: source, resource: 'light', outputs: [folder] });
+    }
+    await requireLease();
+    const result = spawnSync('python.exe', [...python, '--assets-dir', source, folder], options);
+    if (result.error) throw result.error;
+    return result.status ?? 1;
+  }
   if (values.check) {
     if (values['out-dir'] !== undefined) throw new Error('--check does not create an --out-dir.');
-    const result = spawnSync('python.exe', ['-B', join(dirname(entry), 'package.py'), '--check', source],
-      { cwd: source, windowsHide: true, stdio: 'inherit', env: { ...process.env, PYTHONUTF8: '1' } });
+    const result = spawnSync('python.exe', [...python, '--check', source], options);
     if (result.error) throw result.error;
     return result.status ?? 1;
   }
@@ -37,7 +55,7 @@ async function main() {
     throw new Error('--build-checkout must be the root of another worktree of the same repository.');
   }
   if (!inheritedLease()) {
-    return queueJob('desktop portable release', [process.execPath, entry, '--build-checkout', build,
+    return queueJob('desktop portable release', [process.execPath, entry, ...profile, '--build-checkout', build,
       ...(output.length ? ['--out-dir', ...output] : [])], { cwd: source, exclusive: true });
   }
   // A nested shared lease cannot upgrade in place or wait on itself.
@@ -47,9 +65,7 @@ async function main() {
     throw new Error('The build checkout has a different lab.rs; its asset_root would not represent this delivery.');
   }
   const target = join(dirname(common), 'target');
-  const child = spawnSync('python.exe', ['-B', join(dirname(entry), 'package.py'), source, build, target, ...output], {
-    cwd: source, windowsHide: true, stdio: 'inherit', env: { ...process.env, PYTHONUTF8: '1' },
-  });
+  const child = spawnSync('python.exe', [...python, source, build, target, ...output], options);
   if (child.error) throw child.error;
   return child.status ?? 1;
 }

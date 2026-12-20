@@ -402,7 +402,7 @@ def archive(destination, files, *, fresh=False):
         candidate.unlink(missing_ok=True)
 
 
-def main(root, build, target, output=None):
+def main(root, build, target, output=None, *, bc=False):
     version = json_data(root / "package.json")["version"]
     if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+(?:[-+][a-zA-Z0-9.+-]+)?", version):
         raise ValueError(f"Invalid package version: {version}")
@@ -414,8 +414,12 @@ def main(root, build, target, output=None):
     work = root / "tmp/task-286"
     work.mkdir(parents=True, exist_ok=True)
     scratch = Path(mkdtemp(dir=work, prefix="portable-"))
-    destination = (output or root / "dist/desktop") / f"ProjectEmpire-{version}-win64.zip"
+    suffix = "-bc" if bc else ""
+    destination = (output or root / "dist/desktop") / f"ProjectEmpire-{version}-win64{suffix}.zip"
     try:
+        if bc:
+            from compact import prepare
+            files = prepare(files, png_signature, scratch / "bc")
         if output is not None:
             (scratch / "fresh-output").touch()
         manifest = {name: str(path) for name, path in files.items()}
@@ -441,8 +445,16 @@ def main(root, build, target, output=None):
 
 
 if __name__ == "__main__":
-    if sys.argv[1] == "--check":
+    bc = sys.argv[1] == "--bc"
+    if bc:
+        from compact import prepare
+        sys.argv.pop(1)
+    if bc and sys.argv[1] == "--assets-dir":
+        prepare(inputs(Path(sys.argv[2]).resolve(strict=True)), png_signature, Path(sys.argv[3]), deploy=True)
+    elif sys.argv[1] == "--check":
         verified = inputs(Path(sys.argv[2]).resolve(strict=True))
+        if bc:
+            prepare(verified, png_signature)
         print(f"[desktop-package] Verified {len(verified):,} runtime files; no Cargo or ZIP")
     elif sys.argv[1] == "--archive":
         scratch, destination = map(Path, sys.argv[2:])
@@ -451,4 +463,4 @@ if __name__ == "__main__":
                 fresh=(scratch / "fresh-output").exists())
     else:
         root, build, target, *output = map(Path, sys.argv[1:])
-        main(root.resolve(strict=True), build.resolve(strict=True), target.resolve(), *output)
+        main(root.resolve(strict=True), build.resolve(strict=True), target.resolve(), *output, bc=bc)
