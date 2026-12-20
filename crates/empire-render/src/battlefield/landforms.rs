@@ -1,10 +1,11 @@
 //! Shared fields for the landscape painter. Computed once per map, from
 //! public ground alone. No gameplay paths, unit positions or fog history.
-//! Three sheets share one sampled texture slot (also on 16-slot adapters).
+//! Four sheets share one sampled texture slot (also on 16-slot adapters).
 use bevy::prelude::*;
 use bevy::render::render_resource::Extent3d;
 use empire_contracts::map::{MapDocument, TerrainType};
 
+pub(super) mod composition;
 mod roads;
 
 // Odd: texel centres on the original tile centres remain exact samples.
@@ -14,19 +15,21 @@ const LIMIT: f32 = 20.;
 pub(super) fn engrave(map: &MapDocument, surface: &[u8]) -> (Extent3d, Vec<u8>) {
     let (w, h) = (map.width as usize, map.height as usize);
     let sheet = w * h * SCALE * SCALE * 4;
-    let mut data = vec![0u8; sheet * 3];
+    let mut data = vec![0u8; sheet * 4];
     let (albedo, guides) = data.split_at_mut(sheet);
-    let (relief, routes) = guides.split_at_mut(sheet);
+    let (relief, rest) = guides.split_at_mut(sheet);
+    let (routes, palette) = rest.split_at_mut(sheet);
     let trail = roads::floodplain(map, surface);
     let surface = trail.as_deref().unwrap_or(surface);
     enlarge(w, h, surface, albedo);
     enlarge(w, h, &drainage(map, surface), relief);
     roads::draw(map, surface, routes);
+    composition::compose(map, relief, palette);
     (
         Extent3d {
             width: (w * SCALE) as u32,
             height: (h * SCALE) as u32,
-            depth_or_array_layers: 3,
+            depth_or_array_layers: 4,
         },
         data,
     )

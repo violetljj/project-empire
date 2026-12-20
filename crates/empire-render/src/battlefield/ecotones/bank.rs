@@ -6,6 +6,8 @@ use empire_contracts::map::{MapDocument, TerrainType};
 use super::super::{ground_height, is_water};
 use super::{Form, Patch, Stream};
 
+mod windrows;
+
 const LIMIT: usize = 640;
 const CLEARING: i32 = 4;
 
@@ -362,6 +364,7 @@ pub(super) fn survey(map: &MapDocument, props: impl Iterator<Item = Vec2>) -> Ve
         }
         rows.truncate(LIMIT / 2);
     }
+    windrows::plant(&mut ground, &mut rows);
     for (rank, p) in sites {
         if rows.len() == LIMIT {
             break;

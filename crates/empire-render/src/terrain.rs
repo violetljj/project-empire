@@ -224,9 +224,9 @@ fn spawn_ground(
     // Do not request every terrain set (or even the temperate one) while
     // the battlefield is still assembling. Studio planes get a dummy array.
     let blank = Image::new(
-        Extent3d { width: 1, height: 1, depth_or_array_layers: 3 },
+        Extent3d { width: 1, height: 1, depth_or_array_layers: 4 },
         TextureDimension::D2,
-        vec![0; 12],
+        vec![0; 16],
         TextureFormat::Rgba8Unorm,
         RenderAssetUsages::RENDER_WORLD,
     );

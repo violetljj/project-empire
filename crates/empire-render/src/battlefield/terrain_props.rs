@@ -16,6 +16,7 @@ use super::{BattlefieldSurface, ELEVATION_STEP, ground_height, is_water, tile_he
 use crate::wind::Sway;
 
 mod fringe;
+mod massif;
 mod strata;
 pub(super) use strata::weather;
 
@@ -211,7 +212,7 @@ impl<'a> Ground<'a> {
     /// of its drops.
     /// A true cliff (a drop of two levels or more) that runs on along its face gets a full-height wall. Walkable slopes and lone steep steps get
     /// only low ledges breaking through the ground, so the way up still reads as a way up.
-    fn cliffs(&mut self) {
+    fn cliffs(&mut self, sculpted: &[bool]) {
         let field = self.field;
         let elevation = &field.document.elevation;
         let (w, h) = (self.w, self.h);
@@ -234,6 +235,9 @@ impl<'a> Ground<'a> {
         let wall = |x: i32, y: i32| fall(x, y).1 >= 2;
         for y in 0..h {
             for x in 0..w {
+                if sculpted[(y * w + x) as usize] {
+                    continue;
+                }
                 let (sum, most) = fall(x, y);
                 let Some(dir) = sum.try_normalize() else { continue };
                 let i = (y * w + x) as usize;
@@ -386,7 +390,8 @@ pub(super) fn spawn(commands: &mut Commands, field: &BattlefieldMap, assets: &As
     }
     if authored {
         if !field.cliffs.is_empty() {
-            ground.cliffs();
+            let sculpted = massif::spawn(commands, &ground);
+            ground.cliffs(&sculpted);
         }
         ground.understory(biome == "blackwood_pass");
     }

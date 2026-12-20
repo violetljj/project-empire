@@ -266,6 +266,10 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> GroundOu
         let track = textureSampleLevel(splat_map, splat_sampler, detail_uv, 2, 0.0);
         land = province(in.world_position.xyz, terrain.landscape.xyz, drainage,
             vec4<f32>(macro_mask, streak, tuft, rough_edge));
+        // Broad landforms are painted once at map load. Keep the scanned
+        // ground's close grain and let streets, rock and water win as usual.
+        let wash = textureSampleLevel(splat_map, splat_sampler, (ground + jitter * 0.44) / terrain.map.xy, 3, 0.0);
+        land.turf = mix(land.turf, wash.rgb * 1.6, wash.a);
         way = carriage(track, splat.r, vec3<f32>(tuft, rough_edge, streak));
         // Steep banks and cliffs are rock whatever the surface type says.
         scarp = 1.0 - smoothstep(0.78, 0.92, geo_n.y);
