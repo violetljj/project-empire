@@ -564,6 +564,10 @@ fn sync_actors(
                 }
                 commands.entity(entity).remove::<ActorMark>().insert(Corpse { since: now_s });
             }
+            // Keep the last dressed mesh only until ruin::gather has sampled it this frame.
+            Ok((_, mark, ..)) if mark.building && current.building_losses.iter().any(|loss| loss.id == id) => {
+                commands.entity(entity).insert(crate::ruin::StruckDown);
+            }
             Ok((_, mark, pose, ..)) if !mark.building && !mark.unit => {
                 changes.write(ResourceChange(pose.translation.xz(), mark.radius));
                 commands.entity(entity).despawn();

@@ -44,7 +44,7 @@ const REACH: f32 = 10.5;
 #[derive(Component, Clone)]
 pub(crate) struct Plot {
     id: u32,
-    owner: i32,
+    pub(crate) owner: i32,
     role: String,
     pub(crate) ward: bool,
     paving: Paving,

@@ -35,6 +35,7 @@ mod plumes;
 mod quality;
 mod regions;
 mod regiments;
+mod ruin;
 mod slice;
 mod state_models;
 mod traffic;
@@ -53,6 +54,7 @@ impl Plugin for RenderPlugin {
         app.add_plugins((wind::WindPlugin, regions::RegionsPlugin, estates::EstatesPlugin, wards::WardsPlugin, mechanic_marks::MechanicMarksPlugin, quality::QualityPlugin));
         app.add_plugins((architecture::ArchitecturePlugin, life::LifePlugin));
         grove::install(app);
+        ruin::install(app);
         if let Some(render_app) = app.get_sub_app_mut(RenderApp) {
             render_app.add_systems(
                 Render,

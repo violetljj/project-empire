@@ -16,7 +16,7 @@ use super::fog_material::{FogExtension, FoggedMaterial, SiteMaterial};
 pub(super) mod impact;
 mod clearance;
 mod scaffold;
-use scaffold::Lift;
+use scaffold::{Lift, rig};
 
 /// Shared meshes and materials for scaffolds, foundations and carried loads.
 #[derive(Resource)]
@@ -51,6 +51,7 @@ pub(super) struct Construction {
     pub shown: f32,
     clearance: clearance::Clearance,
     scaffold: Option<(Entity, Lift)>,
+    rig: rig::Joinery,
     /// (shared material, this site's cut copy)
     copies: Vec<(Handle<FoggedMaterial>, Handle<SiteMaterial>)>,
     cut: f32,
@@ -61,7 +62,7 @@ impl Construction {
         Self {
             permille, shown: permille as f32 / 1000.0,
             clearance: clearance::Clearance::new(permille),
-            scaffold: None, copies: Vec::new(), cut: f32::NAN,
+            scaffold: None, rig: default(), copies: Vec::new(), cut: f32::NAN,
         }
     }
 }
@@ -104,13 +105,18 @@ pub(super) fn measure_buildings(
     }
 }
 
+type Site = (
+    Entity, &'static BuildingModel, &'static mut Construction, &'static Transform, &'static Plot,
+    Option<&'static crate::houses::HouseLook>,
+);
+
 /// Build each site up to its progress, and put up or take down its scaffold.
 #[allow(clippy::too_many_arguments)] // each argument is a distinct store the site touches once
 pub(super) fn raise_buildings(
     mut commands: Commands,
     kit: Option<Res<FeedbackKit>>,
     time: Res<Time>,
-    mut sites: Query<(Entity, &BuildingModel, &mut Construction, &Transform, &Plot)>,
+    mut sites: Query<Site>,
     actors: Query<(Entity, &ActorMark, &Transform)>,
     children: Query<&Children>,
     worn: Query<&MeshMaterial3d<FoggedMaterial>>,
@@ -119,13 +125,14 @@ pub(super) fn raise_buildings(
     mut cut_materials: ResMut<Assets<SiteMaterial>>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut frames: Local<std::collections::BTreeMap<Lift, Handle<Mesh>>>,
+    mut parts: Local<rig::Parts>,
 ) {
     let Some(kit) = kit else { return };
     let k = 1.0 - (-6.0 * time.delta_secs()).exp();
     // Actor and building roots are in world space. Their local transforms are
     // current immediately after sync_actors; GlobalTransform is one frame late.
     let survey = std::cell::OnceCell::new();
-    for (root, building, mut site, at, plot) in &mut sites {
+    for (root, building, mut site, at, plot, house) in &mut sites {
         let height = building.height.unwrap_or_else(|| estimated_height(building.half));
         let target = site.permille as f32 / 1000.0;
         let local = if plot.court() { plot.half } else { Vec2::splat(building.half) };
@@ -194,27 +201,29 @@ pub(super) fn raise_buildings(
         if waiting {
             continue;
         }
-        // Leave the continuously rising masonry to the cut above. Scaffold work occurs
-        // only when another lift is needed, including the reverse order for packing camps.
+        // Change the standing scaffold only at lifts. The crane, raising frames and roof
+        // timbers are children of this same staging; they leave with it on completion.
         let Some(measured) = building.height else { continue };
-        let lift = Lift::at(building.half, measured, site.shown, plot);
-        if site.scaffold.is_some_and(|(_, previous)| previous == lift) {
-            continue;
-        }
-        let frame = frames.entry(lift).or_insert_with(|| meshes.add(lift.mesh()));
+        let style = house.map(|h| h.style.as_str());
+        let lift = Lift::at(building.half, measured, site.shown, plot).for_home(style);
+        let mut frame = || Mesh3d(frames.entry(lift).or_insert_with(|| meshes.add(lift.mesh())).clone());
         let entity = match site.scaffold {
-            Some((id, _)) => {
-                commands.entity(id).insert(Mesh3d(frame.clone()));
+            Some((id, previous)) => {
+                if previous != lift {
+                    commands.entity(id).insert(frame());
+                }
                 id
             }
             None => commands.spawn((
-                Mesh3d(frame.clone()),
+                frame(),
                 MeshMaterial3d(kit.scaffold.clone()),
                 Transform::from_scale(Vec3::new(local.x / building.half, 1., local.y / building.half)),
                 ChildOf(root),
             )).id(),
         };
         site.scaffold = Some((entity, lift));
+        let stage = rig::Stage::new(lift, measured, site.shown, plot);
+        site.rig.set(stage, entity, &mut commands, &mut meshes, &kit.scaffold, &mut parts);
     }
 }
 

@@ -24,7 +24,8 @@ struct FogParams {
     // xy map size, z water 1 / streets -1 / borders 2, w harvest or contested dash (-1 on the studio plate)
     map: vec4<f32>,
     // a building under construction: x the height reached (world y), y 1 to cut above it, z its base
-    // or, if w < 0, the selected unit centre in xyz and negative opening radius in w
+    // or, if w < 0, the selected unit centre in xyz and negative opening radius in w.
+    // w > 2: damaged bay in xyz, severity w - 2, map.z ember strength, map.w radius.
     cut: vec4<f32>,
 }
 
@@ -86,7 +87,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
 @if(EMPIRE_LEAVES)
     let building = false;
 @else
-    let building = !tree && fog.cut.y > 0.5;
+    let building = fog.cut.w == 0.0 && fog.cut.y > 0.5;
     // A cut through the model exposes the undersides of stored goods and
     // floors. Keep wall interiors, but not those opaque caps above the soil.
     if building && (in.world_position.y > fog.cut.x || (!is_front && in.world_normal.y < -0.65)) {
@@ -257,6 +258,31 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
             * lights.ambient_color.rgb * view.exposure;
     }
     // Keep bounced skylight on timber, even where the baked crevice map and SSAO overlap.
+@if(!EMPIRE_LEAVES)
+    if fog.cut.w > 2.0 {
+        // A rough-edged burn through the eaves, with hairline fractures below.
+        // Project in the plane of the visible wall, not in screen coordinates.
+        let wear = fog.cut.w - 2.0;
+        let delta = (in.world_position.xyz - fog.cut.xyz) / max(fog.map.w, 0.58);
+        let wall = vec2<f32>(delta.x - delta.z, delta.y + (delta.x + delta.z) * 0.29);
+        let ash = value_noise(6.8 * wall);
+        let chips = value_noise(wall * 25.3);
+        let radial = length(delta * vec3<f32>(1., 0.79, 1.)) + ash * 0.28 + chips * 0.14;
+        let burnt = 1.0 - smoothstep(0.12 + 0.80 * wear, 0.48 + 0.94 * wear, radial);
+        let joint = abs(wall.x + 0.37 * wall.y + (ash - 0.5) * 0.31 + (chips - 0.5) * 0.067);
+        let fork = abs(wall.y + 0.45 * wall.x + 0.47 * abs(wall.x) + (ash - 0.5) * 0.34);
+        let split = (1.0 - smoothstep(0.004, 0.018 + wear * 0.016, min(joint, fork)))
+                    * (1.0 - smoothstep(0.44, 0.96 + wear, radial));
+        let base = pbr_input.material.base_color;
+        let charcoal = mix(vec3<f32>(1.0), vec3<f32>(0.11, 0.066, 0.042), burnt * (0.46 + wear * 0.54));
+        let smoked = base.rgb * charcoal * (1.0 - split * 0.91) * (1.0 - wear * (0.20 + ash * 0.25));
+        pbr_input.material.base_color = vec4<f32>(smoked, base.a);
+        pbr_input.material.perceptual_roughness = max(pbr_input.material.perceptual_roughness, 0.86);
+        // Light comes through broken joints, not the whole face of the wall.
+        let coal = smoothstep(0.58, 0.96, wear) * burnt * fog.map.z * seen;
+        let fissure = smoothstep(0.53, 0.74, chips) * (0.36 + 2.4 * split);
+        reflection += vec3<f32>(1.85, 0.16, 0.004) * coal * fissure;
+    }
     pbr_input.diffuse_occlusion = max(pbr_input.diffuse_occlusion, vec3<f32>(0.38));
     var out: FragmentOutput;
     out.color = apply_pbr_lighting(pbr_input);

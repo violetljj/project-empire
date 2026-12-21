@@ -1,10 +1,13 @@
 //! A carpenter's yard in lifts. The finished building is still its own model, cut at
 //! the actual work height. Stock dwindles as the working platform moves upward.
-//! One static mesh per footprint/lift combination; no per-plank entities or updates.
+//! One static mesh per footprint/lift combination; only assembled bents and
+//! the suspended stone move independently (rig.rs), never individual planks.
 use bevy::asset::RenderAssetUsages;
 use bevy::mesh::{Indices, PrimitiveTopology};
 use bevy::prelude::*;
 use super::Plot;
+
+pub(super) mod rig;
 
 // Linear albedos: aged chestnut uprights, freshly split boards and warm limestone.
 const OAK: Vec3 = Vec3::new(0.190, 0.084, 0.035);
@@ -13,12 +16,14 @@ const ROPE: Vec3 = Vec3::new(0.49, 0.347, 0.172);
 const SLATE: Vec3 = Vec3::new(0.218, 0.209, 0.192);
 const STONE: Vec3 = Vec3::new(0.409, 0.345, 0.255);
 const RISE: f32 = 0.76;
+const JIB: Vec3 = Vec3::new(0.52, 0., 0.47);
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd)]
 enum Layout {
     Solid,
     Field,
     Arcade,
+    Camp,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd)]
@@ -35,12 +40,34 @@ impl Lift {
         // require an entire extra storey of staging.
         let limit = (height * 0.78 / RISE).round().clamp(1.0, 7.0);
         let layout = if plot.field() { Layout::Field } else if plot.through() { Layout::Arcade } else { Layout::Solid };
+        // Unlash the hoist, then clear the galleries top down. The last low trestles
+        // stay until handover: no return to the initial stacks of stone or boards.
+        let finishing = progress >= 0.87;
+        let levels = if layout == Layout::Field {
+            0
+        } else if finishing {
+            (limit - ((progress - 0.87) * (limit + 1.) / 0.13).floor()).max(0.) as u8
+        } else {
+            (limit * ((progress - 0.14) / 0.68).clamp(0.0, 1.0)).ceil() as u8
+        };
         Self {
             eighths: (half * 8.0).round().max(4.0) as u16,
-            levels: if layout == Layout::Field { 0 } else { (limit * ((progress - 0.14) / 0.68).clamp(0.0, 1.0)).ceil() as u8 },
-            finishing: progress > 0.9,
+            levels,
+            finishing,
             layout,
         }
+    }
+
+    pub(super) fn for_home(mut self, style: Option<&str>) -> Self {
+        if self.layout == Layout::Solid && style == Some("steppe_nomad") {
+            self.layout = Layout::Camp;
+            self.levels = 0;
+        }
+        self
+    }
+
+    fn crane(self) -> bool {
+        self.layout == Layout::Solid && !self.finishing && self.eighths >= 8 && self.levels >= 2
     }
 
     pub(super) fn mesh(self) -> Mesh {
@@ -48,6 +75,10 @@ impl Lift {
         // Plant the uprights on the foundation, not in the builder's standing
         // strip. A first-lift platform faces in; only high staging can project.
         let r = self.eighths as f32 / 8.0 - 0.055;
+        if self.layout == Layout::Camp {
+            yard.camp(r, self.finishing);
+            return yard.finish();
+        }
         if self.layout == Layout::Arcade {
             yard.arcade(self.levels, self.finishing);
             return yard.finish();
@@ -65,7 +96,7 @@ impl Lift {
             let across = Vec3::Y.cross(outward);
             let at = |x: f32, y: f32, out: f32| outward * (r + out) + across * x + Vec3::Y * y;
             let width = 2.0 * r / bays as f32;
-            let gallery = face < 2 && self.levels != 0;
+            let gallery = face < 2 && self.levels != 0 && !self.finishing;
             for bay in 0..bays {
                 let a = -r + width * bay as f32;
                 let b = a + width;
@@ -109,7 +140,7 @@ impl Lift {
                 }
                 yard.beam(at(-r, deck + 0.24, 0.0), at(r, deck + 0.24, 0.0), 0.038, BOARD);
                 yard.beam(at(r, deck - 0.045, -0.07 * cantilever), at(r, deck - 0.045, 0.30 * cantilever), 0.071, OAK);
-            } else if self.levels == 0 {
+            } else if self.levels == 0 && !self.finishing {
                 // Low marking rails and the first staggered courses, broken at the entrance.
                 yard.beam(at(-r, 0.135, 0.0), at(r, 0.135, 0.0), 0.046, BOARD);
                 let blocks = (r * 6.0).ceil() as i32;
@@ -142,9 +173,9 @@ impl Lift {
         if self.levels > 0 {
             yard.ladder(r, deck);
         }
-        if self.levels == 0 {
+        if self.levels == 0 && !self.finishing {
             yard.stores(r);
-        } else if !self.finishing && r >= 0.9 && self.levels >= 2 {
+        } else if self.crane() {
             yard.hoist(r, deck);
         }
         yard.finish()
@@ -185,11 +216,11 @@ impl Yard {
             for x in [1.07, 1.93] {
                 self.beam(p(x, deck + 0.22, -1.88), p(x, deck + 0.22, 1.88), 0.038, BOARD);
             }
-            if levels == 0 {
+            if !finishing && levels == 0 {
                 for i in 0..3 {
                     self.block(p(1.63, 0.044 + 0.088 * i as f32, -0.27), 0.32, 0.085, 2.29 - 0.13 * i as f32, BOARD);
                 }
-            } else {
+            } else if !finishing {
                 for x in [1.255, 1.413] {
                     self.board(p(x, deck, -1.93), p(x, deck, 1.93), 0.15, 0.053, BOARD);
                 }
@@ -284,7 +315,7 @@ impl Yard {
         // outward so the line clears both the gallery and the mason's stack.
         let base = Vec3::new(r, 0.0, r);
         let head = base + Vec3::Y * (deck + 0.87);
-        let reach = Vec3::new(0.52, 0.0, 0.47);
+        let reach = JIB;
         let hook = head + reach;
         self.beam(base, head + Vec3::Y * 0.10, 0.101, OAK);
         self.beam(head - reach * 0.34, hook + reach * 0.10, 0.078, BOARD);
@@ -306,22 +337,8 @@ impl Yard {
         self.beam(hub - axle * 0.036, hub + axle * 0.036, 0.152, OAK * 1.44);
         self.beam(hub - axle * 0.069, hub + axle * 0.069, 0.051, SLATE);
         let lead = head + Vec3::Y * 0.158;
-        let drop = hub + along * 0.077;
-        let knot = drop - Vec3::Y * 0.51;
         self.beam(crank - along * 0.055, lead, 0.021, ROPE);
         self.beam(lead, hub + Vec3::Y * 0.075, 0.021, ROPE);
-        self.beam(drop, knot, 0.023, ROPE);
-        self.block(knot - Vec3::Y * 0.258, 0.34, 0.13, 0.20, STONE);
-        for dx in [-0.109, 0.109] {
-            let under = knot + Vec3::new(dx, -0.33, 0.);
-            for dz in [-0.106, 0.106] {
-                let toe = under + Vec3::Z * dz;
-                let shoulder = toe + Vec3::Y * 0.14;
-                self.beam(knot, shoulder, 0.019, ROPE);
-                self.beam(shoulder, toe, 0.019, ROPE);
-            }
-            self.beam(under - Vec3::Z * 0.11, under + Vec3::Z * 0.11, 0.018, ROPE);
-        }
     }
 
     fn block(&mut self, at: Vec3, width: f32, height: f32, depth: f32, colour: Vec3) {
