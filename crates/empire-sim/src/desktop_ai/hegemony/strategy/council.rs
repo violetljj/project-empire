@@ -11,6 +11,7 @@ use serde::{Deserialize, Serialize};
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub(in super::super) enum Operation {
     Expand,
+    Breakout,
     Secure,
     Interrupt,
     Bank,

@@ -181,6 +181,11 @@ pub(super) fn decide(
             .strategy
             .intent(view, policy, hegemony.conquest_only, ready.diplomacy)
     };
+    if coordinated {
+        hegemony
+            .strategy
+            .reassess(view, &mut intent, ready.diplomacy);
+    }
     if intent.operation == Some(strategy::Operation::Bank) {
         policy.route = Route::Economy;
     }
@@ -298,7 +303,11 @@ pub(super) fn decide(
                     .is_some_and(|progress| progress.economy.guarded_trade_routes > 0));
         // A patrol retains its members between reviews. Drop the claim before
         // it can filter the army's latest interception or home-defence order.
-        if hegemony.hold_patrol(view) || intent.intercept || protected_lane {
+        if hegemony.hold_patrol(view)
+            || intent.intercept
+            || protected_lane
+            || intent.operation == Some(strategy::Operation::Breakout)
+        {
             hegemony.expedition.stand_down();
         } else if (visible_blockers.is_some() || intent.stalled)
             && (!hegemony.conquest_only || view.conquest && intent.stalled)

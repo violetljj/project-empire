@@ -1,3 +1,4 @@
+mod breakout;
 mod campaign;
 mod conquest;
 mod defense;
@@ -73,6 +74,7 @@ pub(super) struct Orders {
     #[serde(skip_serializing_if = "Option::is_none")]
     rally: Option<muster::Rally>,
     scout: Scout,
+    search: breakout::Search,
     last_intent: Option<Intent>,
     next_plan: u32,
     claimed: BTreeSet<u32>,
@@ -127,6 +129,11 @@ impl Orders {
         trade: &super::trade::Routes,
         field: Field<'_>,
     ) -> Vec<SimCommand> {
+        let breakout =
+            field.coordinated && intent.operation == Some(super::strategy::Operation::Breakout);
+        if !breakout {
+            self.search.clear();
+        }
         let stocks = intent.is_stockpiling();
         if view.treaty_remaining_ticks > 0
             || intent.route.is_none()
@@ -155,23 +162,23 @@ impl Orders {
         self.last_intent = Some(intent);
         self.next_plan = view.tick.saturating_add(TACTICAL_PERIOD);
         self.claimed.clear();
-        // During a counterattack, budget only for live roads. An unbuilt
-        // lane or a local trade loop is not evidence of a crossing.
-        let counterattack = field.coordinated && intent.intercept;
-        let route_regions = if counterattack {
+        // When changing fronts, protect real crossings, not speculative
+        // market sites. The economy can still build a replacement road.
+        let live_only = field.coordinated && (intent.intercept || breakout);
+        let route_regions = if live_only {
             trade.working_stops(view)
         } else {
             trade.guard_regions()
         };
-        let working_road = counterattack && has_trade_territory && route_regions.is_some();
+        let working_road = live_only && has_trade_territory && route_regions.is_some();
         let defending_lane = working_road
-            || !counterattack
+            || !live_only
                 && intent.intercept
                 && has_trade_territory
                 && intent.route == Some(super::Route::Economy)
                 && trade.in_service(view);
         let guarding_routes = defending_lane
-            || !counterattack
+            || !live_only
                 && (stocks || field.trade_priority)
                 && has_trade_territory
                 && (route_regions.is_some()

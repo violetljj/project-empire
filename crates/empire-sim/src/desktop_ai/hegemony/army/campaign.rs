@@ -137,6 +137,10 @@ impl Orders {
             }
             targets.retain(|o| !o.defend || o.pressure > 0 || self.posted(&capture(o.site)) == 0);
         }
+        let breakout = intent.operation == Some(Operation::Breakout);
+        if breakout && targets.is_empty() && self.change_front(view, groups, result, issued) {
+            return true;
+        }
         let mut engaged = false;
         let mut primary = false;
         let mut columns = field.reserve_columns;
@@ -224,9 +228,18 @@ impl Orders {
                     columns -= 1;
                 }
             }
+            // Concentrate on the best remaining district, without capping
+            // its screen or sending the reserve to an unrelated fort.
+            if breakout {
+                break;
+            }
         }
         if engaged && !primary {
             self.capture = None;
+        }
+        if breakout && engaged {
+            self.search.clear();
+            return true;
         }
         let supporting = self.reinforce(view, groups, intent, result, issued);
         engaged || supporting

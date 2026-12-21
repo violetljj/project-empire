@@ -1,5 +1,6 @@
 mod council;
 mod negotiation;
+mod progress;
 pub(super) use council::Operation;
 pub(super) use negotiation::intercept_terms;
 
@@ -40,6 +41,7 @@ impl Intent {
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
 #[serde(default)]
 pub(super) struct Strategy {
+    progress: progress::Progress,
     pursuit: Option<Route>,
     campaign: Option<i32>,
     last_attempts: BTreeMap<i32, u32>,
