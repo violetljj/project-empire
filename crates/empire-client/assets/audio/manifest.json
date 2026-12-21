@@ -74,6 +74,48 @@
       "cooldownMs": 620,
       "category": "combat"
     },
+    "building.frame": {
+      "variants": [
+        "sfx/woodwork_frame_01.ogg",
+        "sfx/woodwork_frame_02.ogg"
+      ],
+      "volume": 0.36,
+      "pitchJitter": 0.035,
+      "bus": "sfx",
+      "loop": false,
+      "maxInstances": 1,
+      "cooldownMs": 1160,
+      "category": "work",
+      "authored": true
+    },
+    "building.beam": {
+      "variants": [
+        "sfx/woodwork_beam_01.ogg",
+        "sfx/woodwork_beam_02.ogg"
+      ],
+      "volume": 0.39,
+      "pitchJitter": 0.025,
+      "bus": "sfx",
+      "loop": false,
+      "maxInstances": 1,
+      "cooldownMs": 1160,
+      "category": "work",
+      "authored": true
+    },
+    "building.strike": {
+      "variants": [
+        "sfx/woodwork_strike_01.ogg",
+        "sfx/woodwork_strike_02.ogg"
+      ],
+      "volume": 0.36,
+      "pitchJitter": 0.025,
+      "bus": "sfx",
+      "loop": false,
+      "maxInstances": 1,
+      "cooldownMs": 1160,
+      "category": "work",
+      "authored": true
+    },
     "building.complete": {
       "variants": [
         "sfx/building_complete_1.ogg",
@@ -87,18 +129,75 @@
       "cooldownMs": 320,
       "category": "city"
     },
+    "building.fracture": {
+      "variants": [
+        "sfx/collapse_fracture_01.ogg",
+        "sfx/collapse_fracture_02.ogg"
+      ],
+      "volume": 0.46,
+      "pitchJitter": 0.04,
+      "bus": "sfx",
+      "loop": false,
+      "maxInstances": 1,
+      "cooldownMs": 680,
+      "category": "city",
+      "authored": true
+    },
     "building.destroyed": {
       "variants": [
-        "sfx/building_destroyed_1.ogg",
-        "sfx/building_destroyed_2.ogg"
+        "sfx/collapse_timber_01.ogg",
+        "sfx/collapse_timber_02.ogg"
       ],
-      "volume": 0.63,
-      "pitchJitter": 0.06,
+      "volume": 0.66,
+      "pitchJitter": 0.025,
       "bus": "sfx",
       "loop": false,
       "maxInstances": 2,
       "cooldownMs": 540,
-      "category": "city"
+      "category": "city",
+      "authored": true
+    },
+    "building.destroyed_stone": {
+      "variants": [
+        "sfx/collapse_stone_01.ogg",
+        "sfx/collapse_stone_02.ogg"
+      ],
+      "volume": 0.67,
+      "pitchJitter": 0.02,
+      "bus": "sfx",
+      "loop": false,
+      "maxInstances": 2,
+      "cooldownMs": 610,
+      "category": "city",
+      "authored": true
+    },
+    "building.destroyed_canvas": {
+      "variants": [
+        "sfx/collapse_canvas_01.ogg",
+        "sfx/collapse_canvas_02.ogg"
+      ],
+      "volume": 0.60,
+      "pitchJitter": 0.03,
+      "bus": "sfx",
+      "loop": false,
+      "maxInstances": 2,
+      "cooldownMs": 510,
+      "category": "city",
+      "authored": true
+    },
+    "building.destroyed_field": {
+      "variants": [
+        "sfx/collapse_field_01.ogg",
+        "sfx/collapse_field_02.ogg"
+      ],
+      "volume": 0.44,
+      "pitchJitter": 0.04,
+      "bus": "sfx",
+      "loop": false,
+      "maxInstances": 1,
+      "cooldownMs": 540,
+      "category": "city",
+      "authored": true
     },
     "work.woodcut": {
       "variants": [

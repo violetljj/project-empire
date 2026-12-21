@@ -4,9 +4,9 @@ mod foley;
 
 use bevy::prelude::Vec2;
 use empire_contracts::generated::{
-    DesktopEntityActivity as Activity, DesktopHudNoticeKind as Notice, DiplomaticStance,
-    EntityActionState, EntityDef, EntityKind, RegimentState, ResourceType, TermsKind,
-    WorkplaceOutput,
+    ArchStyleId, DesktopEntityActivity as Activity, DesktopHudNoticeKind as Notice,
+    DiplomaticStance, EntityActionState, EntityDef, EntityKind, RegimentState, ResourceType,
+    TermsKind, WorkplaceOutput,
 };
 use empire_host::runner::{EntityView, MatchResult, OutcomeReason, WorldView};
 
@@ -117,15 +117,47 @@ fn actor_change(
         return;
     }
     let Some(before) = before else { return };
-    if before.build_permille.is_some() && actor.build_permille.is_none() {
-        frame
-            .shots
-            .push(signal(foley::completion(definition(view, actor.id))));
+    if let Some(from) = before.build_permille
+        && !view.camps.contains_key(&actor.id)
+    {
+        // A late sample should hear the latest course only. A new sighting
+        // has no previous progress; moving or packing a camp isn't building.
+        if let Some(to) = actor.build_permille {
+            if let Some((_, cue)) = [
+                (870, "building.strike"),
+                (450, "building.beam"),
+                (150, "building.frame"),
+            ]
+            .into_iter()
+            .find(|&(edge, _)| from < edge && edge <= to)
+                && definition(view, actor.id)
+                    .is_some_and(|d| d.kind == EntityKind::Building && d.id != "farm")
+            {
+                frame.shots.push(signal(cue));
+            }
+        } else {
+            frame
+                .shots
+                .push(signal(foley::completion(definition(view, actor.id))));
+        }
     }
     if before.hp_permille > actor.hp_permille {
         frame.seat_battle |= seat == Some(actor.owner_id);
         if let Some(sound) = contacts.damage(view, actor) {
             frame.shots.push(signal(sound));
+        }
+        // Smoke, then a failing roof. A volley crossing both thresholds
+        // releases a single shower of loose material, not a second weapon.
+        if actor.hp_permille > 0
+            && before.build_permille.is_none()
+            && actor.build_permille.is_none()
+            && [640, 300]
+                .iter()
+                .any(|&edge| before.hp_permille > edge && actor.hp_permille <= edge)
+            && definition(view, actor.id)
+                .is_some_and(|def| def.kind == EntityKind::Building && def.id != "farm")
+        {
+            frame.shots.push(signal("building.fracture"));
         }
     }
 }
@@ -155,21 +187,46 @@ fn lost_building(
     lost: &EntityView,
     frame: &mut EventFrame,
 ) {
-    let Some(player) = current.player_view.as_deref() else {
-        return;
-    };
-    if lost.death_tick.is_some()
-        || lost.owner_id < 0
-        || !(player.player_id == lost.owner_id
-            || player.is_visible(lost.x.div_euclid(1000), lost.y.div_euclid(1000)))
+    // Only the host can distinguish a witnessed combat loss from cancellation,
+    // replacement, fog or defeat cleanup. The old/new merge consumes it once,
+    // even when the host keeps the loss over multiple publications.
+    if !current
+        .building_losses
+        .iter()
+        .any(|loss| loss.id == lost.id)
     {
         return;
     }
-    if definition(previous, lost.id).is_some_and(|d| d.kind == EntityKind::Building) {
-        frame
-            .shots
-            .push(Signal::world("building.destroyed", lost.id, lost.x, lost.y));
-    }
+    let Some(def) = definition(previous, lost.id) else {
+        return;
+    };
+    let cue = if def.id == "farm" || lost.build_permille.is_some_and(|p| p < 200) {
+        "building.destroyed_field"
+    } else if def.cost.as_ref().is_some_and(|cost| cost.stone > 0) {
+        "building.destroyed_stone"
+    } else if canvas_owner(previous, lost.owner_id) {
+        "building.destroyed_canvas"
+    } else {
+        "building.destroyed"
+    };
+    frame
+        .shots
+        .push(Signal::world(cue, lost.id, lost.x, lost.y));
+}
+
+fn canvas_owner(view: &WorldView, owner: i32) -> bool {
+    let Some(seat) = view.player_view.as_deref() else {
+        return false;
+    };
+    let civ = if seat.player_id == owner {
+        view.local_civilization.as_deref()
+    } else {
+        seat.other_players
+            .iter()
+            .find(|p| p.player_id == owner)
+            .and_then(|p| view.civilization_defs.iter().find(|c| c.id == p.civ_id))
+    };
+    civ.is_some_and(|c| c.arch_style == ArchStyleId::SteppeNomad)
 }
 
 fn global_events(previous: &WorldView, current: &WorldView, frame: &mut EventFrame) {

@@ -70,6 +70,129 @@ fn only_new_deaths_completions_and_local_notices_sound() {
 }
 
 #[test]
+fn construction_uses_visible_forward_crossings_without_replaying_skipped_work() {
+    use empire_contracts::generated::{DesktopCampState, DesktopCampStatePhase};
+    let (host, _) = empire_host::scenarios::spawn(
+        "two_civs",
+        include_bytes!("../../../empire-client/src/host/registry.generated.json"),
+        empire_host::SimSpeed::Normal,
+        true,
+    )
+    .unwrap();
+    let scene = host.sample_view().current.as_ref().clone();
+    drop(host);
+    let mut frame = EventFrame::default();
+    for (kind, from, to, packing, expected) in [
+        ("house", 149, 150, false, Some("building.frame")),
+        ("house", 150, 230, false, None),
+        ("house", 290, 450, false, Some("building.beam")),
+        ("house", 80, 901, false, Some("building.strike")),
+        ("house", 901, 210, false, None),
+        ("house", 440, 460, true, None),
+        ("farm", 320, 502, false, None),
+    ] {
+        let mut old = scene.clone();
+        let i = old
+            .entities
+            .iter()
+            .position(|e| definition(&old, e.id).is_some_and(|d| d.id == kind))
+            .unwrap();
+        old.entities[i].build_permille = Some(from);
+        let mut now = old.clone();
+        now.tick += 3;
+        now.entities[i].build_permille = Some(to);
+        if packing {
+            now.camps.insert(
+                old.entities[i].id,
+                DesktopCampState {
+                    phase: DesktopCampStatePhase::Packing,
+                    permille: 460,
+                    building_def_id: kind.into(),
+                },
+            );
+        }
+        derive(&old, &now, &mut frame);
+        assert!(frame.shots.iter().map(|s| s.id).eq(expected));
+        old.entities.remove(i);
+        derive(&old, &now, &mut frame);
+        assert!(frame.shots.is_empty());
+    }
+}
+
+#[test]
+fn only_witnessed_breaches_sound_and_follow_the_lost_building_not_the_listeners_style() {
+    use empire_host::runner::BuildingLoss;
+
+    let (host, _) = empire_host::scenarios::spawn(
+        "two_civs",
+        include_bytes!("../../../empire-client/src/host/registry.generated.json"),
+        empire_host::SimSpeed::Normal,
+        true,
+    )
+    .unwrap();
+    let opening = host.sample_view().current.as_ref().clone();
+    drop(host);
+    let mut frame = EventFrame::default();
+    for (owner, kind, progress, cue) in [
+        (0, "house", None, "building.destroyed"),
+        (1, "house", None, "building.destroyed_canvas"),
+        (0, "chapter_house", None, "building.destroyed_stone"),
+        (0, "farm", None, "building.destroyed_field"),
+        (0, "chapter_house", Some(150), "building.destroyed_field"),
+    ] {
+        let mut old = opening.clone();
+        let target = old
+            .entities
+            .iter()
+            .position(|e| {
+                e.owner_id == owner && definition(&old, e.id).is_some_and(|d| d.id == kind)
+            })
+            .unwrap();
+        old.entities[target].build_permille = progress;
+        let lost = old.entities[target];
+        let mut now = old.clone();
+        now.tick += 5;
+        now.entities.remove(target);
+        // Mere disappearance on a visible tile (e.g. demolition) is silent.
+        derive(&old, &now, &mut frame);
+        assert!(frame.shots.is_empty());
+        now.building_losses = Arc::new(vec![BuildingLoss {
+            id: lost.id,
+            tick: old.tick + 2,
+        }]);
+        derive(&old, &now, &mut frame);
+        assert_eq!(frame.shots, [Signal::world(cue, lost.id, lost.x, lost.y)]);
+        let mut held = now.clone();
+        held.tick += 1;
+        derive(&now, &held, &mut frame);
+        assert!(frame.shots.is_empty());
+    }
+    let house = opening
+        .entities
+        .iter()
+        .position(|e| definition(&opening, e.id).is_some_and(|d| d.id == "house"))
+        .unwrap();
+    for (from, to, construction, count) in [
+        (641, 640, None, 1),
+        (640, 590, None, 0),
+        (290, 650, None, 0),
+        (641, 299, None, 1),
+        (301, 290, None, 1),
+        (301, 290, Some(450), 0),
+    ] {
+        let mut old = opening.clone();
+        old.entities[house].hp_permille = from;
+        old.entities[house].build_permille = construction;
+        let mut now = old.clone();
+        now.tick += 1;
+        now.entities[house].hp_permille = to;
+        derive(&old, &now, &mut frame);
+        assert_eq!(frame.shots.len(), count);
+        assert!(frame.shots.iter().all(|s| s.id == "building.fracture"));
+    }
+}
+
+#[test]
 fn a_blocked_charge_a_stopped_farm_and_a_rejected_offer_have_distinct_edges() {
     // Borrow a real, locally filtered seat. Only the two published boundaries are edited;
     // the paused fixture never needs to advance the simulation clock.
