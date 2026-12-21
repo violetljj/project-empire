@@ -38,7 +38,7 @@ pub(super) struct Rim {
 
 impl Rim {
     pub(super) fn new(view: Option<(&GlobalTransform, &Camera, &Projection)>) -> Self {
-        // A dark keyline about one pixel outside the lit stroke, even at close zoom.
+        // Pixel scale shared with order marks, plus the edge facing the camera.
         let mut rim = Self { width: 0.045, near: Vec2::Y };
         if let Some((transform, camera, lens)) = view {
             rim.near = transform.back().xz().normalize_or(Vec2::Y);
@@ -67,8 +67,9 @@ pub(super) fn ring(
     let tint = selection.colour;
     // Use a tangent plane for the small footprint. Four terrain taps, not
     // one per segment. A river bank cannot tip the ring off a bridge deck.
-    static RIM: LazyLock<[Vec2; 21]> =
-        LazyLock::new(|| std::array::from_fn(|i| Vec2::from_angle((i % 20) as f32 * std::f32::consts::TAU / 20.)));
+    const N: usize = 64;
+    static RIM: LazyLock<[Vec2; N + 1]> =
+        LazyLock::new(|| std::array::from_fn(|i| Vec2::from_angle((i % N) as f32 * std::f32::consts::TAU / N as f32)));
     let base = on_ground(map, at.x, at.y);
     let slope = |axis| {
         let p: Vec2 = at + axis * radius;
@@ -78,31 +79,26 @@ pub(super) fn ring(
     };
     let tilt = Vec2::new(slope(Vec2::X), slope(Vec2::Y));
     let point = |p: Vec2| base + Vec3::new(p.x * radius, tilt.dot(p), p.y * radius);
-    // Separate the edge from bright dirt as well as dark grass. A small inward
-    // stroke gives the single-unit mark more weight without widening every line.
-    let outer = 1. + pixel * if single { 1.9 } else { 1.45 } / radius;
-    let shadow = Color::srgba(0.022, 0.048, 0.092, if single { 0.93 } else { 0.81 });
-    ink.linestrip(RIM.iter().map(|&p| point(p * outer)), shadow);
-    ink.linestrip(RIM.iter().copied().map(point), tint);
+    // One seat-coloured stroke, no opaque outside contour. Feather inwards
+    // on a single selection; keep a whole company to one stroke per unit.
+    let step = if single || radius > pixel * 38. { 1 } else { 2 };
+    ink.linestrip(RIM.iter().step_by(step).copied().map(point), tint);
     if single {
-        let inner = 1. - pixel / radius;
-        ink.linestrip(RIM.iter().map(|&p| point(p * inner)), tint);
+        let inner = 1. - 1.1 * pixel / radius;
+        ink.linestrip(RIM.iter().map(|&p| point(p * inner)), tint.with_alpha(0.32));
     }
 
     // Keep the front crescent legible through a tree canopy. Only this arc,
     // never a full X-ray circle, can cross the silhouette of a building.
     let [r, g, b, _] = tint.to_linear().to_f32_array();
-    let lift = if single { 1.35 } else { 0.28 };
-    let light = Color::linear_rgba(r + lift, g + lift, b + lift, 1.);
-    let span = if single { 4 } else { 3 };
-    for (scale, colour) in [(outer, shadow), (1., light)] {
-        let arc = |i: usize| point(rim.near.rotate(RIM[i % 20]) * scale);
-        let tip = colour.with_alpha(0.);
-        let (a, b) = (20 - span, 20 + span);
-        glints.line_gradient(arc(a), arc(a + 1), tip, colour);
-        glints.linestrip((a + 1..b).map(arc), colour);
-        glints.line_gradient(arc(b - 1), arc(b), colour, tip);
-    }
+    let lift = if single { 0.72 } else { 0.24 };
+    let span = if single { 12 } else { 10 };
+    glints.linestrip_gradient((N - span..=N + span).step_by(step).map(|i| {
+        let t = i.abs_diff(N) as f32 / span as f32;
+        let strength = (1. - t * t).powi(2);
+        let light = Color::linear_rgba(r + lift, g + lift, b + lift, strength);
+        (point(rim.near.rotate(RIM[i % N])), light)
+    }));
 }
 
 /// Origin, plot radius and flag, in tiles.

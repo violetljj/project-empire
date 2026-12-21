@@ -19,7 +19,9 @@ use bevy::shader::{ShaderRef, load_shader_library};
 
 mod clock;
 mod playback;
+mod response;
 pub(crate) mod stride;
+pub(crate) use response::{PoseClock, Response};
 pub use clock::{retag, vat_tag};
 pub(crate) use clock::Footfalls;
 pub(crate) use playback::Playback;
@@ -72,6 +74,8 @@ pub struct VatExtension {
     pub normals: Handle<Image>,
     #[uniform(103)]
     pub stride: stride::Stride,
+    #[storage(104, read_only)]
+    pub reactions: Handle<bevy::render::storage::ShaderBuffer>,
 }
 
 impl MaterialExtension for VatExtension {
@@ -189,7 +193,8 @@ impl Plugin for VatPlugin {
         // every mesh using it, so only pause/resume edges change the clock mapping.
         app.add_plugins(MaterialPlugin::<VatMaterial>::default())
             .init_resource::<Playback>()
-            .add_systems(PostUpdate, playback::synchronize);
+            .add_systems(Startup, response::setup)
+            .add_systems(PostUpdate, (playback::synchronize, response::publish));
     }
 }
 
@@ -324,6 +329,7 @@ pub enum VatSurface {
 /// Everything needed to spawn one kind of VAT unit, built once its assets are loaded.
 pub struct VatUnitKind {
     pub bake: VatBake,
+    pub(crate) style: stride::Style,
     /// Visual scale about the feet, shared by every pose, carried load and shadow.
     pub figure_scale: f32,
     pub parts: Vec<(Handle<Mesh>, VatSurface)>,
@@ -361,6 +367,7 @@ pub fn build_unit_kind(
         1.22
     };
     let mut rig = None;
+    let mut style = stride::Style::default();
     if bake.params.waist == 0.34
         && let Some(walk) = bake.find("walk")
         && let Some(skin) = gltf.skins.first()
@@ -372,6 +379,7 @@ pub fn build_unit_kind(
         if let Some(body) = stride::Rig::read(gltf, skin, source, *offset) {
             bake.params.gait = walk;
             bake.params.belt = body.anchor;
+            style = body.style;
             rig = Some(body.masks);
             // The new shoulder arc can carry long weapons past the baked bounds.
             let margin = Vec3::new(0.15, 0.12, 0.32);
@@ -388,7 +396,10 @@ pub fn build_unit_kind(
     for (slot, colour) in params.teams.iter_mut().zip(team_colours) {
         *slot = colour.to_linear().to_vec4();
     }
-    let extension = VatExtension { params, positions: textures.0, normals: textures.1, stride: stride::Stride::new() };
+    let extension = VatExtension {
+        params, positions: textures.0, normals: textures.1,
+        stride: stride::Stride::new(style), reactions: response::BUFFER,
+    };
     // Every part keeps its own material (body, heraldry decal, equipment); parts sharing one share it.
     // The eight civilian models have a named asset root, even where the mesh
     // was exported under the name of a prop. Do not infer a villager from colour.
@@ -432,7 +443,7 @@ pub fn build_unit_kind(
         base: StandardMaterial { base_color: colour, perceptual_roughness: 0.75, ..default() },
         extension: extension.clone(),
     })).collect();
-    Ok(VatUnitKind { bake, figure_scale, parts, team })
+    Ok(VatUnitKind { bake, style, figure_scale, parts, team })
 }
 
 /// Review scenes already supply a different start time per figure.
@@ -459,7 +470,7 @@ pub fn spawn_actor(commands: &mut Commands, kind: &VatUnitKind, mut transform: T
                 VatSurface::Fixed(handle) => handle,
                 VatSurface::Homespun(variants) => &variants[outfit],
             }.clone();
-            unit.spawn((Mesh3d(mesh.clone()), MeshMaterial3d(material), tag.clone(), aabb));
+            unit.spawn((Mesh3d(mesh.clone()), MeshMaterial3d(material), tag.clone(), PoseClock::new(tag.clone()), aabb));
         }
     }).id()
 }

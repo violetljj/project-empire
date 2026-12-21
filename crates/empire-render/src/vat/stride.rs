@@ -11,7 +11,89 @@ use bevy::{
 
 // One left-right cycle in model space. At the field scale, an infantryman
 // travelling two tiles/s makes just under four footfalls per second.
-pub(crate) const TRAVEL: f32 = 0.84;
+#[derive(Clone, Copy)]
+pub(crate) struct Style {
+    pub travel: f32,
+    pub inertia: f32,
+    // Forward tilt, counter-rotation, left and right arm excursions.
+    carry: Vec4,
+    // Zero for an unencumbered forearm. A shield lifts from the upright guard.
+    guard: f32,
+    lift: f32,
+    contact: f32,
+}
+
+impl Style {
+    const LIGHT: Self = Self {
+        travel: 0.84,
+        inertia: 0.85,
+        carry: Vec4::new(0.17, 0.21, 0.36, 0.34),
+        guard: 0.,
+        lift: 0.084,
+        contact: 0.14,
+    };
+    const SHIELD: Self = Self {
+        travel: 0.83,
+        inertia: 1.,
+        carry: Vec4::new(0.24, 0.24, 0.12, 0.38),
+        guard: 0.56,
+        lift: 0.074,
+        contact: 0.15,
+    };
+    const PIKE: Self = Self {
+        travel: 0.88,
+        inertia: 0.94,
+        carry: Vec4::new(0.115, 0.12, 0.41, 0.075),
+        guard: 0.,
+        lift: 0.065,
+        contact: 0.145,
+    };
+    const BOW: Self = Self {
+        travel: 0.80,
+        inertia: 0.78,
+        carry: Vec4::new(0.155, 0.16, 0.15, 0.34),
+        guard: 0.,
+        lift: 0.08,
+        contact: 0.15,
+    };
+    const WORK: Self = Self {
+        travel: 0.73,
+        inertia: 0.74,
+        carry: Vec4::new(0.12, 0.195, 0.46, 0.25),
+        guard: 0.,
+        lift: 0.046,
+        contact: 0.185,
+    };
+
+    // Identify the actual load on the rig, including cultural variants and
+    // aliases. A boss on the forearm and a shaft in the fist are quite distinct.
+    fn for_rig(gltf: &Gltf, [forearm, weapon, hand]: [f32; 3]) -> Self {
+        if gltf
+            .named_nodes
+            .keys()
+            .any(|n| n.starts_with("v2_villager_"))
+        {
+            Self::WORK
+        } else if weapon > 0.55 {
+            Self::PIKE
+        } else if gltf.named_nodes.contains_key("UpperString") {
+            Self::BOW
+        } else if forearm.max(hand) > 0.155 {
+            // Strapped to the forearm or carried by a central hand grip.
+            Self::SHIELD
+        } else {
+            Self::LIGHT
+        }
+    }
+}
+
+impl Default for Style {
+    fn default() -> Self {
+        Self::LIGHT
+    }
+}
+
+pub(crate) const SHORT: f32 = 0.49;
 pub(super) const MASK: MeshVertexAttribute =
     MeshVertexAttribute::new("Vertex_Gait", 0x5641_5402, VertexFormat::Uint8x4);
 
@@ -28,6 +110,9 @@ pub struct Step {
 #[derive(Clone, Debug, ShaderType, Reflect)]
 pub struct Stride {
     steps: [Step; SAMPLES],
+    braking: [Step; SAMPLES],
+    carry: Vec4,
+    guard: f32,
 }
 
 // Sagittal plane coordinates (height, forward) of the common Human base rig.
@@ -44,26 +129,51 @@ fn align(a: Vec2, b: Vec2) -> Vec2 {
     Vec2::new(a.dot(b), a.perp_dot(b)).normalize()
 }
 
-fn step(t: f32) -> Step {
+fn placement(t: f32, style: Style, braced: bool) -> (Vec2, Vec2) {
     // Mid-stance at zero. During contact translate back at exactly ground
     // speed. Match that derivative on both ends of the airborne Bezier arc.
-    let swing = ((t - 0.14) / 0.72).clamp(0., 1.);
+    let (contact, travel, height) = if braced {
+        (0.22, SHORT, 0.038)
+    } else {
+        (style.contact, style.travel, style.lift)
+    };
+    let swing = ((t - contact) / (1. - 2. * contact)).clamp(0., 1.);
     let pass = swing * swing * (3. - 2. * swing);
-    let reach = TRAVEL * (pass - t);
+    let reach = travel * (pass - t);
     let arc = (PI * swing).sin().max(0.);
-    let lift = 0.083 * arc * arc * (1.0 + 0.51 * (TAU * swing).sin());
+    let lift = height * arc * arc * (1.0 + 0.51 * (TAU * swing).sin());
     // Roll off the toe, fold the trailing shin, present the heel. Keep
     // the contact patch under the shoe as it rotates about the ankle.
-    let angle = arc * (0.59 + 0.88 * (TAU * swing).sin());
+    let angle = arc * (0.59 + 0.88 * (TAU * swing).sin()) * (height / 0.08).sqrt();
     let rot = Vec2::from_angle(angle);
     let sole = if rot.y > 0. { 0.071 } else { -0.020 };
     let ankle = Vec2::new(ANKLE.x * rot.x + sole * rot.y + lift, ANKLE.y + reach);
+    (ankle, rot)
+}
+
+fn step(t: f32, style: Style, braced: bool) -> Step {
+    let (ankle, rot) = placement(t, style, braced);
+    let (other, _) = placement((t + 0.5).fract(), style, braced);
     let phase = t * TAU;
-    let drop = -0.039 - 0.016 * (2.0 * phase - 0.25).cos();
-    let hip = HIP + Vec2::new(drop, -0.018 * phase.sin());
-    let axis = ankle - hip;
+    let impact = (2.0 * phase - 0.25).cos();
+    let drop = if braced {
+        -0.068 - 0.009 * impact
+    } else {
+        -0.039 - 0.020 * style.inertia * impact
+    };
     let upper = KNEE.distance(HIP);
     let lower = ANKLE.distance(KNEE);
+    // Long reaches can straighten a leg before the heel rolls. Both hips
+    // must yield to the same limit; leave a little flexion at full reach.
+    let swing = -0.023 * phase.sin();
+    let limit = |foot: Vec2, yaw: f32| {
+        let dz = HIP.y + yaw - foot.y;
+        let span = upper + lower - 0.002;
+        foot.x + (span * span - dz * dz).max(0.).sqrt() - HIP.x
+    };
+    let drop = drop.min(limit(ankle, swing)).min(limit(other, -swing));
+    let hip = HIP + Vec2::new(drop, swing);
+    let axis = ankle - hip;
     let along = (axis.length_squared() + upper * upper - lower * lower) / (2. * axis.length());
     let bend = (upper * upper - along * along).max(0.).sqrt();
     let knee = hip + axis.normalize().rotate(Vec2::new(along, -bend));
@@ -81,9 +191,12 @@ fn step(t: f32) -> Step {
 }
 
 impl Stride {
-    pub(super) fn new() -> Self {
+    pub(super) fn new(style: Style) -> Self {
         Self {
-            steps: std::array::from_fn(|i| step(i as f32 / SAMPLES as f32)),
+            steps: std::array::from_fn(|i| step(i as f32 / SAMPLES as f32, style, false)),
+            braking: std::array::from_fn(|i| step(i as f32 / SAMPLES as f32, style, true)),
+            carry: style.carry,
+            guard: style.guard,
         }
     }
 }
@@ -105,6 +218,7 @@ enum Group {
 pub(super) struct Rig {
     pub masks: Vec<[u8; 4]>,
     pub anchor: Vec4,
+    pub style: Style,
 }
 
 impl Rig {
@@ -121,11 +235,21 @@ impl Rig {
             return None;
         }
         let mut groups = vec![Group::Body; skin.joints.len()];
+        let mut gear = [usize::MAX; 3];
         for (name, node) in names {
             let Some(index) = skin.joints.iter().position(|n| n == node) else {
                 continue;
             };
             let (bone, side) = name.split_once('.').unwrap_or((name, "L"));
+            if name.as_ref() == "Fore.L" {
+                gear[0] = index;
+            }
+            if name.as_ref() == "Hand.R" {
+                gear[1] = index;
+            }
+            if name.as_ref() == "Hand.L" {
+                gear[2] = index;
+            }
             groups[index] = match bone {
                 "Thigh" => Group::Thigh,
                 "Shin" => Group::Shin,
@@ -161,12 +285,18 @@ impl Rig {
         let mut masks = Vec::with_capacity(indices.len());
         let mut anchor = None;
         let mut closest = f32::INFINITY;
+        let mut span = [Vec2::splat(f32::INFINITY); 3];
         for ((joints, weights), &point) in indices.iter().zip(weights).zip(points) {
             let mut leg = Vec3::ZERO;
             let mut arm = 0.;
             let mut head = 0.;
             let mut torso = 0.;
             for (&j, &weight) in joints.iter().zip(weights) {
+                if weight > 0.5
+                    && let Some(slot) = gear.iter().position(|&id| id == j as usize)
+                {
+                    span[slot] = span[slot].min(Vec2::new(point[1], -point[1]));
+                }
                 match *groups.get(j as usize)? {
                     Group::Thigh => leg.x += weight,
                     Group::Shin => leg.y += weight,
@@ -195,6 +325,7 @@ impl Rig {
         Some(Self {
             masks,
             anchor: anchor?,
+            style: Style::for_rig(gltf, span.map(|s| -s.element_sum())),
         })
     }
 }
@@ -209,9 +340,22 @@ mod tests {
 
     #[test]
     fn shared_knees_and_ankles_close_and_soles_plant_without_skating() {
+        for style in [
+            Style::LIGHT,
+            Style::PIKE,
+            Style::WORK,
+            Style::SHIELD,
+            Style::BOW,
+        ] {
+            check_contacts(style, false);
+            check_contacts(style, true);
+        }
+    }
+
+    fn check_contacts(style: Style, braced: bool) {
         for k in -128..128 {
             let t = k as f32 / 256.;
-            let key = step(t.rem_euclid(1.));
+            let key = step(t.rem_euclid(1.), style, braced);
             let knee = pose(key.thigh, KNEE);
             let ankle = pose(key.shoe, ANKLE);
             assert!(knee.distance(pose(key.shin, KNEE)) < 1e-5);
@@ -222,9 +366,10 @@ mod tests {
             let sole = pose(key.shoe, Vec2::new(0., ANKLE.y + 0.071));
             let heel = pose(key.shoe, Vec2::new(0., ANKLE.y - 0.020));
             assert!(sole.x.min(heel.x) >= -1e-5);
-            if t.abs() <= 0.14 {
+            if t.abs() <= if braced { 0.22 } else { style.contact } {
                 assert!(sole.x.abs() < 1e-5 && heel.x.abs() < 1e-5);
-                assert!((ankle.y + TRAVEL * t - ANKLE.y).abs() < 1e-5);
+                let travel = if braced { SHORT } else { style.travel };
+                assert!((ankle.y + travel * t - ANKLE.y).abs() < 1e-5);
             }
         }
     }

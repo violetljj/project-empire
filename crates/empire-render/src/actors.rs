@@ -8,7 +8,6 @@
 use std::collections::{BTreeMap, btree_map::Entry};
 
 use bevy::gltf::{Gltf, GltfMaterial, GltfMesh};
-use bevy::mesh::MeshTag;
 use bevy::prelude::*;
 use bevy::world_serialization::WorldAssetRoot;
 
@@ -186,6 +185,7 @@ struct Actor {
     /// A looping clip waiting to settle, and since when (app seconds).
     pending: Option<(u32, f32)>,
     feet: vat::Footfalls,
+    momentum: motion::Momentum,
 }
 
 impl Actor {
@@ -485,7 +485,7 @@ fn sync_actors(
     mut actors: ResMut<Actors>,
     mut library: ResMut<UnitLibrary>,
     mut spawned: Query<Spawned>,
-    mut tags: Query<&mut MeshTag>,
+    mut tags: Query<&mut vat::PoseClock>,
     mut bundles: Query<&mut Transform, (With<BundleMotion>, Without<Actor>)>,
     time: Res<Time>,
     mut playback: ResMut<vat::Playback>,
@@ -622,11 +622,11 @@ fn sync_actors(
             }
             let translation = interpolate(&mut actors.epoch, e, memory, None);
             let kind = actors_kind(actors, &library, e);
-            let gait = match kind {
-                Some((KindState::Ready(k), _)) => k.bake.params.gait,
-                _ => u32::MAX,
-            };
-            let distance = motion.place(&mut transform, translation, e, gait, actor.clip);
+            let rig = kind.and_then(|(k, _)| match k {
+                KindState::Ready(k) if k.bake.params.gait != u32::MAX => Some(k),
+                _ => None,
+            });
+            let distance = actor.place(&motion, &mut transform, translation, e, rig);
             actor.dying = e.activity == DesktopEntityActivity::Death;
             if actor.load.map(|(kind, _)| kind) != e.carrying {
                 if let Some((_, load)) = actor.load.take() {
@@ -640,9 +640,9 @@ fn sync_actors(
             actor.animate(&motion, e, kind, grazer, state, distance, &mut parts);
             if let Some((load, bundle)) = actor.load
                 && let Ok(mut pose) = bundles.get_mut(bundle)
-                && let Some(tag) = children.into_iter().flatten().find_map(|&child| tags.get(child).ok())
+                && let Some(pose_clock) = children.into_iter().flatten().find_map(|&child| tags.get(child).ok())
             {
-                let phase = kind.bake.phase(tag, clock, time.wrap_period().as_secs_f32());
+                let phase = kind.bake.phase(&pose_clock.tag, clock, time.wrap_period().as_secs_f32());
                 traffic::balance(&mut pose, load, e.activity, phase, motion.dt);
             }
             continue;

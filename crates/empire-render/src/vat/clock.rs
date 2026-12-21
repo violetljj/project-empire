@@ -15,7 +15,7 @@ const FADE: f32 = 0.115;
 
 #[derive(Default)]
 pub(crate) struct Footfalls {
-    phase: f32,
+    pub(crate) phase: f32,
     advanced: f32,
 }
 
@@ -29,10 +29,10 @@ impl Footfalls {
         }
     }
 
-    pub(crate) fn advance(&mut self, distance: f32, scale: f32, dt: f32) {
+    pub(crate) fn advance(&mut self, distance: f32, stride: f32, dt: f32) {
         // Discontinuities (save restoration, fast forward) must not whip
         // the legs through several cycles on a single frame.
-        self.advanced = (distance / (scale * super::stride::TRAVEL)).min((dt * 3.).min(0.45));
+        self.advanced = (distance / stride).min((dt * 3.).min(0.45));
         self.phase = (self.phase + self.advanced).fract();
     }
 
@@ -177,7 +177,7 @@ mod tests {
     fn feet_track_ground_distance_across_fps_wrap_stops_and_clip_changes() {
         let bake = figure();
         let scale = 1.22;
-        let stride = scale * super::super::stride::TRAVEL;
+        let stride = scale * super::super::stride::Style::default().travel;
         let idle = spawn_tag(&bake, 0, 5, 3599.99, 12);
         assert!(idle.value < STEP_TAG);
         let start = retag(&idle, &bake, 1, 3599.99, 3599.99, 3600.);
@@ -187,7 +187,7 @@ mod tests {
             let phase = feet.phase;
             let mut tag = start.clone();
             for n in 1..=fps {
-                feet.advance(stride * 1.75 * dt, scale, dt);
+                feet.advance(stride * 1.75 * dt, stride, dt);
                 let elapsed = n as f32 * dt;
                 tag = feet.tag(&tag, elapsed);
                 assert_eq!(tag.value & 63, 1 | (5 << 3));
@@ -195,7 +195,7 @@ mod tests {
                 let delta = bake.phase(&tag, elapsed, 3600.) - (phase + 1.75 * elapsed);
                 assert!((delta - delta.round()).abs() < 0.00051);
             }
-            feet.advance(0., scale, dt);
+            feet.advance(0., stride, dt);
             let stopped = feet.tag(&tag, 1.1);
             let held = bake.phase(&stopped, 2., 3600.);
             assert_eq!(held, bake.phase(&tag, 1., 3600.));

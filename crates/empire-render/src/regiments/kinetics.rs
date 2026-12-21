@@ -3,10 +3,9 @@
 //! Neither supplies a target for the other.
 
 use super::{ActorMark, BattlefieldMap, HostRuntime, RegimentArchetype, RegimentState};
-use crate::vat::{Playback, VatMaterial};
+use crate::vat::{Playback, PoseClock, VatMaterial};
 use bevy::camera::visibility::VisibilitySystems;
 use bevy::ecs::entity::{EntityHashMap, EntityHashSet};
-use bevy::mesh::MeshTag;
 use bevy::prelude::*;
 use empire_contracts::generated::DesktopEntityActivity as Action;
 use std::collections::HashMap;
@@ -160,7 +159,7 @@ impl Company {
 type Part = (
     &'static ChildOf,
     &'static Transform,
-    &'static MeshTag,
+    &'static PoseClock,
     &'static MeshMaterial3d<VatMaterial>,
     &'static mut GlobalTransform,
 );
@@ -230,8 +229,8 @@ fn perform(
                 continue;
             }
             let Some((tag, params)) = children.into_iter().find_map(|&id| {
-                let (_, _, tag, slot, _) = parts.get(id).ok()?;
-                Some((tag.value, &materials.get(slot.id())?.extension.params))
+                let (_, _, clock, slot, _) = parts.get(id).ok()?;
+                Some((clock.tag.value, &materials.get(slot.id())?.extension.params))
             }) else {
                 continue;
             };

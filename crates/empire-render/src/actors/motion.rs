@@ -4,6 +4,8 @@ use super::{
     facing, hash01, vat,
 };
 use bevy::{mesh::MeshTag, prelude::*};
+mod momentum;
+pub(super) use momentum::Momentum;
 
 pub(super) struct Frame {
     clock: f32,
@@ -26,31 +28,51 @@ impl Frame {
             wrap: time.wrap_period().as_secs_f32(),
         }
     }
+}
 
-    pub fn place(
-        &self,
+impl Actor {
+    pub(super) fn place(
+        &mut self,
+        frame: &Frame,
         transform: &mut Mut<Transform>,
         mut translation: Vec3,
         e: &EntityView,
-        gait: u32,
-        clip: u32,
+        rig: Option<&VatUnitKind>,
     ) -> f32 {
-        let stepping =
-            gait != u32::MAX && (clip == gait || e.activity == DesktopEntityActivity::Move);
-        if stepping && !self.paused {
+        let target = facing(e);
+        let mut rotation = transform.rotation.slerp(target, frame.turn);
+        let mut distance = 0.;
+        if let Some(kind) = rig {
+            if frame.paused {
+                return 0.;
+            }
+            let stepping =
+                self.clip == kind.bake.params.gait || e.activity == DesktopEntityActivity::Move;
             // Filter publication jitter up to and including the last partial stride.
             // Never drag a teleport or a restored save across the map.
             let delta = translation - transform.translation;
-            if delta.length_squared() < 0.25 {
-                translation -= delta * (0.026 / (0.026 + self.dt));
+            if delta.length_squared() >= 0.25 || frame.dt > 0.2 {
+                self.momentum.clear();
+                rotation = target;
+            } else if stepping
+                || self.momentum.active()
+                || (!self.dying && transform.rotation.dot(target).abs() < 0.99)
+            {
+                if stepping {
+                    translation -= delta * (0.026 / (0.026 + frame.dt));
+                }
+                let travel = (translation - transform.translation).xz();
+                distance = travel.length();
+                rotation = self.momentum.update(
+                    transform.rotation,
+                    target,
+                    travel / kind.figure_scale,
+                    frame.dt,
+                    kind.style,
+                    (self.clip == kind.bake.params.gait).then_some(&mut self.feet),
+                );
             }
         }
-        let distance = if stepping {
-            transform.translation.xz().distance(translation.xz())
-        } else {
-            0.
-        };
-        let rotation = transform.rotation.slerp(facing(e), self.turn);
         let next = Transform {
             translation,
             rotation,
@@ -63,16 +85,17 @@ impl Frame {
 
 pub(super) struct Parts<'a, 'w, 's, 't> {
     pub children: Option<&'a Children>,
-    pub tags: &'a mut Query<'w, 's, &'t mut MeshTag>,
+    pub tags: &'a mut Query<'w, 's, &'t mut vat::PoseClock>,
 }
 
 impl Parts<'_, '_, '_, '_> {
-    fn update(&mut self, apply: impl Fn(&MeshTag) -> MeshTag) {
+    fn update(&mut self, response: vat::Response, apply: impl Fn(&MeshTag) -> MeshTag) {
         for child in self.children.into_iter().flatten() {
-            if let Ok(mut tag) = self.tags.get_mut(*child) {
-                let next = apply(&tag);
-                if next.value != tag.value {
-                    *tag = next;
+            if let Ok(mut pose) = self.tags.get_mut(*child) {
+                let next = apply(&pose.tag);
+                if next.value != pose.tag.value || pose.response != response {
+                    pose.tag = next;
+                    pose.response = response;
                 }
             }
         }
@@ -91,6 +114,9 @@ impl Actor {
         distance: f32,
         parts: &mut Parts,
     ) {
+        if frame.paused {
+            return;
+        }
         let (clock, now_s) = (frame.clock, frame.now_s);
         // A stopped charge rears the horse once; kinds without the clips keep their ordinary one.
         let blocked = state == Some(RegimentState::ChargeBlocked);
@@ -125,18 +151,32 @@ impl Actor {
                 };
                 now_s - since < if self.clip == gait { 0.055 } else { 0.12 }
             };
-        if (clip != self.clip && !settling) || swing_again {
+        let change = (clip != self.clip && !settling) || swing_again;
+        if change {
             self.start = clip_start(looping && clip != gait && self.clip != gait, e.id, clock);
             self.clip = clip;
             self.pending = None;
-            parts.update(|tag| vat::retag(tag, &kind.bake, clip, self.start, clock, frame.wrap));
         } else if clip == self.clip {
             self.pending = None;
         }
-        if self.clip == gait && !frame.paused {
-            self.feet.advance(distance, kind.figure_scale, frame.dt);
+        let walking = self.clip == gait;
+        if walking && change {
+            self.feet
+                .advance(distance, kind.figure_scale * kind.style.travel, frame.dt);
+        }
+        if change || walking || self.momentum.active() || self.momentum.reset {
             let age = (clock - self.start).rem_euclid(frame.wrap);
-            parts.update(|tag| self.feet.tag(tag, age));
+            parts.update(self.momentum.output, |tag| {
+                let updated = change
+                    .then(|| vat::retag(tag, &kind.bake, clip, self.start, clock, frame.wrap));
+                let tag = updated.as_ref().unwrap_or(tag);
+                if walking {
+                    self.feet.tag(tag, age)
+                } else {
+                    tag.clone()
+                }
+            });
+            self.momentum.reset = false;
         }
     }
 }
