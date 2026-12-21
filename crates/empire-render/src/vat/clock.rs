@@ -6,6 +6,51 @@ use super::{MAX_TEAMS, VatBake};
 
 const START_STEP: f32 = 0.02;
 
+/// The hour clock uses at most 180,003 ticks, so the range starting at
+/// 0x30000 is free. While walking, replace just the start clock with an
+/// explicit 10-bit cycle and a 6-bit blend. Once blended, the outgoing
+/// phase bits are free for the previous frame's travel (motion vectors).
+const STEP_TAG: u32 = 3 << 30;
+const FADE: f32 = 0.115;
+
+#[derive(Default)]
+pub(crate) struct Footfalls {
+    phase: f32,
+    advanced: f32,
+}
+
+impl Footfalls {
+    pub(crate) fn start(id: u32) -> Self {
+        Self {
+            // Push off with either foot. Starting around mid-stance keeps
+            // both starts and a short reposition close to a standing pose.
+            phase: (id & 1) as f32 * 0.5 + (id.wrapping_mul(0x9e37_79b9) >> 24) as f32 / 2048.,
+            advanced: 0.,
+        }
+    }
+
+    pub(crate) fn advance(&mut self, distance: f32, scale: f32, dt: f32) {
+        // Discontinuities (save restoration, fast forward) must not whip
+        // the legs through several cycles on a single frame.
+        self.advanced = (distance / (scale * super::stride::TRAVEL)).min((dt * 3.).min(0.45));
+        self.phase = (self.phase + self.advanced).fract();
+    }
+
+    pub(crate) fn tag(&self, tag: &MeshTag, elapsed: f32) -> MeshTag {
+        let phase = (self.phase * 1024.).round() as u32 & 1023;
+        let mut bits = tag.value & 0x3fff;
+        let mut fade = (elapsed.clamp(0., FADE) / FADE * 63.).round() as u32;
+        if fade == 63 || bits & 7 == (bits >> 6) & 7 {
+            // A fresh spawn, or the end of the fade. Record the delta
+            // to 1/1024 of a stride in the old phase + six clock bits.
+            let delta = (self.advanced * 1024.).round() as u32;
+            bits = (bits & 63) | ((bits & 7) << 6) | ((delta & 31) << 9);
+            fade = delta >> 5;
+        }
+        MeshTag::new(STEP_TAG | (fade << 24) | (phase << 14) | bits)
+    }
+}
+
 /// Clip 0..2, team 3..5, outgoing clip 6..8, outgoing phase 9..13,
 /// then 18 bits of 20 ms ticks (enough for Bevy's hour-long clock).
 pub fn vat_tag(clip: u32, team: usize, start_seconds: f32) -> MeshTag {
@@ -72,6 +117,9 @@ impl VatBake {
 
     /// Normalized clip time for props that follow the same stride as their carrier.
     pub(crate) fn phase(&self, tag: &MeshTag, now: f32, wrap: f32) -> f32 {
+        if tag.value >= STEP_TAG {
+            return ((tag.value >> 14) & 1023) as f32 / 1024.;
+        }
         let clip = self.params.clips[(tag.value & 7) as usize];
         let duration = clip.z.max(0.0001);
         let mut elapsed = now - (tag.value >> 14) as f32 * START_STEP;
@@ -123,6 +171,38 @@ mod tests {
             assert!((outgoing - bake.phase(&tag, 8.0, 3600.0)).abs() <= 0.5 / 31.0 + 1e-5);
         }
         assert!(idle.count_ones() >= 12 && walking.count_ones() >= 10);
+    }
+
+    #[test]
+    fn feet_track_ground_distance_across_fps_wrap_stops_and_clip_changes() {
+        let bake = figure();
+        let scale = 1.22;
+        let stride = scale * super::super::stride::TRAVEL;
+        let idle = spawn_tag(&bake, 0, 5, 3599.99, 12);
+        assert!(idle.value < STEP_TAG);
+        let start = retag(&idle, &bake, 1, 3599.99, 3599.99, 3600.);
+        for fps in [30, 60, 144, 240] {
+            let dt = 1. / fps as f32;
+            let mut feet = Footfalls::start(12);
+            let phase = feet.phase;
+            let mut tag = start.clone();
+            for n in 1..=fps {
+                feet.advance(stride * 1.75 * dt, scale, dt);
+                let elapsed = n as f32 * dt;
+                tag = feet.tag(&tag, elapsed);
+                assert_eq!(tag.value & 63, 1 | (5 << 3));
+                assert_eq!((tag.value >> 6) & 7, u32::from(elapsed >= FADE));
+                let delta = bake.phase(&tag, elapsed, 3600.) - (phase + 1.75 * elapsed);
+                assert!((delta - delta.round()).abs() < 0.00051);
+            }
+            feet.advance(0., scale, dt);
+            let stopped = feet.tag(&tag, 1.1);
+            let held = bake.phase(&stopped, 2., 3600.);
+            assert_eq!(held, bake.phase(&tag, 1., 3600.));
+            let death = retag(&stopped, &bake, 2, 2., 2., 3600.);
+            assert!(((death.value >> 9 & 31) as f32 / 31. - held).abs() <= 0.5 / 31.);
+            assert_eq!(bake.phase(&death, 2., 3600.), 0.);
+        }
     }
 
     #[test]

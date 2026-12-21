@@ -15,7 +15,7 @@ import package::vat::pose::{team_colour, vat};
 fn vertex(vertex: Vertex) -> VertexOutput {
     var out: VertexOutput;
     let tag = mesh_functions::get_tag(vertex.instance_index);
-    let pose = sample_pose(vertex, tag, globals.time);
+    let pose = sample_pose(vertex, tag, globals.time, 0.0);
     let world_from_local = mesh_functions::get_world_from_local(vertex.instance_index);
     out.world_position = mesh_functions::mesh_position_local_to_world(world_from_local, vec4<f32>(pose.position, 1.0));
     out.position = position_world_to_clip(out.world_position.xyz);

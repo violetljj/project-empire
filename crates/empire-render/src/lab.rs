@@ -204,6 +204,7 @@ fn spawn_vat_field(
     mut commands: Commands,
     pending: Option<ResMut<PendingVat>>,
     gltfs: Res<Assets<Gltf>>,
+    skins: Res<Assets<bevy::gltf::GltfSkin>>,
     gltf_meshes: Res<Assets<GltfMesh>>,
     gltf_materials: Res<Assets<GltfMaterial>>,
     images: Res<Assets<Image>>,
@@ -216,7 +217,7 @@ fn spawn_vat_field(
         return;
     }
     let Some(bake) = pending.bake.take() else { return };
-    let kind: VatUnitKind = match vat::build_unit_kind(bake, gltf, &gltf_meshes, &gltf_materials, &mut meshes,
+    let kind: VatUnitKind = match vat::build_unit_kind(bake, gltf, &skins, &gltf_meshes, &gltf_materials, &mut meshes,
         &mut materials, pending.textures.clone(), &TEAM_COLOURS) {
         Ok(kind) => kind,
         Err(bake) => {

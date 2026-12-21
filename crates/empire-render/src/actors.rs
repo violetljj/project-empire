@@ -173,7 +173,7 @@ impl ActorMark {
 
 /// A spawned actor; for units, the clip its VAT parts play and when it started (wrapped app seconds),
 /// whether it was last seen dying, and the load it carries.
-#[derive(Component)]
+#[derive(Component, Default)]
 struct Actor {
     unit: bool,
     clip: u32,
@@ -183,42 +183,23 @@ struct Actor {
     /// Its regiment's charge was stopped last frame, and until when (app seconds) the recoil plays.
     blocked: bool,
     recoil_until: f32,
-    /// A looping clip waiting out `SETTLE_SECONDS`, and since when (app seconds).
+    /// A looping clip waiting to settle, and since when (app seconds).
     pending: Option<(u32, f32)>,
+    feet: vat::Footfalls,
 }
 
 impl Actor {
     fn scenery() -> Self {
-        Self { unit: false, clip: 0, start: 0.0, dying: false, load: None, blocked: false, recoil_until: 0.0, pending: None }
+        Self::default()
     }
 }
 
-/// The VAT clip for what the simulation says a unit is doing. Units without a gather or build clip fall
-/// back to idle (`VatBake::clip` returns the first clip for unknown names).
-fn clip_name(activity: DesktopEntityActivity) -> &'static str {
-    match activity {
-        DesktopEntityActivity::Idle => "idle",
-        DesktopEntityActivity::Move => "walk",
-        DesktopEntityActivity::Attack => "attack",
-        DesktopEntityActivity::Gather => "gather",
-        DesktopEntityActivity::Build => "build",
-        DesktopEntityActivity::Death => "death",
-    }
-}
-
-/// Start time for a clip entered now. A loop's phase is drawn from its start step (`vat.rs`), so a few
-/// tens of milliseconds per unit keep a group set walking together from striding in step.
-fn clip_start(looping: bool, id: u32, now: f32) -> f32 {
-    if looping { now + hash01(id, 5) * 0.06 } else { now }
-}
+mod motion;
+use motion::{clip_start, unit_clip};
 
 /// How quickly a unit turns to its simulation facing (per second, exponential): most of a half turn in a
 /// fifth of a second, rather than a snap.
 const TURN_RATE: f32 = 11.0;
-/// How long a unit must keep a new looping clip before it switches to it, so a pause of a tick or two in a
-/// walk does not flicker the body between walking and standing.
-const SETTLE_SECONDS: f32 = 0.12;
-
 enum KindState {
     Loading { gltf: Handle<Gltf>, textures: (Handle<Image>, Handle<Image>), bake: VatBake },
     Ready(VatUnitKind),
@@ -424,22 +405,6 @@ fn unit_look(name: String, grazer: bool, library: &mut UnitLibrary, assets: &Ass
     Look::Unit(name, grazer)
 }
 
-/// The clip for an actor: what the simulation says it is doing, except that half of any idle herd
-/// grazes, so a pasture is never a field of statues.
-fn unit_clip(activity: DesktopEntityActivity, grazer: bool, id: u32) -> &'static str {
-    if grazer && activity == DesktopEntityActivity::Idle && hash01(id, 7) < 0.5 { "gather" } else { clip_name(activity) }
-}
-
-/// A regiment's stance shows in its members' bodies: a braced line crouches behind its pikes, a charge
-/// leans into the couched lance. Fighting and dying keep their own clips.
-fn regiment_clip(state: Option<RegimentState>, activity: DesktopEntityActivity) -> Option<&'static str> {
-    match (state?, activity) {
-        (RegimentState::Braced, DesktopEntityActivity::Idle) => Some("brace"),
-        (RegimentState::Charging, DesktopEntityActivity::Move) => Some("charge"),
-        _ => None,
-    }
-}
-
 /// Finish any unit kind whose glTF and bake textures have arrived.
 #[allow(clippy::too_many_arguments)] // each argument is a distinct asset store the VAT kind needs
 fn load_unit_kinds(
@@ -447,6 +412,7 @@ fn load_unit_kinds(
     assets: Res<AssetServer>,
     mut actors: ResMut<Actors>,
     gltfs: Res<Assets<Gltf>>,
+    skins: Res<Assets<bevy::gltf::GltfSkin>>,
     gltf_meshes: Res<Assets<GltfMesh>>,
     gltf_materials: Res<Assets<GltfMaterial>>,
     images: Res<Assets<Image>>,
@@ -470,7 +436,7 @@ fn load_unit_kinds(
         }
         let (handle, textures) = (handle.clone(), textures.clone());
         let KindState::Loading { bake, .. } = std::mem::replace(state, KindState::Failed) else { continue };
-        *state = match vat::build_unit_kind(bake, gltf, &gltf_meshes, &gltf_materials, &mut meshes, &mut materials, textures.clone(), &TEAM_COLOURS) {
+        *state = match vat::build_unit_kind(bake, gltf, &skins, &gltf_meshes, &gltf_materials, &mut meshes, &mut materials, textures.clone(), &TEAM_COLOURS) {
             Ok(kind) => KindState::Ready(kind),
             // Meshes or materials inside the glTF still loading: try again next frame.
             Err(bake) => KindState::Loading { gltf: handle, textures, bake: *bake },
@@ -598,7 +564,7 @@ fn sync_actors(
         })
     };
     let live = actors.epoch.count(current);
-    let turn = 1.0 - (-TURN_RATE * time.delta_secs()).exp();
+    let motion = motion::Frame::new(&time, clock, now_s, current.paused);
     for row in 0..live + actors.pending_memory.len() {
         let remembered;
         let (e, observed) = if row < live {
@@ -655,9 +621,12 @@ fn sync_actors(
                 continue;
             }
             let translation = interpolate(&mut actors.epoch, e, memory, None);
-            let rotation = transform.rotation.slerp(facing(e), turn);
-            let next = Transform { translation, rotation, ..*transform };
-            transform.set_if_neq(next);
+            let kind = actors_kind(actors, &library, e);
+            let gait = match kind {
+                Some((KindState::Ready(k), _)) => k.bake.params.gait,
+                _ => u32::MAX,
+            };
+            let distance = motion.place(&mut transform, translation, e, gait, actor.clip);
             actor.dying = e.activity == DesktopEntityActivity::Death;
             if actor.load.map(|(kind, _)| kind) != e.carrying {
                 if let Some((_, load)) = actor.load.take() {
@@ -665,49 +634,16 @@ fn sync_actors(
                 }
                 actor.load = e.carrying.map(|kind| (kind, feedback::spawn_load(&mut commands, &kit, entity, kind)));
             }
-            let Some((KindState::Ready(kind), grazer)) = actors_kind(actors, &library, e) else { continue };
-            // A stopped charge rears the horse once; kinds without the clips keep their ordinary one.
+            let Some((KindState::Ready(kind), grazer)) = kind else { continue };
             let state = e.regiment_id.and_then(|id| actors.epoch.regiments.get(&id).copied());
-            let blocked = state == Some(RegimentState::ChargeBlocked);
-            let recoil = kind.bake.find("recoil");
-            if let (true, false, Some(recoil)) = (blocked, actor.blocked, recoil) {
-                actor.recoil_until = now_s + kind.bake.clip_timing(recoil).0;
-            }
-            actor.blocked = blocked;
-            let clip = recoil.filter(|_| !actor.dying && now_s < actor.recoil_until)
-                .or_else(|| regiment_clip(state, e.activity).and_then(|name| kind.bake.find(name)))
-                .unwrap_or_else(|| kind.bake.clip(unit_clip(activity_of(e), grazer, e.id)));
-            let (duration, looping) = kind.bake.clip_timing(clip);
-            // Attack is a one-shot swing: swing again once the last one finished, while still attacking.
-            // The clock wraps (an hour by default): time since the swing is taken around the wrap.
-            let since = (clock - actor.start).rem_euclid(time.wrap_period().as_secs_f32());
-            let swing_again = !looping && e.activity == DesktopEntityActivity::Attack && since > duration + 0.15;
-            let settling = clip != actor.clip && looping && kind.bake.clip_timing(actor.clip).1 && {
-                let since = match actor.pending {
-                    Some((pending, at)) if pending == clip => at,
-                    _ => actor.pending.insert((clip, now_s)).1,
-                };
-                now_s - since < SETTLE_SECONDS
-            };
-            if (clip != actor.clip && !settling) || swing_again {
-                actor.clip = clip;
-                actor.start = clip_start(looping, e.id, clock);
-                actor.pending = None;
-                let wrap = time.wrap_period().as_secs_f32();
-                for child in children.into_iter().flatten() {
-                    if let Ok(mut mesh_tag) = tags.get_mut(*child) {
-                        *mesh_tag = vat::retag(&mesh_tag, &kind.bake, clip, actor.start, clock, wrap);
-                    }
-                }
-            } else if clip == actor.clip {
-                actor.pending = None;
-            }
+            let mut parts = motion::Parts { children, tags: &mut tags };
+            actor.animate(&motion, e, kind, grazer, state, distance, &mut parts);
             if let Some((load, bundle)) = actor.load
                 && let Ok(mut pose) = bundles.get_mut(bundle)
                 && let Some(tag) = children.into_iter().flatten().find_map(|&child| tags.get(child).ok())
             {
                 let phase = kind.bake.phase(tag, clock, time.wrap_period().as_secs_f32());
-                traffic::balance(&mut pose, load, e.activity, phase, time.delta_secs());
+                traffic::balance(&mut pose, load, e.activity, phase, motion.dt);
             }
             continue;
         }
@@ -883,7 +819,8 @@ fn sync_actors(
                     info!(target: "empire_client::render::actors", "actors: first {name} at {:.1}, {:.1}", at.x, at.z);
                 }
                 let load = e.carrying.map(|load| (load, feedback::spawn_load(&mut commands, &kit, unit, load)));
-                let actor = Actor { unit: true, clip, start, dying: e.activity == DesktopEntityActivity::Death, load, blocked: false, recoil_until: 0.0, pending: None };
+                let actor = Actor { unit: true, clip, start, dying: e.activity == DesktopEntityActivity::Death, load,
+                    feet: vat::Footfalls::start(e.id), ..Actor::scenery() };
                 commands.entity(unit).insert((actor, ActorMark::new(e, false, true, kind.bake.bounds.1.y * kind.figure_scale)));
                 if name.starts_with("v2_trade_cart_") || name.starts_with("v2_horse_ore_cart_") {
                     commands.entity(unit).insert(Cart::new(at, e.id));

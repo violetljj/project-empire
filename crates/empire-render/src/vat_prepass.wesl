@@ -17,7 +17,7 @@ import package::vat::pose::team_colour;
 fn vertex(vertex: Vertex) -> VertexOutput {
     var out: VertexOutput;
     let tag = mesh_functions::get_tag(vertex.instance_index);
-    let pose = sample_pose(vertex, tag, globals.time);
+    let pose = sample_pose(vertex, tag, globals.time, 0.0);
     let world_from_local = mesh_functions::get_world_from_local(vertex.instance_index);
     out.world_position = mesh_functions::mesh_position_local_to_world(world_from_local, vec4<f32>(pose.position, 1.0));
     out.position = position_world_to_clip(out.world_position.xyz);
@@ -32,7 +32,7 @@ fn vertex(vertex: Vertex) -> VertexOutput {
 @if(NORMAL_PREPASS_OR_DEFERRED_PREPASS)
     out.world_normal = mesh_functions::mesh_normal_local_to_world(pose.normal, vertex.instance_index);
 @if(MOTION_VECTOR_PREPASS) {
-    let prev_pose = sample_pose(vertex, tag, globals.time - globals.delta_time);
+    let prev_pose = sample_pose(vertex, tag, globals.time, globals.delta_time);
     let prev_model = mesh_functions::get_previous_world_from_local(vertex.instance_index);
     out.previous_world_position = mesh_functions::mesh_position_local_to_world(prev_model, vec4<f32>(prev_pose.position, 1.0));
 }

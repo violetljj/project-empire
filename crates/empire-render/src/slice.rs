@@ -243,6 +243,7 @@ fn spawn_squads(
     mut commands: Commands,
     pending: Option<ResMut<PendingKinds>>,
     gltfs: Res<Assets<Gltf>>,
+    skins: Res<Assets<bevy::gltf::GltfSkin>>,
     gltf_meshes: Res<Assets<GltfMesh>>,
     gltf_materials: Res<Assets<GltfMaterial>>,
     images: Res<Assets<Image>>,
@@ -259,7 +260,7 @@ fn spawn_squads(
             continue;
         };
         let Some(bake) = entry.bake.take() else { index += 1; continue };
-        match vat::build_unit_kind(bake, gltf, &gltf_meshes, &gltf_materials, &mut meshes, &mut materials, entry.textures.clone(), &TEAM_COLOURS) {
+        match vat::build_unit_kind(bake, gltf, &skins, &gltf_meshes, &gltf_materials, &mut meshes, &mut materials, entry.textures.clone(), &TEAM_COLOURS) {
             Ok(kind) => {
                 for squad in SQUADS.iter().filter(|s| format!("v2_{}", s.unit) == entry.name) {
                     spawn_squad(&mut commands, &kind, squad);

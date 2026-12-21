@@ -19,7 +19,9 @@ use bevy::shader::{ShaderRef, load_shader_library};
 
 mod clock;
 mod playback;
+pub(crate) mod stride;
 pub use clock::{retag, vat_tag};
+pub(crate) use clock::Footfalls;
 pub(crate) use playback::Playback;
 
 pub type VatMaterial = ExtendedMaterial<StandardMaterial, VatExtension>;
@@ -55,6 +57,9 @@ pub struct VatParams {
     pub playback: Vec2,
     /// Waterline rig: half length and midships freeboard in bind space. Zero off boats.
     pub hull: Vec2,
+    /// Belt reference point and VAT index, only on the shared walking rig.
+    pub belt: Vec4,
+    pub gait: u32,
 }
 
 #[derive(Asset, AsBindGroup, Reflect, Debug, Clone)]
@@ -65,6 +70,8 @@ pub struct VatExtension {
     pub positions: Handle<Image>,
     #[texture(102, sample_type = "float", filterable = false)]
     pub normals: Handle<Image>,
+    #[uniform(103)]
+    pub stride: stride::Stride,
 }
 
 impl MaterialExtension for VatExtension {
@@ -88,6 +95,7 @@ impl MaterialExtension for VatExtension {
             Mesh::ATTRIBUTE_NORMAL.at_shader_location(1),
             Mesh::ATTRIBUTE_UV_0.at_shader_location(2),
             ATTRIBUTE_VAT_ID.at_shader_location(8),
+            stride::MASK.at_shader_location(9),
         ];
         for (attribute, location) in [(Mesh::ATTRIBUTE_UV_1, 3), (Mesh::ATTRIBUTE_TANGENT, 4), (Mesh::ATTRIBUTE_COLOR, 5)] {
             if layout.0.contains(attribute) {
@@ -149,6 +157,8 @@ impl VatBake {
                 teams: [Vec4::ZERO; MAX_TEAMS],
                 playback: Vec2::ZERO,
                 hull: Vec2::ZERO,
+                belt: Vec4::ZERO,
+                gait: u32::MAX,
             },
             clip_names,
             primitives,
@@ -232,6 +242,7 @@ pub fn vat_mesh(source: &Mesh, vertex_offset: u32, team_mask: bool) -> Option<Me
         mesh.insert_indices(indices.clone());
     }
     mesh.insert_attribute(ATTRIBUTE_VAT_ID, VertexAttributeValues::Uint32((0..count).map(|i| vertex_offset + i).collect()));
+    mesh.insert_attribute(stride::MASK, VertexAttributeValues::Uint8x4(vec![[0; 4]; count as usize]));
     Some(mesh)
 }
 
@@ -324,6 +335,7 @@ pub struct VatUnitKind {
 pub fn build_unit_kind(
     mut bake: VatBake,
     gltf: &Gltf,
+    skins: &Assets<bevy::gltf::GltfSkin>,
     gltf_meshes: &Assets<GltfMesh>,
     gltf_materials: &Assets<GltfMaterial>,
     meshes: &mut Assets<Mesh>,
@@ -348,6 +360,24 @@ pub fn build_unit_kind(
         bake.configure_motion(0.34);
         1.22
     };
+    let mut rig = None;
+    if bake.params.waist == 0.34
+        && let Some(walk) = bake.find("walk")
+        && let Some(skin) = gltf.skins.first()
+        && let [(index, offset)] = bake.primitives.as_slice()
+        && let Some(primitive) = mesh.primitives.get(*index)
+    {
+        let Some(skin) = skins.get(skin) else { return Err(Box::new(bake)) };
+        let Some(source) = meshes.get(&primitive.mesh) else { return Err(Box::new(bake)) };
+        if let Some(body) = stride::Rig::read(gltf, skin, source, *offset) {
+            bake.params.gait = walk;
+            bake.params.belt = body.anchor;
+            rig = Some(body.masks);
+            // The new shoulder arc can carry long weapons past the baked bounds.
+            let margin = Vec3::new(0.15, 0.12, 0.32);
+            bake.bounds = (bake.bounds.0 - margin, bake.bounds.1 + margin);
+        }
+    }
     let mut params = bake.params;
     if gltf.named_nodes.contains_key("Waterline rig") && gltf.named_nodes.contains_key("Hull") {
         let half = (bake.bounds.1.z - bake.bounds.0.z) * 0.5;
@@ -358,7 +388,7 @@ pub fn build_unit_kind(
     for (slot, colour) in params.teams.iter_mut().zip(team_colours) {
         *slot = colour.to_linear().to_vec4();
     }
-    let extension = VatExtension { params, positions: textures.0, normals: textures.1 };
+    let extension = VatExtension { params, positions: textures.0, normals: textures.1, stride: stride::Stride::new() };
     // Every part keeps its own material (body, heraldry decal, equipment); parts sharing one share it.
     // The eight civilian models have a named asset root, even where the mesh
     // was exported under the name of a prop. Do not infer a villager from colour.
@@ -370,7 +400,10 @@ pub fn build_unit_kind(
         let Some(source) = meshes.get(&primitive.mesh) else { return Err(Box::new(bake)) };
         let id = primitive.material.as_ref().map(|h| h.id());
         let team_mask = atlas.is_some() && id == atlas && source.attribute(Mesh::ATTRIBUTE_COLOR).is_some();
-        let Some(vat) = vat_mesh(source, offset, team_mask) else { return Err(Box::new(bake)) };
+        let Some(mut vat) = vat_mesh(source, offset, team_mask) else { return Err(Box::new(bake)) };
+        if let Some(masks) = rig.take() {
+            vat.insert_attribute(stride::MASK, VertexAttributeValues::Uint8x4(masks));
+        }
         let material = match id {
             Some(id) if Some(id) == team_slot => VatSurface::Team,
             Some(id) => match own.iter().find(|(seen, _)| *seen == id) {

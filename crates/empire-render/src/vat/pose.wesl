@@ -15,8 +15,22 @@ struct VatParams {
     teams: array<vec4<f32>, 8>,
     playback: vec2<f32>,
     hull: vec2<f32>,
+    belt: vec4<f32>,
+    gait: u32,
 }
 
+struct Step {
+    thigh: vec4<f32>,
+    shin: vec4<f32>,
+    shoe: vec4<f32>,
+    weight: vec4<f32>,
+}
+
+struct Stride {
+    steps: array<Step, 32>,
+}
+
+@group(constants::MATERIAL_BIND_GROUP) @binding(103) var<uniform> stride: Stride;
 @group(constants::MATERIAL_BIND_GROUP) @binding(100) var<uniform> vat: VatParams;
 @group(constants::MATERIAL_BIND_GROUP) @binding(101) var vat_positions: texture_2d<f32>;
 @group(constants::MATERIAL_BIND_GROUP) @binding(102) var vat_normals: texture_2d<f32>;
@@ -31,6 +45,7 @@ struct Vertex {
 @if(VERTEX_TANGENTS)
     @location(4) tangent: vec4<f32>,
     @location(8) vat_id: u32,
+    @location(9) gait_mask: vec4<u32>,
 @if(VERTEX_COLORS)
     @location(5) color: vec4<f32>,
 }
@@ -48,11 +63,17 @@ fn oct_decode(e: vec2<f32>) -> vec3<f32> {
     return normalize(vec3<f32>(uv + fold * signs, h));
 }
 
+fn coord(id: u32, frame: u32) -> vec2<i32> {
+    return vec2<i32>(i32(id % vat.width), i32((id / vat.width) * vat.total_frames + frame));
+}
+
+fn position_at(id: u32, frame: u32) -> vec3<f32> {
+    return vat.position_min + textureLoad(vat_positions, coord(id, frame), 0).xyz * vat.position_span;
+}
+
 fn read_frame(id: u32, frame: u32) -> Pose {
-    let texel = vec2<i32>(i32(id % vat.width), i32((id / vat.width) * vat.total_frames + frame));
-    let p = textureLoad(vat_positions, texel, 0).xyz;
-    let n = textureLoad(vat_normals, texel, 0).xy;
-    return Pose(vat.position_min + p * vat.position_span, oct_decode(n));
+    let n = textureLoad(vat_normals, coord(id, frame), 0).xy;
+    return Pose(position_at(id, frame), oct_decode(n));
 }
 
 const START_STEP: f32 = 0.02;
@@ -73,29 +94,37 @@ fn mix_pose(a: Pose, b: Pose, w: f32) -> Pose {
     return Pose(mix(a.position, b.position, w), normalize(select(a.normal, n, dot(n, n) > 0.00000001)));
 }
 
-// Second-order small rotation around a local pivot. Moving the normal with
+// Fourth-order rotation around a local pivot. Moving the normal with
 // the surface keeps the cloth highlights attached to the animated pose.
 fn pivot_pose(pose: Pose, pivot: vec3<f32>, turn: vec3<f32>) -> Pose {
     let arc = cross(turn, pose.position - pivot);
-    let p = pose.position + arc + 0.5 * cross(turn, arc);
-    let n = normalize(pose.normal + cross(turn, pose.normal));
+    let angle2 = dot(turn, turn);
+    let s = 1.0 - angle2 / 6.0;
+    let c = 0.5 - angle2 / 24.0;
+    let p = pose.position + s * arc + c * cross(turn, arc);
+    let dn = cross(turn, pose.normal);
+    let n = normalize(pose.normal + s * dn + c * cross(turn, dn));
     return Pose(p, n);
 }
 
 // A small shift onto one hip followed by the gaze. Rest-space weights keep
 // boots on the authored ground plane and keep the mount out of the rider's turn.
-// Work and locomotion use their authored arcs without any added sway.
-fn idle_pose(pose: Pose, rest: vec3<f32>, phase: f32) -> Pose {
+fn idle_pose(pose: Pose, v: Vertex, phase: f32) -> Pose {
+    let rest = v.position;
     let y = rest.y - vat.waist;
     let radius = length(rest.xz);
-    let torso = smoothstep(-0.09, 0.13, y) * (1.0 - smoothstep(0.24, 0.42, radius));
-    let head = smoothstep(0.215, 0.27, y) * (1.0 - smoothstep(0.09, 0.18, radius));
+    var torso = smoothstep(-0.09, 0.13, y) * (1.0 - smoothstep(0.24, 0.42, radius));
+    var head = smoothstep(0.215, 0.27, y) * (1.0 - smoothstep(0.09, 0.18, radius));
+    if vat.gait < vat.clip_count {
+        head = select(0.0, 1.0, v.gait_mask.w == 255u);
+        torso = max(torso, abs(f32(v.gait_mask.w) - 127.0) / 128.0);
+    }
     let cycle = phase * 6.2831853;
     let stance = vat.dress.w;
     let lean = (sin(cycle) * 0.036 + stance * 0.073) * torso;
     let glance = sin(cycle - 0.75);
     let yaw = glance * (0.042 * torso + 0.135 * head) + stance * 0.135 * torso;
-    let turn = vec3<f32>(0.0, yaw, lean);
+    let turn = vec3<f32>(0.028 * sin(cycle - 1.2) * torso, yaw, lean);
     let body = pivot_pose(pose, vec3<f32>(0.0, vat.waist, 0.0), turn);
     if stance == 0.0 {
         return body;
@@ -110,51 +139,130 @@ fn idle_pose(pose: Pose, rest: vec3<f32>, phase: f32) -> Pose {
     return pivot_pose(looking, vec3<f32>(0.12, 0.46, 0.0), bend * arm);
 }
 
-fn clip_pose(id: u32, rest: vec3<f32>, index: u32, phase: f32) -> Pose {
+fn rotate_yz(p: vec2<f32>, r: vec2<f32>) -> vec2<f32> {
+    return p * r.x + vec2<f32>(-p.y, p.x) * r.y;
+}
+
+fn stride_pose(v: Vertex, phase: f32) -> Pose {
+    let at = phase * 32.0;
+    let i = u32(at) & 31u;
+    let f = fract(at);
+    let weight = mix(stride.steps[i].weight, stride.steps[(i + 1u) & 31u].weight, f);
+    let leg = vec3<f32>(v.gait_mask.xyz) / 255.0;
+    let amount = saturate(leg.x + leg.y + leg.z);
+    var lower: Pose;
+    if amount > 0.0 {
+        let k = i ^ select(16u, 0u, v.position.x > 0.0);
+        let a = stride.steps[k];
+        let b = stride.steps[(k + 1u) & 31u];
+        let limb = (mix(a.thigh, b.thigh, f) * leg.x + mix(a.shin, b.shin, f) * leg.y
+            + mix(a.shoe, b.shoe, f) * leg.z) / amount;
+        let yz = rotate_yz(v.position.yz, limb.xy) + limb.zw;
+        let sway = weight.y * smoothstep(0.06, 0.34, v.position.y);
+        lower = Pose(vec3<f32>(v.position.x + sway, yz),
+            normalize(vec3<f32>(v.normal.x, rotate_yz(v.normal.yz, limb.xy))));
+        if amount >= 0.999 { return lower; }
+    }
+
+    // Use the unit's authored passing pose for its grip, quiver and pack.
+    // Register that pose once at the belt instead of adding the old crouch
+    // and vertical motion to the new pelvis a second time.
+    let clip = vat.clips[vat.gait];
+    let frame = u32(clip.x + floor(clip.y * 0.25));
+    let ref_pose = read_frame(v.vat_id, frame);
+    let belt = position_at(u32(vat.belt.w), frame);
+    let hip = vec3<f32>(weight.y, 0.34 + weight.x, -0.015);
+    let carry = ref_pose.position - belt + vat.belt.xyz;
+    let bind_hip = vec3<f32>(0.0, 0.34, -0.015);
+    let upper = Pose(hip + carry - bind_hip, ref_pose.normal);
+    let head = v.gait_mask.w == 255u;
+    let arm = select((f32(v.gait_mask.w) - 127.0) / 127.0, 0.0, head);
+    // Counter-rotate the chest as the supporting foot draws back. Elbows
+    // trail the shoulder; the gaze remains level through the follow-through.
+    let back = max(abs(arm), smoothstep(0.30, 0.49, v.position.y));
+    let shoulder = hip + vec3<f32>(sign(arm) * 0.10, 0.19, 0.0);
+    let drive = -0.24 * abs(arm) - 0.31 * weight.w * arm;
+    let sleeve = pivot_pose(upper, shoulder, vec3<f32>(drive, 0.0, 0.0));
+    let turn = vec3<f32>(0.17 + 0.66 * weight.x, -0.21 * weight.z, -2.6 * weight.y);
+    var body = pivot_pose(sleeve, hip, turn * back);
+    if head {
+        body = pivot_pose(body, hip + vec3<f32>(0.0, 0.247, 0.03), -turn * 0.78);
+    }
+    if amount == 0.0 { return body; }
+    return mix_pose(body, lower, amount);
+}
+
+fn clip_pose(vertex: Vertex, index: u32, phase: f32) -> Pose {
+    if index == vat.gait { return stride_pose(vertex, phase); }
+    let id = vertex.vat_id;
     let clip = vat.clips[index];
     let ticks = phase * clip.z * vat.fps;
     let left = min(u32(ticks), u32(clip.y) - 2u);
     let frame = u32(clip.x) + left;
     let width = clamp(clip.z * vat.fps - f32(left), 0.0001, 1.0);
     let w = saturate((ticks - f32(left)) / width);
-    let pose = mix_pose(read_frame(id, frame), read_frame(id, frame + 1u), w);
+    let a = read_frame(id, frame);
+    let b = read_frame(id, frame + 1u);
+    var pose = mix_pose(a, b, w);
     if vat.waist > 0.0 && index == vat.idle_clip {
-        return idle_pose(pose, rest, phase);
+        return idle_pose(pose, vertex, phase);
+    }
+    // Round the corners of fast strikes and tool arcs between their 30 Hz
+    // samples. Never reach into an adjacent clip or overshoot a held pose.
+    if vat.waist > 0.0 && left > 0u && left + 2u < u32(clip.y) {
+        let before = position_at(id, frame - 1u);
+        let after = position_at(id, frame + 2u);
+        let line = b.position - a.position;
+        let lead = 0.5 * (b.position - before) - line;
+        let trail = 0.5 * (after - a.position) - line;
+        let arc = pose.position + w * (1.0 - w) * mix(lead, -trail, w);
+        pose.position = clamp(arc, min(a.position, b.position), max(a.position, b.position));
     }
     return pose;
 }
 
-fn sample_pose(vertex: Vertex, tag: u32, wall: f32) -> Pose {
+fn sample_pose(vertex: Vertex, tag: u32, wall: f32, rewind: f32) -> Pose {
     // CPU clip transitions and both drawing passes share one action clock.
-    let raw = select(wall, 0.0, vat.playback.x > 0.5) + vat.playback.y;
+    let dt = select(rewind, 0.0, vat.playback.x > 0.5);
+    let raw = select(wall - dt, 0.0, vat.playback.x > 0.5) + vat.playback.y;
     let time = select(raw, raw + WRAP, raw < 0.0);
     let index = min(tag & 7u, vat.clip_count - 1u);
     let clip = vat.clips[index];
     let duration = max(clip.z, 0.0001);
     let since = time - f32(tag >> 14u) * START_STEP;
     let elapsed = select(since, since + WRAP, since < -1.0);
+    let previous = min((tag >> 6u) & 7u, vat.clip_count - 1u);
     var phase = saturate(elapsed / duration);
-    if clip.w > 0.5 {
+    let stepping = tag >= 0xc0000000u;
+    var age = elapsed;
+    if stepping {
+        let clock = (tag >> 24u) & 63u;
+        phase = f32((tag >> 14u) & 1023u) / 1024.0;
+        age = f32(clock) * (0.115 / 63.0) - dt;
+        if dt > 0.0 {
+            let delta = (clock << 5u) | ((tag >> 9u) & 31u);
+            phase = fract(phase - select(dt * 1.85, f32(delta) / 1024.0, previous == index));
+        }
+    } else if clip.w > 0.5 {
         let clock = loop_clock(tag, clip.w - 1.0);
         phase = fract(elapsed * clock.y / duration + clock.x);
     }
-    let pose = clip_pose(vertex.vat_id, vertex.position, index, phase);
-    let previous = min((tag >> 6u) & 7u, vat.clip_count - 1u);
+    let pose = clip_pose(vertex, index, phase);
     let old_phase = f32((tag >> 9u) & 31u) / 31.0;
     let restart = previous == index && clip.w < 0.5 && old_phase == 1.0;
-    let fade = select(0.105, min(0.23, duration * 0.24), clip.w > 0.5);
-    if elapsed >= fade || (previous == index && !restart) {
+    let fade = select(select(0.105, min(0.23, duration * 0.24), clip.w > 0.5), 0.115, stepping);
+    if age >= fade || (previous == index && !restart) {
         return pose;
     }
 
     // Let the outgoing limb finish its arc, braking to rest through the fade
     // instead of freezing its last sample. Before the stagger use full speed.
     let old = vat.clips[previous];
-    let advance = elapsed - 0.5 * max(elapsed, 0.0) * max(elapsed, 0.0) / fade;
+    let advance = select(age - 0.5 * max(age, 0.0) * max(age, 0.0) / fade, 0.0, previous == vat.gait);
     let outgoing = old_phase + advance / max(old.z, 0.0001);
     let old_t = select(saturate(outgoing), fract(outgoing), old.w > 0.5);
-    let source = clip_pose(vertex.vat_id, vertex.position, previous, old_t);
-    return mix_pose(source, pose, smoothstep(0.0, fade, elapsed));
+    let source = clip_pose(vertex, previous, old_t);
+    return mix_pose(source, pose, smoothstep(0.0, fade, age));
 }
 
 @if(VERTEX_TANGENTS)
