@@ -23,7 +23,7 @@ impl Orders {
             Some(&view.own_entities[i])
         });
         let stance = match task {
-            Task::Guard(_) => CombatStance::StandGround,
+            Task::Guard(_) | Task::Muster(_) => CombatStance::StandGround,
             Task::Scout(_) => CombatStance::Defensive,
             _ => CombatStance::Aggressive,
         };
@@ -42,7 +42,7 @@ impl Orders {
         let moving = actors
             .clone()
             .any(|e| e.action == EntityActionState::Moving);
-        let arrived = matches!(&task, Task::Guard(at) if distance(&group.at, at) < 1900_i64.pow(2));
+        let arrived = matches!(&task, Task::Guard(at) | Task::Muster(at) if distance(&group.at, at) < 1900_i64.pow(2));
         // The walkable approach can be several tiles away from the flag, or
         // across the boundary. Stop only inside the actual district.
         let mut stationary = false;
@@ -127,7 +127,7 @@ impl Orders {
                 line_end: None,
                 facing_milli_deg: None,
             }),
-            Task::Guard(target) if !arrived => Some(SimCommand::Move {
+            Task::Guard(target) | Task::Muster(target) if !arrived => Some(SimCommand::Move {
                 player_id,
                 queued: None,
                 entity_ids,
@@ -136,8 +136,8 @@ impl Orders {
                 line_end: None,
                 facing_milli_deg: None,
             }),
-            Task::Guard(_) if !moving => None,
-            Task::Guard(_) => Some(SimCommand::Stop {
+            Task::Guard(_) | Task::Muster(_) if !moving => None,
+            Task::Guard(_) | Task::Muster(_) => Some(SimCommand::Stop {
                 player_id,
                 queued: None,
                 entity_ids,

@@ -4,8 +4,8 @@ use empire_contracts::generated::DiplomaticStance;
 
 use super::super::objectives::{opposition, pressure};
 use super::{
-    BTreeMap, CombatStance, EntityActionState, Group, Intent, Issued, Orders, PlayerView, SIM_TPS,
-    Tactical, Task, Vec2i, distance, point, tagged, threatened_town,
+    BTreeMap, EntityActionState, Group, Intent, Issued, Orders, PlayerView, SIM_TPS, Tactical,
+    Task, Vec2i, distance, point, tagged, threatened_town,
 };
 
 struct Column<'a> {
@@ -16,28 +16,15 @@ struct Column<'a> {
 
 impl<'a> Column<'a> {
     fn mobile(view: &PlayerView, group: &'a Group<'a>) -> Option<Self> {
-        if group
-            .regiment
-            .is_some_and(|r| r.stance == CombatStance::NoAttack)
-        {
+        if group.members.iter().any(|id| {
+            view.own_entities
+                .binary_search_by_key(id, |e| e.id)
+                .is_ok_and(|i| tagged(view, &view.own_entities[i].def_id, "siege"))
+        }) {
             return None;
         }
-        // Keep regiments intact. A single horse in a foot column doesn't
-        // make it cavalry; a bow can still open fire from a standstill.
-        let mut speed = i64::MAX;
-        let mut reach = 0;
-        for id in &group.members {
-            let index = view.own_entities.binary_search_by_key(id, |e| e.id).ok()?;
-            let unit = &view.own_entities[index];
-            if unit.stance == CombatStance::NoAttack || tagged(view, &unit.def_id, "siege") {
-                return None;
-            }
-            let def = view.resolved_defs.get(&unit.def_id)?;
-            speed = speed.min(i64::from(def.locomotion.as_ref()?.speed_milli_per_tick));
-            let weapons = &def.combat.as_ref()?.weapons;
-            reach = reach.max(weapons.iter().map(|w| i64::from(w.max_range_milli)).max()?);
-        }
-        (speed > 0 && !group.members.is_empty()).then_some(Self {
+        let (speed, reach) = group.mobility(view)?;
+        Some(Self {
             group,
             speed,
             reach,
@@ -53,6 +40,22 @@ impl<'a> Column<'a> {
         }
         (self.speed > pace).then(|| gap / (self.speed - pace))
     }
+}
+
+// When home and field both need help, reserve the company that can
+// actually engage a cart, not merely the closest foot regiment.
+pub(super) fn pursuit_time(
+    view: &PlayerView,
+    group: &Group,
+    cart: &crate::engine::VisibleEntityView,
+) -> Option<i64> {
+    let speed = view
+        .resolved_defs
+        .get(&cart.def_id)?
+        .locomotion
+        .as_ref()?
+        .speed_milli_per_tick;
+    Column::mobile(view, group)?.contact(&point(cart), i64::from(speed))
 }
 
 impl Orders {
@@ -175,7 +178,7 @@ impl Orders {
 #[cfg(test)]
 mod tests {
     use super::super::super::{Route, objective_tests::district_scene};
-    use super::super::{SimCommand, groups};
+    use super::super::{CombatStance, SimCommand, groups};
     use super::*;
 
     fn road() -> PlayerView {

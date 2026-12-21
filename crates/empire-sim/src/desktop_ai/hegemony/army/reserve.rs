@@ -172,6 +172,9 @@ impl Orders {
         let focus = result
             .coordinated
             .then(|| {
+                if let Some(battery) = &result.battery {
+                    return view.visible_enemies.iter().find(|e| e.id == battery.target);
+                }
                 self.issued.values().find_map(|order| {
                     let Task::Raid(id) = order.task else {
                         return None;
@@ -208,18 +211,32 @@ impl Orders {
             )
         });
         let mut sent = 0;
-        for group in spare.into_iter().take(MAX_GROUPS) {
+        spare.truncate(MAX_GROUPS);
+        spare.retain(|group| {
+            let available = sent < WAVE_SIZE;
+            sent += group.members.len();
+            available
+        });
+        if result.coordinated
+            && result.battery.is_none()
+            && let Some(e) = breach
+        {
+            let (engines, screen): (Vec<_>, Vec<_>) =
+                spare.iter().copied().partition(|g| g.siege(view));
+            result.battery = self.battery(view, e, &engines, &screen, intent.intercept);
+        }
+        for group in spare {
             // Ordinary troops fight through the screen before targeting the
             // walls. An enemy marker in the fog only permits attack-move.
             let task = match breach {
-                Some(e) if group.siege(view) || at_wall(view, group, e) => Task::Raid(e.id),
+                Some(e) if group.siege(view) => result.battery.as_ref().map_or_else(
+                    || Task::Raid(e.id),
+                    |b| self.engine_task(view, group, e, &approach, b),
+                ),
+                Some(e) if at_wall(view, group, e) => Task::Raid(e.id),
                 _ => Task::Advance(approach.clone()),
             };
             self.issue(view, group, task, result, previous);
-            sent += group.members.len();
-            if sent >= WAVE_SIZE {
-                break;
-            }
         }
         true
     }

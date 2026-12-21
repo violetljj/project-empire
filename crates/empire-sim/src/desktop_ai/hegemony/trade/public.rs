@@ -73,25 +73,77 @@ impl Routes {
             return false;
         };
         let regions = view.regions.as_deref().unwrap_or_default();
-        path.districts.iter().all(|id| {
-            regions
-                .iter()
-                .any(|r| &r.id == id && road::guardable(view, r))
-        }) && view.own_entities.iter().any(|e| {
-            e.id == path.pair.0 && live(e) && tile(e) == lane.markets[0] && origin(view, e)
-        }) && partners(view).any(|e| e.id == path.pair.1 && tile(e) == lane.markets[1])
+        lane.active(view, regions)
+            && path.districts.iter().all(|id| {
+                regions
+                    .iter()
+                    .any(|r| &r.id == id && road::guardable(view, r))
+            })
+            && view.own_entities.iter().any(|e| {
+                e.id == path.pair.0 && live(e) && tile(e) == lane.markets[0] && origin(view, e)
+            })
+            && partners(view).any(|e| e.id == path.pair.1 && tile(e) == lane.markets[1])
     }
 
-    pub(in super::super) fn in_service(&self, view: &PlayerView) -> bool {
+    // During a counterattack, operate a completed passage without surveying,
+    // building, hiring, or interrupting an unrelated cart already earning gold.
+    pub(in super::super) fn can_resume(&self, view: &PlayerView) -> bool {
+        self.current_passage(view)
+            && view.own_entities.iter().any(|e| {
+                live(e)
+                    && tagged(view, &e.def_id, "trade")
+                    && (e.action == EntityActionState::Idle || self.carts.contains_key(&e.id))
+            })
+    }
+
+    fn running(&self, view: &PlayerView) -> bool {
         self.carts.keys().any(|id| {
             view.own_entities
                 .binary_search_by_key(id, |e| e.id)
                 .is_ok_and(|i| view.own_entities[i].action == EntityActionState::Trading)
-        }) && self.current_passage(view)
-            && self
-                .lane
-                .as_ref()
-                .is_some_and(|lane| lane.active(view, view.regions.as_deref().unwrap_or_default()))
+        })
+    }
+
+    pub(in super::super) fn in_service(&self, view: &PlayerView) -> bool {
+        self.running(view) && self.current_passage(view)
+    }
+
+    /// A completed crossing in the viewer's ledger also covers roads run
+    /// by the economy deputy, including a domestic rather than public pair.
+    pub(in super::super) fn working_stops<'a>(
+        &'a self,
+        view: &'a PlayerView,
+    ) -> Option<Vec<&'a str>> {
+        let regions = view.regions.as_deref()?;
+        let mut stops = std::collections::BTreeSet::new();
+        if self.running(view)
+            && self.passage.as_ref().map_or_else(
+                || {
+                    self.lane
+                        .as_ref()
+                        .is_some_and(|lane| lane.active(view, regions))
+                },
+                |_| self.current_passage(view),
+            )
+        {
+            stops.extend(self.guard_regions()?);
+        }
+        if view.own_entities.iter().any(|e| {
+            live(e) && e.action == EntityActionState::Trading && tagged(view, &e.def_id, "trade")
+        }) {
+            stops.extend(
+                regions
+                    .iter()
+                    .filter(|r| {
+                        road::guardable(view, r)
+                            && r.capture
+                                .as_ref()
+                                .is_some_and(|c| c.trade_guarded.is_some())
+                    })
+                    .map(|r| r.id.as_str()),
+            );
+        }
+        (!stops.is_empty()).then(|| stops.into_iter().collect())
     }
 
     pub(super) fn public_lane(

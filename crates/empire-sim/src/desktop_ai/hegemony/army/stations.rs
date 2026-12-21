@@ -68,6 +68,58 @@ fn on_post(view: &PlayerView, at: &Vec2i, station: &Station) -> bool {
             == Some(station.region.as_str())
 }
 
+// A pursuit may continue briefly after the public timer disappears.
+// During that grace period only local replacements make sense.
+fn can_reach_post(view: &PlayerView, group: &Group, at: &Vec2i, deadline: Option<i32>) -> bool {
+    let gap = distance(&group.at, at).isqrt();
+    let Some(left) = deadline else {
+        return gap <= 18_000;
+    };
+    group
+        .mobility(view)
+        .is_some_and(|(speed, _)| gap / speed + i64::from(super::RETRY) < i64::from(left))
+}
+
+fn sentry<'a>(
+    view: &PlayerView,
+    mobile: &[&'a Group<'a>],
+    station: &Station,
+    issued: &BTreeMap<u32, Issued>,
+    result: &Tactical,
+    stationed: bool,
+) -> Option<(&'a Group<'a>, Vec2i)> {
+    let previous = |g: &Group| {
+        issued.get(&g.members[0]).and_then(|last| match &last.task {
+            Task::Guard(at)
+                if on_post(view, at, station) && distance(at, &g.at) <= 1500_i64.pow(2) =>
+            {
+                Some(at.clone())
+            }
+            _ => None,
+        })
+    };
+    let moving = |g: &Group| {
+        view.own_entities
+            .binary_search_by_key(&g.members[0], |e| e.id)
+            .is_ok_and(|j| view.own_entities[j].action == EntityActionState::Moving)
+    };
+    let local = mobile
+        .iter()
+        .copied()
+        .filter(|g| !result.claimed.contains(&g.members[0]) && on_post(view, &g.at, station))
+        .filter(|g| !stationed || !moving(g) || previous(g).is_some())
+        .min_by_key(|g| {
+            (
+                moving(g),
+                g.members.len(),
+                previous(g).is_none(),
+                g.members[0],
+            )
+        });
+    let group = local?;
+    Some((group, previous(group).unwrap_or_else(|| group.at.clone())))
+}
+
 impl Orders {
     // Breaking a territorial lead can take two flags. Keep only the latest
     // confirmed capture for the short crossing to the next one. A guard
@@ -177,6 +229,49 @@ impl Orders {
         // closest interceptors to a post and send a column from miles away.
         let mut mobile = groups.iter().filter(|g| !g.siege(view)).collect::<Vec<_>>();
         let mut budget = mobile.len().saturating_sub(usize::from(intercept));
+        // Book the smallest local sentry before choosing a cart hunter or
+        // home relief. An enemy convoy passing a guarded flag isn't a reason
+        // to vacate it. If outnumbered, keep the final column for the race.
+        let road_count = if result.working_road { trade_posts } else { 0 };
+        let mut vacant = Vec::new();
+        for (i, station) in posts.iter().take(road_count).enumerate() {
+            if budget == 0 {
+                return;
+            }
+            if let Some((group, anchor)) = sentry(view, &mobile, station, issued, result, true) {
+                self.issue(view, group, Task::Guard(anchor), result, issued);
+                mobile.retain(|g| g.members[0] != group.members[0]);
+                budget -= 1;
+            } else {
+                vacant.push((i, station));
+            }
+        }
+        // Head count matters as well as the number of formations. Two
+        // vacancies must not turn the main fighting regiment into sentries
+        // while a lone scout is left to break the enemy's clock. Allow one
+        // loose band and compare transit to the actual public deadline; a
+        // long crossing can still be worthwhile early in a territorial race.
+        let mut replacements = (mobile.iter().map(|g| g.members.len()).sum::<usize>() / 2).max(4);
+        let deadline = view
+            .hegemony_countdowns
+            .iter()
+            .filter(|c| Some(c.player_id) == intent.rival)
+            .filter_map(|c| {
+                if intent.route == Some(Route::Economy) {
+                    c.economy
+                } else {
+                    c.diplomacy
+                }
+            })
+            .min();
+        let reserve = |g: &Group, e: &crate::engine::VisibleEntityView| {
+            let gap = distance(&g.at, &point(e));
+            if road_count > 0 {
+                super::interdict::pursuit_time(view, g, e).map(|ticks| (ticks, g.members[0]))
+            } else {
+                (gap <= 8_000_i64.pow(2)).then_some((gap, g.members[0]))
+            }
+        };
         if intercept
             && intent.route == Some(Route::Economy)
             && let Some(rival) = intent.rival
@@ -188,12 +283,7 @@ impl Orders {
                         && e.action == EntityActionState::Trading
                         && opposition(view, e.owner_id, rival)
                 })
-                .flat_map(|e| {
-                    mobile
-                        .iter()
-                        .map(move |g| (distance(&g.at, &point(e)), g.members[0]))
-                })
-                .filter(|(d, _)| *d <= 8_000_i64.pow(2))
+                .flat_map(|e| mobile.iter().filter_map(move |g| reserve(g, e)))
                 .min()
         {
             mobile.retain(|g| g.members[0] != leader);
@@ -213,42 +303,18 @@ impl Orders {
                 budget = budget.saturating_sub(1);
             }
         }
-        let mut vacant = Vec::new();
-        for (i, station) in posts.iter().enumerate() {
+        for (i, station) in posts.iter().enumerate().skip(road_count) {
             if budget == 0 {
                 return;
             }
-            let previous = |g: &Group| {
-                issued.get(&g.members[0]).and_then(|last| match &last.task {
-                    Task::Guard(at)
-                        if on_post(view, at, station) && distance(at, &g.at) <= 1500_i64.pow(2) =>
-                    {
-                        Some(at.clone())
-                    }
-                    _ => None,
-                })
-            };
-            let local = mobile
-                .iter()
-                .copied()
-                .filter(|g| {
-                    !result.claimed.contains(&g.members[0]) && on_post(view, &g.at, station)
-                })
-                .min_by_key(|g| {
-                    let moving = view
-                        .own_entities
-                        .binary_search_by_key(&g.members[0], |e| e.id)
-                        .is_ok_and(|j| view.own_entities[j].action == EntityActionState::Moving);
-                    (moving, g.members.len(), previous(g).is_none(), g.members[0])
-                });
-            if let Some(group) = local {
+            if let Some((group, anchor)) = sentry(view, &mobile, station, issued, result, false) {
                 let anchor = if result.coordinated
                     && i >= trade_posts
                     && distance(&group.at, &station.marker) > 2900_i64.pow(2)
                 {
                     land_near(view, &station.marker, true)
                 } else {
-                    previous(group).unwrap_or_else(|| group.at.clone())
+                    anchor
                 };
                 self.issue(view, group, Task::Guard(anchor), result, issued);
                 budget -= 1;
@@ -265,15 +331,21 @@ impl Orders {
             } else {
                 land_near(view, &station.marker, true)
             };
+            let replacing = i < road_count;
             let Some(group) = mobile.iter().copied()
                 .filter(|g| !result.claimed.contains(&g.members[0]))
+                .filter(|g| !replacing || g.members.len() <= replacements
+                    && can_reach_post(view, g, &at, deadline))
                 .min_by_key(|g| {
                     let en_route = issued.get(&g.members[0]).is_some_and(|prior| {
                         matches!(&prior.task, Task::Guard(goal) | Task::Advance(goal) if goal == &at)
                     });
                     (!en_route, distance(&g.at, &at), g.members[0])
                 })
-            else { break; };
+            else { continue; };
+            if replacing {
+                replacements -= group.members.len();
+            }
             // A vacant commercial post needs a sentry; a threatened flag
             // needs a force able to engage the enemy before settling down.
             let task = if i < trade_posts || result.coordinated {
@@ -285,7 +357,7 @@ impl Orders {
             budget -= 1;
         }
         if result.coordinated && budget > 0 && threatened_town(view).is_none() {
-            self.reinforce_posts(view, &mobile, budget, result, issued);
+            self.reinforce_posts(view, &mobile, budget, &posts[..road_count], result, issued);
         }
     }
 }

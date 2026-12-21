@@ -224,13 +224,16 @@ pub(super) fn decide(
         .is_some_and(|progress| progress.diplomacy.controlled_regions >= 2);
     // A territorial race need not abandon a working road. The field planner
     // keeps a mobile group for interception; an unbuilt road claims nobody.
+    let race_dispatch = coordinated && intent.intercept && intent.route == Some(Route::Economy);
     let public_trade = policy.route == Route::Diplomacy
         && !hegemony.conquest_only
         && !protect_home
         && view.tick >= policy.mobilize_ticks
         && view.treaty_remaining_ticks <= 0
         && view.military_delegated
-        && (!intent.intercept || intent.route == Some(Route::Diplomacy))
+        && (!intent.intercept
+            || intent.route == Some(Route::Diplomacy)
+            || race_dispatch && hegemony.trade.can_resume(view))
         && has_trade_territory
         && (view.visible_attackers.is_empty() || army::threatened_town(view).is_none());
     let trade_priority = !hegemony.conquest_only
@@ -238,7 +241,7 @@ pub(super) fn decide(
         && (policy.route == Route::Economy
             && (intent.is_stockpiling() || hegemony.trade.has_lane())
             || public_trade && hegemony.trade.in_service(view));
-    if trade_priority {
+    if trade_priority || public_trade && race_dispatch {
         // The economy deputy runs local commercial loops. Reuse its carts,
         // but give one planner control of trade orders during the route plan.
         commands.retain(|order| match order {
@@ -340,7 +343,11 @@ pub(super) fn decide(
         && intent.can_fund_campaign(view, policy)
     {
         hegemony.next_economic_order = view.tick.saturating_add(120);
-        if intent.is_stockpiling() || trade_priority || public_trade {
+        if public_trade && race_dispatch {
+            hegemony
+                .trade
+                .manage(view, policy, None, &mut commands, true);
+        } else if intent.is_stockpiling() || trade_priority || public_trade {
             hegemony.trade.plan(
                 view,
                 policy,

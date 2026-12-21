@@ -1,6 +1,7 @@
 //! Keep a sentry on the marker. Send a separate fighting column only when
 //! a visible hostile force can overwhelm the detachment assigned to it.
 use super::super::{
+    guard::Station,
     objectives::{capture, opposition},
     soldier,
 };
@@ -28,6 +29,7 @@ impl Orders {
         view: &PlayerView,
         mobile: &[&Group],
         budget: usize,
+        road: &[Station],
         result: &mut Tactical,
         previous: &mut BTreeMap<u32, Issued>,
     ) {
@@ -59,7 +61,43 @@ impl Orders {
                     c.contested || c.player_id.is_some_and(|id| id != view.player_id)
                 });
             let need = enemies + 1 - posted;
-            alarms.push((!taking, std::cmp::Reverse(need), &site.id, at));
+            alarms.push((!taking, std::cmp::Reverse(need), site.id.as_str(), at));
+        }
+        // A raid between the flags competes for the same two relief slots.
+        // Cover the crossing, not the moving raider: don't chase a decoy.
+        if !road.is_empty() {
+            for cart in view.own_entities.iter().filter(|e| {
+                e.hp > 0
+                    && e.action == super::EntityActionState::Trading
+                    && super::tagged(view, &e.def_id, "trade")
+            }) {
+                let Some(region) =
+                    view.known_region_id_at(cart.x.div_euclid(1000), cart.y.div_euclid(1000))
+                else {
+                    continue;
+                };
+                if !road.iter().any(|s| s.region == region) {
+                    continue;
+                }
+                let at = point(cart);
+                if let Some(enemy) = view
+                    .visible_enemies
+                    .iter()
+                    .filter(|e| {
+                        view.diplomacy.get(&e.owner_id) == Some(&DiplomaticStance::Enemy)
+                            && opposition(view, e.owner_id, e.owner_id)
+                            && soldier(view, e)
+                            && distance(&point(e), &at) <= 5500_i64.pow(2)
+                    })
+                    .min_by_key(|e| (distance(&point(e), &at), e.id))
+                    && !alarms
+                        .iter()
+                        .any(|(_, _, _, goal)| distance(goal, &point(enemy)) <= 8500_i64.pow(2))
+                {
+                    alarms.push((true, std::cmp::Reverse(1), region, point(enemy)));
+                    break;
+                }
+            }
         }
         alarms.sort_unstable_by_key(|&(quiet, need, id, _)| (quiet, need, id));
         // post_guards has already excluded the near-cart interceptor and

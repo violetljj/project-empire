@@ -240,3 +240,100 @@ fn a_flag_column_is_not_an_escort_and_a_home_alarm_releases_the_siege() {
     view.own_entities.truncate(5);
     assert!(plan(&mut orders, &view, campaign).commands.is_empty());
 }
+
+fn staggered() -> PlayerView {
+    let mut view = battery_scene();
+    view.own_entities[0].x = 14_500;
+    view.own_entities[13].x = 23_500;
+    view
+}
+
+#[test]
+fn the_vanguard_waits_once_for_a_reachable_wave_and_resumes_after_reload() {
+    let mut view = staggered();
+    let mut orders = Orders::default();
+    let intent = Intent {
+        rival: Some(1),
+        ..Default::default()
+    };
+    let start = run_front(&mut orders, &view, intent, true);
+    assert!(start.commands.iter().any(|c| matches!(c,
+        SimCommand::Stop { entity_ids, .. } if entity_ids == &[101])));
+    assert!(matches!(orders.issued[&101].task, Task::Muster(_)));
+    assert!(matches!(orders.issued[&114].task, Task::Advance(_)));
+    let mut blocked: Orders =
+        serde_json::from_value(serde_json::to_value(&orders).unwrap()).unwrap();
+    // Catching up makes a single loose band. Both engines get the live
+    // target without waiting out the clock or releasing the caravan guards.
+    let mut joined = view.clone();
+    joined.tick += 5 * SIM_TPS;
+    joined.own_entities[13].x = 17_500;
+    let released = run_front(&mut orders, &joined, intent, true);
+    assert!(released.commands.iter().any(|c| matches!(c,
+        SimCommand::AttackTarget { target_entity_id: 70100, entity_ids, .. } if entity_ids == &[101,114])));
+    assert!((110..=113).all(|id| !orders.issued.contains_key(&id)));
+    for seconds in [4, 8, 12] {
+        view.tick += 4 * SIM_TPS;
+        run_front(&mut blocked, &view, intent, true);
+        if seconds < 8 {
+            assert!(matches!(blocked.issued[&101].task, Task::Muster(_)));
+        } else {
+            assert_eq!(blocked.issued[&101].task, Task::Raid(70100));
+        }
+    }
+}
+
+#[test]
+fn a_remote_engine_does_not_borrow_an_escort_or_delay_the_breach() {
+    let mut view = staggered();
+    view.own_entities[13].y = 23_500;
+    let mut orders = Orders::default();
+    let intent = Intent {
+        rival: Some(1),
+        ..Default::default()
+    };
+    run_front(&mut orders, &view, intent, true);
+    assert_eq!(orders.issued[&101].task, Task::Raid(70100));
+    assert!(matches!(orders.issued[&114].task, Task::Advance(_)));
+    assert_eq!(orders.issued.len(), 3);
+    // An actual deadline or a near kill takes priority over synchronization.
+    for race in [false, true] {
+        let mut rush = staggered();
+        if !race {
+            rush.visible_enemies[0].hp = 1;
+        }
+        run_front(
+            &mut orders,
+            &rush,
+            Intent {
+                intercept: race,
+                ..intent
+            },
+            true,
+        );
+        assert_eq!(orders.issued[&101].task, Task::Raid(70100));
+    }
+}
+
+#[test]
+fn a_lost_sighting_cannot_release_a_muster_into_a_blind_attack() {
+    let mut view = staggered();
+    let mut orders = Orders::default();
+    let intent = Intent {
+        rival: Some(1),
+        ..Default::default()
+    };
+    run_front(&mut orders, &view, intent, true);
+    assert!(matches!(orders.issued[&101].task, Task::Muster(_)));
+    view.visible_enemies.clear();
+    view.fog = vec![1; view.fog.len()].into();
+    view.tick += 32;
+    run_front(&mut orders, &view, intent, true);
+    assert!(matches!(orders.issued[&101].task, Task::Advance(_)));
+    assert!(
+        !orders
+            .issued
+            .values()
+            .any(|p| matches!(p.task, Task::Raid(_)))
+    );
+}

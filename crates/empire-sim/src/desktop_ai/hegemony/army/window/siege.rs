@@ -1,6 +1,10 @@
 //! A single battery and its screen, after relief, withdrawal and road duties.
 use super::super::super::{Route, objectives::stronghold};
-use super::super::{BTreeSet, reserve::free_for_battle};
+use super::super::{
+    BTreeSet,
+    muster::{eta, in_wave},
+    reserve::free_for_battle,
+};
 use super::*;
 
 impl Orders {
@@ -57,7 +61,8 @@ impl Orders {
         }) else {
             return;
         };
-        let approach = Task::Advance(land_near(view, &at, false));
+        let goal = land_near(view, &at, false);
+        let approach = Task::Advance(goal.clone());
         let order = visible.map_or_else(|| approach.clone(), |e| Task::Raid(e.id));
         let priority = |g: &Group| {
             let continuing = issued
@@ -65,8 +70,13 @@ impl Orders {
                 .is_some_and(|p| p.task == order || p.task == approach);
             (!continuing, distance(&g.at, &at), g.members[0])
         };
-        engines.sort_by_key(|g| priority(g));
+        engines.sort_by_cached_key(|g| (eta(view, g, &at), priority(g)));
         engines.truncate(3);
+        let first = eta(view, engines[0], &at);
+        let wave = &engines[..engines
+            .iter()
+            .take_while(|g| in_wave(first, eta(view, g, &at)))
+            .count()];
         // Commercial interception needs its mobile columns on the road.
         // Else scale the screen with the battery but keep half the free line.
         let mut screen = Vec::new();
@@ -75,22 +85,16 @@ impl Orders {
             if strength < 4 || strength <= pressure(view, &at) as usize {
                 return;
             }
-            line.sort_by_key(|g| priority(g));
+            let near_wave = |g: &Group| {
+                wave.iter()
+                    .any(|e| distance(&e.at, &g.at) <= 12_000_i64.pow(2))
+            };
+            line.sort_by_key(|g| (!near_wave(g), priority(g)));
             let mut budget = strength / 2;
-            let columns = engines
-                .iter()
-                .map(|g| g.members.len())
-                .sum::<usize>()
-                .min(3);
+            let columns = wave.iter().map(|g| g.members.len()).sum::<usize>().min(3);
             for g in line {
                 let size = g.members.len();
-                if size >= 2
-                    && size <= budget
-                    && (!priority(g).0
-                        || engines
-                            .iter()
-                            .any(|e| distance(&e.at, &g.at) <= 12_000_i64.pow(2)))
-                {
+                if size >= 2 && size <= budget && (!priority(g).0 || near_wave(g)) {
                     screen.push(g);
                     budget -= size;
                     if screen.len() == columns {
@@ -98,12 +102,22 @@ impl Orders {
                     }
                 }
             }
-            if screen.is_empty() {
+            if screen.is_empty()
+                && !visible.is_some_and(|e| wave.iter().any(|g| at_wall(view, g, e)))
+            {
                 return;
             }
         }
+        result.battery = visible
+            .and_then(|target| self.battery(view, target, &engines, &screen, intent.intercept));
         for engine in engines {
-            self.issue(view, engine, order.clone(), result, issued);
+            let task = match (&result.battery, visible) {
+                (Some(battery), Some(target)) => {
+                    self.engine_task(view, engine, target, &goal, battery)
+                }
+                _ => approach.clone(),
+            };
+            self.issue(view, engine, task, result, issued);
         }
         for escort in screen {
             let task = if visible.is_some_and(|e| at_wall(view, escort, e)) {

@@ -103,6 +103,17 @@ impl Routes {
         market_age_cost: Option<&ResourceBundle>,
         commands: &mut Vec<SimCommand>,
     ) {
+        self.manage(view, personality, market_age_cost, commands, false);
+    }
+
+    pub(super) fn manage(
+        &mut self,
+        view: &PlayerView,
+        personality: Personality,
+        market_age_cost: Option<&ResourceBundle>,
+        commands: &mut Vec<SimCommand>,
+        dispatch_only: bool,
+    ) {
         let ledger = view
             .hegemony_progress
             .as_ref()
@@ -134,7 +145,11 @@ impl Routes {
             self.staging = None;
             self.failed_lookouts.clear();
         }
-        if supplemental && !self.public_lane(view, &home, commands) {
+        if dispatch_only {
+            if !supplemental || !self.can_resume(view) {
+                return;
+            }
+        } else if supplemental && !self.public_lane(view, &home, commands) {
             return;
         }
         let Some(&first) = home.first() else {
@@ -291,7 +306,10 @@ impl Routes {
             used.insert(stage.pair);
         }
         for actor in view.own_entities.iter().filter(|actor| {
-            cart(actor) && actor.action != EntityActionState::Moving && !stopped.contains(&actor.id)
+            cart(actor)
+                && actor.action != EntityActionState::Moving
+                && (!dispatch_only || actor.action == EntityActionState::Idle)
+                && !stopped.contains(&actor.id)
         }) {
             if used.len() >= usize::from(route_limit) {
                 break;
@@ -338,7 +356,7 @@ impl Routes {
                 commands.push(order);
             }
         }
-        if holding || !first_guarded && !used.is_empty() {
+        if dispatch_only || holding || !first_guarded && !used.is_empty() {
             // Keep spare carts working through the countdown without spending its stockpile.
             return;
         }

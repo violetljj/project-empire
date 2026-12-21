@@ -6,6 +6,7 @@ mod dispatch;
 mod dispatch_tests;
 mod groups;
 mod interdict;
+mod muster;
 mod relief;
 mod reserve;
 mod stations;
@@ -37,6 +38,7 @@ pub(super) enum Task {
     Take { region: String, at: Vec2i },
     Advance(Vec2i),
     Guard(Vec2i),
+    Muster(Vec2i),
     Scout(Vec2i),
     Raid(u32),
 }
@@ -68,6 +70,8 @@ struct CaptureAttempt {
 pub(super) struct Orders {
     issued: BTreeMap<u32, Issued>,
     sighting: Option<conquest::Sighting>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    rally: Option<muster::Rally>,
     scout: Scout,
     last_intent: Option<Intent>,
     next_plan: u32,
@@ -84,6 +88,8 @@ pub(super) struct Orders {
 #[derive(Default)]
 struct Tactical {
     coordinated: bool,
+    battery: Option<muster::Battery>,
+    working_road: bool,
     claimed: BTreeSet<u32>,
     commands: Vec<SimCommand>,
 }
@@ -131,6 +137,7 @@ impl Orders {
         {
             self.issued.clear();
             self.last_intent = None;
+            self.rally = None;
             self.claimed.clear();
             self.capture = None;
             self.bridgehead = None;
@@ -148,21 +155,30 @@ impl Orders {
         self.last_intent = Some(intent);
         self.next_plan = view.tick.saturating_add(TACTICAL_PERIOD);
         self.claimed.clear();
-        let route_regions = trade.guard_regions();
-        // Intercepting a faster caravan does not make our own active road
-        // disposable. Only keep a confirmed lane; post_guards still reserves
-        // a mobile column and gives a nearby visible convoy first refusal.
-        let defending_lane = intent.intercept
-            && intent.route == Some(super::Route::Economy)
-            && has_trade_territory
-            && trade.in_service(view);
-        let guarding_routes = (stocks || field.trade_priority || defending_lane)
-            && has_trade_territory
-            && (route_regions.is_some()
-                || view
-                    .own_entities
-                    .iter()
-                    .any(|actor| actor.action == EntityActionState::Trading));
+        // During a counterattack, budget only for live roads. An unbuilt
+        // lane or a local trade loop is not evidence of a crossing.
+        let counterattack = field.coordinated && intent.intercept;
+        let route_regions = if counterattack {
+            trade.working_stops(view)
+        } else {
+            trade.guard_regions()
+        };
+        let working_road = counterattack && has_trade_territory && route_regions.is_some();
+        let defending_lane = working_road
+            || !counterattack
+                && intent.intercept
+                && has_trade_territory
+                && intent.route == Some(super::Route::Economy)
+                && trade.in_service(view);
+        let guarding_routes = defending_lane
+            || !counterattack
+                && (stocks || field.trade_priority)
+                && has_trade_territory
+                && (route_regions.is_some()
+                    || view
+                        .own_entities
+                        .iter()
+                        .any(|actor| actor.action == EntityActionState::Trading));
         let mut groups = groups::collect(
             view,
             field.coordinated
@@ -174,6 +190,7 @@ impl Orders {
         );
         let mut result = Tactical {
             coordinated: field.coordinated,
+            working_road,
             ..Tactical::default()
         };
         if field.coordinated {

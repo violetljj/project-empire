@@ -2,10 +2,35 @@ use super::super::{
     objectives::{capture, realm_holds},
     soldier,
 };
-use super::{BTreeSet, EntityActionState, Group, distance, point, tagged};
+use super::{BTreeSet, CombatStance, EntityActionState, Group, distance, point, tagged};
 use crate::engine::PlayerView;
 
 impl Group<'_> {
+    pub(super) fn mobility(&self, view: &PlayerView) -> Option<(i64, i64)> {
+        if self
+            .regiment
+            .is_some_and(|r| r.stance == CombatStance::NoAttack)
+        {
+            return None;
+        }
+        // Keep regiments intact. A single horse in a foot column doesn't
+        // make it cavalry; a bow can still open fire from a standstill.
+        let mut speed = i64::MAX;
+        let mut reach = 0;
+        for id in &self.members {
+            let index = view.own_entities.binary_search_by_key(id, |e| e.id).ok()?;
+            let unit = &view.own_entities[index];
+            if unit.stance == CombatStance::NoAttack {
+                return None;
+            }
+            let def = view.resolved_defs.get(&unit.def_id)?;
+            speed = speed.min(i64::from(def.locomotion.as_ref()?.speed_milli_per_tick));
+            let weapons = &def.combat.as_ref()?.weapons;
+            reach = reach.max(weapons.iter().map(|w| i64::from(w.max_range_milli)).max()?);
+        }
+        (speed > 0 && !self.members.is_empty()).then_some((speed, reach))
+    }
+
     pub(super) fn siege(&self, view: &PlayerView) -> bool {
         view.own_entities
             .binary_search_by_key(&self.members[0], |e| e.id)

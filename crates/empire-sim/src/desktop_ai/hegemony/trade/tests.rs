@@ -210,3 +210,38 @@ fn staffed_trade_posts_are_assigned_before_distant_gaps_and_lost_flags_are_dropp
         "frontier"
     );
 }
+
+#[test]
+fn a_new_cart_can_depart_on_a_finished_passage_during_a_race_without_new_spending() {
+    let (mut view, _, cart, remote) = market_scene();
+    let policy = Profiles::default().for_civilization(&view.civ_id);
+    let mut routes = Routes::default();
+    let mut hiring = view.clone();
+    hiring.own_entities.retain(|e| e.id != cart);
+    plan(&mut routes, &hiring);
+    assert!(!routes.can_resume(&hiring));
+    assert!(routes.can_resume(&view));
+    assert!(routes.working_stops(&view).is_none());
+    // Even if a resurvey would be due, neither replan nor buy a depot.
+    let mut commands = Vec::new();
+    view.tick += 60 * SIM_TPS;
+    routes.manage(&view, policy, None, &mut commands, true);
+    assert!(
+        matches!(&commands[..], [SimCommand::Trade { entity_ids, target_market_id, .. }]
+        if entity_ids == &[cart] && *target_market_id == remote as i32)
+    );
+    view.own_entities
+        .iter_mut()
+        .find(|e| e.id == cart)
+        .unwrap()
+        .action = EntityActionState::Trading;
+    assert_eq!(routes.working_stops(&view).unwrap().len(), 2);
+    commands.clear();
+    routes.manage(&view, policy, None, &mut commands, true);
+    assert!(commands.is_empty());
+    view.visible_objectives.clear();
+    assert!(!routes.can_resume(&view));
+    assert!(routes.working_stops(&view).is_none());
+    routes.manage(&view, policy, None, &mut commands, true);
+    assert!(commands.is_empty());
+}
