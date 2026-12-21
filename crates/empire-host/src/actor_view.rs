@@ -1,4 +1,7 @@
-use std::collections::BTreeMap;
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    sync::Arc,
+};
 
 use empire_contracts::generated::{
     DesktopEntityActivity as Activity, EntityActionState, EntityDef, EntityKind, RevealMode,
@@ -9,7 +12,7 @@ use empire_sim::{
     math::atan2_milli_deg,
 };
 
-use super::runner::{ActorLook, EntityView};
+use super::runner::{ActorLook, BuildingLoss, EntityView};
 
 const DEATH_TICKS: u32 = SIM_TPS * 2;
 
@@ -204,16 +207,30 @@ pub(super) fn permille(value: i32, maximum: i32) -> i32 {
 /// presentation data of an observed death for one death animation.
 pub(super) fn update_deaths(
     corpses: &mut BTreeMap<u32, EntityView>,
+    losses: &mut Arc<Vec<BuildingLoss>>,
     world: &World,
+    events: &[SimEvent],
     viewer: i32,
     models: &BTreeMap<String, u32>,
+    previous_live: &[u32],
 ) {
     corpses.retain(|_, actor| {
         actor
             .death_tick
             .is_some_and(|tick| world.tick.saturating_sub(tick) <= DEATH_TICKS)
     });
-    for event in &world.events {
+    let expired = losses.partition_point(|loss| world.tick.saturating_sub(loss.tick) > SIM_TPS);
+    if expired > 0 {
+        Arc::make_mut(losses).drain(..expired);
+    }
+    // The decisive strike precedes PlayerDefeated. Cleanup afterwards can
+    // also remove buildings which fired or took nonlethal damage this tick.
+    let mut defeated = BTreeSet::new();
+    for event in events {
+        if let SimEvent::PlayerDefeated { player_id, .. } = event {
+            defeated.insert(*player_id);
+            continue;
+        }
         let SimEvent::EntityDied {
             tick,
             entity_id,
@@ -227,12 +244,28 @@ pub(super) fn update_deaths(
         else {
             continue;
         };
+        if !death_visible(world, viewer, entity) {
+            continue;
+        }
         let definition = world.get_def_for_entity(entity);
-        if definition.kind == EntityKind::Unit && death_visible(world, viewer, entity) {
+        if definition.kind == EntityKind::Unit {
             let mut actor = project(entity, definition, model_index);
             actor.carrying = None;
             actor.death_tick = Some(*tick);
             corpses.insert(*entity_id, actor);
+        } else if definition.kind == EntityKind::Building
+            // Deletions, cancellations and wall replacements run before combat;
+            // camp transformations don't emit a death. Never infer a loss from
+            // a missing actor or reveal an unseen death when a scout arrives.
+            && entity.last_combat_tick == Some(*tick as i32)
+            && !defeated.contains(&entity.owner_id)
+            && (!super::last_seen::tracks_sight(world, viewer)
+                || previous_live.binary_search(entity_id).is_ok())
+        {
+            Arc::make_mut(losses).push(BuildingLoss {
+                id: *entity_id,
+                tick: *tick,
+            });
         }
     }
 }

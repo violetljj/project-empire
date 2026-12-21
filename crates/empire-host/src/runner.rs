@@ -126,6 +126,14 @@ mod remembered_definition {
     }
 }
 
+/// A witnessed combat loss, detached from the live and remembered actor lists.
+/// The renderer already owns the last seen model; no hidden pose is sent.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct BuildingLoss {
+    pub id: u32,
+    pub tick: u32,
+}
+
 /// Session-local world projection. Entity IDs are sorted and coordinates are in milli-tiles.
 /// Live entities use the x/y plane for the battlefield and z for elevation.
 #[derive(Clone, Default)]
@@ -147,6 +155,8 @@ pub struct WorldView {
     pub tech_defs: Arc<[TechDef]>,
     pub civilization_defs: Arc<[CivilizationDef]>,
     pub entities: Vec<EntityView>,
+    /// Last second in event order, including ticks skipped by a busy renderer.
+    pub building_losses: Arc<Vec<BuildingLoss>>,
     /// Seat-visible flight only. Velocity is displacement over the last observed tick,
     /// in milli-tiles; IDs are local to this observer, not simulation sequence numbers.
     pub projectiles: Vec<ProjectileRenderState>,

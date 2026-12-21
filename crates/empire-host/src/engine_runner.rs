@@ -1,7 +1,7 @@
 use super::{
     actor_view,
     last_seen::{self, LastSeen},
-    runner::{EntityView, SimRunner, WorldView},
+    runner::{BuildingLoss, EntityView, SimRunner, WorldView},
 };
 use empire_contracts::{
     generated::{
@@ -40,6 +40,7 @@ pub struct EngineRunner {
     civilization_defs: Arc<[CivilizationDef]>,
     packable_building_ids: Arc<[String]>,
     corpses: BTreeMap<u32, EntityView>,
+    building_losses: Arc<Vec<BuildingLoss>>,
     last_seen: LastSeen,
     /// Sorted by the same observation pass as last_seen. Not part of a save:
     /// new() observes the loaded engine before restoring its hidden records.
@@ -127,6 +128,7 @@ impl EngineRunner {
             civilization_defs,
             packable_building_ids,
             corpses: BTreeMap::new(),
+            building_losses: Arc::default(),
             last_seen: LastSeen::default(),
             live_ids: Vec::new(),
             flights: projectiles::Flights::default(),
@@ -288,19 +290,18 @@ impl EngineRunner {
         }
         let sample = boundary();
         let world = self.engine.world();
-        self.endgame.observe(
-            world,
-            self.viewer,
-            &world.events[first_event..],
-            &self.trained,
-        );
-        self.notices
-            .observe(world, self.viewer, &world.events[first_event..]);
+        let events = &world.events[first_event..];
+        self.endgame
+            .observe(world, self.viewer, events, &self.trained);
+        self.notices.observe(world, self.viewer, events);
         actor_view::update_deaths(
             &mut self.corpses,
-            self.engine.world(),
+            &mut self.building_losses,
+            world,
+            events,
             self.viewer,
             &self.model_index,
+            &self.live_ids,
         );
         self.observe_world();
         sample
@@ -318,6 +319,7 @@ impl SimRunner for EngineRunner {
     fn write_view(&self, out: &mut WorldView) {
         let w = self.engine.world();
         out.total_entities = w.entities.len();
+        out.building_losses.clone_from(&self.building_losses);
         out.outcome.clone_from(&self.endgame.outcome);
         out.summary.clone_from(&self.endgame.summary);
         out.notices.clone_from(&self.notices.recent);

@@ -1,6 +1,8 @@
 use super::*;
 use crate::blackwood;
-use empire_contracts::generated::RevealMode;
+use empire_contracts::generated::{
+    MapEntityPlacement, RevealMode, RulesetId, SIM_TPS, TerrainType,
+};
 use empire_sim::rules::{SightSeat, SightSource};
 
 fn opening() -> EngineRunner {
@@ -44,6 +46,106 @@ fn frame(runner: &EngineRunner) -> WorldView {
     assert!(expected.eq(frame.entities.iter().map(|e| e.id)));
     assert!(frame.remembered.windows(2).all(|w| w[0].id < w[1].id));
     frame
+}
+
+#[test]
+fn building_losses_keep_the_decisive_hit_but_not_deletions_or_defeat_cleanup() {
+    let (registry, mut config) = blackwood::opening(blackwood::TEST_REGISTRY).unwrap();
+    config.ruleset = Some(RulesetId::DesktopV1);
+    config.reveal_mode = Some(RevealMode::Normal);
+    config.players.iter_mut().for_each(|p| p.is_ai = false);
+    let map = &mut config.map;
+    map.player_starts.clear();
+    map.territory = None;
+    map.terrain.fill(TerrainType::Grass);
+    map.elevation.fill(0);
+    map.placements = [
+        ("militia", 0, 9),
+        ("spearman", 0, 17),
+        ("barracks", 1, 10),
+        ("house", 1, 18),
+        ("house", 0, 4),
+    ]
+    .map(|(def, owner_id, tile_x)| MapEntityPlacement {
+        def_id: def.into(),
+        tile_x,
+        tile_y: 10,
+        owner_id,
+        facing_milli_deg: 0,
+        footprint_tiles_x: None,
+        footprint_tiles_y: None,
+    })
+    .into();
+    let mut engine = Engine::new_live(Arc::new(registry), config).unwrap();
+    let world = engine.world_mut();
+    // Put both attackers at melee berth, not half a tile from their wall.
+    for id in [1, 2] {
+        world.entities.get_mut(id).unwrap().x += 120;
+    }
+    world.entities.get_mut(3).unwrap().hp = 1;
+    let site = world.entities.get_mut(5).unwrap();
+    site.is_complete = false;
+    site.construction_work_done = 0;
+    let mut game = EngineRunner::new(engine, 0);
+    let attack = |id, target_entity_id| SimCommand::AttackTarget {
+        player_id: 0,
+        queued: None,
+        entity_ids: vec![id],
+        target_entity_id,
+    };
+    // Both enemy buildings are hit on the same tick. The barracks falls
+    // to a sword, the house only to the defeated seat's subsequent cleanup.
+    game.tick(&[
+        attack(1, 3),
+        attack(2, 4),
+        SimCommand::DeleteEntity {
+            player_id: 0,
+            queued: None,
+            entity_ids: vec![5],
+        },
+    ]);
+    let world = game.engine.world();
+    assert!(world.players[&1].defeated);
+    assert_eq!(world.entities.get(4).unwrap().last_combat_tick, Some(0));
+    assert_eq!(world.entities.get(5).unwrap().hp, 0);
+    let held = frame(&game).building_losses;
+    assert_eq!(held.as_slice(), [BuildingLoss { id: 3, tick: 0 }]);
+    for _ in 1..SIM_TPS {
+        game.tick(&[]);
+    }
+    assert!(Arc::ptr_eq(&held, &frame(&game).building_losses));
+    game.tick(&[]);
+    assert!(frame(&game).building_losses.is_empty());
+    assert_eq!(held.len(), 1);
+}
+
+#[test]
+fn destruction_in_fog_is_not_replayed_on_reveal() {
+    let mut game = opening();
+    sight(&mut game, Some((44, 44, 90)));
+    sight(&mut game, None);
+    let town = frame(&game)
+        .remembered
+        .iter()
+        .find(|r| r.owner_id == 1 && r.def_id.as_ref() == "town_center")
+        .unwrap()
+        .id;
+    game.tick_with(
+        &[],
+        |engine, _| {
+            let w = engine.world_mut();
+            w.entities.get_mut(town).unwrap().last_combat_tick = Some(w.tick as i32);
+            w.kill_entity(town);
+            w.tick += 1;
+        },
+        || (),
+    );
+    let hidden = frame(&game);
+    assert!(hidden.building_losses.is_empty());
+    assert!(hidden.remembered.iter().any(|r| r.id == town));
+    sight(&mut game, Some((44, 44, 90)));
+    game.tick_with(&[], |_, _| {}, || ());
+    assert!(frame(&game).building_losses.is_empty());
 }
 
 #[test]
