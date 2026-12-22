@@ -1,4 +1,4 @@
-import package::vat::body::{Pose, pivot_pose, effort, hem, follow, ride, rotate_yz, legs};
+import package::vat::body::{Pose, pivot_pose, effort, hem, follow, ride, rotate_yz, legs, striking, travelling, collapse};
 
 // Colour, depth, motion vectors and shadows share a clock and one reaction
 // buffer. Ordinary tags have no extra lookup; the materials remain static.
@@ -128,13 +128,21 @@ fn idle_pose(pose: Pose, v: Vertex, phase: f32) -> Pose {
     }
     let cycle = phase * 6.2831853;
     let stance = vat.dress.w;
-    let lean = (sin(cycle) * 0.052 + stance * 0.073) * torso;
-    let glance = sin(cycle - 0.75);
-    let yaw = glance * (0.042 * torso + 0.135 * head) + stance * 0.135 * torso;
-    let inhale = sin(cycle - 1.2);
-    let turn = vec3<f32>(0.043 * inhale * torso, yaw, lean);
-    var body = pivot_pose(pose, vec3<f32>(0.0, vat.waist, 0.0), turn);
-    body.position.y -= 0.006 * inhale * torso;
+    // One slow weight transfer, one shorter exhale. Turn the gaze at
+    // the neck rather than dragging the head sideways around the belt.
+    let support = sin(cycle) - 0.17 * sin(2.0 * cycle);
+    let inhale = sin(cycle - 1.2) + 0.20 * sin(2.0 * cycle - 2.4);
+    let glance = smoothstep(0.05, 0.23, phase) - smoothstep(0.34, 0.57, phase)
+        - 0.67 * (smoothstep(0.60, 0.77, phase) - smoothstep(0.81, 1.0, phase));
+    let lean = 0.042 * support + stance * 0.064;
+    let yaw = 0.060 * sin(cycle - 0.75) + stance * 0.135;
+    let turn = vec3<f32>(0.034 * inhale, yaw, lean);
+    var body = pivot_pose(pose, vec3<f32>(0.0, vat.waist, 0.0), turn * torso);
+    body.position += torso * vec3<f32>(0.015 * support, -0.005 * inhale, 0.0);
+    if head > 0.0 {
+        body = pivot_pose(body, vec3<f32>(0.0, 0.581, 0.0),
+            head * (vec3<f32>(0.028 * glance, 0.225 * glance, 0.0) - 0.68 * turn));
+    }
     if stance == 0.0 {
         return body;
     }
@@ -205,7 +213,9 @@ fn stride_pose(v: Vertex, phase: f32, brace: f32) -> Pose {
     let carry = stride.carry;
     let swing = select(carry.w, carry.z, arm > 0.0);
     let guard = select(0.24, stride.guard, arm > 0.0 && guarding);
-    let drive = -guard * abs(arm) - swing * weight.w * arm * (1.0 - 0.65 * brace);
+    let stock = carry.z == 0.0 && carry.w == 0.0;
+    let lift = select(guard, 0.055 + 0.029 * weight.w, stock);
+    let drive = -lift * abs(arm) - swing * weight.w * arm * (1.0 - 0.65 * brace);
     // The forearm folds as the shoulder changes direction. The bow, fingers
     // and grip follow a single rigid hinge; loaded arms have less excursion.
     var bent = upper;
@@ -245,7 +255,10 @@ fn clip_pose(vertex: Vertex, index: u32, phase: f32, brace: f32) -> Pose {
     }
     let id = vertex.vat_id;
     let clip = vat.clips[index];
-    let ticks = phase * clip.z * vat.fps;
+    let action = action_of(index);
+    var sample_t = phase;
+    if action == 9u { sample_t = collapse(phase, vat.waist > 0.5); }
+    let ticks = sample_t * clip.z * vat.fps;
     let left = min(u32(ticks), u32(clip.y) - 2u);
     let frame = u32(clip.x) + left;
     let width = clamp(clip.z * vat.fps - f32(left), 0.0001, 1.0);
@@ -264,7 +277,8 @@ fn clip_pose(vertex: Vertex, index: u32, phase: f32, brace: f32) -> Pose {
         let arc = pose.position + w * (1.0 - w) * mix(lead, -trail, w);
         pose.position = clamp(arc, min(a.position, b.position), max(a.position, b.position));
     }
-    let action = action_of(index);
+    // A fallen character no longer breathes, braces or drives equipment.
+    if action == 9u { return pose; }
     if vat.waist > 0.5 {
         // Mount masks do not encode legs. Do not apply the infantry idle
         // turn to the horse's head or rotate a camel around the world origin.
@@ -275,7 +289,7 @@ fn clip_pose(vertex: Vertex, index: u32, phase: f32, brace: f32) -> Pose {
         if mask.x > 0.0 {
             let ref_id = u32(vat.belt.w);
             seat = mix(position_at(ref_id, frame), position_at(ref_id, frame + 1u), w);
-            if action >= 3u {
+            if travelling(action) {
                 // First and last samples of a loop coincide. Wrap both
                 // taps inside the unique keys of this clip, including key 0.
                 let count = u32(clip.y) - 1u;
@@ -288,6 +302,15 @@ fn clip_pose(vertex: Vertex, index: u32, phase: f32, brace: f32) -> Pose {
     if vat.waist > 0.0 && index == vat.idle_clip {
         let resting = idle_pose(pose, vertex, phase);
         return dressed(resting, vertex, 0.12 * sin(cycle - 0.9), 0.18 * sin(cycle));
+    }
+    if action == 7u && vat.gait < vat.clip_count {
+        // Transfer support side-to-side under the crouch. Both fists
+        // and the spear receive the same transform; do not sway the tip.
+        let arm = abs(f32(vertex.gait_mask.w) - 127.0) / 127.0;
+        let weight = max(min(arm, 1.0), smoothstep(0.085, 0.34, vertex.position.y));
+        pose.position += weight * vec3<f32>(0.010 * sin(cycle),
+            -0.005 * sin(cycle - 0.9), 0.008 * sin(cycle + 0.6));
+        return dressed(pose, vertex, 0.19 * sin(cycle - 1.2), 0.25 * sin(cycle));
     }
     if index == vat.cut {
         // The left foot already steps in on the short-blade rig. Increase
@@ -302,12 +325,15 @@ fn clip_pose(vertex: Vertex, index: u32, phase: f32, brace: f32) -> Pose {
         pose.position.z += step_in * mix(0.079, shift, leg);
         pose.position.y += leg * lead * (1.0 - weight) * step_in * (1.0 - step_in) * 0.076;
     }
-    if vat.gait < vat.clip_count && (action == 1u || action == 2u) {
+    if vat.gait < vat.clip_count && (striking(action) || action == 2u || action == 6u) {
         let head = vertex.gait_mask.w == 255u;
         let arm = select((f32(vertex.gait_mask.w) - 127.0) / 127.0, 0.0, head);
-        let strength = select(select(0.48, 1.0, index == vat.cut || index == vat.thrust), 0.75, action == 2u);
-        let body = follow(pose, vertex.position, arm, head, phase, strength);
-        let lag = effort(fract(phase + 0.915)) * strength;
+        let body = follow(pose, vertex.position, arm, head, phase, action);
+        // Never wrap a one-shot's trailing cloth back into its wind-up.
+        let work = action == 2u || action == 6u;
+        let delayed = select(max(0.0, phase - 0.065), fract(phase + 0.935), work);
+        let taper = select(1.0 - smoothstep(0.88, 1.0, phase), 1.0, work);
+        let lag = effort(delayed, action) * taper;
         return dressed(body, vertex, lag, 0.41 * lag);
     }
     return pose;
@@ -343,8 +369,10 @@ fn blend_pose(vertex: Vertex, tag: u32, wall: f32, rewind: f32, brace: f32) -> P
     let old_phase = f32((tag >> 9u) & 31u) / 31.0;
     let restart = previous == index && clip.w < 0.5 && old_phase == 1.0;
     let default_fade = select(0.105, min(0.23, duration * 0.24), clip.w > 0.5);
-    let engaging = action_of(index) == 1u;
-    let fade = select(select(default_fade, min(0.155, duration * 0.19), engaging), 0.115, stepping);
+    let current_action = action_of(index);
+    let engaging = striking(current_action);
+    let take = select(default_fade, min(0.155, duration * 0.19), engaging);
+    let fade = select(select(take, 0.175, current_action == 9u), 0.115, stepping);
     if age >= fade || (previous == index && !restart) {
         return pose;
     }
@@ -354,14 +382,17 @@ fn blend_pose(vertex: Vertex, tag: u32, wall: f32, rewind: f32, brace: f32) -> P
     let old = vat.clips[previous];
     let advance = select(age - 0.5 * max(age, 0.0) * max(age, 0.0) / fade, 0.0, previous == vat.gait);
     let outgoing = old_phase + advance / max(old.z, 0.0001);
-    let old_t = select(saturate(outgoing), fract(outgoing), old.w > 0.5);
+    // Changing gear keeps the same supporting hoof instead of blending
+    // towards an unrelated, wall-clock sample of a different gait.
+    let linked = stepping && travelling(action_of(previous)) && vat.waist > 0.5;
+    let old_t = select(select(saturate(outgoing), fract(outgoing), old.w > 0.5), phase, linked);
     let source = clip_pose(vertex, previous, old_t, brace);
     var t = saturate(age / fade);
     if vat.waist > 0.5 {
         // Transfer support to the hooves before the rider and mantle settle.
         let load = f32(max(vertex.gait_mask.x, vertex.gait_mask.z)) / 255.0;
         t += (0.32 - load) * 0.65 * t * (1.0 - t);
-    } else if previous == vat.gait || index == vat.gait || engaging || action_of(previous) == 1u {
+    } else if previous == vat.gait || index == vat.gait || engaging || striking(action_of(previous)) {
         // Put the foot down before the harness comes to rest. Hold both
         // hands on their equipment through the transition into a strike.
         let leg = saturate(dot(legs(vertex.gait_mask.xyz), vec3<f32>(1.0)));
@@ -384,15 +415,20 @@ fn sample_pose(vertex: Vertex, tag: u32, wall: f32, rewind: f32) -> Pose {
     let head = vertex.gait_mask.w == 255u;
     let arm = select((f32(vertex.gait_mask.w) - 127.0) / 127.0, 0.0, head);
     let upper = max(abs(arm), smoothstep(0.28, 0.51, vertex.position.y));
-    let drop = motion.sink * smoothstep(0.055, 0.34, vertex.position.y);
+    let index = motion.tag & 7u;
+    // Only the first part of a turn drags the grip. Stop independent
+    // shoulder lag when both hands meet on a shaft or a common stock.
+    let stock = stride.carry.z == 0.0 && stride.carry.w == 0.0;
+    let locked = stock || index == vat.thrust || action_of(index) == 7u;
+    let drop = motion.sink * max(abs(arm), smoothstep(0.055, 0.34, vertex.position.y));
     pose.position.y -= drop;
     if upper > 0.0 {
         // Look into a turn while the ribs trail the pelvis. The load turns
         // about the shoulder, not the centre of the unit or the weapon tip.
         let hip = vec3<f32>(0.0, 0.31 - motion.sink, -0.015);
         let shoulder = hip + vec3<f32>(sign(arm) * 0.10, 0.19, 0.0);
-        let drag = motion.gear * (1.0 - select(stride.carry.w, stride.carry.z, arm > 0.0));
-        let lag = vec3<f32>(-0.45 * motion.pitch, drag, -drag * 0.27);
+        let drag = select(motion.gear * (1.0 - select(stride.carry.w, stride.carry.z, arm > 0.0)), 0.0, locked);
+        let lag = vec3<f32>(select(-0.45 * motion.pitch, 0.0, locked), drag, -drag * 0.27);
         pose = pivot_pose(pose, shoulder, lag * abs(arm));
         let twist = vec3<f32>(motion.pitch, motion.shoulder, motion.shoulder * 0.34);
         pose = pivot_pose(pose, hip, twist * upper);

@@ -65,6 +65,17 @@ impl Style {
         contact: 0.185,
     };
 
+    pub(super) fn for_action(mut self, action: u32) -> Self {
+        if matches!(action, 11 | 12) {
+            // Keep both elbows on the stock. Zero independent swing signals
+            // one shared carrying frame to the stride and turn shaders.
+            self.carry = Vec4::new(0.105, 0.156, 0., 0.);
+            self.guard = 0.;
+            self.inertia = 0.96;
+        }
+        self
+    }
+
     // Identify the actual load on the rig, including cultural variants and
     // aliases. A boss on the forearm and a shaft in the fist are quite distinct.
     fn for_rig(gltf: &Gltf, [forearm, weapon, hand]: [f32; 3]) -> Self {
@@ -161,7 +172,9 @@ fn step(t: f32, style: Style, braced: bool) -> Step {
     let load = (2. * phase + 0.34).cos();
     let impact = load + 0.21 * (2. * load * load - 1.);
     let drop = if braced {
-        -0.068 - 0.009 * impact
+        // Short passing steps do not require a permanent squat. The stop
+        // and pivot impulses already lower the body independently.
+        -0.032 - 0.009 * impact
     } else {
         -0.040 - 0.024 * style.inertia * impact
     };
@@ -169,7 +182,7 @@ fn step(t: f32, style: Style, braced: bool) -> Step {
     let lower = ANKLE.distance(KNEE);
     // Long reaches can straighten a leg before the heel rolls. Both hips
     // must yield to the same limit; leave a little flexion at full reach.
-    let swing = -0.023 * phase.sin();
+    let swing = -if braced { 0.014 } else { 0.023 } * phase.sin();
     let limit = |foot: Vec2, yaw: f32| {
         let dz = HIP.y + yaw - foot.y;
         let span = upper + lower - 0.002;

@@ -108,7 +108,15 @@ impl Momentum {
             dt,
             32.,
         );
-        let brace = (corner * 1.4 + stop * 1.9 + push * 0.55).min(1.);
+        // Blend stride length, foot clearance and arm excursion together.
+        // At a halt release the short-step blend, including after a pivot.
+        let walk = if feet.is_some() && speed > 0.015 {
+            let s = ((1.04 - self.pace) / 0.62).clamp(0., 1.);
+            s * s * (3. - 2. * s)
+        } else {
+            0.
+        };
+        let brace = (corner * 1.4 + stop * 1.9 + push * 0.55).clamp(walk, 1.);
         out.brace = smooth(
             old.brace,
             brace,
@@ -151,6 +159,24 @@ impl Momentum {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn slow_steps_shorten_without_losing_ground_distance() {
+        for speed in [0.52, 1.84] {
+            let mut motion = Momentum::default();
+            let mut feet = Footfalls::default();
+            for _ in 0..90 {
+                motion.update(Quat::IDENTITY, Quat::IDENTITY, Vec2::Y * speed / 60.,
+                    1. / 60., Style::default(), Some(&mut feet));
+            }
+            let prior = feet.phase;
+            motion.update(Quat::IDENTITY, Quat::IDENTITY, Vec2::Y * speed / 60.,
+                1. / 60., Style::default(), Some(&mut feet));
+            let stride = if speed < 1. { SHORT } else { Style::default().travel };
+            let travelled = (feet.phase - prior).rem_euclid(1.) * stride;
+            assert!((travelled - speed / 60.).abs() < 0.00001);
+        }
+    }
 
     #[test]
     fn cut_builds_up_from_the_ground_and_settles_at_the_commanded_angle() {

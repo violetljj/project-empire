@@ -91,6 +91,32 @@ fn loop_clock(tag: u32, spread: f32) -> (f32, f32) {
     (offset, rate)
 }
 
+// Each clip has a four-bit motion code, shared with vat/body.wesl.
+// Match the visual asset family, not a simulation definition or player civ.
+// The same baked duration can describe a gun, an arbalest or an unarmed monk.
+pub(super) fn strike_style(asset: &str) -> u32 {
+    let key = asset.strip_prefix("v2_").unwrap_or(asset);
+    let family = |names: &[&str]| names.iter().any(|name| key.starts_with(name));
+    if family(&["archer_", "royal_longbowman_", "standard_bearer_archer_",
+                "cavalry_archer_", "nomad_horse_archer_", "steppe_mangudai_"]) {
+        10
+    } else if family(&["heavy_crossbowman_", "repeater_crossbowman_"]) {
+        11
+    } else if family(&["hand_cannoneer_", "carbine_dragoon_"]) {
+        12
+    } else if family(&["skirmisher_", "eagle_scout_"]) {
+        13
+    } else if family(&["frost_berserker_", "field_pioneer_", "villager_", "solar_captive_laborer_"]) {
+        14
+    } else if family(&["spearman_", "halberdier_", "knight_", "cataphract_",
+                       "templar_paladin_", "standard_bearer_heavy_cavalry_",
+                       "standard_bearer_spearman_", "camel_rider_", "imperial_camel_"]) {
+        15
+    } else {
+        1
+    }
+}
+
 impl VatBake {
     pub(super) fn configure_motion(&mut self, waist: f32) {
         self.params.waist = waist;
@@ -100,10 +126,15 @@ impl VatBake {
             // The clip table varies (e.g. gather precedes attack on workers).
             // Never add breathing or wind to a death or stopped charge.
             let action = match name.as_str() {
-                "attack" if clip.w < 0.5 => 1,
-                "gather" | "build" => 2,
-                "walk" | "run" => 3,
+                "attack" if clip.w < 0.5 => self.strike,
+                "gather" => 2,
+                "walk" => 3,
                 "charge" => 4,
+                "run" => 5,
+                "build" => 6,
+                "brace" => 7,
+                "recoil" => 8,
+                "death" => 9,
                 _ => 0,
             };
             self.params.actions |= action << (4 * slot);
@@ -159,6 +190,7 @@ mod tests {
         params.clips[2] = Vec4::new(112.0, 31.0, 1.0, 0.0);
         let mut bake = VatBake {
             params,
+            strike: 1,
             clip_names: vec!["idle".into(), "walk".into(), "death".into()],
             primitives: Vec::new(),
             bounds: (Vec3::ZERO, Vec3::ONE),
@@ -170,15 +202,37 @@ mod tests {
     #[test]
     fn action_slots_follow_the_bake_not_a_fixed_unit_order() {
         let mut bake = figure();
-        assert_eq!(bake.params.actions, 0x030);
+        let codes = |bits: u32| std::array::from_fn::<_, 8, _>(|i| (bits >> (4 * i)) & 15);
+        assert_eq!(codes(bake.params.actions), [0, 3, 9, 0, 0, 0, 0, 0]);
         bake.clip_names = ["idle", "walk", "run", "build", "gather", "attack", "death", "recoil"]
             .map(str::to_string).into();
         bake.configure_motion(0.34);
-        assert_eq!(bake.params.actions, 0x0012_2330);
+        assert_eq!(codes(bake.params.actions), [0, 3, 5, 6, 2, 1, 9, 8]);
         bake.clip_names = ["idle", "walk", "run", "attack", "death", "charge", "recoil"]
             .map(str::to_string).into();
         bake.configure_motion(0.62);
-        assert_eq!(bake.params.actions, 0x0040_1330);
+        assert_eq!(codes(bake.params.actions), [0, 3, 5, 1, 9, 4, 8, 0]);
+    }
+
+    #[test]
+    fn different_weapons_sharing_a_clock_keep_their_own_release() {
+        let mut bake = figure();
+        bake.clip_names[2] = "attack".into();
+        for (id, action) in [
+            ("v2_militia_west_europe", 1),
+            ("v2_steppe_mangudai_steppe_nomad", 10),
+            ("v2_heavy_crossbowman_byzantine_med", 11),
+            ("v2_hand_cannoneer_guard_ironforge_guild", 12),
+            ("v2_eagle_scout_meso_sun", 13),
+            ("v2_field_pioneer_east_asia", 14),
+            ("v2_imperial_camel_desert_oasis", 15),
+            ("v2_standard_bearer_spearman_steppe_nomad", 15),
+        ] {
+            bake.strike = strike_style(id);
+            bake.configure_motion(0.34);
+            assert_eq!(bake.params.actions >> 8, action);
+            assert_eq!(bake.clip_timing(2), (1., false));
+        }
     }
 
     #[test]

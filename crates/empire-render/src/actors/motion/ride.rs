@@ -18,6 +18,12 @@ impl Actor {
 }
 
 impl Ride {
+    // Use filtered travel and separate entry / exit thresholds. Raw frame
+    // displacement alone chatters between the two takes on a turn.
+    pub(super) fn running(&self, already_running: bool) -> bool {
+        self.cruise > if already_running { 0.58 } else { 0.74 }
+    }
+
     pub(super) fn turn(&mut self, from: Quat, goal: Quat, distance: f32, dt: f32) -> Quat {
         if dt <= 0. {
             return from;
@@ -95,6 +101,24 @@ pub(super) fn stride(kind: &VatUnitKind, clip: u32) -> Option<f32> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn mounted_cadence_has_a_dead_band() {
+        let mut ride = Ride::default();
+        for _ in 0..60 {
+            ride.turn(Quat::IDENTITY, Quat::IDENTITY, 2.1 / 60., 1. / 60.);
+        }
+        assert!(!ride.running(false));
+        assert!(ride.running(true));
+        for _ in 0..30 {
+            ride.turn(Quat::IDENTITY, Quat::IDENTITY, 3. / 60., 1. / 60.);
+        }
+        assert!(ride.running(false));
+        for _ in 0..20 {
+            ride.turn(Quat::IDENTITY, Quat::IDENTITY, 0., 1. / 60.);
+        }
+        assert!(!ride.running(true));
+    }
 
     #[test]
     fn full_stride_banks_into_the_bend_and_releases_at_the_halt() {

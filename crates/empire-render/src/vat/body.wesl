@@ -16,14 +16,71 @@ fn pivot_pose(pose: Pose, pivot: vec3<f32>, turn: vec3<f32>) -> Pose {
     return Pose(p, n);
 }
 
-// One support envelope for the ribs, a later one for the trailing cloth.
-// Both start and finish at zero. The authored release is still at 0.56.
-fn effort(phase: f32) -> f32 {
-    let draw = smoothstep(0.03, 0.25, phase);
-    let send = smoothstep(0.28, 0.55, phase);
-    let catch_load = smoothstep(0.60, 0.81, phase);
-    let settle = smoothstep(0.81, 1.0, phase);
-    return -0.46 * draw + 1.46 * send - 1.19 * catch_load + 0.19 * settle;
+// Motion codes come from vat/clock.rs. A guard, fall or recoil is not a
+// strike, even if it occupies the old attack slot on another rig.
+fn striking(action: u32) -> bool {
+    return action == 1u || action >= 10u;
+}
+
+fn travelling(action: u32) -> bool {
+    return action >= 3u && action <= 5u;
+}
+
+fn pulse(t: f32, start: f32, peak: f32, end: f32) -> f32 {
+    return smoothstep(start, peak, t) - smoothstep(peak, end, t);
+}
+
+// Signed load, not a retiming of the baked hands or the damage event.
+// A bow stores force in the draw. A stock kicks *after* the shot. The
+// lighter first tap of a building cycle precedes the seated second blow.
+fn effort(t: f32, action: u32) -> f32 {
+    if action == 10u {
+        return -0.78 * pulse(t, 0.04, 0.46, 0.62) + 0.26 * pulse(t, 0.56, 0.65, 0.94);
+    }
+    if action == 11u || action == 12u {
+        let recoil = select(0.45, 1.0, action == 12u);
+        return 0.32 * pulse(t, 0.02, 0.38, 0.85) - recoil * pulse(t, 0.55, 0.60, 0.79)
+            + 0.12 * pulse(t, 0.67, 0.79, 0.97);
+    }
+    if action == 6u {
+        return -0.31 * pulse(t, 0.0, 0.23, 0.39) + 0.76 * pulse(t, 0.26, 0.43, 0.60)
+            - 0.22 * pulse(t, 0.48, 0.62, 0.73) + pulse(t, 0.64, 0.77, 0.99);
+    }
+    if action == 2u {
+        return -0.47 * pulse(t, 0.03, 0.36, 0.53) + pulse(t, 0.39, 0.57, 0.97);
+    }
+    if action == 13u {
+        return -0.64 * pulse(t, 0.02, 0.33, 0.52) + pulse(t, 0.36, 0.61, 1.0);
+    }
+    if action == 14u {
+        return -0.52 * pulse(t, 0.02, 0.38, 0.54) + pulse(t, 0.40, 0.58, 0.95);
+    }
+    if action == 15u {
+        return -0.56 * pulse(t, 0.03, 0.32, 0.54) + pulse(t, 0.35, 0.55, 0.87);
+    }
+    return -0.51 * pulse(t, 0.03, 0.26, 0.5) + pulse(t, 0.28, 0.56, 0.83)
+        - 0.15 * pulse(t, 0.69, 0.81, 1.0);
+}
+
+// Pitch, yaw, bank and compression for full effort. Apply one transform
+// to shoulders, hands and equipment: no separate kick on a gun barrel.
+fn leverage(action: u32) -> vec4<f32> {
+    if action == 10u { return vec4<f32>(0.041, -0.097, -0.022, 0.006); }
+    if action == 11u || action == 12u { return vec4<f32>(0.126, -0.029, -0.026, 0.009); }
+    if action == 13u { return vec4<f32>(0.154, -0.158, -0.098, 0.022); }
+    if action == 14u || action == 2u { return vec4<f32>(0.165, -0.063, -0.061, 0.031); }
+    if action == 6u { return vec4<f32>(0.117, -0.048, -0.031, 0.021); }
+    if action == 15u { return vec4<f32>(0.108, -0.014, -0.015, 0.018); }
+    return vec4<f32>(0.087, -0.148, -0.065, 0.021);
+}
+
+// Keep the first and last frame exact. Let knees give way before the fast
+// descent, then leave time for the authored ground contact and quiet rest.
+fn collapse(t: f32, mounted: bool) -> f32 {
+    let release = select(0.35, 0.27, mounted);
+    let land = select(0.69, 0.60, mounted);
+    return t - 0.052 * pulse(t, 0.0, release, land)
+        + 0.030 * pulse(t, release, land, 1.0);
 }
 
 // Treat the bottom of a tunic as an attached panel, not a translating
@@ -43,12 +100,13 @@ fn hem(pose: Pose, p: vec3<f32>, drive: f32, flutter: f32, strength: f32) -> Pos
 
 // Pitch around the loaded hip. Both hands and everything in them have
 // the full chest rotation, including strings, arrows and two-handed tools.
-fn follow(pose: Pose, p: vec3<f32>, arm: f32, head: bool, phase: f32, strength: f32) -> Pose {
-    let sent = effort(phase) * strength;
+fn follow(pose: Pose, p: vec3<f32>, arm: f32, head: bool, phase: f32, action: u32) -> Pose {
+    let sent = effort(phase, action);
+    let axis = leverage(action);
     let support = max(abs(arm), smoothstep(0.095, 0.345, p.y));
-    let load = 0.018 * abs(sent) * support;
+    let load = axis.w * abs(sent) * support;
     let hip = vec3<f32>(0.0, 0.335, -0.015);
-    let turn = vec3<f32>(0.102, -0.056, -0.035) * sent;
+    let turn = axis.xyz * sent;
     var body = pivot_pose(pose, hip, turn * max(abs(arm), smoothstep(0.265, 0.49, p.y)));
     body.position.y -= load;
     if head {
@@ -61,20 +119,31 @@ fn follow(pose: Pose, p: vec3<f32>, arm: f32, head: bool, phase: f32, strength: 
 // saddle's travel over two keys, not a fabricated universal gallop clock.
 fn ride(pose: Pose, p: vec3<f32>, mask: vec4<f32>, seat: vec3<f32>, delta: vec3<f32>,
         phase: f32, action: u32, camel: bool) -> Pose {
-    let moving = action >= 3u;
+    let moving = travelling(action);
     let cycle = phase * 6.2831853;
-    let strike = select(0.0, effort(phase), action == 1u);
+    var strike = 0.0;
+    var twist = vec3<f32>(0.0);
+    if striking(action) {
+        strike = effort(phase, action);
+        twist = leverage(action).xyz * strike;
+    } else if action == 8u {
+        // A stopped mount rears beneath the rider. Give at the waist,
+        // catch on the return, and end exactly in the authored saddle.
+        twist.x = 0.17 * pulse(phase, 0.0, 0.20, 0.54) - 0.10 * pulse(phase, 0.48, 0.69, 0.98);
+    }
     let breath = select(0.0, sin(cycle), action == 0u);
     let travel = select(0.0, 1.0, moving);
     let rise = clamp(delta.y * select(23.0, 9.0, camel), -1.0, 1.0);
     let side = clamp(delta.x * 24.0, -1.0, 1.0);
-    let fold = select(0.0, select(0.092, 0.154, action == 4u), moving);
+    let fold = select(0.0, select(0.047, 0.125, action == 5u), moving)
+        + select(0.0, 0.136, action == 4u);
     var body = pose;
     if mask.x > 0.0 {
         // Absorb a rising back through the waist; neck counter-rotates.
-        let pitch = fold + 0.122 * rise + 0.126 * strike + 0.028 * breath;
-        let bank = side * 0.091 + sin(cycle - 0.6) * (0.019 + travel * 0.028);
-        let turn = vec3<f32>(pitch, -0.061 * strike + 0.037 * breath, bank);
+        let pitch = fold + select(0.125, 0.075, camel) * rise + twist.x + 0.026 * breath;
+        let bank = side * select(0.078, 0.135, camel) + twist.z
+            + sin(cycle - 0.6) * (0.012 + travel * 0.025);
+        let turn = vec3<f32>(pitch, twist.y + 0.037 * breath, bank);
         body = pivot_pose(body, seat, turn * mask.x);
         let give = mask.x * (select(0.013, 0.029, camel) * rise + 0.009 * strike - 0.004 * breath);
         body.position.y -= give;

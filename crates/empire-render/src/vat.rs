@@ -142,6 +142,8 @@ impl MaterialExtension for VatExtension {
 pub struct VatBake {
     pub params: VatParams,
     pub clip_names: Vec<String>,
+    // Presentation only. The visual family is shared across all cultural skins.
+    strike: u32,
     /// (glTF primitive index, vertex offset in the bake)
     pub primitives: Vec<(usize, u32)>,
     pub bounds: (Vec3, Vec3),
@@ -193,6 +195,7 @@ impl VatBake {
                 thrust: u32::MAX,
                 actions: 0,
             },
+            strike: clock::strike_style(v["assetId"].as_str().unwrap_or_default()),
             clip_names,
             primitives,
             bounds: (min, max),
@@ -427,16 +430,14 @@ pub fn build_unit_kind(
             {
                 // The authored v2 companions carry short blades/axes in a
                 // 0.23–0.31 m group, whereas lances span at least 0.75 m.
-                if (0.17..0.38).contains(&body.grip) {
+                if matches!(bake.strike, 1 | 14) && (0.17..0.38).contains(&body.grip) {
                     bake.params.cut = index;
-                } else if body.grip > 0.55 || gltf.named_nodes.contains_key("Javelin") {
-                    // A short spear may use a distinct grip bone. The
-                    // ranged check in kinetics excludes actual throwers.
+                } else if bake.strike == 15 || (bake.strike == 1 && body.grip > 0.55) {
                     bake.params.thrust = index;
                     tip_set = body.tip_set;
                 }
             }
-            style = body.style;
+            style = body.style.for_action(bake.strike);
             elbows = body.elbows;
             rig = Some(body.masks);
             // The new shoulder arc can carry long weapons past the baked bounds.

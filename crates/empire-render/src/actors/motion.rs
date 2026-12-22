@@ -150,6 +150,18 @@ impl Actor {
             .filter(|_| !self.dying && now_s < self.recoil_until)
             .or_else(|| regiment_clip(state, e.activity).and_then(|name| kind.bake.find(name)))
             .unwrap_or_else(|| kind.bake.clip(unit_clip(activity_of(e), grazer, e.id)));
+        // Preserve the same hoof clock across walk/run. Charge, blocked
+        // recoil, combat and death have priority over speed alone.
+        let clip = if kind.bake.params.waist > 0.5
+            && e.activity == DesktopEntityActivity::Move
+            && kind.bake.find("walk") == Some(clip)
+            && let Some(run) = kind.bake.find("run")
+            && self.ride.running(self.clip == run)
+        {
+            run
+        } else {
+            clip
+        };
         // A path order can outlive actual motion at a congested gate. Let
         // the foot settle instead of balancing indefinitely on one leg.
         let gait = kind.bake.params.gait;
