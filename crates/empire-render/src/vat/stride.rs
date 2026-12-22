@@ -278,7 +278,9 @@ impl Rig {
                 "Foot" | "Toes" => Group::Foot,
                 "Head" | "Neck" => Group::Head,
                 "Arm" => Group::Arm(if side == "L" { 1. } else { -1. }),
-                "Fore" | "Hand" | "Fingers" | "Thumb" => {
+                // The weapon socket (Hand) and anatomical grip (Palm) must
+                // receive the same carry, including while changing clips.
+                "Fore" | "Hand" | "Palm" | "Fingers" | "Thumb" => {
                     Group::Forearm(if side == "L" { 1. } else { -1. })
                 }
                 "WorkTool" | "Javelin" => Group::Forearm(-1.),

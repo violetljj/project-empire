@@ -3,7 +3,7 @@ import { fileURLToPath } from 'node:url';
 import { BASE_CONTENT_PACK } from '../../../packages/data/src/index.js';
 import { assetsDir, detectBlenderBinary, runBlenderScript } from '../../../packages/assets-gen/src/blender-runtime.js';
 import {
-  authoredDesktopSource, desertSiegeRoles, desktopAnimalIds, desktopAuthoring, desktopBuildingFiles, desktopHumanIds, desktopRegimentIds,
+  authoredDesktopSource, desertSiegeRoles, desktopAnimalIds, desktopAuthoring, desktopBuildingFiles, desktopHumanIds,
   desktopObjectiveModels, desktopRichDeposits, desktopTerrainAuthoring, desktopTerrainModels,
 } from '../../../packages/assets-gen/src/desktop-models.js';
 import { desktopLandUnitModels, desktopShipModels } from '../../../packages/assets-gen/src/v2/slice-units.js';
@@ -59,15 +59,9 @@ export async function buildVerticalSlice(ids: readonly string[]) {
       ...(!ids.length ? desktopHumanIds.flatMap(id => ['--exclude', id]) : remaining),
     ]);
   }
-  // Like regiments, the tailored villagers and archers are now authored bundles.
-  // Running the legacy generator over them loses the clothing and invalidates their VAT.
-  const humans = desktopHumanIds.filter(id => !desktopRegimentIds.includes(id)
-    && !id.startsWith('v2_villager_') && !id.startsWith('v2_archer_') && (!ids.length || ids.includes(id)));
-  if (humans.length) {
-    runBlenderScript(blender, 'v2/villagers/build.py', [
-      '--output', desktopAuthoring, '--motion-sources', output, ...humans,
-    ]);
-  }
+  // All human rigs are issued GLB/VAT bundles, including both sword guards
+  // and the Mangudai. The legacy retargeter would overwrite their new kit
+  // and anatomical palm bindings just before conversion.
   const animals = ids.length ? desktopAnimalIds.filter(id => ids.includes(id)) : desktopAnimalIds;
   if (animals.length) {
     runBlenderScript(blender, 'v2/author_land_animals.py', ['--output', desktopAuthoring, ...animals]);
@@ -88,7 +82,10 @@ export async function buildVerticalSlice(ids: readonly string[]) {
   if (ships.length) {
     runBlenderScript(blender, 'v2/build_slice_vessels.py', ships.map(model => model.id));
   }
-  const landUnits = desktopLandUnitModels.filter(model => !ids.length || ids.includes(model.id));
+  // Only the two carts still use the slice generator. Its infantry
+  // donors predate the issued field-pioneer and standard-bearer grips.
+  const landUnits = desktopLandUnitModels.filter(model =>
+    model.logicalKey === 'trade_cart' && (!ids.length || ids.includes(model.id)));
   if (landUnits.length) {
     runBlenderScript(blender, 'v2/build_slice_land_units.py', ['--threads', '2', ...landUnits.map(model => model.id)]);
   }

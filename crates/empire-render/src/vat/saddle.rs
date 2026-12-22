@@ -24,7 +24,7 @@ impl Part {
         match name.split('.').next().unwrap_or_default() {
             "Pelvis" => Self::Seat,
             "Spine" => Self::Back,
-            "Chest" | "Clavicle" | "Arm" | "Fore" | "Hand" | "Fingers" | "Thumb"
+            "Chest" | "Clavicle" | "Arm" | "Fore" | "Hand" | "Palm" | "Fingers" | "Thumb"
             | "CarbineProp" | "LowerLimb" | "LowerString" | "NockedArrow" | "UpperLimb"
             | "UpperString" => Self::Rider,
             "Neck" | "Head" => Self::Gaze,
@@ -145,6 +145,7 @@ mod tests {
         for bone in [
             "Fore.L",
             "Hand.R",
+            "Palm.L",
             "CarbineProp",
             "UpperString",
             "NockedArrow",
