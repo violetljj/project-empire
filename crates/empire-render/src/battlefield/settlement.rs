@@ -468,7 +468,7 @@ pub(super) fn refresh(
     materials: Res<Assets<TerrainMaterial>>,
     mut images: ResMut<Assets<Image>>,
     plots: Query<SurveyPlot>,
-    (changes, mut beds): (Query<(), PlotChange>, outcrops::Outcrops),
+    changes: Query<(), PlotChange>,
     mut finished: RemovedComponents<Construction>,
     preset: Res<CurrentPreset>,
     mut removed: RemovedComponents<Plot>,
@@ -479,7 +479,7 @@ pub(super) fn refresh(
     mut landscape: landscape::Landscape,
     mut resources: MessageReader<crate::actors::ResourceChange>,
 ) {
-    let beds_changed = beds.changed();
+    let beds_changed = landscape.beds.changed();
     let changed = removed.read().count() + finished.read().count() > 0 || !changes.is_empty();
     let (Some(field), Some(kit)) = (field, kit) else { return };
     // A felled tree may open an arch or a lane. Only inspect the nearer half
@@ -577,7 +577,7 @@ pub(super) fn refresh(
         thresholds::weather(&mut paint, &lots);
     }
     // Last, so the contact bed cannot reroute a footpath or block a stall.
-    beds.draw(&mut paint);
+    landscape.beds.draw(&mut paint);
 }
 
 #[cfg(test)]

@@ -43,6 +43,10 @@ pub(in crate::battlefield) struct Outcrops<'w, 's> {
 }
 
 impl Outcrops<'_, '_> {
+    pub(super) fn exposures(&self) -> impl Iterator<Item = (&Transform, Vec2)> {
+        self.standing.iter().map(|(bed, at)| (at, bed.0))
+    }
+
     pub(super) fn changed(&mut self) -> bool {
         self.removed.read().count() > 0 || !self.added.is_empty()
     }

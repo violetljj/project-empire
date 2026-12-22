@@ -332,7 +332,10 @@ impl Hit {
             }
             let fade = (1. - t).powf(1.32) * power * (0.18 + (7. * t).min(1.)) * emphasis;
             let width = (0.26 + 0.61 * t.sqrt()) * (0.49 + 0.70 * power) * (1. + 0.34 * b);
-            let width = if coarse { width * 0.41 } else { width };
+            // A boot scraping the ground is not a collapsing wall. Keep
+            // blade contacts below the hands, even in a close side view.
+            let footwork = matches!(self.weight, Weight::Footing | Weight::Blow);
+            let width = if coarse { width * 0.41 } else if footwork { width * 0.73 } else { width };
             let tint = if self.wet {
                 [0.56, 0.75, 0.83, 0.84 * fade]
             } else if on_stone {
@@ -343,7 +346,7 @@ impl Hit {
             dust.push(Dust {
                 at,
                 width,
-                height: width * (0.62 + 0.19 * a),
+                height: width * (if footwork { 0.41 } else { 0.62 } + 0.19 * a),
                 tint,
             });
         }

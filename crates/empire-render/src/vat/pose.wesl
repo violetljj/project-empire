@@ -33,6 +33,7 @@ struct Stride {
     braking: array<Step, 32>,
     carry: vec4<f32>,
     guard: f32,
+    elbows: vec2<f32>,
 }
 
 struct Response {
@@ -164,6 +165,11 @@ fn rotate_yz(p: vec2<f32>, r: vec2<f32>) -> vec2<f32> {
     return p * r.x + vec2<f32>(-p.y, p.x) * r.y;
 }
 
+// See stride::gait_mask. Read identically for stepping, cut and fade.
+fn legs(mask: vec3<u32>) -> vec3<f32> {
+    return select(vec3<f32>(mask) / 255.0, vec3<f32>(0.0), all(mask.xy == vec2<u32>(255u)));
+}
+
 fn stride_pose(v: Vertex, phase: f32, brace: f32) -> Pose {
     let at = phase * 32.0;
     let i = u32(at) & 31u;
@@ -173,7 +179,7 @@ fn stride_pose(v: Vertex, phase: f32, brace: f32) -> Pose {
     if brace > 0.0 {
         weight = mix(weight, mix(stride.braking[i].weight, stride.braking[j].weight, f), brace);
     }
-    let leg = vec3<f32>(v.gait_mask.xyz) / 255.0;
+    let leg = legs(v.gait_mask.xyz);
     let amount = saturate(leg.x + leg.y + leg.z);
     var lower: Pose;
     if amount > 0.0 {
@@ -222,7 +228,17 @@ fn stride_pose(v: Vertex, phase: f32, brace: f32) -> Pose {
     let swing = select(carry.w, carry.z, arm > 0.0);
     let guard = select(0.24, stride.guard, arm > 0.0 && guarding);
     let drive = -guard * abs(arm) - swing * weight.w * arm * (1.0 - 0.65 * brace);
-    let sleeve = pivot_pose(upper, shoulder, vec3<f32>(drive, 0.0, 0.0));
+    // The forearm folds as the shoulder changes direction. The bow, fingers
+    // and grip follow a single rigid hinge; loaded arms have less excursion.
+    var bent = upper;
+    let elbow = select(stride.elbows.x, stride.elbows.y, arm > 0.0);
+    if all(v.gait_mask.xy == vec2<u32>(255u)) && elbow >= 0.0 {
+        let pivot = position_at(u32(elbow), frame) - belt + vat.belt.xyz + hip - bind_hip;
+        let lag = clamp(1.64 * weight.w - 0.78 * weight.z, -1.0, 1.0);
+        let flex = swing * (0.37 + 0.45 * lag * sign(arm) + 0.18 * brace);
+        bent = pivot_pose(upper, pivot, vec3<f32>(-flex * f32(v.gait_mask.z) / 255.0, 0.0, 0.0));
+    }
+    let sleeve = pivot_pose(bent, shoulder, vec3<f32>(drive, 0.0, 0.0));
     let turn = vec3<f32>(carry.x + 0.66 * weight.x, -carry.y * weight.z, -2.6 * weight.y);
     var body = pivot_pose(sleeve, hip, turn * back);
     if head {
@@ -263,7 +279,7 @@ fn clip_pose(vertex: Vertex, index: u32, phase: f32, brace: f32) -> Pose {
         // that step while the sole is aloft, keep the other boot planted,
         // and let the hips follow. Hands and weapon move as one rigid group.
         let step_in = smoothstep(0.30, 0.53, phase) - smoothstep(0.63, 0.89, phase);
-        let feet = vec3<f32>(vertex.gait_mask.xyz) / 255.0;
+        let feet = legs(vertex.gait_mask.xyz);
         let leg = min(1.0, feet.x + feet.y + feet.z);
         let lead = smoothstep(-0.025, 0.025, vertex.position.x);
         let weight = smoothstep(0.055, 0.31, vertex.position.y);
@@ -319,7 +335,7 @@ fn blend_pose(vertex: Vertex, tag: u32, wall: f32, rewind: f32, brace: f32) -> P
     if previous == vat.gait || index == vat.gait {
         // Put the foot down before the harness comes to rest. Hold both
         // hands on their equipment through the transition into a strike.
-        let leg = saturate(dot(vec3<f32>(vertex.gait_mask.xyz), vec3<f32>(1.0 / 255.0)));
+        let leg = saturate(dot(legs(vertex.gait_mask.xyz), vec3<f32>(1.0)));
         t += (leg - 0.4) * 0.56 * t * (1.0 - t);
     }
     return mix_pose(source, pose, smoothstep(0.0, 1.0, t));

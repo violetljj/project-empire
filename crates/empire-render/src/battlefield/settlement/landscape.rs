@@ -11,6 +11,7 @@ use std::collections::BTreeMap;
 mod leaves;
 mod orchard;
 mod plaza;
+mod margins;
 pub(super) use plaza::Plaza;
 
 #[derive(Default)]
@@ -99,6 +100,7 @@ struct Batches {
 
 #[derive(SystemParam)]
 pub(in crate::battlefield) struct Landscape<'w, 's> {
+    pub(super) beds: super::outcrops::Outcrops<'w, 's>,
     preset: Res<'w, super::CurrentPreset>,
     meshes: ResMut<'w, Assets<Mesh>>,
     materials: ResMut<'w, Assets<FoggedMaterial>>,
@@ -136,7 +138,10 @@ impl Landscape<'_, '_> {
             saved.material = None;
         }
         let harvest = self.preset.0 == super::Preset::Harvest;
+        let mut batch = MeshBuilder::default();
+        margins::dress(&mut batch, paint, lots, &self.beds);
         if !harvest
+            && batch.len() == 0
             && saved.blocks.is_empty()
             && saved.reeds.is_none()
             && !lots.iter().any(|l| l.plot.street())
@@ -177,7 +182,6 @@ impl Landscape<'_, '_> {
             }
             block.id()
         };
-        let mut batch = MeshBuilder::default();
         let mut neighbourhoods = BTreeMap::<Block, Vec<usize>>::new();
         for (i, &lot) in lots.iter().enumerate() {
             if !lot.plot.street() {

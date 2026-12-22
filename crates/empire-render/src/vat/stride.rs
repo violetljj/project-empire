@@ -113,6 +113,7 @@ pub struct Stride {
     braking: [Step; SAMPLES],
     carry: Vec4,
     guard: f32,
+    elbows: Vec2,
 }
 
 // Sagittal plane coordinates (height, forward) of the common Human base rig.
@@ -191,12 +192,13 @@ fn step(t: f32, style: Style, braced: bool) -> Step {
 }
 
 impl Stride {
-    pub(super) fn new(style: Style) -> Self {
+    pub(super) fn new(style: Style, elbows: Vec2) -> Self {
         Self {
             steps: std::array::from_fn(|i| step(i as f32 / SAMPLES as f32, style, false)),
             braking: std::array::from_fn(|i| step(i as f32 / SAMPLES as f32, style, true)),
             carry: style.carry,
             guard: style.guard,
+            elbows,
         }
     }
 }
@@ -212,11 +214,24 @@ enum Group {
     Shin,
     Foot,
     Arm(f32),
+    Forearm(f32),
     Head,
+}
+
+// A normalised leg can't weight thigh AND shin at 100%. Reuse that
+// impossible pair for a hinged sleeve without growing either mesh layout.
+fn gait_mask(leg: Vec3, forearm: f32, upper: u8) -> [u8; 4] {
+    let bend = (forearm * 255.).round() as u8;
+    if bend != 0 && leg == Vec3::ZERO {
+        return [255, 255, bend, upper];
+    }
+    let [a, b, c] = (leg * 255.).round().to_array().map(|x| x as u8);
+    [a, b, c, upper]
 }
 
 pub(super) struct Rig {
     pub masks: Vec<[u8; 4]>,
+    pub elbows: Vec2,
     pub anchor: Vec4,
     pub style: Style,
     /// Vertical reach of the rigid right-hand group in bind pose.
@@ -259,12 +274,13 @@ impl Rig {
                 "Shin" => Group::Shin,
                 "Foot" | "Toes" => Group::Foot,
                 "Head" | "Neck" => Group::Head,
-                "Arm" | "Fore" | "Hand" | "Fingers" | "Thumb" => {
-                    Group::Arm(if side == "L" { 1. } else { -1. })
+                "Arm" => Group::Arm(if side == "L" { 1. } else { -1. }),
+                "Fore" | "Hand" | "Fingers" | "Thumb" => {
+                    Group::Forearm(if side == "L" { 1. } else { -1. })
                 }
-                "WorkTool" | "Javelin" => Group::Arm(-1.),
+                "WorkTool" | "Javelin" => Group::Forearm(-1.),
                 "LowerLimb" | "UpperLimb" | "LowerString" | "UpperString" | "NockedArrow" => {
-                    Group::Arm(1.)
+                    Group::Forearm(1.)
                 }
                 _ => Group::Body,
             };
@@ -289,11 +305,14 @@ impl Rig {
         let mut masks = Vec::with_capacity(indices.len());
         let mut anchor = None;
         let mut closest = f32::INFINITY;
+        let mut elbows = Vec2::splat(-1.);
+        let mut error = Vec2::splat(f32::INFINITY);
         let mut span = [Vec2::splat(f32::INFINITY); 3];
         let mut tip = 0.0_f32;
         for ((joints, weights), &point) in indices.iter().zip(weights).zip(points) {
             let mut leg = Vec3::ZERO;
             let mut arm = 0.;
+            let mut forearm = 0.;
             let mut head = 0.;
             let mut torso = 0.;
             for (&j, &weight) in joints.iter().zip(weights) {
@@ -312,6 +331,10 @@ impl Rig {
                     Group::Shin => leg.y += weight,
                     Group::Foot => leg.z += weight,
                     Group::Arm(sign) => arm += sign * weight,
+                    Group::Forearm(sign) => {
+                        arm += sign * weight;
+                        forearm += weight;
+                    }
                     Group::Head => head += weight,
                     Group::Body => torso += weight,
                 }
@@ -324,17 +347,28 @@ impl Rig {
                 closest = distance;
                 anchor = Some(p.extend((masks.len() as u32 + offset) as f32));
             }
-            let [a, b, c] = (leg * 255.).round().to_array().map(|x| x as u8);
+            // Follow the fitted sleeve at the elbow in the actual carry
+            // frame, rather than assuming the shield and pike rigs agree.
+            if arm.abs() > 0.7 {
+                let side = usize::from(arm > 0.);
+                let pivot = Vec3::new(0.139 * arm.signum(), 0.442, -0.016);
+                let d = p.distance_squared(pivot);
+                if d < error[side] && d < 0.076 * 0.076 {
+                    error[side] = d;
+                    elbows[side] = (masks.len() as u32 + offset) as f32;
+                }
+            }
             let upper = if head > 0.5 {
                 255
             } else {
                 (127. + arm * 127.).round() as u8
             };
-            masks.push([a, b, c, upper]);
+            masks.push(gait_mask(leg, forearm, upper));
         }
         let gear = span.map(|s| (-s.element_sum()).max(0.));
         Some(Self {
             masks,
+            elbows,
             anchor: anchor?,
             style: Style::for_rig(gltf, gear),
             grip: gear[1],
@@ -350,6 +384,19 @@ impl Rig {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sleeve_marker_never_replaces_an_influence_on_a_planted_leg() {
+        assert_eq!(gait_mask(Vec3::ZERO, 0.5, 254), [255, 255, 128, 254]);
+        assert_eq!(gait_mask(Vec3::ZERO, 1., 0), [255, 255, 255, 0]);
+        assert_eq!(gait_mask(Vec3::ZERO, 0., 255), [0, 0, 0, 255]);
+        assert_eq!(gait_mask(Vec3::Y, 0., 127), [0, 255, 0, 127]);
+        for i in 0..=255 {
+            let w = i as f32 / 255.;
+            let mask = gait_mask(Vec3::new(w, 1. - w, 0.), 0., 127);
+            assert_ne!(&mask[..2], &[255, 255]);
+        }
+    }
 
     fn pose(t: Vec4, p: Vec2) -> Vec2 {
         t.xy().rotate(p) + t.zw()

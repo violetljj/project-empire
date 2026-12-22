@@ -397,6 +397,7 @@ pub fn build_unit_kind(
     };
     let mut rig = None;
     let mut style = stride::Style::default();
+    let mut elbows = Vec2::splat(-1.);
     let mut tip_set = 0.;
     if bake.params.waist == 0.34
         && let Some(walk) = bake.find("walk")
@@ -424,6 +425,7 @@ pub fn build_unit_kind(
                 }
             }
             style = body.style;
+            elbows = body.elbows;
             rig = Some(body.masks);
             // The new shoulder arc can carry long weapons past the baked bounds.
             let margin = Vec3::new(0.15, 0.12, 0.32);
@@ -442,7 +444,7 @@ pub fn build_unit_kind(
     }
     let extension = VatExtension {
         params, positions: textures.0, normals: textures.1,
-        stride: stride::Stride::new(style), reactions: response::BUFFER, tip_set, behind: false,
+        stride: stride::Stride::new(style, elbows), reactions: response::BUFFER, tip_set, behind: false,
     };
     // Every part keeps its own material (body, heraldry decal, equipment); parts sharing one share it.
     // The eight civilian models have a named asset root, even where the mesh
