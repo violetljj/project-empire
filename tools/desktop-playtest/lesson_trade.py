@@ -92,9 +92,11 @@ def _market(game, before):
     game.press("build/market", timeout=20)
     # A fixed open lot in this lesson's starting town, not a shortcut to a
     # hidden trade post. Placement must be legal and actually completed.
-    game.send("hover", 491, 397)
+    # At village framing the old pixel lands on the lumber camp apron.
+    lot = (440, 431)
+    game.send("hover", *lot)
     game.sample(lambda f: f.get("build") == "market" and f["legal"], "No market lot", frame=True)
-    game.send("click", 491, 397)
+    game.send("click", *lot)
     game.ui(lambda f: "施工" in f["title"] or "备一辆" in f["title"], "No construction")
     game.screenshot("trade-site")
     game.ui(lambda f: "备一辆" in f["title"], "Market not completed", timeout=36)

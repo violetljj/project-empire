@@ -25,7 +25,7 @@ pub type SiteMaterial = ExtendedMaterial<StandardMaterial, FogExtension<true>>;
 
 #[derive(Clone, Copy, Debug, ShaderType, Reflect)]
 pub struct FogParams {
-    /// x, y map size in tiles; z: 1 water, -1 street batches, SILK thin flags, 0 ordinary scenery.
+    /// x, y map size in tiles; z: 1 water, -1 street batches, SILK thin flags, -0.25 atlas, -0.375 ore/stone, 0 ordinary scenery.
     pub map: Vec4,
     /// A building under construction (`feedback.rs`): x the world height it has reached, y 1 to cut
     /// everything above it, z its base height. Intact leaf cards use -Y; an aperture
@@ -178,6 +178,10 @@ pub(crate) fn fog_scenery<const STUDIO: bool>(
                 }
                 // Each crown GLB has a single leaf primitive and its own material. Derive
                 // the volume shading once here, not once per tree or once per frame.
+                let mut map = map;
+                if let Some((slot, _)) = primitive {
+                    map.z = surface_tag(&slot.0);
+                }
                 let mut cut = Vec4::ZERO;
                 if let Some((slot, mesh)) = primitive
                     && let Some(crown) = super::canopy::Crown::from_slot(&slot.0)
@@ -201,6 +205,17 @@ pub(crate) fn fog_scenery<const STUDIO: bool>(
             part.insert(super::afloat::Moored);
         }
         part.remove::<MeshMaterial3d<StandardMaterial>>().insert(MeshMaterial3d(handle));
+    }
+}
+
+// Stay clear of the road, water and flag tags and of the damage mask.
+fn surface_tag(slot: &str) -> f32 {
+    match slot {
+        "MAT_BUILDING_ATLAS" => -0.25,
+        "Littoral limestone" | "Sun bleached limestone" | "Limestone bedding"
+        | "Native gold - broken faces" | "Native gold ore"
+        | "Milky quartz - weathered margins" => -0.375,
+        _ => 0.,
     }
 }
 

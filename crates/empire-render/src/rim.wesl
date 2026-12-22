@@ -1,3 +1,5 @@
+@if(VERTEX_UVS_A)
+import package::finish::fleck;
 import package::daylight::{FOCUS, airlight};
 // Rim light (ART_DIRECTION §4 and §8: units must separate from the ground under every lighting preset).
 // Standard PBR lighting, then a fresnel edge in the sun's colour that grows when the sun is behind the
@@ -13,10 +15,10 @@ import package::vat::pose::vat;
 @if(VERTEX_COLORS)
 import package::vat::carvel::careen;
 
-const RIM_STRENGTH: f32 = 0.46;
+const RIM_STRENGTH: f32 = 0.36;
 const RIM_POWER: f32 = 3.0;
 // Rim light still reaches faces in shadow, but less: a thin highlight, not a glow.
-const RIM_FLOOR: f32 = 0.35;
+const RIM_FLOOR: f32 = 0.24;
 
 @fragment
 fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> FragmentOutput {
@@ -66,6 +68,25 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         pbr_input.material.alpha_cutoff,
         pbr_input.material.base_color,
     );
+    // Never give cloth, boots and bare skin the hard specular shoulder
+    // of a metal fitting. Keep texture detail in bind UVs, not screen space.
+@if(VERTEX_UVS_A && VERTEX_COLORS) {
+    let uv = in.uv * vec2<f32>(440.0, 1120.0);
+    let detail = 1.0 - smoothstep(0.48, 1.68, length(fwidth(uv)));
+    if !timber {
+        let base = pbr_input.material.base_color;
+        let fibre = (fleck(uv) - 0.5) * detail;
+        let dye = 1.0 - smoothstep(0.05, 0.63, pbr_input.material.metallic);
+        let soft = smoothstep(0.37, 0.83, pbr_input.material.perceptual_roughness);
+        let form = mix(0.66, 1.0, pbr_input.diffuse_occlusion.r);
+        let fall = mix(0.96, 1.0, saturate(pbr_input.N.y));
+        let surface_light = form * fall * (1.0 + fibre * 0.35);
+        pbr_input.material.base_color = vec4<f32>(base.rgb * mix(1.0, surface_light, dye), base.a);
+        pbr_input.material.reflectance *= 1.0 - dye * (0.24 + 0.27 * soft);
+        let rough = pbr_input.material.perceptual_roughness;
+        pbr_input.material.perceptual_roughness = mix(rough, max(rough, 0.77 + 0.12 * soft + 0.09 * fibre), dye);
+    }
+}
     var out: FragmentOutput;
     out.color = apply_pbr_lighting(pbr_input);
 @if(VERTEX_COLORS) {
@@ -89,8 +110,8 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     // A narrow sunward glint on steel. Rough cloth scatters a broader,
     // dyed rim instead of taking the same white flash as a helmet.
     let metal = pbr_input.material.metallic * (1.0 - pbr_input.material.perceptual_roughness);
-    let edge = mix(pbr_input.material.base_color.rgb * 1.38, vec3<f32>(1.0, 0.91, 0.78), metal);
-    let lit = out.color.rgb + rim * edge;
+    let edge = mix(pbr_input.material.base_color.rgb * 0.98, vec3<f32>(1.0, 0.91, 0.78), metal);
+    let lit = out.color.rgb + rim * edge * (1.0 + 0.55 * metal);
     // Figures share the air over distant terrain; a lighter veil preserves
     // formation colours behind the first rank without a screen-space outline.
     out.color = vec4<f32>(mix(lit, airlight(lit, in.world_position.xyz, FOCUS), 0.54), out.color.a);

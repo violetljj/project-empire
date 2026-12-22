@@ -97,11 +97,11 @@ impl Crown {
             let b = (z * 4.3 - y * 1.1 + x * 1.7).sin();
             // Turn lower boughs away from the zenith. With an upward-only
             // normal even the underside of a pine caught full midday sun.
-            let spread = spread * (1.34 - 0.30 * height);
-            let normal = Vec3::new(x * spread + a * 0.21, 0.52 + height * 0.54, z * spread + b * 0.21);
-            let sun = (height + (a + b) * 0.14).clamp(0.0, 1.0);
+            let spread = spread * (1.52 - 0.39 * height);
+            let normal = Vec3::new(x * spread + a * 0.14, 0.45 + height * 0.56, z * spread + b * 0.14);
+            let sun = (height + (a + b) * 0.109).clamp(0.0, 1.0);
             let pigment = shade.lerp(tips, sun);
-            let light = Vec3::new(0.73, 0.77, 0.89).lerp(Vec3::new(1.03, 0.88, 0.82), sun);
+            let light = Vec3::new(0.58, 0.74, 0.97).lerp(Vec3::new(1.06, 0.982, 0.77), sun);
             normals.push(normal.normalize().to_array());
             colours.push((pigment * light).extend(1.0).to_array());
         }

@@ -1,8 +1,12 @@
+@if(VERTEX_TANGENTS && VERTEX_OUTPUT_INSTANCE_INDEX && !EMPIRE_LEAVES)
+import package::finish::weathered;
+@if(VERTEX_TANGENTS && VERTEX_OUTPUT_INSTANCE_INDEX && !EMPIRE_LEAVES)
+import bevy_pbr::render::mesh_functions::get_world_from_local;
 import package::daylight::{FOCUS, airlight, skylight};
 // Fog of war on scenery (ART_DIRECTION §9): buildings, trees, rocks and props shade exactly like the ground
 // under them (terrain.wesl): in view as lit; explored but out of view dimmed, desaturated and a little
-// cool; never explored sinks into the table, keeping a faint relief.
-import package::veil::{DUSK, memory_light, veil};
+// cool; never explored is covered in mist.
+import package::veil::{DUSK, memory_light, overcast, veil};
 import bevy_pbr::render::{
     pbr_fragment::pbr_input_from_standard_material,
     pbr_functions::{alpha_discard, apply_pbr_lighting, main_pass_post_lighting_processing},
@@ -115,6 +119,19 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         let intact = select(1.0, edge, dot(ray, view.world_from_view[2].xyz) > 0.0);
         pbr_input.material.base_color = vec4<f32>(base.rgb, mix(0.014, 1.0, intact));
     }
+@if(VERTEX_TANGENTS && VERTEX_OUTPUT_INSTANCE_INDEX && !EMPIRE_LEAVES) {
+    let footprint = length(fwidth(in.world_position.xyz));
+    if fog.map.z == -0.25 || fog.map.z == -0.375 || fog.cut.w > 2.0 {
+        let origin = get_world_from_local(in.instance_index)[3].xyz;
+        var team = 0.0;
+        @if(VERTEX_COLORS) {
+            let c = in.color.rgb;
+            team = smoothstep(0.035, 0.12, max(c.r, max(c.g, c.b)) - min(c.r, min(c.g, c.b)));
+        }
+        pbr_input = weathered(pbr_input, in.world_tangent, in.world_position.xyz - origin,
+                              footprint, team, fog.map.z == -0.375);
+    }
+}
     let xz = in.world_position.xz;
     let field = textureSampleLevel(fog_map, fog_sampler, xz / fog.map.xy, 0.0).rg;
     let shade = select(veil(field, xz, fog.map.xy), vec4<f32>(1.0), fog.map.w < 0.0);
@@ -324,7 +341,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     let shown = mix(remembered, visible, seen);
     // At the edge an unseen canopy or glint cannot sketch itself against
     // the background. Terrain and the translucent river meet the same dusk.
-    let unlit = DUSK * (1.01 + 0.055 * clamp(in.world_position.y, 0.0, 3.0));
+    let unlit = overcast(in.world_position.xyz, fog.map.xy, shade.x, fog_map, fog_sampler);
     out.color = vec4<f32>(mix(DUSK, mix(unlit, shown, known), shade.z), out.color.a);
 
     out.color = main_pass_post_lighting_processing(pbr_input, out.color);

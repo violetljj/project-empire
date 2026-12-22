@@ -20,23 +20,23 @@ fn hour(template: &str) -> Daylight {
         // A pine valley at first light; cold reflected light in the
         // shadows, a low honey-coloured edge on the east-facing roofs.
         "blackwood_pass" => Daylight {
-            sun: Vec3::new(48., 33., -26.),
-            direct: Color::srgb(1., 0.804, 0.603),
-            sky: Color::srgb(0.73, 0.782, 0.934),
+            sun: Vec3::new(49., 28., -30.),
+            direct: Color::srgb(1., 0.773, 0.535),
+            sky: Color::srgb(0.637, 0.769, 1.0),
             haze: Color::srgb(1., 0.884, 0.758),
         },
         // The damp silver of two floodplains after a shower.
         "twin_river_crossings" => Daylight {
             sun: Vec3::new(37., 41., -31.),
             direct: Color::srgb(1., 0.854, 0.723),
-            sky: Color::srgb(0.69, 0.797, 0.947),
+            sky: Color::srgb(0.625, 0.776, 0.963),
             haze: Color::srgb(0.829, 0.956, 0.96),
         },
         // Dry rock and clay, light bounced off the ochre escarpments.
         "golden_basin_highlands" => Daylight {
             sun: Vec3::new(51., 34., 9.),
             direct: Color::srgb(1., 0.794, 0.563),
-            sky: Color::srgb(0.765, 0.755, 0.868),
+            sky: Color::srgb(0.684, 0.738, 0.928),
             haze: Color::srgb(1., 0.813, 0.59),
         },
         // Long grasses, high clear sun, short shadows.

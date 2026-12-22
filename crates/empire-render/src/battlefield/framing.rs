@@ -4,7 +4,9 @@ use super::BattlefieldMap;
 use bevy::prelude::*;
 use empire_contracts::generated::EntityKind;
 
-const VILLAGE: f32 = 20.4;
+// In a one-house start, frame the path and woodline, not a ring of void.
+// Expanded towns still fit by their projected bounds below.
+const VILLAGE: f32 = 17.8;
 const OVERVIEW: f32 = 34.;
 
 /// The river drill shares its template with a 40 × 40 showcase, but

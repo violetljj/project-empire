@@ -1,5 +1,5 @@
 import package::daylight::airlight;
-import package::veil::{DUSK, memory_light, veil};
+import package::veil::{DUSK, memory_light, overcast, veil};
 import bevy_pbr::{
     prepass::utils::{prepass_depth,prepass_normal},
     render::{
@@ -43,7 +43,7 @@ fn fragment(@builtin(position) at: vec4<f32>) -> Lit {
     let field = textureSampleLevel(fog_map, fog_sampler, world.xz / terrain.map.xy, 0.0).rg;
     let shade = veil(field, world.xz, terrain.map.xy);
     let values = textureLoad(detail, xy, 0);
-    let dusk = DUSK * values.y;
+    let dusk = overcast(world, terrain.map.xy, shade.x, fog_map, fog_sampler);
     var p = pbr_input_new();
     p.material = pbr_bindings::material;
     p.flags = MESH_FLAGS_SHADOW_RECEIVER_BIT;
@@ -58,16 +58,19 @@ fn fragment(@builtin(position) at: vec4<f32>) -> Lit {
     let colour = textureLoad(colours, xy, 0);
     p.material.base_color = vec4(colour.rgb, 1.0);
     p.world_normal = prepass_normal(at, 0u);
+    p.material.perceptual_roughness = colour.a;
+    p.diffuse_occlusion = vec3(values.x);
     p.N = normalize(textureLoad(normals, xy, 0).xyz * 2.0 - 1.0);
 @if(SCREEN_SPACE_AMBIENT_OCCLUSION) {
     let ao = textureLoad(screen_space_ambient_occlusion_texture, xy, 0i).r;
+    // The cached scan knows the soil's pores but not who is standing
+    // on it. Apply contact at relight time; never bake a passing shadow.
+    p.diffuse_occlusion = min(p.diffuse_occlusion, vec3<f32>(ao));
     let roughness = perceptualRoughnessToRoughness(p.material.perceptual_roughness);
     let nv = max(dot(p.world_normal, p.V), 0.0001);
     p.specular_occlusion = saturate(pow(nv + ao, exp2(-16.0 * roughness - 1.0)) - 1.0 + ao);
 }
-    p.material.perceptual_roughness = colour.a;
     p.material.metallic = 0.0;
-    p.diffuse_occlusion = vec3(values.x);
     let direct = apply_pbr_lighting(p);
     let shown = mix(memory_light(direct.rgb, shade.w), airlight(direct.rgb, world, terrain.landscape.w), shade.y);
     let rgb = mix(DUSK, mix(dusk, shown, shade.x), shade.z);

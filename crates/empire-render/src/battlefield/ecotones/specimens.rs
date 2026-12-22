@@ -93,14 +93,19 @@ impl Brush {
         for j in 0..4 {
             let phi = turn + j as f32 * 2.4;
             let scatter = if j == 0 { 0. } else { rng.range(0.44, 1.) };
-            let foot = Vec3::new(phi.cos() * scatter * 0.36, -0.036, phi.sin() * scatter * 0.16);
+            let foot = Vec3::new(
+                phi.cos() * scatter * 0.36,
+                -0.036,
+                phi.sin() * scatter * 0.16,
+            );
             let h = height * rng.range(0.88, 1.22) * (1. - 0.52 * scatter);
             for i in 0..7 {
                 let yaw = i as f32 * 2.4 + phi;
                 let fan = Vec3::new(yaw.sin(), 0., yaw.cos());
                 let base = foot + fan * rng.range(0.01, 0.05);
                 let b = i as f32 / 6.;
-                let tip = base + fan * (0.19 - b * 0.15) + Vec3::new(0., h * (0.44 + 0.69 * b), lean);
+                let tip =
+                    base + fan * (0.19 - b * 0.15) + Vec3::new(0., h * (0.44 + 0.69 * b), lean);
                 let lit = root.lerp(sun, b * rng.range(0.2, if comb { 0.78 } else { 0.61 }));
                 self.blade(base, tip, rng.range(0.031, 0.056), lit * tone);
             }
@@ -113,6 +118,84 @@ impl Brush {
                     if form == Form::Rush { 0.019 } else { 0.030 },
                 );
             }
+        }
+    }
+
+    // Ten uneven fans of six to nine fine strands. Bury the dark root,
+    // brighten only the last centimetres, part the grass with a common wind.
+    fn yarrow(&mut self, rng: &mut Stream, flowering: bool) {
+        let sun = Vec3::new(0.47, 0.50, 0.285);
+        let shade = Vec3::new(0.225, 0.32, 0.18);
+        let hue = rng.range(0.83, 1.04);
+        let wind = Vec3::new(rng.range(-0.045, 0.045), 0., 0.052);
+        let peak = rng.range(-0.16, 0.16);
+        for j in 0..10 {
+            let x = rng.range(-0.49, 0.49);
+            let foot = Vec3::new(x, -0.028, rng.range(-0.23, 0.20));
+            let height = rng.range(0.16, 0.295) * (1. - (x - peak).abs());
+            let core = shade.lerp(sun, rng.range(0.06, 0.66)) * hue;
+            let phase = rng.range(0., std::f32::consts::TAU);
+            for i in 0..(6 + j % 4) {
+                let yaw = phase + i as f32 * 2.4;
+                let axis = Vec3::new(yaw.sin(), 0., yaw.cos());
+                let base = foot + axis * rng.range(0.01, 0.083);
+                let side = axis.cross(Vec3::Y) * rng.range(0.014, 0.029);
+                let l = rng.unit();
+                let tip =
+                    base + wind + axis * (0.14 - 0.12 * l) + Vec3::Y * (height * (0.46 + 0.62 * l));
+                self.face(
+                    [base - side, base + side, tip],
+                    core,
+                    [0.065, 0.18, rng.range(0.97, 1.46)],
+                    2.7,
+                );
+            }
+            if j % 3 != 0 {
+                continue;
+            }
+            let head = foot + Vec3::Y * (height * 1.27) + wind;
+            if flowering && j != 0 {
+                self.face(
+                    [foot - Vec3::X * 0.009, foot + Vec3::X * 0.009, head],
+                    core,
+                    [0.2, 0.31, 1.13],
+                    2.3,
+                );
+                for k in 0..4 {
+                    let angle = phase + k as f32 * std::f32::consts::FRAC_PI_2;
+                    let v = Vec3::new(angle.cos(), 0., angle.sin());
+                    let side = v.cross(Vec3::Y) * 0.016;
+                    let rim = head + v * rng.range(0.024, 0.039) + Vec3::Y * 0.012;
+                    self.face(
+                        [head, rim - side, rim + side],
+                        Vec3::new(0.83, 0.80, 0.59),
+                        [0.64, 1.03, 0.91],
+                        2.3,
+                    );
+                }
+            } else {
+                self.panicle(foot, head, Vec3::new(0.59, 0.56, 0.33), 0.013);
+            }
+        }
+    }
+
+    fn gravel(&mut self, rng: &mut Stream) {
+        let vein = Vec3::new(0.425, 0.39, 0.325) * rng.range(0.90, 1.11);
+        let pivot = rng.range(-0.20, 0.20);
+        for radius in [0.142, 0.105, 0.075, 0.057, 0.042] {
+            let stone = Vec3::new(
+                pivot + rng.range(-0.27, 0.27),
+                -0.014,
+                rng.range(-0.16, 0.16),
+            );
+            let axes = Vec3::new(1.13, rng.range(0.57, 0.89), 0.73) * radius;
+            self.stone(
+                stone,
+                axes,
+                rng.range(-0.13, 0.22),
+                vein * rng.range(0.69, 1.16),
+                rng,
+            );
         }
     }
 
@@ -132,7 +215,12 @@ impl Brush {
                     let side = dir.cross(Vec3::Y) * ((1. - step) * 0.143);
                     for edge in [-side, side] {
                         let point = node + edge + dir * 0.047 + Vec3::Y * 0.016;
-                        self.face([node, node + dir * 0.055, point], tint, [0.52, 0.85, 1.06], 1.43);
+                        self.face(
+                            [node, node + dir * 0.055, point],
+                            tint,
+                            [0.52, 0.85, 1.06],
+                            1.43,
+                        );
                     }
                 }
             }
@@ -143,7 +231,11 @@ impl Brush {
         // A fork and its broken sprays, below the ferns. Not a second log.
         let bark = Vec3::new(0.34, 0.26, 0.19);
         let middle = Vec3::new(-0.12, 0.036, 0.);
-        for (x, z, width) in [(-0.50, 0., 0.056), (0.47, 0.16, 0.049), (0.25, -0.24, 0.037)] {
+        for (x, z, width) in [
+            (-0.50, 0., 0.056),
+            (0.47, 0.16, 0.049),
+            (0.25, -0.24, 0.037),
+        ] {
             let end = Vec3::new(x, 0.008, z + rng.range(-0.05, 0.05));
             let side = (end - middle).cross(Vec3::Y).normalize() * width;
             let root = middle - 0.044 * Vec3::Y;
@@ -213,7 +305,11 @@ impl Brush {
         let count = if shale { 2 } else { 5 };
         for k in 0..count {
             let x = (k as f32 + 0.5) / count as f32 - 0.5 + rng.range(-0.064, 0.064);
-            let offset = if shale { -0.18 } else { rng.range(-0.136, 0.135) };
+            let offset = if shale {
+                -0.18
+            } else {
+                rng.range(-0.136, 0.135)
+            };
             let size = rng.range(0.54, 1.15)
                 * if shale {
                     0.70
@@ -238,6 +334,8 @@ pub(super) fn mesh(form: Form, variant: u8, winter: bool) -> Mesh {
     let mut brush = Brush::default();
     let mut rng = Stream(0x4908_16ce ^ u32::from(variant).wrapping_mul(0x3e47_92ad));
     match form {
+        Form::Yarrow => brush.yarrow(&mut rng, !winter && variant == 0),
+        Form::Gravel => brush.gravel(&mut rng),
         Form::Bracken => brush.fronds(&mut rng),
         Form::Litter => brush.litter(&mut rng),
         Form::Shingle | Form::Shale => brush.stones(form == Form::Shale, &mut rng),
@@ -251,10 +349,13 @@ pub(super) fn mesh(form: Form, variant: u8, winter: bool) -> Mesh {
                 .to_array();
         }
     }
-    let mut mesh = Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::RENDER_WORLD)
-        .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, brush.points)
-        .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, brush.normals)
-        .with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, brush.colours);
+    let mut mesh = Mesh::new(
+        PrimitiveTopology::TriangleList,
+        RenderAssetUsages::RENDER_WORLD,
+    )
+    .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, brush.points)
+    .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, brush.normals)
+    .with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, brush.colours);
     if form.bends() {
         // Bevy's standard fragment stage expects UV0 whenever UV1 is present.
         mesh.insert_attribute(Mesh::ATTRIBUTE_UV_0, vec![[0f32; 2]; brush.weights.len()]);
@@ -278,6 +379,8 @@ mod tests {
             Form::Sedge,
             Form::Feather,
             Form::Plume,
+            Form::Yarrow,
+            Form::Gravel,
         ] {
             for i in 0..5 {
                 let m = mesh(form, i, false);
@@ -289,10 +392,9 @@ mod tests {
                 else {
                     panic!("missing points")
                 };
-                assert!(
-                    p.iter()
-                        .all(|[x, y, z]| x.abs() < 0.82 && z.abs() < 0.54 && (-0.09..0.45).contains(y))
-                );
+                assert!(p.iter().all(|[x, y, z]| x.abs() < 0.82
+                    && z.abs() < 0.54
+                    && (-0.09..0.45).contains(y)));
             }
         }
     }

@@ -123,10 +123,13 @@ fn carriage(code: vec4<f32>, dirt: f32, brush: vec3<f32>) -> vec4<f32> {
     let curl = brush.z - 0.5;
     let d = code.r * 3.0;
     let span = max(0.64, code.g * 2.55 * 0.86);
-    let warp = 0.54 * wear + 0.43 * speckle + 0.31 * curl;
-    let core = (1.0 - smoothstep(span - 0.35, span + 0.42, d + warp)) * smoothstep(0.14, 0.87, dirt);
-    let rut = runnel(d - min(span * 0.48, 0.62) + 0.13 * wear, 0.15) * code.b;
-    let lip = runnel(d + warp - span - 0.18, 0.36) * smoothstep(0.06, 0.74, dirt);
+    // The verge is wider than a wheel. Let the rough bank wander, but
+    // pin the central strip so even a narrow bend stays continuous.
+    let warp = 0.79 * wear + 0.49 * speckle + 0.29 * curl;
+    let edge = d - span + warp * smoothstep(0.31, 0.88, d / span);
+    let core = (1.0 - smoothstep(-0.47, 0.54, edge)) * smoothstep(0.09, 0.76, dirt);
+    let rut = runnel(d - min(span * 0.48, 0.62) + 0.13 * wear, 0.17) * code.b;
+    let lip = runnel(edge - 0.11, 0.54) * smoothstep(0.02, 0.58, dirt);
     return vec4<f32>(core, rut, lip, code.a);
 }
 
@@ -134,8 +137,26 @@ fn worn_road(earth: vec3<f32>, pigment: vec3<f32>, way: vec4<f32>, brush: vec3<f
     let fine = brush.x - 0.46;
     let dust = brush.y - 0.5;
     let long_mark = 0.13 * (brush.z - 0.5);
-    let packed = mix(earth, vec3<f32>(0.236, 0.202, 0.172) * pigment, 0.54);
-    let light = 1.02 + long_mark + 0.38 * fine + 0.25 * dust;
-    let groove = way.y * smoothstep(-0.40, 0.12, fine + dust * 0.63);
-    return mix(earth, packed * (light - 0.62 * groove), way.x);
+    let packed = mix(earth, vec3<f32>(0.236, 0.202, 0.172) * pigment, 0.35);
+    let light = 1.04 + long_mark + 0.49 * fine + 0.30 * dust;
+    let groove = way.y * smoothstep(-0.45, 0.06, fine + dust * 0.49);
+    let clay = mix(earth, packed * (light - 0.67 * groove), way.x);
+    let bank = mix(vec3<f32>(0.54, 0.47, 0.42), vec3<f32>(0.99, 0.93, 0.81),
+                   smoothstep(-0.23, 0.28, fine + dust));
+    return clay * mix(vec3<f32>(1.0), bank, way.z);
+}
+
+// Pasture in broad, connected sweeps, with seed heads clustered on the
+// drier shoulders. The same sward beds down against a tree or cart track.
+// Fine marks recede first; the cool hollows still read at strategy zoom.
+fn pasture_dye(swath: f32, tuft: f32, grain: f32, border: f32, temperate: f32) -> vec3<f32> {
+    let swale = smoothstep(0.29, 0.69, swath + 0.27 * (tuft - 0.46));
+    let fresh = vec3<f32>(0.74, 0.855, 0.99);
+    let hay = vec3<f32>(1.095, 1.04, 0.985);
+    let dye = mix(fresh, hay, swale);
+    let rise = smoothstep(0.42, 0.66, tuft + 0.08 * swale + 0.12 * border);
+    let straw = smoothstep(0.61, 0.84, grain + 0.25 * (tuft - 0.46)) * rise;
+    let sheaf = mix(vec3<f32>(0.92, 0.94, 0.93), vec3<f32>(1.064, 1.04, 1.0), rise)
+        + straw * vec3<f32>(0.42, 0.37, 0.25);
+    return mix(vec3<f32>(1.0), dye * sheaf, temperate);
 }

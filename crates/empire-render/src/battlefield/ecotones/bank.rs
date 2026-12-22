@@ -6,10 +6,12 @@ use empire_contracts::map::{MapDocument, TerrainType};
 use super::super::{ground_height, is_water};
 use super::{Form, Patch, Stream};
 
+mod skirts;
 mod windrows;
 
 const LIMIT: usize = 640;
-const CLEARING: i32 = 4;
+// Seven clear tiles across: keep the starting hall and its workers unobscured.
+const CLEARING: i32 = 3;
 
 pub(super) struct Plant {
     pub(super) patch: Patch,
@@ -293,7 +295,7 @@ fn water_margin(ground: &Ground, rows: &mut Vec<Plant>) {
 
 pub(super) fn survey(map: &MapDocument, props: impl Iterator<Item = Vec2>) -> Vec<Plant> {
     let land = match map.template_id.as_str() {
-        "blackwood_pass" => Land::Forest,
+        "blackwood_pass" | "regiment_clash" | "border_war" | "hegemony_review" => Land::Forest,
         "twin_river_crossings" => Land::Ford,
         "golden_basin_highlands" => Land::Basin,
         "grass_sea" => Land::Sea,
@@ -364,6 +366,7 @@ pub(super) fn survey(map: &MapDocument, props: impl Iterator<Item = Vec2>) -> Ve
         }
         rows.truncate(LIMIT / 2);
     }
+    skirts::plant(&mut ground, &mut rows);
     windrows::plant(&mut ground, &mut rows);
     for (rank, p) in sites {
         if rows.len() == LIMIT {

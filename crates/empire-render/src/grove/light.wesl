@@ -1,5 +1,5 @@
 import package::daylight::{FOCUS, airlight, skylight};
-import package::veil::{DUSK, memory_light, veil};
+import package::veil::{DUSK, memory_light, overcast, veil};
 import bevy_pbr::render::{
     pbr_types::pbr_input_new, pbr_bindings, mesh_types::MESH_FLAGS_SHADOW_RECEIVER_BIT,
     mesh_view_bindings::{lights, view}, view_transformations::{position_ndc_to_world, frag_coord_to_ndc},
@@ -38,7 +38,7 @@ fn fragment(@builtin(position) at: vec4<f32>) -> Lit {
     let world = position_ndc_to_world(frag_coord_to_ndc(coord));
     let field = textureSampleLevel(fog_map, fog_sampler, world.xz / fog.map.xy, 0.0).rg;
     let shade = veil(field, world.xz, fog.map.xy);
-    let unlit = DUSK * (1.01 + 0.055 * clamp(world.y, 0.0, 3.0));
+    let unlit = overcast(world, fog.map.xy, shade.x, fog_map, fog_sampler);
 
     var p = pbr_input_new();
     p.material = pbr_bindings::material;

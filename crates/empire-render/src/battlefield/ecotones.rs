@@ -24,11 +24,13 @@ enum Form {
     Sedge,
     Feather,
     Plume,
+    Yarrow,
+    Gravel,
 }
 
 impl Form {
     fn bends(self) -> bool {
-        !matches!(self, Self::Litter | Self::Shingle | Self::Shale)
+        !matches!(self, Self::Litter | Self::Shingle | Self::Shale | Self::Gravel)
     }
 }
 
@@ -116,12 +118,16 @@ pub(super) fn spawn(
             .with_scale(size);
         let mut plant = commands.spawn((
             BattlefieldSurface,
-            NotShadowCaster,
             Mesh3d(handle.clone()),
             MeshMaterial3d(material.clone()),
             at,
             patch,
         ));
+        // Isolated stems and pebbles need their contact shadow. Leave
+        // the dense, distant reed beds out of the cascades as before.
+        if !matches!(form, Form::Yarrow | Form::Gravel) {
+            plant.insert(NotShadowCaster);
+        }
         if form.bends() {
             plant.insert(Sway);
         }

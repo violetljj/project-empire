@@ -8,9 +8,11 @@ const FOCUS: f32 = 69.282;
 
 fn airlight(rgb: vec3<f32>, world: vec3<f32>, focus: f32) -> vec3<f32> {
     let depth = dot(view.world_position - world, view.world_from_view[2].xyz);
-    let air = 0.17 * smoothstep(1.0, 22.0, depth - focus);
-    let sky = lights.ambient_color.rgb * vec3<f32>(0.18, 0.15, 0.13);
-    let haze = lights.directional_lights[0].color.rgb * 0.008;
+    // A little more separation on the far side of the town. Avoid a
+    // constant wash over the centre, even at close zoom.
+    let air = 0.245 * smoothstep(0.5, 20.0, depth - focus);
+    let sky = lights.ambient_color.rgb * vec3<f32>(0.159, 0.164, 0.177);
+    let haze = lights.directional_lights[0].color.rgb * 0.007;
     return mix(rgb, (sky + haze) * view.exposure, air);
 }
 

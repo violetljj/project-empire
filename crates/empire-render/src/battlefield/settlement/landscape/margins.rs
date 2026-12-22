@@ -108,6 +108,35 @@ fn footslope(mesh: &mut MeshBuilder, paint: &Paint, pose: &Transform, half: Vec2
     }
 }
 
+// Below the eaves, rain exposes a narrow run of stones. Plants collect
+// in pockets just beyond it; keep the front steps and cart apron bare.
+fn dripline(mesh: &mut MeshBuilder, paint: &Paint, lot: Lot, seed: u32) {
+    let side = lot.front.perp();
+    for sign in [-1., 1.] {
+        let along = grain(seed, if sign < 0. { 82 } else { 96 }) - 0.68;
+        let foot =
+            lot.centre + side * (sign * lot.plot.half.x) + lot.front * (along * lot.plot.half.y);
+        for i in 0..22 {
+            let key = seed ^ if sign > 0. { i + 73 } else { i + 131 };
+            let t = grain(key, 5) * 2. - 1.;
+            let length = (0.86 - along.abs()).min(0.48) * lot.plot.half.y;
+            let depth = 0.09 + (1. - t * t) * grain(key, 6) * 0.65;
+            let p = foot + lot.front * (t * length) + side * (depth * sign);
+            let Some(at) = root(paint, p) else { continue };
+            let mask = paint.texel(p);
+            if mask[0] > 145 || mask[2] > 136 {
+                continue;
+            }
+            if depth < 0.33 || grain(key, 12) < 0.18 {
+                let tint = Vec3::new(0.55, 0.48, 0.36) * (0.82 + 0.39 * grain(key, 2));
+                chip(mesh, at, lot.front, 0.049 + 0.095 * grain(key, 3), tint);
+            } else {
+                let tall = (0.16 + 0.21 * grain(key, 3)) * (1. - 0.43 * t.abs());
+                tuft(mesh, at, key, tall, false);
+            }
+        }
+    }
+}
 fn fringe(mesh: &mut MeshBuilder, paint: &Paint, lot: Lot) {
     let field = lot.plot.field();
     if !lot.complete
@@ -120,6 +149,9 @@ fn fringe(mesh: &mut MeshBuilder, paint: &Paint, lot: Lot) {
         return;
     }
     let seed = lot.centre.x.to_bits().rotate_right(7) ^ lot.centre.y.to_bits();
+    if lot.plot.role() == "town_center" {
+        dripline(mesh, paint, lot, seed);
+    }
     // Follow the wall tangent. Stalks break the rows at alternating ends;
     // at a dwelling, shade-loving weeds sit only at the back corners.
     for i in 0..if field { 42 } else { 10 } {
