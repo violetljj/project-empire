@@ -1,0 +1,23 @@
+.wrapper { max-width: 820px; }
+header { padding-bottom: 35px; }
+main { display: block; }
+main > section { margin-top: clamp(30px,8vh,90px); }
+h2 { font-size: clamp(22px,4vw,30px); text-wrap: balance; }
+h2:focus { outline: none; }
+p { margin-top: 16px; }
+.quiet, #package { color: var(--note); font-size: .93rem; }
+.step { color: var(--red); margin-bottom: 16px; font-size: .91rem; letter-spacing: .08em; }
+textarea { margin-block: 10px; resize: vertical; line-height: 1.85; }
+.commands { margin-top: 28px; gap: 12px 26px; }
+.commands .main { background: var(--pine); color: white; padding: 12px 24px; font-weight: 600; }
+.proof { border-left: 3px solid var(--red); padding: 5px 17px 15px; margin-top: 20px; background: #eae6da; }
+.proof p { white-space: pre-wrap; overflow-wrap: anywhere; margin-top: 9px; }
+#package { display: flex; flex-wrap: wrap; gap: 5px 12px; align-items: center; margin-top: 16px; }
+#package p { margin: 0; }
+#package label { width: fit-content; }
+#status { margin-top: 18px; }
+@media (max-width: 490px) {
+  .commands .main { width: 100%; }
+  .commands { gap: 8px 15px; }
+  header { padding-block: 23px; }
+}

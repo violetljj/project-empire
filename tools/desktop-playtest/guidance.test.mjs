@@ -103,6 +103,28 @@ test('a selected home reports its own needs, without offering an unavailable mar
   assert.equal(fieldPlan(state, {}).note, '住户 5 / 5');
 });
 
+test('only an active age job at the selected friendly building replaces routine city advice', () => {
+  const center = { ownerId: 0, entityId: 49, defId: 'town_center', kind: 'building' };
+  const age = { buildingId: 49, item: { kind: 'age', id: 'feudal' } };
+  const state = { ...base, selection: [center], productionQueue: [age] };
+  const regular = { title: '查看住户需求' };
+  assert.match(fieldPlan(state, regular).title, /晋升中.*封建时代/);
+  assert.match(fieldPlan(state, regular).text, /不影响晋升进度/);
+  assert.equal(fieldPlan(state, { ...regular, key: 'rebuild' }).title, regular.title);
+  for (const selection of [[], [center, center], [{ ...center, ownerId: 1 }], [{ ...center, entityId: 50 }]]) {
+    assert.equal(fieldPlan({ ...state, selection }, regular).title, regular.title);
+  }
+  const unit = { buildingId: 49, item: { kind: 'unit', id: 'spearman' } };
+  assert.equal(fieldPlan({ ...state, productionQueue: [unit, age] }, regular).title, '新兵训练中');
+  assert.equal(fieldPlan({ ...state, productionQueue: [] }, regular).title, regular.title);
+});
+
+test('home shortcut follows the current seat settings instead of assuming H', () => {
+  const state = { ...base, selection: [{ ownerId: 0, entityId: 120, residentState: 'idle' }] };
+  assert.match(fieldPlan(state, {}).note, /H 回城/);
+  assert.match(fieldPlan(state, {}, 0, 'F7').note, /F7 回城/);
+});
+
 test('a routing unit needs a way out, not instructions to attack', () => {
   const state = { ...base, selection: [{ ownerId: 0, regimentId: 7 }], regiments: [{ id: 7, state: 'routing' }],
     actions: [{ id: 'target/attack_move' }] };

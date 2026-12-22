@@ -101,6 +101,10 @@ def check_viewport(scene, size, log_file, command, folder, min_fps, row, run_dea
             raise TimeoutError("missing scenario, exact freeze tick, readiness or HUD regions at the requested size")
         time.sleep(.06)
     row.update(state)
+    samples = [line.split(" ", 1)[1] for line in log.splitlines() if line.startswith("EMPIRE_MATCH_SAMPLE ")]
+    if samples:
+        sample = json.loads(samples[-1])
+        row["match"] = {key: sample.get(key) for key in ("map", "seed", "seats", "viewPlayerId", "observing")}
     # The scene can reach the HUD/freeze gates before its visible meshes finish
     # streaming. Apply the same warm-up at both sizes and in every scene.
     time.sleep(WARMUP_SECONDS)
@@ -198,7 +202,7 @@ def run_scene(scene, folder, env, min_fps, foreground, run_deadline, sizes=SIZES
         # otherwise edge-pan a frozen scene between consecutive samples.
         game = probe(["launch", "--size", "1280x720", "--timeout", str(ready_timeout), "--env",
                       f"EMPIRE_SCENARIO={scene}", "EMPIRE_AI=off", f"EMPIRE_FREEZE_AT={FREEZE_AT}",
-                      "EMPIRE_PROBE_FPS=1", "EMPIRE_PROBE_INPUT=1"], transcript, env, 40)
+                      "EMPIRE_MATCH_PROBE=1", "EMPIRE_PROBE_FPS=1", "EMPIRE_PROBE_INPUT=1"], transcript, env, 40)
 
         def command(*args):
             return probe(["--run", game["run"], *args], transcript, env, 15)

@@ -167,6 +167,17 @@ def launch(args, win32, *, lobby=None):
         env["EMPIRE_PROBE_SIZE"] = "%dx%d" % args.size
     if args.scale:
         env["EMPIRE_PROBE_SCALE"] = env["EMPIRE_WEBVIEW2_SCALE"] = str(args.scale)
+    if getattr(args, "clean_sdk", False):
+        # Affect only the launched game: the staging process still needs its
+        # Rust toolchain. No user environment or driver cache is modified.
+        system = Path(env["SYSTEMROOT"])
+        env = {k:v for k,v in env.items() if not k.upper().startswith(
+               ("WGPU_", "VK_", "VULKAN_", "CARGO_", "RUSTUP_", "DXC_", "DIRECTX_"))}
+        env.update(PATH=os.pathsep.join(map(str,(system / "System32", system))),
+                   WGPU_BACKEND=args.backend)
+        # An explicit QA request, never inherited from the developer shell.
+        if adapter := getattr(args, "adapter", None):
+            env["WGPU_ADAPTER_NAME"] = adapter
     env["BEVY_ASSET_ROOT"] = str(asset_root(primary, env))
     run = RUNS / uuid4().hex
     run.mkdir(parents=True)
@@ -181,6 +192,7 @@ def launch(args, win32, *, lobby=None):
             profile.mkdir()
             (profile / "skirmish-lobby.json").write_text(json.dumps(lobby), encoding="utf8")
         with log.open("wb") as out:
+            created_us = time.time_ns() // 1000
             game = subprocess.Popen([run / "empire-client.exe"], cwd=run, env=env,
                                     stdout=out, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
                                     creationflags=subprocess.CREATE_NO_WINDOW)
@@ -198,7 +210,8 @@ def launch(args, win32, *, lobby=None):
                 if ready and (hwnd := win32.find_window(game.pid)):
                     if args.size and win32.client_size(hwnd) != args.size:
                         win32.resize(hwnd, *args.size)
-                    data = {"run": run.name, "pid": game.pid, "hwnd": hwnd, "log": str(log)}
+                    data = {"run": run.name, "pid": game.pid, "hwnd": hwnd, "log": str(log),
+                            "createdUs": created_us}
                     temp = run / "run.tmp"
                     temp.write_text(json.dumps({**data, "staged": stage_receipt(run)}), encoding="utf8")
                     temp.replace(run / "run.json")

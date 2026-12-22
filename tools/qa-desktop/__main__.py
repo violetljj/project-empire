@@ -110,6 +110,10 @@ def main():
         except (OSError, ValueError, RuntimeError) as exc:
             stage_error = str(exc)
         report["provenance"] = capture(assets, snapshot / "empire-client.exe")
+        from provenance import identity
+        report["identity"] = identity(report["provenance"], "frozen-desktop-live",
+                                      {"scenes": plan, "freezeAt": FREEZE_AT, "ai": "off",
+                                       "minimumFps": args.min_fps})
         for scene, sizes in plan.items():
             # On a stalled machine, record all remaining combinations as unmeasured.
             if stage_error or time.monotonic() - start >= BUDGET_SECONDS:

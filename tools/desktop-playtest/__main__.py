@@ -8,11 +8,17 @@ import time
 from uuid import uuid4
 
 from receipts import check_build, check_mixed, check_redirect, check_trade, entities, require, saved_state
-from session import ROOT, Session
-from provenance import checkout
+from session import LOBBY, FIELD_LOBBY, ROOT, Session
+from field_actions import field
+from lesson import lesson
+from expedition import escort, treaty
+from preferences import settings
+from provenance import capture, identity, reconcile
 
 LOBBY_STEPS = ["lobby", "mixed-selection", "move-redirect", "build-charge", "save-load"]
 MARKET_STEPS = ["market"]
+FIELD_STEPS = ["field-deploy"]
+BORDER_ENV = ("EMPIRE_GRAPHICS=high", "EMPIRE_LAB_ZOOM=17", "EMPIRE_LAB_FOCUS=23,20")
 
 
 def now():
@@ -110,13 +116,81 @@ def market(game):
         game.screenshot("market")
 
 
+def deploy(game):
+    with step(game.report, "field-deploy") as row:
+        row.update(field(game))
+
+
+def interrupt(game):
+    from field_actions import interrupt as exercise
+    with step(game.report, "focus-recovery") as row:
+        result = exercise(game)
+        row.update(detail="Interrupted line and box cancelled; fresh orders and camera accepted",
+                   receipt=result["receipt"])
+
+
+def teach(game):
+    with step(game.report, "guide-seven") as row:
+        row.update(lesson(game))
+
+
+def first_receipt(game):
+    from lesson_trade import lesson_trade
+    with step(game.report, "guide-paid-crossing") as row:
+        row.update(lesson_trade(game))
+
+
+def exchange(game):
+    with step(game.report, "border-exchange") as row:
+        row.update(treaty(game))
+
+
+def ground(game):
+    with step(game.report, "border-ground") as row:
+        game.launch(extra_env=BORDER_ENV)
+        first = game.start("border_war", 1000)
+        game.send("key", "]")
+        field = game.sample(lambda f: f["tick"] >= first["tick"]+80, "Battle did not advance")
+        game.battlefield(field, "occupation")
+        row["detail"] = f"Border War · high · {first['tick']} → {field['tick']}"
+
+
+def challenge(game):
+    with step(game.report, "guarded-route") as row:
+        row.update(escort(game))
+
+
+def controls(game):
+    with step(game.report, "settings-restart") as row:
+        row.update(settings(game))
+
+
+def layers(game):
+    from layers import exercise
+    with step(game.report, "sheets-and-focus") as row:
+        row.update(exercise(game))
+
+
+def branches(game):
+    from archive import archive
+    with step(game.report, "archive-branches") as row:
+        row.update(archive(game))
+
+
 def main():
+    flows = {"lobby": (lobby, LOBBY_STEPS), "market": (market, MARKET_STEPS),
+             "field": (deploy, FIELD_STEPS), "lesson": (teach, ["guide-seven"]),
+             "interrupt": (interrupt, ["focus-recovery"]),
+             "lesson-trade": (first_receipt, ["guide-paid-crossing"]),
+             "terms": (exchange, ["border-exchange"]), "challenge": (challenge, ["guarded-route"]),
+             "settings": (controls, ["settings-restart"]), "archive": (branches, ["archive-branches"]),
+             "border": (ground, ["border-ground"]), "layers": (layers, ["sheets-and-focus"])}
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--scene", choices=("lobby", "market"), help="Check one flow only")
+    parser.add_argument("--scene", choices=tuple(flows), help="Check one flow only")
     parser.add_argument("--plan", action="store_true", help="Print intended checks without launching the client")
     args = parser.parse_args()
-    scenarios = [args.scene] if args.scene else ["lobby", "market"]
-    expected = (LOBBY_STEPS if "lobby" in scenarios else []) + (MARKET_STEPS if "market" in scenarios else [])
+    scenarios = [args.scene] if args.scene else list(flows)
+    expected = [name for flow in scenarios for name in flows[flow][1]]
     if args.plan:
         print(json.dumps({"scenes": scenarios, "steps": expected, "size": [1280, 720]}))
         return 0
@@ -127,11 +201,25 @@ def main():
     folder = ROOT / "tmp" / "desktop-playtest" / report["id"]
     folder.mkdir(parents=True)
     try:
-        report["commit"], report["dirty"] = checkout(ROOT)
+        import os
+        from pathlib import Path
+        import runtime
+        primary = runtime.primary_checkout()
+        assets = runtime.asset_root(primary, os.environ)
+        binary = Path(os.environ.get("EMPIRE_PROBE_EXE", primary / "target/debug/empire-client.exe")).resolve()
+        provenance = report["provenance"] = capture(assets, binary)
+        inputs = {"scenes": expected, "lobby": LOBBY, "field": FIELD_LOBBY,
+                  "terms": "border_exchange", "challenge":"hearthford_relief", "lesson":"guided",
+                  "lesson-trade": "guided",
+                  "direct": "market_street", "archive":"market_street", "size": [1280,720],
+                  "border": ["border_war", 1000, *BORDER_ENV], "scale": 1, "ai": "off"}
+        report["identity"] = identity(provenance, "live-player-input", inputs)
+        report["commit"] = provenance["commit"]
+        report["dirty"] = report["identity"]["dirty"]
         for scenario in scenarios:
             game = Session(folder, report, scenario)
             try:
-                (lobby if scenario == "lobby" else market)(game)
+                flows[scenario][0](game)
             except Exception:
                 if game.game:
                     try:
@@ -141,6 +229,7 @@ def main():
                 raise
             finally:
                 game.close()
+        reconcile(provenance, capture(assets, binary))
         report["passed"] = [row["id"] for row in report["steps"] if row["status"] == "PASS"] == expected
     except Exception as error:
         report["error"] = str(error) or type(error).__name__

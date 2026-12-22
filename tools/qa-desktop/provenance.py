@@ -16,6 +16,8 @@ import time
 ROOT = Path(__file__).resolve().parents[2]
 INPUTS = ("Cargo.toml", "Cargo.lock", ".cargo/config.toml", "packages/contracts/src/skeleton.ts",
           "packages/data/src/packs/base/map-skeletons.ts", "packages/data/src/packs/desktop/content.json",
+          "packages/data/src/packs/desktop/hearthford/chapters.json",
+          "packages/data/src/packs/desktop/hearthford/field.json",
           "tools/map-preview/skeletons.mjs", "crates/empire-client/src/host/lobby.ps1")
 # Do not treat launchers, measurement scripts or generators as compiler inputs.
 # Explicit script exceptions above are embedded or consumed by build.rs.
@@ -44,6 +46,24 @@ def checkout(root):
     lines = git.stdout.splitlines()
     head = next((line.split()[-1].decode("ascii") for line in lines if line.startswith(b"# branch.oid ")), None)
     return head, any(not line.startswith(b"# ") for line in lines)
+
+
+def identity(provenance, mode, inputs, root=ROOT):
+    """Identity of this execution, distinct from a cache key or a build attestation."""
+    try:
+        git = subprocess.run(["git", "--no-optional-locks", "status", "--porcelain=v1", "--untracked-files=all"],
+                             cwd=root, capture_output=True, check=True, timeout=12,
+                             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        # Non-z porcelain quotes embedded line breaks; a rename is one dirty path.
+        count = len(git.stdout.splitlines())
+    except (OSError, subprocess.SubprocessError):
+        count = None
+    payload = {k: provenance.get(k) for k in ("sourceSha256", "assetsSha256")}
+    payload["options"] = inputs
+    digest = hashlib.sha256(json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("utf8")).hexdigest()
+    return {"revision": provenance.get("commit"), "dirty": bool(count) if count is not None else None,
+            "dirtyFiles": count, "exeSha256": provenance.get("exeSha256"), "inputSha256": digest,
+            "runMode": mode, "options": inputs, "inputsComplete": all(v is not None for v in payload.values())}
 
 
 def source_inputs(root):
@@ -126,6 +146,7 @@ def capture(asset_root, binary, root=ROOT):
         notes.append("Git revision unavailable.")
     try:
         result.update(sources(root))
+        result["exeSha256"] = sha(binary)
         mtime = binary.stat().st_mtime_ns
         result["binaryModifiedNs"] = str(mtime)
         result["freshness"] = "stale" if int(result["newestSourceNs"]) > mtime else "not-newer"
@@ -156,6 +177,10 @@ def reconcile(before, after):
     if before["commit"] != after["commit"]:
         before["notes"].append("Git HEAD moved during QA.")
         before.setdefault("end", {})["commit"] = after["commit"]
+    if before.get("exeSha256") != after.get("exeSha256"):
+        before["freshness"] = "changed"
+        before["notes"].append("Executable was replaced during this run.")
+        before.setdefault("end", {})["exeSha256"] = after.get("exeSha256")
 
 
 def main():

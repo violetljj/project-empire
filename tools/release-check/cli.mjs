@@ -1,6 +1,6 @@
 import { execFileSync, spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
@@ -10,29 +10,44 @@ import { queueJob } from '../job-lock/run.mjs';
 const here = dirname(fileURLToPath(import.meta.url));
 const root = realpathSync.native(resolve(here, '../..'));
 const script = join(here, 'portable.py');
-const usage = `pnpm verify:release [--plan]
-pnpm verify:release --smoke (--zip <file> | --dir <folder>) [--plan]
+const usage = `pnpm verify:release [--plan] [--out-dir <new-directory>] [--temp-stage] [--upgrade-from <quick.empiresave>]
+pnpm verify:release --smoke (--zip <file> | --dir <folder>) [--plan] [--temp-stage] [--upgrade-from <quick.empiresave>]
 pnpm verify:release --check [--zip <file> | --dir <folder>]
 
 Full: verify:full with queued pnpm build, desktop build + QA, fresh ZIP + external launch.
-Smoke: launch only a trusted local portable build. A real game window may briefly activate.
+Out dir: reserve a fresh directory for the new ZIP only. No existing package is replaced.
+Smoke: trusted local portable build only. New packages run in the background; legacy builds may activate.
+Upgrade: copy a previous build's seat-0 F5 save into a second, isolated profile. Use a test game in progress.
+Temp stage: put only the throwaway installation and test profiles in the Windows user's local Temp folder.
 Check: read-only source inventory or package layout; no extraction, build, launch or report.
 Plan: print steps without running them. Smoke and check do NOT constitute a full release.`;
 
 export function options(args) {
   const { values: v } = parseArgs({ args, options: {
     plan: { type: 'boolean' }, help: { type: 'boolean', short: 'h' },
-    smoke: { type: 'boolean' }, check: { type: 'boolean' },
+    smoke: { type: 'boolean' }, check: { type: 'boolean' }, 'temp-stage': { type: 'boolean' },
+    'upgrade-from': { type: 'string', multiple: true }, 'out-dir': { type: 'string', multiple: true },
     zip: { type: 'string', multiple: true }, dir: { type: 'string', multiple: true },
   } });
   if (v.help) return v;
   if (v.smoke && v.check) throw Error('Choose --smoke or --check.');
+  if (v.check && v['temp-stage']) throw Error('Read-only checks never stage a copy.');
+  const outputs = v['out-dir'] ?? [];
+  if (outputs.length && (v.check || v.smoke || outputs.length !== 1 || !outputs[0].trim())) {
+    throw Error('Use --out-dir once, with a new ZIP directory in full verification.');
+  }
+  const previous = v['upgrade-from'] ?? [];
+  if (previous.length && (v.check || previous.length !== 1 || !/\.empiresave$/i.test(previous[0]))) {
+    throw Error('Use --upgrade-from with a single .empiresave and an actual launch.');
+  }
   const files = [...(v.zip ?? []), ...(v.dir ?? [])];
   if (files.length > 1 || files.some(file => !file.trim()) || (v.smoke && !files.length)) {
     throw Error('Specify exactly one --zip <file> or --dir <folder>.');
   }
   if (files.length && !v.smoke && !v.check) throw Error('Existing packages require --smoke or --check.');
   return { ...v, scope: v.check ? 'check' : v.smoke ? 'smoke' : 'full',
+    output: outputs.length ? resolve(outputs[0]) : undefined,
+    previous: previous.length ? resolve(previous[0]) : undefined,
     source: files.length ? resolve(files[0]) : undefined, kind: v.dir ? 'dir' : 'zip' };
 }
 
@@ -57,9 +72,9 @@ function pnpm(...args) {
 export function plan(v, id, folder) {
   const steps = [];
   const add = (name, detail, run) => steps.push({ id: name, detail, run });
-  const out = `dist/desktop/${id}`;
+  const out = v.output ?? `dist/desktop/${id}`;
   const version = JSON.parse(readFileSync(join(root, 'package.json'))).version;
-  const source = v.source ?? join(root, out, `ProjectEmpire-${version}-win64.zip`);
+  const source = v.source ?? resolve(root, out, `ProjectEmpire-${version}-win64.zip`);
   const python = (...args) => invoke('python.exe', ['-B', script, ...args]);
   if (v.check) {
     if (v.source) add('layout', `read-only ${v.kind}: ${source}`, () => python('check', v.kind, source));
@@ -71,21 +86,36 @@ export function plan(v, id, folder) {
     add('verify:full', 'pnpm verify:full --with-build (queued pnpm build replaces build:vite)',
       () => pnpm('verify:full', '--with-build'));
     for (const gate of ['desktop:build', 'qa:desktop', 'qa:play']) add(gate, `pnpm ${gate}`, () => pnpm(gate));
-    add('desktop:package', `pnpm desktop:package --out-dir ${out}`, () => pnpm('desktop:package', '--out-dir', out));
+    // Pass arbitrary paths as one argument even when run outside pnpm on Windows.
+    add('desktop:package', `pnpm desktop:package --out-dir ${out}`,
+      () => invoke(process.execPath, ['tools/desktop-package/cli.mjs', '--out-dir', out]));
   }
   let scratch;
-  add('stage', `external copy from ${v.kind}: ${source}`, async () => {
-    scratch = mkdtempSync(join(dirname(root), '.empire-release-'));
+  const stageNote = v['temp-stage'] ? 'user Temp copy' : 'external copy';
+  add('stage', `${stageNote} from ${v.kind}: ${source}`, async () => {
+    // Resolve the same Windows known folder as cleanup and install-mode.
+    // Never accept a caller-supplied path for a recursive delete.
+    const parent = v['temp-stage'] ? execFileSync('pwsh.exe',
+      ['-NoProfile', '-NonInteractive', '-File', join(here, 'staging.ps1'), '-UserTemp'],
+      { encoding: 'utf8', windowsHide: true }).trim() : dirname(root);
+    scratch = mkdtempSync(join(parent, '.empire-release-'));
     writeFileSync(join(scratch, '.owner'), id, { flag: 'wx' });
     await python('stage', v.kind, source, scratch);
     if (v.kind === 'zip') return `${statSync(source).size} compressed bytes`;
   });
-  add('launch', 'GPU queue: isolated app data, P2P runtime + LAN relay pair + window + local assets + WebView2 + tick 20', async () => {
-    const code = await queueJob('portable smoke', ['python.exe', '-B', script, 'launch', scratch, folder],
+  const extra = v.previous ? [v.previous] : [];
+  const activity = 'GPU queue: isolated profile, P2P + LAN, window + local assets + WebView2 + tick 20; current builds: play/save/load/verdict/restart';
+  add('launch', activity + (v.previous ? '; independent previous-save upgrade' : ''), async () => {
+    const code = await queueJob('portable smoke', ['python.exe', '-B', script, 'launch', scratch, folder, ...extra],
       { cwd: root, resource: 'gpu', env: { ...process.env, PYTHONUTF8: '1' } });
     if (code) throw Error(`exit ${code}; see ${join(folder, 'game.log')}`);
     const result = JSON.parse(readFileSync(join(folder, 'launch.json')));
-    return `P2P: ${result.p2pRuntime}, LAN: ${result.loopbackRelay}, ${result.startupMs} ms, seed ${result.seed}, checkpoint ${result.checkpointHash}`;
+    const trace = result.journey
+      ? `; build ${result.identity.revision.slice(0,12)}${result.identity.dirty ? '+dirty' : ''}, load ${result.journey.restoredTick}, verdict, restart, missing HUD/data, install preserved`
+      : '; legacy layout only';
+    if (v.previous && !result.upgrade?.sourceUnchanged) throw Error('Missing previous-save proof');
+    const upgraded = result.upgrade ? `; upgraded ${result.upgrade.tick} → ${result.upgrade.advancedTick}` : '';
+    return `P2P: ${result.p2pRuntime}, LAN: ${result.loopbackRelay}, ${result.startupMs} ms, seed ${result.seed}, checkpoint ${result.checkpointHash}${trace}${upgraded}`;
   });
   add('cleanup', 'remove only this external copy and private profile', async () => {
     if (scratch) await invoke('pwsh.exe', ['-NoProfile', '-NonInteractive', '-File', join(here, 'cleanup.ps1'), scratch, id]);
@@ -133,6 +163,8 @@ async function main() {
     return;
   }
   if (process.platform !== 'win32') throw Error('The Windows desktop release requires Windows.');
+  if (v.output && existsSync(v.output)) throw Error('--out-dir must be a new directory.');
+  if (v.previous && !statSync(v.previous).isFile()) throw Error('Expected a previous build’s F5 file.');
   if (!v.check && inheritedLease()) throw Error('Run verify:release directly; its steps acquire their own leases.');
   const git = (...args) => execFileSync('git', ['--no-optional-locks', ...args],
     { cwd: root, windowsHide: true, encoding: 'utf8', maxBuffer: 8 * 1024 * 1024 }).trim();

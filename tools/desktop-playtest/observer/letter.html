@@ -1,0 +1,89 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; base-uri 'none'; form-action 'none'">
+<title>风磨渡回信 · 代号：帝国</title>
+<link rel="stylesheet" href="paper.css">
+<link rel="stylesheet" href="letter.css">
+<script defer src="notes.js"></script>
+<script defer src="letters.js"></script>
+<script defer src="write.js"></script>
+</head>
+<body>
+<header><div class="wrapper">
+  <span class="kicker">代号：帝国　/　玩家手记</span>
+  <h1>风磨渡回信</h1>
+  <p>这里没有标准答案。只写你自己记得的事。</p>
+</div></header>
+<main class="wrapper">
+  <div id="status" role="status" tabindex="-1" hidden></div>
+  <section id="welcome">
+    <h2>先玩，结束后再回来。</h2>
+    <p>打开游戏，按自己喜欢的方式试一局，随时可以停。如果愿意，可以留下两小段回忆。</p>
+    <p class="quiet">不用写姓名、联系方式或房间号。内容只在本页，关闭后不保存。最后由你决定是否导出。</p>
+    <div class="commands">
+      <button id="now" class="main">写刚结束的一局</button>
+      <button id="later">隔了一局，想写之前那局</button>
+    </div>
+  </section>
+  <form autocomplete="off" novalidate>
+    <section id="memory" hidden>
+      <div class="step">壹　/　不看回放，先凭印象</div>
+      <h2 tabindex="-1" id="recallPrompt"></h2>
+      <p id="reference"></p>
+      <label>你的第一段回忆
+        <textarea id="recall" rows="4" maxlength="240" spellcheck="false"></textarea>
+      </label>
+      <p class="quiet">继续后，这段话将封存，不能用下一题的提示补写。你可以在导出前放弃这封信。</p>
+      <div class="commands">
+        <button type="button" data-answer="written" class="main">写好了</button>
+        <button type="button" data-answer="lost">没想起来</button>
+        <button type="button" data-answer="pass">略过</button>
+      </div>
+    </section>
+    <section id="follow" hidden>
+      <div class="step">贰　/　再想一想</div>
+      <h2 tabindex="-1" id="question"></h2>
+      <label id="choose">想再聊哪一件事？<select id="topic"></select></label>
+      <label id="extra">你的第二段回忆
+        <textarea id="detail" rows="3" maxlength="240" spellcheck="false"></textarea>
+      </label>
+      <div class="commands">
+        <button type="button" data-answer="written" class="main">写好了</button>
+        <button type="button" data-answer="lost">没想起来</button>
+        <button type="button" data-answer="absent">没遇到</button>
+        <button type="button" data-answer="pass">略过</button>
+      </div>
+    </section>
+    <section id="review" hidden>
+      <div class="step">收笔　/　导出前核对</div>
+      <h2 tabindex="-1">这封信只留在你手里。</h2>
+      <div class="proof">
+        <p id="free"></p>
+        <p id="answer"></p>
+      </div>
+      <div class="two">
+        <label>匿名代号<input id="code" maxlength="16" placeholder="3–16 位字母、数字或短横" spellcheck="false"></label>
+        <label>平时更接近哪一种？<select id="cohort"></select></label>
+        <label>那局的入口<select id="path"></select></label>
+        <label>那局用过什么帮助？<select id="help"></select></label>
+        <label>那局的国家（选填）<select id="nation"></select></label>
+        <label>那局的地图（选填）<select id="map"></select></label>
+      </div>
+      <p id="codeNote" class="quiet"></p>
+      <div id="package">
+        <p id="version">未指定版本，只作单封参考。可选择游戏包内的 support/version.json。</p>
+        <label class="pick">选择版本文件<input id="build" type="file" accept=".json" aria-label="选择版本文件"></label>
+      </div>
+      <p class="quiet">导出只含这两段回忆、上面的选择和版本指纹。确认没有私人信息，再决定是否把文件交给邀请你的人。不会自动上传。</p>
+      <div class="commands">
+        <button type="submit" class="main">导出这封信</button>
+        <button type="button" id="discard">不保留这封信</button>
+      </div>
+    </section>
+  </form>
+</main>
+</body>
+</html>

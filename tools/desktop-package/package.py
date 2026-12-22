@@ -21,6 +21,8 @@ TREES = {
 }
 RUNTIME_TYPES = {".glb", ".bin", ".ktx2", ".png", ".ogg", ".meta", ".json", ".jpg", ".webp"}
 WEB_TYPES = {".css", ".js", ".mjs", ".html", ".woff2", ".webp", ".jpg", ".png", ".svg", ".json"}
+SCORE_NOTES = "assets/audio/music/STANDARDS.txt"
+FONT_NOTICE = "ui/fonts/NotoSerifSC-OFL.txt"
 DEFLATE = {".glb", ".exe", ".json", ".meta", ".css", ".js", ".html", ".svg"}
 RELAY_FILES = {"relay/node.exe", "relay/server.cjs", "relay/NODE-LICENSE.txt", "relay/THIRD-PARTY-NOTICES.txt"}
 RELAY_MODULES = json.loads(Path(__file__).with_name("relay-runtime.json").read_bytes())
@@ -55,10 +57,12 @@ def add_tree(files, folder, target, types):
             reject_link(d)
         for name in sorted(names):
             path = parent / name
-            if name.startswith(".") or name in {"review.png", "preview.png"} or path.suffix.lower() not in types:
+            if name.startswith(".") or name in {"review.png", "preview.png"}:
+                continue
+            archive_name = target + "/" + path.relative_to(folder).as_posix()
+            if path.suffix.lower() not in types and archive_name not in (SCORE_NOTES, FONT_NOTICE):
                 continue
             reject_link(path)
-            archive_name = target + "/" + path.relative_to(folder).as_posix()
             files[archive_name] = path
     if len(files) == before:
         raise ValueError(f"No runtime files in {folder} (required for {target}/)")
@@ -322,6 +326,7 @@ def inputs(root):
     # literal links, including the optional field review, not the retired
     # gallery or the browser client's generated PNG and portrait inventories.
     require("ui/fonts/empire-serif.woff2")
+    require(FONT_NOTICE)
     pending = ["hud/index.html", "hud/lobby.html"]
     references = {
         ".html": r'''(?:src|href)=["'](?:\./)?([\w./-]+\.(?:js|css))["']''',
@@ -373,6 +378,7 @@ def inputs(root):
             asset("ui/cursors/" + cursor[size])
     sounds = json_data(asset("audio/manifest.json"))["events"]
     music = json_data(asset("audio/music/cues.json"))["cues"]
+    require(SCORE_NOTES)
     if not sounds or not music:
         raise ValueError("Desktop audio catalogue has no events or cues")
     for event in sounds.values():
@@ -383,7 +389,7 @@ def inputs(root):
     return files
 
 
-def archive(destination, files, *, fresh=False):
+def archive(destination, files, *, fresh=False, expected=None):
     destination.parent.mkdir(exist_ok=True, parents=True)
     # Same-volume temporary file keeps an existing ZIP intact on disk-full, read errors, or cancellation.
     with NamedTemporaryFile(prefix=destination.stem+"-", suffix=".partial", dir=destination.parent, delete=False) as temp:
@@ -392,6 +398,8 @@ def archive(destination, files, *, fresh=False):
         with ZipFile(candidate, "w", compression=ZIP_STORED, allowZip64=True) as output:
             for name, path in files.items():
                 original = path.stat()
+                if expected is not None and expected[name] != (original.st_size, original.st_mtime_ns):
+                    raise ValueError(f"Input changed after recording its digest: {name}")
                 method = ZIP_DEFLATED if name.startswith("relay/") or path.suffix.lower() in DEFLATE else ZIP_STORED
                 # zlib-ng's level 1 can expand the already-compressed PNG payloads
                 # in GLBs. Change only ZIP compression, not the GLB or its PNG CRCs:
@@ -416,6 +424,7 @@ def archive(destination, files, *, fresh=False):
 
 
 def main(root, build, target, output=None, *, bc=False):
+    from release_support import start
     version = json_data(root / "package.json")["version"]
     if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+(?:[-+][a-zA-Z0-9.+-]+)?", version):
         raise ValueError(f"Invalid package version: {version}")
@@ -428,6 +437,8 @@ def main(root, build, target, output=None, *, bc=False):
     suffix = "-bc" if bc else ""
     destination = (output or root / "dist/desktop") / f"ProjectEmpire-{version}-win64{suffix}.zip"
     try:
+        params = start(root, build, version, bc)
+        (scratch / "origin.json").write_text(json.dumps(params), encoding="utf-8")
         files.update(relay_inputs(scratch))
         if output is not None:
             output.mkdir(parents=True, exist_ok=False)
@@ -472,10 +483,18 @@ if __name__ == "__main__":
             prepare(verified, png_signature)
         print(f"[desktop-package] Verified {len(verified):,} runtime files; no Cargo or ZIP")
     elif sys.argv[1] == "--archive":
+        from release_support import finish
         scratch, destination = map(Path, sys.argv[2:])
         sources = {name: Path(path) for name, path in json_data(scratch / "inputs.json").items()}
-        archive(destination, {"empire-client.exe": scratch / "empire-client.exe", **sources},
-                fresh=(scratch / "fresh-output").exists())
+        members = {"empire-client.exe": scratch / "empire-client.exe", **sources}
+        # Recovery areas from earlier packagers predate the support manifest.
+        # Never relabel an older executable with this checkout's current commit.
+        if (scratch / "origin.json").is_file():
+            members, stamps = finish(scratch, members)
+        else:
+            print("[desktop-package] Legacy recovery: no version claim was added", file=sys.stderr)
+            stamps = None
+        archive(destination, members, expected=stamps, fresh=(scratch / "fresh-output").exists())
     else:
         root, build, target, *output = map(Path, sys.argv[1:])
         main(root.resolve(strict=True), build.resolve(strict=True), target.resolve(), *output, bc=bc)

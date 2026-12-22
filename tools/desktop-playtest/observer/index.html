@@ -1,0 +1,119 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; base-uri 'none'; form-action 'none'">
+<title>风磨渡手记 · 代号：帝国 · 本地观察台</title>
+<link rel="stylesheet" href="paper.css">
+<script defer src="notes.js"></script>
+<script defer src="letters.js"></script>
+<script defer src="desk.js"></script>
+<script defer src="book.js"></script>
+</head>
+<body>
+<header>
+  <div class="wrapper">
+    <span class="kicker">代号：帝国　/　试玩研究</span>
+    <h1>风磨渡手记</h1>
+    <p>给观察者的记录页。请勿向玩家展示任务清单，也不要展示答案。</p>
+    <nav aria-label="手记">
+      <button type="button" data-tab="first" aria-pressed="true">初次上手</button>
+      <button type="button" data-tab="pair" aria-pressed="false">复玩对照</button>
+      <button type="button" data-tab="results" aria-pressed="false">分组回看 <span id="count">0</span></button>
+      <button type="button" data-tab="letters" aria-pressed="false">玩家回信 <span id="received">0</span></button>
+    </nav>
+  </div>
+</header>
+<main class="wrapper">
+  <aside>
+    <h2>本地记录</h2>
+    <label class="pick">选取版本文件
+      <input id="build" type="file" accept=".json" aria-label="选择 support/version.json">
+    </label>
+    <p id="version">使用本次试玩包里的 <code>support/version.json</code>，只保留构建指纹。</p>
+    <hr>
+    <div class="tools">
+      <label class="pick">导入记录或回信<input id="import" type="file" accept=".json" aria-label="导入观察记录"></label>
+      <button id="export" disabled>导出手记</button>
+    </div>
+    <p>不联网，关页不保存。先征得同意，不写姓名、联系方式、房间号或录音。请在导出前复查原话。</p>
+    <p>同一人沿用同一代号。每类只记一次。不同版本、入口、对照项和先后次序不合并。</p>
+  </aside>
+  <section>
+    <div id="status" role="status" tabindex="-1" hidden></div>
+    <form id="sheet" novalidate autocomplete="off">
+      <fieldset>
+        <legend>这一次，谁来试玩？</legend>
+        <div class="two">
+          <label>匿名代号<input id="code" name="code" maxlength="16" placeholder="例：R-014" spellcheck="false"></label>
+          <label>自述经验<select name="cohort"></select></label>
+        </div>
+      </fieldset>
+      <fieldset id="first">
+        <legend>从大厅出现开始</legend>
+        <p>限此前没玩过本作的人。只说「请按自己喜欢的方式试一局，随时可以停」。不演示。玩家开口求助时先记下节点，之后再回答。主动提示过的任务记为未观察。时间用从大厅开始的实际经过，以分:秒填写。</p>
+        <label>实际入口<select name="path"></select></label>
+        <div class="watch">
+          <button type="button" id="start-watch">大厅出现，开始计时</button>
+          <span id="elapsed" role="timer" aria-label="从大厅起的实际经过">00:00</span>
+          <button type="button" id="stamp-help" disabled>记求助</button>
+          <button type="button" id="stamp-stop" disabled>记放弃</button>
+        </div>
+        <p>求助或放弃时可先点上方按钮，再选发生位置。切回游戏不停表，时间也可手填或校正。</p>
+        <div class="two">
+          <label>首次求助<select name="help"></select></label>
+          <label>经过时间<input name="helpTime" placeholder="03:14" maxlength="6" disabled></label>
+          <label>首次放弃<select name="stop"></select></label>
+          <label>经过时间<input name="stopTime" placeholder="16:07" maxlength="6" disabled></label>
+        </div>
+        <h3>亲眼看到的动作</h3>
+        <div id="tasks" class="two"></div>
+        <details>
+          <summary>怎样算完成？</summary>
+          <p>出兵：新训练的一名战斗单位完成并移动。夺旗：旗帜真的归本方。恢复：遭袭后至少一处停工岗位复产。说清败因：发生失败后能用自己的一句话把一个事实和结果连起来。没遇袭或没输就选未遇到，没看到选未观察；已尝试但放弃属于尝试未成。</p>
+        </details>
+        <label>结束后先静待一分钟，不邀请也不催促<select name="again"></select></label>
+        <label>记录最早的困惑、放弃点或解释败因的原话
+          <textarea name="quote" maxlength="240" rows="3" placeholder="只记玩家说过、做过的事。观察者的推测不要写进来。"></textarea>
+        </label>
+      </fieldset>
+      <fieldset id="pair" hidden disabled>
+        <legend>只改一个条件</legend>
+        <p>这是另外一组邀请实验，不算主动复玩。先记上一次的自发选择，再邀请参与。双人遭遇战，自己在第一席，对手固定新月商邦、标准、本色，关闭竞技规则。三种条件轮换分配，每种交替正序和倒序。</p>
+        <div class="two">
+          <label>对照项<select name="variable"></select></label>
+          <label>次序<select name="order"></select></label>
+        </div>
+        <ol id="scenarios"></ol>
+        <p>每局按游戏钟观察前 10 分钟。分别问「你最先想做什么？在哪件事后做了调整？」不报策略选项。被分配了第二局，不代表自己想继续。</p>
+        <label>本次进度<select name="completion"></select></label>
+        <div class="two">
+          <label>第一局的打算与实际发生<textarea name="planA" maxlength="240" rows="3"></textarea></label>
+          <label>第二局的打算与实际发生<textarea name="planB" maxlength="240" rows="3"></textarea></label>
+        </div>
+        <label>两局计划是否不同<select name="change" disabled></select></label>
+        <label>取舍依据或中断原因<textarea name="reason" maxlength="240" rows="2"></textarea></label>
+        <label>「如果时间允许，你自己还会继续玩吗？为什么？」<textarea name="motivation" maxlength="240" rows="2"></textarea></label>
+      </fieldset>
+      <div class="commands"><button type="submit">记下这一份</button><button type="reset">重填</button></div>
+    </form>
+    <div id="results" hidden></div>
+    <div id="letters" hidden>
+      <h2>只给玩家看回信页</h2>
+      <p>记录完自发再开再邀请，别提前展示问题。请玩家用同一匿名代号，凭印象写第一段。写好后才有追问；另一局结束后再访，不给玩家看旧信。</p>
+      <label>先选一道追问，或让玩家自选<select id="ask"></select></label>
+      <div class="tools">
+        <a id="invite" href="letter.html" target="_blank" rel="noopener noreferrer">打开玩家专页 ↗</a>
+        <button id="save-letters" disabled>导出所有回信</button>
+      </div>
+      <p id="letter-build"></p>
+      <hr>
+      <h2>玩家自述</h2>
+      <p>先看原话，再看追问。这里只做定性对照，不计入观察完成率。回信单独导出，和手记共用侧栏的导入入口。</p>
+      <div id="inbox"></div>
+    </div>
+  </section>
+</main>
+</body>
+</html>

@@ -214,6 +214,7 @@ def wheel(hwnd, x, y, steps):
 
 
 _KEYS = {
+    "[": 0xDB, "]": 0xDD,  # VK_OEM_4 / VK_OEM_6: slower and faster
     "BACKSPACE": 0x08, "TAB": 0x09, "ENTER": 0x0D, "RETURN": 0x0D,
     "SHIFT": 0x10, "CTRL": 0x11, "CONTROL": 0x11, "ALT": 0x12, "PAUSE": 0x13,
     "ESC": 0x1B, "ESCAPE": 0x1B, "SPACE": 0x20, "PAGEUP": 0x21, "PAGEDOWN": 0x22,
@@ -232,7 +233,8 @@ def key(hwnd, name, hold_ms=75):
     scan = _scan_code(vk, 4)  # MAPVK_VK_TO_VSC_EX
     # These navigation keys share scan codes with the keypad. Some layouts omit E0 in the API result.
     extended = (scan >> 8) == 0xE0 or key_name in {
-        "PAGEUP", "PAGEDOWN", "LEFT", "UP", "RIGHT", "DOWN",
+        "PAGEUP", "PAGEDOWN", "HOME", "END", "INSERT", "DELETE",
+        "LEFT", "UP", "RIGHT", "DOWN",
     }
     flags = 1 | ((scan & 0xFF) << 16) | (int(extended) << 24)
     _message(hwnd, 0x0100, vk, flags)  # WM_KEYDOWN

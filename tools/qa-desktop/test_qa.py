@@ -36,6 +36,27 @@ def sandbox():
     return tempfile.TemporaryDirectory(dir=OUT, prefix=".qa-test-")
 
 
+@unittest.skipUnless(sys.platform == "win32", "Win32 probe")
+class KeyMessages(unittest.TestCase):
+    def test_navigation_keys_stay_distinct_from_keypad(self):
+        import win32
+        # MapVirtualKeyW can omit E0. Send neither key presses nor releases
+        # to a real window, and check that the two messages agree.
+        cases = (("DELETE", 0x53), ("INSERT", 0x52), ("HOME", 0x47), ("END", 0x4F),
+                 ("LEFT", 0xE04B), ("PAGEUP", 0x49), ("CTRL", 0x1D), ("1", 0x02))
+        for name, scan in cases:
+            with self.subTest(key=name), patch.object(win32, "_scan_code", return_value=scan), \
+                    patch.object(win32, "_message") as post:
+                win32.key(42, name, hold_ms=0)
+                flags = 1 | ((scan & 0xFF) << 16)
+                if name not in ("CTRL", "1"):
+                    flags |= 1 << 24
+                self.assertEqual([c.args for c in post.call_args_list], [
+                    (42, 0x0100, win32._KEYS[name], flags),
+                    (42, 0x0101, win32._KEYS[name], flags | 0xC0000000),
+                ])
+
+
 class EvidenceTest(unittest.TestCase):
     def capture(self, frames, threshold):
         window = Mock()
@@ -201,6 +222,8 @@ class ProvenanceTest(unittest.TestCase):
             inputs = set(provenance.source_inputs(root))
             self.assertIn(host / "lobby.ps1", inputs)
             self.assertIn(host / "mod.rs", inputs)
+            self.assertIn(root / "packages/data/src/packs/desktop/hearthford/field.json", inputs)
+            self.assertIn(root / "packages/data/src/packs/desktop/hearthford/chapters.json", inputs)
             self.assertNotIn(host / "tests.rs", inputs)
             self.assertNotIn(host / "launch.mjs", inputs)
 
