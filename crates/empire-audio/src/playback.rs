@@ -1,38 +1,49 @@
-//! PCM voices on the output device already owned by Bevy's AudioPlugin.
+//! PCM voices at 48 kHz, routed through a single reconnectable output.
 use std::{
     fs::File,
     path::{Path, PathBuf},
     sync::{
-        Arc, OnceLock,
+        Arc,
         atomic::{AtomicBool, AtomicU32, Ordering::Relaxed},
         mpsc::{self, Receiver, Sender},
     },
     time::Duration,
 };
 
-use bevy::{
-    audio::{AddAudioSource, Decodable},
-    prelude::*,
-};
-use rodio::{
-    ChannelCount, Decoder, SampleRate, Source,
-    mixer::{self, Mixer, MixerSource},
-};
+use rodio::{ChannelCount, Decoder, SampleRate, Source, mixer::MixerSource};
+
+#[path = "playback/capture.rs"]
+mod capture;
+#[path = "playback/device.rs"]
+pub(super) mod device;
 
 const RATE: u32 = 48_000;
 const HZ: SampleRate = SampleRate::new(RATE).expect("nonzero sample rate");
 const STEREO: ChannelCount = ChannelCount::new(2).expect("stereo");
 
-#[derive(Asset, TypePath)]
-struct GameOutput(Arc<OnceLock<Mixer>>);
-
-/// A Bevy sink stays alive across empty stretches of the mixer.
-struct OutputStream(MixerSource);
+/// Progress means the device is reading, even in a silent lobby.
+struct OutputStream {
+    receive: MixerSource,
+    capture: Option<capture::Tap>,
+    pulse: Arc<device::Pulse>,
+    samples: u16,
+}
 
 impl Iterator for OutputStream {
     type Item = f32;
     fn next(&mut self) -> Option<f32> {
-        Some(self.0.next().unwrap_or(0.))
+        self.samples += 1;
+        if self.samples == 2048 {
+            self.samples = 0;
+            self.pulse.advanced.store(true, Relaxed);
+        }
+        let sample = self.receive.next().unwrap_or(0.);
+        if let Some(tap) = self.capture.as_mut()
+            && !tap.sample(sample)
+        {
+            self.capture = None;
+        }
+        Some(sample)
     }
 }
 
@@ -51,28 +62,63 @@ impl Source for OutputStream {
     }
 }
 
-impl Decodable for GameOutput {
-    type Decoder = OutputStream;
-
-    fn decoder(&self) -> OutputStream {
-        let (mixer, output) = mixer::mixer(STEREO, HZ);
-        let _ = self.0.set(mixer);
-        OutputStream(output)
-    }
-}
-
-pub(super) fn install(app: &mut App, mixer: Arc<OnceLock<Mixer>>) {
-    app.add_audio_source::<GameOutput>();
-    let source = app
-        .world_mut()
-        .resource_mut::<Assets<GameOutput>>()
-        .add(GameOutput(mixer));
-    app.world_mut().spawn(AudioPlayer(source));
-}
-
 pub(super) struct Clip {
     samples: Box<[i16]>,
     channels: usize,
+}
+
+/// A falling fifth below the bright plucked attack alarm. A short breath
+/// followed by a longer one; partials darken as the lip releases. Render
+/// once when loading the bank, not on the device thread or per notification.
+pub(super) fn rally_call() -> Arc<Clip> {
+    use std::f32::consts::{PI, TAU};
+    fn note(t: f32, hz: f32, length: f32) -> f32 {
+        if !(0.0..length).contains(&t) {
+            return 0.;
+        }
+        let phase = t / length;
+        let gate = (t / 0.026).min(1.) * ((length - t) / 0.115).min(1.);
+        let lip = gate * (0.79 + 0.18 * (PI * phase).sin());
+        let p = TAU
+            * hz
+            * (t + 0.00106 * (-74. * t).exp() - 0.00022 * (31. * t).cos() - 0.0008 * phase.powi(5));
+        let brass = p.sin() * 0.78
+            + lip
+                * (0.68 * (2. * p + 0.07).sin()
+                    + 0.49 * (3. * p - 0.41).sin()
+                    + 0.33 * (4. * p + 0.35).sin()
+                    + 0.14 * (5. * p - 0.11).sin()
+                    + 0.08 * (7. * p + 0.35).sin());
+        let air = 0.059 * (7.28 * p + 1.02 * (11. * p).sin()).sin() * (1. - 0.58 * lip);
+        lip * (brass * 0.28 + air)
+    }
+    let mut pcm: Vec<f32> = (0..RATE * 570 / 1000)
+        .map(|i| {
+            let t = i as f32 / RATE as f32;
+            note(t, 294., 0.201) + note(t - 0.205, 196., 0.298)
+        })
+        .collect();
+    let delay = (RATE * 45 / 1000) as usize;
+    for i in (delay..pcm.len()).rev() {
+        let reflection = 0.18 * pcm[i - delay];
+        pcm[i] += reflection;
+    }
+    let samples = pcm.into_iter().map(|s| (s * 32767.) as i16).collect();
+    Arc::new(Clip {
+        samples,
+        channels: 1,
+    })
+}
+
+#[test]
+fn rally_signal_is_short_with_a_clean_release_and_headroom() {
+    let call = rally_call();
+    assert_eq!(call.samples.len(), 27360);
+    assert_eq!(call.channels, 1);
+    assert_eq!(call.samples[0], 0);
+    assert_eq!(call.samples.last(), Some(&0));
+    let peak = call.samples.iter().map(|x| x.unsigned_abs()).max().unwrap();
+    assert!((12000..20000).contains(&peak));
 }
 
 impl Clip {
@@ -124,10 +170,39 @@ pub(super) struct Level {
 
 impl Level {
     pub(super) fn set(&self, gain: f32, pan: f32) {
-        let pan = pan.clamp(-1., 1.);
-        self.channels[0].store((gain * (1. - pan.max(0.)).sqrt()).to_bits(), Relaxed);
-        self.channels[1].store((gain * (1. + pan.min(0.)).sqrt()).to_bits(), Relaxed);
+        // A quarter of the viewport used to give only 1.25 dB of separation,
+        // easily masked by the stereo score. Keep centre gain (including UI
+        // and the score) unchanged, and total power constant for mono sources.
+        // The soft knee leaves some sound in the far ear, even at the edge.
+        let x = pan.clamp(-1., 1.);
+        let side = x / (x * x + 0.16).sqrt();
+        self.channels[0].store((gain * (1. - side).sqrt()).to_bits(), Relaxed);
+        self.channels[1].store((gain * (1. + side).sqrt()).to_bits(), Relaxed);
     }
+}
+
+#[test]
+fn camera_pan_preserves_centre_and_power_and_separates_nearby_sources() {
+    let level = Level::default();
+    let channels = |x| {
+        level.set(0.5, x);
+        level
+            .channels
+            .each_ref()
+            .map(|c| f32::from_bits(c.load(Relaxed)))
+    };
+    assert_eq!(channels(0.), [0.5; 2]);
+    let mut previous = 0.5;
+    for tick in 1..=10 {
+        let x = tick as f32 / 10.;
+        let [l, r] = channels(x);
+        assert_eq!([r, l], channels(-x));
+        assert!(l > 0. && r > previous);
+        assert!((l * l + r * r - 0.5).abs() < 1e-6);
+        previous = r;
+    }
+    let [l, r] = channels(0.25);
+    assert!(r > l * 1.7);
 }
 
 pub(super) struct Playback {

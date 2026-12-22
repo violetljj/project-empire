@@ -4,6 +4,82 @@ use empire_host::runner::MatchOutcome;
 use std::sync::Arc;
 
 #[test]
+fn no_battle_in_the_workyard() {
+    let (host, _) = empire_host::scenarios::spawn(
+        "economy",
+        include_bytes!("../../../empire-client/src/host/registry.generated.json"),
+        empire_host::SimSpeed::Normal,
+        true,
+    )
+    .unwrap();
+    let views = host.subscribe_views().unwrap();
+    let next = || {
+        views
+            .recv_timeout(std::time::Duration::from_secs(2))
+            .unwrap()
+    };
+    let mut last = next();
+    let mut events = EventFrame::default();
+    for _ in 0..15 {
+        host.step().unwrap();
+        let view = next();
+        derive(&last, &view, &mut events);
+        assert!(
+            !events.seat_battle && !events.seat_tension,
+            "unexpected combat at tick {}",
+            view.tick
+        );
+        last = view;
+    }
+    assert!(
+        last.entities
+            .iter()
+            .any(|e| e.build_permille.is_some_and(|p| p > 0))
+    );
+    // A real hit while the house is going up must still be heard.
+    let mut attacked = last.as_ref().clone();
+    attacked.tick += 1;
+    let house = attacked
+        .entities
+        .iter_mut()
+        .find(|e| e.build_permille.is_some())
+        .unwrap();
+    house.hp_permille -= 1;
+    derive(&last, &attacked, &mut events);
+    assert!(events.seat_battle);
+}
+
+#[test]
+fn work_and_old_grievances_do_not_keep_the_score_on_guard() {
+    let (host, _) = empire_host::scenarios::spawn(
+        "market_street",
+        include_bytes!("../../../empire-client/src/host/registry.generated.json"),
+        empire_host::SimSpeed::Normal,
+        true,
+    )
+    .unwrap();
+    let mut frame = host.sample_view().current.as_ref().clone();
+    drop(host);
+    let seat = Arc::make_mut(frame.player_view.as_mut().unwrap());
+    seat.visible_attackers.push(1);
+    let mut actor = seat.own_entities[0].clone();
+    let rival = seat
+        .other_players
+        .iter_mut()
+        .find(|r| r.player_id == 1)
+        .unwrap();
+    rival.our_stance = DiplomaticStance::Enemy;
+    actor.owner_id = 1;
+    actor.def_id = "villager".into();
+    seat.visible_enemies = vec![actor];
+    assert!(!nearby_threat(&frame));
+    Arc::make_mut(frame.player_view.as_mut().unwrap()).visible_enemies[0].def_id = "militia".into();
+    assert!(nearby_threat(&frame));
+    Arc::make_mut(frame.player_view.as_mut().unwrap()).visible_enemies[0].x += 100_000;
+    assert!(!nearby_threat(&frame));
+}
+
+#[test]
 fn only_new_deaths_completions_and_local_notices_sound() {
     let building = EntityView {
         id: 1,
@@ -261,6 +337,18 @@ fn a_blocked_charge_a_stopped_farm_and_a_rejected_offer_have_distinct_edges() {
             .iter()
             .any(|s| s.id == "work.farm" && s.source == farm)
     );
+
+    let mut alarm = charging.clone();
+    let seat = Arc::make_mut(alarm.player_view.as_mut().unwrap());
+    seat.own_entities
+        .iter_mut()
+        .find(|e| e.id == farm)
+        .unwrap()
+        .town_bell_active = true;
+    derive(&charging, &alarm, &mut frame);
+    assert!(frame.loops.is_empty());
+    derive(&alarm, &charging, &mut frame);
+    assert!(frame.loops.iter().any(|s| s.source == farm));
 
     let mut rejected = WorldView {
         tick: charging.tick + 1,

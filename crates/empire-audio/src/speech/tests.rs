@@ -80,6 +80,30 @@ fn a_quick_patrol_answers_for_its_own_units_even_if_selection_changes() {
 }
 
 #[test]
+fn a_minute_of_orders_keeps_the_first_answer_and_skips_the_chorus() {
+    let host = session();
+    let view = host.sample_view().current;
+    let mut speech = Speech::default();
+    let order = Some("say.move.foot");
+    let mut spoken = Vec::new();
+    for i in 0..300 {
+        if let Some(id) = speech.choose(&view, &[], order, i as f64 * 0.2) {
+            spoken.push((i, id));
+        }
+    }
+    assert_eq!(spoken, [(0, "say.move.foot")]);
+    assert_eq!(speech.choose(&view, &[], order, 61.5), order);
+    assert_eq!(speech.choose(&view, &[], order, 64.1), None);
+    let rejection = Signal {
+        id: "ui.reject",
+        source: 1,
+        at: None,
+    };
+    assert_eq!(speech.choose(&view, &[rejection], order, 68.), None);
+    assert_eq!(speech.choose(&view, &[], order, 70.), order);
+}
+
+#[test]
 fn a_damaged_local_worker_gets_one_report_not_a_chorus() {
     let host = session();
     let view = host.sample_view().current;

@@ -15,12 +15,19 @@ use crate::voices::Voices;
 
 const FADE: f32 = 4.0;
 
+/// Sine and its time reverse have constant summed power. Two unrelated
+/// orchestra recordings should not lose 3 dB halfway through a hand-off.
+fn handoff(seconds: f32) -> f32 {
+    ((seconds / FADE).clamp(0.0, 1.0) * std::f32::consts::FRAC_PI_2).sin()
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Mood {
     Menu,
     Peace,
     Tension,
     Battle,
+    Recovery,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -173,12 +180,11 @@ impl CueDeck {
 
     /// A new host session owns a fresh mix. The caller clears its live voices too.
     pub(crate) fn reset(&mut self) {
-        let mut clips = std::mem::take(&mut self.clips);
-        for cue in &mut clips {
-            cue.last_play = 0;
-        }
+        // Carry only least-recently-heard ranks over into a rematch. Never
+        // resume the old song, voice handles, cooldowns or fight state.
         *self = Self {
-            clips,
+            clips: std::mem::take(&mut self.clips),
+            clock: self.clock,
             has_ambience: self.has_ambience,
             music_duck: 1.0,
             ..Self::default()
@@ -236,7 +242,7 @@ impl CueDeck {
             if let Some((old, _, _)) = self.release.take() {
                 voices.stop_cue(old);
             }
-            self.release = Some((song.handle, (song.age / FADE).min(1.0), FADE));
+            self.release = Some((song.handle, handoff(song.age), FADE));
         }
     }
 
@@ -263,13 +269,13 @@ impl CueDeck {
                 voices.stop_cue(*handle);
                 self.release = None;
             } else {
-                voices.cue_gain(*handle, *start_gain * (*remaining / FADE) * gain);
+                voices.cue_gain(*handle, *start_gain * handoff(*remaining) * gain);
             }
         }
         if let Some(song) = &mut self.song {
             song.age += dt;
             if voices.cue_alive(song.handle) {
-                voices.cue_gain(song.handle, (song.age / FADE).min(1.0) * gain);
+                voices.cue_gain(song.handle, handoff(song.age) * gain);
             } else {
                 self.song = None;
             }
@@ -338,7 +344,7 @@ impl CueDeck {
             if !voices.cue_alive(play.handle) {
                 self.stinger = None;
             } else if self.ending {
-                voices.cue_gain(play.handle, (play.age / FADE).min(1.0));
+                voices.cue_gain(play.handle, handoff(play.age));
             }
         }
         let target = if self.stinger.is_some() && !self.ending {
@@ -351,8 +357,13 @@ impl CueDeck {
     }
 
     fn ambience(&mut self, voices: &mut Voices, dt: f32, civ: &str, terrain: [f32; 4]) {
+        // The quiet first phrase of the result can otherwise disappear
+        // beneath wind and water. Use the terrain's existing 1.2 s envelope
+        // on both edges, never the attack-warning compressor or a hard cut.
+        let bed = self.stinger.filter(|_| self.ending)
+            .map_or(1., |play| voices.ending_bed(play.handle));
         for (b, target) in terrain.into_iter().enumerate() {
-            self.weights[b] += (target - self.weights[b]) * (1.0 - (-dt / 1.2).exp());
+            self.weights[b] += (target * bed - self.weights[b]) * (1.0 - (-dt / 1.2).exp());
             let gain = self.weights[b];
             if let Some(play) = self.ambience[b] {
                 if gain < 0.002 || !voices.cue_alive(play.handle) {
@@ -397,9 +408,14 @@ impl CueDeck {
         self.battle_hold = if mood == Mood::Battle {
             8.0
         } else {
-            (self.battle_hold - dt).max(0.0)
+            let remaining = (self.battle_hold - dt).max(0.0);
+            if mood == Mood::Recovery {
+                remaining.min(2.5)
+            } else {
+                remaining
+            }
         };
-        self.tension_hold = if matches!(mood, Mood::Battle | Mood::Tension) {
+        self.tension_hold = if matches!(mood, Mood::Battle | Mood::Tension | Mood::Recovery) {
             16.0
         } else {
             (self.tension_hold - dt).max(0.0)
@@ -419,6 +435,40 @@ impl CueDeck {
             self.ambience(voices, dt, civ, terrain);
         }
     }
+}
+
+#[test]
+fn unrelated_song_crossfades_keep_power_and_a_rematch_rotates_its_opening() {
+    for i in 0..=40 {
+        let age = i as f32 / 10.;
+        let power = handoff(age).powi(2) + handoff(FADE - age).powi(2);
+        assert!((power - 1.0).abs() < 0.00001);
+    }
+    let cue = |id: &str| Cue {
+        id: id.into(),
+        file: format!("{id}.ogg"),
+        state: "peace".into(),
+        civ: "west_europe".into(),
+        looping: true,
+        loop_start_sample: None,
+        loop_end_sample: None,
+        duration: 180.0,
+        last_play: 0,
+    };
+    let mut deck = CueDeck {
+        clips: vec![cue("first"), cue("other")],
+        ..Default::default()
+    };
+    assert_eq!(deck.pick("west_europe", "peace", None), Some((0, 2)));
+    deck.clock = 1;
+    deck.clips[0].last_play = 1;
+    deck.battle_hold = 8.0;
+    deck.ending = true;
+    deck.reset();
+    assert_eq!(deck.pick("west_europe", "peace", None), Some((1, 2)));
+    assert_eq!(deck.clock, 1);
+    assert_eq!(deck.battle_hold, 0.);
+    assert!(!deck.ending);
 }
 
 #[test]

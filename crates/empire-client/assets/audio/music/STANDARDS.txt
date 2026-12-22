@@ -1,0 +1,40 @@
+代号：帝国  /  六国战曲
+以下仅指这些文明的 tension_1（戒备）与 battle_1（交战），不涵盖同目录的其他录音。
+
+紫宸   byzantine_med       穹顶下交错的长弓与铜管
+赤铁   ironforge_guild     高低铁砧、短弓和停拍
+霜狼   nordic_viking       雪线长号与桨手的三三二重音
+新月   desert_oasis        E、F、G♯、A 的复弦折返，手鼓的十拍循环
+曦阳   meso_sun            石阶上下行的木片双声部
+玄曜   east_asia           筝、笛与二胡传递的五声动机
+
+原创谱面及制作脚本：Project Empire • tools/audio-gen/standards
+依据项目的文明旋律动机另作编曲，采用离线采样演奏、拟声合成、声场处理与混音。
+基于各自衰减模式合成铁片、木片、鼓皮及双弦拨奏；拟声并非实地录音。
+使用下列音色时有选段、调音、包络、力度与空间处理。来源作者未参与或背书这些配乐。
+Sound sources for the above recordings only • selected, tuned, performed and mixed.
+Source information as supplied with the sample library; artists are not endorsers.
+
+Orchestral strings, horn, flute, harp and percussion / 管弦、竖琴与打击
+VSCO 2 Community Edition. Versilian Studios / Sam Gossner,
+Ivy Audio / Simon Dalzell, sample editing: Elan Hickler / Soundemote.
+https://versilian-studios.com/vsco-community/
+
+Solo cello / 独奏大提琴
+Karoryfer Lecolds × bigcat instruments, played by Kamila Borowiak.
+https://shop.karoryfer.com/pages/free-karoryfer-x-bigcat-cello
+
+Guzheng / 古筝 • Pufermufin, via XSXB-Band-Samples
+https://freesound.org/people/Pufermufin/sounds/396868/
+https://github.com/sparklecatta-lang/XSXB-Band-Samples
+
+Dizi / 笛子 • Hypnotriod, Freesound pack 21613
+Public HQ Vorbis, 44.1 kHz mono, not original WAV.
+https://freesound.org/people/Hypnotriod/packs/21613/
+
+Erhu / 二胡 • aliexpress-erhu
+https://github.com/sfzinstruments/aliexpress-erhu
+
+上述音源记录所列许可 / Listed dedication for the sample sources above:
+CC0 1.0 • https://creativecommons.org/publicdomain/zero/1.0/
+本页是素材来源记录，不把音色许可延伸到游戏、编曲、合成录音或其他内容。

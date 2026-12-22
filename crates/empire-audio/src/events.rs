@@ -1,6 +1,8 @@
 //! Audio observations from the local seat's published views. The simulation event queue is
 //! deliberately left to its existing consumers.
 mod foley;
+mod street;
+pub(crate) mod warning;
 
 use bevy::prelude::Vec2;
 use empire_contracts::generated::{
@@ -41,6 +43,7 @@ pub(crate) struct EventFrame {
     /// Active sources, refreshed at each sampled boundary, including the opening view.
     pub loops: Vec<Signal>,
     pub fighters: Vec<Vec2>,
+    pub own_fighters: usize,
     pub seat_battle: bool,
     pub seat_tension: bool,
 }
@@ -53,6 +56,7 @@ pub(crate) fn derive(previous: &WorldView, current: &WorldView, frame: &mut Even
     frame.shots.clear();
     frame.loops.clear();
     frame.fighters.clear();
+    frame.own_fighters = 0;
     frame.seat_battle = false;
     frame.seat_tension = false;
     let advanced = current.tick > previous.tick;
@@ -60,6 +64,7 @@ pub(crate) fn derive(previous: &WorldView, current: &WorldView, frame: &mut Even
     let mut contacts = foley::Contacts::default();
     if advanced {
         global_events(previous, current, frame);
+        street::observe(previous, current, &mut frame.shots);
         contacts.observe(previous, current, &mut frame.shots);
     }
     // Both arrays are sorted by entity ID. A merge avoids rebuilding an index for moving armies.
@@ -73,6 +78,7 @@ pub(crate) fn derive(previous: &WorldView, current: &WorldView, frame: &mut Even
         let before = old.next_if(|e| e.id == actor.id);
         if actor.activity == Activity::Attack && actor.death_tick.is_none() {
             frame.fighters.push(ground(actor.x, actor.y));
+            frame.own_fighters += usize::from(seat == Some(actor.owner_id));
             frame.seat_battle |= seat == Some(actor.owner_id);
         }
         if advanced {
@@ -87,16 +93,35 @@ pub(crate) fn derive(previous: &WorldView, current: &WorldView, frame: &mut Even
     if !current.paused {
         workplaces(current, frame);
     }
-    if let Some(player) = current.player_view.as_deref() {
-        frame.seat_tension = !player.visible_attackers.is_empty()
-            || player.visible_enemies.iter().any(|enemy| {
-                enemy.owner_id >= 0
-                    && player
-                        .resolved_defs
-                        .get(&enemy.def_id)
-                        .is_some_and(|def| def.kind == EntityKind::Unit && def.combat.is_some())
-            });
-    }
+    frame.seat_tension = nearby_threat(current);
+}
+
+// visible_attackers is a diplomacy memory (up to 3600 ticks). Using it for
+// the score holds tension for three minutes after a raid. Real hits/notices
+// are already observed above; use only current, local contact for anticipation.
+fn nearby_threat(view: &WorldView) -> bool {
+    let Some(seat) = view.player_view.as_deref() else {
+        return false;
+    };
+    seat.visible_enemies.iter().any(|enemy| {
+        enemy.owner_id >= 0
+            && enemy.hp > 0
+            && seat.other_players.iter().any(|other| {
+                other.player_id == enemy.owner_id
+                    && (other.our_stance == DiplomaticStance::Enemy
+                        || other.their_stance == DiplomaticStance::Enemy)
+            })
+            && seat.resolved_defs.get(&enemy.def_id).is_some_and(|def| {
+                def.kind == EntityKind::Unit
+                    && def.combat.is_some()
+                    && !def.tags.iter().any(|t| t == "villager")
+            })
+            && seat.own_entities.iter().any(|own| {
+                let dx = own.x.abs_diff(enemy.x);
+                let dy = own.y.abs_diff(enemy.y);
+                own.hp > 0 && dx <= 10_000 && dy <= 10_000 && dx * dx + dy * dy <= 100_000_000
+            })
+    })
 }
 
 fn actor_change(
@@ -142,8 +167,13 @@ fn actor_change(
         }
     }
     if before.hp_permille > actor.hp_permille {
-        frame.seat_battle |= seat == Some(actor.owner_id);
-        if let Some(sound) = contacts.damage(view, actor) {
+        // A newly placed foundation has provisional HP. The first builder
+        // replaces it with HP based on completed work; the apparent drop is
+        // not a raid. Witnessed impacts and UnderAttack notices still count.
+        let sound = contacts.damage(view, actor);
+        let foundation = before.build_permille == Some(0) && actor.build_permille.is_some();
+        frame.seat_battle |= seat == Some(actor.owner_id) && (!foundation || sound.is_some());
+        if let Some(sound) = sound {
             frame.shots.push(signal(sound));
         }
         // Smoke, then a failing roof. A volley crossing both thresholds
@@ -241,6 +271,11 @@ fn global_events(previous: &WorldView, current: &WorldView, frame: &mut EventFra
     }
     let last = previous.notices.last().map_or(0, |notice| notice.id);
     for notice in &current.notices {
+        if notice.id > last && notice.kind == Notice::Rejected {
+            frame
+                .shots
+                .push(Signal::global("ui.reject", notice.id as u32));
+        }
         if notice.id > last && notice.kind == Notice::UnderAttack {
             frame
                 .shots
@@ -343,8 +378,12 @@ fn workplaces(view: &WorldView, frame: &mut EventFrame) {
     let Some(player) = view.player_view.as_deref() else {
         return;
     };
+    if player.own_entities.iter().any(|e| e.town_bell_active) {
+        return;
+    }
     for (id, city) in &view.city_entities {
-        if city.workers.as_ref().is_none_or(|w| w.assigned == 0)
+        if city.stop_reason.is_some()
+            || city.workers.as_ref().is_none_or(|w| w.assigned == 0)
             || !matches!(
                 city.output,
                 Some(WorkplaceOutput::Normal | WorkplaceOutput::Slowed)
@@ -356,6 +395,9 @@ fn workplaces(view: &WorldView, frame: &mut EventFrame) {
             continue;
         };
         let building = &player.own_entities[index];
+        if !player.is_visible(building.x.div_euclid(1000), building.y.div_euclid(1000)) {
+            continue;
+        }
         let sound = match building.def_id.as_str() {
             "farm" => "work.farm",
             "lumber_camp" => "work.woodcut",
@@ -378,6 +420,9 @@ fn workplaces(view: &WorldView, frame: &mut EventFrame) {
             continue;
         };
         let node = &view.entities[index];
+        if !player.is_visible(node.x.div_euclid(1000), node.y.div_euclid(1000)) {
+            continue;
+        }
         let reach = (node.radius_milli + 1200) as f32 * 0.001;
         if ground(worker.x, worker.y).distance_squared(ground(node.x, node.y)) > reach * reach {
             continue;

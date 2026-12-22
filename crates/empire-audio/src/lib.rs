@@ -38,14 +38,13 @@ impl Plugin for BattlefieldAudioPlugin {
         }
         let root = audio_root();
         let voices = Voices::load(&root);
-        voices.install_output(app);
         let (send, receive) = mpsc::sync_channel(2);
         let start_tick = std::env::var("EMPIRE_AUDIO_PROBE_START_TICK")
             .ok()
             .and_then(|v| v.parse().ok());
         match thread::Builder::new()
             .name("battlefield-audio".into())
-            .spawn(move || control(receive, voices, CueDeck::load(&root)))
+            .spawn(move || control(receive, voices, root))
         {
             Ok(worker) => {
                 app.add_message::<HudAudioCue>();
@@ -135,18 +134,8 @@ fn sample(
     {
         control.report = Some(report);
     }
-    let view = host.sample_view();
-    let session = u64::from(host.last_changed().get());
-    if input
-        .session
-        .replace(session)
-        .is_some_and(|old| old != session)
-    {
-        input.pending.clear();
-        if let Some(presentation) = &presentation {
-            input.feedback.reset(presentation);
-        }
-    }
+    let (generation, view) = host.sample_with_generation();
+    let session = input.enter(host.instance_id(), generation, presentation.as_deref());
     let mut reply = None;
     if let Some(presentation) = &presentation {
         let [selection, order, speech] = input.feedback.sample(presentation, &view.current, start);
@@ -195,17 +184,52 @@ fn sample(
 
 #[derive(Default)]
 struct InputSounds {
-    session: Option<u64>,
+    branch: Option<(u64, u64)>,
+    session: u64,
     feedback: feedback::Feedback,
     pending: Vec<String>,
 }
 
-fn control(receive: Receiver<Message>, mut voices: Voices, mut score: CueDeck) {
+impl InputSounds {
+    fn enter(
+        &mut self,
+        host: u64,
+        generation: u64,
+        presentation: Option<&InputPresentation>,
+    ) -> u64 {
+        // The first new frame may precede publication of its map by a frame.
+        // Bevy change ticks would restart the score and ambience twice.
+        let branch = (host, generation);
+        if self.branch.replace(branch).is_some_and(|old| old != branch) {
+            self.session = self.session.wrapping_add(1);
+            self.pending.clear();
+            if let Some(presentation) = presentation {
+                self.feedback.reset(presentation);
+            } else {
+                self.feedback = feedback::Feedback::default();
+            }
+        }
+        self.session
+    }
+}
+
+fn control(receive: Receiver<Message>, mut voices: Voices, root: PathBuf) {
+    let mut output = voices::Output::new();
+    voices.service_output(&mut output);
+    let mut score = CueDeck::load(&root);
     let start = Instant::now();
     let mut previous = start;
     let mut scene = Scene::default();
     let mut stats: Option<ControlWindow> = None;
-    for message in receive {
+    loop {
+        // In the lobby no world snapshots are sent. Check the device without
+        // making the first click after reconnect wait for a second gesture.
+        let message = receive.recv_timeout(std::time::Duration::from_secs(1));
+        if matches!(message, Err(mpsc::RecvTimeoutError::Disconnected)) {
+            break;
+        }
+        voices.service_output(&mut output);
+        let Ok(message) = message else { continue };
         match message {
             Message::Lobby {
                 name,
@@ -250,6 +274,61 @@ fn control(receive: Receiver<Message>, mut voices: Voices, mut score: CueDeck) {
 
 #[cfg(test)]
 #[test]
+fn load_resets_voices_once_and_preserves_new_unsent_cues() {
+    let mut input = InputSounds::default();
+    let first = input.enter(1, 0, None);
+    input.pending.push("order.move".into());
+    let restored = input.enter(1, 1, None);
+    assert_ne!(first, restored);
+    assert!(input.pending.is_empty());
+    input.pending.push("ui.click".into());
+    assert_eq!(input.enter(1, 1, None), restored);
+    assert_eq!(input.pending, ["ui.click"]);
+    assert_ne!(input.enter(1, 1 + (1 << 32), None), restored);
+}
+
+#[cfg(test)]
+#[test]
+fn map_notification_is_not_a_second_session_but_a_new_host_is() {
+    fn host() -> HostRuntime {
+        empire_host::fake::spawn(10, Default::default(), true)
+            .unwrap()
+            .into()
+    }
+    let (send, receive) = mpsc::sync_channel(2);
+    let mut app = App::new();
+    app.add_message::<HudAudioCue>()
+        .insert_resource(AudioControl {
+            send: Some(send),
+            worker: None,
+            start_tick: None,
+            window: None,
+            report: None,
+        })
+        .add_systems(Last, sample);
+    let session = |app: &mut App| {
+        app.update();
+        let Message::Frame(frame) = receive.try_recv().unwrap() else {
+            panic!("expected an audio frame");
+        };
+        frame.session
+    };
+    app.update(); // Lobby to game
+    app.insert_resource(host());
+    let first = session(&mut app);
+    app.world_mut().resource_mut::<HostRuntime>().set_changed();
+    assert_eq!(session(&mut app), first);
+    app.insert_resource(host()); // Hot replacement at the same tick
+    let second = session(&mut app);
+    assert_ne!(second, first);
+    app.world_mut().remove_resource::<HostRuntime>();
+    app.update(); // Back through the lobby
+    app.insert_resource(host());
+    assert_ne!(session(&mut app), second);
+}
+
+#[cfg(test)]
+#[test]
 fn lobby_forwards_one_gesture_with_player_levels_without_a_world() {
     let (send, receive) = mpsc::sync_channel(2);
     let mut app = App::new();
@@ -261,10 +340,7 @@ fn lobby_forwards_one_gesture_with_player_levels_without_a_world() {
             window: None,
             report: None,
         })
-        .insert_resource(PlayerSettings {
-            effects: 0.,
-            ..default()
-        })
+        .insert_resource(PlayerSettings::default().merged(&serde_json::json!({"effects":0})))
         .add_systems(Last, sample);
     app.update();
     assert!(receive.try_recv().is_err());

@@ -297,7 +297,7 @@
       "civ": "east_asia",
       "loop": true,
       "loopStartSample": 0,
-      "loopEndSample": 3352381,
+      "loopEndSample": 3927273,
       "lufs": -18.0
     },
     {
@@ -307,8 +307,8 @@
       "civ": "east_asia",
       "loop": true,
       "loopStartSample": 0,
-      "loopEndSample": 3342857,
-      "lufs": -17.9
+      "loopEndSample": 3787397,
+      "lufs": -18.0
     },
     {
       "id": "east_asia.age_up.1",
@@ -377,7 +377,7 @@
       "civ": "desert_oasis",
       "loop": true,
       "loopStartSample": 0,
-      "loopEndSample": 3382114,
+      "loopEndSample": 4156701,
       "lufs": -18.0
     },
     {
@@ -387,8 +387,8 @@
       "civ": "desert_oasis",
       "loop": true,
       "loopStartSample": 0,
-      "loopEndSample": 3512195,
-      "lufs": -17.9
+      "loopEndSample": 3891892,
+      "lufs": -18.0
     },
     {
       "id": "desert_oasis.age_up.1",
@@ -447,8 +447,8 @@
       "civ": "nordic_viking",
       "loop": true,
       "loopStartSample": 0,
-      "loopEndSample": 3440860,
-      "lufs": -18.1
+      "loopEndSample": 4237241,
+      "lufs": -18.0
     },
     {
       "id": "nordic_viking.battle.1",
@@ -457,7 +457,7 @@
       "civ": "nordic_viking",
       "loop": true,
       "loopStartSample": 0,
-      "loopEndSample": 3483871,
+      "loopEndSample": 4189091,
       "lufs": -18.0
     },
     {
@@ -527,7 +527,7 @@
       "civ": "byzantine_med",
       "loop": true,
       "loopStartSample": 0,
-      "loopEndSample": 3450980,
+      "loopEndSample": 3637895,
       "lufs": -18.0
     },
     {
@@ -537,7 +537,7 @@
       "civ": "byzantine_med",
       "loop": true,
       "loopStartSample": 0,
-      "loopEndSample": 3441176,
+      "loopEndSample": 3716129,
       "lufs": -18.0
     },
     {
@@ -597,7 +597,7 @@
       "civ": "meso_sun",
       "loop": true,
       "loopStartSample": 0,
-      "loopEndSample": 3393939,
+      "loopEndSample": 4050989,
       "lufs": -17.9
     },
     {
@@ -607,8 +607,8 @@
       "civ": "meso_sun",
       "loop": true,
       "loopStartSample": 0,
-      "loopEndSample": 3477273,
-      "lufs": -17.9
+      "loopEndSample": 3978129,
+      "lufs": -18.0
     },
     {
       "id": "meso_sun.age_up.1",
@@ -677,8 +677,8 @@
       "civ": "ironforge_guild",
       "loop": true,
       "loopStartSample": 0,
-      "loopEndSample": 3404255,
-      "lufs": -18.1
+      "loopEndSample": 4006957,
+      "lufs": -18.0
     },
     {
       "id": "ironforge_guild.battle.1",
@@ -687,8 +687,8 @@
       "civ": "ironforge_guild",
       "loop": true,
       "loopStartSample": 0,
-      "loopEndSample": 3446809,
-      "lufs": -18.0
+      "loopEndSample": 3840000,
+      "lufs": -18.1
     },
     {
       "id": "ironforge_guild.age_up.1",

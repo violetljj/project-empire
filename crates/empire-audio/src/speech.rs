@@ -161,6 +161,8 @@ pub(crate) struct Speech {
     next_raid: f64,
     announced: Option<&'static str>,
     quiet_until: f64,
+    last_input: Option<f64>,
+    last_line: Option<(&'static str, f64)>,
 }
 
 impl Speech {
@@ -180,6 +182,12 @@ impl Speech {
         if shots.iter().any(|s| s.id == "age.up") {
             self.quiet_until = now + 2.;
         }
+        // Count even the clicks we drop while a previous line is playing.
+        // Holding a high order rate earns a light confirmation, never a queue of barks.
+        let rapid = input.is_some() && self.last_input.replace(now).is_some_and(|t| now - t < 1.15);
+        if shots.iter().any(|s| s.id == "ui.reject") {
+            self.next_reply = self.next_reply.max(now + 0.8);
+        }
         let imminent = deadline(view);
         if imminent.is_none() {
             self.announced = None;
@@ -197,11 +205,16 @@ impl Speech {
             warning
         } else {
             let line = input?;
-            if now < self.next_reply
+            if rapid
+                || self
+                    .last_line
+                    .is_some_and(|(said, at)| said == line && now - at < 6.)
+                || now < self.next_reply
                 || (line.starts_with("say.select.") && now < self.next_selection)
             {
                 return None;
             }
+            self.last_line = Some((line, now));
             line
         };
         let urgent = name.starts_with("say.warn.");

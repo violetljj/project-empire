@@ -1,0 +1,143 @@
+{
+  "format": 1,
+  "instrumentIndexSha256": {
+    "Orch8": "61e18351d0a7e41b972d995f410def85ca82be1d062482e34cbbd85eb55c5fa8",
+    "Orient8": "fb863caf604db5aaf9ed4061566d7c516ab9425c009f953c74f331c86d7a9ca6"
+  },
+  "tracks": {
+    "east_asia/tension_1.ogg": {
+      "id": "east_asia.tension.1",
+      "title": "更楼听雨",
+      "sha256": "a3c35716ea9e756c65be3b0efbd4b36d1a2afb88ac24851781f44afa70f9faaf",
+      "loopEndSample": 3927273,
+      "lufs": -18.0,
+      "peak": -2.7,
+      "banks": [
+        "Orch8",
+        "Orient8"
+      ]
+    },
+    "east_asia/battle_1.ogg": {
+      "id": "east_asia.battle.1",
+      "title": "雁翎阵",
+      "sha256": "509260bc696acd8713e1d69a6448eb56bac1d9e8c2ddac9e12216450dac53070",
+      "loopEndSample": 3787397,
+      "lufs": -18.0,
+      "peak": -2.8,
+      "banks": [
+        "Orch8",
+        "Orient8"
+      ]
+    },
+    "desert_oasis/tension_1.ogg": {
+      "id": "desert_oasis.tension.1",
+      "title": "风过驼铃",
+      "sha256": "f0d3f44c996e5892614316529821b37bee90843f778aec26f383c41c89b58dea",
+      "loopEndSample": 4156701,
+      "lufs": -18.0,
+      "peak": -2.5,
+      "banks": [
+        "Orch8"
+      ]
+    },
+    "desert_oasis/battle_1.ogg": {
+      "id": "desert_oasis.battle.1",
+      "title": "破阵弦",
+      "sha256": "5d25a9f69e03c323b8877a9bc12a468d34c467a947f56b1f8d1b776c5c4f5ea7",
+      "loopEndSample": 3891892,
+      "lufs": -18.0,
+      "peak": -2.8,
+      "banks": [
+        "Orch8"
+      ]
+    },
+    "nordic_viking/tension_1.ogg": {
+      "id": "nordic_viking.tension.1",
+      "title": "雪线传号",
+      "sha256": "903588a30bbd3da8152c5b9be138170dcbda393714592461ff310d5b237419cf",
+      "loopEndSample": 4237241,
+      "lufs": -18.0,
+      "peak": -3.3,
+      "banks": [
+        "Orch8"
+      ]
+    },
+    "nordic_viking/battle_1.ogg": {
+      "id": "nordic_viking.battle.1",
+      "title": "长桨破冰",
+      "sha256": "83c8819e5e45fda28c9b68ff061ddebd145da024d5667e860c1e48c940568e74",
+      "loopEndSample": 4189091,
+      "lufs": -18.0,
+      "peak": -3.5,
+      "banks": [
+        "Orch8"
+      ]
+    },
+    "byzantine_med/tension_1.ogg": {
+      "id": "byzantine_med.tension.1",
+      "title": "守夜晚祷",
+      "sha256": "c1b84f4f98521ee9ea379676bad37b04110c2a448d0e4cb2308b42f8b0d413a8",
+      "loopEndSample": 3637895,
+      "lufs": -18.0,
+      "peak": -3.0,
+      "banks": [
+        "Orch8"
+      ]
+    },
+    "byzantine_med/battle_1.ogg": {
+      "id": "byzantine_med.battle.1",
+      "title": "铜门列阵",
+      "sha256": "f3afce0415d7dd522126a1f9f4fd66df60e341be34d2f5875bd5c523a654e608",
+      "loopEndSample": 3716129,
+      "lufs": -18.0,
+      "peak": -3.7,
+      "banks": [
+        "Orch8"
+      ]
+    },
+    "meso_sun/tension_1.ogg": {
+      "id": "meso_sun.tension.1",
+      "title": "石阶背光",
+      "sha256": "af38bbe7ce52379bcccde7b8156fb313d788380c87d95737c6b533fbbf61d9b5",
+      "loopEndSample": 4050989,
+      "lufs": -17.9,
+      "peak": -2.8,
+      "banks": [
+        "Orch8"
+      ]
+    },
+    "meso_sun/battle_1.ogg": {
+      "id": "meso_sun.battle.1",
+      "title": "阶上群鼓",
+      "sha256": "a6c7d94cd5cd4ed9e1fef79b220da7651b86ca23d3bb476ff0fad5514a6c309d",
+      "loopEndSample": 3978129,
+      "lufs": -18.0,
+      "peak": -3.1,
+      "banks": [
+        "Orch8"
+      ]
+    },
+    "ironforge_guild/tension_1.ogg": {
+      "id": "ironforge_guild.tension.1",
+      "title": "风箱未歇",
+      "sha256": "9447ae117368fa50b02923e7696fc312379cc7ee828fb1f93b94f0ca0aa1b348",
+      "loopEndSample": 4006957,
+      "lufs": -18.0,
+      "peak": -2.3,
+      "banks": [
+        "Orch8"
+      ]
+    },
+    "ironforge_guild/battle_1.ogg": {
+      "id": "ironforge_guild.battle.1",
+      "title": "铁流出城",
+      "sha256": "2ef3c80c12bf53d17e81211543beef03d362cc6fa51661f40b9078b5b4736fe5",
+      "loopEndSample": 3840000,
+      "lufs": -18.1,
+      "peak": -2.9,
+      "banks": [
+        "Orch8"
+      ]
+    }
+  }
+}

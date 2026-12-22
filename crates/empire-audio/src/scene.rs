@@ -1,3 +1,5 @@
+mod pressure;
+
 use std::collections::BTreeSet;
 use std::sync::Arc;
 use std::time::Instant;
@@ -36,6 +38,8 @@ pub(crate) struct Scene {
     last: Option<Arc<WorldView>>,
     events: EventFrame,
     speech: crate::speech::Speech,
+    clicks: pressure::Clicks,
+    engagement: pressure::Engagement,
     work: BTreeSet<(&'static str, u32)>,
     intensity: f32,
     beds: [bool; 3],
@@ -67,6 +71,7 @@ impl Scene {
         }
         let view = &frame.current;
         let listener = frame.listener.map(|l| l.on_terrain(view));
+        voices.watch_alarm(listener, view);
         // Compare successive *consumed* samples even if rendering skipped a sim publication.
         let changed = self
             .last
@@ -78,12 +83,14 @@ impl Scene {
             if let Some(stats) = &mut stats {
                 stats.event(name);
             }
-            voices.shot(name, 1.0, 0.0);
+            voices.shot(name, self.clicks.gain(name, now), 0.0);
         }
         if changed {
             let previous = self.last.as_deref().unwrap_or(&frame.previous);
             events::derive(previous, view, &mut self.events);
-            self.last = Some(Arc::clone(view));
+            if let Some(call) = events::warning::first(self.last.as_deref(), view) {
+                self.events.shots.push(call);
+            }
             let distance = |s: &Signal| {
                 s.at.zip(listener)
                     .map_or(-1.0, |(at, listener)| listener.distance(at))
@@ -96,6 +103,10 @@ impl Scene {
                     stats.event(signal.id);
                 }
                 match signal.id {
+                    "alert.under_attack" => {
+                        voices.ring(listener, previous, view, signal.source);
+                        continue;
+                    }
                     "match.victory" => accent = Some(Accent::Victory),
                     "match.defeat" => accent = Some(Accent::Defeat),
                     "age.up" if accent.is_none() => accent = Some(Accent::AgeUp),
@@ -103,6 +114,12 @@ impl Scene {
                 }
                 let mix = match signal.at {
                     None => Some((1.0, 0.0)),
+                    Some(at) if signal.id == events::warning::CALL => {
+                        Some((1.0, listener.map_or(0., |l| l.own_bearing(at))))
+                    }
+                    Some(at) if signal.id.starts_with("building.destroyed") => {
+                        listener.and_then(|l| l.collapse(at))
+                    }
                     Some(at) => listener.and_then(|l| l.point(at)),
                 };
                 if let Some((gain, pan)) = mix {
@@ -117,6 +134,7 @@ impl Scene {
                 }
                 self.work = current;
             }
+            self.last = Some(Arc::clone(view));
         }
 
         let shots = if changed { &self.events.shots[..] } else { &[] };
@@ -135,6 +153,16 @@ impl Scene {
                     |p| listener.ground(p),
                 );
                 self.next_terrain = now + 0.25;
+                // Optional review trace. These are the seat-filtered targets,
+                // not a replacement for observing the actual smoothed mix.
+                bevy::log::trace!(
+                    target: "empire_audio::playback",
+                    tick = view.tick,
+                    land = ?self.terrain,
+                    work = self.events.loops.len(),
+                    fighters = self.events.own_fighters,
+                    "soundscape"
+                );
             }
         } else {
             self.intensity = 0.0;
@@ -144,12 +172,13 @@ impl Scene {
         }
         let mood = if view.player_view.is_none() {
             Mood::Menu
-        } else if self.events.seat_battle {
-            Mood::Battle
-        } else if self.events.seat_tension {
-            Mood::Tension
         } else {
-            Mood::Peace
+            let withdrawing = view.withdrawal.values().any(|state| state.withdrawing);
+            self.engagement.mood(
+                &self.events,
+                withdrawing,
+                if view.paused { 0.0 } else { dt },
+            )
         };
         score.update(voices, dt, cues::cue_civ(view), mood, accent, self.terrain);
     }
@@ -191,7 +220,13 @@ impl Scene {
         self.intensity += (fighters - self.intensity) * (1.0 - (-dt * rate).exp());
         let pan = 0.45 * center.x / fighters.max(1.0);
         for (i, (id, threshold, width)) in BEDS.iter().copied().enumerate() {
-            let gain = ((self.intensity - threshold) / width).clamp(0.0, 1.0);
+            // Exchange layers instead of stacking three full-volume recordings on top
+            // of the positional impacts, announcements and order acknowledgements.
+            let incoming = BEDS.get(i + 1).map_or(0.0, |&(_, start, range)| {
+                ((self.intensity - start) / range).clamp(0.0, 1.0)
+            });
+            let gain =
+                ((self.intensity - threshold) / width).clamp(0.0, 1.0) * (1.0 - 0.78 * incoming);
             let active = gain > 0.035;
             if active {
                 voices.effect_loop(id, 0, gain, pan);

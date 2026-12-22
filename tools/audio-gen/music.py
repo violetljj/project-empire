@@ -2,12 +2,14 @@
 
 python music.py east_asia [--ffmpeg PATH] [--track peace_1]
 Requires NumPy, Node >= 22.6 (TypeScript type stripping), FFmpeg + ffprobe.
-The cue fragments are written below tmp/task-285/music for the batch publisher.
+Historical arrangements only: neither audio nor previews from this tool
+replace current recordings. See standards/press.py for the six new pairs.
 """
 import argparse
 import hashlib
 import html
 import json
+import os
 from pathlib import Path
 import re
 import shutil
@@ -23,9 +25,9 @@ from score_voices import RATE, voice
 
 
 ROOT=Path(__file__).resolve().parents[2]
-AUDIO=ROOT/"crates/empire-client/assets/audio"
-REVIEW=ROOT/"packages/assets-gen/blender/v2/previews"
 WORK=ROOT/"tmp/task-285/music"
+AUDIO=WORK/"legacy"/"audio"
+REVIEW=WORK/"legacy"
 STATES={"peace":"和平","tension":"紧张","battle":"交战","age_up":"升代","victory":"胜利","defeat":"落败"}
 SOURCE="import {MOTIFS} from './packages/client/src/audio/civ-motifs.ts';console.log(JSON.stringify(MOTIFS));"
 
@@ -178,7 +180,7 @@ def publish(style,rows):
     cards=[]
     for row in rows:
         c=row["cue"]
-        src="../../../../../crates/empire-client/assets/audio/"+c["file"]
+        src=Path(os.path.relpath(AUDIO/c["file"], REVIEW)).as_posix()
         replay=row["originalReplay"]
         blurb="20 秒内重播原提示" if replay else f'取自 {row["sampleStart"]}–{row["sampleStart"]+20} 秒'
         cards.append(f'<tr><td><b>{row["title"]}</b><small>{STATES[c["state"]]} · {row["track"]}</small></td>'

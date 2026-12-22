@@ -1,5 +1,8 @@
 use bevy::math::Vec2;
-use empire_contracts::{generated::EntityKind, map::TerrainType};
+use empire_contracts::{
+    generated::{EntityKind, SIM_TPS, WorkplaceOutput},
+    map::TerrainType,
+};
 use empire_host::runner::WorldView;
 
 /// Orthographic camera coverage in tiles. Both projections use NDC on the screen
@@ -42,6 +45,24 @@ pub(crate) fn terrain_mix(
             }
         }
     }
+    let silent = seat.own_entities.iter().any(|e| e.town_bell_active)
+        || view.city_player.as_ref().is_some_and(|city| {
+            let n = &city.resident_counts;
+            n.working + n.hauling + n.idle == 0
+        });
+    // A fresh waybill is local evidence of a staffed counter, not a permanent
+    // 'busy' flag. This window matches the street merchants' unloading cycle.
+    let counters: std::collections::BTreeSet<_> = view
+        .city_entities
+        .values()
+        .filter_map(|c| c.market_receipt.as_ref())
+        .filter(|r| {
+            view.tick
+                .checked_sub(r.tick)
+                .is_some_and(|age| age < 24 * SIM_TPS)
+        })
+        .map(|r| r.building_id)
+        .collect();
     for actor in seat.visible_entities() {
         if actor.hp <= 0 || actor.resource_felled {
             continue;
@@ -58,7 +79,34 @@ pub(crate) fn terrain_mix(
                 .footprint_tiles_y
                 .or(def.footprint.tiles_y)
                 .unwrap_or(2);
-            (3, ((w + 3) * (h + 3)) as f32)
+            if !actor.is_complete || i64::from(actor.hp) * 5 < i64::from(actor.max_hp) * 3 {
+                continue;
+            }
+            // Never infer an opponent's staffing or bell state from a building.
+            let weight = if actor.owner_id == seat.player_id {
+                let city = view.city_entities.get(&actor.id);
+                if silent
+                    || city.is_some_and(|c| {
+                        c.stop_reason.is_some()
+                            || c.output == Some(WorkplaceOutput::Stopped)
+                            || c.residents == Some(0)
+                            || c.workers.as_ref().is_some_and(|w| w.assigned == 0)
+                    })
+                {
+                    continue;
+                } else if counters.contains(&actor.id) {
+                    2.4
+                } else if city.is_some_and(|c| c.output == Some(WorkplaceOutput::Slowed)) {
+                    0.32
+                } else if city.is_some_and(|c| c.workers.is_some() || c.residents.is_some()) {
+                    0.95
+                } else {
+                    0.55
+                }
+            } else {
+                0.4
+            };
+            (3, ((w + 3) * (h + 3)) as f32 * weight)
         } else if def.tags.iter().any(|tag| tag == "tree") {
             (0, 6.0)
         } else {
@@ -66,9 +114,12 @@ pub(crate) fn terrain_mix(
         };
         let point = Vec2::new(actor.x as f32, actor.y as f32) * 0.001;
         if seat.is_visible(actor.x.div_euclid(1000), actor.y.div_euclid(1000))
-            && project(point).is_some_and(|ndc| ndc.abs().max_element() <= 1.0)
+            && let Some(ndc) = project(point)
         {
-            mix[channel] += footprint / area;
+            // Feather incoming houses and trees rather than hopping in/out in
+            // quarter-second steps along the forest road or through the gate.
+            let edge = ((1.0 - ndc.abs().max_element()) / 0.33).clamp(0.0, 1.0);
+            mix[channel] += footprint * edge / area;
         }
     }
     let cover = mix[0] + mix[3];
