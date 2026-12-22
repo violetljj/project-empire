@@ -2,6 +2,7 @@
 //! The simulation clock also drives their decay, including pause and replay.
 use super::{Cues, Frame};
 use crate::battlefield::{deck_height, ground_height, water_surface};
+use crate::look::{CurrentPreset, Preset};
 use crate::plumes::Plumes;
 use bevy::prelude::*;
 use empire_client_core::BattlefieldMap;
@@ -93,12 +94,13 @@ pub(super) fn draw(
     mut commands: Commands,
     field: Option<Res<BattlefieldMap>>,
     cues: Res<Cues>,
-    reduced: Res<crate::ReducedEffects>,
+    (reduced, look): (Res<crate::ReducedEffects>, Res<CurrentPreset>),
     mut batch: Local<Plumes>,
     mut meshes: ResMut<Assets<Mesh>>,
     (mut materials, weather): (ResMut<Assets<StandardMaterial>>, Res<crate::ruin::Turbulence>),
 ) {
     if let Some(field) = field {
+        let winter = look.0 == Preset::WinterNight;
         for &(at, radius) in &cues.contacts {
             batch.contact(&field, at, radius);
         }
@@ -108,11 +110,19 @@ pub(super) fn draw(
                 if reduced.0 && !p.charge {
                     continue;
                 }
-                let power = if reduced.0 { 0.42 } else if p.charge { 1. } else { 0.55 };
+                let power = if reduced.0 {
+                    0.42
+                } else if p.charge {
+                    1.
+                } else {
+                    0.55
+                };
                 let power = power * (0.42 + 0.58 * p.pace);
                 let (x, z) = (p.at.x, p.at.z);
                 let deck = deck_height(&field.document, x, z);
-                if deck.is_none() && let Some(y) = water_surface(&field.document, x, z) {
+                if deck.is_none()
+                    && let Some(y) = water_surface(&field.document, x, z)
+                {
                     let u = t * 2.;
                     if u < 1. {
                         let at = Vec3::new(x + p.side * 0.09 * u, y + 0.032 + power * 0.74 * u * (1. - u), z);
@@ -135,13 +145,19 @@ pub(super) fn draw(
                     // then shears in the same breeze as the impact plumes.
                     let lift = (0.46 + 0.11 * p.side) * power * t * (1.58 - t);
                     let light = base + drift + Vec3::new(0.22 * t, lift, 0.165 * t);
-                    let tint = if deck.is_some() { [0.46, 0.39, 0.32] } else { [0.49, 0.338, 0.203] };
+                    let tint = if deck.is_some() {
+                        [0.39, 0.34, 0.29]
+                    } else if winter {
+                        [0.68, 0.75, 0.84]
+                    } else {
+                        [0.42, 0.295, 0.18]
+                    };
                     let opacity = falloff * (t * 12.).min(1.) * if deck.is_some() { 0.56 } else { 0.99 };
-                    batch.puff(light, width, width * (0.63 + 0.15 * p.side), [tint[0], tint[1], tint[2], opacity]);
+                    batch.puff(light, width, width * (0.57 + 0.14 * p.side), [tint[0], tint[1], tint[2], opacity]);
                 }
             }
         }
-        cues.impacts.clouds(&mut batch);
+        cues.impacts.clouds(&mut batch, winter);
     }
     batch.submit(&mut commands, &mut meshes, &mut materials, &weather);
 }

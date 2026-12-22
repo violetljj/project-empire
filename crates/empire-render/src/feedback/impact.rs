@@ -24,7 +24,14 @@ pub(crate) struct Impact {
 
 impl Impact {
     pub(crate) fn initial(hp: i32) -> Self {
-        Self { hp, peak: hp as f32, last: f32::NEG_INFINITY, contact: Vec3::ZERO, weight: 0., glint_start: f32::NEG_INFINITY }
+        Self {
+            hp,
+            peak: hp as f32,
+            last: f32::NEG_INFINITY,
+            contact: Vec3::ZERO,
+            weight: 0.,
+            glint_start: f32::NEG_INFINITY,
+        }
     }
 
     pub(crate) fn observe(&mut self, hp: i32, hurt_at: f32, at: Vec3) {
@@ -75,8 +82,8 @@ impl Impact {
         let side = if phase.cos() < 0. { -1. } else { 1. };
         let across = camera.right().as_vec3() * side;
         let up = camera.up().as_vec3();
-        let size = 0.57 + 0.43 * strength;
-        let edge = Color::srgb(1., 0.955, 0.78);
+        let size = 0.48 + 0.46 * strength;
+        let edge = Color::srgb(1., 0.86, 0.61);
         let brass = Color::srgb(0.98, 0.58, 0.23);
 
         // Just in front of the lit surface. This offset is along the
@@ -87,11 +94,11 @@ impl Impact {
             let along = (across * 0.74 + up * 0.67) * size;
             let tip = centre + along * (0.1 + t * 0.16);
             let shine = (1.0 - t * t) * size;
-            line(tip - along * 0.42, tip, brass.with_alpha(0.), edge.with_alpha(shine));
-            line(tip, tip + along * 0.20, edge.with_alpha(shine), brass.with_alpha(0.));
+            line(tip - along * 0.26, tip, brass.with_alpha(0.), edge.with_alpha(shine));
+            line(tip, tip + along * 0.15, edge.with_alpha(shine), brass.with_alpha(0.));
         }
 
-        let t = age + 0.032;
+        let t = age + 0.014;
         let fade = (1. - (age / GLINT).powi(2)).powi(2) * size;
         for (i, (spread, rise)) in [(2.62, 2.17), (-1.94, 1.48), (0.89, 3.34)].into_iter().enumerate() {
             if i == 2 && strength < 0.48 {
@@ -100,12 +107,7 @@ impl Impact {
             let skew = (phase + 2.31 * i as f32).sin();
             let velocity = (across * spread + Vec3::Y * (rise + 0.41 * skew)) * size;
             let path = |s: f32| centre + (velocity - Vec3::Y * (10.3 * s)) * s;
-            line(
-                path((t - 0.088).max(0.)),
-                path(t),
-                brass.with_alpha(0.12 * fade),
-                edge.with_alpha(fade),
-            );
+            line(path((t - 0.036).max(0.)), path(t), brass.with_alpha(0.12 * fade), edge.with_alpha(fade));
         }
     }
 }

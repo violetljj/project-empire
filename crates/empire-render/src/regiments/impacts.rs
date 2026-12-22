@@ -1,11 +1,12 @@
 //! The host has already censored the mailbox to the viewing seat. Recheck
 //! *current* fog every frame: a contact cannot outlive sight of its tile.
-mod steel;
+mod dust;
 mod melee;
+mod steel;
 use super::{Frame, facing_dir, on_ground};
 use crate::battlefield::{deck_height, water_surface};
-use crate::plumes::Plumes;
 use bevy::prelude::*;
+use dust::Dust;
 use empire_contracts::generated::{SIM_TPS, SimEvent, SimEventTacticalCalloutKind as Call};
 use empire_host::{
     runner::{EntityView, WorldView},
@@ -90,15 +91,8 @@ struct Hit {
     at: Vec3,
     born: f32,
     weight: Weight,
-    across: Vec2,
+    drive: Option<Vec2>,
     wet: bool,
-}
-
-struct Dust {
-    at: Vec3,
-    width: f32,
-    height: f32,
-    tint: [f32; 4],
 }
 
 #[derive(Default)]
@@ -143,7 +137,7 @@ impl Impacts {
     }
 
     /// True for an in-view contact, including a merged or budgeted hit.
-    fn record(&mut self, frame: &Frame, born: f32, p: Vec2, weight: Weight, across: Vec2) -> bool {
+    fn record(&mut self, frame: &Frame, born: f32, p: Vec2, weight: Weight, drive: Option<Vec2>) -> bool {
         if !(-0.25..weight.life()).contains(&(frame.now - born)) || !frame.visible(p) {
             return false;
         }
@@ -156,13 +150,7 @@ impl Impacts {
         if let Some(y) = water {
             at.y = y + 0.04;
         }
-        self.insert(Hit {
-            at,
-            born,
-            weight,
-            across,
-            wet: water.is_some(),
-        });
+        self.insert(Hit { at, born, weight, drive, wet: water.is_some() });
         true
     }
 
@@ -182,7 +170,7 @@ impl Impacts {
                 };
                 // Use the riders' observed facing only for the true intercept.
                 // Other reports carry no attacker direction; spray symmetrically.
-                let across = match event {
+                let drive = match event {
                     SimEvent::ChargeBlocked { regiment_id, .. } => {
                         let Some(group) = frame
                             .view
@@ -192,11 +180,11 @@ impl Impacts {
                         else {
                             continue;
                         };
-                        facing_dir(group.facing).perp()
+                        Some(facing_dir(group.facing))
                     }
-                    _ => Vec2::new(0.8, -0.6),
+                    _ => None,
                 };
-                if self.record(frame, born, p, weight, across) && weight == Weight::Stop {
+                if self.record(frame, born, p, weight, drive) && weight == Weight::Stop {
                     trace!(target: "empire_client::render::spacing", tick = batch.tick, "visible interception");
                 }
             }
@@ -230,22 +218,19 @@ impl Impacts {
                 let p = Vec2::new(unit.x as f32, unit.y as f32) / 1000.;
                 let push = self.push(unit.id);
                 let edge = push.map_or(p, |d| p - d * (unit.radius_milli as f32 * 0.00068));
-                let across = push.unwrap_or_else(|| facing_dir(unit.facing_milli_deg)).perp();
-                self.record(frame, frame.now, edge, weight, across);
+                self.record(frame, frame.now, edge, weight, push);
             }
         }
         for hit in &self.hits {
             let age = frame.now - hit.born;
             if age >= 0. {
-                hit.paint(frame, age, hit.emphasis(&self.hits), &mut self.filings, &mut self.dust);
+                let emphasis = hit.emphasis(&self.hits);
+                // In normal mode a graze is already drawn by feedback::impact.
+                if hit.weight != Weight::Footing || frame.reduced {
+                    self.filings.cut(frame, hit, age, emphasis);
+                }
+                hit.scatter(frame, age, emphasis, &mut self.dust);
             }
-        }
-    }
-
-    /// Submit through the existing hoofprint mesh, not a draw per strike.
-    pub(super) fn clouds(&self, batch: &mut Plumes) {
-        for cloud in &self.dust {
-            batch.puff(cloud.at, cloud.width, cloud.height, cloud.tint);
         }
     }
 }
@@ -259,12 +244,7 @@ pub(super) fn submit(
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
 ) {
-    batch.upload(
-        &mut cues.impacts.filings,
-        &mut commands,
-        &mut meshes,
-        &mut materials,
-    );
+    batch.upload(&mut cues.impacts.filings, &mut commands, &mut meshes, &mut materials);
 }
 
 impl Hit {
@@ -275,81 +255,26 @@ impl Hit {
         if self.weight >= Weight::Charge {
             return 1.;
         }
-        let neighbors: f32 = nearby.iter().filter(|h| !std::ptr::eq(self, *h)).map(|h| {
-            let interval = (h.born - self.born).abs();
-            let distance = h.at.distance_squared(self.at);
-            (1. - interval / 0.24).max(0.) * (1. - distance / 7.56).max(0.)
-        }).sum();
+        let neighbors: f32 = nearby
+            .iter()
+            .filter(|h| !std::ptr::eq(self, *h))
+            .map(|h| {
+                let interval = (h.born - self.born).abs();
+                let distance = h.at.distance_squared(self.at);
+                (1. - interval / 0.24).max(0.) * (1. - distance / 7.56).max(0.)
+            })
+            .sum();
         (1. + 0.39 * neighbors).recip().max(0.46)
     }
 
-    /// Rolling shoulders break away at boot height. The core hangs in the lee
-    /// for a beat, rather than all the dust growing and disappearing in lockstep.
-    fn paint(&self, frame: &Frame, age: f32, emphasis: f32, filings: &mut steel::Filings, dust: &mut Vec<Dust>) {
-        let power = self.weight.strength() * emphasis.sqrt();
-        let side = Vec3::new(self.across.x, 0., self.across.y);
-        // A graze already catches light once in feedback::impact. In comfort
-        // mode where those fragments are suppressed, keep the muted stroke.
-        if self.weight != Weight::Footing || frame.reduced {
-            filings.cut(frame, self, age, emphasis);
-        }
-        let t = age / self.weight.life();
-        let base = self.at;
-        let on_stone = deck_height(&frame.field.document, base.x, base.z).is_some();
-        let toe = Vec3::new(0.22, 0., 0.165) * t;
-        let energy = (1. - (1. - t).powi(3)) * power;
-        let count = if frame.reduced || self.weight == Weight::Footing {
-            1
-        } else if self.weight == Weight::Blow {
-            3
-        } else if power > 0.65 {
-            7
-        } else {
-            4
+    // Use the *same* world-space fan for steel chips and the earth pushed
+    // up under the boots. An uncertain source always gets a circular spray.
+    fn fan(&self, side: f32, depth: f32) -> Vec3 {
+        let v = match self.drive {
+            Some(d) => d.perp() * side + d * (0.57 + depth * 0.54),
+            None => Vec2::new(side, depth),
         };
-        for i in 0..count {
-            let n = i as f32;
-            let (a, b) = (n * 2.4 + base.x * 5.7 + base.z * 0.37).sin_cos();
-            // Heavy fragments fall near the impact. Fine material takes
-            // the wind and stays suspended after the initial kick.
-            let coarse = !self.wet && i % 3 == 0 && count > 1;
-            let spread = if on_stone { 0.69 } else { 0.91 };
-            let away = (side * a + side.cross(Vec3::Y) * b * 0.62) * (0.19 + spread * energy);
-            let height = if self.wet {
-                t * (1. - t) * 1.77
-            } else if coarse {
-                let u = (t / 0.55).min(1.);
-                0.038 + (1.33 + 0.39 * a) * power * u * (1. - u)
-            } else {
-                0.06 + (0.23 + 0.32 * (a * b + 0.45)) * energy
-            };
-            let at = base + away + Vec3::Y * height + if coarse { toe * 0.2 } else { toe };
-            if !frame.visible(at.xz()) {
-                continue;
-            }
-            if on_stone && deck_height(&frame.field.document, at.x, at.z).is_none() {
-                continue;
-            }
-            let fade = (1. - t).powf(1.32) * power * (0.18 + (7. * t).min(1.)) * emphasis;
-            let width = (0.26 + 0.61 * t.sqrt()) * (0.49 + 0.70 * power) * (1. + 0.34 * b);
-            // A boot scraping the ground is not a collapsing wall. Keep
-            // blade contacts below the hands, even in a close side view.
-            let footwork = matches!(self.weight, Weight::Footing | Weight::Blow);
-            let width = if coarse { width * 0.41 } else if footwork { width * 0.73 } else { width };
-            let tint = if self.wet {
-                [0.56, 0.75, 0.83, 0.84 * fade]
-            } else if on_stone {
-                [0.46, 0.39, 0.32, 0.48 * fade]
-            } else {
-                [0.49, 0.338, 0.203, 0.88 * fade]
-            };
-            dust.push(Dust {
-                at,
-                width,
-                height: width * (if footwork { 0.41 } else { 0.62 } + 0.19 * a),
-                tint,
-            });
-        }
+        Vec3::new(v.x, 0., v.y)
     }
 }
 
@@ -360,10 +285,7 @@ mod tests {
 
     #[test]
     fn a_witnessed_last_blow_can_disband_a_company_but_never_replays_on_a_corpse() {
-        let old = EntityView {
-            regiment_id: Some(1),
-            ..default()
-        };
+        let old = EntityView { regiment_id: Some(1), ..default() };
         let mut now = old;
         assert_eq!(injury(&old, &now), None);
         now.hp_permille -= 20;
@@ -381,13 +303,18 @@ mod tests {
     }
 
     fn hit(x: f32, weight: Weight) -> Hit {
-        Hit {
-            at: Vec3::X * x,
-            born: 3.,
-            weight,
-            across: Vec2::Y,
-            wet: false,
-        }
+        Hit { at: Vec3::X * x, born: 3., weight, drive: None, wet: false }
+    }
+
+    #[test]
+    fn only_a_witnessed_direction_can_drive_debris_towards_the_second_rank() {
+        let mut h = hit(1., Weight::Blow);
+        assert_eq!(h.fan(0.6, 0.8), -h.fan(-0.6, -0.8));
+        h.drive = Some(Vec2::X);
+        assert!(h.fan(0., -1.).x > 0.);
+        assert!(h.fan(-1., 0.).z < 0.);
+        h.drive = Some(Vec2::NEG_Y);
+        assert!(h.fan(0., 1.).z < -1.);
     }
 
     #[test]
