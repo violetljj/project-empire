@@ -1,3 +1,5 @@
+mod siege;
+mod treasury;
 use super::{Phase, World, battles::Battles, chronicle::Chronicle, heroes::Heroes};
 use empire_contracts::generated::*;
 use std::collections::BTreeMap;
@@ -5,6 +7,11 @@ use std::collections::BTreeMap;
 /// Recording-only scoreboard. Gameplay and replay checksums never read these samples.
 #[derive(Clone, Default, serde::Deserialize, serde::Serialize)]
 pub struct MatchTracker {
+    /// Running HUD samples start afresh on load. Never a source of gameplay data.
+    #[serde(skip)]
+    treasuries: BTreeMap<i32, treasury::Treasury>,
+    #[serde(skip)]
+    impacts: Option<siege::Impacts>,
     players: BTreeMap<i32, PlayerMatchSummary>,
     finished_at: Option<u32>,
     battles: Battles,

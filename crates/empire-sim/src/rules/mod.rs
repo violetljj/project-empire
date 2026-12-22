@@ -28,8 +28,11 @@ pub use civ::{
 pub use diplomacy::{allowed_gate_teams, has_truce, market_fee, received_tributes};
 pub(crate) use diplomacy::{hostile, market_fee_percent, release_vassal, set_realm_stance};
 pub use fog::{EXPLORED, FogOfWar, FogSnapshot, SightSeat, SightSource, UNEXPLORED, VISIBLE};
+pub use terms::{TreatyBrief, TreatyReceipt};
 pub use territory::HegemonyStatus;
 pub use territory::HegemonyTargets;
+pub use territory::TrialReading;
+pub use territory::{FlagObservation, RaceReading, TradeBreak};
 pub(crate) use territory::{SavedTerritory, Territory, limited_war_params};
 pub use weariness::{credit_harvest, note_war_contact, record_war_loss};
 

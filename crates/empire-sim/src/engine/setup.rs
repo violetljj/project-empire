@@ -153,6 +153,7 @@ pub(super) fn assemble(
         next_terms_offer_id: 1,
         terms_offers: BTreeMap::new(),
         human_terms_offer_ids: BTreeSet::new(),
+        treaty_receipts: BTreeMap::new(),
         recent_flares: Vec::new(),
         fog,
         analytics: None,

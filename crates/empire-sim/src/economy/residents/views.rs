@@ -1,8 +1,8 @@
 use std::collections::BTreeMap;
 
 use empire_contracts::generated::{
-    CityNeed, DesktopCampState, NeedGap, ResidentCounts, ResidentState, Vec2i, WorkersView,
-    WorkplaceOutput, WorkplaceStopReason,
+    CityNeed, DesktopCampState, NeedGap, ResidentCounts, ResidentState, ResourceType, Vec2i,
+    WorkPriority, WorkersView, WorkplaceOutput, WorkplaceStopReason,
 };
 
 use super::Residents;
@@ -33,11 +33,29 @@ impl World {
     }
 }
 
+/// Report only an actual market-street relocation, not a census reassignment
+/// after demolition. Consumers must still check the home and job are current.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct HomeMove {
+    pub tick: u32,
+    pub origin: u32,
+    pub home: u32,
+    pub job: u32,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct JobDefaults {
+    pub slots: i32,
+    pub priority: WorkPriority,
+    pub resource: ResourceType,
+}
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct CityEntityView {
     pub workers: Option<WorkersView>,
     /// The host uses this content limit to offer legal changes to the current slot count.
     pub max_worker_slots: Option<i32>,
+    pub defaults: Option<JobDefaults>,
     pub output: Option<WorkplaceOutput>,
     pub stop_reason: Option<WorkplaceStopReason>,
     pub residents: Option<i32>,
@@ -45,24 +63,54 @@ pub struct CityEntityView {
     pub population_support: Option<i32>,
     pub house_tier: Option<i32>,
     pub market_receipt: Option<empire_contracts::generated::MarketReceipt>,
+    pub receipt_steps: Option<i32>,
+    pub recovery_ticks: Option<u32>,
+    pub census: Option<(u32, Option<&'static str>)>,
     pub unmet_needs: Option<Vec<CityNeed>>,
     pub resident_state: Option<ResidentState>,
     pub draft_group_id: Option<i32>,
+    pub home: Option<u32>,
+    pub job: Option<u32>,
+    pub blocked: bool,
+    pub away: bool,
+    pub last_move: Option<HomeMove>,
+}
+
+#[derive(Clone, Debug, PartialEq, serde::Serialize)]
+pub struct HousingTags {
+    pub market: String,
+    pub defenses: Vec<String>,
+    pub home: String,
+    pub center: String,
 }
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct CityPlayerView {
+    pub wood_rebuild: bool,
+    pub relief_wood_gold: Option<i32>,
+    /// Content recipes only. No resource sites, visibility or mutable stock.
+    pub extraction: std::sync::Arc<BTreeMap<String, super::veins::Extraction>>,
     pub prosperity: i32,
     pub need_gaps: Vec<NeedGap>,
     pub resident_counts: ResidentCounts,
     pub workforce_target: Option<i32>,
+    pub market_radius_milli: i32,
+    pub protection_radius_milli: i32,
+    pub food_threshold: i32,
+    pub housing_tags: std::sync::Arc<HousingTags>,
 }
 
 impl Residents {
     pub fn entity_view(&self, id: u32) -> CityEntityView {
         let mut view = CityEntityView::default();
         if let Some(job) = self.jobs.get(&id) {
-            view.max_worker_slots = Some(self.rules.workplaces[&job.def_id].max_slots);
+            let recipe = self.rules.workplaces[&job.def_id];
+            view.max_worker_slots = Some(recipe.max_slots);
+            view.defaults = Some(JobDefaults {
+                slots: recipe.slots,
+                priority: recipe.priority,
+                resource: recipe.resource,
+            });
             view.workers = Some(WorkersView {
                 assigned: job.assigned,
                 slots: job.slots,
@@ -77,11 +125,21 @@ impl Residents {
             view.capacity = Some(self.rules.tiers[home.tier].capacity);
             view.house_tier = Some(home.tier as i32 + 1);
             view.market_receipt = home.receipt.clone();
+            view.receipt_steps = home.receipt_steps;
+            view.recovery_ticks = Some(home.birth_ticks);
+            view.census = home.census;
             view.unmet_needs = Some(home.needs.clone());
         }
         if let Some(person) = self.people.get(&id) {
             view.resident_state = Some(person.state);
             view.draft_group_id = person.draft.map(|(group, _)| group);
+            view.home = person.home;
+            view.job = person.job;
+            view.blocked = person.blocked;
+            view.away = person.working_elsewhere || person.auto_foundation.is_some();
+            view.last_move = person
+                .last_move
+                .filter(|m| person.home == Some(m.home) && person.job == Some(m.job));
         }
         view
     }
@@ -129,6 +187,13 @@ impl Residents {
             .map(|(need, houses)| NeedGap { need, houses })
             .collect();
         CityPlayerView {
+            wood_rebuild: false,
+            relief_wood_gold: None,
+            extraction: self.extraction.clone(),
+            housing_tags: self.housing_tags.clone(),
+            market_radius_milli: self.rules.market_radius_milli,
+            protection_radius_milli: self.rules.protection_radius_milli,
+            food_threshold: self.rules.food_threshold,
             prosperity: (tier + needs + population) as i32,
             need_gaps,
             resident_counts,

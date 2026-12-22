@@ -93,6 +93,9 @@ pub fn terrain_velocity(
 pub struct YieldBody<'a> {
     pub profile: TravelProfile<'a>,
     pub owner: i32,
+    pub trader: bool,
+    pub needs_bend: bool,
+    pub may_edge: bool,
     pub idle: bool,
     pub target_id: Option<i32>,
     pub goal: Option<&'a Vec2i>,
@@ -107,6 +110,7 @@ struct Request {
     dy: i64,
     length: i64,
     cross: i64,
+    bend: bool,
 }
 
 fn sidestep(nav: &NavGrid, parked: &OrcaAgent, p: TravelProfile<'_>, r: &Request) -> Option<Vec2i> {
@@ -129,6 +133,31 @@ fn sidestep(nav: &NavGrid, parked: &OrcaAgent, p: TravelProfile<'_>, r: &Request
         };
         if swept(nav, parked, &tangent(sign, travel), p) {
             return Some(tangent(sign, speed));
+        }
+    }
+    // A cart or a marching file may be aiming for a bend in the aisle,
+    // not its exit. A perpendicular dodge can hit the wall on both
+    // sides. Follow the wall briefly, then let the normal sidestep win.
+    if r.bend {
+        let step = speed as i32;
+        let x = Vec2i {
+            x: r.dx.signum() as i32 * step,
+            y: 0,
+        };
+        let y = Vec2i {
+            x: 0,
+            y: r.dy.signum() as i32 * step,
+        };
+        let along = if r.dy.abs() >= r.dx.abs() {
+            [y, x]
+        } else {
+            [x, y]
+        };
+        if let Some(v) = along
+            .into_iter()
+            .find(|v| *v != ZERO && swept(nav, parked, v, p))
+        {
+            return Some(v);
         }
     }
     let partial = tangent(side, speed);
@@ -174,7 +203,11 @@ pub fn yield_to_traffic<'a>(
         {
             continue;
         }
-        let lookahead = 4 * walker.speed;
+        let lookahead = if unit.trader && unit.needs_bend {
+            walker.speed * 8
+        } else {
+            4 * walker.speed
+        };
         frame.spatial.query_radius_into(
             walker.x,
             walker.y,
@@ -195,6 +228,7 @@ pub fn yield_to_traffic<'a>(
             let Some(other) = body(id) else { continue };
             let teammate = unit.group.is_some() && unit.group == other.group;
             if !other.idle
+                || unit.trader && (!other.may_edge || unit.owner != other.owner)
                 || other.target_id.is_some()
                 || unit.target_id == Some(id)
                 || unit.owner != other.owner
@@ -211,7 +245,9 @@ pub fn yield_to_traffic<'a>(
             let clearance = i64::from(walker.radius + parked.radius + 30);
             // A parked rank can cover the end of a short docking step even
             // when its centre projects just past that waypoint.
-            let covers = teammate && (dx - px).pow(2) + (dy - py).pow(2) < clearance.pow(2);
+            let bend = unit.needs_bend && other.may_edge && unit.owner == other.owner;
+            let covers =
+                (teammate || bend) && (dx - px).pow(2) + (dy - py).pow(2) < clearance.pow(2);
             if along <= 0 || along >= sq && !covers || cross.abs() >= clearance * length {
                 continue;
             }
@@ -232,6 +268,7 @@ pub fn yield_to_traffic<'a>(
                     dy,
                     length,
                     cross,
+                    bend,
                 },
             );
         }

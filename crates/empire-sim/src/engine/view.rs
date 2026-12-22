@@ -1,5 +1,8 @@
+mod deposits;
 use super::{Player, VisibleEntityView, World};
 use crate::rules::FogSnapshot;
+pub(crate) use deposits::SurveyRow;
+use deposits::{Deposits, Resources};
 use empire_contracts::{generated::*, map::TerrainType};
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -64,6 +67,7 @@ pub struct PlayerView {
     pub visible_enemies: Vec<VisibleEntityView>,
     pub allied_entities: Vec<VisibleEntityView>,
     pub discovered_resources: Vec<VisibleEntityView>,
+    deposits: Option<Deposits>,
     pub visible_objectives: Vec<VisibleEntityView>,
     pub neutral_entities: Vec<VisibleEntityView>,
     pub map_width: i32,
@@ -113,6 +117,7 @@ pub struct PlayerView {
     pub campaign_directive: Option<CampaignDirective>,
     pub treaty_remaining_ticks: i32,
 }
+
 impl PlayerView {
     fn index(&self, x: i32, y: i32) -> Option<usize> {
         (x >= 0 && y >= 0 && x < self.map_width && y < self.map_height)
@@ -129,7 +134,7 @@ impl PlayerView {
         (self.fog[tile] != 0).then(|| self.geometry.0.terrain[tile])
     }
     /// A tile's region is public after the tile and its region have been discovered.
-    pub(crate) fn known_region_id_at(&self, x: i32, y: i32) -> Option<&str> {
+    pub fn known_region_id_at(&self, x: i32, y: i32) -> Option<&str> {
         let tile = self.index(x, y)?;
         if self.fog[tile] == 0 {
             return None;
@@ -222,15 +227,19 @@ impl World {
 
     pub fn player_view(&self, id: i32) -> Option<PlayerView> {
         let player = self.players.get(&id)?;
-        Some(self.build_player_view(id, player, &self.power_ratings(), false))
+        Some(self.build_player_view(id, player, &self.power_ratings(), Resources::Known))
     }
 
     /// Desktop rendering uses last-seen records for resources outside current sight.
     /// The general and AI views still include surveyed resources for issuing orders.
     pub fn host_player_view(&self, id: i32) -> Option<PlayerView> {
         let player = self.players.get(&id)?;
-        let live_resources_only = self.flags.reveal_mode != RevealMode::Visible;
-        Some(self.build_player_view(id, player, &self.power_ratings(), live_resources_only))
+        let resources = if self.flags.reveal_mode != RevealMode::Visible {
+            Resources::Live
+        } else {
+            Resources::Known
+        };
+        Some(self.build_player_view(id, player, &self.power_ratings(), resources))
     }
 
     pub(crate) fn player_view_with_ratings(
@@ -239,7 +248,7 @@ impl World {
         ratings: &BTreeMap<i32, PlayerPowerBreakdown>,
     ) -> Option<PlayerView> {
         let player = self.players.get(&id)?;
-        Some(self.build_player_view(id, player, ratings, false))
+        Some(self.build_player_view(id, player, ratings, Resources::Planner))
     }
 
     fn build_player_view(
@@ -247,7 +256,7 @@ impl World {
         id: i32,
         p: &Player,
         ratings: &BTreeMap<i32, PlayerPowerBreakdown>,
-        live_resources_only: bool,
+        resources: Resources,
     ) -> PlayerView {
         let fog = self.fog.snapshot(id);
         let mut view = PlayerView {
@@ -274,6 +283,7 @@ impl World {
             visible_enemies: Vec::new(),
             allied_entities: Vec::new(),
             discovered_resources: Vec::new(),
+            deposits: matches!(resources, Resources::Planner).then(Deposits::default),
             visible_objectives: Vec::new(),
             neutral_entities: Vec::new(),
             map_width: self.map.width,
@@ -409,6 +419,7 @@ impl World {
             })
             .collect();
         let mut surveyed_members = Vec::new();
+        let mut last_resource = None;
         for e in self.entities.history() {
             let d = self.get_def_for_entity(e);
             let objective = e.owner_id == -1
@@ -430,6 +441,7 @@ impl World {
             let visible = view.is_visible(x, y);
             let explored = view.is_explored(x, y);
             let own = e.owner_id == id;
+            let mut deposit = false;
             let dest = if own {
                 &mut view.own_entities
             } else if e.owner_id == -1 {
@@ -463,7 +475,7 @@ impl World {
                 } else if e.resource_remaining.unwrap_or(0) > 0
                     || (visible && d.tags.iter().any(|t| t == "relic"))
                 {
-                    if live_resources_only && !visible {
+                    if matches!(resources, Resources::Live) && !visible {
                         // Regiment projection used to run before the host removed these rows.
                         if let Some(groups) = &self.regiments
                             && groups.regiment_id(e.id).is_some()
@@ -472,6 +484,7 @@ impl World {
                         }
                         continue;
                     }
+                    deposit = true;
                     &mut view.discovered_resources
                 } else if visible {
                     &mut view.neutral_entities
@@ -524,6 +537,18 @@ impl World {
                 item.construction_work_done = item.construction_work_total;
                 item.resource_remaining = None;
                 item.garrison_count = 0;
+            }
+            if deposit && let Some(index) = &mut view.deposits {
+                let key = item.def_id.as_str();
+                let solid = match last_resource {
+                    Some((id, solid)) if id == key => solid,
+                    _ => {
+                        let solid = view.resolved_defs.get(key).is_some_and(Deposits::solid);
+                        last_resource = Some((e.def_id.as_str(), solid));
+                        solid
+                    }
+                };
+                index.record(&item, solid);
             }
             dest.push(item);
         }

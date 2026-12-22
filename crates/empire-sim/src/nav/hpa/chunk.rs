@@ -106,6 +106,11 @@ impl Chunk {
                 add_run(0, count);
                 return;
             }
+            // At a bridge landing every tile may cross the chunk boundary, yet
+            // rails can disconnect the deck from either bank *along* it. Both
+            // chunks must split at the same cuts or their portals won't pair.
+            let split_landings = grid.street_traffic
+                && (has_rail || grid.has_bridge_railings_in_chunk(adjacent.0, adjacent.1));
             let (mut first, mut previous) = (0, 0);
             for i in 0..=count {
                 let (tx, ty) = (sx + ax * i, sy + ay * i);
@@ -118,7 +123,17 @@ impl Chunk {
                     && (grid.is_unfrozen_shallows(grid.index(tx, ty))
                         || grid.is_unfrozen_shallows(grid.index(tx + nx, ty + ny)));
                 let cost = if available { 1 + i32::from(wet) } else { 0 };
-                if cost != previous {
+                let cut = split_landings
+                    && previous != 0
+                    && available
+                    && (grid.is_step_blocked_by_railing(tx - ax, ty - ay, tx, ty)
+                        || grid.is_step_blocked_by_railing(
+                            tx + nx - ax,
+                            ty + ny - ay,
+                            tx + nx,
+                            ty + ny,
+                        ));
+                if cost != previous || cut {
                     if previous != 0 {
                         add_run(first, i);
                     }

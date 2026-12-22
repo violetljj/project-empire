@@ -25,6 +25,54 @@ fn spear(owner_id: i32, tile_x: i32, tile_y: i32) -> MapEntityPlacement {
     }
 }
 
+#[test]
+fn resignation_cannot_gift_treasury_force_the_other_seat_out_or_erase_the_last_team() {
+    let mut e = fixture(3, false);
+    let w = e.world_mut();
+    w.config.diplomacy_locked = Some(true);
+    for id in 0..3 {
+        w.spawn_entity_at_tile(&spear(id, 5 + 10 * id, 8), true)
+            .unwrap();
+    }
+    let resign = |player_id| SimCommand::Resign {
+        player_id,
+        queued: None,
+    };
+    let balances: Vec<_> = w.players.values().map(|p| p.resources.clone()).collect();
+    assert!(!w.can_resign(7));
+    assert!(w.can_resign(1));
+    for id in [1, 1, 7] {
+        assert!(terms::command(w, &resign(id)));
+    }
+    assert!(w.players[&1].defeated);
+    assert!(!w.players[&0].defeated && !w.players[&2].defeated);
+    assert!(w.terms_offers.is_empty());
+    assert_eq!(
+        w.events
+            .iter()
+            .filter(|e| matches!(e, SimEvent::PlayerDefeated { .. }))
+            .count(),
+        1
+    );
+    victory::step(w);
+    assert!(w.game_over.is_none());
+    assert!(terms::command(w, &resign(0)));
+    assert!(!w.can_resign(2));
+    assert!(terms::command(w, &resign(2)));
+    victory::step(w);
+    assert!(matches!(
+        w.game_over,
+        Some(SimEvent::GameOver { winner_team: 2, .. })
+    ));
+    assert_eq!(
+        balances,
+        w.players
+            .values()
+            .map(|p| p.resources.clone())
+            .collect::<Vec<_>>()
+    );
+}
+
 fn fixture(seats: i32, blocked: bool) -> Engine {
     let mut fixture: Value =
         serde_json::from_str(include_str!("../../economy/fixtures/settlement.json")).unwrap();
@@ -118,6 +166,65 @@ fn propose_and_accept(world: &mut World, kind: SimCommandProposeTermsKind) {
             accept: true,
         },
     );
+}
+
+#[test]
+fn treaty_receipts_are_private_and_distinguish_late_invalid_and_declined_answers() {
+    for expected in ["accepted", "rejected", "expired", "changed"] {
+        let mut engine = fixture(3, false);
+        let w = engine.world_mut();
+        let brief = serde_json::to_value(w.treaty_brief(0)).unwrap();
+        assert_eq!(
+            brief["tributeGold"],
+            w.territory.as_ref().unwrap().config.tribute_gold
+        );
+        assert!(brief.get("peaceGold").is_none());
+        terms::command(
+            w,
+            &SimCommand::ProposeTerms {
+                player_id: 1,
+                target_player_id: 0,
+                subject_id: 0,
+                queued: None,
+                kind: SimCommandProposeTermsKind::Peace,
+            },
+        );
+        let offer = w.terms_offers.values().next().unwrap();
+        let offer_id = offer.id;
+        assert_eq!(
+            offer.expires_tick as u32 - w.tick,
+            brief["offerTicks"].as_u64().unwrap() as u32
+        );
+        match expected {
+            "expired" => w.tick = offer.expires_tick as u32,
+            "changed" => w.territory.as_mut().unwrap().cede("region-0", 2),
+            _ => {}
+        }
+        terms::command(
+            w,
+            &SimCommand::RespondTerms {
+                player_id: 0,
+                offer_id,
+                accept: expected != "rejected",
+                queued: None,
+            },
+        );
+        for seat in [0, 1, 2] {
+            let private = w.treaty_brief(seat);
+            assert_eq!(private.receipt(offer_id).is_some(), seat != 2);
+            assert!(private.receipt(-1).is_none());
+            let brief = serde_json::to_value(private).unwrap();
+            if seat == 2 {
+                assert!(brief.get("receipts").is_none());
+            } else {
+                let result = &brief["receipts"][0];
+                assert_eq!(result["id"], offer_id);
+                assert_eq!(result["decision"], expected);
+                assert_eq!(result["rival"], 1 - seat);
+                assert_eq!(result["incoming"], seat == 0);
+            }
+        }
+    }
 }
 
 #[test]

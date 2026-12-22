@@ -163,6 +163,7 @@ impl Residents {
                 if f.civilians >= pass {
                     let home = city.homes.get_mut(&f.id).expect("served household");
                     if credit(f.benefit, home, &city.rules, market.id, w.tick) {
+                        home.receipt_steps = Some(f.distance);
                         remaining -= 1;
                     }
                 }

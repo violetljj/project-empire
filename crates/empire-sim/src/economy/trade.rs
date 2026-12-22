@@ -12,7 +12,7 @@ use crate::{
 };
 
 use super::{
-    MarketFee,
+    MarketFee, MarketFill,
     city::{cancel_orders, owner_actors},
     exchange_market,
     gathering::{distance_sq, has_tag},
@@ -20,7 +20,21 @@ use super::{
     world_helpers::{building_rect, point, reach, table_number},
 };
 
-const MIN_ROUTE_SQUARED: u128 = 8000 * 8000;
+/// Minimum squared centre distance, in milli-tiles, for an eligible pair.
+pub const MIN_ROUTE_SQUARED: u128 = 8000 * 8000;
+
+/// A completed unloading. No remote location or state is exposed here.
+#[derive(Clone, Copy, Debug, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PaidTrip {
+    pub tick: u32,
+    pub cart: u32,
+    pub home: u32,
+    pub crossed: bool,
+    pub resource: ResourceType,
+    pub amount: i32,
+    pub bonus_food: i32,
+}
 
 #[cfg(test)]
 mod post_tests;
@@ -162,7 +176,29 @@ pub(super) fn market_trade(
     action: SimCommandMarketTradeAction,
     amount: i32,
 ) {
-    let Some(quoted) = market_terms(world, &world.players[&owner_id]) else {
+    // A town that actually lost its timber works may buy exactly one
+    // replacement lot, not sell, request another commodity or bypass
+    // the market for bulk trades. The ordinary exchange settles the
+    // live price, affordability, transaction record and price change.
+    let Some(quoted) = market_terms(world, &world.players[&owner_id]).or_else(|| {
+        (ty == ResourceType::Wood
+            && action == SimCommandMarketTradeAction::Buy
+            && amount == 100
+            && world
+                .residents
+                .as_ref()
+                .is_some_and(|c| c.can_buy_timber(world, owner_id)))
+        .then_some(MarketFee {
+            basis_points: 0,
+            guild: false,
+            guild_buyback: false,
+        })
+    }) else {
+        if let Some(analytics) = &mut world.analytics {
+            let mut fill = MarketFill::new(ty, action, amount);
+            fill.reason = Some("market");
+            analytics.treasury_mut(owner_id).exchange(world.tick, fill);
+        }
         return;
     };
     let resources = &mut world
@@ -170,7 +206,7 @@ pub(super) fn market_trade(
         .get_mut(&owner_id)
         .expect("owner exists")
         .resources;
-    exchange_market(
+    let fill = exchange_market(
         resources,
         &mut world.market_prices,
         ty,
@@ -178,6 +214,16 @@ pub(super) fn market_trade(
         amount,
         quoted,
     );
+    if ty == ResourceType::Wood
+        && action == SimCommandMarketTradeAction::Buy
+        && fill.units > 0
+        && let Some(city) = &mut world.residents
+    {
+        city.bought_timber(owner_id);
+    }
+    if let Some(analytics) = &mut world.analytics {
+        analytics.treasury_mut(owner_id).exchange(world.tick, fill);
+    }
 }
 
 fn clear_order(actor: &mut Entity) {
@@ -311,6 +357,15 @@ fn step_cart(world: &mut World, id: u32, bonuses: &BTreeMap<u32, i32>) {
             _ => amount,
         };
         let food = match_param(world, owner_id, "tradeBonusFood", 0);
+        let paid = PaidTrip {
+            tick: world.tick,
+            cart: id,
+            home: home.id,
+            crossed: world.trade_crosses_regions(home, remote),
+            resource: kind,
+            amount,
+            bonus_food: food,
+        };
         if kind == ResourceType::Gold
             && let Some(analytics) = &mut world.analytics
         {
@@ -323,6 +378,9 @@ fn step_cart(world: &mut World, id: u32, bonuses: &BTreeMap<u32, i32>) {
             .resources;
         *resource_mut(stock, kind) += amount;
         stock.food += food;
+        if let Some(analytics) = &mut world.analytics {
+            analytics.treasury_mut(owner_id).unload(paid);
+        }
         super::residents::Residents::settle_market(world, id, amount);
     }
     let cart = world.entities.get_mut(id).expect("cart exists");

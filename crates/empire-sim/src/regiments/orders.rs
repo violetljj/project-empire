@@ -6,6 +6,8 @@ use crate::{
 use empire_contracts::generated::{FormationType, SimCommand, Vec2i};
 use std::collections::{BTreeMap, BTreeSet};
 
+mod spacing;
+
 fn recipients(c: &mut SimCommand) -> Option<&mut Vec<u32>> {
     match c {
         SimCommand::Move { entity_ids, .. }
@@ -105,49 +107,49 @@ pub fn expand_orders(w: &World, cmd: &SimCommand) -> Option<Vec<SimCommand>> {
             Some(widest),
         ));
     }
-    Some(
-        batches
-            .into_iter()
-            .enumerate()
-            .map(|(index, (group, ids))| {
-                let group_formation = group.and_then(|_| {
-                    ids.first()
-                        .and_then(|&id| w.entities.get(id))
-                        .map(|e| e.formation)
-                });
-                let mut order = cmd.clone();
-                *recipients(&mut order).expect("group command") = ids;
-                if let SimCommand::Move {
-                    target,
-                    formation,
-                    line_end,
-                    ..
-                }
-                | SimCommand::AttackMove {
-                    target,
-                    formation,
-                    line_end,
-                    ..
-                } = &mut order
+    let mut orders: Vec<_> = batches
+        .into_iter()
+        .enumerate()
+        .map(|(index, (group, ids))| {
+            let group_formation = group.and_then(|_| {
+                ids.first()
+                    .and_then(|&id| w.entities.get(id))
+                    .map(|e| e.formation)
+            });
+            let mut order = cmd.clone();
+            *recipients(&mut order).expect("group command") = ids;
+            if let SimCommand::Move {
+                target,
+                formation,
+                line_end,
+                ..
+            }
+            | SimCommand::AttackMove {
+                target,
+                formation,
+                line_end,
+                ..
+            } = &mut order
+            {
+                if formation.is_none()
+                    && line_end.is_none()
+                    && let Some(current) = group_formation
                 {
-                    if formation.is_none()
-                        && line_end.is_none()
-                        && let Some(current) = group_formation
-                    {
-                        *formation = Some(current)
-                    }
-                    if let Some(at) = destinations.get(&(index as i32)) {
-                        if let Some(end) = line_end {
-                            *end = Vec2i {
-                                x: end.x.saturating_add(at.x - target.x),
-                                y: end.y.saturating_add(at.y - target.y),
-                            };
-                        }
-                        target.clone_from(at);
-                    }
+                    *formation = Some(current)
                 }
-                order
-            })
-            .collect(),
-    )
+                if let Some(at) = destinations.get(&(index as i32)) {
+                    if let Some(end) = line_end {
+                        *end = Vec2i {
+                            x: end.x.saturating_add(at.x - target.x),
+                            y: end.y.saturating_add(at.y - target.y),
+                        };
+                    }
+                    target.clone_from(at);
+                }
+            }
+            order
+        })
+        .collect();
+    spacing::separate(w, cmd, &mut orders);
+    Some(orders)
 }

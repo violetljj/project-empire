@@ -18,6 +18,7 @@ use crate::{
     math::StateHasher,
 };
 pub use config::RegimentRules;
+pub use cohesion::Withdrawal;
 pub(crate) use contact::{clear_order_contact, shared_target};
 use empire_contracts::generated::{
     CombatStance, EntityActionState as Action, FormationType, RegimentArchetype, RegimentState,
@@ -29,7 +30,7 @@ use std::{
     sync::Arc,
 };
 pub(crate) use training::{refill_site, reinforce_price, spawn as spawn_recruits, spawn_tiles};
-pub use training::{regiment_cost, spawn_trained, training_cost, training_population};
+pub use training::{RefillBlock, ReinforcementHint, regiment_cost, spawn_trained, training_cost, training_population};
 
 pub struct Regiments {
     pub rules: Arc<RegimentRules>,

@@ -215,6 +215,8 @@ pub struct World {
     pub next_terms_offer_id: i32,
     pub terms_offers: BTreeMap<u32, DiplomaticOffer>,
     pub human_terms_offer_ids: BTreeSet<u32>,
+    /// Per-party UI receipts only. Never consulted by simulation, hashed or saved.
+    pub(crate) treaty_receipts: BTreeMap<i32, Vec<crate::rules::TreatyReceipt>>,
     pub recent_flares: Vec<(AlliedFlareView, Vec<i32>)>,
     pub fog: crate::rules::FogOfWar,
     pub(super) winter_charts: std::sync::Mutex<BTreeMap<i32, super::winter::Chart>>,

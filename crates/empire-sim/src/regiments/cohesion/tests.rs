@@ -44,6 +44,52 @@ fn break_line(hold: bool) -> Engine {
     e
 }
 
+#[test]
+fn only_the_wounded_owner_sees_the_true_rear_and_deadline() {
+    let mut e = line(false);
+    let g = group(&e);
+    let cue = |e: &Engine, viewer| {
+        let w = e.world();
+        w.regiments
+            .as_ref()
+            .unwrap()
+            .withdrawal(w, viewer, g.id as u32)
+    };
+    assert!(cue(&e, 0).is_none());
+    for (index, id) in g.members.iter().copied().take(4).enumerate() {
+        // The first threat was hidden: back away from our own facing.
+        // Subsequent strikes from another angle must not disclose a target.
+        let threat = (index > 0).then_some((11_000, 7_000));
+        casualty(e.world_mut(), id as u32, threat);
+        e.world_mut().kill_entity(id as u32);
+        if index == 1 {
+            assert_eq!(cue(&e, 0).unwrap().remaining_ticks, None);
+        }
+    }
+    let snapshot = cue(&e, 0).unwrap();
+    assert!(cue(&e, 1).is_none());
+    assert_eq!(snapshot.rear, (-1000, 0));
+    assert_eq!(snapshot.remaining_ticks, Some(snapshot.warning_ticks));
+    assert_eq!(snapshot.remaining_milli, snapshot.rally_milli);
+    e.step(&[move_to(&e, 5_000)]);
+    let leaving = cue(&e, 0).unwrap();
+    assert!(leaving.withdrawing);
+    assert_eq!(leaving.remaining_ticks, Some(snapshot.warning_ticks - 1));
+    for _ in 0..snapshot.warning_ticks {
+        e.step(&[]);
+    }
+    assert!(cue(&e, 0).is_none());
+    let held = break_line(true);
+    let held_view = held.world();
+    let warning = held_view
+        .regiments
+        .as_ref()
+        .unwrap()
+        .withdrawal(held_view, 0, group(&held).id as u32)
+        .unwrap();
+    assert_eq!(warning.remaining_ticks, Some(2 * warning.warning_ticks - 1));
+}
+
 fn move_to(e: &Engine, x: i32) -> SimCommand {
     SimCommand::Move {
         player_id: 0,

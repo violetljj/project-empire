@@ -2,6 +2,8 @@ mod config;
 mod guards;
 mod hegemony;
 mod occupation;
+mod trial;
+pub use trial::TrialReading;
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -23,7 +25,7 @@ use super::{
 pub(crate) use config::limited_war_params;
 use config::{OccupationRules, TerritoryConfig};
 use hegemony::Hegemony;
-pub use hegemony::{HegemonyStatus, HegemonyTargets};
+pub use hegemony::{HegemonyStatus, HegemonyTargets, RaceReading, TradeBreak};
 
 #[derive(Clone, Copy, serde::Deserialize, serde::Serialize)]
 struct Holders {
@@ -43,7 +45,105 @@ pub(super) struct Region {
     blockers: Vec<u32>,
 }
 
+/// Local observation, never the globally known flag. A moving opponent
+/// can be present without actively contesting control.
+#[derive(Clone, Copy)]
+pub struct FlagObservation {
+    pub owner: Option<i32>,
+    pub controller: Option<i32>,
+    pub contested: bool,
+    pub hostile_present: bool,
+}
+
+impl World {
+    /// An observer can timestamp a change only if the same sight test as the
+    /// capture strip succeeds; explored (remembered) ownership is insufficient.
+    pub fn witnessed_flag(&self, viewer: i32, index: usize) -> Option<FlagObservation> {
+        let map = self.map.territory.as_ref()?;
+        let flag = map.regions.get(index)?;
+        let region = self.territory.as_ref()?.regions.get(index)?;
+        if !self.players.contains_key(&viewer)
+            || !self.is_visible(viewer, flag.capture_tile.x, flag.capture_tile.y)
+            || !region.participants_visible(self, viewer)
+        {
+            return None;
+        }
+        let hostile_present = region
+            .participants
+            .iter()
+            .filter_map(|id| self.entities.get(*id))
+            .filter_map(|e| self.players.get(&e.owner_id))
+            .any(|player| hostile(&self.players[&viewer], player));
+        Some(FlagObservation {
+            owner: region.owner,
+            controller: region.controller,
+            contested: region.contested,
+            hostile_present,
+        })
+    }
+
+    /// Identify a local flag participant at this instant, not a kill credit.
+    pub fn local_flag_witness(&self, seat: i32, index: usize) -> Option<(u32, &str)> {
+        let flag = self.territory.as_ref()?.regions.get(index)?;
+        let actor = flag
+            .participants
+            .iter()
+            .filter_map(|id| self.entities.get(*id))
+            .filter(|e| e.owner_id == seat && e.action != EntityActionState::Moving)
+            .min_by_key(|e| e.id)?;
+        Some((
+            actor.id,
+            self.get_def_for_entity(actor).display_name.as_str(),
+        ))
+    }
+
+    /// Count only this seat's non-moving participants, not allies or passing
+    /// troops. The controller and the route's eligibility are separate tests.
+    pub fn flag_guard_ids(&self, view: &crate::engine::PlayerView) -> BTreeMap<String, Vec<u32>> {
+        let mut result = BTreeMap::new();
+        let Some(territory) = &self.territory else {
+            return result;
+        };
+        if view.tick != self.tick {
+            return result;
+        }
+        for flag in view
+            .regions
+            .iter()
+            .flatten()
+            .filter(|flag| flag.capture.is_some())
+        {
+            let Some(region) = territory.regions.iter().find(|r| r.id == flag.id) else {
+                continue;
+            };
+            let guards: Vec<_> = region
+                .participants
+                .iter()
+                .copied()
+                .filter(|&id| {
+                    self.entities.get(id).is_some_and(|actor| {
+                        actor.owner_id == view.player_id
+                            && actor.action != EntityActionState::Moving
+                    })
+                })
+                .collect();
+            if !guards.is_empty() {
+                result.insert(region.id.clone(), guards);
+            }
+        }
+        result
+    }
+}
+
 impl Region {
+    fn participants_visible(&self, world: &World, viewer: i32) -> bool {
+        self.participants.iter().all(|&id| {
+            world
+                .entities
+                .get(id)
+                .is_none_or(|entity| world.render_visible(viewer, entity))
+        })
+    }
     fn control_value(&self, occupied_permille: i32) -> i32 {
         if self.owner != self.controller {
             occupied_permille
@@ -67,6 +167,7 @@ impl Region {
 }
 
 pub(crate) struct Territory {
+    trial: Option<Box<trial::Trial>>,
     pub(super) config: TerritoryConfig,
     pub(super) treaties: RegionalTreaties,
     regions: Vec<Region>,
@@ -78,6 +179,8 @@ pub(crate) struct Territory {
 
 #[derive(serde::Deserialize, serde::Serialize)]
 pub(crate) struct SavedTerritory {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    trial: Option<trial::Progress>,
     // Preserve the actual race and occupation rules, not a second copy of the pack.
     #[serde(default)]
     rules: Option<TerritoryConfig>,
@@ -98,6 +201,7 @@ impl SavedTerritory {
 impl Territory {
     pub(crate) fn save(&self) -> SavedTerritory {
         SavedTerritory {
+            trial: self.trial.as_deref().map(trial::Trial::progress),
             rules: Some(self.config.clone()),
             treaties: self.treaties.clone(),
             regions: self.regions.clone(),
@@ -107,7 +211,7 @@ impl Territory {
         }
     }
 
-    pub(crate) fn restore(&mut self, state: SavedTerritory) -> Result<(), EngineError> {
+    pub(crate) fn restore(&mut self, state: SavedTerritory, tick: u32) -> Result<(), EngineError> {
         let seats = &self.knowledge;
         let legal_owner = |id: Option<i32>| id.is_none_or(|id| seats.contains_key(&id));
         if state.regions.len() != self.regions.len()
@@ -132,6 +236,11 @@ impl Territory {
         if let Some(rules) = state.rules {
             self.config = rules.validate()?;
         }
+        match (&mut self.trial, state.trial) {
+            (None, None) => {}
+            (Some(trial), Some(progress)) => trial.restore(progress, tick)?,
+            _ => return Err(EngineError("存档挑战与地图不符".into())),
+        }
         self.treaties = state.treaties;
         self.regions = state.regions;
         self.knowledge = state.knowledge;
@@ -150,6 +259,16 @@ fn region_at(map: &MapDocument, x: i32, y: i32) -> Option<usize> {
     let grid = &map.territory.as_ref()?.tile_region_indices;
     grid.get(tile_index(map, x, y)?)
         .map(|&index| index as usize)
+}
+
+impl World {
+    /// A paid commercial leg can cross a border without having a garrison.
+    /// Use exactly the market tiles used by the hegemony ledger.
+    pub(crate) fn trade_crosses_regions(&self, home: &Entity, remote: &Entity) -> bool {
+        let locate = |e: &Entity| region_at(&self.map, e.x.div_euclid(1000), e.y.div_euclid(1000));
+        self.territory.is_some()
+            && matches!((locate(home), locate(remote)), (Some(a), Some(b)) if a != b)
+    }
 }
 
 pub(super) fn living(entity: &Entity) -> bool {
@@ -234,8 +353,14 @@ impl Territory {
         for byte in serde_json::to_vec(data)? {
             hash.write_byte(byte);
         }
+        let trial = trial::Trial::read(map, &regions)?.map(Box::new);
+        let mut config = TerritoryConfig::load(registry, &map.template_id)?;
+        if trial.is_some() {
+            config.hegemony = None;
+        }
         Ok(Self {
-            config: TerritoryConfig::load(registry, &map.template_id)?,
+            trial,
+            config,
             treaties: RegionalTreaties::default(),
             regions,
             knowledge: BTreeMap::new(),
@@ -249,6 +374,9 @@ impl Territory {
         let Some(mut territory) = world.territory.take() else {
             return Ok(());
         };
+        if let Some(trial) = &territory.trial {
+            trial.validate_seats(world)?;
+        }
         let map = &world.map;
         for (&seat, player) in &world.players {
             let start = usize::try_from(player.player_id)
@@ -387,16 +515,10 @@ impl Territory {
                     })
                     .cloned()
                     .collect();
-                if values.is_empty() {
-                    return None;
-                }
-                let can_see_capture = visible
-                    && region.participants.iter().all(|&id| {
-                        world
-                            .entities
-                            .get(id)
-                            .is_none_or(|entity| world.render_visible(viewer, entity))
-                    });
+                // The flag and its deposits sit on different tiles. A scout
+                // can see the occupation before any value is explored. Keep
+                // the known holders above, not the hidden resource locations.
+                let can_see_capture = visible && region.participants_visible(world, viewer);
                 Some(RegionView {
                     id: def.id.clone(),
                     name: def.name.clone(),
@@ -425,6 +547,9 @@ impl Territory {
     pub(crate) fn write_hash(&self, world: &World, hash: &mut StateHasher) {
         hash.write_string("limited_war");
         hash.write_int(self.map_digest as i32);
+        if let Some(trial) = &self.trial {
+            trial.hash(hash);
+        }
         self.config.write_hash(hash);
         for region in &self.regions {
             hash.write_int(region.owner.unwrap_or(-1));
@@ -467,6 +592,7 @@ pub(super) fn step(world: &mut World) {
     if world.game_over.is_none() {
         capture(world, &mut territory);
         territory.step_hegemony(world);
+        territory.judge_trial(world);
         territory.observe(world);
     }
     world.territory = Some(territory);

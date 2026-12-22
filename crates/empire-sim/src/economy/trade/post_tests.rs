@@ -7,6 +7,8 @@ use crate::{
 use empire_contracts::generated::{RevealMode, SubvertMode};
 use std::sync::Arc;
 
+mod relief;
+
 fn scene() -> Engine {
     let mut fixture: serde_json::Value =
         serde_json::from_str(include_str!("../fixtures/settlement.json")).unwrap();
@@ -153,4 +155,103 @@ fn a_captured_waystation_does_not_unlock_direct_resource_exchange() {
     buy(w);
     assert_eq!(w.players[&0].resources.stone, initial.stone + 100);
     assert_eq!(w.players[&0].resources.gold, initial.gold - ask.stone);
+}
+
+#[test]
+fn same_tick_fills_use_execution_prices_and_never_merge_another_seats_wallet() {
+    use SimCommandMarketTradeAction::{Buy, Sell};
+    let mut engine = scene();
+    let w = engine.world_mut();
+    add(w, "market", 0, 2, 15);
+    add(w, "market", 1, 2, 2);
+    for owner in [0, 1] {
+        w.players.get_mut(&owner).unwrap().resources.gold = 1_000;
+    }
+    w.analytics = Some(crate::engine::MatchTracker::new(w));
+    let before = w.players[&0].resources.clone();
+    market_trade(w, 1, ResourceType::Wood, Buy, 100);
+    let ask = market_quotes(w, 0).unwrap().0.wood;
+    market_trade(w, 0, ResourceType::Wood, Buy, 100);
+    let (gross, bid) = market_quotes(w, 0).unwrap();
+    market_trade(w, 0, ResourceType::Wood, Sell, 100);
+    let account = w.analytics.as_ref().unwrap().treasury(0).unwrap();
+    assert_eq!(account.sales.len(), 2);
+    let (first, second) = (&account.sales[0].2, &account.sales[1].2);
+    assert_eq!((first.gold, first.units), (-ask, 100));
+    assert_eq!((second.gold, second.units), (bid.wood, -100));
+    assert_eq!(second.gold + second.tax + second.spread, gross.wood);
+    assert_eq!(account.spot.wood, 0);
+    assert_eq!(account.spot_in.wood, 100);
+    assert_eq!(account.spot_in.gold, i64::from(bid.wood));
+    assert_eq!(
+        account.spot.gold,
+        i64::from(w.players[&0].resources.gold - before.gold)
+    );
+    let hash = engine.state_hash();
+    let w = engine.world_mut();
+    market_trade(w, 0, ResourceType::Stone, Buy, 1);
+    let tracker = w.analytics.as_ref().unwrap();
+    let rejected = &tracker.treasury(0).unwrap().sales.back().unwrap().2;
+    assert_eq!(
+        (rejected.units, rejected.gold, rejected.reason),
+        (0, 0, Some("lot"))
+    );
+    assert_eq!(tracker.treasury(1).unwrap().sales.len(), 1);
+    assert_eq!(engine.state_hash(), hash);
+}
+
+/// A parked screen at the elbow between a wood yard and a house used
+/// to pin a returning caravan forever (#82128, 111 retries in 67s).
+#[test]
+fn cargo_can_reach_another_market_face_but_never_cash_out_through_a_wall() {
+    use empire_contracts::generated::{CombatStance, Vec2i};
+    for sealed in [false, true] {
+        let mut engine = scene();
+        engine.add_system(crate::nav::MovementSystem::default());
+        let w = engine.world_mut();
+        let home = add(w, "market", 0, 13, 8);
+        let post = add(w, "neutral_market", -1, 2, 17);
+        let cart = add(w, "trade_cart", 0, 12, 13);
+        let guard = add(w, "halberdier", 0, 12, 11);
+        let rank = w.entities.get_mut(guard).unwrap();
+        rank.stance = CombatStance::StandGround;
+        rank.frozen_locked = true;
+        w.nav.stamp_obstacle(10, 12, 2, 2, 1, None);
+        w.nav.stamp_obstacle(13, 12, 2, 2, 1, None);
+        if sealed {
+            w.nav.stamp_obstacle(12, 14, 1, 1, 1, None);
+        }
+        let wagon = w.entities.get_mut(cart).unwrap();
+        wagon.action = Action::Trading;
+        wagon.trade_home_market_id = Some(home);
+        wagon.trade_remote_market_id = Some(post);
+        wagon.trade_leg = Some("to_home".into());
+        wagon.trade_gold_carried = 85;
+        wagon.replace_waypoints(vec![
+            Vec2i { x: 12500, y: 11500 },
+            Vec2i { x: 13500, y: 11500 },
+        ]);
+        w.update_fog();
+        let gold = w.players[&0].resources.gold;
+        let mut delivered = false;
+        for _ in 0..550 {
+            engine.step(&[]);
+            let w = engine.world();
+            let rank = w.entities.get(guard).unwrap();
+            assert_eq!((rank.x, rank.y), (12500, 11500));
+            let wagon = w.entities.get(cart).unwrap();
+            assert_eq!(wagon.action, Action::Trading);
+            assert_eq!(wagon.trade_home_market_id, Some(home));
+            assert_eq!(wagon.trade_remote_market_id, Some(post));
+            if wagon.trade_leg.as_deref() == Some("to_remote") {
+                assert_eq!(wagon.trade_gold_carried, 0);
+                assert_eq!(w.players[&0].resources.gold, gold + 85);
+                delivered = true;
+                break;
+            }
+            assert_eq!(wagon.trade_gold_carried, 85);
+            assert_eq!(w.players[&0].resources.gold, gold);
+        }
+        assert_eq!(delivered, !sealed);
+    }
 }

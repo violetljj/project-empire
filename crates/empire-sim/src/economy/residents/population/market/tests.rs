@@ -116,6 +116,8 @@ fn one_paid_return_advances_only_the_connected_home_and_stops_when_trade_is_cut(
     assert_eq!(credit.building_id, market);
     assert_eq!(credit.advanced_ticks, gap(w) as i32);
     assert_eq!(credit.benefit, Benefit::Upgrade);
+    assert!(city.entity_view(west).receipt_steps.is_some_and(|n| n >= 0));
+    assert_eq!(city.entity_view(east).receipt_steps, None);
     assert!(city.entity_view(east).market_receipt.is_none());
     eprintln!(
         "market return: t={} received={} upgrade ticks west={} east={}",
@@ -336,6 +338,13 @@ fn a_worker_can_rehouse_along_a_street_but_not_across_a_river() {
         assert_eq!(city.people[&who].job, Some(job));
         assert_eq!(point(w.entities.get(who).unwrap()), before);
         assert_eq!(w.players[&0].resources, stock);
+        let receipt = city.entity_view(who).last_move;
+        assert_eq!(
+            receipt.map(|row| (row.origin, row.home, row.job, row.tick)),
+            (!river).then_some((source, east, job, w.tick))
+        );
+        city.people.get_mut(&who).unwrap().job = None;
+        assert!(city.entity_view(who).last_move.is_none());
     }
 }
 

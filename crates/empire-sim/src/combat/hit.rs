@@ -402,7 +402,7 @@ fn apply_impact(
     let Some(entity) = world.entities.get(hit.target_id).filter(|e| e.hp > 0) else {
         return;
     };
-    let (owner, x, y) = (entity.owner_id, entity.x, entity.y);
+    let (owner, x, y, hp) = (entity.owner_id, entity.x, entity.y, entity.hp);
     if crate::mechanics::capture::held(world, hit.target_id) {
         return;
     }
@@ -420,6 +420,20 @@ fn apply_impact(
         }
         crate::mechanics::veterancy::hit(world, hit.owner_id, hit.source_id, hit.target_id);
         crate::mechanics::fame::raid(world, hit.owner_id, hit.target_id);
+    }
+    if kind == EntityKind::Building
+        && hit.damage > 0
+        && let Some(source) = hit.source_id.or(hit.projectile_source)
+        && let Some(observer) = &mut world.analytics
+    {
+        // Overkill does not remove additional HP. Observe only actual
+        // impacts, after protection and capture have both been resolved.
+        observer.building_hit(
+            world.tick,
+            source,
+            hit.target_id,
+            hit.damage.min(hp) as u32,
+        );
     }
     let target = world
         .entities

@@ -24,6 +24,9 @@ mod docks;
 #[derive(Clone, Debug, Default, serde::Deserialize, serde::Serialize)]
 pub(super) struct Delivery {
     work_ticks: u32,
+    /// Hundredths left by the previous rich deposit batch at this job.
+    #[serde(default)]
+    vein_fraction: u8,
     destination: Option<u32>,
     nav_revision: u32,
     retry_at: u32,
@@ -51,6 +54,10 @@ impl Delivery {
 
     pub(super) fn write_hash(&self, hasher: &mut StateHasher) {
         hasher.write_int(self.work_ticks as i32);
+        if self.vein_fraction != 0 {
+            hasher.write_string("vein_fraction");
+            hasher.write_int(i32::from(self.vein_fraction));
+        }
         hasher.write_int(self.destination.unwrap_or_default() as i32);
         hasher.write_int(self.nav_revision as i32);
         hasher.write_int(self.retry_at as i32);
@@ -77,6 +84,7 @@ impl Delivery {
     pub(super) fn reassign(&mut self, world: &mut World, id: u32) {
         self.interrupt(world, id);
         self.work_ticks = 0;
+        self.vein_fraction = 0;
         if let Some(worker) = world.entities.get_mut(id) {
             worker.carry_amount = 0;
             worker.carry_type = None;
@@ -140,14 +148,7 @@ impl Delivery {
                 if self.work_ticks < recipe.batch_ticks {
                     return (state, false);
                 }
-                let site = world.entities.get(workplace).expect("assigned workplace");
-                let amount = crate::mechanics::terrace::yield_on(
-                    world,
-                    site.owner_id,
-                    site,
-                    recipe.resource,
-                    recipe.batch_amount,
-                );
+                let amount = super::veins::load(world, workplace, recipe, &mut self.vein_fraction);
                 let worker = world.entities.get_mut(id).expect("worker at the workplace");
                 worker.carry_type = Some(recipe.resource);
                 worker.carry_amount = amount;
@@ -269,7 +270,7 @@ fn accepts(world: &World, depot: &Entity, owner: i32, rules: &ResidentRules) -> 
     def.kind == EntityKind::Building && def.tags.iter().any(|tag| rules.storage_tags.contains(tag))
 }
 
-fn neighboring(a: TileRect, b: TileRect) -> bool {
+pub(super) fn neighboring(a: TileRect, b: TileRect) -> bool {
     let (ar, ab, br, bb) = (a.x + a.width, a.y + a.height, b.x + b.width, b.y + b.height);
     (ar == b.x || br == a.x) && a.y < bb && b.y < ab
         || (ab == b.y || bb == a.y) && a.x < br && b.x < ar

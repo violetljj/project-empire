@@ -69,6 +69,13 @@ impl Residents {
                 pacing.write_hash(h);
             }
         }
+        if !self.lost_timber.is_empty() {
+            h.write_string("lost_timber");
+            h.write_int(self.lost_timber.len() as i32);
+            for &owner in &self.lost_timber {
+                h.write_int(owner);
+            }
+        }
         if !self.crew_watches.is_empty() {
             h.write_string("foundation_crew");
             h.write_int(self.crew_watches.len() as i32);

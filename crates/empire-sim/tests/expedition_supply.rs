@@ -160,6 +160,54 @@ fn occupation_disables_the_same_reinforcement_plan_used_by_the_command_until_ces
 }
 
 #[test]
+fn occupied_local_camp_explains_the_block_but_locates_a_valid_home_barracks() {
+    use empire_sim::regiments::RefillBlock;
+    let (mut engine, members) = frontier(true);
+    let west = serde_json::from_value(json!({
+        "defId":"barracks", "ownerId":0, "tileX":2, "tileY":11
+    }))
+    .unwrap();
+    let home = engine
+        .world_mut()
+        .spawn_entity_at_tile(&west, true)
+        .unwrap();
+    engine.step(&[]);
+    engine.step(&[]);
+    engine.world_mut().update_fog();
+    let quote = |e: &Engine, hide_flag: bool| {
+        let w = e.world();
+        let mut seat = w.player_view(0).unwrap();
+        if hide_flag {
+            let east = seat
+                .regions
+                .as_mut()
+                .unwrap()
+                .iter_mut()
+                .find(|r| r.id == "r12")
+                .unwrap();
+            east.capture = None;
+        }
+        w.regiments
+            .as_ref()
+            .unwrap()
+            .reinforcement_hint(w, &seat, members[0])
+            .unwrap()
+    };
+    let blocked = quote(&engine, false);
+    assert_eq!(blocked.camp, Some(home));
+    assert_eq!(blocked.blocked, Some(RefillBlock::Occupation));
+    assert!(blocked.cost.is_none());
+    let hidden = quote(&engine, true);
+    assert_eq!(hidden.camp, Some(home));
+    assert_eq!(hidden.blocked, Some(RefillBlock::Outside));
+    sign_peace(&mut engine, 1);
+    let local = quote(&engine, false);
+    assert_ne!(local.camp, Some(home));
+    assert_eq!(local.blocked, None);
+    assert!(local.count > 0 && local.cost.is_some());
+}
+
+#[test]
 fn enemy_occupation_interrupts_supply_even_if_the_barracks_region_is_legally_ours() {
     let (mut engine, members) = frontier(true);
     let id = members[0];

@@ -115,6 +115,48 @@ fn projection(from: (i32, i32), to: (i32, i32), direction: (i32, i32)) -> i64 {
     (x * i64::from(direction.0) + y * i64::from(direction.1)) / 1000
 }
 
+/// Owner-only reading of an active rally opportunity. The rear is frozen at
+/// the first loss, never a live bearing to the attacker. Warning length is
+/// the *base* interval; a held or stunned rank may have longer to respond.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Withdrawal {
+    pub rear: (i32, i32),
+    pub remaining_ticks: Option<u32>,
+    pub warning_ticks: u32,
+    pub rally_milli: i32,
+    pub remaining_milli: i32,
+    pub withdrawing: bool,
+}
+
+impl Regiments {
+    pub fn withdrawal(&self, world: &World, viewer: i32, id: u32) -> Option<Withdrawal> {
+        let group = self.groups.get(&id)?;
+        let shock = &group.cohesion;
+        if group.owner != viewer
+            || shock.clear()
+            || shock.routed_until != 0
+            || shock.state(group.size).is_none()
+        {
+            return None;
+        }
+        let rules = self.rules.cohesion.as_ref()?;
+        let at = group.center(world)?;
+        let progress = shock
+            .withdrawal
+            .map_or(0, |origin| projection(origin, (at.x, at.y), shock.rear));
+        Some(Withdrawal {
+            rear: shock.rear,
+            remaining_ticks: (shock.break_at != 0)
+                .then(|| shock.break_at.saturating_sub(world.tick)),
+            warning_ticks: rules.warning_ticks,
+            rally_milli: rules.rally_milli,
+            remaining_milli: (i64::from(rules.rally_milli) - progress).clamp(0, i64::from(i32::MAX))
+                as i32,
+            withdrawing: shock.withdrawal.is_some(),
+        })
+    }
+}
+
 /// Only hostile casualties count. An unobserved archer cannot be located by
 /// ordering a unit to break: face away from our own line in that case.
 pub(crate) fn casualty(world: &mut World, id: u32, visible_threat: Option<(i32, i32)>) {

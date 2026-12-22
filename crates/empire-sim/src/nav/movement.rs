@@ -228,7 +228,19 @@ impl MovementSystem {
                 body.a.moving = false;
                 m.since = world.tick;
             }
-            if body.a.moving && world.tick - m.last_travel >= 12 {
+            // Two opposite ORCA steps can look like travel without
+            // advancing the head. Let a shuffling merchant join the same
+            // local queue after repeated recoveries and no net progress.
+            if body.a.moving
+                && (world.tick - m.last_travel >= 12
+                    || (world.nav.street_traffic
+                        && m.attempts >= 3
+                        && world.tick.saturating_sub(m.since) >= 9
+                        && world
+                            .entities
+                            .get(id)
+                            .is_some_and(|e| e.action == Action::Trading)))
+            {
                 self.stalled.insert(body.a.id);
             }
         }
@@ -371,6 +383,27 @@ impl MovementSystem {
                     Some(YieldBody {
                         profile: mover(id)?.profile,
                         owner: e.owner_id,
+                        trader: world.nav.street_traffic && e.action == Action::Trading,
+                        needs_bend: world.nav.street_traffic
+                            && matches!(e.action, Action::Trading | Action::Moving)
+                            && self.memory.get(&e.id).is_some_and(|m| {
+                                if m.escape.is_some() {
+                                    return false;
+                                }
+                                if e.action == Action::Trading {
+                                    return m.attempts >= 7
+                                        || world.tick.saturating_sub(m.last_travel) >= 8;
+                                }
+                                m.attempts >= 3
+                                    && m.exit.is_none()
+                                    && !m.engaged
+                                    && e.target_entity_id.is_none()
+                                    && e.guard_target_id.is_none()
+                                    && e.waypoints.len() > 1
+                                    && self.march.orders.contains_key(&e.id)
+                            }),
+                        may_edge: world.nav.street_traffic
+                            && unstick::can_edge_aside(&self.march, world, e),
                         idle: e.action == Action::Idle
                             || prepare::stranded_march(world, &self.march, e),
                         target_id: e.target_entity_id.map(|id| id as i32),

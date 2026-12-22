@@ -16,12 +16,54 @@ fn facing(a: &OrcaAgent, b: &OrcaAgent, head: &Vec2i) -> bool {
     dot(b.x - a.x, b.y - a.y, head.x - a.x, head.y - a.y) > 0
 }
 
+// A free body or an independent finished walk can yield at a bend.
+// Never release a drawn line, a guard, a manual queue or a fighting unit.
+pub(super) fn can_edge_aside(
+    march: &super::MarchPlanner,
+    w: &World,
+    e: &crate::engine::Entity,
+) -> bool {
+    use empire_contracts::generated::{CombatStance, SIM_TPS};
+    e.action == Action::Idle
+        && e.stance != CombatStance::StandGround
+        && e.waypoints.is_empty()
+        && e.command_queue.is_empty()
+        && e.carry_amount == 0
+        && e.explicit_attack_target_id.is_none()
+        && e.guard_target_id.is_none()
+        && e.attack_move_target.is_none()
+        && e.attack_ground_target.is_none()
+        && e.target_entity_id.is_none()
+        && e.attack_cooldown_ticks == 0
+        && e.last_combat_tick
+            .is_none_or(|t| w.tick.saturating_sub(t as u32) >= 2 * SIM_TPS)
+        && match march.orders.get(&e.id) {
+            None => {
+                w.get_def_for_entity(e).gatherer.is_none()
+                    || w.residents.as_ref().is_some_and(|city| {
+                        city.reserved_workplace(e.id).is_some()
+                            && city.entity_view(e.id).resident_state
+                                == Some(empire_contracts::generated::ResidentState::Working)
+                    })
+            }
+            Some(o) => {
+                w.get_def_for_entity(e).gatherer.is_none()
+                    && !o.shared
+                    && o.group.size == 1
+                    && !o.group.attack_move
+                    && o.group.arrival_facing_milli_deg.is_none()
+                    && o.after_passage.is_none()
+                    && super::dist_milli(e.x, e.y, o.goal.x, o.goal.y) < 1_850
+            }
+        }
+}
+
 impl MovementSystem {
     pub(super) fn release_contacts(&mut self, world: &World) {
         if world.nav.street_traffic && world.tick.is_multiple_of(3) {
             self.release_doorways(world);
         }
-        if world.nav.street_traffic && world.tick.is_multiple_of(2) {
+        if world.nav.street_traffic {
             self.clear_files(world);
         }
         if self.stalled.len() < 2 {

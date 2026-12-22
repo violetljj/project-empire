@@ -127,7 +127,16 @@ impl Residents {
             }
         }
         for (_, _, _, home, id) in choices.into_values() {
-            self.people.get_mut(&id).expect("active worker").home = Some(home);
+            let worker = self.people.get_mut(&id).expect("active worker");
+            if let (Some(origin), Some(job)) = (worker.home, worker.job) {
+                worker.last_move = Some(super::super::HomeMove {
+                    tick: world.tick,
+                    origin,
+                    home,
+                    job,
+                });
+            }
+            worker.home = Some(home);
         }
     }
 }

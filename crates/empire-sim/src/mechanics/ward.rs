@@ -20,7 +20,8 @@ use crate::{
 use super::Mechanics;
 
 type Origin = (i32, i32);
-const MAX_TAXABLE_BUILDINGS: usize = 8;
+/// Per ward and visit; completed combinations still pay above this base.
+pub const MAX_TAXABLE_BUILDINGS: usize = 8;
 
 /// Nearest building lattice point; ties go towards the lower coordinate. Continuous spans,
 /// walls and gates keep their tile alignment so a dragged wall has no holes.

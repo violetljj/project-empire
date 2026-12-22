@@ -254,6 +254,7 @@ fn actor_ids(command: &SimCommand) -> impl Iterator<Item = i64> + '_ {
         | ProposeTerms { .. }
         | RespondTerms { .. }
         | DeclareIndependence { .. }
+        | Resign { .. }
         | Tribute { .. }
         | ToggleAutoReseed { .. }
         | ToggleAutoShelter { .. }

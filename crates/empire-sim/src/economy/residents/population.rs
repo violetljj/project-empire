@@ -61,13 +61,27 @@ impl Residents {
             })
         });
         self.jobs.retain(|&id, job| {
-            world.entities.get(id).is_some_and(|e| {
+            let still_workshop = world.entities.get(id).is_some_and(|e| {
                 alive(e)
                     && e.is_complete
                     && e.owner_id == job.owner
                     && e.def_id == job.def_id
                     && world.get_def_for_entity(e).kind == EntityKind::Building
-            })
+            });
+            // Only a completed workshop was in jobs. Cancelling a foundation
+            // and temporarily packing a mobile workshop are not losses.
+            if !still_workshop
+                && world
+                    .entities
+                    .get(id)
+                    .is_none_or(|e| !alive(e) || e.owner_id != job.owner)
+                && self.rules.workplaces.get(&job.def_id).is_some_and(|rule| {
+                    rule.resource == empire_contracts::generated::ResourceType::Wood
+                })
+            {
+                self.lost_timber.insert(job.owner);
+            }
+            still_workshop
         });
         for e in world
             .entities
@@ -93,6 +107,8 @@ impl Residents {
                         upgrade_ticks: 0,
                         tax_ticks: 0,
                         receipt: None,
+                        receipt_steps: None,
+                        census: None,
                         last_update: world.tick,
                     });
                 }
@@ -108,6 +124,9 @@ impl Residents {
                         output: WorkplaceOutput::Stopped,
                         stop_reason: Some(WorkplaceStopReason::NoWorkers),
                     });
+                    if rule.resource == empire_contracts::generated::ResourceType::Wood {
+                        self.lost_timber.remove(&e.owner_id);
+                    }
                     if rule.slots > 0 {
                         self.reset_birth_calm(e.owner_id);
                     }
@@ -212,6 +231,7 @@ impl Residents {
                 world.tick.saturating_sub(r.tick) >= 45 * empire_contracts::generated::SIM_TPS
             }) {
                 home.receipt = None;
+                home.receipt_steps = None;
             }
             let seat = &world.players[&home.owner];
             if seat.defeated {
@@ -269,11 +289,18 @@ impl Residents {
                     .expect("house owner")
                     .resources
                     .gold += payments as i32 * tier.tax_gold;
+                if payments > 0
+                    && let Some(analytics) = &mut world.analytics
+                {
+                    analytics.treasury_mut(home.owner).housing_tax +=
+                        i64::from(payments) * i64::from(tier.tax_gold);
+                }
             } else {
                 home.tax_ticks = 0;
             }
             if food <= 0 || count >= tier.capacity {
                 home.birth_ticks = 0;
+                home.census = None;
                 continue;
             }
             let interval = super::birth_pacing::interval(
@@ -285,6 +312,7 @@ impl Residents {
             } else {
                 interval
             };
+            home.census = Some((interval, None));
             home.birth_ticks = home.birth_ticks.saturating_add(elapsed).min(progress_limit);
             if home.birth_ticks >= interval {
                 ready.push((id, home.owner));
@@ -314,10 +342,13 @@ impl Residents {
         // Stable house order. Charge a slot and consume the timer only after a
         // successful spawn, so cancellation or a vacancy can release it at once.
         for (id, owner) in ready {
+            let home = self.homes.get_mut(&id).expect("live house");
+            let (_, issue) = home.census.as_mut().expect("ready census interval");
             if plans
                 .get(&owner)
                 .is_some_and(|p| births.get(&owner).copied().unwrap_or(0) >= p.places)
             {
+                *issue = Some("pacing");
                 continue;
             }
             let free = slots.get_mut(&owner).expect("live house budget");
@@ -327,13 +358,16 @@ impl Residents {
                 let cost = unit.population_cost;
                 let Some(newborn) = spawn_resident(world, id, owner, &self.rules.resident_def_id)
                 else {
+                    *issue = Some("arrival");
                     continue;
                 };
                 *free -= cost;
-                self.homes.get_mut(&id).expect("live house").birth_ticks = 0;
+                home.birth_ticks = 0;
                 self.people.insert(newborn, Resident::new(owner, Some(id)));
                 *births.entry(owner).or_default() += 1;
                 changed = true;
+            } else {
+                *issue = Some("reserved");
             }
         }
         for (owner, count) in births {
@@ -368,7 +402,14 @@ fn spawn_resident(world: &mut World, home: u32, owner: i32, def_id: &str) -> Opt
         })
         .filter(|&(x, y)| world.nav.is_walkable(x, y, mask, team, None))
         .min_by_key(|&(x, y)| {
+            // The closest legal tile may be sealed on all four sides. Prefer
+            // the street, but don't cancel births in a small enclosed court.
+            let room = crate::nav::frontage::yard_space((x, y), |(ax, ay), (bx, by)| {
+                world.nav.is_walkable(bx, by, mask, team, None)
+                    && !world.nav.is_step_blocked_by_railing(ax, ay, bx, by)
+            });
             (
+                std::cmp::Reverse(room),
                 distance_sq(
                     &point(house),
                     &crate::economy::world_helpers::tile_center(x, y),

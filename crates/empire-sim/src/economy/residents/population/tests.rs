@@ -189,3 +189,28 @@ fn oversized_company_does_not_prevent_births_up_to_the_match_limit() {
     assert_eq!(engine.world().players[&0].population_cap, 3);
     assert_eq!(engine.world().players[&0].population, 3);
 }
+
+#[test]
+fn families_use_the_street_side_instead_of_a_pocket_between_bank_and_house() {
+    for ai in [false, true] {
+        for tiles in [1, 3] {
+            let mut engine = town(2, None, ai);
+            let home = place(&mut engine, "house", 5, 8);
+            let world = engine.world_mut();
+            // The closest north tile is clear, but all of its exits end in
+            // trees or water. A diagonal between solids is not a street.
+            for x in [4, 6] {
+                world.nav.stamp_obstacle(x, 8 - tiles, 1, tiles, 1, None);
+            }
+            world.nav.stamp_obstacle(5, 7 - tiles, 1, 1, 1, None);
+            let born = super::spawn_resident(world, home, 0, "villager").unwrap();
+            let worker = world.entities.get(born).unwrap();
+            assert_eq!((worker.x, worker.y), (4500, 8500));
+            // Opening the far end restores the original distance/y/x order.
+            world.nav.stamp_obstacle(5, 7 - tiles, 1, 1, -1, None);
+            let next = super::spawn_resident(world, home, 0, "villager").unwrap();
+            let worker = world.entities.get(next).unwrap();
+            assert_eq!((worker.x, worker.y), (5500, 7500));
+        }
+    }
+}

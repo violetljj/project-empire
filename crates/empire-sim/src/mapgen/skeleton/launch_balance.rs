@@ -217,10 +217,7 @@ fn launch_map_balance() {
             threads.push(scope.spawn(move || {
                 single_threaded(|| {
                     let mut rows = Vec::new();
-                    loop {
-                        let Some(&game) = games.get(next.fetch_add(1, Ordering::Relaxed)) else {
-                            break;
-                        };
+                    while let Some(&game) = games.get(next.fetch_add(1, Ordering::Relaxed)) {
                         let batch = &batches[game / games_per_batch];
                         let pair = (game / 2) % pairs;
                         let leg = game % 2;

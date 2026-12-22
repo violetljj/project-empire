@@ -101,3 +101,31 @@ pub(crate) fn direct(
         building_attack_path(nav, from, at, area, profile)
     })
 }
+
+// Stop after a handful of cells: distinguish a pocket from a street,
+// not a two-block detour from a city-wide route. The caller supplies the
+// edges it can see (the planner must not read the world's nav grid).
+pub(crate) const YARD_SPACE: usize = 8;
+
+pub(crate) fn yard_space(
+    start: (i32, i32),
+    can_step: impl Fn((i32, i32), (i32, i32)) -> bool,
+) -> usize {
+    let mut cells = [start; YARD_SPACE];
+    let mut len = 1;
+    let mut read = 0;
+    while read < len {
+        let from @ (x, y) = cells[read];
+        read += 1;
+        for to in [(x, y - 1), (x - 1, y), (x + 1, y), (x, y + 1)] {
+            if !cells[..len].contains(&to) && can_step(from, to) {
+                cells[len] = to;
+                len += 1;
+                if len == YARD_SPACE {
+                    return len;
+                }
+            }
+        }
+    }
+    len
+}

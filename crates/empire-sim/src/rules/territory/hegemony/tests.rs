@@ -1,4 +1,5 @@
 mod lead;
+mod vision;
 
 use std::sync::Arc;
 
@@ -121,6 +122,69 @@ impl Fixture {
 }
 
 #[test]
+fn the_real_council_boundary_accelerates_control_not_commerce_or_the_public_clock() {
+    // Both counters are live throughout 41:59..42:01. Move the paid trader
+    // every tick; a stationary queue is not a second economic timebase.
+    let mut f = Fixture::working_route();
+    let at = 42 * 60 * SIM_TPS;
+    let thresholds = HegemonyThresholds {
+        economy: Some(EconomicThreshold {
+            min_guarded_trade_routes: 1,
+            min_wealth: 14_000,
+            hold_ticks: 2400,
+        }),
+        min_region_permille: Some(428),
+        diplomatic_hold_ticks: Some(16_800),
+        diplomatic_lead_decay: Some(2),
+        diplomatic_council_tick: Some(at),
+    };
+    let begin = at - SIM_TPS;
+    f.engine.world_mut().tick = begin;
+    let initial = f.ledger.seats[&0].economic_ticks;
+    for tick in begin..at + SIM_TPS {
+        let world = f.engine.world_mut();
+        world.entities.get_mut(f.cart).unwrap().x -= 40;
+        f.ledger.step(world, &f.regions, Some(&thresholds), 500);
+        world.tick += 1;
+        let elapsed = (world.tick - begin) as i32;
+        let seat = &f.ledger.seats[&0];
+        assert_eq!(seat.economic_ticks, initial + elapsed);
+        assert_eq!(
+            seat.diplomatic_ticks,
+            elapsed + world.tick.saturating_sub(at) as i32,
+            "earning credit at {tick}"
+        );
+        let forecast = SIM_TPS as i32 + (16_800 - SIM_TPS as i32) / 2;
+        assert_eq!(
+            seat.diplomatic_countdown(Some(&thresholds), world.tick),
+            Some(forecast - elapsed),
+            "time to finish after {tick}"
+        );
+    }
+}
+
+#[test]
+fn the_first_leg_is_not_a_missing_order_or_a_one_district_delivery() {
+    let mut f = Fixture::working_route();
+    let w = f.engine.world();
+    let state = |r: &Hegemony, viewer| reading::assigned(w, viewer, &r.routes);
+    assert_eq!(state(&f.ledger, 0), None);
+    let edit = |r: &mut Hegemony, districts: &[usize], waiting: bool| {
+        let leg = r.routes.get_mut(&f.cart).unwrap();
+        leg.last_leg = districts.iter().copied().collect();
+        leg.moving_or_queued = waiting;
+    };
+    edit(&mut f.ledger, &[], true);
+    assert_eq!(state(&f.ledger, 0), Some("first"));
+    assert_eq!(state(&f.ledger, 1), None);
+    edit(&mut f.ledger, &[], false);
+    assert_eq!(state(&f.ledger, 0), Some("stopped"));
+    edit(&mut f.ledger, &[0], true);
+    assert_eq!(state(&f.ledger, 0), Some("local"));
+    assert_eq!(state(&f.ledger, 1), None);
+}
+
+#[test]
 fn stopped_cart_cannot_keep_a_clock_with_stale_trade_fields() {
     let mut fixture = Fixture::working_route();
     let world = fixture.engine.world_mut();
@@ -204,6 +268,10 @@ fn audit_i_p1_19_same_occupied_corridor_is_not_two_half_routes() {
     let first = world.entities.get_mut(fixture.cart).unwrap();
     first.x -= 100;
     assert_eq!(fixture.step(), (0, 0));
+    assert_eq!(
+        fixture.ledger.seats[&0].reading.route_state,
+        Some("weighted")
+    );
 }
 
 fn queued() -> Fixture {
@@ -230,8 +298,13 @@ fn guarded_queue_freezes_without_earning_time_and_expires() {
     let bytes = serde_json::to_vec(&f.ledger).unwrap();
     f.ledger = serde_json::from_slice(&bytes).unwrap();
     assert_eq!(f.step(), (0, 0));
+    let breakage = f.ledger.seats[&0].reading.interruption.unwrap();
+    assert_eq!(breakage.route, Some("queue"));
+    assert_eq!(f.ledger.seats[&0].reading.route_state, Some("waiting"));
+    assert_eq!(breakage.lost_ticks, 1);
     f.engine.world_mut().entities.get_mut(f.cart).unwrap().x -= 100;
     assert_eq!(f.step(), (1, 1));
+    assert_eq!(f.ledger.seats[&0].reading.route_state, None);
     assert_eq!(f.step(), (0, 1));
     f.engine.world_mut().entities.get_mut(f.cart).unwrap().x -= 100;
     assert_eq!(f.step(), (1, 2));
@@ -256,55 +329,13 @@ fn only_traffic_can_pause_a_live_economic_clock() {
                 .replace_waypoints(Vec::new()),
         }
         assert_eq!(f.step(), (0, 0));
+        let breakage = f.ledger.seats[&0].reading.interruption.unwrap();
+        assert_eq!(breakage.stock, disruption == 1);
+        assert_eq!(
+            breakage.route,
+            [Some("guard"), None, Some("route"), Some("stopped")][disruption]
+        );
+        f.step();
+        assert_eq!(f.ledger.seats[&0].reading.interruption, Some(breakage));
     }
-}
-
-#[test]
-fn a_visible_trade_gap_is_private_and_disappears_in_fog() {
-    use crate::rules::fog::{FogOfWar, SightSeat};
-    use empire_contracts::generated::RevealMode;
-
-    let mut f = Fixture::working_route();
-    let world = f.engine.world_mut();
-    let mut territory = world.territory.take().unwrap();
-    territory.regions = f.regions;
-    territory.hegemony = f.ledger;
-    territory.config.hegemony = Some(HegemonyThresholds {
-        economy: Some(EconomicThreshold {
-            min_guarded_trade_routes: 1,
-            min_wealth: 14000,
-            hold_ticks: 2400,
-        }),
-        min_region_permille: None,
-        diplomatic_hold_ticks: None,
-        diplomatic_lead_decay: None,
-        diplomatic_council_tick: None,
-    });
-    let seats = [0, 1].map(|id| SightSeat {
-        id,
-        team: id,
-        defeated: false,
-        mutual_allies: Vec::new(),
-    });
-    world.fog = FogOfWar::new(world.map.width, world.map.height, RevealMode::Visible);
-    world.fog.update(&seats, &[]);
-    territory.observe(world);
-    let read = |t: &Territory, w: &World, viewer| {
-        t.views(w, viewer)
-            .into_iter()
-            .map(|r| r.capture.and_then(|c| c.trade_guarded))
-            .collect::<Vec<_>>()
-    };
-    assert_eq!(read(&territory, world, 0), [Some(true), Some(true)]);
-    assert_eq!(read(&territory, world, 1), [None, None]);
-    let guard = territory.regions[0].participants[0];
-    world.entities.get_mut(guard).unwrap().action = EntityActionState::Moving;
-    assert_eq!(read(&territory, world, 0), [Some(false), Some(true)]);
-    world.entities.get_mut(guard).unwrap().action = EntityActionState::Idle;
-    assert_eq!(read(&territory, world, 0), [Some(true), Some(true)]);
-    territory.regions[0].controller = None;
-    assert_eq!(read(&territory, world, 0), [Some(false), Some(true)]);
-    world.fog = FogOfWar::new(world.map.width, world.map.height, RevealMode::Explored);
-    world.fog.update(&seats, &[]);
-    assert_eq!(read(&territory, world, 0), [None, None]);
 }

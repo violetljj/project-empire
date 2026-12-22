@@ -197,20 +197,57 @@ pub(super) fn step(world: &mut World) {
     }
 }
 
-fn regional_conquest(world: &mut World) {
-    let mut live = world.players.values().filter(|player| !player.defeated);
-    let Some(first) = live.next() else {
-        world.all_players_defeated = !world.players.is_empty();
-        return;
+// Territorial victories name the winning team of the sovereign, not
+// every diplomat temporarily marked Ally. Keep classic shared victories.
+impl World {
+    pub fn is_winning_seat(&self, viewer: i32, winner_team: i32) -> bool {
+        self.players.get(&viewer).is_some_and(|seat| {
+            !seat.defeated
+                && (seat.team == winner_team
+                    || (self.territory.is_none()
+                        && self.players.values().any(|p| {
+                            !p.defeated
+                                && p.team == winner_team
+                                && self.mutually_allied(viewer, p.player_id)
+                        })))
+        })
+    }
+
+    pub fn united_with_subjects(&self, winner_team: i32) -> bool {
+        self.territory.is_some()
+            && self
+                .players
+                .values()
+                .any(|p| !p.defeated && p.team != winner_team && p.overlord_id.is_some())
+    }
+}
+
+// Exactly the same public team, overlord and survival test for the
+// decision screen and the actual end of the tick. No armies or hidden
+// territory participate. A proposed bond changes the subject's whole realm.
+fn sole_team(world: &World, proposed: Option<(i32, i32)>) -> Option<i32> {
+    let mut live = world.players.values().filter(|p| !p.defeated);
+    let team = |id| {
+        let lord = sovereign(world, id);
+        let head = match proposed {
+            Some((subject, target)) if lord == subject => target,
+            _ => lord,
+        };
+        world.players[&head].team
     };
-    let winning_team = world.players[&sovereign(world, first.player_id)].team;
-    if live.all(|player| world.players[&sovereign(world, player.player_id)].team == winning_team)
-        && world
-            .players
-            .values()
-            .any(|player| player.team != winning_team)
-    {
-        finish(world, winning_team, "conquest");
+    let winning = team(live.next()?.player_id);
+    (live.all(|p| team(p.player_id) == winning)
+        && world.players.values().any(|p| p.team != winning))
+    .then_some(winning)
+}
+
+pub(super) fn unites(world: &World, subject: i32, lord: i32) -> bool {
+    world.territory.is_some() && sole_team(world, Some((subject, lord))).is_some()
+}
+
+fn regional_conquest(world: &mut World) {
+    if let Some(winner) = sole_team(world, None) {
+        finish(world, winner, "conquest");
     }
 }
 

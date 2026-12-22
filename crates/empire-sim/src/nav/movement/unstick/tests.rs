@@ -9,7 +9,11 @@ use empire_contracts::{
 };
 use std::sync::Arc;
 
-fn arena() -> Engine {
+mod aisle;
+mod arrival;
+mod column;
+
+pub(super) fn arena() -> Engine {
     let fixture: serde_json::Value =
         serde_json::from_str(include_str!("../../../economy/fixtures/settlement.json")).unwrap();
     let mut config: MatchConfig = serde_json::from_value(fixture["config"].clone()).unwrap();
@@ -133,6 +137,47 @@ fn narrow_shop_front_allows_a_villager_to_back_up_for_a_spearman() {
     put(w, "villager", 10241, 11150, None);
     let (back, step) = release(w, give, pass);
     assert!(back.y < 0 && step.y < 0, "{back:?} {step:?}");
+}
+
+#[test]
+fn a_cart_may_ask_only_a_nearby_idle_walker_to_edge_round_a_corner() {
+    use empire_contracts::generated::CombatStance;
+    let mut engine = arena();
+    let w = engine.world_mut();
+    let id = put(w, "spearman", 5500, 5500, None);
+    let mut movement = MovementSystem::default();
+    movement.handle_command(
+        w,
+        &SimCommand::Move {
+            player_id: 0,
+            entity_ids: vec![id],
+            target: Vec2i { x: 7500, y: 5500 },
+            queued: None,
+            formation: None,
+            line_end: None,
+            facing_milli_deg: None,
+        },
+    );
+    let e = w.entities.get_mut(id).unwrap();
+    e.action = Action::Idle;
+    e.replace_waypoints(Vec::new());
+    e.x = 7500;
+    e.stance = CombatStance::Aggressive;
+    let eligible = |w: &World| can_edge_aside(&movement.march, w, w.entities.get(id).unwrap());
+    assert!(eligible(w));
+    w.entities.get_mut(id).unwrap().stance = CombatStance::StandGround;
+    assert!(!eligible(w));
+    w.entities.get_mut(id).unwrap().stance = CombatStance::Aggressive;
+    w.entities.get_mut(id).unwrap().guard_target_id = Some(21);
+    assert!(!eligible(w));
+    w.entities.get_mut(id).unwrap().guard_target_id = None;
+    w.entities.get_mut(id).unwrap().last_combat_tick = Some(100);
+    w.tick = 120;
+    assert!(!eligible(w));
+    w.tick = 200;
+    assert!(eligible(w));
+    w.entities.get_mut(id).unwrap().x += 2000;
+    assert!(!eligible(w));
 }
 
 #[test]
@@ -309,5 +354,84 @@ fn a_turn_can_need_more_clearance_from_the_rear_than_the_front_row() {
             let (dx, dy) = (p.x - q.x, p.y - q.y);
             assert!(dot(dx, dy, dx, dy) >= i64::from(a.radius + b.radius).pow(2));
         }
+    }
+}
+
+#[test]
+fn a_packed_bridge_line_may_face_out_but_a_crossing_must_continue() {
+    use super::super::recovery::reached_slot;
+    use crate::nav::{MarchGroup, MarchOrder};
+    for (deck, travel, facing, gap, front_deck, attack, leaves, done) in [
+        (true, 70, true, 610, true, false, false, true),
+        (false, 70, true, 610, true, false, false, false),
+        (true, 30, true, 610, true, false, false, false),
+        (true, 70, false, 610, true, false, false, false),
+        (true, 70, true, 1050, true, false, false, false),
+        (true, 70, true, 610, false, false, false, false),
+        (true, 70, true, 610, true, true, false, false),
+        (true, 70, true, 610, true, false, true, false),
+    ] {
+        let mut engine = arena();
+        let w = engine.world_mut();
+        if deck {
+            w.nav.stamp_bridge(7, 6, 3, 3, 1);
+        }
+        if deck && !front_deck {
+            w.nav.stamp_bridge(8, 7, 1, 1, -1);
+        }
+        let id = put(w, "spearman", 8500, 8110, Some((8500, 6010)));
+        let peer = put(w, "spearman", 8500, 8110 - gap, None);
+        let goal = Vec2i { x: 8500, y: 6010 };
+        w.entities.get_mut(peer).unwrap().facing_milli_deg = 270000;
+        let mut m = MovementSystem::default();
+        m.collect(w, &mut |_| {});
+        let p = m
+            .movers
+            .iter()
+            .find(|b| b.a.id == id as i32)
+            .unwrap()
+            .profile;
+        let group = Arc::new(MarchGroup {
+            id: 2,
+            size: 12,
+            target: goal.clone(),
+            facing: Vec2i { x: 0, y: -1000 },
+            arrival_facing_milli_deg: facing.then_some(270000),
+            attack_move: attack,
+        });
+        for key in [id, peer] {
+            m.march.orders.insert(
+                key,
+                MarchOrder {
+                    serial: 4,
+                    group: group.clone(),
+                    profile: p,
+                    goal: goal.clone(),
+                    shared: false,
+                    revision: w.nav.revision,
+                    after_passage: None,
+                },
+            );
+        }
+        let e = w.entities.get_mut(id).unwrap();
+        e.replace_waypoints(vec![goal]);
+        if leaves {
+            e.waypoints.push(Vec2i { x: 8500, y: 3500 });
+        }
+        w.tick = travel;
+        let state = m.memory.get_mut(&id).unwrap();
+        state.attempts = 5;
+        assert_eq!(
+            reached_slot(
+                w,
+                w.entities.get(id).unwrap(),
+                &m.march,
+                &m.spatial,
+                p,
+                state,
+                2100
+            ),
+            done
+        );
     }
 }

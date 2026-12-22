@@ -414,7 +414,7 @@ impl WorldSave {
             w.mechanics = Some(saved);
         }
         if let Some((initial, saved)) = w.territory.as_mut().zip(self.territory) {
-            initial.restore(saved)?;
+            initial.restore(saved, self.tick)?;
         }
         if let Some((initial, saved)) = w.residents.as_mut().zip(self.residents) {
             initial.restore(saved);

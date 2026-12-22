@@ -1,6 +1,8 @@
 use std::collections::BTreeSet;
 
-use empire_contracts::generated::{EntityActionState as Action, EntityDefFootprintShape, Vec2i};
+use empire_contracts::generated::{
+    EntityActionState as Action, EntityDefFootprintShape, SIM_TPS, Vec2i,
+};
 
 use super::jobs::{Crews, position, siege_path, work_path, work_target};
 use super::state::Motion;
@@ -10,6 +12,8 @@ use crate::nav::{
     AgentFrame, MarchPlanner, NavGrid, OrcaAgent, ParkedPath, ParkedQuery, TravelProfile,
     clear_shortcut, clear_sweep, find_clearance_path, toward,
 };
+
+mod contact;
 
 const TURNS: [(i32, i32); 6] = [
     (707, 707),
@@ -74,8 +78,35 @@ impl Recovery<'_> {
             x: from.x + delta.x,
             y: from.y + delta.y,
         };
-        let mut replacement = Vec::new();
-        if dist_milli(from.x, from.y, end.x, end.y) <= 4200
+        // A trading cart isn't a Move order. It cannot ask a held rank to
+        // break formation, and repeatedly solving for a corner occupied by
+        // that rank can leave both legs of the route blocked indefinitely.
+        // One early attempt inside the existing 12-tick recovery cadence.
+        // A delivery can be blocked at a legal face long before a two-second
+        // stall. Thereafter amortise retries, including the shuffling case.
+        let wait = world.tick.saturating_sub(state.last_travel);
+        let early = (SIM_TPS / 2..SIM_TPS).contains(&wait);
+        let cart_detour = e.action == Action::Trading
+            && (early || (state.attempts % 3 == 1 && (wait >= 2 * SIM_TPS || state.attempts >= 7)));
+        // A blocked corner is itself a bad local goal. Occasionally try
+        // rejoining a later leg instead; neither the ultimate destination
+        // nor the original march order changes.
+        let march_detour = e.action == Action::Moving
+            && e.waypoints.len() > 1
+            && !state.engaged
+            && state.attempts % 6 == 2
+            && wait >= 5 * SIM_TPS
+            && self.march.orders.contains_key(&id)
+            && e.target_entity_id.is_none()
+            && e.guard_target_id.is_none()
+            && !state.docking;
+        let mut replacement = if world.nav.street_traffic && (cart_detour || march_detour) {
+            self.rejoin_ahead(world, a, e, p, state.attempts / 3)
+        } else {
+            Vec::new()
+        };
+        if replacement.is_empty()
+            && dist_milli(from.x, from.y, end.x, end.y) <= 4200
             && state.attempts % 3 == 2
             && let Some(target) = state.job_id.and_then(|id| world.entities.get(id))
         {
@@ -118,6 +149,7 @@ impl Recovery<'_> {
             let stalled = |id| self.stalled.contains(&id);
             let query = ParkedQuery {
                 include_stalled,
+                terrain_detour: false,
                 skip_fine_on_exhaustion: skip_fine,
                 largest_radius,
             };
@@ -147,6 +179,70 @@ impl Recovery<'_> {
             state.observe_head(e, false);
             state.checkpoint_now(e);
         }
+    }
+
+    // Try one bounded local route PAST the blockage. Near its destination,
+    // a cart can also aim for a different legal face on the same building.
+    // Neither counts as a visit. Only step_cart may change the cargo.
+    fn rejoin_ahead(
+        &mut self,
+        w: &World,
+        a: &OrcaAgent,
+        unit: &Entity,
+        p: TravelProfile<'_>,
+        attempt: u32,
+    ) -> Vec<Vec2i> {
+        // Same maximum reach as a normal recovery. Two or three turns
+        // may belong to the very same blocked alley (#82128).
+        let mut along = None;
+        for (i, q) in unit.waypoints.iter().enumerate().skip(1) {
+            if dist_milli(a.x, a.y, q.x, q.y) > 18_000 {
+                break;
+            }
+            along = Some((i, q));
+        }
+        let mut faces = Vec::new();
+        if unit.action == Action::Trading
+            && (along.is_none() || attempt.is_multiple_of(2))
+            && unit
+                .waypoints
+                .last()
+                .is_some_and(|q| dist_milli(a.x, a.y, q.x, q.y) <= 6_000)
+        {
+            faces = crate::engine::trade_faces(w, unit);
+            faces.retain(|q| Some(q) != unit.waypoints.last());
+        }
+        let (goal, tail) = if !faces.is_empty() {
+            let turn = if along.is_none() {
+                attempt
+            } else {
+                attempt / 2
+            };
+            (&faces[turn as usize % faces.len()], unit.waypoints.len())
+        } else if let Some((index, goal)) = along {
+            (goal, index + 1)
+        } else {
+            return Vec::new();
+        };
+        let query = ParkedQuery {
+            include_stalled: true,
+            terrain_detour: true,
+            skip_fine_on_exhaustion: true,
+            largest_radius: self.largest_parked_radius(a, true),
+        };
+        let (mut path, blocked) = self
+            .parked
+            .around(&w.nav, a, goal, p, self.frame, query, |id| {
+                self.stalled.contains(&id)
+            });
+        if path.is_empty() {
+            if blocked || !clear_sweep(&w.nav, &position(unit), goal, p) {
+                return path;
+            }
+            path.push(goal.clone());
+        }
+        path.extend_from_slice(&unit.waypoints[tail..]);
+        path
     }
 
     /// The agent frame and stalled set stay fixed for this entire steering pass.
@@ -251,7 +347,7 @@ pub(super) fn reached_slot(
         || state.engaged
         || order.group.size < 2
         || e.target_entity_id.is_some()
-        || distance > i64::from(reach)
+        || distance > i64::from(reach.max(2500))
         || !blocked_rank && world.tick - state.since < 6
     {
         return false;
@@ -259,15 +355,53 @@ pub(super) fn reached_slot(
     if distance <= i64::from((p.radius / 2).min(160)) {
         return true;
     }
-    if clear_sweep(
-        &world.nav,
-        &order.goal,
-        &order.goal,
-        TravelProfile {
-            radius: p.radius + 650,
-            ..p
-        },
-    ) || !clear_sweep(&world.nav, &position(e), &order.goal, p)
+    if world.nav.street_traffic
+        && blocked_rank
+        && !state.docking
+        && contact::at_occupied_slot(world, e, order, spatial, p, distance)
+    {
+        return true;
+    }
+    let on_deck = |x, y| {
+        let tile = world
+            .nav
+            .index(crate::math::milli_to_tile(x), crate::math::milli_to_tile(y));
+        world.nav.is_bridge_tile(tile)
+    };
+    // A wide line folds into ranks on a narrow bridge. If the front
+    // rank has already settled, let a packed rear rank face out in place.
+    // Still require contact, a clear final segment and the very same deck.
+    // Never truncate a passage, an attack-move or a route off the bridge.
+    let rear = distance > i64::from(reach);
+    if rear
+        && !(world.nav.street_traffic
+            && blocked_rank
+            && distance <= 2500
+            && world.tick.saturating_sub(state.last_travel) >= 3 * SIM_TPS
+            && order.group.arrival_facing_milli_deg.is_some()
+            && !order.group.attack_move
+            && order.after_passage.is_none()
+            && e.waypoints.as_slice() == std::slice::from_ref(&order.goal)
+            && (0..=6).all(|k| {
+                on_deck(
+                    e.x + (order.goal.x - e.x) * k / 6,
+                    e.y + (order.goal.y - e.y) * k / 6,
+                )
+            }))
+    {
+        return false;
+    }
+    if !rear
+        && clear_sweep(
+            &world.nav,
+            &order.goal,
+            &order.goal,
+            TravelProfile {
+                radius: p.radius + 650,
+                ..p
+            },
+        )
+        || !clear_sweep(&world.nav, &position(e), &order.goal, p)
     {
         return false;
     }
@@ -276,6 +410,9 @@ pub(super) fn reached_slot(
             continue;
         };
         if peer.action != Action::Idle
+            || rear
+                && (!on_deck(peer.x, peer.y)
+                    || Some(peer.facing_milli_deg) != order.group.arrival_facing_milli_deg)
             || march
                 .orders
                 .get(&peer.id)

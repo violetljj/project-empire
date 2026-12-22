@@ -29,6 +29,7 @@ pub(crate) mod muster;
 mod orders;
 mod power;
 mod transport;
+pub(crate) use interaction::trade_faces;
 pub use interaction::{can_interact, interaction_path};
 mod replay;
 pub use replay::{open_replay, play_replay};
@@ -49,6 +50,7 @@ pub use actor_view::VisibleEntityView;
 pub use entity::{Entity, EntityStore, OrderKind, Projectile, QueuedOrder};
 pub use hash_entity::entity_state_hash;
 pub use motion_hash::{HashWord, MotionHash, write as write_movement_hash};
+pub(crate) use view::SurveyRow;
 pub use view::{PlayerView, PublicSeat};
 pub use world::{AlliedFlareView, EngineError, MatchConfig, Player, World};
 

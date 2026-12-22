@@ -8,7 +8,9 @@ use crate::math::{MILLI_TILE, milli_to_tile};
 const MAX_WIDTH: i32 = 3;
 const PRESSURE: usize = 20;
 
-#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd, serde::Deserialize, serde::Serialize)]
+#[derive(
+    Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd, serde::Deserialize, serde::Serialize,
+)]
 pub enum Axis {
     X,
     Y,
@@ -43,7 +45,9 @@ impl Axis {
     }
 }
 
-#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd, serde::Deserialize, serde::Serialize)]
+#[derive(
+    Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd, serde::Deserialize, serde::Serialize,
+)]
 pub struct ChokePassage {
     pub axis: Axis,
     pub sign: i32,
@@ -242,6 +246,9 @@ fn guide_lane(
             })
         {
             result.trim.insert(e.id, i);
+        } else if let Some(guide) = outlet(nav, e, gate) {
+            result.guides.insert(e.id, guide);
+            return false;
         }
         return true;
     }
@@ -267,7 +274,11 @@ fn guide_lane(
     );
     if clear_sweep(nav, e.position, &aim, e.profile) {
         result.guides.insert(e.id, aim);
-    } else if depth > 0 {
+    } else if depth <= 0 {
+        if let Some(guide) = outlet(nav, e, gate) {
+            result.guides.insert(e.id, guide);
+        }
+    } else {
         let entrance = gate
             .axis
             .point(gate.entrance - gate.sign * (r + 100), middle);
@@ -277,6 +288,42 @@ fn guide_lane(
     }
     false
 }
+
+// The right-hand lane is a preference, not an extra mandatory waypoint.
+// A tree at the lip can block it just after we have passed the old head.
+// Turning back to that head would re-enable the lane a tick later, forever.
+fn outlet(nav: &NavGrid, e: &ChokeEntry<'_>, gate: ChokePassage) -> Option<Vec2i> {
+    let forward = |p: &Vec2i| gate.sign * (gate.axis.along(p) - gate.exit);
+    if !nav.street_traffic || forward(e.route.first()?) > forward(e.position) {
+        return None;
+    }
+    let next = e.route.iter().skip(1).find(|p| forward(p) >= 0)?;
+    if clear_sweep(nav, e.position, next, e.profile) {
+        return Some(next.clone());
+    }
+    // Merge only onto an open lane with a clear continuation. The
+    // scheduler must never announce a crossing or a final arrival here.
+    let extra = (e.profile.radius + 300).min(forward(next));
+    if forward(e.position) >= extra {
+        return None;
+    }
+    let side = if gate.axis == Axis::X {
+        gate.sign
+    } else {
+        -gate.sign
+    };
+    (0..gate.width)
+        .map(|index| {
+            let across = gate.middle + side * (gate.width - 1 - 2 * index) * (MILLI_TILE / 2);
+            gate.axis.point(gate.exit + gate.sign * extra, across)
+        })
+        .find(|p| {
+            clear_sweep(nav, e.position, p, e.profile) && clear_sweep(nav, p, next, e.profile)
+        })
+}
+
+#[cfg(test)]
+mod outlet_tests;
 
 fn section(
     nav: &NavGrid,

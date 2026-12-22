@@ -13,6 +13,10 @@ use super::weariness::VASSAL_TAX_PCT;
 const OFFER_DURATION_TICKS: i32 = 600;
 const PEACE_TRUCE_TICKS: i32 = 9_600;
 
+mod receipt;
+use receipt::Decision;
+pub use receipt::{TreatyBrief, TreatyReceipt};
+
 fn eligible(world: &World, a: i32, b: i32, kind: TermsKind) -> bool {
     let (Some(a_player), Some(b_player)) = (world.players.get(&a), world.players.get(&b)) else {
         return false;
@@ -36,9 +40,11 @@ fn other_party(offer: &DiplomaticOffer) -> i32 {
     }
 }
 
-fn resolve(world: &mut World, offer: DiplomaticOffer, accepted: bool) {
+fn resolve(world: &mut World, offer: DiplomaticOffer, decision: Decision) {
     let subject = offer.subject_id;
     let other = other_party(&offer);
+    let accepted = decision == Decision::Accepted;
+    TreatyReceipt::record(world, &offer, decision);
     world.terms_offers.remove(&(offer.id as u32));
     world.human_terms_offer_ids.remove(&(offer.id as u32));
     world.events.push(SimEvent::TermsResolved {
@@ -115,9 +121,33 @@ fn resolve(world: &mut World, offer: DiplomaticOffer, accepted: bool) {
     }
 }
 
+impl World {
+    pub fn can_resign(&self, player_id: i32) -> bool {
+        self.config.ruleset == Some(empire_contracts::generated::RulesetId::DesktopV1)
+            && self.game_over.is_none()
+            && self.players.get(&player_id).is_some_and(|seat| {
+                !seat.defeated
+                    && self
+                        .players
+                        .values()
+                        .any(|other| !other.defeated && other.team != seat.team)
+            })
+    }
+}
+
 pub(super) fn command(world: &mut World, command: &SimCommand) -> bool {
     let from = command.player_id();
     match command {
+        SimCommand::Resign { .. } => {
+            // Only give up the issuing seat. Unlike a negotiated capitulation
+            // there is no recipient, no asset transfer and no reply to await.
+            // If both last seats resign in one turn, process in command order:
+            // the surviving team may not surrender to an empty battlefield.
+            if world.can_resign(from) {
+                defeat_player(world, from, SimEventPlayerDefeatedReason::Surrender, None);
+                remove_defeated_assets(world);
+            }
+        }
         SimCommand::DeclareIndependence { .. } => {
             if world.config.diplomacy_locked.unwrap_or(false) || world.game_over.is_some() {
                 return true;
@@ -152,12 +182,20 @@ pub(super) fn command(world: &mut World, command: &SimCommand) -> bool {
                 .and_then(|gift| gift.gold)
                 .unwrap_or_default();
             let funded = world.players[&offer.subject_id].resources.gold >= gold;
-            let accepted = *accept
-                && funded
-                && offer.expires_tick > world.tick as i32
-                && eligible(world, from, offer.from_player_id, offer.kind)
-                && regional_terms::valid(world, &offer, other_party(&offer));
-            resolve(world, offer, accepted);
+            let decision = if offer.expires_tick <= world.tick as i32 {
+                Decision::Expired
+            } else if !eligible(world, from, offer.from_player_id, offer.kind)
+                || !regional_terms::valid(world, &offer, other_party(&offer))
+            {
+                Decision::Changed
+            } else if !accept {
+                Decision::Rejected
+            } else if funded {
+                Decision::Accepted
+            } else {
+                Decision::Changed
+            };
+            resolve(world, offer, decision);
         }
         SimCommand::ProposeTerms {
             target_player_id: to,
@@ -186,11 +224,7 @@ pub(super) fn command(world: &mut World, command: &SimCommand) -> bool {
                 food: None,
                 wood: None,
                 stone: None,
-                gold: Some(
-                    (i64::from(world.players[subject].resources.gold) * 25)
-                        .div_euclid(100)
-                        .min(200) as i32,
-                ),
+                gold: Some(receipt::peace_gold(world.players[subject].resources.gold)),
             });
             let offer = DiplomaticOffer {
                 id: world.next_terms_offer_id,
@@ -234,6 +268,11 @@ pub(super) fn step(world: &mut World) {
         .cloned()
         .collect();
     for offer in expired {
-        resolve(world, offer, false);
+        let decision = if world.tick as i32 >= offer.expires_tick {
+            Decision::Expired
+        } else {
+            Decision::Changed
+        };
+        resolve(world, offer, decision);
     }
 }

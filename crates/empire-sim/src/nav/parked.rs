@@ -36,7 +36,7 @@ impl Disc {
 }
 
 type Bounds = (i32, i32, i32, i32);
-type MissKey = (i32, i32, i32, i32, i32, i32, Option<i32>, u32);
+type MissKey = (i32, i32, i32, i32, i32, i32, Option<i32>, u32, bool);
 
 struct Miss {
     key: MissKey,
@@ -45,6 +45,8 @@ struct Miss {
 
 pub struct ParkedQuery {
     pub include_stalled: bool,
+    /// A new local destination may also require a route around terrain.
+    pub terrain_detour: bool,
     pub skip_fine_on_exhaustion: bool,
     pub largest_radius: i32,
 }
@@ -68,6 +70,7 @@ impl ParkedQuery {
             .unwrap_or(0);
         Self {
             include_stalled,
+            terrain_detour: false,
             skip_fine_on_exhaustion,
             largest_radius,
         }
@@ -164,7 +167,7 @@ impl ParkedPath {
                 max_y.max(a.y),
             );
         }
-        if !blocked {
+        if !blocked && (!query.terrain_detour || clear_sweep(nav, &position, goal, profile)) {
             return (Vec::new(), false);
         }
         let margin = profile.radius + 2 * MILLI_TILE;
@@ -183,6 +186,7 @@ impl ParkedPath {
             profile.radius,
             profile.team,
             region,
+            query.terrain_detour,
         );
         if profile.excluded_tiles.is_none()
             && self.misses.get(&start.id).is_some_and(|m| {
@@ -205,6 +209,16 @@ impl ParkedPath {
         };
         if let Some(path) = area.portal_path(&position, goal) {
             return (path, false);
+        }
+        if query.terrain_detour {
+            // A loaded cart can fit down a one-tile lane with only a few
+            // centimetres to spare. A 160-unit grid anchored to the next
+            // intersection need not sample that lane at all. Try the lane
+            // centres first; the same swept hull / railing tests apply.
+            let (streets, _) = self.lattice.search(&area, &position, goal, MILLI_TILE / 2);
+            if !streets.is_empty() {
+                return (streets, true);
+            }
         }
         let (coarse, exhausted) = self.lattice.search(&area, &position, goal, 160);
         if !coarse.is_empty() || exhausted && query.skip_fine_on_exhaustion {

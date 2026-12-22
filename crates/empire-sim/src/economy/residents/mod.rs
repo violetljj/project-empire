@@ -8,11 +8,13 @@ mod hash;
 mod idle_walk;
 mod logistics;
 mod population;
+mod relief;
 #[cfg(test)]
 mod tests;
+pub mod veins;
 mod views;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use empire_contracts::generated::{
     CityNeed, EntityActionState as Action, EntityDef, ResidentState, ResourceType, SimCommand,
@@ -43,7 +45,7 @@ fn support(beds: i32, def: &EntityDef, base: &EntityDef, company_tag: Option<&st
     .max(0)
 }
 
-pub use views::{CityEntityView, CityPlayerView};
+pub use views::{CityEntityView, CityPlayerView, HomeMove, HousingTags, JobDefaults};
 
 #[derive(Clone, serde::Deserialize, serde::Serialize)]
 struct Resident {
@@ -55,6 +57,9 @@ struct Resident {
     draft: Option<(i32, SimCommandDraftRole)>,
     blocked: bool,
     working_elsewhere: bool,
+    /// A notification, not gameplay state. Never replay a move when loading.
+    #[serde(skip)]
+    last_move: Option<views::HomeMove>,
     delivery: Delivery,
     stroll: idle_walk::Stroll,
 }
@@ -70,6 +75,7 @@ impl Resident {
             draft: None,
             blocked: false,
             working_elsewhere: false,
+            last_move: None,
             delivery: Delivery::default(),
             stroll: idle_walk::Stroll::default(),
         }
@@ -86,6 +92,13 @@ struct House {
     tax_ticks: u32,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     receipt: Option<empire_contracts::generated::MarketReceipt>,
+    /// Distance from the cart on the actual unloading street, not a current route.
+    #[serde(skip)]
+    receipt_steps: Option<i32>,
+    /// Last census decision. A full timer is not evidence that a person
+    /// could move in. Never used to compute the next decision or saved.
+    #[serde(skip)]
+    census: Option<(u32, Option<&'static str>)>,
     last_update: u32,
 }
 
@@ -102,6 +115,8 @@ struct Workplace {
 
 pub struct Residents {
     rules: ResidentRules,
+    housing_tags: std::sync::Arc<HousingTags>,
+    extraction: std::sync::Arc<BTreeMap<String, veins::Extraction>>,
     people: BTreeMap<u32, Resident>,
     homes: BTreeMap<u32, House>,
     jobs: BTreeMap<u32, Workplace>,
@@ -109,6 +124,7 @@ pub struct Residents {
     topology: Option<u64>,
     birth_pacing: BTreeMap<i32, birth_pacing::BirthPacing>,
     crew_watches: BTreeMap<u32, foundations::CrewWatch>,
+    lost_timber: BTreeSet<i32>,
 }
 
 #[derive(serde::Deserialize, serde::Serialize)]
@@ -121,6 +137,8 @@ pub(crate) struct SavedResidents {
     birth_pacing: BTreeMap<i32, birth_pacing::BirthPacing>,
     #[serde(default)]
     crew_watches: BTreeMap<u32, foundations::CrewWatch>,
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    lost_timber: BTreeSet<i32>,
 }
 
 impl Residents {
@@ -133,6 +151,7 @@ impl Residents {
             topology: self.topology,
             birth_pacing: self.birth_pacing.clone(),
             crew_watches: self.crew_watches.clone(),
+            lost_timber: self.lost_timber.clone(),
         }
     }
 
@@ -144,11 +163,30 @@ impl Residents {
         self.topology = saved.topology;
         self.birth_pacing = saved.birth_pacing;
         self.crew_watches = saved.crew_watches;
+        self.lost_timber = saved.lost_timber;
     }
 
     pub fn new(registry: &ContentRegistry) -> Result<Self, EngineError> {
+        let rules = ResidentRules::from_registry(registry)?;
+        let extraction = rules
+            .workplaces
+            .iter()
+            .filter_map(|(id, recipe)| {
+                let def: EntityDef =
+                    serde::Deserialize::deserialize(registry.raw_entity(id)?).ok()?;
+                let plan = veins::Extraction::new(&def, recipe)?;
+                Some((id.clone(), plan))
+            })
+            .collect();
         Ok(Self {
-            rules: ResidentRules::from_registry(registry)?,
+            extraction: std::sync::Arc::new(extraction),
+            housing_tags: std::sync::Arc::new(HousingTags {
+                market: rules.market_tag.clone(),
+                defenses: rules.protection_tags.clone(),
+                home: rules.house_tag.clone(),
+                center: rules.town_center_tag.clone(),
+            }),
+            rules,
             people: BTreeMap::new(),
             homes: BTreeMap::new(),
             jobs: BTreeMap::new(),
@@ -156,6 +194,7 @@ impl Residents {
             topology: None,
             birth_pacing: BTreeMap::new(),
             crew_watches: BTreeMap::new(),
+            lost_timber: BTreeSet::new(),
         })
     }
 

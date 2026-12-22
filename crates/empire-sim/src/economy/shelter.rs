@@ -1,3 +1,4 @@
+mod door;
 mod release;
 #[cfg(test)]
 mod tests;
@@ -41,6 +42,8 @@ pub(super) struct ShelterSettings {
 struct Refuge {
     members: Vec<u32>,
     safe_since: Option<u32>,
+    #[serde(default)]
+    gate: Option<door::Watch>,
 }
 
 #[derive(Clone, Default, serde::Deserialize, serde::Serialize)]
@@ -81,6 +84,9 @@ pub fn hash_auto_shelter(hasher: &mut StateHasher, watch: Option<&ShelterWatch>)
     for (id, refuge) in refuges {
         hasher.write_int(*id as i32);
         hasher.write_int(refuge.safe_since.map_or(-1, |tick| tick as i32));
+        if let Some(watch) = &refuge.gate {
+            watch.hash(hasher);
+        }
         hasher.write_int(refuge.members.len() as i32);
         let mut members = refuge.members.clone();
         members.sort_unstable();
@@ -286,14 +292,17 @@ fn visible_threat(
             .entities
             .get(id)
             .expect("shelter threat retains its ID");
-        in_range(&point(enemy))
-            && world.players.contains_key(&enemy.owner_id)
-            && world.players[&owner].stance(enemy.owner_id) == DiplomaticStance::Enemy
-            && complete(enemy)
-            && !is_inside_garrison(enemy.garrisoned_in_id, enemy.mounted_on_wall_id)
-            && world.is_visible(owner, milli_to_tile(enemy.x), milli_to_tile(enemy.y))
-            && is_entity_visible(world, owner, enemy)
+        in_range(&point(enemy)) && visible_enemy(world, owner, enemy)
     })
+}
+
+fn visible_enemy(world: &World, owner: i32, enemy: &Entity) -> bool {
+    world.players.contains_key(&enemy.owner_id)
+        && world.players[&owner].stance(enemy.owner_id) == DiplomaticStance::Enemy
+        && complete(enemy)
+        && !is_inside_garrison(enemy.garrisoned_in_id, enemy.mounted_on_wall_id)
+        && world.is_visible(owner, milli_to_tile(enemy.x), milli_to_tile(enemy.y))
+        && is_entity_visible(world, owner, enemy)
 }
 
 fn find_refuges(
@@ -390,6 +399,7 @@ fn find_refuges(
                     Refuge {
                         members: vec![id],
                         safe_since: None,
+                        gate: None,
                     },
                 ));
             }

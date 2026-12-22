@@ -407,7 +407,15 @@ impl World {
                 host.carrying_relic_id = None;
             }
         }
-        if !depleted && let Some(a) = &mut self.analytics {
+        // Cleanup removes every asset of an eliminated seat, including an
+        // untouched capital. Keep the death events and world identical, but
+        // do not turn that bookkeeping (or a wall upgrade) into casualties.
+        let cleanup = self.config.ruleset == Some(RulesetId::DesktopV1)
+            && (replacement || self.players.get(&e.owner_id).is_some_and(|p| p.defeated));
+        if !depleted
+            && !cleanup
+            && let Some(a) = &mut self.analytics
+        {
             a.record_loss(e.owner_id, kind);
         }
         if !depleted && !replacement && crate::economy::has_battlements(self.get_def_for_entity(&e))

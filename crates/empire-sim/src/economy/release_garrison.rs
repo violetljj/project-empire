@@ -18,6 +18,15 @@ pub fn release_selected_garrison(
     host_id: u32,
     selected: Option<&BTreeSet<u32>>,
 ) {
+    release_through(world, host_id, selected, |_, _, _| true);
+}
+
+pub(super) fn release_through(
+    world: &mut World,
+    host_id: u32,
+    selected: Option<&BTreeSet<u32>>,
+    safe: impl Fn(&World, &crate::engine::Entity, &Vec2i) -> bool,
+) {
     let Some(host) = world
         .entities
         .get(host_id)
@@ -85,6 +94,7 @@ pub fn release_selected_garrison(
                     .is_some_and(|hatch| clear_sweep(&world.nav, hatch, &p, profile)))
             .then_some(p)
             .filter(unoccupied)
+            .filter(|p| safe(world, unit, p))
         };
         let mut exit = if mobile {
             None

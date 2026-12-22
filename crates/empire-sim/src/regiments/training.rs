@@ -11,6 +11,9 @@ use empire_contracts::{
     map::MapEntityPlacement,
 };
 
+mod assistance;
+pub use assistance::{RefillBlock, ReinforcementHint};
+
 fn scale(cost: &ResourceBundle, count: i32) -> ResourceBundle {
     ResourceBundle {
         food: cost.food.saturating_mul(count),
@@ -224,6 +227,7 @@ pub(crate) fn spawn_tiles(
 }
 
 struct Recruits {
+    camp: u32,
     tiles: Vec<Vec2i>,
     cost: ResourceBundle,
     arms: i32,
@@ -265,15 +269,26 @@ pub(crate) fn refill_site(rules: &super::RegimentRules, site: &EntityDef, unit: 
                     .is_some_and(|p| p.trainable_ids.iter().any(|id| id == unit)))
 }
 impl Regiments {
-    fn recruit_plan(&self, w: &World, owner: i32, id: u32) -> Option<Recruits> {
+    fn recruit_plan(&self, w: &World, owner: i32, id: u32) -> Result<Recruits, RefillBlock> {
+        use RefillBlock as Block;
         let group = self
             .groups
             .get(&id)
-            .filter(|g| g.owner == owner && !g.refit_pending(w.tick))?;
-        let at = group.center(w)?;
+            .filter(|g| g.owner == owner)
+            .ok_or(Block::Unavailable)?;
+        if group.refit_pending(w.tick) {
+            return Err(Block::Refit);
+        }
+        let at = group.center(w).ok_or(Block::Unavailable)?;
         let missing = group.size - group.living(w).count() as i32;
-        let seat = w.players.get(&owner).filter(|p| !p.defeated)?;
-        let def = w.definition(owner, &group.def_id)?;
+        let seat = w
+            .players
+            .get(&owner)
+            .filter(|p| !p.defeated)
+            .ok_or(Block::Unavailable)?;
+        let def = w
+            .definition(owner, &group.def_id)
+            .ok_or(Block::Unavailable)?;
         let room = (seat.population_cap - seat.population).max(0);
         let cost = reinforce_price(def, self.rules.profile(group.archetype));
         let mut count = if def.population_cost > 0 {
@@ -281,9 +296,18 @@ impl Regiments {
         } else {
             missing
         };
+        if missing <= 0 {
+            return Err(Block::Unavailable);
+        }
+        if count <= 0 {
+            return Err(Block::Population);
+        }
         let arms = crate::mechanics::chain::unit_cost(w, owner, &group.def_id);
         if arms > 0 {
             count = count.min(crate::mechanics::chain::balance(w, owner) / arms);
+            if count <= 0 {
+                return Err(Block::Arms);
+            }
         }
         for (stock, unit_cost) in [
             (seat.resources.food, cost.food),
@@ -296,7 +320,7 @@ impl Regiments {
             }
         }
         if count <= 0 {
-            return None;
+            return Err(Block::Stock);
         }
         let mut animals = Vec::new();
         let mut animals_per_recruit = 0;
@@ -310,7 +334,7 @@ impl Regiments {
             );
             count = count.min((animals.len() / animals_per_recruit) as i32);
             if count == 0 {
-                return None;
+                return Err(Block::Livestock);
             }
         }
         let radius = i128::from(self.rules.reinforce_radius_milli).pow(2);
@@ -347,21 +371,24 @@ impl Regiments {
             if !tiles.is_empty() {
                 let cost = scale(&cost, tiles.len() as i32);
                 animals.truncate(tiles.len() * animals_per_recruit);
-                return crate::economy::contains(&seat.resources, &cost).then_some(Recruits {
-                    cost,
-                    arms: arms.saturating_mul(tiles.len() as i32),
-                    tiles,
-                    animals,
-                });
+                return crate::economy::contains(&seat.resources, &cost)
+                    .then_some(Recruits {
+                        camp,
+                        cost,
+                        arms: arms.saturating_mul(tiles.len() as i32),
+                        tiles,
+                        animals,
+                    })
+                    .ok_or(Block::Stock);
             }
         }
-        None
+        Err(Block::Camp)
     }
     pub fn reinforce_cost(&self, w: &World, owner: i32, id: u32) -> Option<ResourceBundle> {
-        self.recruit_plan(w, owner, id).map(|plan| plan.cost)
+        self.recruit_plan(w, owner, id).ok().map(|plan| plan.cost)
     }
     pub(super) fn reinforce(&mut self, w: &mut World, owner: i32, id: u32) -> bool {
-        let Some(plan) = self.recruit_plan(w, owner, id) else {
+        let Ok(plan) = self.recruit_plan(w, owner, id) else {
             return false;
         };
         let group = self.groups.get_mut(&id).expect("reinforcement group");

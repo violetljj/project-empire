@@ -109,7 +109,7 @@ fn safe_return(
 }
 
 // Project onto the open segment. The endpoints are checked separately above.
-fn crosses(start: &Vec2i, end: &Vec2i, enemy: &Vec2i, radius_sq: u128) -> bool {
+pub(super) fn crosses(start: &Vec2i, end: &Vec2i, enemy: &Vec2i, radius_sq: u128) -> bool {
     let dx = i128::from(end.x) - i128::from(start.x);
     let dy = i128::from(end.y) - i128::from(start.y);
     let x = i128::from(enemy.x) - i128::from(start.x);
@@ -160,7 +160,13 @@ pub(super) fn update_refuges(
         });
         if ring || danger(world, threats, player, &position, settings.release) {
             refuge.safe_since = None;
+            if ring || !watch.hits.is_empty() {
+                refuge.gate = None;
+            } else {
+                super::door::consider(world, *id, refuge, settings, threats);
+            }
         } else {
+            refuge.gate = None;
             let safe = *refuge.safe_since.get_or_insert(world.tick);
             if world.tick - safe >= settings.calm {
                 if settings.check_posts {

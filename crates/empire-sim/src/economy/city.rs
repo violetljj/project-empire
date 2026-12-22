@@ -468,6 +468,9 @@ pub(super) fn build(world: &mut World, workers: &mut Workers, command: &SimComma
             .resources,
         &cost,
     );
+    if let Some(analytics) = &mut world.analytics {
+        analytics.treasury_mut(owner).build(&cost);
+    }
     world
         .entities
         .get_mut(site)

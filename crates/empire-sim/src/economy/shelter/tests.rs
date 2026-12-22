@@ -1,3 +1,5 @@
+mod door_tests;
+
 use std::sync::Arc;
 
 use empire_contracts::generated::{
@@ -12,6 +14,10 @@ use crate::{
 };
 
 fn settlement() -> Engine {
+    facing(None)
+}
+
+fn facing(opponent: Option<&str>) -> Engine {
     let mut fixture: serde_json::Value =
         serde_json::from_str(include_str!("../fixtures/settlement.json")).unwrap();
     let mut config: MatchConfig = serde_json::from_value(fixture["config"].take()).unwrap();
@@ -22,6 +28,9 @@ fn settlement() -> Engine {
     config.map.placements.clear();
     config.map.player_starts.clear();
     let mut other = config.players[0].clone();
+    if let Some(opponent) = opponent {
+        other.civ_id = opponent.to_owned();
+    }
     other.player_id = 1;
     other.team = 1;
     config.players.push(other);
@@ -56,6 +65,7 @@ fn shelter(w: &mut World, host: u32, members: &[u32]) {
         Refuge {
             members: members.to_vec(),
             safe_since: None,
+            gate: None,
         },
     ));
     residents::after_shelter(w);

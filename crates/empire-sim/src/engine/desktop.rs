@@ -1,8 +1,32 @@
 use empire_contracts::generated::{RulesetId, SimCommand};
 
-use super::{AiStage, Engine};
+use crate::desktop_ai::{Persona, coordinator::Coordinator};
+
+use super::{AiStage, Engine, EngineError};
 
 impl Engine {
+    /// Replace the startup AI overrides, resetting omitted AI seats to Native.
+    /// Saves retain the coordinator; fixed-command replay never runs one.
+    pub fn set_desktop_ai_personas(
+        &mut self,
+        choices: &[(i32, Persona)],
+    ) -> Result<(), EngineError> {
+        if self.world.tick != 0 || self.desktop_ai.is_none() {
+            return Err(EngineError(
+                "AI personas require a live desktop game before the first tick".into(),
+            ));
+        }
+        self.desktop_ai = Some(Coordinator::with_personas(&self.world, choices)?);
+        Ok(())
+    }
+
+    /// Non-native startup choices in player ID order.
+    pub fn desktop_ai_personas(&self) -> Vec<(i32, Persona)> {
+        self.desktop_ai
+            .as_ref()
+            .map_or_else(Vec::new, Coordinator::personas)
+    }
+
     pub(super) fn desktop_commands(
         &mut self,
         external: &[SimCommand],

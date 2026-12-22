@@ -32,7 +32,7 @@ pub use gathering::{
     can_deliver_resource, can_gather_resource, compute_interact_reach, is_within_interact_reach,
 };
 pub use influence::InfluenceFrame;
-pub use market::{BASE_MARKET_PRICES, MarketFee, effective_market_prices, exchange_market};
+pub use market::{BASE_MARKET_PRICES, MarketFee, MarketFill, effective_market_prices, exchange_market};
 pub use production::{ProductionPayment, advance_production, hash_production_payment};
 pub(crate) use production_world::unit_available;
 pub use release_garrison::release_selected_garrison;
@@ -41,7 +41,7 @@ pub use season_world::seasonal_movement_pct;
 pub use seasons::{SeasonClock, SeasonTransition};
 pub use shelter::{ShelterWatch, hash_auto_shelter, note_shelter_hit};
 pub use system::EconomySystem;
-pub use trade::{is_trade_origin, is_trade_post, market_quotes};
+pub use trade::{MIN_ROUTE_SQUARED, PaidTrip, is_trade_origin, is_trade_post, market_quotes};
 pub use walls::{
     Battlement, BattlementUnit, assign_battlements, has_battlements, is_inside_garrison,
 };

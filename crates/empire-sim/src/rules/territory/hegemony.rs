@@ -10,8 +10,10 @@ use crate::{engine::World, math::StateHasher};
 use super::{Region, Territory, config::HegemonyThresholds, living, region_at};
 use crate::rules::diplomacy::sovereign;
 
+mod reading;
 #[cfg(test)]
 mod tests;
+pub use reading::{RaceReading, TradeBreak};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct HegemonyStatus {
@@ -40,6 +42,8 @@ pub(super) struct Hegemony {
 #[derive(Clone, serde::Deserialize, serde::Serialize)]
 struct Route {
     markets: (u32, u32),
+    #[serde(skip)]
+    moving_or_queued: bool,
     outbound: bool,
     visited: BTreeSet<usize>,
     last_leg: BTreeSet<usize>,
@@ -51,6 +55,7 @@ impl Route {
     fn new(markets: (u32, u32), outbound: bool) -> Self {
         Self {
             markets,
+            moving_or_queued: false,
             outbound,
             visited: BTreeSet::new(),
             last_leg: BTreeSet::new(),
@@ -89,6 +94,9 @@ struct SeatProgress {
     receding: bool,
     #[serde(default)]
     queue_ticks: u32,
+    /// Presentation history never influences counters, state hashes or saves.
+    #[serde(skip)]
+    reading: RaceReading,
 }
 
 // Two carts sharing a pair of districts cannot double the value of the road.
@@ -140,6 +148,61 @@ fn wealth(world: &World, viewer: i32) -> i32 {
         .into_iter()
         .map(|amount| amount.max(0))
         .fold(0_i32, i32::saturating_add)
+}
+
+/// Shared flag count for the tick and a save opened while paused. The HUD
+/// receives only its own comparison, never an opponent's score or positions.
+struct Claims {
+    controlled: BTreeMap<i32, i64>,
+    required: Option<i64>,
+    leadership: Option<i32>,
+}
+
+impl Claims {
+    fn tally(
+        world: &World,
+        regions: &[Region],
+        thresholds: Option<&HegemonyThresholds>,
+        occupied_permille: i32,
+    ) -> Self {
+        let leadership = thresholds.and_then(|t| t.diplomatic_lead_decay);
+        let required = thresholds
+            .and_then(|t| t.min_region_permille)
+            .map(|target| regions.len() as i64 * i64::from(target));
+        let mut controlled = BTreeMap::<i32, i64>::new();
+        for region in regions {
+            if let Some(seat) = region.controller {
+                *controlled.entry(sovereign(world, seat)).or_default() +=
+                    i64::from(region.control_value(occupied_permille));
+            }
+        }
+        Self {
+            controlled,
+            required,
+            leadership,
+        }
+    }
+
+    fn compare(&self, world: &World, seat: i32, team: i32) -> (i64, i64, bool) {
+        let credit = self.controlled.get(&seat).copied().unwrap_or(0);
+        let rival = self
+            .leadership
+            .and_then(|_| {
+                self.controlled
+                    .iter()
+                    .filter(|(id, _)| {
+                        world
+                            .players
+                            .get(id)
+                            .is_some_and(|p| !p.defeated && p.team != team)
+                    })
+                    .map(|(_, &value)| value)
+                    .max()
+            })
+            .unwrap_or_default();
+        let qualified = self.required.is_some_and(|min| credit >= min);
+        (credit, rival, qualified)
+    }
 }
 
 impl Hegemony {
@@ -197,6 +260,7 @@ impl Hegemony {
                 .filter(|route| route.markets == markets)
                 .unwrap_or_else(|| Route::new(markets, outbound));
             let working = route.sample(outbound, at, [home, remote], (cart.x, cart.y));
+            route.moving_or_queued = working || !cart.waypoints.is_empty();
             let realm = sovereign(world, cart.owner_id);
             // An assigned trade command alone cannot keep the clock running:
             // pathfinding can leave a Trading cart stationary before its next exchange.
@@ -234,17 +298,8 @@ impl Hegemony {
         let guarded_routes = self.guarded_routes(world, regions, occupied_permille);
         let thresholds = thresholds.filter(|_| world.allows_hegemony());
         let economic = thresholds.and_then(|t| t.economy.as_ref());
-        let leadership = thresholds.and_then(|t| t.diplomatic_lead_decay);
-        let required = thresholds
-            .and_then(|t| t.min_region_permille)
-            .map(|target| regions.len() as i64 * i64::from(target));
-        let mut controlled = BTreeMap::<i32, i64>::new();
-        for region in regions {
-            if let Some(seat) = region.controller {
-                *controlled.entry(sovereign(world, seat)).or_default() +=
-                    i64::from(region.control_value(occupied_permille));
-            }
-        }
+        let claims = Claims::tally(world, regions, thresholds, occupied_permille);
+        let leadership = claims.leadership;
         // Simultaneous finishes resolve in seat order, then economy before diplomacy.
         let mut winner = None;
         for (&seat, player) in &world.players {
@@ -259,6 +314,8 @@ impl Hegemony {
                 staffed += i64::from(credit.staffed);
             }
             progress.guarded_routes = (working / 1000) as i32;
+            progress.reading.route_state =
+                economic.and_then(|goal| reading::route_credit(goal, working, staffed));
             // A one-tick stop at a busy delivery apron must not erase minutes
             // of trade. Freeze (never award) up to one second of traffic.
             // Losing stock, a guard, a cart or the route itself is not traffic.
@@ -266,6 +323,7 @@ impl Hegemony {
                 staffed / 1000 >= i64::from(e.min_guarded_trade_routes)
                     && wealth(world, seat) >= e.min_wealth
             });
+            let before = progress.economic_ticks;
             if let Some(goal) = supplied
                 && progress.guarded_routes >= goal.min_guarded_trade_routes
             {
@@ -280,22 +338,22 @@ impl Hegemony {
                 progress.queue_ticks = 0;
                 progress.economic_ticks = 0;
             }
-            let credit = controlled.get(&seat).copied().unwrap_or(0);
-            let rival = leadership
-                .and_then(|_| {
-                    controlled
-                        .iter()
-                        .filter(|(id, _)| {
-                            world
-                                .players
-                                .get(id)
-                                .is_some_and(|p| !p.defeated && p.team != player.team)
-                        })
-                        .map(|(_, &value)| value)
-                        .max()
-                })
-                .unwrap_or_default();
-            let qualified = required.is_some_and(|min| credit >= min);
+            if before > 0
+                && progress.economic_ticks == 0
+                && let Some(goal) = economic
+            {
+                progress.reading.interruption = Some(reading::interruption(
+                    world,
+                    seat,
+                    &self.routes,
+                    goal,
+                    staffed,
+                    before,
+                ));
+            }
+            progress.reading.queue_ticks = progress.queue_ticks;
+            let (credit, rival, qualified) = claims.compare(world, seat, player.team);
+            progress.reading.lead = reading::standing(qualified, leadership, credit, rival);
             let hold = thresholds.and_then(|t| t.diplomatic_hold_ticks);
             // Points belong to a sovereign, never to a coalition of independent allies.
             // A short recapture buys time without deleting a long campaign. Losing all
@@ -351,17 +409,23 @@ impl Region {
     }
 }
 
+impl Hegemony {
+    pub(super) fn has_working_route(&self, seat: i32) -> bool {
+        self.seats.get(&seat).is_some_and(|p| p.guarded_routes > 0)
+    }
+}
 impl Territory {
     /// Only a cart's completed leg establishes a route. Never derive a
     /// player's supply line from an enemy's or even an ally's carts.
     pub(super) fn trade_stops(&self, world: &World, viewer: i32) -> BTreeSet<usize> {
         if viewer < 0
-            || self
-                .config
-                .hegemony
-                .as_ref()
-                .and_then(|h| h.economy.as_ref())
-                .is_none()
+            || (self.trial.is_none()
+                && self
+                    .config
+                    .hegemony
+                    .as_ref()
+                    .and_then(|h| h.economy.as_ref())
+                    .is_none())
         {
             return BTreeSet::new();
         }

@@ -68,11 +68,13 @@ fn council_forecast_rounds_up_and_never_rewards_a_tie() {
         assert_eq!(c.step(), None);
         c.engine.world_mut().tick += 1;
         assert_eq!((c.held(0), c.left(0)), (held, Some(eta)));
+        assert_eq!(c.race.seats[&0].reading.lead, "ahead");
     }
     c.regions[3].controller = Some(1);
     c.regions[3].owner = Some(1);
     assert_eq!(c.step(), None);
     assert_eq!((c.held(0), c.left(0)), (4, None));
+    assert_eq!(c.race.seats[&0].reading.lead, "tied");
     c.regions[3].controller = None;
     assert_eq!(c.step(), None);
     assert_eq!(c.left(0), Some(1));
@@ -100,6 +102,7 @@ fn equal_three_flags_do_not_start_a_race_and_a_recapture_can_save_match_point() 
     c.regions[6].controller = Some(1);
     assert_eq!(c.step(), None);
     assert_eq!((c.left(0), c.held(0), c.left(1)), (None, 2, Some(5)));
+    assert_eq!(c.race.seats[&0].reading.lead, "behind");
     c.regions[6].controller = Some(0);
     for _ in 0..3 {
         assert_eq!(c.step(), None);

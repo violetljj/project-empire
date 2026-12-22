@@ -1,5 +1,5 @@
 use super::{Entity, EntityStore};
-use empire_contracts::generated::{EntityActionState, EntityDef, EntityKind};
+use empire_contracts::generated::{EntityActionState, EntityDef, EntityKind, ResourceType};
 
 /// Derived from content and ownership, never from timers or other per-tick state.
 /// Modifiers change numbers but not kinds, tags or the presence of locomotion.
@@ -15,6 +15,7 @@ pub(crate) enum Roster {
     Wildlife,
     Auras,
     Actors,
+    OreDeposits,
     Sight,
 }
 
@@ -60,6 +61,16 @@ impl Rosters {
             (Sites, tagged("sacred_site")),
             (VictoryObjects, tagged("relic") || tagged("wonder")),
             (Waystations, station),
+            // Index only the stable resource type. Current extraction rate
+            // and unmined stock can change without a roster rebuild.
+            (
+                OreDeposits,
+                owner == -1
+                    && def.kind == EntityKind::Resource
+                    && def.resource_node.as_ref().is_some_and(|node| {
+                        matches!(node.resource_type, ResourceType::Gold | ResourceType::Stone)
+                    }),
+            ),
             (
                 Wildlife,
                 tagged("herdable")
