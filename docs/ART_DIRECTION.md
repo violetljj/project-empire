@@ -109,7 +109,9 @@
 * **衣摆晚于腰带。** 支撑脚承重时先屈膝，再舒展；腰带下方的外缘跟随步相、急转和收势，靠近腰带处衰减。表现布料惯性，不做整身抖动，不把队色当布料标记。出手前后有蓄力和卸力，[回到守势](../crates/empire-render/src/actors/motion/release.rs)不能提前触发下一击。这些是[实时形变](../crates/empire-render/src/vat/body.wesl)，不是布料碰撞模拟。
 * **骑手坐在鞍上。** [按骨骼区分](../crates/empire-render/src/vat/saddle.rs)腰背、头颈、鞍布和尾梢，马蹄与镫脚沿用原片段。按平滑后的地速换步，提速和降速用不同门槛，切换保持蹄步相位。冲锋、受阻回弹和倒地不受换步干扰。读取当前鞍位和同一循环前两帧的差，腰背吸收起伏，头颈反向稳定。复验按同一组折返指令对照骑士、弓骑和驼骑，检查急停、暂停与恢复；在浅滩冲锋镜头复核骑枪和队旗的剪影。
 * **分清肩、肘、手的职责。** 挥剑由肩背领起，手腕收回时不再加速。行军从[骨骼权重](../crates/empire-render/src/vat/stride.rs)找肘位，用[握持帧](../crates/empire-render/src/vat/pose.wesl)校正位置；武器和手指跟前臂一起转。近景看抬臂时肩衣是否穿透、盔沿是否挡眼，再回常用视距看阵营色。命中扬尘不能遮住握柄。
+* **握紧和松手要看得出区别。** [拇指与指腹](../crates/empire-render/src/vat/grasp.rs)从两侧向握柄合拢，已闭合的手套保留握孔。步弓手待机时放松拉弦手，离弦、掷出后减力。检查掌根到指尖的连续轮廓，不能靠缩小整只手消除穿插。
 * **重心先动，装备后到。** 剑盾兵前倾护身，长兵器稳杆，持弓时减小持弓臂摆幅，居民步幅短、空手一侧更松。急转时缩步屈膝、以支撑脚为轴，肩线和装备依次跟上。急停接出招时延续身体惯性，但不延迟指令、命中或选中圈。入口：[转身与落脚](../crates/empire-render/src/actors/motion/momentum.rs) · [过渡姿势](../crates/empire-render/src/vat/response.rs)。
+* **贴身让肩，落脚看坡。** [多人交锋](../crates/empire-render/src/regiments/kinetics/crowd.rs)只根据同一高度附近的可见身体收势，保留单挑前伸量，不改脚下站位或命中。[坡面取样](../crates/empire-render/src/actors/motion/footing.rs)分前后左右，桥上取桥面。检查上坡、下坡和折返时的鞋底、蹄底与倒地撑手，抬起的一侧不能被吸回地面。
 * **验收看连续帧。** 固定侧向镜头，分别让剑盾兵折返、居民从市镇走到空地，检查起步、转向、停步和暂停恢复。另在常用俯视镜头复核队形。居民制下，工作动作看岗位派工，不能把右键资源点的指令回显当成已经开工。入口：[播放状态](../crates/empire-render/src/actors/motion.rs) · [腿部解算](../crates/empire-render/src/vat/stride.rs) · [着色器](../crates/empire-render/src/vat/pose.wesl)。
 
 ### 8.3 活人、旗权与接战

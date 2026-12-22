@@ -2,6 +2,7 @@
 //! clocks: the visible weapon's own wind-up, and a witnessed loss of HP.
 //! Neither supplies a target for the other.
 
+mod crowd;
 mod duel;
 mod spacing;
 
@@ -188,6 +189,7 @@ struct Company {
     units: EntityHashMap<Balance>,
     groups: HashMap<i32, (RegimentState, RegimentArchetype)>,
     floor: duel::Floor,
+    crowd: crowd::Crowd,
     posed: EntityHashSet,
     expired: EntityHashSet,
     last: Option<(i32, bool, u32, f32)>,
@@ -250,6 +252,8 @@ fn perform(
             now,
             reports.reloaded || field.is_changed() || host.is_added(),
         );
+        state.crowd.clear();
+        let engaged = view.entities.iter().any(|unit| unit.activity == Action::Attack);
         state.groups.clear();
         state.groups.extend(
             player
@@ -312,6 +316,9 @@ fn perform(
                 && balance.drive == Vec3::ZERO
                 && now - balance.hit >= 0.35
             {
+                if engaged && let Ok(base) = roots.get(root) {
+                    state.crowd.add(base, mark.radius > 0.34, None);
+                }
                 continue;
             }
             let Some((tag, material)) = children.into_iter().find_map(|&id| {
@@ -332,6 +339,7 @@ fn perform(
             } else if balance.recoil != Some(tag) {
                 balance.recoil = None;
             }
+            let mut melee = false;
             let mut contact = None;
             let mut committed = 0.;
             let drive = if balance.recoil.is_some() {
@@ -357,6 +365,7 @@ fn perform(
                                 .iter()
                                 .any(|w| w.projectile_speed_milli_per_tick > 0)
                         });
+                melee = !ranged;
                 let clip = params.clips[(tag & 7) as usize];
                 let t = progress(tag, clip, clock, wrap.as_secs_f32());
                 committed = commitment(t);
@@ -416,6 +425,12 @@ fn perform(
                     contact,
                 );
             } else {
+                if engaged && let Ok(base) = roots.get(root) {
+                    state.crowd.add(base, mounted, melee.then_some(duel::Pose { root, drive, committed }));
+                    if melee {
+                        continue;
+                    }
+                }
                 place(
                     root,
                     children,
@@ -424,14 +439,12 @@ fn perform(
                 );
             }
         }
-        for duel::Pose {
-            root,
-            drive,
-            committed,
-        } in state
-            .floor
-            .arrange(view.tick, |id| roots.get(id).ok().copied())
-        {
+        for pose in state.floor.arrange(view.tick, |id| roots.get(id).ok().copied()) {
+            if let Ok(base) = roots.get(pose.root) {
+                state.crowd.add(base, false, Some(pose));
+            }
+        }
+        for duel::Pose { root, drive, committed } in state.crowd.resolve() {
             let Ok((_, mark, _, children)) = actors.get(root) else {
                 continue;
             };

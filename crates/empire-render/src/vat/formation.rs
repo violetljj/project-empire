@@ -28,10 +28,11 @@ struct Source {
     near: Handle<Mesh>,
     offset: u32,
     gait: Vec<[u8; 4]>,
+    flex: Vec<u8>,
 }
 
 impl Formation {
-    /// Keep only a handle to the original source plus four bytes per vertex
+    /// Keep only a handle to the original source plus five bytes per vertex
     /// until a distant low-quality view actually needs the lighter mesh.
     pub(crate) fn register(
         &mut self,
@@ -67,7 +68,9 @@ impl Formation {
         if !vat.contains_attribute(Mesh::ATTRIBUTE_COLOR) {
             return;
         }
+        let Some(VertexAttributeValues::Uint32(ids)) = vat.attribute(super::ATTRIBUTE_VAT_ID) else { return };
         self.waiting.push(Source {
+            flex: ids.iter().map(|id| (id >> 24) as u8).collect(),
             name: name.to_owned(),
             original: part.mesh.clone(),
             near: near.clone(),
@@ -98,6 +101,11 @@ impl Formation {
         };
         let before = mesh.indices().map_or(0, |i| i.len() / 3);
         let after = reduced.len() / 3;
+        if let Some(VertexAttributeValues::Uint32(ids)) = far.attribute_mut(super::ATTRIBUTE_VAT_ID) {
+            for (id, code) in ids.iter_mut().zip(source.flex) {
+                *id |= (code as u32) << 24;
+            }
+        }
         far.insert_indices(reduced);
         far.insert_attribute(stride::MASK, VertexAttributeValues::Uint8x4(source.gait));
         self.warm = Some((source.near, meshes.add(far)));

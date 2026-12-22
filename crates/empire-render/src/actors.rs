@@ -189,6 +189,7 @@ pub(super) struct Actor {
     momentum: motion::Momentum,
     release: motion::Release,
     ride: motion::Ride,
+    footing: motion::Footing,
 }
 
 impl Actor {
@@ -647,6 +648,9 @@ fn sync_actors(
             let Some((KindState::Ready(kind), grazer)) = kind else { continue };
             let state = e.regiment_id.and_then(|id| actors.epoch.regiments.get(&id).copied());
             let mut parts = motion::Parts { children, tags: &mut tags };
+            if let Some(rig) = rig {
+                actor.footing.fit(&field.document, &transform, rig.bake.params.waist > 0.5, field.is_changed());
+            }
             actor.animate(&motion, e, kind, grazer, state, distance, &mut parts);
             if let Some((load, bundle)) = actor.load
                 && let Ok(mut pose) = bundles.get_mut(bundle)

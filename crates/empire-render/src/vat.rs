@@ -18,6 +18,7 @@ use bevy::render::render_resource::{AsBindGroup, RenderPipelineDescriptor, Shade
 use bevy::shader::{ShaderRef, load_shader_library};
 
 mod clock;
+mod grasp;
 pub(crate) mod formation;
 mod playback;
 mod response;
@@ -455,7 +456,7 @@ pub fn build_unit_kind(
     for (slot, colour) in params.teams.iter_mut().zip(team_colours) {
         *slot = colour.to_linear().to_vec4();
     }
-    let extension = VatExtension {
+    let mut extension = VatExtension {
         params, positions: textures.0, normals: textures.1,
         stride: stride::Stride::new(style, elbows), reactions: response::BUFFER, tip_set, behind: false,
     };
@@ -472,6 +473,12 @@ pub fn build_unit_kind(
         let team_mask = atlas.is_some() && id == atlas && source.attribute(Mesh::ATTRIBUTE_COLOR).is_some();
         let Some(mut vat) = vat_mesh(source, offset, team_mask) else { return Err(Box::new(bake)) };
         if let Some(masks) = rig.take() {
+            if let Some(skin) = gltf.skins.first().and_then(|h| skins.get(h))
+                && let Some(pads) = grasp::fit(source, gltf, skin, offset, &mut vat)
+            {
+                extension.stride.pads = pads;
+                extension.stride.draw_hand = u32::from(bake.strike == 10 && params.waist < 0.5);
+            }
             vat.insert_attribute(stride::MASK, VertexAttributeValues::Uint8x4(masks));
         }
         let material = match id {

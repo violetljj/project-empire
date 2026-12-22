@@ -1,4 +1,4 @@
-import package::vat::body::{Pose, pivot_pose, effort, hem, follow, ride, rotate_yz, legs, striking, travelling, collapse};
+import package::vat::body::{Pose, pivot_pose, effort, hem, follow, ride, rotate_yz, legs, striking, travelling, collapse, pinch};
 
 // Colour, depth, motion vectors and shadows share a clock and one reaction
 // buffer. Ordinary tags have no extra lookup; the materials remain static.
@@ -36,7 +36,9 @@ struct Stride {
     braking: array<Step, 32>,
     carry: vec4<f32>,
     guard: f32,
+    draw_hand: u32,
     elbows: vec2<f32>,
+    pads: array<vec4<u32>, 2>,
 }
 
 struct Response {
@@ -47,6 +49,7 @@ struct Response {
     sink: f32,
     brace: f32,
     offset: vec2<f32>,
+    grade: vec4<f32>,
 }
 
 struct Pair {
@@ -156,6 +159,53 @@ fn idle_pose(pose: Pose, v: Vertex, phase: f32) -> Pose {
     return pivot_pose(looking, vec3<f32>(0.12, 0.46, 0.0), bend * arm);
 }
 
+fn pad_at(id: u32, frame: u32, w: f32) -> vec3<f32> {
+    let a = position_at(id, frame);
+    if w == 0.0 { return a; }
+    return mix(a, position_at(id, frame + 1u), w);
+}
+
+fn grasp(pose: Pose, packed: u32, frame: u32, w: f32, phase: f32, action: u32) -> Pose {
+    let code = packed >> 24u;
+    if code == 0u { return pose; }
+    let side = code >> 7u;
+    let thumb = (code & 64u) != 0u;
+    let ids = stride.pads[side];
+    let root = pad_at(select(ids.x, ids.z, thumb), frame, w);
+    let tip = pad_at(select(ids.y, ids.w, thumb), frame, w);
+    let other = pad_at(select(ids.w, ids.y, thumb), frame, w);
+    let flex = f32(code & 63u) / 63.0;
+    // The draw hand has nothing to clasp at rest. Let the fingers hang
+    // along the palm rather than reaching sideways for the absent string.
+    // The clip crossfade brings them back to the nock before the draw.
+    if stride.draw_hand != 0u && side == 0u && (action == 0u || action == 3u) {
+        if thumb { return pose; }
+        let palm = root - pad_at(ids.z, frame, w);
+        let finger = tip - root;
+        let scale = length(palm) * length(finger);
+        if scale < 0.00002 { return pose; }
+        let angle = cross(finger, palm) / scale;
+        let hang = pivot_pose(pose, root, angle * (0.88 * smoothstep(0.0, 0.46, flex)));
+        let direction = finger + 1.5 * palm;
+        let line = direction / max(length(direction), 0.001);
+        let delta = hang.position - root;
+        var relaxed = hang;
+        relaxed.position -= 0.19 * flex * (delta - line * dot(delta, line));
+        return relaxed;
+    }
+    var tension = 0.65;
+    if striking(action) || action == 2u || action == 6u {
+        tension += 0.34 * min(1.0, abs(effort(phase, action)));
+        // A released string or javelin cannot stay clenched in the fist.
+        if side == 0u && (action == 10u || action == 13u) {
+            tension *= 1.0 - smoothstep(0.49, 0.57, phase) + smoothstep(0.77, 1.0, phase);
+        }
+    } else if action == 9u {
+        tension *= 1.0 - smoothstep(0.05, 0.63, phase);
+    }
+    return pinch(pose, root, tip, other, tension * flex, thumb);
+}
+
 fn stride_pose(v: Vertex, phase: f32, brace: f32) -> Pose {
     let at = phase * 32.0;
     let i = u32(at) & 31u;
@@ -196,7 +246,7 @@ fn stride_pose(v: Vertex, phase: f32, brace: f32) -> Pose {
     let guarding = stride.guard > 0.0 && vat.idle_clip < vat.clip_count;
     let clip = vat.clips[select(vat.gait, vat.idle_clip, guarding)];
     let frame = u32(clip.x + floor(clip.y * 0.25));
-    let ref_pose = read_frame(v.vat_id, frame);
+    let ref_pose = grasp(read_frame(v.vat_id & 0xffffffu, frame), v.vat_id, frame, 0.0, phase, 3u);
     let belt = position_at(u32(vat.belt.w), frame);
     let hip = vec3<f32>(weight.y, 0.34 + weight.x, -0.015);
     let registered = ref_pose.position - belt + vat.belt.xyz;
@@ -253,7 +303,7 @@ fn clip_pose(vertex: Vertex, index: u32, phase: f32, brace: f32) -> Pose {
         let loose = 1.0 - 0.63 * brace;
         return dressed(stride_body, vertex, (0.73 + 0.30 * sin(2.0 * cycle - 0.8)) * loose, 0.82 * sin(cycle - 1.1) * loose);
     }
-    let id = vertex.vat_id;
+    let id = vertex.vat_id & 0xffffffu;
     let clip = vat.clips[index];
     let action = action_of(index);
     var sample_t = phase;
@@ -277,6 +327,7 @@ fn clip_pose(vertex: Vertex, index: u32, phase: f32, brace: f32) -> Pose {
         let arc = pose.position + w * (1.0 - w) * mix(lead, -trail, w);
         pose.position = clamp(arc, min(a.position, b.position), max(a.position, b.position));
     }
+    pose = grasp(pose, vertex.vat_id, frame, w, phase, action);
     // A fallen character no longer breathes, braces or drives equipment.
     if action == 9u { return pose; }
     if vat.waist > 0.5 {
@@ -401,6 +452,25 @@ fn blend_pose(vertex: Vertex, tag: u32, wall: f32, rewind: f32, brace: f32) -> P
     return mix_pose(source, pose, smoothstep(0.0, 1.0, t));
 }
 
+// Read the surface at the animated contact, not at the hip. Keep the
+// authored clearance on the swing; release the correction by the pelvis.
+// The same rule handles hands going to ground and the four moving hooves.
+fn support(p: Pose, grade: vec4<f32>, fallen: bool) -> Pose {
+    if all(grade == vec4<f32>(0.0)) { return p; }
+    let mount = vat.waist > 0.5;
+    let top = select(0.33, 0.62, mount);
+    let weight = 1.0 - smoothstep(0.086, top, p.position.y);
+    if weight == 0.0 { return p; }
+    let slope = select(grade.yw, grade.xz, p.position.xz >= vec2<f32>(0.0));
+    let limit = select(0.108, 0.22, mount || fallen);
+    let lift = clamp(dot(slope, p.position.xz), -limit, limit);
+    var supported = p;
+    supported.position.y += lift * weight;
+    let n = p.normal;
+    supported.normal = normalize(n - vec3<f32>(slope.x, 0.0, slope.y) * n.y * weight);
+    return supported;
+}
+
 fn sample_pose(vertex: Vertex, tag: u32, wall: f32, rewind: f32) -> Pose {
     if (tag >> 28u) != 11u {
         return blend_pose(vertex, tag, wall, rewind, 0.0);
@@ -412,6 +482,8 @@ fn sample_pose(vertex: Vertex, tag: u32, wall: f32, rewind: f32) -> Pose {
     // Only wall-clock clips need to step back in time.
     let dt = select(rewind, 0.0, vat.playback.x > 0.5);
     var pose = blend_pose(vertex, motion.tag, wall - dt, 0.0, motion.brace);
+    let fallen = action_of(motion.tag & 7u) == 9u;
+    if vat.waist > 0.5 || fallen { return support(pose, motion.grade, fallen); }
     let head = vertex.gait_mask.w == 255u;
     let arm = select((f32(vertex.gait_mask.w) - 127.0) / 127.0, 0.0, head);
     let upper = max(abs(arm), smoothstep(0.28, 0.51, vertex.position.y));
@@ -440,7 +512,7 @@ fn sample_pose(vertex: Vertex, tag: u32, wall: f32, rewind: f32) -> Pose {
         pose = dressed(pose, vertex, -2.2 * motion.pitch, 2.7 * motion.shoulder);
     }
     pose.position += vec3<f32>(motion.offset.x, 0.0, motion.offset.y);
-    return pose;
+    return support(pose, motion.grade, false);
 }
 
 @if(VERTEX_TANGENTS)

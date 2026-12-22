@@ -4,6 +4,8 @@ use super::{
     facing, hash01, vat,
 };
 use bevy::{mesh::MeshTag, prelude::*};
+mod footing;
+pub(super) use footing::Footing;
 mod momentum;
 mod release;
 mod ride;
@@ -135,7 +137,12 @@ impl Actor {
         distance: f32,
         parts: &mut Parts,
     ) {
+        let mut response = self.momentum.output;
+        response.grade = self.footing.grade;
         if frame.paused {
+            if self.footing.changed {
+                parts.update(response, Clone::clone);
+            }
             return;
         }
         let (clock, now_s) = (frame.clock, frame.now_s);
@@ -181,7 +188,7 @@ impl Actor {
             self.clip = clip;
             self.start = start;
             self.pending = None;
-            parts.update(self.momentum.output, |tag| {
+            parts.update(response, |tag| {
                 vat::vat_tag(clip, ((tag.value >> 3) & 7) as usize, start)
             });
             self.momentum.reset = false;
@@ -221,9 +228,9 @@ impl Actor {
             self.feet
                 .advance(distance, kind.figure_scale * kind.style.travel, frame.dt);
         }
-        if change || walking || self.momentum.active() || self.momentum.reset {
+        if change || walking || self.footing.changed || self.momentum.active() || self.momentum.reset {
             let age = (clock - self.start).rem_euclid(frame.wrap);
-            parts.update(self.momentum.output, |tag| {
+            parts.update(response, |tag| {
                 let updated = change
                     .then(|| vat::retag(tag, &kind.bake, clip, self.start, clock, frame.wrap));
                 let tag = updated.as_ref().unwrap_or(tag);

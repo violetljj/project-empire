@@ -124,7 +124,9 @@ pub struct Stride {
     braking: [Step; SAMPLES],
     carry: Vec4,
     guard: f32,
+    pub(super) draw_hand: u32,
     elbows: Vec2,
+    pub(super) pads: [UVec4; 2],
 }
 
 // Sagittal plane coordinates (height, forward) of the common Human base rig.
@@ -214,7 +216,9 @@ impl Stride {
             braking: std::array::from_fn(|i| step(i as f32 / SAMPLES as f32, style, true)),
             carry: style.carry,
             guard: style.guard,
+            draw_hand: 0,
             elbows,
+            pads: [UVec4::ZERO; 2],
         }
     }
 }
@@ -296,7 +300,9 @@ impl Rig {
                 "Fore" | "Hand" | "Palm" | "Fingers" | "Thumb" => {
                     Group::Forearm(if side == "L" { 1. } else { -1. })
                 }
-                "WorkTool" | "Javelin" => Group::Forearm(-1.),
+                "WorkTool" | "Javelin" | "DisplayStock" | "DisplayBolt" | "Prod" | "Cord" => {
+                    Group::Forearm(-1.)
+                }
                 "LowerLimb" | "UpperLimb" | "LowerString" | "UpperString" | "NockedArrow" => {
                     Group::Forearm(1.)
                 }

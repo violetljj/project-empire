@@ -177,3 +177,26 @@ fn rotate_yz(p: vec2<f32>, r: vec2<f32>) -> vec2<f32> {
 fn legs(mask: vec3<u32>) -> vec3<f32> {
     return select(vec3<f32>(mask) / 255.0, vec3<f32>(0.0), all(mask.xy == vec2<u32>(255u)));
 }
+
+// Rotate fingers about their own proximal pad. Thumb and fingers meet
+// from opposite sides without shrinking the finger cross sections.
+fn pinch(pose: Pose, origin: vec3<f32>, tip: vec3<f32>, pad: vec3<f32>,
+         pressure: f32, thumb: bool) -> Pose {
+    let shaft = tip - origin;
+    let gap = pad - tip;
+    let sep = length(gap);
+    let axis = cross(shaft, gap);
+    let span = length(axis);
+    if span < 0.000002 || sep < 0.012 { return pose; }
+    let n = axis / span;
+    // Leave the diameter of a haft between the pads. A closed gauntlet
+    // or a hand already against its grip must not curl through the hilt.
+    let room = min(1.0, (sep - 0.012) / max(length(shaft), 0.008));
+    let turn = select(0.52, 0.29, thumb) * room * pressure;
+    let sine = sin(turn);
+    let rim = 1.0 - cos(turn);
+    let p = pose.position - origin;
+    let v = pose.normal;
+    return Pose(pose.position + sine * cross(n, p) + rim * cross(n, cross(n, p)),
+                v + sine * cross(n, v) + rim * cross(n, cross(n, v)));
+}
