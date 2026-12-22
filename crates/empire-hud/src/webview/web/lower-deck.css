@@ -8,6 +8,28 @@
     column-gap: 18px; align-items: end; color: var(--ink);
   }
   & .sel-detail-col { display: contents; }
+  /* Wild subjects use the same baseline as a citizen's portrait. The
+     right column holds only available supplies or field information. */
+  &:has(> #sel-inspector:is([data-kind="resource"], [data-kind="gaia"])) {
+    height: 174px; width: 288px;
+    & .selection-heading { justify-content: flex-start; gap: 15px; }
+    & #sel-sub { font-size: var(--fs-md); }
+  }
+  & #sel-inspector:is([data-kind="resource"], [data-kind="gaia"]) {
+    grid-template-columns: 82px minmax(0, 1fr);
+    & .sel-portrait-frame > .hud-svg { max-height: 78px; }
+  }
+  & .node-stock {
+    grid-area: 1 / 2; display: grid; gap: 5px; width: 166px; max-width: 100%; min-width: 0;
+    align-self: center; padding-top: 10px;
+    font-size: var(--fs-md); color: var(--muted); font-weight: 550; line-height: 1.25;
+    font-variant-numeric: tabular-nums;
+    & span { display: flex; gap: 16px; align-items: baseline; justify-content: space-between; }
+    & b { font-size: 22px; color: var(--ink); font-weight: 650; }
+    & .node-place { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+    & small { font-size: var(--fs-sm); font-weight: 550; }
+    & strong { font-size: 14px; font-weight: 600; color: var(--gold); }
+  }
   & .sel-portrait-frame {
     grid-area: 1 / 1; min-height: 0; align-self: stretch;
     display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr); place-items: end center;
@@ -50,6 +72,11 @@
   & [data-stat]:focus-visible { outline: none; }
   & .stat-chip .hud-svg { grid-row: 2; width: 24px; height: 24px; }
   & .stat-chip > span:last-child { grid-row: 3; }
+  /* Distinguish two armour channels from a current/max health fraction. */
+  & .stat-chip[data-stat="shield"] { flex: 0 0 auto; min-width: 62px; }
+  & .stat-chip[data-stat="shield"] span small {
+    margin-right: 2px; font: 500 var(--fs-sm)/1 var(--font-sans); color: var(--muted);
+  }
   & .stat-label { grid-row: 1; color: var(--muted); opacity: 0; font-weight: 500; }
   &:is(:hover, :focus-within) .stat-label { opacity: 1; }
   & [data-stat]:is([aria-describedby="deck-note"], :focus-visible) {
@@ -62,6 +89,7 @@
   &:has([data-stat][aria-describedby="deck-note"]):not(:has(.camp-progress)) #deck-note {
     inset: 38px 0 auto 122px; height: 43px; justify-content: center;
     flex-direction: column; align-items: center; line-height: 1.3; gap: 1px;
+    @media (max-width: 1160px), (max-height: 660px) { line-height: 1.08; }
   }
   & #deck-note strong { font-family: var(--font-number); font-variant-numeric: tabular-nums; }
   & .sel-unit-order {
@@ -81,8 +109,8 @@
 
   /* The blueprint's progress and the structure's health are distinct.
      The full-width last row belongs to workplace and household controls. */
-  & #sel-inspector:not([data-kind="unit"]) { grid-template-columns: 112px minmax(0, 1fr); }
-  & #sel-inspector:not([data-kind="unit"]) .sel-portrait-frame > .hud-svg { max-height: 105px; }
+  & #sel-inspector[data-kind="building"] { grid-template-columns: 112px minmax(0, 1fr); }
+  & #sel-inspector[data-kind="building"] .sel-portrait-frame > .hud-svg { max-height: 105px; }
   & .camp-progress {
     grid-area: 1 / 2; display: grid; grid-template-columns: 1fr auto;
     align-items: baseline; gap: 7px; color: var(--muted);

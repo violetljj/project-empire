@@ -1,7 +1,7 @@
 /* The advisor reads like a margin note, not a disabled notification. */
 #advisor-guide {
   position: absolute; left: var(--gutter); top: 76px; max-width: 332px;
-  z-index: 13; isolation: isolate; text-shadow: var(--sheet-shadow);
+  z-index: 13; isolation: isolate; text-shadow: var(--shadow-text);
 }
 #advisor-guide:has(#advisor-detail:not([hidden]))::before {
   content: ""; position: absolute; z-index: -1; pointer-events: none;
@@ -10,15 +10,19 @@
     rgb(from var(--sheet-wash) r g b / .69) 60%, rgb(from var(--sheet-wash) r g b / .57) 78%, transparent);
   mask-image: linear-gradient(transparent, black 36px, black calc(100% - 62px), transparent);
 }
+#advisor-guide :is(.advisor-toggle, #guide-switch, .city-register summary) {
+  text-shadow: var(--shadow-fine);
+}
 .advisor-toggle { gap: 9px; min-height: 32px; color: var(--gold); }
 .advisor-toggle small { font-size: var(--fs-md); font-weight: 500; letter-spacing: .045em; }
 .advisor-toggle .hud-svg { width: 18px; height: 18px; }
 .advisor-toggle i { width: 7px; height: 7px; margin: -4px 4px 0; rotate: 45deg; border: solid currentColor; border-width: 0 1px 1px 0; }
 .advisor-toggle[aria-expanded=true] i { rotate: -135deg; margin-top: 4px; }
-#advisor-guide[data-tone=alarm] .advisor-toggle, #advisor-detail li[data-tone=alarm] { color: var(--danger); }
+#advisor-guide[data-tone=alarm] .advisor-toggle { color: var(--alert); }
+#advisor-guide[data-tone=alarm] .advisor-toggle .hud-svg { color: var(--danger); }
 #advisor-guide .advisor-toggle:is(:hover,:focus-visible) { color: var(--bright); }
 #advisor-detail { margin-top: 6px; max-height: 370px; overflow-y: auto; padding: 2px 16px 6px 0; }
-#advisor-detail li { font-weight: 450; line-height: 1.65; text-wrap: pretty; }
+#advisor-detail li { font-weight: 450; line-height: 1.65; text-wrap: balance; }
 #advisor-detail li + li { margin-top: 13px; padding-top: 12px; border-top: 1px solid var(--line); color: var(--muted); }
 .advisor-act, .advisor-goal {
   position: relative; display: flex; width: 100%; gap: 12px; justify-content: space-between;

@@ -1,50 +1,96 @@
 // The last page of a campaign. The host owns the result and the totals; there
 // is no invented score, rank, comparison to hidden opponents or animated counter.
-import { fmt } from './realm-parts.js';
 import { civName } from './court.js';
 import { engraving } from './engraving.js';
 import { seal } from './heraldry.js';
 import { sprig } from './sheets.js';
+import { journalPanel } from './journal.js';
+import { ticksPerSecond, timeAt } from './race-reading.js';
+import { chapterPanel } from './chapter-recap.js';
+import { createVariations } from './next-campaign.js';
 
 const REASON = {
   victory: {
-    conquest: '敌军覆灭，战场归于我方。',
-    surrender: '对方递交降表，战事平息。',
-    wonder: '奇观落成，帝国之名传遍四方。',
-    relic: '圣物据守期满，天命归于我方。',
-    sacred_sites: '圣地尽在我手，期满而天下归心。',
-    regicide: '敌方君主已殁，其国群龙无首。',
-    economic_hegemony: '商路畅通，府库充盈，以经济称霸。',
-    diplomatic_hegemony: '诸地归附，列国奉我为盟主。',
+    challenge: '守住了风磨渡。',
+    challenge_timeout: '对手未能在限时内完成目标。',
+    conquest: '征服胜利',
+    vassalage: '其余在场阵营已称臣。',
+    surrender: '对方投降。',
+    wonder: '我方奇观达成胜利条件。',
+    relic: '我方守住圣物直至期满。',
+    sacred_sites: '我方守住全部圣地直至期满。',
+    regicide: '敌方君主阵亡。',
+    economic_hegemony: '经济称霸 · 库存与商路持续达标。',
+    diplomatic_hegemony: '领土称霸 · 我方控地进度达标。',
   },
   defeat: {
-    conquest: '我方最后的据点已经陷落。',
-    surrender: '我方递交降表，战事平息。',
-    wonder: '敌方奇观落成，大势已去。',
-    relic: '敌方据守圣物期满，天命已失。',
-    sacred_sites: '敌方据守圣地期满，天命已失。',
-    regicide: '我方君主殒命，国本已倾。',
-    economic_hegemony: '敌方守住商路与府库，以经济称霸。',
-    diplomatic_hegemony: '敌方掌控诸地，已被列国奉为盟主。',
+    challenge: '对手完成了挑战。',
+    challenge_timeout: '时间已到，挑战未完成。',
+    conquest: '对方取得征服胜利。',
+    vassalage: '我方成为藩属，胜利归宗主一方。',
+    surrender: '我方投降。',
+    wonder: '敌方奇观达成胜利条件。',
+    relic: '敌方守住圣物直至期满。',
+    sacred_sites: '敌方守住圣地直至期满。',
+    regicide: '我方君主阵亡。',
+    economic_hegemony: '经济称霸 · 对手的库存与商路先达标。',
+    diplomatic_hegemony: '领土称霸 · 对手的控地进度先达标。',
   },
 };
 
 const RESOURCES = [['food', '食物'], ['wood', '木材'], ['gold', '黄金'], ['stone', '石材']];
-const pad = n => String(n).padStart(2, '0');
-function elapsed(ticks, tps) {
-  const seconds = Math.floor(ticks / tps);
-  const hours = Math.floor(seconds / 3600);
-  return (hours ? `${hours}:` : '') + `${pad(Math.floor(seconds / 60) % 60)}:${pad(seconds % 60)}`;
+const sumFormat = new Intl.NumberFormat('zh-CN');
+
+// Keep real individual zeroes ("no losses" is meaningful), but don't
+// spend a whole row on a blank ledger after an immediate resignation.
+export function emptyResignation({ outcome, trial, summary }) {
+  return !trial && outcome?.reason === 'surrender' && !!summary
+    && RESOURCES.every(([id]) => summary.resourcesCollected?.[id] === 0)
+    && [summary.unitsTrained, summary.unitsLost, summary.buildingsBuilt, summary.buildingsLost]
+      .every(value => value === 0);
 }
 
-export function createChronicle({ put, putHtml, onOrder, tps, onLayout }) {
+export function outcomeText(state) {
+  const { outcome, raceReading } = state;
+  if (outcome.reason === 'conquest' && outcome.result === 'defeat' && !state.matchEnded) {
+    return '我方退出战局，其他势力仍在交战。';
+  }
+  if (outcome.reason === 'diplomatic_hegemony' && outcome.result === 'victory'
+    && raceReading?.vassalMilli > 0 && state.hegemony?.clocks?.some(c =>
+      c.playerId === state.playerId && c.diplomacy === 0)) {
+    return `领土称霸 · 控地进度达标，藩属贡献了 ${raceReading.vassalMilli / 1000} 区旗权。`;
+  }
+  return REASON[outcome.result]?.[outcome.reason] ?? '本局已结束。';
+}
+
+export function createChronicle({ put, putHtml, onOrder, send, onLayout, review }) {
   const $ = id => document.getElementById(id);
   const panel = $('match-end'), chip = $('match-end-chip');
   const title = $('match-end-title'), reason = $('match-end-reason'), ledger = $('match-end-ledger');
   const watch = $('match-end-watch'), exit = $('match-end-exit');
+  const watchLabel = watch.firstChild;
   watch.insertAdjacentHTML('afterbegin', engraving('controls', 'vision'));
   watch.insertAdjacentHTML('beforeend', '<kbd>Esc</kbd>');
   exit.insertAdjacentHTML('afterbegin', engraving('controls', 'lobby'));
+  const rematch = document.createElement('div');
+  rematch.className = 'chronicle-rematch';
+  rematch.innerHTML = `<button type="button" data-id="match/again" title="原种子、原席位与难度">原局重赛</button>
+    <button type="button" data-id="match/swap" title="沿用原种子，交换开局位置">换边重赛</button>
+    <button type="button" data-id="match/reroll" title="保留文明与难度，换一个种子">换种子</button>`;
+  exit.before(rematch);
+  const variations = createVariations(panel, rematch, onLayout);
+  const retry = document.createElement('button');
+  retry.type = 'button';
+  retry.dataset.id = 'match/chapter';
+  retry.innerHTML = engraving('controls', 'patrol') + '再试本章';
+  retry.hidden = true;
+  exit.before(retry);
+  const study = document.createElement('button');
+  study.id = 'match-end-review';
+  study.type = 'button';
+  study.innerHTML = engraving('controls', 'techTab') + '复盘练习';
+  study.addEventListener('click', () => { show(true); review(); });
+  exit.before(study);
   chip.setAttribute('aria-controls', panel.id);
   chip.setAttribute('aria-haspopup', 'dialog');
   panel.setAttribute('aria-describedby', reason.id);
@@ -84,21 +130,29 @@ export function createChronicle({ put, putHtml, onOrder, tps, onLayout }) {
     const amounts = RESOURCES.map(([key]) => collected?.[key]);
     const key = [...amounts, summary?.unitsTrained, summary?.unitsLost,
       summary?.buildingsBuilt, summary?.buildingsLost].join('/');
-    if (lastTotals === key) return;
+    if (lastTotals === key && !ledger.hasAttribute('aria-label')) return;
+    ledger.removeAttribute('aria-label');
     lastTotals = key;
     const total = amounts.every(Number.isFinite) ? amounts.reduce((a, b) => a + b, 0) : null;
     const cell = (name, n, icon) => !Number.isFinite(n) ? '' :
-      `<div><dt>${icon ? engraving('controls', icon) : ''}${name}</dt><dd>${fmt(n)}</dd></div>`;
+      `<div><dt>${icon ? engraving('controls', icon) : ''}${name}</dt><dd>${sumFormat.format(n)}</dd></div>`;
     putHtml(ledger, cell('采集总量', total)
-      + cell('训练单位', summary?.unitsTrained) + cell('阵亡单位', summary?.unitsLost)
+      + cell('训练单位', summary?.unitsTrained) + cell('损失单位', summary?.unitsLost)
       + cell('建成建筑', summary?.buildingsBuilt) + cell('损失建筑', summary?.buildingsLost));
-    putHtml(stores, RESOURCES.map(([id, name], i) => cell(name, amounts[i], id)).join(''));
+    putHtml(stores, total === 0 ? '' : RESOURCES.map(([id, name], i) => cell(name, amounts[i], id)).join(''));
   }
 
-  let state, dismissedAt = null;
+  const journal = journalPanel(panel, { send, watch: () => show(true), onLayout });
+  const totals = chapterPanel(stats, ledger, writeTotals, putHtml, onLayout);
+  let state, dismissedAt = null, network = false;
   function render(next) {
     state = next;
-    const outcome = state?.outcome;
+    journal(state);
+    rematch.hidden = network || !state.rematch;
+    retry.hidden = network || state.observing || !state.trial?.id;
+    study.hidden = network || !review || state.observing;
+    const outcome = state?.review ? null : state?.outcome;
+    variations(outcome && !rematch.hidden && !state.observing ? state : null);
     if (!outcome) {
       dismissedAt = null;
       if (!panel.hidden) panel.hidden = true;
@@ -118,12 +172,24 @@ export function createChronicle({ put, putHtml, onOrder, tps, onLayout }) {
 
     if (panel.dataset.result !== result) panel.dataset.result = result;
     putHtml(crest, seal(state.civId, 48));
-    put(scribe, civName(state));
-    put(time, elapsed(outcome.tick ?? state.tick, tps));
+    put(scribe, (state.practice ? '练习 · ' : '') + civName(state));
+    const tps = ticksPerSecond(state);
+    put(time, timeAt(outcome.tick ?? state.tick, state));
     put(title, word);
-    put(reason, REASON[result][outcome.reason] ?? '');
-    writeTotals(state.summary);
-    if (opening) watch.focus({ preventScroll: true });
+    put(watchLabel, state.matchEnded ? '查看战场' : '继续观战');
+    const trial = state.trial;
+    const timed = trial && ['challenge', 'challenge_timeout'].includes(outcome.reason);
+    if (timed) {
+      const label = trial.needsRoute ? '累计护商' : '连续驻守';
+      const credit = Math.floor(trial.held / tps), target = Math.ceil(trial.target / tps);
+      put(reason, (won ? trial.title : '时间已到') + '　' + label + ' ' + credit + ' / ' + target + ' 秒');
+    } else put(reason, outcomeText(state));
+    stats.hidden = emptyResignation(state);
+    if (!stats.hidden) totals(state);
+    if (opening) {
+      panel.scrollTop = 0;
+      watch.focus({ preventScroll: true });
+    }
   }
   const show = watching => {
     if (!state?.outcome) return;
@@ -137,11 +203,19 @@ export function createChronicle({ put, putHtml, onOrder, tps, onLayout }) {
   panel.addEventListener('keydown', e => {
     if (e.key === 'Tab' || e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
       e.preventDefault();
-      (e.target === watch ? exit : watch).focus();
+      const keys = [...panel.querySelectorAll('button:not(:disabled), b[tabindex="0"]')].filter(b => b.getClientRects().length);
+      const step = e.shiftKey || e.key === 'ArrowLeft' ? -1 : 1;
+      keys[(keys.indexOf(e.target) + step + keys.length) % keys.length]?.focus();
     }
     if (e.repeat && e.key === 'Enter') e.preventDefault();
   });
   chip.addEventListener('keydown', e => { if (e.repeat && e.key === 'Enter') e.preventDefault(); });
   panel.addEventListener('click', onOrder);
-  return { render };
+  return { render, multiplayer(active) {
+    network = active;
+    rematch.hidden = network || !state?.rematch;
+    variations(!rematch.hidden && state?.outcome && !state.observing && !state.review ? state : null);
+    retry.hidden = network || state?.observing || !state?.trial?.id;
+    study.hidden = network || !review || !state || state.observing;
+  } };
 }

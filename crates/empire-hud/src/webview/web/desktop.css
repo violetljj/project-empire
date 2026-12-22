@@ -1,7 +1,23 @@
 /* Composition of independent layers. Decorative falloffs never capture a click. */
-#hud:has(> .field-sheet:not([hidden])) > #hud-alert-stack {
-  right: calc(var(--panel-width) + 66px); top: 150px;
+/* While the right sheet is open, share its real inset. Reserve separate
+   lanes for the urgent pin, letter and field alerts; the arrival of mail
+   alone never moves the command to jump to an attack. */
+#hud:has(> .field-sheet:not([hidden])) {
+  --sheet-edge: calc(var(--panel-width) + var(--gutter) + 14px);
+  --alarm-rail: clamp(262px, 21%, 324px);
 }
+#hud:has(> .field-sheet:not([hidden])) > #hud-alert-stack {
+  right: var(--sheet-edge); top: 150px; width: var(--alarm-rail);
+}
+#hud:has(> .field-sheet:not([hidden])) > #victory-countdown {
+  left: min(50%, calc(100% - var(--sheet-edge) - 270px));
+}
+#hud:has(> .field-sheet:not([hidden])) > #terms-card {
+  left: auto; right: max(calc(50% - var(--folio) / 2), calc(var(--sheet-edge) + var(--alarm-rail) + 10px));
+  width: min(var(--folio), calc(100% - var(--sheet-edge) - var(--alarm-rail) - 26px));
+  translate: none;
+}
+#hud.compact-width:has(> .field-sheet:not([hidden])) > #advisor-guide { display: none; }
 /* A modal also withdraws the underlying native hit rectangles. */
 #hud:has(> :is(#tech-index,#game-menu,#hotkey-help,#archive,#match-end):not([hidden])) >
   :is(#bottom-dock,#advisor-guide,#hud-alert-stack,#forecast-slip,#cmd-tooltip,
@@ -17,25 +33,58 @@
   grid-template-columns: 100%; justify-items: end; align-items: start;
   row-gap: 8px;
 }
+#first-frame {
+  position: fixed; inset: 0; display: grid; place-items: center;
+  background: radial-gradient(ellipse at center, rgb(30 35 42 / .86), rgb(14 18 23 / .98));
+  letter-spacing: .15em; font-size: var(--fs-xl); color: var(--gold);
+}
+#first-frame[data-restore] {
+  background: radial-gradient(ellipse at center, #212932, #0d1218);
+  align-content: center; gap: .65em; text-align: center;
+}
+#first-frame[data-restore] strong { max-width: 84vw; overflow-wrap: anywhere; }
+#first-frame[data-restore] span { font-size: var(--fs-lg); letter-spacing: .07em; color: var(--ink); }
+#first-frame[data-restore] small {
+  min-height: 1.5em; font-size: var(--fs-md); letter-spacing: normal; font-variant-numeric: tabular-nums;
+  color: var(--muted);
+}
 #btn-under-attack {
   grid-row: 1; display: flex; gap: 9px; padding-block: 3px;
-  font-size: var(--fs-lg); color: var(--danger); font-weight: 600;
+  font-size: var(--fs-lg); color: var(--danger); font-weight: 600; text-shadow: var(--shadow-fine);
 }
 #btn-under-attack kbd { color: var(--muted); }
 #btn-under-attack:is(:hover,:focus-visible) { color: var(--gold); }
 #btn-under-attack .hud-svg { width: 23px; height: 23px; }
-#capture-strips { grid-row: 3; display: grid; gap: 5px; }
-.capture-strip {
-  position: relative; padding: 6px 2px; justify-content: space-between;
-  gap: 22px; text-align: left;
+#capture-strips {
+  grid-row: 3; display: grid; grid-template-columns: minmax(0, 1fr); gap: 5px; width: min(100%, 18.5em);
+  font-size: var(--fs-md); font-variant-numeric: tabular-nums;
 }
-.capture-strip::after {
-  content: ""; position: absolute; inset: auto 0 0; height: 2px;
-  background: linear-gradient(to right, currentColor calc(100% * var(--fill)), var(--line) 0);
+.front-rotate { justify-self: end; padding: 5px 2px; color: var(--muted); font-size: var(--fs-sm); }
+.front-rotate:is(:hover,:focus-visible) { color: var(--gold); }
+.capture-strip {
+  display: grid; grid-template-columns: 1.45em minmax(0, 1fr) auto minmax(4.4em, auto);
+  gap: .6em; min-height: 2.34em; padding: 4px 2px;
+  color: var(--gold); text-align: left; font: inherit; text-shadow: var(--shadow-fine);
 }
 .capture-strip[data-tone=loss] { color: var(--danger); }
-.capture-strip[data-tone=gain] { color: var(--gold); }
-.capture-strip:is(:hover,:focus-visible) { color: var(--bright); }
+.capture-strip i { display: grid; place-items: center; }
+.capture-strip .engraving { grid-area: 1/1; width: 1.35em; height: 1.35em; }
+.capture-strip .front-place {
+  color: var(--ink); font-weight: 600; font-size: 1.04em; min-width: 0; overflow-wrap: anywhere;
+}
+.capture-strip .front-task { white-space: nowrap; font-size: .94em; font-weight: 600; }
+.capture-strip b { color: var(--ink); font-weight: 520; text-align: right; white-space: nowrap; }
+.capture-strip:not([data-moving]) { grid-template-columns: 1.45em minmax(0, 1fr) auto 1.26em; }
+.capture-strip:not([data-moving]) b { display: grid; justify-content: end; }
+.capture-strip b .engraving { width: 1.08em; height: 1.08em; color: var(--muted); }
+.capture-strip i > :last-child,
+.capture-strip[data-moving]:is(:hover,:focus-visible) i > :first-child { visibility: hidden; }
+.capture-strip[data-moving]:is(:hover,:focus-visible) i > :last-child { visibility: visible; }
+.capture-strip:is(:hover,:focus-visible) .front-place { color: var(--bright); text-decoration: underline; text-underline-offset: .2em; }
+.capture-strip[data-credit]::after {
+  content: ""; position: absolute; inset: auto 2px 0 2.15em; height: 2px;
+  background: linear-gradient(to right, currentColor calc(100% * var(--fill)), var(--line) 0);
+}
 #toast-banner {
   position: absolute; left: 50%; bottom: 271px; translate: -50% 0;
   max-width: 560px; color: var(--ink); z-index: 65; pointer-events: none;

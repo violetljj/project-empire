@@ -1,7 +1,7 @@
 // The relay is authoritative for the roster, readiness and start rights.
 // Discovery must never block or complete a connection request.
 import { createLink } from './lobby-link.js';
-import { createRoomView, host, ready } from './lobby-room.js';
+import { createRoomView, host, ready, readyReset } from './lobby-room.js';
 
 export function createNetwork(options) {
   const { submit, live, restore, present, config, picker } = options;
@@ -21,6 +21,7 @@ export function createNetwork(options) {
     note.textContent = text;
     note.hidden = !text;
     note.classList.toggle('warning', warn);
+    if (!warn) link.clearHelp();
   }
 
   function drawSeats() {
@@ -169,6 +170,8 @@ export function createNetwork(options) {
       scope = link.restore(reply);
       mode = reply.localOwner || reply.invite || reply.addresses ? 'create' : 'join';
     }
+    if (reply.version) link.version(reply.version);
+    if (reply.type === 'version') return;
     if (reply.type === 'discovery') return link.receive(reply);
     if (reply.type === 'progress') {
       if (pending === 'create' || pending === 'join') message(reply.message);
@@ -194,11 +197,12 @@ export function createNetwork(options) {
       }
       draw();
       message(reply.message, true);
+      if (!here()) link.retry();
       return;
     }
     if (reply.type !== 'room') return;
     const first = !here();
-    const lostReady = !first && ready(status) && pending !== 'ready';
+    const previous = !first && ready(status) && pending !== 'ready' && status.room;
     if (pending !== 'start') pending = '';
     status = reply.status;
     link.updateRoom(reply, first);
@@ -209,7 +213,7 @@ export function createNetwork(options) {
       $('net-copy').focus({ preventScroll: true });
     }
     if (status.issue) message(status.issue, true);
-    else if (lostReady && !ready(status) && !host(status)) message('房间设置已更改，请重新准备。');
+    else if (previous && !ready(status) && !host(status)) message(readyReset(previous, status.room));
   }
 
   seats.addEventListener('click', e => {
@@ -253,6 +257,7 @@ export function createNetwork(options) {
       scope = next;
       link.open(scope);
       select(mode || 'create');
+      if (live) submit({ action: 'lan', request: { action: 'version' } });
     },
   };
 }

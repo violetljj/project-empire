@@ -4,7 +4,7 @@
 .heg-route + .heg-route, .heg-clocks + .heg-route, .heg-route + .heg-clocks {
   background: var(--rule) top / 100% 1px no-repeat;
 }
-.heg-route-head, .heg-line, .heg-runner {
+.heg-route-head, .heg-line {
   display: flex; gap: 10px; align-items: baseline; justify-content: space-between;
 }
 .heg-route-head { margin-bottom: 10px; }
@@ -31,22 +31,50 @@
 .heg-cells em { position: absolute; width: 2px; top: -3px; bottom: -3px; background: var(--ink); }
 #hegemony-ledger .heg-guide { text-wrap: balance; margin-top: 5px; line-height: 1.45; }
 .heg-warning { color: var(--alert); margin-block: 5px; }
-#hegemony-ledger button[data-region] {
+#hegemony-ledger button:is([data-region],[data-cart]) {
   width: 100%; min-height: 32px; justify-content: space-between; gap: 12px; color: var(--ink);
 }
-#hegemony-ledger button[data-region] span { color: var(--muted); }
-#hegemony-ledger button[data-region]:is(:hover,:focus-visible) {
+#hegemony-ledger button:is([data-region],[data-cart]) span { color: var(--muted); }
+#hegemony-ledger button:is([data-region],[data-cart]):is(:hover,:focus-visible) {
   color: var(--gold); background: linear-gradient(90deg, transparent, rgb(var(--line-rgb) / .10), transparent);
 }
-#hegemony-ledger button[data-region]:is(:hover,:focus-visible) span { color: inherit; }
+#hegemony-ledger button:is([data-region],[data-cart]):is(:hover,:focus-visible) span { color: inherit; }
 .heg-frontier { display: flex; gap: 26px; margin-top: 4px; }
 #hegemony-ledger .heg-frontier button[data-region] { flex: 1; flex-wrap: wrap; gap: 0 6px; }
 .heg-frontier button span { white-space: nowrap; }
-.heg-runner { justify-content: flex-start; align-items: center; gap: 12px; }
+.heg-runner {
+  display: grid; grid-template-columns: 34px minmax(0, 1fr) auto auto; align-items: center;
+  column-gap: 12px; row-gap: 0; font-variant-numeric: tabular-nums;
+}
 .heg-runner .court-seal { filter: var(--shadow-icon); }
-.heg-runner b { font-size: var(--fs-lg); font-weight: 540; letter-spacing: .035em; }
-.heg-runner time { margin-left: auto; font-size: 20px; font-weight: 600; }
+.heg-runner b { grid-column: 2; font-size: var(--fs-lg); font-weight: 540; letter-spacing: .035em; }
+.heg-runner time { grid-column: 4; font-size: 20px; font-weight: 600; text-align: right; }
+.heg-runner:has(time + span) :is(.court-seal, b) { grid-row: 1 / 3; }
+.heg-runner span {
+  grid-column: 3; white-space: nowrap; display: inline-flex; gap: 7px; align-items: center;
+}
+.heg-runner .hud-svg { width: 20px; height: 20px; }
 .heg-clocks [data-tone=enemy] time { color: var(--danger); }
 .heg-clocks [data-tone=own] time { color: var(--gold); }
-.heg-clocks li p, .heg-clocks [data-region] { padding-left: 46px; }
+.heg-clocks li p, .heg-clocks :is([data-region],[data-cart]) { padding-left: 46px; }
 .heg-clocks li + li { margin-top: 9px; }
+.heg-status {
+  display: flex; justify-content: space-between; gap: 4px 10px; flex-wrap: wrap;
+  color: var(--silver); line-height: 1.5;
+}
+/* Both labels reserve the same space. Comparing the exact threshold
+   must never displace the map links under the pointer. */
+.heg-quota { display: inline-grid; cursor: help; }
+.heg-quota > span { grid-area: 1 / 1; display: inline-flex; align-items: center; gap: .32em; }
+.heg-quota .hud-svg { width: 1.08em; height: 1.08em; color: var(--gold); }
+.heg-quota > :last-child { visibility: hidden; }
+.heg-route:has(.heg-line:hover) .heg-quota, .heg-quota:is(:hover,:focus-visible),
+#hegemony-ledger:has([data-disclose][aria-expanded=true]) .heg-quota {
+  & > :first-child { visibility: hidden; }
+  & > :last-child { visibility: visible; }
+}
+.heg-status b { font-weight: 500; color: var(--gold); }
+.heg-interruption { font-size: var(--fs-sm); color: var(--muted); overflow-wrap: anywhere; }
+#hegemony-ledger .heg-watch button[data-staffed=false] span { color: var(--alert); }
+.heg-watch button + button { background: var(--hairline) top / 100% 1px no-repeat; }
+#hegemony-ledger .heg-clocks :is([data-region],[data-cart]) { flex-wrap: wrap; row-gap: 0; }

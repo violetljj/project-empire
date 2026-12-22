@@ -1,18 +1,21 @@
 // This is a route through one real skirmish, not a second rules engine.
 // Each objective follows a living site in the latest frame. No click, timer,
 // notice, population delta or wallet change is evidence that an order worked.
+import { camera, postStatus, woodRelief } from './city-facts.js';
+import { siteImpact } from './city-streets.js';
 const SITES = [
-  ['farm', '农田', '居民会自己上工，不必先选人。', '在城镇中心旁留一块平地。'],
-  ['lumber_camp', '伐木场', '接下来建房和造兵营都要用木材。', '放在林边空地，别压住树。'],
-  ['house', '房屋', '有粮、有防护的住宅能提高繁荣度。', '靠近城镇中心，留出人行通道。'],
-  ['barracks', '兵营', '把兵营放在城边，方便出兵。', '按 R 转向，给营门留条出路。'],
+  ['farm', '农田', '居民会自动上工。', '在城镇中心旁留一块平地。'],
+  ['lumber_camp', '伐木场', '房屋和兵营都要木材。', '选城镇中心旁的空地，留路送木。'],
+  ['house', '房屋', '供粮、防护都能提高繁荣。', '靠近城镇中心，留出人行通道。'],
+  ['barracks', '兵营', '建在城边，给营门留条路。', '按 R 转向，给营门留条出路。'],
 ];
 const COST = { food: '食物', wood: '木材', gold: '黄金', stone: '石材' };
+const SUPPLY = { food: ['farm', '农田'], wood: ['lumber_camp', '伐木场'], gold: ['mining_camp', '采矿营地'] };
 const ISSUE = {
-  blocked: '位置受阻。挪开地基，避开树木、建筑和道路上的障碍。',
-  outside: '超出疆界。向城镇中心靠近，让整块地基都在界内。',
+  blocked: '位置受阻，避开林木和建筑。',
+  outside: '靠近城镇中心，把整块地基移到界内。',
   cliff: '地势太陡。换到坡下的平地。',
-  funds: '库存不足。按 Esc 取消选址，等资源入库再试。',
+  funds: '库存不足，按 Esc 取消，等资源入库。',
 };
 const locate = (site, name) => ({ point: [site.x / 1000, site.y / 1000], label: '定位' + name });
 const back = { open: 'home', label: '回城查看' };
@@ -27,47 +30,72 @@ function budget(state, action) {
 
 function placingHint(tool, name, where = '') {
   return { title: '放置' + name, building: tool.building, ...back,
-    text: ISSUE[tool.issue] ?? (where + '把地基移到可建处。'),
-    note: tool.issue === 'funds' ? '' : tool.issue ? '换个位置 · Esc 取消' : '左键放置 · Esc 取消' };
+    text: ISSUE[tool.issue] ?? (where || '把地基移到可建处。'),
+    note: tool.issue === 'funds' ? '' : tool.issue ? 'Esc 取消' : '左键放置 · Esc 取消' };
 }
 
-function blocked(state, action, sites) {
+export function blockedOrder(state, action, sites = {}) {
   const { gap, need } = budget(state, action);
-  const reason = state.orderNotes?.[action.id];
-  if (need === 'wood' && sites.lumber_camp) {
-    const mill = sites.lumber_camp, w = mill.workers;
+  if (!need) return { title: '暂不可用', ...back,
+    text: state.orderNotes?.[action.id] ?? '将鼠标移到指令上，查看还缺什么。' };
+  // This opening only runs with managed residents. A direct gather order on
+  // a resource node is rejected. A foundation, unlike a job, cannot deliver.
+  const shortage = { title: '还差 ' + gap, target: need };
+  const [id, name] = SUPPLY[need] ?? [];
+  const source = sites[id];
+  const jobs = state.settlement?.jobs;
+  const post = jobs?.find(job => job.resource === need && job.output === 'normal')
+    ?? jobs?.find(job => job.resource === need);
+  if (post || source) {
+    const w = post ?? source.workers;
     const hands = w ? '工位 ' + w.assigned + '/' + w.slots + '。' : '';
-    return { title: '还差 ' + gap, text: hands + (mill.built < 100 ? '伐木场施工 ' + mill.built + '%。完工后居民会自动上工。'
-      : w?.slots === 0 ? '选中伐木场，点工位旁的「＋」重新开工。'
-      : !w ? '选中伐木场，查看工位和送货路线。'
-      : w.assigned < w.slots ? '选中伐木场，把上工改为「优先」。'
-      : '等木材送回再建。若一直没有入库，选中伐木场检查道路。'),
-      target: 'wood', ...locate(mill, '伐木场') };
+    const status = postStatus(post, state);
+    const focus = post ? { point: camera(post.at), label: '定位' + post.name } : locate(source, name);
+    if (status) return { ...shortage, ...focus, text: hands + status.text,
+      note: status.short + (status.wait ? ' · 顶栏可加速' : ''),
+    };
+    return { ...shortage, ...focus, text: hands + (!post && source.built < 100
+      ? name + '施工 ' + source.built + '%，完工后自动上工。'
+      : w?.slots === 0 ? '选中工场，点工位旁的「＋」重新开工。'
+      : !w ? '选中工场，查看工位和送货路线。'
+      : w.assigned < w.slots ? '选中工场，把上工改为「优先」。'
+      : '等' + COST[need] + '送回再试。若一直没有入库，选中工场检查道路。') };
   }
-  const source = { wood: '树木', food: '浆果丛', gold: '金矿', stone: '石矿' }[need];
-  return { title: gap ? '还差 ' + gap : '暂不可用', target: need,
-    text: source ? '左键选中居民，右键点' + source + '。送回资源后再试。'
-      : reason ?? '将鼠标移到指令上，查看还缺什么。', ...back };
+  const build = id && state.actions.find(a => a.id === 'build/' + id && a.enabled);
+  if (build) return { ...shortage, ...back, action: build, building: id,
+    text: '先建' + name + '，给居民留出送货通道。' };
+  const relief = need === 'wood' && woodRelief(state);
+  if (relief) return { ...relief, ...shortage };
+  const market = state.settlement?.markets?.[0];
+  if (market) return { ...shortage, point: camera(market.slice(1)), label: '定位市场',
+    text: need === 'gold' ? '选中市场，查看卖出多余物资能换多少黄金。'
+      : '选中市场，查看买入' + COST[need] + '的现货报价。' };
+  return { ...shortage, ...back, text: need === 'wood'
+    ? '先给伐木场留料。检查未完工的地基和队列，有无可退的木材。'
+    : name ? '查看' + name + '的工位和建造条件。居民会上工送货。' : '查看市场的建造条件和石材报价。' };
 }
 
 function build(state, sites, [id, name, why]) {
   const action = state.actions.find(a => a.id === 'build/' + id);
-  if (!action) return { title: '建造' + name, text: '先左键点空地取消选择，回到建造栏。' + why, ...back };
-  if (!action.enabled) return { building: id, note: '建造' + name + ' · ] 加速　[ 减速', ...blocked(state, action, sites) };
+  if (!action) return { title: '建造' + name, text: '左键点空地，回到建造栏。', ...back };
+  if (!action.enabled) {
+    const need = blockedOrder(state, action, sites);
+    return { building: id, ...need, title: name + ' · ' + need.title };
+  }
   return { title: '建造' + name, text: why, building: id, action, note: budget(state, action).price, ...back };
 }
 
 function train(state, sites) {
   const camp = sites.barracks;
   const focus = locate(camp, '兵营');
-  if (camp.training != null) return { title: '新兵训练中', text: '招募已经入队，不必再点。训练完成后，士兵会走出兵营。',
+  if (camp.training != null) return { title: '新兵训练中', text: '留出营门，新兵会从这里出营。',
     note: '训练 ' + camp.training + '%', progress: camp.training, ...focus };
   const actions = state.actions.filter(a => a.kind === 'train' && a.id.startsWith('train/' + camp.id + '/'));
-  if (!actions.length) return { title: '选中兵营', text: '左键点已完工的兵营，查看下方的征募指令。找不到时，先定位兵营。', ...focus };
-  if (state.population >= state.populationCap) return { title: '人口已满', text: '居民和军队共用人口。检查房屋提供的名额和本局人口上限，腾出位置再征募。', ...back };
+  if (!actions.length) return { title: '选中兵营', text: '左键点兵营，调出征募指令。', ...focus };
+  if (state.population >= state.populationCap) return { title: '人口已满', text: '居民和士兵共用名额。查看人口上限，先腾出空位。', ...back };
   const action = actions.find(a => a.enabled) ?? actions[0];
-  if (!action.enabled) return blocked(state, action, sites);
-  return { title: '征募' + action.label, text: '点击下方「' + action.label + '」，花费资源开始训练。', action, note: budget(state, action).price, ...focus };
+  if (!action.enabled) return blockedOrder(state, action, sites);
+  return { title: '征募' + action.label, text: '点下方「' + action.label + '」开始训练。', action, note: budget(state, action).price, ...focus };
 }
 
 export function openingPlan(state, lesson, marched) {
@@ -84,7 +112,8 @@ export function openingPlan(state, lesson, marched) {
   if (waiting >= 0) {
     const [id, name] = SITES[waiting], site = sites[id];
     return { step: 4, title: name + '施工中', building: id, progress: site.built,
-      text: '居民会自动施工。可以选中地基查看进度，或按 ] 加速、[ 减速。',
+      text: site.building ? '点时钟旁的 2× 或 4× 加速。'
+        : '工人还没到。若进度不动，检查道路和待命居民。',
       note: '施工 ' + site.built + '%', ...locate(site, name) };
   }
   if (!soldier && !marched) return { step: 5, ...train(state, sites) };
@@ -92,11 +121,11 @@ export function openingPlan(state, lesson, marched) {
     const chosen = state.selection.some(s => s.ownerId === state.playerId && s.entityId === soldier.id);
     const name = soldier.name ?? '新兵';
     return { step: 6, title: chosen ? '下达移动令' : '找到新兵', ...locate(soldier, name),
-      text: chosen ? '右键点远一点的空地，让' + name + '沿路前进。途中再点右键就能改道。'
-        : '点「定位' + name + '」，再用左键拖框圈住画面正中。新兵被屋顶挡住也能选中。' };
+      text: chosen ? '右键点远处空地，再点一次可改道。'
+        : '定位后，按住左键框选画面中央的新兵。' };
   }
   return { step: 7, title: '选择你的胜路', target: 'hegemony-chip', label: '查看霸业', open: 'victory',
-    text: '守军已经出发。你可以进攻敌城，也可以保护商路、争夺地区。点右上角王冠查看称霸条件。' };
+    text: '守军已出发。点王冠，查看争旗和通商的获胜条件。' };
 }
 
 // A move echo acknowledges submission only. Wait for the actual recipient
@@ -116,10 +145,26 @@ export function marchTracker() {
   };
 }
 
-export function placementPlan(state, tool) {
+export function placementPlan(state, tool, lesson) {
   const id = tool.building;
   const site = SITES.find(([key]) => key === id);
-  const name = state.actions.find(a => a.id === 'build/' + id)?.label.replace(/^建造/, '')
+  const order = state.actions.find(a => a.id === 'build/' + id);
+  const name = order?.label.replace(/^建造/, '')
     ?? state.names?.[id] ?? site?.[1] ?? '建筑';
-  return placingHint(tool, name, site?.[3]);
+  const plan = placingHint(tool, name, site?.[3]);
+  const impact = siteImpact(state, tool);
+  if (impact && !tool.issue) {
+    plan.text = site?.[3] || '看好朝向，给居民和队伍留出通路。';
+    plan.note = impact + ' · 左键放置';
+  }
+  // A single opening site can spend the last timber. Quote this seat's
+  // current prices; a mill foundation already reserves a source of timber.
+  if (lesson && site && id !== 'lumber_camp' && !lesson.sites.lumber_camp &&
+      order?.enabled && tool.point && !tool.issue) {
+    const mill = state.actions.find(a => a.id === 'build/lumber_camp' && a.enabled);
+    const left = state.resources.wood - (order.cost?.wood ?? 0);
+    const gap = (mill?.cost?.wood ?? 0) - left;
+    if (left >= 0 && gap > 0) plan.text = '建后剩 ' + left + ' 木，伐木场还差 ' + gap + '。按 Esc 可先留料。';
+  }
+  return plan;
 }

@@ -11,11 +11,14 @@
 
 import { ageName } from './court.js';
 import { cityAdvice, housingStatus } from './city-advice.js';
+import { createRegister } from './city-register.js';
+import { household, laborRisk, postFor, postStatus, priorityName as PRIORITY_ZH } from './city-facts.js';
+import { cartWatch, creditTime, district, marketPlan } from './city-streets.js';
+import { createBrief } from './realm-note.js';
 
 const NEED_ZH = { food: '缺粮', market: '离市场太远', protection: '没有防护' };
 const STOP_ZH = { blocked: '道路被堵，货送不出去', sheltered: '居民在避难', no_workers: '没有人上岗' };
 const RESIDENT_ZH = { idle: '待命', working: '上工中', hauling: '搬运中', drafted: '征召中', sheltered: '避难中' };
-const PRIORITY_ZH = { low: '靠后', normal: '普通', high: '优先' };
 const TIER_ZH = ['', '一级住宅', '二级住宅', '三级住宅'];
 const MAX_PIPS = 8;
 
@@ -54,6 +57,8 @@ export function createCity({ hudIcon, esc, put, putHtml, send, chooseAdvancement
 
   // ── Advisor (browser advisor-guide.ts): what the city lacks, said as the next thing to do ──────
   const guide = $('advisor-guide');
+  const register = createRegister(guide, { hudIcon, esc, put, putHtml, send });
+  const brief = createBrief(guide, { send, put });
   const toggle = guide.querySelector('.advisor-toggle');
   const detail = $('advisor-detail');
   const main = document.createElement('li'), extra = document.createElement('li');
@@ -74,7 +79,9 @@ export function createCity({ hudIcon, esc, put, putHtml, send, chooseAdvancement
   guide.addEventListener('pointerleave', () => {
     if (!guide.querySelector(':focus-visible')) peek(false);
   });
-  guide.addEventListener('focusin', e => { if (e.target.matches(':focus-visible')) peek(true); });
+  guide.addEventListener('focusin', e => {
+    if (e.target.matches(':focus-visible')) peek(toggle.contains(e.target) || detail.contains(e.target));
+  });
   guide.addEventListener('focusout', e => { if (!guide.contains(e.relatedTarget)) peek(false); });
   window.addEventListener('blur', () => peek(false));
   document.addEventListener('keydown', e => { if (e.key === 'Escape') peek(false); });
@@ -84,11 +91,12 @@ export function createCity({ hudIcon, esc, put, putHtml, send, chooseAdvancement
     try { localStorage.setItem('empire.advisor.open', opened ? '1' : '0'); } catch { /* not kept */ }
     draw();
   });
-  let last = null, opening;
+  const observeCart = cartWatch();
+  let last = null, opening, cartStay = 0;
 
   // No blind purchases: a build order only starts placement. The age choice
   // and deputy sheet stay on the normal UI path, including their confirmations.
-  const openers = { ledger: '#age-line', deputy: '#deputy-chip', realm: '#realm-chip' };
+  const openers = { ledger: '#age-line', deputy: '#deputy-chip', realm: '#realm-chip', victory: '#hegemony-chip' };
   let current;
   detail.addEventListener('click', e => {
     if (guide.hidden || detail.hidden) return;
@@ -99,7 +107,7 @@ export function createCity({ hudIcon, esc, put, putHtml, send, chooseAdvancement
     if (action?.enabled && button.dataset.order === action.id) send({ type: 'action', actionId: action.id });
     else if (point) send({ type: 'jump', x: point[0], y: point[1] });
     else if (open === 'chooser') chooseAdvancement();
-    else if (open) document.querySelector(openers[open]).click();
+    else if (open) document.querySelector(openers[open])?.click();
   });
 
   function primary(a) {
@@ -118,10 +126,15 @@ export function createCity({ hudIcon, esc, put, putHtml, send, chooseAdvancement
       <span>${esc(a.title)}</span><span>${esc(a.note)}</span></button>`;
   }
 
-  function draw() {
+  function draw(reset) {
     const state = last;
-    guide.toggleAttribute('hidden', !state || typeof state.prosperity !== 'number' || state.matchEnded || !!state.defeated || !!state.observing);
-    if (guide.hidden) {
+    guide.toggleAttribute('hidden', !state || (!state.trial && typeof state.prosperity !== 'number') ||
+      state.matchEnded || !!state.defeated || !!state.observing);
+    if (reset != null) {
+      register.render(state, reset);
+      brief.render(state, reset);
+    }
+    if (guide.hidden || state.trial) {
       peeking = false;
       return;
     }
@@ -130,6 +143,19 @@ export function createCity({ hudIcon, esc, put, putHtml, send, chooseAdvancement
     if (toggle.getAttribute('aria-expanded') !== expanded) toggle.setAttribute('aria-expanded', expanded);
     detail.toggleAttribute('hidden', !opened && !peeking);
     const list = cityAdvice(state, opening);
+    const urgent = register.pending[0];
+    const market = marketPlan(state, cartStay);
+    const selected = state.selection.length === 1 && state.selection[0].entityId;
+    const bought = urgent?.key === 'rebuild' && (urgent.id === selected ||
+      state.settlement?.markets?.some(m => m[0] === selected));
+    const spare = urgent?.key === 'vacant' && list[0]?.templeId != null;
+    if (urgent && !spare && (!state.selection.length || bought)) {
+      // Report one headcount, with a camera link to the first affected workshop.
+      if (urgent.key === 'shelter' && list[0]?.key === 'shelter') {
+        const name = postFor(state, urgent.id)?.name;
+        Object.assign(list[0], { point: urgent.point, label: name ? '定位' + name : urgent.label });
+      } else list.unshift({ ...urgent, short: undefined });
+    } else if (market && list[0]?.tone !== 'alarm') list.unshift(market);
     current = list[0];
     opening = current.opening;
     put(toggle.querySelector('small'), current.title);
@@ -153,6 +179,10 @@ export function createCity({ hudIcon, esc, put, putHtml, send, chooseAdvancement
 
   function workplace(item, state) {
     const w = item.workers;
+    const post = postFor(state, item.entityId);
+    const restore = actionFor(state, `workers/${item.entityId}/defaults`);
+    const original = post ? '恢复 ' + post.defaultSlots + ' 个工位 · ' + PRIORITY_ZH[post.defaultPriority] : '恢复默认工位与优先级';
+    const reset = !restore ? '' : `<button type="button" class="city-default" title="${esc(original)}" data-id="${esc(restore.id)}">恢复默认</button>`;
     const step = n => actionFor(state, `workers/${item.entityId}/slots/${n}`);
     const less = step(w.slots - 1), more = step(w.slots + 1);
     const stepper = less || more ? `<span class="city-stepper">
@@ -161,25 +191,53 @@ export function createCity({ hudIcon, esc, put, putHtml, send, chooseAdvancement
     const priorities = ['low', 'normal', 'high'].map(p => [p, actionFor(state, `workers/${item.entityId}/priority/${p}`)]);
     const priority = priorities.some(([, a]) => a)
       ? `<span class="city-segment" role="group" aria-label="上工优先级">${priorities.map(([p, a]) =>
-          `<button type="button"${a ? ` data-id="${esc(a.id)}"` : ' aria-disabled="true"'} aria-pressed="${p === w.priority}">${PRIORITY_ZH[p]}</button>`).join('')}</span>`
+          `<button type="button"${a ? ` data-id="${esc(a.id)}"` : ' aria-disabled="true"'}${p === 'high' ? ' data-promote' : ''} aria-pressed="${p === w.priority}">${PRIORITY_ZH[p]}</button>`).join('')}</span>`
       : `<strong>${PRIORITY_ZH[w.priority] ?? w.priority}</strong>`;
+    // The markup key includes the exact site and legal order IDs. Retire
+    // buttons on replacement or order changes, not when a carrier unloads.
+    return `<div class="sel-city" data-worksite="${esc(item.ownerId)}/${esc(item.entityId)}">
+      <div class="city-row"><span class="city-label">工位</span><span class="city-staff"></span>${stepper}</div>
+      <div class="city-row"><span class="city-label">上工</span>${priority}</div>
+      <div class="sel-status-line city-output"><strong></strong><span class="city-risk"></span>${reset}</div></div>`;
+  }
+
+  // Live stock, staffing, HP and route changes may arrive during a click.
+  // Update their own nodes without detaching the pressed/focused button.
+  function syncWorkplace(inspector, item, state, details) {
+    const w = item.workers;
+    const post = postFor(state, item.entityId);
+    const status = postStatus(post, state);
+    const risk = status?.risk ?? laborRisk(state, post);
+    const staff = inspector.querySelector('.city-staff');
+    putHtml(staff, pips(w.assigned, w.slots, 'city-pips') +
+      `<span class="city-count">${w.assigned}<small>/${w.slots}</small></span>`);
+    const high = inspector.querySelector('[data-promote]');
+    if (high) {
+      high.classList.toggle('city-promote', !!risk);
+      const hint = risk ? '设为优先，' + risk + '。' : '';
+      if (high.title !== hint) high.title = hint;
+    }
     const reason = !w.slots ? '工位已关闭' : w.assigned && item.stopReason === 'no_workers' ? '暂时离岗' : STOP_ZH[item.stopReason];
-    const output = item.output === 'stopped'
-      ? `<div class="sel-status-line" data-tone="combat">停工：<strong>${reason ?? '原因不明'}</strong></div>`
-      : item.output === 'slowed'
-        ? `<div class="sel-status-line" data-tone="idle">减产：<strong>${w.assigned < w.slots ? '工位未满' : '部分离岗或受阻'}</strong></div>`
-        : `<div class="sel-status-line">生产正常</div>`;
-    return `<div class="sel-city">
-      <div class="city-row"><span class="city-label">工位</span>${pips(w.assigned, w.slots, 'city-pips')}<span class="city-count">${w.assigned}<small>/${w.slots}</small></span>${stepper}</div>
-      <div class="city-row"><span class="city-label">上工</span>${priority}</div>${output}</div>`;
+    const [tone, label, fallback] = item.output === 'stopped'
+      ? ['combat', '停工', reason ?? '检查工位']
+      : item.output === 'slowed' ? ['idle', '减产', w.assigned < w.slots ? '工位未满' : '部分离岗或受阻']
+      : ['', '', '生产正常'];
+    const line = (label ? label + ' · ' : '') + (status?.short ?? fallback);
+    const output = inspector.querySelector('.city-output');
+    if (output.dataset.tone !== tone) output.dataset.tone = tone;
+    const labelNode = output.querySelector('strong');
+    const hint = status?.text ?? line;
+    if (labelNode.title !== hint) labelNode.title = hint;
+    put(labelNode, line);
+    put(output.querySelector('.city-risk'), risk);
+    return putHtml(inspector.querySelector('.sel-detail-col'), details);
   }
 
   function receipt({ benefit, advancedTicks }, needsMet, state) {
     const stage = { recovery: '安置', upgrade: '扩建', tax: '收税' }[benefit];
-    // The clock is credited in whole simulation ticks (20/s). Do not
+    // The clock is credited in whole simulation ticks. Do not
     // advertise the entire nominal share when only one tick was usable.
-    const amount = String(advancedTicks / 20);
-    const summary = '回款 · ' + stage + '进度 +' + amount + ' 秒';
+    const summary = '回款 · ' + stage + '进度 ' + creditTime(advancedTicks, state);
     const limit = state.workforceTarget == null ? '' : '、用工余量';
     const condition = benefit === 'recovery' ? '迁入仍需粮食、空床' + limit + '和人口名额。' : '';
     const tip = needsMet + '。商车回款推进本户计时，每车最多惠及三户。' + condition;
@@ -189,17 +247,20 @@ export function createCity({ hudIcon, esc, put, putHtml, send, chooseAdvancement
   function house(item, state) {
     const tier = item.houseTier ?? 0;
     const needs = item.unmetNeeds ?? [];
-    const { full, atTarget } = housingStatus(state);
-    const vacancy = full ? '空置 · 人口已满' : atTarget ? '空置 · 用工目标已达' : '空置';
+    const room = household(state, item);
+    const vacancy = '空置 · ' + room.short;
     const status = !item.residents ? vacancy : tier < 3 ? '需求已满足，等待升级' : '需求已满足';
-    const chips = needs.length
+    const chips = !item.residents
+      ? `<span class="city-need${room.key === 'waiting' ? ' met' : ''}" tabindex="0" title="${esc(room.text)}">${esc(vacancy)}</span>`
+      : needs.length
       ? needs.map(n => `<span class="city-need">${NEED_ZH[n] ?? n}</span>`).join('')
       : item.marketReceipt && item.residents ? receipt(item.marketReceipt, status, state)
       : `<span class="city-need met">${status}</span>`;
     const bunk = item.populationSupport > item.capacity
       ? `<span class="city-need met" title="本楼共提供 ${item.populationSupport} 人口，含 ${item.capacity} 个住户床位。额外名额不自动生长人口。">营位 +${item.populationSupport - item.capacity}</span>` : '';
+    const area = district(state.settlement, state.settlement?.homes.find(h => h[0] === item.entityId));
     const residents = item.capacity != null
-      ? `<div class="city-row"><span class="city-label">住户</span>${pips(item.residents ?? 0, item.capacity, 'city-pips')}<span class="city-count">${item.residents ?? 0}<small>/${item.capacity}</small></span></div>` : '';
+      ? `<div class="city-row"><span class="city-label">住户</span>${pips(item.residents ?? 0, item.capacity, 'city-pips')}<span class="city-count">${item.residents ?? 0}<small>/${item.capacity}</small></span><small class="city-street">${esc(area)}</small></div>` : '';
     return `<div class="sel-city">
       <div class="city-row"><span class="city-label">等级</span>${pips(tier, 3, 'city-pips tier')}<strong>${TIER_ZH[tier] ?? ''}</strong></div>
       ${residents}<div class="city-needs">${bunk}${chips}</div></div>`;
@@ -208,24 +269,33 @@ export function createCity({ hudIcon, esc, put, putHtml, send, chooseAdvancement
   /** Rows for one selected item, or '' when it is no part of the resident city. */
   function dossier(item, state) {
     if (item.ownerId !== state.playerId) return '';
-    if (item.workers) return workplace(item, state);
+    if (item.kind === 'building' && item.workers) return workplace(item, state);
     if (item.houseTier != null) return house(item, state);
     if (item.residentState) {
+      const resident = state.settlement?.person;
+      const activity = resident?.blocked ? '路途受阻' : resident?.away ? '临时离岗'
+        : RESIDENT_ZH[item.residentState] ?? item.residentState;
       const tone = item.residentState === 'sheltered' || item.residentState === 'drafted' ? ' data-tone="idle"' : '';
-      return `<div class="sel-status-line"${tone}>居民 · <strong>${RESIDENT_ZH[item.residentState] ?? item.residentState}</strong></div>`;
+      return `<div class="sel-status-line"${tone}>居民 · <strong>${esc(activity)}</strong></div>`;
     }
     return '';
   }
 
   return {
     get advice() { return current; },
-    endPeek() { peek(false); },
-    render(state) {
-      if (!last || state.playerId !== last.playerId || state.civId !== last.civId || state.tick < last.tick) opening = null;
+    get cartStay() { return cartStay; },
+    get recovery() { return register.pending; },
+    dismiss() { return register.dismiss() || brief.closePreview(); },
+    endPeek() { peek(false); brief.closePreview(); },
+    render(state, hostReset = false) {
+      const reset = hostReset || !last || state.playerId !== last.playerId || state.civId !== last.civId || state.tick < last.tick;
+      if (reset) opening = null;
+      cartStay = observeCart(state, reset);
       last = state;
       renderProsperity(state);
-      draw();
+      draw(reset);
     },
     dossier,
+    syncWorkplace,
   };
 }

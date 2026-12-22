@@ -1,10 +1,16 @@
 /* The battlefield continues into the margin. There is no card behind the
    controls: keep the point of light and map landmarks in front of the wash. */
+@font-face {
+  font-family: "Empire Serif";
+  src: url("https://ui.empire/fonts/empire-serif.woff2") format("woff2");
+  font-weight: 400 700;
+  font-display: swap;
+}
 *, *::before, *::after { box-sizing: border-box; }
 html, body { width: 100%; height: 100%; margin: 0; overflow: hidden; color-scheme: dark; }
 body {
   --font-sans: "Noto Sans SC", var(--system-sans);
-  --font-display: "Noto Serif SC", "Source Han Serif SC", STSong, SimSun, serif;
+  --font-display: "Empire Serif", "Noto Serif SC", "Source Han Serif SC", STSong, SimSun, serif;
   --font-number: "Segoe UI", var(--font-sans);
   --text: clamp(14px, min(1.16vw, 1.93vh), 22px);
   --small: clamp(13px, min(1vw, 1.74vh), 19px);

@@ -6,7 +6,7 @@ const rules = [
   ['allowCoRule', '允许共管', '多人共用一个席位'],
   ['allowAutopilot', '允许副官', '可将事务交给电脑'],
   ['lockTeams', '锁定队伍', '仅房主可分队'],
-  ['diplomacyLocked', '锁定外交', '对局中不可改变关系'],
+  ['diplomacyLocked', '锁定外交', '固定敌我，开放同队信号'],
   ['startingAge', '起始时代', [['dark', '黑暗'], ['feudal', '封建'], ['castle', '城堡'], ['imperial', '帝王']]],
   ['startingResourcesMode', '起始资源', [['standard', '标准'], ['high', '富足'], ['deathmatch', '死亡竞赛']]],
   ['maxPopulationCap', '人口上限', [50, 100, 150, 200, 250, 300].map(n => [n, n])],
@@ -21,6 +21,20 @@ export const host = status => status.room.hostClientId === status.you;
 export function ready(status) {
   const seat = status.room.seats.find(s => s.seatIndex === status.yourSeat);
   return seat && members(seat).find(m => m.clientId === status.you)?.ready;
+}
+
+// A guest's consent covers the actual roster as well as the room rules.
+// Do not attribute a new opponent to a rule edit, or RTT churn to either.
+export function readyReset(previous, next) {
+  const old = previous.seats;
+  const players = new Set(old.flatMap(members).map(m => m.clientId).filter(Boolean));
+  if (next.seats.some(s => members(s).some(m => m.clientId && !players.has(m.clientId)))) {
+    return '新玩家加入，请重新准备。';
+  }
+  const fields = ['occupant', 'team', 'civId', 'aiDifficulty', 'clientId'];
+  const rosterChanged = old.length !== next.seats.length || next.seats.some((s, i) =>
+    fields.some(k => s[k] !== old[i][k]) || members(s).length !== members(old[i]).length);
+  return rosterChanged ? '席位有变，请重新准备。' : '房规已变，请重新准备。';
 }
 
 export function createRoomView({ ask, names, crest, esc, levels, picker, nations }) {

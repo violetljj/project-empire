@@ -22,7 +22,15 @@
 .delegation .court-seal { flex: none; filter: var(--shadow-icon); }
 .delegation td { font-size: 20px; font-weight: 600; letter-spacing: .02em; }
 .delegation small { margin-left: 3px; font-size: var(--fs-md); font-weight: 400; color: var(--silver); letter-spacing: 0; }
-.delegation th small { margin-left: -5px; letter-spacing: 0; }
+.delegation th span:has(small) {
+  display: grid; grid-template-columns: 52px 1fr; grid-template-rows: 1fr 1fr; row-gap: 0;
+}
+.delegation th span:has(small) .court-seal { grid-row: 1 / 3; }
+.delegation th small { margin-left: 0; align-self: start; letter-spacing: .065em; }
+.sheet-heading [data-visit] b {
+  position: absolute; bottom: 2px; right: 1px; color: var(--ink);
+  font-size: max(14px, var(--fs-sm)); line-height: 1.15; text-shadow: var(--shadow-fine);
+}
 .delegation :is(.fatigue, [data-score="weariness"]) { cursor: help; }
 .delegation:has([data-score="weariness"]:hover) .fatigue,
 .delegation .fatigue:is(:hover,:focus-visible) { color: var(--gold); }
@@ -70,10 +78,13 @@
 .region-list ul { overflow: hidden auto; overscroll-behavior: contain; }
 .region-list li + li { background: var(--hairline) center top / 100% 1px no-repeat; }
 .region-list [data-jump] {
-  display: grid; width: 100%; grid-template-columns: 26px 82px minmax(0, 1fr) max-content 17px;
-  height: 46px; column-gap: 6px; align-items: center; text-align: left; position: relative;
+  display: grid; width: 100%; grid-template-columns: 24px minmax(108px, 30%) minmax(0, 1fr) fit-content(40%) 17px;
+  min-height: 46px; padding-block: 4px; column-gap: 6px; align-items: center; text-align: left; position: relative;
 }
-.region-list .region-name { font-size: max(17px, var(--fs-md)); font-weight: 520; letter-spacing: .04em; }
+.region-list .region-name {
+  min-width: 0; font-size: max(17px, var(--fs-md)); font-weight: 520; letter-spacing: .04em;
+  text-wrap: balance; overflow-wrap: anywhere;
+}
 .region-list [data-jump]:focus-visible { outline-offset: -2px; }
 .region-list [data-jump]:is(:hover,:focus-visible) {
   background: linear-gradient(90deg, transparent, rgb(var(--line-rgb) / .10) 15% 85%, transparent);
@@ -86,12 +97,17 @@
 .region-note, .region-reading, .region-owner { font-size: var(--fs-md); color: var(--muted); }
 .region-note { color: var(--silver); font-weight: 420; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 [data-kind="taking"] .region-owner { color: var(--gold); }
-.region-reading { display: none; }
-.region-list [data-jump]:is(:hover,:focus-visible) .region-reading { display: block; grid-column: 3/5; }
-.region-list [data-jump]:has(.region-reading):is(:hover,:focus-visible) :is(.region-note,.region-owner) { display: none; }
+/* Both readings contribute to row height. Peeking at a long occupation
+   report must not shift the target under the pointer. */
+.region-list [data-jump] > * { grid-row: 1; }
+.region-note { grid-column: 3; }
+.region-owner { grid-column: 4; text-wrap: balance; text-align: right; }
+.region-reading { grid-column: 3/5; visibility: hidden; text-wrap: balance; }
+.region-list [data-jump]:is(:hover,:focus-visible) .region-reading { visibility: visible; }
+.region-list [data-jump]:has(.region-reading):is(:hover,:focus-visible) :is(.region-note,.region-owner) { visibility: hidden; }
 .realm-crest, .realm-crest svg { width: 38px; height: 38px; flex: none; display: block; }
 .peace-risk {
-  display: block; color: var(--alert); margin-block: 6px; text-wrap: pretty;
+  display: block; color: var(--alert); margin-block: 6px; text-wrap: pretty; font-size: var(--fs-sm);
   font-variant-numeric: tabular-nums;
 }
 .terms-stakes { padding-block: 5px; }
@@ -101,28 +117,162 @@
 .stake { white-space: nowrap; line-height: 1.8; }
 .stake i { color: var(--muted); font-style: normal; font-size: var(--fs-sm); margin-left: 6px; }
 .stakes-gain { margin-top: 3px; color: var(--gold); font-size: var(--fs-sm); }
-.terms-foot { display: flex; align-items: center; gap: 14px; margin-top: 6px; }
-.terms-foot button {
-  position: relative; height: 36px; min-width: 48px; padding-inline: 5px;
-  letter-spacing: .05em; font-weight: 600;
+.terms-stakes [data-stake="gain"] dt, .realm-terms .send-peace { color: var(--gold); }
+.terms-stakes [data-stake="loss"] dt { color: var(--cool); }
+.terms-stakes [data-stake="unknown"] dt { color: var(--alert); }
+.terms-stakes dd { min-width: 0; }
+.terms-stakes .stake { white-space: normal; overflow-wrap: anywhere; }
+#realms-sheet:has(#peace-draft:not([hidden])) :is(.audience, .region-list) { display: none; }
+#realms-sheet:has(#peace-draft:not([hidden])) .pact {
+  min-height: 0; display: flex; flex-direction: column; flex-shrink: 1;
 }
-/* An incoming seal opens in neutral space. It never places a live answer
-   under the cursor before the player has opened the letter. */
+#realms-sheet:has(#peace-draft:not([hidden])) :is(.realm-terms, #pact-advice) { flex: none; }
+#peace-draft { min-height: 0; overflow-y: auto; padding: 0 5px 5px; }
+#peace-draft .terms-stakes > div {
+  grid-template-columns: 5.3em minmax(0, 1fr); padding-block: 8px; gap: 16px;
+  background: var(--hairline) top / 100% 1px no-repeat;
+}
+#peace-draft dt { letter-spacing: .065em; }
+#peace-draft dd { font-weight: 540; }
+#peace-draft .peace-risk { text-wrap: pretty; line-height: 1.68; }
+#peace-draft .peace-risk span { display: block; color: var(--muted); }
+#peace-draft .peace-risk b { font-weight: 520; }
+.pact:has(#peace-draft:not([hidden])) #pact-advice { min-height: 30px; font-size: var(--fs-sm); }
+.pact:has(#peace-draft:not([hidden])) .realm-terms button { flex-direction: row; height: 52px; }
+.pact:has(#peace-draft:not([hidden])) .realm-terms .hud-svg { width: 21px; height: 21px; }
+
+/* In the command language of the lower rail: only the glyphs, type and
+   a ruled time axis. The feathered area is never an input surface. */
 #terms-card {
-  position: absolute; top: 152px; left: 50%; translate: -50% 0;
-  z-index: 24; width: 404px; isolation: isolate; padding: 6px 18px;
+  --folio: 424px;
+  --letter-top: 146px;
+  position: absolute; top: var(--letter-top); left: 50%; translate: -50% 0;
+  z-index: 24; width: var(--folio); isolation: isolate; container: letter / inline-size;
+  font-size: var(--fs-md); line-height: 1.5; text-shadow: var(--shadow-text);
 }
+#terms-card:not(:has(details[open])) { --folio: 320px; }
 #terms-card::before {
-  content: ""; position: absolute; pointer-events: none; inset: -60px -180px -86px;
-  background: var(--falloff); z-index: -1;
+  content: ""; position: absolute; inset: -55px -83px -54px; pointer-events: none; z-index: -1;
+  background: radial-gradient(ellipse closest-side, rgb(var(--night-rgb) / .61) 21%,
+    rgb(var(--night-rgb) / .42) 54%, transparent);
 }
-.terms-seal { display: flex; align-items: center; gap: 12px; position: relative; padding-bottom: 8px; cursor: pointer; }
+#terms-card:not(:has(details[open]))::before { opacity: .6; }
+.terms-seal {
+  display: flex; align-items: center; justify-content: center; gap: 13px; cursor: pointer;
+  padding: 0 10px 9px; min-height: 48px; list-style: none; position: relative;
+}
+.terms-seal::-webkit-details-marker { display: none; }
 .terms-seal::after {
-  content: ""; position: absolute; inset: auto 0 0; height: 2px;
-  background: linear-gradient(90deg, var(--brass) calc(var(--left)*100%), var(--line) 0);
+  content: ""; width: 8px; height: 8px; rotate: 45deg; margin-bottom: 4px;
+  border: solid var(--muted); border-width: 0 1.5px 1.5px 0; flex: none;
+  filter: var(--shadow-icon);
 }
-.terms-seal time { margin-left: auto; color: var(--gold); }
-#terms-card-title { font-size: var(--fs-lg); }
-.terms-letter { max-height: 342px; overflow-y: auto; padding-block: 10px; }
-.terms-foot .lit { color: var(--gold); }
-.terms-more { color: var(--muted); margin-left: auto; }
+details[open] .terms-seal::after { rotate: 225deg; margin-block: 4px 0; }
+.terms-seal::before {
+  content: ""; position: absolute; inset: auto 3% 0; height: 2px;
+  background: linear-gradient(90deg, var(--brass), var(--gold) calc(var(--left)*100%), rgb(233 228 196 / .29) 0);
+  mask-image: linear-gradient(90deg, transparent, black 15% 85%, transparent);
+  filter: var(--shadow-icon);
+}
+.terms-seal .realm-crest { filter: var(--shadow-icon); }
+#terms-card-title { font-weight: 600; font-size: max(22px, 1.18em); letter-spacing: .075em; text-wrap: balance; }
+.terms-seal time {
+  color: var(--gold); font-weight: 570; font-size: var(--fs-lg); white-space: nowrap;
+  margin-left: 11px; min-width: 3em; text-align: right;
+}
+.terms-seal:is(:hover,:focus-visible) { color: var(--gold); }
+.terms-seal:is(:hover,:focus-visible)::after { border-color: currentColor; }
+#terms-card[data-urgent] time {
+  color: var(--danger); text-shadow: var(--shadow-fine);
+}
+#terms-card[data-urgent] time::before { content: "! "; }
+/* These baselines are independent of whether the secondary race is hovered.
+   Read-only review keeps the letter, never its sign or refusal actions. */
+#hud:has(.film-transport:not([hidden])):has(#victory-countdown:not([hidden])) #terms-card { --letter-top: 202px; }
+#hud:has(#terms-card:not([hidden])) #age-proclamation { display: none; }
+body.archive-read-only :is(.terms-foot [data-answer], .realm-terms) { display: none; }
+/* Only the terms can scroll. Signing, refusing or turning to another
+   letter must still work when a large face or a long place name wraps. */
+.terms-letter {
+  display: flex; flex-direction: column; gap: 12px; padding: 8px 2px 5px; text-align: center;
+  max-height: clamp(176px, var(--field-height, 900px) - var(--letter-top) - 211px, 400px);
+}
+.terms-copy {
+  min-height: 0; display: grid; justify-items: center; gap: 12px; grid-auto-rows: max-content;
+  overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin;
+}
+.terms-foot, .terms-pending { flex: none; }
+.terms-text { text-wrap: balance; letter-spacing: .045em; color: var(--ink); font-weight: 480; }
+.terms-letter .terms-stakes {
+  display: grid; grid-template-columns: 1fr 1fr; padding: 0; width: 100%;
+  row-gap: 12px; align-items: stretch;
+}
+.terms-letter .terms-stakes > div {
+  grid-column: 1 / -1; display: flex; justify-content: center; align-items: baseline; gap: .7em; min-width: 0;
+}
+.terms-letter .terms-stakes dt { flex: none; font-weight: 500; letter-spacing: .1em; }
+.terms-letter .terms-stakes dd { justify-content: center; }
+.terms-letter .terms-stakes .stake { line-height: 1.55; text-wrap: balance; }
+.terms-letter :is([data-stake="gain"],[data-stake="held"],[data-stake="loss"]) dd {
+  font-size: max(22px, 1.22em); font-weight: 580; letter-spacing: .065em;
+}
+.terms-letter .terms-stakes:has(.swap, [data-stake="held"]) :is([data-stake="gain"],[data-stake="held"],[data-stake="loss"]) {
+  grid-column: auto; flex-direction: column; gap: 1px; align-items: center;
+  justify-content: flex-start; position: relative; padding-inline: 18px;
+}
+.terms-letter [data-stake="held"] + [data-stake="loss"]::before {
+  content: ""; position: absolute; width: 1px; inset: 14% auto 14% 0;
+  background: linear-gradient(transparent, var(--line) 22% 78%, transparent);
+}
+.terms-stakes .swap {
+  position: absolute; width: 27px; height: 27px; top: 50%; left: 0; translate: -50% -50%;
+  color: var(--ink); filter: var(--shadow-icon);
+}
+.terms-letter .peace-risk {
+  margin: 0; color: var(--ink); line-height: 1.6; text-wrap: balance;
+  font-size: max(14px, var(--fs-sm)); letter-spacing: .025em; text-shadow: var(--shadow-fine);
+  filter: drop-shadow(0 0 3px rgb(var(--night-rgb) / .76));
+}
+.terms-letter .peace-risk > * { display: block; }
+.terms-letter .peace-risk > strong { font-weight: 520; color: var(--alert); }
+.terms-letter .peace-risk > span:first-of-type { color: var(--alert); word-break: keep-all; font-weight: 550; }
+.terms-letter .peace-risk.decisive, .terms-letter .terms-pending { color: var(--alert); }
+.terms-foot {
+  display: grid; align-items: center; grid-template-columns: 1fr 1fr; width: 100%;
+  gap: 5px 0; padding-inline: 6px; background: var(--hairline) top / 100% 1px no-repeat;
+}
+.terms-foot [data-answer] {
+  position: relative; min-height: 50px; justify-self: center; gap: 9px; padding: 4px 8px;
+  font-size: var(--fs-lg); letter-spacing: .08em; font-weight: 550; white-space: nowrap;
+}
+.terms-foot .hud-svg { width: 26px; height: 26px; }
+.terms-foot [data-answer=false] .hud-svg { width: 21px; height: 21px; }
+#terms-card[data-tone="treaty"] [data-answer="true"]:not(:disabled),
+#terms-card[data-tone="threat"] [data-answer="false"]:not(:disabled) { color: var(--gold); }
+#terms-card[data-tone="threat"] [data-answer="true"]:not(:disabled) { color: var(--danger); }
+.terms-more {
+  grid-column: 1 / -1; min-height: 35px; color: var(--muted); font-size: var(--fs-sm);
+}
+.terms-foot button:enabled:is(:hover,:focus-visible) {
+  text-decoration: underline; text-decoration-thickness: 2px; text-underline-offset: .34em;
+  filter: brightness(1.15);
+}
+.terms-foot button:focus-visible { outline-offset: -1px; }
+.terms-foot button:disabled { opacity: .65; }
+.compact-height .terms-letter { padding-block: 4px 0; }
+.compact-height :is(.terms-letter,.terms-copy) { gap: 5px; }
+.compact-height .terms-letter .terms-stakes .stake { line-height: 1.33; }
+.compact-height .terms-letter .terms-stakes dd { font-size: var(--fs-lg); letter-spacing: .025em; }
+.compact-height .terms-letter .peace-risk { line-height: 1.42; }
+.compact-height .terms-foot { row-gap: 0; }
+.compact-height .terms-foot [data-answer] { min-height: 45px; }
+.compact-height .terms-more { min-height: 32px; }
+@container letter (width < 390px) {
+  .terms-seal { gap: 8px; padding-inline: 1px; }
+  #terms-card-title { font-size: var(--fs-lg); letter-spacing: .025em; }
+  .terms-seal time { margin-left: 3px; }
+  .terms-foot { grid-template-columns: auto auto; justify-content: center; column-gap: 18px; }
+  .terms-foot [data-answer] { gap: 6px; padding-inline: 3px; letter-spacing: .035em; }
+  .terms-letter :is([data-stake="gain"],[data-stake="held"],[data-stake="loss"]) dd { font-size: var(--fs-lg); }
+  .terms-letter .terms-stakes:has(.swap, [data-stake="held"]) :is([data-stake="gain"],[data-stake="held"],[data-stake="loss"]) { padding-inline: 9px; }
+}

@@ -10,6 +10,15 @@
 }
 #forecast-slip[data-verdict="advantage"] { color: var(--success); }
 #forecast-slip[data-verdict="disadvantage"] { color: var(--danger); }
+#forecast-slip[data-verdict="unknown"] {
+  width: max-content;
+  max-width: calc(100vw - 48px);
+}
+#forecast-slip[data-verdict="unknown"] .fc-meet {
+  min-width: 0; overflow: hidden; text-overflow: ellipsis;
+  color: var(--ink); white-space: nowrap;
+}
+#forecast-slip[data-verdict="unknown"] .fc-why { flex: none; }
 .fc-scale { display: flex; gap: 5px; align-items: center; }
 .fc-scale i { width: 5px; height: 5px; transform: rotate(45deg); background: rgb(var(--muted-rgb) / .54); }
 .fc-scale i.on { transform: rotate(45deg) scale(1.35); background: currentColor; }
@@ -21,4 +30,61 @@
 @media (prefers-reduced-motion: no-preference) {
   :root:not([data-motion="reduced"]) #forecast-slip.rise { animation: fc-rise .15s ease-out; }
 }
-@keyframes fc-rise { from { opacity: 0; transform: translate(-50%, 3px); } }
+/* A moving rider can leave the pointer before a fade-in finishes. */
+@keyframes fc-rise { from { transform: translate(-50%, 2px); } }
+
+/* The line shares the forecast's anchor but never obscures its verdict.
+   Ordinary standing hints yield to a live matchup or a hovered command. */
+#field-signal {
+  pointer-events: none; position: fixed; left: 50%; translate: -50% 0;
+  z-index: 10; display: flex; align-items: baseline; gap: 14px; padding: 7px 0;
+  font: 500 var(--fs-sm)/1.4 var(--font-sans); color: var(--ink);
+  text-shadow: var(--shadow-text); white-space: nowrap;
+}
+#field-signal strong:empty { display: none; }
+#field-signal strong { color: var(--gold); font-size: var(--fs-md); font-weight: 600; }
+#field-signal[data-risk] strong, #forecast-slip[data-verdict="unknown"] { color: var(--alert); }
+#field-signal::before, #front-rescue::before {
+  content: ""; position: absolute; inset: -18px -90px; z-index: -1;
+  background: var(--falloff); pointer-events: none;
+}
+#hud:has(.order-fan:not([hidden]), #cmd-tooltip:not([hidden], .hidden)) > #forecast-slip { display: none; }
+#forecast-slip:not([hidden]) + #field-signal { translate: -50% -42px; }
+#hud:has(.order-fan:not([hidden])) > #field-signal { translate: -50% 0; }
+#hud:has(.order-fan:not([hidden])) > #field-signal:not([data-echo],[data-risk]),
+#forecast-slip:not([hidden]) + #field-signal:not([data-echo],[data-risk]),
+#hud:has(#toast-banner:not(.hidden), #cmd-tooltip:not([hidden], .hidden), #sel-grid [data-tip]:is(:hover,:focus-visible),
+  :is(#tech-index,#game-menu,#hotkey-help,#archive,#match-end):not([hidden])) > #field-signal { display: none; }
+
+/* Leave the alarm in its permanent first row, ahead of the dispatch log. */
+#hud-alert-stack:has(#front-watch:not([hidden])) {
+  & #event-ticker { grid-row: 3; }
+  & #capture-strips { grid-row: 4; }
+  & #network-flash { grid-row: 5; }
+}
+#front-rescue {
+  position: relative; isolation: isolate; grid-row: 2; display: flex;
+  max-width: 100%; align-items: center; gap: 10px;
+}
+#front-pick {
+  flex: none; align-self: flex-start; height: 3.3em; min-height: 48px; min-width: 50px; padding-inline: .5em;
+  border-left: 1px solid var(--muted); color: var(--gold); font-size: var(--fs-sm);
+}
+#front-pick:is(:hover,:focus-visible) { border-color: currentColor; color: var(--bright); }
+#front-watch {
+  min-width: 0; gap: 10px;
+  color: var(--danger); font-size: var(--fs-md); text-align: right;
+  font-variant-numeric: tabular-nums; padding: 2px 0 4px;
+}
+#front-watch[data-withdrawing] { color: var(--gold); }
+#front-watch span { display: grid; gap: 3px; }
+#front-watch strong { font-weight: 600; text-shadow: var(--shadow-fine); }
+#front-watch[data-many] strong { font-size: var(--fs-sm); }
+#front-watch small { color: var(--ink); font-size: var(--fs-sm); }
+#front-watch .hud-svg { width: 23px; height: 23px; }
+#front-watch:is(:hover,:focus-visible) { color: var(--bright); }
+
+.cmd-btn[data-id="target/attack_ground"]:not([aria-disabled=true])::before {
+  content: "T"; position: absolute; inset: 2px 8px auto auto;
+  color: var(--gold); font: 600 var(--fs-sm)/1.2 var(--font-sans);
+}

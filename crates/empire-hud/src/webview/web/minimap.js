@@ -8,6 +8,8 @@
 
 import { createSurvey, surveyInk } from './survey.js';
 import { createSiteGuide } from './map-sites.js';
+import { createRoutes, ownerShape } from './map-routes.js';
+import { beaconPoint, drawBeacon } from './network-beacons.js';
 
 const keep = new Path2D('M-5 -4h2v2h2v-3h2v3h2v-2h2v4l-1 1v3h-3v-3h-2v3h-3v-3l-1-1Z');
 // At chart scale keep the forked silhouette, not two illegible blades.
@@ -31,7 +33,7 @@ function patchFog(previous, runs) {
   return result + previous.slice(from);
 }
 
-export function createMinimap(canvas, send) {
+export function createMinimap(canvas, send, onLayout = () => {}) {
   const ctx = canvas.getContext('2d');
   // Keep terrain, trees and last sightings on one native-resolution plate.
   // Bake against the actual ground, never a transparent sprite: overlapping
@@ -49,6 +51,8 @@ export function createMinimap(canvas, send) {
   const neutralMark = [paint('neutral'), 1.25];
   const outline = ink('map-umber', .94);
   const sites = createSiteGuide(canvas, ink);
+  const routes = createRoutes(canvas, send, onLayout, ink, draw);
+  let contrast = false, routeKey = '', active = true;
   let fog = '';
   let map = null, survey = null;
   let marks = [], neutral = [], memory = [], view = null, playerId = 0;
@@ -128,6 +132,8 @@ export function createMinimap(canvas, send) {
     if (focus) sites.plot(ctx, regions, scale, fog, map.w);
     drawSeats();
     drawCaptures();
+    routes.sync(map, fog, regions, playerId, home());
+    routes.plot(ctx, scale);
     ctx.restore();
     if (view) drawView();
     if (pings.length) drawPings();
@@ -148,8 +154,8 @@ export function createMinimap(canvas, send) {
       ctx.rotate(-Math.PI / 4);
       ctx.scale(1, 5 / 3);
       ctx.globalAlpha = state === '2' ? 1 : .67;
-      ctx.beginPath();
-      ctx.arc(0, 0, split ? 4.35 : 3.35, 0, Math.PI * 2);
+      if (state === '1') ctx.setLineDash([2.8,1.5]);
+      ownerShape(ctx, contrast ? holder : 0, (split ? 4.35 : 3.35) + (contrast ? 1 : 0));
       ctx.lineWidth = 3.3;
       ctx.strokeStyle = outline;
       ctx.stroke();
@@ -158,11 +164,19 @@ export function createMinimap(canvas, send) {
       ctx.lineWidth = 1.65;
       ctx.strokeStyle = holder == null ? ink('ink', .82) : colours[holder % colours.length];
       ctx.stroke();
+      ctx.setLineDash([]);
       if (split) {
-        ctx.beginPath();
-        ctx.arc(0, 0, 2.25, 0, Math.PI * 2);
+        ownerShape(ctx, contrast ? g.ownerPlayerId : 0, contrast ? 2.6 : 2.25);
         ctx.fillStyle = colours[g.ownerPlayerId % colours.length];
         ctx.fill();
+      }
+      if (state === '2' && holder === playerId && g.capture?.tradeGuarded === false) {
+        // An unguarded trade flag is a broken bar, not another red dot.
+        ctx.beginPath();
+        ctx.moveTo(-5,7); ctx.lineTo(-1.5,7);
+        ctx.moveTo(1.5,7); ctx.lineTo(5,7);
+        ctx.lineWidth=3.6; ctx.strokeStyle=outline; ctx.stroke();
+        ctx.lineWidth=1.5; ctx.strokeStyle=ink('alert'); ctx.stroke();
       }
       const p = g.capture?.progressPermille;
       if (state === '2' && g.capture?.contested) {
@@ -206,8 +220,17 @@ export function createMinimap(canvas, send) {
     for (let i = 0; i < memory.length; i += 4) {
       const owner = memory[i + 2];
       const [ink, size] = owner < 0 ? resources[map.models[memory[i + 3]]] ?? neutralMark : [colours[owner % colours.length], 3.4];
-      ctx.fillStyle = ink;
-      ctx.fillRect(memory[i] / 10 * scale - size / 2, memory[i + 1] / 10 * scale - size / 2, size, size);
+      const x = memory[i] / 10 * scale, y = memory[i+1] / 10 * scale;
+      if (owner < 0) {
+        ctx.fillStyle = ink;
+        ctx.fillRect(x - size / 2, y - size / 2, size, size);
+      } else {
+        // Only remembered buildings have a hollow diamond. Never draw the
+        // same solid shape used for a building currently in sight.
+        ctx.strokeStyle = ink;
+        ctx.lineWidth = contrast ? 1.8 : 1.2;
+        ctx.strokeRect(x - size / 2, y - size / 2, size, size);
+      }
     }
     ctx.globalAlpha = 1;
   }
@@ -217,6 +240,20 @@ export function createMinimap(canvas, send) {
     for (let i = 0; i < marks.length; i += 5) {
       const x = marks[i] / 10 * scale, y = marks[i + 1] / 10 * scale, owner = marks[i + 2];
       const radius = marks[i + 3];
+      if (contrast) {
+        ctx.save();
+        ctx.translate(x, y);
+        ctx.rotate(-Math.PI/4);
+        ctx.scale(1,5/3);
+        ownerShape(ctx,owner,radius >= 8 ? 3.6 : 2.5);
+        ctx.fillStyle = colours[owner % colours.length] ?? ink('ink');
+        ctx.fill();
+        ctx.lineWidth = 2.5; ctx.strokeStyle = outline; ctx.stroke();
+        ctx.lineWidth = .9; ctx.strokeStyle = ink('ink'); ctx.stroke();
+        if (radius >= 8) { ctx.fillStyle=outline; ctx.fillRect(-1,-.5,2,2); }
+        ctx.restore();
+        continue;
+      }
       ctx.beginPath();
       if (radius >= 8) {
         const side = Math.max(2.8, Math.min(5.8, radius / 10 * scale));
@@ -323,7 +360,7 @@ export function createMinimap(canvas, send) {
     optic.stroke();
   }
   canvas.addEventListener('pointermove', e => {
-    if (!map || !lens.offsetWidth || e.pointerType !== 'mouse') return;
+    if (!active || !map || !lens.offsetWidth || e.pointerType !== 'mouse') return;
     focus = position(e);
     if (!pending) pending = requestAnimationFrame(() => {
       pending = 0;
@@ -336,13 +373,14 @@ export function createMinimap(canvas, send) {
       }
     });
   });
-  canvas.addEventListener('pointerleave', () => {
+  function leaveChart() {
     if (!focus) return;
     focus = null;
     sites.clear();
     lens.classList.remove('reading');
     draw();
-  });
+  }
+  canvas.addEventListener('pointerleave', leaveChart);
 
   // Invert the projection in viewport coordinates. CSS zoom and OS scale
   // affect the rectangle and the pointer equally, including captured drags.
@@ -355,22 +393,26 @@ export function createMinimap(canvas, send) {
   function tile(e) {
     const point = position(e);
     return {
-      x: Math.max(0, Math.min(map.w, (point.x - offsetX) / scale)),
-      y: Math.max(0, Math.min(map.h, (point.y - offsetY) / scale)),
+      x: Math.max(0, Math.min(map.w - .001, (point.x - offsetX) / scale)),
+      y: Math.max(0, Math.min(map.h - .001, (point.y - offsetY) / scale)),
     };
   }
   let dragging = null;
-  const jump = e => { if (map) send({ type: 'jump', ...tile(e) }); };
+  const jump = e => { if (map) send({ type: 'jump', pan: true, ...tile(e) }); };
   canvas.addEventListener('pointerdown', e => {
-    if (e.button !== 0 || dragging !== null) return;
+    if (!active || e.button !== 0 || dragging !== null) return;
     dragging = e.pointerId;
     canvas.setPointerCapture(e.pointerId);
     jump(e);
   });
-  canvas.addEventListener('pointermove', e => { if (dragging === e.pointerId) jump(e); });
+  canvas.addEventListener('pointermove', e => {
+    if (dragging !== e.pointerId) return;
+    if (active && (e.buttons & 1)) jump(e);
+    else release();
+  });
   canvas.addEventListener('contextmenu', e => e.preventDefault());
   canvas.addEventListener('pointerdown', e => {
-    if (e.button !== 2 || !map) return;
+    if (!active || e.button !== 2 || !map) return;
     const { x, y } = tile(e);
     send({ type: 'order', x, y, queue: e.shiftKey });
     pings.push({ x, y, at: performance.now() });
@@ -378,15 +420,24 @@ export function createMinimap(canvas, send) {
   });
   // The order's ring (minimap.ts order ping): two widening circles fading over .7 s.
   const PING_MS = 700;
+  function beacon(marker) {
+    const point = beaconPoint(marker, map);
+    if (!point) return;
+    pings.push(point);
+    if (pings.length === 1) requestAnimationFrame(ring);
+  }
   function ring(now) {
-    while (pings.length && now - pings[0].at > PING_MS) pings.shift();
+    for (let i = pings.length - 1; i >= 0; --i) {
+      if (now - pings[i].at > (pings[i].life ?? PING_MS)) pings.splice(i, 1);
+    }
     draw();
     if (pings.length) requestAnimationFrame(ring);
   }
   function drawPings() {
     const now = performance.now();
     for (const p of pings) {
-      const t = Math.min(1, (now - p.at) / PING_MS);
+      const t = Math.min(1, (now - p.at) / (p.life ?? PING_MS));
+      if (p.kind) { drawBeacon(ctx, p, scale, ink, t); continue; }
       for (const lag of [0, .28]) {
         const k = Math.max(0, t - lag) / (1 - lag);
         if (k <= 0) continue;
@@ -399,6 +450,27 @@ export function createMinimap(canvas, send) {
     }
   }
   canvas.addEventListener('lostpointercapture', e => { if (dragging === e.pointerId) dragging = null; });
+  function release() {
+    if (dragging !== null && canvas.hasPointerCapture(dragging)) canvas.releasePointerCapture(dragging);
+    dragging = null;
+    leaveChart();
+  }
+  window.addEventListener('blur', release);
+  canvas.addEventListener('pointercancel', release);
+
+  function reset() {
+    map = null;
+    survey = null;
+    routeKey = '';
+    view = null;
+    fog = '';
+    neutral = []; marks = []; memory = []; regions = [];
+    pings.length = 0;
+    release();
+    routes.reset();
+    dirty = true;
+    draw();
+  }
 
   function home() {
     const tc = map?.models.indexOf('town_center') ?? -1;
@@ -410,9 +482,33 @@ export function createMinimap(canvas, send) {
   }
 
   return {
+    reset,
+    beacon,
+    dismiss: routes.dismiss,
+    route({ march, bridges, appActive = true }) {
+      // Top-level activation can change without a DOM blur. A stale press
+      // must not restart a drag or draw an unactionable right-click ring.
+      if (active !== appActive) {
+        active = appActive;
+        if (!active) {
+          release();
+          routes.dismiss();
+        }
+      }
+      const next = JSON.stringify([march,bridges]);
+      if (routeKey === next) return;
+      routeKey = next;
+      if (map) draw();
+    },
+    contrast(high) {
+      if (contrast === high) return;
+      contrast = high;
+      dirty = true;
+      draw();
+    },
     receive(message) {
       if (message.type === 'map') {
-        if (map) regions = [];
+        if (map) reset();
         map = message;
         marks = [];
         neutral = [];
@@ -458,10 +554,12 @@ export function createMinimap(canvas, send) {
         return p.captureTile.x !== old.captureTile.x || p.captureTile.y !== old.captureTile.y
           || p.ownerPlayerId !== old.ownerPlayerId || p.controllerPlayerId !== old.controllerPlayerId
           || p.capture?.progressPermille !== old.capture?.progressPermille
-          || p.capture?.contested !== old.capture?.contested || p.capture?.playerId !== old.capture?.playerId;
+          || p.capture?.contested !== old.capture?.contested || p.capture?.playerId !== old.capture?.playerId
+          || p.capture?.tradeGuarded !== old.capture?.tradeGuarded;
       })) overlayDirty = true;
       regions = pins;
       if (survey?.setRegions(regions)) dirty = true;
+      if (map && (dirty || overlayDirty)) draw();
     },
     // The local town centre's tile position, for the back-home button.
     home,

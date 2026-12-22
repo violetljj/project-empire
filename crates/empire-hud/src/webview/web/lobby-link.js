@@ -1,8 +1,10 @@
 // Discovery and invitation material stay inside the active page. In particular,
 // never send network traffic during solo play or persist a temporary invitation.
+import { createRecovery } from './lobby-recovery.js';
+
 const $ = id => document.getElementById(id);
 const shortCode = /^[A-Z0-9]{6}$/;
-const invitation = /^EM[12]:[A-Z0-9]{6}:[a-z0-9.-]{1,67}:[0-9a-fA-F]{32}$/;
+const invitation = /^(?:EM1:[A-Z0-9]{6}:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?|EM2:[A-Z0-9]{6}:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.app)?):[0-9a-fA-F]{32}$/;
 const transports = { prefer: '优先直连', direct: 'P2P 直连', relay: '中继转发' };
 
 export function createLink({ live, submit, esc, maps, mapPrint, join, invalid, message }) {
@@ -14,6 +16,21 @@ export function createLink({ live, submit, esc, maps, mapPrint, join, invalid, m
   let channel, route, mode, active, pending, poll, publicAvailable, rooms;
   let key, localOwner, copyTimer, originalLabel;
   let provider = 'localhost.run';
+  let inviteDraft = '', codeDraft = '';
+  const help = createRecovery({ fallback(next) {
+    if (active || pending) return;
+    if (next === 'lan') {
+      if (channel !== 'lan') $('lan').click();
+      else choose('lan');
+      return;
+    }
+    if (next === 'manual') {
+      choose('manual');
+      relay.focus();
+    } else {
+      $('net-providers').querySelector(`[data-provider="${next}"]`)?.click();
+    }
+  } });
 
   function discover() {
     if (!live || !channel || active || pending) return;
@@ -33,7 +50,7 @@ export function createLink({ live, submit, esc, maps, mapPrint, join, invalid, m
     }
     $('net-address').hidden = route !== 'manual';
     direct.hidden = !quick;
-    $('net-direct-note').textContent = preferDirect() ? '会向对方共享 IP' : '只用转发，不交换 IP';
+    $('net-direct-note').textContent = preferDirect() ? '会与对方交换 IP 地址' : '仅转发，不与对方交换 IP';
     $('net-tunnel').hidden = joining || !quick;
     $('net-code-label').textContent = quick ? '邀请码' : '房间码';
     code.placeholder = quick ? '粘贴完整邀请码' : '6 位房间码';
@@ -73,7 +90,15 @@ export function createLink({ live, submit, esc, maps, mapPrint, join, invalid, m
   }
 
   function choose(next) {
-    if (route === 'quick' && next !== 'quick' && !shortCode.test(code.value.toUpperCase())) code.value = '';
+    if (route === 'quick' && next !== 'quick') {
+      if (!shortCode.test(code.value.toUpperCase())) {
+        inviteDraft = code.value;
+        code.value = codeDraft;
+      }
+    } else if (route !== 'quick' && next === 'quick' && !/^EM[12]:/.test(code.value)) {
+      codeDraft = code.value;
+      code.value = inviteDraft;
+    }
     route = next;
     message();
     code.removeAttribute('aria-invalid');
@@ -89,12 +114,13 @@ export function createLink({ live, submit, esc, maps, mapPrint, join, invalid, m
         : !rooms.length ? '尚未发现房间。请确认与房主在同一网络。' : '';
       const html = rooms.map((r, index) => {
         const available = r.occupied < r.seats || r.allowCoRule;
+        const conflict = help.mismatch(r.version);
         return `<button type="button" data-room="${index}"${available ? '' : ' disabled'}>
           <span class="nearby-map" aria-hidden="true">${maps(r.templateId) ? mapPrint(r.templateId) : ''}</span>
           <span class="nearby-host"><strong>${esc(r.hostName)}</strong>
             <small>${esc(maps(r.templateId) ?? '未知地图')} · ${esc(r.code)}</small></span>
           <span class="nearby-seats">${esc(r.occupied)} / ${esc(r.seats)}
-            <small>${!available ? '已满' : r.allowCoRule ? '可共管' : '加入'}</small></span>
+            <small${conflict ? ' class="warning"' : ''}>${conflict || (!available ? '已满' : r.allowCoRule ? '可共管' : '加入')}</small></span>
         </button>`;
       }).join('');
       if (html !== results.dataset.content) {
@@ -230,6 +256,8 @@ export function createLink({ live, submit, esc, maps, mapPrint, join, invalid, m
     clearTimeout(copyTimer);
     channel = rooms = poll = key = originalLabel = undefined;
     pending = active = localOwner = false;
+    help.clear();
+    inviteDraft = codeDraft = '';
     $('net-interface').replaceChildren();
     code.value = relay.value = fallback.value = '';
     fallback.hidden = true;
@@ -258,6 +286,8 @@ export function createLink({ live, submit, esc, maps, mapPrint, join, invalid, m
       draw();
     },
     close, receive, details, updateRoom,
+    version: help.receive, clearHelp: help.clear,
+    retry() { help.choices(route, provider, mode === 'create'); },
     get owner() { return localOwner; },
   };
 }

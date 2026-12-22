@@ -1,0 +1,38 @@
+.ai-persona {
+  display: inline-flex; gap: .42em; align-items: center; justify-content: center;
+  color: var(--gold); letter-spacing: .08em; min-height: 26px; min-width: 54px;
+}
+.ai-persona svg { width: .72em; stroke: currentColor; stroke-width: 2; fill: none; }
+.ai-persona:hover { color: var(--ink); }
+.difficulty .ai-persona { margin-left: auto; margin-right: clamp(9px,1.4vw,32px); }
+.team .level-pair {
+  display: flex; align-items: center; justify-content: center; font-size: var(--small);
+  gap: .35em; width: 100%;
+}
+.team .level-pair .level-controls { font-size: inherit; grid-template-columns: minmax(34px,1fr); width: auto; }
+.team .level-pair .level-arrow { display: none; }
+.team .level-pair .banner-level { padding-inline: .24em; }
+.team .level-pair .rank::after { content: " ›"; color: var(--muted); }
+.team .level-pair .ai-persona { font-size: inherit; }
+#ai-manual {
+  position: fixed; inset: auto; margin: 0; padding: 16px 21px;
+  width: min(24em, calc(100vw - 28px)); max-height: calc(100vh - 28px); overflow: auto;
+  box-sizing: border-box; background: var(--silk); color: var(--ink);
+  border: 1px solid var(--brass); box-shadow: 0 16px 64px rgb(var(--night-rgb) / .6);
+  font: 500 var(--text)/1.5 var(--font-sans);
+}
+#ai-manual::backdrop { background: rgb(var(--night-rgb) / .34); }
+#ai-manual header, #ai-manual [data-style] { display: flex; align-items: center; }
+#ai-manual header { justify-content: space-between; gap: 10px; padding-bottom: 8px; }
+#ai-manual h2 { font: 560 1.1em/1.6 var(--font-sans); letter-spacing: .05em; }
+#ai-manual [data-close] { font-size: 1.3em; width: 32px; min-height: 32px; }
+#ai-manual [data-style] {
+  width: 100%; text-align: left; min-height: 2.9em; padding: .4em 0;
+  border-top: 1px solid var(--line); gap: .85em;
+}
+#ai-manual b { color: var(--ink); flex: 0 0 auto; }
+#ai-manual [data-style] span, #ai-manual p { color: var(--muted); font-size: var(--small); }
+#ai-manual p { margin: 10px 0 0; text-wrap: pretty; }
+#ai-manual [aria-pressed=true] b, #ai-manual button:is(:hover,:focus-visible) span { color: var(--gold); }
+#ai-manual [aria-pressed=true]::after { content: "✓"; margin-left: auto; color: var(--gold); }
+#ai-manual button:focus-visible { outline-offset: 2px; }

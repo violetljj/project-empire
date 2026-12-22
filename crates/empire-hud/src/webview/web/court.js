@@ -4,6 +4,16 @@ import { seal } from './heraldry.js';
 export const civName = s => s.diplomacy?.seats?.find(r => r.playerId === s.playerId)?.civ
   || s.names?.[s.civId] || '';
 
+// Keep the national name in ordinary games. A second identical crest
+// cannot identify a side. Count seats, not running timers or visible armies.
+export function seatTitle(roster, id, fallback, role) {
+  const seats = roster?.seats;
+  const name = seats?.find(s => s.playerId === id)?.civ || fallback;
+  if (!name || !seats?.some(s => s.playerId !== id && s.civ === name)) return name;
+  if (seats.length === 2 || role === '我方') return role || '对方';
+  return (role ? role + ' ' : '第 ') + (id + 1) + ' 席';
+}
+
 // These are seat-local headings, never substitutions in the entity name
 // table: "castle" is also a building. Starting in the third age doesn't imply an oath.
 const agesZh = { dark: '黑暗时代', feudal: '封建时代', castle: '城堡时代', imperial: '帝王时代' };

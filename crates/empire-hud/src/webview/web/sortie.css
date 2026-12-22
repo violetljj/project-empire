@@ -1,0 +1,106 @@
+/* Extend the command rail into the upper margin. The only frame here
+   is the time ruler; the terrain continues through the whole reading. */
+#advisor-guide.on-trial { width: max(312px, 19.1em); }
+#sortie {
+  position: relative; width: 100%; isolation: isolate; color: var(--ink);
+  font: 500 var(--fs-md)/1.45 var(--font-sans); text-shadow: var(--shadow-text);
+}
+#sortie::before {
+  content: ''; position: absolute; z-index: -1; pointer-events: none;
+  inset: -52px -105px -60px calc(-1 * var(--gutter));
+  background: radial-gradient(ellipse 100% 50% at left center, rgb(var(--night-rgb) / .64),
+    rgb(var(--night-rgb) / .47) 48%, transparent);
+}
+#sortie > button {
+  display: flex; align-items: center; gap: 8px; min-height: 38px; width: 100%; text-align: start;
+}
+#sortie > button strong {
+  font: 580 max(21px, 1.2em)/1.4 var(--font-sans); letter-spacing: .07em; text-wrap: balance;
+}
+#sortie.one-post > button { margin-left: 40px; width: calc(100% - 40px); }
+.sortie-time {
+  display: inline-flex; align-items: center; gap: 6px; margin-left: auto;
+  font: 550 1.02em/1.3 var(--font-number); color: var(--muted); white-space: nowrap;
+}
+.sortie-time svg { width: .84em; color: var(--gold); filter: var(--shadow-icon); }
+.sortie-time::after {
+  content: ''; width: 8px; height: 8px; margin: 4px 3px 0 6px; filter: var(--shadow-icon);
+  border: solid currentColor; border-width: 1.5px 1.5px 0 0; rotate: -45deg;
+}
+#sortie [aria-expanded=false] .sortie-time::after { rotate: 135deg; margin-top: -4px; }
+#sortie > button:is(:hover,:focus-visible) .sortie-time { color: var(--gold); }
+#sortie.last-minute .sortie-time, #sortie.last-minute .sortie-time svg { color: var(--danger); }
+#sortie.last-minute time { text-shadow: var(--shadow-fine); }
+#sortie.last-minute time::before { content: '! '; }
+
+#sortie output {
+  display: flex; align-items: center; min-height: max(39px,2.35em);
+  gap: 9px; font-weight: 450; line-height: 1.42; font-variant-numeric: tabular-nums;
+}
+.sortie-call { text-wrap: pretty; }
+#sortie.interrupted .sortie-call { color: var(--danger); }
+#sortie .sortie-count {
+  display: inline-flex; align-items: baseline; gap: .25em; margin-left: auto;
+  white-space: nowrap; font: 450 var(--fs-sm) var(--font-number); color: var(--muted);
+}
+#sortie .sortie-count b { font-size: 1.34em; color: var(--ink); }
+#sortie.earning .sortie-count b { color: var(--gold); }
+#sortie #trial-hold {
+  min-height: 36px; padding: 0 4px; gap: 6px; white-space: nowrap;
+  color: var(--gold); font-weight: 600; font-size: var(--fs-lg);
+}
+#trial-hold .hud-svg { width: 1.38em; height: 1.38em; }
+#sortie #trial-hold kbd { font: 550 .9em var(--font-number); color: var(--muted); }
+#sortie #trial-hold:is(:hover,:focus-visible) {
+  color: var(--bright); text-decoration: underline; text-underline-offset: 4px;
+}
+.sortie-ruler { position: relative; margin: 4px 2px; filter: var(--shadow-icon); }
+#sortie progress { display: block; width: 100%; height: 3px; appearance: none; }
+#sortie progress::-webkit-progress-bar { background: rgb(225 223 207 / .33); }
+#sortie progress::-webkit-progress-value { background: var(--ink); }
+#sortie.earning progress::-webkit-progress-value { background: var(--gold); }
+.sortie-ruler i {
+  position: absolute; inset: -1px 0; pointer-events: none; border-left: 1px solid var(--brass);
+  background: repeating-linear-gradient(90deg,transparent 0 calc(25% - 1px),var(--brass) calc(25% - 1px) 25%);
+}
+#sortie small { display: block; font-weight: 450; color: var(--muted); margin-top: 10px; }
+#sortie nav { display: flex; justify-content: space-around; align-items: center; gap: 0 10px; }
+#sortie:not(.one-post) #sortie-body[hidden] + nav { display: none; }
+#sortie nav button {
+  position: relative; gap: 6px; min-height: 38px; color: var(--ink);
+  font-size: var(--fs-sm); font-weight: 500; white-space: nowrap;
+}
+#sortie nav:has(:nth-child(4)) { justify-content: space-between; gap: 0 3px; }
+#sortie nav:has(:nth-child(4)) button { gap: 3px; }
+#sortie nav .post-flag, #sortie nav .hud-svg {
+  width: 1.34em; height: 1.34em; filter: var(--shadow-icon);
+}
+#sortie.one-post nav { position: absolute; top: 0; left: 0; }
+#sortie.one-post nav button { width: 34px; }
+#sortie.one-post nav .post-flag { width: 27px; height: 27px; }
+#sortie.one-post nav span { display: none; }
+#sortie .post-flag .torn { display: none; }
+#sortie [data-state=manned] .cloth { fill: currentColor; }
+#sortie [data-state=manned] .post-flag { color: var(--gold); }
+#sortie.interrupted [data-state=vacant] { color: var(--danger); }
+#sortie.interrupted [data-state=vacant] .cloth { display: none; }
+#sortie.interrupted [data-state=vacant] .torn { display: block; }
+#sortie.caravan nav {
+  --post: max(29px, 1.5em);
+  display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 0; margin-top: 13px;
+}
+#sortie.caravan nav button { flex-direction: column; gap: 4px; }
+#sortie.caravan nav .post-flag, #sortie.caravan nav .hud-svg { width: var(--post); height: var(--post); }
+#sortie.caravan [data-state=market]::before, #sortie.caravan [data-state=market]::after {
+  content: ""; position: absolute; top: calc(var(--post) / 2); width: calc(100% - var(--post) - 24px);
+  border-top: 2px dashed var(--dim); filter: var(--shadow-icon); pointer-events: none;
+}
+#sortie.caravan [data-state=market]::before { right: calc(50% + var(--post) / 2 + 12px); }
+#sortie.caravan [data-state=market]::after { left: calc(50% + var(--post) / 2 + 12px); }
+#sortie.caravan.earning [data-state=market]::before, #sortie.caravan.earning [data-state=market]::after {
+  border-top: 1px solid var(--gold);
+}
+#sortie nav button:is(:hover,:focus-visible) { color: var(--gold); }
+#sortie nav button:is(:hover,:focus-visible) .post-flag { color: var(--bright); }
+#sortie nav button:hover { text-decoration: underline; text-underline-offset: 5px; }
+#sortie button:focus-visible { outline: 1px solid var(--gold); outline-offset: 2px; }

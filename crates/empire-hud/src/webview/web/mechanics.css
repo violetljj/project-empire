@@ -37,6 +37,10 @@
   display: flex; align-items: baseline; justify-content: space-between;
   min-height: 32px; gap: 12px; color: var(--muted);
 }
+.age-ledger-sources li[data-limit] span::before {
+  content: ""; display: inline-block; width: .5em; height: .5em; margin: 0 .75em .1em 0;
+  background: var(--source); transform: rotate(45deg);
+}
 .age-ledger-sources b {
   color: rgb(var(--ink-rgb) / 1); font: 600 var(--fs-md)/1.4 var(--font-number);
   font-variant-numeric: tabular-nums;

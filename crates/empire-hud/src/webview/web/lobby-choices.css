@@ -62,6 +62,15 @@
   color: var(--muted); letter-spacing: .09em; font-weight: 440; text-shadow: var(--sheet-shadow);
   font-size: clamp(15px,min(1.22vw,2.2vh),26px);
 }
+.pick-pace {
+  display: grid; grid-template-columns: auto auto; gap: .1em .9em; align-items: center;
+  text-align: start; min-height: 3.2em; margin: 1.6vh 0 0; font-size: var(--small);
+  text-shadow: var(--sheet-shadow); line-height: 1.55; letter-spacing: .055em;
+}
+.pick-pace dt { color: var(--gold); }
+.pick-pace dd { color: var(--ink); margin: 0; }
+.pick-pace .pick-surprise { grid-column: 1 / -1; color: var(--muted); }
+#map-question { max-width: 32em; line-height: 1.65; text-shadow: var(--sheet-shadow); }
 
 .picker-grid {
   grid-area: 3 / 1; display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0,1fr);

@@ -13,6 +13,7 @@
 <link rel="stylesheet" href="deck.css">
 <link rel="stylesheet" href="city.css">
 <link rel="stylesheet" href="session.css">
+<link rel="stylesheet" href="preferences.css">
 <link rel="stylesheet" href="forecast.css">
 <link rel="stylesheet" href="sheets.css">
 <link rel="stylesheet" href="hegemony.css">
@@ -27,6 +28,7 @@
 <link rel="stylesheet" href="engraving.css">
 <link rel="stylesheet" href="lower-deck.css">
 <link rel="stylesheet" href="chronicle.css">
+<link rel="stylesheet" href="next-campaign.css">
 <link rel="stylesheet" href="field-register.css">
 <link rel="stylesheet" href="street.css">
 <link rel="stylesheet" href="duties.css">
@@ -34,6 +36,7 @@
 <link rel="stylesheet" href="network.css">
 <link rel="stylesheet" href="motion.css">
 <link rel="stylesheet" href="guidance.css">
+<link rel="stylesheet" href="sortie.css">
 </head>
 <body>
 <!-- Keep layout measurable for hit regions without flashing the empty resource bar. -->
@@ -178,12 +181,31 @@
         <button type="button" id="deputy-chip" class="bar-button" aria-label="副官" aria-controls="deputy-sheet" aria-expanded="false" hidden><span class="deputy-marks" aria-hidden="true"><i data-module="economy"></i><i data-module="military"></i><i data-module="diplomacy"></i></span></button>
         <button type="button" id="realms-chip" class="bar-button" aria-label="列国" aria-controls="realms-sheet" aria-expanded="false" hidden></button>
         <button type="button" id="hegemony-chip" class="bar-button" aria-label="霸业" aria-controls="hegemony-ledger" aria-expanded="false" hidden><i class="heg-bar" data-route="economy"></i><i class="heg-bar" data-route="diplomacy"></i></button>
-        <button type="button" id="btn-hotkey-help" class="bar-button icon-btn" aria-label="快捷键（F1）" aria-controls="hotkey-help" aria-haspopup="dialog" aria-expanded="false"></button>
+        <button type="button" id="btn-hotkey-help" class="bar-button icon-btn" aria-label="快捷键与术语（F1）" aria-controls="hotkey-help" aria-haspopup="dialog" aria-expanded="false"></button>
         <button type="button" id="btn-game-menu" class="bar-button icon-btn" aria-label="菜单（Esc）" aria-controls="game-menu" aria-haspopup="dialog"></button>
       </nav>
     </header>
 
     <aside id="advisor-guide" class="hit" aria-label="城市顾问" hidden>
+      <section id="sortie" aria-label="挑战目标" hidden>
+        <button type="button" aria-controls="sortie-body" aria-expanded="true">
+          <strong aria-live="polite"></strong>
+          <span class="sortie-time"><time title="剩余时间"></time></span>
+        </button>
+        <div id="sortie-body">
+          <output aria-live="off">
+            <span class="sortie-call"></span>
+            <button id="trial-hold" type="button" hidden>坚守<kbd></kbd></button>
+            <span class="sortie-count"><b></b><span></span></span>
+          </output>
+          <div class="sortie-ruler">
+            <progress aria-label="当前目标进度"></progress>
+            <i aria-hidden="true"></i>
+          </div>
+          <small hidden></small>
+        </div>
+        <nav aria-label="定位目标"></nav>
+      </section>
       <section id="field-guide" aria-label="局内引导" hidden>
         <header>
           <button type="button" id="guide-fold" aria-expanded="true" aria-controls="guide-body">
@@ -230,6 +252,7 @@
             <small id="roster-hint"></small>
           </div>
         </section>
+        <p id="view-seat" role="status" hidden><strong>观战</strong><span></span></p>
         <section id="command-panel" class="dock-card hit" aria-label="指令盘" hidden>
           <div class="command-heading"><h3 id="command-title">指令</h3>
             <div id="vil-build-tabs" class="cmd-seg-tabs" role="group" aria-label="建造类别" hidden></div></div>

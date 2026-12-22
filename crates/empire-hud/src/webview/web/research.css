@@ -1,7 +1,6 @@
 /* 科技图志 · a field register and a single illustrated leaf. Only the
    register is a hit region. The wash extends into the open map margins. */
 #tech-index {
-  --label-width: max(72px, 4.25em);
   --silver: color-mix(in oklab, var(--muted) 72%, var(--dim));
   position: absolute; inset: 106px 6% 52px; z-index: 36; isolation: isolate;
   display: grid; grid-template: auto auto minmax(0, 1fr) / minmax(0, 1fr);
@@ -188,13 +187,22 @@
 #tech-index article {
   grid-area: 1 / 2; padding: 6px 18px 16px;
 }
-#tech-index .book-leaves { position: relative; }
+#tech-index .book-leaves { position: relative; container: research / size; }
 #tech-index .book-leaves::before {
   content: ""; position: absolute; right: 33.75%; top: 20px; bottom: 0; width: 1px;
   background: linear-gradient(transparent, var(--line) 13% 73%, transparent);
   pointer-events: none;
 }
 #tech-index article:empty { visibility: hidden; }
+#hud [data-id^="research/"][aria-disabled=true] { cursor: help; }
+#tech-index .book-next {
+  margin-top: 16px; padding-inline-start: 13px; border-inline-start: 2px solid var(--brass);
+  color: var(--cool); font-size: var(--fs-md); line-height: 1.6; text-wrap: pretty;
+}
+#tech-index .book-next button { min-height: 28px; color: var(--gold); font-weight: 550; }
+#tech-index .book-next button:is(:hover,:focus-visible) { color: var(--bright); text-decoration: underline; }
+#tech-index .book-next [data-study-site] { display: flex; }
+#tech-index .book-replacements { color: var(--muted); font-size: var(--fs-sm); line-height: 1.7; margin-top: 12px; }
 #tech-index .book-preview { z-index: 1; pointer-events: none; }
 #tech-index .book-preview + article { opacity: 0; pointer-events: none; }
 #tech-index .book-preview .book-front small::after { content: "  ·  单击固定"; }
@@ -213,15 +221,15 @@
 #tech-index article small { color: var(--silver); font-size: var(--fs-md); }
 #tech-index .book-front small { display: block; margin-top: 6px; letter-spacing: .04em; }
 #tech-index article p {
-  padding-block: 22px; font-size: max(16px, var(--fs-md)); line-height: 1.85; text-wrap: pretty; overflow-wrap: anywhere;
+  padding-bottom: 14px; font-size: max(16px, var(--fs-md)); line-height: 1.85; text-wrap: pretty; overflow-wrap: anywhere;
 }
 #tech-index .book-price {
-  display: grid; grid-template-columns: var(--label-width) minmax(0, 1fr) auto; gap: 12px; align-items: center;
-  padding-block: 14px; margin-bottom: 12px;
+  display: flex; flex-wrap: wrap; gap: 3px 12px; align-items: center;
+  padding-block: 10px; margin-block: 16px 12px;
   background: var(--hairline) top / 100% 1px no-repeat, var(--hairline) bottom / 100% 1px no-repeat;
 }
 #tech-index .book-price > span:last-child {
-  grid-column: 3; color: var(--muted); white-space: nowrap;
+  margin-left: auto; color: var(--muted); white-space: nowrap;
 }
 #tech-index .cmd-cost { display: flex; flex-wrap: wrap; gap: 6px 14px; }
 #tech-index .cost-item {
@@ -231,12 +239,24 @@
 #tech-index .cost-item.lack { color: var(--danger); }
 #tech-index .cost-item .hud-svg { width: 19px; height: 19px; }
 #tech-index .book-links {
-  position: relative; padding-left: calc(var(--label-width) + 12px); min-height: 34px;
+  min-height: 34px;
   display: flex; align-items: baseline; flex-wrap: wrap; gap: 0 16px;
 }
 #tech-index :is(.book-price, .book-links) small { white-space: nowrap; }
-#tech-index .book-links small { position: absolute; left: 0; top: 0; line-height: 34px; }
+#tech-index .book-links small { min-width: 4.25em; line-height: 34px; }
 #tech-index .book-links button { color: var(--gold); min-height: 34px; }
 #tech-index .book-links button:is(:hover, :focus-visible) {
   color: var(--ink); text-decoration: underline; text-underline-offset: 4px;
+}
+/* A short leaf still opens on the decision and its price. The illustration
+   becomes a margin emblem; longer text stays in the same scrollable leaf. */
+@container research (height < 580px) {
+  #tech-index .book-front { display: grid; grid-template-columns: 68px 1fr; gap: 14px; align-items: center; text-align: start; }
+  #tech-index .book-figure { height: 68px; margin: 0; }
+  #tech-index .book-gauge { height: 68px; }
+  #tech-index .book-figure .hud-svg { width: 44px; height: 44px; }
+  #tech-index .book-front small { margin-top: 2px; }
+  #tech-index .book-next { margin-top: 10px; }
+  #tech-index .book-price { margin-block: 10px; }
+  #tech-index article p { line-height: 1.7; }
 }

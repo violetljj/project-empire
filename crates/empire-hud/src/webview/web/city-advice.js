@@ -2,21 +2,15 @@
 // command present on this seat's current card; selecting a soldier, watching a
 // replay, or playing a different civilisation can change the catalogue entirely.
 import { realmAdvice } from './realm-advice.js';
+import { raidAdvice } from './realm-start.js';
 import { ageName } from './court.js';
+import { camera, household, postFor, postStatus } from './city-facts.js';
 
 const GOODS = { food: '食物', wood: '木材', gold: '黄金', stone: '石材' };
 
 // The HUD knows today's capacity, not the match ceiling. A free bed and
 // room for another resident in the workforce are separate decisions.
-export function housingStatus(state) {
-  const c = state.residentCounts;
-  const people = c && c.working + c.hauling + c.idle + c.drafted + c.sheltered;
-  return {
-    people,
-    atTarget: state.workforceTarget != null && people != null && people >= state.workforceTarget,
-    full: state.populationCap > 0 && state.population >= state.populationCap,
-  };
-}
+export const housingStatus = state => household(state);
 
 function quote(action, stock) {
   const amount = resource => (action.cost?.[resource] ?? 0) - (action.enabled ? 0 : stock[resource]);
@@ -26,6 +20,12 @@ function quote(action, stock) {
 function jobAdvice(state, item, idle) {
   const w = item.workers;
   const name = state.names[item.defId];
+  const post = postFor(state, item.entityId);
+  const status = postStatus(post, state);
+  if (status && !['closed', 'vacant'].includes(status.key) && !status.wait) {
+    return { ...status, short: undefined, title: name + ' · ' + status.short,
+      tone: status.key === 'blocked' ? 'alarm' : undefined, point: camera(post.at), label: '定位工场' };
+  }
   if (item.stopReason === 'blocked') {
     return { title: '疏通送货路线', tone: 'alarm', text: `${name}的货物送不出去。检查通往城镇中心或市场的路。` };
   }
@@ -42,44 +42,54 @@ function jobAdvice(state, item, idle) {
     };
   }
   if (w.assigned < w.slots) {
-    const action = w.priority !== 'high' && job('priority/high');
-    const text = `${name}有 ${w.slots - w.assigned} 个空位。` + (action ? '优先安排人手，其他工场可能减产。'
-      : idle ? '居民会自行入岗，不必逐个指派。' : '先从其他工场调减工位，腾出人手。');
+    const canDraw = !post || status?.risk;
+    const action = canDraw && w.priority !== 'high' ? job('priority/high') : undefined;
+    const text = `${name}有 ${w.slots - w.assigned} 个空位。` + (status?.text ??
+      (idle ? '居民会自行入岗，不必逐个指派。' : '先从其他工场调减工位，腾出人手。'));
     return { title: '补充工场人手', text, action, label: '优先上工' };
   }
+  if (status?.wait) return { title: status.title, text: status.text };
 }
 
 function ageAdvice(state, p) {
   const title = `迈向${ageName(state, p.targetAge)}`;
   if (p.current >= p.threshold) {
     const canOpen = state.actions.some(a => a.kind === 'advance_age' && a.enabled);
-    return { title, text: canOpen ? '晋升条件已满足。查看可选路线，再决定如何晋升。'
-      : '进度已满。按 H 回到城镇中心，选中它查看晋升选项。',
-      open: canOpen ? 'chooser' : 'ledger', label: canOpen ? '选择晋升路线' : '查看晋升条件' };
+    const raid = raidAdvice(state);
+    if (canOpen) return { title, text: raid?.payment ?? '晋升条件已满足。查看可选路线，再决定如何晋升。',
+      open: 'chooser', label: '选择晋升路线' };
+    // Only jump to a living, completed, own center. The ledger next to
+    // this action already shows the price; a jump never selects or buys.
+    const center = state.settlement?.center;
+    if (center && !state.selection.some(s => s.entityId === center[0])) return {
+      title, ageGoal: true, text: '回城后左键选中城镇中心，查看晋升选项。',
+      point: camera(center.slice(1)), label: '定位城镇中心',
+    };
+    const text = center ? '检查下方晋升选项的条件。' : '晋升进度已满，需在完工的城镇中心选择路线。';
+    return { title, ageGoal: true, text, open: 'ledger', label: '查看晋升条件' };
   }
   const sources = p.sources;
   const has = kind => sources.some(s => s.kind === kind);
   let text;
   if (has('plunder')) {
-    const rules = state.civMechanics?.ageProgress?.transitions.find(t => t.targetAge === p.targetAge);
-    const cap = rules?.sources.find(s => s.kind === 'plunder')?.maxPoints;
-    text = cap != null && sources.find(s => s.kind === 'plunder').points >= cap
-      ? '劫掠进度已满。保留食物，补足剩余晋升进度。'
-      : '劫掠和食物分别计分。可派骑兵袭击敌方采集点，光囤粮不够。';
+    const raid = raidAdvice(state);
+    text = raid?.advice ?? raid?.ledger ?? '劫掠和食物分别计分。查看晋升条件，缺哪项就补哪项。';
   } else if (has('prosperity')) text = state.firstHome
     ? '房屋有粮、有防护，就能提高繁荣度。'
     : '住宅升级能提高繁荣度。选中住宅查看还缺什么。';
   else if (has('gold')) text = '晋升要花黄金。可在采矿营地增加工位，优先攒足金库。';
   else if (has('patent')) text = '完成科技研究可积累专利。选中能研发的建筑，查看可选科技。';
-  else if (has('fame')) text = '袭掠或赢得战斗积累名望。晋升看累计值，召唤英雄不扣进度。';
+  else if (has('fame')) text = sources.length === 1 && state.civMechanics?.fame?.raidPoints > 0
+    ? '还差 ' + (p.threshold - p.current) + ' 名望。同一处袭掠有冷却，换个目标再出击。'
+    : '袭掠或赢得战斗积累名望。晋升看累计值，召唤英雄不扣进度。';
   else text = '查看各项进度，补齐晋升条件。';
-  return { title, text, open: 'ledger', label: '查看晋升条件', note: `${p.current}/${p.threshold}`, progress: p };
+  return { title, ageGoal: true, text, open: 'ledger', label: '查看晋升条件', note: `${p.current}/${p.threshold}`, progress: p };
 }
 
 export function cityAdvice(state, opening) {
   const c = state.residentCounts;
-  if (c.sheltered) return [{ title: '保护避难居民', tone: 'alarm',
-    text: `${c.sheltered} 名居民正在避难，相关工场暂停生产。敌军撤走后自动复工。` }];
+  if (c.sheltered) return [{ key: 'shelter', title: `${c.sheltered} 人避难`, tone: 'alarm',
+    text: '守住街口，等敌军撤走。安全后居民会自行复工。' }];
   const realm = realmAdvice(state);
   if (state.delegation?.economy) return [
     { title: '查看副官分工', text: '副官正安排建造和生产。', open: 'deputy', label: '调整分工' },
@@ -145,6 +155,8 @@ export function cityAdvice(state, opening) {
   }
   if (work && !work.tone && !selectedFood) list.push(work);
   list.push(...realm.filter(a => a.tone === 'alarm'));
+  const tribute = realm.find(a => a.templeId != null && (!state.selection.length || a.templeId === item?.entityId));
+  if (tribute) list.push(tribute);
   if (full) plan('检查人口上限', '居民和军队共用名额。达到本局上限后，建房也不能扩容。');
   else if (atTarget && item?.ownerId === state.playerId && item.houseTier != null && item.residents === 0)
     plan('增开工位', '近处的工人可能搬来。要新增居民，先增开有效工位。');
@@ -170,14 +182,14 @@ export function cityAdvice(state, opening) {
   if (protection) {
     const defence = build('outpost') ?? build('watch_tower');
     const site = defence?.label.replace(/^建造/, '') ?? state.names?.outpost ?? '哨站';
-    plan(`在住宅旁建${site}`, `${protection} 座住宅缺少防护。可在附近建哨站、塔楼或城墙。`, defence);
+    plan('住宅待设防', `${protection} 座住宅缺少防护。可在附近建${site}或城墙。`, defence);
   }
   // Some seats never unlock markets. Do not offer one just because homes request it.
-  if (market && build('market')) plan('在住宅旁建市场', `${market} 座住宅离市场太远。就近建市场，留出通路。商车回款能加快沿街住户安置和住宅扩建。`, build('market'));
+  if (market && build('market')) plan('住宅离市场太远', `${market} 座住宅在市场范围外。就近建市场，给商车留条路。`, build('market'));
   if (item?.ownerId === state.playerId && item.defId === 'market' && reach?.anchors.some(a => a.buildingDefId === item.defId))
     plan('在市场旁设工场', '在市场附近设工场，给住宅留条通路。食物和防护齐备，远住的工人就能搬来。');
-  list.push(...realm.filter(a => a.tone === 'need'));
-  if (c.idle >= 3 && (c.working || c.hauling)) plan('为待命居民增开工位', `${c.idle} 名居民待命。选中工场增开工位，或在林边建伐木场。`, build('lumber_camp'));
+  list.push(...realm.filter(a => a.tone === 'need' && a !== tribute));
+  if (c.idle >= 3 && (c.working || c.hauling)) plan('居民待命', `${c.idle} 人尚未上工。选中工场增开工位，或在附近建伐木场。`, build('lumber_camp'));
   if (p && p.current < p.threshold) list.push(ageAdvice(state, p));
   list.push(...realm.filter(a => !a.tone));
   if (!list.length) {

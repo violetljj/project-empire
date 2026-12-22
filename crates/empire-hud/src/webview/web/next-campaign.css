@@ -1,0 +1,47 @@
+/* Use the same sheet and focus loop as the battle report. No nested modal. */
+.match-end-band[hidden], #variate[hidden], #variate-open[hidden] { display: none !important; }
+#variate {
+  box-sizing: border-box; place-self: center; width: min(100%, 1400px); padding: 5vh 6% 7vh;
+  background: linear-gradient(90deg, transparent, rgb(var(--night-rgb) / .48) 35%, rgb(var(--night-rgb) / .56) 73%, transparent);
+}
+#variate header { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; }
+#variate button { text-shadow: inherit; cursor: pointer; text-align: left; }
+#variate-back { font-size: var(--fs-lg); min-height: 44px; padding-right: 15px; color: var(--gold); }
+#variate-back kbd { font: 500 var(--fs-sm) var(--font-number); color: var(--muted); margin-left: .62em; }
+#variate-setting, #variate-note { font-size: var(--fs-md); color: var(--muted); }
+#variate-title { margin: clamp(12px, 4vh, 44px) 0 7px; font-size: clamp(24px, 3.2vw, 48px); letter-spacing: .1em; }
+#variate-note { margin: 0 0 3.2vh; }
+#variate-choices { display: grid; grid-template-columns: 1fr 1fr; align-items: start; gap: 5vw; }
+#variate-choices h3 {
+  color: var(--gold); font: 500 var(--fs-lg)/1.6 var(--font-sans); letter-spacing: .08em;
+  padding-bottom: .35em; border-bottom: 1px solid var(--line); margin: 0;
+}
+#variate-choices button {
+  display: grid; width: 100%; min-height: 51px; align-items: center; grid-template-columns: minmax(6em, auto) 1fr 1.4em;
+  gap: 3px 12px; padding: .56em .35em; font-size: var(--fs-md); color: var(--ink);
+  border-bottom: 1px solid rgb(from var(--line) r g b / .42);
+}
+#variate-choices button[data-id^="match/civ/"] { grid-template-columns: 36px minmax(6em, auto) 1fr 1.4em; }
+#variate-choices button::after { content: '↗'; color: var(--gold); font-size: var(--fs-lg); text-align: center; }
+#variate-choices button > span:last-child { color: var(--muted); line-height: 1.45; font-size: var(--fs-sm); }
+#variate-choices strong { font-weight: 550; letter-spacing: .05em; }
+#variate button:is(:hover, :focus-visible) {
+  color: var(--gold); background: linear-gradient(90deg, rgb(from var(--gold) r g b / .15), transparent);
+}
+#variate button:focus-visible { outline: 1px solid var(--gold); }
+@container recap (max-width: 1300px) {
+  #variate { padding: 18px 5% 28px; }
+  #variate-title { margin-top: 8px; }
+  #variate-choices { gap: 30px; }
+  #variate-choices button, #variate-choices button[data-id^="match/civ/"] {
+    grid-template-columns: 1fr 1.5em; gap: 2px 14px; padding-block: .46em;
+  }
+  #variate-choices button[data-id^="match/civ/"] { grid-template-columns: 36px 1fr 1.5em; }
+  #variate-choices button > :first-child:not(strong) { grid-row: 1 / 3; }
+  #variate-choices button > span:last-child { grid-column: -3; }
+  #variate-choices button::after { grid-column: -2; grid-row: 1 / 3; }
+}
+@container recap (max-width: 790px) {
+  #variate-choices { grid-template-columns: 1fr; }
+  #variate { background: rgb(var(--night-rgb) / .65); }
+}

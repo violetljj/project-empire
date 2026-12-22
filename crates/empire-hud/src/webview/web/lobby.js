@@ -8,10 +8,14 @@ import { seal } from './heraldry.js';
 import { CIVS } from './skyline.js';
 import { regalia } from './lobby-regalia.js';
 import { openingLesson } from './lobby-lesson.js';
+import { chapterBook } from './lobby-chapters.js';
+import { observeDensity } from './hit-regions.js';
+import { persona, personaButton, plansMenu } from './lobby-persona.js';
 
 const host = window.chrome?.webview;
 const send = message => (host ? host.postMessage(message) : console.info('lobby →', message));
 const $ = selector => document.querySelector(selector);
+const chapters = chapterBook($, start);
 const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
 
 const LEVELS = [['casual', '休闲'], ['standard', '标准'], ['hard', '困难'], ['grandmaster', '宗师']];
@@ -23,8 +27,8 @@ const DEMO = {
   maps: [
     { id: 'blackwood_pass', displayName: '黑林隘道', question: '林墙把世界切成几条路，你要决定守哪条、开哪条。', sizes: [{ seats: 2, sizeTiles: 88 }, { seats: 4, sizeTiles: 112, teamSize: 2 }] },
     { id: 'twin_river_crossings', displayName: '双河渡口', question: '两条河把地图分成三条带，渡口就是一切。', sizes: [{ seats: 2, sizeTiles: 96 }, { seats: 4, sizeTiles: 128, teamSize: 2 }] },
-    { id: 'golden_basin_highlands', displayName: '金盆高地', question: '所有人都想要盆地里的金子，但从高地下去就回不来。', sizes: [{ seats: 2, sizeTiles: 112 }, { seats: 4, sizeTiles: 128, teamSize: 2 }] },
-    { id: 'grass_sea', displayName: '草海', question: '一望无际的草原，木头才是稀缺资源。', sizes: [{ seats: 2, sizeTiles: 96 }, { seats: 4, sizeTiles: 128, teamSize: 2 }] },
+    { id: 'golden_basin_highlands', displayName: '金盆高地', question: '先下金盆占矿，还是扼住通往高地的山口？', sizes: [{ seats: 2, sizeTiles: 112 }, { seats: 4, sizeTiles: 128, teamSize: 2 }] },
+    { id: 'grass_sea', displayName: '草海', question: '草海好纵马。先绕袭敌城，还是护住自家的工场？', sizes: [{ seats: 2, sizeTiles: 96 }, { seats: 4, sizeTiles: 128, teamSize: 2 }] },
     { id: 'longwater_demesne', displayName: '长川王畿', question: '沿河经营第二座城，还是把兵力都压在王桥？', sizes: [{ seats: 2, sizeTiles: 144 }] },
   ],
   civilizations: [
@@ -35,6 +39,7 @@ const DEMO = {
 
 let catalog = null;
 let state = null;
+const openPlan = plansMenu((seat, key) => { state.personas[seat-1] = key; save(); });
 let single, timer;
 // Keep temporarily absent seats when switching to a smaller map and back.
 // Only the visible seats ever go into the launch message.
@@ -42,6 +47,7 @@ let reserve;
 function reconfigure(skeleton, seats) {
   reserve.civs.splice(0, state.civs.length, ...state.civs);
   reserve.difficulties.splice(0, state.difficulties.length, ...state.difficulties);
+  reserve.personas.splice(0, state.personas.length, ...state.personas);
   state = settle({ ...state, ...reserve, skeleton, seats });
   render();
 }
@@ -69,6 +75,7 @@ function settle(saved) {
 function fit(next, from = next) {
   const seats = Array.from({ length: next.seats }, (_, i) => i);
   next.civs = seats.map(i => (civ(from.civs?.[i]) ? from.civs[i] : null));
+  next.personas = seats.slice(1).map(i => persona(from.personas?.[i-1]));
   next.difficulties = seats.slice(1).map(i => {
     const value = from.difficulties?.[i - 1];
     return LEVELS.some(([key]) => key === value) ? value : 'standard';
@@ -86,7 +93,7 @@ let previewTimer;
 function previewField(m) {
   clearTimeout(previewTimer);
   if (!catalog || network.inRoom || lesson.active) return;
-  $('#map-question').hidden = !m;
+  $('#map-question').hidden = false;
   m ??= map();
   const inspecting = m.id !== state.skeleton;
   $('#table').classList.toggle('surveying', inspecting);
@@ -116,7 +123,7 @@ function showField(m) {
     }
   }
   const question = $('#map-question');
-  question.textContent = m.question;
+  question.textContent = lesson.strategy?.(m) ?? m.question;
 }
 
 function renderField() {
@@ -173,7 +180,7 @@ function banner(i) {
         <span class="banner-name">${esc(c?.displayName ?? '随机文明')}<svg viewBox="0 0 16 10" aria-hidden="true"><path d="m2 2 6 6 6-6"/></svg></span>
         <span class="banner-mark">${esc(mark)}</span>
       </button>
-      ${state.seats === 2 ? '' : levelStrip(i)}
+      ${state.seats === 2 || !i ? '' : `<div class="level-pair">${levelStrip(i)}${personaButton(i,state.personas[i-1])}</div>`}
     </article>`;
 }
 
@@ -189,7 +196,7 @@ function renderRoster() {
         ${seats.slice(t * team, (t + 1) * team).join('')}</div>`).join('') + blades;
   } else {
     roster.innerHTML = `<div class="duel">${seats.join('')}${blades}</div>
-      <div class="difficulty"><span>电脑难度</span>${levelStrip(1)}</div>`;
+      <div class="difficulty"><span>电脑打法</span>${personaButton(1,state.personas[0])}${levelStrip(1)}</div>`;
   }
 }
 
@@ -264,7 +271,7 @@ function connect(scope) {
   seed.removeAttribute('aria-invalid');
   $('#seed-note').hidden = true;
   state = settle(state);
-  reserve = { civs: [...reserve.civs], difficulties: [...reserve.difficulties] };
+  reserve = { civs: [...reserve.civs], difficulties: [...reserve.difficulties], personas: [...reserve.personas] };
   $('#pending-notice').hidden = true;
   network.open(scope);
 }
@@ -320,7 +327,8 @@ function bind() {
     } else if (t.dataset.pick) {
       const i = Number(t.dataset.pick);
       picker.open(i, t.querySelector('.banner-who').textContent, state.civs[i], catalog.civilizations);
-    } else if (t.dataset.level) tuneLevel(+t.dataset.level, 1);
+    } else if (t.dataset.persona && !network.active) openPlan(t, state.personas[Number(t.dataset.persona)-1]);
+    else if (t.dataset.level) tuneLevel(+t.dataset.level, 1);
     else if (t.dataset.tune) tuneLevel(+t.dataset.for, +t.dataset.tune);
     else if (t.id === 'reroll') {
       state.seed = rollSeed();
@@ -342,6 +350,7 @@ function bind() {
   });
   document.addEventListener('keydown', e => {
     if (e.defaultPrevented || e.isComposing || e.target instanceof HTMLInputElement) return;
+    if ($('#chapters').open) return;
     if (e.key === 'Escape' && !e.repeat) {
       if (lesson.active) {
         switchLesson(false);
@@ -396,10 +405,10 @@ function bind() {
   });
 }
 
-function start() {
+function start(chapter) {
   const button = $('#start');
   if (button.disabled) return;
-  if (!lesson.active && $('#seed').getAttribute('aria-invalid') === 'true') {
+  if (!chapter && !lesson.active && $('#seed').getAttribute('aria-invalid') === 'true') {
     $('#seed').focus();
     return;
   }
@@ -408,13 +417,15 @@ function start() {
   button.disabled = $('#lan').disabled = $('#public').disabled = true;
   $('#table').inert = true;
   button.querySelector('span').textContent = '出征';
-  const { skeleton, seed, seats, competitive, civs, difficulties } = state;
-  send(lesson.active ? { action: 'skirmish', guided: true, settings: lesson.settings }
-    : { action: 'skirmish', settings: { skeleton, seed, seats, competitive, civs, difficulties } });
+  const { skeleton, seed, seats, competitive, civs, difficulties, personas } = state;
+  send(chapter ? { action: 'challenge', id: chapter.id }
+    : lesson.active ? { action: 'skirmish', guided: true, settings: lesson.settings }
+    : { action: 'skirmish', settings: { skeleton, seed, seats, competitive, civs, difficulties, personas } });
   // A failed native launch reports back. Never auto-resend a launch.
   timer = setTimeout(() => retry(host ? '尚未进入对局，请重试。' : ''), host ? 12000 : 1600);
 }
 function retry(message) {
+  chapters.retry();
   clearTimeout(timer);
   $('#table').inert = false;
   $('#start').disabled = $('#lan').disabled = $('#public').disabled = false;
@@ -433,16 +444,19 @@ function deploy() {
   table.classList.remove('surveying');
   table.classList.add('deploying');
   if (!network.inRoom && !lesson.active) showField(map());
+  chapters.depart();
   $('#departure').hidden = false;
 }
 
 function load(data) {
+  chapters.load(data.challenges);
   catalog = { maps: data.maps, civilizations: data.civilizations };
   lesson.load(catalog);
   let saved = data.saved;
   if (!host) try { saved = JSON.parse(localStorage.getItem('empire.lobby') ?? 'null'); } catch { saved = null; }
   state = settle(saved);
-  reserve = { civs: [...state.civs], difficulties: [...state.difficulties] };
+  reserve = { civs: [...state.civs], difficulties: [...state.difficulties], personas: [...state.personas] };
+  if (Array.isArray(saved?.personas)) reserve.personas = saved.personas.slice(0, 7).map(persona);
   render();
   // Only stagger the initial entrance. Changing the setup must not move a target.
   document.querySelectorAll('.banner').forEach(banner => banner.classList.add('hung'));
@@ -453,7 +467,9 @@ if (host) {
   // In the game window the lobby covers the whole client area, so every click and key is the page's.
   const cover = () => send({ type: 'regions', rects: [[0, 0, innerWidth, innerHeight].map(v => Math.round(v * devicePixelRatio))] });
   new ResizeObserver(cover).observe(document.body);
+  observeDensity(host, cover);
   host.addEventListener('message', e => {
+    if (e.data?.type === 'probe_ui') import('./field-proof.js').then(m => m.observeControls(send));
     if (e.data?.type === 'lobby') load(e.data);
     if (e.data?.type === 'deploying') deploy();
     if (e.data?.type === 'lan') network.receive(e.data.reply);

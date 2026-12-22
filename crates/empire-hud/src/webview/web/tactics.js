@@ -1,11 +1,30 @@
 // Two fixed switches look at the host's real choices. The selected entry
 // remains in the fan so every action keeps its wire id and focus target.
 export function tacticalShelf(card, layout) {
-  let current;
+  let current, crossing, lastY;
   const trigger = band => band.querySelector('.order-pick');
   const choices = band => band.querySelector('.order-fan');
 
+  // A straight diagonal to the far choice can cross an adjacent switch
+  // or verb. Preserve the fan while the pointer is heading up to it.
+  function arrive() {
+    if (!crossing) return;
+    clearTimeout(crossing);
+    crossing = undefined;
+    card.removeAttribute('data-crossing');
+  }
+  function cross() {
+    clearTimeout(crossing);
+    if (!crossing) card.setAttribute('data-crossing', '');
+    crossing = setTimeout(() => {
+      arrive();
+      const next = card.querySelector('.order-pick:hover');
+      if (next) open(next.parentElement);
+      else if (!current?.matches(':hover,:has(:focus-visible)')) close();
+    }, 150);
+  }
   function close(restoreFocus = false) {
+    arrive();
     if (!current) return false;
     const band = current;
     current = null;
@@ -16,7 +35,7 @@ export function tacticalShelf(card, layout) {
     return true;
   }
   function open(band) {
-    if (band === current) return;
+    if (band === current) return arrive();
     close();
     current = band;
     trigger(band).setAttribute('aria-expanded', 'true');
@@ -26,14 +45,23 @@ export function tacticalShelf(card, layout) {
     layout();
   }
 
+  card.addEventListener('pointermove', event => {
+    if (crossing && event.clientY < lastY) cross();
+    lastY = event.clientY;
+  });
   card.addEventListener('pointerover', event => {
+    if (crossing) {
+      if (!current?.contains(event.target)) return;
+      arrive();
+    }
     if (event.buttons) return;
     const b = event.target.closest('.order-pick');
     if (b) open(b.parentElement);
   });
   card.addEventListener('pointerout', event => {
-    if (current && !current.contains(event.relatedTarget)
-      && !current.contains(document.activeElement?.matches(':focus-visible') ? document.activeElement : null)) close();
+    if (!current || current.contains(event.relatedTarget)) return;
+    if (card.contains(event.relatedTarget) && (crossing || event.clientY < lastY)) return cross();
+    if (!current.contains(document.activeElement?.matches(':focus-visible') ? document.activeElement : null)) close();
   });
   card.addEventListener('focusout', event => {
     if (current && !current.contains(event.relatedTarget) && !current.matches(':hover')) close();

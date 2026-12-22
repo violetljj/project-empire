@@ -4,9 +4,9 @@ const host = window.chrome?.webview;
 
 function gesture(button, arrow) {
   if (button.closest('[inert], [hidden], [aria-disabled="true"]') || button.matches(':disabled')) return;
-  // A selection has its own native acknowledgement. A radio that is already
-  // selected is silent, but pause and the switches can always be toggled back.
-  if (button.matches('[data-id^="select/"], [data-narrow]')) return;
+  // Selections and audition buttons have native acknowledgements. A click
+  // under the sample would make even a muted channel appear to play.
+  if (button.matches('[data-id^="select/"], [data-narrow], #game-menu [data-preview]')) return;
   if (!arrow && button.matches('[role="radio"][aria-checked="true"]')) return;
   if (button.matches('[aria-pressed="true"]:is(.pick, .menu-segment, [data-build-page], [data-speed]:not([data-speed="0"]))')) return;
   if (button.matches('[data-civ], [data-seats]')) return 'ui.banner';

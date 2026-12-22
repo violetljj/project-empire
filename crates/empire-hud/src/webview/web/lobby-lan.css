@@ -96,6 +96,25 @@
 #net-address p, #net-search:not(:empty) { padding-top: .5em; }
 #net-note { padding: .5em 3px; max-height: 15vh; overflow-y: auto; color: var(--gold); }
 #net-disconnect { min-height: 36px; color: var(--gold); }
+#net-recovery { font-size: var(--small); margin-inline: 3px; }
+.net-version, .net-retry {
+  display: flex; justify-content: space-between; align-items: baseline; flex-wrap: wrap;
+  color: var(--muted); gap: 0 8px;
+}
+.net-retry { justify-content: flex-start; column-gap: 1em; }
+.net-version span { font-family: var(--font-number); font-variant-numeric: tabular-nums; }
+#net-recovery button { color: var(--gold); min-height: 29px; font: inherit; }
+#net-recovery input { width: 100%; font: inherit; text-align: left; }
+#net-recovery:has(.net-retry:not([hidden])) {
+  display: flex; justify-content: space-between; align-items: baseline; flex-wrap: wrap;
+  & .net-version span { display: none; }
+}
+@media (max-height: 850px) {
+  #network:has(#net-note:not([hidden])) #enlist:has(#net-tunnel:not([hidden])) {
+    --row: clamp(30px,4.5vh,42px);
+    & #net-service { margin-block: .45vh; }
+  }
+}
 #nearby { margin-top: 2.5vh; }
 #net-refresh { display: flex; gap: .5em; align-items: center; min-height: 32px; }
 #net-refresh svg { width: 1.14em; }

@@ -1,0 +1,21 @@
+// Public action labels shared by network acknowledgements and offline diagnostics.
+export const orderNames = Object.freeze({
+  move: '移动', attack_move: '进攻移动', attack_target: '攻击', gather: '采集',
+  build: '建造', train: '训练', cancel_train: '取消训练', research: '研究',
+  advance_age: '升代', select_age_branch: '选择时代路线', set_rally: '设置集结点',
+  set_stance: '变更姿态', set_formation: '变更阵形', garrison: '驻扎', ungarrison: '出驻',
+  guard: '守卫', stop: '停止', delete_entity: '移除', market_trade: '市场交易',
+  set_diplomacy: '外交', propose_terms: '提出条款', respond_terms: '答复条款', resign: '本席认输',
+  declare_independence: '独立', tribute: '进贡', repair: '维修', town_bell: '城镇警铃',
+  toggle_gate_lock: '城门开关', toggle_auto_reseed: '自动补种', toggle_auto_shelter: '自动避难',
+  trade: '贸易', map_flare: '地图信号', set_delegation: '调整副官', attack_ground: '攻击地面',
+  use_ability: '使用技能', set_worker_slots: '调整岗位', set_work_priority: '调整工作优先级',
+  draft: '征召', disband: '解散', reinforce: '补员', subvert: '策反', levy_district: '征调',
+  refit_unit: '改编', redeem_captive: '赎回', hire_mercenaries: '雇佣',
+  pack_building: '收营', unpack_building: '扎营', slaughter_herd: '宰杀',
+  enact_edict: '颁布法令', set_economic_policy: '调整经济', adopt_doctrine: '采用方略',
+  set_trade_cargo: '调整货物', upgrade_turret: '升级炮塔', set_campaign_directive: '战役指示',
+  set_player_autopilot: '切换托管',
+  'stance/stand_ground': '坚守', 'stance/aggressive': '追击',
+  'stance/defensive': '防御', 'stance/no_attack': '停火',
+});

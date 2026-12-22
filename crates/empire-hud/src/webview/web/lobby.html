@@ -7,6 +7,7 @@
 <title>代号：帝国 · 遭遇战</title>
 <!-- Skirmishes and relay rooms share the native lobby mailbox. Only the
      desktop host opens sockets; the web page is a view of confirmed seats. -->
+<link rel="preload" href="https://ui.empire/fonts/empire-serif.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="tokens.css">
 <link rel="stylesheet" href="sheets.css">
 <link rel="stylesheet" href="lobby.css">
@@ -14,6 +15,8 @@
 <link rel="stylesheet" href="lobby-choices.css">
 <link rel="stylesheet" href="lobby-lan.css">
 <link rel="stylesheet" href="lobby-lesson.css">
+<link rel="stylesheet" href="lobby-chapters.css">
+<link rel="stylesheet" href="lobby-persona.css">
 </head>
 <body class="lobby">
 <main id="table" aria-label="对局大厅">
@@ -28,6 +31,7 @@
     </span>
     <button type="button" class="mode" id="solo" aria-pressed="true">遭遇战</button>
     <button type="button" class="mode" id="guided" aria-pressed="false" aria-controls="lesson-brief" hidden>新手入门</button>
+    <button type="button" class="mode" id="challenges" aria-haspopup="dialog" aria-controls="chapters" hidden>短局挑战</button>
     <button type="button" class="mode" id="lan" aria-pressed="false">局域网</button>
     <button type="button" class="mode" id="public" aria-pressed="false">公网联机</button>
     <button type="button" id="leave" class="quiet">
@@ -187,6 +191,14 @@
     </div>
   </div>
 </main>
+<dialog id="chapters" aria-labelledby="chapters-title" aria-describedby="chapters-rule">
+  <header>
+    <h2 id="chapters-title">风磨渡<span>短局挑战</span></h2>
+    <button type="button" id="close-chapters">返回大厅</button>
+  </header>
+  <div id="chapter-list"></div>
+  <p id="chapters-rule">圣盾王国 · 单人　限时完成目标或全歼敌军。无霸业竞赛，不可议和。</p>
+</dialog>
 <div id="departure" role="status" hidden>正在整备战场</div>
 <script src="lobby.js" type="module"></script>
 <script type="module" src="soundscape.js"></script>

@@ -2,7 +2,7 @@
    inside edge of the lettering, leaving the camera's horizon intact. */
 #match-end {
   position: absolute; inset: 0; z-index: 60; display: grid; pointer-events: auto;
-  overflow: hidden auto; overscroll-behavior: contain;
+  overflow: hidden auto; overscroll-behavior: contain; container: recap / size;
   background: linear-gradient(90deg, rgb(from var(--sheet-wash) r g b / .80),
     rgb(from var(--sheet-wash) r g b / .66) 365px, transparent 950px),
     linear-gradient(0deg, rgb(var(--night-rgb) / .65), rgb(var(--night-rgb) / .53) 262px, transparent 510px);
@@ -11,11 +11,15 @@
 }
 .match-end-band {
   display: grid; grid-template-rows: minmax(305px,1fr) auto auto; align-items: center;
-  padding: 54px 7% 66px; width: 100%; box-sizing: border-box;
+  padding: clamp(24px, 6cqh, 72px) 6% clamp(32px, 7cqh, 86px); width: 100%; box-sizing: border-box;
 }
-.chronicle-front { padding-bottom: 16px; }
+.chronicle-front { grid-column: 1; min-width: 0; padding-bottom: 16px; }
+.match-end-band:has(.chronicle-stats[hidden]):has(.war-journal[hidden]) {
+  grid-template-rows: auto 0 auto; align-content: center;
+}
+.chronicle-stats[hidden] + .match-end-actions { width: min(100%, 760px); margin-top: 19px; }
 .chronicle-line {
-  display: flex; align-items: center; gap: 15px; letter-spacing: .05em;
+  display: flex; align-items: center; flex-wrap: wrap; gap: 5px 15px; letter-spacing: .05em;
   color: var(--muted); font-size: var(--fs-lg);
 }
 .chronicle-line span:empty, #match-end-reason:empty { display: none; }
@@ -43,28 +47,43 @@
 /* All figures belong to the same instant. No hidden resource breakdown or
    invented zeroes for observers; keep comparative quantities on one row. */
 .chronicle-stats {
-  grid-row: 2; width: min(804px, 100%); padding: 20px 0 22px;
+  grid-row: 2; grid-column: 1 / -1; width: min(898px, 100%); padding: 20px 0 22px;
   background: linear-gradient(90deg, var(--brass), var(--line) 47%, transparent) top / 100% 1px no-repeat;
 }
-.chronicle-stats:has(#match-end-ledger:empty):has(.chronicle-stores:empty) { display: none; }
+.chronicle-stats:has(#match-end-ledger:empty):has(.chronicle-stores:empty):not(:has(.chapter-note:not([hidden]))) { display: none; }
 #match-end-ledger, .chronicle-stores { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); }
-#match-end-ledger > div { display: grid; gap: 5px; }
+#match-end-ledger > div { display: grid; gap: 5px; min-width: 0; padding-right: 6px; }
 #match-end-ledger dt { color: var(--muted); letter-spacing: .06em; }
 #match-end-ledger dd, .chronicle-stores dd {
   font-family: var(--font-number); font-variant-numeric: tabular-nums; line-height: 1.25;
 }
-#match-end-ledger dd { font-size: 27px; font-weight: 550; }
+#match-end-ledger dd { font-size: clamp(24px, 1.8cqw, 30px); font-weight: 550; overflow-wrap: anywhere; }
 .chronicle-stores {
   align-items: center; margin-top: 21px; min-height: 26px; color: var(--muted);
 }
 .chronicle-stores:empty { display: none; }
+.chapter-scores + .chronicle-stores { display: none; }
+.chapter-note {
+  display: flex; align-items: baseline; justify-content: space-between;
+  gap: 15px; margin-top: 18px; min-height: 24px; line-height: 1.6;
+}
+.chapter-note span { color: var(--muted); }
+.chapter-note button { color: var(--gold); white-space: nowrap; }
+.chapter-note button:is(:focus-visible,:hover) { text-decoration: underline; }
+.chapter-scores dd { white-space: nowrap; }
+.chapter-scores dt { text-wrap: balance; }
+#match-end-ledger.chapter-scores { align-items: stretch; }
+#match-end-ledger.chapter-scores > div { grid-template-rows: 1fr auto; }
+.chapter-scores dd { align-self: end; }
 .chronicle-stores::before { content: "采集明细"; letter-spacing: .06em; }
-.chronicle-stores > div, .chronicle-stores dt { display: flex; align-items: center; gap: 9px; }
+.chronicle-stores > div, .chronicle-stores dt { display: flex; align-items: center; gap: 7px; white-space: nowrap; }
+.chronicle-stores > div { flex-wrap: wrap; padding-right: 10px; }
+.chronicle-stores dd { overflow-wrap: anywhere; white-space: normal; }
 .chronicle-stores .hud-svg { width: 19px; height: 19px; color: var(--ink); }
 .chronicle-stores dd { color: var(--ink); font-size: var(--fs-lg); font-weight: 500; }
 .match-end-actions {
-  grid-row: 3; display: flex; align-items: center; gap: 62px;
-  width: min(804px, 100%); padding-top: 21px;
+  grid-row: 3; grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: center;
+  width: min(100%,1220px); padding-top: 21px; gap: 4px clamp(20px, 3.25cqw, 60px);
   background: linear-gradient(90deg, var(--line), transparent) top / 100% 1px no-repeat;
 }
 .chronicle-stats:has(#match-end-ledger:empty):has(.chronicle-stores:empty) + .match-end-actions { background: none; }
@@ -73,10 +92,12 @@
   font: 500 var(--fs-lg)/1.5 var(--font-sans); letter-spacing: .06em;
   min-height: 48px; text-shadow: inherit; color: var(--ink); cursor: pointer;
 }
-.match-end-actions button { position: relative; }
-.match-end-actions .hud-svg { width: 24px; height: 24px; }
+.match-end-actions button { position: relative; white-space: nowrap; }
+.chronicle-rematch { display: flex; flex-wrap: wrap; align-items: center; gap: 3px clamp(14px, 1.65cqw, 32px); }
+.chronicle-rematch button { font-size: var(--fs-md); color: var(--muted); }
+.match-end-actions .hud-svg { width: 22px; height: 22px; }
 .match-end-actions kbd {
-  padding-left: 2px; opacity: .83; letter-spacing: 0; font: 500 var(--fs-md)/1 var(--font-number);
+  padding-left: 2px; opacity: .83; letter-spacing: 0; font: 500 var(--fs-md)/1.32 var(--font-number);
 }
 .match-end-actions button:is(:hover, :focus-visible), #match-end-chip:is(:hover, :focus-visible) { color: var(--gold); }
 .match-end-actions button:is(:hover, :focus-visible)::after {
@@ -84,7 +105,7 @@
   background: linear-gradient(90deg, var(--brass), var(--gold), var(--brass));
 }
 .match-end-actions button:focus-visible { outline: none; }
-.match-end-actions:not(:has(button:is(:hover,:focus-visible))) #match-end-exit { color: var(--gold); }
+.match-end-actions:not(:has(button:is(:hover,:focus-visible))) [data-id]:is([data-id='match/chapter'], [data-id='match/again']) { color: var(--gold); }
 #match-end-chip {
   position: absolute; left: 50%; top: calc(100% + 13px); translate: -50% 0; white-space: nowrap;
   min-height: 34px; padding: 0 16px; gap: 10px; pointer-events: auto;
@@ -99,3 +120,73 @@
   :root:not([data-motion="reduced"]) .chronicle-headline { animation: final-mark .32s ease-out; }
 }
 @keyframes final-mark { from { opacity: 0; transform: translateY(5px); } }
+
+/* Keep the horizon open between the verdict and the three dated marks.
+   Replaying the full register only scrolls the right column. */
+.match-end-band:has(.war-journal:not([hidden])) {
+  grid-template-columns: minmax(0, 1fr) clamp(390px, 32%, 555px);
+  column-gap: 5%;
+}
+.war-journal {
+  position: relative; grid-area: 1 / 2 / 2 / 3; min-width: 0; align-self: center;
+  color: var(--ink); isolation: isolate; padding-top: 14px;
+}
+.war-journal::before {
+  content: ""; position: absolute; inset: -124px -5.8cqw -74px -118px; z-index: -1; pointer-events: none;
+  background: radial-gradient(ellipse closest-side at 50% 50%, rgb(var(--night-rgb) / .86) 14%,
+    rgb(var(--night-rgb) / .66) 55%, transparent 99%);
+}
+.war-journal header { display: flex; align-items: center; justify-content: space-between; padding-bottom: 8px; }
+.war-journal h2 { font-size: var(--fs-lg); font-weight: 560; letter-spacing: .11em; }
+.war-journal header button { min-height: 38px; gap: 9px; color: var(--gold); }
+.war-journal header button::after {
+  content: ""; width: 7px; height: 7px; border-right: 1px solid; border-bottom: 1px solid;
+  rotate: 45deg; margin: -4px 5px 0 0;
+}
+.war-journal header button[aria-expanded=true]::after { rotate: 225deg; margin-top: 4px; }
+.war-journal ol {
+  margin: 0; padding: 7px 8px 0 0; box-sizing: border-box; overflow: hidden auto; scrollbar-width: thin;
+  height: clamp(190px, 24cqh, 252px); overscroll-behavior: contain;
+  background: linear-gradient(to right, var(--line), var(--brass) 20%, var(--line) 40%, transparent) top / 100% 1px no-repeat;
+}
+.war-journal li {
+  display: grid; position: relative; align-items: center; min-height: 32%;
+  grid-template-columns: 3.75em 27px minmax(0,1fr); column-gap: 14px;
+}
+.war-journal[data-full] ol { scroll-snap-type: y proximity; }
+.war-journal[data-full] li { min-height: 25%; scroll-snap-align: start; }
+.war-journal li::before, .war-journal li::after {
+  content: ""; position: absolute; grid-column: 2 / 3; left: 50%; width: 1px;
+  top: 0; bottom: calc(50% + 18px); background: var(--brass); opacity: .58;
+}
+.war-journal li::after { top: calc(50% + 18px); bottom: 0; }
+.war-journal li:first-child::before, .war-journal li:last-child::after { display: none; }
+.war-journal time { color: var(--muted); font: 500 var(--fs-md)/1.4 var(--font-number); text-align: right; }
+.war-journal li > .hud-svg { justify-self: center; width: 22px; height: 22px; color: var(--muted); }
+.war-journal li > :is(b,button) {
+  justify-self: start; min-height: 41px; padding-block: 5px; display: block; line-height: 1.55;
+  text-align: left; font-size: var(--fs-md); font-weight: 480; overflow-wrap: anywhere; text-wrap: balance;
+}
+.war-journal b[tabindex] { cursor: help; }
+.war-journal li > button { display: flex; align-items: center; gap: .45em; }
+.war-journal li > button .hud-svg { width: 16px; height: 16px; flex: none; }
+.war-journal [data-prime] > :is(time,.hud-svg,b,button) { color: var(--gold); font-weight: 600; }
+.war-journal [data-prime] > .hud-svg { width: 27px; height: 27px; }
+.war-journal [data-loss] > .hud-svg { color: var(--danger); }
+.war-journal p {
+  height: 3.25em; margin: 5px 0 0; padding-left: calc(3.75em + 55px); line-height: 1.55;
+  color: var(--muted); text-wrap: pretty; pointer-events: none;
+}
+.war-journal :is(button,b):is(:hover,:focus-visible) { color: var(--bright); }
+.war-journal button:is(:hover,:focus-visible) { text-decoration: underline; text-underline-offset: 4px; }
+.war-journal :focus-visible { outline-offset: -1px; }
+@container recap (max-width: 1390px) or (max-height: 789px) {
+  .match-end-band { padding: 22px 4% 28px; grid-template-rows: minmax(245px,1fr) auto auto; }
+  .match-end-actions { column-gap: 24px; padding-top: 12px; }
+  .match-end-actions button { gap: 9px; }
+  .chronicle-line { gap: 4px 10px; letter-spacing: .03em; }
+  .chronicle-stats { padding-block: 15px; }
+  .chapter-note, .chronicle-stores { margin-top: 13px; }
+  .war-journal li { column-gap: 10px; }
+  .war-journal p { padding-left: calc(3.75em + 47px); }
+}

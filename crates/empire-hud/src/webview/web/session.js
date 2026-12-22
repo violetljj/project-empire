@@ -3,21 +3,19 @@
 // hotkey-help-modal.ts, event-ticker.ts and under-attack-tracker.ts, cut to what the desktop host wires.
 //
 // In:  {type:'ui', action} from a hotkey: menu | help | confirm_removal | jump_to_attack | tech_tree |
-//      save_menu | archive | quick_save | quick_load | power_scoreboard | toggle_autopilot | chat | …
+//      save_menu | archive | quick_save | quick_load | settings_not_saved
 //      state.notices: { id, kind: under_attack|rejected|age_up|research_done|built, text, at? }[],
 //      at in milli-tiles; ids rise through a match.
 // Out: {type:'menu', action: open|resume|quit|surrender}, {type:'jump', x, y} in tiles.
 // The archive (archive.js) opens from the menu or Ctrl S / Ctrl L and pauses like the menu does.
 
 import { createArchive } from './archive.js';
+import { createLoadFeedback } from './archive-curtain.js';
 import { createPausePages } from './pause.js';
 import { sheetHeading } from './sheets.js';
-import { ageName } from './court.js';
-
-const FRONT_RADIUS = 4;          // tiles: hits closer than this are one front
-const FRONT_LIFETIME = 12_000;   // ms a front stays on the alert after its last hit
-const REPORT_LIVE = 8_000;       // ms a report stays on the field before it folds into the history
-const REPORT_KEEP = 24;
+import { timeAt } from './race-reading.js';
+import { createFieldNews } from './field-news.js';
+import { lexicon } from './lexicon.js';
 
 // What the desktop keys do today. Mirrors crates/empire-input/src/hotkeys.generated.rs.
 const HELP = [
@@ -33,15 +31,16 @@ const HELP = [
     ['. / ,', '定位待命居民 / 军队'],
     ['Shift + .', '全选待命居民'],
     ['Ctrl + Shift + A', '全选己方军队'],
-    ['Tab', '混编时轮选兵种，否则定位遇袭处'],
+    ['Tab', '依次优先：旋转、轮选、遇袭'],
   ]],
   ['指挥与建造', [
     ['右键', '移动、攻击或采集'],
     ['Shift + 右键', '追加下一道指令'],
-    ['右键拖动', '沿线展开部队'],
+    ['右键拖动', '拉线布阵，反拖换面'],
     ['A / D', '攻击移动 / 坚守或恢复追击'],
+    ['右键 / Esc', '取消攻击移动或对地攻击'],
     ['Q / W / E', '方阵 / 散阵 / 包抄阵'],
-    ['J / S', '巡逻 / 停止'],
+    [':patrol / :stop', '巡逻 / 停止'],
     ['G / V / U', '避难或集结 / 敲钟 / 卸下驻军'],
     ['B', '切换建造分类'],
     ['Z / X / C', '城建：房屋 / 农田 / 粮仓'],
@@ -51,11 +50,13 @@ const HELP = [
   ]],
   ['镜头与对局', [
     ['方向键 / 中键', '平移镜头'],
-    ['滚轮 / PgUp / PgDn', '缩放镜头'],
-    ['空格 / H', '定位所选目标 / 城镇中心'],
+    ['滚轮 / :zoom_in / :zoom_out', '缩放镜头'],
+    [':focus_selection / :focus_town', '定位所选目标 / 城镇中心'],
     ['舆图左键', '移动镜头'],
     ['舆图右键', '调动部队'],
-    ['P', '暂停或继续'],
+    [':jump_to_attack', '定位遇袭处，连按轮换'],
+    [':return_camera', '回上个镜头'],
+    [':pause', '暂停或继续'],
     ['[ / ]', '减速 / 加速'],
     ['Ctrl + S / Ctrl + L', '打开存档 / 读档'],
     ['F5', '快速存档'],
@@ -65,13 +66,7 @@ const HELP = [
   ]],
 ];
 
-const PENDING = {
-  power_scoreboard: '国力榜', toggle_autopilot: 'AI 托管', chat: '局内聊天',
-};
-const REPORT_ICON = { age_up: 'ageUp', research_done: 'research', built: 'rebuild' };
-const REPORT_TONE = { age_up: 'milestone', research_done: 'milestone', built: 'economy' };
-
-export function createSession({ hudIcon, esc, send, live, onLayout }) {
+export function createSession({ hudIcon, esc, send, live, onLayout, home }) {
   const $ = id => document.getElementById(id);
   let state = null, network = null;
 
@@ -89,138 +84,25 @@ export function createSession({ hudIcon, esc, send, live, onLayout }) {
     toastTimer = setTimeout(() => toastEl.classList.add('hidden'), tone === 'warn' ? 2800 : 2200);
   }
 
-  // ── Under attack: nearby hits share a front; the alert jumps to each front in turn ─────────────────
-  const stack = $('hud-alert-stack');
-  const alarm = document.createElement('button');
-  alarm.type = 'button';
-  alarm.id = 'btn-under-attack';
-  alarm.className = 'hit';
-  alarm.hidden = true;
-  alarm.innerHTML = `${hudIcon('statAtk')}<span>遇袭</span><span class="front-count" hidden></span><kbd aria-hidden="true">Tab</kbd>`;
-  alarm.title = '定位最近遇袭处，连续点击轮切战线';
-  stack.prepend(alarm);
-  let fronts = [], cursor = 0, expiry = 0;
-  function hit(x, y) {
-    const now = performance.now();
-    fronts = fronts.filter(f => now - f.at < FRONT_LIFETIME);
-    const near = fronts.findIndex(f => Math.hypot(f.x - x, f.y - y) <= FRONT_RADIUS);
-    if (near >= 0) fronts.splice(near, 1);
-    fronts.unshift({ x, y, at: now });
-    cursor = 0;
-    if (alarm.hidden) replay(alarm, 'alarm-in');
-    drawAlarm();
-  }
-  function drawAlarm() {
-    clearTimeout(expiry);
-    const now = performance.now();
-    fronts = fronts.filter(f => now - f.at < FRONT_LIFETIME);
-    const was = alarm.hidden;
-    alarm.hidden = fronts.length === 0;
-    const count = alarm.querySelector('.front-count');
-    count.hidden = fronts.length < 2;
-    count.textContent = `×${fronts.length}`;
-    alarm.setAttribute('aria-label', fronts.length > 1 ? `定位遇袭战线，共 ${fronts.length} 处` : '定位遇袭地点');
-    if (fronts.length) expiry = setTimeout(drawAlarm, FRONT_LIFETIME - (now - fronts[fronts.length - 1].at) + 20);
-    if (was !== alarm.hidden) onLayout();
-  }
-  function nextFront() {
-    if (!fronts.length) return false;
-    const front = fronts[cursor % fronts.length];
-    cursor += 1;
-    send({ type: 'jump', x: front.x, y: front.y });
-    return true;
-  }
-  alarm.addEventListener('click', nextFront);
-
-  // ── Reports: the latest stays on the field for a while, the rest wait under "战报" ─────────────────
-  const ticker = $('event-ticker');
-  ticker.removeAttribute('role');
-  ticker.removeAttribute('aria-live');
-  const history = document.createElement('button');
-  history.type = 'button';
-  history.className = 'battle-report-toggle hit';
-  history.setAttribute('aria-controls', 'battle-report-list');
-  history.innerHTML = `${hudIcon('techTab')}<span>战报</span><span class="battle-report-count" aria-hidden="true"></span>`;
-  const list = document.createElement('div');
-  list.id = 'battle-report-list';
-  list.className = 'hit';
-  list.setAttribute('role', 'log');
-  list.setAttribute('aria-live', 'polite');
-  ticker.append(history, list);
-  let rows = [];
-  function drawHistory() {
-    const open = ticker.classList.contains('history-open');
-    history.hidden = rows.length === 0;
-    history.setAttribute('aria-expanded', String(open));
-    history.setAttribute('aria-label', `${open ? '收起' : '展开'}战报，共 ${rows.length} 条`);
-    history.querySelector('.battle-report-count').textContent = String(rows.length);
-  }
-  history.addEventListener('click', () => {
-    ticker.classList.toggle('history-open');
-    list.scrollTop = 0;
-    drawHistory();
-    onLayout();
-  });
-  function report(notice) {
-    const tile = notice.at ? { x: notice.at.x / 1000, y: notice.at.y / 1000 } : null;
-    const row = document.createElement(tile ? 'button' : 'div');
-    if (tile) row.type = 'button';
-    const proclaimed = notice.kind === 'age_up' && $('age-proclamation')?.hidden === false;
-    const text = notice.kind === 'age_up' && state.age && notice.text === `已进入${ageName(null, state.age)}`
-      ? `已进入${ageName(state, state.age)}` : notice.text;
-    row.className = proclaimed ? 'battle-report' : 'battle-report live';
-    row.dataset.tone = REPORT_TONE[notice.kind] ?? 'economy';
-    row.innerHTML = `${hudIcon(REPORT_ICON[notice.kind] ?? 'check', 'hud-svg report-kind')}<span class="report-copy">${esc(text)}</span>`
-      + (tile ? hudIcon('signalPin', 'hud-svg report-locate') : '');
-    if (tile) {
-      row.title = '移至此处';
-      row.addEventListener('click', () => send({ type: 'jump', x: tile.x, y: tile.y }));
-    }
-    list.prepend(row);
-    const timer = setTimeout(() => { row.classList.remove('live'); onLayout(); }, REPORT_LIVE);
-    rows.push({ row, timer });
-    if (rows.length > REPORT_KEEP) {
-      const old = rows.shift();
-      clearTimeout(old.timer);
-      old.row.remove();
-    }
-    drawHistory();
-  }
-  drawHistory();
-
-  // Notices are the host's last few; only ids past the last one seen are news. A page loaded mid-match
-  // starts from what is already there, so an old raid does not ring again.
-  let seen = live ? null : 0;
-  function notices(list) {
-    const items = list ?? [];
-    const top = items.reduce((n, item) => Math.max(n, item.id), 0);
-    if (seen === null || top < seen) { seen = top; return; }   // first sight, or a new match
-    for (const notice of items) {
-      if (notice.id <= seen) continue;
-      if (notice.kind === 'rejected') {
-        // Save errors go beside the name and controls, not across a row.
-        if (!archive.isWaiting()) toast(notice.text, 'warn');
-      }
-      else if (notice.kind === 'under_attack' && notice.at) hit(notice.at.x / 1000, notice.at.y / 1000);
-      else report(notice);
-    }
-    if (top > seen) { seen = top; onLayout(); }
-  }
+  const news = createFieldNews({ hudIcon, esc, send, live, onLayout, home, toast, waiting: text => archive.isWaiting(text) });
+  const loadFeedback = createLoadFeedback(toast);
 
   // ── Overlays: the pause menu and the hotkey sheet; both cover the field so it takes no clicks ──────
   const menu = $('game-menu');
   const help = $('hotkey-help');
   const end = $('match-end');
+  function leaveRecap() {
+    const page = $('variate');
+    if (page && !page.hidden) $('variate-back').click();
+    else $('match-end-watch').click();
+  }
   let resumeOnClose = false, returnFocus = null;
   function rememberFocus() {
     const el = document.activeElement;
     if (el !== document.body && !el?.closest('[aria-modal="true"]')) returnFocus = el;
   }
   const canPause = () => !network || network.host;
-  const clock = () => {
-    const s = Math.floor((state?.tick ?? 0) / 20);
-    return `${String(Math.floor(s / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`;
-  };
+  const clock = () => timeAt(state?.tick ?? 0, state);
 
   const pages = createPausePages(menu, {
     send, closeMenu, openArchive, openHelp,
@@ -233,6 +115,7 @@ export function createSession({ hudIcon, esc, send, live, onLayout }) {
   });
   function openMenu() {
     if (!menu.hidden || !end.hidden) return;
+    toastEl.classList.add('hidden');
     rememberFocus();
     closeHelp();
     archive.close({ keepPaused: true });
@@ -241,11 +124,13 @@ export function createSession({ hudIcon, esc, send, live, onLayout }) {
     if (canPause()) send({ type: 'menu', action: 'open' });
     menu.hidden = false;
     pages.show(state?.civId ?? 'random', clock(), state?.paused,
-      !(state?.observing || state?.outcome || state?.matchEnded || state?.defeated), resumeOnClose, network);
+      state?.canResign !== false && !(state?.observing || state?.outcome || state?.review ||
+        state?.matchEnded || state?.defeated), resumeOnClose, network);
     onLayout();
   }
   function closeMenu() {
     if (menu.hidden) return;
+    pages.dismiss();
     menu.hidden = true;
     document.activeElement?.blur();
     if (resumeOnClose) send({ type: 'menu', action: 'resume' });
@@ -303,19 +188,38 @@ export function createSession({ hudIcon, esc, send, live, onLayout }) {
   function showBinding([key]) {
     if (!network) return true;
     if (['F5', 'F8', 'Ctrl + S / Ctrl + L'].includes(key)) return false;
-    return network.host || !['P', '[ / ]'].includes(key);
+    return network.host || ![':pause', '[ / ]'].includes(key);
   }
   help.querySelector('.help-sheet').insertAdjacentHTML('afterbegin', sheetHeading('快捷键',
-    '<button type="button" id="help-guide" aria-controls="field-guide" hidden></button>'));
+    '<button type="button" id="help-guide" aria-controls="field-guide" hidden></button>' +
+    '<button type="button" id="help-book" aria-controls="help-lexicon" aria-expanded="false">术语表</button>'));
   const guide = $('help-guide');
+  const book = $('help-book'), keys = help.querySelector('.help-columns');
+  const words = document.createElement('div');
+  words.id = 'help-lexicon';
+  words.className = 'help-columns';
+  words.hidden = true;
+  keys.after(words);
+  function glossary(open) {
+    const heading = help.querySelector('h2');
+    heading.childNodes[1].textContent = open ? '术语表' : '快捷键';
+    book.setAttribute('aria-expanded', String(open));
+    book.textContent = open ? '快捷键' : '术语表';
+    words.hidden = !open;
+    keys.hidden = open;
+    if (open) words.innerHTML = lexicon(state, esc, hudIcon);
+    (open ? words : keys).scrollTop = 0;
+    onLayout();
+  }
+  book.addEventListener('click', () => glossary(words.hidden));
   const closeKey = help.querySelector('[data-close]');
   closeKey.classList.add('help-close');
-  closeKey.setAttribute('aria-label', '关闭快捷键（F1）');
+  closeKey.setAttribute('aria-label', '关闭帮助（F1）');
   help.querySelector('h2').id = 'hotkey-help-title';
   function renderHelp() {
-    help.querySelector('.help-columns').innerHTML = HELP.map(([title, items], i) => `<section>
+    keys.innerHTML = HELP.map(([title, items], i) => `<section>
       <h3>${hudIcon(['formationBox', 'swords', 'compass'][i])}${title}</h3><dl>${items.filter(showBinding).map(([keys, what]) => `<div><dt>${keys.split(' / ').map(k =>
-        `<kbd>${esc(k)}</kbd>`).join('<span class="help-or">/</span>')}</dt><dd>${esc(what)}</dd></div>`).join('')}</dl></section>`).join('');
+        `<kbd>${esc(k.startsWith(':') ? pages.label(k.slice(1)) : k)}</kbd>`).join('<span class="help-or">/</span>')}</dt><dd>${esc(what)}</dd></div>`).join('')}</dl></section>`).join('');
   }
   renderHelp();
   let helpReturn;
@@ -329,7 +233,7 @@ export function createSession({ hudIcon, esc, send, live, onLayout }) {
     helpReturn = menu.contains(document.activeElement) ? document.activeElement : null;
     help.hidden = false;
     closeKey.focus({ preventScroll: true });
-    help.querySelector('.help-columns').scrollTop = 0;
+    glossary(false);
     $('btn-hotkey-help').setAttribute('aria-expanded', 'true');
     onLayout();
   }
@@ -366,7 +270,7 @@ export function createSession({ hudIcon, esc, send, live, onLayout }) {
       return;
     }
     if (!end.hidden) {
-      if (escape) { e.preventDefault(); $('match-end-watch').click(); }
+      if (escape) { e.preventDefault(); if (!e.repeat) leaveRecap(); }
       else if (helpKey || (e.ctrlKey && ['KeyL', 'KeyS'].includes(e.code))) e.preventDefault();
       return;
     }
@@ -379,10 +283,21 @@ export function createSession({ hudIcon, esc, send, live, onLayout }) {
     }
     if (!help.hidden && e.key === 'Tab') {
       e.preventDefault();
-      (guide.hidden || document.activeElement === guide ? closeKey : guide).focus();
+      const controls = [guide, book, closeKey].filter(b => !b.hidden && !b.disabled);
+      const i = controls.indexOf(document.activeElement);
+      controls[(i + (e.shiftKey ? -1 : 1) + controls.length) % controls.length].focus();
+    } else if (!help.hidden && ['PageUp','PageDown','Home','End','ArrowDown','ArrowUp'].includes(e.key)) {
+      e.preventDefault();
+      const pane = words.hidden ? keys : words;
+      if (e.key === 'Home' || e.key === 'End') pane.scrollTop = e.key === 'Home' ? 0 : pane.scrollHeight;
+      else pane.scrollBy(0, (e.key.startsWith('Page') ? pane.clientHeight * .8 : 50) * (e.key.endsWith('Down') ? 1 : -1));
+    } else if (!help.hidden && !words.hidden && e.key === 'Escape') {
+      e.preventDefault();
+      glossary(false);
+      book.focus();
     } else if (escape) {
       e.preventDefault();
-      if (!help.hidden) closeHelp(); else if (archive.isOpen()) archive.close(); else if (!menu.hidden) pages.back(); else openMenu();
+      if (!help.hidden) closeHelp(); else if (archive.isOpen()) archive.close(); else if (!menu.hidden) pages.back(); else if (!news.fold()) openMenu();
     } else if (helpKey) {
       e.preventDefault();
       toggleHelp();
@@ -398,30 +313,34 @@ export function createSession({ hudIcon, esc, send, live, onLayout }) {
     if (action === 'menu') {
       // Esc over an open sheet closes it; the host has just paused, so undo that unless the menu was up.
       if (!end.hidden) {
-        $('match-end-watch').click();
+        leaveRecap();
         if (canPause() && !state?.paused) send({ type: 'menu', action: 'resume' });
       } else if (!help.hidden) {
-        closeHelp();
+        if (!words.hidden) { glossary(false); book.focus(); } else closeHelp();
         if (canPause() && menu.hidden && !archive.isOpen() && !state?.paused) send({ type: 'menu', action: 'resume' });
       } else if (archive.isOpen()) archive.close();
       else if (!menu.hidden) pages.back();
-      else { openMenu(); }
+      else if (news.fold()) {
+        if (canPause() && !state?.paused) send({ type: 'menu', action: 'resume' });
+      } else { openMenu(); }
     } else if (action === 'help') toggleHelp();
     else if (action === 'save_menu') openArchive('save');
     else if (action === 'archive') openArchive('load');
-    else if (action === 'confirm_removal') toast('再按一次 Delete 确认', 'warn');
-    // The host has already framed the latest hit; with several fronts live, Tab walks through them.
-    else if (action === 'jump_to_attack' && fronts.length > 1) {
-      if (cursor === 0) cursor = 1;
-      nextFront();
+    else if (action === 'confirm_removal' || action === 'dismiss_removal') {
+      const prompt = '再按一次 Delete 确认';
+      if (action === 'confirm_removal') {
+        toast(prompt, 'warn');
+        // Native input owns this interval and dismisses early on a change
+        // of selection, loss of focus or a second press.
+        clearTimeout(toastTimer);
+        toastTimer = setTimeout(() => toastEl.classList.add('hidden'), 3500);
+      } else if (toastEl.textContent === prompt) {
+        clearTimeout(toastTimer);
+        toastEl.classList.add('hidden');
+      }
     }
-    else if (PENDING[action]) toast(`${PENDING[action]}在桌面版还没开放`);
-  }
-
-  function replay(el, cls) {
-    el.classList.remove(cls);
-    void el.offsetWidth;
-    el.classList.add(cls);
+    else if (action === 'jump_to_attack') news.cycle();
+    else if (action === 'settings_not_saved') toast('本次设置已生效，但未保存。请检查个人目录权限和磁盘空间。', 'warn');
   }
 
   return {
@@ -429,6 +348,7 @@ export function createSession({ hudIcon, esc, send, live, onLayout }) {
       state = next;
       if (!end.hidden && (!menu.hidden || !help.hidden || archive.isOpen())) {
         // A network game can finish while a local page is still open.
+        pages.dismiss();
         menu.hidden = true;
         help.hidden = true;
         $('btn-hotkey-help').setAttribute('aria-expanded', 'false');
@@ -436,7 +356,8 @@ export function createSession({ hudIcon, esc, send, live, onLayout }) {
         resumeOnClose = false;
         archive.close({ keepPaused: true });
       }
-      notices(next.notices);
+      news.render(next);
+      loadFeedback.frame(next);
       archive.render(next);
       if (!menu.hidden) pages.time(clock(), state.paused);
     },
@@ -448,9 +369,25 @@ export function createSession({ hudIcon, esc, send, live, onLayout }) {
         if (!menu.hidden) pages.receive(message);
       }
       else if (message.type === 'ui') shortcut(message.action);
-      else pages.receive(message);
+      else if (['archive_state', 'archive_loaded'].includes(message.type)) {
+        if (message.type === 'archive_loaded') {
+          if (!loadFeedback.begin(message)) return;
+          clearTimeout(toastTimer);
+          toastEl.classList.add('hidden');
+          news.reset();
+          pages.dismiss();
+          helpReturn = returnFocus = archiveReturn = null;
+          menu.hidden = help.hidden = true;
+          $('btn-hotkey-help').setAttribute('aria-expanded', 'false');
+          resumeOnClose = false;
+        }
+        archive.receive?.(message);
+      } else {
+        pages.receive(message);
+        if (message.type === 'settings') { news.quiet(message.briefAlerts); renderHelp(); }
+      }
     },
-    shortcut, toast,
+    shortcut, toast, report: news.report, foldNews: news.fold, fieldReady: loadFeedback.flush, label: pages.label,
     open: { menu: openMenu, help: openHelp, archive: openArchive },
   };
 }

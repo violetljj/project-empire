@@ -1,6 +1,8 @@
 import { workbench, productionDesk, paintQuote } from './duties.js';
 import { street } from './street.js';
 import { tacticalShelf } from './tactics.js';
+import { guardNames, orderKey, reading, stanceSize, stances } from './field-reading.js';
+export { orderKey };
 
 const PAGES = [
   ['eco', '经济', '经济建筑'], ['tech', '技艺', '工艺、学术与宗教建筑'], ['mil', '军事', '军事训练建筑'],
@@ -8,8 +10,12 @@ const PAGES = [
 ];
 const GROUP = { train: 0, draft: 0, research: 1, advance_age: 2 };
 const field = {
+  'relief/wood': ['wood', '应急购木', '城镇中心按当前市价买入 100 木。仅在失去伐木场后可用一次，买入后仍需选址重建。'],
   'target/attack_move': ['attackMove', '攻击移动', '向目标地点推进，沿途接敌。'],
-  'order/stop': ['stop', '停止', '停止当前行动。'],
+  'target/attack_ground': ['attackGround', '轰击地面', '只有可对地开火的单位响应。左键指定地点，Esc 取消。'],
+  'target/patrol': ['patrol', '巡逻', '沿途接敌，再返回出发地。只往返一次。'],
+  'target/deploy_line': ['deployLine', '两点布阵', '先后点选阵线两端。交换两点可反转朝向，Esc 取消。'],
+  'order/stop': ['stop', '停止', '停止当前行动，同时取消后续命令和护卫。'],
   'stance/aggressive': ['pursue', '追击', '主动追击敌人。'],
   'stance/defensive': ['shield', '防御', '迎战身边的敌人，不随全队追击。'],
   'stance/stand_ground': ['guard', '坚守', '原地交战，仍可手动调动。'],
@@ -44,7 +50,7 @@ function deckNotes(dock) {
   note.setAttribute('role', 'tooltip');
   const line = document.createElement('strong'), detail = document.createElement('small');
   note.append(line, detail);
-  let source, quietStat, owner;
+  let source, quietStat, quietHover, owner;
   function clear() {
     if (!source) return false;
     source.removeAttribute('aria-describedby');
@@ -68,6 +74,9 @@ function deckNotes(dock) {
   }
   dock.addEventListener('pointerover', event => {
     const target = event.target.closest('[data-note]');
+    // Esc on a keyboard-focused stat may be pressed with the pointer
+    // elsewhere. A new hover should work without another round trip.
+    if (!quietHover) quietStat = null;
     if (!event.buttons && !target?.contains(event.relatedTarget)) read(target);
   });
   dock.addEventListener('pointerout', event => {
@@ -84,7 +93,10 @@ function deckNotes(dock) {
   addEventListener('blur', clear);
   return {
     dismiss() {
-      if (source) quietStat = source.dataset.stat;
+      if (source) {
+        quietStat = source.dataset.stat;
+        quietHover = source.matches(':hover');
+      }
       return clear();
     },
     sync(id) {
@@ -248,10 +260,16 @@ export function createOrders({ $, esc, commandIcon, subjectIcon, hudIcon, resour
       if (bands.at(-1)?.id !== id) bands.push({ id, actions: [] });
       bands.at(-1).actions.push(a);
     }
-    const orders = bands.map(({ id, actions }) => {
+    const row = ({ id, actions }) => {
       const heading = { 0: '征募', 1: '研究', 2: '晋升', 3: '指令', 4: '交战姿态', 5: '阵型', 6: '交易' }[id];
       if (id === 4 || id === 5) return switcher(id, id === 4 ? '姿态' : heading, actions);
       return `<div role="group" class="order-band" aria-label="${heading}" data-group="${id}">${actions.map(tile).join('')}</div>`;
+    };
+    const orders = bands.map((band, i) => {
+      if (band.id === 4 && bands[i + 1]?.id === 5) {
+        return `<div class="tactical-pair">${row(band)}${row(bands[i + 1])}</div>`;
+      }
+      return band.id === 5 && bands[i - 1]?.id === 4 ? '' : row(band);
     }).join('');
     const works = street(sites, state, esc, inline ? title(sites[0]) : '');
     card.innerHTML = (inline ? '' : works) + (orders ? `<div class="command-ranks">${inline ? works : ''}${orders}</div>` : '');
@@ -299,6 +317,7 @@ export function createOrders({ $, esc, commandIcon, subjectIcon, hudIcon, resour
     // active siblings is what this entire selection is already doing.
     const choices = new Set(tiles.filter(a => a.enabled).map(group));
     let changed = replaced;
+    const counts = stances(reading.field.counts);
     items.forEach((a, i) => {
       const old = last.items[i], button = last.buttons[i];
       if (button.matches('.quote')) paintQuote(button, a, state.marketBid, pulse);
@@ -314,6 +333,19 @@ export function createOrders({ $, esc, commandIcon, subjectIcon, hudIcon, resour
         else button.removeAttribute('aria-keyshortcuts');
       }
       const g = group(a);
+      if (a.id === 'target/patrol' || a.id === 'order/stop') {
+        if (a.enabled) button.setAttribute('aria-keyshortcuts', orderKey(a));
+        else button.removeAttribute('aria-keyshortcuts');
+      }
+      if (g === 4) {
+        // A change in membership need not replace the deck or the focused button.
+        const n = counts.length > 1 ? stanceSize(a.id, reading.field.counts) : 0;
+        const caption = button.querySelector('.cmd-btn-title');
+        if (!n) caption.removeAttribute('data-members');
+        else if (caption.dataset.members !== String(n)) caption.dataset.members = n;
+        const name = n ? a.label + '，当前 ' + n + ' 人' : a.label;
+        if (button.getAttribute('aria-label') !== name) button.setAttribute('aria-label', name);
+      }
       if (g === 4 || g === 5) {
         const pressed = String(!a.enabled && choices.has(g));
         if (button.getAttribute('aria-pressed') !== pressed) {
@@ -323,6 +355,15 @@ export function createOrders({ $, esc, commandIcon, subjectIcon, hudIcon, resour
       }
     });
     if (changed) last.switches.forEach(readSwitch);
+    const pick = card.querySelector('[data-group="4"] .order-pick');
+    if (pick) {
+      const hold = counts.length > 1 ? 'D 统一坚守' : reading.field.counts?.[0] ? 'D 切换追击' : 'D 坚守';
+      const stops = guardNames(reading.field);
+      const note = [counts.length ? counts.join(' · ') + ' · ' + hold : '',
+        stops.length ? '守商：' + stops.join('、') : ''].filter(Boolean).join('；');
+      if (note) pick.setAttribute('aria-label', '姿态：' + note);
+      else pick.setAttribute('aria-label', '姿态：' + pick.querySelector('.cmd-btn-title').textContent);
+    }
     notes.sync(selected.length === 1 ? selected[0].entityId : null);
     last.items = items;
     return replaced;

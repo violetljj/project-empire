@@ -1,10 +1,33 @@
-export function observeHitRegions(send) {
+export function observeDensity(host, refresh) {
+  // The composition controller may report a new display before its page.
+  // Wait for the corresponding backing scale. Never poll in steady play.
+  let request;
+  host?.addEventListener('message', ({data}) => {
+    if (data?.type !== 'display_scale') return;
+    cancelAnimationFrame(request);
+    let attempts = 0;
+    const update = () => {
+      if (Math.abs(devicePixelRatio - data.ratio) < .01 || ++attempts >= 12) refresh();
+      else request = requestAnimationFrame(update);
+    };
+    request = requestAnimationFrame(update);
+  });
+  const watch = () => {
+    matchMedia(`(resolution: ${devicePixelRatio}dppx)`).addEventListener('change', () => {
+      watch();
+      refresh();
+    }, { once: true });
+  };
+  watch();
+}
+
+export function observeHitRegions(send, host) {
   // ── Hit regions: the top bar and the order dock, whatever their current size ───────────────────────
   // Capture strips are created and removed during play. Keep a live collection,
   // not a snapshot of the controls present before the session UI was mounted.
   const hitAreas = document.getElementsByClassName('hit');
   let regionFrame = null, lastRegions, lastDismiss;
-  const layer = ['#tech-index', '#age-chooser', '#age-ledger', '.field-sheet', '.order-fan']
+  const layer = ['#tech-index', '#age-chooser', '#age-ledger', '#map-register', '.field-sheet', '.order-fan', '.city-register[open]', '#event-ticker.history-open']
     .map(selector => selector + ':not([hidden])').join(',');
   function publish() {
     const rects = [], scale = devicePixelRatio;
@@ -17,7 +40,7 @@ export function observeHitRegions(send) {
     }
     // Claim Cancel separately from modal focus. A tactical fan must not
     // freeze the camera, swallow orders or clear the selection on Escape.
-    const dismiss = !!document.querySelector(layer);
+    const dismiss = !!document.querySelector(layer + ',#terms-card:not([hidden]) details[open]');
     if (lastDismiss === dismiss && lastRegions?.length === rects.length &&
         rects.every((rect, i) => rect.every((edge, j) => edge === lastRegions[i][j]))) return;
     lastRegions = rects;
@@ -54,5 +77,7 @@ export function observeHitRegions(send) {
   });
   addEventListener('resize', refreshRegions);
   addEventListener('pageshow', refreshRegions);
+  observeDensity(host, refreshRegions);
+  document.fonts?.addEventListener('loadingdone', scheduleRegions);
   return { scheduleRegions, refreshRegions };
 }

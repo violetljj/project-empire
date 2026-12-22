@@ -1,5 +1,46 @@
 /* The side wash belongs to the HUD. Only one instrument per lead mechanic. */
 #realm-chip[data-alert="true"] .realm-title { color: var(--alert); }
+.age-cost-line, .rl-brief { display: block; color: var(--cool); text-wrap: pretty; line-height: 1.55; }
+.age-cost-line { margin-block-start: 6px; font-size: var(--fs-sm); min-height: 3.1em; white-space: pre-line; text-wrap: balance; }
+.rl-brief { margin-block: 10px; }
+.rl-brief strong { color: var(--gold); }
+
+/* Keep the live advisor in place: the opening line folds below it. */
+.realm-brief {
+  grid-column: 1 / -1; position: relative; padding: 0 10px 3px 0;
+  font: 450 var(--fs-md)/1.65 var(--font-sans); text-shadow: var(--shadow-text);
+}
+.realm-brief:has(#realm-brief-line:not([hidden]))::before {
+  content: ""; position: absolute; inset: -38px -88px -46px calc(-1 * var(--gutter));
+  background: radial-gradient(ellipse 100% 50% at left, rgb(var(--night-rgb) / .77),
+    rgb(var(--night-rgb) / .6) 56%, transparent);
+  z-index: -1; pointer-events: none;
+}
+.realm-brief header { display: flex; align-items: center; gap: 12px; }
+.realm-brief button { color: var(--cool); min-height: 32px; text-align: start; }
+.realm-brief [aria-expanded] { color: var(--muted); font-weight: 500; letter-spacing: .045em; gap: 9px; }
+.realm-brief .hud-svg { width: 18px; height: 18px; }
+.realm-brief [aria-expanded]::after {
+  content: ""; width: 7px; height: 7px; rotate: 45deg; border: solid currentColor; border-width: 0 1px 1px 0;
+  margin: 0 4px 4px 0; flex: none;
+}
+.realm-brief [aria-expanded=true]::after { rotate: 225deg; margin-top: 6px; }
+.realm-brief header button:last-child { width: 28px; color: var(--muted); font-size: var(--fs-lg); }
+.realm-brief:not(:is(:hover,:focus-within)) [aria-expanded=false] + button { opacity: 0; pointer-events: none; }
+.realm-brief button:is(:hover,:focus-visible) { color: var(--bright); }
+.realm-brief p { margin-top: 4px; text-wrap: pretty; white-space: pre-line; }
+.realm-brief[data-encounter] [aria-expanded] { color: var(--alert); }
+#terms-card:has(details[open]):not([hidden]) ~ #advisor-guide .realm-brief:not([data-encounter]),
+#age-ledger:not([hidden]) ~ #advisor-guide .realm-brief[data-ledger],
+#realm-sheet:not([hidden]):has([data-disclose][aria-expanded=true]) ~ #advisor-guide .realm-brief:not([data-encounter]),
+#advisor-guide.coaching:has(#guide-body[data-advance]:not([hidden])) .realm-brief[data-quote],
+#advisor-guide.coaching:has(#guide-body[data-first-gain]:not([hidden])) .realm-brief:not([data-encounter]),
+#advisor-guide.coaching.practice .realm-brief:not([data-encounter]),
+#advisor-guide.coaching:has(.city-register:not([hidden])) .realm-brief:not([data-encounter]),
+#advisor-guide[data-tone=alarm]:not(.coaching) .realm-brief:not([data-encounter],:focus-within),
+#advisor-guide:has(.city-register[open]) .realm-brief,
+#advisor-guide:has(.site-impact:not([hidden])) .realm-brief,
+#advisor-guide:has(#advisor-detail:not([hidden])):not(.coaching) .realm-brief:not([data-encounter]) { display: none; }
 
 #realm-sheet :is(ul, ol) { margin: 0; padding: 0; list-style: none; }
 #realm-sheet :is(i, em) { font-style: normal; }
@@ -16,6 +57,11 @@
 .rl-levy > span, .rl-head h3:has(.hud-svg) { display: inline-flex; align-items: center; gap: 9px; }
 .rl-levy .hud-svg, .rl-head h3 .hud-svg { width: 23px; height: 23px; color: var(--ink); }
 .rl-levy b { color: var(--ink); font-size: var(--fs-lg); }
+.rl-tally {
+  display: flex; justify-content: space-between; gap: 4px 8px; flex-wrap: wrap;
+  margin: 0 0 7px; color: var(--silver); font-size: var(--fs-sm); line-height: 1.4;
+}
+.rl-tally b { color: var(--gold); font-weight: 550; font-variant-numeric: tabular-nums; }
 .rl-sec { padding-block: 14px; }
 .rl-sec:has(> .rl-head:first-child + .sheet-rule:last-child) .rl-head { margin-bottom: 0; }
 .rl-sec + .rl-sec { border-top: 1px solid var(--line); }

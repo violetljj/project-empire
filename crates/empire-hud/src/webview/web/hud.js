@@ -1,19 +1,25 @@
+import { fieldLayout } from './field-layout.js';
 import { dismissSheet } from './sheets.js';
 // Desktop overlay mounted in the native WebView. One host snapshot drives all readouts.
 import { observeHitRegions } from './hit-regions.js';
 import { createChronicle } from './chronicle.js';
+import { ticksPerSecond } from './race-reading.js';
 import { engraving } from './engraving.js';
 import { facade } from './facades.js';
 import { effigy } from './portraits.js';
 import { createEstimate, reserveWarning } from './street.js';
 import { tradeReceipt } from './duties.js';
-import { createOrders, orderGlyph, orderEffect } from './orders.js';
+import { createOrders, orderGlyph, orderEffect, orderKey } from './orders.js';
+import { createFieldInput } from './field-input.js';
 import { seal } from './heraldry.js';
 import { createCourt, civName, mountDial, ageName, era, ageOrder, oathName, unlockNames } from './court.js';
 import { createIndex } from './index-book.js';
 import { createMinimap } from './minimap.js';
+import { coverRestore, restoreMap, uncover } from './archive-curtain.js';
 import { createCity } from './city.js';
+import { branchCost, redemptionTip } from './realm-start.js';
 import { createGuidance } from './guidance.js';
+import { createSortie } from './sortie.js';
 import { createRoster } from './roster.js';
 import { createSession } from './session.js';
 import { createNetworkStatus } from './network.js';
@@ -22,22 +28,14 @@ import { createHegemony } from './hegemony.js';
 import { createDiplomacy } from './diplomacy.js';
 import { createMechanics } from './mechanics.js';
 import { createRealm } from './realm.js';
+import { wildSubject } from './wild-subject.js';
 import { createStock } from './stock.js';
 
 const host = window.chrome?.webview;
 const send = message => host?.postMessage(message);
 const $ = id => document.getElementById(id);
 
-// One 16:9 composition in logical pixels. The world and the native hit
-// rectangles stay at display resolution. Wider fields just gain space.
-let fieldScale;
-function fitField() {
-  if (!innerWidth || !innerHeight) return;
-  fieldScale = Math.min(innerWidth / 1600, innerHeight / 900);
-  $('hud').style.zoom = String(fieldScale);
-}
-fitField();
-addEventListener('resize', fitField);
+const { scaleField, placeAbove, drawMarquee } = fieldLayout($);
 const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
 const put = (el, text) => { if (el.textContent !== text) el.textContent = text; };
 // Store long generated SVG strings outside the DOM. They are equality keys, not attributes.
@@ -62,6 +60,7 @@ const hudIcon = (key, cls = 'hud-svg') => glyph('controls', CONTROL_ALIASES[key]
 for (const [id, glyph] of [['deputy','steward'], ['realms','realms'], ['hegemony','councilCrown']]) {
   $(id + '-chip').insertAdjacentHTML('afterbegin', hudIcon(glyph));
 }
+$('view-seat').insertAdjacentHTML('afterbegin', hudIcon('vision'));
 const CARD = 'hud-svg field-command-icon';
 
 function subjectIcon(kind, id, owner = state?.playerId) {
@@ -82,9 +81,13 @@ function subjectIcon(kind, id, owner = state?.playerId) {
   return hudIcon('research', CARD);
 }
 
-const portrait = item => item.camp
-  ? subjectIcon('building', item.camp.buildingDefId, item.ownerId)
-  : subjectIcon(item.kind === 'building' ? 'building' : 'unit', item.defId, item.ownerId);
+function portrait(item) {
+  if (item.camp) return subjectIcon('building', item.camp.buildingDefId, item.ownerId);
+  if (item.kind === 'resource' || item.kind === 'gaia') {
+    return engraving('wild', item.defId, CARD) ?? hudIcon(item.stock?.resource ?? 'vision', CARD);
+  }
+  return subjectIcon(item.kind === 'building' ? 'building' : 'unit', item.defId, item.ownerId);
+}
 
 // What a command produces, from its id: train/<b>/<unit>, research/<b>/<tech>, build/<def>,
 // advance/<b>/<Age>/<branch>[/landmark], target/<order>.
@@ -132,10 +135,14 @@ function shortfall(cost) {
 }
 // ── State ───────────────────────────────────────────────────────────────────────────────────────────
 let state = null;
-const nameOf = id => state?.names?.[id] ?? id;
+const nameOf = (id, owner) => {
+  const labels = state?.names;
+  return (owner >= 0 && owner !== state?.playerId ? labels?.[`seen/${owner}/${id}`] : null)
+    ?? labels?.[id] ?? id;
+};
 
 const setDial = mountDial($('match-clock'));
-const renderStock = createStock({ resources: RESOURCE_ZH, hudIcon, put });
+const renderStock = createStock({ resources: RESOURCE_ZH, hudIcon, put, toast: (...args) => session.toast(...args) });
 function renderTopBar(previous) {
   const r = state.resources ?? {};
   for (const k of ['food', 'wood', 'gold', 'stone']) {
@@ -149,16 +156,15 @@ function renderTopBar(previous) {
   pop.classList.toggle('near-cap', remaining > 0 && remaining <= 2);
   put($('age-badge'), ageName(state, state.age));
   put($('civ-badge'), civName(state));
-  const s = Math.floor((state.tick ?? 0) / SIM_TPS);
-  if (!previous || Math.floor((previous.tick ?? 0) / SIM_TPS) !== s) {
+  const s = Math.floor((state.tick ?? 0) / ticksPerSecond(state));
+  if (!previous || Math.floor((previous.tick ?? 0) / ticksPerSecond(previous)) !== s) {
     setDial(s);
     put($('match-clock'), `${String(Math.floor(s / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`);
   }
-  if (!previous || previous.speed !== state.speed || previous.paused !== state.paused) renderSpeed();
+  if (!previous || previous.speed !== state.speed || previous.paused !== state.paused || previous.review !== state.review) renderSpeed();
 }
 
 // ── Match speed (old HUD index.html speed-group): pause left of the crown, the live speed right of it ──
-$('speed-group').querySelector('[data-speed="0"]').innerHTML = hudIcon('pause');
 $('speed-group').addEventListener('click', e => onOrder(e));   // onOrder is declared further down
 // Keep the five speeds in place while picking. Reordering on each host
 // echo used to put a different multiplier under a second quick click.
@@ -173,10 +179,12 @@ rates.addEventListener('pointerenter', pinRate);
 rates.addEventListener('pointerleave', releaseRate);
 rates.addEventListener('focusin', e => { if (e.target.matches(':focus-visible')) pinRate(); });
 rates.addEventListener('focusout', () => queueMicrotask(releaseRate));
-function roomControls({ host: leader }) {
+function roomControls({ host: leader, connected }) {
   const group = $('speed-group');
+  leader = leader && connected !== false;
   group.dataset.room = leader ? 'host' : 'guest';
-  group.setAttribute('aria-label', leader ? '房主控制对局流速' : '当前流速，由房主控制');
+  group.toggleAttribute('data-offline', connected === false);
+  group.setAttribute('aria-label', connected === false ? '断线前流速' : leader ? '房主控制对局流速' : '当前流速，由房主控制');
   for (const button of group.querySelectorAll('.speed-btn')) {
     const value = Number(button.dataset.speed);
     button.hidden = ![0, 1, 2].includes(value);
@@ -191,12 +199,26 @@ function renderSpeed() {
   // A host that publishes no speed cannot change it: no control rather than a dead one.
   group.hidden = typeof state.speed !== 'number';
   if (group.hidden) return;
+  group.setAttribute('role', 'group');
   for (const button of group.querySelectorAll('.speed-btn')) {
     const value = Number(button.dataset.speed);
     const on = value === 0 ? !!state.paused : Math.abs(value - state.speed) < 1e-3;
+    if (value === 0) {
+      // For a guest this is a readout, not a promise that they can resume.
+      // A changing action label is not an aria-pressed toggle.
+      const target = group.dataset.room === 'host' ? '所有玩家的对局' : state.review ? '回看' : '对局';
+      const label = group.hasAttribute('data-offline') ? '已断开，不能控制对局'
+        : button.disabled ? (on ? '全局已暂停，等待房主继续' : '对局进行中，由房主控制')
+        : (on ? '已暂停，继续' : '暂停') + target;
+      if (button.getAttribute('aria-label') !== label) {
+        button.setAttribute('aria-label', label);
+        button.removeAttribute('aria-pressed');
+        button.innerHTML = hudIcon(on && !button.disabled ? 'resume' : 'pause');
+      }
+    }
     if (button.classList.contains('active') !== on) {
       button.classList.toggle('active', on);
-      button.setAttribute('aria-pressed', String(on));
+      if (value !== 0) button.setAttribute('aria-pressed', String(on));
     }
   }
 }
@@ -219,21 +241,25 @@ function revealSelection() {
 
 // A single own unit's figures (selection-panel.ts stat chips): attack, range for missile troops, armour
 // melee/pierce, speed in tiles per second; then its current task and load.
-const SIM_TPS = 20;
 const tiles = milli => (milli / 1000).toFixed(1).replace(/\.0$/, '');
-const chip = (icon, label, value, note, detail = '') => `<span class="stat-chip" data-stat="${icon}" tabindex="0" role="group"
-  aria-label="${label} ${value}" data-note="${esc(note)}" data-detail="${esc(detail)}">
-  ${hudIcon(icon)}<small class="stat-label">${label}</small><span>${value}</span></span>`;
+const chip = (icon, label, value, note, detail = '', display = esc(value)) => `<span class="stat-chip" data-stat="${icon}" tabindex="0" role="group"
+  aria-label="${label} ${esc(value)}" data-note="${esc(note)}" data-detail="${esc(detail)}">
+  ${hudIcon(icon)}<small class="stat-label">${label}</small><span>${display}</span></span>`;
 function statChips(inspect, wagon = false) {
   if (!inspect) return '';
   const chips = [];
   if (inspect.attack != null) chips.push(chip('statAtk', '攻击', inspect.attack, `主武器攻击力 ${inspect.attack}`, '不含兵种克制加成'));
   if (inspect.range > 1500) chips.push(chip('statRange', '射程', tiles(inspect.range), `最远射程 ${tiles(inspect.range)} 格`));
   // A packed camp is a cart with the camp's health: armour figures would only say 0/0.
-  if (!wagon) chips.push(chip('shield', '护甲', `${inspect.meleeArmor}/${inspect.pierceArmor}`,
-    `近战护甲 ${inspect.meleeArmor}　/　远程护甲 ${inspect.pierceArmor}`, '分别抵减近战和穿刺伤害'));
+  if (!wagon) {
+    const { meleeArmor: melee, pierceArmor: pierce } = inspect;
+    const armor = `近战甲 ${melee}　穿刺甲 ${pierce}`;
+    const note = melee < 0 || pierce < 0 ? '负甲使对应伤害增加' : '穿刺甲可抵减箭矢伤害';
+    chips.push(chip('shield', '护甲', armor, armor, note,
+      `<small>近</small>${esc(melee)} <small>穿</small>${esc(pierce)}`));
+  }
   if (inspect.speedMilli) {
-    const speed = tiles(inspect.speedMilli * SIM_TPS);
+    const speed = tiles(inspect.speedMilli * ticksPerSecond(state));
     chips.push(chip('speed', '移速', speed, `每秒移动 ${speed} 格`));
   }
   return chips.join('');
@@ -268,7 +294,12 @@ function renderSelection() {
   if (panel.hidden !== !sel.length) panel.hidden = !sel.length;
   if (singleId !== previous) panel.tabIndex = singleId != null && sel[0].kind === 'unit' ? 0 : -1;
   if (sel.length < 2) roster.clear();
-  if (!sel.length) return;
+  if (!sel.length) {
+    // Even reselecting the same building must not finish a previous press.
+    const inspector = $('sel-inspector');
+    if (inspector.querySelector('[data-worksite]')) putHtml(inspector, '');
+    return;
+  }
   const first = sel[0];
   // Producers and builders (a building that trains or researches, villagers with their build list) lay
   // the dossier and the orders out as a production desk whose tile grid sets the width.
@@ -279,30 +310,37 @@ function renderSelection() {
     if ($('sel-inspector').dataset.kind !== first.kind) $('sel-inspector').dataset.kind = first.kind;
     const own = first.ownerId === state.playerId;
     const camp = first.camp;
-    const name = nameOf(camp?.buildingDefId ?? first.defId);
+    const name = nameOf(camp?.buildingDefId ?? first.defId, first.ownerId);
     put($('sel-title'), name);
     $('sel-title').parentElement.classList.toggle('long-name', name.length > 4 && !camp);
     const relation = !own && state.diplomacy?.rivals?.find(r => r.playerId === first.ownerId)?.relation;
     const owner = { war: '敌方', ally: '同盟', peace: '和平', vassal: '藩属', overlord: '宗主' };
-    put($('sel-sub'), own ? (camp?.phase === 'packed' ? CAMP_STAGE.packed : '') : owner[relation] ?? (first.ownerId < 0 ? '' : '他国'));
-    const faction = relation === 'war' ? 'faction-badge enemy' : own || relation === 'ally' ? 'faction-badge ally' : 'faction-badge';
+    const scenery = first.kind === 'resource' || first.kind === 'gaia';
+    const wild = scenery ? wildSubject(first, RESOURCE_ZH, tiles, state.regions, esc) : null;
+    put($('sel-sub'), own ? (camp?.phase === 'packed' ? CAMP_STAGE.packed : '') : owner[relation] ?? (first.ownerId < 0 ? wild?.label ?? '' : '他国'));
+    const faction = wild?.danger ? 'faction-badge at-risk'
+      : relation === 'war' ? 'faction-badge enemy' : own || relation === 'ally' ? 'faction-badge ally' : 'faction-badge';
     if ($('sel-sub').className !== faction) $('sel-sub').className = faction;
     const hp = Math.max(0, Math.min(100, first.hpPermille / 10));
     const tone = hp > 55 ? '' : hp > 28 ? 'warn' : 'crit';
     const unit = first.kind === 'unit';
-    const health = `<div class="sel-durability ${tone}" role="meter" aria-label="${unit ? '生命' : '耐久'}" aria-valuenow="${hp}"
+    const health = `<div class="sel-durability ${tone}" role="meter" aria-label="${unit || first.wildlife ? '生命' : '耐久'}" aria-valuenow="${hp}"
       aria-valuemin="0" aria-valuemax="100"${hp === 100 ? ' data-full' : ''}>
       <span class="vital-line"><i style="width:${hp}%"></i></span>${hp < 100 ? '<strong>' + fieldPct(hp) + '%</strong>' : ''}</div>`;
     const work = camp && camp.phase !== 'packed' ? workLine(CAMP_STAGE[camp.phase], camp.permille)
       : first.buildPermille != null && first.buildPermille < 1000 ? workLine('建造中', first.buildPermille) : '';
     const cityInfo = city.dossier(first, state);
     const stats = statChips(state.inspect, camp && camp.phase !== 'packing');
+    const condition = scenery && (hp === 100 || hp === 0) ? '' : health;
+    const details = condition + (wild?.readout ?? '') + (stats ? '<div class="sel-stat-grid">' + stats + '</div>' : '') + work;
+    const workplace = own && first.kind === 'building' && first.workers;
     const inspector = $('sel-inspector');
     const keepStat = singleId === previous && document.activeElement?.dataset.stat;
-    const changed = putHtml(inspector, `
+    let changed = putHtml(inspector, `
       <div class="sel-portrait-frame">${portrait(first)}</div>
-      <div class="sel-detail-col">${health}${stats ? '<div class="sel-stat-grid">' + stats + '</div>' : ''}${work}${unit ? '' : cityInfo}</div>
-      ${unit ? unitOrder(state.inspect, cityInfo) : ''}`);
+      <div class="sel-detail-col">${workplace ? '' : details + (unit ? '' : cityInfo)}</div>
+      ${workplace ? cityInfo : unit ? unitOrder(state.inspect, cityInfo) : ''}`);
+    if (workplace) changed = city.syncWorkplace(inspector, first, state, details) || changed;
     // HP and load can change under the reader's fingers. Restore only a
     // passive stat on that same unit, never a queue cancellation button.
     if (changed && keepStat) {
@@ -325,7 +363,7 @@ function renderQueue() {
   const queue = state.productionQueue ?? [];
   const cancels = new Map();
   for (const a of state.actions ?? []) {
-    if (a.enabled && a.kind === 'cancel_train') cancels.set(a.id.slice(0, a.id.lastIndexOf('/')), a.id);
+    if (!state.observing && !state.review && a.enabled && a.kind === 'cancel_train') cancels.set(a.id.slice(0, a.id.lastIndexOf('/')), a.id);
   }
   // An age takes time after the prosperity threshold. Keep that work
   // visible without turning the indicator into a one-click cancellation.
@@ -379,7 +417,7 @@ const orders = createOrders({ $, esc, commandIcon, subjectIcon, hudIcon, resourc
   layout: () => scheduleRegions() });
 function renderCommands() {
   // Workplace and squad-specific orders already live on their dossier rows.
-  const actions = (state.actions ?? []).filter(a => a.kind !== 'terms' && a.kind !== 'cancel_train' && a.kind !== 'workplace'
+  const actions = state.observing || state.review ? [] : (state.actions ?? []).filter(a => a.kind !== 'terms' && a.kind !== 'cancel_train' && a.kind !== 'workplace'
     && !a.id.startsWith('select/') && !roster.orders.has(a.id));
   const ages = actions.filter(a => a.kind === 'advance_age');
   const replaced = orders.update(actions, ages.length ? ageTile(ages) : null, state);
@@ -401,20 +439,22 @@ function renderCommands() {
 
 // The age tile stands for all the ways to the next age: one price, enabled when any of them is.
 function ageTile(ages) {
-  const target = commandSubject(ages[0]).id;
+  const { id: target, branch } = commandSubject(ages[0]);
+  const tribute = branch === 'temple' ? ages[0].label : null;
   return { id: 'age', target, cost: ages[0].cost, enabled: ages.some(a => a.enabled),
-    label: `晋升${ageName(state, target)}`, hotkey: ages.find(a => a.hotkey)?.hotkey };
+    tribute, label: tribute ? '献贡加层' : `晋升${ageName(state, target)}`, hotkey: ages.find(a => a.hotkey)?.hotkey };
 }
 
 // ── Age chooser: one card per branch, advancing in place or by raising its landmark ─────────────────
 function renderAgeChooser() {
   const ages = (state.actions ?? []).filter(a => a.kind === 'advance_age');
   if (!ages.length) return closeAgeChooser();
-  const target = commandSubject(ages[0]).id;
+  const { id: target, branch: route } = commandSubject(ages[0]);
+  const temple = route === 'temple';
   const price = costHtml(ages[0].cost, state.resources);
   const progress = state.mechanics?.ageProgress;
   const measure = progress?.sources?.length === 1 && progress.sources[0].kind === 'prosperity' ? '繁荣度' : '晋升进度';
-  const requirement = price ? `<span>晋升费用</span>${price}${shortfall(ages[0].cost)}`
+  const requirement = price ? `<span>${temple ? '贡品' : '晋升费用'}</span>${price}${shortfall(ages[0].cost)}`
     : progress?.targetAge === target ? `<span>${measure}</span><b>${progress.current}/${progress.threshold}</b>` : '';
   const action = (a, text) => `<button type="button" class="age-act${a.id.endsWith('/landmark') ? ' landmark' : ''}" data-id="${esc(a.id)}"${a.enabled ? '' : ' aria-disabled="true"'}>${esc(text)}</button>`;
   const branches = ages.filter(a => !a.id.endsWith('/landmark')).map(a => {
@@ -422,12 +462,14 @@ function renderAgeChooser() {
     const branch = commandSubject(a).branch;
     const name = branch ? oathName(state, branch, a.label.split('・')[1] ?? a.label) : ageName(state, target);
     const rewards = unlockNames(state, target, branch);
+    const alternative = branchCost(state, target, branch, landmark);
     return `<section class="age-branch"><strong class="age-branch-name">${esc(name)}</strong>
       ${rewards.length ? `<small class="age-unlocks">解锁　${esc(rewards.join('、'))}</small>` : ''}
-      <div class="age-acts">${action(a, '就地晋升')}${landmark ? action(landmark, landmark.label) : ''}</div></section>`;
+      ${alternative ? `<small class="age-cost-line">${esc(alternative)}</small>` : ''}
+      <div class="age-acts">${action(a, temple ? '确认献贡' : '就地晋升')}${landmark ? action(landmark, landmark.label) : ''}</div></section>`;
   }).join('');
   putHtml($('age-chooser'), `<header class="age-head"><span class="age-mark">${subjectIcon('age', target)}</span>
-      <h3>晋升至${esc(ageName(state, target))} · ${era(target)}</h3>
+      <h3>${temple ? '神殿加层 · ' : '晋升至'}${esc(ageName(state, target))} · ${era(target)}</h3>
       <button type="button" class="age-close" aria-label="收起" data-age-close>${hudIcon('close')}</button></header>
     ${requirement ? `<div class="age-price">${requirement}</div>` : ''}
     <div class="age-branches">${branches}</div>`);
@@ -498,25 +540,19 @@ function orderTip(action) {
     const receipt = tradeReceipt(action, state, RESOURCE_ZH, shortfall);
     if (receipt) return receipt;
   }
-  const effect = orderEffect(action.id) ?? (action.kind === 'research' && book.description(commandSubject(action)?.id));
-  const key = action.hotkey && action.enabled ? `<kbd class="cmd-tip-key">${esc(action.hotkey)}</kbd>` : '';
+  const effect = action.tribute ?? redemptionTip(state, action.id) ?? orderEffect(action.id)
+    ?? (action.kind === 'research' && book.description(commandSubject(action)?.id));
+  const hotkey = orderKey(action);
+  const key = hotkey && action.enabled ? `<kbd class="cmd-tip-key">${esc(hotkey)}</kbd>` : '';
   const price = costHtml(action.cost, state.resources);
   const cost = price ? `<div class="tip-cost">${price}${key}</div>` : '';
   const description = effect ? `<div class="tip-desc">${esc(effect)}</div>` : '';
   const current = tipButton.getAttribute('aria-pressed') === 'true';
   const why = current || action.enabled ? '' : `<div class="tip-desc">${blockedOrder(action)}</div>`;
+  const lookup = host && !state.observing && !action.enabled && action.kind === 'research'
+    ? '<div class="tip-desc">点击在图志中追查前置</div>' : '';
   const risk = action.kind === 'train' || action.kind === 'research' ? reserveWarning(action, state) : '';
-  return `<strong>${esc(action.label)}${price ? '' : key}</strong>${description}${why}${cost}${risk}`;
-}
-// Keep the centre of a preview on the button even as its text changes.
-function placeAbove(panel, button, ...rows) {
-  const anchor = button.getBoundingClientRect();
-  const width = panel.offsetWidth;
-  const x = (anchor.left + anchor.width / 2) / fieldScale - width / 2;
-  const top = Math.min(...rows.filter(row => !row.hidden).map(row => row.getBoundingClientRect().top));
-  const y = top / fieldScale - panel.offsetHeight - 10;
-  panel.style.left = Math.max(8, Math.min(innerWidth / fieldScale - width - 8, x)) + 'px';
-  panel.style.top = Math.max(8, y) + 'px';
+  return `<strong>${esc(action.label)}${price ? '' : key}</strong>${description}${why}${lookup}${cost}${risk}`;
 }
 const card = $('command-grid');
 const estimate = createEstimate({ card, hudIcon, esc, refresh: showTip });
@@ -544,16 +580,19 @@ window.addEventListener('resize', hideTip);
 // foreground choice once; never open the game menu behind it.
 function dismissOrderChoice() {
   if (!$('tech-index').hidden || document.querySelector('[aria-modal="true"]:not([hidden])')) return false;
+  if (minimap.dismiss?.()) return true;
   if (!$('age-chooser').hidden) {
     const returnFocus = $('age-chooser').contains(document.activeElement);
     closeAgeChooser();
     if (returnFocus) card.querySelector('[data-age-open]')?.focus({ preventScroll: true });
     return true;
   }
-  return diplomacy.dismiss() || orders.dismissFan() || dismissSheet();
+  // A player can read the history without closing the ledger behind it.
+  if ($('event-ticker').contains(document.activeElement) && session.foldNews()) return true;
+  return diplomacy.dismiss() || orders.dismissFan() || dismissSheet() || city.dismiss() || session.foldNews();
 }
 document.addEventListener('keydown', e => {
-  if (e.key !== 'Escape') return;
+  if (e.key !== 'Escape' || e.isComposing || e.repeat) return;
   hideTip();
   if (!dismissOrderChoice()) return;
   e.preventDefault();
@@ -564,6 +603,7 @@ document.addEventListener('pointerdown', e => {
 });
 
 const onOrder = e => {
+  if (state?.observing || state?.review) return;
   const age = e.target.closest('[data-age-open]');
   if (age) return $('age-chooser').hidden ? openAgeChooser(age) : closeAgeChooser();
   if (e.target.closest('[data-age-close]')) return closeAgeChooser();
@@ -616,26 +656,33 @@ function renderIdle() {
   }
 }
 
-// ── Drag-select: the host sends the box in physical pixels while the left button sweeps the field ────────
-function drawMarquee(rect) {
-  let box = $('selection-box');
-  if (!rect) { if (box) box.hidden = true; return; }
-  if (!box) { box = document.createElement('div'); box.id = 'selection-box'; box.setAttribute('aria-hidden', 'true'); document.body.append(box); }
-  const [l, t, r, b] = rect.map(v => v / devicePixelRatio);
-  Object.assign(box.style, { left: `${l}px`, top: `${t}px`, width: `${r - l}px`, height: `${b - t}px` });
-  box.hidden = false;
-}
 
-const { scheduleRegions, refreshRegions } = observeHitRegions(send);
-const chronicle = createChronicle({ put, putHtml, onOrder, tps: SIM_TPS, onLayout: scheduleRegions });
+const { scheduleRegions, refreshRegions } = observeHitRegions(send, host);
+const chronicle = createChronicle({ put, putHtml, send, onOrder, onLayout: scheduleRegions,
+  review: () => session.open.archive('review') });
 const court = createCourt({ ages: AGE_ORDER });
 const book = createIndex({ send, esc, hudIcon, subjectIcon, costHtml, ages: AGE_ORDER,
-  tps: SIM_TPS, live: !!host, onLayout: scheduleRegions });
+  live: !!host, onLayout: scheduleRegions });
 
+// Terrain and WebView paint are separate. Do not acknowledge a page painted
+// underneath the dark loading veil: early orders would land on a hidden map.
+let exposed = false, painted = false;
+function confirmField() {
+  if (!exposed || !state || painted) return;
+  painted = true;
+  requestAnimationFrame(() => requestAnimationFrame(() => {
+    if (exposed && !$('first-frame')) send({ type: 'field_ready' });
+    else painted = false;
+  }));
+}
+
+let loaded = false, review = false, practice = false;
 function render(next) {
   const previous = state;
-  const reset = !previous || next.playerId !== previous.playerId || next.civId !== previous.civId
+  const reset = loaded || !previous || next.playerId !== previous.playerId || next.civId !== previous.civId
+    || next.observing !== previous.observing || next.review !== previous.review
     || next.tick < previous.tick || next.matchEnded !== previous.matchEnded;
+  loaded = false;
   if (reset && previous) {
     hideTip();
     closeAgeChooser();
@@ -644,25 +691,34 @@ function render(next) {
   court.render(next, state);
   book.render(next, state);
   state = next;
+  if (reset) {
+    const seat = $('view-seat');
+    // Archive playback identifies the seat in its own transport.
+    seat.hidden = !state.observing || !!state.review;
+    if (!seat.hidden) put(seat.lastElementChild, `第 ${state.playerId + 1} 席视野`);
+    scheduleRegions();
+  }
   renderTopBar(previous);
   renderSelection();
   renderCommands();
   renderIdle();
   chronicle.render(state);
-  city.render(state);
+  city.render(state, reset);
   session.render(state);
   forecast.render(state);
+  fieldInput.render(state);
   hegemony.render(state);
-  diplomacy.render(state);
+  diplomacy.render(state, reset && !state.matchEnded);
   mechanics.render(state);
+  network.field(state);
   realm.render(state);
   guidance.render(state, reset);
+  sortie(state, reset);
   minimap.setRegions(state.regions);
   if (reset) refreshRegions();
   if (!previous) {
     $('viewport-root').style.removeProperty('opacity');
-    // The page listening for messages isn't the same as a usable command bar.
-    requestAnimationFrame(() => send({ type: 'field_ready' }));
+    confirmField();
   }
 }
 
@@ -672,18 +728,21 @@ const roster = createRoster({ hudIcon, portrait, nameOf, esc, put, putHtml, send
 const forecast = createForecast({ esc, putHtml });
 const hegemony = createHegemony({ esc, send, onLayout: scheduleRegions });
 const mechanics = createMechanics({ esc, send, onLayout: scheduleRegions, icon: glyph, toast: (...args) => session.toast(...args) });
-const network = createNetworkStatus({ esc, onLayout: scheduleRegions });
-const diplomacy = createDiplomacy({ esc, send, onLayout: scheduleRegions,
+const network = createNetworkStatus({ esc, send, onLayout: scheduleRegions });
+const diplomacy = createDiplomacy({ esc, send, onLayout: scheduleRegions, report: item => session.report(item),
   crest: civ => seal(civ, 32) });
 const realm = createRealm({ esc, send, onLayout: scheduleRegions,
   icon: glyph });
-const session = createSession({ hudIcon, esc, send, live: !!host, onLayout: scheduleRegions });
+const session = createSession({ hudIcon, esc, send, live: !!host, onLayout: scheduleRegions, home: () => minimap.home() });
+const fieldInput = createFieldInput({ send, toast: (...args) => session.toast(...args), hudIcon, esc,
+  putHtml, onLayout: scheduleRegions });
 const guidance = createGuidance({ $, put, putHtml, send, session, city, hudIcon, chooseAdvancement });
+const sortie = createSortie({ send, put, onLayout: scheduleRegions });
 $('ico-idle').innerHTML = hudIcon('idle');
 $('ico-idle-mil').innerHTML = hudIcon('sword');
 
 // ── Minimap (minimap.js) and its back-home button ─────────────────────────────────────────────────────
-const minimap = createMinimap($('minimap-canvas'), send);
+const minimap = createMinimap($('minimap-canvas'), send, scheduleRegions);
 $('btn-center-tc').innerHTML = hudIcon('home');
 $('btn-center-tc').addEventListener('click', () => {
   const home = minimap.home();
@@ -693,16 +752,67 @@ $('btn-center-tc').addEventListener('click', () => {
 if (host) {
   let observing = false;
   host.addEventListener('message', e => {
+    if (e.data?.type === 'probe_ui') {
+      import('./field-proof.js').then(m => m.observeControls(send, () =>
+        state && { tick: state.tick, tps: ticksPerSecond(state) }));
+      return;
+    }
+    if (e.data?.type === 'first_frame') {
+      const waiting = e.data.waiting;
+      exposed = !waiting;
+      $('hud').inert = waiting;
+      if (waiting && !$('first-frame')) {
+        const cover = document.createElement('div');
+        cover.id = 'first-frame';
+        cover.setAttribute('role', 'status');
+        cover.textContent = '正在铺开战场…';
+        $('hud').after(cover);
+      }
+      const cover = $('first-frame');
+      if (waiting && e.data.restore) coverRestore(cover);
+      if (!waiting && cover) {
+        uncover(cover);
+        // The saved scene may have taken longer to render than a notice
+        // stays visible. Explain how to resume after, not under, the cover.
+        if (cover.dataset.restore) session.fieldReady();
+      }
+      confirmField();
+      return;
+    }
+    fieldInput.receive(e.data);
+    if (e.data?.type === 'field_input') minimap.route?.(e.data);
+    if (['archive_loaded', 'archive_state'].includes(e.data?.type)) {
+      const meta = e.data.type === 'archive_loaded' ? e.data : e.data.state;
+      review = !!meta?.review;
+      practice = !!meta?.practice;
+      if (e.data.type === 'archive_loaded') {
+        loaded = true;
+        minimap.reset?.();
+        guidance.sample(null);
+        document.body.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }));
+      }
+      session.receive(e.data);
+      return;
+    }
+    if (e.data?.type === 'settings') {
+      if (scaleField(e.data.hudScale)) scheduleRegions();
+      document.body.classList.toggle('reduced-effects', !!e.data.reducedEffects);
+      document.documentElement.dataset.motion = e.data.reducedEffects ? 'reduced' : 'normal';
+      document.body.classList.toggle('high-contrast', !!e.data.highContrast);
+      minimap.contrast?.(!!e.data.highContrast);
+    }
     if (e.data?.type === 'map' || e.data?.type === 'chart') {
       minimap.receive(e.data);
+      network.chart(e.data);
       // A generated map's name is an id and seed; the atlas then keeps its own title.
       if (e.data.type === 'map') {
         refreshRegions();
         const name = /[一-鿿]/.test(e.data.name ?? '') ? e.data.name : '战场舆图';
+        restoreMap(name);
         putHtml($('map-name'), esc(name).replace(/(\s+#\d+)$/, '<span>$1</span>'));
       }
     } else if (e.data?.type === 'seat') observing = e.data.observing;
-    else if (e.data?.type === 'state') { minimap.setPlayer(e.data.playerId); render({ ...e.data, observing }); }
+    else if (e.data?.type === 'state') { minimap.setPlayer(e.data.playerId); render({ ...e.data, observing, review, practice }); }
     else if (e.data?.type === 'marquee') drawMarquee(e.data.rect);
     else if (e.data?.type === 'lesson') guidance.sample(e.data);
     else if (e.data?.type === 'placement') {
@@ -725,14 +835,16 @@ if (host) {
     }
     else if (e.data?.type === 'ui' && e.data.action === 'build_category') orders.cycle();
     else if (e.data?.type === 'network') {
-      const next = network.receive(e.data);
-      if (next.controlsChanged) roomControls({ host: next.host && next.connected !== false });
+      const next = network.receive(e.data, minimap.beacon);
+      chronicle.multiplayer(!!next);
+      if (next.controlsChanged) roomControls(next);
       session.receive(next);
       mechanics.network(next);
     }
-    else if (e.data?.type === 'ui' || e.data?.type === 'graphics' || e.data?.type === 'settings') {
+    else if (['ui', 'graphics', 'settings', 'diagnostics'].includes(e.data?.type)) {
       if (e.data.type === 'ui') hideTip();
       session.receive(e.data);
+      if (e.data.type === 'settings' && e.data.shortcuts) guidance.refresh();
     }
     else if (e.data?.type === 'blur') { hideTip(); document.activeElement?.blur(); }
     // A press on the battlefield never reaches the page: it stands in as an outside press for every sheet

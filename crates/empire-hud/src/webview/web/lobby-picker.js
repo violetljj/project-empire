@@ -3,6 +3,7 @@
 import { regalia } from './lobby-regalia.js';
 import { seal } from './heraldry.js';
 import { CIVS, stageRealms } from './skyline.js';
+import { playstyles } from './realm-start.js';
 
 export function createPicker({ esc, choose }) {
   const panel = document.getElementById('picker');
@@ -11,6 +12,9 @@ export function createPicker({ esc, choose }) {
   const portrait = panel.querySelector('.portrait');
   const badge = panel.querySelector('.investiture');
   const closeButton = panel.querySelector('#close-picker');
+  const pace = document.createElement('dl');
+  pace.className = 'pick-pace';
+  portrait.append(pace);
   let setScene, seat, chosen, timer;
 
   function preview(button, opening = false) {
@@ -23,8 +27,12 @@ export function createPicker({ esc, choose }) {
     const [line, mark] = Object.hasOwn(CIVS, key) ? CIVS[key] : ['', ''];
     badge.innerHTML = regalia(key) + seal(key, 112);
     portrait.querySelector('.realm-display').textContent = button.querySelector('.pick-name').textContent;
-    portrait.querySelector('.pick-line').textContent = line;
+    portrait.querySelector('.pick-line').textContent = playstyles[key]?.[2] ?? line;
     portrait.querySelector('.pick-mark').textContent = mark;
+    const profile = playstyles[key];
+    pace.innerHTML = profile
+      ? `<dt>晋升</dt><dd>${esc(profile[0])}</dd><dt>操作</dt><dd>${esc(profile[1])}</dd>`
+      : '<dd class="pick-surprise">开局会提示本国的第一笔收益</dd>';
     if (!opening && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
       portrait.getAnimations().forEach(transition => transition.cancel());
       portrait.animate([{ opacity:.28, transform:'translateY(5px)' }, { opacity:1, transform:'translateY(0)' }],
@@ -41,8 +49,9 @@ export function createPicker({ esc, choose }) {
     const choices = random ? [{ id: null, displayName: '随机文明' }, ...nations] : nations;
     grid.innerHTML = choices.map(c => {
       const [line] = Object.hasOwn(CIVS, c.id ?? 'random') ? CIVS[c.id ?? 'random'] : ['', ''];
+      const style = playstyles[c.id];
       return `<button type="button" class="pick${c.id === current ? ' chosen' : ''}" data-civ="${esc(c.id ?? '')}"
-          aria-pressed="${c.id === current}" aria-label="${esc(c.displayName + '，' + line)}">
+          aria-pressed="${c.id === current}" aria-label="${esc(c.displayName + '，' + (style ? style[2] + '，晋升靠' + style[0] + '，操作' + style[1] : line))}">
         <span class="crest">${seal(c.id ?? 'random', 76)}</span>
         <span class="pick-name">${esc(c.displayName)}</span>
         <svg class="pin" viewBox="0 0 20 20" aria-hidden="true">

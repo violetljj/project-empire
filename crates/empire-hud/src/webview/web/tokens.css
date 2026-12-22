@@ -3,6 +3,7 @@
 :root {
   --system-sans: "Microsoft YaHei UI", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif;
   --font-sans: var(--system-sans);
+  --font-display: "Noto Serif SC", "Source Han Serif SC", "STSong", "SimSun", serif;
   --font-number: "Segoe UI", var(--font-sans);
   --fs-xs: 11px;
   --fs-sm: 13px;
@@ -73,6 +74,8 @@
   /* The daylight field shows through. Put the dark contour on the mark,
      never across the unoccupied space between marks. */
   --shadow-text: 0 1px 1px var(--night), 0 0 2px var(--night), 0 1px 5px rgb(var(--night-rgb) / .88);
+  /* Small warm lettering needs a tighter edge over a sunlit field. */
+  --shadow-fine: 0 0 1px var(--night), var(--shadow-text);
   --shadow-icon: drop-shadow(0 1px 1px var(--night)) drop-shadow(0 1px 2px rgb(var(--night-rgb) / .74));
   --falloff: radial-gradient(ellipse closest-side, rgb(var(--night-rgb) / .42) 12%, transparent);
   --hairline: linear-gradient(90deg, transparent, var(--line) 16% 84%, transparent);

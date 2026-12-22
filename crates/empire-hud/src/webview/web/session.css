@@ -136,6 +136,17 @@
   display: grid; grid-template-rows: auto minmax(0, 1fr);
 }
 #hotkey-help .sheet-heading { margin-bottom: 34px; }
+#hotkey-help #help-book {
+  position: absolute; right: 68px; width: auto; min-width: 76px; height: 42px;
+  font-size: var(--fs-lg); color: var(--gold); letter-spacing: .06em;
+  border-block-end: 1px solid var(--brass);
+}
+#hotkey-help #help-book:is(:hover,:focus-visible) { color: var(--bright); }
+#hotkey-help #help-lexicon section dl > div {
+  display: block; min-height: 0; padding: 9px 0 12px; line-height: 1.6;
+}
+#help-lexicon dt { color: var(--bright); font-weight: 560; }
+#hotkey-help #help-lexicon dd { text-wrap: pretty; font-size: var(--fs-md); overflow-wrap: anywhere; }
 #hotkey-help .help-close { margin-right: 0; width: 44px; height: 44px; color: var(--muted); }
 #hotkey-help .help-close:is(:hover, :focus-visible) { outline: none; color: var(--gold); }
 #hotkey-help .help-close:focus-visible {
@@ -158,7 +169,10 @@
 .help-columns section:nth-child(2) dl > div { grid-template-columns: 32% minmax(0,1fr); }
 .help-columns section:last-child dl > div { grid-template-columns: 41% minmax(0,1fr); }
 .help-columns dl > div + div { border-top: 1px solid rgb(var(--line-rgb) / .09); }
-.help-columns dt { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; }
+.help-columns dt { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; min-width: 0; }
+#hotkey-help .help-columns dt kbd { white-space: normal; max-width: 100%; overflow-wrap: anywhere; }
+#hud.compact-width .help-columns { gap: 25px; }
+#hud.compact-width .help-columns section:first-child dl > div { grid-template-columns: 43% minmax(0,1fr); }
 #hotkey-help .help-columns kbd { font-size: var(--fs-md); color: var(--ink); }
 .help-or { font-size: var(--fs-md); color: var(--dim); }
 .help-columns dd { margin: 0; color: var(--muted); text-wrap: balance; font-weight: 450; }
@@ -171,28 +185,112 @@
 #event-ticker {
   grid-row: 2; display: grid; grid-template-columns: minmax(0,1fr); justify-items: end;
   width: 100%; gap: 3px; color: var(--ink); font: var(--fs-md)/1.5 var(--font-sans);
-  text-shadow: var(--shadow-text); pointer-events: none;
+  position: relative; isolation: isolate; container-type: inline-size;
+  text-shadow: var(--shadow-fine); pointer-events: none;
 }
 #event-ticker:not(:has(.battle-report)) { display: none; }
+/* When the roll opens, let only the log shrink and scroll. The urgent
+   controls must stay above the minimap and its title even at 140% zoom. */
+#hud-alert-stack:has(.history-open) {
+  display: flex; flex-direction: column; align-items: end;
+  max-height: none; bottom: 262px; container: reports / size;
+}
+#hud-alert-stack:has(.history-open) > :not(#event-ticker) { flex-shrink: 0; }
+/* A side sheet moves the alarm rail left of the map. A short window can
+   use that space for the roll while leaving the command row untouched. */
+#hud:has(> .field-sheet:not([hidden])) > #hud-alert-stack:has(.history-open) {
+  bottom: 158px;
+}
+@container reports (height < 528px) {
+  #capture-strips { gap: 3px; }
+  #capture-strips .front-rotate { padding-block: 2px; }
+  #capture-strips .front-place { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+  #event-ticker .battle-report { padding-block: 6px; line-height: 1.4; }
+}
+@container reports (height < 385px) {
+  #capture-strips .front-place { -webkit-line-clamp: 1; }
+}
+#hud.compact-height #capture-strips { gap: 3px; }
+#hud.compact-height .front-rotate { padding-block: 2px; }
+#hud.compact-height #event-ticker:not(.history-open) .report-copy { line-height: 1.35; }
+#front-rescue { order: 1; }
+#event-ticker { order: 2; }
+#capture-strips { order: 3; }
+#network-flash { order: 4; }
 #event-ticker .battle-report-toggle:not([hidden]) {
+  grid-area: 1 / 1;
   display: inline-flex; align-items: center; gap: 7px; padding: 0 4px 0 10px; min-height: 32px;
-  pointer-events: auto; font-size: var(--fs-md); color: var(--muted);
+  pointer-events: auto; font-size: var(--fs-md);
 }
 .battle-report-toggle .hud-svg { width: 16px; height: 16px; }
-.battle-report-count { font: 500 var(--fs-md)/1 var(--font-number); font-variant-numeric: tabular-nums; }
+.battle-report-count { min-width: 1.13em; text-align: center; font: 560 var(--fs-md)/1 var(--font-number); font-variant-numeric: tabular-nums; }
 #event-ticker .battle-report-toggle:is(:hover, :focus-visible, [aria-expanded="true"]) { color: var(--gold); }
+#event-ticker .battle-report-filter:not([hidden]) {
+  grid-area: 1 / 1; justify-self: start; padding-inline: 10px; min-height: 32px;
+  pointer-events: auto; font-size: var(--fs-sm); color: var(--muted);
+}
+#event-ticker .battle-report-filter:is([aria-pressed=true], :hover, :focus-visible) {
+  color: var(--gold); text-decoration: underline; text-underline-offset: 5px;
+}
+#event-ticker.history-important .battle-report:not([data-tone=important]) { display: none; }
 #battle-report-list { position: relative; pointer-events: auto; box-sizing: border-box; max-width: 100%; }
-#battle-report-list:empty,
-#event-ticker:not(.history-open) #battle-report-list:not(:has(> .live)),
-#event-ticker:not(.history-open) .battle-report:not(:nth-child(1 of .live)) { display: none; }
+#battle-report-list:empty { display: none; }
+/* The live event ends beside the field book. The button keeps its
+   corner as a new line arrives. The list alone scrolls when expanded. */
+#event-ticker:not(.history-open) {
+  grid-template-columns: minmax(0,1fr) max-content;
+  align-items: center; column-gap: .65em;
+}
+#event-ticker:not(.history-open) .battle-report-toggle {
+  grid-area: 1 / 2; position: relative; align-self: start;
+  min-height: 34px; gap: .4em; padding-left: .76em;
+}
+#event-ticker:not(.history-open):has(.live) .battle-report-toggle::after {
+  content: ""; position: absolute; inset: 7px auto 7px 0; width: 1px;
+  background: linear-gradient(transparent, rgb(var(--line-rgb) / .64) 25% 75%, transparent);
+}
+#event-ticker:not(.history-open) #battle-report-list {
+  grid-area: 1 / 1; justify-self: end; overflow: visible;
+  &:not(:has(> .live)), & > :not(.live) { display: none; }
+  &:not(.hit) { pointer-events: none; }
+}
+#event-ticker:not(.history-open) .battle-report {
+  padding: 4px 0; gap: .5em; min-height: 34px;
+}
+#event-ticker:not(.history-open) :is(#battle-report-list,.battle-report-toggle)::before {
+  content: ""; position: absolute; z-index: -1; inset: -18px -38px; pointer-events: none;
+  background: radial-gradient(ellipse 52% 51%, rgb(var(--night-rgb) / .52) 15%,
+    rgb(var(--night-rgb) / .36) 54%, transparent);
+}
+#event-ticker:not(.history-open) .battle-report-toggle::before { inset: -14px -20px; }
+@container (width < 18em) {
+  #event-ticker:not(.history-open) .battle-report-toggle .hud-svg,
+  #event-ticker:not(.history-open) button[data-tone=economy] .report-kind { display: none; }
+}
 .battle-report {
   display: flex; gap: 10px; align-items: center; box-sizing: border-box;
   max-width: 100%; padding: 5px 4px 5px 10px; overflow-wrap: anywhere; text-align: start;
 }
 .report-copy { flex: 1; min-width: 0; }
+.battle-report time { font-size: var(--fs-sm); font-variant-numeric: tabular-nums; color: var(--muted); }
+#event-ticker:not(.history-open) .battle-report time { display: none; }
+.battle-report[data-tone=important] .report-kind { color: var(--gold); }
+#game-menu[data-page=main] .menu-row { min-height: 52px; }
 #event-ticker:not(.history-open) .report-copy {
   display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden;
 }
+#event-ticker:not(.history-open) [data-tone=important] .report-copy {
+  -webkit-line-clamp: 4; text-wrap: pretty;
+}
+#event-ticker:not(.history-open) :is([data-ack],.report-flag) .report-copy { display: none; }
+#event-ticker:not(.history-open) .report-flag time { display: block; }
+#event-ticker:not(.history-open) .report-flag .report-kind { display: none; }
+.report-short { min-width: 0; text-wrap: pretty; }
+.history-open .report-short { display: none; }
+#event-ticker:not(.history-open) [data-ack]::after {
+  content: attr(data-ack); white-space: nowrap; font-size: var(--fs-sm); color: var(--muted);
+}
+#event-ticker:not(.history-open) [data-ack] { padding: 0; gap: 5px; }
 #event-ticker .hud-svg { flex: none; }
 .battle-report .hud-svg { width: 17px; height: 17px; }
 .report-kind { color: var(--muted); }
@@ -200,17 +298,48 @@
 .battle-report[data-tone="combat"] .report-kind { color: var(--alert); }
 .report-locate { color: var(--muted); }
 #event-ticker button.battle-report:is(:hover, :focus-visible) :is(.report-copy, .report-locate) { color: var(--gold); }
-#event-ticker.history-open { position: relative; isolation: isolate; }
-#event-ticker.history-open::before {
-  content: ""; position: absolute; z-index: -1; inset: -25px -35px -42px -94px;
-  background: radial-gradient(ellipse 76% 69% at 60% 48%, rgb(var(--night-rgb) / .38),
-    rgb(var(--night-rgb) / .29) 55%, transparent 100%); pointer-events: none;
+#event-ticker.history-open {
+  align-self: stretch; min-height: 0;
+  grid-template-rows: auto minmax(0, 1fr);
 }
-.history-open #battle-report-list { width: 100%; max-height: 390px; padding-right: 5px; }
-.history-open .battle-report { width: 100%; padding-block: 10px; }
-.history-open .battle-report + .battle-report { border-top: 1px solid var(--line); }
+#event-ticker.history-open::before {
+  content: ""; position: absolute; z-index: -1; inset: -24px -66px -24px -90px;
+  background: radial-gradient(ellipse 57% 51% at 52% 50%, rgb(var(--night-rgb) / .82),
+    rgb(var(--night-rgb) / .63) 63%, transparent); pointer-events: none;
+}
+.history-open #battle-report-list {
+  width: 100%; min-height: 0; max-height: 390px; padding-right: 5px;
+  background: var(--hairline) top / 100% 1px no-repeat;
+}
+.history-open .battle-report {
+  display: grid; position: relative; align-items: center; width: 100%; gap: 8px;
+  grid-template-columns: var(--clock, 3.15em) 20px minmax(0,1fr) auto; padding: 11px 4px 11px 0; line-height: 1.55;
+}
+.history-open .battle-report time { text-align: right; font-weight: 480; }
+.history-open #battle-report-list:has([data-hour]) { --clock: 4.75em; }
+.history-open .report-kind { justify-self: center; }
+.history-open .battle-report::before, .history-open .battle-report::after {
+  content: ""; position: absolute; grid-column: 2 / 3; width: 1px; left: 50%; background: var(--brass); opacity: .55;
+  top: 0; bottom: calc(50% + 13px);
+}
+.history-open .battle-report::after { top: calc(50% + 13px); bottom: 0; }
+.history-open .battle-report:first-child::before, .history-open .battle-report:last-child::after,
+.history-important .battle-report:nth-child(1 of [data-tone=important])::before,
+.history-important .battle-report:nth-last-child(1 of [data-tone=important])::after { display: none; }
+.history-open .battle-report:is(:hover,:focus-visible) time { color: var(--ink); }
+#event-ticker .battle-report[data-alert] .report-kind { color: var(--danger); }
+.history-open .report-copy { text-wrap: pretty; }
+@container (width < 18em) {
+  .history-open #battle-report-list { --clock: 2.95em; }
+  .history-open #battle-report-list .battle-report {
+    grid-template-columns: var(--clock) minmax(0,1fr) auto; gap: .52em; padding-right: 0;
+  }
+  .history-open .report-kind,
+  .history-open .battle-report::before, .history-open .battle-report::after { display: none; }
+  .history-open .battle-report[data-alert] time { color: var(--danger); }
+}
 @media (prefers-reduced-motion: no-preference) {
-  :root:not([data-motion="reduced"]) :is(.menu-strip, .help-sheet, .battle-report.live) {
+  :root:not([data-motion="reduced"]) :is(.menu-strip, .help-sheet, #event-ticker:not(.history-open) .battle-report.live) {
     animation: field-orders-in .16s ease-out;
   }
 }

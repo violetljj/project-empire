@@ -45,10 +45,10 @@ button:where(:not(:disabled,[aria-disabled="true"])):is(:hover,:focus-visible) {
   #hud { --fs-xs: 14px; --fs-sm: 15px; --fs-md: 16px; }
 }
 @media (max-width: 1160px), (max-height: 660px) {
-  #hud { --fs-xs: 16px; --fs-sm: 18px; --fs-md: 19px; --fs-lg: 20px; font-size: var(--fs-md); }
+  #hud { --fs-xs: 16px; --fs-sm: 18px; --fs-md: 19px; --fs-lg: 20px; --panel-width: 496px; font-size: var(--fs-md); }
   #hud :is(#orders-dock, #deck-note) { --fs-sm: var(--fs-md); }
   #hud :is(.field-sheet, #tech-index, #hotkey-help, #game-menu, #archive) {
-    --panel-width: 496px; --fs-lg: 21px;
+    --fs-lg: 21px;
   }
 }
 @media (prefers-reduced-motion: reduce) {

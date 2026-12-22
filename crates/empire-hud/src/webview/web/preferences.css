@@ -1,0 +1,64 @@
+/* Pause > settings. The exit row remains reachable in short landscape windows. */
+#hud.compact-width #top-bar {
+  --tool: 39px;
+  grid-template-columns: minmax(0,1fr) repeat(2,101px) 268px repeat(2,101px) minmax(0,1fr);
+}
+#hud.compact-width .session-controls { gap: 5px; }
+#hud.compact-width .resource { gap: 5px; font-size: min(18px, var(--fs-lg)); }
+#hud.compact-width .resource-art, #hud.compact-width .resource-art .hud-svg { width: 18px; height: 18px; }
+#hud.compact-width #command-panel { --rank-width: 620px; left: calc(50% + 46px); }
+#hud.compact-width .command-ranks { column-gap: 10px; }
+#hud.compact-width #command-panel .order-band { max-width: 100%; }
+#hud.compact-height #hud-alert-stack { top: 83px; row-gap: 4px; }
+#hud.compact-height .capture-strip { padding-block: 2px; }
+#btn-under-attack :is(.front-where,.front-count) { white-space: nowrap; }
+#game-menu[data-page=settings] .menu-strip { width: min(490px, 82%); height: 638px; max-height: 96%; }
+#game-menu[data-page=settings] .menu-body {
+  min-height: 0; display: grid; grid-template-rows: auto minmax(0, 1fr) auto; gap: 5px; padding-top: 5px;
+}
+.prefs-tabs { display: grid; grid-template-columns: repeat(4, 1fr); }
+.prefs-tabs button { font-size: var(--fs-lg); letter-spacing: .14em; }
+.prefs-controls { overflow-y: auto; overflow-x: hidden; scrollbar-width: thin; padding: 4px 1px; }
+.prefs-controls .menu-quality, .prefs-controls .menu-level {
+  min-height: 45px; grid-template-columns: 96px 1fr; margin-inline: 12px 8px; font-size: var(--fs-md);
+}
+.prefs-controls .menu-quality .menu-segments { grid-column: 2; grid-template-columns: repeat(var(--choices), 1fr); }
+.prefs-controls .menu-level.percent { grid-template-columns: 96px 1fr 64px; }
+.prefs-controls .menu-level.mixer { grid-template-columns: 68px 34px 1fr 57px 60px; }
+.prefs-controls .menu-note { line-height: 1.6; margin: 4px 13px 8px; }
+#game-menu .prefs-controls .menu-switch { min-height: 49px; padding: 0 13px; font-size: var(--fs-md); }
+#game-menu :is([data-preview],[data-reset],[data-spare]) { color: var(--muted); min-height: 38px; }
+#game-menu :is([data-preview],[data-reset],[data-key],[data-spare]):is(:hover,:focus-visible,[aria-pressed=true]) { color: var(--gold); }
+.prefs-foot { display: grid; grid-template-columns: 1fr auto auto; gap: 20px; padding-right: 12px; border-top: 1px solid var(--line); }
+.prefs-foot [data-menu=back] { max-width: 164px; }
+#game-menu .prefs-foot [data-menu=diagnostics] { color: var(--gold); min-height: 38px; }
+#game-menu[data-page=diagnostics] .menu-strip { width: min(610px, 86%); max-height: 96%; }
+#game-menu[data-page=diagnostics] .menu-body { padding: 12px; }
+#support-preview {
+  width: 100%; min-height: 14em; padding: 13px 16px; font: 500 var(--fs-md)/1.66 var(--font-sans);
+  white-space: pre-wrap; resize: none; color: var(--ink); user-select: text;
+  border: 1px solid var(--line); background: rgb(9 13 19 / .44);
+}
+#support-preview:focus-visible { outline: 1px solid var(--gold); outline-offset: 3px; }
+#support-select { color: var(--gold); min-height: 42px; }
+.support-controls { display: flex; gap: 16px; justify-content: space-between; }
+#game-menu .support-controls .menu-row {
+  width: min(184px, 48%); gap: 12px; white-space: nowrap; font-size: var(--fs-md);
+}
+.hotkey-list { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 14px; }
+#game-menu [data-key] { justify-content: space-between; min-height: 44px; padding-inline: 12px; gap: 8px; }
+#game-menu [data-key] kbd { color: var(--gold); }
+#game-menu [data-key][aria-pressed=true] { box-shadow: inset 3px 0 var(--gold); }
+#spare-keys { display: flex; flex-wrap: wrap; gap: 3px; margin-inline: 11px; }
+#game-menu [data-spare] { padding: 3px 9px; min-width: 35px; border: 1px solid var(--line); border-radius: 4px; }
+body.high-contrast #hud {
+  --ink: #fff; --gold: #ffdf84; --muted: #f3eee2; --line: rgb(250 222 166 / .57); --brass: #f2c573;
+  --shadow-text: 0 1px 2px #100e09, 0 0 4px #100e09, 0 0 6px #100e09;
+  text-shadow: var(--shadow-text);
+}
+body.high-contrast #hud :is(button, input, [tabindex]):focus-visible { outline: 2px solid #fff; outline-offset: -2px; }
+body.high-contrast :is(#game-menu,.field-sheet, #hotkey-help, #archive) { background-color: rgb(11 10 9 / .86); }
+body.reduced-effects #hud *, body.reduced-effects #hud *::before, body.reduced-effects #hud *::after {
+  transition-duration: 0s !important; animation-duration: .001ms !important; animation-iteration-count: 1 !important;
+  scroll-behavior: auto !important;
+}

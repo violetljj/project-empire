@@ -1,6 +1,8 @@
 // A local, read-only projection. The book and command glances share this seat’s research index.
 // Preview prices are base costs; only command-card orders carry the current effective price.
 import { civName, ageName, era } from './court.js';
+import { nextResearch } from './city-tech.js';
+import { ticksPerSecond, timeAt } from './race-reading.js';
 
 // Marks along two interrupted arcs frame only the inspected technology.
 const study = `<svg class="book-gauge" viewBox="-160 -60 320 120" fill="none" stroke="currentColor" aria-hidden="true">
@@ -22,7 +24,7 @@ const marks = {
   '本国专属': 'M2 5l3 2 3-4 3 4 3-2-2 7H4z',
 };
 
-export function createIndex({ send, esc, hudIcon, subjectIcon, costHtml, ages, tps, live, onLayout }) {
+export function createIndex({ send, esc, hudIcon, subjectIcon, costHtml, ages, live, onLayout }) {
   const sheet = document.getElementById('tech-index');
 
   const crest = document.getElementById('civ-crest-btn');
@@ -111,7 +113,7 @@ export function createIndex({ send, esc, hudIcon, subjectIcon, costHtml, ages, t
     filter.focus({ preventScroll: true });
   }
   const modal = () => document.querySelector('#hud [aria-modal=true]:not([hidden])');
-  let state, chapter, selected, data, records, pending, completed, timer, requested;
+  let state, chapter, selected, data, records, pending, completed, timer, requested, source, seeking;
   const close = () => {
     const restore = sheet.contains(document.activeElement) && document.activeElement.matches(':focus-visible');
     unpeek();
@@ -119,7 +121,8 @@ export function createIndex({ send, esc, hudIcon, subjectIcon, costHtml, ages, t
     clearTimeout(timer);
     sheet.hidden = true;
     crest.setAttribute('aria-expanded', 'false');
-    if (restore) crest.focus({ preventScroll: true });
+    if (restore) (source?.isConnected ? source : crest).focus({ preventScroll: true });
+    source = seeking = null;
     onLayout();
   };
   // WebView focus can stay on a tabbed button. In that case the key comes
@@ -207,6 +210,18 @@ export function createIndex({ send, esc, hudIcon, subjectIcon, costHtml, ages, t
     note('正在查阅研究记录…');
     request();
   }
+  // A disabled research tile never becomes an order: it opens the leaf for
+  // that exact definition, even if the first prerequisite is in another age.
+  document.getElementById('command-grid').addEventListener('click', e => {
+    const button = e.target.closest('[data-id^="research/"][aria-disabled=true]');
+    if (!button || !state || !sheet.hidden || !live || state.observing || modal()) return;
+    const action = state.actions.find(a => a.id === button.dataset.id);
+    if (!action || action.enabled || action.kind !== 'research') return;
+    source = button;
+    seeking = action.id.split('/')[2];
+    toggle();
+    if (!e.detail) sheet.querySelector('[data-book-close]').focus({ preventScroll: true });
+  });
   function status(t) {
     if (completed.has(t.id)) return '已掌握';
     if (pending.has(t.id)) return '队列中';
@@ -223,22 +238,30 @@ export function createIndex({ send, esc, hudIcon, subjectIcon, costHtml, ages, t
   };
   function detail(t, leaf = page) {
     if (!t) { leaf.replaceChildren(); return; }
-    const time = Math.ceil(t.researchTicks / tps);
+    const time = Math.ceil(t.researchTicks / ticksPerSecond(state));
     const group = data.techs.filter(o => o !== t && t.exclusiveGroup && o.exclusiveGroup === t.exclusiveGroup);
     const leads = data.techs.filter(o => o.requiresTechIds.includes(t.id));
     const links = (title, ids) => ids.length ? `<div class="book-links"><small>${title}</small>${ids.map(reference).join('')}</div>` : '';
     const condition = status(t);
     const stamp = condition && `<span data-status="${condition}">${condition === '缺前置' ? '尚需前置科技' : condition}</span>`;
     const tags = [t.sites.map(esc).join('、'), t.unique && '本国专属', stamp].filter(Boolean);
+    const next = nextResearch(t, { data, records, pending, completed, state, ages });
+    const path = next.path.length > 1 ? '<div>先看　' + next.path.slice(1).reverse().map(reference).join(' ') + '</div>' : '';
+    const point = next.point ? `<button type="button" data-study-site="${next.point.join(',')}">${esc(next.label)} ›</button>` : '';
+    const result = completed.has(t.id) ? '' : `<section class="book-next">${path}${esc(next.text)}${point}</section>`;
+    const replacement = t.replaces ? '<div>研发后　' + t.replaces.map(esc).join(' → ') + '</div>' : '';
+    const roster = (data.replacements ?? []).map(pair => '<div>本国替换　' + pair.map(esc).join(' → ') + '</div>').join('');
     leaf.innerHTML = `<div class="book-front">
       <div class="book-figure">${study}${subjectIcon('tech', t.id)}</div><div>
         <h3>${esc(t.displayName)}</h3>${tags.length ? '<small>' + tags.join(' · ') + '</small>' : ''}
       </div></div>
-      <p>${esc(t.description)}</p>
+      ${result}
       <div class="book-price"><small>基础花费</small>${costHtml(t.cost, t.cost) || '无需资源'}<span>用时 ${time} 秒</span></div>
-      ${links('前置科技', t.requiresTechIds)}
+      <p>${esc(t.description)}</p>
+      ${links(path ? '其他前置科技' : '前置科技', t.requiresTechIds.filter(id => !next.path.slice(1).includes(id)))}
       ${links('后续科技', leads.map(o => o.id))}
-      ${links('互斥科技', group.map(o => o.id))}`;
+      ${links('互斥科技', group.map(o => o.id))}
+      ${replacement || roster ? '<footer class="book-replacements">' + replacement + roster + '</footer>' : ''}`;
     leaf.scrollTop = 0;
   }
   function entry(t) {
@@ -304,6 +327,12 @@ export function createIndex({ send, esc, hudIcon, subjectIcon, costHtml, ages, t
     if (!b) return facilities();
     unpeek();
     if (b.hasAttribute('data-book-close')) return close();
+    if (b.dataset.studySite && page.contains(b)) {
+      const [x, y] = b.dataset.studySite.split(',').map(Number);
+      close();
+      send({ type: 'jump', x, y });
+      return;
+    }
     if (b === clear) { clearSearch(); query.focus(); return; }
     if (b === filter) {
       facilities(menu.hidden);
@@ -377,9 +406,11 @@ export function createIndex({ send, esc, hudIcon, subjectIcon, costHtml, ages, t
       if (site && !data.techs.some(t => t.sites.includes(site))) site = '';
       completed = new Set(data.researchedTechIds);
       pending = new Set(data.queued);
-      const seconds = Math.floor(msg.tick / tps);
-      seat.textContent = [civName(state), '记录于 ' + String(Math.floor(seconds / 60)).padStart(2, '0') + ':' + String(seconds % 60).padStart(2, '0')].filter(Boolean).join('  ·  ');
-      show();
+      const sought = seeking && records.get(seeking);
+      if (seeking && !sought) return note('本国图志没有这项研究。');
+      if (sought) { selected = sought.id; chapter = sought.age; seeking = null; }
+      seat.textContent = [civName(state), '记录于 ' + timeAt(msg.tick, state)].filter(Boolean).join('  ·  ');
+      show(!!sought);
     },
     shortcut(action) {
       if (action === 'dismiss_layer' && !sheet.hidden) {

@@ -13,11 +13,12 @@
 import { engraving } from './engraving.js';
 import { closeSheet, openSheet, sheetHeading } from './sheets.js';
 import { fmt } from './realm-parts.js';
+import { raidAdvice } from './realm-start.js';
 import { ageName, oathName, era } from './court.js';
 const SOURCE = {
   prosperity: ['繁荣度', 'var(--gold)'],
-  plunder: ['劫掠', 'var(--brass)'],
-  food: ['食物', 'var(--success)'],
+  plunder: ['劫掠', 'var(--alert)'],
+  food: ['食物', 'var(--cool)'],
   gold: ['黄金', 'var(--gold)'],
   // The simulation scores lifetime fame, unspent patents and prestige separately.
   fame: ['累计名望', 'var(--gold)'],
@@ -72,15 +73,22 @@ export function createMechanics({ esc, send, icon, onLayout, toast }) {
     const total = Math.max(p.threshold, p.current, 1);
     const sources = p.sources.filter(s => s.points > 0);
     const bar = sources.map(s => `<i style="--w:${(s.points / total * 100).toFixed(2)}%;--source:${SOURCE[s.kind]?.[1] ?? 'var(--muted)'}"></i>`).join('');
-    const rows = p.sources.map(s => `<li style="--source:${SOURCE[s.kind]?.[1] ?? 'var(--muted)'}">
-      <span>${SOURCE[s.kind]?.[0] ?? esc(s.kind)}</span><b>${fmt(s.points)}</b></li>`).join('');
+    const raid = raidAdvice(state);
+    const limits = raid && state.civMechanics.ageProgress?.transitions?.find(a => a.targetAge === p.targetAge)?.sources;
+    const rows = p.sources.map(s => {
+      const cap = limits?.find(v => v.kind === s.kind)?.maxPoints;
+      const tally = fmt(s.points) + (cap ? ' / ' + fmt(cap) : '');
+      return `<li${cap ? ' data-limit' : ''} style="--source:${SOURCE[s.kind]?.[1] ?? 'var(--muted)'}">
+        <span>${SOURCE[s.kind]?.[0] ?? esc(s.kind)}</span><b>${tally}</b></li>`;
+    }).join('');
+    const next = raid?.ledger ?? (ready ? '已可晋升，选中城镇中心选择方向。' : `还差 ${fmt(p.threshold - p.current)} 点，达标后在城镇中心晋升。`);
     const branch = state.mechanics.pendingAgeBranch;
     const choice = branch?.choices?.length ? `<p class="age-ledger-branch">择一：${branch.choices.map(c => esc(oathName(state, c.id, c.displayName))).join(' ／ ')}</p>` : '';
     const html = `<header><h2>迈向${esc(ageName(state, p.targetAge))}</h2>
         <p class="age-ledger-figure"><b>${fmt(p.current)}</b><span>/${fmt(p.threshold)}</span></p></header>
       <div class="age-ledger-bar" style="--goal:${(p.threshold / total * 100).toFixed(2)}%">${bar}</div>
       <ul class="age-ledger-sources">${rows}</ul>${choice}
-      <p class="age-ledger-foot${ready ? ' ready' : ''}">${ready ? '已可晋升，选中城镇中心选择方向。' : `还差 ${fmt(p.threshold - p.current)} 点，达标后在城镇中心晋升。`}</p>`;
+      <p class="age-ledger-foot${ready ? ' ready' : ''}">${esc(next)}</p>`;
     if (ledger.dataset.html !== html) { ledger.dataset.html = html; readings.innerHTML = html; }
   }
   function toggleLedger(open = ledger.hidden) {
@@ -220,7 +228,7 @@ export function createMechanics({ esc, send, icon, onLayout, toast }) {
 
   document.addEventListener('pointerdown', e => {
     if (!ledger.hidden && !e.target.closest('#age-ledger, #age-line')) toggleLedger(false);
-    if (!deputy.hidden && !e.target.closest('#deputy-sheet, #deputy-chip, #hud-alert-stack')) toggleDeputy(false);
+    if (!deputy.hidden && !e.target.closest('#deputy-sheet, #deputy-chip, #hud-alert-stack, #terms-card')) toggleDeputy(false);
   });
 
   return {

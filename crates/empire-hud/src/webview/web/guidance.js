@@ -1,6 +1,12 @@
+import { engraving } from './engraving.js';
 import { facade } from './facades.js';
+import { ageOrder } from './court.js';
 import { hegemonyClocks } from './hegemony.js';
+import { ticksPerSecond } from './race-reading.js';
 import { marchTracker, openingPlan, placementPlan } from './lesson-plan.js';
+import { createExpedition } from './lesson-road.js';
+import { household, postFor, postStatus, selectedRoute } from './city-facts.js';
+import { marketPlan, siteImpact } from './city-streets.js';
 
 // Resolve each signpost against the actual command desk. The player may
 // change tabs, select a building, or use a shortcut while the clock is paused.
@@ -11,6 +17,11 @@ function route(action, state) {
   const card = document.getElementById('command-grid');
   const tile = card.querySelector('[data-id="' + CSS.escape(action.id) + '"]');
   if (tile) return { tile };
+  if (action.id === 'relief/wood' || action.id.startsWith('exchange/')) {
+    const tile = document.querySelector('#vil-build-tabs:not([hidden]) [data-return-desk]')
+      ?? card.querySelector('[data-duty="trade"]');
+    if (tile) return { tile, label: tile.textContent };
+  }
   if (action.kind === 'build') {
     const page = state.buildPages?.[action.id.slice(6)] ?? 'eco';
     const tile = card.querySelector('[data-duty="build"]')
@@ -40,6 +51,10 @@ function housePlan(state, item) {
   const needs = item.unmetNeeds ?? [];
   const home = { building: item.defId, open: 'ledger', label: '查看晋升',
     note: item.capacity != null ? '住户 ' + (item.residents ?? 0) + ' / ' + item.capacity : '' };
+  if (!item.residents && item.capacity) {
+    const room = household(state, item);
+    return { ...home, title: room.short, text: room.text };
+  }
   if (needs.includes('food')) return { ...home, title: '给这户补粮',
     text: '先检查产粮工场的人手，再看送货道路是否畅通。只增加房屋不能解决缺粮。' };
   if (needs.includes('protection')) return { ...home, title: '补上住宅防护',
@@ -53,7 +68,7 @@ function housePlan(state, item) {
     text: '迁入需要空床、人口名额和用工需求。想吸引居民搬来，可以在附近增开工位。' };
 }
 
-export function fieldPlan(state, advice) {
+export function fieldPlan(state, advice, cartStay = 0, homeKey = 'H') {
   const item = state.selection.length === 1 && state.selection[0];
   const ours = item && item.ownerId === state.playerId;
   const race = hegemonyClocks(state).find(c => c.relation === 'enemy');
@@ -65,23 +80,36 @@ export function fieldPlan(state, advice) {
   if (retreat) return retreat;
   if (ours && item.buildPermille != null) return {
     title: '查看施工进度', text: '建筑完工后再选中它，就能管理生产或查看住户。',
-    note: '施工 ' + Math.floor(item.buildPermille / 10) + '%', building: item.defId,
+    note: '施工 ' + (item.buildPermille > 0 ? Math.min(99, Math.max(1, Math.round(item.buildPermille / 10))) : 0) + '%',
+    building: item.defId,
   };
+  if (advice?.key === 'rebuild') return advice;
+  if (ours && advice?.templeId != null && advice.templeId === item.entityId) return advice;
+  const head = state.productionQueue?.[0];
+  if (ours && item.kind === 'building' && head?.buildingId === item.entityId && head?.item.kind === 'age') return {
+    title: '晋升中 · ' + ageOrder(state, head.item), text: '切换选择不影响晋升进度。', building: item.defId,
+  };
+  const market = marketPlan(state, cartStay);
+  if (market) return market;
   if (ours && item.houseTier != null) return housePlan(state, item);
+  if (ours && item.workers && advice.action?.kind !== 'workplace') {
+    const status = postStatus(postFor(state, item.entityId), state);
+    if (status) return { title: status.title, text: status.text, note: status.short, building: item.defId };
+  }
   if (ours && item.workers && advice.action?.kind !== 'workplace' && !item.stopReason) return {
     title: '安排工人', building: item.defId, text: '点工位旁的「＋」「−」调整人数。选「优先」可以从别处调人。',
     note: '已上工 ' + item.workers.assigned + ' / ' + item.workers.slots,
   };
-  if (ours && item.residentState) return {
-    title: '居民可以自动上工', text: '不用逐个安排工作。想临时补资源，选中居民后右键点树木、果丛或矿脉。',
-    note: 'Alt + 拖框优先选居民 · H 回城',
+  if (ours && item.residentState) return selectedRoute(state) ?? {
+    title: '居民可以自动上工', text: '选中工场，点「＋」增开工位。急需某种物资，可把对应工场设为「优先」。',
+    note: 'Alt + 拖框优先选居民 · ' + homeKey + ' 回城',
   };
   if (state.actions.some(a => a.id === 'target/attack_move') && !state.selection.some(s => s.residentState)) return {
     title: '调动军队', text: '右键空地移动，右键敌人攻击。按 A 再左键点地面，部队会沿途接敌。',
     note: 'Ctrl + 1 编队 · 双按 1 定位', open: 'victory', label: '查看霸业',
   };
   if (ours && item.kind === 'building' && state.actions.some(a => a.id.startsWith('exchange/'))) return {
-    title: '在市场调剂库存', text: '悬停查看一手的净收支。买入要花黄金，卖出会扣除对应物资。',
+    title: '在市场调剂库存', text: '现货只改变库存，不算跑商。征募商车，再右键点商驿往返。',
     note: '成交以实际下令时的报价为准。', building: item.defId,
   };
   if (ours && item.kind === 'building' && state.productionQueue?.some(q => q.item.kind === 'unit')) return {
@@ -101,7 +129,17 @@ export function createGuidance({ $, put, putHtml, send, session, city, hudIcon, 
   const box = $('field-guide'), help = $('help-guide'), body = $('guide-body');
   const guide = $('advisor-guide'), fold = $('guide-fold'), track = $('guide-track'), control = $('guide-switch');
   const focus = $('guide-focus'), age = $('guide-age'), victory = $('guide-victory');
-  const march = marchTracker();
+  victory.insertAdjacentHTML('afterend',
+    '<button type="button" id="guide-path" hidden></button><button type="button" id="guide-skip" hidden>跳过</button>');
+  const branch = $('guide-path'), skip = $('guide-skip');
+  const impact = document.createElement('p');
+  impact.className = 'site-impact';
+  impact.hidden = true;
+  guide.append(impact);
+  const progress = document.createElement('span');
+  progress.className = 'guide-progress';
+  $('guide-title').after(progress);
+  const march = marchTracker(), expedition = createExpedition();
   let state, pending, lesson, tool, current, lit, marched, finished;
   const preference = 'empire.fieldGuide.enabled';
   let enabled = false, practiceGame = false;
@@ -133,15 +171,36 @@ export function createGuidance({ $, put, putHtml, send, session, city, hudIcon, 
   age.addEventListener('click', () => $('age-line').click());
   victory.addEventListener('click', () => $('hegemony-chip').click());
   focus.addEventListener('click', () => {
+    if (!current || focus.hidden || !enabled) return;
     const { point, open } = current;
     if (point) send({ type: 'jump', x: point[0], y: point[1] });
     else if (open === 'chooser') chooseAdvancement();
     else if (open) $(openers[open]).click();
   });
+  branch.addEventListener('click', () => {
+    if (!current?.branch || !lesson || branch.hidden) return;
+    expedition.choose(current.branch === 'trade' ? 'flag' : 'trade', state);
+    expedition.sample(state, lesson);
+    draw();
+  });
+  skip.addEventListener('click', () => {
+    if (!lesson || skip.hidden || !enabled) return;
+    if (!finished) {
+      finished = true;
+      expedition.choose('flag', state);
+      expedition.sample(state, lesson);
+    } else {
+      expedition.choose('skip', state);
+      session.toast(current.done ? '练习完成 · 继续这场对战' : '已跳过练习 · 继续这场对战');
+    }
+    draw();
+  });
   $('hegemony-chip').addEventListener('click', () => {
     if (current?.step !== 7 || !enabled || $('hegemony-ledger').hidden) return;
     finished = true;
-    session.toast('入门完成 · 继续经营、练兵或争夺地区');
+    expedition.choose('flag', state);
+    expedition.sample(state, lesson);
+    session.toast('立城完成 · 接下来可选争旗或通商');
     draw();
   });
 
@@ -159,59 +218,109 @@ export function createGuidance({ $, put, putHtml, send, session, city, hudIcon, 
       // A skirmish outside town need not have interrupted any work. Never
       // tell a routed regiment to counterattack just because the alert is live.
       const response = retreatPlan(state) ?? (c.sheltered
-        ? { title: '先守住居民', text: '居民会自动避难。拖框选军队，右键点敌人迎击。敌人撤走后再检查工场是否复工。' }
-        : { title: '查看遇袭位置', text: '定位战线，拖框选援军，右键点敌人支援。敌人太多时，先退到己方防线。' });
+        ? { title: '先守住居民', text: '居民会自动避难。框选军队，右键点敌人迎击。战后检查复工。' }
+        : { title: '查看遇袭位置', text: '框选援军，右键点敌人。若寡不敌众，先退回防线。' });
       return { ...response, target: alarm ? 'btn-under-attack' : null,
         note: c.sheltered ? c.sheltered + ' 人正在避难' : '连续点「遇袭」切换战线',
         open: alarm ? 'alarm' : 'home', label: alarm ? '定位战线' : '回城查看' };
     }
-    if (tool?.building) return placementPlan(state, tool);
+    if (tool?.building) return placementPlan(state, tool, finished ? null : lesson);
     if ((state.delegation?.economy || state.delegation?.military) && (!state.selection.length || (lesson && !finished))) return {
-      title: '副官正在协助', text: '副官会替你下令。想亲自练习，可以在副官面板收回分工。',
+      title: '副官正在协助', text: '副官会替你下令。想亲自练习，可收回分工。',
       open: 'deputy', label: '调整分工', target: 'deputy-chip',
     };
-    return lesson && !finished ? openingPlan(state, lesson, marched) : fieldPlan(state, city.advice);
+    if (lesson && !finished) {
+      const next = openingPlan(state, lesson, marched);
+      const relief = city.recovery?.find(item => item.highlight);
+      if (relief) return { ...relief, step: next.step };
+      // If the disabled order itself explains the supply problem keep the
+      // price, location and lesson together. The register still lists damage.
+      if (!city.recovery?.length || next.target === 'wood' || state.selection.length) return next;
+    }
+    if (!state.selection.length && city.recovery?.length && city.advice?.templeId == null
+      && !hegemonyClocks(state).some(c => c.relation === 'enemy')) {
+      const first = city.recovery[0];
+      return { ...first, note: city.recovery.length > 1 ? '另有 ' + (city.recovery.length - 1) + ' 处待复工' : '城内待复工' };
+    }
+    const regular = fieldPlan(state, city.advice, city.cartStay, session.label('focus_town'));
+    const pressing = hegemonyClocks(state).some(c => c.relation === 'enemy'
+      && c.left <= 90 * ticksPerSecond(state));
+    if (pressing || retreatPlan(state)) return regular;
+    if (lesson && expedition.active) return expedition.plan(state, lesson, city.cartStay);
+    if (marched && state.actions.some(a => a.id === 'target/attack_move')) {
+      return expedition.objective(state, lesson) ?? {
+        ...regular, title: '选择下一处战线',
+        text: '查看已知地区。守住正在争夺的旗位，或派一小队往雾边探路。', note: '',
+      };
+    }
+    return regular;
   }
 
   function draw() {
     if (!state) return;
-    const available = !guide.hidden && !!state.residentCounts && !state.observing;
+    guide.classList.toggle('on-trial', !!state.trial);
+    const available = !state.trial && !guide.hidden && !!state.residentCounts && !state.observing;
     help.toggleAttribute('hidden', !available);
     control.toggleAttribute('hidden', !available);
     if (control.getAttribute('aria-checked') !== String(enabled)) control.setAttribute('aria-checked', String(enabled));
     put(help, enabled ? '关闭局内引导' : '开启局内引导');
     const active = available && !!enabled;
+    const preview = !active && available && tool?.building && siteImpact(state, tool);
+    impact.toggleAttribute('hidden', !preview);
+    if (preview) put(impact, preview);
     guide.classList.toggle('coaching', active);
     box.toggleAttribute('hidden', !active);
     if (!active) return highlight(null);
     current = plan();
     const { title, text, step, action, target, building, note, open, point, receipt } = current;
-    const practice = lesson && !finished;
-    put($('guide-caption'), body.hidden ? title : step ? '隘口立城　' + step + ' / 7' : practice ? '隘口立城' : '局内引导');
+    const practice = lesson && (!finished || expedition.active);
+    guide.classList.toggle('practice', !!practice);
+    const chapter = current.chapter;
+    const stage = step ?? (chapter && current.part);
+    const count = chapter ? 3 : 7;
+    const caption = chapter ?? (practice && !finished ? '隘口立城' : '局内引导');
+    put($('guide-caption'), body.hidden ? title : caption + (stage ? '　' + stage + ' / ' + count : ''));
     if (body.hidden) return highlight(null);
-    track.toggleAttribute('hidden', !step);
-    if (step && track.dataset.step !== String(step)) {
-      track.dataset.step = step;
-      Array.from(track.children).forEach((bar, i) => bar.className = i + 1 < step ? 'done' : i + 1 === step ? 'now' : '');
+    body.toggleAttribute('data-advance', open === 'chooser' || !!current.ageGoal);
+    body.toggleAttribute('data-first-gain', !!current.firstGain);
+    track.toggleAttribute('hidden', !stage);
+    const phase = [stage, count, current.done].join('/');
+    if (stage && track.dataset.step !== phase) {
+      track.dataset.step = phase;
+      Array.from(track.children).forEach((bar, i) => {
+        bar.hidden = i >= count;
+        bar.className = current.done || i + 1 < stage ? 'done' : i + 1 === stage ? 'now' : '';
+      });
     }
-    const art = building && facade(building, state.civId, state.age);
-    putHtml($('guide-mark'), art || hudIcon(step === 7 ? 'councilCrown' : step >= 5 ? 'swords' : 'advisor'));
+    const art = building ? facade(building, state.civId, state.age)
+      : current.branch === 'trade' ? engraving('units', 'trade_cart')
+      : current.branch === 'flag' ? engraving('controls', current.part === 1 ? 'scout' : 'rally')
+      : '';
+    putHtml($('guide-mark'), art || hudIcon(step === 7 || current.done ? 'councilCrown' : step >= 5 || chapter ? 'swords' : 'advisor'));
     put($('guide-title'), title);
-    const { tile, label } = action ? route(action, state) : {};
+    const amount = Number.isFinite(current.progress);
+    progress.hidden = !amount;
+    if (amount) put(progress, current.progress + '%');
+    const suggested = action ?? current.highlight;
+    const { tile, label } = suggested ? route(suggested, state) : {};
     const button = target && ($(target) ?? $('res-' + target)?.closest('.resource'));
     highlight(tile ?? button);
-    const verb = action?.kind === 'build' ? '点下方高亮的「' + action.label.replace(/^建造/, '') + '」。'
-      : action?.kind === 'workplace' ? '点左下方高亮处' + current.label + '。' : '';
+    const verb = action?.kind === 'build' ? '点下方「' + action.label.replace(/^建造/, '') + '」。'
+      : action?.kind === 'workplace' ? '点左下方金色标记，' + current.label + '。' : '';
     const direct = label ? '先点下方「' + label + '」。' : tile ? verb : '';
     put($('guide-direction'), direct + text);
-    const extra = state.paused ? ($('speed-group').dataset.room === 'guest' ? '已暂停 · 等待房主继续' : '已暂停 · 按 P 继续')
-      : [receipt, note].filter(Boolean).join('　');
+    const extra = state.paused ? ($('speed-group').dataset.room === 'guest' ? '已暂停 · 等待房主继续' : '已暂停 · 按 ' + session.label('pause') + ' 继续')
+      : [receipt, amount ? '' : note].filter(Boolean).join('　');
     $('guide-why').toggleAttribute('hidden', !extra);
     if (extra) put($('guide-why'), extra);
     focus.toggleAttribute('hidden', !point && (!open || (open !== 'chooser' && ($(openers[open])?.hidden || $(openers[open])?.disabled))));
     if (!focus.hidden) put(focus, current.label);
     age.toggleAttribute('hidden', !!practice || open === 'ledger' || $('age-line').disabled);
     victory.toggleAttribute('hidden', !!practice || open === 'victory' || $('hegemony-chip').hidden);
+    branch.toggleAttribute('hidden', !chapter);
+    if (chapter) put(branch, '改走' + current.other);
+    skip.toggleAttribute('hidden', !practice);
+    if (practice) put(skip, current.done ? '完成' : chapter ? '跳过' : finished ? '结束练习' : '跳过立城');
   }
 
   return {
@@ -221,6 +330,7 @@ export function createGuidance({ $, put, putHtml, send, session, city, hudIcon, 
     render(next, reset) {
       if (reset) {
         finished = false;
+        expedition.reset();
         if (state) tool = null;
       }
       state = next;
@@ -228,6 +338,7 @@ export function createGuidance({ $, put, putHtml, send, session, city, hudIcon, 
       pending = null;
       if (!practiceGame && lesson) { practiceGame = true; enabled = true; }
       marched = march(lesson?.soldier, reset);
+      expedition.sample(state, lesson);
       draw();
     },
   };

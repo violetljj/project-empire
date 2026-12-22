@@ -16,8 +16,21 @@
   background: linear-gradient(to right, var(--brass),var(--line) 28%,transparent);
 }
 #sel-title { font: 600 var(--fs-lg)/1.4 var(--font-sans); letter-spacing: .045em; }
-#sel-sub { color: var(--muted); font-size: var(--fs-sm); white-space: nowrap; }
+#sel-sub { color: var(--muted); text-shadow: var(--shadow-fine); font-size: var(--fs-sm); white-space: nowrap; }
 #sel-sub.at-risk { color: var(--alert); }
+
+/* Return the unavailable command strip to the battlefield. Never put a
+   hit target over the land in its place, even with a selection open. */
+#view-seat {
+  position: absolute; left: var(--gutter); bottom: var(--datum);
+  display: flex; align-items: center; gap: 10px; color: var(--gold);
+  font-size: var(--fs-md); letter-spacing: .08em; pointer-events: none;
+  text-shadow: var(--shadow-fine);
+}
+#view-seat .hud-svg { width: 1.75em; height: 1.75em; color: inherit; }
+#view-seat span:last-child { padding-left: 13px; border-left: 1px solid var(--brass); color: var(--ink); line-height: 1.2; }
+#selection-panel:not([hidden]) + #view-seat { left: 50%; translate: -50% 0; }
+body:has(#view-seat:not([hidden])) #deputy-chip { display: none; }
 
 #command-panel {
   --rank-width: 704px; --order-width: 76px;
@@ -57,7 +70,7 @@
 /* Four steady landings. Only the opened register owns the space above. */
 #command-panel.fielded { --order-width: 90px; --beat: 12px; }
 .fielded .command-ranks {
-  overflow: visible; padding: 0; gap: var(--beat); position: relative; isolation: isolate;
+  overflow: visible; flex-wrap: wrap-reverse; padding: 0; gap: var(--beat); position: relative; isolation: isolate;
 }
 /* Feather the ground only under the orders, including stacked rows. */
 .fielded .command-ranks::before {
@@ -75,14 +88,27 @@
 @media (max-width: 1160px), (max-height: 660px) {
   #command-panel.fielded { --order-width: 102px; --beat: 9px; }
 }
+#command-panel.fielded:has([data-id="target/deploy_line"]), #hud.compact-width #command-panel.fielded {
+  --order-width: 88px; --beat: 9px;
+}
+/* Reserve the two-character verbs' surplus for the two longer labels.
+   Both switches remain wide enough for four ideographs and a chevron. */
+#hud.compact-width #command-panel.fielded:has([data-id="target/deploy_line"]) {
+  --order-width: 86px; --beat: 6px;
+  & :is([data-id="target/patrol"],[data-id="order/stop"]) { width: 56px; }
+}
 .fielded .order-band { position: relative; column-gap: var(--beat); }
-.fielded .order-band:not(.tactics) + .tactics::before {
+/* Keep both switches on one line. A wrapped pair belongs on the upper
+   rank, so a flyout never replaces the verbs or reaches into the minimap. */
+.tactical-pair { position: relative; display: flex; gap: var(--beat); }
+.fielded .tactical-pair .tactics { position: static; }
+.fielded .order-band + .tactical-pair::before {
   content: ""; position: absolute; left: calc(var(--beat) / -2); inset-block: 6px;
   width: 1px; background: linear-gradient(transparent, var(--brass) 50%, transparent);
 }
 .order-pick {
   display: grid; grid-template-rows: 42px var(--caption-height); align-items: center; justify-items: center;
-  width: var(--order-width); font-weight: 500; position: relative;
+  width: max(var(--order-width), calc(4 * var(--fs-md) + 26px)); font-weight: 500; position: relative;
 }
 .pick-label {
   display: flex; align-items: center; gap: 6px; max-width: 100%; pointer-events: none;
@@ -95,7 +121,7 @@
 .fielded .cmd-icon-frame > .hud-svg { width: 32px; height: 32px; }
 .fielded .cmd-btn-title { font-size: var(--fs-md); font-weight: 500; }
 .order-fan {
-  position: absolute; bottom: calc(100% - 1px); left: 50%; translate: -50% 0;
+  position: absolute; bottom: 100%; left: 50%; translate: -50% 0;
   display: flex; align-items: end; width: max-content; padding: 0 5px 12px; isolation: isolate;
   background: var(--hairline) center calc(100% - 7px) / 100% 1px no-repeat;
 }
@@ -103,8 +129,20 @@
   content: ""; position: absolute; inset: -38px -84px -27px; z-index: -1;
   background: radial-gradient(ellipse closest-side, rgb(var(--night-rgb) / .68) 25%, rgb(var(--night-rgb) / .43) 57%, transparent); pointer-events: none;
 }
+#hud:has(#command-grid[data-crossing]) #cmd-tooltip { visibility: hidden; }
+.tactical-pair .order-fan { left: auto; right: -5px; translate: none; }
 .order-fan .cmd-btn { width: 74px; }
+#stances .cmd-btn { width: 90px; }
+#stances .cmd-btn-title[data-members] { display: flex; align-items: baseline; gap: 5px; overflow: visible; }
+#stances .cmd-btn-title[data-members]::after {
+  content: attr(data-members); color: var(--gold); font-variant-numeric: tabular-nums;
+  text-shadow: var(--shadow-fine);
+}
 .order-fan .cmd-btn[aria-pressed=true] { cursor: default; }
+#stances [aria-keyshortcuts]::before {
+  content: attr(aria-keyshortcuts); position: absolute; inset: 2px 6px auto auto;
+  color: var(--gold); font: 600 var(--fs-sm)/1.2 var(--font-sans); text-shadow: var(--shadow-fine);
+}
 
 /* These notes stay on the panel's axis, clear of the interactive rank.
    Their edges feather out before reaching the surrounding field. */

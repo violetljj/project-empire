@@ -1,5 +1,7 @@
 // The roster is the selection, not a second local selection model. Only the
 // next host state confirms a narrow, a reinforcement or the loss of a member.
+import { reading } from './field-reading.js';
+
 const RALLY = {
   wavering: '动摇 · 向敌军反方向移动约一格，稳住阵脚',
   withdrawing: '整队后撤 · 拉开距离后再接战',
@@ -55,12 +57,15 @@ export function createRoster({ hudIcon, portrait, nameOf, esc, put, putHtml, sen
   let groups = [], guide = '', hovered;
 
   list.addEventListener('click', event => {
-    const button = event.target.closest('[data-narrow], [data-locate]');
+    const button = event.target.closest('[data-narrow], [data-locate], [data-camp]');
     if (!button) return;
     const group = groups[button.closest('.roster-row').dataset.index];
     if (!group?.own || !group.unit) return;
     if (button.hasAttribute('data-narrow') && groups.length > 1) {
       send({ type: 'narrow', entityId: group.items[0].entityId });
+    } else if (button.hasAttribute('data-camp') && group.camp && !group.order?.enabled
+        && button.dataset.camp === String(group.id)) {
+      send({ type: 'jump', x: group.camp.x, y: group.camp.y });
     } else if (button.hasAttribute('data-locate') && group.regiment) {
       const { x, y } = group.regiment.center;
       send({ type: 'jump', x: x / 1000, y: y / 1000 });
@@ -104,7 +109,7 @@ export function createRoster({ hudIcon, portrait, nameOf, esc, put, putHtml, sen
 
   function updateRow(row, g, shared) {
     const { items, regiment, order } = g, first = items[0];
-    const name = nameOf(first.camp?.buildingDefId ?? first.defId);
+    const name = nameOf(first.camp?.buildingDefId ?? first.defId, first.ownerId);
     const count = items.length;
     const size = regiment?.size ?? count;
     const health = Math.round(items.reduce((total, e) => total + e.hpPermille, 0) / (10 * count));
@@ -158,20 +163,24 @@ export function createRoster({ hudIcon, portrait, nameOf, esc, put, putHtml, sen
     if (regiment) detail(row.querySelector('.roster-locate'), '定位' + summary, '镜头移到这支编队，不改变选择');
     // A casualty can add a command in the middle of a long roster. Do not
     // replace other rows or pull the player's scrollbar back up.
-    if (g.id != null) putHtml(row.querySelector('.roster-slot'), order
-      ? `<button type="button" class="roster-fill" data-id="${esc(order.id)}">补员<kbd></kbd></button>`
-      : '');
+    // A blocked order with a known depot can still offer a camera jump.
+    // Two different DOM buttons prevent a pointer-up from buying a newly
+    // available reinforcement when the player had pressed "找营".
+    const locate = order && !order.enabled && g.camp;
+    if (g.id != null) putHtml(row.querySelector('.roster-slot'), locate
+      ? `<button type="button" class="roster-fill" data-camp="${g.id}">找营<kbd></kbd></button>`
+      : order ? `<button type="button" class="roster-fill" data-id="${esc(order.id)}">补员<kbd></kbd></button>` : '');
     if (order) {
       const button = row.querySelector('.roster-fill');
       const cost = Object.entries(resources).filter(([k]) => order.cost?.[k] > 0)
         .map(([k, label]) => order.cost[k] + ' ' + label).join(' · ');
-      const tip = order.enabled ? [tag + '补员', cost].filter(Boolean).join(' · ')
-        : '暂不可补员 · 整队靠近兵营，检查资源和人口';
-      button.setAttribute('aria-disabled', String(!order.enabled));
+      const tip = order.enabled ? [g.note ?? tag + '补员', cost].filter(Boolean).join(' · ')
+        : (g.note ?? '暂不可补员') + (locate ? ' · 定位营地' : '');
+      button.setAttribute('aria-disabled', String(!order.enabled && !locate));
       if (order.enabled && order.hotkey) button.setAttribute('aria-keyshortcuts', order.hotkey);
       else button.removeAttribute('aria-keyshortcuts');
       put(button.querySelector('kbd'), order.enabled ? order.hotkey ?? '' : '');
-      detail(button, summary + ' 补员', tip);
+      detail(button, summary + (locate ? ' 找营' : ' 补员'), tip);
     }
   }
 
@@ -198,8 +207,14 @@ export function createRoster({ hudIcon, portrait, nameOf, esc, put, putHtml, sen
     orders.clear();
     for (const group of groups) {
       group.narrow = group.own && group.unit && groups.length > 1 && canNarrow;
-      group.order = group.id != null && book.get('reinforce/' + group.id);
-      if (group.order) orders.add(group.order.id);
+      group.order = group.id != null && !state.observing && !state.review && book.get('reinforce/' + group.id);
+      if (group.order) {
+        orders.add(group.order.id);
+        if (canNarrow && !state.observing) {
+          group.note = state.orderNotes?.[group.order.id];
+          if (!group.order.enabled) group.camp = reading.field.camps?.find(c => c.id === group.id);
+        }
+      }
     }
     grid.classList.toggle('one-type', groups.length === 1 && ours && units && groups[0].id == null);
     // Injuries, a reinforcement quote or a command lock never change the rank.
@@ -226,7 +241,7 @@ export function createRoster({ hudIcon, portrait, nameOf, esc, put, putHtml, sen
     list.setAttribute('aria-label', [title.textContent, ...summary].join('，'));
     put(sub, summary.join(' · '));
     sub.className = 'faction-badge roster-summary' + (critical || RALLY[sharedState] ? ' at-risk' : '');
-    guide = groups.some(g => g.narrow) ? '点击只选该组  ·  Ctrl + 1–9 编组'
+    guide = groups.some(g => g.narrow) ? '点击只选该组  ·  ' + (reading.field.tab === 'cycle' ? 'Tab 轮选兵种' : 'Ctrl + 1–9 编组')
       : ours && canNarrow ? 'Ctrl + 1–9 编组  ·  双击数字定位' : '仅显示视野内的目标';
     if (ours && canNarrow) {
       const state = ['wavering', 'withdrawing', 'routing'].find(s => groups.some(g => g.own && g.regiment?.state === s));

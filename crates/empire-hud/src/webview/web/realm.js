@@ -9,7 +9,8 @@ import { closeSheet, openSheet, rulesHeading, toggleRules } from './sheets.js';
 //     state.places ({ entityId: [x, y] } in tiles), state.names, state.civId.
 // Out: {type:'jump', x, y} in tiles.
 import { facade } from './facades.js';
-import { createParts, fmt, clock } from './realm-parts.js';
+import { createParts, fmt, clock, wardReadout } from './realm-parts.js';
+import { firstGain } from './realm-start.js';
 
 // The lead mechanic names the chip and sets the sheet's opening line; the first one present wins.
 const LEADS = [
@@ -30,7 +31,7 @@ export function createRealm({ esc, send, icon, onLayout }) {
   const cells = { fame: $('res-fame'), arms: $('res-arms'), wards: $('res-wards'), sun: $('res-sun') };
   let state = null;
   const parts = createParts({
-    esc, icon, names: () => state?.names ?? {},
+    esc, icon, names: () => state?.names ?? {}, context: () => state,
     frontage: tag => facade(tag, state.civId, state.age, 'hud-svg') ?? icon('buildings', tag),
   });
 
@@ -70,7 +71,10 @@ export function createRealm({ esc, send, icon, onLayout }) {
   // Read the selected block against the recipes in place. Only the icons
   // and their existing captions change, so the target cannot slip away.
   function inspectWard(button) {
-    const ward = state?.mechanics?.wards?.[button?.dataset.ward];
+    const list = state?.mechanics?.wards;
+    const ward = list?.[button?.dataset.ward];
+    const tally = sheet.querySelector('[data-ward-tally]');
+    if (tally) tally.textContent = wardReadout(ward ?? (list?.length === 1 ? list[0] : null), state?.settlement?.wardLimit);
     for (const tile of sheet.querySelectorAll('[data-piece]')) {
       if (!ward) { delete tile.dataset.stock; continue; }
       const present = ward.combinations.some(c => c.matchedTags.includes(tile.dataset.tag));
@@ -91,7 +95,10 @@ export function createRealm({ esc, send, icon, onLayout }) {
     const m = state.mechanics, r = state.civMechanics, places = state.places ?? {};
     const [key, title] = lead();
     const first = LEAD_PART[key];
-    const body = [first, ...ORDER.filter(k => k !== first)]
+    const advice = firstGain(state);
+    const guide = advice && state.age !== 'imperial'
+      ? `<p class="rl-brief sheet-rule"><strong>${esc(advice.title)}</strong>　${esc(advice.text)}</p>` : '';
+    const body = guide + [first, ...ORDER.filter(k => k !== first)]
       .map(k => parts[k](m, r, places, k === first)).join('');
     if (sheet.dataset.title !== title) {
       sheet.dataset.title = title;
@@ -131,7 +138,7 @@ export function createRealm({ esc, send, icon, onLayout }) {
     send({ type: 'jump', x, y });
   });
   document.addEventListener('pointerdown', e => {
-    if (!sheet.hidden && !e.target.closest('#realm-sheet, #realm-chip, #hud-alert-stack')) toggle(false);
+    if (!sheet.hidden && !e.target.closest('#realm-sheet, #realm-chip, #hud-alert-stack, #terms-card')) toggle(false);
   });
 
   // ── The bar's figures ─────────────────────────────────────────────────────────────────────────────
@@ -143,7 +150,7 @@ export function createRealm({ esc, send, icon, onLayout }) {
       const done = w.filter(x => x.combinations.some(c => c.matchedTags.length === c.requiredTags.length)).length;
       return [`${done}<small>/${w.length}</small>`, `成坊 ${done} 个，共 ${w.length} 坊`];
     });
-    show(cells.sun, m?.solarPhase, p => [`${PHASE_ZH[p.id] ?? esc(p.id)}<small> ${clock(p.remainingTicks)}</small>`, `日相：${PHASE_ZH[p.id] ?? p.id}，${clock(p.remainingTicks)} 后转相`]);
+    show(cells.sun, m?.solarPhase, p => [`${PHASE_ZH[p.id] ?? esc(p.id)}<small> ${clock(p.remainingTicks, state)}</small>`, `日相：${PHASE_ZH[p.id] ?? p.id}，${clock(p.remainingTicks, state)} 后转相`]);
   }
   function show(el, data, view) {
     const cell = el.closest('.resource');

@@ -6,7 +6,7 @@ export function workbench(actions, requested, canBuild) {
     if (a.id.startsWith('exchange/')) trade.push(a);
     else if (a.kind === 'train' || a.kind === 'draft') recruit.push(a);
     else if (a.kind === 'research') study.push(a);
-    else if (a.age || a.id === 'target/rally') direct.push(a);
+    else if (a.age || a.id === 'target/rally' || a.id === 'relief/wood') direct.push(a);
     else special.push(a);
   }
   // Pair the two sides of each lot. Never identify a price by parsing a label.

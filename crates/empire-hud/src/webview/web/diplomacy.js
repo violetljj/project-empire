@@ -1,48 +1,29 @@
+import { seatTitle } from './court.js';
 import { openSheet } from './sheets.js';
 // In: state.diplomacy = { weariness, power, overlordId?, locked, seats: [{ playerId, civ }], rivals: [{ playerId,
 //       civId, civ, relation: war|peace|ally|vassal|overlord, weariness, power, defeated, overlordId? }],
 //       offers: [{ id, from, civId, kind: peace|vassalage|surrender, theyYield, cede?: [regionId],
-//       tribute?: [{ regionId, gold, seconds }], ratePct?, expiresTick }] },
+//       tribute?: [{ regionId, gold, ticks }], ratePct?, expiresTick }] },
 //     state.regions = [{ id, name, captureTile: {x, y}, values: [{ kind }], ownerPlayerId?, controllerPlayerId?,
 //       occupiedValuePermille?, capture?: { playerId?, progressPermille, contested } }],
 //     state.actions with ids terms/{offerId}/{true|false} and terms/{playerId}/{peace|vassal|demand|yield|declare}.
 // Out: {type:'action', actionId} and {type:'jump', x, y} in tiles.
 
+import { engraving } from './engraving.js';
+import { createFronts } from './fronts.js';
 import { embassy } from './embassy.js';
-import { clock, fmt } from './realm-parts.js';
+import { treatyTime, exchange, treatyRows, peaceReading, decisionText, fealtyDecision } from './treaty.js';
 
-const TPS = 20;
-const TRUCE_MINUTES = 8;
-const OFFER_SECONDS = 30;   // GDD §1.1: terms lapse after 30 s
 /** Held by force: someone controls it, someone else holds the title. */
 export const occupied = g => g.ownerPlayerId != null && g.controllerPlayerId != null && g.ownerPlayerId !== g.controllerPlayerId;
-const share = g => Math.round((g.occupiedValuePermille ?? 1000) / 10);
-// A capture under way, by what it does: a title holder taking back an occupation, a march on someone's
-// region, or troops settling an unheld one. "占领中" itself is kept for an occupation that has happened.
-const verb = g => occupied(g) && g.capture.playerId === g.ownerPlayerId ? '收回'
-  : (g.controllerPlayerId ?? g.ownerPlayerId) == null ? '进驻' : '攻占';
-
-export function createDiplomacy({ esc, send, crest, onLayout }) {
+export function createDiplomacy({ esc, send, crest, onLayout, report = () => {} }) {
   const $ = id => document.getElementById(id);
   const chip = $('realms-chip'), sheet = $('realms-sheet'), card = $('terms-card'), strips = $('capture-strips');
   let state = null;
-  let shownOffer = 0, answered = new Set();
-
+  let shownOffer = null, signature = '', seenReceipts;
+  const pending = new Map();
   const dip = () => state?.diplomacy;
-  const audience = embassy({ sheet, esc, send, onLayout, truce: TRUCE_MINUTES, ticks: TPS });
-  const regionName = id => state?.regions?.find(r => r.id === id)?.name ?? '某地区';
-  // Peace stops attacks, not a merchant victory. Watch public clocks only.
-  // Keep the buttons in place while the seconds change.
-  const peaceRisk = id => `<small class="peace-risk" data-rival="${id}" hidden></small>`;
-  function updatePeaceRisk(root) {
-    for (const note of root.querySelectorAll('.peace-risk')) {
-      const ticks = state.hegemony?.clocks?.find(c => c.playerId === Number(note.dataset.rival)
-        && c.relation === 'enemy')?.economy;
-      const show = Number.isFinite(ticks) && ticks <= TRUCE_MINUTES * 60 * TPS;
-      const text = show ? `距对方经济称霸仅剩 ${clock(ticks)}` : '';
-      if (note.textContent !== text) { note.textContent = text; note.hidden = !show; }
-    }
-  }
+  const audience = embassy({ sheet, esc, send, onLayout });
 
   function toggle(open = sheet.hidden) {
     sheet.hidden = !open;
@@ -55,147 +36,189 @@ export function createDiplomacy({ esc, send, crest, onLayout }) {
   }
   chip.addEventListener('click', () => toggle());
   document.addEventListener('pointerdown', e => {
-    if (!sheet.hidden && !e.target.closest('#realms-sheet, #realms-chip, #hud-alert-stack')) toggle(false);
+    if (!sheet.hidden && !e.target.closest('#realms-sheet, #realms-chip, #hud-alert-stack, #terms-card')) toggle(false);
   });
 
   // ── Terms sent to us ─────────────────────────────────────────────────────────────────────────────────
   function headline(o, who) {
     switch (o.kind) {
-      case 'peace': return o.theyYield ? `${who}遣使求和` : `${who}提议停战`;
-      case 'vassalage': return o.theyYield ? `${who}愿奉我为宗主` : `${who}要求我方称臣`;
-      default: return o.theyYield ? `${who}请降` : `${who}劝我方投降`;
+      case 'peace': return who + (o.theyYield ? '求和' : '提议停战');
+      case 'vassalage': return who + (o.theyYield ? '请求称臣' : '要求我方称臣');
+      default: return who + (o.theyYield ? '请降' : '劝我方投降');
     }
   }
-  function body(o) {
+  function body(o, finalBond) {
     switch (o.kind) {
-      case 'peace': return `议和后双方停战 ${TRUCE_MINUTES} 分钟，期间不能再次宣战。`;
-      case 'vassalage': return o.theyYield ? `对方与我结盟、随我征伐，收入的 ${o.ratePct ?? 15}% 上缴我方。`
-        : `我方成为对方藩属，随其征伐，收入的 ${o.ratePct ?? 15}% 上缴对方。`;
-      default: return o.theyYield ? '对方势力就此灭亡，其库存归我。' : '我方势力就此灭亡，对局以失败结束。';
+      case 'peace': return `停战 ${treatyTime(state).duration}，期间不得宣战`;
+      case 'vassalage': {
+        const role = o.theyYield ? '对方称臣' : '我方称臣';
+        const war = finalBond ? '' : '，随宗主出征';
+        const tax = o.ratePct == null ? '' : `，上缴 ${o.ratePct}% 采集收入`;
+        return role + war + tax;
+      }
+      default: return o.theyYield ? '对方退出战局，库存归我方' : '我方退出战局，库存归对方';
     }
   }
-  // The regional stakes, said from the side that gives them up.
-  // An occupied region changing title is mostly a signature: say so on each one.
-  function stakes(o) {
-    const giver = o.theyYield ? '对方' : '我方';
-    const taker = o.theyYield ? state.playerId : o.from;
-    const rows = [];
-    let gain = false;
-    const ceded = id => {
-      const g = state?.regions?.find(r => r.id === id);
-      const held = g?.capture && occupied(g) && g.controllerPlayerId === taker;
-      gain ||= held && o.theyYield;
-      const note = !held ? '' : o.theyYield ? (share(g) < 100 ? `现产出 ${share(g)}%` : '我军占着') : '已被对方占着';
-      return `<span class="stake">${esc(regionName(id))}${note ? `<i>${note}</i>` : ''}</span>`;
-    };
-    if (o.cede?.length) rows.push(`<div><dt>${giver}割让</dt><dd>${o.cede.map(ceded).join('')}</dd></div>`);
-    if (o.tribute?.length) rows.push(`<div><dt>${giver}纳贡</dt><dd>${o.tribute.map(t =>
-      `<span class="stake">${esc(regionName(t.regionId))}<i>每 ${t.seconds} 秒 ${fmt(t.gold)} 金</i></span>`).join('')}</dd></div>`);
-    if (gain) rows.push('<p class="stakes-gain">签约后归属一并转来：产出恢复全额，不必再驻军。</p>');
-    return rows.length ? `<dl class="terms-stakes">${rows.join('')}</dl>` : '';
+
+  function activeLetters() {
+    return (dip()?.offers ?? []).filter(o => o.expiresTick > (state.tick ?? 0))
+      .sort((a, b) => a.expiresTick - b.expiresTick || a.id - b.id);
   }
 
   function renderCard() {
-    const offers = (dip()?.offers ?? []).filter(o => !answered.has(o.id)).sort((a, b) => b.id - a.id);
-    const o = state?.outcome || state?.defeated ? null : offers[0];
-    if (offers.length) chip.dataset.pending = ''; else delete chip.dataset.pending;
+    const offers = activeLetters();
+    const o = state?.outcome || state?.defeated ? null : offers.find(o => o.id === shownOffer) ?? offers[0];
+    chip.toggleAttribute('data-pending', !!o);
     if (!o) {
-      if (!card.hidden) { card.hidden = true; shownOffer = 0; onLayout(); }
+      if (!card.hidden) { card.hidden = true; card.replaceChildren(); onLayout(); }
+      shownOffer = null;
+      signature = '';
       return;
     }
-    const left = Math.max(0, (o.expiresTick - (state.tick ?? 0)) / TPS);
-    if (o.id !== shownOffer) {
+    const { tps, offer } = treatyTime(state);
+    const left = o.expiresTick - (state.tick ?? 0);
+    const lands = exchange(state, o);
+    // Never re-use a pressed button for a different offer, or sign the
+    // former interpretation after a province is lost to fog.
+    const finalBond = fealtyDecision(dip(), o);
+    const text = body(o, finalBond);
+    const readOnly = !!(state.review || state.observing);
+    const who = seatTitle(dip(), o.from, dip().rivals.find(r => r.playerId === o.from)?.civ ?? '他国');
+    const next = JSON.stringify([o, who, lands, text, finalBond, readOnly]);
+    if (signature !== next) {
+      const reopen = shownOffer === o.id && card.querySelector('details')?.open;
       shownOffer = o.id;
-      const who = dip().rivals.find(r => r.playerId === o.from)?.civ ?? '他国';
-      card.dataset.tone = o.theyYield ? 'favour' : 'threat';
-      // The lit answer is the one that keeps our standing: accept a yielding rival, refuse a threat.
-      const [yes, no] = o.theyYield ? ['接受', '拒绝'] : [o.kind === 'surrender' ? '确认投降' : '屈从', '断然拒绝'];
-      // Never put an answer button under the cursor as a new offer arrives.
-      // Replacing the disclosure also seals a second offer after answering the first.
+      signature = next;
+      const peace = o.kind === 'peace';
+      const yes = peace ? '签订和约' : o.theyYield ? o.kind === 'surrender' ? '接受投降' : '接纳藩属'
+        : o.kind === 'surrender' ? '确认投降' : finalBond ? '称臣并认负' : '确认称臣';
+      const severe = !o.theyYield && !peace;
+      card.dataset.tone = severe ? 'threat' : 'treaty';
+      const mark = peace ? 'laurel' : severe ? 'lowerFlag' : 'scroll';
       card.innerHTML = `<details>
-        <summary class="terms-seal"><span class="realm-crest">${crest(o.civId)}</span>
-          <span id="terms-card-title" role="status">${esc(headline(o, who))}</span><time></time>
+        <summary class="terms-seal">
+          <span class="realm-crest">${crest(o.civId)}</span>
+          <span id="terms-card-title" role="status">${esc(headline(o, who))}</span>
+          <time title="答复时限"></time>
         </summary>
         <div class="terms-letter">
-        <p class="terms-text">${body(o)}</p>${stakes(o)}
-        ${o.kind === 'peace' ? peaceRisk(o.from) : ''}
-        <div class="terms-foot">
-          <button type="button" data-answer="true"${o.theyYield ? ' class="lit"' : ''}>${yes}</button>
-          <button type="button" data-answer="false"${o.theyYield ? '' : ' class="lit"'}>${no}</button>
-          <small class="terms-more"></small>
-        </div></div></details>`;
+          <div class="terms-copy" role="group" aria-label="条款与影响">
+            <p class="terms-text">${esc(text)}</p>${treatyRows(o, lands, esc)}
+            <small class="peace-risk" hidden><strong></strong><span></span><span></span></small>
+          </div>
+          <div class="terms-foot">
+            <button type="button" data-answer="true" data-offer="${o.id}">${engraving('controls',mark)}${yes}</button>
+            <button type="button" data-answer="false" data-offer="${o.id}">${engraving('controls','close')}拒绝</button>
+            <button type="button" class="terms-more" hidden></button>
+          </div>
+          <small class="terms-pending" role="status" hidden></small>
+        </div>
+      </details>`;
+      if (reopen) card.querySelector('details').open = true;
       card.hidden = false;
       onLayout();
     }
-    if (o.kind === 'peace') updatePeaceRisk(card);
-    card.style.setProperty('--left', Math.min(1, left / OFFER_SECONDS).toFixed(3));
-    card.querySelector('time').textContent = `${Math.ceil(left)} 秒`;
-    card.querySelector('.terms-more').textContent = offers.length > 1 ? `另有 ${offers.length - 1} 份待复` : '';
+    const set = (el, value) => {
+      if (el.textContent === value && el.hidden === !value) return;
+      el.textContent = value;
+      el.hidden = !value;
+      onLayout();
+    };
+    const { intro, races, change } = o.kind === 'peace' ? peaceReading(state, o.from, lands)
+      : { races: [], change: finalBond };
+    const warning = card.querySelector('.peace-risk');
+    warning.hidden = !races.length && !change;
+    warning.classList.toggle('decisive', !!finalBond);
+    set(warning.firstElementChild, races.length ? intro : '');
+    set(warning.children[1], races.join('　'));
+    set(warning.lastElementChild, change);
+    card.toggleAttribute('data-urgent', left <= 5 * tps);
+    card.style.setProperty('--left', offer ? Math.min(1, left / offer).toFixed(3) : '0');
+    const until = letter => Math.ceil((letter.expiresTick - (state.tick ?? 0)) / tps);
+    set(card.querySelector('time'), `${until(o)} 秒`);
+    const more = card.querySelector('.terms-more');
+    const urgent = offers[0] !== o && offers[0].expiresTick < o.expiresTick
+      ? `　最早到期 ${until(offers[0])} 秒` : '';
+    set(more, offers.length < 2 ? '' : `下一封　${offers.indexOf(o) + 1} / ${offers.length}${urgent}`);
+    const waiting = !readOnly && pending.has(o.id);
+    card.querySelector('.terms-foot').hidden = readOnly && offers.length < 2;
+    const stale = waiting && state.tick - pending.get(o.id) >= 4 * tps;
+    set(card.querySelector('.terms-pending'), !waiting ? '' : stale
+      ? '答复尚未确认，请核对连接或重试' : '答复已送出，等待确认');
+    for (const b of card.querySelectorAll('[data-answer]')) {
+      b.hidden = readOnly;
+      b.disabled = readOnly || (waiting && !stale);
+    }
   }
+  card.addEventListener('toggle', onLayout, true);
   card.addEventListener('click', e => {
-    const b = e.target.closest('button[data-answer]');
-    if (!b || !shownOffer || !b.closest('details[open]')) return;
+    const b = e.target.closest('button');
+    if (!b || b.disabled || !b.closest('details[open]')) return;
+    const offers = activeLetters();
+    const index = offers.findIndex(o => o.id === shownOffer);
+    if (index < 0) return;
+    if (b.classList.contains('terms-more')) {
+      shownOffer = offers[(index + 1) % offers.length].id;
+      renderCard();
+      card.querySelector('.terms-more')?.focus({ preventScroll: true });
+      return;
+    }
+    if (state.review || state.observing || document.body.classList.contains('archive-read-only')) return;
+    if (b.dataset.offer !== String(shownOffer) || !b.dataset.answer) return;
+    pending.set(shownOffer, state.tick);
     send({ type: 'action', actionId: `terms/${shownOffer}/${b.dataset.answer}` });
-    answered.add(shownOffer);
-    shownOffer = 0;
     renderCard();
   });
 
-  // ── Regions changing hands: ours being taken first, then ours to take ─────────────────────────────────
-  function renderStrips() {
-    const me = state?.playerId;
-    // What is at stake is control: an occupation of ours slipping back counts as a loss, and our own
-    // title coming home as a gain.
-    const live = (state?.regions ?? []).filter(g => g.capture?.progressPermille > 0 && !state?.outcome).map(g => {
-      const mine = (g.controllerPlayerId ?? g.ownerPlayerId) === me;
-      const ours = g.capture.playerId === me;
-      return mine && !ours ? { g, tone: 'loss', text: verb(g) === '收回' ? `${g.name} 正被收回` : `${g.name} 告急` }
-        : ours ? { g, tone: 'gain', text: `${verb(g)} ${g.name}` } : null;
-    }).filter(Boolean).sort((a, b) => (a.tone === 'loss' ? -1 : 1) - (b.tone === 'loss' ? -1 : 1)).slice(0, 2);
-    // Hold a live jump target through a moving progress bar. Only a
-    // different destination gets a different button between down and up.
-    let resized = strips.childElementCount !== live.length;
-    while (strips.childElementCount > live.length) strips.lastElementChild.remove();
-    live.forEach(({ g, tone, text }, i) => {
-      const jump = `${g.captureTile.x},${g.captureTile.y}`;
-      let button = strips.children[i];
-      if (button?.dataset.jump !== jump) {
-        const fresh = document.createElement('button');
-        fresh.type = 'button';
-        fresh.className = 'capture-strip hit';
-        fresh.dataset.jump = jump;
-        fresh.innerHTML = '\n        <span></span><b></b>';
-        if (button) button.replaceWith(fresh);
-        else strips.append(fresh);
-        button = fresh;
-        resized = true;
-      }
-      if (button.dataset.tone !== tone) button.dataset.tone = tone;
-      button.style.setProperty('--fill', (g.capture.progressPermille / 1000).toFixed(3));
-      const status = g.capture.contested ? '争夺中' : `${Math.round(g.capture.progressPermille / 10)}%`;
-      const [label, value] = button.children;
-      if (label.textContent !== text) { label.textContent = text; resized = true; }
-      if (value.textContent !== status) { value.textContent = status; resized = true; }
-    });
-    if (resized) onLayout();
+  function receiveLetters() {
+    const receipts = dip()?.receipts ?? [];
+    const ids = new Set(receipts.map(r => r.id));
+    for (const r of receipts) {
+      if (seenReceipts && !seenReceipts.has(r.id)) report({ kind: 'treaty', tick: r.tick, text: decisionText(dip(), r) });
+    }
+    seenReceipts = ids;
+    for (const id of pending.keys()) {
+      if (dip().offers.some(o => o.id === id && o.expiresTick > state.tick)) continue;
+      if (!ids.has(id)) report({ kind: 'treaty', text: '国书已撤下，未收到答复确认' });
+      pending.delete(id);
+    }
   }
-  strips.addEventListener('click', e => {
-    const b = e.target.closest('[data-jump]');
-    if (b) { const [x, y] = b.dataset.jump.split(',').map(Number); send({ type: 'jump', x: x + .5, y: y + .5 }); }
-  });
 
+  const renderStrips = createFronts(strips, { send, onLayout });
   return {
-    render(next) {
+    render(next, reset = false) {
+      if (reset || state?.playerId !== next.playerId || next.tick < state?.tick) {
+        pending.clear();
+        seenReceipts = undefined;
+        signature = '';
+        shownOffer = null;
+        if (!sheet.hidden) toggle(false);
+      }
       state = next;
       chip.toggleAttribute('hidden', !dip());
-      if (!dip()) { card.toggleAttribute('hidden', true); shownOffer = 0; if (!sheet.hidden) toggle(false); return; }
-      const live = new Set(dip().offers.map(o => o.id));
-      answered = new Set([...answered].filter(id => live.has(id)));
+      if (!dip()) {
+        card.hidden = true;
+        card.replaceChildren();
+        renderStrips(null, true);
+        signature = '';
+        shownOffer = null;
+        if (!sheet.hidden) toggle(false);
+        return;
+      }
+      receiveLetters();
       audience.render(state);
       renderCard();
-      renderStrips();
+      renderStrips(state, reset);
     },
-    dismiss: audience.dismiss,
+    dismiss() {
+      const letter = card.querySelector('details[open]');
+      if (!letter || card.hidden) return audience.dismiss();
+      const returnFocus = letter.contains(document.activeElement);
+      letter.open = false;
+      if (returnFocus) letter.querySelector('summary').focus({ preventScroll: true });
+      onLayout();
+      return true;
+    },
     close: () => { if (!sheet.hidden) toggle(false); },
     isOpen: () => !sheet.hidden,
   };

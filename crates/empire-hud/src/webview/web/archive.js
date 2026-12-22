@@ -9,22 +9,28 @@
 import { seal } from './heraldry.js';
 import { sprig } from './sheets.js';
 import { engraving } from './engraving.js';
+import { createFilm } from './archive-review.js';
 
-const TPS = 20;
+import { ticksPerSecond } from './race-reading.js';
 const QUICK = 'quick';
 const pad = n => String(n).padStart(2, '0');
 const MODE = {
   save: { title: '存档', label: '存档与读档' },
   load: { title: '读档', label: '读取存档' },
+  review: { title: '最近一战', label: '复盘练习' },
 };
-const GROUPS = [['manual', '我的存档'], ['kept', '快速与自动存档']];
-const kindOf = save => (save.autosave ? 'auto' : save.slot === QUICK ? 'quick' : 'manual');
-const gameTime = ticks => {
-  const s = Math.floor(ticks / TPS), h = Math.floor(s / 3600), m = Math.floor(s / 60) % 60;
+const GROUPS = [['return', '本局可恢复'], ['manual', '我的存档'], ['kept', '快速与自动存档'],
+  ['practice', '独立练习'], ['bad', '无法读取 · 原件保留']];
+const kindOf = save => save.slot === 'before-load' ? 'return' : save.slot.startsWith('unavailable:') ? 'bad'
+  : save.slot.startsWith('practice-') ? 'practice' : save.autosave ? 'auto' : save.slot === QUICK ? 'quick' : 'manual';
+const elapsed = (ticks, rate) => {
+  const s = Math.floor(ticks / rate), h = Math.floor(s / 3600), m = Math.floor(s / 60) % 60;
   return `${h ? h + ':' : ''}${pad(m)}:${pad(s % 60)}`;
 };
 const prompts = {
-  load: ['确认读取', '读取后，当前未保存的进度将丢失'],
+  load: ['确认读取', '保留一次切换前的进度，离开本局后失效'],
+  undo: ['确认返回', '当前未保存的进度将丢失'],
+  practice: ['开始练习', '从此处另开练习，不改写原记录'],
   overwrite: ['确认覆盖', '覆盖后，原进度无法恢复'],
   delete: ['确认删除', '删除后无法恢复'],
 };
@@ -51,12 +57,19 @@ export function createArchive({ esc, send, onLayout, onClose }) {
   const status = $('.archive-status'), count = $('.archive-count'), title = $('.archive-title');
   const receipt = $('.archive-receipt'), preview = $('.archive-preview');
   const submit = $('.archive-primary'), closeButton = $('.archive-close');
+  const rate = () => ticksPerSecond(state);
+  const gameTime = ticks => elapsed(ticks, rate());
+  const film = createFilm({ root, esc, send, onLayout, time: gameTime, rate });
+  let archive = {};
   nameInput.pattern = '.*\\S.*';
 
   let mode = 'save', saves = null, civNames = {}, state = null;
   let asking = null;        // { slot, savedAt, verb }: the revision awaiting confirmation
   let seen = 0;             // the last notice id before our latest request
   let waiting = null;       // request in flight; its notice refreshes the list
+  let displayedIssue;       // same rejection may also arrive through field news
+  let attempted = null;     // a readable header does not guarantee a readable body
+  const failedReads = new Map();
   let returnSlot = null;    // the written slot, or a neighbouring slot after deletion
   let suggested = '';
 
@@ -76,6 +89,7 @@ export function createArchive({ esc, send, onLayout, onClose }) {
     }
   }
   function request(actionId, extra = {}) {
+    displayedIssue = null;
     seen = Math.max(0, ...(state?.notices ?? []).map(n => n.id));
     waiting = actionId;
     receipt.removeAttribute('data-tone');
@@ -89,19 +103,24 @@ export function createArchive({ esc, send, onLayout, onClose }) {
 
   function row(save) {
     const kind = kindOf(save), slot = esc(save.slot);
+    if (kind === 'bad') return `<li data-kind="bad"><span>${esc(save.name)}</span></li>`;
     const confirm = asking?.slot === save.slot ? asking.verb : null;
-    const actions = confirm ? `<button type="button" class="archive-go${confirm === 'load' ? '' : ' grave'}"
+    const unread = failedReads.has(save.slot) && failedReads.get(save.slot) === save.savedAt;
+    const protectedSlot = archive.review || (archive.practice && kind !== 'practice');
+    const actions = confirm ? `<button type="button" class="archive-go${['load', 'practice'].includes(confirm) ? '' : ' grave'}"
             data-do="${confirm}" data-slot="${slot}" aria-describedby="archive-question">${prompts[confirm][0]}</button>
           <button type="button" data-do="cancel">取消</button>`
+      : kind === 'return' ? `<button type="button" data-ask="undo" data-slot="${slot}">返回</button>`
       : `<button type="button" class="archive-go" data-ask="load" data-slot="${slot}">读取</button>`
-        + (mode === 'save' && kind === 'manual' ? `<button type="button" data-ask="overwrite" data-slot="${slot}">覆盖</button>` : '')
-        + `<button type="button" class="quiet" data-ask="delete" data-slot="${slot}">删除</button>`;
+        + (mode === 'load' && kind !== 'practice' ? `<button type="button" data-ask="practice" data-slot="${slot}">练习</button>` : '')
+        + (mode === 'save' && kind === 'manual' && !protectedSlot ? `<button type="button" data-ask="overwrite" data-slot="${slot}">覆盖</button>` : '')
+        + (protectedSlot ? '' : `<button type="button" class="quiet" data-ask="delete" data-slot="${slot}">删除</button>`);
     // Automatic slots share a name. Lead with the map so the matches can be told apart.
-    const manual = kind === 'manual', date = new Date(save.savedAt);
+    const manual = ['manual', 'practice', 'return'].includes(kind), date = new Date(save.savedAt);
     const map = save.mapName ?? '';
     const seed = map.match(/\s+#\d+$/)?.[0].trim();
     const name = esc(manual ? save.name : map.replace(/\s+#\d+$/, '') || save.name);
-    const tag = [!manual && seed, kind === 'quick' && map && save.name].filter(Boolean).join(' · ');
+    const tag = [!manual && seed, kind === 'quick' && map && save.name, kind === 'return' && '离开本局后失效'].filter(Boolean).join(' · ');
     const ids = save.civs ?? [];
     const parties = esc(civs(ids));
     const details = [manual && esc(map), parties].filter(Boolean).join('　');
@@ -111,6 +130,7 @@ export function createArchive({ esc, send, onLayout, onClose }) {
         <div class="archive-what">
           <div><b>${name}</b>${tag ? `<small>${esc(tag)}</small>` : ''}</div>
           ${confirm ? `<span class="archive-ask" id="archive-question" role="alert">${prompts[confirm][1]}</span>`
+            : unread ? '<span class="archive-ask" data-read-failed>上次读取失败</span>'
             : `<span>${line}</span>`}
         </div>
         <time class="archive-played">${gameTime(save.tick)}</time>
@@ -123,7 +143,11 @@ export function createArchive({ esc, send, onLayout, onClose }) {
     preview.textContent = '';
     title.querySelector('span').textContent = MODE[mode].title;
     root.setAttribute('aria-label', MODE[mode].label);
-    form.hidden = mode !== 'save';
+    form.hidden = mode !== 'save' || archive.review;
+    if (mode === 'review') {
+      status.textContent = count.textContent = list.innerHTML = '';
+      return;
+    }
     if (!saves) {
       status.textContent = '正在读取存档…';
       list.innerHTML = '';
@@ -133,10 +157,10 @@ export function createArchive({ esc, send, onLayout, onClose }) {
     }
     const rows = [...saves].sort((a, b) => b.savedAt - a.savedAt);
     status.innerHTML = rows.length ? '' : `${engraving('controls', 'techTab')}<strong>还没有存档</strong>
-      <span>${mode === 'save' ? '新建存档，留住当前进度。' : '在战场按 F5 快速存档，或在菜单里新建存档。'}</span>`;
+      ${mode === 'save' ? '' : '<span>在战场按 F5 快速存档。</span>'}`;
     let columns = '<span>对局时长</span><span>保存时间</span><span>操作</span>';
     list.innerHTML = GROUPS.map(([group, title]) => {
-      const mine = rows.filter(save => (kindOf(save) === 'manual') === (group === 'manual'));
+      const mine = rows.filter(save => group === 'kept' ? ['auto', 'quick'].includes(kindOf(save)) : kindOf(save) === group);
       if (!mine.length) return '';
       const groupTitle = group !== 'kept' ? title : mine.every(s => s.autosave) ? '自动存档'
         : mine.every(s => !s.autosave) ? '快速存档' : title;
@@ -144,7 +168,8 @@ export function createArchive({ esc, send, onLayout, onClose }) {
       columns = '';
       return header + mine.map(row).join('');
     }).join('');
-    count.textContent = rows.length ? `共 ${rows.length} 个存档` : '';
+    const n = rows.filter(save => !['return', 'bad'].includes(kindOf(save))).length;
+    count.textContent = n ? `共 ${n} 个存档` : '';
     syncActions();
   }
 
@@ -173,6 +198,17 @@ export function createArchive({ esc, send, onLayout, onClose }) {
     ($(target) ?? title).focus({ preventScroll: true });
   }
 
+  // Losing focus must not leave a destructive confirmation under Enter.
+  // Only disarm the pending question: keep the paused page, typed name,
+  // outstanding disk request and scroll position. Do not reclaim focus.
+  window.addEventListener('blur', () => {
+    if (!asking || root.hidden) return;
+    const scroll = list.scrollTop;
+    asking = null;
+    draw();
+    list.scrollTop = scroll;
+  });
+
   nameInput.addEventListener('focus', () => { if (nameInput.value === suggested) nameInput.select(); });
   nameInput.addEventListener('input', () => {
     submit.disabled = !!waiting || !nameInput.value.trim();
@@ -200,7 +236,20 @@ export function createArchive({ esc, send, onLayout, onClose }) {
     const slot = act.dataset.slot, save = saves?.find(s => s.slot === slot);
     if (!save || asking.slot !== slot || asking.verb !== act.dataset.do) return;
     asking = null;
-    if (act.dataset.do === 'load') { request('load_game', { slot }); close({ loading: true }); return; }
+    if (['load', 'practice', 'undo'].includes(act.dataset.do)) {
+      attempted = act.dataset.do === 'undo' ? null : { slot, savedAt: save.savedAt };
+      // The selected undo row is the recent point, including a quickload
+      // inside practice. The separate film bar returns to the source match.
+      if (act.dataset.do !== 'practice') request('load_game', { slot });
+      else {
+        waiting = 'load_game';
+        syncActions();
+        send({ type: 'review', action: 'practice', slot });
+      }
+      receipt.textContent = '正在核对存档…';
+      title.focus();
+      return;
+    }
     if (act.dataset.do === 'overwrite') request('save_game', { slot, name: save.name });
     if (act.dataset.do === 'delete') {
       const slots = [...list.querySelectorAll('[data-ask="load"], [data-do="delete"]')].map(b => b.dataset.slot);
@@ -221,7 +270,8 @@ export function createArchive({ esc, send, onLayout, onClose }) {
     }
     if (e.key === 'Escape' || e.key === 'F10') { e.preventDefault(); if (!e.repeat) close(); }
     if (e.key === 'Tab') {
-      const first = asking ? $('[data-do].archive-go') : form.hidden ? list.querySelector('button:enabled') ?? closeButton : nameInput;
+      const first = asking ? $('[data-do].archive-go') : mode === 'review' ? $('.archive-film input:enabled') ?? closeButton
+        : form.hidden ? list.querySelector('button:enabled') ?? closeButton : nameInput;
       const last = asking ? $('[data-do="cancel"]') : closeButton;
       if (e.target === title || (e.shiftKey ? e.target === first : e.target === last)) {
         e.preventDefault(); (e.shiftKey ? last : first).focus();
@@ -239,7 +289,8 @@ export function createArchive({ esc, send, onLayout, onClose }) {
       nameInput.value = suggested = defaultName();
       receipt.textContent = '';
       list.scrollTop = 0;
-      request('list_saves');
+      if (mode === 'review') film.open();
+      else request('list_saves');
     }
     draw();
     title.focus();
@@ -250,9 +301,14 @@ export function createArchive({ esc, send, onLayout, onClose }) {
   function close({ keepPaused = false, loading = false } = {}) {
     if (root.hidden) return;
     if (asking && !keepPaused) { question(null); return; }
+    if (waiting === 'load_game' && !loading) send({ type: 'review', action: 'cancel' });
+    film.hide();
     root.hidden = true;
     asking = null;
+    displayedIssue = null;
     waiting = returnSlot = null;
+    attempted = null;
+    failedReads.clear();
     if (root.contains(document.activeElement)) document.activeElement.blur();
     onClose({ keepPaused, loading });
     onLayout();
@@ -262,10 +318,37 @@ export function createArchive({ esc, send, onLayout, onClose }) {
     open,
     close,
     isOpen: () => !root.hidden,
-    isWaiting: () => !!waiting,
+    isWaiting(text) {
+      if (displayedIssue && displayedIssue === text && !root.hidden) {
+        displayedIssue = null;
+        return true;
+      }
+      return !!waiting;
+    },
+    receive(message) {
+      displayedIssue = film.receive(message);
+      if (message.type === 'archive_loaded') {
+        asking = null;
+        archive = { ...archive, practice: message.practice, review: message.review };
+        close({ loading: true });
+        return;
+      }
+      archive = message.state;
+      if (waiting === 'load_game' && !archive.loading && archive.issue) {
+        if (attempted) failedReads.set(attempted.slot, attempted.savedAt);
+        attempted = null;
+        displayedIssue = archive.issue;
+        waiting = null;
+        receipt.dataset.tone = 'warning';
+        receipt.textContent = archive.issue;
+        draw();
+        title.focus();
+      }
+    },
     render(next) {
       state = next;
-      if (root.hidden) return;
+      film.update(next);
+      if (root.hidden || mode === 'review') return;
       if (next.saves) {
         // A refreshed slot is a different decision. Never carry a destructive
         // confirmation over to a replacement save with the same slot name.

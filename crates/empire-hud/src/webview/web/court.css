@@ -90,45 +90,53 @@
 #speed-group[data-room=guest] [data-speed="0"].active { color: var(--gold); }
 
 #victory-countdown {
+  --signal: var(--gold); isolation: isolate; font-variant-numeric: tabular-nums; text-shadow: var(--shadow-text);
   position: absolute; top: 78px; left: 50%; translate: -50% 0; z-index: 15;
   display: flex; align-items: center; gap: 9px; height: 35px;
+  /* Keep both ends off the 304px advisor and alert rails. Location
+     names may grow; the clock, route and missing action must not shrink. */
+  max-width: min(524px, calc(100% - 2 * var(--gutter) - 628px));
   white-space: nowrap; letter-spacing: .02em; padding-inline: 6px;
 }
+#victory-countdown > :not(#victory-objective,.missing-watch) { flex: none; }
+#victory-objective {
+  overflow: hidden; text-overflow: ellipsis; min-width: 0;
+}
+#victory-countdown:has(time) #victory-objective { max-width: 7.5em; flex: none; }
+#hud:has(> #hegemony-ledger:not([hidden])) > #victory-countdown:has(time) :is(.missing-watch,.also-running) { display: none; }
+#victory-countdown .hud-svg { width: 21px; height: 21px; color: var(--gold); }
 #victory-countdown .court-seal { display: block; width: 24px; height: 24px; filter: var(--shadow-icon); }
 #victory-objective, #victory-countdown small { font: 500 var(--fs-md)/1.25 var(--font-sans); }
+#victory-countdown::before, #victory-countdown .also-running::before {
+  content: ""; position: absolute; inset: -29px -90px; z-index: -1; pointer-events: none;
+  background: radial-gradient(ellipse closest-side, rgb(var(--night-rgb) / .68) 26%,
+    rgb(var(--night-rgb) / .44) 57%, transparent);
+}
 #victory-countdown:has(time) {
-  --signal: var(--gold);
-  height: 36px; gap: 8px; padding: 0 16px 0 8px;
-  color: var(--ink); border-radius: 20px;
-  border: 1px solid rgb(var(--brass-rgb) / .60);
-  background: linear-gradient(rgb(25 33 43 / .88), rgb(var(--night-rgb) / .93));
-  box-shadow: 0 2px 6px rgb(var(--night-rgb) / .36);
+  height: 36px; gap: 9px; padding: 0 10px; color: var(--ink);
 }
-#victory-countdown[data-tone=enemy] { --signal: #ff9a86; }
-#victory-countdown[data-tone=enemy][data-urgent=true] {
-  --signal: #ff806e; border-color: rgb(253 128 103 / .68);
-}
-#victory-countdown:has(time):is(:hover,:focus-visible) { border-color: var(--signal); }
+#victory-countdown[data-tone=enemy] { --signal: var(--danger); }
 #victory-countdown[data-urgent=true]::after {
-  content: ""; position: absolute; inset: auto 16px -1px; height: 2px; border-radius: 1px;
-  background: var(--signal); transform: scaleX(var(--remaining)); transform-origin: left;
+  content: ""; position: absolute; inset: auto 0 -1px; height: 2px;
+  background: linear-gradient(90deg, var(--signal) calc(var(--remaining) * 100%), var(--line) 0);
+  filter: var(--shadow-icon);
 }
 #victory-countdown time {
-  font-size: 20px; color: var(--signal); font-weight: 700;
-  border-left: 1px solid var(--line); padding-left: 10px; line-height: 1;
+  color: var(--signal); font: 650 21px/1.2 var(--font-number);
+  border-left: 1px solid var(--line); padding-left: 10px;
 }
+#victory-countdown[data-urgent=true] time::before { content: "!"; margin-right: .35em; }
+#victory-countdown:has(time):is(:hover,:focus-visible) #victory-objective { color: var(--gold); }
 @media (prefers-reduced-motion: no-preference) {
-  :root:not([data-motion="reduced"]) #victory-countdown[data-final=true] {
-    animation: last-watch 1.65s ease-in-out infinite alternate;
+  :root:not([data-motion="reduced"]) #victory-countdown[data-final=true] time::before {
+    animation: last-watch 1.4s ease-in-out infinite alternate;
   }
 }
-@keyframes last-watch {
-  to { box-shadow: 0 0 10px rgb(255 93 64 / .55), inset 0 0 14px rgb(255 86 48 / .30); }
-}
+@keyframes last-watch { to { color: var(--ink); } }
 #victory-countdown .also-running { display: none; }
 #victory-countdown:is(:hover,:focus-visible) .also-running {
   display: inline; position: absolute; top: 100%; left: 50%; translate: -50% 0;
-  line-height: 26px; background: rgb(var(--night-rgb) / .85); padding: 0 12px; border-radius: 14px;
+  max-width: 100%; line-height: 26px; color: var(--muted); isolation: isolate; pointer-events: none;
 }
 #victory-countdown .missing-watch { color: var(--alert); }
 #victory-countdown:is(:hover,:focus-visible) small { color: inherit; }

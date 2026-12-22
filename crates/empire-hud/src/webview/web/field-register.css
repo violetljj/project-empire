@@ -13,19 +13,25 @@
    second baseline belongs to the city. Neither steals the other's hit. */
 .country-head {
   grid-area: 1 / 1; justify-self: start; position: relative;
-  display: grid; align-content: center; width: 158px; height: 64px;
+  display: grid; grid-template-columns: minmax(0, 1fr); align-content: center; width: 158px; height: 64px;
 }
 #civ-crest-btn {
-  display: grid; grid-template-columns: 44px 1fr; justify-items: start;
-  gap: 10px; height: 52px; text-align: left;
+  display: grid; grid-template-columns: 44px minmax(0, 1fr); justify-items: start;
+  align-items: center; gap: 10px; height: 52px; text-align: left;
 }
 #civ-crest-btn:disabled { color: var(--ink); }
 #civ-crest-slot, #civ-crest-slot svg { display: block; width: 44px; height: 44px; }
 .country-head:has(.prosperity:not([hidden])) {
-  & #civ-crest-btn { height: 26px; grid-template-rows: 26px; }
-  & #civ-crest-slot { align-self: start; margin-top: 3px; }
+  & #civ-crest-btn { height: auto; min-height: 26px; grid-template-rows: minmax(26px,auto); }
+  & #civ-crest-slot { position: absolute; top: 10px; }
 }
-#civ-badge { font: 600 var(--fs-lg)/1.25 var(--font-sans); letter-spacing: .06em; white-space: nowrap; }
+/* With prosperity the crest is absolutely positioned, so the name's
+   grid item must stay in column two even when the first track is empty. */
+#civ-crest-btn .realm-name { grid-column: 2; min-width: 0; width: 100%; }
+#civ-badge {
+  display: block; max-width: 100%; overflow-wrap: anywhere; text-wrap: balance;
+  font: 600 min(19px, var(--fs-lg))/1.05 var(--font-sans); letter-spacing: .04em;
+}
 #civ-crest-btn:is(:hover,:focus-visible,[aria-expanded=true]) { color: var(--gold); }
 .resources-group { display: contents; }
 [data-res-cell="food"] { grid-area: 1 / 2; }
@@ -95,7 +101,7 @@
   color: var(--gold); font-size: var(--fs-md); pointer-events: none;
 }
 .resources-group > .resource.deficit::after { color: var(--danger); }
-.population { position: relative; width: 102px; height: 36px; }
+.population { position: relative; width: 109px; height: 36px; }
 .population strong { font-weight: 500; letter-spacing: .025em; font-variant-numeric: tabular-nums; }
 .population[tabindex="0"] { cursor: help; }
 .population.near-cap { color: var(--alert); }
@@ -105,15 +111,12 @@
   width: 5px; height: 5px; border-radius: 50%; background: var(--gold); box-shadow: 0 0 3px var(--night);
 }
 .prosperity {
-  justify-self: start; margin-left: 54px; height: 24px; gap: 8px;
-  font: 500 var(--fs-md)/1.4 var(--font-sans); cursor: help;
+  justify-self: start; margin-left: 54px; height: 24px; gap: 4px;
+  font: 500 min(17px, var(--fs-md))/1.4 var(--font-sans); cursor: help;
 }
-.prosperity > small { letter-spacing: .04em; color: var(--muted); font-size: inherit; }
-.prosperity::after {
-  content: ""; width: 6px; height: 6px; margin: -3px 0 0 1px;
-  border: solid var(--brass); border-width: 0 1.5px 1.5px 0; transform: rotate(45deg);
-}
-#res-prosperity { font: 500 var(--fs-md)/1.2 var(--font-number); }
+.prosperity > small { color: var(--muted); font-size: .95em; }
+.prosperity:is(:hover,:focus-visible) > small { color: var(--gold); text-decoration: underline; }
+#res-prosperity { font: 500 min(17px, var(--fs-md))/1.2 var(--font-number); }
 .prosperity .store-note { top: 100%; left: -54px; padding: 16px 0; }
 #daily-basis { font-size: var(--fs-md); }
 #daily-city { margin-top: 5px; font-weight: 600; }

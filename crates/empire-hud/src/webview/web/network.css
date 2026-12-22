@@ -71,3 +71,54 @@
 .net-order.self bdi { color: var(--gold); }
 .net-order span { white-space: nowrap; }
 .net-recent .net-order { justify-content: space-between; }
+
+#network-chip[data-beacon=true]::before {
+  content: ""; position: absolute; top: 1px; right: 1px; width: 7px; height: 7px;
+  rotate: 45deg; background: var(--gold); outline: 2px solid var(--night);
+}
+.net-delivery {
+  padding-block: 4px 10px; font-variant-numeric: tabular-nums; color: var(--cool);
+}
+.net-delivery small, .net-scope {
+  display: block; font-size: var(--fs-sm); color: var(--muted); line-height: 1.55;
+}
+.net-delivery summary { cursor: pointer; font-size: var(--fs-sm); color: var(--muted); line-height: 1.6; }
+.net-delivery summary:is(:hover,:focus-visible) { color: var(--gold); }
+.net-delivery table {
+  width: 100%; margin: 6px 0; color: var(--ink); text-align: right;
+  border-collapse: collapse; font: 500 var(--fs-sm)/1.5 var(--font-number);
+}
+.net-delivery th { text-align: inherit; color: var(--muted); font-weight: 500; }
+.net-delivery tr :first-child { text-align: left; }
+.net-team {
+  background: var(--hairline) top / 100% 1px no-repeat; padding-block: 11px 12px;
+}
+.net-team header, .net-markers li {
+  display: flex; align-items: baseline; justify-content: space-between; gap: 10px;
+}
+.net-team h3 { font-size: var(--fs-lg); font-weight: 550; letter-spacing: .08em; }
+.net-team button {
+  min-height: 32px; color: var(--gold); font: inherit; padding-inline: 3px;
+  text-shadow: var(--sheet-shadow);
+}
+.net-team button:not(:disabled):is(:hover,:focus-visible) { color: var(--bright); text-decoration: underline; }
+.net-team button:disabled { color: var(--dim); cursor: default; }
+.net-team .net-mute[aria-pressed=true] { color: var(--alert); }
+.net-phrases {
+  display: flex; flex-wrap: wrap; justify-content: flex-start;
+  gap: 2px 8px; margin-top: 4px;
+}
+.net-phrases button:not(:disabled) {
+  background: linear-gradient(90deg, transparent, var(--brass), transparent) bottom / 100% 1px no-repeat;
+}
+.net-markers li { color: var(--ink); min-height: 26px; }
+.net-markers li:first-child { margin-top: 9px; }
+.net-markers bdi {
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--cool);
+  flex: 1; min-width: 0;
+}
+.net-markers time { color: var(--muted); font-size: var(--fs-sm); }
+.net-confirm, .net-echo { color: var(--alert); }
+.net-confirm button { margin-right: 16px; }
+.net-confirm [data-end] { color: var(--danger); }
+.net-team .net-revoke { color: var(--silver); margin-top: 6px; }

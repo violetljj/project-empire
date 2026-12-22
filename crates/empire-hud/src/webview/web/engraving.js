@@ -1,6 +1,7 @@
 // The same 32-unit cutouts serve small counters and large selection marks.
 // A glyph has two values of light. The rest is the field itself.
 import { buildings } from './sigils-buildings.js';
+import { wild } from './sigils-wild.js';
 import { units } from './sigils-units.js';
 import { technology } from './sigils-tech.js';
 
@@ -80,7 +81,9 @@ const edict = solid('M10 3H27Q24 5 24 10V15Q20 13 16 16Q13 18 14 22H5V9Q5 3 10 3
   + solid('M17 25L21 28L17 31L15 31ZM26 25L29 31H26L22 28Z');
 const controls = {
   ...resources, aim, sword, shield, dice, idle: person, regent: crown, ageUp: up,
-  swords: crossed,
+  swords: crossed, caravan: units.trade_cart,
+  breach: solid('M3 4H9V9H12V4H18L11 15H16L8 26H4L7 15L3 11ZM22 5H28V12L25 15L28 26H13L22 12H17Z')
+    + facet('M1 28H11V31H1ZM14 28H31V31H14Z'),
   laurel: trace('M4 29L24 8M12 21L11 12M17 16L23 17', 1.8) +
     solid('M22 10Q21 3 30 1Q29 10 22 10ZM17 14Q12 11 17 3Q21 10 17 14ZM10 19Q4 17 6 8Q12 11 10 19ZM17 16Q22 11 30 15Q23 21 17 16ZM11 23Q18 20 24 25Q14 28 11 23Z'),
   scroll: edict,
@@ -107,6 +110,7 @@ const controls = {
   trade: solid('M2 9H21V4L30 11L21 18V13H2ZM30 23H11V28L2 21L11 14V19H30Z'),
   advisor: book, research: solid('M4 29L8 20L4 17L14 6L29 2L25 17L14 28L11 24ZM10 19L22 9L12 21Z'),
   prestige: crown + facet('M10 29H22V31H10Z'), pause: solid('M7 5H13V27H7ZM19 5H25V27H19Z'),
+  resume: solid('M8 4L28 16L8 28Z'),
   speed: solid('M3 5L16 16L3 27ZM16 5L30 16L16 27Z'), boltSmall: bolt,
   follow: point(22,9,6) + solid('M3 22L15 12L18 28L12 24L6 30L2 26L9 21Z'),
   // A split advance and staggered ranks represent different orders, not a chosen one.
@@ -115,6 +119,8 @@ const controls = {
   mixedRanks: formation([[6,6],[6,16],[6,26],[16,6],[16,16],[16,26]]) +
     facet('M26 7L30 11 26 15 22 11ZM26 17L30 21 26 25 22 21Z'),
   formationLine: detachment([4], 7.8, 0) + facet('M1 23H31V26H1Z'),
+  deployLine: point(5,23,4) + point(27,23,4) + trace('M5 23H27') +
+    solid('M14 19V11H8L16 2L24 11H18V19Z'),
   formationBox: detachment([3,3,3], 9.4, 9.4),
   formationStaggered: detachment([2,1,2], 19, 10), formationFlank: pincer,
   pierceShield: shield + solid('M31 2L23 16L21 12L9 23L19 9L15 8Z'), statRange: arc,
@@ -130,7 +136,7 @@ const controls = {
   palette: solid('M19 29C0 33 -4 4 16 3C30 2 34 20 26 20Q15 19 19 29ZM9 11a3 3 0 1 0 0 6a3 3 0 1 0 0-6ZM17 6a3 3 0 1 0 0 6a3 3 0 1 0 0-6ZM24 11a3 3 0 1 0 0 6a3 3 0 1 0 0-6Z'),
 };
 
-const library = { controls, buildings, units, technology };
+const library = { controls, buildings, units, technology, wild };
 export function engraving(set, name, cls = 'hud-svg') {
   if (!Object.hasOwn(library, set) || !Object.hasOwn(library[set], name)) return;
   return `<span class="${cls} engraving" aria-hidden="true"><svg viewBox="0 0 32 32" focusable="false"
