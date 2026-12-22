@@ -98,7 +98,10 @@ impl Street<'_> {
         {
             return None;
         }
-        Some(u32::from(!main))
+        // A main route can run through the hall, then double back at a
+        // tree wall. Prefer a proven opening ahead of each door, without
+        // forbidding a real bend if the town has no other legal option.
+        Some(2 * blind_ends(p, |t| self.map.open(t)) + u32::from(!main))
     }
 
     pub(super) fn choose(
@@ -148,5 +151,40 @@ impl Street<'_> {
             }
         }
         best.map(|(_, p)| p)
+    }
+}
+
+fn blind_ends(hall: Footprint, open: impl Fn(Tile) -> bool) -> u32 {
+    let mut near = false;
+    let mut far = false;
+    for (a, b) in hall.mouths() {
+        let dx = (b.0 - a.0).signum();
+        let dy = (b.1 - a.1).signum();
+        near |= open((a.0 - dx, a.1 - dy));
+        far |= open((b.0 + dx, b.1 + dy));
+    }
+    u32::from(!near) + u32::from(!far)
+}
+
+#[test]
+fn a_hall_with_at_least_one_way_forward_at_each_end_beats_a_forced_turn() {
+    for rotate in [false, true] {
+        let hall = Footprint {
+            x: 8,
+            y: 8,
+            width: if rotate { 3 } else { 4 },
+            height: if rotate { 4 } else { 3 },
+        };
+        let rank = |clear: &[Tile]| {
+            blind_ends(hall, |(x, y)| {
+                let point = if rotate { (y, x) } else { (x, y) };
+                clear.contains(&point)
+            })
+        };
+        // Two free mouths alone, followed immediately by walls.
+        assert_eq!(rank(&[(9, 7), (10, 7), (9, 11), (10, 11)]), 2);
+        assert_eq!(rank(&[(9, 6), (10, 6)]), 1);
+        assert_eq!(rank(&[(9, 6), (10, 12)]), 0);
+        assert_eq!(rank(&[(10, 6), (9, 12)]), 0);
     }
 }

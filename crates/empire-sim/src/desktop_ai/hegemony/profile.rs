@@ -1,9 +1,10 @@
 use std::{collections::BTreeMap, sync::OnceLock};
 
-use empire_contracts::generated::ResourceBundle;
+use empire_contracts::generated::{ResourceBundle, SIM_TPS};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use crate::desktop_ai::Persona;
 use crate::{content::ContentRegistry, engine::EngineError};
 
 const PACK: &[u8] = include_bytes!("../../../../../packages/data/src/packs/desktop/content.json");
@@ -25,6 +26,27 @@ pub(super) struct Personality {
     pub mobilize_ticks: u32,
     pub caravans: u8,
     pub campaign_units: u8,
+}
+
+impl Personality {
+    pub(super) fn styled(self, persona: Persona) -> Self {
+        let (route, lead_permille, war_lead_permille, stale, mobilize, caravans, campaign_units) =
+            match persona {
+                Persona::Native => return self,
+                Persona::Merchant => (Route::Diplomacy, 105, 150, 6, 5, 5, 14),
+                Persona::Sentinel => (Route::Diplomacy, 150, 225, 9, 11, 4, 14),
+                Persona::Aggressor => (Route::Diplomacy, 60, 50, 5, 4, 3, 20),
+            };
+        Self {
+            route,
+            lead_permille,
+            war_lead_permille,
+            stalemate_ticks: stale * 60 * SIM_TPS,
+            mobilize_ticks: mobilize * 60 * SIM_TPS,
+            caravans,
+            campaign_units,
+        }
+    }
 }
 
 #[derive(Default)]

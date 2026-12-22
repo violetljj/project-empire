@@ -22,31 +22,38 @@ pub(super) struct Sighting {
 // Commit the company when its front rank can strike or is on the last
 // approach tile. Measure from the actual walls, not the centre of the lot.
 pub(super) fn at_wall(view: &PlayerView, group: &Group, target: &VisibleEntityView) -> bool {
+    group.members.iter().any(|id| {
+        view.own_entities
+            .binary_search_by_key(id, |e| e.id)
+            .is_ok_and(|i| can_strike(view, &view.own_entities[i], target, MILLI_TILE))
+    })
+}
+
+pub(super) fn can_strike(
+    view: &PlayerView,
+    actor: &VisibleEntityView,
+    target: &VisibleEntityView,
+    margin: i32,
+) -> bool {
     let lot = &view.resolved_defs[&target.def_id].footprint;
     let size = (
         target.footprint_tiles_x.or(lot.tiles_x).unwrap_or(1),
         target.footprint_tiles_y.or(lot.tiles_y).unwrap_or(1),
     );
-    group.members.iter().any(|id| {
-        let Ok(i) = view.own_entities.binary_search_by_key(id, |e| e.id) else {
-            return false;
-        };
-        let actor = &view.own_entities[i];
-        let def = &view.resolved_defs[&actor.def_id];
-        let radius = def.footprint.radius_milli.unwrap_or(300);
-        def.combat.as_ref().is_some_and(|combat| {
-            combat.weapons.iter().any(|weapon| {
-                let speed = weapon.projectile_speed_milli_per_tick;
-                let reach = building_strike_reach(weapon.max_range_milli, speed, radius, 0);
-                frontage::in_range(
-                    &point(actor),
-                    &point(target),
-                    size,
-                    lot,
-                    speed,
-                    reach + MILLI_TILE,
-                )
-            })
+    let def = &view.resolved_defs[&actor.def_id];
+    let radius = def.footprint.radius_milli.unwrap_or(300);
+    def.combat.as_ref().is_some_and(|combat| {
+        combat.weapons.iter().any(|weapon| {
+            let speed = weapon.projectile_speed_milli_per_tick;
+            let reach = building_strike_reach(weapon.max_range_milli, speed, radius, 0);
+            frontage::in_range(
+                &point(actor),
+                &point(target),
+                size,
+                lot,
+                speed,
+                reach + margin,
+            )
         })
     })
 }

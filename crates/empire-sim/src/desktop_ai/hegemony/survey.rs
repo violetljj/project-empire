@@ -4,11 +4,20 @@ use std::collections::{BTreeMap, VecDeque};
 
 use empire_contracts::generated::Vec2i;
 
-use crate::engine::{PlayerView, VisibleEntityView, plots};
+use crate::engine::{PlayerView, SurveyRow, plots};
 
+mod approach;
 use super::tagged;
+pub(super) use approach::capture_approaches;
 
 const ADJACENT: [(i32, i32); 4] = [(0, -1), (-1, 0), (1, 0), (0, 1)];
+
+fn board_index(view: &PlayerView) -> impl Fn(i32, i32) -> Option<usize> + '_ {
+    move |x, y| {
+        ((0..view.map_width).contains(&x) && (0..view.map_height).contains(&y))
+            .then_some((y * view.map_width + x) as usize)
+    }
+}
 
 pub(super) fn destination(
     view: &PlayerView,
@@ -17,9 +26,7 @@ pub(super) fn destination(
 ) -> Option<Vec2i> {
     let width = view.map_width;
     let height = view.map_height;
-    let index = |x: i32, y: i32| {
-        ((0..width).contains(&x) && (0..height).contains(&y)).then_some((y * width + x) as usize)
-    };
+    let index = board_index(view);
     let origin = (from.x.div_euclid(1000), from.y.div_euclid(1000));
     let home = view
         .own_entities
@@ -80,46 +87,40 @@ pub(super) fn reachable_without(
     walk(view, origin, ignored, true, visit);
 }
 
-pub(super) fn capture_approach(
-    view: &PlayerView,
-    origin: (i32, i32),
-    region: &str,
-    marker: &Vec2i,
-) -> Option<(i32, Vec2i)> {
-    let mut best = None;
-    walk(view, origin, None, false, |x, y, steps, _| {
-        let gap = (x - marker.x).pow(2) + (y - marker.y).pow(2);
-        let rank = (steps, gap, y, x);
-        if gap <= 16
-            && view.known_region_id_at(x, y) == Some(region)
-            && best.is_none_or(|old| rank < old)
-        {
-            best = Some(rank);
-        }
-    });
-    best.map(|(steps, _, y, x)| {
-        (
-            steps,
-            Vec2i {
-                x: x * 1000 + 500,
-                y: y * 1000 + 500,
-            },
-        )
-    })
-}
-
 /// Walking surveys share the same observed barriers. The roof reserves the
 /// whole plot for construction, but only its wings block a scout or a cart.
 pub(super) fn obstacles(
     view: &PlayerView,
-    include: impl Fn(&VisibleEntityView) -> bool,
+    include: impl Fn((u32, i32, i32)) -> bool,
+    block: impl FnMut(i32, i32, i32, i32),
+) {
+    paint(view, view.survey_rows(), include, block);
+}
+
+fn paint<'a>(
+    view: &'a PlayerView,
+    rows: impl Iterator<Item = SurveyRow<'a>>,
+    include: impl Fn((u32, i32, i32)) -> bool,
     mut block: impl FnMut(i32, i32, i32, i32),
 ) {
-    for e in view
-        .visible_entities()
-        .filter(|e| e.hp > 0 && e.garrisoned_in_id.is_none() && include(e))
-    {
-        let Some(def) = view.resolved_defs.get(&e.def_id) else {
+    let mut resolve = crate::desktop_ai::observed_def(view);
+    for row in rows {
+        let e = match row {
+            SurveyRow::Actor(e) => e,
+            SurveyRow::Cell { id, x, y } => {
+                if include((id, x, y)) {
+                    block(x, y, 1, 1);
+                }
+                continue;
+            }
+        };
+        if e.hp <= 0
+            || e.garrisoned_in_id.is_some()
+            || !include((e.id, e.x.div_euclid(1000), e.y.div_euclid(1000)))
+        {
+            continue;
+        }
+        let Some(def) = resolve(&e.def_id) else {
             continue;
         };
         if !def.footprint.blocks_movement {
@@ -139,24 +140,14 @@ pub(super) fn obstacles(
     }
 }
 
-fn walk(
-    view: &PlayerView,
-    origin: (i32, i32),
-    ignored: Option<u32>,
-    avoid_enemy: bool,
-    mut visit: impl FnMut(i32, i32, i32, bool),
-) {
-    let index = |x: i32, y: i32| {
-        ((0..view.map_width).contains(&x) && (0..view.map_height).contains(&y))
-            .then_some((y * view.map_width + x) as usize)
-    };
-    let Some(start) = index(origin.0, origin.1) else {
-        return;
-    };
-    let mut closed = vec![false; view.fog.len()];
-    obstacles(
+fn barriers(view: &PlayerView, ignored: Option<u32>) -> Vec<bool> {
+    let index = board_index(view);
+    // Unlike ordered obstacle visits, the union is independent of paint order.
+    let (mut closed, actors) = view.survey_ground(|id, _, _| Some(id) != ignored);
+    paint(
         view,
-        |e| Some(e.id) != ignored,
+        actors.map(SurveyRow::Actor),
+        |(id, _, _)| Some(id) != ignored,
         |left, top, w, h| {
             for y in top..top + h {
                 for x in left..left + w {
@@ -167,6 +158,21 @@ fn walk(
             }
         },
     );
+    closed
+}
+
+fn walk(
+    view: &PlayerView,
+    origin: (i32, i32),
+    ignored: Option<u32>,
+    avoid_enemy: bool,
+    mut visit: impl FnMut(i32, i32, i32, bool),
+) {
+    let index = board_index(view);
+    let Some(start) = index(origin.0, origin.1) else {
+        return;
+    };
+    let mut closed = barriers(view, ignored);
     // A survey party is not an assault group. Route around visible guard posts and troops.
     for enemy in view
         .visible_enemies
@@ -218,6 +224,92 @@ mod tests {
     use empire_contracts::map::TerrainType;
     use serde_json::Value;
     use std::sync::Arc;
+
+    #[test]
+    fn compressed_forest_keeps_obstacle_order_and_does_not_hide_wildlife() {
+        use empire_contracts::map::MapEntityPlacement;
+        let mut engine = super::super::objective_tests::district_scene();
+        let mut tree = 0;
+        for (x, id) in [
+            (3, "pine_tree"),
+            (4, "pine_tree"),
+            (5, "wild_boar"),
+            (7, "oak_tree"),
+        ] {
+            tree = engine
+                .world_mut()
+                .spawn_entity_at_tile(
+                    &MapEntityPlacement {
+                        def_id: id.into(),
+                        owner_id: -1,
+                        tile_x: x,
+                        tile_y: 12,
+                        facing_milli_deg: 0,
+                        footprint_tiles_x: None,
+                        footprint_tiles_y: None,
+                    },
+                    true,
+                )
+                .unwrap();
+        }
+        engine.world_mut().update_fog();
+        let world = engine.world();
+        let view = world.player_view(0).unwrap();
+        let indexed = world
+            .player_view_with_ratings(0, &world.power_ratings())
+            .unwrap();
+        let full = view
+            .visible_entities()
+            .map(|e| (e.id, e.x.div_euclid(1000), e.y.div_euclid(1000)))
+            .collect::<Vec<_>>();
+        let other = indexed
+            .survey_rows()
+            .map(|row| match row {
+                SurveyRow::Actor(e) => (e.id, e.x.div_euclid(1000), e.y.div_euclid(1000)),
+                SurveyRow::Cell { id, x, y } => (id, x, y),
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(other, full);
+        for &(id, _, _) in &full {
+            assert_eq!(indexed.observed_actor(id).map(|e| e.id), Some(id));
+        }
+        assert!(indexed.observed_actor(u32::MAX).is_none());
+        assert!(
+            indexed
+                .survey_rows()
+                .any(|r| matches!(r,SurveyRow::Cell{id,..} if id==tree))
+        );
+        assert!(indexed.other_resources().any(|e| e.def_id == "wild_boar"));
+        let walls = |v: &PlayerView, skip: Option<u32>| {
+            let mut blocks = Vec::new();
+            obstacles(
+                v,
+                |(id, _, _)| Some(id) != skip,
+                |x, y, w, h| blocks.push((x, y, w, h)),
+            );
+            blocks
+        };
+        assert_eq!(walls(&view, None), walls(&indexed, None));
+        assert_eq!(walls(&view, Some(tree)), walls(&indexed, Some(tree)));
+        assert_ne!(walls(&indexed, None), walls(&indexed, Some(tree)));
+        for skip in [None, Some(tree)] {
+            assert_eq!(barriers(&view, skip), barriers(&indexed, skip));
+        }
+        assert_ne!(barriers(&indexed, None), barriers(&indexed, Some(tree)));
+        for (x, y) in [(0, 0), (3, 12), (6, 12), (7, 13), (11, 4)] {
+            let marker = Vec2i {
+                x: x * 1000 + 500,
+                y: y * 1000 + 500,
+            };
+            for guard in [false, true] {
+                use super::super::objectives::land_near;
+                assert_eq!(
+                    land_near(&view, &marker, guard),
+                    land_near(&indexed, &marker, guard)
+                );
+            }
+        }
+    }
 
     #[test]
     fn traverses_charted_land_to_a_frontier_beyond_local_sight() {

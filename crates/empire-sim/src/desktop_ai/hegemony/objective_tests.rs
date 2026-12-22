@@ -1,6 +1,6 @@
 use std::{collections::BTreeMap, sync::Arc};
 
-use empire_contracts::generated::{RevealMode, RulesetId};
+use empire_contracts::generated::{RevealMode, RulesetId, SIM_TPS};
 use serde_json::{Value, json};
 
 use super::{Route, army::Task, objectives, strategy::Intent};
@@ -236,7 +236,7 @@ fn diplomatic_seat_trades_only_across_two_secure_discovered_districts() {
     assert!(!routes.in_service(&view));
 }
 
-fn enemy(id: i32, overlord_id: Option<i32>) -> crate::engine::PublicSeat {
+pub(super) fn enemy(id: i32, overlord_id: Option<i32>) -> crate::engine::PublicSeat {
     use empire_contracts::generated::{AgeId, DiplomaticStance};
     crate::engine::PublicSeat {
         player_id: id,
@@ -409,6 +409,14 @@ fn a_real_change_of_terms_or_a_new_war_reopens_talks_and_an_alarm_gets_a_reply()
     };
     assert!(plan.worth_retrying(&view, &demand));
     view.tick += 832;
+    assert!(!plan.worth_retrying(&view, &demand));
+    // Crossing a band can reopen talks eventually, not on the 40s retry.
+    view.war_weariness = 60;
+    assert!(!plan.worth_retrying(&view, &demand));
+    view.tick += 60 * SIM_TPS;
+    assert!(plan.worth_retrying(&view, &demand));
+    view.tick += 100 * SIM_TPS;
+    view.other_players[0].war_weariness = 100;
     assert!(!plan.worth_retrying(&view, &demand));
     let region = &mut view.regions.as_mut().unwrap()[1];
     region.owner_player_id = Some(0);

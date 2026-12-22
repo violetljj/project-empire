@@ -1,3 +1,4 @@
+mod charter;
 mod dispatch;
 mod market;
 mod public;
@@ -36,6 +37,9 @@ pub(super) struct Routes {
     #[serde(skip_serializing_if = "Option::is_none")]
     passage: Option<public_path::Passage>,
     next_survey: u32,
+    next_exchange: u32,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    next_charter: Option<u32>,
     next_lane_review: u32,
     survey_at: Option<Vec2i>,
     failed_lookouts: Vec<(Vec2i, u32)>,
@@ -132,6 +136,9 @@ impl Routes {
             .filter(|actor| live(actor) && origin(view, actor))
             .collect();
         let regions = view.regions.as_deref().unwrap_or_default();
+        if self.watch.missing_carts(view, &mut self.carts) {
+            self.next_survey = view.tick;
+        }
         if self
             .lane
             .as_ref()
@@ -158,6 +165,19 @@ impl Routes {
             }
             return;
         };
+        // A trading polity can have a domestic loop long before an eligible
+        // road. Survey completed pairs too, instead of only projects near the
+        // boundary chosen before the second market was built.
+        if !supplemental
+            && !first_guarded
+            && !holding
+            && self.carts.is_empty()
+            && self.staging.is_none()
+            && view.tick >= self.next_exchange
+        {
+            self.next_exchange = view.tick.saturating_add(30 * SIM_TPS);
+            self.existing_crossing(view, &home);
+        }
         if self.lane.is_none() && view.tick >= self.next_survey {
             self.failed_lookouts
                 .retain(|(_, retry_at)| view.tick < *retry_at);
@@ -188,6 +208,7 @@ impl Routes {
             self.next_lane_review = view.tick.saturating_add(3 * 60 * SIM_TPS);
             if let Some(alternative) = road::find(view, regions, Some(&previous.regions)) {
                 self.lane = Some(alternative);
+                self.passage = None;
                 self.carts.clear();
                 self.watch.clear_assignments();
                 self.staging = None;
@@ -235,13 +256,16 @@ impl Routes {
                     (Some(a), Some(b)) if a != b
                 )
             {
-                let cost = if supplemental {
-                    // Use the surveyed pair, including a ford or bend. Reapplying
-                    // the straight-line test here would veto both hiring and dispatch.
-                    self.passage
-                        .as_ref()
-                        .filter(|p| p.pair == (source.id, remote.id))
-                        .map(|p| (0, p.steps, length))
+                // The primary economy can also use a surveyed bend; changing
+                // council priorities should not turn a working ford into a wall.
+                let surveyed = self
+                    .passage
+                    .as_ref()
+                    .filter(|p| p.pair == (source.id, remote.id));
+                let cost = if let Some(p) = surveyed {
+                    Some((0, p.steps, length))
+                } else if supplemental {
+                    None
                 } else {
                     lane.route_cost(view, &from, &to)
                 };
@@ -307,6 +331,7 @@ impl Routes {
         }
         for actor in view.own_entities.iter().filter(|actor| {
             cart(actor)
+                && !actor.loaded_cart
                 && actor.action != EntityActionState::Moving
                 && (!dispatch_only || actor.action == EntityActionState::Idle)
                 && !stopped.contains(&actor.id)
@@ -399,6 +424,10 @@ impl Routes {
                 &active_roads,
             )
         {
+            if let Some(at) = public::inspection(view, &build) {
+                self.survey_at = Some(at);
+                return;
+            }
             self.construction.started(view, &build);
             commands.push(build);
             return;
@@ -406,17 +435,16 @@ impl Routes {
         if used.len() >= usize::from(route_limit) {
             return;
         }
+        // The local deputy can commission at a different origin. Both
+        // budgets must honour the same outstanding purchases. Dispatching
+        // a cart already in the field (above) remains free.
+        let queued = crate::desktop_ai::economy::queued_caravans(view);
         if !first_guarded
-            && (view
-                .own_entities
-                .iter()
-                .any(|actor| cart(actor) && !stopped.contains(&actor.id))
-                || home.iter().any(|market| {
-                    market.production_queue.iter().any(|item| {
-                        item.kind == ProductionQueueItemViewKind::Unit
-                            && tagged(view, &item.id, "trade")
-                    })
-                }))
+            && (queued != 0
+                || view
+                    .own_entities
+                    .iter()
+                    .any(|actor| cart(actor) && !stopped.contains(&actor.id)))
         {
             return;
         }
@@ -426,6 +454,11 @@ impl Routes {
                 SimCommand::AdvanceAge { .. } | SimCommand::Train { .. }
             )
         }) {
+            return;
+        }
+        if queued + view.own_entities.iter().filter(|actor| cart(actor)).count()
+            >= usize::from(personality.caravans) + 3
+        {
             return;
         }
         let choice = home
@@ -447,10 +480,7 @@ impl Routes {
                 Some((score, market.id, caravan))
             })
             .max_by_key(|&(score, id, _)| (score, std::cmp::Reverse(id)));
-        if let Some((_, building_id, caravan)) = choice
-            && view.own_entities.iter().filter(|actor| cart(actor)).count()
-                < usize::from(personality.caravans) + 3
-        {
+        if let Some((_, building_id, caravan)) = choice {
             commands.push(SimCommand::Train {
                 player_id: view.player_id,
                 queued: None,

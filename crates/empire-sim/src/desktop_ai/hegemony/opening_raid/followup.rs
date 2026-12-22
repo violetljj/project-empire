@@ -157,7 +157,12 @@ impl OpeningRaid {
             return;
         }
         if view.treaty_remaining_ticks > 0
-            || !view.hegemony_countdowns.is_empty()
+            // Only spare riders sortie. A distant territorial timer can
+            // still accommodate the ride and return; a tight race cannot.
+            || view.hegemony_countdowns.iter().any(|clock|{
+                clock.economy.is_some()
+                    || clock.diplomacy.is_some_and(|time|time <= (2*SORTIE) as i32)
+            })
             || !trail.enemy(view)
             || !trail.riders.is_disjoint(withdrawing)
             || !starting

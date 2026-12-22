@@ -138,8 +138,10 @@ impl Expedition {
             }
             let contact = settle_frontier
                 .then(|| {
-                    view.visible_entities()
-                        .filter(|e| blockers.contains(&e.id) && e.hp > 0)
+                    blockers
+                        .iter()
+                        .filter_map(|&id| view.observed_actor(id))
+                        .filter(|e| e.hp > 0)
                         .filter_map(|e| {
                             let range = view
                                 .own_entities

@@ -40,6 +40,44 @@ impl<'a> Column<'a> {
         }
         (self.speed > pace).then(|| gap / (self.speed - pace))
     }
+
+    // The nominal stern chase misses a faster but *approaching* cart.
+    // Estimate only a short meeting window from two observations of the
+    // same visible cart. Order the visible target, never an inferred depot.
+    fn crossing(&self, now: &Vec2i, pace: i64, previous: &Vec2i, elapsed: u32) -> Option<i64> {
+        if !(SIM_TPS / 2..=4 * SIM_TPS).contains(&elapsed)
+            || distance(&self.group.at, previous) <= distance(&self.group.at, now)
+        {
+            return None;
+        }
+        let dt = i64::from(elapsed);
+        let travelled = distance(previous, now).isqrt();
+        if travelled < 500 || travelled > 2 * dt * pace {
+            return None;
+        }
+        // Round up to a full second. Once the projected gap opens again,
+        // a slower column must not count an outbound turn as a catch.
+        let dx = i64::from(now.x - previous.x);
+        let dy = i64::from(now.y - previous.y);
+        let gap = |t: i64| {
+            let x = i64::from(now.x - self.group.at.x) + dx * t / dt;
+            let y = i64::from(now.y - self.group.at.y) + dy * t / dt;
+            x * x + y * y
+        };
+        let mut before = gap(0);
+        for seconds in 1..=6 {
+            let t = seconds * i64::from(SIM_TPS);
+            let at = gap(t);
+            if at > before {
+                break;
+            }
+            if at <= (self.speed * t + self.reach).pow(2) {
+                return Some(t);
+            }
+            before = at;
+        }
+        None
+    }
 }
 
 // When home and field both need help, reserve the company that can
@@ -76,6 +114,7 @@ impl Orders {
         };
         if view.treaty_remaining_ticks > 0 || !hostile(rival) {
             self.convoy = None;
+            self.cart_sample = None;
             groups.clear();
             return false;
         }
@@ -100,8 +139,15 @@ impl Orders {
             groups.clear();
             return false;
         }
+        let observation = self.cart_sample.take();
         let bid = |column: &Column, task: &Task, at: &Vec2i, pace| {
-            let ticks = column.contact(at, pace)?;
+            let crossing = observation.as_ref().and_then(|(id, old, tick)| {
+                if pace == 0 || *task != Task::Raid(*id) {
+                    return None;
+                }
+                column.crossing(at, pace, old, view.tick.saturating_sub(*tick))
+            });
+            let ticks = column.contact(at, pace).into_iter().chain(crossing).min()?;
             let leader = column.group.members[0];
             let committed = issued.get(&leader).is_some_and(|p| p.task == *task);
             Some((
@@ -140,6 +186,9 @@ impl Orders {
                 *best = Some((key, at, pace));
             }
         }
+        self.cart_sample = cart
+            .as_ref()
+            .map(|((_, id), at, _)| (*id, at.clone(), view.tick));
         let observation = cart
             .as_ref()
             .map(|((_, id), at, _)| (Task::Raid(*id), at.clone()));
@@ -239,6 +288,31 @@ mod tests {
         view.own_entities[0].def_id = "archer".into();
         assert_eq!(dispatch(&view, &mut orders).unwrap().claimed, [101].into());
         assert_eq!(orders.issued[&101].task, Task::Raid(901));
+    }
+
+    #[test]
+    fn infantry_can_meet_an_approaching_cart_but_not_follow_it_into_fog() {
+        let mut view = road();
+        view.own_entities[1].stance = CombatStance::NoAttack;
+        let mut orders = Orders::default();
+        view.visible_enemies[0].x = 18500;
+        dispatch(&view, &mut orders);
+        view.tick += 32;
+        view.visible_enemies[0].x = 16500;
+        let response = dispatch(&view, &mut orders).unwrap();
+        assert!(response.commands.iter().any(|c| matches!(c,
+            SimCommand::AttackTarget {entity_ids,target_entity_id:901,..} if entity_ids==&[101])));
+        view.tick += 32;
+        view.visible_enemies.clear();
+        if let Some(order) = dispatch(&view, &mut orders) {
+            assert!(
+                !order
+                    .commands
+                    .iter()
+                    .any(|c| matches!(c, SimCommand::AttackTarget { .. }))
+            );
+        }
+        assert!(orders.cart_sample.is_none());
     }
 
     #[test]

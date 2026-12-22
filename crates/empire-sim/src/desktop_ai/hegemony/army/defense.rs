@@ -61,10 +61,10 @@ impl Orders {
                     c.contested || c.player_id.is_some_and(|id| id != view.player_id)
                 });
             let need = enemies + 1 - posted;
-            alarms.push((!taking, std::cmp::Reverse(need), site.id.as_str(), at));
+            alarms.push((!taking, std::cmp::Reverse(need), site.id.as_str(), at, None));
         }
         // A raid between the flags competes for the same two relief slots.
-        // Cover the crossing, not the moving raider: don't chase a decoy.
+        // Screen a living cart rather than chasing the raider beyond sight.
         if !road.is_empty() {
             for cart in view.own_entities.iter().filter(|e| {
                 e.hp > 0
@@ -87,23 +87,23 @@ impl Orders {
                         view.diplomacy.get(&e.owner_id) == Some(&DiplomaticStance::Enemy)
                             && opposition(view, e.owner_id, e.owner_id)
                             && soldier(view, e)
-                            && distance(&point(e), &at) <= 5500_i64.pow(2)
+                            && distance(&point(e), &at) <= 9000_i64.pow(2)
                     })
                     .min_by_key(|e| (distance(&point(e), &at), e.id))
                     && !alarms
                         .iter()
-                        .any(|(_, _, _, goal)| distance(goal, &point(enemy)) <= 8500_i64.pow(2))
+                        .any(|(_, _, _, goal, _)| distance(goal, &point(enemy)) <= 8500_i64.pow(2))
                 {
-                    alarms.push((true, std::cmp::Reverse(1), region, point(enemy)));
+                    alarms.push((true, std::cmp::Reverse(1), region, at, Some(cart.id)));
                     break;
                 }
             }
         }
-        alarms.sort_unstable_by_key(|&(quiet, need, id, _)| (quiet, need, id));
+        alarms.sort_unstable_by_key(|&(quiet, need, id, _, _)| (quiet, need, id));
         // post_guards has already excluded the near-cart interceptor and
         // budgeted for home defence, route posts and the last mobile column.
         let mut remaining = budget.min(2);
-        for (_, std::cmp::Reverse(mut need), _, at) in alarms {
+        for (_, std::cmp::Reverse(mut need), _, at, ward) in alarms {
             let goal = land_near(view, &at, true);
             let mut candidates = mobile
                 .iter()
@@ -117,13 +117,21 @@ impl Orders {
                         && !previous
                             .get(&g.members[0])
                             .is_some_and(|p| matches!(p.task, Task::Take { .. }))
-                        && distance(&g.at, &at) <= 28_000_i64.pow(2)
+                        && if ward.is_some() {
+                            // One nearby squad at most. Never drag a whole
+                            // regiment across the map to rescue one cart.
+                            g.members.len() <= 4 && distance(&g.at, &at) <= 14_000_i64.pow(2)
+                        } else {
+                            distance(&g.at, &at) <= 28_000_i64.pow(2)
+                        }
                 })
                 .collect::<Vec<_>>();
             candidates.sort_unstable_by_key(|g| {
-                let continuing = previous
-                    .get(&g.members[0])
-                    .is_some_and(|p| matches!(&p.task,Task::Advance(target) if *target == goal));
+                let continuing = previous.get(&g.members[0]).is_some_and(|p| match &p.task {
+                    Task::Advance(target) => ward.is_none() && *target == goal,
+                    Task::Escort(id) => ward == Some(*id),
+                    _ => false,
+                });
                 (
                     distance(&g.at, &at).isqrt()
                         + need.saturating_sub(g.members.len()) as i64 * 2500
@@ -132,7 +140,8 @@ impl Orders {
                 )
             });
             for group in candidates {
-                self.issue(view, group, Task::Advance(goal.clone()), result, previous);
+                let task = ward.map_or_else(|| Task::Advance(goal.clone()), Task::Escort);
+                self.issue(view, group, task, result, previous);
                 remaining -= 1;
                 if remaining == 0 {
                     return;
@@ -234,6 +243,49 @@ mod tests {
         assert!(guard(&mut orders, &view, false).commands.is_empty());
         view.visible_enemies.clear();
         assert!(guard(&mut orders, &view, false).claimed.is_empty());
+    }
+
+    #[test]
+    fn a_home_trade_route_can_call_a_small_screen_without_vacating_its_post() {
+        let mut view = frontier();
+        // A skirmish on the road, outside the flag's alarm radius.
+        view.visible_enemies.truncate(1);
+        view.visible_enemies[0].y = 18_500;
+        for unit in &mut view.own_entities[1..5] {
+            unit.y = 12_500;
+        }
+        let mut cart = view.own_entities[0].clone();
+        cart.id = 110;
+        cart.def_id = "trade_cart".into();
+        cart.y = 17_500;
+        cart.action = EntityActionState::Trading;
+        view.own_entities.push(cart);
+        let groups = groups::collect(&view, true, &BTreeSet::new());
+        let mut orders = Orders::default();
+        let mut result = Tactical {
+            coordinated: true,
+            ..Tactical::default()
+        };
+        let at = capture(&view.regions.as_ref().unwrap()[1]);
+        orders.post_guards(
+            &view,
+            &groups,
+            vec![Station {
+                region: "frontier".into(),
+                marker: at.clone(),
+                approach: at,
+            }],
+            Intent {
+                route: Some(Route::Economy),
+                ..Intent::default()
+            },
+            &mut result,
+            &mut BTreeMap::new(),
+        );
+        assert!(matches!(orders.issued[&101].task, Task::Guard(_)));
+        assert!(result.commands.iter().any(|c| matches!(c,
+            SimCommand::Guard { target_entity_id: 110, entity_ids, .. }
+            if entity_ids == &[102,103,104,105])));
     }
 
     #[test]

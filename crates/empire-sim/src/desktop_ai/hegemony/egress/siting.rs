@@ -1,6 +1,10 @@
 //! Keep ordinary foundations out of working streets without moving a
 //! specialised project away from the very feature that made it useful.
 mod arcade;
+mod avenue;
+mod byways;
+mod delivery;
+mod landing;
 
 use super::{
     Egress, EntityDef, EntityKind, Footprint, PlayerView, Roads, SimCommand, Vec2i, preparation,
@@ -91,11 +95,11 @@ fn recruits(def: &EntityDef) -> bool {
 
 // Remember only usable, nearby military fronts. A later wood camp shouldn't
 // undo the barracks siting decision, nor must a cramped old yard block housing.
-fn fronts(view: &PlayerView, plot: Footprint, map: &Roads, all: bool) -> Vec<Yard> {
+fn fronts(view: &PlayerView, plot: Footprint, map: &Roads, all: bool, radius: i32) -> Vec<Yard> {
     if !view.inward_muster {
         return Vec::new();
     }
-    let near = plot.padded(9); // six tiles of alternatives + three for the exit
+    let near = plot.padded(radius + 3); // include the farthest alternatives and the exit
     view.own_entities
         .iter()
         .filter_map(|actor| {
@@ -214,7 +218,44 @@ impl Egress {
                 || batch.iter().any(|&(b, _)| b.overlaps(p))
         };
         let exit = map.path(town.rim(), None).unwrap_or_default();
-        let fronts = fronts(view, plot, map, def.footprint.arcade_width.is_some());
+        let outlet = byways::Outlet::survey(town, map, exit.first());
+        let last_road = outlet.sealed_by(plot);
+        let producer = recruits(def);
+        let crossing = landing::approach(view, town, map, plot);
+        let bank = landing::cuts(&crossing, plot);
+        let haul = delivery::Haul::survey(view, town, map);
+        let strands_workers = haul.cuts(plot);
+        // An ordinary home can go on the other side of the town; a work
+        // site must stay near its resources. Otherwise each new home takes
+        // the next free lot until the last one re-blocks this same ford.
+        const NEAR: i32 = 10;
+        const INFILL: i32 = 16;
+        let housing = bank && !producer && def.tags.iter().any(|t| t == "house");
+        let forecourts = map.forecourts(if housing {
+            plot.padded(INFILL - NEAR)
+        } else {
+            plot
+        });
+        let seals_door = forecourts.seals(plot);
+        let assembly = avenue::approach(view, town, map, &exit, plot);
+        let radius = if housing || last_road {
+            INFILL
+        } else if seals_door
+            || strands_workers
+            || bank
+            || !producer && (map.blocks_loading_area(plot) || assembly.blocks_yard(town, plot))
+        {
+            NEAR
+        } else {
+            6
+        };
+        let fronts = fronts(
+            view,
+            plot,
+            map,
+            def.footprint.arcade_width.is_some(),
+            radius,
+        );
         if let Some(span) = def.footprint.arcade_width {
             let street = arcade::Street {
                 town,
@@ -234,7 +275,8 @@ impl Egress {
             && plot
                 .tiles()
                 .any(|cell| view.is_explored(cell.0, cell.1) && !map.open(cell));
-        let hard = obstructed
+        let hard = last_road
+            || obstructed
             || reserved(plot)
             || crosses(plot) && map.path(town.rim(), Some(plot)).is_none();
         // Busy towns already supporting passing traffic should not squeeze it
@@ -247,7 +289,19 @@ impl Egress {
         };
         let narrows = |p: Footprint| wide.iter().any(|&(x, y)| p.intersects(x, y, 2, 2));
         let narrower = narrows(plot) && map.boulevard(town, &exit, Some(plot)).is_none();
-        let producer = recruits(def);
+        // One legal road to the nearest flag is not enough when an entire
+        // column has to share it with returning workers. Preserve an existing
+        // independent way out before the last two streets merge into one.
+        let byways = (busy && town.padded(14 + radius).overlaps(plot))
+            .then(|| byways::Ways::survey(town, map, !producer && byways::columns(view, town)));
+        // Keep the standard itself accessible, including during a truce:
+        // the next side to control it need not be the side building here.
+        let covers_flag = |p: Footprint| {
+            view.regions.iter().flatten().any(|r| {
+                let tile = (r.capture_tile.x, r.capture_tile.y);
+                p.covers(tile) && map.open(tile)
+            })
+        };
         let workers: Vec<_> = view
             .own_entities
             .iter()
@@ -258,7 +312,13 @@ impl Egress {
             })
             .map(|e| (e.x.div_euclid(1000), e.y.div_euclid(1000)))
             .collect();
-        let cost = |p: Footprint, tight: bool| {
+        let cost = |p: Footprint, tight: bool, original: bool| {
+            let cuts_landing = if original {
+                bank
+            } else {
+                landing::cuts(&crossing, p)
+            };
+            let cuts_exit = byways.as_ref().is_some_and(|ways| ways.cuts(p, original));
             let clear = |cell| !p.covers(cell) && map.open(cell);
             let blocked = producer
                 && view.inward_muster
@@ -268,16 +328,40 @@ impl Egress {
                     .any(|&front| p.padded(3).covers(front.apron(0, 0)) && !roomy(front, clear));
             // Prefer a worker's only way out over the cart lane, passing
             // space and muster apron. None is a new veto on construction.
-            8 * u32::from(map.traps(p, &workers))
-                + 4 * u32::from(map.cuts_street(p))
+            256 * u32::from(if original {
+                strands_workers
+            } else {
+                haul.cuts(p)
+            }) + 128 * u32::from(map.traps(p, &workers))
+                + 64 * u32::from(!producer && assembly.blocks_yard(town, p))
+                + 32 * u32::from(if original {
+                    seals_door
+                } else {
+                    forecourts.seals(p)
+                })
+                // A bank can also be the only wide road out of town. Do
+                // not trade both for a shorter trip from a training yard.
+                + 16 * u32::from(covers_flag(p) || cuts_landing || cuts_exit)
+                + 8 * u32::from(cuts_landing && cuts_exit)
+                + 8 * u32::from(map.blocks_loading_area(p))
+                + 4 * u32::from(
+                    map.cuts_street(p) || assembly.reserved.iter().any(|s| s.overlaps(p)),
+                )
                 + 2 * u32::from(tight)
                 + u32::from(blocked)
         };
-        let original = cost(plot, narrower);
+        let original = cost(plot, narrower, true);
         if !hard && original == 0 {
             return Some(plot);
         }
 
+        // A shifted house can land across a different barracks' outlet.
+        // Walking its short approach once per displaced foundation is much
+        // cheaper than rerouting every regiment for every candidate lot.
+        let other_exits = avenue::unaffected(map, &fronts, &exit, plot);
+        let alternative = |p: Footprint| {
+            cost(p, narrows(p), false) + 16 * u32::from(other_exits.iter().any(|s| s.overlaps(p)))
+        };
         let link = furnace(view, def, plot);
         let origin = Vec2i {
             x: plot.x,
@@ -295,26 +379,30 @@ impl Egress {
             } else {
                 def
             };
-            let chosen = preparation::build_matching(view, def, &origin, first..=6, |cx, cy| {
-                let p = Footprint {
-                    x: cx - width / 2,
-                    y: cy - height / 2,
-                    width,
-                    height,
-                };
-                if reserved(p)
-                    || def.footprint.arcade_width.is_some() && !arcade::same_ward(view, plot, p)
-                    || hard && (p.x, p.y) != (plot.x, plot.y) && crosses(p)
-                    || link.is_some_and(|forge| !forge.rim().any(|t| p.covers(t)))
-                    || !p
-                        .tiles()
-                        .all(|(x, y)| view.is_visible(x, y) && map.open((x, y)))
-                {
-                    return None;
-                }
-                let cost = cost(p, narrows(p));
-                (hard || cost < original).then_some(cost)
-            });
+            let chosen =
+                preparation::build_matching(view, def, &origin, first..=radius, |cx, cy| {
+                    let p = Footprint {
+                        x: cx - width / 2,
+                        y: cy - height / 2,
+                        width,
+                        height,
+                    };
+                    // The extra search is for infill, not a remote outpost.
+                    if housing && !town.padded(12).overlaps(p) && !plot.padded(NEAR).overlaps(p)
+                        || reserved(p)
+                        || def.footprint.arcade_width.is_some() && !arcade::same_ward(view, plot, p)
+                        || hard && (p.x, p.y) != (plot.x, plot.y) && crosses(p)
+                        || last_road && outlet.spans(p)
+                        || link.is_some_and(|forge| !forge.rim().any(|t| p.covers(t)))
+                        || !p
+                            .tiles()
+                            .all(|(x, y)| view.is_visible(x, y) && map.open((x, y)))
+                    {
+                        return None;
+                    }
+                    let cost = alternative(p);
+                    (hard || cost < original).then_some(cost)
+                });
             if let Some(SimCommand::Build {
                 tile_x: x,
                 tile_y: y,
@@ -329,11 +417,12 @@ impl Egress {
                 };
                 // Recheck only the shortlisted replacement. Moving a worksite may
                 // redirect the same road around the next side of a furnace.
-                if (!crosses(p) || map.path(town.rim(), Some(p)).is_some())
+                if !outlet.sealed_by(p)
+                    && (!crosses(p) || map.path(town.rim(), Some(p)).is_some())
                     && (!producer || can_muster_from_plan(view, def, x + width / 2, y + height / 2))
                 {
                     let shift = (x - plot.x).abs().max((y - plot.y).abs());
-                    return Some(((cost(p, narrows(p)), shift), p));
+                    return Some(((alternative(p), shift), p));
                 }
             }
             None

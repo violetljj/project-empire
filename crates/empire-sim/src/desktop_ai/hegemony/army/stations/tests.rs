@@ -157,9 +157,13 @@ fn an_outbound_intercept_preserves_both_working_stops_and_covers_a_visible_ambus
         assert!(matches!(orders.issued[&id].task, Task::Guard(_)));
     }
     assert!(commands.iter().any(|c| matches!(c, SimCommand::AttackTarget {entity_ids, target_entity_id:201, ..} if entity_ids == &[103])));
-    assert!(
-        matches!(&orders.issued[&104].task, Task::Advance(at) if distance(at, &point(&view.visible_enemies[1])) < 4000_i64.pow(2))
-    );
+    // The ward keeps moving. Follow its id instead of attacking a stale
+    // ambush point as the column rounds the next bend.
+    assert_eq!(orders.issued[&104].task, Task::Escort(105));
+    assert!(commands.iter().any(|c| matches!(
+        c, SimCommand::Guard { entity_ids, target_entity_id: 105, .. }
+            if entity_ids == &[104]
+    )));
     view.tick += 32;
     view.visible_enemies.pop();
     decide(&mut orders, &view);
@@ -270,4 +274,137 @@ fn a_vacancy_cannot_turn_a_passing_army_into_sentries_or_recall_a_distant_scout(
         &post,
         Some(120 * SIM_TPS as i32)
     ));
+}
+
+#[test]
+fn a_straggler_cannot_cancel_the_others_watch_but_one_scout_is_not_a_watch() {
+    let mut view = raid_at_home();
+    let soldier = view.own_entities[2].clone();
+    view.own_entities = [1500, 12500, 13000, 14500]
+        .into_iter()
+        .enumerate()
+        .map(|(i, x)| {
+            let mut u = soldier.clone();
+            u.id = 101 + i as u32;
+            u.action = EntityActionState::Idle;
+            u.x = x;
+            u
+        })
+        .collect();
+    let post = Station {
+        region: "frontier".into(),
+        marker: Vec2i { x: 16500, y: 4500 },
+        approach: Vec2i { x: 16500, y: 4500 },
+    };
+    let group = Group {
+        members: vec![101, 102, 103, 104],
+        at: Vec2i { x: 10375, y: 4500 },
+        formation: None,
+        regiment: None,
+    };
+    let result = Tactical {
+        coordinated: true,
+        ..Default::default()
+    };
+    assert!(!on_post(&view, &group.at, &post));
+    assert_eq!(
+        bridge_watch(&view, &[&group], &post, &result)
+            .unwrap()
+            .members,
+        group.members
+    );
+    view.own_entities[3].x = 13500;
+    assert!(bridge_watch(&view, &[&group], &post, &result).is_none());
+    view.own_entities[3].x = 14500;
+    view.own_entities[1].action = EntityActionState::Moving;
+    assert!(bridge_watch(&view, &[&group], &post, &result).is_none());
+    let skeleton = Group {
+        members: vec![101, 103, 104],
+        at: Vec2i { x: 9667, y: 4500 },
+        formation: None,
+        regiment: None,
+    };
+    assert!(bridge_watch(&view, &[&skeleton], &post, &result).is_none());
+    view.own_entities[1].action = EntityActionState::Idle;
+    view.own_entities[0].stance = CombatStance::NoAttack;
+    assert!(bridge_watch(&view, &[&group], &post, &result).is_none());
+    view.own_entities[0].stance = CombatStance::Aggressive;
+    view.own_entities[1].x = 7500;
+    assert!(bridge_watch(&view, &[&group], &post, &result).is_none());
+    view.own_entities[2].x = 8500;
+    assert!(bridge_watch(&view, &[&group], &post, &result).is_none());
+}
+
+#[test]
+fn a_split_watch_reserves_one_company_without_either_stopping_or_recalling_it() {
+    let mut view = raid_at_home();
+    view.visible_enemies.clear();
+    let soldier = view.own_entities[2].clone();
+    view.own_entities.clear();
+    for (i, x) in [1500, 12500, 13000, 14500, 2500].into_iter().enumerate() {
+        let mut u = soldier.clone();
+        u.id = 101 + i as u32;
+        u.x = x;
+        u.action = if i == 0 {
+            EntityActionState::Moving
+        } else {
+            EntityActionState::Idle
+        };
+        view.own_entities.push(u);
+    }
+    let outpost = &mut view.regions.as_mut().unwrap()[1];
+    outpost.owner_player_id = Some(0);
+    outpost.controller_player_id = Some(0);
+    outpost.occupied_value_permille = None;
+    outpost.capture = None;
+    let groups = [
+        Group {
+            members: vec![101, 102, 103, 104],
+            at: Vec2i { x: 10375, y: 4500 },
+            formation: None,
+            regiment: None,
+        },
+        Group {
+            members: vec![105],
+            at: Vec2i { x: 2500, y: 4500 },
+            formation: None,
+            regiment: None,
+        },
+    ];
+    let intent = Intent {
+        intercept: true,
+        rival: Some(1),
+        route: Some(Route::Diplomacy),
+        ..Intent::default()
+    };
+    let mut commander = Orders {
+        bridgehead: Some(("frontier".into(), 40)),
+        next_plan: 60,
+        ..Default::default()
+    };
+    let review = |o: &mut Orders, v: &PlayerView, n| {
+        let mut result = Tactical {
+            coordinated: true,
+            ..Default::default()
+        };
+        o.post_guards(
+            v,
+            &groups[..n],
+            vec![],
+            intent,
+            &mut result,
+            &mut BTreeMap::new(),
+        );
+        assert!(result.commands.is_empty());
+        result.claimed
+    };
+    assert!(review(&mut commander, &view, 1).is_empty());
+    assert_eq!(
+        review(&mut commander, &view, 2),
+        BTreeSet::from([101, 102, 103, 104])
+    );
+    assert_eq!(commander.next_plan, 40);
+    view.tick = 40;
+    assert!(review(&mut commander, &view, 2).is_empty());
+    assert_eq!(commander.bridgehead, None);
 }

@@ -86,6 +86,7 @@ impl Strategy {
         }
 
         let regions = view.regions.as_deref().unwrap_or_default();
+        let recent = self.recent_occupier(view);
         let priority_rival = view
             .other_players
             .iter()
@@ -98,6 +99,7 @@ impl Strategy {
                 (
                     disputed,
                     hostile(p),
+                    recent == Some(p.player_id),
                     p.power,
                     std::cmp::Reverse(p.player_id),
                 )

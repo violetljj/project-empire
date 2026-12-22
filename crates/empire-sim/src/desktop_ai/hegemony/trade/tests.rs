@@ -81,6 +81,74 @@ fn an_acquired_post_remains_a_destination_only_while_the_passage_is_secure() {
 }
 
 #[test]
+fn a_lost_cart_does_not_send_the_next_one_straight_back_to_the_same_crossing() {
+    let (mut view, source, cart, remote) = market_scene();
+    view.resources.wood = 0;
+    let mut routes = Routes::default();
+    assert!(matches!(&plan(&mut routes, &view)[..],
+        [SimCommand::Trade { entity_ids, .. }] if entity_ids == &[cart]));
+    let replacement = view.own_entities.last().unwrap().id + 50;
+    view.own_entities
+        .iter_mut()
+        .find(|e| e.id == cart)
+        .unwrap()
+        .id = replacement;
+    view.own_entities.sort_by_key(|e| e.id);
+    view.tick += 120;
+    assert!(plan(&mut routes, &view).is_empty());
+    assert!(routes.watch.tracks_failed_route(source, remote));
+    assert!(!routes.watch.tracks_failed_route(source, remote + 1));
+    view.tick += 90 * SIM_TPS;
+    assert!(matches!(&plan(&mut routes, &view)[..],
+        [SimCommand::Trade { entity_ids, .. }] if entity_ids == &[replacement]));
+}
+
+#[test]
+fn a_surveyed_corner_is_not_proof_a_frontier_depot_is_still_clear() {
+    let (mut view, _, _, _) = market_scene();
+    let order = SimCommand::Build {
+        player_id: 0,
+        queued: None,
+        builder_ids: vec![101],
+        building_def_id: "market".into(),
+        tile_x: 5,
+        tile_y: 7,
+        footprint_tiles_x: Some(4),
+        footprint_tiles_y: Some(3),
+    };
+    assert!(super::public::inspection(&view, &order).is_none());
+    let mut fog = view.fog.to_vec();
+    fog[(9 * view.map_width + 8) as usize] = 1;
+    view.fog = fog.into();
+    assert!(view.is_explored(8, 9) && !view.is_visible(8, 9));
+    let missing = super::public::inspection(&view, &order).unwrap();
+    assert_eq!((missing.x, missing.y), (8500, 9500));
+}
+
+#[test]
+fn never_erase_a_returning_shipment_during_a_short_queue_or_a_change_of_depot() {
+    let (mut view, _, cart, _) = market_scene();
+    view.resources.wood = 0;
+    let mut routes = Routes::default();
+    assert!(matches!(
+        plan(&mut routes, &view).as_slice(),
+        [SimCommand::Trade { .. }]
+    ));
+    let idx = view.own_entities.iter().position(|e| e.id == cart).unwrap();
+    view.own_entities[idx].action = EntityActionState::Trading;
+    view.own_entities[idx].loaded_cart = true;
+    view.tick += 120;
+    assert!(plan(&mut routes, &view).is_empty());
+    view.tick += 24 * SIM_TPS;
+    assert!(plan(&mut routes, &view).is_empty());
+    // A new plan sees the same returning cart, but did not send it.
+    assert!(plan(&mut Routes::default(), &view).is_empty());
+    view.tick += 36 * SIM_TPS;
+    assert!(matches!(plan(&mut routes,&view).as_slice(),
+        [SimCommand::Stop {entity_ids,..}] if entity_ids == &[cart]));
+}
+
+#[test]
 fn failed_road_suspends_dispatch_without_rebuying_the_cart_and_expires_even_when_alone() {
     let (mut view, source, cart, remote) = market_scene();
     view.resources.wood = 0;
@@ -245,3 +313,75 @@ fn a_new_cart_can_depart_on_a_finished_passage_during_a_race_without_new_spendin
     routes.manage(&view, policy, None, &mut commands, true);
     assert!(commands.is_empty());
 }
+
+#[test]
+fn a_guarded_route_counts_other_markets_before_buying_a_ninth_cart() {
+    use empire_contracts::generated::{ProductionQueueItemView, ProductionQueueItemViewKind};
+    let (mut view, source, cart, _) = market_scene();
+    let mut policy = Profiles::default().for_civilization(&view.civ_id);
+    policy.caravans = 5;
+    view.hegemony_progress
+        .as_mut()
+        .unwrap()
+        .economy
+        .guarded_trade_routes = 1;
+    view.resources.wood = 100;
+    let mut next = view.own_entities.last().unwrap().id + 100;
+    let mut copy = view
+        .own_entities
+        .iter()
+        .find(|e| e.id == cart)
+        .unwrap()
+        .clone();
+    view.own_entities.retain(|e| e.id != cart);
+    copy.action = EntityActionState::Moving;
+    for _ in 0..6 {
+        copy.id = next;
+        next += 1;
+        view.own_entities.push(copy.clone());
+    }
+    let mut depot = view
+        .own_entities
+        .iter()
+        .find(|e| e.id == source)
+        .unwrap()
+        .clone();
+    depot.production_queue.push(ProductionQueueItemView {
+        kind: ProductionQueueItemViewKind::Unit,
+        id: "trade_cart".to_owned(),
+        branch_id: None,
+        progress_ticks: 120,
+        total_ticks: 720,
+    });
+    for x in [4500, 5500] {
+        depot.id = next;
+        next += 1;
+        depot.x = x;
+        view.own_entities.push(depot.clone());
+    }
+    let buy = |v: &PlayerView| {
+        let mut commands = Vec::new();
+        Routes::default().plan(v, policy, None, &mut commands);
+        commands.into_iter().find_map(|order| match order {
+            SimCommand::Train {
+                building_id,
+                unit_def_id,
+                ..
+            } if unit_def_id == "trade_cart" => Some(building_id),
+            _ => None,
+        })
+    };
+    assert_eq!(buy(&view), None);
+    view.own_entities
+        .last_mut()
+        .unwrap()
+        .production_queue
+        .clear();
+    // The nearer depot has both a free queue and a shorter haul.
+    assert_eq!(buy(&view), Some(depot.id));
+    view.own_entities.last_mut().unwrap().production_queue = depot.production_queue;
+    view.own_entities.last_mut().unwrap().hp = 0;
+    assert_eq!(buy(&view), Some(source));
+}
+
+mod approach;

@@ -1,6 +1,7 @@
 //! Draft from the square where a party can form, not whichever handful of
 //! workers happens to have the lowest IDs in a narrow harvesting lane.
 use super::*;
+use crate::engine::SurveyRow;
 use empire_contracts::map::TerrainType;
 
 pub(in super::super) struct Rally<'a> {
@@ -11,8 +12,24 @@ pub(in super::super) struct Rally<'a> {
 impl<'a> Rally<'a> {
     pub(in super::super) fn new(view: &'a PlayerView) -> Self {
         let mut walls = Vec::new();
-        for e in view.visible_entities().filter(|e| e.hp > 0) {
-            if let Some(d) = view.resolved_defs.get(&e.def_id)
+        let mut resolve = crate::desktop_ai::observed_def(view);
+        for row in view.survey_rows() {
+            let e = match row {
+                SurveyRow::Actor(e) => e,
+                SurveyRow::Cell { x, y, .. } => {
+                    walls.push(Footprint {
+                        x,
+                        y,
+                        width: 1,
+                        height: 1,
+                    });
+                    continue;
+                }
+            };
+            if e.hp <= 0 {
+                continue;
+            }
+            if let Some(d) = resolve(&e.def_id)
                 && d.kind != EntityKind::Unit
                 && d.footprint.blocks_movement
             {

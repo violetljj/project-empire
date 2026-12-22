@@ -451,7 +451,9 @@ fn place(
             {
                 return None;
             }
-            let clearance = lane.market_clearance_cost(view, x, y);
+            let unconfirmed =
+                super::public::missing_tile(view, x - w / 2, y - h / 2, w, h).is_some();
+            let clearance = lane.market_clearance_cost(view, x, y) + 256 * u32::from(unconfirmed);
             if partners.is_empty() {
                 return Some(clearance);
             }

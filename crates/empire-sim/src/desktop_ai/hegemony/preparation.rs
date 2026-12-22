@@ -1,22 +1,17 @@
 mod budget;
+mod sites;
+pub(super) use sites::build_matching;
 #[cfg(test)]
 mod tests;
 
 use std::{collections::BTreeSet, ops::RangeInclusive};
 
-use empire_contracts::{
-    generated::{
-        EntityActionState, EntityDef, EntityDefFootprintShape, EntityKind, SimCommand,
-        SimCommandDraftRole, Vec2i,
-    },
-    map::TerrainType,
+use empire_contracts::generated::{
+    EntityActionState, EntityDef, EntityKind, SimCommand, SimCommandDraftRole, Vec2i,
 };
 
 use crate::{
-    desktop_ai::{
-        economy::{CityView, placement},
-        military::recruitment::Gaps,
-    },
+    desktop_ai::{economy::CityView, military::recruitment::Gaps},
     economy::contains,
     engine::PlayerView,
 };
@@ -53,24 +48,25 @@ pub(super) fn within_herd_budget(view: &PlayerView, city: &CityView, order: &Sim
 
 pub(super) fn mobilize(
     view: &PlayerView,
-    gaps: Gaps,
+    gaps: impl FnOnce() -> Gaps,
     reserve: u8,
     orders: &[SimCommand],
     home_guard: Option<&BTreeSet<u32>>,
+    intercept: bool,
 ) -> Option<SimCommand> {
     let city = view.desktop_city.as_ref()?;
-    if city.city.resident_counts.sheltered != 0
-        || committing_resources(orders)
-        || view
-            .own_entities
-            .iter()
-            .filter(|actor| {
-                soldier(view, actor) && home_guard.is_none_or(|guard| !guard.contains(&actor.id))
-            })
-            .take(usize::from(reserve))
-            .count()
-            >= usize::from(reserve)
-    {
+    if committing_resources(orders) {
+        return None;
+    }
+    let field_strength = view
+        .own_entities
+        .iter()
+        .filter(|actor| {
+            soldier(view, actor) && home_guard.is_none_or(|guard| !guard.contains(&actor.id))
+        })
+        .take(usize::from(reserve))
+        .count();
+    if field_strength >= usize::from(reserve) {
         return None;
     }
     let uses_companies = city
@@ -92,8 +88,15 @@ pub(super) fn mobilize(
     };
     // A stranded force can recruit from its existing armory. An unfinished
     // barracks is a future producer, not a reason to ignore the working one.
-    let armory = home_guard
-        .and_then(|_| city.rules.as_ref()?.chain.as_ref())
+    // A flag race is a bad time to leave the last militia waiting
+    // outside an idle arsenal for enough timber to build another hall.
+    let short_handed =
+        intercept && view.age == empire_contracts::generated::AgeId::Imperial && field_strength < 4;
+    let armory = city
+        .rules
+        .as_ref()
+        .filter(|_| home_guard.is_some() || short_handed)
+        .and_then(|r| r.chain.as_ref())
         .map(|chain| chain.armory_def_id.as_str());
     let barracks = view
         .own_entities
@@ -110,7 +113,15 @@ pub(super) fn mobilize(
                 })
         })
         .collect::<Vec<_>>();
+    // The bell keeps builders under cover. It should not also silence an
+    // existing training yard while the last defenders are outnumbered.
+    if city.city.resident_counts.sheltered != 0 && (!short_handed || barracks.is_empty()) {
+        return None;
+    }
     if !barracks.is_empty() {
+        // Construction, completed reserves and deferred orders need no
+        // assessment of the opponent's entire military composition.
+        let gaps = gaps();
         return barracks
             .into_iter()
             .filter(|actor| actor.is_complete && actor.production_queue.is_empty())
@@ -149,7 +160,7 @@ pub(super) fn mobilize(
     let town = view.own_entities.iter().find(|actor| {
         actor.hp > 0 && actor.is_complete && tagged(view, &actor.def_id, "town_center")
     })?;
-    let def = view
+    let plans = view
         .resolved_defs
         .values()
         .filter(|def| {
@@ -157,15 +168,19 @@ pub(super) fn mobilize(
                 && (uses_companies || tagged(view, &def.id, "barracks"))
                 && city.available.contains(&def.id)
                 && def.age as u8 <= view.age as u8
-                && def
-                    .cost
-                    .as_ref()
-                    .is_some_and(|cost| contains(&view.resources, cost))
         })
-        .min_by_key(|def| {
-            let cost = def.cost.as_ref().expect("affordable military producer");
-            (cost.food + cost.wood + cost.stone + cost.gold, &def.id)
-        })?;
+        .filter_map(|def| Some((def, def.cost.as_ref()?)));
+    let Some((def, _)) = plans
+        .clone()
+        .filter(|(_, cost)| contains(&view.resources, cost))
+        .min_by_key(|(def, cost)| (cost.food + cost.wood + cost.stone + cost.gold, &def.id))
+    else {
+        if !short_handed || view.population >= view.population_cap {
+            return None;
+        }
+        let (_, bill) = plans.min_by_key(|(def, cost)| (cost.wood, &def.id))?;
+        return city.timber_for_muster(view, bill);
+    };
     let tile = Vec2i {
         x: town.x.div_euclid(1000),
         y: town.y.div_euclid(1000),
@@ -183,6 +198,38 @@ pub(super) fn mobilize(
             crate::desktop_ai::economy::arsenal::can_muster_from_plan(view, def, cx, cy)
                 .then_some(0)
         });
+    }
+    if short_handed {
+        // On an exposed foundation a second levy will never finish.
+        // Let the town stand between its last training hall and the raid.
+        // No contact? Prefer the rear facing away from the middle, without
+        // using the other player's start or assuming the road is clear.
+        let home = point(town);
+        let mut known = crate::desktop_ai::observed_def(view);
+        let front = view
+            .visible_enemies
+            .iter()
+            .filter(|e| {
+                e.hp > 0
+                    && e.garrisoned_in_id.is_none()
+                    && known(&e.def_id).is_some_and(super::field_soldier)
+            })
+            .map(point)
+            .min_by_key(|p| distance(&home, p))
+            .filter(|p| distance(&home, p) <= 24_000_i64.pow(2))
+            .unwrap_or(Vec2i {
+                x: view.map_width * 500,
+                y: view.map_height * 500,
+            });
+        let risk = |cx: i32, cy: i32| {
+            let dx = cx - tile.x;
+            let dy = cy - tile.y;
+            let ahead = i64::from(dx) * i64::from(front.x - home.x)
+                + i64::from(dy) * i64::from(front.y - home.y);
+            let offset = dx.abs().max(dy.abs()).abs_diff(5);
+            Some(8 * u32::from(ahead >= 0) + offset)
+        };
+        return build_matching(view, def, &tile, 3..=8, risk);
     }
     build(view, def, &tile, 3..=8)
 }
@@ -284,6 +331,7 @@ pub(super) fn muster_siege(
     // force ready to escort it. Never double-book a queued machine.
     let mut deployed = 0;
     let mut escort = 0;
+    let mut resolve = crate::desktop_ai::observed_def(view);
     for actor in view.own_entities.iter().filter(|a| a.hp > 0) {
         if actor
             .production_queue
@@ -292,8 +340,12 @@ pub(super) fn muster_siege(
         {
             return None;
         }
-        if soldier(view, actor) {
-            if tagged(view, &actor.def_id, "siege") {
+        if actor.is_complete
+            && actor.garrisoned_in_id.is_none()
+            && let Some(def) = resolve(&actor.def_id)
+            && super::field_soldier(def)
+        {
+            if def.tags.iter().any(|t| t == "siege") {
                 deployed += 1;
             } else {
                 escort += 1;
@@ -311,39 +363,30 @@ pub(super) fn muster_siege(
     {
         return None;
     }
-    let options = |producer: &EntityDef| {
-        producer
-            .production
-            .iter()
-            .flat_map(|production| &production.trainable_ids)
-            .filter_map(|id| view.resolved_defs.get(id))
-            .filter(|unit| {
-                tagged(view, &unit.id, "siege")
-                    && unit.age as u8 <= view.age as u8
-                    && !city.blocked.contains(&unit.id)
-            })
-            .collect::<Vec<_>>()
+    let eligible = |id: &String| {
+        let unit = view.resolved_defs.get(id)?;
+        (unit.age as u8 <= view.age as u8
+            && unit.tags.iter().any(|tag| tag == "siege")
+            && !city.blocked.contains(id))
+        .then_some(unit)
     };
     let mut building_started = false;
     let mut purchase = None;
     for actor in view.own_entities.iter().filter(|actor| actor.hp > 0) {
-        let Some(def) = view.resolved_defs.get(&actor.def_id) else {
+        let Some(line) = resolve(&actor.def_id).and_then(|d| d.production.as_ref()) else {
             continue;
         };
-        let options = options(def);
-        if options.is_empty() {
-            continue;
-        }
-        building_started = true;
-        if actor.is_complete && actor.production_queue.is_empty() {
-            for unit in options {
-                let Some(price) = enlistment_price(view, city, unit) else {
-                    continue;
-                };
-                let key = (wall_effect(unit), std::cmp::Reverse(price));
-                if purchase.is_none_or(|(best, _, _)| key > best) {
-                    purchase = Some((key, actor.id, unit.id.as_str()));
-                }
+        for unit in line.trainable_ids.iter().filter_map(eligible) {
+            building_started = true;
+            if !actor.is_complete || !actor.production_queue.is_empty() {
+                break;
+            }
+            let Some(price) = enlistment_price(view, city, unit) else {
+                continue;
+            };
+            let key = (wall_effect(unit), std::cmp::Reverse(price));
+            if purchase.is_none_or(|(best, _, _)| key > best) {
+                purchase = Some((key, actor.id, unit.id.as_str()));
             }
         }
     }
@@ -367,7 +410,10 @@ pub(super) fn muster_siege(
                 .cost
                 .as_ref()
                 .is_some_and(|cost| contains(&view.resources, cost))
-            && !options(def).is_empty()
+            && def
+                .production
+                .as_ref()
+                .is_some_and(|line| line.trainable_ids.iter().any(|id| eligible(id).is_some()))
     })?;
     let at = Vec2i {
         x: town.x.div_euclid(1000),
@@ -383,156 +429,4 @@ pub(super) fn build(
     radius: RangeInclusive<i32>,
 ) -> Option<SimCommand> {
     build_matching(view, def, at, radius, |_, _| Some(0))
-}
-
-/// Candidates and costs refer to the centre tile. The emitted Build command
-/// instead takes the footprint's top-left corner.
-pub(super) fn build_matching(
-    view: &PlayerView,
-    def: &EntityDef,
-    at: &Vec2i,
-    radius: RangeInclusive<i32>,
-    candidate: impl Fn(i32, i32) -> Option<u32>,
-) -> Option<SimCommand> {
-    let w = def.footprint.tiles_x.unwrap_or(1);
-    let h = def.footprint.tiles_y.unwrap_or(1);
-    let max = *radius.end();
-    let scan = placement::scan(view, def, (at.x, at.y), None);
-    let base = scan(0, 0);
-    // Cull around the rotated footprint centre, not one of its corners.
-    let (cx, cy) = (base.x + w / 2, base.y + h / 2);
-    let traffic =
-        crate::desktop_ai::site_traffic::Traffic::observe(view, view.desktop_city.as_ref());
-    let obstacles: Vec<_> = view
-        .visible_entities()
-        .filter_map(|actor| {
-            if actor.hp <= 0
-                || (actor.x.div_euclid(1000) - cx).abs() > max + 4
-                || (actor.y.div_euclid(1000) - cy).abs() > max + 4
-            {
-                return None;
-            }
-            let def = view.resolved_defs.get(&actor.def_id)?;
-            if def.kind == EntityKind::Unit {
-                return None;
-            }
-            let w = actor
-                .footprint_tiles_x
-                .or(def.footprint.tiles_x)
-                .unwrap_or(1);
-            let h = actor
-                .footprint_tiles_y
-                .or(def.footprint.tiles_y)
-                .unwrap_or(1);
-            let (x, y) = if def.footprint.shape == EntityDefFootprintShape::Grid {
-                (
-                    (actor.x - 500 * w).div_euclid(1000),
-                    (actor.y - 500 * h).div_euclid(1000),
-                )
-            } else {
-                (actor.x.div_euclid(1000), actor.y.div_euclid(1000))
-            };
-            Some((x, y, w, h))
-        })
-        .collect();
-    let inside_influence = |x: i32, y: i32| {
-        let Some(rules) = view
-            .desktop_city
-            .as_ref()
-            .and_then(|city| city.rules.as_ref())
-            .and_then(|rules| rules.influence.as_ref())
-            .filter(|rules| !rules.exempt_building_def_ids.contains(&def.id))
-        else {
-            return true;
-        };
-        view.own_entities
-            .iter()
-            .filter(|anchor| anchor.hp > 0 && anchor.is_complete)
-            .any(|anchor| {
-                rules
-                    .anchors
-                    .iter()
-                    .find(|entry| entry.building_def_id == anchor.def_id)
-                    .is_some_and(|entry| {
-                        i64::from(x * 1000 + 500 - anchor.x).pow(2)
-                            + i64::from(y * 1000 + 500 - anchor.y).pow(2)
-                            <= (i64::from(entry.radius_tiles) * 1000).pow(2)
-                    })
-            })
-            || crate::mechanics::influence::terrain_covers(rules, x, y, |tx, ty| {
-                view.tile_terrain(tx, ty)
-            })
-    };
-    let ward = view
-        .desktop_city
-        .as_ref()
-        .and_then(|city| city.rules.as_ref())
-        .and_then(|rules| rules.ward.as_ref());
-    let fits = |x: i32, y: i32| {
-        if ward.is_some_and(|rule| crate::mechanics::ward::snap_tile(rule, def, x, y) != (x, y)) {
-            return false;
-        }
-        if traffic
-            .occupied
-            .iter()
-            .any(|&(a, b)| (x..x + w).contains(&a) && (y..y + h).contains(&b))
-            || obstacles
-                .iter()
-                .any(|&(a, b, aw, bh)| x < a + aw && a < x + w && y < b + bh && b < y + h)
-        {
-            return false;
-        }
-        let (mut low, mut high) = (i32::MAX, i32::MIN);
-        (y..y + h).all(|ty| {
-            (x..x + w).all(|tx| {
-                let Some(height) = view.tile_elevation(tx, ty) else {
-                    return false;
-                };
-                low = low.min(height);
-                high = high.max(height);
-                high - low <= 1
-                    && view.is_explored(tx, ty)
-                    && !view.is_bridge_tile(tx, ty)
-                    && inside_influence(tx, ty)
-                    && view.tile_terrain(tx, ty).is_some_and(|t| {
-                        !matches!(
-                            t,
-                            TerrainType::Rock | TerrainType::DeepWater | TerrainType::ShallowWater
-                        )
-                    })
-            })
-        })
-    };
-    let offsets = radius.flat_map(|ring| {
-        (-ring..=ring).flat_map(move |dy| {
-            (-ring..=ring)
-                .filter_map(move |dx| (dx.abs().max(dy.abs()) == ring).then_some((dx, dy)))
-        })
-    });
-    let mut best = None;
-    for (dx, dy) in offsets {
-        let plot = scan(dx, dy);
-        let (x, y) = (plot.x, plot.y);
-        if let Some(cost) =
-            candidate(x + w / 2, y + h / 2).map(|cost| (traffic.penalty(x, y, w, h), cost))
-            && best.is_none_or(|(old, _, _)| cost < old)
-            && fits(x, y)
-        {
-            best = Some((cost, x, y));
-            if cost == (0, 0) {
-                break;
-            }
-        }
-    }
-    let (_, tile_x, tile_y) = best?;
-    Some(SimCommand::Build {
-        player_id: view.player_id,
-        queued: None,
-        builder_ids: Vec::new(),
-        building_def_id: def.id.clone(),
-        tile_x,
-        tile_y,
-        footprint_tiles_x: None,
-        footprint_tiles_y: None,
-    })
 }

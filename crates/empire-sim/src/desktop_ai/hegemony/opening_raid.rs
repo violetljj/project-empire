@@ -202,9 +202,14 @@ impl OpeningRaid {
             // Muster a relief group using normal production, never a new unlock.
             if view.tick >= self.next_muster {
                 self.next_muster = view.tick.saturating_add(6 * SIM_TPS);
-                if let Some(order) =
-                    preparation::mobilize(view, Default::default(), RELIEF_UNITS, existing, None)
-                {
+                if let Some(order) = preparation::mobilize(
+                    view,
+                    Default::default,
+                    RELIEF_UNITS,
+                    existing,
+                    None,
+                    false,
+                ) {
                     orders.push(order);
                 }
             }

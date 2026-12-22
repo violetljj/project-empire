@@ -63,6 +63,54 @@ fn moving_squad_keeps_its_path_but_obeys_a_new_goal_and_retries_real_stalls() {
 }
 
 #[test]
+fn coordinated_companies_keep_a_real_detour_but_will_answer_a_deadline() {
+    let mut v = patrol();
+    v.own_entities[0].x = 14_500;
+    v.own_entities[0].y = 14_500;
+    let mut orders = Orders {
+        last_intent: Some(Intent::default()),
+        ..Orders::default()
+    };
+    let issue = |v: &PlayerView, o: &mut Orders, x| {
+        let g = groups::collect(v, false, &BTreeSet::new());
+        let mut p = std::mem::take(&mut o.issued);
+        let mut result = Tactical {
+            coordinated: true,
+            ..Tactical::default()
+        };
+        o.issue(
+            v,
+            &g[0],
+            Task::Advance(Vec2i { x, y: 14_500 }),
+            &mut result,
+            &mut p,
+        );
+        result.commands.len()
+    };
+    assert_eq!(issue(&v, &mut orders, 1500), 1);
+    v.tick += 32;
+    v.own_entities[0].x -= 850;
+    v.visible_attackers.push(1);
+    assert_eq!(issue(&v, &mut orders, 27_500), 0);
+    let mut enemy = v.own_entities[0].clone();
+    enemy.owner_id = 1;
+    enemy.id = 999;
+    enemy.x = 27_000;
+    v.visible_enemies.push(enemy);
+    assert_eq!(issue(&v, &mut orders.clone(), 27_500), 1);
+    v.visible_enemies.clear();
+    orders.last_intent.as_mut().unwrap().intercept = true;
+    assert_eq!(issue(&v, &mut orders, 27_500), 1);
+    v.tick += RETRY;
+    assert_eq!(issue(&v, &mut orders, 27_500), 1);
+    v.tick += RETRY;
+    assert_eq!(issue(&v, &mut orders, 27_500), 0);
+    v.tick += RETRY;
+    assert_eq!(issue(&v, &mut orders, 27_500), 1);
+    assert!(orders.relieve_until.contains_key(&v.own_entities[0].id));
+}
+
+#[test]
 fn an_unreachable_marker_is_cooled_even_during_interception() {
     let mut view = patrol();
     view.own_entities[0].x = 4500;
@@ -391,6 +439,8 @@ fn a_fresh_flag_has_a_short_local_picket_while_another_column_breaks_the_lead() 
                 at: point(&view.own_entities[0]),
             },
             tick: view.tick,
+            start: view.tick,
+            retries: 0,
             at: None,
             members: vec![id],
         },

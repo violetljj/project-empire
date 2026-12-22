@@ -3,6 +3,7 @@ mod army;
 mod egress;
 mod expedition;
 mod guard;
+mod levy;
 #[cfg(test)]
 mod objective_tests;
 mod objectives;
@@ -15,6 +16,7 @@ mod strategy;
 mod survey;
 mod trade;
 mod trade_watch;
+mod treasury;
 
 use std::collections::BTreeSet;
 
@@ -22,6 +24,7 @@ use empire_contracts::generated::{EntityKind, ResourceBundle, SIM_TPS, SimComman
 use serde::{Deserialize, Serialize};
 
 use crate::{
+    desktop_ai::Persona,
     engine::{PlayerView, VisibleEntityView},
     regiments::config::RegimentRules,
 };
@@ -40,8 +43,10 @@ pub(super) struct Controller {
     army: army::Orders,
     expedition: expedition::Expedition,
     egress: egress::Egress,
+    watch: levy::Watch,
     opening_raid: opening_raid::OpeningRaid,
     trade: trade::Routes,
+    treasury: treasury::Treasury,
     market_age_cost: Option<ResourceBundle>,
     next_economic_order: u32,
     next_call_up: u32,
@@ -55,11 +60,14 @@ impl Controller {
         profiles: &Profiles,
         civilization: &str,
         victory: Option<VictoryMode>,
+        persona: Persona,
+        targets: Option<crate::rules::HegemonyTargets>,
     ) -> Self {
         Self {
-            personality: Some(profiles.for_civilization(civilization)),
+            personality: Some(profiles.for_civilization(civilization).styled(persona)),
             conquest_only: victory.is_some_and(|mode| mode != VictoryMode::Standard),
             market_age_cost: profiles.market_age_cost.clone(),
+            treasury: treasury::Treasury::new(targets),
             ..Self::default()
         }
     }
@@ -68,9 +76,26 @@ impl Controller {
         self.trade.observe_crossings(cart_region);
     }
 
+    pub(super) fn review_watch(
+        &mut self,
+        view: &PlayerView,
+        economy_beat: bool,
+        orders: &mut Vec<SimCommand>,
+    ) {
+        if self.conquest_only || view.defeated || view.match_ended || view.regions.is_none() {
+            return;
+        }
+        if economy_beat {
+            self.watch.review(view, orders, &mut self.next_call_up);
+        } else if !self.watch.members().is_empty() {
+            orders.retain_mut(|cmd| army::keep_unclaimed(cmd, self.watch.members()));
+        }
+    }
+
     pub(super) fn keep_exit(&mut self, view: &PlayerView, orders: &mut Vec<SimCommand>) {
         self.egress
             .keep_open(view, orders, self.strategy.stalled(view));
+        self.army.clear_lane(view, orders);
     }
 
     pub(super) fn needs_late_reconnaissance(&self, view: &PlayerView) -> bool {
@@ -106,6 +131,7 @@ impl Controller {
         let mut field = guard::withdrawals(view, orders);
         field.extend(self.army.claimed());
         field.extend(self.opening_raid.members());
+        field.extend(self.watch.members());
         // A stance or march addressed to one soldier affects the whole regiment.
         for group in &view.regiments {
             if group.members.iter().any(|&id| field.contains(&(id as u32))) {
@@ -186,6 +212,9 @@ pub(super) fn decide(
             .strategy
             .reassess(view, &mut intent, ready.diplomacy);
     }
+    if field_command && !protect_home && !seat.persona.is_native() {
+        intent.prioritize(view, seat.persona, policy, profile.minimum_campaign_units);
+    }
     if intent.operation == Some(strategy::Operation::Bank) {
         policy.route = Route::Economy;
     }
@@ -241,16 +270,45 @@ pub(super) fn decide(
             || race_dispatch && hegemony.trade.can_resume(view))
         && has_trade_territory
         && (view.visible_attackers.is_empty() || army::threatened_town(view).is_none());
+    if ready.economy
+        && policy.route == Route::Economy
+        && !intent.is_stockpiling()
+        && !hegemony.conquest_only
+        && !protect_home
+        && view.military_delegated
+        && view.tick >= policy.mobilize_ticks
+        && view.treaty_remaining_ticks <= 0
+        && has_trade_territory
+        && intent.operation == Some(strategy::Operation::Secure)
+        && army::threatened_town(view).is_none()
+    {
+        hegemony.trade.seek_existing(view);
+    }
+    let save_for_finish = coordinated
+        && !protect_home
+        && hegemony.home_alert_until <= view.tick
+        && hegemony.treasury.save_for_finish(view, intent);
     let trade_priority = !hegemony.conquest_only
         && has_trade_territory
         && (policy.route == Route::Economy
             && (intent.is_stockpiling() || hegemony.trade.has_lane())
-            || public_trade && hegemony.trade.in_service(view));
+            || (public_trade || save_for_finish) && hegemony.trade.in_service(view));
+    let mut local_delivery = None;
     if trade_priority || public_trade && race_dispatch {
         // The economy deputy runs local commercial loops. Reuse its carts,
         // but give one planner control of trade orders during the route plan.
         commands.retain(|order| match order {
-            SimCommand::Trade { .. } => false,
+            SimCommand::Trade { .. } => {
+                if policy.route == Route::Economy
+                    && !protect_home
+                    && !intent.intercept
+                    && hegemony.home_alert_until <= view.tick
+                    && view.visible_attackers.is_empty()
+                {
+                    local_delivery = Some(order.clone());
+                }
+                false
+            }
             SimCommand::Train { unit_def_id, .. } => !tagged(view, unit_def_id, "trade"),
             _ => true,
         });
@@ -264,6 +322,7 @@ pub(super) fn decide(
     );
     if ready.military && !protect_home {
         let mut unavailable = seat.home_defense.reserved().clone();
+        unavailable.extend(hegemony.watch.members());
         unavailable.extend(&withdrawing);
         seat.river.reserve_transit(view, &mut unavailable);
         let tactical = if ready.economy
@@ -327,7 +386,12 @@ pub(super) fn decide(
             seat.military_orders.extend(hegemony.expedition.members());
         }
     }
-    let reserve = if intent.is_stockpiling() && has_trade_territory {
+    let reserve = if save_for_finish {
+        policy
+            .caravans
+            .saturating_mul(2)
+            .max(policy.campaign_units.div_ceil(2))
+    } else if intent.is_stockpiling() && has_trade_territory {
         policy.caravans * 2
     } else {
         policy.campaign_units
@@ -343,14 +407,22 @@ pub(super) fn decide(
     let banking = intent.operation == Some(strategy::Operation::Bank)
         && hegemony.home_alert_until <= view.tick
         && army::threatened_town(view).is_none();
-    if intent.is_stockpiling() && (safe_to_spend || banking) {
+    if save_for_finish
+        || intent.is_stockpiling() && (safe_to_spend || banking)
+        || !intent.is_stockpiling()
+            && coordinated
+            && has_trade_territory
+            && !protect_home
+            && hegemony.home_alert_until <= view.tick
+            && intent.protect_surplus(view)
+    {
         trade::protect_stock(view, reserve, &mut commands);
     }
-    if ready.economy
+    let purchasing = ready.economy
         && (safe_to_spend || intent.intercept)
         && view.tick >= hegemony.next_economic_order
-        && intent.can_fund_campaign(view, policy)
-    {
+        && intent.can_fund_campaign(view, policy);
+    if purchasing {
         hegemony.next_economic_order = view.tick.saturating_add(120);
         if public_trade && race_dispatch {
             hegemony
@@ -359,44 +431,87 @@ pub(super) fn decide(
         } else if intent.is_stockpiling() || trade_priority || public_trade {
             hegemony.trade.plan(
                 view,
-                policy,
+                if save_for_finish {
+                    hegemony.treasury.maintain(policy)
+                } else {
+                    policy
+                },
                 hegemony.market_age_cost.as_ref(),
                 &mut commands,
             );
-        }
-        if view.military_delegated && (intent.route.is_some() || intent.rival.is_some()) {
-            let breach = hegemony.strategy.breach_due(view, intent, policy);
-            if intent.intercept
-                && view.tick >= hegemony.next_call_up
-                && let Some(order) = preparation::emergency_militia(view, &commands)
-            {
-                hegemony.next_call_up = view.tick.saturating_add(30 * SIM_TPS);
-                commands.push(order);
-            } else if ((intent.stalled && intent.rival.is_some() && !trade_priority) || breach)
-                && let Some(order) = preparation::muster_siege(
-                    view,
-                    &commands,
-                    intent
-                        .rival
-                        .filter(|_| coordinated && breach && !intent.intercept && !trade_priority),
-                )
+            // The strategic planner has first refusal. A road on the map
+            // alone should not park an already-paid cart for ten minutes.
+            if let Some(order) = local_delivery
+                && hegemony.trade.can_fill_wait(view, &order, &commands)
             {
                 commands.push(order);
-            } else {
-                let isolated = intent.settle_frontier
-                    && hegemony.expedition.isolated(view, policy.stalemate_ticks);
-                let home_guard = isolated.then(|| seat.home_defense.reserved());
-                if let Some(order) = preparation::mobilize(
-                    view,
-                    crate::desktop_ai::military::recruitment::Gaps::survey(view, rules),
-                    reserve,
-                    &commands,
-                    home_guard,
-                ) {
-                    commands.push(order);
-                }
             }
         }
+    }
+    // Apply earmarks to both deputies. In particular, an automatic
+    // caravan order must not spend the advance for this muster.
+    if ready.economy {
+        hegemony
+            .treasury
+            .protect_import(view, coordinated && intent.intercept, &mut commands);
+    }
+    if purchasing && view.military_delegated && (intent.route.is_some() || intent.rival.is_some()) {
+        let breach = hegemony.strategy.breach_due(view, intent, policy);
+        if intent.intercept
+            && view.tick >= hegemony.next_call_up
+            && let Some(order) = preparation::emergency_militia(view, &commands)
+        {
+            hegemony.next_call_up = view.tick.saturating_add(30 * SIM_TPS);
+            commands.push(order);
+        } else if ((intent.stalled && intent.rival.is_some() && !trade_priority) || breach)
+            && let Some(order) = preparation::muster_siege(
+                view,
+                &commands,
+                intent
+                    .rival
+                    .filter(|_| coordinated && breach && !intent.intercept && !trade_priority),
+            )
+        {
+            commands.push(order);
+        } else {
+            let isolated = intent.settle_frontier
+                && hegemony.expedition.isolated(view, policy.stalemate_ticks);
+            let home_guard = isolated.then(|| seat.home_defense.reserved());
+            if let Some(order) = preparation::mobilize(
+                view,
+                || crate::desktop_ai::military::recruitment::Gaps::survey(view, rules),
+                reserve,
+                &commands,
+                home_guard,
+                coordinated && intent.intercept,
+            ) {
+                hegemony.treasury.note_muster(view.tick, &order);
+                commands.push(order);
+            }
+        }
+    }
+    // Starting a surveyed run costs nothing. A spending freeze must
+    // not keep the empty cart driving all the way through a crowded town.
+    if ready.economy
+        && trade_priority
+        && policy.route == Route::Economy
+        && !protect_home
+        && hegemony.home_alert_until <= view.tick
+    {
+        hegemony.trade.finish_approach(view, &mut commands);
+    }
+    if seat.persona == Persona::Merchant
+        && ready.economy
+        && field_command
+        && !protect_home
+        && !intent.intercept
+        && !intent.stalled
+        && view.tick >= policy.mobilize_ticks
+        && view.treaty_remaining_ticks <= 0
+        && hegemony.home_alert_until <= view.tick
+        && army::threatened_town(view).is_none()
+    {
+        hegemony.trade.commission(view, &mut commands);
     }
     hegemony.opening_raid.orders(
         view,
@@ -419,10 +534,15 @@ fn soldier(view: &PlayerView, actor: &VisibleEntityView) -> bool {
     actor.hp > 0
         && actor.is_complete
         && actor.garrisoned_in_id.is_none()
-        && view.resolved_defs.get(&actor.def_id).is_some_and(|def| {
-            def.kind == EntityKind::Unit
-                && def.locomotion.is_some()
-                && def.tags.iter().any(|name| name == "military")
-                && !def.tags.iter().any(|name| name == "naval")
-        })
+        && view
+            .resolved_defs
+            .get(&actor.def_id)
+            .is_some_and(field_soldier)
+}
+
+fn field_soldier(def: &empire_contracts::generated::EntityDef) -> bool {
+    def.kind == EntityKind::Unit
+        && def.locomotion.is_some()
+        && def.tags.iter().any(|name| name == "military")
+        && !def.tags.iter().any(|name| name == "naval")
 }

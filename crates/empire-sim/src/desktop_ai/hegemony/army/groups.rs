@@ -1,4 +1,5 @@
 use super::super::{
+    field_soldier,
     objectives::{capture, realm_holds},
     soldier,
 };
@@ -68,53 +69,70 @@ pub(super) fn collect<'a>(
             })
         })
         .collect();
-    let spare = view.own_entities.iter().filter(|actor| {
-        actor.regiment_id.is_none() && soldier(view, actor) && !reserved.contains(&actor.id)
+    // Collect sentries before forming loose bands as before, but classify
+    // each unattached unit just once. Keep the original order within each.
+    let mut resolve = crate::desktop_ai::observed_def(view);
+    let spare = view.own_entities.iter().filter_map(|actor| {
+        if actor.regiment_id.is_some()
+            || actor.hp <= 0
+            || !actor.is_complete
+            || actor.garrisoned_in_id.is_some()
+            || reserved.contains(&actor.id)
+        {
+            return None;
+        }
+        let def = resolve(&actor.def_id)?;
+        field_soldier(def).then(|| (actor, def.tags.iter().any(|tag| tag == "siege")))
     });
     // Keep one stationary loose sentry per held flag out of passing bands.
     // Never split a real regiment, even if only one member is on the marker.
     let mut posts = BTreeSet::new();
-    let mut sentries = BTreeSet::new();
-    if split_for_trade {
-        for actor in spare
-            .clone()
-            .filter(|e| e.action != EntityActionState::Moving && !tagged(view, &e.def_id, "siege"))
-        {
-            let at = point(actor);
-            if let Some(region) = view.regions.iter().flatten().find(|r| {
+    let mut roaming = Vec::new();
+    for (actor, siege) in spare {
+        let at = point(actor);
+        if split_for_trade
+            && !siege
+            && actor.action != EntityActionState::Moving
+            && let Some(region) = view.regions.iter().flatten().find(|r| {
                 !posts.contains(r.id.as_str())
                     && realm_holds(view, r)
                     && distance(&at, &capture(r)) <= 5500_i64.pow(2)
                     && view.known_region_id_at(at.x.div_euclid(1000), at.y.div_euclid(1000))
                         == Some(r.id.as_str())
-            }) {
-                posts.insert(region.id.as_str());
-                sentries.insert(actor.id);
-                groups.push(Group {
-                    members: vec![actor.id],
-                    at,
-                    formation: None,
-                    regiment: None,
-                });
-            }
-        }
-    }
-    let regiments = groups.len();
-    for actor in spare.filter(|e| !sentries.contains(&e.id)) {
-        let at = point(actor);
-        let siege = tagged(view, &actor.def_id, "siege");
-        if let Some(group) = groups[regiments..].iter_mut().find(|group| {
-            // A levy on the other bank is not a reinforcement already here.
-            // Keep real regiments intact and form local bands only for loose troops.
-            let limit = if split_for_trade { 4 } else { 10 };
-            group.members.len() < limit
-                && distance(&group.at, &at) <= 7_000_i64.pow(2)
-                && group.siege(view) == siege
-        }) {
-            group.members.push(actor.id);
-        } else {
+            })
+        {
+            posts.insert(region.id.as_str());
             groups.push(Group {
                 members: vec![actor.id],
+                at,
+                formation: None,
+                regiment: None,
+            });
+            continue;
+        }
+        roaming.push((actor.id, at, siege));
+    }
+    let regiments = groups.len();
+    let mut engines = Vec::new();
+    for (id, at, siege) in roaming {
+        if let Some((group, _)) =
+            groups[regiments..]
+                .iter_mut()
+                .zip(&engines)
+                .find(|(group, engine)| {
+                    // A levy on the other bank is not a reinforcement already here.
+                    // Keep real regiments intact and form local bands only for loose troops.
+                    let limit = if split_for_trade { 4 } else { 10 };
+                    group.members.len() < limit
+                        && distance(&group.at, &at) <= 7_000_i64.pow(2)
+                        && **engine == siege
+                })
+        {
+            group.members.push(id);
+        } else {
+            engines.push(siege);
+            groups.push(Group {
+                members: vec![id],
                 at,
                 formation: None,
                 regiment: None,

@@ -56,14 +56,14 @@ impl Patrol {
             let dx = x - region.capture_tile.x;
             let dy = y - region.capture_tile.y;
             let gap = dx * dx + dy * dy;
-            let local = view.known_region_id_at(x, y) == Some(region.id.as_str());
+            let local = || view.known_region_id_at(x, y) == Some(region.id.as_str());
             if !occupying {
                 // Choose a reachable position inside the flag's footprint when possible.
-                let rank = (!(local && gap <= 16), gap, steps, x, y);
+                let rank = (!(gap <= 16 && local()), gap, steps, x, y);
                 if approach.is_none_or(|previous| rank < previous) {
                     approach = Some(rank);
                 }
-            } else if local && (!view.is_visible(x, y) || border && steps > 2) {
+            } else if (!view.is_visible(x, y) || border && steps > 2) && local() {
                 let visited = self.swept.get(&sector(view, x, y)).copied().unwrap_or(0);
                 let rank = (visited, !border, steps, x, y);
                 if sweep.is_none_or(|previous| rank < previous) {

@@ -55,6 +55,40 @@ impl Watch {
         !self.rejected.is_empty()
     }
 
+    /// A cart disappearing from our roster is observable; its killer or
+    /// present location may not be. Rest the pair before planning another
+    /// trip, not all caravans or every route serving either endpoint.
+    pub(super) fn missing_carts(
+        &mut self,
+        view: &PlayerView,
+        assignments: &mut BTreeMap<u32, (u32, u32)>,
+    ) -> bool {
+        let before = assignments.len();
+        assignments.retain(|&id, route| {
+            if view
+                .own_entities
+                .binary_search_by_key(&id, |e| e.id)
+                .is_ok_and(|i| view.own_entities[i].hp > 0)
+            {
+                return true;
+            }
+            self.progress.remove(&id);
+            self.visited.remove(&id);
+            self.suspend(view.tick, *route);
+            false
+        });
+        before != assignments.len()
+    }
+
+    fn suspend(&mut self, tick: u32, route: (u32, u32)) {
+        let pair = key(route.0, route.1);
+        let failures = self.failures.entry(pair).or_default();
+        let attempts = (*failures).min(2);
+        let retry = (90 * SIM_TPS) << attempts;
+        *failures = (attempts + 1).min(2);
+        self.rejected.insert(pair, tick.saturating_add(retry));
+    }
+
     pub(super) fn note_crossings<'a>(
         &mut self,
         lane: &Lane,
@@ -124,15 +158,21 @@ impl Watch {
                 .visited
                 .get(&id)
                 .is_some_and(|visited| visited.iter().any(|region| !safe(region)));
-            if !outside && !unsafe_detour && tick.saturating_sub(entry.last_move) < 24 * SIM_TPS {
+            // Move, Stop and a fresh Trade each discard a returning
+            // shipment. Do not throw one away in the market queue merely
+            // because the cart was delayed or previously took a detour.
+            // Visible danger or an actual incursion still calls it back.
+            let returning = view.own_entities[index].loaded_cart
+                && !view.visible_enemies.iter().any(|foe| {
+                    distance(&at, &point(foe)) <= 8000_i64.pow(2) && super::soldier(view, foe)
+                });
+            let grace = if returning { 60 } else { 24 };
+            if !outside
+                && (returning || !unsafe_detour)
+                && tick.saturating_sub(entry.last_move) < grace * SIM_TPS
+            {
                 return true;
             }
-            let pair = key(route.0, route.1);
-            let failures = self.failures.entry(pair).or_default();
-            let attempts = (*failures).min(2);
-            let retry = (90 * SIM_TPS) << attempts;
-            *failures = (attempts + 1).min(2);
-            self.rejected.insert(pair, tick.saturating_add(retry));
             stopped.insert(id);
             let backtrack = if outside {
                 entry.last_in_lane.as_ref()
@@ -154,6 +194,7 @@ impl Watch {
             } else {
                 halt.push(id);
             }
+            self.suspend(tick, *route);
             false
         });
         self.visited.retain(|id, _| assignments.contains_key(id));

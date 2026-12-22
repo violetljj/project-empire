@@ -2,8 +2,11 @@
 //! is a last resort, never a change to human placement or movement rules.
 mod field;
 mod rally;
+mod rebuilding;
+mod sortie;
 pub(in crate::desktop_ai) use field::field_rally;
 pub(super) use rally::Rally;
+pub(super) use sortie::{crowded_column, waypoint};
 mod roads;
 mod siting;
 #[cfg(test)]
@@ -62,6 +65,8 @@ pub(super) struct Egress {
     openings: Vec<Footprint>,
     #[serde(skip_serializing_if = "Option::is_none")]
     waiting: Option<(u32, Vec2i)>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    repairs: Vec<rebuilding::Site>,
 }
 
 // Basic homes and wood camps may have a research menu. A mead hall or
@@ -94,7 +99,7 @@ fn ordinary(def: &EntityDef) -> bool {
                     .any(|r| *r == ResourceType::Wood))
 }
 
-fn town_center(view: &PlayerView) -> Option<&VisibleEntityView> {
+pub(super) fn town_center(view: &PlayerView) -> Option<&VisibleEntityView> {
     view.own_entities.iter().find(|actor| {
         actor.owner_id == view.player_id
             && actor.hp > 0
@@ -119,6 +124,7 @@ impl Egress {
         let mut batch = Vec::new();
         let mut chart = None;
         orders.retain_mut(|order| self.site(view, order, &mut chart, &mut batch));
+        self.reconsider_remote_sites(view, orders);
         if !stalled
             || !self.openings.is_empty()
             || view.treaty_remaining_ticks > 0

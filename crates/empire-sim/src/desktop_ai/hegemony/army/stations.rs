@@ -7,7 +7,7 @@ mod tests;
 use super::super::{
     Route,
     guard::Station,
-    objectives::{capture, land_near, opposition, point, pressure, realm_holds},
+    objectives::{capture, land_near, opposition, point, pressure, realm_holds, trade_interest},
     soldier,
     strategy::Intent,
 };
@@ -78,6 +78,49 @@ fn can_reach_post(view: &PlayerView, group: &Group, at: &Vec2i, deadline: Option
     group
         .mobility(view)
         .is_some_and(|(speed, _)| gap / speed + i64::from(super::RETRY) < i64::from(left))
+}
+
+/// A few laggards can put a company's center off the flag even while
+/// most men are holding it. Reserve that existing watch only; a new
+/// Move / SetStance would address the stragglers too and reset the march.
+fn bridge_watch<'a>(
+    view: &PlayerView,
+    mobile: &[&'a Group<'a>],
+    station: &Station,
+    result: &Tactical,
+) -> Option<&'a Group<'a>> {
+    mobile
+        .iter()
+        .copied()
+        .filter(|g| {
+            if g.members.len() < 3 || !super::reserve::free_for_battle(view, result, g) {
+                return false;
+            }
+            let mut on_flag = false;
+            let mut sentries = 0;
+            for id in &g.members {
+                let Ok(i) = view.own_entities.binary_search_by_key(id, |e| e.id) else {
+                    continue;
+                };
+                let actor = &view.own_entities[i];
+                if actor.hp > 0
+                    && actor.garrisoned_in_id.is_none()
+                    && actor.action != EntityActionState::Moving
+                    && on_post(view, &point(actor), station)
+                {
+                    sentries += 1;
+                    on_flag |= distance(&point(actor), &station.marker) < 2900_i64.pow(2);
+                }
+            }
+            on_flag && sentries >= 3 && sentries > g.members.len() / 2
+        })
+        .min_by_key(|g| {
+            (
+                g.members.len(),
+                distance(&g.at, &station.marker),
+                g.members[0],
+            )
+        })
 }
 
 fn sentry<'a>(
@@ -192,7 +235,15 @@ impl Orders {
                 region.capture.as_ref().is_some_and(|c| {
                     c.contested || c.player_id.is_some_and(|id| id != view.player_id)
                 }) || pressure(view, &marker) > 0;
-            let just_taken = holding_lead
+            // Preserve the observed crossing with an existing local company.
+            // No speculative reinforcement, never spend the last mobile reserve.
+            let crossing = result.coordinated
+                && !intercept
+                && !intent.stalled
+                && groups.len() >= 3
+                && trade_interest(view, region)
+                && region.occupied_value_permille.unwrap_or(1000) == 1000;
+            let just_taken = (holding_lead || crossing)
                 && !exploring
                 && issued.values().any(|order| match &order.task {
                     Task::Take { region: id, .. } => id == &region.id,
@@ -318,6 +369,19 @@ impl Orders {
                 };
                 self.issue(view, group, Task::Guard(anchor), result, issued);
                 budget -= 1;
+            } else if result.coordinated
+                && i >= trade_posts
+                && let Some((id, until)) = &self.bridgehead
+                && *id == station.region
+                && view.tick < *until
+                && threatened_town(view).is_none()
+                && let Some(guard) = bridge_watch(view, &mobile, station, result)
+            {
+                // Never split a regiment. This only filters conflicting
+                // orders; it does not issue a stance or renew the lease.
+                result.claimed.extend(&guard.members);
+                self.next_plan = self.next_plan.min(*until);
+                budget -= 1;
             } else if i < trade_posts || holding_lead {
                 vacant.push((i, station));
             }
@@ -357,7 +421,9 @@ impl Orders {
             budget -= 1;
         }
         if result.coordinated && budget > 0 && threatened_town(view).is_none() {
-            self.reinforce_posts(view, &mobile, budget, &posts[..road_count], result, issued);
+            // Reserving a post before interception is not the same as
+            // guarding a live cart. Also answer raids on our own clock.
+            self.reinforce_posts(view, &mobile, budget, &posts[..trade_posts], result, issued);
         }
     }
 }

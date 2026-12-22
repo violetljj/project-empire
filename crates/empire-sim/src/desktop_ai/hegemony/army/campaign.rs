@@ -3,6 +3,7 @@
 //! only if there is opposition; an empty flag cannot be taken faster by a mob.
 use super::super::{
     objectives::{capture, district_order, opposition, pressure, trade_interest},
+    soldier,
     strategy::Operation,
 };
 use super::{
@@ -53,7 +54,16 @@ fn objectives<'a>(
         }
         let tile = &site.capture_tile;
         let at = capture(site);
-        let defend = realm_holds(view, site);
+        let own = realm_holds(view, site);
+        let ally = site
+            .controller_player_id
+            .is_some_and(|id| id != view.player_id && view.mutually_allied(id));
+        let helping = site
+            .capture
+            .as_ref()
+            .and_then(|c| c.player_id)
+            .is_some_and(|id| id != view.player_id && view.mutually_allied(id));
+        let defend = own || ally || helping;
         let enemy = site.controller_player_id.is_some_and(|owner| {
             intent
                 .rival
@@ -63,7 +73,23 @@ fn objectives<'a>(
         if !defend && ((!free && !enemy) || intent.operation == Some(Operation::Bank)) {
             continue;
         }
-        let opposition = pressure(view, &at) as usize;
+        // Work from observed bodies at the flag, not a teammate's orders or
+        // private view. An allied column can already cover an empty approach.
+        let allies = view
+            .allied_entities
+            .iter()
+            .filter(|a| {
+                a.owner_id != view.player_id
+                    && view.mutually_allied(a.owner_id)
+                    && view.is_visible(a.x.div_euclid(1000), a.y.div_euclid(1000))
+                    && distance(&super::super::objectives::point(a), &at) < 6000_i64.pow(2)
+                    && soldier(view, a)
+            })
+            .count();
+        let opposition = (pressure(view, &at) as usize).saturating_sub(allies);
+        if !own && opposition == 0 && (helping || ally || allies > 0 && !intent.intercept) {
+            continue;
+        }
         let danger = site
             .capture
             .as_ref()
@@ -75,10 +101,8 @@ fn objectives<'a>(
         let reclaim = site.owner_player_id == Some(view.player_id);
         // Expected swing in control, in tile-equivalent costs. Break a rival
         // clock by denying its known lead, not by attacking its distant base.
-        let verify = defend
-            && missing
-            && view.is_explored(tile.x, tile.y)
-            && !view.is_visible(tile.x, tile.y);
+        let verify =
+            own && missing && view.is_explored(tile.x, tile.y) && !view.is_visible(tile.x, tile.y);
         let mut value = if verify {
             54
         } else if defend {
@@ -102,8 +126,16 @@ fn objectives<'a>(
         if progress {
             value += 30;
         }
-        if free && trade_interest(view, site) {
-            value += 9;
+        if trade_interest(view, site) {
+            // A discovered station is valuable to both treasuries. Losing it
+            // after the first visit is not grounds to forget that value.
+            value += if free {
+                9
+            } else if enemy || defend && opposition > 0 {
+                16
+            } else {
+                0
+            };
         }
         result.push(Objective {
             site,

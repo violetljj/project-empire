@@ -24,6 +24,7 @@ pub(in super::super) fn intercept_terms(
                 o.id == *offer_id
                     && o.from_player_id == rival
                     && (o.kind == TermsKind::Peace || o.subject_id != rival)
+                    && !crate::desktop_ai::diplomacy::recovery_offer(view, o)
             }) {
                 *accept = false;
             }
@@ -44,6 +45,38 @@ pub(super) struct Proposal {
     taxable: Vec<String>,
     power_band: i32,
     weariness_bands: [i32; 2],
+    #[serde(default)]
+    sent: u32,
+    #[serde(default)]
+    reminders: u8,
+}
+
+impl Proposal {
+    fn same_terms(&self, other: &Self) -> bool {
+        self.kind == other.kind
+            && self.subject == other.subject
+            && self.cessions == other.cessions
+            && self.counter_cessions == other.counter_cessions
+            && self.taxable == other.taxable
+    }
+
+    // A strength or fatigue band crossing may make a letter worth revisiting,
+    // but it is not a new price. Leave time for the front to move. Escalating
+    // waits apply only to unchanged terms in this war, never a new concession.
+    fn revisit(&mut self, old: &Self) -> bool {
+        if !self.same_terms(old) {
+            return true;
+        }
+        if self.power_band == old.power_band && self.weariness_bands == old.weariness_bands {
+            return false;
+        }
+        let pause = 90 + 45 * u32::from(old.reminders.min(3));
+        if self.sent.saturating_sub(old.sent) < pause * super::SIM_TPS {
+            return false;
+        }
+        self.reminders = old.reminders.saturating_add(1);
+        true
+    }
 }
 
 impl Strategy {
@@ -95,6 +128,8 @@ impl Strategy {
             cessions: Vec::new(),
             counter_cessions: Vec::new(),
             taxable: Vec::new(),
+            sent: view.tick,
+            reminders: 0,
             power_band: ((own * 10) / (own + their).max(1)) as i32,
             weariness_bands: [view.war_weariness / 20, rival.war_weariness / 20],
         };
@@ -118,7 +153,13 @@ impl Strategy {
                 _ => {}
             }
         }
-        if self.last_proposal.get(target_player_id) == Some(&proposal) {
+        // Public flag order can change on exploration even if the price hasn't.
+        proposal.cessions.sort();
+        proposal.counter_cessions.sort();
+        proposal.taxable.sort();
+        if let Some(old) = self.last_proposal.get(target_player_id)
+            && !proposal.revisit(old)
+        {
             return false;
         }
         self.last_proposal.insert(*target_player_id, proposal);

@@ -11,6 +11,13 @@ const RADIUS: i32 = 12;
 const GRID: i32 = RADIUS * 2 + 1;
 const PROBE_TIMEOUT: u32 = 18 * SIM_TPS;
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Survey {
+    Frontier,
+    Centre,
+    Flank,
+}
+
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
 pub(super) struct Scout {
     goal: Option<(u32, Vec2i, u32)>,
@@ -27,7 +34,7 @@ impl Scout {
         groups: &[Group],
         claimed: &BTreeSet<u32>,
         search_alternatives: bool,
-        survey_flanks: bool,
+        survey: Survey,
     ) -> Option<(usize, Vec2i)> {
         let available = |group: &Group| !claimed.contains(&group.members[0]);
         if let Some((leader, goal, sent)) = &self.goal
@@ -61,10 +68,15 @@ impl Scout {
                     view.map_height - 1 - town.y.div_euclid(1000),
                 )
             });
-        let towards = if survey_flanks {
-            flanking_sweep(view, across, &self.visited).unwrap_or(across)
-        } else {
-            across
+        let towards = match survey {
+            Survey::Frontier => across,
+            Survey::Centre | Survey::Flank => {
+                let side_first = survey == Survey::Flank
+                    && matches!(groups, [g] if g.members.len() == 1 && available(g)
+                        && view.own_entities.binary_search_by_key(&g.members[0], |e| e.id)
+                            .is_ok_and(|i| tagged(view, &view.own_entities[i].def_id, "light_cavalry")));
+                flanking_sweep(view, across, &self.visited, side_first).unwrap_or(across)
+            }
         };
         let destination = milli(towards);
         let mut nearby: Vec<_> = groups
@@ -110,12 +122,14 @@ pub(super) fn missing_districts(view: &PlayerView) -> bool {
     })
 }
 
-/// Search the centre, then each side of the home-to-centre axis before
-/// probing the far half. These are map-relative bearings, not known flags.
+/// The first unescorted scout may open on the near wing instead of
+/// meeting an opposing scout at the centre. Do not skip the centre
+/// on later probes. All bearings come from the map and our own town.
 fn flanking_sweep(
     view: &PlayerView,
     across: (i32, i32),
     visited: &BTreeMap<u64, u32>,
+    side_first: bool,
 ) -> Option<(i32, i32)> {
     if !missing_districts(view) {
         return None;
@@ -130,7 +144,11 @@ fn flanking_sweep(
     let left = (near.0 + side.0, near.1 + side.1);
     let right = (near.0 - side.0, near.1 - side.1);
     let opposite = |(x, y): (i32, i32)| (view.map_width - 1 - x, view.map_height - 1 - y);
-    [(mx, my), left, right, opposite(left), opposite(right)]
+    let mut bearings = [(mx, my), left, right, opposite(left), opposite(right)];
+    if side_first && visited.is_empty() {
+        bearings.swap(0, 1);
+    }
+    bearings
         .into_iter()
         .map(|(x, y)| {
             (
@@ -158,10 +176,7 @@ pub(super) fn frontier(
     };
     super::survey::obstacles(
         view,
-        |actor| {
-            (actor.x.div_euclid(1000) - origin.0).abs() <= RADIUS + 4
-                && (actor.y.div_euclid(1000) - origin.1).abs() <= RADIUS + 4
-        },
+        |(_, x, y)| (x - origin.0).abs() <= RADIUS + 4 && (y - origin.1).abs() <= RADIUS + 4,
         |x, y, w, h| {
             for (tx, ty) in (x..x + w).flat_map(|tx| (y..y + h).map(move |ty| (tx, ty))) {
                 if let Some(i) = index(tx, ty) {
@@ -251,19 +266,23 @@ mod tests {
         let mut fog = vec![0; view.fog.len()];
         view.fog = fog.clone().into();
         let mut visited = BTreeMap::new();
-        assert_eq!(flanking_sweep(&view, across, &visited), None);
+        assert_eq!(flanking_sweep(&view, across, &visited, false), None);
         view.regions.as_mut().unwrap().truncate(1);
-        assert_eq!(flanking_sweep(&view, across, &visited), Some(center));
+        assert_eq!(flanking_sweep(&view, across, &visited, false), Some(center));
+        let first = flanking_sweep(&view, across, &visited, true).unwrap();
+        assert_ne!(first, center);
+        let done = BTreeMap::from([(key(first.0, first.1), view.tick)]);
+        assert_eq!(flanking_sweep(&view, across, &done, true), Some(center));
         fog[(center.1 * view.map_width + center.0) as usize] = 1;
         view.fog = fog.into();
-        let flank = flanking_sweep(&view, across, &visited).unwrap();
+        let flank = flanking_sweep(&view, across, &visited, false).unwrap();
         assert_ne!(flank, center);
         assert_ne!(flank, across);
         assert!(!view.is_explored(flank.0, flank.1));
         visited.insert(key(flank.0, flank.1), view.tick);
-        assert_ne!(flanking_sweep(&view, across, &visited), Some(flank));
-        assert_eq!(flanking_sweep(&view, center, &visited), None);
+        assert_ne!(flanking_sweep(&view, across, &visited, false), Some(flank));
+        assert_eq!(flanking_sweep(&view, center, &visited, false), None);
         view.fog = vec![1; view.fog.len()].into();
-        assert_eq!(flanking_sweep(&view, across, &visited), None);
+        assert_eq!(flanking_sweep(&view, across, &visited, false), None);
     }
 }

@@ -4,6 +4,54 @@ use super::{
     SimCommand, Tactical, Task, distance,
 };
 
+pub(super) fn field_order(task: &Task) -> Option<&super::Vec2i> {
+    match task {
+        Task::Advance(at) | Task::Take { at, .. } => Some(at),
+        _ => None,
+    }
+}
+
+impl Issued {
+    // A rolling field estimate isn't a recall. A lost objective, actual alarm,
+    // guard, siege, scouting, home or convoy order can still interrupt now.
+    fn hold_course(&self, view: &PlayerView, group: &Group, next: &Task) -> bool {
+        let (Some(from), Some(to)) = (field_order(&self.task), field_order(next)) else {
+            return false;
+        };
+        if view.tick.saturating_sub(self.start) >= 8 * super::SIM_TPS
+            || distance(&group.at, from) < 6_000_i64.pow(2)
+            || distance(&group.at, to) < 6_000_i64.pow(2)
+            // Live progress refreshes 'at'. Comparing only the last
+            // four ticks would classify a healthy long detour as stalled.
+            || ((self.tick == self.start || self.retries > 0)
+                && self.at.as_ref().is_none_or(|at| distance(at, &group.at) < 500_i64.pow(2)))
+        {
+            return false;
+        }
+        if let Task::Take { region, .. } = &self.task
+            && !view.regions.iter().flatten().any(|r| {
+                r.id == *region
+                    && !super::realm_holds(view, r)
+                    && r.controller_player_id
+                        .is_none_or(|p| !view.mutually_allied(p))
+            })
+        {
+            return false;
+        }
+        let dx = |p: &super::Vec2i| i64::from(p.x - group.at.x);
+        let dy = |p: &super::Vec2i| i64::from(p.y - group.at.y);
+        // visible_attackers is a three-minute history for the entire
+        // realm. A border skirmish there must not licence a new recall
+        // every second. A bell or troops at this destination still do.
+        dx(from) * dx(to) + dy(from) * dy(to) < 0
+            && super::threatened_town(view).is_none()
+            && !view.visible_enemies.iter().any(|enemy| {
+                distance(&point(enemy), to) <= 11_000_i64.pow(2)
+                    && super::super::soldier(view, enemy)
+            })
+    }
+}
+
 impl Orders {
     pub(super) fn issue(
         &mut self,
@@ -24,7 +72,7 @@ impl Orders {
         });
         let stance = match task {
             Task::Guard(_) | Task::Muster(_) => CombatStance::StandGround,
-            Task::Scout(_) => CombatStance::Defensive,
+            Task::Scout(_) | Task::Escort(_) => CombatStance::Defensive,
             _ => CombatStance::Aggressive,
         };
         let player_id = view.player_id;
@@ -71,9 +119,51 @@ impl Orders {
             let old = *old;
             previous.remove(&old)
         });
-        if let Some(mut prior) = prior.filter(|prior| {
-            prior.task == task && group.members.iter().all(|id| prior.members.contains(id))
-        }) {
+        let prior = prior.filter(|prior| group.members.iter().all(|id| prior.members.contains(id)));
+        // Only a continuing field mission can join the common departure.
+        // A new escort, home defense, engagement or occupation goes first.
+        let lane = self.column.lane(leader).filter(|_| {
+            !in_capture
+                && prior
+                    .as_ref()
+                    .is_some_and(|p| field_order(&p.task).is_some())
+                && field_order(&task).is_some_and(|p| distance(p, &group.at) > 10_000_i64.pow(2))
+                && !group.siege(view)
+                && !actors
+                    .clone()
+                    .any(|e| e.action == EntityActionState::Attacking)
+        });
+        if let Some((sent, _)) = lane
+            && sent < view.tick
+            && moving
+            && let Some(old) = &prior
+            && old.start == sent
+        {
+            self.issued.insert(leader, old.clone());
+            return;
+        }
+        let departure = lane
+            .filter(|(sent, _)| *sent == view.tick)
+            .map(|(_, p)| p.clone());
+        let prior = prior.filter(|_| departure.is_none());
+        if let Some(old) = &prior
+            && old.task != task
+            && result.coordinated
+            && moving
+            && !in_capture
+            && !arrived
+            && self.last_intent.is_some_and(|intent| {
+                (!intent.intercept || result.steady_intercept) && !intent.stalled
+            })
+            && old.hold_course(view, group, &task)
+        {
+            self.issued.insert(leader, old.clone());
+            return;
+        }
+        let mut start = view.tick;
+        let mut retries = 0;
+        if let Some(mut prior) = prior.filter(|prior| prior.task == task) {
+            start = prior.start;
             prior.members.clone_from(&group.members);
             let settled = arrived || in_capture;
             let engaged = actors.clone().any(|e| {
@@ -87,20 +177,52 @@ impl Orders {
                     .at
                     .as_ref()
                     .is_some_and(|at| distance(&group.at, at) >= 500_i64.pow(2));
+            // A stuck formation can make several tiny moves without getting
+            // clear. Avoid wiping its detour every four seconds and bid for
+            // the same flag with a fresh company before trying again.
+            let jam = result.coordinated
+                && field_order(&task).is_some_and(|p| distance(p, &group.at) > 8_000_i64.pow(2));
+            let delay = if jam {
+                RETRY * (1 + u32::from(prior.retries.min(2)))
+            } else {
+                RETRY
+            };
             if settled && (!moving || stationary)
-                || !settled && (view.tick.saturating_sub(prior.tick) < RETRY || advanced || engaged)
+                || !settled && (view.tick.saturating_sub(prior.tick) < delay || advanced || engaged)
             {
                 if advanced || engaged {
+                    prior.retries = 0;
                     prior.tick = view.tick;
                     prior.at = Some(group.at.clone());
                 }
                 self.issued.insert(leader, prior);
                 return;
             }
+            if jam {
+                retries = prior.retries.saturating_add(1);
+                if retries >= 2 {
+                    self.relieve_until
+                        .insert(leader, view.tick.saturating_add(24 * super::SIM_TPS));
+                }
+            }
         }
         let entity_ids = group.members.clone();
-        let formation = group.formation;
-        let command = match &task {
+        // Several full lines cannot pass one another at a dock, gate or
+        // crowded refuge. Close ranks for the long march, not in contact
+        // and never for a guard already on its pennant.
+        let formation = if departure.is_some()
+            || retries >= 2
+                && result.coordinated
+                && group.formation == Some(super::FormationType::Line)
+                && group.members.len() >= 4
+                && field_order(&task).is_some_and(|p| distance(p, &group.at) > 12_000_i64.pow(2))
+                && super::super::egress::crowded_column(view, &group.at)
+        {
+            Some(super::FormationType::Box)
+        } else {
+            group.formation
+        };
+        let mut command = match &task {
             // A group still executing AttackMove near a flag need not stop by
             // itself. Give the capture rule a stationary unit on the objective.
             Task::Take { .. } if in_capture && moving && !stationary => Some(SimCommand::Stop {
@@ -142,6 +264,13 @@ impl Orders {
                 queued: None,
                 entity_ids,
             }),
+            Task::Escort(id) if actors.clone().all(|e| e.guard_target_id == Some(*id)) => None,
+            Task::Escort(id) => Some(SimCommand::Guard {
+                player_id,
+                queued: None,
+                entity_ids,
+                target_entity_id: *id,
+            }),
             Task::Raid(target) => Some(SimCommand::AttackTarget {
                 player_id,
                 queued: None,
@@ -149,12 +278,56 @@ impl Orders {
                 target_entity_id: *target,
             }),
         };
+        // Two failed advances, not a brief yield at a crossing. A single
+        // company can try a detour even without a town-wide blockage.
+        let retry = retries == 2
+            && !group.siege(view)
+            && !view.hegemony_countdowns.iter().any(|c| {
+                c.player_id != player_id
+                    && [c.economy, c.diplomacy]
+                        .into_iter()
+                        .flatten()
+                        .any(|left| left <= (45 * super::SIM_TPS) as i32)
+            })
+            && !result.commands.iter().any(|c| {
+                matches!(
+                    c,
+                    SimCommand::AttackMove {
+                        queued: Some(true),
+                        ..
+                    }
+                )
+            });
+        if (departure.is_some() || retry)
+            && let Some(SimCommand::AttackMove {
+                target,
+                queued,
+                entity_ids,
+                ..
+            }) = &mut command
+            && let Some(stop) = departure.or_else(|| {
+                super::super::egress::waypoint(view, entity_ids, &group.at, target, None)
+            })
+        {
+            result.commands.push(SimCommand::Move {
+                player_id,
+                queued: None,
+                entity_ids: entity_ids.clone(),
+                target: stop,
+                formation,
+                line_end: None,
+                facing_milli_deg: None,
+            });
+            *queued = Some(true);
+        }
         result.commands.extend(command);
         self.issued.insert(
             leader,
             Issued {
                 task,
                 tick: view.tick,
+                start,
+                retries,
                 at: Some(group.at.clone()),
                 members: group.members.clone(),
             },

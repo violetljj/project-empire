@@ -221,6 +221,8 @@ fn a_flag_column_is_not_an_escort_and_a_home_alarm_releases_the_siege() {
                 at: point(&view.own_entities[1]),
             },
             tick: 0,
+            start: 0,
+            retries: 0,
             at: None,
             members: (102..=105).collect(),
         },

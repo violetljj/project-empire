@@ -1,5 +1,7 @@
 mod council;
+mod grievance;
 mod negotiation;
+mod persona;
 mod progress;
 pub(super) use council::Operation;
 pub(super) use negotiation::intercept_terms;
@@ -42,6 +44,8 @@ impl Intent {
 #[serde(default)]
 pub(super) struct Strategy {
     progress: progress::Progress,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    grievance: Option<grievance::Occupation>,
     pursuit: Option<Route>,
     campaign: Option<i32>,
     last_attempts: BTreeMap<i32, u32>,
@@ -115,7 +119,13 @@ impl Strategy {
                 self.pursuit.get_or_insert(policy.route);
             }
             if view.tick >= policy.mobilize_ticks && view.overlord_id.is_none() {
-                self.campaign = choose_rival(view, policy, self.pursuit, self.campaign);
+                self.campaign = choose_rival(
+                    view,
+                    policy,
+                    self.pursuit,
+                    self.campaign,
+                    self.recent_occupier(view),
+                );
                 if self.campaign.is_none() && self.stalled(view) {
                     // A deadlock is not a reason to wait forever for the usual
                     // power lead. Use the same public rival information as a campaign.
@@ -188,6 +198,7 @@ impl Strategy {
 
     fn observe(&mut self, view: &PlayerView) {
         self.close_negotiations(view);
+        self.remember_occupation(view);
         // Oscillating over one occupied outpost is not a breakthrough. Track
         // the best weighted control actually attained, not every loss/recapture.
         let control = view.hegemony_progress.as_ref().map(|p| {
@@ -357,6 +368,7 @@ fn choose_rival(
     policy: Personality,
     pursuit: Option<Route>,
     current: Option<i32>,
+    recent: Option<i32>,
 ) -> Option<i32> {
     let rivals = view
         .other_players
@@ -388,6 +400,7 @@ fn choose_rival(
             (
                 !disputed(rival.player_id),
                 !hostile(rival),
+                recent != Some(rival.player_id),
                 rival.power,
                 rival.player_id,
             )

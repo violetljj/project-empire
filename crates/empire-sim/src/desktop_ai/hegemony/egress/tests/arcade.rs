@@ -29,6 +29,47 @@ fn market(view: &PlayerView, x: i32, y: i32) -> SimCommand {
 }
 
 #[test]
+fn through_halls_keep_their_outside_lane_even_without_a_market() {
+    for (w, h, x, y) in [(4, 3, 12, 7), (3, 4, 7, 12)] {
+        let mut view = pass();
+        view.discovered_resources.clear();
+        let mut hall = view.own_entities[1].clone();
+        hall.id = 65001;
+        hall.def_id = "mead_hall".into();
+        hall.x = 8000 + 500 * w;
+        hall.y = 8000 + 500 * h;
+        hall.footprint_tiles_x = Some(w);
+        hall.footprint_tiles_y = Some(h);
+        hall.open_passage = true;
+        let lot = Footprint::of(&hall, &view.resolved_defs["mead_hall"]);
+        view.own_entities.push(hall);
+        let roads = Roads::new(&view, lot);
+        let new_home = Footprint {
+            x,
+            y,
+            width: 2,
+            height: 2,
+        };
+        assert!(roads.cuts_street(new_home));
+        assert!(!roads.cuts_street(Footprint {
+            x: 17,
+            y: 17,
+            ..new_home
+        }));
+        let mut orders = vec![house(x, y)];
+        Egress::default().keep_open(&view, &mut orders, false);
+        let [SimCommand::Build { tile_x, tile_y, .. }] = orders.as_slice() else {
+            panic!("a lot is available away from the through-hall")
+        };
+        assert!(!roads.cuts_street(Footprint {
+            x: *tile_x,
+            y: *tile_y,
+            ..new_home
+        }));
+    }
+}
+
+#[test]
 fn a_scout_sees_the_foreign_hall_passage_not_its_own_build_menu() {
     use super::super::super::survey;
     use crate::{
@@ -70,7 +111,7 @@ fn a_scout_sees_the_foreign_hall_passage_not_its_own_build_menu() {
     let mut walls = Vec::new();
     survey::obstacles(
         &view,
-        |e| e.id == hall.id,
+        |(id, _, _)| id == hall.id,
         |x, y, w, h| walls.push((x, y, w, h)),
     );
     assert_eq!(walls, [(9, 9, 1, 3), (12, 9, 1, 3)]);

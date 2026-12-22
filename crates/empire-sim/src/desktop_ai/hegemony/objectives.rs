@@ -159,12 +159,12 @@ pub(super) fn district_order(
     let at = capture(region);
     if let Some(blockers) = visible_blockers
         && !blockers.is_empty()
-        && let Some(blocker) = view
-            .visible_entities()
+        && let Some(blocker) = blockers
+            .iter()
+            .filter_map(|&id| view.observed_actor(id))
             .filter(|actor| {
-                blockers.contains(&actor.id)
-                    && view.known_region_id_at(actor.x.div_euclid(1000), actor.y.div_euclid(1000))
-                        == Some(region.id.as_str())
+                view.known_region_id_at(actor.x.div_euclid(1000), actor.y.div_euclid(1000))
+                    == Some(region.id.as_str())
             })
             .min_by_key(|actor| (nearest(&point(actor)), actor.id))
     {
@@ -278,55 +278,63 @@ pub(super) fn land_near(view: &PlayerView, at: &Vec2i, guard: bool) -> Vec2i {
     let x = at.x.div_euclid(1000);
     let y = at.y.div_euclid(1000);
     let region = guard.then(|| view.known_region_id_at(x, y)).flatten();
-    let obstacles: Vec<_> = view
-        .visible_entities()
-        .filter_map(|actor| {
-            if actor.hp <= 0
-                || (actor.x.div_euclid(1000) - x).abs() > 6
-                || (actor.y.div_euclid(1000) - y).abs() > 6
-            {
-                return None;
+    // Only the nine-by-nine neighbourhood around the target can be tested.
+    // Keep the same centre cull for large plots and the full plot reservation.
+    let (mut blocked, actors) =
+        view.survey_ground(|_, tx, ty| (tx - x).abs() <= 6 && (ty - y).abs() <= 6);
+    let mut resolve = crate::desktop_ai::observed_def(view);
+    for actor in actors {
+        if actor.hp <= 0
+            || (actor.x.div_euclid(1000) - x).abs() > 6
+            || (actor.y.div_euclid(1000) - y).abs() > 6
+        {
+            continue;
+        }
+        let Some(def) = resolve(&actor.def_id) else {
+            continue;
+        };
+        if !def.footprint.blocks_movement {
+            continue;
+        }
+        let w = actor
+            .footprint_tiles_x
+            .or(def.footprint.tiles_x)
+            .unwrap_or(1);
+        let h = actor
+            .footprint_tiles_y
+            .or(def.footprint.tiles_y)
+            .unwrap_or(1);
+        let left = (actor.x - 500 * w).div_euclid(1000);
+        let top = (actor.y - 500 * h).div_euclid(1000);
+        for ty in top.max(0)..(top + h).min(view.map_height) {
+            for tx in left.max(0)..(left + w).min(view.map_width) {
+                blocked[(ty * view.map_width + tx) as usize] = true;
             }
-            let def = view.resolved_defs.get(&actor.def_id)?;
-            if !def.footprint.blocks_movement {
-                return None;
-            }
-            let w = actor
-                .footprint_tiles_x
-                .or(def.footprint.tiles_x)
-                .unwrap_or(1);
-            let h = actor
-                .footprint_tiles_y
-                .or(def.footprint.tiles_y)
-                .unwrap_or(1);
-            Some((
-                (actor.x - 500 * w).div_euclid(1000),
-                (actor.y - 500 * h).div_euclid(1000),
-                w,
-                h,
-            ))
-        })
-        .collect();
+        }
+    }
     let open = |tx, ty| {
-        region.is_none_or(|id| view.known_region_id_at(tx, ty) == Some(id))
-            && !obstacles
-                .iter()
-                .any(|&(a, b, w, h)| a <= tx && tx < a + w && b <= ty && ty < b + h)
-            && view.tile_terrain(tx, ty).is_some_and(|terrain| {
-                !matches!(
-                    terrain,
-                    TerrainType::DeepWater | TerrainType::ShallowWater | TerrainType::Rock
-                )
-            })
+        view.tile_terrain(tx, ty).is_some_and(|terrain| {
+            !matches!(
+                terrain,
+                TerrainType::DeepWater | TerrainType::ShallowWater | TerrainType::Rock
+            )
+        }) && !blocked[(ty * view.map_width + tx) as usize]
+            && region.is_none_or(|id| view.known_region_id_at(tx, ty) == Some(id))
     };
+    // Zero distance with four open neighbours already wins every tie.
+    let roomy = |tx, ty| {
+        [(1, 0), (-1, 0), (0, 1), (0, -1)]
+            .into_iter()
+            .all(|(u, v)| open(tx + u, ty + v))
+    };
+    if open(x, y) && (!guard || roomy(x, y)) {
+        return at.clone();
+    }
     (-3..=3)
         .flat_map(|dy| (-3..=3).map(move |dx| (dx, dy)))
         .filter(|&(dx, dy)| open(x + dx, y + dy))
         .min_by_key(|&(dx, dy)| {
-            let surrounded = guard
-                && ![(1, 0), (-1, 0), (0, 1), (0, -1)]
-                    .into_iter()
-                    .all(|(u, v)| open(x + dx + u, y + dy + v));
+            let surrounded = guard && !roomy(x + dx, y + dy);
             (surrounded, dx * dx + dy * dy)
         })
         .map_or_else(

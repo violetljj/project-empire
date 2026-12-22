@@ -1,5 +1,8 @@
 //! One batch-local, physical street plan. Troops and enemy threat radii are
 //! transient; neither is a reason to move a foundation or tear down a home.
+mod forecourts;
+
+use crate::engine::SurveyRow;
 use std::collections::VecDeque;
 
 use empire_contracts::generated::EntityKind;
@@ -135,8 +138,27 @@ impl Roads {
                 roads.exits[i] = true;
             }
         }
-        for e in view.visible_entities().filter(|e| e.hp > 0) {
-            if let Some(def) = view.resolved_defs.get(&e.def_id)
+        let mut resolve = crate::desktop_ai::observed_def(view);
+        for row in view.survey_rows() {
+            let e = match row {
+                SurveyRow::Actor(e) => e,
+                SurveyRow::Cell { x, y, .. } => {
+                    roads.mark(
+                        Footprint {
+                            x,
+                            y,
+                            width: 1,
+                            height: 1,
+                        },
+                        false,
+                    );
+                    continue;
+                }
+            };
+            if e.hp <= 0 {
+                continue;
+            }
+            if let Some(def) = resolve(&e.def_id)
                 && def.kind != EntityKind::Unit
                 && def.footprint.blocks_movement
             {
@@ -173,28 +195,10 @@ impl Roads {
     // door on someone working there. Stop at eight reachable cells: this
     // scores small pockets only, not general connectivity or legal placement.
     pub(super) fn traps(&self, site: Footprint, workers: &[Tile]) -> bool {
-        const ROOM: usize = 8;
-        let near = site.padded(ROOM as i32 - 1);
+        use crate::nav::frontage::{YARD_SPACE, yard_space};
+        let near = site.padded(YARD_SPACE as i32 - 1);
         let room = |start: Tile, building: bool| {
-            let mut cells = [start; ROOM];
-            let mut len = 1;
-            for i in 0..ROOM {
-                if i == len {
-                    return false;
-                }
-                let (x, y) = cells[i];
-                for (dx, dy) in DIRS {
-                    let t = (x + dx, y + dy);
-                    if !(building && site.covers(t)) && self.open(t) && !cells[..len].contains(&t) {
-                        cells[len] = t;
-                        len += 1;
-                        if len == ROOM {
-                            return true;
-                        }
-                    }
-                }
-            }
-            false
+            yard_space(start, |_, t| !(building && site.covers(t)) && self.open(t)) == YARD_SPACE
         };
         workers.iter().copied().any(|at| {
             near.covers(at)
@@ -262,6 +266,28 @@ impl Roads {
             .rev()
             .find(|&&p| !town.padded(8).covers(p))
             .or(exit.first())?;
+        self.column(town, town.padded(12), closing, |p| p.covers(*target))
+    }
+
+    /// A longer through street can accommodate passing traffic even when
+    /// the shortest road to a known flag is a stair of single-file bends.
+    /// Require the whole two-by-two square to leave the housing belt.
+    pub(super) fn wide_exit(
+        &self,
+        town: Footprint,
+        closing: Option<Footprint>,
+    ) -> Option<Vec<Tile>> {
+        let belt = town.padded(12);
+        self.column(town, belt.padded(2), closing, |p| !belt.overlaps(p))
+    }
+
+    pub(super) fn column(
+        &self,
+        town: Footprint,
+        bounds: Footprint,
+        closing: Option<Footprint>,
+        reaches: impl Fn(Footprint) -> bool,
+    ) -> Option<Vec<Tile>> {
         let starts = Footprint {
             x: town.x - 1,
             y: town.y - 1,
@@ -269,7 +295,7 @@ impl Roads {
             height: town.height + 1,
         };
         route(
-            town.padded(12),
+            bounds,
             starts.rim(),
             |(x, y)| {
                 let square = Footprint {
@@ -281,13 +307,12 @@ impl Roads {
                 closing.is_none_or(|p| !p.overlaps(square)) && square.tiles().all(|p| self.open(p))
             },
             |(x, y)| {
-                Footprint {
+                reaches(Footprint {
                     x,
                     y,
                     width: 2,
                     height: 2,
-                }
-                .covers(*target)
+                })
             },
         )
     }
@@ -295,8 +320,77 @@ impl Roads {
     // A cart can go around a new house. It cannot drive through the hill to
     // find a second gate. Check whether the known approaches can still join
     // locally. No assumption about what is beyond the edge of exploration.
+    pub(super) fn blocks_loading_area(&self, site: Footprint) -> bool {
+        self.arcades.iter().any(|hall| {
+            // A two-file entrance needs space to fan out upon exiting.
+            // Keep only currently passable squares at the two ends.
+            hall.mouths().any(|(a, b)| {
+                [a, b].into_iter().any(|(x, y)| {
+                    let square = Footprint {
+                        x: x - 1,
+                        y: y - 1,
+                        width: 3,
+                        height: 3,
+                    };
+                    square.overlaps(site) && self.open((x, y))
+                })
+            })
+        })
+    }
+
     pub(super) fn cuts_street(&self, site: Footprint) -> bool {
-        !self.markets.is_empty() && self.severs(site, |p| site.covers(p))
+        // A through-hall can be the army's only street even when the
+        // settlement has no market or trade post at all.
+        (!self.markets.is_empty() || !self.arcades.is_empty())
+            && (self.severs(site, |p| site.covers(p))
+                || self
+                    .arcades
+                    .iter()
+                    .any(|&hall| self.closes_bypass(hall, site)))
+    }
+
+    // A marching company needs the outside file when carts, workers or
+    // reinforcements are coming the other way through the hall. Preserve
+    // an existing two-tile bypass, including the turns at the two ends.
+    // Already cramped streets are not a reason to postpone housing.
+    fn closes_bypass(&self, hall: Footprint, site: Footprint) -> bool {
+        if !hall.padded(4).overlaps(site) {
+            return false;
+        }
+        let lanes = if hall.width > hall.height {
+            [hall.x - 2, hall.x + hall.width].map(|x| Footprint {
+                x,
+                y: hall.y - 1,
+                width: 2,
+                height: hall.height + 2,
+            })
+        } else {
+            [hall.y - 2, hall.y + hall.height].map(|y| Footprint {
+                x: hall.x - 1,
+                y,
+                width: hall.width + 2,
+                height: 2,
+            })
+        };
+        lanes.into_iter().any(|lane| {
+            if !lane.tiles().all(|p| self.open(p)) {
+                return false;
+            }
+            // A second file can turn out before a crowded entrance. Only
+            // preserve this square when it already exists, on the same side.
+            let shoulder = if hall.width > hall.height {
+                Footprint {
+                    x: lane.x + if lane.x < hall.x { -2 } else { 2 },
+                    ..lane
+                }
+            } else {
+                Footprint {
+                    y: lane.y + if lane.y < hall.y { -2 } else { 2 },
+                    ..lane
+                }
+            };
+            lane.overlaps(site) || shoulder.overlaps(site) && shoulder.tiles().all(|p| self.open(p))
+        })
     }
 
     pub(super) fn severs(&self, site: Footprint, blocked: impl Fn(Tile) -> bool) -> bool {

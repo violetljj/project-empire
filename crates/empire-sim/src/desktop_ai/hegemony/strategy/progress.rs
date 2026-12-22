@@ -10,6 +10,30 @@ use serde::{Deserialize, Serialize};
 const STANDSTILL: u32 = 5 * 60 * SIM_TPS;
 const CONTACT: u32 = 90 * SIM_TPS;
 
+impl Intent {
+    // A merchant convoy may start producing before the main body has
+    // decided the border war. Keep the campaign and its full reserve,
+    // but do not buy a second army at the expense of a working treasury.
+    pub(in super::super) fn protect_surplus(self, view: &PlayerView) -> bool {
+        view.age == AgeId::Imperial
+            && view.overlord_id.is_none()
+            && view.treaty_remaining_ticks <= 0
+            && !self.stalled
+            && !matches!(
+                self.operation,
+                Some(Operation::Breach | Operation::Breakout)
+            )
+            && view
+                .hegemony_progress
+                .as_ref()
+                .is_some_and(|p| p.economy.guarded_trade_routes > 0)
+            && !super::race(view).is_some_and(|(left, leader, _)| {
+                leader != view.player_id && left <= (3 * 60 * SIM_TPS) as i32
+            })
+            && threatened_town(view).is_none()
+    }
+}
+
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
 pub(super) struct Progress {
     position: Option<(AgeId, i32, usize)>,
@@ -40,10 +64,34 @@ impl Strategy {
             // Other fronts can still be open in a multi-seat match, and
             // a rival under truce can still have a winning clock.
             || !view.hegemony_countdowns.is_empty()
-            || !view.other_players.iter().any(|p| rival_seat(view, p))
             || threatened_town(view).is_some()
         {
             // Restart the observation window even on a non-diplomacy beat.
+            *progress = Progress::default();
+            return;
+        }
+        let regions = view.regions.as_deref().unwrap_or_default();
+        let secured = ledger.economy.guarded_trade_routes > 0
+            && regions
+                .iter()
+                .filter(|r| guardable(view, r))
+                .nth(1)
+                .is_some();
+        if !view.other_players.iter().any(|p| rival_seat(view, p)) {
+            // Use a negotiated ceasefire to fund a real working road.
+            // Do not retire the field army on the promise of a market,
+            // in a starting treaty, or with another front still open.
+            if secured
+                && intent.operation.is_none()
+                && view
+                    .other_players
+                    .iter()
+                    .any(|p| p.has_truce && !p.defeated && !view.mutually_allied(p.player_id))
+            {
+                intent.route = Some(Route::Economy);
+                intent.operation = Some(Operation::Bank);
+                intent.rival = None;
+            }
             *progress = Progress::default();
             return;
         }
@@ -51,7 +99,6 @@ impl Strategy {
             .diplomacy
             .controlled_region_milli
             .unwrap_or(ledger.diplomacy.controlled_regions * 1000);
-        let regions = view.regions.as_deref().unwrap_or_default();
         let position = (view.age, control, regions.len());
         if progress.position != Some(position) {
             progress.position = Some(position);
@@ -71,13 +118,7 @@ impl Strategy {
             }
             progress.strength = strength;
         }
-        if ledger.economy.guarded_trade_routes > 0
-            && regions
-                .iter()
-                .filter(|r| guardable(view, r))
-                .nth(1)
-                .is_some()
-        {
+        if secured {
             progress.last_crossing = view.tick;
             if progress
                 .savings
@@ -161,6 +202,27 @@ mod tests {
     }
 
     #[test]
+    fn a_second_army_can_wait_but_do_not_cancel_a_committed_breach() {
+        let mut view = level();
+        let plan = Intent::default();
+        view.age = AgeId::Imperial;
+        assert!(!plan.protect_surplus(&view));
+        view.hegemony_progress
+            .as_mut()
+            .unwrap()
+            .economy
+            .guarded_trade_routes = 1;
+        assert!(plan.protect_surplus(&view));
+        let assault = Intent {
+            operation: Some(Operation::Breach),
+            ..plan
+        };
+        assert!(!assault.protect_surplus(&view));
+        view.overlord_id = Some(1);
+        assert!(!plan.protect_surplus(&view));
+    }
+
+    #[test]
     fn peace_is_not_a_stall_but_does_not_freeze_a_second_front() {
         let mut view = level();
         let mut planner = Strategy::default();
@@ -181,6 +243,43 @@ mod tests {
         planner.reassess(&view, &mut intent, true);
         assert_eq!(intent.operation, Some(Operation::Breakout));
         assert_eq!(intent.rival, Some(2));
+    }
+
+    #[test]
+    fn a_real_crossing_can_bank_during_peace_but_does_not_close_a_second_front() {
+        let mut view = level();
+        view.other_players[0].has_truce = true;
+        for region in view.regions.iter_mut().flatten() {
+            region.controller_player_id = Some(0);
+            region.occupied_value_permille = None;
+        }
+        let mut planner = Strategy::default();
+        let decision = |planner: &mut Strategy, view: &PlayerView| {
+            let mut intent = Intent {
+                route: Some(Route::Diplomacy),
+                ..Intent::default()
+            };
+            planner.reassess(view, &mut intent, true);
+            intent
+        };
+        assert_eq!(decision(&mut planner, &view).operation, None);
+        view.hegemony_progress
+            .as_mut()
+            .unwrap()
+            .economy
+            .guarded_trade_routes = 1;
+        view.treaty_remaining_ticks = 60;
+        assert_eq!(decision(&mut planner, &view).operation, None);
+        view.treaty_remaining_ticks = 0;
+        let loan = decision(&mut planner, &view);
+        assert_eq!(loan.operation, Some(Operation::Bank));
+        assert!(loan.rival.is_none() && loan.is_stockpiling());
+        let mut other = view.other_players[0].clone();
+        other.player_id = 2;
+        other.team = 2;
+        other.has_truce = false;
+        view.other_players.push(other);
+        assert_eq!(decision(&mut planner, &view).operation, None);
     }
 
     #[test]

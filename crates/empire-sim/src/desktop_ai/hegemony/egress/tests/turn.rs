@@ -189,3 +189,35 @@ fn later_housing_respects_the_producers_saved_rally_side() {
     };
     assert!(!(*tile_x..*tile_x + 2).contains(&14) || !(*tile_y..*tile_y + 2).contains(&18));
 }
+
+#[test]
+fn a_flag_is_not_a_housing_lot_even_if_the_next_lane_is_open() {
+    let mut view = pass();
+    view.discovered_resources.clear();
+    let mut orders = vec![house(13, 5)];
+    let front = &mut view.regions.as_mut().unwrap()[1];
+    front.capture_tile.x = 14;
+    front.capture_tile.y = 6;
+    front.owner_player_id = Some(1);
+    front.controller_player_id = Some(1);
+    Egress::default().keep_open(&view, &mut orders, false);
+    let [
+        SimCommand::Build {
+            tile_x,
+            tile_y,
+            builder_ids,
+            ..
+        },
+    ] = orders.as_slice()
+    else {
+        panic!("keep building around the flag");
+    };
+    assert_eq!(builder_ids, &[23]);
+    let plot = Footprint {
+        x: *tile_x,
+        y: *tile_y,
+        width: 2,
+        height: 2,
+    };
+    assert!(!plot.covers((14, 6)));
+}

@@ -18,7 +18,7 @@ fn house(x: i32, y: i32) -> SimCommand {
 
 // A forest wall separates our town from our own forward post. The house
 // at (9,4) fills its only two-tile opening. All fixtures use real definitions.
-fn pass() -> PlayerView {
+pub(super) fn pass() -> PlayerView {
     let engine = super::super::objective_tests::district_scene();
     let mut view = engine.world().desktop_player_view(0).unwrap();
     view.tick = 44000;

@@ -1,5 +1,6 @@
 mod breakout;
 mod campaign;
+mod column;
 mod conquest;
 mod defense;
 mod dispatch;
@@ -10,6 +11,7 @@ mod interdict;
 mod muster;
 mod relief;
 mod reserve;
+mod shoulder;
 mod stations;
 mod strike;
 mod window;
@@ -26,7 +28,7 @@ use crate::{engine::PlayerView, regiments::config::RegimentRules};
 use super::{
     guard,
     objectives::{distance, favorable, land_near, point, realm_holds, target},
-    scout::Scout,
+    scout::{Scout, Survey},
     strategy::Intent,
     survey, tagged,
 };
@@ -39,6 +41,7 @@ pub(super) enum Task {
     Take { region: String, at: Vec2i },
     Advance(Vec2i),
     Guard(Vec2i),
+    Escort(u32),
     Muster(Vec2i),
     Scout(Vec2i),
     Raid(u32),
@@ -48,6 +51,10 @@ pub(super) enum Task {
 struct Issued {
     task: Task,
     tick: u32,
+    #[serde(default)]
+    start: u32,
+    #[serde(default)]
+    retries: u8,
     #[serde(default)]
     at: Option<Vec2i>,
     #[serde(default)]
@@ -84,12 +91,18 @@ pub(super) struct Orders {
     relieve_until: BTreeMap<u32, u32>,
     guard_posts: guard::Posts,
     convoy: Option<(i32, Vec2i, u32)>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    cart_sample: Option<(u32, Vec2i, u32)>,
     rested_scouts: BTreeMap<u32, u32>,
+    column: column::Watch,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    contacts: Vec<shoulder::Contact>,
 }
 
 #[derive(Default)]
 struct Tactical {
     coordinated: bool,
+    steady_intercept: bool,
     battery: Option<muster::Battery>,
     working_road: bool,
     claimed: BTreeSet<u32>,
@@ -143,6 +156,8 @@ impl Orders {
             || !stocks && !intent.intercept && threatened_town(view).is_some()
         {
             self.issued.clear();
+            self.column = column::Watch::default();
+            self.cart_sample = None;
             self.last_intent = None;
             self.rally = None;
             self.claimed.clear();
@@ -159,7 +174,20 @@ impl Orders {
         {
             return Vec::new();
         }
+        let steady_intercept = self.last_intent == Some(intent)
+            && intent.intercept
+            && view.hegemony_countdowns.iter().any(|clock| {
+                Some(clock.player_id) == intent.rival
+                    && [clock.economy, clock.diplomacy]
+                        .into_iter()
+                        .flatten()
+                        .min()
+                        .is_some_and(|left| left > (90 * SIM_TPS) as i32)
+            });
         self.last_intent = Some(intent);
+        if !intent.intercept || intent.route != Some(super::Route::Economy) {
+            self.cart_sample = None;
+        }
         self.next_plan = view.tick.saturating_add(TACTICAL_PERIOD);
         self.claimed.clear();
         // When changing fronts, protect real crossings, not speculative
@@ -197,6 +225,7 @@ impl Orders {
         );
         let mut result = Tactical {
             coordinated: field.coordinated,
+            steady_intercept,
             working_road,
             ..Tactical::default()
         };
@@ -218,6 +247,7 @@ impl Orders {
             return Vec::new();
         }
         let mut issued = std::mem::take(&mut self.issued);
+        self.column.review(view, result.coordinated, &issued);
         let posts = if guarding_routes {
             self.guard_posts
                 .positions(view, route_regions.as_deref(), groups.len())
@@ -231,7 +261,7 @@ impl Orders {
             self.capture = None;
             return result.commands;
         }
-        if stocks
+        if (stocks || field.trade_priority && !intent.intercept && groups.len() >= 2)
             && has_trade_territory
             && let Some(at) = trade.survey_at()
             && !view.is_visible(at.x.div_euclid(1000), at.y.div_euclid(1000))
@@ -309,7 +339,13 @@ impl Orders {
                 &groups,
                 &result.claimed,
                 stocks || intent.intercept || view.conquest,
-                intent.operation.is_some(),
+                if intent.operation.is_none() {
+                    Survey::Frontier
+                } else if !field.coordinated && field.reserve_columns >= 3 {
+                    Survey::Flank
+                } else {
+                    Survey::Centre
+                },
             ) {
                 self.issue(
                     view,
@@ -351,17 +387,24 @@ impl Orders {
                 .is_none_or(|attempt| attempt.region != *region)
             && let Some(marker) = view.regions.iter().flatten().find(|r| r.id == *region)
         {
-            let mut nearby = candidates.clone().collect::<Vec<_>>();
-            nearby.sort_unstable_by_key(nearest);
+            // Classify a company once, not on each comparison of the sort.
+            let mut nearby = candidates
+                .clone()
+                .map(|group| (nearest(&group), group))
+                .collect::<Vec<_>>();
+            if nearby.len() > 3 {
+                nearby.select_nth_unstable_by_key(3, |&(rank, _)| rank);
+                nearby.truncate(3);
+            }
+            let mut approach = survey::capture_approaches(view, region, &marker.capture_tile);
             nearby
                 .into_iter()
-                .take(3)
-                .filter_map(|group| {
+                .filter_map(|((siege, rested, _, leader), group)| {
                     let start = super::scout::tile(&group.at);
-                    let (steps, at) =
-                        survey::capture_approach(view, start, region, &marker.capture_tile)?;
+                    let (steps, at) = approach(start)?;
+                    // Keep relief priority: a short static path can still be jammed.
                     Some((
-                        steps,
+                        (siege, rested, steps, leader),
                         group,
                         Task::Take {
                             region: region.clone(),
@@ -369,12 +412,7 @@ impl Orders {
                         },
                     ))
                 })
-                .min_by_key(|(steps, group, _)| {
-                    // A short *static* route says nothing about the jam in front
-                    // of this company. Preserve relief priority in survey mode.
-                    let (siege, rested, _, leader) = nearest(group);
-                    (siege, rested, *steps, leader)
-                })
+                .min_by_key(|(key, _, _)| *key)
                 .map(|(_, group, task)| (group, task))
         } else {
             None

@@ -7,6 +7,8 @@ use empire_contracts::generated::{AgeId, RevealMode, RulesetId};
 use serde_json::{Value, json};
 use std::sync::Arc;
 
+mod shortage;
+
 fn rules() -> crate::regiments::RegimentRules {
     crate::regiments::RegimentRules::from_registry(
         &ContentRegistry::from_json(include_bytes!(
@@ -102,7 +104,7 @@ fn opposite_musters_rotate_the_entire_barracks_on_the_same_seat() {
             tile_x,
             tile_y,
             ..
-        } = mobilize(view, Gaps::default(), 16, &[], None).unwrap()
+        } = mobilize(view, Gaps::default, 16, &[], None, false).unwrap()
         else {
             panic!("a bare town must build a producer")
         };
@@ -127,7 +129,7 @@ fn a_spent_saga_uses_an_affordable_fighter_instead_of_repeating_a_rejected_hero(
     balance.earned = 3 * cost;
     balance.balance = cost - 1;
     assert!(matches!(
-        mobilize(&view, Gaps::default(), 16, &[], None),
+        mobilize(&view, Gaps::default, 16, &[], None, false),
         Some(SimCommand::Train { unit_def_id, .. }) if unit_def_id != hero
     ));
     let city = view.desktop_city.as_mut().unwrap();
@@ -139,7 +141,7 @@ fn a_spent_saga_uses_an_affordable_fighter_instead_of_repeating_a_rejected_hero(
         .unwrap()
         .balance = cost;
     assert!(matches!(
-        mobilize(&view, Gaps::default(), 16, &[], None),
+        mobilize(&view, Gaps::default, 16, &[], None, false),
         Some(SimCommand::Train { unit_def_id, .. }) if unit_def_id == hero
     ));
     let already_spent = SimCommand::Reinforce {
@@ -147,7 +149,7 @@ fn a_spent_saga_uses_an_affordable_fighter_instead_of_repeating_a_rejected_hero(
         regiment_id: 1,
         queued: None,
     };
-    assert!(mobilize(&view, Gaps::default(), 16, &[already_spent], None).is_none());
+    assert!(mobilize(&view, Gaps::default, 16, &[already_spent], None, false).is_none());
 }
 
 #[test]
@@ -238,7 +240,7 @@ fn a_visible_lance_changes_the_bill_but_does_not_buy_a_partial_file() {
     let policy = rules();
     let quote = |view: &PlayerView| {
         let Some(SimCommand::Train { unit_def_id, .. }) =
-            mobilize(view, Gaps::survey(view, &policy), 20, &[], None)
+            mobilize(view, || Gaps::survey(view, &policy), 20, &[], None, false)
         else {
             panic!("expected an affordable fighter")
         };
@@ -292,7 +294,7 @@ fn a_galley_does_not_hold_a_land_post_or_call_for_a_dock_in_a_meadow() {
     view.resources.stone = 2500;
     view.resources.gold = 2500;
     view.population_cap = 80;
-    let ask = |v: &PlayerView| mobilize(v, Gaps::default(), 16, &[], None);
+    let ask = |v: &PlayerView| mobilize(v, Gaps::default, 16, &[], None, false);
     let Some(SimCommand::Build {
         building_def_id, ..
     }) = ask(&view)
@@ -331,11 +333,89 @@ fn timber_and_the_hired_company_cannot_spend_the_same_coin() {
     };
     let both = city.order_cost(&bid).unwrap().gold + offer.gold_cost;
     let mut orders = vec![bid.clone(), hire.clone()];
+    let rules = rules();
+    let mut military = crate::desktop_ai::military::Controller::default();
     view.resources.gold = both - 1;
-    receipts::reconcile(&view, &mut orders);
+    receipts::reconcile(&view, &rules, &mut military, &mut orders);
     assert_eq!(orders, [bid]);
     orders.push(hire);
     view.resources.gold += 1;
-    receipts::reconcile(&view, &mut orders);
+    receipts::reconcile(&view, &rules, &mut military, &mut orders);
     assert_eq!(orders.len(), 2);
+}
+
+#[test]
+fn a_local_watch_needs_two_real_threats_spares_six_workers_and_disbands_on_the_all_clear() {
+    use super::super::{levy::Watch, objective_tests::enemy};
+    let mut engine = muster_engine(
+        "steppe_khanate",
+        json!([
+            {"defId":"town_center","ownerId":0,"tileX":9,"tileY":9},
+            {"defId":"villager","ownerId":0,"tileX":7,"tileY":8},
+            {"defId":"villager","ownerId":0,"tileX":7,"tileY":9},
+            {"defId":"villager","ownerId":0,"tileX":4,"tileY":4},
+            {"defId":"villager","ownerId":0,"tileX":17,"tileY":6},
+            {"defId":"villager","ownerId":0,"tileX":17,"tileY":7},
+            {"defId":"villager","ownerId":0,"tileX":17,"tileY":8},
+            {"defId":"villager","ownerId":0,"tileX":17,"tileY":9},
+            {"defId":"villager","ownerId":0,"tileX":17,"tileY":10}
+        ]),
+    );
+    engine.add_system(crate::economy::EconomySystem::default());
+    let mut view = engine.world().desktop_player_view(0).unwrap();
+    view.treaty_remaining_ticks = 0;
+    let mut rival = enemy(1, None);
+    rival.team = view.team + 1;
+    view.other_players = vec![rival];
+    let mut hostile = view.own_entities[1].clone();
+    hostile.def_id = "militia".into();
+    hostile.owner_id = 1;
+    hostile.id = 900;
+    let mut watch = Watch::default();
+    let mut orders = Vec::new();
+    let mut next = 0;
+    view.visible_enemies.push(hostile.clone());
+    watch.review(&view, &mut orders, &mut next);
+    assert!(orders.is_empty());
+    hostile.id = 901;
+    view.visible_enemies.push(hostile);
+    view.other_players[0].has_truce = true;
+    watch.review(&view, &mut orders, &mut next);
+    assert!(orders.is_empty());
+    view.other_players[0].has_truce = false;
+    let mut poor = view.clone();
+    poor.own_entities.pop();
+    watch.review(&poor, &mut orders, &mut next);
+    assert!(orders.is_empty());
+    // Two en route to safety and four inside are civilians, not recruits.
+    let mut sheltered = view.clone();
+    sheltered.own_entities.retain(|e| e.id <= 5);
+    let city = sheltered.desktop_city.as_mut().unwrap();
+    city.seeking_shelter.extend([4, 5]);
+    city.city.resident_counts.sheltered = 6;
+    let mut guard = Watch::default();
+    guard.review(&sheltered, &mut Vec::new(), &mut 0);
+    assert_eq!(guard.members(), &BTreeSet::from([2, 3]));
+    watch.review(&view, &mut orders, &mut next);
+    assert!(matches!(orders.as_slice(), [SimCommand::Draft { .. }]));
+    engine.step(&orders);
+    orders.clear();
+    let mut safe = engine.world().desktop_player_view(0).unwrap();
+    assert_eq!(safe.desktop_city.as_ref().unwrap().levies.len(), 2);
+    watch.review(&safe, &mut orders, &mut next);
+    assert!(orders.is_empty());
+    safe.tick += 20 * empire_contracts::generated::SIM_TPS;
+    watch.review(&safe, &mut orders, &mut next);
+    assert!(matches!(orders.as_slice(), [SimCommand::Disband { .. }]));
+    engine.step(&orders);
+    let after = engine.world().desktop_player_view(0).unwrap();
+    assert!(after.desktop_city.as_ref().unwrap().levies.is_empty());
+    assert_eq!(
+        after
+            .own_entities
+            .iter()
+            .filter(|e| e.def_id == "villager")
+            .count(),
+        8
+    );
 }

@@ -100,7 +100,25 @@ pub(super) fn connection(
     cross(view, from, Site::actor(view, remote)?)
 }
 
+pub(super) fn charter(
+    view: &PlayerView,
+    from: &VisibleEntityView,
+    to: &VisibleEntityView,
+) -> Option<u32> {
+    connection_through(view, Site::actor(view, from)?, Site::actor(view, to)?, true)
+        .map(|(steps, _)| steps)
+}
+
 fn cross(view: &PlayerView, from: Site, to: Site) -> Option<(u32, Vec<String>)> {
+    connection_through(view, from, to, false)
+}
+
+fn connection_through(
+    view: &PlayerView,
+    from: Site,
+    to: Site,
+    commercial: bool,
+) -> Option<(u32, Vec<String>)> {
     // Bound the search relative to the closest pair of doors. A cart may
     // detour to the next crossing; a long diversion warrants a nearer depot.
     let direct = from.doors().map(|(x, y)| to.to_door(x, y)).min()?;
@@ -126,11 +144,35 @@ fn cross(view: &PlayerView, from: Site, to: Site) -> Option<(u32, Vec<String>)> 
     close(to);
     obstacles(view, |_| true, |x, y, w, h| close(Site::new(x, y, w, h)));
 
+    // An ordinary merchant may follow a surveyed, neutral road before
+    // annexation. This survey can never assert a guarded victory crossing.
+    if commercial {
+        for foe in view
+            .visible_enemies
+            .iter()
+            .filter(|e| super::soldier(view, e))
+        {
+            close(Site::new(
+                foe.x.div_euclid(1000) - 4,
+                foe.y.div_euclid(1000) - 4,
+                9,
+                9,
+            ));
+        }
+    }
     let held: Vec<_> = view
         .regions
         .as_deref()?
         .iter()
-        .filter(|region| road::guardable(view, region))
+        .filter(|region| {
+            road::guardable(view, region)
+                || commercial
+                    && !region.capture.as_ref().is_some_and(|c| c.contested)
+                    && [region.owner_player_id, region.controller_player_id]
+                        .into_iter()
+                        .flatten()
+                        .all(|owner| owner == view.player_id || view.mutually_allied(owner))
+        })
         .map(|region| region.id.as_str())
         .collect();
     let mut queue = VecDeque::new();
@@ -333,6 +375,12 @@ mod tests {
         unseen.fog = fog.into();
         Routes::default().plan(&unseen, policy, None, &mut orders);
         assert!(orders.is_empty());
+        let mut idle = Routes::default();
+        idle.seek_existing(&unseen);
+        assert!(!idle.has_lane());
+        idle = Routes::default();
+        idle.seek_existing(&view);
+        assert!(idle.guard_regions().unwrap().contains(&"ford"));
 
         let mut hiring = view.clone();
         hiring.own_entities.retain(|e| e.id != cart);
